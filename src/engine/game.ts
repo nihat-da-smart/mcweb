@@ -13,6 +13,8 @@ import { Rules } from '../gen/feat/rules';
 import { ShapeUpdater } from '../gen/feat/shape';
 import { LegacyRandom } from '../gen/random';
 import { Effects } from './dynamic';
+import { Hand } from './hand';
+import { ItemData } from '../shared/itemdata';
 import { Tints } from '../shared/tint';
 import { viewRot } from './gl';
 import { rotX, rotZ, mul, translate, Mat } from './gl';
@@ -70,7 +72,10 @@ export class Game {
   hotbar: (ItemStack | null)[] = new Array(9).fill(null); slot = 0; hit: Hit | null = null; carried: ItemStack | null = null;
   fps = 0; showDebug = false; highlightTimer = 0;
   private acc = 0; private last = 0; private frames = 0; private fpsT = 0; private rand = Math.random;
-  private mouseL = false; private mouseR = false; private destroyDelay = 0; private useDelay = 0; spawned = false;
+  private mouseL = false; private mouseR = false; private destroyDelay = 0; spawned = false;
+  // Minecraft: queued key clicks, the delay after a swing that hit nothing, the delay between two uses of a held use key
+  private attackClicks = 0; private useClicks = 0; private pickClicks = 0; private missTime = 0; private rightClickDelay = 0;
+  hand!: Hand; itemData!: ItemData;
   private motion!: Uint8Array; private grass!: Uint8ClampedArray; private foliage!: Uint8ClampedArray; private dry!: Uint8ClampedArray;
   private orbit = 0; private canvas!: HTMLCanvasElement; private wantLock = false;
   worldSpawn: [number, number, number] | null = null;
@@ -92,6 +97,9 @@ export class Game {
     const canvas = (this.canvas = $('c') as HTMLCanvasElement);
     this.renderer = new Renderer(canvas, assets.atlas, atlasImg, animImg, celestial);
     this.renderer.setClouds(cloudsImg);
+    this.renderer.setSkin(await tryImage('skin.png'));
+    this.itemData = new ItemData(await fetch('itemdata.json').then((r) => (r.ok ? r.json() : null)).catch(() => null));
+    this.hand = new Hand(assets, this.models, this.itemData, atlasImg);
     this.icons = new Icons(assets, this.models, atlasImg);
     this.ui = new UiManager($('ui') as HTMLCanvasElement, uiAssets);
     this.hud = new Hud(this);
@@ -152,6 +160,7 @@ export class Game {
     {
       const tints = new Tints(this.blocks, world.biomeNames, this.worldgen.biomes, this.grass, this.foliage, this.dry);
       this.effects = new Effects(this.blocks, this.info, this.models, tints, world, (x, y, z) => world.biomeQuart(x >> 2, y >> 2, z >> 2));
+      this.hand.reset(); this.missTime = 0; this.rightClickDelay = 0; this.destroyDelay = 0; this.attackClicks = this.useClicks = this.pickClicks = 0;
     }
     {
       // render and light classes of block states, filled in on demand
@@ -287,7 +296,7 @@ export class Game {
     addEventListener('wheel', (e) => { if (this.locked && !this.ui.screen) this.selectSlot((this.slot + (e.deltaY > 0 ? 1 : 8)) % 9); }, { passive: true });
     addEventListener('mousedown', (e) => {
       if (!this.locked || this.ui.screen) return;
-      if (e.button === 0) { this.mouseL = true; this.destroyDelay = 0; } else if (e.button === 2) { this.mouseR = true; this.useDelay = 0; } else if (e.button === 1) { this.pickBlock(); e.preventDefault(); }
+      if (e.button === 0) { this.mouseL = true; this.attackClicks++; } else if (e.button === 2) { this.mouseR = true; this.useClicks++; } else if (e.button === 1) { this.pickClicks++; e.preventDefault(); }
     });
     addEventListener('mouseup', (e) => { if (e.button === 0) this.mouseL = false; if (e.button === 2) this.mouseR = false; });
     addEventListener('contextmenu', (e) => e.preventDefault());
@@ -421,29 +430,72 @@ export class Game {
     this.playBlockSound(state, 4, px, py, pz);
     return true;
   }
-  private interact() {
-    const h = this.hit; if (!h) return;
+  /** Minecraft.handleKeybinds for the attack, use and pick keys */
+  private handleKeybinds() {
     this.world.urgentEdits = true;
-    if (this.mouseL) { if (this.destroyDelay > 0) this.destroyDelay--; else { this.breakBlock(h.x, h.y, h.z); this.destroyDelay = 5; } }
-    if (this.mouseR) { if (this.useDelay > 0) this.useDelay--; else if (this.useItem(h)) this.useDelay = 4; }
+    let instant = false;
+    while (this.attackClicks > 0) { this.attackClicks--; if (this.startAttack()) instant = true; }
+    while (this.useClicks > 0) { this.useClicks--; this.startUseItem(); }
+    while (this.pickClicks > 0) { this.pickClicks--; this.pickBlock(); }
+    if (this.mouseR && this.rightClickDelay === 0) this.startUseItem();
+    this.continueAttack(!instant && this.mouseL);
+    if (this.missTime > 0) this.missTime--;
     this.world.urgentEdits = false;
+  }
+  private targetBlock(): Hit | null { const h = this.hit; return h && !(this.info.flags[this.world.getState(h.x, h.y, h.z)] & F.AIR) ? h : null; }
+  /** MultiPlayerGameMode.destroyBlock for a player with instabuild: some tools (swords, tridents, maces) do not break blocks in creative */
+  private creativeDestroy(h: Hit) {
+    const tool = this.itemData.get(this.hotbar[this.slot]?.id, 'tool');
+    if (tool && tool.can_destroy_blocks_in_creative === false) return;
+    this.breakBlock(h.x, h.y, h.z);
+  }
+  private startAttack(): boolean {
+    if (this.missTime > 0) return false;
+    const h = this.targetBlock(); let end = false;
+    if (h) {
+      // startDestroyBlock (instabuild)
+      this.creativeDestroy(h); this.destroyDelay = 5;
+      if (this.info.flags[this.world.getState(h.x, h.y, h.z)] & F.AIR) end = true;
+    } else this.hand.resetAttackStrength(); // a miss; creative has no miss time
+    this.hand.swing(this.itemData.swingDuration(this.hotbar[this.slot]?.id));
+    return end;
+  }
+  private continueAttack(down: boolean) {
+    if (!down) this.missTime = 0;
+    if (this.missTime > 0 || !down) return;
+    const h = this.targetBlock(); if (!h) return;
+    // continueDestroyBlock (instabuild): one block every six ticks while the key is held
+    if (this.destroyDelay > 0) this.destroyDelay--; else { this.destroyDelay = 5; this.creativeDestroy(h); }
+    this.hand.swing(this.itemData.swingDuration(this.hotbar[this.slot]?.id));
+  }
+  private startUseItem() {
+    this.rightClickDelay = 4;
+    const h = this.hit, held = this.hotbar[this.slot];
+    if (h && this.useItem(h)) {
+      this.hand.swing(this.itemData.swingDuration(held?.id, 'interact_animation'));
+      // creative players have infinite materials: the item is re-equipped after every use
+      if (held) this.hand.itemUsed();
+    }
   }
 
   // ---------------- loop
   private tick() {
     this.gameTime++; this.dayTime++;
-    this.sim.tick();
-    this.effects.tick();
-    this.player.tick(this.input);
-    if (this.highlightTimer > 0) this.highlightTimer--;
     const p = this.player;
-    this.env.tick(this.dayTime, p.x, p.y + p.eyeHeight, p.z, this.world.biomeQuart, this.rand);
-    this.renderer.tick();
+    // Minecraft.tick: use delay, crosshair target, key bindings, then the world and the entities
+    if (this.rightClickDelay > 0) this.rightClickDelay--;
     if (this.locked && !this.ui.screen) {
       const e = p.look(), ey = p.y + p.eyeHeight;
       this.hit = this.clip(p.x, ey, p.z, e[0], e[1], e[2], 5.0);
-      this.interact();
-    } else this.hit = null;
+      this.handleKeybinds();
+    } else { this.hit = null; this.missTime = 10000; this.attackClicks = this.useClicks = this.pickClicks = 0; }
+    this.sim.tick();
+    this.effects.tick();
+    this.player.tick(this.input);
+    this.hand.tick(this.hotbar[this.slot], p.pitch, p.yaw);
+    if (this.highlightTimer > 0) this.highlightTimer--;
+    this.env.tick(this.dayTime, p.x, p.y + p.eyeHeight, p.z, this.world.biomeQuart, this.rand);
+    this.renderer.tick();
   }
   private frame(now: number) {
     requestAnimationFrame((t) => this.frame(t));
@@ -490,7 +542,14 @@ export class Game {
         roll = mul(translate(Math.sin(wd * Math.PI) * b * 0.5, -Math.abs(Math.cos(wd * Math.PI) * b), 0), mul(rotZ((Math.sin(wd * Math.PI) * b * 3 * Math.PI) / 180), rotX((Math.abs(Math.cos(wd * Math.PI - 0.2) * b) * 5 * Math.PI) / 180)));
       }
       const fm = p.fovModO + (p.fovMod - p.fovModO) * a;
-      frame = { x: ex, y: ey, z: ez, yaw: p.yaw, pitch: p.pitch, fov: this.options.fov * fm, partial: a, eyeFluid, waterVision: p.waterVision(), outline: this.locked && this.hit ? this.hit.boxes : null, underHorizon: ey - 63 < 0 && eyeFluid === 0, roll };
+      // Camera.modifyFovBasedOnDeathOrFluid: the view narrows inside water and lava (fov effect scale 1)
+      const fluidFov = eyeFluid ? 0.85714287 : 1;
+      // the crosshair target is picked again for every frame (GameRenderer.pick with the partial tick)
+      let outline: number[][] | null = null;
+      if (this.locked && !this.ui.screen) { const e = p.look(), fh = this.clip(ex, ey, ez, e[0], e[1], e[2], 5.0); outline = fh ? fh.boxes : null; }
+      frame = { x: ex, y: ey, z: ez, yaw: p.yaw, pitch: p.pitch, fov: this.options.fov * fm * fluidFov, partial: a, eyeFluid, waterVision: p.waterVision(), outline, underHorizon: ey - 63 < 0 && eyeFluid === 0, roll };
+      this.hand.build(a, viewRot(p.yaw, p.pitch), roll, p.pitch, p.yaw, w.getLight(Math.floor(ex), Math.floor(ey), Math.floor(ez)));
+      frame.handItems = this.hand.items; frame.handSkin = this.hand.skin; frame.handFov = 70 * fluidFov;
     }
     frame.time = this.gameTime;
     if (this.mode !== 'title') {

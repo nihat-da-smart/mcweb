@@ -70,14 +70,26 @@ export interface Frame {
   time?: number;
   /** camera relative geometry of this frame in the terrain vertex format (particles, falling blocks) */
   dynSolid?: DynBatch | null; dynTrans?: DynBatch | null;
+  /** first person arm (player skin) and held item (block atlas) in view space, drawn on top with their own projection */
+  handItems?: DynBatch | null; handSkin?: DynBatch | null; handFov?: number;
 }
 
 export class Renderer implements MeshSink {
   gl: WebGL2RenderingContext; atlas: Atlas; clouds: Clouds | null = null;
   setClouds(img: HTMLImageElement | null) { this.clouds = new Clouds(this.gl, img); }
+  private skinTex: WebGLTexture | null = null;
+  /** player skin for the first person arm (entity textures are not mipmapped) */
+  setSkin(img: HTMLImageElement | null) {
+    if (!img) return;
+    const gl = this.gl; this.skinTex = gl.createTexture()!;
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.skinTex); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  }
   private dynVao: WebGLVertexArrayObject | null = null; private dynBuf: WebGLBuffer | null = null; private dynCap = 0;
   /** draws a per-frame batch with the terrain program (which must be bound); culling is off because billboards have no fixed winding */
-  private drawDyn(b: DynBatch | null | undefined) {
+  private drawDyn(b: DynBatch | null | undefined, cull = false) {
     if (!b || !b.count) return;
     const gl = this.gl;
     if (!this.dynVao) {
@@ -93,7 +105,8 @@ export class Renderer implements MeshSink {
     if (data.byteLength > this.dynCap) { this.dynCap = b.f.byteLength; gl.bufferData(gl.ARRAY_BUFFER, this.dynCap, gl.DYNAMIC_DRAW); }
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
     gl.uniform3f(this.tu.uOffset, 0, 0, 0);
-    gl.disable(gl.CULL_FACE); gl.drawArrays(gl.TRIANGLES, 0, b.count); gl.enable(gl.CULL_FACE);
+    if (!cull) gl.disable(gl.CULL_FACE);
+    gl.drawArrays(gl.TRIANGLES, 0, b.count); gl.enable(gl.CULL_FACE);
     this.tris += b.count / 3;
   }
   private terrain: WebGLProgram; private tu: Record<string, WebGLUniformLocation | null>;
@@ -341,6 +354,16 @@ export class Renderer implements MeshSink {
       this.clouds.render(pv, env.get('visual/cloud_color', pt) as number[], env.get('visual/cloud_height', pt) as number, env.get('visual/cloud_fog_end_distance', pt) as number, f.x, f.y, f.z, (f.time ?? 0) + pt);
       gl.useProgram(this.terrain);
     }
+    // ---- first person hand (GameRenderer.render3dHud): fresh depth buffer, fixed field of view, geometry already in view space
+    if ((f.handItems && f.handItems.count) || (f.handSkin && f.handSkin.count)) {
+      gl.clear(gl.DEPTH_BUFFER_BIT);
+      gl.uniformMatrix4fv(this.tu.uProj, false, perspective(((f.handFov ?? 70) * Math.PI) / 180, w / h, 0.05, Math.max(rdBlocks * 4, 1024)));
+      gl.uniformMatrix4fv(this.tu.uView, false, ident());
+      gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.uniform1f(this.tu.uCutout, 0.1);
+      gl.activeTexture(gl.TEXTURE0);
+      this.drawDyn(f.handItems, true);
+      if (this.skinTex && f.handSkin && f.handSkin.count) { gl.bindTexture(gl.TEXTURE_2D, this.skinTex); this.drawDyn(f.handSkin); gl.bindTexture(gl.TEXTURE_2D, this.atlas.tex); }
+      gl.disable(gl.BLEND); gl.bindVertexArray(null);
+    }
   }
 }
-void ident;

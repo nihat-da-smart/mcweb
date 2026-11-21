@@ -1,0 +1,262 @@
+// First person arm and held item.
+// State follows FirstPersonHandsAndItems.tick, LivingEntity.SwingState, the view lag of LocalPlayer (xBob / yBob) and the
+// item swap ticker of Player. Poses follow FirstPersonHandsAndItemsRenderer. Geometry: the right arm of PlayerModel
+// (ModelPart.Cube), baked item models and the extruded sprites of ItemModelGenerator.
+// The output is view space geometry in the terrain vertex format, lit like the entity shader (two diffuse lights in world
+// space, times the light map at the player's eyes).
+import { DynBatch, lightWord } from './dynamic';
+import type { AssetsJson, DisplayTransform, StateModels } from '../shared/models';
+import { DIRS } from '../shared/stateinfo';
+import type { ItemData } from '../shared/itemdata';
+import type { Mat } from './gl';
+
+export interface Stack { id: string; count: number; }
+const DEG = Math.PI / 180;
+const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
+const nrm = (x: number, y: number, z: number): [number, number, number] => { const l = Math.hypot(x, y, z) || 1; return [x / l, y / l, z / l]; };
+// Lighting.DIFFUSE_LIGHT_0 / 1 (overworld)
+const L0 = nrm(0.2, 1.0, -0.7), L1 = nrm(-0.2, 1.0, 0.7);
+
+/** PoseStack: column major 4x4, every operation multiplies from the right */
+class Pose {
+  m = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]; private saved: number[][] = [];
+  reset() { this.m = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]; this.saved.length = 0; }
+  push() { this.saved.push(this.m.slice()); }
+  pop() { this.m = this.saved.pop()!; }
+  translate(x: number, y: number, z: number) { const m = this.m; for (let r = 0; r < 3; r++) m[12 + r] += m[r] * x + m[4 + r] * y + m[8 + r] * z; }
+  scale(x: number, y: number, z: number) { const m = this.m; for (let r = 0; r < 3; r++) { m[r] *= x; m[4 + r] *= y; m[8 + r] *= z; } }
+  /** rotation about a coordinate axis (0 x, 1 y, 2 z), angle in degrees */
+  rotate(axis: number, deg: number) {
+    if (deg === 0) return;
+    const a = deg * DEG, c = Math.cos(a), s = Math.sin(a), m = this.m, i = ((axis + 1) % 3) * 4, j = ((axis + 2) % 3) * 4;
+    for (let r = 0; r < 3; r++) { const p = m[i + r], q = m[j + r]; m[i + r] = p * c + q * s; m[j + r] = q * c - p * s; }
+  }
+  mul(b: ArrayLike<number>) {
+    const a = this.m, o = new Array(16);
+    for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+    this.m = o;
+  }
+  /** direction transformed by the normal matrix (inverse transpose of the upper 3x3), normalised */
+  normal(x: number, y: number, z: number): [number, number, number] {
+    const m = this.m, a0 = [m[0], m[1], m[2]], a1 = [m[4], m[5], m[6]], a2 = [m[8], m[9], m[10]];
+    const cr = (p: number[], q: number[]) => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+    const c0 = cr(a1, a2), c1 = cr(a2, a0), c2 = cr(a0, a1), det = a0[0] * c0[0] + a0[1] * c0[1] + a0[2] * c0[2], sg = det < 0 ? -1 : 1;
+    return nrm((c0[0] * x + c1[0] * y + c2[0] * z) * sg, (c0[1] * x + c1[1] * y + c2[1] * z) * sg, (c0[2] * x + c1[2] * y + c2[2] * z) * sg);
+  }
+}
+
+interface GQuad { p: number[]; uv: number[]; n: number[]; rgb: number[]; }
+interface GPart { quads: GQuad[]; fp: DisplayTransform | null; shift: number[] | null; }
+
+/** ModelPart.Cube: the six polygons of a box with the usual box unwrap, positions in model units (1/16 block) */
+function cube(texU: number, texV: number, x: number, y: number, z: number, w: number, h: number, d: number, grow: number, texW: number, texH: number): GQuad[] {
+  const x0 = x - grow, y0 = y - grow, z0 = z - grow, x1 = x + w + grow, y1 = y + h + grow, z1 = z + d + grow;
+  const t0 = [x0, y0, z0], t1 = [x1, y0, z0], t2 = [x1, y1, z0], t3 = [x0, y1, z0], l0 = [x0, y0, z1], l1 = [x1, y0, z1], l2 = [x1, y1, z1], l3 = [x0, y1, z1];
+  const u0 = texU, u1 = texU + d, u2 = texU + d + w, u22 = texU + d + w + w, u3 = texU + d + w + d, u4 = texU + d + w + d + w, v0 = texV, v1 = texV + d, v2 = texV + d + h;
+  // Polygon(vertices, u0, v0, u1, v1): the vertices get (u1, v0) (u0, v0) (u0, v1) (u1, v1)
+  const poly = (vs: number[][], a: number, b: number, c: number, e: number, n: number[]): GQuad => ({
+    p: vs.flatMap((v) => [v[0] / 16, v[1] / 16, v[2] / 16]), uv: [c / texW, b / texH, a / texW, b / texH, a / texW, e / texH, c / texW, e / texH], n, rgb: [1, 1, 1],
+  });
+  return [
+    poly([l1, l0, t0, t1], u1, v0, u2, v1, [0, -1, 0]), poly([t2, t3, l3, l2], u2, v1, u22, v0, [0, 1, 0]), poly([t0, l0, l3, t3], u0, v1, u1, v2, [-1, 0, 0]),
+    poly([t1, t0, t3, t2], u1, v1, u2, v2, [0, 0, -1]), poly([l1, t1, t2, l2], u2, v1, u3, v2, [1, 0, 0]), poly([l0, l1, l2, l3], u3, v1, u4, v2, [0, 0, 1]),
+  ];
+}
+// PlayerModel (wide arms): right_arm texOffs(40, 16) box(-3, -2, -2, 4, 12, 4) at offset(-5, 2, 0), right_sleeve texOffs(40, 32) grown by 0.25
+const ARM = [...cube(40, 16, -3, -2, -2, 4, 12, 4, 0, 64, 64), ...cube(40, 32, -3, -2, -2, 4, 12, 4, 0.25, 64, 64)];
+
+export class Hand {
+  /** held item geometry (block atlas) and arm geometry (player skin), rebuilt every frame */
+  items = new DynBatch(); skin = new DynBatch();
+  // FirstPersonHandsAndItems
+  private shown: Stack | null = null; private height = 0; private oHeight = 0;
+  // LivingEntity.SwingState (duration < 0: no swing)
+  private swingDur = -1; private swingTicks = 0; private anim = 0; private oAnim = 0;
+  // LocalPlayer view lag
+  private xBob = 0; private yBob = 0; private xBobO = 0; private yBobO = 0; private bobInit = false;
+  // Player
+  private swapTicker = 0; private last: Stack | null = null;
+  private pose = new Pose();
+  private geo = new Map<string, GPart[]>();
+  private alpha: Uint8ClampedArray | null = null; private alphaW = 0;
+
+  constructor(private assets: AssetsJson, private models: StateModels, private data: ItemData, atlasImg: HTMLImageElement | null) {
+    if (atlasImg) {
+      const c = document.createElement('canvas'); c.width = atlasImg.width; c.height = atlasImg.height;
+      const g = c.getContext('2d', { willReadFrequently: true })!; g.drawImage(atlasImg, 0, 0);
+      this.alpha = g.getImageData(0, 0, c.width, c.height).data; this.alphaW = c.width;
+    }
+  }
+
+  // ---------------- state
+  /** a new world: the hand starts lowered and empty, like a player who just joined */
+  reset() { this.shown = null; this.height = this.oHeight = 0; this.swingDur = -1; this.swingTicks = 0; this.anim = this.oAnim = 0; this.bobInit = false; this.swapTicker = 0; this.last = null; }
+  /** LivingEntity.swing with the main hand: refused during the first half of a running swing */
+  swing(duration = 6): boolean {
+    if (this.swingDur >= 0 && this.swingTicks <= Math.trunc(this.swingDur / 2) && this.swingTicks > 0) return false;
+    // a different swing description restarts the animation values, the same one keeps them so the motion wraps around
+    if (this.swingDur !== duration) { this.oAnim = 0; this.anim = 0; }
+    this.swingDur = duration; this.swingTicks = 0;
+    return true;
+  }
+  /** FirstPersonHandsAndItems.itemUsed: the item drops out of view and comes back up */
+  itemUsed() { this.height = 0; }
+  /** Player.resetAttackStrengthTicker (a swing that hit nothing) */
+  resetAttackStrength() { this.swapTicker = 0; }
+  /** once per game tick, after the input of that tick was handled */
+  tick(next: Stack | null, pitch: number, yaw: number) {
+    // LivingEntity.baseTick
+    this.oAnim = this.anim;
+    if (this.swingDur >= 0) {
+      if (this.swingDur > 0) this.anim = Math.min(this.swingTicks / this.swingDur, 1);
+      if (this.swingTicks++ > this.swingDur) { this.swingDur = -1; this.anim = 0; }
+    } else this.anim = 0;
+    // LocalPlayer.aiStep
+    if (!this.bobInit) { this.bobInit = true; this.xBob = pitch; this.yBob = yaw; }
+    this.xBobO = this.xBob; this.yBobO = this.yBob;
+    this.xBob += (pitch - this.xBob) * 0.5; this.yBob += (yaw - this.yBob) * 0.5;
+    // Player.tick: the swap ticker restarts when a different item is selected
+    this.swapTicker++;
+    if (!same(this.last, next)) { if ((this.last?.id ?? null) !== (next?.id ?? null)) this.swapTicker = 0; this.last = next ? { id: next.id, count: next.count } : null; }
+    // FirstPersonHandsAndItems.tick
+    this.oHeight = this.height;
+    if (same(this.shown, next) || (next !== null && this.assets.items?.[next.id]?.noSwap)) this.shown = next;
+    const scale = clamp((this.swapTicker + 1) / this.data.attackDelay(next?.id), 0, 1);
+    const target = this.shown !== next ? 0 : scale * scale * scale;
+    this.height += clamp(target - this.height, -0.4, 0.4);
+    if (this.height < 0.1) this.shown = next;
+  }
+
+  // ---------------- geometry
+  private opaque(tex: number, x: number, y: number): boolean {
+    const a = this.assets.atlas, s = a.size[tex];
+    if (x < 0 || y < 0 || x >= s || y >= s || !this.alpha) return false;
+    return this.alpha[((a.y[tex] + y) * this.alphaW + a.x[tex] + x) * 4 + 3] !== 0;
+  }
+  /** ItemModelGenerator.bakeExtrudedSprite: front, back and one side quad per pixel edge next to a transparent pixel */
+  private extrude(tex: number, rgb: number[], out: GQuad[]) {
+    const a = this.assets.atlas, S = a.size[tex], k = 16 / S;
+    const U = (u: number) => (a.x[tex] + (u / 16) * S) / a.width, V = (v: number) => (a.y[tex] + (v / 16) * S) / a.height;
+    // FaceInfo corner selection (0 = from, 1 = to) per face, uv corners (u0,v0) (u0,v1) (u1,v1) (u1,v0)
+    const INFO: Record<string, number[][]> = {
+      down: [[0, 0, 1], [0, 0, 0], [1, 0, 0], [1, 0, 1]], up: [[0, 1, 0], [0, 1, 1], [1, 1, 1], [1, 1, 0]], north: [[1, 1, 0], [1, 0, 0], [0, 0, 0], [0, 1, 0]],
+      south: [[0, 1, 1], [0, 0, 1], [1, 0, 1], [1, 1, 1]], west: [[0, 1, 0], [0, 0, 0], [0, 0, 1], [0, 1, 1]], east: [[1, 1, 1], [1, 0, 1], [1, 0, 0], [1, 1, 0]],
+    };
+    const quad = (face: string, f: number[], t: number[], u0: number, v0: number, u1: number, v1: number) => {
+      const P = INFO[face].map((c) => [(c[0] ? t[0] : f[0]) / 16, (c[1] ? t[1] : f[1]) / 16, (c[2] ? t[2] : f[2]) / 16]);
+      const e1 = [P[1][0] - P[0][0], P[1][1] - P[0][1], P[1][2] - P[0][2]], e2 = [P[2][0] - P[0][0], P[2][1] - P[0][1], P[2][2] - P[0][2]];
+      // the quad faces where its geometry points (FaceBakery.calculateFacing), not where it was declared
+      const g = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+      let best = 1, bv = 0; for (let i = 0; i < 6; i++) { const d = DIRS[i][0] * g[0] + DIRS[i][1] * g[1] + DIRS[i][2] * g[2]; if (d > bv) { bv = d; best = i; } }
+      // a tiny inset toward the centre keeps the edge texels from picking up the neighbouring sprite
+      const cu = (u0 + u1) / 2, cv = (v0 + v1) / 2, a0 = u0 + (cu - u0) * 0.002, a1 = u1 + (cu - u1) * 0.002, b0 = v0 + (cv - v0) * 0.002, b1 = v1 + (cv - v1) * 0.002;
+      out.push({ p: P.flat(), uv: [U(a0), V(b0), U(a0), V(b1), U(a1), V(b1), U(a1), V(b0)], n: [DIRS[best][0], DIRS[best][1], DIRS[best][2]], rgb });
+    };
+    quad('south', [0, 0, 7.5], [16, 16, 8.5], 0, 0, 16, 16);
+    quad('north', [0, 0, 7.5], [16, 16, 8.5], 16, 0, 0, 16);
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      if (!this.opaque(tex, x, y)) continue;
+      const u0 = (x + 0.1) * k, u1 = (x + 0.9) * k, va = (y + 0.1) * k, vb = (y + 0.9) * k, xs = x * k, xe = (x + 1) * k, ys = 16 - y * k, ye = 16 - (y + 1) * k;
+      if (!this.opaque(tex, x, y - 1)) quad('up', [xs, ys, 7.5], [xe, ys, 8.5], u0, va, u1, vb);
+      if (!this.opaque(tex, x, y + 1)) quad('down', [xs, ye, 7.5], [xe, ye, 8.5], u0, va, u1, vb);
+      if (!this.opaque(tex, x - 1, y)) quad('east', [xs, ys, 7.5], [xs, ye, 8.5], u0, vb, u1, va);
+      if (!this.opaque(tex, x + 1, y)) quad('west', [xe, ys, 7.5], [xe, ye, 8.5], u0, vb, u1, va);
+    }
+  }
+  private parts(id: string): GPart[] {
+    let g = this.geo.get(id);
+    if (g) return g;
+    g = [];
+    const item = this.assets.items?.[id];
+    for (const part of item?.parts ?? []) {
+      const model = this.assets.models[part.model]; if (!model) continue;
+      const quads: GQuad[] = [];
+      const tint = (i: number) => { const c = i >= 0 && i < part.tints.length ? part.tints[i] : -1; return c < 0 ? [1, 1, 1] : [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255]; };
+      if (model.layers && model.layers.length) {
+        model.layers.forEach((layer, li) => { const ti = this.models.tex(layer); if (ti >= 0) this.extrude(ti, tint(li), quads); });
+      } else if (model.elements.length) {
+        const baked = this.models.bake({ model: part.model, x: 0, y: 0, uvlock: false, weight: 1 });
+        for (const q of baked.quads) quads.push({ p: Array.from(q.p), uv: Array.from(q.uv), n: [DIRS[q.dir][0], DIRS[q.dir][1], DIRS[q.dir][2]], rgb: tint(q.tint) });
+      } else if (model.particle) {
+        // models drawn by special renderers (chests, banners, ...): a plain cube of the particle texture stands in for them
+        const ti = this.models.tex(model.particle);
+        if (ti >= 0) {
+          const [u0, v0, u1, v1] = this.models.tileUV(ti), uv = [u0, v0, u0, v1, u1, v1, u1, v0];
+          const F: [number[][], number[]][] = [
+            [[[0, 0, 1], [0, 0, 0], [1, 0, 0], [1, 0, 1]], [0, -1, 0]], [[[0, 1, 0], [0, 1, 1], [1, 1, 1], [1, 1, 0]], [0, 1, 0]], [[[1, 1, 0], [1, 0, 0], [0, 0, 0], [0, 1, 0]], [0, 0, -1]],
+            [[[0, 1, 1], [0, 0, 1], [1, 0, 1], [1, 1, 1]], [0, 0, 1]], [[[0, 1, 0], [0, 0, 0], [0, 0, 1], [0, 1, 1]], [-1, 0, 0]], [[[1, 1, 1], [1, 0, 1], [1, 0, 0], [1, 1, 0]], [1, 0, 0]],
+          ];
+          for (const [P, n] of F) quads.push({ p: P.flat(), uv, n, rgb: [1, 1, 1] });
+        }
+      }
+      // special models keep the display transform of blocks when their base model has none
+      const fp = model.fp ?? (model.elements.length || (model.layers && model.layers.length) ? null : { r: [0, 45, 0], t: [0, 0, 0], s: [0.4, 0.4, 0.4] });
+      g.push({ quads, fp, shift: part.shift });
+    }
+    this.geo.set(id, g); return g;
+  }
+
+  private emit(out: DynBatch, quads: GQuad[], view: Mat, light: number) {
+    const m = this.pose.m;
+    for (const q of quads) {
+      // normal in world space: the pose works in view space, the lights are fixed in the world
+      const nv = this.pose.normal(q.n[0], q.n[1], q.n[2]);
+      const nx = view[0] * nv[0] + view[1] * nv[1] + view[2] * nv[2], ny = view[4] * nv[0] + view[5] * nv[1] + view[6] * nv[2], nz = view[8] * nv[0] + view[9] * nv[1] + view[10] * nv[2];
+      const l = Math.min(1, (Math.max(0, L0[0] * nx + L0[1] * ny + L0[2] * nz) + Math.max(0, L1[0] * nx + L1[1] * ny + L1[2] * nz)) * 0.6 + 0.4);
+      const r = Math.round(q.rgb[0] * l * 255), g = Math.round(q.rgb[1] * l * 255), b = Math.round(q.rgb[2] * l * 255), color = ((255 << 24) | (b << 16) | (g << 8) | r) >>> 0;
+      for (const k of [0, 1, 2, 0, 2, 3]) {
+        const x = q.p[k * 3], y = q.p[k * 3 + 1], z = q.p[k * 3 + 2];
+        out.vert(m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14], q.uv[k * 2], q.uv[k * 2 + 1], color, light);
+      }
+    }
+  }
+  /** SwingState.getAnimation */
+  private attack(partial: number): number { return this.anim >= this.oAnim ? this.oAnim + (this.anim - this.oAnim) * partial : this.oAnim + (this.anim + 1 - this.oAnim) * partial; }
+
+  /**
+   * Fills the batches for one frame. `view` is the camera rotation (world to view, without view bobbing), `bob` the view
+   * bobbing matrix or null, `light` the packed world light at the player's eyes.
+   */
+  build(partial: number, view: Mat, bob: Mat | null, pitch: number, yaw: number, light: number) {
+    this.items.reset(); this.skin.reset();
+    const P = this.pose, lw = lightWord(light); P.reset();
+    if (bob) P.mul(bob);
+    P.rotate(0, (pitch - (this.xBobO + (this.xBob - this.xBobO) * partial)) * 0.1);
+    P.rotate(1, (yaw - (this.yBobO + (this.yBob - this.yBobO) * partial)) * 0.1);
+    const attack = this.attack(partial), sq = Math.sqrt(attack), st = this.shown;
+    const inv = (st ? this.assets.items?.[st.id]?.swapScale ?? 1 : 1) * (1 - (this.oHeight + (this.height - this.oHeight) * partial));
+    if (!st) {
+      // renderPlayerArm
+      P.translate(-0.3 * Math.sin(sq * Math.PI) + 0.64000005, 0.4 * Math.sin(sq * Math.PI * 2) + -0.6 + inv * -0.6, -0.4 * Math.sin(attack * Math.PI) + -0.71999997);
+      P.rotate(1, 45);
+      P.rotate(1, Math.sin(sq * Math.PI) * 70);
+      P.rotate(2, Math.sin(attack * attack * Math.PI) * -20);
+      P.translate(-1, 3.6, 3.5);
+      P.rotate(2, 120); P.rotate(0, 200); P.rotate(1, -135);
+      P.translate(5.6, 0, 0);
+      // AvatarRenderer.renderHand: the arm part at its default pose with zRot 0.1
+      P.translate(-5 / 16, 2 / 16, 0); P.rotate(2, 0.1 / DEG);
+      this.emit(this.skin, ARM, view, lw);
+      return;
+    }
+    // applyItemArmTransform, swingArm (translation, then applyItemArmAttackTransform)
+    P.translate(0.56, -0.52 + inv * -0.6, -0.72);
+    if (this.swingDur >= 0 || attack > 0) {
+      P.translate(-0.4 * Math.sin(sq * Math.PI), 0.2 * Math.sin(sq * Math.PI * 2), -0.2 * Math.sin(attack * Math.PI));
+      P.rotate(1, 45 + Math.sin(attack * attack * Math.PI) * -20);
+      const xz = Math.sin(sq * Math.PI);
+      P.rotate(2, xz * -20); P.rotate(0, xz * -80); P.rotate(1, -45);
+    }
+    for (const part of this.parts(st.id)) {
+      P.push();
+      const d = part.fp;
+      // ItemTransform.apply, then the layer's local transformation
+      if (d) { P.translate(clamp(d.t[0] / 16, -5, 5), clamp(d.t[1] / 16, -5, 5), clamp(d.t[2] / 16, -5, 5)); P.rotate(0, d.r[0]); P.rotate(1, d.r[1]); P.rotate(2, d.r[2]); P.scale(d.s[0], d.s[1], d.s[2]); }
+      P.translate(-0.5, -0.5, -0.5);
+      if (part.shift) P.translate(part.shift[0], part.shift[1], part.shift[2]);
+      this.emit(this.items, part.quads, view, lw);
+      P.pop();
+    }
+  }
+}
+function same(a: Stack | null, b: Stack | null): boolean { return a === b || (a !== null && b !== null && a.id === b.id && a.count === b.count); }

@@ -71,6 +71,7 @@ execFileSync(java, ['-cp', [path.join(root, 'tools/java'), ...jars].join(path.de
 // ---- 4. bundles
 const run = (script, ...args) => execFileSync(process.execPath, [path.join(root, 'tools', script), ...args], { cwd: root, stdio: 'inherit' });
 run('build-blocks.mjs', reports);
+run('build-items.mjs', reports);
 run('build-worldgen.mjs', clientDir, reports);
 run('build-assets.mjs', clientDir);
 run('build-ui.mjs', clientDir);

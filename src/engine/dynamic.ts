@@ -19,7 +19,7 @@ export class DynBatch {
 }
 const pack = (r: number, g: number, b: number, a: number) => ((Math.min(255, Math.max(0, Math.round(a * 255))) << 24) | (Math.min(255, Math.max(0, Math.round(b * 255))) << 16) | (Math.min(255, Math.max(0, Math.round(g * 255))) << 8) | Math.min(255, Math.max(0, Math.round(r * 255)))) >>> 0;
 /** light word from a packed world light value (sky << 4 | block), or full sky light when unknown */
-const lightWord = (l: number) => (l < 0 ? 240 << 8 : ((l & 15) * 16) | (((l >> 4) & 15) * 16) << 8);
+export const lightWord = (l: number) => (l < 0 ? 240 << 8 : ((l & 15) * 16) | (((l >> 4) & 15) * 16) << 8);
 
 export interface Reader { getState(x: number, y: number, z: number): number; getLight(x: number, y: number, z: number): number; }
 

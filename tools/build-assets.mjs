@@ -80,9 +80,13 @@ const items = {}; let tabs = [];
   const dir = path.join(mc, 'items');
   for (const f of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
     if (!f.endsWith('.json')) continue;
-    const id = f.slice(0, -5), parts = pick(readJson(path.join(dir, f)).model, null), d = dump.items[id] || [null, 64, id];
+    const def = readJson(path.join(dir, f));
+    const id = f.slice(0, -5), parts = pick(def.model, null), d = dump.items[id] || [null, 64, id];
     for (const p of parts) modelNames.add(p.model);
     items[id] = { parts, block: d[0], stack: d[1], name: d[2] };
+    // ClientItem.Properties: first person swap animation settings
+    if (def.hand_animation_on_swap === false) items[id].noSwap = true;
+    if (typeof def.swap_animation_scale === 'number' && def.swap_animation_scale !== 1) items[id].swapScale = def.swap_animation_scale;
   }
 }
 for (const n of modelNames) { const r = resolve(n); models[n] = r; for (const e of r.elements) for (const f of Object.values(e.faces)) if (f.tex) texNames.add(f.tex); if (r.particle) texNames.add(r.particle); for (const l of r.layers || []) texNames.add(l); }
@@ -160,5 +164,8 @@ for (const n of ['grass', 'foliage', 'dry_foliage']) { const p = path.join(mc, '
   }
   const clouds = path.join(mc, 'textures/environment/clouds.png');
   if (fs.existsSync(clouds)) fs.copyFileSync(clouds, path.join(out, 'clouds.png'));
+  // default player skin for the first person arm
+  const skin = path.join(mc, 'textures/entity/player/wide/steve.png');
+  if (fs.existsSync(skin)) fs.copyFileSync(skin, path.join(out, 'skin.png'));
 }
 console.log(`assets: blockstates=${Object.keys(blockstates).length} models=${Object.keys(models).length} textures=${list.length} atlas=${atlas.width}x${atlas.height} animated=${anims.length}`);
