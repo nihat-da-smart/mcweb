@@ -22,7 +22,13 @@ assets folder when it finds one. To name the folder (or a zip of it) yourself, p
 
     npm run setup -- path/to/client-26.3.jar path/to/server-26.3.jar path/to/assets
 
-Run setup again after updating this folder: the generated data format changes between versions.
+Run setup again after updating this folder: the generated data format changes between versions. It
+remembers the files it used, so after an update this is enough:
+
+    npm run setup
+
+(Without arguments and without a previous run it looks for `server.jar` next to this folder and in Downloads
+and Desktop, and for the client jar of the same version in the launcher's `versions` folder.)
 
 ## Controls
 

@@ -1,4 +1,5 @@
 // usage: npm run setup -- path/to/client.jar path/to/server.jar [path/to/assets folder or assets.zip]
+//    or: npm run setup          (uses the files of the last setup, or looks for them in the usual places)
 // Builds everything under public/ from your own game files (nothing from the game ships with this project):
 //   1. extracts assets/ and data/ from the client jar
 //   2. runs the server jar's data generator for the block and biome reports
@@ -13,10 +14,31 @@ import path from 'node:path';
 import { unzipSync } from 'fflate';
 import { execFileSync, spawnSync } from 'node:child_process';
 
-const [clientJar, serverJar, assetsArg] = process.argv.slice(2).map((p) => path.resolve(p));
-if (!clientJar || !serverJar) { console.error('usage: npm run setup -- path/to/client.jar path/to/server.jar [assets folder or zip]'); process.exit(1); }
-for (const f of [clientJar, serverJar, assetsArg]) if (f && !fs.existsSync(f)) { console.error('file not found: ' + f); process.exit(1); }
 const root = process.cwd(), cache = path.join(root, '.cache'), clientDir = path.join(cache, 'client'), serverDir = path.join(cache, 'server'), pub = path.join(root, 'public');
+const home = os.homedir(), memoFile = path.join(cache, 'setup.json');
+// the launcher's game folder on macOS, Linux and Windows
+const launcherDirs = [path.join(home, 'Library/Application Support/minecraft'), path.join(home, '.minecraft'), path.join(process.env.APPDATA || home, '.minecraft')];
+let [clientJar, serverJar, assetsArg] = process.argv.slice(2).map((p) => path.resolve(p));
+if (!clientJar && !serverJar) {
+  // no arguments: the files the last setup used, or else a look in the usual places
+  let last = {}; try { last = JSON.parse(fs.readFileSync(memoFile, 'utf8')); } catch { /* first run */ }
+  const first = (list) => list.find((f) => f && fs.existsSync(f));
+  serverJar = first([last.serverJar, path.join(root, 'server.jar'), path.join(root, '..', 'server.jar'), path.join(home, 'Downloads/server.jar'), path.join(home, 'Desktop/server.jar')]);
+  let id = null;
+  if (serverJar) { try { id = JSON.parse(new TextDecoder().decode(unzipSync(new Uint8Array(fs.readFileSync(serverJar)), { filter: (f) => f.name === 'version.json' })['version.json'])).id; } catch { /* not a server jar */ } }
+  const clients = [last.clientJar];
+  if (id) for (const d of launcherDirs) clients.push(path.join(d, 'versions', id, id + '.jar'));
+  if (id) for (const d of [root, path.join(root, '..'), path.join(home, 'Downloads'), path.join(home, 'Desktop')]) clients.push(path.join(d, id + '.jar'), path.join(d, 'client.jar'));
+  clientJar = first(clients);
+  assetsArg = first([last.assets]);
+  if (!clientJar || !serverJar) {
+    console.error('could not find ' + (!serverJar ? 'server.jar' : 'the client jar' + (id ? ' of version ' + id : '')) + ' by itself.');
+    console.error('usage: npm run setup -- path/to/client.jar path/to/server.jar [assets folder or zip]');
+    process.exit(1);
+  }
+  console.log('client jar: ' + clientJar + '\nserver jar: ' + serverJar);
+} else if (!clientJar || !serverJar) { console.error('usage: npm run setup -- path/to/client.jar path/to/server.jar [assets folder or zip]'); process.exit(1); }
+for (const f of [clientJar, serverJar, assetsArg]) if (f && !fs.existsSync(f)) { console.error('file not found: ' + f); process.exit(1); }
 
 // ---- Java
 function javaVersion(bin) {
@@ -28,7 +50,7 @@ function findJava() {
   if (process.env.JAVA_HOME) cands.push(path.join(process.env.JAVA_HOME, 'bin', exe));
   cands.push('java');
   // runtimes installed by the Minecraft launcher
-  const home = os.homedir(), roots = [
+  const roots = [
     path.join(home, 'Library/Application Support/minecraft/runtime'), path.join(home, '.minecraft/runtime'),
     path.join(process.env.APPDATA || '', '.minecraft/runtime'), path.join(process.env.LOCALAPPDATA || '', 'Packages/Microsoft.4297127D64EC6_8wekyb3d8bbwe/LocalCache/Local/runtime'),
     'C:/Program Files (x86)/Minecraft Launcher/runtime',
@@ -87,9 +109,11 @@ run('build-entities.mjs', clientDir);
 
 // ---- 5. sounds and panorama (optional): these live in the launcher's assets folder, not in the jar
 {
-  const home = os.homedir();
-  const guesses = [path.join(home, 'Library/Application Support/minecraft/assets'), path.join(home, '.minecraft/assets'), path.join(process.env.APPDATA || '', '.minecraft/assets')];
+  // the launcher's own folder, or a copy of it next to this project or on the desktop
+  const guesses = [...launcherDirs.map((d) => path.join(d, 'assets')), path.join(root, '..', 'assets'), path.join(root, 'assets'), path.join(home, 'Desktop/assets'), path.join(home, 'Downloads/assets')];
   const assets = assetsArg || guesses.find((g) => fs.existsSync(path.join(g, 'indexes')));
+  // remembered for the next run without arguments (after an update)
+  try { fs.mkdirSync(cache, { recursive: true }); fs.writeFileSync(memoFile, JSON.stringify({ clientJar, serverJar, assets: assets ?? null })); } catch { /* not important */ }
   if (assets) { console.log('copying sounds from ' + assets); try { run('build-sounds.mjs', assets); } catch (e) { console.warn('sounds were skipped: ' + e.message); } }
   else console.log('no launcher assets folder found: the game will run without sound and with a live world behind the title screen.\n  (pass the assets folder or a zip of it as the third argument to add them)');
 }
