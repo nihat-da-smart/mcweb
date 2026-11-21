@@ -36,10 +36,14 @@ export class Inventory {
   static readonly SIZE = 41;
   items: (ItemStack | null)[] = new Array(Inventory.SIZE).fill(null);
   selected = 0;
+  /** the hand whose item is being used: 0 the selected hotbar slot, 1 the off hand (set while Minecraft.startUseItem tries each hand) */
+  hand = 0;
   /** slots whose stack grew recently: ticks left of the pop animation */
   popTime = new Int8Array(Inventory.SIZE);
   constructor(private it: Items, private infinite: () => boolean) {}
-  get held(): ItemStack | null { return this.items[this.selected]; }
+  /** the slot of the hand in use */
+  get heldSlot(): number { return this.hand === 1 ? 40 : this.selected; }
+  get held(): ItemStack | null { return this.items[this.heldSlot]; }
   private hasSpace(slot: ItemStack | null, s: ItemStack): boolean { return !!slot && this.it.same(slot, s) && this.it.maxStack(slot.id) > 1 && slot.count < this.it.maxStack(slot.id); }
   /** Inventory.getFreeSlot: the main 36 slots only */
   freeSlot(): number { for (let i = 0; i < 36; i++) if (!this.items[i]) return i; return -1; }

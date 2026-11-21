@@ -59,7 +59,7 @@ export class Mobs {
         const gs = Math.min(Math.max((g.gameTime - 72000) / 1440000, 0), 1) * 0.25, moon = MOON_BRIGHTNESS[Math.max(0, MOON_PHASES.indexOf(g.env.get('visual/moon_phase', 1)))];
         return 2 * (0.75 + gs + Math.min(Math.max(moon * 0.25, 0), gs));
       },
-      ignitePlayer: (seconds) => { const v = sv(); if (!v.creative) v.fireTicks = Math.max(v.fireTicks, seconds * 20); },
+      ignitePlayer: (seconds) => { const v = sv(); if (!v.invulnerable) v.fireTicks = Math.max(v.fireTicks, seconds * 20); },
       canSeeSky: (x, y, z) => { for (let yy = y + 1, top = g.world.topY(x, z); yy <= top; yy++) { const s = g.world.getState(x, yy, z); if (info.opacity[s] > 0 || (info.fluid[s] & 3)) return false; } return true; },
       monstersBurn: () => !!g.env.get('gameplay/monsters_burn', 1),
     };
@@ -78,6 +78,8 @@ export class Mobs {
     return c;
   }
   clear() { this.list = []; }
+  /** the kinds of mob that exist here (what /summon and entity selectors accept) */
+  types(): string[] { return Object.keys(this.defs); }
   /** climate of the farm animal variants at a position */
   private climate(x: number, y: number, z: number): string {
     const w = this.game.world, name = (w.biomeNames[w.biomeQuart(x >> 2, y >> 2, z >> 2)] ?? '').replace('minecraft:', '');
@@ -161,7 +163,7 @@ export class Mobs {
   // ---------------- tick
   tick() {
     const g = this.game, p = g.player, sv = g.survival, pl = this.player;
-    pl.x = p.x; pl.y = p.y; pl.z = p.z; pl.eyeY = p.y + p.eyeHeight; pl.yaw = p.yaw; pl.pitch = p.pitch; pl.alive = !sv.dead; pl.creative = sv.creative;
+    pl.x = p.x; pl.y = p.y; pl.z = p.z; pl.eyeY = p.y + p.eyeHeight; pl.yaw = p.yaw; pl.pitch = p.pitch; pl.alive = !sv.dead; pl.creative = sv.invulnerable;
     pl.held = sv.inv.held?.id ?? null; pl.offhand = sv.inv.items[40]?.id ?? null; pl.sneaking = p.crouching;
     if (this.attackTicker < 100) this.attackTicker++;
     const range = g.simulationDistance * 16, pb = p.box();
@@ -204,13 +206,14 @@ export class Mobs {
   private counts: Record<string, number> = { monster: 0, creature: 0 };
   private naturalSpawn() {
     const g = this.game, w = g.world, p = g.player, pcx = Math.floor(p.x / 16), pcz = Math.floor(p.z / 16), counts = this.counts;
-    if (g.survival.dead) return;
+    // game rule spawn_mobs; a spectator does not count as a player mobs spawn around
+    if (g.survival.dead || !g.rules.spawnMobs || g.survival.spectator) return;
     // NaturalSpawner.createState: every mob in a loaded chunk counts against the cap of its category
     counts.monster = 0; counts.creature = 0;
     for (const m of this.list) if (m.alive && w.isLoaded(Math.floor(m.x), Math.floor(m.z))) counts[m.def.monster ? 'monster' : 'creature']++;
     // the persistent categories (animals) only get a turn every 400 ticks
     const cats: string[] = [];
-    if (counts.monster < Mobs.CAPS.monster) cats.push('monster');
+    if (counts.monster < Mobs.CAPS.monster && g.rules.spawnMonsters) cats.push('monster');
     if (g.gameTime % 400 === 0 && counts.creature < Mobs.CAPS.creature) cats.push('creature');
     if (!cats.length) return;
     // ChunkMap.collectSpawningChunks: ticking chunks within 8 chunks whose centre is less than 128 blocks from the player, in random order
@@ -330,10 +333,11 @@ export class Mobs {
     const p = g.player;
     if (!sv.dead) {
       const h = hit(p.x, p.y, p.z, p.y + p.eyeHeight, p.box());
-      if (h) { sv.hurt('explosion', h[0], source?.def.type ?? null); if (!(sv.creative && p.flying)) { p.vx += h[1]; p.vy += h[2]; p.vz += h[3]; } }
+      if (h) { sv.hurt('explosion', h[0], source?.def.type ?? null); if (!(sv.invulnerable && p.flying)) { p.vx += h[1]; p.vy += h[2]; p.vz += h[3]; } }
     }
-    // interactWithBlocks: in random order every block drops its loot (thinned out by the blast) and turns to air
-    const list = [...blown.values()];
+    // interactWithBlocks: in random order every block drops its loot (thinned out by the blast) and turns to air.
+    // ExplosionInteraction.MOB: without the game rule mob_griefing a mob's explosion leaves the blocks alone
+    const list = source && !g.rules.mobGriefing ? [] : [...blown.values()];
     for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)), t = list[i]; list[i] = list[j]; list[j] = t; }
     const drops: { stack: ItemStack; pos: number[] }[] = [];
     for (const pos of list) {
@@ -414,7 +418,7 @@ export class Mobs {
     }
     if (m.def.type === 'cow' && held?.id === 'bucket' && !m.baby) {
       g.sounds.play('entity.cow.milk', 1, 1, [m.x, m.y, m.z]);
-      if (!sv.creative) { sv.consumeHeld(); const milk: ItemStack = { id: 'milk_bucket', count: 1 }; if (!sv.inv.held) sv.inv.items[sv.inv.selected] = milk; else if (!sv.inv.add(milk)) sv.throwItem(milk); }
+      if (!sv.creative) { sv.consumeHeld(); const milk: ItemStack = { id: 'milk_bucket', count: 1 }; if (!sv.inv.held) sv.inv.items[sv.inv.heldSlot] = milk; else if (!sv.inv.add(milk)) sv.throwItem(milk); }
       return true;
     }
     if (m.interact(held?.id ?? null)) { if (!sv.creative) sv.consumeHeld(); return true; }

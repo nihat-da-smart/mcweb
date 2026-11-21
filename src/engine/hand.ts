@@ -17,7 +17,7 @@ const DEG = Math.PI / 180;
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 
 interface GQuad { p: number[]; uv: number[]; n: number[]; rgb: number[]; }
-interface GPart { quads: GQuad[]; fp: DisplayTransform | null; gnd: DisplayTransform | null; shift: number[] | null; /** entity texture and draw mode of a special model (the block atlas otherwise) */ tex?: string; mode?: number; }
+interface GPart { quads: GQuad[]; fp: DisplayTransform | null; /** first person left hand, third person right and left hand */ fpl: DisplayTransform | null; tp: DisplayTransform | null; tpl: DisplayTransform | null; gnd: DisplayTransform | null; shift: number[] | null; /** entity texture and draw mode of a special model (the block atlas otherwise) */ tex?: string; mode?: number; }
 const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 
 /** ModelPart.Cube: the six polygons of a box with the usual box unwrap, positions in model units (1/16 block) */
@@ -42,10 +42,11 @@ export class Hand {
   items = new DynBatch(); skin = new DynBatch(); /** held special models (entity textures) */ entity = new EntityBatches();
   /** the block entity model of an item with a special renderer, if there is one */
   special: ((id: string) => { tex: string; mode: number; quads: GQuad[] }[] | null) | null = null;
-  // FirstPersonHandsAndItems
+  // FirstPersonHandsAndItems: the visible item of the main hand and of the off hand, and how far each is raised
   private shown: Stack | null = null; private height = 0; private oHeight = 0;
-  // LivingEntity.SwingState (duration < 0: no swing)
-  private swingDur = -1; private swingTicks = 0; private anim = 0; private oAnim = 0;
+  private shownOff: Stack | null = null; private heightOff = 0; private oHeightOff = 0;
+  // LivingEntity.SwingState (duration < 0: no swing) and the hand that swings (0 main, 1 off)
+  private swingDur = -1; private swingTicks = 0; private anim = 0; private oAnim = 0; swingHand = 0;
   // LocalPlayer view lag
   private xBob = 0; private yBob = 0; private xBobO = 0; private yBobO = 0; private bobInit = false;
   // Player
@@ -64,21 +65,23 @@ export class Hand {
 
   // ---------------- state
   /** a new world: the hand starts lowered and empty, like a player who just joined */
-  reset() { this.shown = null; this.height = this.oHeight = 0; this.swingDur = -1; this.swingTicks = 0; this.anim = this.oAnim = 0; this.bobInit = false; this.swapTicker = 0; this.last = null; }
-  /** LivingEntity.swing with the main hand: refused during the first half of a running swing */
-  swing(duration = 6): boolean {
+  reset() { this.shown = null; this.height = this.oHeight = 0; this.shownOff = null; this.heightOff = this.oHeightOff = 0; this.swingDur = -1; this.swingTicks = 0; this.anim = this.oAnim = 0; this.swingHand = 0; this.bobInit = false; this.swapTicker = 0; this.last = null; }
+  /** LivingEntity.swing: refused during the first half of a running swing */
+  swing(duration = 6, hand = 0): boolean {
     if (this.swingDur >= 0 && this.swingTicks <= Math.trunc(this.swingDur / 2) && this.swingTicks > 0) return false;
     // a different swing description restarts the animation values, the same one keeps them so the motion wraps around
-    if (this.swingDur !== duration) { this.oAnim = 0; this.anim = 0; }
-    this.swingDur = duration; this.swingTicks = 0;
+    if (this.swingDur !== duration || this.swingHand !== hand) { this.oAnim = 0; this.anim = 0; }
+    this.swingDur = duration; this.swingTicks = 0; this.swingHand = hand;
     return true;
   }
+  /** the swing as the player model shows it: progress 0..1 at a partial tick and the swinging hand */
+  swingProgress(partial: number): number { return this.swingDur >= 0 || this.anim > 0 || this.oAnim > 0 ? this.attack(partial) : 0; }
   /** FirstPersonHandsAndItems.itemUsed: the item drops out of view and comes back up */
-  itemUsed() { this.height = 0; }
+  itemUsed(hand = 0) { if (hand === 0) this.height = 0; else this.heightOff = 0; }
   /** Player.resetAttackStrengthTicker (a swing that hit nothing) */
   resetAttackStrength() { this.swapTicker = 0; }
   /** once per game tick, after the input of that tick was handled */
-  tick(next: Stack | null, pitch: number, yaw: number) {
+  tick(next: Stack | null, pitch: number, yaw: number, nextOff: Stack | null = null) {
     // LivingEntity.baseTick
     this.oAnim = this.anim;
     if (this.swingDur >= 0) {
@@ -99,6 +102,11 @@ export class Hand {
     const target = this.shown !== next ? 0 : scale * scale * scale;
     this.height += clamp(target - this.height, -0.4, 0.4);
     if (this.height < 0.1) this.shown = next;
+    // the off hand: no attack cooldown, it only drops while its item changes
+    this.oHeightOff = this.heightOff;
+    if (same(this.shownOff, nextOff) || (nextOff !== null && this.assets.items?.[nextOff.id]?.noSwap)) this.shownOff = nextOff;
+    this.heightOff += clamp((this.shownOff !== nextOff ? 0 : 1) - this.heightOff, -0.4, 0.4);
+    if (this.heightOff < 0.1) this.shownOff = nextOff;
   }
 
   // ---------------- geometry
@@ -153,12 +161,16 @@ export class Hand {
         for (const q of baked.quads) quads.push({ p: Array.from(q.p), uv: Array.from(q.uv), n: [DIRS[q.dir][0], DIRS[q.dir][1], DIRS[q.dir][2]], rgb: tint(q.tint) });
       }
       // special models keep the display transform of blocks when their base model has none
-      const fp = model.fp ?? (model.elements.length || (model.layers && model.layers.length) ? null : { r: [0, 45, 0], t: [0, 0, 0], s: [0.4, 0.4, 0.4] });
+      const plain = !!(model.elements.length || (model.layers && model.layers.length));
+      const fp = model.fp ?? (plain ? null : { r: [0, 45, 0], t: [0, 0, 0], s: [0.4, 0.4, 0.4] });
+      // ItemTransforms: a model without a left hand transform uses the right one (both are mirrored when applied)
+      const fpl = model.fpl ?? (model.fp || plain ? fp : { r: [0, 225, 0], t: [0, 0, 0], s: [0.4, 0.4, 0.4] });
+      const tp = model.tp ?? (plain ? null : { r: [75, 45, 0], t: [0, 2.5, 0], s: [0.375, 0.375, 0.375] }), tpl = model.tpl ?? tp;
       // dropped items: special models lie like blocks do
       const gnd = model.gnd ?? (model.elements.length || (model.layers && model.layers.length) ? null : { r: [0, 0, 0], t: [0, 3, 0], s: [0.25, 0.25, 0.25] });
       // models drawn by special renderers (chests, banners, heads...): the block entity model with its own texture
       const sp = part.special && this.special ? this.special(id) : null;
-      if (sp) { for (const grp of sp) g.push({ quads: grp.quads, fp, gnd, shift: part.shift, tex: grp.tex, mode: grp.mode }); continue; }
+      if (sp) { for (const grp of sp) g.push({ quads: grp.quads, fp, fpl, tp, tpl, gnd, shift: part.shift, tex: grp.tex, mode: grp.mode }); continue; }
       if (!quads.length && model.particle) {
         // other special models (shields, tridents...): a plain cube of the particle texture stands in for them
         const ti = this.models.tex(model.particle);
@@ -171,7 +183,7 @@ export class Hand {
           for (const [P, n] of F) quads.push({ p: P.flat(), uv, n, rgb: [1, 1, 1] });
         }
       }
-      g.push({ quads, fp, gnd, shift: part.shift });
+      g.push({ quads, fp, fpl, tp, tpl, gnd, shift: part.shift });
     }
     this.geo.set(id, g); return g;
   }
@@ -191,7 +203,27 @@ export class Hand {
     }
   }
   private bounds = new Map<string, [number, number]>();
-  private applyDisplay(d: DisplayTransform | null) { const P = this.pose; if (d) { P.translate(clamp(d.t[0] / 16, -5, 5), clamp(d.t[1] / 16, -5, 5), clamp(d.t[2] / 16, -5, 5)); P.rotate(0, d.r[0]); P.rotate(1, d.r[1]); P.rotate(2, d.r[2]); P.scale(d.s[0], d.s[1], d.s[2]); } }
+  /** ItemTransform.apply; for a left hand the x translation and the y and z rotations change their sign */
+  private applyDisplay(d: DisplayTransform | null, left = false, P: Pose = this.pose) {
+    if (!d) return;
+    const m = left ? -1 : 1;
+    P.translate(m * clamp(d.t[0] / 16, -5, 5), clamp(d.t[1] / 16, -5, 5), clamp(d.t[2] / 16, -5, 5)); P.rotate(0, d.r[0]); P.rotate(1, m * d.r[1]); P.rotate(2, m * d.r[2]);
+    P.scale(clamp(d.s[0], -4, 4), clamp(d.s[1], -4, 4), clamp(d.s[2], -4, 4));
+  }
+  /**
+   * ItemInHandLayer: the item a model holds, in the pose of that model's hand. `left` picks the left hand transform.
+   * The quads go to `out` (block atlas) or `entityOut` (special models) in world space relative to the camera.
+   */
+  emitHeld(P: Pose, out: DynBatch, entityOut: EntityBatches | null, id: string, left: boolean, light: number) {
+    const keep = this.pose; this.pose = P;
+    const lw = lightWord(light);
+    for (const part of this.parts(id)) {
+      P.push(); this.applyDisplay(left ? part.tpl : part.tp, left, P); P.translate(-0.5, -0.5, -0.5); if (part.shift) P.translate(part.shift[0], part.shift[1], part.shift[2]);
+      if (!part.tex) this.emit(out, part.quads, IDENTITY, lw); else if (entityOut) this.emit(entityOut.get(part.tex, part.mode ?? 0), part.quads, IDENTITY, lw);
+      P.pop();
+    }
+    this.pose = keep;
+  }
   /** ItemStackRenderState.getModelBoundingBox for the ground transform: lowest point and depth of the model */
   private groundBounds(id: string): [number, number] {
     let b = this.bounds.get(id); if (b) return b;
@@ -230,7 +262,8 @@ export class Hand {
 
   /**
    * Fills the batches for one frame. `view` is the camera rotation (world to view, without view bobbing), `bob` the view
-   * bobbing matrix or null, `light` the packed world light at the player's eyes.
+   * bobbing matrix or null, `light` the packed world light at the player's eyes, `use` the item use in progress as
+   * [ticks left, ticks in all, hand].
    */
   build(partial: number, view: Mat, bob: Mat | null, pitch: number, yaw: number, light: number, use: number[] | null = null) {
     this.items.reset(); this.skin.reset(); this.entity.reset();
@@ -238,9 +271,23 @@ export class Hand {
     if (bob) P.mul(bob);
     P.rotate(0, (pitch - (this.xBobO + (this.xBob - this.xBobO) * partial)) * 0.1);
     P.rotate(1, (yaw - (this.yBobO + (this.yBob - this.yBobO) * partial)) * 0.1);
-    const attack = this.attack(partial), sq = Math.sqrt(attack), st = this.shown;
-    const inv = (st ? this.assets.items?.[st.id]?.swapScale ?? 1 : 1) * (1 - (this.oHeight + (this.height - this.oHeight) * partial));
+    const attack = this.attack(partial), swinging = this.swingDur >= 0 || attack > 0;
+    const scale = (st: Stack | null) => (st ? this.assets.items?.[st.id]?.swapScale ?? 1 : 1);
+    // FirstPersonHandsAndItemsRenderer.submitHandsWithItems: the main hand, then the off hand
+    P.push();
+    this.arm(0, this.shown, swinging && this.swingHand === 0 ? attack : 0, swinging && this.swingHand === 0, scale(this.shown) * (1 - (this.oHeight + (this.height - this.oHeight) * partial)), use && (use[2] ?? 0) === 0 ? use : null, partial, view, lw);
+    P.pop();
+    if (this.shownOff) {
+      P.push();
+      this.arm(1, this.shownOff, swinging && this.swingHand === 1 ? attack : 0, swinging && this.swingHand === 1, scale(this.shownOff) * (1 - (this.oHeightOff + (this.heightOff - this.oHeightOff) * partial)), use && use[2] === 1 ? use : null, partial, view, lw);
+      P.pop();
+    }
+  }
+  /** submitArmWithItem: hand 0 is the right arm, hand 1 the left one (everything sideways is mirrored for it) */
+  private arm(hand: number, st: Stack | null, attack: number, swinging: boolean, inv: number, use: number[] | null, partial: number, view: Mat, lw: number) {
+    const P = this.pose, m = hand === 0 ? 1 : -1, sq = Math.sqrt(attack);
     if (!st) {
+      if (hand !== 0) return;
       // renderPlayerArm
       P.translate(-0.3 * Math.sin(sq * Math.PI) + 0.64000005, 0.4 * Math.sin(sq * Math.PI * 2) + -0.6 + inv * -0.6, -0.4 * Math.sin(attack * Math.PI) + -0.71999997);
       P.rotate(1, 45);
@@ -259,21 +306,20 @@ export class Hand {
       const left = use[0] - partial + 1, prog = left / use[1];
       if (prog < 0.8) P.translate(0, Math.abs(Math.cos((left / 4) * Math.PI) * 0.1), 0);
       const pow = 1 - Math.pow(prog, 27);
-      P.translate(pow * 0.6, pow * -0.5, 0); P.rotate(1, pow * 90); P.rotate(0, pow * 10); P.rotate(2, pow * 30);
+      P.translate(pow * 0.6 * m, pow * -0.5, 0); P.rotate(1, m * pow * 90); P.rotate(0, pow * 10); P.rotate(2, m * pow * 30);
     }
     // applyItemArmTransform, swingArm (translation, then applyItemArmAttackTransform)
-    P.translate(0.56, -0.52 + inv * -0.6, -0.72);
-    if (!use && (this.swingDur >= 0 || attack > 0)) {
-      P.translate(-0.4 * Math.sin(sq * Math.PI), 0.2 * Math.sin(sq * Math.PI * 2), -0.2 * Math.sin(attack * Math.PI));
-      P.rotate(1, 45 + Math.sin(attack * attack * Math.PI) * -20);
+    P.translate(m * 0.56, -0.52 + inv * -0.6, -0.72);
+    if (!use && swinging) {
+      P.translate(m * -0.4 * Math.sin(sq * Math.PI), 0.2 * Math.sin(sq * Math.PI * 2), -0.2 * Math.sin(attack * Math.PI));
+      P.rotate(1, m * (45 + Math.sin(attack * attack * Math.PI) * -20));
       const xz = Math.sin(sq * Math.PI);
-      P.rotate(2, xz * -20); P.rotate(0, xz * -80); P.rotate(1, -45);
+      P.rotate(2, m * xz * -20); P.rotate(0, xz * -80); P.rotate(1, m * -45);
     }
     for (const part of this.parts(st.id)) {
       P.push();
-      const d = part.fp;
       // ItemTransform.apply, then the layer's local transformation
-      if (d) { P.translate(clamp(d.t[0] / 16, -5, 5), clamp(d.t[1] / 16, -5, 5), clamp(d.t[2] / 16, -5, 5)); P.rotate(0, d.r[0]); P.rotate(1, d.r[1]); P.rotate(2, d.r[2]); P.scale(d.s[0], d.s[1], d.s[2]); }
+      this.applyDisplay(hand === 0 ? part.fp : part.fpl, hand !== 0);
       P.translate(-0.5, -0.5, -0.5);
       if (part.shift) P.translate(part.shift[0], part.shift[1], part.shift[2]);
       this.emit(part.tex ? this.entity.get(part.tex, part.mode ?? 0) : this.items, part.quads, view, lw);

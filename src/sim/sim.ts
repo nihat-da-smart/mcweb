@@ -44,7 +44,7 @@ const flowing = (kind: number, amount: number, falling: boolean) => kind | (fall
 const fluidType = (fs: number) => (fs === 0 ? 0 : ((fs & 3) - 1) * 2 + ((fs & 4) !== 0 ? 1 : 2));
 
 /** what a block needs to know about the player using it */
-export interface UseCtx { /** horizontal direction the player faces (2 north, 3 south, 4 west, 5 east) */ facing: number; /** nothing in the main hand */ emptyHand: boolean; /** the clicked face and the height of the hit inside the block */ face?: number; hitY?: number; }
+export interface UseCtx { /** horizontal direction the player faces (2 north, 3 south, 4 west, 5 east) */ facing: number; /** nothing in the main hand */ emptyHand: boolean; /** the clicked face and the height of the hit inside the block */ face?: number; hitY?: number; /** the off hand's turn: only what depends on the item in that hand happens */ offhand?: boolean; }
 /** InteractionResult of BlockState.useWithoutItem: 0 pass, 1 success (the hand swings), 2 consumed without a swing */
 export type UseFn = (s: number, x: number, y: number, z: number, ctx: UseCtx) => number;
 /** FallingBlockEntity: a block that left its place and falls until it can settle */
@@ -117,7 +117,12 @@ export class Sim {
   /** the ticks collected for the current game tick that have not run yet (LevelTicks.willTickThisTick) */
   private running: Tick[] = []; private runIdx = 0;
   /** BlockState.useWithoutItem (and the parts of useItemOn that do not depend on the item) */
-  useBlock(x: number, y: number, z: number, ctx: UseCtx): number { const s = this.get(x, y, z), h = this.useH[this.sb[s]]; return h ? h(s, x, y, z, ctx) : 0; }
+  useBlock(x: number, y: number, z: number, ctx: UseCtx): number {
+    const s = this.get(x, y, z), h = this.useH[this.sb[s]];
+    // BlockState.useWithoutItem is asked for the main hand only; candles look at the hand's item (useItemOn)
+    if (ctx.offhand && !this.info.isA(this.blocks.name(s), 'AbstractCandleBlock')) return 0;
+    return h ? h(s, x, y, z, ctx) : 0;
+  }
   /** falling blocks in flight (rendered by the engine at their interpolated position) */
   entities: FallingEntity[] = [];
   private subTick = 0;

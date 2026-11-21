@@ -5,6 +5,11 @@ import { AssetsJson, StateModels } from '../shared/models';
 import { Renderer, Frame } from './renderer';
 import { World, MIN_Y, HEIGHT } from './world';
 import { Player, Input } from './player';
+import { Options } from './options';
+import { Controls } from './input';
+import { DebugKeys } from './debugkeys';
+import { keyDisplay } from './keys';
+import { Chat } from '../game/chat';
 import { Env } from './env';
 import { Store } from './storage';
 import { Placement, PlaceCtx } from './placement';
@@ -27,7 +32,9 @@ import { UiManager, uiSound } from '../ui/ui';
 import { Sounds } from './sound';
 import { Icons } from '../ui/icons';
 import { Hud } from '../ui/hud';
-import { TitleScreen, PauseScreen, LoadingScreen, CreativeScreen, DeathScreen } from '../ui/screens';
+import { TitleScreen, PauseScreen, LoadingScreen, DeathScreen } from '../ui/screens';
+import { CreativeScreen } from '../ui/creative';
+import { ChatScreen } from '../ui/chatscreen';
 import { InventoryScreen, CraftingScreen, ChestScreen, FurnaceScreen } from '../ui/containers';
 import { ChestMenu, FurnaceMenu } from '../game/menu';
 import type { Screen } from '../ui/ui';
@@ -39,6 +46,7 @@ import { Trees } from '../game/trees';
 import { Mobs } from '../game/mobs/mobs';
 import type { Mob } from '../game/mobs/entity';
 import { MobRenderer, drawShadow } from './mobrender';
+import { Avatar } from './avatar';
 import { Survival, type GameMode } from '../game/survival';
 import { Entities } from '../game/entities';
 import { ItemUse } from '../game/itemuse';
@@ -47,7 +55,10 @@ export type { ItemStack } from '../game/items';
 
 export interface BootOptions { seed: string | null; renderDist: number | null; auto: boolean; fresh: boolean; nolock?: boolean; }
 export interface Hit { x: number; y: number; z: number; face: number; px: number; py: number; pz: number; state: number; boxes: number[][]; }
-export interface SaveInfo { id: string; name: string; seed: string; created: number; lastPlayed: number; hidden?: boolean; /** worlds made before game modes existed are creative */ mode?: GameMode; }
+export interface SaveInfo {
+  id: string; name: string; seed: string; created: number; lastPlayed: number; hidden?: boolean; /** worlds made before game modes existed are creative */ mode?: GameMode;
+  /** "Allow Commands" of the world: commands and the game mode switcher need it (worlds from before the option have it) */ commands?: boolean;
+}
 const $ = (id: string) => document.getElementById(id)!;
 async function loadImage(url: string): Promise<HTMLImageElement> { const i = new Image(); i.src = url; await i.decode(); return i; }
 async function tryImage(url: string): Promise<HTMLImageElement | null> { try { return await loadImage(url); } catch { return null; } }
@@ -64,17 +75,13 @@ export function parseSeed(s: string): bigint {
 }
 export function randomSeed(): string { const a = new BigInt64Array(1); crypto.getRandomValues(a); return a[0].toString(); }
 
-export class Options {
-  fov = 70; renderDistance = 8; guiScale = 0; gamma = 0.5; viewBobbing = true; sensitivity = 0.5;
-  constructor() { try { Object.assign(this, JSON.parse(localStorage.getItem('mcweb.options') ?? '{}')); } catch { /* defaults */ } }
-  save() { localStorage.setItem('mcweb.options', JSON.stringify(this)); }
-}
+export { Options } from './options';
 export class Saves {
   list: SaveInfo[] = [];
   constructor() { try { this.list = JSON.parse(localStorage.getItem('mcweb.saves') ?? '[]'); } catch { this.list = []; } }
   persist() { localStorage.setItem('mcweb.saves', JSON.stringify(this.list)); }
   visible() { return this.list.filter((s) => !s.hidden).sort((a, b) => b.lastPlayed - a.lastPlayed); }
-  create(name: string, seed: string, hidden = false, mode: GameMode = 'creative'): SaveInfo { const s: SaveInfo = { id: 'w' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36), name, seed, created: Date.now(), lastPlayed: Date.now(), hidden, mode }; this.list.push(s); this.persist(); return s; }
+  create(name: string, seed: string, hidden = false, mode: GameMode = 'creative', commands = true): SaveInfo { const s: SaveInfo = { id: 'w' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36), name, seed, created: Date.now(), lastPlayed: Date.now(), hidden, mode, commands }; this.list.push(s); this.persist(); return s; }
   async remove(s: SaveInfo) { this.list = this.list.filter((x) => x.id !== s.id); this.persist(); await Store.destroy(s.id); }
 }
 
@@ -87,30 +94,41 @@ export class Game {
   // per world
   freeze = false; freezeAt = 0; // debug: stop game ticks (now / at a game time) but keep rendering, like /tick freeze
   save_: SaveInfo | null = null; world!: World; player!: Player; env!: Env; store!: Store; placement!: Placement; sim!: Sim; effects!: Effects;
-  input: Input = { forward: false, backward: false, left: false, right: false, jump: false, shift: false, sprint: false };
+  controls!: Controls; debugKeys!: DebugKeys; chatHud!: Chat;
+  /** the movement keys as the player last read them (KeyboardInput.keyPresses) */
+  get input(): Input { return this.player.keys; }
+  /** the mouse is grabbed (the pointer is locked to the game) */
+  get locked(): boolean { return this.controls.grabbed; }
   mode: 'title' | 'play' = 'title';
-  dayTime = 1000; gameTime = 0; locked = false; ready = false;
-  hit: Hit | null = null; mobHit: Mob | null = null; carried: ItemStack | null = null; survival!: Survival; itemUse!: ItemUse;
+  dayTime = 1000; gameTime = 0; ready = false;
+  hit: Hit | null = null; mobHit: Mob | null = null; survival!: Survival;
+  /** the stack on the cursor of the creative inventory: it stays there when the screen closes, as in the game */
+  cursor: { stack: ItemStack | null } = { stack: null }; itemUse!: ItemUse;
   /** the player's inventory slots; the first nine are the hotbar */
   get hotbar(): (ItemStack | null)[] { return this.survival.inv.items; }
   get slot(): number { return this.survival.inv.selected; }
   set slot(i: number) { this.survival.inv.selected = i; }
   fps = 0; showDebug = false; highlightTimer = 0;
   private acc = 0; private last = 0; private frames = 0; private fpsT = 0; private rand = Math.random;
-  private mouseL = false; private mouseR = false; private destroyDelay = 0; spawned = false; private f3Down = false; private f3Used = false;
-  // Minecraft: queued key clicks, the delay after a swing that hit nothing, the delay between two uses of a held use key
-  private attackClicks = 0; private useClicks = 0; private pickClicks = 0; private missTime = 0; private rightClickDelay = 0;
+  private destroyDelay = 0; spawned = false;
+  // Minecraft: the delay after a swing that hit nothing, the delay between two uses of a held use key
+  missTime = 0; private rightClickDelay = 0;
+  /** F2 was pressed: the next frame is saved as a picture */
+  private wantShot = false; private lastShot = '';
   particleDefs: Record<string, string[]> = {};
   ambient!: Ambient; sleep!: Sleep;
   /** Gui.overlayMessageString: a line above the hotbar that fades after three seconds */
   overlayText = ''; overlayTime = 0;
-  /** system messages (ChatComponent): shown at the lower left for ten seconds */
-  chatLines: { text: string; time: number }[] = [];
   overlayMessage(text: string) { this.overlayText = text; this.overlayTime = 60; }
-  chat(text: string) { this.chatLines.unshift({ text, time: this.gameTime }); if (this.chatLines.length > 100) this.chatLines.length = 100; }
+  /** a system message in the chat (ChatComponent.addClientSystemMessage) */
+  chat(text: string) { this.chatHud.add(text); }
+  /** KeyboardHandler.debugFeedback: a chat line behind the yellow debug prefix */
+  debugChat(text: string, warn = false) { this.chatHud.add((warn ? '\u00a7c' : '\u00a7e') + '\u00a7l' + this.uiAssets.tr('debug.prefix') + '\u00a7r ' + text); }
+  /** the translated name of the key a binding is on */
+  keyLabel(k: { key: string }): string { return keyDisplay(k.key, (key, ...a) => this.uiAssets.tr(key, ...a)); }
   /** Level.skyDarken: how much darker than full daylight the sky is; four and more counts as night */
   skyDarken(): number { return Math.trunc(15 - (this.env.get('gameplay/sky_light_level', 1) as number)); }
-  hand!: Hand; itemData!: ItemData; randomTicks!: RandomTicks; trees!: Trees; mobs!: Mobs; mobRenderer!: MobRenderer; entityModels!: ModelSet; special!: SpecialBlocks;
+  avatar = new Avatar(); hand!: Hand; itemData!: ItemData; randomTicks!: RandomTicks; trees!: Trees; mobs!: Mobs; mobRenderer!: MobRenderer; entityModels!: ModelSet; special!: SpecialBlocks;
   /** game rule randomTickSpeed and the simulation distance in chunks */
   randomTickSpeed = 3; simulationDistance = 12;
   private motion!: Uint8Array; private grass!: Uint8ClampedArray; private foliage!: Uint8ClampedArray; private dry!: Uint8ClampedArray;
@@ -150,17 +168,20 @@ export class Game {
     this.hud = new Hud(this);
     await this.sounds.load(); uiSound.click = () => this.sounds.play('ui.button.click', 0.25, 1);
     if (uiAssets.panorama.length === 6 && uiAssets.panorama.every((i) => !!i)) this.renderer.setPanorama(uiAssets.panorama);
+    this.chatHud = new Chat(this);
     this.ui.hud = (g, partial) => { if (this.mode === 'play' && this.ready) this.hud.render(g, partial); };
-    this.fakeLock = !!opt.nolock;
+    // DebugScreenOverlay: hidden with the rest of the interface unless a screen is open
+    this.ui.overlay = (g) => { if (this.mode === 'play' && this.ready && this.showDebug && (!this.options.hideGui || this.ui.screen)) this.hud.debug(g); };
+    this.controls = new Controls(this, canvas); this.controls.fakeLock = !!opt.nolock;
+    this.debugKeys = new DebugKeys(this);
+    // Gui.setScreen: a screen takes the mouse and lets go of every key; without one the game grabs the mouse again
     this.ui.onScreenChange = (s) => {
-      if (this.fakeLock && s) this.locked = false;
       canvas.style.filter = s && s.backdrop === 'world' && s.pauses ? 'blur(4px)' : '';
-      $('cross').style.display = !s && this.mode === 'play' ? 'block' : 'none';
-      if (!s && this.mode === 'play') this.lock();
+      if (s) { if (!s.holdsPointer) this.controls.releaseMouse(); this.options.keys.releaseAll(); }
+      else if (this.mode === 'play') { this.options.keys.restoreToggleStatesOnScreenClosed(); this.controls.grabMouse(); }
     };
     if (opt.renderDist) this.options.renderDistance = opt.renderDist;
     this.applyOptions();
-    this.bindInput(canvas);
     addEventListener('beforeunload', () => this.saveNow());
     setInterval(() => this.saveNow(), 5000);
     this.status(null);
@@ -178,7 +199,7 @@ export class Game {
   applyOptions() {
     const o = this.options;
     if (this.world) this.world.renderDist = o.renderDistance;
-    this.renderer.renderDist = o.renderDistance; this.renderer.gamma = o.gamma; this.ui.guiScaleOption = o.guiScale; o.save();
+    this.renderer.renderDist = o.renderDistance; this.renderer.gamma = o.gamma; this.ui.guiScaleOption = o.guiScale; this.ui.allowCursorChanges = o.allowCursorChanges; o.save();
   }
 
   // ---------------- world lifecycle
@@ -187,6 +208,7 @@ export class Game {
     await this.closeWorld();
     const seed = parseSeed(save.seed);
     this.spawned = false; this.ready = false; this.hit = null; this.worldSpawn = null;
+    this.rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true }; this.randomTickSpeed = 3;
     const store = new Store(save.id); await store.open();
     const nW = Math.max(2, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
     const world = new World(this.blocks, this.info, this.renderer, store, seed.toString(), { grass: this.grass, foliage: this.foliage, dry: this.dry }, nW);
@@ -209,7 +231,8 @@ export class Game {
       const tints = new Tints(this.blocks, world.biomeNames, this.worldgen.biomes, this.grass, this.foliage, this.dry);
       this.effects = new Effects(this.blocks, this.info, this.models, tints, world, (x, y, z) => world.biomeQuart(x >> 2, y >> 2, z >> 2));
       this.effects.particleDefs = this.particleDefs;
-      this.hand.reset(); this.missTime = 0; this.rightClickDelay = 0; this.destroyDelay = 0; this.attackClicks = this.useClicks = this.pickClicks = 0;
+      this.hand.reset(); this.missTime = 0; this.rightClickDelay = 0; this.destroyDelay = 0; this.options.keys.releaseAll(); this.options.keys.resetToggleKeys();
+      this.options.cameraType = 0; this.chatHud.clear(false); this.cursor.stack = null;
     }
     {
       // render and light classes of block states, filled in on demand
@@ -239,6 +262,8 @@ export class Game {
       this.mobs.load(saved.mobs);
       this.sleep.load(saved.sleep);
       this.worldSpawn = saved.spawn ?? null; this.spawned = true;
+      if (saved.rules && typeof saved.rules === 'object') for (const k of Object.keys(this.rules) as (keyof Game['rules'])[]) if (typeof saved.rules[k] === 'boolean') this.rules[k] = saved.rules[k];
+      if (typeof saved.tickSpeed === 'number') this.randomTickSpeed = saved.tickSpeed;
     } else {
       this.dayTime = 1000; this.slot = 0; this.survival.setMode(this.survival.mode);
       if (this.survival.creative) ['grass_block', 'dirt', 'stone', 'cobblestone', 'oak_planks', 'oak_log', 'glass', 'torch', 'oak_stairs'].forEach((id, i) => { if (this.assets.items?.[id]) this.hotbar[i] = { id, count: 1 }; });
@@ -256,18 +281,20 @@ export class Game {
   /** enter a world from the menus */
   async play(save: SaveInfo) {
     this.ui.open(new LoadingScreen(this));
+    // the click that starts the world also locks the pointer, so the game has it when the world is there
+    this.controls.preGrab();
     await this.openWorld(save, true);
     this.mode = 'play'; save.lastPlayed = Date.now(); this.saves.persist();
     this.wantLock = true;
   }
   async quitToTitle() {
-    this.saveNow(); this.mode = 'title'; if (document.pointerLockElement) document.exitPointerLock();
+    this.saveNow(); this.mode = 'title'; this.controls.releaseMouse(); this.options.keys.releaseAll();
     this.ui.open(new TitleScreen(this));
   }
   saveNow() {
     if (!this.save_ || !this.spawned || !this.world || this.world.disposed) return;
     const p = this.player;
-    void this.store.setMeta('player', { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, dayTime: this.dayTime, flying: p.flying, survival: this.survival.save(), spawn: this.worldSpawn, mobs: this.mobs.save(), sleep: this.sleep.save() });
+    void this.store.setMeta('player', { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, dayTime: this.dayTime, flying: p.flying, survival: this.survival.save(), spawn: this.worldSpawn, mobs: this.mobs.save(), sleep: this.sleep.save(), rules: this.rules, tickSpeed: this.randomTickSpeed });
     void this.world.flush(64);
   }
 
@@ -313,59 +340,60 @@ export class Game {
   }
 
   // ---------------- input
-  /** test hook: behave as if the pointer were locked without asking the browser */
-  fakeLock = false;
-  lock() { if (this.fakeLock) { this.locked = this.mode === 'play' && !this.ui.screen; return; } if (this.mode === 'play' && !this.ui.screen && !this.locked) { try { const r = this.canvas.requestPointerLock() as unknown as Promise<void> | undefined; if (r && typeof r.catch === 'function') r.catch(() => {}); } catch { /* needs a user gesture */ } } }
-  private bindInput(canvas: HTMLCanvasElement) {
-    $('ui').addEventListener('mousedown', () => { if (this.mode === 'play' && !this.ui.screen && !this.locked) this.lock(); });
-    document.addEventListener('pointerlockchange', () => {
-      if (this.fakeLock) return;
-      this.locked = document.pointerLockElement === canvas;
-      if (!this.locked) {
-        for (const k in this.input) (this.input as any)[k] = false; this.mouseL = this.mouseR = false;
-        if (this.mode === 'play' && !this.ui.screen && this.ready) this.ui.open(new PauseScreen(this, null));
-      }
-    });
-    document.addEventListener('mousemove', (e) => {
-      if (!this.locked || this.mode !== 'play') return;
-      const sn = this.options.sensitivity * 0.6 + 0.2, s = sn * sn * sn * 8 * 0.15;
-      this.player.yaw += e.movementX * s; this.player.pitch = Math.max(-90, Math.min(90, this.player.pitch + e.movementY * s));
-    });
-    const key = (code: string, down: boolean) => {
-      const i = this.input;
-      switch (code) {
-        case 'KeyW': i.forward = down; break; case 'KeyS': i.backward = down; break; case 'KeyA': i.left = down; break; case 'KeyD': i.right = down; break;
-        case 'Space': i.jump = down; break; case 'ShiftLeft': case 'ShiftRight': i.shift = down; break; case 'ControlLeft': case 'ControlRight': i.sprint = down; break;
-        default: return false;
-      }
-      return true;
-    };
-    addEventListener('keydown', (e) => {
-      if (e.code === 'F3') { if (!e.repeat) { this.f3Down = true; this.f3Used = false; } e.preventDefault(); return; }
-      if (e.code === 'F4' && this.f3Down) { this.f3Used = true; if (this.mode === 'play') this.survival.setMode(this.survival.creative ? 'survival' : 'creative'); e.preventDefault(); return; }
-      if (this.ui.screen) { if (this.ui.keyDown(e)) e.preventDefault(); return; }
-      if (this.mode !== 'play') return;
-      if (e.code === 'KeyE' && !this.survival.dead) { this.survival.stopDestroy(); this.ui.open(this.survival.creative ? new CreativeScreen(this) : new InventoryScreen(this)); if (document.pointerLockElement) document.exitPointerLock(); e.preventDefault(); return; }
-      if (e.code === 'KeyQ' && this.locked) { this.survival.dropHeld(e.ctrlKey); e.preventDefault(); return; }
-      if (!this.locked) return;
-      if (e.code.startsWith('Digit') && +e.code[5] >= 1 && +e.code[5] <= 9) this.selectSlot(+e.code[5] - 1);
-      if (key(e.code, true) || e.code === 'Tab') e.preventDefault();
-    });
-    addEventListener('keyup', (e) => { if (e.code === 'F3') { if (this.f3Down && !this.f3Used) this.showDebug = !this.showDebug; this.f3Down = false; } key(e.code, false); });
-    addEventListener('wheel', (e) => { if (this.locked && !this.ui.screen) this.selectSlot((this.slot + (e.deltaY > 0 ? 1 : 8)) % 9); }, { passive: true });
-    addEventListener('mousedown', (e) => {
-      if (!this.locked || this.ui.screen) return;
-      if (e.button === 0) { this.mouseL = true; this.attackClicks++; } else if (e.button === 2) { this.mouseR = true; this.useClicks++; } else if (e.button === 1) { this.pickClicks++; e.preventDefault(); }
-    });
-    addEventListener('mouseup', (e) => { if (e.button === 0) this.mouseL = false; if (e.button === 2) this.mouseR = false; });
-    addEventListener('contextmenu', (e) => e.preventDefault());
+  /** Minecraft.pauseGame: the pause menu, or (with the debug key held) a pause without it */
+  pauseGame(suppressMenu: boolean) {
+    if (this.mode !== 'play' || !this.ready) return;
+    if (!this.ui.screen) this.ui.open(new PauseScreen(this, null, !suppressMenu));
+    this.survival.stopDestroy();
+  }
+  toggleDebugOverlay() { this.showDebug = !this.showDebug; }
+  /** key.screenshot: the next frame is saved (Screenshot.grab) */
+  screenshot() { this.wantShot = true; }
+  /** MouseHandler.onScroll in the world: the wheel walks the hotbar, or changes how fast a spectator flies */
+  scrolled(wheel: number, wheelY: number) {
+    if (this.survival.dead) return;
+    if (this.survival.spectator) { this.player.flySpeed = Math.min(Math.max(Math.fround(this.player.flySpeed + wheelY * 0.005), 0), 0.2); return; }
+    // ScrollWheelHandler.getNextScrollWheelSelection
+    let i = Math.max(-1, this.slot - Math.sign(wheel)); while (i < 0) i += 9; while (i >= 9) i -= 9;
+    this.selectSlot(i);
+  }
+  /** key.inventory */
+  openInventory() {
+    if (this.survival.dead) return;
+    this.survival.stopDestroy();
+    this.ui.open(this.survival.creative ? new CreativeScreen(this) : new InventoryScreen(this));
+  }
+  /** key.chat and key.command (Gui.openChatScreen) */
+  openChat(initial: string) { if (!this.survival.dead) this.ui.open(new ChatScreen(this, initial)); }
+  /** whether commands and the game mode switcher are allowed in this world */
+  get cheats(): boolean { return this.save_?.commands ?? true; }
+  /** CreativeModeInventoryScreen.handleHotbarLoadOrSave: the saved hotbars of creative mode */
+  hotbarLoadOrSave(index: number, load: boolean, save: boolean) {
+    const inv = this.survival.inv, keys = this.options.keys;
+    let all: (ItemStack | null)[][] = [];
+    try { all = JSON.parse(localStorage.getItem('mcweb.hotbars') ?? '[]') ?? []; } catch { all = []; }
+    if (load) { const row = all[index] ?? []; for (let i = 0; i < 9; i++) { const st = row[i]; inv.items[i] = st && this.assets.items?.[st.id] ? this.survival.items.copy(st) : null; } }
+    else if (save) {
+      all[index] = inv.items.slice(0, 9).map((st) => (st ? this.survival.items.copy(st) : null));
+      for (let i = 0; i < 9; i++) all[i] ??= [];
+      try { localStorage.setItem('mcweb.hotbars', JSON.stringify(all)); } catch { /* storage full or blocked */ }
+      this.overlayMessage(this.uiAssets.tr('inventory.hotbarSaved', this.keyLabel(keys.loadHotbar), this.keyLabel(keys.hotbar[index])));
+    }
+  }
+  /** the nine saved hotbars (the Saved Hotbars tab) */
+  savedHotbars(): (ItemStack | null)[][] {
+    let all: (ItemStack | null)[][] = [];
+    try { all = JSON.parse(localStorage.getItem('mcweb.hotbars') ?? '[]') ?? []; } catch { all = []; }
+    const out: (ItemStack | null)[][] = [];
+    for (let i = 0; i < 9; i++) { const row = all[i] ?? []; out.push(Array.from({ length: 9 }, (_, k) => (row[k] && this.assets.items?.[row[k]!.id] ? row[k] : null))); }
+    return out;
   }
   selectSlot(i: number) { if (i !== this.slot) { this.slot = i; this.highlightTimer = this.hotbar[i] ? 40 : 0; } }
   itemName(id: string): string { return this.assets.items?.[id]?.name ?? id; }
 
   // ---------------- interaction
   /** BlockGetter.clip against outline shapes */
-  clip(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, reach: number, sources = false): Hit | null {
+  clip(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, reach: number, sources = false, visual = false): Hit | null {
     const w = this.world, info = this.info;
     let x = Math.floor(ox), y = Math.floor(oy), z = Math.floor(oz);
     const sx = Math.sign(dx), sy = Math.sign(dy), sz = Math.sign(dz);
@@ -374,7 +402,8 @@ export class Game {
     for (let i = 0; i < 64; i++) {
       const s = w.getState(x, y, z);
       if (s !== 0) {
-        const sh = info.outline[s], src = sources && (info.fluid[s] & 4) !== 0;
+        // the camera collides with what the player collides with, except glass (ClipContext.Block.VISUAL)
+        const sh = visual ? (info.isA(this.blocks.name(s), 'TransparentBlock') ? 0 : info.collision[s]) : info.outline[s], src = sources && (info.fluid[s] & 4) !== 0;
         if (sh !== 0 || src) {
           // ClipContext.Fluid.SOURCE_ONLY (buckets): a source block counts with the box of its surface
           let a = info.shapes[sh];
@@ -492,8 +521,14 @@ export class Game {
   }
   /** level event 2001: the break sound and the fragments of a block */
   playBreak(state: number, x: number, y: number, z: number) { this.playBlockSound(state, 2, x, y, z); this.effects.destroyBlock(x, y, z, state); }
-  /** a block with a menu was used (crafting table) */
-  openMenu(x: number, y: number, z: number, state: number) {
+  /** BlockState.getMenuProvider: whether using the block opens a menu (a chest under a solid block stays shut) */
+  hasMenu(state: number, x: number, y: number, z: number): boolean {
+    const name = this.blocks.name(state), is = (c: string) => this.info.isA(name, c);
+    if (is('CraftingTableBlock') || is('AbstractFurnaceBlock') || is('BarrelBlock')) return true;
+    return (is('ChestBlock') || is('EnderChestBlock')) && !(this.info.flags[this.world.getState(x, y + 1, z)] & F.CONDUCTOR);
+  }
+  /** a block with a menu was used. `quiet`: by a spectator, for whom no lid opens and nothing sounds. */
+  openMenu(x: number, y: number, z: number, state: number, quiet = false) {
     const sv = this.survival, bes = sv.blockEntities, b = this.blocks, name = b.name(state), a = this.uiAssets, is = (c: string) => this.info.isA(name, c);
     let screen: Screen | null = null;
     if (is('CraftingTableBlock')) screen = new CraftingScreen(this);
@@ -514,6 +549,7 @@ export class Game {
       if (barrel) { const d = DIRS[['down', 'up', 'north', 'south', 'west', 'east'].indexOf(b.get(state, 'facing')!)] ?? [0, 0, 0]; sx += d[0] / 2; sy += d[1] / 2; sz += d[2] / 2; }
       const base = name.replace('waxed_', ''), snd = barrel ? 'block.barrel' : ender ? 'block.ender_chest' : base === 'weathered_copper_chest' ? 'block.copper_chest_weathered' : base === 'oxidized_copper_chest' ? 'block.copper_chest_oxidized' : base.endsWith('copper_chest') ? 'block.copper_chest' : 'block.chest';
       const set = (open: boolean) => {
+        if (quiet) return;
         this.sounds.play(snd + (open ? '.open' : '.close'), 0.5, Math.random() * 0.1 + 0.9, [sx, sy, sz]);
         if (barrel) { const cur = this.world.getState(x, y, z); if (b.name(cur) === name) this.sim.setBlock(x, y, z, b.with(cur, 'open', open ? 'true' : 'false'), 3); }
         else for (const h of halves) this.special.setOpen(h[0], y, h[1], open);
@@ -533,11 +569,10 @@ export class Game {
       screen = new FurnaceScreen(this, menu, a.tr('container.' + (name === 'blast_furnace' ? 'blast_furnace' : name === 'smoker' ? 'smoker' : 'furnace')), name === 'blast_furnace' || name === 'smoker' ? name : 'furnace', 'container/' + (name === 'blast_furnace' || name === 'smoker' ? name : 'furnace'));
     }
     if (!screen) return;
-    sv.stopDestroy(); this.ui.open(screen); if (document.pointerLockElement) document.exitPointerLock();
+    sv.stopDestroy(); this.ui.open(screen);
   }
   /** the player died: the death screen takes over */
-  onDeath() { if (document.pointerLockElement) document.exitPointerLock(); this.ui.open(new DeathScreen(this)); }
-  get useKeyDown(): boolean { return this.mouseR && this.locked && !this.ui.screen; }
+  onDeath() { this.ui.open(new DeathScreen(this)); }
   /** block reach: 4.5 blocks, 5 in creative (the block_interaction_range attribute) */
   get reach(): number { return this.survival.creative ? 5.0 : 4.5; }
   /** remove a block the way a creative player does; neighbours react through the block update engine */
@@ -547,7 +582,7 @@ export class Game {
     if (this.sim.setBlock(x, y, z, this.sim.legacyBlock(this.info.fluid[s]), 3)) { this.playBlockSound(s, 2, x, y, z); this.effects.destroyBlock(x, y, z, s); }
   }
   private useItem(h: Hit) {
-    const st = this.hotbar[this.slot]; if (!st) return false;
+    const st = this.survival.inv.held; if (!st) return false;
     const item = this.assets.items?.[st.id]; if (!item) return false;
     const block = item.block;
     if (!block) return false;
@@ -585,16 +620,41 @@ export class Game {
     const b = this.player.box(), E = 1e-5;
     for (let x = Math.floor(b[0] + E); x <= Math.floor(b[3] - E); x++) for (let y = Math.floor(b[1] + E); y <= Math.floor(b[4] - E); y++) for (let z = Math.floor(b[2] + E); z <= Math.floor(b[5] - E); z++) this.sim.entityInside(x, y, z);
   }
-  /** Minecraft.handleKeybinds for the attack, use and pick keys */
+  /** Minecraft.handleKeybinds (with Gui.handleKeybinds): what the key bindings do, once per tick while no screen is open */
   private handleKeybinds() {
+    const k = this.options.keys, o = this.options, sv = this.survival;
     this.world.urgentEdits = true;
+    while (k.togglePerspective.consumeClick()) o.cameraType = ((o.cameraType + 1) % 3) as 0 | 1 | 2;
+    while (k.smoothCamera.consumeClick()) o.smoothCamera = !o.smoothCamera;
+    while (k.toggleGui.consumeClick()) o.hideGui = !o.hideGui;
+    // there are no advancements to show
+    k.advancements.drain();
+    while (k.socialInteractions.consumeClick()) this.overlayMessage(this.uiAssets.tr('multiplayer.socialInteractions.not_available'));
+    while (k.chat.consumeClick()) this.openChat('');
+    if (!this.ui.screen && k.command.consumeClick()) this.openChat('/');
+    k.toggleSpectatorShaderEffects.drain();
+    for (let i = 0; i < 9; i++) {
+      const save = k.saveHotbar.isDown, load = k.loadHotbar.isDown;
+      if (!k.hotbar[i].consumeClick()) continue;
+      if (sv.spectator) continue; // the spectator menu lists other players, and there are none
+      if (!sv.creative || this.ui.screen || (!load && !save)) this.selectSlot(i); else this.hotbarLoadOrSave(i, load, save);
+    }
+    while (k.inventory.consumeClick()) this.openInventory();
+    k.quickActions.drain(); k.playerList.drain(); k.friends.drain();
+    while (k.swapOffhand.consumeClick()) if (!sv.spectator) sv.swapOffhand();
+    while (k.drop.consumeClick()) if (!sv.spectator) sv.dropHeld(this.controls.controlDown);
     let instant = false;
-    while (this.attackClicks > 0) { this.attackClicks--; if (this.startAttack()) instant = true; }
-    while (this.useClicks > 0) { this.useClicks--; this.startUseItem(); }
-    while (this.pickClicks > 0) { this.pickClicks--; this.pickBlock(); }
-    if (this.mouseR && this.rightClickDelay === 0) this.startUseItem();
-    this.continueAttack(!instant && this.mouseL);
-    if (this.missTime > 0) this.missTime--;
+    if (sv.usingItem) {
+      if (!k.use.isDown) sv.stopUse();
+      k.attack.drain(); k.use.drain(); k.pickItem.drain();
+    } else {
+      while (k.attack.consumeClick()) if (this.startAttack()) instant = true;
+      while (k.use.consumeClick()) this.startUseItem();
+      while (k.pickItem.consumeClick()) this.pickBlock();
+      k.spectatorHotbar.drain();
+    }
+    if (k.use.isDown && this.rightClickDelay === 0 && !sv.usingItem) this.startUseItem();
+    this.continueAttack(!this.ui.screen && !instant && k.attack.isDown && this.controls.mouseGrabbed);
     this.world.urgentEdits = false;
   }
   private targetBlock(): Hit | null { const h = this.hit; return h && !(this.info.flags[this.world.getState(h.x, h.y, h.z)] & F.AIR) ? h : null; }
@@ -606,16 +666,19 @@ export class Game {
   }
   private startAttack(): boolean {
     if (this.missTime > 0) return false;
+    const sv = this.survival;
+    // a spectator's click does nothing here (it would enter the view of a mob)
+    if (sv.spectator) return true;
     if (this.mobHit) {
       // Minecraft.startAttack on an entity: MultiPlayerGameMode.attack, then the swing
       this.mobs.attack(this.mobHit); this.hand.resetAttackStrength();
       this.hand.swing(this.itemData.swingDuration(this.hotbar[this.slot]?.id));
       return false;
     }
-    const h = this.targetBlock(), sv = this.survival; let end = false;
+    const h = this.targetBlock(); let end = false;
     if (h) {
-      // startDestroyBlock: at once with instabuild, else digging begins
-      if (sv.creative) { this.creativeDestroy(h); this.destroyDelay = 5; } else sv.startDestroy(h);
+      // startDestroyBlock: at once with instabuild, else digging begins; an adventure player may not dig (Player.blockActionRestricted)
+      if (!sv.mayBuild) { /* only the arm swings */ } else if (sv.creative) { this.creativeDestroy(h); this.destroyDelay = 5; } else sv.startDestroy(h);
       if (this.info.flags[this.world.getState(h.x, h.y, h.z)] & F.AIR) end = true;
     } else { if (!sv.creative) this.missTime = 10; this.hand.resetAttackStrength(); } // a miss; creative has no miss time
     this.hand.swing(this.itemData.swingDuration(this.hotbar[this.slot]?.id));
@@ -623,9 +686,9 @@ export class Game {
   }
   private continueAttack(down: boolean) {
     if (!down) this.missTime = 0;
-    if (this.missTime > 0) return;
+    if (this.missTime > 0 || this.survival.usingItem) return;
     const sv = this.survival, h = down ? this.hit : null;
-    if (!h) { sv.stopDestroy(); return; }
+    if (!h || !sv.mayBuild) { sv.stopDestroy(); return; }
     if (this.info.flags[this.world.getState(h.x, h.y, h.z)] & F.AIR) return;
     if (sv.creative) {
       // continueDestroyBlock (instabuild): one block every six ticks while the key is held
@@ -633,35 +696,59 @@ export class Game {
       this.hand.swing(this.itemData.swingDuration(this.hotbar[this.slot]?.id));
     } else if (sv.continueDestroy(h)) this.hand.swing(this.itemData.swingDuration(this.hotbar[this.slot]?.id));
   }
+  /** Minecraft.startUseItem: the main hand first, then the off hand, until one of them does something */
   private startUseItem() {
+    const sv = this.survival, inv = sv.inv;
+    // nothing can be used while a block is being dug
+    if (sv.destroying) return;
     this.rightClickDelay = 4;
-    const h = this.hit, held = this.hotbar[this.slot];
-    if (this.survival.useRemaining > 0) return;
-    const swing = () => { this.hand.swing(this.itemData.swingDuration(held?.id, 'interact_animation')); if (held) this.hand.itemUsed(); };
-    // an entity under the crosshair is used first (shears, buckets, food)
-    if (this.mobHit && this.mobs.interact(this.mobHit)) { swing(); return; }
-    if (!h) { if (this.itemUse.use() === 1) swing(); else this.survival.startUse(); return; }
-    // MultiPlayerGameMode.performUseItemOn: the block reacts first, unless the player sneaks with something in hand
-    let result = 0;
-    if (!(this.input.shift && held)) result = this.sim.useBlock(h.x, h.y, h.z, { facing: horizontalFacing(this.player.yaw), emptyHand: !held, face: h.face, hitY: h.py - h.y });
-    // ItemStack.useOn: tools that change the block, bone meal, then block items
-    if (result === 0 && held) result = this.itemUse.useOn(h);
-    if (result === 0 && held && this.useItem(h)) result = 1;
-    // Item.use: buckets, food
-    if (result === 0 && held) result = this.itemUse.use();
-    if (result === 0 && this.survival.startUse()) return;
-    if (result !== 1) return;
-    // creative players have infinite materials: the item is re-equipped after every use
-    swing();
+    if (sv.spectator) {
+      // ServerPlayerGameMode.useItemOn: a spectator opens what has a menu (to look, not to touch), nothing else
+      const h = this.hit; if (h && !this.mobHit && this.hasMenu(h.state, h.x, h.y, h.z)) this.openMenu(h.x, h.y, h.z, h.state, true);
+      return;
+    }
+    for (let hand = 0; hand < 2; hand++) {
+      inv.hand = hand;
+      try { if (this.useHand(hand)) return; } finally { inv.hand = 0; }
+    }
+  }
+  /** one hand's turn of startUseItem; true when the use ends here */
+  private useHand(hand: number): boolean {
+    const sv = this.survival, inv = sv.inv, held = inv.held, h = this.hit;
+    const swing = () => this.hand.swing(this.itemData.swingDuration(held?.id, 'interact_animation'), hand);
+    if (this.mobHit) {
+      // an entity under the crosshair is used first (shears, buckets, food)
+      if (this.mobs.interact(this.mobHit)) { swing(); return true; }
+    } else if (h) {
+      // MultiPlayerGameMode.performUseItemOn: the block reacts first, unless the player sneaks with something in a hand
+      const count = held ? held.count : 0, sneaking = this.input.shift && (!!inv.items[inv.selected] || !!inv.items[40]);
+      let result = 0;
+      if (!sneaking) result = this.sim.useBlock(h.x, h.y, h.z, { facing: horizontalFacing(this.player.yaw), emptyHand: !held, face: h.face, hitY: h.py - h.y, offhand: hand === 1 });
+      // ItemStack.useOn: tools that change the block, bone meal, then block items (not for those who may not build)
+      if (result === 0 && held && sv.mayBuild) result = this.itemUse.useOn(h);
+      if (result === 0 && held && sv.mayBuild && this.useItem(h)) result = 1;
+      if (result === 1) {
+        swing();
+        // the item is shown anew when its count changed (and always for creative players, whose items do not run out)
+        const now = inv.held;
+        if (held && now && (now.count !== count || sv.creative)) this.hand.itemUsed(hand);
+        return true;
+      }
+    }
+    if (!held) return false;
+    // Item.use: buckets, then food
+    if (this.itemUse.use() === 1) { swing(); this.hand.itemUsed(hand); return true; }
+    if (sv.startUse()) { this.hand.itemUsed(hand); return true; }
+    return false;
   }
 
   // ---------------- loop
   private tick() {
-    this.gameTime++; this.dayTime++;
+    this.gameTime++; if (this.rules.advanceTime && !this.rules.clockPaused) this.dayTime++;
     const p = this.player;
     // Minecraft.tick: use delay, crosshair target, key bindings, then the world and the entities
     if (this.rightClickDelay > 0) this.rightClickDelay--;
-    if (this.locked && !this.ui.screen) {
+    if (!this.ui.screen) {
       const e = p.look(), ey = p.y + p.eyeHeight;
       this.hit = this.clip(p.x, ey, p.z, e[0], e[1], e[2], this.reach);
       // GameRenderer.pick: a mob in front of the block is the target (entity reach 3, 5 in creative)
@@ -669,7 +756,8 @@ export class Game {
       const mh = this.mobs.pick(p.x, ey, p.z, e[0], e[1], e[2], this.survival.creative ? 5 : 3);
       if (mh && mh.dist < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity)) { this.mobHit = mh.mob; this.hit = null; }
       this.handleKeybinds();
-    } else { this.hit = null; this.mobHit = null; this.missTime = 10000; this.attackClicks = this.useClicks = this.pickClicks = 0; this.survival.stopDestroy(); }
+      if (this.missTime > 0) this.missTime--;
+    } else { this.hit = null; this.mobHit = null; this.missTime = 10000; this.survival.stopDestroy(); }
     this.sim.tick();
     // ServerChunkCache.tickChunks: ice and snow, then random block ticks, in every simulated chunk
     if (this.randomTickSpeed > 0) {
@@ -686,9 +774,16 @@ export class Game {
     this.sleep.tick();
     if (this.overlayTime > 0) this.overlayTime--;
     // the dead and the sleeping do not move
-    if (this.survival.dead || this.sleep.sleeping) { p.ox = p.x; p.oy = p.y; p.oz = p.z; p.vx = p.vy = p.vz = 0; } else { this.player.tick(this.input); this.touchBlocks(); }
+    if (this.survival.dead || this.sleep.sleeping) { p.ox = p.x; p.oy = p.y; p.oz = p.z; p.vx = p.vy = p.vz = 0; } else {
+      // KeyboardInput.tick: the movement keys as they are now
+      const k = this.options.keys;
+      this.player.sprintWindow = this.options.sprintWindow; this.player.autoJump = this.options.autoJump;
+      this.player.tick({ forward: k.up.isDown, backward: k.down.isDown, left: k.left.isDown, right: k.right.isDown, jump: k.jump.isDown, shift: k.shift.isDown, sprint: k.sprint.isDown });
+      if (!this.survival.spectator) this.touchBlocks();
+    }
     this.survival.tick();
-    this.hand.tick(this.hotbar[this.slot], p.pitch, p.yaw);
+    this.hand.tick(this.hotbar[this.slot], p.pitch, p.yaw, this.hotbar[40]);
+    this.avatar.tick(this);
     if (this.highlightTimer > 0) this.highlightTimer--;
     this.env.tick(this.dayTime, p.x, p.y + p.eyeHeight, p.z, this.world.biomeQuart, this.rand);
     this.renderer.tick();
@@ -700,22 +795,25 @@ export class Game {
     if (this.mode === 'title') { this.spin = (this.spin + dt * 20 * 0.1) % 360; }
     const noWorld = !this.save_ || !this.world || this.world.disposed || !this.env;
     if (noWorld || (this.mode === 'title' && this.renderer.hasPanorama)) {
+      this.controls.frame(now);
       this.acc += dt; while (this.acc >= 0.05) { this.acc -= 0.05; this.ui.tick(); this.sounds.tickMusic('music.menu', 20, 600, true); }
       if (this.renderer.hasPanorama) this.renderer.renderPanorama(this.spin);
+      this.hud.showCrosshair(false);
       this.ui.render(1, now); return;
     }
     const p = this.player, w = this.world;
+    this.controls.frame(now);
     w.update(p.x, p.z, now);
     const here = w.get(Math.floor(p.x / 16), Math.floor(p.z / 16));
     this.ready = this.spawned && !!here && here.hasMesh;
     if (this.mode === 'play' && this.ready) {
       if (this.ui.screen instanceof LoadingScreen) this.ui.close();
-      if (this.wantLock && !this.ui.screen) { this.wantLock = false; this.lock(); }
+      if (this.wantLock && !this.ui.screen) { this.wantLock = false; this.controls.grabMouse(); }
     }
     const paused = this.mode !== 'play' || (!!this.ui.screen && this.ui.screen.pauses);
     this.acc += dt; let n = 0;
     while (this.acc >= 0.05 && n++ < 10) {
-      this.acc -= 0.05; this.ui.tick();
+      this.acc -= 0.05; this.ui.tick(); this.chatHud.tick();
       this.sounds.tickMusic(this.mode === 'title' ? 'music.menu' : 'music.creative', this.mode === 'title' ? 20 : 12000, this.mode === 'title' ? 600 : 24000, this.mode === 'title');
       if (this.ready && !paused && !this.freeze && !(this.freezeAt > 0 && this.gameTime >= this.freezeAt)) this.tick();
       else if (this.mode === 'title') { this.orbit += 0.05; this.env.tick(6000, p.x, p.y + 30, p.z, w.biomeQuart, this.rand); this.renderer.tick(); }
@@ -728,12 +826,19 @@ export class Game {
       const gy = Math.max(w.topY(Math.floor(p.x), Math.floor(p.z)), 62) + 14;
       frame = { x: p.x, y: gy, z: p.z, yaw: this.orbit + (this.acc / 0.05) * 0.05, pitch: 22, fov: 70, partial: 1, eyeFluid: 0, waterVision: 0, outline: null, underHorizon: false, roll: null };
     } else {
-      const asleep = this.sleep.sleeping;
+      const asleep = this.sleep.sleeping, o = this.options, sv = this.survival, third = o.cameraType !== 0;
       // Camera.setup for a sleeper: the eyes of the lying pose (0.2) and 0.3 more, looking along the bed
-      const ex = p.ox + (p.x - p.ox) * a, ey = asleep ? p.y + 0.2 + 0.3 : p.eyeY(a), ez = p.oz + (p.z - p.oz) * a;
-      const es = w.getState(Math.floor(ex), Math.floor(ey), Math.floor(ez)), fl = this.info.fluid[es];
+      const ex = p.ox + (p.x - p.ox) * a, ey = asleep ? p.y + 0.2 + (third ? 0 : 0.3) : p.eyeY(a), ez = p.oz + (p.z - p.oz) * a;
+      // a detached camera (F5) looks at the player from four blocks away, from behind or (mirrored) from the front
+      let cx = ex, cy = ey, cz = ez, yaw = asleep && !third ? this.sleep.viewYaw() : p.yaw, pitch = asleep && !third ? 0 : p.pitch;
+      if (third) {
+        if (o.cameraType === 2) { yaw += 180; pitch = -pitch; }
+        const yr = (yaw * Math.PI) / 180, pr = (pitch * Math.PI) / 180, f = [-Math.sin(yr) * Math.cos(pr), -Math.sin(pr), Math.cos(yr) * Math.cos(pr)], dist = this.maxZoom(ex, ey, ez, f, 4);
+        cx -= f[0] * dist; cy -= f[1] * dist; cz -= f[2] * dist;
+      }
+      const es = w.getState(Math.floor(cx), Math.floor(cy), Math.floor(cz)), fl = this.info.fluid[es];
       let eyeFluid = 0;
-      if (fl & 3) { const above = this.info.fluid[w.getState(Math.floor(ex), Math.floor(ey) + 1, Math.floor(ez))]; const h = (above & 3) === (fl & 3) ? 1 : (fl >> 4) / 9; if (ey < Math.floor(ey) + h) eyeFluid = fl & 3; }
+      if (fl & 3) { const above = this.info.fluid[w.getState(Math.floor(cx), Math.floor(cy) + 1, Math.floor(cz))]; const h = (above & 3) === (fl & 3) ? 1 : (fl >> 4) / 9; if (cy < Math.floor(cy) + h) eyeFluid = fl & 3; }
       let roll: Mat | null = null;
       if (this.options.viewBobbing) {
         const wd = -(p.walkDistO + (p.walkDist - p.walkDistO) * a), b = p.bobO + (p.bob - p.bobO) * a;
@@ -741,20 +846,23 @@ export class Game {
       }
       {
         // GameRenderer.bobHurt: the view tilts when the player is hurt and tips over on death
-        const sv = this.survival, D = Math.PI / 180, id = () => translate(0, 0, 0);
+        const D = Math.PI / 180, id = () => translate(0, 0, 0);
         if (sv.dead) roll = mul(rotZ((40 - 8000 / (Math.min(sv.deathTime + a, 20) + 200)) * D), roll ?? id());
         if (sv.hurtTime > 0 && sv.hurtDuration > 0) { let h = (sv.hurtTime - a) / sv.hurtDuration; if (h >= 0) { h = Math.sin(h * h * h * h * Math.PI); roll = mul(rotZ(-h * 14 * D), roll ?? id()); } }
       }
       const fm = p.fovModO + (p.fovMod - p.fovModO) * a;
       // Camera.modifyFovBasedOnDeathOrFluid: the view narrows inside water and lava (fov effect scale 1)
       const fluidFov = eyeFluid ? 0.85714287 : 1;
-      // the crosshair target is picked again for every frame (GameRenderer.pick with the partial tick)
+      // the crosshair target is picked again for every frame (GameRenderer.pick with the partial tick); those who may not
+      // build see no outline, and F1 hides it with the rest of the interface
       let outline: number[][] | null = null;
-      if (this.locked && !this.ui.screen) { const e = p.look(), fh = this.clip(ex, ey, ez, e[0], e[1], e[2], this.reach); outline = fh ? fh.boxes : null; }
-      frame = { x: ex, y: ey, z: ez, yaw: asleep ? this.sleep.viewYaw() : p.yaw, pitch: asleep ? 0 : p.pitch, fov: this.options.fov * fm * fluidFov, partial: a, eyeFluid, waterVision: p.waterVision(), outline, underHorizon: ey - 63 < 0 && eyeFluid === 0, roll };
-      this.hand.build(a, viewRot(p.yaw, p.pitch), roll, p.pitch, p.yaw, w.getLight(Math.floor(ex), Math.floor(ey), Math.floor(ez)), this.survival.useRemaining > 0 ? [this.survival.useRemaining, this.survival.useTotal] : null);
-      // GameRenderer.renderItemInHand: no hand while the player sleeps
-      if (!asleep) { frame.handItems = this.hand.items; frame.handSkin = this.hand.skin; frame.handEntity = this.hand.entity.list; frame.handFov = 70 * fluidFov; }
+      if (!this.ui.screen && !o.hideGui && sv.mayBuild && !sv.dead) { const e = p.look(), fh = this.clip(ex, ey, ez, e[0], e[1], e[2], this.reach); if (fh && !this.mobHit) outline = fh.boxes; }
+      frame = { x: cx, y: cy, z: cz, yaw, pitch, fov: this.options.fov * fm * fluidFov, partial: a, eyeFluid, waterVision: p.waterVision(), outline, underHorizon: cy - 63 < 0 && eyeFluid === 0, roll };
+      // GameRenderer.renderItemInHand: only in first person, not while asleep, not for spectators, not with the interface hidden
+      if (!third && !asleep && !o.hideGui && !sv.spectator) {
+        this.hand.build(a, viewRot(p.yaw, p.pitch), roll, p.pitch, p.yaw, w.getLight(Math.floor(ex), Math.floor(ey), Math.floor(ez)), sv.usingItem ? [sv.useRemaining, sv.useTotal, sv.useHand] : null);
+        frame.handItems = this.hand.items; frame.handSkin = this.hand.skin; frame.handEntity = this.hand.entity.list; frame.handFov = 70 * fluidFov;
+      }
     }
     frame.time = this.gameTime;
     if (this.mode !== 'title') {
@@ -782,10 +890,66 @@ export class Game {
         drawShadow(this.special.batches, w, this.info, x, y, z, 0.15, 0.75, frame.x, frame.y, frame.z, darken);
       }
       if (sv.destroyStage >= 0) this.effects.crackBlock(w.getState(sv.destroyX, sv.destroyY, sv.destroyZ), sv.destroyX - frame.x, sv.destroyY - frame.y, sv.destroyZ - frame.z, sv.destroyStage);
+      // the player's own body is seen from a detached camera (never a spectator's)
+      if (hasModels && this.options.cameraType !== 0 && !sv.spectator) {
+        const px = p.ox + (p.x - p.ox) * pt, py = p.oy + (p.y - p.oy) * pt, pz = p.oz + (p.z - p.oz) * pt, light = w.getLight(Math.floor(p.x), Math.floor(p.y + p.eyeHeight), Math.floor(p.z));
+        this.avatar.draw(this, this.special.batches, this.effects.solid, frame.x, frame.y, frame.z, pt, light);
+        if (sv.fireTicks > 0 && !sv.dead) this.effects.flame(px - frame.x, py - frame.y, pz - frame.z, 0.6, p.height, frame.yaw, light);
+        if (!this.sleep.sleeping) drawShadow(this.special.batches, w, this.info, px, py, pz, 0.5, 1, frame.x, frame.y, frame.z, darken);
+      }
       frame.dynSolid = this.effects.solid; frame.dynTrans = this.effects.trans; frame.dynCrack = this.effects.crack;
+      frame.lines = this.debugKeys.lines(frame.x, frame.y, frame.z, pt, this.options.cameraType !== 0 && !sv.spectator);
     }
     this.sounds.setListener(frame.x, frame.y, frame.z, frame.yaw);
     this.renderer.render(frame, this.env);
+    {
+      // Hud.extractCrosshair: first person only; a spectator sees it over what can be opened or entered
+      const sv = this.survival, scr = this.ui.screen;
+      this.hud.showCrosshair(this.mode === 'play' && this.ready && !this.options.hideGui && this.options.cameraType === 0 && (!scr || scr.keepsCrosshair)
+        && (!sv.spectator || !!this.mobHit || (!!this.hit && this.hasMenu(this.hit.state, this.hit.x, this.hit.y, this.hit.z))));
+    }
     this.ui.render(a, now);
+    if (this.wantShot) { this.wantShot = false; this.saveScreenshot(); }
   }
+  /** Camera.getMaxZoom: how far behind the eyes the detached camera can go before a block is in the way */
+  private maxZoom(x: number, y: number, z: number, forward: number[], max: number): number {
+    for (let i = 0; i < 8; i++) {
+      const ox = ((i & 1) * 2 - 1) * 0.1, oy = (((i >> 1) & 1) * 2 - 1) * 0.1, oz = (((i >> 2) & 1) * 2 - 1) * 0.1;
+      const h = this.clip(x + ox, y + oy, z + oz, -forward[0], -forward[1], -forward[2], max, false, true);
+      if (h) { const d = Math.hypot(h.px - x, h.py - y, h.pz - z); if (d < max) max = d; }
+    }
+    return max;
+  }
+  /** Screenshot.grab: the frame as it is on screen (interface included) becomes a PNG named by date and time */
+  private saveScreenshot() {
+    const gl = this.canvas, ui = this.ui.canvas, c = document.createElement('canvas'); c.width = gl.width; c.height = gl.height;
+    const g = c.getContext('2d'); if (!g) return;
+    try {
+      g.drawImage(gl, 0, 0); g.drawImage(ui, 0, 0, c.width, c.height);
+      const d = new Date(), z = (n: number) => String(n).padStart(2, '0');
+      let name = `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}_${z(d.getHours())}.${z(d.getMinutes())}.${z(d.getSeconds())}`;
+      // a second picture within the same second gets a number
+      if (this.lastShot.startsWith(name)) { const n = this.lastShot === name ? 2 : +this.lastShot.slice(name.length + 1) + 1; name += '_' + n; }
+      this.lastShot = name;
+      c.toBlob((blob) => {
+        if (!blob) { this.chat(this.uiAssets.tr('screenshot.failure', 'no image')); return; }
+        const url = URL.createObjectURL(blob), link = document.createElement('a'); link.href = url; link.download = name + '.png';
+        document.body.appendChild(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 10000);
+        if (this.mode === 'play') this.chat(this.uiAssets.tr('screenshot.success', '\u00a7n' + name + '.png\u00a7r'));
+      }, 'image/png');
+    } catch (e) { this.chat(this.uiAssets.tr('screenshot.failure', String(e))); }
+  }
+  /** the game mode changes (GameModeCommand.setMode): by command, by the switcher (F3 + F4) or by F3 + N */
+  setGameMode(mode: GameMode) {
+    const sv = this.survival; if (sv.mode === mode) return;
+    sv.setMode(mode); this.cursor.stack = null; if (this.save_) { this.save_.mode = mode; this.saves.persist(); }
+    this.chat(this.uiAssets.tr('commands.gamemode.success.self', this.uiAssets.tr('gameMode.' + mode)));
+  }
+  /** a teleport by command */
+  teleport(x: number, y: number, z: number, yaw: number, pitch: number) {
+    const p = this.player; p.setPos(x, y, z); p.yaw = yaw; p.pitch = Math.max(-90, Math.min(90, pitch)); p.fallDistance = 0;
+  }
+  /** the game rules the port knows, saved with the world */
+  rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true };
+  saveRules() { this.saveNow(); }
 }

@@ -10,7 +10,8 @@ import { Entities, type ItemEntity } from './entities';
 import { Recipes } from './recipes';
 import type { MenuHost } from './menu';
 
-export type GameMode = 'survival' | 'creative';
+export type GameMode = 'survival' | 'creative' | 'adventure' | 'spectator';
+export const GAME_MODES: GameMode[] = ['survival', 'creative', 'adventure', 'spectator'];
 /** DamageType: message id, sound and the exhaustion it causes */
 const DAMAGE: Record<string, { sound: string; exhaustion: number; bypassInvulnerable?: boolean }> = {
   fall: { sound: 'entity.player.hurt', exhaustion: 0 }, drown: { sound: 'entity.player.hurt_drown', exhaustion: 0 }, lava: { sound: 'entity.player.hurt_on_fire', exhaustion: 0.1 },
@@ -22,11 +23,11 @@ const DAMAGE: Record<string, { sound: string; exhaustion: number; bypassInvulner
 /** death.attack.<type> messages need the language file; these are the English ones for the sources that exist so far */
 const DEATH: Record<string, string> = {
   fall: 'death.attack.fall', drown: 'death.attack.drown', lava: 'death.attack.lava', in_fire: 'death.attack.inFire', on_fire: 'death.attack.onFire', hot_floor: 'death.attack.hotFloor',
-  mob: 'death.attack.mob', explosion: 'death.attack.explosion.player', cactus: 'death.attack.cactus', sweet_berry_bush: 'death.attack.sweetBerryBush', starve: 'death.attack.starve', in_wall: 'death.attack.inWall', out_of_world: 'death.attack.outOfWorld', generic: 'death.attack.generic',
+  mob: 'death.attack.mob', explosion: 'death.attack.explosion.player', cactus: 'death.attack.cactus', sweet_berry_bush: 'death.attack.sweetBerryBush', starve: 'death.attack.starve', in_wall: 'death.attack.inWall', out_of_world: 'death.attack.outOfWorld', generic: 'death.attack.generic', generic_kill: 'death.attack.genericKill',
 };
 
 export class Survival {
-  mode: GameMode = 'survival'; gameData: GameData;
+  mode: GameMode = 'survival'; /** MultiPlayerGameMode.previousLocalPlayerMode: what F3+N and the switcher go back to */ previousMode: GameMode | null = null; gameData: GameData;
   /** PlayerEnderChestContainer */
   enderItems: (ItemStack | null)[] = new Array(27).fill(null);
   items: Items; inv: Inventory; loot!: Loot; entities!: Entities; recipes: Recipes; host: MenuHost; blockEntities: BlockEntities;
@@ -50,6 +51,13 @@ export class Survival {
     this.host = { items: this.items, inventory: this.inv, give: (s) => this.inv.add(s), drop: (s) => { this.throwItem(s); }, creative: () => this.creative };
   }
   get creative() { return this.mode === 'creative'; }
+  get spectator() { return this.mode === 'spectator'; }
+  /** Abilities.mayBuild: adventure players and spectators change no blocks */
+  get mayBuild() { return this.mode === 'survival' || this.mode === 'creative'; }
+  /** Abilities.invulnerable */
+  get invulnerable() { return this.mode === 'creative' || this.mode === 'spectator'; }
+  /** LivingEntity.isUsingItem */
+  get usingItem() { return this.useRemaining > 0; }
   /** a world was opened: fresh entity list, loot tables bound to its blocks */
   attach() {
     const g = this.game;
@@ -73,19 +81,29 @@ export class Survival {
     this.health = 20; this.food = 20; this.saturation = 5; this.exhaustion = 0; this.foodTimer = 0; this.air = 300;
     this.hurtTime = 0; this.invulnerableTime = 0; this.lastHurt = 0; this.dead = false; this.deathTime = 0; this.fireTicks = 0;
   }
-  setMode(m: GameMode) { this.mode = m; this.applyMode(); }
+  setMode(m: GameMode) { if (m !== this.mode) this.previousMode = this.mode; this.mode = m; this.applyMode(); }
+  /** GameType.updatePlayerAbilities */
   private applyMode() {
     const p = this.game.player; if (!p) return;
-    p.mayFly = this.creative; if (!this.creative) p.flying = false;
-    this.stopDestroy();
+    p.mayFly = this.creative || this.spectator; p.spectator = this.spectator;
+    if (this.spectator) p.flying = true; else if (!this.creative) p.flying = false;
+    if (!this.spectator) p.flySpeed = Math.fround(0.05);
+    this.stopDestroy(); this.stopUse();
+  }
+  /** the swap key (ServerGamePacketListenerImpl, SWAP_ITEM_WITH_OFFHAND): the held stack and the off hand change places */
+  swapOffhand() {
+    if (this.dead) return;
+    const it = this.inv.items, sel = this.inv.selected, off = it[40];
+    it[40] = it[sel]; it[sel] = off; this.stopUse();
   }
   save(): unknown {
-    return { mode: this.mode, inv: this.inv.toJSON(), sel: this.inv.selected, health: this.health, food: this.food, sat: this.saturation, exh: this.exhaustion, air: this.air, fire: this.fireTicks,
+    return { mode: this.mode, prev: this.previousMode ?? undefined, inv: this.inv.toJSON(), sel: this.inv.selected, health: this.health, food: this.food, sat: this.saturation, exh: this.exhaustion, air: this.air, fire: this.fireTicks,
       xp: [this.xpLevel, this.xpProgress, this.xpTotal], items: this.entities.save(), dead: this.dead, ender: this.enderItems.some((i) => i) ? this.enderItems : undefined };
   }
   load(o: any) {
     if (!o) return;
-    if (o.mode === 'creative' || o.mode === 'survival') this.mode = o.mode;
+    if (GAME_MODES.includes(o.mode)) this.mode = o.mode;
+    this.previousMode = GAME_MODES.includes(o.prev) ? o.prev : null;
     this.inv.load(o.inv); this.inv.selected = o.sel ?? 0;
     this.health = o.health ?? 20; this.food = o.food ?? 20; this.saturation = o.sat ?? 5; this.exhaustion = o.exh ?? 0; this.air = o.air ?? 300; this.fireTicks = o.fire ?? 0;
     if (Array.isArray(o.xp)) [this.xpLevel, this.xpProgress, this.xpTotal] = o.xp;
@@ -95,8 +113,32 @@ export class Survival {
     this.applyMode();
   }
 
+  /** Entity.kill (the /kill command): damage that nothing shields from */
+  kill() {
+    if (this.dead) return;
+    if (this.game.sleep.sleeping) this.game.sleep.stop(true);
+    this.health = 0; this.die('generic_kill');
+  }
   // ---------------- experience (Player.giveExperiencePoints)
   private xpNeeded(): number { const l = this.xpLevel; return l >= 30 ? 112 + (l - 30) * 9 : l >= 15 ? 37 + (l - 15) * 5 : 7 + l * 2; }
+  /** Player.getXpNeededForNextLevel */
+  xpForLevel(): number { return this.xpNeeded(); }
+  /** Player.giveExperienceLevels */
+  addLevels(n: number) {
+    this.xpLevel = Math.min(Math.max(this.xpLevel + n, -2147483648), 2147483647);
+    if (this.xpLevel < 0) { this.xpLevel = 0; this.xpProgress = 0; this.xpTotal = 0; }
+    const g = this.game, p = g.player;
+    if (n > 0 && this.xpLevel % 5 === 0) g.sounds.play('entity.player.levelup', Math.min(this.xpLevel > 30 ? 1 : this.xpLevel / 30, 1) * 0.75, 1, [p.x, p.y, p.z]);
+  }
+  /** Player.giveExperiencePoints without the pickup sound (the /experience command) */
+  addPoints(n: number) {
+    this.xpProgress += n / this.xpNeeded(); this.xpTotal = Math.min(Math.max(this.xpTotal + n, 0), 2147483647);
+    while (this.xpProgress < 0) { const f = this.xpProgress * this.xpNeeded(); if (this.xpLevel > 0) { this.addLevels(-1); this.xpProgress = 1 + f / this.xpNeeded(); } else { this.addLevels(-1); this.xpProgress = 0; } }
+    while (this.xpProgress >= 1) { this.xpProgress = (this.xpProgress - 1) * this.xpNeeded(); this.addLevels(1); this.xpProgress /= this.xpNeeded(); }
+  }
+  /** ServerPlayer.setExperienceLevels and setExperiencePoints */
+  setLevels(n: number) { this.xpLevel = n; }
+  setPoints(n: number) { const need = this.xpNeeded(), max = (need - 1) / need; this.xpProgress = Math.min(Math.max(n / need, 0), max); }
   giveXp(amount: number) {
     if (amount <= 0) return;
     const g = this.game, p = g.player;
@@ -109,7 +151,7 @@ export class Survival {
   }
 
   // ---------------- food (FoodData) and health
-  exhaust(amount: number) { if (!this.creative) this.exhaustion = Math.min(this.exhaustion + amount, 40); }
+  exhaust(amount: number) { if (!this.invulnerable) this.exhaustion = Math.min(this.exhaustion + amount, 40); }
   heal(amount: number) { if (this.health > 0) this.health = Math.min(this.health + amount, 20); }
   eat(nutrition: number, saturation: number) { this.food = Math.min(Math.max(nutrition + this.food, 0), 20); this.saturation = Math.min(Math.max(saturation + this.saturation, 0), this.food); }
   private tickFood() {
@@ -117,7 +159,8 @@ export class Survival {
       this.exhaustion -= 4;
       if (this.saturation > 0) this.saturation = Math.max(this.saturation - 1, 0); else this.food = Math.max(this.food - 1, 0);
     }
-    const hurt = this.health > 0 && this.health < 20;
+    // game rule natural_health_regeneration
+    const hurt = this.health > 0 && this.health < 20 && this.game.rules.naturalRegeneration;
     if (this.saturation > 0 && hurt && this.food >= 20) {
       if (++this.foodTimer >= 10) { const spent = Math.min(this.saturation, 6); this.heal(spent / 6); this.exhaust(spent); this.foodTimer = 0; }
     } else if (this.food >= 18 && hurt) {
@@ -130,12 +173,14 @@ export class Survival {
   /** LivingEntity.hurtServer and Player.actuallyHurt (no armour or effects yet) */
   /** `by`: the kind of mob behind the damage, for the death message */
   hurt(type: keyof typeof DAMAGE | string, amount: number, by: string | null = null): boolean {
-    const d = DAMAGE[type] ?? DAMAGE.generic, g = this.game;
+    const d = DAMAGE[type] ?? DAMAGE.generic, g = this.game, rules = g.rules;
+    // Player.isInvulnerableTo: the game rules that switch off drowning, falling and fire damage
+    if ((type === 'drown' && !rules.drowningDamage) || (type === 'fall' && !rules.fallDamage) || ((type === 'lava' || type === 'in_fire' || type === 'on_fire' || type === 'hot_floor') && !rules.fireDamage)) return false;
     if (by) this.lastAttacker = by;
     // Player.hurtServer: whatever hurts a sleeper wakes them
-    if (g.sleep.sleeping && amount > 0 && !(this.creative && !d.bypassInvulnerable)) g.sleep.stop(true);
+    if (g.sleep.sleeping && amount > 0 && !(this.invulnerable && !d.bypassInvulnerable)) g.sleep.stop(true);
     if (this.dead || this.health <= 0) return false;
-    if (this.creative && !d.bypassInvulnerable) return false;
+    if (this.invulnerable && !d.bypassInvulnerable) return false;
     if (amount <= 0) return false;
     let full = true;
     if (this.invulnerableTime > 10) {
@@ -158,9 +203,11 @@ export class Survival {
     this.deathMessage = (type === 'mob' || type === 'explosion') && !killer ? g.uiAssets.tr(type === 'mob' ? 'death.attack.generic' : 'death.attack.explosion', 'Player') : g.uiAssets.tr(DEATH[type] ?? DEATH.generic, 'Player', killer);
     this.lastAttacker = null;
     g.sounds.play('entity.player.death', 1, (Math.random() - Math.random()) * 0.2 + 1.0, [p.x, p.y, p.z]);
-    // Inventory.dropAll: every stack is thrown in a random direction
-    for (let i = 0; i < this.inv.items.length; i++) { const s = this.inv.items[i]; if (!s) continue; this.inv.items[i] = null; this.throwItem(s, true); }
-    this.xpLevel = 0; this.xpProgress = 0; this.xpTotal = 0;
+    // Inventory.dropAll: every stack is thrown in a random direction (with the game rule keep_inventory all of it stays)
+    if (!g.rules.keepInventory) {
+      for (let i = 0; i < this.inv.items.length; i++) { const s = this.inv.items[i]; if (!s) continue; this.inv.items[i] = null; this.throwItem(s, true); }
+      this.xpLevel = 0; this.xpProgress = 0; this.xpTotal = 0;
+    }
     g.onDeath();
   }
   /** the player pressed respawn */
@@ -181,7 +228,7 @@ export class Survival {
     else if (info.isA(name, 'BedBlock')) mod = 0.5;
     if (name === 'farmland' && dist > 0.5 && Math.random() < dist - 0.5) g.sim.setBlock(Math.floor(g.player.x), Math.floor(g.player.y - 0.2), Math.floor(g.player.z), b.id('dirt'), 3);
     const dmg = Math.floor((dist + 1.0e-6 - 3) * mod);
-    if (dmg <= 0 || this.creative) return;
+    if (dmg <= 0 || this.invulnerable) return;
     const p = g.player;
     g.sounds.play(dmg > 4 ? 'entity.player.big_fall' : 'entity.player.small_fall', 1, 1, [p.x, p.y, p.z]);
     // LivingEntity.playBlockFallSound
@@ -198,7 +245,7 @@ export class Survival {
     if (this.dead) { this.deathTime++; this.entities.tick(null, () => false); return; }
     if (this.hurtTime > 0) this.hurtTime--;
     if (this.invulnerableTime > 0) this.invulnerableTime--;
-    if (!this.creative) {
+    if (!this.invulnerable) {
       // LivingEntity.baseTick: suffocation, drowning
       const ex = Math.floor(p.x), ey = Math.floor(p.y + p.eyeHeight), ez = Math.floor(p.z), eyeState = g.world.getState(ex, ey, ez);
       if ((info.flags[eyeState] & F.SUFFOCATING) !== 0 && this.inWall()) this.hurt('in_wall', 1);
@@ -218,10 +265,10 @@ export class Survival {
       this.movementExhaustion();
     } else if (p.y < -64 - 64) this.hurt('out_of_world', 4);
     // Player.aiStep: items within one block around the player (half a block above and below) are picked up
-    const b = p.box(), pick = this.health > 0 ? [b[0] - 1, b[1] - 0.5, b[2] - 1, b[3] + 1, b[4] + 0.5, b[5] + 1] : null;
+    const b = p.box(), pick = this.health > 0 && !this.spectator ? [b[0] - 1, b[1] - 0.5, b[2] - 1, b[3] + 1, b[4] + 0.5, b[5] + 1] : null;
     this.entities.tick(pick, (s) => this.inv.add(s));
     this.tickDestroy();
-    this.tickUse(g.useKeyDown);
+    this.tickUse();
     this.blockEntities.tick();
   }
   /** Entity.isInWall: the eyes are inside a suffocating block's shape */
@@ -273,7 +320,7 @@ export class Survival {
   }
   /** the drop key: one item of the held stack, or the whole stack */
   dropHeld(all: boolean) {
-    const s = this.inv.held; if (!s || this.dead) return;
+    const s = this.inv.items[this.inv.selected]; if (!s || this.dead) return;
     const n = all ? s.count : 1;
     this.throwItem(this.items.copy(s, n));
     this.inv.shrink(this.inv.selected, n);
@@ -378,13 +425,13 @@ export class Survival {
     s.damage = (s.damage ?? 0) + amount;
     if (s.damage >= this.items.maxDamage(s.id)) {
       const p = this.game.player;
-      this.inv.items[this.inv.selected] = null;
+      this.inv.items[this.inv.heldSlot] = null;
       this.game.sounds.play(this.game.itemData.get(s.id, 'break_sound') ?? 'entity.item.break', 0.8, 0.8 + Math.random() * 0.4, [p.x, p.y, p.z]);
     }
   }
   // ---------------- using items (LivingEntity.startUsingItem, Consumable)
   /** ticks left of the item use in progress (0: none) and its full length */
-  useRemaining = 0; useTotal = 0; private useItem: ItemStack | null = null;
+  useRemaining = 0; useTotal = 0; private useItem: ItemStack | null = null; /** the hand that uses: 0 main, 1 off */ useHand = 0;
   /** Item.use for the held item: food starts to be eaten when the player is hungry (or the food can always be eaten) */
   startUse(): boolean {
     const g = this.game, s = this.inv.held; if (!s || this.dead || this.useRemaining > 0) return false;
@@ -393,7 +440,9 @@ export class Survival {
     if (food && !(food.can_always_eat || this.creative || this.food < 20)) return false;
     const ticks = Math.trunc(Math.fround(c.consume_seconds ?? 1.6) * 20);
     if (ticks <= 0) { this.finishUse(s); return true; }
-    this.useRemaining = this.useTotal = ticks; this.useItem = s; g.player.usingItem = true;
+    this.useRemaining = this.useTotal = ticks; this.useItem = s; this.useHand = this.inv.hand; g.player.usingItem = true;
+    // UseEffects: most items slow the player to a fifth and do not let a sprint start
+    const fx = g.itemData.get(s.id, 'use_effects'); g.player.useCanSprint = !!fx?.can_sprint; g.player.useSpeed = fx?.speed_multiplier ?? 0.2;
     return true;
   }
   stopUse() { this.useRemaining = 0; this.useItem = null; if (this.game.player) this.game.player.usingItem = false; }
@@ -402,14 +451,18 @@ export class Survival {
     const sound = (typeof c.sound === 'string' ? c.sound : c.sound?.sound_id ?? 'entity.generic.eat').replace(/^minecraft:/, '');
     g.sounds.play(sound, drink ? 0.5 : Math.random() < 0.5 ? 0.5 : 1.0, drink ? 0.9 + Math.random() * 0.1 : 1.0 + 0.2 * (Math.random() - Math.random()), [p.x, p.y + p.eyeHeight, p.z]);
   }
-  /** LivingEntity.updatingUsingItem, once per tick while the use key is held */
-  private tickUse(keyDown: boolean) {
+  /** LivingEntity.updatingUsingItem: once per tick while the item in the using hand stays the same (the use key lets go in Minecraft.handleKeybinds) */
+  private tickUse() {
     if (this.useRemaining <= 0) return;
-    const s = this.inv.held, g = this.game;
-    if (!keyDown || !s || !this.useItem || s.id !== this.useItem.id) { this.stopUse(); return; }
-    // Consumable.shouldEmitParticlesAndSounds: every fourth tick after the first fifth of the meal
-    if (this.useTotal - this.useRemaining > Math.trunc(this.useTotal * 0.21875) && this.useRemaining % 4 === 0) this.consumeEffects(s);
-    if (--this.useRemaining === 0) { this.finishUse(s); this.stopUse(); g.hand.itemUsed(); }
+    const inv = this.inv, g = this.game;
+    inv.hand = this.useHand;
+    try {
+      const s = inv.held;
+      if (!s || !this.useItem || s.id !== this.useItem.id) { this.stopUse(); return; }
+      // Consumable.shouldEmitParticlesAndSounds: every fourth tick after the first fifth of the meal
+      if (this.useTotal - this.useRemaining > Math.trunc(this.useTotal * 0.21875) && this.useRemaining % 4 === 0) this.consumeEffects(s);
+      if (--this.useRemaining === 0) { this.finishUse(s); this.stopUse(); g.hand.itemUsed(this.useHand); }
+    } finally { inv.hand = 0; }
   }
   /** Consumable.onConsume and FoodProperties.onConsume */
   private finishUse(s: ItemStack) {
@@ -417,9 +470,9 @@ export class Survival {
     this.consumeEffects(s);
     if (food) { this.eat(food.nutrition ?? 0, food.saturation ?? 0); g.sounds.play('entity.player.burp', 0.5, 0.9 + Math.random() * 0.1, [p.x, p.y, p.z]); }
     if (this.creative) return;
-    this.inv.shrink(this.inv.selected, 1);
-    if (rest?.id) { const r: ItemStack = { id: String(rest.id).replace(/^minecraft:/, ''), count: rest.count ?? 1 }; if (!this.inv.held) this.inv.items[this.inv.selected] = r; else { this.inv.add(r); if (r.count > 0) this.throwItem(r); } }
+    this.inv.shrink(this.inv.heldSlot, 1);
+    if (rest?.id) { const r: ItemStack = { id: String(rest.id).replace(/^minecraft:/, ''), count: rest.count ?? 1 }; if (!this.inv.held) this.inv.items[this.inv.heldSlot] = r; else { this.inv.add(r); if (r.count > 0) this.throwItem(r); } }
   }
   /** an item of the held stack was used up (placing a block, eating) */
-  consumeHeld(n = 1) { if (!this.creative) this.inv.shrink(this.inv.selected, n); }
+  consumeHeld(n = 1) { if (!this.creative) this.inv.shrink(this.inv.heldSlot, n); }
 }

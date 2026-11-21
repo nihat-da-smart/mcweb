@@ -32,23 +32,66 @@ and Desktop, and for the client jar of the same version in the launcher's `versi
 
 ## Controls
 
+The key bindings are the game's own, with the game's defaults, on the same physical keys on every keyboard
+layout. Change them under Options > Controls > Key Binds (a click on a key, then the new key or mouse button;
+Esc unbinds). They are saved in the browser together with the other options.
+
 | Key | Action |
 | --- | --- |
 | W A S D | move |
-| Space | jump, double tap to fly (creative) |
-| Left Ctrl | sprint |
-| Left Shift | sneak, descend while flying |
-| E | inventory (survival) or creative inventory |
-| Q | drop the held item (with Ctrl: the whole stack) |
-| 1-9, mouse wheel | hotbar slot |
-| Left / right / middle mouse | break or attack / use or place / pick block |
+| Space | jump; double tap to fly in creative, hold to rise |
+| Left Shift | sneak; sink while flying |
+| Left Ctrl | sprint (double tapping W sprints too) |
+| Left mouse | attack, break blocks |
+| Right mouse | use, place blocks; the off hand gets its turn when the main hand does nothing |
+| Middle mouse | pick block |
+| 1-9, mouse wheel | hotbar slot (the wheel sets the flying speed of a spectator) |
+| E | inventory |
+| F | swap the held item with the off hand |
+| Q | drop the held item, with Ctrl the whole stack |
+| T | chat |
+| / | chat that starts with a slash, for commands |
+| C + 1-9, X + 1-9 | save and load a hotbar (creative) |
+| F1 | hide the interface |
+| F2 | screenshot, saved through the browser's download |
+| F5 | first person, third person from behind, third person from the front |
+| F11 | fullscreen |
 | Esc | game menu |
 | F3 | debug screen |
-| F3 + F4 | switch between survival and creative |
+| F3 + A, B, G | reload chunks, show hit boxes, show chunk borders |
+| F3 + H, C, I | advanced tooltips, copy your position, copy the targeted block or mob as a command |
+| F3 + D, P, V | clear the chat, pause when the window loses focus (on or off), version |
+| F3 + F4 | game mode switcher: F4 walks through the modes, letting go of F3 switches |
+| F3 + N | spectator mode and back |
+| F3 + Esc | pause without the menu |
+| P, L, G, O, Tab | social interactions, advancements, quick actions, friends, player list: these have nothing to show in singleplayer (P says so, as in the game) |
 
-New worlds start in survival mode unless you pick creative on the world creation screen. Inside inventory
-screens the mouse works as in the game: shift click moves stacks, right click splits or places one, dragging
-spreads a stack, number keys swap with the hotbar, double click collects, Q throws.
+Options > Controls holds the game's switches: hold or toggle for sneak, sprint, attack and use, auto-jump,
+the sprint window, the operator items tab. Mouse Settings holds sensitivity, scroll sensitivity, discrete
+scrolling, the two inverts and the cursor shapes.
+
+Inside inventory screens the mouse and keys work as in the game: shift click moves stacks, right click splits
+or places one, dragging spreads a stack, double click collects, number keys and F swap with the hotbar and
+the off hand, Q throws, middle click clones in creative. In the creative inventory T jumps to the search.
+
+Commands work in worlds with "Allow Commands" (on by default for creative worlds): `/gamemode`, `/time`,
+`/give`, `/tp`, `/kill`, `/summon`, `/clear`, `/setblock`, `/fill`, `/gamerule`, `/xp`, `/spawnpoint`,
+`/setworldspawn`, `/seed`, `/say`, `/me`, `/help`. The up and down arrows walk through what you sent before.
+
+### What a browser does differently
+
+- The game captures the mouse with the browser's pointer lock, and Esc always releases it. That is the
+  browser's doing, so Esc cannot be rebound to something else here; the game answers with the game menu,
+  like the Esc key of the game. Chrome refuses to lock the pointer again for about a second after Esc: if
+  "Back to Game" brings the menu straight back, click it once more.
+- Ctrl + W closes a browser tab, and Left Ctrl + W is also "sprint forward". A page cannot take that shortcut
+  away from the browser, so while Ctrl is held the browser asks before it closes the tab. To sprint without
+  that question: play in fullscreen (F11) in Chrome or Edge, where every key goes to the game; or double tap
+  W; or bind sprint to another key. "Quit Shortcuts: OFF" in the controls makes the browser ask every time.
+  (On a Mac tabs close with Cmd + W, so Left Ctrl + W is safe there.)
+- Copy, cut and paste in text fields are Ctrl + C, X, V (Cmd on a Mac).
+- On a Mac the option "Right Click Emulation" (Control + click as a right click) is in the controls, off by
+  default as in the game.
 
 ## What matches the game
 
@@ -122,11 +165,22 @@ Ported from the game code and data, checked with small test worlds and by eye:
   on torches and furnaces, lava sparks, redstone dust
 - blob shadows under mobs and dropped items, flames on burning mobs, the red flash of a hit
 - texture mipmaps and sprite animation
-- player movement: walking, sprinting, sneaking, step up, swimming, creative flight
-- attack and use key timing (one block every six ticks while breaking in creative, every four while placing)
-- GUI: title, world list, world creation, loading, game menu, options, inventory, crafting table, chest,
-  furnace, creative inventory, death screen, hotbar with hearts, hunger, air and experience bars, messages
-  above the hotbar and in the chat corner, F3
+- player movement: walking, sprinting (key, double tap and its time window), sneaking, step up, auto-jump,
+  swimming, creative and spectator flight
+- input: the game's key bindings and how each of them is read (held keys once per tick, clicks queued,
+  keys released while a screen is open and picked up again after it), the debug key combinations, mouse
+  turning with the game's sensitivity curve and the cinematic camera, the wheel with scroll sensitivity
+- attack and use key timing (one block every six ticks while breaking in creative, every four while placing),
+  both hands (the off hand is used when the main hand has nothing to do)
+- the four game modes: survival, creative, adventure (no breaking or placing) and spectator (flies through
+  blocks, opens containers to look), with the game mode switcher and "Allow Commands" per world
+- the chat with its history, scrolling and fading lines, and commands with the game's syntax, feedback and
+  error messages
+- third person views with the player model (walk cycle, arm swing, sneaking, swimming, held items)
+- GUI: title, world list, world creation, loading, game menu, options with the controls, mouse settings and
+  key binds screens, inventory, crafting table, chest, furnace, creative inventory (item tabs, search,
+  saved hotbars, survival inventory with the bin), game mode switcher, death screen, hotbar with off hand
+  slot, hearts, hunger, air and experience bars, messages above the hotbar, chat, F3
 - sounds: block step, break and place sounds, UI clicks and music, played from the game's sound events
 
 ## Not there yet
@@ -138,7 +192,9 @@ Ported from the game code and data, checked with small test worlds and by eye:
 - pistons, TNT, dispensers, droppers, hoppers, rails and minecarts, daylight detector output
 - armour protection, enchanting, brewing, anvils, smithing, experience orbs
 - sign text, banner patterns, shulker box and decorated pot contents
-- the player model in the inventory screen, third person view
+- the player model in the inventory screen, the attack indicator under the crosshair
+- command suggestions while typing, the menu of a spectator, advancements, statistics, the other option
+  screens (sounds, language, resource packs and so on)
 - rain and snowfall
 - multiplayer
 
@@ -149,7 +205,8 @@ Ported from the game code and data, checked with small test worlds and by eye:
 - `src/game`: survival rules, inventory, menus, recipes, loot, item entities, block entities, item use
 - `src/game/mobs`: mob physics, path finding, navigation, goals, animals and monsters, spawning, explosions
 - `src/shared`: block registry, models, mesher (used by workers and the main thread)
-- `src/engine`: world, renderer, player, game loop, entity models and block entity renderers
+- `src/engine`: world, renderer, player, game loop, key bindings and input, entity models and block entity
+  renderers
 - `src/ui`: GUI screens and HUD
 - `tools`: setup scripts. `tools/java/McwebDump.java` and `tools/java/ModelDump.java` are the two small Java
   programs that read block data out of your server jar and model geometry out of your client jar (compiled

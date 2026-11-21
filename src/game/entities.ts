@@ -36,6 +36,8 @@ export class Entities {
     const x = bx + 0.5 + (sx === 0 ? this.rd(-0.25, 0.25) : sx * (0.5 + W)), y = by + 0.5 + (sy === 0 ? this.rd(-0.25, 0.25) : sy * (0.5 + H / 2)) - H / 2, z = bz + 0.5 + (sz === 0 ? this.rd(-0.25, 0.25) : sz * (0.5 + W));
     this.spawn(x, y, z, stack, sx === 0 ? this.rd(-0.1, 0.1) : sx * 0.1, sy === 0 ? this.rd(0, 0.1) : sy * 0.1 + 0.1, sz === 0 ? this.rd(-0.1, 0.1) : sz * 0.1);
   }
+  /** Entity.kill for a dropped stack */
+  remove(e: ItemEntity) { e.dead = true; this.items = this.items.filter((o) => o !== e); }
   private box(e: ItemEntity): number[] { return [e.x - W, e.y, e.z - W, e.x + W, e.y + H, e.z + W]; }
   /** Entity.updateFluidHeightAndDoFluidPushing for one fluid: returns the depth, pushes the entity along the current */
   private fluid(e: ItemEntity, kind: number, scale: number): number {

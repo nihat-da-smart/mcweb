@@ -8,7 +8,7 @@ export interface AssetsJson {
     width: number; height: number; names: string[]; x: number[]; y: number[]; size: number[]; alpha: number[]; avg: number[]; mip: string[]; bias: number[];
     anims: { sprite: number; size: number; count: number; interpolate: boolean; frames: { index: number; time: number }[]; y: number }[];
   };
-  models: Record<string, { ao: boolean; particle: string | null; elements: any[]; gui?: DisplayTransform | null; fp?: DisplayTransform | null; /** the ground transform: how the model lies as a dropped item */ gnd?: DisplayTransform | null; side?: boolean; layers?: string[] }>;
+  models: Record<string, { ao: boolean; particle: string | null; elements: any[]; gui?: DisplayTransform | null; fp?: DisplayTransform | null; /** first person left hand, third person right and left hand, where the model defines them */ fpl?: DisplayTransform | null; tp?: DisplayTransform | null; tpl?: DisplayTransform | null; /** the ground transform: how the model lies as a dropped item */ gnd?: DisplayTransform | null; side?: boolean; layers?: string[] }>;
   items?: Record<string, { parts: { model: string; tints: number[]; shift: number[] | null; special?: string }[]; block: string | null; stack: number; name: string; noSwap?: boolean; swapScale?: number }>;
   tabs?: { id: string; title: string; row: string; column: number; icon: string; items: string[] }[];
   blockstates: Record<string, { variants?: [string, VariantDef[]][]; multipart?: { when: any; apply: VariantDef[] }[] }>;

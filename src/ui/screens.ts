@@ -1,7 +1,10 @@
-// Menu screens laid out like the game's: title, world selection and creation, loading, pause, options, creative inventory.
-import { Button, Screen, Slider, TextField } from './ui';
+// Menu screens laid out like the game's: title, world selection and creation, loading, pause, options, the game mode switcher.
+import { Button, IconButton, Screen, Slider, TextField, LEFT } from './ui';
 import type { Gfx } from './gfx';
-import { Game, SaveInfo, randomSeed, ItemStack } from '../engine/game';
+import { Game, SaveInfo, randomSeed } from '../engine/game';
+import type { GameMode } from '../game/survival';
+import { keyName, mouseName } from '../engine/keys';
+import { ControlsScreen, VideoSettingsScreen, intRange } from './controls';
 
 export class TitleScreen extends Screen {
   backdrop = 'panorama' as const; private splash: string;
@@ -54,7 +57,7 @@ export class SelectWorldScreen extends MenuScreen {
   private rows() { return this.game.saves.visible(); }
   renderContent(g: Gfx, mx: number, my: number, now: number) {
     super.renderContent(g, mx, my, now);
-    const top = 32, bottom = this.height - 64, f = g.a.files;
+    const top = 32, bottom = this.height - 64, f = g.a.files, a = g.a;
     g.fill(0, top, this.width, bottom - top, 0x70000000);
     if (f.header_separator) g.tiled(f.header_separator, 0, top - 2, this.width, 2, 32); if (f.footer_separator) g.tiled(f.footer_separator, 0, bottom, this.width, 2, 32);
     const rows = this.rows(), x = this.width / 2 - 135; let y = top + 4 - this.scroll;
@@ -62,42 +65,61 @@ export class SelectWorldScreen extends MenuScreen {
     for (const s of rows) {
       if (s === this.selected) { g.fill(x - 2, y - 2, 274, 36, 0xff808080); g.fill(x - 1, y - 1, 272, 34, 0xff000000); }
       g.text(s.name, x + 3, y + 1, 0xffffff, false);
-      g.text(`Seed: ${s.seed}`, x + 3, y + 12, 0x808080, false);
-      g.text(`${new Date(s.lastPlayed).toLocaleString()}, Creative Mode`, x + 3, y + 22, 0x808080, false);
+      g.text(`Seed ${s.seed} (${new Date(s.lastPlayed).toLocaleString()})`, x + 3, y + 12, 0x808080, false);
+      // WorldSelectionList: the game mode, whether commands are allowed, the version
+      g.text(a.tr('gameMode.' + (s.mode ?? 'creative')) + ((s.commands ?? true) ? ', ' + a.tr('selectWorld.cheats') : '') + ', ' + a.tr('selectWorld.version') + ' 26.3', x + 3, y + 22, 0x808080, false);
       y += 36;
     }
     g.ctx.restore();
     this.playB.active = !!this.selected; this.delB.active = !!this.selected;
   }
-  mouseDown(mx: number, my: number, button: number): boolean {
-    if (super.mouseDown(mx, my, button)) return true;
+  mouseDown(mx: number, my: number, button: number, dbl = false): boolean {
+    if (super.mouseDown(mx, my, button, dbl)) return true;
     const top = 32, bottom = this.height - 64, x = this.width / 2 - 135;
-    if (my >= top && my < bottom && mx >= x - 2 && mx < x + 272) { const i = Math.floor((my - top - 4 + this.scroll) / 36), rows = this.rows(); if (i >= 0 && i < rows.length) { if (this.selected === rows[i] && button === 0 && performance.now() - this.lastClick < 350) void this.game.play(rows[i]); this.selected = rows[i]; this.lastClick = performance.now(); return true; } }
+    if (button === LEFT && my >= top && my < bottom && mx >= x - 2 && mx < x + 272) {
+      const i = Math.floor((my - top - 4 + this.scroll) / 36), rows = this.rows();
+      if (i >= 0 && i < rows.length) { if (this.selected === rows[i] && dbl) void this.game.play(rows[i]); this.selected = rows[i]; return true; }
+    }
     return false;
   }
-  private lastClick = 0;
-  wheel(dy: number) { const max = Math.max(0, this.rows().length * 36 + 8 - (this.height - 96)); this.scroll = Math.min(max, Math.max(0, this.scroll + Math.sign(dy) * 18)); }
+  mouseScrolled(_mx: number, _my: number, _sx: number, sy: number): boolean {
+    const max = Math.max(0, this.rows().length * 36 + 8 - (this.height - 96));
+    this.scroll = Math.min(max, Math.max(0, this.scroll - sy * 18)); return true;
+  }
+  keyDown(e: KeyboardEvent): boolean {
+    // the arrow keys walk the list, Enter plays the selected world
+    const rows = this.rows(), i = this.selected ? rows.indexOf(this.selected) : -1;
+    if ((e.code === 'ArrowDown' || e.code === 'ArrowUp') && rows.length && !this.widgets.some((w) => w.focused)) { this.selected = rows[Math.min(rows.length - 1, Math.max(0, i + (e.code === 'ArrowDown' ? 1 : -1)))]; return true; }
+    if ((e.code === 'Enter' || e.code === 'NumpadEnter') && this.selected && !this.widgets.some((w) => w.focused)) { void this.game.play(this.selected); return true; }
+    return super.keyDown(e);
+  }
 }
 
 export class CreateWorldScreen extends MenuScreen {
   private name!: TextField; private seed!: TextField; private nameV = ''; private seedV = ''; private modeV: 'survival' | 'creative' = 'survival';
+  /** WorldCreationUiState.allowCommands: until it is set by hand it follows the game mode (on in creative) */
+  private commandsV: boolean | null = null;
+  private get commands(): boolean { return this.commandsV ?? this.modeV === 'creative'; }
   init() {
     const a = this.game.uiAssets, cx = this.width / 2; this.title = a.tr('selectWorld.create');
     if (!this.nameV) this.nameV = a.tr('selectWorld.newWorld');
-    this.name = this.add(new TextField(cx - 104, 60, 208, 20, (v) => { this.nameV = v; })); this.name.value = this.nameV; this.name.maxLength = 32; this.name.focused = true;
-    this.seed = this.add(new TextField(cx - 104, 108, 208, 20, (v) => { this.seedV = v; })); this.seed.value = this.seedV; this.seed.hint = a.tr('selectWorld.seedInfo');
-    const label = () => a.tr('selectWorld.gameMode') + ': ' + a.tr('selectWorld.gameMode.' + this.modeV);
-    const mode = this.add(new Button(cx - 104, 136, 208, 20, label(), () => { this.modeV = this.modeV === 'survival' ? 'creative' : 'survival'; mode.label = label(); }));
+    this.name = this.add(new TextField(cx - 104, 60, 208, 20, (v) => { this.nameV = v; })); this.name.setValue(this.nameV); this.name.maxLength = 32; this.name.setFocused(true);
+    this.seed = this.add(new TextField(cx - 104, 108, 208, 20, (v) => { this.seedV = v; })); this.seed.setValue(this.seedV); this.seed.hint = a.tr('selectWorld.seedInfo');
+    const label = () => a.tr('selectWorld.gameMode') + ': ' + a.tr('selectWorld.gameMode.' + this.modeV), cl = () => a.tr('selectWorld.allowCommands.new') + ': ' + a.tr(this.commands ? 'options.on' : 'options.off');
+    const mode: Button = this.add(new Button(cx - 104, 136, 208, 20, label(), () => { this.modeV = this.modeV === 'survival' ? 'creative' : 'survival'; mode.label = label(); cmd.label = cl(); }));
+    mode.tooltip = a.tr('selectWorld.gameMode.' + this.modeV + '.info');
+    const cmd: Button = this.add(new Button(cx - 104, 160, 208, 20, cl(), () => { this.commandsV = !this.commands; cmd.label = cl(); }));
+    cmd.tooltip = a.tr('selectWorld.allowCommands.info');
     this.add(new Button(cx - 154, this.height - 28, 150, 20, a.tr('selectWorld.create'), () => this.create()));
     this.add(new Button(cx + 4, this.height - 28, 150, 20, a.tr('gui.cancel'), () => this.onEscape()));
   }
-  private create() { const save = this.game.saves.create(this.nameV.trim() || 'New World', this.seedV.trim() || randomSeed(), false, this.modeV); void this.game.play(save); }
+  private create() { const save = this.game.saves.create(this.nameV.trim() || 'New World', this.seedV.trim() || randomSeed(), false, this.modeV, this.commands); void this.game.play(save); }
   renderContent(g: Gfx, mx: number, my: number, now: number) {
     super.renderContent(g, mx, my, now); const a = g.a, cx = this.width / 2;
     g.text(a.tr('selectWorld.enterName'), cx - 104, 47, 0xa0a0a0);
     g.text(a.tr('selectWorld.enterSeed'), cx - 104, 95, 0xa0a0a0);
   }
-  keyDown(e: KeyboardEvent): boolean { if (e.key === 'Enter') { this.create(); return true; } return super.keyDown(e); }
+  keyDown(e: KeyboardEvent): boolean { if ((e.key === 'Enter' || e.code === 'NumpadEnter') && !this.widgets.some((w) => w.focused && w instanceof Button)) { this.create(); return true; } return super.keyDown(e); }
 }
 
 export class ConfirmScreen extends MenuScreen {
@@ -111,7 +133,7 @@ export class ConfirmScreen extends MenuScreen {
 }
 
 export class LoadingScreen extends Screen {
-  backdrop = 'none' as const;
+  backdrop = 'none' as const; holdsPointer = true;
   constructor(private game: Game) { super(); }
   init() {}
   renderBackground(g: Gfx) { const f = g.a.files; g.fill(0, 0, this.width, this.height, 0xff101010); if (f.menu_background) g.tiled(f.menu_background, 0, 0, this.width, this.height, 32); }
@@ -137,126 +159,113 @@ export class LoadingScreen extends Screen {
   onEscape() {}
 }
 
+/** PauseScreen: the game menu, or (opened with the debug key held) only the words "Game Paused" */
 export class PauseScreen extends MenuScreen {
-  init() {
-    const a = this.game.uiAssets, cx = this.width / 2, y = Math.floor(this.height / 4) + 8; this.title = a.tr('menu.game');
-    this.add(new Button(cx - 102, y, 204, 20, a.tr('menu.returnToGame'), () => this.ui.close()));
-    this.add(new Button(cx - 102, y + 24, 204, 20, a.tr('menu.options'), () => this.ui.open(new OptionsScreen(this.game, this))));
-    this.add(new Button(cx - 102, y + 48, 204, 20, a.tr('menu.returnToMenu'), () => { void this.game.quitToTitle(); }));
+  constructor(game: Game, parent: Screen | null, private showMenu = true) {
+    super(game, parent); this.handlesGlobalInput = !showMenu;
+    // without its menu the pause leaves the picture as it is: no dimming, no blur
+    if (!showMenu) { this.backdrop = 'none'; this.showsHud = true; }
   }
-  renderContent(g: Gfx) { g.centered(this.title, this.width / 2, 40, 0xffffff); }
+  init() {
+    const a = this.game.uiAssets; this.title = a.tr(this.showMenu ? 'menu.game' : 'menu.paused');
+    if (!this.showMenu) return;
+    // a grid of two columns, every cell four units of padding left, right and above, fifty above the first button;
+    // the whole a quarter down the free height
+    const x = Math.trunc((this.width - 212) * 0.5), y = Math.trunc((this.height - 166) * 0.25), off = (label: string, bx: number, by: number) => { const b = this.add(new Button(x + bx, y + by, 98, 20, a.tr(label), () => {})); b.active = false; return b; };
+    this.add(new Button(x + 4, y + 50, 204, 20, a.tr('menu.returnToGame'), () => this.ui.close()));
+    off('gui.advancements', 4, 74); off('gui.stats', 110, 74);
+    // the row of small buttons: bug reports, feedback, friends, player reporting (none of them has a counterpart here)
+    const icons: [string, string | null][] = [['pause_menu/bug', null], ['pause_menu/social_interactions', null], ['friends/friends', null], ['pause_menu/player_reporting', 'menu.playerReporting.no_players']];
+    icons.forEach(([sprite, tip], i) => { const b = this.add(new IconButton(x + 60 + i * 24, y + 98, 20, 20, sprite, 15, 15, '', () => {})); b.active = false; if (tip) b.tooltip = a.tr(tip); });
+    this.add(new Button(x + 4, y + 122, 98, 20, a.tr('menu.options'), () => this.ui.open(new OptionsScreen(this.game, this))));
+    off('options.worldOptions.button', 110, 122);
+    this.add(new Button(x + 4, y + 146, 204, 20, a.tr('menu.returnToMenu'), () => { void this.game.quitToTitle(); }));
+  }
+  renderBackground(g: Gfx) { if (this.showMenu) super.renderBackground(g); }
+  renderContent(g: Gfx) { g.centered(this.title, this.width / 2, this.showMenu ? 40 : 10, 0xffffff); }
   onEscape() { this.ui.close(); }
 }
 
+/** OptionsScreen: the field of view on top, then the sub screens (those the port has are enabled) */
 export class OptionsScreen extends MenuScreen {
   init() {
-    const a = this.game.uiAssets, o = this.game.options, cx = this.width / 2, y0 = Math.floor(this.height / 6) + 12; this.title = a.tr('options.title');
-    const apply = () => this.game.applyOptions();
-    const fovText = (v: number) => { const f = Math.round(30 + v * 80); return a.tr('options.fov') + ': ' + (f === 70 ? a.tr('options.fov.min') : f === 110 ? a.tr('options.fov.max') : f); };
-    this.add(new Slider(cx - 155, y0, 150, 20, (o.fov - 30) / 80, fovText, (v) => { o.fov = Math.round(30 + v * 80); apply(); }));
-    this.add(new Slider(cx + 5, y0, 150, 20, (o.renderDistance - 2) / 30, (v) => a.tr('options.renderDistance') + ': ' + a.tr('options.chunks', Math.round(2 + v * 30)), (v) => { o.renderDistance = Math.round(2 + v * 30); apply(); }));
-    const gs = this.add(new Button(cx - 155, y0 + 24, 150, 20, '', () => { o.guiScale = (o.guiScale + 1) % 5; apply(); gs.label = gsText(); }));
-    const gsText = () => a.tr('options.guiScale') + ': ' + (o.guiScale === 0 ? a.tr('options.guiScale.auto') : o.guiScale); gs.label = gsText();
-    const gammaText = (v: number) => { const p = Math.round(v * 100); return a.tr('options.gamma') + ': ' + (p === 0 ? a.tr('options.gamma.min') : p === 50 ? a.tr('options.gamma.default') : p === 100 ? a.tr('options.gamma.max') : p + '%'); };
-    this.add(new Slider(cx + 5, y0 + 24, 150, 20, o.gamma, gammaText, (v) => { o.gamma = Math.round(v * 100) / 100; apply(); }));
-    const vb = this.add(new Button(cx - 155, y0 + 48, 150, 20, '', () => { o.viewBobbing = !o.viewBobbing; apply(); vb.label = vbText(); }));
-    const vbText = () => a.tr('options.viewBobbing') + ': ' + a.tr(o.viewBobbing ? 'options.on' : 'options.off'); vb.label = vbText();
-    const sensText = (v: number) => { const p = Math.round(v * 200); return a.tr('options.sensitivity') + ': ' + (p === 0 ? a.tr('options.sensitivity.min') : p === 200 ? a.tr('options.sensitivity.max') : p + '%'); };
-    this.add(new Slider(cx + 5, y0 + 48, 150, 20, o.sensitivity, sensText, (v) => { o.sensitivity = Math.round(v * 200) / 200; apply(); }));
-    this.add(new Button(cx - 100, y0 + 144, 200, 20, a.tr('gui.done'), () => this.onEscape()));
+    const a = this.game.uiAssets, o = this.game.options, g = this.game, cx = Math.floor(this.width / 2); this.title = a.tr('options.title');
+    const fov = intRange(30, 110), fovText = (v: number) => { const f = fov.from(v); return a.tr('options.fov') + ': ' + (f === 70 ? a.tr('options.fov.min') : f === 110 ? a.tr('options.fov.max') : f); };
+    this.add(new Slider(cx - 154, 29, 150, 20, fov.to(o.fov), fovText, (v) => { o.fov = fov.from(v); g.applyOptions(); }));
+    this.add(new Button(cx + 4, 29, 150, 20, a.tr('options.online'), () => {})).active = false;
+    // HeaderAndFooterLayout: the header is 61 high, the contents start 30 below it unless the screen is too low for that
+    const y0 = Math.min(61 + 30, this.height - 33 - 120);
+    const rows: [string, (() => Screen) | null][] = [
+      ['options.skinCustomisation', null], ['options.sounds', null],
+      ['options.video', () => new VideoSettingsScreen(g, this)], ['options.controls', () => new ControlsScreen(g, this)],
+      ['options.language', null], ['options.chat', null],
+      ['options.resourcepack', null], ['options.accessibility', null],
+      ['options.telemetry', null], ['options.credits_and_attribution', null],
+    ];
+    rows.forEach(([key, open], i) => { const b = this.add(new Button(i % 2 === 0 ? cx - 154 : cx + 4, y0 + Math.floor(i / 2) * 24, 150, 20, a.tr(key), () => { if (open) this.ui.open(open()); })); b.active = !!open; });
+    this.add(new Button(cx - 100, this.height - 27, 200, 20, a.tr('gui.done'), () => this.onEscape()));
   }
+  renderContent(g: Gfx) { g.centered(this.title, this.width / 2, 12, 0xffffff); }
+  onEscape() { this.game.options.save(); this.ui.open(this.parent); }
 }
 
-// ---------------- creative inventory (CreativeModeInventoryScreen)
-interface Tab { id: string; title: string; top: boolean; column: number; icon: string; items: string[]; }
-export class CreativeScreen extends Screen {
-  pauses = false; private tabs: Tab[]; private tab: Tab; private scroll = 0; private dragScroll = false;
-  private static last = '';
+/**
+ * GameModeSwitcherScreen (F3 + F4): the four game modes side by side. F4 walks them, the pointer picks one, and letting go
+ * of F3 switches to the chosen mode.
+ */
+const SWITCHER: [GameMode, string][] = [['creative', 'grass_block'], ['survival', 'iron_sword'], ['adventure', 'buried_treasure_map'], ['spectator', 'ender_eye']];
+export class GameModeSwitcherScreen extends Screen {
+  pauses = false; backdrop = 'none' as const;
+  private current: number; private firstX = 0; private firstY = 0; private setFirst = false;
   constructor(private game: Game) {
     super();
-    this.tabs = (game.assets.tabs ?? []).filter((t) => t.items.length > 0).map((t) => ({ id: t.id, title: t.title, top: t.row === 'top', column: t.column, icon: t.icon, items: t.items.filter((i, k, arr) => arr.indexOf(i) === k) }));
-    this.tab = this.tabs.find((t) => t.id === CreativeScreen.last) ?? this.tabs.find((t) => t.id === 'building_blocks') ?? this.tabs[0];
+    // getDefaultSelected: the mode before this one, else the other of creative and survival
+    const sv = game.survival, def: GameMode = sv.previousMode ?? (sv.mode === 'creative' ? 'survival' : 'creative');
+    this.current = Math.max(0, SWITCHER.findIndex((e) => e[0] === def));
   }
-  private get left() { return Math.floor((this.width - 195) / 2); }
-  private get top() { return Math.floor((this.height - 136) / 2); }
   init() {}
-  private rowsTotal() { return Math.ceil(this.tab.items.length / 9); }
-  private tabRect(t: Tab): [number, number] { return [this.left + 27 * t.column, t.top ? this.top - 28 : this.top + 136 - 4]; }
-  private slotAt(mx: number, my: number): { kind: 'grid' | 'hotbar'; index: number; x: number; y: number } | null {
-    const lx = mx - (this.left + 9), ly = my - (this.top + 18);
-    if (lx >= 0 && lx < 162 && ly >= 0 && ly < 90) { const c = Math.floor(lx / 18), r = Math.floor(ly / 18); return { kind: 'grid', index: (r + this.scroll) * 9 + c, x: this.left + 9 + c * 18, y: this.top + 18 + r * 18 }; }
-    const hy = my - (this.top + 112);
-    if (lx >= 0 && lx < 162 && hy >= 0 && hy < 18) { const c = Math.floor(lx / 18); return { kind: 'hotbar', index: c, x: this.left + 9 + c * 18, y: this.top + 112 }; }
-    return null;
-  }
-  private drawTab(g: Gfx, t: Tab, selected: boolean) {
-    const [x, y] = this.tabRect(t), idx = Math.min(Math.max(t.column + 1, 1), 7);
-    g.sprite(`container/creative_inventory/tab_${t.top ? 'top' : 'bottom'}_${selected ? 'selected' : 'unselected'}_${idx}`, x, y);
-    this.game.icons.draw(g.ctx, t.icon, x + 5, y + 8 + (t.top ? 1 : -1));
-  }
-  render(g: Gfx, mx: number, my: number) {
-    const game = this.game, f = g.a.files, left = this.left, top = this.top;
+  private slotX(i: number) { return Math.floor(this.width / 2) - 59 + i * 31; }
+  private get slotY() { return Math.floor(this.height / 2) - 31; }
+  renderBackground(g: Gfx) { const im = g.a.files.gamemode_switcher; if (im) g.image(im, Math.floor(this.width / 2) - 62, Math.floor(this.height / 2) - 31 - 27, 125, 75, 0, 0, 125, 75); }
+  renderContent(g: Gfx, mx: number, my: number) {
+    const game = this.game, a = game.uiAssets, cx = Math.floor(this.width / 2), cy = Math.floor(this.height / 2);
     game.icons.setScale(g.scale);
-    g.gradient(0, 0, this.width, this.height, 0xc0101010, 0xd0101010);
-    for (const t of this.tabs) if (t !== this.tab) this.drawTab(g, t, false);
-    if (f.creative_items) g.image(f.creative_items, left, top, 195, 136, 0, 0, 195, 136);
-    this.drawTab(g, this.tab, true);
-    g.text(this.tab.title, left + 8, top + 6, 0x404040, false);
-    const items = this.tab.items, maxScroll = Math.max(0, this.rowsTotal() - 5);
-    for (let r = 0; r < 5; r++) for (let c = 0; c < 9; c++) { const id = items[(r + this.scroll) * 9 + c]; if (id) game.icons.draw(g.ctx, id, left + 9 + c * 18, top + 18 + r * 18); }
-    for (let c = 0; c < 9; c++) { const st = game.hotbar[c]; if (st) { game.icons.draw(g.ctx, st.id, left + 9 + c * 18, top + 112); if (st.count > 1) g.right(String(st.count), left + 9 + c * 18 + 17, top + 121); } }
-    g.sprite(maxScroll > 0 ? 'container/creative_inventory/scroller' : 'container/creative_inventory/scroller_disabled', left + 175, top + 18 + (maxScroll > 0 ? Math.floor((95 * this.scroll) / maxScroll) : 0));
-    const s = this.slotAt(mx, my);
-    if (s) g.fill(s.x, s.y, 16, 16, 0x80ffffff);
-    if (game.carried) { game.icons.draw(g.ctx, game.carried.id, mx - 8, my - 8); if (game.carried.count > 1) g.right(String(game.carried.count), mx + 9, my + 1); }
-    else {
-      let tip: string | null = null;
-      if (s) { const id = s.kind === 'grid' ? items[s.index] : game.hotbar[s.index]?.id; if (id) tip = game.itemName(id); }
-      else for (const t of this.tabs) { const [x, y] = this.tabRect(t); if (mx >= x && mx < x + 26 && my >= y && my < y + 32) tip = t.title; }
-      if (tip) this.tooltip(g, tip, mx, my);
+    g.centered(a.tr('gameMode.' + SWITCHER[this.current][0]), cx, cy - 31 - 20, 0xffffff);
+    const next = a.tr('debug.gamemodes.select_next', '§b' + game.keyLabel(game.options.keys.debugSwitchGameMode) + '§r');
+    g.formatted(next, cx - g.formattedWidth(next) / 2, cy + 5, 0xffffff);
+    if (!this.setFirst) { this.firstX = mx; this.firstY = my; this.setFirst = true; }
+    const moved = this.firstX !== mx || this.firstY !== my, y = this.slotY, selected = this.current;
+    for (let i = 0; i < SWITCHER.length; i++) {
+      const x = this.slotX(i);
+      g.sprite('gamemode_switcher/slot', x, y, 26, 26);
+      if (i === selected) g.sprite('gamemode_switcher/selection', x, y, 26, 26);
+      game.icons.draw(g.ctx, SWITCHER[i][1], x + 5, y + 5);
+      // the pointer chooses once it has moved since the screen opened (or since F4 was last pressed)
+      if (moved && mx >= x && mx < x + 26 && my >= y && my < y + 26) this.current = i;
     }
   }
-  private tooltip(g: Gfx, text: string, mx: number, my: number) {
-    const w = g.a.textWidth(text); let x = mx + 12, y = my - 12;
-    if (x + w + 4 > this.width) x = mx - 16 - w; if (y < 6) y = 6;
-    g.sprite('tooltip/background', x - 12, y - 12, w + 24, 8 + 24); g.sprite('tooltip/frame', x - 12, y - 12, w + 24, 8 + 24);
-    g.text(text, x, y, 0xffffff);
+  private apply() {
+    const g = this.game, mode = SWITCHER[this.current][0];
+    if (g.cheats && mode !== g.survival.mode) g.setGameMode(mode);
+    this.ui.close();
   }
-  mouseDown(mx: number, my: number, button: number): boolean {
-    const game = this.game;
-    for (const t of this.tabs) { const [x, y] = this.tabRect(t); if (mx >= x && mx < x + 26 && my >= y && my < y + 32) { this.tab = t; this.scroll = 0; CreativeScreen.last = t.id; return true; } }
-    if (mx >= this.left + 175 && mx < this.left + 187 && my >= this.top + 18 && my < this.top + 130) { this.dragScroll = true; this.mouseMove(mx, my); return true; }
-    const s = this.slotAt(mx, my);
-    if (s && s.kind === 'grid') {
-      const id = this.tab.items[s.index];
-      if (game.carried) { if (id && game.carried.id === id && button === 0) game.carried.count = Math.min(game.carried.count + 1, game.assets.items?.[id]?.stack ?? 64); else game.carried = null; }
-      else if (id) game.carried = { id, count: button === 1 ? game.assets.items?.[id]?.stack ?? 64 : 1 };
-      return true;
-    }
-    if (s && s.kind === 'hotbar') { const old: ItemStack | null = game.hotbar[s.index]; game.hotbar[s.index] = game.carried; game.carried = old; return true; }
-    if (mx < this.left || my < this.top || mx >= this.left + 195 || my >= this.top + 136) { game.carried = null; return true; }
-    return false;
-  }
-  mouseUp() { this.dragScroll = false; }
-  mouseMove(_mx: number, my: number) {
-    if (!this.dragScroll) return;
-    const max = Math.max(0, this.rowsTotal() - 5), f = Math.min(1, Math.max(0, (my - (this.top + 18) - 7.5) / 97)); this.scroll = Math.round(f * max);
-  }
-  wheel(dy: number) { const max = Math.max(0, this.rowsTotal() - 5); this.scroll = Math.min(max, Math.max(0, this.scroll + Math.sign(dy))); }
   keyDown(e: KeyboardEvent): boolean {
-    if (e.code === 'KeyE' || e.key === 'Escape') { this.ui.close(); return true; }
-    if (e.code.startsWith('Digit') && +e.code[5] >= 1 && +e.code[5] <= 9) {
-      const s = this.slotAt(this.ui.mx, this.ui.my); if (s && s.kind === 'grid') { const id = this.tab.items[s.index]; if (id) this.game.hotbar[+e.code[5] - 1] = { id, count: 1 }; }
-      return true;
-    }
-    return true;
+    if (this.game.options.keys.debugSwitchGameMode.matches(keyName(e.code))) { this.setFirst = false; this.current = (this.current + 1) % SWITCHER.length; return true; }
+    return super.keyDown(e);
   }
-  onClose() { this.game.carried = null; }
+  keyUp(e: KeyboardEvent): boolean {
+    if (this.game.options.keys.debugModifier.matches(keyName(e.code))) { this.apply(); return true; }
+    return super.keyUp(e);
+  }
+  mouseUp(mx: number, my: number, button = 0): boolean {
+    if (this.game.options.keys.debugModifier.matches(mouseName(button))) { this.apply(); return true; }
+    return super.mouseUp(mx, my, button);
+  }
 }
 
 /** InBedChatScreen: nothing but the button to get up again (and Escape does the same) */
 export class InBedScreen extends Screen {
-  pauses = false;
+  pauses = false; keepsCrosshair = true;
   constructor(private game: Game) { super(); }
   init() {
     const a = this.game.uiAssets;

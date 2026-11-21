@@ -357,4 +357,6 @@ export class World {
   }
   pendingSaves(): number { let n = 0; for (const c of this.chunks.values()) if (c.unsaved) n++; return n; }
   countMeshed(): number { let n = 0; for (const c of this.chunks.values()) if (c.hasMesh) n++; return n; }
+  /** LevelRenderer.allChanged (F3 + A): every chunk mesh is built again */
+  reloadAll() { for (const c of this.chunks.values()) if (c.hasMesh) { c.rev++; c.soft = false; } }
 }

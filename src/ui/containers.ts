@@ -1,24 +1,31 @@
 // Container screens (AbstractContainerScreen): slots, the carried stack, dragging, shift and number keys, tooltips.
 import type { Gfx } from './gfx';
-import { Screen } from './ui';
+import { Screen, LEFT, RIGHT } from './ui';
 import type { Game, ItemStack } from '../engine/game';
-import { Menu, Slot, InventoryMenu, CraftingMenu, ChestMenu, FurnaceMenu } from '../game/menu';
+import { Menu, Slot, InventoryMenu, CraftingMenu, ChestMenu, FurnaceMenu, type ClickType } from '../game/menu';
+import { keyName, mouseName } from '../engine/keys';
+
+/** AbstractContainerScreen.getContainerClickButton: the left button clicks with 0, the right one with 1 */
+const clickButton = (button: number) => (button === LEFT ? 0 : button === RIGHT ? 1 : button + 1);
+const RARITY: Record<string, string> = { common: '\u00a7f', uncommon: '\u00a7e', rare: '\u00a7b', epic: '\u00a7d' };
 
 export abstract class ContainerScreen extends Screen {
   pauses = false; imageWidth = 176; imageHeight = 166; protected texture = 'inventory'; protected title = '';
   protected titleX = 8; protected titleY = 6; protected inventoryLabel: string | null = null; protected inventoryLabelY = 72;
-  private quickCrafting = false; private quickButton = 0; private quickType = 0; private quickSlots: Slot[] = []; private quickRemainder = 0;
-  private skipNextRelease = false; private doubleclick = false; private lastClickSlot: Slot | null = null; private lastClickTime = 0; private lastButton = -1; private lastQuickMoved: ItemStack | null = null;
+  protected quickCrafting = false; private quickButton = 0; private quickType = 0; protected quickSlots: Slot[] = []; private quickRemainder = 0;
+  private skipNextRelease = true; private doubleclick = false; private lastClickSlot: Slot | null = null; private lastQuickMoved: ItemStack | null = null;
+  protected hovered: Slot | null = null;
   constructor(protected game: Game, public menu: Menu) { super(); }
   get left() { return Math.floor((this.width - this.imageWidth) / 2); }
   get top() { return Math.floor((this.height - this.imageHeight) / 2); }
   init() {}
-  private slotAt(mx: number, my: number): Slot | null {
+  protected get keys() { return this.game.options.keys; }
+  protected slotAt(mx: number, my: number): Slot | null {
     const x = mx - this.left, y = my - this.top;
     for (const s of this.menu.slots) if (x >= s.x - 1 && x < s.x + 17 && y >= s.y - 1 && y < s.y + 17) return s;
     return null;
   }
-  private outside(mx: number, my: number) { return mx < this.left || my < this.top || mx >= this.left + this.imageWidth || my >= this.top + this.imageHeight; }
+  protected hasClickedOutside(mx: number, my: number) { return mx < this.left || my < this.top || mx >= this.left + this.imageWidth || my >= this.top + this.imageHeight; }
   private items() { return this.game.survival.items; }
   private placeCount(carried: ItemStack): number { return this.quickType === 0 ? Math.floor(carried.count / this.quickSlots.length) : this.quickType === 1 ? 1 : this.items().maxStack(carried.id); }
   private recalcRemainder() {
@@ -28,86 +35,114 @@ export abstract class ContainerScreen extends Screen {
     this.quickRemainder = c.count;
     for (const s of this.quickSlots) { const have = s.get()?.count ?? 0, max = Math.min(it.maxStack(c.id), s.maxStack(c, it)); this.quickRemainder -= Math.min(this.placeCount(c) + have, max) - have; }
   }
-  mouseDown(mx: number, my: number, button: number): boolean {
-    const menu = this.menu, creative = this.game.survival.creative, cloning = button === 2 && creative, slot = this.slotAt(mx, my), now = performance.now();
-    const dbl = now - this.lastClickTime < 250 && this.lastButton === button; this.lastClickTime = now; this.lastButton = button;
+  /** every click on a slot goes through here (MultiPlayerGameMode.handleContainerInput); a spectator's clicks do nothing */
+  protected slotClicked(slot: Slot | null, slotId: number, button: number, type: ClickType) {
+    if (this.game.survival.spectator) return;
+    this.menu.click(slot ? slot.index : slotId, button, type);
+  }
+  mouseDown(mx: number, my: number, button: number, dbl = false): boolean {
+    if (super.mouseDown(mx, my, button, dbl)) return true;
+    const menu = this.menu, cloning = this.keys.pickItem.matches(mouseName(button)) && this.game.survival.creative, slot = this.slotAt(mx, my);
     this.doubleclick = this.lastClickSlot === slot && dbl; this.skipNextRelease = false;
-    if (button === 0 || button === 1 || cloning) {
-      let id = slot ? slot.index : -1; if (this.outside(mx, my)) id = -999;
+    if (button !== LEFT && button !== RIGHT && !cloning) this.checkHotbar(mouseName(button));
+    else {
+      let id = slot ? slot.index : -1; if (this.hasClickedOutside(mx, my)) id = -999;
       if (id !== -1 && !this.quickCrafting) {
         if (!menu.carried) {
-          if (cloning) menu.click(id, button, 'clone');
+          if (cloning) this.slotClicked(slot, id, clickButton(button), 'clone');
           else {
             const quick = id !== -999 && this.ui.shift;
             if (quick) { const s = slot?.get(); this.lastQuickMoved = s ? { ...s } : null; }
-            menu.click(id, button, quick ? 'quick_move' : id === -999 ? 'throw' : 'pickup');
+            this.slotClicked(slot, id, clickButton(button), quick ? 'quick_move' : id === -999 ? 'throw' : 'pickup');
           }
           this.skipNextRelease = true;
-        } else { this.quickCrafting = true; this.quickButton = button; this.quickSlots = []; this.quickType = button === 0 ? 0 : button === 1 ? 1 : 2; }
+        } else { this.quickCrafting = true; this.quickButton = button; this.quickSlots = []; this.quickType = button === LEFT ? 0 : button === RIGHT ? 1 : 2; }
       }
     }
     this.lastClickSlot = slot;
     return true;
   }
-  mouseMove(mx: number, my: number) {
-    const slot = this.slotAt(mx, my), c = this.menu.carried, it = this.items();
-    if (slot && this.quickCrafting && c && (c.count > this.quickSlots.length || this.quickType === 2) && Menu.canQuickReplace(slot, c, true, it) && slot.mayPlace(c) && !this.quickSlots.includes(slot)) { this.quickSlots.push(slot); this.recalcRemainder(); }
+  /** a key or button of the hotbar or the off hand over a slot swaps the two (checkHotbarKeyPressed / checkHotbarMouseClicked) */
+  protected checkHotbar(key: string): boolean {
+    const slot = this.hovered;
+    if (this.menu.carried || !slot) return false;
+    if (this.keys.swapOffhand.matches(key)) { this.slotClicked(slot, slot.index, 40, 'swap'); return true; }
+    for (let i = 0; i < 9; i++) if (this.keys.hotbar[i].matches(key)) { this.slotClicked(slot, slot.index, i, 'swap'); return true; }
+    return false;
   }
-  mouseUp(mx: number, my: number, button = 0) {
+  mouseMove(mx: number, my: number) {
+    super.mouseMove(mx, my);
+    const slot = this.slotAt(mx, my), c = this.menu.carried, it = this.items();
+    if (slot && this.quickCrafting && c && (c.count > this.quickSlots.length || this.quickType === 2) && Menu.canQuickReplace(slot, c, true, it) && slot.mayPlace(c) && this.menu.canDragTo(slot) && !this.quickSlots.includes(slot)) { this.quickSlots.push(slot); this.recalcRemainder(); }
+  }
+  mouseUp(mx: number, my: number, button = 0): boolean {
+    super.mouseUp(mx, my, button);
     const menu = this.menu, slot = this.slotAt(mx, my), it = this.items();
-    let id = slot ? slot.index : -1; if (this.outside(mx, my)) id = -999;
-    if (this.doubleclick && slot && button === 0) {
+    let id = slot ? slot.index : -1; if (this.hasClickedOutside(mx, my)) id = -999;
+    if (this.doubleclick && slot && button === LEFT && menu.canPickAll(slot)) {
       if (this.ui.shift) {
-        if (this.lastQuickMoved) for (const t of menu.slots.slice()) if (t.mayPickup() && t.get() && t.list === slot.list && Menu.canQuickReplace(t, this.lastQuickMoved, true, it)) menu.click(t.index, button, 'quick_move');
-      } else menu.click(id, button, 'pickup_all');
+        if (this.lastQuickMoved) for (const t of menu.slots.slice()) if (t.mayPickup() && t.get() && t.list === slot.list && Menu.canQuickReplace(t, this.lastQuickMoved, true, it)) this.slotClicked(t, t.index, clickButton(button), 'quick_move');
+      } else this.slotClicked(slot, id, clickButton(button), 'pickup_all');
       this.doubleclick = false;
     } else {
-      if (this.quickCrafting && this.quickButton !== button) { this.quickCrafting = false; this.quickSlots = []; this.skipNextRelease = true; return; }
-      if (this.skipNextRelease) { this.skipNextRelease = false; return; }
+      if (this.quickCrafting && this.quickButton !== button) { this.quickCrafting = false; this.quickSlots = []; this.skipNextRelease = true; return true; }
+      if (this.skipNextRelease) { this.skipNextRelease = false; return true; }
       if (this.quickCrafting && this.quickSlots.length) {
         // quickCraftToSlots: begin, every slot, end
-        menu.click(-999, 0 | (this.quickType << 2), 'quick_craft');
-        for (const s of this.quickSlots) menu.click(s.index, 1 | (this.quickType << 2), 'quick_craft');
-        menu.click(-999, 2 | (this.quickType << 2), 'quick_craft');
+        this.slotClicked(null, -999, 0 | (this.quickType << 2), 'quick_craft');
+        for (const s of this.quickSlots) this.slotClicked(s, s.index, 1 | (this.quickType << 2), 'quick_craft');
+        this.slotClicked(null, -999, 2 | (this.quickType << 2), 'quick_craft');
       } else if (menu.carried) {
-        if (button === 2) menu.click(id, button, 'clone');
-        else if (id !== -1) {
+        if (this.keys.pickItem.matches(mouseName(button))) this.slotClicked(slot, id, clickButton(button), 'clone');
+        else {
           const quick = id !== -999 && this.ui.shift;
           if (quick) { const s = slot?.get(); this.lastQuickMoved = s ? { ...s } : null; }
-          menu.click(id, button, quick ? 'quick_move' : 'pickup');
+          this.slotClicked(slot, id, clickButton(button), quick ? 'quick_move' : 'pickup');
         }
       }
     }
     this.quickCrafting = false; this.quickSlots = [];
-  }
-  keyDown(e: KeyboardEvent): boolean {
-    if (e.code === 'KeyE' || e.key === 'Escape') { this.ui.close(); return true; }
-    const slot = this.slotAt(this.ui.mx, this.ui.my);
-    if (slot && !this.menu.carried) {
-      if (e.code.startsWith('Digit') && +e.code[5] >= 1 && +e.code[5] <= 9) { this.menu.click(slot.index, +e.code[5] - 1, 'swap'); return true; }
-      if (e.code === 'KeyF') { this.menu.click(slot.index, 40, 'swap'); return true; }
-      if (e.code === 'KeyQ' && slot.get()) { this.menu.click(slot.index, e.ctrlKey ? 1 : 0, 'throw'); return true; }
-    }
     return true;
   }
+  /** AbstractContainerScreen.keyPressed: the inventory key closes; hotbar keys, the pick key and the drop key act on the slot under the pointer */
+  keyDown(e: KeyboardEvent): boolean {
+    if (super.keyDown(e)) return true;
+    const key = keyName(e.code);
+    if (this.keys.inventory.matches(key)) { this.ui.close(); return true; }
+    this.hovered = this.slotAt(this.ui.mx, this.ui.my);
+    this.checkHotbar(key);
+    const slot = this.hovered;
+    if (slot && slot.get()) {
+      if (this.keys.pickItem.matches(key)) this.slotClicked(slot, slot.index, 0, 'clone');
+      else if (this.keys.drop.matches(key)) this.slotClicked(slot, slot.index, e.ctrlKey ? 1 : 0, 'throw');
+    }
+    return false;
+  }
+  tick() { if (this.game.survival.dead) this.ui.close(); }
   onClose() { this.menu.removed(); }
-  protected renderBg(g: Gfx) { const im = g.a.files[this.texture]; if (im) g.image(im, this.left, this.top, this.imageWidth, this.imageHeight, 0, 0, this.imageWidth, this.imageHeight); }
+  protected renderBg(g: Gfx, _mx = 0, _my = 0) { const im = g.a.files[this.texture]; if (im) g.image(im, this.left, this.top, this.imageWidth, this.imageHeight, 0, 0, this.imageWidth, this.imageHeight); }
+  protected renderLabels(g: Gfx) {
+    g.text(this.title, this.left + this.titleX, this.top + this.titleY, 0x404040, false);
+    if (this.inventoryLabel) g.text(this.inventoryLabel, this.left + 8, this.top + this.inventoryLabelY, 0x404040, false);
+  }
   private drawStack(g: Gfx, st: ItemStack, x: number, y: number, countText: string | null, yellow = false) {
     if (countText === null) { this.game.hud.stack(g, st, x, y); return; }
     this.game.hud.stack(g, { ...st, count: 1 }, x, y);
     g.right(countText, x + 17, y + 9, yellow ? 0xffff55 : 0xffffff);
   }
-  render(g: Gfx, mx: number, my: number) {
+  render(g: Gfx, mx: number, my: number, now = 0) {
     const game = this.game, menu = this.menu, left = this.left, top = this.top, it = this.items();
     game.icons.setScale(g.scale);
-    this.renderBackground(g); this.renderBg(g);
-    const hovered = this.slotAt(mx, my), carried = menu.carried;
+    this.renderBackground(g); this.renderBg(g, mx, my);
+    for (const w of this.widgets) if (w.visible) w.render(g, mx, my, now);
+    this.renderLabels(g);
+    const hovered = (this.hovered = this.slotAt(mx, my)), carried = menu.carried;
     for (const s of menu.slots) {
       const x = left + s.x, y = top + s.y; let st = s.get(), preview = false, text: string | null = null, yellow = false;
       if (s === hovered) g.sprite('container/slot_highlight_back', x - 4, y - 4, 24, 24);
       if (this.quickCrafting && this.quickSlots.includes(s) && carried) {
         if (this.quickSlots.length === 1) continue;
-        if (Menu.canQuickReplace(s, carried, true, it)) {
+        if (Menu.canQuickReplace(s, carried, true, it) && menu.canDragTo(s)) {
           preview = true;
           const max = Math.min(it.maxStack(carried.id), s.maxStack(carried, it)), have = st ? st.count : 0;
           let n = this.placeCount(carried) + have;
@@ -119,20 +154,24 @@ export abstract class ContainerScreen extends Screen {
       else { if (preview) g.fill(x, y, 16, 16, 0x80ffffff); this.drawStack(g, st, x, y, text, yellow); }
       if (s === hovered) g.sprite('container/slot_highlight_front', x - 4, y - 4, 24, 24);
     }
-    g.text(this.title, left + this.titleX, top + this.titleY, 0x404040, false);
-    if (this.inventoryLabel) g.text(this.inventoryLabel, left + 8, top + this.inventoryLabelY, 0x404040, false);
     if (carried) {
       let st = carried, text: string | null = null;
       if (this.quickCrafting && this.quickSlots.length > 1) { st = { ...carried, count: this.quickRemainder }; if (this.quickRemainder <= 0) text = '0'; }
       this.drawStack(g, st, mx - 8, my - 8, text, true);
-    } else if (hovered && hovered.get()) this.tooltip(g, game.itemName(hovered.get()!.id), mx, my);
+    } else if (hovered && hovered.get()) this.tooltip(g, this.itemTooltip(hovered.get()!, hovered), mx, my);
+    this.renderOver(g, mx, my, now);
   }
-  protected tooltip(g: Gfx, text: string, mx: number, my: number) {
-    const w = g.a.textWidth(text); let x = mx + 12, y = my - 12;
-    if (x + w + 4 > this.width) x = mx - 16 - w; if (y < 6) y = 6;
-    g.sprite('tooltip/background', x - 12, y - 12, w + 24, 8 + 24); g.sprite('tooltip/frame', x - 12, y - 12, w + 24, 8 + 24);
-    g.text(text, x, y, 0xffffff);
+  /** Screen.getTooltipFromItem: the name in the colour of its rarity; with F3 + H also the durability and the item's id */
+  protected itemTooltip(st: ItemStack, _slot: Slot | null = null): string[] {
+    const g = this.game, lines = [(RARITY[g.itemData.get(st.id, 'rarity') ?? 'common'] ?? '') + g.itemName(st.id)];
+    if (g.options.advancedItemTooltips) {
+      const max = g.itemData.get(st.id, 'max_damage') ?? 0;
+      if (st.damage && max > 0) lines.push(g.uiAssets.tr('item.durability', max - st.damage, max));
+      lines.push('\u00a78minecraft:' + st.id);
+    }
+    return lines;
   }
+  protected tooltip(g: Gfx, lines: string | string[], mx: number, my: number) { g.tooltip(typeof lines === 'string' ? [lines] : lines, mx, my); }
 }
 
 /** InventoryScreen: the survival inventory with the 2 x 2 crafting grid */
@@ -141,6 +180,8 @@ export class InventoryScreen extends ContainerScreen {
     super(game, new InventoryMenu(game.survival.host, game.survival.recipes));
     this.texture = 'inventory'; this.title = game.uiAssets.tr('container.crafting'); this.titleX = 97;
   }
+  /** containerTick: a player who became creative gets the creative inventory */
+  tick() { super.tick(); if (this.ui.screen === this && this.game.survival.creative) this.game.openInventory(); }
 }
 /** CraftingScreen: the 3 x 3 grid of a crafting table */
 export class CraftingScreen extends ContainerScreen {

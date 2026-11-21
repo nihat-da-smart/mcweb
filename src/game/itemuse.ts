@@ -114,14 +114,15 @@ export class ItemUse {
   private swapBucket(result: string) {
     const sv = this.game.survival, inv = sv.inv, held = inv.held!;
     if (sv.creative) { if (!inv.items.some((s) => s && s.id === result)) inv.add({ id: result, count: 1 }); return; }
-    if (--held.count <= 0) { inv.items[inv.selected] = { id: result, count: 1 }; return; }
+    if (--held.count <= 0) { inv.items[inv.heldSlot] = { id: result, count: 1 }; return; }
     const r: ItemStack = { id: result, count: 1 }; inv.add(r); if (r.count > 0) sv.throwItem(r);
   }
   /** BucketItem.use: scoop up a source block, or pour the bucket out. 1 when something happened. */
   use(): number {
     const g = this.game, sv = g.survival, held = sv.inv.held; if (!held) return 0;
     const fluid = held.id === 'water_bucket' ? 1 : held.id === 'lava_bucket' ? 2 : held.id === 'bucket' ? 0 : -1;
-    if (fluid < 0) return 0;
+    // Player.mayUseItemAt: adventure players pour and scoop nothing
+    if (fluid < 0 || !sv.mayBuild) return 0;
     const p = g.player, e = p.look(), info = g.info, b = g.blocks, sim = g.sim;
     const h = g.clip(p.x, p.y + p.eyeHeight, p.z, e[0], e[1], e[2], g.reach, fluid === 0);
     if (!h) return 0;

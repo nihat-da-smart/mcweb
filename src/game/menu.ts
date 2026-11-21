@@ -40,10 +40,14 @@ class ResultSlot extends Slot {
 }
 
 export abstract class Menu {
-  slots: Slot[] = []; carried: ItemStack | null = null;
+  slots: Slot[] = [];
+  /** the stack on the cursor lives in a box, so that the creative item picker can share the one of the inventory menu */
+  cursor: { stack: ItemStack | null } = { stack: null };
+  get carried(): ItemStack | null { return this.cursor.stack; }
+  set carried(s: ItemStack | null) { this.cursor.stack = s; }
   private dragStatus = 0; private dragType = 0; private dragSlots: Slot[] = [];
   constructor(protected host: MenuHost) {}
-  protected add(s: Slot): Slot { s.index = this.slots.length; this.slots.push(s); return s; }
+  add(s: Slot): Slot { s.index = this.slots.length; this.slots.push(s); return s; }
   /** addStandardInventorySlots: three rows of the main inventory, then the hotbar */
   protected addInventory(left: number, top: number) {
     const inv = this.host.inventory;
@@ -84,7 +88,7 @@ export abstract class Menu {
     return !cur;
   }
   /** moveItemStackTo: first onto matching stacks, then into the first free slot. The stack keeps what did not fit. */
-  protected moveTo(s: ItemStack, start: number, end: number, backwards: boolean): boolean {
+  moveTo(s: ItemStack, start: number, end: number, backwards: boolean): boolean {
     let changed = false; const it = this.host.items;
     if (it.maxStack(s.id) > 1) {
       for (let i = backwards ? end - 1 : start; s.count > 0 && (backwards ? i >= start : i < end); i += backwards ? -1 : 1) {
@@ -114,14 +118,14 @@ export abstract class Menu {
         if (this.dragType === 0 || this.dragType === 1 || (this.dragType === 2 && this.host.creative())) { this.dragStatus = 1; this.dragSlots = []; } else this.resetDrag();
       } else if (this.dragStatus === 1) {
         const slot = this.slots[index], c = this.carried;
-        if (slot && Menu.canQuickReplace(slot, c, true, it) && slot.mayPlace(c) && (this.dragType === 2 || c.count > this.dragSlots.length) && !this.dragSlots.includes(slot)) this.dragSlots.push(slot);
+        if (slot && Menu.canQuickReplace(slot, c, true, it) && slot.mayPlace(c) && (this.dragType === 2 || c.count > this.dragSlots.length) && this.canDragTo(slot) && !this.dragSlots.includes(slot)) this.dragSlots.push(slot);
       } else if (this.dragStatus === 2) {
         if (this.dragSlots.length) {
           if (this.dragSlots.length === 1) { const s = this.dragSlots[0].index; this.resetDrag(); this.click(s, this.dragType, 'pickup'); return; }
           const source = it.copy(this.carried); let remaining = this.carried.count;
           for (const slot of this.dragSlots) {
             const c = this.carried;
-            if (Menu.canQuickReplace(slot, c, true, it) && slot.mayPlace(c) && (this.dragType === 2 || c.count >= this.dragSlots.length)) {
+            if (Menu.canQuickReplace(slot, c, true, it) && slot.mayPlace(c) && (this.dragType === 2 || c.count >= this.dragSlots.length) && this.canDragTo(slot)) {
               const have = slot.get()?.count ?? 0, max = Math.min(it.maxStack(source.id), slot.maxStack(source, it));
               const per = this.dragType === 0 ? Math.floor(source.count / this.dragSlots.length) : this.dragType === 1 ? 1 : it.maxStack(source.id);
               const n = Math.min(per + have, max);
@@ -195,7 +199,9 @@ export abstract class Menu {
     }
   }
   /** canTakeItemForPickAll: double clicking does not empty result slots */
-  protected canPickAll(_slot: Slot): boolean { return true; }
+  canPickAll(_slot: Slot): boolean { return true; }
+  /** canDragTo: slots a dragged stack may be spread over */
+  canDragTo(_slot: Slot): boolean { return true; }
 }
 
 /** shared by the 2 x 2 grid of the inventory and the 3 x 3 grid of the crafting table */
@@ -218,7 +224,8 @@ export abstract class CraftingBase extends Menu {
     }
     this.gridChanged();
   }
-  protected canPickAll(slot: Slot): boolean { return slot.list !== this.result; }
+  canPickAll(slot: Slot): boolean { return slot.list !== this.result; }
+  canDragTo(slot: Slot): boolean { return slot.list !== this.result; }
   removed() { super.removed(); const g = this.grid.items; for (let i = 0; i < g.length; i++) { const s = g[i]; if (s) { g[i] = null; this.giveBack(s); } } this.result.items[0] = null; }
 }
 

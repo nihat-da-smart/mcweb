@@ -4,8 +4,16 @@ import type { Game, ItemStack } from '../engine/game';
 import { LegacyRandom } from '../gen/random';
 
 const FACING = ['south (Towards positive Z)', 'west (Towards negative X)', 'north (Towards negative Z)', 'east (Towards positive X)'];
+/** Rarity.color: the colour of an item's name */
+const RARITY: Record<string, number> = { common: 0xffffff, uncommon: 0xffff55, rare: 0x55ffff, epic: 0xff55ff };
 export class Hud {
-  private crossScale = 0;
+  private crossScale = 0; private crossShown = false;
+  /** the crosshair is shown in first person, with the interface visible and no screen over the view */
+  showCrosshair(show: boolean) {
+    if (show === this.crossShown) return;
+    this.crossShown = show;
+    const el = document.getElementById('cross'); if (el) el.style.display = show ? 'block' : 'none';
+  }
   // Hud: the health the hearts flash from, the tick until which they blink, and when the display last caught up
   private lastHealth = 20; private displayHealth = 20; private healthBlinkTime = 0; private lastHealthTime = 0; private lastBubblePop = 0;
   private random = new LegacyRandom(0n);
@@ -79,43 +87,44 @@ export class Hud {
     const css = (r.w * g.scale) / g.a_dpr();
     el.style.backgroundImage = `url(${c.toDataURL()})`; el.style.width = el.style.height = css + 'px'; el.style.margin = `${-css / 2}px 0 0 ${-css / 2}px`;
   }
+  /** Hud.extractRenderState. The key that toggles the interface hides everything but the closing eyes of a sleeper. */
   render(g: Gfx, _partial: number) {
-    const game = this.game, w = g.width, h = g.height;
+    const game = this.game, w = g.width, h = g.height, sv = game.survival, hidden = game.options.hideGui, cx = Math.floor(w / 2);
     game.icons.setScale(g.scale); this.crosshair(g);
-    g.sprite('hud/hotbar', w / 2 - 91, h - 22);
-    g.sprite('hud/hotbar_selection', w / 2 - 91 - 1 + game.slot * 20, h - 22 - 1);
-    const inv = game.survival.inv;
-    for (let i = 0; i < 9; i++) {
-      const st = game.hotbar[i]; if (!st) continue;
-      this.stack(g, st, w / 2 - 90 + i * 20 + 2, h - 16 - 3, inv.popTime[i] > 0 ? inv.popTime[i] - _partial : 0);
-    }
-    if (!game.survival.creative) this.bars(g);
-    const sel = game.hotbar[game.slot];
-    if (game.highlightTimer > 0 && sel && !game.ui.screen) {
-      const alpha = Math.min(1, (game.highlightTimer * 256) / 10 / 255);
-      g.centered(game.itemName(sel.id), w / 2, h - 59 + (game.survival.creative ? 14 : 0), 0xffffff, true, alpha);
+    if (!hidden) {
+      const inv = sv.inv;
+      // extractItemHotbar (a spectator has none; its menu of players to visit would be empty here)
+      if (!sv.spectator) {
+        const off = game.hotbar[40];
+        g.sprite('hud/hotbar', cx - 91, h - 22, 182, 22);
+        g.sprite('hud/hotbar_selection', cx - 91 - 1 + game.slot * 20, h - 22 - 1, 24, 23);
+        // the off hand of a right-handed player is the left one: its slot sits left of the hotbar
+        if (off) g.sprite('hud/hotbar_offhand_left', cx - 91 - 29, h - 23, 29, 24);
+        for (let i = 0; i < 9; i++) {
+          const st = game.hotbar[i]; if (!st) continue;
+          this.stack(g, st, cx - 90 + i * 20 + 2, h - 16 - 3, inv.popTime[i] > 0 ? inv.popTime[i] - _partial : 0);
+        }
+        if (off) this.stack(g, off, cx - 91 - 26, h - 16 - 3, inv.popTime[40] > 0 ? inv.popTime[40] - _partial : 0);
+      }
+      // MultiPlayerGameMode.canHurtPlayer: hearts, food, air and experience in survival and adventure only
+      if (!sv.invulnerable) this.bars(g);
+      const sel = game.hotbar[game.slot];
+      if (!sv.spectator && game.highlightTimer > 0 && sel && !game.ui.screen) {
+        const alpha = Math.min(1, (game.highlightTimer * 256) / 10 / 255);
+        g.centered(game.itemName(sel.id), w / 2, h - 59 + (sv.invulnerable ? 14 : 0), RARITY[game.itemData.get(sel.id, 'rarity') ?? 'common'] ?? 0xffffff, true, alpha);
+      }
     }
     // Gui.renderSleepOverlay: the eyes close over five seconds and open again in half a second
     const veil = game.sleep.veil();
     if (veil > 0) g.fill(0, 0, w, h, ((Math.trunc(220 * veil) << 24) | 0x101020) >>> 0);
+    if (hidden) return;
     // the overlay message (action bar): 60 ticks, fading over the last 20
     if (game.overlayTime > 0 && game.overlayText) {
       const t = game.overlayTime - _partial, alpha = Math.min(255, Math.trunc((t * 255) / 20));
       if (alpha > 8) g.centered(game.overlayText, w / 2, h - 68 - 4, 0xffffff, true, alpha / 255);
     }
-    // ChatComponent: the newest lines at the lower left, each for 200 ticks with a fade at the end
-    let row = 0;
-    for (const line of game.chatLines) {
-      const age = game.gameTime - line.time; if (age >= 200 || row >= 10) break;
-      let t = (1 - age / 200) * 10; t = Math.min(Math.max(t, 0), 1); t *= t;
-      if (t * 255 > 3) {
-        const y = h - 40 - 9 * (row + 1);
-        g.fill(0, y, Math.min(w, 324), 9, (Math.trunc(127 * t) << 24) >>> 0);
-        g.text(line.text, 4, y + 1, 0xffffff, true, t);
-      }
-      row++;
-    }
-    if (game.showDebug) this.debug(g);
+    // the chat (the chat screen draws it itself while it is open)
+    if (!game.chatHud.focused) game.chatHud.render(g);
   }
   private lines(g: Gfx, list: string[], right: boolean) {
     list.forEach((s, i) => {
@@ -124,7 +133,7 @@ export class Hud {
       g.fill(x - 1, y - 1, tw + 2, 9, 0x90505050); g.text(s, x, y, 0xe0e0e0, false);
     });
   }
-  private debug(g: Gfx) {
+  debug(g: Gfx) {
     const game = this.game, p = game.player, w = game.world, r = game.renderer;
     const bx = Math.floor(p.x), by = Math.floor(p.y), bz = Math.floor(p.z), l = w.getLight(bx, by, bz);
     const yaw = ((((p.yaw + 180) % 360) + 360) % 360) - 180;

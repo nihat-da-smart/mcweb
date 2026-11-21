@@ -14,7 +14,7 @@ const readJson = (p) => JSON.parse(fs.readFileSync(p, 'utf8'));
 const readPng = (p) => PNG.sync.read(fs.readFileSync(p));
 
 // ---- sprite atlas
-const spriteDirs = ['hud', 'hud/heart', 'widget', 'tooltip', 'container', 'container/creative_inventory', 'container/furnace', 'container/blast_furnace', 'container/smoker', 'container/slot', 'container/inventory', 'icon'];
+const spriteDirs = ['hud', 'hud/heart', 'widget', 'tooltip', 'container', 'container/creative_inventory', 'container/furnace', 'container/blast_furnace', 'container/smoker', 'container/slot', 'container/inventory', 'icon', 'gamemode_switcher', 'pause_menu', 'friends'];
 const sprites = [];
 for (const d of spriteDirs) {
   const dir = path.join(mc, 'textures/gui/sprites', d);
@@ -55,12 +55,18 @@ const copies = {
   'crafting_table.png': 'textures/gui/container/crafting_table.png', 'furnace.png': 'textures/gui/container/furnace.png', 'blast_furnace.png': 'textures/gui/container/blast_furnace.png',
   'smoker.png': 'textures/gui/container/smoker.png', 'generic_54.png': 'textures/gui/container/generic_54.png', 'dispenser.png': 'textures/gui/container/dispenser.png',
   'hopper.png': 'textures/gui/container/hopper.png', 'shulker_box.png': 'textures/gui/container/shulker_box.png',
+  'gamemode_switcher.png': 'textures/gui/container/gamemode_switcher.png',
 };
 const files = [];
 for (const [dst, src] of Object.entries(copies)) { const p = path.join(mc, src); if (fs.existsSync(p)) { fs.copyFileSync(p, path.join(out, dst)); files.push(dst); } }
 // title panorama (only useful when the jar ships real images)
 const pano = [];
-for (let i = 0; i < 6; i++) { const p = path.join(mc, `textures/gui/title/background/panorama_${i}.png`); if (fs.existsSync(p) && readPng(p).width > 16) { fs.copyFileSync(p, path.join(out, `panorama_${i}.png`)); pano.push(i); } }
+for (let i = 0; i < 6; i++) {
+  const p = path.join(mc, `textures/gui/title/background/panorama_${i}.png`), have = path.join(out, `panorama_${i}.png`);
+  if (fs.existsSync(p) && readPng(p).width > 16) { fs.copyFileSync(p, have); pano.push(i); }
+  // the images build-sounds.mjs fetched from the launcher's assets stay in use when this script runs again on its own
+  else if (fs.existsSync(have) && fs.statSync(have).size > 2000) pano.push(i);
+}
 for (let i = 0; i < 10; i++) { const p = path.join(mc, `textures/block/destroy_stage_${i}.png`); if (fs.existsSync(p)) fs.copyFileSync(p, path.join(out, `destroy_${i}.png`)); }
 
 // ---- font (bitmap providers of the default font)
@@ -88,10 +94,12 @@ fs.writeFileSync(path.join(out, 'font.json'), JSON.stringify({ sheets, glyphs, s
 const langPath = path.join(mc, 'lang/en_us.json'); let lang = {};
 if (fs.existsSync(langPath)) {
   const all = readJson(langPath);
-  for (const [k, v] of Object.entries(all)) if (/^(menu\.|gui\.|options\.|selectWorld\.|createWorld\.|itemGroup\.|container\.|title\.|key\.|gameMode\.|debug\.|narrator\.button\.|biome\.minecraft\.|multiplayer\.downloadingTerrain|death\.|deathScreen\.|entity\.minecraft\.|block\.minecraft\.bed\.|block\.minecraft\.spawn\.|block\.minecraft\.set_spawn|sleep\.|multiplayer\.stopSleeping)/.test(k)) lang[k] = v;
+  for (const [k, v] of Object.entries(all)) if (/^(menu\.|gui\.|options\.|selectWorld\.|createWorld\.|itemGroup\.|container\.|title\.|key\.|gameMode\.|debug\.|narrator\.button\.|biome\.minecraft\.|multiplayer\.downloadingTerrain|death\.|deathScreen\.|entity\.minecraft\.|block\.minecraft\.bed\.|block\.minecraft\.spawn\.|block\.minecraft\.set_spawn|sleep\.|multiplayer\.stopSleeping|controls\.|inventory\.|chat\.|chat_screen\.|commands\.|command\.|argument\.|parsing\.|clear\.failed|screenshot\.|multiplayer\.socialInteractions\.not_available|permissions\.requires|item\.durability|item\.unbreakable)/.test(k)) lang[k] = v;
 }
 fs.writeFileSync(path.join(out, 'lang.json'), JSON.stringify(lang));
 const splash = path.join(mc, 'texts/splashes.txt');
 fs.writeFileSync(path.join(out, 'splashes.txt'), fs.existsSync(splash) ? fs.readFileSync(splash) : '');
-fs.writeFileSync(path.join(out, 'ui.json'), JSON.stringify({ width: AW, height: AH, sprites: rects, files, panorama: pano }));
+// version.json of the client jar (F3 + V prints it)
+let version = null; try { version = readJson(path.join(root, 'version.json')); } catch { /* an older extraction without it */ }
+fs.writeFileSync(path.join(out, 'ui.json'), JSON.stringify({ width: AW, height: AH, sprites: rects, files, panorama: pano.length === 6 ? pano : [], panoramaOverlay: fs.existsSync(path.join(out, 'panorama_overlay.png')), version }));
 console.log(`ui: sprites=${sprites.length} atlas=${AW}x${AH} glyphs=${Object.keys(glyphs).length} lang=${Object.keys(lang).length} panorama=${pano.length}`);

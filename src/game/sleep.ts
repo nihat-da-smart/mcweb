@@ -18,7 +18,7 @@ export class Sleep {
   /** Player.sleepCounter: up to 100 while asleep, then on to 110 while the eyes open again */
   counter = 0;
   /** the bed that was used last (its head) and where the player looked at the time */
-  respawn: { x: number; y: number; z: number; yaw: number } | null = null;
+  respawn: { x: number; y: number; z: number; yaw: number; /** set by command: valid without a bed */ forced?: boolean } | null = null;
   /** a respawn at a bed whose chunk still has to load */
   private pending = false;
   private climbable: Set<string>;
@@ -26,8 +26,10 @@ export class Sleep {
   get sleeping(): boolean { return this.bed !== null; }
   private isBed(state: number): boolean { return state !== 0 && this.game.info.isA(this.game.blocks.name(state), 'AbstractBedBlock'); }
   clear() { this.bed = null; this.counter = 0; this.respawn = null; this.pending = false; }
+  /** /spawnpoint: the respawn position is set without a bed (ServerPlayer.setRespawnPosition, forced) */
+  setRespawn(x: number, y: number, z: number, yaw: number) { this.respawn = { x, y, z, yaw, forced: true }; }
   save(): unknown { return { respawn: this.respawn }; }
-  load(o: any) { this.clear(); const r = o?.respawn; if (r && typeof r.x === 'number') this.respawn = { x: r.x, y: r.y, z: r.z, yaw: r.yaw ?? 0 }; }
+  load(o: any) { this.clear(); const r = o?.respawn; if (r && typeof r.x === 'number') this.respawn = { x: r.x, y: r.y, z: r.z, yaw: r.yaw ?? 0, ...(r.forced ? { forced: true } : {}) }; }
 
   /** the player used one of the two halves of a bed */
   use(x: number, y: number, z: number, state: number) {
@@ -168,6 +170,11 @@ export class Sleep {
     this.pending = false;
     const s = g.world.getState(r.x, r.y, r.z), pos = this.isBed(s) ? this.standUp(r.x, r.y, r.z, g.blocks.get(s, 'facing') ?? 'north', r.yaw) : null;
     if (pos) { this.place(pos, [r.x, r.y, r.z]); return true; }
+    // a forced position needs no bed: the block and the one above it must leave room to stand
+    if (r.forced && !this.isBed(s)) {
+      const free = (st: number) => g.info.collision[st] === 0;
+      if (free(s) && free(g.world.getState(r.x, r.y + 1, r.z))) { g.player.setPos(r.x + 0.5, r.y + 0.1, r.z + 0.5); g.player.yaw = r.yaw; g.player.pitch = 0; return true; }
+    }
     // the bed is gone or boxed in: back to the world spawn
     this.respawn = null;
     g.chat(g.uiAssets.tr('block.minecraft.spawn.not_valid'));

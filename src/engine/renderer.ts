@@ -77,6 +77,8 @@ export interface Frame {
   dynEntity?: EntityBatch[] | null;
   /** first person arm (player skin) and held item (block atlas) in view space, drawn on top with their own projection */
   handItems?: DynBatch | null; handSkin?: DynBatch | null; handEntity?: EntityBatch[] | null; handFov?: number;
+  /** debug lines (hit boxes, chunk borders): camera relative end points, two per line, one colour per batch */
+  lines?: { rgba: number[]; pts: number[] }[] | null;
 }
 
 export class Renderer implements MeshSink {
@@ -387,19 +389,25 @@ export class Renderer implements MeshSink {
       this.drawDyn(f.dynCrack);
       gl.disable(gl.POLYGON_OFFSET_FILL); gl.depthMask(true); gl.disable(gl.BLEND); gl.uniform1f(this.tu.uCutout, 0.5);
     }
-    // ---- block outline
-    if (f.outline) {
-      const pts: number[] = [];
-      for (const b of f.outline) {
-        const [x0, y0, z0, x1, y1, z1] = b.map((q, i) => q - (i % 3 === 0 ? f.x : i % 3 === 1 ? f.y : f.z));
-        const e = [[x0, y0, z0, x1, y0, z0], [x0, y0, z1, x1, y0, z1], [x0, y1, z0, x1, y1, z0], [x0, y1, z1, x1, y1, z1], [x0, y0, z0, x0, y1, z0], [x1, y0, z0, x1, y1, z0], [x0, y0, z1, x0, y1, z1], [x1, y0, z1, x1, y1, z1], [x0, y0, z0, x0, y0, z1], [x1, y0, z0, x1, y0, z1], [x0, y1, z0, x0, y1, z1], [x1, y1, z0, x1, y1, z1]];
-        for (const l of e) pts.push(...l);
-      }
+    // ---- block outline and debug lines
+    if (f.outline || (f.lines && f.lines.length)) {
       gl.useProgram(this.line); gl.bindVertexArray(this.lineVao); gl.bindBuffer(gl.ARRAY_BUFFER, this.lineBuf);
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, new Float32Array(pts.slice(0, 4096 * 3)));
-      gl.uniformMatrix4fv(this.lu.uMVP, false, pv); gl.uniform4f(this.lu.uColor, 0, 0, 0, 0.4);
+      gl.uniformMatrix4fv(this.lu.uMVP, false, pv);
       gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-      gl.drawArrays(gl.LINES, 0, Math.min(pts.length / 3, 4096));
+      const draw = (pts: number[], c: number[]) => {
+        gl.uniform4f(this.lu.uColor, c[0], c[1], c[2], c[3]);
+        for (let o = 0; o < pts.length; o += 4096 * 3) { const part = pts.slice(o, o + 4096 * 3); gl.bufferSubData(gl.ARRAY_BUFFER, 0, new Float32Array(part)); gl.drawArrays(gl.LINES, 0, part.length / 3); }
+      };
+      if (f.outline) {
+        const pts: number[] = [];
+        for (const b of f.outline) {
+          const [x0, y0, z0, x1, y1, z1] = b.map((q, i) => q - (i % 3 === 0 ? f.x : i % 3 === 1 ? f.y : f.z));
+          const e = [[x0, y0, z0, x1, y0, z0], [x0, y0, z1, x1, y0, z1], [x0, y1, z0, x1, y1, z0], [x0, y1, z1, x1, y1, z1], [x0, y0, z0, x0, y1, z0], [x1, y0, z0, x1, y1, z0], [x0, y0, z1, x0, y1, z1], [x1, y0, z1, x1, y1, z1], [x0, y0, z0, x0, y0, z1], [x1, y0, z0, x1, y0, z1], [x0, y1, z0, x0, y1, z1], [x1, y1, z0, x1, y1, z1]];
+          for (const l of e) pts.push(...l);
+        }
+        draw(pts, [0, 0, 0, 0.4]);
+      }
+      for (const l of f.lines ?? []) if (l.pts.length) draw(l.pts, l.rgba);
       gl.useProgram(this.terrain);
     }
     // ---- translucent, back to front

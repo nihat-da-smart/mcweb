@@ -1,8 +1,17 @@
 // 2D drawing helper in GUI units (GuiGraphics equivalent) on top of a canvas scaled by the GUI scale.
 import type { UiAssets } from './assets';
 
+/** ChatFormatting colours by their code */
+export const FORMAT_COLORS: Record<string, number> = {
+  '0': 0x000000, '1': 0x0000aa, '2': 0x00aa00, '3': 0x00aaaa, '4': 0xaa0000, '5': 0xaa00aa, '6': 0xffaa00, '7': 0xaaaaaa,
+  '8': 0x555555, '9': 0x5555ff, a: 0x55ff55, b: 0x55ffff, c: 0xff5555, d: 0xff55ff, e: 0xffff55, f: 0xffffff,
+};
+
 export class Gfx {
   scale = 2; width = 0; height = 0;
+  /** the pointer shape asked for while drawing this frame (GuiGraphics.requestCursor), as a CSS cursor name */
+  cursor = '';
+  requestCursor(c: string) { this.cursor = c; }
   constructor(public ctx: CanvasRenderingContext2D, public a: UiAssets) {}
   a_dpr() { return Math.min(window.devicePixelRatio || 1, 2); }
   begin(pxW: number, pxH: number, scale: number) {
@@ -54,5 +63,86 @@ export class Gfx {
     return this.a.textWidth(s);
   }
   centered(s: string, cx: number, y: number, rgb = 0xffffff, shadow = true, alpha = 1) { this.text(s, cx - this.a.textWidth(s) / 2, y, rgb, shadow, alpha); }
+  /** the text without its formatting codes */
+  plain(s: string): string { return s.indexOf('\u00a7') < 0 ? s : s.replace(/\u00a7./g, ''); }
+  /** width of text with formatting codes (bold glyphs are one unit wider) */
+  formattedWidth(s: string): number {
+    if (s.indexOf('\u00a7') < 0) return this.a.textWidth(s);
+    let w = 0, bold = false;
+    for (let i = 0; i < s.length; i++) {
+      if (s[i] === '\u00a7' && i + 1 < s.length) { const c = s[++i].toLowerCase(); if (c === 'l') bold = true; else if (c === 'r' || FORMAT_COLORS[c] !== undefined) bold = false; continue; }
+      const cp = s.codePointAt(i)!, ch = String.fromCodePoint(cp); if (cp > 0xffff) i++;
+      w += this.a.textWidth(ch) + (bold ? 1 : 0);
+    }
+    return w;
+  }
+  /**
+   * Text with the legacy formatting codes: section sign plus 0-9a-f for a colour (which also ends the styles), l bold,
+   * o italic, n underlined, m struck through, r reset. Returns the width.
+   */
+  formatted(s: string, x: number, y: number, rgb = 0xffffff, shadow = true, alpha = 1): number {
+    if (s.indexOf('\u00a7') < 0) return this.text(s, x, y, rgb, shadow, alpha);
+    const c = this.ctx, old = c.globalAlpha, x0 = x; c.globalAlpha = old * alpha;
+    let color = rgb, bold = false, italic = false, under = false, strike = false, run = '';
+    const dark = (v: number) => ((((v >> 16) & 255) >> 2) << 16) | ((((v >> 8) & 255) >> 2) << 8) | ((v & 255) >> 2);
+    const flush = () => {
+      if (!run) return;
+      const w = this.a.textWidth(run) + (bold ? Array.from(run).length : 0);
+      const draw = (dx: number, dy: number, col: number) => {
+        if (italic) { c.save(); c.transform(1, 0, -0.25, 1, (y + dy + 7) * 0.25, 0); }
+        if (bold) this.runSpaced(run, x + dx, y + dy, col, true); else this.run(run, x + dx, y + dy, col);
+        if (italic) c.restore();
+        if (under) this.fill(x + dx - 1, y + dy + 8, w + 1, 1, 0xff000000 | col);
+        if (strike) this.fill(x + dx - 1, y + dy + 3.5, w + 1, 1, 0xff000000 | col);
+      };
+      if (shadow) draw(1, 1, dark(color));
+      draw(0, 0, color);
+      x += w; run = '';
+    };
+    for (let i = 0; i < s.length; i++) {
+      if (s[i] === '\u00a7' && i + 1 < s.length) {
+        const k = s[++i].toLowerCase(), col = FORMAT_COLORS[k];
+        flush();
+        if (col !== undefined) { color = col; bold = italic = under = strike = false; }
+        else if (k === 'l') bold = true; else if (k === 'o') italic = true; else if (k === 'n') under = true; else if (k === 'm') strike = true;
+        else if (k === 'r') { color = rgb; bold = italic = under = strike = false; }
+        continue;
+      }
+      run += s[i];
+    }
+    flush(); c.globalAlpha = old;
+    return x - x0;
+  }
+  /** bold text: every glyph twice, one unit apart, and one unit wider */
+  private runSpaced(s: string, x: number, y: number, rgb: number, bold: boolean) {
+    for (const ch of s) { this.run(ch, x, y, rgb); if (bold) this.run(ch, x + 1, y, rgb); x += this.a.textWidth(ch) + (bold ? 1 : 0); }
+  }
   right(s: string, rx: number, y: number, rgb = 0xffffff, shadow = true) { this.text(s, rx - this.a.textWidth(s), y, rgb, shadow); }
+  /** Font.split for plain text: lines no wider than maxWidth, broken at spaces */
+  wrap(text: string, maxWidth: number): string[] {
+    const out: string[] = [];
+    for (const para of text.split('\n')) {
+      let line = '';
+      for (const word of para.split(' ')) {
+        const next = line ? line + ' ' + word : word;
+        if (line && this.formattedWidth(next) > maxWidth) { out.push(line); line = word; } else line = next;
+      }
+      out.push(line);
+    }
+    return out;
+  }
+  /**
+   * A tooltip beside the pointer (GuiGraphics.renderTooltip with the DefaultTooltipPositioner): twelve units to the right
+   * and above, moved to the left of the pointer or up when it would leave the screen.
+   */
+  tooltip(lines: string[], mx: number, my: number) {
+    if (!lines.length) return;
+    const w = Math.max(...lines.map((l) => this.formattedWidth(l))), h = lines.length === 1 ? 8 : lines.length * 10;
+    let x = mx + 12, y = my - 12;
+    if (x + w > this.width) x = Math.max(x - 24 - w, 4);
+    if (y + h + 3 > this.height) y = this.height - h - 3;
+    x = Math.floor(x); y = Math.floor(y);
+    this.sprite('tooltip/background', x - 12, y - 12, w + 24, h + 24); this.sprite('tooltip/frame', x - 12, y - 12, w + 24, h + 24);
+    lines.forEach((l, i) => this.formatted(l, x, y + (i === 0 ? 0 : 2 + i * 10), 0xffffff));
+  }
 }

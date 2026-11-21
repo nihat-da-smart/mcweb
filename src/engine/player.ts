@@ -31,7 +31,16 @@ export class Player {
   /** the player touched the ground after falling this far, onto this block state (Entity.checkFallDamage) */
   onLand: ((fallDistance: number, state: number) => void) | null = null;
   onJump: (() => void) | null = null;
-  private prev: Input = { forward: false, backward: false, left: false, right: false, jump: false, shift: false, sprint: false };
+  /** the movement keys as they were read in the last tick (KeyboardInput.keyPresses) */
+  keys: Input = { forward: false, backward: false, left: false, right: false, jump: false, shift: false, sprint: false };
+  /** Options.sprintWindow: ticks in which a second tap forward starts a sprint; Options.autoJump */
+  sprintWindow = 7; autoJump = false; private autoJumpTime = 0;
+  /** Abilities.flyingSpeed (a spectator changes it with the wheel) */
+  flySpeed = FLY as number;
+  /** spectators fly through everything and never land */
+  spectator = false;
+  /** the item being used lets the player keep sprinting (UseEffects.canSprint) and slows by this factor */
+  useCanSprint = false; useSpeed = 0.2;
   private climbable: Uint8Array; private fences: Uint8Array; private boxes: number[] = [];
   private waterId: number; private bubble: number;
 
@@ -172,7 +181,8 @@ export class Player {
   private onClimbable(): boolean { return this.climbable[this.level.getState(Math.floor(this.x), Math.floor(this.y), Math.floor(this.z))] === 1; }
 
   private move(dx: number, dy: number, dz: number, shift: boolean) {
-    if (this.noClip) { this.x += dx; this.y += dy; this.z += dz; this.horizontalCollision = this.verticalCollision = false; return; }
+    if (this.noClip) { this.x += dx; this.y += dy; this.z += dz; this.horizontalCollision = this.verticalCollision = this.minorCollision = false; this.onGround = false; this.hasSupport = false; return; }
+    const px = this.x, pz = this.z;
     if (this.stuck) { dx *= this.stuck[0]; dy *= this.stuck[1]; dz *= this.stuck[2]; this.stuck = null; this.vx = this.vy = this.vz = 0; }
     [dx, dy, dz] = this.backOffFromEdge(dx, dy, dz, shift);
     const m = this.collide(dx, dy, dz), len = m[0] * m[0] + m[1] * m[1] + m[2] * m[2];
@@ -212,6 +222,48 @@ export class Player {
       }
     }
     const sf = this.speedFactor(); this.vx *= sf; this.vz *= sf;
+    // LocalPlayer.move
+    this.updateAutoJump(f(this.x - px), f(this.z - pz));
+  }
+  /** LocalPlayer.updateAutoJump: an obstacle of up to 1.2 blocks straight ahead makes the player jump */
+  private updateAutoJump(xa: number, za: number) {
+    if (!(this.autoJump && this.autoJumpTime <= 0 && this.onGround && !this.keys.shift && (this.keys.forward !== this.keys.backward || this.keys.left !== this.keys.right) && this.jumpFactor() >= 1)) return;
+    let mx = xa, mz = za, distSq = f(mx * mx + mz * mz); const speed = f(this.speed());
+    if (distSq <= f(0.001)) {
+      let ix = (this.keys.left ? 1 : 0) - (this.keys.right ? 1 : 0), iz = (this.keys.forward ? 1 : 0) - (this.keys.backward ? 1 : 0); const il = Math.hypot(ix, iz) || 1; ix = (speed * ix) / il; iz = (speed * iz) / il;
+      const sn = sinT(f(this.yaw * DEG)), cs = cosT(f(this.yaw * DEG));
+      mx = ix * cs - iz * sn; mz = iz * cs + ix * sn; distSq = f(mx * mx + mz * mz);
+      if (distSq <= f(0.001)) return;
+    }
+    const inv = f(1 / Math.sqrt(distSq)), dx = mx * inv, dz = mz * inv, look = this.look();
+    if (f(look[0] * dx + look[2] * dz) < f(-0.15)) return;
+    const info = this.info, lvl = this.level, empty = (x: number, y: number, z: number) => info.collision[lvl.getState(x, y, z)] === 0;
+    const cx = Math.floor(this.x), cz = Math.floor(this.z); let cy = Math.floor(this.y + this.height);
+    if (!empty(cx, cy, cz)) return; cy++;
+    if (!empty(cx, cy, cz)) return;
+    const jumpHeight = f(1.2), ahead = Math.max(f(speed * 7), f(1 / inv));
+    const ex = this.x + xa + dx * ahead, ez = this.z + za + dz * ahead, w = W * 2, h = this.height;
+    const test: Box = [Math.min(this.x, ex) - w, this.y, Math.min(this.z, ez) - w, Math.max(this.x, ex) + w, this.y + h, Math.max(this.z, ez) + w];
+    const by = this.y + f(0.51), rx = -dz * (w * 0.5), rz = dx * (w * 0.5);
+    // the two feelers: lines at knee height along the move, half a width to each side
+    const segs: Box[] = [[this.x - rx, by, this.z - rz, ex - rx, by, ez - rz], [this.x + rx, by, this.z + rz, ex + rx, by, ez + rz]].map((q) => [Math.min(q[0], q[3]), q[1], Math.min(q[2], q[5]), Math.max(q[0], q[3]), q[4], Math.max(q[2], q[5])] as Box);
+    this.collect(test); const bx = this.boxes.slice();
+    let obstacle = -Infinity;
+    for (let i = 0; i < bx.length; i += 6) {
+      if (!(test[0] < bx[i + 3] && test[3] > bx[i] && test[1] < bx[i + 4] && test[4] > bx[i + 1] && test[2] < bx[i + 5] && test[5] > bx[i + 2])) continue;
+      if (!segs.some((q) => bx[i] < q[3] && bx[i + 3] > q[0] && bx[i + 1] < q[4] && bx[i + 4] > q[1] && bx[i + 2] < q[5] && bx[i + 5] > q[2])) continue;
+      obstacle = f(bx[i + 4]);
+      const ox = Math.floor((bx[i] + bx[i + 3]) / 2), oy = Math.floor((bx[i + 1] + bx[i + 4]) / 2), oz = Math.floor((bx[i + 2] + bx[i + 5]) / 2);
+      for (let steps = 1; steps < jumpHeight; steps++) {
+        const st = lvl.getState(ox, oy + steps, oz), sh = info.shapes[info.collision[st]];
+        if (sh.length) { let top = 0; for (let k = 0; k < sh.length; k += 6) top = Math.max(top, sh[k + 4]); obstacle = f(top + oy + steps); if (obstacle - this.y > jumpHeight) return; }
+        if (steps > 1) { cy++; if (!empty(cx, cy, cz)) return; }
+      }
+      break;
+    }
+    if (obstacle === -Infinity) return;
+    const yd = f(obstacle - this.y);
+    if (!(yd <= 0.5) && !(yd > jumpHeight)) this.autoJumpTime = 1;
   }
   private moveRelative(speed: number, sx: number, sy: number, sz: number) {
     const l = sx * sx + sy * sy + sz * sz; if (l < 1.0e-7) return;
@@ -287,43 +339,52 @@ export class Player {
     if (this.flying) this.swimming = false;
     else if (this.swimming) this.swimming = this.sprinting && this.inWater;
     else this.swimming = this.sprinting && underWater && (this.info.fluid[this.level.getState(px, Math.floor(this.y), pz)] & 3) === 1;
-    // pose
+    // Player.updatePlayerPose (the sneak key as it was read in the last tick)
+    const old = this.keys;
+    this.noClip = this.spectator;
     const fits = (h: number) => { const b = this.box(this.x, this.y, this.z, h); return this.noCollision([b[0] + EPS, b[1] + EPS, b[2] + EPS, b[3] - EPS, b[4] - EPS, b[5] - EPS]); };
     if (fits(POSE.swim.h)) {
-      const want: keyof typeof POSE = this.swimming ? 'swim' : inp.shift && !this.flying ? 'crouch' : 'stand';
-      this.pose = fits(POSE[want].h) ? want : fits(POSE.crouch.h) ? 'crouch' : 'swim';
+      const want: keyof typeof POSE = this.swimming ? 'swim' : old.shift && !this.flying ? 'crouch' : 'stand';
+      this.pose = this.spectator || fits(POSE[want].h) ? want : fits(POSE.crouch.h) ? 'crouch' : 'swim';
     }
     const target = POSE[this.pose].eye; this.eyeHeight += (target - this.eyeHeight) * 0.5;
 
     // LocalPlayer.aiStep
     if (this.sprintTrigger > 0) this.sprintTrigger--;
     if (this.jumpTrigger > 0) this.jumpTrigger--;
-    const wasJump = this.prev.jump, wasShift = this.prev.shift, hadForward = this.prev.forward && !this.prev.backward;
-    this.crouching = !this.flying && !this.swimming && fits(POSE.crouch.h) && (inp.shift || !fits(POSE.stand.h));
+    const wasJump = old.jump, wasShift = old.shift, hadForward = old.forward && !old.backward;
+    this.crouching = !this.flying && !this.swimming && fits(POSE.crouch.h) && (old.shift || !fits(POSE.stand.h));
+    // ClientInput.tick: the keys are read now
+    inp = { ...inp }; this.keys = inp;
+    let wasAutoJump = false;
+    if (this.autoJumpTime > 0) { this.autoJumpTime--; wasAutoJump = true; inp.jump = true; }
     const forward = (inp.forward ? 1 : 0) - (inp.backward ? 1 : 0), left = (inp.left ? 1 : 0) - (inp.right ? 1 : 0);
-    const hasForward = forward > 1.0e-5;
-    if (wasShift || inp.backward) this.sprintTrigger = 0;
+    const hasForward = forward > 1.0e-5, slowUse = this.usingItem && !this.useCanSprint;
+    if (wasShift || slowUse || inp.backward) this.sprintTrigger = 0;
     const movingSlowly = this.crouching || (this.pose === 'swim' && !this.inWater);
     const shallow = this.inWater && !underWater;
     // LocalPlayer.hasEnoughFoodToDoExhaustiveManoeuvres: no sprinting on three drumsticks or less
     const canSprint = (allowShallow: boolean) => !this.hungry && (allowShallow || !shallow);
-    if (!this.sprinting && hasForward && canSprint(this.flying) && (!movingSlowly || underWater)) {
-      if (!hadForward) { if (this.sprintTrigger > 0) this.sprinting = true; else this.sprintTrigger = 7; }
+    // canStartSprinting: a second tap forward within the sprint window, or the sprint key
+    if (!this.sprinting && hasForward && canSprint(this.flying) && !slowUse && (!movingSlowly || underWater)) {
+      if (!hadForward) { if (this.sprintTrigger > 0) this.sprinting = true; else this.sprintTrigger = this.sprintWindow; }
       if (inp.sprint) this.sprinting = true;
     }
     if (this.sprinting) {
-      if (this.swimming) { if (!this.inWater || (!hasForward && !this.onGround && !inp.shift)) this.sprinting = false; }
+      if (this.swimming) { if (!canSprint(true) || !this.inWater || (!hasForward && !this.onGround && !inp.shift)) this.sprinting = false; }
       else if (!canSprint(this.flying) || !hasForward || (this.horizontalCollision && !this.minorCollision)) this.sprinting = false;
     }
-    let toggled = false;
-    if (this.mayFly && !wasJump && inp.jump) {
-      if (this.jumpTrigger === 0) this.jumpTrigger = 7;
-      else if (!this.swimming) { this.flying = !this.flying; if (this.flying && this.onGround) this.jumpFromGround(); toggled = true; this.jumpTrigger = 0; }
+    if (this.mayFly) {
+      if (this.spectator) this.flying = true;
+      else if (!wasJump && inp.jump && !wasAutoJump) {
+        // a second tap of the jump key within seven ticks starts or stops flying
+        if (this.jumpTrigger === 0) this.jumpTrigger = 7;
+        else if (!this.swimming) { this.flying = !this.flying; if (this.flying && this.onGround) this.jumpFromGround(); this.jumpTrigger = 0; }
+      }
     }
-    void toggled;
-    if (this.inWater && inp.shift) this.vy -= f(0.04);
-    if (this.eyeInWater) this.waterVisionTime = Math.min(600, this.waterVisionTime + 1); else if (this.waterVisionTime > 0) this.waterVisionTime = Math.max(0, this.waterVisionTime - 10);
-    if (this.flying) { const up = (inp.jump ? 1 : 0) - (inp.shift ? 1 : 0); if (up !== 0) this.vy += up * f(FLY * 3); }
+    if (this.inWater && inp.shift && !this.flying) this.vy -= f(0.04);
+    if (this.eyeInWater) this.waterVisionTime = Math.min(600, this.waterVisionTime + (this.spectator ? 10 : 1)); else if (this.waterVisionTime > 0) this.waterVisionTime = Math.max(0, this.waterVisionTime - 10);
+    if (this.flying) { const up = (inp.jump ? 1 : 0) - (inp.shift ? 1 : 0); if (up !== 0) this.vy += up * f(this.flySpeed * 3); }
 
     // LivingEntity.aiStep
     if (this.jumpDelay > 0) this.jumpDelay--;
@@ -333,9 +394,9 @@ export class Player {
     let ix = left, iz = forward; const il = Math.hypot(ix, iz);
     if (il > 0) {
       ix /= il; iz /= il; ix = f(ix * 0.98); iz = f(iz * 0.98);
+      // LocalPlayer.modifyInput: eating and drinking slow the player (to a fifth), then sneaking and crawling
+      if (this.usingItem) { ix = f(ix * f(this.useSpeed)); iz = f(iz * f(this.useSpeed)); }
       if (movingSlowly) { ix = f(ix * SNEAK); iz = f(iz * SNEAK); }
-      // LocalPlayer.aiStep: eating and drinking slow the player to a fifth and end a sprint
-      if (this.usingItem) { ix = f(ix * f(0.2)); iz = f(iz * f(0.2)); this.sprintTrigger = 0; this.sprinting = false; }
       const len = Math.hypot(ix, iz), dxn = Math.abs(ix / len), dzn = Math.abs(iz / len), tan = dzn > dxn ? dxn / dzn : dzn / dxn, m = Math.min(len * Math.sqrt(1 + tan * tan), 1);
       ix = (ix / len) * m; iz = (iz / len) * m;
     }
@@ -349,7 +410,7 @@ export class Player {
       } else this.vy += f(0.04);
     } else this.jumpDelay = 0;
     this.travel(inp);
-    if (this.onGround && this.flying) this.flying = false;
+    if (this.onGround && this.flying && !this.spectator) this.flying = false;
     // fov and view bobbing state
     let fm = 1; if (this.flying) fm *= 1.1; fm *= ((this.sprinting ? 0.13 : 0.1) / 0.1 + 1) / 2;
     this.fovMod += (fm - this.fovMod) * 0.5; this.fovMod = Math.min(Math.max(this.fovMod, 0.1), 1.5);
@@ -357,7 +418,6 @@ export class Player {
     this.walkDist += Math.min(hd * 0.6, 1);
     const tb = this.onGround && !this.swimming ? Math.min(0.1, Math.hypot(this.vx, this.vz)) : 0;
     this.bob += (tb - this.bob) * 0.4;
-    this.prev = { ...inp };
   }
   private jumpFromGround() {
     const jp = f(JUMP * this.jumpFactor());
@@ -396,7 +456,7 @@ export class Player {
       // travelInAir (also used while flying, with the vertical speed restored afterwards)
       const p = this.onPos(0.500001);
       const bf = this.onGround ? this.blockData(p[0], p[1], p[2]).friction : 1;
-      const fs = this.onGround ? (bf > 0.6 ? this.speed() * f(f(0.21600002) / (bf * bf * bf)) : this.speed()) : this.flying ? (this.sprinting ? FLY * 2 : FLY) : this.sprinting ? f(0.025999999) : f(0.02);
+      const fs = this.onGround ? (bf > 0.6 ? this.speed() * f(f(0.21600002) / (bf * bf * bf)) : this.speed()) : this.flying ? (this.sprinting ? this.flySpeed * 2 : this.flySpeed) : this.sprinting ? f(0.025999999) : f(0.02);
       this.moveRelative(f(fs), this.xxa, 0, this.zza);
       if (this.onClimbable()) {
         this.fallDistance = 0;
