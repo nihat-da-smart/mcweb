@@ -9,44 +9,15 @@ import type { AssetsJson, DisplayTransform, StateModels } from '../shared/models
 import { DIRS } from '../shared/stateinfo';
 import type { ItemData } from '../shared/itemdata';
 import type { Mat } from './gl';
+import { Pose, L0, L1 } from './pose';
+import { EntityBatches } from './geom';
 
 export interface Stack { id: string; count: number; }
 const DEG = Math.PI / 180;
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
-const nrm = (x: number, y: number, z: number): [number, number, number] => { const l = Math.hypot(x, y, z) || 1; return [x / l, y / l, z / l]; };
-// Lighting.DIFFUSE_LIGHT_0 / 1 (overworld)
-const L0 = nrm(0.2, 1.0, -0.7), L1 = nrm(-0.2, 1.0, 0.7);
-
-/** PoseStack: column major 4x4, every operation multiplies from the right */
-class Pose {
-  m = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]; private saved: number[][] = [];
-  reset() { this.m = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]; this.saved.length = 0; }
-  push() { this.saved.push(this.m.slice()); }
-  pop() { this.m = this.saved.pop()!; }
-  translate(x: number, y: number, z: number) { const m = this.m; for (let r = 0; r < 3; r++) m[12 + r] += m[r] * x + m[4 + r] * y + m[8 + r] * z; }
-  scale(x: number, y: number, z: number) { const m = this.m; for (let r = 0; r < 3; r++) { m[r] *= x; m[4 + r] *= y; m[8 + r] *= z; } }
-  /** rotation about a coordinate axis (0 x, 1 y, 2 z), angle in degrees */
-  rotate(axis: number, deg: number) {
-    if (deg === 0) return;
-    const a = deg * DEG, c = Math.cos(a), s = Math.sin(a), m = this.m, i = ((axis + 1) % 3) * 4, j = ((axis + 2) % 3) * 4;
-    for (let r = 0; r < 3; r++) { const p = m[i + r], q = m[j + r]; m[i + r] = p * c + q * s; m[j + r] = q * c - p * s; }
-  }
-  mul(b: ArrayLike<number>) {
-    const a = this.m, o = new Array(16);
-    for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
-    this.m = o;
-  }
-  /** direction transformed by the normal matrix (inverse transpose of the upper 3x3), normalised */
-  normal(x: number, y: number, z: number): [number, number, number] {
-    const m = this.m, a0 = [m[0], m[1], m[2]], a1 = [m[4], m[5], m[6]], a2 = [m[8], m[9], m[10]];
-    const cr = (p: number[], q: number[]) => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
-    const c0 = cr(a1, a2), c1 = cr(a2, a0), c2 = cr(a0, a1), det = a0[0] * c0[0] + a0[1] * c0[1] + a0[2] * c0[2], sg = det < 0 ? -1 : 1;
-    return nrm((c0[0] * x + c1[0] * y + c2[0] * z) * sg, (c0[1] * x + c1[1] * y + c2[1] * z) * sg, (c0[2] * x + c1[2] * y + c2[2] * z) * sg);
-  }
-}
 
 interface GQuad { p: number[]; uv: number[]; n: number[]; rgb: number[]; }
-interface GPart { quads: GQuad[]; fp: DisplayTransform | null; gnd: DisplayTransform | null; shift: number[] | null; }
+interface GPart { quads: GQuad[]; fp: DisplayTransform | null; gnd: DisplayTransform | null; shift: number[] | null; /** entity texture and draw mode of a special model (the block atlas otherwise) */ tex?: string; mode?: number; }
 const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 
 /** ModelPart.Cube: the six polygons of a box with the usual box unwrap, positions in model units (1/16 block) */
@@ -68,7 +39,9 @@ const ARM = [...cube(40, 16, -3, -2, -2, 4, 12, 4, 0, 64, 64), ...cube(40, 32, -
 
 export class Hand {
   /** held item geometry (block atlas) and arm geometry (player skin), rebuilt every frame */
-  items = new DynBatch(); skin = new DynBatch();
+  items = new DynBatch(); skin = new DynBatch(); /** held special models (entity textures) */ entity = new EntityBatches();
+  /** the block entity model of an item with a special renderer, if there is one */
+  special: ((id: string) => { tex: string; mode: number; quads: GQuad[] }[] | null) | null = null;
   // FirstPersonHandsAndItems
   private shown: Stack | null = null; private height = 0; private oHeight = 0;
   // LivingEntity.SwingState (duration < 0: no swing)
@@ -178,8 +151,16 @@ export class Hand {
       } else if (model.elements.length) {
         const baked = this.models.bake({ model: part.model, x: 0, y: 0, uvlock: false, weight: 1 });
         for (const q of baked.quads) quads.push({ p: Array.from(q.p), uv: Array.from(q.uv), n: [DIRS[q.dir][0], DIRS[q.dir][1], DIRS[q.dir][2]], rgb: tint(q.tint) });
-      } else if (model.particle) {
-        // models drawn by special renderers (chests, banners, ...): a plain cube of the particle texture stands in for them
+      }
+      // special models keep the display transform of blocks when their base model has none
+      const fp = model.fp ?? (model.elements.length || (model.layers && model.layers.length) ? null : { r: [0, 45, 0], t: [0, 0, 0], s: [0.4, 0.4, 0.4] });
+      // dropped items: special models lie like blocks do
+      const gnd = model.gnd ?? (model.elements.length || (model.layers && model.layers.length) ? null : { r: [0, 0, 0], t: [0, 3, 0], s: [0.25, 0.25, 0.25] });
+      // models drawn by special renderers (chests, banners, heads...): the block entity model with its own texture
+      const sp = part.special && this.special ? this.special(id) : null;
+      if (sp) { for (const grp of sp) g.push({ quads: grp.quads, fp, gnd, shift: part.shift, tex: grp.tex, mode: grp.mode }); continue; }
+      if (!quads.length && model.particle) {
+        // other special models (shields, tridents...): a plain cube of the particle texture stands in for them
         const ti = this.models.tex(model.particle);
         if (ti >= 0) {
           const [u0, v0, u1, v1] = this.models.tileUV(ti), uv = [u0, v0, u0, v1, u1, v1, u1, v0];
@@ -190,10 +171,6 @@ export class Hand {
           for (const [P, n] of F) quads.push({ p: P.flat(), uv, n, rgb: [1, 1, 1] });
         }
       }
-      // special models keep the display transform of blocks when their base model has none
-      const fp = model.fp ?? (model.elements.length || (model.layers && model.layers.length) ? null : { r: [0, 45, 0], t: [0, 0, 0], s: [0.4, 0.4, 0.4] });
-      // dropped items: special models lie like blocks do
-      const gnd = model.gnd ?? (model.elements.length || (model.layers && model.layers.length) ? null : { r: [0, 0, 0], t: [0, 3, 0], s: [0.25, 0.25, 0.25] });
       g.push({ quads, fp, gnd, shift: part.shift });
     }
     this.geo.set(id, g); return g;
@@ -231,11 +208,11 @@ export class Hand {
    * ItemEntityRenderer: a dropped stack at a camera relative position, bobbing and spinning. `age` is the entity age in
    * ticks including the partial tick, `copies` how many models the stack shows.
    */
-  emitDropped(out: DynBatch, id: string, copies: number, x: number, y: number, z: number, age: number, bobOffs: number, light: number) {
+  emitDropped(out: DynBatch, id: string, copies: number, x: number, y: number, z: number, age: number, bobOffs: number, light: number, entityOut: EntityBatches | null = null) {
     const P = this.pose, lw = lightWord(light), [minY, depth] = this.groundBounds(id), parts = this.parts(id);
     P.reset(); P.translate(x, y + Math.sin(age / 10 + bobOffs) * 0.1 + 0.1 - minY + 0.0625, z);
     P.rotate(1, ((age / 20 + bobOffs) * 180) / Math.PI);
-    const draw = () => { for (const part of parts) { P.push(); this.applyDisplay(part.gnd); P.translate(-0.5, -0.5, -0.5); if (part.shift) P.translate(part.shift[0], part.shift[1], part.shift[2]); this.emit(out, part.quads, IDENTITY, lw); P.pop(); } };
+    const draw = () => { for (const part of parts) { P.push(); this.applyDisplay(part.gnd); P.translate(-0.5, -0.5, -0.5); if (part.shift) P.translate(part.shift[0], part.shift[1], part.shift[2]); if (!part.tex) this.emit(out, part.quads, IDENTITY, lw); else if (entityOut) this.emit(entityOut.get(part.tex, part.mode ?? 0), part.quads, IDENTITY, lw); P.pop(); } };
     // the extra copies sit at offsets that only depend on the item
     let seed = 0; for (let i = 0; i < id.length; i++) seed = (Math.imul(seed, 31) + id.charCodeAt(i)) | 0;
     const rnd = () => { seed = (Math.imul(seed, 1103515245) + 12345) | 0; return ((seed >>> 8) & 0xffff) / 65536; };
@@ -256,7 +233,7 @@ export class Hand {
    * bobbing matrix or null, `light` the packed world light at the player's eyes.
    */
   build(partial: number, view: Mat, bob: Mat | null, pitch: number, yaw: number, light: number, use: number[] | null = null) {
-    this.items.reset(); this.skin.reset();
+    this.items.reset(); this.skin.reset(); this.entity.reset();
     const P = this.pose, lw = lightWord(light); P.reset();
     if (bob) P.mul(bob);
     P.rotate(0, (pitch - (this.xBobO + (this.xBob - this.xBobO) * partial)) * 0.1);
@@ -299,7 +276,7 @@ export class Hand {
       if (d) { P.translate(clamp(d.t[0] / 16, -5, 5), clamp(d.t[1] / 16, -5, 5), clamp(d.t[2] / 16, -5, 5)); P.rotate(0, d.r[0]); P.rotate(1, d.r[1]); P.rotate(2, d.r[2]); P.scale(d.s[0], d.s[1], d.s[2]); }
       P.translate(-0.5, -0.5, -0.5);
       if (part.shift) P.translate(part.shift[0], part.shift[1], part.shift[2]);
-      this.emit(this.items, part.quads, view, lw);
+      this.emit(part.tex ? this.entity.get(part.tex, part.mode ?? 0) : this.items, part.quads, view, lw);
       P.pop();
     }
   }

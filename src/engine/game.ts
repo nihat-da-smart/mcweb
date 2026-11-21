@@ -31,6 +31,8 @@ import { TitleScreen, PauseScreen, LoadingScreen, CreativeScreen, DeathScreen } 
 import { InventoryScreen, CraftingScreen, ChestScreen, FurnaceScreen } from '../ui/containers';
 import { ChestMenu, FurnaceMenu } from '../game/menu';
 import type { Screen } from '../ui/ui';
+import { ModelSet } from './geom';
+import { SpecialBlocks } from './special';
 import { Survival, type GameMode } from '../game/survival';
 import { Entities } from '../game/entities';
 import { ItemUse } from '../game/itemuse';
@@ -92,7 +94,7 @@ export class Game {
   private mouseL = false; private mouseR = false; private destroyDelay = 0; spawned = false; private f3Down = false; private f3Used = false;
   // Minecraft: queued key clicks, the delay after a swing that hit nothing, the delay between two uses of a held use key
   private attackClicks = 0; private useClicks = 0; private pickClicks = 0; private missTime = 0; private rightClickDelay = 0;
-  hand!: Hand; itemData!: ItemData; randomTicks!: RandomTicks;
+  hand!: Hand; itemData!: ItemData; randomTicks!: RandomTicks; entityModels!: ModelSet; special!: SpecialBlocks;
   /** game rule randomTickSpeed and the simulation distance in chunks */
   randomTickSpeed = 3; simulationDistance = 12;
   private motion!: Uint8Array; private grass!: Uint8ClampedArray; private foliage!: Uint8ClampedArray; private dry!: Uint8ClampedArray;
@@ -120,8 +122,13 @@ export class Game {
     this.itemData = new ItemData(await fetch('itemdata.json').then((r) => (r.ok ? r.json() : null)).catch(() => null));
     this.itemUse = new ItemUse(this);
     this.survival = new Survival(this, (await fetch('gamedata.json').then((r) => (r.ok ? r.json() : null)).catch(() => null)) ?? { itemTags: {}, loot: {}, predicates: {}, recipes: {} });
+    this.entityModels = new ModelSet((await fetch('models.json').then((r) => (r.ok ? r.json() : null)).catch(() => null)) ?? {});
+    this.special = new SpecialBlocks(this.blocks, this.info, this.entityModels, {
+      getState: (x, y, z) => this.world.getState(x, y, z), getLight: (x, y, z) => this.world.getLight(x, y, z), special: (cx, cz) => this.world.get(cx, cz)?.special ?? null,
+    });
     this.hand = new Hand(assets, this.models, this.itemData, atlasImg);
     this.icons = new Icons(assets, this.models, atlasImg);
+    this.hand.special = this.icons.special = (id) => this.special.itemParts(id);
     this.ui = new UiManager($('ui') as HTMLCanvasElement, uiAssets);
     this.hud = new Hud(this);
     await this.sounds.load(); uiSound.click = () => this.sounds.play('ui.button.click', 0.25, 1);
@@ -462,19 +469,29 @@ export class Game {
     const sv = this.survival, bes = sv.blockEntities, b = this.blocks, name = b.name(state), a = this.uiAssets, is = (c: string) => this.info.isA(name, c);
     let screen: Screen | null = null;
     if (is('CraftingTableBlock')) screen = new CraftingScreen(this);
-    else if (is('ChestBlock') || is('BarrelBlock')) {
-      const be = bes.ensure(x, y, z); if (!be) return;
-      const lists = [{ items: be.items!, changed: () => bes.changed(be) }]; let title = a.tr(is('BarrelBlock') ? 'container.barrel' : 'container.chest');
-      // a double chest shows the right half first (ChestBlock.getBlockType)
-      const type = b.get(state, 'type');
+    else if (is('ChestBlock') || is('BarrelBlock') || is('EnderChestBlock')) {
+      const barrel = is('BarrelBlock'), ender = is('EnderChestBlock');
+      const be = ender ? null : bes.ensure(x, y, z); if (!ender && !be) return;
+      const lists = [ender ? { items: sv.enderItems, changed: () => {} } : { items: be!.items!, changed: () => bes.changed(be!) }];
+      let title = a.tr(barrel ? 'container.barrel' : ender ? 'container.enderchest' : 'container.chest');
+      // the halves of a double chest, the right one first (ChestBlock.getBlockType / DoubleBlockCombiner)
+      const type = b.get(state, 'type'), halves = [[x, z]]; let sx = x + 0.5, sz = z + 0.5;
       if (is('ChestBlock') && type && type !== 'single') {
         const f = ['north', 'east', 'south', 'west'].indexOf(b.get(state, 'facing')!), d = [[0, -1], [1, 0], [0, 1], [-1, 0]][(f + (type === 'left' ? 1 : 3)) & 3];
         const ox = x + d[0], oz = z + d[1], other = this.world.getState(ox, y, oz), ob = b.name(other) === name ? bes.ensure(ox, y, oz) : null;
-        if (ob) { const ol = { items: ob.items!, changed: () => bes.changed(ob) }; if (type === 'right') lists.push(ol); else lists.unshift(ol); title = a.tr('container.chestDouble'); }
+        if (ob) { const ol = { items: ob.items!, changed: () => bes.changed(ob) }; if (type === 'right') lists.push(ol); else lists.unshift(ol); title = a.tr('container.chestDouble'); halves.push([ox, oz]); sx = (x + ox) / 2 + 0.5; sz = (z + oz) / 2 + 0.5; }
       }
-      const snd = is('BarrelBlock') ? 'block.barrel' : 'block.chest';
-      this.sounds.play(snd + '.open', 0.5, Math.random() * 0.1 + 0.9, [x + 0.5, y + 0.5, z + 0.5]);
-      screen = new ChestScreen(this, new ChestMenu(sv.host, lists, () => this.sounds.play(snd + '.close', 0.5, Math.random() * 0.1 + 0.9, [x + 0.5, y + 0.5, z + 0.5])), title);
+      // ChestBlockEntity.playSound: one sound, between the halves of a double chest; BarrelBlockEntity: at the face it opens on
+      let sy = y + 0.5;
+      if (barrel) { const d = DIRS[['down', 'up', 'north', 'south', 'west', 'east'].indexOf(b.get(state, 'facing')!)] ?? [0, 0, 0]; sx += d[0] / 2; sy += d[1] / 2; sz += d[2] / 2; }
+      const base = name.replace('waxed_', ''), snd = barrel ? 'block.barrel' : ender ? 'block.ender_chest' : base === 'weathered_copper_chest' ? 'block.copper_chest_weathered' : base === 'oxidized_copper_chest' ? 'block.copper_chest_oxidized' : base.endsWith('copper_chest') ? 'block.copper_chest' : 'block.chest';
+      const set = (open: boolean) => {
+        this.sounds.play(snd + (open ? '.open' : '.close'), 0.5, Math.random() * 0.1 + 0.9, [sx, sy, sz]);
+        if (barrel) { const cur = this.world.getState(x, y, z); if (b.name(cur) === name) this.sim.setBlock(x, y, z, b.with(cur, 'open', open ? 'true' : 'false'), 3); }
+        else for (const h of halves) this.special.setOpen(h[0], y, h[1], open);
+      };
+      set(true);
+      screen = new ChestScreen(this, new ChestMenu(sv.host, lists, () => set(false)), title);
     } else if (is('AbstractFurnaceBlock')) {
       const be = bes.ensure(x, y, z); if (!be) return;
       let last = be.items![0]?.id ?? null;
@@ -590,7 +607,7 @@ export class Game {
     if (!h) { if (this.itemUse.use() === 1) swing(); else this.survival.startUse(); return; }
     // MultiPlayerGameMode.performUseItemOn: the block reacts first, unless the player sneaks with something in hand
     let result = 0;
-    if (!(this.input.shift && held)) result = this.sim.useBlock(h.x, h.y, h.z, { facing: horizontalFacing(this.player.yaw), emptyHand: !held });
+    if (!(this.input.shift && held)) result = this.sim.useBlock(h.x, h.y, h.z, { facing: horizontalFacing(this.player.yaw), emptyHand: !held, face: h.face, hitY: h.py - h.y });
     // ItemStack.useOn: tools that change the block, bone meal, then block items
     if (result === 0 && held) result = this.itemUse.useOn(h);
     if (result === 0 && held && this.useItem(h)) result = 1;
@@ -622,6 +639,7 @@ export class Game {
         (s, x, y, z) => rtk.tick(s, x, y, z));
     }
     this.effects.tick();
+    this.special.tick(p.x, p.y, p.z);
     this.player.hungry = !this.survival.creative && this.survival.food <= 6;
     if (this.survival.dead) { p.ox = p.x; p.oy = p.y; p.oz = p.z; } else { this.player.tick(this.input); this.touchBlocks(); }
     this.survival.tick();
@@ -688,17 +706,18 @@ export class Game {
       if (this.locked && !this.ui.screen) { const e = p.look(), fh = this.clip(ex, ey, ez, e[0], e[1], e[2], this.reach); outline = fh ? fh.boxes : null; }
       frame = { x: ex, y: ey, z: ez, yaw: p.yaw, pitch: p.pitch, fov: this.options.fov * fm * fluidFov, partial: a, eyeFluid, waterVision: p.waterVision(), outline, underHorizon: ey - 63 < 0 && eyeFluid === 0, roll };
       this.hand.build(a, viewRot(p.yaw, p.pitch), roll, p.pitch, p.yaw, w.getLight(Math.floor(ex), Math.floor(ey), Math.floor(ez)), this.survival.useRemaining > 0 ? [this.survival.useRemaining, this.survival.useTotal] : null);
-      frame.handItems = this.hand.items; frame.handSkin = this.hand.skin; frame.handFov = 70 * fluidFov;
+      frame.handItems = this.hand.items; frame.handSkin = this.hand.skin; frame.handEntity = this.hand.entity.list; frame.handFov = 70 * fluidFov;
     }
     frame.time = this.gameTime;
     if (this.mode !== 'title') {
       this.effects.build(viewRot(frame.yaw, frame.pitch), frame.x, frame.y, frame.z, frame.partial, this.sim.entities);
-      const sv = this.survival, pt = frame.partial;
+      const sv = this.survival, pt = frame.partial, hasModels = this.entityModels.has('chest#main');
+      if (hasModels) { this.special.build(frame.x, frame.y, frame.z, pt, this.gameTime); frame.dynEntity = this.special.batches.list; }
       // dropped items, and the cracks on the block that is being dug
       for (const e of sv.entities.items) {
         const x = e.ox + (e.x - e.ox) * pt, y = e.oy + (e.y - e.oy) * pt, z = e.oz + (e.z - e.oz) * pt;
         if (Math.abs(x - frame.x) > 64 || Math.abs(z - frame.z) > 64) continue;
-        this.hand.emitDropped(this.effects.solid, e.stack.id, Entities.renderCount(e.stack.count), x - frame.x, y - frame.y, z - frame.z, e.age + pt, e.bobOffs, w.getLight(Math.floor(x), Math.floor(y + 0.125), Math.floor(z)));
+        this.hand.emitDropped(this.effects.solid, e.stack.id, Entities.renderCount(e.stack.count), x - frame.x, y - frame.y, z - frame.z, e.age + pt, e.bobOffs, w.getLight(Math.floor(x), Math.floor(y + 0.125), Math.floor(z)), hasModels ? this.special.batches : null);
       }
       if (sv.destroyStage >= 0) this.effects.crackBlock(w.getState(sv.destroyX, sv.destroyY, sv.destroyZ), sv.destroyX - frame.x, sv.destroyY - frame.y, sv.destroyZ - frame.z, sv.destroyStage);
       frame.dynSolid = this.effects.solid; frame.dynTrans = this.effects.trans; frame.dynCrack = this.effects.crack;

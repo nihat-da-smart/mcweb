@@ -1,5 +1,6 @@
 // Chunk lighting and meshing. Works on a 3x3 chunk region copy: computes sky/block light for the region,
 // then tessellates the centre chunk with the game's AO / smooth lighting rules (BlockModelLighter port).
+import { specialKinds } from './special';
 import { Blocks } from './blocks';
 import { StateInfo, F, DIRS, OPP } from './stateinfo';
 import { StateModels, Quad, SHADE } from './models';
@@ -9,7 +10,7 @@ import * as num from '../gen/num';
 import { LegacyRandom } from '../gen/random';
 
 export const MIN_Y = -64, HEIGHT = 384, R = 48, LAYER = R * R, N = LAYER * HEIGHT;
-export interface MeshBuffers { solid: ArrayBuffer; solidCount: number; trans: ArrayBuffer; transCount: number; }
+export interface MeshBuffers { solid: ArrayBuffer; solidCount: number; trans: ArrayBuffer; transCount: number; /** x, y, z, state of the blocks that block entity renderers draw */ special: Int32Array; }
 // vertex: 7 words: x y z u v (float32), color rgba8, light (block8, sky8, 0, 0)
 const WORDS = 7;
 class Buf {
@@ -39,10 +40,11 @@ export class Mesher {
   private queue = new Int32Array(1 << 20); private bottom = new Int16Array(LAYER);
   private rnd = new LegacyRandom(0n);
   private waterStill: number; private waterFlow: number; private lavaStill: number; private lavaFlow: number; private waterOverlay: number;
-  private leafOrHalfTransparent: Uint8Array;
+  private leafOrHalfTransparent: Uint8Array; private special: Uint8Array;
   constructor(private blocks: Blocks, private info: StateInfo, private models: StateModels, private tints: Tints) {
     this.waterStill = models.tex('block/water_still'); this.waterFlow = models.tex('block/water_flow'); this.lavaStill = models.tex('block/lava_still'); this.lavaFlow = models.tex('block/lava_flow');
     this.waterOverlay = models.tex('block/water_overlay');
+    this.special = specialKinds(blocks, info);
     this.leafOrHalfTransparent = new Uint8Array(info.count);
     for (let s = 0; s < info.count; s++) { const n = blocks.name(s); if (info.isA(n, 'LeavesBlock') || info.isA(n, 'HalfTransparentBlock')) this.leafOrHalfTransparent[s] = 1; }
   }
@@ -98,7 +100,7 @@ export class Mesher {
   mesh(chunks: (Uint16Array | null)[], cx: number, cz: number, biomeAt: BiomeGetter): MeshBuffers & { sky: Uint8Array } {
     this.assemble(chunks); this.computeLight();
     const reg = this.region, sky = this.sky, blk = this.blk, info = this.info, flags = info.flags, models = this.models, blocks = this.blocks;
-    const solid = new Buf(), trans = new Buf();
+    const solid = new Buf(), trans = new Buf(), special = this.special, sp: number[] = [];
     const baseX = (cx - 1) * 16, baseZ = (cz - 1) * 16;
     // LightCoordsUtil.getLightCoords: packed block | sky << 8 (levels 0..15)
     const lightAt = (i: number): number => { const s = reg[i]; if (flags[s] & F.EMISSIVE) return 15 | (15 << 8); const b = blk[i], e = info.emission[s]; return (b < e ? e : b) | (sky[i] << 8); };
@@ -125,6 +127,7 @@ export class Mesher {
       const wx = baseX + x, wy = MIN_Y + y, wz = baseZ + z, lx = x - 16, lz = z - 16;
       const fl = info.fluid[s];
       if (fl) this.fluid(trans, solid, i, s, fl, lx, wy, lz, wx, wz, biomeAt, lightAt);
+      if (special[s]) sp.push(wx, wy, wz, s);
       if (flags[s] & F.INVISIBLE) continue;
       const slots = models.slots(s);
       if (!slots.length) continue;
@@ -223,7 +226,7 @@ export class Mesher {
     // centre chunk sky light copy (for entities / gameplay), packed sky << 4 | block
     const outLight = new Uint8Array(16 * 16 * HEIGHT);
     for (let y = 0; y < HEIGHT; y++) for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++) { const i = y * LAYER + (z + 16) * R + x + 16; outLight[(y * 16 + z) * 16 + x] = (sky[i] << 4) | blk[i]; }
-    return { solid: a.buf, solidCount: a.count, trans: b.buf, transCount: b.count, sky: outLight };
+    return { solid: a.buf, solidCount: a.count, trans: b.buf, transCount: b.count, sky: outLight, special: Int32Array.from(sp) };
   }
   private flatLight(state: number, i: number, lightAt: (i: number) => number): number {
     // LightCoordsUtil.getLightCoords(state, level, pos): light at pos, block raised to the state's own emission

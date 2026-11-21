@@ -44,7 +44,7 @@ const flowing = (kind: number, amount: number, falling: boolean) => kind | (fall
 const fluidType = (fs: number) => (fs === 0 ? 0 : ((fs & 3) - 1) * 2 + ((fs & 4) !== 0 ? 1 : 2));
 
 /** what a block needs to know about the player using it */
-export interface UseCtx { /** horizontal direction the player faces (2 north, 3 south, 4 west, 5 east) */ facing: number; /** nothing in the main hand */ emptyHand: boolean; }
+export interface UseCtx { /** horizontal direction the player faces (2 north, 3 south, 4 west, 5 east) */ facing: number; /** nothing in the main hand */ emptyHand: boolean; /** the clicked face and the height of the hit inside the block */ face?: number; hitY?: number; }
 /** InteractionResult of BlockState.useWithoutItem: 0 pass, 1 success (the hand swings), 2 consumed without a swing */
 export type UseFn = (s: number, x: number, y: number, z: number, ctx: UseCtx) => number;
 /** FallingBlockEntity: a block that left its place and falls until it can settle */
@@ -98,6 +98,8 @@ export interface Behaviour {
 export const EV_DROPS = 9001, EV_MENU = 9002;
 /** internal event: a block that keeps a block entity was replaced by another block (data = the old state) */
 export const EV_BE_REMOVED = 9003;
+/** internal event: a bell was rung (data = the direction it was hit from) */
+export const EV_BELL = 9004;
 
 export class Sim {
   gameTime = 0; onEvent: SimEvent | null = null;
@@ -604,6 +606,16 @@ export class Sim {
       CraftingTableBlock: { use: (s, x, y, z) => { this.event(EV_MENU, x, y, z, s); return 1; } },
       AbstractFurnaceBlock: { use: (s, x, y, z) => { this.event(EV_MENU, x, y, z, s); return 1; } },
       BarrelBlock: { use: (s, x, y, z) => { this.event(EV_MENU, x, y, z, s); return 1; } },
+      EnderChestBlock: { use: (s, x, y, z) => { if (!(info.flags[this.get(x, y + 1, z)] & F.CONDUCTOR)) this.event(EV_MENU, x, y, z, s); return 1; } },
+      // BellBlock.onHit / isProperHit: the bell rings when it is hit on a side it can swing along
+      BellBlock: { use: (s, x, y, z, ctx) => {
+        const face = ctx.face ?? 2, hy = ctx.hitY ?? 0.5;
+        if (face < 2 || hy > 0.8124) return 0;
+        const zAxis = (d: string) => d === 'north' || d === 'south', fz = zAxis(b.get(s, 'facing')!), cz = face === 2 || face === 3, at = b.get(s, 'attachment');
+        if (!(at === 'floor' ? fz === cz : at === 'ceiling' ? true : fz !== cz)) return 0;
+        this.event(EV_BELL, x, y, z, face); this.sound('block.bell.use', x, y, z, 2, 1);
+        return 1;
+      } },
       // ChestBlock.isChestBlockedAt: a solid block on top keeps the lid shut
       ChestBlock: { use: (s, x, y, z) => { if (!(info.flags[this.get(x, y + 1, z)] & F.CONDUCTOR)) this.event(EV_MENU, x, y, z, s); return 1; } },
       CakeBlock: {

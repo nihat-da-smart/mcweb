@@ -84,11 +84,22 @@ export class Placement {
     } else if (this.is(block, 'ChestBlock')) {
       // a chest joins a single chest beside it that faces the same way; sneaking picks the partner by the clicked face
       let facing = OPPN[hfacing], type = 'single';
-      const partner = (dir: string) => { const d = DIRS[H2D[dir]], st = lvl.getState(c.x + d[0], c.y, c.z + d[2]); return b.name(st) === block && b.get(st, 'type') === 'single' ? b.get(st, 'facing')! : null; };
+      const copper = this.is(block, 'CopperChestBlock');
+      const partner = (dir: string) => { const d = DIRS[H2D[dir]], st = lvl.getState(c.x + d[0], c.y, c.z + d[2]); return (copper ? this.is(b.name(st), 'CopperChestBlock') : b.name(st) === block) && b.get(st, 'type') === 'single' ? b.get(st, 'facing')! : null; };
       const zAxis = (dir: string) => dir === 'north' || dir === 'south';
       if (c.face >= 2 && c.sneaking) { const nf = partner(OPPN[face]); if (nf && zAxis(nf) !== zAxis(face)) { facing = nf; type = CCW[facing] === OPPN[face] ? 'right' : 'left'; } }
       if (type === 'single' && !c.sneaking) type = facing === partner(CW[facing]) ? 'left' : facing === partner(CCW[facing]) ? 'right' : 'single';
       s = b.with(b.with(s, 'facing', facing), 'type', type);
+      if (copper && type !== 'single') {
+        // CopperChestBlock.getLeastOxidizedChestOfConnectedBlocks: the pair takes the cleaner of the two, unwaxed unless both are waxed
+        const d = DIRS[H2D[type === 'left' ? CW[facing] : CCW[facing]]], cn = b.name(lvl.getState(c.x + d[0], c.y, c.z + d[2]));
+        if (this.is(cn, 'CopperChestBlock')) {
+          const waxed = (n: string) => n.startsWith('waxed_'), stage = (n: string) => { const u = n.replace('waxed_', ''); return u.startsWith('exposed') ? 1 : u.startsWith('weathered') ? 2 : u.startsWith('oxidized') ? 3 : 0; };
+          let mine = block, other = cn;
+          if (waxed(mine) !== waxed(other)) { mine = mine.replace('waxed_', ''); other = other.replace('waxed_', ''); }
+          s = b.id(stage(block) <= stage(cn) ? mine : other, b.propsOf(s));
+        }
+      }
     } else if (this.is(block, 'FenceGateBlock')) {
       s = b.with(s, 'facing', hfacing);
     } else if (this.is(block, 'AnvilBlock')) {

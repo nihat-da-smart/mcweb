@@ -1,5 +1,6 @@
 // WebGL2 renderer: terrain (solid/cutout + translucent), sky (disc, sunrise, sun, moon, stars), fog, block outline.
 import { aabbVisible, frustumPlanes, mul, perspective, program, rotX, rotY, rotZ, scale, translate, uniforms, viewRot, Mat, ident } from './gl';
+import { EntityBatch, CULL, DECAL } from './geom';
 import type { Chunk, MeshSink } from './world';
 import { Atlas } from './atlas';
 import type { AssetsJson } from '../shared/models';
@@ -70,8 +71,10 @@ export interface Frame {
   time?: number;
   /** camera relative geometry of this frame in the terrain vertex format (particles, falling blocks) */
   dynSolid?: DynBatch | null; dynTrans?: DynBatch | null; /** block breaking cracks */ dynCrack?: DynBatch | null;
+  /** models with their own textures (block entities, mobs), sorted by draw mode */
+  dynEntity?: EntityBatch[] | null;
   /** first person arm (player skin) and held item (block atlas) in view space, drawn on top with their own projection */
-  handItems?: DynBatch | null; handSkin?: DynBatch | null; handFov?: number;
+  handItems?: DynBatch | null; handSkin?: DynBatch | null; handEntity?: EntityBatch[] | null; handFov?: number;
 }
 
 export class Renderer implements MeshSink {
@@ -86,6 +89,40 @@ export class Renderer implements MeshSink {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  }
+  private entityTex = new Map<string, WebGLTexture | null>();
+  /** textures/entity/<name>.png, loaded on first use (null until it has arrived) */
+  private entityTexture(name: string): WebGLTexture | null {
+    const t = this.entityTex.get(name); if (t !== undefined) return t;
+    this.entityTex.set(name, null);
+    const img = new Image();
+    img.onload = () => {
+      const gl = this.gl, tex = gl.createTexture()!;
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.bindTexture(gl.TEXTURE_2D, this.atlas.tex);
+      this.entityTex.set(name, tex);
+    };
+    img.src = 'entity/' + name + '.png';
+    return null;
+  }
+  /** entity models: cutout passes first, then the decals (banner patterns) blended over the same geometry */
+  private drawEntities(list: EntityBatch[] | null | undefined) {
+    if (!list || !list.length) return;
+    const gl = this.gl; let any = false, decal = false;
+    for (const b of list) {
+      if (!b.batch.count) continue;
+      const tex = this.entityTexture(b.tex); if (!tex) continue;
+      if (!any) { any = true; gl.uniform1f(this.tu.uCutout, 0.1); gl.uniform3f(this.tu.uOffset, 0, 0, 0); gl.activeTexture(gl.TEXTURE0); }
+      if (b.mode === DECAL && !decal) { decal = true; gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); }
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      this.drawDyn(b.batch, b.mode === CULL);
+    }
+    if (!any) return;
+    if (decal) { gl.disable(gl.BLEND); gl.depthMask(true); }
+    gl.bindTexture(gl.TEXTURE_2D, this.atlas.tex); gl.uniform1f(this.tu.uCutout, 0.5);
   }
   private dynVao: WebGLVertexArrayObject | null = null; private dynBuf: WebGLBuffer | null = null; private dynCap = 0;
   /** draws a per-frame batch with the terrain program (which must be bound); culling is off because billboards have no fixed winding */
@@ -329,6 +366,7 @@ export class Renderer implements MeshSink {
     gl.disable(gl.BLEND); gl.uniform1f(this.tu.uCutout, 0.5);
     for (const v of vis) { const s = v.m.solid; if (!s) continue; gl.uniform3f(this.tu.uOffset, v.ox, -f.y, v.oz); gl.bindVertexArray(s.vao); gl.drawArrays(gl.TRIANGLES, 0, s.count); this.tris += s.count / 3; }
     this.drawDyn(f.dynSolid);
+    this.drawEntities(f.dynEntity);
     // ---- block breaking cracks (RenderType.crumbling): darkens what is behind, pulled towards the camera
     if (f.dynCrack && f.dynCrack.count) {
       gl.enable(gl.BLEND); gl.blendFunc(gl.DST_COLOR, gl.SRC_COLOR); gl.depthMask(false); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-1, -10);
@@ -362,7 +400,8 @@ export class Renderer implements MeshSink {
       gl.useProgram(this.terrain);
     }
     // ---- first person hand (GameRenderer.render3dHud): fresh depth buffer, fixed field of view, geometry already in view space
-    if ((f.handItems && f.handItems.count) || (f.handSkin && f.handSkin.count)) {
+    const handEntity = !!f.handEntity && f.handEntity.some((b) => b.batch.count > 0);
+    if ((f.handItems && f.handItems.count) || (f.handSkin && f.handSkin.count) || handEntity) {
       gl.clear(gl.DEPTH_BUFFER_BIT);
       gl.uniformMatrix4fv(this.tu.uProj, false, perspective(((f.handFov ?? 70) * Math.PI) / 180, w / h, 0.05, Math.max(rdBlocks * 4, 1024)));
       gl.uniformMatrix4fv(this.tu.uView, false, ident());
@@ -370,7 +409,9 @@ export class Renderer implements MeshSink {
       gl.activeTexture(gl.TEXTURE0);
       this.drawDyn(f.handItems, true);
       if (this.skinTex && f.handSkin && f.handSkin.count) { gl.bindTexture(gl.TEXTURE_2D, this.skinTex); this.drawDyn(f.handSkin); gl.bindTexture(gl.TEXTURE_2D, this.atlas.tex); }
-      gl.disable(gl.BLEND); gl.bindVertexArray(null);
+      gl.disable(gl.BLEND);
+      if (handEntity) this.drawEntities(f.handEntity);
+      gl.bindVertexArray(null);
     }
   }
 }

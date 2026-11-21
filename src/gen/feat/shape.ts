@@ -60,6 +60,7 @@ export class ShapeUpdater {
       return isA(s, 'LeavesBlock') || n === 'barrier' || n === 'carved_pumpkin' || n === 'jack_o_lantern' || n === 'melon' || n === 'pumpkin' || tag('shulker_boxes')[s] === 1;
     };
     const bubbleCanOccupy = (s: number) => sb[s] === bubble || (isA(s, 'LiquidBlock') && rules_.fluidIn(fl[s], 'bubble_column_can_occupy') && (fl[s] & 4) !== 0 && fl[s] >> 4 >= 8);
+    const copperChest = new Uint8Array(b.names.length);
     const H: Record<string, Handler> = {
       // ---------------- plants
       VegetationBlock: (c, sup) => (!surv(c) ? AIR : sup()),
@@ -290,13 +291,19 @@ export class ShapeUpdater {
       ChestBlock: (c, sup) => {
         wl(c);
         const connected = (s: number) => (get(s, 'type') === 'left' ? CLOCKWISE[facing(s)] : OPP[CLOCKWISE[facing(s)]]);
-        if (sb[c.ns] === sb[c.s] && c.d >= 2) {
+        // chestCanConnectTo: the same block, or any two copper chests
+        const can = copperChest[sb[c.s]] ? copperChest[sb[c.ns]] === 1 : sb[c.ns] === sb[c.s];
+        let r = c.s;
+        if (can && c.d >= 2) {
           const nt = get(c.ns, 'type');
-          if (get(c.s, 'type') === 'single' && nt !== 'single' && get(c.s, 'facing') === get(c.ns, 'facing') && connected(c.ns) === OPP[c.d]) return b.with(c.s, 'type', nt === 'left' ? 'right' : 'left');
-        } else if (connected(c.s) === c.d) return b.with(c.s, 'type', 'single');
-        return sup();
+          if (get(c.s, 'type') === 'single' && nt !== 'single' && get(c.s, 'facing') === get(c.ns, 'facing') && connected(c.ns) === OPP[c.d]) r = b.with(c.s, 'type', nt === 'left' ? 'right' : 'left');
+        } else if (connected(c.s) === c.d) r = b.with(c.s, 'type', 'single');
+        // CopperChestBlock: a half takes the oxidation and wax of its partner
+        if (copperChest[sb[c.s]] && copperChest[sb[c.ns]] && get(r, 'type') !== 'single' && connected(r) === c.d) return b.id(b.names[sb[c.ns]], b.propsOf(r));
+        return r !== c.s ? r : sup();
       },
     };
+    for (let i = 0; i < b.names.length; i++) copperChest[i] = info.isA(b.names[i], 'CopperChestBlock') ? 1 : 0;
     for (let i = 0; i < b.names.length; i++) {
       const cls = info.blockData.get(b.names[i])?.cls ?? [];
       this.handlers.push(cls.filter((c) => H[c] !== undefined).map((c) => H[c]));

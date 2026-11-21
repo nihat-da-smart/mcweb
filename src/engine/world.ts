@@ -11,6 +11,8 @@ const key = (cx: number, cz: number) => (cx + 2097152) * 4194304 + (cz + 2097152
 export class Chunk {
   blocks: Uint16Array | null = null; biomes: Uint8Array | null = null; wsWG: Int16Array | null = null; ofWG: Int16Array | null = null;
   light: Uint8Array | null = null;
+  /** x, y, z, state of the blocks in this chunk that block entity renderers draw (from the last mesh) */
+  special: Int32Array | null = null;
   /** 0 = nothing, 1 = terrain, 2 = own features placed */
   stage = 0; busy = false; decoN = 0; stableN = 0;
   rev = 1; meshRev = 0; meshing = false; hasMesh = false;
@@ -226,7 +228,7 @@ export class World {
       if (c.remeshJob) this.remeshing--;
       c.meshing = false; this.stats.mesh++;
       if (!c.blocks) return;
-      c.meshRev = m.rev; c.light = m.light; c.hasMesh = true;
+      c.meshRev = m.rev; c.light = m.light; c.hasMesh = true; c.special = m.special && m.special.length ? m.special : null;
       this.sink.upload(c, m.solid, m.solidCount, m.trans, m.transCount);
       if (c.lightMarks) this.onLight(c);
     }
@@ -307,7 +309,7 @@ export class World {
     const lim = this.renderDist + 6;
     for (const [k, c] of this.chunks) {
       const d = Math.max(Math.abs(c.cx - ccx), Math.abs(c.cz - ccz));
-      if (d > this.renderDist + 1 && c.hasMesh) { this.sink.drop(c); c.hasMesh = false; c.meshRev = 0; c.light = null; }
+      if (d > this.renderDist + 1 && c.hasMesh) { this.sink.drop(c); c.hasMesh = false; c.meshRev = 0; c.light = null; c.special = null; }
       if (d <= lim) continue;
       if (c.busy || c.meshing || c.unsaved) continue;
       if (c.live) { const t = this.packTicks(c); if (t && t.length) { c.unsaved = true; continue; } }

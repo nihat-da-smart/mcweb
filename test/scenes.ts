@@ -229,4 +229,30 @@ export const scenes: Scene[] = [
       a.set(12, 4, 10, 'stone'); a.fill(12, 1, 10, 12, 3, 10, 'weeping_vines_plant'); a.set(12, 4, 10, 'air');
     },
   },
+  {
+    name: 'chests', times: [0, 2],
+    build: (a) => {
+      floor(a);
+      // a half placed next to a single chest pulls it into a pair, on either side and for either facing
+      a.set(1, 1, 1, 'chest[facing=north]'); a.set(2, 1, 1, 'chest[facing=north,type=left]');
+      a.set(5, 1, 1, 'chest[facing=north]'); a.set(4, 1, 1, 'chest[facing=north,type=right]');
+      a.set(7, 1, 1, 'chest[facing=south]'); a.set(8, 1, 1, 'chest[facing=south,type=right]');
+      a.set(11, 1, 1, 'chest[facing=north]'); a.set(12, 1, 1, 'chest[facing=north,type=right]');
+      a.set(15, 1, 1, 'chest[facing=west]'); a.set(15, 1, 2, 'chest[facing=west,type=left]'); a.set(17, 1, 1, 'chest[facing=east]'); a.set(17, 1, 2, 'chest[facing=east,type=left]');
+      // pairs that lose a half
+      a.set(1, 1, 4, 'chest[facing=east,type=left]'); a.set(1, 1, 5, 'chest[facing=east,type=right]'); a.set(1, 1, 5, 'air');
+      a.set(4, 1, 4, 'chest[facing=west,type=left]'); a.set(4, 1, 3, 'chest[facing=west,type=right]'); a.set(4, 1, 4, 'stone');
+      // other facings and other kinds of chest do not join
+      a.set(7, 1, 4, 'chest[facing=north]'); a.set(8, 1, 4, 'chest[facing=east,type=left]');
+      a.set(10, 1, 4, 'trapped_chest[facing=north]'); a.set(11, 1, 4, 'chest[facing=north,type=left]');
+      a.set(13, 1, 4, 'trapped_chest[facing=north]'); a.set(14, 1, 4, 'trapped_chest[facing=north,type=left]');
+      // copper chests: a half takes over the oxidation and wax of its partner
+      a.set(1, 1, 8, 'copper_chest[facing=north]'); a.set(2, 1, 8, 'oxidized_copper_chest[facing=north,type=left]');
+      a.set(5, 1, 8, 'waxed_copper_chest[facing=north]'); a.set(6, 1, 8, 'exposed_copper_chest[facing=north,type=left]');
+      a.set(9, 1, 8, 'weathered_copper_chest[facing=south]'); a.set(10, 1, 8, 'waxed_oxidized_copper_chest[facing=south,type=right]');
+      // three in a row, the middle one last
+      a.set(13, 1, 8, 'chest[facing=north,type=left]'); a.set(15, 1, 8, 'chest[facing=north]'); a.set(14, 1, 8, 'chest[facing=north]');
+      a.set(17, 1, 8, 'ender_chest[facing=north]'); a.set(18, 1, 8, 'ender_chest[facing=north]');
+    },
+  },
 ];

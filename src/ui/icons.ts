@@ -34,7 +34,7 @@ export class Icons {
     const gl = this.glc.getContext('webgl2', { alpha: true, premultipliedAlpha: false, antialias: false, preserveDrawingBuffer: true })!; this.gl = gl;
     this.setScale(2);
     const prog = program(gl, VS, FS); gl.useProgram(prog);
-    const tex = gl.createTexture()!; gl.bindTexture(gl.TEXTURE_2D, tex); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    const tex = (this.atlasTex = gl.createTexture()!); gl.bindTexture(gl.TEXTURE_2D, tex); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlasImg);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
@@ -52,9 +52,37 @@ export class Icons {
     this.glc.width = size; this.glc.height = size;
     this.sheet.width = COLS * size; this.sheet.height = Math.ceil((Object.keys(this.assets.items ?? {}).length + 8) / COLS) * size;
   }
-  /** geometry of an item in model space after the display transform: pos3 (x right, y up, z toward viewer), uv2, rgba4 per vertex */
-  build(id: string, ctx: 'gui' | 'fp' = 'gui'): number[] {
-    const item = this.assets.items?.[id], out: number[] = []; if (!item) return out;
+  /** the block entity model of an item with a special renderer (chests, banners, heads...), if there is one */
+  special: ((id: string) => { tex: string; mode: number; quads: { p: number[]; uv: number[]; n: number[]; rgb: number[] }[] }[] | null) | null = null;
+  private texs = new Map<string, WebGLTexture | null>(); private waiting = new Map<string, Set<string>>(); private dirty = new Set<string>(); private atlasTex!: WebGLTexture;
+  /** an entity texture in the icon context; while it loads the icon is drawn without it and redrawn when it arrives */
+  private entityTex(name: string, forId: string): WebGLTexture | null {
+    const t = this.texs.get(name);
+    if (t) return t;
+    let w = this.waiting.get(name); if (!w) { w = new Set(); this.waiting.set(name, w); } w.add(forId);
+    if (t === undefined) {
+      this.texs.set(name, null);
+      const img = new Image();
+      img.onload = () => {
+        const gl = this.gl, tex = gl.createTexture()!;
+        gl.bindTexture(gl.TEXTURE_2D, tex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.bindTexture(gl.TEXTURE_2D, this.atlasTex);
+        this.texs.set(name, tex);
+        for (const id of this.waiting.get(name) ?? []) this.dirty.add(id);
+        this.waiting.delete(name);
+      };
+      img.src = 'entity/' + name + '.png';
+    }
+    return null;
+  }
+  /**
+   * geometry of an item in model space after the display transform, grouped by texture (null: the block atlas):
+   * pos3 (x right, y up, z toward viewer), uv2, rgba4 per vertex
+   */
+  build(id: string, ctx: 'gui' | 'fp' = 'gui'): { tex: string | null; blend: boolean; verts: number[] }[] {
+    const item = this.assets.items?.[id], out: number[] = [], groups: { tex: string | null; blend: boolean; verts: number[] }[] = [{ tex: null, blend: false, verts: out }]; if (!item) return groups;
     const atlas = this.assets.atlas;
     for (const part of item.parts) {
       const model = this.assets.models[part.model]; if (!model) continue;
@@ -63,11 +91,19 @@ export class Icons {
       const lights = model.side === false ? LFLAT : L3D, sh = part.shift ?? [0, 0, 0];
       const tr = (p: number[]) => { const q = mv(R, [(p[0] + sh[0] - 0.5) * d.s[0], (p[1] + sh[1] - 0.5) * d.s[1], (p[2] + sh[2] - 0.5) * d.s[2]]); return [q[0] + d.t[0] / 16, q[1] + d.t[1] / 16, q[2] + d.t[2] / 16]; };
       const tintOf = (i: number) => { const c = i >= 0 && i < part.tints.length ? part.tints[i] : -1; return c < 0 ? [1, 1, 1] : [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255]; };
-      const emit = (P: number[][], UV: number[][], n: number[], col: number[]) => {
+      const emit = (P: number[][], UV: number[][], n: number[], col: number[], to: number[] = out) => {
         const nv = mv(R, n), nn = [nv[0], -nv[1], nv[2]];
         const l = ctx === 'gui' ? Math.min(1, (Math.max(0, lights[0][0] * nn[0] + lights[0][1] * nn[1] + lights[0][2] * nn[2]) + Math.max(0, lights[1][0] * nn[0] + lights[1][1] * nn[1] + lights[1][2] * nn[2])) * 0.6 + 0.4) : 1;
-        for (const k of [0, 1, 2, 0, 2, 3]) { const p = tr(P[k]); out.push(p[0], p[1], p[2], UV[k][0], UV[k][1], col[0] * l, col[1] * l, col[2] * l, 1); }
+        for (const k of [0, 1, 2, 0, 2, 3]) { const p = tr(P[k]); to.push(p[0], p[1], p[2], UV[k][0], UV[k][1], col[0] * l, col[1] * l, col[2] * l, 1); }
       };
+      const sp = part.special && this.special ? this.special(id) : null;
+      if (sp) {
+        for (const grp of sp) {
+          const verts: number[] = []; groups.push({ tex: grp.tex, blend: grp.mode === 2, verts });
+          for (const q of grp.quads) emit([0, 1, 2, 3].map((i) => [q.p[i * 3], q.p[i * 3 + 1], q.p[i * 3 + 2]]), [0, 1, 2, 3].map((i) => [q.uv[i * 2], q.uv[i * 2 + 1]]), q.n, q.rgb, verts);
+        }
+        continue;
+      }
       if (model.layers && model.layers.length) {
         model.layers.forEach((layer, li) => {
           const ti = this.models.tex(layer); if (ti < 0) return;
@@ -94,19 +130,25 @@ export class Icons {
         });
       }
     }
-    return out;
+    return groups;
   }
   /** returns the cell (source x, y) of an item icon on the sheet, rendering it on first use */
   cell(id: string): [number, number] {
     let i = this.index.get(id);
-    if (i === undefined) {
-      i = this.next++; this.index.set(id, i);
-      const geo = this.build(id), gl = this.gl, n = geo.length / 9;
-      // model space -> clip: one model unit is 16 GUI pixels, the icon is 16 pixels wide
-      for (let k = 0; k < geo.length; k += 9) { geo[k] *= 2; geo[k + 1] *= 2; geo[k + 2] *= -0.5; }
-      const SIZE = this.size;
+    if (i === undefined || this.dirty.has(id)) {
+      if (i === undefined) { i = this.next++; this.index.set(id, i); }
+      this.dirty.delete(id);
+      const gl = this.gl, SIZE = this.size;
       gl.viewport(0, 0, SIZE, SIZE); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-      if (n) { gl.bindVertexArray(this.vao); gl.bindBuffer(gl.ARRAY_BUFFER, this.buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(geo), gl.DYNAMIC_DRAW); gl.drawArrays(gl.TRIANGLES, 0, n); }
+      gl.bindVertexArray(this.vao); gl.bindBuffer(gl.ARRAY_BUFFER, this.buf);
+      for (const grp of this.build(id)) {
+        const geo = grp.verts, n = geo.length / 9; if (!n) continue;
+        const tex = grp.tex === null ? this.atlasTex : this.entityTex(grp.tex, id); if (!tex) continue;
+        // model space -> clip: one model unit is 16 GUI pixels, the icon is 16 pixels wide
+        for (let k = 0; k < geo.length; k += 9) { geo[k] *= 2; geo[k + 1] *= 2; geo[k + 2] *= -0.5; }
+        gl.bindTexture(gl.TEXTURE_2D, tex); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(geo), gl.DYNAMIC_DRAW); gl.drawArrays(gl.TRIANGLES, 0, n);
+      }
+      gl.bindTexture(gl.TEXTURE_2D, this.atlasTex);
       this.g.clearRect((i % COLS) * SIZE, Math.floor(i / COLS) * SIZE, SIZE, SIZE);
       this.g.drawImage(this.glc, (i % COLS) * SIZE, Math.floor(i / COLS) * SIZE);
     }

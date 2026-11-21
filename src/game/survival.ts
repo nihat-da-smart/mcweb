@@ -2,7 +2,7 @@
 // item pickup, damage and death. One instance lives for the page; per world state is reset by attach().
 import type { Game, Hit } from '../engine/game';
 import { F } from '../shared/stateinfo';
-import { EV_DROPS, EV_MENU, EV_BE_REMOVED } from '../sim/sim';
+import { EV_DROPS, EV_MENU, EV_BE_REMOVED, EV_BELL } from '../sim/sim';
 import { BlockEntities } from './blockentity';
 import { Inventory, Items, type GameData, type ItemStack } from './items';
 import { Loot, type Rng } from './loot';
@@ -26,6 +26,8 @@ const DEATH: Record<string, string> = {
 
 export class Survival {
   mode: GameMode = 'survival'; gameData: GameData;
+  /** PlayerEnderChestContainer */
+  enderItems: (ItemStack | null)[] = new Array(27).fill(null);
   items: Items; inv: Inventory; loot!: Loot; entities!: Entities; recipes: Recipes; host: MenuHost; blockEntities: BlockEntities;
   private rng: Rng = { nextFloat: () => Math.random(), nextInt: (n) => Math.floor(Math.random() * n) };
   // LivingEntity / Player state
@@ -54,7 +56,7 @@ export class Survival {
     this.entities = new Entities(g.sim, this.items, this.rng, g.player);
     this.entities.onPickup = (e) => { g.sounds.play('entity.item.pickup', 0.2, (Math.random() - Math.random()) * 1.4 + 2.0, [e.x, e.y, e.z]); };
     g.sim.onLoot = (table, state, x, y, z) => { for (const s of this.loot.table(table, { state, x, y, z, tool: this.inv.held, entity: true })) this.entities.popResource(x, y, z, s); };
-    this.blockEntities.clear();
+    this.blockEntities.clear(); this.enderItems.fill(null); g.special.clear();
     g.world.packExtra = (c) => this.blockEntities.pack(c.cx, c.cz);
     g.world.onRestoreExtra = (_c, extra) => this.blockEntities.restore(extra);
     const unload = g.world.onUnload; g.world.onUnload = (c) => { unload(c); this.blockEntities.dropChunk(c.cx, c.cz); };
@@ -76,7 +78,7 @@ export class Survival {
   }
   save(): unknown {
     return { mode: this.mode, inv: this.inv.toJSON(), sel: this.inv.selected, health: this.health, food: this.food, sat: this.saturation, exh: this.exhaustion, air: this.air, fire: this.fireTicks,
-      xp: [this.xpLevel, this.xpProgress, this.xpTotal], items: this.entities.save(), dead: this.dead };
+      xp: [this.xpLevel, this.xpProgress, this.xpTotal], items: this.entities.save(), dead: this.dead, ender: this.enderItems.some((i) => i) ? this.enderItems : undefined };
   }
   load(o: any) {
     if (!o) return;
@@ -85,6 +87,7 @@ export class Survival {
     this.health = o.health ?? 20; this.food = o.food ?? 20; this.saturation = o.sat ?? 5; this.exhaustion = o.exh ?? 0; this.air = o.air ?? 300; this.fireTicks = o.fire ?? 0;
     if (Array.isArray(o.xp)) [this.xpLevel, this.xpProgress, this.xpTotal] = o.xp;
     this.entities.load(o.items);
+    if (Array.isArray(o.ender)) for (let i = 0; i < 27; i++) this.enderItems[i] = o.ender[i] ?? null;
     if (o.dead || this.health <= 0) { this.reset(); }
     this.applyMode();
   }
@@ -270,6 +273,7 @@ export class Survival {
     if (type === EV_DROPS) for (const s of this.loot.blockDrops({ state: data, x, y, z, tool: null, entity: false })) this.entities.popResource(x, y, z, s);
     else if (type === EV_MENU) this.game.openMenu(x, y, z, data);
     else if (type === EV_BE_REMOVED) this.blockEntities.removed(x, y, z);
+    else if (type === EV_BELL) this.game.special.ring(x, y, z, ['down', 'up', 'north', 'south', 'west', 'east'][data]);
     else if (type === 2011) { const item = this.game.info.blockData.get(this.game.blocks.name(data))?.item; if (item && item !== 'air') this.entities.spawn(x + 0.5, y, z + 0.5, { id: item, count: 1 }); }
   }
 

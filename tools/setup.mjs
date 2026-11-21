@@ -2,7 +2,8 @@
 // Builds everything under public/ from your own game files (nothing from the game ships with this project):
 //   1. extracts assets/ and data/ from the client jar
 //   2. runs the server jar's data generator for the block and biome reports
-//   3. runs tools/java/McwebDump against the server classes for per-state shapes, light and item data
+//   3. runs tools/java/McwebDump against the server classes for per-state shapes, light and item data,
+//      and tools/java/ModelDump against the client classes for the entity model geometry
 //   4. bundles worldgen data, block models, textures and GUI assets
 //   5. copies sounds and the title panorama from the launcher's assets folder (found automatically, or pass it as the third argument)
 // Needs Node 20+ and Java 25+ (the Java runtime the Minecraft launcher installs works; set JAVA=/path/to/java to pick one).
@@ -68,6 +69,12 @@ fs.mkdirSync(pub, { recursive: true });
 console.log('dumping block state data...');
 execFileSync(java, ['-cp', [path.join(root, 'tools/java'), ...jars].join(path.delimiter), 'McwebDump', path.join(pub, 'states.json'), path.join(pub, 'feature_order.json'), path.join(pub, 'items_dump.json')], { cwd: serverDir, stdio: ['ignore', 'ignore', 'inherit'] });
 
+// entity and block entity models come from the client's own layer definitions
+console.log('dumping entity models...');
+try {
+  execFileSync(java, ['-cp', [path.join(root, 'tools/java'), clientJar, ...jars].join(path.delimiter), 'ModelDump', path.join(pub, 'models.json')], { cwd: serverDir, stdio: ['ignore', 'ignore', 'inherit'] });
+} catch (e) { console.warn('entity models were skipped (chests, banners and heads will be invisible): ' + e.message); }
+
 // ---- 4. bundles
 const run = (script, ...args) => execFileSync(process.execPath, [path.join(root, 'tools', script), ...args], { cwd: root, stdio: 'inherit' });
 run('build-blocks.mjs', reports);
@@ -76,6 +83,7 @@ run('build-data.mjs', clientDir);
 run('build-worldgen.mjs', clientDir, reports);
 run('build-assets.mjs', clientDir);
 run('build-ui.mjs', clientDir);
+run('build-entities.mjs', clientDir);
 
 // ---- 5. sounds and panorama (optional): these live in the launcher's assets folder, not in the jar
 {

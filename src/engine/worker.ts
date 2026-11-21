@@ -51,7 +51,7 @@ self.onmessage = async (e: MessageEvent) => {
       (self as any).postMessage({ type: 'deco', cx: m.cx, cz: m.cz, chunks: m.chunks, changed: r.changed, post: r.post, ticks: r.ticks }, m.chunks.map((c: Uint16Array) => c.buffer));
     } else if (m.type === 'mesh') {
       const r = mesher.mesh(m.chunks, m.cx, m.cz, biomeGetter(m.cx, m.cz, m.biomes));
-      (self as any).postMessage({ type: 'mesh', cx: m.cx, cz: m.cz, rev: m.rev, solid: r.solid, solidCount: r.solidCount, trans: r.trans, transCount: r.transCount, light: r.sky }, [r.solid, r.trans, r.sky.buffer]);
+      (self as any).postMessage({ type: 'mesh', cx: m.cx, cz: m.cz, rev: m.rev, solid: r.solid, solidCount: r.solidCount, trans: r.trans, transCount: r.transCount, light: r.sky, special: r.special }, [r.solid, r.trans, r.sky.buffer, r.special.buffer]);
     } else if (m.type === 'spawn') {
       const p = gen.findSpawn();
       (self as any).postMessage({ type: 'spawn', id: m.id, x: p[0], z: p[1] });
