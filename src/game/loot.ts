@@ -13,11 +13,14 @@ export class Loot {
   tableOf(block: string): any | null {
     const e = this.info.extras[block];
     if (e?.noLoot) return null;
-    return this.data.loot[e?.loot ?? block] ?? null;
+    return this.data.loot['blocks/' + (e?.loot ?? block)] ?? null;
   }
   /** Block.getDrops */
-  blockDrops(c: LootCtx): ItemStack[] {
-    const table = this.tableOf(this.blocks.name(c.state)), out: ItemStack[] = [];
+  blockDrops(c: LootCtx): ItemStack[] { return this.roll_(this.tableOf(this.blocks.name(c.state)), c); }
+  /** any loot table by its path (till/rooted_dirt, harvest/sweet_berry_bush, ...) */
+  table(id: string, c: LootCtx): ItemStack[] { return this.roll_(this.data.loot[short(id)] ?? null, c); }
+  private roll_(table: any, c: LootCtx): ItemStack[] {
+    const out: ItemStack[] = [];
     if (!table) return out;
     for (const pool of table.pools ?? []) {
       if (pool.condition && !this.test(pool.condition, c)) continue;

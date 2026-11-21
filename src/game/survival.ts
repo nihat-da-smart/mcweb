@@ -24,7 +24,7 @@ const DEATH: Record<string, string> = {
 };
 
 export class Survival {
-  mode: GameMode = 'survival';
+  mode: GameMode = 'survival'; gameData: GameData;
   items: Items; inv: Inventory; loot!: Loot; entities!: Entities; recipes: Recipes; host: MenuHost;
   private rng: Rng = { nextFloat: () => Math.random(), nextInt: (n) => Math.floor(Math.random() * n) };
   // LivingEntity / Player state
@@ -38,6 +38,7 @@ export class Survival {
   // MultiPlayerGameMode
   destroying = false; destroyX = 0; destroyY = 0; destroyZ = 0; destroyFace = 0; destroyProgress = 0; private destroyTicks = 0; destroyDelay = 0; private destroyingItem: ItemStack | null = null; private destroyStart = 0;
   constructor(private game: Game, private data: GameData) {
+    this.gameData = data;
     this.items = new Items(game.itemData, data.itemTags);
     this.inv = new Inventory(this.items, () => this.creative);
     this.recipes = new Recipes(data, this.items);
@@ -50,6 +51,7 @@ export class Survival {
     this.loot = new Loot(this.data, g.blocks, g.info, this.items, this.rng, (x, y, z) => g.world.getState(x, y, z), g.worldgen.blockTags);
     this.entities = new Entities(g.sim, this.items, this.rng, g.player);
     this.entities.onPickup = (e) => { g.sounds.play('entity.item.pickup', 0.2, (Math.random() - Math.random()) * 1.4 + 2.0, [e.x, e.y, e.z]); };
+    g.sim.onLoot = (table, state, x, y, z) => { for (const s of this.loot.table(table, { state, x, y, z, tool: this.inv.held, entity: true })) this.entities.popResource(x, y, z, s); };
     this.reset(); this.inv.clear(); this.inv.selected = 0;
     this.destroying = false; this.destroyDelay = 0;
     g.player.onLand = (dist, state) => this.landed(dist, state);

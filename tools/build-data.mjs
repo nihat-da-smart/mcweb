@@ -33,8 +33,14 @@ const resolve = (n, seen = new Set()) => {
 };
 for (const n in rawTags) resolve(n);
 
+// every loot table under its path (blocks/stone, entities/cow, till/rooted_dirt, ...)
 const loot = {};
-for (const n of files('loot_table/blocks')) { const j = read(path.join(root, 'loot_table/blocks', n + '.json')); delete j.random_sequence; loot[n] = j; }
+for (const n of files('loot_table')) { const j = read(path.join(root, 'loot_table', n + '.json')); delete j.random_sequence; loot[n] = j; }
+// what tools turn blocks into when used on them (hoe, shovel, axe), and the named numbers of fuel and composting
+const transformers = {};
+for (const n of files('block_transformer')) transformers[n] = read(path.join(root, 'block_transformer', n + '.json'));
+const numbers = {};
+for (const dir of ['context_int_provider', 'context_float_provider']) for (const n of files(dir)) numbers[n] = read(path.join(root, dir, n + '.json'));
 const predicates = {};
 for (const n of files('predicate')) predicates[n] = read(path.join(root, 'predicate', n + '.json'));
 const recipes = {};
@@ -42,6 +48,6 @@ for (const n of files('recipe')) {
   if (n.includes('/')) continue; // brewing lives in its own folder and arrives with the brewing stand
   const j = read(path.join(root, 'recipe', n + '.json')); delete j.show_notification; recipes[n] = j;
 }
-const out = { itemTags, loot, predicates, recipes };
+const out = { itemTags, loot, predicates, recipes, transformers, numbers };
 fs.writeFileSync(path.join(pub, 'gamedata.json'), JSON.stringify(out));
-console.log(`gamedata: ${Object.keys(itemTags).length} item tags, ${Object.keys(loot).length} block loot tables, ${Object.keys(predicates).length} predicates, ${Object.keys(recipes).length} recipes, ${(fs.statSync(path.join(pub, 'gamedata.json')).size / 1024).toFixed(0)} KB`);
+console.log(`gamedata: ${Object.keys(itemTags).length} item tags, ${Object.keys(loot).length} loot tables, ${Object.keys(transformers).length} block transformers, ${Object.keys(predicates).length} predicates, ${Object.keys(recipes).length} recipes, ${(fs.statSync(path.join(pub, 'gamedata.json')).size / 1024).toFixed(0)} KB`);

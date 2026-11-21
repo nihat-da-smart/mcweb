@@ -31,6 +31,7 @@ import { TitleScreen, PauseScreen, LoadingScreen, CreativeScreen, DeathScreen } 
 import { InventoryScreen, CraftingScreen } from '../ui/containers';
 import { Survival, type GameMode } from '../game/survival';
 import { Entities } from '../game/entities';
+import { ItemUse } from '../game/itemuse';
 import type { ItemStack } from '../game/items';
 export type { ItemStack } from '../game/items';
 
@@ -79,7 +80,7 @@ export class Game {
   input: Input = { forward: false, backward: false, left: false, right: false, jump: false, shift: false, sprint: false };
   mode: 'title' | 'play' = 'title';
   dayTime = 1000; gameTime = 0; locked = false; ready = false;
-  hit: Hit | null = null; carried: ItemStack | null = null; survival!: Survival;
+  hit: Hit | null = null; carried: ItemStack | null = null; survival!: Survival; itemUse!: ItemUse;
   /** the player's inventory slots; the first nine are the hotbar */
   get hotbar(): (ItemStack | null)[] { return this.survival.inv.items; }
   get slot(): number { return this.survival.inv.selected; }
@@ -115,6 +116,7 @@ export class Game {
     this.renderer.setClouds(cloudsImg);
     this.renderer.setSkin(await tryImage('skin.png'));
     this.itemData = new ItemData(await fetch('itemdata.json').then((r) => (r.ok ? r.json() : null)).catch(() => null));
+    this.itemUse = new ItemUse(this);
     this.survival = new Survival(this, (await fetch('gamedata.json').then((r) => (r.ok ? r.json() : null)).catch(() => null)) ?? { itemTags: {}, loot: {}, predicates: {}, recipes: {} });
     this.hand = new Hand(assets, this.models, this.itemData, atlasImg);
     this.icons = new Icons(assets, this.models, atlasImg);
@@ -332,7 +334,7 @@ export class Game {
 
   // ---------------- interaction
   /** BlockGetter.clip against outline shapes */
-  clip(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, reach: number): Hit | null {
+  clip(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, reach: number, sources = false): Hit | null {
     const w = this.world, info = this.info;
     let x = Math.floor(ox), y = Math.floor(oy), z = Math.floor(oz);
     const sx = Math.sign(dx), sy = Math.sign(dy), sz = Math.sign(dz);
@@ -341,9 +343,11 @@ export class Game {
     for (let i = 0; i < 64; i++) {
       const s = w.getState(x, y, z);
       if (s !== 0) {
-        const sh = info.outline[s];
-        if (sh !== 0) {
-          const a = info.shapes[sh]; let best = reach, face = -1; const o = info.flags[s] & F.OFFSET ? info.offset(this.blocks.name(s), x, z) : [0, 0, 0];
+        const sh = info.outline[s], src = sources && (info.fluid[s] & 4) !== 0;
+        if (sh !== 0 || src) {
+          // ClipContext.Fluid.SOURCE_ONLY (buckets): a source block counts with the box of its surface
+          let a = info.shapes[sh];
+          if (src) { const h = (info.fluid[w.getState(x, y + 1, z)] & 3) === (info.fluid[s] & 3) ? 1 : 8 / 9, fa = new Float32Array((sh !== 0 ? a.length : 0) + 6); if (sh !== 0) fa.set(a); fa.set([0, 0, 0, 1, h, 1], fa.length - 6); a = fa; } let best = reach, face = -1; const o = info.flags[s] & F.OFFSET ? info.offset(this.blocks.name(s), x, z) : [0, 0, 0];
           const lo = [0, 0, 0], hi = [0, 0, 0], org = [ox, oy, oz], dir = [dx, dy, dz];
           for (let k = 0; k < a.length; k += 6) {
             lo[0] = x + a[k] + o[0]; lo[1] = y + a[k + 1] + o[1]; lo[2] = z + a[k + 2] + o[2]; hi[0] = x + a[k + 3] + o[0]; hi[1] = y + a[k + 4] + o[1]; hi[2] = z + a[k + 5] + o[2];
@@ -469,8 +473,8 @@ export class Game {
   private useItem(h: Hit) {
     const st = this.hotbar[this.slot]; if (!st) return false;
     const item = this.assets.items?.[st.id]; if (!item) return false;
-    let block = item.block;
-    if (!block) { if (st.id === 'water_bucket') block = 'water'; else if (st.id === 'lava_bucket') block = 'lava'; else return false; }
+    const block = item.block;
+    if (!block) return false;
     const info = this.info, w = this.world, b = this.blocks, d = DIRS[h.face];
     // BlockPlaceContext: place into the clicked block when it is replaceable (or a slab that can be doubled), else next to it
     let replace = (info.flags[h.state] & F.REPLACEABLE) !== 0;
@@ -551,17 +555,20 @@ export class Game {
     this.rightClickDelay = 4;
     const h = this.hit, held = this.hotbar[this.slot];
     if (this.survival.useRemaining > 0) return;
-    if (!h) { this.survival.startUse(); return; }
+    const swing = () => { this.hand.swing(this.itemData.swingDuration(held?.id, 'interact_animation')); if (held) this.hand.itemUsed(); };
+    if (!h) { if (this.itemUse.use() === 1) swing(); else this.survival.startUse(); return; }
     // MultiPlayerGameMode.performUseItemOn: the block reacts first, unless the player sneaks with something in hand
     let result = 0;
     if (!(this.input.shift && held)) result = this.sim.useBlock(h.x, h.y, h.z, { facing: horizontalFacing(this.player.yaw), emptyHand: !held });
+    // ItemStack.useOn: tools that change the block, bone meal, then block items
+    if (result === 0 && held) result = this.itemUse.useOn(h);
     if (result === 0 && held && this.useItem(h)) result = 1;
-    // Item.use: food
+    // Item.use: buckets, food
+    if (result === 0 && held) result = this.itemUse.use();
     if (result === 0 && this.survival.startUse()) return;
     if (result !== 1) return;
-    this.hand.swing(this.itemData.swingDuration(held?.id, 'interact_animation'));
     // creative players have infinite materials: the item is re-equipped after every use
-    if (held) this.hand.itemUsed();
+    swing();
   }
 
   // ---------------- loop

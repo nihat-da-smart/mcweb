@@ -102,6 +102,8 @@ export class Sim {
   /** Level.playSound at a block: sound event name, block centre, volume, pitch */
   onSound: ((name: string, x: number, y: number, z: number, volume: number, pitch: number) => void) | null = null;
   sound(name: string | undefined, x: number, y: number, z: number, volume = 1, pitch = 1) { if (this.onSound && name) this.onSound(name, x + 0.5, y + 0.5, z + 0.5, volume, pitch); }
+  /** a block gives items from a loot table that is not its own (picked berries) */
+  onLoot: ((table: string, state: number, x: number, y: number, z: number) => void) | null = null;
   private useH: (UseFn | null)[] = []; private removeH: (TickFn | null)[] = []; private insideH: (TickFn | null)[] = [];
   private indirectH: (Behaviour['indirect'] | null)[] = [];
   signalH: (SignalFn | null)[] = []; directH: (SignalFn | null)[] = []; analogH: (((s: number, x: number, y: number, z: number) => number) | null)[] = [];
@@ -590,6 +592,7 @@ export class Sim {
     const r = this.random, on = (s: number, p: string) => b.get(s, p) === 'true', extra = (s: number) => info.extras[b.names[sb[s]]] ?? {};
     const pickBerries = (sound: string, lo: number, span: number): UseFn => (s, x, y, z) => {
       if (!on(s, 'berries')) return 0;
+      this.onLoot?.('harvest/cave_vine', s, x, y, z);
       this.sound(sound, x, y, z, 1, lo + r.nextFloat() * span);
       this.setBlock(x, y, z, b.with(s, 'berries', 'false'), 2);
       return 1;
@@ -602,6 +605,7 @@ export class Sim {
       SweetBerryBushBlock: {
         use: (s, x, y, z) => {
           if (+b.get(s, 'age')! <= 1) return 0;
+          this.onLoot?.('harvest/sweet_berry_bush', s, x, y, z);
           this.sound('block.sweet_berry_bush.pick_berries', x, y, z, 1, 0.8 + r.nextFloat() * 0.4);
           this.setBlock(x, y, z, b.with(s, 'age', '1'), 2);
           return 1;

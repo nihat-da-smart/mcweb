@@ -4,6 +4,8 @@ import type { ItemData } from '../shared/itemdata';
 export interface ItemStack { id: string; count: number; /** the damage component of tools and armour */ damage?: number; }
 export interface GameData {
   itemTags: Record<string, string[]>; loot: Record<string, any>; predicates: Record<string, any>; recipes: Record<string, any>;
+  /** block_transformer data: what hoes, shovels and axes do to blocks */ transformers?: Record<string, any[]>;
+  /** named number providers (fuel burn times, composter chances) */ numbers?: Record<string, any>;
 }
 
 export class Items {

@@ -1,0 +1,149 @@
+// Items used on blocks and in the air: the data driven block transformers of hoes, shovels and axes, bone meal, buckets.
+import type { Game, Hit } from '../engine/game';
+import { F } from '../shared/stateinfo';
+import type { ItemStack } from './items';
+
+const short = (id: string) => (id.startsWith('minecraft:') ? id.slice(10) : id);
+const FACE = ['down', 'up', 'north', 'south', 'west', 'east'], DX = [0, 0, 0, 0, -1, 1], DY = [-1, 1, 0, 0, 0, 0], DZ = [0, 0, -1, 1, 0, 0];
+
+export class ItemUse {
+  constructor(private game: Game) {}
+  private tagHas(tag: string, state: number): boolean {
+    const g = this.game, name = g.blocks.name(state), list: string[] = g.worldgen.blockTags['minecraft:' + short(tag)] ?? [];
+    return list.some((n) => short(n) === name);
+  }
+  /** BlockPredicate of the kinds the transformers use */
+  private predicate(p: any, x: number, y: number, z: number): boolean {
+    const g = this.game, o = p.offset ?? [0, 0, 0], s = g.world.getState(x + o[0], y + o[1], z + o[2]);
+    switch (short(p.type)) {
+      case 'all_of': return (p.predicates as any[]).every((q) => this.predicate(q, x, y, z));
+      case 'any_of': return (p.predicates as any[]).some((q) => this.predicate(q, x, y, z));
+      case 'not': return !this.predicate(p.predicate, x, y, z);
+      case 'true': return true;
+      case 'matching_blocks': { const b: string[] = Array.isArray(p.blocks) ? p.blocks : [p.blocks], name = g.blocks.name(s); return b.some((n) => (n.startsWith('#') ? this.tagHas(n.slice(1), s) : short(n) === name)); }
+      case 'matching_block_tag': return this.tagHas(p.tag, s);
+    }
+    return false;
+  }
+  /** BlockStateProvider.getOptionalState for rule based providers: the first rule whose predicate holds */
+  private provide(prov: any, x: number, y: number, z: number): number {
+    const g = this.game, b = g.blocks, t = short(prov.type ?? 'simple');
+    const state = (d: any): number => { let s = b.id(short(d.id ?? d.Name)); const props = d.properties ?? d.Properties; if (props) for (const k in props) if (b.hasProp(s, k)) s = b.with(s, k, String(props[k])); return s; };
+    if (t === 'rule_based') { for (const r of prov.rules ?? []) if (this.predicate(r.if_true, x, y, z)) return this.provide(r.then, x, y, z); return prov.fallback ? this.provide(prov.fallback, x, y, z) : -1; }
+    if (t === 'copy_properties') { const src = prov.source; return b.withPropertiesOf(src.type ? this.provide(src, x, y, z) : state(src), g.world.getState(x, y, z)); }
+    if (prov.id || prov.Name) return state(prov);
+    if (prov.state) return state(prov.state);
+    return -1;
+  }
+  /** BlockTransformer.transformBlock: hoes till, shovels flatten, axes strip, scrape and take wax off */
+  private transform(kind: string, h: Hit): boolean {
+    const g = this.game, sv = g.survival, list = sv.gameData.transformers?.[short(kind)]; if (!list) return false;
+    for (const t of list) {
+      if ((t.disallowed_faces ?? []).includes(FACE[h.face])) continue;
+      let ns = this.provide(t.block_state_provider, h.x, h.y, h.z); if (ns < 0) continue;
+      const old = g.world.getState(h.x, h.y, h.z);
+      if (t.update_from_neighbors !== false) { const u = g.sim.shapes.fromNeighbours(ns, h.x, h.y, h.z, g.sim, g.sim, g.sim.random); ns = u; }
+      if (t.loot) for (const s of sv.loot.table(t.loot, { state: old, x: h.x, y: h.y, z: h.z, tool: sv.inv.held, entity: true })) {
+        if (t.drop_strategy === 'clicked_face') sv.entities.popResourceFromFace(h.x, h.y, h.z, h.face, s); else sv.entities.popResource(h.x, h.y, h.z, s);
+      }
+      const held = sv.inv.held!;
+      if (sv.items.maxStack(held.id) > 1) { if (t.consume_on_use) sv.consumeHeld(); } else sv.damageHeld(t.item_damage_per_use ?? 0);
+      g.sim.setBlock(h.x, h.y, h.z, ns, 11);
+      if (t.sound) g.sounds.play(short(t.sound), 1, 1, [h.x + 0.5, h.y + 0.5, h.z + 0.5]);
+      return true;
+    }
+    return false;
+  }
+  /** BoneMealItem.growCrop for the plants that can grow here so far */
+  private boneMeal(h: Hit): boolean {
+    const g = this.game, b = g.blocks, info = g.info, sim = g.sim, s = g.world.getState(h.x, h.y, h.z), name = b.name(s), r = sim.random;
+    const is = (c: string) => info.isA(name, c), age = () => +b.get(s, 'age')!, maxAge = () => Math.max(...b.props[b.stateBlock[s]].find((p) => p[0] === 'age')![1].map(Number));
+    let done = false;
+    if (is('CropBlock') && b.hasProp(s, 'age')) {
+      if (age() >= maxAge()) return false;
+      // CropBlock.growCrops: two to five stages (beetroots a third of that)
+      let inc = 2 + r.nextIntB(4); if (name === 'beetroots') inc = Math.trunc(inc / 3);
+      sim.setBlock(h.x, h.y, h.z, b.with(s, 'age', String(Math.min(maxAge(), age() + inc))), 2); done = true;
+    } else if (is('StemBlock')) {
+      if (age() >= 7) return false;
+      sim.setBlock(h.x, h.y, h.z, b.with(s, 'age', String(Math.min(7, age() + 2 + r.nextIntB(4)))), 2); done = true;
+    } else if (is('SweetBerryBushBlock') || is('CocoaBlock')) {
+      if (age() >= maxAge()) return false;
+      sim.setBlock(h.x, h.y, h.z, b.with(s, 'age', String(Math.min(maxAge(), age() + 1))), 2); done = true;
+    } else if (is('SaplingBlock')) {
+      // 45 % of the time the sapling advances; the tree itself still needs the feature code on this thread
+      if (r.nextFloat() < 0.45 && b.get(s, 'stage') === '0') sim.setBlock(h.x, h.y, h.z, b.with(s, 'stage', '1'), 260);
+      done = true;
+    } else if (name === 'short_grass' || name === 'fern') {
+      // TallGrassBlock.performBonemeal: grows into the double plant when there is room
+      const tall = name === 'fern' ? 'large_fern' : 'tall_grass';
+      if (!(info.flags[g.world.getState(h.x, h.y + 1, h.z)] & F.AIR)) return false;
+      sim.setBlock(h.x, h.y, h.z, b.id(tall, { half: 'lower' }), 2); sim.setBlock(h.x, h.y + 1, h.z, b.id(tall, { half: 'upper' }), 2); done = true;
+    } else if (is('TallFlowerBlock')) {
+      const item = info.blockData.get(name)?.item; if (!item) return false;
+      g.survival.entities.popResource(h.x, h.y, h.z, { id: item, count: 1 }); done = true;
+    } else if (is('CaveVinesBlock') || is('CaveVinesPlantBlock')) {
+      if (b.get(s, 'berries') === 'true') return false;
+      sim.setBlock(h.x, h.y, h.z, b.with(s, 'berries', 'true'), 2); done = true;
+    }
+    if (!done) return false;
+    g.survival.consumeHeld();
+    g.sounds.play('item.bone_meal.use', 1, 1, [h.x + 0.5, h.y + 0.5, h.z + 0.5]);
+    return true;
+  }
+  /** Item.useOn for items that are not blocks: 1 when the item did something */
+  useOn(h: Hit): number {
+    const g = this.game, held = g.survival.inv.held; if (!held) return 0;
+    const tr = g.itemData.get(held.id, 'block_transformer');
+    if (tr && this.transform(String(tr), h)) return 1;
+    if (held.id === 'bone_meal' && this.boneMeal(h)) return 1;
+    return 0;
+  }
+  /** ItemUtils.createFilledResult: the used bucket becomes the other kind (creative keeps what it holds) */
+  private swapBucket(result: string) {
+    const sv = this.game.survival, inv = sv.inv, held = inv.held!;
+    if (sv.creative) { if (!inv.items.some((s) => s && s.id === result)) inv.add({ id: result, count: 1 }); return; }
+    if (--held.count <= 0) { inv.items[inv.selected] = { id: result, count: 1 }; return; }
+    const r: ItemStack = { id: result, count: 1 }; inv.add(r); if (r.count > 0) sv.throwItem(r);
+  }
+  /** BucketItem.use: scoop up a source block, or pour the bucket out. 1 when something happened. */
+  use(): number {
+    const g = this.game, sv = g.survival, held = sv.inv.held; if (!held) return 0;
+    const fluid = held.id === 'water_bucket' ? 1 : held.id === 'lava_bucket' ? 2 : held.id === 'bucket' ? 0 : -1;
+    if (fluid < 0) return 0;
+    const p = g.player, e = p.look(), info = g.info, b = g.blocks, sim = g.sim;
+    const h = g.clip(p.x, p.y + p.eyeHeight, p.z, e[0], e[1], e[2], g.reach, fluid === 0);
+    if (!h) return 0;
+    const at = (x: number, y: number, z: number) => g.world.getState(x, y, z);
+    if (fluid === 0) {
+      // BucketPickup.pickupBlock: full fluid blocks and the water inside waterlogged blocks
+      const s = at(h.x, h.y, h.z), fl = info.fluid[s];
+      if ((fl & 4) === 0) return 0;
+      const lava = (fl & 3) === 2;
+      if (info.flags[s] & F.LIQUID) sim.setBlock(h.x, h.y, h.z, 0, 11);
+      else if (b.get(s, 'waterlogged') === 'true') { sim.setBlock(h.x, h.y, h.z, b.with(s, 'waterlogged', 'false'), 3); if (!sim.rules.canSurvive(at(h.x, h.y, h.z), h.x, h.y, h.z, sim)) sim.destroyBlock(h.x, h.y, h.z, true); }
+      else return 0;
+      g.sounds.play(lava ? 'item.bucket.fill_lava' : 'item.bucket.fill', 1, 1, [p.x, p.y, p.z]);
+      this.swapBucket(lava ? 'lava_bucket' : 'water_bucket');
+      return 1;
+    }
+    // emptyContents: into the clicked block when it can hold water, else next to the clicked face
+    const pour = (x: number, y: number, z: number, direct: boolean): boolean => {
+      const s = at(x, y, z), air = (info.flags[s] & F.AIR) !== 0, replace = (info.flags[s] & F.REPLACEABLE) !== 0 || !(info.flags[s] & F.SOLID);
+      const container = fluid === 1 && b.hasProp(s, 'waterlogged') && b.get(s, 'waterlogged') === 'false' && !(info.isA(b.name(s), 'SlabBlock') && b.get(s, 'type') === 'double');
+      if (!(air || ((replace || container) && (!g.input.shift || !direct)))) return direct ? pour(h.x + DX[h.face], h.y + DY[h.face], h.z + DZ[h.face], false) : false;
+      if (container) { sim.setBlock(x, y, z, b.with(s, 'waterlogged', 'true'), 3); sim.fluidTick(x, y, z, 5); }
+      else {
+        if (replace && !air && !(info.flags[s] & F.LIQUID)) sim.destroyBlock(x, y, z, true);
+        if (!sim.setBlock(x, y, z, b.id(fluid === 1 ? 'water' : 'lava'), 11) && (info.fluid[at(x, y, z)] & 4) === 0) return false;
+      }
+      g.sounds.play(fluid === 1 ? 'item.bucket.empty' : 'item.bucket.empty_lava', 1, 1, [x + 0.5, y + 0.5, z + 0.5]);
+      return true;
+    };
+    const clicked = at(h.x, h.y, h.z), inClicked = fluid === 1 && b.hasProp(clicked, 'waterlogged');
+    const ok = inClicked ? pour(h.x, h.y, h.z, true) : pour(h.x + DX[h.face], h.y + DY[h.face], h.z + DZ[h.face], true);
+    if (!ok) return 0;
+    this.swapBucket('bucket');
+    return 1;
+  }
+}
