@@ -51,6 +51,11 @@ if (stat.isDirectory() && fs.existsSync(path.join(src, 'minecraft/sounds.json'))
   const walk = (d, b = '') => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name), b + e.name + '/') : [b + e.name]));
   const all = walk(src);
   read = (p) => { const f = path.join(src, p); return fs.existsSync(f) ? fs.readFileSync(f) : null; }; list = () => all;
+} else if (!stat.isDirectory() && new Zip(src).names().some((n) => /(^|\/)minecraft\/sounds\.json$/.test(n) && !n.startsWith('__MACOSX'))) {
+  // a zip of already resolved assets (minecraft/sounds.json, minecraft/sounds/...)
+  const zip = new Zip(src), names = zip.names().filter((n) => !n.startsWith('__MACOSX')), hit = names.find((n) => /(^|\/)minecraft\/sounds\.json$/.test(n));
+  const prefix = hit.slice(0, hit.length - 'minecraft/sounds.json'.length), all = names.filter((n) => n.startsWith(prefix) && !n.endsWith('/')).map((n) => n.slice(prefix.length));
+  read = (p) => zip.read(prefix + p); list = () => all;
 } else {
   let getObject, indexes;
   if (stat.isDirectory()) {
