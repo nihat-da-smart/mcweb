@@ -5,6 +5,8 @@ export interface StatesJson {
   faces: number[][]; sturdy: number[]; destroySpeed: number[]; mapColor: number[]; push: number[];
   blocks: [string, number, number, number, number, number, number, number, string, string, number][]; shapes: number[][][];
   soundTypes?: [number, number, string, string, string, string, string][];
+  /** per block: data its constructor received that no state shows (block set sounds, press time, note block instrument) */
+  extras?: Record<string, Record<string, any>>;
 }
 export const F = {
   AIR: 1, CAN_OCCLUDE: 2, SOLID_RENDER: 4, SOLID: 8, LIQUID: 16, REPLACEABLE: 32, NEEDS_TOOL: 64, RANDOM_TICK: 128, BLOCK_ENTITY: 256, IGNITED_BY_LAVA: 512,
@@ -25,7 +27,9 @@ export class StateInfo {
   /** [volume, pitch, break, step, place, hit, fall] */
   soundTypes: [number, number, string, string, string, string, string][] = [];
   private coverCache = new Map<number, boolean>();
+  extras: Record<string, Record<string, any>> = {};
   constructor(j: StatesJson) {
+    this.extras = j.extras ?? {};
     const n = (this.count = j.count);
     this.flags = Uint32Array.from(j.flags); this.fluid = Uint8Array.from(j.fluid);
     this.emission = new Uint8Array(n); this.opacity = new Uint8Array(n);

@@ -93,6 +93,8 @@ export class Placement {
       s = this.setIf(s, 'facing', DIRN[OPP[this.nearest(c.yaw, c.pitch)[0]]]);
     } else if (this.is(block, 'LeavesBlock')) {
       s = b.with(s, 'persistent', 'true');
+    } else if (this.is(block, 'NoteBlock')) {
+      s = b.with(s, 'instrument', this.shapes.noteInstrument(c.x, c.y, c.z, this.reader));
     } else if (this.is(block, 'SnowLayerBlock') && b.name(cur) === block) {
       const l = +b.get(cur, 'layers')!; return l < 8 ? b.with(cur, 'layers', String(l + 1)) : -1;
     } else if (this.is(block, 'MultifaceBlock') || this.is(block, 'VineBlock')) {

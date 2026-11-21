@@ -25,6 +25,7 @@ export type SimEvent = (type: number, x: number, y: number, z: number, data: num
 
 const DOWN = 0, UP = 1;
 const DX = [0, 0, 0, 0, -1, 1], DY = [-1, 1, 0, 0, 0, 0], DZ = [0, 0, -1, 1, 0, 0], OPP = [1, 0, 3, 2, 5, 4];
+const DIRN = ['down', 'up', 'north', 'south', 'west', 'east'];
 /** Direction.Plane.HORIZONTAL */
 const HORIZONTAL = [2, 5, 3, 4];
 /** NeighborUpdater.UPDATE_ORDER */
@@ -39,6 +40,10 @@ const flowing = (kind: number, amount: number, falling: boolean) => kind | (fall
 /** Fluid type ids for tick scheduling: 1 water, 2 flowing water, 3 lava, 4 flowing lava (0 empty) */
 const fluidType = (fs: number) => (fs === 0 ? 0 : ((fs & 3) - 1) * 2 + ((fs & 4) !== 0 ? 1 : 2));
 
+/** what a block needs to know about the player using it */
+export interface UseCtx { /** horizontal direction the player faces (2 north, 3 south, 4 west, 5 east) */ facing: number; /** nothing in the main hand */ emptyHand: boolean; }
+/** InteractionResult of BlockState.useWithoutItem: 0 pass, 1 success (the hand swings), 2 consumed without a swing */
+type UseFn = (s: number, x: number, y: number, z: number, ctx: UseCtx) => number;
 /** FallingBlockEntity: a block that left its place and falls until it can settle */
 export interface FallingEntity { x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number; state: number; time: number; onGround: boolean; dead: boolean; }
 interface Tick { x: number; y: number; z: number; type: number; trigger: number; prio: number; sub: number; }
@@ -79,6 +84,12 @@ type TickFn = (s: number, x: number, y: number, z: number) => void;
 
 export class Sim {
   gameTime = 0; onEvent: SimEvent | null = null;
+  /** Level.playSound at a block: sound event name, block centre, volume, pitch */
+  onSound: ((name: string, x: number, y: number, z: number, volume: number, pitch: number) => void) | null = null;
+  private sound(name: string | undefined, x: number, y: number, z: number, volume = 1, pitch = 1) { if (this.onSound && name) this.onSound(name, x + 0.5, y + 0.5, z + 0.5, volume, pitch); }
+  private useH: (UseFn | null)[] = [];
+  /** BlockState.useWithoutItem (and the parts of useItemOn that do not depend on the item) */
+  useBlock(x: number, y: number, z: number, ctx: UseCtx): number { const s = this.get(x, y, z), h = this.useH[this.sb[s]]; return h ? h(s, x, y, z, ctx) : 0; }
   /** falling blocks in flight (rendered by the engine at their interpolated position) */
   entities: FallingEntity[] = [];
   private subTick = 0;
@@ -502,7 +513,93 @@ export class Sim {
     const b = this.blocks, info = this.info, sb = this.sb;
     const surviveOrBreak: TickFn = (s, x, y, z) => { if (!this.rules.canSurvive(s, x, y, z, this)) this.destroyBlock(x, y, z, true); };
     const toDirt: TickFn = (_s, x, y, z) => { this.setBlock(x, y, z, b.id('dirt'), 3); };
-    const table: Record<string, { onPlace?: OnPlace; neighbor?: NeighborChanged; tick?: TickFn }> = {
+    const r = this.random, on = (s: number, p: string) => b.get(s, p) === 'true', extra = (s: number) => info.extras[b.names[sb[s]]] ?? {};
+    /** BlockState.cycle: the next value of a property, wrapping around */
+    const cycle = (s: number, p: string) => { const vals = b.props[sb[s]].find((q) => q[0] === p)![1]; return b.with(s, p, vals[(vals.indexOf(b.get(s, p)!) + 1) % vals.length]); };
+    const openPitch = () => r.nextFloat() * 0.1 + 0.9;
+    const pickBerries = (sound: string, lo: number, span: number): UseFn => (s, x, y, z) => {
+      if (!on(s, 'berries')) return 0;
+      this.sound(sound, x, y, z, 1, lo + r.nextFloat() * span);
+      this.setBlock(x, y, z, b.with(s, 'berries', 'false'), 2);
+      return 1;
+    };
+    const table: Record<string, { onPlace?: OnPlace; neighbor?: NeighborChanged; tick?: TickFn; use?: UseFn }> = {
+      DoorBlock: {
+        use: (s, x, y, z) => {
+          const e = extra(s); if (e.hand === false) return 0;
+          const ns = cycle(s, 'open'); this.setBlock(x, y, z, ns, 10);
+          this.sound(on(ns, 'open') ? e.doorOpen : e.doorClose, x, y, z, 1, openPitch());
+          return 1;
+        },
+      },
+      TrapDoorBlock: {
+        use: (s, x, y, z) => {
+          const e = extra(s); if (e.hand === false) return 0;
+          const ns = cycle(s, 'open'); this.setBlock(x, y, z, ns, 2);
+          if (on(ns, 'waterlogged')) this.fluidTick(x, y, z, 5);
+          this.sound(on(ns, 'open') ? e.trapdoorOpen : e.trapdoorClose, x, y, z, 1, openPitch());
+          return 1;
+        },
+      },
+      FenceGateBlock: {
+        use: (s, x, y, z, ctx) => {
+          let ns = s;
+          if (on(s, 'open')) ns = b.with(s, 'open', 'false');
+          else {
+            // a gate swings away from the player
+            if (b.get(s, 'facing') === DIRN[OPP[ctx.facing]]) ns = b.with(ns, 'facing', DIRN[ctx.facing]);
+            ns = b.with(ns, 'open', 'true');
+          }
+          this.setBlock(x, y, z, ns, 10);
+          const e = extra(s); this.sound(on(ns, 'open') ? e.gateOpen : e.gateClose, x, y, z, 1, openPitch());
+          return 1;
+        },
+      },
+      ButtonBlock: {
+        use: (s, x, y, z) => {
+          if (on(s, 'powered')) return 2;
+          const e = extra(s);
+          this.setBlock(x, y, z, b.with(s, 'powered', 'true'), 3);
+          this.scheduleBlockTick(x, y, z, sb[s], e.ticks ?? 20);
+          this.sound(e.buttonOn, x, y, z);
+          return 1;
+        },
+        // checkPressed without arrows: the button pops back out
+        tick: (s, x, y, z) => { if (!on(s, 'powered')) return; this.setBlock(x, y, z, b.with(s, 'powered', 'false'), 3); this.sound(extra(s).buttonOff, x, y, z); },
+      },
+      LeverBlock: {
+        use: (s, x, y, z) => { const ns = cycle(s, 'powered'); this.setBlock(x, y, z, ns, 3); this.sound('block.lever.click', x, y, z, 0.3, on(ns, 'powered') ? 0.6 : 0.5); return 1; },
+      },
+      RepeaterBlock: { use: (s, x, y, z) => { this.setBlock(x, y, z, cycle(s, 'delay'), 3); return 1; } },
+      ComparatorBlock: {
+        use: (s, x, y, z) => { const ns = cycle(s, 'mode'); this.sound('block.comparator.click', x, y, z, 0.3, b.get(ns, 'mode') === 'subtract' ? 0.55 : 0.5); this.setBlock(x, y, z, ns, 2); return 1; },
+      },
+      DaylightDetectorBlock: { use: (s, x, y, z) => { this.setBlock(x, y, z, cycle(s, 'inverted'), 2); return 1; } },
+      NoteBlock: {
+        use: (s, x, y, z) => {
+          const ns = cycle(s, 'note'); this.setBlock(x, y, z, ns, 3);
+          // playNote, then triggerEvent: mob heads sound under any block, the others need air above
+          const ins = b.get(ns, 'instrument')!, heads: Record<string, string> = { zombie: 'zombie', skeleton: 'skeleton', creeper: 'creeper', dragon: 'ender_dragon', wither_skeleton: 'wither_skeleton', piglin: 'piglin' };
+          if (ins in heads) this.sound('block.note_block.imitate.' + heads[ins], x, y, z, 3, 1);
+          else if (ins !== 'custom_head' && info.flags[this.get(x, y + 1, z)] & F.AIR) { this.sound('block.note_block.' + ins, x, y, z, 3, Math.pow(2.0, (+b.get(ns, 'note')! - 12) / 12.0)); this.event(2100, x, y, z, +b.get(ns, 'note')!); }
+          return 1;
+        },
+      },
+      CakeBlock: {
+        use: (s, x, y, z) => { const bites = +b.get(s, 'bites')!; if (bites < 6) this.setBlock(x, y, z, b.with(s, 'bites', String(bites + 1)), 3); else this.setBlock(x, y, z, 0, 3); return 1; },
+      },
+      SweetBerryBushBlock: {
+        use: (s, x, y, z) => {
+          if (+b.get(s, 'age')! <= 1) return 0;
+          this.sound('block.sweet_berry_bush.pick_berries', x, y, z, 1, 0.8 + r.nextFloat() * 0.4);
+          this.setBlock(x, y, z, b.with(s, 'age', '1'), 2);
+          return 1;
+        },
+      },
+      CaveVinesBlock: { use: pickBerries('block.cave_vines.pick_berries', 0.8, 0.4) }, CaveVinesPlantBlock: { use: pickBerries('block.cave_vines.pick_berries', 0.8, 0.4) },
+      CandleBlock: {
+        use: (s, x, y, z, ctx) => { if (!ctx.emptyHand || !on(s, 'lit')) return 0; this.setBlock(x, y, z, b.with(s, 'lit', 'false'), 11); this.sound('block.candle.extinguish', x, y, z); return 1; },
+      },
       LiquidBlock: {
         onPlace: (s, x, y, z) => this.liquidChanged(s, x, y, z),
         neighbor: (s, x, y, z) => this.liquidChanged(s, x, y, z),
@@ -529,9 +626,9 @@ export class Sim {
     };
     for (let i = 0; i < b.names.length; i++) {
       const cls = info.blockData.get(b.names[i])?.cls ?? [];
-      let op: OnPlace | null = null, nb: NeighborChanged | null = null, tk: TickFn | null = null;
-      for (const c of cls) { const t = table[c]; if (!t) continue; if (!op && t.onPlace) op = t.onPlace; if (!nb && t.neighbor) nb = t.neighbor; if (!tk && t.tick) tk = t.tick; }
-      this.onPlaceH.push(op); this.neighborH.push(nb); this.tickH.push(tk);
+      let op: OnPlace | null = null, nb: NeighborChanged | null = null, tk: TickFn | null = null, us: UseFn | null = null;
+      for (const c of cls) { const t = table[c]; if (!t) continue; if (!op && t.onPlace) op = t.onPlace; if (!nb && t.neighbor) nb = t.neighbor; if (!tk && t.tick) tk = t.tick; if (!us && t.use) us = t.use; }
+      this.onPlaceH.push(op); this.neighborH.push(nb); this.tickH.push(tk); this.useH.push(us);
     }
   }
 

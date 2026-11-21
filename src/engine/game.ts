@@ -63,6 +63,8 @@ export class Saves {
   async remove(s: SaveInfo) { this.list = this.list.filter((x) => x.id !== s.id); this.persist(); await Store.destroy(s.id); }
 }
 
+/** Direction.fromYRot as a direction index (2 north, 3 south, 4 west, 5 east) */
+const horizontalFacing = (yaw: number) => [3, 4, 2, 5][Math.floor(yaw / 90 + 0.5) & 3];
 export class Game {
   blocks!: Blocks; info!: StateInfo; assets!: AssetsJson; worldgen: any; models!: StateModels;
   renderer!: Renderer; ui!: UiManager; uiAssets!: UiAssets; icons!: Icons; hud!: Hud;
@@ -400,6 +402,7 @@ export class Game {
     world.packTicks = (c) => sim.packTicks(c.cx, c.cz);
     world.onUnload = (c) => sim.dropChunk(c.cx, c.cz);
     world.onRestore = (_c, ticks) => sim.unpackTicks(ticks);
+    sim.onSound = (name, x, y, z, volume, pitch) => { if (this.ready) this.sounds.play(name, volume, pitch, [x, y, z]); };
     sim.onEvent = (type, x, y, z, data) => {
       if (!this.ready) return;
       if (type === 2001) { this.playBlockSound(data, 2, x, y, z); this.effects.destroyBlock(x, y, z, data); }
@@ -491,11 +494,15 @@ export class Game {
   private startUseItem() {
     this.rightClickDelay = 4;
     const h = this.hit, held = this.hotbar[this.slot];
-    if (h && this.useItem(h)) {
-      this.hand.swing(this.itemData.swingDuration(held?.id, 'interact_animation'));
-      // creative players have infinite materials: the item is re-equipped after every use
-      if (held) this.hand.itemUsed();
-    }
+    if (!h) return;
+    // MultiPlayerGameMode.performUseItemOn: the block reacts first, unless the player sneaks with something in hand
+    let result = 0;
+    if (!(this.input.shift && held)) result = this.sim.useBlock(h.x, h.y, h.z, { facing: horizontalFacing(this.player.yaw), emptyHand: !held });
+    if (result === 0 && held && this.useItem(h)) result = 1;
+    if (result !== 1) return;
+    this.hand.swing(this.itemData.swingDuration(held?.id, 'interact_animation'));
+    // creative players have infinite materials: the item is re-equipped after every use
+    if (held) this.hand.itemUsed();
   }
 
   // ---------------- loop

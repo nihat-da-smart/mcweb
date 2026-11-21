@@ -236,6 +236,8 @@ export class ShapeUpdater {
         if (c.d < 2) return sup();
         return b.with(c.s, DIRN[c.d], String((!isException(c.ns) && sturdy(c.ns, OPP[c.d])) || isA(c.ns, 'IronBarsBlock') || tag('walls')[c.ns] === 1));
       },
+      // NoteBlock.setInstrument: a mob head above wins, else the block below decides
+      NoteBlock: (c, sup) => (c.d < 2 ? b.with(c.s, 'instrument', this.noteInstrument(c.x, c.y, c.z, c.R)) : sup()),
       StairBlock: (c, sup) => { wl(c); return c.d >= 2 ? b.with(c.s, 'shape', this.stairShape(c.s, c.x, c.y, c.z, c.R)) : sup(); },
       WallBlock: (c, sup) => {
         wl(c);
@@ -271,6 +273,15 @@ export class ShapeUpdater {
       const cls = info.blockData.get(b.names[i])?.cls ?? [];
       this.handlers.push(cls.filter((c) => H[c] !== undefined).map((c) => H[c]));
     }
+  }
+  /** NoteBlock.setInstrument for a note block at (x, y, z) */
+  noteInstrument(x: number, y: number, z: number, R: Reader): string {
+    const b = this.blocks, of = (s: number): string => this.info.extras[b.names[b.stateBlock[s]]]?.instrument ?? 'harp';
+    const head = (i: string) => i === 'zombie' || i === 'skeleton' || i === 'creeper' || i === 'dragon' || i === 'wither_skeleton' || i === 'piglin' || i === 'custom_head';
+    const above = of(R.get(x, y + 1, z));
+    if (head(above)) return above;
+    const below = of(R.get(x, y - 1, z));
+    return head(below) ? 'harp' : below;
   }
   /** StairBlock.getStairsShape */
   stairShape(s: number, x: number, y: number, z: number, R: Reader): string {

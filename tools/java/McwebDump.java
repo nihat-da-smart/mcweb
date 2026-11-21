@@ -141,13 +141,40 @@ public class McwebDump {
       blocks.append("[\"").append(BuiltInRegistries.BLOCK.getKey(b).getPath()).append("\",").append(b.getExplosionResistance()).append(',').append(b.getFriction()).append(',')
         .append(b.getSpeedFactor()).append(',').append(b.getJumpFactor()).append(',').append(offType).append(',').append(mh.invoke(b)).append(',').append(mv.invoke(b)).append(",\"").append(item).append("\",\"").append(classChain(b)).append("\",").append(soundId(b)).append(']');
     }
+    // constructor data of blocks that is not visible in their states: block set types (door, trapdoor, button and plate sounds,
+    // whether hands can open them), fence gate sounds, button press time, note block instrument
+    StringBuilder extras = new StringBuilder();
+    for (Block b : BuiltInRegistries.BLOCK) {
+      StringBuilder e = new StringBuilder();
+      for (Class<?> c = b.getClass(); c != null && c != Block.class && c != BlockBehaviour.class && c != Object.class; c = c.getSuperclass()) {
+        for (java.lang.reflect.Field f : c.getDeclaredFields()) {
+          if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
+          try {
+            f.setAccessible(true);
+            Object v = f.get(b);
+            if (v instanceof net.minecraft.world.level.block.state.properties.BlockSetType t) {
+              extra(e, "set", q(t.name())); extra(e, "hand", String.valueOf(t.canOpenByHand()));
+              extra(e, "doorClose", snd(t.doorClose())); extra(e, "doorOpen", snd(t.doorOpen())); extra(e, "trapdoorClose", snd(t.trapdoorClose())); extra(e, "trapdoorOpen", snd(t.trapdoorOpen()));
+              extra(e, "plateOff", snd(t.pressurePlateClickOff())); extra(e, "plateOn", snd(t.pressurePlateClickOn())); extra(e, "buttonOff", snd(t.buttonClickOff())); extra(e, "buttonOn", snd(t.buttonClickOn()));
+              extra(e, "plate", q(t.pressurePlateSensitivity().name().toLowerCase()));
+            } else if (v instanceof net.minecraft.world.level.block.state.properties.WoodType w) {
+              extra(e, "gateClose", snd(w.fenceGateClose())); extra(e, "gateOpen", snd(w.fenceGateOpen()));
+            } else if (v instanceof net.minecraft.sounds.SoundEvent se) extra(e, f.getName(), snd(se));
+            else if (v instanceof Integer i && f.getName().equals("ticksToStayPressed")) extra(e, "ticks", String.valueOf(i));
+          } catch (Throwable t) { /* field not readable: skip */ }
+        }
+      }
+      String ins = b.defaultBlockState().instrument().getSerializedName();
+      if (!ins.equals("harp")) extra(e, "instrument", q(ins));
+      if (e.length() > 0) { if (extras.length() > 0) extras.append(','); extras.append(q(BuiltInRegistries.BLOCK.getKey(b).getPath())).append(":{").append(e).append('}'); }
+    }
     StringBuilder shapes = new StringBuilder();
     boolean firstS = true;
     for (String k : shapeIds.keySet()) { if (!firstS) shapes.append(','); firstS = false; shapes.append(k); }
     try (Writer w = new BufferedWriter(new FileWriter(args[0]))) {
       w.write("{\"count\":" + n + ",\"flags\":[" + flags + "],\"light\":[" + light + "],\"fluid\":[" + fluid + "],\"collision\":[" + col + "],\"outline\":[" + out + "],\"occlusion\":[" + occ
         + "],\"support\":[" + sup + "],\"faces\":[" + faces + "],\"sturdy\":[" + sturdy + "],\"destroySpeed\":[" + speed + "],\"mapColor\":[" + color + "],\"push\":[" + push
-        + "],\"blocks\":[" + blocks + "],\"soundTypes\":[" + String.join(",", soundIds.keySet()) + "],\"shapes\":[" + shapes + "]}");
+        + "],\"blocks\":[" + blocks + "],\"soundTypes\":[" + String.join(",", soundIds.keySet()) + "],\"extras\":{" + extras + "},\"shapes\":[" + shapes + "]}");
     }
     System.out.println("dumped " + n + " states, " + shapeIds.size() + " shapes");
     if (args.length > 1) dumpFeatureOrder(args[1]);
@@ -155,6 +182,8 @@ public class McwebDump {
     System.exit(0);
   }
 
+  static void extra(StringBuilder e, String k, String v) { if (e.indexOf("\"" + k + "\":") >= 0) return; if (e.length() > 0) e.append(','); e.append('"').append(k).append("\":").append(v); }
+  static String snd(net.minecraft.sounds.SoundEvent s) { return q(s.location().getPath()); }
   /** global feature order per decoration step (FeatureSorter), as placed feature ids */
   static void dumpFeatureOrder(String file) throws Exception {
     net.minecraft.core.HolderLookup.Provider reg = net.minecraft.data.registries.VanillaRegistries.createWorldLookup();
