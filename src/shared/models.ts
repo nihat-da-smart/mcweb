@@ -171,6 +171,19 @@ export class StateModels {
           }
           if (k) for (const u of uvs) { const c = [1, 0, -1, 0][k], s = [0, 1, 0, -1][k], x = u[0] - 0.5, y = u[1] - 0.5; u[0] = x * c - y * s + 0.5; u[1] = x * s + y * c + 0.5; }
         }
+        // FaceBakery.recalculateWinding: an element without a rotation of its own gets its corners back into the vertex order of the
+        // face it ended up on (FaceInfo), so that the per vertex light of the block lighter lands on the right corners after a
+        // blockstate rotation; the texture coordinates travel with their corners
+        if (!r && R) {
+          const lo = [9, 9, 9], hi = [-9, -9, -9];
+          for (const q of pos) for (let a = 0; a < 3; a++) { if (q[a] < lo[a]) lo[a] = q[a]; if (q[a] > hi[a]) hi[a] = q[a]; }
+          for (let i = 0; i < 4; i++) {
+            const c = FACE_INFO[dir][i], wx = c[0] ? hi[0] : lo[0], wy = c[1] ? hi[1] : lo[1], wz = c[2] ? hi[2] : lo[2];
+            let j = -1; for (let k = i; k < 4; k++) if (pos[k][0] === wx && pos[k][1] === wy && pos[k][2] === wz) { j = k; break; }
+            if (j < 0) break;
+            if (j !== i) { const tp = pos[i]; pos[i] = pos[j]; pos[j] = tp; const tu = uvs[i]; uvs[i] = uvs[j]; uvs[j] = tu; }
+          }
+        }
         // atlas coordinates with a tiny inset toward the face uv center to avoid bleeding
         const ax = atlas.x[ti], ay = atlas.y[ti], asz = atlas.size[ti];
         const cu = (uvs[0][0] + uvs[1][0] + uvs[2][0] + uvs[3][0]) / 4, cv = (uvs[0][1] + uvs[1][1] + uvs[2][1] + uvs[3][1]) / 4;
