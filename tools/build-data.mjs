@@ -1,0 +1,47 @@
+// usage: node tools/build-data.mjs <extracted client jar dir>
+// Bundles the gameplay data the survival game needs into public/gamedata.json:
+// block loot tables with the predicates they name, crafting and cooking recipes, and item tags (flattened).
+import fs from 'node:fs';
+import path from 'node:path';
+const root = path.join(path.resolve(process.argv[2]), 'data/minecraft'), pub = path.join(process.cwd(), 'public');
+const read = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
+const files = (dir, rel = '') => {
+  const out = [], d = path.join(root, dir, rel);
+  if (!fs.existsSync(d)) return out;
+  for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+    if (e.isDirectory()) out.push(...files(dir, path.join(rel, e.name)));
+    else if (e.name.endsWith('.json')) out.push(path.join(rel, e.name).replace(/\\/g, '/').slice(0, -5));
+  }
+  return out;
+};
+const short = (id) => (id.startsWith('minecraft:') ? id.slice(10) : id);
+
+// item tags, with references to other tags resolved
+const rawTags = {};
+for (const n of files('tags/item')) rawTags[n] = read(path.join(root, 'tags/item', n + '.json')).values;
+const itemTags = {};
+const resolve = (n, seen = new Set()) => {
+  if (itemTags[n]) return itemTags[n];
+  const out = [];
+  if (seen.has(n)) return out; seen.add(n);
+  for (const v of rawTags[n] ?? []) {
+    const id = typeof v === 'string' ? v : v.id;
+    if (id.startsWith('#')) { for (const x of resolve(short(id.slice(1)), seen)) if (!out.includes(x)) out.push(x); }
+    else if (!out.includes(short(id))) out.push(short(id));
+  }
+  return (itemTags[n] = out);
+};
+for (const n in rawTags) resolve(n);
+
+const loot = {};
+for (const n of files('loot_table/blocks')) { const j = read(path.join(root, 'loot_table/blocks', n + '.json')); delete j.random_sequence; loot[n] = j; }
+const predicates = {};
+for (const n of files('predicate')) predicates[n] = read(path.join(root, 'predicate', n + '.json'));
+const recipes = {};
+for (const n of files('recipe')) {
+  if (n.includes('/')) continue; // brewing lives in its own folder and arrives with the brewing stand
+  const j = read(path.join(root, 'recipe', n + '.json')); delete j.show_notification; recipes[n] = j;
+}
+const out = { itemTags, loot, predicates, recipes };
+fs.writeFileSync(path.join(pub, 'gamedata.json'), JSON.stringify(out));
+console.log(`gamedata: ${Object.keys(itemTags).length} item tags, ${Object.keys(loot).length} block loot tables, ${Object.keys(predicates).length} predicates, ${Object.keys(recipes).length} recipes, ${(fs.statSync(path.join(pub, 'gamedata.json')).size / 1024).toFixed(0)} KB`);

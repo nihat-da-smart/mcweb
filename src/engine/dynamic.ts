@@ -27,7 +27,7 @@ export interface Reader { getState(x: number, y: number, z: number): number; get
 interface Particle { x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number; age: number; life: number; size: number; tex: number; uo: number; vo: number; color: number; onGround: boolean; stopped: boolean; trans: boolean; }
 
 export class Effects {
-  solid = new DynBatch(); trans = new DynBatch();
+  solid = new DynBatch(); trans = new DynBatch(); /** the destroy stage overlay, blended over the block */ crack = new DynBatch();
   private particles: Particle[] = [];
   private particleTex = new Map<number, number>();
   constructor(private blocks: Blocks, private info: StateInfo, private models: StateModels, private tints: Tints, private level: Reader, private biomeAt: (x: number, y: number, z: number) => number) {}
@@ -66,7 +66,21 @@ export class Effects {
       }
     }
   }
-  private addTerrain(x: number, y: number, z: number, xa: number, ya: number, za: number, tex: number, color: number, trans: boolean) {
+  /** ClientLevel.addBreakingBlockEffects: one small chip from the face of a block that is being dug */
+  hitBlock(x: number, y: number, z: number, face: number, state: number) {
+    const tex = this.particleSprite(state); if (tex < 0) return;
+    const info = this.info, a = info.shapes[info.outline[state]]; if (!a || !a.length) return;
+    // the bounds of the whole shape
+    let x0 = 1, y0 = 1, z0 = 1, x1 = 0, y1 = 0, z1 = 0;
+    for (let i = 0; i < a.length; i += 6) { x0 = Math.min(x0, a[i]); y0 = Math.min(y0, a[i + 1]); z0 = Math.min(z0, a[i + 2]); x1 = Math.max(x1, a[i + 3]); y1 = Math.max(y1, a[i + 4]); z1 = Math.max(z1, a[i + 5]); }
+    const R = Math.random, q = Math.fround(0.2), o = Math.fround(0.1);
+    let xp = x + R() * (x1 - x0 - q) + o + x0, yp = y + R() * (y1 - y0 - q) + o + y0, zp = z + R() * (z1 - z0 - q) + o + z0;
+    if (face === 0) yp = y + y0 - o; else if (face === 1) yp = y + y1 + o; else if (face === 2) zp = z + z0 - o; else if (face === 3) zp = z + z1 + o; else if (face === 4) xp = x + x0 - o; else if (face === 5) xp = x + x1 + o;
+    let r = 0.6, g = 0.6, b = 0.6;
+    if (this.blocks.name(state) !== 'grass_block') { const col = this.tints.color(state, 0, x, y, z, this.biomeAt); if (col >= 0) { r *= ((col >> 16) & 255) / 255; g *= ((col >> 8) & 255) / 255; b *= (col & 255) / 255; } }
+    this.addTerrain(xp, yp, zp, 0, 0, 0, tex, pack(r, g, b, 1), this.models.assets.atlas.alpha[tex] === 2, 0.2, 0.6);
+  }
+  private addTerrain(x: number, y: number, z: number, xa: number, ya: number, za: number, tex: number, color: number, trans: boolean, power = 1, scale = 1) {
     if (this.particles.length > 16384) return;
     const R = Math.random;
     // Particle(level, x, y, z, xa, ya, za)
@@ -75,7 +89,9 @@ export class Effects {
     const speed = (R() + R() + 1) * 0.15, dd = Math.sqrt(vx * vx + vy * vy + vz * vz);
     vx = (vx / dd) * speed * 0.4; vy = (vy / dd) * speed * 0.4 + 0.1; vz = (vz / dd) * speed * 0.4;
     // SingleQuadParticle size, halved by TerrainParticle
-    const size = (0.1 * (R() * 0.5 + 0.5) * 2.0) / 2;
+    const size = ((0.1 * (R() * 0.5 + 0.5) * 2.0) / 2) * scale;
+    // Particle.setPower
+    if (power !== 1) { vx *= power; vy = (vy - 0.1) * power + 0.1; vz *= power; }
     this.particles.push({ x, y, z, ox: x, oy: y, oz: z, vx, vy, vz, age: 0, life, size, tex, uo: R() * 3, vo: R() * 3, color, onGround: false, stopped: false, trans });
   }
   /** the movement a 0.2 block wide particle box can make (Entity.collideBoundingBox against block shapes) */
@@ -138,9 +154,26 @@ export class Effects {
       }
     }
   }
+  /** the cracks on a block that is being dug (camera relative position): its faces again with the destroy stage texture */
+  crackBlock(state: number, x: number, y: number, z: number, stage: number) {
+    const tex = this.models.tex('block/destroy_stage_' + Math.min(9, Math.max(0, stage))); if (tex < 0) return;
+    const [u0, v0, u1, v1] = this.models.tileUV(tex), lw = 240, white = pack(1, 1, 1, 1), cl = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
+    for (const slot of this.models.slots(state)) {
+      const baked = slot.alts[0]; if (!baked) continue;
+      for (const q of baked.quads) {
+        const P = q.p, axis = q.dir >> 1; // 0 y, 1 z, 2 x
+        for (const k of [0, 1, 2, 0, 2, 3]) {
+          const px = P[k * 3], py = P[k * 3 + 1], pz = P[k * 3 + 2];
+          // the texture is laid over the face by position, like the game's decal texture generator
+          const u = axis === 2 ? (q.dir === 5 ? 1 - pz : pz) : q.dir === 2 ? 1 - px : px, v = axis === 0 ? pz : 1 - py;
+          this.crack.vert(x + px, y + py, z + pz, u0 + (u1 - u0) * cl(u), v0 + (v1 - v0) * cl(v), white, lw);
+        }
+      }
+    }
+  }
   /** fills the batches for this frame: falling blocks and particles, interpolated by the partial tick */
   build(view: Mat, camX: number, camY: number, camZ: number, partial: number, falling: { x: number; y: number; z: number; ox: number; oy: number; oz: number; state: number }[]) {
-    this.solid.reset(); this.trans.reset();
+    this.solid.reset(); this.trans.reset(); this.crack.reset();
     for (const e of falling) {
       const x = e.ox + (e.x - e.ox) * partial, y = e.oy + (e.y - e.oy) * partial, z = e.oz + (e.z - e.oz) * partial;
       // FallingBlockRenderer: skipped while the entity still overlaps the same block in the world

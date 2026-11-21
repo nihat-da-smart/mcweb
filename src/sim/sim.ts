@@ -94,8 +94,8 @@ export interface Behaviour {
   /** updateIndirectNeighbourShapes */ indirect?: (s: number, x: number, y: number, z: number, flags: number, limit: number) => void;
   /** getAnalogOutputSignal for comparators */ analog?: (s: number, x: number, y: number, z: number) => number;
 }
-/** internal event: the block state in `data` drops its items at the position */
-export const EV_DROPS = 9001;
+/** internal events: the block state in `data` drops its items at the position; a player opened the block's menu */
+export const EV_DROPS = 9001, EV_MENU = 9002;
 
 export class Sim {
   gameTime = 0; onEvent: SimEvent | null = null;
@@ -238,7 +238,7 @@ export class Sim {
     this.entities.push({ x: x + 0.5, y, z: z + 0.5, ox: x + 0.5, oy: y, oz: z + 0.5, vx: 0, vy: 0, vz: 0, state, time: 0, onGround: false, dead: false });
   }
   /** Entity.move for a box without step height: returns the movement that is possible */
-  private collideBox(box: number[], mx: number, my: number, mz: number): [number, number, number] {
+  collideBox(box: number[], mx: number, my: number, mz: number): [number, number, number] {
     const info = this.info, boxes: number[] = [], E = 1.0e-7;
     const x0 = Math.floor(Math.min(box[0], box[0] + mx) - E) - 1, x1 = Math.floor(Math.max(box[3], box[3] + mx) + E) + 1;
     const y0 = Math.floor(Math.min(box[1], box[1] + my) - E) - 1, y1 = Math.floor(Math.max(box[4], box[4] + my) + E) + 1;
@@ -595,6 +595,7 @@ export class Sim {
       return 1;
     };
     const table: Record<string, Behaviour> = {
+      CraftingTableBlock: { use: (s, x, y, z) => { this.event(EV_MENU, x, y, z, s); return 1; } },
       CakeBlock: {
         use: (s, x, y, z) => { const bites = +b.get(s, 'bites')!; if (bites < 6) this.setBlock(x, y, z, b.with(s, 'bites', String(bites + 1)), 3); else this.setBlock(x, y, z, 0, 3); return 1; },
       },

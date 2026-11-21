@@ -14,7 +14,7 @@ const readJson = (p) => JSON.parse(fs.readFileSync(p, 'utf8'));
 const readPng = (p) => PNG.sync.read(fs.readFileSync(p));
 
 // ---- sprite atlas
-const spriteDirs = ['hud', 'hud/heart', 'widget', 'tooltip', 'container', 'container/creative_inventory', 'icon'];
+const spriteDirs = ['hud', 'hud/heart', 'widget', 'tooltip', 'container', 'container/creative_inventory', 'container/furnace', 'container/blast_furnace', 'container/smoker', 'container/slot', 'container/inventory', 'icon'];
 const sprites = [];
 for (const d of spriteDirs) {
   const dir = path.join(mc, 'textures/gui/sprites', d);
@@ -52,6 +52,9 @@ const copies = {
   'creative_items.png': 'textures/gui/container/creative_inventory/tab_items.png', 'creative_search.png': 'textures/gui/container/creative_inventory/tab_item_search.png',
   'creative_inventory.png': 'textures/gui/container/creative_inventory/tab_inventory.png', 'inventory.png': 'textures/gui/container/inventory.png',
   'steve.png': 'textures/entity/player/wide/steve.png',
+  'crafting_table.png': 'textures/gui/container/crafting_table.png', 'furnace.png': 'textures/gui/container/furnace.png', 'blast_furnace.png': 'textures/gui/container/blast_furnace.png',
+  'smoker.png': 'textures/gui/container/smoker.png', 'generic_54.png': 'textures/gui/container/generic_54.png', 'dispenser.png': 'textures/gui/container/dispenser.png',
+  'hopper.png': 'textures/gui/container/hopper.png', 'shulker_box.png': 'textures/gui/container/shulker_box.png',
 };
 const files = [];
 for (const [dst, src] of Object.entries(copies)) { const p = path.join(mc, src); if (fs.existsSync(p)) { fs.copyFileSync(p, path.join(out, dst)); files.push(dst); } }

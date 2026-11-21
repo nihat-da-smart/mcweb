@@ -164,6 +164,11 @@ public class McwebDump {
           } catch (Throwable t) { /* field not readable: skip */ }
         }
       }
+      // the loot table when it is not the block's own (wall torches drop like torches), or none at all
+      java.util.Optional<net.minecraft.resources.ResourceKey<net.minecraft.world.level.storage.loot.LootTable>> lt = b.getLootTable();
+      String own = "blocks/" + BuiltInRegistries.BLOCK.getKey(b).getPath();
+      if (lt.isEmpty()) extra(e, "noLoot", "true");
+      else { String path = lt.get().identifier().getPath(); if (!path.equals(own)) extra(e, "loot", q(path.startsWith("blocks/") ? path.substring(7) : path)); }
       String ins = b.defaultBlockState().instrument().getSerializedName();
       if (!ins.equals("harp")) extra(e, "instrument", q(ins));
       if (e.length() > 0) { if (extras.length() > 0) extras.append(','); extras.append(q(BuiltInRegistries.BLOCK.getKey(b).getPath())).append(":{").append(e).append('}'); }

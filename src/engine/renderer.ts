@@ -69,7 +69,7 @@ export interface Frame {
   /** game time in ticks (clouds drift with it) */
   time?: number;
   /** camera relative geometry of this frame in the terrain vertex format (particles, falling blocks) */
-  dynSolid?: DynBatch | null; dynTrans?: DynBatch | null;
+  dynSolid?: DynBatch | null; dynTrans?: DynBatch | null; /** block breaking cracks */ dynCrack?: DynBatch | null;
   /** first person arm (player skin) and held item (block atlas) in view space, drawn on top with their own projection */
   handItems?: DynBatch | null; handSkin?: DynBatch | null; handFov?: number;
 }
@@ -329,6 +329,13 @@ export class Renderer implements MeshSink {
     gl.disable(gl.BLEND); gl.uniform1f(this.tu.uCutout, 0.5);
     for (const v of vis) { const s = v.m.solid; if (!s) continue; gl.uniform3f(this.tu.uOffset, v.ox, -f.y, v.oz); gl.bindVertexArray(s.vao); gl.drawArrays(gl.TRIANGLES, 0, s.count); this.tris += s.count / 3; }
     this.drawDyn(f.dynSolid);
+    // ---- block breaking cracks (RenderType.crumbling): darkens what is behind, pulled towards the camera
+    if (f.dynCrack && f.dynCrack.count) {
+      gl.enable(gl.BLEND); gl.blendFunc(gl.DST_COLOR, gl.SRC_COLOR); gl.depthMask(false); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-1, -10);
+      gl.uniform1f(this.tu.uCutout, 0.1); gl.uniform3f(this.tu.uOffset, 0, 0, 0);
+      this.drawDyn(f.dynCrack);
+      gl.disable(gl.POLYGON_OFFSET_FILL); gl.depthMask(true); gl.disable(gl.BLEND); gl.uniform1f(this.tu.uCutout, 0.5);
+    }
     // ---- block outline
     if (f.outline) {
       const pts: number[] = [];

@@ -76,7 +76,7 @@ export abstract class Screen {
   renderContent(_g: Gfx, _mx: number, _my: number, _now: number) {}
   renderOver(_g: Gfx, _mx: number, _my: number, _now: number) {}
   mouseDown(mx: number, my: number, button: number): boolean { let hit = false; for (const w of this.widgets) if (w.visible && w.mouseDown) { if (w.mouseDown(mx, my, button)) hit = true; } return hit; }
-  mouseUp(mx: number, my: number) { for (const w of this.widgets) w.mouseUp?.(mx, my); }
+  mouseUp(mx: number, my: number, _button = 0) { for (const w of this.widgets) w.mouseUp?.(mx, my); }
   mouseMove(mx: number, my: number) { for (const w of this.widgets) w.mouseDrag?.(mx, my); }
   wheel(_dy: number, _mx: number, _my: number) {}
   keyDown(e: KeyboardEvent): boolean { for (const w of this.widgets) if (w.keyDown && w.keyDown(e)) return true; if (e.key === 'Escape') { this.onEscape(); return true; } return false; }
@@ -86,15 +86,16 @@ export abstract class Screen {
 }
 
 export class UiManager {
-  g: Gfx; screen: Screen | null = null; mx = 0; my = 0; guiScaleOption = 0; scale = 2;
+  g: Gfx; screen: Screen | null = null; mx = 0; my = 0; guiScaleOption = 0; scale = 2; /** a shift key is down */ shift = false;
   hud: ((g: Gfx, partial: number) => void) | null = null;
   onScreenChange: (s: Screen | null) => void = () => {};
   constructor(public canvas: HTMLCanvasElement, public a: UiAssets) {
     this.g = new Gfx(canvas.getContext('2d')!, a);
     const pos = (e: MouseEvent) => { const dpr = this.dpr(); this.mx = (e.clientX * dpr) / this.scale; this.my = (e.clientY * dpr) / this.scale; };
     addEventListener('mousemove', (e) => { pos(e); this.screen?.mouseMove(this.mx, this.my); });
-    addEventListener('mousedown', (e) => { if (!this.screen) return; pos(e); this.screen.mouseDown(this.mx, this.my, e.button); e.preventDefault(); });
-    addEventListener('mouseup', (e) => { if (!this.screen) return; pos(e); this.screen.mouseUp(this.mx, this.my); });
+    addEventListener('mousedown', (e) => { this.shift = e.shiftKey; if (!this.screen) return; pos(e); this.screen.mouseDown(this.mx, this.my, e.button); e.preventDefault(); });
+    addEventListener('mouseup', (e) => { this.shift = e.shiftKey; if (!this.screen) return; pos(e); this.screen.mouseUp(this.mx, this.my, e.button); });
+    addEventListener('keydown', (e) => { this.shift = e.shiftKey; }, true); addEventListener('keyup', (e) => { this.shift = e.shiftKey; }, true);
     addEventListener('wheel', (e) => { this.screen?.wheel(e.deltaY, this.mx, this.my); }, { passive: true });
   }
   dpr() { return Math.min(window.devicePixelRatio || 1, 2); }

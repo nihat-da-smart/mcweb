@@ -1,0 +1,151 @@
+// Item entities (ItemEntity): dropped stacks that fall, float, merge and get picked up.
+import type { Sim } from '../sim/sim';
+import { F } from '../shared/stateinfo';
+import type { Items, ItemStack } from './items';
+import type { Rng } from './loot';
+
+export interface ItemEntity {
+  id: number; x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number;
+  stack: ItemStack; age: number; pickupDelay: number; onGround: boolean; bobOffs: number; tickCount: number; dead: boolean;
+}
+/** fluid queries shared with the player code: height of the fluid in a block (0 to 1) and FlowingFluid.getFlow */
+export interface FluidInfo { fluidHeightAt(x: number, y: number, z: number, kind: number): number; flow(x: number, y: number, z: number, kind: number): [number, number, number]; }
+const W = 0.125, H = 0.25; // EntityType.ITEM is 0.25 x 0.25
+
+export class Entities {
+  items: ItemEntity[] = []; private nextId = 1;
+  /** called when the player took something: the entity, how many items */
+  onPickup: ((e: ItemEntity, count: number) => void) | null = null;
+  constructor(private sim: Sim, private it: Items, private rng: Rng, private fluids: FluidInfo) {}
+  private rd(lo: number, hi: number) { return lo + this.rng.nextFloat() * (hi - lo); }
+  /** new ItemEntity(level, x, y, z, stack): a small random hop */
+  spawn(x: number, y: number, z: number, stack: ItemStack, vx = this.rng.nextFloat() * 0.2 - 0.1, vy = 0.2, vz = this.rng.nextFloat() * 0.2 - 0.1, pickupDelay = 10): ItemEntity {
+    const e: ItemEntity = { id: this.nextId++, x, y, z, ox: x, oy: y, oz: z, vx, vy, vz, stack, age: 0, pickupDelay, onGround: false, bobOffs: this.rng.nextFloat() * Math.PI * 2, tickCount: 0, dead: false };
+    this.items.push(e); return e;
+  }
+  /** Block.popResource */
+  popResource(bx: number, by: number, bz: number, stack: ItemStack) {
+    if (stack.count <= 0) return;
+    this.spawn(bx + 0.5 + this.rd(-0.25, 0.25), by + 0.5 + this.rd(-0.25, 0.25) - H / 2, bz + 0.5 + this.rd(-0.25, 0.25), stack);
+  }
+  /** Block.popResourceFromFace */
+  popResourceFromFace(bx: number, by: number, bz: number, face: number, stack: ItemStack) {
+    const sx = face === 4 ? -1 : face === 5 ? 1 : 0, sy = face === 0 ? -1 : face === 1 ? 1 : 0, sz = face === 2 ? -1 : face === 3 ? 1 : 0;
+    const x = bx + 0.5 + (sx === 0 ? this.rd(-0.25, 0.25) : sx * (0.5 + W)), y = by + 0.5 + (sy === 0 ? this.rd(-0.25, 0.25) : sy * (0.5 + H / 2)) - H / 2, z = bz + 0.5 + (sz === 0 ? this.rd(-0.25, 0.25) : sz * (0.5 + W));
+    this.spawn(x, y, z, stack, sx === 0 ? this.rd(-0.1, 0.1) : sx * 0.1, sy === 0 ? this.rd(0, 0.1) : sy * 0.1 + 0.1, sz === 0 ? this.rd(-0.1, 0.1) : sz * 0.1);
+  }
+  private box(e: ItemEntity): number[] { return [e.x - W, e.y, e.z - W, e.x + W, e.y + H, e.z + W]; }
+  /** Entity.updateFluidHeightAndDoFluidPushing for one fluid: returns the depth, pushes the entity along the current */
+  private fluid(e: ItemEntity, kind: number, scale: number): number {
+    const b = this.box(e), x0 = Math.floor(b[0] + 0.001), x1 = Math.ceil(b[3] - 0.001), y0 = Math.floor(b[1] + 0.001), y1 = Math.ceil(b[4] - 0.001), z0 = Math.floor(b[2] + 0.001), z1 = Math.ceil(b[5] - 0.001);
+    let depth = 0, fx = 0, fy = 0, fz = 0, count = 0;
+    for (let x = x0; x < x1; x++) for (let y = y0; y < y1; y++) for (let z = z0; z < z1; z++) {
+      const h = this.fluids.fluidHeightAt(x, y, z, kind); if (h <= 0) continue;
+      const top = y + h; if (top < b[1] + 0.001) continue;
+      depth = Math.max(top - (b[1] + 0.001), depth);
+      const f = this.fluids.flow(x, y, z, kind), sc = depth < 0.4 ? depth : 1;
+      fx += f[0] * sc; fy += f[1] * sc; fz += f[2] * sc; count++;
+    }
+    let len = Math.hypot(fx, fy, fz);
+    if (len > 0) {
+      // entities other than players are pushed with the normalised current
+      fx = (fx / len) * scale; fy = (fy / len) * scale; fz = (fz / len) * scale; len = scale;
+      if (Math.abs(e.vx) < 0.003 && Math.abs(e.vz) < 0.003 && len < 0.0045000000000000005) { const k = 0.0045000000000000005 / len; fx *= k; fy *= k; fz *= k; }
+      e.vx += fx; e.vy += fy; e.vz += fz;
+    }
+    void count;
+    return depth;
+  }
+  private tickItem(e: ItemEntity) {
+    const sim = this.sim, info = sim.info;
+    e.tickCount++;
+    if (e.pickupDelay > 0 && e.pickupDelay !== 32767) e.pickupDelay--;
+    e.ox = e.x; e.oy = e.y; e.oz = e.z;
+    // the fluid state from the end of the previous tick decides between floating and falling
+    const water = this.fluidDepth(e, 1), lava = water > 0 ? 0 : this.fluidDepth(e, 2);
+    if (water > 0.1) { e.vx *= 0.99; e.vy += e.vy < 0.06 ? 5.0e-4 : 0; e.vz *= 0.99; }
+    else if (lava > 0.1) { e.vx *= 0.95; e.vy += e.vy < 0.06 ? 5.0e-4 : 0; e.vz *= 0.95; }
+    else e.vy -= 0.04;
+    // an item stuck inside a block is pushed towards the closest free neighbour
+    if (this.inBlock(e)) this.pushOut(e);
+    if (!e.onGround || e.vx * e.vx + e.vz * e.vz > 1.0e-5 || (e.tickCount + e.id) % 4 === 0) {
+      const m = sim.collideBox(this.box(e), e.vx, e.vy, e.vz);
+      const hitX = Math.abs(m[0] - e.vx) > 1e-9, hitZ = Math.abs(m[2] - e.vz) > 1e-9, hitY = Math.abs(m[1] - e.vy) > 1e-9;
+      e.onGround = hitY && e.vy < 0;
+      e.x += m[0]; e.y += m[1]; e.z += m[2];
+      if (hitX) e.vx = 0; if (hitZ) e.vz = 0; if (hitY) e.vy = 0;
+      let ground = 0.98;
+      if (e.onGround) { const below = sim.get(Math.floor(e.x), Math.floor(e.y - 0.999999), Math.floor(e.z)); ground *= info.blockData.get(sim.blocks.name(below))?.friction ?? 0.6; }
+      e.vx *= ground; e.vy *= 0.98; e.vz *= ground;
+      if (e.onGround && e.vy < 0) e.vy *= -0.5;
+    }
+    const moved = Math.floor(e.ox) !== Math.floor(e.x) || Math.floor(e.oy) !== Math.floor(e.y) || Math.floor(e.oz) !== Math.floor(e.z);
+    if (e.tickCount % (moved ? 2 : 40) === 0 && this.mergable(e)) this.mergeNear(e);
+    e.age++;
+    this.fluid(e, 1, 0.014) > 0 || this.fluid(e, 2, 0.0023333333333333335);
+    // lava burns items, the void takes them, five minutes on the ground too
+    if (this.fluidDepth(e, 2) > 0 && !this.it.data.has(e.stack.id, 'damage_resistant')) e.dead = true;
+    if (e.age >= 6000 || e.y < -128) e.dead = true;
+  }
+  private fluidDepth(e: ItemEntity, kind: number): number {
+    const b = this.box(e); let depth = 0;
+    for (let x = Math.floor(b[0] + 0.001); x < Math.ceil(b[3] - 0.001); x++) for (let y = Math.floor(b[1] + 0.001); y < Math.ceil(b[4] - 0.001); y++) for (let z = Math.floor(b[2] + 0.001); z < Math.ceil(b[5] - 0.001); z++) {
+      const h = this.fluids.fluidHeightAt(x, y, z, kind); if (h > 0 && y + h >= b[1] + 0.001) depth = Math.max(depth, y + h - (b[1] + 0.001));
+    }
+    return depth;
+  }
+  private inBlock(e: ItemEntity): boolean {
+    const info = this.sim.info, b = this.box(e), E = 1.0e-7;
+    for (let x = Math.floor(b[0] + E); x <= Math.floor(b[3] - E); x++) for (let y = Math.floor(b[1] + E); y <= Math.floor(b[4] - E); y++) for (let z = Math.floor(b[2] + E); z <= Math.floor(b[5] - E); z++) {
+      const sh = info.collision[this.sim.get(x, y, z)]; if (sh === 0) continue;
+      const a = info.shapes[sh];
+      for (let i = 0; i < a.length; i += 6) if (b[0] + E < x + a[i + 3] && b[3] - E > x + a[i] && b[1] + E < y + a[i + 4] && b[4] - E > y + a[i + 1] && b[2] + E < z + a[i + 5] && b[5] - E > z + a[i + 2]) return true;
+    }
+    return false;
+  }
+  /** Entity.moveTowardsClosestSpace */
+  private pushOut(e: ItemEntity) {
+    const sim = this.sim, bx = Math.floor(e.x), by = Math.floor(e.y + H / 2), bz = Math.floor(e.z), dx = e.x - bx, dy = e.y + H / 2 - by, dz = e.z - bz;
+    const full = (x: number, y: number, z: number) => (sim.info.flags[sim.get(x, y, z)] & F.FULL_COLLISION) !== 0;
+    let best = -1, bestD = Infinity;
+    const cand: [number, number][] = [[2, dz], [3, 1 - dz], [4, dx], [5, 1 - dx], [1, 1 - dy]];
+    const off = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]];
+    for (const [d, dist] of cand) { if (dist < bestD && !full(bx + off[d][0], by + off[d][1], bz + off[d][2])) { bestD = dist; best = d; } }
+    if (best < 0) best = 1;
+    const speed = this.rng.nextFloat() * 0.2 + 0.1, sign = best === 4 || best === 2 || best === 0 ? -1 : 1;
+    e.vx *= 0.75; e.vy *= 0.75; e.vz *= 0.75;
+    if (best >= 4) e.vx = sign * speed; else if (best <= 1) e.vy = sign * speed; else e.vz = sign * speed;
+  }
+  private mergable(e: ItemEntity): boolean { return !e.dead && e.pickupDelay !== 32767 && e.age < 6000 && e.stack.count < this.it.maxStack(e.stack.id); }
+  private mergeNear(e: ItemEntity) {
+    for (const o of this.items) {
+      if (o === e || !this.mergable(o) || !this.mergable(e)) continue;
+      if (Math.abs(o.x - e.x) >= W * 2 + 0.5 || Math.abs(o.z - e.z) >= W * 2 + 0.5 || o.y >= e.y + H || o.y + H <= e.y) continue;
+      if (!this.it.same(e.stack, o.stack) || e.stack.count + o.stack.count > this.it.maxStack(e.stack.id)) continue;
+      // the smaller stack joins the larger one
+      const [to, from] = o.stack.count < e.stack.count ? [e, o] : [o, e];
+      to.stack.count += from.stack.count; from.stack.count = 0; from.dead = true;
+      to.pickupDelay = Math.max(to.pickupDelay, from.pickupDelay); to.age = Math.min(to.age, from.age);
+      if (e.dead) break;
+    }
+  }
+  /** one game tick. `take` is the player's Inventory.add; box is the player's box grown by (1, 0.5, 1), or null when nothing can be picked up */
+  tick(pickBox: number[] | null, take: (s: ItemStack) => boolean) {
+    for (const e of this.items) if (!e.dead) this.tickItem(e);
+    if (pickBox) for (const e of this.items) {
+      if (e.dead || e.pickupDelay !== 0) continue;
+      const b = this.box(e);
+      if (!(b[0] < pickBox[3] && b[3] > pickBox[0] && b[1] < pickBox[4] && b[4] > pickBox[1] && b[2] < pickBox[5] && b[5] > pickBox[2])) continue;
+      const before = e.stack.count;
+      if (take(e.stack)) { if (this.onPickup) this.onPickup(e, before - e.stack.count); if (e.stack.count <= 0) e.dead = true; }
+    }
+    if (this.items.some((e) => e.dead)) this.items = this.items.filter((e) => !e.dead);
+  }
+  /** ItemEntityRenderer: how many copies of the model a stack shows */
+  static renderCount(count: number): number { return count <= 1 ? 1 : count <= 16 ? 2 : count <= 32 ? 3 : count <= 48 ? 4 : 5; }
+  save(): unknown[] { return this.items.map((e) => ({ x: e.x, y: e.y, z: e.z, vx: e.vx, vy: e.vy, vz: e.vz, s: e.stack, age: e.age, pd: e.pickupDelay })); }
+  load(list: unknown) {
+    this.items = [];
+    if (Array.isArray(list)) for (const o of list) if (o && o.s && typeof o.s.id === 'string') { const e = this.spawn(o.x, o.y, o.z, o.s, o.vx ?? 0, o.vy ?? 0, o.vz ?? 0, o.pd ?? 0); e.age = o.age ?? 0; }
+  }
+}

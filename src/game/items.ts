@@ -1,0 +1,80 @@
+// Item stacks and the player inventory (ItemStack, Inventory).
+import type { ItemData } from '../shared/itemdata';
+
+export interface ItemStack { id: string; count: number; /** the damage component of tools and armour */ damage?: number; }
+export interface GameData {
+  itemTags: Record<string, string[]>; loot: Record<string, any>; predicates: Record<string, any>; recipes: Record<string, any>;
+}
+
+export class Items {
+  private tagSets = new Map<string, Set<string>>();
+  constructor(public data: ItemData, public tags: Record<string, string[]>) {}
+  maxStack(id: string): number { return this.data.get(id, 'max_stack_size') ?? 64; }
+  maxDamage(id: string): number { return this.data.get(id, 'max_damage') ?? 0; }
+  damageable(s: ItemStack): boolean { return this.maxDamage(s.id) > 0 && !this.data.has(s.id, 'unbreakable'); }
+  /** ItemStack.isSameItemSameComponents */
+  same(a: ItemStack | null, b: ItemStack | null): boolean { return !!a && !!b && a.id === b.id && (a.damage ?? 0) === (b.damage ?? 0); }
+  copy(s: ItemStack, count = s.count): ItemStack { const c: ItemStack = { id: s.id, count }; if (s.damage) c.damage = s.damage; return c; }
+  inTag(id: string, tag: string): boolean {
+    tag = tag.replace(/^#/, '').replace(/^minecraft:/, '');
+    let set = this.tagSets.get(tag);
+    if (!set) { set = new Set(this.tags[tag] ?? []); this.tagSets.set(tag, set); }
+    return set.has(id);
+  }
+  /** an ingredient or item predicate entry: an item id, a "#tag", or a list of ids */
+  matches(id: string, what: string | string[] | undefined): boolean {
+    if (what === undefined) return true;
+    if (Array.isArray(what)) return what.some((w) => this.matches(id, w));
+    return what.startsWith('#') ? this.inTag(id, what) : what.replace(/^minecraft:/, '') === id;
+  }
+}
+
+/** Inventory: slots 0-8 hotbar, 9-35 main, 36-39 armour (feet, legs, chest, head), 40 off hand */
+export class Inventory {
+  static readonly SIZE = 41;
+  items: (ItemStack | null)[] = new Array(Inventory.SIZE).fill(null);
+  selected = 0;
+  /** slots whose stack grew recently: ticks left of the pop animation */
+  popTime = new Int8Array(Inventory.SIZE);
+  constructor(private it: Items, private infinite: () => boolean) {}
+  get held(): ItemStack | null { return this.items[this.selected]; }
+  private hasSpace(slot: ItemStack | null, s: ItemStack): boolean { return !!slot && this.it.same(slot, s) && this.it.maxStack(slot.id) > 1 && slot.count < this.it.maxStack(slot.id); }
+  /** Inventory.getFreeSlot: the main 36 slots only */
+  freeSlot(): number { for (let i = 0; i < 36; i++) if (!this.items[i]) return i; return -1; }
+  slotWithSpace(s: ItemStack): number {
+    if (this.hasSpace(this.items[this.selected], s)) return this.selected;
+    if (this.hasSpace(this.items[40], s)) return 40;
+    for (let i = 0; i < 36; i++) if (this.hasSpace(this.items[i], s)) return i;
+    return -1;
+  }
+  private addResource(s: ItemStack, slot = -1): number {
+    if (slot < 0) { slot = this.slotWithSpace(s); if (slot < 0) slot = this.freeSlot(); }
+    if (slot < 0) return s.count;
+    let cur = this.items[slot];
+    if (!cur) { cur = this.it.copy(s, 0); this.items[slot] = cur; }
+    const add = Math.min(s.count, this.it.maxStack(cur.id) - cur.count);
+    if (add === 0) return s.count;
+    cur.count += add; this.popTime[slot] = 5;
+    return s.count - add;
+  }
+  /** Inventory.add: puts as much of the stack as fits; the stack keeps what is left. True when anything was taken. */
+  add(s: ItemStack, slot = -1): boolean {
+    if (s.count <= 0) return false;
+    if (s.damage) {
+      if (slot < 0) slot = this.freeSlot();
+      if (slot >= 0) { this.items[slot] = this.it.copy(s); this.popTime[slot] = 5; s.count = 0; return true; }
+      if (this.infinite()) { s.count = 0; return true; }
+      return false;
+    }
+    let last: number;
+    do { last = s.count; s.count = this.addResource(s, slot); } while (s.count > 0 && s.count < last);
+    if (s.count === last && this.infinite()) { s.count = 0; return true; }
+    return s.count < last;
+  }
+  /** removes one item from a slot (ItemStack.shrink) */
+  shrink(slot: number, n = 1) { const s = this.items[slot]; if (!s) return; s.count -= n; if (s.count <= 0) this.items[slot] = null; }
+  tick() { for (let i = 0; i < this.popTime.length; i++) if (this.popTime[i] > 0) this.popTime[i]--; }
+  clear() { this.items.fill(null); }
+  toJSON() { return this.items; }
+  load(list: unknown) { this.items.fill(null); if (Array.isArray(list)) for (let i = 0; i < Math.min(list.length, Inventory.SIZE); i++) { const s = list[i]; if (s && typeof s.id === 'string' && s.count > 0) this.items[i] = { id: s.id, count: s.count, ...(s.damage ? { damage: s.damage } : {}) }; } }
+}

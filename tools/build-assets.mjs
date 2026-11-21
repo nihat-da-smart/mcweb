@@ -32,7 +32,7 @@ function resolve(name) {
   }
   const tex = (v) => { let g = 0; while (typeof v === 'string' && v.startsWith('#') && g++ < 16) v = textures[v.slice(1)]; return typeof v === 'string' && !v.startsWith('#') ? strip(v) : null; };
   const tr = (d) => (d ? { r: d.rotation || [0, 0, 0], t: d.translation || [0, 0, 0], s: d.scale || [1, 1, 1] } : null);
-  const out = { ao, particle: tex('#particle'), elements: [], gui: tr(display.gui), fp: tr(display.firstperson_righthand), side: (guiLight || 'side') === 'side' };
+  const out = { ao, particle: tex('#particle'), elements: [], gui: tr(display.gui), fp: tr(display.firstperson_righthand), gnd: tr(display.ground), side: (guiLight || 'side') === 'side' };
   if (generated && !elements) { out.layers = []; for (let i = 0; i < 8; i++) { const t = tex('#layer' + i); if (!t) break; out.layers.push(t); } }
   if (elements) out.elements = elements.map((e) => ({
     from: e.from, to: e.to, rotation: e.rotation || null, shade: e.shade !== false, shadeDir: e.shade_direction_override || null, emission: e.light_emission || 0,

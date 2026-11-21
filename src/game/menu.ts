@@ -1,0 +1,279 @@
+// Container menus: slots over item lists and the click rules of AbstractContainerMenu (pick up, place, shift-click,
+// number keys, drag to spread, double click to gather, throw), plus the inventory and crafting table menus.
+import type { Items, ItemStack } from './items';
+import type { Recipes } from './recipes';
+
+/** a list of stacks that slots point into (Container) */
+export interface StackList { items: (ItemStack | null)[]; changed?(): void; }
+export interface MenuHost {
+  items: Items;
+  /** Inventory.add */ give(s: ItemStack): boolean;
+  /** Player.drop */ drop(s: ItemStack): void;
+  creative(): boolean;
+  /** the player's 41 inventory slots */ inventory: StackList;
+}
+export type ClickType = 'pickup' | 'quick_move' | 'swap' | 'clone' | 'throw' | 'quick_craft' | 'pickup_all';
+
+export class Slot {
+  index = 0;
+  constructor(public list: StackList, public slot: number, public x: number, public y: number) {}
+  get(): ItemStack | null { return this.list.items[this.slot]; }
+  set(s: ItemStack | null) { this.list.items[this.slot] = s && s.count > 0 ? s : null; this.list.changed?.(); }
+  mayPlace(_s: ItemStack): boolean { return true; }
+  mayPickup(): boolean { return true; }
+  maxStack(s: ItemStack, items: Items): number { return items.maxStack(s.id); }
+  onTake(_taken: ItemStack) { /* result slots use up their ingredients */ }
+  /** the empty slot shows this sprite (armour and off hand outlines) */
+  icon: string | null = null;
+}
+/** ArmorSlot: one piece of the right kind */
+class ArmorSlot extends Slot {
+  constructor(list: StackList, slot: number, x: number, y: number, private kind: string, private items: Items) { super(list, slot, x, y); this.icon = 'container/slot/' + ({ head: 'helmet', chest: 'chestplate', legs: 'leggings', feet: 'boots' } as Record<string, string>)[kind]; }
+  mayPlace(s: ItemStack): boolean { return this.items.data.get(s.id, 'equippable')?.slot === this.kind; }
+  maxStack(): number { return 1; }
+}
+/** ResultSlot: nothing goes in; taking the result uses up one of every ingredient */
+class ResultSlot extends Slot {
+  constructor(list: StackList, x: number, y: number, private menu: CraftingBase) { super(list, 0, x, y); }
+  mayPlace(): boolean { return false; }
+  onTake() { this.menu.takeResult(); }
+}
+
+export abstract class Menu {
+  slots: Slot[] = []; carried: ItemStack | null = null;
+  private dragStatus = 0; private dragType = 0; private dragSlots: Slot[] = [];
+  constructor(protected host: MenuHost) {}
+  protected add(s: Slot): Slot { s.index = this.slots.length; this.slots.push(s); return s; }
+  /** addStandardInventorySlots: three rows of the main inventory, then the hotbar */
+  protected addInventory(left: number, top: number) {
+    const inv = this.host.inventory;
+    for (let y = 0; y < 3; y++) for (let x = 0; x < 9; x++) this.add(new Slot(inv, x + (y + 1) * 9, left + x * 18, top + y * 18));
+    for (let x = 0; x < 9; x++) this.add(new Slot(inv, x, left + x * 18, top + 58));
+  }
+  abstract quickMove(index: number): ItemStack | null;
+  /** the menu closes: what the cursor holds and what lies in temporary slots goes back to the player */
+  removed() { if (this.carried) { this.giveBack(this.carried); this.carried = null; } }
+  /** Inventory.placeItemBackInInventory: into the inventory, the rest on the ground */
+  protected giveBack(s: ItemStack) { this.host.give(s); if (s.count > 0) this.host.drop(s); }
+  private same(a: ItemStack | null, b: ItemStack | null) { return this.host.items.same(a, b); }
+  private max(s: ItemStack) { return this.host.items.maxStack(s.id); }
+  /** Slot.safeInsert: moves up to `amount` items of the stack into the slot, returns what is left of the stack */
+  private safeInsert(slot: Slot, s: ItemStack, amount: number): ItemStack | null {
+    if (s.count <= 0 || !slot.mayPlace(s)) return s;
+    const cur = slot.get(), n = Math.min(Math.min(amount, s.count), slot.maxStack(s, this.host.items) - (cur ? cur.count : 0));
+    if (n <= 0) return s;
+    if (!cur) { slot.set(this.host.items.copy(s, n)); s.count -= n; }
+    else if (this.same(cur, s)) { s.count -= n; cur.count += n; slot.set(cur); }
+    return s.count > 0 ? s : null;
+  }
+  /** Slot.tryRemove */
+  private tryRemove(slot: Slot, amount: number, maxAmount: number): ItemStack | null {
+    const cur = slot.get();
+    if (!cur || !slot.mayPickup()) return null;
+    if (!(slot.mayPickup() && slot.mayPlace(cur)) && maxAmount < cur.count) return null;
+    amount = Math.min(amount, maxAmount, cur.count); if (amount <= 0) return null;
+    const out = this.host.items.copy(cur, amount);
+    cur.count -= amount; slot.set(cur.count > 0 ? cur : null);
+    return out;
+  }
+  private safeTake(slot: Slot, amount: number, maxAmount: number): ItemStack | null { const t = this.tryRemove(slot, amount, maxAmount); if (t) slot.onTake(t); return t; }
+  /** AbstractContainerMenu.canItemQuickReplace */
+  static canQuickReplace(slot: Slot | null, s: ItemStack, ignoreSize: boolean, items: Items): boolean {
+    const cur = slot ? slot.get() : null;
+    if (cur && items.same(s, cur)) return cur.count + (ignoreSize ? 0 : s.count) <= items.maxStack(s.id);
+    return !cur;
+  }
+  /** moveItemStackTo: first onto matching stacks, then into the first free slot. The stack keeps what did not fit. */
+  protected moveTo(s: ItemStack, start: number, end: number, backwards: boolean): boolean {
+    let changed = false; const it = this.host.items;
+    if (it.maxStack(s.id) > 1) {
+      for (let i = backwards ? end - 1 : start; s.count > 0 && (backwards ? i >= start : i < end); i += backwards ? -1 : 1) {
+        const slot = this.slots[i], t = slot.get();
+        if (!t || !it.same(s, t)) continue;
+        const total = t.count + s.count, max = slot.maxStack(t, it);
+        if (total <= max) { s.count = 0; t.count = total; slot.set(t); changed = true; }
+        else if (t.count < max) { s.count -= max - t.count; t.count = max; slot.set(t); changed = true; }
+      }
+    }
+    if (s.count > 0) for (let i = backwards ? end - 1 : start; backwards ? i >= start : i < end; i += backwards ? -1 : 1) {
+      const slot = this.slots[i];
+      if (!slot.get() && slot.mayPlace(s)) { const n = Math.min(s.count, slot.maxStack(s, it)); slot.set(it.copy(s, n)); s.count -= n; changed = true; break; }
+    }
+    return changed;
+  }
+  private resetDrag() { this.dragStatus = 0; this.dragSlots = []; }
+  /** AbstractContainerMenu.doClick. slot -999 is a click outside the window. */
+  click(index: number, button: number, type: ClickType) {
+    const it = this.host.items, inv = this.host.inventory;
+    if (type === 'quick_craft') {
+      const expected = this.dragStatus; this.dragStatus = button & 3;
+      if ((expected !== 1 || this.dragStatus !== 2) && expected !== this.dragStatus) this.resetDrag();
+      else if (!this.carried) this.resetDrag();
+      else if (this.dragStatus === 0) {
+        this.dragType = (button >> 2) & 3;
+        if (this.dragType === 0 || this.dragType === 1 || (this.dragType === 2 && this.host.creative())) { this.dragStatus = 1; this.dragSlots = []; } else this.resetDrag();
+      } else if (this.dragStatus === 1) {
+        const slot = this.slots[index], c = this.carried;
+        if (slot && Menu.canQuickReplace(slot, c, true, it) && slot.mayPlace(c) && (this.dragType === 2 || c.count > this.dragSlots.length) && !this.dragSlots.includes(slot)) this.dragSlots.push(slot);
+      } else if (this.dragStatus === 2) {
+        if (this.dragSlots.length) {
+          if (this.dragSlots.length === 1) { const s = this.dragSlots[0].index; this.resetDrag(); this.click(s, this.dragType, 'pickup'); return; }
+          const source = it.copy(this.carried); let remaining = this.carried.count;
+          for (const slot of this.dragSlots) {
+            const c = this.carried;
+            if (Menu.canQuickReplace(slot, c, true, it) && slot.mayPlace(c) && (this.dragType === 2 || c.count >= this.dragSlots.length)) {
+              const have = slot.get()?.count ?? 0, max = Math.min(it.maxStack(source.id), slot.maxStack(source, it));
+              const per = this.dragType === 0 ? Math.floor(source.count / this.dragSlots.length) : this.dragType === 1 ? 1 : it.maxStack(source.id);
+              const n = Math.min(per + have, max);
+              remaining -= n - have; slot.set(it.copy(source, n));
+            }
+          }
+          source.count = remaining; this.carried = remaining > 0 ? source : null;
+        }
+        this.resetDrag();
+      } else this.resetDrag();
+      return;
+    }
+    if (this.dragStatus !== 0) { this.resetDrag(); return; }
+    if ((type === 'pickup' || type === 'quick_move') && (button === 0 || button === 1)) {
+      if (index === -999) {
+        if (this.carried) { if (button === 0) { this.host.drop(this.carried); this.carried = null; } else { this.host.drop(it.copy(this.carried, 1)); if (--this.carried.count <= 0) this.carried = null; } }
+        return;
+      }
+      if (index < 0) return;
+      const slot = this.slots[index];
+      if (type === 'quick_move') {
+        if (!slot.mayPickup()) return;
+        let clicked = this.quickMove(index);
+        while (clicked && slot.get() && slot.get()!.id === clicked.id) clicked = this.quickMove(index);
+        return;
+      }
+      const clicked = slot.get(), carried = this.carried;
+      if (!clicked) { if (carried) this.carried = this.safeInsert(slot, carried, button === 0 ? carried.count : 1); }
+      else if (slot.mayPickup()) {
+        if (!carried) { const t = this.tryRemove(slot, button === 0 ? clicked.count : (clicked.count + 1) >> 1, 2147483647); if (t) { this.carried = t; slot.onTake(t); } }
+        else if (slot.mayPlace(carried)) {
+          if (this.same(clicked, carried)) this.carried = this.safeInsert(slot, carried, button === 0 ? carried.count : 1);
+          else if (carried.count <= slot.maxStack(carried, it)) { this.carried = clicked; slot.set(carried); }
+        } else if (this.same(clicked, carried)) { const t = this.tryRemove(slot, clicked.count, this.max(carried) - carried.count); if (t) { carried.count += t.count; slot.onTake(t); } }
+      }
+      return;
+    }
+    if (type === 'swap' && ((button >= 0 && button < 9) || button === 40)) {
+      const target = this.slots[index]; if (!target) return;
+      const source = inv.items[button], t = target.get();
+      if (!source && !t) return;
+      if (!source) { if (target.mayPickup()) { inv.items[button] = t; target.set(null); target.onTake(t!); } }
+      else if (!t) {
+        if (target.mayPlace(source)) { const max = target.maxStack(source, it); if (source.count > max) { target.set(it.copy(source, max)); source.count -= max; } else { inv.items[button] = null; target.set(source); } }
+      } else if (target.mayPickup() && target.mayPlace(source)) {
+        const max = target.maxStack(source, it);
+        if (source.count > max) { target.set(it.copy(source, max)); source.count -= max; target.onTake(t); if (!this.host.give(t) || t.count > 0) this.host.drop(t); }
+        else { inv.items[button] = t; target.set(source); target.onTake(t); }
+      }
+      return;
+    }
+    if (type === 'clone' && this.host.creative() && !this.carried && index >= 0) { const s = this.slots[index]?.get(); if (s) this.carried = it.copy(s, it.maxStack(s.id)); return; }
+    if (type === 'throw' && !this.carried && index >= 0) {
+      const slot = this.slots[index]; if (!slot) return;
+      const amount = button === 0 ? 1 : slot.get()?.count ?? 0;
+      let t = this.safeTake(slot, amount, 2147483647); if (t) this.host.drop(t);
+      if (button === 1) while (t && slot.get() && slot.get()!.id === t.id) { t = this.safeTake(slot, amount, 2147483647); if (t) this.host.drop(t); }
+      return;
+    }
+    if (type === 'pickup_all' && index >= 0) {
+      const slot = this.slots[index], carried = this.carried;
+      if (carried && (!slot.get() || !slot.mayPickup())) {
+        const start = button === 0 ? 0 : this.slots.length - 1, step = button === 0 ? 1 : -1;
+        for (let pass = 0; pass < 2; pass++) for (let i = start; i >= 0 && i < this.slots.length && carried.count < this.max(carried); i += step) {
+          const t = this.slots[i], s = t.get();
+          if (s && Menu.canQuickReplace(t, carried, true, it) && t.mayPickup() && this.canPickAll(t)) {
+            if (pass !== 0 || s.count !== it.maxStack(s.id)) { const r = this.safeTake(t, s.count, this.max(carried) - carried.count); if (r) carried.count += r.count; }
+          }
+        }
+      }
+    }
+  }
+  /** canTakeItemForPickAll: double clicking does not empty result slots */
+  protected canPickAll(_slot: Slot): boolean { return true; }
+}
+
+/** shared by the 2 x 2 grid of the inventory and the 3 x 3 grid of the crafting table */
+export abstract class CraftingBase extends Menu {
+  grid: StackList; result: StackList = { items: [null] };
+  constructor(host: MenuHost, protected recipes: Recipes, public gridW: number, public gridH: number) {
+    super(host);
+    this.grid = { items: new Array(gridW * gridH).fill(null), changed: () => this.gridChanged() };
+  }
+  /** slotChangedCraftingGrid */
+  gridChanged() { this.result.items[0] = this.recipes.craft(this.grid.items, this.gridW, this.gridH)?.result ?? null; }
+  /** ResultSlot.onTake: one of every ingredient is used up; buckets and bottles stay behind */
+  takeResult() {
+    const g = this.grid.items, it = this.host.items;
+    for (let i = 0; i < g.length; i++) {
+      const s = g[i]; if (!s) continue;
+      const rest = this.recipes.remainder(s.id);
+      if (--s.count <= 0) g[i] = null;
+      if (rest) { const r: ItemStack = { id: rest, count: 1 }; if (!g[i]) g[i] = r; else if (it.same(g[i], r)) g[i]!.count++; else if (!this.host.give(r) || r.count > 0) this.host.drop(r); }
+    }
+    this.gridChanged();
+  }
+  protected canPickAll(slot: Slot): boolean { return slot.list !== this.result; }
+  removed() { super.removed(); const g = this.grid.items; for (let i = 0; i < g.length; i++) { const s = g[i]; if (s) { g[i] = null; this.giveBack(s); } } this.result.items[0] = null; }
+}
+
+/** InventoryMenu: 0 result, 1-4 crafting, 5-8 armour (head to feet), 9-35 main, 36-44 hotbar, 45 off hand */
+export class InventoryMenu extends CraftingBase {
+  constructor(host: MenuHost, recipes: Recipes) {
+    super(host, recipes, 2, 2);
+    const inv = host.inventory;
+    this.add(new ResultSlot(this.result, 154, 28, this));
+    for (let y = 0; y < 2; y++) for (let x = 0; x < 2; x++) this.add(new Slot(this.grid, x + y * 2, 98 + x * 18, 18 + y * 18));
+    ['head', 'chest', 'legs', 'feet'].forEach((kind, i) => this.add(new ArmorSlot(inv, 39 - i, 8, 8 + i * 18, kind, host.items)));
+    this.addInventory(8, 84);
+    const off = this.add(new Slot(inv, 40, 77, 62)); off.icon = 'container/slot/shield';
+  }
+  quickMove(index: number): ItemStack | null {
+    const slot = this.slots[index], stack = slot.get(); if (!stack) return null;
+    const it = this.host.items, clicked = it.copy(stack), kind: string | undefined = it.data.get(stack.id, 'equippable')?.slot;
+    const armor = kind === 'head' ? 5 : kind === 'chest' ? 6 : kind === 'legs' ? 7 : kind === 'feet' ? 8 : -1;
+    let ok: boolean;
+    if (index === 0) ok = this.moveTo(stack, 9, 45, true);
+    else if (index >= 1 && index < 9) ok = this.moveTo(stack, 9, 45, false);
+    else if (armor >= 0 && !this.slots[armor].get()) ok = this.moveTo(stack, armor, armor + 1, false);
+    else if (kind === 'offhand' && !this.slots[45].get()) ok = this.moveTo(stack, 45, 46, false);
+    else if (index >= 9 && index < 36) ok = this.moveTo(stack, 36, 45, false);
+    else if (index >= 36 && index < 45) ok = this.moveTo(stack, 9, 36, false);
+    else ok = this.moveTo(stack, 9, 45, false);
+    if (!ok) return null;
+    slot.set(stack.count > 0 ? stack : null);
+    if (stack.count === clicked.count) return null;
+    slot.onTake(stack);
+    if (index === 0 && stack.count > 0) this.host.drop(stack);
+    return clicked;
+  }
+}
+
+/** CraftingMenu: 0 result, 1-9 grid, 10-36 main, 37-45 hotbar */
+export class CraftingMenu extends CraftingBase {
+  constructor(host: MenuHost, recipes: Recipes) {
+    super(host, recipes, 3, 3);
+    this.add(new ResultSlot(this.result, 124, 35, this));
+    for (let y = 0; y < 3; y++) for (let x = 0; x < 3; x++) this.add(new Slot(this.grid, x + y * 3, 30 + x * 18, 17 + y * 18));
+    this.addInventory(8, 84);
+  }
+  quickMove(index: number): ItemStack | null {
+    const slot = this.slots[index], stack = slot.get(); if (!stack) return null;
+    const clicked = this.host.items.copy(stack);
+    let ok: boolean;
+    if (index === 0) ok = this.moveTo(stack, 10, 46, true);
+    else if (index >= 10 && index < 46) ok = this.moveTo(stack, 1, 10, false) || (index < 37 ? this.moveTo(stack, 37, 46, false) : this.moveTo(stack, 10, 37, false));
+    else ok = this.moveTo(stack, 10, 46, false);
+    if (!ok) return null;
+    slot.set(stack.count > 0 ? stack : null);
+    if (stack.count === clicked.count) return null;
+    slot.onTake(stack);
+    if (index === 0 && stack.count > 0) this.host.drop(stack);
+    return clicked;
+  }
+}

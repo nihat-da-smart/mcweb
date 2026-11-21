@@ -27,12 +27,16 @@ import { UiManager, uiSound } from '../ui/ui';
 import { Sounds } from './sound';
 import { Icons } from '../ui/icons';
 import { Hud } from '../ui/hud';
-import { TitleScreen, PauseScreen, LoadingScreen, CreativeScreen } from '../ui/screens';
+import { TitleScreen, PauseScreen, LoadingScreen, CreativeScreen, DeathScreen } from '../ui/screens';
+import { InventoryScreen, CraftingScreen } from '../ui/containers';
+import { Survival, type GameMode } from '../game/survival';
+import { Entities } from '../game/entities';
+import type { ItemStack } from '../game/items';
+export type { ItemStack } from '../game/items';
 
 export interface BootOptions { seed: string | null; renderDist: number | null; auto: boolean; fresh: boolean; nolock?: boolean; }
 export interface Hit { x: number; y: number; z: number; face: number; px: number; py: number; pz: number; state: number; boxes: number[][]; }
-export interface SaveInfo { id: string; name: string; seed: string; created: number; lastPlayed: number; hidden?: boolean; }
-export interface ItemStack { id: string; count: number; }
+export interface SaveInfo { id: string; name: string; seed: string; created: number; lastPlayed: number; hidden?: boolean; /** worlds made before game modes existed are creative */ mode?: GameMode; }
 const $ = (id: string) => document.getElementById(id)!;
 async function loadImage(url: string): Promise<HTMLImageElement> { const i = new Image(); i.src = url; await i.decode(); return i; }
 async function tryImage(url: string): Promise<HTMLImageElement | null> { try { return await loadImage(url); } catch { return null; } }
@@ -59,7 +63,7 @@ export class Saves {
   constructor() { try { this.list = JSON.parse(localStorage.getItem('mcweb.saves') ?? '[]'); } catch { this.list = []; } }
   persist() { localStorage.setItem('mcweb.saves', JSON.stringify(this.list)); }
   visible() { return this.list.filter((s) => !s.hidden).sort((a, b) => b.lastPlayed - a.lastPlayed); }
-  create(name: string, seed: string, hidden = false): SaveInfo { const s: SaveInfo = { id: 'w' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36), name, seed, created: Date.now(), lastPlayed: Date.now(), hidden }; this.list.push(s); this.persist(); return s; }
+  create(name: string, seed: string, hidden = false, mode: GameMode = 'creative'): SaveInfo { const s: SaveInfo = { id: 'w' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36), name, seed, created: Date.now(), lastPlayed: Date.now(), hidden, mode }; this.list.push(s); this.persist(); return s; }
   async remove(s: SaveInfo) { this.list = this.list.filter((x) => x.id !== s.id); this.persist(); await Store.destroy(s.id); }
 }
 
@@ -75,10 +79,14 @@ export class Game {
   input: Input = { forward: false, backward: false, left: false, right: false, jump: false, shift: false, sprint: false };
   mode: 'title' | 'play' = 'title';
   dayTime = 1000; gameTime = 0; locked = false; ready = false;
-  hotbar: (ItemStack | null)[] = new Array(9).fill(null); slot = 0; hit: Hit | null = null; carried: ItemStack | null = null;
+  hit: Hit | null = null; carried: ItemStack | null = null; survival!: Survival;
+  /** the player's inventory slots; the first nine are the hotbar */
+  get hotbar(): (ItemStack | null)[] { return this.survival.inv.items; }
+  get slot(): number { return this.survival.inv.selected; }
+  set slot(i: number) { this.survival.inv.selected = i; }
   fps = 0; showDebug = false; highlightTimer = 0;
   private acc = 0; private last = 0; private frames = 0; private fpsT = 0; private rand = Math.random;
-  private mouseL = false; private mouseR = false; private destroyDelay = 0; spawned = false;
+  private mouseL = false; private mouseR = false; private destroyDelay = 0; spawned = false; private f3Down = false; private f3Used = false;
   // Minecraft: queued key clicks, the delay after a swing that hit nothing, the delay between two uses of a held use key
   private attackClicks = 0; private useClicks = 0; private pickClicks = 0; private missTime = 0; private rightClickDelay = 0;
   hand!: Hand; itemData!: ItemData; randomTicks!: RandomTicks;
@@ -107,6 +115,7 @@ export class Game {
     this.renderer.setClouds(cloudsImg);
     this.renderer.setSkin(await tryImage('skin.png'));
     this.itemData = new ItemData(await fetch('itemdata.json').then((r) => (r.ok ? r.json() : null)).catch(() => null));
+    this.survival = new Survival(this, (await fetch('gamedata.json').then((r) => (r.ok ? r.json() : null)).catch(() => null)) ?? { itemTags: {}, loot: {}, predicates: {}, recipes: {} });
     this.hand = new Hand(assets, this.models, this.itemData, atlasImg);
     this.icons = new Icons(assets, this.models, atlasImg);
     this.ui = new UiManager($('ui') as HTMLCanvasElement, uiAssets);
@@ -191,13 +200,15 @@ export class Game {
     }
     this.env = new Env(this.worldgen, world.biomeNames);
     const saved = await store.getMeta<any>('player');
-    this.hotbar = new Array(9).fill(null);
+    this.survival.attach(); this.survival.mode = save.mode ?? 'creative';
     if (saved) {
       this.player.setPos(saved.x, saved.y, saved.z); this.player.yaw = saved.yaw; this.player.pitch = saved.pitch; this.dayTime = saved.dayTime ?? 1000; this.player.flying = !!saved.flying;
-      if (Array.isArray(saved.hotbar)) this.hotbar = saved.hotbar; this.slot = saved.slot ?? 0; this.worldSpawn = saved.spawn ?? null; this.spawned = true;
+      // saves from before the inventory existed only have a hotbar
+      if (saved.survival) this.survival.load(saved.survival); else { this.survival.inv.load(saved.hotbar); this.slot = saved.slot ?? 0; this.survival.setMode(this.survival.mode); }
+      this.worldSpawn = saved.spawn ?? null; this.spawned = true;
     } else {
-      this.dayTime = 1000; this.slot = 0;
-      ['grass_block', 'dirt', 'stone', 'cobblestone', 'oak_planks', 'oak_log', 'glass', 'torch', 'oak_stairs'].forEach((id, i) => { if (this.assets.items?.[id]) this.hotbar[i] = { id, count: 1 }; });
+      this.dayTime = 1000; this.slot = 0; this.survival.setMode(this.survival.mode);
+      if (this.survival.creative) ['grass_block', 'dirt', 'stone', 'cobblestone', 'oak_planks', 'oak_log', 'glass', 'torch', 'oak_stairs'].forEach((id, i) => { if (this.assets.items?.[id]) this.hotbar[i] = { id, count: 1 }; });
       this.player.setPos(8.5, 200, 8.5); void this.findWorldSpawn();
     }
     this.save_ = save;
@@ -223,7 +234,7 @@ export class Game {
   saveNow() {
     if (!this.save_ || !this.spawned || !this.world || this.world.disposed) return;
     const p = this.player;
-    void this.store.setMeta('player', { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, dayTime: this.dayTime, flying: p.flying, hotbar: this.hotbar, slot: this.slot, spawn: this.worldSpawn });
+    void this.store.setMeta('player', { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, dayTime: this.dayTime, flying: p.flying, survival: this.survival.save(), spawn: this.worldSpawn });
     void this.world.flush(64);
   }
 
@@ -297,15 +308,17 @@ export class Game {
       return true;
     };
     addEventListener('keydown', (e) => {
-      if (e.code === 'F3') { this.showDebug = !this.showDebug; e.preventDefault(); return; }
+      if (e.code === 'F3') { if (!e.repeat) { this.f3Down = true; this.f3Used = false; } e.preventDefault(); return; }
+      if (e.code === 'F4' && this.f3Down) { this.f3Used = true; if (this.mode === 'play') this.survival.setMode(this.survival.creative ? 'survival' : 'creative'); e.preventDefault(); return; }
       if (this.ui.screen) { if (this.ui.keyDown(e)) e.preventDefault(); return; }
       if (this.mode !== 'play') return;
-      if (e.code === 'KeyE') { this.ui.open(new CreativeScreen(this)); if (document.pointerLockElement) document.exitPointerLock(); e.preventDefault(); return; }
+      if (e.code === 'KeyE' && !this.survival.dead) { this.survival.stopDestroy(); this.ui.open(this.survival.creative ? new CreativeScreen(this) : new InventoryScreen(this)); if (document.pointerLockElement) document.exitPointerLock(); e.preventDefault(); return; }
+      if (e.code === 'KeyQ' && this.locked) { this.survival.dropHeld(e.ctrlKey); e.preventDefault(); return; }
       if (!this.locked) return;
       if (e.code.startsWith('Digit') && +e.code[5] >= 1 && +e.code[5] <= 9) this.selectSlot(+e.code[5] - 1);
       if (key(e.code, true) || e.code === 'Tab') e.preventDefault();
     });
-    addEventListener('keyup', (e) => { key(e.code, false); });
+    addEventListener('keyup', (e) => { if (e.code === 'F3') { if (this.f3Down && !this.f3Used) this.showDebug = !this.showDebug; this.f3Down = false; } key(e.code, false); });
     addEventListener('wheel', (e) => { if (this.locked && !this.ui.screen) this.selectSlot((this.slot + (e.deltaY > 0 ? 1 : 8)) % 9); }, { passive: true });
     addEventListener('mousedown', (e) => {
       if (!this.locked || this.ui.screen) return;
@@ -355,11 +368,23 @@ export class Game {
     }
     return null;
   }
+  /** ServerGamePacketListenerImpl.tryPickItem: select the block's item, fetch it from the inventory, or (creative) conjure it */
   private pickBlock() {
     if (!this.hit) return;
     const id = this.info.blockData.get(this.blocks.name(this.hit.state))?.item; if (!id || id === 'air' || !this.assets.items?.[id]) return;
-    const i = this.hotbar.findIndex((s) => s && s.id === id);
-    if (i >= 0) this.selectSlot(i); else { let e = this.hotbar.findIndex((s) => !s); if (e < 0 || this.hotbar[this.slot] === null) e = this.slot; this.hotbar[e] = { id, count: 1 }; this.slot = e; this.highlightTimer = 40; }
+    const inv = this.survival.inv, items = inv.items;
+    let found = -1; for (let i = 0; i < 36; i++) if (items[i] && items[i]!.id === id && !items[i]!.damage) { found = i; break; }
+    // Inventory.getSuitableHotbarSlot: the first empty hotbar slot from the selected one on, else the selected one
+    const suitable = () => { for (let k = 0; k < 9; k++) { const i = (inv.selected + k) % 9; if (!items[i]) return i; } return inv.selected; };
+    if (found >= 0) {
+      if (found < 9) this.selectSlot(found);
+      else { const sel = suitable(); this.selectSlot(sel); const t = items[sel]; items[sel] = items[found]; items[found] = t; }
+    } else if (this.survival.creative) {
+      const sel = suitable(); this.selectSlot(sel);
+      if (items[sel]) { const free = inv.freeSlot(); if (free >= 0) items[free] = items[sel]; }
+      items[sel] = { id, count: 1 };
+    } else return;
+    this.highlightTimer = 40;
   }
   /** the block update engine of this world: neighbour updates, scheduled ticks, fluids and chunk post-processing */
   private createSim(world: World, seed: bigint): Sim {
@@ -415,6 +440,7 @@ export class Game {
       if (type === 2001) { this.playBlockSound(data, 2, x, y, z); this.effects.destroyBlock(x, y, z, data); }
       else if (type === 1501) this.sounds.play('block.lava.extinguish', 0.5, 2.6 + (Math.random() - Math.random()) * 0.8, [x + 0.5, y + 0.5, z + 0.5]);
       else if (type === 1502) this.sounds.play('block.redstone_torch.burnout', 0.5, 2.6 + (Math.random() - Math.random()) * 0.8, [x + 0.5, y + 0.5, z + 0.5]);
+      else this.survival.onSimEvent(type, x, y, z, data);
     };
     return sim;
   }
@@ -423,6 +449,17 @@ export class Game {
     const t = this.info.soundTypes[this.info.blockData.get(this.blocks.name(state))?.sound ?? 0];
     if (t) this.sounds.play(t[which] as string, (t[0] + 1) / 2, t[1] * 0.8, [x + 0.5, y + 0.5, z + 0.5]);
   }
+  /** level event 2001: the break sound and the fragments of a block */
+  playBreak(state: number, x: number, y: number, z: number) { this.playBlockSound(state, 2, x, y, z); this.effects.destroyBlock(x, y, z, state); }
+  /** a block with a menu was used (crafting table) */
+  openMenu(_x: number, _y: number, _z: number, state: number) {
+    if (this.info.isA(this.blocks.name(state), 'CraftingTableBlock')) { this.survival.stopDestroy(); this.ui.open(new CraftingScreen(this)); if (document.pointerLockElement) document.exitPointerLock(); }
+  }
+  /** the player died: the death screen takes over */
+  onDeath() { if (document.pointerLockElement) document.exitPointerLock(); this.ui.open(new DeathScreen(this)); }
+  get useKeyDown(): boolean { return this.mouseR && this.locked && !this.ui.screen; }
+  /** block reach: 4.5 blocks, 5 in creative (the block_interaction_range attribute) */
+  get reach(): number { return this.survival.creative ? 5.0 : 4.5; }
   /** remove a block the way a creative player does; neighbours react through the block update engine */
   breakBlock(x: number, y: number, z: number) {
     const s = this.world.getState(x, y, z);
@@ -460,6 +497,7 @@ export class Game {
     all.forEach((p, i) => this.sim.setBlock(p.x, p.y, p.z, p.state, i === 0 ? 11 : 3));
     this.sim.redstone.placed(state, px, py, pz);
     this.playBlockSound(state, 4, px, py, pz);
+    this.survival.consumeHeld();
     return true;
   }
   /** Entity.applyEffectsFromBlocks: every block cell the player's box reaches into hears about it (pressure plates) */
@@ -488,31 +526,38 @@ export class Game {
   }
   private startAttack(): boolean {
     if (this.missTime > 0) return false;
-    const h = this.targetBlock(); let end = false;
+    const h = this.targetBlock(), sv = this.survival; let end = false;
     if (h) {
-      // startDestroyBlock (instabuild)
-      this.creativeDestroy(h); this.destroyDelay = 5;
+      // startDestroyBlock: at once with instabuild, else digging begins
+      if (sv.creative) { this.creativeDestroy(h); this.destroyDelay = 5; } else sv.startDestroy(h);
       if (this.info.flags[this.world.getState(h.x, h.y, h.z)] & F.AIR) end = true;
-    } else this.hand.resetAttackStrength(); // a miss; creative has no miss time
+    } else { if (!sv.creative) this.missTime = 10; this.hand.resetAttackStrength(); } // a miss; creative has no miss time
     this.hand.swing(this.itemData.swingDuration(this.hotbar[this.slot]?.id));
     return end;
   }
   private continueAttack(down: boolean) {
     if (!down) this.missTime = 0;
-    if (this.missTime > 0 || !down) return;
-    const h = this.targetBlock(); if (!h) return;
-    // continueDestroyBlock (instabuild): one block every six ticks while the key is held
-    if (this.destroyDelay > 0) this.destroyDelay--; else { this.destroyDelay = 5; this.creativeDestroy(h); }
-    this.hand.swing(this.itemData.swingDuration(this.hotbar[this.slot]?.id));
+    if (this.missTime > 0) return;
+    const sv = this.survival, h = down ? this.hit : null;
+    if (!h) { sv.stopDestroy(); return; }
+    if (this.info.flags[this.world.getState(h.x, h.y, h.z)] & F.AIR) return;
+    if (sv.creative) {
+      // continueDestroyBlock (instabuild): one block every six ticks while the key is held
+      if (this.destroyDelay > 0) this.destroyDelay--; else { this.destroyDelay = 5; this.creativeDestroy(h); }
+      this.hand.swing(this.itemData.swingDuration(this.hotbar[this.slot]?.id));
+    } else if (sv.continueDestroy(h)) this.hand.swing(this.itemData.swingDuration(this.hotbar[this.slot]?.id));
   }
   private startUseItem() {
     this.rightClickDelay = 4;
     const h = this.hit, held = this.hotbar[this.slot];
-    if (!h) return;
+    if (this.survival.useRemaining > 0) return;
+    if (!h) { this.survival.startUse(); return; }
     // MultiPlayerGameMode.performUseItemOn: the block reacts first, unless the player sneaks with something in hand
     let result = 0;
     if (!(this.input.shift && held)) result = this.sim.useBlock(h.x, h.y, h.z, { facing: horizontalFacing(this.player.yaw), emptyHand: !held });
     if (result === 0 && held && this.useItem(h)) result = 1;
+    // Item.use: food
+    if (result === 0 && this.survival.startUse()) return;
     if (result !== 1) return;
     this.hand.swing(this.itemData.swingDuration(held?.id, 'interact_animation'));
     // creative players have infinite materials: the item is re-equipped after every use
@@ -527,9 +572,9 @@ export class Game {
     if (this.rightClickDelay > 0) this.rightClickDelay--;
     if (this.locked && !this.ui.screen) {
       const e = p.look(), ey = p.y + p.eyeHeight;
-      this.hit = this.clip(p.x, ey, p.z, e[0], e[1], e[2], 5.0);
+      this.hit = this.clip(p.x, ey, p.z, e[0], e[1], e[2], this.reach);
       this.handleKeybinds();
-    } else { this.hit = null; this.missTime = 10000; this.attackClicks = this.useClicks = this.pickClicks = 0; }
+    } else { this.hit = null; this.missTime = 10000; this.attackClicks = this.useClicks = this.pickClicks = 0; this.survival.stopDestroy(); }
     this.sim.tick();
     // ServerChunkCache.tickChunks: ice and snow, then random block ticks, in every simulated chunk
     if (this.randomTickSpeed > 0) {
@@ -539,8 +584,9 @@ export class Game {
         (s, x, y, z) => rtk.tick(s, x, y, z));
     }
     this.effects.tick();
-    this.player.tick(this.input);
-    this.touchBlocks();
+    this.player.hungry = !this.survival.creative && this.survival.food <= 6;
+    if (this.survival.dead) { p.ox = p.x; p.oy = p.y; p.oz = p.z; } else { this.player.tick(this.input); this.touchBlocks(); }
+    this.survival.tick();
     this.hand.tick(this.hotbar[this.slot], p.pitch, p.yaw);
     if (this.highlightTimer > 0) this.highlightTimer--;
     this.env.tick(this.dayTime, p.x, p.y + p.eyeHeight, p.z, this.world.biomeQuart, this.rand);
@@ -590,20 +636,34 @@ export class Game {
         const wd = -(p.walkDistO + (p.walkDist - p.walkDistO) * a), b = p.bobO + (p.bob - p.bobO) * a;
         roll = mul(translate(Math.sin(wd * Math.PI) * b * 0.5, -Math.abs(Math.cos(wd * Math.PI) * b), 0), mul(rotZ((Math.sin(wd * Math.PI) * b * 3 * Math.PI) / 180), rotX((Math.abs(Math.cos(wd * Math.PI - 0.2) * b) * 5 * Math.PI) / 180)));
       }
+      {
+        // GameRenderer.bobHurt: the view tilts when the player is hurt and tips over on death
+        const sv = this.survival, D = Math.PI / 180, id = () => translate(0, 0, 0);
+        if (sv.dead) roll = mul(rotZ((40 - 8000 / (Math.min(sv.deathTime + a, 20) + 200)) * D), roll ?? id());
+        if (sv.hurtTime > 0 && sv.hurtDuration > 0) { let h = (sv.hurtTime - a) / sv.hurtDuration; if (h >= 0) { h = Math.sin(h * h * h * h * Math.PI); roll = mul(rotZ(-h * 14 * D), roll ?? id()); } }
+      }
       const fm = p.fovModO + (p.fovMod - p.fovModO) * a;
       // Camera.modifyFovBasedOnDeathOrFluid: the view narrows inside water and lava (fov effect scale 1)
       const fluidFov = eyeFluid ? 0.85714287 : 1;
       // the crosshair target is picked again for every frame (GameRenderer.pick with the partial tick)
       let outline: number[][] | null = null;
-      if (this.locked && !this.ui.screen) { const e = p.look(), fh = this.clip(ex, ey, ez, e[0], e[1], e[2], 5.0); outline = fh ? fh.boxes : null; }
+      if (this.locked && !this.ui.screen) { const e = p.look(), fh = this.clip(ex, ey, ez, e[0], e[1], e[2], this.reach); outline = fh ? fh.boxes : null; }
       frame = { x: ex, y: ey, z: ez, yaw: p.yaw, pitch: p.pitch, fov: this.options.fov * fm * fluidFov, partial: a, eyeFluid, waterVision: p.waterVision(), outline, underHorizon: ey - 63 < 0 && eyeFluid === 0, roll };
-      this.hand.build(a, viewRot(p.yaw, p.pitch), roll, p.pitch, p.yaw, w.getLight(Math.floor(ex), Math.floor(ey), Math.floor(ez)));
+      this.hand.build(a, viewRot(p.yaw, p.pitch), roll, p.pitch, p.yaw, w.getLight(Math.floor(ex), Math.floor(ey), Math.floor(ez)), this.survival.useRemaining > 0 ? [this.survival.useRemaining, this.survival.useTotal] : null);
       frame.handItems = this.hand.items; frame.handSkin = this.hand.skin; frame.handFov = 70 * fluidFov;
     }
     frame.time = this.gameTime;
     if (this.mode !== 'title') {
       this.effects.build(viewRot(frame.yaw, frame.pitch), frame.x, frame.y, frame.z, frame.partial, this.sim.entities);
-      frame.dynSolid = this.effects.solid; frame.dynTrans = this.effects.trans;
+      const sv = this.survival, pt = frame.partial;
+      // dropped items, and the cracks on the block that is being dug
+      for (const e of sv.entities.items) {
+        const x = e.ox + (e.x - e.ox) * pt, y = e.oy + (e.y - e.oy) * pt, z = e.oz + (e.z - e.oz) * pt;
+        if (Math.abs(x - frame.x) > 64 || Math.abs(z - frame.z) > 64) continue;
+        this.hand.emitDropped(this.effects.solid, e.stack.id, Entities.renderCount(e.stack.count), x - frame.x, y - frame.y, z - frame.z, e.age + pt, e.bobOffs, w.getLight(Math.floor(x), Math.floor(y + 0.125), Math.floor(z)));
+      }
+      if (sv.destroyStage >= 0) this.effects.crackBlock(w.getState(sv.destroyX, sv.destroyY, sv.destroyZ), sv.destroyX - frame.x, sv.destroyY - frame.y, sv.destroyZ - frame.z, sv.destroyStage);
+      frame.dynSolid = this.effects.solid; frame.dynTrans = this.effects.trans; frame.dynCrack = this.effects.crack;
     }
     this.sounds.setListener(frame.x, frame.y, frame.z, frame.yaw);
     this.renderer.render(frame, this.env);

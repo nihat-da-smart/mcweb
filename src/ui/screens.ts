@@ -80,21 +80,22 @@ export class SelectWorldScreen extends MenuScreen {
 }
 
 export class CreateWorldScreen extends MenuScreen {
-  private name!: TextField; private seed!: TextField; private nameV = ''; private seedV = '';
+  private name!: TextField; private seed!: TextField; private nameV = ''; private seedV = ''; private modeV: 'survival' | 'creative' = 'survival';
   init() {
     const a = this.game.uiAssets, cx = this.width / 2; this.title = a.tr('selectWorld.create');
     if (!this.nameV) this.nameV = a.tr('selectWorld.newWorld');
     this.name = this.add(new TextField(cx - 104, 60, 208, 20, (v) => { this.nameV = v; })); this.name.value = this.nameV; this.name.maxLength = 32; this.name.focused = true;
     this.seed = this.add(new TextField(cx - 104, 108, 208, 20, (v) => { this.seedV = v; })); this.seed.value = this.seedV; this.seed.hint = a.tr('selectWorld.seedInfo');
+    const label = () => a.tr('selectWorld.gameMode') + ': ' + a.tr('selectWorld.gameMode.' + this.modeV);
+    const mode = this.add(new Button(cx - 104, 136, 208, 20, label(), () => { this.modeV = this.modeV === 'survival' ? 'creative' : 'survival'; mode.label = label(); }));
     this.add(new Button(cx - 154, this.height - 28, 150, 20, a.tr('selectWorld.create'), () => this.create()));
     this.add(new Button(cx + 4, this.height - 28, 150, 20, a.tr('gui.cancel'), () => this.onEscape()));
   }
-  private create() { const save = this.game.saves.create(this.nameV.trim() || 'New World', this.seedV.trim() || randomSeed()); void this.game.play(save); }
+  private create() { const save = this.game.saves.create(this.nameV.trim() || 'New World', this.seedV.trim() || randomSeed(), false, this.modeV); void this.game.play(save); }
   renderContent(g: Gfx, mx: number, my: number, now: number) {
     super.renderContent(g, mx, my, now); const a = g.a, cx = this.width / 2;
     g.text(a.tr('selectWorld.enterName'), cx - 104, 47, 0xa0a0a0);
     g.text(a.tr('selectWorld.enterSeed'), cx - 104, 95, 0xa0a0a0);
-    g.text(a.tr('selectWorld.gameMode') + ': ' + a.tr('selectWorld.gameMode.creative'), cx - 104, 140, 0xa0a0a0);
   }
   keyDown(e: KeyboardEvent): boolean { if (e.key === 'Enter') { this.create(); return true; } return super.keyDown(e); }
 }
@@ -251,4 +252,28 @@ export class CreativeScreen extends Screen {
     return true;
   }
   onClose() { this.game.carried = null; }
+}
+
+/** DeathScreen: the world keeps running behind a red veil until the player respawns */
+export class DeathScreen extends Screen {
+  pauses = false; private age = 0; private buttons: Button[] = [];
+  constructor(private game: Game) { super(); }
+  init() {
+    const a = this.game.uiAssets, cx = this.width / 2, y = Math.floor(this.height / 4);
+    this.buttons = [
+      this.add(new Button(cx - 100, y + 72, 200, 20, a.tr('deathScreen.respawn'), () => { this.game.survival.respawn(); this.ui.close(); })),
+      this.add(new Button(cx - 100, y + 96, 200, 20, a.tr('deathScreen.titleScreen'), () => { this.game.survival.respawn(); void this.game.quitToTitle(); })),
+    ];
+    for (const b of this.buttons) b.active = this.age >= 20;
+  }
+  tick() { this.age++; if (this.age === 20) for (const b of this.buttons) b.active = true; }
+  renderBackground(g: Gfx) { g.gradient(0, 0, this.width, this.height, 0x60500000, 0xa0803030); }
+  renderContent(g: Gfx) {
+    const a = this.game.uiAssets, c = g.ctx, cx = this.width / 2;
+    c.save(); c.scale(2, 2); g.centered(a.tr('deathScreen.title'), cx / 2, 30, 0xffffff); c.restore();
+    if (this.game.survival.deathMessage) g.centered(this.game.survival.deathMessage, cx, 85, 0xffffff);
+    g.centered(a.tr('deathScreen.score.value', '0').replace(/§./g, ''), cx, 100, 0xffffff);
+  }
+  onEscape() { /* death has to be acknowledged */ }
+  keyDown(): boolean { return true; }
 }

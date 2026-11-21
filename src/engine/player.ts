@@ -18,7 +18,7 @@ export class Player {
   vx = 0; vy = 0; vz = 0;
   yaw = 0; pitch = 0;
   onGround = false; horizontalCollision = false; minorCollision = false; verticalCollision = false;
-  flying = false; mayFly = true; sprinting = false; crouching = false; swimming = false; noClip = false;
+  flying = false; mayFly = true; hungry = false; usingItem = false; sprinting = false; crouching = false; swimming = false; noClip = false;
   inWater = false; inLava = false; eyeInWater = false; wasEyeInWater = false; waterHeight = 0; lavaHeight = 0; waterVisionTime = 0;
   pose: keyof typeof POSE = 'stand'; eyeHeight = POSE.stand.eye as number; eyeHeightO = POSE.stand.eye as number;
   fallDistance = 0; private jumpDelay = 0; private jumpTrigger = 0; private sprintTrigger = 0; private xxa = 0; private zza = 0; private jumping = false;
@@ -28,6 +28,9 @@ export class Player {
   private moveDist = 0; private nextStep = 1; private insideStep: Uint8Array;
   /** called with the block state whose step sound should play, or -1 for a swim sound */
   onStep: ((state: number) => void) | null = null;
+  /** the player touched the ground after falling this far, onto this block state (Entity.checkFallDamage) */
+  onLand: ((fallDistance: number, state: number) => void) | null = null;
+  onJump: (() => void) | null = null;
   private prev: Input = { forward: false, backward: false, left: false, right: false, jump: false, shift: false, sprint: false };
   private climbable: Uint8Array; private fences: Uint8Array; private boxes: number[] = [];
   private waterId: number; private bubble: number;
@@ -186,7 +189,8 @@ export class Player {
       this.minorCollision = !(al < 1.0e-5 || ml < 1.0e-5) && Math.acos((gx * m[0] + gz * m[2]) / Math.sqrt(al * ml)) < 0.13962634;
     } else this.minorCollision = false;
     // fall distance (checkFallDamage)
-    if (this.onGround || this.inWater) this.fallDistance = 0; else if (m[1] < 0) this.fallDistance -= m[1];
+    if (this.onGround) { if (this.fallDistance > 0 && this.onLand) this.onLand(this.fallDistance, this.level.getState(Math.floor(this.x), Math.floor(this.y - 0.2), Math.floor(this.z))); this.fallDistance = 0; }
+    else if (this.inWater) this.fallDistance = 0; else if (m[1] < 0) this.fallDistance -= m[1];
     if (xc) this.vx = 0; if (zc) this.vz = 0;
     if (this.verticalCollision) {
       const p = this.onPos(0.2), name = this.blocks.name(this.level.getState(p[0], p[1], p[2]));
@@ -218,7 +222,7 @@ export class Player {
   }
 
   // ---------------- fluids
-  private fluidHeightAt(x: number, y: number, z: number, kind: number): number {
+  fluidHeightAt(x: number, y: number, z: number, kind: number): number {
     const s = this.level.getState(x, y, z), fl = this.info.fluid[s];
     if ((fl & 3) !== kind) return 0;
     const above = this.info.fluid[this.level.getState(x, y + 1, z)];
@@ -250,7 +254,7 @@ export class Player {
     }
   }
   /** FlowingFluid.getFlow */
-  private flow(x: number, y: number, z: number, kind: number): [number, number, number] {
+  flow(x: number, y: number, z: number, kind: number): [number, number, number] {
     const info = this.info, lvl = this.level, own = (info.fluid[lvl.getState(x, y, z)] >> 4) / 9;
     let fx = 0, fz = 0;
     const dirs = [[0, -1], [0, 1], [-1, 0], [1, 0]];
@@ -301,7 +305,8 @@ export class Player {
     if (wasShift || inp.backward) this.sprintTrigger = 0;
     const movingSlowly = this.crouching || (this.pose === 'swim' && !this.inWater);
     const shallow = this.inWater && !underWater;
-    const canSprint = (allowShallow: boolean) => allowShallow || !shallow;
+    // LocalPlayer.hasEnoughFoodToDoExhaustiveManoeuvres: no sprinting on three drumsticks or less
+    const canSprint = (allowShallow: boolean) => !this.hungry && (allowShallow || !shallow);
     if (!this.sprinting && hasForward && canSprint(this.flying) && (!movingSlowly || underWater)) {
       if (!hadForward) { if (this.sprintTrigger > 0) this.sprinting = true; else this.sprintTrigger = 7; }
       if (inp.sprint) this.sprinting = true;
@@ -329,6 +334,8 @@ export class Player {
     if (il > 0) {
       ix /= il; iz /= il; ix = f(ix * 0.98); iz = f(iz * 0.98);
       if (movingSlowly) { ix = f(ix * SNEAK); iz = f(iz * SNEAK); }
+      // LocalPlayer.aiStep: eating and drinking slow the player to a fifth and end a sprint
+      if (this.usingItem) { ix = f(ix * f(0.2)); iz = f(iz * f(0.2)); this.sprintTrigger = 0; this.sprinting = false; }
       const len = Math.hypot(ix, iz), dxn = Math.abs(ix / len), dzn = Math.abs(iz / len), tan = dzn > dxn ? dxn / dzn : dzn / dxn, m = Math.min(len * Math.sqrt(1 + tan * tan), 1);
       ix = (ix / len) * m; iz = (iz / len) * m;
     }
@@ -356,6 +363,7 @@ export class Player {
     const jp = f(JUMP * this.jumpFactor());
     if (jp <= 1.0e-5) return;
     this.vy = Math.max(jp, this.vy);
+    this.onJump?.();
     if (this.sprinting) { const a = f(this.yaw * DEG); this.vx += -sinT(a) * 0.2; this.vz += cosT(a) * 0.2; }
   }
   private speed(): number { return this.sprinting ? WALK * 1.3 : WALK; }

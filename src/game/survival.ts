@@ -1,0 +1,386 @@
+// What makes the world a game: the player's inventory, health, hunger and air, mining with progress, block drops,
+// item pickup, damage and death. One instance lives for the page; per world state is reset by attach().
+import type { Game, Hit } from '../engine/game';
+import { F } from '../shared/stateinfo';
+import { EV_DROPS, EV_MENU } from '../sim/sim';
+import { Inventory, Items, type GameData, type ItemStack } from './items';
+import { Loot, type Rng } from './loot';
+import { Entities, type ItemEntity } from './entities';
+import { Recipes } from './recipes';
+import type { MenuHost } from './menu';
+
+export type GameMode = 'survival' | 'creative';
+/** DamageType: message id, sound and the exhaustion it causes */
+const DAMAGE: Record<string, { sound: string; exhaustion: number; bypassInvulnerable?: boolean }> = {
+  fall: { sound: 'entity.player.hurt', exhaustion: 0 }, drown: { sound: 'entity.player.hurt_drown', exhaustion: 0 }, lava: { sound: 'entity.player.hurt_on_fire', exhaustion: 0.1 },
+  in_fire: { sound: 'entity.player.hurt_on_fire', exhaustion: 0.1 }, on_fire: { sound: 'entity.player.hurt_on_fire', exhaustion: 0 }, hot_floor: { sound: 'entity.player.hurt_on_fire', exhaustion: 0.1 },
+  cactus: { sound: 'entity.player.hurt', exhaustion: 0.1 }, sweet_berry_bush: { sound: 'entity.player.hurt_sweet_berry_bush', exhaustion: 0.1 }, starve: { sound: 'entity.player.hurt', exhaustion: 0 },
+  in_wall: { sound: 'entity.player.hurt', exhaustion: 0 }, out_of_world: { sound: 'entity.player.hurt', exhaustion: 0, bypassInvulnerable: true }, generic: { sound: 'entity.player.hurt', exhaustion: 0 },
+};
+/** death.attack.<type> messages need the language file; these are the English ones for the sources that exist so far */
+const DEATH: Record<string, string> = {
+  fall: 'death.attack.fall', drown: 'death.attack.drown', lava: 'death.attack.lava', in_fire: 'death.attack.inFire', on_fire: 'death.attack.onFire', hot_floor: 'death.attack.hotFloor',
+  cactus: 'death.attack.cactus', sweet_berry_bush: 'death.attack.sweetBerryBush', starve: 'death.attack.starve', in_wall: 'death.attack.inWall', out_of_world: 'death.attack.outOfWorld', generic: 'death.attack.generic',
+};
+
+export class Survival {
+  mode: GameMode = 'survival';
+  items: Items; inv: Inventory; loot!: Loot; entities!: Entities; recipes: Recipes; host: MenuHost;
+  private rng: Rng = { nextFloat: () => Math.random(), nextInt: (n) => Math.floor(Math.random() * n) };
+  // LivingEntity / Player state
+  health = 20; food = 20; saturation = 5; exhaustion = 0; private foodTimer = 0; air = 300;
+  hurtTime = 0; hurtDuration = 0; private invulnerableTime = 0; private lastHurt = 0; dead = false; deathTime = 0; deathMessage = '';
+  fireTicks = 0; private tickCount = 0;
+  /** LivingEntity.invulnerableTime: counts down from 20 after a hit */
+  get hurtCooldown() { return this.invulnerableTime; }
+  /** health shown by the HUD blink logic (Gui.displayHealth), the game time until which hearts blink, the last health */
+  xpLevel = 0; xpProgress = 0; xpTotal = 0;
+  // MultiPlayerGameMode
+  destroying = false; destroyX = 0; destroyY = 0; destroyZ = 0; destroyFace = 0; destroyProgress = 0; private destroyTicks = 0; destroyDelay = 0; private destroyingItem: ItemStack | null = null; private destroyStart = 0;
+  constructor(private game: Game, private data: GameData) {
+    this.items = new Items(game.itemData, data.itemTags);
+    this.inv = new Inventory(this.items, () => this.creative);
+    this.recipes = new Recipes(data, this.items);
+    this.host = { items: this.items, inventory: this.inv, give: (s) => this.inv.add(s), drop: (s) => { this.throwItem(s); }, creative: () => this.creative };
+  }
+  get creative() { return this.mode === 'creative'; }
+  /** a world was opened: fresh entity list, loot tables bound to its blocks */
+  attach() {
+    const g = this.game;
+    this.loot = new Loot(this.data, g.blocks, g.info, this.items, this.rng, (x, y, z) => g.world.getState(x, y, z), g.worldgen.blockTags);
+    this.entities = new Entities(g.sim, this.items, this.rng, g.player);
+    this.entities.onPickup = (e) => { g.sounds.play('entity.item.pickup', 0.2, (Math.random() - Math.random()) * 1.4 + 2.0, [e.x, e.y, e.z]); };
+    this.reset(); this.inv.clear(); this.inv.selected = 0;
+    this.destroying = false; this.destroyDelay = 0;
+    g.player.onLand = (dist, state) => this.landed(dist, state);
+    g.player.onJump = () => this.exhaust(g.player.sprinting ? 0.2 : 0.05);
+    this.applyMode();
+  }
+  private reset() {
+    this.health = 20; this.food = 20; this.saturation = 5; this.exhaustion = 0; this.foodTimer = 0; this.air = 300;
+    this.hurtTime = 0; this.invulnerableTime = 0; this.lastHurt = 0; this.dead = false; this.deathTime = 0; this.fireTicks = 0;
+  }
+  setMode(m: GameMode) { this.mode = m; this.applyMode(); }
+  private applyMode() {
+    const p = this.game.player; if (!p) return;
+    p.mayFly = this.creative; if (!this.creative) p.flying = false;
+    this.stopDestroy();
+  }
+  save(): unknown {
+    return { mode: this.mode, inv: this.inv.toJSON(), sel: this.inv.selected, health: this.health, food: this.food, sat: this.saturation, exh: this.exhaustion, air: this.air, fire: this.fireTicks,
+      xp: [this.xpLevel, this.xpProgress, this.xpTotal], items: this.entities.save(), dead: this.dead };
+  }
+  load(o: any) {
+    if (!o) return;
+    if (o.mode === 'creative' || o.mode === 'survival') this.mode = o.mode;
+    this.inv.load(o.inv); this.inv.selected = o.sel ?? 0;
+    this.health = o.health ?? 20; this.food = o.food ?? 20; this.saturation = o.sat ?? 5; this.exhaustion = o.exh ?? 0; this.air = o.air ?? 300; this.fireTicks = o.fire ?? 0;
+    if (Array.isArray(o.xp)) [this.xpLevel, this.xpProgress, this.xpTotal] = o.xp;
+    this.entities.load(o.items);
+    if (o.dead || this.health <= 0) { this.reset(); }
+    this.applyMode();
+  }
+
+  // ---------------- food (FoodData) and health
+  exhaust(amount: number) { if (!this.creative) this.exhaustion = Math.min(this.exhaustion + amount, 40); }
+  heal(amount: number) { if (this.health > 0) this.health = Math.min(this.health + amount, 20); }
+  eat(nutrition: number, saturation: number) { this.food = Math.min(Math.max(nutrition + this.food, 0), 20); this.saturation = Math.min(Math.max(saturation + this.saturation, 0), this.food); }
+  private tickFood() {
+    if (this.exhaustion > 4) {
+      this.exhaustion -= 4;
+      if (this.saturation > 0) this.saturation = Math.max(this.saturation - 1, 0); else this.food = Math.max(this.food - 1, 0);
+    }
+    const hurt = this.health > 0 && this.health < 20;
+    if (this.saturation > 0 && hurt && this.food >= 20) {
+      if (++this.foodTimer >= 10) { const spent = Math.min(this.saturation, 6); this.heal(spent / 6); this.exhaust(spent); this.foodTimer = 0; }
+    } else if (this.food >= 18 && hurt) {
+      if (++this.foodTimer >= 80) { this.heal(1); this.exhaust(6); this.foodTimer = 0; }
+    } else if (this.food <= 0) {
+      // normal difficulty: starving stops at half a heart
+      if (++this.foodTimer >= 80) { if (this.health > 1) this.hurt('starve', 1); this.foodTimer = 0; }
+    } else this.foodTimer = 0;
+  }
+  /** LivingEntity.hurtServer and Player.actuallyHurt (no armour or effects yet) */
+  hurt(type: keyof typeof DAMAGE | string, amount: number): boolean {
+    const d = DAMAGE[type] ?? DAMAGE.generic, g = this.game;
+    if (this.dead || this.health <= 0) return false;
+    if (this.creative && !d.bypassInvulnerable) return false;
+    if (amount <= 0) return false;
+    let full = true;
+    if (this.invulnerableTime > 10) {
+      if (amount <= this.lastHurt) return false;
+      this.applyDamage(amount - this.lastHurt, d.exhaustion); this.lastHurt = amount; full = false;
+    } else {
+      this.lastHurt = amount; this.invulnerableTime = 20; this.applyDamage(amount, d.exhaustion);
+      this.hurtDuration = 10; this.hurtTime = 10;
+    }
+    const p = g.player;
+    if (this.health <= 0) this.die(type);
+    else if (full) g.sounds.play(d.sound, 1, (Math.random() - Math.random()) * 0.2 + 1.0, [p.x, p.y, p.z]);
+    return true;
+  }
+  private applyDamage(amount: number, exhaustion: number) { this.exhaust(exhaustion); this.health = Math.max(this.health - amount, 0); }
+  private die(type: string) {
+    const g = this.game, p = g.player;
+    this.dead = true; this.deathTime = 0; this.stopDestroy(); this.stopUse();
+    this.deathMessage = g.uiAssets.tr(DEATH[type] ?? DEATH.generic, 'Player');
+    g.sounds.play('entity.player.death', 1, (Math.random() - Math.random()) * 0.2 + 1.0, [p.x, p.y, p.z]);
+    // Inventory.dropAll: every stack is thrown in a random direction
+    for (let i = 0; i < this.inv.items.length; i++) { const s = this.inv.items[i]; if (!s) continue; this.inv.items[i] = null; this.throwItem(s, true); }
+    this.xpLevel = 0; this.xpProgress = 0; this.xpTotal = 0;
+    g.onDeath();
+  }
+  /** the player pressed respawn */
+  respawn() {
+    const g = this.game, p = g.player, s = g.worldSpawn;
+    this.reset();
+    if (s) p.setPos(s[0] + 0.5, s[1], s[2] + 0.5);
+    p.fallDistance = 0; p.flying = false;
+  }
+  /** Block.fallOn for the block the player landed on, then LivingEntity.causeFallDamage */
+  private landed(dist: number, state: number) {
+    const g = this.game, b = g.blocks, name = b.name(state), info = g.info;
+    let mod = 1;
+    if (name === 'hay_block' || name === 'honey_block') mod = 0.2;
+    else if (name === 'slime_block' || name === 'powder_snow' || (info.fluid[state] & 3) === 1) mod = 0;
+    else if (info.isA(name, 'BedBlock')) mod = 0.5;
+    if (name === 'farmland' && dist > 0.5 && Math.random() < dist - 0.5) g.sim.setBlock(Math.floor(g.player.x), Math.floor(g.player.y - 0.2), Math.floor(g.player.z), b.id('dirt'), 3);
+    const dmg = Math.floor((dist + 1.0e-6 - 3) * mod);
+    if (dmg <= 0 || this.creative) return;
+    const p = g.player;
+    g.sounds.play(dmg > 4 ? 'entity.player.big_fall' : 'entity.player.small_fall', 1, 1, [p.x, p.y, p.z]);
+    // LivingEntity.playBlockFallSound
+    const t = info.soundTypes[info.blockData.get(name)?.sound ?? 0];
+    if (t && !(info.flags[state] & F.AIR)) g.sounds.play(t[6], t[0] * 0.5, t[1] * 0.75, [p.x, p.y, p.z]);
+    this.hurt('fall', dmg);
+  }
+
+  // ---------------- per tick
+  tick() {
+    const g = this.game, p = g.player, info = g.info;
+    this.tickCount++;
+    this.inv.tick();
+    if (this.dead) { this.deathTime++; this.entities.tick(null, () => false); return; }
+    if (this.hurtTime > 0) this.hurtTime--;
+    if (this.invulnerableTime > 0) this.invulnerableTime--;
+    if (!this.creative) {
+      // LivingEntity.baseTick: suffocation, drowning
+      const ex = Math.floor(p.x), ey = Math.floor(p.y + p.eyeHeight), ez = Math.floor(p.z), eyeState = g.world.getState(ex, ey, ez);
+      if ((info.flags[eyeState] & F.SUFFOCATING) !== 0 && this.inWall()) this.hurt('in_wall', 1);
+      if (p.eyeInWater && g.blocks.name(eyeState) !== 'bubble_column') {
+        this.air -= 1;
+        if (this.air <= -20) { this.air = 0; this.hurt('drown', 2); }
+      } else if (this.air < 300) this.air = Math.min(this.air + 4, 300);
+      // Entity.baseTick: lava and fire
+      if (p.inLava) { this.fireTicks = Math.max(this.fireTicks, 300); if (this.hurt('lava', 4)) g.sounds.play('entity.generic.burn', 0.4, 2.0 + Math.random() * 0.4, [p.x, p.y, p.z]); }
+      if (this.fireTicks > 0) {
+        if (p.inWater) { this.fireTicks = 0; g.sounds.play('entity.generic.extinguish_fire', 0.7, 1.6 + (Math.random() - Math.random()) * 0.4, [p.x, p.y, p.z]); }
+        else { if (this.fireTicks % 20 === 0 && !p.inLava) this.hurt('on_fire', 1); this.fireTicks--; }
+      }
+      if (p.y < -64 - 64) this.hurt('out_of_world', 4);
+      this.touch();
+      this.tickFood();
+      this.movementExhaustion();
+    } else if (p.y < -64 - 64) this.hurt('out_of_world', 4);
+    // Player.aiStep: items within one block around the player (half a block above and below) are picked up
+    const b = p.box(), pick = this.health > 0 ? [b[0] - 1, b[1] - 0.5, b[2] - 1, b[3] + 1, b[4] + 0.5, b[5] + 1] : null;
+    this.entities.tick(pick, (s) => this.inv.add(s));
+    this.tickDestroy();
+    this.tickUse(g.useKeyDown);
+  }
+  /** Entity.isInWall: the eyes are inside a suffocating block's shape */
+  private inWall(): boolean {
+    const g = this.game, p = g.player, w = 0.6 * 0.8 / 2, ey = p.y + p.eyeHeight, info = g.info;
+    const x0 = p.x - w, x1 = p.x + w, y0 = ey - 5.0e-7, y1 = ey + 5.0e-7, z0 = p.z - w, z1 = p.z + w;
+    for (let x = Math.floor(x0); x <= Math.floor(x1); x++) for (let z = Math.floor(z0); z <= Math.floor(z1); z++) {
+      const y = Math.floor(ey), s = g.world.getState(x, y, z);
+      if (!(info.flags[s] & F.SUFFOCATING)) continue;
+      const a = info.shapes[info.collision[s]];
+      for (let i = 0; i < a.length; i += 6) if (x0 < x + a[i + 3] && x1 > x + a[i] && y0 < y + a[i + 4] && y1 > y + a[i + 1] && z0 < z + a[i + 5] && z1 > z + a[i + 2]) return true;
+    }
+    return false;
+  }
+  /** blocks that hurt on contact: cactus and berry bushes the box reaches into, magma underfoot */
+  private touch() {
+    const g = this.game, p = g.player, b = p.box(), E = 1e-5, blocks = g.blocks;
+    for (let x = Math.floor(b[0] + E); x <= Math.floor(b[3] - E); x++) for (let y = Math.floor(b[1] + E); y <= Math.floor(b[4] - E); y++) for (let z = Math.floor(b[2] + E); z <= Math.floor(b[5] - E); z++) {
+      const name = blocks.name(g.world.getState(x, y, z));
+      if (name === 'cactus') this.hurt('cactus', 1);
+      else if (name === 'sweet_berry_bush' && +blocks.get(g.world.getState(x, y, z), 'age')! > 0 && (Math.abs(p.x - p.ox) >= 0.003 || Math.abs(p.z - p.oz) >= 0.003)) this.hurt('sweet_berry_bush', 1);
+    }
+    // cactus pricks from the side as well: its collision box is narrower than the block
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const x = Math.floor(p.x + dx * 0.31), z = Math.floor(p.z + dz * 0.31);
+      for (let y = Math.floor(b[1] + E); y <= Math.floor(b[4] - E); y++) if (blocks.name(g.world.getState(x, y, z)) === 'cactus') this.hurt('cactus', 1);
+    }
+    if (p.onGround && !p.crouching && blocks.name(g.world.getState(Math.floor(p.x), Math.floor(p.y - 0.2), Math.floor(p.z))) === 'magma_block') this.hurt('hot_floor', 1);
+  }
+  /** Player.checkMovementStatistics: swimming and sprinting make hungry, by distance in centimetres */
+  private movementExhaustion() {
+    const p = this.game.player, dx = p.x - p.ox, dy = p.y - p.oy, dz = p.z - p.oz;
+    if (p.swimming || p.eyeInWater) { const cm = Math.round(Math.sqrt(dx * dx + dy * dy + dz * dz) * 100); if (cm > 0) this.exhaust(0.01 * cm * 0.01); }
+    else if (p.inWater) { const cm = Math.round(Math.sqrt(dx * dx + dz * dz) * 100); if (cm > 0) this.exhaust(0.01 * cm * 0.01); }
+    else if (p.onGround && p.sprinting) { const cm = Math.round(Math.sqrt(dx * dx + dz * dz) * 100); if (cm > 0) this.exhaust(0.1 * cm * 0.01); }
+  }
+
+  // ---------------- items in the world
+  /** Player.drop: thrown from the eyes, or scattered when the player dies */
+  throwItem(s: ItemStack, randomly = false): ItemEntity {
+    const p = this.game.player, DEG = Math.PI / 180;
+    let vx: number, vy: number, vz: number;
+    if (randomly) { const pow = Math.random() * 0.5, dir = Math.random() * Math.PI * 2; vx = -Math.sin(dir) * pow; vy = 0.2; vz = Math.cos(dir) * pow; }
+    else {
+      const sx = Math.sin(p.pitch * DEG), cx = Math.cos(p.pitch * DEG), sy = Math.sin(p.yaw * DEG), cy = Math.cos(p.yaw * DEG), dir = Math.random() * Math.PI * 2, pow = 0.02 * Math.random();
+      vx = -sy * cx * 0.3 + Math.cos(dir) * pow; vy = -sx * 0.3 + 0.1 + (Math.random() - Math.random()) * 0.1; vz = cy * cx * 0.3 + Math.sin(dir) * pow;
+    }
+    return this.entities.spawn(p.x, p.y + p.eyeHeight - 0.3, p.z, s, vx, vy, vz, 40);
+  }
+  /** the drop key: one item of the held stack, or the whole stack */
+  dropHeld(all: boolean) {
+    const s = this.inv.held; if (!s || this.dead) return;
+    const n = all ? s.count : 1;
+    this.throwItem(this.items.copy(s, n));
+    this.inv.shrink(this.inv.selected, n);
+    this.game.hand.swing(6);
+  }
+  /** simulation events: a block drops its items (EV_DROPS), a falling block broke (2011) */
+  onSimEvent(type: number, x: number, y: number, z: number, data: number) {
+    if (type === EV_DROPS) for (const s of this.loot.blockDrops({ state: data, x, y, z, tool: null, entity: false })) this.entities.popResource(x, y, z, s);
+    else if (type === EV_MENU) this.game.openMenu(x, y, z, data);
+    else if (type === 2011) { const item = this.game.info.blockData.get(this.game.blocks.name(data))?.item; if (item && item !== 'air') this.entities.spawn(x + 0.5, y, z + 0.5, { id: item, count: 1 }); }
+  }
+
+  // ---------------- mining (MultiPlayerGameMode and ServerPlayerGameMode)
+  /** Tool.getMiningSpeed / isCorrectForDrops for the held item */
+  private toolRule(state: number, key: 'speed' | 'correct_for_drops'): number | boolean | undefined {
+    const g = this.game, tool = g.itemData.get(this.inv.held?.id, 'tool'); if (!tool) return undefined;
+    const name = g.blocks.name(state);
+    for (const r of tool.rules ?? []) {
+      if (r[key] === undefined) continue;
+      const list: string[] = Array.isArray(r.blocks) ? r.blocks : [r.blocks];
+      if (list.some((bk) => (bk.startsWith('#') ? (g.worldgen.blockTags[bk.slice(1)] ?? g.worldgen.blockTags['minecraft:' + bk.slice(1)] ?? []).some((n: string) => n.replace(/^minecraft:/, '') === name) : bk.replace(/^minecraft:/, '') === name))) return r[key];
+    }
+    return key === 'speed' ? tool.default_mining_speed ?? 1 : false;
+  }
+  hasCorrectTool(state: number): boolean { return !(this.game.info.flags[state] & F.NEEDS_TOOL) || this.toolRule(state, 'correct_for_drops') === true; }
+  /** Player.getDestroySpeed */
+  private digSpeed(state: number): number {
+    const p = this.game.player;
+    let speed = (this.toolRule(state, 'speed') as number | undefined) ?? 1;
+    if (p.eyeInWater) speed *= 0.2; // submerged_mining_speed
+    if (!p.onGround) speed /= 5;
+    return Math.fround(speed);
+  }
+  /** BlockBehaviour.getDestroyProgress: the share of the block one tick of digging removes */
+  progressPerTick(state: number): number {
+    const hardness = this.game.info.destroySpeed[state];
+    if (hardness === -1) return 0;
+    return Math.fround(Math.fround(this.digSpeed(state) / hardness) / (this.hasCorrectTool(state) ? 30 : 100));
+  }
+  get destroyStage(): number { return this.destroying && this.destroyProgress > 0 ? Math.trunc(this.destroyProgress * 10) : -1; }
+  private sameTarget(h: Hit): boolean { return h.x === this.destroyX && h.y === this.destroyY && h.z === this.destroyZ && (this.items.same(this.inv.held, this.destroyingItem) || (!this.inv.held && !this.destroyingItem)); }
+  /** the attack key went down on a block. True when the block is gone already. */
+  startDestroy(h: Hit): boolean {
+    const g = this.game, state = g.world.getState(h.x, h.y, h.z);
+    if (this.destroying && this.sameTarget(h)) return false;
+    const air = (g.info.flags[state] & F.AIR) !== 0;
+    if (!air && this.progressPerTick(state) >= 1) { this.destroyBlock(h.x, h.y, h.z); return true; }
+    this.destroying = true; this.destroyX = h.x; this.destroyY = h.y; this.destroyZ = h.z; this.destroyFace = h.face;
+    this.destroyingItem = this.inv.held ? this.items.copy(this.inv.held) : null; this.destroyProgress = 0; this.destroyTicks = 0; this.destroyStart = g.gameTime;
+    g.effects.hitBlock(h.x, h.y, h.z, h.face, state); this.hitSound(state, h.x, h.y, h.z);
+    return false;
+  }
+  /** the attack key is held. Returns whether the arm swings. */
+  continueDestroy(h: Hit): boolean {
+    const g = this.game;
+    if (this.destroyDelay > 0) { this.destroyDelay--; return true; }
+    if (!this.destroying || !this.sameTarget(h)) { this.startDestroy(h); return true; }
+    const state = g.world.getState(h.x, h.y, h.z);
+    if (g.info.flags[state] & F.AIR) { this.destroying = false; return false; }
+    this.destroyProgress += this.progressPerTick(state); this.destroyTicks++; this.destroyFace = h.face;
+    if (this.destroyProgress >= 1) { this.destroying = false; this.destroyBlock(h.x, h.y, h.z); this.destroyProgress = 0; this.destroyTicks = 0; this.destroyDelay = 5; }
+    return true;
+  }
+  stopDestroy() { if (!this.destroying) return; this.destroying = false; this.destroyProgress = 0; this.game.hand?.resetAttackStrength(); }
+  private hitSound(state: number, x: number, y: number, z: number) {
+    const info = this.game.info, t = info.soundTypes[info.blockData.get(this.game.blocks.name(state))?.sound ?? 0];
+    if (t) this.game.sounds.play(t[5], (t[0] + 1) / 8, t[1] * 0.5, [x + 0.5, y + 0.5, z + 0.5]);
+  }
+  /** ServerPlayerGameMode.tick: a chip flies off every tick, every fourth tick the block sounds */
+  private tickDestroy() {
+    if (!this.destroying) return;
+    const g = this.game, state = g.world.getState(this.destroyX, this.destroyY, this.destroyZ);
+    if (g.info.flags[state] & F.AIR) { this.destroying = false; return; }
+    const spent = g.gameTime - this.destroyStart;
+    if (spent <= 0) return;
+    g.effects.hitBlock(this.destroyX, this.destroyY, this.destroyZ, this.destroyFace, state);
+    if (spent % 4 === 0) this.hitSound(state, this.destroyX, this.destroyY, this.destroyZ);
+  }
+  /** ServerPlayerGameMode.destroyBlock for a survival player */
+  private destroyBlock(x: number, y: number, z: number) {
+    const g = this.game, state = g.world.getState(x, y, z), info = g.info;
+    if (info.flags[state] & F.AIR) return;
+    const tool = this.inv.held ? this.items.copy(this.inv.held) : null, correct = this.hasCorrectTool(state);
+    g.playBreak(state, x, y, z);
+    const changed = g.sim.setBlock(x, y, z, g.sim.legacyBlock(info.fluid[state]), 3);
+    // ItemStack.mineBlock: tools wear down on blocks that take time to break
+    const t = g.itemData.get(this.inv.held?.id, 'tool');
+    if (t && info.destroySpeed[state] !== 0 && (t.damage_per_block ?? 1) > 0) this.damageHeld(t.damage_per_block ?? 1);
+    if (!changed || !correct) return;
+    this.exhaust(0.005);
+    const name = g.blocks.name(state);
+    // IceBlock.playerDestroy: without silk touch the ice melts into water when something is below it
+    if (name === 'ice') { const below = g.world.getState(x, y - 1, z); if ((info.flags[below] & F.SOLID) !== 0 || (info.fluid[below] & 3) !== 0) g.sim.setBlock(x, y, z, g.blocks.id('water'), 3); return; }
+    for (const s of this.loot.blockDrops({ state, x, y, z, tool, entity: true })) this.entities.popResource(x, y, z, s);
+  }
+  /** ItemStack.hurtAndBreak for the held item */
+  damageHeld(amount: number) {
+    const s = this.inv.held; if (!s || this.creative || !this.items.damageable(s)) return;
+    s.damage = (s.damage ?? 0) + amount;
+    if (s.damage >= this.items.maxDamage(s.id)) {
+      const p = this.game.player;
+      this.inv.items[this.inv.selected] = null;
+      this.game.sounds.play(this.game.itemData.get(s.id, 'break_sound') ?? 'entity.item.break', 0.8, 0.8 + Math.random() * 0.4, [p.x, p.y, p.z]);
+    }
+  }
+  // ---------------- using items (LivingEntity.startUsingItem, Consumable)
+  /** ticks left of the item use in progress (0: none) and its full length */
+  useRemaining = 0; useTotal = 0; private useItem: ItemStack | null = null;
+  /** Item.use for the held item: food starts to be eaten when the player is hungry (or the food can always be eaten) */
+  startUse(): boolean {
+    const g = this.game, s = this.inv.held; if (!s || this.dead || this.useRemaining > 0) return false;
+    const c = g.itemData.get(s.id, 'consumable'), food = g.itemData.get(s.id, 'food');
+    if (!c) return false;
+    if (food && !(food.can_always_eat || this.creative || this.food < 20)) return false;
+    const ticks = Math.trunc(Math.fround(c.consume_seconds ?? 1.6) * 20);
+    if (ticks <= 0) { this.finishUse(s); return true; }
+    this.useRemaining = this.useTotal = ticks; this.useItem = s; g.player.usingItem = true;
+    return true;
+  }
+  stopUse() { this.useRemaining = 0; this.useItem = null; if (this.game.player) this.game.player.usingItem = false; }
+  private consumeEffects(s: ItemStack) {
+    const g = this.game, p = g.player, c = g.itemData.get(s.id, 'consumable') ?? {}, drink = c.animation === 'drink';
+    const sound = (typeof c.sound === 'string' ? c.sound : c.sound?.sound_id ?? 'entity.generic.eat').replace(/^minecraft:/, '');
+    g.sounds.play(sound, drink ? 0.5 : Math.random() < 0.5 ? 0.5 : 1.0, drink ? 0.9 + Math.random() * 0.1 : 1.0 + 0.2 * (Math.random() - Math.random()), [p.x, p.y + p.eyeHeight, p.z]);
+  }
+  /** LivingEntity.updatingUsingItem, once per tick while the use key is held */
+  private tickUse(keyDown: boolean) {
+    if (this.useRemaining <= 0) return;
+    const s = this.inv.held, g = this.game;
+    if (!keyDown || !s || !this.useItem || s.id !== this.useItem.id) { this.stopUse(); return; }
+    // Consumable.shouldEmitParticlesAndSounds: every fourth tick after the first fifth of the meal
+    if (this.useTotal - this.useRemaining > Math.trunc(this.useTotal * 0.21875) && this.useRemaining % 4 === 0) this.consumeEffects(s);
+    if (--this.useRemaining === 0) { this.finishUse(s); this.stopUse(); g.hand.itemUsed(); }
+  }
+  /** Consumable.onConsume and FoodProperties.onConsume */
+  private finishUse(s: ItemStack) {
+    const g = this.game, p = g.player, food = g.itemData.get(s.id, 'food'), rest = g.itemData.get(s.id, 'use_remainder');
+    this.consumeEffects(s);
+    if (food) { this.eat(food.nutrition ?? 0, food.saturation ?? 0); g.sounds.play('entity.player.burp', 0.5, 0.9 + Math.random() * 0.1, [p.x, p.y, p.z]); }
+    if (this.creative) return;
+    this.inv.shrink(this.inv.selected, 1);
+    if (rest?.id) { const r: ItemStack = { id: String(rest.id).replace(/^minecraft:/, ''), count: rest.count ?? 1 }; if (!this.inv.held) this.inv.items[this.inv.selected] = r; else { this.inv.add(r); if (r.count > 0) this.throwItem(r); } }
+  }
+  /** an item of the held stack was used up (placing a block, eating) */
+  consumeHeld(n = 1) { if (!this.creative) this.inv.shrink(this.inv.selected, n); }
+}

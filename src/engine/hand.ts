@@ -46,7 +46,8 @@ class Pose {
 }
 
 interface GQuad { p: number[]; uv: number[]; n: number[]; rgb: number[]; }
-interface GPart { quads: GQuad[]; fp: DisplayTransform | null; shift: number[] | null; }
+interface GPart { quads: GQuad[]; fp: DisplayTransform | null; gnd: DisplayTransform | null; shift: number[] | null; }
+const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 
 /** ModelPart.Cube: the six polygons of a box with the usual box unwrap, positions in model units (1/16 block) */
 function cube(texU: number, texV: number, x: number, y: number, z: number, w: number, h: number, d: number, grow: number, texW: number, texH: number): GQuad[] {
@@ -191,7 +192,9 @@ export class Hand {
       }
       // special models keep the display transform of blocks when their base model has none
       const fp = model.fp ?? (model.elements.length || (model.layers && model.layers.length) ? null : { r: [0, 45, 0], t: [0, 0, 0], s: [0.4, 0.4, 0.4] });
-      g.push({ quads, fp, shift: part.shift });
+      // dropped items: special models lie like blocks do
+      const gnd = model.gnd ?? (model.elements.length || (model.layers && model.layers.length) ? null : { r: [0, 0, 0], t: [0, 3, 0], s: [0.25, 0.25, 0.25] });
+      g.push({ quads, fp, gnd, shift: part.shift });
     }
     this.geo.set(id, g); return g;
   }
@@ -210,6 +213,41 @@ export class Hand {
       }
     }
   }
+  private bounds = new Map<string, [number, number]>();
+  private applyDisplay(d: DisplayTransform | null) { const P = this.pose; if (d) { P.translate(clamp(d.t[0] / 16, -5, 5), clamp(d.t[1] / 16, -5, 5), clamp(d.t[2] / 16, -5, 5)); P.rotate(0, d.r[0]); P.rotate(1, d.r[1]); P.rotate(2, d.r[2]); P.scale(d.s[0], d.s[1], d.s[2]); } }
+  /** ItemStackRenderState.getModelBoundingBox for the ground transform: lowest point and depth of the model */
+  private groundBounds(id: string): [number, number] {
+    let b = this.bounds.get(id); if (b) return b;
+    let y0 = Infinity, z0 = Infinity, z1 = -Infinity; const P = this.pose, keep = P.m;
+    for (const part of this.parts(id)) {
+      P.reset(); this.applyDisplay(part.gnd); P.translate(-0.5, -0.5, -0.5); if (part.shift) P.translate(part.shift[0], part.shift[1], part.shift[2]);
+      const m = P.m;
+      for (const q of part.quads) for (let k = 0; k < 4; k++) { const x = q.p[k * 3], y = q.p[k * 3 + 1], z = q.p[k * 3 + 2], wy = m[1] * x + m[5] * y + m[9] * z + m[13], wz = m[2] * x + m[6] * y + m[10] * z + m[14]; y0 = Math.min(y0, wy); z0 = Math.min(z0, wz); z1 = Math.max(z1, wz); }
+    }
+    P.m = keep;
+    b = [y0 === Infinity ? 0 : y0, z1 > z0 ? z1 - z0 : 0]; this.bounds.set(id, b); return b;
+  }
+  /**
+   * ItemEntityRenderer: a dropped stack at a camera relative position, bobbing and spinning. `age` is the entity age in
+   * ticks including the partial tick, `copies` how many models the stack shows.
+   */
+  emitDropped(out: DynBatch, id: string, copies: number, x: number, y: number, z: number, age: number, bobOffs: number, light: number) {
+    const P = this.pose, lw = lightWord(light), [minY, depth] = this.groundBounds(id), parts = this.parts(id);
+    P.reset(); P.translate(x, y + Math.sin(age / 10 + bobOffs) * 0.1 + 0.1 - minY + 0.0625, z);
+    P.rotate(1, ((age / 20 + bobOffs) * 180) / Math.PI);
+    const draw = () => { for (const part of parts) { P.push(); this.applyDisplay(part.gnd); P.translate(-0.5, -0.5, -0.5); if (part.shift) P.translate(part.shift[0], part.shift[1], part.shift[2]); this.emit(out, part.quads, IDENTITY, lw); P.pop(); } };
+    // the extra copies sit at offsets that only depend on the item
+    let seed = 0; for (let i = 0; i < id.length; i++) seed = (Math.imul(seed, 31) + id.charCodeAt(i)) | 0;
+    const rnd = () => { seed = (Math.imul(seed, 1103515245) + 12345) | 0; return ((seed >>> 8) & 0xffff) / 65536; };
+    if (depth > 0.0625) {
+      draw();
+      for (let i = 1; i < copies; i++) { P.push(); P.translate((rnd() * 2 - 1) * 0.15, (rnd() * 2 - 1) * 0.15, (rnd() * 2 - 1) * 0.15); draw(); P.pop(); }
+    } else {
+      const off = depth * 1.5;
+      P.translate(0, 0, -((off * (copies - 1)) / 2)); draw(); P.translate(0, 0, off);
+      for (let i = 1; i < copies; i++) { P.push(); P.translate((rnd() * 2 - 1) * 0.15 * 0.5, (rnd() * 2 - 1) * 0.15 * 0.5, 0); draw(); P.pop(); P.translate(0, 0, off); }
+    }
+  }
   /** SwingState.getAnimation */
   private attack(partial: number): number { return this.anim >= this.oAnim ? this.oAnim + (this.anim - this.oAnim) * partial : this.oAnim + (this.anim + 1 - this.oAnim) * partial; }
 
@@ -217,7 +255,7 @@ export class Hand {
    * Fills the batches for one frame. `view` is the camera rotation (world to view, without view bobbing), `bob` the view
    * bobbing matrix or null, `light` the packed world light at the player's eyes.
    */
-  build(partial: number, view: Mat, bob: Mat | null, pitch: number, yaw: number, light: number) {
+  build(partial: number, view: Mat, bob: Mat | null, pitch: number, yaw: number, light: number, use: number[] | null = null) {
     this.items.reset(); this.skin.reset();
     const P = this.pose, lw = lightWord(light); P.reset();
     if (bob) P.mul(bob);
@@ -239,9 +277,16 @@ export class Hand {
       this.emit(this.skin, ARM, view, lw);
       return;
     }
+    if (use) {
+      // applyEatTransform: the item comes up to the mouth and bobs while it is eaten
+      const left = use[0] - partial + 1, prog = left / use[1];
+      if (prog < 0.8) P.translate(0, Math.abs(Math.cos((left / 4) * Math.PI) * 0.1), 0);
+      const pow = 1 - Math.pow(prog, 27);
+      P.translate(pow * 0.6, pow * -0.5, 0); P.rotate(1, pow * 90); P.rotate(0, pow * 10); P.rotate(2, pow * 30);
+    }
     // applyItemArmTransform, swingArm (translation, then applyItemArmAttackTransform)
     P.translate(0.56, -0.52 + inv * -0.6, -0.72);
-    if (this.swingDur >= 0 || attack > 0) {
+    if (!use && (this.swingDur >= 0 || attack > 0)) {
       P.translate(-0.4 * Math.sin(sq * Math.PI), 0.2 * Math.sin(sq * Math.PI * 2), -0.2 * Math.sin(attack * Math.PI));
       P.rotate(1, 45 + Math.sin(attack * attack * Math.PI) * -20);
       const xz = Math.sin(sq * Math.PI);
