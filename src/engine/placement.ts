@@ -1,9 +1,11 @@
 // Block placement states (Block.getStateForPlacement) and neighbour shape updates for the common block classes.
 import type { Blocks } from '../shared/blocks';
 import { StateInfo, F, DIRS, OPP } from '../shared/stateinfo';
+import type { Rules, Reader } from '../gen/feat/rules';
+import type { ShapeUpdater } from '../gen/feat/shape';
 
 export interface PlaceCtx { x: number; y: number; z: number; face: number; hx: number; hy: number; hz: number; yaw: number; pitch: number; sneaking: boolean; }
-export interface LevelRW { getState(x: number, y: number, z: number): number; setState(x: number, y: number, z: number, s: number): boolean; }
+export interface LevelRW { getState(x: number, y: number, z: number): number; setState(x: number, y: number, z: number, s: number): boolean; /** raw brightness (max of sky and block light) */ rawLight?(x: number, y: number, z: number): number; }
 const DIRN = ['down', 'up', 'north', 'south', 'west', 'east'];
 const HORIZ = ['south', 'west', 'north', 'east']; // Direction.fromYRot order
 const H2D: Record<string, number> = { north: 2, south: 3, west: 4, east: 5 };
@@ -13,8 +15,11 @@ const OPPN: Record<string, string> = { north: 'south', south: 'north', west: 'ea
 
 export class Placement {
   private tags: Record<string, Uint8Array> = {};
-  constructor(private blocks: Blocks, private info: StateInfo, private level: LevelRW, blockTags: Record<string, string[]>) {
-    for (const t of ['fences', 'wooden_fences', 'walls', 'fence_gates', 'leaves', 'dirt', 'sand', 'snow', 'replaceable', 'stairs', 'slabs', 'supports_vegetation', 'bamboo_plantable_on', 'substrate_overworld']) this.tags[t] = blocks.stateSet(blockTags['minecraft:' + t] ?? []);
+  private reader: Reader;
+  /** rules and shapes are the shared ports of BlockState.canSurvive and updateShape that world generation and the simulation use */
+  constructor(private blocks: Blocks, private info: StateInfo, private level: LevelRW, blockTags: Record<string, string[]>, private rules: Rules, private shapes: ShapeUpdater) {
+    for (const t of ['walls', 'snow']) this.tags[t] = blocks.stateSet(blockTags['minecraft:' + t] ?? []);
+    this.reader = { get: (x, y, z) => level.getState(x, y, z), light: level.rawLight ? (x, y, z) => level.rawLight!(x, y, z) : undefined };
   }
   private is(block: string, cls: string) { return this.info.isA(block, cls); }
   private horizontal(yaw: number): string { return HORIZ[Math.floor(yaw / 90 + 0.5) & 3]; }
@@ -39,7 +44,7 @@ export class Placement {
       s = b.with(s, 'type', c.face !== 0 && (c.face === 1 || !upperHalf) ? 'bottom' : 'top');
     } else if (this.is(block, 'StairBlock')) {
       s = b.with(b.with(s, 'facing', hfacing), 'half', c.face !== 0 && (c.face === 1 || !upperHalf) ? 'bottom' : 'top');
-      s = b.with(s, 'shape', this.stairShape(s, c.x, c.y, c.z));
+      s = b.with(s, 'shape', this.shapes.stairShape(s, c.x, c.y, c.z, this.reader));
     } else if (this.is(block, 'RotatedPillarBlock')) {
       s = b.with(s, 'axis', c.face < 2 ? 'y' : c.face < 4 ? 'z' : 'x');
     } else if (this.is(block, 'TrapDoorBlock')) {
@@ -119,59 +124,18 @@ export class Placement {
     }
     return 'right';
   }
-  /** StairBlock.getStairsShape */
-  private stairShape(s: number, x: number, y: number, z: number): string {
-    const b = this.blocks, facing = b.get(s, 'facing')!, half = b.get(s, 'half')!, lvl = this.level;
-    const isStair = (t: number) => this.is(b.name(t), 'StairBlock');
-    const canTake = (dir: string) => { const d = DIRS[H2D[dir]], t = lvl.getState(x + d[0], y, z + d[2]); return !isStair(t) || b.get(t, 'facing') !== facing || b.get(t, 'half') !== half; };
-    const fd = DIRS[H2D[facing]], front = lvl.getState(x + fd[0], y, z + fd[2]);
-    if (isStair(front) && b.get(front, 'half') === half) {
-      const ff = b.get(front, 'facing')!;
-      if ((ff === 'north' || ff === 'south') !== (facing === 'north' || facing === 'south') && canTake(OPPN[ff])) return ff === CCW[facing] ? 'outer_left' : 'outer_right';
-    }
-    const back = lvl.getState(x - fd[0], y, z - fd[2]);
-    if (isStair(back) && b.get(back, 'half') === half) {
-      const bf = b.get(back, 'facing')!;
-      if ((bf === 'north' || bf === 'south') !== (facing === 'north' || facing === 'south') && canTake(bf)) return bf === CCW[facing] ? 'inner_left' : 'inner_right';
-    }
-    return 'straight';
-  }
-  private connects(self: string, n: number, dir: number): boolean {
-    const b = this.blocks, name = b.name(n), info = this.info;
-    const exception = this.tags.leaves[n] === 1 || name === 'barrier' || name === 'carved_pumpkin' || name === 'jack_o_lantern' || name === 'melon' || name === 'pumpkin' || this.is(name, 'ShulkerBoxBlock');
-    const sturdyFace = this.sturdy(n, OPP[dir]);
-    if (this.is(self, 'FenceBlock')) {
-      const sameFence = this.tags.fences[n] === 1 && (this.tags.wooden_fences[n] === 1) === (this.tags.wooden_fences[b.id(self)] === 1);
-      const gate = this.is(name, 'FenceGateBlock') && ((b.get(n, 'facing') === 'north' || b.get(n, 'facing') === 'south') === (dir >= 4));
-      return (!exception && sturdyFace) || sameFence || gate;
-    }
-    if (this.is(self, 'IronBarsBlock')) return (!exception && sturdyFace) || this.is(name, 'IronBarsBlock') || this.tags.walls[n] === 1;
-    if (this.is(self, 'WallBlock')) {
-      const gate = this.is(name, 'FenceGateBlock') && ((b.get(n, 'facing') === 'north' || b.get(n, 'facing') === 'south') === (dir >= 4));
-      return this.tags.walls[n] === 1 || (!exception && sturdyFace) || this.is(name, 'IronBarsBlock') || gate;
-    }
-    void info;
-    return false;
-  }
-  /** recompute the neighbour dependent properties of a state at a position (updateShape from all sides) */
+  /** the neighbour dependent properties that getStateForPlacement computes for connecting blocks */
   shapeAll(s: number, x: number, y: number, z: number): number {
     const b = this.blocks, name = b.name(s), lvl = this.level;
     if (this.is(name, 'CrossCollisionBlock')) {
-      for (let d = 2; d < 6; d++) { const o = DIRS[d]; s = b.with(s, DIRN[d], this.connects(name, lvl.getState(x + o[0], y, z + o[2]), d) ? 'true' : 'false'); }
+      // fences and panes: every side like updateShape computes it
+      for (let d = 2; d < 6; d++) { const o = DIRS[d]; s = this.shapes.update(s, x, y, z, d, lvl.getState(x + o[0], y, z + o[2]), this.reader, null, null); }
     } else if (this.is(name, 'WallBlock')) {
-      const above = lvl.getState(x, y + 1, z), aboveFull = this.sturdy(above, 0), aboveShape = this.info.shapes[this.info.collision[above]];
-      const con: boolean[] = [];
-      for (let d = 2; d < 6; d++) { const o = DIRS[d]; con[d] = this.connects(name, lvl.getState(x + o[0], y, z + o[2]), d); }
-      // a side is tall when the block above covers the wall arm (approximated by a full or wall block above)
-      const coversSide = (d: number) => { if (aboveFull) return true; if (this.tags.walls[above] === 1) return b.get(above, DIRN[d]) !== 'none'; for (let k = 0; k < aboveShape.length; k += 6) if (aboveShape[k + 1] <= 0 && aboveShape[k] <= 0.3125 && aboveShape[k + 3] >= 0.6875 && aboveShape[k + 2] <= 0.3125 && aboveShape[k + 5] >= 0.6875) return d < 0; return false; };
-      for (let d = 2; d < 6; d++) s = b.with(s, DIRN[d], con[d] ? (coversSide(d) ? 'tall' : 'low') : 'none');
-      const n = con[2], so = con[3], w = con[4], e = con[5];
-      let up = !((n && so && !w && !e) || (!n && !so && w && e));
-      if (!up) { const an = this.tags.walls[above] === 1 && b.get(above, 'up') === 'true'; up = an || (above !== 0 && !aboveFull && this.sturdy(above, 0, 1)); }
-      if (!n && !so && !w && !e) up = true;
-      s = b.with(s, 'up', up ? 'true' : 'false');
+      const con = [false, false, false, false, false, false];
+      for (let d = 2; d < 6; d++) { const o = DIRS[d]; con[d] = this.shapes.wallConnects(lvl.getState(x + o[0], y, z + o[2]), OPP[d]); }
+      s = this.shapes.wallState(s, lvl.getState(x, y + 1, z), con);
     } else if (this.is(name, 'StairBlock')) {
-      s = b.with(s, 'shape', this.stairShape(s, x, y, z));
+      s = b.with(s, 'shape', this.shapes.stairShape(s, x, y, z, this.reader));
     } else if (this.is(name, 'SnowyBlock')) {
       const above = lvl.getState(x, y + 1, z); s = b.with(s, 'snowy', this.tags.snow[above] === 1 ? 'true' : 'false');
     } else if (this.is(name, 'FenceGateBlock')) {
@@ -180,54 +144,6 @@ export class Placement {
     }
     return s;
   }
-  /** BlockState.canSurvive for blocks that need support */
-  canSurvive(s: number, x: number, y: number, z: number): boolean {
-    const b = this.blocks, name = b.name(s), lvl = this.level, below = lvl.getState(x, y - 1, z);
-    if (this.is(name, 'DoublePlantBlock') && b.get(s, 'half') === 'upper') return b.name(below) === name && b.get(below, 'half') === 'lower';
-    if (this.is(name, 'VegetationBlock')) {
-      if (this.is(name, 'SeagrassBlock') || name === 'kelp' || name === 'kelp_plant' || this.is(name, 'TallSeagrassBlock')) return this.sturdy(below, 1) && b.name(below) !== 'magma_block';
-      if (name === 'lily_pad') { const f = this.info.fluid[below]; return ((f & 3) === 1 && (f & 4) !== 0) || b.name(below) === 'ice' || b.name(below) === 'frosted_ice'; }
-      if (this.is(name, 'MushroomBlock')) return (this.info.flags[below] & F.SOLID_RENDER) !== 0;
-      if (this.is(name, 'CropBlock') || this.is(name, 'StemBlock') || this.is(name, 'AttachedStemBlock')) return b.name(below) === 'farmland';
-      if (this.is(name, 'DryVegetationBlock') || name === 'dead_bush') return this.tags.sand[below] === 1 || this.tags.dirt[below] === 1 || b.name(below).includes('terracotta') || b.name(below) === 'farmland';
-      if (this.is(name, 'NetherFungusBlock') || this.is(name, 'NetherRootsBlock') || name === 'nether_sprouts') return this.tags.dirt[below] === 1 || b.name(below).endsWith('nylium') || b.name(below) === 'soul_soil' || b.name(below) === 'farmland';
-      return this.tags.dirt[below] === 1 || b.name(below) === 'farmland';
-    }
-    if (this.is(name, 'WallTorchBlock') || this.is(name, 'RedstoneWallTorchBlock') || this.is(name, 'LadderBlock')) { const f = H2D[b.get(s, 'facing')!], d = DIRS[OPP[f]]; return this.sturdy(lvl.getState(x + d[0], y, z + d[2]), f); }
-    if (this.is(name, 'BaseTorchBlock')) return this.sturdy(below, 1, 1);
-    if (this.is(name, 'FaceAttachedHorizontalDirectionalBlock')) {
-      const fc = b.get(s, 'face'); if (fc === 'floor') return this.sturdy(below, 1); if (fc === 'ceiling') return this.sturdy(lvl.getState(x, y + 1, z), 0);
-      const f = H2D[b.get(s, 'facing')!], d = DIRS[OPP[f]]; return this.sturdy(lvl.getState(x + d[0], y, z + d[2]), f);
-    }
-    if (this.is(name, 'CarpetBlock')) return below !== 0;
-    if (this.is(name, 'BasePressurePlateBlock') || this.is(name, 'BaseRailBlock') || this.is(name, 'RedstoneWireBlock') || this.is(name, 'DiodeBlock')) return this.sturdy(below, 1, 2) || this.sturdy(below, 1);
-    if (this.is(name, 'SnowLayerBlock')) { const n = b.name(below); if (n === 'ice' || n === 'packed_ice' || n === 'barrier') return false; return this.sturdy(below, 1) || (n === 'snow' && b.get(below, 'layers') === '8') || this.tags.leaves[below] === 1; }
-    if (this.is(name, 'DoorBlock')) return b.get(s, 'half') === 'lower' ? this.sturdy(below, 1) : b.name(below) === name;
-    if (this.is(name, 'CactusBlock')) { for (let d = 2; d < 6; d++) { const o = DIRS[d], n = lvl.getState(x + o[0], y, z + o[2]); if (this.info.flags[n] & F.SOLID || (this.info.fluid[n] & 3) === 2) return false; } return (b.name(below) === 'cactus' || this.tags.sand[below] === 1) && (this.info.fluid[lvl.getState(x, y + 1, z)] & 3) === 0; }
-    if (this.is(name, 'SugarCaneBlock')) {
-      if (b.name(below) === name) return true;
-      if (!(this.tags.dirt[below] === 1 || this.tags.sand[below] === 1)) return false;
-      for (let d = 2; d < 6; d++) { const o = DIRS[d], n = lvl.getState(x + o[0], y - 1, z + o[2]); if ((this.info.fluid[n] & 3) === 1 || b.name(n) === 'frosted_ice') return true; }
-      return false;
-    }
-    if (this.is(name, 'LanternBlock')) return b.get(s, 'hanging') === 'true' ? this.sturdy(lvl.getState(x, y + 1, z), 0, 1) : this.sturdy(below, 1, 1);
-    return true;
-  }
-  /** after a block changed: update shapes of the six neighbours and break the ones that lost their support. Returns changed positions. */
-  neighborsChanged(x: number, y: number, z: number, depth = 0): void {
-    const b = this.blocks, lvl = this.level;
-    for (let d = 0; d < 6; d++) {
-      const o = DIRS[d], nx = x + o[0], ny = y + o[1], nz = z + o[2], s = lvl.getState(nx, ny, nz);
-      if (s === 0) continue;
-      const name = b.name(s); let t = s;
-      if (!this.canSurvive(s, nx, ny, nz)) t = this.info.fluid[s] & 1 && b.hasProp(s, 'waterlogged') && b.get(s, 'waterlogged') === 'true' ? b.id('water') : 0;
-      else if ((this.is(name, 'DoorBlock') || this.is(name, 'DoublePlantBlock')) && d < 2) {
-        // the other half is gone
-        const other = lvl.getState(nx, ny + (b.get(s, 'half') === 'lower' ? 1 : -1), nz); if (b.name(other) !== name) t = 0;
-      } else if (this.is(name, 'AbstractBedBlock') && d >= 2) {
-        const f = DIRS[H2D[b.get(s, 'facing')!]], sg = b.get(s, 'part') === 'foot' ? 1 : -1; if (b.name(lvl.getState(nx + f[0] * sg, ny, nz + f[2] * sg)) !== name) t = 0;
-      } else t = this.shapeAll(s, nx, ny, nz);
-      if (t !== s && lvl.setState(nx, ny, nz, t) && depth < 24) this.neighborsChanged(nx, ny, nz, depth + 1);
-    }
-  }
+  /** BlockState.canSurvive */
+  canSurvive(s: number, x: number, y: number, z: number): boolean { return this.rules.canSurvive(s, x, y, z, this.reader); }
 }

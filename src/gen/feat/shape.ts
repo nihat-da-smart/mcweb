@@ -236,6 +236,16 @@ export class ShapeUpdater {
         if (c.d < 2) return sup();
         return b.with(c.s, DIRN[c.d], String((!isException(c.ns) && sturdy(c.ns, OPP[c.d])) || isA(c.ns, 'IronBarsBlock') || tag('walls')[c.ns] === 1));
       },
+      StairBlock: (c, sup) => { wl(c); return c.d >= 2 ? b.with(c.s, 'shape', this.stairShape(c.s, c.x, c.y, c.z, c.R)) : sup(); },
+      WallBlock: (c, sup) => {
+        wl(c);
+        if (c.d === DOWN) return sup();
+        // topUpdate keeps the sides, sideUpdate recomputes the one that changed
+        const con = [false, false, false, false, false, false];
+        for (let d = 2; d < 6; d++) con[d] = get(c.s, DIRN[d]) !== 'none';
+        if (c.d >= 2) con[c.d] = this.wallConnects(c.ns, OPP[c.d]);
+        return this.wallState(c.s, c.d === UP ? c.ns : c.R.get(c.x, c.y + 1, c.z), con);
+      },
       FenceGateBlock: (c, sup) => {
         if (CLOCKWISE[facing(c.s)] >> 1 !== c.d >> 1 || c.d < 2) return sup();
         const o = OPP[c.d], other = c.R.get(c.x + DX[o], c.y, c.z + DZ[o]);
@@ -255,12 +265,72 @@ export class ShapeUpdater {
       BarrierBlock: waterlogOnly, BaseRailBlock: waterlogOnly, CandleBlock: waterlogOnly, ChainBlock: waterlogOnly, ConduitBlock: waterlogOnly, CopperGolemStatueBlock: waterlogOnly,
       DecoratedPotBlock: waterlogOnly, DriedGhastBlock: waterlogOnly, EnderChestBlock: waterlogOnly, HeavyCoreBlock: waterlogOnly, LightBlock: waterlogOnly, LightningRodBlock: waterlogOnly,
       SculkSensorBlock: waterlogOnly, SculkShriekerBlock: waterlogOnly, ShelfBlock: waterlogOnly, SignBlock: waterlogOnly, SlabBlock: waterlogOnly, TrapDoorBlock: waterlogOnly,
-      WaterloggedTransparentBlock: waterlogOnly, ChestBlock: waterlogOnly, StairBlock: waterlogOnly, WallBlock: waterlogOnly,
+      WaterloggedTransparentBlock: waterlogOnly, ChestBlock: waterlogOnly,
     };
     for (let i = 0; i < b.names.length; i++) {
       const cls = info.blockData.get(b.names[i])?.cls ?? [];
       this.handlers.push(cls.filter((c) => H[c] !== undefined).map((c) => H[c]));
     }
+  }
+  /** StairBlock.getStairsShape */
+  stairShape(s: number, x: number, y: number, z: number, R: Reader): string {
+    const b = this.blocks, sb = b.stateBlock, info = this.info, f = DIR[b.get(s, 'facing')!], half = b.get(s, 'half');
+    const stairs = (t: number) => info.isA(b.names[sb[t]], 'StairBlock');
+    const ccw = CLOCKWISE[CLOCKWISE[CLOCKWISE[f]]];
+    // canTakeShape: no stair with our facing and half in that direction
+    const canTake = (d: number) => { const t = R.get(x + DX[d], y, z + DZ[d]); return !stairs(t) || b.get(t, 'facing') !== b.get(s, 'facing') || b.get(t, 'half') !== half; };
+    const behind = R.get(x + DX[f], y, z + DZ[f]);
+    if (stairs(behind) && b.get(behind, 'half') === half) {
+      const bf = DIR[b.get(behind, 'facing')!];
+      if (bf >> 1 !== f >> 1 && canTake(OPP[bf])) return bf === ccw ? 'outer_left' : 'outer_right';
+    }
+    const front = R.get(x - DX[f], y, z - DZ[f]);
+    if (stairs(front) && b.get(front, 'half') === half) {
+      const ff = DIR[b.get(front, 'facing')!];
+      if (ff >> 1 !== f >> 1 && canTake(ff)) return ff === ccw ? 'inner_left' : 'inner_right';
+    }
+    return 'straight';
+  }
+  /** WallBlock.connectsTo for the neighbour `ns`; `dir` points from the neighbour to the wall */
+  wallConnects(ns: number, dir: number): boolean {
+    const b = this.blocks, info = this.info, n = b.names[b.stateBlock[ns]], isA = (cls: string) => info.isA(n, cls);
+    const exception = isA('LeavesBlock') || n === 'barrier' || n === 'carved_pumpkin' || n === 'jack_o_lantern' || n === 'melon' || n === 'pumpkin' || this.rules.tag('shulker_boxes')[ns] === 1;
+    const gate = isA('FenceGateBlock') && CLOCKWISE[DIR[b.get(ns, 'facing')!]] >> 1 === CLOCKWISE[dir] >> 1;
+    return this.rules.tag('walls')[ns] === 1 || (!exception && ((info.sturdy[ns] >> dir) & 1) === 1) || isA('IronBarsBlock') || gate;
+  }
+  /** whether the bottom face of a collision shape covers the rectangle (x0, z0)-(x1, z1), given in sixteenths (WallBlock.isCovered) */
+  private bottomCovers(shape: number, x0: number, z0: number, x1: number, z1: number): boolean {
+    const boxes = this.info.shapes[shape]; if (!boxes || !boxes.length) return false;
+    const xs = [x0 / 16, x1 / 16], zs = [z0 / 16, z1 / 16], low: number[] = [];
+    for (let i = 0; i < boxes.length; i += 6) if (boxes[i + 1] <= 1.0e-7 && boxes[i + 4] > 1.0e-7) { low.push(i); xs.push(boxes[i], boxes[i + 3]); zs.push(boxes[i + 2], boxes[i + 5]); }
+    xs.sort((p, q) => p - q); zs.sort((p, q) => p - q);
+    for (let i = 0; i + 1 < xs.length; i++) for (let k = 0; k + 1 < zs.length; k++) {
+      const cx = (xs[i] + xs[i + 1]) / 2, cz = (zs[k] + zs[k + 1]) / 2;
+      if (xs[i] === xs[i + 1] || zs[k] === zs[k + 1] || cx < x0 / 16 || cx > x1 / 16 || cz < z0 / 16 || cz > z1 / 16) continue;
+      let inside = false;
+      for (const j of low) if (cx > boxes[j] && cx < boxes[j + 3] && cz > boxes[j + 2] && cz < boxes[j + 5]) { inside = true; break; }
+      if (!inside) return false;
+    }
+    return true;
+  }
+  /** WallBlock.updateShape(level, state, topPos, topNeighbour, north, east, south, west): con is indexed by direction */
+  wallState(s: number, above: number, con: boolean[]): number {
+    const b = this.blocks, shape = this.info.collision[above];
+    // TEST_SHAPES_WALL per direction and TEST_SHAPE_POST
+    const T = [null, null, [7, 0, 9, 9], [7, 7, 9, 16], [0, 7, 9, 9], [7, 7, 16, 9]] as (number[] | null)[];
+    const side = ['', '', '', '', '', ''];
+    for (let d = 2; d < 6; d++) { const t = T[d]!; side[d] = con[d] ? (this.bottomCovers(shape, t[0], t[1], t[2], t[3]) ? 'tall' : 'low') : 'none'; s = b.with(s, DIRN[d], side[d]); }
+    // shouldRaisePost
+    let up: boolean;
+    const an = b.names[b.stateBlock[above]];
+    if (this.info.isA(an, 'WallBlock') && b.get(above, 'up') === 'true') up = true;
+    else {
+      const nN = side[2] === 'none', sN = side[3] === 'none', wN = side[4] === 'none', eN = side[5] === 'none';
+      if ((nN && sN && wN && eN) || nN !== sN || wN !== eN) up = true;
+      else if ((side[2] === 'tall' && side[3] === 'tall') || (side[5] === 'tall' && side[4] === 'tall')) up = false;
+      else up = this.rules.tag('wall_post_override')[above] === 1 || this.bottomCovers(shape, 7, 7, 9, 9);
+    }
+    return b.with(s, 'up', String(up));
   }
   /** VineBlock.getUpdatedState: drops the faces that lost their support */
   vineState(s: number, x: number, y: number, z: number, R: Reader): number {

@@ -112,6 +112,37 @@ export class Rules {
         return false;
       },
       StandingSignBlock: (s, x, y, z, L) => (info_.flags[L.get(x, y - 1, z)] & F.SOLID) !== 0,
+      BannerBlock: (s, x, y, z, L) => (info_.flags[L.get(x, y - 1, z)] & F.SOLID) !== 0,
+      CandleCakeBlock: (s, x, y, z, L) => (info_.flags[L.get(x, y - 1, z)] & F.SOLID) !== 0,
+      // signs and banners on a wall need a solid block behind them
+      WallSignBlock: (s, x, y, z, L) => { const d = DIR[b.get(s, 'facing')!]; return (info_.flags[L.get(x - DX[d], y, z - DZ[d])] & F.SOLID) !== 0; },
+      WallBannerBlock: (s, x, y, z, L) => { const d = DIR[b.get(s, 'facing')!]; return (info_.flags[L.get(x - DX[d], y, z - DZ[d])] & F.SOLID) !== 0; },
+      CeilingHangingSignBlock: (s, x, y, z, L) => sturdy(L.get(x, y + 1, z), 0, 1),
+      // LanternBlock: Block.canSupportCenter above (hanging) or below
+      LanternBlock: (s, x, y, z, L) => (b.get(s, 'hanging') === 'true' ? sturdy(L.get(x, y + 1, z), 0, 1) : sturdy(L.get(x, y - 1, z), 1, 1)),
+      // GrindstoneBlock overrides the attachment check of its superclass
+      GrindstoneBlock: () => true,
+      // FaceAttachedHorizontalDirectionalBlock.canAttach: buttons and levers need a sturdy face behind them
+      FaceAttachedHorizontalDirectionalBlock: (s, x, y, z, L) => {
+        const face = b.get(s, 'face');
+        if (face === 'floor') return sturdy(L.get(x, y - 1, z), 1);
+        if (face === 'ceiling') return sturdy(L.get(x, y + 1, z), 0);
+        const d = DIR[b.get(s, 'facing')!]; return sturdy(L.get(x - DX[d], y, z - DZ[d]), d);
+      },
+      TripWireHookBlock: (s, x, y, z, L) => { const d = DIR[b.get(s, 'facing')!]; return d >= 2 && sturdy(L.get(x - DX[d], y, z - DZ[d]), d); },
+      BellBlock: (s, x, y, z, L) => {
+        const at = b.get(s, 'attachment');
+        if (at === 'ceiling') return sturdy(L.get(x, y + 1, z), 0, 1);
+        if (at === 'floor') return sturdy(L.get(x, y - 1, z), 1);
+        // wall attachments hang from the block the bell faces
+        const d = DIR[b.get(s, 'facing')!]; return sturdy(L.get(x + DX[d], y, z + DZ[d]), OPP[d]);
+      },
+      ScaffoldingBlock: (s, x, y, z, L) => {
+        const below = L.get(x, y - 1, z); let dist = 7;
+        if (b.names[sb[below]] === 'scaffolding') dist = +b.get(below, 'distance')!; else if (sturdy(below, 1)) return true;
+        for (const d of HORIZ) { const n = L.get(x + DX[d], y, z + DZ[d]); if (b.names[sb[n]] === 'scaffolding') { dist = Math.min(dist, +b.get(n, 'distance')! + 1); if (dist === 1) break; } }
+        return dist < 7;
+      },
       CakeBlock: (s, x, y, z, L) => (info_.flags[L.get(x, y - 1, z)] & F.SOLID) !== 0,
       FarmlandBlock: (s, x, y, z, L) => { const a = L.get(x, y + 1, z); return (info_.flags[a] & F.SOLID) === 0 || info_.isA(b.names[sb[a]], 'FenceGateBlock'); },
       PathBlock: (s, x, y, z, L) => { const a = L.get(x, y + 1, z); return (info_.flags[a] & F.SOLID) === 0 || info_.isA(b.names[sb[a]], 'FenceGateBlock'); },

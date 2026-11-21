@@ -161,8 +161,8 @@ export class Game {
       if (st < 0) { this.sounds.play('entity.player.swim', 0.35, 1 + (Math.random() - Math.random()) * 0.4, [p.x, p.y, p.z]); return; }
       const t = this.info.soundTypes[this.info.blockData.get(this.blocks.name(st))?.sound ?? 0]; if (t) this.sounds.play(t[3], t[0] * 0.15, t[1], [p.x, p.y, p.z]);
     };
-    this.placement = new Placement(this.blocks, this.info, world, this.worldgen.blockTags);
     this.sim = this.createSim(world, seed);
+    this.placement = new Placement(this.blocks, this.info, { getState: (x, y, z) => world.getState(x, y, z), setState: (x, y, z, st) => world.setState(x, y, z, st), rawLight: (x, y, z) => { const l = world.getLight(x, y, z); return l < 0 ? 15 : Math.max(l >> 4, l & 15); } }, this.worldgen.blockTags, this.sim.rules, this.sim.shapes);
     {
       const tints = new Tints(this.blocks, world.biomeNames, this.worldgen.biomes, this.grass, this.foliage, this.dry);
       this.effects = new Effects(this.blocks, this.info, this.models, tints, world, (x, y, z) => world.biomeQuart(x >> 2, y >> 2, z >> 2));
