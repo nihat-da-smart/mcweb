@@ -6,6 +6,7 @@ import type { AssetsJson } from '../shared/models';
 import { Env, MOON_PHASES } from './env';
 import { LegacyRandom } from '../gen/random';
 import { Clouds } from './clouds';
+import type { DynBatch } from './dynamic';
 
 const STRIDE = 28;
 export class GLMesh {
@@ -67,11 +68,34 @@ export interface Frame {
   eyeFluid: number; waterVision: number; outline: number[][] | null; underHorizon: boolean; roll?: Mat | null;
   /** game time in ticks (clouds drift with it) */
   time?: number;
+  /** camera relative geometry of this frame in the terrain vertex format (particles, falling blocks) */
+  dynSolid?: DynBatch | null; dynTrans?: DynBatch | null;
 }
 
 export class Renderer implements MeshSink {
   gl: WebGL2RenderingContext; atlas: Atlas; clouds: Clouds | null = null;
   setClouds(img: HTMLImageElement | null) { this.clouds = new Clouds(this.gl, img); }
+  private dynVao: WebGLVertexArrayObject | null = null; private dynBuf: WebGLBuffer | null = null; private dynCap = 0;
+  /** draws a per-frame batch with the terrain program (which must be bound); culling is off because billboards have no fixed winding */
+  private drawDyn(b: DynBatch | null | undefined) {
+    if (!b || !b.count) return;
+    const gl = this.gl;
+    if (!this.dynVao) {
+      this.dynVao = gl.createVertexArray()!; this.dynBuf = gl.createBuffer()!;
+      gl.bindVertexArray(this.dynVao); gl.bindBuffer(gl.ARRAY_BUFFER, this.dynBuf);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, STRIDE, 0);
+      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, STRIDE, 12);
+      gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, true, STRIDE, 20);
+      gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 2, gl.UNSIGNED_BYTE, false, STRIDE, 24);
+    }
+    gl.bindVertexArray(this.dynVao); gl.bindBuffer(gl.ARRAY_BUFFER, this.dynBuf);
+    const data = b.f.subarray(0, b.n);
+    if (data.byteLength > this.dynCap) { this.dynCap = b.f.byteLength; gl.bufferData(gl.ARRAY_BUFFER, this.dynCap, gl.DYNAMIC_DRAW); }
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
+    gl.uniform3f(this.tu.uOffset, 0, 0, 0);
+    gl.disable(gl.CULL_FACE); gl.drawArrays(gl.TRIANGLES, 0, b.count); gl.enable(gl.CULL_FACE);
+    this.tris += b.count / 3;
+  }
   private terrain: WebGLProgram; private tu: Record<string, WebGLUniformLocation | null>;
   private sky: WebGLProgram; private su: Record<string, WebGLUniformLocation | null>;
   private line: WebGLProgram; private lu: Record<string, WebGLUniformLocation | null>;
@@ -291,6 +315,7 @@ export class Renderer implements MeshSink {
     this.tris = 0; this.drawn = vis.length;
     gl.disable(gl.BLEND); gl.uniform1f(this.tu.uCutout, 0.5);
     for (const v of vis) { const s = v.m.solid; if (!s) continue; gl.uniform3f(this.tu.uOffset, v.ox, -f.y, v.oz); gl.bindVertexArray(s.vao); gl.drawArrays(gl.TRIANGLES, 0, s.count); this.tris += s.count / 3; }
+    this.drawDyn(f.dynSolid);
     // ---- block outline
     if (f.outline) {
       const pts: number[] = [];
@@ -309,6 +334,7 @@ export class Renderer implements MeshSink {
     // ---- translucent, back to front
     gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); gl.uniform1f(this.tu.uCutout, 0.004);
     for (let i = vis.length - 1; i >= 0; i--) { const v = vis[i], s = v.m.trans; if (!s) continue; gl.uniform3f(this.tu.uOffset, v.ox, -f.y, v.oz); gl.bindVertexArray(s.vao); gl.drawArrays(gl.TRIANGLES, 0, s.count); this.tris += s.count / 3; }
+    this.drawDyn(f.dynTrans);
     gl.depthMask(true); gl.disable(gl.BLEND); gl.bindVertexArray(null);
     // ---- clouds
     if (this.clouds && f.eyeFluid === 0) {

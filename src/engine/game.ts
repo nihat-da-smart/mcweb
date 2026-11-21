@@ -12,6 +12,9 @@ import { Sim, Store as SimStore } from '../sim/sim';
 import { Rules } from '../gen/feat/rules';
 import { ShapeUpdater } from '../gen/feat/shape';
 import { LegacyRandom } from '../gen/random';
+import { Effects } from './dynamic';
+import { Tints } from '../shared/tint';
+import { viewRot } from './gl';
 import { rotX, rotZ, mul, translate, Mat } from './gl';
 import { UiAssets } from '../ui/assets';
 import { UiManager, uiSound } from '../ui/ui';
@@ -59,7 +62,8 @@ export class Game {
   renderer!: Renderer; ui!: UiManager; uiAssets!: UiAssets; icons!: Icons; hud!: Hud;
   options = new Options(); saves = new Saves(); sounds = new Sounds(); private spin = 0;
   // per world
-  save_: SaveInfo | null = null; world!: World; player!: Player; env!: Env; store!: Store; placement!: Placement; sim!: Sim;
+  freeze = false; freezeAt = 0; // debug: stop game ticks (now / at a game time) but keep rendering, like /tick freeze
+  save_: SaveInfo | null = null; world!: World; player!: Player; env!: Env; store!: Store; placement!: Placement; sim!: Sim; effects!: Effects;
   input: Input = { forward: false, backward: false, left: false, right: false, jump: false, shift: false, sprint: false };
   mode: 'title' | 'play' = 'title';
   dayTime = 1000; gameTime = 0; locked = false; ready = false;
@@ -145,6 +149,10 @@ export class Game {
     };
     this.placement = new Placement(this.blocks, this.info, world, this.worldgen.blockTags);
     this.sim = this.createSim(world, seed);
+    {
+      const tints = new Tints(this.blocks, world.biomeNames, this.worldgen.biomes, this.grass, this.foliage, this.dry);
+      this.effects = new Effects(this.blocks, this.info, this.models, tints, world, (x, y, z) => world.biomeQuart(x >> 2, y >> 2, z >> 2));
+    }
     {
       // render and light classes of block states, filled in on demand
       const info = this.info, models = this.models, look = new Int32Array(info.count), light = new Int32Array(info.count), keys = new Map<string, number>();
@@ -365,7 +373,7 @@ export class Game {
     world.onRestore = (_c, ticks) => sim.unpackTicks(ticks);
     sim.onEvent = (type, x, y, z, data) => {
       if (!this.ready) return;
-      if (type === 2001) this.playBlockSound(data, 2, x, y, z);
+      if (type === 2001) { this.playBlockSound(data, 2, x, y, z); this.effects.destroyBlock(x, y, z, data); }
       else if (type === 1501) this.sounds.play('block.lava.extinguish', 0.5, 2.6 + (Math.random() - Math.random()) * 0.8, [x + 0.5, y + 0.5, z + 0.5]);
     };
     return sim;
@@ -379,7 +387,7 @@ export class Game {
   breakBlock(x: number, y: number, z: number) {
     const s = this.world.getState(x, y, z);
     if (this.info.flags[s] & F.AIR) return;
-    if (this.sim.setBlock(x, y, z, this.sim.legacyBlock(this.info.fluid[s]), 3)) this.playBlockSound(s, 2, x, y, z);
+    if (this.sim.setBlock(x, y, z, this.sim.legacyBlock(this.info.fluid[s]), 3)) { this.playBlockSound(s, 2, x, y, z); this.effects.destroyBlock(x, y, z, s); }
   }
   private useItem(h: Hit) {
     const st = this.hotbar[this.slot]; if (!st) return false;
@@ -425,6 +433,7 @@ export class Game {
   private tick() {
     this.gameTime++; this.dayTime++;
     this.sim.tick();
+    this.effects.tick();
     this.player.tick(this.input);
     if (this.highlightTimer > 0) this.highlightTimer--;
     const p = this.player;
@@ -460,7 +469,7 @@ export class Game {
     while (this.acc >= 0.05 && n++ < 10) {
       this.acc -= 0.05; this.ui.tick();
       this.sounds.tickMusic(this.mode === 'title' ? 'music.menu' : 'music.creative', this.mode === 'title' ? 20 : 12000, this.mode === 'title' ? 600 : 24000, this.mode === 'title');
-      if (this.ready && !paused) this.tick();
+      if (this.ready && !paused && !this.freeze && !(this.freezeAt > 0 && this.gameTime >= this.freezeAt)) this.tick();
       else if (this.mode === 'title') { this.orbit += 0.05; this.env.tick(6000, p.x, p.y + 30, p.z, w.biomeQuart, this.rand); this.renderer.tick(); }
     }
     if (n >= 10) this.acc = 0;
@@ -484,6 +493,10 @@ export class Game {
       frame = { x: ex, y: ey, z: ez, yaw: p.yaw, pitch: p.pitch, fov: this.options.fov * fm, partial: a, eyeFluid, waterVision: p.waterVision(), outline: this.locked && this.hit ? this.hit.boxes : null, underHorizon: ey - 63 < 0 && eyeFluid === 0, roll };
     }
     frame.time = this.gameTime;
+    if (this.mode !== 'title') {
+      this.effects.build(viewRot(frame.yaw, frame.pitch), frame.x, frame.y, frame.z, frame.partial, this.sim.entities);
+      frame.dynSolid = this.effects.solid; frame.dynTrans = this.effects.trans;
+    }
     this.sounds.setListener(frame.x, frame.y, frame.z, frame.yaw);
     this.renderer.render(frame, this.env);
     this.ui.render(a, now);

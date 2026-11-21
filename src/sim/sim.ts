@@ -20,7 +20,7 @@ export interface Store {
   /** raw brightness for blocks that need light to survive */
   light?(x: number, y: number, z: number): number;
 }
-/** level events the engine may want to show or play: 1501 lava fizz, 2001 block destroyed (data = old state) */
+/** events for the engine: 1501 lava fizz, 2001 block destroyed (data = old state), 2010 falling block landed, 2011 falling block broke and drops its item */
 export type SimEvent = (type: number, x: number, y: number, z: number, data: number) => void;
 
 const DOWN = 0, UP = 1;
@@ -39,6 +39,8 @@ const flowing = (kind: number, amount: number, falling: boolean) => kind | (fall
 /** Fluid type ids for tick scheduling: 1 water, 2 flowing water, 3 lava, 4 flowing lava (0 empty) */
 const fluidType = (fs: number) => (fs === 0 ? 0 : ((fs & 3) - 1) * 2 + ((fs & 4) !== 0 ? 1 : 2));
 
+/** FallingBlockEntity: a block that left its place and falls until it can settle */
+export interface FallingEntity { x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number; state: number; time: number; onGround: boolean; dead: boolean; }
 interface Tick { x: number; y: number; z: number; type: number; trigger: number; prio: number; sub: number; }
 const drainOrder = (a: Tick, b: Tick) => a.trigger - b.trigger || a.prio - b.prio || a.sub - b.sub;
 const intraOrder = (a: Tick, b: Tick) => a.prio - b.prio || a.sub - b.sub;
@@ -77,6 +79,8 @@ type TickFn = (s: number, x: number, y: number, z: number) => void;
 
 export class Sim {
   gameTime = 0; onEvent: SimEvent | null = null;
+  /** falling blocks in flight (rendered by the engine at their interpolated position) */
+  entities: FallingEntity[] = [];
   private subTick = 0;
   private blockTicks = new Map<number, ChunkTicks>(); private fluidTicks = new Map<number, ChunkTicks>();
   private fl: Uint8Array; private sb: Uint16Array;
@@ -172,6 +176,76 @@ export class Sim {
     this.gameTime++;
     this.stats.blockTicks += this.runTicks(this.blockTicks, 65536, (t) => { const s = this.get(t.x, t.y, t.z); if (this.sb[s] === t.type) { const h = this.tickH[t.type]; if (h) h(s, t.x, t.y, t.z); } });
     this.stats.fluidTicks += this.runTicks(this.fluidTicks, 65536, (t) => { const s = this.get(t.x, t.y, t.z), fs = this.fl[s]; if (fluidType(fs) === t.type) this.fluidTickAt(t.x, t.y, t.z, s, fs); });
+    if (this.entities.length) { for (const e of this.entities) this.tickFalling(e); this.entities = this.entities.filter((e) => !e.dead); }
+  }
+
+  // ---------------- falling blocks (FallingBlock.tick, FallingBlockEntity)
+  /** FallingBlock.isFree */
+  private isFree(s: number): boolean { const fl = this.info.flags[s]; return (fl & (F.AIR | F.LIQUID | F.REPLACEABLE)) !== 0 || this.rules.tag('fire')[s] === 1; }
+  private startFalling(s: number, x: number, y: number, z: number) {
+    if (!this.isFree(this.get(x, y - 1, z)) || y < MIN_Y) return;
+    const b = this.blocks, state = b.hasProp(s, 'waterlogged') ? b.with(s, 'waterlogged', 'false') : s;
+    this.setBlock(x, y, z, this.legacyBlock(this.fl[s]), 3);
+    this.entities.push({ x: x + 0.5, y, z: z + 0.5, ox: x + 0.5, oy: y, oz: z + 0.5, vx: 0, vy: 0, vz: 0, state, time: 0, onGround: false, dead: false });
+  }
+  /** Entity.move for a box without step height: returns the movement that is possible */
+  private collideBox(box: number[], mx: number, my: number, mz: number): [number, number, number] {
+    const info = this.info, boxes: number[] = [], E = 1.0e-7;
+    const x0 = Math.floor(Math.min(box[0], box[0] + mx) - E) - 1, x1 = Math.floor(Math.max(box[3], box[3] + mx) + E) + 1;
+    const y0 = Math.floor(Math.min(box[1], box[1] + my) - E) - 1, y1 = Math.floor(Math.max(box[4], box[4] + my) + E) + 1;
+    const z0 = Math.floor(Math.min(box[2], box[2] + mz) - E) - 1, z1 = Math.floor(Math.max(box[5], box[5] + mz) + E) + 1;
+    for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) for (let y = y0; y <= y1; y++) {
+      const sh = info.collision[this.get(x, y, z)]; if (sh === 0) continue;
+      const a = info.shapes[sh];
+      for (let i = 0; i < a.length; i += 6) boxes.push(x + a[i], y + a[i + 1], z + a[i + 2], x + a[i + 3], y + a[i + 4], z + a[i + 5]);
+    }
+    const bb = box.slice(), res: [number, number, number] = [0, 0, 0], mv = [mx, my, mz];
+    for (const ax of Math.abs(mx) < Math.abs(mz) ? [1, 2, 0] : [1, 0, 2]) {
+      let d = mv[ax]; if (Math.abs(d) < E) continue;
+      const a1 = (ax + 1) % 3, a2 = (ax + 2) % 3;
+      for (let i = 0; i < boxes.length; i += 6) {
+        if (!(bb[3 + a1] - E > boxes[i + a1] && bb[a1] + E < boxes[i + 3 + a1] && bb[3 + a2] - E > boxes[i + a2] && bb[a2] + E < boxes[i + 3 + a2])) continue;
+        if (d > 0) { const nd = boxes[i + ax] - bb[3 + ax]; if (nd >= -E) d = Math.min(d, nd); }
+        else { const nd = boxes[i + 3 + ax] - bb[ax]; if (nd <= E) d = Math.max(d, nd); }
+      }
+      if (Math.abs(d) < E) d = 0;
+      res[ax] = d; bb[ax] += d; bb[ax + 3] += d;
+    }
+    return res;
+  }
+  private tickFalling(e: FallingEntity) {
+    const b = this.blocks, W = 0.49;
+    e.ox = e.x; e.oy = e.y; e.oz = e.z;
+    e.time++;
+    e.vy -= 0.04;
+    const m = this.collideBox([e.x - W, e.y, e.z - W, e.x + W, e.y + 0.98, e.z + W], e.vx, e.vy, e.vz);
+    e.x += m[0]; e.y += m[1]; e.z += m[2];
+    const hx = m[0] !== e.vx, hz = m[2] !== e.vz, vert = m[1] !== e.vy;
+    e.onGround = vert && e.vy < 0;
+    if (hx) e.vx = 0; if (hz) e.vz = 0; if (vert) e.vy = 0;
+    const px = Math.floor(e.x), py = Math.floor(e.y), pz = Math.floor(e.z);
+    const concrete = this.info.isA(b.name(e.state), 'ConcretePowderBlock'), stuck = concrete && (this.fluid(px, py, pz) & 3) === WATER;
+    if (!e.onGround && !stuck) {
+      if ((e.time > 100 && (py <= MIN_Y || py > TOP_Y - 1)) || e.time > 600) e.dead = true;
+    } else {
+      const cur = this.get(px, py, pz);
+      e.vx *= 0.7; e.vy *= -0.5; e.vz *= 0.7;
+      if (b.name(cur) !== 'moving_piston') {
+        e.dead = true;
+        const mayReplace = (this.info.flags[cur] & F.REPLACEABLE) !== 0;
+        const keepsFalling = this.isFree(this.get(px, py - 1, pz)) && (!concrete || !stuck);
+        if (py >= MIN_Y && py < TOP_Y && mayReplace && this.rules.canSurvive(e.state, px, py, pz, this) && !keepsFalling) {
+          let s = e.state;
+          if (b.hasProp(s, 'waterlogged') && (this.fl[cur] & 7) === 5) s = b.with(s, 'waterlogged', 'true');
+          if (this.setBlock(px, py, pz, s, 3)) {
+            // Fallable.onLand: concrete powder hardens when it lands in water
+            if (concrete) { const touches = (this.fl[cur] & 3) === WATER || this.shapes.update(s, px, py, pz, UP, this.get(px, py + 1, pz), this, null, null) !== s; if (touches) this.setBlock(px, py, pz, b.id(b.name(s).replace('_powder', '')), 3); }
+            this.event(2010, px, py, pz, s);
+          } else this.event(2011, px, py, pz, e.state);
+        } else this.event(2011, px, py, pz, e.state);
+      }
+    }
+    e.vx *= 0.98; e.vy *= 0.98; e.vz *= 0.98;
   }
 
   // ---------------- Level.setBlock
@@ -435,7 +509,7 @@ export class Sim {
         tick: (s, x, y, z) => { if (this.shouldBubbleOccupy(s)) this.updateColumn(x, y, z, this.get(x, y, z), this.get(x, y - 1, z)); },
       },
       BubbleColumnBlock: { tick: (s, x, y, z) => this.updateColumn(x, y, z, s, this.get(x, y - 1, z)) },
-      FallingBlock: { onPlace: (s, x, y, z) => this.scheduleBlockTick(x, y, z, sb[s], 2) },
+      FallingBlock: { onPlace: (s, x, y, z) => this.scheduleBlockTick(x, y, z, sb[s], 2), tick: (s, x, y, z) => this.startFalling(s, x, y, z) },
       LeavesBlock: {
         tick: (s, x, y, z) => {
           // LeavesBlock.updateDistance

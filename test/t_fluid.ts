@@ -73,3 +73,19 @@ function show(sim: Sim, y: number, r: number, label: string) {
   let col = ''; for (let y = 64; y < 71; y++) col += blocks.name(sim.get(0, y, 0)) + (blocks.name(sim.get(0, y, 0)) === 'bubble_column' ? '(drag=' + blocks.get(sim.get(0, y, 0), 'drag') + ')' : '') + ' ';
   console.log('water column above magma after re-placing the bottom block:', col);
 }
+{
+  world.clear(); const sim = new Sim(blocks, info, rules, shapes, store, new LegacyRandom(1n));
+  // a sand block placed in the air falls 5 blocks; gravel on top of it follows
+  sim.setBlock(0, 69, 0, blocks.id('sand'), 11); sim.setBlock(0, 70, 0, blocks.id('gravel'), 11);
+  const log: string[] = [];
+  for (let i = 0; i < 40; i++) { sim.tick(); if (sim.entities.length) log.push(sim.entities.map((e) => e.y.toFixed(2)).join('/')); }
+  let col = ''; for (let y = 64; y < 72; y++) col += blocks.name(sim.get(0, y, 0)) + ' ';
+  console.log('sand placed at y=69 with gravel above, after 40 ticks:', col, '| entity heights per tick:', log.slice(0, 16).join(' '));
+  // sand next to a block that is removed: nothing happens until a neighbour update arrives
+  sim.setBlock(3, 64, 0, blocks.id('sand'), 11); world.set('3,63,0', 0);
+  for (let i = 0; i < 10; i++) sim.tick();
+  const before = blocks.name(sim.get(3, 64, 0));
+  sim.setBlock(4, 64, 0, blocks.id('stone'), 3);
+  for (let i = 0; i < 30; i++) sim.tick();
+  console.log('sand over a silently removed floor:', before, '-> after a neighbour update:', blocks.name(sim.get(3, 64, 0)), 'landed at', [63, 62, 61, 60].map((y) => blocks.name(sim.get(3, y, 0))).join(' '));
+}
