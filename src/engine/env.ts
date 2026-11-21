@@ -15,7 +15,7 @@ const ATTRS: Record<string, AttrDef> = {
   'visual/moon_phase': { type: 'enum', def: 'full_moon' }, 'visual/star_brightness': { type: 'float', def: 0, min: 0, max: 1 },
   'visual/block_light_tint': { type: 'rgb', def: rgb(0xffd88c) }, 'visual/sky_light_color': { type: 'rgb', def: rgb(0xffffff) },
   'visual/sky_light_factor': { type: 'float', def: 1, min: 0, max: 1 }, 'visual/night_vision_color': { type: 'rgb', def: rgb(0x999999) },
-  'visual/ambient_light_color': { type: 'rgb', def: rgb(0) }, 'gameplay/sky_light_level': { type: 'float', def: 15, min: 0, max: 15 },
+  'visual/ambient_light_color': { type: 'rgb', def: rgb(0) }, 'gameplay/sky_light_level': { type: 'float', def: 15, min: 0, max: 15 }, 'gameplay/monsters_burn': { type: 'bool', def: false },
 };
 const fr = Math.fround;
 function parse(def: AttrDef, v: any): Val {

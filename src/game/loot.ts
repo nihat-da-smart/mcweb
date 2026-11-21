@@ -8,6 +8,8 @@ export interface LootCtx {
   state: number; x: number; y: number; z: number; tool: ItemStack | null; /** a player or mob broke the block */ entity: boolean;
   /** entity loot tables: the mob the table is rolled for and whether a player killed it */
   mob?: { onFire: boolean; baby: boolean; sheared?: boolean; components: Record<string, string> }; byPlayer?: boolean;
+  /** set when an explosion broke the block: drops survive one time in `radius` */
+  explosionRadius?: number;
 }
 const short = (id: string) => (id.startsWith('minecraft:') ? id.slice(10) : id);
 
@@ -82,6 +84,8 @@ export class Loot {
         break;
       }
       case 'furnace_smelt': { const r = this.smelt?.(s.id); if (r) s.id = r; break; }
+      // ApplyExplosionDecay: every item of the stack survives one time in `radius`
+      case 'explosion_decay': if (c.explosionRadius !== undefined) { let n = 0; for (let i = 0; i < s.count; i++) if (this.rng.nextFloat() <= 1 / c.explosionRadius) n++; s.count = n; } break;
       // enchanted_count_increase adds nothing without looting; explosion_decay only matters in explosions;
       // copy_components and copy_state need block entities and item components
     }
@@ -99,7 +103,7 @@ export class Loot {
     if (typeof cond === 'string') { const p = this.data.predicates[short(cond)]; return p ? this.test(p, c) : false; }
     if (Array.isArray(cond)) return cond.every((x) => this.test(x, c));
     switch (short(cond.type ?? cond.condition ?? '')) {
-      case 'survives_explosion': return true;
+      case 'survives_explosion': return c.explosionRadius === undefined || this.rng.nextFloat() <= 1 / c.explosionRadius;
       case 'match_block': return this.stateMatches(c.state, cond);
       case 'any_of': return (cond.terms ?? []).some((t: any) => this.test(t, c));
       case 'all_of': return (cond.terms ?? []).every((t: any) => this.test(t, c));

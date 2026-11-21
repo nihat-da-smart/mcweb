@@ -148,7 +148,7 @@ export class MoveControl {
   hasWanted(): boolean { return this.op === MOVE_TO; }
   setWanted(x: number, y: number, z: number, speed: number) { this.wx = x; this.wy = y; this.wz = z; this.speedMod = speed; if (this.op !== JUMPING) this.op = MOVE_TO; }
   tick() {
-    const m = this.mob, w = m.world, attr = m.def.speed;
+    const m = this.mob, w = m.world, attr = m.speedAttr;
     if (this.op === MOVE_TO) {
       this.op = WAIT;
       const xd = this.wx - m.x, zd = this.wz - m.z, yd = this.wy - m.y, dd = xd * xd + yd * yd + zd * zd;

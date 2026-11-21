@@ -7,6 +7,8 @@ import type { Rng } from './loot';
 export interface ItemEntity {
   id: number; x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number;
   stack: ItemStack; age: number; pickupDelay: number; onGround: boolean; bobOffs: number; tickCount: number; dead: boolean;
+  /** ItemEntity.health (5 when absent): explosions wear it down */
+  health?: number;
 }
 /** fluid queries shared with the player code: height of the fluid in a block (0 to 1) and FlowingFluid.getFlow */
 export interface FluidInfo { fluidHeightAt(x: number, y: number, z: number, kind: number): number; flow(x: number, y: number, z: number, kind: number): [number, number, number]; }

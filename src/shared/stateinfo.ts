@@ -14,6 +14,8 @@ export const F = {
   INVISIBLE: 262144, LIGHT_PERMEABLE: 524288, SKIP_SELF: 1 << 20, SHADE: 1 << 26,
   /** BlockState.isPathfindable(LAND): mobs can walk through the block */
   PATH_LAND: 1 << 27,
+  /** BlockState.isValidSpawn for an ordinary mob: a sturdy top that is not too bright, minus leaves, glass, ice and the like */
+  VALID_SPAWN: 1 << 28,
 };
 export const DIRS = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]] as const; // down up north south west east
 export const OPP = [1, 0, 3, 2, 5, 4];

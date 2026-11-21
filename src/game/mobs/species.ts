@@ -1,6 +1,7 @@
 // The farm animals: Pig, Cow, Sheep and Chicken with their attributes, goals, sounds and what the renderer needs.
 import type { Mob, MobDef } from './entity';
-import { Goal, MOVE, LOOK, JUMP, FloatGoal, PanicGoal, BreedGoal, TemptGoal, FollowParentGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal } from './goals';
+import { Goal, MOVE, LOOK, JUMP, FloatGoal, PanicGoal, BreedGoal, TemptGoal, FollowParentGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal,
+  PlayerTargetGoal, HurtByTargetGoal, MeleeAttackGoal, ZombieAttackGoal, SpiderAttackGoal, LeapAtTargetGoal, SwellGoal } from './goals';
 
 /** EatBlockGoal: sheep graze, which regrows their wool and turns the grass block to dirt */
 class EatBlockGoal extends Goal {
@@ -83,6 +84,48 @@ export function species(h: SpeciesHooks): Record<string, MobDef> {
             d.eggTime = m.rnd.int(6000) + 6000;
           }
         }
+      },
+    },
+    // ---------------- monsters
+    zombie: {
+      type: 'zombie', width: 0.6, height: 1.95, eye: 1.74, babyWidth: 0.3, babyHeight: 0.975, babyEye: 0.93, maxHealth: 20, speed: 0.23, monster: true, attackDamage: 3, followRange: 35, armor: 2,
+      sunSensitive: true, xp: 5, babySpeed: 1.5, ambientInterval: 80, sounds: sounds('zombie'), food: '',
+      // Zombie.doHurtTarget: a burning zombie sets its victim alight
+      onHit: (m) => { const d = m.world.difficulty(); if (m.fireTicks > 0 && m.rnd.float() < d * 0.3) m.world.ignitePlayer(2 * Math.trunc(d)); },
+      goals: (m) => {
+        m.goals.add(3, new ZombieAttackGoal(m, 1.0, false)); m.goals.add(7, new WaterAvoidingRandomStrollGoal(m, 1.0)); m.goals.add(8, new LookAtPlayerGoal(m, 8)); m.goals.add(8, new RandomLookAroundGoal(m));
+        m.targets.add(1, new HurtByTargetGoal(m)); m.targets.add(2, new PlayerTargetGoal(m));
+      },
+    },
+    creeper: {
+      type: 'creeper', width: 0.6, height: 1.7, eye: 1.7 * 0.85, babyWidth: 0.6, babyHeight: 1.7, babyEye: 1.445, maxHealth: 20, speed: 0.25, monster: true, attackDamage: 0, xp: 5, ambientInterval: 80,
+      sounds: { ambient: '', hurt: 'entity.creeper.hurt', death: 'entity.creeper.death', step: '' }, food: '',
+      // Creeper.causeFallDamage shortens the fuse; Creeper.getMaxFallDistance
+      onFall: (m, dist) => { m.data.swell = Math.min((m.data.swell ?? 0) + Math.trunc(dist * 1.5), 25); },
+      chaseFall: (m) => Math.floor(m.health - 1 + 3),
+      goals: (m) => {
+        m.goals.add(1, new FloatGoal(m)); m.goals.add(2, new SwellGoal(m)); m.goals.add(4, new MeleeAttackGoal(m, 1.0, false)); m.goals.add(5, new WaterAvoidingRandomStrollGoal(m, 0.8));
+        m.goals.add(6, new LookAtPlayerGoal(m, 8)); m.goals.add(6, new RandomLookAroundGoal(m));
+        m.targets.add(1, new PlayerTargetGoal(m)); m.targets.add(2, new HurtByTargetGoal(m));
+      },
+      // Creeper.tick: the fuse runs for 30 ticks while the swell direction is up, then it goes off
+      tick: (m) => {
+        if (!m.alive) return;
+        const d = m.data, dir = d.swellDir ?? -1;
+        d.oldSwell = d.swell ?? 0;
+        if (dir > 0 && (d.swell ?? 0) === 0) m.playSound('entity.creeper.primed', 1, 0.5);
+        d.swell = Math.max((d.swell ?? 0) + dir, 0);
+        if (d.swell >= 30) { d.swell = 30; m.removed = true; m.world.explode(m, m.x, m.y, m.z, 3); }
+      },
+    },
+    spider: {
+      type: 'spider', width: 1.4, height: 0.9, eye: 0.65, babyWidth: 1.4, babyHeight: 0.9, babyEye: 0.65, maxHealth: 16, speed: 0.3, monster: true, attackDamage: 2, climbs: true, xp: 5, ambientInterval: 80,
+      sounds: sounds('spider'), food: '',
+      goals: (m) => {
+        m.goals.add(1, new FloatGoal(m)); m.goals.add(3, new LeapAtTargetGoal(m, 0.4)); m.goals.add(4, new SpiderAttackGoal(m)); m.goals.add(5, new WaterAvoidingRandomStrollGoal(m, 0.8));
+        m.goals.add(6, new LookAtPlayerGoal(m, 8)); m.goals.add(6, new RandomLookAroundGoal(m));
+        // Spider.SpiderTargetGoal: spiders only pick fights in the dark
+        m.targets.add(1, new HurtByTargetGoal(m)); m.targets.add(2, new PlayerTargetGoal(m, () => m.lightMagic() < 0.5));
       },
     },
   };

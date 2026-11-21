@@ -43,7 +43,7 @@ function bakeCube(c: number[], texW: number, texH: number, out: Polygon[]) {
 /** a transformed polygon kept for later (item models): corners in block units, texture coordinates, normal and tint */
 export interface CapturedQuad { p: number[]; uv: number[]; n: number[]; rgb: number[]; }
 /** where the polygons of a draw go: a batch, a tint and the light of the position; with `capture` they are collected unlit instead */
-export interface Sink { batch: DynBatch; r: number; g: number; b: number; a: number; light: number; capture?: CapturedQuad[] | null; }
+export interface Sink { batch: DynBatch; r: number; g: number; b: number; a: number; light: number; capture?: CapturedQuad[] | null; /** no shading by the normal (emissive layers) */ flat?: boolean; }
 
 export class ModelPart {
   x = 0; y = 0; z = 0; xRot = 0; yRot = 0; zRot = 0; xScale = 1; yScale = 1; zScale = 1; visible = true; skipDraw = false;
@@ -88,7 +88,8 @@ export function emit(polys: Polygon[], pose: Pose, out: Sink) {
     return;
   }
   for (const p of polys) {
-    const n = pose.normal(p.nx, p.ny, p.nz), l = diffuse(n[0], n[1], n[2]) * 255;
+    let l = 255;
+    if (!out.flat) { const n = pose.normal(p.nx, p.ny, p.nz); l = diffuse(n[0], n[1], n[2]) * 255; }
     const col = (a | (Math.min(255, Math.round(out.b * l)) << 16) | (Math.min(255, Math.round(out.g * l)) << 8) | Math.min(255, Math.round(out.r * l))) >>> 0;
     const v = p.v, q = SCRATCH;
     for (let i = 0; i < 4; i++) {
@@ -112,15 +113,17 @@ export class ModelSet {
 }
 
 /** per frame batches keyed by texture and draw mode */
-export interface EntityBatch { tex: string; mode: number; batch: DynBatch; }
+export interface EntityBatch { tex: string; mode: number; overlay: number; batch: DynBatch; }
 /** draw modes: cutout with back face culling, cutout without, blended decal drawn over what is already there */
 export const CULL = 0, NO_CULL = 1, DECAL = 2;
+/** OverlayTexture cells: none, the red of a hurt mob, and white at u = 0..15 (a creeper about to blow) as WHITE + u */
+export const OV_NONE = 0, OV_HURT = 1, OV_WHITE = 2;
 export class EntityBatches {
   private map = new Map<string, EntityBatch>(); list: EntityBatch[] = [];
   reset() { for (const b of this.list) b.batch.reset(); }
-  get(tex: string, mode: number): DynBatch {
-    const key = mode + tex; let b = this.map.get(key);
-    if (!b) { b = { tex, mode, batch: new DynBatch() }; this.map.set(key, b); this.list.push(b); this.list.sort((p, q) => p.mode - q.mode); }
+  get(tex: string, mode: number, overlay = 0): DynBatch {
+    const key = mode + ':' + overlay + tex; let b = this.map.get(key);
+    if (!b) { b = { tex, mode, overlay, batch: new DynBatch() }; this.map.set(key, b); this.list.push(b); this.list.sort((p, q) => p.mode - q.mode); }
     return b.batch;
   }
 }

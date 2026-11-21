@@ -217,3 +217,120 @@ export class BreedGoal extends Goal {
     }
   }
 }
+
+// ---------------- hostile goals (the player is the only target there is so far)
+/** TargetingConditions.forCombat: a living survival player within the follow range (sneaking shortens it), in sight if asked */
+function attackable(mob: Mob, mustSee: boolean): boolean {
+  const p = mob.world.player;
+  if (!p.alive || p.creative) return false;
+  const range = Math.max(mob.followRange * (p.sneaking ? 0.8 : 1), 2);
+  if (mob.distSq(p.x, p.y, p.z) > range * range) return false;
+  return !mustSee || mob.canSee(p.x, p.eyeY, p.z);
+}
+/** NearestAttackableTargetGoal for players, with the bookkeeping of TargetGoal */
+export class PlayerTargetGoal extends Goal {
+  private unseen = 0;
+  constructor(protected mob: Mob, private allowed: () => boolean = () => true) { super(); this.flags = TARGET; }
+  canUse() { return this.allowed() && this.mob.rnd.int(5) === 0 && attackable(this.mob, true); }
+  start() { this.mob.target = this.mob.world.player; this.unseen = 0; }
+  canContinue() {
+    const m = this.mob, p = m.world.player;
+    if (!p.alive || p.creative || m.distSq(p.x, p.y, p.z) > m.followRange * m.followRange) return false;
+    if (m.canSee(p.x, p.eyeY, p.z)) this.unseen = 0; else if (++this.unseen > reduced(60)) return false;
+    m.target = p; return true;
+  }
+  stop() { this.mob.target = null; }
+}
+/** HurtByTargetGoal: whoever hit the mob becomes its target, remembered for 300 ticks out of sight */
+export class HurtByTargetGoal extends Goal {
+  private stamp = -1; private unseen = 0;
+  constructor(private mob: Mob) { super(); this.flags = TARGET; }
+  canUse() { const m = this.mob, p = m.world.player; return m.hurtByPlayerStamp !== this.stamp && m.hurtByPlayerStamp >= 0 && p.alive && !p.creative; }
+  start() { this.mob.target = this.mob.world.player; this.stamp = this.mob.hurtByPlayerStamp; this.unseen = 0; }
+  canContinue() {
+    const m = this.mob, p = m.world.player;
+    if (!p.alive || p.creative || m.distSq(p.x, p.y, p.z) > m.followRange * m.followRange) return false;
+    if (m.canSee(p.x, p.eyeY, p.z)) this.unseen = 0; else if (++this.unseen > reduced(300)) return false;
+    m.target = p; return true;
+  }
+  stop() { this.mob.target = null; }
+}
+export class MeleeAttackGoal extends Goal {
+  private recalc = 0; protected untilAttack = 0; private lastCheck = -100; private px = 0; private py = 0; private pz = 0; private path: ReturnType<Mob['nav']['createPath']> = null;
+  constructor(protected mob: Mob, private speed: number, private followUnseen: boolean) { super(); this.flags = MOVE | LOOK; }
+  canUse() {
+    const m = this.mob, time = m.world.gameTime();
+    if (time - this.lastCheck < 20) return false;
+    this.lastCheck = time;
+    const t = m.target; if (!t || !t.alive) return false;
+    this.path = m.nav.createPath(t.x, t.y, t.z, 0);
+    return this.path !== null || m.inMeleeRange(t);
+  }
+  canContinue() {
+    const m = this.mob, t = m.target;
+    if (!t || !t.alive) return false;
+    if (!this.followUnseen) return !m.nav.isDone();
+    return !t.creative;
+  }
+  start() { this.mob.nav.moveToPath(this.path, this.speed); this.mob.aggressive = true; this.recalc = 0; this.untilAttack = 0; }
+  stop() { const m = this.mob; if (m.target && (m.target.creative || !m.target.alive)) m.target = null; m.aggressive = false; m.nav.stop(); }
+  everyTick() { return true; }
+  tick() {
+    const m = this.mob, t = m.target; if (!t) return;
+    m.lookCtl.setLookAt(t.x, t.eyeY, t.z, 30, 30);
+    this.recalc = Math.max(this.recalc - 1, 0);
+    if ((this.followUnseen || m.canSee(t.x, t.eyeY, t.z)) && this.recalc <= 0 && ((this.px === 0 && this.py === 0 && this.pz === 0) || (t.x - this.px) ** 2 + (t.y - this.py) ** 2 + (t.z - this.pz) ** 2 >= 1 || m.rnd.float() < 0.05)) {
+      this.px = t.x; this.py = t.y; this.pz = t.z;
+      this.recalc = 4 + m.rnd.int(7);
+      const d = m.distSq(t.x, t.y, t.z);
+      if (d > 1024) this.recalc += 10; else if (d > 256) this.recalc += 5;
+      if (!m.nav.moveTo(t.x, t.y, t.z, this.speed, 0)) this.recalc += 15;
+      this.recalc = this.delay(this.recalc);
+    }
+    this.untilAttack = Math.max(this.untilAttack - 1, 0);
+    if (this.untilAttack <= 0 && m.inMeleeRange(t) && m.canSee(t.x, t.eyeY, t.z)) { this.untilAttack = this.delay(20); m.attackTarget(t); }
+  }
+}
+/** ZombieAttackGoal: the arms go up once the chase has lasted a moment and a blow is near */
+export class ZombieAttackGoal extends MeleeAttackGoal {
+  private raise = 0;
+  start() { super.start(); this.raise = 0; }
+  stop() { super.stop(); this.mob.aggressive = false; }
+  tick() { super.tick(); this.mob.aggressive = ++this.raise >= 5 && this.untilAttack < this.delay(20) / 2; }
+}
+/** Spider.SpiderAttackGoal: in daylight the spider loses interest now and then */
+export class SpiderAttackGoal extends MeleeAttackGoal {
+  constructor(mob: Mob) { super(mob, 1.0, true); }
+  canContinue() { const m = this.mob; if (m.lightMagic() >= 0.5 && m.rnd.int(100) === 0) { m.target = null; return false; } return super.canContinue(); }
+}
+export class LeapAtTargetGoal extends Goal {
+  constructor(private mob: Mob, private yd: number) { super(); this.flags = JUMP | MOVE; }
+  canUse() {
+    const m = this.mob, t = m.target; if (!t) return false;
+    const d = m.distSq(t.x, t.y, t.z);
+    if (d < 4 || d > 16 || !m.onGround) return false;
+    return m.rnd.int(reduced(5)) === 0;
+  }
+  canContinue() { return !this.mob.onGround; }
+  start() {
+    const m = this.mob, t = m.target!; let dx = t.x - m.x, dz = t.z - m.z; const l = Math.hypot(dx, dz);
+    if (l * l > 1.0e-7) { dx = (dx / l) * 0.4 + m.vx * 0.2; dz = (dz / l) * 0.4 + m.vz * 0.2; }
+    m.vx = dx; m.vy = this.yd; m.vz = dz;
+  }
+}
+/** SwellGoal: the creeper stops and starts its fuse within three blocks of its target, and gives up beyond seven */
+export class SwellGoal extends Goal {
+  private has = false;
+  constructor(private mob: Mob) { super(); this.flags = MOVE; }
+  canUse() { const m = this.mob, t = m.target; return (m.data.swellDir ?? -1) > 0 || (t !== null && t.alive && m.distSq(t.x, t.y, t.z) < 9); }
+  start() { this.mob.nav.stop(); this.has = this.mob.target !== null; }
+  stop() { this.has = false; }
+  everyTick() { return true; }
+  tick() {
+    const m = this.mob, t = m.target;
+    if (!this.has || !t || !t.alive) m.data.swellDir = -1;
+    else if (m.distSq(t.x, t.y, t.z) > 49) m.data.swellDir = -1;
+    else if (!m.canSee(t.x, t.eyeY, t.z)) m.data.swellDir = -1;
+    else m.data.swellDir = 1;
+  }
+}

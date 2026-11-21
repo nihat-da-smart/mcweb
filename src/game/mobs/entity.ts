@@ -16,7 +16,7 @@ export const wrapDegrees = (a: number) => { a %= 360; if (a >= 180) a -= 360; if
 export const rotateIfNecessary = (base: number, target: number, max: number) => target - Math.min(Math.max(wrapDegrees(target - base), -max), max);
 
 /** the player as mobs see it */
-export interface PlayerRef { x: number; y: number; z: number; eyeY: number; yaw: number; pitch: number; alive: boolean; creative: boolean; held: string | null; offhand: string | null; }
+export interface PlayerRef { x: number; y: number; z: number; eyeY: number; yaw: number; pitch: number; alive: boolean; creative: boolean; sneaking: boolean; held: string | null; offhand: string | null; }
 export interface MobWorld extends PathLevel {
   blocks: Blocks; info: StateInfo; fluids: FluidInfo; types: Uint8Array;
   isLoaded(x: number, z: number): boolean;
@@ -32,11 +32,28 @@ export interface MobWorld extends PathLevel {
   giveXp(amount: number): void;
   particle(kind: string, x: number, y: number, z: number, vx: number, vy: number, vz: number): void;
   spawn(type: string, x: number, y: number, z: number, baby: boolean): Mob | null;
-  hurtPlayer(type: string, amount: number): void;
+  /** damage to the player, with the knockback of an attack that came from a position */
+  hurtPlayer(type: string, amount: number, fromX?: number, fromZ?: number): boolean;
+  /** Level.explode with ExplosionInteraction.MOB: blocks break, everything nearby is hurt and pushed */
+  explode(source: Mob | null, x: number, y: number, z: number, radius: number): void;
+  /** DifficultyInstance.getEffectiveDifficulty on Normal: 1.5 in a new world, rising with its age and the moon */
+  difficulty(): number;
+  /** Entity.igniteForSeconds on the player */
+  ignitePlayer(seconds: number): void;
+  /** the sky is visible from a block (no light blocking block above) */
+  canSeeSky(x: number, y: number, z: number): boolean;
+  /** the timeline says the undead burn (daytime) */
+  monstersBurn(): boolean;
 }
 export interface MobDef {
   type: string; width: number; height: number; eye: number; babyWidth: number; babyHeight: number; babyEye: number;
   maxHealth: number; speed: number; stepHeight?: number; soundVolume?: number; fallImmune?: boolean; ambientInterval?: number;
+  /** MobCategory: monsters despawn and count against their own cap */
+  monster?: boolean; attackDamage?: number; followRange?: number; armor?: number; sunSensitive?: boolean; climbs?: boolean; xp?: number; babySpeed?: number;
+  /** work at the start of every tick (the creeper's fuse) */
+  tick?(mob: Mob): void;
+  /** after a blow landed on the player; after a fall of some blocks; how far it is willing to drop while chasing */
+  onHit?(mob: Mob): void; onFall?(mob: Mob, dist: number): void; chaseFall?(mob: Mob): number;
   /** sound events: ambient, hurt, death, step */
   sounds: Record<string, string>;
   /** item tag of the food that tempts and breeds it */
@@ -64,7 +81,9 @@ export class Mob implements PathMob {
   ambientSoundTime = 0; airSupply = 300; fireTicks = 0;
   /** AgeableMob: negative while a baby, positive while it cannot breed again */
   age = 0; forcedAge = 0; inLove = 0;
-  goals = new GoalSelector(); nav: GroundNavigation; moveCtl: MoveControl; lookCtl: LookControl; bodyCtl: BodyRotationControl; jumpNext = false;
+  /** the player this mob is after, the arms-up state of zombies and the attack swing (6 ticks) */
+  target: PlayerRef | null = null; aggressive = false; swingTime = -1; hurtByPlayerStamp = -1; climbing = false;
+  goals = new GoalSelector(); targets = new GoalSelector(); nav: GroundNavigation; moveCtl: MoveControl; lookCtl: LookControl; bodyCtl: BodyRotationControl; jumpNext = false;
   malus = (t: number) => this.malusOverride.get(t) ?? PT_MALUS[t];
   malusOverride = new Map<number, number>();
   /** free per species state (chicken wings, sheep wool...) */
@@ -85,7 +104,29 @@ export class Mob implements PathMob {
   get alive(): boolean { return !this.removed && this.health > 0; }
   box(x = this.x, y = this.y, z = this.z): Box { const w = this.width / 2; return [x - w, y, z - w, x + w, y + this.height, z + w]; }
   maxUpStep(): number { return this.def.stepHeight ?? 0.6; }
-  maxFallDistance(): number { return 3; }
+  /** Mob.getMaxFallDistance: while chasing it accepts falls that leave it a third of its health (difficulty Normal) */
+  maxFallDistance(): number { return !this.target ? 3 : this.def.chaseFall ? this.def.chaseFall(this) : Math.floor(Math.max(this.health - this.def.maxHealth * 0.33 - 4, 0) + 3); }
+  get followRange(): number { return this.def.followRange ?? 16; }
+  /** the movement speed attribute (baby zombies carry a modifier of one half on top) */
+  get speedAttr(): number { return this.def.speed * (this.baby && this.def.babySpeed ? this.def.babySpeed : 1); }
+  /** LivingEntity.lastHurtByPlayerMemoryTime: a player hit it within the last hundred ticks */
+  get killedByPlayer(): boolean { return this.lastDamageType === 'player' || (this.hurtByPlayerStamp >= 0 && this.tickCount - this.hurtByPlayerStamp < 100); }
+  /** Level.getLightLevelDependentMagicValue at the eyes: 0 in the dark, above 0.5 in daylight */
+  lightMagic(): number {
+    const w = this.world, l = w.getLight(Math.floor(this.x), Math.floor(this.eyeY), Math.floor(this.z)), raw = l < 0 ? 15 : Math.max(l & 15, (l >> 4) - w.skyDarken()), v = raw / 15;
+    return v / (4 - 3 * v);
+  }
+  /** Mob.isWithinMeleeAttackRange: the box grown sideways by the default reach touches the player */
+  inMeleeRange(p: PlayerRef): boolean {
+    const b = this.box(), r = Math.sqrt(2.04) - 0.6;
+    return b[0] - r < p.x + 0.3 && b[3] + r > p.x - 0.3 && b[1] < p.y + 1.8 && b[4] > p.y && b[2] - r < p.z + 0.3 && b[5] + r > p.z - 0.3;
+  }
+  /** Mob.doHurtTarget on the player */
+  attackTarget(p: PlayerRef): boolean {
+    this.swingTime = 0;
+    if (!this.world.hurtPlayer('mob', this.def.attackDamage ?? 2, this.x, this.z)) return false;
+    this.def.onHit?.(this); return true;
+  }
   maxHeadXRot(): number { return 40; }
   maxHeadYRot(): number { return 75; }
   headRotSpeed(): number { return 10; }
@@ -100,9 +141,10 @@ export class Mob implements PathMob {
   /** PathfinderMob.getWalkTargetValue of Animal: grass is best, otherwise brighter is better */
   walkTargetValue(x: number, y: number, z: number): number {
     const w = this.world;
-    if (w.blocks.name(w.getState(x, y - 1, z)) === 'grass_block') return 10;
-    const l = w.getLight(x, y, z), raw = l < 0 ? 15 : Math.max(l & 15, (l >> 4) - w.skyDarken()), v = raw / 15;
-    return v / (4 - 3 * v) - 0.5;
+    const l = w.getLight(x, y, z), raw = l < 0 ? 15 : Math.max(l & 15, (l >> 4) - w.skyDarken()), v = raw / 15, cost = v / (4 - 3 * v) - 0.5;
+    // Monster.getWalkTargetValue: the darker the better
+    if (this.def.monster) return -cost;
+    return w.blocks.name(w.getState(x, y - 1, z)) === 'grass_block' ? 10 : cost;
   }
   playSound(name: string | undefined, volume = this.def.soundVolume ?? 1, pitch = this.voicePitch()) { this.world.sound(name, this.x, this.y, this.z, volume, pitch); }
   voicePitch(): number { return (this.rnd.float() - this.rnd.float()) * 0.2 + (this.baby ? 1.5 : 1.0); }
@@ -157,7 +199,12 @@ export class Mob implements PathMob {
     this.moveDist += Math.hypot(m[0], m[2]) * 0.6;
     if (this.moveDist > this.nextStep) {
       this.nextStep = Math.trunc(this.moveDist) + 1;
-      if (this.onGround && !this.inWater && w.getState(Math.floor(this.x), Math.floor(this.y - 0.2), Math.floor(this.z)) !== 0) this.playSound(this.def.sounds.step, 0.15, 1);
+      const on = w.getState(Math.floor(this.x), Math.floor(this.y - 0.2), Math.floor(this.z));
+      if (this.onGround && !this.inWater && on !== 0) {
+        if (this.def.sounds.step) this.playSound(this.def.sounds.step, 0.15, 1);
+        // Entity.playStepSound: the step sound of the block for mobs without one of their own (creepers)
+        else { const t = w.info.soundTypes[w.info.blockData.get(w.blocks.name(on))?.sound ?? 0]; if (t) this.playSound(t[3], t[0] * 0.15, t[1]); }
+      }
     }
     // blocks the mob is inside of (cobwebs, berry bushes)
     this.insideBlocks();
@@ -177,6 +224,7 @@ export class Mob implements PathMob {
   }
   /** LivingEntity.causeFallDamage */
   private land(dist: number) {
+    this.def.onFall?.(this, dist);
     if (this.def.fallImmune) return;
     const dmg = Math.floor(dist + 1.0e-6 - 3);
     if (dmg > 0) { this.playSound(dmg > 4 ? 'entity.generic.big_fall' : 'entity.generic.small_fall', 1, 1); this.hurt('fall', dmg); }
@@ -208,7 +256,10 @@ export class Mob implements PathMob {
       const bf = this.onGround ? this.blockDataAt(bx, by, bz).friction : 1;
       const sp = this.onGround ? (bf > 0.6 ? this.speed * f(f(0.21600002) / (bf * bf * bf)) : this.speed) : f(0.02);
       this.moveRelative(f(sp), this.xxa, this.yya, this.zza);
+      // handleOnClimbable (spiders on walls)
+      if (this.climbing) { this.fallDistance = 0; this.vx = Math.min(Math.max(this.vx, -0.15), 0.15); this.vz = Math.min(Math.max(this.vz, -0.15), 0.15); this.vy = Math.max(this.vy, -0.15); }
       this.move(this.vx, this.vy, this.vz);
+      if ((this.horizontalCollision || this.jumping) && this.climbing) this.vy = 0.2;
       let my = this.vy;
       if (w.isLoaded(Math.floor(this.x), Math.floor(this.z))) my -= G; else my = this.y > w.minY ? -0.1 : 0;
       const fr = f(bf * f(0.91));
@@ -234,6 +285,10 @@ export class Mob implements PathMob {
   hurt(type: string, amount: number, fromX?: number, fromZ?: number): boolean {
     if (!this.alive || amount <= 0) return false;
     this.noActionTime = 0;
+    // CombatRules.getDamageAfterAbsorb for the natural armour of some monsters (not against falls, fire in the air and the like)
+    const armor = this.def.armor ?? 0;
+    if (armor > 0 && (type === 'player' || type === 'mob' || type === 'explosion' || type === 'cactus')) amount *= 1 - Math.min(20, Math.max(armor / 5, armor - amount / 2)) / 25;
+    if (type === 'player') this.hurtByPlayerStamp = this.tickCount;
     let took = true;
     if (this.invulnerableTime > 10) {
       if (amount <= this.lastHurt) return false;
@@ -261,9 +316,11 @@ export class Mob implements PathMob {
   /** LivingEntity.die: loot and experience (babies drop nothing) */
   private die() {
     const w = this.world;
-    if (!this.baby) {
+    // baby animals leave nothing behind, monsters always do (Monster.shouldDropLoot / shouldDropExperience)
+    if (!this.baby || this.def.monster) {
       for (const s of w.loot('entities/' + this.def.type, this)) w.spawnItem(this.x, this.y, this.z, s);
-      if (this.lastDamageType === 'player') w.giveXp(1 + this.rnd.int(3));
+      // Zombie.getBaseExperienceReward: two and a half times as much for a baby
+      if (this.killedByPlayer) w.giveXp(this.def.xp !== undefined ? Math.trunc(this.def.xp * (this.baby ? 2.5 : 1)) : 1 + this.rnd.int(3));
     }
   }
 
@@ -274,6 +331,11 @@ export class Mob implements PathMob {
     this.ox = this.x; this.oy = this.y; this.oz = this.z; this.yRotO = this.yRot; this.xRotO = this.xRot; this.yBodyRotO = this.yBodyRot; this.yHeadRotO = this.yHeadRot;
     this.walkSpeedO = this.walkSpeed;
     if (!w.isLoaded(Math.floor(this.x), Math.floor(this.z))) return;
+    this.def.tick?.(this);
+    if (this.removed) return;
+    if (this.def.monster && this.checkDespawn()) return;
+    if (this.swingTime >= 0 && ++this.swingTime >= 6) this.swingTime = -1;
+    this.climbing = !!this.def.climbs && this.horizontalCollision;
     // Entity.baseTick
     this.updateFluids();
     if (this.inLava) { if (this.hurt('lava', 4)) this.playSound('entity.generic.burn', 0.4, 2 + Math.random() * 0.4); this.fireTicks = Math.max(this.fireTicks, 300); }
@@ -307,8 +369,21 @@ export class Mob implements PathMob {
     if (this.alive) { const target = Math.min(Math.hypot(this.x - this.ox, this.z - this.oz) * 4, 1); this.walkSpeed += (target - this.walkSpeed) * 0.4; this.walkPos += this.walkSpeed; }
     else { this.walkSpeed = this.walkSpeedO = 0; }
   }
+  /** Mob.checkDespawn: monsters vanish far from the player, at once beyond 128 blocks and by chance beyond 32 */
+  private checkDespawn(): boolean {
+    const p = this.world.player, d = this.distSq(p.x, p.y, p.z);
+    if (d > 128 * 128 || (this.noActionTime > 600 && this.rnd.int(800) === 0 && d > 32 * 32)) { this.removed = true; return true; }
+    if (d < 32 * 32) this.noActionTime = 0;
+    return false;
+  }
   /** LivingEntity.aiStep */
   private aiStep() {
+    if (this.def.monster && this.alive) {
+      // Monster.updateNoActionTime, and Mob.burnUndead for the ones that fear the sun
+      const br = this.lightMagic();
+      if (br > 0.5) this.noActionTime += 2;
+      if (this.def.sunSensitive && br > 0.5 && this.world.monstersBurn() && this.rnd.float() * 30 < (br - 0.4) * 2 && !this.inWater && this.world.canSeeSky(Math.floor(this.x), Math.floor(this.eyeY), Math.floor(this.z))) this.fireTicks = Math.max(this.fireTicks, 160);
+    }
     if (this.noJumpDelay > 0) this.noJumpDelay--;
     if (Math.abs(this.vx) < 0.003) this.vx = 0; if (Math.abs(this.vz) < 0.003) this.vz = 0; if (Math.abs(this.vy) < 0.003) this.vy = 0;
     this.xxa *= f(0.98); this.zza *= f(0.98);
@@ -333,7 +408,7 @@ export class Mob implements PathMob {
   /** Mob.serverAiStep */
   private serverAiStep() {
     this.noActionTime++;
-    if ((this.tickCount + this.id) % 2 !== 0 && this.tickCount > 1) this.goals.tickRunning(false); else this.goals.tick();
+    if ((this.tickCount + this.id) % 2 !== 0 && this.tickCount > 1) { this.targets.tickRunning(false); this.goals.tickRunning(false); } else { this.targets.tick(); this.goals.tick(); }
     this.nav.tick();
     this.moveCtl.tick(); this.lookCtl.tick();
     this.jumping = this.jumpNext; this.jumpNext = false;

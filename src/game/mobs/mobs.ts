@@ -6,14 +6,19 @@ import { LegacyRandom, WorldgenRandom } from '../../gen/random';
 import type { ItemStack } from '../items';
 import { Mob, MobDef, MobWorld, PlayerRef } from './entity';
 import { pathTypes } from './path';
-import { noCollision } from './physics';
+import { noCollision, clearLine } from './physics';
+import { MOON_PHASES } from '../../engine/env';
+// DimensionType.MOON_BRIGHTNESS_PER_PHASE
+const MOON_BRIGHTNESS = [1, 0.75, 0.5, 0.25, 0, 0.25, 0.5, 0.75];
 import { species, SHEEP_COLORS } from './species';
 
 const MIN_Y = -64;
 export class Mobs {
   list: Mob[] = []; defs: Record<string, MobDef>; world: MobWorld;
-  private player: PlayerRef = { x: 0, y: 0, z: 0, eyeY: 0, yaw: 0, pitch: 0, alive: true, creative: false, held: null, offhand: null };
+  private player: PlayerRef = { x: 0, y: 0, z: 0, eyeY: 0, yaw: 0, pitch: 0, alive: true, creative: false, sneaking: false, held: null, offhand: null };
   private noLeaves: Uint8Array; private spawnable: Uint8Array; private coldBiomes: Set<string>; private warmBiomes: Set<string>;
+  /** the kind of mob whose attack is being resolved (for the death message) */
+  private attacker: string | null = null;
   /** Player.attackStrengthTicker: ticks since the last swing */
   attackTicker = 100;
   constructor(private game: Game) {
@@ -30,13 +35,32 @@ export class Mobs {
       get player() { return self.player; }, get mobs() { return self.list; },
       sound: (name, x, y, z, volume, pitch) => { if (name) g.sounds.play(name, volume, pitch, [x, y, z]); },
       inTag: (item, tag) => !!item && sv().items.inTag(item, tag),
-      loot: (table, mob) => sv().loot.table(table, { state: 0, x: Math.floor(mob.x), y: Math.floor(mob.y), z: Math.floor(mob.z), tool: sv().inv.held, entity: true, byPlayer: mob.lastDamageType === 'player', mob: { onFire: mob.fireTicks > 0, baby: mob.baby, sheared: !!mob.data.sheared, components: self.components(mob) } }),
+      loot: (table, mob) => sv().loot.table(table, { state: 0, x: Math.floor(mob.x), y: Math.floor(mob.y), z: Math.floor(mob.z), tool: sv().inv.held, entity: true, byPlayer: mob.killedByPlayer, mob: { onFire: mob.fireTicks > 0, baby: mob.baby, sheared: !!mob.data.sheared, components: self.components(mob) } }),
       spawnItem: (x, y, z, stack) => { sv().entities.spawn(x, y, z, stack); },
       giveXp: (n) => sv().giveXp(n),
       // particle sprites (poof, hearts, critical hits) are not drawn yet
       particle: () => {},
       spawn: (type, x, y, z, baby) => this.spawn(type, x, y, z, baby),
-      hurtPlayer: (type, amount) => { sv().hurt(type, amount); },
+      hurtPlayer: (type, amount, fromX, fromZ) => {
+        if (!sv().hurt(type, amount, this.attacker)) return false;
+        if (fromX !== undefined && fromZ !== undefined) {
+          // LivingEntity.knockback(0.4) away from the attacker
+          const p = g.player; let xd = fromX - p.x, zd = fromZ - p.z;
+          while (xd * xd + zd * zd < 1.0e-4) { xd = (Math.random() - Math.random()) * 0.01; zd = (Math.random() - Math.random()) * 0.01; }
+          const l = Math.hypot(xd, zd);
+          p.vx = p.vx / 2 - (xd / l) * 0.4; p.vy = p.onGround ? Math.min(0.4, p.vy / 2 + 0.4) : p.vy; p.vz = p.vz / 2 - (zd / l) * 0.4;
+        }
+        return true;
+      },
+      explode: (source, x, y, z, radius) => this.explode(source, x, y, z, radius),
+      difficulty: () => {
+        // DifficultyInstance.calculateDifficulty for Normal, without the time a chunk has been lived in
+        const gs = Math.min(Math.max((g.gameTime - 72000) / 1440000, 0), 1) * 0.25, moon = MOON_BRIGHTNESS[Math.max(0, MOON_PHASES.indexOf(g.env.get('visual/moon_phase', 1)))];
+        return 2 * (0.75 + gs + Math.min(Math.max(moon * 0.25, 0), gs));
+      },
+      ignitePlayer: (seconds) => { const v = sv(); if (!v.creative) v.fireTicks = Math.max(v.fireTicks, seconds * 20); },
+      canSeeSky: (x, y, z) => { for (let yy = y + 1, top = g.world.topY(x, z); yy <= top; yy++) { const s = g.world.getState(x, yy, z); if (info.opacity[s] > 0 || (info.fluid[s] & 3)) return false; } return true; },
+      monstersBurn: () => !!g.env.get('gameplay/monsters_burn', 1),
     };
     this.defs = species({
       eatBlock: (x, y, z, grassBlock) => {
@@ -62,6 +86,7 @@ export class Mobs {
     const def = this.defs[type]; if (!def) return null;
     const m = new Mob(this.world, def); m.setPos(x, y, z); m.setRot(yRot);
     if (baby) m.age = -24000;
+    if (def.monster) { this.list.push(m); return m; }
     const climate = this.climate(Math.floor(x), Math.floor(y), Math.floor(z));
     if (type === 'sheep') {
       // SheepColorSpawnRules: the common colour of the climate, one in 500 of those is pink
@@ -84,7 +109,11 @@ export class Mobs {
   /** NaturalSpawner.isValidEmptySpawnBlock */
   private emptySpawnBlock(s: number): boolean {
     const info = this.game.info;
-    return !(info.flags[s] & F.FULL_COLLISION) && !(info.flags[s] & F.SIGNAL_SOURCE) && !(info.fluid[s] & 3) && !this.game.blocks.name(s).endsWith('rail');
+    if ((info.flags[s] & F.FULL_COLLISION) || (info.flags[s] & F.SIGNAL_SOURCE) || (info.fluid[s] & 3)) return false;
+    // the prevent_mob_spawning_inside tag (rails) and EntityType.isBlockDangerous
+    const b = this.game.blocks, n = b.name(s);
+    if (n.endsWith('rail') || n === 'fire' || n === 'soul_fire' || n === 'magma_block' || n === 'lava_cauldron' || n === 'wither_rose' || n === 'sweet_berry_bush' || n === 'cactus' || n === 'powder_snow') return false;
+    return !(n.endsWith('campfire') && b.get(s, 'lit') === 'true');
   }
   /** runs once for every newly generated chunk, with the game's own random sequence for that chunk */
   spawnForChunk(cx: number, cz: number, seed: bigint) {
@@ -109,7 +138,7 @@ export class Mobs {
           let y = this.heightNoLeaves(x, z);
           if (info.flags[w.getState(x, y - 1, z)] & F.PATH_LAND) y--;
           const below = w.getState(x, y - 1, z);
-          const ok = (info.sturdy[below] & 2) !== 0 && info.emission[below] < 14 && this.emptySpawnBlock(w.getState(x, y, z)) && this.emptySpawnBlock(w.getState(x, y + 1, z));
+          const ok = (info.flags[below] & F.VALID_SPAWN) !== 0 && this.emptySpawnBlock(w.getState(x, y, z)) && this.emptySpawnBlock(w.getState(x, y + 1, z));
           if (ok) {
             const fx = Math.min(Math.max(x, xo + width), xo + 16 - width), fz = Math.min(Math.max(z, zo + width), zo + 16 - width), hw = width / 2;
             const box = [fx - hw, y, fz - hw, fx + hw, y + height, fz + hw];
@@ -132,13 +161,16 @@ export class Mobs {
   tick() {
     const g = this.game, p = g.player, sv = g.survival, pl = this.player;
     pl.x = p.x; pl.y = p.y; pl.z = p.z; pl.eyeY = p.y + p.eyeHeight; pl.yaw = p.yaw; pl.pitch = p.pitch; pl.alive = !sv.dead; pl.creative = sv.creative;
-    pl.held = sv.inv.held?.id ?? null; pl.offhand = sv.inv.items[40]?.id ?? null;
+    pl.held = sv.inv.held?.id ?? null; pl.offhand = sv.inv.items[40]?.id ?? null; pl.sneaking = p.crouching;
     if (this.attackTicker < 100) this.attackTicker++;
     const range = g.simulationDistance * 16, pb = p.box();
     let removed = false;
     for (const m of this.list) {
       if (m.removed) { removed = true; continue; }
+      // Mob.checkDespawn also catches the monsters that were left behind in chunks that no longer tick
+      if (m.def.monster && m.distSq(p.x, p.y, p.z) > 128 * 128) { m.removed = true; removed = true; continue; }
       if (Math.abs(m.x - p.x) > range || Math.abs(m.z - p.z) > range) continue;
+      this.attacker = m.def.type;
       m.tick();
       // Entity.push between the player and a mob it touches
       if (m.alive && !sv.dead) {
@@ -150,6 +182,158 @@ export class Mobs {
       }
     }
     if (removed) this.list = this.list.filter((m) => !m.removed);
+    this.naturalSpawn();
+  }
+
+  // ---------------- natural spawning (ServerChunkCache.tickChunks and NaturalSpawner.spawnForChunk, every tick)
+  /** MobCategory.getMaxInstancesPerChunk: one player's share of the world (17 x 17 chunks) holds this many */
+  private static CAPS: Record<string, number> = { monster: 70, creature: 10 };
+  private counts: Record<string, number> = { monster: 0, creature: 0 };
+  private naturalSpawn() {
+    const g = this.game, w = g.world, p = g.player, pcx = Math.floor(p.x / 16), pcz = Math.floor(p.z / 16), counts = this.counts;
+    if (g.survival.dead) return;
+    // NaturalSpawner.createState: every mob in a loaded chunk counts against the cap of its category
+    counts.monster = 0; counts.creature = 0;
+    for (const m of this.list) if (m.alive && w.isLoaded(Math.floor(m.x), Math.floor(m.z))) counts[m.def.monster ? 'monster' : 'creature']++;
+    // the persistent categories (animals) only get a turn every 400 ticks
+    const cats: string[] = [];
+    if (counts.monster < Mobs.CAPS.monster) cats.push('monster');
+    if (g.gameTime % 400 === 0 && counts.creature < Mobs.CAPS.creature) cats.push('creature');
+    if (!cats.length) return;
+    // ChunkMap.collectSpawningChunks: ticking chunks within 8 chunks whose centre is less than 128 blocks from the player, in random order
+    const chunks: number[] = [];
+    for (let dz = -8; dz <= 8; dz++) for (let dx = -8; dx <= 8; dx++) {
+      const cx = pcx + dx, cz = pcz + dz, ex = cx * 16 + 8 - p.x, ez = cz * 16 + 8 - p.z;
+      if (ex * ex + ez * ez >= 16384) continue;
+      const c = w.get(cx, cz); if (c && c.live && c.light) chunks.push(cx, cz);
+    }
+    for (let i = chunks.length / 2 - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1)), tx = chunks[i * 2], tz = chunks[i * 2 + 1];
+      chunks[i * 2] = chunks[j * 2]; chunks[i * 2 + 1] = chunks[j * 2 + 1]; chunks[j * 2] = tx; chunks[j * 2 + 1] = tz;
+    }
+    // the cap is checked again for every chunk (LocalMobCapCalculator), so one tick never overshoots it
+    for (let i = 0; i < chunks.length; i += 2) for (const cat of cats) if (counts[cat] < Mobs.CAPS[cat]) this.spawnCategoryForChunk(cat, chunks[i], chunks[i + 1]);
+  }
+  private spawnCategoryForChunk(cat: string, cx: number, cz: number) {
+    const g = this.game, w = g.world, info = g.info, p = g.player, ri = (n: number) => Math.floor(Math.random() * n);
+    // getRandomPosWithin: anywhere between the bottom of the world and just above the surface
+    const sx = (cx << 4) + ri(16), sz = (cz << 4) + ri(16), top = w.topY(sx, sz) + 1, sy = MIN_Y + ri(top - MIN_Y + 1);
+    if (sy < MIN_Y + 1 || (info.flags[w.getState(sx, sy, sz)] & F.CONDUCTOR)) return;
+    let cluster = 0;
+    for (let group = 0; group < 3; group++) {
+      let x = sx, z = sz, pick: any = null, md: MobDef | undefined, max = Math.ceil(Math.random() * 4), members = 0, babies = false;
+      for (let ll = 0; ll < max; ll++) {
+        x += ri(6) - ri(6); z += ri(6) - ri(6);
+        const xx = x + 0.5, zz = z + 0.5, dist = (xx - p.x) ** 2 + (sy - p.y) ** 2 + (zz - p.z) ** 2;
+        // isRightDistanceToPlayerAndSpawnPoint: not within 24 blocks of the player or of the world spawn
+        if (dist <= 576 || !w.isLoaded(x, z)) continue;
+        const ws = g.worldSpawn; if (ws && (xx - ws[0] - 0.5) ** 2 + (sy - ws[1] - 0.5) ** 2 + (zz - ws[2] - 0.5) ** 2 < 576) continue;
+        const biome = w.biomeNames[w.biomeQuart(x >> 2, sy >> 2, z >> 2)], list: any[] = g.worldgen.biomes[biome]?.attributes?.['minecraft:gameplay/natural_mob_spawns']?.argument?.spawns_by_category?.[cat] ?? [];
+        if (!pick) {
+          let total = 0; for (const e of list) total += e.weight ?? 1;
+          if (total <= 0) break;
+          let r = ri(total); pick = list[0]; for (const e of list) { r -= e.weight ?? 1; if (r < 0) { pick = e; break; } }
+          const cnt = pick.count; max = typeof cnt === 'number' ? cnt : cnt.min_inclusive + ri(cnt.max_inclusive - cnt.min_inclusive + 1);
+          md = this.defs[String(pick.type).replace('minecraft:', '')];
+          // Zombie.ZombieGroupData: one group in twenty is made of babies
+          babies = md?.type === 'zombie' && Math.random() < 0.05;
+        }
+        // a kind of mob that does not exist here yet: nothing of this group can appear
+        if (!md) break;
+        // canSpawnMobAt: the biome under this member must list the same entry
+        if (dist > 128 * 128 || !list.some((e) => e.type === pick.type && e.weight === pick.weight)) continue;
+        // SpawnPlacements ON_GROUND with the rules of monsters and animals
+        const below = w.getState(x, sy - 1, z);
+        if (!((info.flags[below] & F.VALID_SPAWN) !== 0 && this.emptySpawnBlock(w.getState(x, sy, z)) && this.emptySpawnBlock(w.getState(x, sy + 1, z)))) continue;
+        const l = w.getLight(x, sy, z); if (l < 0) continue;
+        const sky = l >> 4, blk = l & 15, raw = Math.max(blk, sky - this.world.skyDarken());
+        if (md.monster) { if (sky > ri(32) || blk > 0 || raw > ri(8)) continue; }
+        else if (!this.spawnable[below] || Math.max(sky, blk) <= 8) continue;
+        const hw = md.width / 2, box = [xx - hw, sy, zz - hw, xx + hw, sy + md.height, zz + hw];
+        if (!noCollision(w, g.blocks, info, box)) continue;
+        // Mob.checkSpawnObstruction: no liquid and nobody in the way
+        let blocked = false;
+        for (let bx = Math.floor(box[0]); bx <= Math.floor(box[3]) && !blocked; bx++) for (let by = Math.floor(box[1]); by <= Math.floor(box[4]) && !blocked; by++) for (let bz = Math.floor(box[2]); bz <= Math.floor(box[5]); bz++) if (info.fluid[w.getState(bx, by, bz)] & 3) { blocked = true; break; }
+        for (const o of this.list) { if (blocked) break; if (!o.alive) continue; const ob = o.box(); if (box[0] < ob[3] && box[3] > ob[0] && box[1] < ob[4] && box[4] > ob[1] && box[2] < ob[5] && box[5] > ob[2]) blocked = true; }
+        if (blocked) continue;
+        const m = this.spawn(md.type, xx, sy, zz, md.monster ? babies : members > 0 && Math.random() <= 0.05);
+        // PathfinderMob.checkSpawnRules: the spot must suit it (dark for monsters)
+        if (m && m.walkTargetValue(x, sy, z) < 0) { this.list.pop(); continue; }
+        cluster++; members++; this.counts[cat]++;
+        // Mob.getMaxSpawnClusterSize
+        if (cluster >= 4) return;
+      }
+    }
+  }
+
+  // ---------------- explosions (ServerExplosion)
+  explode(source: Mob | null, cx: number, cy: number, cz: number, radius: number) {
+    const g = this.game, w = g.world, info = g.info, b = g.blocks, sv = g.survival, sim = g.sim;
+    // calculateExplodedPositions: 1352 rays from the centre lose power in every block they cross
+    const blown = new Map<string, number[]>();
+    for (let xx = 0; xx < 16; xx++) for (let yy = 0; yy < 16; yy++) for (let zz = 0; zz < 16; zz++) {
+      if (!(xx === 0 || xx === 15 || yy === 0 || yy === 15 || zz === 0 || zz === 15)) continue;
+      let xd = (xx / 15) * 2 - 1, yd = (yy / 15) * 2 - 1, zd = (zz / 15) * 2 - 1; const d = Math.sqrt(xd * xd + yd * yd + zd * zd);
+      xd /= d; yd /= d; zd /= d;
+      let power = radius * (0.7 + Math.random() * 0.6), xp = cx, yp = cy, zp = cz;
+      while (power > 0) {
+        const bx = Math.floor(xp), by = Math.floor(yp), bz = Math.floor(zp);
+        if (by < MIN_Y || by >= 320) break;
+        const s = w.getState(bx, by, bz), air = (info.flags[s] & F.AIR) !== 0, fluid = (info.fluid[s] & 3) !== 0;
+        if (!air || fluid) power -= (Math.max(info.blockData.get(b.name(s))?.resistance ?? 0, fluid ? 100 : 0) + 0.3) * 0.3;
+        if (power > 0 && !air) blown.set(bx + ',' + by + ',' + bz, [bx, by, bz]);
+        xp += xd * 0.3; yp += yd * 0.3; zp += zd * 0.3; power -= 0.22500001;
+      }
+    }
+    // hurtEntities: damage and a push that fall off with distance and cover
+    const dr = radius * 2;
+    const seen = (bb: number[]) => {
+      // getSeenPercent: the share of sample points of the box with a clear line to the centre
+      const xs = 1 / ((bb[3] - bb[0]) * 2 + 1), ys = 1 / ((bb[4] - bb[1]) * 2 + 1), zs = 1 / ((bb[5] - bb[2]) * 2 + 1);
+      const xo = (1 - Math.floor(1 / xs) * xs) / 2, zo = (1 - Math.floor(1 / zs) * zs) / 2; let hits = 0, count = 0;
+      for (let ax = 0; ax <= 1; ax += xs) for (let ay = 0; ay <= 1; ay += ys) for (let az = 0; az <= 1; az += zs) {
+        if (clearLine(w, info, bb[0] + (bb[3] - bb[0]) * ax + xo, bb[1] + (bb[4] - bb[1]) * ay, bb[2] + (bb[5] - bb[2]) * az + zo, cx, cy, cz)) hits++;
+        count++;
+      }
+      return count ? hits / count : 0;
+    };
+    const hit = (x: number, y: number, z: number, eyeY: number, bb: number[]): [number, number, number, number] | null => {
+      const dist = Math.hypot(x - cx, y - cy, z - cz) / dr; if (dist > 1) return null;
+      let dx = x - cx, dy = eyeY - cy, dz = z - cz; const l = Math.hypot(dx, dy, dz) || 1; dx /= l; dy /= l; dz /= l;
+      const exposure = seen(bb), impact = (1 - dist) * exposure, dmg = ((impact * impact + impact) / 2) * 7 * dr + 1, k = (1 - dist) * exposure;
+      return [dmg, dx * k, dy * k, dz * k];
+    };
+    for (const m of this.list) {
+      if (m === source || !m.alive) continue;
+      const h = hit(m.x, m.y, m.z, m.eyeY, m.box()); if (!h) continue;
+      m.hurt('explosion', h[0]); m.vx += h[1]; m.vy += h[2]; m.vz += h[3];
+    }
+    // ItemEntity.hurtServer: five points of damage destroy a dropped stack
+    for (const e of sv.entities.items) {
+      if (e.dead) continue;
+      const h = hit(e.x, e.y, e.z, e.y + 0.2125, [e.x - 0.125, e.y, e.z - 0.125, e.x + 0.125, e.y + 0.25, e.z + 0.125]); if (!h) continue;
+      e.health = Math.trunc((e.health ?? 5) - h[0]); if (e.health <= 0) e.dead = true; else { e.vx += h[1]; e.vy += h[2]; e.vz += h[3]; }
+    }
+    const p = g.player;
+    if (!sv.dead) {
+      const h = hit(p.x, p.y, p.z, p.y + p.eyeHeight, p.box());
+      if (h) { sv.hurt('explosion', h[0], source?.def.type ?? null); if (!(sv.creative && p.flying)) { p.vx += h[1]; p.vy += h[2]; p.vz += h[3]; } }
+    }
+    // interactWithBlocks: in random order every block drops its loot (thinned out by the blast) and turns to air
+    const list = [...blown.values()];
+    for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)), t = list[i]; list[i] = list[j]; list[j] = t; }
+    const drops: { stack: ItemStack; pos: number[] }[] = [];
+    for (const pos of list) {
+      const s = w.getState(pos[0], pos[1], pos[2]); if (info.flags[s] & F.AIR) continue;
+      if (!(info.fluid[s] & 3) || b.hasProp(s, 'waterlogged')) for (const st of sv.loot.blockDrops({ state: s, x: pos[0], y: pos[1], z: pos[2], tool: null, entity: false, explosionRadius: radius })) {
+        // addOrAppendStack: equal items pile up at one position
+        const e = drops.find((q) => q.stack.id === st.id && q.stack.count + st.count <= sv.items.maxStack(st.id)); if (e) e.stack.count += st.count; else drops.push({ stack: st, pos });
+      }
+      sim.setBlock(pos[0], pos[1], pos[2], 0, 3);
+    }
+    for (const dq of drops) sv.entities.popResource(dq.pos[0], dq.pos[1], dq.pos[2], dq.stack);
+    g.sounds.play('entity.generic.explode', 4, (1 + (Math.random() - Math.random()) * 0.2) * 0.7, [cx, cy, cz]);
+    this.world.particle('explosion_emitter', cx, cy, cz, 0, 0, 0);
   }
 
   // ---------------- the player's hand

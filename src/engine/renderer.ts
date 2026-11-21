@@ -1,6 +1,6 @@
 // WebGL2 renderer: terrain (solid/cutout + translucent), sky (disc, sunrise, sun, moon, stars), fog, block outline.
 import { aabbVisible, frustumPlanes, mul, perspective, program, rotX, rotY, rotZ, scale, translate, uniforms, viewRot, Mat, ident } from './gl';
-import { EntityBatch, CULL, DECAL } from './geom';
+import { EntityBatch, CULL, DECAL, OV_HURT, OV_WHITE } from './geom';
 import type { Chunk, MeshSink } from './world';
 import { Atlas } from './atlas';
 import type { AssetsJson } from '../shared/models';
@@ -20,25 +20,27 @@ float linFog(float d, float s, float e) { return d <= s ? 0.0 : (d >= e ? 1.0 : 
 vec3 applyFog(vec3 c, float sph, float cyl) { float f = max(linFog(sph, uFog.x, uFog.y), linFog(cyl, uFog.z, uFog.w)); return mix(c, uFogColor.rgb, f * uFogColor.a); }`;
 const TERRAIN_VS = `#version 300 es
 layout(location=0) in vec3 aPos; layout(location=1) in vec2 aUV; layout(location=2) in vec4 aColor; layout(location=3) in vec2 aLight;
-uniform mat4 uProj; uniform mat4 uView; uniform vec3 uOffset; uniform sampler2D uLightmap;
-out vec2 vUV; out vec4 vColor; out float vSph; out float vCyl;
+uniform mat4 uProj; uniform mat4 uView; uniform vec3 uOffset; uniform sampler2D uLightmap; uniform vec4 uOverlay;
+out vec2 vUV; out vec4 vColor; out vec3 vAdd; out float vSph; out float vCyl;
 void main() {
   vec3 pos = aPos + uOffset;
   gl_Position = uProj * uView * vec4(pos, 1.0);
   vSph = length(pos); vCyl = max(length(pos.xz), abs(pos.y));
   vec2 lm = clamp(aLight / 256.0 + 0.5 / 16.0, vec2(0.5 / 16.0), vec2(15.5 / 16.0));
-  vColor = aColor * texture(uLightmap, lm);
+  vec4 lc = texture(uLightmap, lm);
+  // entity.fsh: mix(overlay.rgb, texture * colour, overlay.a) and then the light map; uOverlay.a is the share of the overlay
+  vColor = aColor * lc; vColor.rgb *= 1.0 - uOverlay.a; vAdd = uOverlay.rgb * uOverlay.a * lc.rgb;
   vUV = aUV;
 }`;
 const TERRAIN_FS = `#version 300 es
 precision highp float;
 uniform sampler2D uAtlas; uniform float uCutout;
-in vec2 vUV; in vec4 vColor; in float vSph; in float vCyl; out vec4 o;
+in vec2 vUV; in vec4 vColor; in vec3 vAdd; in float vSph; in float vCyl; out vec4 o;
 ${FOG}
 void main() {
   vec4 c = texture(uAtlas, vUV) * vColor;
   if (c.a < uCutout) discard;
-  o = vec4(applyFog(c.rgb, vSph, vCyl), c.a);
+  o = vec4(applyFog(c.rgb + vAdd, vSph, vCyl), c.a);
 }`;
 const SKY_VS = `#version 300 es
 layout(location=0) in vec3 aPos; layout(location=1) in vec4 aColor; layout(location=2) in vec2 aUV;
@@ -111,16 +113,24 @@ export class Renderer implements MeshSink {
   /** entity models: cutout passes first, then the decals (banner patterns) blended over the same geometry */
   private drawEntities(list: EntityBatch[] | null | undefined) {
     if (!list || !list.length) return;
-    const gl = this.gl; let any = false, decal = false;
+    const gl = this.gl; let any = false, decal = false, overlay = 0;
     for (const b of list) {
       if (!b.batch.count) continue;
       const tex = this.entityTexture(b.tex); if (!tex) continue;
       if (!any) { any = true; gl.uniform1f(this.tu.uCutout, 0.1); gl.uniform3f(this.tu.uOffset, 0, 0, 0); gl.activeTexture(gl.TEXTURE0); }
       if (b.mode === DECAL && !decal) { decal = true; gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); }
+      if (b.overlay !== overlay) {
+        // OverlayTexture: rows 0..7 are red at alpha 178, the rest white with alpha 1 - u / 15 * 0.75; the alpha is the share of the model's own colour
+        overlay = b.overlay;
+        if (overlay === OV_HURT) gl.uniform4f(this.tu.uOverlay, 1, 0, 0, 1 - 178 / 255);
+        else if (overlay >= OV_WHITE) gl.uniform4f(this.tu.uOverlay, 1, 1, 1, 1 - Math.trunc((1 - ((overlay - OV_WHITE) / 15) * 0.75) * 255) / 255);
+        else gl.uniform4f(this.tu.uOverlay, 0, 0, 0, 0);
+      }
       gl.bindTexture(gl.TEXTURE_2D, tex);
       this.drawDyn(b.batch, b.mode === CULL);
     }
     if (!any) return;
+    if (overlay) gl.uniform4f(this.tu.uOverlay, 0, 0, 0, 0);
     if (decal) { gl.disable(gl.BLEND); gl.depthMask(true); }
     gl.bindTexture(gl.TEXTURE_2D, this.atlas.tex); gl.uniform1f(this.tu.uCutout, 0.5);
   }
@@ -193,7 +203,7 @@ export class Renderer implements MeshSink {
     if (!gl) throw new Error('WebGL2 is not available');
     this.gl = gl;
     this.atlas = new Atlas(gl, info, atlasImg, animImg);
-    this.terrain = program(gl, TERRAIN_VS, TERRAIN_FS); this.tu = uniforms(gl, this.terrain, ['uProj', 'uView', 'uOffset', 'uLightmap', 'uAtlas', 'uCutout', 'uFogColor', 'uFog']);
+    this.terrain = program(gl, TERRAIN_VS, TERRAIN_FS); this.tu = uniforms(gl, this.terrain, ['uProj', 'uView', 'uOffset', 'uLightmap', 'uAtlas', 'uCutout', 'uFogColor', 'uFog', 'uOverlay']);
     this.sky = program(gl, SKY_VS, SKY_FS); this.su = uniforms(gl, this.sky, ['uMVP', 'uColor', 'uMode', 'uTex', 'uFogColor', 'uFog']);
     this.line = program(gl, LINE_VS, LINE_FS); this.lu = uniforms(gl, this.line, ['uMVP', 'uColor']);
     this.lightTex = gl.createTexture()!;

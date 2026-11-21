@@ -16,12 +16,13 @@ const DAMAGE: Record<string, { sound: string; exhaustion: number; bypassInvulner
   fall: { sound: 'entity.player.hurt', exhaustion: 0 }, drown: { sound: 'entity.player.hurt_drown', exhaustion: 0 }, lava: { sound: 'entity.player.hurt_on_fire', exhaustion: 0.1 },
   in_fire: { sound: 'entity.player.hurt_on_fire', exhaustion: 0.1 }, on_fire: { sound: 'entity.player.hurt_on_fire', exhaustion: 0 }, hot_floor: { sound: 'entity.player.hurt_on_fire', exhaustion: 0.1 },
   cactus: { sound: 'entity.player.hurt', exhaustion: 0.1 }, sweet_berry_bush: { sound: 'entity.player.hurt_sweet_berry_bush', exhaustion: 0.1 }, starve: { sound: 'entity.player.hurt', exhaustion: 0 },
+  mob: { sound: 'entity.player.hurt', exhaustion: 0.1 }, explosion: { sound: 'entity.player.hurt', exhaustion: 0.1 },
   in_wall: { sound: 'entity.player.hurt', exhaustion: 0 }, out_of_world: { sound: 'entity.player.hurt', exhaustion: 0, bypassInvulnerable: true }, generic: { sound: 'entity.player.hurt', exhaustion: 0 },
 };
 /** death.attack.<type> messages need the language file; these are the English ones for the sources that exist so far */
 const DEATH: Record<string, string> = {
   fall: 'death.attack.fall', drown: 'death.attack.drown', lava: 'death.attack.lava', in_fire: 'death.attack.inFire', on_fire: 'death.attack.onFire', hot_floor: 'death.attack.hotFloor',
-  cactus: 'death.attack.cactus', sweet_berry_bush: 'death.attack.sweetBerryBush', starve: 'death.attack.starve', in_wall: 'death.attack.inWall', out_of_world: 'death.attack.outOfWorld', generic: 'death.attack.generic',
+  mob: 'death.attack.mob', explosion: 'death.attack.explosion.player', cactus: 'death.attack.cactus', sweet_berry_bush: 'death.attack.sweetBerryBush', starve: 'death.attack.starve', in_wall: 'death.attack.inWall', out_of_world: 'death.attack.outOfWorld', generic: 'death.attack.generic',
 };
 
 export class Survival {
@@ -32,7 +33,7 @@ export class Survival {
   private rng: Rng = { nextFloat: () => Math.random(), nextInt: (n) => Math.floor(Math.random() * n) };
   // LivingEntity / Player state
   health = 20; food = 20; saturation = 5; exhaustion = 0; private foodTimer = 0; air = 300;
-  hurtTime = 0; hurtDuration = 0; private invulnerableTime = 0; private lastHurt = 0; dead = false; deathTime = 0; deathMessage = '';
+  hurtTime = 0; hurtDuration = 0; private lastAttacker: string | null = null; private invulnerableTime = 0; private lastHurt = 0; dead = false; deathTime = 0; deathMessage = '';
   fireTicks = 0; private tickCount = 0;
   /** LivingEntity.invulnerableTime: counts down from 20 after a hit */
   get hurtCooldown() { return this.invulnerableTime; }
@@ -127,8 +128,10 @@ export class Survival {
     } else this.foodTimer = 0;
   }
   /** LivingEntity.hurtServer and Player.actuallyHurt (no armour or effects yet) */
-  hurt(type: keyof typeof DAMAGE | string, amount: number): boolean {
+  /** `by`: the kind of mob behind the damage, for the death message */
+  hurt(type: keyof typeof DAMAGE | string, amount: number, by: string | null = null): boolean {
     const d = DAMAGE[type] ?? DAMAGE.generic, g = this.game;
+    if (by) this.lastAttacker = by;
     if (this.dead || this.health <= 0) return false;
     if (this.creative && !d.bypassInvulnerable) return false;
     if (amount <= 0) return false;
@@ -149,7 +152,9 @@ export class Survival {
   private die(type: string) {
     const g = this.game, p = g.player;
     this.dead = true; this.deathTime = 0; this.stopDestroy(); this.stopUse();
-    this.deathMessage = g.uiAssets.tr(DEATH[type] ?? DEATH.generic, 'Player');
+    const killer = this.lastAttacker ? g.uiAssets.tr('entity.minecraft.' + this.lastAttacker) : '';
+    this.deathMessage = (type === 'mob' || type === 'explosion') && !killer ? g.uiAssets.tr(type === 'mob' ? 'death.attack.generic' : 'death.attack.explosion', 'Player') : g.uiAssets.tr(DEATH[type] ?? DEATH.generic, 'Player', killer);
+    this.lastAttacker = null;
     g.sounds.play('entity.player.death', 1, (Math.random() - Math.random()) * 0.2 + 1.0, [p.x, p.y, p.z]);
     // Inventory.dropAll: every stack is thrown in a random direction
     for (let i = 0; i < this.inv.items.length; i++) { const s = this.inv.items[i]; if (!s) continue; this.inv.items[i] = null; this.throwItem(s, true); }
