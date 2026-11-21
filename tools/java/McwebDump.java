@@ -93,6 +93,7 @@ public class McwebDump {
       if (s.isLightPermeable()) f |= 524288;
       for (int d = 0; d < 6; d++) { try { if (s.skipRendering(s, dirs[d])) f |= 1 << (20 + d); } catch (Throwable t) {} }
       try { if (s.getShadeBrightness(g, p) < 1.0F) f |= 1 << 26; } catch (Throwable t) {}
+      try { if (s.isPathfindable(net.minecraft.world.level.pathfinder.PathComputationType.LAND)) f |= 1 << 27; } catch (Throwable t) {}
       flags.append(f);
       light.append(s.getLightEmission() | (s.getLightDampening() << 4));
       FluidState fs = s.getFluidState();

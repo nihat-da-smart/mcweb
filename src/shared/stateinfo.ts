@@ -12,6 +12,8 @@ export const F = {
   AIR: 1, CAN_OCCLUDE: 2, SOLID_RENDER: 4, SOLID: 8, LIQUID: 16, REPLACEABLE: 32, NEEDS_TOOL: 64, RANDOM_TICK: 128, BLOCK_ENTITY: 256, IGNITED_BY_LAVA: 512,
   SKY_DOWN: 1024, SHAPE_LIGHT: 2048, SUFFOCATING: 4096, FULL_COLLISION: 8192, CONDUCTOR: 16384, SIGNAL_SOURCE: 32768, OFFSET: 65536, EMISSIVE: 131072,
   INVISIBLE: 262144, LIGHT_PERMEABLE: 524288, SKIP_SELF: 1 << 20, SHADE: 1 << 26,
+  /** BlockState.isPathfindable(LAND): mobs can walk through the block */
+  PATH_LAND: 1 << 27,
 };
 export const DIRS = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]] as const; // down up north south west east
 export const OPP = [1, 0, 3, 2, 5, 4];
