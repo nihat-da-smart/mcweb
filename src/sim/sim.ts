@@ -96,6 +96,8 @@ export interface Behaviour {
 }
 /** internal events: the block state in `data` drops its items at the position; a player opened the block's menu */
 export const EV_DROPS = 9001, EV_MENU = 9002;
+/** internal event: a block that keeps a block entity was replaced by another block (data = the old state) */
+export const EV_BE_REMOVED = 9003;
 
 export class Sim {
   gameTime = 0; onEvent: SimEvent | null = null;
@@ -308,6 +310,7 @@ export class Sim {
     if (!this.store.set(x, y, z, s)) return false;
     this.stats.sets++;
     const sb = this.sb, changed = sb[old] !== sb[s];
+    if (changed && (this.info.flags[old] & F.BLOCK_ENTITY) !== 0 && (flags & 256) === 0) this.event(EV_BE_REMOVED, x, y, z, old);
     // LevelChunk.setBlockState: the old block tells its neighbours, then the new one arrives
     if (changed && (flags & 1) !== 0) { const h = this.removeH[sb[old]]; if (h) { h(old, x, y, z); if (sb[this.store.get(x, y, z)] !== sb[s]) return false; } }
     if ((flags & 512) === 0) { const h = this.onPlaceH[sb[s]]; if (h) h(s, x, y, z, old); }
@@ -599,6 +602,10 @@ export class Sim {
     };
     const table: Record<string, Behaviour> = {
       CraftingTableBlock: { use: (s, x, y, z) => { this.event(EV_MENU, x, y, z, s); return 1; } },
+      AbstractFurnaceBlock: { use: (s, x, y, z) => { this.event(EV_MENU, x, y, z, s); return 1; } },
+      BarrelBlock: { use: (s, x, y, z) => { this.event(EV_MENU, x, y, z, s); return 1; } },
+      // ChestBlock.isChestBlockedAt: a solid block on top keeps the lid shut
+      ChestBlock: { use: (s, x, y, z) => { if (!(info.flags[this.get(x, y + 1, z)] & F.CONDUCTOR)) this.event(EV_MENU, x, y, z, s); return 1; } },
       CakeBlock: {
         use: (s, x, y, z) => { const bites = +b.get(s, 'bites')!; if (bites < 6) this.setBlock(x, y, z, b.with(s, 'bites', String(bites + 1)), 3); else this.setBlock(x, y, z, 0, 3); return 1; },
       },

@@ -2,7 +2,7 @@
 import type { Gfx } from './gfx';
 import { Screen } from './ui';
 import type { Game, ItemStack } from '../engine/game';
-import { Menu, Slot, InventoryMenu, CraftingMenu } from '../game/menu';
+import { Menu, Slot, InventoryMenu, CraftingMenu, ChestMenu, FurnaceMenu } from '../game/menu';
 
 export abstract class ContainerScreen extends Screen {
   pauses = false; imageWidth = 176; imageHeight = 166; protected texture = 'inventory'; protected title = '';
@@ -147,5 +147,35 @@ export class CraftingScreen extends ContainerScreen {
   constructor(game: Game) {
     super(game, new CraftingMenu(game.survival.host, game.survival.recipes));
     this.texture = 'crafting_table'; this.title = game.uiAssets.tr('container.crafting'); this.titleX = 29; this.inventoryLabel = game.uiAssets.tr('container.inventory');
+  }
+}
+
+/** ContainerScreen for chests and barrels: the top of generic_54.png for the rows, its bottom for the inventory */
+export class ChestScreen extends ContainerScreen {
+  constructor(game: Game, menu: ChestMenu, title: string) {
+    super(game, menu);
+    this.texture = 'generic_54'; this.title = title; this.imageHeight = 114 + menu.rows * 18; this.inventoryLabel = game.uiAssets.tr('container.inventory'); this.inventoryLabelY = this.imageHeight - 94;
+  }
+  protected renderBg(g: Gfx) {
+    const im = g.a.files[this.texture], rows = (this.menu as ChestMenu).rows; if (!im) return;
+    g.image(im, this.left, this.top, 176, rows * 18 + 17, 0, 0, 176, rows * 18 + 17);
+    g.image(im, this.left, this.top + rows * 18 + 17, 176, 96, 0, 126, 176, 96);
+  }
+}
+/** AbstractFurnaceScreen: the flame shrinks with the fuel, the arrow fills with the cooking progress */
+export class FurnaceScreen extends ContainerScreen {
+  constructor(game: Game, menu: FurnaceMenu, title: string, texture: string, private sprites: string) {
+    super(game, menu);
+    this.texture = texture; this.title = title; this.titleX = Math.floor((176 - game.uiAssets.textWidth(title)) / 2); this.inventoryLabel = game.uiAssets.tr('container.inventory');
+  }
+  protected renderBg(g: Gfx) {
+    super.renderBg(g);
+    const f = (this.menu as FurnaceMenu).furnace, a = g.a, left = this.left, top = this.top;
+    if (f.lit()) {
+      const h = Math.ceil(f.litProgress() * 13) + 1, sp = a.sprites[this.sprites + '/lit_progress'];
+      if (sp) g.image(a.atlas, left + 56, top + 36 + 14 - h, 14, h, sp.x, sp.y + ((14 - h) * sp.h) / 14, sp.w, (h * sp.h) / 14);
+    }
+    const w = Math.ceil(f.burnProgress() * 24), sp = a.sprites[this.sprites + '/burn_progress'];
+    if (sp && w > 0) g.image(a.atlas, left + 79, top + 34, w, 16, sp.x, sp.y, (w * sp.w) / 24, sp.h);
   }
 }

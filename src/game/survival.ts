@@ -2,7 +2,8 @@
 // item pickup, damage and death. One instance lives for the page; per world state is reset by attach().
 import type { Game, Hit } from '../engine/game';
 import { F } from '../shared/stateinfo';
-import { EV_DROPS, EV_MENU } from '../sim/sim';
+import { EV_DROPS, EV_MENU, EV_BE_REMOVED } from '../sim/sim';
+import { BlockEntities } from './blockentity';
 import { Inventory, Items, type GameData, type ItemStack } from './items';
 import { Loot, type Rng } from './loot';
 import { Entities, type ItemEntity } from './entities';
@@ -25,7 +26,7 @@ const DEATH: Record<string, string> = {
 
 export class Survival {
   mode: GameMode = 'survival'; gameData: GameData;
-  items: Items; inv: Inventory; loot!: Loot; entities!: Entities; recipes: Recipes; host: MenuHost;
+  items: Items; inv: Inventory; loot!: Loot; entities!: Entities; recipes: Recipes; host: MenuHost; blockEntities: BlockEntities;
   private rng: Rng = { nextFloat: () => Math.random(), nextInt: (n) => Math.floor(Math.random() * n) };
   // LivingEntity / Player state
   health = 20; food = 20; saturation = 5; exhaustion = 0; private foodTimer = 0; air = 300;
@@ -42,6 +43,7 @@ export class Survival {
     this.items = new Items(game.itemData, data.itemTags);
     this.inv = new Inventory(this.items, () => this.creative);
     this.recipes = new Recipes(data, this.items);
+    this.blockEntities = new BlockEntities(game);
     this.host = { items: this.items, inventory: this.inv, give: (s) => this.inv.add(s), drop: (s) => { this.throwItem(s); }, creative: () => this.creative };
   }
   get creative() { return this.mode === 'creative'; }
@@ -52,6 +54,10 @@ export class Survival {
     this.entities = new Entities(g.sim, this.items, this.rng, g.player);
     this.entities.onPickup = (e) => { g.sounds.play('entity.item.pickup', 0.2, (Math.random() - Math.random()) * 1.4 + 2.0, [e.x, e.y, e.z]); };
     g.sim.onLoot = (table, state, x, y, z) => { for (const s of this.loot.table(table, { state, x, y, z, tool: this.inv.held, entity: true })) this.entities.popResource(x, y, z, s); };
+    this.blockEntities.clear();
+    g.world.packExtra = (c) => this.blockEntities.pack(c.cx, c.cz);
+    g.world.onRestoreExtra = (_c, extra) => this.blockEntities.restore(extra);
+    const unload = g.world.onUnload; g.world.onUnload = (c) => { unload(c); this.blockEntities.dropChunk(c.cx, c.cz); };
     this.reset(); this.inv.clear(); this.inv.selected = 0;
     this.destroying = false; this.destroyDelay = 0;
     g.player.onLand = (dist, state) => this.landed(dist, state);
@@ -81,6 +87,19 @@ export class Survival {
     this.entities.load(o.items);
     if (o.dead || this.health <= 0) { this.reset(); }
     this.applyMode();
+  }
+
+  // ---------------- experience (Player.giveExperiencePoints)
+  private xpNeeded(): number { const l = this.xpLevel; return l >= 30 ? 112 + (l - 30) * 9 : l >= 15 ? 37 + (l - 15) * 5 : 7 + l * 2; }
+  giveXp(amount: number) {
+    if (amount <= 0) return;
+    const g = this.game, p = g.player;
+    this.xpProgress += amount / this.xpNeeded(); this.xpTotal += amount;
+    g.sounds.play('entity.experience_orb.pickup', 0.1, (Math.random() - Math.random()) * 0.35 + 0.9, [p.x, p.y, p.z]);
+    while (this.xpProgress >= 1) {
+      this.xpProgress = (this.xpProgress - 1) * this.xpNeeded(); this.xpLevel++; this.xpProgress /= this.xpNeeded();
+      if (this.xpLevel % 5 === 0) g.sounds.play('entity.player.levelup', Math.min(this.xpLevel > 30 ? 1 : this.xpLevel / 30, 1) * 0.75, 1, [p.x, p.y, p.z]);
+    }
   }
 
   // ---------------- food (FoodData) and health
@@ -189,6 +208,7 @@ export class Survival {
     this.entities.tick(pick, (s) => this.inv.add(s));
     this.tickDestroy();
     this.tickUse(g.useKeyDown);
+    this.blockEntities.tick();
   }
   /** Entity.isInWall: the eyes are inside a suffocating block's shape */
   private inWall(): boolean {
@@ -249,6 +269,7 @@ export class Survival {
   onSimEvent(type: number, x: number, y: number, z: number, data: number) {
     if (type === EV_DROPS) for (const s of this.loot.blockDrops({ state: data, x, y, z, tool: null, entity: false })) this.entities.popResource(x, y, z, s);
     else if (type === EV_MENU) this.game.openMenu(x, y, z, data);
+    else if (type === EV_BE_REMOVED) this.blockEntities.removed(x, y, z);
     else if (type === 2011) { const item = this.game.info.blockData.get(this.game.blocks.name(data))?.item; if (item && item !== 'air') this.entities.spawn(x + 0.5, y, z + 0.5, { id: item, count: 1 }); }
   }
 

@@ -81,6 +81,14 @@ export class Placement {
     } else if (this.is(block, 'FaceAttachedHorizontalDirectionalBlock')) {
       if (c.face === 1) s = b.with(b.with(s, 'face', 'floor'), 'facing', hfacing); else if (c.face === 0) s = b.with(b.with(s, 'face', 'ceiling'), 'facing', hfacing); else s = b.with(b.with(s, 'face', 'wall'), 'facing', face);
       if (!this.canSurvive(s, c.x, c.y, c.z)) return -1;
+    } else if (this.is(block, 'ChestBlock')) {
+      // a chest joins a single chest beside it that faces the same way; sneaking picks the partner by the clicked face
+      let facing = OPPN[hfacing], type = 'single';
+      const partner = (dir: string) => { const d = DIRS[H2D[dir]], st = lvl.getState(c.x + d[0], c.y, c.z + d[2]); return b.name(st) === block && b.get(st, 'type') === 'single' ? b.get(st, 'facing')! : null; };
+      const zAxis = (dir: string) => dir === 'north' || dir === 'south';
+      if (c.face >= 2 && c.sneaking) { const nf = partner(OPPN[face]); if (nf && zAxis(nf) !== zAxis(face)) { facing = nf; type = CCW[facing] === OPPN[face] ? 'right' : 'left'; } }
+      if (type === 'single' && !c.sneaking) type = facing === partner(CW[facing]) ? 'left' : facing === partner(CCW[facing]) ? 'right' : 'single';
+      s = b.with(b.with(s, 'facing', facing), 'type', type);
     } else if (this.is(block, 'FenceGateBlock')) {
       s = b.with(s, 'facing', hfacing);
     } else if (this.is(block, 'AnvilBlock')) {

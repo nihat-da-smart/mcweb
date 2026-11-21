@@ -1,0 +1,142 @@
+// Block entities: the data that some blocks keep besides their state (chest contents, a furnace and its fire).
+import type { Game } from '../engine/game';
+import type { ItemStack } from './items';
+
+export interface BlockEntity {
+  type: string; x: number; y: number; z: number;
+  /** container slots (chest 27, furnace 3: ingredient, fuel, result) */ items?: (ItemStack | null)[];
+  /** furnace: ticks of fire left and of the fuel item in total, cooking progress and length, the fuel's speed factor, experience waiting in the result */
+  lit?: number; litTotal?: number; cook?: number; cookTotal?: number; speed?: number; xp?: number;
+}
+const short = (id: string) => (id.startsWith('minecraft:') ? id.slice(10) : id);
+const key = (x: number, y: number, z: number) => x + ',' + y + ',' + z;
+/** block class to block entity type and slot count */
+const KINDS: [string, string, number][] = [['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3]];
+
+export class BlockEntities {
+  private map = new Map<string, BlockEntity>();
+  private cooking = new Map<string, Map<string, { result: ItemStack; time: number; xp: number } | null>>();
+  constructor(private game: Game) {}
+  kindOf(state: number): [string, number] | null {
+    const g = this.game, name = g.blocks.name(state);
+    for (const [cls, type, n] of KINDS) if (g.info.isA(name, cls)) return [type, n];
+    return null;
+  }
+  get(x: number, y: number, z: number): BlockEntity | null { return this.map.get(key(x, y, z)) ?? null; }
+  /** the block entity of the block at a position, created empty when the block should have one */
+  ensure(x: number, y: number, z: number): BlockEntity | null {
+    const k = key(x, y, z); let e = this.map.get(k);
+    const kind = this.kindOf(this.game.world.getState(x, y, z));
+    if (!kind) return null;
+    if (!e || e.type !== kind[0]) { e = { type: kind[0], x, y, z, items: new Array(kind[1]).fill(null) }; this.map.set(k, e); }
+    return e;
+  }
+  changed(e: BlockEntity) { this.game.world.markUnsaved(e.x, e.z); }
+  /** BlockEntity.preRemoveSideEffects: the block is gone, its contents spill out (Containers.dropContents) */
+  removed(x: number, y: number, z: number) {
+    const k = key(x, y, z), e = this.map.get(k); if (!e) return;
+    this.map.delete(k);
+    const g = this.game, ents = g.survival.entities, R = Math.random, tri = (mode: number, dev: number) => mode + dev * (R() - R());
+    for (const s of e.items ?? []) {
+      if (!s) continue;
+      const px = x + R() * 0.75 + 0.125, py = y + R() * 0.75 + 0.125, pz = z + R() * 0.75 + 0.125;
+      while (s.count > 0) { const n = Math.min(s.count, Math.floor(R() * 21) + 10); s.count -= n; ents.spawn(px, py, pz, { ...s, count: n }, tri(0, 0.11485000171139836), tri(0.2, 0.11485000171139836), tri(0, 0.11485000171139836)); }
+    }
+    if (e.xp) g.survival.giveXp(Math.floor(e.xp));
+    this.changedAt(x, z);
+  }
+  private changedAt(x: number, z: number) { this.game.world.markUnsaved(x, z); }
+  /** everything in a chunk, for saving */
+  pack(cx: number, cz: number): BlockEntity[] | null { const out: BlockEntity[] = []; for (const e of this.map.values()) if (e.x >> 4 === cx && e.z >> 4 === cz) out.push(e); return out.length ? out : null; }
+  restore(list: unknown) { if (Array.isArray(list)) for (const e of list) if (e && typeof e.type === 'string') this.map.set(key(e.x, e.y, e.z), e as BlockEntity); }
+  dropChunk(cx: number, cz: number) { for (const [k, e] of this.map) if (e.x >> 4 === cx && e.z >> 4 === cz) this.map.delete(k); }
+  clear() { this.map.clear(); }
+
+  // ---------------- furnaces (AbstractFurnaceBlockEntity)
+  private recipeType(block: string): string { return block === 'blast_furnace' ? 'blasting' : block === 'smoker' ? 'smoking' : 'smelting'; }
+  /** the cooking recipe of a furnace kind for an item (RecipeManager.CachedCheck) */
+  cookingRecipe(block: string, id: string): { result: ItemStack; time: number; xp: number } | null {
+    const type = this.recipeType(block); let m = this.cooking.get(type);
+    if (!m) { m = new Map(); this.cooking.set(type, m); }
+    if (m.has(id)) return m.get(id)!;
+    const sv = this.game.survival, recipes = sv.gameData.recipes; let found: { result: ItemStack; time: number; xp: number } | null = null;
+    for (const rid of Object.keys(recipes).sort()) {
+      const r = recipes[rid]; if (short(r.type) !== type) continue;
+      if (!sv.items.matches(id, r.ingredient)) continue;
+      found = { result: { id: short(typeof r.result === 'string' ? r.result : r.result.id), count: (typeof r.result === 'string' ? 1 : r.result.count) ?? 1 }, time: r.cookingtime ?? 200, xp: r.experience ?? 0 };
+      break;
+    }
+    m.set(id, found); return found;
+  }
+  /** a named or inline number from the game data (context_int_provider, context_float_provider) for a furnace block */
+  private number(p: any, block: string, int: boolean): number {
+    const data = this.game.survival.gameData;
+    if (typeof p === 'number') return p;
+    if (typeof p === 'string') return this.number(data.numbers?.[short(p)] ?? 0, block, int);
+    if (!p) return 0;
+    switch (short(p.type ?? 'constant')) {
+      case 'constant': return p.value ?? 0;
+      case 'div': { const v = this.number(p.left, block, int) / this.number(p.right, block, int); return int ? Math.trunc(v) : v; }
+      case 'conditional': {
+        // the only condition used for fuel is block/fast_cooking: smokers and blast furnaces
+        const pred = typeof p.condition === 'string' ? data.predicates[short(p.condition)] : p.condition, list: string[] = pred?.blocks ? (Array.isArray(pred.blocks) ? pred.blocks : [pred.blocks]) : [];
+        return this.number(list.some((b) => short(b) === block) ? p.on_true : p.on_false, block, int);
+      }
+    }
+    return 0;
+  }
+  /** fuel burn time of an item in a furnace block (0: not a fuel) */
+  burnTime(id: string, block: string): number { const f = this.game.itemData.get(id, 'cooking_fuel'); return f ? this.number(f.burn_time, block, true) : 0; }
+  isFuel(id: string): boolean { return this.game.itemData.has(id, 'cooking_fuel'); }
+  private totalCookTime(e: BlockEntity, block: string): number {
+    const r = e.items![0] ? this.cookingRecipe(block, e.items![0]!.id) : null; if (!r) return 200;
+    return (e.speed ?? 0) > 0 ? Math.ceil(r.time / e.speed!) : r.time;
+  }
+  /** AbstractFurnaceBlockEntity.setItem for the ingredient slot: a different item starts cooking from zero */
+  ingredientChanged(e: BlockEntity) { e.cookTotal = this.totalCookTime(e, this.game.blocks.name(this.game.world.getState(e.x, e.y, e.z))); e.cook = 0; this.changed(e); }
+  /** AbstractFurnaceBlockEntity.serverTick */
+  private tickFurnace(e: BlockEntity) {
+    const g = this.game, b = g.blocks, sv = g.survival, items = e.items!, state = g.world.getState(e.x, e.y, e.z), block = b.name(state);
+    if (!g.info.isA(block, 'AbstractFurnaceBlock')) return;
+    let changed = false, isLit: boolean, wasLit: boolean;
+    if ((e.lit ?? 0) > 0) { wasLit = true; e.lit!--; isLit = e.lit! > 0; } else { wasLit = false; isLit = false; }
+    const fuel = items[1], ing = items[0];
+    if (isLit || (fuel && ing)) {
+      if (ing) {
+        const recipe = this.cookingRecipe(block, ing.id);
+        if (recipe) {
+          const out = items[2], max = sv.items.maxStack(recipe.result.id);
+          const canBurn = !out || (sv.items.same(out, recipe.result) && out.count + recipe.result.count <= max);
+          if (canBurn) {
+            if (!isLit) {
+              const time = fuel ? this.burnTime(fuel.id, block) : 0, f = fuel ? g.itemData.get(fuel.id, 'cooking_fuel') : null;
+              e.lit = time; e.litTotal = time; e.speed = f ? this.number(f.speed_multiplier ?? 1, block, false) : 1;
+              if ((e.cookTotal ?? 0) > 0 && (e.cook ?? 0) < e.cookTotal!) { const ratio = Math.fround((e.cook ?? 0) / e.cookTotal!); e.cookTotal = this.totalCookTime(e, block); e.cook = Math.ceil(ratio * e.cookTotal); }
+              if (time > 0 && fuel) {
+                // consumeFuel: a lava bucket leaves its bucket
+                const rest = sv.recipes.remainder(fuel.id);
+                if (--fuel.count <= 0) items[1] = rest ? { id: rest, count: 1 } : null; else if (rest) sv.entities.spawn(e.x + 0.5, e.y + 0.5, e.z + 0.5, { id: rest, count: 1 });
+                isLit = true; changed = true;
+              }
+            }
+            if (isLit) {
+              e.cook = (e.cook ?? 0) + 1;
+              if ((e.cookTotal ?? 0) <= 0) e.cookTotal = this.totalCookTime(e, block);
+              if (e.cook >= e.cookTotal!) {
+                e.cook = 0;
+                if (!out) items[2] = { ...recipe.result }; else out.count += recipe.result.count;
+                if (ing.id === 'wet_sponge' && items[1]?.id === 'bucket') items[1] = { id: 'water_bucket', count: 1 };
+                if (--ing.count <= 0) items[0] = null;
+                e.cookTotal = this.totalCookTime(e, block);
+                e.xp = (e.xp ?? 0) + recipe.xp; changed = true;
+              }
+            } else e.cook = 0;
+          } else e.cook = 0;
+        }
+      } else e.cook = 0;
+    } else if ((e.cook ?? 0) > 0) e.cook = Math.min(Math.max(e.cook! - 2, 0), e.cookTotal ?? 0);
+    if (wasLit !== isLit) { changed = true; g.sim.setBlock(e.x, e.y, e.z, b.with(state, 'lit', isLit ? 'true' : 'false'), 3); }
+    if (changed || isLit) this.changed(e);
+  }
+  tick() { for (const e of this.map.values()) if (e.type === 'furnace' && ((e.lit ?? 0) > 0 || (e.cook ?? 0) > 0 || (e.items![0] && e.items![1]))) this.tickFurnace(e); }
+}

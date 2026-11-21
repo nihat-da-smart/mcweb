@@ -285,7 +285,17 @@ export class ShapeUpdater {
       BarrierBlock: waterlogOnly, BaseRailBlock: waterlogOnly, CandleBlock: waterlogOnly, ChainBlock: waterlogOnly, ConduitBlock: waterlogOnly, CopperGolemStatueBlock: waterlogOnly,
       DecoratedPotBlock: waterlogOnly, DriedGhastBlock: waterlogOnly, EnderChestBlock: waterlogOnly, HeavyCoreBlock: waterlogOnly, LightBlock: waterlogOnly, LightningRodBlock: waterlogOnly,
       SculkSensorBlock: waterlogOnly, SculkShriekerBlock: waterlogOnly, ShelfBlock: waterlogOnly, SignBlock: waterlogOnly, SlabBlock: waterlogOnly, TrapDoorBlock: waterlogOnly,
-      WaterloggedTransparentBlock: waterlogOnly, ChestBlock: waterlogOnly,
+      WaterloggedTransparentBlock: waterlogOnly,
+      // ChestBlock: a single chest joins a half that points at it; a half whose partner goes away is single again
+      ChestBlock: (c, sup) => {
+        wl(c);
+        const connected = (s: number) => (get(s, 'type') === 'left' ? CLOCKWISE[facing(s)] : OPP[CLOCKWISE[facing(s)]]);
+        if (sb[c.ns] === sb[c.s] && c.d >= 2) {
+          const nt = get(c.ns, 'type');
+          if (get(c.s, 'type') === 'single' && nt !== 'single' && get(c.s, 'facing') === get(c.ns, 'facing') && connected(c.ns) === OPP[c.d]) return b.with(c.s, 'type', nt === 'left' ? 'right' : 'left');
+        } else if (connected(c.s) === c.d) return b.with(c.s, 'type', 'single');
+        return sup();
+      },
     };
     for (let i = 0; i < b.names.length; i++) {
       const cls = info.blockData.get(b.names[i])?.cls ?? [];

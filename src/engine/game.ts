@@ -28,7 +28,9 @@ import { Sounds } from './sound';
 import { Icons } from '../ui/icons';
 import { Hud } from '../ui/hud';
 import { TitleScreen, PauseScreen, LoadingScreen, CreativeScreen, DeathScreen } from '../ui/screens';
-import { InventoryScreen, CraftingScreen } from '../ui/containers';
+import { InventoryScreen, CraftingScreen, ChestScreen, FurnaceScreen } from '../ui/containers';
+import { ChestMenu, FurnaceMenu } from '../game/menu';
+import type { Screen } from '../ui/ui';
 import { Survival, type GameMode } from '../game/survival';
 import { Entities } from '../game/entities';
 import { ItemUse } from '../game/itemuse';
@@ -456,8 +458,37 @@ export class Game {
   /** level event 2001: the break sound and the fragments of a block */
   playBreak(state: number, x: number, y: number, z: number) { this.playBlockSound(state, 2, x, y, z); this.effects.destroyBlock(x, y, z, state); }
   /** a block with a menu was used (crafting table) */
-  openMenu(_x: number, _y: number, _z: number, state: number) {
-    if (this.info.isA(this.blocks.name(state), 'CraftingTableBlock')) { this.survival.stopDestroy(); this.ui.open(new CraftingScreen(this)); if (document.pointerLockElement) document.exitPointerLock(); }
+  openMenu(x: number, y: number, z: number, state: number) {
+    const sv = this.survival, bes = sv.blockEntities, b = this.blocks, name = b.name(state), a = this.uiAssets, is = (c: string) => this.info.isA(name, c);
+    let screen: Screen | null = null;
+    if (is('CraftingTableBlock')) screen = new CraftingScreen(this);
+    else if (is('ChestBlock') || is('BarrelBlock')) {
+      const be = bes.ensure(x, y, z); if (!be) return;
+      const lists = [{ items: be.items!, changed: () => bes.changed(be) }]; let title = a.tr(is('BarrelBlock') ? 'container.barrel' : 'container.chest');
+      // a double chest shows the right half first (ChestBlock.getBlockType)
+      const type = b.get(state, 'type');
+      if (is('ChestBlock') && type && type !== 'single') {
+        const f = ['north', 'east', 'south', 'west'].indexOf(b.get(state, 'facing')!), d = [[0, -1], [1, 0], [0, 1], [-1, 0]][(f + (type === 'left' ? 1 : 3)) & 3];
+        const ox = x + d[0], oz = z + d[1], other = this.world.getState(ox, y, oz), ob = b.name(other) === name ? bes.ensure(ox, y, oz) : null;
+        if (ob) { const ol = { items: ob.items!, changed: () => bes.changed(ob) }; if (type === 'right') lists.push(ol); else lists.unshift(ol); title = a.tr('container.chestDouble'); }
+      }
+      const snd = is('BarrelBlock') ? 'block.barrel' : 'block.chest';
+      this.sounds.play(snd + '.open', 0.5, Math.random() * 0.1 + 0.9, [x + 0.5, y + 0.5, z + 0.5]);
+      screen = new ChestScreen(this, new ChestMenu(sv.host, lists, () => this.sounds.play(snd + '.close', 0.5, Math.random() * 0.1 + 0.9, [x + 0.5, y + 0.5, z + 0.5])), title);
+    } else if (is('AbstractFurnaceBlock')) {
+      const be = bes.ensure(x, y, z); if (!be) return;
+      let last = be.items![0]?.id ?? null;
+      const list = { items: be.items!, changed: () => { const id = be.items![0]?.id ?? null; if (id !== last) { last = id; bes.ingredientChanged(be); } else bes.changed(be); } };
+      const menu = new FurnaceMenu(sv.host, {
+        list, canSmelt: (id) => !!bes.cookingRecipe(name, id), isFuel: (id) => bes.isFuel(id),
+        takeXp: () => { const v = be.xp ?? 0; let n = Math.floor(v); if (v - n > 0 && Math.random() < v - n) n++; be.xp = 0; sv.giveXp(n); },
+        litProgress: () => Math.min(Math.max((be.lit ?? 0) / ((be.litTotal ?? 0) === 0 ? 200 : be.litTotal!), 0), 1),
+        burnProgress: () => ((be.cookTotal ?? 0) !== 0 && (be.cook ?? 0) !== 0 ? Math.min(Math.max(be.cook! / be.cookTotal!, 0), 1) : 0), lit: () => (be.lit ?? 0) > 0,
+      });
+      screen = new FurnaceScreen(this, menu, a.tr('container.' + (name === 'blast_furnace' ? 'blast_furnace' : name === 'smoker' ? 'smoker' : 'furnace')), name === 'blast_furnace' || name === 'smoker' ? name : 'furnace', 'container/' + (name === 'blast_furnace' || name === 'smoker' ? name : 'furnace'));
+    }
+    if (!screen) return;
+    sv.stopDestroy(); this.ui.open(screen); if (document.pointerLockElement) document.exitPointerLock();
   }
   /** the player died: the death screen takes over */
   onDeath() { if (document.pointerLockElement) document.exitPointerLock(); this.ui.open(new DeathScreen(this)); }

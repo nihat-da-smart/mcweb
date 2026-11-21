@@ -50,6 +50,11 @@ export class World {
   onLight: (c: Chunk) => void = () => {};
   /** called when a saved live chunk comes back with ticks that were pending */
   onRestore: (c: Chunk, ticks: Int32Array) => void = () => {};
+  /** data that belongs to a chunk but lives outside it (block entities): saved with the chunk, handed back when it loads */
+  packExtra: (c: Chunk) => unknown = () => null;
+  onRestoreExtra: (c: Chunk, extra: unknown) => void = () => {};
+  /** something outside the block array changed in the chunk at a block position */
+  markUnsaved(x: number, z: number) { const c = this.get(x >> 4, z >> 4); if (c) c.unsaved = true; }
   private goLive: Chunk[] = []; private remeshing = 0;
   /** set while the player edits blocks: those remeshes jump the queue, simulation changes are batched */
   urgentEdits = false;
@@ -238,6 +243,7 @@ export class World {
     if (s.stage === 2) this.setDecorated(c);
     this.cacheKey = -1;
     if (c.live && c.saved) { this.onRestore(c, c.saved); c.saved = null; }
+    if (s.extra) this.onRestoreExtra(c, s.extra);
   }
   private canDecorate(c: Chunk): boolean {
     for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) { const n = this.get(c.cx + dx, c.cz + dz); if (!n || n.stage < 1 || n.busy || !n.blocks) return false; }
@@ -323,6 +329,7 @@ export class World {
       const data: SavedChunk = { stage: c.stage, rle: rleEncode(c.blocks), biomes: c.biomes, wsWG: c.wsWG!, ofWG: c.ofWG!, live: c.live };
       if (c.live) { const t = this.packTicks(c); if (t && t.length) data.ticks = t; }
       else { if (c.post.length) data.post = Int32Array.from(c.post); if (c.gticks.length) data.gticks = Int32Array.from(c.gticks); }
+      const extra = this.packExtra(c); if (extra) data.extra = extra;
       list.push({ cx: c.cx, cz: c.cz, data });
       c.unsaved = false;
       if (list.length >= max) break;

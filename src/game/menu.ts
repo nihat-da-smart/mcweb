@@ -277,3 +277,60 @@ export class CraftingMenu extends CraftingBase {
     return clicked;
   }
 }
+
+/** ChestMenu: rows of nine container slots (one or two chests), then the player inventory */
+export class ChestMenu extends Menu {
+  rows: number;
+  constructor(host: MenuHost, lists: StackList[], private onClose: () => void = () => {}) {
+    super(host);
+    this.rows = lists.length * 3;
+    lists.forEach((list, k) => { for (let y = 0; y < 3; y++) for (let x = 0; x < 9; x++) this.add(new Slot(list, x + y * 9, 8 + x * 18, 18 + (k * 3 + y) * 18)); });
+    this.addInventory(8, 103 + (this.rows - 4) * 18);
+  }
+  quickMove(index: number): ItemStack | null {
+    const slot = this.slots[index], stack = slot.get(); if (!stack) return null;
+    const clicked = this.host.items.copy(stack), n = this.rows * 9;
+    if (!(index < n ? this.moveTo(stack, n, this.slots.length, true) : this.moveTo(stack, 0, n, false))) return null;
+    slot.set(stack.count > 0 ? stack : null);
+    return clicked;
+  }
+  removed() { super.removed(); this.onClose(); }
+}
+
+/** what a furnace menu needs to know about its furnace */
+export interface FurnaceAccess { list: StackList; canSmelt(id: string): boolean; isFuel(id: string): boolean; takeXp(): void; litProgress(): number; burnProgress(): number; lit(): boolean; }
+class FuelSlot extends Slot {
+  constructor(list: StackList, x: number, y: number, private f: FurnaceAccess) { super(list, 1, x, y); }
+  mayPlace(s: ItemStack): boolean { return this.f.isFuel(s.id) || s.id === 'bucket'; }
+  maxStack(s: ItemStack, items: Items): number { return s.id === 'bucket' ? 1 : items.maxStack(s.id); }
+}
+class FurnaceResultSlot extends Slot {
+  constructor(list: StackList, x: number, y: number, private f: FurnaceAccess) { super(list, 2, x, y); }
+  mayPlace(): boolean { return false; }
+  onTake() { this.f.takeXp(); }
+}
+/** AbstractFurnaceMenu: 0 ingredient, 1 fuel, 2 result, 3-29 main, 30-38 hotbar */
+export class FurnaceMenu extends Menu {
+  constructor(host: MenuHost, public furnace: FurnaceAccess) {
+    super(host);
+    this.add(new Slot(furnace.list, 0, 56, 17)); this.add(new FuelSlot(furnace.list, 56, 53, furnace)); this.add(new FurnaceResultSlot(furnace.list, 116, 35, furnace));
+    this.addInventory(8, 84);
+  }
+  quickMove(index: number): ItemStack | null {
+    const slot = this.slots[index], stack = slot.get(); if (!stack) return null;
+    const clicked = this.host.items.copy(stack), f = this.furnace;
+    let ok: boolean;
+    if (index === 2) ok = this.moveTo(stack, 3, 39, true);
+    else if (index !== 1 && index !== 0) {
+      if (f.canSmelt(stack.id)) ok = this.moveTo(stack, 0, 1, false);
+      else if (f.isFuel(stack.id)) ok = this.moveTo(stack, 1, 2, false);
+      else if (index < 30) ok = this.moveTo(stack, 30, 39, false);
+      else ok = this.moveTo(stack, 3, 30, false);
+    } else ok = this.moveTo(stack, 3, 39, false);
+    if (!ok) return null;
+    slot.set(stack.count > 0 ? stack : null);
+    if (stack.count === clicked.count) return null;
+    slot.onTake(stack);
+    return clicked;
+  }
+}

@@ -5,6 +5,8 @@ export interface SavedChunk {
   post?: Int32Array; gticks?: Int32Array;
   /** the chunk went through post-processing; ticks = scheduled ticks that were pending when it was saved */
   live?: boolean; ticks?: Int32Array;
+  /** block entities of the chunk (plain data) */
+  extra?: unknown;
 }
 export function rleEncode(a: Uint16Array): Uint16Array {
   const out = new Uint16Array(a.length * 2); let n = 0, i = 0;
