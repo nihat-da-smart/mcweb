@@ -148,13 +148,17 @@ export class Level {
    * Scheduled ticks requested during generation, 5 ints each: x, y, z, delay * 2 + (1 for a fluid tick), type. The type is the block
    * index, or the fluid type (1 water, 2 flowing water, 3 lava, 4 flowing lava). The engine runs them once the chunk is live.
    */
-  blockTick(x: number, y: number, z: number, delay: number) { if (this.inRegion(x, z) && y >= MIN_Y && y < TOP_Y) this.ticks.push(x, y, z, delay * 2, this.blocks.stateBlock[this.get(x, y, z)]); }
-  fluidTick(x: number, y: number, z: number, delay: number) {
+  blockTick(x: number, y: number, z: number, delay: number, block?: number) { if (this.inRegion(x, z) && y >= MIN_Y && y < TOP_Y) this.ticks.push(x, y, z, delay * 2, block ?? this.blocks.stateBlock[this.get(x, y, z)]); }
+  fluidTick(x: number, y: number, z: number, delay: number, state?: number) {
     if (!this.inRegion(x, z) || y < MIN_Y || y >= TOP_Y) return;
-    const s = this.get(x, y, z), fs = this.fluid[s], liquid = (this.flags[s] & F.LIQUID) !== 0;
+    const s = state ?? this.get(x, y, z), fs = this.fluid[s], liquid = (this.flags[s] & F.LIQUID) !== 0;
     this.ticks.push(x, y, z, delay * 2 + 1, liquid && fs !== 0 ? ((fs & 3) - 1) * 2 + ((fs & 4) !== 0 ? 1 : 2) : 1);
   }
-  hasBlockTick(x: number, y: number, z: number): boolean { const t = this.ticks; for (let i = 0; i < t.length; i += 5) if (t[i] === x && t[i + 1] === y && t[i + 2] === z && (t[i + 3] & 1) === 0) return true; return false; }
+  hasBlockTick(x: number, y: number, z: number, block?: number): boolean {
+    const t = this.ticks;
+    for (let i = 0; i < t.length; i += 5) if (t[i] === x && t[i + 1] === y && t[i + 2] === z && (t[i + 3] & 1) === 0 && (block === undefined || t[i + 4] === block)) return true;
+    return false;
+  }
   isAir(s: number): boolean { return this.air[s] === 1; }
   isEmpty(x: number, y: number, z: number): boolean { return this.air[this.get(x, y, z)] === 1; }
   solid(s: number): boolean { return (this.flags[s] & F.SOLID) !== 0; }

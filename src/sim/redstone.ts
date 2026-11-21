@@ -1,0 +1,435 @@
+// Redstone: signal queries (SignalGetter), the blocks that make signals (levers, buttons, pressure plates, torches, wire,
+// repeaters, comparators, observers) and the blocks that react to them (doors, trapdoors, fence gates, lamps, note blocks,
+// copper bulbs). Ported class by class from the game; the update order comes from the block update engine in sim.ts.
+import type { Sim, Behaviour, SignalFn, UseFn } from './sim';
+import { F } from '../shared/stateinfo';
+
+const DOWN = 0, UP = 1;
+const DX = [0, 0, 0, 0, -1, 1], DY = [-1, 1, 0, 0, 0, 0], DZ = [0, 0, -1, 1, 0, 0], OPP = [1, 0, 3, 2, 5, 4];
+const DIRN = ['down', 'up', 'north', 'south', 'west', 'east'];
+const DIR: Record<string, number> = { down: 0, up: 1, north: 2, south: 3, west: 4, east: 5 };
+/** Direction.Plane.HORIZONTAL and VERTICAL */
+const HORIZONTAL = [2, 5, 3, 4], VERTICAL = [1, 0];
+/** Direction.getClockWise for horizontal directions */
+const CLOCKWISE = [0, 1, 5, 4, 2, 3];
+/** TickPriority */
+const EXTREMELY_HIGH = -3, VERY_HIGH = -2, HIGH = -1, NORMAL = 0;
+/** NoteBlockInstrument sound events of the mob heads */
+const HEAD_SOUNDS: Record<string, string> = { zombie: 'zombie', skeleton: 'skeleton', creeper: 'creeper', dragon: 'ender_dragon', wither_skeleton: 'wither_skeleton', piglin: 'piglin' };
+
+export class Redstone {
+  /** RedstoneWireBlock.shouldSignal: wires do not count as sources while a wire measures the power around it */
+  private wireSignals = true;
+  /** RedstoneTorchBlock.RECENT_TOGGLES */
+  private toggles: { x: number; y: number; z: number; when: number }[] = [];
+  /** ComparatorBlockEntity.output by position */
+  private comparatorOut = new Map<string, number>();
+  private wire: number;
+  private diodeShouldTurnOn: (s: number, x: number, y: number, z: number) => boolean = () => false;
+  constructor(private sim: Sim) { this.wire = sim.blocks.has('redstone_wire') ? sim.blocks.block('redstone_wire') : -1; }
+
+  // ---------------- SignalGetter
+  getDirectSignal(x: number, y: number, z: number, dir: number): number { const sim = this.sim, s = sim.get(x, y, z), h = sim.directH[sim.blocks.stateBlock[s]]; return h ? h(s, x, y, z, dir) : 0; }
+  getDirectSignalTo(x: number, y: number, z: number): number {
+    let r = 0;
+    for (let d = 0; d < 6; d++) { r = Math.max(r, this.getDirectSignal(x + DX[d], y + DY[d], z + DZ[d], d)); if (r >= 15) return r; }
+    return r;
+  }
+  getSignal(x: number, y: number, z: number, dir: number): number {
+    const sim = this.sim, s = sim.get(x, y, z), h = sim.signalH[sim.blocks.stateBlock[s]], v = h ? h(s, x, y, z, dir) : 0;
+    return (sim.info.flags[s] & F.CONDUCTOR) !== 0 ? Math.max(v, this.getDirectSignalTo(x, y, z)) : v;
+  }
+  hasSignal(x: number, y: number, z: number, dir: number): boolean { return this.getSignal(x, y, z, dir) > 0; }
+  hasNeighborSignal(x: number, y: number, z: number): boolean {
+    for (let d = 0; d < 6; d++) if (this.getSignal(x + DX[d], y + DY[d], z + DZ[d], d) > 0) return true;
+    return false;
+  }
+  getBestNeighborSignal(x: number, y: number, z: number): number {
+    let best = 0;
+    for (let d = 0; d < 6; d++) { const v = this.getSignal(x + DX[d], y + DY[d], z + DZ[d], d); if (v >= 15) return 15; if (v > best) best = v; }
+    return best;
+  }
+  /** SignalGetter.getControlInputSignal: what a repeater or comparator reads at its side */
+  private controlInput(x: number, y: number, z: number, dir: number, onlyDiodes: boolean): number {
+    const sim = this.sim, b = sim.blocks, s = sim.get(x, y, z), name = b.names[b.stateBlock[s]];
+    if (onlyDiodes) return sim.info.isA(name, 'DiodeBlock') ? this.getDirectSignal(x, y, z, dir) : 0;
+    if (name === 'redstone_block') return 15;
+    if (b.stateBlock[s] === this.wire) return +b.get(s, 'power')!;
+    return (sim.info.flags[s] & F.SIGNAL_SOURCE) !== 0 ? this.getDirectSignal(x, y, z, dir) : 0;
+  }
+  private outKey(x: number, y: number, z: number) { return x + ',' + y + ',' + z; }
+  /** the output a comparator remembers; after a reload it is measured again */
+  private comparatorOutput(s: number, x: number, y: number, z: number, measure: () => number): number {
+    const k = this.outKey(x, y, z), v = this.comparatorOut.get(k);
+    if (v !== undefined) return v;
+    if (this.sim.blocks.get(s, 'powered') !== 'true') return 0;
+    const m = measure(); this.comparatorOut.set(k, m); return m;
+  }
+
+  // ---------------- block classes
+  behaviours(): Record<string, Behaviour> {
+    const sim = this.sim, b = sim.blocks, info = sim.info, sb = b.stateBlock, r = sim.random, shapes = sim.shapes;
+    const on = (s: number, p: string) => b.get(s, p) === 'true', bool = (v: boolean) => (v ? 'true' : 'false');
+    const extra = (s: number) => info.extras[b.names[sb[s]]] ?? {};
+    const facing = (s: number) => DIR[b.get(s, 'facing')!];
+    const conductor = (s: number) => (info.flags[s] & F.CONDUCTOR) !== 0;
+    const openPitch = () => r.nextFloat() * 0.1 + 0.9;
+    const around = (x: number, y: number, z: number, block: number) => { for (let d = 0; d < 6; d++) sim.updateNeighborsAt(x + DX[d], y + DY[d], z + DZ[d], block); };
+
+    // levers and buttons (FaceAttachedHorizontalDirectionalBlock)
+    const connected = (s: number) => { const f = b.get(s, 'face'); return f === 'ceiling' ? DOWN : f === 'floor' ? UP : facing(s); };
+    const attachedNeighbours = (s: number, x: number, y: number, z: number) => { const front = OPP[connected(s)]; sim.updateNeighborsAt(x, y, z, sb[s]); sim.updateNeighborsAt(x + DX[front], y + DY[front], z + DZ[front], sb[s]); };
+    const powered15: SignalFn = (s) => (on(s, 'powered') ? 15 : 0);
+    const attachedDirect: SignalFn = (s, _x, _y, _z, dir) => (on(s, 'powered') && connected(s) === dir ? 15 : 0);
+    const removedWhilePowered = (s: number, x: number, y: number, z: number) => { if (on(s, 'powered')) attachedNeighbours(s, x, y, z); };
+
+    // redstone torches
+    const torchInput = (s: number, x: number, y: number, z: number) => { if (!b.hasProp(s, 'facing')) return this.hasSignal(x, y - 1, z, DOWN); const o = OPP[facing(s)]; return this.hasSignal(x + DX[o], y, z + DZ[o], o); };
+    const toggledTooOften = (x: number, y: number, z: number, add: boolean) => {
+      if (add) this.toggles.push({ x, y, z, when: sim.gameTime });
+      let count = 0;
+      for (const t of this.toggles) if (t.x === x && t.y === y && t.z === z && ++count >= 8) return true;
+      return false;
+    };
+
+    // pressure plates
+    const plateSignal = (s: number) => (b.hasProp(s, 'powered') ? (on(s, 'powered') ? 15 : 0) : +b.get(s, 'power')!);
+    const plateStrength = (s: number, x: number, y: number, z: number) => {
+      // TOUCH_AABB = Block.column(14, 0, 4)
+      const count = (living: boolean) => sim.entityCount(x + 1 / 16, y, z + 1 / 16, x + 15 / 16, y + 4 / 16, z + 15 / 16, living);
+      if (b.hasProp(s, 'powered')) return count(extra(s).plate === 'mobs') > 0 ? 15 : 0;
+      const max = b.names[sb[s]] === 'light_weighted_pressure_plate' ? 15 : 150, n = Math.min(count(false), max);
+      return n > 0 ? Math.ceil(Math.fround(Math.fround(Math.fround(Math.min(max, n)) / max) * 15)) : 0;
+    };
+    const plateNeighbours = (s: number, x: number, y: number, z: number) => { sim.updateNeighborsAt(x, y, z, sb[s]); sim.updateNeighborsAt(x, y - 1, z, sb[s]); };
+    const checkPlate = (s: number, x: number, y: number, z: number, old: number) => {
+      const signal = plateStrength(s, x, y, z), was = old > 0, is = signal > 0;
+      if (old !== signal) { sim.setBlock(x, y, z, b.hasProp(s, 'powered') ? b.with(s, 'powered', bool(signal > 0)) : b.with(s, 'power', String(signal)), 2); plateNeighbours(s, x, y, z); }
+      if (!is && was) sim.sound(extra(s).plateOff, x, y, z); else if (is && !was) sim.sound(extra(s).plateOn, x, y, z);
+      if (is) sim.scheduleBlockTick(x, y, z, sb[s], b.hasProp(s, 'powered') ? 20 : 10);
+    };
+
+    // repeaters and comparators (DiodeBlock)
+    const comparator = (s: number) => b.hasProp(s, 'mode');
+    const diodeInput = (s: number, x: number, y: number, z: number) => {
+      const d = facing(s), tx = x + DX[d], tz = z + DZ[d];
+      let input = this.getSignal(tx, y, tz, d);
+      if (input < 15) { const ts = sim.get(tx, y, tz); input = Math.max(input, sb[ts] === this.wire ? +b.get(ts, 'power')! : 0); }
+      if (!comparator(s)) return input;
+      // ComparatorBlock.getInputSignal: containers and other measurable blocks behind the comparator, also through one solid block
+      let ts = sim.get(tx, y, tz), ah = sim.analogH[sb[ts]];
+      if (ah) return ah(ts, tx, y, tz);
+      if (input < 15 && conductor(ts)) { const ux = tx + DX[d], uz = tz + DZ[d]; ts = sim.get(ux, y, uz); ah = sim.analogH[sb[ts]]; if (ah) return ah(ts, ux, y, uz); }
+      return input;
+    };
+    const alternate = (s: number, x: number, y: number, z: number) => {
+      const f = facing(s), cw = CLOCKWISE[f], ccw = OPP[cw], only = !comparator(s);
+      return Math.max(this.controlInput(x + DX[cw], y, z + DZ[cw], cw, only), this.controlInput(x + DX[ccw], y, z + DZ[ccw], ccw, only));
+    };
+    const shouldTurnOn = (s: number, x: number, y: number, z: number) => {
+      const input = diodeInput(s, x, y, z);
+      if (!comparator(s)) return input > 0;
+      if (input === 0) return false;
+      const side = alternate(s, x, y, z);
+      return input > side ? true : input === side && b.get(s, 'mode') === 'compare';
+    };
+    this.diodeShouldTurnOn = shouldTurnOn;
+    const calcOutput = (s: number, x: number, y: number, z: number) => {
+      const input = diodeInput(s, x, y, z); if (input === 0) return 0;
+      const side = alternate(s, x, y, z); if (side > input) return 0;
+      return b.get(s, 'mode') === 'subtract' ? input - side : input;
+    };
+    const locked = (s: number, x: number, y: number, z: number) => !comparator(s) && alternate(s, x, y, z) > 0;
+    const delay = (s: number) => (comparator(s) ? 2 : +b.get(s, 'delay')! * 2);
+    /** DiodeBlock.shouldPrioritize: the output runs into another diode that does not face back */
+    const prioritize = (s: number, x: number, y: number, z: number) => { const d = OPP[facing(s)], o = sim.get(x + DX[d], y, z + DZ[d]); return info.isA(b.names[sb[o]], 'DiodeBlock') && facing(o) !== d; };
+    const inFront = (s: number, x: number, y: number, z: number) => { const d = facing(s), o = OPP[d], ox = x + DX[o], oy = y + DY[o], oz = z + DZ[o]; sim.neighborChanged(ox, oy, oz, sb[s]); sim.updateNeighborsAtExceptFromFacing(ox, oy, oz, sb[s], d); };
+    const refreshComparator = (s: number, x: number, y: number, z: number) => {
+      const out = calcOutput(s, x, y, z), k = this.outKey(x, y, z), old = this.comparatorOutput(s, x, y, z, () => out);
+      this.comparatorOut.set(k, out);
+      if (old !== out || b.get(s, 'mode') === 'compare') {
+        const src = shouldTurnOn(s, x, y, z), isOn = on(s, 'powered');
+        if (isOn && !src) sim.setBlock(x, y, z, b.with(s, 'powered', 'false'), 2); else if (!isOn && src) sim.setBlock(x, y, z, b.with(s, 'powered', 'true'), 2);
+        inFront(s, x, y, z);
+      }
+    };
+    const diodeSignal: SignalFn = (s, x, y, z, dir) => {
+      if (facing(s) !== dir || !on(s, 'powered')) return 0;
+      return comparator(s) ? this.comparatorOutput(s, x, y, z, () => calcOutput(s, x, y, z)) : 15;
+    };
+
+    // redstone wire
+    const wirePower = (s: number) => (sb[s] === this.wire ? +b.get(s, 'power')! : 0);
+    const targetStrength = (x: number, y: number, z: number) => {
+      this.wireSignals = false; const block = this.getBestNeighborSignal(x, y, z); this.wireSignals = true;
+      if (block === 15) return 15;
+      // getIncomingWireSignal: wires next to this one, and one step up or down along the terrain
+      let wire = 0; const aboveSolid = conductor(sim.get(x, y + 1, z));
+      for (const d of HORIZONTAL) {
+        const nx = x + DX[d], nz = z + DZ[d], ns = sim.get(nx, y, nz);
+        wire = Math.max(wire, wirePower(ns));
+        if (conductor(ns) && !aboveSolid) wire = Math.max(wire, wirePower(sim.get(nx, y + 1, nz)));
+        else if (!conductor(ns)) wire = Math.max(wire, wirePower(sim.get(nx, y - 1, nz)));
+      }
+      return Math.max(block, Math.max(0, wire - 1));
+    };
+    /** DefaultRedstoneWireEvaluator.updatePowerStrength */
+    const updateWire = (s: number, x: number, y: number, z: number) => {
+      const target = targetStrength(x, y, z);
+      if (+b.get(s, 'power')! === target) return;
+      if (sim.get(x, y, z) === s) sim.setBlock(x, y, z, b.with(s, 'power', String(target)), 2);
+      // the game collects the wire and its six neighbours in a HashSet<BlockPos> and walks it in hash order
+      const list: number[][] = [[x, y, z]]; for (let d = 0; d < 6; d++) list.push([x + DX[d], y + DY[d], z + DZ[d]]);
+      const bucket = (p: number[]) => { const h = (Math.imul(p[1] + Math.imul(p[2], 31), 31) + p[0]) | 0; return (h ^ (h >>> 16)) & 15; };
+      list.map((p, i) => [bucket(p), i, p] as [number, number, number[]]).sort((p, q) => p[0] - q[0] || p[1] - q[1]).forEach((e) => sim.updateNeighborsAt(e[2][0], e[2][1], e[2][2], this.wire));
+    };
+    const cornerChange = (x: number, y: number, z: number) => { if (sb[sim.get(x, y, z)] !== this.wire) return; sim.updateNeighborsAt(x, y, z, this.wire); around(x, y, z, this.wire); };
+    const neighbouringWires = (x: number, y: number, z: number) => {
+      for (const d of HORIZONTAL) cornerChange(x + DX[d], y, z + DZ[d]);
+      for (const d of HORIZONTAL) { const tx = x + DX[d], tz = z + DZ[d]; cornerChange(tx, conductor(sim.get(tx, y, tz)) ? y + 1 : y - 1, tz); }
+    };
+
+    // doors, trapdoors and gates
+    const doorUse = (prop: 'door' | 'trapdoor'): UseFn => (s, x, y, z) => {
+      const e = extra(s); if (e.hand === false) return 0;
+      const ns = sim.cycle(s, 'open'); sim.setBlock(x, y, z, ns, prop === 'door' ? 10 : 2);
+      if (prop === 'trapdoor' && on(ns, 'waterlogged')) sim.fluidTick(x, y, z, 5);
+      sim.sound(on(ns, 'open') ? e[prop + 'Open'] : e[prop + 'Close'], x, y, z, 1, openPitch());
+      return 1;
+    };
+    const playNote = (s: number, x: number, y: number, z: number) => {
+      // NoteBlock.playNote and triggerEvent: mob heads sound under any block, the others need air above
+      const ins = b.get(s, 'instrument')!, head = ins in HEAD_SOUNDS || ins === 'custom_head';
+      if (!head && !(info.flags[sim.get(x, y + 1, z)] & F.AIR)) return;
+      if (ins === 'custom_head') return;
+      if (head) sim.sound('block.note_block.imitate.' + HEAD_SOUNDS[ins], x, y, z, 3, 1);
+      else { sim.sound('block.note_block.' + ins, x, y, z, 3, Math.pow(2.0, (+b.get(s, 'note')! - 12) / 12.0)); sim.event(2100, x, y, z, +b.get(s, 'note')!); }
+    };
+    const flipBulb = (s: number, x: number, y: number, z: number) => {
+      const signal = this.hasNeighborSignal(x, y, z);
+      if (signal === on(s, 'powered')) return;
+      let ns = s;
+      if (!on(s, 'powered')) { ns = sim.cycle(ns, 'lit'); sim.sound(on(ns, 'lit') ? 'block.copper_bulb.turn_on' : 'block.copper_bulb.turn_off', x, y, z); }
+      sim.setBlock(x, y, z, b.with(ns, 'powered', bool(signal)), 3);
+    };
+
+    return {
+      LeverBlock: {
+        use: (s, x, y, z) => { const ns = sim.cycle(s, 'powered'); sim.setBlock(x, y, z, ns, 3); attachedNeighbours(ns, x, y, z); sim.sound('block.lever.click', x, y, z, 0.3, on(ns, 'powered') ? 0.6 : 0.5); return 1; },
+        onRemove: removedWhilePowered, signal: powered15, direct: attachedDirect,
+      },
+      ButtonBlock: {
+        use: (s, x, y, z) => {
+          if (on(s, 'powered')) return 2;
+          sim.setBlock(x, y, z, b.with(s, 'powered', 'true'), 3); attachedNeighbours(s, x, y, z);
+          sim.scheduleBlockTick(x, y, z, sb[s], extra(s).ticks ?? 20); sim.sound(extra(s).buttonOn, x, y, z);
+          return 1;
+        },
+        // checkPressed without arrows: the button pops back out
+        tick: (s, x, y, z) => { if (!on(s, 'powered')) return; sim.setBlock(x, y, z, b.with(s, 'powered', 'false'), 3); attachedNeighbours(s, x, y, z); sim.sound(extra(s).buttonOff, x, y, z); },
+        onRemove: removedWhilePowered, signal: powered15, direct: attachedDirect,
+      },
+      PoweredBlock: { signal: () => 15 },
+      RedstoneTorchBlock: {
+        onPlace: (s, x, y, z) => around(x, y, z, sb[s]), onRemove: (s, x, y, z) => around(x, y, z, sb[s]),
+        tick: (s, x, y, z) => {
+          const signal = torchInput(s, x, y, z);
+          while (this.toggles.length && sim.gameTime - this.toggles[0].when > 60) this.toggles.shift();
+          if (on(s, 'lit')) {
+            if (signal) {
+              sim.setBlock(x, y, z, b.with(s, 'lit', 'false'), 3);
+              if (toggledTooOften(x, y, z, true)) { sim.event(1502, x, y, z); sim.scheduleBlockTick(x, y, z, sb[sim.get(x, y, z)], 160); }
+            }
+          } else if (!signal && !toggledTooOften(x, y, z, false)) sim.setBlock(x, y, z, b.with(s, 'lit', 'true'), 3);
+        },
+        neighbor: (s, x, y, z) => { if (on(s, 'lit') === torchInput(s, x, y, z) && !sim.willTickThisTick(x, y, z, sb[s])) sim.scheduleBlockTick(x, y, z, sb[s], 2); },
+        signal: (s, _x, _y, _z, dir) => (dir !== UP && on(s, 'lit') ? 15 : 0),
+        direct: (s, _x, _y, _z, dir) => (dir === DOWN && on(s, 'lit') ? 15 : 0),
+      },
+      RedstoneWallTorchBlock: { signal: (s, _x, _y, _z, dir) => (facing(s) !== dir && on(s, 'lit') ? 15 : 0) },
+      RedstoneLampBlock: {
+        neighbor: (s, x, y, z) => { const lit = on(s, 'lit'); if (lit !== this.hasNeighborSignal(x, y, z)) { if (lit) sim.scheduleBlockTick(x, y, z, sb[s], 4); else sim.setBlock(x, y, z, sim.cycle(s, 'lit'), 2); } },
+        tick: (s, x, y, z) => { if (on(s, 'lit') && !this.hasNeighborSignal(x, y, z)) sim.setBlock(x, y, z, sim.cycle(s, 'lit'), 2); },
+      },
+      BasePressurePlateBlock: {
+        tick: (s, x, y, z) => { const sig = plateSignal(s); if (sig > 0) checkPlate(s, x, y, z, sig); },
+        inside: (s, x, y, z) => { if (plateSignal(s) === 0) checkPlate(s, x, y, z, 0); },
+        onRemove: (s, x, y, z) => { if (plateSignal(s) > 0) plateNeighbours(s, x, y, z); },
+        signal: (s) => plateSignal(s), direct: (s, _x, _y, _z, dir) => (dir === UP ? plateSignal(s) : 0),
+      },
+      CopperBulbBlock: {
+        onPlace: (s, x, y, z, old) => { if (sb[old] !== sb[s]) flipBulb(s, x, y, z); },
+        neighbor: flipBulb, analog: (_s, x, y, z) => (on(sim.get(x, y, z), 'lit') ? 15 : 0),
+      },
+      CakeBlock: { analog: (s) => (7 - +b.get(s, 'bites')!) * 2 },
+      DoorBlock: {
+        use: doorUse('door'),
+        neighbor: (s, x, y, z, block) => {
+          const signal = this.hasNeighborSignal(x, y, z) || this.hasNeighborSignal(x, y + (b.get(s, 'half') === 'lower' ? 1 : -1), z);
+          if (block === sb[s] || signal === on(s, 'powered')) return;
+          if (signal !== on(s, 'open')) { const e = extra(s); sim.sound(signal ? e.doorOpen : e.doorClose, x, y, z, 1, openPitch()); }
+          sim.setBlock(x, y, z, b.with(b.with(s, 'powered', bool(signal)), 'open', bool(signal)), 2);
+        },
+      },
+      TrapDoorBlock: {
+        use: doorUse('trapdoor'),
+        neighbor: (s, x, y, z) => {
+          const signal = this.hasNeighborSignal(x, y, z);
+          if (signal === on(s, 'powered')) return;
+          let ns = s;
+          if (on(s, 'open') !== signal) { ns = b.with(ns, 'open', bool(signal)); const e = extra(s); sim.sound(signal ? e.trapdoorOpen : e.trapdoorClose, x, y, z, 1, openPitch()); }
+          sim.setBlock(x, y, z, b.with(ns, 'powered', bool(signal)), 2);
+          if (on(ns, 'waterlogged')) sim.fluidTick(x, y, z, 5);
+        },
+      },
+      FenceGateBlock: {
+        use: (s, x, y, z, ctx) => {
+          let ns = s;
+          if (on(s, 'open')) ns = b.with(s, 'open', 'false');
+          else {
+            // a gate swings away from the player
+            if (b.get(s, 'facing') === DIRN[OPP[ctx.facing]]) ns = b.with(ns, 'facing', DIRN[ctx.facing]);
+            ns = b.with(ns, 'open', 'true');
+          }
+          sim.setBlock(x, y, z, ns, 10);
+          const e = extra(s); sim.sound(on(ns, 'open') ? e.gateOpen : e.gateClose, x, y, z, 1, openPitch());
+          return 1;
+        },
+        neighbor: (s, x, y, z) => {
+          const has = this.hasNeighborSignal(x, y, z);
+          if (on(s, 'powered') === has) return;
+          sim.setBlock(x, y, z, b.with(b.with(s, 'powered', bool(has)), 'open', bool(has)), 2);
+          if (on(s, 'open') !== has) { const e = extra(s); sim.sound(has ? e.gateOpen : e.gateClose, x, y, z, 1, openPitch()); }
+        },
+      },
+      NoteBlock: {
+        use: (s, x, y, z) => { const ns = sim.cycle(s, 'note'); sim.setBlock(x, y, z, ns, 3); playNote(ns, x, y, z); return 1; },
+        neighbor: (s, x, y, z) => {
+          const signal = this.hasNeighborSignal(x, y, z);
+          if (signal === on(s, 'powered')) return;
+          if (signal) playNote(s, x, y, z);
+          sim.setBlock(x, y, z, b.with(s, 'powered', bool(signal)), 3);
+        },
+      },
+      DaylightDetectorBlock: { use: (s, x, y, z) => { sim.setBlock(x, y, z, sim.cycle(s, 'inverted'), 2); return 1; } },
+      DiodeBlock: {
+        tick: (s, x, y, z) => {
+          if (comparator(s)) { refreshComparator(s, x, y, z); return; }
+          if (locked(s, x, y, z)) return;
+          const isOn = on(s, 'powered'), should = shouldTurnOn(s, x, y, z);
+          if (isOn && !should) sim.setBlock(x, y, z, b.with(s, 'powered', 'false'), 2);
+          else if (!isOn) { sim.setBlock(x, y, z, b.with(s, 'powered', 'true'), 2); if (!should) sim.scheduleBlockTick(x, y, z, sb[s], delay(s), VERY_HIGH); }
+        },
+        neighbor: (s, x, y, z) => {
+          if (!sim.rules.canSurvive(s, x, y, z, sim)) {
+            sim.dropResources(s, x, y, z); this.comparatorOut.delete(this.outKey(x, y, z));
+            sim.setBlock(x, y, z, sim.legacyBlock(info.fluid[s]), 3); around(x, y, z, sb[s]);
+            return;
+          }
+          if (comparator(s)) {
+            // ComparatorBlock.checkTickOnNeighbor
+            if (sim.willTickThisTick(x, y, z, sb[s])) return;
+            const out = calcOutput(s, x, y, z), old = this.comparatorOutput(s, x, y, z, () => out);
+            if (out !== old || on(s, 'powered') !== shouldTurnOn(s, x, y, z)) sim.scheduleBlockTick(x, y, z, sb[s], 2, prioritize(s, x, y, z) ? HIGH : NORMAL);
+            return;
+          }
+          if (locked(s, x, y, z)) return;
+          const isOn = on(s, 'powered');
+          if (isOn !== shouldTurnOn(s, x, y, z) && !sim.willTickThisTick(x, y, z, sb[s])) sim.scheduleBlockTick(x, y, z, sb[s], delay(s), prioritize(s, x, y, z) ? EXTREMELY_HIGH : isOn ? VERY_HIGH : HIGH);
+        },
+        onPlace: inFront,
+        onRemove: (s, x, y, z) => { this.comparatorOut.delete(this.outKey(x, y, z)); inFront(s, x, y, z); },
+        signal: diodeSignal, direct: diodeSignal,
+      },
+      RepeaterBlock: { use: (s, x, y, z) => { sim.setBlock(x, y, z, sim.cycle(s, 'delay'), 3); return 1; } },
+      ComparatorBlock: {
+        use: (s, x, y, z) => {
+          const ns = sim.cycle(s, 'mode'); sim.sound('block.comparator.click', x, y, z, 0.3, b.get(ns, 'mode') === 'subtract' ? 0.55 : 0.5);
+          sim.setBlock(x, y, z, ns, 2);
+          if (sb[sim.get(x, y, z)] === sb[s]) refreshComparator(ns, x, y, z);
+          return 1;
+        },
+      },
+      ObserverBlock: {
+        tick: (s, x, y, z) => {
+          if (on(s, 'powered')) sim.setBlock(x, y, z, b.with(s, 'powered', 'false'), 2);
+          else { sim.setBlock(x, y, z, b.with(s, 'powered', 'true'), 2); sim.scheduleBlockTick(x, y, z, sb[s], 2); }
+          inFront(s, x, y, z);
+        },
+        onPlace: (s, x, y, z, old) => {
+          if (sb[old] === sb[s] || !on(s, 'powered') || sim.hasScheduledTick(x, y, z, sb[s])) return;
+          const ns = b.with(s, 'powered', 'false'); sim.setBlock(x, y, z, ns, 18); inFront(ns, x, y, z);
+        },
+        onRemove: (s, x, y, z) => { if (on(s, 'powered') && sim.hasScheduledTick(x, y, z, sb[s])) inFront(b.with(s, 'powered', 'false'), x, y, z); },
+        signal: (s, _x, _y, _z, dir) => (facing(s) === dir && on(s, 'powered') ? 15 : 0),
+        direct: (s, _x, _y, _z, dir) => (facing(s) === dir && on(s, 'powered') ? 15 : 0),
+      },
+      RedstoneWireBlock: {
+        onPlace: (s, x, y, z, old) => {
+          if (sb[old] === sb[s]) return;
+          updateWire(s, x, y, z);
+          for (const d of VERTICAL) sim.updateNeighborsAt(x, y + DY[d], z, this.wire);
+          neighbouringWires(x, y, z);
+        },
+        onRemove: (s, x, y, z) => { around(x, y, z, this.wire); updateWire(s, x, y, z); neighbouringWires(x, y, z); },
+        neighbor: (s, x, y, z) => {
+          if (sim.rules.canSurvive(s, x, y, z, sim)) updateWire(s, x, y, z);
+          else { sim.dropResources(s, x, y, z); sim.setBlock(x, y, z, sim.legacyBlock(info.fluid[s]), 3); }
+        },
+        signal: (s, x, y, z, dir) => {
+          if (!this.wireSignals || dir === DOWN) return 0;
+          const power = +b.get(s, 'power')!;
+          if (power === 0) return 0;
+          return dir !== UP && b.get(shapes.wireState(s, x, y, z, sim), DIRN[OPP[dir]]) === 'none' ? 0 : power;
+        },
+        direct: (s, x, y, z, dir) => {
+          if (!this.wireSignals || dir === DOWN) return 0;
+          const power = +b.get(s, 'power')!;
+          if (power === 0) return 0;
+          return dir !== UP && b.get(shapes.wireState(s, x, y, z, sim), DIRN[OPP[dir]]) === 'none' ? 0 : power;
+        },
+        // diagonal wires one step up or down hear about a wire that appeared, vanished or turned
+        indirect: (s, x, y, z, flags, limit) => {
+          for (const d of HORIZONTAL) {
+            if (b.get(s, DIRN[d]) === 'none') continue;
+            const nx = x + DX[d], nz = z + DZ[d];
+            if (sb[sim.get(nx, y, nz)] === this.wire) continue;
+            for (const dy of [-1, 1]) {
+              if (sb[sim.get(nx, y + dy, nz)] !== this.wire) continue;
+              const o = OPP[d], px = nx + DX[o], pz = nz + DZ[o];
+              sim.neighborShapeChanged(o, nx, y + dy, nz, sim.get(px, y + dy, pz), flags, limit);
+            }
+          }
+        },
+        use: (s, x, y, z) => {
+          // a lone wire toggles between a dot and a cross
+          const cross = shapes.wireCross(s);
+          if (!cross && !shapes.wireDot(s)) return 0;
+          const ns = shapes.wireState(b.with(cross ? b.id('redstone_wire') : shapes.wireCrossState, 'power', b.get(s, 'power')!), x, y, z, sim);
+          if (ns === s) return 0;
+          sim.setBlock(x, y, z, ns, 3);
+          for (const d of HORIZONTAL) {
+            const rx = x + DX[d], rz = z + DZ[d];
+            if ((b.get(s, DIRN[d]) !== 'none') !== (b.get(ns, DIRN[d]) !== 'none') && conductor(sim.get(rx, y, rz))) sim.updateNeighborsAtExceptFromFacing(rx, y, rz, this.wire, OPP[d]);
+          }
+          return 1;
+        },
+      },
+    };
+  }
+  /** BlockItem placement of blocks whose first state depends on power (lamps, doors, gates, repeaters, wire) */
+  placementState(s: number, x: number, y: number, z: number): number {
+    const sim = this.sim, b = sim.blocks, name = b.names[b.stateBlock[s]], is = (c: string) => sim.info.isA(name, c), bool = (v: boolean) => (v ? 'true' : 'false');
+    if (is('RedstoneWireBlock')) return sim.shapes.wireState(sim.shapes.wireCrossState, x, y, z, sim);
+    if (is('RedstoneLampBlock')) return b.with(s, 'lit', bool(this.hasNeighborSignal(x, y, z)));
+    if (is('DoorBlock')) { const p = this.hasNeighborSignal(x, y, z) || this.hasNeighborSignal(x, y + 1, z); return b.with(b.with(s, 'powered', bool(p)), 'open', bool(p)); }
+    if (is('TrapDoorBlock') || is('FenceGateBlock')) { const p = this.hasNeighborSignal(x, y, z); return b.with(b.with(s, 'powered', bool(p)), 'open', bool(p)); }
+    if (is('RepeaterBlock')) return b.with(s, 'locked', bool(sim.shapes.repeaterLocked(s, x, y, z, sim)));
+    return s;
+  }
+  /** Block.setPlacedBy for diodes: a repeater or comparator placed next to power turns on one tick later */
+  placed(s: number, x: number, y: number, z: number) {
+    const sim = this.sim, b = sim.blocks, blk = b.stateBlock[s];
+    if (sim.info.isA(b.names[blk], 'DiodeBlock') && this.diodeShouldTurnOn(s, x, y, z)) sim.scheduleBlockTick(x, y, z, blk, 1);
+  }
+}

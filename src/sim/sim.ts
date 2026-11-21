@@ -7,6 +7,7 @@ import type { RandomSource } from '../gen/random';
 import type { Rules } from '../gen/feat/rules';
 import { ShapeUpdater, UPDATE_SHAPE_ORDER } from '../gen/feat/shape';
 import { f } from '../gen/num';
+import { Redstone } from './redstone';
 
 export const MIN_Y = -64, TOP_Y = 320;
 export interface Store {
@@ -19,6 +20,8 @@ export interface Store {
   ticking(cx: number, cz: number): boolean;
   /** raw brightness for blocks that need light to survive */
   light?(x: number, y: number, z: number): number;
+  /** entities whose box touches the given box (pressure plates); living = only players and mobs */
+  entityCount?(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, living: boolean): number;
 }
 /** events for the engine: 1501 lava fizz, 2001 block destroyed (data = old state), 2010 falling block landed, 2011 falling block broke and drops its item */
 export type SimEvent = (type: number, x: number, y: number, z: number, data: number) => void;
@@ -43,7 +46,7 @@ const fluidType = (fs: number) => (fs === 0 ? 0 : ((fs & 3) - 1) * 2 + ((fs & 4)
 /** what a block needs to know about the player using it */
 export interface UseCtx { /** horizontal direction the player faces (2 north, 3 south, 4 west, 5 east) */ facing: number; /** nothing in the main hand */ emptyHand: boolean; }
 /** InteractionResult of BlockState.useWithoutItem: 0 pass, 1 success (the hand swings), 2 consumed without a swing */
-type UseFn = (s: number, x: number, y: number, z: number, ctx: UseCtx) => number;
+export type UseFn = (s: number, x: number, y: number, z: number, ctx: UseCtx) => number;
 /** FallingBlockEntity: a block that left its place and falls until it can settle */
 export interface FallingEntity { x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number; state: number; time: number; onGround: boolean; dead: boolean; }
 interface Tick { x: number; y: number; z: number; type: number; trigger: number; prio: number; sub: number; }
@@ -77,17 +80,34 @@ class ChunkTicks {
 }
 const chunkKey = (cx: number, cz: number) => (cx + 2097152) * 4194304 + (cz + 2097152);
 
-interface Update { shape: boolean; x: number; y: number; z: number; dir: number; ns: number; flags: number; limit: number; block: number; idx: number; }
+/** a queued update of CollectingNeighborUpdater: kind 0 = the six neighbours of a position (except `skip`), 1 = a shape update, 2 and 3 = one position */
+interface Update { kind: number; x: number; y: number; z: number; dir: number; ns: number; flags: number; limit: number; block: number; idx: number; skip: number; }
 type OnPlace = (s: number, x: number, y: number, z: number, old: number) => void;
 type NeighborChanged = (s: number, x: number, y: number, z: number, block: number) => void;
 type TickFn = (s: number, x: number, y: number, z: number) => void;
+/** BlockState.getSignal / getDirectSignal: dir points from the block that asks to this one */
+export type SignalFn = (s: number, x: number, y: number, z: number, dir: number) => number;
+/** what a block class does. A block uses the first class in its inheritance chain that defines each hook, like method overriding */
+export interface Behaviour {
+  onPlace?: OnPlace; /** affectNeighborsAfterRemoval: the block (not just its state) went away */ onRemove?: TickFn; neighbor?: NeighborChanged; tick?: TickFn; use?: UseFn;
+  signal?: SignalFn; direct?: SignalFn; /** entityInside for an entity that pushes plates */ inside?: TickFn;
+  /** updateIndirectNeighbourShapes */ indirect?: (s: number, x: number, y: number, z: number, flags: number, limit: number) => void;
+  /** getAnalogOutputSignal for comparators */ analog?: (s: number, x: number, y: number, z: number) => number;
+}
+/** internal event: the block state in `data` drops its items at the position */
+export const EV_DROPS = 9001;
 
 export class Sim {
   gameTime = 0; onEvent: SimEvent | null = null;
   /** Level.playSound at a block: sound event name, block centre, volume, pitch */
   onSound: ((name: string, x: number, y: number, z: number, volume: number, pitch: number) => void) | null = null;
-  private sound(name: string | undefined, x: number, y: number, z: number, volume = 1, pitch = 1) { if (this.onSound && name) this.onSound(name, x + 0.5, y + 0.5, z + 0.5, volume, pitch); }
-  private useH: (UseFn | null)[] = [];
+  sound(name: string | undefined, x: number, y: number, z: number, volume = 1, pitch = 1) { if (this.onSound && name) this.onSound(name, x + 0.5, y + 0.5, z + 0.5, volume, pitch); }
+  private useH: (UseFn | null)[] = []; private removeH: (TickFn | null)[] = []; private insideH: (TickFn | null)[] = [];
+  private indirectH: (Behaviour['indirect'] | null)[] = [];
+  signalH: (SignalFn | null)[] = []; directH: (SignalFn | null)[] = []; analogH: (((s: number, x: number, y: number, z: number) => number) | null)[] = [];
+  redstone!: Redstone;
+  /** the ticks collected for the current game tick that have not run yet (LevelTicks.willTickThisTick) */
+  private running: Tick[] = []; private runIdx = 0;
   /** BlockState.useWithoutItem (and the parts of useItemOn that do not depend on the item) */
   useBlock(x: number, y: number, z: number, ctx: UseCtx): number { const s = this.get(x, y, z), h = this.useH[this.sb[s]]; return h ? h(s, x, y, z, ctx) : 0; }
   /** falling blocks in flight (rendered by the engine at their interpolated position) */
@@ -122,6 +142,7 @@ export class Sim {
         if (cls.includes('LiquidBlock')) this.liquidBlock[s] = 1;
       }
     }
+    this.redstone = new Redstone(this);
     this.buildBehaviours();
   }
 
@@ -129,7 +150,17 @@ export class Sim {
   get(x: number, y: number, z: number): number { return y < MIN_Y || y >= TOP_Y ? this.VOID_AIR : this.store.get(x, y, z); }
   light(x: number, y: number, z: number): number { return this.store.light ? this.store.light(x, y, z) : 0; }
   private fluid(x: number, y: number, z: number): number { return this.fl[this.get(x, y, z)]; }
-  private event(type: number, x: number, y: number, z: number, data = 0) { if (this.onEvent) this.onEvent(type, x, y, z, data); }
+  event(type: number, x: number, y: number, z: number, data = 0) { if (this.onEvent) this.onEvent(type, x, y, z, data); }
+  /** BlockState.cycle: the next value of a property, wrapping around */
+  cycle(s: number, p: string): number { const b = this.blocks, vals = b.props[this.sb[s]].find((q) => q[0] === p)![1]; return b.with(s, p, vals[(vals.indexOf(b.get(s, p)!) + 1) % vals.length]); }
+  /** an entity that can push plates stands in the block at (x, y, z) */
+  entityInside(x: number, y: number, z: number) { const s = this.get(x, y, z), h = this.insideH[this.sb[s]]; if (h) h(s, x, y, z); }
+  /** entities that touch a box, counting the falling blocks the simulation owns */
+  entityCount(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, living: boolean): number {
+    let n = this.store.entityCount ? this.store.entityCount(x0, y0, z0, x1, y1, z1, living) : 0;
+    if (!living) for (const e of this.entities) if (!e.dead && e.x + 0.49 > x0 && e.x - 0.49 < x1 && e.y + 0.98 > y0 && e.y < y1 && e.z + 0.49 > z0 && e.z - 0.49 < z1) n++;
+    return n;
+  }
 
   // ---------------- scheduled ticks (LevelTicks)
   private schedule(map: Map<number, ChunkTicks>, x: number, y: number, z: number, type: number, delay: number, prio = 0, sub?: number) {
@@ -138,15 +169,19 @@ export class Sim {
     if (!c) { if (!this.store.loaded(cx, cz)) return; c = new ChunkTicks(cx, cz); map.set(k, c); }
     c.schedule({ x, y, z, type, trigger: this.gameTime + delay, prio, sub: sub ?? this.subTick++ });
   }
-  scheduleBlockTick(x: number, y: number, z: number, block: number, delay: number) { this.schedule(this.blockTicks, x, y, z, block, delay); }
+  scheduleBlockTick(x: number, y: number, z: number, block: number, delay: number, prio = 0) { this.schedule(this.blockTicks, x, y, z, block, delay, prio); }
+  /** LevelTicks.willTickThisTick: the tick was collected for this game tick and has not run yet */
+  willTickThisTick(x: number, y: number, z: number, block: number): boolean {
+    for (let i = this.runIdx; i < this.running.length; i++) { const t = this.running[i]; if (t.x === x && t.y === y && t.z === z && t.type === block) return true; }
+    return false;
+  }
+  /** LevelTicks.hasScheduledTick */
+  hasScheduledTick(x: number, y: number, z: number, block: number): boolean { const c = this.blockTicks.get(chunkKey(x >> 4, z >> 4)); return !!c && c.keys.has(ChunkTicks.key({ x, y, z, type: block })); }
   scheduleFluidTick(x: number, y: number, z: number, type: number, delay: number) { if (type !== 0) this.schedule(this.fluidTicks, x, y, z, type, delay); }
   // TickSink for shape updates: the tick belongs to the block (or the fluid inside the block) at that position
-  blockTick(x: number, y: number, z: number, delay: number) { this.scheduleBlockTick(x, y, z, this.sb[this.get(x, y, z)], delay); }
-  fluidTick(x: number, y: number, z: number, delay: number) { const s = this.get(x, y, z); this.scheduleFluidTick(x, y, z, this.liquidBlock[s] ? fluidType(this.fl[s]) : 1, delay); }
-  hasBlockTick(x: number, y: number, z: number): boolean {
-    const c = this.blockTicks.get(chunkKey(x >> 4, z >> 4));
-    return !!c && c.keys.has(ChunkTicks.key({ x, y, z, type: this.sb[this.get(x, y, z)] }));
-  }
+  blockTick(x: number, y: number, z: number, delay: number, block = this.sb[this.get(x, y, z)]) { this.scheduleBlockTick(x, y, z, block, delay); }
+  fluidTick(x: number, y: number, z: number, delay: number, s = this.get(x, y, z)) { this.scheduleFluidTick(x, y, z, this.liquidBlock[s] ? fluidType(this.fl[s]) : 1, delay); }
+  hasBlockTick(x: number, y: number, z: number, block = this.sb[this.get(x, y, z)]): boolean { return this.hasScheduledTick(x, y, z, block); }
   /** ticks scheduled during world generation (ProtoChunkTicks.unpack): quintuples x, y, z, delay * 2 + fluid, type */
   unpackTicks(ticks: Int32Array) {
     const n = ticks.length / 5;
@@ -178,7 +213,10 @@ export class Sim {
       const nx = top.peek();
       if (nx && nx.trigger <= now && todo.length < max) { let i = 0; while (i < queue.length && byHead(queue[i], top) <= 0) i++; queue.splice(i, 0, top); }
     }
-    for (const t of todo) run(t);
+    const block = map === this.blockTicks;
+    if (block) { this.running = todo; this.runIdx = 0; }
+    for (let i = 0; i < todo.length; i++) { if (block) this.runIdx = i + 1; run(todo[i]); }
+    if (block) { this.running = []; this.runIdx = 0; }
     for (const [k, c] of map) if (!c.heap.length) map.delete(k);
     return todo.length;
   }
@@ -267,22 +305,52 @@ export class Sim {
     if (old === s) return false;
     if (!this.store.set(x, y, z, s)) return false;
     this.stats.sets++;
-    if ((flags & 512) === 0) { const h = this.onPlaceH[this.sb[s]]; if (h) h(s, x, y, z, old); }
+    const sb = this.sb, changed = sb[old] !== sb[s];
+    // LevelChunk.setBlockState: the old block tells its neighbours, then the new one arrives
+    if (changed && (flags & 1) !== 0) { const h = this.removeH[sb[old]]; if (h) { h(old, x, y, z); if (sb[this.store.get(x, y, z)] !== sb[s]) return false; } }
+    if ((flags & 512) === 0) { const h = this.onPlaceH[sb[s]]; if (h) h(s, x, y, z, old); }
     if (this.store.get(x, y, z) !== s) return true;
-    if ((flags & 1) !== 0) this.addAndRun({ shape: false, x, y, z, dir: 0, ns: 0, flags: 0, limit: 0, block: this.sb[old], idx: 0 });
+    if ((flags & 1) !== 0) { this.updateNeighborsAt(x, y, z, sb[old]); if (this.analogH[sb[s]]) this.updateNeighbourForOutputSignal(x, y, z, sb[s]); }
     if ((flags & 16) === 0 && limit > 0) {
       const nf = flags & -34;
-      for (const d of UPDATE_SHAPE_ORDER) this.addAndRun({ shape: true, x: x + DX[d], y: y + DY[d], z: z + DZ[d], dir: OPP[d], ns: s, flags: nf, limit: limit - 1, block: 0, idx: 0 });
+      const io = this.indirectH[sb[old]]; if (io) io(old, x, y, z, nf, limit - 1);
+      for (const d of UPDATE_SHAPE_ORDER) this.neighborShapeChanged(OPP[d], x + DX[d], y + DY[d], z + DZ[d], s, nf, limit - 1);
+      const inw = this.indirectH[sb[s]]; if (inw) inw(s, x, y, z, nf, limit - 1);
     }
     return true;
   }
+  /** Level.updateNeighborsAt: neighborChanged for the six blocks around a position */
+  updateNeighborsAt(x: number, y: number, z: number, block: number) { this.addAndRun({ kind: 0, x, y, z, dir: 0, ns: 0, flags: 0, limit: 0, block, idx: 0, skip: -1 }); }
+  updateNeighborsAtExceptFromFacing(x: number, y: number, z: number, block: number, skip: number) { this.addAndRun({ kind: 0, x, y, z, dir: 0, ns: 0, flags: 0, limit: 0, block, idx: NEIGHBOR_ORDER[0] === skip ? 1 : 0, skip }); }
+  /** Level.neighborChanged for one position */
+  neighborChanged(x: number, y: number, z: number, block: number) { this.addAndRun({ kind: 2, x, y, z, dir: 0, ns: 0, flags: 0, limit: 0, block, idx: 0, skip: -1 }); }
+  /** LevelAccessor.neighborShapeChanged: the block at (x, y, z) hears that its neighbour in direction dir is now ns */
+  neighborShapeChanged(dir: number, x: number, y: number, z: number, ns: number, flags: number, limit: number) { this.addAndRun({ kind: 1, x, y, z, dir, ns, flags, limit, block: 0, idx: 0, skip: -1 }); }
+  /** Level.updateNeighbourForOutputSignal: comparators next to a measurable block, also behind one solid block */
+  updateNeighbourForOutputSignal(x: number, y: number, z: number, block: number) {
+    const comparator = this.blocks.has('comparator') ? this.blocks.block('comparator') : -1;
+    for (const d of HORIZONTAL) {
+      let rx = x + DX[d], rz = z + DZ[d], st = this.get(rx, y, rz);
+      if (this.sb[st] !== comparator) { if (!(this.info.flags[st] & F.CONDUCTOR)) continue; rx += DX[d]; rz += DZ[d]; st = this.get(rx, y, rz); if (this.sb[st] !== comparator) continue; }
+      this.addAndRun({ kind: 3, x: rx, y, z: rz, dir: 0, ns: st, flags: 0, limit: 0, block, idx: 0, skip: -1 });
+    }
+  }
+  /** ServerLevel.updateNeighboursOnBlockSet: what the setblock and fill commands do after they changed a block */
+  updateNeighboursOnBlockSet(x: number, y: number, z: number, old: number) {
+    const now = this.get(x, y, z), sb = this.sb;
+    if (sb[old] !== sb[now]) { const h = this.removeH[sb[old]]; if (h) h(old, x, y, z); }
+    this.updateNeighborsAt(x, y, z, sb[now]);
+    if (this.analogH[sb[now]]) this.updateNeighbourForOutputSignal(x, y, z, sb[now]);
+  }
+  /** Block.dropResources */
+  dropResources(s: number, x: number, y: number, z: number) { this.event(EV_DROPS, x, y, z, s); }
   /** Writer for shape code that sets blocks directly */
   set(x: number, y: number, z: number, s: number): boolean { return this.setBlock(x, y, z, s, 3); }
   destroyBlock(x: number, y: number, z: number, drop: boolean, limit = 512): boolean {
     const s = this.get(x, y, z);
     if (this.info.flags[s] & F.AIR) return false;
     this.event(2001, x, y, z, s);
-    void drop; // item drops arrive with item entities
+    if (drop) this.dropResources(s, x, y, z);
     return this.setBlock(x, y, z, this.legacyBlock(this.fl[s]), 3, limit);
   }
   // CollectingNeighborUpdater: updates caused while another update runs wait until that one has finished
@@ -301,7 +369,12 @@ export class Sim {
     } finally { this.stack.length = 0; this.added.length = 0; this.count = 0; }
   }
   private runNext(u: Update): boolean {
-    if (u.shape) {
+    if (u.kind >= 2) {
+      // one position; kind 3 keeps the state it saw when the update was queued (FullNeighborUpdate)
+      if (u.y >= MIN_Y && u.y < TOP_Y) { const s = u.kind === 3 ? u.ns : this.store.get(u.x, u.y, u.z), h = this.neighborH[this.sb[s]]; if (h) h(s, u.x, u.y, u.z, u.block); }
+      return false;
+    }
+    if (u.kind === 1) {
       if (u.y < MIN_Y || u.y >= TOP_Y) return false;
       const cur = this.store.get(u.x, u.y, u.z);
       const ns = this.shapes.update(cur, u.x, u.y, u.z, u.dir, u.ns, this, this, this.random);
@@ -313,6 +386,7 @@ export class Sim {
     }
     const d = NEIGHBOR_ORDER[u.idx++], x = u.x + DX[d], y = u.y + DY[d], z = u.z + DZ[d];
     if (y >= MIN_Y && y < TOP_Y) { const s = this.store.get(x, y, z), h = this.neighborH[this.sb[s]]; if (h) h(s, x, y, z, u.block); }
+    if (u.idx < 6 && NEIGHBOR_ORDER[u.idx] === u.skip) u.idx++;
     return u.idx < 6;
   }
 
@@ -514,77 +588,13 @@ export class Sim {
     const surviveOrBreak: TickFn = (s, x, y, z) => { if (!this.rules.canSurvive(s, x, y, z, this)) this.destroyBlock(x, y, z, true); };
     const toDirt: TickFn = (_s, x, y, z) => { this.setBlock(x, y, z, b.id('dirt'), 3); };
     const r = this.random, on = (s: number, p: string) => b.get(s, p) === 'true', extra = (s: number) => info.extras[b.names[sb[s]]] ?? {};
-    /** BlockState.cycle: the next value of a property, wrapping around */
-    const cycle = (s: number, p: string) => { const vals = b.props[sb[s]].find((q) => q[0] === p)![1]; return b.with(s, p, vals[(vals.indexOf(b.get(s, p)!) + 1) % vals.length]); };
-    const openPitch = () => r.nextFloat() * 0.1 + 0.9;
     const pickBerries = (sound: string, lo: number, span: number): UseFn => (s, x, y, z) => {
       if (!on(s, 'berries')) return 0;
       this.sound(sound, x, y, z, 1, lo + r.nextFloat() * span);
       this.setBlock(x, y, z, b.with(s, 'berries', 'false'), 2);
       return 1;
     };
-    const table: Record<string, { onPlace?: OnPlace; neighbor?: NeighborChanged; tick?: TickFn; use?: UseFn }> = {
-      DoorBlock: {
-        use: (s, x, y, z) => {
-          const e = extra(s); if (e.hand === false) return 0;
-          const ns = cycle(s, 'open'); this.setBlock(x, y, z, ns, 10);
-          this.sound(on(ns, 'open') ? e.doorOpen : e.doorClose, x, y, z, 1, openPitch());
-          return 1;
-        },
-      },
-      TrapDoorBlock: {
-        use: (s, x, y, z) => {
-          const e = extra(s); if (e.hand === false) return 0;
-          const ns = cycle(s, 'open'); this.setBlock(x, y, z, ns, 2);
-          if (on(ns, 'waterlogged')) this.fluidTick(x, y, z, 5);
-          this.sound(on(ns, 'open') ? e.trapdoorOpen : e.trapdoorClose, x, y, z, 1, openPitch());
-          return 1;
-        },
-      },
-      FenceGateBlock: {
-        use: (s, x, y, z, ctx) => {
-          let ns = s;
-          if (on(s, 'open')) ns = b.with(s, 'open', 'false');
-          else {
-            // a gate swings away from the player
-            if (b.get(s, 'facing') === DIRN[OPP[ctx.facing]]) ns = b.with(ns, 'facing', DIRN[ctx.facing]);
-            ns = b.with(ns, 'open', 'true');
-          }
-          this.setBlock(x, y, z, ns, 10);
-          const e = extra(s); this.sound(on(ns, 'open') ? e.gateOpen : e.gateClose, x, y, z, 1, openPitch());
-          return 1;
-        },
-      },
-      ButtonBlock: {
-        use: (s, x, y, z) => {
-          if (on(s, 'powered')) return 2;
-          const e = extra(s);
-          this.setBlock(x, y, z, b.with(s, 'powered', 'true'), 3);
-          this.scheduleBlockTick(x, y, z, sb[s], e.ticks ?? 20);
-          this.sound(e.buttonOn, x, y, z);
-          return 1;
-        },
-        // checkPressed without arrows: the button pops back out
-        tick: (s, x, y, z) => { if (!on(s, 'powered')) return; this.setBlock(x, y, z, b.with(s, 'powered', 'false'), 3); this.sound(extra(s).buttonOff, x, y, z); },
-      },
-      LeverBlock: {
-        use: (s, x, y, z) => { const ns = cycle(s, 'powered'); this.setBlock(x, y, z, ns, 3); this.sound('block.lever.click', x, y, z, 0.3, on(ns, 'powered') ? 0.6 : 0.5); return 1; },
-      },
-      RepeaterBlock: { use: (s, x, y, z) => { this.setBlock(x, y, z, cycle(s, 'delay'), 3); return 1; } },
-      ComparatorBlock: {
-        use: (s, x, y, z) => { const ns = cycle(s, 'mode'); this.sound('block.comparator.click', x, y, z, 0.3, b.get(ns, 'mode') === 'subtract' ? 0.55 : 0.5); this.setBlock(x, y, z, ns, 2); return 1; },
-      },
-      DaylightDetectorBlock: { use: (s, x, y, z) => { this.setBlock(x, y, z, cycle(s, 'inverted'), 2); return 1; } },
-      NoteBlock: {
-        use: (s, x, y, z) => {
-          const ns = cycle(s, 'note'); this.setBlock(x, y, z, ns, 3);
-          // playNote, then triggerEvent: mob heads sound under any block, the others need air above
-          const ins = b.get(ns, 'instrument')!, heads: Record<string, string> = { zombie: 'zombie', skeleton: 'skeleton', creeper: 'creeper', dragon: 'ender_dragon', wither_skeleton: 'wither_skeleton', piglin: 'piglin' };
-          if (ins in heads) this.sound('block.note_block.imitate.' + heads[ins], x, y, z, 3, 1);
-          else if (ins !== 'custom_head' && info.flags[this.get(x, y + 1, z)] & F.AIR) { this.sound('block.note_block.' + ins, x, y, z, 3, Math.pow(2.0, (+b.get(ns, 'note')! - 12) / 12.0)); this.event(2100, x, y, z, +b.get(ns, 'note')!); }
-          return 1;
-        },
-      },
+    const table: Record<string, Behaviour> = {
       CakeBlock: {
         use: (s, x, y, z) => { const bites = +b.get(s, 'bites')!; if (bites < 6) this.setBlock(x, y, z, b.with(s, 'bites', String(bites + 1)), 3); else this.setBlock(x, y, z, 0, 3); return 1; },
       },
@@ -624,11 +634,14 @@ export class Sim {
       FarmlandBlock: { tick: (s, x, y, z) => { if (!this.rules.canSurvive(s, x, y, z, this)) toDirt(s, x, y, z); } },
       PathBlock: { tick: toDirt },
     };
+    const more = this.redstone.behaviours();
+    for (const k in more) table[k] = { ...(table[k] ?? {}), ...more[k] };
+    const pick = <K extends keyof Behaviour>(cls: string[], k: K): NonNullable<Behaviour[K]> | null => { for (const c of cls) { const h = table[c]?.[k]; if (h) return h as NonNullable<Behaviour[K]>; } return null; };
     for (let i = 0; i < b.names.length; i++) {
       const cls = info.blockData.get(b.names[i])?.cls ?? [];
-      let op: OnPlace | null = null, nb: NeighborChanged | null = null, tk: TickFn | null = null, us: UseFn | null = null;
-      for (const c of cls) { const t = table[c]; if (!t) continue; if (!op && t.onPlace) op = t.onPlace; if (!nb && t.neighbor) nb = t.neighbor; if (!tk && t.tick) tk = t.tick; if (!us && t.use) us = t.use; }
-      this.onPlaceH.push(op); this.neighborH.push(nb); this.tickH.push(tk); this.useH.push(us);
+      this.onPlaceH.push(pick(cls, 'onPlace')); this.neighborH.push(pick(cls, 'neighbor')); this.tickH.push(pick(cls, 'tick')); this.useH.push(pick(cls, 'use'));
+      this.removeH.push(pick(cls, 'onRemove')); this.insideH.push(pick(cls, 'inside')); this.indirectH.push(pick(cls, 'indirect'));
+      this.signalH.push(pick(cls, 'signal')); this.directH.push(pick(cls, 'direct')); this.analogH.push(pick(cls, 'analog'));
     }
   }
 

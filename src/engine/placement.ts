@@ -16,6 +16,9 @@ const OPPN: Record<string, string> = { north: 'south', south: 'north', west: 'ea
 export class Placement {
   private tags: Record<string, Uint8Array> = {};
   private reader: Reader;
+  /** the part of getStateForPlacement that looks at redstone power (lamps, doors, gates, repeaters, wire) */
+  powerState: ((s: number, x: number, y: number, z: number) => number) | null = null;
+  private power(s: number, c: PlaceCtx): number { return this.powerState ? this.powerState(s, c.x, c.y, c.z) : s; }
   /** rules and shapes are the shared ports of BlockState.canSurvive and updateShape that world generation and the simulation use */
   constructor(private blocks: Blocks, private info: StateInfo, private level: LevelRW, blockTags: Record<string, string[]>, private rules: Rules, private shapes: ShapeUpdater) {
     for (const t of ['walls', 'snow']) this.tags[t] = blocks.stateSet(blockTags['minecraft:' + t] ?? []);
@@ -52,7 +55,7 @@ export class Placement {
     } else if (this.is(block, 'DoorBlock')) {
       const above = lvl.getState(c.x, c.y + 1, c.z);
       if (c.y >= 319 || !(above === 0 || this.info.flags[above] & F.REPLACEABLE) || !this.solidBelow(c.x, c.y, c.z)) return -1;
-      s = b.with(b.with(b.with(s, 'facing', hfacing), 'hinge', this.doorHinge(c, hfacing, block)), 'half', 'lower');
+      s = this.power(b.with(b.with(b.with(s, 'facing', hfacing), 'hinge', this.doorHinge(c, hfacing, block)), 'half', 'lower'), c);
       extra.push({ x: c.x, y: c.y + 1, z: c.z, state: b.with(s, 'half', 'upper') });
     } else if (this.is(block, 'AbstractBedBlock')) {
       const d = DIRS[H2D[hfacing]], hx = c.x + d[0], hz = c.z + d[2], head = lvl.getState(hx, c.y, hz);
@@ -112,7 +115,7 @@ export class Placement {
     }
     if (b.hasProp(s, 'waterlogged')) s = b.with(s, 'waterlogged', this.waterAt(c.x, c.y, c.z) && b.get(s, 'type') !== 'double' ? 'true' : 'false');
     if (!this.canSurvive(s, c.x, c.y, c.z)) return -1;
-    return this.shapeAll(s, c.x, c.y, c.z);
+    return this.power(this.shapeAll(s, c.x, c.y, c.z), c);
   }
   private doorHinge(c: PlaceCtx, facing: string, block: string): string {
     const b = this.blocks, lvl = this.level, l = DIRS[H2D[CCW[facing]]], r = DIRS[H2D[CW[facing]]];

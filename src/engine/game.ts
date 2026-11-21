@@ -165,6 +165,7 @@ export class Game {
     };
     this.sim = this.createSim(world, seed);
     this.placement = new Placement(this.blocks, this.info, { getState: (x, y, z) => world.getState(x, y, z), setState: (x, y, z, st) => world.setState(x, y, z, st), rawLight: (x, y, z) => { const l = world.getLight(x, y, z); return l < 0 ? 15 : Math.max(l >> 4, l & 15); } }, this.worldgen.blockTags, this.sim.rules, this.sim.shapes);
+    this.placement.powerState = (s, x, y, z) => this.sim.redstone.placementState(s, x, y, z);
     {
       const tints = new Tints(this.blocks, world.biomeNames, this.worldgen.biomes, this.grass, this.foliage, this.dry);
       this.effects = new Effects(this.blocks, this.info, this.models, tints, world, (x, y, z) => world.biomeQuart(x >> 2, y >> 2, z >> 2));
@@ -175,7 +176,11 @@ export class Game {
       const info = this.info, models = this.models, look = new Int32Array(info.count), light = new Int32Array(info.count), keys = new Map<string, number>();
       world.lookOf = (s) => {
         let k = look[s];
-        if (k === 0) { const key = models.renderKey(s) + '|' + info.fluid[s] + '|' + (info.flags[s] & (F.INVISIBLE | F.OFFSET)); k = keys.get(key) ?? keys.size + 1; keys.set(key, k); look[s] = k; }
+        if (k === 0) {
+          // redstone wire shows its power through its tint, not through its model
+          const key = models.renderKey(s) + '|' + info.fluid[s] + '|' + (info.flags[s] & (F.INVISIBLE | F.OFFSET)) + '|' + (this.blocks.get(s, 'power') ?? '');
+          k = keys.get(key) ?? keys.size + 1; keys.set(key, k); look[s] = k;
+        }
         return k;
       };
       world.lightOf = (s) => {
@@ -365,6 +370,8 @@ export class Game {
       loaded: (cx, cz) => { const c = world.get(cx, cz); return !!c && !!c.blocks && c.decoN === 9; },
       ticking: (cx, cz) => { const c = world.get(cx, cz); return !!c && c.live && c.stableN === 9; },
       light: (x, y, z) => { const l = world.getLight(x, y, z); return l < 0 ? 0 : Math.max(l >> 4, l & 15); },
+      // the player is the only entity so far (falling blocks are counted by the simulation itself)
+      entityCount: (x0, y0, z0, x1, y1, z1) => (this.mode === 'play' && this.player.intersects([x0, y0, z0, x1, y1, z1]) ? 1 : 0),
     };
     const sim = new Sim(this.blocks, this.info, rules, shapes, store, new LegacyRandom(seed ^ 0x5deece66dn));
     const b = this.blocks, sb = b.stateBlock, brown = b.block('brown_mushroom'), red = b.block('red_mushroom');
@@ -407,6 +414,7 @@ export class Game {
       if (!this.ready) return;
       if (type === 2001) { this.playBlockSound(data, 2, x, y, z); this.effects.destroyBlock(x, y, z, data); }
       else if (type === 1501) this.sounds.play('block.lava.extinguish', 0.5, 2.6 + (Math.random() - Math.random()) * 0.8, [x + 0.5, y + 0.5, z + 0.5]);
+      else if (type === 1502) this.sounds.play('block.redstone_torch.burnout', 0.5, 2.6 + (Math.random() - Math.random()) * 0.8, [x + 0.5, y + 0.5, z + 0.5]);
     };
     return sim;
   }
@@ -450,8 +458,14 @@ export class Game {
     for (const p of all) { const sh = info.shapes[info.collision[p.state]]; for (let k = 0; k < sh.length; k += 6) if (this.player.intersects([p.x + sh[k], p.y + sh[k + 1], p.z + sh[k + 2], p.x + sh[k + 3], p.y + sh[k + 4], p.z + sh[k + 5]])) return false; }
     // BlockItem.place sets the block with flags 11, setPlacedBy adds the second half of double blocks with flags 3
     all.forEach((p, i) => this.sim.setBlock(p.x, p.y, p.z, p.state, i === 0 ? 11 : 3));
+    this.sim.redstone.placed(state, px, py, pz);
     this.playBlockSound(state, 4, px, py, pz);
     return true;
+  }
+  /** Entity.applyEffectsFromBlocks: every block cell the player's box reaches into hears about it (pressure plates) */
+  private touchBlocks() {
+    const b = this.player.box(), E = 1e-5;
+    for (let x = Math.floor(b[0] + E); x <= Math.floor(b[3] - E); x++) for (let y = Math.floor(b[1] + E); y <= Math.floor(b[4] - E); y++) for (let z = Math.floor(b[2] + E); z <= Math.floor(b[5] - E); z++) this.sim.entityInside(x, y, z);
   }
   /** Minecraft.handleKeybinds for the attack, use and pick keys */
   private handleKeybinds() {
@@ -526,6 +540,7 @@ export class Game {
     }
     this.effects.tick();
     this.player.tick(this.input);
+    this.touchBlocks();
     this.hand.tick(this.hotbar[this.slot], p.pitch, p.yaw);
     if (this.highlightTimer > 0) this.highlightTimer--;
     this.env.tick(this.dayTime, p.x, p.y + p.eyeHeight, p.z, this.world.biomeQuart, this.rand);

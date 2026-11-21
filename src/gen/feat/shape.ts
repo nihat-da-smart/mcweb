@@ -2,15 +2,17 @@
 // and gameplay (neighbour updates after a block changes). Every handler mirrors the method of the class it is named after;
 // sup() continues with the superclass, exactly like super.updateShape().
 import type { Blocks } from '../../shared/blocks';
-import type { StateInfo } from '../../shared/stateinfo';
+import { type StateInfo, F } from '../../shared/stateinfo';
 import type { RandomSource } from '../random';
 import type { Rules, Reader } from './rules';
 
 /** scheduled ticks requested by shape updates (ScheduledTickAccess) */
 export interface TickSink {
-  blockTick(x: number, y: number, z: number, delay: number): void;
-  fluidTick(x: number, y: number, z: number, delay: number): void;
-  hasBlockTick?(x: number, y: number, z: number): boolean;
+  /** a tick for `block`; without it, for the block that is at the position now */
+  blockTick(x: number, y: number, z: number, delay: number, block?: number): void;
+  /** a tick for the fluid of `state` (water for waterlogged blocks); without it, of the block at the position */
+  fluidTick(x: number, y: number, z: number, delay: number, state?: number): void;
+  hasBlockTick?(x: number, y: number, z: number, block?: number): boolean;
 }
 export interface Writer extends Reader { set(x: number, y: number, z: number, s: number): boolean; }
 interface Ctx { s: number; x: number; y: number; z: number; d: number; ns: number; R: Reader; T: TickSink | null; r: RandomSource | null; }
@@ -36,7 +38,7 @@ export class ShapeUpdater {
     const get = (s: number, p: string) => b.get(s, p);
     const on = (s: number, p: string) => b.get(s, p) === 'true';
     const surv = (c: Ctx) => rules_.canSurvive(c.s, c.x, c.y, c.z, c.R);
-    const wl = (c: Ctx) => { if (c.T && on(c.s, 'waterlogged')) c.T.fluidTick(c.x, c.y, c.z, WATER_DELAY); };
+    const wl = (c: Ctx) => { if (c.T && on(c.s, 'waterlogged')) c.T.fluidTick(c.x, c.y, c.z, WATER_DELAY, c.s); };
     const sturdy = (s: number, dir: number, type = 0) => ((info.sturdy[s] >> (type * 6 + dir)) & 1) === 1;
     const isA = (s: number, cls: string) => info.isA(b.names[sb[s]], cls);
     const has = (n: string) => b.has(n);
@@ -46,13 +48,13 @@ export class ShapeUpdater {
     const waterlogOnly: Handler = (c, sup) => { wl(c); return sup(); };
     const downOrAir: Handler = (c, sup) => (c.d === DOWN && !surv(c) ? AIR : sup());
     const backOrAir: Handler = (c, sup) => (OPP[c.d] === facing(c.s) && !surv(c) ? AIR : sup());
-    const tickIfDead: Handler = (c, sup) => { if (c.T && !surv(c)) c.T.blockTick(c.x, c.y, c.z, 1); return sup(); };
+    const tickIfDead: Handler = (c, sup) => { if (c.T && !surv(c)) c.T.blockTick(c.x, c.y, c.z, 1, sb[c.s]); return sup(); };
     const scanForWater = (c: Ctx) => {
       if (on(c.s, 'waterlogged')) return true;
       for (let d = 0; d < 6; d++) if ((fl[c.R.get(c.x + DX[d], c.y + DY[d], c.z + DZ[d])] & 3) === 1) return true;
       return false;
     };
-    const dieTick = (c: Ctx) => { if (c.T && !scanForWater(c)) c.T.blockTick(c.x, c.y, c.z, 60 + (c.r ? c.r.nextIntB(40) : 0)); };
+    const dieTick = (c: Ctx) => { if (c.T && !scanForWater(c)) c.T.blockTick(c.x, c.y, c.z, 60 + (c.r ? c.r.nextIntB(40) : 0), sb[c.s]); };
     const isException = (s: number) => {
       const n = b.names[sb[s]];
       return isA(s, 'LeavesBlock') || n === 'barrier' || n === 'carved_pumpkin' || n === 'jack_o_lantern' || n === 'melon' || n === 'pumpkin' || tag('shulker_boxes')[s] === 1;
@@ -68,12 +70,12 @@ export class ShapeUpdater {
       },
       SmallDripleafBlock: waterlogOnly,
       PitcherCropBlock: (c, sup) => (+get(c.s, 'age')! >= 3 ? sup() : surv(c) ? c.s : AIR),
-      SeagrassBlock: (c, sup) => { const r = sup(); if (r !== AIR && c.T) c.T.fluidTick(c.x, c.y, c.z, WATER_DELAY); return r; },
+      SeagrassBlock: (c, sup) => { const r = sup(); if (r !== AIR && c.T) c.T.fluidTick(c.x, c.y, c.z, WATER_DELAY, c.s); return r; },
       SeaPickleBlock: (c, sup) => { if (!surv(c)) return AIR; wl(c); return sup(); },
       MangrovePropaguleBlock: (c, sup) => { wl(c); return c.d === UP && !surv(c) ? AIR : sup(); },
       BambooSaplingBlock: (c, sup) => (!surv(c) ? AIR : c.d === UP && sb[c.ns] === bamboo ? b.id('bamboo') : sup()),
       BambooStalkBlock: (c, sup) => {
-        if (c.T && !surv(c)) c.T.blockTick(c.x, c.y, c.z, 1);
+        if (c.T && !surv(c)) c.T.blockTick(c.x, c.y, c.z, 1, sb[c.s]);
         return c.d === UP && sb[c.ns] === bamboo && +get(c.ns, 'age')! > +get(c.s, 'age')! ? b.with(c.s, 'age', get(c.s, 'age') === '0' ? '1' : '0') : sup();
       },
       FrogspawnBlock: (c, sup) => (!surv(c) ? AIR : sup()),
@@ -83,7 +85,7 @@ export class ShapeUpdater {
       HangingRootsBlock: (c, sup) => { if (c.d === UP && !surv(c)) return AIR; wl(c); return sup(); },
       SporeBlossomBlock: (c, sup) => (c.d === UP && !surv(c) ? AIR : sup()),
       HangingMossBlock: (c) => {
-        if (c.T && !surv(c)) c.T.blockTick(c.x, c.y, c.z, 1);
+        if (c.T && !surv(c)) c.T.blockTick(c.x, c.y, c.z, 1, sb[c.s]);
         return b.with(c.s, 'tip', String(sb[c.R.get(c.x, c.y - 1, c.z)] !== sb[c.s]));
       },
       BigDripleafBlock: (c, sup) => {
@@ -91,17 +93,17 @@ export class ShapeUpdater {
         wl(c);
         return c.d === UP && sb[c.ns] === sb[c.s] && stem >= 0 ? b.withPropertiesOf(b.id('big_dripleaf_stem'), c.s) : sup();
       },
-      BigDripleafStemBlock: (c, sup) => { if (c.T && c.d < 2 && !surv(c)) c.T.blockTick(c.x, c.y, c.z, 1); wl(c); return sup(); },
+      BigDripleafStemBlock: (c, sup) => { if (c.T && c.d < 2 && !surv(c)) c.T.blockTick(c.x, c.y, c.z, 1, sb[c.s]); wl(c); return sup(); },
       GrowingPlantBodyBlock: (c, sup) => {
         const bi = sb[c.s], g = rules_.growDir.get(bi), head = rules_.headOf.get(bi);
         if (g === undefined || head === undefined) return sup();
-        if (c.T && c.d === OPP[g] && !surv(c)) c.T.blockTick(c.x, c.y, c.z, 1);
+        if (c.T && c.d === OPP[g] && !surv(c)) c.T.blockTick(c.x, c.y, c.z, 1, sb[c.s]);
         if (c.d === g && sb[c.ns] !== bi && sb[c.ns] !== head) {
           let h = b.with(b.id(b.names[head]), 'age', String(c.r ? c.r.nextIntB(25) : 0));
           if (b.hasProp(h, 'berries') && b.hasProp(c.s, 'berries')) h = b.with(h, 'berries', get(c.s, 'berries')!);
           return h;
         }
-        if (c.T && rules_.isKelpBlock(bi)) c.T.fluidTick(c.x, c.y, c.z, WATER_DELAY);
+        if (c.T && rules_.isKelpBlock(bi)) c.T.fluidTick(c.x, c.y, c.z, WATER_DELAY, c.s);
         return sup();
       },
       GrowingPlantHeadBlock: (c, sup) => {
@@ -109,16 +111,16 @@ export class ShapeUpdater {
         if (g === undefined || body === undefined) return sup();
         const toBody = () => { let s = b.id(b.names[body]); if (b.hasProp(s, 'berries') && b.hasProp(c.s, 'berries')) s = b.with(s, 'berries', get(c.s, 'berries')!); return s; };
         if (c.d === OPP[g]) {
-          if (!surv(c)) { if (c.T) c.T.blockTick(c.x, c.y, c.z, 1); }
+          if (!surv(c)) { if (c.T) c.T.blockTick(c.x, c.y, c.z, 1, sb[c.s]); }
           else { const n = sb[c.R.get(c.x + DX[g], c.y + DY[g], c.z + DZ[g])]; if (n === bi || n === body) return toBody(); }
         }
-        if (c.d !== g || (sb[c.ns] !== bi && sb[c.ns] !== body)) { if (c.T && rules_.isKelpBlock(bi)) c.T.fluidTick(c.x, c.y, c.z, WATER_DELAY); return sup(); }
+        if (c.d !== g || (sb[c.ns] !== bi && sb[c.ns] !== body)) { if (c.T && rules_.isKelpBlock(bi)) c.T.fluidTick(c.x, c.y, c.z, WATER_DELAY, c.s); return sup(); }
         return toBody();
       },
       LeavesBlock: (c) => {
         wl(c);
         const dist = (tag('prevents_nearby_leaf_decay')[c.ns] ? 0 : b.hasProp(c.ns, 'distance') ? +get(c.ns, 'distance')! : 7) + 1;
-        if (c.T && (dist !== 1 || +get(c.s, 'distance')! !== dist)) c.T.blockTick(c.x, c.y, c.z, 1);
+        if (c.T && (dist !== 1 || +get(c.s, 'distance')! !== dist)) c.T.blockTick(c.x, c.y, c.z, 1, sb[c.s]);
         return c.s;
       },
       MangroveRootsBlock: waterlogOnly,
@@ -153,7 +155,7 @@ export class ShapeUpdater {
       // ---------------- corals
       CoralBlock: (c, sup) => {
         let water = false; for (let d = 0; d < 6; d++) if ((fl[c.R.get(c.x + DX[d], c.y + DY[d], c.z + DZ[d])] & 3) === 1) { water = true; break; }
-        if (c.T && !water) c.T.blockTick(c.x, c.y, c.z, 60 + (c.r ? c.r.nextIntB(40) : 0));
+        if (c.T && !water) c.T.blockTick(c.x, c.y, c.z, 60 + (c.r ? c.r.nextIntB(40) : 0), sb[c.s]);
         return sup();
       },
       BaseCoralPlantTypeBlock: (c, sup) => { wl(c); return c.d === DOWN && !surv(c) ? AIR : sup(); },
@@ -165,19 +167,19 @@ export class ShapeUpdater {
       LiquidBlock: (c, sup) => {
         const f0 = fl[c.s], f1 = fl[c.ns];
         if (c.T) {
-          if ((f0 & 4) !== 0 || ((f1 & 3) !== 0 && (f1 & 4) !== 0)) c.T.fluidTick(c.x, c.y, c.z, (f0 & 3) === 2 ? LAVA_DELAY : WATER_DELAY);
-          if (c.d === DOWN && rules_.fluidIn(f0, 'bubble_column_can_occupy') && (f0 & 4) !== 0 && f0 >> 4 >= 8 && (tag('enables_bubble_column_drag_down')[c.ns] || tag('enables_bubble_column_push_up')[c.ns])) c.T.blockTick(c.x, c.y, c.z, 20);
+          if ((f0 & 4) !== 0 || ((f1 & 3) !== 0 && (f1 & 4) !== 0)) c.T.fluidTick(c.x, c.y, c.z, (f0 & 3) === 2 ? LAVA_DELAY : WATER_DELAY, c.s);
+          if (c.d === DOWN && rules_.fluidIn(f0, 'bubble_column_can_occupy') && (f0 & 4) !== 0 && f0 >> 4 >= 8 && (tag('enables_bubble_column_drag_down')[c.ns] || tag('enables_bubble_column_push_up')[c.ns])) c.T.blockTick(c.x, c.y, c.z, 20, sb[c.s]);
         }
         return sup();
       },
       BubbleColumnBlock: (c, sup) => {
         if (c.T) {
-          c.T.fluidTick(c.x, c.y, c.z, WATER_DELAY);
-          if (!surv(c) || c.d === DOWN || (c.d === UP && sb[c.ns] !== sb[c.s] && bubbleCanOccupy(c.ns))) c.T.blockTick(c.x, c.y, c.z, 5);
+          c.T.fluidTick(c.x, c.y, c.z, WATER_DELAY, c.s);
+          if (!surv(c) || c.d === DOWN || (c.d === UP && sb[c.ns] !== sb[c.s] && bubbleCanOccupy(c.ns))) c.T.blockTick(c.x, c.y, c.z, 5, sb[c.s]);
         }
         return sup();
       },
-      FallingBlock: (c, sup) => { if (c.T) c.T.blockTick(c.x, c.y, c.z, 2); return sup(); },
+      FallingBlock: (c, sup) => { if (c.T) c.T.blockTick(c.x, c.y, c.z, 2, sb[c.s]); return sup(); },
       ConcretePowderBlock: (c, sup) => {
         for (let d = 0; d < 6; d++) {
           if (d === DOWN && (fl[c.R.get(c.x, c.y, c.z)] & 3) !== 1) continue;
@@ -186,14 +188,14 @@ export class ShapeUpdater {
         }
         return sup();
       },
-      BrushableBlock: (c, sup) => { if (c.T) c.T.blockTick(c.x, c.y, c.z, 2); return sup(); },
-      CreakingHeartBlock: (c, sup) => { if (c.T) c.T.blockTick(c.x, c.y, c.z, 1); return sup(); },
+      BrushableBlock: (c, sup) => { if (c.T) c.T.blockTick(c.x, c.y, c.z, 2, sb[c.s]); return sup(); },
+      CreakingHeartBlock: (c, sup) => { if (c.T) c.T.blockTick(c.x, c.y, c.z, 1, sb[c.s]); return sup(); },
       SpeleothemBlock: (c) => {
         wl(c);
         if (c.d >= 2) return c.s;
         const tip = get(c.s, 'vertical_direction') === 'up' ? UP : DOWN;
-        if (tip === DOWN && c.T && c.T.hasBlockTick && c.T.hasBlockTick(c.x, c.y, c.z)) return c.s;
-        if (c.d === OPP[tip] && !surv(c)) { if (c.T) c.T.blockTick(c.x, c.y, c.z, tip === DOWN ? 2 : 1); return c.s; }
+        if (tip === DOWN && c.T && c.T.hasBlockTick && c.T.hasBlockTick(c.x, c.y, c.z, sb[c.s])) return c.s;
+        if (c.d === OPP[tip] && !surv(c)) { if (c.T) c.T.blockTick(c.x, c.y, c.z, tip === DOWN ? 2 : 1, sb[c.s]); return c.s; }
         return b.with(c.s, 'thickness', this.speleothemThickness(c.R, sb[c.s], c.x, c.y, c.z, tip, get(c.s, 'thickness') === 'tip_merge'));
       },
       PotentSulfurBlock: (c) => {
@@ -219,9 +221,9 @@ export class ShapeUpdater {
         const face = get(c.s, 'face'), connected = face === 'ceiling' ? DOWN : face === 'floor' ? UP : facing(c.s);
         return OPP[connected] === c.d && !surv(c) ? AIR : sup();
       },
-      FarmlandBlock: (c, sup) => { if (c.T && c.d === UP && !surv(c)) c.T.blockTick(c.x, c.y, c.z, 1); return sup(); },
-      PathBlock: (c, sup) => { if (c.T && c.d === UP && !surv(c)) c.T.blockTick(c.x, c.y, c.z, 1); return sup(); },
-      ScaffoldingBlock: (c) => { wl(c); if (c.T) c.T.blockTick(c.x, c.y, c.z, 1); return c.s; },
+      FarmlandBlock: (c, sup) => { if (c.T && c.d === UP && !surv(c)) c.T.blockTick(c.x, c.y, c.z, 1, sb[c.s]); return sup(); },
+      PathBlock: (c, sup) => { if (c.T && c.d === UP && !surv(c)) c.T.blockTick(c.x, c.y, c.z, 1, sb[c.s]); return sup(); },
+      ScaffoldingBlock: (c) => { wl(c); if (c.T) c.T.blockTick(c.x, c.y, c.z, 1, sb[c.s]); return c.s; },
       CampfireBlock: (c, sup) => { wl(c); return c.d === DOWN ? b.with(c.s, 'signal_fire', String(sb[c.ns] === hay)) : sup(); },
       // ---------------- connecting blocks
       FenceBlock: (c, sup) => {
@@ -236,6 +238,22 @@ export class ShapeUpdater {
         if (c.d < 2) return sup();
         return b.with(c.s, DIRN[c.d], String((!isException(c.ns) && sturdy(c.ns, OPP[c.d])) || isA(c.ns, 'IronBarsBlock') || tag('walls')[c.ns] === 1));
       },
+      // ---------------- redstone components
+      RedstoneWireBlock: (c) => {
+        if (c.d === DOWN) return this.wireSurvivesOn(c.ns) ? c.s : AIR;
+        if (c.d === UP) return this.wireState(c.s, c.x, c.y, c.z, c.R);
+        const side = this.wireSide(c.x, c.y, c.z, c.d, (info.flags[c.R.get(c.x, c.y + 1, c.z)] & F.CONDUCTOR) === 0, c.R);
+        return (side !== 'none') === (get(c.s, DIRN[c.d]) !== 'none') && !this.wireCross(c.s)
+          ? b.with(c.s, DIRN[c.d], side)
+          : this.wireState(b.with(b.with(this.wireCrossState, 'power', get(c.s, 'power')!), DIRN[c.d], side), c.x, c.y, c.z, c.R);
+      },
+      RepeaterBlock: (c, sup) => {
+        if (c.d === DOWN && !sturdy(c.ns, UP, 2)) return AIR;
+        return c.d >> 1 !== facing(c.s) >> 1 ? b.with(c.s, 'locked', String(this.repeaterLocked(c.s, c.x, c.y, c.z, c.R))) : sup();
+      },
+      ComparatorBlock: (c, sup) => (c.d === DOWN && !sturdy(c.ns, UP, 2) ? AIR : sup()),
+      // ObserverBlock.startSignal: the block in front of the face changed
+      ObserverBlock: (c, sup) => { if (facing(c.s) === c.d && !on(c.s, 'powered') && c.T && !(c.T.hasBlockTick?.(c.x, c.y, c.z, sb[c.s]) ?? false)) c.T.blockTick(c.x, c.y, c.z, 2, sb[c.s]); return sup(); },
       // NoteBlock.setInstrument: a mob head above wins, else the block below decides
       NoteBlock: (c, sup) => (c.d < 2 ? b.with(c.s, 'instrument', this.noteInstrument(c.x, c.y, c.z, c.R)) : sup()),
       StairBlock: (c, sup) => { wl(c); return c.d >= 2 ? b.with(c.s, 'shape', this.stairShape(c.s, c.x, c.y, c.z, c.R)) : sup(); },
@@ -273,6 +291,64 @@ export class ShapeUpdater {
       const cls = info.blockData.get(b.names[i])?.cls ?? [];
       this.handlers.push(cls.filter((c) => H[c] !== undefined).map((c) => H[c]));
     }
+  }
+  // ---------------- redstone wire (RedstoneWireBlock connection states)
+  private wireBlock = -2; private hopperBlock = -2; private repeaterBlock = -2; private observerBlock = -2; private wireCrossSt = 0; private wireDefault = 0;
+  /** RedstoneWireBlock.crossState: a wire that points in all four directions */
+  get wireCrossState(): number { this.wireInit(); return this.wireCrossSt; }
+  private wireInit() {
+    const b = this.blocks; if (this.wireBlock !== -2) return;
+    const id = (n: string) => (b.has(n) ? b.block(n) : -1);
+    this.wireBlock = id('redstone_wire'); this.hopperBlock = id('hopper'); this.repeaterBlock = id('repeater'); this.observerBlock = id('observer');
+    if (this.wireBlock < 0) return;
+    this.wireDefault = b.id('redstone_wire'); let c = this.wireDefault;
+    for (const d of HORIZONTAL) c = b.with(c, DIRN[d], 'side');
+    this.wireCrossSt = c;
+  }
+  wireSurvivesOn(below: number): boolean { this.wireInit(); return (this.info.sturdy[below] >> UP & 1) === 1 || this.blocks.stateBlock[below] === this.hopperBlock; }
+  wireCross(s: number): boolean { const b = this.blocks; for (const d of HORIZONTAL) if (b.get(s, DIRN[d]) === 'none') return false; return true; }
+  wireDot(s: number): boolean { const b = this.blocks; for (const d of HORIZONTAL) if (b.get(s, DIRN[d]) !== 'none') return false; return true; }
+  /** BlockState.shouldRedstoneWireConnectTo; dir < 0 stands for no direction */
+  wireConnects(s: number, dir: number): boolean {
+    this.wireInit(); const b = this.blocks, blk = b.stateBlock[s];
+    if (blk === this.wireBlock) return true;
+    if (blk === this.repeaterBlock) { const f = DIR[b.get(s, 'facing')!]; return f === dir || OPP[f] === dir; }
+    if (blk === this.observerBlock) return dir === DIR[b.get(s, 'facing')!];
+    return (this.info.flags[s] & F.SIGNAL_SOURCE) !== 0 && dir >= 0;
+  }
+  /** RedstoneWireBlock.getConnectingSide */
+  wireSide(x: number, y: number, z: number, dir: number, canConnectUp: boolean, R: Reader): string {
+    const info = this.info, rx = x + DX[dir], rz = z + DZ[dir], rs = R.get(rx, y, rz);
+    if (canConnectUp) {
+      const placeable = info.isA(this.blocks.names[this.blocks.stateBlock[rs]], 'TrapDoorBlock') || this.wireSurvivesOn(rs);
+      if (placeable && this.wireConnects(R.get(rx, y + 1, rz), -1)) return (info.sturdy[rs] >> OPP[dir] & 1) === 1 ? 'up' : 'side';
+    }
+    return !this.wireConnects(rs, dir) && ((info.flags[rs] & F.CONDUCTOR) !== 0 || !this.wireConnects(R.get(rx, y - 1, rz), -1)) ? 'none' : 'side';
+  }
+  /** RedstoneWireBlock.getConnectionState: the sides a wire at (x, y, z) shows, keeping the sides `s` already has */
+  wireState(s: number, x: number, y: number, z: number, R: Reader): number {
+    this.wireInit(); const b = this.blocks, wasDot = this.wireDot(s);
+    // getMissingConnections starts from the default state and so looks at every side again
+    let st = b.with(this.wireDefault, 'power', b.get(s, 'power')!);
+    const canUp = (this.info.flags[R.get(x, y + 1, z)] & F.CONDUCTOR) === 0;
+    for (const d of HORIZONTAL) st = b.with(st, DIRN[d], this.wireSide(x, y, z, d, canUp, R));
+    if (wasDot && this.wireDot(st)) return st;
+    const n = b.get(st, 'north') !== 'none', so = b.get(st, 'south') !== 'none', e = b.get(st, 'east') !== 'none', w = b.get(st, 'west') !== 'none';
+    const nsEmpty = !n && !so, ewEmpty = !e && !w;
+    if (!w && nsEmpty) st = b.with(st, 'west', 'side');
+    if (!e && nsEmpty) st = b.with(st, 'east', 'side');
+    if (!n && ewEmpty) st = b.with(st, 'north', 'side');
+    if (!so && ewEmpty) st = b.with(st, 'south', 'side');
+    return st;
+  }
+  /** RepeaterBlock.isLocked: a powered repeater or comparator points into one of its sides */
+  repeaterLocked(s: number, x: number, y: number, z: number, R: Reader): boolean {
+    const b = this.blocks, f = DIR[b.get(s, 'facing')!];
+    for (const d of [CLOCKWISE[f], OPP[CLOCKWISE[f]]]) {
+      const n = R.get(x + DX[d], y, z + DZ[d]);
+      if (this.info.isA(b.names[b.stateBlock[n]], 'DiodeBlock') && DIR[b.get(n, 'facing')!] === d && b.get(n, 'powered') === 'true') return true;
+    }
+    return false;
   }
   /** NoteBlock.setInstrument for a note block at (x, y, z) */
   noteInstrument(x: number, y: number, z: number, R: Reader): string {
