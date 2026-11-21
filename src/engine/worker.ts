@@ -8,6 +8,7 @@ import { TerrainGenerator, MIN_Y } from '../gen/chunkgen';
 import { BiomeZoom } from '../gen/climate';
 import { obfuscateSeed } from '../gen/num';
 import { Decorator } from '../gen/decorate';
+import { WorldgenRandom, Xoroshiro } from '../gen/random';
 
 let gen: TerrainGenerator, mesher: Mesher, zoom: BiomeZoom, deco: Decorator | null = null;
 const QMIN = MIN_Y >> 2;
@@ -52,6 +53,23 @@ self.onmessage = async (e: MessageEvent) => {
     } else if (m.type === 'mesh') {
       const r = mesher.mesh(m.chunks, m.cx, m.cz, biomeGetter(m.cx, m.cz, m.biomes));
       (self as any).postMessage({ type: 'mesh', cx: m.cx, cz: m.cz, rev: m.rev, solid: r.solid, solidCount: r.solidCount, trans: r.trans, transCount: r.transCount, light: r.sky, special: r.special }, [r.solid, r.trans, r.sky.buffer, r.special.buffer]);
+    } else if (m.type === 'feature') {
+      // a configured feature placed in the live world (a sapling growing): runs on copies of the 3x3 chunks and reports what it wrote
+      const L = deco!.L, cx = m.x >> 4, cz = m.z >> 4;
+      L.begin(cx, cz, m.chunks, m.biomes, m.wsWG, m.ofWG);
+      for (let k = 0; k < m.clear.length; k += 4) L.set(m.clear[k], m.clear[k + 1], m.clear[k + 2], m.clear[k + 3]);
+      L.rec = [];
+      const random = new WorldgenRandom(Xoroshiro.fromSeed(BigInt(m.seed)));
+      let ok = false;
+      try { ok = deco!.placeConfigured(m.feature, random, m.x, m.y, m.z); } finally { /* the log is read below */ }
+      const rec = L.rec; L.rec = null;
+      const seen = new Set<number>(), writes: number[] = [];
+      if (ok) for (let k = 0; k < rec.length; k += 3) {
+        const ci = rec[k], i = rec[k + 1], key = ci * 98304 + i; if (seen.has(key)) continue; seen.add(key);
+        const st = m.chunks[ci][i]; if (st === rec[k + 2]) continue;
+        writes.push(((cx - 1 + (ci % 3)) << 4) + (i & 15), (i >> 8) + MIN_Y, ((cz - 1 + Math.floor(ci / 3)) << 4) + ((i >> 4) & 15), st);
+      }
+      (self as any).postMessage({ type: 'feature', id: m.id, ok, writes: Int32Array.from(writes) });
     } else if (m.type === 'spawn') {
       const p = gen.findSpawn();
       (self as any).postMessage({ type: 'spawn', id: m.id, x: p[0], z: p[1] });

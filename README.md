@@ -32,11 +32,17 @@ Run setup again after updating this folder: the generated data format changes be
 | Space | jump, double tap to fly (creative) |
 | Left Ctrl | sprint |
 | Left Shift | sneak, descend while flying |
-| E | creative inventory |
+| E | inventory (survival) or creative inventory |
+| Q | drop the held item (with Ctrl: the whole stack) |
 | 1-9, mouse wheel | hotbar slot |
-| Left / right / middle mouse | break / place / pick block |
+| Left / right / middle mouse | break or attack / use or place / pick block |
 | Esc | game menu |
 | F3 | debug screen |
+| F3 + F4 | switch between survival and creative |
+
+New worlds start in survival mode unless you pick creative on the world creation screen. Inside inventory
+screens the mouse works as in the game: shift click moves stacks, right click splits or places one, dragging
+spreads a stack, number keys swap with the hotbar, double click collects, Q throws.
 
 ## What matches the game
 
@@ -73,35 +79,55 @@ Ported from the game code and data, checked with small test worlds and by eye:
 - falling blocks (sand, gravel, concrete powder, anvils) with the game's entity physics
 - redstone: wire, torches (with burnout), repeaters, comparators, observers, levers, buttons, pressure plates,
   lamps, copper bulbs, note blocks, and doors, trapdoors and fence gates opened by hand or by power
-- random ticks: leaf decay, grass and mycelium spread, crops, saplings' neighbours (cane, cactus, bamboo, kelp,
-  vines), farmland, ice and snow
+- random ticks: leaf decay, grass and mycelium spread, crops, cane, cactus, bamboo, kelp and vines, farmland,
+  ice and snow
+- survival mode: health, hunger with saturation and exhaustion, air, fall, drowning, lava and fire damage,
+  death and respawn, eating
+- mining: break times from block hardness, tool rules and the player's state, the crack overlay, hit
+  particles and sounds, tool durability
+- drops from the game's loot tables, item entities with their physics, merging and pickup
+- inventory and crafting: every click type of the container screens, all shaped, shapeless and transmute
+  recipes, the 2x2 and 3x3 grids
+- chests (single and double, with lid animation), barrels, ender chests and furnaces, blast furnaces and
+  smokers with fuel values and cooking times from the game data; contents are saved with the world
+- tool actions: tilling, path making, stripping, scraping and wax removal from the game's block transformer
+  data, bone meal on crops and plants, buckets
+- experience levels (from smelting so far)
+- block entity models from the game's own model definitions: chests, shulker boxes, banners, heads and
+  skulls, decorated pots, bells (they swing when rung), the books on enchanting tables and lecterns; the same
+  models are used for these items in the inventory, in the hand and on the ground
 - block models, per-face culling, ambient occlusion and smooth lighting, biome tint blending, fluid surfaces
 - sky colour, fog, sun, moon, stars, clouds and the light map, driven by the game's timeline data
 - the first person arm and held items, with the swing and re-equip animations
 - block break particles
 - texture mipmaps and sprite animation
 - player movement: walking, sprinting, sneaking, step up, swimming, creative flight
-- attack and use key timing (one block every six ticks while breaking, every four while placing)
-- GUI: title, world list, world creation, loading, game menu, options, creative inventory, hotbar, F3
+- attack and use key timing (one block every six ticks while breaking in creative, every four while placing)
+- GUI: title, world list, world creation, loading, game menu, options, inventory, crafting table, chest,
+  furnace, creative inventory, death screen, hotbar with hearts, hunger, air and experience bars, F3
 - sounds: block step, break and place sounds, UI clicks and music, played from the game's sound events
 
 ## Not there yet
 
-- structures (villages, mineshafts and so on)
-- saplings growing into trees, bone meal, fire, explosions
-- pistons, TNT, dispensers, droppers, hoppers, rails and minecarts, daylight detectors
-- containers (chests, furnaces) and block entities that the game draws with entity models (chests, signs,
-  banners, beds)
-- mobs, survival mode, item drops, crafting, the Nether and the End
-- rain and snowfall, block breaking animation
+- mobs (animals, monsters, villagers) and everything that needs them: combat, breeding, trading
+- structures (villages, mineshafts and so on), the Nether and the End
+- saplings growing into trees, fire, explosions
+- pistons, TNT, dispensers, droppers, hoppers, rails and minecarts, daylight detector output
+- armour protection, enchanting, brewing, anvils, smithing, experience orbs
+- sign text, banner patterns, shulker box and decorated pot contents, beds (sleeping)
+- the player model in the inventory screen, third person view
+- rain and snowfall
 - multiplayer
 
 ## Layout
 
 - `src/gen`: world generation
 - `src/sim`: block updates, scheduled and random ticks, fluids, falling blocks, redstone
+- `src/game`: survival rules, inventory, menus, recipes, loot, item entities, block entities, item use
 - `src/shared`: block registry, models, mesher (used by workers and the main thread)
-- `src/engine`: world, renderer, player, game loop
+- `src/engine`: world, renderer, player, game loop, entity models and block entity renderers
 - `src/ui`: GUI screens and HUD
-- `tools`: setup scripts. `tools/java/McwebDump.java` is the small Java program that reads block data out of
-  your server jar (compiled class included)
+- `test`: comparisons with the real server (`oracle` scripts are not part of this folder) and unit tests
+- `tools`: setup scripts. `tools/java/McwebDump.java` and `tools/java/ModelDump.java` are the two small Java
+  programs that read block data out of your server jar and model geometry out of your client jar (compiled
+  classes included)

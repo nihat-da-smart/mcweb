@@ -172,7 +172,20 @@ export class World {
     for (let y = HEIGHT - 1; y >= 0; y--) if (c.blocks[y * 256 + b] !== 0) return y + MIN_Y;
     return MIN_Y - 1;
   }
-  ask(msg: any): Promise<any> { return new Promise((res) => { const id = ++this.askId; this.pendingAsk.set(id, res); this.workers[id % this.workers.length].postMessage({ ...msg, id }); }); }
+  ask(msg: any, transfer: Transferable[] = []): Promise<any> { return new Promise((res) => { const id = ++this.askId; this.pendingAsk.set(id, res); this.workers[id % this.workers.length].postMessage({ ...msg, id }, transfer); }); }
+  /**
+   * Runs a configured feature at a position of the live world on a worker (copies of the 3x3 chunks around it) and resolves
+   * with what it wrote: x, y, z, state per block. `clear` (x, y, z, state...) is applied to the copies first.
+   * null when a chunk of the region is not loaded.
+   */
+  placeFeature(feature: string, x: number, y: number, z: number, clear: number[]): Promise<{ ok: boolean; writes: Int32Array }> | null {
+    const cx = x >> 4, cz = z >> 4, chunks: Uint16Array[] = [], biomes: Uint8Array[] = [], ws: Int16Array[] = [], of: Int16Array[] = [];
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      const c = this.get(cx + dx, cz + dz); if (!c || !c.blocks || !c.biomes) return null;
+      chunks.push(c.blocks.slice()); biomes.push(c.biomes); ws.push(c.wsWG ?? new Int16Array(256)); of.push(c.ofWG ?? new Int16Array(256));
+    }
+    return this.ask({ type: 'feature', feature, x, y, z, clear, chunks, biomes, wsWG: ws, ofWG: of, seed: Math.floor(Math.random() * 2 ** 48) }, chunks.map((c) => c.buffer));
+  }
 
   // ---------------- stage bookkeeping
   private setDecorated(c: Chunk) {
@@ -198,7 +211,7 @@ export class World {
   private onMsg(wi: number, m: any) {
     if (this.disposed) return;
     if (m.type === 'ready') { this.ready++; this.idle.push(wi); this.biomeNames = m.biomeNames; return; }
-    if (m.type === 'biome' || m.type === 'spawn') { const f = this.pendingAsk.get(m.id); this.pendingAsk.delete(m.id); f?.(m); return; }
+    if (m.type === 'biome' || m.type === 'spawn' || m.type === 'feature') { const f = this.pendingAsk.get(m.id); this.pendingAsk.delete(m.id); f?.(m); return; }
     this.idle.push(wi);
     if (m.type === 'error') {
       this.stats.errors++; this.onError(`${m.job} ${m.cx},${m.cz}: ${m.message}`);

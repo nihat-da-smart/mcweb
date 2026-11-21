@@ -33,6 +33,7 @@ import { ChestMenu, FurnaceMenu } from '../game/menu';
 import type { Screen } from '../ui/ui';
 import { ModelSet } from './geom';
 import { SpecialBlocks } from './special';
+import { Trees } from '../game/trees';
 import { Survival, type GameMode } from '../game/survival';
 import { Entities } from '../game/entities';
 import { ItemUse } from '../game/itemuse';
@@ -94,7 +95,7 @@ export class Game {
   private mouseL = false; private mouseR = false; private destroyDelay = 0; spawned = false; private f3Down = false; private f3Used = false;
   // Minecraft: queued key clicks, the delay after a swing that hit nothing, the delay between two uses of a held use key
   private attackClicks = 0; private useClicks = 0; private pickClicks = 0; private missTime = 0; private rightClickDelay = 0;
-  hand!: Hand; itemData!: ItemData; randomTicks!: RandomTicks; entityModels!: ModelSet; special!: SpecialBlocks;
+  hand!: Hand; itemData!: ItemData; randomTicks!: RandomTicks; trees!: Trees; entityModels!: ModelSet; special!: SpecialBlocks;
   /** game rule randomTickSpeed and the simulation distance in chunks */
   randomTickSpeed = 3; simulationDistance = 12;
   private motion!: Uint8Array; private grass!: Uint8ClampedArray; private foliage!: Uint8ClampedArray; private dry!: Uint8ClampedArray;
@@ -443,7 +444,9 @@ export class Game {
       raining: () => false,
       coldEnoughToSnow: (x, y, z) => coldEnoughToSnow(biomeAt(x, y, z), x, y, z, sea),
       hasPrecipitation: (x, y, z) => biomeAt(x, y, z).rain,
+      advanceTree: (x, y, z, s) => this.trees.advance(x, y, z, s),
     });
+    this.trees = new Trees(this);
     world.packTicks = (c) => sim.packTicks(c.cx, c.cz);
     world.onUnload = (c) => sim.dropChunk(c.cx, c.cz);
     world.onRestore = (_c, ticks) => sim.unpackTicks(ticks);

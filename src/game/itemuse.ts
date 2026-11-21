@@ -70,9 +70,20 @@ export class ItemUse {
     } else if (is('SweetBerryBushBlock') || is('CocoaBlock')) {
       if (age() >= maxAge()) return false;
       sim.setBlock(h.x, h.y, h.z, b.with(s, 'age', String(Math.min(maxAge(), age() + 1))), 2); done = true;
+    } else if (is('MangrovePropaguleBlock') && b.get(s, 'hanging') === 'true') {
+      // a hanging propagule ripens by one stage
+      if (b.get(s, 'age') === '4') return false;
+      sim.setBlock(h.x, h.y, h.z, sim.cycle(s, 'age'), 2); done = true;
     } else if (is('SaplingBlock')) {
-      // 45 % of the time the sapling advances; the tree itself still needs the feature code on this thread
-      if (r.nextFloat() < 0.45 && b.get(s, 'stage') === '0') sim.setBlock(h.x, h.y, h.z, b.with(s, 'stage', '1'), 260);
+      // SaplingBlock: valid when the tree could grow here at all; it advances 45 % of the time
+      const trees = g.trees;
+      if (!trees.canGrow(h.x, h.y, h.z, s) || !trees.minHeightOk(h.y, s)) return false;
+      if (Math.random() < 0.45) trees.advance(h.x, h.y, h.z, s);
+      done = true;
+    } else if (name === 'azalea' || name === 'flowering_azalea') {
+      // AzaleaBlock: grows straight into the tree
+      if (!g.trees.minHeightOk(h.y, s, 2) || (info.fluid[g.world.getState(h.x, h.y + 1, h.z)] & 3) !== 0) return false;
+      if (Math.random() < 0.45) g.trees.grow(h.x, h.y, h.z, s);
       done = true;
     } else if (name === 'short_grass' || name === 'fern') {
       // TallGrassBlock.performBonemeal: grows into the double plant when there is room

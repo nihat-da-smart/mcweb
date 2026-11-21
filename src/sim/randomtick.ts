@@ -12,6 +12,8 @@ export interface Environment {
   raining(): boolean;
   /** not Biome.warmEnoughToRain at this position */
   coldEnoughToSnow(x: number, y: number, z: number): boolean;
+  /** SaplingBlock.advanceTree: next stage, or the tree (growing it needs the feature code, which runs on a worker) */
+  advanceTree?(x: number, y: number, z: number, state: number): void;
   /** the biome has precipitation at all */
   hasPrecipitation(x: number, y: number, z: number): boolean;
 }
@@ -280,8 +282,14 @@ export class RandomTicks {
       SnowLayerBlock: (_s, x, y, z) => { if (this.blockLight(x, y, z) > 11) sim.setBlock(x, y, z, b.id('air'), 3); },
       SweetBerryBushBlock: ageUp(3, 5, true), CocoaBlock: ageUp(2, 5, false), NetherWartBlock: ageUp(3, 10, false),
       BuddingAmethystBlock: budding,
-      // SaplingBlock.advanceTree: the first stage only; growing the tree itself needs the feature code on this thread
-      SaplingBlock: (s, x, y, z) => { if (this.maxLocalRaw(x, y + 1, z) >= 9 && r.nextIntB(7) === 0 && b.get(s, 'stage') === '0') sim.setBlock(x, y, z, b.with(s, 'stage', '1'), 260); },
+      SaplingBlock: (s, x, y, z) => {
+        if (this.maxLocalRaw(x, y + 1, z) >= 9 && r.nextIntB(7) === 0) { if (this.env.advanceTree) this.env.advanceTree(x, y, z, s); else if (b.get(s, 'stage') === '0') sim.setBlock(x, y, z, b.with(s, 'stage', '1'), 260); }
+      },
+      // MangrovePropaguleBlock: hanging ones ripen, planted ones grow like saplings (without the light check)
+      MangrovePropaguleBlock: (s, x, y, z) => {
+        if (b.get(s, 'hanging') !== 'true') { if (r.nextIntB(7) === 0) { if (this.env.advanceTree) this.env.advanceTree(x, y, z, s); else if (b.get(s, 'stage') === '0') sim.setBlock(x, y, z, b.with(s, 'stage', '1'), 260); } }
+        else if (b.get(s, 'age') !== '4') sim.setBlock(x, y, z, sim.cycle(s, 'age'), 2);
+      },
     };
     const byName: Record<string, Fn> = {
       melon_stem: stem('melon', 'attached_melon_stem', 'supports_melon_stem_fruit'),
