@@ -3,7 +3,8 @@
 // drawn into the same per texture batches as the block entities.
 import type { Mob } from '../game/mobs/entity';
 import { lightWord } from './dynamic';
-import { ModelSet, ModelPart, EntityBatches, NO_CULL, DECAL, OV_NONE, OV_HURT, OV_WHITE, Sink } from './geom';
+import { ModelSet, ModelPart, EntityBatches, NO_CULL, DECAL, SHADOW, OV_NONE, OV_HURT, OV_WHITE, Sink } from './geom';
+import { F, StateInfo } from '../shared/stateinfo';
 import { Pose } from './pose';
 import { DYE } from './special';
 
@@ -11,6 +12,36 @@ const RAD = Math.PI / 180;
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 /** Mth.rotLerp */
 const rotLerp = (t: number, a: number, b: number) => { let d = (b - a) % 360; if (d >= 180) d -= 360; if (d < -180) d += 360; return a + t * d; };
+
+/**
+ * EntityRenderer.extractShadow and ShadowFeatureRenderer: the dark blob under an entity, one quad for every full block within
+ * its radius, fading with the distance to the camera, the height above the ground and the light.
+ */
+export function drawShadow(out: EntityBatches, level: { getState(x: number, y: number, z: number): number; getLight(x: number, y: number, z: number): number }, info: StateInfo,
+  x: number, y: number, z: number, radius: number, strength: number, cx: number, cy: number, cz: number, skyDarken: number) {
+  const dx = x - cx, dy = y - cy, dz = z - cz, pow = (1 - (dx * dx + dy * dy + dz * dz) / 256) * strength;
+  if (!(radius > 0) || pow <= 0) return;
+  const b = out.get('_misc/shadow', SHADOW), x0 = Math.floor(x - radius), x1 = Math.floor(x + radius), z0 = Math.floor(z - radius), z1 = Math.floor(z + radius);
+  const depth = Math.min(pow / 0.5 - 1, radius), y0 = Math.floor(y - depth), y1 = Math.floor(y);
+  for (let pz = z0; pz <= z1; pz++) for (let px = x0; px <= x1; px++) for (let py = y0; py <= y1; py++) {
+    const below = level.getState(px, py - 1, pz), fl = info.flags[below];
+    if ((fl & F.INVISIBLE) || !(fl & F.FULL_COLLISION)) continue;
+    const l = level.getLight(px, py, pz), bright = l < 0 ? 15 : Math.max(l & 15, (l >> 4) - skyDarken);
+    if (bright <= 3) continue;
+    const a = info.shapes[info.outline[below]]; if (!a || !a.length) continue;
+    let mnx = 1, mny = 1, mnz = 1, mxx = 0, mxz = 0;
+    for (let i = 0; i < a.length; i += 6) { mnx = Math.min(mnx, a[i]); mny = Math.min(mny, a[i + 1]); mnz = Math.min(mnz, a[i + 2]); mxx = Math.max(mxx, a[i + 3]); mxz = Math.max(mxz, a[i + 5]); }
+    // Lightmap.getBrightness in a dimension without ambient light
+    const v = bright / 15, alpha = Math.min(Math.max((pow - (y - py) * 0.5) * 0.5 * (v / (4 - 3 * v)), 0), 1);
+    if (alpha <= 0) continue;
+    const rx0 = px - x + mnx, rx1 = px - x + mxx, ry = py - y + mny, rz0 = pz - z + mnz, rz1 = pz - z + mxz;
+    const u0 = -rx0 / 2 / radius + 0.5, u1 = -rx1 / 2 / radius + 0.5, v0 = -rz0 / 2 / radius + 0.5, v1 = -rz1 / 2 / radius + 0.5;
+    const col = ((Math.round(alpha * 255) << 24) | 0xffffff) >>> 0, wx = dx, wy = dy + ry, wz = dz, lw = 240 | (240 << 8);
+    const q = [[rx0, rz0, u0, v0], [rx0, rz1, u0, v1], [rx1, rz1, u1, v1], [rx1, rz0, u1, v0]];
+    for (const k of SHADOW_ORDER) b.vert(wx + q[k][0], wy, wz + q[k][1], q[k][2], q[k][3], col, lw);
+  }
+}
+const SHADOW_ORDER = [0, 1, 2, 0, 2, 3];
 
 export class MobRenderer {
   private pose = new Pose(); private sink: Sink = { batch: null as any, r: 1, g: 1, b: 1, a: 1, light: 0 };

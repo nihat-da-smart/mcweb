@@ -116,6 +116,8 @@ export class ModelSet {
 export interface EntityBatch { tex: string; mode: number; overlay: number; batch: DynBatch; }
 /** draw modes: cutout with back face culling, cutout without, blended decal drawn over what is already there */
 export const CULL = 0, NO_CULL = 1, DECAL = 2;
+/** the blob shadows under entities: blended like a decal and pulled towards the camera so they do not fight with the ground */
+export const SHADOW = 3;
 /** OverlayTexture cells: none, the red of a hurt mob, and white at u = 0..15 (a creeper about to blow) as WHITE + u */
 export const OV_NONE = 0, OV_HURT = 1, OV_WHITE = 2;
 export class EntityBatches {

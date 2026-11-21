@@ -17,6 +17,8 @@ export class Mobs {
   list: Mob[] = []; defs: Record<string, MobDef>; world: MobWorld;
   private player: PlayerRef = { x: 0, y: 0, z: 0, eyeY: 0, yaw: 0, pitch: 0, alive: true, creative: false, sneaking: false, held: null, offhand: null };
   private noLeaves: Uint8Array; private spawnable: Uint8Array; private coldBiomes: Set<string>; private warmBiomes: Set<string>;
+  /** TrackingEmitter: particles that keep coming from a mob for a few ticks */
+  private emitters: { mob: Mob; kind: string; life: number }[] = [];
   /** the kind of mob whose attack is being resolved (for the death message) */
   private attacker: string | null = null;
   /** Player.attackStrengthTicker: ticks since the last swing */
@@ -38,8 +40,7 @@ export class Mobs {
       loot: (table, mob) => sv().loot.table(table, { state: 0, x: Math.floor(mob.x), y: Math.floor(mob.y), z: Math.floor(mob.z), tool: sv().inv.held, entity: true, byPlayer: mob.killedByPlayer, mob: { onFire: mob.fireTicks > 0, baby: mob.baby, sheared: !!mob.data.sheared, components: self.components(mob) } }),
       spawnItem: (x, y, z, stack) => { sv().entities.spawn(x, y, z, stack); },
       giveXp: (n) => sv().giveXp(n),
-      // particle sprites (poof, hearts, critical hits) are not drawn yet
-      particle: () => {},
+      particle: (kind, x, y, z, vx, vy, vz) => g.effects.spawn(kind, x, y, z, vx, vy, vz),
       spawn: (type, x, y, z, baby) => this.spawn(type, x, y, z, baby),
       hurtPlayer: (type, amount, fromX, fromZ) => {
         if (!sv().hurt(type, amount, this.attacker)) return false;
@@ -182,6 +183,18 @@ export class Mobs {
       }
     }
     if (removed) this.list = this.list.filter((m) => !m.removed);
+    if (this.emitters.length) {
+      for (const e of this.emitters) {
+        const m = e.mob;
+        for (let i = 0; i < 16; i++) {
+          const xa = Math.random() * 2 - 1, ya = Math.random() * 2 - 1, za = Math.random() * 2 - 1;
+          if (xa * xa + ya * ya + za * za > 1) continue;
+          this.world.particle(e.kind, m.x + (m.width * xa) / 4, m.y + m.height * (0.5 + ya / 4), m.z + (m.width * za) / 4, xa, ya + 0.2, za);
+        }
+        e.life++;
+      }
+      this.emitters = this.emitters.filter((e) => e.life < 3);
+    }
     this.naturalSpawn();
   }
 
@@ -270,7 +283,7 @@ export class Mobs {
   explode(source: Mob | null, cx: number, cy: number, cz: number, radius: number) {
     const g = this.game, w = g.world, info = g.info, b = g.blocks, sv = g.survival, sim = g.sim;
     // calculateExplodedPositions: 1352 rays from the centre lose power in every block they cross
-    const blown = new Map<string, number[]>();
+    const blown = new Map<string, number[]>(), touched = new Set<number>();
     for (let xx = 0; xx < 16; xx++) for (let yy = 0; yy < 16; yy++) for (let zz = 0; zz < 16; zz++) {
       if (!(xx === 0 || xx === 15 || yy === 0 || yy === 15 || zz === 0 || zz === 15)) continue;
       let xd = (xx / 15) * 2 - 1, yd = (yy / 15) * 2 - 1, zd = (zz / 15) * 2 - 1; const d = Math.sqrt(xd * xd + yd * yd + zd * zd);
@@ -281,7 +294,7 @@ export class Mobs {
         if (by < MIN_Y || by >= 320) break;
         const s = w.getState(bx, by, bz), air = (info.flags[s] & F.AIR) !== 0, fluid = (info.fluid[s] & 3) !== 0;
         if (!air || fluid) power -= (Math.max(info.blockData.get(b.name(s))?.resistance ?? 0, fluid ? 100 : 0) + 0.3) * 0.3;
-        if (power > 0 && !air) blown.set(bx + ',' + by + ',' + bz, [bx, by, bz]);
+        if (power > 0) { touched.add((bx - Math.floor(cx) + 64) | ((by - Math.floor(cy) + 64) << 8) | ((bz - Math.floor(cz) + 64) << 16)); if (!air) blown.set(bx + ',' + by + ',' + bz, [bx, by, bz]); }
         xp += xd * 0.3; yp += yd * 0.3; zp += zd * 0.3; power -= 0.22500001;
       }
     }
@@ -333,7 +346,9 @@ export class Mobs {
     }
     for (const dq of drops) sv.entities.popResource(dq.pos[0], dq.pos[1], dq.pos[2], dq.stack);
     g.sounds.play('entity.generic.explode', 4, (1 + (Math.random() - Math.random()) * 0.2) * 0.7, [cx, cy, cz]);
-    this.world.particle('explosion_emitter', cx, cy, cz, 0, 0, 0);
+    // ClientboundExplodePacket: the big burst for an explosion of radius two or more, and debris flying out of the crater
+    this.world.particle(radius >= 2 ? 'explosion_emitter' : 'explosion', cx, cy, cz, 1, 0, 0);
+    g.effects.explosion(cx, cy, cz, radius, touched.size);
   }
 
   // ---------------- the player's hand
@@ -366,6 +381,7 @@ export class Mobs {
     // a critical hit: falling, off the ground, not in water, with a recharged swing
     const crit = full && p.fallDistance > 0 && !p.onGround && !p.inWater && !p.sprinting && !p.flying;
     if (crit) dmg *= 1.5;
+    const before = m.health;
     if (!m.hurt('player', dmg, p.x, p.z)) { g.sounds.play('entity.player.attack.nodamage', 1, 1, [p.x, p.y, p.z]); return; }
     if (sprintHit) {
       // the extra knockback of a sprinting hit, away from where the player faces
@@ -374,7 +390,11 @@ export class Mobs {
       g.sounds.play('entity.player.attack.knockback', 1, 1, [p.x, p.y, p.z]);
     } else if (crit) g.sounds.play('entity.player.attack.crit', 1, 1, [p.x, p.y, p.z]);
     else g.sounds.play(full ? 'entity.player.attack.strong' : 'entity.player.attack.weak', 1, 1, [p.x, p.y, p.z]);
-    if (crit) for (let i = 0; i < 8; i++) this.world.particle('crit', m.x + (Math.random() - 0.5) * m.width, m.y + Math.random() * m.height, m.z + (Math.random() - 0.5) * m.width, (Math.random() - 0.5) * 0.6, Math.random() * 0.4, (Math.random() - 0.5) * 0.6);
+    // Player.crit: stars burst from the victim for three ticks (TrackingEmitter)
+    if (crit) this.emitters.push({ mob: m, kind: 'crit', life: 0 });
+    // the dark hearts of a hit that took more than a heart (ServerLevel.sendParticles with DAMAGE_INDICATOR)
+    const dealt = before - Math.max(m.health, 0);
+    if (dealt > 2) for (let i = Math.trunc(dealt * 0.5); i > 0; i--) this.world.particle('damage_indicator', m.x + m.rnd.gaussian() * 0.1, m.y + m.height * 0.5, m.z + m.rnd.gaussian() * 0.1, m.rnd.gaussian() * 0.2, m.rnd.gaussian() * 0.2, m.rnd.gaussian() * 0.2);
     // weapons wear (ItemStack.hurtEnemy) and the attack costs a little food
     const weapon = held ? g.itemData.get(held.id, 'weapon') : null;
     if (weapon && !sv.creative) sv.damageHeld(weapon.item_damage_per_attack ?? 1);

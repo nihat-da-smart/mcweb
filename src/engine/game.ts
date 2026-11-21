@@ -33,10 +33,11 @@ import { ChestMenu, FurnaceMenu } from '../game/menu';
 import type { Screen } from '../ui/ui';
 import { ModelSet } from './geom';
 import { SpecialBlocks } from './special';
+import { Ambient } from '../game/ambient';
 import { Trees } from '../game/trees';
 import { Mobs } from '../game/mobs/mobs';
 import type { Mob } from '../game/mobs/entity';
-import { MobRenderer } from './mobrender';
+import { MobRenderer, drawShadow } from './mobrender';
 import { Survival, type GameMode } from '../game/survival';
 import { Entities } from '../game/entities';
 import { ItemUse } from '../game/itemuse';
@@ -98,6 +99,8 @@ export class Game {
   private mouseL = false; private mouseR = false; private destroyDelay = 0; spawned = false; private f3Down = false; private f3Used = false;
   // Minecraft: queued key clicks, the delay after a swing that hit nothing, the delay between two uses of a held use key
   private attackClicks = 0; private useClicks = 0; private pickClicks = 0; private missTime = 0; private rightClickDelay = 0;
+  particleDefs: Record<string, string[]> = {};
+  ambient!: Ambient;
   hand!: Hand; itemData!: ItemData; randomTicks!: RandomTicks; trees!: Trees; mobs!: Mobs; mobRenderer!: MobRenderer; entityModels!: ModelSet; special!: SpecialBlocks;
   /** game rule randomTickSpeed and the simulation distance in chunks */
   randomTickSpeed = 3; simulationDistance = 12;
@@ -127,6 +130,7 @@ export class Game {
     this.itemUse = new ItemUse(this);
     this.survival = new Survival(this, (await fetch('gamedata.json').then((r) => (r.ok ? r.json() : null)).catch(() => null)) ?? { itemTags: {}, loot: {}, predicates: {}, recipes: {} });
     this.entityModels = new ModelSet((await fetch('models.json').then((r) => (r.ok ? r.json() : null)).catch(() => null)) ?? {});
+    this.particleDefs = (await fetch('particles.json').then((r) => (r.ok ? r.json() : null)).catch(() => null)) ?? {};
     this.special = new SpecialBlocks(this.blocks, this.info, this.entityModels, {
       getState: (x, y, z) => this.world.getState(x, y, z), getLight: (x, y, z) => this.world.getLight(x, y, z), special: (cx, cz) => this.world.get(cx, cz)?.special ?? null,
     });
@@ -194,6 +198,7 @@ export class Game {
     {
       const tints = new Tints(this.blocks, world.biomeNames, this.worldgen.biomes, this.grass, this.foliage, this.dry);
       this.effects = new Effects(this.blocks, this.info, this.models, tints, world, (x, y, z) => world.biomeQuart(x >> 2, y >> 2, z >> 2));
+      this.effects.particleDefs = this.particleDefs;
       this.hand.reset(); this.missTime = 0; this.rightClickDelay = 0; this.destroyDelay = 0; this.attackClicks = this.useClicks = this.pickClicks = 0;
     }
     {
@@ -454,6 +459,7 @@ export class Game {
       advanceTree: (x, y, z, s) => this.trees.advance(x, y, z, s),
     });
     this.trees = new Trees(this);
+    this.ambient ??= new Ambient(this);
     this.mobRenderer ??= new MobRenderer(this.entityModels);
     world.packTicks = (c) => sim.packTicks(c.cx, c.cz);
     world.onUnload = (c) => sim.dropChunk(c.cx, c.cz);
@@ -662,6 +668,7 @@ export class Game {
         (s, x, y, z) => rtk.tick(s, x, y, z));
     }
     this.effects.tick();
+    this.ambient.tick();
     this.special.tick(p.x, p.y, p.z);
     this.mobs.tick();
     this.player.hungry = !this.survival.creative && this.survival.food <= 6;
@@ -734,18 +741,28 @@ export class Game {
     }
     frame.time = this.gameTime;
     if (this.mode !== 'title') {
-      this.effects.build(viewRot(frame.yaw, frame.pitch), frame.x, frame.y, frame.z, frame.partial, this.sim.entities);
+      const view = viewRot(frame.yaw, frame.pitch);
+      this.effects.build(view, frame.x, frame.y, frame.z, frame.partial, this.sim.entities);
       const sv = this.survival, pt = frame.partial, hasModels = this.entityModels.has('chest#main');
-      if (hasModels) { this.special.build(frame.x, frame.y, frame.z, pt, this.gameTime); frame.dynEntity = this.special.batches.list; }
+      // everything with a texture of its own goes into one set of batches: block entities, mobs, shadows, sprite particles
+      if (hasModels) this.special.build(frame.x, frame.y, frame.z, pt, this.gameTime); else this.special.batches.reset();
+      frame.dynEntity = this.special.batches.list;
+      this.effects.buildSprites(this.special.batches, view, frame.x, frame.y, frame.z, pt);
+      const darken = Math.trunc(15 - (this.env.get('gameplay/sky_light_level', 1) as number));
       if (hasModels) for (const m of this.mobs.list) {
         if (m.removed || Math.abs(m.x - frame.x) > 96 || Math.abs(m.z - frame.z) > 96 || !w.isLoaded(Math.floor(m.x), Math.floor(m.z))) continue;
         this.mobRenderer.draw(m, this.special.batches, frame.x, frame.y, frame.z, pt, w.getLight(Math.floor(m.x), Math.floor(m.y + m.eyeHeight), Math.floor(m.z)));
+        if (m.fireTicks > 0 && m.alive) this.effects.flame(m.ox + (m.x - m.ox) * pt - frame.x, m.oy + (m.y - m.oy) * pt - frame.y, m.oz + (m.z - m.oz) * pt - frame.z, m.width, m.height, frame.yaw, w.getLight(Math.floor(m.x), Math.floor(m.y + m.eyeHeight), Math.floor(m.z)));
+        // MobRenderer.getShadowRadius: half the size under a baby
+        drawShadow(this.special.batches, w, this.info, m.ox + (m.x - m.ox) * pt, m.oy + (m.y - m.oy) * pt, m.oz + (m.z - m.oz) * pt, (m.def.shadow ?? 0) * (m.baby ? 0.5 : 1), 1, frame.x, frame.y, frame.z, darken);
       }
       // dropped items, and the cracks on the block that is being dug
       for (const e of sv.entities.items) {
         const x = e.ox + (e.x - e.ox) * pt, y = e.oy + (e.y - e.oy) * pt, z = e.oz + (e.z - e.oz) * pt;
         if (Math.abs(x - frame.x) > 64 || Math.abs(z - frame.z) > 64) continue;
         this.hand.emitDropped(this.effects.solid, e.stack.id, Entities.renderCount(e.stack.count), x - frame.x, y - frame.y, z - frame.z, e.age + pt, e.bobOffs, w.getLight(Math.floor(x), Math.floor(y + 0.125), Math.floor(z)), hasModels ? this.special.batches : null);
+        // ItemEntityRenderer: a small faint shadow
+        drawShadow(this.special.batches, w, this.info, x, y, z, 0.15, 0.75, frame.x, frame.y, frame.z, darken);
       }
       if (sv.destroyStage >= 0) this.effects.crackBlock(w.getState(sv.destroyX, sv.destroyY, sv.destroyZ), sv.destroyX - frame.x, sv.destroyY - frame.y, sv.destroyZ - frame.z, sv.destroyStage);
       frame.dynSolid = this.effects.solid; frame.dynTrans = this.effects.trans; frame.dynCrack = this.effects.crack;

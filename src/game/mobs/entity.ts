@@ -49,6 +49,8 @@ export interface MobDef {
   type: string; width: number; height: number; eye: number; babyWidth: number; babyHeight: number; babyEye: number;
   maxHealth: number; speed: number; stepHeight?: number; soundVolume?: number; fallImmune?: boolean; ambientInterval?: number;
   /** MobCategory: monsters despawn and count against their own cap */
+  /** the radius of the blob shadow (the renderer's shadowRadius) */
+  shadow?: number;
   monster?: boolean; attackDamage?: number; followRange?: number; armor?: number; sunSensitive?: boolean; climbs?: boolean; xp?: number; babySpeed?: number;
   /** work at the start of every tick (the creeper's fuse) */
   tick?(mob: Mob): void;
@@ -354,7 +356,11 @@ export class Mob implements PathMob {
       // tickDeath: the body lies for a second, then goes up in smoke
       if (++this.deathTime >= 20 && !this.removed) {
         this.removed = true;
-        for (let i = 0; i < 20; i++) w.particle('poof', this.x + (Math.random() * 2 - 1) * this.width, this.y + Math.random() * this.height, this.z + (Math.random() * 2 - 1) * this.width, this.rnd.gaussian() * 0.02, this.rnd.gaussian() * 0.02, this.rnd.gaussian() * 0.02);
+        // LivingEntity.makePoofParticles
+        for (let i = 0; i < 20; i++) {
+          const xa = this.rnd.gaussian() * 0.02, ya = this.rnd.gaussian() * 0.02, za = this.rnd.gaussian() * 0.02;
+          w.particle('poof', this.x + (Math.random() * 2 - 1) * this.width - xa * 10, this.y + Math.random() * this.height - ya * 10, this.z + (Math.random() * 2 - 1) * this.width - za * 10, xa, ya, za);
+        }
       }
     }
     // Mob.baseTick: ambient sound

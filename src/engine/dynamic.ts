@@ -5,6 +5,10 @@ import type { StateInfo } from '../shared/stateinfo';
 import type { StateModels } from '../shared/models';
 import type { Tints } from '../shared/tint';
 import type { Mat } from './gl';
+import type { EntityBatches } from './geom';
+import { diffuse } from './pose';
+/** the cutout draw mode of the entity batches without back face culling (geom.NO_CULL) */
+const NO_CULL = 1;
 
 const WORDS = 7;
 /** vertex buffer in the terrain format: x y z u v (float32), colour rgba8, light (block8, sky8, 0, 0) */
@@ -26,9 +30,25 @@ export interface Reader { getState(x: number, y: number, z: number): number; get
 /** TerrainParticle: a tumbling fragment of a block texture */
 interface Particle { x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number; age: number; life: number; size: number; tex: number; uo: number; vo: number; color: number; onGround: boolean; stopped: boolean; trans: boolean; }
 
+/**
+ * SingleQuadParticle with its own sprites (textures/particle): poof, hearts, critical hits, explosions, smoke, flames, lava.
+ * grow: how the size changes with age (0 fixed, 1 pops up within the first 32nd of its life, 2 flame, 3 lava);
+ * lit: where the light comes from (0 the world, 1 full, 2 block light 15, 3 a flame that brightens with age)
+ */
+interface Sprite {
+  kind: string; x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number; age: number; life: number; size: number;
+  r: number; g: number; b: number; gravity: number; friction: number; physics: boolean; speedUp: boolean; onGround: boolean; stopped: boolean;
+  frames: string[]; tex: string; grow: number; lit: number; still: boolean;
+}
+
 export class Effects {
   solid = new DynBatch(); trans = new DynBatch(); /** the destroy stage overlay, blended over the block */ crack = new DynBatch();
   private particles: Particle[] = [];
+  private sprites: Sprite[] = []; private emitters: { x: number; y: number; z: number; age: number }[] = [];
+  /** particle type -> sprite names (assets/minecraft/particles), filled in when the client assets are there */
+  particleDefs: Record<string, string[]> = {};
+  /** explosions of this tick waiting for their debris (ClientExplosionTracker) */
+  private explosions: { x: number; y: number; z: number; radius: number; blocks: number }[] = [];
   private particleTex = new Map<number, number>();
   constructor(private blocks: Blocks, private info: StateInfo, private models: StateModels, private tints: Tints, private level: Reader, private biomeAt: (x: number, y: number, z: number) => number) {}
 
@@ -94,8 +114,123 @@ export class Effects {
     if (power !== 1) { vx *= power; vy = (vy - 0.1) * power + 0.1; vz *= power; }
     this.particles.push({ x, y, z, ox: x, oy: y, oz: z, vx, vy, vz, age: 0, life, size, tex, uo: R() * 3, vo: R() * 3, color, onGround: false, stopped: false, trans });
   }
+  /** ClientLevel.addParticle for the sprite particles (the providers of ParticleResources) */
+  spawn(kind: string, x: number, y: number, z: number, xa = 0, ya = 0, za = 0, rgb?: number[]) {
+    if (kind === 'explosion_emitter') { this.emitters.push({ x, y, z, age: 0 }); return; }
+    const frames = this.particleDefs[kind]; if (!frames || !frames.length || this.sprites.length > 8192) return;
+    const R = Math.random;
+    // Particle(level, x, y, z): a short life, and SingleQuadParticle's size
+    const p: Sprite = {
+      kind, x, y, z, ox: x, oy: y, oz: z, vx: 0, vy: 0, vz: 0, age: 0, life: Math.trunc(4.0 / (R() * 0.9 + 0.1)), size: 0.1 * (R() * 0.5 + 0.5) * 2.0,
+      r: 1, g: 1, b: 1, gravity: 0, friction: 0.98, physics: true, speedUp: false, onGround: false, stopped: false, frames, tex: frames[0], grow: 0, lit: 0, still: false,
+    };
+    // Particle(level, x, y, z, xa, ya, za): a random direction at a random speed, slightly upwards
+    const scatter = (ax: number, ay: number, az: number) => {
+      let vx = ax + (R() * 2 - 1) * 0.4, vy = ay + (R() * 2 - 1) * 0.4, vz = az + (R() * 2 - 1) * 0.4;
+      const speed = (R() + R() + 1) * 0.15, dd = Math.sqrt(vx * vx + vy * vy + vz * vz);
+      p.vx = (vx / dd) * speed * 0.4; p.vy = (vy / dd) * speed * 0.4 + 0.1; p.vz = (vz / dd) * speed * 0.4;
+    };
+    const byAge = () => { p.tex = frames[Math.trunc((p.age * (frames.length - 1)) / p.life)] ?? frames[frames.length - 1]; };
+    switch (kind) {
+      case 'poof': { // ExplodeParticle
+        p.gravity = -0.1; p.friction = 0.9;
+        p.vx = xa + (R() * 2 - 1) * 0.05; p.vy = ya + (R() * 2 - 1) * 0.05; p.vz = za + (R() * 2 - 1) * 0.05;
+        p.r = p.g = p.b = R() * 0.3 + 0.7; p.size = 0.1 * (R() * R() * 6.0 + 1.0); p.life = Math.trunc(16.0 / (R() * 0.8 + 0.2)) + 2; byAge();
+        break;
+      }
+      case 'heart': case 'angry_villager': { // HeartParticle
+        if (kind === 'angry_villager') { p.y += 0.5; p.oy = p.y; }
+        scatter(0, 0, 0); p.speedUp = true; p.friction = 0.86; p.vx *= 0.01; p.vy *= 0.01; p.vz *= 0.01; p.vy += 0.1; p.size *= 1.5; p.life = 16; p.physics = false; p.grow = 1;
+        p.tex = frames[Math.floor(R() * frames.length)];
+        break;
+      }
+      case 'crit': case 'enchanted_hit': case 'damage_indicator': { // CritParticle and its providers
+        scatter(0, 0, 0); p.friction = 0.7; p.gravity = 0.5; p.vx *= 0.1; p.vy *= 0.1; p.vz *= 0.1;
+        p.vx += xa * 0.4; p.vy += (kind === 'damage_indicator' ? ya + 1.0 : ya) * 0.4; p.vz += za * 0.4;
+        p.r = p.g = p.b = R() * 0.3 + 0.6; p.size *= 0.75; p.life = Math.max(Math.trunc(6.0 / (R() * 0.8 + 0.6)), 1); p.physics = false; p.grow = 1;
+        p.tex = frames[Math.floor(R() * frames.length)];
+        this.tickSprite(p);
+        if (kind === 'damage_indicator') p.life = 20; else if (kind === 'enchanted_hit') { p.r *= 0.3; p.g *= 0.8; }
+        break;
+      }
+      case 'explosion': { // HugeExplosionParticle: xa is how far the emitter is through its life
+        p.life = 6 + Math.floor(R() * 4); p.r = p.g = p.b = R() * 0.6 + 0.4; p.size = 2.0 * (1.0 - xa * 0.5); p.lit = 1; p.still = true; byAge();
+        break;
+      }
+      case 'smoke': case 'large_smoke': { // SmokeParticle / LargeSmokeParticle (BaseAshSmokeParticle)
+        const scale = kind === 'large_smoke' ? 2.5 : 1;
+        scatter(0, 0, 0); p.friction = 0.96; p.gravity = -0.1; p.speedUp = true; p.vx = p.vx * 0.1 + xa; p.vy = p.vy * 0.1 + ya; p.vz = p.vz * 0.1 + za;
+        p.r = p.g = p.b = R() * 0.3; p.size *= 0.75 * scale; p.life = Math.max(Math.trunc((8 / (R() * 0.8 + 0.2)) * scale), 1); p.grow = 1; byAge();
+        break;
+      }
+      case 'flame': case 'soul_fire_flame': case 'copper_fire_flame': case 'small_flame': { // FlameParticle (RisingParticle)
+        scatter(xa, ya, za); p.friction = 0.96; p.vx = p.vx * 0.01 + xa; p.vy = p.vy * 0.01 + ya; p.vz = p.vz * 0.01 + za;
+        p.x += (R() - R()) * 0.05; p.y += (R() - R()) * 0.05; p.z += (R() - R()) * 0.05; p.ox = p.x; p.oy = p.y; p.oz = p.z;
+        p.life = Math.trunc(8.0 / (R() * 0.8 + 0.2)) + 4; p.physics = false; p.grow = 2; p.lit = 3;
+        if (kind === 'small_flame') p.size *= 0.5;
+        break;
+      }
+      case 'dust': { // DustParticle with a colour (scale 1)
+        scatter(xa, ya, za); p.friction = 0.96; p.speedUp = true; p.vx *= 0.1; p.vy *= 0.1; p.vz *= 0.1; p.size *= 0.75;
+        p.life = Math.max(Math.trunc(8.0 / (R() * 0.8 + 0.2)), 1); p.grow = 1; byAge();
+        const base = R() * 0.4 + 0.6, c = rgb ?? [1, 1, 1];
+        p.r = (R() * 0.2 + 0.8) * c[0] * base; p.g = (R() * 0.2 + 0.8) * c[1] * base; p.b = (R() * 0.2 + 0.8) * c[2] * base;
+        break;
+      }
+      case 'lava': { // LavaParticle
+        scatter(0, 0, 0); p.gravity = 0.75; p.friction = 0.999; p.vx *= 0.8; p.vz *= 0.8; p.vy = R() * 0.4 + 0.05; p.size *= R() * 2.0 + 0.2; p.life = Math.trunc(16.0 / (R() * 0.8 + 0.2)); p.grow = 3; p.lit = 2;
+        break;
+      }
+      default: scatter(xa, ya, za);
+    }
+    this.sprites.push(p);
+  }
+  /** Particle.tick with the extras of the individual particle classes; false when the particle is gone */
+  private tickSprite(p: Sprite): boolean {
+    p.ox = p.x; p.oy = p.y; p.oz = p.z;
+    if (p.age++ >= p.life) return false;
+    if (!p.still) {
+      p.vy -= 0.04 * p.gravity;
+      if (!p.physics) { p.x += p.vx; p.y += p.vy; p.z += p.vz; }
+      else if (!p.stopped) {
+        const m = this.collide(p, p.vx, p.vy, p.vz);
+        p.x += m[0]; p.y += m[1]; p.z += m[2];
+        if (Math.abs(p.vy) >= 1.0e-5 && Math.abs(m[1]) < 1.0e-5) p.stopped = true;
+        p.onGround = m[1] !== p.vy && p.vy < 0;
+        if (m[0] !== p.vx) p.vx = 0;
+        if (m[2] !== p.vz) p.vz = 0;
+      }
+      if (p.speedUp && p.y === p.oy) { p.vx *= 1.1; p.vz *= 1.1; }
+      p.vx *= p.friction; p.vy *= p.friction; p.vz *= p.friction;
+      if (p.onGround) { p.vx *= 0.7; p.vz *= 0.7; }
+    }
+    const k = p.kind;
+    if (k === 'poof' || k === 'smoke' || k === 'large_smoke' || k === 'explosion' || k === 'dust') p.tex = p.frames[Math.trunc((p.age * (p.frames.length - 1)) / p.life)] ?? p.frames[p.frames.length - 1];
+    else if (k === 'crit' || k === 'enchanted_hit' || k === 'damage_indicator') { p.g *= 0.96; p.b *= 0.9; }
+    else if (k === 'lava' && Math.random() > p.age / p.life) this.spawn('smoke', p.x, p.y, p.z, p.vx, p.vy, p.vz);
+    return true;
+  }
+  /** an explosion happened: the debris flies out on the next tick (ClientExplosionTracker.track) */
+  explosion(x: number, y: number, z: number, radius: number, blocks: number) { this.explosions.push({ x, y, z, radius, blocks }); }
+  private tickExplosions() {
+    const list = this.explosions; if (!list.length) return;
+    let total = 0; for (const e of list) total += e.blocks;
+    const R = Math.random, f = Math.fround;
+    for (let i = Math.min(total, 512); i > 0; i--) {
+      // one of the explosions, weighted by the number of blocks it took
+      let pick = R() * total, e = list[0]; for (const q of list) { pick -= q.blocks; if (pick < 0) { e = q; break; } }
+      let dx = f(R() * 2 - 1), dy = f(R() * 2 - 1), dz = f(R() * 2 - 1); const l = Math.sqrt(dx * dx + dy * dy + dz * dz); if (l < 1.0e-5) continue; dx /= l; dy /= l; dz /= l;
+      const radius = Math.cbrt(R()) * e.radius, lx = dx * radius, ly = dy * radius, lz = dz * radius;
+      if (this.level.getState(Math.floor(e.x + lx), Math.floor(e.y + ly), Math.floor(e.z + lz)) !== 0) continue;
+      const speed = (0.5 / (radius / e.radius + 0.1)) * R() * R() + 0.3;
+      // Level.DEFAULT_EXPLOSION_BLOCK_PARTICLES: poof from half way out, or smoke
+      if (R() < 0.5) this.spawn('poof', e.x + lx * 0.5, e.y + ly * 0.5, e.z + lz * 0.5, dx * speed, dy * speed, dz * speed);
+      else this.spawn('smoke', e.x + lx, e.y + ly, e.z + lz, dx * speed, dy * speed, dz * speed);
+    }
+    list.length = 0;
+  }
   /** the movement a 0.2 block wide particle box can make (Entity.collideBoundingBox against block shapes) */
-  private collide(p: Particle, mx: number, my: number, mz: number): [number, number, number] {
+  private collide(p: { x: number; y: number; z: number }, mx: number, my: number, mz: number): [number, number, number] {
     const info = this.info, lvl = this.level, E = 1.0e-7, w = 0.1, box = [p.x - w, p.y, p.z - w, p.x + w, p.y + 0.2, p.z + w], boxes: number[] = [];
     const x0 = Math.floor(Math.min(box[0], box[0] + mx) - E), x1 = Math.floor(Math.max(box[3], box[3] + mx) + E);
     const y0 = Math.floor(Math.min(box[1], box[1] + my) - E) - 1, y1 = Math.floor(Math.max(box[4], box[4] + my) + E);
@@ -140,8 +275,21 @@ export class Effects {
       ps[n++] = p;
     }
     ps.length = n;
+    // HugeExplosionSeedParticle: six bursts a tick for eight ticks, scattered around the centre
+    const R = Math.random; let en = 0;
+    for (const e of this.emitters) {
+      for (let i = 0; i < 6; i++) this.spawn('explosion', e.x + (R() - R()) * 4.0, e.y + (R() - R()) * 4.0, e.z + (R() - R()) * 4.0, e.age / 8);
+      if (++e.age < 8) this.emitters[en++] = e;
+    }
+    this.emitters.length = en;
+    this.tickExplosions();
+    const sp = this.sprites, len = sp.length; n = 0;
+    for (let i = 0; i < len; i++) { const p = sp[i]; if (this.tickSprite(p)) sp[n++] = p; }
+    // the ones born during this loop (the smoke of lava drops) start ticking on the next tick
+    for (let i = len; i < sp.length; i++) sp[n++] = sp[i];
+    sp.length = n;
   }
-  get particleCount() { return this.particles.length; }
+  get particleCount() { return this.particles.length + this.sprites.length; }
 
   /** emits one block model at a camera relative position (used for falling blocks) */
   block(state: number, x: number, y: number, z: number, light: number) {
@@ -194,4 +342,46 @@ export class Effects {
       for (const k of [0, 1, 2, 0, 2, 3]) { const q = c[k]; out.vert(x + (rx * q[0] + ux * q[1]) * s, y + (ry * q[0] + uy * q[1]) * s, z + (rz * q[0] + uz * q[1]) * s, q[2], q[3], p.color, lw); }
     }
   }
+  /**
+   * FlameFeatureRenderer: the flames around a burning entity, a stack of fire sprites that turns with the camera.
+   * Position relative to the camera, the entity's box, the camera yaw in degrees and the light of the entity.
+   */
+  flame(x: number, y: number, z: number, width: number, height: number, yaw: number, light: number) {
+    const t0 = this.models.tex('block/fire_0'), t1 = this.models.tex('block/fire_1'); if (t0 < 0 || t1 < 0) return;
+    const yr = (yaw * Math.PI) / 180, rx = -Math.cos(yr), rz = -Math.sin(yr), cx = Math.sin(yr), cz = -Math.cos(yr), s = width * 1.4;
+    let h = height / s, r = 0.5, yo = 0, zo = 0.3 - Math.trunc(h) * 0.02;
+    // block light 15 over the sky light of the entity, shaded like a face that looks up
+    const lw = 240 | ((light < 0 ? 240 : ((light >> 4) & 15) * 16) << 8), sh = FLAME_SHADE, color = pack(sh, sh, sh, 1);
+    for (let ss = 0; h > 0; ss++) {
+      const uv = this.models.tileUV(ss % 2 === 0 ? t0 : t1), v0 = uv[1], v1 = uv[3]; let u0 = uv[0], u1 = uv[2];
+      if ((ss >> 1) % 2 === 0) { const t = u1; u1 = u0; u0 = t; }
+      const q = [[-r, yo, u1, v1], [r, yo, u0, v1], [r, 1.4 + yo, u0, v0], [-r, 1.4 + yo, u1, v0]];
+      for (const k of SPRITE_ORDER) { const c = q[k]; this.solid.vert(x + (rx * c[0] + cx * zo) * s, y + c[1] * s, z + (rz * c[0] + cz * zo) * s, c[2], c[3], color, lw); }
+      h -= 0.45; yo += 0.45; r *= 0.9; zo -= 0.03;
+    }
+  }
+  /** the sprite particles of this frame, as camera facing quads in the per texture batches of the entity pass (cutout, like Layer.OPAQUE) */
+  buildSprites(out: EntityBatches, view: Mat, camX: number, camY: number, camZ: number, partial: number) {
+    if (!this.sprites.length) return;
+    const rx = view[0], ry = view[4], rz = view[8], ux = view[1], uy = view[5], uz = view[9];
+    for (const p of this.sprites) {
+      const x = p.ox + (p.x - p.ox) * partial - camX, y = p.oy + (p.y - p.oy) * partial - camY, z = p.oz + (p.z - p.oz) * partial - camZ, t = (p.age + partial) / p.life;
+      // getQuadSize of the particle classes
+      const s = p.grow === 1 ? p.size * Math.min(Math.max(t * 32, 0), 1) : p.grow === 2 ? p.size * (1 - t * t * 0.5) : p.grow === 3 ? p.size * (1 - t * t) : p.size;
+      if (s <= 0) continue;
+      // getLightCoords: the light of the block it is in; explosions glow, lava and flames carry their own block light
+      let lw = 240 | (240 << 8);
+      if (p.lit !== 1) {
+        const l = this.level.getLight(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)), sky = l < 0 ? 240 : ((l >> 4) & 15) * 16; let bl = l < 0 ? 0 : (l & 15) * 16;
+        if (p.lit === 2) bl = 240; else if (p.lit === 3) bl = Math.min(bl + Math.trunc(Math.min(Math.max(t, 0), 1) * 240), 240);
+        lw = bl | (sky << 8);
+      }
+      const b = out.get('_particle/' + p.tex, NO_CULL), color = pack(p.r, p.g, p.b, 1);
+      // the right edge of the sprite is on the right of the screen: (1,-1) (1,1) (-1,1) (-1,-1) with uv (1,1) (1,0) (0,0) (0,1)
+      for (const k of SPRITE_ORDER) { const q = SPRITE_CORNERS[k]; b.vert(x + (rx * q[0] + ux * q[1]) * s, y + (ry * q[0] + uy * q[1]) * s, z + (rz * q[0] + uz * q[1]) * s, q[2], q[3], color, lw); }
+    }
+  }
 }
+// the entity shader's diffuse term for a normal that points up
+const FLAME_SHADE = diffuse(0, 1, 0);
+const SPRITE_CORNERS = [[1, -1, 1, 1], [1, 1, 1, 0], [-1, 1, 0, 0], [-1, -1, 0, 1]], SPRITE_ORDER = [0, 1, 2, 0, 2, 3];

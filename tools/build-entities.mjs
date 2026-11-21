@@ -16,4 +16,17 @@ const walk = (dir, out) => {
   }
 };
 walk(src, dst);
-console.log(`entity textures: ${n}`);
+// particle sprites and the blob shadow go next to them (the renderer loads all of these by name on first use),
+// and the particle definitions (which sprites a particle type cycles through) become one small file
+const tex = path.join(clientDir, 'assets/minecraft/textures');
+let np = 0;
+if (fs.existsSync(path.join(tex, 'particle'))) { const before = n; walk(path.join(tex, 'particle'), path.join(dst, '_particle')); np = n - before; }
+if (fs.existsSync(path.join(tex, 'misc/shadow.png'))) { fs.mkdirSync(path.join(dst, '_misc'), { recursive: true }); fs.copyFileSync(path.join(tex, 'misc/shadow.png'), path.join(dst, '_misc/shadow.png')); }
+const defs = {}, pdir = path.join(clientDir, 'assets/minecraft/particles');
+if (fs.existsSync(pdir)) for (const f of fs.readdirSync(pdir).sort()) {
+  if (!f.endsWith('.json')) continue;
+  const j = JSON.parse(fs.readFileSync(path.join(pdir, f), 'utf8'));
+  if (Array.isArray(j.textures)) defs[f.slice(0, -5)] = j.textures.map((t) => String(t).replace('minecraft:', ''));
+}
+fs.writeFileSync(path.resolve('public/particles.json'), JSON.stringify(defs));
+console.log(`entity textures: ${n - np}, particle sprites: ${np}, particle types: ${Object.keys(defs).length}`);

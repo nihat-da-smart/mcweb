@@ -38,21 +38,21 @@ export interface SpeciesHooks {
 export function species(h: SpeciesHooks): Record<string, MobDef> {
   return {
     pig: {
-      type: 'pig', width: 0.9, height: 0.9, eye: 0.9 * 0.85, babyWidth: 0.45, babyHeight: 0.45, babyEye: 0.45 * 0.85, maxHealth: 10, speed: 0.25, sounds: sounds('pig'), food: 'pig_food',
+      type: 'pig', shadow: 0.7, width: 0.9, height: 0.9, eye: 0.9 * 0.85, babyWidth: 0.45, babyHeight: 0.45, babyEye: 0.45 * 0.85, maxHealth: 10, speed: 0.25, sounds: sounds('pig'), food: 'pig_food',
       goals: (m) => {
         m.goals.add(0, new FloatGoal(m)); m.goals.add(1, new PanicGoal(m, 1.25)); m.goals.add(3, new BreedGoal(m, 1.0)); m.goals.add(4, new TemptGoal(m, 1.2, 'pig_food'));
         m.goals.add(5, new FollowParentGoal(m, 1.1)); m.goals.add(6, new WaterAvoidingRandomStrollGoal(m, 1.0)); m.goals.add(7, new LookAtPlayerGoal(m, 6)); m.goals.add(8, new RandomLookAroundGoal(m));
       },
     },
     cow: {
-      type: 'cow', width: 0.9, height: 1.4, eye: 1.3, babyWidth: 0.45, babyHeight: 0.7, babyEye: 0.665, maxHealth: 10, speed: 0.2, soundVolume: 0.4, sounds: sounds('cow'), food: 'cow_food',
+      type: 'cow', shadow: 0.7, width: 0.9, height: 1.4, eye: 1.3, babyWidth: 0.45, babyHeight: 0.7, babyEye: 0.665, maxHealth: 10, speed: 0.2, soundVolume: 0.4, sounds: sounds('cow'), food: 'cow_food',
       goals: (m) => {
         m.goals.add(0, new FloatGoal(m)); m.goals.add(1, new PanicGoal(m, 2.0)); m.goals.add(2, new BreedGoal(m, 1.0)); m.goals.add(3, new TemptGoal(m, 1.25, 'cow_food'));
         m.goals.add(4, new FollowParentGoal(m, 1.25)); m.goals.add(5, new WaterAvoidingRandomStrollGoal(m, 1.0)); m.goals.add(6, new LookAtPlayerGoal(m, 6)); m.goals.add(7, new RandomLookAroundGoal(m));
       },
     },
     sheep: {
-      type: 'sheep', width: 0.9, height: 1.3, eye: 1.235, babyWidth: 0.45, babyHeight: 0.65, babyEye: 0.6175, maxHealth: 8, speed: 0.23, sounds: sounds('sheep'), food: 'sheep_food',
+      type: 'sheep', shadow: 0.7, width: 0.9, height: 1.3, eye: 1.235, babyWidth: 0.45, babyHeight: 0.65, babyEye: 0.6175, maxHealth: 8, speed: 0.23, sounds: sounds('sheep'), food: 'sheep_food',
       goals: (m) => {
         m.goals.add(0, new FloatGoal(m)); m.goals.add(1, new PanicGoal(m, 1.25)); m.goals.add(2, new BreedGoal(m, 1.0)); m.goals.add(3, new TemptGoal(m, 1.1, 'sheep_food'));
         m.goals.add(4, new FollowParentGoal(m, 1.1)); m.goals.add(5, new EatBlockGoal(m, h.eatBlock)); m.goals.add(6, new WaterAvoidingRandomStrollGoal(m, 1.0));
@@ -62,7 +62,7 @@ export function species(h: SpeciesHooks): Record<string, MobDef> {
       aiStep: (m) => { if (m.data.eatAnim > 0) m.data.eatAnim--; },
     },
     chicken: {
-      type: 'chicken', width: 0.4, height: 0.7, eye: 0.644, babyWidth: 0.3, babyHeight: 0.4, babyEye: 0.4 * 0.85, maxHealth: 4, speed: 0.25, fallImmune: true, sounds: sounds('chicken'), food: 'chicken_food',
+      type: 'chicken', shadow: 0.3, width: 0.4, height: 0.7, eye: 0.644, babyWidth: 0.3, babyHeight: 0.4, babyEye: 0.4 * 0.85, maxHealth: 4, speed: 0.25, fallImmune: true, sounds: sounds('chicken'), food: 'chicken_food',
       goals: (m) => {
         m.goals.add(0, new FloatGoal(m)); m.goals.add(1, new PanicGoal(m, 1.4)); m.goals.add(2, new BreedGoal(m, 1.0)); m.goals.add(3, new TemptGoal(m, 1.0, 'chicken_food'));
         m.goals.add(4, new FollowParentGoal(m, 1.1)); m.goals.add(5, new WaterAvoidingRandomStrollGoal(m, 1.0)); m.goals.add(6, new LookAtPlayerGoal(m, 6)); m.goals.add(7, new RandomLookAroundGoal(m));
@@ -88,7 +88,7 @@ export function species(h: SpeciesHooks): Record<string, MobDef> {
     },
     // ---------------- monsters
     zombie: {
-      type: 'zombie', width: 0.6, height: 1.95, eye: 1.74, babyWidth: 0.3, babyHeight: 0.975, babyEye: 0.93, maxHealth: 20, speed: 0.23, monster: true, attackDamage: 3, followRange: 35, armor: 2,
+      type: 'zombie', shadow: 0.5, width: 0.6, height: 1.95, eye: 1.74, babyWidth: 0.3, babyHeight: 0.975, babyEye: 0.93, maxHealth: 20, speed: 0.23, monster: true, attackDamage: 3, followRange: 35, armor: 2,
       sunSensitive: true, xp: 5, babySpeed: 1.5, ambientInterval: 80, sounds: sounds('zombie'), food: '',
       // Zombie.doHurtTarget: a burning zombie sets its victim alight
       onHit: (m) => { const d = m.world.difficulty(); if (m.fireTicks > 0 && m.rnd.float() < d * 0.3) m.world.ignitePlayer(2 * Math.trunc(d)); },
@@ -98,7 +98,7 @@ export function species(h: SpeciesHooks): Record<string, MobDef> {
       },
     },
     creeper: {
-      type: 'creeper', width: 0.6, height: 1.7, eye: 1.7 * 0.85, babyWidth: 0.6, babyHeight: 1.7, babyEye: 1.445, maxHealth: 20, speed: 0.25, monster: true, attackDamage: 0, xp: 5, ambientInterval: 80,
+      type: 'creeper', shadow: 0.5, width: 0.6, height: 1.7, eye: 1.7 * 0.85, babyWidth: 0.6, babyHeight: 1.7, babyEye: 1.445, maxHealth: 20, speed: 0.25, monster: true, attackDamage: 0, xp: 5, ambientInterval: 80,
       sounds: { ambient: '', hurt: 'entity.creeper.hurt', death: 'entity.creeper.death', step: '' }, food: '',
       // Creeper.causeFallDamage shortens the fuse; Creeper.getMaxFallDistance
       onFall: (m, dist) => { m.data.swell = Math.min((m.data.swell ?? 0) + Math.trunc(dist * 1.5), 25); },
@@ -119,7 +119,7 @@ export function species(h: SpeciesHooks): Record<string, MobDef> {
       },
     },
     spider: {
-      type: 'spider', width: 1.4, height: 0.9, eye: 0.65, babyWidth: 1.4, babyHeight: 0.9, babyEye: 0.65, maxHealth: 16, speed: 0.3, monster: true, attackDamage: 2, climbs: true, xp: 5, ambientInterval: 80,
+      type: 'spider', shadow: 0.8, width: 1.4, height: 0.9, eye: 0.65, babyWidth: 1.4, babyHeight: 0.9, babyEye: 0.65, maxHealth: 16, speed: 0.3, monster: true, attackDamage: 2, climbs: true, xp: 5, ambientInterval: 80,
       sounds: sounds('spider'), food: '',
       goals: (m) => {
         m.goals.add(1, new FloatGoal(m)); m.goals.add(3, new LeapAtTargetGoal(m, 0.4)); m.goals.add(4, new SpiderAttackGoal(m)); m.goals.add(5, new WaterAvoidingRandomStrollGoal(m, 0.8));

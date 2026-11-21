@@ -1,0 +1,89 @@
+// ClientLevel.animateTick: every tick the client looks at 1334 random blocks around the player and lets them show their
+// little effects (Block.animateTick, FluidState.animateTick): torch flames and smoke, burning furnaces, fire, lava.
+import type { Game } from '../engine/game';
+import { F } from '../shared/stateinfo';
+
+const NONE = 0, TORCH = 1, WALL_TORCH = 2, REDSTONE_TORCH = 3, REDSTONE_WALL_TORCH = 4, FURNACE = 5, SMOKER = 6, BLAST_FURNACE = 7, FIRE = 8, CAMPFIRE = 9, LAVA = 10;
+// Direction steps of the horizontal facings
+const STEP: Record<string, [number, number]> = { north: [0, -1], south: [0, 1], west: [-1, 0], east: [1, 0] };
+
+export class Ambient {
+  private kinds: Uint8Array; private flame: Record<string, string> = {};
+  constructor(private game: Game) {
+    const b = game.blocks, info = game.info, n = info.count, kinds = (this.kinds = new Uint8Array(n));
+    for (let s = 0; s < n; s++) {
+      const name = b.name(s);
+      if (info.isA(name, 'RedstoneWallTorchBlock')) kinds[s] = b.get(s, 'lit') === 'true' ? REDSTONE_WALL_TORCH : NONE;
+      else if (info.isA(name, 'RedstoneTorchBlock')) kinds[s] = b.get(s, 'lit') === 'true' ? REDSTONE_TORCH : NONE;
+      else if (info.isA(name, 'WallTorchBlock')) kinds[s] = WALL_TORCH;
+      else if (info.isA(name, 'TorchBlock')) kinds[s] = TORCH;
+      else if (info.isA(name, 'SmokerBlock')) kinds[s] = b.get(s, 'lit') === 'true' ? SMOKER : NONE;
+      else if (info.isA(name, 'BlastFurnaceBlock')) kinds[s] = b.get(s, 'lit') === 'true' ? BLAST_FURNACE : NONE;
+      else if (info.isA(name, 'FurnaceBlock')) kinds[s] = b.get(s, 'lit') === 'true' ? FURNACE : NONE;
+      else if (info.isA(name, 'BaseFireBlock')) kinds[s] = FIRE;
+      else if (info.isA(name, 'CampfireBlock')) kinds[s] = b.get(s, 'lit') === 'true' ? CAMPFIRE : NONE;
+      else if ((info.fluid[s] & 3) === 2 && name === 'lava') kinds[s] = LAVA;
+      // TorchBlock.flameParticle
+      if (kinds[s] === TORCH || kinds[s] === WALL_TORCH) this.flame[name] = name.startsWith('soul') ? 'soul_fire_flame' : name.startsWith('copper') ? 'copper_fire_flame' : 'flame';
+    }
+  }
+  tick() {
+    const g = this.game, p = g.player, w = g.world, kinds = this.kinds, xt = Math.floor(p.x), yt = Math.floor(p.y), zt = Math.floor(p.z), ri = (n: number) => Math.floor(Math.random() * n);
+    for (let i = 0; i < 1334; i++) {
+      const r = i & 1 ? 32 : 16, x = xt + ri(r) - ri(r), y = yt + ri(r) - ri(r), z = zt + ri(r) - ri(r), s = w.getState(x, y, z);
+      if (s !== 0 && kinds[s] !== NONE) this.animate(kinds[s], s, x, y, z);
+    }
+  }
+  private animate(kind: number, s: number, x: number, y: number, z: number) {
+    const g = this.game, fx = g.effects, b = g.blocks, R = Math.random;
+    switch (kind) {
+      case TORCH: fx.spawn('smoke', x + 0.5, y + 0.7, z + 0.5); fx.spawn(this.flame[b.name(s)], x + 0.5, y + 0.7, z + 0.5); break;
+      case WALL_TORCH: {
+        // the flame sits at the far end of the tilted stick, away from the wall the torch faces out of
+        const st = STEP[b.get(s, 'facing') ?? 'north'], px = x + 0.5 - 0.27 * st[0], pz = z + 0.5 - 0.27 * st[1];
+        fx.spawn('smoke', px, y + 0.92, pz); fx.spawn(this.flame[b.name(s)], px, y + 0.92, pz);
+        break;
+      }
+      case REDSTONE_TORCH: fx.spawn('dust', x + 0.5 + (R() - 0.5) * 0.2, y + 0.7 + (R() - 0.5) * 0.2, z + 0.5 + (R() - 0.5) * 0.2, 0, 0, 0, REDSTONE); break;
+      case REDSTONE_WALL_TORCH: {
+        const st = STEP[b.get(s, 'facing') ?? 'north'];
+        fx.spawn('dust', x + 0.5 + (R() - 0.5) * 0.2 - 0.27 * st[0], y + 0.7 + (R() - 0.5) * 0.2 + 0.22, z + 0.5 + (R() - 0.5) * 0.2 - 0.27 * st[1], 0, 0, 0, REDSTONE);
+        break;
+      }
+      case FURNACE: case BLAST_FURNACE: {
+        if (R() < 0.1) g.sounds.play(kind === FURNACE ? 'block.furnace.fire_crackle' : 'block.blastfurnace.fire_crackle', 1, 1, [x + 0.5, y, z + 0.5]);
+        const st = STEP[b.get(s, 'facing') ?? 'north'], ss = R() * 0.6 - 0.3;
+        const dx = st[0] !== 0 ? st[0] * 0.52 : ss, dy = (R() * (kind === FURNACE ? 6 : 9)) / 16, dz = st[1] !== 0 ? st[1] * 0.52 : ss;
+        fx.spawn('smoke', x + 0.5 + dx, y + dy, z + 0.5 + dz);
+        if (kind === FURNACE) fx.spawn('flame', x + 0.5 + dx, y + dy, z + 0.5 + dz);
+        break;
+      }
+      case SMOKER: if (R() < 0.1) g.sounds.play('block.smoker.smoke', 1, 1, [x + 0.5, y, z + 0.5]); fx.spawn('smoke', x + 0.5, y + 1.1, z + 0.5); break;
+      case FIRE: {
+        if (Math.floor(R() * 24) === 0) g.sounds.play('block.fire.ambient', 1 + R(), R() * 0.7 + 0.3, [x + 0.5, y + 0.5, z + 0.5]);
+        // fire on the ground smokes from its upper half (the faces of fire that clings to burnable neighbours are left out)
+        for (let i = 0; i < 3; i++) fx.spawn('large_smoke', x + R(), y + R() * 0.5 + 0.5, z + R());
+        break;
+      }
+      case CAMPFIRE: {
+        if (Math.floor(R() * 10) === 0) g.sounds.play('block.campfire.crackle', 0.5 + R(), R() * 0.7 + 0.6, [x + 0.5, y + 0.5, z + 0.5]);
+        if (b.name(s) === 'campfire' && Math.floor(R() * 5) === 0) fx.spawn('lava', x + 0.5, y + 0.5, z + 0.5, R() / 2, 5.0e-5, R() / 2);
+        break;
+      }
+      case LAVA: {
+        // LavaFluid.animateTick: pops and sparks where there is air above
+        const above = g.world.getState(x, y + 1, z);
+        if (above !== 0 && !(g.info.flags[above] & F.AIR)) break;
+        if (Math.floor(R() * 100) === 0) {
+          const px = x + R(), pz = z + R();
+          fx.spawn('lava', px, y + 1, pz);
+          g.sounds.play('block.lava.pop', 0.2 + R() * 0.2, 0.9 + R() * 0.15, [px, y + 1, pz]);
+        }
+        if (Math.floor(R() * 200) === 0) g.sounds.play('block.lava.ambient', 0.2 + R() * 0.2, 0.9 + R() * 0.15, [x, y, z]);
+        break;
+      }
+    }
+  }
+}
+// DustParticleOptions.REDSTONE
+const REDSTONE = [1, 0, 0];

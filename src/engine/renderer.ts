@@ -1,6 +1,6 @@
 // WebGL2 renderer: terrain (solid/cutout + translucent), sky (disc, sunrise, sun, moon, stars), fog, block outline.
 import { aabbVisible, frustumPlanes, mul, perspective, program, rotX, rotY, rotZ, scale, translate, uniforms, viewRot, Mat, ident } from './gl';
-import { EntityBatch, CULL, DECAL, OV_HURT, OV_WHITE } from './geom';
+import { EntityBatch, CULL, DECAL, SHADOW, OV_HURT, OV_WHITE } from './geom';
 import type { Chunk, MeshSink } from './world';
 import { Atlas } from './atlas';
 import type { AssetsJson } from '../shared/models';
@@ -113,12 +113,14 @@ export class Renderer implements MeshSink {
   /** entity models: cutout passes first, then the decals (banner patterns) blended over the same geometry */
   private drawEntities(list: EntityBatch[] | null | undefined) {
     if (!list || !list.length) return;
-    const gl = this.gl; let any = false, decal = false, overlay = 0;
+    const gl = this.gl; let any = false, decal = false, shadow = false, overlay = 0;
     for (const b of list) {
       if (!b.batch.count) continue;
       const tex = this.entityTexture(b.tex); if (!tex) continue;
       if (!any) { any = true; gl.uniform1f(this.tu.uCutout, 0.1); gl.uniform3f(this.tu.uOffset, 0, 0, 0); gl.activeTexture(gl.TEXTURE0); }
-      if (b.mode === DECAL && !decal) { decal = true; gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); }
+      if (b.mode >= DECAL && !decal) { decal = true; gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); }
+      // RenderType.entityShadow: no alpha test to speak of, and a depth bias like the crumbling overlay
+      if (b.mode === SHADOW && !shadow) { shadow = true; gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-1, -10); gl.uniform1f(this.tu.uCutout, 0.004); }
       if (b.overlay !== overlay) {
         // OverlayTexture: rows 0..7 are red at alpha 178, the rest white with alpha 1 - u / 15 * 0.75; the alpha is the share of the model's own colour
         overlay = b.overlay;
@@ -131,6 +133,7 @@ export class Renderer implements MeshSink {
     }
     if (!any) return;
     if (overlay) gl.uniform4f(this.tu.uOverlay, 0, 0, 0, 0);
+    if (shadow) gl.disable(gl.POLYGON_OFFSET_FILL);
     if (decal) { gl.disable(gl.BLEND); gl.depthMask(true); }
     gl.bindTexture(gl.TEXTURE_2D, this.atlas.tex); gl.uniform1f(this.tu.uCutout, 0.5);
   }
