@@ -53,6 +53,8 @@ export class Survival {
   attach() {
     const g = this.game;
     this.loot = new Loot(this.data, g.blocks, g.info, this.items, this.rng, (x, y, z) => g.world.getState(x, y, z), g.worldgen.blockTags);
+    // furnace_smelt in loot tables: animals that die burning drop cooked meat
+    this.loot.smelt = (id) => this.blockEntities.cookingRecipe('furnace', id)?.result.id ?? null;
     this.entities = new Entities(g.sim, this.items, this.rng, g.player);
     this.entities.onPickup = (e) => { g.sounds.play('entity.item.pickup', 0.2, (Math.random() - Math.random()) * 1.4 + 2.0, [e.x, e.y, e.z]); };
     g.sim.onLoot = (table, state, x, y, z) => { for (const s of this.loot.table(table, { state, x, y, z, tool: this.inv.held, entity: true })) this.entities.popResource(x, y, z, s); };

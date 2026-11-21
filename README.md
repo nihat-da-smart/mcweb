@@ -95,7 +95,12 @@ Ported from the game code and data, checked with small test worlds and by eye:
   data, bone meal on crops and plants, buckets
 - saplings growing into trees by themselves or with bone meal, using the same tree features as world
   generation (2x2 trees, bee nests near flowers, mangrove propagules, azaleas)
-- experience levels (from smelting so far)
+- animals: pigs, cows, sheep and chickens. They start out with new chunks the way the game places them
+  (same groups, same spots for a given seed), come in the cold, temperate and warm variants of their biome,
+  wander, look at you, flee when hurt, follow food, breed, grow up, graze, lay eggs. Path finding, movement
+  and the goal system are ports of the game's own. You can fight them (attack cooldown, knockback, critical
+  hits, drops from the loot tables), shear sheep and milk cows
+- experience levels (from smelting, breeding and kills)
 - block entity models from the game's own model definitions: chests, shulker boxes, banners, heads and
   skulls, decorated pots, bells (they swing when rung), the books on enchanting tables and lecterns; the same
   models are used for these items in the inventory, in the hand and on the ground
@@ -112,7 +117,8 @@ Ported from the game code and data, checked with small test worlds and by eye:
 
 ## Not there yet
 
-- mobs (animals, monsters, villagers) and everything that needs them: combat, breeding, trading
+- every mob except pigs, cows, sheep and chickens: monsters, villagers, horses, wolves and the rest
+- animals appearing over time (they only come with newly generated chunks), mob shadows and particles
 - structures (villages, mineshafts and so on), the Nether and the End
 - fire, explosions
 - pistons, TNT, dispensers, droppers, hoppers, rails and minecarts, daylight detector output
@@ -127,6 +133,7 @@ Ported from the game code and data, checked with small test worlds and by eye:
 - `src/gen`: world generation
 - `src/sim`: block updates, scheduled and random ticks, fluids, falling blocks, redstone
 - `src/game`: survival rules, inventory, menus, recipes, loot, item entities, block entities, item use
+- `src/game/mobs`: mob physics, path finding, navigation, goals, the animals
 - `src/shared`: block registry, models, mesher (used by workers and the main thread)
 - `src/engine`: world, renderer, player, game loop, entity models and block entity renderers
 - `src/ui`: GUI screens and HUD
