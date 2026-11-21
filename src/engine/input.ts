@@ -175,7 +175,7 @@ export class Controls {
   moveMouse(dx: number, dy: number) { this.accDX += dx; this.accDY += dy; }
   /** MouseHandler.turnPlayer, once per frame with the seconds since the last frame */
   private turnPlayer(dt: number) {
-    const g = this.game, o = g.options, ss = o.sensitivity * 0.6 + 0.2, mod = ss * ss * ss, sens = mod * 8;
+    const g = this.game, o = g.options, ss = o.sensitivity * 0.6000000238418579 + 0.20000000298023224 /* the game's float constants 0.6F and 0.2F */, mod = ss * ss * ss, sens = mod * 8;
     let xo: number, yo: number;
     if (o.smoothCamera) { xo = this.smoothX.next(this.accDX * sens, dt * sens); yo = this.smoothY.next(this.accDY * sens, dt * sens); }
     else { this.smoothX.reset(); this.smoothY.reset(); xo = this.accDX * sens; yo = this.accDY * sens; }
