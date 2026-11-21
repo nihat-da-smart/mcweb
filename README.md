@@ -81,9 +81,12 @@ Commands work in worlds with "Allow Commands" (on by default for creative worlds
 ### What a browser does differently
 
 - The game captures the mouse with the browser's pointer lock, and Esc always releases it. That is the
-  browser's doing, so Esc cannot be rebound to something else here; the game answers with the game menu,
-  like the Esc key of the game. Chrome refuses to lock the pointer again for about a second after Esc: if
-  "Back to Game" brings the menu straight back, click it once more.
+  browser's doing; the game answers with the game menu, like the Esc key of the game. After that the browser
+  only hands the mouse back on a click, so leave the game menu with "Back to Game" (Esc closes every other
+  screen as usual). Chrome also refuses to lock the pointer for about a second after Esc: if "Back to Game"
+  brings the menu straight back, click it once more.
+- In fullscreen (F11) Chrome and Edge give every key to the game, Esc included. There Esc opens and closes
+  the game menu exactly as in the game, and holding Esc for two seconds leaves fullscreen.
 - Ctrl + W closes a browser tab, and Left Ctrl + W is also "sprint forward". A page cannot take that shortcut
   away from the browser, so while Ctrl is held the browser asks before it closes the tab. To sprint without
   that question: play in fullscreen (F11) in Chrome or Edge, where every key goes to the game; or double tap

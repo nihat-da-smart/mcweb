@@ -41,7 +41,7 @@ export class Controls {
   private held = new Set<string>();
   private accDX = 0; private accDY = 0; private smoothX = new SmoothDouble(); private smoothY = new SmoothDouble(); private lastTurn = 0;
   private scrollX = 0; private scrollY = 0;
-  private usedDebugKeyAsModifier = false; private emulatedRight = false; private unlockPauseAt = -1e9;
+  private usedDebugKeyAsModifier = false; private emulatedRight = false; private unlockPauseAt = -1e9; private afterGrab: (() => void) | null = null;
   private lastActive = performance.now();
   private lastClick: { time: number; screen: Screen; button: number } | null = null;
 
@@ -229,10 +229,22 @@ export class Controls {
   }
   /** the browser refused the pointer (it wants a click first): the pause menu offers one */
   private lockFailed() {
+    // asked for from the game menu: the menu simply stays
+    if (this.afterGrab) { this.afterGrab = null; return; }
     if (!this.pending) return;
     this.pending = false;
     const g = this.game;
     if (g.mode === 'play' && !g.ui.screen && g.ready) g.pauseGame(false);
+  }
+  /**
+   * Leave a screen for the game only once the browser has handed the pointer over. The game menu uses this: without the
+   * pointer the game would pause again at once, so on a refusal (the browser wants a click, or a moment after Escape)
+   * the menu stays as it is.
+   */
+  grabThen(done: () => void) {
+    if (this.fakeLock || document.pointerLockElement === this.canvas) { done(); return; }
+    this.afterGrab = done;
+    this.request(true);
   }
   /**
    * Ask for the pointer ahead of time, from the click that starts a world: browsers only lock the pointer right after a
@@ -262,10 +274,14 @@ export class Controls {
   private onLockChange() {
     if (this.fakeLock) return;
     const g = this.game;
-    if (document.pointerLockElement === this.canvas) { this.onGrab(); return; }
+    if (document.pointerLockElement === this.canvas) {
+      if (this.afterGrab) { const done = this.afterGrab; this.afterGrab = null; done(); return; }
+      this.onGrab(); return;
+    }
     const was = this.grabbed; this.grabbed = false; this.pending = false;
     // the browser took the pointer away (Escape, a switch to another window): that is the pause key
-    if (was && !this.pageUnlock && g.mode === 'play' && !g.ui.screen && g.ready) { this.unlockPauseAt = performance.now(); g.pauseGame(g.options.keys.debugModifier.isDown); }
+    // (a window that merely lost the focus keeps running when "pause on lost focus" is off, as in the game; a click takes the mouse again)
+    if (was && !this.pageUnlock && g.mode === 'play' && !g.ui.screen && g.ready && (document.hasFocus() || g.options.pauseOnLostFocus)) { this.unlockPauseAt = performance.now(); g.pauseGame(g.options.keys.debugModifier.isDown); }
     this.pageUnlock = false;
   }
   /** the window lost the keyboard: no key release will arrive for what is held */

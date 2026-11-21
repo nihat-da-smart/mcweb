@@ -172,7 +172,7 @@ export class PauseScreen extends MenuScreen {
     // a grid of two columns, every cell four units of padding left, right and above, fifty above the first button;
     // the whole a quarter down the free height
     const x = Math.trunc((this.width - 212) * 0.5), y = Math.trunc((this.height - 166) * 0.25), off = (label: string, bx: number, by: number) => { const b = this.add(new Button(x + bx, y + by, 98, 20, a.tr(label), () => {})); b.active = false; return b; };
-    this.add(new Button(x + 4, y + 50, 204, 20, a.tr('menu.returnToGame'), () => this.ui.close()));
+    this.add(new Button(x + 4, y + 50, 204, 20, a.tr('menu.returnToGame'), () => this.resume()));
     off('gui.advancements', 4, 74); off('gui.stats', 110, 74);
     // the row of small buttons: bug reports, feedback, friends, player reporting (none of them has a counterpart here)
     const icons: [string, string | null][] = [['pause_menu/bug', null], ['pause_menu/social_interactions', null], ['friends/friends', null], ['pause_menu/player_reporting', 'menu.playerReporting.no_players']];
@@ -183,7 +183,9 @@ export class PauseScreen extends MenuScreen {
   }
   renderBackground(g: Gfx) { if (this.showMenu) super.renderBackground(g); }
   renderContent(g: Gfx) { g.centered(this.title, this.width / 2, this.showMenu ? 40 : 10, 0xffffff); }
-  onEscape() { this.ui.close(); }
+  /** back to the game, once the browser has given the mouse back to it */
+  private resume() { const c = this.game.controls; c.grabThen(() => { if (this.ui.screen === this) this.ui.close(); else if (this.ui.screen) c.releaseMouse(); else c.grabMouse(); }); }
+  onEscape() { this.resume(); }
 }
 
 /** OptionsScreen: the field of view on top, then the sub screens (those the port has are enabled) */
