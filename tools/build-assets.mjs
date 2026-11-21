@@ -1,0 +1,164 @@
+// Builds public/atlas.png and public/assets.json (texture atlas index, resolved block models, blockstates)
+// from an extracted client jar directory. usage: node tools/build-assets.mjs <extracted-jar-dir>
+import fs from 'node:fs';
+import path from 'node:path';
+import { PNG } from 'pngjs';
+
+const root = process.argv[2];
+if (!root) throw new Error('usage: build-assets.mjs <extracted-jar-dir>');
+const mc = path.join(root, 'assets/minecraft');
+const out = path.resolve('public');
+fs.mkdirSync(out, { recursive: true });
+const readJson = (p) => JSON.parse(fs.readFileSync(p, 'utf8'));
+const strip = (s) => s.replace(/^minecraft:/, '');
+
+// ---- models: merge parent chains
+const raw = new Map();
+function load(name) {
+  name = strip(name);
+  if (!raw.has(name)) { const p = path.join(mc, 'models', name + '.json'); raw.set(name, fs.existsSync(p) ? readJson(p) : null); }
+  return raw.get(name);
+}
+function resolve(name) {
+  const chain = []; let cur = strip(name), generated = false;
+  while (cur) { if (cur.startsWith('builtin/')) { generated = cur === 'builtin/generated'; break; } const m = load(cur); if (!m) break; chain.push(m); cur = m.parent ? strip(m.parent) : null; }
+  let elements = null, ao = true, guiLight = null; const textures = {}, display = {};
+  for (const m of chain) {
+    if (!elements && m.elements) elements = m.elements;
+    if (m.ambientocclusion === false) ao = false;
+    if (!guiLight && m.gui_light) guiLight = m.gui_light;
+    for (const [k, v] of Object.entries(m.display || {})) if (!(k in display)) display[k] = v;
+    for (const [k, v] of Object.entries(m.textures || {})) if (!(k in textures)) textures[k] = typeof v === 'string' ? v : v.sprite;
+  }
+  const tex = (v) => { let g = 0; while (typeof v === 'string' && v.startsWith('#') && g++ < 16) v = textures[v.slice(1)]; return typeof v === 'string' && !v.startsWith('#') ? strip(v) : null; };
+  const tr = (d) => (d ? { r: d.rotation || [0, 0, 0], t: d.translation || [0, 0, 0], s: d.scale || [1, 1, 1] } : null);
+  const out = { ao, particle: tex('#particle'), elements: [], gui: tr(display.gui), fp: tr(display.firstperson_righthand), side: (guiLight || 'side') === 'side' };
+  if (generated && !elements) { out.layers = []; for (let i = 0; i < 8; i++) { const t = tex('#layer' + i); if (!t) break; out.layers.push(t); } }
+  if (elements) out.elements = elements.map((e) => ({
+    from: e.from, to: e.to, rotation: e.rotation || null, shade: e.shade !== false, shadeDir: e.shade_direction_override || null, emission: e.light_emission || 0,
+    faces: Object.fromEntries(Object.entries(e.faces || {}).map(([f, d]) => [f, { tex: tex(d.texture), uv: d.uv || null, cull: d.cullface || null, rot: d.rotation || 0, tint: d.tintindex ?? -1 }])),
+  }));
+  return out;
+}
+
+// ---- blockstates
+const blockstates = {}; const modelNames = new Set();
+const norm = (v) => (Array.isArray(v) ? v : [v]).map((m) => { modelNames.add(strip(m.model)); return { model: strip(m.model), x: m.x || 0, y: m.y || 0, uvlock: !!m.uvlock, weight: m.weight || 1 }; });
+for (const f of fs.readdirSync(path.join(mc, 'blockstates'))) {
+  if (!f.endsWith('.json')) continue;
+  const bs = readJson(path.join(mc, 'blockstates', f));
+  if (bs.variants) blockstates[f.slice(0, -5)] = { variants: Object.entries(bs.variants).map(([k, v]) => [k, norm(v)]) };
+  else if (bs.multipart) blockstates[f.slice(0, -5)] = { multipart: bs.multipart.map((p) => ({ when: p.when || null, apply: norm(p.apply) })) };
+}
+const models = {}; const texNames = new Set();
+// ---- items: model references, tints and creative tab data (from the Java dump, when present)
+const items = {}; let tabs = [];
+{
+  const dumpPath = path.join(out, 'items_dump.json'), dump = fs.existsSync(dumpPath) ? readJson(dumpPath) : { tabs: [], items: {} };
+  tabs = dump.tabs;
+  const grassPng = (() => { const p = path.join(mc, 'textures/colormap/grass.png'); return fs.existsSync(p) ? PNG.sync.read(fs.readFileSync(p)) : null; })();
+  const tintColor = (t) => {
+    const type = strip(t.type);
+    if (type === 'constant') return t.value & 0xffffff;
+    if (type === 'grass' && grassPng) { const temp = Math.min(Math.max(t.temperature ?? 0.5, 0), 1), rain = Math.min(Math.max(t.downfall ?? 1, 0), 1) * temp; const x = Math.trunc((1 - temp) * 255), y = Math.trunc((1 - rain) * 255), i = (y * 256 + x) * 4; return (grassPng.data[i] << 16) | (grassPng.data[i + 1] << 8) | grassPng.data[i + 2]; }
+    if (t.default !== undefined) return t.default & 0xffffff;
+    return -1;
+  };
+  const pick = (node, shift) => {
+    if (!node) return [];
+    const tr = node.transformation && node.transformation.translation ? node.transformation.translation : shift;
+    switch (strip(node.type)) {
+      case 'model': return [{ model: strip(node.model), tints: (node.tints || []).map(tintColor), shift: tr || null }];
+      case 'composite': return node.models.flatMap((m) => pick(m, tr));
+      case 'condition': return pick(node.on_false, tr);
+      case 'select': return pick(node.fallback ?? (node.cases[0] && node.cases[0].model), tr);
+      case 'range_dispatch': return pick(node.fallback ?? (node.entries[0] && node.entries[0].model), tr);
+      case 'special': return [{ model: strip(node.base), tints: [], shift: null, special: strip(node.model.type) }];
+      default: return [];
+    }
+  };
+  const dir = path.join(mc, 'items');
+  for (const f of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
+    if (!f.endsWith('.json')) continue;
+    const id = f.slice(0, -5), parts = pick(readJson(path.join(dir, f)).model, null), d = dump.items[id] || [null, 64, id];
+    for (const p of parts) modelNames.add(p.model);
+    items[id] = { parts, block: d[0], stack: d[1], name: d[2] };
+  }
+}
+for (const n of modelNames) { const r = resolve(n); models[n] = r; for (const e of r.elements) for (const f of Object.values(e.faces)) if (f.tex) texNames.add(f.tex); if (r.particle) texNames.add(r.particle); for (const l of r.layers || []) texNames.add(l); }
+for (const f of fs.readdirSync(path.join(mc, 'textures/block'))) if (f.endsWith('.png')) texNames.add('block/' + f.slice(0, -4));
+
+// ---- atlas: sprites of 16/32/64 px packed on a 16 px grid (first animation frame), plus an animation sheet
+const list = [...texNames].filter((n) => fs.existsSync(path.join(mc, 'textures', n + '.png'))).sort();
+const pngs = list.map((name) => PNG.sync.read(fs.readFileSync(path.join(mc, 'textures', name + '.png'))));
+const metas = list.map((name) => { const p = path.join(mc, 'textures', name + '.png.mcmeta'); return fs.existsSync(p) ? readJson(p) : {}; });
+const sizes = pngs.map((p) => { let s = 16; while (s < p.width && s < 64) s *= 2; return s; });
+// placement: large sprites first, each aligned to its own size
+const cellsNeeded = sizes.reduce((a, s) => a + (s / 16) ** 2, 0);
+let cols = 8; while (cols * cols < cellsNeeded * 1.02) cols += 4;
+cols = Math.ceil(cols / 4) * 4;
+const used = new Set(); const sx = new Array(list.length), sy = new Array(list.length); let rows = 0;
+const order = list.map((_, i) => i).sort((a, b) => sizes[b] - sizes[a] || a - b);
+for (const i of order) {
+  const n = sizes[i] / 16; let placed = false;
+  for (let y = 0; !placed; y += n) for (let x = 0; x + n <= cols && !placed; x += n) {
+    let free = true;
+    for (let dy = 0; dy < n && free; dy++) for (let dx = 0; dx < n; dx++) if (used.has((y + dy) * cols + x + dx)) { free = false; break; }
+    if (!free) continue;
+    for (let dy = 0; dy < n; dy++) for (let dx = 0; dx < n; dx++) used.add((y + dy) * cols + x + dx);
+    sx[i] = x * 16; sy[i] = y * 16; rows = Math.max(rows, y + n); placed = true;
+  }
+}
+rows = Math.ceil(rows / 4) * 4;
+const atlas = new PNG({ width: cols * 16, height: rows * 16 }); atlas.data.fill(0);
+const alpha = [], avg = [], mip = [], bias = [], anims = [];
+let animH = 0, animW = 0;
+list.forEach((name, i) => {
+  const png = pngs[i], S = sizes[i], scale = png.width / S;
+  let zero = false, partial = false, r = 0, g = 0, b = 0, n = 0;
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const s = (Math.min(Math.floor(y * scale), png.height - 1) * png.width + Math.min(Math.floor(x * scale), png.width - 1)) * 4, d = ((sy[i] + y) * atlas.width + sx[i] + x) * 4;
+    for (let k = 0; k < 4; k++) atlas.data[d + k] = png.data[s + k];
+    const a = png.data[s + 3];
+    if (a === 0) zero = true; else if (a < 255) partial = true;
+    if (a > 0) { r += png.data[s]; g += png.data[s + 1]; b += png.data[s + 2]; n++; }
+  }
+  alpha.push(partial ? 2 : zero ? 1 : 0);
+  avg.push(n ? ((Math.round(r / n) << 16) | (Math.round(g / n) << 8) | Math.round(b / n)) : 0);
+  const tm = metas[i].texture || {};
+  mip.push(tm.mipmap_strategy || 'auto'); bias.push(tm.alpha_cutoff_bias || 0);
+  const count = Math.floor(png.height / png.width), am = metas[i].animation;
+  if (am && count > 1) {
+    const frames = (am.frames || Array.from({ length: count }, (_, k) => k)).map((f) => (typeof f === 'number' ? { index: f, time: am.frametime || 1 } : { index: f.index, time: f.time || am.frametime || 1 }));
+    anims.push({ sprite: i, size: S, count, interpolate: !!am.interpolate, frames, y: animH });
+    animH += S; animW = Math.max(animW, count * S);
+  }
+});
+fs.writeFileSync(path.join(out, 'atlas.png'), PNG.sync.write(atlas));
+if (anims.length) {
+  const sheet = new PNG({ width: animW, height: animH }); sheet.data.fill(0);
+  for (const a of anims) {
+    const png = pngs[a.sprite], S = a.size, scale = png.width / S;
+    for (let f = 0; f < a.count; f++) for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const s = ((f * png.width + Math.floor(y * scale)) * png.width + Math.floor(x * scale)) * 4, d = ((a.y + y) * sheet.width + f * S + x) * 4;
+      for (let k = 0; k < 4; k++) sheet.data[d + k] = png.data[s + k];
+    }
+  }
+  fs.writeFileSync(path.join(out, 'anim.png'), PNG.sync.write(sheet));
+}
+fs.writeFileSync(path.join(out, 'assets.json'), JSON.stringify({ atlas: { width: atlas.width, height: atlas.height, names: list, x: sx, y: sy, size: sizes, alpha, avg, mip, bias, anims }, models, blockstates, items, tabs }));
+for (const n of ['grass', 'foliage', 'dry_foliage']) { const p = path.join(mc, 'textures/colormap', n + '.png'); if (fs.existsSync(p)) fs.copyFileSync(p, path.join(out, n + '_colormap.png')); }
+// celestial textures: sun + 8 moon phases in one strip
+{
+  const phases = ['full_moon', 'waning_gibbous', 'third_quarter', 'waning_crescent', 'new_moon', 'waxing_crescent', 'first_quarter', 'waxing_gibbous'];
+  const files = ['sun', ...phases.map((p) => 'moon/' + p)].map((n) => path.join(mc, 'textures/environment/celestial', n + '.png'));
+  if (files.every((f) => fs.existsSync(f))) {
+    const imgs = files.map((f) => PNG.sync.read(fs.readFileSync(f))), S = imgs[0].width;
+    const strip = new PNG({ width: S * imgs.length, height: S }); strip.data.fill(0);
+    imgs.forEach((im, k) => { for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const s = (y * im.width + x) * 4, d = (y * strip.width + k * S + x) * 4; for (let q = 0; q < 4; q++) strip.data[d + q] = im.data[s + q]; } });
+    fs.writeFileSync(path.join(out, 'celestial.png'), PNG.sync.write(strip));
+  }
+  const clouds = path.join(mc, 'textures/environment/clouds.png');
+  if (fs.existsSync(clouds)) fs.copyFileSync(clouds, path.join(out, 'clouds.png'));
+}
+console.log(`assets: blockstates=${Object.keys(blockstates).length} models=${Object.keys(models).length} textures=${list.length} atlas=${atlas.width}x${atlas.height} animated=${anims.length}`);

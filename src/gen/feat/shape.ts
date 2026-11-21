@@ -1,0 +1,345 @@
+// BlockState.updateShape for the game's block classes, shared by world generation (tree and template edges, chunk post-processing)
+// and gameplay (neighbour updates after a block changes). Every handler mirrors the method of the class it is named after;
+// sup() continues with the superclass, exactly like super.updateShape().
+import type { Blocks } from '../../shared/blocks';
+import type { StateInfo } from '../../shared/stateinfo';
+import type { RandomSource } from '../random';
+import type { Rules, Reader } from './rules';
+
+/** scheduled ticks requested by shape updates (ScheduledTickAccess) */
+export interface TickSink {
+  blockTick(x: number, y: number, z: number, delay: number): void;
+  fluidTick(x: number, y: number, z: number, delay: number): void;
+  hasBlockTick?(x: number, y: number, z: number): boolean;
+}
+export interface Writer extends Reader { set(x: number, y: number, z: number, s: number): boolean; }
+interface Ctx { s: number; x: number; y: number; z: number; d: number; ns: number; R: Reader; T: TickSink | null; r: RandomSource | null; }
+type Handler = (c: Ctx, sup: () => number) => number;
+
+const DOWN = 0, UP = 1, AIR = 0;
+const DX = [0, 0, 0, 0, -1, 1], DY = [-1, 1, 0, 0, 0, 0], DZ = [0, 0, -1, 1, 0, 0], OPP = [1, 0, 3, 2, 5, 4];
+const DIRN = ['down', 'up', 'north', 'south', 'west', 'east'];
+const DIR: Record<string, number> = { down: 0, up: 1, north: 2, south: 3, west: 4, east: 5 };
+const HORIZONTAL = [2, 5, 3, 4];
+/** Direction.getClockWise for horizontal directions */
+const CLOCKWISE = [0, 1, 5, 4, 2, 3];
+/** BlockBehaviour.UPDATE_SHAPE_ORDER */
+export const UPDATE_SHAPE_ORDER = [4, 5, 2, 3, 0, 1];
+const WATER_DELAY = 5, LAVA_DELAY = 30;
+
+export class ShapeUpdater {
+  private handlers: Handler[][] = [];
+  private ctxPool: Ctx[] = [];
+  constructor(public blocks: Blocks, public info: StateInfo, public rules: Rules) {
+    const b = blocks, sb = b.stateBlock, fl = info.fluid, rules_ = rules;
+    const tag = (n: string) => rules_.tag(n);
+    const get = (s: number, p: string) => b.get(s, p);
+    const on = (s: number, p: string) => b.get(s, p) === 'true';
+    const surv = (c: Ctx) => rules_.canSurvive(c.s, c.x, c.y, c.z, c.R);
+    const wl = (c: Ctx) => { if (c.T && on(c.s, 'waterlogged')) c.T.fluidTick(c.x, c.y, c.z, WATER_DELAY); };
+    const sturdy = (s: number, dir: number, type = 0) => ((info.sturdy[s] >> (type * 6 + dir)) & 1) === 1;
+    const isA = (s: number, cls: string) => info.isA(b.names[sb[s]], cls);
+    const has = (n: string) => b.has(n);
+    const blk = (n: string) => (has(n) ? b.block(n) : -1);
+    const bamboo = blk('bamboo'), stem = blk('big_dripleaf_stem'), bubble = blk('bubble_column'), hay = blk('hay_block');
+    const facing = (s: number) => DIR[get(s, 'facing')!];
+    const waterlogOnly: Handler = (c, sup) => { wl(c); return sup(); };
+    const downOrAir: Handler = (c, sup) => (c.d === DOWN && !surv(c) ? AIR : sup());
+    const backOrAir: Handler = (c, sup) => (OPP[c.d] === facing(c.s) && !surv(c) ? AIR : sup());
+    const tickIfDead: Handler = (c, sup) => { if (c.T && !surv(c)) c.T.blockTick(c.x, c.y, c.z, 1); return sup(); };
+    const scanForWater = (c: Ctx) => {
+      if (on(c.s, 'waterlogged')) return true;
+      for (let d = 0; d < 6; d++) if ((fl[c.R.get(c.x + DX[d], c.y + DY[d], c.z + DZ[d])] & 3) === 1) return true;
+      return false;
+    };
+    const dieTick = (c: Ctx) => { if (c.T && !scanForWater(c)) c.T.blockTick(c.x, c.y, c.z, 60 + (c.r ? c.r.nextIntB(40) : 0)); };
+    const isException = (s: number) => {
+      const n = b.names[sb[s]];
+      return isA(s, 'LeavesBlock') || n === 'barrier' || n === 'carved_pumpkin' || n === 'jack_o_lantern' || n === 'melon' || n === 'pumpkin' || tag('shulker_boxes')[s] === 1;
+    };
+    const bubbleCanOccupy = (s: number) => sb[s] === bubble || (isA(s, 'LiquidBlock') && rules_.fluidIn(fl[s], 'bubble_column_can_occupy') && (fl[s] & 4) !== 0 && fl[s] >> 4 >= 8);
+    const H: Record<string, Handler> = {
+      // ---------------- plants
+      VegetationBlock: (c, sup) => (!surv(c) ? AIR : sup()),
+      DoublePlantBlock: (c, sup) => {
+        const half = get(c.s, 'half');
+        if (c.d >= 2 || (half === 'lower') !== (c.d === UP) || (sb[c.ns] === sb[c.s] && get(c.ns, 'half') !== half)) return half === 'lower' && c.d === DOWN && !surv(c) ? AIR : sup();
+        return AIR;
+      },
+      SmallDripleafBlock: waterlogOnly,
+      PitcherCropBlock: (c, sup) => (+get(c.s, 'age')! >= 3 ? sup() : surv(c) ? c.s : AIR),
+      SeagrassBlock: (c, sup) => { const r = sup(); if (r !== AIR && c.T) c.T.fluidTick(c.x, c.y, c.z, WATER_DELAY); return r; },
+      SeaPickleBlock: (c, sup) => { if (!surv(c)) return AIR; wl(c); return sup(); },
+      MangrovePropaguleBlock: (c, sup) => { wl(c); return c.d === UP && !surv(c) ? AIR : sup(); },
+      BambooSaplingBlock: (c, sup) => (!surv(c) ? AIR : c.d === UP && sb[c.ns] === bamboo ? b.id('bamboo') : sup()),
+      BambooStalkBlock: (c, sup) => {
+        if (c.T && !surv(c)) c.T.blockTick(c.x, c.y, c.z, 1);
+        return c.d === UP && sb[c.ns] === bamboo && +get(c.ns, 'age')! > +get(c.s, 'age')! ? b.with(c.s, 'age', get(c.s, 'age') === '0' ? '1' : '0') : sup();
+      },
+      FrogspawnBlock: (c, sup) => (!surv(c) ? AIR : sup()),
+      SugarCaneBlock: tickIfDead,
+      CactusBlock: tickIfDead,
+      CocoaBlock: (c, sup) => (c.d === facing(c.s) && !surv(c) ? AIR : sup()),
+      HangingRootsBlock: (c, sup) => { if (c.d === UP && !surv(c)) return AIR; wl(c); return sup(); },
+      SporeBlossomBlock: (c, sup) => (c.d === UP && !surv(c) ? AIR : sup()),
+      HangingMossBlock: (c) => {
+        if (c.T && !surv(c)) c.T.blockTick(c.x, c.y, c.z, 1);
+        return b.with(c.s, 'tip', String(sb[c.R.get(c.x, c.y - 1, c.z)] !== sb[c.s]));
+      },
+      BigDripleafBlock: (c, sup) => {
+        if (c.d === DOWN && !surv(c)) return AIR;
+        wl(c);
+        return c.d === UP && sb[c.ns] === sb[c.s] && stem >= 0 ? b.withPropertiesOf(b.id('big_dripleaf_stem'), c.s) : sup();
+      },
+      BigDripleafStemBlock: (c, sup) => { if (c.T && c.d < 2 && !surv(c)) c.T.blockTick(c.x, c.y, c.z, 1); wl(c); return sup(); },
+      GrowingPlantBodyBlock: (c, sup) => {
+        const bi = sb[c.s], g = rules_.growDir.get(bi), head = rules_.headOf.get(bi);
+        if (g === undefined || head === undefined) return sup();
+        if (c.T && c.d === OPP[g] && !surv(c)) c.T.blockTick(c.x, c.y, c.z, 1);
+        if (c.d === g && sb[c.ns] !== bi && sb[c.ns] !== head) {
+          let h = b.with(b.id(b.names[head]), 'age', String(c.r ? c.r.nextIntB(25) : 0));
+          if (b.hasProp(h, 'berries') && b.hasProp(c.s, 'berries')) h = b.with(h, 'berries', get(c.s, 'berries')!);
+          return h;
+        }
+        if (c.T && rules_.isKelpBlock(bi)) c.T.fluidTick(c.x, c.y, c.z, WATER_DELAY);
+        return sup();
+      },
+      GrowingPlantHeadBlock: (c, sup) => {
+        const bi = sb[c.s], g = rules_.growDir.get(bi), body = rules_.bodyOf.get(bi);
+        if (g === undefined || body === undefined) return sup();
+        const toBody = () => { let s = b.id(b.names[body]); if (b.hasProp(s, 'berries') && b.hasProp(c.s, 'berries')) s = b.with(s, 'berries', get(c.s, 'berries')!); return s; };
+        if (c.d === OPP[g]) {
+          if (!surv(c)) { if (c.T) c.T.blockTick(c.x, c.y, c.z, 1); }
+          else { const n = sb[c.R.get(c.x + DX[g], c.y + DY[g], c.z + DZ[g])]; if (n === bi || n === body) return toBody(); }
+        }
+        if (c.d !== g || (sb[c.ns] !== bi && sb[c.ns] !== body)) { if (c.T && rules_.isKelpBlock(bi)) c.T.fluidTick(c.x, c.y, c.z, WATER_DELAY); return sup(); }
+        return toBody();
+      },
+      LeavesBlock: (c) => {
+        wl(c);
+        const dist = (tag('prevents_nearby_leaf_decay')[c.ns] ? 0 : b.hasProp(c.ns, 'distance') ? +get(c.ns, 'distance')! : 7) + 1;
+        if (c.T && (dist !== 1 || +get(c.s, 'distance')! !== dist)) c.T.blockTick(c.x, c.y, c.z, 1);
+        return c.s;
+      },
+      MangroveRootsBlock: waterlogOnly,
+      VineBlock: (c, sup) => {
+        if (c.d === DOWN) return sup();
+        const u = this.vineState(c.s, c.x, c.y, c.z, c.R);
+        for (let d = 1; d < 6; d++) if (on(u, DIRN[d])) return u;
+        return AIR;
+      },
+      MultifaceBlock: (c) => {
+        wl(c);
+        let any = false; for (let d = 0; d < 6; d++) if (on(c.s, DIRN[d])) { any = true; break; }
+        if (!any) return AIR;
+        if (!on(c.s, DIRN[c.d]) || rules_.multifaceAttach(c.ns, c.d)) return c.s;
+        const n = b.with(c.s, DIRN[c.d], 'false');
+        for (let d = 0; d < 6; d++) if (on(n, DIRN[d])) return n;
+        return AIR;
+      },
+      MossyCarpetBlock: (c) => {
+        if (!surv(c)) return AIR;
+        const u = this.mossyCarpetState(c.s, c.x, c.y, c.z, c.R, false);
+        if (on(u, 'bottom')) return u;
+        for (const d of HORIZONTAL) if (get(u, DIRN[d]) !== 'none') return u;
+        return AIR;
+      },
+      CarpetBlock: (c, sup) => (!surv(c) ? AIR : sup()),
+      SnowLayerBlock: (c, sup) => (!surv(c) ? AIR : sup()),
+      SnowyBlock: (c, sup) => (c.d === UP ? b.with(c.s, 'snowy', String(tag('snow')[c.ns] === 1)) : sup()),
+      HugeMushroomBlock: (c, sup) => (sb[c.ns] === sb[c.s] ? b.with(c.s, DIRN[c.d], 'false') : sup()),
+      ShelfMushroomBlock: (c, sup) => (c.d === OPP[facing(c.s)] && !surv(c) ? AIR : sup()),
+      AmethystClusterBlock: (c, sup) => { wl(c); return c.d === OPP[facing(c.s)] && !surv(c) ? AIR : sup(); },
+      // ---------------- corals
+      CoralBlock: (c, sup) => {
+        let water = false; for (let d = 0; d < 6; d++) if ((fl[c.R.get(c.x + DX[d], c.y + DY[d], c.z + DZ[d])] & 3) === 1) { water = true; break; }
+        if (c.T && !water) c.T.blockTick(c.x, c.y, c.z, 60 + (c.r ? c.r.nextIntB(40) : 0));
+        return sup();
+      },
+      BaseCoralPlantTypeBlock: (c, sup) => { wl(c); return c.d === DOWN && !surv(c) ? AIR : sup(); },
+      CoralPlantBlock: (c, sup) => { if (c.d === DOWN && !surv(c)) return AIR; dieTick(c); wl(c); return sup(); },
+      CoralFanBlock: (c, sup) => { if (c.d === DOWN && !surv(c)) return AIR; dieTick(c); wl(c); return sup(); },
+      BaseCoralWallFanBlock: (c) => { wl(c); return OPP[c.d] === facing(c.s) && !surv(c) ? AIR : c.s; },
+      CoralWallFanBlock: (c, sup) => { if (OPP[c.d] === facing(c.s) && !surv(c)) return AIR; wl(c); dieTick(c); return sup(); },
+      // ---------------- fluids and falling blocks
+      LiquidBlock: (c, sup) => {
+        const f0 = fl[c.s], f1 = fl[c.ns];
+        if (c.T) {
+          if ((f0 & 4) !== 0 || ((f1 & 3) !== 0 && (f1 & 4) !== 0)) c.T.fluidTick(c.x, c.y, c.z, (f0 & 3) === 2 ? LAVA_DELAY : WATER_DELAY);
+          if (c.d === DOWN && rules_.fluidIn(f0, 'bubble_column_can_occupy') && (f0 & 4) !== 0 && f0 >> 4 >= 8 && (tag('enables_bubble_column_drag_down')[c.ns] || tag('enables_bubble_column_push_up')[c.ns])) c.T.blockTick(c.x, c.y, c.z, 20);
+        }
+        return sup();
+      },
+      BubbleColumnBlock: (c, sup) => {
+        if (c.T) {
+          c.T.fluidTick(c.x, c.y, c.z, WATER_DELAY);
+          if (!surv(c) || c.d === DOWN || (c.d === UP && sb[c.ns] !== sb[c.s] && bubbleCanOccupy(c.ns))) c.T.blockTick(c.x, c.y, c.z, 5);
+        }
+        return sup();
+      },
+      FallingBlock: (c, sup) => { if (c.T) c.T.blockTick(c.x, c.y, c.z, 2); return sup(); },
+      ConcretePowderBlock: (c, sup) => {
+        for (let d = 0; d < 6; d++) {
+          if (d === DOWN && (fl[c.R.get(c.x, c.y, c.z)] & 3) !== 1) continue;
+          const n = c.R.get(c.x + DX[d], c.y + DY[d], c.z + DZ[d]);
+          if ((fl[n] & 3) === 1 && !sturdy(n, OPP[d])) return b.id(b.names[sb[c.s]].replace('_powder', ''));
+        }
+        return sup();
+      },
+      BrushableBlock: (c, sup) => { if (c.T) c.T.blockTick(c.x, c.y, c.z, 2); return sup(); },
+      CreakingHeartBlock: (c, sup) => { if (c.T) c.T.blockTick(c.x, c.y, c.z, 1); return sup(); },
+      SpeleothemBlock: (c) => {
+        wl(c);
+        if (c.d >= 2) return c.s;
+        const tip = get(c.s, 'vertical_direction') === 'up' ? UP : DOWN;
+        if (tip === DOWN && c.T && c.T.hasBlockTick && c.T.hasBlockTick(c.x, c.y, c.z)) return c.s;
+        if (c.d === OPP[tip] && !surv(c)) { if (c.T) c.T.blockTick(c.x, c.y, c.z, tip === DOWN ? 2 : 1); return c.s; }
+        return b.with(c.s, 'thickness', this.speleothemThickness(c.R, sb[c.s], c.x, c.y, c.z, tip, get(c.s, 'thickness') === 'tip_merge'));
+      },
+      PotentSulfurBlock: (c) => {
+        const above = fl[c.R.get(c.x, c.y + 1, c.z)];
+        if ((above & 7) !== 5) return b.with(c.s, 'potent_sulfur_state', 'dry');
+        const below = c.R.get(c.x, c.y - 1, c.z), bf = fl[below], srcIfFluid = (bf & 3) === 0 || (bf & 4) !== 0;
+        if (tag('causes_continuous_geyser_eruptions')[below] && srcIfFluid) return b.with(c.s, 'potent_sulfur_state', 'continuous');
+        if (tag('causes_periodic_geyser_eruptions')[below] && srcIfFluid) return get(c.s, 'potent_sulfur_state') === 'erupting' ? c.s : b.with(c.s, 'potent_sulfur_state', 'dormant');
+        return b.with(c.s, 'potent_sulfur_state', 'wet');
+      },
+      // ---------------- attached blocks
+      BaseTorchBlock: downOrAir,
+      WallTorchBlock: (c) => (OPP[c.d] === facing(c.s) && !surv(c) ? AIR : c.s),
+      RedstoneWallTorchBlock: (c) => (OPP[c.d] === facing(c.s) && !surv(c) ? AIR : c.s),
+      LadderBlock: (c, sup) => { if (OPP[c.d] === facing(c.s) && !surv(c)) return AIR; wl(c); return sup(); },
+      LanternBlock: (c, sup) => { wl(c); return c.d === (on(c.s, 'hanging') ? UP : DOWN) && !surv(c) ? AIR : sup(); },
+      StandingSignBlock: downOrAir, BannerBlock: downOrAir, BasePressurePlateBlock: downOrAir, CakeBlock: downOrAir, CandleCakeBlock: downOrAir, FlowerPotBlock: downOrAir,
+      WallSignBlock: backOrAir, TripWireHookBlock: backOrAir,
+      WallBannerBlock: (c, sup) => (c.d === OPP[facing(c.s)] && !surv(c) ? AIR : sup()),
+      CeilingHangingSignBlock: (c, sup) => (c.d === UP && !surv(c) ? AIR : sup()),
+      WallHangingSignBlock: (c, sup) => (c.d >= 2 && CLOCKWISE[facing(c.s)] >> 1 === c.d >> 1 && !surv(c) ? AIR : sup()),
+      FaceAttachedHorizontalDirectionalBlock: (c, sup) => {
+        const face = get(c.s, 'face'), connected = face === 'ceiling' ? DOWN : face === 'floor' ? UP : facing(c.s);
+        return OPP[connected] === c.d && !surv(c) ? AIR : sup();
+      },
+      FarmlandBlock: (c, sup) => { if (c.T && c.d === UP && !surv(c)) c.T.blockTick(c.x, c.y, c.z, 1); return sup(); },
+      PathBlock: (c, sup) => { if (c.T && c.d === UP && !surv(c)) c.T.blockTick(c.x, c.y, c.z, 1); return sup(); },
+      ScaffoldingBlock: (c) => { wl(c); if (c.T) c.T.blockTick(c.x, c.y, c.z, 1); return c.s; },
+      CampfireBlock: (c, sup) => { wl(c); return c.d === DOWN ? b.with(c.s, 'signal_fire', String(sb[c.ns] === hay)) : sup(); },
+      // ---------------- connecting blocks
+      FenceBlock: (c, sup) => {
+        wl(c);
+        if (c.d < 2) return sup();
+        const wooden = tag('wooden_fences'), same = tag('fences')[c.ns] === 1 && wooden[c.ns] === wooden[c.s];
+        const gate = isA(c.ns, 'FenceGateBlock') && CLOCKWISE[facing(c.ns)] >> 1 === OPP[c.d] >> 1;
+        return b.with(c.s, DIRN[c.d], String((!isException(c.ns) && sturdy(c.ns, OPP[c.d])) || same || gate));
+      },
+      IronBarsBlock: (c, sup) => {
+        wl(c);
+        if (c.d < 2) return sup();
+        return b.with(c.s, DIRN[c.d], String((!isException(c.ns) && sturdy(c.ns, OPP[c.d])) || isA(c.ns, 'IronBarsBlock') || tag('walls')[c.ns] === 1));
+      },
+      FenceGateBlock: (c, sup) => {
+        if (CLOCKWISE[facing(c.s)] >> 1 !== c.d >> 1 || c.d < 2) return sup();
+        const o = OPP[c.d], other = c.R.get(c.x + DX[o], c.y, c.z + DZ[o]);
+        return b.with(c.s, 'in_wall', String(tag('walls')[c.ns] === 1 || tag('walls')[other] === 1));
+      },
+      DoorBlock: (c, sup) => {
+        const half = get(c.s, 'half');
+        if (c.d >= 2 || (half === 'lower') !== (c.d === UP)) return half === 'lower' && c.d === DOWN && !surv(c) ? AIR : sup();
+        return isA(c.ns, 'DoorBlock') && get(c.ns, 'half') !== half ? b.with(c.ns, 'half', half!) : AIR;
+      },
+      AbstractBedBlock: (c, sup) => {
+        const part = get(c.s, 'part'), f = facing(c.s), nd = part === 'foot' ? f : OPP[f];
+        if (c.d !== nd) return sup();
+        return sb[c.ns] === sb[c.s] && get(c.ns, 'part') !== part ? b.with(c.s, 'occupied', get(c.ns, 'occupied')!) : AIR;
+      },
+      // ---------------- blocks that only keep their water flowing
+      BarrierBlock: waterlogOnly, BaseRailBlock: waterlogOnly, CandleBlock: waterlogOnly, ChainBlock: waterlogOnly, ConduitBlock: waterlogOnly, CopperGolemStatueBlock: waterlogOnly,
+      DecoratedPotBlock: waterlogOnly, DriedGhastBlock: waterlogOnly, EnderChestBlock: waterlogOnly, HeavyCoreBlock: waterlogOnly, LightBlock: waterlogOnly, LightningRodBlock: waterlogOnly,
+      SculkSensorBlock: waterlogOnly, SculkShriekerBlock: waterlogOnly, ShelfBlock: waterlogOnly, SignBlock: waterlogOnly, SlabBlock: waterlogOnly, TrapDoorBlock: waterlogOnly,
+      WaterloggedTransparentBlock: waterlogOnly, ChestBlock: waterlogOnly, StairBlock: waterlogOnly, WallBlock: waterlogOnly,
+    };
+    for (let i = 0; i < b.names.length; i++) {
+      const cls = info.blockData.get(b.names[i])?.cls ?? [];
+      this.handlers.push(cls.filter((c) => H[c] !== undefined).map((c) => H[c]));
+    }
+  }
+  /** VineBlock.getUpdatedState: drops the faces that lost their support */
+  vineState(s: number, x: number, y: number, z: number, R: Reader): number {
+    const b = this.blocks, sb = b.stateBlock, vine = sb[s]; let above = -1;
+    if (b.get(s, 'up') === 'true') s = b.with(s, 'up', String(this.rules.multifaceAttach(R.get(x, y + 1, z), DOWN)));
+    for (const d of HORIZONTAL) {
+      const prop = DIRN[d];
+      if (b.get(s, prop) !== 'true') continue;
+      let can = this.rules.multifaceAttach(R.get(x + DX[d], y, z + DZ[d]), d);
+      if (!can) { if (above < 0) above = R.get(x, y + 1, z); can = sb[above] === vine && b.get(above, prop) === 'true'; }
+      s = b.with(s, prop, String(can));
+    }
+    return s;
+  }
+  /** MossyCarpetBlock.getUpdatedState */
+  mossyCarpetState(s: number, x: number, y: number, z: number, R: Reader, createSides: boolean): number {
+    const b = this.blocks, carpet = b.stateBlock[s], base = b.get(s, 'bottom') === 'true';
+    createSides = createSides || base;
+    let above = -1, below = -1;
+    for (const d of HORIZONTAL) {
+      const prop = DIRN[d];
+      let side = this.rules.multifaceAttach(R.get(x + DX[d], y, z + DZ[d]), d) ? (createSides ? 'low' : b.get(s, prop)!) : 'none';
+      if (side === 'low') {
+        if (above < 0) above = R.get(x, y + 1, z);
+        if (b.stateBlock[above] === carpet && b.get(above, prop) !== 'none' && b.get(above, 'bottom') !== 'true') side = 'tall';
+        if (!base) { if (below < 0) below = R.get(x, y - 1, z); if (b.stateBlock[below] === carpet && b.get(below, prop) === 'none') side = 'none'; }
+      }
+      s = b.with(s, prop, side);
+    }
+    return s;
+  }
+  /** SpeleothemBlock.calculateSpeleothemThickness */
+  speleothemThickness(R: Reader, block: number, x: number, y: number, z: number, tip: number, merge: boolean): string {
+    const b = this.blocks, sb = b.stateBlock, spel = this.rules.tag('speleothems'), dirName = (d: number) => (d === UP ? 'up' : 'down');
+    const withDir = (s: number, d: number) => spel[s] === 1 && b.get(s, 'vertical_direction') === dirName(d);
+    const base = OPP[tip], front = R.get(x, y + DY[tip], z);
+    if (withDir(front, base) && sb[front] === block) return !merge && b.get(front, 'thickness') !== 'tip_merge' ? 'tip' : 'tip_merge';
+    if (!withDir(front, tip)) return 'tip';
+    const ft = b.get(front, 'thickness');
+    if (ft !== 'tip' && ft !== 'tip_merge') return !withDir(R.get(x, y + DY[base], z), tip) ? 'base' : 'middle';
+    return 'frustum';
+  }
+
+  /** BlockState.updateShape: the state the block at (x, y, z) turns into after the neighbour in direction d became ns */
+  update(s: number, x: number, y: number, z: number, d: number, ns: number, R: Reader, T: TickSink | null, r: RandomSource | null): number {
+    const hs = this.handlers[this.blocks.stateBlock[s]];
+    if (hs.length === 0) return s;
+    const c = this.ctxPool.pop() ?? ({} as Ctx);
+    c.s = s; c.x = x; c.y = y; c.z = z; c.d = d; c.ns = ns; c.R = R; c.T = T; c.r = r;
+    const out = this.run(hs, 0, c);
+    this.ctxPool.push(c);
+    return out;
+  }
+  private run(hs: Handler[], i: number, c: Ctx): number { return i >= hs.length ? c.s : hs[i](c, () => this.run(hs, i + 1, c)); }
+  /** Block.updateFromNeighbourShapes */
+  fromNeighbours(s: number, x: number, y: number, z: number, R: Reader, T: TickSink | null, r: RandomSource | null): number {
+    if (this.handlers[this.blocks.stateBlock[s]].length === 0) return s;
+    for (const d of UPDATE_SHAPE_ORDER) s = this.update(s, x, y, z, d, R.get(x + DX[d], y + DY[d], z + DZ[d]), R, T, r);
+    return s;
+  }
+  /**
+   * StructureTemplate.updateShapeAtEdge: for every face between a filled cell of the shape and an empty one, both blocks get a
+   * shape update. shape is indexed ((x * sy) + y) * sz + z; the faces are visited in DiscreteVoxelShape.forAllFaces order.
+   */
+  updateShapeAtEdge(W: Writer, T: TickSink | null, r: RandomSource | null, shape: Uint8Array, sx: number, sy: number, sz: number, x0: number, y0: number, z0: number) {
+    const full = (x: number, y: number, z: number) => shape[(x * sy + y) * sz + z] === 1;
+    const face = (dir: number, x: number, y: number, z: number) => {
+      const px = x0 + x, py = y0 + y, pz = z0 + z, nx = px + DX[dir], ny = py + DY[dir], nz = pz + DZ[dir];
+      const state = W.get(px, py, pz), neighbour = W.get(nx, ny, nz);
+      const ns = this.update(state, px, py, pz, dir, neighbour, W, T, r);
+      if (ns !== state) W.set(px, py, pz, ns);
+      const nn = this.update(neighbour, nx, ny, nz, OPP[dir], ns, W, T, r);
+      if (nn !== neighbour) W.set(nx, ny, nz, nn);
+    };
+    // z faces: a = x, b = y, c = z
+    for (let x = 0; x < sx; x++) for (let y = 0; y < sy; y++) { let last = false; for (let z = 0; z <= sz; z++) { const f = z !== sz && full(x, y, z); if (!last && f) face(2, x, y, z); if (last && !f) face(3, x, y, z - 1); last = f; } }
+    // y faces: a = z, b = x, c = y
+    for (let z = 0; z < sz; z++) for (let x = 0; x < sx; x++) { let last = false; for (let y = 0; y <= sy; y++) { const f = y !== sy && full(x, y, z); if (!last && f) face(0, x, y, z); if (last && !f) face(1, x, y - 1, z); last = f; } }
+    // x faces: a = y, b = z, c = x
+    for (let y = 0; y < sy; y++) for (let z = 0; z < sz; z++) { let last = false; for (let x = 0; x <= sx; x++) { const f = x !== sx && full(x, y, z); if (!last && f) face(4, x, y, z); if (last && !f) face(5, x - 1, y, z); last = f; } }
+  }
+}

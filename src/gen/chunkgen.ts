@@ -1,0 +1,254 @@
+// Terrain generation for one chunk: biomes, noise fill with aquifers, surface (material rules), carvers.
+import { RandomState, WorldgenBundle, nsId } from './state';
+import { SamplerContext, EMPTY_UNCACHED, Volume, DF, Sampler, release } from './density';
+import { Aquifer, Bound, FluidPicker } from './aquifer';
+import { BiomeSource, BiomeZoom } from './climate';
+import { MaterialSystem, ChunkLike, GenContext, StateTables } from './material';
+import { CarvingMask, Carver, makeCarver } from './carver';
+import { LegacyRandom, WorldgenRandom } from './random';
+import { obfuscateSeed } from './num';
+import type { BiomeClimate } from './biomeinfo';
+import { Blocks } from '../shared/blocks';
+
+export const MIN_Y = -64, HEIGHT = 384, SECTIONS = 24;
+const QY = HEIGHT >> 2; // 96 quart layers
+
+export class ProtoChunk implements ChunkLike {
+  blocks = new Uint16Array(16 * HEIGHT * 16);
+  wsWG = new Int16Array(256).fill(MIN_Y); ofWG = new Int16Array(256).fill(MIN_Y);
+  post: number[] = [];
+  private nonAir = new Int32Array(SECTIONS);
+  constructor(public cx: number, public cz: number, private st: StateTables, private motion: Uint8Array) {}
+  get(x: number, y: number, z: number): number { return this.blocks[((y - MIN_Y) * 16 + z) * 16 + x]; }
+  private upd(map: Int16Array, opaque: boolean, x: number, y: number, z: number, pred: (s: number) => boolean) {
+    const i = z * 16 + x, first = map[i];
+    if (y <= first - 2) return;
+    if (opaque) { if (y >= first) map[i] = y + 1; }
+    else if (first - 1 === y) {
+      for (let yy = y - 1; yy >= MIN_Y; yy--) if (pred(this.get(x, yy, z))) { map[i] = yy + 1; return; }
+      map[i] = MIN_Y;
+    }
+  }
+  private notAir = (s: number) => !this.st.air[s];
+  private isMotion = (s: number) => this.motion[s] === 1;
+  set(x: number, y: number, z: number, state: number): void {
+    if (y < MIN_Y || y >= MIN_Y + HEIGHT) return;
+    const i = ((y - MIN_Y) * 16 + z) * 16 + x, old = this.blocks[i], sec = (y - MIN_Y) >> 4;
+    if (this.nonAir[sec] === 0 && state === 0) return;
+    this.blocks[i] = state;
+    this.nonAir[sec] += (this.st.air[state] ? 0 : 1) - (this.st.air[old] ? 0 : 1);
+    this.upd(this.ofWG, this.motion[state] === 1, x, y, z, this.isMotion);
+    this.upd(this.wsWG, !this.st.air[state], x, y, z, this.notAir);
+  }
+  surfaceWG(x: number, z: number): number { return this.wsWG[z * 16 + x] - 1; }
+  markPost(x: number, y: number, z: number) { this.post.push(((y - MIN_Y) * 16 + z) * 16 + x); }
+  highestFilledSection(): number { for (let i = SECTIONS - 1; i >= 0; i--) if (this.nonAir[i] > 0) return i; return -1; }
+}
+
+export interface TerrainResult {
+  blocks: Uint16Array; biomes: Uint8Array; post: Int32Array;
+  /** worldgen heightmaps after carving (first available y): WORLD_SURFACE_WG, OCEAN_FLOOR_WG */
+  wsWG: Int16Array; ofWG: Int16Array;
+  /** final heightmaps (first available y): WORLD_SURFACE, OCEAN_FLOOR, MOTION_BLOCKING, MOTION_BLOCKING_NO_LEAVES */
+  heightmaps: Int16Array[];
+}
+
+export class TerrainGenerator {
+  rs: RandomState; blocks: Blocks; st: StateTables; source: BiomeSource; zoom: BiomeZoom; material: MaterialSystem;
+  biomeNames: string[]; climates: BiomeClimate[];
+  private motion: Uint8Array; private motionNoLeaves: Uint8Array; private uncarvable: Uint8Array;
+  private finalDensity: Sampler; private climateS: Sampler[]; private aqFns: Record<string, Sampler>;
+  private biomeCache = new Map<number, Uint8Array>(); private carverCache = new Map<number, Carver[]>(); private carvers = new Map<string, Carver>();
+  private gen: GenContext; private picker: FluidPicker; private lava: number; private water: number; private defaultBlock: number;
+  private grass: number; private mycelium: number; private dirt: number;
+
+  constructor(public data: WorldgenBundle, blocks: Blocks, public seed: bigint) {
+    this.blocks = blocks; this.rs = new RandomState(data, seed);
+    const s = data.settings, r = s.noise_router, rs = this.rs;
+    this.gen = { minY: s.noise.min_y, height: s.noise.height, seaLevel: s.sea_level };
+    if (!data.biomeParams) throw new Error('biome parameter table missing (run setup with the server jar)');
+    this.source = new BiomeSource(data.biomeParams);
+    this.biomeNames = this.source.names;
+    this.climates = this.biomeNames.map((n) => { const b = data.biomes[n] ?? {}; return { temperature: b.temperature ?? 0.5, frozen: b.temperature_modifier === 'frozen' }; });
+    this.zoom = new BiomeZoom(obfuscateSeed(seed));
+    // state tables
+    const air = blocks.stateSet(['air', 'cave_air', 'void_air']);
+    const fluid = new Uint8Array(blocks.stateCount);
+    for (let i = 0; i < blocks.names.length; i++) {
+      const n = blocks.names[i], count = blocks.count(i), base = blocks.base[i];
+      const always = n === 'water' || n === 'lava' || n === 'bubble_column' || n === 'kelp' || n === 'kelp_plant' || n === 'seagrass' || n === 'tall_seagrass';
+      for (let k = 0; k < count; k++) if (always || blocks.get(base + k, 'waterlogged') === 'true') fluid[base + k] = 1;
+    }
+    this.st = { air, fluid };
+    const tag = (k: string) => blocks.stateSet(data.blockTags['minecraft:' + k] ?? []);
+    this.motion = tag('blocks_motion_in_heightmap'); this.motionNoLeaves = tag('blocks_motion_in_heightmap_no_leaves'); this.uncarvable = tag('uncarvable');
+    this.lava = blocks.id('lava'); this.water = blocks.id('water'); this.defaultBlock = blocks.parse(s.default_block);
+    this.grass = blocks.id('grass_block'); this.mycelium = blocks.id('mycelium'); this.dirt = blocks.id('dirt');
+    const sea = s.sea_level, defFluid = blocks.parse(s.default_fluid);
+    const lavaStatus = { level: -54, type: this.lava }, seaStatus = { level: sea, type: defFluid }, cut = Math.min(-54, sea);
+    this.picker = (y) => (y < cut ? lavaStatus : seaStatus);
+    this.material = new MaterialSystem(rs, blocks, this.st, sea, this.biomeNames, this.climates);
+    this.finalDensity = rs.sampler(r.final_density);
+    this.climateS = [r.temperature, r.vegetation, r.continents, r.erosion, r.depth, r.ridges].map((d) => rs.sampler(d));
+    const a = s.aquifers;
+    this.aqFns = a ? { barrier: rs.sampler(a.barrier), floodedness: rs.sampler(a.fluid_level_floodedness), spread: rs.sampler(a.fluid_level_spread), lava: rs.sampler(a.lava), exclusion: rs.sampler(a.exclusion), surfaceLevel: rs.sampler(a.surface_level) } : {};
+  }
+
+  // ---------------- biomes
+  private ckey(cx: number, cz: number) { return (cx + 2097152) * 4194304 + (cz + 2097152); }
+  /** stored chunk biomes: index iy + (ix + iz * 4) * 96 (quart coords local to the chunk) */
+  chunkBiomes(cx: number, cz: number): Uint8Array {
+    const k = this.ckey(cx, cz); let b = this.biomeCache.get(k);
+    if (b) return b;
+    const vol = new Volume(4, QY, 4, cx << 4, MIN_Y, cz << 4, 4, 4, 4), ctx = new SamplerContext(true);
+    const bufs = this.climateS.map((s) => { const o = new Float32Array(vol.size); s.sampleVolume(ctx, o, vol); return o; });
+    ctx.dispose();
+    b = new Uint8Array(vol.size);
+    // query order of fillBiomesFromNoise: sections ascending, then x, y, z
+    for (let sec = 0; sec < SECTIONS; sec++) for (let x = 0; x < 4; x++) for (let y = 0; y < 4; y++) for (let z = 0; z < 4; z++) {
+      const i = vol.index(x, sec * 4 + y, z);
+      b[i] = this.source.find(bufs[0][i], bufs[1][i], bufs[2][i], bufs[3][i], bufs[4][i], bufs[5][i]);
+    }
+    if (this.biomeCache.size > 600) { let n = 0; for (const key of this.biomeCache.keys()) { this.biomeCache.delete(key); if (++n > 200) break; } }
+    this.biomeCache.set(k, b);
+    return b;
+  }
+  storedBiome(qx: number, qy: number, qz: number): number {
+    const b = this.chunkBiomes(qx >> 2, qz >> 2);
+    const y = Math.min(Math.max(qy, MIN_Y >> 2), (MIN_Y >> 2) + QY - 1) - (MIN_Y >> 2);
+    return b[y + ((qx & 3) + (qz & 3) * 4) * QY];
+  }
+  uncachedBiome(qx: number, qy: number, qz: number): number {
+    const x = qx << 2, y = qy << 2, z = qz << 2, s = this.climateS, c = EMPTY_UNCACHED;
+    return this.source.find(s[0].sampleValue(c, x, y, z), s[1].sampleValue(c, x, y, z), s[2].sampleValue(c, x, y, z), s[3].sampleValue(c, x, y, z), s[4].sampleValue(c, x, y, z), s[5].sampleValue(c, x, y, z));
+  }
+  /** BiomeManager.getBiome over stored chunk biomes */
+  biomeAt = (x: number, y: number, z: number): number => { const zm = this.zoom; zm.locate(x, y, z); return this.storedBiome(zm.qx, zm.qy, zm.qz); };
+  private biomeAtUncached = (x: number, y: number, z: number): number => { const zm = this.zoom; zm.locate(x, y, z); return this.uncachedBiome(zm.qx, zm.qy, zm.qz); };
+
+  private carversFor(sx: number, sz: number): Carver[] {
+    const k = this.ckey(sx, sz); let l = this.carverCache.get(k);
+    if (l) return l;
+    const biome = this.biomeNames[this.uncachedBiome((sx << 4) >> 2, 0, (sz << 4) >> 2)];
+    let list = this.data.biomes[biome]?.carvers ?? [];
+    if (typeof list === 'string') list = list.startsWith('#') ? [] : [list];
+    l = (list as string[]).map((id) => { id = nsId(id); let c = this.carvers.get(id); if (!c) { c = makeCarver(this.data.carvers[id]); this.carvers.set(id, c); } return c; });
+    if (this.carverCache.size > 4000) this.carverCache.clear();
+    this.carverCache.set(k, l);
+    return l;
+  }
+
+  // ---------------- world spawn (NoiseSpawnFinder)
+  findSpawn(): [number, number] {
+    const targets: { s: Sampler; min: bigint; max: bigint }[][] = (this.data.settings.spawn_target ?? []).map((pt: Record<string, number | number[]>) =>
+      Object.entries(pt).map(([k, v]) => { const a = Array.isArray(v) ? v : [v, v]; return { s: this.rs.sampler(k), min: BigInt(Math.trunc(Math.fround(Math.fround(a[0]) * 10000))), max: BigInt(Math.trunc(Math.fround(Math.fround(a[1]) * 10000))) }; }));
+    const fit = (bx: number, bz: number): bigint => {
+      const qx = (bx >> 2) << 2, qz = (bz >> 2) << 2; let min = (1n << 63n) - 1n;
+      for (const pt of targets) {
+        let f = 0n;
+        for (const p of pt) { const v = BigInt(Math.trunc(Math.fround(p.s.sampleValue(EMPTY_UNCACHED, qx, 0, qz) * 10000))); const above = v - p.max, below = p.min - v, d = above > 0n ? above : below > 0n ? below : 0n; f += d * d; }
+        if (f < min) min = f;
+      }
+      return min * 4194304n + BigInt(bx * bx + bz * bz);
+    };
+    let rx = 0, rz = 0, rf = fit(0, 0);
+    const radial = (maxR: number, inc: number) => {
+      let angle = 0, radius = inc; const ox = rx, oz = rz;
+      while (radius <= maxR) {
+        const x = ox + Math.trunc(Math.sin(angle) * radius), z = oz + Math.trunc(Math.cos(angle) * radius), f = fit(x, z);
+        if (f < rf) { rf = f; rx = x; rz = z; }
+        angle = Math.fround(angle + Math.fround(inc / radius));
+        if (angle > Math.PI * 2) { angle = 0; radius = Math.fround(radius + inc); }
+      }
+    };
+    radial(2048, 512); radial(512, 32);
+    return [rx, rz];
+  }
+
+  // ---------------- terrain
+  generate(cx: number, cz: number, stages = 3): TerrainResult {
+    const rs = this.rs, st = this.st;
+    const biomes = this.chunkBiomes(cx, cz);
+    const possible = new Set<number>();
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) { const b = this.chunkBiomes(cx + dx, cz + dz); for (let i = 0; i < b.length; i++) possible.add(b[i]); }
+    const chunk = new ProtoChunk(cx, cz, st, this.motion);
+    const ctx = new SamplerContext(true);
+    const vol = new Volume(16, this.gen.height, 16, cx << 4, this.gen.minY, cz << 4);
+    const bound = (s: Sampler) => new Bound(s, ctx);
+    const samplers = (fn: DF) => new Bound(rs.compiler.getSampler(fn), ctx);
+    const q = this.aqFns;
+    const aquifer = new Aquifer({ barrier: bound(q.barrier), floodedness: bound(q.floodedness), spread: bound(q.spread), lava: bound(q.lava), exclusion: bound(q.exclusion), surfaceLevel: bound(q.surfaceLevel) },
+      rs.factory('minecraft:aquifer'), vol, this.picker, this.lava, this.water);
+    // doFill
+    const dens = bound(this.finalDensity).volume(vol);
+    const def = this.defaultBlock, blocks = chunk.blocks;
+    for (let z = 0; z < 16; z++) { const bz = vol.minZ + z;
+      for (let x = 0; x < 16; x++) { const bx = vol.minX + x;
+        for (let y = vol.sizeY - 1; y >= 0; y--) {
+          const by = vol.minY + y;
+          let s = aquifer.computeSubstance(bx, by, bz, dens[vol.index(x, y, z)]);
+          if (s < 0) s = def;
+          if (s !== 0) { chunk.set(x, by, z, s); if (aquifer.shouldScheduleFluidUpdate && st.fluid[s]) chunk.markPost(x, by, z); }
+        }
+      }
+    }
+    release(dens);
+    if (stages >= 2) this.material.buildSurface(chunk, vol, samplers, this.biomeAt, this.gen, possible);
+    if (stages >= 3) this.carve(chunk, aquifer, samplers, cx, cz);
+    ctx.dispose();
+    void blocks;
+    return { blocks: chunk.blocks, biomes, post: Int32Array.from(chunk.post), wsWG: chunk.wsWG, ofWG: chunk.ofWG, heightmaps: this.primeHeightmaps(chunk.blocks) };
+  }
+
+  private carve(chunk: ProtoChunk, aquifer: Aquifer, samplers: (fn: DF) => Bound, cx: number, cz: number) {
+    const g = this.gen, random = new WorldgenRandom(new LegacyRandom(0n));
+    const mask = new CarvingMask(g.minY + 1, g.minY + g.height - 1 - 7);
+    for (let dx = -8; dx <= 8; dx++) for (let dz = -8; dz <= 8; dz++) {
+      const sx = cx + dx, sz = cz + dz, list = this.carversFor(sx, sz);
+      for (let i = 0; i < list.length; i++) {
+        random.setLargeFeatureSeed(this.seed + BigInt(i), sx, sz);
+        if (list[i].isStartChunk(random)) list[i].carve(g, random, cx, cz, sx, sz, mask);
+      }
+    }
+    if (!mask.any) return;
+    const st = this.st, minX = cx << 4, minZ = cz << 4;
+    mask.visit((x, z, bottomY, topY) => {
+      let hasGrass = false; const wx = minX + x, wz = minZ + z;
+      for (let y = topY; y >= bottomY; y--) {
+        const cur = chunk.get(x, y, z);
+        if (this.uncarvable[cur]) continue;
+        if (cur === this.grass || cur === this.mycelium) hasGrass = true;
+        const s = aquifer.computeSubstance(wx, y, wz, 0.0);
+        if (s < 0) continue;
+        chunk.set(x, y, z, s);
+        if (aquifer.shouldScheduleFluidUpdate && st.fluid[s]) chunk.markPost(x, y, z);
+        if (hasGrass && y - 1 >= MIN_Y && chunk.get(x, y - 1, z) === this.dirt) {
+          const top = this.material.topMaterial(chunk, samplers, this.biomeAtUncached, g, x, y - 1, z, wx, wz, st.fluid[s] === 1);
+          if (top >= 0) { chunk.set(x, y - 1, z, top); if (st.fluid[top]) chunk.markPost(x, y - 1, z); }
+        }
+      }
+    });
+  }
+
+  /** Heightmap.primeHeightmaps for the four final types; values are "first available" y */
+  primeHeightmaps(blocks: Uint16Array): Int16Array[] {
+    const st = this.st, motion = this.motion, noLeaves = this.motionNoLeaves;
+    const ws = new Int16Array(256).fill(MIN_Y), of = new Int16Array(256).fill(MIN_Y), mb = new Int16Array(256).fill(MIN_Y), mbnl = new Int16Array(256).fill(MIN_Y);
+    let top = SECTIONS - 1;
+    outer: for (; top >= 0; top--) { const b = top * 4096; for (let i = 0; i < 4096; i++) if (!st.air[blocks[b + i]]) break outer; }
+    if (top < 0) return [ws, of, mb, mbnl];
+    const topY = MIN_Y + top * 16 + 15;
+    for (let x = 0; x < 16; x++) for (let z = 0; z < 16; z++) {
+      const c = z * 16 + x; let need = 15;
+      for (let y = topY; y >= MIN_Y && need; y--) {
+        const s = blocks[((y - MIN_Y) * 16 + z) * 16 + x];
+        if (s === 0) continue;
+        if ((need & 1) && !st.air[s]) { ws[c] = y + 1; need &= ~1; }
+        if ((need & 2) && motion[s]) { of[c] = y + 1; need &= ~2; }
+        if ((need & 4) && (motion[s] || st.fluid[s])) { mb[c] = y + 1; need &= ~4; }
+        if ((need & 8) && (noLeaves[s] || st.fluid[s])) { mbnl[c] = y + 1; need &= ~8; }
+      }
+    }
+    return [ws, of, mb, mbnl];
+  }
+}

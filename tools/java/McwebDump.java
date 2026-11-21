@@ -1,0 +1,229 @@
+// Dumps per-block-state data (flags, light, fluid, shapes) from the game into a JSON file.
+// Compiled against the server jar; run by tools/setup.mjs. Contains no game code or assets.
+import java.io.*;
+import java.lang.reflect.Method;
+import java.util.*;
+import net.minecraft.SharedConstants;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.tags.FluidTags;
+import net.minecraft.world.level.EmptyBlockGetter;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.SupportType;
+import net.minecraft.world.level.block.state.BlockBehaviour;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.VoxelShape;
+
+public class McwebDump {
+  static final Map<String, Integer> shapeIds = new LinkedHashMap<>();
+  static int shapeId(VoxelShape s, Vec3 off) {
+    StringBuilder sb = new StringBuilder("[");
+    boolean first = true;
+    for (AABB b : s.toAabbs()) {
+      if (!first) sb.append(',');
+      first = false;
+      sb.append('[').append(r(b.minX - off.x)).append(',').append(r(b.minY - off.y)).append(',').append(r(b.minZ - off.z)).append(',')
+        .append(r(b.maxX - off.x)).append(',').append(r(b.maxY - off.y)).append(',').append(r(b.maxZ - off.z)).append(']');
+    }
+    sb.append(']');
+    String k = sb.toString();
+    Integer id = shapeIds.get(k);
+    if (id == null) { id = shapeIds.size(); shapeIds.put(k, id); }
+    return id;
+  }
+  static final LinkedHashMap<String, Integer> soundIds = new LinkedHashMap<>();
+  static int soundId(Block b) {
+    net.minecraft.world.level.block.SoundType t = b.defaultBlockState().getSoundType();
+    String k = "[" + t.getVolume() + "," + t.getPitch() + ",\"" + t.getBreakSound().location().getPath() + "\",\"" + t.getStepSound().location().getPath() + "\",\"" + t.getPlaceSound().location().getPath()
+      + "\",\"" + t.getHitSound().location().getPath() + "\",\"" + t.getFallSound().location().getPath() + "\"]";
+    Integer id = soundIds.get(k);
+    if (id == null) { id = soundIds.size(); soundIds.put(k, id); }
+    return id;
+  }
+  /** class names from the block's class up to (excluding) Block, joined by '/' */
+  static String classChain(Block b) {
+    StringBuilder sb = new StringBuilder();
+    for (Class<?> c = b.getClass(); c != null && c != Block.class && c != BlockBehaviour.class && c != Object.class; c = c.getSuperclass()) {
+      String n = c.getSimpleName(); if (n.isEmpty()) continue;
+      if (sb.length() > 0) sb.append('/'); sb.append(n);
+    }
+    return sb.toString();
+  }
+  static String r(double v) { double x = Math.round(v * 16.0 * 4096.0) / 4096.0; return x == Math.rint(x) ? Long.toString((long) x) : Double.toString(x); }
+
+  public static void main(String[] args) throws Exception {
+    SharedConstants.tryDetectVersion();
+    Bootstrap.bootStrap();
+    EmptyBlockGetter g = EmptyBlockGetter.INSTANCE;
+    BlockPos p = BlockPos.ZERO;
+    Direction[] dirs = Direction.values();
+    shapeId(net.minecraft.world.phys.shapes.Shapes.empty(), Vec3.ZERO); // 0 = empty
+    shapeId(net.minecraft.world.phys.shapes.Shapes.block(), Vec3.ZERO); // 1 = full cube
+    StringBuilder flags = new StringBuilder(), light = new StringBuilder(), fluid = new StringBuilder(), col = new StringBuilder(), out = new StringBuilder(), occ = new StringBuilder(),
+      sup = new StringBuilder(), faces = new StringBuilder(), sturdy = new StringBuilder(), speed = new StringBuilder(), color = new StringBuilder(), push = new StringBuilder();
+    int n = 0;
+    for (BlockState s : Block.BLOCK_STATE_REGISTRY) {
+      if (Block.getId(s) != n) throw new IllegalStateException("state id order");
+      if (n > 0) for (StringBuilder b : new StringBuilder[]{flags, light, fluid, col, out, occ, sup, faces, sturdy, speed, color, push}) b.append(',');
+      int f = 0;
+      if (s.isAir()) f |= 1;
+      if (s.canOcclude()) f |= 2;
+      if (s.isSolidRender()) f |= 4;
+      if (s.isSolid()) f |= 8;
+      if (s.liquid()) f |= 16;
+      if (s.canBeReplaced()) f |= 32;
+      if (s.requiresCorrectToolForDrops()) f |= 64;
+      if (s.isRandomlyTicking()) f |= 128;
+      if (s.hasBlockEntity()) f |= 256;
+      if (s.ignitedByLava()) f |= 512;
+      if (s.propagatesSkylightDown()) f |= 1024;
+      if (s.useShapeForLightOcclusion()) f |= 2048;
+      try { if (s.isSuffocating(g, p)) f |= 4096; } catch (Throwable t) {}
+      try { if (s.isCollisionShapeFullBlock(g, p)) f |= 8192; } catch (Throwable t) {}
+      try { if (s.isRedstoneConductor(g, p)) f |= 16384; } catch (Throwable t) {}
+      if (s.isSignalSource()) f |= 32768;
+      if (s.hasOffsetFunction()) f |= 65536;
+      if (s.emissiveRendering()) f |= 131072;
+      if (s.getRenderShape() == net.minecraft.world.level.block.RenderShape.INVISIBLE) f |= 262144;
+      if (s.isLightPermeable()) f |= 524288;
+      for (int d = 0; d < 6; d++) { try { if (s.skipRendering(s, dirs[d])) f |= 1 << (20 + d); } catch (Throwable t) {} }
+      try { if (s.getShadeBrightness(g, p) < 1.0F) f |= 1 << 26; } catch (Throwable t) {}
+      flags.append(f);
+      light.append(s.getLightEmission() | (s.getLightDampening() << 4));
+      FluidState fs = s.getFluidState();
+      int fl = 0;
+      if (!fs.isEmpty()) {
+        fl = fs.getType().isSame(net.minecraft.world.level.material.Fluids.LAVA) ? 2 : 1;
+        if (fs.isSource()) fl |= 4;
+        try { if (fs.getValue(net.minecraft.world.level.material.FlowingFluid.FALLING)) fl |= 8; } catch (Throwable t) {}
+        fl |= fs.getAmount() << 4;
+      }
+      fluid.append(fl);
+      Vec3 off = Vec3.ZERO;
+      try { if (s.hasOffsetFunction()) off = s.getOffset(p); } catch (Throwable t) {}
+      int c = 0, o = 0, oc = 0, su = 0;
+      try { c = shapeId(s.getCollisionShape(g, p), off); } catch (Throwable t) {}
+      try { o = shapeId(s.getShape(g, p), off); } catch (Throwable t) {}
+      try { oc = shapeId(s.getOcclusionShape(), Vec3.ZERO); } catch (Throwable t) {}
+      try { su = shapeId(s.getBlockSupportShape(g, p), Vec3.ZERO); } catch (Throwable t) {}
+      col.append(c); out.append(o); occ.append(oc); sup.append(su);
+      faces.append('[');
+      for (int d = 0; d < 6; d++) { int fi = 0; try { fi = shapeId(s.getFaceOcclusionShape(dirs[d]), Vec3.ZERO); } catch (Throwable t) {} if (d > 0) faces.append(','); faces.append(fi); }
+      faces.append(']');
+      int st = 0;
+      SupportType[] types = SupportType.values();
+      for (int ti = 0; ti < types.length; ti++) for (int d = 0; d < 6; d++) { try { if (s.isFaceSturdy(g, p, dirs[d], types[ti])) st |= 1 << (ti * 6 + d); } catch (Throwable t) {} }
+      sturdy.append(st);
+      float ds = 0; try { ds = s.getDestroySpeed(g, p); } catch (Throwable t) {}
+      speed.append(ds == Math.rint(ds) ? Integer.toString((int) ds) : Float.toString(ds));
+      int mc = 0; try { mc = s.getMapColor(g, p).col; } catch (Throwable t) {}
+      color.append(mc);
+      push.append(s.getPistonPushReaction().ordinal());
+      n++;
+    }
+    // per block data
+    StringBuilder blocks = new StringBuilder();
+    Method mh = BlockBehaviour.class.getDeclaredMethod("getMaxHorizontalOffset"); mh.setAccessible(true);
+    Method mv = BlockBehaviour.class.getDeclaredMethod("getMaxVerticalOffset"); mv.setAccessible(true);
+    boolean firstB = true;
+    for (Block b : BuiltInRegistries.BLOCK) {
+      if (!firstB) blocks.append(',');
+      firstB = false;
+      BlockState d = b.defaultBlockState();
+      int offType = 0;
+      if (d.hasOffsetFunction()) { offType = 1; for (int i = 0; i < 40; i++) if (d.getOffset(new BlockPos(i * 7, 0, i * 13)).y != 0) offType = 2; }
+      String item = BuiltInRegistries.ITEM.getKey(b.asItem()).getPath();
+      blocks.append("[\"").append(BuiltInRegistries.BLOCK.getKey(b).getPath()).append("\",").append(b.getExplosionResistance()).append(',').append(b.getFriction()).append(',')
+        .append(b.getSpeedFactor()).append(',').append(b.getJumpFactor()).append(',').append(offType).append(',').append(mh.invoke(b)).append(',').append(mv.invoke(b)).append(",\"").append(item).append("\",\"").append(classChain(b)).append("\",").append(soundId(b)).append(']');
+    }
+    StringBuilder shapes = new StringBuilder();
+    boolean firstS = true;
+    for (String k : shapeIds.keySet()) { if (!firstS) shapes.append(','); firstS = false; shapes.append(k); }
+    try (Writer w = new BufferedWriter(new FileWriter(args[0]))) {
+      w.write("{\"count\":" + n + ",\"flags\":[" + flags + "],\"light\":[" + light + "],\"fluid\":[" + fluid + "],\"collision\":[" + col + "],\"outline\":[" + out + "],\"occlusion\":[" + occ
+        + "],\"support\":[" + sup + "],\"faces\":[" + faces + "],\"sturdy\":[" + sturdy + "],\"destroySpeed\":[" + speed + "],\"mapColor\":[" + color + "],\"push\":[" + push
+        + "],\"blocks\":[" + blocks + "],\"soundTypes\":[" + String.join(",", soundIds.keySet()) + "],\"shapes\":[" + shapes + "]}");
+    }
+    System.out.println("dumped " + n + " states, " + shapeIds.size() + " shapes");
+    if (args.length > 1) dumpFeatureOrder(args[1]);
+    if (args.length > 2) dumpItems(args[2]);
+    System.exit(0);
+  }
+
+  /** global feature order per decoration step (FeatureSorter), as placed feature ids */
+  static void dumpFeatureOrder(String file) throws Exception {
+    net.minecraft.core.HolderLookup.Provider reg = net.minecraft.data.registries.VanillaRegistries.createWorldLookup();
+    var presets = reg.lookupOrThrow(net.minecraft.core.registries.Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST);
+    var preset = presets.getOrThrow(net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterLists.OVERWORLD);
+    var src = net.minecraft.world.level.biome.MultiNoiseBiomeSource.createFromPreset(preset);
+    var steps = net.minecraft.world.level.biome.FeatureSorter.buildFeaturesPerStep(
+      List.copyOf(src.possibleBiomes()), b -> b.value().getGenerationSettings().features(), true);
+    IdentityHashMap<Object, String> names = new IdentityHashMap<>();
+    reg.lookupOrThrow(net.minecraft.core.registries.Registries.PLACED_FEATURE).listElements().forEach(h -> names.put(h.value(), h.key().identifier().toString()));
+    StringBuilder sb = new StringBuilder("[");
+    for (int i = 0; i < steps.size(); i++) {
+      if (i > 0) sb.append(',');
+      sb.append('[');
+      var list = steps.get(i).features();
+      for (int k = 0; k < list.size(); k++) { if (k > 0) sb.append(','); sb.append('"').append(names.get(list.get(k))).append('"'); }
+      sb.append(']');
+    }
+    sb.append(']');
+    try (Writer w = new BufferedWriter(new FileWriter(file))) { w.write(sb.toString()); }
+    System.out.println("dumped feature order for " + steps.size() + " steps");
+  }
+
+  static String q(String v) { return '"' + v.replace("\\", "\\\\").replace("\"", "\\\"") + '"'; }
+  /** creative tabs (ids, titles, icons, contents), item to block mapping and max stack sizes */
+  static void dumpItems(String file) throws Exception {
+    net.minecraft.core.HolderLookup.Provider reg = net.minecraft.data.registries.VanillaRegistries.createWorldLookup();
+    BuiltInRegistries.DATA_COMPONENT_INITIALIZERS.build(reg).forEach(pc -> pc.apply());
+    // tags are normally bound when a datapack loads; bind empty tag sets so tab filters that test tags do not throw
+    java.lang.reflect.Method bind = net.minecraft.core.Holder.Reference.class.getDeclaredMethod("bindTags", Collection.class);
+    bind.setAccessible(true);
+    java.lang.reflect.Field tagsField = net.minecraft.core.Holder.Reference.class.getDeclaredField("tags");
+    tagsField.setAccessible(true);
+    reg.listRegistryKeys().forEach(key -> reg.lookupOrThrow(key).listElements().forEach(h -> {
+      try { if (tagsField.get(h) == null) bind.invoke(h, List.of()); } catch (Exception ex) { throw new RuntimeException(ex); }
+    }));
+    // registries whose tab entries are selected through tags (goat horns, paintings) are hidden from the tab builder
+    net.minecraft.core.HolderLookup.Provider safe = new net.minecraft.core.HolderLookup.Provider() {
+      public java.util.stream.Stream<net.minecraft.resources.ResourceKey<? extends net.minecraft.core.Registry<?>>> listRegistryKeys() { return reg.listRegistryKeys(); }
+      public <T> Optional<? extends net.minecraft.core.HolderLookup.RegistryLookup<T>> lookup(net.minecraft.resources.ResourceKey<? extends net.minecraft.core.Registry<? extends T>> key) {
+        String k = key.identifier().getPath();
+        if (k.equals("instrument") || k.equals("painting_variant")) return Optional.empty();
+        return reg.lookup(key);
+      }
+    };
+    net.minecraft.world.item.CreativeModeTabs.tryRebuildTabContents(net.minecraft.world.flag.FeatureFlags.DEFAULT_FLAGS, false, safe);
+    StringBuilder sb = new StringBuilder("{\"tabs\":[");
+    boolean first = true;
+    for (var e : BuiltInRegistries.CREATIVE_MODE_TAB.entrySet()) {
+      var tab = e.getValue();
+      if (tab.getType() != net.minecraft.world.item.CreativeModeTab.Type.CATEGORY) continue;
+      if (!first) sb.append(','); first = false;
+      sb.append("{\"id\":").append(q(e.getKey().identifier().getPath())).append(",\"title\":").append(q(tab.getDisplayName().getString()))
+        .append(",\"row\":").append(q(tab.row().name().toLowerCase())).append(",\"column\":").append(tab.column())
+        .append(",\"icon\":").append(q(BuiltInRegistries.ITEM.getKey(tab.getIconItem().getItem()).getPath())).append(",\"items\":[");
+      boolean f2 = true;
+      for (var st : tab.getDisplayItems()) { if (!f2) sb.append(','); f2 = false; sb.append(q(BuiltInRegistries.ITEM.getKey(st.getItem()).getPath())); }
+      sb.append("]}");
+    }
+    sb.append("],\"items\":{");
+    first = true;
+    for (var item : BuiltInRegistries.ITEM) {
+      if (!first) sb.append(','); first = false;
+      String block = item instanceof net.minecraft.world.item.BlockItem bi ? BuiltInRegistries.BLOCK.getKey(bi.getBlock()).getPath() : null;
+      sb.append(q(BuiltInRegistries.ITEM.getKey(item).getPath())).append(":[").append(block == null ? "null" : q(block)).append(',').append(item.getDefaultMaxStackSize())
+        .append(',').append(q(new net.minecraft.world.item.ItemStack(item).getHoverName().getString())).append(']');
+    }
+    sb.append("}}");
+    try (Writer w = new BufferedWriter(new FileWriter(file))) { w.write(sb.toString()); }
+    System.out.println("dumped creative tabs and items");
+  }
+}

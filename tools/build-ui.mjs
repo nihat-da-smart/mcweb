@@ -1,0 +1,94 @@
+// Builds the GUI bundle from an extracted client jar: public/ui/ui.png + ui.json (sprite atlas with nine-slice info),
+// font sheets with glyph metrics, large GUI textures, language strings and splash texts.
+// usage: node tools/build-ui.mjs <extracted-jar-dir>
+import fs from 'node:fs';
+import path from 'node:path';
+import { PNG } from 'pngjs';
+
+const root = process.argv[2];
+if (!root) throw new Error('usage: build-ui.mjs <extracted-jar-dir>');
+const mc = path.join(root, 'assets/minecraft');
+const out = path.resolve('public/ui');
+fs.mkdirSync(out, { recursive: true });
+const readJson = (p) => JSON.parse(fs.readFileSync(p, 'utf8'));
+const readPng = (p) => PNG.sync.read(fs.readFileSync(p));
+
+// ---- sprite atlas
+const spriteDirs = ['hud', 'hud/heart', 'widget', 'tooltip', 'container', 'container/creative_inventory', 'icon'];
+const sprites = [];
+for (const d of spriteDirs) {
+  const dir = path.join(mc, 'textures/gui/sprites', d);
+  if (!fs.existsSync(dir)) continue;
+  for (const f of fs.readdirSync(dir).sort()) {
+    if (!f.endsWith('.png')) continue;
+    const p = path.join(dir, f), png = readPng(p), meta = fs.existsSync(p + '.mcmeta') ? readJson(p + '.mcmeta') : {};
+    if (png.width > 256 || png.height > 256) continue;
+    const sc = meta.gui && meta.gui.scaling;
+    let nine = null;
+    if (sc && sc.type === 'nine_slice') { const b = sc.border; nine = typeof b === 'number' ? [b, b, b, b] : [b.left, b.top, b.right, b.bottom]; }
+    sprites.push({ name: d + '/' + f.slice(0, -4), png, nine, w: sc && sc.width ? sc.width : png.width, h: sc && sc.height ? sc.height : png.height });
+  }
+}
+// shelf packing, tallest first
+sprites.sort((a, b) => b.png.height - a.png.height || b.png.width - a.png.width);
+const AW = 512; let x = 0, y = 0, rowH = 0; const rects = {};
+for (const s of sprites) {
+  if (x + s.png.width + 1 > AW) { x = 0; y += rowH + 1; rowH = 0; }
+  s.x = x; s.y = y; x += s.png.width + 1; rowH = Math.max(rowH, s.png.height);
+}
+const AH = y + rowH + 1, atlas = new PNG({ width: AW, height: AH }); atlas.data.fill(0);
+for (const s of sprites) {
+  PNG.bitblt(s.png, atlas, 0, 0, s.png.width, s.png.height, s.x, s.y);
+  rects[s.name] = { x: s.x, y: s.y, w: s.png.width, h: s.png.height, gw: s.w, gh: s.h, nine: s.nine };
+}
+fs.writeFileSync(path.join(out, 'ui.png'), PNG.sync.write(atlas));
+
+// ---- large textures copied as they are
+const copies = {
+  'logo.png': 'textures/gui/title/minecraft.png', 'edition.png': 'textures/gui/title/edition.png',
+  'menu_background.png': 'textures/gui/menu_background.png', 'inworld_menu_background.png': 'textures/gui/inworld_menu_background.png',
+  'header_separator.png': 'textures/gui/header_separator.png', 'footer_separator.png': 'textures/gui/footer_separator.png',
+  'menu_list_background.png': 'textures/gui/menu_list_background.png', 'inworld_menu_list_background.png': 'textures/gui/inworld_menu_list_background.png',
+  'creative_items.png': 'textures/gui/container/creative_inventory/tab_items.png', 'creative_search.png': 'textures/gui/container/creative_inventory/tab_item_search.png',
+  'creative_inventory.png': 'textures/gui/container/creative_inventory/tab_inventory.png', 'inventory.png': 'textures/gui/container/inventory.png',
+  'steve.png': 'textures/entity/player/wide/steve.png',
+};
+const files = [];
+for (const [dst, src] of Object.entries(copies)) { const p = path.join(mc, src); if (fs.existsSync(p)) { fs.copyFileSync(p, path.join(out, dst)); files.push(dst); } }
+// title panorama (only useful when the jar ships real images)
+const pano = [];
+for (let i = 0; i < 6; i++) { const p = path.join(mc, `textures/gui/title/background/panorama_${i}.png`); if (fs.existsSync(p) && readPng(p).width > 16) { fs.copyFileSync(p, path.join(out, `panorama_${i}.png`)); pano.push(i); } }
+for (let i = 0; i < 10; i++) { const p = path.join(mc, `textures/block/destroy_stage_${i}.png`); if (fs.existsSync(p)) fs.copyFileSync(p, path.join(out, `destroy_${i}.png`)); }
+
+// ---- font (bitmap providers of the default font)
+const glyphs = {}; const sheets = [];
+const fontDef = path.join(mc, 'font/include/default.json');
+if (fs.existsSync(fontDef)) {
+  // later providers do not override earlier ones
+  for (const pr of readJson(fontDef).providers) {
+    if (pr.type !== 'bitmap') continue;
+    const file = pr.file.replace('minecraft:', ''), png = readPng(path.join(mc, 'textures', file));
+    const rows = pr.chars.map((r) => Array.from(r)), cw = png.width / rows[0].length, ch = png.height / rows.length;
+    const height = pr.height ?? 8, scale = height / ch, sheet = sheets.length;
+    sheets.push(path.basename(file)); fs.copyFileSync(path.join(mc, 'textures', file), path.join(out, path.basename(file)));
+    rows.forEach((row, gy) => row.forEach((c, gx) => {
+      if (c === '\u0000' || c === ' ' || c in glyphs) return;
+      let aw = 0;
+      outer: for (let w = cw - 1; w >= 0; w--) for (let yy = 0; yy < ch; yy++) if (png.data[((gy * ch + yy) * png.width + gx * cw + w) * 4 + 3] !== 0) { aw = w + 1; break outer; }
+      glyphs[c] = [sheet, gx * cw, gy * ch, cw, ch, Math.trunc(0.5 + aw * scale) + 1, pr.ascent, scale];
+    }));
+  }
+}
+fs.writeFileSync(path.join(out, 'font.json'), JSON.stringify({ sheets, glyphs, space: 4 }));
+
+// ---- language strings and splashes
+const langPath = path.join(mc, 'lang/en_us.json'); let lang = {};
+if (fs.existsSync(langPath)) {
+  const all = readJson(langPath);
+  for (const [k, v] of Object.entries(all)) if (/^(menu\.|gui\.|options\.|selectWorld\.|createWorld\.|itemGroup\.|container\.|title\.|key\.|gameMode\.|debug\.|narrator\.button\.|biome\.minecraft\.|multiplayer\.downloadingTerrain|death\.|deathScreen\.)/.test(k)) lang[k] = v;
+}
+fs.writeFileSync(path.join(out, 'lang.json'), JSON.stringify(lang));
+const splash = path.join(mc, 'texts/splashes.txt');
+fs.writeFileSync(path.join(out, 'splashes.txt'), fs.existsSync(splash) ? fs.readFileSync(splash) : '');
+fs.writeFileSync(path.join(out, 'ui.json'), JSON.stringify({ width: AW, height: AH, sprites: rects, files, panorama: pano }));
+console.log(`ui: sprites=${sprites.length} atlas=${AW}x${AH} glyphs=${Object.keys(glyphs).length} lang=${Object.keys(lang).length} panorama=${pano.length}`);

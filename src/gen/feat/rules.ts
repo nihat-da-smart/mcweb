@@ -1,0 +1,189 @@
+// Block survival rules (BlockState.canSurvive) shared by world generation and gameplay. In 26.3 most of them are tag driven.
+import type { Blocks } from '../../shared/blocks';
+import { StateInfo, F } from '../../shared/stateinfo';
+export interface Reader { get(x: number, y: number, z: number): number; /** raw brightness (max of sky and block light) where real light exists */ light?(x: number, y: number, z: number): number; }
+const DX = [0, 0, 0, 0, -1, 1], DY = [-1, 1, 0, 0, 0, 0], DZ = [0, 0, -1, 1, 0, 0];
+const DIR: Record<string, number> = { down: 0, up: 1, north: 2, south: 3, west: 4, east: 5 };
+const HORIZ = [2, 5, 3, 4], OPP = [1, 0, 3, 2, 5, 4];
+type Survive = (s: number, x: number, y: number, z: number, L: Reader, light: number) => boolean;
+type MayPlace = (below: number, x: number, y: number, z: number, L: Reader) => boolean;
+
+export class Rules {
+  private surv: (Survive | null)[] = []; private may: MayPlace[] = [];
+  private tags = new Map<string, Uint8Array>(); private faceCache = new Map<number, number>();
+  growDir = new Map<number, number>(); headOf = new Map<number, number>(); bodyOf = new Map<number, number>();
+  constructor(public blocks: Blocks, public info: StateInfo, private blockTags: Record<string, string[]>, private fluidTags: Record<string, string[]>) {
+    const b = blocks, info_ = info, sb = b.stateBlock;
+    const tag = (n: string) => this.tag(n);
+    const sturdy = (s: number, dir: number, type = 0) => ((info_.sturdy[s] >> (type * 6 + dir)) & 1) === 1;
+    const is = (s: number, name: string) => b.names[sb[s]] === name;
+    const fl = info.fluid;
+    const veg = tag('supports_vegetation');
+    const mayHandlers: Record<string, MayPlace> = {
+      VegetationBlock: (s) => veg[s] === 1,
+      AzaleaBlock: (s) => tag('supports_azalea')[s] === 1,
+      DryVegetationBlock: (s) => tag('supports_dry_vegetation')[s] === 1,
+      CactusFlowerBlock: (s) => tag('support_override_cactus_flower')[s] === 1 || sturdy(s, 1, 1),
+      LilyPadBlock: (s, x, y, z, L) => (this.fluidIn(fl[s], 'supports_lily_pad') || tag('supports_lily_pad')[s] === 1) && (fl[L.get(x, y + 1, z)] & 3) === 0,
+      MangrovePropaguleBlock: (s) => tag('supports_mangrove_propagule')[s] === 1,
+      MushroomBlock: (s) => (info_.flags[s] & F.SOLID_RENDER) !== 0,
+      SeaPickleBlock: (s) => this.faceCover(info_.collision[s], 1) > 0 || sturdy(s, 1),
+      SeagrassBlock: (s) => sturdy(s, 1) && !tag('cannot_support_seagrass')[s],
+      TallSeagrassBlock: (s) => sturdy(s, 1) && !tag('cannot_support_seagrass')[s],
+      SmallDripleafBlock: (s, x, y, z, L) => tag('supports_small_dripleaf')[s] === 1 || ((fl[L.get(x, y + 1, z)] & 7) === 5 && veg[s] === 1),
+      CropBlock: (s) => tag('supports_crops')[s] === 1, PitcherCropBlock: (s) => tag('supports_crops')[s] === 1,
+      StemBlock: (s) => tag('supports_stem_crops')[s] === 1, AttachedStemBlock: (s) => tag('supports_stem_crops')[s] === 1,
+      NetherSproutsBlock: (s) => tag('supports_nether_sprouts')[s] === 1, NetherWartBlock: (s) => tag('supports_nether_wart')[s] === 1,
+      WitherRoseBlock: (s) => tag('supports_wither_rose')[s] === 1,
+    };
+    const vegetation: Survive = (s, x, y, z, L) => this.may[sb[s]](L.get(x, y - 1, z), x, y - 1, z, L);
+    const doublePlant: Survive = (s, x, y, z, L, light) => {
+      if (b.get(s, 'half') !== 'upper') return vegetation(s, x, y, z, L, light);
+      const below = L.get(x, y - 1, z); return sb[below] === sb[s] && b.get(below, 'half') === 'lower';
+    };
+    const facingBack = (dirOfSupportFace: (f: number) => number): Survive => (s, x, y, z, L) => {
+      const d = DIR[b.get(s, 'facing')!]; const n = L.get(x - DX[d], y - DY[d], z - DZ[d]); return sturdy(n, dirOfSupportFace(d));
+    };
+    const growing: Survive = (s, x, y, z, L) => {
+      const bi = sb[s], d = this.growDir.get(bi)!, a = L.get(x - DX[d], y - DY[d], z - DZ[d]), ab = sb[a];
+      if (this.isKelp.has(bi) && tag('cannot_support_kelp')[a]) return false;
+      return ab === this.headOf.get(bi) || ab === this.bodyOf.get(bi) || sturdy(a, d);
+    };
+    const survHandlers: Record<string, Survive> = {
+      VegetationBlock: vegetation,
+      DoublePlantBlock: doublePlant,
+      SmallDripleafBlock: (s, x, y, z, L, light) => (b.get(s, 'half') === 'upper' ? doublePlant(s, x, y, z, L, light) : this.may[sb[s]](L.get(x, y - 1, z), x, y - 1, z, L)),
+      TallSeagrassBlock: (s, x, y, z, L, light) => {
+        if (b.get(s, 'half') === 'upper') { const below = L.get(x, y - 1, z); return sb[below] === sb[s] && b.get(below, 'half') === 'lower'; }
+        const f0 = fl[L.get(x, y, z)]; return vegetation(s, x, y, z, L, light) && (f0 & 3) === 1 && f0 >> 4 === 8;
+      },
+      MushroomBlock: (s, x, y, z, L, light) => { const below = L.get(x, y - 1, z); return tag('overrides_mushroom_light_requirement')[below] === 1 || (light < 13 && (info_.flags[below] & F.SOLID_RENDER) !== 0); },
+      SeaPickleBlock: vegetation,
+      LeafLitterBlock: (s, x, y, z, L) => sturdy(L.get(x, y - 1, z), 1),
+      MangrovePropaguleBlock: (s, x, y, z, L, light) => (b.get(s, 'hanging') === 'true' ? tag('supports_hanging_mangrove_propagule')[L.get(x, y + 1, z)] === 1 : vegetation(s, x, y, z, L, light)),
+      AmethystClusterBlock: facingBack((d) => d),
+      BaseCoralWallFanBlock: facingBack((d) => d),
+      ShelfMushroomBlock: facingBack((d) => d),
+      WallTorchBlock: facingBack((d) => d), RedstoneWallTorchBlock: facingBack((d) => d),
+      LadderBlock: facingBack((d) => d),
+      SpeleothemBlock: (s, x, y, z, L) => {
+        const dir = b.get(s, 'vertical_direction'), up = dir === 'up', n = L.get(x, up ? y - 1 : y + 1, z);
+        return sturdy(n, up ? 1 : 0) || (sb[n] === sb[s] && b.get(n, 'vertical_direction') === dir);
+      },
+      BubbleColumnBlock: (s, x, y, z, L) => { const n = L.get(x, y - 1, z); return sb[n] === sb[s] || tag('enables_bubble_column_push_up')[n] === 1 || tag('enables_bubble_column_drag_down')[n] === 1; },
+      BambooSaplingBlock: (s, x, y, z, L) => tag('supports_bamboo')[L.get(x, y - 1, z)] === 1,
+      BambooStalkBlock: (s, x, y, z, L) => tag('supports_bamboo')[L.get(x, y - 1, z)] === 1,
+      BaseCoralPlantTypeBlock: (s, x, y, z, L) => sturdy(L.get(x, y - 1, z), 1),
+      BaseTorchBlock: (s, x, y, z, L) => sturdy(L.get(x, y - 1, z), 1, 1),
+      CandleBlock: (s, x, y, z, L) => sturdy(L.get(x, y - 1, z), 1, 1),
+      BaseRailBlock: (s, x, y, z, L) => sturdy(L.get(x, y - 1, z), 1, 2),
+      BasePressurePlateBlock: (s, x, y, z, L) => { const n = L.get(x, y - 1, z); return sturdy(n, 1, 2) || sturdy(n, 1, 1); },
+      DiodeBlock: (s, x, y, z, L) => sturdy(L.get(x, y - 1, z), 1, 2),
+      RedstoneWireBlock: (s, x, y, z, L) => { const n = L.get(x, y - 1, z); return sturdy(n, 1) || is(n, 'hopper'); },
+      DoorBlock: (s, x, y, z, L) => { const n = L.get(x, y - 1, z); return b.get(s, 'half') === 'lower' ? sturdy(n, 1) : sb[n] === sb[s]; },
+      BigDripleafBlock: (s, x, y, z, L) => { const n = L.get(x, y - 1, z); return sb[n] === sb[s] || is(n, 'big_dripleaf_stem') || tag('supports_big_dripleaf')[n] === 1; },
+      BigDripleafStemBlock: (s, x, y, z, L) => { const n = L.get(x, y - 1, z), a = L.get(x, y + 1, z); return (sb[n] === sb[s] || tag('supports_big_dripleaf')[n] === 1) && (sb[a] === sb[s] || is(a, 'big_dripleaf')); },
+      CactusBlock: (s, x, y, z, L) => {
+        for (const d of HORIZ) { const n = L.get(x + DX[d], y, z + DZ[d]); if ((info_.flags[n] & F.SOLID) || (fl[n] & 3) === 2) return false; }
+        const below = L.get(x, y - 1, z);
+        return (sb[below] === sb[s] || tag('supports_cactus')[below] === 1) && !(info_.flags[L.get(x, y + 1, z)] & F.LIQUID);
+      },
+      CarpetBlock: (s, x, y, z, L) => !(info_.flags[L.get(x, y - 1, z)] & F.AIR),
+      MossyCarpetBlock: (s, x, y, z, L) => { const n = L.get(x, y - 1, z); return b.get(s, 'bottom') === 'true' ? !(info_.flags[n] & F.AIR) : sb[n] === sb[s] && b.get(n, 'bottom') === 'true'; },
+      CocoaBlock: (s, x, y, z, L) => { const d = DIR[b.get(s, 'facing')!]; return tag('supports_cocoa')[L.get(x + DX[d], y + DY[d], z + DZ[d])] === 1; },
+      GrowingPlantBlock: growing,
+      HangingMossBlock: (s, x, y, z, L) => { const a = L.get(x, y + 1, z); return this.multifaceAttach(a, 1) || sb[a] === sb[s]; },
+      HangingRootsBlock: (s, x, y, z, L) => sturdy(L.get(x, y + 1, z), 0),
+      SporeBlossomBlock: (s, x, y, z, L) => sturdy(L.get(x, y + 1, z), 0, 1) && (fl[L.get(x, y, z)] & 3) !== 1,
+      MultifaceBlock: (s, x, y, z, L) => {
+        let any = false;
+        for (let d = 0; d < 6; d++) if (b.get(s, DIRNAME[d]) === 'true') { if (!this.multifaceAttach(L.get(x + DX[d], y + DY[d], z + DZ[d]), d)) return false; any = true; }
+        return any;
+      },
+      SnowLayerBlock: (s, x, y, z, L) => {
+        const below = L.get(x, y - 1, z);
+        if (tag('cannot_support_snow_layer')[below]) return false;
+        return tag('support_override_snow_layer')[below] === 1 || this.faceCover(info_.collision[below], 1) === 2 || (sb[below] === sb[s] && b.get(below, 'layers') === '8');
+      },
+      SugarCaneBlock: (s, x, y, z, L) => {
+        const below = L.get(x, y - 1, z);
+        if (sb[below] === sb[s]) return true;
+        if (tag('supports_sugar_cane')[below]) for (const d of HORIZ) { const n = L.get(x + DX[d], y - 1, z + DZ[d]); if (this.fluidIn(fl[n], 'supports_sugar_cane_adjacently') || tag('supports_sugar_cane_adjacently')[n]) return true; }
+        return false;
+      },
+      StandingSignBlock: (s, x, y, z, L) => (info_.flags[L.get(x, y - 1, z)] & F.SOLID) !== 0,
+      CakeBlock: (s, x, y, z, L) => (info_.flags[L.get(x, y - 1, z)] & F.SOLID) !== 0,
+      FarmlandBlock: (s, x, y, z, L) => { const a = L.get(x, y + 1, z); return (info_.flags[a] & F.SOLID) === 0 || info_.isA(b.names[sb[a]], 'FenceGateBlock'); },
+      PathBlock: (s, x, y, z, L) => { const a = L.get(x, y + 1, z); return (info_.flags[a] & F.SOLID) === 0 || info_.isA(b.names[sb[a]], 'FenceGateBlock'); },
+    };
+    const DIRNAME = ['down', 'up', 'north', 'south', 'west', 'east'];
+    for (let i = 0; i < b.names.length; i++) {
+      const cls = info.blockData.get(b.names[i])?.cls ?? [];
+      let sv: Survive | null = null, mp: MayPlace = mayHandlers.VegetationBlock;
+      for (const c of cls) if (survHandlers[c]) { sv = survHandlers[c]; break; }
+      for (const c of cls) if (mayHandlers[c]) { mp = mayHandlers[c]; break; }
+      this.surv.push(sv); this.may.push(mp);
+    }
+    const pair = (head: string, body: string, dir: number) => {
+      if (!b.has(head) || !b.has(body)) return;
+      const h = b.block(head), bd = b.block(body);
+      for (const k of [h, bd]) { this.growDir.set(k, dir); this.headOf.set(k, h); this.bodyOf.set(k, bd); }
+    };
+    pair('kelp', 'kelp_plant', 1); pair('cave_vines', 'cave_vines_plant', 0); pair('weeping_vines', 'weeping_vines_plant', 0); pair('twisting_vines', 'twisting_vines_plant', 1);
+    if (b.has('kelp')) { this.isKelp.add(b.block('kelp')); this.isKelp.add(b.block('kelp_plant')); }
+  }
+  private isKelp = new Set<number>();
+  /** GrowingPlantBlock.scheduleFluidTicks (kelp only) */
+  isKelpBlock(block: number): boolean { return this.isKelp.has(block); }
+  tag(name: string): Uint8Array {
+    let t = this.tags.get(name);
+    if (!t) { t = this.blocks.stateSet(this.blockTags['minecraft:' + name] ?? []); this.tags.set(name, t); }
+    return t;
+  }
+  /** FluidState.is(tag) for an encoded fluid value */
+  fluidIn(fl: number, tagName: string): boolean {
+    if ((fl & 3) === 0) return false;
+    const name = (fl & 3) === 1 ? (fl & 4 ? 'minecraft:water' : 'minecraft:flowing_water') : fl & 4 ? 'minecraft:lava' : 'minecraft:flowing_lava';
+    return (this.fluidTags['minecraft:' + tagName] ?? []).includes(name);
+  }
+  /** coverage of one face of a shape: 0 none, 1 partial, 2 full (VoxelShape.getFaceShape) */
+  faceCover(shape: number, dir: number): number {
+    if (shape === 0) return 0;
+    if (shape === 1) return 2;
+    const key = shape * 8 + dir; let r = this.faceCache.get(key);
+    if (r !== undefined) return r;
+    const B = this.info.shapes[shape], a = dir >> 1 === 0 ? 1 : dir >> 1 === 1 ? 2 : 0, u = a === 0 ? 1 : 0, v = a === 2 ? 1 : 2, pos = (dir & 1) === 1;
+    const boxes: number[] = [];
+    for (let i = 0; i < B.length; i += 6) if (pos ? B[i + 3 + a] >= 1 - 1e-6 : B[i + a] <= 1e-6) boxes.push(i);
+    if (!boxes.length) r = 0;
+    else {
+      const us = new Set<number>([0, 1]), vs = new Set<number>([0, 1]);
+      for (const i of boxes) { us.add(B[i + u]); us.add(B[i + 3 + u]); vs.add(B[i + v]); vs.add(B[i + 3 + v]); }
+      const ul = [...us].sort((p, q) => p - q), vl = [...vs].sort((p, q) => p - q);
+      r = 2;
+      outer: for (let i = 0; i + 1 < ul.length; i++) for (let k = 0; k + 1 < vl.length; k++) {
+        const cu = (ul[i] + ul[i + 1]) / 2, cv = (vl[k] + vl[k + 1]) / 2; let inside = false;
+        for (const q of boxes) if (cu > B[q + u] && cu < B[q + 3 + u] && cv > B[q + v] && cv < B[q + 3 + v]) { inside = true; break; }
+        if (!inside) { r = 1; break outer; }
+      }
+    }
+    this.faceCache.set(key, r);
+    return r;
+  }
+  /** MultifaceBlock.canAttachTo: the neighbour in direction dir offers a full face towards us */
+  multifaceAttach(neighbor: number, dir: number): boolean {
+    return ((this.info.sturdy[neighbor] >> OPP[dir]) & 1) === 1 || this.faceCover(this.info.collision[neighbor], OPP[dir]) === 2;
+  }
+  hasRule(s: number): boolean { return this.surv[this.blocks.stateBlock[s]] !== null; }
+  /**
+   * Raw brightness the light engine reports during feature placement. A chunk being decorated is never lit yet: the engine answers 0
+   * where a neighbouring chunk has already initialised its light sections (the usual case while exploring) and 15 where none has
+   * (an isolated chunk). Small mushrooms are the only thing that depends on it. Tests against isolated oracle chunks set this to 15.
+   */
+  genLight = 0;
+  canSurvive(s: number, x: number, y: number, z: number, L: Reader, light?: number): boolean {
+    const fn = this.surv[this.blocks.stateBlock[s]];
+    if (!fn) return true;
+    return fn(s, x, y, z, L, light ?? (L.light ? L.light(x, y, z) : this.genLight));
+  }
+}

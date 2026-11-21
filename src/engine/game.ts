@@ -1,0 +1,489 @@
+// Game bootstrap and main loop: assets, world lifecycle, player, input, interaction, rendering.
+import { Blocks } from '../shared/blocks';
+import { StateInfo, F, DIRS } from '../shared/stateinfo';
+import { AssetsJson, StateModels } from '../shared/models';
+import { Renderer, Frame } from './renderer';
+import { World, MIN_Y, HEIGHT } from './world';
+import { Player, Input } from './player';
+import { Env } from './env';
+import { Store } from './storage';
+import { Placement, PlaceCtx } from './placement';
+import { Sim, Store as SimStore } from '../sim/sim';
+import { Rules } from '../gen/feat/rules';
+import { ShapeUpdater } from '../gen/feat/shape';
+import { LegacyRandom } from '../gen/random';
+import { rotX, rotZ, mul, translate, Mat } from './gl';
+import { UiAssets } from '../ui/assets';
+import { UiManager, uiSound } from '../ui/ui';
+import { Sounds } from './sound';
+import { Icons } from '../ui/icons';
+import { Hud } from '../ui/hud';
+import { TitleScreen, PauseScreen, LoadingScreen, CreativeScreen } from '../ui/screens';
+
+export interface BootOptions { seed: string | null; renderDist: number | null; auto: boolean; fresh: boolean; nolock?: boolean; }
+export interface Hit { x: number; y: number; z: number; face: number; px: number; py: number; pz: number; state: number; boxes: number[][]; }
+export interface SaveInfo { id: string; name: string; seed: string; created: number; lastPlayed: number; hidden?: boolean; }
+export interface ItemStack { id: string; count: number; }
+const $ = (id: string) => document.getElementById(id)!;
+async function loadImage(url: string): Promise<HTMLImageElement> { const i = new Image(); i.src = url; await i.decode(); return i; }
+async function tryImage(url: string): Promise<HTMLImageElement | null> { try { return await loadImage(url); } catch { return null; } }
+async function pixels(url: string): Promise<Uint8ClampedArray> {
+  const img = await loadImage(url), c = document.createElement('canvas'); c.width = 256; c.height = 256;
+  const g = c.getContext('2d')!; g.drawImage(img, 0, 0); return g.getImageData(0, 0, 256, 256).data;
+}
+/** parse a seed the way the game does: numeric strings as longs, anything else by String.hashCode */
+export function parseSeed(s: string): bigint {
+  s = s.trim();
+  if (/^-?\d+$/.test(s)) { try { const v = BigInt(s); if (v === BigInt.asIntN(64, v)) return v; } catch { /* fall through */ } }
+  let h = 0; for (let i = 0; i < s.length; i++) h = (Math.imul(31, h) + s.charCodeAt(i)) | 0;
+  return BigInt(h);
+}
+export function randomSeed(): string { const a = new BigInt64Array(1); crypto.getRandomValues(a); return a[0].toString(); }
+
+export class Options {
+  fov = 70; renderDistance = 8; guiScale = 0; gamma = 0.5; viewBobbing = true; sensitivity = 0.5;
+  constructor() { try { Object.assign(this, JSON.parse(localStorage.getItem('mcweb.options') ?? '{}')); } catch { /* defaults */ } }
+  save() { localStorage.setItem('mcweb.options', JSON.stringify(this)); }
+}
+export class Saves {
+  list: SaveInfo[] = [];
+  constructor() { try { this.list = JSON.parse(localStorage.getItem('mcweb.saves') ?? '[]'); } catch { this.list = []; } }
+  persist() { localStorage.setItem('mcweb.saves', JSON.stringify(this.list)); }
+  visible() { return this.list.filter((s) => !s.hidden).sort((a, b) => b.lastPlayed - a.lastPlayed); }
+  create(name: string, seed: string, hidden = false): SaveInfo { const s: SaveInfo = { id: 'w' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36), name, seed, created: Date.now(), lastPlayed: Date.now(), hidden }; this.list.push(s); this.persist(); return s; }
+  async remove(s: SaveInfo) { this.list = this.list.filter((x) => x.id !== s.id); this.persist(); await Store.destroy(s.id); }
+}
+
+export class Game {
+  blocks!: Blocks; info!: StateInfo; assets!: AssetsJson; worldgen: any; models!: StateModels;
+  renderer!: Renderer; ui!: UiManager; uiAssets!: UiAssets; icons!: Icons; hud!: Hud;
+  options = new Options(); saves = new Saves(); sounds = new Sounds(); private spin = 0;
+  // per world
+  save_: SaveInfo | null = null; world!: World; player!: Player; env!: Env; store!: Store; placement!: Placement; sim!: Sim;
+  input: Input = { forward: false, backward: false, left: false, right: false, jump: false, shift: false, sprint: false };
+  mode: 'title' | 'play' = 'title';
+  dayTime = 1000; gameTime = 0; locked = false; ready = false;
+  hotbar: (ItemStack | null)[] = new Array(9).fill(null); slot = 0; hit: Hit | null = null; carried: ItemStack | null = null;
+  fps = 0; showDebug = false; highlightTimer = 0;
+  private acc = 0; private last = 0; private frames = 0; private fpsT = 0; private rand = Math.random;
+  private mouseL = false; private mouseR = false; private destroyDelay = 0; private useDelay = 0; spawned = false;
+  private motion!: Uint8Array; private grass!: Uint8ClampedArray; private foliage!: Uint8ClampedArray; private dry!: Uint8ClampedArray;
+  private orbit = 0; private canvas!: HTMLCanvasElement; private wantLock = false;
+  worldSpawn: [number, number, number] | null = null;
+
+  static async boot(opt: BootOptions): Promise<Game> { const g = new Game(); await g.init(opt); return g; }
+  private status(t: string | null) { const s = $('status'); if (t === null) s.style.display = 'none'; else { s.style.display = 'block'; s.textContent = t; } }
+
+  async init(opt: BootOptions) {
+    this.status('Loading assets...');
+    const j = (f: string) => fetch(f).then((r) => { if (!r.ok) throw new Error(`${f} is missing. Run "npm run setup" first.`); return r.json(); });
+    const [blocksJ, statesJ, assets, worldgen, atlasImg, animImg, celestial, grass, foliage, dry, uiAssets] = await Promise.all([
+      j('blocks.json'), j('states.json'), j('assets.json'), j('worldgen.json'), loadImage('atlas.png'), tryImage('anim.png'), tryImage('celestial.png'),
+      pixels('grass_colormap.png'), pixels('foliage_colormap.png'), pixels('dry_foliage_colormap.png'), UiAssets.load(),
+    ]);
+    this.blocks = new Blocks(blocksJ); this.info = new StateInfo(statesJ); this.assets = assets; this.worldgen = worldgen;
+    this.grass = grass; this.foliage = foliage; this.dry = dry; this.uiAssets = uiAssets;
+    this.models = new StateModels(this.blocks, assets);
+    this.motion = this.blocks.stateSet(worldgen.blockTags['minecraft:blocks_motion_in_heightmap'] ?? []);
+    const canvas = (this.canvas = $('c') as HTMLCanvasElement);
+    this.renderer = new Renderer(canvas, assets.atlas, atlasImg, animImg, celestial);
+    this.icons = new Icons(assets, this.models, atlasImg);
+    this.ui = new UiManager($('ui') as HTMLCanvasElement, uiAssets);
+    this.hud = new Hud(this);
+    await this.sounds.load(); uiSound.click = () => this.sounds.play('ui.button.click', 0.25, 1);
+    if (uiAssets.panorama.length === 6 && uiAssets.panorama.every((i) => !!i)) this.renderer.setPanorama(uiAssets.panorama);
+    this.ui.hud = (g, partial) => { if (this.mode === 'play' && this.ready) this.hud.render(g, partial); };
+    this.fakeLock = !!opt.nolock;
+    this.ui.onScreenChange = (s) => {
+      if (this.fakeLock && s) this.locked = false;
+      canvas.style.filter = s && s.backdrop === 'world' && s.pauses ? 'blur(4px)' : '';
+      $('cross').style.display = !s && this.mode === 'play' ? 'block' : 'none';
+      if (!s && this.mode === 'play') this.lock();
+    };
+    if (opt.renderDist) this.options.renderDistance = opt.renderDist;
+    this.applyOptions();
+    this.bindInput(canvas);
+    addEventListener('beforeunload', () => this.saveNow());
+    setInterval(() => this.saveNow(), 5000);
+    this.status(null);
+    // title backdrop: the real panorama when the launcher assets were provided, else a live view of a world
+    let bg: SaveInfo | undefined;
+    if (opt.seed !== null) bg = this.saves.list.find((s) => s.seed === opt.seed && !s.hidden) ?? this.saves.create('World ' + opt.seed, opt.seed);
+    else if (!this.renderer.hasPanorama) bg = this.saves.visible()[0] ?? this.saves.list.find((s) => s.hidden) ?? this.saves.create('Title', '12345', true);
+    if (bg && opt.fresh) await Store.destroy(bg.id);
+    if (bg && (!this.renderer.hasPanorama || opt.auto)) await this.openWorld(bg, false);
+    this.ui.open(new TitleScreen(this));
+    if (bg && opt.auto) void this.play(bg);
+    this.last = performance.now(); this.fpsT = this.last;
+    requestAnimationFrame((t) => this.frame(t));
+  }
+  applyOptions() {
+    const o = this.options;
+    if (this.world) this.world.renderDist = o.renderDistance;
+    this.renderer.renderDist = o.renderDistance; this.renderer.gamma = o.gamma; this.ui.guiScaleOption = o.guiScale; o.save();
+  }
+
+  // ---------------- world lifecycle
+  async openWorld(save: SaveInfo, play: boolean) {
+    if (this.save_ && this.save_.id === save.id) { if (play) this.mode = 'play'; return; }
+    await this.closeWorld();
+    const seed = parseSeed(save.seed);
+    this.spawned = false; this.ready = false; this.hit = null; this.worldSpawn = null;
+    const store = new Store(save.id); await store.open();
+    const nW = Math.max(2, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
+    const world = new World(this.blocks, this.info, this.renderer, store, seed.toString(), { grass: this.grass, foliage: this.foliage, dry: this.dry }, nW);
+    world.onError = (m) => console.error(m);
+    world.renderDist = this.options.renderDistance;
+    while (world.ready < nW) await new Promise((r) => setTimeout(r, 30));
+    this.store = store; this.world = world;
+    this.player = new Player(world, this.blocks, this.info, this.worldgen.blockTags);
+    this.player.onStep = (st) => {
+      const p = this.player;
+      if (st < 0) { this.sounds.play('entity.player.swim', 0.35, 1 + (Math.random() - Math.random()) * 0.4, [p.x, p.y, p.z]); return; }
+      const t = this.info.soundTypes[this.info.blockData.get(this.blocks.name(st))?.sound ?? 0]; if (t) this.sounds.play(t[3], t[0] * 0.15, t[1], [p.x, p.y, p.z]);
+    };
+    this.placement = new Placement(this.blocks, this.info, world, this.worldgen.blockTags);
+    this.sim = this.createSim(world, seed);
+    {
+      // render and light classes of block states, filled in on demand
+      const info = this.info, models = this.models, look = new Int32Array(info.count), light = new Int32Array(info.count), keys = new Map<string, number>();
+      world.lookOf = (s) => {
+        let k = look[s];
+        if (k === 0) { const key = models.renderKey(s) + '|' + info.fluid[s] + '|' + (info.flags[s] & (F.INVISIBLE | F.OFFSET)); k = keys.get(key) ?? keys.size + 1; keys.set(key, k); look[s] = k; }
+        return k;
+      };
+      world.lightOf = (s) => {
+        let k = light[s];
+        if (k === 0) { let faces = 0; for (let d = 0; d < 6; d++) faces |= info.lightFaceFull[s * 6 + d] << d; k = light[s] = 1 + info.opacity[s] + info.emission[s] * 16 + faces * 256 + ((info.flags[s] & F.SKY_DOWN) !== 0 ? 16384 : 0); }
+        return k;
+      };
+    }
+    this.env = new Env(this.worldgen, world.biomeNames);
+    const saved = await store.getMeta<any>('player');
+    this.hotbar = new Array(9).fill(null);
+    if (saved) {
+      this.player.setPos(saved.x, saved.y, saved.z); this.player.yaw = saved.yaw; this.player.pitch = saved.pitch; this.dayTime = saved.dayTime ?? 1000; this.player.flying = !!saved.flying;
+      if (Array.isArray(saved.hotbar)) this.hotbar = saved.hotbar; this.slot = saved.slot ?? 0; this.worldSpawn = saved.spawn ?? null; this.spawned = true;
+    } else {
+      this.dayTime = 1000; this.slot = 0;
+      ['grass_block', 'dirt', 'stone', 'cobblestone', 'oak_planks', 'oak_log', 'glass', 'torch', 'oak_stairs'].forEach((id, i) => { if (this.assets.items?.[id]) this.hotbar[i] = { id, count: 1 }; });
+      this.player.setPos(8.5, 200, 8.5); void this.findWorldSpawn();
+    }
+    this.save_ = save;
+    this.mode = play ? 'play' : 'title';
+  }
+  async closeWorld() {
+    if (!this.save_) return;
+    this.saveNow();
+    for (let i = 0; i < 40 && this.world.pendingSaves() > 0; i++) await this.world.flush(256);
+    this.world.dispose(); this.store.close(); this.save_ = null; this.ready = false;
+  }
+  /** enter a world from the menus */
+  async play(save: SaveInfo) {
+    this.ui.open(new LoadingScreen(this));
+    await this.openWorld(save, true);
+    this.mode = 'play'; save.lastPlayed = Date.now(); this.saves.persist();
+    this.wantLock = true;
+  }
+  async quitToTitle() {
+    this.saveNow(); this.mode = 'title'; if (document.pointerLockElement) document.exitPointerLock();
+    this.ui.open(new TitleScreen(this));
+  }
+  saveNow() {
+    if (!this.save_ || !this.spawned || !this.world || this.world.disposed) return;
+    const p = this.player;
+    void this.store.setMeta('player', { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, dayTime: this.dayTime, flying: p.flying, hotbar: this.hotbar, slot: this.slot, spawn: this.worldSpawn });
+    void this.world.flush(64);
+  }
+
+  /** PlayerSpawnFinder.getLevelRespawnPos */
+  private respawnPos(x: number, z: number): [number, number, number] | null {
+    const w = this.world, info = this.info; let mb = MIN_Y - 1, ws = MIN_Y - 1, of = MIN_Y - 1;
+    for (let y = MIN_Y + HEIGHT - 1; y >= MIN_Y; y--) {
+      const s = w.getState(x, y, z); if (s === 0) continue;
+      if (ws < MIN_Y) ws = y;
+      if (mb < MIN_Y && (this.motion[s] || info.fluid[s] & 3)) mb = y;
+      if (this.motion[s]) { of = y; break; }
+    }
+    if (mb < MIN_Y) return null;
+    if (ws <= mb && ws > of) return null;
+    for (let y = mb + 1; y >= MIN_Y; y--) {
+      const s = w.getState(x, y, z);
+      if (info.fluid[s] & 3) break;
+      const a = info.shapes[info.collision[s]];
+      for (let k = 0; k < a.length; k += 6) if (a[k] <= 0 && a[k + 2] <= 0 && a[k + 3] >= 1 && a[k + 5] >= 1 && a[k + 4] >= 1) return [x, y + 1, z];
+    }
+    return null;
+  }
+  /** MinecraftServer.setInitialSpawn: noise spawn finder, then a spiral over 11x11 chunks for the first valid column */
+  private async findWorldSpawn() {
+    const w = this.world, p = this.player;
+    const r = await w.ask({ type: 'spawn' }), scx = r.x >> 4, scz = r.z >> 4;
+    if (w.disposed) return;
+    p.setPos(scx * 16 + 8.5, 200, scz * 16 + 8.5);
+    let ox = 0, oz = 0, dx = 0, dz = -1, found: [number, number, number] | null = null;
+    for (let i = 0; i < 121 && !found; i++) {
+      if (ox >= -5 && ox <= 5 && oz >= -5 && oz <= 5) {
+        const cx = scx + ox, cz = scz + oz;
+        for (;;) { if (w.disposed) return; const c = w.get(cx, cz); if (c && c.blocks && c.decoN === 9) break; await new Promise((res) => setTimeout(res, 50)); }
+        for (let x = cx * 16; x < cx * 16 + 16 && !found; x++) for (let z = cz * 16; z < cz * 16 + 16 && !found; z++) found = this.respawnPos(x, z);
+      }
+      if (ox === oz || (ox < 0 && ox === -oz) || (ox > 0 && ox === 1 - oz)) { const t = dx; dx = -dz; dz = t; }
+      ox += dx; oz += dz;
+    }
+    if (!found) found = [scx * 16 + 8, w.topY(scx * 16 + 8, scz * 16 + 8) + 1, scz * 16 + 8];
+    this.worldSpawn = found;
+    p.setPos(found[0] + 0.5, found[1], found[2] + 0.5);
+    this.spawned = true;
+  }
+
+  // ---------------- input
+  /** test hook: behave as if the pointer were locked without asking the browser */
+  fakeLock = false;
+  lock() { if (this.fakeLock) { this.locked = this.mode === 'play' && !this.ui.screen; return; } if (this.mode === 'play' && !this.ui.screen && !this.locked) { try { const r = this.canvas.requestPointerLock() as unknown as Promise<void> | undefined; if (r && typeof r.catch === 'function') r.catch(() => {}); } catch { /* needs a user gesture */ } } }
+  private bindInput(canvas: HTMLCanvasElement) {
+    $('ui').addEventListener('mousedown', () => { if (this.mode === 'play' && !this.ui.screen && !this.locked) this.lock(); });
+    document.addEventListener('pointerlockchange', () => {
+      if (this.fakeLock) return;
+      this.locked = document.pointerLockElement === canvas;
+      if (!this.locked) {
+        for (const k in this.input) (this.input as any)[k] = false; this.mouseL = this.mouseR = false;
+        if (this.mode === 'play' && !this.ui.screen && this.ready) this.ui.open(new PauseScreen(this, null));
+      }
+    });
+    document.addEventListener('mousemove', (e) => {
+      if (!this.locked || this.mode !== 'play') return;
+      const sn = this.options.sensitivity * 0.6 + 0.2, s = sn * sn * sn * 8 * 0.15;
+      this.player.yaw += e.movementX * s; this.player.pitch = Math.max(-90, Math.min(90, this.player.pitch + e.movementY * s));
+    });
+    const key = (code: string, down: boolean) => {
+      const i = this.input;
+      switch (code) {
+        case 'KeyW': i.forward = down; break; case 'KeyS': i.backward = down; break; case 'KeyA': i.left = down; break; case 'KeyD': i.right = down; break;
+        case 'Space': i.jump = down; break; case 'ShiftLeft': case 'ShiftRight': i.shift = down; break; case 'ControlLeft': case 'ControlRight': i.sprint = down; break;
+        default: return false;
+      }
+      return true;
+    };
+    addEventListener('keydown', (e) => {
+      if (e.code === 'F3') { this.showDebug = !this.showDebug; e.preventDefault(); return; }
+      if (this.ui.screen) { if (this.ui.keyDown(e)) e.preventDefault(); return; }
+      if (this.mode !== 'play') return;
+      if (e.code === 'KeyE') { this.ui.open(new CreativeScreen(this)); if (document.pointerLockElement) document.exitPointerLock(); e.preventDefault(); return; }
+      if (!this.locked) return;
+      if (e.code.startsWith('Digit') && +e.code[5] >= 1 && +e.code[5] <= 9) this.selectSlot(+e.code[5] - 1);
+      if (key(e.code, true) || e.code === 'Tab') e.preventDefault();
+    });
+    addEventListener('keyup', (e) => { key(e.code, false); });
+    addEventListener('wheel', (e) => { if (this.locked && !this.ui.screen) this.selectSlot((this.slot + (e.deltaY > 0 ? 1 : 8)) % 9); }, { passive: true });
+    addEventListener('mousedown', (e) => {
+      if (!this.locked || this.ui.screen) return;
+      if (e.button === 0) { this.mouseL = true; this.destroyDelay = 0; } else if (e.button === 2) { this.mouseR = true; this.useDelay = 0; } else if (e.button === 1) { this.pickBlock(); e.preventDefault(); }
+    });
+    addEventListener('mouseup', (e) => { if (e.button === 0) this.mouseL = false; if (e.button === 2) this.mouseR = false; });
+    addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+  selectSlot(i: number) { if (i !== this.slot) { this.slot = i; this.highlightTimer = this.hotbar[i] ? 40 : 0; } }
+  itemName(id: string): string { return this.assets.items?.[id]?.name ?? id; }
+
+  // ---------------- interaction
+  /** BlockGetter.clip against outline shapes */
+  clip(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, reach: number): Hit | null {
+    const w = this.world, info = this.info;
+    let x = Math.floor(ox), y = Math.floor(oy), z = Math.floor(oz);
+    const sx = Math.sign(dx), sy = Math.sign(dy), sz = Math.sign(dz);
+    const tdx = dx === 0 ? Infinity : Math.abs(1 / dx), tdy = dy === 0 ? Infinity : Math.abs(1 / dy), tdz = dz === 0 ? Infinity : Math.abs(1 / dz);
+    let tx = dx === 0 ? Infinity : (dx > 0 ? x + 1 - ox : ox - x) * tdx, ty = dy === 0 ? Infinity : (dy > 0 ? y + 1 - oy : oy - y) * tdy, tz = dz === 0 ? Infinity : (dz > 0 ? z + 1 - oz : oz - z) * tdz;
+    for (let i = 0; i < 64; i++) {
+      const s = w.getState(x, y, z);
+      if (s !== 0) {
+        const sh = info.outline[s];
+        if (sh !== 0) {
+          const a = info.shapes[sh]; let best = reach, face = -1; const o = info.flags[s] & F.OFFSET ? info.offset(this.blocks.name(s), x, z) : [0, 0, 0];
+          const lo = [0, 0, 0], hi = [0, 0, 0], org = [ox, oy, oz], dir = [dx, dy, dz];
+          for (let k = 0; k < a.length; k += 6) {
+            lo[0] = x + a[k] + o[0]; lo[1] = y + a[k + 1] + o[1]; lo[2] = z + a[k + 2] + o[2]; hi[0] = x + a[k + 3] + o[0]; hi[1] = y + a[k + 4] + o[1]; hi[2] = z + a[k + 5] + o[2];
+            let t0 = 0, t1 = best, fc = -1, ok = true;
+            for (let ax = 0; ax < 3; ax++) {
+              if (dir[ax] === 0) { if (org[ax] < lo[ax] || org[ax] > hi[ax]) { ok = false; break; } continue; }
+              let ta = (lo[ax] - org[ax]) / dir[ax], tb = (hi[ax] - org[ax]) / dir[ax], f = ax === 0 ? 4 : ax === 1 ? 0 : 2; // face hit when entering from the low side
+              if (ta > tb) { const q = ta; ta = tb; tb = q; f += 1; }
+              if (ta > t0) { t0 = ta; fc = f; }
+              if (tb < t1) t1 = tb;
+              if (t0 > t1) { ok = false; break; }
+            }
+            if (ok && fc >= 0 && t0 < best) { best = t0; face = fc; }
+          }
+          if (face >= 0) {
+            const boxes: number[][] = []; for (let k = 0; k < a.length; k += 6) boxes.push([x + a[k] + o[0], y + a[k + 1] + o[1], z + a[k + 2] + o[2], x + a[k + 3] + o[0], y + a[k + 4] + o[1], z + a[k + 5] + o[2]]);
+            return { x, y, z, face, px: ox + dx * best, py: oy + dy * best, pz: oz + dz * best, state: s, boxes };
+          }
+        }
+      }
+      if (tx < ty && tx < tz) { if (tx > reach) break; x += sx; tx += tdx; } else if (ty < tz) { if (ty > reach) break; y += sy; ty += tdy; } else { if (tz > reach) break; z += sz; tz += tdz; }
+    }
+    return null;
+  }
+  private pickBlock() {
+    if (!this.hit) return;
+    const id = this.info.blockData.get(this.blocks.name(this.hit.state))?.item; if (!id || id === 'air' || !this.assets.items?.[id]) return;
+    const i = this.hotbar.findIndex((s) => s && s.id === id);
+    if (i >= 0) this.selectSlot(i); else { let e = this.hotbar.findIndex((s) => !s); if (e < 0 || this.hotbar[this.slot] === null) e = this.slot; this.hotbar[e] = { id, count: 1 }; this.slot = e; this.highlightTimer = 40; }
+  }
+  /** the block update engine of this world: neighbour updates, scheduled ticks, fluids and chunk post-processing */
+  private createSim(world: World, seed: bigint): Sim {
+    const rules = new Rules(this.blocks, this.info, this.worldgen.blockTags, this.worldgen.fluidTags ?? {}), shapes = new ShapeUpdater(this.blocks, this.info, rules);
+    const store: SimStore = {
+      get: (x, y, z) => world.getState(x, y, z),
+      set: (x, y, z, s) => world.setState(x, y, z, s),
+      loaded: (cx, cz) => { const c = world.get(cx, cz); return !!c && !!c.blocks && c.decoN === 9; },
+      ticking: (cx, cz) => { const c = world.get(cx, cz); return !!c && c.live && c.stableN === 9; },
+      light: (x, y, z) => { const l = world.getLight(x, y, z); return l < 0 ? 0 : Math.max(l >> 4, l & 15); },
+    };
+    const sim = new Sim(this.blocks, this.info, rules, shapes, store, new LegacyRandom(seed ^ 0x5deece66dn));
+    const b = this.blocks, sb = b.stateBlock, brown = b.block('brown_mushroom'), red = b.block('red_mushroom');
+    world.onLive = (c) => {
+      // small mushrooms wait for light: the game removes them at this point where the raw brightness is 13 or more
+      const now: number[] = [], later: number[] = [];
+      for (let i = 0; i < c.post.length; i += 3) { const k = sb[world.getState(c.post[i], c.post[i + 1], c.post[i + 2])]; (k === brown || k === red ? later : now).push(c.post[i], c.post[i + 1], c.post[i + 2]); }
+      sim.postProcess(now);
+      if (c.gticks.length) sim.unpackTicks(Int32Array.from(c.gticks));
+      c.lightMarks = later.length ? later : null;
+    };
+    world.onLight = (c) => {
+      const marks = c.lightMarks!; c.lightMarks = null;
+      for (let i = 0; i < marks.length; i += 3) {
+        const x = marks[i], y = marks[i + 1], z = marks[i + 2], s = world.getState(x, y, z);
+        if (sb[s] !== brown && sb[s] !== red) continue;
+        const ns = shapes.fromNeighbours(s, x, y, z, sim, sim, sim.random);
+        if (ns !== s) sim.setBlock(x, y, z, ns, 276);
+      }
+    };
+    world.packTicks = (c) => sim.packTicks(c.cx, c.cz);
+    world.onUnload = (c) => sim.dropChunk(c.cx, c.cz);
+    world.onRestore = (_c, ticks) => sim.unpackTicks(ticks);
+    sim.onEvent = (type, x, y, z, data) => {
+      if (!this.ready) return;
+      if (type === 2001) this.playBlockSound(data, 2, x, y, z);
+      else if (type === 1501) this.sounds.play('block.lava.extinguish', 0.5, 2.6 + (Math.random() - Math.random()) * 0.8, [x + 0.5, y + 0.5, z + 0.5]);
+    };
+    return sim;
+  }
+  /** sound of a block's sound type: which = 2 break, 4 place; played like level event 2001 at (volume + 1) / 2 and pitch * 0.8 */
+  private playBlockSound(state: number, which: number, x: number, y: number, z: number) {
+    const t = this.info.soundTypes[this.info.blockData.get(this.blocks.name(state))?.sound ?? 0];
+    if (t) this.sounds.play(t[which] as string, (t[0] + 1) / 2, t[1] * 0.8, [x + 0.5, y + 0.5, z + 0.5]);
+  }
+  /** remove a block the way a creative player does; neighbours react through the block update engine */
+  breakBlock(x: number, y: number, z: number) {
+    const s = this.world.getState(x, y, z);
+    if (this.info.flags[s] & F.AIR) return;
+    if (this.sim.setBlock(x, y, z, this.sim.legacyBlock(this.info.fluid[s]), 3)) this.playBlockSound(s, 2, x, y, z);
+  }
+  private useItem(h: Hit) {
+    const st = this.hotbar[this.slot]; if (!st) return false;
+    const item = this.assets.items?.[st.id]; if (!item) return false;
+    let block = item.block;
+    if (!block) { if (st.id === 'water_bucket') block = 'water'; else if (st.id === 'lava_bucket') block = 'lava'; else return false; }
+    const info = this.info, w = this.world, b = this.blocks, d = DIRS[h.face];
+    // BlockPlaceContext: place into the clicked block when it is replaceable (or a slab that can be doubled), else next to it
+    let replace = (info.flags[h.state] & F.REPLACEABLE) !== 0;
+    if (!replace && b.name(h.state) === block && info.isA(block, 'SlabBlock') && b.get(h.state, 'type') !== 'double') {
+      const top = b.get(h.state, 'type') === 'top', above = h.py - h.y > 0.5;
+      replace = top ? h.face === 0 || (!above && h.face >= 2) : h.face === 1 || (above && h.face >= 2);
+    }
+    if (!replace && b.name(h.state) === block && (info.isA(block, 'SnowLayerBlock') || info.isA(block, 'MultifaceBlock') || info.isA(block, 'VineBlock'))) replace = h.face === 1 || !info.isA(block, 'SnowLayerBlock');
+    const px = replace ? h.x : h.x + d[0], py = replace ? h.y : h.y + d[1], pz = replace ? h.z : h.z + d[2];
+    if (py < MIN_Y || py >= MIN_Y + HEIGHT) return false;
+    const cur = w.getState(px, py, pz);
+    if (!replace) {
+      const same = b.name(cur) === block && info.isA(block, 'SlabBlock') && b.get(cur, 'type') !== 'double';
+      if (!(cur === 0 || info.flags[cur] & F.REPLACEABLE || same)) return false;
+    }
+    const ctx: PlaceCtx = { x: px, y: py, z: pz, face: h.face, hx: h.px, hy: h.py, hz: h.pz, yaw: this.player.yaw, pitch: this.player.pitch, sneaking: this.input.shift };
+    const extra: { x: number; y: number; z: number; state: number }[] = [];
+    const state = this.placement.stateFor(block, ctx, extra);
+    if (state < 0) return false;
+    // entity collision check (the player must not be inside the new collision shape)
+    const all = [{ x: px, y: py, z: pz, state }, ...extra];
+    for (const p of all) { const sh = info.shapes[info.collision[p.state]]; for (let k = 0; k < sh.length; k += 6) if (this.player.intersects([p.x + sh[k], p.y + sh[k + 1], p.z + sh[k + 2], p.x + sh[k + 3], p.y + sh[k + 4], p.z + sh[k + 5]])) return false; }
+    // BlockItem.place sets the block with flags 11, setPlacedBy adds the second half of double blocks with flags 3
+    all.forEach((p, i) => this.sim.setBlock(p.x, p.y, p.z, p.state, i === 0 ? 11 : 3));
+    this.playBlockSound(state, 4, px, py, pz);
+    return true;
+  }
+  private interact() {
+    const h = this.hit; if (!h) return;
+    this.world.urgentEdits = true;
+    if (this.mouseL) { if (this.destroyDelay > 0) this.destroyDelay--; else { this.breakBlock(h.x, h.y, h.z); this.destroyDelay = 5; } }
+    if (this.mouseR) { if (this.useDelay > 0) this.useDelay--; else if (this.useItem(h)) this.useDelay = 4; }
+    this.world.urgentEdits = false;
+  }
+
+  // ---------------- loop
+  private tick() {
+    this.gameTime++; this.dayTime++;
+    this.sim.tick();
+    this.player.tick(this.input);
+    if (this.highlightTimer > 0) this.highlightTimer--;
+    const p = this.player;
+    this.env.tick(this.dayTime, p.x, p.y + p.eyeHeight, p.z, this.world.biomeQuart, this.rand);
+    this.renderer.tick();
+    if (this.locked && !this.ui.screen) {
+      const e = p.look(), ey = p.y + p.eyeHeight;
+      this.hit = this.clip(p.x, ey, p.z, e[0], e[1], e[2], 5.0);
+      this.interact();
+    } else this.hit = null;
+  }
+  private frame(now: number) {
+    requestAnimationFrame((t) => this.frame(t));
+    const dt = Math.min(0.25, (now - this.last) / 1000); this.last = now;
+    this.frames++; if (now - this.fpsT > 500) { this.fps = Math.round((this.frames * 1000) / (now - this.fpsT)); this.frames = 0; this.fpsT = now; }
+    if (this.mode === 'title') { this.spin = (this.spin + dt * 20 * 0.1) % 360; }
+    const noWorld = !this.save_ || !this.world || this.world.disposed || !this.env;
+    if (noWorld || (this.mode === 'title' && this.renderer.hasPanorama)) {
+      this.acc += dt; while (this.acc >= 0.05) { this.acc -= 0.05; this.ui.tick(); this.sounds.tickMusic('music.menu', 20, 600, true); }
+      if (this.renderer.hasPanorama) this.renderer.renderPanorama(this.spin);
+      this.ui.render(1, now); return;
+    }
+    const p = this.player, w = this.world;
+    w.update(p.x, p.z, now);
+    const here = w.get(Math.floor(p.x / 16), Math.floor(p.z / 16));
+    this.ready = this.spawned && !!here && here.hasMesh;
+    if (this.mode === 'play' && this.ready) {
+      if (this.ui.screen instanceof LoadingScreen) this.ui.close();
+      if (this.wantLock && !this.ui.screen) { this.wantLock = false; this.lock(); }
+    }
+    const paused = this.mode !== 'play' || (!!this.ui.screen && this.ui.screen.pauses);
+    this.acc += dt; let n = 0;
+    while (this.acc >= 0.05 && n++ < 10) {
+      this.acc -= 0.05; this.ui.tick();
+      this.sounds.tickMusic(this.mode === 'title' ? 'music.menu' : 'music.creative', this.mode === 'title' ? 20 : 12000, this.mode === 'title' ? 600 : 24000, this.mode === 'title');
+      if (this.ready && !paused) this.tick();
+      else if (this.mode === 'title') { this.orbit += 0.05; this.env.tick(6000, p.x, p.y + 30, p.z, w.biomeQuart, this.rand); this.renderer.tick(); }
+    }
+    if (n >= 10) this.acc = 0;
+    const a = paused ? 1 : Math.min(1, this.acc / 0.05);
+    let frame: Frame;
+    if (this.mode === 'title') {
+      // slow panorama above the spawn area
+      const gy = Math.max(w.topY(Math.floor(p.x), Math.floor(p.z)), 62) + 14;
+      frame = { x: p.x, y: gy, z: p.z, yaw: this.orbit + (this.acc / 0.05) * 0.05, pitch: 22, fov: 70, partial: 1, eyeFluid: 0, waterVision: 0, outline: null, underHorizon: false, roll: null };
+    } else {
+      const ex = p.ox + (p.x - p.ox) * a, ey = p.eyeY(a), ez = p.oz + (p.z - p.oz) * a;
+      const es = w.getState(Math.floor(ex), Math.floor(ey), Math.floor(ez)), fl = this.info.fluid[es];
+      let eyeFluid = 0;
+      if (fl & 3) { const above = this.info.fluid[w.getState(Math.floor(ex), Math.floor(ey) + 1, Math.floor(ez))]; const h = (above & 3) === (fl & 3) ? 1 : (fl >> 4) / 9; if (ey < Math.floor(ey) + h) eyeFluid = fl & 3; }
+      let roll: Mat | null = null;
+      if (this.options.viewBobbing) {
+        const wd = -(p.walkDistO + (p.walkDist - p.walkDistO) * a), b = p.bobO + (p.bob - p.bobO) * a;
+        roll = mul(translate(Math.sin(wd * Math.PI) * b * 0.5, -Math.abs(Math.cos(wd * Math.PI) * b), 0), mul(rotZ((Math.sin(wd * Math.PI) * b * 3 * Math.PI) / 180), rotX((Math.abs(Math.cos(wd * Math.PI - 0.2) * b) * 5 * Math.PI) / 180)));
+      }
+      const fm = p.fovModO + (p.fovMod - p.fovModO) * a;
+      frame = { x: ex, y: ey, z: ez, yaw: p.yaw, pitch: p.pitch, fov: this.options.fov * fm, partial: a, eyeFluid, waterVision: p.waterVision(), outline: this.locked && this.hit ? this.hit.boxes : null, underHorizon: ey - 63 < 0 && eyeFluid === 0, roll };
+    }
+    this.sounds.setListener(frame.x, frame.y, frame.z, frame.yaw);
+    this.renderer.render(frame, this.env);
+    this.ui.render(a, now);
+  }
+}

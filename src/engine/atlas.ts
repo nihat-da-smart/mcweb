@@ -1,0 +1,141 @@
+// Block atlas texture: per-sprite mipmaps (MipmapGenerator port) and sprite animation ticking.
+import type { AssetsJson } from '../shared/models';
+
+const S2L = new Uint16Array(256), L2S = new Uint8Array(1024);
+for (let i = 0; i < 256; i++) { const x = Math.fround(i / 255); S2L[i] = Math.round(Math.fround(x >= Math.fround(0.04045) ? Math.pow((x + 0.055) / 1.055, 2.4) : x / Math.fround(12.92)) * 1023); }
+for (let i = 0; i < 1024; i++) { const x = Math.fround(i / 1023); L2S[i] = Math.round(Math.fround(x >= Math.fround(0.0031308) ? 1.055 * Math.pow(x, Math.fround(0.41666666)) - 0.055 : 12.92 * x) * 255); }
+const MIPS = 4;
+type Img = { w: number; h: number; d: Uint8ClampedArray };
+
+function solidify(im: Img) {
+  const { w, h, d } = im, n = w * h, near = new Int32Array(n).fill(-1), dist = new Int32Array(n).fill(0x7fffffff), q: number[] = [];
+  for (let x = 0; x < w; x++) for (let y = 0; y < h; y++) { const p = y * w + x; if (d[p * 4 + 3] !== 0) { dist[p] = 0; near[p] = p; q.push(p); } }
+  for (let qi = 0; qi < q.length; qi++) {
+    const p = q[qi], x = p % w, y = (p / w) | 0;
+    for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+      const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+      const np = ny * w + nx; if (dist[np] > dist[p] + 1) { dist[np] = dist[p] + 1; near[np] = near[p]; q.push(np); }
+    }
+  }
+  for (let p = 0; p < n; p++) if (d[p * 4 + 3] === 0 && near[p] >= 0) { const s = near[p] * 4; d[p * 4] = d[s]; d[p * 4 + 1] = d[s + 1]; d[p * 4 + 2] = d[s + 2]; }
+}
+function fillDark(im: Img) {
+  const { d } = im; let min = 0x7fffffff, dr = 0, dg = 0, db = 0;
+  for (let p = 0; p < d.length; p += 4) if (d[p + 3] !== 0) { const b = d[p] + d[p + 1] + d[p + 2]; if (b < min) { min = b; dr = d[p]; dg = d[p + 1]; db = d[p + 2]; } }
+  dr = Math.trunc((3 * dr) / 4); dg = Math.trunc((3 * dg) / 4); db = Math.trunc((3 * db) / 4);
+  for (let p = 0; p < d.length; p += 4) if (d[p + 3] === 0) { d[p] = dr; d[p + 1] = dg; d[p + 2] = db; }
+}
+function coverage(im: Img, ref: number, scale: number): number {
+  const { w, h, d } = im; let cov = 0;
+  if (w < 2 || h < 2) return 0;
+  const al = (x: number, y: number) => Math.min(Math.max((d[(y * w + x) * 4 + 3] / 255) * scale, 0), 1);
+  for (let y = 0; y < h - 1; y++) for (let x = 0; x < w - 1; x++) {
+    const a00 = al(x, y), a10 = al(x + 1, y), a01 = al(x, y + 1), a11 = al(x + 1, y + 1); let t = 0;
+    for (let sy = 0; sy < 4; sy++) { const fy = (sy + 0.5) / 4; for (let sx = 0; sx < 4; sx++) { const fx = (sx + 0.5) / 4; if (a00 * (1 - fx) * (1 - fy) + a10 * fx * (1 - fy) + a01 * (1 - fx) * fy + a11 * fx * fy > ref) t++; } }
+    cov += t / 16;
+  }
+  return cov / ((w - 1) * (h - 1));
+}
+function scaleAlpha(im: Img, desired: number, ref: number, bias: number) {
+  let lo = 0, hi = 4, sc = 1, best = 1, bestErr = Infinity;
+  for (let i = 0; i < 5; i++) {
+    const c = coverage(im, ref, sc), err = Math.abs(c - desired);
+    if (err < bestErr) { bestErr = err; best = sc; }
+    if (c < desired) lo = sc; else if (c > desired) hi = sc; else break;
+    sc = (lo + hi) * 0.5;
+  }
+  const d = im.d;
+  for (let p = 3; p < d.length; p += 4) d[p] = Math.trunc(Math.min(Math.max((d[p] / 255) * best + bias + 0.025, 0), 1) * 255);
+}
+/** mip chain for one sprite frame; level 0 is modified in place (solidify) */
+function mipChain(base: Img, strategy: string, bias: number): Img[] {
+  let st = strategy;
+  if (st === 'auto') { let t = false; for (let p = 3; p < base.d.length; p += 4) if (base.d[p] === 0) { t = true; break; } st = t ? 'cutout' : 'mean'; }
+  if (st === 'cutout' || st === 'strict_cutout') solidify(base); else if (st === 'dark_cutout') fillDark(base);
+  const cut = st !== 'mean', ref = st === 'strict_cutout' ? 0.3 : 0.5, orig = cut ? coverage(base, ref, 1) : 0;
+  const out = [base];
+  for (let l = 1; l <= MIPS; l++) {
+    const prev = out[l - 1], w = prev.w >> 1, h = prev.h >> 1, d = new Uint8ClampedArray(Math.max(1, w * h) * 4), s = prev.d;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i0 = ((y * 2) * prev.w + x * 2) * 4, i1 = i0 + 4, i2 = i0 + prev.w * 4, i3 = i2 + 4, o = (y * w + x) * 4;
+      if (st === 'dark_cutout') {
+        let a = 0, r = 0, g = 0, b = 0;
+        for (const i of [i0, i1, i2, i3]) if (s[i + 3] !== 0) { a += S2L[s[i + 3]] / 1023; r += S2L[s[i]] / 1023; g += S2L[s[i + 1]] / 1023; b += S2L[s[i + 2]] / 1023; }
+        d[o] = L2S[Math.floor((r / 4) * 1023)]; d[o + 1] = L2S[Math.floor((g / 4) * 1023)]; d[o + 2] = L2S[Math.floor((b / 4) * 1023)]; d[o + 3] = L2S[Math.floor((a / 4) * 1023)];
+      } else {
+        for (let c = 0; c < 3; c++) d[o + c] = L2S[(S2L[s[i0 + c]] + S2L[s[i1 + c]] + S2L[s[i2 + c]] + S2L[s[i3 + c]]) >> 2];
+        d[o + 3] = (s[i0 + 3] + s[i1 + 3] + s[i2 + 3] + s[i3 + 3]) >> 2;
+      }
+    }
+    const im = { w, h, d };
+    if (cut) scaleAlpha(im, orig, ref, bias);
+    out.push(im);
+  }
+  return out;
+}
+function pixels(img: HTMLImageElement | ImageBitmap): Img {
+  const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+  const g = c.getContext('2d', { willReadFrequently: true })!; g.drawImage(img, 0, 0);
+  return { w: img.width, h: img.height, d: g.getImageData(0, 0, img.width, img.height).data };
+}
+function sub(im: Img, x: number, y: number, s: number): Img {
+  const d = new Uint8ClampedArray(s * s * 4);
+  for (let r = 0; r < s; r++) d.set(im.d.subarray(((y + r) * im.w + x) * 4, ((y + r) * im.w + x + s) * 4), r * s * 4);
+  return { w: s, h: s, d };
+}
+interface Anim { x: number; y: number; size: number; interpolate: boolean; frames: { index: number; time: number }[]; levels: Img[][]; frame: number; sub: number; }
+
+export class Atlas {
+  tex: WebGLTexture; private anims: Anim[] = []; private scratch: Uint8Array[] = [];
+  constructor(private gl: WebGL2RenderingContext, info: AssetsJson['atlas'], atlasImg: HTMLImageElement, animImg: HTMLImageElement | null) {
+    const base = pixels(atlasImg), W = info.width, H = info.height;
+    const levels: Img[] = [];
+    for (let l = 0; l <= MIPS; l++) levels.push({ w: W >> l, h: H >> l, d: new Uint8ClampedArray((W >> l) * (H >> l) * 4) });
+    const blit = (chain: Img[], x: number, y: number) => { for (let l = 0; l <= MIPS; l++) { const im = chain[l], dst = levels[l]; for (let r = 0; r < im.h; r++) dst.d.set(im.d.subarray(r * im.w * 4, (r + 1) * im.w * 4), (((y >> l) + r) * dst.w + (x >> l)) * 4); } };
+    for (let i = 0; i < info.names.length; i++) blit(mipChain(sub(base, info.x[i], info.y[i], info.size[i]), info.mip[i], info.bias[i]), info.x[i], info.y[i]);
+    this.tex = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, this.tex);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    for (let l = 0; l <= MIPS; l++) gl.texImage2D(gl.TEXTURE_2D, l, gl.RGBA, levels[l].w, levels[l].h, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(levels[l].d.buffer));
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, MIPS);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    if (animImg) {
+      const sheet = pixels(animImg);
+      for (const a of info.anims) {
+        const lv: Img[][] = [];
+        for (let f = 0; f < a.count; f++) lv.push(mipChain(sub(sheet, f * a.size, a.y, a.size), info.mip[a.sprite], info.bias[a.sprite]));
+        const an: Anim = { x: info.x[a.sprite], y: info.y[a.sprite], size: a.size, interpolate: a.interpolate, frames: a.frames, levels: lv, frame: 0, sub: 0 };
+        this.anims.push(an);
+        this.put(an, lv[a.frames[0].index]);
+      }
+    }
+    for (let l = 0; l <= MIPS; l++) this.scratch.push(new Uint8Array((64 >> l) * (64 >> l) * 4));
+  }
+  private put(a: Anim, chain: Img[]) {
+    const gl = this.gl;
+    for (let l = 0; l <= MIPS; l++) { const im = chain[l]; if (im.w < 1) break; gl.texSubImage2D(gl.TEXTURE_2D, l, a.x >> l, a.y >> l, im.w, im.h, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(im.d.buffer, im.d.byteOffset, im.d.byteLength)); }
+  }
+  /** SpriteContents.Ticker.tickAndUpload for every animated sprite; call once per game tick */
+  tick() {
+    const gl = this.gl; gl.bindTexture(gl.TEXTURE_2D, this.tex);
+    for (const a of this.anims) {
+      a.sub++;
+      const cur = a.frames[a.frame];
+      if (a.sub >= cur.time) {
+        const old = cur.index; a.frame = (a.frame + 1) % a.frames.length; a.sub = 0;
+        const nw = a.frames[a.frame].index; if (old !== nw) this.put(a, a.levels[nw]);
+      } else if (a.interpolate) {
+        const delta = 1 - a.sub / cur.time, i1 = cur.index, i2 = a.frames[(a.frame + 1) % a.frames.length].index;
+        if (i1 === i2) continue;
+        for (let l = 0; l <= MIPS; l++) {
+          const A = a.levels[i1][l], B = a.levels[i2][l]; if (A.w < 1) break;
+          const out = this.scratch[l], n = A.w * A.h * 4;
+          for (let p = 0; p < n; p += 4) { out[p] = Math.trunc(delta * A.d[p] + (1 - delta) * B.d[p]); out[p + 1] = Math.trunc(delta * A.d[p + 1] + (1 - delta) * B.d[p + 1]); out[p + 2] = Math.trunc(delta * A.d[p + 2] + (1 - delta) * B.d[p + 2]); out[p + 3] = A.d[p + 3]; }
+          gl.texSubImage2D(gl.TEXTURE_2D, l, a.x >> l, a.y >> l, A.w, A.h, gl.RGBA, gl.UNSIGNED_BYTE, out.subarray(0, n));
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,311 @@
+// WebGL2 renderer: terrain (solid/cutout + translucent), sky (disc, sunrise, sun, moon, stars), fog, block outline.
+import { aabbVisible, frustumPlanes, mul, perspective, program, rotX, rotY, rotZ, scale, translate, uniforms, viewRot, Mat, ident } from './gl';
+import type { Chunk, MeshSink } from './world';
+import { Atlas } from './atlas';
+import type { AssetsJson } from '../shared/models';
+import { Env, MOON_PHASES } from './env';
+import { LegacyRandom } from '../gen/random';
+
+const STRIDE = 28;
+export class GLMesh {
+  constructor(private gl: WebGL2RenderingContext, public vao: WebGLVertexArrayObject, public buf: WebGLBuffer, public count: number) {}
+  free() { this.gl.deleteVertexArray(this.vao); this.gl.deleteBuffer(this.buf); }
+}
+const FOG = `
+uniform vec4 uFogColor; uniform vec4 uFog; // envStart, envEnd, rdStart, rdEnd
+float linFog(float d, float s, float e) { return d <= s ? 0.0 : (d >= e ? 1.0 : (d - s) / (e - s)); }
+vec3 applyFog(vec3 c, float sph, float cyl) { float f = max(linFog(sph, uFog.x, uFog.y), linFog(cyl, uFog.z, uFog.w)); return mix(c, uFogColor.rgb, f * uFogColor.a); }`;
+const TERRAIN_VS = `#version 300 es
+layout(location=0) in vec3 aPos; layout(location=1) in vec2 aUV; layout(location=2) in vec4 aColor; layout(location=3) in vec2 aLight;
+uniform mat4 uProj; uniform mat4 uView; uniform vec3 uOffset; uniform sampler2D uLightmap;
+out vec2 vUV; out vec4 vColor; out float vSph; out float vCyl;
+void main() {
+  vec3 pos = aPos + uOffset;
+  gl_Position = uProj * uView * vec4(pos, 1.0);
+  vSph = length(pos); vCyl = max(length(pos.xz), abs(pos.y));
+  vec2 lm = clamp(aLight / 256.0 + 0.5 / 16.0, vec2(0.5 / 16.0), vec2(15.5 / 16.0));
+  vColor = aColor * texture(uLightmap, lm);
+  vUV = aUV;
+}`;
+const TERRAIN_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uAtlas; uniform float uCutout;
+in vec2 vUV; in vec4 vColor; in float vSph; in float vCyl; out vec4 o;
+${FOG}
+void main() {
+  vec4 c = texture(uAtlas, vUV) * vColor;
+  if (c.a < uCutout) discard;
+  o = vec4(applyFog(c.rgb, vSph, vCyl), c.a);
+}`;
+const SKY_VS = `#version 300 es
+layout(location=0) in vec3 aPos; layout(location=1) in vec4 aColor; layout(location=2) in vec2 aUV;
+uniform mat4 uMVP; out float vSph; out float vCyl; out vec4 vColor; out vec2 vUV;
+void main() { gl_Position = uMVP * vec4(aPos, 1.0); vSph = length(aPos); vCyl = max(length(aPos.xz), abs(aPos.y)); vColor = aColor; vUV = aUV; }`;
+const SKY_FS = `#version 300 es
+precision highp float;
+uniform vec4 uColor; uniform int uMode; uniform sampler2D uTex;
+in float vSph; in float vCyl; in vec4 vColor; in vec2 vUV; out vec4 o;
+${FOG}
+void main() {
+  if (uMode == 0) { o = vec4(applyFog(uColor.rgb, vSph, vCyl), uColor.a); }
+  else if (uMode == 1) { o = vColor * uColor; }
+  else { o = texture(uTex, vUV) * uColor; }
+}`;
+const PANO_VS = `#version 300 es
+layout(location=0) in vec3 aPos; uniform mat4 uMVP; out vec3 vDir; void main() { gl_Position = uMVP * vec4(aPos, 1.0); vDir = aPos; }`;
+const PANO_FS = `#version 300 es
+precision highp float; uniform samplerCube uCube; in vec3 vDir; out vec4 o; void main() { o = texture(uCube, vDir); }`;
+const LINE_VS = `#version 300 es
+layout(location=0) in vec3 aPos; uniform mat4 uMVP; void main() { gl_Position = uMVP * vec4(aPos, 1.0); gl_Position.z -= 0.0005 * gl_Position.w; }`;
+const LINE_FS = `#version 300 es
+precision highp float; uniform vec4 uColor; out vec4 o; void main() { o = uColor; }`;
+
+export interface Frame {
+  x: number; y: number; z: number; yaw: number; pitch: number; fov: number; partial: number;
+  /** 0 air, 1 water, 2 lava */
+  eyeFluid: number; waterVision: number; outline: number[][] | null; underHorizon: boolean; roll?: Mat | null;
+}
+
+export class Renderer implements MeshSink {
+  gl: WebGL2RenderingContext; atlas: Atlas;
+  private terrain: WebGLProgram; private tu: Record<string, WebGLUniformLocation | null>;
+  private sky: WebGLProgram; private su: Record<string, WebGLUniformLocation | null>;
+  private line: WebGLProgram; private lu: Record<string, WebGLUniformLocation | null>;
+  private lightTex: WebGLTexture; private lightData = new Uint8Array(16 * 16 * 4);
+  private celestial: WebGLTexture | null = null;
+  private skyVao: WebGLVertexArrayObject; private skyBuf: WebGLBuffer; private skyRanges: Record<string, [number, number]> = {};
+  private lineVao: WebGLVertexArrayObject; private lineBuf: WebGLBuffer;
+  renderDist = 8; tris = 0; drawn = 0;
+  private pano: { prog: WebGLProgram; mvp: WebGLUniformLocation | null; tex: WebGLTexture; vao: WebGLVertexArrayObject } | null = null;
+  get hasPanorama() { return this.pano !== null; }
+  /** title screen cube map: images are panorama_0..5; face order of CubeMapTexture is +X=_1, -X=_3, +Y=_5, -Y=_4, +Z=_0, -Z=_2 */
+  setPanorama(images: HTMLImageElement[]) {
+    const gl = this.gl, prog = program(gl, PANO_VS, PANO_FS), tex = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_CUBE_MAP, tex);
+    const order = [1, 3, 5, 4, 0, 2];
+    // CubeMapTexture stacks the faces with copyRect(..., flipX false, flipY true)
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    for (let f = 0; f < 6; f++) gl.texImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + f, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, images[order[f]]);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.generateMipmap(gl.TEXTURE_CUBE_MAP);
+    gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    const q = [[-1, -1, 1], [-1, 1, 1], [1, 1, 1], [1, -1, 1], [1, -1, 1], [1, 1, 1], [1, 1, -1], [1, -1, -1], [1, -1, -1], [1, 1, -1], [-1, 1, -1], [-1, -1, -1], [-1, -1, -1], [-1, 1, -1], [-1, 1, 1], [-1, -1, 1], [-1, -1, -1], [-1, -1, 1], [1, -1, 1], [1, -1, -1], [-1, 1, 1], [-1, 1, -1], [1, 1, -1], [1, 1, 1]];
+    const v: number[] = []; for (let i = 0; i < 24; i += 4) for (const k of [0, 1, 2, 0, 2, 3]) v.push(...q[i + k]);
+    const vao = gl.createVertexArray()!, buf = gl.createBuffer()!; gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0); gl.bindVertexArray(null);
+    this.pano = { prog, mvp: gl.getUniformLocation(prog, 'uMVP'), tex, vao };
+  }
+  /** CubeMap.render(10, -spin) */
+  renderPanorama(spinDeg: number) {
+    const pn = this.pano; if (!pn) return;
+    const gl = this.gl, canvas = this.canvas, dpr = Math.min(window.devicePixelRatio || 1, 2), w = Math.floor(canvas.clientWidth * dpr), h = Math.floor(canvas.clientHeight * dpr);
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    gl.viewport(0, 0, w, h); gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND); gl.depthMask(false);
+    gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+    const m = mul(perspective((85 * Math.PI) / 180, w / h, 0.05, 10), mul(rotX(Math.PI), mul(rotX((10 * Math.PI) / 180), rotY((-spinDeg * Math.PI) / 180))));
+    gl.useProgram(pn.prog); gl.uniformMatrix4fv(pn.mvp, false, m);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_CUBE_MAP, pn.tex);
+    gl.bindVertexArray(pn.vao); gl.drawArrays(gl.TRIANGLES, 0, 36); gl.bindVertexArray(null); gl.depthMask(true);
+  }
+  private meshes = new Map<Chunk, { solid: GLMesh | null; trans: GLMesh | null }>();
+
+  constructor(public canvas: HTMLCanvasElement, info: AssetsJson['atlas'], atlasImg: HTMLImageElement, animImg: HTMLImageElement | null, celestialImg: HTMLImageElement | null) {
+    const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' });
+    if (!gl) throw new Error('WebGL2 is not available');
+    this.gl = gl;
+    this.atlas = new Atlas(gl, info, atlasImg, animImg);
+    this.terrain = program(gl, TERRAIN_VS, TERRAIN_FS); this.tu = uniforms(gl, this.terrain, ['uProj', 'uView', 'uOffset', 'uLightmap', 'uAtlas', 'uCutout', 'uFogColor', 'uFog']);
+    this.sky = program(gl, SKY_VS, SKY_FS); this.su = uniforms(gl, this.sky, ['uMVP', 'uColor', 'uMode', 'uTex', 'uFogColor', 'uFog']);
+    this.line = program(gl, LINE_VS, LINE_FS); this.lu = uniforms(gl, this.line, ['uMVP', 'uColor']);
+    this.lightTex = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, this.lightTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 16, 16, 0, gl.RGBA, gl.UNSIGNED_BYTE, this.lightData);
+    for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, p, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    if (celestialImg) {
+      this.celestial = gl.createTexture()!; gl.bindTexture(gl.TEXTURE_2D, this.celestial);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, celestialImg);
+      for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, p, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    }
+    // sky geometry: pos3, color4, uv2 (floats)
+    const v: number[] = []; let n = 0;
+    const range = (name: string, f: () => void) => { const s = n; f(); this.skyRanges[name] = [s, n - s]; };
+    const vert = (x: number, y: number, z: number, r = 1, g = 1, b = 1, a = 1, u = 0, w = 0) => { v.push(x, y, z, r, g, b, a, u, w); n++; };
+    const fan = (pts: number[][]) => { for (let i = 1; i + 1 < pts.length; i++) for (const p of [pts[0], pts[i], pts[i + 1]]) vert(p[0], p[1], p[2], p[3] ?? 1, p[4] ?? 1, p[5] ?? 1, p[6] ?? 1); };
+    const disc = (yy: number) => { const x = Math.sign(yy) * 512, pts = [[0, yy, 0]]; for (let i = -180; i <= 180; i += 45) pts.push([x * Math.cos((i * Math.PI) / 180), yy, 512 * Math.sin((i * Math.PI) / 180)]); fan(pts); };
+    range('top', () => disc(16)); range('bottom', () => disc(-16));
+    range('sunrise', () => { const pts = [[0, 100, 0, 1, 1, 1, 1]]; for (let i = 0; i <= 16; i++) { const a = (i * Math.PI * 2) / 16, s = Math.sin(a), c = Math.cos(a); pts.push([s * 120, c * 120, -c * 40, 1, 1, 1, 0]); } fan(pts); });
+    const quad = (u0: number, v0: number, u1: number, v1: number, flip: boolean) => {
+      const P = flip ? [[-1, -1, u1, v1], [1, -1, u0, v1], [1, 1, u0, v0], [-1, 1, u1, v0]] : [[-1, -1, u0, v0], [1, -1, u1, v0], [1, 1, u1, v1], [-1, 1, u0, v1]];
+      for (const k of [0, 1, 2, 0, 2, 3]) vert(P[k][0], 0, P[k][1], 1, 1, 1, 1, P[k][2], P[k][3]);
+    };
+    range('sun', () => quad(0, 0, 1 / 9, 1, false));
+    for (let p = 0; p < 8; p++) range('moon' + p, () => quad((p + 1) / 9, 0, (p + 2) / 9, 1, true));
+    range('stars', () => {
+      const rnd = new LegacyRandom(10842n), f = Math.fround;
+      for (let i = 0; i < 1500; i++) {
+        const x = f(f(rnd.nextFloat() * 2) - 1), y = f(f(rnd.nextFloat() * 2) - 1), z = f(f(rnd.nextFloat() * 2) - 1), size = f(0.15 + f(rnd.nextFloat() * 0.1)), l2 = x * x + y * y + z * z;
+        if (l2 <= 0.010000001 || l2 >= 1) continue;
+        const il = 100 / Math.sqrt(l2), cx = x * il, cy = y * il, cz = z * il, zr = rnd.nextDouble() * Math.PI * 2;
+        // basis looking from the star toward the origin, up = +Y (Matrix3f.rotateTowards(-center, up)), then rotateZ(-zr)
+        const dl = Math.hypot(cx, cy, cz), dx = -cx / dl, dy = -cy / dl, dz = -cz / dl;
+        let lx = 1 * dz - 0 * dy, ly = 0, lz = 0 * dy - 1 * dx; // up x dir = (uy*dz - uz*dy, uz*dx - ux*dz, ux*dy - uy*dx)
+        lx = dz; ly = 0; lz = -dx; const ll = Math.hypot(lx, ly, lz) || 1; lx /= ll; ly /= ll; lz /= ll;
+        const ux = dy * lz - dz * ly, uy = dz * lx - dx * lz, uz = dx * ly - dy * lx;
+        const c = Math.cos(-zr), s = Math.sin(-zr);
+        const corner = (px: number, py: number) => { const rx = px * c - py * s, ry = px * s + py * c; return [cx + lx * rx + ux * ry, cy + ly * rx + uy * ry, cz + lz * rx + uz * ry]; };
+        const q = [corner(size, -size), corner(size, size), corner(-size, size), corner(-size, -size)];
+        for (const k of [0, 1, 2, 0, 2, 3]) vert(q[k][0], q[k][1], q[k][2]);
+      }
+    });
+    this.skyVao = gl.createVertexArray()!; this.skyBuf = gl.createBuffer()!;
+    gl.bindVertexArray(this.skyVao); gl.bindBuffer(gl.ARRAY_BUFFER, this.skyBuf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 36, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 36, 12);
+    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 36, 28);
+    this.lineVao = gl.createVertexArray()!; this.lineBuf = gl.createBuffer()!;
+    gl.bindVertexArray(this.lineVao); gl.bindBuffer(gl.ARRAY_BUFFER, this.lineBuf); gl.bufferData(gl.ARRAY_BUFFER, 4096 * 12, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0);
+    gl.bindVertexArray(null);
+  }
+  private make(data: ArrayBuffer, count: number): GLMesh | null {
+    if (!count) return null;
+    const gl = this.gl, vao = gl.createVertexArray()!, buf = gl.createBuffer()!;
+    gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, STRIDE, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, STRIDE, 12);
+    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, true, STRIDE, 20);
+    gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 2, gl.UNSIGNED_BYTE, false, STRIDE, 24);
+    gl.bindVertexArray(null);
+    return new GLMesh(gl, vao, buf, count);
+  }
+  upload(c: Chunk, solid: ArrayBuffer, solidCount: number, trans: ArrayBuffer, transCount: number) {
+    this.drop(c);
+    this.meshes.set(c, { solid: this.make(solid, solidCount), trans: this.make(trans, transCount) });
+  }
+  drop(c: Chunk) { const m = this.meshes.get(c); if (m) { m.solid?.free(); m.trans?.free(); this.meshes.delete(c); } }
+  tick() { this.atlas.tick(); }
+  gamma = 0.5;
+
+  render(f: Frame, env: Env) {
+    const gl = this.gl, canvas = this.canvas, pt = f.partial;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2), w = Math.floor(canvas.clientWidth * dpr), h = Math.floor(canvas.clientHeight * dpr);
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    gl.viewport(0, 0, w, h);
+    const rdBlocks = this.renderDist * 16;
+    // ---- fog (FogRenderer)
+    let fogCol: number[]; let envStart: number, envEnd: number, skyEnd: number;
+    const sunAngle = ((env.get('visual/sun_angle', pt) as number) * Math.PI) / 180;
+    if (f.eyeFluid === 1) {
+      fogCol = [...(env.get('visual/water_fog_color', pt) as number[])];
+      envStart = env.get('visual/water_fog_start_distance', pt); envEnd = (env.get('visual/water_fog_end_distance', pt) as number) * Math.max(0.25, f.waterVision); skyEnd = envEnd;
+    } else if (f.eyeFluid === 2) { fogCol = [0.6, 0.1, 0]; envStart = 0.25; envEnd = 1; skyEnd = envEnd; }
+    else {
+      let fc = env.get('visual/fog_color', pt) as number[];
+      if (this.renderDist >= 4) {
+        const sunX = Math.sin(sunAngle) > 0 ? -1 : 1;
+        // camera forward vector in world space
+        const yr = (f.yaw * Math.PI) / 180, pr = (f.pitch * Math.PI) / 180, fx = -Math.sin(yr) * Math.cos(pr);
+        const look = fx * sunX;
+        if (look > 0) { const sc = env.get('visual/sunrise_sunset_color', pt) as number[]; if (sc[3] > 0) { const a = look * sc[3]; fc = fc.map((c, i) => c + a * (sc[i] - c)); } }
+      }
+      const skyC = env.get('visual/sky_color', pt) as number[];
+      const sfe = Math.min((env.get('visual/sky_fog_end_distance', pt) as number) / 16, this.renderDist);
+      let mix = Math.min(Math.max(sfe / 32, 0.25), 1); mix = 1 - Math.pow(mix, 0.25);
+      fogCol = fc.map((c, i) => c + mix * (skyC[i] - c));
+      envStart = env.get('visual/fog_start_distance', pt); envEnd = env.get('visual/fog_end_distance', pt);
+      skyEnd = Math.min(rdBlocks, env.get('visual/sky_fog_end_distance', pt) as number);
+    }
+    // void darkness
+    const voidRange = 32, dark = Math.min(Math.max((voidRange + -64 - f.y) / voidRange, 0), 1);
+    if (dark > 0 && f.eyeFluid !== 2) { const b = (1 - dark) * (1 - dark); fogCol = fogCol.map((c) => c * b); }
+    if (f.eyeFluid === 1 && fogCol[0] !== 0 && fogCol[1] !== 0 && fogCol[2] !== 0) { const t = 1 / Math.max(fogCol[0], fogCol[1], fogCol[2]); fogCol = fogCol.map((c) => c + f.waterVision * (c * t - c)); }
+    const span = Math.min(Math.max(rdBlocks / 10, 4), 64), rdStart = rdBlocks - span, rdEnd = rdBlocks;
+
+    gl.clearColor(fogCol[0], fogCol[1], fogCol[2], 1);
+    gl.depthMask(true);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    const proj = perspective((f.fov * Math.PI) / 180, w / h, 0.05, Math.max(rdBlocks * 4, 1024));
+    let view = viewRot(f.yaw, f.pitch);
+    if (f.roll) view = mul(f.roll, view);
+    const pv = mul(proj, view);
+
+    // ---- sky
+    gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.depthMask(false);
+    gl.useProgram(this.sky); gl.bindVertexArray(this.skyVao);
+    gl.uniform4f(this.su.uFogColor, fogCol[0], fogCol[1], fogCol[2], 1); gl.uniform4f(this.su.uFog, 0, skyEnd, skyEnd, skyEnd);
+    const drawSky = (name: string, m: Mat, mode: number, col: number[]) => { const r = this.skyRanges[name]; gl.uniformMatrix4fv(this.su.uMVP, false, m); gl.uniform1i(this.su.uMode, mode); gl.uniform4f(this.su.uColor, col[0], col[1], col[2], col[3] ?? 1); gl.drawArrays(gl.TRIANGLES, r[0], r[1]); };
+    if (f.eyeFluid === 0) {
+      const skyC = env.get('visual/sky_color', pt) as number[];
+      gl.disable(gl.BLEND);
+      drawSky('top', pv, 0, [skyC[0], skyC[1], skyC[2], 1]);
+      gl.enable(gl.BLEND);
+      const sc = env.get('visual/sunrise_sunset_color', pt) as number[];
+      if (sc[3] > 0.001) {
+        gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        const ang = Math.sin(sunAngle) < 0 ? 180 : 0;
+        const m = mul(pv, mul(rotX(Math.PI / 2), mul(rotZ(((ang + 90) * Math.PI) / 180), scale(1, 1, sc[3]))));
+        drawSky('sunrise', m, 1, sc);
+      }
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ONE, gl.ZERO);
+      const base = mul(pv, rotY(-Math.PI / 2));
+      if (this.celestial) {
+        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.celestial); gl.uniform1i(this.su.uTex, 0);
+        const body = (angle: number, size: number) => mul(base, mul(rotX(angle), mul(translate(0, 100, 0), scale(size, 1, size))));
+        drawSky('sun', body(sunAngle, 30), 2, [1, 1, 1, 1]);
+        const phase = Math.max(0, MOON_PHASES.indexOf(env.get('visual/moon_phase', pt)));
+        drawSky('moon' + phase, body(((env.get('visual/moon_angle', pt) as number) * Math.PI) / 180, 20), 2, [1, 1, 1, 1]);
+      }
+      const sb = env.get('visual/star_brightness', pt) as number;
+      if (sb > 0) drawSky('stars', mul(base, rotX(((env.get('visual/star_angle', pt) as number) * Math.PI) / 180)), 1, [sb, sb, sb, sb]);
+      gl.disable(gl.BLEND);
+      if (f.underHorizon) drawSky('bottom', mul(pv, translate(0, 12, 0)), 0, [0, 0, 0, 1]);
+    }
+
+    // ---- terrain
+    env.lightmap(this.lightData, pt, this.gamma);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.lightTex);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 16, 16, gl.RGBA, gl.UNSIGNED_BYTE, this.lightData);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.atlas.tex);
+    gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); gl.frontFace(gl.CCW);
+    gl.useProgram(this.terrain);
+    gl.uniformMatrix4fv(this.tu.uProj, false, proj); gl.uniformMatrix4fv(this.tu.uView, false, view);
+    gl.uniform1i(this.tu.uAtlas, 0); gl.uniform1i(this.tu.uLightmap, 1);
+    gl.uniform4f(this.tu.uFogColor, fogCol[0], fogCol[1], fogCol[2], 1); gl.uniform4f(this.tu.uFog, envStart, envEnd, rdStart, rdEnd);
+    const planes = frustumPlanes(pv);
+    const vis: { c: Chunk; m: { solid: GLMesh | null; trans: GLMesh | null }; ox: number; oz: number; d: number }[] = [];
+    const ccx = Math.floor(f.x / 16), ccz = Math.floor(f.z / 16);
+    for (const [c, m] of this.meshes) {
+      if (Math.abs(c.cx - ccx) > this.renderDist || Math.abs(c.cz - ccz) > this.renderDist) continue;
+      const ox = c.cx * 16 - f.x, oz = c.cz * 16 - f.z;
+      if (!aabbVisible(planes, ox, -64 - f.y, oz, ox + 16, 320 - f.y, oz + 16)) continue;
+      vis.push({ c, m, ox, oz, d: (ox + 8) * (ox + 8) + (oz + 8) * (oz + 8) });
+    }
+    vis.sort((a, b) => a.d - b.d);
+    this.tris = 0; this.drawn = vis.length;
+    gl.disable(gl.BLEND); gl.uniform1f(this.tu.uCutout, 0.5);
+    for (const v of vis) { const s = v.m.solid; if (!s) continue; gl.uniform3f(this.tu.uOffset, v.ox, -f.y, v.oz); gl.bindVertexArray(s.vao); gl.drawArrays(gl.TRIANGLES, 0, s.count); this.tris += s.count / 3; }
+    // ---- block outline
+    if (f.outline) {
+      const pts: number[] = [];
+      for (const b of f.outline) {
+        const [x0, y0, z0, x1, y1, z1] = b.map((q, i) => q - (i % 3 === 0 ? f.x : i % 3 === 1 ? f.y : f.z));
+        const e = [[x0, y0, z0, x1, y0, z0], [x0, y0, z1, x1, y0, z1], [x0, y1, z0, x1, y1, z0], [x0, y1, z1, x1, y1, z1], [x0, y0, z0, x0, y1, z0], [x1, y0, z0, x1, y1, z0], [x0, y0, z1, x0, y1, z1], [x1, y0, z1, x1, y1, z1], [x0, y0, z0, x0, y0, z1], [x1, y0, z0, x1, y0, z1], [x0, y1, z0, x0, y1, z1], [x1, y1, z0, x1, y1, z1]];
+        for (const l of e) pts.push(...l);
+      }
+      gl.useProgram(this.line); gl.bindVertexArray(this.lineVao); gl.bindBuffer(gl.ARRAY_BUFFER, this.lineBuf);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, new Float32Array(pts.slice(0, 4096 * 3)));
+      gl.uniformMatrix4fv(this.lu.uMVP, false, pv); gl.uniform4f(this.lu.uColor, 0, 0, 0, 0.4);
+      gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.drawArrays(gl.LINES, 0, Math.min(pts.length / 3, 4096));
+      gl.useProgram(this.terrain);
+    }
+    // ---- translucent, back to front
+    gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); gl.uniform1f(this.tu.uCutout, 0.004);
+    for (let i = vis.length - 1; i >= 0; i--) { const v = vis[i], s = v.m.trans; if (!s) continue; gl.uniform3f(this.tu.uOffset, v.ox, -f.y, v.oz); gl.bindVertexArray(s.vao); gl.drawArrays(gl.TRIANGLES, 0, s.count); this.tris += s.count / 3; }
+    gl.depthMask(true); gl.disable(gl.BLEND); gl.bindVertexArray(null);
+  }
+}
+void ident;

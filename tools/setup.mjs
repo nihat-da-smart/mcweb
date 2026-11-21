@@ -1,0 +1,86 @@
+// usage: npm run setup -- path/to/client.jar path/to/server.jar [path/to/assets folder or assets.zip]
+// Builds everything under public/ from your own game files (nothing from the game ships with this project):
+//   1. extracts assets/ and data/ from the client jar
+//   2. runs the server jar's data generator for the block and biome reports
+//   3. runs tools/java/McwebDump against the server classes for per-state shapes, light and item data
+//   4. bundles worldgen data, block models, textures and GUI assets
+//   5. copies sounds and the title panorama from the launcher's assets folder (found automatically, or pass it as the third argument)
+// Needs Node 20+ and Java 25+ (the Java runtime the Minecraft launcher installs works; set JAVA=/path/to/java to pick one).
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { unzipSync } from 'fflate';
+import { execFileSync, spawnSync } from 'node:child_process';
+
+const [clientJar, serverJar, assetsArg] = process.argv.slice(2).map((p) => path.resolve(p));
+if (!clientJar || !serverJar) { console.error('usage: npm run setup -- path/to/client.jar path/to/server.jar [assets folder or zip]'); process.exit(1); }
+for (const f of [clientJar, serverJar, assetsArg]) if (f && !fs.existsSync(f)) { console.error('file not found: ' + f); process.exit(1); }
+const root = process.cwd(), cache = path.join(root, '.cache'), clientDir = path.join(cache, 'client'), serverDir = path.join(cache, 'server'), pub = path.join(root, 'public');
+
+// ---- Java
+function javaVersion(bin) {
+  try { const r = spawnSync(bin, ['-version'], { encoding: 'utf8' }); const m = /version "(\d+)/.exec((r.stderr || '') + (r.stdout || '')); return m ? +m[1] : 0; } catch { return 0; }
+}
+function findJava() {
+  const exe = process.platform === 'win32' ? 'java.exe' : 'java', cands = [];
+  if (process.env.JAVA) cands.push(process.env.JAVA);
+  if (process.env.JAVA_HOME) cands.push(path.join(process.env.JAVA_HOME, 'bin', exe));
+  cands.push('java');
+  // runtimes installed by the Minecraft launcher
+  const home = os.homedir(), roots = [
+    path.join(home, 'Library/Application Support/minecraft/runtime'), path.join(home, '.minecraft/runtime'),
+    path.join(process.env.APPDATA || '', '.minecraft/runtime'), path.join(process.env.LOCALAPPDATA || '', 'Packages/Microsoft.4297127D64EC6_8wekyb3d8bbwe/LocalCache/Local/runtime'),
+    'C:/Program Files (x86)/Minecraft Launcher/runtime',
+  ];
+  const walk = (dir, depth) => {
+    if (depth > 7 || !fs.existsSync(dir)) return;
+    let ents; try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of ents) { const p = path.join(dir, e.name); if (e.isDirectory()) walk(p, depth + 1); else if (e.name === exe && path.basename(dir) === 'bin') cands.push(p); }
+  };
+  for (const r of roots) walk(r, 0);
+  let best = null, bestV = 0;
+  for (const c of cands) { const v = javaVersion(c); if (v > bestV) { best = c; bestV = v; } }
+  if (bestV < 25) { console.error(`Java 25 or newer is required (found ${bestV || 'none'}). Install a JDK 25+ or set JAVA=/path/to/java.`); process.exit(1); }
+  console.log(`using Java ${bestV}: ${best}`);
+  return best;
+}
+const java = findJava();
+
+// ---- 1. client jar
+console.log('extracting client jar...');
+fs.rmSync(clientDir, { recursive: true, force: true });
+const files = unzipSync(new Uint8Array(fs.readFileSync(clientJar)), { filter: (f) => /^(assets|data)\//.test(f.name) && !f.name.endsWith('/') });
+for (const [name, data] of Object.entries(files)) { const p = path.join(clientDir, name); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, data); }
+console.log('  ' + Object.keys(files).length + ' files');
+
+// ---- 2. server data generator (also unpacks the server classes and libraries)
+console.log('running the data generator (this takes a minute)...');
+fs.rmSync(serverDir, { recursive: true, force: true }); fs.mkdirSync(serverDir, { recursive: true });
+execFileSync(java, ['-DbundlerMainClass=net.minecraft.data.Main', '-jar', serverJar, '--reports', '--output', 'generated'], { cwd: serverDir, stdio: ['ignore', 'ignore', 'inherit'] });
+const reports = path.join(serverDir, 'generated/reports');
+if (!fs.existsSync(path.join(reports, 'blocks.json'))) { console.error('the data generator did not produce reports/blocks.json'); process.exit(1); }
+
+// ---- 3. state dump
+const jars = [];
+const collect = (dir) => { if (!fs.existsSync(dir)) return; for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, e.name); if (e.isDirectory()) collect(p); else if (e.name.endsWith('.jar')) jars.push(p); } };
+collect(path.join(serverDir, 'versions')); collect(path.join(serverDir, 'libraries'));
+fs.mkdirSync(pub, { recursive: true });
+console.log('dumping block state data...');
+execFileSync(java, ['-cp', [path.join(root, 'tools/java'), ...jars].join(path.delimiter), 'McwebDump', path.join(pub, 'states.json'), path.join(pub, 'feature_order.json'), path.join(pub, 'items_dump.json')], { cwd: serverDir, stdio: ['ignore', 'ignore', 'inherit'] });
+
+// ---- 4. bundles
+const run = (script, ...args) => execFileSync(process.execPath, [path.join(root, 'tools', script), ...args], { cwd: root, stdio: 'inherit' });
+run('build-blocks.mjs', reports);
+run('build-worldgen.mjs', clientDir, reports);
+run('build-assets.mjs', clientDir);
+run('build-ui.mjs', clientDir);
+
+// ---- 5. sounds and panorama (optional): these live in the launcher's assets folder, not in the jar
+{
+  const home = os.homedir();
+  const guesses = [path.join(home, 'Library/Application Support/minecraft/assets'), path.join(home, '.minecraft/assets'), path.join(process.env.APPDATA || '', '.minecraft/assets')];
+  const assets = assetsArg || guesses.find((g) => fs.existsSync(path.join(g, 'indexes')));
+  if (assets) { console.log('copying sounds from ' + assets); try { run('build-sounds.mjs', assets); } catch (e) { console.warn('sounds were skipped: ' + e.message); } }
+  else console.log('no launcher assets folder found: the game will run without sound and with a live world behind the title screen.\n  (pass the assets folder or a zip of it as the third argument to add them)');
+}
+console.log('\nsetup complete. Start with: npm run dev');

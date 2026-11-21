@@ -1,0 +1,423 @@
+// Player movement: port of LocalPlayer.aiStep / LivingEntity.travel / Entity.move for the local player.
+import type { Blocks } from '../shared/blocks';
+import { StateInfo, F } from '../shared/stateinfo';
+import { sinT, cosT } from '../gen/num';
+
+export interface Level { getState(x: number, y: number, z: number): number; isLoaded(x: number, z: number): boolean; }
+export interface Input { forward: boolean; backward: boolean; left: boolean; right: boolean; jump: boolean; shift: boolean; sprint: boolean; }
+const f = Math.fround;
+const DEG = f(Math.PI / 180);
+const W = f(f(0.6) / 2); // half width as float
+const POSE = { stand: { h: f(1.8), eye: f(1.62) }, crouch: { h: f(1.5), eye: f(1.27) }, swim: { h: f(0.6), eye: f(0.4) } };
+const GRAVITY = 0.08, JUMP = f(0.42), STEP = f(0.6), WALK = f(0.1), FLY = f(0.05), SNEAK = 0.3;
+const EPS = 1.0e-7;
+type Box = [number, number, number, number, number, number];
+
+export class Player {
+  x = 0; y = 80; z = 0; ox = 0; oy = 80; oz = 0;
+  vx = 0; vy = 0; vz = 0;
+  yaw = 0; pitch = 0;
+  onGround = false; horizontalCollision = false; minorCollision = false; verticalCollision = false;
+  flying = false; mayFly = true; sprinting = false; crouching = false; swimming = false; noClip = false;
+  inWater = false; inLava = false; eyeInWater = false; wasEyeInWater = false; waterHeight = 0; lavaHeight = 0; waterVisionTime = 0;
+  pose: keyof typeof POSE = 'stand'; eyeHeight = POSE.stand.eye as number; eyeHeightO = POSE.stand.eye as number;
+  fallDistance = 0; private jumpDelay = 0; private jumpTrigger = 0; private sprintTrigger = 0; private xxa = 0; private zza = 0; private jumping = false;
+  private supportX = 0; private supportY = 0; private supportZ = 0; private hasSupport = false;
+  private stuck: number[] | null = null;
+  fovMod = 1; fovModO = 1; bob = 0; bobO = 0; walkDist = 0; walkDistO = 0;
+  private moveDist = 0; private nextStep = 1; private insideStep: Uint8Array;
+  /** called with the block state whose step sound should play, or -1 for a swim sound */
+  onStep: ((state: number) => void) | null = null;
+  private prev: Input = { forward: false, backward: false, left: false, right: false, jump: false, shift: false, sprint: false };
+  private climbable: Uint8Array; private fences: Uint8Array; private boxes: number[] = [];
+  private waterId: number; private bubble: number;
+
+  constructor(private level: Level, private blocks: Blocks, private info: StateInfo, tags: Record<string, string[]>) {
+    this.climbable = blocks.stateSet(tags['minecraft:climbable'] ?? []);
+    const fence = blocks.stateSet([...(tags['minecraft:fences'] ?? []), ...(tags['minecraft:walls'] ?? []), ...(tags['minecraft:fence_gates'] ?? [])]);
+    this.fences = fence;
+    this.insideStep = blocks.stateSet(tags['minecraft:inside_step_sound_blocks'] ?? []);
+    this.waterId = blocks.block('water'); this.bubble = blocks.has('bubble_column') ? blocks.block('bubble_column') : -1;
+  }
+  setPos(x: number, y: number, z: number) { this.x = this.ox = x; this.y = this.oy = y; this.z = this.oz = z; this.vx = this.vy = this.vz = 0; }
+  get height() { return POSE[this.pose].h; }
+  box(x = this.x, y = this.y, z = this.z, h: number = this.height): Box { return [x - W, y, z - W, x + W, y + h, z + W]; }
+  eyeY(partial: number) { return this.oy + (this.y - this.oy) * partial + this.eyeHeightO + (this.eyeHeight - this.eyeHeightO) * partial; }
+  look(): [number, number, number] { const yr = this.yaw * DEG, pr = this.pitch * DEG, c = Math.cos(pr); return [-Math.sin(yr) * c, -Math.sin(pr), Math.cos(yr) * c]; }
+
+  // ---------------- collision
+  /** collect collision boxes of blocks intersecting the given region (expanded by one block) */
+  private collect(b: Box) {
+    const out = this.boxes; out.length = 0;
+    const info = this.info, lvl = this.level;
+    const x0 = Math.floor(b[0] - EPS) - 1, x1 = Math.floor(b[3] + EPS) + 1, y0 = Math.floor(b[1] - EPS) - 1, y1 = Math.floor(b[4] + EPS) + 1, z0 = Math.floor(b[2] - EPS) - 1, z1 = Math.floor(b[5] + EPS) + 1;
+    for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) for (let y = y0; y <= y1; y++) {
+      const s = lvl.getState(x, y, z); if (s === 0) continue;
+      const sh = info.collision[s]; if (sh === 0) continue;
+      const a = info.shapes[sh];
+      let ox = 0, oz = 0;
+      if (info.flags[s] & F.OFFSET) { const o = info.offset(this.blocks.name(s), x, z); ox = o[0]; oz = o[2]; }
+      for (let i = 0; i < a.length; i += 6) out.push(x + a[i] + ox, y + a[i + 1], z + a[i + 2] + oz, x + a[i + 3] + ox, y + a[i + 4], z + a[i + 5] + oz);
+    }
+  }
+  private static axisCollide(axis: number, b: Box, boxes: number[], d: number): number {
+    if (Math.abs(d) < EPS) return 0;
+    const a1 = (axis + 1) % 3, a2 = (axis + 2) % 3;
+    for (let i = 0; i < boxes.length; i += 6) {
+      if (b[3 + a1] - EPS > boxes[i + a1] && b[a1] + EPS < boxes[i + 3 + a1] && b[3 + a2] - EPS > boxes[i + a2] && b[a2] + EPS < boxes[i + 3 + a2]) {
+        if (d > 0) { const nd = boxes[i + axis] - b[3 + axis]; if (nd >= -EPS) d = Math.min(d, nd); }
+        else { const nd = boxes[i + 3 + axis] - b[axis]; if (nd <= EPS) d = Math.max(d, nd); }
+      }
+    }
+    return Math.abs(d) < EPS ? 0 : d;
+  }
+  private static collideWithShapes(mx: number, my: number, mz: number, b: Box, boxes: number[]): [number, number, number] {
+    if (!boxes.length) return [mx, my, mz];
+    const bb: Box = [b[0], b[1], b[2], b[3], b[4], b[5]], res: [number, number, number] = [0, 0, 0], mv = [mx, my, mz];
+    const order = Math.abs(mx) < Math.abs(mz) ? [1, 2, 0] : [1, 0, 2];
+    for (const ax of order) {
+      if (mv[ax] === 0) continue;
+      const d = Player.axisCollide(ax, bb, boxes, mv[ax]);
+      res[ax] = d; bb[ax] += d; bb[ax + 3] += d;
+    }
+    return res;
+  }
+  private noCollision(b: Box): boolean {
+    this.collect(b);
+    const bx = this.boxes;
+    for (let i = 0; i < bx.length; i += 6) if (b[0] < bx[i + 3] && b[3] > bx[i] && b[1] < bx[i + 4] && b[4] > bx[i + 1] && b[2] < bx[i + 5] && b[5] > bx[i + 2]) return false;
+    return true;
+  }
+  private collide(mx: number, my: number, mz: number): [number, number, number] {
+    const aabb = this.box();
+    const sweep = (b: Box, dx: number, dy: number, dz: number): Box => [Math.min(b[0], b[0] + dx), Math.min(b[1], b[1] + dy), Math.min(b[2], b[2] + dz), Math.max(b[3], b[3] + dx), Math.max(b[4], b[4] + dy), Math.max(b[5], b[5] + dz)];
+    let step: [number, number, number] = [mx, my, mz];
+    if (mx * mx + my * my + mz * mz !== 0) { this.collect(sweep(aabb, mx, my, mz)); step = Player.collideWithShapes(mx, my, mz, aabb, this.boxes); }
+    const xc = mx !== step[0], yc = my !== step[1], zc = mz !== step[2], groundAfter = yc && my < 0;
+    if (STEP > 0 && (groundAfter || this.onGround) && (xc || zc)) {
+      const g: Box = groundAfter ? [aabb[0], aabb[1] + step[1], aabb[2], aabb[3], aabb[4] + step[1], aabb[5]] : aabb;
+      let sb = sweep(g, mx, STEP, mz);
+      if (!groundAfter) sb = sweep(sb, 0, -f(1.0e-5), 0);
+      this.collect(sb);
+      const boxes = this.boxes.slice();
+      // candidate step heights: distinct collider y coordinates above the box bottom
+      const skip = f(step[1]), cands = new Set<number>();
+      for (let i = 0; i < boxes.length; i += 6) {
+        // only shapes intersecting the step box count as colliders
+        if (!(sb[0] < boxes[i + 3] && sb[3] > boxes[i] && sb[1] < boxes[i + 4] && sb[4] > boxes[i + 1] && sb[2] < boxes[i + 5] && sb[5] > boxes[i + 2])) continue;
+        for (const cy of [boxes[i + 1], boxes[i + 4]]) { const rel = f(cy - g[1]); if (rel < 0 || rel === skip) continue; if (rel > STEP) continue; cands.add(rel); }
+      }
+      const sorted = [...cands].sort((a, b) => a - b);
+      for (const h of sorted) {
+        const s2 = Player.collideWithShapes(mx, h, mz, g, boxes);
+        if (s2[0] * s2[0] + s2[2] * s2[2] > step[0] * step[0] + step[2] * step[2]) { const dist = aabb[1] - g[1]; return [s2[0], s2[1] - dist, s2[2]]; }
+      }
+    }
+    return step;
+  }
+  private canFallAtLeast(dx: number, dz: number, h: number): boolean {
+    const b = this.box();
+    return this.noCollision([b[0] + EPS + dx, b[1] - h - EPS, b[2] + EPS + dz, b[3] - EPS + dx, b[1], b[5] - EPS + dz]);
+  }
+  private backOffFromEdge(dx: number, dy: number, dz: number, shift: boolean): [number, number, number] {
+    if (this.flying || dy > 0 || !shift) return [dx, dy, dz];
+    const above = this.onGround || (this.fallDistance < STEP && !this.canFallAtLeast(0, 0, STEP - this.fallDistance));
+    if (!above) return [dx, dy, dz];
+    const sx = Math.sign(dx) * 0.05, sz = Math.sign(dz) * 0.05;
+    while (dx !== 0 && this.canFallAtLeast(dx, 0, STEP)) { if (Math.abs(dx) <= 0.05) { dx = 0; break; } dx -= sx; }
+    while (dz !== 0 && this.canFallAtLeast(0, dz, STEP)) { if (Math.abs(dz) <= 0.05) { dz = 0; break; } dz -= sz; }
+    while (dx !== 0 && dz !== 0 && this.canFallAtLeast(dx, dz, STEP)) {
+      if (Math.abs(dx) <= 0.05) dx = 0; else dx -= sx;
+      if (Math.abs(dz) <= 0.05) dz = 0; else dz -= sz;
+    }
+    return [dx, dy, dz];
+  }
+  /** Level.findSupportingBlock: closest colliding block under the box */
+  private findSupport() {
+    const b = this.box(), q: Box = [b[0], b[1] - 1.0e-6, b[2], b[3], b[1], b[5]];
+    const info = this.info; let best = Infinity; this.hasSupport = false;
+    for (let x = Math.floor(q[0] - EPS) - 1; x <= Math.floor(q[3] + EPS) + 1; x++) for (let y = Math.floor(q[1] - EPS) - 1; y <= Math.floor(q[4] + EPS) + 1; y++) for (let z = Math.floor(q[2] - EPS) - 1; z <= Math.floor(q[5] + EPS) + 1; z++) {
+      const s = this.level.getState(x, y, z); if (s === 0) continue;
+      const a = info.shapes[info.collision[s]]; let hit = false;
+      for (let i = 0; i < a.length && !hit; i += 6) hit = q[0] < x + a[i + 3] && q[3] > x + a[i] && q[1] < y + a[i + 4] && q[4] > y + a[i + 1] && q[2] < z + a[i + 5] && q[5] > z + a[i + 2];
+      if (!hit) continue;
+      const dx = x + 0.5 - this.x, dy = y + 0.5 - this.y, dz = z + 0.5 - this.z, d = dx * dx + dy * dy + dz * dz;
+      if (d < best || (d === best && (y < this.supportY || (y === this.supportY && (z < this.supportZ || (z === this.supportZ && x < this.supportX)))))) { best = d; this.supportX = x; this.supportY = y; this.supportZ = z; this.hasSupport = true; }
+    }
+  }
+  private onPos(offset: number): [number, number, number] {
+    if (this.hasSupport) {
+      if (!(offset > 1.0e-5)) return [this.supportX, this.supportY, this.supportZ];
+      const s = this.level.getState(this.supportX, this.supportY, this.supportZ);
+      if (this.fences[s]) return [this.supportX, this.supportY, this.supportZ];
+      return [this.supportX, Math.floor(this.y - offset), this.supportZ];
+    }
+    return [Math.floor(this.x), Math.floor(this.y - offset), Math.floor(this.z)];
+  }
+  private blockData(x: number, y: number, z: number) { return this.info.blockData.get(this.blocks.name(this.level.getState(x, y, z)))!; }
+  private speedFactor(): number {
+    const s = this.level.getState(Math.floor(this.x), Math.floor(this.y), Math.floor(this.z)), b = this.blocks.stateBlock[s], here = this.info.blockData.get(this.blocks.names[b])!.speed;
+    if (b === this.waterId || b === this.bubble) return here;
+    if (here === 1) { const p = this.onPos(0.500001); return this.blockData(p[0], p[1], p[2]).speed; }
+    return here;
+  }
+  private jumpFactor(): number {
+    const here = this.blockData(Math.floor(this.x), Math.floor(this.y), Math.floor(this.z)).jump;
+    if (here === 1) { const p = this.onPos(0.500001); return this.blockData(p[0], p[1], p[2]).jump; }
+    return here;
+  }
+  private onClimbable(): boolean { return this.climbable[this.level.getState(Math.floor(this.x), Math.floor(this.y), Math.floor(this.z))] === 1; }
+
+  private move(dx: number, dy: number, dz: number, shift: boolean) {
+    if (this.noClip) { this.x += dx; this.y += dy; this.z += dz; this.horizontalCollision = this.verticalCollision = false; return; }
+    if (this.stuck) { dx *= this.stuck[0]; dy *= this.stuck[1]; dz *= this.stuck[2]; this.stuck = null; this.vx = this.vy = this.vz = 0; }
+    [dx, dy, dz] = this.backOffFromEdge(dx, dy, dz, shift);
+    const m = this.collide(dx, dy, dz), len = m[0] * m[0] + m[1] * m[1] + m[2] * m[2];
+    if (len > 1.0e-7 || dx * dx + dy * dy + dz * dz - len < 1.0e-7) { this.x += m[0]; this.y += m[1]; this.z += m[2]; }
+    const xc = Math.abs(dx - m[0]) >= 1.0e-5, zc = Math.abs(dz - m[2]) >= 1.0e-5;
+    this.horizontalCollision = xc || zc;
+    this.verticalCollision = dy !== m[1];
+    const below = this.verticalCollision && dy < 0;
+    this.onGround = below;
+    if (below) this.findSupport(); else this.hasSupport = false;
+    if (this.horizontalCollision) {
+      // LocalPlayer.isHorizontalCollisionMinor
+      const yr = this.yaw * DEG, s = sinT(yr), c = cosT(yr), gx = this.xxa * c - this.zza * s, gz = this.zza * c + this.xxa * s, al = gx * gx + gz * gz, ml = m[0] * m[0] + m[2] * m[2];
+      this.minorCollision = !(al < 1.0e-5 || ml < 1.0e-5) && Math.acos((gx * m[0] + gz * m[2]) / Math.sqrt(al * ml)) < 0.13962634;
+    } else this.minorCollision = false;
+    // fall distance (checkFallDamage)
+    if (this.onGround || this.inWater) this.fallDistance = 0; else if (m[1] < 0) this.fallDistance -= m[1];
+    if (xc) this.vx = 0; if (zc) this.vz = 0;
+    if (this.verticalCollision) {
+      const p = this.onPos(0.2), name = this.blocks.name(this.level.getState(p[0], p[1], p[2]));
+      if (below && name === 'slime_block' && !shift && this.vy < -GRAVITY) this.vy = -this.vy; // Entity bounciness of slime blocks
+      else if (below && name.endsWith('_bed') && !shift && this.vy < -GRAVITY) this.vy = -this.vy * 0.66;
+      else this.vy = 0;
+    }
+    // Entity.applyMovementEmissionAndPlaySound (flying and sneaking players are silent)
+    if (!this.flying && !(this.onGround && shift)) {
+      const on = this.onPos(1.0e-5), onState = this.level.getState(on[0], on[1], on[2]), climbing = this.climbable[onState] === 1;
+      this.moveDist += (climbing ? Math.hypot(m[0], m[1], m[2]) : Math.hypot(m[0], m[2])) * 0.6;
+      if (this.moveDist > this.nextStep && onState !== 0) {
+        if ((this.onGround || climbing) && !this.swimming) {
+          const e = this.onPos(0.2); let st = this.level.getState(e[0], e[1], e[2]); const above = this.level.getState(e[0], e[1] + 1, e[2]);
+          if (this.insideStep[above]) st = above;
+          if (st !== 0) this.onStep?.(st);
+          this.nextStep = Math.trunc(this.moveDist) + 1;
+        } else if (this.inWater) { this.nextStep = Math.trunc(this.moveDist) + 1; this.onStep?.(-1); }
+      }
+    }
+    const sf = this.speedFactor(); this.vx *= sf; this.vz *= sf;
+  }
+  private moveRelative(speed: number, sx: number, sy: number, sz: number) {
+    const l = sx * sx + sy * sy + sz * sz; if (l < 1.0e-7) return;
+    if (l > 1) { const n = Math.sqrt(l); sx /= n; sy /= n; sz /= n; }
+    sx *= speed; sy *= speed; sz *= speed;
+    const s = sinT(f(this.yaw * DEG)), c = cosT(f(this.yaw * DEG));
+    this.vx += sx * c - sz * s; this.vy += sy; this.vz += sz * c + sx * s;
+  }
+
+  // ---------------- fluids
+  private fluidHeightAt(x: number, y: number, z: number, kind: number): number {
+    const s = this.level.getState(x, y, z), fl = this.info.fluid[s];
+    if ((fl & 3) !== kind) return 0;
+    const above = this.info.fluid[this.level.getState(x, y + 1, z)];
+    return (above & 3) === kind ? 1 : (fl >> 4) / 9;
+  }
+  private updateFluids() {
+    const b = this.box(), q: Box = [b[0] + 0.001, b[1] + 0.001, b[2] + 0.001, b[3] - 0.001, b[4] - 0.001, b[5] - 0.001];
+    const x0 = Math.floor(q[0]), y0 = Math.floor(q[1]), z0 = Math.floor(q[2]), x1 = Math.ceil(q[3]) - 1, y1 = Math.ceil(q[4]) - 1, z1 = Math.ceil(q[5]) - 1;
+    let wh = 0, lh = 0, eyeW = false, fx = 0, fz = 0, fy = 0, count = 0, ch = 0;
+    const eyeYv = this.y + this.eyeHeight, ex = Math.floor(this.x), ez = Math.floor(this.z);
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) {
+      const s = this.level.getState(x, y, z), fl = this.info.fluid[s], kind = fl & 3; if (!kind) continue;
+      const h = this.fluidHeightAt(x, y, z, kind), top = y + h;
+      if (top < q[1]) continue;
+      if (kind === 1) {
+        if (x === ex && z === ez && eyeYv >= y && eyeYv <= top) eyeW = true;
+        wh = Math.max(top - b[1], wh);
+        const fl2 = this.flow(x, y, z, kind); ch = Math.max(wh, ch);
+        const sc = ch < 0.4 ? ch : 1; fx += fl2[0] * sc; fy += fl2[1] * sc; fz += fl2[2] * sc; count++;
+      } else lh = Math.max(top - b[1], lh);
+    }
+    this.waterHeight = wh; this.lavaHeight = lh; this.inWater = wh > 0; this.inLava = lh > 0; this.wasEyeInWater = this.eyeInWater; this.eyeInWater = eyeW;
+    if (this.inWater) this.fallDistance = 0;
+    if (count && fx * fx + fy * fy + fz * fz >= 1.0e-5 && !this.flying) {
+      let ix = (fx / count) * 0.014, iy = (fy / count) * 0.014, iz = (fz / count) * 0.014;
+      const l = Math.hypot(ix, iy, iz);
+      if (Math.abs(this.vx) < 0.003 && Math.abs(this.vz) < 0.003 && l < 0.0045) { ix = (ix / l) * 0.0045; iy = (iy / l) * 0.0045; iz = (iz / l) * 0.0045; }
+      this.vx += ix; this.vy += iy; this.vz += iz;
+    }
+  }
+  /** FlowingFluid.getFlow */
+  private flow(x: number, y: number, z: number, kind: number): [number, number, number] {
+    const info = this.info, lvl = this.level, own = (info.fluid[lvl.getState(x, y, z)] >> 4) / 9;
+    let fx = 0, fz = 0;
+    const dirs = [[0, -1], [0, 1], [-1, 0], [1, 0]];
+    const hOf = (s: number) => ((info.fluid[s] & 3) === kind ? (info.fluid[s] >> 4) / 9 : 0);
+    for (const [dx, dz] of dirs) {
+      const s = lvl.getState(x + dx, y, z + dz), k = info.fluid[s] & 3;
+      if (!(k === 0 || k === kind)) continue;
+      let h = hOf(s), dist = 0;
+      if (h === 0) { if (!(info.flags[s] & F.SOLID)) { const bs = lvl.getState(x + dx, y - 1, z + dz), bk = info.fluid[bs] & 3; if (bk === 0 || bk === kind) { h = hOf(bs); if (h > 0) dist = own - (h - 0.8888889); } } }
+      else if (h > 0) dist = own - h;
+      if (dist !== 0) { fx += dx * dist; fz += dz * dist; }
+    }
+    let fy = 0;
+    if (info.fluid[lvl.getState(x, y, z)] & 8) { // falling: pulled down along solid faces
+      for (const [dx, dz] of dirs) { const s = lvl.getState(x + dx, y, z + dz), s2 = lvl.getState(x + dx, y + 1, z + dz); if (this.solidFace(s, kind) || this.solidFace(s2, kind)) { const l = Math.hypot(fx, fz) || 1; fx /= l; fz /= l; fy = -6; break; } }
+    }
+    const l = Math.hypot(fx, fy, fz);
+    return l < 1.0e-4 ? [0, 0, 0] : [fx / l, fy / l, fz / l];
+  }
+  private solidFace(s: number, kind: number): boolean { if ((this.info.fluid[s] & 3) === kind) return false; return (this.info.flags[s] & F.SOLID) !== 0 && this.info.collision[s] === 1; }
+
+  // ---------------- tick
+  tick(inp: Input) {
+    this.ox = this.x; this.oy = this.y; this.oz = this.z; this.eyeHeightO = this.eyeHeight; this.fovModO = this.fovMod; this.bobO = this.bob; this.walkDistO = this.walkDist;
+    const px = Math.floor(this.x), pz = Math.floor(this.z);
+    if (!this.level.isLoaded(px, pz)) return;
+    // baseTick: fluids, swimming
+    this.updateFluids();
+    const underWater = this.wasEyeInWater && this.inWater;
+    if (this.flying) this.swimming = false;
+    else if (this.swimming) this.swimming = this.sprinting && this.inWater;
+    else this.swimming = this.sprinting && underWater && (this.info.fluid[this.level.getState(px, Math.floor(this.y), pz)] & 3) === 1;
+    // pose
+    const fits = (h: number) => { const b = this.box(this.x, this.y, this.z, h); return this.noCollision([b[0] + EPS, b[1] + EPS, b[2] + EPS, b[3] - EPS, b[4] - EPS, b[5] - EPS]); };
+    if (fits(POSE.swim.h)) {
+      const want: keyof typeof POSE = this.swimming ? 'swim' : inp.shift && !this.flying ? 'crouch' : 'stand';
+      this.pose = fits(POSE[want].h) ? want : fits(POSE.crouch.h) ? 'crouch' : 'swim';
+    }
+    const target = POSE[this.pose].eye; this.eyeHeight += (target - this.eyeHeight) * 0.5;
+
+    // LocalPlayer.aiStep
+    if (this.sprintTrigger > 0) this.sprintTrigger--;
+    if (this.jumpTrigger > 0) this.jumpTrigger--;
+    const wasJump = this.prev.jump, wasShift = this.prev.shift, hadForward = this.prev.forward && !this.prev.backward;
+    this.crouching = !this.flying && !this.swimming && fits(POSE.crouch.h) && (inp.shift || !fits(POSE.stand.h));
+    const forward = (inp.forward ? 1 : 0) - (inp.backward ? 1 : 0), left = (inp.left ? 1 : 0) - (inp.right ? 1 : 0);
+    const hasForward = forward > 1.0e-5;
+    if (wasShift || inp.backward) this.sprintTrigger = 0;
+    const movingSlowly = this.crouching || (this.pose === 'swim' && !this.inWater);
+    const shallow = this.inWater && !underWater;
+    const canSprint = (allowShallow: boolean) => allowShallow || !shallow;
+    if (!this.sprinting && hasForward && canSprint(this.flying) && (!movingSlowly || underWater)) {
+      if (!hadForward) { if (this.sprintTrigger > 0) this.sprinting = true; else this.sprintTrigger = 7; }
+      if (inp.sprint) this.sprinting = true;
+    }
+    if (this.sprinting) {
+      if (this.swimming) { if (!this.inWater || (!hasForward && !this.onGround && !inp.shift)) this.sprinting = false; }
+      else if (!canSprint(this.flying) || !hasForward || (this.horizontalCollision && !this.minorCollision)) this.sprinting = false;
+    }
+    let toggled = false;
+    if (this.mayFly && !wasJump && inp.jump) {
+      if (this.jumpTrigger === 0) this.jumpTrigger = 7;
+      else if (!this.swimming) { this.flying = !this.flying; if (this.flying && this.onGround) this.jumpFromGround(); toggled = true; this.jumpTrigger = 0; }
+    }
+    void toggled;
+    if (this.inWater && inp.shift) this.vy -= f(0.04);
+    if (this.eyeInWater) this.waterVisionTime = Math.min(600, this.waterVisionTime + 1); else if (this.waterVisionTime > 0) this.waterVisionTime = Math.max(0, this.waterVisionTime - 10);
+    if (this.flying) { const up = (inp.jump ? 1 : 0) - (inp.shift ? 1 : 0); if (up !== 0) this.vy += up * f(FLY * 3); }
+
+    // LivingEntity.aiStep
+    if (this.jumpDelay > 0) this.jumpDelay--;
+    if (this.vx * this.vx + this.vz * this.vz < 9.0e-6) { this.vx = 0; this.vz = 0; }
+    if (Math.abs(this.vy) < 0.003) this.vy = 0;
+    // applyInput (LocalPlayer.modifyInput)
+    let ix = left, iz = forward; const il = Math.hypot(ix, iz);
+    if (il > 0) {
+      ix /= il; iz /= il; ix = f(ix * 0.98); iz = f(iz * 0.98);
+      if (movingSlowly) { ix = f(ix * SNEAK); iz = f(iz * SNEAK); }
+      const len = Math.hypot(ix, iz), dxn = Math.abs(ix / len), dzn = Math.abs(iz / len), tan = dzn > dxn ? dxn / dzn : dzn / dxn, m = Math.min(len * Math.sqrt(1 + tan * tan), 1);
+      ix = (ix / len) * m; iz = (iz / len) * m;
+    }
+    this.xxa = ix; this.zza = iz; this.jumping = inp.jump;
+    if (this.jumping) {
+      const fh = this.inLava ? this.lavaHeight : this.waterHeight, inW = this.inWater && fh > 0, thr = this.eyeHeight < 0.4 ? 0 : 0.4;
+      if (!inW || (this.onGround && !(fh > thr))) {
+        if (!this.inLava || (this.onGround && this.lavaHeight <= thr)) {
+          if ((this.onGround || (inW && fh <= thr)) && this.jumpDelay === 0) { this.jumpFromGround(); this.jumpDelay = 10; }
+        } else this.vy += f(0.04);
+      } else this.vy += f(0.04);
+    } else this.jumpDelay = 0;
+    this.travel(inp);
+    if (this.onGround && this.flying) this.flying = false;
+    // fov and view bobbing state
+    let fm = 1; if (this.flying) fm *= 1.1; fm *= ((this.sprinting ? 0.13 : 0.1) / 0.1 + 1) / 2;
+    this.fovMod += (fm - this.fovMod) * 0.5; this.fovMod = Math.min(Math.max(this.fovMod, 0.1), 1.5);
+    const hd = Math.hypot(this.x - this.ox, this.z - this.oz);
+    this.walkDist += Math.min(hd * 0.6, 1);
+    const tb = this.onGround && !this.swimming ? Math.min(0.1, Math.hypot(this.vx, this.vz)) : 0;
+    this.bob += (tb - this.bob) * 0.4;
+    this.prev = { ...inp };
+  }
+  private jumpFromGround() {
+    const jp = f(JUMP * this.jumpFactor());
+    if (jp <= 1.0e-5) return;
+    this.vy = Math.max(jp, this.vy);
+    if (this.sprinting) { const a = f(this.yaw * DEG); this.vx += -sinT(a) * 0.2; this.vz += cosT(a) * 0.2; }
+  }
+  private speed(): number { return this.sprinting ? WALK * 1.3 : WALK; }
+  private travel(inp: Input) {
+    const shift = inp.shift;
+    if (this.swimming) {
+      const ly = this.look()[1], mult = ly < -0.2 ? 0.085 : 0.06;
+      if (ly <= 0 || this.jumping || (this.info.fluid[this.level.getState(Math.floor(this.x), Math.floor(this.y + 1 - 0.1), Math.floor(this.z))] & 3) !== 0) this.vy += (ly - this.vy) * mult;
+    }
+    const oldVy = this.vy;
+    if ((this.inWater || this.inLava) && !this.flying) {
+      const falling = this.vy <= 0, oldY = this.y;
+      if (this.inWater) {
+        let slow = this.sprinting ? f(0.9) : f(0.8);
+        this.moveRelative(f(0.02), this.xxa, 0, this.zza);
+        this.move(this.vx, this.vy, this.vz, shift);
+        if (this.horizontalCollision && this.onClimbable()) this.vy = 0.2;
+        this.vx *= slow; this.vy *= f(0.8); this.vz *= slow;
+        this.fluidFall(GRAVITY, falling);
+      } else {
+        this.moveRelative(f(0.02), this.xxa, 0, this.zza);
+        this.move(this.vx, this.vy, this.vz, shift);
+        if (this.lavaHeight <= (this.eyeHeight < 0.4 ? 0 : 0.4)) { this.vx *= 0.5; this.vy *= f(0.8); this.vz *= 0.5; this.fluidFall(GRAVITY, falling); }
+        else { this.vx *= 0.5; this.vy *= 0.5; this.vz *= 0.5; }
+        this.vy -= GRAVITY / 4;
+      }
+      // jumpOutOfFluid
+      if (this.horizontalCollision) { const b = this.box(this.x + this.vx, this.y + this.vy + f(0.6) - this.y + oldY, this.z + this.vz); if (this.noCollision(b) && !this.containsLiquid(b)) this.vy = f(0.3); }
+    } else {
+      // travelInAir (also used while flying, with the vertical speed restored afterwards)
+      const p = this.onPos(0.500001);
+      const bf = this.onGround ? this.blockData(p[0], p[1], p[2]).friction : 1;
+      const fs = this.onGround ? (bf > 0.6 ? this.speed() * f(f(0.21600002) / (bf * bf * bf)) : this.speed()) : this.flying ? (this.sprinting ? FLY * 2 : FLY) : this.sprinting ? f(0.025999999) : f(0.02);
+      this.moveRelative(f(fs), this.xxa, 0, this.zza);
+      if (this.onClimbable()) {
+        this.fallDistance = 0;
+        this.vx = Math.min(Math.max(this.vx, -f(0.15)), f(0.15)); this.vz = Math.min(Math.max(this.vz, -f(0.15)), f(0.15)); this.vy = Math.max(this.vy, -f(0.15));
+        if (this.vy < 0 && shift) this.vy = 0;
+      }
+      this.move(this.vx, this.vy, this.vz, shift);
+      if ((this.horizontalCollision || this.jumping) && this.onClimbable()) this.vy = 0.2;
+      let my = this.vy;
+      if (this.level.isLoaded(Math.floor(this.x), Math.floor(this.z))) my -= GRAVITY; else my = this.y > -64 ? -0.1 : 0;
+      const fr = f(bf * f(0.91));
+      this.vx *= fr; this.vy = my * f(0.98); this.vz *= fr;
+    }
+    if (this.flying) this.vy = oldVy * 0.6;
+  }
+  private fluidFall(g: number, falling: boolean) {
+    if (this.sprinting) return;
+    if (falling && Math.abs(this.vy - 0.005) >= 0.003 && Math.abs(this.vy - g / 16) < 0.003) this.vy = -0.003; else this.vy -= g / 16;
+  }
+  private containsLiquid(b: Box): boolean {
+    for (let x = Math.floor(b[0]); x < Math.ceil(b[3]); x++) for (let y = Math.floor(b[1]); y < Math.ceil(b[4]); y++) for (let z = Math.floor(b[2]); z < Math.ceil(b[5]); z++) if (this.info.fluid[this.level.getState(x, y, z)] & 3) return true;
+    return false;
+  }
+  waterVision(): number {
+    if (!this.eyeInWater) return 0;
+    if (this.waterVisionTime >= 600) return 1;
+    const a = Math.min(Math.max(this.waterVisionTime / 100, 0), 1), b = this.waterVisionTime < 100 ? 0 : Math.min(Math.max((this.waterVisionTime - 100) / 500, 0), 1);
+    return a * 0.6 + b * 0.39999998;
+  }
+  /** true if the player's box intersects the given block-space box */
+  intersects(b: number[]): boolean { const p = this.box(); return p[0] < b[3] && p[3] > b[0] && p[1] < b[4] && p[4] > b[1] && p[2] < b[5] && p[5] > b[2]; }
+}
