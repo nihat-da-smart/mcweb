@@ -77,8 +77,8 @@ export class Game {
   async init(opt: BootOptions) {
     this.status('Loading assets...');
     const j = (f: string) => fetch(f).then((r) => { if (!r.ok) throw new Error(`${f} is missing. Run "npm run setup" first.`); return r.json(); });
-    const [blocksJ, statesJ, assets, worldgen, atlasImg, animImg, celestial, grass, foliage, dry, uiAssets] = await Promise.all([
-      j('blocks.json'), j('states.json'), j('assets.json'), j('worldgen.json'), loadImage('atlas.png'), tryImage('anim.png'), tryImage('celestial.png'),
+    const [blocksJ, statesJ, assets, worldgen, atlasImg, animImg, celestial, cloudsImg, grass, foliage, dry, uiAssets] = await Promise.all([
+      j('blocks.json'), j('states.json'), j('assets.json'), j('worldgen.json'), loadImage('atlas.png'), tryImage('anim.png'), tryImage('celestial.png'), tryImage('clouds.png'),
       pixels('grass_colormap.png'), pixels('foliage_colormap.png'), pixels('dry_foliage_colormap.png'), UiAssets.load(),
     ]);
     this.blocks = new Blocks(blocksJ); this.info = new StateInfo(statesJ); this.assets = assets; this.worldgen = worldgen;
@@ -87,6 +87,7 @@ export class Game {
     this.motion = this.blocks.stateSet(worldgen.blockTags['minecraft:blocks_motion_in_heightmap'] ?? []);
     const canvas = (this.canvas = $('c') as HTMLCanvasElement);
     this.renderer = new Renderer(canvas, assets.atlas, atlasImg, animImg, celestial);
+    this.renderer.setClouds(cloudsImg);
     this.icons = new Icons(assets, this.models, atlasImg);
     this.ui = new UiManager($('ui') as HTMLCanvasElement, uiAssets);
     this.hud = new Hud(this);
@@ -482,6 +483,7 @@ export class Game {
       const fm = p.fovModO + (p.fovMod - p.fovModO) * a;
       frame = { x: ex, y: ey, z: ez, yaw: p.yaw, pitch: p.pitch, fov: this.options.fov * fm, partial: a, eyeFluid, waterVision: p.waterVision(), outline: this.locked && this.hit ? this.hit.boxes : null, underHorizon: ey - 63 < 0 && eyeFluid === 0, roll };
     }
+    frame.time = this.gameTime;
     this.sounds.setListener(frame.x, frame.y, frame.z, frame.yaw);
     this.renderer.render(frame, this.env);
     this.ui.render(a, now);

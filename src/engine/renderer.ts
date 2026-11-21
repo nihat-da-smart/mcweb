@@ -5,6 +5,7 @@ import { Atlas } from './atlas';
 import type { AssetsJson } from '../shared/models';
 import { Env, MOON_PHASES } from './env';
 import { LegacyRandom } from '../gen/random';
+import { Clouds } from './clouds';
 
 const STRIDE = 28;
 export class GLMesh {
@@ -64,10 +65,13 @@ export interface Frame {
   x: number; y: number; z: number; yaw: number; pitch: number; fov: number; partial: number;
   /** 0 air, 1 water, 2 lava */
   eyeFluid: number; waterVision: number; outline: number[][] | null; underHorizon: boolean; roll?: Mat | null;
+  /** game time in ticks (clouds drift with it) */
+  time?: number;
 }
 
 export class Renderer implements MeshSink {
-  gl: WebGL2RenderingContext; atlas: Atlas;
+  gl: WebGL2RenderingContext; atlas: Atlas; clouds: Clouds | null = null;
+  setClouds(img: HTMLImageElement | null) { this.clouds = new Clouds(this.gl, img); }
   private terrain: WebGLProgram; private tu: Record<string, WebGLUniformLocation | null>;
   private sky: WebGLProgram; private su: Record<string, WebGLUniformLocation | null>;
   private line: WebGLProgram; private lu: Record<string, WebGLUniformLocation | null>;
@@ -306,6 +310,11 @@ export class Renderer implements MeshSink {
     gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); gl.uniform1f(this.tu.uCutout, 0.004);
     for (let i = vis.length - 1; i >= 0; i--) { const v = vis[i], s = v.m.trans; if (!s) continue; gl.uniform3f(this.tu.uOffset, v.ox, -f.y, v.oz); gl.bindVertexArray(s.vao); gl.drawArrays(gl.TRIANGLES, 0, s.count); this.tris += s.count / 3; }
     gl.depthMask(true); gl.disable(gl.BLEND); gl.bindVertexArray(null);
+    // ---- clouds
+    if (this.clouds && f.eyeFluid === 0) {
+      this.clouds.render(pv, env.get('visual/cloud_color', pt) as number[], env.get('visual/cloud_height', pt) as number, env.get('visual/cloud_fog_end_distance', pt) as number, f.x, f.y, f.z, (f.time ?? 0) + pt);
+      gl.useProgram(this.terrain);
+    }
   }
 }
 void ident;
