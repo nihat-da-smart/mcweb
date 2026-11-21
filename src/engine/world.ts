@@ -24,6 +24,8 @@ export class Chunk {
   liveN = 0; meshT = 0;
   /** the pending remesh only refreshes light that leaked in from a neighbour: it can wait longer */
   soft = true; remeshJob = false;
+  /** per section: how many blocks tick randomly (LevelChunkSection.isRandomlyTicking); built on first use */
+  rt: Uint16Array | null = null;
   /** small mushrooms waiting for the first light pass (the game removes them where it is too bright) */
   lightMarks: number[] | null = null;
   constructor(public cx: number, public cz: number) {}
@@ -97,6 +99,34 @@ export class World {
     const y = Math.min(Math.max(qy, MIN_Y >> 2), (MIN_Y >> 2) + 95) - (MIN_Y >> 2);
     return c.biomes[y + ((qx & 3) + (qz & 3) * 4) * 96];
   };
+  /** 1 for states that receive random ticks; set by the game */
+  rtFlag: Uint8Array = new Uint8Array(0);
+  private randValue = (Math.random() * 4294967296) | 0;
+  /**
+   * ServerLevel.tickChunk for every simulated chunk within `dist` chunks of (pcx, pcz): `onChunk` first (ice and snow), then
+   * `speed` random positions in every section that holds randomly ticking blocks.
+   */
+  randomTicks(pcx: number, pcz: number, dist: number, speed: number, onChunk: (c: Chunk) => void, onBlock: (s: number, x: number, y: number, z: number) => void) {
+    const flag = this.rtFlag;
+    for (const c of this.chunks.values()) {
+      if (!c.live || c.stableN !== 9 || !c.blocks || Math.abs(c.cx - pcx) > dist || Math.abs(c.cz - pcz) > dist) continue;
+      onChunk(c);
+      let rt = c.rt;
+      if (!rt) { rt = c.rt = new Uint16Array(HEIGHT >> 4); const bl = c.blocks; for (let i = 0; i < VOL; i++) if (flag[bl[i]]) rt[i >> 12]++; }
+      for (let sec = 0; sec < rt.length; sec++) {
+        if (!rt[sec]) continue;
+        for (let i = 0; i < speed; i++) {
+          // Level.getBlockRandomPos
+          this.randValue = (Math.imul(this.randValue, 3) + 1013904223) | 0;
+          const val = this.randValue >> 2, lx = val & 15, ly = (val >> 16) & 15, lz = (val >> 8) & 15;
+          const st = c.blocks[((sec * 16 + ly) * 16 + lz) * 16 + lx];
+          if (flag[st]) onBlock(st, c.cx * 16 + lx, MIN_Y + sec * 16 + ly, c.cz * 16 + lz);
+        }
+      }
+    }
+  }
+  /** a random column of a chunk (Level.getBlockRandomPos with a zero y mask) */
+  randomColumn(c: Chunk): [number, number] { this.randValue = (Math.imul(this.randValue, 3) + 1013904223) | 0; const val = this.randValue >> 2; return [c.cx * 16 + (val & 15), c.cz * 16 + ((val >> 8) & 15)]; }
   /** look[s]: render class of a state (equal = same mesh), lightOf[s]: light class (equal = same light propagation); set by the game */
   lookOf: (s: number) => number = (s) => s; lightOf: (s: number) => number = (s) => s;
   setState(x: number, y: number, z: number, s: number): boolean {
@@ -106,6 +136,7 @@ export class World {
     const i = ((y - MIN_Y) * 16 + (z & 15)) * 16 + (x & 15), old = c.blocks[i];
     if (old === s) return false;
     c.blocks[i] = s; c.unsaved = true;
+    if (c.rt) { const d = this.rtFlag[s] - this.rtFlag[old]; if (d) c.rt[(y - MIN_Y) >> 4] += d; }
     // states that look the same need no new mesh; a change that leaves light alone only reaches chunks it touches
     const sameLight = this.lightOf(old) === this.lightOf(s), lx = x & 15, lz = z & 15;
     if (sameLight && this.lookOf(old) === this.lookOf(s)) return true;
@@ -170,7 +201,7 @@ export class World {
     }
     const c = this.chunk(m.cx, m.cz);
     if (m.type === 'gen') {
-      c.blocks = m.blocks; c.biomes = m.biomes; c.wsWG = m.wsWG; c.ofWG = m.ofWG; c.stage = 1; c.busy = false; this.stats.gen++;
+      c.blocks = m.blocks; c.rt = null; c.biomes = m.biomes; c.wsWG = m.wsWG; c.ofWG = m.ofWG; c.stage = 1; c.busy = false; this.stats.gen++;
       // terrain marks are packed local indices
       const bx = m.cx * 16, bz = m.cz * 16, post: Int32Array = m.post;
       for (let i = 0; i < post.length; i++) { const p = post[i]; c.post.push(bx + (p & 15), (p >> 8) + MIN_Y, bz + ((p >> 4) & 15)); }
@@ -178,7 +209,7 @@ export class World {
       let i = 0;
       for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++, i++) {
         const n = this.chunk(m.cx + dx, m.cz + dz);
-        n.blocks = m.chunks[i]; n.busy = false;
+        n.blocks = m.chunks[i]; n.rt = null; n.busy = false;
         if (m.changed & (1 << i)) n.unsaved = true;
       }
       const post: Int32Array = m.post, ticks: Int32Array = m.ticks;
@@ -201,7 +232,7 @@ export class World {
     if (this.disposed) return;
     c.busy = false;
     if (!s) { this.store.keys.delete(c.cx + ',' + c.cz); return; }
-    c.blocks = rleDecode(s.rle, VOL); c.biomes = s.biomes; c.wsWG = s.wsWG; c.ofWG = s.ofWG; c.stage = 1; this.stats.loaded++;
+    c.blocks = rleDecode(s.rle, VOL); c.rt = null; c.biomes = s.biomes; c.wsWG = s.wsWG; c.ofWG = s.ofWG; c.stage = 1; this.stats.loaded++;
     c.post = s.post ? Array.from(s.post) : []; c.gticks = s.gticks ? Array.from(s.gticks) : []; c.saved = s.ticks ?? null; c.lightMarks = null;
     this.setLive(c, !!s.live);
     if (s.stage === 2) this.setDecorated(c);
@@ -277,7 +308,7 @@ export class World {
       this.onUnload(c);
       if (c.stage === 2) this.unsetDecorated(c);
       if (c.hasMesh) { this.sink.drop(c); c.hasMesh = false; }
-      c.blocks = null; c.biomes = null; c.wsWG = null; c.ofWG = null; c.light = null; c.stage = 0; c.meshRev = 0;
+      c.blocks = null; c.rt = null; c.biomes = null; c.wsWG = null; c.ofWG = null; c.light = null; c.stage = 0; c.meshRev = 0;
       c.post = []; c.gticks = []; this.setLive(c, false); c.saved = null; c.lightMarks = null;
       if (c.decoN === 0 && c.stableN === 0 && c.liveN === 0) this.chunks.delete(k);
     }

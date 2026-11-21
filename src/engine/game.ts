@@ -13,6 +13,10 @@ import { Rules } from '../gen/feat/rules';
 import { ShapeUpdater } from '../gen/feat/shape';
 import { LegacyRandom } from '../gen/random';
 import { Effects } from './dynamic';
+import { RandomTicks } from '../sim/randomtick';
+import { BiomeZoom } from '../gen/climate';
+import { coldEnoughToSnow } from '../gen/biomeinfo';
+import { obfuscateSeed } from '../gen/num';
 import { Hand } from './hand';
 import { ItemData } from '../shared/itemdata';
 import { Tints } from '../shared/tint';
@@ -75,7 +79,9 @@ export class Game {
   private mouseL = false; private mouseR = false; private destroyDelay = 0; spawned = false;
   // Minecraft: queued key clicks, the delay after a swing that hit nothing, the delay between two uses of a held use key
   private attackClicks = 0; private useClicks = 0; private pickClicks = 0; private missTime = 0; private rightClickDelay = 0;
-  hand!: Hand; itemData!: ItemData;
+  hand!: Hand; itemData!: ItemData; randomTicks!: RandomTicks;
+  /** game rule randomTickSpeed and the simulation distance in chunks */
+  randomTickSpeed = 3; simulationDistance = 12;
   private motion!: Uint8Array; private grass!: Uint8ClampedArray; private foliage!: Uint8ClampedArray; private dry!: Uint8ClampedArray;
   private orbit = 0; private canvas!: HTMLCanvasElement; private wantLock = false;
   worldSpawn: [number, number, number] | null = null;
@@ -377,6 +383,20 @@ export class Game {
         if (ns !== s) sim.setBlock(x, y, z, ns, 276);
       }
     };
+    // random ticks: which states take them, and what the simulation may ask about light, weather and climate
+    const flags = this.info.flags, rt = new Uint8Array(this.info.count);
+    for (let i = 0; i < rt.length; i++) rt[i] = flags[i] & F.RANDOM_TICK ? 1 : 0;
+    world.rtFlag = rt;
+    const zoom = new BiomeZoom(obfuscateSeed(seed)), sea = this.worldgen.settings?.sea_level ?? 63;
+    const climates = world.biomeNames.map((n) => { const bi = this.worldgen.biomes[n] ?? {}; return { temperature: bi.temperature ?? 0.5, frozen: bi.temperature_modifier === 'frozen', rain: bi.has_precipitation !== false }; });
+    const biomeAt = (x: number, y: number, z: number) => { zoom.locate(x, y, z); return climates[world.biomeQuart(zoom.qx, zoom.qy, zoom.qz)] ?? climates[0]; };
+    this.randomTicks = new RandomTicks(sim, {
+      packedLight: (x, y, z) => { const l = world.getLight(x, y, z); return l < 0 ? 0xf0 : l; },
+      skyDarken: () => Math.trunc(15 - (this.env.get('gameplay/sky_light_level', 1) as number)),
+      raining: () => false,
+      coldEnoughToSnow: (x, y, z) => coldEnoughToSnow(biomeAt(x, y, z), x, y, z, sea),
+      hasPrecipitation: (x, y, z) => biomeAt(x, y, z).rain,
+    });
     world.packTicks = (c) => sim.packTicks(c.cx, c.cz);
     world.onUnload = (c) => sim.dropChunk(c.cx, c.cz);
     world.onRestore = (_c, ticks) => sim.unpackTicks(ticks);
@@ -490,6 +510,13 @@ export class Game {
       this.handleKeybinds();
     } else { this.hit = null; this.missTime = 10000; this.attackClicks = this.useClicks = this.pickClicks = 0; }
     this.sim.tick();
+    // ServerChunkCache.tickChunks: ice and snow, then random block ticks, in every simulated chunk
+    if (this.randomTickSpeed > 0) {
+      const rtk = this.randomTicks, w = this.world, speed = this.randomTickSpeed;
+      w.randomTicks(Math.floor(p.x / 16), Math.floor(p.z / 16), this.simulationDistance, speed,
+        (c) => { for (let i = 0; i < speed; i++) if (Math.floor(Math.random() * 48) === 0) { const [x, z] = w.randomColumn(c); rtk.precipitation(x, z); } },
+        (s, x, y, z) => rtk.tick(s, x, y, z));
+    }
     this.effects.tick();
     this.player.tick(this.input);
     this.hand.tick(this.hotbar[this.slot], p.pitch, p.yaw);

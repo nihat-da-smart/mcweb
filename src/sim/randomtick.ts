@@ -1,0 +1,296 @@
+// Random ticks: the randomTick methods of block classes and ServerLevel.tickPrecipitation.
+// The engine picks the positions (three per section that holds randomly ticking blocks, ServerLevel.tickChunk).
+import type { Sim } from './sim';
+import { F } from '../shared/stateinfo';
+
+/** what the simulation needs to know about light, weather and climate */
+export interface Environment {
+  /** packed light: sky << 4 | block */
+  packedLight(x: number, y: number, z: number): number;
+  /** Level.getSkyDarken: 15 minus the dimension's sky light level */
+  skyDarken(): number;
+  raining(): boolean;
+  /** not Biome.warmEnoughToRain at this position */
+  coldEnoughToSnow(x: number, y: number, z: number): boolean;
+  /** the biome has precipitation at all */
+  hasPrecipitation(x: number, y: number, z: number): boolean;
+}
+type Fn = (s: number, x: number, y: number, z: number) => void;
+const DX = [0, 0, 0, 0, -1, 1], DY = [-1, 1, 0, 0, 0, 0], DZ = [0, 0, -1, 1, 0, 0];
+const NAMES = ['down', 'up', 'north', 'south', 'west', 'east'];
+// Direction.Plane.HORIZONTAL order and the clockwise turn of each direction (indices into DX/DZ)
+const HORIZONTAL = [2, 5, 3, 4], CW = [0, 1, 5, 4, 2, 3], CCW = [0, 1, 4, 5, 3, 2], OPP = [1, 0, 3, 2, 5, 4];
+
+export class RandomTicks {
+  private table: (Fn | null)[] = [];
+  private motion: Uint8Array;
+  constructor(private sim: Sim, private env: Environment) {
+    this.motion = sim.rules.tag('blocks_motion_in_heightmap');
+    this.build();
+  }
+  /** BlockState.randomTick, then FluidState.randomTick */
+  tick(s: number, x: number, y: number, z: number) {
+    const fn = this.table[this.sim.blocks.stateBlock[s]];
+    if (fn && this.sim.info.flags[s] & F.RANDOM_TICK) fn(s, x, y, z);
+  }
+
+  // ---------------- light
+  private blockLight(x: number, y: number, z: number) { return this.env.packedLight(x, y, z) & 15; }
+  /** LevelReader.getRawBrightness(pos, darken) */
+  private raw(x: number, y: number, z: number, darken: number) { const l = this.env.packedLight(x, y, z); return Math.max(l & 15, (l >> 4) - darken); }
+  private maxLocalRaw(x: number, y: number, z: number) { return this.raw(x, y, z, this.env.skyDarken()); }
+  /** Heightmap MOTION_BLOCKING: y of the first position above the highest block that blocks motion or holds fluid */
+  private height(x: number, z: number): number {
+    const sim = this.sim, fl = sim.info.fluid;
+    for (let y = 319; y >= -64; y--) { const s = sim.get(x, y, z); if (this.motion[s] || fl[s] & 3) return y + 1; }
+    return -64;
+  }
+  private isWater(x: number, y: number, z: number) { return this.sim.rules.fluidIn(this.sim.info.fluid[this.sim.get(x, y, z)], 'water'); }
+  /** Level.isRainingAt */
+  private rainingAt(x: number, y: number, z: number): boolean {
+    if (!this.env.raining()) return false;
+    if ((this.env.packedLight(x, y, z) >> 4) < 15 || this.height(x, z) > y) return false;
+    return this.env.hasPrecipitation(x, y, z) && !this.env.coldEnoughToSnow(x, y, z);
+  }
+
+  // ---------------- precipitation
+  /** ServerLevel.tickPrecipitation at a random column: water freezes in cold biomes, snow piles up while it rains */
+  precipitation(x: number, z: number) {
+    const sim = this.sim, b = sim.blocks, info = sim.info, top = this.height(x, z), by = top - 1;
+    // Biome.shouldFreeze(level, below)
+    if (this.env.coldEnoughToSnow(x, by, z) && by >= -64 && by < 320 && this.blockLight(x, by, z) < 10) {
+      const s = sim.get(x, by, z);
+      if (info.fluid[s] === (1 | 4 | (8 << 4)) && b.name(s) === 'water') {
+        const surrounded = this.isWater(x - 1, by, z) && this.isWater(x + 1, by, z) && this.isWater(x, by, z - 1) && this.isWater(x, by, z + 1);
+        if (!surrounded) sim.setBlock(x, by, z, b.id('ice'), 3);
+      }
+    }
+    if (!this.env.raining()) return;
+    // Biome.shouldSnow(level, top), snow accumulation height 1
+    if (this.env.hasPrecipitation(x, top, z) && this.env.coldEnoughToSnow(x, top, z) && top >= -64 && top < 320 && this.blockLight(x, top, z) < 10) {
+      const s = sim.get(x, top, z), snow = b.id('snow');
+      if ((info.flags[s] & F.AIR || b.name(s) === 'snow') && sim.rules.canSurvive(snow, x, top, z, sim)) { if (b.name(s) !== 'snow') sim.setBlock(x, top, z, snow, 3); }
+    }
+  }
+
+  // ---------------- block classes
+  private build() {
+    const sim = this.sim, b = sim.blocks, info = sim.info, rules = sim.rules, r = sim.random;
+    const get = (x: number, y: number, z: number) => sim.get(x, y, z);
+    const isAir = (s: number) => (info.flags[s] & F.AIR) !== 0;
+    const prop = (s: number, p: string) => +b.get(s, p)!;
+    const maxOf = (s: number, p: string) => { const d = b.props[b.stateBlock[s]].find((q) => q[0] === p)!; return d[1].length - 1; };
+    const dirt = b.id('dirt'), snowTag = rules.tag('snow'), growsCrops = rules.tag('grows_crops'), maintains = rules.tag('maintains_farmland');
+
+    // SpreadingSnowyBlock.canStayAlive: LightEngine.getLightDampeningInto(state, above, UP, above.getLightDampening()) < 15
+    const canStayAlive = (x: number, y: number, z: number): boolean => {
+      const above = get(x, y + 1, z);
+      if (b.name(above) === 'snow' && b.get(above, 'layers') === '1') return true;
+      const fl = info.fluid[above];
+      if ((fl & 3) !== 0 && fl >> 4 === 8) return false;
+      if (info.lightFaceFull[above * 6]) return false;
+      return info.opacity[above] < 15;
+    };
+    const spreading: Fn = (s, x, y, z) => {
+      if (!canStayAlive(x, y, z)) { sim.setBlock(x, y, z, dirt, 3); return; }
+      if (this.maxLocalRaw(x, y + 1, z) < 9) return;
+      const def = b.id(b.name(s));
+      for (let i = 0; i < 4; i++) {
+        const tx = x + r.nextIntB(3) - 1, ty = y + r.nextIntB(5) - 3, tz = z + r.nextIntB(3) - 1;
+        if (get(tx, ty, tz) === dirt && canStayAlive(tx, ty, tz) && !rules.fluidIn(info.fluid[get(tx, ty + 1, tz)], 'water')) {
+          sim.setBlock(tx, ty, tz, b.with(def, 'snowy', snowTag[get(tx, ty + 1, tz)] ? 'true' : 'false'), 3);
+        }
+      }
+    };
+    // CropBlock.getGrowthSpeed
+    const growthSpeed = (block: number, x: number, y: number, z: number): number => {
+      let speed = 1.0;
+      for (let xx = -1; xx <= 1; xx++) for (let zz = -1; zz <= 1; zz++) {
+        let bs = 0.0; const s = get(x + xx, y - 1, z + zz);
+        if (growsCrops[s]) { bs = 1.0; if (b.hasProp(s, 'moisture') && prop(s, 'moisture') > 0) bs = 3.0; }
+        if (xx !== 0 || zz !== 0) bs /= 4.0;
+        speed = Math.fround(speed + bs);
+      }
+      const is = (dx: number, dz: number) => b.stateBlock[get(x + dx, y, z + dz)] === block;
+      const horizontal = is(-1, 0) || is(1, 0), vertical = is(0, -1) || is(0, 1);
+      if (horizontal && vertical) speed /= 2.0; else if (is(-1, -1) || is(1, -1) || is(1, 1) || is(-1, 1)) speed /= 2.0;
+      return speed;
+    };
+    const growRoll = (block: number, x: number, y: number, z: number) => r.nextIntB(Math.trunc(Math.fround(25.0 / growthSpeed(block, x, y, z))) + 1) === 0;
+    const crop: Fn = (s, x, y, z) => {
+      if (this.raw(x, y, z, 0) < 9) return;
+      const age = prop(s, 'age');
+      if (age < maxOf(s, 'age') && growRoll(b.stateBlock[s], x, y, z)) sim.setBlock(x, y, z, b.with(s, 'age', String(age + 1)), 2);
+    };
+    const stem = (fruit: string, attached: string, support: string): Fn => (s, x, y, z) => {
+      if (this.raw(x, y, z, 0) < 9 || !growRoll(b.stateBlock[s], x, y, z)) return;
+      const age = prop(s, 'age');
+      if (age < 7) { sim.setBlock(x, y, z, b.with(s, 'age', String(age + 1)), 2); return; }
+      const d = HORIZONTAL[r.nextIntB(4)], fx = x + DX[d], fz = z + DZ[d];
+      if (isAir(get(fx, y, fz)) && rules.tag(support)[get(fx, y - 1, fz)]) {
+        sim.setBlock(fx, y, fz, b.id(fruit), 3);
+        sim.setBlock(x, y, z, b.id(attached, { facing: NAMES[d] }), 3);
+      }
+    };
+    const ageUp = (max: number, chance: number, needsLight: boolean): Fn => (s, x, y, z) => {
+      const age = prop(s, 'age');
+      if (age < max && r.nextIntB(chance) === 0 && (!needsLight || this.raw(x, y + 1, z, 0) >= 9)) sim.setBlock(x, y, z, b.with(s, 'age', String(age + 1)), 2);
+    };
+    // BambooStalkBlock.growBamboo
+    const growBamboo = (s: number, x: number, y: number, z: number, height: number) => {
+      const below = get(x, y - 1, z), two = get(x, y - 2, z), isB = (q: number) => b.name(q) === 'bamboo';
+      let leaves = 'none';
+      if (height >= 1) {
+        if (!isB(below) || b.get(below, 'leaves') === 'none') leaves = 'small';
+        else {
+          leaves = 'large';
+          if (isB(two)) { sim.setBlock(x, y - 1, z, b.with(below, 'leaves', 'small'), 3); sim.setBlock(x, y - 2, z, b.with(two, 'leaves', 'none'), 3); }
+        }
+      }
+      const age = b.get(s, 'age') !== '1' && !isB(two) ? 0 : 1;
+      const stage = (height < 11 || !(r.nextFloat() < 0.25)) && height !== 15 ? 0 : 1;
+      sim.setBlock(x, y + 1, z, b.id('bamboo', { age: String(age), leaves, stage: String(stage) }), 3);
+    };
+    // GrowingPlantHeadBlock
+    const head = (dir: number, probability: number, canGrowInto: (s: number) => boolean, berries = false): Fn => (s, x, y, z) => {
+      if (prop(s, 'age') >= 25 || !(r.nextDouble() < probability)) return;
+      const gy = y + DY[dir];
+      if (!canGrowInto(get(x, gy, z))) return;
+      // getGrowIntoState: the next age (cycling), cave vines roll for berries
+      let ns = b.with(s, 'age', String((prop(s, 'age') + 1) % 26));
+      if (berries) ns = b.with(ns, 'berries', r.nextFloat() < 0.11 ? 'true' : 'false');
+      sim.setBlock(x, gy, z, ns, 3);
+    };
+    // BlockPos.betweenClosed count of a block in the box used by vines and mushrooms: at most 4 may be found
+    const fewNearby = (block: number, x: number, y: number, z: number): boolean => {
+      let n = 0;
+      for (let dx = -4; dx <= 4; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -4; dz <= 4; dz++) if (b.stateBlock[get(x + dx, y + dy, z + dz)] === block && ++n > 4) return false;
+      return true;
+    };
+    const attach = (x: number, y: number, z: number, dir: number) => rules.multifaceAttach(get(x, y, z), dir);
+    const vineDef = b.has('vine') ? b.id('vine') : 0;
+    const vine: Fn = (s, x, y, z) => {
+      if (r.nextIntB(4) !== 0) return;
+      const d = r.nextIntB(6), block = b.stateBlock[s], has = (st: number, dir: number) => b.get(st, NAMES[dir]) === 'true';
+      if (d >= 2 && !has(s, d)) {
+        if (!fewNearby(block, x, y, z)) return;
+        const tx = x + DX[d], tz = z + DZ[d], edge = get(tx, y, tz);
+        if (isAir(edge)) {
+          const cw = CW[d], ccw = CCW[d], hasCw = has(s, cw), hasCcw = has(s, ccw);
+          const cx = tx + DX[cw], cz = tz + DZ[cw], qx = tx + DX[ccw], qz = tz + DZ[ccw], opp = OPP[d];
+          if (hasCw && attach(cx, y, cz, cw)) sim.setBlock(tx, y, tz, b.with(vineDef, NAMES[cw], 'true'), 2);
+          else if (hasCcw && attach(qx, y, qz, ccw)) sim.setBlock(tx, y, tz, b.with(vineDef, NAMES[ccw], 'true'), 2);
+          else if (hasCw && isAir(get(cx, y, cz)) && attach(x + DX[cw], y, z + DZ[cw], opp)) sim.setBlock(cx, y, cz, b.with(vineDef, NAMES[opp], 'true'), 2);
+          else if (hasCcw && isAir(get(qx, y, qz)) && attach(x + DX[ccw], y, z + DZ[ccw], opp)) sim.setBlock(qx, y, qz, b.with(vineDef, NAMES[opp], 'true'), 2);
+          else if (r.nextFloat() < 0.05 && attach(tx, y + 1, tz, 1)) sim.setBlock(tx, y, tz, b.with(vineDef, 'up', 'true'), 2);
+        } else if (attach(tx, y, tz, d)) sim.setBlock(x, y, z, b.with(s, NAMES[d], 'true'), 2);
+        return;
+      }
+      if (d === 1 && y < 319) {
+        // canSupportAtFace(UP)
+        if (attach(x, y + 1, z, 1)) { sim.setBlock(x, y, z, b.with(s, 'up', 'true'), 2); return; }
+        if (isAir(get(x, y + 1, z))) {
+          if (!fewNearby(block, x, y, z)) return;
+          let above = s;
+          for (const h of HORIZONTAL) if (r.nextBoolean() || !attach(x + DX[h], y + 1, z + DZ[h], h)) above = b.with(above, NAMES[h], 'false');
+          if (HORIZONTAL.some((h) => has(above, h))) sim.setBlock(x, y + 1, z, above, 2);
+          return;
+        }
+      }
+      if (y > -64) {
+        const below = get(x, y - 1, z);
+        if (isAir(below) || b.stateBlock[below] === block) {
+          const before = isAir(below) ? vineDef : below; let after = before;
+          for (const h of HORIZONTAL) if (r.nextBoolean() && has(s, h)) after = b.with(after, NAMES[h], 'true');
+          if (before !== after && HORIZONTAL.some((h) => has(after, h))) sim.setBlock(x, y - 1, z, after, 2);
+        }
+      }
+    };
+    const mushroom: Fn = (s, x, y, z) => {
+      if (r.nextIntB(25) !== 0 || !fewNearby(b.stateBlock[s], x, y, z)) return;
+      const ok = (px: number, py: number, pz: number) => isAir(get(px, py, pz)) && rules.canSurvive(s, px, py, pz, sim);
+      let px = x, py = y, pz = z;
+      let ox = px + r.nextIntB(3) - 1, oy = py + r.nextIntB(2) - r.nextIntB(2), oz = pz + r.nextIntB(3) - 1;
+      for (let i = 0; i < 4; i++) {
+        if (ok(ox, oy, oz)) { px = ox; py = oy; pz = oz; }
+        ox = px + r.nextIntB(3) - 1; oy = py + r.nextIntB(2) - r.nextIntB(2); oz = pz + r.nextIntB(3) - 1;
+      }
+      if (ok(ox, oy, oz)) sim.setBlock(ox, oy, oz, s, 2);
+    };
+    const farmland: Fn = (s, x, y, z) => {
+      const moisture = prop(s, 'moisture');
+      let near = false;
+      for (let dx = -4; dx <= 4 && !near; dx++) for (let dy = 0; dy <= 1 && !near; dy++) for (let dz = -4; dz <= 4; dz++) if (this.isWater(x + dx, y + dy, z + dz)) { near = true; break; }
+      if (!near && !this.rainingAt(x, y + 1, z)) {
+        if (moisture > 0) sim.setBlock(x, y, z, b.with(s, 'moisture', String(moisture - 1)), 2);
+        else if (!maintains[get(x, y + 1, z)]) sim.setBlock(x, y, z, dirt, 3);
+      } else if (moisture < 7) sim.setBlock(x, y, z, b.with(s, 'moisture', '7'), 2);
+    };
+    const amethystStages = ['small_amethyst_bud', 'medium_amethyst_bud', 'large_amethyst_bud', 'amethyst_cluster'];
+    const budding: Fn = (_s, x, y, z) => {
+      if (r.nextIntB(5) !== 0) return;
+      const d = r.nextIntB(6), gx = x + DX[d], gy = y + DY[d], gz = z + DZ[d], rel = get(gx, gy, gz), fl = info.fluid[rel];
+      let next: string | null = null;
+      if (isAir(rel) || (b.name(rel) === 'water' && (fl & 3) === 1 && fl >> 4 === 8)) next = amethystStages[0];
+      else { const i = amethystStages.indexOf(b.name(rel)); if (i >= 0 && i < 3 && b.get(rel, 'facing') === NAMES[d]) next = amethystStages[i + 1]; }
+      if (next) sim.setBlock(gx, gy, gz, b.id(next, { facing: NAMES[d], waterlogged: (fl & 3) === 1 && (fl & 4) !== 0 ? 'true' : 'false' }), 3);
+    };
+    const byClass: Record<string, Fn> = {
+      LeavesBlock: (s, x, y, z) => { if (b.get(s, 'persistent') === 'false' && b.get(s, 'distance') === '7') sim.setBlock(x, y, z, sim.legacyBlock(info.fluid[s]), 3); },
+      SpreadingSnowyBlock: spreading,
+      BeetrootBlock: (s, x, y, z) => { if (r.nextIntB(3) !== 0) crop(s, x, y, z); },
+      // the torchflower crop has two stages and turns into the flower at age 2
+      TorchflowerCropBlock: (s, x, y, z) => {
+        if (r.nextIntB(3) === 0 || this.raw(x, y, z, 0) < 9 || !growRoll(b.stateBlock[s], x, y, z)) return;
+        const age = prop(s, 'age');
+        sim.setBlock(x, y, z, age + 1 >= 2 ? b.id('torchflower') : b.with(s, 'age', String(age + 1)), 2);
+      },
+      CropBlock: crop,
+      SugarCaneBlock: (s, x, y, z) => {
+        if (!isAir(get(x, y + 1, z))) return;
+        let height = 1; while (b.stateBlock[get(x, y - height, z)] === b.stateBlock[s]) height++;
+        if (height >= 3) return;
+        const age = prop(s, 'age');
+        if (age === 15) { sim.setBlock(x, y + 1, z, b.id('sugar_cane'), 3); sim.setBlock(x, y, z, b.with(s, 'age', '0'), 260); }
+        else sim.setBlock(x, y, z, b.with(s, 'age', String(age + 1)), 260);
+      },
+      CactusBlock: (s, x, y, z) => {
+        if (!isAir(get(x, y + 1, z))) return;
+        let height = 1; const age = prop(s, 'age'), cactus = b.id('cactus');
+        while (b.stateBlock[get(x, y - height, z)] === b.stateBlock[s]) if (++height === 3 && age === 15) return;
+        if (age === 8 && rules.canSurvive(cactus, x, y + 1, z, sim)) {
+          if (r.nextDouble() <= (height >= 3 ? 0.25 : 0.1) && b.has('cactus_flower')) sim.setBlock(x, y + 1, z, b.id('cactus_flower'), 3);
+        } else if (age === 15 && height < 3) { sim.setBlock(x, y + 1, z, cactus, 3); sim.setBlock(x, y, z, b.with(s, 'age', '0'), 260); }
+        if (age < 15) sim.setBlock(x, y, z, b.with(s, 'age', String(age + 1)), 260);
+      },
+      BambooSaplingBlock: (_s, x, y, z) => { if (r.nextIntB(3) === 0 && isAir(get(x, y + 1, z)) && this.raw(x, y + 1, z, 0) >= 9) sim.setBlock(x, y + 1, z, b.id('bamboo', { leaves: 'small' }), 3); },
+      BambooStalkBlock: (s, x, y, z) => {
+        if (b.get(s, 'stage') !== '0') return;
+        if (r.nextIntB(3) === 0 && isAir(get(x, y + 1, z)) && this.raw(x, y + 1, z, 0) >= 9) {
+          let below = 0; while (below < 16 && b.name(get(x, y - below - 1, z)) === 'bamboo') below++;
+          if (below + 1 < 16) growBamboo(s, x, y, z, below + 1);
+        }
+      },
+      KelpBlock: head(1, 0.14, (s) => b.name(s) === 'water'),
+      CaveVinesBlock: head(0, 0.1, isAir, true),
+      WeepingVinesBlock: head(0, 0.1, isAir), TwistingVinesBlock: head(1, 0.1, isAir),
+      VineBlock: vine, MushroomBlock: mushroom, FarmlandBlock: farmland,
+      // IceBlock.melt in a dimension where water does not evaporate
+      IceBlock: (s, x, y, z) => { if (this.blockLight(x, y, z) > 11 - info.opacity[s]) sim.setBlock(x, y, z, b.id('water'), 3); },
+      SnowLayerBlock: (_s, x, y, z) => { if (this.blockLight(x, y, z) > 11) sim.setBlock(x, y, z, b.id('air'), 3); },
+      SweetBerryBushBlock: ageUp(3, 5, true), CocoaBlock: ageUp(2, 5, false), NetherWartBlock: ageUp(3, 10, false),
+      BuddingAmethystBlock: budding,
+      // SaplingBlock.advanceTree: the first stage only; growing the tree itself needs the feature code on this thread
+      SaplingBlock: (s, x, y, z) => { if (this.maxLocalRaw(x, y + 1, z) >= 9 && r.nextIntB(7) === 0 && b.get(s, 'stage') === '0') sim.setBlock(x, y, z, b.with(s, 'stage', '1'), 260); },
+    };
+    const byName: Record<string, Fn> = {
+      melon_stem: stem('melon', 'attached_melon_stem', 'supports_melon_stem_fruit'),
+      pumpkin_stem: stem('pumpkin', 'attached_pumpkin_stem', 'supports_pumpkin_stem_fruit'),
+    };
+    for (let i = 0; i < b.names.length; i++) {
+      let fn: Fn | null = byName[b.names[i]] ?? null;
+      if (!fn) for (const c of info.blockData.get(b.names[i])?.cls ?? []) if (byClass[c]) { fn = byClass[c]; break; }
+      this.table.push(fn);
+    }
+  }
+}
