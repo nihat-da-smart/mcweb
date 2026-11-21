@@ -254,6 +254,18 @@ export class CreativeScreen extends Screen {
   onClose() { this.game.carried = null; }
 }
 
+/** InBedChatScreen: nothing but the button to get up again (and Escape does the same) */
+export class InBedScreen extends Screen {
+  pauses = false;
+  constructor(private game: Game) { super(); }
+  init() {
+    const a = this.game.uiAssets;
+    this.add(new Button(this.width / 2 - 100, this.height - 40, 200, 20, a.tr('multiplayer.stopSleeping'), () => this.game.sleep.stop(false)));
+  }
+  renderBackground() { /* the world stays visible behind the closing eyes */ }
+  onEscape() { this.game.sleep.stop(false); }
+}
+
 /** DeathScreen: the world keeps running behind a red veil until the player respawns */
 export class DeathScreen extends Screen {
   pauses = false; private age = 0; private buttons: Button[] = [];

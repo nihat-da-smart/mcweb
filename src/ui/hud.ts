@@ -95,6 +95,26 @@ export class Hud {
       const alpha = Math.min(1, (game.highlightTimer * 256) / 10 / 255);
       g.centered(game.itemName(sel.id), w / 2, h - 59 + (game.survival.creative ? 14 : 0), 0xffffff, true, alpha);
     }
+    // Gui.renderSleepOverlay: the eyes close over five seconds and open again in half a second
+    const veil = game.sleep.veil();
+    if (veil > 0) g.fill(0, 0, w, h, ((Math.trunc(220 * veil) << 24) | 0x101020) >>> 0);
+    // the overlay message (action bar): 60 ticks, fading over the last 20
+    if (game.overlayTime > 0 && game.overlayText) {
+      const t = game.overlayTime - _partial, alpha = Math.min(255, Math.trunc((t * 255) / 20));
+      if (alpha > 8) g.centered(game.overlayText, w / 2, h - 68 - 4, 0xffffff, true, alpha / 255);
+    }
+    // ChatComponent: the newest lines at the lower left, each for 200 ticks with a fade at the end
+    let row = 0;
+    for (const line of game.chatLines) {
+      const age = game.gameTime - line.time; if (age >= 200 || row >= 10) break;
+      let t = (1 - age / 200) * 10; t = Math.min(Math.max(t, 0), 1); t *= t;
+      if (t * 255 > 3) {
+        const y = h - 40 - 9 * (row + 1);
+        g.fill(0, y, Math.min(w, 324), 9, (Math.trunc(127 * t) << 24) >>> 0);
+        g.text(line.text, 4, y + 1, 0xffffff, true, t);
+      }
+      row++;
+    }
     if (game.showDebug) this.debug(g);
   }
   private lines(g: Gfx, list: string[], right: boolean) {

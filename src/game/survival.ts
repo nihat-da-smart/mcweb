@@ -2,7 +2,7 @@
 // item pickup, damage and death. One instance lives for the page; per world state is reset by attach().
 import type { Game, Hit } from '../engine/game';
 import { F } from '../shared/stateinfo';
-import { EV_DROPS, EV_MENU, EV_BE_REMOVED, EV_BELL } from '../sim/sim';
+import { EV_DROPS, EV_MENU, EV_BE_REMOVED, EV_BELL, EV_BED } from '../sim/sim';
 import { BlockEntities } from './blockentity';
 import { Inventory, Items, type GameData, type ItemStack } from './items';
 import { Loot, type Rng } from './loot';
@@ -132,6 +132,8 @@ export class Survival {
   hurt(type: keyof typeof DAMAGE | string, amount: number, by: string | null = null): boolean {
     const d = DAMAGE[type] ?? DAMAGE.generic, g = this.game;
     if (by) this.lastAttacker = by;
+    // Player.hurtServer: whatever hurts a sleeper wakes them
+    if (g.sleep.sleeping && amount > 0 && !(this.creative && !d.bypassInvulnerable)) g.sleep.stop(true);
     if (this.dead || this.health <= 0) return false;
     if (this.creative && !d.bypassInvulnerable) return false;
     if (amount <= 0) return false;
@@ -163,11 +165,13 @@ export class Survival {
   }
   /** the player pressed respawn */
   respawn() {
-    const g = this.game, p = g.player, s = g.worldSpawn;
+    const g = this.game, p = g.player;
     this.reset();
-    if (s) p.setPos(s[0] + 0.5, s[1], s[2] + 0.5);
+    // the bed the player last slept in, or else the world spawn
+    if (!g.sleep.respawnAtBed()) this.toWorldSpawn();
     p.fallDistance = 0; p.flying = false;
   }
+  toWorldSpawn() { const g = this.game, s = g.worldSpawn; if (s) g.player.setPos(s[0] + 0.5, s[1], s[2] + 0.5); }
   /** Block.fallOn for the block the player landed on, then LivingEntity.causeFallDamage */
   private landed(dist: number, state: number) {
     const g = this.game, b = g.blocks, name = b.name(state), info = g.info;
@@ -280,6 +284,7 @@ export class Survival {
     if (type === EV_DROPS) for (const s of this.loot.blockDrops({ state: data, x, y, z, tool: null, entity: false })) this.entities.popResource(x, y, z, s);
     else if (type === EV_MENU) this.game.openMenu(x, y, z, data);
     else if (type === EV_BE_REMOVED) this.blockEntities.removed(x, y, z);
+    else if (type === EV_BED) this.game.sleep.use(x, y, z, data);
     else if (type === EV_BELL) this.game.special.ring(x, y, z, ['down', 'up', 'north', 'south', 'west', 'east'][data]);
     else if (type === 2011) { const item = this.game.info.blockData.get(this.game.blocks.name(data))?.item; if (item && item !== 'air') this.entities.spawn(x + 0.5, y, z + 0.5, { id: item, count: 1 }); }
   }

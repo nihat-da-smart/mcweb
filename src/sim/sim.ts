@@ -100,6 +100,8 @@ export const EV_DROPS = 9001, EV_MENU = 9002;
 export const EV_BE_REMOVED = 9003;
 /** internal event: a bell was rung (data = the direction it was hit from) */
 export const EV_BELL = 9004;
+/** a bed was used: data = its state */
+export const EV_BED = 9005;
 
 export class Sim {
   gameTime = 0; onEvent: SimEvent | null = null;
@@ -604,6 +606,7 @@ export class Sim {
     };
     const table: Record<string, Behaviour> = {
       CraftingTableBlock: { use: (s, x, y, z) => { this.event(EV_MENU, x, y, z, s); return 1; } },
+      AbstractBedBlock: { use: (s, x, y, z) => { this.event(EV_BED, x, y, z, s); return 1; } },
       AbstractFurnaceBlock: { use: (s, x, y, z) => { this.event(EV_MENU, x, y, z, s); return 1; } },
       BarrelBlock: { use: (s, x, y, z) => { this.event(EV_MENU, x, y, z, s); return 1; } },
       EnderChestBlock: { use: (s, x, y, z) => { if (!(info.flags[this.get(x, y + 1, z)] & F.CONDUCTOR)) this.event(EV_MENU, x, y, z, s); return 1; } },

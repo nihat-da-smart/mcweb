@@ -34,6 +34,7 @@ import type { Screen } from '../ui/ui';
 import { ModelSet } from './geom';
 import { SpecialBlocks } from './special';
 import { Ambient } from '../game/ambient';
+import { Sleep } from '../game/sleep';
 import { Trees } from '../game/trees';
 import { Mobs } from '../game/mobs/mobs';
 import type { Mob } from '../game/mobs/entity';
@@ -100,7 +101,15 @@ export class Game {
   // Minecraft: queued key clicks, the delay after a swing that hit nothing, the delay between two uses of a held use key
   private attackClicks = 0; private useClicks = 0; private pickClicks = 0; private missTime = 0; private rightClickDelay = 0;
   particleDefs: Record<string, string[]> = {};
-  ambient!: Ambient;
+  ambient!: Ambient; sleep!: Sleep;
+  /** Gui.overlayMessageString: a line above the hotbar that fades after three seconds */
+  overlayText = ''; overlayTime = 0;
+  /** system messages (ChatComponent): shown at the lower left for ten seconds */
+  chatLines: { text: string; time: number }[] = [];
+  overlayMessage(text: string) { this.overlayText = text; this.overlayTime = 60; }
+  chat(text: string) { this.chatLines.unshift({ text, time: this.gameTime }); if (this.chatLines.length > 100) this.chatLines.length = 100; }
+  /** Level.skyDarken: how much darker than full daylight the sky is; four and more counts as night */
+  skyDarken(): number { return Math.trunc(15 - (this.env.get('gameplay/sky_light_level', 1) as number)); }
   hand!: Hand; itemData!: ItemData; randomTicks!: RandomTicks; trees!: Trees; mobs!: Mobs; mobRenderer!: MobRenderer; entityModels!: ModelSet; special!: SpecialBlocks;
   /** game rule randomTickSpeed and the simulation distance in chunks */
   randomTickSpeed = 3; simulationDistance = 12;
@@ -187,6 +196,7 @@ export class Game {
     this.store = store; this.world = world;
     this.player = new Player(world, this.blocks, this.info, this.worldgen.blockTags);
     this.mobs = new Mobs(this);
+    this.sleep = new Sleep(this);
     this.player.onStep = (st) => {
       const p = this.player;
       if (st < 0) { this.sounds.play('entity.player.swim', 0.35, 1 + (Math.random() - Math.random()) * 0.4, [p.x, p.y, p.z]); return; }
@@ -227,6 +237,7 @@ export class Game {
       // saves from before the inventory existed only have a hotbar
       if (saved.survival) this.survival.load(saved.survival); else { this.survival.inv.load(saved.hotbar); this.slot = saved.slot ?? 0; this.survival.setMode(this.survival.mode); }
       this.mobs.load(saved.mobs);
+      this.sleep.load(saved.sleep);
       this.worldSpawn = saved.spawn ?? null; this.spawned = true;
     } else {
       this.dayTime = 1000; this.slot = 0; this.survival.setMode(this.survival.mode);
@@ -256,7 +267,7 @@ export class Game {
   saveNow() {
     if (!this.save_ || !this.spawned || !this.world || this.world.disposed) return;
     const p = this.player;
-    void this.store.setMeta('player', { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, dayTime: this.dayTime, flying: p.flying, survival: this.survival.save(), spawn: this.worldSpawn, mobs: this.mobs.save() });
+    void this.store.setMeta('player', { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, dayTime: this.dayTime, flying: p.flying, survival: this.survival.save(), spawn: this.worldSpawn, mobs: this.mobs.save(), sleep: this.sleep.save() });
     void this.world.flush(64);
   }
 
@@ -672,7 +683,10 @@ export class Game {
     this.special.tick(p.x, p.y, p.z);
     this.mobs.tick();
     this.player.hungry = !this.survival.creative && this.survival.food <= 6;
-    if (this.survival.dead) { p.ox = p.x; p.oy = p.y; p.oz = p.z; } else { this.player.tick(this.input); this.touchBlocks(); }
+    this.sleep.tick();
+    if (this.overlayTime > 0) this.overlayTime--;
+    // the dead and the sleeping do not move
+    if (this.survival.dead || this.sleep.sleeping) { p.ox = p.x; p.oy = p.y; p.oz = p.z; p.vx = p.vy = p.vz = 0; } else { this.player.tick(this.input); this.touchBlocks(); }
     this.survival.tick();
     this.hand.tick(this.hotbar[this.slot], p.pitch, p.yaw);
     if (this.highlightTimer > 0) this.highlightTimer--;
@@ -714,7 +728,9 @@ export class Game {
       const gy = Math.max(w.topY(Math.floor(p.x), Math.floor(p.z)), 62) + 14;
       frame = { x: p.x, y: gy, z: p.z, yaw: this.orbit + (this.acc / 0.05) * 0.05, pitch: 22, fov: 70, partial: 1, eyeFluid: 0, waterVision: 0, outline: null, underHorizon: false, roll: null };
     } else {
-      const ex = p.ox + (p.x - p.ox) * a, ey = p.eyeY(a), ez = p.oz + (p.z - p.oz) * a;
+      const asleep = this.sleep.sleeping;
+      // Camera.setup for a sleeper: the eyes of the lying pose (0.2) and 0.3 more, looking along the bed
+      const ex = p.ox + (p.x - p.ox) * a, ey = asleep ? p.y + 0.2 + 0.3 : p.eyeY(a), ez = p.oz + (p.z - p.oz) * a;
       const es = w.getState(Math.floor(ex), Math.floor(ey), Math.floor(ez)), fl = this.info.fluid[es];
       let eyeFluid = 0;
       if (fl & 3) { const above = this.info.fluid[w.getState(Math.floor(ex), Math.floor(ey) + 1, Math.floor(ez))]; const h = (above & 3) === (fl & 3) ? 1 : (fl >> 4) / 9; if (ey < Math.floor(ey) + h) eyeFluid = fl & 3; }
@@ -735,9 +751,10 @@ export class Game {
       // the crosshair target is picked again for every frame (GameRenderer.pick with the partial tick)
       let outline: number[][] | null = null;
       if (this.locked && !this.ui.screen) { const e = p.look(), fh = this.clip(ex, ey, ez, e[0], e[1], e[2], this.reach); outline = fh ? fh.boxes : null; }
-      frame = { x: ex, y: ey, z: ez, yaw: p.yaw, pitch: p.pitch, fov: this.options.fov * fm * fluidFov, partial: a, eyeFluid, waterVision: p.waterVision(), outline, underHorizon: ey - 63 < 0 && eyeFluid === 0, roll };
+      frame = { x: ex, y: ey, z: ez, yaw: asleep ? this.sleep.viewYaw() : p.yaw, pitch: asleep ? 0 : p.pitch, fov: this.options.fov * fm * fluidFov, partial: a, eyeFluid, waterVision: p.waterVision(), outline, underHorizon: ey - 63 < 0 && eyeFluid === 0, roll };
       this.hand.build(a, viewRot(p.yaw, p.pitch), roll, p.pitch, p.yaw, w.getLight(Math.floor(ex), Math.floor(ey), Math.floor(ez)), this.survival.useRemaining > 0 ? [this.survival.useRemaining, this.survival.useTotal] : null);
-      frame.handItems = this.hand.items; frame.handSkin = this.hand.skin; frame.handEntity = this.hand.entity.list; frame.handFov = 70 * fluidFov;
+      // GameRenderer.renderItemInHand: no hand while the player sleeps
+      if (!asleep) { frame.handItems = this.hand.items; frame.handSkin = this.hand.skin; frame.handEntity = this.hand.entity.list; frame.handFov = 70 * fluidFov; }
     }
     frame.time = this.gameTime;
     if (this.mode !== 'title') {

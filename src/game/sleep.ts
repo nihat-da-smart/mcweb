@@ -1,0 +1,177 @@
+// Beds: AbstractBedBlock.useWithoutItem, ServerPlayer.startSleepInBed, LivingEntity.startSleeping / stopSleeping,
+// the night skip of ServerLevel.tick and the respawn point a bed sets (ServerPlayer.RespawnConfig).
+import type { Game } from '../engine/game';
+import { F } from '../shared/stateinfo';
+import { noCollision } from './mobs/physics';
+import { InBedScreen } from '../ui/screens';
+
+const STEP: Record<string, [number, number]> = { north: [0, -1], south: [0, 1], west: [-1, 0], east: [1, 0] };
+const CLOCKWISE: Record<string, string> = { north: 'east', east: 'south', south: 'west', west: 'north' };
+const OPPOSITE: Record<string, string> = { north: 'south', south: 'north', west: 'east', east: 'west' };
+// Direction.toYRot
+const Y_ROT: Record<string, number> = { south: 0, west: 90, north: 180, east: 270 };
+const wrap = (d: number) => { d %= 360; if (d >= 180) d -= 360; if (d < -180) d += 360; return d; };
+
+export class Sleep {
+  /** the head of the bed the player lies in */
+  bed: [number, number, number] | null = null; facing = 'north';
+  /** Player.sleepCounter: up to 100 while asleep, then on to 110 while the eyes open again */
+  counter = 0;
+  /** the bed that was used last (its head) and where the player looked at the time */
+  respawn: { x: number; y: number; z: number; yaw: number } | null = null;
+  /** a respawn at a bed whose chunk still has to load */
+  private pending = false;
+  private climbable: Set<string>;
+  constructor(private game: Game) { this.climbable = new Set((game.worldgen.blockTags['minecraft:climbable'] ?? []).map((n: string) => n.replace('minecraft:', ''))); }
+  get sleeping(): boolean { return this.bed !== null; }
+  private isBed(state: number): boolean { return state !== 0 && this.game.info.isA(this.game.blocks.name(state), 'AbstractBedBlock'); }
+  clear() { this.bed = null; this.counter = 0; this.respawn = null; this.pending = false; }
+  save(): unknown { return { respawn: this.respawn }; }
+  load(o: any) { this.clear(); const r = o?.respawn; if (r && typeof r.x === 'number') this.respawn = { x: r.x, y: r.y, z: r.z, yaw: r.yaw ?? 0 }; }
+
+  /** the player used one of the two halves of a bed */
+  use(x: number, y: number, z: number, state: number) {
+    const g = this.game, b = g.blocks, w = g.world, name = b.name(state), part = b.get(state, 'part'), facing = b.get(state, 'facing') ?? 'north', st = STEP[facing];
+    // the other half has to be there: the head lies in the direction the foot faces
+    const nd = part === 'foot' ? 1 : -1, other = w.getState(x + st[0] * nd, y, z + st[1] * nd);
+    if (b.name(other) !== name || b.get(other, 'part') === part) return;
+    if (part !== 'head') { x += st[0]; z += st[1]; state = other; }
+    if (b.get(state, 'occupied') === 'true') { g.overlayMessage(g.uiAssets.tr('block.minecraft.bed.occupied')); return; }
+    const problem = this.start(x, y, z, state, facing);
+    if (problem) g.overlayMessage(g.uiAssets.tr(problem));
+  }
+  /** ServerPlayer.startSleepInBed: the translation key of what is in the way, or null */
+  private start(x: number, y: number, z: number, state: number, facing: string): string | null {
+    const g = this.game, w = g.world, info = g.info, p = g.player, sv = g.survival, st = STEP[facing];
+    if (this.bed || sv.dead) return null;
+    const reach = (bx: number, bz: number) => Math.abs(p.x - (bx + 0.5)) <= 3 && Math.abs(p.y - y) <= 2 && Math.abs(p.z - (bz + 0.5)) <= 3;
+    if (!reach(x, z) && !reach(x - st[0], z - st[1])) return 'block.minecraft.bed.too_far_away';
+    const free = (bx: number, bz: number) => !(info.flags[w.getState(bx, y + 1, bz)] & F.SUFFOCATING);
+    if (!free(x, z) || !free(x - st[0], z - st[1])) return 'block.minecraft.bed.obstructed';
+    // BedRule of the overworld: the spawn point is always set, sleeping needs darkness
+    const old = this.respawn;
+    this.respawn = { x, y, z, yaw: p.yaw };
+    if (!old || old.x !== x || old.y !== y || old.z !== z) g.chat(g.uiAssets.tr('block.minecraft.set_spawn'));
+    if (g.skyDarken() < 4) return 'block.minecraft.bed.no_sleep';
+    if (!sv.creative) {
+      // Monster.isPreventingPlayerRest: any monster within 8 blocks sideways and 5 up or down of the bed
+      const cx = x + 0.5, cz = z + 0.5;
+      for (const m of g.mobs.list) {
+        if (!m.def.monster || !m.alive) continue;
+        const mb = m.box();
+        if (mb[0] < cx + 8 && mb[3] > cx - 8 && mb[1] < y + 5 && mb[4] > y - 5 && mb[2] < cz + 8 && mb[5] > cz - 8) return 'block.minecraft.bed.not_safe';
+      }
+    }
+    // LivingEntity.startSleeping: onto the mattress, an eighth above the top of the bed
+    const shape = info.shapes[info.outline[state]]; if (!shape || !shape.length) return null;
+    let top = 0; for (let i = 0; i < shape.length; i += 6) top = Math.max(top, shape[i + 4]);
+    p.setPos(x + 0.5, y + top + 0.125, z + 0.5); p.vx = p.vy = p.vz = 0; p.fallDistance = 0; p.sprinting = false;
+    g.sim.setBlock(x, y, z, g.blocks.with(state, 'occupied', 'true'), 3);
+    this.bed = [x, y, z]; this.facing = facing; this.counter = 0;
+    g.ui.open(new InBedScreen(g));
+    return null;
+  }
+  /** Player.stopSleepInBed: `forceful` when something woke the player (damage) */
+  stop(forceful: boolean) {
+    const bed = this.bed; if (!bed) return;
+    const g = this.game, w = g.world, p = g.player, s = w.getState(bed[0], bed[1], bed[2]);
+    this.bed = null; this.counter = forceful ? 0 : 100;
+    if (this.isBed(s)) {
+      g.sim.setBlock(bed[0], bed[1], bed[2], g.blocks.with(s, 'occupied', 'false'), 3);
+      const pos = this.standUp(bed[0], bed[1], bed[2], g.blocks.get(s, 'facing') ?? this.facing, p.yaw) ?? [bed[0] + 0.5, bed[1] + 1.1, bed[2] + 0.5];
+      this.place(pos, bed);
+    }
+    if (g.ui.screen instanceof InBedScreen) g.ui.close();
+  }
+  /** puts the player at a stand up position, looking at the bed */
+  private place(pos: number[], bed: number[]) {
+    const p = this.game.player, dx = bed[0] + 0.5 - pos[0], dz = bed[2] + 0.5 - pos[2];
+    p.setPos(pos[0], pos[1], pos[2]); p.vx = p.vy = p.vz = 0; p.fallDistance = 0;
+    if (dx !== 0 || dz !== 0) p.yaw = wrap((Math.atan2(dz, dx) * 180) / Math.PI - 90);
+    p.pitch = 0;
+  }
+  /** once per game tick, before the player moves */
+  tick() {
+    const g = this.game;
+    if (this.pending) this.resolveRespawn();
+    const bed = this.bed;
+    if (!bed) { if (this.counter > 0 && ++this.counter >= 110) this.counter = 0; return; }
+    // ServerLevel.tick: everybody has slept long enough, the clock jumps to the next morning (time marker wake_up_from_sleep)
+    if (this.counter >= 100) { g.dayTime = g.dayTime + 24000 - ((g.dayTime + 24000) % 24000); this.stop(false); return; }
+    this.counter++;
+    // the bed was broken under the sleeper, or it is not dark any more
+    if (!this.isBed(g.world.getState(bed[0], bed[1], bed[2])) || g.skyDarken() < 4) this.stop(false);
+  }
+  /** Gui.renderSleepOverlay: how dark the screen is, 0 to 1 */
+  veil(): number {
+    const t = this.counter; if (t <= 0) return 0;
+    const a = t / 100; return a > 1 ? 1 - (t - 100) / 10 : a;
+  }
+  /** Camera.setup for a sleeper: the yaw of the view while lying in the bed */
+  viewYaw(): number { return Y_ROT[this.facing] - 180; }
+
+  // ---------------- where to stand next to a bed
+  /** AbstractBedBlock.findStandUpPosition */
+  standUp(x: number, y: number, z: number, forward: string, yaw: number): number[] | null {
+    const g = this.game, right = CLOCKWISE[forward], rs = STEP[right], yr = (yaw * Math.PI) / 180;
+    // Direction.isFacingAngle: prefer the side the player does not look towards
+    const side = rs[0] * -Math.sin(yr) + rs[1] * Math.cos(yr) > 0 ? OPPOSITE[right] : right, s = STEP[side], f = STEP[forward];
+    const surround = [[s[0], s[1]], [s[0] - f[0], s[1] - f[1]], [s[0] - f[0] * 2, s[1] - f[1] * 2], [-f[0] * 2, -f[1] * 2], [-s[0] - f[0] * 2, -s[1] - f[1] * 2],
+      [-s[0] - f[0], -s[1] - f[1]], [-s[0], -s[1]], [-s[0] + f[0], -s[1] + f[1]], [f[0], f[1]], [s[0] + f[0], s[1] + f[1]]];
+    const above = [[0, 0], [-f[0], -f[1]]];
+    const at = (by: number, offsets: number[][], careful: boolean) => { for (const o of offsets) { const r = this.dismount(x + o[0], by, z + o[1], careful); if (r) return r; } return null; };
+    if (this.isBed(g.world.getState(x, y - 1, z))) {
+      // a bunk bed: around it, then around the bed below, then on top
+      return at(y, surround, true) ?? at(y - 1, surround, true) ?? at(y, above, true) ?? at(y, surround, false) ?? at(y - 1, surround, false) ?? at(y, above, false);
+    }
+    const all = surround.concat(above);
+    return at(y, all, true) ?? at(y, all, false);
+  }
+  /** DismountHelper.findSafeDismountLocation for a player */
+  private dismount(x: number, y: number, z: number, careful: boolean): number[] | null {
+    const g = this.game, w = g.world, info = g.info, b = g.blocks;
+    const dangerous = (s: number) => { const n = b.name(s); return n === 'fire' || n === 'soul_fire' || n === 'lava' || n === 'magma_block' || n === 'lava_cauldron' || n === 'wither_rose' || n === 'sweet_berry_bush' || n === 'cactus' || n === 'powder_snow' || (n.endsWith('campfire') && b.get(s, 'lit') === 'true'); };
+    // the top of the collision shape, ignoring ladders, vines and open trapdoors
+    const topOf = (s: number) => {
+      const n = b.name(s);
+      if (this.climbable.has(n) || (info.isA(n, 'TrapDoorBlock') && b.get(s, 'open') === 'true')) return -Infinity;
+      const a = info.shapes[info.collision[s]]; let t = -Infinity; if (a) for (let i = 0; i < a.length; i += 6) t = Math.max(t, a[i + 4]);
+      return t;
+    };
+    const here = w.getState(x, y, z);
+    if (careful && dangerous(here)) return null;
+    let floor = topOf(here);
+    if (floor === -Infinity) { const below = topOf(w.getState(x, y - 1, z)); floor = below >= 1 ? below - 1 : -Infinity; }
+    if (!Number.isFinite(floor) || floor >= 1) return null;
+    if (careful && floor <= 0 && dangerous(w.getState(x, y - 1, z))) return null;
+    const px = x + 0.5, py = y + floor, pz = z + 0.5;
+    if (!noCollision(w, b, info, [px - 0.3, py, pz - 0.3, px + 0.3, py + 1.8, pz + 0.3])) return null;
+    const bad = (s: number) => { const n = b.name(s); return n === 'end_portal' || n === 'end_gateway'; };
+    if (bad(here) || bad(w.getState(x, y + 1, z))) return null;
+    return [px, py, pz];
+  }
+
+  // ---------------- respawning
+  /** ServerPlayer.findRespawnAndUseSpawnBlock: true when the player was put (or will be put) next to the bed */
+  respawnAtBed(): boolean {
+    const r = this.respawn; if (!r) return false;
+    const g = this.game, p = g.player;
+    if (!g.world.isLoaded(r.x, r.z)) {
+      // the chunk of the bed has to arrive first: wait above it, the player does not move in chunks that are not there
+      p.setPos(r.x + 0.5, r.y + 0.6, r.z + 0.5); p.vx = p.vy = p.vz = 0; this.pending = true; return true;
+    }
+    return this.resolveRespawn();
+  }
+  private resolveRespawn(): boolean {
+    const r = this.respawn, g = this.game; if (!r) { this.pending = false; return false; }
+    if (!g.world.isLoaded(r.x, r.z)) return true;
+    this.pending = false;
+    const s = g.world.getState(r.x, r.y, r.z), pos = this.isBed(s) ? this.standUp(r.x, r.y, r.z, g.blocks.get(s, 'facing') ?? 'north', r.yaw) : null;
+    if (pos) { this.place(pos, [r.x, r.y, r.z]); return true; }
+    // the bed is gone or boxed in: back to the world spawn
+    this.respawn = null;
+    g.chat(g.uiAssets.tr('block.minecraft.spawn.not_valid'));
+    g.survival.toWorldSpawn();
+    return false;
+  }
+}
