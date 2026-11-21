@@ -1,0 +1,219 @@
+// GoalSelector and the goals of the farm animals: Float, Panic, Breed, Tempt, FollowParent, WaterAvoidingRandomStroll,
+// LookAtPlayer, RandomLookAround, with the position pickers of RandomPos / LandRandomPos / DefaultRandomPos.
+import { F } from '../../shared/stateinfo';
+import type { Mob } from './entity';
+import { pathTypeAt } from './path';
+
+export const MOVE = 1, LOOK = 2, JUMP = 4, TARGET = 8;
+export abstract class Goal {
+  flags = 0; running = false; priority = 0;
+  abstract canUse(): boolean;
+  canContinue(): boolean { return this.canUse(); }
+  interruptable(): boolean { return true; }
+  start() {}
+  stop() {}
+  everyTick(): boolean { return false; }
+  tick() {}
+  /** Goal.adjustedTickDelay: goals tick every other tick unless they ask for every tick */
+  protected delay(ticks: number): number { return this.everyTick() ? ticks : Math.ceil(ticks / 2); }
+}
+const reduced = (ticks: number) => Math.ceil(ticks / 2);
+
+export class GoalSelector {
+  private goals: Goal[] = []; private locked = new Map<number, Goal>();
+  add(priority: number, goal: Goal) { goal.priority = priority; this.goals.push(goal); }
+  private stopGoal(g: Goal) { if (g.running) { g.running = false; g.stop(); } }
+  tick() {
+    for (const g of this.goals) if (g.running && !g.canContinue()) this.stopGoal(g);
+    for (const [flag, g] of this.locked) if (!g.running) this.locked.delete(flag);
+    for (const g of this.goals) {
+      if (g.running) continue;
+      let free = true;
+      for (let flag = 1; flag <= 8 && free; flag <<= 1) if (g.flags & flag) { const cur = this.locked.get(flag); if (cur && cur.running && !(cur.interruptable() && g.priority < cur.priority)) free = false; }
+      if (!free || !g.canUse()) continue;
+      for (let flag = 1; flag <= 8; flag <<= 1) if (g.flags & flag) { const cur = this.locked.get(flag); if (cur) this.stopGoal(cur); this.locked.set(flag, g); }
+      g.running = true; g.start();
+    }
+    this.tickRunning(true);
+  }
+  tickRunning(all: boolean) { for (const g of this.goals) if (g.running && (all || g.everyTick())) g.tick(); }
+}
+
+// ---------------- random positions
+type P3 = [number, number, number];
+/** RandomPos.generateRandomPos: the best of ten tries */
+function bestOfTen(mob: Mob, pick: () => P3 | null): P3 | null {
+  let best: P3 | null = null, bestW = -Infinity;
+  for (let i = 0; i < 10; i++) { const p = pick(); if (!p) continue; const v = mob.walkTargetValue(p[0], p[1], p[2]); if (v > bestW) { bestW = v; best = p; } }
+  return best ? [best[0] + 0.5, best[1], best[2] + 0.5] : null;
+}
+function randomDirection(mob: Mob, h: number, v: number): P3 { const r = mob.rnd; return [r.int(2 * h + 1) - h, r.int(2 * v + 1) - v, r.int(2 * h + 1) - h]; }
+function directionWithin(mob: Mob, minH: number, maxH: number, v: number, xDir: number, zDir: number, maxRad: number): P3 | null {
+  const r = mob.rnd, yaw = Math.atan2(zDir, xDir) - Math.PI / 2 + (2 * r.float() - 1) * maxRad;
+  const dist = (minH + Math.sqrt(r.double()) * (maxH - minH)) * Math.SQRT2, xt = -dist * Math.sin(yaw), zt = dist * Math.cos(yaw);
+  if (Math.abs(xt) > maxH || Math.abs(zt) > maxH) return null;
+  return [Math.floor(xt), r.int(2 * v + 1) - v, Math.floor(zt)];
+}
+function toWorld(mob: Mob, d: P3): P3 { return [Math.floor(d[0] + mob.x), Math.floor(d[1] + mob.y), Math.floor(d[2] + mob.z)]; }
+const hasMalus = (mob: Mob, p: P3) => mob.malus(pathTypeAt(mob.world, mob.world.types, p[0], p[1], p[2])) !== 0;
+/** DefaultRandomPos: inside the build height, on a stable block, without a path penalty */
+function defaultCheck(mob: Mob, p: P3): P3 | null {
+  if (p[1] < mob.world.minY || p[1] >= 320) return null;
+  if (!mob.nav.stableDestination(p[0], p[1], p[2])) return null;
+  return hasMalus(mob, p) ? null : p;
+}
+/** LandRandomPos: additionally moved up out of solid blocks, and never into water */
+function landCheck(mob: Mob, p: P3): P3 | null {
+  const w = mob.world, info = w.info;
+  if (p[1] < w.minY || p[1] >= 320) return null;
+  if (!mob.nav.stableDestination(p[0], p[1], p[2])) return null;
+  let y = p[1];
+  if (info.flags[w.getState(p[0], y, p[2])] & F.SOLID) { y++; while (y < 320 && (info.flags[w.getState(p[0], y, p[2])] & F.SOLID)) y++; }
+  const q: P3 = [p[0], y, p[2]];
+  if ((info.fluid[w.getState(q[0], q[1], q[2])] & 3) === 1 || hasMalus(mob, q)) return null;
+  return q;
+}
+export const defaultRandomPos = (mob: Mob, h: number, v: number) => bestOfTen(mob, () => defaultCheck(mob, toWorld(mob, randomDirection(mob, h, v))));
+export const landRandomPos = (mob: Mob, h: number, v: number) => bestOfTen(mob, () => landCheck(mob, toWorld(mob, randomDirection(mob, h, v))));
+export const landPosAway = (mob: Mob, h: number, v: number, ax: number, az: number) => bestOfTen(mob, () => { const d = directionWithin(mob, 0, h, v, mob.x - ax, mob.z - az, Math.PI / 2); return d ? landCheck(mob, toWorld(mob, d)) : null; });
+
+// DamageTypeTags.PANIC_CAUSES, for the kinds of damage that exist here
+const PANIC_CAUSES = new Set(['player', 'mob', 'cactus', 'in_fire', 'on_fire', 'lava', 'hot_floor', 'explosion', 'arrow']);
+
+// ---------------- goals
+export class FloatGoal extends Goal {
+  constructor(private mob: Mob) { super(); this.flags = JUMP; mob.nav.canFloat = true; }
+  canUse() { const m = this.mob; return (m.inWater && m.waterHeight > m.fluidJumpThreshold()) || m.inLava; }
+  everyTick() { return true; }
+  tick() { if (this.mob.rnd.float() < 0.8) this.mob.jumpNext = true; }
+}
+export class PanicGoal extends Goal {
+  private pos: P3 = [0, 0, 0];
+  constructor(private mob: Mob, private speed: number) { super(); this.flags = MOVE; }
+  canUse() {
+    const m = this.mob, d = m.recentDamage();
+    if (!d || !PANIC_CAUSES.has(d)) return false;
+    if (m.fireTicks > 0) { const w = this.water(); if (w) { this.pos = w; return true; } }
+    const p = defaultRandomPos(m, 5, 4); if (!p) return false;
+    this.pos = p; return true;
+  }
+  /** PanicGoal.lookForWater: the nearest water within five blocks */
+  private water(): P3 | null {
+    const m = this.mob, w = m.world, bx = Math.floor(m.x), by = Math.floor(m.y), bz = Math.floor(m.z);
+    let best: P3 | null = null, bd = Infinity;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -5; dx <= 5; dx++) for (let dz = -5; dz <= 5; dz++) {
+      if ((w.info.fluid[w.getState(bx + dx, by + dy, bz + dz)] & 3) !== 1) continue;
+      const d = Math.abs(dx) + Math.abs(dy) + Math.abs(dz); if (d < bd) { bd = d; best = [bx + dx, by + dy, bz + dz]; }
+    }
+    return best;
+  }
+  start() { this.mob.nav.moveTo(this.pos[0], this.pos[1], this.pos[2], this.speed); this.mob.data.panic = true; }
+  stop() { this.mob.data.panic = false; }
+  canContinue() { return !this.mob.nav.isDone(); }
+}
+export class RandomStrollGoal extends Goal {
+  private pos: P3 = [0, 0, 0];
+  constructor(protected mob: Mob, private speed: number, private interval = 120) { super(); this.flags = MOVE; }
+  canUse() {
+    const m = this.mob;
+    if (m.noActionTime >= 100) return false;
+    if (m.rnd.int(reduced(this.interval)) !== 0) return false;
+    const p = this.position(); if (!p) return false;
+    this.pos = p; return true;
+  }
+  protected position(): P3 | null { return defaultRandomPos(this.mob, 10, 7); }
+  canContinue() { return !this.mob.nav.isDone(); }
+  start() { this.mob.nav.moveTo(this.pos[0], this.pos[1], this.pos[2], this.speed); }
+  stop() { this.mob.nav.stop(); }
+}
+export class WaterAvoidingRandomStrollGoal extends RandomStrollGoal {
+  protected position(): P3 | null {
+    const m = this.mob;
+    if (m.inWater) return landRandomPos(m, 15, 7) ?? super.position();
+    return m.rnd.float() >= 0.001 ? landRandomPos(m, 10, 7) : super.position();
+  }
+}
+export class LookAtPlayerGoal extends Goal {
+  private time = 0; private looking = false;
+  constructor(private mob: Mob, private dist: number, private probability = 0.02) { super(); this.flags = LOOK; }
+  canUse() {
+    const m = this.mob, p = m.world.player;
+    if (m.rnd.float() >= this.probability) return false;
+    // TargetingConditions.forNonCombat().range: a living player in range and in sight
+    this.looking = p.alive && m.distSq(p.x, p.y, p.z) <= this.dist * this.dist && m.canSee(p.x, p.eyeY, p.z);
+    return this.looking;
+  }
+  canContinue() { const m = this.mob, p = m.world.player; return p.alive && m.distSq(p.x, p.y, p.z) <= this.dist * this.dist && this.time > 0; }
+  start() { this.time = this.delay(40 + this.mob.rnd.int(40)); }
+  tick() { const p = this.mob.world.player; if (p.alive) { this.mob.lookCtl.setLookAt(p.x, p.eyeY, p.z); this.time--; } }
+}
+export class RandomLookAroundGoal extends Goal {
+  private rx = 0; private rz = 0; private time = 0;
+  constructor(private mob: Mob) { super(); this.flags = MOVE | LOOK; }
+  canUse() { return this.mob.rnd.float() < 0.02; }
+  canContinue() { return this.time >= 0; }
+  start() { const a = Math.PI * 2 * this.mob.rnd.double(); this.rx = Math.cos(a); this.rz = Math.sin(a); this.time = 20 + this.mob.rnd.int(20); }
+  everyTick() { return true; }
+  tick() { const m = this.mob; this.time--; m.lookCtl.setLookAt(m.x + this.rx, m.eyeY, m.z + this.rz); }
+}
+export class TemptGoal extends Goal {
+  private calm = 0;
+  constructor(private mob: Mob, private speed: number, private tag: string, private stopDist = 2.5) { super(); this.flags = MOVE | LOOK; }
+  canUse() {
+    if (this.calm > 0) { this.calm--; return false; }
+    const m = this.mob, p = m.world.player;
+    // TEMPT_RANGE 10, no line of sight needed
+    return p.alive && m.distSq(p.x, p.y, p.z) <= 100 && (m.world.inTag(p.held, this.tag) || m.world.inTag(p.offhand, this.tag));
+  }
+  stop() { this.mob.nav.stop(); this.calm = reduced(100); }
+  tick() {
+    const m = this.mob, p = m.world.player;
+    m.lookCtl.setLookAt(p.x, p.eyeY, p.z, m.maxHeadYRot() + 20, m.maxHeadXRot());
+    if (m.distSq(p.x, p.y, p.z) < this.stopDist * this.stopDist) m.nav.stop(); else m.nav.moveToMob(p, this.speed);
+  }
+}
+export class FollowParentGoal extends Goal {
+  private parent: Mob | null = null; private recalc = 0;
+  constructor(private mob: Mob, private speed: number) { super(); }
+  canUse() {
+    const m = this.mob; if (m.age >= 0) return false;
+    let best: Mob | null = null, bd = Infinity;
+    for (const o of m.world.mobs) {
+      if (o === m || o.def !== m.def || o.age < 0 || !o.alive) continue;
+      if (Math.abs(o.x - m.x) > 8 + m.width || Math.abs(o.z - m.z) > 8 + m.width || Math.abs(o.y - m.y) > 4 + m.height) continue;
+      const d = m.distSq(o.x, o.y, o.z); if (!(d > bd)) { bd = d; best = o; }
+    }
+    if (!best || bd < 9) return false;
+    this.parent = best; return true;
+  }
+  canContinue() { const m = this.mob, p = this.parent!; if (m.age >= 0 || !p.alive) return false; const d = m.distSq(p.x, p.y, p.z); return !(d < 9) && !(d > 256); }
+  start() { this.recalc = 0; }
+  stop() { this.parent = null; }
+  tick() { if (--this.recalc <= 0) { this.recalc = this.delay(10); this.mob.nav.moveToMob(this.parent!, this.speed); } }
+}
+export class BreedGoal extends Goal {
+  private partner: Mob | null = null; private loveTime = 0;
+  constructor(private mob: Mob, private speed: number) { super(); this.flags = MOVE | LOOK; }
+  canUse() {
+    const m = this.mob; if (m.inLove <= 0) return false;
+    let best: Mob | null = null, bd = Infinity;
+    for (const o of m.world.mobs) {
+      if (o === m || o.def !== m.def || !o.alive || o.inLove <= 0 || o.isPanicking()) continue;
+      if (Math.abs(o.x - m.x) > 8 + m.width || Math.abs(o.z - m.z) > 8 + m.width || Math.abs(o.y - m.y) > 8 + m.height) continue;
+      const d = m.distSq(o.x, o.y, o.z); if (d < bd) { bd = d; best = o; }
+    }
+    this.partner = best; return best !== null;
+  }
+  canContinue() { const p = this.partner!; return p.alive && p.inLove > 0 && this.loveTime < 60 && !p.isPanicking(); }
+  stop() { this.partner = null; this.loveTime = 0; }
+  tick() {
+    const m = this.mob, p = this.partner!;
+    m.lookCtl.setLookAt(p.x, p.eyeY, p.z, 10, m.maxHeadXRot());
+    m.nav.moveToMob(p, this.speed);
+    if (++this.loveTime >= this.delay(60) && m.distSq(p.x, p.y, p.z) < 9) {
+      // Animal.spawnChildFromBreeding
+      const child = m.world.spawn(m.def.type, m.x, m.y, m.z, true);
+      if (child) { m.age = 6000; p.age = 6000; m.inLove = 0; p.inLove = 0; m.world.giveXp(m.rnd.int(7) + 1); }
+    }
+  }
+}

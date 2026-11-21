@@ -34,6 +34,9 @@ import type { Screen } from '../ui/ui';
 import { ModelSet } from './geom';
 import { SpecialBlocks } from './special';
 import { Trees } from '../game/trees';
+import { Mobs } from '../game/mobs/mobs';
+import type { Mob } from '../game/mobs/entity';
+import { MobRenderer } from './mobrender';
 import { Survival, type GameMode } from '../game/survival';
 import { Entities } from '../game/entities';
 import { ItemUse } from '../game/itemuse';
@@ -85,7 +88,7 @@ export class Game {
   input: Input = { forward: false, backward: false, left: false, right: false, jump: false, shift: false, sprint: false };
   mode: 'title' | 'play' = 'title';
   dayTime = 1000; gameTime = 0; locked = false; ready = false;
-  hit: Hit | null = null; carried: ItemStack | null = null; survival!: Survival; itemUse!: ItemUse;
+  hit: Hit | null = null; mobHit: Mob | null = null; carried: ItemStack | null = null; survival!: Survival; itemUse!: ItemUse;
   /** the player's inventory slots; the first nine are the hotbar */
   get hotbar(): (ItemStack | null)[] { return this.survival.inv.items; }
   get slot(): number { return this.survival.inv.selected; }
@@ -95,7 +98,7 @@ export class Game {
   private mouseL = false; private mouseR = false; private destroyDelay = 0; spawned = false; private f3Down = false; private f3Used = false;
   // Minecraft: queued key clicks, the delay after a swing that hit nothing, the delay between two uses of a held use key
   private attackClicks = 0; private useClicks = 0; private pickClicks = 0; private missTime = 0; private rightClickDelay = 0;
-  hand!: Hand; itemData!: ItemData; randomTicks!: RandomTicks; trees!: Trees; entityModels!: ModelSet; special!: SpecialBlocks;
+  hand!: Hand; itemData!: ItemData; randomTicks!: RandomTicks; trees!: Trees; mobs!: Mobs; mobRenderer!: MobRenderer; entityModels!: ModelSet; special!: SpecialBlocks;
   /** game rule randomTickSpeed and the simulation distance in chunks */
   randomTickSpeed = 3; simulationDistance = 12;
   private motion!: Uint8Array; private grass!: Uint8ClampedArray; private foliage!: Uint8ClampedArray; private dry!: Uint8ClampedArray;
@@ -179,6 +182,7 @@ export class Game {
     while (world.ready < nW) await new Promise((r) => setTimeout(r, 30));
     this.store = store; this.world = world;
     this.player = new Player(world, this.blocks, this.info, this.worldgen.blockTags);
+    this.mobs = new Mobs(this);
     this.player.onStep = (st) => {
       const p = this.player;
       if (st < 0) { this.sounds.play('entity.player.swim', 0.35, 1 + (Math.random() - Math.random()) * 0.4, [p.x, p.y, p.z]); return; }
@@ -217,6 +221,7 @@ export class Game {
       this.player.setPos(saved.x, saved.y, saved.z); this.player.yaw = saved.yaw; this.player.pitch = saved.pitch; this.dayTime = saved.dayTime ?? 1000; this.player.flying = !!saved.flying;
       // saves from before the inventory existed only have a hotbar
       if (saved.survival) this.survival.load(saved.survival); else { this.survival.inv.load(saved.hotbar); this.slot = saved.slot ?? 0; this.survival.setMode(this.survival.mode); }
+      this.mobs.load(saved.mobs);
       this.worldSpawn = saved.spawn ?? null; this.spawned = true;
     } else {
       this.dayTime = 1000; this.slot = 0; this.survival.setMode(this.survival.mode);
@@ -246,7 +251,7 @@ export class Game {
   saveNow() {
     if (!this.save_ || !this.spawned || !this.world || this.world.disposed) return;
     const p = this.player;
-    void this.store.setMeta('player', { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, dayTime: this.dayTime, flying: p.flying, survival: this.survival.save(), spawn: this.worldSpawn });
+    void this.store.setMeta('player', { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, dayTime: this.dayTime, flying: p.flying, survival: this.survival.save(), spawn: this.worldSpawn, mobs: this.mobs.save() });
     void this.world.flush(64);
   }
 
@@ -421,6 +426,8 @@ export class Game {
       sim.postProcess(now);
       if (c.gticks.length) sim.unpackTicks(Int32Array.from(c.gticks));
       c.lightMarks = later.length ? later : null;
+      // ChunkStatus.SPAWN: the animals a new chunk starts with
+      this.mobs?.spawnForChunk(c.cx, c.cz, seed);
     };
     world.onLight = (c) => {
       const marks = c.lightMarks!; c.lightMarks = null;
@@ -447,6 +454,7 @@ export class Game {
       advanceTree: (x, y, z, s) => this.trees.advance(x, y, z, s),
     });
     this.trees = new Trees(this);
+    this.mobRenderer ??= new MobRenderer(this.entityModels);
     world.packTicks = (c) => sim.packTicks(c.cx, c.cz);
     world.onUnload = (c) => sim.dropChunk(c.cx, c.cz);
     world.onRestore = (_c, ticks) => sim.unpackTicks(ticks);
@@ -581,6 +589,12 @@ export class Game {
   }
   private startAttack(): boolean {
     if (this.missTime > 0) return false;
+    if (this.mobHit) {
+      // Minecraft.startAttack on an entity: MultiPlayerGameMode.attack, then the swing
+      this.mobs.attack(this.mobHit); this.hand.resetAttackStrength();
+      this.hand.swing(this.itemData.swingDuration(this.hotbar[this.slot]?.id));
+      return false;
+    }
     const h = this.targetBlock(), sv = this.survival; let end = false;
     if (h) {
       // startDestroyBlock: at once with instabuild, else digging begins
@@ -607,6 +621,8 @@ export class Game {
     const h = this.hit, held = this.hotbar[this.slot];
     if (this.survival.useRemaining > 0) return;
     const swing = () => { this.hand.swing(this.itemData.swingDuration(held?.id, 'interact_animation')); if (held) this.hand.itemUsed(); };
+    // an entity under the crosshair is used first (shears, buckets, food)
+    if (this.mobHit && this.mobs.interact(this.mobHit)) { swing(); return; }
     if (!h) { if (this.itemUse.use() === 1) swing(); else this.survival.startUse(); return; }
     // MultiPlayerGameMode.performUseItemOn: the block reacts first, unless the player sneaks with something in hand
     let result = 0;
@@ -631,8 +647,12 @@ export class Game {
     if (this.locked && !this.ui.screen) {
       const e = p.look(), ey = p.y + p.eyeHeight;
       this.hit = this.clip(p.x, ey, p.z, e[0], e[1], e[2], this.reach);
+      // GameRenderer.pick: a mob in front of the block is the target (entity reach 3, 5 in creative)
+      this.mobHit = null;
+      const mh = this.mobs.pick(p.x, ey, p.z, e[0], e[1], e[2], this.survival.creative ? 5 : 3);
+      if (mh && mh.dist < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity)) { this.mobHit = mh.mob; this.hit = null; }
       this.handleKeybinds();
-    } else { this.hit = null; this.missTime = 10000; this.attackClicks = this.useClicks = this.pickClicks = 0; this.survival.stopDestroy(); }
+    } else { this.hit = null; this.mobHit = null; this.missTime = 10000; this.attackClicks = this.useClicks = this.pickClicks = 0; this.survival.stopDestroy(); }
     this.sim.tick();
     // ServerChunkCache.tickChunks: ice and snow, then random block ticks, in every simulated chunk
     if (this.randomTickSpeed > 0) {
@@ -643,6 +663,7 @@ export class Game {
     }
     this.effects.tick();
     this.special.tick(p.x, p.y, p.z);
+    this.mobs.tick();
     this.player.hungry = !this.survival.creative && this.survival.food <= 6;
     if (this.survival.dead) { p.ox = p.x; p.oy = p.y; p.oz = p.z; } else { this.player.tick(this.input); this.touchBlocks(); }
     this.survival.tick();
@@ -716,6 +737,10 @@ export class Game {
       this.effects.build(viewRot(frame.yaw, frame.pitch), frame.x, frame.y, frame.z, frame.partial, this.sim.entities);
       const sv = this.survival, pt = frame.partial, hasModels = this.entityModels.has('chest#main');
       if (hasModels) { this.special.build(frame.x, frame.y, frame.z, pt, this.gameTime); frame.dynEntity = this.special.batches.list; }
+      if (hasModels) for (const m of this.mobs.list) {
+        if (m.removed || Math.abs(m.x - frame.x) > 96 || Math.abs(m.z - frame.z) > 96 || !w.isLoaded(Math.floor(m.x), Math.floor(m.z))) continue;
+        this.mobRenderer.draw(m, this.special.batches, frame.x, frame.y, frame.z, pt, w.getLight(Math.floor(m.x), Math.floor(m.y + m.eyeHeight), Math.floor(m.z)));
+      }
       // dropped items, and the cracks on the block that is being dug
       for (const e of sv.entities.items) {
         const x = e.ox + (e.x - e.ox) * pt, y = e.oy + (e.y - e.oy) * pt, z = e.oz + (e.z - e.oz) * pt;

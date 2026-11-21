@@ -4,10 +4,16 @@ import type { StateInfo } from '../shared/stateinfo';
 import type { GameData, Items, ItemStack } from './items';
 
 export interface Rng { nextFloat(): number; nextInt(n: number): number; }
-export interface LootCtx { state: number; x: number; y: number; z: number; tool: ItemStack | null; /** a player or mob broke the block */ entity: boolean; }
+export interface LootCtx {
+  state: number; x: number; y: number; z: number; tool: ItemStack | null; /** a player or mob broke the block */ entity: boolean;
+  /** entity loot tables: the mob the table is rolled for and whether a player killed it */
+  mob?: { onFire: boolean; baby: boolean; sheared?: boolean; components: Record<string, string> }; byPlayer?: boolean;
+}
 const short = (id: string) => (id.startsWith('minecraft:') ? id.slice(10) : id);
 
 export class Loot {
+  /** the furnace result of an item (furnace_smelt), set once recipes are known */
+  smelt: ((id: string) => string | null) | null = null;
   constructor(private data: GameData, private blocks: Blocks, private info: StateInfo, private items: Items, private rng: Rng, private blockAt: (x: number, y: number, z: number) => number, private blockTags: Record<string, string[]>) {}
   /** the loot table a block uses: its own, the one of the block it drops like, or none */
   tableOf(block: string): any | null {
@@ -47,6 +53,8 @@ export class Loot {
     if (total === 0 || !valid.length) return;
     let pick = valid[0];
     if (valid.length > 1) { let i = this.rng.nextInt(total); for (const e of valid) { i -= e.weight ?? 1; if (i < 0) { pick = e; break; } } }
+    // a nested table (sheep drop their wool through one table per colour)
+    if (short(pick.type) === 'loot_table') { if (typeof pick.value === 'string') out.push(...this.roll_(this.data.loot[short(pick.value)] ?? null, c)); return; }
     if (short(pick.type) !== 'item') return; // dynamic contents (shulker boxes, sherds) need block entities
     let stack: ItemStack | null = { id: short(pick.name), count: 1 };
     const list = (m: any): any[] => (m === undefined ? [] : Array.isArray(m) ? m : [m]);
@@ -73,7 +81,9 @@ export class Loot {
         if (short(f.formula) === 'binomial_with_bonus_count') { const p = f.parameters ?? {}; for (let i = 0; i < (p.extra ?? 0); i++) if (this.rng.nextFloat() < p.probability) s.count++; }
         break;
       }
-      // explosion_decay only matters in explosions; copy_components and copy_state need block entities and item components
+      case 'furnace_smelt': { const r = this.smelt?.(s.id); if (r) s.id = r; break; }
+      // enchanted_count_increase adds nothing without looting; explosion_decay only matters in explosions;
+      // copy_components and copy_state need block entities and item components
     }
     return s;
   }
@@ -107,7 +117,18 @@ export class Loot {
         const b = cond.predicate?.block; if (!b) return true;
         return this.stateMatches(this.blockAt(c.x + (cond.offsetX ?? 0), c.y + (cond.offsetY ?? 0), c.z + (cond.offsetZ ?? 0)), b);
       }
-      case 'entity_properties': return c.entity;
+      case 'entity_properties': {
+        if (!c.mob) return c.entity;
+        const p = cond.predicate ?? {}, fl = p['minecraft:flags'] ?? p.flags;
+        if (fl) { if (fl.is_on_fire !== undefined && fl.is_on_fire !== c.mob.onFire) return false; if (fl.is_baby !== undefined && fl.is_baby !== c.mob.baby) return false; }
+        const comps = p['minecraft:components'] ?? p.components;
+        if (comps) for (const k in comps) if (c.mob.components[short(k)] !== short(String(comps[k]))) return false;
+        for (const k in p) if (k.includes('type_specific')) { const ts = p[k]; if (ts.sheared !== undefined && ts.sheared !== !!c.mob.sheared) return false; }
+        if (p['minecraft:equipment'] ?? p.equipment) return false;
+        return true;
+      }
+      case 'killed_by_player': return !!c.byPlayer;
+      case 'random_chance_with_enchanted_bonus': return this.rng.nextFloat() < (cond.unenchanted_chance ?? 0);
     }
     return false;
   }

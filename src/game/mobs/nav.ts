@@ -1,0 +1,209 @@
+// Navigation and controls of a walking mob: GroundPathNavigation (with PathNavigation), MoveControl, LookControl,
+// BodyRotationControl.
+import { F } from '../../shared/stateinfo';
+import { Mob, wrapDegrees, rotateIfNecessary } from './entity';
+import { Path, PathFinder, WalkNodeEvaluator, PT, floorLevel } from './path';
+import { noCollision } from './physics';
+
+const f = Math.fround, RAD = 180 / f(Math.PI);
+
+export class GroundNavigation {
+  path: Path | null = null; speedModifier = 1; evaluator: WalkNodeEvaluator;
+  private finder: PathFinder; private tickN = 0; private lastStuckCheck = 0; private lastStuckPos = [0, 0, 0];
+  private timeoutNode: number[] | null = null; private timeoutTimer = 0; private lastTimeoutCheck = 0; private timeoutLimit = 0;
+  private maxDist = 0.5; private target: number[] | null = null; private reachRange = 0; stuck = false;
+  private delayed = false; private lastRecompute = 0;
+  /** FOLLOW_RANGE attribute (16 for these mobs) */
+  followRange = 16;
+  constructor(private mob: Mob) {
+    const w = mob.world;
+    this.evaluator = new WalkNodeEvaluator(w.info, w.types, (b) => noCollision(w, w.blocks, w.info, b));
+    this.finder = new PathFinder(this.evaluator, Math.floor(this.followRange * 16));
+  }
+  set canFloat(v: boolean) { this.evaluator.canFloat = v; }
+  get canFloat(): boolean { return this.evaluator.canFloat; }
+  private canUpdatePath(): boolean { return this.mob.onGround || this.mob.inWater || this.mob.inLava; }
+  isDone(): boolean { return !this.path || this.path.isDone(); }
+  stop() { this.path = null; }
+  /** GroundPathNavigation.getSurfaceY */
+  private surfaceY(): number {
+    const m = this.mob, w = m.world;
+    if (m.inWater && this.canFloat) {
+      let y = Math.floor(m.y), steps = 0; const bx = Math.floor(m.x), bz = Math.floor(m.z);
+      while ((w.info.fluid[w.getState(bx, y, bz)] & 3) === 1) { y++; if (++steps > 16) return Math.floor(m.y); }
+      return y;
+    }
+    return Math.floor(m.y + 0.5);
+  }
+  /** GroundPathNavigation.findSurfacePosition: targets in the air drop to the ground, targets inside blocks rise out of them */
+  private surfacePos(x: number, y: number, z: number): number {
+    const w = this.mob.world, info = w.info, air = (yy: number) => (info.flags[w.getState(x, yy, z)] & F.AIR) !== 0, solid = (yy: number) => (info.flags[w.getState(x, yy, z)] & F.SOLID) !== 0;
+    if (air(y)) {
+      let c = y - 1; while (c >= w.minY && air(c)) c--;
+      if (c >= w.minY) return c + 1;
+      c = y + 1; while (c < 320 && air(c)) c++;
+      y = c;
+    }
+    if (!solid(y)) return y;
+    let c = y + 1; while (c < 320 && solid(c)) c++;
+    return c;
+  }
+  /** PathNavigation.createPath for one block position */
+  createPath(x: number, y: number, z: number, reachRange: number): Path | null {
+    const m = this.mob, w = m.world;
+    x = Math.floor(x); y = Math.floor(y); z = Math.floor(z);
+    if (!w.isLoaded(x, z)) return null;
+    y = this.surfacePos(x, y, z);
+    if (m.y < w.minY || !this.canUpdatePath()) return null;
+    if (this.path && !this.path.isDone() && this.target && this.target[0] === x && this.target[1] === y && this.target[2] === z) return this.path;
+    const maxLen = Math.max(this.followRange, 16);
+    const path = this.finder.findPath(w, m, x, y, z, maxLen, reachRange, 1);
+    if (path) { this.target = path.target; this.reachRange = reachRange; this.resetTimeout(); }
+    return path;
+  }
+  moveTo(x: number, y: number, z: number, speed: number, reachRange = 1): boolean { return this.moveToPath(this.createPath(x, y, z, reachRange), speed); }
+  moveToMob(t: { x: number; y: number; z: number }, speed: number): boolean { return this.moveTo(t.x, t.y, t.z, speed, 1); }
+  moveToPath(p: Path | null, speed: number): boolean {
+    if (!p) { this.path = null; return false; }
+    if (!p.sameAs(this.path)) this.path = p;
+    if (this.isDone()) return false;
+    if (this.path!.count <= 0) return false;
+    this.speedModifier = speed;
+    this.lastStuckCheck = this.tickN; this.lastStuckPos = [this.mob.x, this.surfaceY(), this.mob.z];
+    return true;
+  }
+  tick() {
+    this.tickN++;
+    const m = this.mob;
+    if (this.delayed) this.recompute();
+    if (this.isDone()) return;
+    if (this.canUpdatePath()) this.follow();
+    else if (this.path && !this.path.isDone()) {
+      const p = this.path.nextEntityPos(m.width), my = this.surfaceY();
+      if (my > p[1] && !m.onGround && Math.floor(m.x) === Math.floor(p[0]) && Math.floor(m.z) === Math.floor(p[2])) this.path.advance();
+    }
+    if (this.isDone()) return;
+    const t = this.path!.nextEntityPos(m.width), w = m.world, bx = Math.floor(t[0]), by = Math.floor(t[1]), bz = Math.floor(t[2]);
+    // getGroundY
+    const gy = w.info.flags[w.getState(bx, by - 1, bz)] & F.AIR ? t[1] : floorLevel(w, w.info, bx, by, bz);
+    m.moveCtl.setWanted(t[0], gy, t[2], this.speedModifier);
+  }
+  private recompute() {
+    const now = this.mob.world.gameTime();
+    if (now - this.lastRecompute <= 20 || !this.canUpdatePath()) { this.delayed = true; return; }
+    if (this.target) { this.path = null; this.path = this.createPath(this.target[0], this.target[1], this.target[2], this.reachRange); this.lastRecompute = now; this.delayed = false; }
+  }
+  /** PathNavigation.followThePath */
+  private follow() {
+    const m = this.mob, path = this.path!, pos = [m.x, this.surfaceY(), m.z];
+    this.maxDist = m.width > 0.75 ? m.width / 2 : 0.75 - m.width / 2;
+    const n = path.nextNode;
+    const xd = Math.abs(m.x - (n.x + 0.5)), yd = Math.abs(m.y - n.y), zd = Math.abs(m.z - (n.z + 0.5));
+    const close = xd < this.maxDist && zd < this.maxDist && yd < 1;
+    const cut = n.type !== PT.FIRE_IN_NEIGHBOR && n.type !== PT.DAMAGING_IN_NEIGHBOR && n.type !== PT.WALKABLE_DOOR;
+    if (close || (cut && this.shouldTargetNext(pos))) path.advance();
+    this.stuckDetection(pos);
+  }
+  private shouldTargetNext(pos: number[]): boolean {
+    const path = this.path!;
+    if (path.nextNodeIndex + 1 >= path.count) return false;
+    const c = path.nextNode, cur = [c.x + 0.5, c.y, c.z + 0.5];
+    if (Math.hypot(pos[0] - cur[0], pos[1] - cur[1], pos[2] - cur[2]) >= 2) return false;
+    const nn = path.nodes[path.nextNodeIndex + 1], next = [nn.x + 0.5, nn.y, nn.z + 0.5];
+    const a = [cur[0] - pos[0], cur[1] - pos[1], cur[2] - pos[2]], b = [next[0] - pos[0], next[1] - pos[1], next[2] - pos[2]];
+    const al = a[0] * a[0] + a[1] * a[1] + a[2] * a[2], bl = b[0] * b[0] + b[1] * b[1] + b[2] * b[2];
+    if (!(bl < al) && !(al < 0.5)) return false;
+    const an = Math.sqrt(al) || 1, bn = Math.sqrt(bl) || 1;
+    return (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / (an * bn) < 0;
+  }
+  private stuckDetection(pos: number[]) {
+    const m = this.mob;
+    if (this.tickN - this.lastStuckCheck > 100) {
+      const eff = m.speed >= 1 ? m.speed : m.speed * m.speed, thr = eff * 100 * 0.25;
+      const d = (pos[0] - this.lastStuckPos[0]) ** 2 + (pos[1] - this.lastStuckPos[1]) ** 2 + (pos[2] - this.lastStuckPos[2]) ** 2;
+      if (d < thr * thr) { this.stuck = true; this.stop(); } else this.stuck = false;
+      this.lastStuckCheck = this.tickN; this.lastStuckPos = pos;
+    }
+    if (this.path && !this.path.isDone()) {
+      const n = this.path.nextNode, time = m.world.gameTime();
+      if (this.timeoutNode && this.timeoutNode[0] === n.x && this.timeoutNode[1] === n.y && this.timeoutNode[2] === n.z) this.timeoutTimer += time - this.lastTimeoutCheck;
+      else {
+        this.timeoutNode = [n.x, n.y, n.z];
+        const dist = Math.hypot(pos[0] - (n.x + 0.5), pos[1] - n.y, pos[2] - (n.z + 0.5));
+        this.timeoutLimit = m.speed > 0 ? (dist / m.speed) * 20 : 0;
+      }
+      if (this.timeoutLimit > 0 && this.timeoutTimer > this.timeoutLimit * 3) { this.resetTimeout(); this.stop(); }
+      this.lastTimeoutCheck = time;
+    }
+  }
+  private resetTimeout() { this.timeoutNode = null; this.timeoutTimer = 0; this.timeoutLimit = 0; this.stuck = false; }
+  /** PathNavigation.isStableDestination */
+  stableDestination(x: number, y: number, z: number): boolean { const w = this.mob.world; return (w.info.flags[w.getState(x, y - 1, z)] & F.SOLID_RENDER) !== 0; }
+}
+
+const WAIT = 0, MOVE_TO = 1, JUMPING = 3;
+export class MoveControl {
+  private wx = 0; private wy = 0; private wz = 0; private speedMod = 0; private op = WAIT;
+  constructor(private mob: Mob) {}
+  hasWanted(): boolean { return this.op === MOVE_TO; }
+  setWanted(x: number, y: number, z: number, speed: number) { this.wx = x; this.wy = y; this.wz = z; this.speedMod = speed; if (this.op !== JUMPING) this.op = MOVE_TO; }
+  tick() {
+    const m = this.mob, w = m.world, attr = m.def.speed;
+    if (this.op === MOVE_TO) {
+      this.op = WAIT;
+      const xd = this.wx - m.x, zd = this.wz - m.z, yd = this.wy - m.y, dd = xd * xd + yd * yd + zd * zd;
+      if (dd < 2.5000003e-7) { m.zza = 0; return; }
+      const want = f(Math.atan2(zd, xd) * RAD) - 90;
+      m.yRot = this.rotlerp(m.yRot, want, 90);
+      m.setSpeed(f(this.speedMod * attr));
+      const bx = Math.floor(m.x), by = Math.floor(m.y), bz = Math.floor(m.z), s = w.getState(bx, by, bz), shape = w.info.shapes[w.info.collision[s]];
+      let top = -1; for (let i = 0; i < shape.length; i += 6) top = Math.max(top, shape[i + 4]);
+      const name = w.blocks.name(s), doorOrFence = name.endsWith('_door') || name.endsWith('_fence');
+      if ((yd > m.maxUpStep() && xd * xd + zd * zd < Math.max(1, m.width)) || (shape.length > 0 && m.y < top + by && !doorOrFence)) { m.jumpNext = true; this.op = JUMPING; }
+    } else if (this.op === JUMPING) {
+      m.setSpeed(f(this.speedMod * attr));
+      if (m.onGround || m.inWater || m.inLava) this.op = WAIT;
+    } else m.zza = 0;
+  }
+  private rotlerp(a: number, b: number, max: number): number {
+    let d = wrapDegrees(b - a); if (d > max) d = max; if (d < -max) d = -max;
+    let r = a + d; if (r < 0) r += 360; else if (r > 360) r -= 360;
+    return r;
+  }
+}
+
+export class LookControl {
+  private wx = 0; private wy = 0; private wz = 0; private yMax = 10; private xMax = 40; private cooldown = 0;
+  constructor(private mob: Mob) {}
+  setLookAt(x: number, y: number, z: number, yMax = this.mob.headRotSpeed(), xMax = this.mob.maxHeadXRot()) { this.wx = x; this.wy = y; this.wz = z; this.yMax = yMax; this.xMax = xMax; this.cooldown = 2; }
+  private towards(from: number, to: number, max: number): number { return from + Math.min(Math.max(wrapDegrees(to - from), -max), max); }
+  tick() {
+    const m = this.mob;
+    m.xRot = 0;
+    if (this.cooldown > 0) {
+      this.cooldown--;
+      const xd = this.wx - m.x, yd = this.wy - m.eyeY, zd = this.wz - m.z, sd = Math.sqrt(xd * xd + zd * zd);
+      if (Math.abs(zd) > 1.0e-5 || Math.abs(xd) > 1.0e-5) m.yHeadRot = this.towards(m.yHeadRot, f(Math.atan2(zd, xd) * RAD) - 90, this.yMax);
+      if (Math.abs(yd) > 1.0e-5 || Math.abs(sd) > 1.0e-5) m.xRot = this.towards(m.xRot, f(-(Math.atan2(yd, sd) * RAD)), this.xMax);
+    } else m.yHeadRot = this.towards(m.yHeadRot, m.yBodyRot, 10);
+    if (!m.nav.isDone()) m.yHeadRot = rotateIfNecessary(m.yHeadRot, m.yBodyRot, m.maxHeadYRot());
+  }
+}
+
+export class BodyRotationControl {
+  private stable = 0; private lastHead = 0;
+  constructor(private mob: Mob) {}
+  tick() {
+    const m = this.mob, xd = m.x - m.ox, zd = m.z - m.oz;
+    if (xd * xd + zd * zd > 2.5000003e-7) {
+      m.yBodyRot = m.yRot; m.yHeadRot = rotateIfNecessary(m.yHeadRot, m.yBodyRot, m.maxHeadYRot());
+      this.lastHead = m.yHeadRot; this.stable = 0;
+    } else if (Math.abs(m.yHeadRot - this.lastHead) > 15) {
+      this.stable = 0; this.lastHead = m.yHeadRot;
+      m.yBodyRot = rotateIfNecessary(m.yBodyRot, m.yHeadRot, m.maxHeadYRot());
+    } else if (++this.stable > 10) {
+      const frac = Math.min(Math.max((this.stable - 10) / 10, 0), 1);
+      m.yBodyRot = rotateIfNecessary(m.yBodyRot, m.yHeadRot, m.maxHeadYRot() * (1 - frac));
+    }
+  }
+}
