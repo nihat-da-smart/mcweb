@@ -100,6 +100,11 @@ Ported from the game code and data, checked with small test worlds and by eye:
   wander, look at you, flee when hurt, follow food, breed, grow up, graze, lay eggs. Path finding, movement
   and the goal system are ports of the game's own. You can fight them (attack cooldown, knockback, critical
   hits, drops from the loot tables), shear sheep and milk cows
+- monsters: zombies (baby ones too), creepers and spiders. They appear in the dark with the game's spawn
+  rules and limits (70 around you), vanish when you get too far away, hunt you by sight, climb (spiders),
+  leap, burn in daylight (zombies) and blow up (creepers, with craters, block drops and damage that falls off
+  with distance and cover)
+- beds: sleeping through the night, the respawn point, the messages when you cannot sleep
 - experience levels (from smelting, breeding and kills)
 - block entity models from the game's own model definitions: chests, shulker boxes, banners, heads and
   skulls, decorated pots, bells (they swing when rung), the books on enchanting tables and lecterns; the same
@@ -107,23 +112,26 @@ Ported from the game code and data, checked with small test worlds and by eye:
 - block models, per-face culling, ambient occlusion and smooth lighting, biome tint blending, fluid surfaces
 - sky colour, fog, sun, moon, stars, clouds and the light map, driven by the game's timeline data
 - the first person arm and held items, with the swing and re-equip animations
-- block break particles
+- particles: block fragments, the puff of a dying mob, hearts, critical hits, explosions, smoke and flames
+  on torches and furnaces, lava sparks, redstone dust
+- blob shadows under mobs and dropped items, flames on burning mobs, the red flash of a hit
 - texture mipmaps and sprite animation
 - player movement: walking, sprinting, sneaking, step up, swimming, creative flight
 - attack and use key timing (one block every six ticks while breaking in creative, every four while placing)
 - GUI: title, world list, world creation, loading, game menu, options, inventory, crafting table, chest,
-  furnace, creative inventory, death screen, hotbar with hearts, hunger, air and experience bars, F3
+  furnace, creative inventory, death screen, hotbar with hearts, hunger, air and experience bars, messages
+  above the hotbar and in the chat corner, F3
 - sounds: block step, break and place sounds, UI clicks and music, played from the game's sound events
 
 ## Not there yet
 
-- every mob except pigs, cows, sheep and chickens: monsters, villagers, horses, wolves and the rest
-- animals appearing over time (they only come with newly generated chunks), mob shadows and particles
+- the other mobs: skeletons (and with them bows and arrows), endermen, slimes, witches, villagers, horses,
+  wolves and the rest. Where the game would spawn one of those, nothing appears
 - structures (villages, mineshafts and so on), the Nether and the End
-- fire, explosions
+- fire spreading
 - pistons, TNT, dispensers, droppers, hoppers, rails and minecarts, daylight detector output
 - armour protection, enchanting, brewing, anvils, smithing, experience orbs
-- sign text, banner patterns, shulker box and decorated pot contents, beds (sleeping)
+- sign text, banner patterns, shulker box and decorated pot contents
 - the player model in the inventory screen, third person view
 - rain and snowfall
 - multiplayer
@@ -133,7 +141,7 @@ Ported from the game code and data, checked with small test worlds and by eye:
 - `src/gen`: world generation
 - `src/sim`: block updates, scheduled and random ticks, fluids, falling blocks, redstone
 - `src/game`: survival rules, inventory, menus, recipes, loot, item entities, block entities, item use
-- `src/game/mobs`: mob physics, path finding, navigation, goals, the animals
+- `src/game/mobs`: mob physics, path finding, navigation, goals, animals and monsters, spawning, explosions
 - `src/shared`: block registry, models, mesher (used by workers and the main thread)
 - `src/engine`: world, renderer, player, game loop, entity models and block entity renderers
 - `src/ui`: GUI screens and HUD
