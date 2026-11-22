@@ -101,6 +101,8 @@ export class LegacyRandom extends BitRandom {
   private hi = 0; private lo = 0;
   constructor(seed: bigint) { super(); this.setSeed(seed); }
   setSeed(seed: bigint) { const s = (seed ^ 0x5DEECE66Dn) & 0xFFFFFFFFFFFFn; this.hi = Number(s >> 24n); this.lo = Number(s & 0xFFFFFFn); this.g.reset(); }
+  /** setSeed of an int (sign extended), without BigInt */
+  setSeedInt(seed: number) { this.hi = ((((seed < 0 ? 0xffff : 0) << 8) | ((seed >>> 24) & 0xff)) ^ 0x5de) & 0xffffff; this.lo = (seed & 0xffffff) ^ 0xece66d; this.g.reset(); }
   next(bits: number): number {
     const full = this.lo * 15525485 + 11, carry = Math.floor(full * INV24);
     const lo = full - carry * P24, hi = (this.hi * 15525485 + this.lo * 1502 + carry) % P24;

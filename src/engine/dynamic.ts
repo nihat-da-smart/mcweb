@@ -40,6 +40,8 @@ interface Sprite {
   kind: string; x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number; age: number; life: number; size: number;
   r: number; g: number; b: number; gravity: number; friction: number; physics: boolean; speedUp: boolean; onGround: boolean; stopped: boolean;
   frames: string[]; tex: string; grow: number; lit: number; still: boolean;
+  /** Particle.setSize: half the width and the height of the box it collides with */
+  bw: number; bh: number;
 }
 
 export class Effects {
@@ -134,7 +136,7 @@ export class Effects {
     // Particle(level, x, y, z): a short life, and SingleQuadParticle's size
     const p: Sprite = {
       kind, x, y, z, ox: x, oy: y, oz: z, vx: 0, vy: 0, vz: 0, age: 0, life: Math.trunc(4.0 / (R() * 0.9 + 0.1)), size: 0.1 * (R() * 0.5 + 0.5) * 2.0,
-      r: 1, g: 1, b: 1, gravity: 0, friction: 0.98, physics: true, speedUp: false, onGround: false, stopped: false, frames, tex: frames[0], grow: 0, lit: 0, still: false,
+      r: 1, g: 1, b: 1, gravity: 0, friction: 0.98, physics: true, speedUp: false, onGround: false, stopped: false, frames, tex: frames[0], grow: 0, lit: 0, still: false, bw: 0.1, bh: 0.2,
     };
     // Particle(level, x, y, z, xa, ya, za): a random direction at a random speed, slightly upwards
     const scatter = (ax: number, ay: number, az: number) => {
@@ -203,6 +205,27 @@ export class Effects {
         const TAU = Math.PI * 2; p.r = Math.max(0, Math.sin(xa * TAU) * 0.65 + 0.35); p.g = Math.max(0, Math.sin((xa + 1 / 3) * TAU) * 0.65 + 0.35); p.b = Math.max(0, Math.sin((xa + 2 / 3) * TAU) * 0.65 + 0.35);
         break;
       }
+      case 'rain': case 'splash': { // WaterDropParticle: a splash that hops up and falls back, one of four pictures at random
+        scatter(0, 0, 0); p.vx *= 0.3; p.vy = R() * 0.2 + 0.1; p.vz *= 0.3; p.gravity = 1.5; p.life = Math.trunc(8.0 / (R() * 0.8 + 0.2)); p.tex = frames[Math.floor(R() * frames.length)];
+        p.bw = 0.005; p.bh = 0.01;
+        // SplashParticle: lighter, and thrown sideways when told so
+        if (kind === 'splash') { p.gravity = 1; if (ya === 0 && (xa !== 0 || za !== 0)) { p.vx = xa; p.vy = 0.1; p.vz = za; } }
+        break;
+      }
+      case 'electric_spark': // GlowParticle.ElectricSparkProvider: a quick white spark that glows as it goes
+        p.friction = 0.96; p.speedUp = true; p.size *= 0.75; p.physics = false; p.lit = 3; p.r = 1; p.g = 0.9; p.b = 1;
+        p.vx = xa * 0.25; p.vy = ya * 0.25; p.vz = za * 0.25; p.life = Math.floor(R() * 2) + 2;
+        break;
+      // DripParticle: a drop hangs under a block (DripHangParticle), falls (FallAndLandParticle) and splashes or spreads
+      // where it lands; the gravity of these is a step of velocity a tick (0.06), hanging a fiftieth of it
+      case 'dripping_water': case 'dripping_lava':
+        p.bw = 0.005; p.bh = 0.01; p.life = 40; p.gravity = 0.03; p.friction = 0.98 * 0.02;
+        if (kind === 'dripping_water') { p.r = 0.2; p.g = 0.3; p.b = 1; }
+        break;
+      case 'falling_water': case 'falling_lava': case 'landing_lava':
+        p.bw = 0.005; p.bh = 0.01; p.gravity = 1.5; p.life = Math.trunc((kind === 'landing_lava' ? 16 : 64) / (R() * 0.8 + 0.2));
+        if (kind === 'falling_water') { p.r = 0.2; p.g = 0.3; p.b = 1; } else { p.r = 1; p.g = 0.2857143; p.b = 0.083333336; }
+        break;
       case 'lava': { // LavaParticle
         scatter(0, 0, 0); p.gravity = 0.75; p.friction = 0.999; p.vx *= 0.8; p.vz *= 0.8; p.vy = R() * 0.4 + 0.05; p.size *= R() * 2.0 + 0.2; p.life = Math.trunc(16.0 / (R() * 0.8 + 0.2)); p.grow = 3; p.lit = 2;
         break;
@@ -214,12 +237,18 @@ export class Effects {
   /** Particle.tick with the extras of the individual particle classes; false when the particle is gone */
   private tickSprite(p: Sprite): boolean {
     p.ox = p.x; p.oy = p.y; p.oz = p.z;
-    if (p.age++ >= p.life) return false;
+    // CoolingDripHangParticle: hot lava cools from white to red while it hangs
+    if (p.kind === 'dripping_lava') { const left = p.life - p.age; p.r = 1; p.g = 16 / (40 - left + 16); p.b = 4 / (40 - left + 8); }
+    if (p.age++ >= p.life) {
+      // a hanging drop lets go
+      if (p.kind === 'dripping_water' || p.kind === 'dripping_lava') this.spawn(p.kind === 'dripping_water' ? 'falling_water' : 'falling_lava', p.x, p.y, p.z);
+      return false;
+    }
     if (!p.still) {
       p.vy -= 0.04 * p.gravity;
       if (!p.physics) { p.x += p.vx; p.y += p.vy; p.z += p.vz; }
       else if (!p.stopped) {
-        const m = this.collide(p, p.vx, p.vy, p.vz);
+        const m = this.collide(p, p.vx, p.vy, p.vz, p.bw, p.bh);
         p.x += m[0]; p.y += m[1]; p.z += m[2];
         if (Math.abs(p.vy) >= 1.0e-5 && Math.abs(m[1]) < 1.0e-5) p.stopped = true;
         p.onGround = m[1] !== p.vy && p.vy < 0;
@@ -232,6 +261,22 @@ export class Effects {
     }
     const k = p.kind;
     if (k === 'bubble' && (this.info.fluid[this.level.getState(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z))] & 3) !== 1) return false;
+    // (a drop that landed is gone half the time, and so is one inside a block or a fluid)
+    if (k === 'rain' || k === 'splash') {
+      if (p.onGround && Math.random() < 0.5) return false;
+      const bx = Math.floor(p.x), by = Math.floor(p.y), bz = Math.floor(p.z), st = this.level.getState(bx, by, bz), fx = p.x - bx, fz = p.z - bz;
+      let top = 0; const sh = this.info.shapes[this.info.collision[st]];
+      for (let i = 0; i < sh.length; i += 6) if (fx >= sh[i] && fx <= sh[i + 3] && fz >= sh[i + 2] && fz <= sh[i + 5]) top = Math.max(top, sh[i + 4]);
+      top = Math.max(top, this.fluidHeight(bx, by, bz, 0));
+      if (top > 0 && p.y < by + top) return false;
+    }
+    if (k === 'dripping_water' || k === 'dripping_lava' || k === 'falling_water' || k === 'falling_lava' || k === 'landing_lava') {
+      // a falling drop that lands splashes (water) or spreads (lava)
+      if ((k === 'falling_water' || k === 'falling_lava') && p.onGround) { this.spawn(k === 'falling_water' ? 'splash' : 'landing_lava', p.x, p.y, p.z); return false; }
+      // DripParticle.tick: gone in its own fluid
+      const water = k.endsWith('water'), bx = Math.floor(p.x), by = Math.floor(p.y), bz = Math.floor(p.z);
+      if (p.y < by + this.fluidHeight(bx, by, bz, water ? 1 : 2)) return false;
+    }
     if (k === 'poof' || k === 'smoke' || k === 'large_smoke' || k === 'explosion' || k === 'dust' || k === 'sweep_attack') p.tex = p.frames[Math.trunc((p.age * (p.frames.length - 1)) / p.life)] ?? p.frames[p.frames.length - 1];
     else if (k === 'crit' || k === 'enchanted_hit' || k === 'damage_indicator') { p.g *= 0.96; p.b *= 0.9; }
     else if (k === 'lava' && Math.random() > p.age / p.life) this.spawn('smoke', p.x, p.y, p.z, p.vx, p.vy, p.vz);
@@ -257,8 +302,13 @@ export class Effects {
     list.length = 0;
   }
   /** the movement a 0.2 block wide particle box can make (Entity.collideBoundingBox against block shapes) */
-  private collide(p: { x: number; y: number; z: number }, mx: number, my: number, mz: number): [number, number, number] {
-    const info = this.info, lvl = this.level, E = 1.0e-7, w = 0.1, box = [p.x - w, p.y, p.z - w, p.x + w, p.y + 0.2, p.z + w], boxes: number[] = [];
+  /** FluidState.getHeight at a block: of any fluid (kind 0) or of water (1) or lava (2) only; 0 where there is none */
+  private fluidHeight(x: number, y: number, z: number, kind: number): number {
+    const fl = this.info.fluid[this.level.getState(x, y, z)], k = fl & 3; if (!k || (kind && k !== kind)) return 0;
+    return (this.info.fluid[this.level.getState(x, y + 1, z)] & 3) === k ? 1 : (fl >> 4) / 9;
+  }
+  private collide(p: { x: number; y: number; z: number }, mx: number, my: number, mz: number, w = 0.1, h = 0.2): [number, number, number] {
+    const info = this.info, lvl = this.level, E = 1.0e-7, box = [p.x - w, p.y, p.z - w, p.x + w, p.y + h, p.z + w], boxes: number[] = [];
     const x0 = Math.floor(Math.min(box[0], box[0] + mx) - E), x1 = Math.floor(Math.max(box[3], box[3] + mx) + E);
     const y0 = Math.floor(Math.min(box[1], box[1] + my) - E) - 1, y1 = Math.floor(Math.max(box[4], box[4] + my) + E);
     const z0 = Math.floor(Math.min(box[2], box[2] + mz) - E), z1 = Math.floor(Math.max(box[5], box[5] + mz) + E);

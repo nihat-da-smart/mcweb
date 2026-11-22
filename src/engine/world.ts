@@ -73,6 +73,8 @@ export class World {
   /** data that belongs to a chunk but lives outside it (block entities): saved with the chunk, handed back when it loads */
   packExtra: (c: Chunk) => unknown = () => null;
   onRestoreExtra: (c: Chunk, extra: unknown) => void = () => {};
+  /** called when a saved chunk has been read back (its blocks are in place) */
+  onLoad: (c: Chunk) => void = () => {};
   /** something outside the block array changed in the chunk at a block position */
   markUnsaved(x: number, z: number) { const c = this.get(x >> 4, z >> 4); if (c) c.unsaved = true; }
   private goLive: Chunk[] = []; private remeshing = 0;
@@ -106,7 +108,7 @@ export class World {
   disposed = false;
   get(cx: number, cz: number): Chunk | undefined { return this.chunks.get(key(cx, cz)); }
   chunk(cx: number, cz: number): Chunk { const k = key(cx, cz); let c = this.chunks.get(k); if (!c) { c = new Chunk(cx, cz); this.chunks.set(k, c); } return c; }
-  private at(x: number, z: number): Chunk | null {
+  at(x: number, z: number): Chunk | null {
     const k = key(x >> 4, z >> 4);
     if (k === this.cacheKey) return this.cacheChunk;
     const c = this.chunks.get(k) ?? null; this.cacheKey = k; this.cacheChunk = c; return c;
@@ -314,6 +316,7 @@ export class World {
     this.cacheKey = -1;
     if (c.live && c.saved) { this.onRestore(c, c.saved); c.saved = null; }
     if (s.extra) this.onRestoreExtra(c, s.extra);
+    this.onLoad(c);
   }
   private canDecorate(c: Chunk): boolean {
     for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) { const n = this.get(c.cx + dx, c.cz + dz); if (!n || n.stage < 1 || n.busy || !n.blocks) return false; }

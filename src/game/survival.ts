@@ -431,7 +431,7 @@ export class Survival {
       // Entity.baseTick: lava and fire
       if (p.inLava) { this.fireTicks = Math.max(this.fireTicks, 300); if (this.hurt('lava', 4)) g.sounds.play('entity.generic.burn', 0.4, 2.0 + Math.random() * 0.4, [p.x, p.y, p.z]); }
       if (this.fireTicks > 0) {
-        if (p.inWater) { this.fireTicks = 0; g.sounds.play('entity.generic.extinguish_fire', 0.7, 1.6 + (Math.random() - Math.random()) * 0.4, [p.x, p.y, p.z]); }
+        if (p.inWater || (!p.inLava && g.weather.inRain(p.x, p.y, p.z, p.y + p.height))) { this.fireTicks = 0; g.sounds.play('entity.generic.extinguish_fire', 0.7, 1.6 + (Math.random() - Math.random()) * 0.4, [p.x, p.y, p.z]); }
         else { if (this.fireTicks % 20 === 0 && !p.inLava) this.hurt('on_fire', 1); this.fireTicks--; }
       }
       if (p.y < -64 - 64) this.hurt('out_of_world', 4);

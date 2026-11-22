@@ -18,6 +18,7 @@ const EXTREMELY_HIGH = -3, VERY_HIGH = -2, HIGH = -1, NORMAL = 0;
 /** NoteBlockInstrument sound events of the mob heads */
 const HEAD_SOUNDS: Record<string, string> = { zombie: 'zombie', skeleton: 'skeleton', creeper: 'creeper', dragon: 'ender_dragon', wither_skeleton: 'wither_skeleton', piglin: 'piglin' };
 
+const AXIS: Record<string, number> = { east: 0, west: 0, up: 1, down: 1, north: 2, south: 2 };
 export class Redstone {
   /** RedstoneWireBlock.shouldSignal: wires do not count as sources while a wire measures the power around it */
   private wireSignals = true;
@@ -45,6 +46,25 @@ export class Redstone {
     return power;
   }
   constructor(private sim: Sim) { this.wire = sim.blocks.has('redstone_wire') ? sim.blocks.block('redstone_wire') : -1; }
+  /** the lightning rods of the loaded world (the game finds them through points of interest): the weather looks for them */
+  rods = new Map<string, number[]>();
+  /** LightningRodBlock.updateNeighbours: the block the rod is fixed to */
+  private rodNeighbours(s: number, x: number, y: number, z: number) {
+    const sim = this.sim, d = OPP[DIR[sim.blocks.get(s, 'facing')!]];
+    sim.updateNeighborsAt(x + DX[d], y + DY[d], z + DZ[d], sim.blocks.stateBlock[s]);
+  }
+  /** LightningRodBlock.onLightningStrike: lightning came down on the block at a position */
+  rodStruck(x: number, y: number, z: number) {
+    const sim = this.sim, b = sim.blocks, s = sim.get(x, y, z);
+    if (!sim.info.isA(b.name(s), 'LightningRodBlock')) return;
+    sim.setBlock(x, y, z, b.with(s, 'powered', 'true'), 3);
+    this.rodNeighbours(s, x, y, z);
+    sim.scheduleBlockTick(x, y, z, b.stateBlock[s], 8);
+    // level event 3002: sparks along the rod
+    this.rodSparks(x, y, z, AXIS[b.get(s, 'facing')!] ?? 1);
+  }
+  /** the client shows sparks along a struck rod */
+  rodSparks: (x: number, y: number, z: number, axis: number) => void = () => {};
 
   // ---------------- SignalGetter
   getDirectSignal(x: number, y: number, z: number, dir: number): number { const sim = this.sim, s = sim.get(x, y, z), h = sim.directH[sim.blocks.stateBlock[s]]; return h ? h(s, x, y, z, dir) : 0; }
@@ -474,6 +494,17 @@ export class Redstone {
         signal: (s) => +b.get(s, 'power')!,
       },
       // TargetBlock: the signal of a hit lasts 20 ticks for arrows and 8 for anything else that is thrown
+      // LightningRodBlock: a strike powers it for eight ticks, strongly into the block it is fixed to
+      LightningRodBlock: {
+        signal: powered15, direct: (s, _x, _y, _z, dir) => (on(s, 'powered') && facing(s) === dir ? 15 : 0),
+        tick: (s, x, y, z) => { sim.setBlock(x, y, z, b.with(s, 'powered', 'false'), 3); this.rodNeighbours(s, x, y, z); },
+        onPlace: (s, x, y, z, old) => {
+          if (sb[old] === sb[s]) return;
+          this.rods.set(x + ',' + y + ',' + z, [x, y, z]);
+          if (on(s, 'powered') && !sim.hasScheduledTick(x, y, z, sb[s])) sim.scheduleBlockTick(x, y, z, sb[s], 8);
+        },
+        onRemove: (s, x, y, z) => { this.rods.delete(x + ',' + y + ',' + z); if (on(s, 'powered')) this.rodNeighbours(s, x, y, z); },
+      },
       TargetBlock: {
         signal: (s) => +b.get(s, 'power')!,
         tick: (s, x, y, z) => { if (+b.get(s, 'power')! !== 0) sim.setBlock(x, y, z, b.with(s, 'power', '0'), 3); },

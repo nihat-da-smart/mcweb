@@ -43,7 +43,7 @@ function bakeCube(c: number[], texW: number, texH: number, out: Polygon[]) {
 /** a transformed polygon kept for later (item models): corners in block units, texture coordinates, normal and tint */
 export interface CapturedQuad { p: number[]; uv: number[]; n: number[]; rgb: number[]; }
 /** where the polygons of a draw go: a batch, a tint and the light of the position; with `capture` they are collected unlit instead */
-export interface Sink { batch: DynBatch; r: number; g: number; b: number; a: number; light: number; capture?: CapturedQuad[] | null; /** no shading by the normal (emissive layers) */ flat?: boolean; }
+export interface Sink { batch: DynBatch; r: number; g: number; b: number; a: number; light: number; capture?: CapturedQuad[] | null; /** no shading by the normal (emissive layers) */ flat?: boolean; /** a shift of the texture (RenderTypes.energySwirl) */ du?: number; dv?: number; }
 
 export class ModelPart {
   x = 0; y = 0; z = 0; xRot = 0; yRot = 0; zRot = 0; xScale = 1; yScale = 1; zScale = 1; visible = true; skipDraw = false;
@@ -96,7 +96,8 @@ export function emit(polys: Polygon[], pose: Pose, out: Sink) {
       const x = v[i * 5] / 16, y = v[i * 5 + 1] / 16, z = v[i * 5 + 2] / 16;
       q[i * 3] = m[0] * x + m[4] * y + m[8] * z + m[12]; q[i * 3 + 1] = m[1] * x + m[5] * y + m[9] * z + m[13]; q[i * 3 + 2] = m[2] * x + m[6] * y + m[10] * z + m[14];
     }
-    for (const i of QUAD) b.vert(q[i * 3], q[i * 3 + 1], q[i * 3 + 2], v[i * 5 + 3], v[i * 5 + 4], col, out.light);
+    const du = out.du ?? 0, dv = out.dv ?? 0;
+    for (const i of QUAD) b.vert(q[i * 3], q[i * 3 + 1], q[i * 3 + 2], v[i * 5 + 3] + du, v[i * 5 + 4] + dv, col, out.light);
   }
 }
 const SCRATCH = new Float64Array(12), QUAD = [0, 1, 2, 0, 2, 3];
@@ -118,6 +119,8 @@ export interface EntityBatch { tex: string; mode: number; overlay: number; batch
 export const CULL = 0, NO_CULL = 1, DECAL = 2;
 /** the blob shadows under entities: blended like a decal and pulled towards the camera so they do not fight with the ground */
 export const SHADOW = 3;
+/** EnergySwirlLayer (a charged creeper): light added over the model, through a texture that repeats */
+export const SWIRL = 4;
 /** OverlayTexture cells: none, the red of a hurt mob, and white at u = 0..15 (a creeper about to blow) as WHITE + u */
 export const OV_NONE = 0, OV_HURT = 1, OV_WHITE = 2;
 export class EntityBatches {

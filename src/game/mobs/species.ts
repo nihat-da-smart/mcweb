@@ -143,7 +143,7 @@ export function species(h: SpeciesHooks): Record<string, MobDef> {
         d.oldSwell = d.swell ?? 0;
         if (dir > 0 && (d.swell ?? 0) === 0) m.playSound('entity.creeper.primed', 1, 0.5);
         d.swell = Math.max((d.swell ?? 0) + dir, 0);
-        if (d.swell >= 30) { d.swell = 30; m.removed = true; m.world.explode(m, m.x, m.y, m.z, 3); }
+        if (d.swell >= 30) { d.swell = 30; m.removed = true; m.world.explode(m, m.x, m.y, m.z, m.data.powered ? 6 : 3); }
       },
     },
     spider: {

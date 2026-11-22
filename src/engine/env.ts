@@ -129,6 +129,22 @@ class Track {
   }
 }
 const KERNEL = [0, 1, 4, 6, 4, 1, 0];
+/** ARGB.as8BitChannel: a colour channel as the game stores it */
+const q8 = (v: number) => Math.floor(fr(v * 255)) / 255;
+const NIGHT_SKY = [q8(0.48), q8(0.48), q8(1)];
+/** WeatherAttributes.RAIN and THUNDER: the modifier of each attribute, its argument in rain and in a thunderstorm */
+const WEATHER: [string, string, any, any][] = [
+  ['visual/sky_color', 'blend_to_gray', { brightness: 0.6, factor: 0.75 }, { brightness: 0.24, factor: 0.94 }],
+  ['visual/fog_color', 'multiply', [q8(0.5), q8(0.5), q8(0.6)], [q8(0.25), q8(0.25), q8(0.3)]],
+  ['visual/cloud_color', 'blend_to_gray', { brightness: 0.24, factor: 0.5 }, { brightness: 0.095, factor: 0.94 }],
+  ['gameplay/sky_light_level', 'alpha_blend', { value: 4, alpha: 0.3125 }, { value: 4, alpha: 0.52734375 }],
+  ['visual/sky_light_color', 'alpha_blend', [...NIGHT_SKY, q8(0.3125)], [...NIGHT_SKY, q8(0.52734375)]],
+  ['visual/sky_light_factor', 'alpha_blend', { value: 0.24, alpha: 0.3125 }, { value: 0.24, alpha: 0.52734375 }],
+  ['visual/star_brightness', 'override', 0, 0],
+  ['visual/sunrise_sunset_color', 'multiply', [q8(0.5), q8(0.5), q8(0.6), 1], [q8(0.25), q8(0.25), q8(0.3), 1]],
+];
+/** what the weather is for the environment: the rain and thunder levels of this tick, and a lightning flash */
+export interface WeatherNow { rain: number; thunder: number; flash: boolean; }
 export const MOON_PHASES = ['full_moon', 'waning_gibbous', 'third_quarter', 'waning_crescent', 'new_moon', 'waxing_crescent', 'first_quarter', 'waxing_gibbous'];
 
 export class Env {
@@ -153,7 +169,7 @@ export class Env {
     }
   }
   /** once per game tick. pos = camera position, biomeQuart = stored biome index at quart coordinates */
-  tick(clockTicks: number, x: number, y: number, z: number, biomeQuart: (qx: number, qy: number, qz: number) => number, rand: () => number) {
+  tick(clockTicks: number, x: number, y: number, z: number, biomeQuart: (qx: number, qy: number, qz: number) => number, rand: () => number, weather?: WeatherNow) {
     this.flicker = fr(this.flicker + fr(fr(fr(fr(rand()) - fr(rand())) * fr(rand())) * fr(rand())) * 0.1); this.flicker = fr(this.flicker * 0.9);
     // gaussian biome weights
     const px = x * 0.25 - 0.5, py = y * 0.25 - 0.5, pz = z * 0.25 - 0.5, ix = Math.floor(px), iy = Math.floor(py), iz = Math.floor(pz), rx = px - ix, ry = py - iy, rz = pz - iz;
@@ -173,6 +189,17 @@ export class Env {
         else { let res: Val | null = null, acc = 0; for (const b of order) { const sv = ap(b), w = weights.get(b)!; acc += w; res = res === null ? sv : lerpVal(def, fr(w / acc), res, sv); } v = res!; }
       }
       for (const t of this.tracks.get(k) ?? []) v = t.apply(v, clockTicks);
+      // WeatherAttributes.addBuiltinLayers: rain, then thunder on top, each blended in by its level
+      if (weather && (weather.rain > 0 || weather.thunder > 0)) {
+        const wl = WEATHER.find((q) => q[0] === k);
+        if (wl) {
+          const thunder = weather.thunder, rain = fr(weather.rain - thunder);
+          if (rain > 0) v = lerpVal(def, rain, v, modify(def, wl[1], v, wl[2]));
+          if (thunder > 0) v = lerpVal(def, thunder, v, modify(def, wl[1], v, wl[3]));
+        }
+      }
+      // ClientLevel: a lightning flash lights the sky up
+      if (weather?.flash) { if (k === 'visual/sky_color') v = lerpVal(def, 0.22, v, [0.8, 0.8, 1]); else if (k === 'visual/sky_light_factor') v = 1; }
       if (typeof v === 'number') { if (def.min !== undefined) v = Math.max(def.min, v); if (def.max !== undefined) v = Math.min(def.max, v); }
       this.cur.set(k, v);
     }

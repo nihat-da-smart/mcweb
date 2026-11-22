@@ -73,6 +73,12 @@ export class RandomTicks {
       const s = sim.get(x, top, z), snow = b.id('snow');
       if ((info.flags[s] & F.AIR || b.name(s) === 'snow') && sim.rules.canSurvive(snow, x, top, z, sim)) { if (b.name(s) !== 'snow') sim.setBlock(x, top, z, snow, 3); }
     }
+    // Block.handlePrecipitation for the block under the rain or snow: cauldrons fill (CauldronBlock, LayeredCauldronBlock)
+    if (!this.env.hasPrecipitation(x, by, z)) return;
+    const prec = this.env.coldEnoughToSnow(x, by, z) ? 2 : 1, cs = sim.get(x, by, z), cn = b.name(cs);
+    const handle = () => sim.random.nextFloat() < (prec === 1 ? 0.05 : 0.1);
+    if (cn === 'cauldron') { if (handle()) sim.setBlock(x, by, z, b.id(prec === 1 ? 'water_cauldron' : 'powder_snow_cauldron'), 3); }
+    else if (cn === 'water_cauldron' || cn === 'powder_snow_cauldron') { if (handle() && b.get(cs, 'level') !== '3' && prec === (cn === 'water_cauldron' ? 1 : 2)) sim.setBlock(x, by, z, b.with(cs, 'level', String(+b.get(cs, 'level')! + 1)), 3); }
   }
 
   // ---------------- block classes

@@ -39,9 +39,13 @@ export interface HurtSource {
 export interface MobWorld extends PathLevel {
   blocks: Blocks; info: StateInfo; fluids: FluidInfo; types: Uint8Array;
   isLoaded(x: number, z: number): boolean;
+  /** Entity.isInRain for a box from y to top at (x, z) */
+  inRain(x: number, y: number, z: number, top: number): boolean;
   /** packed light (sky << 4 | block) or -1 */
   getLight(x: number, y: number, z: number): number;
   skyDarken(): number; gameTime(): number;
+  /** Level.isThundering */
+  thundering(): boolean;
   player: PlayerRef; mobs: Mob[]; itemData: ItemData;
   sound(name: string | undefined, x: number, y: number, z: number, volume: number, pitch: number): void;
   inTag(item: string | null, tag: string): boolean;
@@ -267,8 +271,11 @@ export class Mob implements PathMob, Target {
         else { const t = w.info.soundTypes[w.info.blockData.get(w.blocks.name(on))?.sound ?? 0]; if (t) this.playSound(t[3], t[0] * 0.15, t[1]); }
       }
     }
-    // blocks the mob is inside of (cobwebs, berry bushes)
+    // blocks the mob is inside of (cobwebs, berry bushes, fire); then rain puts a fire out (Entity.move)
+    const wasOnFire = this.fireTicks > 0;
     this.insideBlocks();
+    if (this.fireTicks > 0 && this.world.inRain(this.x, this.y, this.z, this.y + this.height)) this.fireTicks = 0;
+    if (wasOnFire && this.fireTicks <= 0) this.playSound('entity.generic.extinguish_fire', 0.7, 1.6 + (this.rnd.float() - this.rnd.float()) * 0.4);
     const here = this.blockDataAt(Math.floor(this.x), Math.floor(this.y), Math.floor(this.z)).speed, sf = here === 1 ? this.blockDataAt(Math.floor(this.x), Math.floor(this.y - 0.500001), Math.floor(this.z)).speed : here;
     this.vx *= sf; this.vz *= sf;
   }
@@ -471,7 +478,7 @@ export class Mob implements PathMob, Target {
       // Monster.updateNoActionTime, and Mob.burnUndead for the ones that fear the sun
       const br = this.lightMagic();
       if (br > 0.5) this.noActionTime += 2;
-      if (this.def.sunSensitive && br > 0.5 && this.world.monstersBurn() && this.rnd.float() * 30 < (br - 0.4) * 2 && !this.inWater && this.world.canSeeSky(Math.floor(this.x), Math.floor(this.eyeY), Math.floor(this.z))) this.fireTicks = Math.max(this.fireTicks, 160);
+      if (this.def.sunSensitive && br > 0.5 && this.world.monstersBurn() && this.rnd.float() * 30 < (br - 0.4) * 2 && !this.inWater && !this.world.inRain(this.x, this.y, this.z, this.y + this.height) && this.world.canSeeSky(Math.floor(this.x), Math.floor(this.eyeY), Math.floor(this.z))) this.fireTicks = Math.max(this.fireTicks, 160);
     }
     if (this.noJumpDelay > 0) this.noJumpDelay--;
     if (Math.abs(this.vx) < 0.003) this.vx = 0; if (Math.abs(this.vz) < 0.003) this.vz = 0; if (Math.abs(this.vy) < 0.003) this.vy = 0;

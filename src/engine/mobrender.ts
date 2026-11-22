@@ -5,7 +5,7 @@ import type { Mob } from '../game/mobs/entity';
 import type { Arrow } from '../game/projectiles';
 import type { Cart, Carts } from '../game/carts';
 import { lightWord } from './dynamic';
-import { ModelSet, ModelPart, EntityBatches, CULL, NO_CULL, DECAL, SHADOW, OV_NONE, OV_HURT, OV_WHITE, Sink } from './geom';
+import { ModelSet, ModelPart, EntityBatches, CULL, NO_CULL, DECAL, SHADOW, SWIRL, OV_NONE, OV_HURT, OV_WHITE, Sink } from './geom';
 import { F, StateInfo } from '../shared/stateinfo';
 import { Pose } from './pose';
 import { DYE } from './special';
@@ -196,6 +196,12 @@ export class MobRenderer {
       }
     }
     if (m.def.type === 'spider') part('spider#main', 'spider/spider_eyes', 0xffffff, true);
+    // CreeperPowerLayer: a creeper charged by lightning wears a swirl of light that drifts over it
+    if (m.def.type === 'creeper' && m.data.powered && M.has('creeper#armor')) {
+      const root = M.get('creeper#armor'), t = m.tickCount + partial; this.anim(root, m, partial, headYaw, headPitch);
+      s.batch = out.get('creeper/creeper_armor', SWIRL); s.light = lightWord(light); s.r = s.g = s.b = 128 / 255; s.a = 1; s.flat = false;
+      s.du = (t * 0.01) % 1; s.dv = (t * 0.01) % 1; root.render(P, s); s.du = 0; s.dv = 0;
+    }
     if (m.def.type === 'sheep') {
       // Sheep wool colour: the dye colour at three quarters, white stays a light grey
       const name = m.data.color ?? 'white', c = DYE[name] ?? 0xffffff;

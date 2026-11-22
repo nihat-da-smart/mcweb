@@ -99,7 +99,8 @@ export class Sleep {
     const bed = this.bed;
     if (!bed) { if (this.counter > 0 && ++this.counter >= 110) this.counter = 0; return; }
     // ServerLevel.tick: everybody has slept long enough, the clock jumps to the next morning (time marker wake_up_from_sleep)
-    if (this.counter >= 100) { g.dayTime = g.dayTime + 24000 - ((g.dayTime + 24000) % 24000); this.stop(false); return; }
+    // (and the rain stops: resetWeatherCycle)
+    if (this.counter >= 100) { g.dayTime = g.dayTime + 24000 - ((g.dayTime + 24000) % 24000); if (g.rules.advanceWeather && g.weather.isRaining()) g.weather.reset(); this.stop(false); return; }
     this.counter++;
     // the bed was broken under the sleeper, or it is not dark any more
     if (!this.isBed(g.world.getState(bed[0], bed[1], bed[2])) || g.skyDarken() < 4) this.stop(false);

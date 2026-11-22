@@ -232,6 +232,21 @@ Ported from the game code and data, checked with small test worlds and by eye:
 - checked against the real server for placement, survival and its shape (`fire_` scenes); the spreading is
   random in the game too, so it was only compared by eye
 
+## Weather
+
+- clear spells, rain and thunderstorms come and go at the game's own pace (ServerLevel.advanceWeatherCycle), and
+  `/weather clear|rain|thunder [time]` and the game rule advance_weather work as in the game. Sleeping through a
+  night stops the rain, and a thunderstorm is dark enough to sleep in and for monsters to spawn in daylight
+- rain and snow fall in columns around you as the game draws them (snow where the biome and height are cold
+  enough, nothing in deserts and savannas), splash on the ground (smoke on lava, magma and lit campfires), drip
+  from leaves and are heard, muffled when they fall above you. The sky, clouds, fog and light darken, the fog
+  closes in, the sun, moon and stars fade
+- lightning strikes in thunderstorms (or `/summon lightning_bolt`): it flashes the sky, thunders, sets fires,
+  hurts and burns, charges creepers (a blue swirl, and a blast twice as big). It goes for a lightning rod within
+  128 blocks first, which then gives a signal for eight ticks and sparks
+- rain puts out burning players, mobs and fire, keeps zombies and skeletons from burning in the sun, fills
+  cauldrons (powder snow when it snows) and keeps farmland wet
+
 ## Redstone machines
 
 Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test cells for this part):
@@ -277,7 +292,6 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 - the player model in the inventory screen
 - command suggestions while typing, the menu of a spectator, advancements, statistics, the other option
   screens (sounds, language, resource packs and so on)
-- rain and snowfall
 - multiplayer
 
 ## Layout

@@ -1,5 +1,6 @@
 // Commands typed into the chat: a small part of the game's command set with the game's syntax and feedback messages.
 // What the port has no notion of (teams, scoreboards, data packs, ...) is reported as an unknown command.
+import { sample, RAIN_DELAY, RAIN_DURATION, THUNDER_DURATION } from './weather';
 import type { Game } from '../engine/game';
 import { GAME_MODES, type GameMode } from './survival';
 import type { ItemStack } from './items';
@@ -21,6 +22,7 @@ const RULES: Record<string, { def: boolean | number; get(g: Game): boolean | num
   mob_griefing: { def: true, get: (g) => g.rules.mobGriefing, set: (g, v) => { g.rules.mobGriefing = !!v; } },
   natural_health_regeneration: { def: true, get: (g) => g.rules.naturalRegeneration, set: (g, v) => { g.rules.naturalRegeneration = !!v; } },
   fire_spread_radius_around_player: { def: 128, get: (g) => g.fireSpreadRadius, set: (g, v) => { g.fireSpreadRadius = Math.max(-1, Math.trunc(+v)); } },
+  advance_weather: { def: true, get: (g) => g.rules.advanceWeather, set: (g, v) => { g.rules.advanceWeather = !!v; } },
   tnt_explodes: { def: true, get: (g) => g.rules.tntExplodes, set: (g, v) => { g.rules.tntExplodes = !!v; } },
   tnt_explosion_drop_decay: { def: false, get: (g) => g.rules.tntExplosionDropDecay, set: (g, v) => { g.rules.tntExplosionDropDecay = !!v; } },
 };
@@ -206,6 +208,14 @@ export class Commands {
         g.rules.clockPaused = pause; this.ok(pause ? 'commands.time.pause' : 'commands.time.resume', clock);
       } else throw new Fail(this.tr('command.unknown.argument'), 5);
     },
+    // WeatherCommand: clear for a while, or rain or thunder for a while (a random length unless one is given)
+    weather(this: Commands, r: Reader) {
+      const g = this.game, kind = this.need(r), dur = (d: [number, number]) => (r.done ? sample(d) : this.time(r, 1));
+      if (kind === 'clear') { g.weather.set(dur(RAIN_DELAY), 0, false, false); this.ok('commands.weather.set.clear'); }
+      else if (kind === 'rain') { g.weather.set(0, dur(RAIN_DURATION), true, false); this.ok('commands.weather.set.rain'); }
+      else if (kind === 'thunder') { g.weather.set(0, dur(THUNDER_DURATION), true, true); this.ok('commands.weather.set.thunder'); }
+      else throw new Fail(this.tr('command.unknown.argument'), r.pos);
+    },
     give(this: Commands, r: Reader) {
       this.targets(r, true);
       const id = this.item(r), count = r.done ? 1 : this.int(r, 1), g = this.game, sv = g.survival, max = sv.items.maxStack(id);
@@ -243,6 +253,11 @@ export class Commands {
     },
     summon(this: Commands, r: Reader) {
       const g = this.game, at = r.pos, type = short(this.need(r));
+      // a bolt of lightning is an entity too
+      if (type === 'lightning_bolt') {
+        const [x, y, z] = r.done ? [g.player.x, g.player.y, g.player.z] : this.vec3(r); r.rest();
+        g.weather.strike(x, y, z); this.ok('commands.summon.success', this.mobName(type)); return;
+      }
       if (!g.mobs.types().includes(type)) throw new Fail(/^[a-z0-9_.:\/-]+$/.test(type) ? this.tr('commands.summon.failed') : this.tr('argument.id.invalid'), at);
       const [x, y, z] = r.done ? [g.player.x, g.player.y, g.player.z] : this.vec3(r);
       r.rest();

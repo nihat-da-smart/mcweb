@@ -21,6 +21,8 @@ walk(src, dst);
 const tex = path.join(clientDir, 'assets/minecraft/textures');
 let np = 0;
 if (fs.existsSync(path.join(tex, 'particle'))) { const before = n; walk(path.join(tex, 'particle'), path.join(dst, '_particle')); np = n - before; }
+// rain and snow (WeatherEffectRenderer)
+for (const n of ['rain', 'snow']) if (fs.existsSync(path.join(tex, 'environment', n + '.png'))) { fs.mkdirSync(path.join(dst, '_env'), { recursive: true }); fs.copyFileSync(path.join(tex, 'environment', n + '.png'), path.join(dst, '_env', n + '.png')); }
 if (fs.existsSync(path.join(tex, 'misc/shadow.png'))) { fs.mkdirSync(path.join(dst, '_misc'), { recursive: true }); fs.copyFileSync(path.join(tex, 'misc/shadow.png'), path.join(dst, '_misc/shadow.png')); }
 const defs = {}, pdir = path.join(clientDir, 'assets/minecraft/particles');
 if (fs.existsSync(pdir)) for (const f of fs.readdirSync(pdir).sort()) {

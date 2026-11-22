@@ -3,7 +3,7 @@
 import type { Game } from '../engine/game';
 import { F } from '../shared/stateinfo';
 
-const NONE = 0, TORCH = 1, WALL_TORCH = 2, REDSTONE_TORCH = 3, REDSTONE_WALL_TORCH = 4, FURNACE = 5, SMOKER = 6, BLAST_FURNACE = 7, FIRE = 8, CAMPFIRE = 9, LAVA = 10;
+const NONE = 0, TORCH = 1, WALL_TORCH = 2, REDSTONE_TORCH = 3, REDSTONE_WALL_TORCH = 4, FURNACE = 5, SMOKER = 6, BLAST_FURNACE = 7, FIRE = 8, CAMPFIRE = 9, LAVA = 10, LEAVES = 11, ROD = 12;
 // Direction steps of the horizontal facings
 const STEP: Record<string, [number, number]> = { north: [0, -1], south: [0, 1], west: [-1, 0], east: [1, 0] };
 
@@ -23,6 +23,8 @@ export class Ambient {
       else if (info.isA(name, 'BaseFireBlock')) kinds[s] = FIRE;
       else if (info.isA(name, 'CampfireBlock')) kinds[s] = b.get(s, 'lit') === 'true' ? CAMPFIRE : NONE;
       else if ((info.fluid[s] & 3) === 2 && name === 'lava') kinds[s] = LAVA;
+      else if (info.isA(name, 'LeavesBlock')) kinds[s] = LEAVES;
+      else if (info.isA(name, 'LightningRodBlock')) kinds[s] = ROD;
       // TorchBlock.flameParticle
       if (kinds[s] === TORCH || kinds[s] === WALL_TORCH) this.flame[name] = name.startsWith('soul') ? 'soul_fire_flame' : name.startsWith('copper') ? 'copper_fire_flame' : 'flame';
     }
@@ -75,6 +77,21 @@ export class Ambient {
       case CAMPFIRE: {
         if (Math.floor(R() * 10) === 0) g.sounds.play('block.campfire.crackle', 0.5 + R(), R() * 0.7 + 0.6, [x + 0.5, y + 0.5, z + 0.5]);
         if (b.name(s) === 'campfire' && Math.floor(R() * 5) === 0) fx.spawn('lava', x + 0.5, y + 0.5, z + 0.5, R() / 2, 5.0e-5, R() / 2);
+        break;
+      }
+      case LEAVES: {
+        // LeavesBlock.makeDrippingWaterParticles: rain on the leaves drips from under them, unless a solid floor is right there
+        if (!g.weather.rainingAt(x, y + 1, z) || Math.floor(R() * 15) !== 1) break;
+        const below = g.world.getState(x, y - 1, z);
+        if (!(g.info.flags[below] & F.CAN_OCCLUDE) || ((g.info.sturdy[below] >> 1) & 1) !== 1) fx.spawn('dripping_water', x + R(), y - 0.05, z + R());
+        break;
+      }
+      case ROD: {
+        // LightningRodBlock.animateTick: the rod on top of its column sparks in a thunderstorm, more often as the cycle of 200 ticks goes on
+        if (!g.weather.isThundering() || Math.floor(R() * 200) > g.gameTime % 200) break;
+        let top = 319; while (top > y && g.info.flags[g.world.getState(x, top, z)] & F.AIR) top--;
+        if (top !== y) break;
+        const f = b.get(s, 'facing'); g.weather.sparks(x, y, z, f === 'east' || f === 'west' ? 0 : f === 'north' || f === 'south' ? 2 : 1, 1, 2);
         break;
       }
       case LAVA: {

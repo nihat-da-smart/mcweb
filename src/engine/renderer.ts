@@ -1,6 +1,6 @@
 // WebGL2 renderer: terrain (solid/cutout + translucent), sky (disc, sunrise, sun, moon, stars), fog, block outline.
 import { aabbVisible, frustumPlanes, mul, perspective, program, rotX, rotY, rotZ, scale, translate, uniforms, viewRot, Mat, ident } from './gl';
-import { EntityBatch, CULL, DECAL, SHADOW, OV_HURT, OV_WHITE } from './geom';
+import { EntityBatch, CULL, DECAL, SHADOW, SWIRL, OV_HURT, OV_WHITE } from './geom';
 import type { Chunk, MeshSink } from './world';
 import { Atlas } from './atlas';
 import type { AssetsJson } from '../shared/models';
@@ -77,6 +77,8 @@ export interface Frame {
   dynEntity?: EntityBatch[] | null;
   /** first person arm (player skin) and held item (block atlas) in view space, drawn on top with their own projection */
   handItems?: DynBatch | null; handSkin?: DynBatch | null; handEntity?: EntityBatch[] | null; handFov?: number;
+  /** rain, snow and lightning (camera relative), how hard it rains and thunders, and how far the rain lets one see (AtmosphericFogEnvironment) */
+  weather?: { rain: DynBatch; snow: DynBatch; bolt: DynBatch; level: number; thunder: number; fog: number } | null;
   /** debug lines (hit boxes, chunk borders): camera relative end points, two per line, one colour per batch */
   lines?: { rgba: number[]; pts: number[] }[] | null;
 }
@@ -114,16 +116,46 @@ export class Renderer implements MeshSink {
     img.src = 'entity/' + name + '.png';
     return null;
   }
+  /** textures that repeat (the rain and snow of WeatherEffectRenderer scroll over theirs), loaded on first use */
+  private repeatTex = new Map<string, WebGLTexture | null>();
+  private repeatTexture(name: string): WebGLTexture | null {
+    const t = this.repeatTex.get(name); if (t !== undefined) return t;
+    this.repeatTex.set(name, null);
+    const img = new Image();
+    img.onload = () => {
+      const gl = this.gl, tex = gl.createTexture()!;
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+      gl.bindTexture(gl.TEXTURE_2D, this.atlas.tex);
+      this.repeatTex.set(name, tex);
+    };
+    img.src = 'entity/' + name + '.png';
+    return null;
+  }
+  /** one white texel, for geometry that has only colour (lightning) */
+  private white: WebGLTexture | null = null;
+  private whiteTexture(): WebGLTexture {
+    if (this.white) return this.white;
+    const gl = this.gl, tex = gl.createTexture()!;
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]));
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    return (this.white = tex);
+  }
   /** entity models: cutout passes first, then the decals (banner patterns) blended over the same geometry */
   private drawEntities(list: EntityBatch[] | null | undefined) {
     if (!list || !list.length) return;
     const gl = this.gl; let any = false, decal = false, shadow = false, overlay = 0;
     for (const b of list) {
       if (!b.batch.count) continue;
-      const tex = this.entityTexture(b.tex); if (!tex) continue;
+      const tex = b.mode === SWIRL ? this.repeatTexture(b.tex) : this.entityTexture(b.tex); if (!tex) continue;
       if (!any) { any = true; gl.uniform1f(this.tu.uCutout, 0.1); gl.uniform3f(this.tu.uOffset, 0, 0, 0); gl.activeTexture(gl.TEXTURE0); }
       if (b.mode >= DECAL && !decal) { decal = true; gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); }
       // RenderType.entityShadow: no alpha test to speak of, and a depth bias like the crumbling overlay
+      // RenderTypes.energySwirl: added on top (ADDITIVE_TRANSPARENCY)
+      if (b.mode === SWIRL) { gl.blendFunc(gl.ONE, gl.ONE); if (shadow) { gl.disable(gl.POLYGON_OFFSET_FILL); shadow = false; } }
       if (b.mode === SHADOW && !shadow) { shadow = true; gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-1, -10); gl.uniform1f(this.tu.uCutout, 0.004); }
       if (b.overlay !== overlay) {
         // OverlayTexture: rows 0..7 are red at alpha 178, the rest white with alpha 1 - u / 15 * 0.75; the alpha is the share of the model's own colour
@@ -138,7 +170,7 @@ export class Renderer implements MeshSink {
     if (!any) return;
     if (overlay) gl.uniform4f(this.tu.uOverlay, 0, 0, 0, 0);
     if (shadow) gl.disable(gl.POLYGON_OFFSET_FILL);
-    if (decal) { gl.disable(gl.BLEND); gl.depthMask(true); }
+    if (decal) { gl.disable(gl.BLEND); gl.depthMask(true); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }
     gl.bindTexture(gl.TEXTURE_2D, this.atlas.tex); gl.uniform1f(this.tu.uCutout, 0.5);
   }
   private dynVao: WebGLVertexArrayObject | null = null; private dynBuf: WebGLBuffer | null = null; private dynCap = 0;
@@ -306,11 +338,17 @@ export class Renderer implements MeshSink {
         const look = fx * sunX;
         if (look > 0) { const sc = env.get('visual/sunrise_sunset_color', pt) as number[]; if (sc[3] > 0) { const a = look * sc[3]; fc = fc.map((c, i) => c + a * (sc[i] - c)); } }
       }
-      const skyC = env.get('visual/sky_color', pt) as number[];
+      let skyC = env.get('visual/sky_color', pt) as number[];
+      // AtmosphericFogEnvironment.applyWeatherDarken
+      const wr = f.weather?.level ?? 0, wt = f.weather?.thunder ?? 0, cl = (v: number) => Math.min(Math.max(v, 0), 1);
+      if (wr > 0) skyC = [cl(skyC[0] * (1 - wr * 0.5)), cl(skyC[1] * (1 - wr * 0.5)), cl(skyC[2] * (1 - wr * 0.4))];
+      if (wt > 0) skyC = skyC.map((c) => cl(c * (1 - wt * 0.5)));
       const sfe = Math.min((env.get('visual/sky_fog_end_distance', pt) as number) / 16, this.renderDist);
       let mix = Math.min(Math.max(sfe / 32, 0.25), 1); mix = 1 - Math.pow(mix, 0.25);
       fogCol = fc.map((c, i) => c + mix * (skyC[i] - c));
       envStart = env.get('visual/fog_start_distance', pt); envEnd = env.get('visual/fog_end_distance', pt);
+      const rf = f.weather?.fog ?? 0;
+      if (rf > 0) { envStart += -160 * rf; envEnd = Math.max(Math.min(96, envEnd), envEnd - 256 * rf); }
       skyEnd = Math.min(rdBlocks, env.get('visual/sky_fog_end_distance', pt) as number);
     }
     // void darkness
@@ -349,9 +387,10 @@ export class Renderer implements MeshSink {
       if (this.celestial) {
         gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.celestial); gl.uniform1i(this.su.uTex, 0);
         const body = (angle: number, size: number) => mul(base, mul(rotX(angle), mul(translate(0, 100, 0), scale(size, 1, size))));
-        drawSky('sun', body(sunAngle, 30), 2, [1, 1, 1, 1]);
+        const rb = 1 - (f.weather?.level ?? 0);
+        drawSky('sun', body(sunAngle, 30), 2, [1, 1, 1, rb]);
         const phase = Math.max(0, MOON_PHASES.indexOf(env.get('visual/moon_phase', pt)));
-        drawSky('moon' + phase, body(((env.get('visual/moon_angle', pt) as number) * Math.PI) / 180, 20), 2, [1, 1, 1, 1]);
+        drawSky('moon' + phase, body(((env.get('visual/moon_angle', pt) as number) * Math.PI) / 180, 20), 2, [1, 1, 1, rb]);
       }
       const sb = env.get('visual/star_brightness', pt) as number;
       if (sb > 0) drawSky('stars', mul(base, rotX(((env.get('visual/star_angle', pt) as number) * Math.PI) / 180)), 1, [sb, sb, sb, sb]);
@@ -421,6 +460,21 @@ export class Renderer implements MeshSink {
     if (this.clouds && f.eyeFluid === 0) {
       this.clouds.render(pv, env.get('visual/cloud_color', pt) as number[], env.get('visual/cloud_height', pt) as number, env.get('visual/cloud_fog_end_distance', pt) as number, f.x, f.y, f.z, (f.time ?? 0) + pt);
       gl.useProgram(this.terrain);
+    }
+    // ---- weather (WeatherEffectRenderer) and lightning (RenderTypes.lightning: added light)
+    const wx = f.weather;
+    if (wx && (wx.rain.count || wx.snow.count || wx.bolt.count)) {
+      gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+      gl.uniform1f(this.tu.uCutout, 0.004); gl.uniform3f(this.tu.uOffset, 0, 0, 0); gl.activeTexture(gl.TEXTURE0);
+      for (const [b, name] of [[wx.rain, 'rain'], [wx.snow, 'snow']] as [DynBatch, string][]) { if (!b.count) continue; const t = this.repeatTexture('_env/' + name); if (!t) continue; gl.bindTexture(gl.TEXTURE_2D, t); this.drawDyn(b); }
+      if (wx.bolt.count) {
+        // no texture and no light map: the colour itself, added
+        const white = this.whiteTexture();
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE); gl.bindTexture(gl.TEXTURE_2D, white); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, white);
+        this.drawDyn(wx.bolt);
+        gl.bindTexture(gl.TEXTURE_2D, this.lightTex); gl.activeTexture(gl.TEXTURE0);
+      }
+      gl.bindTexture(gl.TEXTURE_2D, this.atlas.tex); gl.depthMask(true); gl.disable(gl.BLEND); gl.uniform1f(this.tu.uCutout, 0.5); gl.bindVertexArray(null);
     }
     // ---- first person hand (GameRenderer.render3dHud): fresh depth buffer, fixed field of view, geometry already in view space
     const handEntity = !!f.handEntity && f.handEntity.some((b) => b.batch.count > 0);

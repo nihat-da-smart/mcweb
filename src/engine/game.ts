@@ -21,6 +21,7 @@ import { Effects } from './dynamic';
 import { RandomTicks } from '../sim/randomtick';
 import { BiomeZoom } from '../gen/climate';
 import { CartGame } from '../game/cartgame';
+import { Weather, NONE as P_NONE, RAIN as P_RAIN, SNOW as P_SNOW } from '../game/weather';
 import type { Pose } from './pose';
 import type { Cart } from '../game/carts';
 import { PistonPush, Pushed } from '../game/pistonpush';
@@ -106,7 +107,9 @@ export class Game {
   get locked(): boolean { return this.controls.grabbed; }
   mode: 'title' | 'play' = 'title';
   dayTime = 1000; gameTime = 0; ready = false;
-  hit: Hit | null = null; mobHit: Mob | null = null; cartHit: Cart | null = null; carts!: CartGame; survival!: Survival;
+  hit: Hit | null = null; mobHit: Mob | null = null; cartHit: Cart | null = null; carts!: CartGame; weather!: Weather; survival!: Survival;
+  /** Biome.getPrecipitationAt: 0 none, 1 rain, 2 snow */
+  precipitationAt: (x: number, y: number, z: number) => number = () => P_NONE;
   /** the stack on the cursor of the creative inventory: it stays there when the screen closes, as in the game */
   cursor: { stack: ItemStack | null } = { stack: null }; itemUse!: ItemUse;
   /** the player's inventory slots; the first nine are the hotbar */
@@ -115,6 +118,8 @@ export class Game {
   set slot(i: number) { this.survival.inv.selected = i; }
   fps = 0; showDebug = false; highlightTimer = 0;
   private acc = 0; private last = 0; private frames = 0; private fpsT = 0; private rand = Math.random;
+  /** the game time this frame took, in ticks (DeltaTracker.getGameTimeDeltaTicks) */
+  private frameTicks = 0;
   private destroyDelay = 0; spawned = false;
   // Minecraft: the delay after a swing that hit nothing, the delay between two uses of a held use key
   missTime = 0; private rightClickDelay = 0;
@@ -228,7 +233,7 @@ export class Game {
     await this.closeWorld();
     const seed = parseSeed(save.seed);
     this.spawned = false; this.ready = false; this.hit = null; this.worldSpawn = null;
-    this.rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false }; this.fireSpreadRadius = 128; this.randomTickSpeed = 3;
+    this.rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false, advanceWeather: true }; this.fireSpreadRadius = 128; this.randomTickSpeed = 3;
     const store = new Store(save.id); await store.open();
     // one worker per processor core, less two: this thread needs one for itself to keep the frames even, and the
     // browser draws on another. (The workers no longer stand idle between jobs, so fewer of them do more than before.)
@@ -248,6 +253,8 @@ export class Game {
     };
     this.sim = this.createSim(world, seed);
     this.carts = new CartGame(this);
+    this.weather = new Weather(this);
+    this.sim.redstone.rodSparks = (x, y, z, axis) => this.weather.sparks(x, y, z, axis, 10, 19);
     this.placement = new Placement(this.blocks, this.info, { getState: (x, y, z) => world.getState(x, y, z), setState: (x, y, z, st) => world.setState(x, y, z, st), rawLight: (x, y, z) => { const l = world.getLight(x, y, z); return l < 0 ? 15 : Math.max(l >> 4, l & 15); } }, this.worldgen.blockTags, this.sim.rules, this.sim.shapes);
     this.placement.powerState = (s, x, y, z) => this.sim.redstone.placementState(s, x, y, z);
     {
@@ -288,6 +295,7 @@ export class Game {
       if (saved.rules && typeof saved.rules === 'object') for (const k of Object.keys(this.rules) as (keyof Game['rules'])[]) if (typeof saved.rules[k] === 'boolean') this.rules[k] = saved.rules[k];
       if (typeof saved.tickSpeed === 'number') this.randomTickSpeed = saved.tickSpeed;
       if (typeof saved.fireRadius === 'number') this.fireSpreadRadius = saved.fireRadius;
+      this.weather.load(saved.weather);
     } else {
       this.dayTime = 1000; this.slot = 0; this.survival.setMode(this.survival.mode);
       if (this.survival.creative) ['grass_block', 'dirt', 'stone', 'cobblestone', 'oak_planks', 'oak_log', 'glass', 'torch', 'oak_stairs'].forEach((id, i) => { if (this.assets.items?.[id]) this.hotbar[i] = { id, count: 1 }; });
@@ -301,7 +309,7 @@ export class Game {
     this.saveNow();
     for (let i = 0; i < 40 && this.world.pendingSaves() > 0; i++) await this.world.flush(256);
     this.world.dispose(); this.store.close(); this.save_ = null; this.ready = false;
-    this.sounds.stopRecords(); this.carts?.clear();
+    this.sounds.stopRecords(); this.carts?.clear(); this.weather?.clear();
   }
   /** enter a world from the menus */
   async play(save: SaveInfo) {
@@ -319,7 +327,7 @@ export class Game {
   saveNow() {
     if (!this.save_ || !this.spawned || !this.world || this.world.disposed) return;
     const p = this.player;
-    void this.store.setMeta('player', { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, dayTime: this.dayTime, flying: p.flying, survival: this.survival.save(), spawn: this.worldSpawn, mobs: this.mobs.save(), projectiles: this.projectiles.save(), sleep: this.sleep.save(), rules: this.rules, tickSpeed: this.randomTickSpeed, fireRadius: this.fireSpreadRadius });
+    void this.store.setMeta('player', { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, dayTime: this.dayTime, flying: p.flying, survival: this.survival.save(), spawn: this.worldSpawn, mobs: this.mobs.save(), projectiles: this.projectiles.save(), sleep: this.sleep.save(), rules: this.rules, tickSpeed: this.randomTickSpeed, fireRadius: this.fireSpreadRadius, weather: this.weather.save() });
     void this.world.flush(64);
   }
 
@@ -538,10 +546,11 @@ export class Game {
     const zoom = new BiomeZoom(obfuscateSeed(seed)), sea = this.worldgen.settings?.sea_level ?? 63;
     const climates = world.biomeNames.map((n) => { const bi = this.worldgen.biomes[n] ?? {}; return { temperature: bi.temperature ?? 0.5, frozen: bi.temperature_modifier === 'frozen', rain: bi.has_precipitation !== false }; });
     const biomeAt = (x: number, y: number, z: number) => { zoom.locate(x, y, z); return climates[world.biomeQuart(zoom.qx, zoom.qy, zoom.qz)] ?? climates[0]; };
+    this.precipitationAt = (x, y, z) => { const c = biomeAt(x, y, z); return !c.rain ? P_NONE : coldEnoughToSnow(c, x, y, z, sea) ? P_SNOW : P_RAIN; };
     this.randomTicks = new RandomTicks(sim, {
       packedLight: (x, y, z) => { const l = world.getLight(x, y, z); return l < 0 ? 0xf0 : l; },
       skyDarken: () => Math.trunc(15 - (this.env.get('gameplay/sky_light_level', 1) as number)),
-      raining: () => false,
+      raining: () => this.weather.isRaining(),
       coldEnoughToSnow: (x, y, z) => coldEnoughToSnow(biomeAt(x, y, z), x, y, z, sea),
       hasPrecipitation: (x, y, z) => biomeAt(x, y, z).rain,
       advanceTree: (x, y, z, s) => this.trees.advance(x, y, z, s),
@@ -554,7 +563,13 @@ export class Game {
     this.mobRenderer.usingVariant = (id, ticks) => this.hand.usingVariant(id, ticks);
     world.packTicks = (c) => sim.packTicks(c.cx, c.cz);
     world.onUnload = (c) => sim.dropChunk(c.cx, c.cz);
+    // lightning rods in saved chunks (the weather looks for them; new ones register themselves when placed)
+    const rodStates = new Uint8Array(this.info.count); for (let i = 0; i < rodStates.length; i++) if (this.info.isA(this.blocks.name(i), 'LightningRodBlock')) rodStates[i] = 1;
     world.onRestore = (_c, ticks) => sim.unpackTicks(ticks);
+    world.onLoad = (c) => {
+      const bl = c.blocks; if (!bl) return;
+      for (let i = 0; i < bl.length; i++) if (rodStates[bl[i]]) { const x = c.cx * 16 + (i & 15), z = c.cz * 16 + ((i >> 4) & 15), y = (i >> 8) - 64; sim.redstone.rods.set(x + ',' + y + ',' + z, [x, y, z]); }
+    };
     sim.onSound = (name, x, y, z, volume, pitch) => { if (this.ready) this.sounds.play(name, volume, pitch, [x, y, z]); };
     // blocks on their way with a piston push the player, the mobs and what lies on the ground
     const game = this;
@@ -570,9 +585,11 @@ export class Game {
     sim.containerSignal = (s, x, y, z) => this.survival.transfer.signal(s, x, y, z);
     sim.onDispense = (s, x, y, z) => this.survival.transfer.dispense(s, x, y, z);
     sim.openCount = (x, y, z) => this.special.openCount(x, y, z);
+    { const unload = world.onUnload; world.onUnload = (c) => { unload(c); for (const [k, r] of sim.redstone.rods) if (r[0] >> 4 === c.cx && r[2] >> 4 === c.cz) sim.redstone.rods.delete(k); }; }
     sim.jukeboxSignal = (x, y, z, analog) => this.survival.blockEntities.jukeboxSignal(x, y, z, analog);
     // fire: it spreads within the radius of the game rule around a player who is not a spectator, slower in damp biomes
     sim.fire.canSpread = (x, y, z) => { const r = this.fireSpreadRadius, p = this.player; return r === -1 || (!this.survival.spectator && (p.x - x) ** 2 + (p.y - y) ** 2 + (p.z - z) ** 2 < r * r); };
+    sim.fire.raining = () => this.weather.isRaining(); sim.fire.rainingAt = (x, y, z) => this.weather.rainingAt(x, y, z);
     sim.fire.burnout = (x, y, z) => this.worldgen.biomes[world.biomeNames[world.biomeQuart(x >> 2, y >> 2, z >> 2)]]?.attributes?.['minecraft:gameplay/increased_fire_burnout'] === true;
     // LevelReader.getEffectiveSkyBrightness and the angle of the sun, for daylight detectors
     sim.daylightInput = (x, y, z) => { const l = world.getLight(x, y, z); return [Math.max((l < 0 ? 15 : l >> 4) - this.skyDarken(), 0), this.env.get('visual/sun_angle', 1) as number]; };
@@ -908,8 +925,10 @@ export class Game {
       this.handleKeybinds();
       if (this.missTime > 0) this.missTime--;
     } else { this.hit = null; this.mobHit = null; this.cartHit = null; this.missTime = 10000; this.survival.stopDestroy(); }
-    // ServerLevel.tick: scheduled ticks, then the chunks (ice and snow, random block ticks), then block events (pistons)
+    // ServerLevel.tick: the weather, scheduled ticks, then the chunks (lightning, ice and snow, random block ticks), then block events (pistons)
+    this.weather.tick();
     this.sim.tick(() => {
+      this.weather.tickThunder();
       if (this.randomTickSpeed <= 0) return;
       const rtk = this.randomTicks, w = this.world, speed = this.randomTickSpeed;
       w.randomTicks(Math.floor(p.x / 16), Math.floor(p.z / 16), this.simulationDistance, speed,
@@ -917,10 +936,12 @@ export class Game {
         (s, x, y, z) => rtk.tick(s, x, y, z));
     });
     this.effects.tick();
+    this.weather.clientTick(p.x, p.y + p.eyeHeight, p.z);
     this.ambient.tick();
     this.special.tick(p.x, p.y, p.z);
     this.mobs.tick();
     this.projectiles.tick();
+    this.weather.tickBolts();
     // minecarts, with whoever rides in them
     this.carts.preTick(); this.carts.tick();
     this.player.hungry = !this.survival.creative && this.survival.food <= 6;
@@ -946,12 +967,13 @@ export class Game {
     this.hand.tick(this.hotbar[this.slot], p.pitch, p.yaw, this.hotbar[40]);
     this.avatar.tick(this);
     if (this.highlightTimer > 0) this.highlightTimer--;
-    this.env.tick(this.dayTime, p.x, p.y + p.eyeHeight, p.z, this.world.biomeQuart, this.rand);
+    this.env.tick(this.dayTime, p.x, p.y + p.eyeHeight, p.z, this.world.biomeQuart, this.rand, { rain: this.weather.rain(1), thunder: this.weather.thunder(1), flash: this.weather.skyFlash > 0 });
     this.renderer.tick();
   }
   private frame(now: number) {
     requestAnimationFrame((t) => this.frame(t));
     const dt = Math.min(0.25, (now - this.last) / 1000); this.last = now;
+    this.frameTicks = dt * 20;
     this.frames++; if (now - this.fpsT > 500) { this.fps = Math.round((this.frames * 1000) / (now - this.fpsT)); this.frames = 0; this.fpsT = now; }
     if (this.mode === 'title') { this.spin = (this.spin + dt * 20 * 0.1) % 360; }
     const noWorld = !this.save_ || !this.world || this.world.disposed || !this.env;
@@ -1103,6 +1125,9 @@ export class Game {
         if (!this.sleep.sleeping) drawShadow(this.special.batches, w, this.info, px, py, pz, 0.5, 1, frame.x, frame.y, frame.z, darken);
       }
       frame.dynSolid = this.effects.solid; frame.dynTrans = this.effects.trans; frame.dynCrack = this.effects.crack;
+      // rain and snow around the camera, lightning, and how far the rain lets one see
+      const wx = this.weather; wx.build(frame.x, frame.y, frame.z, pt); wx.updateFog(frame.x, frame.y, frame.z, this.frameTicks, pt);
+      frame.weather = { rain: wx.rainBatch, snow: wx.snowBatch, bolt: wx.boltBatch, level: wx.rain(pt), thunder: wx.thunder(pt), fog: wx.rainFog };
       frame.lines = this.debugKeys.lines(frame.x, frame.y, frame.z, pt, this.options.cameraType !== 0 && !sv.spectator);
     }
     this.sounds.setListener(frame.x, frame.y, frame.z, frame.yaw);
@@ -1156,7 +1181,7 @@ export class Game {
     const p = this.player; p.setPos(x, y, z); p.yaw = yaw; p.pitch = Math.max(-90, Math.min(90, pitch)); p.fallDistance = 0;
   }
   /** the game rules the port knows, saved with the world */
-  rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false };
+  rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false, advanceWeather: true };
   /** the game rule fire_spread_radius_around_player (-1: fire spreads everywhere) */
   fireSpreadRadius = 128;
   saveRules() { this.saveNow(); }

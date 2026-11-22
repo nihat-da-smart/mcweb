@@ -43,6 +43,7 @@ export class Mobs {
       blocks: b, info, fluids: g.player, types: pathTypes(b, info, tags), minY: MIN_Y,
       getState: (x, y, z) => g.world.getState(x, y, z), isLoaded: (x, z) => g.world.isLoaded(x, z), getLight: (x, y, z) => g.world.getLight(x, y, z),
       skyDarken: () => Math.trunc(15 - (g.env.get('gameplay/sky_light_level', 1) as number)), gameTime: () => g.gameTime,
+      thundering: () => g.weather.isThundering(),
       get player() { return self.player; }, get mobs() { return self.list; }, itemData: g.itemData,
       sound: (name, x, y, z, volume, pitch) => { if (name) g.sounds.play(name, volume, pitch, [x, y, z]); },
       inTag: (item, tag) => !!item && sv().items.inTag(item, tag),
@@ -54,7 +55,8 @@ export class Mobs {
       hurtPlayer: (type, amount, src) => sv().hurt(type, amount, src ?? null),
       explode: (source, x, y, z, radius) => this.explode({ x, y, z, radius, kind: 'mob', source, owner: source }),
       shootArrow: (owner, x, y, z, dx, dy, dz, power, uncertainty, baseDamage) => { g.projectiles.shootFrom(owner, x, y, z, dx, dy, dz, power, uncertainty, baseDamage); },
-      // Level.isBrightOutside: the sky gives full light (there is no weather to dim it)
+      inRain: (x, y, z, top) => g.weather.inRain(x, y, z, top),
+      // Level.isBrightOutside: fifteen minus the darkening of the sky (night and weather) is at least eleven
       brightOutside: () => Math.trunc(15 - (g.env.get('gameplay/sky_light_level', 1) as number)) < 4,
       difficulty: () => {
         // DifficultyInstance.calculateDifficulty for Normal, without the time a chunk has been lived in
@@ -266,7 +268,8 @@ export class Mobs {
         const below = w.getState(x, sy - 1, z);
         if (!((info.flags[below] & F.VALID_SPAWN) !== 0 && this.emptySpawnBlock(w.getState(x, sy, z)) && this.emptySpawnBlock(w.getState(x, sy + 1, z)))) continue;
         const l = w.getLight(x, sy, z); if (l < 0) continue;
-        const sky = l >> 4, blk = l & 15, raw = Math.max(blk, sky - this.world.skyDarken());
+        // Monster.isDarkEnoughToSpawn: in a thunderstorm the sky counts as ten darker
+        const sky = l >> 4, blk = l & 15, raw = Math.max(blk, sky - (md.monster && this.world.thundering() ? 10 : this.world.skyDarken()));
         if (md.monster) { if (sky > ri(32) || blk > 0 || raw > ri(8)) continue; }
         else if (!this.spawnable[below] || Math.max(sky, blk) <= 8) continue;
         const hw = md.width / 2, box = [xx - hw, sy, zz - hw, xx + hw, sy + md.height, zz + hw];
