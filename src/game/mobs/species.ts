@@ -6,6 +6,7 @@ import { enderman, EndermanHooks } from './enderman';
 import { slime, SlimeHooks } from './slime';
 import { bat } from './bat';
 import { phantom } from './phantom';
+import { witch } from './witch';
 import { silverfish, SilverfishHooks } from './silverfish';
 import { Goal, MOVE, LOOK, JUMP, FloatGoal, PanicGoal, BreedGoal, TemptGoal, FollowParentGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal,
   PlayerTargetGoal, HurtByTargetGoal, MeleeAttackGoal, ZombieAttackGoal, SpiderAttackGoal, LeapAtTargetGoal, SwellGoal, RangedBowAttackGoal, RestrictSunGoal, FleeSunGoal } from './goals';
@@ -55,7 +56,7 @@ export interface SpeciesHooks {
 }
 export function species(h: SpeciesHooks): Record<string, MobDef> {
   const base = baseSpecies(h);
-  return { ...base, ...monsters(base), enderman: enderman(h.enderman), slime: slime(h.slime), bat: bat(), silverfish: silverfish(h.silverfish), phantom: phantom() };
+  return { ...base, ...monsters(base), enderman: enderman(h.enderman), slime: slime(h.slime), bat: bat(), silverfish: silverfish(h.silverfish), phantom: phantom(), witch: witch() };
 }
 function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
   return {
@@ -160,7 +161,7 @@ function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
       },
     },
     spider: {
-      type: 'spider', shadow: 0.8, width: 1.4, height: 0.9, eye: 0.65, babyWidth: 1.4, babyHeight: 0.9, babyEye: 0.65, maxHealth: 16, speed: 0.3, monster: true, attackDamage: 2, climbs: true, xp: 5, ambientInterval: 80,
+      type: 'spider', immuneTo: ['poison'], shadow: 0.8, width: 1.4, height: 0.9, eye: 0.65, babyWidth: 1.4, babyHeight: 0.9, babyEye: 0.65, maxHealth: 16, speed: 0.3, monster: true, attackDamage: 2, climbs: true, xp: 5, ambientInterval: 80,
       sounds: sounds('spider'), food: '',
       goals: (m) => {
         m.goals.add(1, new FloatGoal(m)); m.goals.add(3, new LeapAtTargetGoal(m, 0.4)); m.goals.add(4, new SpiderAttackGoal(m)); m.goals.add(5, new WaterAvoidingRandomStrollGoal(m, 0.8));

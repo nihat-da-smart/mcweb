@@ -4,6 +4,7 @@ import type { Cart } from './carts';
 import type { Game } from '../engine/game';
 import { limitPistonMovement, type Pushed } from './pistonpush';
 import { F } from '../shared/stateinfo';
+import { potionEffects, potionColor, type Effect, type EffectHolder } from './effects';
 import type { HurtSource, Mob, Target } from './mobs/entity';
 import { clipBox, clipLine, noCollision } from './mobs/physics';
 import { triangle } from './combat';
@@ -17,6 +18,8 @@ export interface Arrow {
   baseDamage: number; crit: boolean; /** AbstractArrow.Pickup: 0 nobody, 1 anybody, 2 creative players only */ pickup: number;
   owner: Owner; /** the arrow has left its owner's reach, so it can hit them too */ leftOwner: boolean;
   fireTicks: number; /** the item it was shot as and can be picked up as */ item: string; /** the block it stuck in */ lastState: number;
+  /** Arrow.addEffect: what a tipped arrow (or a stray's) does to whatever it hits */
+  effects?: Effect[];
 }
 export interface PrimedTnt {
   id: number; x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number;
@@ -30,10 +33,12 @@ function lerpRotation(rotO: number, rot: number): number {
   return rotO + 0.2 * (rot - rotO);
 }
 
+/** a thrown item (ThrowableItemProjectile): for now the splash potions witches throw */
+export interface Thrown { id: number; x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number; item: string; potion: string; owner: Owner; leftOwner: boolean; dead: boolean; tickCount: number; }
 export class Projectiles {
-  arrows: Arrow[] = []; tnt: PrimedTnt[] = []; private nextId = 1;
+  arrows: Arrow[] = []; tnt: PrimedTnt[] = []; thrown: Thrown[] = []; private nextId = 1;
   constructor(private game: Game) {}
-  clear() { this.arrows = []; this.tnt = []; }
+  clear() { this.arrows = []; this.tnt = []; this.thrown = []; }
   /** the living thing behind an owner, as something that can be hurt or blamed */
   target(o: Owner): Target | null { return o === 'player' ? this.game.mobs.world.player : o; }
 
@@ -60,9 +65,9 @@ export class Projectiles {
     return a;
   }
   /** a mob's shot (Projectile.spawnProjectileUsingShoot) */
-  shootFrom(owner: Mob, x: number, y: number, z: number, dx: number, dy: number, dz: number, pow: number, uncertainty: number, baseDamage: number): Arrow {
+  shootFrom(owner: Mob, x: number, y: number, z: number, dx: number, dy: number, dz: number, pow: number, uncertainty: number, baseDamage: number, effects?: Effect[]): Arrow {
     const a = this.newArrow(x, y, z, owner, 'arrow', 0);
-    a.baseDamage = baseDamage; this.shoot(a, dx, dy, dz, pow, uncertainty);
+    a.baseDamage = baseDamage; if (effects) a.effects = effects; this.shoot(a, dx, dy, dz, pow, uncertainty);
     return a;
   }
   /** BowItem.shootProjectile: from just below the player's eyes along the view, with the player's own motion on top (Projectile.shootFromRotation) */
@@ -198,6 +203,8 @@ export class Projectiles {
     // a burning arrow sets what it hits alight for five seconds
     if (a.fireTicks > 0) { if (mob) mob.fireTicks = Math.max(mob.fireTicks, 100); else sv.fireTicks = Math.max(sv.fireTicks, sv.invulnerable ? 1 : 100); }
     if (mob ? mob.hurt('arrow', damage, src) : sv.hurt('arrow', damage, src)) {
+      // Arrow.doPostHurtEffects: its effects go into the target
+      if (a.effects) for (const e of a.effects) (mob ? mob.effects : sv.effects).add({ ...e });
       g.sounds.play('entity.arrow.hit', 1, 1.2 / (Math.random() * 0.2 + 0.9), [a.x, a.y, a.z]);
       a.dead = true;
       return;
@@ -292,7 +299,83 @@ export class Projectiles {
   }
 
   // ---------------- tick
+  // ---------------- thrown potions
+  /** Projectile.spawnProjectileUsingShoot: a splash potion from just below a mob's eyes */
+  throwPotion(owner: Mob, potion: string, dx: number, dy: number, dz: number, pow: number, uncertainty: number) {
+    const t: Thrown = { id: this.nextId++, x: owner.x, y: owner.eyeY - 0.1, z: owner.z, ox: owner.x, oy: owner.eyeY - 0.1, oz: owner.z, vx: 0, vy: 0, vz: 0, item: 'splash_potion', potion, owner, leftOwner: false, dead: false, tickCount: 0 };
+    const l = Math.hypot(dx, dy, dz), n = l < 1.0e-5 ? 0 : 1 / l, u = 0.0172275 * uncertainty;
+    t.vx = (dx * n + triangle(0, u)) * pow; t.vy = (dy * n + triangle(0, u)) * pow; t.vz = (dz * n + triangle(0, u)) * pow;
+    this.thrown.push(t);
+  }
+  /** ThrowableProjectile.tick: gravity, then drag, then the move and whatever it hits on the way */
+  private tickThrown(t: Thrown) {
+    const g = this.game, w = g.world;
+    t.ox = t.x; t.oy = t.y; t.oz = t.z;
+    t.vy -= 0.05;
+    const water = (g.info.fluid[w.getState(Math.floor(t.x), Math.floor(t.y), Math.floor(t.z))] & 3) === 1, k = water ? 0.8 : 0.99;
+    if (water) for (let i = 0; i < 4; i++) g.effects.spawn('bubble', t.x - t.vx * 0.25, t.y - t.vy * 0.25, t.z - t.vz * 0.25, t.vx, t.vy, t.vz);
+    t.vx *= k; t.vy *= k; t.vz *= k;
+    // ProjectileUtil.getHitResultOnMoveVector: blocks first, then the nearest living thing before that point (the thrower
+    // only once the potion has got away from it), with a margin that grows over the first ticks
+    const px = t.x, py = t.y, pz = t.z, margin = Math.max(0, Math.min(0.3, (t.tickCount - 2) / 20));
+    const hit = clipLine(w, g.blocks, g.info, px, py, pz, px + t.vx, py + t.vy, pz + t.vz);
+    let ex = hit ? hit.x : px + t.vx, ey = hit ? hit.y : py + t.vy, ez = hit ? hit.z : pz + t.vz;
+    const area = [Math.min(px, px + t.vx) - 1.125, Math.min(py, py + t.vy) - 1, Math.min(pz, pz + t.vz) - 1.125, Math.max(px, px + t.vx) + 1.125, Math.max(py, py + t.vy) + 1.25, Math.max(pz, pz + t.vz) + 1.125];
+    let best: Target | null = null, bestK = Infinity;
+    const test = (tg: Target, bb: number[]) => {
+      if (!(area[0] < bb[3] && area[3] > bb[0] && area[1] < bb[4] && area[4] > bb[1] && area[2] < bb[5] && area[5] > bb[2])) return;
+      const kk = clipBox(px, py, pz, ex - px, ey - py, ez - pz, [bb[0] - margin, bb[1] - margin, bb[2] - margin, bb[3] + margin, bb[4] + margin, bb[5] + margin]);
+      if (kk >= 0 && kk < bestK) { bestK = kk; best = tg; }
+    };
+    if (!g.survival.dead && !g.survival.spectator && (t.leftOwner || t.owner !== 'player')) test(g.mobs.world.player, g.player.box());
+    for (const m of g.mobs.list) if (m.alive && (t.leftOwner || m !== t.owner)) test(m, m.box());
+    if (best) { ex = px + (ex - px) * bestK; ey = py + (ey - py) * bestK; ez = pz + (ez - pz) * bestK; }
+    t.x = ex; t.y = ey; t.z = ez;
+    // Projectile.tick: checkLeftOwner (the box swept by the motion, grown by a block) and the age
+    if (!t.leftOwner) {
+      const ob = this.ownerBox(t.owner), q = [t.x - 0.125, t.y, t.z - 0.125, t.x + 0.125, t.y + 0.25, t.z + 0.125];
+      const s = [Math.min(q[0], q[0] + t.vx) - 1, Math.min(q[1], q[1] + t.vy) - 1, Math.min(q[2], q[2] + t.vz) - 1, Math.max(q[3], q[3] + t.vx) + 1, Math.max(q[4], q[4] + t.vy) + 1, Math.max(q[5], q[5] + t.vz) + 1];
+      if (!ob || !(s[0] < ob[3] && s[3] > ob[0] && s[1] < ob[4] && s[4] > ob[1] && s[2] < ob[5] && s[5] > ob[2])) t.leftOwner = true;
+    }
+    t.tickCount++;
+    if (best || hit) { this.splash(t, margin); t.dead = true; return; }
+    if (t.y < -128) t.dead = true;
+  }
+  /**
+   * AbstractThrownPotion.onHit and ThrownSplashPotion.onHitAsPotion: everything whose box comes within four blocks of the
+   * potion's gets the effects, the less the further off; then the coloured burst, the glass and the sound
+   */
+  private splash(t: Thrown, margin: number) {
+    const g = this.game, sv = g.survival, effects = potionEffects(t.potion), by = this.target(t.owner), src = { by, x: t.x, y: t.y, z: t.z };
+    const pb = [t.x - 0.125, t.y, t.z - 0.125, t.x + 0.125, t.y + 0.25, t.z + 0.125];
+    const apply = (bb: number[], holder: EffectHolder) => {
+      const q = [bb[0] - margin, bb[1] - margin, bb[2] - margin, bb[3] + margin, bb[4] + margin, bb[5] + margin];
+      const dx = Math.max(pb[0] - q[3], q[0] - pb[3], 0), dy = Math.max(pb[1] - q[4], q[1] - pb[4], 0), dz = Math.max(pb[2] - q[5], q[2] - pb[5], 0), d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 >= 16) return;
+      const e = 1 - Math.sqrt(d2) / 4;
+      for (const [id, dur, amp] of effects) {
+        if (id === 'instant_health' || id === 'instant_damage' || id === 'saturation') { holder.instant(id, amp, e, src); continue; }
+        const n = dur === -1 ? -1 : Math.trunc(e * dur + 0.5); if (n === -1 || n > 20) holder.add({ id, dur: n, amp });
+      }
+    };
+    const near = (bb: number[]) => bb[3] > pb[0] - 4 && bb[0] < pb[3] + 4 && bb[4] > pb[1] - 2 && bb[1] < pb[4] + 2 && bb[5] > pb[2] - 4 && bb[2] < pb[5] + 4;
+    if (!sv.dead && !sv.spectator && near(g.player.box())) apply(g.player.box(), sv.effects);
+    for (const m of g.mobs.list) if (m.alive && near(m.box())) apply(m.box(), m.effects);
+    // level event 2002 (2007 for a potion with an instant effect) at the bottom centre of its block, and 1053 for the sound
+    const color = potionColor(effects), instant = effects.some((e) => e[0] === 'instant_health' || e[0] === 'instant_damage');
+    const bx = Math.floor(t.x), by0 = Math.floor(t.y), bz = Math.floor(t.z), x = bx + 0.5, y = by0, z = bz + 0.5, R = Math.random;
+    const gauss = () => { let u = 0; while (u === 0) u = R(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * R()); };
+    for (let i = 0; i < 8; i++) g.effects.item('splash_potion', x, y, z, gauss() * 0.15, R() * 0.2, gauss() * 0.15);
+    const r = ((color >> 16) & 255) / 255, gr = ((color >> 8) & 255) / 255, b = (color & 255) / 255;
+    for (let i = 0; i < 100; i++) {
+      const dist = R() * 4, ang = R() * Math.PI * 2, xs = Math.cos(ang) * dist, ys = 0.01 + R() * 0.5, zs = Math.sin(ang) * dist, k = 0.75 + R() * 0.25;
+      g.effects.spawn(instant ? 'instant_effect' : 'effect', x + xs * 0.1, y + 0.3, z + zs * 0.1, xs, ys, zs, [r * k, gr * k, b * k], dist);
+    }
+    g.sounds.play('entity.splash_potion.break', 1, R() * 0.1 + 0.9, [bx + 0.5, by0 + 0.5, bz + 0.5]);
+  }
+
   tick() {
+    if (this.thrown.length) { for (const t of this.thrown) if (!t.dead) this.tickThrown(t); if (this.thrown.some((t) => t.dead)) this.thrown = this.thrown.filter((t) => !t.dead); }
     if (this.arrows.length) {
       // (Entity.applyEffectsFromBlocks: what an arrow touches hears about it, flying or stuck)
       for (const a of this.arrows) if (!a.dead) { this.tickArrow(a); if (!a.dead) this.game.touchBox([a.x - 0.25, a.y, a.z - 0.25, a.x + 0.25, a.y + 0.5, a.z + 0.25]); }

@@ -399,7 +399,7 @@ export class RangedBowAttackGoal extends Goal {
 function performRangedAttack(m: Mob, t: Target, power: number) {
   const ay = m.eyeY - 0.1, xd = t.x - m.x, yd = t.y + t.height * 0.3333333432674408 - ay, zd = t.z - m.z, dist = Math.sqrt(xd * xd + zd * zd);
   // RangedAttackMob.rangedAttackUncertainty: 14 - 4 * difficulty id, on Normal
-  m.world.shootArrow(m, m.x, ay, m.z, xd, yd + dist * 0.20000000298023224, zd, 1.6, 6, mobArrowDamage(power));
+  m.world.shootArrow(m, m.x, ay, m.z, xd, yd + dist * 0.20000000298023224, zd, 1.6, 6, mobArrowDamage(power), m.def.arrowEffects?.map((e) => ({ ...e })));
   m.playSound('entity.skeleton.shoot', 1, 1 / (m.rnd.float() * 0.4 + 0.8));
 }
 /** RestrictSunGoal: while the sun is up the mob plans no path out of the shade (it has no helmet to hide under) */

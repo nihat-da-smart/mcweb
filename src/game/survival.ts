@@ -9,6 +9,7 @@ import { Inventory, Items, type GameData, type ItemStack } from './items';
 import { Loot, type Rng } from './loot';
 import { Entities, type ItemEntity } from './entities';
 import { Recipes } from './recipes';
+import { EffectHolder, potionEffects, type Effect } from './effects';
 import type { MenuHost } from './menu';
 import type { HurtSource, Mob } from './mobs/entity';
 import { attributeValue, type AttributeModifier } from '../shared/itemdata';
@@ -35,6 +36,10 @@ const DEATH: Record<string, string> = {
   mob: 'death.attack.mob', explosion: 'death.attack.explosion', player_explosion: 'death.attack.explosion.player', arrow: 'death.attack.arrow', cactus: 'death.attack.cactus', sweet_berry_bush: 'death.attack.sweetBerryBush', starve: 'death.attack.starve', in_wall: 'death.attack.inWall', out_of_world: 'death.attack.outOfWorld', generic: 'death.attack.generic', generic_kill: 'death.attack.genericKill',
 };
 
+let selfRef: Survival | null = null;
+const self = () => selfRef!;
+/** a consumable's effect entry: { id, duration, amplifier, ambient, show_particles, show_icon } */
+const effectOf = (x: any): Effect => ({ id: String(x.id).replace(/^minecraft:/, ''), dur: x.duration ?? 0, amp: x.amplifier ?? 0, ambient: !!x.ambient, particles: x.show_particles !== false, icon: x.show_icon !== false });
 export class Survival {
   mode: GameMode = 'survival'; /** MultiPlayerGameMode.previousLocalPlayerMode: what F3+N and the switcher go back to */ previousMode: GameMode | null = null; gameData: GameData;
   /** PlayerEnderChestContainer */
@@ -43,6 +48,20 @@ export class Survival {
   private rng: Rng = { nextFloat: () => Math.random(), nextInt: (n) => Math.floor(Math.random() * n) };
   // LivingEntity / Player state
   health = 20; food = 20; saturation = 5; exhaustion = 0; private foodTimer = 0; air = 300;
+  /** the status effects on the player, and the extra hearts of absorption */
+  absorption = 0;
+  effects = new EffectHolder({
+    get health() { return self().health; }, set health(v: number) { self().health = v; },
+    get maxHealth() { return self().maxHealth; }, undead: false,
+    hurt: (type, amount, src) => { this.hurt(type, amount, src ?? null); }, heal: (n) => this.heal(n),
+    exhaust: (n) => this.exhaust(n), feed: (food, sat) => this.eat(food, sat),
+    get absorption() { return self().absorption; }, set absorption(v: number) { self().absorption = Math.max(0, Math.min(v, self().maxAbsorption)); },
+    particle: (_id, color, ambient) => { const g = this.game, p = g.player; g.effects.spawn('entity_effect', p.x + (Math.random() * 2 - 1) * 0.3, p.y + Math.random() * p.height, p.z + (Math.random() * 2 - 1) * 0.3, 1, 1, 1, [((color >> 16) & 255) / 255, ((color >> 8) & 255) / 255, (color & 255) / 255, ambient ? 0.15 : 1]); },
+  });
+  /** the max health attribute: twenty, four more per level of health boost */
+  get maxHealth(): number { const b = this.effects.amp('health_boost'); return 20 + (b >= 0 ? 4 * (b + 1) : 0); }
+  /** the max absorption attribute */
+  get maxAbsorption(): number { const a = this.effects.amp('absorption'); return a >= 0 ? 4 * (a + 1) : 0; }
   hurtTime = 0; hurtDuration = 0; private invulnerableTime = 0; private lastHurt = 0; dead = false; deathTime = 0; deathMessage = '';
   /** Player.hurtDir: where the last blow that pushed the player came from, in degrees from the view (the damage tilt) */
   hurtDir = 0;
@@ -62,6 +81,7 @@ export class Survival {
   // MultiPlayerGameMode
   destroying = false; destroyX = 0; destroyY = 0; destroyZ = 0; destroyFace = 0; destroyProgress = 0; private destroyTicks = 0; destroyDelay = 0; private destroyingItem: ItemStack | null = null; private destroyStart = 0;
   constructor(private game: Game, private data: GameData) {
+    selfRef = this;
     this.gameData = data;
     this.items = new Items(game.itemData, data.itemTags);
     this.inv = new Inventory(this.items, () => this.creative);
@@ -110,7 +130,7 @@ export class Survival {
     this.applyMode();
   }
   private reset() {
-    this.health = 20; this.food = 20; this.saturation = 5; this.exhaustion = 0; this.foodTimer = 0; this.air = 300;
+    this.health = 20; this.food = 20; this.saturation = 5; this.exhaustion = 0; this.foodTimer = 0; this.air = 300; this.effects.clear(); this.absorption = 0;
     this.hurtTime = 0; this.invulnerableTime = 0; this.lastHurt = 0; this.dead = false; this.deathTime = 0; this.fireTicks = 0;
     this.attackTicker = 0; this.cooldowns.clear(); this.hurtDir = 0; this.wornKnown = false;
   }
@@ -130,7 +150,7 @@ export class Survival {
     it[40] = it[sel]; it[sel] = off; this.stopUse();
   }
   save(): unknown {
-    return { rest: this.timeSinceRest, mode: this.mode, prev: this.previousMode ?? undefined, inv: this.inv.toJSON(), sel: this.inv.selected, health: this.health, food: this.food, sat: this.saturation, exh: this.exhaustion, air: this.air, fire: this.fireTicks,
+    return { eff: this.effects.save(), abs: this.absorption || undefined, rest: this.timeSinceRest, mode: this.mode, prev: this.previousMode ?? undefined, inv: this.inv.toJSON(), sel: this.inv.selected, health: this.health, food: this.food, sat: this.saturation, exh: this.exhaustion, air: this.air, fire: this.fireTicks,
       xp: [this.xpLevel, this.xpProgress, this.xpTotal], items: this.entities.save(), dead: this.dead, ender: this.enderItems.some((i) => i) ? this.enderItems : undefined };
   }
   load(o: any) {
@@ -138,7 +158,7 @@ export class Survival {
     if (GAME_MODES.includes(o.mode)) this.mode = o.mode;
     this.previousMode = GAME_MODES.includes(o.prev) ? o.prev : null;
     this.inv.load(o.inv); this.inv.selected = o.sel ?? 0;
-    this.timeSinceRest = o.rest ?? 0;
+    this.timeSinceRest = o.rest ?? 0; this.effects.load(o.eff); this.absorption = o.abs ?? 0;
     this.health = o.health ?? 20; this.food = o.food ?? 20; this.saturation = o.sat ?? 5; this.exhaustion = o.exh ?? 0; this.air = o.air ?? 300; this.fireTicks = o.fire ?? 0;
     if (Array.isArray(o.xp)) [this.xpLevel, this.xpProgress, this.xpTotal] = o.xp;
     this.entities.load(o.items);
@@ -186,7 +206,7 @@ export class Survival {
 
   // ---------------- food (FoodData) and health
   exhaust(amount: number) { if (!this.invulnerable) this.exhaustion = Math.min(this.exhaustion + amount, 40); }
-  heal(amount: number) { if (this.health > 0) this.health = Math.min(this.health + amount, 20); }
+  heal(amount: number) { if (this.health > 0) this.health = Math.min(this.health + amount, this.maxHealth); }
   eat(nutrition: number, saturation: number) { this.food = Math.min(Math.max(nutrition + this.food, 0), 20); this.saturation = Math.min(Math.max(saturation + this.saturation, 0), this.food); }
   private tickFood() {
     if (this.exhaustion > 4) {
@@ -211,6 +231,10 @@ export class Survival {
     const add = (slot: string, st: ItemStack | null) => { if (st) for (const m of d.modifiers(st.id, type, slot)) mods.push(m); };
     add('mainhand', it[this.inv.selected]); add('offhand', it[40]);
     for (let i = 0; i < 4; i++) add(ARMOR_SLOTS[i], it[36 + i]);
+    // the modifiers of the status effects (MobEffect.addAttributeModifier)
+    const e = this.effects, lv = (id: string) => e.amp(id) + 1;
+    if (type === 'attack_damage') { if (lv('strength')) mods.push({ type, amount: 3 * lv('strength'), operation: 'add_value' }); if (lv('weakness')) mods.push({ type, amount: -4 * lv('weakness'), operation: 'add_value' }); }
+    else if (type === 'attack_speed') { if (lv('haste')) mods.push({ type, amount: 0.1 * lv('haste'), operation: 'add_multiplied_total' }); if (lv('mining_fatigue')) mods.push({ type, amount: -0.1 * lv('mining_fatigue'), operation: 'add_multiplied_total' }); }
     return attributeValue(base, mods);
   }
   /** LivingEntity.getArmorValue: the armour points the HUD shows */
@@ -321,6 +345,8 @@ export class Survival {
     const d = DAMAGE[type] ?? DAMAGE.generic, g = this.game, rules = g.rules, p = g.player;
     // Player.isInvulnerableTo: the game rules that switch off drowning, falling and fire damage
     if ((type === 'drown' && !rules.drowningDamage) || (type === 'fall' && !rules.fallDamage) || (IS_FIRE.has(type) && !rules.fireDamage)) return false;
+    // LivingEntity.hurtServer: fire resistance
+    if (IS_FIRE.has(type) && this.effects.has('fire_resistance')) return false;
     const immune = this.invulnerable && !BYPASSES_INVULNERABILITY.has(type);
     // whatever hurts a sleeper wakes them
     if (g.sleep.sleeping && amount > 0 && !immune) g.sleep.stop(true);
@@ -367,6 +393,9 @@ export class Survival {
       }
       amount = afterArmor(amount, this.armorValue, this.attribute('armor_toughness', 0));
     }
+    // getDamageAfterMagicAbsorb (resistance), then the absorption hearts take what they can
+    amount = this.effects.resist(amount, type);
+    const before = amount; amount = Math.max(amount - this.absorption, 0); this.absorption -= before - amount;
     if (amount !== 0) { this.exhaust(exhaustion); this.health = Math.max(this.health - amount, 0); }
   }
   private die(type: string, src: HurtSource | null = null) {
@@ -422,13 +451,15 @@ export class Survival {
     this.trackEquipment();
     if (this.dead) { this.deathTime++; this.entities.tick(null, () => false); return; }
     if (!g.sleep.sleeping) this.timeSinceRest++;
+    this.effects.tick(this.tickCount);
+    if (this.health > this.maxHealth) this.health = this.maxHealth;
     if (this.hurtTime > 0) this.hurtTime--;
     if (this.invulnerableTime > 0) this.invulnerableTime--;
     if (!this.invulnerable) {
       // LivingEntity.baseTick: suffocation, drowning
       const ex = Math.floor(p.x), ey = Math.floor(p.y + p.eyeHeight), ez = Math.floor(p.z), eyeState = g.world.getState(ex, ey, ez);
       if ((info.flags[eyeState] & F.SUFFOCATING) !== 0 && this.inWall()) this.hurt('in_wall', 1);
-      if (p.eyeInWater && g.blocks.name(eyeState) !== 'bubble_column') {
+      if (p.eyeInWater && g.blocks.name(eyeState) !== 'bubble_column' && !this.effects.has('water_breathing')) {
         this.air -= 1;
         if (this.air <= -20) { this.air = 0; this.hurt('drown', 2); }
       } else if (this.air < 300) this.air = Math.min(this.air + 4, 300);
@@ -550,6 +581,11 @@ export class Survival {
   private digSpeed(state: number): number {
     const p = this.game.player;
     let speed = (this.toolRule(state, 'speed') as number | undefined) ?? 1;
+    // haste (or conduit power) a fifth faster per level; mining fatigue slows to a crawl
+    const haste = Math.max(this.effects.amp('haste'), this.effects.amp('conduit_power'));
+    if (haste >= 0) speed *= 1 + (haste + 1) * 0.2;
+    const fat = this.effects.amp('mining_fatigue');
+    if (fat >= 0) speed *= fat === 0 ? 0.3 : fat === 1 ? 0.09 : fat === 2 ? 0.0027 : 8.1e-4;
     if (p.eyeInWater) speed *= 0.2; // submerged_mining_speed
     if (!p.onGround) speed /= 5;
     return Math.fround(speed);
@@ -723,10 +759,22 @@ export class Survival {
   private finishUse(s: ItemStack) {
     const g = this.game, p = g.player, food = g.itemData.get(s.id, 'food'), rest = g.itemData.get(s.id, 'use_remainder');
     this.consumeEffects(s);
+    this.applyConsumeEffects(s);
     if (food) { this.eat(food.nutrition ?? 0, food.saturation ?? 0); g.sounds.play('entity.player.burp', 0.5, 0.9 + Math.random() * 0.1, [p.x, p.y, p.z]); }
     if (this.creative) return;
     this.inv.shrink(this.inv.heldSlot, 1);
     if (rest?.id) { const r: ItemStack = { id: String(rest.id).replace(/^minecraft:/, ''), count: rest.count ?? 1 }; if (!this.inv.held) this.inv.items[this.inv.heldSlot] = r; else { this.inv.add(r); if (r.count > 0) this.throwItem(r); } }
+  }
+  /** Consumable.onConsumeEffects: apply_effects (with their chance), remove_effects, clear_all_effects; the potion's own */
+  private applyConsumeEffects(s: ItemStack) {
+    const g = this.game, c = g.itemData.get(s.id, 'consumable');
+    for (const e of c?.on_consume_effects ?? []) {
+      const t = String(e.type).replace(/^minecraft:/, '');
+      if (t === 'apply_effects') { if (e.probability === undefined || Math.random() < e.probability) for (const x of e.effects ?? []) this.effects.add(effectOf(x)); }
+      else if (t === 'remove_effects') for (const id of [].concat(e.effects ?? [])) this.effects.remove(String(id).replace(/^minecraft:/, ''));
+      else if (t === 'clear_all_effects') this.effects.clear();
+    }
+    if (s.potion) for (const [id, dur, amp] of potionEffects(s.potion)) this.effects.add({ id, dur, amp });
   }
   /** an item of the held stack was used up (placing a block, eating) */
   consumeHeld(n = 1) { if (!this.creative) this.inv.shrink(this.inv.heldSlot, n); }

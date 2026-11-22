@@ -16,7 +16,7 @@ export class Slime extends Mob {
   get width(): number { return 0.52 * this.size; }
   get height(): number { return 0.52 * this.size; }
   get eyeHeight(): number { return 0.325 * this.size; }
-  get speedAttr(): number { return 0.2 + 0.1 * this.size; }
+  get baseSpeed(): number { return 0.2 + 0.1 * this.size; }
   attackDamage(): number { return this.size; }
   get tiny(): boolean { return this.size <= 1; }
   get shadowRadius(): number { return 0.25 * this.size; }

@@ -1,7 +1,7 @@
 // Item stacks and the player inventory (ItemStack, Inventory).
 import type { ItemData } from '../shared/itemdata';
 
-export interface ItemStack { id: string; count: number; /** the damage component of tools and armour */ damage?: number; }
+export interface ItemStack { id: string; count: number; /** the damage component of tools and armour */ damage?: number; /** the potion_contents component: the potion's id */ potion?: string; }
 export interface GameData {
   itemTags: Record<string, string[]>; loot: Record<string, any>; predicates: Record<string, any>; recipes: Record<string, any>;
   /** block_transformer data: what hoes, shovels and axes do to blocks */ transformers?: Record<string, any[]>;
@@ -17,8 +17,8 @@ export class Items {
   maxDamage(id: string): number { return this.data.get(id, 'max_damage') ?? 0; }
   damageable(s: ItemStack): boolean { return this.maxDamage(s.id) > 0 && !this.data.has(s.id, 'unbreakable'); }
   /** ItemStack.isSameItemSameComponents */
-  same(a: ItemStack | null, b: ItemStack | null): boolean { return !!a && !!b && a.id === b.id && (a.damage ?? 0) === (b.damage ?? 0); }
-  copy(s: ItemStack, count = s.count): ItemStack { const c: ItemStack = { id: s.id, count }; if (s.damage) c.damage = s.damage; return c; }
+  same(a: ItemStack | null, b: ItemStack | null): boolean { return !!a && !!b && a.id === b.id && (a.damage ?? 0) === (b.damage ?? 0) && a.potion === b.potion; }
+  copy(s: ItemStack, count = s.count): ItemStack { const c: ItemStack = { id: s.id, count }; if (s.damage) c.damage = s.damage; if (s.potion) c.potion = s.potion; return c; }
   inTag(id: string, tag: string): boolean {
     tag = tag.replace(/^#/, '').replace(/^minecraft:/, '');
     let set = this.tagSets.get(tag);

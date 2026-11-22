@@ -1,6 +1,7 @@
 // Mob rendering: LivingEntityRenderer.submit with the models and animations of the farm animals (QuadrupedModel,
 // ChickenModel, SheepModel with its wool layers) and of the monsters (ZombieModel, CreeperModel, SpiderModel with its eyes),
 // drawn into the same per texture batches as the block entities.
+import { potionColor, potionEffects } from '../game/effects';
 import type { Mob } from '../game/mobs/entity';
 import type { Arrow } from '../game/projectiles';
 import type { Cart, Carts } from '../game/carts';
@@ -60,6 +61,8 @@ export class MobRenderer {
   held: ((P: Pose, id: string, left: boolean, light: number, variant: number) => void) | null = null;
   /** draws a block model into a pose (the enderman's carried block), set by the game */
   block: ((P: Pose, state: number, light: number) => void) | null = null;
+  /** draws an item the way it lies on the ground into a pose (CrossedArmsItemLayer), set by the game; `color` tints a potion */
+  ground: ((P: Pose, id: string, light: number, color: number) => void) | null = null;
   /** the in-use look of an item after some ticks of use (-1: as ever) */
   usingVariant: (id: string, ticks: number) => number = () => -1;
   constructor(private models: ModelSet) {}
@@ -77,6 +80,7 @@ export class MobRenderer {
     if (t === 'bat') return ['bat#main', 'bat/bat'];
     if (t === 'silverfish') return ['silverfish#main', 'silverfish/silverfish'];
     if (t === 'phantom') return ['phantom#main', 'phantom/phantom'];
+    if (t === 'witch') return ['witch#main', 'witch/witch'];
     if (t === 'creeper') return ['creeper#main', 'creeper/creeper'];
     if (t === 'spider') return ['spider#main', 'spider/spider'];
     const tex = `${t}/${t}_${v}${baby ? '_baby' : ''}`;
@@ -257,6 +261,15 @@ export class MobRenderer {
         this.held(P, m.hand, false, light, m.useTicks >= 0 ? this.usingVariant(m.hand, m.useTicks) : -1);
         P.pop();
       }
+    }
+    // WitchItemLayer: a potion she drinks is held at her nose, anything else lies on her crossed arms
+    if (m.def.type === 'witch' && m.hand && this.ground) {
+      const root = M.get(layer), head = root.children.get('head'), nose = head?.children.get('nose'), arms = root.children.get('arms');
+      P.push(); root.transform(P);
+      if (m.hand === 'potion' && head && nose) { head.transform(P); nose.transform(P); P.translate(0.0625, 0.25, 0); P.rotate(2, 180); P.rotate(0, 140); P.rotate(2, 10); P.rotate(0, 180); }
+      else if (arms) { arms.transform(P); P.rotateRad(0, 0.75); P.scale(1.07, 1.07, 1.07); P.translate(0, 0.13, -0.34); P.rotateRad(0, Math.PI); }
+      this.ground(P, m.hand, light, m.hand === 'potion' ? potionColor(potionEffects((m.data.potion as string) ?? 'water')) : -1);
+      P.pop();
     }
     if (m.def.type === 'spider') part('spider#main', 'spider/spider_eyes', 0xffffff, true);
     if (m.def.type === 'cave_spider') part('cave_spider#main', 'spider/spider_eyes', 0xffffff, true);

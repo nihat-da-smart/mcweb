@@ -7,11 +7,12 @@ import type { FluidInfo } from '../entities';
 import type { ItemStack } from '../items';
 import type { ItemData } from '../../shared/itemdata';
 import { attributeValue } from '../../shared/itemdata';
-import { BYPASSES_ARMOR, NO_KNOCKBACK, afterArmor } from '../combat';
+import { BYPASSES_ARMOR, NO_KNOCKBACK, IS_FIRE, afterArmor } from '../combat';
 import { PathLevel, PathMob, PT_MALUS } from './path';
 import { collide, noCollision, clearLine, Box } from './physics';
 import { limitPistonMovement } from '../pistonpush';
 import { GoalSelector } from './goals';
+import { EffectHolder, type Effect } from '../effects';
 import { GroundNavigation, MoveControl, LookControl, BodyRotationControl } from './nav';
 
 const f = Math.fround, DEG = f(Math.PI / 180);
@@ -59,7 +60,7 @@ export interface MobWorld extends PathLevel {
   loot(table: string, mob: Mob): ItemStack[];
   spawnItem(x: number, y: number, z: number, stack: ItemStack): void;
   giveXp(amount: number): void;
-  particle(kind: string, x: number, y: number, z: number, vx: number, vy: number, vz: number): void;
+  particle(kind: string, x: number, y: number, z: number, vx: number, vy: number, vz: number, rgb?: number[]): void;
   /** a crumb of an item's texture flying off (ItemParticleOption: the slime's slime balls) */
   itemCrumb(id: string, x: number, y: number, z: number): void;
   spawn(type: string, x: number, y: number, z: number, baby: boolean): Mob | null;
@@ -70,7 +71,13 @@ export interface MobWorld extends PathLevel {
   /** Level.explode with ExplosionInteraction.MOB: blocks break, everything nearby is hurt and pushed */
   explode(source: Mob | null, x: number, y: number, z: number, radius: number): void;
   /** a mob looses an arrow: from where, towards where (Projectile.shoot), how fast and how wide of the mark, and its base damage */
-  shootArrow(owner: Mob, x: number, y: number, z: number, dx: number, dy: number, dz: number, power: number, uncertainty: number, baseDamage: number): void;
+  shootArrow(owner: Mob, x: number, y: number, z: number, dx: number, dy: number, dz: number, power: number, uncertainty: number, baseDamage: number, effects?: Effect[]): void;
+  /** LivingEntity.addEffect on a target (the player or a mob) */
+  giveEffect(t: Target, e: Effect): void;
+  /** the player has an effect; the player's health */
+  playerHas(id: string): boolean; playerHealth(): number;
+  /** a thrown splash potion (ThrownSplashPotion) from a mob towards a direction */
+  throwPotion(owner: Mob, potion: string, dx: number, dy: number, dz: number, power: number, uncertainty: number): void;
   /** Level.isBrightOutside: daytime without a thunderstorm */
   brightOutside(): boolean;
   /** DifficultyInstance.getEffectiveDifficulty on Normal: 1.5 in a new world, rising with its age and the moon */
@@ -102,6 +109,8 @@ export interface SpawnCheck {
   rnd(n: number): number;
 }
 export interface MobDef {
+  /** effects it cannot get (Spider and Parched canBeAffected) */
+  immuneTo?: string[];
   type: string; width: number; height: number; eye: number; babyWidth: number; babyHeight: number; babyEye: number;
   maxHealth: number; speed: number; stepHeight?: number; soundVolume?: number; fallImmune?: boolean; ambientInterval?: number;
   /** MobCategory: monsters despawn and count against their own cap */
@@ -110,6 +119,8 @@ export interface MobDef {
   /** EntityType.Builder.ridingOffset, as the height of the seat above the feet (0.7 for zombies and skeletons) */
   ridingOffset?: number;
   monster?: boolean; attackDamage?: number; followRange?: number; armor?: number; sunSensitive?: boolean; climbs?: boolean; xp?: number; babySpeed?: number;
+  /** what its arrows carry (Stray, Bogged, Parched getArrow) */
+  arrowEffects?: Effect[];
   /** ticks between a skeleton's shots below Hard difficulty (AbstractSkeleton.getAttackInterval) */
   attackInterval?: number;
   /** work at the start of every tick (the creeper's fuse) */
@@ -177,12 +188,33 @@ export class Mob implements PathMob, Target {
   goals = new GoalSelector(); targets = new GoalSelector(); nav: GroundNavigation; moveCtl: MoveControl; lookCtl: LookControl; bodyCtl: BodyRotationControl; jumpNext = false;
   malus = (t: number) => this.malusOverride.get(t) ?? PT_MALUS[t];
   malusOverride = new Map<number, number>();
+  /** the status effects on the mob, and its absorption hearts */
+  absorption = 0;
+  effects: EffectHolder;
+  /** EntityTypeTags.UNDEAD: healing hurts, harming heals */
+  get undead(): boolean { return !!this.def.tags?.has('undead'); }
+  /** LivingEntity.canBeAffected (the first of these tags that applies decides), and the kinds immune to one more effect */
+  canBeAffected(id: string): boolean {
+    if (this.def.immuneTo?.includes(id)) return false;
+    const t = this.def.tags;
+    if (t?.has('immune_to_infested')) return id !== 'infested';
+    if (t?.has('immune_to_oozing')) return id !== 'oozing';
+    return !t?.has('ignores_poison_and_regen') || (id !== 'regeneration' && id !== 'poison');
+  }
   /** free per species state (chicken wings, sheep wool...) */
   data: Record<string, any> = {};
   private moveDist = 0; private nextStep = 1; protected stuck: number[] | null = null;
 
   constructor(public world: MobWorld, public def: MobDef) {
     this.health = def.maxHealth;
+    const self = this;
+    this.effects = new EffectHolder({
+      get health() { return self.health; }, set health(v: number) { self.health = v; }, get maxHealth() { return self.maxHealth; }, get undead() { return self.undead; },
+      canBeAffected: (id) => this.canBeAffected(id),
+      hurt: (type, amount, src) => { this.hurt(type, amount, src ?? null); }, heal: (n) => { if (this.alive) this.health = Math.min(this.health + n, this.maxHealth); },
+      get absorption() { return self.absorption; }, set absorption(v: number) { self.absorption = Math.max(0, v); },
+      particle: (_id, color, ambient) => this.world.particle('entity_effect', this.x + (Math.random() * 2 - 1) * this.width * 0.5, this.y + Math.random() * this.height, this.z + (Math.random() * 2 - 1) * this.width * 0.5, 1, 1, 1, [((color >> 16) & 255) / 255, ((color >> 8) & 255) / 255, (color & 255) / 255, ambient ? 0.15 : 1]),
+    });
     this.nav = new GroundNavigation(this); this.moveCtl = new MoveControl(this); this.lookCtl = new LookControl(this); this.bodyCtl = new BodyRotationControl(this);
     def.goals(this);
   }
@@ -205,7 +237,9 @@ export class Mob implements PathMob, Target {
   maxFallDistance(): number { return !this.target ? 3 : this.def.chaseFall ? this.def.chaseFall(this) : Math.floor(Math.max(this.health - this.def.maxHealth * 0.33 - 4, 0) + 3); }
   get followRange(): number { return this.def.followRange ?? 16; }
   /** the movement speed attribute (baby zombies carry a modifier of one half on top) */
-  get speedAttr(): number { return this.def.speed * (this.baby && this.def.babySpeed ? this.def.babySpeed : 1); }
+  get speedAttr(): number { return this.baseSpeed * this.effects.speedFactor(); }
+  /** the base of the movement speed attribute */
+  get baseSpeed(): number { return this.def.speed * (this.baby && this.def.babySpeed ? this.def.babySpeed : 1); }
   /** LivingEntity.lastHurtByPlayerMemoryTime: a player hurt it within the last hundred ticks (with a weapon, an arrow or TNT) */
   get killedByPlayer(): boolean { return this.hurtByPlayerStamp >= 0 && this.tickCount - this.hurtByPlayerStamp < 100; }
   /** who dealt the last blow (the loot table's "attacker"): nobody when fire or a fall finished the mob */
@@ -221,7 +255,7 @@ export class Mob implements PathMob, Target {
     return b[0] - r < t.x + w && b[3] + r > t.x - w && b[1] < t.y + t.height && b[4] > t.y && b[2] - r < t.z + w && b[5] + r > t.z - w;
   }
   /** the attack damage attribute with what the weapon in the hand adds */
-  attackDamage(): number { return attributeValue(this.def.attackDamage ?? 2, this.world.itemData.modifiers(this.hand, 'attack_damage', 'mainhand')); }
+  attackDamage(): number { return attributeValue(this.def.attackDamage ?? 2, this.world.itemData.modifiers(this.hand, 'attack_damage', 'mainhand')) + this.effects.attackBonus(); }
   /** Mob.doHurtTarget */
   attackTarget(t: Target): boolean {
     this.swingTime = 0;
@@ -389,7 +423,10 @@ export class Mob implements PathMob, Target {
       this.move(this.vx, this.vy, this.vz);
       if ((this.horizontalCollision || this.jumping) && this.climbing) this.vy = 0.2;
       let my = this.vy;
-      if (w.isLoaded(Math.floor(this.x), Math.floor(this.z))) my -= G; else my = this.y > w.minY ? -0.1 : 0;
+      const lev = this.effects.amp('levitation');
+      if (lev >= 0) { my += (0.05 * (lev + 1) - my) * 0.2; this.fallDistance = 0; }
+      else if (w.isLoaded(Math.floor(this.x), Math.floor(this.z))) { const slow = this.vy <= 0 && this.effects.has('slow_falling'); my -= slow ? Math.min(G, 0.01) : G; if (slow) this.fallDistance = 0; }
+      else my = this.y > w.minY ? -0.1 : 0;
       const fr = f(bf * f(0.91));
       this.vx *= fr; this.vy = my * f(0.98); this.vz *= fr;
     }
@@ -412,6 +449,7 @@ export class Mob implements PathMob, Target {
   /** LivingEntity.hurtServer: false when nothing happened (dead, the cooldown of an earlier and harder blow) */
   hurt(type: string, amount: number, src: HurtSource | null = null): boolean {
     if (!this.alive) return false;
+    if (IS_FIRE.has(type) && (this.effects.has('fire_resistance') || this.def.fireImmune)) return false;
     this.noActionTime = 0;
     if (!(amount > 0)) amount = 0;
     let took = true;
@@ -441,6 +479,8 @@ export class Mob implements PathMob, Target {
   protected actuallyHurt(type: string, amount: number) {
     const armor = this.def.armor ?? 0;
     if (armor > 0 && !BYPASSES_ARMOR.has(type)) amount = afterArmor(amount, armor, 0);
+    amount = this.effects.resist(amount, type);
+    const before = amount; amount = Math.max(amount - this.absorption, 0); this.absorption -= before - amount;
     if (amount !== 0) this.health -= amount;
   }
   /** LivingEntity.knockback: half of the old motion is kept, the push comes on top, and a mob on the ground hops */
@@ -464,6 +504,7 @@ export class Mob implements PathMob, Target {
       // Mob.dropCustomDeathLoot: what it carried drops 8.5 % of the time when a player is behind the kill, worn down by a random amount
       if (this.hand && this.killedByPlayer && this.rnd.float() < 0.085) {
         const st: ItemStack = { id: this.hand, count: 1 }, max = w.itemData.get(this.hand, 'max_damage') ?? 0;
+        if (this.hand === 'potion' && this.data.potion) st.potion = this.data.potion as string;
         if (max > 0) { const d = max - this.rnd.int(1 + this.rnd.int(Math.max(max - 3, 1))); if (d > 0) st.damage = d; }
         w.spawnItem(this.x, this.y, this.z, st); this.hand = null;
       }
@@ -502,9 +543,10 @@ export class Mob implements PathMob, Target {
       if (this.fireTicks > 0) { if (this.fireTicks % 20 === 0 && !this.inLava) this.hurt('on_fire', 1); this.fireTicks--; }
     }
     if (this.y < w.minY - 64) this.hurt('out_of_world', 4);
+    if (this.alive) this.effects.tick(this.tickCount);
     // LivingEntity.baseTick: air, suffocation, timers
     if (this.alive) {
-      if (this.eyeInWater && !this.def.tags?.has('can_breathe_under_water')) { this.airSupply--; if (this.airSupply <= -20) { this.airSupply = 0; this.hurt('drown', 2); } }
+      if (this.eyeInWater && !this.def.tags?.has('can_breathe_under_water') && !this.effects.has('water_breathing')) { this.airSupply--; if (this.airSupply <= -20) { this.airSupply = 0; this.hurt('drown', 2); } }
       else if (this.airSupply < 300) this.airSupply = Math.min(this.airSupply + 4, 300);
       const es = w.getState(Math.floor(this.x), Math.floor(this.eyeY), Math.floor(this.z));
       if ((w.info.flags[es] & F.SUFFOCATING) && !noCollision(w, w.blocks, w.info, [this.x - this.width * 0.4, this.eyeY - 5.0e-7, this.z - this.width * 0.4, this.x + this.width * 0.4, this.eyeY + 5.0e-7, this.z + this.width * 0.4])) this.hurt('in_wall', 1);
@@ -606,5 +648,5 @@ export class Mob implements PathMob, Target {
     if (this.age < 0) { const secs = Math.trunc((-this.age / 20) * 0.1); this.age = Math.min(0, this.age + secs * 20); this.playSound('entity.generic.eat', 1, 1); return true; }
     return false;
   }
-  save(): any { return { t: this.def.type, p: [this.x, this.y, this.z], r: this.yRot, h: this.health, a: this.age, d: this.data, i: this.hand ?? undefined, f: this.fireTicks > 0 ? this.fireTicks : undefined }; }
+  save(): any { return { t: this.def.type, p: [this.x, this.y, this.z], r: this.yRot, h: this.health, a: this.age, d: this.data, i: this.hand ?? undefined, f: this.fireTicks > 0 ? this.fireTicks : undefined, e: this.effects.list.size ? this.effects.save() : undefined }; }
 }

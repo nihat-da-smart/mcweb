@@ -54,13 +54,16 @@ export class Mobs {
       loot: (table, mob) => sv().loot.table(table, { state: 0, x: Math.floor(mob.x), y: Math.floor(mob.y), z: Math.floor(mob.z), tool: sv().inv.held, entity: true, byPlayer: mob.killedByPlayer, killer: mob.killer ? (mob.killer.isPlayer ? 'player' : (mob.killer as Mob).def.type) : null, mob: { type: mob.def.type, onFire: mob.fireTicks > 0, baby: mob.baby, sheared: !!mob.data.sheared, size: mob.data.size, components: self.components(mob) } }),
       spawnItem: (x, y, z, stack) => { sv().entities.spawn(x, y, z, stack); },
       giveXp: (n) => sv().giveXp(n),
-      particle: (kind, x, y, z, vx, vy, vz) => g.effects.spawn(kind, x, y, z, vx, vy, vz),
+      particle: (kind, x, y, z, vx, vy, vz, rgb) => g.effects.spawn(kind, x, y, z, vx, vy, vz, rgb),
       itemCrumb: (id, x, y, z) => g.effects.item(id, x, y, z, 0, 0, 0, 1),
       spawn: (type, x, y, z, baby) => this.spawn(type, x, y, z, baby),
       convert: (mob, type, sound) => this.convert(mob, type, sound),
       hurtPlayer: (type, amount, src) => sv().hurt(type, amount, src ?? null),
       explode: (source, x, y, z, radius) => this.explode({ x, y, z, radius, kind: 'mob', source, owner: source }),
-      shootArrow: (owner, x, y, z, dx, dy, dz, power, uncertainty, baseDamage) => { g.projectiles.shootFrom(owner, x, y, z, dx, dy, dz, power, uncertainty, baseDamage); },
+      shootArrow: (owner, x, y, z, dx, dy, dz, power, uncertainty, baseDamage, effects) => { g.projectiles.shootFrom(owner, x, y, z, dx, dy, dz, power, uncertainty, baseDamage, effects); },
+      playerHas: (id) => sv().effects.has(id), playerHealth: () => sv().health,
+      throwPotion: (owner, potion, dx, dy, dz, power, uncertainty) => g.projectiles.throwPotion(owner, potion, dx, dy, dz, power, uncertainty),
+      giveEffect: (t, e) => { if (t.isPlayer) { if (!sv().invulnerable) sv().effects.add(e); } else (t as Mob).effects.add(e); },
       inRain: (x, y, z, top) => g.weather.inRain(x, y, z, top),
       // Level.isBrightOutside: fifteen minus the darkening of the sky (night and weather) is at least eleven
       brightOutside: () => Math.trunc(15 - (g.env.get('gameplay/sky_light_level', 1) as number)) < 4,
@@ -649,7 +652,7 @@ export class Mobs {
       const def = this.defs[o.t]; if (!def || !Array.isArray(o.p)) continue;
       const m = this.make(def); m.setPos(o.p[0], o.p[1], o.p[2]); m.setRot(o.r ?? 0); m.health = o.h ?? def.maxHealth; m.age = o.a ?? 0; m.data = o.d ?? {};
       // what it carried; skeletons saved before they had bows get one
-      m.hand = typeof o.i === 'string' ? o.i : def.type === 'skeleton' && !('i' in o) ? 'bow' : null; m.fireTicks = o.f ?? 0;
+      m.hand = typeof o.i === 'string' ? o.i : def.type === 'skeleton' && !('i' in o) ? 'bow' : null; m.fireTicks = o.f ?? 0; m.effects.load(o.e);
       this.list.push(m);
     }
   }

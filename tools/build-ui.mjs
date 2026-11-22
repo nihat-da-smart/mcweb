@@ -16,7 +16,7 @@ const readPng = (p) => PNG.sync.read(fs.readFileSync(p));
 // ---- sprite atlas
 const spriteDirs = ['hud', 'hud/heart', 'widget', 'tooltip', 'container', 'container/creative_inventory', 'container/furnace', 'container/blast_furnace', 'container/smoker', 'container/slot', 'container/inventory', 'icon', 'gamemode_switcher', 'pause_menu', 'friends'];
 const sprites = [];
-for (const d of spriteDirs) {
+for (const d of [...spriteDirs, '../../mob_effect']) {
   const dir = path.join(mc, 'textures/gui/sprites', d);
   if (!fs.existsSync(dir)) continue;
   for (const f of fs.readdirSync(dir).sort()) {
@@ -26,7 +26,7 @@ for (const d of spriteDirs) {
     const sc = meta.gui && meta.gui.scaling;
     let nine = null;
     if (sc && sc.type === 'nine_slice') { const b = sc.border; nine = typeof b === 'number' ? [b, b, b, b] : [b.left, b.top, b.right, b.bottom]; }
-    sprites.push({ name: d + '/' + f.slice(0, -4), png, nine, w: sc && sc.width ? sc.width : png.width, h: sc && sc.height ? sc.height : png.height });
+    sprites.push({ name: d.replace('../../', '') + '/' + f.slice(0, -4), png, nine, w: sc && sc.width ? sc.width : png.width, h: sc && sc.height ? sc.height : png.height });
   }
 }
 // shelf packing, tallest first
@@ -94,7 +94,7 @@ fs.writeFileSync(path.join(out, 'font.json'), JSON.stringify({ sheets, glyphs, s
 const langPath = path.join(mc, 'lang/en_us.json'); let lang = {};
 if (fs.existsSync(langPath)) {
   const all = readJson(langPath);
-  for (const [k, v] of Object.entries(all)) if (/^(menu\.|gui\.|options\.|selectWorld\.|createWorld\.|itemGroup\.|container\.|title\.|key\.|gameMode\.|debug\.|narrator\.button\.|biome\.minecraft\.|multiplayer\.downloadingTerrain|death\.|deathScreen\.|entity\.minecraft\.|block\.minecraft\.bed\.|block\.minecraft\.tnt\.disabled|attribute\.name\.|attribute\.modifier\.|item\.modifiers\.|block\.minecraft\.spawn\.|block\.minecraft\.set_spawn|sleep\.|multiplayer\.stopSleeping|controls\.|inventory\.|chat\.|chat_screen\.|commands\.|command\.|argument\.|parsing\.|clear\.failed|screenshot\.|multiplayer\.socialInteractions\.not_available|permissions\.requires|item\.durability|item\.unbreakable|record\.|jukebox_song\.|mount\.)/.test(k)) lang[k] = v;
+  for (const [k, v] of Object.entries(all)) if (/^(menu\.|gui\.|options\.|effect\.minecraft\.|potion\.|selectWorld\.|createWorld\.|itemGroup\.|container\.|title\.|key\.|gameMode\.|debug\.|narrator\.button\.|biome\.minecraft\.|multiplayer\.downloadingTerrain|death\.|deathScreen\.|entity\.minecraft\.|block\.minecraft\.bed\.|block\.minecraft\.tnt\.disabled|attribute\.name\.|attribute\.modifier\.|item\.modifiers\.|block\.minecraft\.spawn\.|block\.minecraft\.set_spawn|sleep\.|multiplayer\.stopSleeping|controls\.|inventory\.|chat\.|chat_screen\.|commands\.|command\.|argument\.|parsing\.|clear\.failed|screenshot\.|multiplayer\.socialInteractions\.not_available|permissions\.requires|item\.durability|item\.unbreakable|record\.|jukebox_song\.|mount\.)/.test(k)) lang[k] = v;
 }
 fs.writeFileSync(path.join(out, 'lang.json'), JSON.stringify(lang));
 const splash = path.join(mc, 'texts/splashes.txt');

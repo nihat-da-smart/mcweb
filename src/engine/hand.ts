@@ -158,8 +158,8 @@ export class Hand {
     return v;
   }
   /** the geometry of an item: as held (variant -1), in one of its in-use variants, or (variant -2) as an icon or dropped */
-  private parts(id: string, variant = -1): GPart[] {
-    const key = variant === -1 ? id : id + '#' + variant;
+  private parts(id: string, variant = -1, color = -1): GPart[] {
+    const key = (variant === -1 ? id : id + '#' + variant) + (color >= 0 ? '@' + color : '');
     let g = this.geo.get(key);
     if (g) return g;
     g = [];
@@ -167,7 +167,8 @@ export class Hand {
     for (const part of (variant >= 0 ? item?.using?.[variant]?.parts : variant === -2 ? item?.gui ?? item?.parts : item?.parts) ?? []) {
       const model = this.assets.models[part.model]; if (!model) continue;
       const quads: GQuad[] = [];
-      const tint = (i: number) => { const c = i >= 0 && i < part.tints.length ? part.tints[i] : -1; return c < 0 ? [1, 1, 1] : [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255]; };
+      // `color` stands in for the first tint (the potion colour of a potion item)
+      const tint = (i: number) => { const c = i >= 0 && i < part.tints.length ? (i === 0 && color >= 0 ? color : part.tints[i]) : -1; return c < 0 ? [1, 1, 1] : [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255]; };
       if (model.layers && model.layers.length) {
         model.layers.forEach((layer, li) => { const ti = this.models.tex(layer); if (ti >= 0) this.extrude(ti, tint(li), quads); });
       } else if (model.elements.length) {
@@ -269,6 +270,25 @@ export class Hand {
       const off = depth * 1.5;
       P.translate(0, 0, -((off * (copies - 1)) / 2)); draw(); P.translate(0, 0, off);
       for (let i = 1; i < copies; i++) { P.push(); P.translate((rnd() * 2 - 1) * 0.15 * 0.5, (rnd() * 2 - 1) * 0.15 * 0.5, 0); draw(); P.pop(); P.translate(0, 0, off); }
+    }
+  }
+  /** an item in its ground transform drawn into a pose (the item a witch holds); `color` tints its first layer */
+  emitGround(P: Pose, out: DynBatch, id: string, light: number, color = -1) {
+    const keep = this.pose; this.pose = P;
+    const lw = lightWord(light);
+    for (const part of this.parts(id, -2, color)) {
+      if (part.tex) continue;
+      P.push(); this.applyDisplay(part.gnd, false, P); P.translate(-0.5, -0.5, -0.5); if (part.shift) P.translate(part.shift[0], part.shift[1], part.shift[2]); this.emit(out, part.quads, IDENTITY, lw); P.pop();
+    }
+    this.pose = keep;
+  }
+  /** ThrownItemRenderer: a thrown item turned to face the camera, as it would lie on the ground; `color` tints its first layer */
+  emitThrown(out: DynBatch, id: string, x: number, y: number, z: number, yaw: number, pitch: number, light: number, color = -1) {
+    const P = this.pose, lw = lightWord(light);
+    P.reset(); P.translate(x, y, z); P.rotate(1, 180 - yaw); P.rotate(0, -pitch);
+    for (const part of this.parts(id, -2, color)) {
+      if (part.tex) continue;
+      P.push(); this.applyDisplay(part.gnd); P.translate(-0.5, -0.5, -0.5); if (part.shift) P.translate(part.shift[0], part.shift[1], part.shift[2]); this.emit(out, part.quads, IDENTITY, lw); P.pop();
     }
   }
   /** SwingState.getAnimation */

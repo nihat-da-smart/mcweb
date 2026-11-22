@@ -170,6 +170,20 @@ Ported from the game code and data, checked with small test worlds and by eye:
   and damage that falls off with distance and cover). Skeletons draw and shoot their bow, circle you while
   they do, stay out of the sun and run for shade when they burn. One zombie in a hundred carries an iron
   shovel, sword or spear and hits harder with it. Mobs that hurt each other fight it out
+- more monsters, each with the game's own AI, spawn rules and look: husks (hunger on a hit), drowned (swim
+  after you, go ashore at night, a zombie under water for long enough turns into one), zombie villagers in
+  the dress of their biome and trade, strays (slowness arrows), bogged (poison arrows, shearable), parched
+  (weakness arrows), cave spiders (poison bites), endermen (a stare makes them scream and come for you, they
+  teleport, carry blocks off, hate water and rain and dodge arrows), slimes (three sizes that hop, split and
+  only spawn in slime chunks or swamps at night), bats roosting upside down in caves, silverfish hiding in
+  stone and calling their friends, phantoms after three sleepless nights, and witches (they throw splash
+  potions of slowness, poison, weakness and harming, drink water breathing, fire resistance, healing and
+  swiftness, and shrug off most magic)
+- status effects: the game's 30-odd effects with their own rules (poison, wither, regeneration, absorption,
+  resistance, speed, slowness, jump boost, levitation, slow falling, haste, mining fatigue, strength,
+  weakness, water breathing, fire resistance, health boost and the rest), the `/effect` command, effect icons
+  at the top right that blink as they run out, poisoned, withered and absorption hearts, the swirls around
+  whoever has them, milk clears them, undead mobs ignore poison and regeneration
 - combat as in the game: the attack cooldown (a swing right after another does a fifth of the damage), the
   attack indicator under the crosshair or next to the hotbar, critical hits while falling, the extra
   knockback of a sprinting hit, sweep attacks with swords, weapons that wear out, knockback for you and for
@@ -278,11 +292,11 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 
 ## Not there yet
 
-- the other mobs: endermen, slimes, witches, villagers, horses, wolves and the rest. Where the game would
-  spawn one of those, nothing appears
+- the other mobs: villagers, golems, horses, wolves, foxes, fish and the rest of the animals. Where the
+  game would spawn one of those, nothing appears
 - the rest of combat: crossbows, tridents, maces and spears as weapons of their own (they hit like plain
   melee weapons), tipped and spectral arrow effects, arrows sticking out of bodies, totems, enchantments,
-  potions and status effects. Mobs do not wear armour and zombies with a spear do not charge
+  drinking and throwing potions yourself. Mobs do not wear armour and zombies with a spear do not charge
 - structures (villages, mineshafts and so on), the Nether and the End
 - lecterns, crafters, sculk sensors, command block and spawner minecarts, the experimental minecart
   movement. Dispensers do not throw snowballs or eggs, shoot fire charges or place boats yet (those items

@@ -1,6 +1,8 @@
 // Commands typed into the chat: a small part of the game's command set with the game's syntax and feedback messages.
 // What the port has no notion of (teams, scoreboards, data packs, ...) is reported as an unknown command.
 import { sample, RAIN_DELAY, RAIN_DURATION, THUNDER_DURATION } from './weather';
+import { EFFECTS } from './effects';
+const INSTANT_EFFECTS = new Set(['instant_health', 'instant_damage', 'saturation']);
 import type { Game } from '../engine/game';
 import { GAME_MODES, type GameMode } from './survival';
 import type { ItemStack } from './items';
@@ -244,6 +246,34 @@ export class Commands {
       this.ok('commands.teleport.success.location.single', this.playerName, x.toFixed(6), y.toFixed(6), z.toFixed(6));
     },
     tp(this: Commands, r: Reader) { this.table.teleport.call(this, r); },
+    // EffectCommands: effect give <targets> <effect> [seconds|infinite] [amplifier] [hideParticles], effect clear [targets] [effect]
+    effect(this: Commands, r: Reader) {
+      const g = this.game, sub = this.need(r);
+      if (sub === 'give') {
+        const t = this.targets(r, false), at = r.pos, id = short(this.need(r));
+        if (!EFFECTS[id]) throw new Fail(this.tr('argument.resource.not_found', id, 'minecraft:mob_effect'), at);
+        let dur = INSTANT_EFFECTS.has(id) ? 1 : 600, amp = 0, hide = false;
+        if (!r.done) { const w = this.need(r); dur = w === 'infinite' ? -1 : INSTANT_EFFECTS.has(id) ? +w : +w * 20; }
+        if (!r.done) amp = this.int(r, 0, 255);
+        if (!r.done) hide = this.need(r) === 'true';
+        let n = 0; const e = { id, dur, amp, particles: !hide };
+        for (const m of t.mobs) if (m.effects.add({ ...e })) n++;
+        if (t.player && g.survival.effects.add({ ...e })) n++;
+        if (!n) throw new Fail(this.tr('commands.effect.give.failed'));
+        const name = this.tr('effect.minecraft.' + id);
+        if (t.count === 1) this.ok('commands.effect.give.success.single', name, t.player ? this.playerName : this.mobName(t.mobs[0].def.type)); else this.ok('commands.effect.give.success.multiple', name, n);
+      } else if (sub === 'clear') {
+        const t = r.done ? { player: true, mobs: [], items: [], count: 1 } : this.targets(r, false), id = r.done ? null : short(this.need(r));
+        let n = 0;
+        const clear = (h: import('./effects').EffectHolder) => { if (id ? h.has(id) : h.list.size) { if (id) h.remove(id); else h.clear(); n++; } };
+        for (const m of t.mobs) clear(m.effects);
+        if (t.player) clear(g.survival.effects);
+        if (!n) throw new Fail(this.tr(id ? 'commands.effect.clear.specific.failed' : 'commands.effect.clear.everything.failed'));
+        const who = t.player ? this.playerName : t.mobs.length ? this.mobName(t.mobs[0].def.type) : '';
+        if (id) this.ok(t.count === 1 ? 'commands.effect.clear.specific.success.single' : 'commands.effect.clear.specific.success.multiple', this.tr('effect.minecraft.' + id), t.count === 1 ? who : n);
+        else this.ok(t.count === 1 ? 'commands.effect.clear.everything.success.single' : 'commands.effect.clear.everything.success.multiple', t.count === 1 ? who : n);
+      } else throw new Fail(this.tr('command.unknown.argument'), r.pos);
+    },
     kill(this: Commands, r: Reader) {
       const g = this.game, t = r.done ? { player: true, mobs: [], items: [], count: 1 } : this.targets(r, false);
       let single = '';

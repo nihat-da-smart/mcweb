@@ -452,7 +452,7 @@ export class Player {
     this.travel(inp);
     if (this.onGround && this.flying && !this.spectator) this.flying = false;
     // fov and view bobbing state
-    let fm = 1; if (this.flying) fm *= 1.1; fm *= ((this.sprinting ? 0.13 : 0.1) / 0.1 + 1) / 2;
+    let fm = 1; if (this.flying) fm *= 1.1; fm *= (this.speed() / 0.1 + 1) / 2;
     if (this.bowTicks >= 0) { const sc = Math.min(this.bowTicks / 20, 1); fm *= 1 - sc * sc * 0.15; }
     this.fovMod += (fm - this.fovMod) * 0.5; this.fovMod = Math.min(Math.max(this.fovMod, 0.1), 1.5);
     const hd = Math.hypot(this.x - this.ox, this.z - this.oz);
@@ -461,13 +461,18 @@ export class Player {
     this.bob += (tb - this.bob) * 0.4;
   }
   private jumpFromGround() {
-    const jp = f(JUMP * this.jumpFactor());
+    // LivingEntity.getJumpPower: the jump strength, the block's jump factor, and a tenth more per level of jump boost
+    const jb = this.effect('jump_boost'), jp = f(JUMP * this.jumpFactor() + (jb >= 0 ? f(0.1 * (jb + 1)) : 0));
     if (jp <= 1.0e-5) return;
     this.vy = Math.max(jp, this.vy);
     this.onJump?.();
     if (this.sprinting) { const a = f(this.yaw * DEG); this.vx += -sinT(a) * 0.2; this.vz += cosT(a) * 0.2; }
   }
-  private speed(): number { return this.sprinting ? WALK * 1.3 : WALK; }
+  /** the movement speed attribute: walking, sprinting (ADD_MULTIPLIED_TOTAL 0.3) and the speed and slowness effects */
+  private speed(): number { return f((this.sprinting ? WALK * 1.3 : WALK) * this.effectSpeed()); }
+  /** the level of an effect on the player (-1: none) and the movement factor of the effects, set by the game */
+  effect: (id: string) => number = () => -1;
+  effectSpeed: () => number = () => 1;
   private travel(inp: Input) {
     const shift = inp.shift;
     if (this.swimming) {
@@ -507,7 +512,11 @@ export class Player {
       this.move(this.vx, this.vy, this.vz, shift);
       if ((this.horizontalCollision || this.jumping) && this.onClimbable()) this.vy = 0.2;
       let my = this.vy;
-      if (this.level.isLoaded(Math.floor(this.x), Math.floor(this.z))) my -= GRAVITY; else my = this.y > -64 ? -0.1 : 0;
+      // LivingEntity.travelInAir: levitation lifts, slow falling falls at a hundredth a tick
+      const lev = this.effect('levitation');
+      if (lev >= 0) { my += (0.05 * (lev + 1) - my) * 0.2; this.fallDistance = 0; }
+      else if (this.level.isLoaded(Math.floor(this.x), Math.floor(this.z))) { my -= this.vy <= 0 && this.effect('slow_falling') >= 0 ? Math.min(GRAVITY, 0.01) : GRAVITY; if (this.vy <= 0 && this.effect('slow_falling') >= 0) this.fallDistance = 0; }
+      else my = this.y > -64 ? -0.1 : 0;
       const fr = f(bf * f(0.91));
       this.vx *= fr; this.vy = my * f(0.98); this.vz *= fr;
     }

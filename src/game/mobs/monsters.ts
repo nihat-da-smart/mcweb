@@ -146,6 +146,8 @@ export function monsters(base: Record<string, MobDef>): Record<string, MobDef> {
   return {
     husk: {
       ...zombie, type: 'husk', family: 'zombie', sunSensitive: false, sounds: sounds('husk'), drownsInto: 'zombie', babyWidth: 0.49, babyHeight: 0.98, babyEye: 0.825,
+      // Husk.doHurtTarget: with empty hands its blow brings hunger
+      onHit: (m, t) => { if (!m.hand) m.world.giveEffect(t, { id: 'hunger', dur: 140 * Math.trunc(m.world.difficulty()), amp: 0 }); },
       spawnRule: surface,
     },
     zombie: { ...zombie, drownsInto: 'drowned' },
@@ -174,16 +176,17 @@ export function monsters(base: Record<string, MobDef>): Record<string, MobDef> {
       },
     },
     stray: {
-      ...skeleton, type: 'stray', family: 'skeleton', sounds: sounds('stray'),
+      ...skeleton, type: 'stray', family: 'skeleton', sounds: sounds('stray'), arrowEffects: [{ id: 'slowness', dur: 600, amp: 0 }],
       // Stray.checkStraySpawnRules: under the open sky, looking through powder snow
       spawnRule: (c) => { let dy = 1; while (c.block(0, dy, 0) === 'powder_snow') dy++; return c.monster() && c.seeSky(0, dy - 1, 0); },
     },
     bogged: {
-      ...skeleton, type: 'bogged', family: 'skeleton', maxHealth: 16, sounds: sounds('bogged'), attackInterval: 70,
+      ...skeleton, type: 'bogged', family: 'skeleton', maxHealth: 16, sounds: sounds('bogged'), attackInterval: 70, arrowEffects: [{ id: 'poison', dur: 100, amp: 0 }],
       // (shears take its mushrooms: Mobs.shear)
     },
-    parched: { ...skeleton, type: 'parched', family: 'skeleton', maxHealth: 16, sounds: sounds('parched'), attackInterval: 70, spawnRule: surface },
-    cave_spider: { ...spider, type: 'cave_spider', family: 'spider', width: 0.7, height: 0.5, eye: 0.45, babyWidth: 0.7, babyHeight: 0.5, babyEye: 0.45, maxHealth: 12, shadow: 0.56 },
+    parched: { ...skeleton, type: 'parched', family: 'skeleton', immuneTo: ['weakness'], maxHealth: 16, sounds: sounds('parched'), attackInterval: 70, spawnRule: surface, arrowEffects: [{ id: 'weakness', dur: 600, amp: 0 }] },
+    // CaveSpider.doHurtTarget: seven seconds of poison on Normal
+    cave_spider: { ...spider, type: 'cave_spider', family: 'spider', width: 0.7, height: 0.5, eye: 0.45, babyWidth: 0.7, babyHeight: 0.5, babyEye: 0.45, maxHealth: 12, shadow: 0.56, onHit: (m, t) => m.world.giveEffect(t, { id: 'poison', dur: 7 * 20, amp: 0 }) },
   };
 }
 /** the player is in water (for the drowned's choice of targets) */

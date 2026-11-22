@@ -1,4 +1,5 @@
 // Game bootstrap and main loop: assets, world lifecycle, player, input, interaction, rendering.
+import { potionColor, potionEffects } from '../game/effects';
 import { Blocks } from '../shared/blocks';
 import { StateInfo, F, DIRS } from '../shared/stateinfo';
 import { AssetsJson, StateModels } from '../shared/models';
@@ -248,6 +249,8 @@ export class Game {
     this.player = new Player(world, this.blocks, this.info, this.worldgen.blockTags);
     this.mobs = new Mobs(this); this.projectiles = new Projectiles(this);
     this.sleep = new Sleep(this);
+    this.player.effect = (id) => this.survival.effects.amp(id);
+    this.player.effectSpeed = () => this.survival.effects.speedFactor();
     this.player.onStep = (st) => {
       const p = this.player;
       if (st < 0) { this.sounds.play('entity.player.swim', 0.35, 1 + (Math.random() - Math.random()) * 0.4, [p.x, p.y, p.z]); return; }
@@ -563,6 +566,7 @@ export class Game {
     // what mobs carry is drawn with the item models of the hand renderer
     this.mobRenderer.held = (P, id, left, light, variant) => this.hand.emitHeld(P, this.effects.solid, this.special.batches, id, left, light, variant);
     this.mobRenderer.usingVariant = (id, ticks) => this.hand.usingVariant(id, ticks);
+    this.mobRenderer.ground = (P, id, light, color) => this.hand.emitGround(P, this.effects.solid, id, light, color);
     this.mobRenderer.block = (P, st, light) => this.effects.blockPosed(st, P.m, light, this.special.batches.get('#atlas', CULL, 0));
     world.packTicks = (c) => sim.packTicks(c.cx, c.cz);
     world.onUnload = (c) => sim.dropChunk(c.cx, c.cz);
@@ -1086,6 +1090,13 @@ export class Game {
         const light = w.getLight(Math.floor(ar.x), Math.floor(ar.y), Math.floor(ar.z));
         this.mobRenderer.drawArrow(ar, this.special.batches, frame.x, frame.y, frame.z, pt, light);
         if (ar.fireTicks > 0) this.effects.flame(ar.ox + (ar.x - ar.ox) * pt - frame.x, ar.oy + (ar.y - ar.oy) * pt - frame.y, ar.oz + (ar.z - ar.oz) * pt - frame.z, 0.5, 0.5, frame.yaw, light);
+      }
+      // thrown potions (not in the first two ticks while still at the thrower's face)
+      for (const t of this.projectiles.thrown) {
+        if (t.dead) continue;
+        const x = t.ox + (t.x - t.ox) * pt, y = t.oy + (t.y - t.oy) * pt, z = t.oz + (t.z - t.oz) * pt;
+        if (t.tickCount < 2 && (x - frame.x) ** 2 + (y - frame.y) ** 2 + (z - frame.z) ** 2 < 12.25) continue;
+        this.hand.emitThrown(this.effects.solid, t.item, x - frame.x, y - frame.y, z - frame.z, frame.yaw, frame.pitch, w.getLight(Math.floor(x), Math.floor(y), Math.floor(z)), potionColor(potionEffects(t.potion)));
       }
       // minecarts, with the block each kind carries (a primed TNT cart swells and flashes like the block)
       if (hasModels && this.carts.carts.list.length) {

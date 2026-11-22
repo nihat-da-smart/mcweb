@@ -131,7 +131,7 @@ export class Effects {
     this.particles.push({ x, y, z, ox: x, oy: y, oz: z, vx, vy, vz, age: 0, life: Math.trunc(4.0 / (R() * 0.9 + 0.1)), size: (0.1 * (R() * 0.5 + 0.5) * 2.0) / 2, tex, uo: R() * 3, vo: R() * 3, color: pack(1, 1, 1, 1), onGround: false, stopped: false, trans: this.models.assets.atlas.alpha[tex] === 2 });
   }
   /** ClientLevel.addParticle for the sprite particles (the providers of ParticleResources) */
-  spawn(kind: string, x: number, y: number, z: number, xa = 0, ya = 0, za = 0, rgb?: number[]) {
+  spawn(kind: string, x: number, y: number, z: number, xa = 0, ya = 0, za = 0, rgb?: number[], power = 1) {
     if (kind === 'explosion_emitter') { this.emitters.push({ x, y, z, age: 0 }); return; }
     const frames = this.particleDefs[kind]; if (!frames || !frames.length || this.sprites.length > 8192) return;
     const R = Math.random;
@@ -220,6 +220,18 @@ export class Effects {
         p.tex = frames[Math.floor(R() * frames.length)];
         break;
       }
+      case 'entity_effect': case 'effect': case 'instant_effect': case 'witch': { // SpellParticle: drifts up and fades through its pictures
+        scatter(0.5 - R(), ya, 0.5 - R()); p.vy *= 0.2;
+        if (xa === 0 && za === 0) { p.vx *= 0.1; p.vz *= 0.1; }
+        p.friction = 0.96; p.gravity = -0.1; p.speedUp = true; p.size *= 0.75; p.life = Math.trunc(8.0 / (R() * 0.8 + 0.2)); p.physics = false;
+        if (rgb) { p.r = rgb[0]; p.g = rgb[1]; p.b = rgb[2]; }
+        else if (kind === 'witch') { const c = R() * 0.5 + 0.35; p.r = 1 * c; p.g = 0 * c; p.b = 1 * c; }
+        // Particle.setPower (SpellParticleOption's power: how far a splash flings it)
+        if (power !== 1) { p.vx *= power; p.vy = (p.vy - 0.1) * power + 0.1; p.vz *= power; }
+        // setSpriteFromAge: the first of the set (the largest swirl)
+        p.tex = frames[0];
+        break;
+      }
       case 'electric_spark': // GlowParticle.ElectricSparkProvider: a quick white spark that glows as it goes
         p.friction = 0.96; p.speedUp = true; p.size *= 0.75; p.physics = false; p.lit = 3; p.r = 1; p.g = 0.9; p.b = 1;
         p.vx = xa * 0.25; p.vy = ya * 0.25; p.vz = za * 0.25; p.life = Math.floor(R() * 2) + 2;
@@ -287,7 +299,7 @@ export class Effects {
       const water = k.endsWith('water'), bx = Math.floor(p.x), by = Math.floor(p.y), bz = Math.floor(p.z);
       if (p.y < by + this.fluidHeight(bx, by, bz, water ? 1 : 2)) return false;
     }
-    if (k === 'poof' || k === 'smoke' || k === 'large_smoke' || k === 'explosion' || k === 'dust' || k === 'sweep_attack') p.tex = p.frames[Math.trunc((p.age * (p.frames.length - 1)) / p.life)] ?? p.frames[p.frames.length - 1];
+    if (k === 'poof' || k === 'smoke' || k === 'large_smoke' || k === 'explosion' || k === 'dust' || k === 'sweep_attack' || k === 'entity_effect' || k === 'effect' || k === 'instant_effect' || k === 'witch') p.tex = p.frames[Math.trunc((p.age * (p.frames.length - 1)) / p.life)] ?? p.frames[p.frames.length - 1];
     else if (k === 'crit' || k === 'enchanted_hit' || k === 'damage_indicator') { p.g *= 0.96; p.b *= 0.9; }
     else if (k === 'lava' && Math.random() > p.age / p.life) this.spawn('smoke', p.x, p.y, p.z, p.vx, p.vy, p.vz);
     return true;

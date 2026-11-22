@@ -33,6 +33,17 @@ export function humanoid(root: ModelPart, c: AnimCtx, ageScale = 1) {
   la.zRot -= Math.cos(c.age * 0.09) * 0.05 + 0.05; la.xRot -= Math.sin(c.age * 0.067) * 0.05;
 }
 
+/** WitchModel.setupAnim: the head, the legs at half a stride, the wobbling nose (pulled up to drink) */
+export function witch(root: ModelPart, c: AnimCtx) {
+  const head = kid(root, 'head'), rl = kid(root, 'right_leg'), ll = kid(root, 'left_leg'), nose = head && kid(head, 'nose');
+  if (!head || !rl || !ll || !nose) return;
+  head.yRot = c.headYaw * RAD; head.xRot = c.headPitch * RAD;
+  rl.xRot = Math.cos(c.pos * 0.6662) * 1.4 * c.speed * 0.5; ll.xRot = Math.cos(c.pos * 0.6662 + Math.PI) * 1.4 * c.speed * 0.5;
+  const sp = 0.01 * (c.m.id % 10);
+  nose.xRot = Math.sin(c.age * sp) * 4.5 * RAD; nose.zRot = Math.cos(c.age * sp) * 2.5 * RAD;
+  if (c.m.hand) { nose.x = 0; nose.y = 1; nose.z = -1.5; nose.xRot = -0.9; }
+}
+
 /** EndermanModel.setupAnim: half the swing of a humanoid, at most 0.4; the arms come forward to carry a block; the screaming jaw */
 export function enderman(root: ModelPart, c: AnimCtx) {
   humanoid(root, c);

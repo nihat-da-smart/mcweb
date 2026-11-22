@@ -2,6 +2,7 @@
 import type { Gfx } from './gfx';
 import type { Game, ItemStack } from '../engine/game';
 import { LegacyRandom } from '../gen/random';
+import { EFFECTS } from '../game/effects';
 
 const FACING = ['south (Towards positive Z)', 'west (Towards negative X)', 'north (Towards negative Z)', 'east (Towards positive X)'];
 /** Rarity.color: the colour of an item's name */
@@ -35,6 +36,30 @@ export class Hud {
     const cd = game.survival.cooldownPercent(st.id, game.partialTick);
     if (cd > 0) { const top = y + Math.floor(16 * (1 - cd)); g.fill(x, top, 16, Math.ceil(16 * cd), 0x7fffffff); }
   }
+  /**
+   * Gui.renderEffects: the icons of the effects on the player in the top right, the good ones in the first row and the bad ones
+   * in the second, longest first; the icon fades in and out in the last ten seconds.
+   */
+  private effectIcons(g: Gfx) {
+    const sv = this.game.survival, list = [...sv.effects.list.values()].filter((e) => e.icon !== false);
+    if (!list.length) return;
+    list.sort((a, b) => (+!!a.ambient - +!!b.ambient) || ((b.dur === -1 ? 1e9 : b.dur) - (a.dur === -1 ? 1e9 : a.dur)) || ((EFFECTS[b.id]?.color ?? 0) - (EFFECTS[a.id]?.color ?? 0)));
+    let good = 0, bad = 0;
+    for (const e of list) {
+      let x = g.width - 25, y = 1;
+      if ((EFFECTS[e.id]?.cat ?? 0) >= 1) { good++; x -= 25 * good; } else { bad++; x -= 25 * bad; y += 26; }
+      let alpha = 1;
+      if (e.ambient) g.sprite('hud/effect_background_ambient', x, y);
+      else {
+        g.sprite('hud/effect_background', x, y);
+        if (e.dur !== -1 && e.dur <= 200) {
+          const m = e.dur, n = 10 - Math.trunc(m / 20);
+          alpha = Math.min(Math.max(Math.min(Math.max(m / 10 / 5 * 0.5, 0), 0.5) + Math.cos((m * Math.PI) / 5) * Math.min(Math.max((n / 10) * 0.25, 0), 0.25), 0), 1);
+        }
+      }
+      const c = g.ctx; c.save(); c.globalAlpha = alpha; g.sprite('mob_effect/' + e.id, x + 3, y + 3, 18, 18); c.restore();
+    }
+  }
   /** Hud.extractPlayerHealth with its armour, food and air rows */
   private bars(g: Gfx) {
     const game = this.game, sv = game.survival, tick = game.gameTime, w = g.width, h = g.height;
@@ -45,15 +70,26 @@ export class Hud {
     if (now - this.lastHealthTime > 1000) { this.displayHealth = health; this.lastHealthTime = now; }
     this.lastHealth = health;
     const old = this.displayHealth, r = this.random; r.setSeed(BigInt(tick * 312871));
+    // Gui.renderPlayerHealth: more hearts than ten go on rows above, closer together the more rows there are
+    const maxHealth = sv.maxHealth, absorption = Math.ceil(sv.absorption), most = Math.max(maxHealth, Math.max(old, health));
+    const rows = Math.ceil((most + absorption) / 2 / 10), rowHeight = Math.max(10 - (rows - 2), 3);
+    const regen = sv.effects.has('regeneration') ? tick % Math.ceil(most + 5) : -1;
     // extractArmor: ten shirts above the hearts, two armour points each
-    const armor = sv.armorValue;
-    if (armor > 0) for (let i = 0; i < 10; i++) g.sprite(i * 2 + 1 < armor ? 'hud/armor_full' : i * 2 + 1 === armor ? 'hud/armor_half' : 'hud/armor_empty', xLeft + i * 8, yBase - 10);
-    for (let i = 9; i >= 0; i--) {
-      const xo = xLeft + i * 8; let yo = yBase;
-      if (health <= 4) yo += r.nextIntB(2);
+    const armor = sv.armorValue, yArmor = yBase - (rows - 1) * rowHeight - 10;
+    if (armor > 0) for (let i = 0; i < 10; i++) g.sprite(i * 2 + 1 < armor ? 'hud/armor_full' : i * 2 + 1 === armor ? 'hud/armor_half' : 'hud/armor_empty', xLeft + i * 8, yArmor);
+    // Gui.renderHearts with HeartType.forPlayer: poisoned, withered or plain, and the yellow hearts of absorption
+    const type = sv.effects.has('poison') ? 'poisoned_' : sv.effects.has('wither') ? 'withered_' : '';
+    const hearts = Math.ceil(maxHealth / 2), extra = Math.ceil(absorption / 2), cap = hearts * 2;
+    const heart = (kind: string, x: number, y: number, blinking: boolean, half: boolean) => g.sprite(`hud/heart/${kind}${half ? 'half' : 'full'}${blinking ? '_blinking' : ''}`, x, y);
+    for (let l = hearts + extra - 1; l >= 0; l--) {
+      const xo = xLeft + (l % 10) * 8; let yo = yBase - Math.trunc(l / 10) * rowHeight;
+      if (health + absorption <= 4) yo += r.nextIntB(2);
+      if (l < hearts && l === regen) yo -= 2;
       g.sprite(blink ? 'hud/heart/container_blinking' : 'hud/heart/container', xo, yo);
-      if (blink && i * 2 < old) g.sprite(i * 2 + 1 === old ? 'hud/heart/half_blinking' : 'hud/heart/full_blinking', xo, yo);
-      if (i * 2 < health) g.sprite(i * 2 + 1 === health ? 'hud/heart/half' : 'hud/heart/full', xo, yo);
+      const q = l * 2;
+      if (l >= hearts) { const rr = q - cap; if (rr < absorption) heart(type === 'withered_' ? type : 'absorbing_', xo, yo, false, rr + 1 === absorption); }
+      if (blink && q < old) heart(type, xo, yo, true, q + 1 === old);
+      if (q < health) heart(type, xo, yo, false, q + 1 === health);
     }
     for (let i = 0; i < 10; i++) {
       let yo = yBase; const xo = xRight - i * 8 - 9;
@@ -164,6 +200,8 @@ export class Hud {
       }
       // MultiPlayerGameMode.canHurtPlayer: hearts, food, air and experience in survival and adventure only
       if (!sv.invulnerable) this.bars(g);
+      // the effect icons, unless a screen shows them itself
+      if (!game.ui.screen) this.effectIcons(g);
       const sel = game.hotbar[game.slot];
       if (!sv.spectator && game.highlightTimer > 0 && sel && !game.ui.screen) {
         const alpha = Math.min(1, (game.highlightTimer * 256) / 10 / 255);

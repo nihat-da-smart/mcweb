@@ -13,7 +13,7 @@ export class Enderman extends Mob {
   /** NeutralMob: angry at the player until this game time */
   angerEnd = 0;
   constructor(w: MobWorld, def: MobDef) { super(w, def); this.malusOverride.set(PT.WATER, -1); }
-  get speedAttr(): number { return this.def.speed + (this.target ? 0.15 : 0); }
+  get baseSpeed(): number { return this.def.speed + (this.target ? 0.15 : 0); }
   /** Enderman.getWalkTargetValue: anywhere will do */
   walkTargetValue(): number { return 0; }
   /** Enderman.isBeingStaredBy: the player looks right at its eyes (the cone narrows with the distance), without a pumpkin on */
