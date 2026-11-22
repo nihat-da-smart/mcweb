@@ -54,8 +54,9 @@ export class Clouds {
     const cell = (x: number, z: number) => {
       const data = cells[((((cellX + x) % w) + w) % w) + ((((cellZ + z) % h) + h) % h) * w];
       if (!data) return;
-      if (rel !== -1) face(x, z, 1, false);
-      if (rel !== 1) face(x, z, 0, false);
+      // the top unless the camera is below the clouds, the bottom unless it is above them
+      if (rel !== 1) face(x, z, 1, false);
+      if (rel !== -1) face(x, z, 0, false);
       if (data & 8 && z > 0) face(x, z, 2, false);
       if (data & 2 && z < 0) face(x, z, 3, false);
       if (data & 1 && x > 0) face(x, z, 4, false);
