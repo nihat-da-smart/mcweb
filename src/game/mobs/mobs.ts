@@ -44,7 +44,7 @@ export class Mobs {
       get player() { return self.player; }, get mobs() { return self.list; }, itemData: g.itemData,
       sound: (name, x, y, z, volume, pitch) => { if (name) g.sounds.play(name, volume, pitch, [x, y, z]); },
       inTag: (item, tag) => !!item && sv().items.inTag(item, tag),
-      loot: (table, mob) => sv().loot.table(table, { state: 0, x: Math.floor(mob.x), y: Math.floor(mob.y), z: Math.floor(mob.z), tool: sv().inv.held, entity: true, byPlayer: mob.killedByPlayer, mob: { onFire: mob.fireTicks > 0, baby: mob.baby, sheared: !!mob.data.sheared, components: self.components(mob) } }),
+      loot: (table, mob) => sv().loot.table(table, { state: 0, x: Math.floor(mob.x), y: Math.floor(mob.y), z: Math.floor(mob.z), tool: sv().inv.held, entity: true, byPlayer: mob.killedByPlayer, killer: mob.killer ? (mob.killer.isPlayer ? 'player' : (mob.killer as Mob).def.type) : null, mob: { type: mob.def.type, onFire: mob.fireTicks > 0, baby: mob.baby, sheared: !!mob.data.sheared, components: self.components(mob) } }),
       spawnItem: (x, y, z, stack) => { sv().entities.spawn(x, y, z, stack); },
       giveXp: (n) => sv().giveXp(n),
       particle: (kind, x, y, z, vx, vy, vz) => g.effects.spawn(kind, x, y, z, vx, vy, vz),

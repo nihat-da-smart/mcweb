@@ -7,7 +7,9 @@ export interface Rng { nextFloat(): number; nextInt(n: number): number; }
 export interface LootCtx {
   state: number; x: number; y: number; z: number; tool: ItemStack | null; /** a player or mob broke the block */ entity: boolean;
   /** entity loot tables: the mob the table is rolled for and whether a player killed it */
-  mob?: { onFire: boolean; baby: boolean; sheared?: boolean; components: Record<string, string> }; byPlayer?: boolean;
+  mob?: { type?: string; onFire: boolean; baby: boolean; sheared?: boolean; components: Record<string, string> }; byPlayer?: boolean;
+  /** what killed the mob: an entity type, 'player', or null when nothing did (fire, a fall) */
+  killer?: string | null;
   /** set when an explosion broke the block: drops survive one time in `radius` */
   explosionRadius?: number;
 }
@@ -48,7 +50,14 @@ export class Loot {
       if (type === 'alternatives') { for (const ch of e.children ?? []) if (expand(ch)) return true; return false; }
       if (type === 'group') { for (const ch of e.children ?? []) expand(ch); return true; }
       if (type === 'sequence') { for (const ch of e.children ?? []) if (!expand(ch)) break; return true; }
-      const w = e.weight ?? 1; if (w > 0) { valid.push(e); total += w; }
+      const w = e.weight ?? 1;
+      // TagEntry with expand: every item of the tag is an entry of its own (a creeper drops one of the music discs)
+      if (type === 'tag' && e.expand) {
+        const tag = String(e.items ?? e.name ?? '').replace(/^#/, ''), ids = this.data.itemTags[short(tag)] ?? [];
+        if (w > 0) for (const id of ids) { valid.push({ type: 'item', name: id, weight: w, modifier: e.modifier }); total += w; }
+        return ids.length > 0;
+      }
+      if (w > 0) { valid.push(e); total += w; }
       return true;
     };
     for (const e of pool.entries ?? []) expand(e);
@@ -57,11 +66,15 @@ export class Loot {
     if (valid.length > 1) { let i = this.rng.nextInt(total); for (const e of valid) { i -= e.weight ?? 1; if (i < 0) { pick = e; break; } } }
     // a nested table (sheep drop their wool through one table per colour)
     if (short(pick.type) === 'loot_table') { if (typeof pick.value === 'string') out.push(...this.roll_(this.data.loot[short(pick.value)] ?? null, c)); return; }
-    if (short(pick.type) !== 'item') return; // dynamic contents (shulker boxes, sherds) need block entities
-    let stack: ItemStack | null = { id: short(pick.name), count: 1 };
     const list = (m: any): any[] => (m === undefined ? [] : Array.isArray(m) ? m : [m]);
-    for (const f of [...list(pick.modifier), ...list(pool.modifier)]) { stack = this.apply(f, stack, c); }
-    if (stack.count > 0) out.push(stack);
+    // a tag that is not expanded gives one of each of its items
+    const names: string[] = short(pick.type) === 'tag' ? this.data.itemTags[short(String(pick.items ?? pick.name ?? '').replace(/^#/, ''))] ?? [] : short(pick.type) === 'item' ? [pick.name] : [];
+    // (dynamic contents such as shulker boxes and sherds need block entities and give nothing here)
+    for (const name of names) {
+      let stack: ItemStack | null = { id: short(name), count: 1 };
+      for (const f of [...list(pick.modifier), ...list(pool.modifier)]) { stack = this.apply(f, stack, c); }
+      if (stack.count > 0) out.push(stack);
+    }
   }
   /** a number provider read as an int */
   private int(p: any): number {
@@ -123,12 +136,25 @@ export class Loot {
       }
       case 'entity_properties': {
         if (!c.mob) return c.entity;
-        const p = cond.predicate ?? {}, fl = p['minecraft:flags'] ?? p.flags;
-        if (fl) { if (fl.is_on_fire !== undefined && fl.is_on_fire !== c.mob.onFire) return false; if (fl.is_baby !== undefined && fl.is_baby !== c.mob.baby) return false; }
-        const comps = p['minecraft:components'] ?? p.components;
-        if (comps) for (const k in comps) if (c.mob.components[short(k)] !== short(String(comps[k]))) return false;
-        for (const k in p) if (k.includes('type_specific')) { const ts = p[k]; if (ts.sheared !== undefined && ts.sheared !== !!c.mob.sheared) return false; }
-        if (p['minecraft:equipment'] ?? p.equipment) return false;
+        const p = cond.predicate ?? {}, who = cond.entity ?? 'this';
+        // an entity type or a tag of them
+        const isType = (spec: unknown, type: string): boolean => (Array.isArray(spec) ? spec : [spec]).some((e) => { const id = String(e); return id.startsWith('#') ? !!this.data.entityTags?.[short(id.slice(1))]?.includes(type) : short(id) === type; });
+        if (who !== 'this') {
+          // what killed it (the skeleton behind the arrow counts as the attacker)
+          const killer = who === 'attacking_player' ? (c.byPlayer ? 'player' : null) : c.killer ?? null;
+          if (!killer) return false;
+          for (const k in p) { if (short(k) === 'entity_type') { if (!isType(p[k], killer)) return false; } else return false; }
+          return true;
+        }
+        // every part of the predicate has to hold; one this port knows nothing about (a mount, worn equipment) does not
+        for (const k in p) {
+          const v = p[k], name = short(k);
+          if (name === 'flags') { if (v.is_on_fire !== undefined && v.is_on_fire !== c.mob.onFire) return false; if (v.is_baby !== undefined && v.is_baby !== c.mob.baby) return false; }
+          else if (name === 'components') { for (const q in v) if (c.mob.components[short(q)] !== short(String(v[q]))) return false; }
+          else if (name.startsWith('type_specific')) { if (v.sheared === undefined || v.sheared !== !!c.mob.sheared) return false; }
+          else if (name === 'entity_type') { if (!c.mob.type || !isType(v, c.mob.type)) return false; }
+          else return false;
+        }
         return true;
       }
       case 'killed_by_player': return !!c.byPlayer;

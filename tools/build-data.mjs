@@ -48,6 +48,22 @@ for (const n of files('recipe')) {
   if (n.includes('/')) continue; // brewing lives in its own folder and arrives with the brewing stand
   const j = read(path.join(root, 'recipe', n + '.json')); delete j.show_notification; recipes[n] = j;
 }
-const out = { itemTags, loot, predicates, recipes, transformers, numbers };
+// entity type tags (loot tables ask what killed a mob: a creeper only drops a music disc to #skeletons)
+const rawEntityTags = {};
+for (const n of files('tags/entity_type')) rawEntityTags[n] = read(path.join(root, 'tags/entity_type', n + '.json')).values;
+const entityTags = {};
+const resolveEntity = (n, seen = new Set()) => {
+  if (entityTags[n]) return entityTags[n];
+  const list = [];
+  if (seen.has(n)) return list; seen.add(n);
+  for (const v of rawEntityTags[n] ?? []) {
+    const id = typeof v === 'string' ? v : v.id;
+    if (id.startsWith('#')) { for (const x of resolveEntity(short(id.slice(1)), seen)) if (!list.includes(x)) list.push(x); }
+    else if (!list.includes(short(id))) list.push(short(id));
+  }
+  return (entityTags[n] = list);
+};
+for (const n in rawEntityTags) resolveEntity(n);
+const out = { itemTags, entityTags, loot, predicates, recipes, transformers, numbers };
 fs.writeFileSync(path.join(pub, 'gamedata.json'), JSON.stringify(out));
 console.log(`gamedata: ${Object.keys(itemTags).length} item tags, ${Object.keys(loot).length} loot tables, ${Object.keys(transformers).length} block transformers, ${Object.keys(predicates).length} predicates, ${Object.keys(recipes).length} recipes, ${(fs.statSync(path.join(pub, 'gamedata.json')).size / 1024).toFixed(0)} KB`);

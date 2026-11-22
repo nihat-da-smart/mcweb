@@ -144,6 +144,8 @@ export class Mob implements PathMob, Target {
   get speedAttr(): number { return this.def.speed * (this.baby && this.def.babySpeed ? this.def.babySpeed : 1); }
   /** LivingEntity.lastHurtByPlayerMemoryTime: a player hurt it within the last hundred ticks (with a weapon, an arrow or TNT) */
   get killedByPlayer(): boolean { return this.hurtByPlayerStamp >= 0 && this.tickCount - this.hurtByPlayerStamp < 100; }
+  /** who dealt the last blow (the loot table's "attacker"): nobody when fire or a fall finished the mob */
+  killer: Target | null = null;
   /** Level.getLightLevelDependentMagicValue at the eyes: 0 in the dark, above 0.5 in daylight */
   lightMagic(): number {
     const w = this.world, l = w.getLight(Math.floor(this.x), Math.floor(this.eyeY), Math.floor(this.z)), raw = l < 0 ? 15 : Math.max(l & 15, (l >> 4) - w.skyDarken()), v = raw / 15;
@@ -350,7 +352,7 @@ export class Mob implements PathMob, Target {
       }
     }
     this.lastDamageType = type; this.lastDamageStamp = this.world.gameTime();
-    if (this.health <= 0) { this.health = 0; if (took) this.playSound(this.def.sounds.death); this.die(); }
+    if (this.health <= 0) { this.health = 0; this.killer = by && by !== this ? by : null; if (took) this.playSound(this.def.sounds.death); this.die(); }
     else if (took) this.playSound(this.def.sounds.hurt);
     return true;
   }

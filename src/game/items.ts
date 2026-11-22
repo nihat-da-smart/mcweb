@@ -6,6 +6,7 @@ export interface GameData {
   itemTags: Record<string, string[]>; loot: Record<string, any>; predicates: Record<string, any>; recipes: Record<string, any>;
   /** block_transformer data: what hoes, shovels and axes do to blocks */ transformers?: Record<string, any[]>;
   /** named number providers (fuel burn times, composter chances) */ numbers?: Record<string, any>;
+  /** entity type tags (absent in data built by older tools) */ entityTags?: Record<string, string[]>;
 }
 
 export class Items {
