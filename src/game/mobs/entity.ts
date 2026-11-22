@@ -31,7 +31,9 @@ export interface PlayerRef extends Target { eyeY: number; width: number; height:
   /** LivingEntity.getLastHurtByMob and getLastHurtMob with their timestamps (what tame animals take up) */
   lastHurtBy: Target | null; lastHurtByStamp: number; lastHurt: Target | null; lastHurtStamp: number;
   /** the movement keys (Player.xxa and zza: left and forward, as one vector no longer than one) */
-  moveX: number; moveZ: number; }
+  moveX: number; moveZ: number;
+  /** Player.isSleeping and getSleepTimer (100 after a night's sleep) */
+  sleeping: boolean; sleepTimer: number; }
 /** DamageSource: who is behind a blow and where it came from */
 export interface HurtSource {
   /** the living cause (DamageSource.getEntity) */
@@ -88,6 +90,10 @@ export interface MobWorld extends PathLevel {
   throwPotion(owner: Mob, potion: string, dx: number, dy: number, dz: number, power: number, uncertainty: number): void;
   /** Entity.ejectPassengers: the player gets off this mob; the player on a mob that fell takes its own fall damage (propagateFallToPassengers) */
   eject?(mob: Mob): void; riderFall?(dist: number): void;
+  /** a block tag holds the block of a state; a chest at a spot is open (ChestBlockEntity.getOpenCount) */
+  blockTag(state: number, tag: string): boolean; chestOpen?(x: number, y: number, z: number): boolean;
+  /** a structure of a structure tag stands at a spot; the moon's brightness tonight (1 at full moon); DyeColor.getMixedColor */
+  inStructure?(x: number, y: number, z: number, tag: string): boolean; moonBrightness?(): number; mixDyes?(a: string, b: string): string;
   /** Level.isBrightOutside: daytime without a thunderstorm */
   brightOutside(): boolean;
   /** DifficultyInstance.getEffectiveDifficulty on Normal: 1.5 in a new world, rising with its age and the moon */
@@ -269,7 +275,9 @@ export class Mob implements PathMob, Target {
   maxFallDistance(): number { return !this.target ? 3 : this.def.chaseFall ? this.def.chaseFall(this) : Math.floor(Math.max(this.health - this.def.maxHealth * 0.33 - 4, 0) + 3); }
   get followRange(): number { return this.def.followRange ?? 16; }
   /** the movement speed attribute (baby zombies carry a modifier of one half on top) */
-  get speedAttr(): number { return this.baseSpeed * this.effects.speedFactor(); }
+  get speedAttr(): number { const v = this.baseSpeed * this.effects.speedFactor(); return this.sprinting ? v * 1.3 : v; }
+  /** LivingEntity.setSprinting: thirty percent faster (SPEED_MODIFIER_SPRINTING) */
+  sprinting = false;
   /** the base of the movement speed attribute */
   get baseSpeed(): number { return this.def.speed * (this.baby && this.def.babySpeed ? this.def.babySpeed : 1); }
   /** LivingEntity.lastHurtByPlayerMemoryTime: a player hurt it within the last hundred ticks (with a weapon, an arrow or TNT) */
@@ -427,7 +435,8 @@ export class Mob implements PathMob, Target {
   /** LivingEntity.causeFallDamage */
   protected land(dist: number) {
     this.def.onFall?.(this, dist);
-    if (this.def.fallImmune) return;
+    // the fall_damage_immune entity tag (cats, ocelots, chickens, parrots...)
+    if (this.def.fallImmune || this.def.tags?.has('fall_damage_immune')) return;
     const dmg = Math.floor(dist + 1.0e-6 - 3);
     if (dmg > 0) { this.playSound(dmg > 4 ? 'entity.generic.big_fall' : 'entity.generic.small_fall', 1, 1); this.hurt('fall', dmg); }
   }

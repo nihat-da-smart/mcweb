@@ -11,6 +11,7 @@ import { aquatic } from './aquatic';
 import { rabbit } from './rabbit';
 import { wolf } from './wolf';
 import { equines } from './equine';
+import { felines } from './feline';
 import { polarBear } from './bear';
 import { fox } from './fox';
 import { silverfish, SilverfishHooks } from './silverfish';
@@ -64,7 +65,7 @@ export interface SpeciesHooks {
 }
 export function species(h: SpeciesHooks): Record<string, MobDef> {
   const base = baseSpecies(h);
-  return { ...base, ...monsters(base), enderman: enderman(h.enderman), slime: slime(h.slime), bat: bat(), silverfish: silverfish(h.silverfish), phantom: phantom(), witch: witch(), ...aquatic(), ...equines(), rabbit: rabbit(), wolf: wolf(h.biomeHas), polar_bear: polarBear(), fox: fox(h.biomeHas) };
+  return { ...base, ...monsters(base), enderman: enderman(h.enderman), slime: slime(h.slime), bat: bat(), silverfish: silverfish(h.silverfish), phantom: phantom(), witch: witch(), ...aquatic(), ...equines(), ...felines(), rabbit: rabbit(), wolf: wolf(h.biomeHas), polar_bear: polarBear(), fox: fox(h.biomeHas) };
 }
 function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
   return {
@@ -167,7 +168,10 @@ function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
       onFall: (m, dist) => { m.data.swell = Math.min((m.data.swell ?? 0) + Math.trunc(dist * 1.5), 25); },
       chaseFall: (m) => Math.floor(m.health - 1 + 3),
       goals: (m) => {
-        m.goals.add(1, new FloatGoal(m)); m.goals.add(2, new SwellGoal(m)); m.goals.add(4, new MeleeAttackGoal(m, 1.0, false)); m.goals.add(5, new WaterAvoidingRandomStrollGoal(m, 0.8));
+        m.goals.add(1, new FloatGoal(m)); m.goals.add(2, new SwellGoal(m));
+        // creepers keep away from ocelots and cats
+        m.goals.add(3, new AvoidEntityGoal(m, { mob: (o) => o.def.type === 'ocelot' }, 6, 1.0, 1.2)); m.goals.add(3, new AvoidEntityGoal(m, { mob: (o) => o.def.type === 'cat' }, 6, 1.0, 1.2));
+        m.goals.add(4, new MeleeAttackGoal(m, 1.0, false)); m.goals.add(5, new WaterAvoidingRandomStrollGoal(m, 0.8));
         m.goals.add(6, new LookAtPlayerGoal(m, 8)); m.goals.add(6, new RandomLookAroundGoal(m));
         m.targets.add(1, new PlayerTargetGoal(m)); m.targets.add(2, new HurtByTargetGoal(m));
       },

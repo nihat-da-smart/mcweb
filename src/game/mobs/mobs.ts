@@ -3,6 +3,7 @@
 import { FISH_BUCKETS } from './aquatic';
 import { Wolf } from './wolf';
 import { Horse } from './equine';
+import { Cat, Ocelot } from './feline';
 import type { Game } from '../../engine/game';
 import { parseSeed } from '../../engine/game';
 import { F } from '../../shared/stateinfo';
@@ -32,12 +33,12 @@ export interface Blast {
 }
 export class Mobs {
   list: Mob[] = []; defs: Record<string, MobDef>; world: MobWorld;
-  private player: PlayerRef = { x: 0, y: 0, z: 0, eyeY: 0, width: 0.6, height: 1.8, yaw: 0, pitch: 0, alive: true, creative: false, sneaking: false, held: null, offhand: null, isPlayer: true, head: null , lastHurtBy: null, lastHurtByStamp: 0, lastHurt: null, lastHurtStamp: 0, moveX: 0, moveZ: 0 };
+  private player: PlayerRef = { x: 0, y: 0, z: 0, eyeY: 0, width: 0.6, height: 1.8, yaw: 0, pitch: 0, alive: true, creative: false, sneaking: false, held: null, offhand: null, isPlayer: true, head: null , lastHurtBy: null, lastHurtByStamp: 0, lastHurt: null, lastHurtStamp: 0, moveX: 0, moveZ: 0, sleeping: false, sleepTimer: 0 };
   private noLeaves: Uint8Array; private spawnable: Uint8Array; private coldBiomes: Set<string>; private warmBiomes: Set<string>;
   /** TrackingEmitter: particles that keep coming from a mob for a few ticks */
   private emitters: { mob: Mob; kind: string; life: number }[] = [];
   constructor(private game: Game) {
-    const g = game, b = g.blocks, info = g.info, tags = g.worldgen.blockTags, sv = () => g.survival;
+    const g = game, b = g.blocks, info = g.info, tags = g.worldgen.blockTags, sv = () => g.survival, tagSets: Record<string, Uint8Array> = {};
     this.noLeaves = b.stateSet(tags['minecraft:blocks_motion_in_heightmap_no_leaves'] ?? []);
     this.spawnable = b.stateSet(tags['minecraft:animals_spawnable_on'] ?? []);
     const bt = g.worldgen.biomeTags ?? {}, set = (t: string) => new Set<string>((bt['minecraft:' + t] ?? []).map((n: string) => n.replace('minecraft:', '')));
@@ -65,6 +66,13 @@ export class Mobs {
       convert: (mob, type, sound) => this.convert(mob, type, sound),
       hurtPlayer: (type, amount, src) => sv().hurt(type, amount, src ?? null),
       eject: (m) => { if (g.player.vehicle === m) g.mounts.dismount(); }, riderFall: (dist) => sv().riderFall(dist),
+      blockTag: (state, tag) => !!(tagSets[tag] ??= b.stateSet(tags['minecraft:' + tag] ?? []))[state],
+      chestOpen: (x, y, z) => g.special.openCount(x, y, z) > 0,
+      // no structures yet (swamp huts would make black cats)
+      inStructure: () => false,
+      moonBrightness: () => MOON_BRIGHTNESS[Math.max(0, MOON_PHASES.indexOf(g.env.get('visual/moon_phase', 1)))],
+      // DyeColor.getMixedColor: the dye the two dyes craft into, else one of them
+      mixDyes: (a, c) => { const r = sv().recipes.craft([{ id: a + '_dye', count: 1 }, { id: c + '_dye', count: 1 }], 2, 1)?.result.id; return r?.endsWith('_dye') ? r.slice(0, -4) : Math.random() < 0.5 ? a : c; },
       explode: (source, x, y, z, radius) => this.explode({ x, y, z, radius, kind: 'mob', source, owner: source }),
       shootArrow: (owner, x, y, z, dx, dy, dz, power, uncertainty, baseDamage, effects) => { g.projectiles.shootFrom(owner, x, y, z, dx, dy, dz, power, uncertainty, baseDamage, effects); },
       playerHas: (id) => sv().effects.has(id), playerHealth: () => sv().health,
@@ -255,8 +263,9 @@ export class Mobs {
     pl.x = p.x; pl.y = p.y; pl.z = p.z; pl.eyeY = p.y + p.eyeHeight; pl.yaw = p.yaw; pl.pitch = p.pitch; pl.alive = !sv.dead; pl.creative = sv.invulnerable;
     pl.lastHurtBy = sv.lastHurtBy && (sv.lastHurtBy as Mob).alive ? (sv.lastHurtBy as Mob) : null; pl.lastHurtByStamp = sv.lastHurtByStamp;
     pl.lastHurt = sv.lastHurtMob && (sv.lastHurtMob as Mob).alive ? (sv.lastHurtMob as Mob) : null; pl.lastHurtStamp = sv.lastHurtMobStamp;
-    pl.held = sv.inv.held?.id ?? null; pl.offhand = sv.inv.items[40]?.id ?? null; pl.head = sv.inv.items[39]?.id ?? null; pl.sneaking = p.crouching; pl.height = p.height; pl.moveX = p.xxa; pl.moveZ = p.zza;
-    const range = g.simulationDistance * 16, pb = p.box();
+    pl.held = sv.inv.held?.id ?? null; pl.offhand = sv.inv.items[40]?.id ?? null; pl.head = sv.inv.items[39]?.id ?? null; pl.sneaking = p.crouching; pl.height = p.height; pl.moveX = p.xxa; pl.moveZ = p.zza; pl.sleeping = g.sleep.sleeping; pl.sleepTimer = g.sleep.counter;
+    // (a sleeping player's box is 0.2 by 0.2: LivingEntity.SLEEPING_DIMENSIONS, so a cat can lie on the bed with it)
+    const range = g.simulationDistance * 16, pb = g.sleep.sleeping ? [p.x - 0.1, p.y, p.z - 0.1, p.x + 0.1, p.y + 0.2, p.z + 0.1] : p.box();
     let removed = false;
     for (const m of this.list) {
       if (m.removed) { removed = true; continue; }
@@ -533,6 +542,11 @@ export class Mobs {
 
   // ---------------- the player's hand
   /** the mob the player looks at within reach (ProjectileUtil.getEntityHitResult): the nearest box the view ray enters */
+  /** ChestBlock.isCatSittingOnChest: a cat sits on the lid (and the chest will not open) */
+  catSittingOn(x: number, y: number, z: number): boolean {
+    for (const m of this.list) if (m instanceof Cat && m.alive && m.data.pose) { const b = m.box(); if (b[3] > x && b[0] < x + 1 && b[4] > y + 1 && b[1] < y + 2 && b[5] > z && b[2] < z + 1) return true; }
+    return false;
+  }
   pick(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, reach: number): { mob: Mob; dist: number } | null {
     let best: Mob | null = null, bd = reach; const riding = this.game.player.vehicle;
     for (const m of this.list) {
@@ -692,6 +706,12 @@ export class Mobs {
       const child = this.spawn(m.def.type, m.x, m.y, m.z, true, 0);
       if (child && !sv.creative) sv.consumeHeld();
       return !!child;
+    }
+    // Cat.mobInteract (collar, healing, taming, sitting) and Ocelot.mobInteract (trust); else breeding as for any animal
+    if (m instanceof Cat || m instanceof Ocelot) {
+      const r = m.interactWith(held?.id ?? null);
+      if (r === 'used') { if (!sv.creative) sv.consumeHeld(); return true; }
+      if (r === 'kept') return true;
     }
     // AbstractHorse.mobInteract: feeding, rearing, a chest, the inventory, a saddle or armour, else getting on
     if (m instanceof Horse) {

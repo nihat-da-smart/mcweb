@@ -166,8 +166,22 @@ export class RandomLookAroundGoal extends Goal {
   tick() { const m = this.mob; this.time--; m.lookCtl.setLookAt(m.x + this.rx, m.eyeY, m.z + this.rz); }
 }
 export class TemptGoal extends Goal {
-  private calm = 0;
-  constructor(private mob: Mob, private speed: number, private tag: string, private stopDist = 2.5) { super(); this.flags = MOVE | LOOK; }
+  private calm = 0; private px = 0; private py = 0; private pz = 0; private pRotX = 0; private pRotY = 0;
+  constructor(private mob: Mob, private speed: number, private tag: string, private stopDist = 2.5, private scare = false) { super(); this.flags = MOVE | LOOK; }
+  /** TemptGoal.canScare: a skittish animal close by gives up when the player moves or turns */
+  protected canScare(): boolean { return this.scare; }
+  canContinue() {
+    const p = this.mob.world.player;
+    if (this.canScare()) {
+      if (this.mob.distSq(p.x, p.y, p.z) < 36) {
+        if ((p.x - this.px) ** 2 + (p.y - this.py) ** 2 + (p.z - this.pz) ** 2 > Math.fround(0.01)) return false;
+        if (Math.abs(p.pitch - this.pRotX) > 5 || Math.abs(p.yaw - this.pRotY) > 5) return false;
+      } else { this.px = p.x; this.py = p.y; this.pz = p.z; }
+      this.pRotX = p.pitch; this.pRotY = p.yaw;
+    }
+    return this.canUse();
+  }
+  start() { const p = this.mob.world.player; this.px = p.x; this.py = p.y; this.pz = p.z; }
   canUse() {
     if (this.calm > 0) { this.calm--; return false; }
     const m = this.mob, p = m.world.player;

@@ -96,9 +96,19 @@ class AttackStrategy extends Goal {
 }
 /** PhantomSweepAttackGoal: straight at the target; a hit, a bump or a blow turns it back to circling */
 class SweepAttack extends Goal {
+  private scared = false; private catSearch = 0;
   constructor(private p: Phantom) { super(); this.flags = MOVE; }
   canUse() { return !!this.p.target && this.p.phase === SWOOP; }
-  canContinue() { const t = this.p.target; return !!t && t.alive && !t.creative && this.canUse(); }
+  canContinue() {
+    const p = this.p, t = p.target; if (!t || !t.alive || t.creative || !this.canUse()) return false;
+    // cats within sixteen blocks hiss and the phantom turns away
+    if (p.tickCount > this.catSearch) {
+      this.catSearch = p.tickCount + 20; const b = p.box(); let any = false;
+      for (const o of p.world.mobs) if (o.def.type === 'cat' && o.alive) { const q = o.box(); if (q[3] > b[0] - 16 && q[0] < b[3] + 16 && q[4] > b[1] - 16 && q[1] < b[4] + 16 && q[5] > b[2] - 16 && q[2] < b[5] + 16) { (o as unknown as { hiss(): void }).hiss(); any = true; } }
+      this.scared = any;
+    }
+    return !this.scared;
+  }
   stop() { this.p.target = null; this.p.phase = CIRCLE; }
   tick() {
     const p = this.p, t = p.target; if (!t) return;

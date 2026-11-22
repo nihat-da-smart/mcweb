@@ -103,6 +103,8 @@ export class MobRenderer {
     if (t === 'fox') return [baby ? 'fox_baby#main' : 'fox#main', `fox/fox${m.data.variant === 'snow' ? '_snow' : ''}${m.data.sleeping ? '_sleep' : ''}${baby ? '_baby' : ''}`];
     if (t === 'horse') return [baby ? 'horse_baby#main' : 'horse#main', `horse/horse_${m.data.coat ?? 'white'}${baby ? '_baby' : ''}`];
     if (t === 'donkey' || t === 'mule') return [baby ? t + '_baby#main' : t + '#main', `horse/${t}${baby ? '_baby' : ''}`];
+    if (t === 'cat') return [baby ? 'cat_baby#main' : 'cat#main', `cat/cat_${m.data.variant ?? 'black'}${baby ? '_baby' : ''}`];
+    if (t === 'ocelot') return [baby ? 'ocelot_baby#main' : 'ocelot#main', baby ? 'cat/ocelot_baby' : 'cat/ocelot'];
     if (t === 'polar_bear') return [baby ? 'polar_bear_baby#main' : 'polar_bear#main', baby ? 'bear/polarbear_baby' : 'bear/polarbear'];
     if (t === 'mooshroom') return [baby ? 'mooshroom_baby#main' : 'mooshroom#main', `cow/mooshroom_${m.data.variant ?? 'red'}${baby ? '_baby' : ''}`];
     if (t === 'cow') return [(v === 'temperate' ? 'cow' : v + '_cow') + (baby ? '_baby' : '') + '#main', tex];
@@ -250,6 +252,8 @@ export class MobRenderer {
     if (m.def.type === 'phantom') P.rotate(0, lerp(m.xRotO, m.xRot, partial));
     // FoxRenderer.setupRotations: a pouncing fox pitches along its leap
     if (m.def.type === 'fox' && (m.data.pouncing || m.data.faceplanted)) P.rotate(0, -lerp(m.xRotO, m.xRot, partial));
+    // CatRenderer.setupRotations: a cat lying down rolls onto its side (a little further over on a sleeping player)
+    if (m.def.type === 'cat') { const c = m as any, l = lerp(c.lieDownO, c.lieDown, partial); if (l > 0) { P.translate(0.4 * l, 0.15 * l, 0.1 * l); P.rotate(2, 90 * l); if (c.onSleeper) P.translate(0.15 * l, 0, 0); } }
     // CodRenderer, SalmonRenderer and TropicalFishRenderer.setupRotations: the body sways; on land the fish lies on its side
     if (fam === 'fish' && m.def.type !== 'pufferfish') {
       const salmon = m.def.type === 'salmon', amp = salmon && !m.inWater ? 1.3 : 1, ang = salmon && !m.inWater ? 1.7 : 1;
@@ -307,6 +311,8 @@ export class MobRenderer {
     }
     // WolfCollarLayer: the collar of a tame wolf in its dye colour
     if (m.def.type === 'wolf' && m.data.tame) part(layer, m.baby ? 'wolf/wolf_collar_baby' : 'wolf/wolf_collar', DYE[m.data.collar ?? 'red'] ?? 0xffffff);
+    // CatCollarLayer: a tame cat's collar on its own, slightly larger model
+    if (m.def.type === 'cat' && m.data.tame) part(m.baby ? 'cat_baby#collar' : 'cat#collar', m.baby ? 'cat/cat_collar_baby' : 'cat/cat_collar', DYE[m.data.collar ?? 'red'] ?? 0xffffff);
     // HorseMarkingLayer: white or black markings over the coat; SimpleEquipmentLayer: the horse armour (HORSE_BODY, a leather
     // one in its colour with the undyed overlay), then the saddle (HORSE_SADDLE, DONKEY_SADDLE, MULE_SADDLE) with reins when ridden
     if (fam === 'equine') {

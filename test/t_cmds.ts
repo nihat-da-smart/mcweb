@@ -59,7 +59,7 @@ if (mode === 'gen') {
   const gameData = JSON.parse(fs.readFileSync('public/gamedata.json', 'utf8')), itemData = new ItemData(JSON.parse(fs.readFileSync('public/itemdata.json', 'utf8')));
   const game: any = {
     blocks, info, sim, worldgen: data, itemData, mode: 'none', world: { getState: (x: number, y: number, z: number) => store.get(x, y, z), markUnsaved() {} },
-    sounds: { play() {} }, recordEvent() {}, effects: { spawn() {} }, projectiles: { prime: () => true, dispenseArrow() {} }, mobs: { list: [] }, itemUse: { pourAt: () => false, scoopAt: () => null, growAt: () => false, eggType: () => null },
+    sounds: { play() {} }, recordEvent() {}, effects: { spawn() {} }, projectiles: { prime: () => true, dispenseArrow() {} }, mobs: { list: [], catSittingOn: () => false }, itemUse: { pourAt: () => false, scoopAt: () => null, growAt: () => false, eggType: () => null },
     survival: { items: new Items(itemData, gameData.itemTags), entities: { items: [], spawn() {} }, gameData, giveXp() {} },
   };
   bes = game.survival.blockEntities = new BlockEntities(game); const transfer: Transfer = (game.survival.transfer = new Transfer(game));

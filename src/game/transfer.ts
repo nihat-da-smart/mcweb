@@ -36,8 +36,10 @@ export class Transfer {
   private get bes() { return this.game.survival.blockEntities; }
   private flatSlots(n: number): number[] { return (this.flat[n] ??= Array.from({ length: n }, (_, i) => i)); }
 
-  /** ChestBlock.isChestBlockedAt: a block that conducts redstone sits on the lid */
-  private chestBlocked(x: number, y: number, z: number): boolean { const g = this.game; return (g.info.flags[g.world.getState(x, y + 1, z)] & F.CONDUCTOR) !== 0; }
+  /** ChestBlock.isChestBlockedAt: a block that conducts redstone sits on the lid, or a cat sits on it */
+  private chestBlocked(x: number, y: number, z: number): boolean { const g = this.game; return (g.info.flags[g.world.getState(x, y + 1, z)] & F.CONDUCTOR) !== 0 || g.mobs.catSittingOn(x, y, z); }
+  /** ChestBlock.getMenuProvider: a blocked chest (either half of a double one) does not open */
+  chestWontOpen(x: number, y: number, z: number): boolean { return this.containerAt(x, y, z, false) === null && this.containerAt(x, y, z, true) !== null; }
   /**
    * HopperBlockEntity.getContainerAt for blocks: the container of the block at a position, both halves of a double chest
    * as one (the right half first). `ignoreBlocked` false is what comparators use: a chest that cannot open reads as nothing.

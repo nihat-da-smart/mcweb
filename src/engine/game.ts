@@ -642,6 +642,7 @@ export class Game {
     if (is('CraftingTableBlock')) screen = new CraftingScreen(this);
     else if (is('ChestBlock') || is('BarrelBlock') || is('EnderChestBlock')) {
       const barrel = is('BarrelBlock'), ender = is('EnderChestBlock');
+      if (is('ChestBlock') && sv.transfer.chestWontOpen(x, y, z)) return;
       const be = ender ? null : bes.ensure(x, y, z); if (!ender && !be) return;
       const lists = [ender ? { items: sv.enderItems, changed: () => {} } : { items: be!.items!, changed: () => bes.changed(be!) }];
       let title = a.tr(barrel ? 'container.barrel' : ender ? 'container.enderchest' : 'container.chest');

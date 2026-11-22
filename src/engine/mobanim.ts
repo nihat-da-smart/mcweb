@@ -258,3 +258,50 @@ export function equine(root: ModelPart, c: AnimCtx) {
   if (lc) lc.visible = !!m.data.chest; if (rc) rc.visible = !!m.data.chest;
   for (const n of ['left_saddle_line', 'right_saddle_line']) { const r = hp.children.get(n); if (r) r.visible = !!m.ridden; }
 }
+/**
+ * AdultFelineModel and BabyFelineModel.setupAnim (cats and ocelots): crouched with the tail low when creeping up, the tail
+ * straight out when sprinting, the walk and the sprint, sitting, a cat lying on its side and settling with its head raised
+ */
+export function feline(root: ModelPart, c: AnimCtx) {
+  const m = c.m as any, k = (n: string) => kid(root, n);
+  const head = k('head'), body = k('body'), t1 = k('tail1'), t2 = k('tail2'), lh = k('left_hind_leg'), rh = k('right_hind_leg'), lf = k('left_front_leg'), rf = k('right_front_leg');
+  if (!head || !body || !t1 || !t2 || !lh || !rh || !lf || !rf) return;
+  const baby = c.m.baby, as = baby ? 0.5 : 1, crouch = !!m.data.crouch, sprint = !!m.sprinting, sit = !!m.data.pose;
+  const at = (a: number, b: number) => (a ?? 0) + ((b ?? 0) - (a ?? 0)) * c.partial, mix = (d: number, a: number, b: number) => a + d * (b - a);
+  const lie = at(m.lieDownO, m.lieDown), lieT = at(m.lieTailO, m.lieTail), relax = at(m.relaxO, m.relax);
+  if (crouch) { body.y += 1 * as; head.y += 2 * as; t1.y += 1 * as; t2.y += -4 * as; t2.z += 2 * as; t1.xRot = Math.PI / 2; t2.xRot = Math.PI / 2; }
+  else if (sprint) { t2.y = t1.y; t2.z += 2 * as; t1.xRot = Math.PI / 2; t2.xRot = Math.PI / 2; }
+  head.xRot = c.headPitch * RAD; head.yRot = c.headYaw * RAD;
+  if (!sit) {
+    if (!baby) body.xRot = Math.PI / 2;
+    const p = c.pos, s = c.speed;
+    if (sprint) {
+      lh.xRot = Math.cos(p * 0.6662) * s; rh.xRot = Math.cos(p * 0.6662 + 0.3) * s; lf.xRot = Math.cos(p * 0.6662 + Math.PI + 0.3) * s; rf.xRot = Math.cos(p * 0.6662 + Math.PI) * s;
+      t2.xRot = 1.7278761 + (Math.PI / 10) * Math.cos(p) * s;
+    } else {
+      lh.xRot = Math.cos(p * 0.6662) * s; rh.xRot = Math.cos(p * 0.6662 + Math.PI) * s; lf.xRot = Math.cos(p * 0.6662 + Math.PI) * s; rf.xRot = Math.cos(p * 0.6662) * s;
+      t2.xRot = 1.7278761 + (crouch ? 0.47123894 : Math.PI / 4) * Math.cos(p) * s;
+    }
+  } else if (baby) {
+    body.xRot += -0.43633232; body.y += 1.25; head.z += 0.75; t1.xRot += 0.5454154; t1.y += 4; t1.z -= 0.9; lh.z -= 0.9; rh.z -= 0.9;
+  } else {
+    body.xRot = Math.PI / 4; body.y += -4 * as; body.z += 5 * as; head.y += -3.3 * as; head.z += 1 * as;
+    t1.y += 8 * as; t1.z += -2 * as; t2.y += 2 * as; t2.z += -0.8 * as; t1.xRot = 1.7278761; t2.xRot = 2.670354;
+    lf.xRot = -Math.PI / 20; lf.y += 2 * as; lf.z -= 2 * as; rf.xRot = -Math.PI / 20; rf.y += 2 * as; rf.z -= 2 * as;
+    lh.xRot = -Math.PI / 2; lh.y += 3 * as; lh.z -= 4 * as; rh.xRot = -Math.PI / 2; rh.y += 3 * as; rh.z -= 4 * as;
+  }
+  if (lie > 0) {
+    if (!baby) {
+      head.zRot = mix(lie, head.zRot, -1.2707963); head.yRot = mix(lie, head.yRot, 1.2707963);
+      lf.xRot = -1.2707963; rf.xRot = -0.47079635; rf.zRot = -0.2; rf.x += as; lh.xRot = -0.4; rh.xRot = 0.5; rh.zRot = -0.5; rh.x += 0.8 * as; rh.y += 2 * as;
+      t1.xRot = mix(lieT, t1.xRot, 0.8); t2.xRot = mix(lieT, t2.xRot, -0.4);
+    } else {
+      body.x++; head.xRot = mix(lie, head.xRot, Math.PI / 18); head.zRot = mix(lie, head.zRot, (-Math.PI * 5) / 12); head.x += 1.5; head.y += 0.75; head.z -= 0.5;
+      rf.xRot = -Math.PI / 4; rf.x += 3.5; rf.y -= 0.5; lf.xRot = -Math.PI / 2; lf.x += 1.5; lf.y--; lf.z -= 2;
+      rh.xRot = (Math.PI * 2) / 9; rh.yRot = Math.PI / 9; rh.zRot = -Math.PI / 9; rh.x += 2.5; rh.y -= 0.25; rh.z += 0.5; lh.x += 1.5; lh.z--;
+      t1.xRot = t1.xRot + mix(lieT, t1.xRot, -Math.PI / 6); t1.yRot = t1.yRot + mix(lieT, t1.yRot, 0); t1.zRot = t1.zRot + mix(lieT, t1.zRot, -Math.PI / 18);
+      t1.x++; t1.y += 0.5; t1.z -= 0.25;
+    }
+  }
+  if (relax > 0) head.xRot = mix(relax, head.xRot, -0.58177644);
+}
