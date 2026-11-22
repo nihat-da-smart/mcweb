@@ -27,7 +27,9 @@ export interface Target {
   readonly alive: boolean; readonly creative: boolean; readonly sneaking: boolean; readonly isPlayer: boolean;
 }
 /** the player as mobs see it */
-export interface PlayerRef extends Target { eyeY: number; width: number; height: number; yaw: number; pitch: number; alive: boolean; creative: boolean; sneaking: boolean; held: string | null; offhand: string | null; isPlayer: true; /** what it wears on its head */ head: string | null; }
+export interface PlayerRef extends Target { eyeY: number; width: number; height: number; yaw: number; pitch: number; alive: boolean; creative: boolean; sneaking: boolean; held: string | null; offhand: string | null; isPlayer: true; /** what it wears on its head */ head: string | null;
+  /** LivingEntity.getLastHurtByMob and getLastHurtMob with their timestamps (what tame animals take up) */
+  lastHurtBy: Target | null; lastHurtByStamp: number; lastHurt: Target | null; lastHurtStamp: number; }
 /** DamageSource: who is behind a blow and where it came from */
 export interface HurtSource {
   /** the living cause (DamageSource.getEntity) */
@@ -49,6 +51,10 @@ export interface MobWorld extends PathLevel {
   thundering(): boolean;
   /** the game rule mob_griefing */
   mobGriefing(): boolean;
+  /** Level.setBlock (with block updates); Level.destroyBlock (with its drops, the sound and the fragments); level event 2001 alone */
+  /** the biome at a block, without the namespace */
+  biomeAt(x: number, y: number, z: number): string;
+  setBlock(x: number, y: number, z: number, state: number): void; destroyBlock(x: number, y: number, z: number, drop: boolean): void; breakEffect(x: number, y: number, z: number, state: number): void;
   /** Heightmap MOTION_BLOCKING at a column: the first free y */
   heightAt(x: number, z: number): number;
   /** a straight line from a point to the middle of a block meets nothing before that block */
@@ -113,6 +119,12 @@ export interface SpawnCheck {
 export interface MobDef {
   /** effects it cannot get (Spider and Parched canBeAffected) */
   immuneTo?: string[];
+  /** Animal.getWalkTargetValue: the block it likes best to stand on (grass when unset; mycelium for mooshrooms) */
+  homeBlock?: string;
+  /** Animal.canMate: whether two in love may pair (tame wolves only) */
+  canMate?(a: Mob, b: Mob): boolean;
+  /** Animal.getBreedOffspring: what a young one takes from its parents (and the place it is born) */
+  breed?(child: Mob, parent: Mob, partner: Mob, biome: string): void;
   type: string; width: number; height: number; eye: number; babyWidth: number; babyHeight: number; babyEye: number;
   maxHealth: number; speed: number; stepHeight?: number; soundVolume?: number; fallImmune?: boolean; ambientInterval?: number;
   /** MobCategory: monsters despawn and count against their own cap */
@@ -294,6 +306,8 @@ export class Mob implements PathMob, Target {
   setSpeed(s: number) { this.speed = s; this.zza = s; }
   isPanicking(): boolean { return this.data.panic === true; }
   /** Sensing.hasLineOfSight: eyes to eyes through collision shapes */
+  /** Level.noCollision for a box of this mob (blocks only) */
+  noCollisionAt(b: number[]): boolean { return noCollision(this.world, this.world.blocks, this.world.info, b); }
   canSee(x: number, y: number, z: number): boolean { return clearLine(this.world, this.world.info, this.x, this.eyeY, this.z, x, y, z); }
   /** PathfinderMob.getWalkTargetValue of Animal: grass is best, otherwise brighter is better */
   walkTargetValue(x: number, y: number, z: number): number {
@@ -303,7 +317,7 @@ export class Mob implements PathMob, Target {
     if (this.def.monster) return -cost;
     // PathfinderMob.getWalkTargetValue: water animals have no preference
     if (this.def.waterAnimal) return 0;
-    return w.blocks.name(w.getState(x, y - 1, z)) === 'grass_block' ? 10 : cost;
+    return w.blocks.name(w.getState(x, y - 1, z)) === (this.def.homeBlock ?? 'grass_block') ? 10 : cost;
   }
   playSound(name: string | undefined, volume = this.def.soundVolume ?? 1, pitch = this.voicePitch()) { this.world.sound(name, this.x, this.y, this.z, volume, pitch); }
   soundOf(kind: 'ambient' | 'hurt' | 'death'): string | undefined { return this.def.sound ? this.def.sound(this, kind) : this.def.sounds[kind]; }
@@ -457,9 +471,11 @@ export class Mob implements PathMob, Target {
   fluidJumpThreshold(): number { return this.eyeHeight < 0.4 ? 0 : 0.4; }
   protected jumpFromGround() {
     const here = this.blockDataAt(Math.floor(this.x), Math.floor(this.y), Math.floor(this.z)).jump, jf = here === 1 ? this.blockDataAt(Math.floor(this.x), Math.floor(this.y - 0.500001), Math.floor(this.z)).jump : here;
-    const jp = f(f(0.42) * jf); if (jp <= 1.0e-5) return;
+    const jp = f(f(f(0.42) * f(this.jumpMultiplier())) * jf); if (jp <= 1.0e-5) return;
     this.vy = Math.max(jp, this.vy);
   }
+  /** LivingEntity.getJumpPower(multiplier): kinds that jump higher or lower than the jump strength */
+  protected jumpMultiplier(): number { return 1; }
 
   // ---------------- damage
   /** LivingEntity.hurtServer: false when nothing happened (dead, the cooldown of an earlier and harder blow) */
@@ -645,9 +661,14 @@ export class Mob implements PathMob, Target {
     this.noActionTime++;
     if ((this.tickCount + this.id) % 2 !== 0 && this.tickCount > 1) { this.targets.tickRunning(false); this.goals.tickRunning(false); } else { this.targets.tick(); this.goals.tick(); }
     this.nav.tick();
+    this.customServerAiStep();
     this.moveCtl.tick(); this.lookCtl.tick();
-    this.jumping = this.jumpNext; this.jumpNext = false;
+    this.jumpControlTick();
   }
+  /** Mob.customServerAiStep: work of a kind between the navigation and the controls */
+  protected customServerAiStep() {}
+  /** JumpControl.tick: a jump asked for in this tick happens */
+  protected jumpControlTick() { this.jumping = this.jumpNext; this.jumpNext = false; }
   /** LivingEntity.pushEntities / Entity.push: overlapping mobs drift apart, and push against the player */
   protected pushEntities() {
     const b = this.box(), w = this.world;

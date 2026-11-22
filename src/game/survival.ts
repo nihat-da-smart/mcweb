@@ -341,6 +341,8 @@ export class Survival {
    * Player.hurtServer and LivingEntity.hurtServer: blocking, the damage cooldown, armour, knockback, death.
    * `src` says who is behind the damage and where it came from.
    */
+  /** LivingEntity.lastHurtByMob and lastHurtMob with the game time they were set (for tame animals) */
+  lastHurtBy: unknown = null; lastHurtByStamp = 0; lastHurtMob: unknown = null; lastHurtMobStamp = 0;
   hurt(type: keyof typeof DAMAGE | string, amount: number, src: HurtSource | null = null): boolean {
     const d = DAMAGE[type] ?? DAMAGE.generic, g = this.game, rules = g.rules, p = g.player;
     // Player.isInvulnerableTo: the game rules that switch off drowning, falling and fire damage
@@ -353,6 +355,8 @@ export class Survival {
     if (immune || this.dead || this.health <= 0 || !(amount > 0)) return false;
     const blockedAmount = this.applyBlocking(type, amount, src), blocked = blockedAmount > 0;
     amount -= blockedAmount;
+    // LivingEntity.setLastHurtByMob: whoever is behind the blow
+    if (src?.by && !src.by.isPlayer) { this.lastHurtBy = src.by; this.lastHurtByStamp = g.gameTime; }
     let full = true;
     if (this.invulnerableTime > 10) {
       if (amount <= this.lastHurt) return false;

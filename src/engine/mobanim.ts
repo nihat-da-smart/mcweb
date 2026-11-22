@@ -44,6 +44,38 @@ export function witch(root: ModelPart, c: AnimCtx) {
   if (c.m.hand) { nose.x = 0; nose.y = 1; nose.z = -1.5; nose.xRot = -0.9; }
 }
 
+/** WolfModel.setupAnim (AdultWolfModel, BabyWolfModel): the walk, sitting down, shaking off water, the begging head tilt, the tail */
+export function wolf(root: ModelPart, c: AnimCtx) {
+  const m = c.m as any, baby = c.m.baby, k = (n: string) => kid(root, n), head = k('head'), body = k('body'), tail = k('tail'), rh = k('right_hind_leg'), lh = k('left_hind_leg'), rf = k('right_front_leg'), lf = k('left_front_leg');
+  if (!head || !body || !tail || !rh || !lh || !rf || !lf) return;
+  const pos = c.pos, sp = c.speed, shake = m.shakeAnimO + (m.shakeAnim - m.shakeAnimO) * c.partial, age = baby ? 0.5 : 1, angry = m.angry;
+  // WolfRenderState.getBodyRollAngle
+  const roll = (o: number) => { let t = (shake + o) / 1.8; t = t < 0 ? 0 : t > 1 ? 1 : t; return Math.sin(t * Math.PI) * Math.sin(t * Math.PI * 11) * 0.15 * Math.PI; };
+  const headRoll = (m.interestedAngleO + (m.interestedAngle - m.interestedAngleO) * c.partial) * 0.15 * Math.PI;
+  tail.yRot = angry ? 0 : Math.cos(pos * 0.6662) * 1.4 * sp;
+  if (c.m.data.pose) {
+    body.y += 4 * age; body.z -= 2 * age; body.xRot = Math.PI / 4; tail.y += 9 * age; tail.z -= 2 * age;
+    rh.y += 6.7 * age; rh.z -= 5 * age; rh.xRot = (Math.PI * 3) / 2; lh.y += 6.7 * age; lh.z -= 5 * age; lh.xRot = (Math.PI * 3) / 2;
+    rf.xRot = 5.811947; rf.x += 0.01 * age; rf.y += 1 * age; lf.xRot = 5.811947; lf.x -= 0.01 * age; lf.y += 1 * age;
+    if (baby) body.xRot -= Math.PI / 2;
+    else { const ub = k('upper_body'); if (ub) { ub.y += 2; ub.xRot = (Math.PI * 2) / 5; ub.yRot = 0; } }
+  } else {
+    rh.xRot = Math.cos(pos * 0.6662) * 1.4 * sp; lh.xRot = Math.cos(pos * 0.6662 + Math.PI) * 1.4 * sp; rf.xRot = Math.cos(pos * 0.6662 + Math.PI) * 1.4 * sp; lf.xRot = Math.cos(pos * 0.6662) * 1.4 * sp;
+  }
+  body.zRot = roll(-0.16);
+  if (baby) { head.zRot = headRoll + roll(0); tail.zRot = roll(-0.2); }
+  else { const rhd = kid(head, 'real_head'), ub = k('upper_body'), rt = kid(tail, 'real_tail'); if (rhd) rhd.zRot = headRoll + roll(0); if (ub) ub.zRot = roll(-0.08); if (rt) rt.zRot = roll(-0.2); }
+  head.xRot = c.headPitch * RAD; head.yRot = c.headYaw * RAD;
+  tail.xRot = m.tailAngle();
+}
+/** RabbitModel.setupAnim: the head follows the look unless it is tilting; the hop and the idle head tilt */
+export function rabbit(root: ModelPart, c: AnimCtx) {
+  const m = c.m, head = kid(root, 'body') && kid(kid(root, 'body')!, 'head'), pre = m.baby ? 'BabyRabbitAnimation.' : 'RabbitAnimation.';
+  const hop = since(m.data.hop, c.age), tilt = since(m.data.tilt, c.age);
+  if (tilt === null && head) { head.yRot = c.headYaw * RAD; head.xRot = c.headPitch * RAD; }
+  if (hop !== null) keyframes(root, pre + 'HOP', hop);
+  if (tilt !== null) keyframes(root, pre + 'IDLE_HEAD_TILT', tilt);
+}
 /** SquidModel.setupAnim: all eight tentacles at the angle of the stroke */
 export function squid(root: ModelPart, c: AnimCtx) {
   const s = c.m as any, a = s.oldTentacleAngle + (s.tentacleAngle - s.oldTentacleAngle) * c.partial;

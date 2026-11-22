@@ -186,6 +186,15 @@ Ported from the game code and data, checked with small test worlds and by eye:
   suffocate on land, and spawn in the waters the game puts them in. A water bucket scoops a fish up and pours it
   out again with its size and colours (dispensers pour them too). Swimming mobs path find through water as in the
   game
+- rabbits in the colours of their biome (white in the snow, gold in the desert) that get about in hops, flee from
+  you, wolves and monsters, breed on carrots and dandelions and nibble ripe carrot farms down
+- wolves in packs, in the nine colours their biomes give them and seven voices: they hunt sheep, rabbits, foxes and
+  skeletons (skeletons keep away from them), turn angry with red eyes on whoever hurts one of the pack, beg with a
+  tilted head when you hold their food, and shake themselves dry. A bone tames one now and then: tame wolves wear a
+  collar you can dye, sit and stand when you use them, follow you (and teleport when left behind), fight whatever
+  hurts you or whatever you hit, heal on meat and breed with each other
+- mooshrooms on the mushroom fields: a bowl fills with mushroom stew, a bucket with milk, shears take five
+  mushrooms and leave a plain cow, lightning turns a red one brown and back; calves take after their parents
 - status effects: the game's 30-odd effects with their own rules (poison, wither, regeneration, absorption,
   resistance, speed, slowness, jump boost, levitation, slow falling, haste, mining fatigue, strength,
   weakness, water breathing, fire resistance, health boost and the rest), the `/effect` command, effect icons
@@ -299,7 +308,7 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 
 ## Not there yet
 
-- the other mobs: villagers, golems, horses, wolves, foxes, dolphins, axolotls and the rest of the animals.
+- the other mobs: villagers, golems, horses, foxes, dolphins, axolotls and the rest of the animals.
   Where the game would spawn one of those, nothing appears
 - the rest of combat: crossbows, tridents, maces and spears as weapons of their own (they hit like plain
   melee weapons), tipped and spectral arrow effects, arrows sticking out of bodies, totems, enchantments,

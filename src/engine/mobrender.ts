@@ -67,6 +67,8 @@ export class MobRenderer {
   block: ((P: Pose, state: number, light: number) => void) | null = null;
   /** draws an item the way it lies on the ground into a pose (CrossedArmsItemLayer), set by the game; `color` tints a potion */
   ground: ((P: Pose, id: string, light: number, color: number) => void) | null = null;
+  /** the state id of a block by name (the mooshroom's mushrooms), set by the game */
+  blockId: ((name: string) => number) | null = null;
   /** the in-use look of an item after some ticks of use (-1: as ever) */
   usingVariant: (id: string, ticks: number) => number = () => -1;
   constructor(private models: ModelSet) {}
@@ -87,6 +89,8 @@ export class MobRenderer {
     if (t === 'witch') return ['witch#main', 'witch/witch'];
     if (t === 'squid' || t === 'glow_squid') return baby ? [t + '_baby#main', `squid/${t}_baby`] : [t + '#main', 'squid/' + t];
     if (t === 'cod') return ['cod#main', 'fish/cod'];
+    if (t === 'wolf') { const v = m.data.variant ?? 'pale', st = m.data.tame ? '_tame' : (m as any).angry ? '_angry' : ''; return [baby ? 'wolf_baby#main' : 'wolf#main', `wolf/wolf${v === 'pale' ? '' : '_' + v}${st}${baby ? '_baby' : ''}`]; }
+    if (t === 'rabbit') return [baby ? 'rabbit_baby#main' : 'rabbit#main', `rabbit/rabbit_${m.data.variant ?? 'brown'}${baby ? '_baby' : ''}`];
     if (t === 'salmon') { const s = m.data.variant; return [s === 'small' ? 'salmon_small#main' : s === 'large' ? 'salmon_large#main' : 'salmon#main', 'fish/salmon']; }
     if (t === 'tropical_fish') { const big = tropicalLarge(m); return [big ? 'tropical_fish_large#main' : 'tropical_fish_small#main', big ? 'fish/tropical_b' : 'fish/tropical_a']; }
     if (t === 'pufferfish') { const s = m.data.puff ?? 0; return [s === 0 ? 'pufferfish_small#main' : s === 1 ? 'pufferfish_medium#main' : 'pufferfish_big#main', 'fish/pufferfish']; }
@@ -94,6 +98,7 @@ export class MobRenderer {
     if (t === 'spider') return ['spider#main', 'spider/spider'];
     const tex = `${t}/${t}_${v}${baby ? '_baby' : ''}`;
     if (t === 'pig') return [baby ? 'pig_baby#main' : v === 'cold' ? 'cold_pig#main' : 'pig#main', tex];
+    if (t === 'mooshroom') return [baby ? 'mooshroom_baby#main' : 'mooshroom#main', `cow/mooshroom_${m.data.variant ?? 'red'}${baby ? '_baby' : ''}`];
     if (t === 'cow') return [(v === 'temperate' ? 'cow' : v + '_cow') + (baby ? '_baby' : '') + '#main', tex];
     return [baby ? 'chicken_baby#main' : v === 'cold' ? 'cold_chicken#main' : 'chicken#main', tex];
   }
@@ -269,7 +274,19 @@ export class MobRenderer {
       s.r = ((color >> 16) & 255) / 255; s.g = ((color >> 8) & 255) / 255; s.b = (color & 255) / 255;
       root.render(P, s); s.flat = false;
     };
-    part(layer, tex, m.def.type === 'tropical_fish' ? DYE[m.data.base] ?? 0xffffff : 0xffffff);
+    // WolfRenderer.getModelTint: a wet wolf is darker
+    const wet = m.def.type === 'wolf' ? (m as any).wetShade(partial) as number : 1, wetTint = Math.round(wet * 255) * 0x10101;
+    part(layer, tex, m.def.type === 'tropical_fish' ? DYE[m.data.base] ?? 0xffffff : m.def.type === 'wolf' ? wetTint : 0xffffff);
+    // MushroomCowMushroomLayer: two mushrooms on its back and one on its head
+    if (m.def.type === 'mooshroom' && !m.baby && this.block && this.blockId) {
+      const st = this.blockId(m.data.variant === 'brown' ? 'brown_mushroom' : 'red_mushroom'), head = M.get(layer).children.get('head');
+      const one = (pre: () => void) => { P.push(); pre(); P.scale(-1, -1, 1); P.translate(-0.5, -0.5, -0.5); this.block!(P, st, light); P.pop(); };
+      one(() => { P.translate(0.2, -0.35, 0.5); P.rotate(1, -48); });
+      one(() => { P.translate(0.2, -0.35, 0.5); P.rotate(1, 42); P.translate(0.1, 0, -0.6); P.rotate(1, -48); });
+      if (head) one(() => { head.transform(P); P.translate(0, -0.7, -0.2); P.rotate(1, -78); });
+    }
+    // WolfCollarLayer: the collar of a tame wolf in its dye colour
+    if (m.def.type === 'wolf' && m.data.tame) part(layer, m.baby ? 'wolf/wolf_collar_baby' : 'wolf/wolf_collar', DYE[m.data.collar ?? 'red'] ?? 0xffffff);
     // TropicalFishPatternLayer: the pattern in its own colour over the base
     if (m.def.type === 'tropical_fish') { const big = tropicalLarge(m), i = TROPICAL_PATTERNS.findIndex((q) => q[0] === m.data.pattern); part(big ? 'tropical_fish_large#pattern' : 'tropical_fish_small#pattern', `fish/tropical_${big ? 'b' : 'a'}_pattern_${(i < 0 ? 0 : TROPICAL_PATTERNS[i][2]) + 1}`, DYE[m.data.patternColor] ?? 0xffffff); }
     // ItemInHandLayer: what a humanoid mob carries, in the pose of its right arm (HumanoidModel.translateToHand; the thin

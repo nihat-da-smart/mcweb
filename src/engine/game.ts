@@ -566,6 +566,7 @@ export class Game {
     // what mobs carry is drawn with the item models of the hand renderer
     this.mobRenderer.held = (P, id, left, light, variant) => this.hand.emitHeld(P, this.effects.solid, this.special.batches, id, left, light, variant);
     this.mobRenderer.usingVariant = (id, ticks) => this.hand.usingVariant(id, ticks);
+    this.mobRenderer.blockId = (n) => this.blocks.id(n);
     this.mobRenderer.ground = (P, id, light, color) => this.hand.emitGround(P, this.effects.solid, id, light, color);
     this.mobRenderer.block = (P, st, light) => this.effects.blockPosed(st, P.m, light, this.special.batches.get('#atlas', CULL, 0));
     world.packTicks = (c) => sim.packTicks(c.cx, c.cz);

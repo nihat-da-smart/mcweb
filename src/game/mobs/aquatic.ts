@@ -1,7 +1,7 @@
 // Water animals: squid and glow squid (Squid, GlowSquid, AgeableWaterCreature) and the fish (WaterAnimal, AbstractFish,
 // AbstractSchoolingFish, Cod, Salmon, TropicalFish, Pufferfish), with their goals, movement and spawn rules.
 import { Mob, MobDef, MobWorld, SpawnCheck, Target } from './entity';
-import { Goal, MOVE, PanicGoal, RandomStrollGoal, defaultRandomPos, defaultPosAway } from './goals';
+import { Goal, PanicGoal, RandomStrollGoal, AvoidEntityGoal, defaultRandomPos } from './goals';
 import { MoveControl } from './nav';
 import { PT } from './path';
 import { F } from '../../shared/stateinfo';
@@ -234,27 +234,6 @@ class FishSwimGoal extends RandomStrollGoal {
     return p;
   }
 }
-/** AvoidEntityGoal for players: off along a path away from one it can see within eight blocks, faster when it is close */
-class AvoidPlayerGoal extends Goal {
-  private path: ReturnType<Mob['nav']['createPath']> = null;
-  constructor(private mob: Mob, private maxDist: number, private walk: number, private sprint: number) { super(); this.flags = MOVE; }
-  canUse() {
-    const m = this.mob, p = m.world.player;
-    // TargetingConditions.forCombat: a player that can be an enemy, within range (less when sneaking), in sight
-    if (!p.alive || p.creative) return false;
-    const range = Math.max(this.maxDist * (p.sneaking ? 0.8 : 1), 2);
-    if (Math.abs(p.x - m.x) > this.maxDist + m.width || Math.abs(p.y - m.y) > 3 + m.height || Math.abs(p.z - m.z) > this.maxDist + m.width) return false;
-    if (m.distSq(p.x, p.y, p.z) > range * range || !m.canSee(p.x, p.eyeY, p.z)) return false;
-    const pos = defaultPosAway(m, 16, 7, p.x, p.z); if (!pos) return false;
-    const dp = (pos[0] - p.x) ** 2 + (pos[1] - p.y) ** 2 + (pos[2] - p.z) ** 2;
-    if (dp < (m.x - p.x) ** 2 + (m.y - p.y) ** 2 + (m.z - p.z) ** 2) return false;
-    this.path = m.nav.createPath(pos[0], pos[1], pos[2], 0);
-    return !!this.path;
-  }
-  canContinue() { return !this.mob.nav.isDone(); }
-  start() { this.mob.nav.moveToPath(this.path, this.walk); }
-  tick() { const m = this.mob, p = m.world.player; m.nav.speedModifier = m.distSq(p.x, p.y, p.z) < 49 ? this.sprint : this.walk; }
-}
 /** FollowFlockLeaderGoal: a fish without a school now and then joins (or starts) one within eight blocks */
 class FollowFlockLeaderGoal extends Goal {
   private recalc = 0; private nextStart: number;
@@ -327,7 +306,7 @@ export function aquatic(): Record<string, MobDef> {
     create: (wd, d) => new Fish(wd, d), spawnRule: surfaceWater,
     goals: (m) => {
       const fi = m as Fish;
-      m.goals.add(0, new PanicGoal(m, 1.25)); m.goals.add(2, new AvoidPlayerGoal(m, 8, 1.6, 1.4)); m.goals.add(4, new FishSwimGoal(fi));
+      m.goals.add(0, new PanicGoal(m, 1.25)); m.goals.add(2, new AvoidEntityGoal(m, { player: true }, 8, 1.6, 1.4)); m.goals.add(4, new FishSwimGoal(fi));
       if (fi.schooling) m.goals.add(5, new FollowFlockLeaderGoal(fi));
       if (type === 'pufferfish') m.goals.add(1, new PuffGoal(fi));
     },

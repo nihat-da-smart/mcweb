@@ -207,7 +207,7 @@ export class BreedGoal extends Goal {
     const m = this.mob; if (m.inLove <= 0) return false;
     let best: Mob | null = null, bd = Infinity;
     for (const o of m.world.mobs) {
-      if (o === m || o.def !== m.def || !o.alive || o.inLove <= 0 || o.isPanicking()) continue;
+      if (o === m || o.def !== m.def || !o.alive || o.inLove <= 0 || o.isPanicking() || (m.def.canMate && !m.def.canMate(m, o))) continue;
       if (Math.abs(o.x - m.x) > 8 + m.width || Math.abs(o.z - m.z) > 8 + m.width || Math.abs(o.y - m.y) > 8 + m.height) continue;
       const d = m.distSq(o.x, o.y, o.z); if (d < bd) { bd = d; best = o; }
     }
@@ -222,6 +222,7 @@ export class BreedGoal extends Goal {
     if (++this.loveTime >= this.delay(60) && m.distSq(p.x, p.y, p.z) < 9) {
       // Animal.spawnChildFromBreeding
       const child = m.world.spawn(m.def.type, m.x, m.y, m.z, true);
+      if (child && m.def.breed) m.def.breed(child, m, p, m.world.biomeAt(Math.floor(m.x), Math.floor(m.y), Math.floor(m.z)));
       if (child) { m.age = 6000; p.age = 6000; m.inLove = 0; p.inLove = 0; m.world.giveXp(m.rnd.int(7) + 1); }
     }
   }
@@ -229,7 +230,8 @@ export class BreedGoal extends Goal {
 
 // ---------------- hostile goals
 /** LivingEntity.canAttack: alive, in the world, and not a player who takes no damage */
-const canAttack = (mob: Mob, t: Target | null): t is Target => !!t && t !== mob && t.alive && !t.creative;
+// (TamableAnimal.canAttack: a tame animal never turns on its owner, the player)
+const canAttack = (mob: Mob, t: Target | null): t is Target => !!t && t !== mob && t.alive && !t.creative && !(t.isPlayer && mob.data.tame);
 /** TargetingConditions.forCombat: a living survival player within the follow range (sneaking shortens it), in sight if asked */
 function attackable(mob: Mob, mustSee: boolean): boolean {
   const p = mob.world.player;
@@ -272,7 +274,8 @@ export class HurtByTargetGoal extends TargetGoal {
       // alertOthers: every mob of the same kind within the follow range (ten blocks up and down) that is after nobody
       const r = m.followRange;
       for (const o of m.world.mobs) {
-        if (o === m || o.def !== m.def || !o.alive || o.target || o === m.target) continue;
+        // (a tame animal only rallies those of the same owner: TamableAnimal)
+        if (o === m || o.def !== m.def || !o.alive || o.target || o === m.target || !!o.data.tame !== !!m.data.tame) continue;
         if (o.x + o.width / 2 <= m.x - r || o.x - o.width / 2 >= m.x + 1 + r || o.z + o.width / 2 <= m.z - r || o.z - o.width / 2 >= m.z + 1 + r || o.y + o.height <= m.y - 10 || o.y >= m.y + 11) continue;
         o.target = m.target;
       }
@@ -430,3 +433,149 @@ export class FleeSunGoal extends Goal {
   canContinue() { return !this.mob.nav.isDone(); }
   start() { this.mob.nav.moveTo(this.pos[0], this.pos[1], this.pos[2], this.speed); }
 }
+
+// ---------------- avoiding and moving to blocks
+/**
+ * AvoidEntityGoal: off along a path away from the nearest thing to avoid (the player, and mobs a test picks) that it can see
+ * within range, faster once it is within seven blocks
+ */
+export class AvoidEntityGoal extends Goal {
+  private path: ReturnType<Mob['nav']['createPath']> = null; protected avoid: Target | null = null;
+  constructor(protected mob: Mob, private pick: { player?: boolean; mob?: (o: Mob) => boolean }, private maxDist: number, private walk: number, private sprint: number) { super(); this.flags = MOVE; }
+  canUse() {
+    const m = this.mob, md = this.maxDist, b = m.box();
+    // getEntitiesOfClass in the box grown by the range (three up and down); the nearest that TargetingConditions.forCombat lets through
+    let best: Target | null = null, bd = Infinity;
+    const test = (t: Target, tb: number[]) => {
+      if (!(tb[3] > b[0] - md && tb[0] < b[3] + md && tb[4] > b[1] - 3 && tb[1] < b[4] + 3 && tb[5] > b[2] - md && tb[2] < b[5] + md)) return;
+      const range = Math.max(md * (t.sneaking ? 0.8 : 1), 2), d = m.distSq(t.x, t.y, t.z);
+      if (d > range * range || d >= bd || !m.canSee(t.x, t.eyeY, t.z)) return;
+      best = t; bd = d;
+    };
+    const p = m.world.player;
+    if (this.pick.player && p.alive && !p.creative) { const pw = p.width / 2; test(p, [p.x - pw, p.y, p.z - pw, p.x + pw, p.y + p.height, p.z + pw]); }
+    if (this.pick.mob) for (const o of m.world.mobs) if (o !== m && o.alive && this.pick.mob(o)) test(o, o.box());
+    const a = best as Target | null; if (!a) return false;
+    const pos = defaultPosAway(m, 16, 7, a.x, a.z); if (!pos) return false;
+    if ((pos[0] - a.x) ** 2 + (pos[1] - a.y) ** 2 + (pos[2] - a.z) ** 2 < (m.x - a.x) ** 2 + (m.y - a.y) ** 2 + (m.z - a.z) ** 2) return false;
+    this.path = m.nav.createPath(pos[0], pos[1], pos[2], 0);
+    if (!this.path) return false;
+    this.avoid = a; return true;
+  }
+  canContinue() { return !this.mob.nav.isDone(); }
+  start() { this.mob.nav.moveToPath(this.path, this.walk); }
+  stop() { this.avoid = null; }
+  tick() { const m = this.mob, a = this.avoid; if (a) m.nav.speedModifier = m.distSq(a.x, a.y, a.z) < 49 ? this.sprint : this.walk; }
+}
+/** MoveToBlockGoal: now and then the nearest suitable block within range (nearest rings first), walked to and stayed at */
+export abstract class MoveToBlockGoal extends Goal {
+  protected nextStart = 0; protected tryTicks = 0; private maxStay = 0; protected pos: P3 = [0, 0, 0]; private reached = false;
+  constructor(protected mob: Mob, public speed: number, private range: number, private vRange = 1, protected vStart = 0) { super(); this.flags = MOVE | JUMP; }
+  canUse() {
+    if (this.nextStart > 0) { this.nextStart--; return false; }
+    this.nextStart = this.nextStartTick();
+    return this.findNearest();
+  }
+  protected nextStartTick(): number { return reduced(200 + this.mob.rnd.int(200)); }
+  canContinue() { return this.tryTicks >= -this.maxStay && this.tryTicks <= 1200 && this.valid(this.pos[0], this.pos[1], this.pos[2]); }
+  start() { this.moveTo(); this.tryTicks = 0; this.maxStay = this.mob.rnd.int(this.mob.rnd.int(1200) + 1200) + 1200; }
+  protected moveTo() { this.mob.nav.moveTo(this.pos[0] + 0.5, this.pos[1] + 1, this.pos[2] + 0.5, this.speed); }
+  protected acceptedDistance(): number { return 1; }
+  protected target(): P3 { return [this.pos[0], this.pos[1] + 1, this.pos[2]]; }
+  everyTick() { return true; }
+  tick() {
+    const t = this.target(), m = this.mob, d = (t[0] + 0.5 - m.x) ** 2 + (t[1] + 0.5 - m.y) ** 2 + (t[2] + 0.5 - m.z) ** 2, a = this.acceptedDistance();
+    if (!(d < a * a)) { this.reached = false; this.tryTicks++; if (this.tryTicks % 40 === 0) m.nav.moveTo(t[0] + 0.5, t[1], t[2] + 0.5, this.speed); }
+    else { this.reached = true; this.tryTicks--; }
+  }
+  protected isReached(): boolean { return this.reached; }
+  protected findNearest(): boolean {
+    const m = this.mob, bx = Math.floor(m.x), by = Math.floor(m.y), bz = Math.floor(m.z);
+    for (let y = this.vStart; y <= this.vRange; y = y > 0 ? -y : 1 - y)
+      for (let r = 0; r < this.range; r++)
+        for (let x = 0; x <= r; x = x > 0 ? -x : 1 - x)
+          for (let z = x < r && x > -r ? r : 0; z <= r; z = z > 0 ? -z : 1 - z)
+            if (this.valid(bx + x, by + y - 1, bz + z)) { this.pos = [bx + x, by + y - 1, bz + z]; return true; }
+    return false;
+  }
+  protected abstract valid(x: number, y: number, z: number): boolean;
+}
+
+// ---------------- mob targets and tame animals
+/**
+ * NearestAttackableTargetGoal for mobs that a test picks (prey, skeletons): now and then the nearest within the follow range
+ * (four blocks up and down), in sight if asked; `when` keeps it from running (NonTameRandomTargetGoal: only when wild)
+ */
+export class NearestMobTargetGoal extends TargetGoal {
+  private found: Mob | null = null;
+  constructor(mob: Mob, private pick: (o: Mob) => boolean, private mustSee: boolean, private interval = 10, private when: () => boolean = () => true) { super(mob); }
+  canUse() {
+    const m = this.mob;
+    if (!this.when() || (this.interval > 0 && m.rnd.int(reduced(this.interval)) !== 0)) return false;
+    const r = m.followRange, ey = m.eyeY, b = m.box(); let best: Mob | null = null, bd = Infinity;
+    for (const o of m.world.mobs) {
+      if (o === m || !o.alive || !this.pick(o)) continue;
+      const q = o.box(); if (!(q[3] > b[0] - r && q[0] < b[3] + r && q[4] > b[1] - 4 && q[1] < b[4] + 4 && q[5] > b[2] - r && q[2] < b[5] + r)) continue;
+      const d = (o.x - m.x) ** 2 + (o.y - ey) ** 2 + (o.z - m.z) ** 2;
+      if (d >= bd || m.distSq(o.x, o.y, o.z) > r * r || (this.mustSee && !m.canSee(o.x, o.eyeY, o.z))) continue;
+      best = o; bd = d;
+    }
+    this.found = best; return !!best;
+  }
+  start() { this.mob.target = this.targetMob = this.found; super.start(); }
+}
+/** SitWhenOrderedToGoal: a tame animal told to sit sits down (on the ground, out of the water, unless its owner is under attack nearby) */
+export class SitWhenOrderedToGoal extends Goal {
+  constructor(private mob: Mob) { super(); this.flags = JUMP | MOVE; }
+  canUse() {
+    const m = this.mob, p = m.world.player;
+    if (!m.data.tame || m.inWater || !m.onGround) return false;
+    if (m.distSq(p.x, p.y, p.z) < 144 && p.lastHurtBy) return false;
+    return !!m.data.sitting;
+  }
+  canContinue() { return !!this.mob.data.sitting; }
+  start() { this.mob.nav.stop(); this.mob.data.pose = true; }
+  stop() { this.mob.data.pose = false; }
+}
+/** TamableAnimal.tryToTeleportToOwner: a walkable spot two or three blocks from the owner, ten tries */
+export function teleportToOwner(m: Mob) {
+  const p = m.world.player, bx = Math.floor(p.x), by = Math.floor(p.y), bz = Math.floor(p.z), w = m.world, b = w.blocks;
+  for (let i = 0; i < 10; i++) {
+    const xd = m.rnd.int(7) - 3, zd = m.rnd.int(7) - 3;
+    if (Math.abs(xd) < 2 && Math.abs(zd) < 2) continue;
+    const yd = m.rnd.int(3) - 1, x = bx + xd, y = by + yd, z = bz + zd;
+    if (pathTypeAt(w, w.types, x, y, z) !== 2 /* PT.WALKABLE */) continue;
+    if (w.info.isA(b.name(w.getState(x, y - 1, z)), 'LeavesBlock')) continue;
+    const box = m.box(x + 0.5, y, z + 0.5); if (!m.noCollisionAt(box)) continue;
+    m.setPos(x + 0.5, y, z + 0.5); m.nav.stop(); return;
+  }
+}
+/** FollowOwnerGoal: a tame animal more than `start` blocks from its owner follows until it is within `stop`, and teleports from twelve */
+export class FollowOwnerGoal extends Goal {
+  private recalc = 0; private oldWater = 0;
+  constructor(private mob: Mob, private speed: number, private startDist: number, private stopDist: number) { super(); this.flags = MOVE | LOOK; }
+  private unable(): boolean { return !!this.mob.data.sitting || !this.mob.world.player.alive; }
+  canUse() { const m = this.mob, p = m.world.player; return !!m.data.tame && !this.unable() && m.distSq(p.x, p.y, p.z) >= this.startDist * this.startDist; }
+  canContinue() { const m = this.mob, p = m.world.player; return !m.nav.isDone() && !this.unable() && !(m.distSq(p.x, p.y, p.z) <= this.stopDist * this.stopDist); }
+  start() { this.recalc = 0; this.oldWater = this.mob.malus(9); this.mob.malusOverride.set(9, 0); }
+  stop() { this.mob.nav.stop(); this.mob.malusOverride.set(9, this.oldWater); }
+  tick() {
+    const m = this.mob, p = m.world.player, tp = m.distSq(p.x, p.y, p.z) >= 144;
+    if (!tp) m.lookCtl.setLookAt(p.x, p.eyeY, p.z, 10, m.maxHeadXRot());
+    if (--this.recalc <= 0) { this.recalc = this.delay(10); if (tp) teleportToOwner(m); else m.nav.moveToMob(p, this.speed); }
+  }
+}
+/** OwnerHurtByTargetGoal and OwnerHurtTargetGoal: a tame animal goes for whoever last hurt its owner, or whatever its owner last hit */
+export class OwnerTargetGoal extends TargetGoal {
+  private stamp = -1; private found: Target | null = null;
+  constructor(mob: Mob, private hurtBy: boolean, private wants: (t: Target) => boolean) { super(mob); }
+  canUse() {
+    const m = this.mob, p = m.world.player;
+    if (!m.data.tame || m.data.sitting) return false;
+    const t = this.hurtBy ? p.lastHurtBy : p.lastHurt, st = this.hurtBy ? p.lastHurtByStamp : p.lastHurtStamp;
+    if (!t || st === this.stamp || !canAttack(m, t) || !this.wants(t)) return false;
+    this.found = t; return true;
+  }
+  start() { const p = this.mob.world.player; this.mob.target = this.targetMob = this.found; this.stamp = this.hurtBy ? p.lastHurtByStamp : p.lastHurtStamp; super.start(); }
+}
+

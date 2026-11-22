@@ -8,9 +8,11 @@ import { bat } from './bat';
 import { phantom } from './phantom';
 import { witch } from './witch';
 import { aquatic } from './aquatic';
+import { rabbit } from './rabbit';
+import { wolf } from './wolf';
 import { silverfish, SilverfishHooks } from './silverfish';
 import { Goal, MOVE, LOOK, JUMP, FloatGoal, PanicGoal, BreedGoal, TemptGoal, FollowParentGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal,
-  PlayerTargetGoal, HurtByTargetGoal, MeleeAttackGoal, ZombieAttackGoal, SpiderAttackGoal, LeapAtTargetGoal, SwellGoal, RangedBowAttackGoal, RestrictSunGoal, FleeSunGoal } from './goals';
+  PlayerTargetGoal, HurtByTargetGoal, MeleeAttackGoal, ZombieAttackGoal, SpiderAttackGoal, LeapAtTargetGoal, SwellGoal, RangedBowAttackGoal, RestrictSunGoal, FleeSunGoal, AvoidEntityGoal } from './goals';
 
 /** AbstractSkeleton.meleeGoal: what a skeleton does when it has lost its bow */
 class SkeletonMeleeGoal extends MeleeAttackGoal {
@@ -49,6 +51,8 @@ class EatBlockGoal extends Goal {
 
 const sounds = (name: string) => ({ ambient: `entity.${name}.ambient`, hurt: `entity.${name}.hurt`, death: `entity.${name}.death`, step: `entity.${name}.step` });
 export interface SpeciesHooks {
+  /** a biome tag holds a biome */
+  biomeHas(biome: string, tag: string): boolean;
   enderman: EndermanHooks;
   slime: SlimeHooks;
   silverfish: SilverfishHooks;
@@ -57,7 +61,7 @@ export interface SpeciesHooks {
 }
 export function species(h: SpeciesHooks): Record<string, MobDef> {
   const base = baseSpecies(h);
-  return { ...base, ...monsters(base), enderman: enderman(h.enderman), slime: slime(h.slime), bat: bat(), silverfish: silverfish(h.silverfish), phantom: phantom(), witch: witch(), ...aquatic() };
+  return { ...base, ...monsters(base), enderman: enderman(h.enderman), slime: slime(h.slime), bat: bat(), silverfish: silverfish(h.silverfish), phantom: phantom(), witch: witch(), ...aquatic(), rabbit: rabbit(), wolf: wolf(h.biomeHas) };
 }
 function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
   return {
@@ -84,6 +88,19 @@ function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
       },
       // the head stays down for the 40 ticks of the eating animation
       aiStep: (m) => { if (m.data.eatAnim > 0) m.data.eatAnim--; },
+    },
+    // MushroomCow: a cow of the mushroom fields with mushrooms on its back
+    mooshroom: {
+      type: 'mooshroom', family: 'cow', shadow: 0.7, width: 0.9, height: 1.4, eye: 1.3, babyWidth: 0.45, babyHeight: 0.7, babyEye: 0.69, maxHealth: 10, speed: 0.2, soundVolume: 0.4, sounds: sounds('cow'), food: 'cow_food',
+      homeBlock: 'mycelium',
+      spawnRule: (c) => c.tag(0, -1, 0, 'mooshrooms_spawnable_on') && c.light(0, 0, 0) > 8,
+      finalize: (m) => { m.data.variant ??= 'red'; },
+      // MushroomCow.getOffspringVariant: either parent's colour; two of a kind have a 1 in 1024 chance of the other
+      breed: (child, a, b) => { const va = a.data.variant ?? 'red', vb = b.data.variant ?? 'red'; child.data.variant = va === vb && a.rnd.int(1024) === 0 ? (va === 'brown' ? 'red' : 'brown') : a.rnd.int(2) === 0 ? va : vb; },
+      goals: (m) => {
+        m.goals.add(0, new FloatGoal(m)); m.goals.add(1, new PanicGoal(m, 2.0)); m.goals.add(2, new BreedGoal(m, 1.0)); m.goals.add(3, new TemptGoal(m, 1.25, 'cow_food'));
+        m.goals.add(4, new FollowParentGoal(m, 1.25)); m.goals.add(5, new WaterAvoidingRandomStrollGoal(m, 1.0)); m.goals.add(6, new LookAtPlayerGoal(m, 6)); m.goals.add(7, new RandomLookAroundGoal(m));
+      },
     },
     chicken: {
       type: 'chicken', shadow: 0.3, width: 0.4, height: 0.7, eye: 0.644, babyWidth: 0.3, babyHeight: 0.4, babyEye: 0.4 * 0.85, maxHealth: 4, speed: 0.25, fallImmune: true, sounds: sounds('chicken'), food: 'chicken_food',
@@ -133,7 +150,7 @@ function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
       // AbstractSkeleton.populateDefaultEquipmentSlots
       equip: (m) => { m.hand = 'bow'; },
       goals: (m) => {
-        m.goals.add(2, new RestrictSunGoal(m)); m.goals.add(3, new FleeSunGoal(m, 1.0));
+        m.goals.add(2, new RestrictSunGoal(m)); m.goals.add(3, new FleeSunGoal(m, 1.0)); m.goals.add(3, new AvoidEntityGoal(m, { mob: (o) => o.def.type === 'wolf' }, 6, 1.0, 1.2));
         // reassessWeaponGoal: the bow goal while it holds a bow (40 ticks between shots below Hard), fists otherwise
         m.goals.add(4, new RangedBowAttackGoal(m, 1.0, m.def.attackInterval ?? 40, 15)); m.goals.add(4, new SkeletonMeleeGoal(m, 1.2, false));
         m.goals.add(5, new WaterAvoidingRandomStrollGoal(m, 1.0)); m.goals.add(6, new LookAtPlayerGoal(m, 8)); m.goals.add(6, new RandomLookAroundGoal(m));

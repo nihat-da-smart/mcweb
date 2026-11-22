@@ -189,6 +189,8 @@ export class Weather {
       if (!m.alive || !hit(m.box())) continue;
       m.fireTicks++; m.hurt('lightning_bolt', 5, null);
       if (m.def.type === 'creeper') m.data.powered = true;
+      // MushroomCow.thunderHit: once per bolt it changes colour
+      if (m.def.type === 'mooshroom' && (m as any).lastBolt !== b) { (m as any).lastBolt = b; m.data.variant = m.data.variant === 'brown' ? 'red' : 'brown'; m.playSound('entity.mooshroom.convert', 2, 1); }
     }
     for (const e of sv.entities.items) if (!e.dead && hit([e.x - 0.125, e.y, e.z - 0.125, e.x + 0.125, e.y + 0.25, e.z + 0.125])) { e.health = (e.health ?? 5) - 5; if (e.health <= 0) e.dead = true; }
     for (const c of g.carts.carts.list) if (!c.dead && hit(g.carts.carts.box(c))) g.carts.carts.hurt(c, 5, false);

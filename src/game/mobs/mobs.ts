@@ -1,6 +1,7 @@
 // All mobs of the world: ticking, spawning at chunk generation (NaturalSpawner.spawnMobsForChunkGeneration), the player's
 // attacks and interactions, saving. Mobs in chunks that are not loaded stay in the list and simply wait.
 import { FISH_BUCKETS } from './aquatic';
+import { Wolf } from './wolf';
 import type { Game } from '../../engine/game';
 import { parseSeed } from '../../engine/game';
 import { F } from '../../shared/stateinfo';
@@ -30,7 +31,7 @@ export interface Blast {
 }
 export class Mobs {
   list: Mob[] = []; defs: Record<string, MobDef>; world: MobWorld;
-  private player: PlayerRef = { x: 0, y: 0, z: 0, eyeY: 0, width: 0.6, height: 1.8, yaw: 0, pitch: 0, alive: true, creative: false, sneaking: false, held: null, offhand: null, isPlayer: true, head: null };
+  private player: PlayerRef = { x: 0, y: 0, z: 0, eyeY: 0, width: 0.6, height: 1.8, yaw: 0, pitch: 0, alive: true, creative: false, sneaking: false, held: null, offhand: null, isPlayer: true, head: null , lastHurtBy: null, lastHurtByStamp: 0, lastHurt: null, lastHurtStamp: 0 };
   private noLeaves: Uint8Array; private spawnable: Uint8Array; private coldBiomes: Set<string>; private warmBiomes: Set<string>;
   /** TrackingEmitter: particles that keep coming from a mob for a few ticks */
   private emitters: { mob: Mob; kind: string; life: number }[] = [];
@@ -47,6 +48,8 @@ export class Mobs {
       skyDarken: () => Math.trunc(15 - (g.env.get('gameplay/sky_light_level', 1) as number)), gameTime: () => g.gameTime,
       thundering: () => g.weather.isThundering(),
       mobGriefing: () => g.rules.mobGriefing !== false,
+      setBlock: (x, y, z, st) => { g.sim.setBlock(x, y, z, st, 3); }, destroyBlock: (x, y, z, drop) => { g.sim.destroyBlock(x, y, z, drop); },
+      breakEffect: (x, y, z, st) => g.sim.event(2001, x, y, z, st), biomeAt: (x, y, z) => this.biomeAt(x, y, z),
       heightAt: (x, z) => g.weather.height(x, z),
       clipReaches: (x, y, z, bx, by, bz) => { const h = clipLine(g.world, b, info, x, y, z, bx + 0.5, by + 0.5, bz + 0.5); return !h || (h.bx === bx && h.by === by && h.bz === bz); },
       get player() { return self.player; }, get mobs() { return self.list; }, itemData: g.itemData,
@@ -80,6 +83,7 @@ export class Mobs {
     const holdable = new Set<string>((tags['minecraft:enderman_holdable'] ?? []).map((n: string) => n.replace('minecraft:', '')));
     const slimeBiomes = new Set<string>((g.worldgen.biomeTags?.['minecraft:allows_surface_slime_spawns'] ?? []).map((n: string) => n.replace('minecraft:', '')));
     this.defs = species({
+      biomeHas: (biome, tag) => (g.worldgen.biomeTags['minecraft:' + tag] ?? []).includes('minecraft:' + biome),
       silverfish: {
         // InfestedBlock: breaking one lets its silverfish out (mob griefing off: it just turns back into its host)
         open: (x, y, z) => {
@@ -247,6 +251,8 @@ export class Mobs {
   tick() {
     const g = this.game, p = g.player, sv = g.survival, pl = this.player;
     pl.x = p.x; pl.y = p.y; pl.z = p.z; pl.eyeY = p.y + p.eyeHeight; pl.yaw = p.yaw; pl.pitch = p.pitch; pl.alive = !sv.dead; pl.creative = sv.invulnerable;
+    pl.lastHurtBy = sv.lastHurtBy && (sv.lastHurtBy as Mob).alive ? (sv.lastHurtBy as Mob) : null; pl.lastHurtByStamp = sv.lastHurtByStamp;
+    pl.lastHurt = sv.lastHurtMob && (sv.lastHurtMob as Mob).alive ? (sv.lastHurtMob as Mob) : null; pl.lastHurtStamp = sv.lastHurtMobStamp;
     pl.held = sv.inv.held?.id ?? null; pl.offhand = sv.inv.items[40]?.id ?? null; pl.head = sv.inv.items[39]?.id ?? null; pl.sneaking = p.crouching; pl.height = p.height;
     const range = g.simulationDistance * 16, pb = p.box();
     let removed = false;
@@ -560,6 +566,8 @@ export class Mobs {
     const sweep = full && !crit && !sprintHit && p.onGround && mx * mx + mz * mz < maxSpeed * maxSpeed && !!held && sv.items.inTag(held.id, 'swords');
     const before = m.health, yr = (p.yaw * Math.PI) / 180, sin = Math.sin(yr), cos = Math.cos(yr), src: HurtSource = { by: this.player, x: p.x, y: p.y, z: p.z };
     if (!m.hurt('player', dmg, src)) { g.sounds.play('entity.player.attack.nodamage', 1, 1, at); return; }
+    // LivingEntity.setLastHurtMob: tame animals take up the fight
+    sv.lastHurtMob = m; sv.lastHurtMobStamp = g.gameTime;
     // causeExtraKnockback: a sprinting hit throws the victim where the player faces, and takes the sprint out of the player
     if (sprintHit) { m.knockback(0.5, sin, -cos); p.vx *= 0.6; p.vz *= 0.6; p.sprinting = false; }
     if (sweep) {
@@ -632,7 +640,24 @@ export class Mobs {
       if (!sv.creative) sv.damageHeld(1);
       return true;
     }
-    if (m.def.type === 'cow' && held?.id === 'bucket' && !m.baby) {
+    // MushroomCow.mobInteract: a bowl fills with stew; shears take the mushrooms and leave a plain cow
+    if (m.def.type === 'mooshroom' && !m.baby && held?.id === 'bowl') {
+      m.playSound('entity.mooshroom.milk', 1, 1);
+      if (sv.creative) { if (!sv.inv.items.some((s) => s && s.id === 'mushroom_stew')) sv.inv.add({ id: 'mushroom_stew', count: 1 }); }
+      else { sv.consumeHeld(); const st: ItemStack = { id: 'mushroom_stew', count: 1 }; if (!sv.inv.held) sv.inv.items[sv.inv.heldSlot] = st; else if (!sv.inv.add(st)) sv.throwItem(st); }
+      return true;
+    }
+    if (m.def.type === 'mooshroom' && !m.baby && held?.id === 'shears') {
+      m.playSound('entity.mooshroom.shear', 1, 1);
+      const drops = this.world.loot('shearing/mooshroom/' + (m.data.variant ?? 'red'), m), cow = this.convert(m, 'cow');
+      if (cow) {
+        g.effects.spawn('explosion', m.x, m.y + m.height * 0.5, m.z);
+        for (const s of drops) for (let i = 0; i < s.count; i++) g.survival.entities.spawn(m.x, m.y + m.height, m.z, { id: s.id, count: 1 });
+      }
+      if (!sv.creative) sv.damageHeld(1);
+      return true;
+    }
+    if ((m.def.type === 'cow' || m.def.type === 'mooshroom') && held?.id === 'bucket' && !m.baby) {
       g.sounds.play('entity.cow.milk', 1, 1, [m.x, m.y, m.z]);
       if (!sv.creative) { sv.consumeHeld(); const milk: ItemStack = { id: 'milk_bucket', count: 1 }; if (!sv.inv.held) sv.inv.items[sv.inv.heldSlot] = milk; else if (!sv.inv.add(milk)) sv.throwItem(milk); }
       return true;
@@ -647,6 +672,8 @@ export class Mobs {
       m.removed = true;
       return true;
     }
+    // Wolf.mobInteract: taming, feeding, collars, sitting down
+    if (m instanceof Wolf) { const r = m.interactWith(held?.id ?? null); if (r) { if (r === 'used' && !sv.creative) sv.consumeHeld(); return true; } }
     // Mob.checkAndHandleImportantInteractions: its own spawn egg makes a young one (of the kinds that have young)
     const egg = held ? g.itemData.get(held.id, 'entity_data')?.id : undefined;
     if (egg !== undefined) {
