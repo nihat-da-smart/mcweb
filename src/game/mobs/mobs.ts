@@ -467,15 +467,20 @@ export class Mobs {
     if (m) m.playSound(m.def.sounds.ambient);
     return m;
   }
+  /** Shearable.shear for a mob that is ready (Sheep.readyForShearing): one to three blocks of wool hop away */
+  shear(m: Mob): boolean {
+    if (m.def.type !== 'sheep' || m.data.sheared || m.baby) return false;
+    const g = this.game;
+    g.sounds.play('entity.sheep.shear', 1, 1, [m.x, m.y, m.z]);
+    for (const s of this.world.loot('shearing/sheep', m)) for (let i = 0; i < s.count; i++) g.survival.entities.spawn(m.x, m.y + 1, m.z, { id: s.id, count: 1 });
+    m.data.sheared = true;
+    return true;
+  }
   /** right click on a mob; true when something happened */
   interact(m: Mob): boolean {
     const g = this.game, sv = g.survival, held = sv.inv.held;
     if (m.def.type === 'sheep' && held?.id === 'shears') {
-      if (m.data.sheared || m.baby) return false;
-      // Sheep.shear: one to three blocks of wool hop away
-      g.sounds.play('entity.sheep.shear', 1, 1, [m.x, m.y, m.z]);
-      for (const s of this.world.loot('shearing/sheep', m)) for (let i = 0; i < s.count; i++) sv.entities.spawn(m.x, m.y + 1, m.z, { id: s.id, count: 1 });
-      m.data.sheared = true;
+      if (!this.shear(m)) return false;
       if (!sv.creative) sv.damageHeld(1);
       return true;
     }

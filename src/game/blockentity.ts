@@ -7,11 +7,13 @@ export interface BlockEntity {
   /** container slots (chest 27, furnace 3: ingredient, fuel, result) */ items?: (ItemStack | null)[];
   /** furnace: ticks of fire left and of the fuel item in total, cooking progress and length, the fuel's speed factor, experience waiting in the result */
   lit?: number; litTotal?: number; cook?: number; cookTotal?: number; speed?: number; xp?: number;
+  /** hopper: ticks until it moves the next item (TransferCooldown), and the game tick it last had its turn in */
+  cooldown?: number; ticked?: number;
 }
 const short = (id: string) => (id.startsWith('minecraft:') ? id.slice(10) : id);
 const key = (x: number, y: number, z: number) => x + ',' + y + ',' + z;
 /** block class to block entity type and slot count */
-const KINDS: [string, string, number][] = [['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3]];
+const KINDS: [string, string, number][] = [['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3], ['DispenserBlock', 'dispenser', 9], ['HopperBlock', 'hopper', 5]];
 
 export class BlockEntities {
   private map = new Map<string, BlockEntity>();
@@ -31,7 +33,13 @@ export class BlockEntities {
     if (!e || e.type !== kind[0]) { e = { type: kind[0], x, y, z, items: new Array(kind[1]).fill(null) }; this.map.set(k, e); }
     return e;
   }
-  changed(e: BlockEntity) { this.game.world.markUnsaved(e.x, e.z); }
+  /** BlockEntity.setChanged: the chunk has something to save, and comparators next to the block read it again */
+  changed(e: BlockEntity) {
+    const g = this.game; g.world.markUnsaved(e.x, e.z);
+    g.sim.updateNeighbourForOutputSignal(e.x, e.y, e.z, g.blocks.stateBlock[g.world.getState(e.x, e.y, e.z)]);
+  }
+  /** something that no comparator sees changed (the fire of a furnace burning down) */
+  private touch(e: BlockEntity) { this.game.world.markUnsaved(e.x, e.z); }
   /** BlockEntity.preRemoveSideEffects: the block is gone, its contents spill out (Containers.dropContents) */
   removed(x: number, y: number, z: number) {
     const k = key(x, y, z), e = this.map.get(k); if (!e) return;
@@ -136,7 +144,13 @@ export class BlockEntities {
       } else e.cook = 0;
     } else if ((e.cook ?? 0) > 0) e.cook = Math.min(Math.max(e.cook! - 2, 0), e.cookTotal ?? 0);
     if (wasLit !== isLit) { changed = true; g.sim.setBlock(e.x, e.y, e.z, b.with(state, 'lit', isLit ? 'true' : 'false'), 3); }
-    if (changed || isLit) this.changed(e);
+    if (changed) this.changed(e); else if (isLit) this.touch(e);
   }
-  tick() { for (const e of this.map.values()) if (e.type === 'furnace' && ((e.lit ?? 0) > 0 || (e.cook ?? 0) > 0 || (e.items![0] && e.items![1]))) this.tickFurnace(e); }
+  tick() {
+    const transfer = this.game.survival.transfer;
+    for (const e of this.map.values()) {
+      if (e.type === 'furnace') { if ((e.lit ?? 0) > 0 || (e.cook ?? 0) > 0 || (e.items![0] && e.items![1])) this.tickFurnace(e); }
+      else if (e.type === 'hopper') transfer.tickHopper(e);
+    }
+  }
 }

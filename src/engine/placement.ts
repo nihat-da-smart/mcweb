@@ -109,6 +109,9 @@ export class Placement {
       if (!hang && !this.solidBelow(c.x, c.y, c.z, 1)) { if (this.sturdy(lvl.getState(c.x, c.y + 1, c.z), 0, 1)) s = b.with(s, 'hanging', 'true'); else return -1; } else s = b.with(s, 'hanging', hang ? 'true' : 'false');
     } else if (this.is(block, 'RodBlock') || block === 'end_rod' || this.is(block, 'AmethystClusterBlock')) {
       s = this.setIf(s, 'facing', face);
+    } else if (this.is(block, 'HopperBlock')) {
+      // the spout points at the block that was clicked, or down
+      s = b.with(b.with(s, 'facing', c.face < 2 ? 'down' : DIRN[OPP[c.face]]), 'enabled', 'true');
     } else if (this.is(block, 'ObserverBlock')) {
       s = b.with(s, 'facing', DIRN[this.nearest(c.yaw, c.pitch)[0]]);
     } else if (this.is(block, 'DirectionalBlock') || block === 'barrel' || block === 'dispenser' || block === 'dropper') {

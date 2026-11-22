@@ -9,6 +9,10 @@ import { LegacyRandom } from '../src/gen/random';
 import { Rules } from '../src/gen/feat/rules';
 import { ShapeUpdater } from '../src/gen/feat/shape';
 import { Sim, Store } from '../src/sim/sim';
+import { ItemData } from '../src/shared/itemdata';
+import { Items } from '../src/game/items';
+import { BlockEntities } from '../src/game/blockentity';
+import { Transfer } from '../src/game/transfer';
 import { scenes as allScenes } from './scenes';
 
 // SCENES=piston_,wire_ keeps the scenes whose names start with one of the prefixes (the same value for gen and check)
@@ -46,12 +50,36 @@ if (mode === 'gen') {
   const info = new StateInfo(JSON.parse(fs.readFileSync('public/states.json', 'utf8')));
   const rules = new Rules(blocks, info, data.blockTags, data.fluidTags), shapes = new ShapeUpdater(blocks, info, rules);
   const world = new Map<number, number>(), key = (x: number, y: number, z: number) => ((x + 512) * 1024 + (z + 512)) * 512 + (y + 64);
-  const store: Store = { get: (x, y, z) => world.get(key(x, y, z)) ?? 0, set: (x, y, z, s) => { world.set(key(x, y, z), s); return true; }, loaded: () => true, ticking: () => true };
+  // the contents of containers are the engine's business: a stand-in for the game with just enough around the real
+  // block entity and hopper code (nothing to see or hear, nobody who opens a chest)
+  const hopperState = new Uint8Array(info.count); for (let i = 0; i < info.count; i++) if (info.isA(blocks.name(i), 'HopperBlock')) hopperState[i] = 1;
+  let bes: BlockEntities | null = null;
+  const store: Store = { get: (x, y, z) => world.get(key(x, y, z)) ?? 0, set: (x, y, z, s) => { world.set(key(x, y, z), s); if (hopperState[s] && bes) bes.ensure(x, y, z); return true; }, loaded: () => true, ticking: () => true };
   const sim = new Sim(blocks, info, rules, shapes, store, new LegacyRandom(1n));
+  const gameData = JSON.parse(fs.readFileSync('public/gamedata.json', 'utf8')), itemData = new ItemData(JSON.parse(fs.readFileSync('public/itemdata.json', 'utf8')));
+  const game: any = {
+    blocks, info, sim, worldgen: data, itemData, mode: 'none', world: { getState: (x: number, y: number, z: number) => store.get(x, y, z), markUnsaved() {} },
+    sounds: { play() {} }, effects: { spawn() {} }, projectiles: { prime: () => true, dispenseArrow() {} }, mobs: { list: [] }, itemUse: { pourAt: () => false, scoopAt: () => null, growAt: () => false, eggType: () => null },
+    survival: { items: new Items(itemData, gameData.itemTags), entities: { items: [], spawn() {} }, gameData, giveXp() {} },
+  };
+  bes = game.survival.blockEntities = new BlockEntities(game); const transfer: Transfer = (game.survival.transfer = new Transfer(game));
+  sim.containerSignal = (s, x, y, z) => transfer.signal(s, x, y, z);
+  sim.onDispense = (s, x, y, z) => transfer.dispense(s, x, y, z);
+  sim.onEvent = (type, x, y, z) => { if (type === 9003) bes!.removed(x, y, z); };
+  // a state may carry the items of a container: chest[facing=north]{Items:[{Slot:0b,id:"minecraft:stone",count:5}]}
+  let nbtItems: [number, string, number][] = [];
   const parse = (str: string): [number, string[]] => {
-    const m = /^(?:minecraft:)?([a-z0-9_]+)(?:\[(.*)\])?$/.exec(str)!; let s = blocks.id(m[1]); const given: string[] = [];
+    const m = /^(?:minecraft:)?([a-z0-9_]+)(?:\[([^\]]*)\])?(\{.*\})?$/.exec(str)!; let s = blocks.id(m[1]); const given: string[] = [];
     if (m[2]) for (const kv of m[2].split(',')) { const [k, v] = kv.split('='); s = blocks.with(s, k, v); given.push(k); }
+    nbtItems = [];
+    if (m[3]) for (const it of m[3].matchAll(/\{Slot:(\d+)b,id:"minecraft:([a-z0-9_]+)",count:(\d+)\}/g)) nbtItems.push([+it[1], it[2], +it[3]]);
     return [s, given];
+  };
+  /** the block entity data of a setblock command: the container starts with these items */
+  const fillContainer = (x: number, y: number, z: number, list: [number, string, number][]) => {
+    bes!.removed(x, y, z);
+    const e = bes!.ensure(x, y, z); if (!e) return;
+    for (const [slot, id, count] of list) e.items![slot] = { id, count };
   };
   /** BlockInput.place with the flags of the setblock and fill commands */
   const place = (x: number, y: number, z: number, st: number, given: string[]): boolean => {
@@ -63,8 +91,8 @@ if (mode === 'gen') {
   let cmds = 0;
   for (const line of fs.readFileSync(specFile, 'utf8').split('\n')) {
     const p = line.split(' ');
-    if (p[0] === 'step') for (let i = 0; i < +p[1]; i++) { sim.tick(); sim.tickBlockEntities(); }
-    else if (p[0] === 'set') { const [x, y, z] = [+p[1], +p[2], +p[3]], [st, given] = parse(p[4]), old = sim.get(x, y, z); cmds++; if (place(x, y, z, st, given)) sim.updateNeighboursOnBlockSet(x, y, z, old); }
+    if (p[0] === 'step') for (let i = 0; i < +p[1]; i++) { sim.tick(); sim.tickBlockEntities(); bes.tick(); }
+    else if (p[0] === 'set') { const [x, y, z] = [+p[1], +p[2], +p[3]], [st, given] = parse(p[4]), list = nbtItems, old = sim.get(x, y, z); cmds++; const placed = place(x, y, z, st, given); if (list.length) fillContainer(x, y, z, list); if (placed) sim.updateNeighboursOnBlockSet(x, y, z, old); }
     else if (p[0] === 'fill') {
       const [x1, y1, z1, x2, y2, z2] = p.slice(1, 7).map(Number), [st, given] = parse(p[7]), done: number[][] = []; cmds++;
       for (let z = Math.min(z1, z2); z <= Math.max(z1, z2); z++) for (let y = Math.min(y1, y2); y <= Math.max(y1, y2); y++) for (let x = Math.min(x1, x2); x <= Math.max(x1, x2); x++) { const old = sim.get(x, y, z); if (place(x, y, z, st, given)) done.push([x, y, z, old]); }

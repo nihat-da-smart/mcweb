@@ -36,8 +36,8 @@ import { Hud } from '../ui/hud';
 import { TitleScreen, PauseScreen, LoadingScreen, DeathScreen } from '../ui/screens';
 import { CreativeScreen } from '../ui/creative';
 import { ChatScreen } from '../ui/chatscreen';
-import { InventoryScreen, CraftingScreen, ChestScreen, FurnaceScreen } from '../ui/containers';
-import { ChestMenu, FurnaceMenu } from '../game/menu';
+import { InventoryScreen, CraftingScreen, ChestScreen, FurnaceScreen, DispenserScreen, HopperScreen } from '../ui/containers';
+import { ChestMenu, FurnaceMenu, DispenserMenu, HopperMenu } from '../game/menu';
 import type { Screen } from '../ui/ui';
 import { ModelSet, CULL, OV_WHITE } from './geom';
 import { SpecialBlocks } from './special';
@@ -461,9 +461,12 @@ export class Game {
   /** the block update engine of this world: neighbour updates, scheduled ticks, fluids and chunk post-processing */
   private createSim(world: World, seed: bigint): Sim {
     const rules = new Rules(this.blocks, this.info, this.worldgen.blockTags, this.worldgen.fluidTags ?? {}), shapes = new ShapeUpdater(this.blocks, this.info, rules);
+    const hopper = new Uint8Array(this.info.count);
+    for (let i = 0; i < hopper.length; i++) if (this.info.isA(this.blocks.name(i), 'HopperBlock')) hopper[i] = 1;
     const store: SimStore = {
       get: (x, y, z) => world.getState(x, y, z),
-      set: (x, y, z, s) => world.setState(x, y, z, s),
+      // (a hopper works from the moment it stands: its block entity is made with the block)
+      set: (x, y, z, s) => { const r = world.setState(x, y, z, s); if (r && hopper[s] && this.survival.blockEntities) this.survival.blockEntities.ensure(x, y, z); return r; },
       loaded: (cx, cz) => { const c = world.get(cx, cz); return !!c && !!c.blocks && c.decoN === 9; },
       ticking: (cx, cz) => { const c = world.get(cx, cz); return !!c && c.live && c.stableN === 9; },
       light: (x, y, z) => { const l = world.getLight(x, y, z); return l < 0 ? 0 : Math.max(l >> 4, l & 15); },
@@ -534,6 +537,10 @@ export class Game {
       if (game.survival.entities) yield* game.survival.entities.pushed();
     }, () => sim.gameTime);
     sim.pistons.onMove = (e, np) => { if (this.ready) push.onMove(e, np); };
+    // containers keep their contents with the engine: what comparators read, what dispensers and droppers do
+    sim.containerSignal = (s, x, y, z) => this.survival.transfer.signal(s, x, y, z);
+    sim.onDispense = (s, x, y, z) => this.survival.transfer.dispense(s, x, y, z);
+    sim.openCount = (x, y, z) => this.special.openCount(x, y, z);
     // TNT that a redstone signal reaches: nobody in particular lit it
     sim.onPrime = (x, y, z) => this.projectiles.prime(x, y, z, null);
     sim.onEvent = (type, x, y, z, data) => {
@@ -555,7 +562,7 @@ export class Game {
   /** BlockState.getMenuProvider: whether using the block opens a menu (a chest under a solid block stays shut) */
   hasMenu(state: number, x: number, y: number, z: number): boolean {
     const name = this.blocks.name(state), is = (c: string) => this.info.isA(name, c);
-    if (is('CraftingTableBlock') || is('AbstractFurnaceBlock') || is('BarrelBlock')) return true;
+    if (is('CraftingTableBlock') || is('AbstractFurnaceBlock') || is('BarrelBlock') || is('DispenserBlock') || is('HopperBlock')) return true;
     return (is('ChestBlock') || is('EnderChestBlock')) && !(this.info.flags[this.world.getState(x, y + 1, z)] & F.CONDUCTOR);
   }
   /** a block with a menu was used. `quiet`: by a spectator, for whom no lid opens and nothing sounds. */
@@ -583,7 +590,11 @@ export class Game {
         if (quiet) return;
         this.sounds.play(snd + (open ? '.open' : '.close'), 0.5, Math.random() * 0.1 + 0.9, [sx, sy, sz]);
         if (barrel) { const cur = this.world.getState(x, y, z); if (b.name(cur) === name) this.sim.setBlock(x, y, z, b.with(cur, 'open', open ? 'true' : 'false'), 3); }
-        else for (const h of halves) this.special.setOpen(h[0], y, h[1], open);
+        else for (const h of halves) {
+          this.special.setOpen(h[0], y, h[1], open);
+          // TrappedChestBlockEntity.signalOpenCount: the blocks around and below hear that the signal changed
+          if (name === 'trapped_chest') { const blk = this.blocks.stateBlock[state]; this.sim.updateNeighborsAt(h[0], y, h[1], blk); this.sim.updateNeighborsAt(h[0], y - 1, h[1], blk); }
+        }
       };
       set(true);
       screen = new ChestScreen(this, new ChestMenu(sv.host, lists, () => set(false)), title);
@@ -598,6 +609,11 @@ export class Game {
         burnProgress: () => ((be.cookTotal ?? 0) !== 0 && (be.cook ?? 0) !== 0 ? Math.min(Math.max(be.cook! / be.cookTotal!, 0), 1) : 0), lit: () => (be.lit ?? 0) > 0,
       });
       screen = new FurnaceScreen(this, menu, a.tr('container.' + (name === 'blast_furnace' ? 'blast_furnace' : name === 'smoker' ? 'smoker' : 'furnace')), name === 'blast_furnace' || name === 'smoker' ? name : 'furnace', 'container/' + (name === 'blast_furnace' || name === 'smoker' ? name : 'furnace'));
+    }
+    else if (is('DispenserBlock') || is('HopperBlock')) {
+      const be = bes.ensure(x, y, z); if (!be) return;
+      const list = { items: be.items!, changed: () => bes.changed(be) }, hopper = is('HopperBlock');
+      screen = hopper ? new HopperScreen(this, new HopperMenu(sv.host, list), a.tr('container.hopper')) : new DispenserScreen(this, new DispenserMenu(sv.host, list), a.tr(name === 'dropper' ? 'container.dropper' : 'container.dispenser'));
     }
     if (!screen) return;
     sv.stopDestroy(); this.ui.open(screen);

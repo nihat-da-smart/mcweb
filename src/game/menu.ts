@@ -304,6 +304,36 @@ export class ChestMenu extends Menu {
   removed() { super.removed(); this.onClose(); }
 }
 
+/** DispenserMenu (dispensers and droppers): a 3 x 3 grid over the player inventory */
+export class DispenserMenu extends Menu {
+  constructor(host: MenuHost, list: StackList) {
+    super(host);
+    for (let y = 0; y < 3; y++) for (let x = 0; x < 3; x++) this.add(new Slot(list, x + y * 3, 62 + x * 18, 17 + y * 18));
+    this.addInventory(8, 84);
+  }
+  quickMove(index: number): ItemStack | null {
+    const slot = this.slots[index], stack = slot.get(); if (!stack) return null;
+    const clicked = this.host.items.copy(stack);
+    if (!(index < 9 ? this.moveTo(stack, 9, 45, true) : this.moveTo(stack, 0, 9, false))) return null;
+    slot.set(stack.count > 0 ? stack : null);
+    return clicked;
+  }
+}
+/** HopperMenu: five slots in a row */
+export class HopperMenu extends Menu {
+  constructor(host: MenuHost, list: StackList) {
+    super(host);
+    for (let x = 0; x < 5; x++) this.add(new Slot(list, x, 44 + x * 18, 20));
+    this.addInventory(8, 51);
+  }
+  quickMove(index: number): ItemStack | null {
+    const slot = this.slots[index], stack = slot.get(); if (!stack) return null;
+    const clicked = this.host.items.copy(stack), n = 5;
+    if (!(index < n ? this.moveTo(stack, n, this.slots.length, true) : this.moveTo(stack, 0, n, false))) return null;
+    slot.set(stack.count > 0 ? stack : null);
+    return clicked;
+  }
+}
 /** what a furnace menu needs to know about its furnace */
 export interface FurnaceAccess { list: StackList; canSmelt(id: string): boolean; isFuel(id: string): boolean; takeXp(): void; litProgress(): number; burnProgress(): number; lit(): boolean; }
 class FuelSlot extends Slot {

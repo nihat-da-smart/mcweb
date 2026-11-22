@@ -54,8 +54,15 @@ export class ItemUse {
     }
     return false;
   }
-  /** BoneMealItem.growCrop for the plants that can grow here so far */
+  /** BoneMealItem.useOn: the bone meal in the hand on a block */
   private boneMeal(h: Hit): boolean {
+    if (!this.growAt(h.x, h.y, h.z)) return false;
+    this.game.survival.consumeHeld();
+    return true;
+  }
+  /** BoneMealItem.growCrop for the plants that can grow here so far (also what a dispenser does with bone meal) */
+  growAt(hx: number, hy: number, hz: number): boolean {
+    const h = { x: hx, y: hy, z: hz };
     const g = this.game, b = g.blocks, info = g.info, sim = g.sim, s = g.world.getState(h.x, h.y, h.z), name = b.name(s), r = sim.random;
     const is = (c: string) => info.isA(name, c), age = () => +b.get(s, 'age')!, maxAge = () => Math.max(...b.props[b.stateBlock[s]].find((p) => p[0] === 'age')![1].map(Number));
     let done = false;
@@ -98,8 +105,32 @@ export class ItemUse {
       sim.setBlock(h.x, h.y, h.z, b.with(s, 'berries', 'true'), 2); done = true;
     }
     if (!done) return false;
-    g.survival.consumeHeld();
     g.sounds.play('item.bone_meal.use', 1, 1, [h.x + 0.5, h.y + 0.5, h.z + 0.5]);
+    return true;
+  }
+  /** BucketPickup.pickupBlock at a position: a source block, or the water inside a waterlogged block. Returns the filled bucket or null */
+  scoopAt(x: number, y: number, z: number, at: [number, number, number] = [x + 0.5, y + 0.5, z + 0.5]): string | null {
+    const g = this.game, info = g.info, b = g.blocks, sim = g.sim, s = g.world.getState(x, y, z), fl = info.fluid[s];
+    if ((fl & 4) === 0) return null;
+    const lava = (fl & 3) === 2;
+    if (info.flags[s] & F.LIQUID) sim.setBlock(x, y, z, 0, 11);
+    else if (b.get(s, 'waterlogged') === 'true') { sim.setBlock(x, y, z, b.with(s, 'waterlogged', 'false'), 3); if (!sim.rules.canSurvive(g.world.getState(x, y, z), x, y, z, sim)) sim.destroyBlock(x, y, z, true); }
+    else return null;
+    g.sounds.play(lava ? 'item.bucket.fill_lava' : 'item.bucket.fill', 1, 1, at);
+    return lava ? 'lava_bucket' : 'water_bucket';
+  }
+  /** BucketItem.emptyContents without a player (a dispenser): the fluid goes into the block at the position if it can */
+  pourAt(fluid: number, x: number, y: number, z: number): boolean {
+    const g = this.game, info = g.info, b = g.blocks, sim = g.sim, s = g.world.getState(x, y, z);
+    const air = (info.flags[s] & F.AIR) !== 0, replace = (info.flags[s] & F.REPLACEABLE) !== 0 || !(info.flags[s] & F.SOLID);
+    const container = fluid === 1 && b.hasProp(s, 'waterlogged') && b.get(s, 'waterlogged') === 'false' && !(info.isA(b.name(s), 'SlabBlock') && b.get(s, 'type') === 'double');
+    if (!(air || replace || container)) return false;
+    if (container) { sim.setBlock(x, y, z, b.with(s, 'waterlogged', 'true'), 3); sim.fluidTick(x, y, z, 5); }
+    else {
+      if (replace && !air && !(info.flags[s] & F.LIQUID)) sim.destroyBlock(x, y, z, true);
+      if (!sim.setBlock(x, y, z, b.id(fluid === 1 ? 'water' : 'lava'), 11) && (info.fluid[g.world.getState(x, y, z)] & 4) === 0) return false;
+    }
+    g.sounds.play(fluid === 1 ? 'item.bucket.empty' : 'item.bucket.empty_lava', 1, 1, [x + 0.5, y + 0.5, z + 0.5]);
     return true;
   }
   /** Item.useOn for items that are not blocks: 1 when the item did something */
@@ -120,7 +151,7 @@ export class ItemUse {
     return 0;
   }
   /** SpawnEggItem.getType: the mob a spawn egg holds (the id of its entity_data component) */
-  private eggType(held: ItemStack): string | null {
+  eggType(held: ItemStack): string | null {
     const e = this.game.itemData.get(held.id, 'entity_data');
     return e && typeof e.id === 'string' && held.id.endsWith('_spawn_egg') ? short(e.id) : null;
   }
@@ -152,14 +183,9 @@ export class ItemUse {
     const at = (x: number, y: number, z: number) => g.world.getState(x, y, z);
     if (fluid === 0) {
       // BucketPickup.pickupBlock: full fluid blocks and the water inside waterlogged blocks
-      const s = at(h.x, h.y, h.z), fl = info.fluid[s];
-      if ((fl & 4) === 0) return 0;
-      const lava = (fl & 3) === 2;
-      if (info.flags[s] & F.LIQUID) sim.setBlock(h.x, h.y, h.z, 0, 11);
-      else if (b.get(s, 'waterlogged') === 'true') { sim.setBlock(h.x, h.y, h.z, b.with(s, 'waterlogged', 'false'), 3); if (!sim.rules.canSurvive(at(h.x, h.y, h.z), h.x, h.y, h.z, sim)) sim.destroyBlock(h.x, h.y, h.z, true); }
-      else return 0;
-      g.sounds.play(lava ? 'item.bucket.fill_lava' : 'item.bucket.fill', 1, 1, [p.x, p.y, p.z]);
-      this.swapBucket(lava ? 'lava_bucket' : 'water_bucket');
+      const got = this.scoopAt(h.x, h.y, h.z, [p.x, p.y, p.z]);
+      if (!got) return 0;
+      this.swapBucket(got);
       return 1;
     }
     // emptyContents: into the clicked block when it can hold water, else next to the clicked face

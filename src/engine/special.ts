@@ -87,6 +87,8 @@ export class SpecialBlocks {
     if (!l) { if (!open) return; l = { open: 0, oOpen: 0, should: false }; this.lids.set(k, l); }
     l.should = open;
   }
+  /** ChestBlockEntity.getOpenCount: the player is the only one who opens chests */
+  openCount(x: number, y: number, z: number): number { return this.lids.get(x + ',' + y + ',' + z)?.should ? 1 : 0; }
   /** BellBlockEntity.onHit */
   ring(x: number, y: number, z: number, dir: string) { this.bells.set(x + ',' + y + ',' + z, { ticks: 0, dir }); }
 

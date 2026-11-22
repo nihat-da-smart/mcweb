@@ -51,6 +51,12 @@ export class Projectiles {
     a.yRot = a.yRotO = f(Math.atan2(a.vx, a.vz) * RAD); a.xRot = a.xRotO = f(Math.atan2(a.vy, Math.hypot(a.vx, a.vz)) * RAD);
     a.life = 0;
   }
+  /** ProjectileDispenseBehavior for arrows: nobody's shot, anybody may pick it up (ArrowItem.asProjectile) */
+  dispenseArrow(x: number, y: number, z: number, dx: number, dy: number, dz: number, item: string): Arrow {
+    const a = this.newArrow(x, y, z, null, item, 1);
+    this.shoot(a, dx, dy, dz, 1.1, 6);
+    return a;
+  }
   /** a mob's shot (Projectile.spawnProjectileUsingShoot) */
   shootFrom(owner: Mob, x: number, y: number, z: number, dx: number, dy: number, dz: number, pow: number, uncertainty: number, baseDamage: number): Arrow {
     const a = this.newArrow(x, y, z, owner, 'arrow', 0);

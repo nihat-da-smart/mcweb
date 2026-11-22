@@ -1,7 +1,7 @@
 // Redstone: signal queries (SignalGetter), the blocks that make signals (levers, buttons, pressure plates, torches, wire,
 // repeaters, comparators, observers) and the blocks that react to them (doors, trapdoors, fence gates, lamps, note blocks,
 // copper bulbs). Ported class by class from the game; the update order comes from the block update engine in sim.ts.
-import type { Sim, Behaviour, SignalFn, UseFn } from './sim';
+import { EV_MENU, type Sim, type Behaviour, type SignalFn, type UseFn } from './sim';
 import { F } from '../shared/stateinfo';
 
 const DOWN = 0, UP = 1;
@@ -214,6 +214,17 @@ export class Redstone {
       sim.setBlock(x, y, z, b.with(ns, 'powered', bool(signal)), 3);
     };
 
+    // containers: the contents are the engine's, the comparator reading and the redstone side are here
+    const containerSignal = (s: number, x: number, y: number, z: number) => (sim.containerSignal ? sim.containerSignal(s, x, y, z) : 0);
+    /** Containers.updateNeighboursAfterDestroy: comparators that read the container hear that it is gone */
+    const outputGone = (s: number, x: number, y: number, z: number) => sim.updateNeighbourForOutputSignal(x, y, z, sb[s]);
+    const container: Behaviour = { analog: containerSignal, onRemove: outputGone };
+    const menu: UseFn = (s, x, y, z) => { sim.event(EV_MENU, x, y, z, s); return 1; };
+    /** HopperBlock.checkPoweredState: a powered hopper is locked */
+    const checkHopper = (s: number, x: number, y: number, z: number) => { const enabled = !this.hasNeighborSignal(x, y, z); if (enabled !== on(s, 'enabled')) sim.setBlock(x, y, z, b.with(s, 'enabled', bool(enabled)), 2); };
+    const trapped = (x: number, y: number, z: number) => Math.min(15, Math.max(0, sim.openCount ? sim.openCount(x, y, z) : 0));
+    const propIndex = (s: number, p: string) => { const q = b.props[sb[s]].find((e) => e[0] === p)!; return q[1].indexOf(b.get(s, p)!); };
+
     return {
       LeverBlock: {
         use: (s, x, y, z) => { const ns = sim.cycle(s, 'powered'); sim.setBlock(x, y, z, ns, 3); attachedNeighbours(ns, x, y, z); sim.sound('block.lever.click', x, y, z, 0.3, on(ns, 'powered') ? 0.6 : 0.5); return 1; },
@@ -263,6 +274,29 @@ export class Redstone {
         neighbor: flipBulb, analog: (_s, x, y, z) => (on(sim.get(x, y, z), 'lit') ? 15 : 0),
       },
       CakeBlock: { analog: (s) => (7 - +b.get(s, 'bites')!) * 2 },
+      // what comparators read from blocks that show it in their state
+      CandleCakeBlock: { analog: () => 14 }, ComposterBlock: { analog: (s) => +b.get(s, 'level')! }, LayeredCauldronBlock: { analog: (s) => +b.get(s, 'level')! }, LavaCauldronBlock: { analog: () => 3 },
+      BeehiveBlock: { analog: (s) => +b.get(s, 'honey_level')! }, EndPortalFrameBlock: { analog: (s) => (on(s, 'eye') ? 15 : 0) },
+      RespawnAnchorBlock: { analog: (s) => Math.floor(Math.fround(Math.fround(+b.get(s, 'charges')! / 4) * 15)) }, CopperGolemStatueBlock: { analog: (s) => propIndex(s, 'copper_golem_pose') + 1 },
+      // and from containers
+      ChestBlock: container, BarrelBlock: container, AbstractFurnaceBlock: container,
+      // TrappedChestBlock: a signal as strong as the number of players looking inside, strong into the block below
+      TrappedChestBlock: { signal: (_s, x, y, z) => trapped(x, y, z), direct: (_s, x, y, z, dir) => (dir === UP ? trapped(x, y, z) : 0) },
+      DispenserBlock: {
+        use: menu, analog: containerSignal, onRemove: outputGone,
+        // power next to it or next to the block above: one item goes out four ticks later
+        neighbor: (s, x, y, z) => {
+          const should = this.hasNeighborSignal(x, y, z) || this.hasNeighborSignal(x, y + 1, z), is = on(s, 'triggered');
+          if (should && !is) { sim.scheduleBlockTick(x, y, z, sb[s], 4); sim.setBlock(x, y, z, b.with(s, 'triggered', 'true'), 2); }
+          else if (!should && is) sim.setBlock(x, y, z, b.with(s, 'triggered', 'false'), 2);
+        },
+        tick: (s, x, y, z) => { if (sim.onDispense) sim.onDispense(s, x, y, z); },
+      },
+      HopperBlock: {
+        use: menu, analog: containerSignal, onRemove: outputGone,
+        onPlace: (s, x, y, z, old) => { if (sb[old] !== sb[s]) checkHopper(s, x, y, z); },
+        neighbor: checkHopper,
+      },
       DoorBlock: {
         use: doorUse('door'),
         neighbor: (s, x, y, z, block) => {

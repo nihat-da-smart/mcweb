@@ -2,7 +2,7 @@
 import type { Gfx } from './gfx';
 import { Screen, LEFT, RIGHT } from './ui';
 import type { Game, ItemStack } from '../engine/game';
-import { Menu, Slot, InventoryMenu, CraftingMenu, ChestMenu, FurnaceMenu, type ClickType } from '../game/menu';
+import { Menu, Slot, InventoryMenu, CraftingMenu, ChestMenu, FurnaceMenu, DispenserMenu, HopperMenu, type ClickType } from '../game/menu';
 import { keyName, mouseName } from '../engine/keys';
 import type { AttributeModifier } from '../shared/itemdata';
 
@@ -221,6 +221,20 @@ export class ChestScreen extends ContainerScreen {
     const im = g.a.files[this.texture], rows = (this.menu as ChestMenu).rows; if (!im) return;
     g.image(im, this.left, this.top, 176, rows * 18 + 17, 0, 0, 176, rows * 18 + 17);
     g.image(im, this.left, this.top + rows * 18 + 17, 176, 96, 0, 126, 176, 96);
+  }
+}
+/** DispenserScreen: dispensers and droppers share the picture */
+export class DispenserScreen extends ContainerScreen {
+  constructor(game: Game, menu: DispenserMenu, title: string) {
+    super(game, menu);
+    this.texture = 'dispenser'; this.title = title; this.titleX = Math.floor((176 - game.uiAssets.textWidth(title)) / 2); this.inventoryLabel = game.uiAssets.tr('container.inventory');
+  }
+}
+/** HopperScreen: a shorter window (133 high) */
+export class HopperScreen extends ContainerScreen {
+  constructor(game: Game, menu: HopperMenu, title: string) {
+    super(game, menu);
+    this.texture = 'hopper'; this.title = title; this.imageHeight = 133; this.inventoryLabel = game.uiAssets.tr('container.inventory'); this.inventoryLabelY = this.imageHeight - 94;
   }
 }
 /** AbstractFurnaceScreen: the flame shrinks with the fuel, the arrow fills with the cooking progress */

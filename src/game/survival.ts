@@ -4,6 +4,7 @@ import type { Game, Hit } from '../engine/game';
 import { F } from '../shared/stateinfo';
 import { EV_DROPS, EV_MENU, EV_BE_REMOVED, EV_BELL, EV_BED } from '../sim/sim';
 import { BlockEntities } from './blockentity';
+import { Transfer } from './transfer';
 import { Inventory, Items, type GameData, type ItemStack } from './items';
 import { Loot, type Rng } from './loot';
 import { Entities, type ItemEntity } from './entities';
@@ -38,7 +39,7 @@ export class Survival {
   mode: GameMode = 'survival'; /** MultiPlayerGameMode.previousLocalPlayerMode: what F3+N and the switcher go back to */ previousMode: GameMode | null = null; gameData: GameData;
   /** PlayerEnderChestContainer */
   enderItems: (ItemStack | null)[] = new Array(27).fill(null);
-  items: Items; inv: Inventory; loot!: Loot; entities!: Entities; recipes: Recipes; host: MenuHost; blockEntities: BlockEntities;
+  items: Items; inv: Inventory; loot!: Loot; entities!: Entities; recipes: Recipes; host: MenuHost; blockEntities: BlockEntities; transfer: Transfer;
   private rng: Rng = { nextFloat: () => Math.random(), nextInt: (n) => Math.floor(Math.random() * n) };
   // LivingEntity / Player state
   health = 20; food = 20; saturation = 5; exhaustion = 0; private foodTimer = 0; air = 300;
@@ -64,6 +65,7 @@ export class Survival {
     this.inv = new Inventory(this.items, () => this.creative);
     this.recipes = new Recipes(data, this.items);
     this.blockEntities = new BlockEntities(game);
+    this.transfer = new Transfer(game);
     this.host = { items: this.items, inventory: this.inv, give: (s) => this.inv.add(s), drop: (s) => { this.throwItem(s); }, creative: () => this.creative };
   }
   get creative() { return this.mode === 'creative'; }

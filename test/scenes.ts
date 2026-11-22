@@ -425,4 +425,73 @@ export const scenes: Scene[] = [
       out(10, 11, true); a.set(12, 1, 11, 'slime_block'); a.set(13, 1, 11, 'stone'); a.set(12, 2, 11, 'dirt'); a.set(9, 1, 11, 'air');
     },
   },
+
+  // ---------------- containers: hoppers, droppers and what comparators read (the items are block entity data)
+  {
+    name: 'hopper_chain', times: [1, 2, 3, 4, 8, 9, 10, 11, 12, 16, 17, 18, 19, 20, 24, 25, 26, 27, 28, 32, 33, 34, 40, 48, 60],
+    build: (a) => {
+      floor(a);
+      const item = (id: string, count: number, slot = 0) => `{Slot:${slot}b,id:"minecraft:${id}",count:${count}}`;
+      // a comparator with dust behind it shows whether the container holds anything (1 for one item, 0 for none)
+      const probe = (x: number, y: number, z: number) => { if (y > 1) a.fill(x, y - 1, z + 1, x, y - 1, z + 2, 'stone'); a.set(x, y, z + 1, 'comparator[facing=north]'); a.set(x, y, z + 2, 'redstone_wire'); };
+      // chest -> hopper -> hopper -> hopper -> chest, the hoppers put down upstream first
+      const chain = (z: number, order: number[], n: number) => {
+        a.set(2, 2, z, `chest[facing=north]{Items:[${item('stone', n)}]}`);
+        for (const k of order) a.set(2 + k, 1, z, 'hopper[facing=east]');
+        a.set(5, 1, z, 'chest[facing=north]');
+        for (let x = 2; x <= 5; x++) probe(x, 1, z);
+      };
+      chain(1, [0, 1, 2], 3);
+      // the same with the hoppers put down downstream first: every hand-over takes a tick less
+      chain(5, [2, 1, 0], 3);
+      // a hopper that starts with items passes them on from the first tick; a hopper pointing down into a chest
+      a.set(9, 1, 9, 'hopper[facing=east]'); a.set(10, 1, 9, 'chest[facing=north]'); a.set(8, 1, 9, `hopper[facing=east]{Items:[${item('dirt', 5)}]}`);
+      for (let x = 8; x <= 10; x++) probe(x, 1, 9);
+      a.set(14, 3, 9, `hopper[facing=down]{Items:[${item('dirt', 2)}]}`); a.set(14, 2, 9, 'hopper[facing=down]'); a.set(14, 1, 9, 'chest[facing=north]');
+      for (let y = 1; y <= 3; y++) probe(14, y, 9);
+      // a locked hopper keeps its items; one that is unlocked later (a repeater's pulse ends) starts then
+      a.set(2, 1, 13, `hopper[facing=east]{Items:[${item('stone', 4)}]}`); a.set(3, 1, 13, 'chest[facing=north]'); a.set(2, 2, 13, 'redstone_block'); probe(2, 1, 13); probe(3, 1, 13);
+      a.set(8, 1, 13, 'chest[facing=north]'); a.set(7, 1, 13, `hopper[facing=east]{Items:[${item('stone', 4)}]}`); probe(7, 1, 13); probe(8, 1, 13);
+      a.set(5, 1, 13, 'redstone_wire'); a.set(6, 1, 13, 'repeater[facing=west,delay=4]'); a.set(4, 1, 13, 'redstone_block'); a.set(4, 1, 13, 'air');
+      // two hoppers feeding each other: the item goes round
+      a.set(12, 1, 13, `hopper[facing=east]{Items:[${item('stone', 1)}]}`); a.set(13, 1, 13, 'hopper[facing=west]'); probe(12, 1, 13); probe(13, 1, 13);
+      // a hopper under a chest and over a chest: it pulls and pushes in the same turn
+      a.set(17, 3, 13, `chest[facing=north]{Items:[${item('stone', 6)}]}`); a.set(17, 2, 13, 'hopper[facing=down]'); a.set(17, 1, 13, 'chest[facing=north]'); probe(17, 1, 13); probe(17, 2, 13);
+    },
+  },
+  {
+    name: 'hopper_signal', times: [0, 2, 4, 5, 6, 7, 8, 10, 12, 16],
+    build: (a) => {
+      floor(a);
+      const item = (id: string, count: number, slot = 0) => `{Slot:${slot}b,id:"minecraft:${id}",count:${count}}`;
+      const stacks = (id: string, n: number, per: number) => Array.from({ length: n }, (_, i) => item(id, per, i)).join(',');
+      const read = (x: number, z: number, block: string) => { a.set(x, 1, z, block); a.set(x, 1, z + 1, 'comparator[facing=north]'); for (let k = 2; k <= 3; k++) a.set(x, 1, z + k, 'redstone_wire'); };
+      // how full: a chest with 0, 1, 2, 13, 14 and 27 full stacks, one item, pearls (16 to a stack), a sword (1 to a stack)
+      [0, 1, 2, 13, 14, 27].forEach((n, i) => read(1 + i * 2, 1, n ? `chest[facing=north]{Items:[${stacks('stone', n, 64)}]}` : 'chest[facing=north]'));
+      read(13, 1, `chest[facing=north]{Items:[${item('stone', 1)}]}`); read(15, 1, `chest[facing=north]{Items:[${stacks('ender_pearl', 4, 16)}]}`); read(17, 1, `chest[facing=north]{Items:[${item('iron_sword', 1)},${item('stone', 32, 1)}]}`);
+      // hoppers (5 slots), droppers and dispensers (9), barrels (27)
+      read(1, 6, `hopper[facing=down,enabled=false]{Items:[${item('stone', 22)}]}`); read(3, 6, `hopper[facing=down,enabled=false]{Items:[${item('stone', 23)}]}`); read(5, 6, `hopper[facing=down,enabled=false]{Items:[${stacks('stone', 5, 64)}]}`);
+      read(7, 6, `dropper[facing=up]{Items:[${stacks('stone', 4, 64)}]}`); read(9, 6, `dispenser[facing=up]{Items:[${stacks('stone', 9, 64)}]}`); read(11, 6, `barrel[facing=up]{Items:[${stacks('stone', 7, 64)}]}`);
+      // a chest that cannot open (a block on its lid) reads as empty; a double chest counts both halves, from either side
+      read(13, 6, `chest[facing=north]{Items:[${stacks('stone', 27, 64)}]}`); a.set(13, 2, 6, 'stone');
+      a.set(16, 1, 6, `chest[facing=north,type=left]{Items:[${stacks('stone', 27, 64)}]}`); a.set(15, 1, 6, 'chest[facing=north,type=right]');
+      a.set(15, 1, 7, 'comparator[facing=north]'); a.set(15, 1, 8, 'redstone_wire'); a.set(16, 1, 7, 'comparator[facing=north]'); a.set(16, 1, 8, 'redstone_wire');
+      // through a solid block; a trapped chest nobody looks into gives nothing
+      a.set(1, 1, 11, `chest[facing=north]{Items:[${stacks('stone', 27, 64)}]}`); a.set(1, 1, 12, 'stone'); a.set(1, 1, 13, 'comparator[facing=north]'); a.set(1, 1, 14, 'redstone_wire');
+      a.set(3, 1, 11, 'trapped_chest[facing=north]'); a.set(3, 1, 12, 'redstone_wire'); a.set(4, 1, 11, 'redstone_wire');
+      // droppers: one item into the container in front four ticks after the power arrives, one per rising edge
+      a.set(6, 1, 11, `dropper[facing=east]{Items:[${item('stone', 3)}]}`); a.set(7, 1, 11, 'chest[facing=north]'); a.set(7, 1, 12, 'comparator[facing=north]'); a.set(7, 1, 13, 'redstone_wire'); a.set(6, 1, 12, 'comparator[facing=north]'); a.set(6, 1, 13, 'redstone_wire');
+      a.set(6, 2, 11, 'redstone_block');
+      // power next to the block above the dropper counts too (and needs an update to be noticed)
+      a.set(10, 1, 11, `dropper[facing=east]{Items:[${item('stone', 1)}]}`); a.set(11, 1, 11, 'chest[facing=north]'); a.set(11, 1, 12, 'comparator[facing=north]'); a.set(11, 1, 13, 'redstone_wire');
+      a.set(10, 3, 11, 'redstone_block'); a.set(10, 1, 10, 'stone');
+      // a dropper into a hopper into a chest; a dropper with nothing in it; a dropper facing a wall drops its item (the chest behind stays empty)
+      a.set(14, 1, 11, `dropper[facing=east]{Items:[${item('stone', 1)}]}`); a.set(15, 1, 11, 'hopper[facing=east]'); a.set(16, 1, 11, 'chest[facing=north]');
+      for (let x = 14; x <= 16; x++) { a.set(x, 1, 12, 'comparator[facing=north]'); a.set(x, 1, 13, 'redstone_wire'); }
+      a.set(14, 2, 11, 'redstone_block');
+      a.set(6, 1, 16, 'dropper[facing=east]'); a.set(6, 2, 16, 'redstone_block');
+      // a hopper draining a dropper from below while it is triggered
+      a.set(10, 2, 16, `dropper[facing=east]{Items:[${item('stone', 2)}]}`); a.set(10, 1, 16, 'hopper[facing=east]'); a.set(11, 1, 16, 'chest[facing=north]'); a.set(11, 1, 17, 'comparator[facing=north]'); a.set(11, 1, 18, 'redstone_wire');
+    },
+  },
 ];
