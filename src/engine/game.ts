@@ -503,6 +503,7 @@ export class Game {
         if (!living) {
           if (this.survival.entities) for (const e of this.survival.entities.items) if (!e.dead && hit([e.x - 0.125, e.y, e.z - 0.125, e.x + 0.125, e.y + 0.25, e.z + 0.125])) n++;
           for (const a of this.projectiles.arrows) if (!a.dead && hit([a.x - 0.25, a.y, a.z - 0.25, a.x + 0.25, a.y + 0.5, a.z + 0.25])) n++;
+          if (this.carts) for (const c of this.carts.carts.inBox(x0, y0, z0, x1, y1, z1)) { void c; n++; }
         }
         return n;
       },

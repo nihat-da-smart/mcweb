@@ -235,6 +235,15 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 - daylight detectors (both modes), target blocks, tripwire with hooks (shears cut it quietly), trapped
   chests, wooden buttons and pressure plates that feel arrows, items and mobs, bells rung by a signal,
   redstone ore that lights up when touched
+- rails: they find each other and bend as they are laid, junctions switch with a signal, powered and
+  activator rails pass their power along eight more rails, detector rails feel carts (and tell comparators
+  how full a cart is)
+- minecarts move as in the game, to the last digit: 75 carts over slopes, bends, powered rails, collisions
+  and falls were compared with the real server after every tick (`test/t_carts.ts`). Ride them (the
+  movement keys get a cart going, sneak to get out), push them, break them. Chest and hopper carts work
+  with hoppers above and below the track, furnace carts run on coal, TNT carts go off on activator rails,
+  when shot with a burning arrow or after a long fall (and spare the rails), a fast cart scoops up a mob.
+  Dispensers put carts on rails
 - jukeboxes: discs play (also when a hopper or dropper puts them in) with the title on screen and notes
   rising, give full power while the song runs and tell comparators which disc it is. Note blocks show
   their note
@@ -248,8 +257,9 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   potions and status effects. Mobs do not wear armour and zombies with a spear do not charge
 - structures (villages, mineshafts and so on), the Nether and the End
 - fire: flint and steel and fire charges only light TNT, nothing is set on fire and fire does not spread
-- rails and minecarts, lecterns, crafters, sculk sensors. Dispensers do not throw snowballs or eggs, shoot
-  fire charges or place boats yet (those items drop out instead)
+- lecterns, crafters, sculk sensors, command block and spawner minecarts, the experimental minecart
+  movement. Dispensers do not throw snowballs or eggs, shoot fire charges or place boats yet (those items
+  drop out instead)
 - enchanting, brewing, anvils, smithing, experience orbs
 - sign text, banner patterns, shulker box and decorated pot contents
 - the player model in the inventory screen
