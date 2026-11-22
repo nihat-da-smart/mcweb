@@ -9,7 +9,13 @@ import { LegacyRandom } from '../src/gen/random';
 import { Rules } from '../src/gen/feat/rules';
 import { ShapeUpdater } from '../src/gen/feat/shape';
 import { Sim, Store } from '../src/sim/sim';
-import { scenes } from './scenes';
+import { scenes as allScenes } from './scenes';
+
+// SCENES=piston_,wire_ keeps the scenes whose names start with one of the prefixes (the same value for gen and check)
+const pick = (process.env.SCENES ?? '').split(',').filter((q) => q);
+// (a leading ! leaves those scenes out instead: SCENES=!piston_)
+const drop = pick.filter((q) => q.startsWith('!')).map((q) => q.slice(1)), keep = pick.filter((q) => !q.startsWith('!'));
+const scenes = allScenes.filter((sc) => (!keep.length || keep.some((q) => sc.name.startsWith(q))) && !drop.some((q) => sc.name.startsWith(q)));
 
 const [mode, specFile, truthDir] = process.argv.slice(2);
 const Y0 = 100, CELL = 24, COLS = 16;
@@ -57,7 +63,7 @@ if (mode === 'gen') {
   let cmds = 0;
   for (const line of fs.readFileSync(specFile, 'utf8').split('\n')) {
     const p = line.split(' ');
-    if (p[0] === 'step') for (let i = 0; i < +p[1]; i++) sim.tick();
+    if (p[0] === 'step') for (let i = 0; i < +p[1]; i++) { sim.tick(); sim.tickBlockEntities(); }
     else if (p[0] === 'set') { const [x, y, z] = [+p[1], +p[2], +p[3]], [st, given] = parse(p[4]), old = sim.get(x, y, z); cmds++; if (place(x, y, z, st, given)) sim.updateNeighboursOnBlockSet(x, y, z, old); }
     else if (p[0] === 'fill') {
       const [x1, y1, z1, x2, y2, z2] = p.slice(1, 7).map(Number), [st, given] = parse(p[7]), done: number[][] = []; cmds++;

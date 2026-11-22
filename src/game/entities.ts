@@ -3,6 +3,7 @@ import type { Sim } from '../sim/sim';
 import { F } from '../shared/stateinfo';
 import type { Items, ItemStack } from './items';
 import type { Rng } from './loot';
+import { limitPistonMovement, Pushed } from './pistonpush';
 
 export interface ItemEntity {
   id: number; x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number;
@@ -39,6 +40,25 @@ export class Entities {
   /** Entity.kill for a dropped stack */
   remove(e: ItemEntity) { e.dead = true; this.items = this.items.filter((o) => o !== e); }
   private box(e: ItemEntity): number[] { return [e.x - W, e.y, e.z - W, e.x + W, e.y + H, e.z + W]; }
+  /** the dropped stacks as a piston sees them (Entity.move with MoverType.PISTON) */
+  *pushed(): Iterable<Pushed> {
+    const sim = this.sim, box = (e: ItemEntity) => this.box(e);
+    for (const e of this.items) {
+      if (e.dead) continue;
+      yield {
+        get x() { return e.x; }, get y() { return e.y; }, get z() { return e.z; }, get onGround() { return e.onGround; },
+        box: () => box(e),
+        pistonMove: (axis, amount, gameTime) => {
+          amount = limitPistonMovement(e as ItemEntity & { pistonDeltas?: number[]; pistonTime?: number }, axis, amount, gameTime); if (amount === 0) return;
+          const mv = [0, 0, 0]; mv[axis] = amount;
+          const m = sim.collideBox(box(e), mv[0], mv[1], mv[2]);
+          e.x += m[0]; e.y += m[1]; e.z += m[2];
+          e.onGround = m[1] !== mv[1] && mv[1] < 0;
+        },
+        setVel: (axis, v) => { if (axis === 0) e.vx = v; else if (axis === 1) e.vy = v; else e.vz = v; },
+      };
+    }
+  }
   /** Entity.updateFluidHeightAndDoFluidPushing for one fluid: returns the depth, pushes the entity along the current */
   private fluid(e: ItemEntity, kind: number, scale: number): number {
     const b = this.box(e), x0 = Math.floor(b[0] + 0.001), x1 = Math.ceil(b[3] - 0.001), y0 = Math.floor(b[1] + 0.001), y1 = Math.ceil(b[4] - 0.001), z0 = Math.floor(b[2] + 0.001), z1 = Math.ceil(b[5] - 0.001);
@@ -83,6 +103,8 @@ export class Entities {
       e.vx *= ground; e.vy *= 0.98; e.vz *= ground;
       if (e.onGround && e.vy < 0) e.vy *= -0.5;
     }
+    // Entity.applyEffectsFromBlocks: the blocks the stack lies in hear about it (a wooden pressure plate goes down)
+    { const q = this.box(e), E = 1e-5; for (let x = Math.floor(q[0] + E); x <= Math.floor(q[3] - E); x++) for (let y = Math.floor(q[1] + E); y <= Math.floor(q[4] - E); y++) for (let z = Math.floor(q[2] + E); z <= Math.floor(q[5] - E); z++) sim.entityInside(x, y, z); }
     const moved = Math.floor(e.ox) !== Math.floor(e.x) || Math.floor(e.oy) !== Math.floor(e.y) || Math.floor(e.oz) !== Math.floor(e.z);
     if (e.tickCount % (moved ? 2 : 40) === 0 && this.mergable(e)) this.mergeNear(e);
     e.age++;

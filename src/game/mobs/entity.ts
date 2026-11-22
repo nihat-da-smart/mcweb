@@ -10,6 +10,7 @@ import { attributeValue } from '../../shared/itemdata';
 import { BYPASSES_ARMOR, NO_KNOCKBACK, afterArmor } from '../combat';
 import { PathLevel, PathMob, PT_MALUS } from './path';
 import { collide, noCollision, clearLine, Box } from './physics';
+import { limitPistonMovement } from '../pistonpush';
 import { GoalSelector } from './goals';
 import { GroundNavigation, MoveControl, LookControl, BodyRotationControl } from './nav';
 
@@ -222,6 +223,14 @@ export class Mob implements PathMob, Target {
   }
   private blockDataAt(x: number, y: number, z: number) { const w = this.world; return w.info.blockData.get(w.blocks.name(w.getState(x, y, z)))!; }
 
+  pistonDeltas?: number[]; pistonTime?: number;
+  /** Entity.move(MoverType.PISTON) */
+  pistonMove(axis: number, amount: number, gameTime: number) {
+    amount = limitPistonMovement(this, axis, amount, gameTime); if (amount === 0) return;
+    const mv = [0, 0, 0]; mv[axis] = amount;
+    this.move(mv[0], mv[1], mv[2]);
+  }
+  setVel(axis: number, v: number) { if (axis === 0) this.vx = v; else if (axis === 1) this.vy = v; else this.vz = v; }
   // ---------------- movement (Entity.move)
   move(dx: number, dy: number, dz: number) {
     const w = this.world;

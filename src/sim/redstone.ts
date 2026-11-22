@@ -81,7 +81,8 @@ export class Redstone {
     const attachedNeighbours = (s: number, x: number, y: number, z: number) => { const front = OPP[connected(s)]; sim.updateNeighborsAt(x, y, z, sb[s]); sim.updateNeighborsAt(x + DX[front], y + DY[front], z + DZ[front], sb[s]); };
     const powered15: SignalFn = (s) => (on(s, 'powered') ? 15 : 0);
     const attachedDirect: SignalFn = (s, _x, _y, _z, dir) => (on(s, 'powered') && connected(s) === dir ? 15 : 0);
-    const removedWhilePowered = (s: number, x: number, y: number, z: number) => { if (on(s, 'powered')) attachedNeighbours(s, x, y, z); };
+    // (affectNeighborsAfterRemoval of the redstone parts: a block that a piston takes away tells nobody, the piston does that)
+    const removedWhilePowered = (s: number, x: number, y: number, z: number) => { if (!sim.movedByPiston && on(s, 'powered')) attachedNeighbours(s, x, y, z); };
 
     // redstone torches
     const torchInput = (s: number, x: number, y: number, z: number) => { if (!b.hasProp(s, 'facing')) return this.hasSignal(x, y - 1, z, DOWN); const o = OPP[facing(s)]; return this.hasSignal(x + DX[o], y, z + DZ[o], o); };
@@ -231,7 +232,7 @@ export class Redstone {
       },
       PoweredBlock: { signal: () => 15 },
       RedstoneTorchBlock: {
-        onPlace: (s, x, y, z) => around(x, y, z, sb[s]), onRemove: (s, x, y, z) => around(x, y, z, sb[s]),
+        onPlace: (s, x, y, z) => around(x, y, z, sb[s]), onRemove: (s, x, y, z) => { if (!sim.movedByPiston) around(x, y, z, sb[s]); },
         tick: (s, x, y, z) => {
           const signal = torchInput(s, x, y, z);
           while (this.toggles.length && sim.gameTime - this.toggles[0].when > 60) this.toggles.shift();
@@ -254,7 +255,7 @@ export class Redstone {
       BasePressurePlateBlock: {
         tick: (s, x, y, z) => { const sig = plateSignal(s); if (sig > 0) checkPlate(s, x, y, z, sig); },
         inside: (s, x, y, z) => { if (plateSignal(s) === 0) checkPlate(s, x, y, z, 0); },
-        onRemove: (s, x, y, z) => { if (plateSignal(s) > 0) plateNeighbours(s, x, y, z); },
+        onRemove: (s, x, y, z) => { if (!sim.movedByPiston && plateSignal(s) > 0) plateNeighbours(s, x, y, z); },
         signal: (s) => plateSignal(s), direct: (s, _x, _y, _z, dir) => (dir === UP ? plateSignal(s) : 0),
       },
       CopperBulbBlock: {
@@ -343,7 +344,7 @@ export class Redstone {
           if (isOn !== shouldTurnOn(s, x, y, z) && !sim.willTickThisTick(x, y, z, sb[s])) sim.scheduleBlockTick(x, y, z, sb[s], delay(s), prioritize(s, x, y, z) ? EXTREMELY_HIGH : isOn ? VERY_HIGH : HIGH);
         },
         onPlace: inFront,
-        onRemove: (s, x, y, z) => { this.comparatorOut.delete(this.outKey(x, y, z)); inFront(s, x, y, z); },
+        onRemove: (s, x, y, z) => { this.comparatorOut.delete(this.outKey(x, y, z)); if (!sim.movedByPiston) inFront(s, x, y, z); },
         signal: diodeSignal, direct: diodeSignal,
       },
       RepeaterBlock: { use: (s, x, y, z) => { sim.setBlock(x, y, z, sim.cycle(s, 'delay'), 3); return 1; } },
@@ -376,7 +377,7 @@ export class Redstone {
           for (const d of VERTICAL) sim.updateNeighborsAt(x, y + DY[d], z, this.wire);
           neighbouringWires(x, y, z);
         },
-        onRemove: (s, x, y, z) => { around(x, y, z, this.wire); updateWire(s, x, y, z); neighbouringWires(x, y, z); },
+        onRemove: (s, x, y, z) => { if (sim.movedByPiston) return; around(x, y, z, this.wire); updateWire(s, x, y, z); neighbouringWires(x, y, z); },
         neighbor: (s, x, y, z) => {
           if (sim.rules.canSurvive(s, x, y, z, sim)) updateWire(s, x, y, z);
           else { sim.dropResources(s, x, y, z); sim.setBlock(x, y, z, sim.legacyBlock(info.fluid[s]), 3); }

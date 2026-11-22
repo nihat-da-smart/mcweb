@@ -212,6 +212,7 @@ export class ShapeUpdater {
       WallTorchBlock: (c) => (OPP[c.d] === facing(c.s) && !surv(c) ? AIR : c.s),
       RedstoneWallTorchBlock: (c) => (OPP[c.d] === facing(c.s) && !surv(c) ? AIR : c.s),
       LadderBlock: (c, sup) => { if (OPP[c.d] === facing(c.s) && !surv(c)) return AIR; wl(c); return sup(); },
+      PistonHeadBlock: (c, sup) => (OPP[c.d] === facing(c.s) && !surv(c) ? AIR : sup()),
       LanternBlock: (c, sup) => { wl(c); return c.d === (on(c.s, 'hanging') ? UP : DOWN) && !surv(c) ? AIR : sup(); },
       StandingSignBlock: downOrAir, BannerBlock: downOrAir, BasePressurePlateBlock: downOrAir, CakeBlock: downOrAir, CandleCakeBlock: downOrAir, FlowerPotBlock: downOrAir,
       WallSignBlock: backOrAir, TripWireHookBlock: backOrAir,

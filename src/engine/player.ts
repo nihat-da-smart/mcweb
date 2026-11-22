@@ -3,6 +3,7 @@ import type { Blocks } from '../shared/blocks';
 import { StateInfo, F } from '../shared/stateinfo';
 import { sinT, cosT } from '../gen/num';
 
+import { limitPistonMovement } from '../game/pistonpush';
 export interface Level { getState(x: number, y: number, z: number): number; isLoaded(x: number, z: number): boolean; }
 export interface Input { forward: boolean; backward: boolean; left: boolean; right: boolean; jump: boolean; shift: boolean; sprint: boolean; }
 const f = Math.fround;
@@ -67,7 +68,7 @@ export class Player {
     const x0 = Math.floor(b[0] - EPS) - 1, x1 = Math.floor(b[3] + EPS) + 1, y0 = Math.floor(b[1] - EPS) - 1, y1 = Math.floor(b[4] + EPS) + 1, z0 = Math.floor(b[2] - EPS) - 1, z1 = Math.floor(b[5] + EPS) + 1;
     for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) for (let y = y0; y <= y1; y++) {
       const s = lvl.getState(x, y, z); if (s === 0) continue;
-      const sh = info.collision[s]; if (sh === 0) continue;
+      const sh = info.collision[s]; if (sh === 0) { if (info.moving[s] && info.movingBoxes) info.movingBoxes(x, y, z, out, info.noClip); continue; }
       const a = info.shapes[sh];
       let ox = 0, oz = 0;
       if (info.flags[s] & F.OFFSET) { const o = info.offset(this.blocks.name(s), x, z); ox = o[0]; oz = o[2]; }
@@ -129,6 +130,20 @@ export class Player {
     }
     return step;
   }
+  pistonDeltas?: number[]; pistonTime?: number;
+  /** Entity.move(MoverType.PISTON): a block on its way with a piston shoves the player along one axis */
+  pistonMove(axis: number, amount: number, gameTime: number) {
+    amount = limitPistonMovement(this, axis, amount, gameTime); if (amount === 0) return;
+    const mv: [number, number, number] = [0, 0, 0]; mv[axis] = amount;
+    const m = this.collide(mv[0], mv[1], mv[2]);
+    this.x += m[0]; this.y += m[1]; this.z += m[2];
+    const vertical = m[1] !== mv[1];
+    this.onGround = vertical && mv[1] < 0;
+    if (axis === 0 && m[0] !== mv[0]) this.vx = 0;
+    if (axis === 2 && m[2] !== mv[2]) this.vz = 0;
+    if (vertical) this.vy = 0;
+  }
+  setVel(axis: number, v: number) { if (axis === 0) this.vx = v; else if (axis === 1) this.vy = v; else this.vz = v; }
   private canFallAtLeast(dx: number, dz: number, h: number): boolean {
     const b = this.box();
     return this.noCollision([b[0] + EPS + dx, b[1] - h - EPS, b[2] + EPS + dz, b[3] - EPS + dx, b[1], b[5] - EPS + dz]);

@@ -84,8 +84,16 @@ export class Survival {
     this.entities.onPickup = (e) => { g.sounds.play('entity.item.pickup', 0.2, (Math.random() - Math.random()) * 1.4 + 2.0, [e.x, e.y, e.z]); };
     g.sim.onLoot = (table, state, x, y, z) => { for (const s of this.loot.table(table, { state, x, y, z, tool: this.inv.held, entity: true })) this.entities.popResource(x, y, z, s); };
     this.blockEntities.clear(); this.enderItems.fill(null); g.special.clear();
-    g.world.packExtra = (c) => this.blockEntities.pack(c.cx, c.cz);
-    g.world.onRestoreExtra = (_c, extra) => this.blockEntities.restore(extra);
+    // saved with a chunk: its block entities, and the blocks that pistons were moving in it
+    g.world.packExtra = (c) => {
+      const be = this.blockEntities.pack(c.cx, c.cz), moving = g.sim.pistons.pack(c.cx, c.cz);
+      return moving ? [...(be ?? []), { pistons: moving }] : be;
+    };
+    g.world.onRestoreExtra = (_c, extra) => {
+      if (!Array.isArray(extra)) return;
+      for (const e of extra) if (e && Array.isArray(e.pistons)) g.sim.pistons.unpack(e.pistons);
+      this.blockEntities.restore(extra);
+    };
     const unload = g.world.onUnload; g.world.onUnload = (c) => { unload(c); this.blockEntities.dropChunk(c.cx, c.cz); };
     this.reset(); this.inv.clear(); this.inv.selected = 0;
     this.destroying = false; this.destroyDelay = 0;

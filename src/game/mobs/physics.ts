@@ -13,7 +13,7 @@ export function collectBoxes(level: BlockReader, blocks: Blocks, info: StateInfo
   const x0 = Math.floor(b[0] - EPS) - 1, x1 = Math.floor(b[3] + EPS) + 1, y0 = Math.floor(b[1] - EPS) - 1, y1 = Math.floor(b[4] + EPS) + 1, z0 = Math.floor(b[2] - EPS) - 1, z1 = Math.floor(b[5] + EPS) + 1;
   for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) for (let y = y0; y <= y1; y++) {
     const s = level.getState(x, y, z); if (s === 0) continue;
-    const sh = info.collision[s]; if (sh === 0) continue;
+    const sh = info.collision[s]; if (sh === 0) { if (info.moving[s] && info.movingBoxes) info.movingBoxes(x, y, z, out, info.noClip); continue; }
     const a = info.shapes[sh];
     let ox = 0, oz = 0;
     if (info.flags[s] & F.OFFSET) { const o = info.offset(blocks.name(s), x, z); ox = o[0]; oz = o[2]; }

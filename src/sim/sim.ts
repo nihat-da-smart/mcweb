@@ -8,6 +8,7 @@ import type { Rules } from '../gen/feat/rules';
 import { ShapeUpdater, UPDATE_SHAPE_ORDER } from '../gen/feat/shape';
 import { f } from '../gen/num';
 import { Redstone } from './redstone';
+import { Pistons } from './pistons';
 
 export const MIN_Y = -64, TOP_Y = 320;
 export interface Store {
@@ -93,7 +94,10 @@ export interface Behaviour {
   signal?: SignalFn; direct?: SignalFn; /** entityInside for an entity that pushes plates */ inside?: TickFn;
   /** updateIndirectNeighbourShapes */ indirect?: (s: number, x: number, y: number, z: number, flags: number, limit: number) => void;
   /** getAnalogOutputSignal for comparators */ analog?: (s: number, x: number, y: number, z: number) => number;
+  /** triggerEvent: a block event queued with Sim.blockEvent arrives */ trigger?: (s: number, x: number, y: number, z: number, a: number, b: number) => boolean;
 }
+/** BlockEventData */
+interface BlockEvent { x: number; y: number; z: number; block: number; a: number; b: number; k: string; }
 /** internal events: the block state in `data` drops its items at the position; a player opened the block's menu */
 export const EV_DROPS = 9001, EV_MENU = 9002;
 /** internal event: a block that keeps a block entity was replaced by another block (data = the old state) */
@@ -115,7 +119,15 @@ export class Sim {
   private useH: (UseFn | null)[] = []; private removeH: (TickFn | null)[] = []; private insideH: (TickFn | null)[] = [];
   private indirectH: (Behaviour['indirect'] | null)[] = [];
   signalH: (SignalFn | null)[] = []; directH: (SignalFn | null)[] = []; analogH: (((s: number, x: number, y: number, z: number) => number) | null)[] = [];
-  redstone!: Redstone;
+  redstone!: Redstone; pistons!: Pistons;
+  private triggerH: (Behaviour['trigger'] | null)[] = [];
+  /** ServerLevel.blockEvents: a linked set, so the same event is queued once; they run after the scheduled ticks of a game tick */
+  private events: BlockEvent[] = []; private eventKeys = new Set<string>();
+  /** ServerLevel.isHandlingTick: true from the start of a game tick until its block events have run */
+  handlingTick = false;
+  /** the flag UPDATE_MOVE_BY_PISTON of the block change that is being made: affectNeighborsAfterRemoval of redstone parts looks at it */
+  movedByPiston = false;
+  readonly minY = MIN_Y; readonly maxY = TOP_Y - 1;
   /** the ticks collected for the current game tick that have not run yet (LevelTicks.willTickThisTick) */
   private running: Tick[] = []; private runIdx = 0;
   /** BlockState.useWithoutItem (and the parts of useItemOn that do not depend on the item) */
@@ -157,7 +169,7 @@ export class Sim {
         if (cls.includes('LiquidBlock')) this.liquidBlock[s] = 1;
       }
     }
-    this.redstone = new Redstone(this);
+    this.redstone = new Redstone(this); this.pistons = new Pistons(this);
     this.buildBehaviours();
   }
 
@@ -205,7 +217,7 @@ export class Sim {
       this.schedule(fluid ? this.fluidTicks : this.blockTicks, ticks[o], ticks[o + 1], ticks[o + 2], ticks[o + 4], ticks[o + 3] >> 1, 0, i - n);
     }
   }
-  dropChunk(cx: number, cz: number) { const k = chunkKey(cx, cz); this.blockTicks.delete(k); this.fluidTicks.delete(k); }
+  dropChunk(cx: number, cz: number) { const k = chunkKey(cx, cz); this.blockTicks.delete(k); this.fluidTicks.delete(k); this.pistons.dropChunk(cx, cz); }
   /** LevelChunkTicks.pack: the pending ticks of a chunk in the format unpackTicks reads (delays relative to now) */
   packTicks(cx: number, cz: number): Int32Array | null {
     const k = chunkKey(cx, cz), out: number[] = [];
@@ -235,13 +247,40 @@ export class Sim {
     for (const [k, c] of map) if (!c.heap.length) map.delete(k);
     return todo.length;
   }
-  /** one game tick: block ticks, then fluid ticks */
-  tick() {
-    this.gameTime++;
+  /** Level.blockEvent */
+  blockEvent(x: number, y: number, z: number, block: number, a: number, b: number) {
+    const k = x + ',' + y + ',' + z + ',' + block + ',' + a + ',' + b;
+    if (this.eventKeys.has(k)) return;
+    this.eventKeys.add(k); this.events.push({ x, y, z, block, a, b, k });
+  }
+  /** ServerLevel.runBlockEvents: events queued while these run are handled in the same pass */
+  private runBlockEvents() {
+    if (!this.events.length) return;
+    let later: BlockEvent[] | null = null;
+    while (this.events.length) {
+      const e = this.events.shift()!; this.eventKeys.delete(e.k);
+      if (!this.store.ticking(e.x >> 4, e.z >> 4)) { (later ??= []).push(e); continue; }
+      const s = this.get(e.x, e.y, e.z);
+      if (this.sb[s] === e.block) { const h = this.triggerH[e.block]; if (h) h(s, e.x, e.y, e.z, e.a, e.b); }
+    }
+    if (later) for (const e of later) { this.events.push(e); this.eventKeys.add(e.k); }
+  }
+  pendingEvents(): number { return this.events.length; }
+  /**
+   * One game tick up to the entities (ServerLevel.tick): scheduled block ticks, fluid ticks, what the caller does per chunk
+   * (random ticks), block events, then the falling blocks. Block entities follow with tickBlockEntities, after the entities.
+   */
+  tick(chunkTick?: () => void) {
+    this.gameTime++; this.handlingTick = true;
     this.stats.blockTicks += this.runTicks(this.blockTicks, 65536, (t) => { const s = this.get(t.x, t.y, t.z); if (this.sb[s] === t.type) { const h = this.tickH[t.type]; if (h) h(s, t.x, t.y, t.z); } });
     this.stats.fluidTicks += this.runTicks(this.fluidTicks, 65536, (t) => { const s = this.get(t.x, t.y, t.z), fs = this.fl[s]; if (fluidType(fs) === t.type) this.fluidTickAt(t.x, t.y, t.z, s, fs); });
+    if (chunkTick) chunkTick();
+    this.runBlockEvents();
+    this.handlingTick = false;
     if (this.entities.length) { for (const e of this.entities) this.tickFalling(e); this.entities = this.entities.filter((e) => !e.dead); }
   }
+  /** Level.tickBlockEntities: the blocks that pistons are moving */
+  tickBlockEntities() { this.pistons.tickAll(); }
 
   // ---------------- falling blocks (FallingBlock.tick, FallingBlockEntity)
   /** FallingBlock.isFree */
@@ -259,7 +298,7 @@ export class Sim {
     const y0 = Math.floor(Math.min(box[1], box[1] + my) - E) - 1, y1 = Math.floor(Math.max(box[4], box[4] + my) + E) + 1;
     const z0 = Math.floor(Math.min(box[2], box[2] + mz) - E) - 1, z1 = Math.floor(Math.max(box[5], box[5] + mz) + E) + 1;
     for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) for (let y = y0; y <= y1; y++) {
-      const sh = info.collision[this.get(x, y, z)]; if (sh === 0) continue;
+      const st = this.get(x, y, z), sh = info.collision[st]; if (sh === 0) { if (info.moving[st]) this.pistons.boxes(x, y, z, boxes, info.noClip); continue; }
       const a = info.shapes[sh];
       for (let i = 0; i < a.length; i += 6) boxes.push(x + a[i], y + a[i + 1], z + a[i + 2], x + a[i + 3], y + a[i + 4], z + a[i + 5]);
     }
@@ -321,9 +360,17 @@ export class Sim {
     if (!this.store.set(x, y, z, s)) return false;
     this.stats.sets++;
     const sb = this.sb, changed = sb[old] !== sb[s];
-    if (changed && (this.info.flags[old] & F.BLOCK_ENTITY) !== 0 && (flags & 256) === 0) this.event(EV_BE_REMOVED, x, y, z, old);
-    // LevelChunk.setBlockState: the old block tells its neighbours, then the new one arrives
-    if (changed && (flags & 1) !== 0) { const h = this.removeH[sb[old]]; if (h) { h(old, x, y, z); if (sb[this.store.get(x, y, z)] !== sb[s]) return false; } }
+    if (changed && (this.info.flags[old] & F.BLOCK_ENTITY) !== 0) {
+      // a block that a piston was moving loses its entity; with side effects the entity ends its move first
+      if (this.pistons.isMoving(old)) this.pistons.blockReplaced(x, y, z, (flags & 256) === 0);
+      else if ((flags & 256) === 0) this.event(EV_BE_REMOVED, x, y, z, old);
+    }
+    // LevelChunk.setBlockState: the old block tells its neighbours (also when a piston takes it away), then the new one arrives
+    if (changed && (flags & 65) !== 0) {
+      const h = this.removeH[sb[old]];
+      if (h) { const was = this.movedByPiston; this.movedByPiston = (flags & 64) !== 0; try { h(old, x, y, z); } finally { this.movedByPiston = was; } }
+      if (sb[this.store.get(x, y, z)] !== sb[s]) return false;
+    }
     if ((flags & 512) === 0) { const h = this.onPlaceH[sb[s]]; if (h) h(s, x, y, z, old); }
     if (this.store.get(x, y, z) !== s) return true;
     if ((flags & 1) !== 0) { this.updateNeighborsAt(x, y, z, sb[old]); if (this.analogH[sb[s]]) this.updateNeighbourForOutputSignal(x, y, z, sb[s]); }
@@ -358,6 +405,18 @@ export class Sim {
     this.updateNeighborsAt(x, y, z, sb[now]);
     if (this.analogH[sb[now]]) this.updateNeighbourForOutputSignal(x, y, z, sb[now]);
   }
+  /** BlockState.affectNeighborsAfterRemoval */
+  affectNeighborsAfterRemoval(s: number, x: number, y: number, z: number, movedByPiston: boolean) {
+    const h = this.removeH[this.sb[s]]; if (!h) return;
+    const was = this.movedByPiston; this.movedByPiston = movedByPiston;
+    try { h(s, x, y, z); } finally { this.movedByPiston = was; }
+  }
+  /** BlockState.updateNeighbourShapes: the six neighbours hear that the block at (x, y, z) is now s */
+  updateNeighbourShapes(s: number, x: number, y: number, z: number, flags: number, limit = 512) { for (const d of UPDATE_SHAPE_ORDER) this.neighborShapeChanged(OPP[d], x + DX[d], y + DY[d], z + DZ[d], s, flags, limit - 1); }
+  /** BlockState.updateIndirectNeighbourShapes (redstone wire and its diagonal neighbours) */
+  updateIndirectNeighbourShapes(s: number, x: number, y: number, z: number, flags: number, limit = 512) { const h = this.indirectH[this.sb[s]]; if (h) h(s, x, y, z, flags, limit - 1); }
+  /** Level.removeBlock: the fluid of the block stays */
+  removeBlock(x: number, y: number, z: number): boolean { return this.setBlock(x, y, z, this.legacyBlock(this.fl[this.get(x, y, z)]), 3); }
   /** Block.dropResources */
   dropResources(s: number, x: number, y: number, z: number) { this.event(EV_DROPS, x, y, z, s); }
   /** Writer for shape code that sets blocks directly */
@@ -668,14 +727,14 @@ export class Sim {
       FarmlandBlock: { tick: (s, x, y, z) => { if (!this.rules.canSurvive(s, x, y, z, this)) toDirt(s, x, y, z); } },
       PathBlock: { tick: toDirt },
     };
-    const more = this.redstone.behaviours();
-    for (const k in more) table[k] = { ...(table[k] ?? {}), ...more[k] };
+    for (const more of [this.redstone.behaviours(), this.pistons.behaviours()]) for (const k in more) table[k] = { ...(table[k] ?? {}), ...more[k] };
     const pick = <K extends keyof Behaviour>(cls: string[], k: K): NonNullable<Behaviour[K]> | null => { for (const c of cls) { const h = table[c]?.[k]; if (h) return h as NonNullable<Behaviour[K]>; } return null; };
     for (let i = 0; i < b.names.length; i++) {
       const cls = info.blockData.get(b.names[i])?.cls ?? [];
       this.onPlaceH.push(pick(cls, 'onPlace')); this.neighborH.push(pick(cls, 'neighbor')); this.tickH.push(pick(cls, 'tick')); this.useH.push(pick(cls, 'use'));
       this.removeH.push(pick(cls, 'onRemove')); this.insideH.push(pick(cls, 'inside')); this.indirectH.push(pick(cls, 'indirect'));
       this.signalH.push(pick(cls, 'signal')); this.directH.push(pick(cls, 'direct')); this.analogH.push(pick(cls, 'analog'));
+      this.triggerH.push(pick(cls, 'trigger'));
     }
   }
 

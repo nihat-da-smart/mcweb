@@ -20,6 +20,7 @@ import { LegacyRandom } from '../gen/random';
 import { Effects } from './dynamic';
 import { RandomTicks } from '../sim/randomtick';
 import { BiomeZoom } from '../gen/climate';
+import { PistonPush, Pushed } from '../game/pistonpush';
 import { coldEnoughToSnow } from '../gen/biomeinfo';
 import { obfuscateSeed } from '../gen/num';
 import { Hand } from './hand';
@@ -440,7 +441,9 @@ export class Game {
   /** ServerGamePacketListenerImpl.tryPickItem: select the block's item, fetch it from the inventory, or (creative) conjure it */
   private pickBlock() {
     if (!this.hit) return;
-    const id = this.info.blockData.get(this.blocks.name(this.hit.state))?.item; if (!id || id === 'air' || !this.assets.items?.[id]) return;
+    // (PistonHeadBlock.getCloneItemStack: the head of a piston stands for the piston)
+    const hb = this.blocks.name(this.hit.state);
+    const id = hb === 'piston_head' ? (this.blocks.get(this.hit.state, 'type') === 'sticky' ? 'sticky_piston' : 'piston') : this.info.blockData.get(hb)?.item; if (!id || id === 'air' || !this.assets.items?.[id]) return;
     const inv = this.survival.inv, items = inv.items;
     let found = -1; for (let i = 0; i < 36; i++) if (items[i] && items[i]!.id === id && !items[i]!.damage) { found = i; break; }
     // Inventory.getSuitableHotbarSlot: the first empty hotbar slot from the selected one on, else the selected one
@@ -464,8 +467,18 @@ export class Game {
       loaded: (cx, cz) => { const c = world.get(cx, cz); return !!c && !!c.blocks && c.decoN === 9; },
       ticking: (cx, cz) => { const c = world.get(cx, cz); return !!c && c.live && c.stableN === 9; },
       light: (x, y, z) => { const l = world.getLight(x, y, z); return l < 0 ? 0 : Math.max(l >> 4, l & 15); },
-      // the player is the only entity so far (falling blocks are counted by the simulation itself)
-      entityCount: (x0, y0, z0, x1, y1, z1) => (this.mode === 'play' && this.player.intersects([x0, y0, z0, x1, y1, z1]) ? 1 : 0),
+      // Level.getEntitiesOfClass for pressure plates: the player and the mobs, and for plates that feel everything the
+      // dropped items and arrows too (falling blocks are counted by the simulation itself). Spectators press nothing
+      entityCount: (x0, y0, z0, x1, y1, z1, living) => {
+        const hit = (b: number[]) => b[0] < x1 && b[3] > x0 && b[1] < y1 && b[4] > y0 && b[2] < z1 && b[5] > z0;
+        let n = this.mode === 'play' && !this.survival.spectator && hit(this.player.box()) ? 1 : 0;
+        for (const m of this.mobs.list) if (!m.removed && hit(m.box())) n++;
+        if (!living) {
+          if (this.survival.entities) for (const e of this.survival.entities.items) if (!e.dead && hit([e.x - 0.125, e.y, e.z - 0.125, e.x + 0.125, e.y + 0.25, e.z + 0.125])) n++;
+          for (const a of this.projectiles.arrows) if (!a.dead && hit([a.x - 0.25, a.y, a.z - 0.25, a.x + 0.25, a.y + 0.5, a.z + 0.25])) n++;
+        }
+        return n;
+      },
     };
     const sim = new Sim(this.blocks, this.info, rules, shapes, store, new LegacyRandom(seed ^ 0x5deece66dn));
     const b = this.blocks, sb = b.stateBlock, brown = b.block('brown_mushroom'), red = b.block('red_mushroom');
@@ -513,6 +526,14 @@ export class Game {
     world.onUnload = (c) => sim.dropChunk(c.cx, c.cz);
     world.onRestore = (_c, ticks) => sim.unpackTicks(ticks);
     sim.onSound = (name, x, y, z, volume, pitch) => { if (this.ready) this.sounds.play(name, volume, pitch, [x, y, z]); };
+    // blocks on their way with a piston push the player, the mobs and what lies on the ground
+    const game = this;
+    const push = new PistonPush(this.info, sim.pistons, function* (): Iterable<Pushed> {
+      if (game.mode === 'play' && !game.survival.spectator && !game.survival.dead) yield game.player;
+      yield* game.mobs.list;
+      if (game.survival.entities) yield* game.survival.entities.pushed();
+    }, () => sim.gameTime);
+    sim.pistons.onMove = (e, np) => { if (this.ready) push.onMove(e, np); };
     // TNT that a redstone signal reaches: nobody in particular lit it
     sim.onPrime = (x, y, z) => this.projectiles.prime(x, y, z, null);
     sim.onEvent = (type, x, y, z, data) => {
@@ -589,6 +610,8 @@ export class Game {
   breakBlock(x: number, y: number, z: number) {
     const s = this.world.getState(x, y, z);
     if (this.info.flags[s] & F.AIR) return;
+    // PistonHeadBlock.playerWillDestroy: in creative the base goes with the head and drops nothing
+    this.sim.pistons.headBrokenInCreative(s, x, y, z);
     if (this.sim.setBlock(x, y, z, this.sim.legacyBlock(this.info.fluid[s]), 3)) { this.playBlockSound(s, 2, x, y, z); this.effects.destroyBlock(x, y, z, s); }
   }
   private useItem(h: Hit) {
@@ -621,13 +644,16 @@ export class Game {
     // BlockItem.place sets the block with flags 11, setPlacedBy adds the second half of double blocks with flags 3
     all.forEach((p, i) => this.sim.setBlock(p.x, p.y, p.z, p.state, i === 0 ? 11 : 3));
     this.sim.redstone.placed(state, px, py, pz);
+    this.sim.pistons.placed(state, px, py, pz);
     this.playBlockSound(state, 4, px, py, pz);
     this.survival.consumeHeld();
     return true;
   }
   /** Entity.applyEffectsFromBlocks: every block cell the player's box reaches into hears about it (pressure plates) */
-  private touchBlocks() {
-    const b = this.player.box(), E = 1e-5;
+  private touchBlocks() { this.touchBox(this.player.box()); }
+  /** the same for any entity box (mobs, dropped items, arrows) */
+  touchBox(b: number[]) {
+    const E = 1e-5;
     for (let x = Math.floor(b[0] + E); x <= Math.floor(b[3] - E); x++) for (let y = Math.floor(b[1] + E); y <= Math.floor(b[4] - E); y++) for (let z = Math.floor(b[2] + E); z <= Math.floor(b[5] - E); z++) this.sim.entityInside(x, y, z);
   }
   /** Minecraft.handleKeybinds (with Gui.handleKeybinds): what the key bindings do, once per tick while no screen is open */
@@ -785,14 +811,14 @@ export class Game {
       this.handleKeybinds();
       if (this.missTime > 0) this.missTime--;
     } else { this.hit = null; this.mobHit = null; this.missTime = 10000; this.survival.stopDestroy(); }
-    this.sim.tick();
-    // ServerChunkCache.tickChunks: ice and snow, then random block ticks, in every simulated chunk
-    if (this.randomTickSpeed > 0) {
+    // ServerLevel.tick: scheduled ticks, then the chunks (ice and snow, random block ticks), then block events (pistons)
+    this.sim.tick(() => {
+      if (this.randomTickSpeed <= 0) return;
       const rtk = this.randomTicks, w = this.world, speed = this.randomTickSpeed;
       w.randomTicks(Math.floor(p.x / 16), Math.floor(p.z / 16), this.simulationDistance, speed,
         (c) => { for (let i = 0; i < speed; i++) if (Math.floor(Math.random() * 48) === 0) { const [x, z] = w.randomColumn(c); rtk.precipitation(x, z); } },
         (s, x, y, z) => rtk.tick(s, x, y, z));
-    }
+    });
     this.effects.tick();
     this.ambient.tick();
     this.special.tick(p.x, p.y, p.z);
@@ -812,6 +838,8 @@ export class Game {
       if (!this.survival.spectator) this.touchBlocks();
     }
     this.survival.tick();
+    // block entities tick after the entities: the blocks that pistons are moving, which push whoever is in their way
+    this.sim.tickBlockEntities();
     this.hand.tick(this.hotbar[this.slot], p.pitch, p.yaw, this.hotbar[40]);
     this.avatar.tick(this);
     if (this.highlightTimer > 0) this.highlightTimer--;
@@ -902,7 +930,7 @@ export class Game {
     frame.time = this.gameTime;
     if (this.mode !== 'title') {
       const view = viewRot(frame.yaw, frame.pitch);
-      this.effects.build(view, frame.x, frame.y, frame.z, frame.partial, this.sim.entities);
+      this.effects.build(view, frame.x, frame.y, frame.z, frame.partial, this.sim.entities, this.sim.pistons.moving);
       const sv = this.survival, pt = frame.partial, hasModels = this.entityModels.has('chest#main');
       // everything with a texture of its own goes into one set of batches: block entities, mobs, shadows, sprite particles
       if (hasModels) this.special.build(frame.x, frame.y, frame.z, pt, this.gameTime); else this.special.batches.reset();

@@ -175,6 +175,8 @@ export class Mobs {
       if (m.def.monster && m.distSq(p.x, p.y, p.z) > 128 * 128) { m.removed = true; removed = true; continue; }
       if (Math.abs(m.x - p.x) > range || Math.abs(m.z - p.z) > range) continue;
       m.tick();
+      // Entity.applyEffectsFromBlocks: the blocks a mob stands in hear about it (pressure plates)
+      if (!m.removed) g.touchBox(m.box());
       // Entity.push between the player and a mob it touches
       if (m.alive && !sv.dead) {
         const b = m.box();

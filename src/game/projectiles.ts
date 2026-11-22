@@ -254,7 +254,8 @@ export class Projectiles {
   // ---------------- tick
   tick() {
     if (this.arrows.length) {
-      for (const a of this.arrows) if (!a.dead) this.tickArrow(a);
+      // (Entity.applyEffectsFromBlocks: what an arrow touches hears about it, flying or stuck)
+      for (const a of this.arrows) if (!a.dead) { this.tickArrow(a); if (!a.dead) this.game.touchBox([a.x - 0.25, a.y, a.z - 0.25, a.x + 0.25, a.y + 0.5, a.z + 0.25]); }
       this.pickUp();
       if (this.arrows.some((a) => a.dead)) this.arrows = this.arrows.filter((a) => !a.dead);
     }

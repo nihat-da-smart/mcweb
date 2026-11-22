@@ -255,4 +255,174 @@ export const scenes: Scene[] = [
       a.set(17, 1, 8, 'ender_chest[facing=north]'); a.set(18, 1, 8, 'ender_chest[facing=north]');
     },
   },
+
+  // ---------------- pistons
+  {
+    name: 'piston_push', times: [1, 2, 3, 4, 6],
+    build: (a) => {
+      floor(a);
+      // one block; three blocks upwards; twelve blocks (the most a piston moves); thirteen; obsidian at the end of the line
+      a.set(2, 1, 1, 'piston[facing=east]'); a.set(3, 1, 1, 'stone'); a.set(1, 1, 1, 'redstone_block');
+      a.set(2, 1, 3, 'piston[facing=up]'); a.set(2, 2, 3, 'stone'); a.set(2, 3, 3, 'dirt'); a.set(2, 4, 3, 'glass'); a.set(1, 1, 3, 'redstone_block');
+      a.set(2, 1, 5, 'piston[facing=east]'); a.fill(3, 1, 5, 14, 1, 5, 'stone'); a.set(1, 1, 5, 'redstone_block');
+      a.set(2, 1, 7, 'piston[facing=east]'); a.fill(3, 1, 7, 15, 1, 7, 'stone'); a.set(1, 1, 7, 'redstone_block');
+      a.set(2, 1, 9, 'piston[facing=east]'); a.set(3, 1, 9, 'stone'); a.set(4, 1, 9, 'obsidian'); a.set(1, 1, 9, 'redstone_block');
+      // a block with a torch on top and a lever on its side; a flower in the way; a chest in the way
+      a.set(2, 1, 11, 'piston[facing=east]'); a.set(3, 1, 11, 'stone'); a.set(3, 2, 11, 'torch'); a.set(3, 1, 12, 'lever[face=wall,facing=south]'); a.set(1, 1, 11, 'redstone_block');
+      a.set(4, 0, 14, 'grass_block'); a.set(4, 1, 14, 'dandelion'); a.set(2, 1, 14, 'piston[facing=east]'); a.set(3, 1, 14, 'stone'); a.set(1, 1, 14, 'redstone_block');
+      a.set(2, 1, 16, 'piston[facing=east]'); a.set(3, 1, 16, 'stone'); a.set(4, 1, 16, 'chest'); a.set(1, 1, 16, 'redstone_block');
+      // a flower right in front of the piston, and a piston with nothing in front
+      a.set(8, 0, 18, 'grass_block'); a.set(8, 1, 18, 'poppy'); a.set(7, 1, 18, 'piston[facing=east]'); a.set(6, 1, 18, 'redstone_block');
+      a.set(12, 1, 18, 'sticky_piston[facing=east]'); a.set(11, 1, 18, 'redstone_block');
+      // downwards and the other horizontal ways
+      a.set(18, 5, 1, 'piston[facing=down]'); a.set(18, 4, 1, 'stone'); a.set(18, 3, 1, 'dirt'); a.set(18, 6, 1, 'redstone_block');
+      a.set(18, 1, 5, 'piston[facing=west]'); a.set(17, 1, 5, 'stone'); a.set(19, 1, 5, 'redstone_block');
+      a.set(18, 1, 9, 'piston[facing=north]'); a.set(18, 1, 8, 'stone'); a.set(18, 1, 10, 'redstone_block');
+      a.set(18, 1, 12, 'piston[facing=south]'); a.set(18, 1, 13, 'stone'); a.set(18, 1, 11, 'redstone_block');
+      // glazed terracotta can be pushed; pistons push pistons that are in; an extended piston stays
+      a.set(10, 1, 9, 'piston[facing=east]'); a.set(11, 1, 9, 'white_glazed_terracotta'); a.set(9, 1, 9, 'redstone_block');
+      a.set(10, 1, 11, 'piston[facing=east]'); a.set(11, 1, 11, 'piston[facing=up]'); a.set(12, 1, 11, 'sticky_piston[facing=west]'); a.set(9, 1, 11, 'redstone_block');
+      a.set(13, 1, 14, 'redstone_block'); a.set(12, 1, 14, 'piston[facing=north,extended=true]'); a.set(12, 1, 13, 'piston_head[facing=north]');
+      a.set(10, 1, 14, 'piston[facing=east]'); a.set(11, 1, 14, 'stone'); a.set(9, 1, 14, 'redstone_block');
+      // power from above, from below and from the side
+      a.set(8, 2, 1, 'piston[facing=east]'); a.set(9, 2, 1, 'stone'); a.set(8, 3, 1, 'redstone_block');
+      a.set(12, 2, 1, 'piston[facing=east]'); a.set(13, 2, 1, 'stone'); a.set(12, 1, 1, 'redstone_block');
+      a.set(8, 1, 3, 'piston[facing=east]'); a.set(9, 1, 3, 'stone'); a.set(8, 1, 4, 'redstone_block');
+    },
+  },
+  {
+    name: 'piston_pulse', times: [2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 16, 17, 18, 20],
+    build: (a) => {
+      floor(a);
+      // a repeater turns a signal that came and went at once into a pulse as long as its delay: 2, 4, 6 and 8 ticks.
+      // Sticky pistons with a block: the shortest pulse leaves the block out, the others bring it back
+      for (let d = 1; d <= 4; d++) {
+        const z = d * 2 - 1;
+        a.set(1, 1, z, 'redstone_wire'); a.set(2, 1, z, `repeater[facing=west,delay=${d}]`); a.set(3, 1, z, 'sticky_piston[facing=east]'); a.set(4, 1, z, 'stone');
+        a.set(0, 1, z, 'redstone_block'); a.set(0, 1, z, 'air');
+      }
+      // plain pistons, and a sticky piston pulling a line of two (only the first comes back)
+      for (let d = 1; d <= 2; d++) {
+        const z = 7 + d * 2;
+        a.set(1, 1, z, 'redstone_wire'); a.set(2, 1, z, `repeater[facing=west,delay=${d}]`); a.set(3, 1, z, 'piston[facing=east]'); a.set(4, 1, z, 'stone');
+        a.set(0, 1, z, 'redstone_block'); a.set(0, 1, z, 'air');
+      }
+      a.set(1, 1, 13, 'redstone_wire'); a.set(2, 1, 13, 'repeater[facing=west,delay=3]'); a.set(3, 1, 13, 'sticky_piston[facing=east]'); a.set(4, 1, 13, 'stone'); a.set(5, 1, 13, 'dirt');
+      a.set(0, 1, 13, 'redstone_block'); a.set(0, 1, 13, 'air');
+      // an observer gives two ticks
+      a.set(2, 1, 15, 'observer[facing=west]'); a.set(3, 1, 15, 'sticky_piston[facing=east]'); a.set(4, 1, 15, 'stone'); a.set(1, 1, 15, 'stone');
+      a.set(2, 1, 17, 'observer[facing=west]'); a.set(3, 1, 17, 'piston[facing=east]'); a.set(4, 1, 17, 'stone'); a.set(1, 1, 17, 'stone');
+      // sticky pistons facing up and down with a block, 6 ticks
+      a.set(11, 1, 1, 'redstone_wire'); a.set(12, 1, 1, 'repeater[facing=west,delay=3]'); a.set(13, 1, 1, 'sticky_piston[facing=up]'); a.set(13, 2, 1, 'stone');
+      a.set(10, 1, 1, 'redstone_block'); a.set(10, 1, 1, 'air');
+      a.set(11, 4, 4, 'stone'); a.set(12, 4, 4, 'stone'); a.set(11, 5, 4, 'redstone_wire'); a.set(12, 5, 4, 'repeater[facing=west,delay=3]'); a.set(13, 5, 4, 'sticky_piston[facing=down]'); a.set(13, 4, 4, 'stone');
+      a.set(10, 5, 4, 'redstone_block'); a.set(10, 5, 4, 'air');
+      // a sticky piston does not pull glazed terracotta, an extended piston or obsidian; it pulls a piston that is in
+      const pull = (z: number, block: string, more?: () => void) => {
+        a.set(11, 1, z, 'redstone_wire'); a.set(12, 1, z, 'repeater[facing=west,delay=2]'); a.set(13, 1, z, 'sticky_piston[facing=east]'); a.set(14, 1, z, 'stone'); a.set(15, 1, z, block);
+        if (more) more();
+        a.set(10, 1, z, 'redstone_block'); a.set(10, 1, z, 'air');
+      };
+      pull(7, 'white_glazed_terracotta'); pull(9, 'piston[facing=up]'); pull(11, 'slime_block'); pull(13, 'honey_block');
+    },
+  },
+  {
+    name: 'piston_slime', times: [8, 9, 10, 11, 12, 16, 17, 18, 19, 20],
+    build: (a) => {
+      // on obsidian, or the slime would take the floor along
+      floor(a, 'obsidian');
+      const pulse = (x: number, y: number, z: number) => {
+        if (y > 1) a.fill(x - 3, y - 1, z, x - 1, y - 1, z, 'obsidian');
+        a.set(x - 2, y, z, 'redstone_wire'); a.set(x - 1, y, z, 'repeater[facing=west,delay=4]'); a.set(x - 3, y, z, 'redstone_block'); a.set(x - 3, y, z, 'air');
+      };
+      // a slime block takes the blocks on its sides and in front along and brings them back; glazed terracotta stays
+      a.set(4, 1, 2, 'sticky_piston[facing=east]'); a.set(5, 1, 2, 'slime_block'); a.set(5, 2, 2, 'stone'); a.set(5, 1, 3, 'dirt'); a.set(6, 1, 2, 'glass'); a.set(5, 1, 1, 'white_glazed_terracotta');
+      pulse(4, 1, 2);
+      // slime and honey do not hold each other; what sits on the honey goes with the honey
+      a.set(4, 1, 6, 'sticky_piston[facing=east]'); a.set(5, 1, 6, 'slime_block'); a.set(5, 1, 7, 'honey_block'); a.set(5, 2, 7, 'stone'); a.set(5, 2, 6, 'dirt');
+      pulse(4, 1, 6);
+      // three slime blocks with four blocks in front of each are fifteen: too many. With two blocks each they are nine
+      a.set(4, 1, 10, 'sticky_piston[facing=east]'); a.fill(5, 1, 10, 5, 3, 10, 'slime_block'); a.fill(6, 1, 10, 9, 3, 10, 'stone');
+      pulse(4, 1, 10);
+      a.set(4, 1, 13, 'sticky_piston[facing=east]'); a.fill(5, 1, 13, 5, 3, 13, 'slime_block'); a.fill(6, 1, 13, 7, 3, 13, 'stone');
+      pulse(4, 1, 13);
+      // obsidian next to the slime stays behind; obsidian in front of a block that the slime takes along stops everything
+      a.set(4, 1, 17, 'sticky_piston[facing=east]'); a.set(5, 1, 17, 'slime_block'); a.set(5, 2, 17, 'obsidian'); a.set(5, 1, 18, 'stone');
+      pulse(4, 1, 17);
+      a.set(14, 1, 2, 'sticky_piston[facing=east]'); a.set(15, 1, 2, 'slime_block'); a.set(15, 2, 2, 'stone'); a.set(16, 2, 2, 'obsidian');
+      pulse(14, 1, 2);
+      // a slime block pushed upwards with blocks around it, and a row of slime blocks pushed sideways (they pull each other)
+      a.set(14, 1, 6, 'sticky_piston[facing=up]'); a.set(14, 2, 6, 'slime_block'); a.set(15, 2, 6, 'stone'); a.set(13, 2, 6, 'dirt'); a.set(14, 2, 7, 'glass'); a.set(14, 3, 6, 'stone');
+      pulse(14, 1, 6);
+      a.set(14, 1, 10, 'sticky_piston[facing=east]'); a.set(15, 1, 10, 'stone'); a.set(15, 1, 11, 'slime_block'); a.set(15, 1, 12, 'slime_block'); a.set(15, 2, 12, 'stone');
+      pulse(14, 1, 10);
+      // a plain piston pushing slime with a block behind the slime (it comes along) and honey with a block on top
+      a.set(14, 1, 15, 'piston[facing=south]'); a.set(14, 1, 16, 'stone'); a.set(14, 1, 17, 'slime_block'); a.set(15, 1, 17, 'stone'); a.set(13, 1, 17, 'honey_block'); a.set(13, 2, 17, 'dirt');
+      a.set(14, 1, 14, 'redstone_block');
+    },
+  },
+  {
+    name: 'piston_redstone', times: [1, 2, 3, 4, 5, 6, 7, 8, 10],
+    build: (a) => {
+      floor(a);
+      // a redstone block pushed away from one lamp and up to another and to dust
+      a.set(4, 1, 2, 'redstone_lamp'); a.set(5, 1, 2, 'redstone_lamp'); a.set(6, 1, 1, 'redstone_wire'); a.set(7, 1, 1, 'redstone_lamp');
+      a.set(3, 1, 1, 'piston[facing=east]'); a.set(4, 1, 1, 'redstone_block'); a.set(2, 1, 1, 'redstone_block');
+      // an observer watching the place a block is pushed into
+      a.set(6, 1, 5, 'observer[facing=west]'); a.set(7, 1, 5, 'redstone_lamp'); a.set(3, 1, 5, 'piston[facing=east]'); a.set(4, 1, 5, 'stone'); a.set(2, 1, 5, 'redstone_block');
+      // dust on a block that is pushed away, and dust beside the line
+      a.set(3, 1, 8, 'piston[facing=east]'); a.set(4, 1, 8, 'stone'); a.set(4, 2, 8, 'redstone_wire'); a.set(5, 1, 9, 'redstone_wire'); a.set(4, 1, 9, 'redstone_wire'); a.set(2, 1, 8, 'redstone_block');
+      // a piston pushes a redstone block next to a second piston
+      a.set(3, 1, 12, 'piston[facing=east]'); a.set(4, 1, 12, 'redstone_block'); a.set(5, 1, 13, 'piston[facing=south]'); a.set(5, 1, 14, 'stone'); a.set(4, 1, 13, 'sticky_piston[facing=south,extended=true]'); a.set(4, 1, 14, 'piston_head[facing=south,type=sticky]'); a.set(4, 1, 15, 'dirt');
+      a.set(2, 1, 12, 'redstone_block');
+      // a repeater and a torch in the way are broken; a lever on the pushed block comes off
+      a.set(12, 1, 1, 'piston[facing=east]'); a.set(13, 1, 1, 'stone'); a.set(14, 1, 1, 'repeater[facing=north]'); a.set(11, 1, 1, 'redstone_block');
+      a.set(12, 1, 4, 'piston[facing=east]'); a.set(13, 1, 4, 'stone'); a.set(13, 2, 4, 'lever[face=floor,powered=true]'); a.set(13, 1, 5, 'redstone_lamp'); a.set(11, 1, 4, 'redstone_block');
+      // pistons in a row, each one powered by the redstone block the one before pushes
+      a.set(12, 1, 8, 'piston[facing=east]'); a.set(13, 1, 8, 'redstone_block'); a.set(14, 1, 9, 'piston[facing=south]'); a.set(14, 1, 10, 'redstone_block'); a.set(13, 1, 11, 'piston[facing=west]'); a.set(12, 1, 11, 'stone');
+      a.set(11, 1, 8, 'redstone_block');
+      // a pressure plate and a button on pushed blocks, dust powered by a block that leaves
+      a.set(12, 1, 14, 'piston[facing=east]'); a.set(13, 1, 14, 'stone'); a.set(13, 2, 14, 'stone_pressure_plate'); a.set(14, 1, 14, 'stone'); a.set(14, 1, 15, 'stone_button[face=wall,facing=south]'); a.set(11, 1, 14, 'redstone_block');
+    },
+  },
+  {
+    name: 'piston_qc', times: [1, 2, 3, 4],
+    build: (a) => {
+      floor(a);
+      // power that reaches the block above the piston counts, but the piston only looks when something next to it changes
+      a.set(3, 1, 2, 'piston[facing=east]'); a.set(4, 1, 2, 'stone'); a.set(3, 3, 2, 'redstone_block');
+      a.set(3, 1, 5, 'piston[facing=east]'); a.set(4, 1, 5, 'stone'); a.set(3, 3, 5, 'redstone_block'); a.set(3, 1, 6, 'stone');
+      a.set(3, 1, 8, 'piston[facing=east]'); a.set(4, 1, 8, 'stone'); a.set(2, 2, 8, 'redstone_block');
+      a.set(3, 1, 11, 'piston[facing=east]'); a.set(4, 1, 11, 'stone'); a.set(2, 2, 11, 'redstone_block'); a.set(3, 1, 12, 'stone');
+      // a redstone block on the face of a piston does nothing, two above it it does (after an update)
+      a.set(9, 1, 2, 'piston[facing=up]'); a.set(9, 2, 2, 'redstone_block'); a.set(9, 1, 3, 'stone');
+      a.set(9, 1, 6, 'piston[facing=up]'); a.set(9, 3, 6, 'redstone_block'); a.set(9, 1, 7, 'stone');
+      // a piston that was held out by such power goes back in at the next update
+      a.set(9, 3, 10, 'redstone_block'); a.set(9, 1, 10, 'piston[facing=east,extended=true]'); a.set(10, 1, 10, 'piston_head[facing=east]'); a.set(9, 3, 10, 'air');
+      a.set(9, 3, 13, 'redstone_block'); a.set(9, 1, 13, 'piston[facing=east,extended=true]'); a.set(10, 1, 13, 'piston_head[facing=east]'); a.set(9, 3, 13, 'air'); a.set(9, 1, 14, 'stone');
+      // dust running over the block above
+      a.set(14, 1, 2, 'piston[facing=east]'); a.set(15, 1, 2, 'stone'); a.set(14, 2, 3, 'stone'); a.set(14, 3, 3, 'redstone_wire'); a.set(14, 3, 2, 'redstone_wire'); a.set(14, 3, 4, 'redstone_block'); a.set(13, 1, 2, 'stone');
+    },
+  },
+  {
+    name: 'piston_break', times: [0, 1, 2, 3, 4],
+    build: (a) => {
+      floor(a);
+      // pistons set up extended and powered; then the base, the head or the power is taken away
+      const out = (x: number, z: number, sticky: boolean) => { a.set(x - 1, 1, z, 'redstone_block'); a.set(x, 1, z, `${sticky ? 'sticky_' : ''}piston[facing=east,extended=true]`); a.set(x + 1, 1, z, `piston_head[facing=east,type=${sticky ? 'sticky' : 'normal'}]`); };
+      out(3, 2, false); a.set(3, 1, 2, 'air');
+      out(3, 5, false); a.set(4, 1, 5, 'air');
+      out(3, 8, true); a.set(5, 1, 8, 'stone'); a.set(2, 1, 8, 'air');
+      out(3, 11, false); a.set(5, 1, 11, 'stone'); a.set(2, 1, 11, 'air');
+      // a head of the wrong kind, a head without a base, a base turned into another block
+      a.set(2, 1, 14, 'redstone_block'); a.set(3, 1, 14, 'piston[facing=east,extended=true]'); a.set(4, 1, 14, 'piston_head[facing=east,type=sticky]'); a.set(4, 1, 15, 'stone');
+      a.set(4, 1, 17, 'piston_head[facing=east]'); a.set(4, 1, 18, 'stone');
+      out(10, 2, false); a.set(10, 1, 2, 'stone');
+      out(10, 5, true); a.set(10, 1, 5, 'piston[facing=east,extended=true]');
+      // the head is replaced by a block, and the base is told
+      out(10, 8, false); a.set(11, 1, 8, 'stone');
+      // an extended piston that loses power while a block was put where its head is not: retracts all the same
+      out(10, 11, true); a.set(12, 1, 11, 'slime_block'); a.set(13, 1, 11, 'stone'); a.set(12, 2, 11, 'dirt'); a.set(9, 1, 11, 'air');
+    },
+  },
 ];

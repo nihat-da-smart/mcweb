@@ -1,7 +1,8 @@
 // Geometry that changes every frame and shares the terrain shader: particles and blocks drawn outside the chunk meshes
 // (falling blocks). Positions are relative to the camera.
 import type { Blocks } from '../shared/blocks';
-import type { StateInfo } from '../shared/stateinfo';
+import { F, type StateInfo } from '../shared/stateinfo';
+import type { MovingPiston } from '../sim/pistons';
 import type { StateModels } from '../shared/models';
 import type { Tints } from '../shared/tint';
 import type { Mat } from './gl';
@@ -316,12 +317,15 @@ export class Effects {
    * Emits one block model at a camera relative position: a falling block (with its corner there), or with `to` and
    * `scale` a block that stands centred on the position and is scaled about its middle (primed TNT), into a batch of its own.
    */
-  block(state: number, x: number, y: number, z: number, light: number, to: DynBatch | null = null, scale = 1) {
+  block(state: number, x: number, y: number, z: number, light: number, to: DynBatch | null = null, scale = 1, tintAt: number[] | null = null) {
     const lw = lightWord(light);
     for (const slot of this.models.slots(state)) {
       const baked = slot.alts[0]; if (!baked) continue;
       for (const q of baked.quads) {
-        const out = to ?? (q.layer === 2 ? this.trans : this.solid), sh = q.shade, c = pack(sh, sh, sh, 1), P = q.p, UV = q.uv;
+        const out = to ?? (q.layer === 2 ? this.trans : this.solid), sh = q.shade, P = q.p, UV = q.uv;
+        let c = pack(sh, sh, sh, 1);
+        // grass, leaves and the like keep the colour of the place they come from
+        if (tintAt && q.tint >= 0) { const col = this.tints.color(state, q.tint, tintAt[0], tintAt[1], tintAt[2], this.biomeAt); if (col >= 0) c = pack((((col >> 16) & 255) / 255) * sh, (((col >> 8) & 255) / 255) * sh, ((col & 255) / 255) * sh, 1); }
         if (to) for (const k of [0, 1, 2, 0, 2, 3]) out.vert(x + (P[k * 3] - 0.5) * scale, y + 0.5 + (P[k * 3 + 1] - 0.5) * scale, z + (P[k * 3 + 2] - 0.5) * scale, UV[k * 2], UV[k * 2 + 1], c, lw);
         else for (const k of [0, 1, 2, 0, 2, 3]) out.vert(x + P[k * 3], y + P[k * 3 + 1], z + P[k * 3 + 2], UV[k * 2], UV[k * 2 + 1], c, lw);
       }
@@ -344,9 +348,41 @@ export class Effects {
       }
     }
   }
+  /** the brightest light at a position and around it: what the faces of a block standing there would show */
+  private lightAround(x: number, y: number, z: number): number {
+    let sky = 0, blk = 0;
+    for (let d = -1; d < 6; d++) {
+      const l = this.level.getLight(x + (d === 4 ? -1 : d === 5 ? 1 : 0), y + (d === 0 ? -1 : d === 1 ? 1 : 0), z + (d === 2 ? -1 : d === 3 ? 1 : 0));
+      if (l < 0) continue;
+      if (l >> 4 > sky) sky = l >> 4; if ((l & 15) > blk) blk = l & 15;
+    }
+    return (sky << 4) | blk;
+  }
+  /**
+   * PistonHeadRenderer: the blocks that pistons are moving, drawn where they are between two ticks. A piston's own head
+   * is short for the first half of the way out; a base that pulls its head in is drawn open, with the head coming home.
+   */
+  private pistons(moving: Map<string, MovingPiston>, camX: number, camY: number, camZ: number, partial: number) {
+    const b = this.blocks, DX = [0, 0, 0, 0, -1, 1], DY = [-1, 1, 0, 0, 0, 0], DZ = [0, 0, -1, 1, 0, 0];
+    for (const e of moving.values()) {
+      if (e.removed || this.info.flags[e.state] & F.AIR) continue;
+      const p = e.progressO + (e.progress - e.progressO) * Math.min(1, partial), off = e.extending ? p - 1 : 1 - p;
+      const x = e.x - camX, y = e.y - camY, z = e.z - camZ, ox = DX[e.dir] * off, oy = DY[e.dir] * off, oz = DZ[e.dir] * off;
+      // light and tint are those of the place the block set out from
+      const from = e.extending ? e.dir ^ 1 : e.dir, fx = e.x + DX[from], fy = e.y + DY[from], fz = e.z + DZ[from], at = [fx, fy, fz];
+      const light = this.lightAround(e.x, e.y, e.z), name = b.name(e.state);
+      if (name === 'piston_head') this.block(b.with(e.state, 'short', p <= 0.5 ? 'true' : 'false'), x + ox, y + oy, z + oz, light, null, 1, at);
+      else if (e.source && !e.extending) {
+        const head = b.with(b.with(b.with(b.id('piston_head'), 'type', name === 'sticky_piston' ? 'sticky' : 'normal'), 'facing', b.get(e.state, 'facing')!), 'short', p >= 0.5 ? 'true' : 'false');
+        this.block(head, x + ox, y + oy, z + oz, light, null, 1, at);
+        this.block(b.with(e.state, 'extended', 'true'), x, y, z, light, null, 1, at);
+      } else this.block(e.state, x + ox, y + oy, z + oz, light, null, 1, at);
+    }
+  }
   /** fills the batches for this frame: falling blocks and particles, interpolated by the partial tick */
-  build(view: Mat, camX: number, camY: number, camZ: number, partial: number, falling: { x: number; y: number; z: number; ox: number; oy: number; oz: number; state: number }[]) {
+  build(view: Mat, camX: number, camY: number, camZ: number, partial: number, falling: { x: number; y: number; z: number; ox: number; oy: number; oz: number; state: number }[], moving?: Map<string, MovingPiston>) {
     this.solid.reset(); this.trans.reset(); this.crack.reset();
+    if (moving && moving.size) this.pistons(moving, camX, camY, camZ, partial);
     for (const e of falling) {
       const x = e.ox + (e.x - e.ox) * partial, y = e.oy + (e.y - e.oy) * partial, z = e.oz + (e.z - e.oz) * partial;
       // FallingBlockRenderer: skipped while the entity still overlaps the same block in the world

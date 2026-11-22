@@ -66,6 +66,12 @@ export class Rules {
       ShelfMushroomBlock: facingBack((d) => d),
       WallTorchBlock: facingBack((d) => d), RedstoneWallTorchBlock: facingBack((d) => d),
       LadderBlock: facingBack((d) => d),
+      // a piston head stays while its extended base is behind it, or the base is a moving block facing the same way
+      PistonHeadBlock: (s, x, y, z, L) => {
+        const f = b.get(s, 'facing')!, d = DIR[f], base = L.get(x - DX[d], y - DY[d], z - DZ[d]), bn = b.names[sb[base]];
+        if (bn === 'moving_piston') return b.get(base, 'facing') === f;
+        return bn === (b.get(s, 'type') === 'normal' ? 'piston' : 'sticky_piston') && b.get(base, 'extended') === 'true' && b.get(base, 'facing') === f;
+      },
       SpeleothemBlock: (s, x, y, z, L) => {
         const dir = b.get(s, 'vertical_direction'), up = dir === 'up', n = L.get(x, up ? y - 1 : y + 1, z);
         return sturdy(n, up ? 1 : 0) || (sb[n] === sb[s] && b.get(n, 'vertical_direction') === dir);

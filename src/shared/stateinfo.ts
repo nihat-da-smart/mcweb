@@ -23,6 +23,14 @@ export const OPP = [1, 0, 3, 2, 5, 4];
 export class StateInfo {
   count: number; flags: Uint32Array; emission: Uint8Array; opacity: Uint8Array; fluid: Uint8Array;
   collision: Uint16Array; outline: Uint16Array; faces: Uint16Array; sturdy: Uint32Array; destroySpeed: Float32Array; mapColor: Int32Array;
+  /** BlockState.getPistonPushReaction: 0 push and pull, 1 push only, 2 popped off, 3 immovable */
+  push: Uint8Array;
+  /**
+   * Blocks on their way with a piston have no shape of their own: their boxes come from the simulation. `moving[s]` marks the
+   * state, `movingBoxes` appends the boxes at a position (world coordinates) and `noClip` is the direction a piston is
+   * pushing an entity in right now (blocks moving that way do not stop it). Set by the simulation of the world on screen.
+   */
+  moving: Uint8Array; movingBoxes: ((x: number, y: number, z: number, out: number[], noClip: number) => void) | null = null; noClip = -1;
   /** boxes per shape, 6 floats each in block units */
   shapes: Float32Array[];
   /** per state per direction: 1 if the face occlusion shape covers the whole face */
@@ -41,6 +49,8 @@ export class StateInfo {
     this.collision = Uint16Array.from(j.collision); this.outline = Uint16Array.from(j.outline);
     this.faces = new Uint16Array(n * 6); for (let i = 0; i < n; i++) for (let d = 0; d < 6; d++) this.faces[i * 6 + d] = j.faces[i][d];
     this.sturdy = Uint32Array.from(j.sturdy); this.destroySpeed = Float32Array.from(j.destroySpeed); this.mapColor = Int32Array.from(j.mapColor);
+    this.push = Uint8Array.from(j.push ?? new Array(n).fill(0));
+    this.moving = new Uint8Array(n);
     this.shapes = j.shapes.map((boxes) => { const a = new Float32Array(boxes.length * 6); boxes.forEach((b, k) => { for (let q = 0; q < 6; q++) a[k * 6 + q] = b[q] / 16; }); return a; });
     for (const b of j.blocks) this.blockData.set(b[0], { resistance: b[1], friction: b[2], speed: b[3], jump: b[4], offsetType: b[5], maxH: b[6], maxV: b[7], item: b[8], cls: (b[9] ?? '').split('/'), sound: b[10] ?? 0 });
     this.soundTypes = j.soundTypes ?? [];
