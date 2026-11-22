@@ -97,6 +97,8 @@ export class Renderer implements MeshSink {
   private entityTex = new Map<string, WebGLTexture | null>();
   /** textures/entity/<name>.png, loaded on first use (null until it has arrived) */
   private entityTexture(name: string): WebGLTexture | null {
+    // block models drawn as entities (primed TNT) use the block atlas
+    if (name === '#atlas') return this.atlas.tex;
     const t = this.entityTex.get(name); if (t !== undefined) return t;
     this.entityTex.set(name, null);
     const img = new Image();

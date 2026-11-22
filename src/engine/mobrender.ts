@@ -2,8 +2,9 @@
 // ChickenModel, SheepModel with its wool layers) and of the monsters (ZombieModel, CreeperModel, SpiderModel with its eyes),
 // drawn into the same per texture batches as the block entities.
 import type { Mob } from '../game/mobs/entity';
+import type { Arrow } from '../game/projectiles';
 import { lightWord } from './dynamic';
-import { ModelSet, ModelPart, EntityBatches, NO_CULL, DECAL, SHADOW, OV_NONE, OV_HURT, OV_WHITE, Sink } from './geom';
+import { ModelSet, ModelPart, EntityBatches, CULL, NO_CULL, DECAL, SHADOW, OV_NONE, OV_HURT, OV_WHITE, Sink } from './geom';
 import { F, StateInfo } from '../shared/stateinfo';
 import { Pose } from './pose';
 import { DYE } from './special';
@@ -45,9 +46,14 @@ const SHADOW_ORDER = [0, 1, 2, 0, 2, 3];
 
 export class MobRenderer {
   private pose = new Pose(); private sink: Sink = { batch: null as any, r: 1, g: 1, b: 1, a: 1, light: 0 };
+  /** ItemInHandLayer: draws an item in the pose of a hand (set by the game, which owns the item models); `variant` is the look of an item in use */
+  held: ((P: Pose, id: string, left: boolean, light: number, variant: number) => void) | null = null;
+  /** the in-use look of an item after some ticks of use (-1: as ever) */
+  usingVariant: (id: string, ticks: number) => number = () => -1;
   constructor(private models: ModelSet) {}
   private layer(m: Mob): [string, string] {
     const t = m.def.type, v = m.data.variant ?? 'temperate', baby = m.baby;
+    if (t === 'skeleton') return ['skeleton#main', 'skeleton/skeleton'];
     if (t === 'sheep') return baby ? ['sheep_baby#main', 'sheep/sheep_baby'] : ['sheep#main', 'sheep/sheep'];
     if (t === 'zombie') return baby ? ['zombie_baby#main', 'zombie/zombie_baby'] : ['zombie#main', 'zombie/zombie'];
     if (t === 'creeper') return ['creeper#main', 'creeper/creeper'];
@@ -80,6 +86,39 @@ export class MobRenderer {
       const drop = -Math.PI / (m.aggressive ? 1.5 : 2.25), ay = Math.sin(sw * Math.PI), ax = Math.sin((1 - (1 - sw) * (1 - sw)) * Math.PI);
       const xr = drop + ay * 1.2 - ax * 0.4, yr = 0.1 - ay * 0.6, age = m.tickCount + partial, bz = Math.cos(age * 0.09) * 0.05 + 0.05, bx = Math.sin(age * 0.067) * 0.05;
       ra.xRot = xr + bx; ra.yRot = -yr; ra.zRot = bz; la.xRot = xr - bx; la.yRot = yr; la.zRot = -bz;
+      return;
+    }
+    if (type === 'skeleton') {
+      // HumanoidModel.setupAnim: the limbs swing with the walk; a skeleton that is after something aims its bow with both arms
+      const ra = kid('right_arm'), la = kid('left_arm'), rl = kid('right_leg'), ll = kid('left_leg'), body = kid('body');
+      if (!head || !ra || !la || !rl || !ll || !body) return;
+      head.xRot = headPitch * RAD; head.yRot = headYaw * RAD;
+      ra.xRot = Math.cos(pos * 0.6662 + Math.PI) * 2 * speed * 0.5; la.xRot = Math.cos(pos * 0.6662) * 2 * speed * 0.5;
+      rl.xRot = Math.cos(pos * 0.6662) * 1.4 * speed; ll.xRot = Math.cos(pos * 0.6662 + Math.PI) * 1.4 * speed;
+      rl.yRot = 0.005; ll.yRot = -0.005; rl.zRot = 0.005; ll.zRot = -0.005;
+      const bow = m.hand === 'bow', age = m.tickCount + partial;
+      la.yRot = 0; ra.yRot = 0;
+      // AbstractSkeletonRenderer.getArmPose: BOW_AND_ARROW for the main arm
+      if (bow && m.aggressive) { ra.yRot = -0.1 + head.yRot; la.yRot = 0.1 + head.yRot + 0.4; ra.xRot = -Math.PI / 2 + head.xRot; la.xRot = -Math.PI / 2 + head.xRot; }
+      // setupAttackAnimation
+      const sw = m.swingTime >= 0 ? Math.min((m.swingTime + partial) / 6, 1) : 0;
+      if (sw > 0) {
+        body.yRot = Math.sin(Math.sqrt(sw) * Math.PI * 2) * 0.2;
+        ra.z = Math.sin(body.yRot) * 5; ra.x = -Math.cos(body.yRot) * 5; la.z = -Math.sin(body.yRot) * 5; la.x = Math.cos(body.yRot) * 5;
+        ra.yRot += body.yRot; la.yRot += body.yRot; la.xRot += body.yRot;
+        const q = 1 - sw, aa = Math.sin((1 - q * q * q * q) * Math.PI), bb = Math.sin(sw * Math.PI) * -(head.xRot - 0.7) * 0.75;
+        ra.xRot -= aa * 1.2 + bb; ra.yRot += body.yRot * 2; ra.zRot += Math.sin(sw * Math.PI) * -0.4;
+      }
+      // AnimationUtils.bobModelPart
+      const bz = Math.cos(age * 0.09) * 0.05 + 0.05, bx = Math.sin(age * 0.067) * 0.05;
+      ra.zRot += bz; ra.xRot += bx; la.zRot -= bz; la.xRot -= bx;
+      // SkeletonModel.setupAnim: without a bow it comes on with its arms stretched out
+      if (m.aggressive && !bow) {
+        const s2 = Math.sin(sw * Math.PI), s1 = Math.sin((1 - (1 - sw) * (1 - sw)) * Math.PI);
+        ra.zRot = 0; la.zRot = 0; ra.yRot = -(0.1 - s2 * 0.6); la.yRot = 0.1 - s2 * 0.6;
+        ra.xRot = -Math.PI / 2 - (s2 * 1.2 - s1 * 0.4); la.xRot = -Math.PI / 2 - (s2 * 1.2 - s1 * 0.4);
+        ra.zRot += bz; ra.xRot += bx; la.zRot -= bz; la.xRot -= bx;
+      }
       return;
     }
     if (type === 'spider') {
@@ -140,6 +179,21 @@ export class MobRenderer {
       root.render(P, s); s.flat = false;
     };
     part(layer, tex, 0xffffff);
+    // ItemInHandLayer: what a humanoid mob carries, in the pose of its right arm (HumanoidModel.translateToHand; the thin
+    // arm of a skeleton holds it a pixel further out)
+    if (m.hand && m.def.humanoid && this.held) {
+      const root = M.get(layer), arm = root.children.get('right_arm');
+      if (arm) {
+        const thin = m.def.type === 'skeleton';
+        P.push(); root.transform(P);
+        if (thin) arm.x += 1;
+        arm.transform(P);
+        if (thin) arm.x -= 1;
+        P.rotate(0, -90); P.rotate(1, 180); P.translate(1 / 16, 2 / 16, -10 / 16);
+        this.held(P, m.hand, false, light, m.useTicks >= 0 ? this.usingVariant(m.hand, m.useTicks) : -1);
+        P.pop();
+      }
+    }
     if (m.def.type === 'spider') part('spider#main', 'spider/spider_eyes', 0xffffff, true);
     if (m.def.type === 'sheep') {
       // Sheep wool colour: the dye colour at three quarters, white stays a light grey
@@ -148,5 +202,17 @@ export class MobRenderer {
       if (!m.baby && name !== 'white') part('sheep#wool_undercoat', 'sheep/sheep_wool_undercoat', wool);
       if (!m.data.sheared) part(m.baby ? 'sheep_baby#wool' : 'sheep#wool', m.baby ? 'sheep/sheep_wool_baby' : 'sheep/sheep_wool', wool);
     }
+  }
+  /** ArrowRenderer: the arrow model turned along its flight, quivering for a moment after it struck */
+  drawArrow(a: Arrow, out: EntityBatches, cx: number, cy: number, cz: number, partial: number, light: number) {
+    const M = this.models; if (!M.has('arrow#main')) return;
+    const P = this.pose, s = this.sink, root = M.get('arrow#main');
+    P.reset(); P.translate(lerp(a.ox, a.x, partial) - cx, lerp(a.oy, a.y, partial) - cy, lerp(a.oz, a.z, partial) - cz);
+    P.rotate(1, lerp(a.yRotO, a.yRot, partial) - 90); P.rotate(2, lerp(a.xRotO, a.xRot, partial));
+    root.resetAll();
+    const shake = a.shake - partial;
+    if (shake > 0) root.zRot += -Math.sin(shake * 3) * shake * RAD;
+    s.batch = out.get(a.item === 'spectral_arrow' ? 'projectiles/arrow_spectral' : 'projectiles/arrow', CULL, OV_NONE); s.light = lightWord(light); s.r = s.g = s.b = s.a = 1; s.flat = false;
+    root.render(P, s);
   }
 }

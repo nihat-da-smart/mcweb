@@ -95,6 +95,10 @@ Commands work in worlds with "Allow Commands" (on by default for creative worlds
 - Copy, cut and paste in text fields are Ctrl + C, X, V (Cmd on a Mac).
 - On a Mac the option "Right Click Emulation" (Control + click as a right click) is in the controls, off by
   default as in the game.
+- The dev server sends the two headers that make the page "cross-origin isolated". With them the chunks live
+  in memory that the worker threads share, so building a chunk mesh copies nothing (without them every
+  request copied nine chunks, which showed as small hitches while new terrain streamed in). Served any other
+  way the game still runs, with the copies.
 
 ## What matches the game
 
@@ -152,10 +156,31 @@ Ported from the game code and data, checked with small test worlds and by eye:
   wander, look at you, flee when hurt, follow food, breed, grow up, graze, lay eggs. Path finding, movement
   and the goal system are ports of the game's own. You can fight them (attack cooldown, knockback, critical
   hits, drops from the loot tables), shear sheep and milk cows
-- monsters: zombies (baby ones too), creepers and spiders. They appear in the dark with the game's spawn
-  rules and limits (70 around you), vanish when you get too far away, hunt you by sight, climb (spiders),
-  leap, burn in daylight (zombies) and blow up (creepers, with craters, block drops and damage that falls off
-  with distance and cover)
+- monsters: zombies (baby ones too), skeletons, creepers and spiders. They appear in the dark with the game's
+  spawn rules and limits (70 around you), vanish when you get too far away, hunt you by sight, climb
+  (spiders), leap, burn in daylight (zombies and skeletons) and blow up (creepers, with craters, block drops
+  and damage that falls off with distance and cover). Skeletons draw and shoot their bow, circle you while
+  they do, stay out of the sun and run for shade when they burn. One zombie in a hundred carries an iron
+  shovel, sword or spear and hits harder with it. Mobs that hurt each other fight it out
+- combat as in the game: the attack cooldown (a swing right after another does a fifth of the damage), the
+  attack indicator under the crosshair or next to the hotbar, critical hits while falling, the extra
+  knockback of a sprinting hit, sweep attacks with swords, weapons that wear out, knockback for you and for
+  mobs with the game's formula, half a second of protection after a hit, the camera tilting away from where
+  the blow came from
+- armour: the armour bar, the game's protection formula with toughness, every piece wearing out with the
+  damage you take, putting a piece on by using it, the equip sounds, armour on the player model in third
+  person (leather in its dye colour)
+- shields: hold use to block (after a quarter of a second, in front of you only), blocked blows cost the
+  shield durability and push nobody back, arrows bounce off, an axe knocks the shield down for five seconds
+- bows and arrows: draw time, power and spread as in the game, the critical arrows of a full draw, flight
+  with drag and gravity, arrows that stick in blocks and can be picked up, fall when the block goes, slow
+  down in water and vanish after a minute, burning arrows that set mobs alight
+- TNT: lit by flint and steel, fire charges, redstone, burning arrows and other explosions (chain reactions
+  with the short random fuse), the primed block that hops, flashes and swells, explosions that throw
+  mobs, items, arrows, other TNT, falling blocks and you. Game rules `tntExplodes` and
+  `tntExplosionDropDecay`
+- spawn eggs for the mobs that exist (on a block, into water, on a mob of the same kind for a baby)
+- item tooltips list what an item does when held or worn (attack damage and speed, armour, toughness)
 - beds: sleeping through the night, the respawn point, the messages when you cannot sleep
 - experience levels (from smelting, breeding and kills)
 - block entity models from the game's own model definitions: chests, shulker boxes, banners, heads and
@@ -188,14 +213,17 @@ Ported from the game code and data, checked with small test worlds and by eye:
 
 ## Not there yet
 
-- the other mobs: skeletons (and with them bows and arrows), endermen, slimes, witches, villagers, horses,
-  wolves and the rest. Where the game would spawn one of those, nothing appears
+- the other mobs: endermen, slimes, witches, villagers, horses, wolves and the rest. Where the game would
+  spawn one of those, nothing appears
+- the rest of combat: crossbows, tridents, maces and spears as weapons of their own (they hit like plain
+  melee weapons), tipped and spectral arrow effects, arrows sticking out of bodies, totems, enchantments,
+  potions and status effects. Mobs do not wear armour and zombies with a spear do not charge
 - structures (villages, mineshafts and so on), the Nether and the End
-- fire spreading
-- pistons, TNT, dispensers, droppers, hoppers, rails and minecarts, daylight detector output
-- armour protection, enchanting, brewing, anvils, smithing, experience orbs
+- fire: flint and steel and fire charges only light TNT, nothing is set on fire and fire does not spread
+- pistons, dispensers, droppers, hoppers, rails and minecarts, daylight detector output
+- enchanting, brewing, anvils, smithing, experience orbs
 - sign text, banner patterns, shulker box and decorated pot contents
-- the player model in the inventory screen, the attack indicator under the crosshair
+- the player model in the inventory screen
 - command suggestions while typing, the menu of a spectator, advancements, statistics, the other option
   screens (sounds, language, resource packs and so on)
 - rain and snowfall
@@ -205,7 +233,8 @@ Ported from the game code and data, checked with small test worlds and by eye:
 
 - `src/gen`: world generation
 - `src/sim`: block updates, scheduled and random ticks, fluids, falling blocks, redstone
-- `src/game`: survival rules, inventory, menus, recipes, loot, item entities, block entities, item use
+- `src/game`: survival rules, combat, inventory, menus, recipes, loot, item entities, arrows and primed TNT,
+  block entities, item use
 - `src/game/mobs`: mob physics, path finding, navigation, goals, animals and monsters, spawning, explosions
 - `src/shared`: block registry, models, mesher (used by workers and the main thread)
 - `src/engine`: world, renderer, player, game loop, key bindings and input, entity models and block entity

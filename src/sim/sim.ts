@@ -108,6 +108,8 @@ export class Sim {
   /** Level.playSound at a block: sound event name, block centre, volume, pitch */
   onSound: ((name: string, x: number, y: number, z: number, volume: number, pitch: number) => void) | null = null;
   sound(name: string | undefined, x: number, y: number, z: number, volume = 1, pitch = 1) { if (this.onSound && name) this.onSound(name, x + 0.5, y + 0.5, z + 0.5, volume, pitch); }
+  /** TntBlock.prime: the engine makes a primed TNT entity for the block at a position; false when TNT may not go off */
+  onPrime: ((x: number, y: number, z: number) => boolean) | null = null;
   /** a block gives items from a loot table that is not its own (picked berries) */
   onLoot: ((table: string, state: number, x: number, y: number, z: number) => void) | null = null;
   private useH: (UseFn | null)[] = []; private removeH: (TickFn | null)[] = []; private insideH: (TickFn | null)[] = [];

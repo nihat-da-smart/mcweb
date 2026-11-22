@@ -2,7 +2,7 @@
 // BodyRotationControl.
 import { F } from '../../shared/stateinfo';
 import { Mob, wrapDegrees, rotateIfNecessary } from './entity';
-import { Path, PathFinder, WalkNodeEvaluator, PT, floorLevel } from './path';
+import { Path, PathFinder, WalkNodeEvaluator, PT, floorLevel, pathTypeAt } from './path';
 import { noCollision } from './physics';
 
 const f = Math.fround, RAD = 180 / f(Math.PI);
@@ -15,6 +15,8 @@ export class GroundNavigation {
   private delayed = false; private lastRecompute = 0;
   /** FOLLOW_RANGE attribute (16 for these mobs) */
   followRange = 16;
+  /** GroundPathNavigation.setAvoidSun: paths stop where the sky opens up (RestrictSunGoal) */
+  avoidSun = false;
   constructor(private mob: Mob) {
     const w = mob.world;
     this.evaluator = new WalkNodeEvaluator(w.info, w.types, (b) => noCollision(w, w.blocks, w.info, b));
@@ -67,10 +69,18 @@ export class GroundNavigation {
     if (!p) { this.path = null; return false; }
     if (!p.sameAs(this.path)) this.path = p;
     if (this.isDone()) return false;
+    this.trimPath();
     if (this.path!.count <= 0) return false;
     this.speedModifier = speed;
     this.lastStuckCheck = this.tickN; this.lastStuckPos = [this.mob.x, this.surfaceY(), this.mob.z];
     return true;
+  }
+  /** GroundPathNavigation.trimPath: a mob that shuns the sun and stands in the shade goes no further than the last shaded node */
+  private trimPath() {
+    if (!this.avoidSun || !this.path) return;
+    const m = this.mob, w = m.world;
+    if (w.canSeeSky(Math.floor(m.x), Math.floor(m.y + 0.5), Math.floor(m.z))) return;
+    for (let i = 0; i < this.path.nodes.length; i++) { const n = this.path.nodes[i]; if (w.canSeeSky(n.x, n.y, n.z)) { this.path.nodes.length = i; return; } }
   }
   tick() {
     this.tickN++;
@@ -141,15 +151,27 @@ export class GroundNavigation {
   stableDestination(x: number, y: number, z: number): boolean { const w = this.mob.world; return (w.info.flags[w.getState(x, y - 1, z)] & F.SOLID_RENDER) !== 0; }
 }
 
-const WAIT = 0, MOVE_TO = 1, JUMPING = 3;
+const WAIT = 0, MOVE_TO = 1, STRAFE = 2, JUMPING = 3;
 export class MoveControl {
-  private wx = 0; private wy = 0; private wz = 0; private speedMod = 0; private op = WAIT;
+  private wx = 0; private wy = 0; private wz = 0; private speedMod = 0; private op = WAIT; private strafeF = 0; private strafeR = 0;
   constructor(private mob: Mob) {}
   hasWanted(): boolean { return this.op === MOVE_TO; }
   setWanted(x: number, y: number, z: number, speed: number) { this.wx = x; this.wy = y; this.wz = z; this.speedMod = speed; if (this.op !== JUMPING) this.op = MOVE_TO; }
+  /** MoveControl.strafe: sideways and back and forth at a quarter of the speed, facing where the mob looks */
+  strafe(forwards: number, right: number) { this.op = STRAFE; this.strafeF = forwards; this.strafeR = right; this.speedMod = 0.25; }
   tick() {
     const m = this.mob, w = m.world, attr = m.speedAttr;
-    if (this.op === MOVE_TO) {
+    if (this.op === STRAFE) {
+      const speed = f(f(this.speedMod) * f(attr));
+      let xa = this.strafeF, za = this.strafeR, dist = Math.sqrt(xa * xa + za * za);
+      if (dist < 1) dist = 1;
+      dist = speed / dist; xa *= dist; za *= dist;
+      const sin = Math.sin((m.yRot * Math.PI) / 180), cos = Math.cos((m.yRot * Math.PI) / 180), dx = xa * cos - za * sin, dz = za * cos + xa * sin;
+      // isWalkable: the step must lead onto walkable ground, else the mob goes straight ahead
+      if (pathTypeAt(w, w.types, Math.floor(m.x + dx), Math.floor(m.y), Math.floor(m.z + dz)) !== PT.WALKABLE) { this.strafeF = 1; this.strafeR = 0; }
+      m.setSpeed(speed); m.zza = this.strafeF; m.xxa = this.strafeR;
+      this.op = WAIT;
+    } else if (this.op === MOVE_TO) {
       this.op = WAIT;
       const xd = this.wx - m.x, zd = this.wz - m.z, yd = this.wy - m.y, dd = xd * xd + yd * yd + zd * zd;
       if (dd < 2.5000003e-7) { m.zza = 0; return; }

@@ -68,17 +68,48 @@ const items = {}; let tabs = [];
     if (t.default !== undefined) return t.default & 0xffffff;
     return -1;
   };
-  const pick = (node, shift) => {
+  // `ctx` is the display context a model is picked for: 'gui' (icons, dropped items) or 'hand'
+  const pick = (node, shift, ctx = 'hand') => {
     if (!node) return [];
     const tr = node.transformation && node.transformation.translation ? node.transformation.translation : shift;
     switch (strip(node.type)) {
       case 'model': return [{ model: strip(node.model), tints: (node.tints || []).map(tintColor), shift: tr || null }];
-      case 'composite': return node.models.flatMap((m) => pick(m, tr));
-      case 'condition': return pick(node.on_false, tr);
-      case 'select': return pick(node.fallback ?? (node.cases[0] && node.cases[0].model), tr);
-      case 'range_dispatch': return pick(node.fallback ?? (node.entries[0] && node.entries[0].model), tr);
+      case 'composite': return node.models.flatMap((m) => pick(m, tr, ctx));
+      case 'condition': return pick(node.on_false, tr, ctx);
+      case 'select': {
+        // SelectItemModel on the display context: the case that lists it, else the fallback
+        if (strip(node.property) === 'display_context') {
+          const want = ctx === 'gui' ? 'gui' : 'firstperson_righthand';
+          const c = node.cases.find((k) => (Array.isArray(k.when) ? k.when : [k.when]).includes(want));
+          return pick(c ? c.model : node.fallback, tr, ctx);
+        }
+        return pick(node.fallback ?? (node.cases[0] && node.cases[0].model), tr, ctx);
+      }
+      case 'range_dispatch': return pick(node.fallback ?? (node.entries[0] && node.entries[0].model), tr, ctx);
       case 'special': return [{ model: strip(node.base), tints: [], shift: null, special: strip(node.model.type) }];
       default: return [];
+    }
+  };
+  // ConditionalItemModel on minecraft:using_item: what the item shows while it is being used, as a list of
+  // { min: ticks of use from which the entry applies (null: from the start), parts }
+  const usingOf = (node, shift) => {
+    if (!node) return null;
+    const tr = node.transformation && node.transformation.translation ? node.transformation.translation : shift;
+    switch (strip(node.type)) {
+      case 'condition': {
+        if (strip(node.property) !== 'using_item') return usingOf(node.on_false, tr);
+        const t = node.on_true;
+        if (strip(t.type) === 'range_dispatch' && strip(t.property) === 'use_duration' && !t.remaining) {
+          const scale = t.scale ?? 1, entries = [...t.entries].sort((a, b) => a.threshold - b.threshold);
+          return [{ min: null, parts: pick(t.fallback, tr) }, ...entries.map((e) => ({ min: e.threshold / scale, parts: pick(e.model, tr) }))];
+        }
+        return [{ min: null, parts: pick(t, tr) }];
+      }
+      case 'select': {
+        if (strip(node.property) === 'display_context') { const c = node.cases.find((k) => (Array.isArray(k.when) ? k.when : [k.when]).includes('firstperson_righthand')); return usingOf(c ? c.model : node.fallback, tr); }
+        return usingOf(node.fallback ?? (node.cases[0] && node.cases[0].model), tr);
+      }
+      default: return null;
     }
   };
   const dir = path.join(mc, 'items');
@@ -88,6 +119,11 @@ const items = {}; let tabs = [];
     const id = f.slice(0, -5), parts = pick(def.model, null), d = dump.items[id] || [null, 64, id];
     for (const p of parts) modelNames.add(p.model);
     items[id] = { parts, block: d[0], stack: d[1], name: d[2] };
+    // the model of the icon when it is not the one a hand holds (tridents, spears, spyglasses)
+    const gui = pick(def.model, null, 'gui');
+    if (JSON.stringify(gui) !== JSON.stringify(parts)) { items[id].gui = gui; for (const p of gui) modelNames.add(p.model); }
+    const using = usingOf(def.model, null);
+    if (using) { items[id].using = using; for (const u of using) for (const p of u.parts) modelNames.add(p.model); }
     // ClientItem.Properties: first person swap animation settings
     if (def.hand_animation_on_swap === false) items[id].noSwap = true;
     if (typeof def.swap_animation_scale === 'number' && def.swap_animation_scale !== 1) items[id].swapScale = def.swap_animation_scale;
@@ -106,10 +142,16 @@ const cellsNeeded = sizes.reduce((a, s) => a + (s / 16) ** 2, 0);
 let cols = 8; while (cols * cols < cellsNeeded * 1.02) cols += 4;
 cols = Math.ceil(cols / 4) * 4;
 const used = new Set(); const sx = new Array(list.length), sy = new Array(list.length); let rows = 0;
-const order = list.map((_, i) => i).sort((a, b) => sizes[b] - sizes[a] || a - b);
+// the animated sprites sit together in a block at the origin, so the game can refresh all of them with one upload per
+// mip level every tick instead of one per sprite and level
+const animated = list.map((_, i) => !!metas[i].animation && Math.floor(pngs[i].height / pngs[i].width) > 1);
+const animCells = sizes.reduce((a, s, i) => a + (animated[i] ? (s / 16) ** 2 : 0), 0);
+let animCols = 4; while (animCols * animCols < animCells) animCols += 4;
+animCols = Math.min(animCols, cols);
+const order = list.map((_, i) => i).sort((a, b) => (animated[b] ? 1 : 0) - (animated[a] ? 1 : 0) || sizes[b] - sizes[a] || a - b);
 for (const i of order) {
-  const n = sizes[i] / 16; let placed = false;
-  for (let y = 0; !placed; y += n) for (let x = 0; x + n <= cols && !placed; x += n) {
+  const n = sizes[i] / 16, width = animated[i] ? animCols : cols; let placed = false;
+  for (let y = 0; !placed; y += n) for (let x = 0; x + n <= width && !placed; x += n) {
     let free = true;
     for (let dy = 0; dy < n && free; dy++) for (let dx = 0; dx < n; dx++) if (used.has((y + dy) * cols + x + dx)) { free = false; break; }
     if (!free) continue;
@@ -154,7 +196,18 @@ if (anims.length) {
   }
   fs.writeFileSync(path.join(out, 'anim.png'), PNG.sync.write(sheet));
 }
-fs.writeFileSync(path.join(out, 'assets.json'), JSON.stringify({ atlas: { width: atlas.width, height: atlas.height, names: list, x: sx, y: sy, size: sizes, alpha, avg, mip, bias, anims }, models, blockstates, items, tabs }));
+// ---- equipment assets (EquipmentClientInfo): the texture layers armour shows on a humanoid model
+const equipment = {};
+{
+  const dir = path.join(mc, 'equipment');
+  for (const f of fs.existsSync(dir) ? fs.readdirSync(dir).sort() : []) {
+    if (!f.endsWith('.json')) continue;
+    const layers = readJson(path.join(dir, f)).layers || {}, e = {};
+    for (const type of ['humanoid', 'humanoid_leggings']) if (layers[type]) e[type] = layers[type].map((l) => ({ texture: strip(l.texture), ...(l.dyeable ? { dye: (l.dyeable.color_when_undyed ?? 0) & 0xffffff, dyeable: true } : {}) }));
+    if (Object.keys(e).length) equipment[f.slice(0, -5)] = e;
+  }
+}
+fs.writeFileSync(path.join(out, 'assets.json'), JSON.stringify({ atlas: { width: atlas.width, height: atlas.height, names: list, x: sx, y: sy, size: sizes, alpha, avg, mip, bias, anims }, models, blockstates, items, tabs, equipment }));
 for (const n of ['grass', 'foliage', 'dry_foliage']) { const p = path.join(mc, 'textures/colormap', n + '.png'); if (fs.existsSync(p)) fs.copyFileSync(p, path.join(out, n + '_colormap.png')); }
 // celestial textures: sun + 8 moon phases in one strip
 {

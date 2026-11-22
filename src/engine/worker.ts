@@ -9,6 +9,7 @@ import { BiomeZoom } from '../gen/climate';
 import { obfuscateSeed } from '../gen/num';
 import { Decorator } from '../gen/decorate';
 import { WorldgenRandom, Xoroshiro } from '../gen/random';
+import { setShared, transferable } from '../shared/shared';
 
 let gen: TerrainGenerator, mesher: Mesher, zoom: BiomeZoom, deco: Decorator | null = null;
 const QMIN = MIN_Y >> 2;
@@ -35,6 +36,7 @@ self.onmessage = async (e: MessageEvent) => {
   const m = e.data;
   try {
     if (m.type === 'init') {
+      setShared(!!m.shared);
       const [worldgen, blocksJ, statesJ, assets] = await Promise.all(['worldgen.json', 'blocks.json', 'states.json', 'assets.json'].map((f) => fetch(m.base + f).then((r) => r.json())));
       const blocks = new Blocks(blocksJ), info = new StateInfo(statesJ), models = new StateModels(blocks, assets);
       const seed = BigInt(m.seed);
@@ -46,10 +48,10 @@ self.onmessage = async (e: MessageEvent) => {
       (self as any).postMessage({ type: 'ready', biomeNames: gen.biomeNames });
     } else if (m.type === 'gen') {
       const r = gen.generate(m.cx, m.cz);
-      (self as any).postMessage({ type: 'gen', cx: m.cx, cz: m.cz, blocks: r.blocks, biomes: r.biomes, post: r.post, wsWG: r.wsWG, ofWG: r.ofWG }, [r.blocks.buffer, r.post.buffer, r.wsWG.buffer, r.ofWG.buffer]);
+      (self as any).postMessage({ type: 'gen', cx: m.cx, cz: m.cz, blocks: r.blocks, biomes: r.biomes, post: r.post, wsWG: r.wsWG, ofWG: r.ofWG }, transferable([r.blocks.buffer, r.post.buffer, r.wsWG.buffer, r.ofWG.buffer]));
     } else if (m.type === 'deco') {
       const r = deco!.decorate(m.cx, m.cz, m.chunks, m.biomes, m.wsWG, m.ofWG);
-      (self as any).postMessage({ type: 'deco', cx: m.cx, cz: m.cz, chunks: m.chunks, changed: r.changed, post: r.post, ticks: r.ticks }, m.chunks.map((c: Uint16Array) => c.buffer));
+      (self as any).postMessage({ type: 'deco', cx: m.cx, cz: m.cz, chunks: m.chunks, changed: r.changed, post: r.post, ticks: r.ticks }, transferable(m.chunks.map((c: Uint16Array) => c.buffer)));
     } else if (m.type === 'mesh') {
       const r = mesher.mesh(m.chunks, m.cx, m.cz, biomeGetter(m.cx, m.cz, m.biomes));
       (self as any).postMessage({ type: 'mesh', cx: m.cx, cz: m.cz, rev: m.rev, solid: r.solid, solidCount: r.solidCount, trans: r.trans, transCount: r.transCount, light: r.sky, special: r.special }, [r.solid, r.trans, r.sky.buffer, r.special.buffer]);

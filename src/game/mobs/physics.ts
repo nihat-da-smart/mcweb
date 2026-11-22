@@ -113,3 +113,59 @@ function segmentHitsBox(ox: number, oy: number, oz: number, dx: number, dy: numb
   }
   return true;
 }
+
+/** where a segment enters a box: the fraction of the way along it, or -1 (a segment that starts inside does not enter) */
+export function clipBox(x0: number, y0: number, z0: number, dx: number, dy: number, dz: number, b: ArrayLike<number>, ox = 0, oy = 0, oz = 0, face: number[] | null = null): number {
+  let t0 = -Infinity, t1 = 1, f = -1;
+  const o = [x0, y0, z0], d = [dx, dy, dz], lo = [b[0] + ox, b[1] + oy, b[2] + oz], hi = [b[3] + ox, b[4] + oy, b[5] + oz];
+  for (let a = 0; a < 3; a++) {
+    if (Math.abs(d[a]) < 1.0e-12) { if (o[a] < lo[a] || o[a] > hi[a]) return -1; continue; }
+    let ta = (lo[a] - o[a]) / d[a], tb = (hi[a] - o[a]) / d[a], fc = a === 0 ? 4 : a === 1 ? 0 : 2;
+    if (ta > tb) { const t = ta; ta = tb; tb = t; fc++; }
+    if (ta > t0) { t0 = ta; f = fc; }
+    if (tb < t1) t1 = tb;
+    if (t0 > t1) return -1;
+  }
+  if (t0 < 0 || f < 0) return -1;
+  if (face) face[0] = f;
+  return t0;
+}
+export interface LineHit { /** the fraction of the segment at the hit, the point, the block and its state, and the face that was entered */ t: number; x: number; y: number; z: number; bx: number; by: number; bz: number; state: number; face: number; }
+/**
+ * BlockGetter.clip with collision shapes (ClipContext.Block.COLLIDER): the first point where a segment meets a block.
+ * A segment that starts inside a shape hits it at once, on the side it came from.
+ */
+export function clipLine(level: BlockReader, blocks: Blocks, info: StateInfo, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): LineHit | null {
+  const dx = x1 - x0, dy = y1 - y0, dz = z1 - z0;
+  if (dx * dx + dy * dy + dz * dz < 1.0e-14) return null;
+  let x = Math.floor(x0), y = Math.floor(y0), z = Math.floor(z0);
+  const ex = Math.floor(x1), ey = Math.floor(y1), ez = Math.floor(z1);
+  const sx = Math.sign(dx), sy = Math.sign(dy), sz = Math.sign(dz);
+  const tdx = sx === 0 ? Infinity : sx / dx, tdy = sy === 0 ? Infinity : sy / dy, tdz = sz === 0 ? Infinity : sz / dz;
+  let tx = sx === 0 ? Infinity : tdx * (sx > 0 ? 1 - (x0 - x) : x0 - x), ty = sy === 0 ? Infinity : tdy * (sy > 0 ? 1 - (y0 - y) : y0 - y), tz = sz === 0 ? Infinity : tdz * (sz > 0 ? 1 - (z0 - z) : z0 - z);
+  const face = [0];
+  for (let guard = 0; guard < 512; guard++) {
+    const s = level.getState(x, y, z), sh = info.collision[s];
+    if (sh !== 0) {
+      const a = info.shapes[sh]; let best = Infinity, bf = -1, ox = 0, oz = 0;
+      if (info.flags[s] & F.OFFSET) { const o = info.offset(blocks.name(s), x, z); ox = o[0]; oz = o[2]; }
+      // VoxelShape.clip: a little way along the segment already inside the shape counts as a hit from the outside
+      const px = x0 + dx * 0.001, py = y0 + dy * 0.001, pz = z0 + dz * 0.001;
+      for (let i = 0; i < a.length; i += 6) {
+        const bx0 = x + a[i] + ox, by0 = y + a[i + 1], bz0 = z + a[i + 2] + oz, bx1 = x + a[i + 3] + ox, by1 = y + a[i + 4], bz1 = z + a[i + 5] + oz;
+        if (px >= bx0 && px < bx1 && py >= by0 && py < by1 && pz >= bz0 && pz < bz1) {
+          const ax = Math.abs(dx), ay = Math.abs(dy), az = Math.abs(dz), f = ax >= ay && ax >= az ? (dx > 0 ? 4 : 5) : ay >= az ? (dy > 0 ? 0 : 1) : dz > 0 ? 2 : 3;
+          return { t: 0.001, x: px, y: py, z: pz, bx: x, by: y, bz: z, state: s, face: f };
+        }
+        const t = clipBox(x0, y0, z0, dx, dy, dz, [bx0, by0, bz0, bx1, by1, bz1], 0, 0, 0, face);
+        if (t >= 0 && t < best) { best = t; bf = face[0]; }
+      }
+      if (bf >= 0) return { t: best, x: x0 + dx * best, y: y0 + dy * best, z: z0 + dz * best, bx: x, by: y, bz: z, state: s, face: bf };
+    }
+    if (x === ex && y === ey && z === ez) return null;
+    if (tx <= ty && tx <= tz) { if (tx > 1) return null; x += sx; tx += tdx; }
+    else if (ty <= tz) { if (ty > 1) return null; y += sy; ty += tdy; }
+    else { if (tz > 1) return null; z += sz; tz += tdz; }
+  }
+  return null;
+}

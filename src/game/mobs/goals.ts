@@ -1,7 +1,8 @@
 // GoalSelector and the goals of the farm animals: Float, Panic, Breed, Tempt, FollowParent, WaterAvoidingRandomStroll,
 // LookAtPlayer, RandomLookAround, with the position pickers of RandomPos / LandRandomPos / DefaultRandomPos.
 import { F } from '../../shared/stateinfo';
-import type { Mob } from './entity';
+import type { Mob, Target } from './entity';
+import { bowPower, triangle } from '../combat';
 import { pathTypeAt } from './path';
 
 export const MOVE = 1, LOOK = 2, JUMP = 4, TARGET = 8;
@@ -78,7 +79,7 @@ export const landRandomPos = (mob: Mob, h: number, v: number) => bestOfTen(mob, 
 export const landPosAway = (mob: Mob, h: number, v: number, ax: number, az: number) => bestOfTen(mob, () => { const d = directionWithin(mob, 0, h, v, mob.x - ax, mob.z - az, Math.PI / 2); return d ? landCheck(mob, toWorld(mob, d)) : null; });
 
 // DamageTypeTags.PANIC_CAUSES, for the kinds of damage that exist here
-const PANIC_CAUSES = new Set(['player', 'mob', 'cactus', 'in_fire', 'on_fire', 'lava', 'hot_floor', 'explosion', 'arrow']);
+const PANIC_CAUSES = new Set(['player', 'mob', 'cactus', 'in_fire', 'on_fire', 'lava', 'hot_floor', 'explosion', 'player_explosion', 'arrow']);
 
 // ---------------- goals
 export class FloatGoal extends Goal {
@@ -218,7 +219,9 @@ export class BreedGoal extends Goal {
   }
 }
 
-// ---------------- hostile goals (the player is the only target there is so far)
+// ---------------- hostile goals
+/** LivingEntity.canAttack: alive, in the world, and not a player who takes no damage */
+const canAttack = (mob: Mob, t: Target | null): t is Target => !!t && t !== mob && t.alive && !t.creative;
 /** TargetingConditions.forCombat: a living survival player within the follow range (sneaking shortens it), in sight if asked */
 function attackable(mob: Mob, mustSee: boolean): boolean {
   const p = mob.world.player;
@@ -227,33 +230,47 @@ function attackable(mob: Mob, mustSee: boolean): boolean {
   if (mob.distSq(p.x, p.y, p.z) > range * range) return false;
   return !mustSee || mob.canSee(p.x, p.eyeY, p.z);
 }
-/** NearestAttackableTargetGoal for players, with the bookkeeping of TargetGoal */
-export class PlayerTargetGoal extends Goal {
-  private unseen = 0;
-  constructor(protected mob: Mob, private allowed: () => boolean = () => true) { super(); this.flags = TARGET; }
-  canUse() { return this.allowed() && this.mob.rnd.int(5) === 0 && attackable(this.mob, true); }
-  start() { this.mob.target = this.mob.world.player; this.unseen = 0; }
+/** TargetGoal: a target is kept while it can be attacked, is within the follow range and has been seen lately */
+abstract class TargetGoal extends Goal {
+  private unseen = 0; protected targetMob: Target | null = null; protected unseenMemory = 60;
+  constructor(protected mob: Mob) { super(); this.flags = TARGET; }
+  start() { this.unseen = 0; }
   canContinue() {
-    const m = this.mob, p = m.world.player;
-    if (!p.alive || p.creative || m.distSq(p.x, p.y, p.z) > m.followRange * m.followRange) return false;
-    if (m.canSee(p.x, p.eyeY, p.z)) this.unseen = 0; else if (++this.unseen > reduced(60)) return false;
-    m.target = p; return true;
+    const m = this.mob, t = m.target ?? this.targetMob;
+    if (!canAttack(m, t) || m.distSq(t.x, t.y, t.z) > m.followRange * m.followRange) return false;
+    if (m.canSee(t.x, t.eyeY, t.z)) this.unseen = 0; else if (++this.unseen > reduced(this.unseenMemory)) return false;
+    m.target = t; return true;
   }
-  stop() { this.mob.target = null; }
+  stop() { this.mob.target = null; this.targetMob = null; }
 }
-/** HurtByTargetGoal: whoever hit the mob becomes its target, remembered for 300 ticks out of sight */
-export class HurtByTargetGoal extends Goal {
-  private stamp = -1; private unseen = 0;
-  constructor(private mob: Mob) { super(); this.flags = TARGET; }
-  canUse() { const m = this.mob, p = m.world.player; return m.hurtByPlayerStamp !== this.stamp && m.hurtByPlayerStamp >= 0 && p.alive && !p.creative; }
-  start() { this.mob.target = this.mob.world.player; this.stamp = this.mob.hurtByPlayerStamp; this.unseen = 0; }
-  canContinue() {
-    const m = this.mob, p = m.world.player;
-    if (!p.alive || p.creative || m.distSq(p.x, p.y, p.z) > m.followRange * m.followRange) return false;
-    if (m.canSee(p.x, p.eyeY, p.z)) this.unseen = 0; else if (++this.unseen > reduced(300)) return false;
-    m.target = p; return true;
+/** NearestAttackableTargetGoal for players */
+export class PlayerTargetGoal extends TargetGoal {
+  constructor(mob: Mob, private allowed: () => boolean = () => true) { super(mob); }
+  canUse() { return this.allowed() && this.mob.rnd.int(5) === 0 && attackable(this.mob, true); }
+  start() { this.mob.target = this.targetMob = this.mob.world.player; super.start(); }
+}
+/**
+ * HurtByTargetGoal: whoever hurt the mob becomes its target (another mob as well as the player), remembered for 300 ticks
+ * out of sight. With `alert` the others of its kind nearby that have no target take up the fight too.
+ */
+export class HurtByTargetGoal extends TargetGoal {
+  private stamp = 0;
+  constructor(mob: Mob, private alert = false) { super(mob); }
+  canUse() { const m = this.mob; return m.lastHurtByMobStamp !== this.stamp && canAttack(m, m.lastHurtByMob); }
+  start() {
+    const m = this.mob;
+    m.target = this.targetMob = m.lastHurtByMob; this.stamp = m.lastHurtByMobStamp; this.unseenMemory = 300;
+    if (this.alert) {
+      // alertOthers: every mob of the same kind within the follow range (ten blocks up and down) that is after nobody
+      const r = m.followRange;
+      for (const o of m.world.mobs) {
+        if (o === m || o.def !== m.def || !o.alive || o.target || o === m.target) continue;
+        if (o.x + o.width / 2 <= m.x - r || o.x - o.width / 2 >= m.x + 1 + r || o.z + o.width / 2 <= m.z - r || o.z - o.width / 2 >= m.z + 1 + r || o.y + o.height <= m.y - 10 || o.y >= m.y + 11) continue;
+        o.target = m.target;
+      }
+    }
+    super.start();
   }
-  stop() { this.mob.target = null; }
 }
 export class MeleeAttackGoal extends Goal {
   private recalc = 0; protected untilAttack = 0; private lastCheck = -100; private px = 0; private py = 0; private pz = 0; private path: ReturnType<Mob['nav']['createPath']> = null;
@@ -333,4 +350,75 @@ export class SwellGoal extends Goal {
     else if (!m.canSee(t.x, t.eyeY, t.z)) m.data.swellDir = -1;
     else m.data.swellDir = 1;
   }
+}
+
+// ---------------- skeletons
+/** Skeleton arrows: Mob power to base damage (AbstractArrow.setBaseDamageFromMob on Normal) */
+const mobArrowDamage = (power: number) => power * 2 + triangle(2 * 0.11, 0.57425);
+/**
+ * RangedBowAttackGoal: closes in until the target is within range and in view, then circles it (changing direction now and
+ * then, backing off when it comes close) and draws the bow for a second before every shot.
+ */
+export class RangedBowAttackGoal extends Goal {
+  private attackTime = -1; private seeTime = 0; private clockwise = false; private backwards = false; private strafingTime = -1; private radiusSqr: number;
+  constructor(private mob: Mob, private speed: number, private interval: number, radius: number) { super(); this.radiusSqr = radius * radius; this.flags = MOVE | LOOK; }
+  private holdsBow() { return this.mob.hand === 'bow'; }
+  canUse() { return this.mob.target !== null && this.holdsBow(); }
+  canContinue() { return (this.canUse() || !this.mob.nav.isDone()) && this.holdsBow(); }
+  start() { this.mob.aggressive = true; }
+  stop() { const m = this.mob; m.aggressive = false; this.seeTime = 0; this.attackTime = -1; m.stopUsing(); }
+  everyTick() { return true; }
+  tick() {
+    const m = this.mob, t = m.target; if (!t) return;
+    const distSqr = m.distSq(t.x, t.y, t.z), sees = m.canSee(t.x, t.eyeY, t.z);
+    if (sees !== this.seeTime > 0) this.seeTime = 0;
+    if (sees) this.seeTime++; else this.seeTime--;
+    if (!(distSqr > this.radiusSqr) && this.seeTime >= 20) { m.nav.stop(); this.strafingTime++; } else { m.nav.moveToMob(t, this.speed); this.strafingTime = -1; }
+    if (this.strafingTime >= 20) {
+      if (m.rnd.float() < 0.3) this.clockwise = !this.clockwise;
+      if (m.rnd.float() < 0.3) this.backwards = !this.backwards;
+      this.strafingTime = 0;
+    }
+    if (this.strafingTime > -1) {
+      if (distSqr > this.radiusSqr * 0.75) this.backwards = false; else if (distSqr < this.radiusSqr * 0.25) this.backwards = true;
+      m.moveCtl.strafe(this.backwards ? -0.5 : 0.5, this.clockwise ? 0.5 : -0.5);
+      m.lookAt(t, 30, 30);
+    } else m.lookCtl.setLookAt(t.x, t.eyeY, t.z, 30, 30);
+    if (m.useTicks >= 0) {
+      if (!sees && this.seeTime < -60) m.stopUsing();
+      else if (sees && m.useTicks >= 20) { const pull = m.useTicks; m.stopUsing(); performRangedAttack(m, t, bowPower(pull)); this.attackTime = this.interval; }
+    } else if (--this.attackTime <= 0 && this.seeTime >= -60) m.startUsing();
+  }
+}
+/** AbstractSkeleton.performRangedAttack: an arrow from just below the eyes, aimed a third of the way up the target and a little high for the distance */
+function performRangedAttack(m: Mob, t: Target, power: number) {
+  const ay = m.eyeY - 0.1, xd = t.x - m.x, yd = t.y + t.height * 0.3333333432674408 - ay, zd = t.z - m.z, dist = Math.sqrt(xd * xd + zd * zd);
+  // RangedAttackMob.rangedAttackUncertainty: 14 - 4 * difficulty id, on Normal
+  m.world.shootArrow(m, m.x, ay, m.z, xd, yd + dist * 0.20000000298023224, zd, 1.6, 6, mobArrowDamage(power));
+  m.playSound('entity.skeleton.shoot', 1, 1 / (m.rnd.float() * 0.4 + 0.8));
+}
+/** RestrictSunGoal: while the sun is up the mob plans no path out of the shade (it has no helmet to hide under) */
+export class RestrictSunGoal extends Goal {
+  constructor(private mob: Mob) { super(); }
+  canUse() { return this.mob.world.brightOutside(); }
+  start() { this.mob.nav.avoidSun = true; }
+  stop() { this.mob.nav.avoidSun = false; }
+}
+/** FleeSunGoal: a mob that burns under the open sky and is after nobody runs for the nearest dark spot under cover */
+export class FleeSunGoal extends Goal {
+  private pos: P3 = [0, 0, 0];
+  constructor(private mob: Mob, private speed: number) { super(); this.flags = MOVE; }
+  canUse() {
+    const m = this.mob, w = m.world;
+    if (m.target || !w.brightOutside() || m.fireTicks <= 0 || !w.canSeeSky(Math.floor(m.x), Math.floor(m.y), Math.floor(m.z))) return false;
+    // getHidePos: ten tries within ten blocks
+    const bx = Math.floor(m.x), by = Math.floor(m.y), bz = Math.floor(m.z);
+    for (let i = 0; i < 10; i++) {
+      const x = bx + m.rnd.int(20) - 10, y = by + m.rnd.int(6) - 3, z = bz + m.rnd.int(20) - 10;
+      if (!w.canSeeSky(x, y, z) && m.walkTargetValue(x, y, z) < 0) { this.pos = [x + 0.5, y, z + 0.5]; return true; }
+    }
+    return false;
+  }
+  canContinue() { return !this.mob.nav.isDone(); }
+  start() { this.mob.nav.moveTo(this.pos[0], this.pos[1], this.pos[2], this.speed); }
 }

@@ -1,7 +1,16 @@
-// The farm animals: Pig, Cow, Sheep and Chicken with their attributes, goals, sounds and what the renderer needs.
+// The mobs: the farm animals (Pig, Cow, Sheep, Chicken) and the monsters (Zombie, Creeper, Spider, Skeleton) with their
+// attributes, goals, sounds and what the renderer needs.
 import type { Mob, MobDef } from './entity';
 import { Goal, MOVE, LOOK, JUMP, FloatGoal, PanicGoal, BreedGoal, TemptGoal, FollowParentGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal,
-  PlayerTargetGoal, HurtByTargetGoal, MeleeAttackGoal, ZombieAttackGoal, SpiderAttackGoal, LeapAtTargetGoal, SwellGoal } from './goals';
+  PlayerTargetGoal, HurtByTargetGoal, MeleeAttackGoal, ZombieAttackGoal, SpiderAttackGoal, LeapAtTargetGoal, SwellGoal, RangedBowAttackGoal, RestrictSunGoal, FleeSunGoal } from './goals';
+
+/** AbstractSkeleton.meleeGoal: what a skeleton does when it has lost its bow */
+class SkeletonMeleeGoal extends MeleeAttackGoal {
+  canUse() { return this.mob.hand !== 'bow' && super.canUse(); }
+  canContinue() { return this.mob.hand !== 'bow' && super.canContinue(); }
+  start() { super.start(); this.mob.aggressive = true; }
+  stop() { super.stop(); this.mob.aggressive = false; }
+}
 
 /** EatBlockGoal: sheep graze, which regrows their wool and turns the grass block to dirt */
 class EatBlockGoal extends Goal {
@@ -89,11 +98,30 @@ export function species(h: SpeciesHooks): Record<string, MobDef> {
     // ---------------- monsters
     zombie: {
       type: 'zombie', shadow: 0.5, width: 0.6, height: 1.95, eye: 1.74, babyWidth: 0.3, babyHeight: 0.975, babyEye: 0.93, maxHealth: 20, speed: 0.23, monster: true, attackDamage: 3, followRange: 35, armor: 2,
-      sunSensitive: true, xp: 5, babySpeed: 1.5, ambientInterval: 80, sounds: sounds('zombie'), food: '',
-      // Zombie.doHurtTarget: a burning zombie sets its victim alight
-      onHit: (m) => { const d = m.world.difficulty(); if (m.fireTicks > 0 && m.rnd.float() < d * 0.3) m.world.ignitePlayer(2 * Math.trunc(d)); },
+      sunSensitive: true, xp: 5, babySpeed: 1.5, ambientInterval: 80, humanoid: true, sounds: sounds('zombie'), food: '',
+      // Zombie.doHurtTarget: a burning zombie with empty hands sets its victim alight
+      onHit: (m, t) => {
+        const d = m.world.difficulty(); if (m.hand || m.fireTicks <= 0 || !(m.rnd.float() < d * 0.3)) return;
+        if (t.isPlayer) m.world.ignitePlayer(2 * Math.trunc(d)); else (t as Mob).fireTicks = Math.max((t as Mob).fireTicks, 2 * Math.trunc(d) * 20);
+      },
+      // Zombie.populateDefaultEquipmentSlots: one in a hundred carries a weapon (Normal difficulty)
+      equip: (m) => { if (m.rnd.float() < 0.01) { const r = m.rnd.int(6); m.hand = r === 0 ? 'iron_sword' : r === 1 ? 'iron_spear' : 'iron_shovel'; } },
       goals: (m) => {
         m.goals.add(3, new ZombieAttackGoal(m, 1.0, false)); m.goals.add(7, new WaterAvoidingRandomStrollGoal(m, 1.0)); m.goals.add(8, new LookAtPlayerGoal(m, 8)); m.goals.add(8, new RandomLookAroundGoal(m));
+        // the other zombies around join a fight
+        m.targets.add(1, new HurtByTargetGoal(m, true)); m.targets.add(2, new PlayerTargetGoal(m));
+      },
+    },
+    skeleton: {
+      type: 'skeleton', shadow: 0.5, width: 0.6, height: 1.99, eye: 1.74, babyWidth: 0.6, babyHeight: 1.99, babyEye: 1.74, maxHealth: 20, speed: 0.25, monster: true, attackDamage: 2,
+      sunSensitive: true, xp: 5, ambientInterval: 80, humanoid: true, sounds: sounds('skeleton'), food: '',
+      // AbstractSkeleton.populateDefaultEquipmentSlots
+      equip: (m) => { m.hand = 'bow'; },
+      goals: (m) => {
+        m.goals.add(2, new RestrictSunGoal(m)); m.goals.add(3, new FleeSunGoal(m, 1.0));
+        // reassessWeaponGoal: the bow goal while it holds a bow (40 ticks between shots below Hard), fists otherwise
+        m.goals.add(4, new RangedBowAttackGoal(m, 1.0, 40, 15)); m.goals.add(4, new SkeletonMeleeGoal(m, 1.2, false));
+        m.goals.add(5, new WaterAvoidingRandomStrollGoal(m, 1.0)); m.goals.add(6, new LookAtPlayerGoal(m, 8)); m.goals.add(6, new RandomLookAroundGoal(m));
         m.targets.add(1, new HurtByTargetGoal(m)); m.targets.add(2, new PlayerTargetGoal(m));
       },
     },

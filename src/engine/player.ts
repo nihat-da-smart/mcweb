@@ -41,6 +41,8 @@ export class Player {
   spectator = false;
   /** the item being used lets the player keep sprinting (UseEffects.canSprint) and slows by this factor */
   useCanSprint = false; useSpeed = 0.2;
+  /** ticks a bow has been drawn for (-1: none), for the field of view */
+  bowTicks = -1;
   private climbable: Uint8Array; private fences: Uint8Array; private boxes: number[] = [];
   private waterId: number; private bubble: number;
 
@@ -413,6 +415,7 @@ export class Player {
     if (this.onGround && this.flying && !this.spectator) this.flying = false;
     // fov and view bobbing state
     let fm = 1; if (this.flying) fm *= 1.1; fm *= ((this.sprinting ? 0.13 : 0.1) / 0.1 + 1) / 2;
+    if (this.bowTicks >= 0) { const sc = Math.min(this.bowTicks / 20, 1); fm *= 1 - sc * sc * 0.15; }
     this.fovMod += (fm - this.fovMod) * 0.5; this.fovMod = Math.min(Math.max(this.fovMod, 0.1), 1.5);
     const hd = Math.hypot(this.x - this.ox, this.z - this.oz);
     this.walkDist += Math.min(hd * 0.6, 1);

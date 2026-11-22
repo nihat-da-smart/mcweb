@@ -1,4 +1,5 @@
 // IndexedDB persistence for generated chunks and world metadata.
+import { blockArray } from '../shared/shared';
 export interface SavedChunk {
   stage: number; rle: Uint16Array; biomes: Uint8Array; wsWG: Int16Array; ofWG: Int16Array;
   /** post-processing marks (x, y, z) and generation ticks (x, y, z, delay * 2 + fluid, type) that have not run yet */
@@ -8,13 +9,16 @@ export interface SavedChunk {
   /** block entities of the chunk (plain data) */
   extra?: unknown;
 }
+let rleScratch = new Uint16Array(0);
 export function rleEncode(a: Uint16Array): Uint16Array {
-  const out = new Uint16Array(a.length * 2); let n = 0, i = 0;
+  // one buffer for the worst case is kept between calls: a fresh one of that size for every chunk was a lot of garbage
+  if (rleScratch.length < a.length * 2) rleScratch = new Uint16Array(a.length * 2);
+  const out = rleScratch; let n = 0, i = 0;
   while (i < a.length) { const v = a[i]; let j = i + 1; while (j < a.length && a[j] === v && j - i < 65535) j++; out[n++] = v; out[n++] = j - i; i = j; }
   return out.slice(0, n);
 }
 export function rleDecode(r: Uint16Array, len: number): Uint16Array {
-  const out = new Uint16Array(len); let o = 0;
+  const out = blockArray(len); let o = 0;
   for (let i = 0; i < r.length; i += 2) { const v = r[i], c = r[i + 1]; if (v !== 0) out.fill(v, o, o + c); o += c; }
   return out;
 }

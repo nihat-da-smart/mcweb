@@ -13,6 +13,8 @@ import { Pose, L0, L1 } from './pose';
 import { EntityBatches } from './geom';
 
 export interface Stack { id: string; count: number; }
+/** the item use in progress as the renderers need it: ticks left and in all, the using hand (0 main, 1 off), the kind and the item */
+export interface UseState { left: number; total: number; hand: number; kind: string; id: string; }
 const DEG = Math.PI / 180;
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 
@@ -145,12 +147,24 @@ export class Hand {
       if (!this.opaque(tex, x + 1, y)) quad('west', [xe, ys, 7.5], [xe, ye, 8.5], u0, vb, u1, va);
     }
   }
-  private parts(id: string): GPart[] {
-    let g = this.geo.get(id);
+  /**
+   * The model an item shows while it has been in use for some ticks (ConditionalItemModel on using_item with a
+   * RangeSelectItemModel on use_duration): the index of the variant, or -1 when it looks the same as ever.
+   */
+  usingVariant(id: string, ticks: number): number {
+    const u = this.assets.items?.[id]?.using; if (!u) return -1;
+    let v = -1;
+    for (let i = 0; i < u.length; i++) if (u[i].min === null || ticks >= u[i].min!) v = i;
+    return v;
+  }
+  /** the geometry of an item: as held (variant -1), in one of its in-use variants, or (variant -2) as an icon or dropped */
+  private parts(id: string, variant = -1): GPart[] {
+    const key = variant === -1 ? id : id + '#' + variant;
+    let g = this.geo.get(key);
     if (g) return g;
     g = [];
     const item = this.assets.items?.[id];
-    for (const part of item?.parts ?? []) {
+    for (const part of (variant >= 0 ? item?.using?.[variant]?.parts : variant === -2 ? item?.gui ?? item?.parts : item?.parts) ?? []) {
       const model = this.assets.models[part.model]; if (!model) continue;
       const quads: GQuad[] = [];
       const tint = (i: number) => { const c = i >= 0 && i < part.tints.length ? part.tints[i] : -1; return c < 0 ? [1, 1, 1] : [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255]; };
@@ -185,7 +199,7 @@ export class Hand {
       }
       g.push({ quads, fp, fpl, tp, tpl, gnd, shift: part.shift });
     }
-    this.geo.set(id, g); return g;
+    this.geo.set(key, g); return g;
   }
 
   private emit(out: DynBatch, quads: GQuad[], view: Mat, light: number) {
@@ -214,10 +228,10 @@ export class Hand {
    * ItemInHandLayer: the item a model holds, in the pose of that model's hand. `left` picks the left hand transform.
    * The quads go to `out` (block atlas) or `entityOut` (special models) in world space relative to the camera.
    */
-  emitHeld(P: Pose, out: DynBatch, entityOut: EntityBatches | null, id: string, left: boolean, light: number) {
+  emitHeld(P: Pose, out: DynBatch, entityOut: EntityBatches | null, id: string, left: boolean, light: number, variant = -1) {
     const keep = this.pose; this.pose = P;
     const lw = lightWord(light);
-    for (const part of this.parts(id)) {
+    for (const part of this.parts(id, variant)) {
       P.push(); this.applyDisplay(left ? part.tpl : part.tp, left, P); P.translate(-0.5, -0.5, -0.5); if (part.shift) P.translate(part.shift[0], part.shift[1], part.shift[2]);
       if (!part.tex) this.emit(out, part.quads, IDENTITY, lw); else if (entityOut) this.emit(entityOut.get(part.tex, part.mode ?? 0), part.quads, IDENTITY, lw);
       P.pop();
@@ -228,7 +242,7 @@ export class Hand {
   private groundBounds(id: string): [number, number] {
     let b = this.bounds.get(id); if (b) return b;
     let y0 = Infinity, z0 = Infinity, z1 = -Infinity; const P = this.pose, keep = P.m;
-    for (const part of this.parts(id)) {
+    for (const part of this.parts(id, -2)) {
       P.reset(); this.applyDisplay(part.gnd); P.translate(-0.5, -0.5, -0.5); if (part.shift) P.translate(part.shift[0], part.shift[1], part.shift[2]);
       const m = P.m;
       for (const q of part.quads) for (let k = 0; k < 4; k++) { const x = q.p[k * 3], y = q.p[k * 3 + 1], z = q.p[k * 3 + 2], wy = m[1] * x + m[5] * y + m[9] * z + m[13], wz = m[2] * x + m[6] * y + m[10] * z + m[14]; y0 = Math.min(y0, wy); z0 = Math.min(z0, wz); z1 = Math.max(z1, wz); }
@@ -241,7 +255,7 @@ export class Hand {
    * ticks including the partial tick, `copies` how many models the stack shows.
    */
   emitDropped(out: DynBatch, id: string, copies: number, x: number, y: number, z: number, age: number, bobOffs: number, light: number, entityOut: EntityBatches | null = null) {
-    const P = this.pose, lw = lightWord(light), [minY, depth] = this.groundBounds(id), parts = this.parts(id);
+    const P = this.pose, lw = lightWord(light), [minY, depth] = this.groundBounds(id), parts = this.parts(id, -2);
     P.reset(); P.translate(x, y + Math.sin(age / 10 + bobOffs) * 0.1 + 0.1 - minY + 0.0625, z);
     P.rotate(1, ((age / 20 + bobOffs) * 180) / Math.PI);
     const draw = () => { for (const part of parts) { P.push(); this.applyDisplay(part.gnd); P.translate(-0.5, -0.5, -0.5); if (part.shift) P.translate(part.shift[0], part.shift[1], part.shift[2]); if (!part.tex) this.emit(out, part.quads, IDENTITY, lw); else if (entityOut) this.emit(entityOut.get(part.tex, part.mode ?? 0), part.quads, IDENTITY, lw); P.pop(); } };
@@ -262,10 +276,9 @@ export class Hand {
 
   /**
    * Fills the batches for one frame. `view` is the camera rotation (world to view, without view bobbing), `bob` the view
-   * bobbing matrix or null, `light` the packed world light at the player's eyes, `use` the item use in progress as
-   * [ticks left, ticks in all, hand].
+   * bobbing matrix or null, `light` the packed world light at the player's eyes, `use` the item use in progress.
    */
-  build(partial: number, view: Mat, bob: Mat | null, pitch: number, yaw: number, light: number, use: number[] | null = null) {
+  build(partial: number, view: Mat, bob: Mat | null, pitch: number, yaw: number, light: number, use: UseState | null = null) {
     this.items.reset(); this.skin.reset(); this.entity.reset();
     const P = this.pose, lw = lightWord(light); P.reset();
     if (bob) P.mul(bob);
@@ -273,18 +286,22 @@ export class Hand {
     P.rotate(1, (yaw - (this.yBobO + (this.yBob - this.yBobO) * partial)) * 0.1);
     const attack = this.attack(partial), swinging = this.swingDur >= 0 || attack > 0;
     const scale = (st: Stack | null) => (st ? this.assets.items?.[st.id]?.swapScale ?? 1 : 1);
-    // FirstPersonHandsAndItemsRenderer.submitHandsWithItems: the main hand, then the off hand
-    P.push();
-    this.arm(0, this.shown, swinging && this.swingHand === 0 ? attack : 0, swinging && this.swingHand === 0, scale(this.shown) * (1 - (this.oHeight + (this.height - this.oHeight) * partial)), use && (use[2] ?? 0) === 0 ? use : null, partial, view, lw);
-    P.pop();
-    if (this.shownOff) {
+    // FirstPersonHandsAndItemsRenderer.submitHandsWithItems: the main hand, then the off hand. While a bow is drawn only
+    // the hand that draws it is shown (evaluateWhichHandsToRender).
+    const only = use && use.kind === 'bow' ? use.hand : -1;
+    if (only !== 1) {
       P.push();
-      this.arm(1, this.shownOff, swinging && this.swingHand === 1 ? attack : 0, swinging && this.swingHand === 1, scale(this.shownOff) * (1 - (this.oHeightOff + (this.heightOff - this.oHeightOff) * partial)), use && use[2] === 1 ? use : null, partial, view, lw);
+      this.arm(0, this.shown, swinging && this.swingHand === 0 ? attack : 0, swinging && this.swingHand === 0, scale(this.shown) * (1 - (this.oHeight + (this.height - this.oHeight) * partial)), use && use.hand === 0 ? use : null, partial, view, lw);
+      P.pop();
+    }
+    if (this.shownOff && only !== 0) {
+      P.push();
+      this.arm(1, this.shownOff, swinging && this.swingHand === 1 ? attack : 0, swinging && this.swingHand === 1, scale(this.shownOff) * (1 - (this.oHeightOff + (this.heightOff - this.oHeightOff) * partial)), use && use.hand === 1 ? use : null, partial, view, lw);
       P.pop();
     }
   }
   /** submitArmWithItem: hand 0 is the right arm, hand 1 the left one (everything sideways is mirrored for it) */
-  private arm(hand: number, st: Stack | null, attack: number, swinging: boolean, inv: number, use: number[] | null, partial: number, view: Mat, lw: number) {
+  private arm(hand: number, st: Stack | null, attack: number, swinging: boolean, inv: number, use: UseState | null, partial: number, view: Mat, lw: number) {
     const P = this.pose, m = hand === 0 ? 1 : -1, sq = Math.sqrt(attack);
     if (!st) {
       if (hand !== 0) return;
@@ -301,22 +318,38 @@ export class Hand {
       this.emit(this.skin, ARM, view, lw);
       return;
     }
-    if (use) {
+    // the use in progress counts for this hand only while it still shows the item that is used
+    if (use && use.id !== st.id) use = null;
+    if (use && use.kind === 'eat') {
       // applyEatTransform: the item comes up to the mouth and bobs while it is eaten
-      const left = use[0] - partial + 1, prog = left / use[1];
+      const left = use.left - partial + 1, prog = left / use.total;
       if (prog < 0.8) P.translate(0, Math.abs(Math.cos((left / 4) * Math.PI) * 0.1), 0);
       const pow = 1 - Math.pow(prog, 27);
       P.translate(pow * 0.6 * m, pow * -0.5, 0); P.rotate(1, m * pow * 90); P.rotate(0, pow * 10); P.rotate(2, m * pow * 30);
     }
     // applyItemArmTransform, swingArm (translation, then applyItemArmAttackTransform)
     P.translate(m * 0.56, -0.52 + inv * -0.6, -0.72);
+    let variant = -1;
+    if (use) variant = this.usingVariant(st.id, use.total - use.left);
+    if (use && use.kind === 'bow') {
+      // ItemUseAnimation.BOW: the bow turns upright in front of the eye, comes closer as it is drawn and trembles when it is taut
+      P.translate(m * -0.2785682, 0.18344387, 0.15731531);
+      P.rotate(0, -13.935); P.rotate(1, m * 35.3); P.rotate(2, m * -9.785);
+      const held = use.total - (use.left - partial + 1);
+      let power = held / 20; power = (power * power + power * 2) / 3; if (power > 1) power = 1;
+      if (power > 0.1) P.translate(0, Math.sin((held - 0.1) * 1.3) * (power - 0.1) * 0.004, 0);
+      P.translate(0, 0, power * 0.04);
+      P.scale(1, 1, 1 + power * 0.2);
+      P.rotate(1, m * -45);
+    }
+    // (ItemUseAnimation.BLOCK: a shield moves by its blocking model alone)
     if (!use && swinging) {
       P.translate(m * -0.4 * Math.sin(sq * Math.PI), 0.2 * Math.sin(sq * Math.PI * 2), -0.2 * Math.sin(attack * Math.PI));
       P.rotate(1, m * (45 + Math.sin(attack * attack * Math.PI) * -20));
       const xz = Math.sin(sq * Math.PI);
       P.rotate(2, m * xz * -20); P.rotate(0, xz * -80); P.rotate(1, m * -45);
     }
-    for (const part of this.parts(st.id)) {
+    for (const part of this.parts(st.id, variant)) {
       P.push();
       // ItemTransform.apply, then the layer's local transformation
       this.applyDisplay(hand === 0 ? part.fp : part.fpl, hand !== 0);

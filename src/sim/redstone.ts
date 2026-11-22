@@ -302,6 +302,11 @@ export class Redstone {
           if (on(s, 'open') !== has) { const e = extra(s); sim.sound(has ? e.gateOpen : e.gateClose, x, y, z, 1, openPitch()); }
         },
       },
+      // TntBlock: a redstone signal lights the fuse, when the block is put next to one and when one arrives
+      TntBlock: {
+        onPlace: (s, x, y, z, old) => { if (sb[old] !== sb[s] && this.hasNeighborSignal(x, y, z) && sim.onPrime?.(x, y, z)) sim.setBlock(x, y, z, 0, 3); },
+        neighbor: (_s, x, y, z) => { if (this.hasNeighborSignal(x, y, z) && sim.onPrime?.(x, y, z)) sim.setBlock(x, y, z, 0, 3); },
+      },
       NoteBlock: {
         use: (s, x, y, z) => { const ns = sim.cycle(s, 'note'); sim.setBlock(x, y, z, ns, 3); playNote(ns, x, y, z); return 1; },
         neighbor: (s, x, y, z) => {

@@ -13,6 +13,9 @@ const rotLerpRad = (t: number, from: number, to: number) => { let d = (to - from
 /** LivingEntityRenderer.sleepDirectionToRotation */
 const SLEEP_ROT: Record<string, number> = { south: 90, west: 0, north: 270, east: 180 };
 const STEP: Record<string, [number, number]> = { north: [0, -1], south: [0, 1], west: [-1, 0], east: [1, 0] };
+/** the armour slots in the order HumanoidArmorLayer draws them: inventory slot, model layer, equipment layer type */
+const ARMOR_LAYERS: [number, string, string][] = [[38, 'player#chestplate', 'humanoid'], [37, 'player#leggings', 'humanoid_leggings'], [36, 'player#boots', 'humanoid'], [39, 'player#helmet', 'humanoid']];
+const ARMOR_NAMES = ['feet', 'legs', 'chest', 'head'];
 
 export class Avatar {
   private bodyRot = 0; private bodyRotO = 0; private walkPos = 0; private walkSpeed = 0; private walkSpeedO = 0; private swim = 0; private swimO = 0; private ticks = 0; private started = false;
@@ -45,7 +48,7 @@ export class Avatar {
   draw(g: Game, out: EntityBatches, items: DynBatch, cx: number, cy: number, cz: number, partial: number, light: number) {
     const M = g.entityModels, p = g.player, sv = g.survival;
     if (!M.has('player#main') || (sv.dead && sv.deathTime >= 20)) return;
-    const root = M.get('player#main'), P = this.pose, asleep = g.sleep.sleeping, crouch = p.crouching && !asleep;
+    const P = this.pose, asleep = g.sleep.sleeping, crouch = p.crouching && !asleep;
     const x = p.ox + (p.x - p.ox) * partial, y = p.oy + (p.y - p.oy) * partial, z = p.oz + (p.z - p.oz) * partial;
     const bodyRot = lerp(partial, this.bodyRotO, this.bodyRot), headYaw = wrap(p.yaw - bodyRot), xRot = p.pitch, swim = lerp(partial, this.swimO, this.swim);
     P.reset(); P.translate(x - cx, y - cy, z - cz);
@@ -58,46 +61,82 @@ export class Avatar {
     if (swim > 0 && !asleep) { P.rotate(0, lerp(swim, 0, p.inWater ? -90 - xRot : -90)); if (p.pose === 'swim') P.translate(0, -1, 0.3); }
     P.scale(-1, -1, 1); P.scale(0.9375, 0.9375, 0.9375); P.translate(0, -1.501, 0);
 
-    // HumanoidModel.setupAnim
-    root.resetAll();
-    const head = root.child('head'), body = root.child('body'), ra = root.child('right_arm'), la = root.child('left_arm'), rl = root.child('right_leg'), ll = root.child('left_leg');
+    // HumanoidModel.setupAnim, for the body and again for every piece of armour (they are models of their own)
     const alive = !sv.dead, pos = alive ? this.walkPos - this.walkSpeed * (1 - partial) : 0, speed = alive ? Math.min(lerp(partial, this.walkSpeedO, this.walkSpeed), 1) : 0;
-    head.xRot = xRot * RAD; head.yRot = headYaw * RAD;
-    ra.xRot = Math.cos(pos * 0.6662 + Math.PI) * 2 * speed * 0.5; la.xRot = Math.cos(pos * 0.6662) * 2 * speed * 0.5;
-    rl.xRot = Math.cos(pos * 0.6662) * 1.4 * speed; ll.xRot = Math.cos(pos * 0.6662 + Math.PI) * 1.4 * speed;
-    rl.yRot = 0.005; ll.yRot = -0.005; rl.zRot = 0.005; ll.zRot = -0.005;
-    // arm poses: an arm that holds something is raised a little (the off hand's arm is posed first)
-    const main = sv.inv.items[sv.inv.selected], off = sv.inv.items[40];
-    if (off) la.xRot = la.xRot * 0.5 - Math.PI / 10; la.yRot = 0;
-    if (main) ra.xRot = ra.xRot * 0.5 - Math.PI / 10; ra.yRot = 0;
-    // setupAttackAnimation
-    const sw = g.hand.swingProgress(partial), left = g.hand.swingHand === 1;
-    if (sw > 0) {
-      body.yRot = Math.sin(Math.sqrt(sw) * Math.PI * 2) * 0.2 * (left ? -1 : 1);
-      ra.z = Math.sin(body.yRot) * 5; ra.x = -Math.cos(body.yRot) * 5; la.z = -Math.sin(body.yRot) * 5; la.x = Math.cos(body.yRot) * 5;
-      ra.yRot += body.yRot; la.yRot += body.yRot; la.xRot += body.yRot;
-      const q = 1 - sw, aa = Math.sin((1 - q * q * q * q) * Math.PI), bb = Math.sin(sw * Math.PI) * -(head.xRot - 0.7) * 0.75, arm = left ? la : ra;
-      arm.xRot -= aa * 1.2 + bb; arm.yRot += body.yRot * 2; arm.zRot += Math.sin(sw * Math.PI) * -0.4;
-    }
-    if (crouch) { body.xRot = 0.5; ra.xRot += 0.4; la.xRot += 0.4; rl.z += 4; ll.z += 4; head.y += 4.2; body.y += 3.2; la.y += 3.2; ra.y += 3.2; }
-    // AnimationUtils.bobModelPart
-    const age = this.ticks + partial;
-    ra.zRot += Math.cos(age * 0.09) * 0.05 + 0.05; ra.xRot += Math.sin(age * 0.067) * 0.05;
-    la.zRot -= Math.cos(age * 0.09) * 0.05 + 0.05; la.xRot -= Math.sin(age * 0.067) * 0.05;
-    if (swim > 0) this.swimAnim(head, ra, la, rl, ll, pos, swim, sw > 0 ? (left ? 1 : 0) : -1, sv.usingItem);
-
-    const s = this.sink;
-    s.batch = out.get('player/wide/steve', NO_CULL, sv.hurtTime > 0 || sv.dead ? OV_HURT : OV_NONE); s.light = lightWord(light); s.r = s.g = s.b = s.a = 1;
+    const main = sv.inv.items[sv.inv.selected], off = sv.inv.items[40], sw = g.hand.swingProgress(partial), left = g.hand.swingHand === 1, age = this.ticks + partial;
+    // AvatarRenderer.getArmPose: an arm that holds something is raised a little; the one that uses an item shows it
+    // (a bow takes both arms, and then the other one just carries)
+    const using = sv.usingItem ? sv.useHand : -1, kind = sv.useKind;
+    let rightPose = !main ? 'empty' : using === 0 && kind === 'block' ? 'block' : using === 0 && kind === 'bow' ? 'bow' : 'item';
+    let leftPose = !off ? 'empty' : using === 1 && kind === 'block' ? 'block' : using === 1 && kind === 'bow' ? 'bow' : 'item';
+    if (rightPose === 'bow') leftPose = off ? 'item' : 'empty';
+    const animate = (root: ModelPart) => {
+      root.resetAll();
+      const head = root.child('head'), body = root.child('body'), ra = root.child('right_arm'), la = root.child('left_arm'), rl = root.child('right_leg'), ll = root.child('left_leg');
+      head.xRot = xRot * RAD; head.yRot = headYaw * RAD;
+      ra.xRot = Math.cos(pos * 0.6662 + Math.PI) * 2 * speed * 0.5; la.xRot = Math.cos(pos * 0.6662) * 2 * speed * 0.5;
+      rl.xRot = Math.cos(pos * 0.6662) * 1.4 * speed; ll.xRot = Math.cos(pos * 0.6662 + Math.PI) * 1.4 * speed;
+      rl.yRot = 0.005; ll.yRot = -0.005; rl.zRot = 0.005; ll.zRot = -0.005;
+      // poseRightArm and poseLeftArm: the arm that uses an item comes first, else the off hand's (a two handed pose overrides the other arm)
+      const poseArm = (right: boolean) => {
+        const pose = right ? rightPose : leftPose, arm = right ? ra : la;
+        if (pose === 'empty') arm.yRot = 0;
+        else if (pose === 'item') { arm.xRot = arm.xRot * 0.5 - Math.PI / 10; arm.yRot = 0; }
+        else if (pose === 'block') {
+          // poseBlockingArm
+          arm.xRot = arm.xRot * 0.5 - 0.9424779 + Math.min(Math.max(head.xRot, (-Math.PI * 4) / 9), 0.43633232);
+          arm.yRot = (right ? -30 : 30) * RAD + Math.min(Math.max(head.yRot, -Math.PI / 6), Math.PI / 6);
+        } else {
+          // BOW_AND_ARROW: both arms point where the head looks, the drawing arm across the chest
+          ra.yRot = -0.1 + head.yRot - (right ? 0 : 0.4); la.yRot = 0.1 + head.yRot + (right ? 0.4 : 0);
+          ra.xRot = -Math.PI / 2 + head.xRot; la.xRot = -Math.PI / 2 + head.xRot;
+        }
+      };
+      const first = using >= 0 ? using === 0 : leftPose !== 'bow' ? false : true;
+      poseArm(first); if ((first ? rightPose : leftPose) !== 'bow') poseArm(!first);
+      // setupAttackAnimation
+      if (sw > 0) {
+        body.yRot = Math.sin(Math.sqrt(sw) * Math.PI * 2) * 0.2 * (left ? -1 : 1);
+        ra.z = Math.sin(body.yRot) * 5; ra.x = -Math.cos(body.yRot) * 5; la.z = -Math.sin(body.yRot) * 5; la.x = Math.cos(body.yRot) * 5;
+        ra.yRot += body.yRot; la.yRot += body.yRot; la.xRot += body.yRot;
+        const q = 1 - sw, aa = Math.sin((1 - q * q * q * q) * Math.PI), bb = Math.sin(sw * Math.PI) * -(head.xRot - 0.7) * 0.75, arm = left ? la : ra;
+        arm.xRot -= aa * 1.2 + bb; arm.yRot += body.yRot * 2; arm.zRot += Math.sin(sw * Math.PI) * -0.4;
+      }
+      if (crouch) { body.xRot = 0.5; ra.xRot += 0.4; la.xRot += 0.4; rl.z += 4; ll.z += 4; head.y += 4.2; body.y += 3.2; la.y += 3.2; ra.y += 3.2; }
+      // AnimationUtils.bobModelPart
+      ra.zRot += Math.cos(age * 0.09) * 0.05 + 0.05; ra.xRot += Math.sin(age * 0.067) * 0.05;
+      la.zRot -= Math.cos(age * 0.09) * 0.05 + 0.05; la.xRot -= Math.sin(age * 0.067) * 0.05;
+      if (swim > 0) this.swimAnim(head, ra, la, rl, ll, pos, swim, sw > 0 ? (left ? 1 : 0) : -1, sv.usingItem);
+    };
+    const root = M.get('player#main');
+    animate(root);
+    const s = this.sink, lw = lightWord(light);
+    s.batch = out.get('player/wide/steve', NO_CULL, sv.hurtTime > 0 || sv.dead ? OV_HURT : OV_NONE); s.light = lw; s.r = s.g = s.b = s.a = 1;
     root.render(P, s);
-    // ItemInHandLayer: what the hands hold, in the pose of each arm
-    const held = (arm: ModelPart, id: string, leftArm: boolean) => {
+    // HumanoidArmorLayer: chest, legs, feet, head, each with the model of its slot and the textures of its equipment asset
+    // (EquipmentLayerRenderer; armour never takes the red of a hurt player)
+    const eqAssets = g.assets.equipment;
+    for (const [slot, layer, type] of ARMOR_LAYERS) {
+      const st = sv.inv.items[slot]; if (!st) continue;
+      const eq = g.itemData.get(st.id, 'equippable'); if (!eq || !eq.asset_id || eq.slot !== ARMOR_NAMES[slot - 36] || !M.has(layer)) continue;
+      const asset = String(eq.asset_id).replace(/^minecraft:/, ''), layers = eqAssets ? eqAssets[asset]?.[type] : [{ texture: asset }];
+      if (!layers) continue;
+      const ar = M.get(layer); animate(ar);
+      for (const l of layers) {
+        const c = l.dyeable ? l.dye ?? 0 : 0xffffff; if (l.dyeable && !c) continue;
+        s.batch = out.get('equipment/' + type + '/' + l.texture, NO_CULL, OV_NONE); s.light = lw; s.r = ((c >> 16) & 255) / 255; s.g = ((c >> 8) & 255) / 255; s.b = (c & 255) / 255; s.a = 1;
+        ar.render(P, s);
+      }
+    }
+    // ItemInHandLayer: what the hands hold, in the pose of each arm (and as the item looks while it is used)
+    const held = (arm: ModelPart, id: string, leftArm: boolean, hand: number) => {
       P.push(); root.transform(P); arm.transform(P);
       P.rotate(0, -90); P.rotate(1, 180); P.translate((leftArm ? -1 : 1) / 16, 2 / 16, -10 / 16);
-      g.hand.emitHeld(P, items, out, id, leftArm, light);
+      g.hand.emitHeld(P, items, out, id, leftArm, light, using === hand ? g.hand.usingVariant(id, sv.ticksUsing) : -1);
       P.pop();
     };
-    if (main) held(ra, main.id, false);
-    if (off) held(la, off.id, true);
+    if (main) held(root.child('right_arm'), main.id, false, 0);
+    if (off) held(root.child('left_arm'), off.id, true, 1);
   }
   /** HumanoidModel.setupSwimAnimation; `swingArm` is 0 right, 1 left, -1 none */
   private swimAnim(head: ModelPart, ra: ModelPart, la: ModelPart, rl: ModelPart, ll: ModelPart, pos: number, swim: number, swingArm: number, using: boolean) {

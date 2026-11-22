@@ -108,7 +108,21 @@ export class ItemUse {
     const tr = g.itemData.get(held.id, 'block_transformer');
     if (tr && this.transform(String(tr), h)) return 1;
     if (held.id === 'bone_meal' && this.boneMeal(h)) return 1;
+    // SpawnEggItem.useOn: into the block that was clicked when nothing can stand in the way there, else next to its face
+    const egg = this.eggType(held);
+    if (egg) {
+      const g2 = this.game, into = g2.info.collision[g2.world.getState(h.x, h.y, h.z)] === 0;
+      const x = into ? h.x : h.x + DX[h.face], y = into ? h.y : h.y + DY[h.face], z = into ? h.z : h.z + DZ[h.face];
+      if (!g2.mobs.spawnFromEgg(egg, x, y, z, true, !into && h.face === 1)) return 0;
+      g2.survival.consumeHeld();
+      return 1;
+    }
     return 0;
+  }
+  /** SpawnEggItem.getType: the mob a spawn egg holds (the id of its entity_data component) */
+  private eggType(held: ItemStack): string | null {
+    const e = this.game.itemData.get(held.id, 'entity_data');
+    return e && typeof e.id === 'string' && held.id.endsWith('_spawn_egg') ? short(e.id) : null;
   }
   /** ItemUtils.createFilledResult: the used bucket becomes the other kind (creative keeps what it holds) */
   private swapBucket(result: string) {
@@ -121,6 +135,15 @@ export class ItemUse {
   use(): number {
     const g = this.game, sv = g.survival, held = sv.inv.held; if (!held) return 0;
     const fluid = held.id === 'water_bucket' ? 1 : held.id === 'lava_bucket' ? 2 : held.id === 'bucket' ? 0 : -1;
+    // SpawnEggItem.use: aimed at the surface of a liquid, the mob appears in it
+    const egg = fluid < 0 ? this.eggType(held) : null;
+    if (egg && sv.mayBuild) {
+      const p0 = g.player, e0 = p0.look(), fh = g.clip(p0.x, p0.y + p0.eyeHeight, p0.z, e0[0], e0[1], e0[2], g.reach, true);
+      if (!fh || !(g.info.flags[g.world.getState(fh.x, fh.y, fh.z)] & F.LIQUID)) return 0;
+      if (!g.mobs.spawnFromEgg(egg, fh.x, fh.y, fh.z, false, false)) return 0;
+      sv.consumeHeld();
+      return 1;
+    }
     // Player.mayUseItemAt: adventure players pour and scoop nothing
     if (fluid < 0 || !sv.mayBuild) return 0;
     const p = g.player, e = p.look(), info = g.info, b = g.blocks, sim = g.sim;

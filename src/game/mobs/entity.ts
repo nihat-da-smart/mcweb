@@ -5,6 +5,9 @@ import { StateInfo, F } from '../../shared/stateinfo';
 import { sinT, cosT } from '../../gen/num';
 import type { FluidInfo } from '../entities';
 import type { ItemStack } from '../items';
+import type { ItemData } from '../../shared/itemdata';
+import { attributeValue } from '../../shared/itemdata';
+import { BYPASSES_ARMOR, NO_KNOCKBACK, afterArmor } from '../combat';
 import { PathLevel, PathMob, PT_MALUS } from './path';
 import { collide, noCollision, clearLine, Box } from './physics';
 import { GoalSelector } from './goals';
@@ -15,15 +18,30 @@ export const wrapDegrees = (a: number) => { a %= 360; if (a >= 180) a -= 360; if
 /** Mth.rotateIfNecessary */
 export const rotateIfNecessary = (base: number, target: number, max: number) => target - Math.min(Math.max(wrapDegrees(target - base), -max), max);
 
+/** what a mob can be after, or hurt by: the player or another mob */
+export interface Target {
+  x: number; y: number; z: number; readonly eyeY: number; readonly width: number; readonly height: number;
+  /** alive and in the world; a player that takes no damage (creative, spectator); TargetingConditions visibility of a sneaking player */
+  readonly alive: boolean; readonly creative: boolean; readonly sneaking: boolean; readonly isPlayer: boolean;
+}
 /** the player as mobs see it */
-export interface PlayerRef { x: number; y: number; z: number; eyeY: number; yaw: number; pitch: number; alive: boolean; creative: boolean; sneaking: boolean; held: string | null; offhand: string | null; }
+export interface PlayerRef extends Target { eyeY: number; width: number; height: number; yaw: number; pitch: number; alive: boolean; creative: boolean; sneaking: boolean; held: string | null; offhand: string | null; isPlayer: true; }
+/** DamageSource: who is behind a blow and where it came from */
+export interface HurtSource {
+  /** the living cause (DamageSource.getEntity) */
+  by?: Target | null;
+  /** where it came from (getSourcePosition): the knockback points away from it, a shield has to face it */
+  x?: number; y?: number; z?: number;
+  /** the motion of the projectile that delivered it: the knockback follows that instead */
+  mx?: number; mz?: number;
+}
 export interface MobWorld extends PathLevel {
   blocks: Blocks; info: StateInfo; fluids: FluidInfo; types: Uint8Array;
   isLoaded(x: number, z: number): boolean;
   /** packed light (sky << 4 | block) or -1 */
   getLight(x: number, y: number, z: number): number;
   skyDarken(): number; gameTime(): number;
-  player: PlayerRef; mobs: Mob[];
+  player: PlayerRef; mobs: Mob[]; itemData: ItemData;
   sound(name: string | undefined, x: number, y: number, z: number, volume: number, pitch: number): void;
   inTag(item: string | null, tag: string): boolean;
   /** drops of an entity loot table */
@@ -32,10 +50,14 @@ export interface MobWorld extends PathLevel {
   giveXp(amount: number): void;
   particle(kind: string, x: number, y: number, z: number, vx: number, vy: number, vz: number): void;
   spawn(type: string, x: number, y: number, z: number, baby: boolean): Mob | null;
-  /** damage to the player, with the knockback of an attack that came from a position */
-  hurtPlayer(type: string, amount: number, fromX?: number, fromZ?: number): boolean;
+  /** LivingEntity.hurtServer on the player */
+  hurtPlayer(type: string, amount: number, src?: HurtSource | null): boolean;
   /** Level.explode with ExplosionInteraction.MOB: blocks break, everything nearby is hurt and pushed */
   explode(source: Mob | null, x: number, y: number, z: number, radius: number): void;
+  /** a mob looses an arrow: from where, towards where (Projectile.shoot), how fast and how wide of the mark, and its base damage */
+  shootArrow(owner: Mob, x: number, y: number, z: number, dx: number, dy: number, dz: number, power: number, uncertainty: number, baseDamage: number): void;
+  /** Level.isBrightOutside: daytime without a thunderstorm */
+  brightOutside(): boolean;
   /** DifficultyInstance.getEffectiveDifficulty on Normal: 1.5 in a new world, rising with its age and the moon */
   difficulty(): number;
   /** Entity.igniteForSeconds on the player */
@@ -54,8 +76,12 @@ export interface MobDef {
   monster?: boolean; attackDamage?: number; followRange?: number; armor?: number; sunSensitive?: boolean; climbs?: boolean; xp?: number; babySpeed?: number;
   /** work at the start of every tick (the creeper's fuse) */
   tick?(mob: Mob): void;
-  /** after a blow landed on the player; after a fall of some blocks; how far it is willing to drop while chasing */
-  onHit?(mob: Mob): void; onFall?(mob: Mob, dist: number): void; chaseFall?(mob: Mob): number;
+  /** after a blow landed on its target; after a fall of some blocks; how far it is willing to drop while chasing */
+  onHit?(mob: Mob, target: Target): void; onFall?(mob: Mob, dist: number): void; chaseFall?(mob: Mob): number;
+  /** Mob.finalizeSpawn: what a newly spawned one carries (populateDefaultEquipmentSlots) */
+  equip?(mob: Mob): void;
+  /** the model holds its arms like a humanoid (items show in its hand) */
+  humanoid?: boolean;
   /** sound events: ambient, hurt, death, step */
   sounds: Record<string, string>;
   /** item tag of the food that tempts and breeds it */
@@ -69,8 +95,9 @@ export interface MobDef {
 const rnd = { int: (n: number) => Math.floor(Math.random() * n), float: () => f(Math.random()), double: () => Math.random(), gaussian: () => { let u = 0, v = 0; while (u === 0) u = Math.random(); while (v === 0) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); } };
 export type Rnd = typeof rnd;
 
-export class Mob implements PathMob {
+export class Mob implements PathMob, Target {
   static nextId = 1;
+  readonly isPlayer = false; get creative(): boolean { return false; } get sneaking(): boolean { return false; }
   id = Mob.nextId++; tickCount = 0; removed = false; rnd = rnd;
   x = 0; y = 0; z = 0; ox = 0; oy = 0; oz = 0; vx = 0; vy = 0; vz = 0;
   yRot = 0; xRot = 0; yRotO = 0; xRotO = 0; yBodyRot = 0; yBodyRotO = 0; yHeadRot = 0; yHeadRotO = 0;
@@ -83,8 +110,12 @@ export class Mob implements PathMob {
   ambientSoundTime = 0; airSupply = 300; fireTicks = 0;
   /** AgeableMob: negative while a baby, positive while it cannot breed again */
   age = 0; forcedAge = 0; inLove = 0;
-  /** the player this mob is after, the arms-up state of zombies and the attack swing (6 ticks) */
-  target: PlayerRef | null = null; aggressive = false; swingTime = -1; hurtByPlayerStamp = -1; climbing = false;
+  /** what this mob is after, the arms-up state of zombies and the attack swing (6 ticks) */
+  target: Target | null = null; aggressive = false; swingTime = -1; hurtByPlayerStamp = -1; climbing = false;
+  /** LivingEntity.lastHurtByMob and the tick it was set at (forgotten after a hundred ticks) */
+  lastHurtByMob: Target | null = null; lastHurtByMobStamp = 0;
+  /** the item in the main hand, and LivingEntity.getTicksUsingItem (-1: not in use) */
+  hand: string | null = null; useTicks = -1;
   goals = new GoalSelector(); targets = new GoalSelector(); nav: GroundNavigation; moveCtl: MoveControl; lookCtl: LookControl; bodyCtl: BodyRotationControl; jumpNext = false;
   malus = (t: number) => this.malusOverride.get(t) ?? PT_MALUS[t];
   malusOverride = new Map<number, number>();
@@ -111,23 +142,35 @@ export class Mob implements PathMob {
   get followRange(): number { return this.def.followRange ?? 16; }
   /** the movement speed attribute (baby zombies carry a modifier of one half on top) */
   get speedAttr(): number { return this.def.speed * (this.baby && this.def.babySpeed ? this.def.babySpeed : 1); }
-  /** LivingEntity.lastHurtByPlayerMemoryTime: a player hit it within the last hundred ticks */
-  get killedByPlayer(): boolean { return this.lastDamageType === 'player' || (this.hurtByPlayerStamp >= 0 && this.tickCount - this.hurtByPlayerStamp < 100); }
+  /** LivingEntity.lastHurtByPlayerMemoryTime: a player hurt it within the last hundred ticks (with a weapon, an arrow or TNT) */
+  get killedByPlayer(): boolean { return this.hurtByPlayerStamp >= 0 && this.tickCount - this.hurtByPlayerStamp < 100; }
   /** Level.getLightLevelDependentMagicValue at the eyes: 0 in the dark, above 0.5 in daylight */
   lightMagic(): number {
     const w = this.world, l = w.getLight(Math.floor(this.x), Math.floor(this.eyeY), Math.floor(this.z)), raw = l < 0 ? 15 : Math.max(l & 15, (l >> 4) - w.skyDarken()), v = raw / 15;
     return v / (4 - 3 * v);
   }
-  /** Mob.isWithinMeleeAttackRange: the box grown sideways by the default reach touches the player */
-  inMeleeRange(p: PlayerRef): boolean {
-    const b = this.box(), r = Math.sqrt(2.04) - 0.6;
-    return b[0] - r < p.x + 0.3 && b[3] + r > p.x - 0.3 && b[1] < p.y + 1.8 && b[4] > p.y && b[2] - r < p.z + 0.3 && b[5] + r > p.z - 0.3;
+  /** Mob.isWithinMeleeAttackRange: the box grown sideways by the default reach touches the target's hit box */
+  inMeleeRange(t: Target): boolean {
+    const b = this.box(), r = Math.sqrt(2.04) - 0.6, w = t.width / 2;
+    return b[0] - r < t.x + w && b[3] + r > t.x - w && b[1] < t.y + t.height && b[4] > t.y && b[2] - r < t.z + w && b[5] + r > t.z - w;
   }
-  /** Mob.doHurtTarget on the player */
-  attackTarget(p: PlayerRef): boolean {
+  /** the attack damage attribute with what the weapon in the hand adds */
+  attackDamage(): number { return attributeValue(this.def.attackDamage ?? 2, this.world.itemData.modifiers(this.hand, 'attack_damage', 'mainhand')); }
+  /** Mob.doHurtTarget */
+  attackTarget(t: Target): boolean {
     this.swingTime = 0;
-    if (!this.world.hurtPlayer('mob', this.def.attackDamage ?? 2, this.x, this.z)) return false;
-    this.def.onHit?.(this); return true;
+    const src: HurtSource = { by: this, x: this.x, y: this.y, z: this.z }, dmg = this.attackDamage();
+    if (!(t.isPlayer ? this.world.hurtPlayer('mob', dmg, src) : (t as Mob).hurt('mob', dmg, src))) return false;
+    this.def.onHit?.(this, t); return true;
+  }
+  /** LivingEntity.startUsingItem / stopUsingItem for the item in the hand (a bow being drawn) */
+  startUsing() { if (this.useTicks < 0) this.useTicks = 0; }
+  stopUsing() { this.useTicks = -1; }
+  /** Mob.lookAt: body and head turn towards a target at once, by at most so many degrees */
+  lookAt(t: Target, yMax: number, xMax: number) {
+    const xd = t.x - this.x, zd = t.z - this.z, yd = t.eyeY - this.eyeY, sd = Math.sqrt(xd * xd + zd * zd);
+    const turn = (a: number, b: number, max: number) => a + Math.min(Math.max(wrapDegrees(b - a), -max), max);
+    this.xRot = turn(this.xRot, f(-(Math.atan2(yd, sd) * 180) / Math.PI), xMax); this.yRot = turn(this.yRot, f((Math.atan2(zd, xd) * 180) / Math.PI) - 90, yMax);
   }
   maxHeadXRot(): number { return 40; }
   maxHeadYRot(): number { return 75; }
@@ -283,34 +326,45 @@ export class Mob implements PathMob {
   }
 
   // ---------------- damage
-  /** LivingEntity.hurtServer: false when nothing happened (dead, invulnerable frames) */
-  hurt(type: string, amount: number, fromX?: number, fromZ?: number): boolean {
-    if (!this.alive || amount <= 0) return false;
+  /** LivingEntity.hurtServer: false when nothing happened (dead, the cooldown of an earlier and harder blow) */
+  hurt(type: string, amount: number, src: HurtSource | null = null): boolean {
+    if (!this.alive) return false;
     this.noActionTime = 0;
-    // CombatRules.getDamageAfterAbsorb for the natural armour of some monsters (not against falls, fire in the air and the like)
-    const armor = this.def.armor ?? 0;
-    if (armor > 0 && (type === 'player' || type === 'mob' || type === 'explosion' || type === 'cactus')) amount *= 1 - Math.min(20, Math.max(armor / 5, armor - amount / 2)) / 25;
-    if (type === 'player') this.hurtByPlayerStamp = this.tickCount;
+    if (!(amount > 0)) amount = 0;
     let took = true;
     if (this.invulnerableTime > 10) {
       if (amount <= this.lastHurt) return false;
-      this.health -= amount - this.lastHurt; this.lastHurt = amount; took = false;
-    } else { this.lastHurt = amount; this.invulnerableTime = 20; this.health -= amount; this.hurtDuration = 10; this.hurtTime = 10; }
-    this.lastDamageType = type; this.lastDamageStamp = this.world.gameTime();
+      this.actuallyHurt(type, amount - this.lastHurt); this.lastHurt = amount; took = false;
+    } else { this.lastHurt = amount; this.invulnerableTime = 20; this.actuallyHurt(type, amount); this.hurtDuration = 10; this.hurtTime = 10; }
+    // resolveMobResponsibleForDamage and resolvePlayerResponsibleForDamage
+    const by = src?.by;
+    if (by && by !== this) { this.lastHurtByMob = by; this.lastHurtByMobStamp = this.tickCount; if (by.isPlayer) this.hurtByPlayerStamp = this.tickCount; }
     if (took) {
-      if (fromX !== undefined && fromZ !== undefined) {
-        let xd = fromX - this.x, zd = fromZ - this.z;
-        while (xd * xd + zd * zd < 1.0e-4) { xd = (Math.random() - Math.random()) * 0.01; zd = (Math.random() - Math.random()) * 0.01; }
+      // handleDamageEvent: the limbs flail
+      this.walkSpeed = 1.5;
+      if (!NO_KNOCKBACK.has(type)) {
+        // dealDefaultKnockback: along a projectile's flight, or away from where the blow came from
+        let xd = 0, zd = 0;
+        if (src && src.mx !== undefined && src.mz !== undefined) { xd = -src.mx; zd = -src.mz; } else if (src && src.x !== undefined && src.z !== undefined) { xd = src.x - this.x; zd = src.z - this.z; }
         this.knockback(0.4, xd, zd);
       }
     }
-    if (this.health <= 0) { this.health = 0; this.playSound(this.def.sounds.death); this.die(); }
+    this.lastDamageType = type; this.lastDamageStamp = this.world.gameTime();
+    if (this.health <= 0) { this.health = 0; if (took) this.playSound(this.def.sounds.death); this.die(); }
     else if (took) this.playSound(this.def.sounds.hurt);
     return true;
   }
-  /** LivingEntity.knockback */
+  /** LivingEntity.actuallyHurt: what is left of a blow after the armour (CombatRules.getDamageAfterAbsorb) comes off the health */
+  private actuallyHurt(type: string, amount: number) {
+    const armor = this.def.armor ?? 0;
+    if (armor > 0 && !BYPASSES_ARMOR.has(type)) amount = afterArmor(amount, armor, 0);
+    if (amount !== 0) this.health -= amount;
+  }
+  /** LivingEntity.knockback: half of the old motion is kept, the push comes on top, and a mob on the ground hops */
   knockback(power: number, xd: number, zd: number) {
-    const l = Math.hypot(xd, zd) || 1, kx = (xd / l) * power, kz = (zd / l) * power;
+    if (power <= 0) return;
+    while (xd * xd + zd * zd < 1.0e-5) { xd = (Math.random() - Math.random()) * 0.01; zd = (Math.random() - Math.random()) * 0.01; }
+    const l = Math.hypot(xd, zd), kx = (xd / l) * power, kz = (zd / l) * power;
     this.vx = this.vx / 2 - kx; this.vy = this.onGround ? Math.min(0.4, this.vy / 2 + power) : this.vy; this.vz = this.vz / 2 - kz;
   }
   /** the damage of the last 40 ticks (LivingEntity.getLastDamageSource) */
@@ -318,11 +372,18 @@ export class Mob implements PathMob {
   /** LivingEntity.die: loot and experience (babies drop nothing) */
   private die() {
     const w = this.world;
+    this.useTicks = -1;
     // baby animals leave nothing behind, monsters always do (Monster.shouldDropLoot / shouldDropExperience)
     if (!this.baby || this.def.monster) {
       for (const s of w.loot('entities/' + this.def.type, this)) w.spawnItem(this.x, this.y, this.z, s);
-      // Zombie.getBaseExperienceReward: two and a half times as much for a baby
-      if (this.killedByPlayer) w.giveXp(this.def.xp !== undefined ? Math.trunc(this.def.xp * (this.baby ? 2.5 : 1)) : 1 + this.rnd.int(3));
+      // Mob.dropCustomDeathLoot: what it carried drops 8.5 % of the time when a player is behind the kill, worn down by a random amount
+      if (this.hand && this.killedByPlayer && this.rnd.float() < 0.085) {
+        const st: ItemStack = { id: this.hand, count: 1 }, max = w.itemData.get(this.hand, 'max_damage') ?? 0;
+        if (max > 0) { const d = max - this.rnd.int(1 + this.rnd.int(Math.max(max - 3, 1))); if (d > 0) st.damage = d; }
+        w.spawnItem(this.x, this.y, this.z, st); this.hand = null;
+      }
+      // Mob.getBaseExperienceReward: a little more for every piece of equipment; Zombie: two and a half times as much for a baby
+      if (this.killedByPlayer) w.giveXp(this.def.xp !== undefined ? Math.trunc(this.def.xp * (this.baby ? 2.5 : 1)) + (this.hand ? 1 + this.rnd.int(3) : 0) : 1 + this.rnd.int(3));
     }
   }
 
@@ -337,6 +398,10 @@ export class Mob implements PathMob {
     if (this.removed) return;
     if (this.def.monster && this.checkDespawn()) return;
     if (this.swingTime >= 0 && ++this.swingTime >= 6) this.swingTime = -1;
+    // LivingEntity.baseTick: whoever hurt it is forgotten after five seconds, or when dead
+    if (this.lastHurtByMob && (!this.lastHurtByMob.alive || this.tickCount - this.lastHurtByMobStamp > 100)) { this.lastHurtByMob = null; this.lastHurtByMobStamp = this.tickCount; }
+    // LivingEntity.updatingUsingItem
+    if (this.useTicks >= 0) { if (this.alive && this.hand) this.useTicks++; else this.useTicks = -1; }
     this.climbing = !!this.def.climbs && this.horizontalCollision;
     // Entity.baseTick
     this.updateFluids();
@@ -441,5 +506,5 @@ export class Mob implements PathMob {
     if (this.age < 0) { const secs = Math.trunc((-this.age / 20) * 0.1); this.age = Math.min(0, this.age + secs * 20); this.playSound('entity.generic.eat', 1, 1); return true; }
     return false;
   }
-  save(): any { return { t: this.def.type, p: [this.x, this.y, this.z], r: this.yRot, h: this.health, a: this.age, d: this.data }; }
+  save(): any { return { t: this.def.type, p: [this.x, this.y, this.z], r: this.yRot, h: this.health, a: this.age, d: this.data, i: this.hand ?? undefined, f: this.fireTicks > 0 ? this.fireTicks : undefined }; }
 }

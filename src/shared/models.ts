@@ -9,10 +9,17 @@ export interface AssetsJson {
     anims: { sprite: number; size: number; count: number; interpolate: boolean; frames: { index: number; time: number }[]; y: number }[];
   };
   models: Record<string, { ao: boolean; particle: string | null; elements: any[]; gui?: DisplayTransform | null; fp?: DisplayTransform | null; /** first person left hand, third person right and left hand, where the model defines them */ fpl?: DisplayTransform | null; tp?: DisplayTransform | null; tpl?: DisplayTransform | null; /** the ground transform: how the model lies as a dropped item */ gnd?: DisplayTransform | null; side?: boolean; layers?: string[] }>;
-  items?: Record<string, { parts: { model: string; tints: number[]; shift: number[] | null; special?: string }[]; block: string | null; stack: number; name: string; noSwap?: boolean; swapScale?: number }>;
+  items?: Record<string, {
+    parts: ItemPartJson[]; block: string | null; stack: number; name: string; noSwap?: boolean; swapScale?: number;
+    /** the model of the icon and of the dropped item, where it differs from the one a hand holds */ gui?: ItemPartJson[];
+    /** the models shown while the item is used, each from a number of ticks of use on (null: from the start) */ using?: { min: number | null; parts: ItemPartJson[] }[];
+  }>;
+  /** EquipmentClientInfo: the texture layers of an equipment asset per layer type (humanoid, humanoid_leggings) */
+  equipment?: Record<string, Record<string, { texture: string; dye?: number; dyeable?: boolean }[]>>;
   tabs?: { id: string; title: string; row: string; column: number; icon: string; items: string[] }[];
   blockstates: Record<string, { variants?: [string, VariantDef[]][]; multipart?: { when: any; apply: VariantDef[] }[] }>;
 }
+export interface ItemPartJson { model: string; tints: number[]; shift: number[] | null; special?: string; }
 export interface VariantDef { model: string; x: number; y: number; uvlock: boolean; weight: number; }
 export interface DisplayTransform { r: number[]; t: number[]; s: number[]; }
 export const SHADE = [0.5, 1.0, 0.8, 0.8, 0.6, 0.6];

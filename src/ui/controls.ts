@@ -161,9 +161,11 @@ export class VideoSettingsScreen extends OptionsSubScreen {
     const gammaText = (v: number) => { const p = Math.trunc(v * 100); return a.tr('options.gamma') + ': ' + (p === 0 ? a.tr('options.gamma.min') : p === 50 ? a.tr('options.gamma.default') : p === 100 ? a.tr('options.gamma.max') : p); };
     const rd = intRange(2, 32);
     this.small(new Slider(0, 0, 150, 20, rd.to(o.renderDistance), (v) => a.tr('options.renderDistance') + ': ' + a.tr('options.chunks', rd.from(v)), (v) => { o.renderDistance = rd.from(v); apply(); }),
-      this.cycle(a.tr('options.guiScale'), gsText, () => { o.guiScale = (o.guiScale + 1) % 5; apply(); }));
+      // the scales go up to the largest that fits the window (Window.calculateScale)
+      this.cycle(a.tr('options.guiScale'), gsText, () => { o.guiScale = (o.guiScale + 1) % (g.ui.maxScale() + 1); apply(); }));
     this.small(new Slider(0, 0, 150, 20, o.gamma, gammaText, (v) => { o.gamma = v; apply(); }), this.onOff('options.viewBobbing', () => o.viewBobbing, (v) => { o.viewBobbing = v; }));
-    this.small(this.cycle(a.tr('options.fullscreen'), () => a.tr(o.fullscreen ? 'options.on' : 'options.off'), () => { o.fullscreen = !o.fullscreen; g.controls.toggleFullscreen(); }));
+    this.small(this.cycle(a.tr('options.fullscreen'), () => a.tr(o.fullscreen ? 'options.on' : 'options.off'), () => { o.fullscreen = !o.fullscreen; g.controls.toggleFullscreen(); }),
+      this.cycle(a.tr('options.attackIndicator'), () => a.tr(['options.off', 'options.attack.crosshair', 'options.attack.hotbar'][o.attackIndicator] ?? 'options.off'), () => { o.attackIndicator = (o.attackIndicator + 1) % 3; o.save(); }));
   }
 }
 

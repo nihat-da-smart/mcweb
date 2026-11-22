@@ -234,7 +234,7 @@ export class GameModeSwitcherScreen extends Screen {
     game.icons.setScale(g.scale);
     g.centered(a.tr('gameMode.' + SWITCHER[this.current][0]), cx, cy - 31 - 20, 0xffffff);
     const next = a.tr('debug.gamemodes.select_next', '§b' + game.keyLabel(game.options.keys.debugSwitchGameMode) + '§r');
-    g.formatted(next, cx - g.formattedWidth(next) / 2, cy + 5, 0xffffff);
+    g.centeredFormatted(next, cx, cy + 5, 0xffffff);
     if (!this.setFirst) { this.firstX = mx; this.firstY = my; this.setFirst = true; }
     const moved = this.firstX !== mx || this.firstY !== my, y = this.slotY, selected = this.current;
     for (let i = 0; i < SWITCHER.length; i++) {

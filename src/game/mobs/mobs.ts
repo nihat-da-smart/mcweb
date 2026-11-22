@@ -4,25 +4,32 @@ import type { Game } from '../../engine/game';
 import { F } from '../../shared/stateinfo';
 import { LegacyRandom, WorldgenRandom } from '../../gen/random';
 import type { ItemStack } from '../items';
-import { Mob, MobDef, MobWorld, PlayerRef } from './entity';
+import { Mob, MobDef, MobWorld, PlayerRef, HurtSource, Target } from './entity';
 import { pathTypes } from './path';
-import { noCollision, clearLine } from './physics';
+import { noCollision, clearLine, collectBoxes } from './physics';
+import type { PrimedTnt } from '../projectiles';
 import { MOON_PHASES } from '../../engine/env';
 // DimensionType.MOON_BRIGHTNESS_PER_PHASE
 const MOON_BRIGHTNESS = [1, 0.75, 0.5, 0.25, 0, 0.25, 0.5, 0.75];
 import { species, SHEEP_COLORS } from './species';
 
 const MIN_Y = -64;
+/** Level.explode: where, how strong, and whose doing */
+export interface Blast {
+  x: number; y: number; z: number; radius: number;
+  /** ExplosionInteraction: a mob that blows up (blocks go only where mobs may change the world, drops are thinned out) or TNT */
+  kind: 'mob' | 'tnt';
+  /** the mob or the primed TNT that went off (its own blast does not touch it) */
+  source?: Mob | null; tnt?: PrimedTnt | null;
+  /** Explosion.getIndirectSourceEntity: who is behind it (the creeper itself, whoever lit the fuse) */
+  owner?: Target | null;
+}
 export class Mobs {
   list: Mob[] = []; defs: Record<string, MobDef>; world: MobWorld;
-  private player: PlayerRef = { x: 0, y: 0, z: 0, eyeY: 0, yaw: 0, pitch: 0, alive: true, creative: false, sneaking: false, held: null, offhand: null };
+  private player: PlayerRef = { x: 0, y: 0, z: 0, eyeY: 0, width: 0.6, height: 1.8, yaw: 0, pitch: 0, alive: true, creative: false, sneaking: false, held: null, offhand: null, isPlayer: true };
   private noLeaves: Uint8Array; private spawnable: Uint8Array; private coldBiomes: Set<string>; private warmBiomes: Set<string>;
   /** TrackingEmitter: particles that keep coming from a mob for a few ticks */
   private emitters: { mob: Mob; kind: string; life: number }[] = [];
-  /** the kind of mob whose attack is being resolved (for the death message) */
-  private attacker: string | null = null;
-  /** Player.attackStrengthTicker: ticks since the last swing */
-  attackTicker = 100;
   constructor(private game: Game) {
     const g = game, b = g.blocks, info = g.info, tags = g.worldgen.blockTags, sv = () => g.survival;
     this.noLeaves = b.stateSet(tags['minecraft:blocks_motion_in_heightmap_no_leaves'] ?? []);
@@ -34,7 +41,7 @@ export class Mobs {
       blocks: b, info, fluids: g.player, types: pathTypes(b, info, tags), minY: MIN_Y,
       getState: (x, y, z) => g.world.getState(x, y, z), isLoaded: (x, z) => g.world.isLoaded(x, z), getLight: (x, y, z) => g.world.getLight(x, y, z),
       skyDarken: () => Math.trunc(15 - (g.env.get('gameplay/sky_light_level', 1) as number)), gameTime: () => g.gameTime,
-      get player() { return self.player; }, get mobs() { return self.list; },
+      get player() { return self.player; }, get mobs() { return self.list; }, itemData: g.itemData,
       sound: (name, x, y, z, volume, pitch) => { if (name) g.sounds.play(name, volume, pitch, [x, y, z]); },
       inTag: (item, tag) => !!item && sv().items.inTag(item, tag),
       loot: (table, mob) => sv().loot.table(table, { state: 0, x: Math.floor(mob.x), y: Math.floor(mob.y), z: Math.floor(mob.z), tool: sv().inv.held, entity: true, byPlayer: mob.killedByPlayer, mob: { onFire: mob.fireTicks > 0, baby: mob.baby, sheared: !!mob.data.sheared, components: self.components(mob) } }),
@@ -42,18 +49,11 @@ export class Mobs {
       giveXp: (n) => sv().giveXp(n),
       particle: (kind, x, y, z, vx, vy, vz) => g.effects.spawn(kind, x, y, z, vx, vy, vz),
       spawn: (type, x, y, z, baby) => this.spawn(type, x, y, z, baby),
-      hurtPlayer: (type, amount, fromX, fromZ) => {
-        if (!sv().hurt(type, amount, this.attacker)) return false;
-        if (fromX !== undefined && fromZ !== undefined) {
-          // LivingEntity.knockback(0.4) away from the attacker
-          const p = g.player; let xd = fromX - p.x, zd = fromZ - p.z;
-          while (xd * xd + zd * zd < 1.0e-4) { xd = (Math.random() - Math.random()) * 0.01; zd = (Math.random() - Math.random()) * 0.01; }
-          const l = Math.hypot(xd, zd);
-          p.vx = p.vx / 2 - (xd / l) * 0.4; p.vy = p.onGround ? Math.min(0.4, p.vy / 2 + 0.4) : p.vy; p.vz = p.vz / 2 - (zd / l) * 0.4;
-        }
-        return true;
-      },
-      explode: (source, x, y, z, radius) => this.explode(source, x, y, z, radius),
+      hurtPlayer: (type, amount, src) => sv().hurt(type, amount, src ?? null),
+      explode: (source, x, y, z, radius) => this.explode({ x, y, z, radius, kind: 'mob', source, owner: source }),
+      shootArrow: (owner, x, y, z, dx, dy, dz, power, uncertainty, baseDamage) => { g.projectiles.shootFrom(owner, x, y, z, dx, dy, dz, power, uncertainty, baseDamage); },
+      // Level.isBrightOutside: the sky gives full light (there is no weather to dim it)
+      brightOutside: () => Math.trunc(15 - (g.env.get('gameplay/sky_light_level', 1) as number)) < 4,
       difficulty: () => {
         // DifficultyInstance.calculateDifficulty for Normal, without the time a chunk has been lived in
         const gs = Math.min(Math.max((g.gameTime - 72000) / 1440000, 0), 1) * 0.25, moon = MOON_BRIGHTNESS[Math.max(0, MOON_PHASES.indexOf(g.env.get('visual/moon_phase', 1)))];
@@ -89,6 +89,8 @@ export class Mobs {
     const def = this.defs[type]; if (!def) return null;
     const m = new Mob(this.world, def); m.setPos(x, y, z); m.setRot(yRot);
     if (baby) m.age = -24000;
+    // Mob.finalizeSpawn
+    def.equip?.(m);
     if (def.monster) { this.list.push(m); return m; }
     const climate = this.climate(Math.floor(x), Math.floor(y), Math.floor(z));
     if (type === 'sheep') {
@@ -164,8 +166,7 @@ export class Mobs {
   tick() {
     const g = this.game, p = g.player, sv = g.survival, pl = this.player;
     pl.x = p.x; pl.y = p.y; pl.z = p.z; pl.eyeY = p.y + p.eyeHeight; pl.yaw = p.yaw; pl.pitch = p.pitch; pl.alive = !sv.dead; pl.creative = sv.invulnerable;
-    pl.held = sv.inv.held?.id ?? null; pl.offhand = sv.inv.items[40]?.id ?? null; pl.sneaking = p.crouching;
-    if (this.attackTicker < 100) this.attackTicker++;
+    pl.held = sv.inv.held?.id ?? null; pl.offhand = sv.inv.items[40]?.id ?? null; pl.sneaking = p.crouching; pl.height = p.height;
     const range = g.simulationDistance * 16, pb = p.box();
     let removed = false;
     for (const m of this.list) {
@@ -173,7 +174,6 @@ export class Mobs {
       // Mob.checkDespawn also catches the monsters that were left behind in chunks that no longer tick
       if (m.def.monster && m.distSq(p.x, p.y, p.z) > 128 * 128) { m.removed = true; removed = true; continue; }
       if (Math.abs(m.x - p.x) > range || Math.abs(m.z - p.z) > range) continue;
-      this.attacker = m.def.type;
       m.tick();
       // Entity.push between the player and a mob it touches
       if (m.alive && !sv.dead) {
@@ -184,7 +184,7 @@ export class Mobs {
         }
       }
     }
-    if (removed) this.list = this.list.filter((m) => !m.removed);
+    if (removed) { for (const m of this.list) if (m.removed) g.projectiles.forget(m); this.list = this.list.filter((m) => !m.removed); }
     if (this.emitters.length) {
       for (const e of this.emitters) {
         const m = e.mob;
@@ -283,8 +283,8 @@ export class Mobs {
   }
 
   // ---------------- explosions (ServerExplosion)
-  explode(source: Mob | null, cx: number, cy: number, cz: number, radius: number) {
-    const g = this.game, w = g.world, info = g.info, b = g.blocks, sv = g.survival, sim = g.sim;
+  explode(o: Blast) {
+    const g = this.game, w = g.world, info = g.info, b = g.blocks, sv = g.survival, sim = g.sim, cx = o.x, cy = o.y, cz = o.z, radius = o.radius;
     // calculateExplodedPositions: 1352 rays from the centre lose power in every block they cross
     const blown = new Map<string, number[]>(), touched = new Set<number>();
     for (let xx = 0; xx < 16; xx++) for (let yy = 0; yy < 16; yy++) for (let zz = 0; zz < 16; zz++) {
@@ -301,8 +301,9 @@ export class Mobs {
         xp += xd * 0.3; yp += yd * 0.3; zp += zd * 0.3; power -= 0.22500001;
       }
     }
-    // hurtEntities: damage and a push that fall off with distance and cover
-    const dr = radius * 2;
+    // hurtEntities: damage and a push that fall off with distance and cover. The damage counts as somebody's doing when a
+    // living thing is behind the blast (DamageSources.explosion).
+    const dr = radius * 2, type = o.owner ? 'player_explosion' : 'explosion', src: HurtSource = { by: o.owner ?? null, x: cx, y: cy, z: cz };
     const seen = (bb: number[]) => {
       // getSeenPercent: the share of sample points of the box with a clear line to the centre
       const xs = 1 / ((bb[3] - bb[0]) * 2 + 1), ys = 1 / ((bb[4] - bb[1]) * 2 + 1), zs = 1 / ((bb[5] - bb[2]) * 2 + 1);
@@ -313,40 +314,60 @@ export class Mobs {
       }
       return count ? hits / count : 0;
     };
+    /** the damage and the push for something at a position: its eye height gives the direction of the push, its box the cover */
     const hit = (x: number, y: number, z: number, eyeY: number, bb: number[]): [number, number, number, number] | null => {
       const dist = Math.hypot(x - cx, y - cy, z - cz) / dr; if (dist > 1) return null;
-      let dx = x - cx, dy = eyeY - cy, dz = z - cz; const l = Math.hypot(dx, dy, dz) || 1; dx /= l; dy /= l; dz /= l;
+      let dx = x - cx, dy = eyeY - cy, dz = z - cz; const l = Math.hypot(dx, dy, dz); if (l < 1.0e-5) { dx = dy = dz = 0; } else { dx /= l; dy /= l; dz /= l; }
       const exposure = seen(bb), impact = (1 - dist) * exposure, dmg = ((impact * impact + impact) / 2) * 7 * dr + 1, k = (1 - dist) * exposure;
       return [dmg, dx * k, dy * k, dz * k];
     };
-    for (const m of this.list) {
-      if (m === source || !m.alive) continue;
-      const h = hit(m.x, m.y, m.z, m.eyeY, m.box()); if (!h) continue;
-      m.hurt('explosion', h[0]); m.vx += h[1]; m.vy += h[2]; m.vz += h[3];
-    }
-    // ItemEntity.hurtServer: five points of damage destroy a dropped stack
+    // ItemEntity.hurtServer: five points of damage destroy a dropped stack (the ones lying there before the blast: what its
+    // victims drop comes after)
     for (const e of sv.entities.items) {
       if (e.dead) continue;
       const h = hit(e.x, e.y, e.z, e.y + 0.2125, [e.x - 0.125, e.y, e.z - 0.125, e.x + 0.125, e.y + 0.25, e.z + 0.125]); if (!h) continue;
       e.health = Math.trunc((e.health ?? 5) - h[0]); if (e.health <= 0) e.dead = true; else { e.vx += h[1]; e.vy += h[2]; e.vz += h[3]; }
     }
-    const p = g.player;
-    if (!sv.dead) {
-      const h = hit(p.x, p.y, p.z, p.y + p.eyeHeight, p.box());
-      if (h) { sv.hurt('explosion', h[0], source?.def.type ?? null); if (!(sv.invulnerable && p.flying)) { p.vx += h[1]; p.vy += h[2]; p.vz += h[3]; } }
+    for (const m of this.list) {
+      if (m === o.source || m.removed) continue;
+      const h = hit(m.x, m.y, m.z, m.eyeY, m.box()); if (!h) continue;
+      m.hurt(type, h[0], src); m.vx += h[1]; m.vy += h[2]; m.vz += h[3];
     }
-    // interactWithBlocks: in random order every block drops its loot (thinned out by the blast) and turns to air.
-    // ExplosionInteraction.MOB: without the game rule mob_griefing a mob's explosion leaves the blocks alone
-    const list = source && !g.rules.mobGriefing ? [] : [...blown.values()];
+    // arrows in flight, other primed TNT (pushed from its feet) and falling blocks are thrown about but take no harm
+    for (const a of g.projectiles.arrows) {
+      if (a.dead || a.inGround) continue;
+      const h = hit(a.x, a.y, a.z, a.y + 0.13, [a.x - 0.25, a.y, a.z - 0.25, a.x + 0.25, a.y + 0.5, a.z + 0.25]); if (h) { a.vx += h[1]; a.vy += h[2]; a.vz += h[3]; }
+    }
+    for (const t of g.projectiles.tnt) {
+      if (t.dead || t === o.tnt) continue;
+      const h = hit(t.x, t.y, t.z, t.y, [t.x - 0.49, t.y, t.z - 0.49, t.x + 0.49, t.y + 0.98, t.z + 0.49]); if (h) { t.vx += h[1]; t.vy += h[2]; t.vz += h[3]; }
+    }
+    for (const e of sim.entities) {
+      if (e.dead) continue;
+      const h = hit(e.x, e.y, e.z, e.y + 0.98 * 0.85, [e.x - 0.49, e.y, e.z - 0.49, e.x + 0.49, e.y + 0.98, e.z + 0.49]); if (h) { e.vx += h[1]; e.vy += h[2]; e.vz += h[3]; }
+    }
+    const p = g.player;
+    if (!sv.dead && !sv.spectator) {
+      const h = hit(p.x, p.y, p.z, p.y + p.eyeHeight, p.box());
+      if (h) { sv.hurt(type, h[0], src); if (!(sv.creative && p.flying)) { p.vx += h[1]; p.vy += h[2]; p.vz += h[3]; } }
+    }
+    // interactWithBlocks: in random order every block drops its loot and turns to air. A mob's explosion leaves the blocks
+    // alone without the game rule mob_griefing and thins the drops out (mob_explosion_drop_decay); TNT keeps them all
+    // unless tnt_explosion_drop_decay is set.
+    const list = o.kind === 'mob' && !g.rules.mobGriefing ? [] : [...blown.values()], decay = o.kind === 'mob' || g.rules.tntExplosionDropDecay;
     for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)), t = list[i]; list[i] = list[j]; list[j] = t; }
-    const drops: { stack: ItemStack; pos: number[] }[] = [];
+    const drops: { stack: ItemStack; pos: number[] }[] = [], tntBlock = b.has('tnt') ? b.block('tnt') : -1;
     for (const pos of list) {
       const s = w.getState(pos[0], pos[1], pos[2]); if (info.flags[s] & F.AIR) continue;
-      if (!(info.fluid[s] & 3) || b.hasProp(s, 'waterlogged')) for (const st of sv.loot.blockDrops({ state: s, x: pos[0], y: pos[1], z: pos[2], tool: null, entity: false, explosionRadius: radius })) {
+      const isTnt = b.stateBlock[s] === tntBlock;
+      // TntBlock.dropFromExplosion: TNT leaves no item, it goes off itself
+      if (!isTnt && (!(info.fluid[s] & 3) || b.hasProp(s, 'waterlogged'))) for (const st of sv.loot.blockDrops({ state: s, x: pos[0], y: pos[1], z: pos[2], tool: null, entity: false, explosionRadius: decay ? radius : undefined })) {
         // addOrAppendStack: equal items pile up at one position
         const e = drops.find((q) => q.stack.id === st.id && q.stack.count + st.count <= sv.items.maxStack(st.id)); if (e) e.stack.count += st.count; else drops.push({ stack: st, pos });
       }
       sim.setBlock(pos[0], pos[1], pos[2], 0, 3);
+      // TntBlock.wasExploded: the fuse of a block caught in a blast is short (half a second to a second and a half)
+      if (isTnt) g.projectiles.prime(pos[0], pos[1], pos[2], o.owner ? (o.owner.isPlayer ? 'player' : (o.owner as Mob)) : null, Math.floor(Math.random() * 20) + 10, false);
     }
     for (const dq of drops) sv.entities.popResource(dq.pos[0], dq.pos[1], dq.pos[2], dq.stack);
     g.sounds.play('entity.generic.explode', 4, (1 + (Math.random() - Math.random()) * 0.2) * 0.7, [cx, cy, cz]);
@@ -372,37 +393,77 @@ export class Mobs {
     }
     return best ? { mob: best, dist: bd } : null;
   }
-  /** Player.attack: damage from the held item, scaled by how far the swing has recharged, with knockback and criticals */
+  /**
+   * Player.attack: the attack damage attribute scaled by how far the swing has recharged; a full swing knocks back when
+   * sprinting, is critical when falling, and sweeps with a sword when standing on the ground.
+   */
   attack(m: Mob) {
-    const g = this.game, p = g.player, sv = g.survival, held = sv.inv.held;
-    // attack damage and speed with the modifiers of the held item
-    let dmg = g.itemData.attribute(held?.id, 'attack_damage', 1);
+    const g = this.game, p = g.player, sv = g.survival, held = sv.inv.items[sv.inv.selected];
+    let dmg = sv.attribute('attack_damage', 1);
     // getAttackStrengthScale(0.5): the swing recharges over 20 / attack speed ticks
-    const scale = Math.min(Math.max((this.attackTicker + 0.5) / g.itemData.attackDelay(held?.id), 0), 1);
+    const scale = sv.attackStrengthScale(0.5);
     dmg *= 0.2 + scale * scale * 0.8;
-    this.attackTicker = 0;
-    const full = scale > 0.9, sprintHit = p.sprinting && full;
-    // a critical hit: falling, off the ground, not in water, with a recharged swing
+    // Player.onAttack
+    sv.attackTicker = 0;
+    if (!(dmg > 0)) return;
+    const full = scale > 0.9, sprintHit = p.sprinting && full, at: [number, number, number] = [p.x, p.y, p.z];
+    if (sprintHit) g.sounds.play('entity.player.attack.knockback', 1, 1, at);
+    // canCriticalAttack: falling, off the ground, not in water, not sprinting
     const crit = full && p.fallDistance > 0 && !p.onGround && !p.inWater && !p.sprinting && !p.flying;
     if (crit) dmg *= 1.5;
-    const before = m.health;
-    if (!m.hurt('player', dmg, p.x, p.z)) { g.sounds.play('entity.player.attack.nodamage', 1, 1, [p.x, p.y, p.z]); return; }
-    if (sprintHit) {
-      // the extra knockback of a sprinting hit, away from where the player faces
-      const yr = (p.yaw * Math.PI) / 180; m.knockback(0.5, Math.sin(yr), -Math.cos(yr));
-      p.vx *= 0.6; p.vz *= 0.6; p.sprinting = false;
-      g.sounds.play('entity.player.attack.knockback', 1, 1, [p.x, p.y, p.z]);
-    } else if (crit) g.sounds.play('entity.player.attack.crit', 1, 1, [p.x, p.y, p.z]);
-    else g.sounds.play(full ? 'entity.player.attack.strong' : 'entity.player.attack.weak', 1, 1, [p.x, p.y, p.z]);
-    // Player.crit: stars burst from the victim for three ticks (TrackingEmitter)
-    if (crit) this.emitters.push({ mob: m, kind: 'crit', life: 0 });
+    // isSweepAttack: on the ground, no faster than a walk, with a sword
+    const mx = p.x - p.ox, mz = p.z - p.oz, maxSpeed = 0.1 * 2.5;
+    const sweep = full && !crit && !sprintHit && p.onGround && mx * mx + mz * mz < maxSpeed * maxSpeed && !!held && sv.items.inTag(held.id, 'swords');
+    const before = m.health, yr = (p.yaw * Math.PI) / 180, sin = Math.sin(yr), cos = Math.cos(yr), src: HurtSource = { by: this.player, x: p.x, y: p.y, z: p.z };
+    if (!m.hurt('player', dmg, src)) { g.sounds.play('entity.player.attack.nodamage', 1, 1, at); return; }
+    // causeExtraKnockback: a sprinting hit throws the victim where the player faces, and takes the sprint out of the player
+    if (sprintHit) { m.knockback(0.5, sin, -cos); p.vx *= 0.6; p.vz *= 0.6; p.sprinting = false; }
+    if (sweep) {
+      // doSweepAttack: everything alive within a block of the victim and three blocks of the player takes a point of damage
+      g.sounds.play('entity.player.attack.sweep', 1, 1, at);
+      const mb = m.box(), q = [mb[0] - 1, mb[1] - 0.25, mb[2] - 1, mb[3] + 1, mb[4] + 0.25, mb[5] + 1], sweepDmg = 1 * scale;
+      for (const o of this.list) {
+        if (o === m || !o.alive) continue;
+        const ob = o.box(); if (!(q[0] < ob[3] && q[3] > ob[0] && q[1] < ob[4] && q[4] > ob[1] && q[2] < ob[5] && q[5] > ob[2])) continue;
+        if (o.distSq(p.x, p.y, p.z) >= 9) continue;
+        if (o.hurt('player', sweepDmg, src)) o.knockback(0.4, sin, -cos);
+      }
+      this.world.particle('sweep_attack', p.x - sin, p.y + p.height * 0.5, p.z + cos, 0, 0, 0);
+    }
+    // attackVisualEffects
+    if (crit) { g.sounds.play('entity.player.attack.crit', 1, 1, at); this.emitters.push({ mob: m, kind: 'crit', life: 0 }); }
+    if (!crit && !sweep) g.sounds.play(full ? 'entity.player.attack.strong' : 'entity.player.attack.weak', 1, 1, at);
+    // weapons wear (ItemStack.postHurtEnemy)
+    const weapon = held ? g.itemData.get(held.id, 'weapon') : null;
+    if (weapon && !sv.creative) sv.damageSlot(sv.inv.selected, weapon.item_damage_per_attack ?? 1);
     // the dark hearts of a hit that took more than a heart (ServerLevel.sendParticles with DAMAGE_INDICATOR)
     const dealt = before - Math.max(m.health, 0);
     if (dealt > 2) for (let i = Math.trunc(dealt * 0.5); i > 0; i--) this.world.particle('damage_indicator', m.x + m.rnd.gaussian() * 0.1, m.y + m.height * 0.5, m.z + m.rnd.gaussian() * 0.1, m.rnd.gaussian() * 0.2, m.rnd.gaussian() * 0.2, m.rnd.gaussian() * 0.2);
-    // weapons wear (ItemStack.hurtEnemy) and the attack costs a little food
-    const weapon = held ? g.itemData.get(held.id, 'weapon') : null;
-    if (weapon && !sv.creative) sv.damageHeld(weapon.item_damage_per_attack ?? 1);
     sv.exhaust(0.1);
+  }
+  /**
+   * EntityType.spawn for a spawn egg (SpawnEggItem.spawnMob): the mob stands on whatever is in the block it was aimed at.
+   * `movedUp`: the egg was used on top of a block, so the block below counts as ground too.
+   */
+  spawnFromEgg(type: string, bx: number, by: number, bz: number, tryMoveDown: boolean, movedUp: boolean): Mob | null {
+    const def = this.defs[type]; if (!def) return null;
+    const g = this.game; let yOff = 0;
+    if (tryMoveDown) {
+      // EntityType.getYOffset: the mob's box starts a block up and comes down until it meets a shape inside the block
+      const hw = def.width / 2, box = [bx + 0.5 - hw, by + 1, bz + 0.5 - hw, bx + 0.5 + hw, by + 1 + def.height, bz + 0.5 + hw], region = [bx, movedUp ? by - 1 : by, bz, bx + 1, by + 1, bz + 1], boxes: number[] = [];
+      collectBoxes(g.world, g.blocks, g.info, region, boxes);
+      let d = movedUp ? -2 : -1;
+      for (let i = 0; i < boxes.length; i += 6) {
+        if (!(region[0] < boxes[i + 3] && region[3] > boxes[i] && region[1] < boxes[i + 4] && region[4] > boxes[i + 1] && region[2] < boxes[i + 5] && region[5] > boxes[i + 2])) continue;
+        if (!(box[0] < boxes[i + 3] - 1.0e-7 && box[3] > boxes[i] + 1.0e-7 && box[2] < boxes[i + 5] - 1.0e-7 && box[5] > boxes[i + 2] + 1.0e-7)) continue;
+        const nd = boxes[i + 4] - box[1]; if (nd <= 1.0e-7) d = Math.max(d, nd);
+      }
+      yOff = 1 + d;
+    }
+    // Zombie.finalizeSpawn: one in twenty is a baby
+    const m = this.spawn(type, bx + 0.5, by + yOff, bz + 0.5, type === 'zombie' && Math.random() < 0.05);
+    if (m) m.playSound(m.def.sounds.ambient);
+    return m;
   }
   /** right click on a mob; true when something happened */
   interact(m: Mob): boolean {
@@ -421,6 +482,14 @@ export class Mobs {
       if (!sv.creative) { sv.consumeHeld(); const milk: ItemStack = { id: 'milk_bucket', count: 1 }; if (!sv.inv.held) sv.inv.items[sv.inv.heldSlot] = milk; else if (!sv.inv.add(milk)) sv.throwItem(milk); }
       return true;
     }
+    // Mob.checkAndHandleImportantInteractions: its own spawn egg makes a young one (of the kinds that have young)
+    const egg = held ? g.itemData.get(held.id, 'entity_data')?.id : undefined;
+    if (egg !== undefined) {
+      if (String(egg).replace(/^minecraft:/, '') !== m.def.type || (m.def.monster && m.def.type !== 'zombie')) return false;
+      const child = this.spawn(m.def.type, m.x, m.y, m.z, true, 0);
+      if (child && !sv.creative) sv.consumeHeld();
+      return !!child;
+    }
     if (m.interact(held?.id ?? null)) { if (!sv.creative) sv.consumeHeld(); return true; }
     return false;
   }
@@ -432,6 +501,8 @@ export class Mobs {
     for (const o of list as any[]) {
       const def = this.defs[o.t]; if (!def || !Array.isArray(o.p)) continue;
       const m = new Mob(this.world, def); m.setPos(o.p[0], o.p[1], o.p[2]); m.setRot(o.r ?? 0); m.health = o.h ?? def.maxHealth; m.age = o.a ?? 0; m.data = o.d ?? {};
+      // what it carried; skeletons saved before they had bows get one
+      m.hand = typeof o.i === 'string' ? o.i : def.type === 'skeleton' && !('i' in o) ? 'bow' : null; m.fireTicks = o.f ?? 0;
       this.list.push(m);
     }
   }

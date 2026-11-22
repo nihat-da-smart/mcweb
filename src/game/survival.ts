@@ -9,6 +9,9 @@ import { Loot, type Rng } from './loot';
 import { Entities, type ItemEntity } from './entities';
 import { Recipes } from './recipes';
 import type { MenuHost } from './menu';
+import type { HurtSource, Mob } from './mobs/entity';
+import { attributeValue, type AttributeModifier } from '../shared/itemdata';
+import { ARMOR_SLOTS, BYPASSES_ARMOR, BYPASSES_INVULNERABILITY, BYPASSES_SHIELD, IS_FIRE, IS_PROJECTILE, NO_KNOCKBACK, afterArmor, bowPower } from './combat';
 
 export type GameMode = 'survival' | 'creative' | 'adventure' | 'spectator';
 export const GAME_MODES: GameMode[] = ['survival', 'creative', 'adventure', 'spectator'];
@@ -17,13 +20,18 @@ const DAMAGE: Record<string, { sound: string; exhaustion: number; bypassInvulner
   fall: { sound: 'entity.player.hurt', exhaustion: 0 }, drown: { sound: 'entity.player.hurt_drown', exhaustion: 0 }, lava: { sound: 'entity.player.hurt_on_fire', exhaustion: 0.1 },
   in_fire: { sound: 'entity.player.hurt_on_fire', exhaustion: 0.1 }, on_fire: { sound: 'entity.player.hurt_on_fire', exhaustion: 0 }, hot_floor: { sound: 'entity.player.hurt_on_fire', exhaustion: 0.1 },
   cactus: { sound: 'entity.player.hurt', exhaustion: 0.1 }, sweet_berry_bush: { sound: 'entity.player.hurt_sweet_berry_bush', exhaustion: 0.1 }, starve: { sound: 'entity.player.hurt', exhaustion: 0 },
-  mob: { sound: 'entity.player.hurt', exhaustion: 0.1 }, explosion: { sound: 'entity.player.hurt', exhaustion: 0.1 },
-  in_wall: { sound: 'entity.player.hurt', exhaustion: 0 }, out_of_world: { sound: 'entity.player.hurt', exhaustion: 0, bypassInvulnerable: true }, generic: { sound: 'entity.player.hurt', exhaustion: 0 },
+  mob: { sound: 'entity.player.hurt', exhaustion: 0.1 }, explosion: { sound: 'entity.player.hurt', exhaustion: 0.1 }, player_explosion: { sound: 'entity.player.hurt', exhaustion: 0.1 },
+  arrow: { sound: 'entity.player.hurt', exhaustion: 0.1 },
+  in_wall: { sound: 'entity.player.hurt', exhaustion: 0 }, out_of_world: { sound: 'entity.player.hurt', exhaustion: 0 }, generic: { sound: 'entity.player.hurt', exhaustion: 0 },
 };
+/** the inventory slot of every equipment slot */
+const EQUIPMENT: Record<string, number> = { feet: 36, legs: 37, chest: 38, head: 39, offhand: 40 };
+/** ItemUseAnimation of the item in use */
+export type UseKind = '' | 'eat' | 'bow' | 'block';
 /** death.attack.<type> messages need the language file; these are the English ones for the sources that exist so far */
 const DEATH: Record<string, string> = {
   fall: 'death.attack.fall', drown: 'death.attack.drown', lava: 'death.attack.lava', in_fire: 'death.attack.inFire', on_fire: 'death.attack.onFire', hot_floor: 'death.attack.hotFloor',
-  mob: 'death.attack.mob', explosion: 'death.attack.explosion.player', cactus: 'death.attack.cactus', sweet_berry_bush: 'death.attack.sweetBerryBush', starve: 'death.attack.starve', in_wall: 'death.attack.inWall', out_of_world: 'death.attack.outOfWorld', generic: 'death.attack.generic', generic_kill: 'death.attack.genericKill',
+  mob: 'death.attack.mob', explosion: 'death.attack.explosion', player_explosion: 'death.attack.explosion.player', arrow: 'death.attack.arrow', cactus: 'death.attack.cactus', sweet_berry_bush: 'death.attack.sweetBerryBush', starve: 'death.attack.starve', in_wall: 'death.attack.inWall', out_of_world: 'death.attack.outOfWorld', generic: 'death.attack.generic', generic_kill: 'death.attack.genericKill',
 };
 
 export class Survival {
@@ -34,8 +42,16 @@ export class Survival {
   private rng: Rng = { nextFloat: () => Math.random(), nextInt: (n) => Math.floor(Math.random() * n) };
   // LivingEntity / Player state
   health = 20; food = 20; saturation = 5; exhaustion = 0; private foodTimer = 0; air = 300;
-  hurtTime = 0; hurtDuration = 0; private lastAttacker: string | null = null; private invulnerableTime = 0; private lastHurt = 0; dead = false; deathTime = 0; deathMessage = '';
+  hurtTime = 0; hurtDuration = 0; private invulnerableTime = 0; private lastHurt = 0; dead = false; deathTime = 0; deathMessage = '';
+  /** Player.hurtDir: where the last blow that pushed the player came from, in degrees from the view (the damage tilt) */
+  hurtDir = 0;
   fireTicks = 0; private tickCount = 0;
+  /** Player.attackStrengthTicker: ticks since the last swing, a miss or a change of the item in the main hand */
+  attackTicker = 0; private lastMain: ItemStack | null = null; private lastMainId: string | null = null;
+  /** ItemCooldowns: the tick a cooldown started and ends at, by item */
+  private cooldowns = new Map<string, [number, number]>();
+  /** what sat in the armour slots and the off hand a tick ago (LivingEntity.onEquipItem plays the equip sound) */
+  private worn: (ItemStack | null)[] = [null, null, null, null, null]; private wornKnown = false;
   /** LivingEntity.invulnerableTime: counts down from 20 after a hit */
   get hurtCooldown() { return this.invulnerableTime; }
   /** health shown by the HUD blink logic (Gui.displayHealth), the game time until which hearts blink, the last health */
@@ -80,6 +96,7 @@ export class Survival {
   private reset() {
     this.health = 20; this.food = 20; this.saturation = 5; this.exhaustion = 0; this.foodTimer = 0; this.air = 300;
     this.hurtTime = 0; this.invulnerableTime = 0; this.lastHurt = 0; this.dead = false; this.deathTime = 0; this.fireTicks = 0;
+    this.attackTicker = 0; this.cooldowns.clear(); this.hurtDir = 0; this.wornKnown = false;
   }
   setMode(m: GameMode) { if (m !== this.mode) this.previousMode = this.mode; this.mode = m; this.applyMode(); }
   /** GameType.updatePlayerAbilities */
@@ -170,38 +187,177 @@ export class Survival {
       if (++this.foodTimer >= 80) { if (this.health > 1) this.hurt('starve', 1); this.foodTimer = 0; }
     } else this.foodTimer = 0;
   }
-  /** LivingEntity.hurtServer and Player.actuallyHurt (no armour or effects yet) */
-  /** `by`: the kind of mob behind the damage, for the death message */
-  hurt(type: keyof typeof DAMAGE | string, amount: number, by: string | null = null): boolean {
-    const d = DAMAGE[type] ?? DAMAGE.generic, g = this.game, rules = g.rules;
+  // ---------------- attributes and equipment
+  /** LivingEntity.getAttributeValue: the base value with the modifiers of everything held and worn */
+  attribute(type: string, base: number): number {
+    const it = this.inv.items, d = this.game.itemData, mods: AttributeModifier[] = [];
+    const add = (slot: string, st: ItemStack | null) => { if (st) for (const m of d.modifiers(st.id, type, slot)) mods.push(m); };
+    add('mainhand', it[this.inv.selected]); add('offhand', it[40]);
+    for (let i = 0; i < 4; i++) add(ARMOR_SLOTS[i], it[36 + i]);
+    return attributeValue(base, mods);
+  }
+  /** LivingEntity.getArmorValue: the armour points the HUD shows */
+  get armorValue(): number { return Math.floor(this.attribute('armor', 0)); }
+  /** Player.getCurrentItemAttackStrengthDelay: ticks until a swing is fully charged again */
+  attackDelay(): number { return Math.fround((1.0 / this.attribute('attack_speed', 4.0)) * 20.0); }
+  /** Player.getAttackStrengthScale */
+  attackStrengthScale(a: number): number { return Math.min(Math.max((this.attackTicker + a) / this.attackDelay(), 0), 1); }
+  /** Player.resetAttackStrengthTicker: the swing starts to recharge and the hand dips (after an attack, a miss, a swap) */
+  resetAttackStrength() { this.attackTicker = 0; this.game.hand?.resetAttackStrength(); }
+  /** ItemCooldowns */
+  isOnCooldown(id: string | null | undefined): boolean { const c = id ? this.cooldowns.get(id) : undefined; return !!c && c[1] > this.tickCount; }
+  cooldownPercent(id: string, a: number): number { const c = this.cooldowns.get(id); return c ? Math.min(Math.max((c[1] - (this.tickCount + a)) / (c[1] - c[0]), 0), 1) : 0; }
+  addCooldown(id: string, ticks: number) { this.cooldowns.set(id, [this.tickCount, this.tickCount + ticks]); }
+  /** ItemStack.hurtAndBreak for a slot of the inventory: the item wears, and breaks when it is worn out */
+  damageSlot(slot: number, amount: number) {
+    const s = this.inv.items[slot]; if (!s || this.creative || amount <= 0 || !this.items.damageable(s)) return;
+    s.damage = (s.damage ?? 0) + amount;
+    if (s.damage >= this.items.maxDamage(s.id)) {
+      // LivingEntity.breakItem: the sound and a few splinters of the item
+      const g = this.game, p = g.player;
+      this.inv.items[slot] = null;
+      g.sounds.play(g.itemData.get(s.id, 'break_sound') ?? 'entity.item.break', 0.8, 0.8 + Math.random() * 0.4, [p.x, p.y, p.z]);
+      this.itemParticles(s.id, 5);
+    }
+  }
+  /** LivingEntity.spawnItemParticles: crumbs of an item fly from in front of the face */
+  itemParticles(id: string, count: number) {
+    const g = this.game, p = g.player, DEG = Math.PI / 180, xr = -p.pitch * DEG, yr = -p.yaw * DEG, R = Math.random;
+    const rot = (x: number, y: number, z: number): [number, number, number] => {
+      // Vec3.xRot then Vec3.yRot
+      const cx = Math.cos(xr), sx = Math.sin(xr), y1 = y * cx + z * sx, z1 = z * cx - y * sx, cy = Math.cos(yr), sy = Math.sin(yr);
+      return [x * cy + z1 * sy, y1, z1 * cy - x * sy];
+    };
+    for (let i = 0; i < count; i++) {
+      const d = rot((R() - 0.5) * 0.1, R() * 0.1 + 0.1, 0), q = rot((R() - 0.5) * 0.3, -R() * 0.6 - 0.3, 0.6);
+      g.effects.item(id, p.x + q[0], p.y + p.eyeHeight + q[1], p.z + q[2], d[0], d[1] + 0.05, d[2]);
+    }
+  }
+  /** LivingEntity.onEquipItem: armour (and a shield in the off hand) sounds when it is put on */
+  private trackEquipment() {
+    const g = this.game, p = g.player, names = ['feet', 'legs', 'chest', 'head', 'offhand'];
+    for (let i = 0; i < 5; i++) {
+      const cur = this.inv.items[36 + i], prev = this.worn[i]; if (cur === prev) continue;
+      this.worn[i] = cur;
+      if (!this.wornKnown || !cur || this.spectator || (prev && prev.id === cur.id && (prev.damage ?? 0) === (cur.damage ?? 0))) continue;
+      const eq = g.itemData.get(cur.id, 'equippable');
+      if (eq && eq.slot === names[i]) g.sounds.play(String(eq.equip_sound ?? 'item.armor.equip_generic').replace(/^minecraft:/, ''), 1, 1, [p.x, p.y, p.z]);
+    }
+    this.wornKnown = true;
+  }
+
+  // ---------------- damage
+  /** LivingEntity.getItemBlockingWith: the item held up against attacks, once it has been up for its delay */
+  blockingItem(): ItemStack | null {
+    if (this.useKind !== 'block' || !this.useItem) return null;
+    const ba = this.game.itemData.get(this.useItem.id, 'blocks_attacks'); if (!ba) return null;
+    return this.ticksUsing >= Math.round((ba.block_delay_seconds ?? 0) * 20) ? this.useItem : null;
+  }
+  /** LivingEntity.applyItemBlocking: how much of a blow the item held up takes (BlocksAttacks.resolveBlockedDamage) */
+  private applyBlocking(type: string, damage: number, src: HurtSource | null): number {
+    const st = this.blockingItem(); if (!st) return 0;
+    const g = this.game, p = g.player, ba = g.itemData.get(st.id, 'blocks_attacks'), DEG = Math.PI / 180;
+    if (ba.bypassed_by && BYPASSES_SHIELD.has(type)) return 0;
+    // the angle between where the player looks (level with the ground) and where the blow comes from
+    let angle = Math.PI;
+    if (src && src.x !== undefined && src.z !== undefined) {
+      let tx = src.x - p.x, tz = src.z - p.z; const l = Math.hypot(tx, tz);
+      if (l < 1.0e-5) { tx = 0; tz = 0; } else { tx /= l; tz /= l; }
+      angle = Math.acos(Math.min(Math.max(tx * -Math.sin(p.yaw * DEG) + tz * Math.cos(p.yaw * DEG), -1), 1));
+    }
+    let blocked = 0;
+    for (const r of (ba.damage_reductions ?? [{ horizontal_blocking_angle: 90, base: 0, factor: 1 }]) as any[]) {
+      if (angle > Math.fround(DEG) * (r.horizontal_blocking_angle ?? 90)) continue;
+      blocked += Math.min(Math.max((r.base ?? 0) + (r.factor ?? 0) * damage, 0), damage);
+    }
+    blocked = Math.min(Math.max(blocked, 0), damage);
+    // BlocksAttacks.hurtBlockingItem: blows of some weight wear the item
+    const wear = ba.item_damage ?? { threshold: 1, base: 0, factor: 1 }, itemDamage = blocked < (wear.threshold ?? 0) ? 0 : Math.floor((wear.base ?? 0) + (wear.factor ?? 0) * blocked);
+    if (itemDamage > 0) this.damageSlot(this.useHand === 1 ? 40 : this.inv.selected, itemDamage);
+    // blockUsingItem: a mob that struck the item itself
+    const by = src?.by;
+    if (blocked > 0 && !IS_PROJECTILE.has(type) && by && !by.isPlayer && type === 'mob') {
+      // LivingEntity.blockedByItem: what gets through a partial block tugs at the defender
+      if (!(blocked >= damage)) this.knockback(0.5, p.x - by.x, p.z - by.z);
+      // Player.blockUsingItem: a weapon that disables blocking (an axe) knocks the item down for a while
+      const weapon = g.itemData.get((by as Mob).hand, 'weapon'), secs = (weapon?.disable_blocking_for_seconds ?? 0) * (ba.disable_cooldown_scale ?? 1);
+      if (secs > 0) {
+        this.addCooldown(st.id, Math.round(secs * 20)); this.stopUse();
+        if (ba.disabled_sound) g.sounds.play(String(ba.disabled_sound).replace(/^minecraft:/, ''), 0.8, 0.8 + Math.random() * 0.4, [p.x, p.y, p.z]);
+      }
+    }
+    return blocked;
+  }
+  /** LivingEntity.knockback on the player: half of the motion is kept, the push comes on top, and on the ground it lifts */
+  knockback(power: number, xd: number, zd: number) {
+    power *= 1 - this.attribute('knockback_resistance', 0);
+    if (power <= 0) return;
+    while (xd * xd + zd * zd < 1.0e-5) { xd = (Math.random() - Math.random()) * 0.01; zd = (Math.random() - Math.random()) * 0.01; }
+    const p = this.game.player, l = Math.hypot(xd, zd);
+    p.vx = p.vx / 2 - (xd / l) * power; p.vy = p.onGround ? Math.min(0.4, p.vy / 2 + power) : p.vy; p.vz = p.vz / 2 - (zd / l) * power;
+  }
+  /**
+   * Player.hurtServer and LivingEntity.hurtServer: blocking, the damage cooldown, armour, knockback, death.
+   * `src` says who is behind the damage and where it came from.
+   */
+  hurt(type: keyof typeof DAMAGE | string, amount: number, src: HurtSource | null = null): boolean {
+    const d = DAMAGE[type] ?? DAMAGE.generic, g = this.game, rules = g.rules, p = g.player;
     // Player.isInvulnerableTo: the game rules that switch off drowning, falling and fire damage
-    if ((type === 'drown' && !rules.drowningDamage) || (type === 'fall' && !rules.fallDamage) || ((type === 'lava' || type === 'in_fire' || type === 'on_fire' || type === 'hot_floor') && !rules.fireDamage)) return false;
-    if (by) this.lastAttacker = by;
-    // Player.hurtServer: whatever hurts a sleeper wakes them
-    if (g.sleep.sleeping && amount > 0 && !(this.invulnerable && !d.bypassInvulnerable)) g.sleep.stop(true);
-    if (this.dead || this.health <= 0) return false;
-    if (this.invulnerable && !d.bypassInvulnerable) return false;
-    if (amount <= 0) return false;
+    if ((type === 'drown' && !rules.drowningDamage) || (type === 'fall' && !rules.fallDamage) || (IS_FIRE.has(type) && !rules.fireDamage)) return false;
+    const immune = this.invulnerable && !BYPASSES_INVULNERABILITY.has(type);
+    // whatever hurts a sleeper wakes them
+    if (g.sleep.sleeping && amount > 0 && !immune) g.sleep.stop(true);
+    if (immune || this.dead || this.health <= 0 || !(amount > 0)) return false;
+    const blockedAmount = this.applyBlocking(type, amount, src), blocked = blockedAmount > 0;
+    amount -= blockedAmount;
     let full = true;
     if (this.invulnerableTime > 10) {
       if (amount <= this.lastHurt) return false;
-      this.applyDamage(amount - this.lastHurt, d.exhaustion); this.lastHurt = amount; full = false;
+      this.actuallyHurt(type, amount - this.lastHurt, d.exhaustion); this.lastHurt = amount; full = false;
     } else {
-      this.lastHurt = amount; this.invulnerableTime = 20; this.applyDamage(amount, d.exhaustion);
-      this.hurtDuration = 10; this.hurtTime = 10;
+      this.lastHurt = amount; this.invulnerableTime = 20; this.actuallyHurt(type, amount, d.exhaustion);
+      // a blow that an item stopped is no damage event: the view does not flinch
+      if (!blocked) { this.hurtDuration = 10; this.hurtTime = 10; }
     }
-    const p = g.player;
-    if (this.health <= 0) this.die(type);
-    else if (full) g.sounds.play(d.sound, 1, (Math.random() - Math.random()) * 0.2 + 1.0, [p.x, p.y, p.z]);
-    return true;
+    if (full) {
+      // BlocksAttacks.onBlocked
+      if (blocked) { const snd = g.itemData.get(this.useItem?.id, 'blocks_attacks')?.block_sound; if (snd) g.sounds.play(String(snd).replace(/^minecraft:/, ''), 1, 0.8 + Math.random() * 0.4, [p.x, p.y, p.z]); }
+      if (!NO_KNOCKBACK.has(type) && !(blocked && amount <= 0)) {
+        // dealDefaultKnockback: along a projectile's flight, or away from where the blow came from
+        let xd = 0, zd = 0;
+        if (src && src.mx !== undefined && src.mz !== undefined) { xd = -src.mx; zd = -src.mz; } else if (src && src.x !== undefined && src.z !== undefined) { xd = src.x - p.x; zd = src.z - p.z; }
+        this.knockback(0.4, xd, zd);
+        // ServerPlayer.indicateDamage
+        if (!blocked) this.hurtDir = (Math.atan2(zd, xd) * 180) / Math.PI - p.yaw;
+      }
+    }
+    if (this.health <= 0) this.die(type, src);
+    else if (full && !blocked) g.sounds.play(d.sound, 1, (Math.random() - Math.random()) * 0.2 + 1.0, [p.x, p.y, p.z]);
+    return !blocked || amount > 0;
   }
-  private applyDamage(amount: number, exhaustion: number) { this.exhaust(exhaustion); this.health = Math.max(this.health - amount, 0); }
-  private die(type: string) {
+  /** Player.actuallyHurt: armour takes its share (and wears), the rest comes off the health and costs some food */
+  private actuallyHurt(type: string, amount: number, exhaustion: number) {
+    if (!BYPASSES_ARMOR.has(type)) {
+      // LivingEntity.doHurtEquipment: every piece loses a quarter of the blow in durability, at least one point
+      if (amount > 0) {
+        const wear = Math.trunc(Math.max(1, amount / 4)), d = this.game.itemData;
+        for (let i = 0; i < 4; i++) {
+          const st = this.inv.items[36 + i]; if (!st) continue;
+          const eq = d.get(st.id, 'equippable'), resist = d.get(st.id, 'damage_resistant');
+          if (!eq || eq.damage_on_hurt === false || (resist && String(resist.types).includes('is_fire') && IS_FIRE.has(type))) continue;
+          this.damageSlot(36 + i, wear);
+        }
+      }
+      amount = afterArmor(amount, this.armorValue, this.attribute('armor_toughness', 0));
+    }
+    if (amount !== 0) { this.exhaust(exhaustion); this.health = Math.max(this.health - amount, 0); }
+  }
+  private die(type: string, src: HurtSource | null = null) {
     const g = this.game, p = g.player;
     this.dead = true; this.deathTime = 0; this.stopDestroy(); this.stopUse();
-    const killer = this.lastAttacker ? g.uiAssets.tr('entity.minecraft.' + this.lastAttacker) : '';
-    this.deathMessage = (type === 'mob' || type === 'explosion') && !killer ? g.uiAssets.tr(type === 'mob' ? 'death.attack.generic' : 'death.attack.explosion', 'Player') : g.uiAssets.tr(DEATH[type] ?? DEATH.generic, 'Player', killer);
-    this.lastAttacker = null;
+    // DamageSource.getLocalizedDeathMessage: the victim, and whoever is behind the damage
+    const by = src?.by, killer = by ? (by.isPlayer ? 'Player' : g.uiAssets.tr('entity.minecraft.' + (by as Mob).def.type)) : '';
+    this.deathMessage = (type === 'mob' || type === 'arrow') && !killer ? g.uiAssets.tr('death.attack.generic', 'Player') : g.uiAssets.tr(DEATH[type] ?? DEATH.generic, 'Player', killer);
     g.sounds.play('entity.player.death', 1, (Math.random() - Math.random()) * 0.2 + 1.0, [p.x, p.y, p.z]);
     // Inventory.dropAll: every stack is thrown in a random direction (with the game rule keep_inventory all of it stays)
     if (!g.rules.keepInventory) {
@@ -242,6 +398,11 @@ export class Survival {
     const g = this.game, p = g.player, info = g.info;
     this.tickCount++;
     this.inv.tick();
+    // Player.tick: the swing recharges, and starts over when another item comes into the main hand
+    this.attackTicker++;
+    { const main = this.inv.items[this.inv.selected]; if (main !== this.lastMain || (main?.id ?? null) !== this.lastMainId) { if ((main?.id ?? null) !== this.lastMainId) this.attackTicker = 0; this.lastMain = main; this.lastMainId = main?.id ?? null; } }
+    for (const [id, c] of this.cooldowns) if (c[1] <= this.tickCount) this.cooldowns.delete(id);
+    this.trackEquipment();
     if (this.dead) { this.deathTime++; this.entities.tick(null, () => false); return; }
     if (this.hurtTime > 0) this.hurtTime--;
     if (this.invulnerableTime > 0) this.invulnerableTime--;
@@ -325,6 +486,8 @@ export class Survival {
     this.throwItem(this.items.copy(s, n));
     this.inv.shrink(this.inv.selected, n);
     this.game.hand.swing(6);
+    // ServerPlayer.drop: the next blow starts from nothing (the hand itself only dips when the item is gone)
+    this.attackTicker = 0;
   }
   /** simulation events: a block drops its items (EV_DROPS), a falling block broke (2011) */
   onSimEvent(type: number, x: number, y: number, z: number, data: number) {
@@ -387,7 +550,7 @@ export class Survival {
     if (this.destroyProgress >= 1) { this.destroying = false; this.destroyBlock(h.x, h.y, h.z); this.destroyProgress = 0; this.destroyTicks = 0; this.destroyDelay = 5; }
     return true;
   }
-  stopDestroy() { if (!this.destroying) return; this.destroying = false; this.destroyProgress = 0; this.game.hand?.resetAttackStrength(); }
+  stopDestroy() { if (!this.destroying) return; this.destroying = false; this.destroyProgress = 0; this.resetAttackStrength(); }
   private hitSound(state: number, x: number, y: number, z: number) {
     const info = this.game.info, t = info.soundTypes[info.blockData.get(this.game.blocks.name(state))?.sound ?? 0];
     if (t) this.game.sounds.play(t[5], (t[0] + 1) / 8, t[1] * 0.5, [x + 0.5, y + 0.5, z + 0.5]);
@@ -420,36 +583,85 @@ export class Survival {
     for (const s of this.loot.blockDrops({ state, x, y, z, tool, entity: true })) this.entities.popResource(x, y, z, s);
   }
   /** ItemStack.hurtAndBreak for the held item */
-  damageHeld(amount: number) {
-    const s = this.inv.held; if (!s || this.creative || !this.items.damageable(s)) return;
-    s.damage = (s.damage ?? 0) + amount;
-    if (s.damage >= this.items.maxDamage(s.id)) {
-      const p = this.game.player;
-      this.inv.items[this.inv.heldSlot] = null;
-      this.game.sounds.play(this.game.itemData.get(s.id, 'break_sound') ?? 'entity.item.break', 0.8, 0.8 + Math.random() * 0.4, [p.x, p.y, p.z]);
-    }
-  }
-  // ---------------- using items (LivingEntity.startUsingItem, Consumable)
+  damageHeld(amount: number) { this.damageSlot(this.inv.heldSlot, amount); }
+  // ---------------- using items (LivingEntity.startUsingItem, Consumable, BowItem, BlocksAttacks)
   /** ticks left of the item use in progress (0: none) and its full length */
   useRemaining = 0; useTotal = 0; private useItem: ItemStack | null = null; /** the hand that uses: 0 main, 1 off */ useHand = 0;
-  /** Item.use for the held item: food starts to be eaten when the player is hungry (or the food can always be eaten) */
-  startUse(): boolean {
-    const g = this.game, s = this.inv.held; if (!s || this.dead || this.useRemaining > 0) return false;
-    const c = g.itemData.get(s.id, 'consumable'), food = g.itemData.get(s.id, 'food');
-    if (!c) return false;
-    if (food && !(food.can_always_eat || this.creative || this.food < 20)) return false;
-    const ticks = Math.trunc(Math.fround(c.consume_seconds ?? 1.6) * 20);
-    if (ticks <= 0) { this.finishUse(s); return true; }
-    this.useRemaining = this.useTotal = ticks; this.useItem = s; this.useHand = this.inv.hand; g.player.usingItem = true;
+  /** what kind of use it is (ItemUseAnimation) */
+  useKind: UseKind = '';
+  /** LivingEntity.getTicksUsingItem */
+  get ticksUsing(): number { return this.useRemaining > 0 ? this.useTotal - this.useRemaining : 0; }
+  /** the id of the item in use */
+  get usedItemId(): string | null { return this.useRemaining > 0 && this.useItem ? this.useItem.id : null; }
+  private beginUse(s: ItemStack, ticks: number, kind: UseKind) {
+    const g = this.game;
+    this.useRemaining = this.useTotal = ticks; this.useItem = s; this.useHand = this.inv.hand; this.useKind = kind; g.player.usingItem = true;
     // UseEffects: most items slow the player to a fifth and do not let a sprint start
     const fx = g.itemData.get(s.id, 'use_effects'); g.player.useCanSprint = !!fx?.can_sprint; g.player.useSpeed = fx?.speed_multiplier ?? 0.2;
-    return true;
   }
-  stopUse() { this.useRemaining = 0; this.useItem = null; if (this.game.player) this.game.player.usingItem = false; }
+  /** Player.getProjectile: the arrows a bow would shoot (the off hand first, then the main hand, then the inventory in order) */
+  private findProjectile(): { slot: number; stack: ItemStack } | null {
+    const it = this.inv.items, ok = (st: ItemStack | null) => !!st && this.items.inTag(st.id, 'arrows');
+    for (const slot of [40, this.inv.selected]) if (ok(it[slot])) return { slot, stack: it[slot]! };
+    for (let slot = 0; slot < it.length; slot++) if (ok(it[slot])) return { slot, stack: it[slot]! };
+    return null;
+  }
+  /**
+   * Item.use for the held item (MultiPlayerGameMode.useItem): 0 nothing happened, 1 success (the arm swings), 2 the item is
+   * in use now or was used up without a swing.
+   */
+  startUse(): number {
+    const g = this.game, s = this.inv.held; if (!s || this.dead || this.useRemaining > 0 || this.isOnCooldown(s.id)) return 0;
+    const d = g.itemData, c = d.get(s.id, 'consumable'), food = d.get(s.id, 'food');
+    // BowItem.use: there must be an arrow somewhere (creative players need none)
+    if (s.id === 'bow') { if (!this.creative && !this.findProjectile()) return 0; this.beginUse(s, 72000, 'bow'); return 2; }
+    if (c) {
+      // food is eaten by the hungry (or when it can always be eaten)
+      if (food && !(food.can_always_eat || this.creative || this.food < 20)) return 0;
+      const ticks = Math.trunc(Math.fround(c.consume_seconds ?? 1.6) * 20);
+      if (ticks <= 0) { this.finishUse(s); return 2; }
+      this.beginUse(s, ticks, 'eat');
+      return 2;
+    }
+    // Equippable.swapWithEquipmentSlot: armour goes on from the hand and what was worn comes back into it
+    const eq = d.get(s.id, 'equippable'), slot: number | undefined = eq ? EQUIPMENT[eq.slot] : undefined;
+    if (eq && eq.swappable !== false && slot !== undefined) {
+      const inv = this.inv, worn = inv.items[slot];
+      if (this.items.same(s, worn)) return 0;
+      if (s.count <= 1) { inv.items[slot] = this.creative ? this.items.copy(s) : s; inv.items[inv.heldSlot] = worn ?? (this.creative ? s : null); }
+      else {
+        inv.items[slot] = this.items.copy(s, 1); if (!this.creative) inv.shrink(inv.heldSlot, 1);
+        if (worn) { inv.add(worn); if (worn.count > 0) this.throwItem(worn); }
+      }
+      return 1;
+    }
+    // items that block attacks are held up for as long as the use key is down
+    if (d.get(s.id, 'blocks_attacks')) { this.beginUse(s, 72000, 'block'); return 2; }
+    return 0;
+  }
+  stopUse() { this.useRemaining = 0; this.useItem = null; this.useKind = ''; if (this.game.player) this.game.player.usingItem = false; }
+  /** LivingEntity.releaseUsingItem: the use key was let go (a drawn bow shoots, BowItem.releaseUsing) */
+  releaseUse() {
+    const g = this.game, p = g.player, s = this.useItem, slot = this.useHand === 1 ? 40 : this.inv.selected;
+    if (s && this.useKind === 'bow' && this.inv.items[slot]?.id === s.id) {
+      const ammo = this.findProjectile(), pow = bowPower(this.ticksUsing);
+      if ((ammo || this.creative) && !(pow < 0.1)) {
+        // ProjectileWeaponItem.draw: one arrow is used up, unless the player has no need of materials (then nobody can pick it up)
+        const id = ammo?.stack.id ?? 'arrow';
+        if (!this.creative && ammo) this.inv.shrink(ammo.slot, 1);
+        g.projectiles.shootFromPlayer(Math.fround(pow * 3), 1, pow === 1, id, this.creative ? 2 : 1);
+        this.damageSlot(slot, 1);
+        g.sounds.play('entity.arrow.shoot', 1, 1 / (Math.random() * 0.4 + 1.2) + pow * 0.5, [p.x, p.y, p.z]);
+      }
+    }
+    this.stopUse();
+  }
   private consumeEffects(s: ItemStack) {
     const g = this.game, p = g.player, c = g.itemData.get(s.id, 'consumable') ?? {}, drink = c.animation === 'drink';
     const sound = (typeof c.sound === 'string' ? c.sound : c.sound?.sound_id ?? 'entity.generic.eat').replace(/^minecraft:/, '');
     g.sounds.play(sound, drink ? 0.5 : Math.random() < 0.5 ? 0.5 : 1.0, drink ? 0.9 + Math.random() * 0.1 : 1.0 + 0.2 * (Math.random() - Math.random()), [p.x, p.y + p.eyeHeight, p.z]);
+    // Consumable.emitParticlesAndSounds: crumbs of what is eaten
+    if (c.has_consume_particles !== false && !drink) this.itemParticles(s.id, 5);
   }
   /** LivingEntity.updatingUsingItem: once per tick while the item in the using hand stays the same (the use key lets go in Minecraft.handleKeybinds) */
   private tickUse() {
@@ -459,9 +671,12 @@ export class Survival {
     try {
       const s = inv.held;
       if (!s || !this.useItem || s.id !== this.useItem.id) { this.stopUse(); return; }
-      // Consumable.shouldEmitParticlesAndSounds: every fourth tick after the first fifth of the meal
-      if (this.useTotal - this.useRemaining > Math.trunc(this.useTotal * 0.21875) && this.useRemaining % 4 === 0) this.consumeEffects(s);
-      if (--this.useRemaining === 0) { this.finishUse(s); this.stopUse(); g.hand.itemUsed(this.useHand); }
+      this.useItem = s;
+      if (this.useKind === 'eat') {
+        // Consumable.shouldEmitParticlesAndSounds: every fourth tick after the first fifth of the meal
+        if (this.useTotal - this.useRemaining > Math.trunc(this.useTotal * 0.21875) && this.useRemaining % 4 === 0) this.consumeEffects(s);
+        if (--this.useRemaining === 0) { this.finishUse(s); this.stopUse(); g.hand.itemUsed(this.useHand); }
+      } else if (--this.useRemaining === 0) this.stopUse();
     } finally { inv.hand = 0; }
   }
   /** Consumable.onConsume and FoodProperties.onConsume */

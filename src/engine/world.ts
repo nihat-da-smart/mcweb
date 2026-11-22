@@ -2,6 +2,7 @@
 import type { Blocks } from '../shared/blocks';
 import type { StateInfo } from '../shared/stateinfo';
 import { Store, rleEncode, rleDecode, SavedChunk } from './storage';
+import { canShare, setShared, isShared, transferable } from '../shared/shared';
 
 export const MIN_Y = -64, HEIGHT = 384, VOL = 16 * 16 * HEIGHT;
 export interface GLMeshLike { free(): void; }
@@ -69,11 +70,14 @@ export class World {
 
   constructor(public blocks: Blocks, public info: StateInfo, private sink: MeshSink, private store: Store, seed: string, init: { grass: Uint8ClampedArray; foliage: Uint8ClampedArray; dry: Uint8ClampedArray }, nWorkers: number) {
     const base = new URL('.', location.href).href;
+    // block arrays in shared memory where the page is isolated: mesh jobs then read the chunks in place
+    setShared(canShare());
     for (let i = 0; i < nWorkers; i++) {
       const w = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
       w.onmessage = (e) => this.onMsg(i, e.data);
       w.onerror = (e) => { this.stats.errors++; this.onError('worker: ' + e.message); };
-      w.postMessage({ type: 'init', seed, base, ...init });
+      w.onmessageerror = () => { this.stats.errors++; this.onError('worker: a message could not be read'); };
+      w.postMessage({ type: 'init', seed, base, shared: isShared(), ...init });
       this.workers.push(w);
     }
   }
@@ -184,7 +188,7 @@ export class World {
       const c = this.get(cx + dx, cz + dz); if (!c || !c.blocks || !c.biomes) return null;
       chunks.push(c.blocks.slice()); biomes.push(c.biomes); ws.push(c.wsWG ?? new Int16Array(256)); of.push(c.ofWG ?? new Int16Array(256));
     }
-    return this.ask({ type: 'feature', feature, x, y, z, clear, chunks, biomes, wsWG: ws, ofWG: of, seed: Math.floor(Math.random() * 2 ** 48) }, chunks.map((c) => c.buffer));
+    return this.ask({ type: 'feature', feature, x, y, z, clear, chunks, biomes, wsWG: ws, ofWG: of, seed: Math.floor(Math.random() * 2 ** 48) }, transferable(chunks.map((c) => c.buffer)));
   }
 
   // ---------------- stage bookkeeping
@@ -278,16 +282,19 @@ export class World {
     const R = this.renderDist, ccx = Math.floor(px / 16), ccz = Math.floor(pz / 16);
     if (this.spiralR !== R + 4) this.buildSpiral(R + 4);
     if (this.idle.length) {
+      // handing a job to a worker copies the chunks it needs, which takes a moment: no more of that per frame than fits into
+      // a few milliseconds (the edits of the player always go out)
+      const started = performance.now(), spent = () => performance.now() - started > 2.5;
       // remeshes of chunks that are already visible: player edits at once, simulation changes in batches and on a share of the
       // workers only, so that flowing water never holds back generation
       const cap = Math.max(1, this.workers.length >> 1);
       for (const c of this.chunks.values()) {
         if (!this.idle.length) break;
         if (!c.hasMesh || c.meshing || c.liveN !== 9 || c.meshRev === c.rev) continue;
-        if (c.urgent || (this.remeshing < cap && now - c.meshT > (c.soft ? 1500 : 250))) this.requestMesh(c, now);
+        if (c.urgent || (this.remeshing < cap && now - c.meshT > (c.soft ? 1500 : 250) && !spent())) this.requestMesh(c, now);
       }
       for (const off of this.spiral) {
-        if (!this.idle.length) break;
+        if (!this.idle.length || spent()) break;
         const c = this.chunk(ccx + off[0], ccz + off[1]), d = off[2];
         if (c.busy) continue;
         if (c.stage === 0) {
@@ -298,19 +305,60 @@ export class World {
             const chunks = this.region(c, (n) => n.blocks!), biomes = this.region(c, (n) => n.biomes!), wsWG = this.region(c, (n) => n.wsWG!), ofWG = this.region(c, (n) => n.ofWG!);
             this.region(c, (n) => { n.busy = true; n.blocks = null; });
             this.cacheKey = -1;
-            this.send({ type: 'deco', cx: c.cx, cz: c.cz, msg: { type: 'deco', cx: c.cx, cz: c.cz, chunks, biomes, wsWG, ofWG }, transfer: chunks.map((b) => b.buffer) });
+            this.send({ type: 'deco', cx: c.cx, cz: c.cz, msg: { type: 'deco', cx: c.cx, cz: c.cz, chunks, biomes, wsWG, ofWG }, transfer: transferable(chunks.map((b) => b.buffer)) });
           }
         } else if (d <= R && c.liveN === 9 && !c.hasMesh && !c.meshing) this.requestMesh(c, now);
       }
     }
-    // chunks whose surroundings are complete go through post-processing (a few per frame) before they are meshed
+    // chunks whose surroundings are complete go through post-processing before they are meshed: a few per frame, and no
+    // more than fit into a couple of milliseconds, so that walking into new terrain does not cost frames
+    const t0 = performance.now();
     for (let n = 0; n < 6 && this.goLive.length; ) {
       const c = this.goLive.shift()!;
       if (c.live || c.stableN !== 9 || !c.blocks) continue;
       this.onLive(c); this.setLive(c, true); c.post = []; c.gticks = []; c.saved = null; c.unsaved = true; n++;
+      if (performance.now() - t0 > 2) break;
     }
     if (now - this.lastUnload > 1000) { this.lastUnload = now; this.unloadFar(ccx, ccz); }
-    if (now - this.lastSave > 1500 && !this.saving) { this.lastSave = now; void this.flush(48); }
+    this.saveStep(now);
+  }
+  /** what is written to the store for a chunk */
+  private packChunk(c: Chunk): { cx: number; cz: number; data: SavedChunk } {
+    const data: SavedChunk = { stage: c.stage, rle: rleEncode(c.blocks!), biomes: c.biomes!, wsWG: c.wsWG!, ofWG: c.ofWG!, live: c.live };
+    if (c.live) { const t = this.packTicks(c); if (t && t.length) data.ticks = t; }
+    else { if (c.post.length) data.post = Int32Array.from(c.post); if (c.gticks.length) data.gticks = Int32Array.from(c.gticks); }
+    const extra = this.packExtra(c); if (extra) data.extra = extra;
+    c.unsaved = false;
+    return { cx: c.cx, cz: c.cz, data };
+  }
+  private saveQueue: { cx: number; cz: number; data: SavedChunk }[] = []; private saveScan: Iterator<Chunk> | null = null;
+  private writing: Promise<void> | null = null; private draining = false;
+  private async writeQueue(max = Infinity): Promise<number> {
+    const list = max >= this.saveQueue.length ? this.saveQueue : this.saveQueue.splice(0, max); if (!list.length) return 0;
+    if (list === this.saveQueue) this.saveQueue = [];
+    this.saving = true;
+    this.writing = this.store.saveChunks(list);
+    try { await this.writing; } finally { this.saving = false; this.writing = null; }
+    return list.length;
+  }
+  /**
+   * Saving in the background: every second and a half the chunks touched by decoration or edits are packed, a millisecond's
+   * worth per frame (packing a whole batch at once used to hold a frame back while new terrain streamed in), then written
+   * four at a time (the store copies what it is handed, and a batch of 48 took as long as packing them).
+   */
+  private saveStep(now: number) {
+    if (this.saving) return;
+    if (this.draining) { if (this.saveQueue.length) void this.writeQueue(4); else this.draining = false; return; }
+    if (!this.saveScan) { if (now - this.lastSave <= 1500) return; this.lastSave = now; this.saveScan = this.chunks.values(); }
+    const t0 = performance.now();
+    for (;;) {
+      const r = this.saveScan.next();
+      if (r.done) { this.saveScan = null; break; }
+      const c = r.value; if (!c.unsaved || c.busy || !c.blocks || !c.biomes) continue;
+      this.saveQueue.push(this.packChunk(c));
+      if (this.saveQueue.length >= 48 || performance.now() - t0 > 1) break;
+    }
+    if (this.saveQueue.length && (!this.saveScan || this.saveQueue.length >= 48)) this.draining = true;
   }
   private requestMesh(c: Chunk, now: number) {
     const chunks = this.region(c, (n) => n.blocks), biomes = this.region(c, (n) => n.biomes);
@@ -337,25 +385,17 @@ export class World {
   }
   /** persist chunks touched by decoration or edits */
   async flush(max: number): Promise<number> {
+    // a write that is under way finishes first
+    if (this.writing) { try { await this.writing; } catch { /* reported by the store */ } }
     if (this.saving) return 0;
-    const list: { cx: number; cz: number; data: SavedChunk }[] = [];
     for (const c of this.chunks.values()) {
+      if (this.saveQueue.length >= max) break;
       if (!c.unsaved || c.busy || !c.blocks || !c.biomes) continue;
-      const data: SavedChunk = { stage: c.stage, rle: rleEncode(c.blocks), biomes: c.biomes, wsWG: c.wsWG!, ofWG: c.ofWG!, live: c.live };
-      if (c.live) { const t = this.packTicks(c); if (t && t.length) data.ticks = t; }
-      else { if (c.post.length) data.post = Int32Array.from(c.post); if (c.gticks.length) data.gticks = Int32Array.from(c.gticks); }
-      const extra = this.packExtra(c); if (extra) data.extra = extra;
-      list.push({ cx: c.cx, cz: c.cz, data });
-      c.unsaved = false;
-      if (list.length >= max) break;
+      this.saveQueue.push(this.packChunk(c));
     }
-    if (!list.length) return 0;
-    this.saving = true;
-    await this.store.saveChunks(list);
-    this.saving = false;
-    return list.length;
+    return this.writeQueue();
   }
-  pendingSaves(): number { let n = 0; for (const c of this.chunks.values()) if (c.unsaved) n++; return n; }
+  pendingSaves(): number { let n = this.saveQueue.length; for (const c of this.chunks.values()) if (c.unsaved) n++; return n; }
   countMeshed(): number { let n = 0; for (const c of this.chunks.values()) if (c.hasMesh) n++; return n; }
   /** LevelRenderer.allChanged (F3 + A): every chunk mesh is built again */
   reloadAll() { for (const c of this.chunks.values()) if (c.hasMesh) { c.rev++; c.soft = false; } }

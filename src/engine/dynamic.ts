@@ -114,6 +114,17 @@ export class Effects {
     if (power !== 1) { vx *= power; vy = (vy - 0.1) * power + 0.1; vz *= power; }
     this.particles.push({ x, y, z, ox: x, oy: y, oz: z, vx, vy, vz, age: 0, life, size, tex, uo: R() * 3, vo: R() * 3, color, onGround: false, stopped: false, trans });
   }
+  /** BreakingItemParticle: a crumb of an item's texture (food being eaten, a tool or a piece of armour that breaks) */
+  item(id: string, x: number, y: number, z: number, xa: number, ya: number, za: number) {
+    if (this.particles.length > 16384) return;
+    const it = this.models.assets.items?.[id], m = it ? this.models.assets.models[(it.gui ?? it.parts)[0]?.model] : undefined; if (!m) return;
+    const tex = this.models.tex(m.layers?.[0] ?? m.particle ?? ''); if (tex < 0) return;
+    const R = Math.random;
+    let vx = (R() * 2 - 1) * 0.4, vy = (R() * 2 - 1) * 0.4, vz = (R() * 2 - 1) * 0.4;
+    const speed = (R() + R() + 1) * 0.15, dd = Math.sqrt(vx * vx + vy * vy + vz * vz);
+    vx = (vx / dd) * speed * 0.4 * 0.1 + xa; vy = ((vy / dd) * speed * 0.4 + 0.1) * 0.1 + ya; vz = (vz / dd) * speed * 0.4 * 0.1 + za;
+    this.particles.push({ x, y, z, ox: x, oy: y, oz: z, vx, vy, vz, age: 0, life: Math.trunc(4.0 / (R() * 0.9 + 0.1)), size: (0.1 * (R() * 0.5 + 0.5) * 2.0) / 2, tex, uo: R() * 3, vo: R() * 3, color: pack(1, 1, 1, 1), onGround: false, stopped: false, trans: this.models.assets.atlas.alpha[tex] === 2 });
+  }
   /** ClientLevel.addParticle for the sprite particles (the providers of ParticleResources) */
   spawn(kind: string, x: number, y: number, z: number, xa = 0, ya = 0, za = 0, rgb?: number[]) {
     if (kind === 'explosion_emitter') { this.emitters.push({ x, y, z, age: 0 }); return; }
@@ -151,6 +162,15 @@ export class Effects {
         p.tex = frames[Math.floor(R() * frames.length)];
         this.tickSprite(p);
         if (kind === 'damage_indicator') p.life = 20; else if (kind === 'enchanted_hit') { p.r *= 0.3; p.g *= 0.8; }
+        break;
+      }
+      case 'sweep_attack': { // AttackSweepParticle: the arc of a sword sweep, for four ticks
+        p.life = 4; p.r = p.g = p.b = R() * 0.6 + 0.4; p.size = 1.0 - xa * 0.5; p.lit = 1; p.still = true; byAge();
+        break;
+      }
+      case 'bubble': { // BubbleParticle: rises through water and is gone when it leaves it
+        p.size *= R() * 0.6 + 0.2; p.vx = xa * 0.2 + (R() * 2 - 1) * 0.02; p.vy = ya * 0.2 + (R() * 2 - 1) * 0.02; p.vz = za * 0.2 + (R() * 2 - 1) * 0.02;
+        p.life = Math.trunc(8.0 / (R() * 0.8 + 0.2)); p.gravity = -0.05; p.friction = 0.85;
         break;
       }
       case 'explosion': { // HugeExplosionParticle: xa is how far the emitter is through its life
@@ -205,7 +225,8 @@ export class Effects {
       if (p.onGround) { p.vx *= 0.7; p.vz *= 0.7; }
     }
     const k = p.kind;
-    if (k === 'poof' || k === 'smoke' || k === 'large_smoke' || k === 'explosion' || k === 'dust') p.tex = p.frames[Math.trunc((p.age * (p.frames.length - 1)) / p.life)] ?? p.frames[p.frames.length - 1];
+    if (k === 'bubble' && (this.info.fluid[this.level.getState(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z))] & 3) !== 1) return false;
+    if (k === 'poof' || k === 'smoke' || k === 'large_smoke' || k === 'explosion' || k === 'dust' || k === 'sweep_attack') p.tex = p.frames[Math.trunc((p.age * (p.frames.length - 1)) / p.life)] ?? p.frames[p.frames.length - 1];
     else if (k === 'crit' || k === 'enchanted_hit' || k === 'damage_indicator') { p.g *= 0.96; p.b *= 0.9; }
     else if (k === 'lava' && Math.random() > p.age / p.life) this.spawn('smoke', p.x, p.y, p.z, p.vx, p.vy, p.vz);
     return true;
@@ -291,14 +312,18 @@ export class Effects {
   }
   get particleCount() { return this.particles.length + this.sprites.length; }
 
-  /** emits one block model at a camera relative position (used for falling blocks) */
-  block(state: number, x: number, y: number, z: number, light: number) {
+  /**
+   * Emits one block model at a camera relative position: a falling block (with its corner there), or with `to` and
+   * `scale` a block that stands centred on the position and is scaled about its middle (primed TNT), into a batch of its own.
+   */
+  block(state: number, x: number, y: number, z: number, light: number, to: DynBatch | null = null, scale = 1) {
     const lw = lightWord(light);
     for (const slot of this.models.slots(state)) {
       const baked = slot.alts[0]; if (!baked) continue;
       for (const q of baked.quads) {
-        const out = q.layer === 2 ? this.trans : this.solid, sh = q.shade, c = pack(sh, sh, sh, 1), P = q.p, UV = q.uv;
-        for (const k of [0, 1, 2, 0, 2, 3]) out.vert(x + P[k * 3], y + P[k * 3 + 1], z + P[k * 3 + 2], UV[k * 2], UV[k * 2 + 1], c, lw);
+        const out = to ?? (q.layer === 2 ? this.trans : this.solid), sh = q.shade, c = pack(sh, sh, sh, 1), P = q.p, UV = q.uv;
+        if (to) for (const k of [0, 1, 2, 0, 2, 3]) out.vert(x + (P[k * 3] - 0.5) * scale, y + 0.5 + (P[k * 3 + 1] - 0.5) * scale, z + (P[k * 3 + 2] - 0.5) * scale, UV[k * 2], UV[k * 2 + 1], c, lw);
+        else for (const k of [0, 1, 2, 0, 2, 3]) out.vert(x + P[k * 3], y + P[k * 3 + 1], z + P[k * 3 + 2], UV[k * 2], UV[k * 2 + 1], c, lw);
       }
     }
   }

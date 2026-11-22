@@ -26,7 +26,7 @@ import { Hand } from './hand';
 import { ItemData } from '../shared/itemdata';
 import { Tints } from '../shared/tint';
 import { viewRot } from './gl';
-import { rotX, rotZ, mul, translate, Mat } from './gl';
+import { rotX, rotY, rotZ, mul, translate, Mat } from './gl';
 import { UiAssets } from '../ui/assets';
 import { UiManager, uiSound } from '../ui/ui';
 import { Sounds } from './sound';
@@ -38,12 +38,13 @@ import { ChatScreen } from '../ui/chatscreen';
 import { InventoryScreen, CraftingScreen, ChestScreen, FurnaceScreen } from '../ui/containers';
 import { ChestMenu, FurnaceMenu } from '../game/menu';
 import type { Screen } from '../ui/ui';
-import { ModelSet } from './geom';
+import { ModelSet, CULL, OV_WHITE } from './geom';
 import { SpecialBlocks } from './special';
 import { Ambient } from '../game/ambient';
 import { Sleep } from '../game/sleep';
 import { Trees } from '../game/trees';
 import { Mobs } from '../game/mobs/mobs';
+import { Projectiles } from '../game/projectiles';
 import type { Mob } from '../game/mobs/entity';
 import { MobRenderer, drawShadow } from './mobrender';
 import { Avatar } from './avatar';
@@ -120,6 +121,8 @@ export class Game {
   /** Gui.overlayMessageString: a line above the hotbar that fades after three seconds */
   overlayText = ''; overlayTime = 0;
   overlayMessage(text: string) { this.overlayText = text; this.overlayTime = 60; }
+  /** how far the frame being drawn is into the current tick */
+  partialTick = 0;
   /** a system message in the chat (ChatComponent.addClientSystemMessage) */
   chat(text: string) { this.chatHud.add(text); }
   /** KeyboardHandler.debugFeedback: a chat line behind the yellow debug prefix */
@@ -128,7 +131,7 @@ export class Game {
   keyLabel(k: { key: string }): string { return keyDisplay(k.key, (key, ...a) => this.uiAssets.tr(key, ...a)); }
   /** Level.skyDarken: how much darker than full daylight the sky is; four and more counts as night */
   skyDarken(): number { return Math.trunc(15 - (this.env.get('gameplay/sky_light_level', 1) as number)); }
-  avatar = new Avatar(); hand!: Hand; itemData!: ItemData; randomTicks!: RandomTicks; trees!: Trees; mobs!: Mobs; mobRenderer!: MobRenderer; entityModels!: ModelSet; special!: SpecialBlocks;
+  avatar = new Avatar(); hand!: Hand; itemData!: ItemData; randomTicks!: RandomTicks; trees!: Trees; mobs!: Mobs; projectiles!: Projectiles; mobRenderer!: MobRenderer; entityModels!: ModelSet; special!: SpecialBlocks;
   /** game rule randomTickSpeed and the simulation distance in chunks */
   randomTickSpeed = 3; simulationDistance = 12;
   private motion!: Uint8Array; private grass!: Uint8ClampedArray; private foliage!: Uint8ClampedArray; private dry!: Uint8ClampedArray;
@@ -208,7 +211,7 @@ export class Game {
     await this.closeWorld();
     const seed = parseSeed(save.seed);
     this.spawned = false; this.ready = false; this.hit = null; this.worldSpawn = null;
-    this.rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true }; this.randomTickSpeed = 3;
+    this.rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false }; this.randomTickSpeed = 3;
     const store = new Store(save.id); await store.open();
     const nW = Math.max(2, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
     const world = new World(this.blocks, this.info, this.renderer, store, seed.toString(), { grass: this.grass, foliage: this.foliage, dry: this.dry }, nW);
@@ -217,7 +220,7 @@ export class Game {
     while (world.ready < nW) await new Promise((r) => setTimeout(r, 30));
     this.store = store; this.world = world;
     this.player = new Player(world, this.blocks, this.info, this.worldgen.blockTags);
-    this.mobs = new Mobs(this);
+    this.mobs = new Mobs(this); this.projectiles = new Projectiles(this);
     this.sleep = new Sleep(this);
     this.player.onStep = (st) => {
       const p = this.player;
@@ -259,7 +262,7 @@ export class Game {
       this.player.setPos(saved.x, saved.y, saved.z); this.player.yaw = saved.yaw; this.player.pitch = saved.pitch; this.dayTime = saved.dayTime ?? 1000; this.player.flying = !!saved.flying;
       // saves from before the inventory existed only have a hotbar
       if (saved.survival) this.survival.load(saved.survival); else { this.survival.inv.load(saved.hotbar); this.slot = saved.slot ?? 0; this.survival.setMode(this.survival.mode); }
-      this.mobs.load(saved.mobs);
+      this.mobs.load(saved.mobs); this.projectiles.load(saved.projectiles);
       this.sleep.load(saved.sleep);
       this.worldSpawn = saved.spawn ?? null; this.spawned = true;
       if (saved.rules && typeof saved.rules === 'object') for (const k of Object.keys(this.rules) as (keyof Game['rules'])[]) if (typeof saved.rules[k] === 'boolean') this.rules[k] = saved.rules[k];
@@ -294,7 +297,7 @@ export class Game {
   saveNow() {
     if (!this.save_ || !this.spawned || !this.world || this.world.disposed) return;
     const p = this.player;
-    void this.store.setMeta('player', { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, dayTime: this.dayTime, flying: p.flying, survival: this.survival.save(), spawn: this.worldSpawn, mobs: this.mobs.save(), sleep: this.sleep.save(), rules: this.rules, tickSpeed: this.randomTickSpeed });
+    void this.store.setMeta('player', { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, dayTime: this.dayTime, flying: p.flying, survival: this.survival.save(), spawn: this.worldSpawn, mobs: this.mobs.save(), projectiles: this.projectiles.save(), sleep: this.sleep.save(), rules: this.rules, tickSpeed: this.randomTickSpeed });
     void this.world.flush(64);
   }
 
@@ -501,10 +504,15 @@ export class Game {
     this.trees = new Trees(this);
     this.ambient ??= new Ambient(this);
     this.mobRenderer ??= new MobRenderer(this.entityModels);
+    // what mobs carry is drawn with the item models of the hand renderer
+    this.mobRenderer.held = (P, id, left, light, variant) => this.hand.emitHeld(P, this.effects.solid, this.special.batches, id, left, light, variant);
+    this.mobRenderer.usingVariant = (id, ticks) => this.hand.usingVariant(id, ticks);
     world.packTicks = (c) => sim.packTicks(c.cx, c.cz);
     world.onUnload = (c) => sim.dropChunk(c.cx, c.cz);
     world.onRestore = (_c, ticks) => sim.unpackTicks(ticks);
     sim.onSound = (name, x, y, z, volume, pitch) => { if (this.ready) this.sounds.play(name, volume, pitch, [x, y, z]); };
+    // TNT that a redstone signal reaches: nobody in particular lit it
+    sim.onPrime = (x, y, z) => this.projectiles.prime(x, y, z, null);
     sim.onEvent = (type, x, y, z, data) => {
       if (!this.ready) return;
       if (type === 2001) { this.playBlockSound(data, 2, x, y, z); this.effects.destroyBlock(x, y, z, data); }
@@ -645,7 +653,8 @@ export class Game {
     while (k.drop.consumeClick()) if (!sv.spectator) sv.dropHeld(this.controls.controlDown);
     let instant = false;
     if (sv.usingItem) {
-      if (!k.use.isDown) sv.stopUse();
+      // MultiPlayerGameMode.releaseUsingItem: letting go of the use key shoots a drawn bow and lowers a shield
+      if (!k.use.isDown) sv.releaseUse();
       k.attack.drain(); k.use.drain(); k.pickItem.drain();
     } else {
       while (k.attack.consumeClick()) if (this.startAttack()) instant = true;
@@ -670,8 +679,9 @@ export class Game {
     // a spectator's click does nothing here (it would enter the view of a mob)
     if (sv.spectator) return true;
     if (this.mobHit) {
-      // Minecraft.startAttack on an entity: MultiPlayerGameMode.attack, then the swing
-      this.mobs.attack(this.mobHit); this.hand.resetAttackStrength();
+      // Minecraft.startAttack on an entity: MultiPlayerGameMode.attack (the swing starts to recharge), then the arm swings
+      this.mobs.attack(this.mobHit); sv.resetAttackStrength();
+      if (sv.creative) this.destroyDelay = 5;
       this.hand.swing(this.itemData.swingDuration(this.hotbar[this.slot]?.id));
       return false;
     }
@@ -680,7 +690,7 @@ export class Game {
       // startDestroyBlock: at once with instabuild, else digging begins; an adventure player may not dig (Player.blockActionRestricted)
       if (!sv.mayBuild) { /* only the arm swings */ } else if (sv.creative) { this.creativeDestroy(h); this.destroyDelay = 5; } else sv.startDestroy(h);
       if (this.info.flags[this.world.getState(h.x, h.y, h.z)] & F.AIR) end = true;
-    } else { if (!sv.creative) this.missTime = 10; this.hand.resetAttackStrength(); } // a miss; creative has no miss time
+    } else { if (!sv.creative) this.missTime = 10; sv.resetAttackStrength(); } // a miss; creative has no miss time
     this.hand.swing(this.itemData.swingDuration(this.hotbar[this.slot]?.id));
     return end;
   }
@@ -723,10 +733,14 @@ export class Game {
       // MultiPlayerGameMode.performUseItemOn: the block reacts first, unless the player sneaks with something in a hand
       const count = held ? held.count : 0, sneaking = this.input.shift && (!!inv.items[inv.selected] || !!inv.items[40]);
       let result = 0;
-      if (!sneaking) result = this.sim.useBlock(h.x, h.y, h.z, { facing: horizontalFacing(this.player.yaw), emptyHand: !held, face: h.face, hitY: h.py - h.y, offhand: hand === 1 });
-      // ItemStack.useOn: tools that change the block, bone meal, then block items (not for those who may not build)
-      if (result === 0 && held && sv.mayBuild) result = this.itemUse.useOn(h);
-      if (result === 0 && held && sv.mayBuild && this.useItem(h)) result = 1;
+      // TntBlock.useItemOn: flint and steel or a fire charge lights the fuse
+      if (!sneaking && held && (held.id === 'flint_and_steel' || held.id === 'fire_charge') && this.blocks.name(h.state) === 'tnt') result = this.igniteTnt(h, held.id);
+      if (result === 0 && !sneaking) result = this.sim.useBlock(h.x, h.y, h.z, { facing: horizontalFacing(this.player.yaw), emptyHand: !held, face: h.face, hitY: h.py - h.y, offhand: hand === 1 });
+      // ItemStack.useOn: tools that change the block, bone meal, then block items (not for those who may not build, nor with
+      // an item that is cooling down)
+      const usable = !!held && sv.mayBuild && !sv.isOnCooldown(held.id);
+      if (result === 0 && usable) result = this.itemUse.useOn(h);
+      if (result === 0 && usable && this.useItem(h)) result = 1;
       if (result === 1) {
         swing();
         // the item is shown anew when its count changed (and always for creative players, whose items do not run out)
@@ -736,10 +750,21 @@ export class Game {
       }
     }
     if (!held) return false;
-    // Item.use: buckets, then food
+    // Item.use: buckets and spawn eggs, then what is eaten, worn, drawn or held up
     if (this.itemUse.use() === 1) { swing(); this.hand.itemUsed(hand); return true; }
-    if (sv.startUse()) { this.hand.itemUsed(hand); return true; }
+    const used = sv.startUse();
+    if (used) { if (used === 1) swing(); this.hand.itemUsed(hand); return true; }
     return false;
+  }
+  /** TntBlock.useItemOn with flint and steel or a fire charge: 1 when the fuse burns */
+  private igniteTnt(h: Hit, item: string): number {
+    const sv = this.survival;
+    if (!this.rules.tntExplodes) { this.overlayMessage(this.uiAssets.tr('block.minecraft.tnt.disabled')); return 0; }
+    // an adventure player lights nothing
+    if (sv.mode === 'adventure' || !this.projectiles.prime(h.x, h.y, h.z, 'player')) return 1;
+    this.sim.setBlock(h.x, h.y, h.z, 0, 11);
+    if (item === 'flint_and_steel') sv.damageHeld(1); else sv.consumeHeld();
+    return 1;
   }
 
   // ---------------- loop
@@ -770,6 +795,7 @@ export class Game {
     this.ambient.tick();
     this.special.tick(p.x, p.y, p.z);
     this.mobs.tick();
+    this.projectiles.tick();
     this.player.hungry = !this.survival.creative && this.survival.food <= 6;
     this.sleep.tick();
     if (this.overlayTime > 0) this.overlayTime--;
@@ -778,6 +804,8 @@ export class Game {
       // KeyboardInput.tick: the movement keys as they are now
       const k = this.options.keys;
       this.player.sprintWindow = this.options.sprintWindow; this.player.autoJump = this.options.autoJump;
+      // AbstractClientPlayer.getFieldOfViewModifier: the view narrows while a bow is drawn
+      this.player.bowTicks = this.survival.useKind === 'bow' ? this.survival.ticksUsing : -1;
       this.player.tick({ forward: k.up.isDown, backward: k.down.isDown, left: k.left.isDown, right: k.right.isDown, jump: k.jump.isDown, shift: k.shift.isDown, sprint: k.sprint.isDown });
       if (!this.survival.spectator) this.touchBlocks();
     }
@@ -820,6 +848,7 @@ export class Game {
     }
     if (n >= 10) this.acc = 0;
     const a = paused ? 1 : Math.min(1, this.acc / 0.05);
+    this.partialTick = a;
     let frame: Frame;
     if (this.mode === 'title') {
       // slow panorama above the spawn area
@@ -848,7 +877,8 @@ export class Game {
         // GameRenderer.bobHurt: the view tilts when the player is hurt and tips over on death
         const D = Math.PI / 180, id = () => translate(0, 0, 0);
         if (sv.dead) roll = mul(rotZ((40 - 8000 / (Math.min(sv.deathTime + a, 20) + 200)) * D), roll ?? id());
-        if (sv.hurtTime > 0 && sv.hurtDuration > 0) { let h = (sv.hurtTime - a) / sv.hurtDuration; if (h >= 0) { h = Math.sin(h * h * h * h * Math.PI); roll = mul(rotZ(-h * 14 * D), roll ?? id()); } }
+        // the tilt leans away from where the blow came from (Player.hurtDir)
+        if (sv.hurtTime > 0 && sv.hurtDuration > 0) { let h = (sv.hurtTime - a) / sv.hurtDuration; if (h >= 0) { h = Math.sin(h * h * h * h * Math.PI); roll = mul(rotY(-sv.hurtDir * D), mul(rotZ(-h * 14 * D), mul(rotY(sv.hurtDir * D), roll ?? id()))); } }
       }
       const fm = p.fovModO + (p.fovMod - p.fovModO) * a;
       // Camera.modifyFovBasedOnDeathOrFluid: the view narrows inside water and lava (fov effect scale 1)
@@ -860,7 +890,7 @@ export class Game {
       frame = { x: cx, y: cy, z: cz, yaw, pitch, fov: this.options.fov * fm * fluidFov, partial: a, eyeFluid, waterVision: p.waterVision(), outline, underHorizon: cy - 63 < 0 && eyeFluid === 0, roll };
       // GameRenderer.renderItemInHand: only in first person, not while asleep, not for spectators, not with the interface hidden
       if (!third && !asleep && !o.hideGui && !sv.spectator) {
-        this.hand.build(a, viewRot(p.yaw, p.pitch), roll, p.pitch, p.yaw, w.getLight(Math.floor(ex), Math.floor(ey), Math.floor(ez)), sv.usingItem ? [sv.useRemaining, sv.useTotal, sv.useHand] : null);
+        this.hand.build(a, viewRot(p.yaw, p.pitch), roll, p.pitch, p.yaw, w.getLight(Math.floor(ex), Math.floor(ey), Math.floor(ez)), sv.usingItem ? { left: sv.useRemaining, total: sv.useTotal, hand: sv.useHand, kind: sv.useKind, id: sv.usedItemId ?? '' } : null);
         frame.handItems = this.hand.items; frame.handSkin = this.hand.skin; frame.handEntity = this.hand.entity.list; frame.handFov = 70 * fluidFov;
       }
     }
@@ -888,6 +918,25 @@ export class Game {
         this.hand.emitDropped(this.effects.solid, e.stack.id, Entities.renderCount(e.stack.count), x - frame.x, y - frame.y, z - frame.z, e.age + pt, e.bobOffs, w.getLight(Math.floor(x), Math.floor(y + 0.125), Math.floor(z)), hasModels ? this.special.batches : null);
         // ItemEntityRenderer: a small faint shadow
         drawShadow(this.special.batches, w, this.info, x, y, z, 0.15, 0.75, frame.x, frame.y, frame.z, darken);
+      }
+      // arrows, and primed TNT: the block a little swollen in its last half second, flashing white every quarter second
+      if (hasModels) for (const ar of this.projectiles.arrows) {
+        if (ar.dead || Math.abs(ar.x - frame.x) > 96 || Math.abs(ar.z - frame.z) > 96) continue;
+        const light = w.getLight(Math.floor(ar.x), Math.floor(ar.y), Math.floor(ar.z));
+        this.mobRenderer.drawArrow(ar, this.special.batches, frame.x, frame.y, frame.z, pt, light);
+        if (ar.fireTicks > 0) this.effects.flame(ar.ox + (ar.x - ar.ox) * pt - frame.x, ar.oy + (ar.y - ar.oy) * pt - frame.y, ar.oz + (ar.z - ar.oz) * pt - frame.z, 0.5, 0.5, frame.yaw, light);
+      }
+      if (this.projectiles.tnt.length) {
+        const tntState = this.blocks.id('tnt');
+        for (const t of this.projectiles.tnt) {
+          if (t.dead || Math.abs(t.x - frame.x) > 96 || Math.abs(t.z - frame.z) > 96) continue;
+          const x = t.ox + (t.x - t.ox) * pt, y = t.oy + (t.y - t.oy) * pt, z = t.oz + (t.z - t.oz) * pt, fuse = t.fuse - pt + 1;
+          // TntRenderer.getSwellAmount and isLit
+          let sc = 1; if (fuse < 10) { let k = Math.min(Math.max(1 - fuse / 10, 0), 1); k *= k; k *= k; sc = 1 + k * 0.3; }
+          const lit = fuse >= 0 && Math.trunc(fuse / 5) % 2 === 0;
+          this.effects.block(tntState, x - frame.x, y - frame.y, z - frame.z, w.getLight(Math.floor(x), Math.floor(y + 0.5), Math.floor(z)), this.special.batches.get('#atlas', CULL, lit ? OV_WHITE + 15 : 0), sc);
+          drawShadow(this.special.batches, w, this.info, x, y, z, 0.5, 1, frame.x, frame.y, frame.z, darken);
+        }
       }
       if (sv.destroyStage >= 0) this.effects.crackBlock(w.getState(sv.destroyX, sv.destroyY, sv.destroyZ), sv.destroyX - frame.x, sv.destroyY - frame.y, sv.destroyZ - frame.z, sv.destroyStage);
       // the player's own body is seen from a detached camera (never a spectator's)
@@ -950,6 +999,6 @@ export class Game {
     const p = this.player; p.setPos(x, y, z); p.yaw = yaw; p.pitch = Math.max(-90, Math.min(90, pitch)); p.fallDistance = 0;
   }
   /** the game rules the port knows, saved with the world */
-  rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true };
+  rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false };
   saveRules() { this.saveNow(); }
 }

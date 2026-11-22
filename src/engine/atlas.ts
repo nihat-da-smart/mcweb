@@ -87,16 +87,20 @@ interface Anim { x: number; y: number; size: number; interpolate: boolean; frame
 
 export class Atlas {
   tex: WebGLTexture; private anims: Anim[] = []; private scratch: Uint8Array[] = [];
+  /** the pixels of every mip level as they are on the GPU (the animated block is refreshed from here) */
+  private levels: Img[] = []; private bytes: Uint8Array[] = [];
+  /** the animated sprites lie close together (atlases built by the current tools): one upload per level refreshes them all */
+  private block = false;
   constructor(private gl: WebGL2RenderingContext, info: AssetsJson['atlas'], atlasImg: HTMLImageElement, animImg: HTMLImageElement | null) {
     const base = pixels(atlasImg), W = info.width, H = info.height;
-    const levels: Img[] = [];
+    const levels = this.levels;
     for (let l = 0; l <= MIPS; l++) levels.push({ w: W >> l, h: H >> l, d: new Uint8ClampedArray((W >> l) * (H >> l) * 4) });
     const blit = (chain: Img[], x: number, y: number) => { for (let l = 0; l <= MIPS; l++) { const im = chain[l], dst = levels[l]; for (let r = 0; r < im.h; r++) dst.d.set(im.d.subarray(r * im.w * 4, (r + 1) * im.w * 4), (((y >> l) + r) * dst.w + (x >> l)) * 4); } };
     for (let i = 0; i < info.names.length; i++) blit(mipChain(sub(base, info.x[i], info.y[i], info.size[i]), info.mip[i], info.bias[i]), info.x[i], info.y[i]);
     this.tex = gl.createTexture()!;
     gl.bindTexture(gl.TEXTURE_2D, this.tex);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-    for (let l = 0; l <= MIPS; l++) gl.texImage2D(gl.TEXTURE_2D, l, gl.RGBA, levels[l].w, levels[l].h, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(levels[l].d.buffer));
+    for (let l = 0; l <= MIPS; l++) { this.bytes.push(new Uint8Array(levels[l].d.buffer)); gl.texImage2D(gl.TEXTURE_2D, l, gl.RGBA, levels[l].w, levels[l].h, 0, gl.RGBA, gl.UNSIGNED_BYTE, this.bytes[l]); }
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, MIPS);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST_MIPMAP_LINEAR);
@@ -110,22 +114,34 @@ export class Atlas {
         this.anims.push(an);
         this.put(an, lv[a.frames[0].index]);
       }
+      // together when the box around them is not much larger than what they cover
+      let x0 = W, y0 = H, x1 = 0, y1 = 0, area = 0;
+      for (const a of this.anims) { x0 = Math.min(x0, a.x); y0 = Math.min(y0, a.y); x1 = Math.max(x1, a.x + a.size); y1 = Math.max(y1, a.y + a.size); area += a.size * a.size; }
+      this.block = this.anims.length > 1 && (x1 - x0) * (y1 - y0) <= area * 2;
     }
     for (let l = 0; l <= MIPS; l++) this.scratch.push(new Uint8Array((64 >> l) * (64 >> l) * 4));
   }
   private put(a: Anim, chain: Img[]) {
     const gl = this.gl;
-    for (let l = 0; l <= MIPS; l++) { const im = chain[l]; if (im.w < 1) break; gl.texSubImage2D(gl.TEXTURE_2D, l, a.x >> l, a.y >> l, im.w, im.h, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(im.d.buffer, im.d.byteOffset, im.d.byteLength)); }
+    for (let l = 0; l <= MIPS; l++) { const im = chain[l]; if (im.w < 1) break; this.store(a, l, im.d); gl.texSubImage2D(gl.TEXTURE_2D, l, a.x >> l, a.y >> l, im.w, im.h, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(im.d.buffer, im.d.byteOffset, im.d.byteLength)); }
+  }
+  /** writes one mip level of a sprite into the copy of the atlas */
+  private store(a: Anim, l: number, d: ArrayLike<number> & { subarray(a: number, b: number): ArrayLike<number> }) {
+    const dst = this.levels[l], s = a.size >> l, x = a.x >> l, y = a.y >> l;
+    for (let r = 0; r < s; r++) dst.d.set(d.subarray(r * s * 4, (r + 1) * s * 4), ((y + r) * dst.w + x) * 4);
   }
   /** SpriteContents.Ticker.tickAndUpload for every animated sprite; call once per game tick */
   tick() {
-    const gl = this.gl; gl.bindTexture(gl.TEXTURE_2D, this.tex);
+    const gl = this.gl, block = this.block; gl.bindTexture(gl.TEXTURE_2D, this.tex);
+    let x0 = 1 << 30, y0 = 1 << 30, x1 = 0, y1 = 0;
+    const touch = (a: Anim) => { x0 = Math.min(x0, a.x); y0 = Math.min(y0, a.y); x1 = Math.max(x1, a.x + a.size); y1 = Math.max(y1, a.y + a.size); };
     for (const a of this.anims) {
       a.sub++;
       const cur = a.frames[a.frame];
       if (a.sub >= cur.time) {
         const old = cur.index; a.frame = (a.frame + 1) % a.frames.length; a.sub = 0;
-        const nw = a.frames[a.frame].index; if (old !== nw) this.put(a, a.levels[nw]);
+        const nw = a.frames[a.frame].index;
+        if (old !== nw) { if (block) { const chain = a.levels[nw]; for (let l = 0; l <= MIPS && chain[l].w >= 1; l++) this.store(a, l, chain[l].d); touch(a); } else this.put(a, a.levels[nw]); }
       } else if (a.interpolate) {
         const delta = 1 - a.sub / cur.time, i1 = cur.index, i2 = a.frames[(a.frame + 1) % a.frames.length].index;
         if (i1 === i2) continue;
@@ -133,9 +149,19 @@ export class Atlas {
           const A = a.levels[i1][l], B = a.levels[i2][l]; if (A.w < 1) break;
           const out = this.scratch[l], n = A.w * A.h * 4;
           for (let p = 0; p < n; p += 4) { out[p] = Math.trunc(delta * A.d[p] + (1 - delta) * B.d[p]); out[p + 1] = Math.trunc(delta * A.d[p + 1] + (1 - delta) * B.d[p + 1]); out[p + 2] = Math.trunc(delta * A.d[p + 2] + (1 - delta) * B.d[p + 2]); out[p + 3] = A.d[p + 3]; }
-          gl.texSubImage2D(gl.TEXTURE_2D, l, a.x >> l, a.y >> l, A.w, A.h, gl.RGBA, gl.UNSIGNED_BYTE, out.subarray(0, n));
+          if (block) this.store(a, l, out); else gl.texSubImage2D(gl.TEXTURE_2D, l, a.x >> l, a.y >> l, A.w, A.h, gl.RGBA, gl.UNSIGNED_BYTE, out.subarray(0, n));
         }
+        if (block) touch(a);
       }
+    }
+    if (block && x1 > x0) {
+      // the changed part of the block goes up straight from the copy of the atlas: one call per level
+      for (let l = 0; l <= MIPS; l++) {
+        const w = (x1 - x0) >> l, h = (y1 - y0) >> l; if (w < 1 || h < 1) break;
+        gl.pixelStorei(gl.UNPACK_ROW_LENGTH, this.levels[l].w); gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, x0 >> l); gl.pixelStorei(gl.UNPACK_SKIP_ROWS, y0 >> l);
+        gl.texSubImage2D(gl.TEXTURE_2D, l, x0 >> l, y0 >> l, w, h, gl.RGBA, gl.UNSIGNED_BYTE, this.bytes[l]);
+      }
+      gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0); gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0); gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
     }
   }
 }

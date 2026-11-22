@@ -50,7 +50,7 @@ export class Icons {
     const size = 16 * guiScale; if (size === this.size && this.sheet.width > 0 && this.next >= 0 && this.glc.width === size) return;
     this.size = size; this.index.clear(); this.next = 0;
     this.glc.width = size; this.glc.height = size;
-    this.sheet.width = COLS * size; this.sheet.height = Math.ceil((Object.keys(this.assets.items ?? {}).length + 8) / COLS) * size;
+    this.sheet.width = COLS * size; this.sheet.height = Math.ceil((Object.keys(this.assets.items ?? {}).length + 56) / COLS) * size;
   }
   /** the block entity model of an item with a special renderer (chests, banners, heads...), if there is one */
   special: ((id: string) => { tex: string; mode: number; quads: { p: number[]; uv: number[]; n: number[]; rgb: number[] }[] }[] | null) | null = null;
@@ -81,10 +81,11 @@ export class Icons {
    * geometry of an item in model space after the display transform, grouped by texture (null: the block atlas):
    * pos3 (x right, y up, z toward viewer), uv2, rgba4 per vertex
    */
-  build(id: string, ctx: 'gui' | 'fp' = 'gui'): { tex: string | null; blend: boolean; verts: number[] }[] {
+  build(id: string, ctx: 'gui' | 'fp' = 'gui', variant = -1): { tex: string | null; blend: boolean; verts: number[] }[] {
     const item = this.assets.items?.[id], out: number[] = [], groups: { tex: string | null; blend: boolean; verts: number[] }[] = [{ tex: null, blend: false, verts: out }]; if (!item) return groups;
     const atlas = this.assets.atlas;
-    for (const part of item.parts) {
+    // the icon has a model of its own for some items (a trident lies flat), and items in use show how far along they are
+    for (const part of (variant >= 0 && item.using?.[variant] ? item.using[variant].parts : ctx === 'gui' ? item.gui ?? item.parts : item.parts)) {
       const model = this.assets.models[part.model]; if (!model) continue;
       const d: DisplayTransform = (ctx === 'gui' ? model.gui : model.fp) ?? { r: [0, 0, 0], t: [0, 0, 0], s: [1, 1, 1] };
       const R = mm(rx((d.r[0] * Math.PI) / 180), mm(ry((d.r[1] * Math.PI) / 180), rz((d.r[2] * Math.PI) / 180)));
@@ -132,16 +133,17 @@ export class Icons {
     }
     return groups;
   }
-  /** returns the cell (source x, y) of an item icon on the sheet, rendering it on first use */
-  cell(id: string): [number, number] {
-    let i = this.index.get(id);
+  /** returns the cell (source x, y) of an item icon on the sheet, rendering it on first use; `variant`: the look of an item in use */
+  cell(id: string, variant = -1): [number, number] {
+    const key = variant < 0 ? id : id + '@' + variant;
+    let i = this.index.get(key);
     if (i === undefined || this.dirty.has(id)) {
-      if (i === undefined) { i = this.next++; this.index.set(id, i); }
-      this.dirty.delete(id);
+      if (i === undefined) { i = this.next++; this.index.set(key, i); }
+      if (variant < 0) this.dirty.delete(id);
       const gl = this.gl, SIZE = this.size;
       gl.viewport(0, 0, SIZE, SIZE); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       gl.bindVertexArray(this.vao); gl.bindBuffer(gl.ARRAY_BUFFER, this.buf);
-      for (const grp of this.build(id)) {
+      for (const grp of this.build(id, 'gui', variant)) {
         const geo = grp.verts, n = geo.length / 9; if (!n) continue;
         const tex = grp.tex === null ? this.atlasTex : this.entityTex(grp.tex, id); if (!tex) continue;
         // model space -> clip: one model unit is 16 GUI pixels, the icon is 16 pixels wide
@@ -154,5 +156,5 @@ export class Icons {
     }
     return [(i % COLS) * this.size, Math.floor(i / COLS) * this.size];
   }
-  draw(ctx: CanvasRenderingContext2D, id: string, x: number, y: number, size = 16) { const c = this.cell(id); ctx.drawImage(this.sheet, c[0], c[1], this.size, this.size, x, y, size, size); }
+  draw(ctx: CanvasRenderingContext2D, id: string, x: number, y: number, size = 16, variant = -1) { const c = this.cell(id, variant); ctx.drawImage(this.sheet, c[0], c[1], this.size, this.size, x, y, size, size); }
 }

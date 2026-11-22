@@ -31,8 +31,19 @@ export class Gfx {
   tiled(im: HTMLImageElement, x: number, y: number, w: number, h: number, tile = 32) {
     for (let yy = 0; yy < h; yy += tile) for (let xx = 0; xx < w; xx += tile) { const tw = Math.min(tile, w - xx), th = Math.min(tile, h - yy); this.ctx.drawImage(im, 0, 0, (im.width * tw) / tile, (im.height * th) / tile, x + xx, y + yy, tw, th); }
   }
+  /**
+   * The position on the device pixel grid nearest to a GUI position. The game only ever draws at whole GUI pixels; a
+   * texture drawn between device pixels would pick up a sliver of whatever lies next to it on its sheet (at the odd GUI
+   * scales, where half a GUI pixel is not a whole device pixel). Positions under a rotated or skewed transform stay as they are.
+   */
+  private snap(x: number, y: number): [number, number] {
+    const t = this.ctx.getTransform();
+    if (t.b !== 0 || t.c !== 0 || t.a === 0 || t.d === 0) return [x, y];
+    return [(Math.round(t.a * x + t.e) - t.e) / t.a, (Math.round(t.d * y + t.f) - t.f) / t.d];
+  }
   sprite(name: string, x: number, y: number, w?: number, h?: number) {
     const r = this.a.sprites[name]; if (!r) return;
+    [x, y] = this.snap(x, y);
     const dw = w ?? r.gw, dh = h ?? r.gh, c = this.ctx, im = this.a.atlas;
     if (!r.nine) { c.drawImage(im, r.x, r.y, r.w, r.h, x, y, dw, dh); return; }
     // nine-slice: corners fixed, edges and centre tiled (the game tiles, it does not stretch)
@@ -48,10 +59,14 @@ export class Gfx {
   }
   private run(s: string, x: number, y: number, rgb: number) {
     const sheets = this.a.fontSheets(rgb), c = this.ctx;
+    [x, y] = this.snap(x, y);
     for (const ch of s) {
       if (ch === ' ') { x += this.a.space; continue; }
       const g = this.a.glyphs[ch]; if (!g) { x += 6; continue; }
-      c.drawImage(sheets[g[0]], g[1], g[2], g[3], g[4], x, y + 7 - g[6], g[3] * g[7], g[4] * g[7]);
+      // only the columns the glyph fills (its advance less the gap, and one spare): the rest of its cell is empty, and the
+      // cell next to it on the sheet belongs to another character
+      const sw = Math.min(g[3], Math.ceil((g[5] - 0.5) / g[7]));
+      c.drawImage(sheets[g[0]], g[1], g[2], sw, g[4], x, y + 7 - g[6], sw * g[7], g[4] * g[7]);
       x += g[5];
     }
   }
@@ -62,7 +77,10 @@ export class Gfx {
     this.run(s, x, y, rgb); c.globalAlpha = old;
     return this.a.textWidth(s);
   }
-  centered(s: string, cx: number, y: number, rgb = 0xffffff, shadow = true, alpha = 1) { this.text(s, cx - this.a.textWidth(s) / 2, y, rgb, shadow, alpha); }
+  /** GuiGraphics.centeredText: the centre less half the width, both in whole pixels */
+  centered(s: string, cx: number, y: number, rgb = 0xffffff, shadow = true, alpha = 1) { this.text(s, Math.floor(cx) - Math.floor(this.a.textWidth(s) / 2), y, rgb, shadow, alpha); }
+  /** the same for text with formatting codes */
+  centeredFormatted(s: string, cx: number, y: number, rgb = 0xffffff, shadow = true, alpha = 1) { this.formatted(s, Math.floor(cx) - Math.floor(this.formattedWidth(s) / 2), y, rgb, shadow, alpha); }
   /** the text without its formatting codes */
   plain(s: string): string { return s.indexOf('\u00a7') < 0 ? s : s.replace(/\u00a7./g, ''); }
   /** width of text with formatting codes (bold glyphs are one unit wider) */

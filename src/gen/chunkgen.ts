@@ -9,12 +9,13 @@ import { LegacyRandom, WorldgenRandom } from './random';
 import { obfuscateSeed } from './num';
 import type { BiomeClimate } from './biomeinfo';
 import { Blocks } from '../shared/blocks';
+import { blockArray } from '../shared/shared';
 
 export const MIN_Y = -64, HEIGHT = 384, SECTIONS = 24;
 const QY = HEIGHT >> 2; // 96 quart layers
 
 export class ProtoChunk implements ChunkLike {
-  blocks = new Uint16Array(16 * HEIGHT * 16);
+  blocks = blockArray(16 * HEIGHT * 16);
   wsWG = new Int16Array(256).fill(MIN_Y); ofWG = new Int16Array(256).fill(MIN_Y);
   post: number[] = [];
   private nonAir = new Int32Array(SECTIONS);

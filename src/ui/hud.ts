@@ -19,10 +19,10 @@ export class Hud {
   private random = new LegacyRandom(0n);
   constructor(private game: Game) {}
   /** GuiGraphics.renderItem + renderItemDecorations: the icon (squashed while it pops), the durability bar and the count */
-  stack(g: Gfx, st: ItemStack, x: number, y: number, pop = 0) {
+  stack(g: Gfx, st: ItemStack, x: number, y: number, pop = 0, variant = -1) {
     const game = this.game, c = g.ctx;
     if (pop > 0) { const sq = 1 + pop / 5; c.save(); c.translate(x + 8, y + 12); c.scale(1 / sq, (sq + 1) / 2); c.translate(-(x + 8), -(y + 12)); }
-    game.icons.draw(c, st.id, x, y);
+    game.icons.draw(c, st.id, x, y, 16, variant);
     if (pop > 0) c.restore();
     const max = game.itemData.get(st.id, 'max_damage') ?? 0;
     if (st.damage && max > 0) {
@@ -31,6 +31,9 @@ export class Hud {
       g.fill(x + 2, y + 13, 13, 2, 0xff000000); g.fill(x + 2, y + 13, w, 1, 0xff000000 | hsv(hue, 1, 1));
     }
     if (st.count !== 1) g.right(String(st.count), x + 17, y + 9);
+    // GuiGraphics.itemCooldown: a pale veil that sinks as the cooldown runs out (a shield an axe knocked down)
+    const cd = game.survival.cooldownPercent(st.id, game.partialTick);
+    if (cd > 0) { const top = y + Math.floor(16 * (1 - cd)); g.fill(x, top, 16, Math.ceil(16 * cd), 0x7fffffff); }
   }
   /** Hud.extractPlayerHealth with its armour, food and air rows */
   private bars(g: Gfx) {
@@ -42,6 +45,9 @@ export class Hud {
     if (now - this.lastHealthTime > 1000) { this.displayHealth = health; this.lastHealthTime = now; }
     this.lastHealth = health;
     const old = this.displayHealth, r = this.random; r.setSeed(BigInt(tick * 312871));
+    // extractArmor: ten shirts above the hearts, two armour points each
+    const armor = sv.armorValue;
+    if (armor > 0) for (let i = 0; i < 10; i++) g.sprite(i * 2 + 1 < armor ? 'hud/armor_full' : i * 2 + 1 === armor ? 'hud/armor_half' : 'hud/armor_empty', xLeft + i * 8, yBase - 10);
     for (let i = 9; i >= 0; i--) {
       const xo = xLeft + i * 8; let yo = yBase;
       if (health <= 4) yo += r.nextIntB(2);
@@ -79,8 +85,47 @@ export class Hud {
       g.text(str, x + 1, y, 0, false); g.text(str, x - 1, y, 0, false); g.text(str, x, y + 1, 0, false); g.text(str, x, y - 1, 0, false); g.text(str, x, y, 0x80ff20, false);
     }
   }
+  // the attack indicator under the crosshair: two elements with the crosshair's blend mode, the bar and what fills it
+  private indicator: HTMLCanvasElement[] = []; private indicatorState = -2; private indicatorScale = 0;
+  /**
+   * Hud.extractCrosshair, the attack indicator: a small sword that fills while the swing recharges, with a plus under it when
+   * a fully charged blow would land on what the crosshair is on. `state`: -1 nothing, 0..16 the filled width, 100 the full sign.
+   */
+  private attackIndicator(g: Gfx) {
+    const game = this.game, sv = game.survival, a = g.a;
+    let state = -1;
+    if (this.crossShown && game.options.attackIndicator === 1 && !sv.spectator) {
+      const scale = sv.attackStrengthScale(0);
+      if (game.mobHit && game.mobHit.alive && scale >= 1 && sv.attackDelay() > 5) state = 100;
+      else if (scale < 1) state = Math.trunc(scale * 17);
+    }
+    if (!this.indicator.length) {
+      for (let i = 0; i < 2; i++) {
+        const el = document.createElement('canvas'); el.width = 16; el.height = 16;
+        el.style.cssText = 'position:fixed;left:50%;top:50%;pointer-events:none;mix-blend-mode:exclusion;image-rendering:pixelated;display:none';
+        (document.getElementById('cross')?.parentElement ?? document.body).appendChild(el); this.indicator.push(el);
+      }
+    }
+    const [base, fill] = this.indicator;
+    if (this.indicatorScale !== g.scale) {
+      // 16 GUI pixels wide, eight left of the centre and nine below it
+      this.indicatorScale = g.scale; const k = g.scale / g.a_dpr();
+      for (const el of this.indicator) { el.style.width = el.style.height = 16 * k + 'px'; el.style.marginLeft = -8 * k + 'px'; el.style.marginTop = 9 * k + 'px'; }
+    }
+    if (state === this.indicatorState) return;
+    this.indicatorState = state;
+    base.style.display = state < 0 ? 'none' : 'block'; fill.style.display = state > 0 && state < 100 ? 'block' : 'none';
+    if (state < 0) return;
+    const blit = (el: HTMLCanvasElement, name: string, w: number, h: number, part = w) => {
+      const c = el.getContext('2d')!, r = a.sprites[name]; c.clearRect(0, 0, 16, 16); c.imageSmoothingEnabled = false;
+      if (r && part > 0) c.drawImage(a.atlas, r.x, r.y, (r.w * part) / w, r.h, 0, 0, part, h);
+    };
+    if (state === 100) blit(base, 'hud/crosshair_attack_indicator_full', 16, 16);
+    else { blit(base, 'hud/crosshair_attack_indicator_background', 16, 4); blit(fill, 'hud/crosshair_attack_indicator_progress', 16, 4, Math.min(state, 16)); }
+  }
   /** the crosshair is a separate element so it can invert the colours behind it, like the game's blend mode */
   private crosshair(g: Gfx) {
+    this.attackIndicator(g);
     if (this.crossScale === g.scale) return; this.crossScale = g.scale;
     const el = document.getElementById('cross'), r = g.a.sprites['hud/crosshair']; if (!el || !r) return;
     const c = document.createElement('canvas'); c.width = r.w; c.height = r.h; c.getContext('2d')!.drawImage(g.a.atlas, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
@@ -100,11 +145,22 @@ export class Hud {
         g.sprite('hud/hotbar_selection', cx - 91 - 1 + game.slot * 20, h - 22 - 1, 24, 23);
         // the off hand of a right-handed player is the left one: its slot sits left of the hotbar
         if (off) g.sprite('hud/hotbar_offhand_left', cx - 91 - 29, h - 23, 29, 24);
+        // an item in use shows it (a bow bends as it is drawn)
+        const using = sv.usingItem ? sv.useHand : -1, look = (st: ItemStack) => game.hand.usingVariant(st.id, sv.ticksUsing);
         for (let i = 0; i < 9; i++) {
           const st = game.hotbar[i]; if (!st) continue;
-          this.stack(g, st, cx - 90 + i * 20 + 2, h - 16 - 3, inv.popTime[i] > 0 ? inv.popTime[i] - _partial : 0);
+          this.stack(g, st, cx - 90 + i * 20 + 2, h - 16 - 3, inv.popTime[i] > 0 ? inv.popTime[i] - _partial : 0, using === 0 && i === game.slot ? look(st) : -1);
         }
-        if (off) this.stack(g, off, cx - 91 - 26, h - 16 - 3, inv.popTime[40] > 0 ? inv.popTime[40] - _partial : 0);
+        if (off) this.stack(g, off, cx - 91 - 26, h - 16 - 3, inv.popTime[40] > 0 ? inv.popTime[40] - _partial : 0, using === 1 ? look(off) : -1);
+        // the attack indicator next to the hotbar: a sword that fills from the bottom
+        if (game.options.attackIndicator === 2) {
+          const scale = sv.attackStrengthScale(0);
+          if (scale < 1) {
+            const x = cx + 91 + 6, y = h - 20, prog = Math.trunc(scale * 19), sp = g.a.sprites['hud/hotbar_attack_indicator_progress'];
+            g.sprite('hud/hotbar_attack_indicator_background', x, y, 18, 18);
+            if (sp && prog > 0) g.image(g.a.atlas, x, y + 18 - prog, 18, prog, sp.x, sp.y + ((18 - prog) * sp.h) / 18, sp.w, (prog * sp.h) / 18);
+          }
+        }
       }
       // MultiPlayerGameMode.canHurtPlayer: hearts, food, air and experience in survival and adventure only
       if (!sv.invulnerable) this.bars(g);

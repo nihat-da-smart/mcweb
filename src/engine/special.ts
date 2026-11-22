@@ -129,6 +129,13 @@ export class SpecialBlocks {
     let r = this.itemCache.get(id); if (r !== undefined) return r;
     r = null;
     const b = this.blocks;
+    // ShieldSpecialRenderer: the plate and the handle of ShieldModel in the plain texture (no banner pattern), turned the
+    // way its item definition asks for (scaled by 1, -1, -1)
+    if (id === 'shield' && this.models.has('shield#main')) {
+      this.captured = r = []; this.pose.reset(); this.pose.scale(1, -1, -1);
+      try { this.draw(this.models.get('shield#main'), 'shield/shield_base_nopattern', CULL, 0xf0); } finally { this.captured = null; this.sink.capture = null; }
+      this.itemCache.set(id, r); return r;
+    }
     if (this.models.has('chest#main') && b.has(id)) {
       let state = b.id(id); const kind = this.kinds[state];
       // the transformation of each item definition equals one placement of the block

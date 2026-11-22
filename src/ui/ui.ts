@@ -32,7 +32,8 @@ export class Button implements Widget {
   render(g: Gfx, mx: number, my: number) {
     const over = inside(this, mx, my), hov = this.active && (over || this.focused);
     g.sprite(!this.active ? 'widget/button_disabled' : hov ? 'widget/button_highlighted' : 'widget/button', this.x, this.y, this.w, this.h);
-    g.formatted(this.label, this.x + this.w / 2 - g.formattedWidth(this.label) / 2, this.y + (this.h - 8) / 2, this.active ? 0xffffff : 0xa0a0a0);
+    // AbstractWidget.renderScrollingString: centred in whole pixels
+    g.centeredFormatted(this.label, this.x + this.w / 2, Math.floor((this.y + this.y + this.h - 9) / 2) + 1, this.active ? 0xffffff : 0xa0a0a0);
     // AbstractWidget.handleCursor
     if (over) g.requestCursor(this.active ? 'pointer' : 'not-allowed');
   }
@@ -56,7 +57,7 @@ export class Slider implements Widget {
   render(g: Gfx, mx: number, my: number) {
     g.sprite(this.focused && !this.canChange ? 'widget/slider_highlighted' : 'widget/slider', this.x, this.y, this.w, this.h);
     g.sprite(inside(this, mx, my) || this.dragging || this.canChange ? 'widget/slider_handle_highlighted' : 'widget/slider_handle', this.x + Math.trunc(this.value * (this.w - 8)), this.y, 8, this.h);
-    g.centered(this.text(this.value), this.x + this.w / 2, this.y + (this.h - 8) / 2, 0xffffff);
+    g.centered(this.text(this.value), this.x + this.w / 2, Math.floor((this.y + this.y + this.h - 9) / 2) + 1, 0xffffff);
     if (inside(this, mx, my)) g.requestCursor(this.dragging ? 'ew-resize' : 'pointer');
   }
   private setValue(v: number) { v = Math.min(1, Math.max(0, v)); if (v !== this.value) { this.value = v; this.onChange(v); } }
@@ -84,7 +85,7 @@ export class TextField implements Widget {
   constructor(public x: number, public y: number, public w: number, public h: number, public onChange: (v: string) => void = () => {}) {}
   private get innerWidth() { return this.bordered ? this.w - 8 : this.w; }
   private get textX() { return this.x + (this.bordered ? 4 : 0); }
-  private get textY() { return this.bordered ? this.y + (this.h - 8) / 2 : this.y; }
+  private get textY() { return this.bordered ? this.y + Math.floor((this.h - 8) / 2) : this.y; }
   private width(s: string) { return this.a ? this.a.textWidth(s) : s.length * 6; }
   /** Font.plainSubstrByWidth */
   private fit(s: string, maxWidth: number, fromEnd = false): string {
@@ -282,7 +283,9 @@ export class UiManager {
   /** the pointer in GUI units */
   setMouse(clientX: number, clientY: number) { const dpr = this.dpr(); this.mx = (clientX * dpr) / this.scale; this.my = (clientY * dpr) / this.scale; }
   /** Window.calculateScale */
-  private calcScale(w: number, h: number) { let s = 1; while (s !== this.guiScaleOption && s < w && s < h && w / (s + 1) >= 320 && h / (s + 1) >= 240) s++; return s; }
+  private calcScale(w: number, h: number, option = this.guiScaleOption) { let s = 1; while (s !== option && s < w && s < h && w / (s + 1) >= 320 && h / (s + 1) >= 240) s++; return s; }
+  /** the largest GUI scale the window has room for (what Auto picks) */
+  maxScale(): number { const c = this.canvas, dpr = this.dpr(); return this.calcScale(Math.floor(c.clientWidth * dpr), Math.floor(c.clientHeight * dpr), 0); }
   open(s: Screen | null) {
     this.screen?.onClose();
     this.screen = s;

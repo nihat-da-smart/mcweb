@@ -1,0 +1,289 @@
+// The entities of the world that are neither mobs nor dropped items: arrows (AbstractArrow with Projectile) and primed
+// TNT (PrimedTnt). They move, hit and go off here; who gets hurt and how is the business of the mobs and the player.
+import type { Game } from '../engine/game';
+import { F } from '../shared/stateinfo';
+import type { HurtSource, Mob, Target } from './mobs/entity';
+import { clipBox, clipLine, noCollision } from './mobs/physics';
+import { triangle } from './combat';
+
+/** who shot an arrow or lit a fuse: a mob, the player, or nobody */
+export type Owner = Mob | 'player' | null;
+export interface Arrow {
+  id: number; x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number;
+  yRot: number; xRot: number; yRotO: number; xRotO: number; tickCount: number; dead: boolean;
+  inGround: boolean; inGroundTime: number; /** ticks spent stuck (it vanishes after a minute) */ life: number; /** the quiver after it struck */ shake: number;
+  baseDamage: number; crit: boolean; /** AbstractArrow.Pickup: 0 nobody, 1 anybody, 2 creative players only */ pickup: number;
+  owner: Owner; /** the arrow has left its owner's reach, so it can hit them too */ leftOwner: boolean;
+  fireTicks: number; /** the item it was shot as and can be picked up as */ item: string; /** the block it stuck in */ lastState: number;
+}
+export interface PrimedTnt {
+  id: number; x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number;
+  fuse: number; owner: Owner; onGround: boolean; dead: boolean;
+}
+const DEG = Math.PI / 180, RAD = 180 / Math.PI, f = Math.fround;
+/** Projectile.lerpRotation: a fifth of the way towards the new angle, the short way round */
+function lerpRotation(rotO: number, rot: number): number {
+  while (rot - rotO < -180) rotO -= 360;
+  while (rot - rotO >= 180) rotO += 360;
+  return rotO + 0.2 * (rot - rotO);
+}
+
+export class Projectiles {
+  arrows: Arrow[] = []; tnt: PrimedTnt[] = []; private nextId = 1;
+  constructor(private game: Game) {}
+  clear() { this.arrows = []; this.tnt = []; }
+  /** the living thing behind an owner, as something that can be hurt or blamed */
+  target(o: Owner): Target | null { return o === 'player' ? this.game.mobs.world.player : o; }
+
+  // ---------------- arrows
+  /** new Arrow(level, x, y, z): 0.5 wide and high, base damage 2 */
+  private newArrow(x: number, y: number, z: number, owner: Owner, item: string, pickup: number): Arrow {
+    const a: Arrow = {
+      id: this.nextId++, x, y, z, ox: x, oy: y, oz: z, vx: 0, vy: 0, vz: 0, yRot: 0, xRot: 0, yRotO: 0, xRotO: 0, tickCount: 0, dead: false,
+      inGround: false, inGroundTime: 0, life: 0, shake: 0, baseDamage: 2, crit: false, pickup, owner, leftOwner: false, fireTicks: 0, item, lastState: 0,
+    };
+    this.arrows.push(a); return a;
+  }
+  /** Projectile.shoot: a direction, a speed, and how far off the mark a shot may go */
+  private shoot(a: Arrow, dx: number, dy: number, dz: number, pow: number, uncertainty: number) {
+    const l = Math.hypot(dx, dy, dz), n = l < 1.0e-5 ? 0 : 1 / l, u = 0.0172275 * uncertainty;
+    a.vx = (dx * n + triangle(0, u)) * pow; a.vy = (dy * n + triangle(0, u)) * pow; a.vz = (dz * n + triangle(0, u)) * pow;
+    a.yRot = a.yRotO = f(Math.atan2(a.vx, a.vz) * RAD); a.xRot = a.xRotO = f(Math.atan2(a.vy, Math.hypot(a.vx, a.vz)) * RAD);
+    a.life = 0;
+  }
+  /** a mob's shot (Projectile.spawnProjectileUsingShoot) */
+  shootFrom(owner: Mob, x: number, y: number, z: number, dx: number, dy: number, dz: number, pow: number, uncertainty: number, baseDamage: number): Arrow {
+    const a = this.newArrow(x, y, z, owner, 'arrow', 0);
+    a.baseDamage = baseDamage; this.shoot(a, dx, dy, dz, pow, uncertainty);
+    return a;
+  }
+  /** BowItem.shootProjectile: from just below the player's eyes along the view, with the player's own motion on top (Projectile.shootFromRotation) */
+  shootFromPlayer(pow: number, uncertainty: number, crit: boolean, item: string, pickup: number): Arrow {
+    const p = this.game.player, a = this.newArrow(p.x, p.y + p.eyeHeight - 0.10000000149011612, p.z, 'player', item, pickup);
+    const xr = f(p.pitch * DEG), yr = f(p.yaw * DEG);
+    this.shoot(a, -Math.sin(yr) * Math.cos(xr), -Math.sin(xr), Math.cos(yr) * Math.cos(xr), pow, uncertainty);
+    a.vx += p.x - p.ox; if (!p.onGround) a.vy += p.y - p.oy; a.vz += p.z - p.oz;
+    a.crit = crit;
+    return a;
+  }
+  private arrowBox(a: Arrow): number[] { return [a.x - 0.25, a.y, a.z - 0.25, a.x + 0.25, a.y + 0.5, a.z + 0.25]; }
+  /** the fluid the point of an arrow is in: 1 water, 2 lava, 0 neither */
+  private fluidAt(x: number, y: number, z: number): number {
+    const g = this.game, bx = Math.floor(x), by = Math.floor(y), bz = Math.floor(z), kind = g.info.fluid[g.world.getState(bx, by, bz)] & 3;
+    return kind && y < by + g.player.fluidHeightAt(bx, by, bz, kind) ? kind : 0;
+  }
+  private tickArrow(a: Arrow) {
+    const g = this.game, w = g.world, info = g.info, b = g.blocks;
+    if (!w.isLoaded(Math.floor(a.x), Math.floor(a.z))) return;
+    a.ox = a.x; a.oy = a.y; a.oz = a.z; a.yRotO = a.yRot; a.xRotO = a.xRot; a.tickCount++;
+    const bx = Math.floor(a.x), by = Math.floor(a.y), bz = Math.floor(a.z), state = w.getState(bx, by, bz);
+    // an arrow whose tip is inside a block's shape is stuck in it
+    if (!(info.flags[state] & F.AIR) && info.collision[state] !== 0) {
+      const sh = info.shapes[info.collision[state]], o = info.flags[state] & F.OFFSET ? info.offset(b.name(state), bx, bz) : null, lx = a.x - bx - (o ? o[0] : 0), ly = a.y - by, lz = a.z - bz - (o ? o[2] : 0);
+      for (let i = 0; i < sh.length; i += 6) if (lx >= sh[i] && lx < sh[i + 3] && ly >= sh[i + 1] && ly < sh[i + 4] && lz >= sh[i + 2] && lz < sh[i + 5]) { a.vx = a.vy = a.vz = 0; a.inGround = true; break; }
+    }
+    if (a.shake > 0) a.shake--;
+    const fluid = this.fluidAt(a.x, a.y, a.z);
+    if (fluid === 1) a.fireTicks = 0;
+    if (a.inGround) {
+      // the block it stuck in is gone: it drops (AbstractArrow.shouldFall); else it waits out its minute
+      const E = 0.06;
+      if (a.lastState !== state && noCollision(w, b, info, [a.x - E, a.y - E, a.z - E, a.x + E, a.y + E, a.z + E])) {
+        a.inGround = false; a.vx *= Math.random() * 0.2; a.vy *= Math.random() * 0.2; a.vz *= Math.random() * 0.2; a.life = 0;
+      } else if (++a.life >= 1200) a.dead = true;
+      a.inGroundTime++;
+      return;
+    }
+    a.inGroundTime = 0;
+    const px = a.x, py = a.y, pz = a.z;
+    if (fluid === 1) {
+      a.vx *= f(0.6); a.vy *= f(0.6); a.vz *= f(0.6);
+      for (let i = 0; i < 4; i++) g.effects.spawn('bubble', px - a.vx * 0.25, py - a.vy * 0.25, pz - a.vz * 0.25, a.vx, a.vy, a.vz);
+    }
+    if (a.crit) for (let i = 0; i < 4; i++) g.effects.spawn('crit', px + (a.vx * i) / 4, py + (a.vy * i) / 4, pz + (a.vz * i) / 4, -a.vx, -a.vy + 0.2, -a.vz);
+    a.xRot = lerpRotation(a.xRot, f(Math.atan2(a.vy, Math.hypot(a.vx, a.vz)) * RAD)); a.yRot = lerpRotation(a.yRot, f(Math.atan2(a.vx, a.vz) * RAD));
+    this.checkLeftOwner(a);
+    // AbstractArrow.stepMoveAndHit: up to the first block in the way, or whatever living thing comes before it
+    const hit = clipLine(w, b, info, px, py, pz, px + a.vx, py + a.vy, pz + a.vz), tx = hit ? hit.x : px + a.vx, ty = hit ? hit.y : py + a.vy, tz = hit ? hit.z : pz + a.vz;
+    const hits = this.findHitEntities(a, px, py, pz, tx, ty, tz);
+    if (hits.length) { a.x = hits[0].x; a.y = hits[0].y; a.z = hits[0].z; } else { a.x = tx; a.y = ty; a.z = tz; }
+    // Entity.applyEffectsFromBlocks: fire and lava on the way set it alight
+    this.ignite(a, px, py, pz);
+    if (!hits.length) { if (hit) this.onHitBlock(a, hit.bx, hit.by, hit.bz, hit.state); }
+    else for (const h of hits) { this.onHitEntity(a, h.t); if (a.dead) break; }
+    if (a.dead) return;
+    if (fluid !== 1) { a.vx *= f(0.99); a.vy *= f(0.99); a.vz *= f(0.99); }
+    if (!a.inGround) a.vy -= 0.05;
+    // Entity.baseTick
+    if (a.fireTicks > 0) a.fireTicks--;
+    if (a.y < -64 - 64) a.dead = true;
+  }
+  /** fire and lava in the cells an arrow crossed in this tick */
+  private ignite(a: Arrow, px: number, py: number, pz: number) {
+    const g = this.game, w = g.world;
+    for (const t of [0.5, 1]) {
+      const x = px + (a.x - px) * t, y = py + (a.y - py) * t, z = pz + (a.z - pz) * t;
+      if (this.fluidAt(x, y, z) === 2) { a.fireTicks = Math.max(a.fireTicks, 300); continue; }
+      const n = g.blocks.name(w.getState(Math.floor(x), Math.floor(y), Math.floor(z)));
+      if (n === 'fire' || n === 'soul_fire') a.fireTicks = Math.max(a.fireTicks, 160);
+    }
+  }
+  private ownerBox(o: Owner): number[] | null {
+    if (o === 'player') return this.game.survival.dead ? null : this.game.player.box();
+    return o && !o.removed ? o.box() : null;
+  }
+  /** Projectile.checkLeftOwner: the arrow's sweep for this tick, grown by a block, no longer touches whoever shot it */
+  private checkLeftOwner(a: Arrow) {
+    if (a.leftOwner) return;
+    const ob = this.ownerBox(a.owner); if (!ob) { a.leftOwner = true; return; }
+    const s = this.sweep(a);
+    a.leftOwner = !(s[0] < ob[3] && s[3] > ob[0] && s[1] < ob[4] && s[4] > ob[1] && s[2] < ob[5] && s[5] > ob[2]);
+  }
+  /** the box of an arrow stretched along its motion and inflated by one */
+  private sweep(a: Arrow): number[] {
+    const q = this.arrowBox(a);
+    return [Math.min(q[0], q[0] + a.vx) - 1, Math.min(q[1], q[1] + a.vy) - 1, Math.min(q[2], q[2] + a.vz) - 1, Math.max(q[3], q[3] + a.vx) + 1, Math.max(q[4], q[4] + a.vy) + 1, Math.max(q[5], q[5] + a.vz) + 1];
+  }
+  /** ProjectileUtil.getManyEntityHitResult: everything alive the flight path runs through (or near, after the first ticks), nearest first */
+  private findHitEntities(a: Arrow, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): { t: Target; x: number; y: number; z: number }[] {
+    const g = this.game, sv = g.survival, out: { t: Target; x: number; y: number; z: number; d: number }[] = [], s = this.sweep(a);
+    const dx = x1 - x0, dy = y1 - y0, dz = z1 - z0, margin = Math.max(0, Math.min(0.3, (a.tickCount - 2) / 20));
+    const test = (t: Target, bb: number[]) => {
+      if (!(s[0] < bb[3] && s[3] > bb[0] && s[1] < bb[4] && s[4] > bb[1] && s[2] < bb[5] && s[5] > bb[2])) return;
+      let k = clipBox(x0, y0, z0, dx, dy, dz, bb), hx = 0, hy = 0, hz = 0;
+      if (k >= 0) { hx = x0 + dx * k; hy = y0 + dy * k; hz = z0 + dz * k; }
+      else if (margin > 0) {
+        // a near miss counts when the gap to the box is open air
+        k = clipBox(x0, y0, z0, dx, dy, dz, [bb[0] - margin, bb[1] - margin, bb[2] - margin, bb[3] + margin, bb[4] + margin, bb[5] + margin]); if (k < 0) return;
+        hx = x0 + dx * k; hy = y0 + dy * k; hz = z0 + dz * k;
+        let cx = (bb[0] + bb[3]) / 2, cy = (bb[1] + bb[4]) / 2, cz = (bb[2] + bb[5]) / 2;
+        const wall = clipLine(g.world, g.blocks, g.info, hx, hy, hz, cx, cy, cz); if (wall) { cx = wall.x; cy = wall.y; cz = wall.z; }
+        if (clipBox(hx, hy, hz, cx - hx, cy - hy, cz - hz, bb) < 0) return;
+      } else return;
+      out.push({ t, x: hx, y: hy, z: hz, d: (t.x - x0) ** 2 + (t.y - y0) ** 2 + (t.z - z0) ** 2 });
+    };
+    // Projectile.canHitEntity: not the one who shot it, until the arrow has left them
+    for (const m of g.mobs.list) if (m.alive && !(m === a.owner && !a.leftOwner) && Math.abs(m.x - x0) < 8 && Math.abs(m.z - z0) < 8) test(m, m.box());
+    if (!sv.dead && !sv.spectator && !(a.owner === 'player' && !a.leftOwner)) test(g.mobs.world.player, g.player.box());
+    out.sort((p, q) => p.d - q.d);
+    return out;
+  }
+  /** AbstractArrow.onHitEntity */
+  private onHitEntity(a: Arrow, t: Target) {
+    const g = this.game, sv = g.survival, pow = Math.hypot(a.vx, a.vy, a.vz);
+    let damage = Math.ceil(Math.min(Math.max(pow * a.baseDamage, 0), 2147483647));
+    // a critical arrow adds up to half as much again, and two
+    if (a.crit) damage = Math.min(Math.floor(Math.random() * (Math.trunc(damage / 2) + 2)) + damage, 2147483647);
+    const src: HurtSource = { by: this.target(a.owner), x: a.x, y: a.y, z: a.z, mx: a.vx, mz: a.vz };
+    const mob = t.isPlayer ? null : (t as Mob), fireBefore = mob ? mob.fireTicks : sv.fireTicks;
+    // a burning arrow sets what it hits alight for five seconds
+    if (a.fireTicks > 0) { if (mob) mob.fireTicks = Math.max(mob.fireTicks, 100); else sv.fireTicks = Math.max(sv.fireTicks, sv.invulnerable ? 1 : 100); }
+    if (mob ? mob.hurt('arrow', damage, src) : sv.hurt('arrow', damage, src)) {
+      g.sounds.play('entity.arrow.hit', 1, 1.2 / (Math.random() * 0.2 + 0.9), [a.x, a.y, a.z]);
+      a.dead = true;
+      return;
+    }
+    // it did no harm (a shield, a creative player, the moment after another blow): it bounces off (ProjectileDeflection.REVERSE)
+    if (mob) mob.fireTicks = fireBefore; else sv.fireTicks = fireBefore;
+    const rot = 170 + Math.random() * 20;
+    a.vx *= -0.1; a.vy *= -0.1; a.vz *= -0.1; a.yRot += rot; a.yRotO += rot;
+    if (a.vx * a.vx + a.vy * a.vy + a.vz * a.vz < 1.0e-7) { if (a.pickup === 1) sv.entities.spawn(a.x, a.y + 0.1, a.z, { id: a.item, count: 1 }); a.dead = true; }
+  }
+  /** AbstractArrow.onHitBlock: the arrow sticks a little short of the block, quivering */
+  private onHitBlock(a: Arrow, bx: number, by: number, bz: number, state: number) {
+    const g = this.game;
+    a.lastState = state;
+    // TntBlock.onProjectileHit: a burning arrow lights it (a mob's arrow only where mobs may change the world)
+    if (a.fireTicks > 0 && g.blocks.name(state) === 'tnt' && (a.owner === null || a.owner === 'player' || g.rules.mobGriefing) && this.prime(bx, by, bz, a.owner)) g.sim.setBlock(bx, by, bz, 0, 3);
+    const back = f(0.05);
+    a.x -= Math.sign(a.vx) * back; a.y -= Math.sign(a.vy) * back; a.z -= Math.sign(a.vz) * back;
+    a.vx = a.vy = a.vz = 0;
+    g.sounds.play('entity.arrow.hit', 1, 1.2 / (Math.random() * 0.2 + 0.9), [a.x, a.y, a.z]);
+    a.inGround = true; a.shake = 7; a.crit = false;
+  }
+  /** AbstractArrow.playerTouch: an arrow at rest goes back into the inventory of whoever walks over it */
+  private pickUp() {
+    const g = this.game, sv = g.survival, p = g.player;
+    if (sv.dead || sv.spectator) return;
+    const b = p.box(), q = [b[0] - 1, b[1] - 0.5, b[2] - 1, b[3] + 1, b[4] + 0.5, b[5] + 1];
+    for (const a of this.arrows) {
+      if (a.dead || !a.inGround || a.shake > 0 || a.pickup === 0) continue;
+      const ab = this.arrowBox(a);
+      if (!(ab[0] < q[3] && ab[3] > q[0] && ab[1] < q[4] && ab[4] > q[1] && ab[2] < q[5] && ab[5] > q[2])) continue;
+      if (a.pickup === 2 ? !sv.creative : !sv.inv.add({ id: a.item, count: 1 })) continue;
+      g.sounds.play('entity.item.pickup', 0.2, (Math.random() - Math.random()) * 1.4 + 2.0, [a.x, a.y, a.z]);
+      a.dead = true;
+    }
+  }
+
+  // ---------------- primed TNT
+  /**
+   * TntBlock.prime: the block at a position becomes a primed TNT entity that hops off in a random direction.
+   * False when the game rule tnt_explodes forbids it. `fuse` in ticks (80, or the short fuse of a chain reaction).
+   */
+  prime(bx: number, by: number, bz: number, owner: Owner, fuse = 80, sound = true): boolean {
+    const g = this.game; if (!g.rules.tntExplodes) return false;
+    const rot = Math.random() * f(Math.PI * 2), x = bx + 0.5, z = bz + 0.5;
+    this.tnt.push({ id: this.nextId++, x, y: by, z, ox: x, oy: by, oz: z, vx: -Math.sin(rot) * 0.02, vy: f(0.2), vz: -Math.cos(rot) * 0.02, fuse, owner, onGround: false, dead: false });
+    if (sound) g.sounds.play('entity.tnt.primed', 1, 1, [x, by, z]);
+    return true;
+  }
+  private tickTnt(t: PrimedTnt) {
+    const g = this.game, W = 0.49;
+    if (!g.world.isLoaded(Math.floor(t.x), Math.floor(t.z))) return;
+    t.ox = t.x; t.oy = t.y; t.oz = t.z;
+    t.vy -= 0.04;
+    // Entity.move for a 0.98 cube
+    const m = g.sim.collideBox([t.x - W, t.y, t.z - W, t.x + W, t.y + 0.98, t.z + W], t.vx, t.vy, t.vz);
+    const hx = Math.abs(m[0] - t.vx) > 1.0e-9, hy = Math.abs(m[1] - t.vy) > 1.0e-9, hz = Math.abs(m[2] - t.vz) > 1.0e-9;
+    t.x += m[0]; t.y += m[1]; t.z += m[2];
+    t.onGround = hy && t.vy < 0;
+    if (hx) t.vx = 0; if (hz) t.vz = 0; if (hy) t.vy = 0;
+    t.vx *= f(0.98); t.vy *= f(0.98); t.vz *= f(0.98);
+    if (t.onGround) { t.vx *= 0.7; t.vy *= -0.5; t.vz *= 0.7; }
+    if (--t.fuse <= 0) {
+      t.dead = true;
+      // PrimedTnt.explode: power 4, from a sixteenth of the way up
+      if (g.rules.tntExplodes) g.mobs.explode({ x: t.x, y: t.y + 0.98 * 0.0625, z: t.z, radius: 4, kind: 'tnt', owner: this.target(t.owner), tnt: t });
+    } else {
+      g.effects.spawn('smoke', t.x, t.y + 0.5, t.z, 0, 0, 0);
+      if (t.y < -64 - 64) t.dead = true;
+    }
+  }
+
+  // ---------------- tick
+  tick() {
+    if (this.arrows.length) {
+      for (const a of this.arrows) if (!a.dead) this.tickArrow(a);
+      this.pickUp();
+      if (this.arrows.some((a) => a.dead)) this.arrows = this.arrows.filter((a) => !a.dead);
+    }
+    if (this.tnt.length) {
+      // a fuse lit in this tick (a chain reaction) starts to burn in the next one
+      const n = this.tnt.length;
+      for (let i = 0; i < n; i++) { const t = this.tnt[i]; if (!t.dead) this.tickTnt(t); }
+      if (this.tnt.some((t) => t.dead)) this.tnt = this.tnt.filter((t) => !t.dead);
+    }
+  }
+  /** a mob that is gone no longer owns anything (its arrows can hit anybody from then on) */
+  forget(m: Mob) { for (const a of this.arrows) if (a.owner === m) { a.owner = null; a.leftOwner = true; } for (const t of this.tnt) if (t.owner === m) t.owner = null; }
+  save(): unknown {
+    return {
+      a: this.arrows.filter((a) => !a.dead).map((a) => ({ p: [a.x, a.y, a.z], v: [a.vx, a.vy, a.vz], r: [a.yRot, a.xRot], g: a.inGround, l: a.life, d: a.baseDamage, c: a.crit, k: a.pickup, i: a.item, f: a.fireTicks, s: a.lastState, o: a.owner === 'player' ? 1 : 0 })),
+      t: this.tnt.filter((t) => !t.dead).map((t) => ({ p: [t.x, t.y, t.z], v: [t.vx, t.vy, t.vz], f: t.fuse, o: t.owner === 'player' ? 1 : 0 })),
+    };
+  }
+  load(o: any) {
+    this.clear(); if (!o || typeof o !== 'object') return;
+    for (const s of Array.isArray(o.a) ? o.a : []) {
+      if (!Array.isArray(s.p) || !Array.isArray(s.v)) continue;
+      const a = this.newArrow(s.p[0], s.p[1], s.p[2], s.o ? 'player' : null, typeof s.i === 'string' ? s.i : 'arrow', s.k ?? 0);
+      a.vx = s.v[0]; a.vy = s.v[1]; a.vz = s.v[2]; a.yRot = a.yRotO = s.r?.[0] ?? 0; a.xRot = a.xRotO = s.r?.[1] ?? 0; a.inGround = !!s.g; a.life = s.l ?? 0; a.baseDamage = s.d ?? 2; a.crit = !!s.c; a.fireTicks = s.f ?? 0; a.lastState = s.s ?? 0;
+      a.leftOwner = true; a.tickCount = 20;
+    }
+    for (const s of Array.isArray(o.t) ? o.t : []) {
+      if (!Array.isArray(s.p) || !Array.isArray(s.v)) continue;
+      this.tnt.push({ id: this.nextId++, x: s.p[0], y: s.p[1], z: s.p[2], ox: s.p[0], oy: s.p[1], oz: s.p[2], vx: s.v[0], vy: s.v[1], vz: s.v[2], fuse: s.f ?? 80, owner: s.o ? 'player' : null, onGround: false, dead: false });
+    }
+  }
+}

@@ -4,9 +4,12 @@ import { Screen, LEFT, RIGHT } from './ui';
 import type { Game, ItemStack } from '../engine/game';
 import { Menu, Slot, InventoryMenu, CraftingMenu, ChestMenu, FurnaceMenu, type ClickType } from '../game/menu';
 import { keyName, mouseName } from '../engine/keys';
+import type { AttributeModifier } from '../shared/itemdata';
 
 /** AbstractContainerScreen.getContainerClickButton: the left button clicks with 0, the right one with 1 */
 const clickButton = (button: number) => (button === LEFT ? 0 : button === RIGHT ? 1 : button + 1);
+// EquipmentSlotGroup in the order the tooltip goes through them
+const SLOT_GROUPS = ['any', 'mainhand', 'offhand', 'hand', 'feet', 'legs', 'chest', 'head', 'armor', 'body', 'saddle'];
 const RARITY: Record<string, string> = { common: '\u00a7f', uncommon: '\u00a7e', rare: '\u00a7b', epic: '\u00a7d' };
 
 export abstract class ContainerScreen extends Screen {
@@ -164,6 +167,23 @@ export abstract class ContainerScreen extends Screen {
   /** Screen.getTooltipFromItem: the name in the colour of its rarity; with F3 + H also the durability and the item's id */
   protected itemTooltip(st: ItemStack, _slot: Slot | null = null): string[] {
     const g = this.game, lines = [(RARITY[g.itemData.get(st.id, 'rarity') ?? 'common'] ?? '') + g.itemName(st.id)];
+    // ItemStack.addAttributeTooltips: what the item changes about its bearer, by the place it has to be in. A weapon's
+    // damage and speed are shown together with the player's own (one point of damage, four swings a second).
+    const mods = g.itemData.get(st.id, 'attribute_modifiers'), a = g.uiAssets, fmt = (v: number) => String(Math.round(v * 100) / 100);
+    if (Array.isArray(mods)) for (const group of SLOT_GROUPS) {
+      let first = true;
+      for (const m of mods as (AttributeModifier & { id?: string })[]) {
+        if ((m.slot ?? 'any') !== group) continue;
+        if (first) { lines.push('', '\u00a77' + a.tr('item.modifiers.' + group)); first = false; }
+        let amount = m.amount, withBase = false;
+        if (m.id === 'base_attack_damage') { amount += 1; withBase = true; } else if (m.id === 'base_attack_speed') { amount += 4; withBase = true; }
+        const op = m.operation === 'add_multiplied_base' ? 1 : m.operation === 'add_multiplied_total' ? 2 : 0;
+        const shown = op ? amount * 100 : m.type === 'knockback_resistance' ? amount * 10 : amount, name = a.tr('attribute.name.' + m.type);
+        if (withBase) lines.push(' \u00a72' + a.tr('attribute.modifier.equals.' + op, fmt(shown), name));
+        else if (amount > 0) lines.push('\u00a79' + a.tr('attribute.modifier.plus.' + op, fmt(shown), name));
+        else if (amount < 0) lines.push('\u00a7c' + a.tr('attribute.modifier.take.' + op, fmt(-shown), name));
+      }
+    }
     if (g.options.advancedItemTooltips) {
       const max = g.itemData.get(st.id, 'max_damage') ?? 0;
       if (st.damage && max > 0) lines.push(g.uiAssets.tr('item.durability', max - st.damage, max));
