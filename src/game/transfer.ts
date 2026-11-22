@@ -1,6 +1,7 @@
 // Items on the move between containers and out into the world: hoppers (HopperBlockEntity), droppers and dispensers
 // (DispenserBlock.dispenseFrom with the dispense behaviours), and what a comparator reads from a container
 // (AbstractContainerMenu.getRedstoneSignalFromContainer).
+import { FISH_BUCKETS } from './mobs/aquatic';
 import type { Game } from '../engine/game';
 import type { BlockEntity } from './blockentity';
 import { CART_TYPES, CART_HALF, CART_HEIGHT, type Cart, type CartType } from './carts';
@@ -325,8 +326,10 @@ export class Transfer {
       if (!g.projectiles.prime(tx, ty, tz, null)) return 0;
       stack.count--; return 1;
     }
-    if (id === 'water_bucket' || id === 'lava_bucket') {
-      if (!g.itemUse.pourAt(id === 'water_bucket' ? 1 : 2, tx, ty, tz)) return null;
+    if (id === 'water_bucket' || id === 'lava_bucket' || FISH_BUCKETS[id]) {
+      if (!g.itemUse.pourAt(id === 'lava_bucket' ? 2 : 1, tx, ty, tz)) return null;
+      // MobBucketItem.checkExtraContent: the fish swims out into the water
+      if (FISH_BUCKETS[id]) g.itemUse.releaseFish(stack, tx, ty, tz);
       leave('bucket'); return 1;
     }
     if (id === 'bucket') {

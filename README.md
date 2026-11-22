@@ -179,6 +179,13 @@ Ported from the game code and data, checked with small test worlds and by eye:
   stone and calling their friends, phantoms after three sleepless nights, and witches (they throw splash
   potions of slowness, poison, weakness and harming, drink water breathing, fire resistance, healing and
   swiftness, and shrug off most magic)
+- water life: squid and glow squid (they push themselves along with their tentacles, flee and squirt ink when hurt;
+  glow squid shine and sparkle in deep dark water and go dull for a while when hit), cod, salmon in three sizes,
+  tropical fish in their 22 common looks and thousands of rare ones, and pufferfish that blow themselves up when
+  something comes near and sting. Fish swim in schools that follow a leader, flee from you, flop about and
+  suffocate on land, and spawn in the waters the game puts them in. A water bucket scoops a fish up and pours it
+  out again with its size and colours (dispensers pour them too). Swimming mobs path find through water as in the
+  game
 - status effects: the game's 30-odd effects with their own rules (poison, wither, regeneration, absorption,
   resistance, speed, slowness, jump boost, levitation, slow falling, haste, mining fatigue, strength,
   weakness, water breathing, fire resistance, health boost and the rest), the `/effect` command, effect icons
@@ -292,8 +299,8 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 
 ## Not there yet
 
-- the other mobs: villagers, golems, horses, wolves, foxes, fish and the rest of the animals. Where the
-  game would spawn one of those, nothing appears
+- the other mobs: villagers, golems, horses, wolves, foxes, dolphins, axolotls and the rest of the animals.
+  Where the game would spawn one of those, nothing appears
 - the rest of combat: crossbows, tridents, maces and spears as weapons of their own (they hit like plain
   melee weapons), tipped and spectral arrow effects, arrows sticking out of bodies, totems, enchantments,
   drinking and throwing potions yourself. Mobs do not wear armour and zombies with a spear do not charge

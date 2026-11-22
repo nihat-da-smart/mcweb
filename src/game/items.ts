@@ -1,7 +1,8 @@
 // Item stacks and the player inventory (ItemStack, Inventory).
 import type { ItemData } from '../shared/itemdata';
 
-export interface ItemStack { id: string; count: number; /** the damage component of tools and armour */ damage?: number; /** the potion_contents component: the potion's id */ potion?: string; }
+export interface ItemStack { id: string; count: number; /** the damage component of tools and armour */ damage?: number; /** the potion_contents component: the potion's id */ potion?: string;
+  /** what a mob bucket holds (bucket_entity_data and the variant components): health and look of the fish */ mob?: Record<string, any>; }
 export interface GameData {
   itemTags: Record<string, string[]>; loot: Record<string, any>; predicates: Record<string, any>; recipes: Record<string, any>;
   /** block_transformer data: what hoes, shovels and axes do to blocks */ transformers?: Record<string, any[]>;
@@ -17,8 +18,8 @@ export class Items {
   maxDamage(id: string): number { return this.data.get(id, 'max_damage') ?? 0; }
   damageable(s: ItemStack): boolean { return this.maxDamage(s.id) > 0 && !this.data.has(s.id, 'unbreakable'); }
   /** ItemStack.isSameItemSameComponents */
-  same(a: ItemStack | null, b: ItemStack | null): boolean { return !!a && !!b && a.id === b.id && (a.damage ?? 0) === (b.damage ?? 0) && a.potion === b.potion; }
-  copy(s: ItemStack, count = s.count): ItemStack { const c: ItemStack = { id: s.id, count }; if (s.damage) c.damage = s.damage; if (s.potion) c.potion = s.potion; return c; }
+  same(a: ItemStack | null, b: ItemStack | null): boolean { return !!a && !!b && a.id === b.id && (a.damage ?? 0) === (b.damage ?? 0) && a.potion === b.potion && JSON.stringify(a.mob) === JSON.stringify(b.mob); }
+  copy(s: ItemStack, count = s.count): ItemStack { const c: ItemStack = { id: s.id, count }; if (s.damage) c.damage = s.damage; if (s.potion) c.potion = s.potion; if (s.mob) c.mob = { ...s.mob }; return c; }
   inTag(id: string, tag: string): boolean {
     tag = tag.replace(/^#/, '').replace(/^minecraft:/, '');
     let set = this.tagSets.get(tag);
@@ -84,5 +85,5 @@ export class Inventory {
   tick() { for (let i = 0; i < this.popTime.length; i++) if (this.popTime[i] > 0) this.popTime[i]--; }
   clear() { this.items.fill(null); }
   toJSON() { return this.items; }
-  load(list: unknown) { this.items.fill(null); if (Array.isArray(list)) for (let i = 0; i < Math.min(list.length, Inventory.SIZE); i++) { const s = list[i]; if (s && typeof s.id === 'string' && s.count > 0) this.items[i] = { id: s.id, count: s.count, ...(s.damage ? { damage: s.damage } : {}) }; } }
+  load(list: unknown) { this.items.fill(null); if (Array.isArray(list)) for (let i = 0; i < Math.min(list.length, Inventory.SIZE); i++) { const s = list[i]; if (s && typeof s.id === 'string' && s.count > 0) this.items[i] = { id: s.id, count: s.count, ...(s.damage ? { damage: s.damage } : {}), ...(typeof s.potion === 'string' ? { potion: s.potion } : {}), ...(s.mob && typeof s.mob === 'object' ? { mob: s.mob } : {}) }; } }
 }

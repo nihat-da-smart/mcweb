@@ -16,6 +16,8 @@ export const F = {
   PATH_LAND: 1 << 27,
   /** BlockState.isValidSpawn for an ordinary mob: a sturdy top that is not too bright, minus leaves, glass, ice and the like */
   VALID_SPAWN: 1 << 28,
+  /** BlockState.isPathfindable(WATER): swimming mobs can pass (water, waterlogged blocks that let them) */
+  PATH_WATER: 1 << 29,
 };
 export const DIRS = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]] as const; // down up north south west east
 export const OPP = [1, 0, 3, 2, 5, 4];

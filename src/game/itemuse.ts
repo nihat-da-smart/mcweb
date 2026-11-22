@@ -1,4 +1,5 @@
 // Items used on blocks and in the air: the data driven block transformers of hoes, shovels and axes, bone meal, buckets.
+import { FISH_BUCKETS } from './mobs/aquatic';
 import type { Game, Hit } from '../engine/game';
 import { F } from '../shared/stateinfo';
 import type { ItemStack } from './items';
@@ -185,10 +186,22 @@ export class ItemUse {
     if (--held.count <= 0) { inv.items[inv.heldSlot] = { id: result, count: 1 }; return; }
     const r: ItemStack = { id: result, count: 1 }; inv.add(r); if (r.count > 0) sv.throwItem(r);
   }
+  /** MobBucketItem.spawn: the fish of a bucket keeps its health and look, never despawns, and says hello */
+  releaseFish(stack: ItemStack, x: number, y: number, z: number) {
+    const type = FISH_BUCKETS[stack.id]; if (!type) return;
+    const m = this.game.mobs.spawn(type, x + 0.5, y, z + 0.5); if (!m) return;
+    const d = stack.mob ?? {};
+    if (typeof d.health === 'number') m.health = Math.min(d.health, m.maxHealth);
+    for (const k of ['variant', 'pattern', 'base', 'patternColor']) if (d[k] !== undefined) m.data[k] = d[k];
+    m.data.persistent = true; m.data.fromBucket = true;
+    m.playSound(m.soundOf('ambient'));
+  }
   /** BucketItem.use: scoop up a source block, or pour the bucket out. 1 when something happened. */
   use(): number {
     const g = this.game, sv = g.survival, held = sv.inv.held; if (!held) return 0;
-    const fluid = held.id === 'water_bucket' ? 1 : held.id === 'lava_bucket' ? 2 : held.id === 'bucket' ? 0 : -1;
+    // MobBucketItem: a bucket of fish pours its water and lets the fish out into it
+    const fish = FISH_BUCKETS[held.id];
+    const fluid = held.id === 'water_bucket' || fish ? 1 : held.id === 'lava_bucket' ? 2 : held.id === 'bucket' ? 0 : -1;
     // SpawnEggItem.use: aimed at the surface of a liquid, the mob appears in it
     const egg = fluid < 0 ? this.eggType(held) : null;
     if (egg && sv.mayBuild) {
@@ -212,6 +225,7 @@ export class ItemUse {
       return 1;
     }
     // emptyContents: into the clicked block when it can hold water, else next to the clicked face
+    let pouredAt: number[] | null = null;
     const pour = (x: number, y: number, z: number, direct: boolean): boolean => {
       const s = at(x, y, z), air = (info.flags[s] & F.AIR) !== 0, replace = (info.flags[s] & F.REPLACEABLE) !== 0 || !(info.flags[s] & F.SOLID);
       const container = fluid === 1 && b.hasProp(s, 'waterlogged') && b.get(s, 'waterlogged') === 'false' && !(info.isA(b.name(s), 'SlabBlock') && b.get(s, 'type') === 'double');
@@ -221,13 +235,16 @@ export class ItemUse {
         if (replace && !air && !(info.flags[s] & F.LIQUID)) sim.destroyBlock(x, y, z, true);
         if (!sim.setBlock(x, y, z, b.id(fluid === 1 ? 'water' : 'lava'), 11) && (info.fluid[at(x, y, z)] & 4) === 0) return false;
       }
-      g.sounds.play(fluid === 1 ? 'item.bucket.empty' : 'item.bucket.empty_lava', 1, 1, [x + 0.5, y + 0.5, z + 0.5]);
+      g.sounds.play(fish ? 'item.bucket.empty_fish' : fluid === 1 ? 'item.bucket.empty' : 'item.bucket.empty_lava', 1, 1, [x + 0.5, y + 0.5, z + 0.5]);
+      pouredAt = [x, y, z];
       return true;
     };
     const clicked = at(h.x, h.y, h.z), inClicked = fluid === 1 && b.hasProp(clicked, 'waterlogged');
     const ok = inClicked ? pour(h.x, h.y, h.z, true) : pour(h.x + DX[h.face], h.y + DY[h.face], h.z + DZ[h.face], true);
     if (!ok) return 0;
-    this.swapBucket('bucket');
+    if (fish && pouredAt) { const at = pouredAt as number[]; this.releaseFish(held, at[0], at[1], at[2]); }
+    // BucketItem.getEmptySuccessItem: an empty bucket back, except in creative where the full one stays
+    if (!sv.creative) this.swapBucket('bucket');
     return 1;
   }
 }

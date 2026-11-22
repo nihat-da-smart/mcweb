@@ -1,5 +1,6 @@
 // All mobs of the world: ticking, spawning at chunk generation (NaturalSpawner.spawnMobsForChunkGeneration), the player's
 // attacks and interactions, saving. Mobs in chunks that are not loaded stay in the list and simply wait.
+import { FISH_BUCKETS } from './aquatic';
 import type { Game } from '../../engine/game';
 import { parseSeed } from '../../engine/game';
 import { F } from '../../shared/stateinfo';
@@ -164,13 +165,13 @@ export class Mobs {
     const w = this.game.world, name = (w.biomeNames[w.biomeQuart(x >> 2, y >> 2, z >> 2)] ?? '').replace('minecraft:', '');
     return this.coldBiomes.has(name) ? 'cold' : this.warmBiomes.has(name) ? 'warm' : 'temperate';
   }
-  spawn(type: string, x: number, y: number, z: number, baby = false, yRot = Math.random() * 360): Mob | null {
+  spawn(type: string, x: number, y: number, z: number, baby = false, yRot = Math.random() * 360, group?: Record<string, any>): Mob | null {
     const def = this.defs[type]; if (!def) return null;
     const m = this.make(def); m.setPos(x, y, z); m.setRot(yRot);
     if (baby) m.age = -24000;
     // Mob.finalizeSpawn
     def.equip?.(m);
-    def.finalize?.(m, this.biomeAt(Math.floor(x), Math.floor(y), Math.floor(z)));
+    def.finalize?.(m, this.biomeAt(Math.floor(x), Math.floor(y), Math.floor(z)), group);
     if (type !== 'pig' && type !== 'cow' && type !== 'chicken' && type !== 'sheep') { this.list.push(m); return m; }
     const climate = this.climate(Math.floor(x), Math.floor(y), Math.floor(z));
     if (type === 'sheep') {
@@ -343,6 +344,8 @@ export class Mobs {
     let cluster = 0;
     for (let group = 0; group < 3; group++) {
       let x = sx, z = sz, pick: any = null, md: MobDef | undefined, max = Math.ceil(Math.random() * 4), members = 0, babies = false;
+      // the SpawnGroupData of this group (the leader of a school of fish, the look of tropical fish)
+      const group: Record<string, any> = {};
       for (let ll = 0; ll < max; ll++) {
         x += ri(6) - ri(6); z += ri(6) - ri(6);
         const xx = x + 0.5, zz = z + 0.5, dist = (xx - p.x) ** 2 + (sy - p.y) ** 2 + (zz - p.z) ** 2;
@@ -372,12 +375,13 @@ export class Mobs {
         if (md.placement !== 'water') for (let bx = Math.floor(box[0]); bx <= Math.floor(box[3]) && !blocked; bx++) for (let by = Math.floor(box[1]); by <= Math.floor(box[4]) && !blocked; by++) for (let bz = Math.floor(box[2]); bz <= Math.floor(box[5]); bz++) if (info.fluid[w.getState(bx, by, bz)] & 3) { blocked = true; break; }
         for (const o of this.list) { if (blocked) break; if (!o.alive) continue; const ob = o.box(); if (box[0] < ob[3] && box[3] > ob[0] && box[1] < ob[4] && box[4] > ob[1] && box[2] < ob[5] && box[5] > ob[2]) blocked = true; }
         if (blocked) continue;
-        const m = this.spawn(md.type, xx, sy, zz, md.family === 'zombie' || md.type === 'zombie' ? babies : !md.monster && members > 0 && Math.random() <= 0.05);
+        const m = this.spawn(md.type, xx, sy, zz, md.family === 'zombie' || md.type === 'zombie' ? babies : !md.monster && md.ageable !== false && members > 0 && Math.random() <= 0.05, undefined, group);
         // PathfinderMob.checkSpawnRules: the spot must suit it (dark for monsters)
         if (m && m.walkTargetValue(x, sy, z) < 0) { this.list.pop(); continue; }
         cluster++; members++; this.counts[cat]++;
-        // Mob.getMaxSpawnClusterSize
-        if (cluster >= 4) return;
+        // Mob.getMaxSpawnClusterSize, Mob.isMaxGroupSizeReached
+        if (cluster >= (md.maxCluster ?? 4)) return;
+        if (m && md.groupReached?.(m, members)) break;
       }
     }
   }
@@ -414,6 +418,7 @@ export class Mobs {
       seeSky: (dx, dy, dz) => this.world.canSeeSky(x + dx, y + dy, z + dz),
       light: (dx, dy, dz) => { const l = w.getLight(x + dx, y + dy, z + dz); return l < 0 ? 15 : Math.max(l >> 4, l & 15); },
       tag: (dx, dy, dz, tag) => (tags['minecraft:' + tag] ?? []).includes('minecraft:' + b.name(w.getState(x + dx, y + dy, z + dz))),
+      biomeTag: (tag) => (g.worldgen.biomeTags['minecraft:' + tag] ?? []).includes('minecraft:' + this.biomeAt(x, y, z)),
       rnd: (n) => Math.floor(Math.random() * n),
     });
   }
@@ -630,6 +635,16 @@ export class Mobs {
     if (m.def.type === 'cow' && held?.id === 'bucket' && !m.baby) {
       g.sounds.play('entity.cow.milk', 1, 1, [m.x, m.y, m.z]);
       if (!sv.creative) { sv.consumeHeld(); const milk: ItemStack = { id: 'milk_bucket', count: 1 }; if (!sv.inv.held) sv.inv.items[sv.inv.heldSlot] = milk; else if (!sv.inv.add(milk)) sv.throwItem(milk); }
+      return true;
+    }
+    // Bucketable.bucketMobPickup: a water bucket scoops up a fish, with its health and look (ItemUtils.createFilledResult)
+    const bucket = held?.id === 'water_bucket' && m.alive ? Object.keys(FISH_BUCKETS).find((k) => FISH_BUCKETS[k] === m.def.type) : undefined;
+    if (bucket) {
+      m.playSound('item.bucket.fill_fish', 1, 1);
+      const d = m.data, st: ItemStack = { id: bucket, count: 1, mob: { health: m.health, ...(d.variant ? { variant: d.variant } : {}), ...(d.pattern ? { pattern: d.pattern, base: d.base, patternColor: d.patternColor } : {}) } };
+      if (sv.creative) { if (!sv.inv.items.some((s) => s && s.id === bucket)) sv.inv.add(st); }
+      else { sv.consumeHeld(); if (!sv.inv.held) sv.inv.items[sv.inv.heldSlot] = st; else if (!sv.inv.add(st)) sv.throwItem(st); }
+      m.removed = true;
       return true;
     }
     // Mob.checkAndHandleImportantInteractions: its own spawn egg makes a young one (of the kinds that have young)

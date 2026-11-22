@@ -44,6 +44,24 @@ export function witch(root: ModelPart, c: AnimCtx) {
   if (c.m.hand) { nose.x = 0; nose.y = 1; nose.z = -1.5; nose.xRot = -0.9; }
 }
 
+/** SquidModel.setupAnim: all eight tentacles at the angle of the stroke */
+export function squid(root: ModelPart, c: AnimCtx) {
+  const s = c.m as any, a = s.oldTentacleAngle + (s.tentacleAngle - s.oldTentacleAngle) * c.partial;
+  for (let i = 0; i < 8; i++) { const t = kid(root, 'tentacle' + i); if (t) t.xRot = a; }
+}
+/** CodModel, SalmonModel, TropicalFish*Model and Pufferfish*Model.setupAnim: the tail beats (harder on land), the fins paddle */
+export function fish(root: ModelPart, c: AnimCtx) {
+  const m = c.m, t = m.def.type, age = c.age, w = m.inWater;
+  if (t === 'pufferfish') {
+    const big = (m.data.puff ?? 0) > 0, r = kid(root, big ? 'right_blue_fin' : 'right_fin'), l = kid(root, big ? 'left_blue_fin' : 'left_fin');
+    if (r) r.zRot = -0.2 + 0.4 * Math.sin(age * 0.2); if (l) l.zRot = 0.2 - 0.4 * Math.sin(age * 0.2);
+    return;
+  }
+  if (t === 'salmon') { const b = kid(root, 'body_back'); if (b) b.yRot = -(w ? 1 : 1.3) * 0.25 * Math.sin((w ? 1 : 1.7) * 0.6 * age); return; }
+  const tail = kid(root, t === 'cod' ? 'tail_fin' : 'tail');
+  if (tail) tail.yRot = -(w ? 1 : 1.5) * 0.45 * Math.sin(0.6 * age);
+}
+
 /** EndermanModel.setupAnim: half the swing of a humanoid, at most 0.4; the arms come forward to carry a block; the screaming jaw */
 export function enderman(root: ModelPart, c: AnimCtx) {
   humanoid(root, c);

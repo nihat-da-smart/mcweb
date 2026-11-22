@@ -106,6 +106,8 @@ export interface SpawnCheck {
   seeSky(dx: number, dy: number, dz: number): boolean; light(dx: number, dy: number, dz: number): number;
   /** a block tag holds the block at an offset */
   tag(dx: number, dy: number, dz: number, tag: string): boolean;
+  /** a biome tag holds the biome of the spot */
+  biomeTag(tag: string): boolean;
   rnd(n: number): number;
 }
 export interface MobDef {
@@ -146,8 +148,18 @@ export interface MobDef {
   placement?: 'ground' | 'water' | 'any';
   /** its own spawn rules (SpawnPlacements predicate) instead of the monster or animal ones */
   spawnRule?(c: SpawnCheck): boolean;
-  /** Mob.finalizeSpawn after the equipment: the look it takes from where it appears */
-  finalize?(mob: Mob, biome: string): void;
+  /** Mob.finalizeSpawn after the equipment: the look it takes from where it appears; `group` is the SpawnGroupData shared by a spawn group */
+  finalize?(mob: Mob, biome: string, group?: Record<string, any>): void;
+  /** WaterAnimal and AgeableWaterCreature: air runs out on land, the current does not push it, any spot is as good as another */
+  waterAnimal?: boolean;
+  /** not an AgeableMob: never spawns as a baby */
+  ageable?: boolean;
+  /** Mob.getMaxSpawnClusterSize (4 when unset); AbstractSchoolingFish: it schools */
+  maxCluster?: number; school?: boolean;
+  /** Mob.isMaxGroupSizeReached: no more of its spawn group after this one */
+  groupReached?(mob: Mob, count: number): boolean;
+  /** Entity.getSwimSound (entity.generic.swim when unset); quiet: MovementEmission.EVENTS, no step or swim sounds */
+  swimSound?: string; quiet?: boolean;
   /** the kind whose model code and look it shares in the renderer (husks and drowned are zombies) */
   family?: string;
   /** Zombie.convertsInWater: after half a minute with its eyes under water it shakes, and fifteen seconds later becomes this */
@@ -289,6 +301,8 @@ export class Mob implements PathMob, Target {
     const l = w.getLight(x, y, z), raw = l < 0 ? 15 : Math.max(l & 15, (l >> 4) - w.skyDarken()), v = raw / 15, cost = v / (4 - 3 * v) - 0.5;
     // Monster.getWalkTargetValue: the darker the better
     if (this.def.monster) return -cost;
+    // PathfinderMob.getWalkTargetValue: water animals have no preference
+    if (this.def.waterAnimal) return 0;
     return w.blocks.name(w.getState(x, y - 1, z)) === 'grass_block' ? 10 : cost;
   }
   playSound(name: string | undefined, volume = this.def.soundVolume ?? 1, pitch = this.voicePitch()) { this.world.sound(name, this.x, this.y, this.z, volume, pitch); }
@@ -313,7 +327,7 @@ export class Mob implements PathMob, Target {
     }
     this.waterHeight = wh; this.lavaHeight = lh; this.inWater = wh > 0; this.inLava = lh > 0; this.eyeInWater = eyeW;
     if (this.inWater) { this.fallDistance = 0; this.fireTicks = 0; }
-    if (count && fx * fx + fy * fy + fz * fz >= 1.0e-5) {
+    if (count && fx * fx + fy * fy + fz * fz >= 1.0e-5 && !this.def.waterAnimal) {
       let ix = (fx / count) * 0.014, iy = (fy / count) * 0.014, iz = (fz / count) * 0.014; const l = Math.hypot(ix, iy, iz);
       if (Math.abs(this.vx) < 0.003 && Math.abs(this.vz) < 0.003 && l < 0.0045) { ix = (ix / l) * 0.0045; iy = (iy / l) * 0.0045; iz = (iz / l) * 0.0045; }
       this.vx += ix; this.vy += iy; this.vz += iz;
@@ -357,7 +371,9 @@ export class Mob implements PathMob, Target {
     if (this.moveDist > this.nextStep) {
       this.nextStep = Math.trunc(this.moveDist) + 1;
       const on = w.getState(Math.floor(this.x), Math.floor(this.y - 0.2), Math.floor(this.z));
-      if (this.onGround && !this.inWater && on !== 0) {
+      // Entity.waterSwimSound: swimming makes a sound of its own
+      if (!this.onGround && this.inWater && on !== 0 && !this.def.quiet) this.playSound(this.def.swimSound ?? 'entity.generic.swim', Math.min(1, Math.sqrt(this.vx * this.vx * 0.2 + this.vy * this.vy + this.vz * this.vz * 0.2) * 0.35), 1 + (this.rnd.float() - this.rnd.float()) * 0.4);
+      else if (this.onGround && !this.inWater && on !== 0 && !this.def.quiet) {
         if (this.def.sounds.step) this.playSound(this.def.sounds.step, 0.15, 1);
         // Entity.playStepSound: the step sound of the block for mobs without one of their own (creepers)
         else { const t = w.info.soundTypes[w.info.blockData.get(w.blocks.name(on))?.sound ?? 0]; if (t) this.playSound(t[3], t[0] * 0.15, t[1]); }
@@ -545,11 +561,17 @@ export class Mob implements PathMob, Target {
     if (this.y < w.minY - 64) this.hurt('out_of_world', 4);
     if (this.alive) this.effects.tick(this.tickCount);
     // LivingEntity.baseTick: air, suffocation, timers
+    const preAir = this.airSupply;
     if (this.alive) {
       if (this.eyeInWater && !this.def.tags?.has('can_breathe_under_water') && !this.effects.has('water_breathing')) { this.airSupply--; if (this.airSupply <= -20) { this.airSupply = 0; this.hurt('drown', 2); } }
       else if (this.airSupply < 300) this.airSupply = Math.min(this.airSupply + 4, 300);
       const es = w.getState(Math.floor(this.x), Math.floor(this.eyeY), Math.floor(this.z));
       if ((w.info.flags[es] & F.SUFFOCATING) && !noCollision(w, w.blocks, w.info, [this.x - this.width * 0.4, this.eyeY - 5.0e-7, this.z - this.width * 0.4, this.x + this.width * 0.4, this.eyeY + 5.0e-7, this.z + this.width * 0.4])) this.hurt('in_wall', 1);
+    }
+    // WaterAnimal.handleAirSupply: out of the water the air runs out, two hearts a second after that
+    if (this.def.waterAnimal) {
+      if (this.alive && !this.inWater) { this.airSupply = preAir - 1; if (this.airSupply <= -20) { this.airSupply = 0; this.hurt('drown', 2); } }
+      else this.airSupply = 300;
     }
     if (this.hurtTime > 0) this.hurtTime--;
     if (this.invulnerableTime > 0) this.invulnerableTime--;

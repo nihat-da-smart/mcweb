@@ -232,6 +232,17 @@ export class Effects {
         p.tex = frames[0];
         break;
       }
+      case 'squid_ink': case 'glow_squid_ink': // SquidInkParticle: a glowing blob of ink that slows, sinks in the air and fades
+        p.friction = 0.92; p.size = 0.5; p.physics = false; p.lit = 1; p.vx = xa; p.vy = ya; p.vz = za;
+        if (kind === 'squid_ink') { p.r = p.g = p.b = 0; } else { p.r = 0.2; p.g = 0.8; p.b = 0.6; }
+        p.life = Math.trunc((0.5 * 12) / (R() * 0.8 + 0.2)); p.tex = frames[0];
+        break;
+      case 'glow': // GlowParticle.GlowSquidProvider: a speck of light that drifts off and brightens
+        scatter(0.5 - R(), ya, 0.5 - R()); p.friction = 0.96; p.speedUp = true; p.size *= 0.75; p.physics = false; p.lit = 3;
+        if (R() < 0.5) { p.r = 0.6; p.g = 1; p.b = 0.8; } else { p.r = 0.08; p.g = 0.4; p.b = 0.4; }
+        p.vy *= 0.2; if (xa === 0 && za === 0) { p.vx *= 0.1; p.vz *= 0.1; }
+        p.life = Math.trunc(8 / (R() * 0.8 + 0.2));
+        break;
       case 'electric_spark': // GlowParticle.ElectricSparkProvider: a quick white spark that glows as it goes
         p.friction = 0.96; p.speedUp = true; p.size *= 0.75; p.physics = false; p.lit = 3; p.r = 1; p.g = 0.9; p.b = 1;
         p.vx = xa * 0.25; p.vy = ya * 0.25; p.vz = za * 0.25; p.life = Math.floor(R() * 2) + 2;
@@ -299,7 +310,9 @@ export class Effects {
       const water = k.endsWith('water'), bx = Math.floor(p.x), by = Math.floor(p.y), bz = Math.floor(p.z);
       if (p.y < by + this.fluidHeight(bx, by, bz, water ? 1 : 2)) return false;
     }
-    if (k === 'poof' || k === 'smoke' || k === 'large_smoke' || k === 'explosion' || k === 'dust' || k === 'sweep_attack' || k === 'entity_effect' || k === 'effect' || k === 'instant_effect' || k === 'witch') p.tex = p.frames[Math.trunc((p.age * (p.frames.length - 1)) / p.life)] ?? p.frames[p.frames.length - 1];
+    // SquidInkParticle.tick: it sinks while it is in the air
+    if ((k === 'squid_ink' || k === 'glow_squid_ink') && this.info.flags[this.level.getState(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z))] & 1) p.vy -= 0.0074;
+    if (k === 'poof' || k === 'smoke' || k === 'large_smoke' || k === 'explosion' || k === 'dust' || k === 'sweep_attack' || k === 'entity_effect' || k === 'effect' || k === 'instant_effect' || k === 'witch' || k === 'squid_ink' || k === 'glow_squid_ink' || k === 'glow') p.tex = p.frames[Math.trunc((p.age * (p.frames.length - 1)) / p.life)] ?? p.frames[p.frames.length - 1];
     else if (k === 'crit' || k === 'enchanted_hit' || k === 'damage_indicator') { p.g *= 0.96; p.b *= 0.9; }
     else if (k === 'lava' && Math.random() > p.age / p.life) this.spawn('smoke', p.x, p.y, p.z, p.vx, p.vy, p.vz);
     return true;

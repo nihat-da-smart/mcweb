@@ -111,7 +111,7 @@ const HX = [0, 1, 0, -1], HZ = [-1, 0, 1, 0]; // Direction.Plane.HORIZONTAL: nor
 // Direction.get2DDataValue: south 0, west 1, north 2, east 3
 const D2 = [2, 3, 0, 1];
 
-export class WalkNodeEvaluator {
+export class WalkNodeEvaluator implements NodeEvaluator {
   canPassDoors = true; canOpenDoors = false; canFloat = false; canWalkOverFences = false;
   private nodes = new Map<number, Node>(); private typeCache = new Map<number, number>(); private collisionCache = new Map<string, boolean>();
   private level!: PathLevel; private mob!: PathMob; private ew = 1; private eh = 1; private ed = 1; private mobX = 0; private mobY = 0; private mobZ = 0;
@@ -302,9 +302,65 @@ export function pathTypeAt(level: PathLevel, types: Uint8Array, x: number, y: nu
   return PT.WALKABLE;
 }
 
+/** NodeEvaluator: what PathFinder asks of the node source */
+export interface NodeEvaluator {
+  prepare(level: PathLevel, mob: PathMob): void; done(): void; getStart(): Node; target(x: number, y: number, z: number): Target;
+  getNeighbors(out: Node[], pos: Node): number;
+}
+// Direction.values(): down, up, north, south, west, east
+const DX6 = [0, 0, 0, 0, -1, 1], DY6 = [-1, 1, 0, 0, 0, 0], DZ6 = [0, 0, -1, 1, 0, 0];
+/** SwimNodeEvaluator: water mobs go through water in all six directions, diagonally when both sides are open; dolphins also through the surface */
+export class SwimNodeEvaluator implements NodeEvaluator {
+  private nodes = new Map<number, Node>(); private cache = new Map<number, number>(); private picked: (Node | null)[] = [null, null, null, null, null, null];
+  private level!: PathLevel; private mob!: PathMob; private ew = 1; private eh = 1; private ed = 1;
+  constructor(private info: StateInfo, private allowBreaching: boolean) {}
+  prepare(level: PathLevel, mob: PathMob) {
+    this.level = level; this.mob = mob; this.nodes.clear(); this.cache.clear();
+    this.ew = Math.floor(f32(mob.width + 1)); this.eh = Math.floor(f32(mob.height + 1)); this.ed = this.ew;
+  }
+  done() { this.cache.clear(); }
+  private node(x: number, y: number, z: number): Node { const h = Node.hash(x, y, z); let n = this.nodes.get(h); if (!n) { n = new Node(x, y, z); this.nodes.set(h, n); } return n; }
+  getStart(): Node { const b = this.mob.box(); return this.node(Math.floor(b[0]), Math.floor(b[1] + 0.5), Math.floor(b[2])); }
+  target(x: number, y: number, z: number): Target { return new Target(Math.floor(x), Math.floor(y), Math.floor(z)); }
+  getNeighbors(out: Node[], pos: Node): number {
+    let count = 0; const nb = this.picked;
+    for (let d = 0; d < 6; d++) { const n = this.accept(pos.x + DX6[d], pos.y + DY6[d], pos.z + DZ6[d]); nb[d] = n; if (n && !n.closed) out[count++] = n; }
+    // Direction.Plane.HORIZONTAL (north, east, south, west) with the one clockwise of each
+    const H = [2, 5, 3, 4], CW = [5, 3, 4, 2];
+    for (let i = 0; i < 4; i++) {
+      const a = nb[H[i]], b = nb[CW[i]];
+      if (a && a.costMalus >= 0 && b && b.costMalus >= 0) {
+        const n = this.accept(pos.x + DX6[H[i]] + DX6[CW[i]], pos.y, pos.z + DZ6[H[i]] + DZ6[CW[i]]);
+        if (n && !n.closed) out[count++] = n;
+      }
+    }
+    return count;
+  }
+  /** findAcceptedNode: water, or the surface for a mob that may breach; a node out of the water costs 8 more every time it is taken */
+  private accept(x: number, y: number, z: number): Node | null {
+    const t = this.cached(x, y, z);
+    if (!((this.allowBreaching && t === PT.BREACH) || t === PT.WATER)) return null;
+    const cost = this.mob.malus(t); if (cost < 0) return null;
+    const n = this.node(x, y, z); n.type = t; n.costMalus = Math.max(n.costMalus, cost);
+    if (!(this.info.fluid[this.level.getState(x, y, z)] & 3)) n.costMalus += 8;
+    return n;
+  }
+  private cached(x: number, y: number, z: number): number { const h = Node.hash(x, y, z); let t = this.cache.get(h); if (t === undefined) { t = this.typeAt(x, y, z); this.cache.set(h, t); } return t; }
+  /** getPathTypeOfMob: every cell of the mob must be water; open air over a swimmable block is the surface */
+  private typeAt(x: number, y: number, z: number): number {
+    const L = this.level, info = this.info; let lx = x, ly = y, lz = z;
+    for (let xx = x; xx < x + this.ew; xx++) for (let yy = y; yy < y + this.eh; yy++) for (let zz = z; zz < z + this.ed; zz++) {
+      const s = L.getState(xx, yy, zz), below = L.getState(xx, yy - 1, zz); lx = xx; ly = yy; lz = zz;
+      if (!(info.fluid[s] & 3) && (info.flags[below] & F.PATH_WATER) && (info.flags[s] & F.AIR)) return PT.BREACH;
+      if ((info.fluid[s] & 3) !== 1) return PT.BLOCKED;
+    }
+    return info.flags[L.getState(lx, ly, lz)] & F.PATH_WATER ? PT.WATER : PT.BLOCKED;
+  }
+}
+
 export class PathFinder {
   private neighbors: Node[] = new Array(32); private open = new BinaryHeap();
-  constructor(public evaluator: WalkNodeEvaluator, public maxVisitedNodes: number) {}
+  constructor(public evaluator: NodeEvaluator, public maxVisitedNodes: number) {}
   /** PathFinder.findPath for a single target position */
   findPath(level: PathLevel, mob: PathMob, tx: number, ty: number, tz: number, maxPathLength: number, reachRange: number, visitedMultiplier: number): Path | null {
     const ev = this.evaluator; this.open.clear(); ev.prepare(level, mob);

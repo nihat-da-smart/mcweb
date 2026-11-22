@@ -2,6 +2,7 @@
 // ChickenModel, SheepModel with its wool layers) and of the monsters (ZombieModel, CreeperModel, SpiderModel with its eyes),
 // drawn into the same per texture batches as the block entities.
 import { potionColor, potionEffects } from '../game/effects';
+import { TROPICAL_PATTERNS } from '../game/mobs/aquatic';
 import type { Mob } from '../game/mobs/entity';
 import type { Arrow } from '../game/projectiles';
 import type { Cart, Carts } from '../game/carts';
@@ -55,6 +56,9 @@ export function drawShadow(out: EntityBatches, level: { getState(x: number, y: n
 }
 const SHADOW_ORDER = [0, 1, 2, 0, 2, 3];
 
+/** TropicalFish.Pattern.base: the patterns of the larger body */
+const tropicalLarge = (m: Mob) => (TROPICAL_PATTERNS.find((q) => q[0] === m.data.pattern)?.[1] ?? 0) === 1;
+
 export class MobRenderer {
   private pose = new Pose(); private sink: Sink = { batch: null as any, r: 1, g: 1, b: 1, a: 1, light: 0 };
   /** ItemInHandLayer: draws an item in the pose of a hand (set by the game, which owns the item models); `variant` is the look of an item in use */
@@ -81,6 +85,11 @@ export class MobRenderer {
     if (t === 'silverfish') return ['silverfish#main', 'silverfish/silverfish'];
     if (t === 'phantom') return ['phantom#main', 'phantom/phantom'];
     if (t === 'witch') return ['witch#main', 'witch/witch'];
+    if (t === 'squid' || t === 'glow_squid') return baby ? [t + '_baby#main', `squid/${t}_baby`] : [t + '#main', 'squid/' + t];
+    if (t === 'cod') return ['cod#main', 'fish/cod'];
+    if (t === 'salmon') { const s = m.data.variant; return [s === 'small' ? 'salmon_small#main' : s === 'large' ? 'salmon_large#main' : 'salmon#main', 'fish/salmon']; }
+    if (t === 'tropical_fish') { const big = tropicalLarge(m); return [big ? 'tropical_fish_large#main' : 'tropical_fish_small#main', big ? 'fish/tropical_b' : 'fish/tropical_a']; }
+    if (t === 'pufferfish') { const s = m.data.puff ?? 0; return [s === 0 ? 'pufferfish_small#main' : s === 1 ? 'pufferfish_medium#main' : 'pufferfish_big#main', 'fish/pufferfish']; }
     if (t === 'creeper') return ['creeper#main', 'creeper/creeper'];
     if (t === 'spider') return ['spider#main', 'spider/spider'];
     const tex = `${t}/${t}_${v}${baby ? '_baby' : ''}`;
@@ -208,18 +217,32 @@ export class MobRenderer {
     let headYaw = (headRot - bodyRot) % 360; if (headYaw >= 180) headYaw -= 360; if (headYaw < -180) headYaw += 360;
     const headPitch = lerp(m.xRotO, m.xRot, partial);
     P.reset(); P.translate(x - cx, y - cy, z - cz);
+    const fam = m.def.family ?? m.def.type, age = m.tickCount + partial;
+    // GlowSquidRenderer.getBlockLightLevel: it shines unless it was hurt in the last few seconds
+    if (m.def.type === 'glow_squid') { const t = 1 - (m.data.dark ?? 0) / 10, g = Math.trunc(t < 0 ? 0 : t > 1 ? 15 : t * 15), l = light < 0 ? 240 : light; light = (l & 0xf0) | (g === 15 ? 15 : Math.max(g, l & 15)); }
+    // PufferfishRenderer.setupRotations: it bobs up and down
+    if (m.def.type === 'pufferfish') P.translate(0, Math.cos(age * 0.05) * 0.08, 0);
     // EndermanRenderer.getRenderOffset: a screaming enderman trembles
     if (m.def.type === 'enderman' && (m as any).creepy) P.translate(gauss() * 0.02, 0, gauss() * 0.02);
     // LivingEntityRenderer.setupRotations: a zombie turning into something else shakes
     let br = bodyRot; if (m.data.convert !== undefined) br += Math.cos(Math.floor(m.tickCount + partial) * 3.25) * Math.PI * 0.4;
-    P.rotate(1, 180 - br);
+    // SquidRenderer.setupRotations: turned with its body, pitched and spun around its middle (and no tipping over when it dies)
+    const squid = fam === 'squid' ? (m as any) : null;
+    if (squid) { P.translate(0, m.baby ? 0.25 : 0.5, 0); P.rotate(1, 180 - br); P.rotate(0, lerp(squid.xBodyRotO, squid.xBodyRot, partial)); P.rotate(1, lerp(squid.zBodyRotO, squid.zBodyRot, partial)); P.translate(0, m.baby ? -0.6 : -1.2, 0); }
+    else P.rotate(1, 180 - br);
     // DrownedRenderer.setupRotations: tipped forwards into the swim, around the middle of the body
     const swimA = m.def.type === 'drowned' ? lerp(m.data.swimO ?? 0, m.data.swim ?? 0, partial) : 0;
     if (swimA > 0) { const h = m.height / 2; P.translate(0, h, 0); P.rotate(0, lerp(0, -10 - lerp(m.xRotO, m.xRot, partial), swimA)); P.translate(0, -h, 0); }
     // the dying mob tips over (a spider onto its back: getFlipDegrees)
-    if (m.deathTime > 0) { const f = Math.min(Math.sqrt(Math.max(((m.deathTime + partial - 1) / 20) * 1.6, 0)), 1); P.rotate(2, f * ((m.def.family ?? m.def.type) === 'spider' || m.def.type === 'silverfish' ? 180 : 90)); }
+    if (m.deathTime > 0 && !squid) { const f = Math.min(Math.sqrt(Math.max(((m.deathTime + partial - 1) / 20) * 1.6, 0)), 1); P.rotate(2, f * ((m.def.family ?? m.def.type) === 'spider' || m.def.type === 'silverfish' ? 180 : 90)); }
     // PhantomRenderer.setupRotations: it pitches with its flight
     if (m.def.type === 'phantom') P.rotate(0, lerp(m.xRotO, m.xRot, partial));
+    // CodRenderer, SalmonRenderer and TropicalFishRenderer.setupRotations: the body sways; on land the fish lies on its side
+    if (fam === 'fish' && m.def.type !== 'pufferfish') {
+      const salmon = m.def.type === 'salmon', amp = salmon && !m.inWater ? 1.3 : 1, ang = salmon && !m.inWater ? 1.7 : 1;
+      P.rotate(1, amp * 4.3 * Math.sin(ang * 0.6 * age));
+      if (!m.inWater) { if (m.def.type === 'cod') P.translate(0.1, 0.1, -0.1); else P.translate(0.2, 0.1, 0); P.rotate(2, 90); }
+    }
     P.scale(-1, -1, 1);
     // OverlayTexture: red for a hurt or dying mob, flashing white for a creeper whose fuse burns
     let overlay = m.hurtTime > 0 || m.deathTime > 0 ? OV_HURT : OV_NONE;
@@ -246,7 +269,9 @@ export class MobRenderer {
       s.r = ((color >> 16) & 255) / 255; s.g = ((color >> 8) & 255) / 255; s.b = (color & 255) / 255;
       root.render(P, s); s.flat = false;
     };
-    part(layer, tex, 0xffffff);
+    part(layer, tex, m.def.type === 'tropical_fish' ? DYE[m.data.base] ?? 0xffffff : 0xffffff);
+    // TropicalFishPatternLayer: the pattern in its own colour over the base
+    if (m.def.type === 'tropical_fish') { const big = tropicalLarge(m), i = TROPICAL_PATTERNS.findIndex((q) => q[0] === m.data.pattern); part(big ? 'tropical_fish_large#pattern' : 'tropical_fish_small#pattern', `fish/tropical_${big ? 'b' : 'a'}_pattern_${(i < 0 ? 0 : TROPICAL_PATTERNS[i][2]) + 1}`, DYE[m.data.patternColor] ?? 0xffffff); }
     // ItemInHandLayer: what a humanoid mob carries, in the pose of its right arm (HumanoidModel.translateToHand; the thin
     // arm of a skeleton holds it a pixel further out)
     if (m.hand && m.def.humanoid && this.held) {

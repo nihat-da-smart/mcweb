@@ -78,6 +78,9 @@ export const defaultRandomPos = (mob: Mob, h: number, v: number) => bestOfTen(mo
 /** DefaultRandomPos.getPosTowards: a spot in the direction of a point, within so many radians either side */
 export const defaultRandomPosTowards = (mob: Mob, h: number, v: number, tx: number, ty: number, tz: number, maxRad: number) =>
   bestOfTen(mob, () => { const d = directionWithin(mob, 0, h, v, tx - mob.x, tz - mob.z, maxRad); return d ? defaultCheck(mob, toWorld(mob, d)) : null; });
+/** DefaultRandomPos.getPosAway: a spot on the far side from a point, within a right angle either way */
+export const defaultPosAway = (mob: Mob, h: number, v: number, ax: number, az: number) =>
+  bestOfTen(mob, () => { const d = directionWithin(mob, 0, h, v, mob.x - ax, mob.z - az, Math.PI / 2); return d ? defaultCheck(mob, toWorld(mob, d)) : null; });
 export const landRandomPos = (mob: Mob, h: number, v: number) => bestOfTen(mob, () => landCheck(mob, toWorld(mob, randomDirection(mob, h, v))));
 export const landPosAway = (mob: Mob, h: number, v: number, ax: number, az: number) => bestOfTen(mob, () => { const d = directionWithin(mob, 0, h, v, mob.x - ax, mob.z - az, Math.PI / 2); return d ? landCheck(mob, toWorld(mob, d)) : null; });
 
