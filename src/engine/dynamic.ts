@@ -42,6 +42,8 @@ interface Sprite {
   frames: string[]; tex: string; grow: number; lit: number; still: boolean;
   /** Particle.setSize: half the width and the height of the box it collides with */
   bw: number; bh: number;
+  /** where it started (PortalParticle) */
+  sx?: number; sy?: number; sz?: number;
 }
 
 export class Effects {
@@ -118,14 +120,14 @@ export class Effects {
     this.particles.push({ x, y, z, ox: x, oy: y, oz: z, vx, vy, vz, age: 0, life, size, tex, uo: R() * 3, vo: R() * 3, color, onGround: false, stopped: false, trans });
   }
   /** BreakingItemParticle: a crumb of an item's texture (food being eaten, a tool or a piece of armour that breaks) */
-  item(id: string, x: number, y: number, z: number, xa: number, ya: number, za: number) {
+  item(id: string, x: number, y: number, z: number, xa: number, ya: number, za: number, mul = 0.1) {
     if (this.particles.length > 16384) return;
     const it = this.models.assets.items?.[id], m = it ? this.models.assets.models[(it.gui ?? it.parts)[0]?.model] : undefined; if (!m) return;
     const tex = this.models.tex(m.layers?.[0] ?? m.particle ?? ''); if (tex < 0) return;
     const R = Math.random;
     let vx = (R() * 2 - 1) * 0.4, vy = (R() * 2 - 1) * 0.4, vz = (R() * 2 - 1) * 0.4;
     const speed = (R() + R() + 1) * 0.15, dd = Math.sqrt(vx * vx + vy * vy + vz * vz);
-    vx = (vx / dd) * speed * 0.4 * 0.1 + xa; vy = ((vy / dd) * speed * 0.4 + 0.1) * 0.1 + ya; vz = (vz / dd) * speed * 0.4 * 0.1 + za;
+    vx = (vx / dd) * speed * 0.4 * mul + xa; vy = ((vy / dd) * speed * 0.4 + 0.1) * mul + ya; vz = (vz / dd) * speed * 0.4 * mul + za;
     this.particles.push({ x, y, z, ox: x, oy: y, oz: z, vx, vy, vz, age: 0, life: Math.trunc(4.0 / (R() * 0.9 + 0.1)), size: (0.1 * (R() * 0.5 + 0.5) * 2.0) / 2, tex, uo: R() * 3, vo: R() * 3, color: pack(1, 1, 1, 1), onGround: false, stopped: false, trans: this.models.assets.atlas.alpha[tex] === 2 });
   }
   /** ClientLevel.addParticle for the sprite particles (the providers of ParticleResources) */
@@ -212,6 +214,12 @@ export class Effects {
         if (kind === 'splash') { p.gravity = 1; if (ya === 0 && (xa !== 0 || za !== 0)) { p.vx = xa; p.vy = 0.1; p.vz = za; } }
         break;
       }
+      case 'portal': case 'reverse_portal': { // PortalParticle: drifts in from an offset and fades in light
+        p.vx = xa; p.vy = ya; p.vz = za; p.sx = x; p.sy = y; p.sz = z; p.size = 0.1 * (R() * 0.2 + 0.5);
+        const c = R() * 0.6 + 0.4; p.r = c * 0.9; p.g = c * 0.3; p.b = c; p.life = Math.trunc(Math.random() * 10) + 40; p.physics = false; p.still = true; p.grow = 4; p.lit = 4;
+        p.tex = frames[Math.floor(R() * frames.length)];
+        break;
+      }
       case 'electric_spark': // GlowParticle.ElectricSparkProvider: a quick white spark that glows as it goes
         p.friction = 0.96; p.speedUp = true; p.size *= 0.75; p.physics = false; p.lit = 3; p.r = 1; p.g = 0.9; p.b = 1;
         p.vx = xa * 0.25; p.vy = ya * 0.25; p.vz = za * 0.25; p.life = Math.floor(R() * 2) + 2;
@@ -260,6 +268,8 @@ export class Effects {
       if (p.onGround) { p.vx *= 0.7; p.vz *= 0.7; }
     }
     const k = p.kind;
+    // PortalParticle.tick: a curve from where it was put towards (and past) the start point
+    if (k === 'portal' && p.sx !== undefined) { const t = p.age / p.life, a = -t + t * t * 2, b = 1 - a; p.x = p.sx + p.vx * b; p.y = p.sy! + p.vy * b + (1 - t); p.z = p.sz! + p.vz * b; }
     if (k === 'bubble' && (this.info.fluid[this.level.getState(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z))] & 3) !== 1) return false;
     // (a drop that landed is gone half the time, and so is one inside a block or a fluid)
     if (k === 'rain' || k === 'splash') {
@@ -494,14 +504,17 @@ export class Effects {
     for (const p of this.sprites) {
       const x = p.ox + (p.x - p.ox) * partial - camX, y = p.oy + (p.y - p.oy) * partial - camY, z = p.oz + (p.z - p.oz) * partial - camZ, t = (p.age + partial) / p.life;
       // getQuadSize of the particle classes
-      const s = p.grow === 1 ? p.size * Math.min(Math.max(t * 32, 0), 1) : p.grow === 2 ? p.size * (1 - t * t * 0.5) : p.grow === 3 ? p.size * (1 - t * t) : p.size;
+      const s = p.grow === 1 ? p.size * Math.min(Math.max(t * 32, 0), 1) : p.grow === 2 ? p.size * (1 - t * t * 0.5) : p.grow === 3 ? p.size * (1 - t * t) : p.grow === 4 ? p.size * (1 - (1 - t) * (1 - t)) : p.size;
       if (s <= 0) continue;
       // getLightCoords: the light of the block it is in; explosions glow, lava and flames carry their own block light
       let lw = 240 | (240 << 8);
       if (p.lit !== 1) {
         const l = this.level.getLight(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)), sky = l < 0 ? 240 : ((l >> 4) & 15) * 16; let bl = l < 0 ? 0 : (l & 15) * 16;
+        let sk = sky;
         if (p.lit === 2) bl = 240; else if (p.lit === 3) bl = Math.min(bl + Math.trunc(Math.min(Math.max(t, 0), 1) * 240), 240);
-        lw = bl | (sky << 8);
+        // PortalParticle.getLightCoords: the sky part of the light rises towards the end
+        else if (p.lit === 4) sk = Math.min(sky + Math.trunc((p.age / p.life) ** 4 * 240), 240);
+        lw = bl | (sk << 8);
       }
       const b = out.get('_particle/' + p.tex, NO_CULL), color = pack(p.r, p.g, p.b, 1);
       // the right edge of the sprite is on the right of the screen: (1,-1) (1,1) (-1,1) (-1,-1) with uv (1,1) (1,0) (0,0) (0,1)

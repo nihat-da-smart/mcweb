@@ -3,7 +3,7 @@
 import { F } from '../../shared/stateinfo';
 import { Mob, wrapDegrees, rotateIfNecessary } from './entity';
 import { Path, PathFinder, WalkNodeEvaluator, PT, floorLevel, pathTypeAt } from './path';
-import { noCollision } from './physics';
+import { noCollision, clearLine } from './physics';
 
 const f = Math.fround, RAD = 180 / f(Math.PI);
 
@@ -17,6 +17,8 @@ export class GroundNavigation {
   followRange = 16;
   /** GroundPathNavigation.setAvoidSun: paths stop where the sky opens up (RestrictSunGoal) */
   avoidSun = false;
+  /** AmphibiousPathNavigation (the drowned): paths are followed in the water as well, at the height of the nodes, skipping nodes it can swim straight to */
+  amphibious = false;
   constructor(private mob: Mob) {
     const w = mob.world;
     this.evaluator = new WalkNodeEvaluator(w.info, w.types, (b) => noCollision(w, w.blocks, w.info, b));
@@ -24,8 +26,10 @@ export class GroundNavigation {
   }
   set canFloat(v: boolean) { this.evaluator.canFloat = v; }
   get canFloat(): boolean { return this.evaluator.canFloat; }
-  private canUpdatePath(): boolean { return this.mob.onGround || this.mob.inWater || this.mob.inLava; }
+  private canUpdatePath(): boolean { return this.amphibious || this.mob.onGround || this.mob.inWater || this.mob.inLava; }
   isDone(): boolean { return !this.path || this.path.isDone(); }
+  /** Drowned.closeToNextPos: the end of the path is within a distance */
+  closeToTarget(d: number): boolean { const p = this.path; if (!p) return false; const t = p.target; return this.mob.distSq(t[0], t[1], t[2]) < d; }
   stop() { this.path = null; }
   /** GroundPathNavigation.getSurfaceY */
   private surfaceY(): number {
@@ -95,7 +99,7 @@ export class GroundNavigation {
     if (this.isDone()) return;
     const t = this.path!.nextEntityPos(m.width), w = m.world, bx = Math.floor(t[0]), by = Math.floor(t[1]), bz = Math.floor(t[2]);
     // getGroundY
-    const gy = w.info.flags[w.getState(bx, by - 1, bz)] & F.AIR ? t[1] : floorLevel(w, w.info, bx, by, bz);
+    const gy = this.amphibious || w.info.flags[w.getState(bx, by - 1, bz)] & F.AIR ? t[1] : floorLevel(w, w.info, bx, by, bz);
     m.moveCtl.setWanted(t[0], gy, t[2], this.speedModifier);
   }
   private recompute() {
@@ -105,7 +109,7 @@ export class GroundNavigation {
   }
   /** PathNavigation.followThePath */
   private follow() {
-    const m = this.mob, path = this.path!, pos = [m.x, this.surfaceY(), m.z];
+    const m = this.mob, path = this.path!, pos = [m.x, this.amphibious ? m.y + m.height * 0.5 : this.surfaceY(), m.z];
     this.maxDist = m.width > 0.75 ? m.width / 2 : 0.75 - m.width / 2;
     const n = path.nextNode;
     const xd = Math.abs(m.x - (n.x + 0.5)), yd = Math.abs(m.y - n.y), zd = Math.abs(m.z - (n.z + 0.5));
@@ -119,6 +123,11 @@ export class GroundNavigation {
     if (path.nextNodeIndex + 1 >= path.count) return false;
     const c = path.nextNode, cur = [c.x + 0.5, c.y, c.z + 0.5];
     if (Math.hypot(pos[0] - cur[0], pos[1] - cur[1], pos[2] - cur[2]) >= 2) return false;
+    // PathNavigation.canMoveDirectly (amphibious, in a liquid): a clear way to the node after
+    if (this.amphibious && (this.mob.inWater || this.mob.inLava)) {
+      const e = path.entityPosAt(this.mob.width, path.nextNodeIndex), w = this.mob.world;
+      if (clearLine(w, w.info, pos[0], pos[1], pos[2], e[0], e[1] + this.mob.height * 0.5, e[2])) return true;
+    }
     const nn = path.nodes[path.nextNodeIndex + 1], next = [nn.x + 0.5, nn.y, nn.z + 0.5];
     const a = [cur[0] - pos[0], cur[1] - pos[1], cur[2] - pos[2]], b = [next[0] - pos[0], next[1] - pos[1], next[2] - pos[2]];
     const al = a[0] * a[0] + a[1] * a[1] + a[2] * a[2], bl = b[0] * b[0] + b[1] * b[1] + b[2] * b[2];
@@ -153,8 +162,13 @@ export class GroundNavigation {
 
 const WAIT = 0, MOVE_TO = 1, STRAFE = 2, JUMPING = 3;
 export class MoveControl {
-  private wx = 0; private wy = 0; private wz = 0; private speedMod = 0; private op = WAIT; private strafeF = 0; private strafeR = 0;
-  constructor(private mob: Mob) {}
+  protected wx = 0; protected wy = 0; protected wz = 0; protected speedMod = 0; protected op = WAIT; private strafeF = 0; private strafeR = 0;
+  constructor(protected mob: Mob) {}
+  /** where it wants to go, at what share of its speed; done with that */
+  wanted(): [number, number, number] { return [this.wx, this.wy, this.wz]; }
+  speedModifier(): number { return this.speedMod; }
+  clearWanted() { this.op = WAIT; }
+  rotlerpPublic(a: number, b: number, max: number): number { return this.rotlerp(a, b, max); }
   hasWanted(): boolean { return this.op === MOVE_TO; }
   setWanted(x: number, y: number, z: number, speed: number) { this.wx = x; this.wy = y; this.wz = z; this.speedMod = speed; if (this.op !== JUMPING) this.op = MOVE_TO; }
   /** MoveControl.strafe: sideways and back and forth at a quarter of the speed, facing where the mob looks */

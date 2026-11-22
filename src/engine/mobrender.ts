@@ -9,8 +9,17 @@ import { ModelSet, ModelPart, EntityBatches, CULL, NO_CULL, DECAL, SHADOW, SWIRL
 import { F, StateInfo } from '../shared/stateinfo';
 import { Pose } from './pose';
 import { DYE } from './special';
+import * as anims from './mobanim';
 
 const RAD = Math.PI / 180;
+const gauss = () => { let u = 0, v = 0; while (u === 0) u = Math.random(); while (v === 0) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+/** the villager metadata of the type and profession textures (VillagerMetadataSection.Hat) */
+const VILLAGER_HATS: Record<string, string> = {
+  'zombie_villager/profession/farmer': 'full', 'zombie_villager/profession/butcher': 'partial', 'zombie_villager/profession/fletcher': 'full',
+  'zombie_villager/profession/shepherd': 'full', 'zombie_villager/profession/fisherman': 'full', 'zombie_villager/profession/librarian': 'full',
+  'villager/type/snow': 'full', 'villager/type/desert': 'full', 'villager/profession/farmer': 'full', 'villager/profession/butcher': 'partial',
+  'villager/profession/fletcher': 'full', 'villager/profession/shepherd': 'full', 'villager/profession/fisherman': 'full', 'villager/profession/librarian': 'full',
+};
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 /** Mth.rotLerp */
 const rotLerp = (t: number, a: number, b: number) => { let d = (b - a) % 360; if (d >= 180) d -= 360; if (d < -180) d += 360; return a + t * d; };
@@ -49,6 +58,8 @@ export class MobRenderer {
   private pose = new Pose(); private sink: Sink = { batch: null as any, r: 1, g: 1, b: 1, a: 1, light: 0 };
   /** ItemInHandLayer: draws an item in the pose of a hand (set by the game, which owns the item models); `variant` is the look of an item in use */
   held: ((P: Pose, id: string, left: boolean, light: number, variant: number) => void) | null = null;
+  /** draws a block model into a pose (the enderman's carried block), set by the game */
+  block: ((P: Pose, state: number, light: number) => void) | null = null;
   /** the in-use look of an item after some ticks of use (-1: as ever) */
   usingVariant: (id: string, ticks: number) => number = () => -1;
   constructor(private models: ModelSet) {}
@@ -57,6 +68,15 @@ export class MobRenderer {
     if (t === 'skeleton') return ['skeleton#main', 'skeleton/skeleton'];
     if (t === 'sheep') return baby ? ['sheep_baby#main', 'sheep/sheep_baby'] : ['sheep#main', 'sheep/sheep'];
     if (t === 'zombie') return baby ? ['zombie_baby#main', 'zombie/zombie_baby'] : ['zombie#main', 'zombie/zombie'];
+    if (t === 'husk' || t === 'drowned') return baby ? [t + '_baby#main', `zombie/${t}_baby`] : [t + '#main', 'zombie/' + t];
+    if (t === 'zombie_villager') return baby ? ['zombie_villager_baby#main', 'zombie_villager/zombie_villager_baby'] : ['zombie_villager#main', 'zombie_villager/zombie_villager'];
+    if (t === 'stray' || t === 'bogged' || t === 'parched') return [t + '#main', 'skeleton/' + t];
+    if (t === 'cave_spider') return ['cave_spider#main', 'spider/cave_spider'];
+    if (t === 'enderman') return ['enderman#main', 'enderman/enderman'];
+    if (t === 'slime') return ['slime#main', 'slime/slime'];
+    if (t === 'bat') return ['bat#main', 'bat/bat'];
+    if (t === 'silverfish') return ['silverfish#main', 'silverfish/silverfish'];
+    if (t === 'phantom') return ['phantom#main', 'phantom/phantom'];
     if (t === 'creeper') return ['creeper#main', 'creeper/creeper'];
     if (t === 'spider') return ['spider#main', 'spider/spider'];
     const tex = `${t}/${t}_${v}${baby ? '_baby' : ''}`;
@@ -64,13 +84,28 @@ export class MobRenderer {
     if (t === 'cow') return [(v === 'temperate' ? 'cow' : v + '_cow') + (baby ? '_baby' : '') + '#main', tex];
     return [baby ? 'chicken_baby#main' : v === 'cold' ? 'cold_chicken#main' : 'chicken#main', tex];
   }
+  /**
+   * VillagerProfessionLayer: the biome look, then the trade and its level. A profession with a full hat hides the hat of the
+   * biome look (the model without a hat is used for that one). Zombie villagers' biome looks carry no hats.
+   */
+  private villagerLayers(m: Mob, kind: string, part: (lay: string, tex: string, color: number) => void) {
+    const baby = m.baby, type = m.data.vtype ?? 'plains', prof = m.data.prof ?? 'none', hat = (VILLAGER_HATS[kind + '/profession/' + prof] ?? 'none');
+    const typeHat = VILLAGER_HATS[kind + '/type/' + type] ?? 'none', typeHatVisible = hat === 'none' || (hat === 'partial' && typeHat !== 'full');
+    const main = kind + (baby ? '_baby' : ''), noHat = main + '_no_hat#main';
+    part(typeHatVisible ? main + '#main' : noHat, `${kind}/${baby ? 'baby' : 'type'}/${type}`, 0xffffff);
+    if (prof === 'none' || baby) return;
+    part(main + '#main', `${kind}/profession/${prof}`, 0xffffff);
+    if (prof !== 'nitwit') part(main + '#main', `${kind}/profession_level/${['stone', 'iron', 'gold', 'emerald', 'diamond'][Math.min(Math.max((m.data.vlevel ?? 1) - 1, 0), 4)]}`, 0xffffff);
+  }
   /** the model's setupAnim for one layer root */
   private anim(root: ModelPart, m: Mob, partial: number, headYaw: number, headPitch: number) {
     root.resetAll();
     const kid = (n: string) => root.children.get(n);
     // a dead mob stands still (LivingEntityRenderer.extractRenderState)
     const pos = m.alive ? (m.walkPos - m.walkSpeed * (1 - partial)) * (m.baby ? 3 : 1) : 0, speed = m.alive ? Math.min(lerp(m.walkSpeedO, m.walkSpeed, partial), 1) : 0, swing = (o: number) => Math.cos(pos * 0.6662 + o) * 1.4 * speed;
-    const head = kid('head'), type = m.def.type;
+    const head = kid('head'), type = m.def.family ?? m.def.type;
+    const fn = (anims as Record<string, unknown>)[type];
+    if (typeof fn === 'function' && type !== 'humanoid') { (fn as (r: ModelPart, c: anims.AnimCtx) => void)(root, { m, partial, pos, speed, headYaw, headPitch, age: m.tickCount + partial }); return; }
     if (type === 'zombie') {
       // HumanoidModel.setupAnim, then ZombieModel: the arms are held out, higher when it is about to strike
       const ra = kid('right_arm'), la = kid('left_arm'), rl = kid('right_leg'), ll = kid('left_leg'), body = kid('body');
@@ -87,12 +122,24 @@ export class MobRenderer {
       const drop = -Math.PI / (m.aggressive ? 1.5 : 2.25), ay = Math.sin(sw * Math.PI), ax = Math.sin((1 - (1 - sw) * (1 - sw)) * Math.PI);
       const xr = drop + ay * 1.2 - ax * 0.4, yr = 0.1 - ay * 0.6, age = m.tickCount + partial, bz = Math.cos(age * 0.09) * 0.05 + 0.05, bx = Math.sin(age * 0.067) * 0.05;
       ra.xRot = xr + bx; ra.yRot = -yr; ra.zRot = bz; la.xRot = xr - bx; la.yRot = yr; la.zRot = -bz;
+      // DrownedModel.setupAnim: a swimming drowned strokes with its arms over its head and kicks
+      const sa = lerp(m.data.swimO ?? 0, m.data.swim ?? 0, partial);
+      if (sa > 0) {
+        const rl2 = (t: number, a: number, b: number) => a + t * (((((b - a) % (2 * Math.PI)) + 3 * Math.PI) % (2 * Math.PI)) - Math.PI);
+        ra.xRot = rl2(sa, ra.xRot, (-Math.PI * 4) / 5) + sa * 0.35 * Math.sin(0.1 * age); la.xRot = rl2(sa, la.xRot, (-Math.PI * 4) / 5) - sa * 0.35 * Math.sin(0.1 * age);
+        ra.zRot = rl2(sa, ra.zRot, -0.15); la.zRot = rl2(sa, la.zRot, 0.15);
+        ll.xRot -= sa * 0.55 * Math.sin(0.1 * age); rl.xRot += sa * 0.55 * Math.sin(0.1 * age);
+        if (head) head.xRot = 0;
+      }
+      // BoggedModel: shorn of its mushrooms
       return;
     }
     if (type === 'skeleton') {
       // HumanoidModel.setupAnim: the limbs swing with the walk; a skeleton that is after something aims its bow with both arms
       const ra = kid('right_arm'), la = kid('left_arm'), rl = kid('right_leg'), ll = kid('left_leg'), body = kid('body');
       if (!head || !ra || !la || !rl || !ll || !body) return;
+      // BoggedModel.setupAnim: the mushrooms go with the shearing
+      const shrooms = head.children.get('mushrooms'); if (shrooms) shrooms.visible = !m.data.sheared;
       head.xRot = headPitch * RAD; head.yRot = headYaw * RAD;
       ra.xRot = Math.cos(pos * 0.6662 + Math.PI) * 2 * speed * 0.5; la.xRot = Math.cos(pos * 0.6662) * 2 * speed * 0.5;
       rl.xRot = Math.cos(pos * 0.6662) * 1.4 * speed; ll.xRot = Math.cos(pos * 0.6662 + Math.PI) * 1.4 * speed;
@@ -157,9 +204,18 @@ export class MobRenderer {
     let headYaw = (headRot - bodyRot) % 360; if (headYaw >= 180) headYaw -= 360; if (headYaw < -180) headYaw += 360;
     const headPitch = lerp(m.xRotO, m.xRot, partial);
     P.reset(); P.translate(x - cx, y - cy, z - cz);
-    P.rotate(1, 180 - bodyRot);
+    // EndermanRenderer.getRenderOffset: a screaming enderman trembles
+    if (m.def.type === 'enderman' && (m as any).creepy) P.translate(gauss() * 0.02, 0, gauss() * 0.02);
+    // LivingEntityRenderer.setupRotations: a zombie turning into something else shakes
+    let br = bodyRot; if (m.data.convert !== undefined) br += Math.cos(Math.floor(m.tickCount + partial) * 3.25) * Math.PI * 0.4;
+    P.rotate(1, 180 - br);
+    // DrownedRenderer.setupRotations: tipped forwards into the swim, around the middle of the body
+    const swimA = m.def.type === 'drowned' ? lerp(m.data.swimO ?? 0, m.data.swim ?? 0, partial) : 0;
+    if (swimA > 0) { const h = m.height / 2; P.translate(0, h, 0); P.rotate(0, lerp(0, -10 - lerp(m.xRotO, m.xRot, partial), swimA)); P.translate(0, -h, 0); }
     // the dying mob tips over (a spider onto its back: getFlipDegrees)
-    if (m.deathTime > 0) { const f = Math.min(Math.sqrt(Math.max(((m.deathTime + partial - 1) / 20) * 1.6, 0)), 1); P.rotate(2, f * (m.def.type === 'spider' ? 180 : 90)); }
+    if (m.deathTime > 0) { const f = Math.min(Math.sqrt(Math.max(((m.deathTime + partial - 1) / 20) * 1.6, 0)), 1); P.rotate(2, f * ((m.def.family ?? m.def.type) === 'spider' || m.def.type === 'silverfish' ? 180 : 90)); }
+    // PhantomRenderer.setupRotations: it pitches with its flight
+    if (m.def.type === 'phantom') P.rotate(0, lerp(m.xRotO, m.xRot, partial));
     P.scale(-1, -1, 1);
     // OverlayTexture: red for a hurt or dying mob, flashing white for a creeper whose fuse burns
     let overlay = m.hurtTime > 0 || m.deathTime > 0 ? OV_HURT : OV_NONE;
@@ -170,12 +226,19 @@ export class MobRenderer {
       const sc = (1 + g * 0.4) * wobble; P.scale(sc, (1 + g * 0.1) / wobble, sc);
       if (overlay === OV_NONE && Math.trunc(g0 * 10) % 2 !== 0) overlay = OV_WHITE + Math.trunc(Math.min(Math.max(g0, 0.5), 1) * 15);
     }
+    // PhantomRenderer.scale
+    if (m.def.type === 'phantom') { const sc = 1 + 0.15 * (m.data.size ?? 0); P.scale(sc, sc, sc); P.translate(0, 1.3125, 0.1875); }
+    // AbstractCubeMobRenderer.scale: the size, squashed and stretched by the squish
+    if (m.def.type === 'slime') {
+      const sl = m as any, size = sl.size as number, ss = lerp(sl.oSquish, sl.squish, partial) / (size * 0.5 + 1), w = 1 / (ss + 1);
+      P.scale(0.999, 0.999, 0.999); P.translate(0, 0.001, 0); P.scale(w * size, (1 / w) * size, w * size);
+    }
     P.translate(0, -1.501, 0);
-    const part = (lay: string, texture: string, color: number, eyes = false) => {
+    const part = (lay: string, texture: string, color: number, eyes = false, translucent = false) => {
       if (!M.has(lay)) return;
       const root = M.get(lay); this.anim(root, m, partial, headYaw, headPitch);
       // RenderType.eyes: blended over the model, unshaded and at full brightness
-      s.batch = eyes ? out.get(texture, DECAL) : out.get(texture, NO_CULL, overlay); s.light = eyes ? lightWord(255) : lightWord(light); s.a = 1; s.flat = eyes;
+      s.batch = eyes ? out.get(texture, DECAL) : translucent ? out.get(texture, DECAL, overlay) : out.get(texture, NO_CULL, overlay); s.light = eyes ? lightWord(255) : lightWord(light); s.a = 1; s.flat = eyes;
       s.r = ((color >> 16) & 255) / 255; s.g = ((color >> 8) & 255) / 255; s.b = (color & 255) / 255;
       root.render(P, s); s.flat = false;
     };
@@ -185,7 +248,7 @@ export class MobRenderer {
     if (m.hand && m.def.humanoid && this.held) {
       const root = M.get(layer), arm = root.children.get('right_arm');
       if (arm) {
-        const thin = m.def.type === 'skeleton';
+        const thin = (m.def.family ?? m.def.type) === 'skeleton';
         P.push(); root.transform(P);
         if (thin) arm.x += 1;
         arm.transform(P);
@@ -196,6 +259,20 @@ export class MobRenderer {
       }
     }
     if (m.def.type === 'spider') part('spider#main', 'spider/spider_eyes', 0xffffff, true);
+    if (m.def.type === 'cave_spider') part('cave_spider#main', 'spider/spider_eyes', 0xffffff, true);
+    // SlimeOuterLayer: the see-through jelly around the core
+    if (m.def.type === 'slime') part('slime#outer', 'slime/slime', 0xffffff, false, true);
+    if (m.def.type === 'phantom') part('phantom#main', 'phantom/phantom_eyes', 0xffffff, true);
+    if (m.def.type === 'enderman') {
+      part('enderman#main', 'enderman/enderman_eyes', 0xffffff, true);
+      // CarriedBlockLayer: the block held out in front, turned
+      const carried = m.data.carried ? (m as any).carried as number : 0;
+      if (carried && this.block) { P.push(); P.translate(0, 0.6875, -0.75); P.rotate(0, 20); P.rotate(1, 45); P.translate(0.25, 0.1875, 0.25); P.scale(-0.5, -0.5, 0.5); P.rotate(1, 90); this.block(P, carried, light); P.pop(); }
+    }
+    // the clothes of strays and bogged, the drowned's seaweed (SkeletonClothingLayer, DrownedOuterLayer)
+    if (m.def.type === 'stray' || m.def.type === 'bogged') part(m.def.type + '#outer', `skeleton/${m.def.type}_overlay`, 0xffffff);
+    if (m.def.type === 'drowned') part(m.baby ? 'drowned_baby#outer' : 'drowned#outer', m.baby ? 'zombie/drowned_outer_layer_baby' : 'zombie/drowned_outer_layer', 0xffffff);
+    if (m.def.type === 'zombie_villager') this.villagerLayers(m, 'zombie_villager', part);
     // CreeperPowerLayer: a creeper charged by lightning wears a swirl of light that drifts over it
     if (m.def.type === 'creeper' && m.data.powered && M.has('creeper#armor')) {
       const root = M.get('creeper#armor'), t = m.tickCount + partial; this.anim(root, m, partial, headYaw, headPitch);

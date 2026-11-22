@@ -21,6 +21,7 @@ import { Effects } from './dynamic';
 import { RandomTicks } from '../sim/randomtick';
 import { BiomeZoom } from '../gen/climate';
 import { CartGame } from '../game/cartgame';
+import { setAnimations } from './mobanim';
 import { Weather, NONE as P_NONE, RAIN as P_RAIN, SNOW as P_SNOW } from '../game/weather';
 import type { Pose } from './pose';
 import type { Cart } from '../game/carts';
@@ -182,6 +183,7 @@ export class Game {
     this.itemUse = new ItemUse(this);
     this.survival = new Survival(this, (await fetch('gamedata.json').then((r) => (r.ok ? r.json() : null)).catch(() => null)) ?? { itemTags: {}, loot: {}, predicates: {}, recipes: {} });
     this.entityModels = new ModelSet((await fetch('models.json').then((r) => (r.ok ? r.json() : null)).catch(() => null)) ?? {});
+    setAnimations(await fetch('animations.json').then((r) => (r.ok ? r.json() : null)).catch(() => null));
     this.particleDefs = (await fetch('particles.json').then((r) => (r.ok ? r.json() : null)).catch(() => null)) ?? {};
     this.special = new SpecialBlocks(this.blocks, this.info, this.entityModels, {
       getState: (x, y, z) => this.world.getState(x, y, z), getLight: (x, y, z) => this.world.getLight(x, y, z), special: (cx, cz) => this.world.get(cx, cz)?.special ?? null,
@@ -233,7 +235,7 @@ export class Game {
     await this.closeWorld();
     const seed = parseSeed(save.seed);
     this.spawned = false; this.ready = false; this.hit = null; this.worldSpawn = null;
-    this.rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false, advanceWeather: true }; this.fireSpreadRadius = 128; this.randomTickSpeed = 3;
+    this.rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false, advanceWeather: true, spawnPhantoms: true }; this.fireSpreadRadius = 128; this.randomTickSpeed = 3;
     const store = new Store(save.id); await store.open();
     // one worker per processor core, less two: this thread needs one for itself to keep the frames even, and the
     // browser draws on another. (The workers no longer stand idle between jobs, so fewer of them do more than before.)
@@ -561,6 +563,7 @@ export class Game {
     // what mobs carry is drawn with the item models of the hand renderer
     this.mobRenderer.held = (P, id, left, light, variant) => this.hand.emitHeld(P, this.effects.solid, this.special.batches, id, left, light, variant);
     this.mobRenderer.usingVariant = (id, ticks) => this.hand.usingVariant(id, ticks);
+    this.mobRenderer.block = (P, st, light) => this.effects.blockPosed(st, P.m, light, this.special.batches.get('#atlas', CULL, 0));
     world.packTicks = (c) => sim.packTicks(c.cx, c.cz);
     world.onUnload = (c) => sim.dropChunk(c.cx, c.cz);
     // lightning rods in saved chunks (the weather looks for them; new ones register themselves when placed)
@@ -1067,7 +1070,7 @@ export class Game {
         this.mobRenderer.draw(m, this.special.batches, frame.x, frame.y, frame.z, pt, w.getLight(Math.floor(m.x), Math.floor(m.y + m.eyeHeight), Math.floor(m.z)));
         if (m.fireTicks > 0 && m.alive) this.effects.flame(m.ox + (m.x - m.ox) * pt - frame.x, m.oy + (m.y - m.oy) * pt - frame.y, m.oz + (m.z - m.oz) * pt - frame.z, m.width, m.height, frame.yaw, w.getLight(Math.floor(m.x), Math.floor(m.y + m.eyeHeight), Math.floor(m.z)));
         // MobRenderer.getShadowRadius: half the size under a baby
-        drawShadow(this.special.batches, w, this.info, m.ox + (m.x - m.ox) * pt, m.oy + (m.y - m.oy) * pt, m.oz + (m.z - m.oz) * pt, (m.def.shadow ?? 0) * (m.baby ? 0.5 : 1), 1, frame.x, frame.y, frame.z, darken);
+        drawShadow(this.special.batches, w, this.info, m.ox + (m.x - m.ox) * pt, m.oy + (m.y - m.oy) * pt, m.oz + (m.z - m.oz) * pt, m.shadowRadius, 1, frame.x, frame.y, frame.z, darken);
       }
       // dropped items, and the cracks on the block that is being dug
       for (const e of sv.entities.items) {
@@ -1181,7 +1184,7 @@ export class Game {
     const p = this.player; p.setPos(x, y, z); p.yaw = yaw; p.pitch = Math.max(-90, Math.min(90, pitch)); p.fallDistance = 0;
   }
   /** the game rules the port knows, saved with the world */
-  rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false, advanceWeather: true };
+  rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false, advanceWeather: true, spawnPhantoms: true };
   /** the game rule fire_spread_radius_around_player (-1: fire spreads everywhere) */
   fireSpreadRadius = 128;
   saveRules() { this.saveNow(); }

@@ -1,6 +1,12 @@
 // The mobs: the farm animals (Pig, Cow, Sheep, Chicken) and the monsters (Zombie, Creeper, Spider, Skeleton) with their
 // attributes, goals, sounds and what the renderer needs.
 import type { Mob, MobDef } from './entity';
+import { monsters } from './monsters';
+import { enderman, EndermanHooks } from './enderman';
+import { slime, SlimeHooks } from './slime';
+import { bat } from './bat';
+import { phantom } from './phantom';
+import { silverfish, SilverfishHooks } from './silverfish';
 import { Goal, MOVE, LOOK, JUMP, FloatGoal, PanicGoal, BreedGoal, TemptGoal, FollowParentGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal,
   PlayerTargetGoal, HurtByTargetGoal, MeleeAttackGoal, ZombieAttackGoal, SpiderAttackGoal, LeapAtTargetGoal, SwellGoal, RangedBowAttackGoal, RestrictSunGoal, FleeSunGoal } from './goals';
 
@@ -41,10 +47,17 @@ class EatBlockGoal extends Goal {
 
 const sounds = (name: string) => ({ ambient: `entity.${name}.ambient`, hurt: `entity.${name}.hurt`, death: `entity.${name}.death`, step: `entity.${name}.step` });
 export interface SpeciesHooks {
+  enderman: EndermanHooks;
+  slime: SlimeHooks;
+  silverfish: SilverfishHooks;
   /** a sheep ate the block at a position (the plant itself, or the grass block below it) */
   eatBlock(x: number, y: number, z: number, grassBlock: boolean): void;
 }
 export function species(h: SpeciesHooks): Record<string, MobDef> {
+  const base = baseSpecies(h);
+  return { ...base, ...monsters(base), enderman: enderman(h.enderman), slime: slime(h.slime), bat: bat(), silverfish: silverfish(h.silverfish), phantom: phantom() };
+}
+function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
   return {
     pig: {
       type: 'pig', shadow: 0.7, width: 0.9, height: 0.9, eye: 0.9 * 0.85, babyWidth: 0.45, babyHeight: 0.45, babyEye: 0.45 * 0.85, maxHealth: 10, speed: 0.25, sounds: sounds('pig'), food: 'pig_food',
@@ -120,7 +133,7 @@ export function species(h: SpeciesHooks): Record<string, MobDef> {
       goals: (m) => {
         m.goals.add(2, new RestrictSunGoal(m)); m.goals.add(3, new FleeSunGoal(m, 1.0));
         // reassessWeaponGoal: the bow goal while it holds a bow (40 ticks between shots below Hard), fists otherwise
-        m.goals.add(4, new RangedBowAttackGoal(m, 1.0, 40, 15)); m.goals.add(4, new SkeletonMeleeGoal(m, 1.2, false));
+        m.goals.add(4, new RangedBowAttackGoal(m, 1.0, m.def.attackInterval ?? 40, 15)); m.goals.add(4, new SkeletonMeleeGoal(m, 1.2, false));
         m.goals.add(5, new WaterAvoidingRandomStrollGoal(m, 1.0)); m.goals.add(6, new LookAtPlayerGoal(m, 8)); m.goals.add(6, new RandomLookAroundGoal(m));
         m.targets.add(1, new HurtByTargetGoal(m)); m.targets.add(2, new PlayerTargetGoal(m));
       },

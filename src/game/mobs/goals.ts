@@ -75,6 +75,9 @@ function landCheck(mob: Mob, p: P3): P3 | null {
   return q;
 }
 export const defaultRandomPos = (mob: Mob, h: number, v: number) => bestOfTen(mob, () => defaultCheck(mob, toWorld(mob, randomDirection(mob, h, v))));
+/** DefaultRandomPos.getPosTowards: a spot in the direction of a point, within so many radians either side */
+export const defaultRandomPosTowards = (mob: Mob, h: number, v: number, tx: number, ty: number, tz: number, maxRad: number) =>
+  bestOfTen(mob, () => { const d = directionWithin(mob, 0, h, v, tx - mob.x, tz - mob.z, maxRad); return d ? defaultCheck(mob, toWorld(mob, d)) : null; });
 export const landRandomPos = (mob: Mob, h: number, v: number) => bestOfTen(mob, () => landCheck(mob, toWorld(mob, randomDirection(mob, h, v))));
 export const landPosAway = (mob: Mob, h: number, v: number, ax: number, az: number) => bestOfTen(mob, () => { const d = directionWithin(mob, 0, h, v, mob.x - ax, mob.z - az, Math.PI / 2); return d ? landCheck(mob, toWorld(mob, d)) : null; });
 
@@ -128,10 +131,12 @@ export class RandomStrollGoal extends Goal {
   stop() { this.mob.nav.stop(); }
 }
 export class WaterAvoidingRandomStrollGoal extends RandomStrollGoal {
+  /** the chance of a spot that may be in water (WaterAvoidingRandomStrollGoal.probability) */
+  constructor(mob: Mob, speed: number, private probability = 0.001) { super(mob, speed); }
   protected position(): P3 | null {
     const m = this.mob;
     if (m.inWater) return landRandomPos(m, 15, 7) ?? super.position();
-    return m.rnd.float() >= 0.001 ? landRandomPos(m, 10, 7) : super.position();
+    return m.rnd.float() >= this.probability ? landRandomPos(m, 10, 7) : super.position();
   }
 }
 export class LookAtPlayerGoal extends Goal {

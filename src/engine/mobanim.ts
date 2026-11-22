@@ -1,0 +1,115 @@
+// setupAnim of the newer mob models (HumanoidModel and the models built on it, the keyframe animations of the client),
+// for MobRenderer. Angles in radians; `pos` and `speed` are the walk animation position and speed.
+import type { Mob } from '../game/mobs/entity';
+import type { ModelPart } from './geom';
+
+const RAD = Math.PI / 180;
+export interface AnimCtx { m: Mob; partial: number; pos: number; speed: number; headYaw: number; headPitch: number; age: number; }
+const kid = (root: ModelPart, n: string) => root.children.get(n);
+
+/** HumanoidModel.setupAnim without items: the walk, the attack swing (setupAttackAnimation) and the idle bob of the arms */
+export function humanoid(root: ModelPart, c: AnimCtx, ageScale = 1) {
+  const head = kid(root, 'head'), body = kid(root, 'body'), ra = kid(root, 'right_arm'), la = kid(root, 'left_arm'), rl = kid(root, 'right_leg'), ll = kid(root, 'left_leg');
+  if (!head || !body || !ra || !la || !rl || !ll) return;
+  const { pos, speed, m, partial } = c;
+  head.xRot = c.headPitch * RAD; head.yRot = c.headYaw * RAD;
+  ra.xRot = Math.cos(pos * 0.6662 + Math.PI) * 2 * speed * 0.5; la.xRot = Math.cos(pos * 0.6662) * 2 * speed * 0.5;
+  rl.xRot = Math.cos(pos * 0.6662) * 1.4 * speed; ll.xRot = Math.cos(pos * 0.6662 + Math.PI) * 1.4 * speed;
+  rl.yRot = 0.005; ll.yRot = -0.005; rl.zRot = 0.005; ll.zRot = -0.005;
+  // poseRightArm / poseLeftArm: an item in the hand is held a little forwards
+  ra.yRot = 0; la.yRot = 0;
+  if (m.hand) ra.xRot = ra.xRot * 0.5 - Math.PI / 10;
+  const at = m.swingTime >= 0 ? Math.min((m.swingTime + partial) / 6, 1) : 0;
+  if (at > 0) {
+    body.yRot = Math.sin(Math.sqrt(at) * Math.PI * 2) * 0.2;
+    ra.z = Math.sin(body.yRot) * 5 * ageScale; ra.x = -Math.cos(body.yRot) * 5 * ageScale; la.z = -Math.sin(body.yRot) * 5 * ageScale; la.x = Math.cos(body.yRot) * 5 * ageScale;
+    ra.yRot += body.yRot; la.yRot += body.yRot; la.xRot += body.yRot;
+    let q = 1 - at; q *= q; q *= q; q = 1 - q;
+    const g = Math.sin(q * Math.PI), h = Math.sin(at * Math.PI) * -(head.xRot - 0.7) * 0.75;
+    ra.xRot -= g * 1.2 + h; ra.yRot += body.yRot * 2; ra.zRot += Math.sin(at * Math.PI) * -0.4;
+  }
+  // AnimationUtils.bobModelPart
+  ra.zRot += Math.cos(c.age * 0.09) * 0.05 + 0.05; ra.xRot += Math.sin(c.age * 0.067) * 0.05;
+  la.zRot -= Math.cos(c.age * 0.09) * 0.05 + 0.05; la.xRot -= Math.sin(c.age * 0.067) * 0.05;
+}
+
+/** EndermanModel.setupAnim: half the swing of a humanoid, at most 0.4; the arms come forward to carry a block; the screaming jaw */
+export function enderman(root: ModelPart, c: AnimCtx) {
+  humanoid(root, c);
+  const head = kid(root, 'head'), ra = kid(root, 'right_arm'), la = kid(root, 'left_arm'), rl = kid(root, 'right_leg'), ll = kid(root, 'left_leg');
+  if (!head || !ra || !la || !rl || !ll) return;
+  const cl = (v: number) => Math.min(Math.max(v, -0.4), 0.4);
+  ra.xRot = cl(ra.xRot * 0.5); la.xRot = cl(la.xRot * 0.5); rl.xRot = cl(rl.xRot * 0.5); ll.xRot = cl(ll.xRot * 0.5);
+  if (c.m.data.carried) { ra.xRot = -0.5; la.xRot = -0.5; ra.zRot = 0.05; la.zRot = -0.05; }
+  if ((c.m as any).creepy) { head.y -= 5; const hat = kid(head, 'hat'); if (hat) hat.y += 5; }
+}
+
+// ---------------- keyframe animations (KeyframeAnimation, from animations.json)
+interface Anim { len: number; loop: boolean; bones: Record<string, [number, number[][]][]>; }
+let ANIMS: Record<string, Anim> = {};
+export function setAnimations(a: Record<string, Anim> | null) { ANIMS = a ?? {}; }
+const partCache = new WeakMap<ModelPart, Map<string, ModelPart>>();
+/** ModelPart.createPartLookup: any part below the root by name */
+function find(root: ModelPart, name: string): ModelPart | undefined {
+  let m = partCache.get(root);
+  if (!m) { m = new Map(); const walk = (p: ModelPart) => { for (const [k, c] of p.children) { if (!m!.has(k)) m!.set(k, c); walk(c); } }; walk(root); partCache.set(root, m); }
+  return m.get(name);
+}
+const catmull = (t: number, p0: number, p1: number, p2: number, p3: number) => 0.5 * (2 * p1 + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t + (3 * p1 - p0 - 3 * p2 + p3) * t * t * t);
+/** KeyframeAnimation.apply: the animation `millis` after its start, its offsets added to the parts at a share `scale` */
+export function keyframes(root: ModelPart, name: string, millis: number, scale = 1) {
+  const a = ANIMS[name]; if (!a) return;
+  let secs = Math.fround(millis / 1000); if (a.loop) secs = secs % a.len;
+  for (const bone in a.bones) {
+    const part = find(root, bone); if (!part) continue;
+    for (const [target, k] of a.bones[bone]) {
+      let lo = 0, len = k.length;
+      while (len > 0) { const half = len >> 1, mid = lo + half; if (secs <= k[mid][0]) len = half; else { lo = mid + 1; len -= half + 1; } }
+      const prev = Math.max(0, lo - 1), next = Math.min(k.length - 1, prev + 1), a0 = k[prev], a1 = k[next];
+      const t = next !== prev ? Math.min(Math.max((secs - a0[0]) / (a1[0] - a0[0]), 0), 1) : 0;
+      let x: number, y: number, z: number;
+      if (a1[7] === 1) {
+        const q0 = k[Math.max(0, prev - 1)], q3 = k[Math.min(k.length - 1, next + 1)];
+        x = catmull(t, q0[4], a0[4], a1[4], q3[4]); y = catmull(t, q0[5], a0[5], a1[5], q3[5]); z = catmull(t, q0[6], a0[6], a1[6], q3[6]);
+      } else { x = a0[4] + (a1[1] - a0[4]) * t; y = a0[5] + (a1[2] - a0[5]) * t; z = a0[6] + (a1[3] - a0[6]) * t; }
+      x *= scale; y *= scale; z *= scale;
+      if (target === 0) { part.x += x; part.y += y; part.z += z; }
+      else if (target === 1) { part.xRot += x; part.yRot += y; part.zRot += z; }
+      else { part.xScale += x; part.yScale += y; part.zScale += z; }
+    }
+  }
+}
+/** AnimationState.getTimeInMillis for a state started at a tick (undefined: not running) */
+export const since = (start: number | undefined, age: number): number | null => (start === undefined ? null : Math.trunc((age - start) * 50));
+
+/** BatModel.setupAnim: a resting bat turns its head; the flying and resting animations */
+export function bat(root: ModelPart, c: AnimCtx) {
+  const head = kid(root, 'head');
+  if (c.m.data.resting && head) head.yRot = c.headYaw * RAD;
+  const fly = since(c.m.data.fly, c.age), rest = since(c.m.data.rest, c.age);
+  if (fly !== null) keyframes(root, 'BatAnimation.BAT_FLYING', fly);
+  if (rest !== null) keyframes(root, 'BatAnimation.BAT_RESTING', rest);
+}
+
+/** SilverfishModel.setupAnim: the segments wriggle from side to side */
+export function silverfish(root: ModelPart, c: AnimCtx) {
+  const parts: ModelPart[] = [], layers: ModelPart[] = [];
+  for (let i = 0; i < 7; i++) { const p = kid(root, 'segment' + i); if (p) parts.push(p); }
+  for (let i = 0; i < 3; i++) { const p = kid(root, 'layer' + i); if (p) layers.push(p); }
+  if (parts.length < 7 || layers.length < 3) return;
+  for (let i = 0; i < 7; i++) {
+    parts[i].yRot = Math.cos(c.age * 0.9 + i * 0.15 * Math.PI) * Math.PI * 0.05 * (1 + Math.abs(i - 2));
+    parts[i].x = Math.sin(c.age * 0.9 + i * 0.15 * Math.PI) * Math.PI * 0.2 * Math.abs(i - 2);
+  }
+  layers[0].yRot = parts[2].yRot; layers[1].yRot = parts[4].yRot; layers[1].x = parts[4].x; layers[2].yRot = parts[1].yRot; layers[2].x = parts[1].x;
+}
+/** PhantomModel.setupAnim: the wings beat and the tail sways */
+export function phantom(root: ModelPart, c: AnimCtx) {
+  const body = kid(root, 'body'); if (!body) return;
+  const lw = kid(body, 'left_wing_base'), rw = kid(body, 'right_wing_base'), tail = kid(body, 'tail_base');
+  const lt = lw && kid(lw, 'left_wing_tip'), rt = rw && kid(rw, 'right_wing_tip'), tt = tail && kid(tail, 'tail_tip');
+  const a = ((c.m as any).flapOffset() + c.age) * 7.448451 * RAD;
+  if (lw && rw) { lw.zRot = Math.cos(a) * 16 * RAD; rw.zRot = -lw.zRot; }
+  if (lt && rt) { lt.zRot = Math.cos(a) * 16 * RAD; rt.zRot = -lt.zRot; }
+  if (tail) tail.xRot = -(5 + Math.cos(a * 2) * 5) * RAD; if (tt) tt.xRot = -(5 + Math.cos(a * 2) * 5) * RAD;
+}

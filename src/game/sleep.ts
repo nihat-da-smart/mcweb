@@ -69,7 +69,7 @@ export class Sleep {
     let top = 0; for (let i = 0; i < shape.length; i += 6) top = Math.max(top, shape[i + 4]);
     p.setPos(x + 0.5, y + top + 0.125, z + 0.5); p.vx = p.vy = p.vz = 0; p.fallDistance = 0; p.sprinting = false;
     g.sim.setBlock(x, y, z, g.blocks.with(state, 'occupied', 'true'), 3);
-    this.bed = [x, y, z]; this.facing = facing; this.counter = 0;
+    this.bed = [x, y, z]; this.facing = facing; this.counter = 0; sv.timeSinceRest = 0;
     g.ui.open(new InBedScreen(g));
     return null;
   }

@@ -96,6 +96,9 @@ console.log('dumping entity models...');
 try {
   execFileSync(java, ['-cp', [path.join(root, 'tools/java'), clientJar, ...jars].join(path.delimiter), 'ModelDump', path.join(pub, 'models.json')], { cwd: serverDir, stdio: ['ignore', 'ignore', 'inherit'] });
 } catch (e) { console.warn('entity models were skipped (chests, banners and heads will be invisible): ' + e.message); }
+try {
+  execFileSync(java, ['-cp', [path.join(root, 'tools/java'), clientJar, ...jars].join(path.delimiter), 'AnimDump', clientJar, path.join(pub, 'animations.json')], { cwd: serverDir, stdio: ['ignore', 'ignore', 'inherit'] });
+} catch (e) { console.warn('entity animations were skipped (bats and the like will not move their wings): ' + e.message); }
 
 // ---- 4. bundles
 const run = (script, ...args) => execFileSync(process.execPath, [path.join(root, 'tools', script), ...args], { cwd: root, stdio: 'inherit' });

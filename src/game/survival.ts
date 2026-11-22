@@ -57,6 +57,8 @@ export class Survival {
   get hurtCooldown() { return this.invulnerableTime; }
   /** health shown by the HUD blink logic (Gui.displayHealth), the game time until which hearts blink, the last health */
   xpLevel = 0; xpProgress = 0; xpTotal = 0;
+  /** the statistic time_since_rest: ticks since the player last lay in a bed or died (phantoms come after three days) */
+  timeSinceRest = 0;
   // MultiPlayerGameMode
   destroying = false; destroyX = 0; destroyY = 0; destroyZ = 0; destroyFace = 0; destroyProgress = 0; private destroyTicks = 0; destroyDelay = 0; private destroyingItem: ItemStack | null = null; private destroyStart = 0;
   constructor(private game: Game, private data: GameData) {
@@ -128,7 +130,7 @@ export class Survival {
     it[40] = it[sel]; it[sel] = off; this.stopUse();
   }
   save(): unknown {
-    return { mode: this.mode, prev: this.previousMode ?? undefined, inv: this.inv.toJSON(), sel: this.inv.selected, health: this.health, food: this.food, sat: this.saturation, exh: this.exhaustion, air: this.air, fire: this.fireTicks,
+    return { rest: this.timeSinceRest, mode: this.mode, prev: this.previousMode ?? undefined, inv: this.inv.toJSON(), sel: this.inv.selected, health: this.health, food: this.food, sat: this.saturation, exh: this.exhaustion, air: this.air, fire: this.fireTicks,
       xp: [this.xpLevel, this.xpProgress, this.xpTotal], items: this.entities.save(), dead: this.dead, ender: this.enderItems.some((i) => i) ? this.enderItems : undefined };
   }
   load(o: any) {
@@ -136,6 +138,7 @@ export class Survival {
     if (GAME_MODES.includes(o.mode)) this.mode = o.mode;
     this.previousMode = GAME_MODES.includes(o.prev) ? o.prev : null;
     this.inv.load(o.inv); this.inv.selected = o.sel ?? 0;
+    this.timeSinceRest = o.rest ?? 0;
     this.health = o.health ?? 20; this.food = o.food ?? 20; this.saturation = o.sat ?? 5; this.exhaustion = o.exh ?? 0; this.air = o.air ?? 300; this.fireTicks = o.fire ?? 0;
     if (Array.isArray(o.xp)) [this.xpLevel, this.xpProgress, this.xpTotal] = o.xp;
     this.entities.load(o.items);
@@ -368,7 +371,7 @@ export class Survival {
   }
   private die(type: string, src: HurtSource | null = null) {
     const g = this.game, p = g.player;
-    this.dead = true; this.deathTime = 0; this.stopDestroy(); this.stopUse();
+    this.dead = true; this.deathTime = 0; this.stopDestroy(); this.stopUse(); this.timeSinceRest = 0;
     // DamageSource.getLocalizedDeathMessage: the victim, and whoever is behind the damage
     const by = src?.by, killer = by ? (by.isPlayer ? 'Player' : g.uiAssets.tr('entity.minecraft.' + (by as Mob).def.type)) : '';
     this.deathMessage = (type === 'mob' || type === 'arrow') && !killer ? g.uiAssets.tr('death.attack.generic', 'Player') : g.uiAssets.tr(DEATH[type] ?? DEATH.generic, 'Player', killer);
@@ -418,6 +421,7 @@ export class Survival {
     for (const [id, c] of this.cooldowns) if (c[1] <= this.tickCount) this.cooldowns.delete(id);
     this.trackEquipment();
     if (this.dead) { this.deathTime++; this.entities.tick(null, () => false); return; }
+    if (!g.sleep.sleeping) this.timeSinceRest++;
     if (this.hurtTime > 0) this.hurtTime--;
     if (this.invulnerableTime > 0) this.invulnerableTime--;
     if (!this.invulnerable) {
@@ -513,7 +517,7 @@ export class Survival {
   }
   /** simulation events: a block drops its items (EV_DROPS), a falling block broke (2011) */
   onSimEvent(type: number, x: number, y: number, z: number, data: number) {
-    if (type === EV_DROPS) for (const s of this.loot.blockDrops({ state: data, x, y, z, tool: null, entity: false })) this.entities.popResource(x, y, z, s);
+    if (type === EV_DROPS) { for (const s of this.loot.blockDrops({ state: data, x, y, z, tool: null, entity: false })) this.entities.popResource(x, y, z, s); this.game.mobs.infestedBroken(x, y, z, data); }
     else if (type === EV_MENU) this.game.openMenu(x, y, z, data);
     else if (type === EV_BE_REMOVED) this.blockEntities.removed(x, y, z);
     else if (type === EV_BED) this.game.sleep.use(x, y, z, data);
@@ -615,6 +619,8 @@ export class Survival {
     // IceBlock.playerDestroy: without silk touch the ice melts into water when something is below it
     if (name === 'ice') { const below = g.world.getState(x, y - 1, z); if ((info.flags[below] & F.SOLID) !== 0 || (info.fluid[below] & 3) !== 0) g.sim.setBlock(x, y, z, g.blocks.id('water'), 3); return; }
     for (const s of this.loot.blockDrops({ state, x, y, z, tool, entity: true })) this.entities.popResource(x, y, z, s);
+    // InfestedBlock.spawnAfterBreak
+    g.mobs.infestedBroken(x, y, z, state);
   }
   /** ItemStack.hurtAndBreak for the held item */
   damageHeld(amount: number) { this.damageSlot(this.inv.heldSlot, amount); }

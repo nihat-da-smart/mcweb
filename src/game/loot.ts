@@ -7,7 +7,7 @@ export interface Rng { nextFloat(): number; nextInt(n: number): number; }
 export interface LootCtx {
   state: number; x: number; y: number; z: number; tool: ItemStack | null; /** a player or mob broke the block */ entity: boolean;
   /** entity loot tables: the mob the table is rolled for and whether a player killed it */
-  mob?: { type?: string; onFire: boolean; baby: boolean; sheared?: boolean; components: Record<string, string> }; byPlayer?: boolean;
+  mob?: { type?: string; onFire: boolean; baby: boolean; sheared?: boolean; size?: number; components: Record<string, string> }; byPlayer?: boolean;
   /** what killed the mob: an entity type, 'player', or null when nothing did (fire, a fall) */
   killer?: string | null;
   /** set when an explosion broke the block: drops survive one time in `radius` */
@@ -151,6 +151,7 @@ export class Loot {
           const v = p[k], name = short(k);
           if (name === 'flags') { if (v.is_on_fire !== undefined && v.is_on_fire !== c.mob.onFire) return false; if (v.is_baby !== undefined && v.is_baby !== c.mob.baby) return false; }
           else if (name === 'components') { for (const q in v) if (c.mob.components[short(q)] !== short(String(v[q]))) return false; }
+          else if (name === 'type_specific/cube_mob') { const sz = v.size; if (typeof sz === 'number' ? c.mob.size !== sz : sz && ((sz.min !== undefined && (c.mob.size ?? 1) < sz.min) || (sz.max !== undefined && (c.mob.size ?? 1) > sz.max))) return false; }
           else if (name.startsWith('type_specific')) { if (v.sheared === undefined || v.sheared !== !!c.mob.sheared) return false; }
           else if (name === 'entity_type') { if (!c.mob.type || !isType(v, c.mob.type)) return false; }
           else return false;
