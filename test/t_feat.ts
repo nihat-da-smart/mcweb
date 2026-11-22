@@ -1,6 +1,8 @@
 // Compares decorated chunks with chunks produced by the real game.
 // usage: tsx test/t_feat.ts <truthdir> <x0> <x1> <z0> <z1> [only=a,b] [show=block] [n=30]
 import fs from 'node:fs';
+import { initWasm } from '../src/gen/wasm/host';
+if (process.env.WASM === '1') console.log('WebAssembly noise:', initWasm());
 import { TerrainGenerator, MIN_Y } from '../src/gen/chunkgen';
 import { Decorator } from '../src/gen/decorate';
 import { Blocks } from '../src/shared/blocks';

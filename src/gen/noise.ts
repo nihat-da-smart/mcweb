@@ -1,6 +1,7 @@
 import { f, lerp3F, smoothstepF } from './num';
 import type { RandomSource } from './random';
 import type { Volume } from './density';
+import { wasm, heapF32, NoiseExports } from './wasm/host';
 
 const GX = new Int8Array([1, -1, 1, -1, 1, -1, 1, -1, 0, 0, 0, 0, 1, 0, -1, 0]);
 const GY = new Int8Array([1, 1, -1, -1, 0, 0, 0, 0, 1, -1, 1, -1, 1, -1, 1, -1]);
@@ -10,7 +11,8 @@ const wrap = (x: number) => (x >= -HALF_ROUND_OFF && x < HALF_ROUND_OFF ? x : x 
 
 export interface Noise {
   get(x: number, y: number, z: number): number;
-  addToVolume(buf: Float32Array, vol: Volume, xzScale: number, yScale: number, amplitude: number): void;
+  /** adds the noise over the volume to `buf`; with `fresh` whatever the buffer held is ignored (it starts from zero) */
+  addToVolume(buf: Float32Array, vol: Volume, xzScale: number, yScale: number, amplitude: number, fresh?: boolean): void;
 }
 
 export class PerlinNoise implements Noise {
@@ -44,7 +46,18 @@ export class PerlinNoise implements Noise {
   }
   /** fudge: 0 for plain perlin, else the smear scale (SmearedPerlinNoise) */
   protected fudge = 0;
-  addToVolume(buf: Float32Array, vol: Volume, xzScale: number, yScale: number, amplitude: number): void {
+  /** where this noise lives in the memory of the WebAssembly module: offsets, smear scale, permutation */
+  private ptr = 0; private owner: NoiseExports | null = null;
+  upload(w: NoiseExports): number {
+    if (this.owner === w) return this.ptr;
+    const ptr = w.alloc(288), dv = new DataView(w.memory.buffer);
+    dv.setFloat64(ptr, this.ox, true); dv.setFloat64(ptr + 8, this.oy, true); dv.setFloat64(ptr + 16, this.oz, true); dv.setFloat64(ptr + 24, this.fudge, true);
+    new Uint8Array(w.memory.buffer, ptr + 32, 256).set(this.p);
+    this.owner = w; this.ptr = ptr;
+    return ptr;
+  }
+  addToVolume(buf: Float32Array, vol: Volume, xzScale: number, yScale: number, amplitude: number, fresh = false): void {
+    if (fresh) buf.fill(0);
     const p = this.p, fudge = this.fudge;
     let d000 = 0, d100 = 0, d010 = 0, d110 = 0, d001 = 0, d101 = 0, d011 = 0, d111 = 0;
     let g000 = 0, g100 = 0, g010 = 0, g110 = 0, g001 = 0, g101 = 0, g011 = 0, g111 = 0;
@@ -106,13 +119,35 @@ export class SmearedPerlinNoise extends PerlinNoise {
 }
 
 export class NoiseStack implements Noise {
-  constructor(public noises: Noise[], public freqs: number[], public amps: number[]) {}
+  constructor(public noises: PerlinNoise[], public freqs: number[], public amps: number[]) {}
+  private ptr = 0; private owner: NoiseExports | null = null;
+  /** the stack in the memory of the WebAssembly module (written on first use) */
+  private handle(w: NoiseExports): number {
+    if (this.owner === w) return this.ptr;
+    const n = this.noises.length, each = this.noises.map((o) => o.upload(w));
+    const list = w.alloc(n * 4), freqs = w.alloc(n * 8), amps = w.alloc(n * 4), ptr = w.alloc(16), dv = new DataView(w.memory.buffer);
+    for (let i = 0; i < n; i++) { dv.setUint32(list + i * 4, each[i], true); dv.setFloat64(freqs + i * 8, this.freqs[i], true); dv.setFloat32(amps + i * 4, this.amps[i], true); }
+    dv.setInt32(ptr, n, true); dv.setUint32(ptr + 4, list, true); dv.setUint32(ptr + 8, freqs, true); dv.setUint32(ptr + 12, amps, true);
+    this.owner = w; this.ptr = ptr;
+    return ptr;
+  }
   get(x: number, y: number, z: number): number {
+    const w = wasm; if (w) return w.stack_get(this.owner === w ? this.ptr : this.handle(w), x, y, z);
     let v = 0;
     for (let i = 0; i < this.noises.length; i++) { const fr = this.freqs[i]; v = f(v + f(this.amps[i] * this.noises[i].get(x * fr, y * fr, z * fr))); }
     return v;
   }
-  addToVolume(buf: Float32Array, vol: Volume, xzScale: number, yScale: number, amplitude: number): void {
+  addToVolume(buf: Float32Array, vol: Volume, xzScale: number, yScale: number, amplitude: number, fresh = false): void {
+    const w = wasm;
+    if (w) {
+      // the volume is filled inside the module's memory and copied out
+      const n = vol.size, stack = this.owner === w ? this.ptr : this.handle(w), at = w.reserve(n), heap = heapF32(w), o = at >> 2;
+      if (!fresh) heap.set(n === buf.length ? buf : buf.subarray(0, n), o); else if (buf.length > n) buf.fill(0, n);
+      w.stack_add(stack, at, fresh ? 1 : 0, vol.sizeX, vol.sizeY, vol.sizeZ, vol.minX, vol.minY, vol.minZ, vol.stepX, vol.stepY, vol.stepZ, xzScale, yScale, amplitude);
+      buf.set(heap.subarray(o, o + n));
+      return;
+    }
+    if (fresh) buf.fill(0);
     for (let i = 0; i < this.noises.length; i++) { const fr = this.freqs[i]; this.noises[i].addToVolume(buf, vol, xzScale * fr, yScale * fr, f(amplitude * this.amps[i])); }
   }
 }
@@ -156,7 +191,7 @@ export class NormalNoiseDef {
   }
   create(random: RandomSource): NoiseStack {
     const first = random.forkPositional(), second = random.forkPositional();
-    const ns: Noise[] = [], fr: number[] = [], am: number[] = [];
+    const ns: PerlinNoise[] = [], fr: number[] = [], am: number[] = [];
     for (const o of this.octs) {
       const seed = 'octave_' + o.index;
       const a = new PerlinNoise(first.fromHashOf(seed)), b = new PerlinNoise(second.fromHashOf(seed));
@@ -172,7 +207,7 @@ export class NormalNoiseDef {
 export function createSmearedFbm(random: RandomSource, firstOctave: number, smearScaleY: number, valueFactor: number): NoiseStack {
   const octaves = -firstOctave + 1; let factor = 1.0;
   valueFactor /= Math.pow(2.0, octaves) - 1.0;
-  const ns: Noise[] = [], fr: number[] = [], am: number[] = [];
+  const ns: PerlinNoise[] = [], fr: number[] = [], am: number[] = [];
   for (let i = octaves - 1; i >= 0; i--) {
     ns.push(new SmearedPerlinNoise(random, smearScaleY * factor)); fr.push(factor); am.push(f(valueFactor));
     factor /= 2.0; valueFactor *= 2.0;

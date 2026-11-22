@@ -10,6 +10,7 @@ import { obfuscateSeed } from '../gen/num';
 import { Decorator } from '../gen/decorate';
 import { WorldgenRandom, Xoroshiro } from '../gen/random';
 import { setShared, transferable } from '../shared/shared';
+import { initWasm } from '../gen/wasm/host';
 
 let gen: TerrainGenerator, mesher: Mesher, zoom: BiomeZoom, deco: Decorator | null = null;
 const QMIN = MIN_Y >> 2;
@@ -40,12 +41,14 @@ self.onmessage = async (e: MessageEvent) => {
       const [worldgen, blocksJ, statesJ, assets] = await Promise.all(['worldgen.json', 'blocks.json', 'states.json', 'assets.json'].map((f) => fetch(m.base + f).then((r) => r.json())));
       const blocks = new Blocks(blocksJ), info = new StateInfo(statesJ), models = new StateModels(blocks, assets);
       const seed = BigInt(m.seed);
+      // the noise loops run as WebAssembly where the browser has it (the same results, about three times as fast)
+      const fast = m.wasm !== false && initWasm();
       gen = new TerrainGenerator(worldgen, blocks, seed);
       zoom = new BiomeZoom(obfuscateSeed(seed));
       const tints = new Tints(blocks, gen.biomeNames, worldgen.biomes, m.grass, m.foliage, m.dry);
       mesher = new Mesher(blocks, info, models, tints);
       deco = new Decorator(worldgen, blocks, info, gen, seed);
-      (self as any).postMessage({ type: 'ready', biomeNames: gen.biomeNames });
+      (self as any).postMessage({ type: 'ready', biomeNames: gen.biomeNames, wasm: fast, ms: ms() });
     } else if (m.type === 'gen') {
       const r = gen.generate(m.cx, m.cz);
       (self as any).postMessage({ type: 'gen', ms: ms(), cx: m.cx, cz: m.cz, blocks: r.blocks, biomes: r.biomes, post: r.post, wsWG: r.wsWG, ofWG: r.ofWG }, transferable([r.blocks.buffer, r.post.buffer, r.wsWG.buffer, r.ofWG.buffer]));

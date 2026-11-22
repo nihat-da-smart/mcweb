@@ -148,7 +148,7 @@ class ConstS implements Sampler {
 class NoiseS implements Sampler {
   constructor(public noise: Noise, public xz: number, public ys: number) {}
   sampleValue(_c: SamplerContext, x: number, y: number, z: number) { return this.noise.get(x * this.xz, y * this.ys, z * this.xz); }
-  sampleVolume(_c: SamplerContext, out: Float32Array, vol: Volume) { out.fill(0); this.noise.addToVolume(out, vol, this.xz, this.ys, 1); }
+  sampleVolume(_c: SamplerContext, out: Float32Array, vol: Volume) { this.noise.addToVolume(out, vol, this.xz, this.ys, 1, true); }
 }
 class ShiftedXzS implements Sampler {
   constructor(public sx: Sampler, public sz: Sampler, public noise: Noise, public xz: number, public ys: number) {}
@@ -189,8 +189,8 @@ class ShiftBS implements Sampler {
   sampleValue(_c: SamplerContext, x: number, _y: number, z: number) { return f(this.noise.get(z * 0.25, x * 0.25, 0.0) * 4); }
   sampleVolume(_c: SamplerContext, out: Float32Array, vol: Volume) {
     const tv = new Volume(vol.sizeZ, vol.sizeX, 1, vol.minZ, vol.minX, 0, vol.stepZ, vol.stepX, 1);
-    const tb = acquire(tv.size); tb.fill(0);
-    this.noise.addToVolume(tb, tv, 0.25, 0.25, 4);
+    const tb = acquire(tv.size);
+    this.noise.addToVolume(tb, tv, 0.25, 0.25, 4, true);
     for (let z = 0; z < vol.sizeZ; z++) for (let x = 0; x < vol.sizeX; x++) { const v = tb[tv.index(z, x, 0)], o = vol.index(x, 0, z); out.fill(v, o, o + vol.sizeY); }
     release(tb);
   }
@@ -280,9 +280,24 @@ const UNARY: Record<string, (v: number) => number> = {
   log: (v) => f(Math.log(v)), sign: (v) => Math.sign(v),
 };
 class MapS implements Sampler {
-  constructor(public s: Sampler, public fn: (v: number) => number) {}
+  /** `op` names the function where a loop written out for it exists (the same arithmetic, without a call per value) */
+  constructor(public s: Sampler, public fn: (v: number) => number, public op = '', public lo = 0, public hi = 0) {}
   sampleValue(c: SamplerContext, x: number, y: number, z: number) { return this.fn(this.s.sampleValue(c, x, y, z)); }
-  sampleVolume(c: SamplerContext, out: Float32Array, vol: Volume) { this.s.sampleVolume(c, out, vol); const fn = this.fn; for (let i = 0; i < out.length; i++) out[i] = fn(out[i]); }
+  sampleVolume(c: SamplerContext, out: Float32Array, vol: Volume) {
+    this.s.sampleVolume(c, out, vol);
+    const n = out.length;
+    switch (this.op) {
+      case 'abs': for (let i = 0; i < n; i++) out[i] = Math.abs(out[i]); break;
+      case 'square': for (let i = 0; i < n; i++) { const v = out[i]; out[i] = v * v; } break;
+      case 'cube': for (let i = 0; i < n; i++) { const v = out[i]; out[i] = f(v * v) * v; } break;
+      case 'half_negative': for (let i = 0; i < n; i++) { const v = out[i]; if (!(v > 0)) out[i] = v * 0.5; } break;
+      case 'quarter_negative': for (let i = 0; i < n; i++) { const v = out[i]; if (!(v > 0)) out[i] = v * 0.25; } break;
+      case 'negate': for (let i = 0; i < n; i++) out[i] = -out[i]; break;
+      case 'squeeze': for (let i = 0; i < n; i++) { const v = out[i], k = v < -1 ? -1 : Math.min(v, 1); out[i] = f(k / 2) - f(f(f(k * k) * k) / 24); } break;
+      case 'clamp': { const lo = this.lo, hi = this.hi; for (let i = 0; i < n; i++) { const v = out[i]; out[i] = v < lo ? lo : Math.min(v, hi); } break; }
+      default: { const fn = this.fn; for (let i = 0; i < n; i++) out[i] = fn(out[i]); }
+    }
+  }
 }
 class RangeChoiceS implements Sampler {
   constructor(public input: Sampler, public lo: number, public hi: number, public inR: Sampler, public outR: Sampler) {}
@@ -614,14 +629,14 @@ class Unary extends DF {
     }
   }
   rewrite(rule: Rule) { const a = rule(this.input); return a === this.input ? this : new Unary(this.type, a); }
-  compile(c: CompileEnv) { return new MapS(this.input.compile(c), UNARY[this.type]); }
+  compile(c: CompileEnv) { return new MapS(this.input.compile(c), UNARY[this.type], this.type); }
 }
 class Clamp extends DF {
   key: string;
   constructor(public input: DF, public lo: number, public hi: number) { super(); this.lo = f(lo); this.hi = f(hi); this.key = `clamp(${input.key},${this.lo},${this.hi})`; }
   axes() { return this.input.axes(); } range() { return I.clamp(this.input.range(), this.lo, this.hi); }
   rewrite(rule: Rule) { const a = rule(this.input); return a === this.input ? this : new Clamp(a, this.lo, this.hi); }
-  compile(c: CompileEnv) { const lo = this.lo, hi = this.hi; return new MapS(this.input.compile(c), (v) => clampF(v, lo, hi)); }
+  compile(c: CompileEnv) { const lo = this.lo, hi = this.hi; return new MapS(this.input.compile(c), (v) => clampF(v, lo, hi), 'clamp', lo, hi); }
 }
 class RangeChoice extends DF {
   key: string;
@@ -771,7 +786,7 @@ class OldBlended extends DF {
     const yMul = 684.412 * this.yScale, xzMul = 684.412 * this.xzScale;
     const limitSmear = yMul * this.smear, mainSmear = limitSmear / this.yFactor;
     const minL = createSmearedFbm(random, -15, limitSmear, f(0.99998474)), maxL = createSmearedFbm(random, -15, limitSmear, f(0.99998474)), main = createSmearedFbm(random, -7, mainSmear, 12.75);
-    const choice = new MapS(new Const1S(new NoiseS(main, xzMul / this.xzFactor, yMul / this.yFactor), 0.5, 'add'), (v) => clampF(v, 0, 1));
+    const choice = new MapS(new Const1S(new NoiseS(main, xzMul / this.xzFactor, yMul / this.yFactor), 0.5, 'add'), (v) => clampF(v, 0, 1), 'clamp', 0, 1);
     return new LerpS(choice, new NoiseS(minL, xzMul, yMul), new NoiseS(maxL, xzMul, yMul), 0, 0);
   }
 }

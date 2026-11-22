@@ -99,6 +99,10 @@ Commands work in worlds with "Allow Commands" (on by default for creative worlds
   in memory that the worker threads share, so building a chunk mesh copies nothing (without them every
   request copied nine chunks, which showed as small hitches while new terrain streamed in). Served any other
   way the game still runs, with the copies.
+- Terrain is generated on your machine, in worker threads (one per processor core but one, eight at most). A
+  chunk can be drawn once the terrain three chunks further out exists, because trees and ores of a chunk reach
+  into its neighbours. The workers get their next job the moment they finish one, work starts a little ahead
+  of where you are heading, and one more ring of terrain is prepared while you stand still.
 
 ## What matches the game
 
@@ -231,7 +235,11 @@ Ported from the game code and data, checked with small test worlds and by eye:
 
 ## Layout
 
-- `src/gen`: world generation
+- `src/gen`: world generation. `src/gen/wasm/noise.c` holds the noise loops once more, in C: the workers run them
+  as WebAssembly (about three times as fast, the same results bit for bit; `test/t_wasm.ts` checks that). The
+  compiled module is part of the source (`noise.wasm.ts`), so nothing extra is needed to run the game;
+  `node tools/build-wasm.mjs` rebuilds it after a change (needs clang with the wasm32 target). Add `?nowasm` to
+  the address to run the TypeScript loops instead
 - `src/sim`: block updates, scheduled and random ticks, fluids, falling blocks, redstone
 - `src/game`: survival rules, combat, inventory, menus, recipes, loot, item entities, arrows and primed TNT,
   block entities, item use

@@ -48,8 +48,10 @@ export class World {
   private spiral: number[][] = []; private spiralR = -1;
   private lastUnload = 0; private saving = false; private lastSave = 0;
   private cacheKey = -1; private cacheChunk: Chunk | null = null;
+  /** the workers run the noise loops as WebAssembly */
+  wasm = false;
   /** jobs done and the worker time they took (ms) */
-  stats = { gen: 0, deco: 0, mesh: 0, loaded: 0, errors: 0, genMs: 0, decoMs: 0, meshMs: 0 };
+  stats = { gen: 0, deco: 0, mesh: 0, loaded: 0, errors: 0, genMs: 0, decoMs: 0, meshMs: 0, initMs: 0 };
   onError: (msg: string) => void = () => {};
   /** called when a chunk and its eight neighbours are complete: run post-processing and start ticking it */
   onLive: (c: Chunk) => void = () => {};
@@ -84,7 +86,7 @@ export class World {
       w.onmessage = (e) => this.onMsg(i, e.data);
       w.onerror = (e) => { this.stats.errors++; this.onError('worker: ' + e.message); };
       w.onmessageerror = () => { this.stats.errors++; this.onError('worker: a message could not be read'); };
-      w.postMessage({ type: 'init', seed, base, shared: isShared(), ...init });
+      w.postMessage({ type: 'init', seed, base, shared: isShared(), wasm: !/[?&]nowasm\b/.test(location.search), ...init });
       this.workers.push(w); this.jobs.push(DEPTH);
     }
   }
@@ -231,7 +233,7 @@ export class World {
   }
   private onMsg(wi: number, m: any) {
     if (this.disposed) return;
-    if (m.type === 'ready') { this.ready++; this.jobs[wi] = 0; this.biomeNames = m.biomeNames; return; }
+    if (m.type === 'ready') { this.ready++; this.jobs[wi] = 0; this.biomeNames = m.biomeNames; this.wasm = !!m.wasm; this.stats.initMs = Math.max(this.stats.initMs, m.ms ?? 0); return; }
     if (m.type === 'biome' || m.type === 'spawn' || m.type === 'feature') { const f = this.pendingAsk.get(m.id); this.pendingAsk.delete(m.id); f?.(m); return; }
     this.jobs[wi]--;
     if (m.type === 'error') {

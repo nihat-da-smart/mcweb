@@ -49,24 +49,34 @@ export class Mesher {
     for (let s = 0; s < info.count; s++) { const n = blocks.name(s); if (info.isA(n, 'LeavesBlock') || info.isA(n, 'HalfTransparentBlock')) this.leafOrHalfTransparent[s] = 1; }
   }
 
+  /** the highest layer of the region that holds a block (-1: nothing but air): above it there is nothing to copy, light or mesh */
+  private top = -1;
   /** chunks: 9 block arrays, index (dz+1)*3+(dx+1); missing neighbours are treated as air */
   private assemble(chunks: (Uint16Array | null)[]) {
     const reg = this.region;
+    reg.fill(0);
+    let top = -1;
     for (let cz = 0; cz < 3; cz++) for (let cx = 0; cx < 3; cx++) {
-      const src = chunks[cz * 3 + cx];
-      for (let y = 0; y < HEIGHT; y++) for (let z = 0; z < 16; z++) {
-        const d = (y * R + cz * 16 + z) * R + cx * 16;
-        if (src) reg.set(src.subarray((y * 16 + z) * 16, (y * 16 + z) * 16 + 16), d); else reg.fill(0, d, d + 16);
+      const src = chunks[cz * 3 + cx]; if (!src) continue;
+      // the air above the terrain is most of a chunk: find where it starts and copy what is below
+      let last = src.length - 1; while (last >= 0 && src[last] === 0) last--;
+      const h = last >> 8; if (h > top) top = h;
+      for (let y = 0; y <= h; y++) for (let z = 0; z < 16; z++) {
+        const d = (y * R + cz * 16 + z) * R + cx * 16, o = (y * 16 + z) * 16;
+        for (let x = 0; x < 16; x++) reg[d + x] = src[o + x];
       }
     }
+    this.top = top;
   }
 
   private computeLight() {
     const reg = this.region, sky = this.sky, blk = this.blk, info = this.info, opacity = info.opacity, lf = info.lightFaceFull, emission = info.emission, q = this.queue, bottom = this.bottom;
-    sky.fill(0); blk.fill(0);
+    // everything above the highest block is open sky
+    const open = (this.top + 1) * LAYER;
+    sky.fill(0, 0, open); sky.fill(15, open); blk.fill(0);
     // direct sky light per column
     for (let c = 0; c < LAYER; c++) {
-      let y = HEIGHT - 1, above = 0;
+      let y = this.top, above = 0;
       for (; y >= 0; y--) { const i = y * LAYER + c, s = reg[i]; if (s !== 0 && (opacity[s] > 0 || lf[above * 6] || lf[s * 6 + 1])) break; sky[i] = 15; above = s; }
       bottom[c] = y + 1;
     }
@@ -93,7 +103,7 @@ export class Mesher {
       }
     };
     spread(sky);
-    for (let i = 0; i < N; i++) { const s = reg[i]; if (s !== 0 && emission[s]) { blk[i] = emission[s]; q[tail] = i; tail = (tail + 1) & mask; } }
+    for (let i = 0; i < open; i++) { const s = reg[i]; if (s !== 0 && emission[s]) { blk[i] = emission[s]; q[tail] = i; tail = (tail + 1) & mask; } }
     spread(blk);
   }
 

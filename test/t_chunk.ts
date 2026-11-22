@@ -2,7 +2,9 @@
 import fs from 'node:fs';
 import { TerrainGenerator, MIN_Y } from '../src/gen/chunkgen';
 import { Blocks } from '../src/shared/blocks';
+import { initWasm } from '../src/gen/wasm/host';
 const [dir, stagesS, maxS] = process.argv.slice(2);
+if (process.env.WASM === '1') console.log('WebAssembly noise:', initWasm());
 const stages = +stagesS, max = +(maxS ?? 1000);
 const data = JSON.parse(fs.readFileSync('public/worldgen.json', 'utf8'));
 const blocks = new Blocks(JSON.parse(fs.readFileSync('public/blocks.json', 'utf8')));
