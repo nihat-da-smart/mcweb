@@ -23,7 +23,7 @@ const DAMAGE: Record<string, { sound: string; exhaustion: number; bypassInvulner
   in_fire: { sound: 'entity.player.hurt_on_fire', exhaustion: 0.1 }, on_fire: { sound: 'entity.player.hurt_on_fire', exhaustion: 0 }, hot_floor: { sound: 'entity.player.hurt_on_fire', exhaustion: 0.1 },
   cactus: { sound: 'entity.player.hurt', exhaustion: 0.1 }, sweet_berry_bush: { sound: 'entity.player.hurt_sweet_berry_bush', exhaustion: 0.1 }, starve: { sound: 'entity.player.hurt', exhaustion: 0 },
   mob: { sound: 'entity.player.hurt', exhaustion: 0.1 }, explosion: { sound: 'entity.player.hurt', exhaustion: 0.1 }, player_explosion: { sound: 'entity.player.hurt', exhaustion: 0.1 },
-  arrow: { sound: 'entity.player.hurt', exhaustion: 0.1 },
+  arrow: { sound: 'entity.player.hurt', exhaustion: 0.1 }, spit: { sound: 'entity.player.hurt', exhaustion: 0.1 },
   in_wall: { sound: 'entity.player.hurt', exhaustion: 0 }, out_of_world: { sound: 'entity.player.hurt', exhaustion: 0 }, generic: { sound: 'entity.player.hurt', exhaustion: 0 },
 };
 /** the inventory slot of every equipment slot */
@@ -33,7 +33,7 @@ export type UseKind = '' | 'eat' | 'bow' | 'block';
 /** death.attack.<type> messages need the language file; these are the English ones for the sources that exist so far */
 const DEATH: Record<string, string> = {
   fall: 'death.attack.fall', drown: 'death.attack.drown', lava: 'death.attack.lava', in_fire: 'death.attack.inFire', on_fire: 'death.attack.onFire', hot_floor: 'death.attack.hotFloor',
-  mob: 'death.attack.mob', explosion: 'death.attack.explosion', player_explosion: 'death.attack.explosion.player', arrow: 'death.attack.arrow', cactus: 'death.attack.cactus', sweet_berry_bush: 'death.attack.sweetBerryBush', starve: 'death.attack.starve', in_wall: 'death.attack.inWall', out_of_world: 'death.attack.outOfWorld', generic: 'death.attack.generic', generic_kill: 'death.attack.genericKill',
+  mob: 'death.attack.mob', explosion: 'death.attack.explosion', player_explosion: 'death.attack.explosion.player', arrow: 'death.attack.arrow', spit: 'death.attack.mob', cactus: 'death.attack.cactus', sweet_berry_bush: 'death.attack.sweetBerryBush', starve: 'death.attack.starve', in_wall: 'death.attack.inWall', out_of_world: 'death.attack.outOfWorld', generic: 'death.attack.generic', generic_kill: 'death.attack.genericKill',
 };
 
 let selfRef: Survival | null = null;

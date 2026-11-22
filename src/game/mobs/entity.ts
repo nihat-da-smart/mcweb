@@ -90,6 +90,8 @@ export interface MobWorld extends PathLevel {
   throwPotion(owner: Mob, potion: string, dx: number, dy: number, dz: number, power: number, uncertainty: number): void;
   /** Entity.ejectPassengers: the player gets off this mob; the player on a mob that fell takes its own fall damage (propagateFallToPassengers) */
   eject?(mob: Mob): void; riderFall?(dist: number): void;
+  /** LlamaSpit from a mob toward a point */
+  spit?(owner: Mob, x: number, y: number, z: number): void;
   /** a block tag holds the block of a state; a chest at a spot is open (ChestBlockEntity.getOpenCount) */
   blockTag(state: number, tag: string): boolean; chestOpen?(x: number, y: number, z: number): boolean;
   /** a structure of a structure tag stands at a spot; the moon's brightness tonight (1 at full moon); DyeColor.getMixedColor */

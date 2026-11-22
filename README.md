@@ -208,6 +208,9 @@ Ported from the game code and data, checked with small test worlds and by eye:
   right hoof sounds; they wear horse armour, donkeys and mules carry a chest, sneak and use (or the inventory key
   while riding) opens their inventory, shears take the armour and saddle off. A horse and a donkey have a mule,
   foals take after their parents. Riding into deep water gets you off
+- llamas in the hills and savannas, in herds of one coat: tamed by riding like horses (they cannot be steered),
+  they carry a chest of one to five columns by their strength, wear a carpet, spit at wild wolves and at whoever
+  hurts them (once), and wolves keep away from them. Strength and coat pass on to the young
 - cats and ocelots: they creep up crouched when you tempt them with fish and sprint after prey, leap and pounce
   (strays hunt rabbits, ocelots chickens), and keep away from you until you win them over. A cat takes fish to be
   tamed (one try in three), wears a collar you can dye, sits when told, follows you, sits on chests (which then will
@@ -327,7 +330,7 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 
 ## Not there yet
 
-- the other mobs: villagers, golems, skeleton and zombie horses, llamas, camels, parrots, dolphins,
+- the other mobs: villagers, golems, skeleton and zombie horses, trader llamas and caravans, camels, parrots, dolphins,
   axolotls and the rest of the animals. Where the game would spawn one of those, nothing appears. Leads and
   name tags; the mount itself in its inventory screen. Cats only come from spawn eggs until villages and swamp
   huts are generated

@@ -526,11 +526,11 @@ export abstract class MoveToBlockGoal extends Goal {
  */
 export class NearestMobTargetGoal extends TargetGoal {
   private found: Mob | null = null;
-  constructor(mob: Mob, private pick: (o: Mob) => boolean, private mustSee: boolean, private interval = 10, private when: () => boolean = () => true) { super(mob); }
+  constructor(mob: Mob, private pick: (o: Mob) => boolean, private mustSee: boolean, private interval = 10, private when: () => boolean = () => true, private rangeScale = 1) { super(mob); }
   canUse() {
     const m = this.mob;
     if (!this.when() || (this.interval > 0 && m.rnd.int(reduced(this.interval)) !== 0)) return false;
-    const r = m.followRange, ey = m.eyeY, b = m.box(); let best: Mob | null = null, bd = Infinity;
+    const r = m.followRange * this.rangeScale, ey = m.eyeY, b = m.box(); let best: Mob | null = null, bd = Infinity;
     for (const o of m.world.mobs) {
       if (o === m || !o.alive || !this.pick(o)) continue;
       const q = o.box(); if (!(q[3] > b[0] - r && q[0] < b[3] + r && q[4] > b[1] - 4 && q[1] < b[4] + 4 && q[5] > b[2] - r && q[2] < b[5] + r)) continue;

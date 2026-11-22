@@ -77,6 +77,7 @@ export class Mobs {
       shootArrow: (owner, x, y, z, dx, dy, dz, power, uncertainty, baseDamage, effects) => { g.projectiles.shootFrom(owner, x, y, z, dx, dy, dz, power, uncertainty, baseDamage, effects); },
       playerHas: (id) => sv().effects.has(id), playerHealth: () => sv().health,
       throwPotion: (owner, potion, dx, dy, dz, power, uncertainty) => g.projectiles.throwPotion(owner, potion, dx, dy, dz, power, uncertainty),
+      spit: (owner, x, y, z) => g.projectiles.spit(owner, x, y, z),
       giveEffect: (t, e) => { if (t.isPlayer) { if (!sv().invulnerable) sv().effects.add(e); } else (t as Mob).effects.add(e); },
       inRain: (x, y, z, top) => g.weather.inRain(x, y, z, top),
       // Level.isBrightOutside: fifteen minus the darkening of the sky (night and weather) is at least eleven

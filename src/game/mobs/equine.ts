@@ -2,17 +2,21 @@
 // strength, tamed by riding them until they stop throwing the rider off, fed to heal, grow and calm down, saddled and
 // steered with the player's keys and a charged jump; they graze, rear up and swish their tails. Donkeys and mules carry
 // a chest, a horse and a donkey have a mule.
-import { Mob, MobDef, MobWorld, HurtSource } from './entity';
+import { Mob, MobDef, MobWorld, HurtSource, Target } from './entity';
+import { RangedAttackGoal } from './witch';
 import type { ItemStack } from '../items';
 import { sinT, cosT } from '../../gen/num';
 import { attributeValue } from '../../shared/itemdata';
-import { Goal, MOVE, FloatGoal, PanicGoal, BreedGoal, TemptGoal, FollowParentGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, defaultRandomPos } from './goals';
+import { Goal, MOVE, FloatGoal, PanicGoal, BreedGoal, TemptGoal, FollowParentGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, HurtByTargetGoal, NearestMobTargetGoal, defaultRandomPos } from './goals';
 
 const f = Math.fround, DEG = f(Math.PI / 180);
 /** Variant and Markings, by id */
 export const HORSE_COLORS = ['white', 'creamy', 'chestnut', 'brown', 'black', 'gray', 'darkbrown'];
 export const HORSE_MARKINGS = ['none', 'white', 'whitefield', 'whitedots', 'blackdots'];
+/** Llama.Variant */
+export const LLAMA_COLORS = ['creamy', 'white', 'brown', 'gray'];
 /** AbstractHorse.handleEating: [heal, seconds of growth, temper] by food */
+const LLAMA_FOODS: Record<string, [number, number, number]> = { wheat: [2, 10, 3], hay_block: [10, 90, 6] };
 const FOODS: Record<string, [number, number, number]> = {
   wheat: [2, 20, 3], sugar: [1, 30, 3], hay_block: [20, 180, 0], apple: [3, 60, 3], red_mushroom: [3, 0, 3], carrot: [3, 60, 3], golden_carrot: [4, 60, 5],
   golden_apple: [10, 240, 10], enchanted_golden_apple: [10, 240, 10],
@@ -36,12 +40,16 @@ export class Horse extends Mob {
   get temper(): number { return this.data.temper ?? 0; }
   /** AbstractChestedHorse */
   get chested(): boolean { return this.def.type !== 'horse'; }
+  get llama(): boolean { return this.def.type === 'llama'; }
+  /** getMaxTemper; Llama.getInventoryColumns (its strength, one to five) */
+  get maxTemper(): number { return this.llama ? 30 : 100; }
+  get columns(): number { return !this.hasChest ? 0 : this.llama ? this.data.strength ?? 3 : 5; }
   get hasChest(): boolean { return !!this.data.chest; }
   /** the saddle and body armour slots (EquipmentSlot.SADDLE and BODY) */
   get equip(): (ItemStack | null)[] { return (this.data.equip ??= [null, null]); }
   get saddled(): boolean { return !!this.equip[0]; }
   /** the chest's fifteen slots */
-  get items(): (ItemStack | null)[] { return (this.data.items ??= new Array(15).fill(null)); }
+  get items(): (ItemStack | null)[] { return (this.data.items ??= new Array(this.columns * 3 || 15).fill(null)); }
   get eating(): boolean { return !!this.data.eating; }
   get standing(): boolean { return !!this.data.standing; }
   /** getControllingPassenger: a saddled horse goes where the player on it steers */
@@ -51,9 +59,11 @@ export class Horse extends Mob {
   get baseSpeed(): number { return this.data.speed ?? this.def.speed; }
   get jumpStrength(): number { return this.data.jump ?? (this.chested ? 0.5 : 0.7); }
   /** isImmobile: busy grazing or rearing */
-  immobile(): boolean { return this.eating || this.standing; }
+  immobile(): boolean { return this.eating || (!this.llama && this.standing); }
   /** the sounds of a foal (Horse) */
   soundOf(kind: 'ambient' | 'hurt' | 'death'): string | undefined { return `entity.${this.baby && this.def.type === 'horse' ? 'baby_horse' : this.def.type}.${kind}`; }
+  /** Llama.canPerformRearing: llamas do not rear */
+  get rears(): boolean { return !this.llama; }
   /** canUseSlot(SADDLE) */
   canWearSaddle(): boolean { return this.alive && !this.baby && this.tamed; }
   /** isEquippableInSlot: the item's slot, and the kinds it may go on (Equippable.allowedEntities) */
@@ -62,6 +72,7 @@ export class Horse extends Mob {
     if (!e || e.slot !== slot) return false;
     if (slot === 'saddle' && !this.canWearSaddle()) return false;
     const allowed = e.allowed_entities;
+    if (Array.isArray(allowed)) return (allowed as string[]).some((a) => a.replace('minecraft:', '') === this.def.type);
     if (allowed && allowed.startsWith('#')) return !!this.def.tags?.has(allowed.slice(1).replace('minecraft:', ''));
     return !allowed || allowed.replace('minecraft:', '') === this.def.type;
   }
@@ -69,7 +80,7 @@ export class Horse extends Mob {
   protected armorPoints(): number { const a = this.equip[1]; return a ? attributeValue(0, this.world.itemData.modifiers(a.id, 'armor', 'body')) : 0; }
   protected armorToughness(): number { const a = this.equip[1]; return a ? attributeValue(0, this.world.itemData.modifiers(a.id, 'armor_toughness', 'body')) : 0; }
   // ---------------- rearing, grazing, the mouth and the tail
-  standIfPossible() { this.data.eating = false; this.data.standing = true; this.standCounter = 20; }
+  standIfPossible() { if (!this.rears) return; this.data.eating = false; this.data.standing = true; this.standCounter = 20; }
   clearStanding() { this.data.standing = false; this.standCounter = 0; }
   makeMad() { if (!this.standing) { this.standIfPossible(); this.playSound(`entity.${this.baby && this.def.type === 'horse' ? 'baby_horse' : this.def.type}.angry`); } }
   private eatSound(): string { return this.def.type === 'horse' ? (this.baby ? 'entity.baby_horse.eat' : 'entity.horse.eat') : `entity.${this.def.type}.eat`; }
@@ -79,9 +90,10 @@ export class Horse extends Mob {
   }
   /** AbstractHorse.handleEating: true when the food did something (healed, grew, calmed or made it fall in love) */
   feed(item: string): boolean {
-    const v = FOODS[item]; if (!v) return false;
+    const v = (this.llama ? LLAMA_FOODS : FOODS)[item]; if (!v) return false;
     const [heal, ageUp, temper] = v; let used = false;
-    if ((item === 'golden_carrot' || item === 'golden_apple' || item === 'enchanted_golden_apple') && this.tamed && this.age === 0 && this.inLove <= 0) {
+    // Llama.handleEating: hay makes a tame one fall in love
+    if ((this.llama ? item === 'hay_block' : item === 'golden_carrot' || item === 'golden_apple' || item === 'enchanted_golden_apple') && this.tamed && this.age === 0 && this.inLove <= 0) {
       used = true; this.inLove = 600;
       for (let i = 0; i < 7; i++) this.world.particle('heart', this.x + (this.rnd.double() * 2 - 1) * this.width, this.y + this.rnd.double() * this.height + 0.5, this.z + (this.rnd.double() * 2 - 1) * this.width, this.rnd.gaussian() * 0.02, this.rnd.gaussian() * 0.02, this.rnd.gaussian() * 0.02);
     }
@@ -92,7 +104,7 @@ export class Horse extends Mob {
       this.age = Math.min(0, this.age + ageUp * 20); if (this.age === 0) this.age = this.forcedAge;
       used = true;
     }
-    if (temper > 0 && (used || !this.tamed) && this.temper < 100) { this.data.temper = Math.min(100, Math.max(0, this.temper + temper)); used = true; }
+    if (temper > 0 && (used || !this.tamed) && this.temper < this.maxTemper) { this.data.temper = Math.min(this.maxTemper, Math.max(0, this.temper + temper)); used = true; }
     if (used) {
       // eating: the mouth opens, with the eating sound
       this.mouthCounter = 1; this.data.mouth = true;
@@ -108,10 +120,10 @@ export class Horse extends Mob {
   interactWith(item: ItemStack | null, sneaking: boolean): HorseInteraction {
     const id = item?.id ?? null, openInventory = !this.baby && this.tamed && sneaking;
     if (!this.ridden && !openInventory && id) {
-      if (this.world.inTag(id, 'horse_food')) return this.feed(id) ? 'consume' : 'pass';
+      if (this.world.inTag(id, this.llama ? 'llama_food' : 'horse_food')) return this.feed(id) ? 'consume' : 'pass';
       if (!this.tamed) { this.makeMad(); return 'done'; }
       if (this.chested && !this.hasChest && id === 'chest') {
-        this.data.chest = true; this.data.items = new Array(15).fill(null);
+        this.data.chest = true; this.data.items = new Array(this.columns * 3).fill(null);
         this.playSound(`entity.${this.def.type}.chest`, 1, (this.rnd.float() - this.rnd.float()) * 0.2 + 1);
         return 'consume';
       }
@@ -172,7 +184,7 @@ export class Horse extends Mob {
     if (this.rnd.int(900) === 0 && this.deathTime === 0) this.health = Math.min(this.maxHealth, this.health + 1);
     // grazing: now and then it puts its head down on grass
     const w = this.world;
-    if (!this.eating && !this.ridden && this.rnd.int(300) === 0 && w.blocks.name(w.getState(Math.floor(this.x), Math.floor(this.y) - 1, Math.floor(this.z))) === 'grass_block') this.data.eating = true;
+    if (!this.llama && !this.eating && !this.ridden && this.rnd.int(300) === 0 && w.blocks.name(w.getState(Math.floor(this.x), Math.floor(this.y) - 1, Math.floor(this.z))) === 'grass_block') this.data.eating = true;
     if (this.eating && ++this.eatingCounter > 50) { this.eatingCounter = 0; this.data.eating = false; }
   }
   /** LivingEntity.aiStep: no AI while it grazes or rears; a horse its rider steers is moved by the rider alone */
@@ -210,11 +222,11 @@ export class Horse extends Mob {
   }
   /** AbstractHorse.causeFallDamage: six blocks are safe and the damage is halved; the rider falls too */
   protected land(dist: number) {
-    if (dist > 1) this.playSound(this.baby ? 'entity.baby_horse.land' : 'entity.horse.land', 0.4, 1);
+    if (dist > 1 && !this.llama) this.playSound(this.baby ? 'entity.baby_horse.land' : 'entity.horse.land', 0.4, 1);
     const dmg = Math.floor((dist + 1.0e-6 - 6) * 0.5);
     if (dmg <= 0) return;
-    this.hurt('fall', dmg);
-    if (this.ridden) this.world.riderFall?.(dist);
+    // Llama.causeFallDamage: hurt only from six blocks up
+    if (!this.llama || dist >= 6) { this.hurt('fall', dmg); if (this.ridden) this.world.riderFall?.(dist); }
     // LivingEntity.playBlockFallSound
     const w = this.world, s = w.getState(Math.floor(this.x), Math.floor(this.y - 0.2), Math.floor(this.z)), t = w.info.soundTypes[w.info.blockData.get(w.blocks.name(s))?.sound ?? 0];
     if (t && s !== 0) this.playSound(t[6], t[0] * 0.5, t[1] * 0.75);
@@ -222,6 +234,7 @@ export class Horse extends Mob {
   /** AbstractHorse.playStepSound: hooves on wood, a gallop under a rider (with now and then a breath), plain steps otherwise */
   protected playStepSound(on: number) {
     const w = this.world, info = w.info;
+    if (this.llama) { this.playSound('entity.llama.step', 0.15, 1); return; }
     if (info.fluid[on] & 3) return;
     const above = w.blocks.name(w.getState(Math.floor(this.x), Math.floor(this.y - 0.2) + 1, Math.floor(this.z)));
     const t = info.soundTypes[info.blockData.get(above === 'snow' ? 'snow' : w.blocks.name(on))?.sound ?? 0]; if (!t) return;
@@ -250,11 +263,19 @@ export class Horse extends Mob {
     this.data.items = undefined;
     if (this.hasChest) { w.spawnItem(this.x, this.y, this.z, { id: 'chest', count: 1 }); this.data.chest = false; }
   }
+  /** Llama.spit: a gob from beside its head, aimed a little above the target's lower third (RangedAttackMob.performRangedAttack) */
+  didSpit = false;
+  throwAt(t: Target) {
+    this.world.spit?.(this, t.x, t.y + t.height * f(0.33333334), t.z);
+    this.playSound('entity.llama.spit', 1, 1 + (this.rnd.float() - this.rnd.float()) * 0.2);
+    this.didSpit = true;
+  }
   /** AbstractHorse.canParent: tame, grown, at full health, in love and without a rider */
   canParent(): boolean { return !this.ridden && this.tamed && !this.baby && this.health >= this.maxHealth && this.inLove > 0; }
   /** AbstractHorse.getPassengerAttachmentPoint: the seat, moved back and up as it rears */
   seat(): [number, number, number] {
-    const s = this.standAnimO, yr = -this.yRot * DEG, bz = -0.7 * s, by = this.def.seat! + 0.15 * s;
+    // (a llama's seat is three tenths of a block back: its passengerAttachments)
+    const s = this.standAnimO, yr = -this.yRot * DEG, bz = (this.llama ? -0.3 : 0) - 0.7 * s, by = this.def.seat! + 0.15 * s;
     return [bz * Math.sin(yr), by, bz * Math.cos(yr)];
   }
 }
@@ -269,8 +290,8 @@ class RunAroundLikeCrazyGoal extends Goal {
   tick() {
     const h = this.h;
     if (h.tamed || h.rnd.int(this.delay(50)) !== 0 || !h.ridden) return;
-    if (h.rnd.int(100) < h.temper) { h.data.tame = true; h.tamingParticles(true); return; }
-    h.data.temper = Math.min(100, h.temper + 5);
+    if (h.rnd.int(h.maxTemper) < h.temper) { h.data.tame = true; h.tamingParticles(true); return; }
+    h.data.temper = Math.min(h.maxTemper, h.temper + 5);
     h.world.eject?.(h); h.makeMad(); h.tamingParticles(false);
   }
 }
@@ -286,6 +307,11 @@ class RandomStandGoal extends Goal {
   start() { this.h.standIfPossible(); this.h.playSound(this.h.soundOf('ambient')); }
   canContinue() { return false; }
   everyTick() { return true; }
+}
+/** Llama.LlamaHurtByTargetGoal: it spits back once and lets it be */
+class LlamaHurtByTargetGoal extends HurtByTargetGoal {
+  constructor(private l: Horse) { super(l); }
+  canContinue() { if (this.l.didSpit) { this.l.didSpit = false; return false; } return super.canContinue(); }
 }
 /** AbstractHorse.randomizeAttributes (a donkey or mule only gets its health) */
 function randomize(m: Mob) {
@@ -336,7 +362,32 @@ export function equines(): Record<string, MobDef> {
       m.goals.add(7, new LookAtPlayerGoal(m, 6)); m.goals.add(8, new RandomLookAroundGoal(m)); m.goals.add(9, new RandomStandGoal(hh));
     },
   });
+  const llama: MobDef = {
+    ...base('llama', 1.87, 1.7765, 1.37, 0.5, f(0.175)), family: 'llama', width: 0.9, babyWidth: 0.45, shadow: 0.7, food: 'llama_food', babyChance: 0.05, breedFamily: 'llama',
+    finalize: (m, _biome, group) => {
+      randomize(m);
+      // Llama.setRandomStrength and LlamaGroupData: a herd shares its coat
+      m.data.strength = 1 + m.rnd.int(m.rnd.float() < 0.04 ? 5 : 3);
+      const v = group?.coat ?? LLAMA_COLORS[m.rnd.int(4)]; if (group) group.coat = v; m.data.coat = v;
+    },
+    canMate: (a, b) => a !== b && b.def.type === 'llama' && (a as Horse).canParent() && (b as Horse).canParent(),
+    childType: () => 'llama',
+    breed: (child, a, b) => {
+      inherit(child, a as Horse, b as Horse);
+      let st = a.rnd.int(Math.max(a.data.strength ?? 3, b.data.strength ?? 3)) + 1; if (a.rnd.float() < 0.03) st++;
+      child.data.strength = Math.max(1, Math.min(5, st)); child.data.coat = a.rnd.int(2) === 0 ? a.data.coat : b.data.coat;
+    },
+    goals: (m) => {
+      const l = m as Horse;
+      m.goals.add(0, new FloatGoal(m)); m.goals.add(1, new RunAroundLikeCrazyGoal(l, 1.2)); m.goals.add(3, new RangedAttackGoal(l, 1.25, 40, 40, 20)); m.goals.add(3, new PanicGoal(m, 1.2));
+      m.goals.add(4, new BreedGoal(m, 1.0)); m.goals.add(5, new TemptGoal(m, 1.25, 'llama_tempt_items')); m.goals.add(6, new FollowParentGoal(m, 1.0)); m.goals.add(7, new WaterAvoidingRandomStrollGoal(m, 0.7));
+      m.goals.add(8, new LookAtPlayerGoal(m, 6)); m.goals.add(9, new RandomLookAroundGoal(m));
+      // LlamaAttackWolfGoal: wild wolves within a quarter of its follow range
+      m.targets.add(1, new LlamaHurtByTargetGoal(l)); m.targets.add(2, new NearestMobTargetGoal(m, (o) => o.def.type === 'wolf' && !o.data.tame, false, 16, () => true, 0.25));
+    },
+  };
   return {
+    llama,
     horse: base('horse', 1.6, 1.52, 1.44375, 0.7, f(0.225)),
     donkey: base('donkey', 1.5, 1.425, 1.1125, 0.5, f(0.175)),
     mule: base('mule', 1.6, 1.52, 1.2125, 0.5, f(0.175)),

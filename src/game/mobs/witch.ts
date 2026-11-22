@@ -63,9 +63,9 @@ export class Witch extends Mob {
   }
 }
 /** RangedAttackGoal: keeps closing in until it has seen the target for 5 ticks within the radius, throws every interval */
-class RangedAttackGoal extends Goal {
+export class RangedAttackGoal extends Goal {
   private seeTime = 0; private attackTime = -1; private t: Target | null = null;
-  constructor(private m: Witch, private speed: number, private intervalMin: number, private intervalMax: number, private radius: number) { super(); this.flags = MOVE | LOOK; }
+  constructor(private m: Mob & { throwAt(t: Target): void }, private speed: number, private intervalMin: number, private intervalMax: number, private radius: number) { super(); this.flags = MOVE | LOOK; }
   canUse() { const t = this.m.target; if (t && t.alive) { this.t = t; return true; } return false; }
   canContinue() { return this.canUse() || (!!this.t && this.t.alive && !this.m.nav.isDone()); }
   stop() { this.t = null; this.seeTime = 0; this.attackTime = -1; }

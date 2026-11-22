@@ -3,7 +3,7 @@
 // shake off water, wear a collar and grow angry at whoever hurts them.
 import { Mob, MobDef, MobWorld, HurtSource, SpawnCheck, Target } from './entity';
 import {
-  Goal, LOOK, FloatGoal, PanicGoal, BreedGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, LeapAtTargetGoal, MeleeAttackGoal,
+  Goal, LOOK, FloatGoal, AvoidEntityGoal, PanicGoal, BreedGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, LeapAtTargetGoal, MeleeAttackGoal,
   HurtByTargetGoal, PlayerTargetGoal, NearestMobTargetGoal, SitWhenOrderedToGoal, FollowOwnerGoal, OwnerTargetGoal,
 } from './goals';
 
@@ -129,6 +129,11 @@ class BegGoal extends Goal {
   tick() { const p = this.wolf.world.player; this.wolf.lookCtl.setLookAt(p.x, p.eyeY, p.z, 10, this.wolf.maxHeadXRot()); this.lookTime--; }
 }
 /** TamableAnimalPanicGoal: a tame wolf only panics from the environment (fire, cactus); a wild one never */
+/** Wolf.WolfAvoidEntityGoal: a wild wolf keeps away from llamas within 24 blocks, the more likely the stronger the llama */
+class WolfAvoidLlamaGoal extends AvoidEntityGoal {
+  constructor(private w: Wolf) { super(w, { mob: (o) => o.def.type === 'llama' }, 24, 1.5, 1.5); }
+  canUse() { return super.canUse() && !this.w.tame && ((this.avoid as Mob | null)?.data.strength ?? 3) >= this.w.rnd.int(5); }
+}
 class WolfPanicGoal extends PanicGoal {
   constructor(private w: Wolf) { super(w, 1.5); }
   canUse() { const d = this.w.recentDamage(); return this.w.tame && !!d && ENV_PANIC.has(d) && super.canUse(); }
@@ -154,7 +159,7 @@ export function wolf(biomeHas: (biome: string, tag: string) => boolean): MobDef 
     goals: (m) => {
       const w = m as Wolf;
       m.goals.add(1, new FloatGoal(m)); m.goals.add(1, new WolfPanicGoal(w)); m.goals.add(2, new SitWhenOrderedToGoal(m));
-      m.goals.add(4, new LeapAtTargetGoal(m, 0.4)); m.goals.add(5, new MeleeAttackGoal(m, 1.0, true)); m.goals.add(6, new FollowOwnerGoal(m, 1.0, 10, 2));
+      m.goals.add(3, new WolfAvoidLlamaGoal(w)); m.goals.add(4, new LeapAtTargetGoal(m, 0.4)); m.goals.add(5, new MeleeAttackGoal(m, 1.0, true)); m.goals.add(6, new FollowOwnerGoal(m, 1.0, 10, 2));
       m.goals.add(7, new BreedGoal(m, 1.0)); m.goals.add(8, new WaterAvoidingRandomStrollGoal(m, 1.0)); m.goals.add(9, new BegGoal(w, 8));
       m.goals.add(10, new LookAtPlayerGoal(m, 8)); m.goals.add(10, new RandomLookAroundGoal(m));
       m.targets.add(1, new OwnerTargetGoal(m, true, (t) => w.wantsToAttack(t))); m.targets.add(2, new OwnerTargetGoal(m, false, (t) => w.wantsToAttack(t)));

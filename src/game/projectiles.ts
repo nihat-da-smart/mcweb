@@ -36,9 +36,9 @@ function lerpRotation(rotO: number, rot: number): number {
 /** a thrown item (ThrowableItemProjectile): for now the splash potions witches throw */
 export interface Thrown { id: number; x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number; item: string; potion: string; owner: Owner; leftOwner: boolean; dead: boolean; tickCount: number; }
 export class Projectiles {
-  arrows: Arrow[] = []; tnt: PrimedTnt[] = []; thrown: Thrown[] = []; private nextId = 1;
+  arrows: Arrow[] = []; tnt: PrimedTnt[] = []; thrown: Thrown[] = []; spits: Thrown[] = []; private nextId = 1;
   constructor(private game: Game) {}
-  clear() { this.arrows = []; this.tnt = []; this.thrown = []; }
+  clear() { this.arrows = []; this.tnt = []; this.thrown = []; this.spits = []; }
   /** the living thing behind an owner, as something that can be hurt or blamed */
   target(o: Owner): Target | null { return o === 'player' ? this.game.mobs.world.player : o; }
 
@@ -307,6 +307,48 @@ export class Projectiles {
     t.vx = (dx * n + triangle(0, u)) * pow; t.vy = (dy * n + triangle(0, u)) * pow; t.vz = (dz * n + triangle(0, u)) * pow;
     this.thrown.push(t);
   }
+  // ---------------- llama spit
+  /** LlamaSpit: from beside the llama's head (half its width and a half out along its body's facing), shot at 1.5 with an uncertainty of 10 */
+  spit(owner: Mob, tx: number, ty: number, tz: number) {
+    const g = this.game, a = Math.fround(owner.yBodyRot * (Math.PI / 180)), r = (owner.width + 1) * 0.5;
+    const x = owner.x - r * Math.sin(a), y = owner.eyeY - Math.fround(0.1), z = owner.z + r * Math.cos(a);
+    const t: Thrown = { id: this.nextId++, x, y, z, ox: x, oy: y, oz: z, vx: 0, vy: 0, vz: 0, item: 'llama_spit', potion: '', owner, leftOwner: false, dead: false, tickCount: 0 };
+    const dx = tx - owner.x, dz = tz - owner.z, dy = ty - y + Math.sqrt(dx * dx + dz * dz) * Math.fround(0.2);
+    const l = Math.hypot(dx, dy, dz), n = l < 1.0e-5 ? 0 : 1 / l, u = 0.0172275 * 10;
+    t.vx = (dx * n + triangle(0, u)) * 1.5; t.vy = (dy * n + triangle(0, u)) * 1.5; t.vz = (dz * n + triangle(0, u)) * 1.5;
+    // recreateFromPacket: the spray as it leaves
+    for (let i = 0; i < 7; i++) { const k = 0.4 + 0.1 * i; g.effects.spawn('spit', x, y, z, t.vx * k, t.vy, t.vz * k); }
+    this.spits.push(t);
+  }
+  /** LlamaSpit.tick: what it hits on the way takes one point of spit damage from the llama; it is gone in a block or in water */
+  private tickSpit(t: Thrown) {
+    const g = this.game, w = g.world, px = t.x, py = t.y, pz = t.z, margin = Math.max(0, Math.min(0.3, (t.tickCount - 2) / 20));
+    t.ox = px; t.oy = py; t.oz = pz;
+    const hit = clipLine(w, g.blocks, g.info, px, py, pz, px + t.vx, py + t.vy, pz + t.vz);
+    const ex = hit ? hit.x : px + t.vx, ey = hit ? hit.y : py + t.vy, ez = hit ? hit.z : pz + t.vz;
+    let best: Target | null = null, bestK = Infinity;
+    const test = (tg: Target, bb: number[]) => {
+      const kk = clipBox(px, py, pz, ex - px, ey - py, ez - pz, [bb[0] - margin, bb[1] - margin, bb[2] - margin, bb[3] + margin, bb[4] + margin, bb[5] + margin]);
+      if (kk >= 0 && kk < bestK) { bestK = kk; best = tg; }
+    };
+    if (!g.survival.dead && !g.survival.spectator) test(g.mobs.world.player, g.player.box());
+    for (const m of g.mobs.list) if (m.alive && (t.leftOwner || m !== t.owner) && Math.abs(m.x - px) < 4 && Math.abs(m.z - pz) < 4) test(m, m.box());
+    t.tickCount++;
+    if (!t.leftOwner) { const ob = this.ownerBox(t.owner); if (!ob || !(t.x + 1.125 > ob[0] && t.x - 1.125 < ob[3] && t.y + 1.25 > ob[1] && t.y - 1 < ob[4] && t.z + 1.125 > ob[2] && t.z - 1.125 < ob[5])) t.leftOwner = true; }
+    const target = best as Target | null;
+    if (target) {
+      const src: HurtSource = { by: t.owner as Mob, x: t.x, y: t.y, z: t.z };
+      if (target === g.mobs.world.player) g.survival.hurt('spit', 1, src); else (target as Mob).hurt('spit', 1, src);
+      t.dead = true; return;
+    }
+    if (hit) { t.dead = true; return; }
+    // a block other than air in its box, or water: gone; else drag 0.99 and gravity 0.06
+    const bx = Math.floor(ex), by = Math.floor(ey), bz = Math.floor(ez), st = w.getState(bx, by, bz);
+    if ((st !== 0 && !(g.info.flags[st] & F.AIR)) || (g.info.fluid[st] & 3) === 1) { t.dead = true; return; }
+    t.vx *= 0.99; t.vy *= 0.99; t.vz *= 0.99; t.vy -= 0.06;
+    t.x = ex; t.y = ey; t.z = ez;
+    if (t.y < -128) t.dead = true;
+  }
   /** ThrowableProjectile.tick: gravity, then drag, then the move and whatever it hits on the way */
   private tickThrown(t: Thrown) {
     const g = this.game, w = g.world;
@@ -376,6 +418,7 @@ export class Projectiles {
 
   tick() {
     if (this.thrown.length) { for (const t of this.thrown) if (!t.dead) this.tickThrown(t); if (this.thrown.some((t) => t.dead)) this.thrown = this.thrown.filter((t) => !t.dead); }
+    if (this.spits.length) { for (const t of this.spits) if (!t.dead) this.tickSpit(t); this.spits = this.spits.filter((t) => !t.dead); }
     if (this.arrows.length) {
       // (Entity.applyEffectsFromBlocks: what an arrow touches hears about it, flying or stuck)
       for (const a of this.arrows) if (!a.dead) { this.tickArrow(a); if (!a.dead) this.game.touchBox([a.x - 0.25, a.y, a.z - 0.25, a.x + 0.25, a.y + 0.5, a.z + 0.25]); }

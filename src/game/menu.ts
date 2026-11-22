@@ -339,6 +339,8 @@ export class HopperMenu extends Menu {
 /** what the menu of a mount needs: its saddle and armour slots, its chest, and what may go where (AbstractHorse) */
 export interface MountAccess {
   equip: StackList; chest: StackList | null;
+  /** the chest's columns (five, a llama's strength); the sprite of the empty armour slot (a llama's carpet) */
+  columns: number; armorIcon: string;
   saddleOk(id: string): boolean; armorOk(id: string): boolean; saddleActive(): boolean; armorActive(): boolean;
 }
 /** HorseInventoryMenu's ArmorSlot: one item of the kind the mount takes, shown only where the mount has the slot */
@@ -354,9 +356,9 @@ export class HorseInventoryMenu extends Menu {
   constructor(host: MenuHost, readonly mount: MountAccess) {
     super(host);
     this.add(new MountSlot(mount.equip, 0, 8, 18, (id) => mount.saddleOk(id), () => mount.saddleActive(), 'container/slot/saddle'));
-    this.add(new MountSlot(mount.equip, 1, 8, 36, (id) => mount.armorOk(id), () => mount.armorActive(), 'container/slot/horse_armor'));
-    this.columns = mount.chest ? 5 : 0;
-    if (mount.chest) for (let y = 0; y < 3; y++) for (let x = 0; x < 5; x++) this.add(new Slot(mount.chest, x + y * 5, 80 + x * 18, 18 + y * 18));
+    this.add(new MountSlot(mount.equip, 1, 8, 36, (id) => mount.armorOk(id), () => mount.armorActive(), mount.armorIcon));
+    this.columns = mount.chest ? mount.columns : 0;
+    if (mount.chest) for (let y = 0; y < 3; y++) for (let x = 0; x < this.columns; x++) this.add(new Slot(mount.chest, x + y * this.columns, 80 + x * 18, 18 + y * 18));
     this.addInventory(8, 84);
   }
   /** AbstractMountInventoryMenu.quickMoveStack: out to the player; in to the armour, the saddle, then the chest; else between inventory and hotbar */

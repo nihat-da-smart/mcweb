@@ -1107,6 +1107,12 @@ export class Game {
         if (t.tickCount < 2 && (x - frame.x) ** 2 + (y - frame.y) ** 2 + (z - frame.z) ** 2 < 12.25) continue;
         this.hand.emitThrown(this.effects.solid, t.item, x - frame.x, y - frame.y, z - frame.z, frame.yaw, frame.pitch, w.getLight(Math.floor(x), Math.floor(y), Math.floor(z)), potionColor(potionEffects(t.potion)));
       }
+      // llama spit, facing the way it flies
+      for (const t of this.projectiles.spits) {
+        if (t.dead) continue;
+        const x = t.ox + (t.x - t.ox) * pt, y = t.oy + (t.y - t.oy) * pt, z = t.oz + (t.z - t.oz) * pt, deg = 180 / Math.PI;
+        this.mobRenderer.drawSpit(this.special.batches, x - frame.x, y - frame.y, z - frame.z, Math.atan2(t.vx, t.vz) * deg, Math.atan2(t.vy, Math.hypot(t.vx, t.vz)) * deg, w.getLight(Math.floor(x), Math.floor(y), Math.floor(z)));
+      }
       // minecarts, with the block each kind carries (a primed TNT cart swells and flashes like the block)
       if (hasModels && this.carts.carts.list.length) {
         const b = this.blocks, CG = this.carts.carts;

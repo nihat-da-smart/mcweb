@@ -137,9 +137,9 @@ export class Mounts {
       },
     };
     const menu = new HorseInventoryMenu(sv.host, {
-      equip, chest: h.hasChest ? { items: h.items } : null,
+      equip, chest: h.hasChest ? { items: h.items } : null, columns: h.columns, armorIcon: h.llama ? 'container/slot/llama_armor' : 'container/slot/horse_armor',
       saddleOk: (id) => h.canEquip(id, 'saddle'), armorOk: (id) => h.canEquip(id, 'body'),
-      saddleActive: () => h.canWearSaddle() && !!h.def.tags?.has('can_equip_saddle'), armorActive: () => !!h.def.tags?.has('can_wear_horse_armor'),
+      saddleActive: () => h.canWearSaddle() && !!h.def.tags?.has('can_equip_saddle'), armorActive: () => h.llama || !!h.def.tags?.has('can_wear_horse_armor'),
     });
     g.ui.open(new HorseInventoryScreen(g, menu, g.uiAssets.tr('entity.minecraft.' + h.def.type)));
   }

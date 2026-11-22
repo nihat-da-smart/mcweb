@@ -305,3 +305,12 @@ export function feline(root: ModelPart, c: AnimCtx) {
   }
   if (relax > 0) head.xRot = mix(relax, head.xRot, -0.58177644);
 }
+/** LlamaModel.setupAnim: the head, the legs at a long stride, the chests when it carries them */
+export function llama(root: ModelPart, c: AnimCtx) {
+  const k = (n: string) => kid(root, n), head = k('head'), rh = k('right_hind_leg'), lh = k('left_hind_leg'), rf = k('right_front_leg'), lf = k('left_front_leg');
+  if (head) { head.xRot = c.headPitch * RAD; head.yRot = c.headYaw * RAD; }
+  const p = c.pos * 0.6662, s = 1.4 * c.speed;
+  if (rh) rh.xRot = Math.cos(p) * s; if (lh) lh.xRot = Math.cos(p + Math.PI) * s; if (rf) rf.xRot = Math.cos(p + Math.PI) * s; if (lf) lf.xRot = Math.cos(p) * s;
+  const chest = !!(c.m as any).data.chest, lc = k('left_chest'), rc = k('right_chest');
+  if (lc) lc.visible = chest; if (rc) rc.visible = chest;
+}

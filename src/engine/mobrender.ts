@@ -103,6 +103,7 @@ export class MobRenderer {
     if (t === 'fox') return [baby ? 'fox_baby#main' : 'fox#main', `fox/fox${m.data.variant === 'snow' ? '_snow' : ''}${m.data.sleeping ? '_sleep' : ''}${baby ? '_baby' : ''}`];
     if (t === 'horse') return [baby ? 'horse_baby#main' : 'horse#main', `horse/horse_${m.data.coat ?? 'white'}${baby ? '_baby' : ''}`];
     if (t === 'donkey' || t === 'mule') return [baby ? t + '_baby#main' : t + '#main', `horse/${t}${baby ? '_baby' : ''}`];
+    if (t === 'llama') return [baby ? 'llama_baby#main' : 'llama#main', `llama/llama_${m.data.coat ?? 'creamy'}${baby ? '_baby' : ''}`];
     if (t === 'cat') return [baby ? 'cat_baby#main' : 'cat#main', `cat/cat_${m.data.variant ?? 'black'}${baby ? '_baby' : ''}`];
     if (t === 'ocelot') return [baby ? 'ocelot_baby#main' : 'ocelot#main', baby ? 'cat/ocelot_baby' : 'cat/ocelot'];
     if (t === 'polar_bear') return [baby ? 'polar_bear_baby#main' : 'polar_bear#main', baby ? 'bear/polarbear_baby' : 'bear/polarbear'];
@@ -222,6 +223,13 @@ export class MobRenderer {
       head.y += posScale * 9 * (m.baby ? 0.5 : 1); head.xRot = angle;
     }
   }
+  /** LlamaSpitRenderer: the gob raised 0.15, turned by its yaw less 90 degrees and tipped by its pitch */
+  drawSpit(out: EntityBatches, x: number, y: number, z: number, yRot: number, xRot: number, light: number) {
+    const P = this.pose, s = this.sink, M = this.models, lay = 'llama_spit#main'; if (!M.has(lay)) return;
+    P.reset(); P.translate(x, y + 0.15, z); P.rotate(1, yRot - 90); P.rotate(2, xRot);
+    s.batch = out.get('llama/llama_spit', NO_CULL, OV_NONE); s.light = lightWord(light); s.a = 1; s.flat = false; s.r = 1; s.g = 1; s.b = 1;
+    M.get(lay).render(P, s);
+  }
   draw(m: Mob, out: EntityBatches, cx: number, cy: number, cz: number, partial: number, light: number) {
     const P = this.pose, s = this.sink, M = this.models, [layer, tex] = this.layer(m);
     if (!M.has(layer)) return;
@@ -311,6 +319,8 @@ export class MobRenderer {
     }
     // WolfCollarLayer: the collar of a tame wolf in its dye colour
     if (m.def.type === 'wolf' && m.data.tame) part(layer, m.baby ? 'wolf/wolf_collar_baby' : 'wolf/wolf_collar', DYE[m.data.collar ?? 'red'] ?? 0xffffff);
+    // LlamaDecorLayer: the carpet it wears
+    if (m.def.type === 'llama' && this.equipLayers) { const eq = m.data.equip as ({ id: string } | null)[] | undefined; if (eq?.[1]) for (const l of this.equipLayers(eq[1].id, 'llama_body')) part(m.baby ? 'llama_baby#decor' : 'llama#decor', 'equipment/llama_body/' + l.texture, 0xffffff); }
     // CatCollarLayer: a tame cat's collar on its own, slightly larger model
     if (m.def.type === 'cat' && m.data.tame) part(m.baby ? 'cat_baby#collar' : 'cat#collar', m.baby ? 'cat/cat_collar_baby' : 'cat/cat_collar', DYE[m.data.collar ?? 'red'] ?? 0xffffff);
     // HorseMarkingLayer: white or black markings over the coat; SimpleEquipmentLayer: the horse armour (HORSE_BODY, a leather

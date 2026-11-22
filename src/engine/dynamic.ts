@@ -148,8 +148,8 @@ export class Effects {
     };
     const byAge = () => { p.tex = frames[Math.trunc((p.age * (frames.length - 1)) / p.life)] ?? frames[frames.length - 1]; };
     switch (kind) {
-      case 'poof': { // ExplodeParticle
-        p.gravity = -0.1; p.friction = 0.9;
+      case 'poof': case 'spit': { // ExplodeParticle (SpitParticle: falls)
+        p.gravity = kind === 'spit' ? 0.5 : -0.1; p.friction = 0.9;
         p.vx = xa + (R() * 2 - 1) * 0.05; p.vy = ya + (R() * 2 - 1) * 0.05; p.vz = za + (R() * 2 - 1) * 0.05;
         p.r = p.g = p.b = R() * 0.3 + 0.7; p.size = 0.1 * (R() * R() * 6.0 + 1.0); p.life = Math.trunc(16.0 / (R() * 0.8 + 0.2)) + 2; byAge();
         break;
@@ -312,7 +312,7 @@ export class Effects {
     }
     // SquidInkParticle.tick: it sinks while it is in the air
     if ((k === 'squid_ink' || k === 'glow_squid_ink') && this.info.flags[this.level.getState(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z))] & 1) p.vy -= 0.0074;
-    if (k === 'poof' || k === 'smoke' || k === 'large_smoke' || k === 'explosion' || k === 'dust' || k === 'sweep_attack' || k === 'entity_effect' || k === 'effect' || k === 'instant_effect' || k === 'witch' || k === 'squid_ink' || k === 'glow_squid_ink' || k === 'glow') p.tex = p.frames[Math.trunc((p.age * (p.frames.length - 1)) / p.life)] ?? p.frames[p.frames.length - 1];
+    if (k === 'poof' || k === 'spit' || k === 'smoke' || k === 'large_smoke' || k === 'explosion' || k === 'dust' || k === 'sweep_attack' || k === 'entity_effect' || k === 'effect' || k === 'instant_effect' || k === 'witch' || k === 'squid_ink' || k === 'glow_squid_ink' || k === 'glow') p.tex = p.frames[Math.trunc((p.age * (p.frames.length - 1)) / p.life)] ?? p.frames[p.frames.length - 1];
     else if (k === 'crit' || k === 'enchanted_hit' || k === 'damage_indicator') { p.g *= 0.96; p.b *= 0.9; }
     else if (k === 'lava' && Math.random() > p.age / p.life) this.spawn('smoke', p.x, p.y, p.z, p.vx, p.vy, p.vz);
     return true;
