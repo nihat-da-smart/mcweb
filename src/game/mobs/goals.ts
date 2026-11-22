@@ -316,8 +316,12 @@ export class MeleeAttackGoal extends Goal {
       this.recalc = this.delay(this.recalc);
     }
     this.untilAttack = Math.max(this.untilAttack - 1, 0);
-    if (this.untilAttack <= 0 && m.inMeleeRange(t) && m.canSee(t.x, t.eyeY, t.z)) { this.untilAttack = this.delay(20); m.attackTarget(t); }
+    this.checkAndPerformAttack(t);
   }
+  /** MeleeAttackGoal.checkAndPerformAttack */
+  protected checkAndPerformAttack(t: Target) { if (this.canPerformAttack(t)) { this.resetCooldown(); this.mob.attackTarget(t); } }
+  protected canPerformAttack(t: Target): boolean { const m = this.mob; return this.untilAttack <= 0 && m.inMeleeRange(t) && m.canSee(t.x, t.eyeY, t.z); }
+  protected resetCooldown() { this.untilAttack = this.delay(20); }
 }
 /** ZombieAttackGoal: the arms go up once the chase has lasted a moment and a blow is near */
 export class ZombieAttackGoal extends MeleeAttackGoal {

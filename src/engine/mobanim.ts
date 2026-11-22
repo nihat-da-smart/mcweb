@@ -44,6 +44,19 @@ export function witch(root: ModelPart, c: AnimCtx) {
   if (c.m.hand) { nose.x = 0; nose.y = 1; nose.z = -1.5; nose.xRot = -0.9; }
 }
 
+/** PolarBearModel.setupAnim (a QuadrupedModel): the walk, and rearing up on the hind legs */
+export function polar_bear(root: ModelPart, c: AnimCtx) {
+  const k = (n: string) => kid(root, n), head = k('head'), body = k('body'), rh = k('right_hind_leg'), lh = k('left_hind_leg'), rf = k('right_front_leg'), lf = k('left_front_leg');
+  if (!head || !body || !rh || !lh || !rf || !lf) return;
+  const sw = (o: number) => Math.cos(c.pos * 0.6662 + o) * 1.4 * c.speed;
+  head.xRot = c.headPitch * RAD; head.yRot = c.headYaw * RAD;
+  rh.xRot = sw(0); lh.xRot = sw(Math.PI); rf.xRot = sw(Math.PI); lf.xRot = sw(0);
+  const s = (c.m as any).standScale(c.partial), st = s * s, age = c.m.baby ? 0.5 : 1;
+  body.xRot -= st * Math.PI * 0.35; body.y += st * age * 2;
+  rf.y -= st * age * 20; rf.z += st * age * 4; rf.xRot -= st * Math.PI * 0.45;
+  lf.y = rf.y; lf.z = rf.z; lf.xRot -= st * Math.PI * 0.45;
+  head.y -= st * 24; head.z += st * 13; head.xRot += st * Math.PI * 0.15;
+}
 /** WolfModel.setupAnim (AdultWolfModel, BabyWolfModel): the walk, sitting down, shaking off water, the begging head tilt, the tail */
 export function wolf(root: ModelPart, c: AnimCtx) {
   const m = c.m as any, baby = c.m.baby, k = (n: string) => kid(root, n), head = k('head'), body = k('body'), tail = k('tail'), rh = k('right_hind_leg'), lh = k('left_hind_leg'), rf = k('right_front_leg'), lf = k('left_front_leg');

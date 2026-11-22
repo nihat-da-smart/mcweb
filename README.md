@@ -193,6 +193,8 @@ Ported from the game code and data, checked with small test worlds and by eye:
   tilted head when you hold their food, and shake themselves dry. A bone tames one now and then: tame wolves wear a
   collar you can dye, sit and stand when you use them, follow you (and teleport when left behind), fight whatever
   hurts you or whatever you hit, heal on meat and breed with each other
+- polar bears on the ice and snow: they rear up with a roar before they swipe, guard their cubs (a hurt cub sends
+  the grown bears after you), hunt foxes and stay angry for a while
 - mooshrooms on the mushroom fields: a bowl fills with mushroom stew, a bucket with milk, shears take five
   mushrooms and leave a plain cow, lightning turns a red one brown and back; calves take after their parents
 - status effects: the game's 30-odd effects with their own rules (poison, wither, regeneration, absorption,
