@@ -213,7 +213,9 @@ export class Game {
     this.spawned = false; this.ready = false; this.hit = null; this.worldSpawn = null;
     this.rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false }; this.randomTickSpeed = 3;
     const store = new Store(save.id); await store.open();
-    const nW = Math.max(2, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
+    // one worker per processor core, less two: this thread needs one for itself to keep the frames even, and the
+    // browser draws on another. (The workers no longer stand idle between jobs, so fewer of them do more than before.)
+    const nW = Math.max(2, Math.min(8, (navigator.hardwareConcurrency || 4) - 2));
     const world = new World(this.blocks, this.info, this.renderer, store, seed.toString(), { grass: this.grass, foliage: this.foliage, dry: this.dry }, nW);
     world.onError = (m) => console.error(m);
     world.renderDist = this.options.renderDistance;
