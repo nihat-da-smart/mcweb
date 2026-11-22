@@ -22,7 +22,9 @@ export class Player {
   flying = false; mayFly = true; hungry = false; usingItem = false; sprinting = false; crouching = false; swimming = false; noClip = false;
   inWater = false; inLava = false; eyeInWater = false; wasEyeInWater = false; waterHeight = 0; lavaHeight = 0; waterVisionTime = 0;
   pose: keyof typeof POSE = 'stand'; eyeHeight = POSE.stand.eye as number; eyeHeightO = POSE.stand.eye as number;
-  fallDistance = 0; private jumpDelay = 0; private jumpTrigger = 0; private sprintTrigger = 0; private xxa = 0; private zza = 0; private jumping = false;
+  fallDistance = 0; private jumpDelay = 0; private jumpTrigger = 0; private sprintTrigger = 0; private jumping = false;
+  /** the movement input (LivingEntity.xxa and zza: left and forward), also what a mount reads from its rider */
+  xxa = 0; zza = 0;
   private supportX = 0; private supportY = 0; private supportZ = 0; private hasSupport = false;
   private stuck: number[] | null = null;
   fovMod = 1; fovModO = 1; bob = 0; bobO = 0; walkDist = 0; walkDistO = 0;

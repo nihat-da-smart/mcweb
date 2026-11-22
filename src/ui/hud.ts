@@ -91,16 +91,18 @@ export class Hud {
       if (blink && q < old) heart(type, xo, yo, true, q + 1 === old);
       if (q < health) heart(type, xo, yo, false, q + 1 === health);
     }
-    for (let i = 0; i < 10; i++) {
+    // the hearts of a ridden animal take the place of the food bar (extractVehicleHealth draws them)
+    const vehicleHearts = this.vehicleHearts();
+    if (vehicleHearts === 0) for (let i = 0; i < 10; i++) {
       let yo = yBase; const xo = xRight - i * 8 - 9;
       if (sv.saturation <= 0 && tick % (sv.food * 3 + 1) === 0) yo += r.nextIntB(3) - 1;
       g.sprite('hud/food_empty', xo, yo);
       if (i * 2 + 1 < sv.food) g.sprite('hud/food_full', xo, yo); else if (i * 2 + 1 === sv.food) g.sprite('hud/food_half', xo, yo);
     }
-    // air: bubbles pop one by one, empty ones wobble when the last is gone
+    // air: bubbles pop one by one, empty ones wobble when the last is gone; above the rows of a mount's hearts
     const air = Math.min(Math.max(sv.air, 0), 300), under = game.player.eyeInWater;
     if (under || air < 300) {
-      const yAir = yBase - 10, bubble = (off: number) => Math.ceil(((air + off) * 10) / 300);
+      const yAir = yBase - 10 - (vehicleHearts > 0 ? (Math.ceil(vehicleHearts / 10) - 1) * 10 : 0), bubble = (off: number) => Math.ceil(((air + off) * 10) / 300);
       const full = bubble(-2), popping = bubble(0), empty = 10 - bubble(air !== 0 && under ? 1 : 0);
       if (!under) this.lastBubblePop = 0;
       for (let b = 1; b <= 10; b++) {
@@ -112,11 +114,39 @@ export class Hud {
         } else if (b > 10 - empty) g.sprite('hud/air_empty', x, yAir + (empty === 10 && tick % 2 === 0 ? r.nextIntB(2) : 0));
       }
     }
-    // experience bar and level
-    g.sprite('hud/experience_bar_background', xLeft, h - 29);
-    const prog = Math.trunc(sv.xpProgress * 183);
-    if (prog > 0) { const sp = g.a.sprites['hud/experience_bar_progress']; if (sp) g.image(g.a.atlas, xLeft, h - 29, prog, 5, sp.x, sp.y, (prog * sp.w) / sp.gw, sp.h); }
-    if (sv.xpLevel > 0) {
+  }
+  /** Hud.getVehicleMaxHearts: a heart for every two points of the mount's health, thirty at most */
+  private vehicleHearts(): number { const h = this.game.mounts.horse; return h ? Math.min(Math.trunc(Math.trunc(h.maxHealth + 0.5) / 2), 30) : 0; }
+  /** Hud.extractVehicleHealth: the mount's hearts, in rows of ten going up from the right end of the food row */
+  private vehicleHealth(g: Gfx) {
+    const h = this.game.mounts.horse; let hearts = this.vehicleHearts(); if (!h || hearts === 0) return;
+    const health = Math.ceil(h.health), xRight = Math.floor(g.width / 2) + 91;
+    for (let base = 0, yo = g.height - 39; hearts > 0; base += 20, yo -= 10) {
+      const row = Math.min(hearts, 10); hearts -= row;
+      for (let i = 0; i < row; i++) {
+        const xo = xRight - i * 8 - 9;
+        g.sprite('hud/heart/vehicle_container', xo, yo, 9, 9);
+        if (i * 2 + 1 + base < health) g.sprite('hud/heart/vehicle_full', xo, yo, 9, 9);
+        if (i * 2 + 1 + base === health) g.sprite('hud/heart/vehicle_half', xo, yo, 9, 9);
+      }
+    }
+  }
+  /**
+   * the contextual bar (Hud.nextContextualInfoState): the jump bar of a mount the player steers (JumpableVehicleBar, filled by
+   * how far the jump is charged), else the experience bar where there is experience; the level over either
+   */
+  private contextual(g: Gfx) {
+    const game = this.game, sv = game.survival, w = g.width, h = g.height, xLeft = Math.floor((w - 182) / 2), hasXp = !sv.invulnerable;
+    if (game.mounts.jumpable()) {
+      g.sprite('hud/jump_bar_background', xLeft, h - 29, 182, 5);
+      const scale = game.mounts.jumpScale, prog = Math.floor(scale * 181) + (scale > 0 ? 1 : 0), sp = g.a.sprites['hud/jump_bar_progress'];
+      if (prog > 0 && sp) g.image(g.a.atlas, xLeft, h - 29, prog, 5, sp.x, sp.y, (prog * sp.w) / sp.gw, sp.h);
+    } else if (hasXp) {
+      g.sprite('hud/experience_bar_background', xLeft, h - 29);
+      const prog = Math.trunc(sv.xpProgress * 183);
+      if (prog > 0) { const sp = g.a.sprites['hud/experience_bar_progress']; if (sp) g.image(g.a.atlas, xLeft, h - 29, prog, 5, sp.x, sp.y, (prog * sp.w) / sp.gw, sp.h); }
+    }
+    if (hasXp && sv.xpLevel > 0) {
       const str = String(sv.xpLevel), x = (w - g.a.textWidth(str)) / 2, y = h - 24 - 9 - 2;
       g.text(str, x + 1, y, 0, false); g.text(str, x - 1, y, 0, false); g.text(str, x, y + 1, 0, false); g.text(str, x, y - 1, 0, false); g.text(str, x, y, 0x80ff20, false);
     }
@@ -200,6 +230,7 @@ export class Hud {
       }
       // MultiPlayerGameMode.canHurtPlayer: hearts, food, air and experience in survival and adventure only
       if (!sv.invulnerable) this.bars(g);
+      this.vehicleHealth(g); this.contextual(g);
       // the effect icons, unless a screen shows them itself
       if (!game.ui.screen) this.effectIcons(g);
       const sel = game.hotbar[game.slot];

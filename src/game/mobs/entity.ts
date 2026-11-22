@@ -29,7 +29,9 @@ export interface Target {
 /** the player as mobs see it */
 export interface PlayerRef extends Target { eyeY: number; width: number; height: number; yaw: number; pitch: number; alive: boolean; creative: boolean; sneaking: boolean; held: string | null; offhand: string | null; isPlayer: true; /** what it wears on its head */ head: string | null;
   /** LivingEntity.getLastHurtByMob and getLastHurtMob with their timestamps (what tame animals take up) */
-  lastHurtBy: Target | null; lastHurtByStamp: number; lastHurt: Target | null; lastHurtStamp: number; }
+  lastHurtBy: Target | null; lastHurtByStamp: number; lastHurt: Target | null; lastHurtStamp: number;
+  /** the movement keys (Player.xxa and zza: left and forward, as one vector no longer than one) */
+  moveX: number; moveZ: number; }
 /** DamageSource: who is behind a blow and where it came from */
 export interface HurtSource {
   /** the living cause (DamageSource.getEntity) */
@@ -84,6 +86,8 @@ export interface MobWorld extends PathLevel {
   playerHas(id: string): boolean; playerHealth(): number;
   /** a thrown splash potion (ThrownSplashPotion) from a mob towards a direction */
   throwPotion(owner: Mob, potion: string, dx: number, dy: number, dz: number, power: number, uncertainty: number): void;
+  /** Entity.ejectPassengers: the player gets off this mob; the player on a mob that fell takes its own fall damage (propagateFallToPassengers) */
+  eject?(mob: Mob): void; riderFall?(dist: number): void;
   /** Level.isBrightOutside: daytime without a thunderstorm */
   brightOutside(): boolean;
   /** DifficultyInstance.getEffectiveDifficulty on Normal: 1.5 in a new world, rising with its age and the moon */
@@ -125,6 +129,10 @@ export interface MobDef {
   canMate?(a: Mob, b: Mob): boolean;
   /** Animal.getBreedOffspring: what a young one takes from its parents (and the place it is born) */
   breed?(child: Mob, parent: Mob, partner: Mob, biome: string): void;
+  /** BreedGoal.partnerClass: kinds of the same breed family pair (horses and donkeys); the kind of the young one */
+  breedFamily?: string; childType?(a: Mob, b: Mob): string;
+  /** AgeableMobGroupData.babySpawnChance (0.05 when unset); the height of the seat of a mob a player rides (passengerAttachments) */
+  babyChance?: number; seat?: number;
   type: string; width: number; height: number; eye: number; babyWidth: number; babyHeight: number; babyEye: number;
   maxHealth: number; speed: number; stepHeight?: number; soundVolume?: number; fallImmune?: boolean; ambientInterval?: number;
   /** MobCategory: monsters despawn and count against their own cap */
@@ -352,6 +360,8 @@ export class Mob implements PathMob, Target {
   /** the minecart this mob sits in (Entity.getVehicle), and how far its feet hang below the seat */
   vehicle: unknown | null = null;
   get ridingOffset(): number { return this.def.ridingOffset ?? 0; }
+  /** Entity.isVehicle: something rides it (it is not pushed then) */
+  get isVehicle(): boolean { return false; }
   pistonDeltas?: number[]; pistonTime?: number;
   /** Entity.move(MoverType.PISTON) */
   pistonMove(axis: number, amount: number, gameTime: number) {
@@ -387,11 +397,7 @@ export class Mob implements PathMob, Target {
       const on = w.getState(Math.floor(this.x), Math.floor(this.y - 0.2), Math.floor(this.z));
       // Entity.waterSwimSound: swimming makes a sound of its own
       if (!this.onGround && this.inWater && on !== 0 && !this.def.quiet) this.playSound(this.def.swimSound ?? 'entity.generic.swim', Math.min(1, Math.sqrt(this.vx * this.vx * 0.2 + this.vy * this.vy + this.vz * this.vz * 0.2) * 0.35), 1 + (this.rnd.float() - this.rnd.float()) * 0.4);
-      else if (this.onGround && !this.inWater && on !== 0 && !this.def.quiet) {
-        if (this.def.sounds.step) this.playSound(this.def.sounds.step, 0.15, 1);
-        // Entity.playStepSound: the step sound of the block for mobs without one of their own (creepers)
-        else { const t = w.info.soundTypes[w.info.blockData.get(w.blocks.name(on))?.sound ?? 0]; if (t) this.playSound(t[3], t[0] * 0.15, t[1]); }
-      }
+      else if (this.onGround && !this.inWater && on !== 0 && !this.def.quiet) this.playStepSound(on);
     }
     // blocks the mob is inside of (cobwebs, berry bushes, fire); then rain puts a fire out (Entity.move)
     const wasOnFire = this.fireTicks > 0;
@@ -400,6 +406,12 @@ export class Mob implements PathMob, Target {
     if (wasOnFire && this.fireTicks <= 0) this.playSound('entity.generic.extinguish_fire', 0.7, 1.6 + (this.rnd.float() - this.rnd.float()) * 0.4);
     const here = this.blockDataAt(Math.floor(this.x), Math.floor(this.y), Math.floor(this.z)).speed, sf = here === 1 ? this.blockDataAt(Math.floor(this.x), Math.floor(this.y - 0.500001), Math.floor(this.z)).speed : here;
     this.vx *= sf; this.vz *= sf;
+  }
+  /** Entity.playStepSound: the mob's own step sound, else the step sound of the block (creepers) */
+  protected playStepSound(on: number) {
+    const w = this.world;
+    if (this.def.sounds.step) this.playSound(this.def.sounds.step, 0.15, 1);
+    else { const t = w.info.soundTypes[w.info.blockData.get(w.blocks.name(on))?.sound ?? 0]; if (t) this.playSound(t[3], t[0] * 0.15, t[1]); }
   }
   protected insideBlocks() {
     const w = this.world, b = this.box();
@@ -446,7 +458,7 @@ export class Mob implements PathMob, Target {
       // travelInAir
       const bx = Math.floor(this.x), by = Math.floor(this.y - 0.500001), bz = Math.floor(this.z);
       const bf = this.onGround ? this.blockDataAt(bx, by, bz).friction : 1;
-      const sp = this.onGround ? (bf > 0.6 ? this.speed * f(f(0.21600002) / (bf * bf * bf)) : this.speed) : f(0.02);
+      const sp = this.onGround ? (bf > 0.6 ? this.speed * f(f(0.21600002) / (bf * bf * bf)) : this.speed) : this.flyingSpeed();
       this.moveRelative(f(sp), this.xxa, this.yya, this.zza);
       // handleOnClimbable (spiders on walls)
       if (this.climbing) { this.fallDistance = 0; this.vx = Math.min(Math.max(this.vx, -0.15), 0.15); this.vz = Math.min(Math.max(this.vz, -0.15), 0.15); this.vy = Math.max(this.vy, -0.15); }
@@ -461,6 +473,8 @@ export class Mob implements PathMob, Target {
       this.vx *= fr; this.vy = my * f(0.98); this.vz *= fr;
     }
   }
+  /** LivingEntity.getFlyingSpeed */
+  protected flyingSpeed(): number { return f(0.02); }
   protected fluidFall(g: number, falling: boolean) { if (falling && Math.abs(this.vy - 0.005) >= 0.003 && Math.abs(this.vy - g / 16) < 0.003) this.vy = -0.003; else this.vy -= g / 16; }
   protected containsLiquid(b: Box): boolean {
     const w = this.world;
@@ -509,12 +523,15 @@ export class Mob implements PathMob, Target {
   }
   /** LivingEntity.actuallyHurt: what is left of a blow after the armour (CombatRules.getDamageAfterAbsorb) comes off the health */
   protected actuallyHurt(type: string, amount: number) {
-    const armor = this.def.armor ?? 0;
-    if (armor > 0 && !BYPASSES_ARMOR.has(type)) amount = afterArmor(amount, armor, 0);
+    const armor = this.armorPoints();
+    if (armor > 0 && !BYPASSES_ARMOR.has(type)) amount = afterArmor(amount, armor, this.armorToughness());
     amount = this.effects.resist(amount, type);
     const before = amount; amount = Math.max(amount - this.absorption, 0); this.absorption -= before - amount;
     if (amount !== 0) this.health -= amount;
   }
+  /** the ARMOR and ARMOR_TOUGHNESS attributes */
+  protected armorPoints(): number { return this.def.armor ?? 0; }
+  protected armorToughness(): number { return 0; }
   /** LivingEntity.knockback: half of the old motion is kept, the push comes on top, and a mob on the ground hops */
   knockback(power: number, xd: number, zd: number) {
     if (power <= 0) return;
@@ -682,7 +699,8 @@ export class Mob implements PathMob, Target {
       if (dd < 0.01) continue;
       dd = Math.sqrt(dd); xa /= dd; za /= dd;
       const pow = Math.min(1 / dd, 1); xa *= pow * 0.05; za *= pow * 0.05;
-      this.vx -= xa; this.vz -= za; o.vx += xa; o.vz += za;
+      // Entity.push: a mob something rides is not pushed
+      if (!this.isVehicle) { this.vx -= xa; this.vz -= za; } if (!o.isVehicle) { o.vx += xa; o.vz += za; }
     }
   }
   /** Animal.mobInteract: food makes an adult fall in love and a baby grow */

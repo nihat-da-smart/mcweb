@@ -2,6 +2,7 @@
 // attacks and interactions, saving. Mobs in chunks that are not loaded stay in the list and simply wait.
 import { FISH_BUCKETS } from './aquatic';
 import { Wolf } from './wolf';
+import { Horse } from './equine';
 import type { Game } from '../../engine/game';
 import { parseSeed } from '../../engine/game';
 import { F } from '../../shared/stateinfo';
@@ -31,7 +32,7 @@ export interface Blast {
 }
 export class Mobs {
   list: Mob[] = []; defs: Record<string, MobDef>; world: MobWorld;
-  private player: PlayerRef = { x: 0, y: 0, z: 0, eyeY: 0, width: 0.6, height: 1.8, yaw: 0, pitch: 0, alive: true, creative: false, sneaking: false, held: null, offhand: null, isPlayer: true, head: null , lastHurtBy: null, lastHurtByStamp: 0, lastHurt: null, lastHurtStamp: 0 };
+  private player: PlayerRef = { x: 0, y: 0, z: 0, eyeY: 0, width: 0.6, height: 1.8, yaw: 0, pitch: 0, alive: true, creative: false, sneaking: false, held: null, offhand: null, isPlayer: true, head: null , lastHurtBy: null, lastHurtByStamp: 0, lastHurt: null, lastHurtStamp: 0, moveX: 0, moveZ: 0 };
   private noLeaves: Uint8Array; private spawnable: Uint8Array; private coldBiomes: Set<string>; private warmBiomes: Set<string>;
   /** TrackingEmitter: particles that keep coming from a mob for a few ticks */
   private emitters: { mob: Mob; kind: string; life: number }[] = [];
@@ -63,6 +64,7 @@ export class Mobs {
       spawn: (type, x, y, z, baby) => this.spawn(type, x, y, z, baby),
       convert: (mob, type, sound) => this.convert(mob, type, sound),
       hurtPlayer: (type, amount, src) => sv().hurt(type, amount, src ?? null),
+      eject: (m) => { if (g.player.vehicle === m) g.mounts.dismount(); }, riderFall: (dist) => sv().riderFall(dist),
       explode: (source, x, y, z, radius) => this.explode({ x, y, z, radius, kind: 'mob', source, owner: source }),
       shootArrow: (owner, x, y, z, dx, dy, dz, power, uncertainty, baseDamage, effects) => { g.projectiles.shootFrom(owner, x, y, z, dx, dy, dz, power, uncertainty, baseDamage, effects); },
       playerHas: (id) => sv().effects.has(id), playerHealth: () => sv().health,
@@ -220,7 +222,7 @@ export class Mobs {
       for (const s of spawns) { r -= s.weight ?? 1; if (r < 0) { pick = s; break; } }
       const cnt = pick.count, count = typeof cnt === 'number' ? cnt : cnt.min_inclusive + random.nextIntB(cnt.max_inclusive - cnt.min_inclusive + 1);
       const type = String(pick.type).replace('minecraft:', ''), md = this.defs[type], width = md?.width ?? 0.9, height = md?.height ?? 1.3;
-      let x = xo + random.nextIntB(16), z = zo + random.nextIntB(16), members = 0; const startX = x, startZ = z;
+      let x = xo + random.nextIntB(16), z = zo + random.nextIntB(16), members = 0; const startX = x, startZ = z, group: Record<string, any> = {};
       for (let i = 0; i < count; i++) {
         let success = false;
         for (let attempts = 0; !success && attempts < 4; attempts++) {
@@ -236,7 +238,7 @@ export class Mobs {
             if (noCollision(w, g.blocks, info, box) && this.spawnable[w.getState(Math.floor(fx), y - 1, Math.floor(fz))]) {
               const yRot = random.nextFloat() * 360;
               // AgeableMob.finalizeSpawn: later members of a group are babies one time in twenty
-              if (md) this.spawn(type, fx, y, fz, members > 0 && Math.random() <= 0.05, yRot);
+              if (md) this.spawn(type, fx, y, fz, members > 0 && Math.random() <= (md.babyChance ?? 0.05), yRot, group);
               members++; success = true;
             }
           }
@@ -253,7 +255,7 @@ export class Mobs {
     pl.x = p.x; pl.y = p.y; pl.z = p.z; pl.eyeY = p.y + p.eyeHeight; pl.yaw = p.yaw; pl.pitch = p.pitch; pl.alive = !sv.dead; pl.creative = sv.invulnerable;
     pl.lastHurtBy = sv.lastHurtBy && (sv.lastHurtBy as Mob).alive ? (sv.lastHurtBy as Mob) : null; pl.lastHurtByStamp = sv.lastHurtByStamp;
     pl.lastHurt = sv.lastHurtMob && (sv.lastHurtMob as Mob).alive ? (sv.lastHurtMob as Mob) : null; pl.lastHurtStamp = sv.lastHurtMobStamp;
-    pl.held = sv.inv.held?.id ?? null; pl.offhand = sv.inv.items[40]?.id ?? null; pl.head = sv.inv.items[39]?.id ?? null; pl.sneaking = p.crouching; pl.height = p.height;
+    pl.held = sv.inv.held?.id ?? null; pl.offhand = sv.inv.items[40]?.id ?? null; pl.head = sv.inv.items[39]?.id ?? null; pl.sneaking = p.crouching; pl.height = p.height; pl.moveX = p.xxa; pl.moveZ = p.zza;
     const range = g.simulationDistance * 16, pb = p.box();
     let removed = false;
     for (const m of this.list) {
@@ -262,14 +264,17 @@ export class Mobs {
       if (m.despawns() && m.distSq(p.x, p.y, p.z) > m.despawnDistance() ** 2) { m.removed = true; removed = true; continue; }
       if (Math.abs(m.x - p.x) > range || Math.abs(m.z - p.z) > range) continue;
       m.tick();
+      // Entity.positionRider: the player on it goes along
+      if (p.vehicle === m && !m.removed) g.mounts.positionRider(m as Horse);
       // Entity.applyEffectsFromBlocks: the blocks a mob stands in hear about it (pressure plates)
       if (!m.removed) { g.touchBox(m.box()); if (m.onGround) g.sim.redstone.touchOre(Math.floor(m.x), Math.floor(m.y - 0.2), Math.floor(m.z)); }
       // Entity.push between the player and a mob it touches
-      if (m.alive && !sv.dead) {
+      // (the player and the mob it rides do not push each other, a ridden mob is not pushed, a riding player is not)
+      if (m.alive && !sv.dead && p.vehicle !== m) {
         const b = m.box();
         if (pb[0] < b[3] && pb[3] > b[0] && pb[1] < b[4] && pb[4] > b[1] && pb[2] < b[5] && pb[5] > b[2]) {
           let xa = m.x - p.x, za = m.z - p.z, dd = Math.max(Math.abs(xa), Math.abs(za));
-          if (dd >= 0.01) { dd = Math.sqrt(dd); xa /= dd; za /= dd; const pow = Math.min(1 / dd, 1); xa *= pow * 0.05; za *= pow * 0.05; m.vx += xa; m.vz += za; p.vx -= xa; p.vz -= za; }
+          if (dd >= 0.01) { dd = Math.sqrt(dd); xa /= dd; za /= dd; const pow = Math.min(1 / dd, 1); xa *= pow * 0.05; za *= pow * 0.05; if (!m.isVehicle) { m.vx += xa; m.vz += za; } if (!p.vehicle) { p.vx -= xa; p.vz -= za; } }
         }
       }
     }
@@ -381,7 +386,7 @@ export class Mobs {
         if (md.placement !== 'water') for (let bx = Math.floor(box[0]); bx <= Math.floor(box[3]) && !blocked; bx++) for (let by = Math.floor(box[1]); by <= Math.floor(box[4]) && !blocked; by++) for (let bz = Math.floor(box[2]); bz <= Math.floor(box[5]); bz++) if (info.fluid[w.getState(bx, by, bz)] & 3) { blocked = true; break; }
         for (const o of this.list) { if (blocked) break; if (!o.alive) continue; const ob = o.box(); if (box[0] < ob[3] && box[3] > ob[0] && box[1] < ob[4] && box[4] > ob[1] && box[2] < ob[5] && box[5] > ob[2]) blocked = true; }
         if (blocked) continue;
-        const m = this.spawn(md.type, xx, sy, zz, md.family === 'zombie' || md.type === 'zombie' ? babies : !md.monster && md.ageable !== false && members > 0 && Math.random() <= 0.05, undefined, group);
+        const m = this.spawn(md.type, xx, sy, zz, md.family === 'zombie' || md.type === 'zombie' ? babies : !md.monster && md.ageable !== false && members > 0 && Math.random() <= (md.babyChance ?? 0.05), undefined, group);
         // PathfinderMob.checkSpawnRules: the spot must suit it (dark for monsters)
         if (m && m.walkTargetValue(x, sy, z) < 0) { this.list.pop(); continue; }
         cluster++; members++; this.counts[cat]++;
@@ -529,9 +534,10 @@ export class Mobs {
   // ---------------- the player's hand
   /** the mob the player looks at within reach (ProjectileUtil.getEntityHitResult): the nearest box the view ray enters */
   pick(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, reach: number): { mob: Mob; dist: number } | null {
-    let best: Mob | null = null, bd = reach;
+    let best: Mob | null = null, bd = reach; const riding = this.game.player.vehicle;
     for (const m of this.list) {
-      if (!m.alive || Math.abs(m.x - ox) > reach + 2 || Math.abs(m.z - oz) > reach + 2) continue;
+      // (not the mob the player rides: ProjectileUtil.getEntityHitResult leaves out the shooter's own vehicle)
+      if (!m.alive || m === riding || Math.abs(m.x - ox) > reach + 2 || Math.abs(m.z - oz) > reach + 2) continue;
       const b = m.box(); let t0 = 0, t1 = bd, hit = true;
       const o = [ox, oy, oz], d = [dx, dy, dz];
       for (let a = 0; a < 3 && hit; a++) {
@@ -672,6 +678,11 @@ export class Mobs {
       m.removed = true;
       return true;
     }
+    // Entity.interact: shears take off a mount's armour, then its saddle (Mob.attemptToShearEquipment)
+    if (m instanceof Horse && held?.id === 'shears' && !g.input.shift) {
+      const st = m.shearEquipment();
+      if (st) { sv.entities.spawn(m.x, m.y + (m.def.seat ?? 0), m.z, st); if (!sv.creative) sv.damageHeld(1); return true; }
+    }
     // Wolf.mobInteract: taming, feeding, collars, sitting down
     if (m instanceof Wolf) { const r = m.interactWith(held?.id ?? null); if (r) { if (r === 'used' && !sv.creative) sv.consumeHeld(); return true; } }
     // Mob.checkAndHandleImportantInteractions: its own spawn egg makes a young one (of the kinds that have young)
@@ -681,6 +692,14 @@ export class Mobs {
       const child = this.spawn(m.def.type, m.x, m.y, m.z, true, 0);
       if (child && !sv.creative) sv.consumeHeld();
       return !!child;
+    }
+    // AbstractHorse.mobInteract: feeding, rearing, a chest, the inventory, a saddle or armour, else getting on
+    if (m instanceof Horse) {
+      const r = m.interactWith(held ?? null, g.input.shift);
+      if (r === 'consume') { if (!sv.creative) sv.consumeHeld(); return true; }
+      if (r === 'inventory') { g.mounts.openInventory(m); return true; }
+      if (r === 'mount') return g.mounts.mount(m);
+      return r === 'done';
     }
     if (m.interact(held?.id ?? null)) { if (!sv.creative) sv.consumeHeld(); return true; }
     return false;

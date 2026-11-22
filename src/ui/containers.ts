@@ -2,7 +2,7 @@
 import type { Gfx } from './gfx';
 import { Screen, LEFT, RIGHT } from './ui';
 import type { Game, ItemStack } from '../engine/game';
-import { Menu, Slot, InventoryMenu, CraftingMenu, ChestMenu, FurnaceMenu, DispenserMenu, HopperMenu, type ClickType } from '../game/menu';
+import { Menu, Slot, InventoryMenu, CraftingMenu, ChestMenu, FurnaceMenu, DispenserMenu, HopperMenu, HorseInventoryMenu, type ClickType } from '../game/menu';
 import { keyName, mouseName } from '../engine/keys';
 import type { AttributeModifier } from '../shared/itemdata';
 
@@ -25,7 +25,7 @@ export abstract class ContainerScreen extends Screen {
   protected get keys() { return this.game.options.keys; }
   protected slotAt(mx: number, my: number): Slot | null {
     const x = mx - this.left, y = my - this.top;
-    for (const s of this.menu.slots) if (x >= s.x - 1 && x < s.x + 17 && y >= s.y - 1 && y < s.y + 17) return s;
+    for (const s of this.menu.slots) if (s.active() && x >= s.x - 1 && x < s.x + 17 && y >= s.y - 1 && y < s.y + 17) return s;
     return null;
   }
   protected hasClickedOutside(mx: number, my: number) { return mx < this.left || my < this.top || mx >= this.left + this.imageWidth || my >= this.top + this.imageHeight; }
@@ -141,6 +141,7 @@ export abstract class ContainerScreen extends Screen {
     this.renderLabels(g);
     const hovered = (this.hovered = this.slotAt(mx, my)), carried = menu.carried;
     for (const s of menu.slots) {
+      if (!s.active()) continue;
       const x = left + s.x, y = top + s.y; let st = s.get(), preview = false, text: string | null = null, yellow = false;
       if (s === hovered) g.sprite('container/slot_highlight_back', x - 4, y - 4, 24, 24);
       if (this.quickCrafting && this.quickSlots.includes(s) && carried) {
@@ -235,6 +236,24 @@ export class HopperScreen extends ContainerScreen {
   constructor(game: Game, menu: HopperMenu, title: string) {
     super(game, menu);
     this.texture = 'hopper'; this.title = title; this.imageHeight = 133; this.inventoryLabel = game.uiAssets.tr('container.inventory'); this.inventoryLabelY = this.imageHeight - 94;
+  }
+}
+/**
+ * HorseInventoryScreen: the saddle and armour slots where the mount has them, the chest slots of a donkey or mule that
+ * carries one. (The mount itself is not drawn in its box yet.)
+ */
+export class HorseInventoryScreen extends ContainerScreen {
+  constructor(game: Game, menu: HorseInventoryMenu, title: string) {
+    super(game, menu);
+    this.texture = 'horse'; this.title = title; this.inventoryLabel = game.uiAssets.tr('container.inventory');
+  }
+  protected renderBg(g: Gfx) {
+    const im = g.a.files[this.texture], m = this.menu as HorseInventoryMenu, left = this.left, top = this.top;
+    if (im) g.image(im, left, top, this.imageWidth, this.imageHeight, 0, 0, this.imageWidth, this.imageHeight);
+    const sp = g.a.sprites['container/horse/chest_slots'];
+    if (m.columns > 0 && sp) g.image(g.a.atlas, left + 79, top + 17, m.columns * 18, 54, sp.x, sp.y, (m.columns * 18 * sp.w) / sp.gw, sp.h);
+    if (m.mount.saddleActive()) g.sprite('container/slot', left + 7, top + 17, 18, 18);
+    if (m.mount.armorActive()) g.sprite('container/slot', left + 7, top + 35, 18, 18);
   }
 }
 /** AbstractFurnaceScreen: the flame shrinks with the fuel, the arrow fills with the cooking progress */

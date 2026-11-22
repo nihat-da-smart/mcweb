@@ -207,7 +207,7 @@ export class BreedGoal extends Goal {
     const m = this.mob; if (m.inLove <= 0) return false;
     let best: Mob | null = null, bd = Infinity;
     for (const o of m.world.mobs) {
-      if (o === m || o.def !== m.def || !o.alive || o.inLove <= 0 || o.isPanicking() || (m.def.canMate && !m.def.canMate(m, o))) continue;
+      if (o === m || (o.def !== m.def && !(m.def.breedFamily && o.def.breedFamily === m.def.breedFamily)) || !o.alive || o.inLove <= 0 || o.isPanicking() || (m.def.canMate && !m.def.canMate(m, o))) continue;
       if (Math.abs(o.x - m.x) > 8 + m.width || Math.abs(o.z - m.z) > 8 + m.width || Math.abs(o.y - m.y) > 8 + m.height) continue;
       const d = m.distSq(o.x, o.y, o.z); if (d < bd) { bd = d; best = o; }
     }
@@ -221,7 +221,7 @@ export class BreedGoal extends Goal {
     m.nav.moveToMob(p, this.speed);
     if (++this.loveTime >= this.delay(60) && m.distSq(p.x, p.y, p.z) < 9) {
       // Animal.spawnChildFromBreeding
-      const child = m.world.spawn(m.def.type, m.x, m.y, m.z, true);
+      const child = m.world.spawn(m.def.childType ? m.def.childType(m, p) : m.def.type, m.x, m.y, m.z, true);
       if (child && m.def.breed) m.def.breed(child, m, p, m.world.biomeAt(Math.floor(m.x), Math.floor(m.y), Math.floor(m.z)));
       if (child) { m.age = 6000; p.age = 6000; m.inLove = 0; p.inLove = 0; m.world.giveXp(m.rnd.int(7) + 1); }
     }

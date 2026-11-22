@@ -215,3 +215,46 @@ export function phantom(root: ModelPart, c: AnimCtx) {
   if (lt && rt) { lt.zRot = Math.cos(a) * 16 * RAD; rt.zRot = -lt.zRot; }
   if (tail) tail.xRot = -(5 + Math.cos(a * 2) * 5) * RAD; if (tt) tt.xRot = -(5 + Math.cos(a * 2) * 5) * RAD;
 }
+/**
+ * AbstractEquineModel.setupAnim with HorseModel, DonkeyModel, BabyHorseModel, BabyDonkeyModel and EquineSaddleModel: the
+ * walk, the head that grazes and goes up as it rears, the front legs that kick while it stands, the swishing tail; a
+ * donkey's or mule's chests, and the reins of the saddle only under a rider
+ */
+export function equine(root: ModelPart, c: AnimCtx) {
+  const m = c.m as any, baby = c.m.baby, body = kid(root, 'body'); if (!body) return;
+  const k = (n: string) => kid(root, n) ?? body.children.get(n);
+  const hp = k('head_parts'), rh = k('right_hind_leg'), lh = k('left_hind_leg'), rf = k('right_front_leg'), lf = k('left_front_leg'), tail = body.children.get('tail');
+  if (!hp || !rh || !lh || !rf || !lf) return;
+  const at = (a: number, b: number) => a + (b - a) * c.partial, mix = (d: number, a: number, b: number) => a + d * (b - a);
+  const eating = at(m.eatAnimO, m.eatAnim), standing = at(m.standAnimO, m.standAnim), feeding = at(m.mouthAnimO, m.mouthAnim), iSt = 1 - standing;
+  // the numbers the baby models have of their own
+  const bh = baby && c.m.def.type === 'horse', bd = baby && !bh;
+  const legY = bh ? 4 : bd ? 1 : 12, legZ = bh ? 0 : bd ? 0.5 : 4, standAngle = bd ? Math.PI / 3 : Math.PI / 12, legXOff = bd ? 0 : -Math.PI / 3, tailX = bh ? -Math.PI / 2 : bd ? -Math.PI / 4 : 0;
+  const yRot = Math.min(Math.max(c.headYaw, -20), 20);
+  let hx = c.headPitch * RAD;
+  if (c.speed > 0.2) hx += Math.cos(c.pos * 0.8) * 0.15 * c.speed;
+  const water = c.m.inWater ? 0.2 : 1, leg1 = Math.cos(water * c.pos * 0.6662 + Math.PI), legX = leg1 * 0.8 * c.speed;
+  const headX = (h: number, graze: number) => standing * (Math.PI / 12 + h) + eating * (graze + Math.sin(c.age) * 0.05) + (1 - Math.max(standing, eating)) * (Math.PI / 6 + h + feeding * Math.sin(c.age) * 0.05);
+  hp.xRot = headX(hx, 2.1816616);
+  hp.yRot = standing * yRot * RAD + (1 - Math.max(standing, eating)) * yRot * RAD;
+  // animateHeadPartsPlacement
+  if (bd) { hp.y = mix(eating, hp.y, -1.2); hp.z = mix(standing, hp.z, -3.6); }
+  else { hp.y += mix(eating, mix(standing, 0, bh ? -2 : -8), bh ? 2 : 7); hp.z = mix(standing, hp.z, -4); }
+  body.xRot = standing * (-Math.PI / 4) + iSt * body.xRot;
+  lf.y -= legY * standing; lf.z += legZ * standing; rf.y = lf.y; rf.z = lf.z;
+  const bob = Math.cos(c.age * 0.6 + Math.PI);
+  lh.xRot = standAngle * standing - leg1 * 0.5 * c.speed * iSt; rh.xRot = standAngle * standing + leg1 * 0.5 * c.speed * iSt;
+  lf.xRot = (legXOff + bob) * standing + legX * iSt; rf.xRot = (legXOff - bob) * standing - legX * iSt;
+  // BabyDonkeyModel.offsetLegPositionWhenStanding
+  if (bd) { lh.y = mix(standing, lh.y, -0.3); rh.y = mix(standing, lh.y, -0.3); }
+  if (tail) {
+    const age = baby ? 0.5 : 1;
+    tail.xRot = tailX + Math.PI / 6 + c.speed * 0.75; tail.y += c.speed * age; tail.z += c.speed * 2 * age;
+    tail.yRot = m.tailCounter > 0 ? Math.cos(c.age * 0.7) : 0;
+  }
+  // BabyDonkeyModel.setupAnim: its head keeps a pitch of -30 degrees
+  if (bd) hp.xRot = headX(-30 * RAD, Math.PI / 2);
+  const lc = body.children.get('left_chest'), rc = body.children.get('right_chest');
+  if (lc) lc.visible = !!m.data.chest; if (rc) rc.visible = !!m.data.chest;
+  for (const n of ['left_saddle_line', 'right_saddle_line']) { const r = hp.children.get(n); if (r) r.visible = !!m.ridden; }
+}

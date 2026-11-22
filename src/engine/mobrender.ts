@@ -69,6 +69,8 @@ export class MobRenderer {
   ground: ((P: Pose, id: string, light: number, color: number) => void) | null = null;
   /** the state id of a block by name (the mooshroom's mushrooms), set by the game */
   blockId: ((name: string) => number) | null = null;
+  /** the layers of an item's equipment asset for a layer type (EquipmentClientInfo: horse_body, horse_saddle...) */
+  equipLayers: ((id: string, type: string) => { texture: string; dye?: number; dyeable?: boolean }[]) | null = null;
   /** the in-use look of an item after some ticks of use (-1: as ever) */
   usingVariant: (id: string, ticks: number) => number = () => -1;
   constructor(private models: ModelSet) {}
@@ -99,6 +101,8 @@ export class MobRenderer {
     const tex = `${t}/${t}_${v}${baby ? '_baby' : ''}`;
     if (t === 'pig') return [baby ? 'pig_baby#main' : v === 'cold' ? 'cold_pig#main' : 'pig#main', tex];
     if (t === 'fox') return [baby ? 'fox_baby#main' : 'fox#main', `fox/fox${m.data.variant === 'snow' ? '_snow' : ''}${m.data.sleeping ? '_sleep' : ''}${baby ? '_baby' : ''}`];
+    if (t === 'horse') return [baby ? 'horse_baby#main' : 'horse#main', `horse/horse_${m.data.coat ?? 'white'}${baby ? '_baby' : ''}`];
+    if (t === 'donkey' || t === 'mule') return [baby ? t + '_baby#main' : t + '#main', `horse/${t}${baby ? '_baby' : ''}`];
     if (t === 'polar_bear') return [baby ? 'polar_bear_baby#main' : 'polar_bear#main', baby ? 'bear/polarbear_baby' : 'bear/polarbear'];
     if (t === 'mooshroom') return [baby ? 'mooshroom_baby#main' : 'mooshroom#main', `cow/mooshroom_${m.data.variant ?? 'red'}${baby ? '_baby' : ''}`];
     if (t === 'cow') return [(v === 'temperate' ? 'cow' : v + '_cow') + (baby ? '_baby' : '') + '#main', tex];
@@ -303,6 +307,15 @@ export class MobRenderer {
     }
     // WolfCollarLayer: the collar of a tame wolf in its dye colour
     if (m.def.type === 'wolf' && m.data.tame) part(layer, m.baby ? 'wolf/wolf_collar_baby' : 'wolf/wolf_collar', DYE[m.data.collar ?? 'red'] ?? 0xffffff);
+    // HorseMarkingLayer: white or black markings over the coat; SimpleEquipmentLayer: the horse armour (HORSE_BODY, a leather
+    // one in its colour with the undyed overlay), then the saddle (HORSE_SADDLE, DONKEY_SADDLE, MULE_SADDLE) with reins when ridden
+    if (fam === 'equine') {
+      const eq = m.data.equip as ({ id: string } | null)[] | undefined;
+      if (m.def.type === 'horse' && m.data.markings && m.data.markings !== 'none') part(layer, `horse/horse_markings_${m.data.markings}${m.baby ? '_baby' : ''}`, 0xffffff, false, true);
+      if (eq?.[1] && !m.baby && this.equipLayers) for (const l of this.equipLayers(eq[1].id, 'horse_body')) if (!l.dyeable || l.dye) part('horse_armor#main', 'equipment/horse_body/' + l.texture, l.dyeable ? l.dye! : 0xffffff);
+      const kind = m.def.type + '_saddle';
+      if (eq?.[0] && !m.baby && this.equipLayers) for (const l of this.equipLayers(eq[0].id, kind)) part(m.def.type + '#saddle', `equipment/${kind}/${l.texture}`, 0xffffff);
+    }
     // TropicalFishPatternLayer: the pattern in its own colour over the base
     if (m.def.type === 'tropical_fish') { const big = tropicalLarge(m), i = TROPICAL_PATTERNS.findIndex((q) => q[0] === m.data.pattern); part(big ? 'tropical_fish_large#pattern' : 'tropical_fish_small#pattern', `fish/tropical_${big ? 'b' : 'a'}_pattern_${(i < 0 ? 0 : TROPICAL_PATTERNS[i][2]) + 1}`, DYE[m.data.patternColor] ?? 0xffffff); }
     // ItemInHandLayer: what a humanoid mob carries, in the pose of its right arm (HumanoidModel.translateToHand; the thin

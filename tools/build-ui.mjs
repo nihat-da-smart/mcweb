@@ -14,7 +14,7 @@ const readJson = (p) => JSON.parse(fs.readFileSync(p, 'utf8'));
 const readPng = (p) => PNG.sync.read(fs.readFileSync(p));
 
 // ---- sprite atlas
-const spriteDirs = ['hud', 'hud/heart', 'widget', 'tooltip', 'container', 'container/creative_inventory', 'container/furnace', 'container/blast_furnace', 'container/smoker', 'container/slot', 'container/inventory', 'icon', 'gamemode_switcher', 'pause_menu', 'friends'];
+const spriteDirs = ['hud', 'hud/heart', 'widget', 'tooltip', 'container', 'container/creative_inventory', 'container/furnace', 'container/blast_furnace', 'container/smoker', 'container/slot', 'container/inventory', 'container/horse', 'icon', 'gamemode_switcher', 'pause_menu', 'friends'];
 const sprites = [];
 for (const d of [...spriteDirs, '../../mob_effect']) {
   const dir = path.join(mc, 'textures/gui/sprites', d);
@@ -54,7 +54,7 @@ const copies = {
   'steve.png': 'textures/entity/player/wide/steve.png',
   'crafting_table.png': 'textures/gui/container/crafting_table.png', 'furnace.png': 'textures/gui/container/furnace.png', 'blast_furnace.png': 'textures/gui/container/blast_furnace.png',
   'smoker.png': 'textures/gui/container/smoker.png', 'generic_54.png': 'textures/gui/container/generic_54.png', 'dispenser.png': 'textures/gui/container/dispenser.png',
-  'hopper.png': 'textures/gui/container/hopper.png', 'shulker_box.png': 'textures/gui/container/shulker_box.png',
+  'hopper.png': 'textures/gui/container/hopper.png', 'horse.png': 'textures/gui/container/horse.png', 'shulker_box.png': 'textures/gui/container/shulker_box.png',
   'gamemode_switcher.png': 'textures/gui/container/gamemode_switcher.png',
 };
 const files = [];

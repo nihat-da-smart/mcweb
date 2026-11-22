@@ -37,6 +37,9 @@ export class Avatar {
     this.bodyRot += wrap(target - this.bodyRot) * 0.3;
     const head = wrap(p.yaw - this.bodyRot);
     if (Math.abs(head) > 50) this.bodyRot += head - Math.sign(head) * 50;
+    // AbstractHorse.positionRider: a rider's body turns with the horse
+    const mount = p.vehicle as { yBodyRot?: number } | null;
+    if (mount && typeof mount.yBodyRot === 'number') this.bodyRot = mount.yBodyRot;
     while (this.bodyRot - this.bodyRotO < -180) this.bodyRotO -= 360;
     while (this.bodyRot - this.bodyRotO >= 180) this.bodyRotO += 360;
     // WalkAnimationState.update

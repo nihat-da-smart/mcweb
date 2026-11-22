@@ -1,0 +1,344 @@
+// Horses, donkeys and mules (AbstractHorse, AbstractChestedHorse, Horse, Donkey, Mule): random health, speed and jump
+// strength, tamed by riding them until they stop throwing the rider off, fed to heal, grow and calm down, saddled and
+// steered with the player's keys and a charged jump; they graze, rear up and swish their tails. Donkeys and mules carry
+// a chest, a horse and a donkey have a mule.
+import { Mob, MobDef, MobWorld, HurtSource } from './entity';
+import type { ItemStack } from '../items';
+import { sinT, cosT } from '../../gen/num';
+import { attributeValue } from '../../shared/itemdata';
+import { Goal, MOVE, FloatGoal, PanicGoal, BreedGoal, TemptGoal, FollowParentGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, defaultRandomPos } from './goals';
+
+const f = Math.fround, DEG = f(Math.PI / 180);
+/** Variant and Markings, by id */
+export const HORSE_COLORS = ['white', 'creamy', 'chestnut', 'brown', 'black', 'gray', 'darkbrown'];
+export const HORSE_MARKINGS = ['none', 'white', 'whitefield', 'whitedots', 'blackdots'];
+/** AbstractHorse.handleEating: [heal, seconds of growth, temper] by food */
+const FOODS: Record<string, [number, number, number]> = {
+  wheat: [2, 20, 3], sugar: [1, 30, 3], hay_block: [20, 180, 0], apple: [3, 60, 3], red_mushroom: [3, 0, 3], carrot: [3, 60, 3], golden_carrot: [4, 60, 5],
+  golden_apple: [10, 240, 10], enchanted_golden_apple: [10, 240, 10],
+};
+/** AbstractHorse.isWoodSoundType: the step sounds of wood, nether wood, stems, cherry and bamboo wood */
+const WOOD_STEPS = new Set(['block.wood.step', 'block.nether_wood.step', 'block.stem.step', 'block.cherry_wood.step', 'block.bamboo_wood.step']);
+/** what a click on a horse came to */
+export type HorseInteraction = 'consume' | 'done' | 'mount' | 'inventory' | 'pass';
+
+export class Horse extends Mob {
+  /** a player sits on it (Entity.isVehicle) */
+  ridden = false;
+  eatAnim = 0; eatAnimO = 0; standAnim = 0; standAnimO = 0; mouthAnim = 0; mouthAnimO = 0;
+  tailCounter = 0;
+  private eatingCounter = 0; private mouthCounter = 0; private standCounter = 0; private gallopCounter = 0;
+  /** AbstractHorse.playerJumpPendingScale and allowStandSliding: the charge of the next jump, and moving on while it rears for it */
+  jumpPending = 0; allowStandSliding = false;
+  constructor(w: MobWorld, def: MobDef) { super(w, def); }
+  get isVehicle(): boolean { return this.ridden; }
+  get tamed(): boolean { return !!this.data.tame; }
+  get temper(): number { return this.data.temper ?? 0; }
+  /** AbstractChestedHorse */
+  get chested(): boolean { return this.def.type !== 'horse'; }
+  get hasChest(): boolean { return !!this.data.chest; }
+  /** the saddle and body armour slots (EquipmentSlot.SADDLE and BODY) */
+  get equip(): (ItemStack | null)[] { return (this.data.equip ??= [null, null]); }
+  get saddled(): boolean { return !!this.equip[0]; }
+  /** the chest's fifteen slots */
+  get items(): (ItemStack | null)[] { return (this.data.items ??= new Array(15).fill(null)); }
+  get eating(): boolean { return !!this.data.eating; }
+  get standing(): boolean { return !!this.data.standing; }
+  /** getControllingPassenger: a saddled horse goes where the player on it steers */
+  get controlled(): boolean { return this.ridden && this.saddled; }
+  /** the attributes randomizeAttributes gave it */
+  get maxHealth(): number { return this.data.hp ?? 15; }
+  get baseSpeed(): number { return this.data.speed ?? this.def.speed; }
+  get jumpStrength(): number { return this.data.jump ?? (this.chested ? 0.5 : 0.7); }
+  /** isImmobile: busy grazing or rearing */
+  immobile(): boolean { return this.eating || this.standing; }
+  /** the sounds of a foal (Horse) */
+  soundOf(kind: 'ambient' | 'hurt' | 'death'): string | undefined { return `entity.${this.baby && this.def.type === 'horse' ? 'baby_horse' : this.def.type}.${kind}`; }
+  /** canUseSlot(SADDLE) */
+  canWearSaddle(): boolean { return this.alive && !this.baby && this.tamed; }
+  /** isEquippableInSlot: the item's slot, and the kinds it may go on (Equippable.allowedEntities) */
+  canEquip(id: string, slot: 'saddle' | 'body'): boolean {
+    const e = this.world.itemData.get(id, 'equippable') as { slot?: string; allowed_entities?: string } | undefined;
+    if (!e || e.slot !== slot) return false;
+    if (slot === 'saddle' && !this.canWearSaddle()) return false;
+    const allowed = e.allowed_entities;
+    if (allowed && allowed.startsWith('#')) return !!this.def.tags?.has(allowed.slice(1).replace('minecraft:', ''));
+    return !allowed || allowed.replace('minecraft:', '') === this.def.type;
+  }
+  // ---------------- armour
+  protected armorPoints(): number { const a = this.equip[1]; return a ? attributeValue(0, this.world.itemData.modifiers(a.id, 'armor', 'body')) : 0; }
+  protected armorToughness(): number { const a = this.equip[1]; return a ? attributeValue(0, this.world.itemData.modifiers(a.id, 'armor_toughness', 'body')) : 0; }
+  // ---------------- rearing, grazing, the mouth and the tail
+  standIfPossible() { this.data.eating = false; this.data.standing = true; this.standCounter = 20; }
+  clearStanding() { this.data.standing = false; this.standCounter = 0; }
+  makeMad() { if (!this.standing) { this.standIfPossible(); this.playSound(`entity.${this.baby && this.def.type === 'horse' ? 'baby_horse' : this.def.type}.angry`); } }
+  private eatSound(): string { return this.def.type === 'horse' ? (this.baby ? 'entity.baby_horse.eat' : 'entity.horse.eat') : `entity.${this.def.type}.eat`; }
+  /** spawnTamingParticles: hearts for a horse that gave in, smoke for one that threw its rider */
+  tamingParticles(success: boolean) {
+    for (let i = 0; i < 7; i++) this.world.particle(success ? 'heart' : 'smoke', this.x + (this.rnd.double() * 2 - 1) * this.width, this.y + this.rnd.double() * this.height + 0.5, this.z + (this.rnd.double() * 2 - 1) * this.width, this.rnd.gaussian() * 0.02, this.rnd.gaussian() * 0.02, this.rnd.gaussian() * 0.02);
+  }
+  /** AbstractHorse.handleEating: true when the food did something (healed, grew, calmed or made it fall in love) */
+  feed(item: string): boolean {
+    const v = FOODS[item]; if (!v) return false;
+    const [heal, ageUp, temper] = v; let used = false;
+    if ((item === 'golden_carrot' || item === 'golden_apple' || item === 'enchanted_golden_apple') && this.tamed && this.age === 0 && this.inLove <= 0) {
+      used = true; this.inLove = 600;
+      for (let i = 0; i < 7; i++) this.world.particle('heart', this.x + (this.rnd.double() * 2 - 1) * this.width, this.y + this.rnd.double() * this.height + 0.5, this.z + (this.rnd.double() * 2 - 1) * this.width, this.rnd.gaussian() * 0.02, this.rnd.gaussian() * 0.02, this.rnd.gaussian() * 0.02);
+    }
+    if (this.health < this.maxHealth && heal > 0) { this.health = Math.min(this.maxHealth, this.health + heal); used = true; }
+    if (this.baby && ageUp > 0) {
+      this.world.particle('happy_villager', this.x + (this.rnd.double() * 2 - 1) * this.width, this.y + this.rnd.double() * this.height + 0.5, this.z + (this.rnd.double() * 2 - 1) * this.width, 0, 0, 0);
+      // AgeableMob.ageUp: the growing time is given in seconds
+      this.age = Math.min(0, this.age + ageUp * 20); if (this.age === 0) this.age = this.forcedAge;
+      used = true;
+    }
+    if (temper > 0 && (used || !this.tamed) && this.temper < 100) { this.data.temper = Math.min(100, Math.max(0, this.temper + temper)); used = true; }
+    if (used) {
+      // eating: the mouth opens, with the eating sound
+      this.mouthCounter = 1; this.data.mouth = true;
+      this.playSound(this.eatSound(), 1, 1 + (this.rnd.float() - this.rnd.float()) * 0.2);
+    }
+    return used;
+  }
+  /**
+   * Horse and AbstractChestedHorse.mobInteract, then AbstractHorse.mobInteract: food is eaten, an untamed horse rears at
+   * anything else, a donkey takes a chest; a tamed one opens its inventory to a sneaking player, takes a saddle or armour,
+   * and otherwise the player gets on.
+   */
+  interactWith(item: ItemStack | null, sneaking: boolean): HorseInteraction {
+    const id = item?.id ?? null, openInventory = !this.baby && this.tamed && sneaking;
+    if (!this.ridden && !openInventory && id) {
+      if (this.world.inTag(id, 'horse_food')) return this.feed(id) ? 'consume' : 'pass';
+      if (!this.tamed) { this.makeMad(); return 'done'; }
+      if (this.chested && !this.hasChest && id === 'chest') {
+        this.data.chest = true; this.data.items = new Array(15).fill(null);
+        this.playSound(`entity.${this.def.type}.chest`, 1, (this.rnd.float() - this.rnd.float()) * 0.2 + 1);
+        return 'consume';
+      }
+    }
+    if (this.ridden || this.baby) return 'pass';
+    if (this.tamed && sneaking) return 'inventory';
+    if (item && id) {
+      // ItemStack.interactLivingEntity: a saddle goes on (Equippable.equipOnTarget); then body armour (equipBodyArmor)
+      if (this.canEquip(id, 'saddle') && !this.equip[0]) { this.equip[0] = { ...item, count: 1 }; this.playSound('entity.horse.saddle', 1, 1); return 'consume'; }
+      if (this.canEquip(id, 'body') && !this.equip[1]) { this.equip[1] = { ...item, count: 1 }; this.playSound(this.equipSound(id), 1, 1); return 'consume'; }
+    }
+    return 'mount';
+  }
+  /** getEquipSound: the saddle's own sound, else the item's */
+  equipSound(id: string): string { return (this.world.itemData.get(id, 'equippable') as { equip_sound?: string } | undefined)?.equip_sound?.replace('minecraft:', '') ?? 'item.armor.equip_generic'; }
+  /** Entity.attemptToShearEquipment: shears take off the body armour first, then the saddle; the item drops */
+  shearEquipment(): ItemStack | null {
+    if (this.ridden) return null;
+    for (const i of [1, 0]) {
+      const st = this.equip[i]; if (!st) continue;
+      const e = this.world.itemData.get(st.id, 'equippable') as { can_be_sheared?: boolean; shearing_sound?: string } | undefined;
+      if (!e?.can_be_sheared) continue;
+      this.equip[i] = null;
+      this.playSound(e.shearing_sound?.replace('minecraft:', ''), 1, 1);
+      return st;
+    }
+    return null;
+  }
+  /** AbstractHorse.onPlayerJump: the released jump key sets how hard the next jump will be; it rears for it (handleStartJump) */
+  onPlayerJump(amount: number) {
+    if (!this.saddled) return;
+    if (amount < 0) amount = 0; else { this.allowStandSliding = true; this.standIfPossible(); }
+    this.jumpPending = amount >= 90 ? 1 : f(f(0.4) + f(f(f(0.4) * amount) / 90));
+    // START_RIDING_JUMP on the server: handleStartJump, with the jump sound
+    if (amount > 0) this.playSound(`entity.${this.def.type}.jump`, 0.4, 1);
+  }
+  // ---------------- ticking
+  tick() {
+    super.tick();
+    if (this.removed) return;
+    if (this.mouthCounter > 0 && ++this.mouthCounter > 30) { this.mouthCounter = 0; this.data.mouth = false; }
+    if (this.standCounter > 0 && --this.standCounter <= 0) this.clearStanding();
+    if (this.tailCounter > 0 && ++this.tailCounter > 8) this.tailCounter = 0;
+    this.eatAnimO = this.eatAnim;
+    if (this.eating) this.eatAnim = Math.min(1, f(this.eatAnim + f(f((1 - this.eatAnim) * f(0.4)) + f(0.05))));
+    else this.eatAnim = Math.max(0, f(this.eatAnim + f(f((0 - this.eatAnim) * f(0.4)) - f(0.05))));
+    this.standAnimO = this.standAnim;
+    if (this.standing) { this.eatAnim = 0; this.eatAnimO = 0; this.standAnim = Math.min(1, f(this.standAnim + f(f((1 - this.standAnim) * f(0.4)) + f(0.05)))); }
+    else { this.allowStandSliding = false; const s = this.standAnim, a = f(f(f(f(0.8) * s) * s) * s); this.standAnim = Math.max(0, f(s + f(f(f(a - s) * f(0.6)) - f(0.05)))); }
+    this.mouthAnimO = this.mouthAnim;
+    if (this.data.mouth) this.mouthAnim = Math.min(1, f(this.mouthAnim + f(f((1 - this.mouthAnim) * f(0.7)) + f(0.05))));
+    else this.mouthAnim = Math.max(0, f(this.mouthAnim + f(f((0 - this.mouthAnim) * f(0.7)) - f(0.05))));
+  }
+  protected aiStep() {
+    if (this.rnd.int(200) === 0) this.tailCounter = 1;
+    super.aiStep();
+    if (!this.alive) return;
+    if (this.rnd.int(900) === 0 && this.deathTime === 0) this.health = Math.min(this.maxHealth, this.health + 1);
+    // grazing: now and then it puts its head down on grass
+    const w = this.world;
+    if (!this.eating && !this.ridden && this.rnd.int(300) === 0 && w.blocks.name(w.getState(Math.floor(this.x), Math.floor(this.y) - 1, Math.floor(this.z))) === 'grass_block') this.data.eating = true;
+    if (this.eating && ++this.eatingCounter > 50) { this.eatingCounter = 0; this.data.eating = false; }
+  }
+  /** LivingEntity.aiStep: no AI while it grazes or rears; a horse its rider steers is moved by the rider alone */
+  protected serverAiStep() {
+    if (this.immobile()) { this.jumping = false; this.xxa = 0; this.zza = 0; return; }
+    super.serverAiStep();
+    if (this.controlled) this.jumping = false;
+  }
+  /** LivingEntity.getFlyingSpeed: a ridden horse keeps a tenth of its speed in the air */
+  protected flyingSpeed(): number { return this.controlled ? f(this.speed * f(0.1)) : f(0.02); }
+  /** LivingEntity.travelRidden with AbstractHorse.getRiddenInput and tickRidden */
+  protected travel() {
+    if (!this.controlled || this.vehicle || !this.alive) { super.travel(); return; }
+    const p = this.world.player;
+    // getRiddenInput: half speed sideways, a quarter backwards, nothing while it rears on the ground
+    let sx = f(p.moveX * f(0.5)), fz = p.moveZ;
+    if (fz <= 0) fz = f(fz * f(0.25));
+    if (this.onGround && this.jumpPending === 0 && this.standing && !this.allowStandSliding) { sx = 0; fz = 0; }
+    // tickRidden: it turns to where the rider looks, and a charged jump goes off from the ground
+    this.yRot = p.yaw % 360; this.xRot = Math.min(Math.max((p.pitch * 0.5) % 360, -90), 90);
+    this.yRotO = this.yBodyRot = this.yHeadRot = this.yRot;
+    if (fz <= 0) this.gallopCounter = 0;
+    if (this.onGround) {
+      if (this.jumpPending > 0 && !this.jumping) {
+        // executeRidersJump: up by the jump strength scaled by the charge, and forward when moving forward
+        const jb = this.effects.amp('jump_boost'), here = this.blockDataAt(Math.floor(this.x), Math.floor(this.y), Math.floor(this.z)).jump;
+        const jf = here === 1 ? this.blockDataAt(Math.floor(this.x), Math.floor(this.y - 0.500001), Math.floor(this.z)).jump : here;
+        this.vy = f(f(f(f(this.jumpStrength) * this.jumpPending) * jf) + (jb >= 0 ? f(0.1 * (jb + 1)) : 0));
+        if (fz > 0) { const s = sinT(f(this.yRot * DEG)), c = cosT(f(this.yRot * DEG)); this.vx += f(f(f(-0.4) * s) * this.jumpPending); this.vz += f(f(f(0.4) * c) * this.jumpPending); }
+      }
+      this.jumpPending = 0;
+    }
+    this.speed = this.speedAttr; this.xxa = sx; this.yya = 0; this.zza = fz;
+    super.travel();
+  }
+  /** AbstractHorse.causeFallDamage: six blocks are safe and the damage is halved; the rider falls too */
+  protected land(dist: number) {
+    if (dist > 1) this.playSound(this.baby ? 'entity.baby_horse.land' : 'entity.horse.land', 0.4, 1);
+    const dmg = Math.floor((dist + 1.0e-6 - 6) * 0.5);
+    if (dmg <= 0) return;
+    this.hurt('fall', dmg);
+    if (this.ridden) this.world.riderFall?.(dist);
+    // LivingEntity.playBlockFallSound
+    const w = this.world, s = w.getState(Math.floor(this.x), Math.floor(this.y - 0.2), Math.floor(this.z)), t = w.info.soundTypes[w.info.blockData.get(w.blocks.name(s))?.sound ?? 0];
+    if (t && s !== 0) this.playSound(t[6], t[0] * 0.5, t[1] * 0.75);
+  }
+  /** AbstractHorse.playStepSound: hooves on wood, a gallop under a rider (with now and then a breath), plain steps otherwise */
+  protected playStepSound(on: number) {
+    const w = this.world, info = w.info;
+    if (info.fluid[on] & 3) return;
+    const above = w.blocks.name(w.getState(Math.floor(this.x), Math.floor(this.y - 0.2) + 1, Math.floor(this.z)));
+    const t = info.soundTypes[info.blockData.get(above === 'snow' ? 'snow' : w.blocks.name(on))?.sound ?? 0]; if (!t) return;
+    const vol = t[0] * 0.15, pitch = t[1];
+    if (this.ridden && !this.chested) {
+      this.gallopCounter++;
+      if (this.gallopCounter > 5 && this.gallopCounter % 3 === 0) {
+        this.playSound('entity.horse.gallop', vol, pitch);
+        if (this.rnd.int(10) === 0) this.playSound(this.baby ? 'entity.baby_horse.breathe' : 'entity.horse.breathe', t[0] * 0.6, pitch);
+      } else if (this.gallopCounter <= 5) this.playSound('entity.horse.step_wood', vol, pitch);
+    } else if (WOOD_STEPS.has(t[3])) this.playSound('entity.horse.step_wood', vol, pitch);
+    else this.playSound(this.baby ? 'entity.baby_horse.step' : 'entity.horse.step', vol, pitch);
+  }
+  hurt(type: string, amount: number, src: HurtSource | null = null): boolean {
+    const r = super.hurt(type, amount, src);
+    if (r && this.alive && this.rnd.int(3) === 0) this.standIfPossible();
+    return r;
+  }
+  /** dropEquipment: the saddle, the armour, what the chest held and the chest itself */
+  protected die() {
+    super.die();
+    const w = this.world;
+    for (const s of this.equip) if (s) w.spawnItem(this.x, this.y, this.z, s);
+    this.data.equip = [null, null];
+    if (this.data.items) for (const s of this.data.items as (ItemStack | null)[]) if (s) w.spawnItem(this.x, this.y, this.z, s);
+    this.data.items = undefined;
+    if (this.hasChest) { w.spawnItem(this.x, this.y, this.z, { id: 'chest', count: 1 }); this.data.chest = false; }
+  }
+  /** AbstractHorse.canParent: tame, grown, at full health, in love and without a rider */
+  canParent(): boolean { return !this.ridden && this.tamed && !this.baby && this.health >= this.maxHealth && this.inLove > 0; }
+  /** AbstractHorse.getPassengerAttachmentPoint: the seat, moved back and up as it rears */
+  seat(): [number, number, number] {
+    const s = this.standAnimO, yr = -this.yRot * DEG, bz = -0.7 * s, by = this.def.seat! + 0.15 * s;
+    return [bz * Math.sin(yr), by, bz * Math.cos(yr)];
+  }
+}
+
+/** RunAroundLikeCrazyGoal: an untamed horse with a rider runs about, and now and then either gives in or throws the rider off */
+class RunAroundLikeCrazyGoal extends Goal {
+  private pos: [number, number, number] = [0, 0, 0];
+  constructor(private h: Horse, private speed: number) { super(); this.flags = MOVE; }
+  canUse() { const h = this.h; if (h.tamed || !h.ridden) return false; const p = defaultRandomPos(h, 5, 4); if (!p) return false; this.pos = p; return true; }
+  start() { this.h.nav.moveTo(this.pos[0], this.pos[1], this.pos[2], this.speed); }
+  canContinue() { const h = this.h; return !h.tamed && !h.nav.isDone() && h.ridden; }
+  tick() {
+    const h = this.h;
+    if (h.tamed || h.rnd.int(this.delay(50)) !== 0 || !h.ridden) return;
+    if (h.rnd.int(100) < h.temper) { h.data.tame = true; h.tamingParticles(true); return; }
+    h.data.temper = Math.min(100, h.temper + 5);
+    h.world.eject?.(h); h.makeMad(); h.tamingParticles(false);
+  }
+}
+/** RandomStandGoal: now and then it rears up and neighs */
+class RandomStandGoal extends Goal {
+  private next: number;
+  constructor(private h: Horse) { super(); this.next = -(h.def.ambientInterval ?? 80); }
+  canUse() {
+    const h = this.h; this.next++;
+    if (this.next > 0 && h.rnd.int(1000) < this.next) { this.next = -(h.def.ambientInterval ?? 80); return !h.immobile() && h.rnd.int(10) === 0; }
+    return false;
+  }
+  start() { this.h.standIfPossible(); this.h.playSound(this.h.soundOf('ambient')); }
+  canContinue() { return false; }
+  everyTick() { return true; }
+}
+/** AbstractHorse.randomizeAttributes (a donkey or mule only gets its health) */
+function randomize(m: Mob) {
+  m.data.hp = 15 + m.rnd.int(8) + m.rnd.int(9); m.health = m.data.hp;
+  if (m.def.type !== 'horse') return;
+  const r = () => m.rnd.double();
+  m.data.speed = (f(0.45) + r() * 0.3 + r() * 0.3 + r() * 0.3) * 0.25;
+  m.data.jump = f(0.4) + r() * 0.2 + r() * 0.2 + r() * 0.2;
+}
+/** AbstractHorse.createOffspringAttribute: around the parents' average, by as much as they differ and a margin, reflected at the bounds */
+function offspring(child: Mob, a: number, b: number, min: number, max: number): number {
+  a = Math.min(Math.max(a, min), max); b = Math.min(Math.max(b, min), max);
+  const margin = 0.15 * (max - min), range = Math.abs(a - b) + margin * 2, avg = (a + b) / 2;
+  const q = (child.rnd.double() + child.rnd.double() + child.rnd.double()) / 3 - 0.5, v = avg + range * q;
+  return v > max ? max - (v - max) : v < min ? min + (min - v) : v;
+}
+function inherit(child: Mob, a: Horse, b: Horse) {
+  child.data.hp = offspring(child, a.maxHealth, b.maxHealth, 15, 30); child.health = child.data.hp;
+  child.data.jump = offspring(child, a.jumpStrength, b.jumpStrength, f(0.4), 1);
+  child.data.speed = offspring(child, a.baseSpeed, b.baseSpeed, f(0.1125), f(0.3375));
+}
+export function equines(): Record<string, MobDef> {
+  const base = (type: string, h: number, eye: number, seat: number, babyScale: number, speed: number): MobDef => ({
+    type, family: 'equine', width: 1.3964844, height: h, eye, babyWidth: f(1.3964844 * babyScale), babyHeight: f(h * babyScale), babyEye: f(eye * babyScale),
+    maxHealth: 53, speed, shadow: 0.75, food: 'horse_food', seat, stepHeight: 1, soundVolume: 0.8, ambientInterval: 400, maxCluster: 6,
+    babyChance: type === 'horse' ? 0.05 : 0.2, breedFamily: 'equine',
+    sounds: { ambient: `entity.${type}.ambient`, hurt: `entity.${type}.hurt`, death: `entity.${type}.death` },
+    create: (w, d) => new Horse(w, d),
+    finalize: (m, _biome, group) => {
+      randomize(m);
+      // Horse.finalizeSpawn: a herd shares its coat colour, each has its own markings
+      if (type === 'horse') { const c = group?.coat ?? HORSE_COLORS[m.rnd.int(7)]; if (group) group.coat = c; m.data.coat = c; m.data.markings = HORSE_MARKINGS[m.rnd.int(5)]; }
+    },
+    canMate: (a, b) => a !== b && a.def.type !== 'mule' && b.def.type !== 'mule' && (a as Horse).canParent() && (b as Horse).canParent(),
+    // Horse and Donkey.getBreedOffspring: a horse and a donkey have a mule
+    childType: (a, b) => a.def.type === b.def.type ? a.def.type : 'mule',
+    breed: (child, a, b) => {
+      inherit(child, a as Horse, b as Horse);
+      if (child.def.type === 'horse') {
+        const r = a.rnd.int(9); child.data.coat = r < 4 ? a.data.coat : r < 8 ? b.data.coat : HORSE_COLORS[a.rnd.int(7)];
+        const q = a.rnd.int(5); child.data.markings = q < 2 ? a.data.markings : q < 4 ? b.data.markings : HORSE_MARKINGS[a.rnd.int(5)];
+      }
+    },
+    goals: (m) => {
+      const hh = m as Horse;
+      m.goals.add(0, new FloatGoal(m)); m.goals.add(1, new PanicGoal(m, 1.2)); m.goals.add(1, new RunAroundLikeCrazyGoal(hh, 1.2)); m.goals.add(2, new BreedGoal(m, 1.0));
+      m.goals.add(3, new TemptGoal(m, 1.25, 'horse_tempt_items')); m.goals.add(4, new FollowParentGoal(m, 1.0)); m.goals.add(6, new WaterAvoidingRandomStrollGoal(m, 0.7));
+      m.goals.add(7, new LookAtPlayerGoal(m, 6)); m.goals.add(8, new RandomLookAroundGoal(m)); m.goals.add(9, new RandomStandGoal(hh));
+    },
+  });
+  return {
+    horse: base('horse', 1.6, 1.52, 1.44375, 0.7, f(0.225)),
+    donkey: base('donkey', 1.5, 1.425, 1.1125, 0.5, f(0.175)),
+    mule: base('mule', 1.6, 1.52, 1.2125, 0.5, f(0.175)),
+  };
+}

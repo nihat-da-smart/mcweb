@@ -22,6 +22,7 @@ import { Effects } from './dynamic';
 import { RandomTicks } from '../sim/randomtick';
 import { BiomeZoom } from '../gen/climate';
 import { CartGame } from '../game/cartgame';
+import { Mounts } from '../game/mountgame';
 import { setAnimations } from './mobanim';
 import { Weather, NONE as P_NONE, RAIN as P_RAIN, SNOW as P_SNOW } from '../game/weather';
 import type { Pose } from './pose';
@@ -109,7 +110,7 @@ export class Game {
   get locked(): boolean { return this.controls.grabbed; }
   mode: 'title' | 'play' = 'title';
   dayTime = 1000; gameTime = 0; ready = false;
-  hit: Hit | null = null; mobHit: Mob | null = null; cartHit: Cart | null = null; carts!: CartGame; weather!: Weather; survival!: Survival;
+  hit: Hit | null = null; mobHit: Mob | null = null; cartHit: Cart | null = null; carts!: CartGame; mounts!: Mounts; weather!: Weather; survival!: Survival;
   /** Biome.getPrecipitationAt: 0 none, 1 rain, 2 snow */
   precipitationAt: (x: number, y: number, z: number) => number = () => P_NONE;
   /** the stack on the cursor of the creative inventory: it stays there when the screen closes, as in the game */
@@ -257,7 +258,7 @@ export class Game {
       const t = this.info.soundTypes[this.info.blockData.get(this.blocks.name(st))?.sound ?? 0]; if (t) this.sounds.play(t[3], t[0] * 0.15, t[1], [p.x, p.y, p.z]);
     };
     this.sim = this.createSim(world, seed);
-    this.carts = new CartGame(this);
+    this.carts = new CartGame(this); this.mounts = new Mounts(this);
     this.weather = new Weather(this);
     this.sim.redstone.rodSparks = (x, y, z, axis) => this.weather.sparks(x, y, z, axis, 10, 19);
     this.placement = new Placement(this.blocks, this.info, { getState: (x, y, z) => world.getState(x, y, z), setState: (x, y, z, st) => world.setState(x, y, z, st), rawLight: (x, y, z) => { const l = world.getLight(x, y, z); return l < 0 ? 15 : Math.max(l >> 4, l & 15); } }, this.worldgen.blockTags, this.sim.rules, this.sim.shapes);
@@ -398,6 +399,8 @@ export class Game {
   /** key.inventory */
   openInventory() {
     if (this.survival.dead) return;
+    // MultiPlayerGameMode.isServerControlledInventory: on a horse the key asks the horse for its inventory
+    const h = this.mounts.horse; if (h) { this.mounts.openInventory(h); return; }
     this.survival.stopDestroy();
     this.ui.open(this.survival.creative ? new CreativeScreen(this) : new InventoryScreen(this));
   }
@@ -567,6 +570,7 @@ export class Game {
     this.mobRenderer.held = (P, id, left, light, variant) => this.hand.emitHeld(P, this.effects.solid, this.special.batches, id, left, light, variant);
     this.mobRenderer.usingVariant = (id, ticks) => this.hand.usingVariant(id, ticks);
     this.mobRenderer.blockId = (n) => this.blocks.id(n);
+    this.mobRenderer.equipLayers = (id, type) => { const a = this.itemData.get(id, 'equippable')?.asset_id; return a ? this.assets.equipment?.[String(a).replace(/^minecraft:/, '')]?.[type] ?? [] : []; };
     this.mobRenderer.ground = (P, id, light, color) => this.hand.emitGround(P, this.effects.solid, id, light, color);
     this.mobRenderer.block = (P, st, light) => this.effects.blockPosed(st, P.m, light, this.special.batches.get('#atlas', CULL, 0));
     world.packTicks = (c) => sim.packTicks(c.cx, c.cz);
@@ -947,7 +951,10 @@ export class Game {
     this.weather.clientTick(p.x, p.y + p.eyeHeight, p.z);
     this.ambient.tick();
     this.special.tick(p.x, p.y, p.z);
+    // a player on a horse first: where it was, and whether it gets off; the horse puts it back on its seat as it moves
+    this.mounts.preTick();
     this.mobs.tick();
+    this.mounts.tick();
     this.projectiles.tick();
     this.weather.tickBolts();
     // minecarts, with whoever rides in them
@@ -964,7 +971,7 @@ export class Game {
       this.player.bowTicks = this.survival.useKind === 'bow' ? this.survival.ticksUsing : -1;
       const inp = { forward: k.up.isDown, backward: k.down.isDown, left: k.left.isDown, right: k.right.isDown, jump: k.jump.isDown, shift: k.shift.isDown, sprint: k.sprint.isDown };
       // a passenger does not walk: the cart has already moved it, the keys only say where it would like to go
-      if (p.vehicle) p.keys = inp; else this.player.tick(inp);
+      if (p.vehicle) { const was = !!p.keys?.jump; p.keys = inp; this.mounts.rideInput(was); } else this.player.tick(inp);
       if (!this.survival.spectator) this.touchBlocks();
       // Block.stepOn: redstone ore lights up under feet that do not sneak (Entity.getOnPosLegacy, a fifth of a block down)
       if (p.onGround && !p.crouching && !this.survival.spectator) this.sim.redstone.touchOre(Math.floor(p.x), Math.floor(p.y - 0.2), Math.floor(p.z));

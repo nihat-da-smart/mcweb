@@ -25,6 +25,8 @@ export class Slot {
   onTake(_taken: ItemStack) { /* result slots use up their ingredients */ }
   /** the empty slot shows this sprite (armour and off hand outlines) */
   icon: string | null = null;
+  /** Slot.isActive: a slot that is not shown and cannot be clicked */
+  active(): boolean { return true; }
 }
 /** ArmorSlot: one piece of the right kind */
 class ArmorSlot extends Slot {
@@ -330,6 +332,47 @@ export class HopperMenu extends Menu {
     const slot = this.slots[index], stack = slot.get(); if (!stack) return null;
     const clicked = this.host.items.copy(stack), n = 5;
     if (!(index < n ? this.moveTo(stack, n, this.slots.length, true) : this.moveTo(stack, 0, n, false))) return null;
+    slot.set(stack.count > 0 ? stack : null);
+    return clicked;
+  }
+}
+/** what the menu of a mount needs: its saddle and armour slots, its chest, and what may go where (AbstractHorse) */
+export interface MountAccess {
+  equip: StackList; chest: StackList | null;
+  saddleOk(id: string): boolean; armorOk(id: string): boolean; saddleActive(): boolean; armorActive(): boolean;
+}
+/** HorseInventoryMenu's ArmorSlot: one item of the kind the mount takes, shown only where the mount has the slot */
+class MountSlot extends Slot {
+  constructor(list: StackList, slot: number, x: number, y: number, private ok: (id: string) => boolean, private on: () => boolean, icon: string) { super(list, slot, x, y); this.icon = icon; }
+  mayPlace(s: ItemStack): boolean { return this.ok(s.id); }
+  maxStack(): number { return 1; }
+  active(): boolean { return this.on(); }
+}
+/** HorseInventoryMenu: the saddle and armour slots, five columns of chest for a donkey or mule that carries one, the player inventory */
+export class HorseInventoryMenu extends Menu {
+  columns: number;
+  constructor(host: MenuHost, readonly mount: MountAccess) {
+    super(host);
+    this.add(new MountSlot(mount.equip, 0, 8, 18, (id) => mount.saddleOk(id), () => mount.saddleActive(), 'container/slot/saddle'));
+    this.add(new MountSlot(mount.equip, 1, 8, 36, (id) => mount.armorOk(id), () => mount.armorActive(), 'container/slot/horse_armor'));
+    this.columns = mount.chest ? 5 : 0;
+    if (mount.chest) for (let y = 0; y < 3; y++) for (let x = 0; x < 5; x++) this.add(new Slot(mount.chest, x + y * 5, 80 + x * 18, 18 + y * 18));
+    this.addInventory(8, 84);
+  }
+  /** AbstractMountInventoryMenu.quickMoveStack: out to the player; in to the armour, the saddle, then the chest; else between inventory and hotbar */
+  quickMove(index: number): ItemStack | null {
+    const slot = this.slots[index], stack = slot.get(); if (!stack) return null;
+    const clicked = this.host.items.copy(stack), start = 2 + this.columns * 3, armor = this.slots[1], saddle = this.slots[0];
+    if (index < start) { if (!this.moveTo(stack, start, this.slots.length, true)) return null; }
+    else if (armor.mayPlace(stack) && !armor.get()) { if (!this.moveTo(stack, 1, 2, false)) return null; }
+    else if (saddle.mayPlace(stack) && !saddle.get()) { if (!this.moveTo(stack, 0, 1, false)) return null; }
+    else if (this.columns === 0 || !this.moveTo(stack, 2, start, false)) {
+      const end = start + 27, hotEnd = end + 9;
+      if (index >= end && index < hotEnd) this.moveTo(stack, start, end, false);
+      else if (index >= start && index < end) this.moveTo(stack, end, hotEnd, false);
+      slot.set(stack.count > 0 ? stack : null);
+      return null;
+    }
     slot.set(stack.count > 0 ? stack : null);
     return clicked;
   }

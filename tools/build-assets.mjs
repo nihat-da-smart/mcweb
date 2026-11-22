@@ -203,7 +203,8 @@ const equipment = {};
   for (const f of fs.existsSync(dir) ? fs.readdirSync(dir).sort() : []) {
     if (!f.endsWith('.json')) continue;
     const layers = readJson(path.join(dir, f)).layers || {}, e = {};
-    for (const type of ['humanoid', 'humanoid_leggings']) if (layers[type]) e[type] = layers[type].map((l) => ({ texture: strip(l.texture), ...(l.dyeable ? { dye: (l.dyeable.color_when_undyed ?? 0) & 0xffffff, dyeable: true } : {}) }));
+    // every layer type: armour on players (humanoid), on horses (horse_body), saddles (horse_saddle, donkey_saddle...)
+    for (const type of Object.keys(layers).sort()) e[type] = layers[type].map((l) => ({ texture: strip(l.texture), ...(l.dyeable ? { dye: (l.dyeable.color_when_undyed ?? 0) & 0xffffff, dyeable: true } : {}) }));
     if (Object.keys(e).length) equipment[f.slice(0, -5)] = e;
   }
 }

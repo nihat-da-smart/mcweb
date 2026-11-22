@@ -46,7 +46,9 @@ export class CartGame {
 
   // ---------------- every game tick
   /** before the carts move: a riding player remembers where it was (the camera glides between the two places) */
-  preTick() { const p = this.g.player; if (p.vehicle) p.rideTick(); }
+  preTick() { const v = this.riding(); if (v) this.g.player.rideTick(); }
+  /** the cart the player sits in (not a mob it rides) */
+  private riding(): Cart | null { const v = this.g.player.vehicle as Cart | null; return v && this.carts.list.includes(v) ? v : null; }
   tick() {
     const g = this.g, p = g.player, carts = this.carts;
     const before = carts.list.map((c) => [c, c.x, c.z] as [Cart, number, number]);
@@ -62,7 +64,7 @@ export class CartGame {
       }
     }
     // Player.rideTick: the sneak key gets the player out
-    if (p.vehicle && (g.input.shift || g.survival.dead)) { const c = p.vehicle as Cart; carts.eject(c); }
+    { const c = this.riding(); if (c && (g.input.shift || g.survival.dead)) carts.eject(c); }
     // a menu of a cart closes when the cart is gone or out of reach (ContainerEntity.isChestVehicleStillValid)
     if (this.menuCart) {
       const c = this.menuCart;
@@ -88,7 +90,7 @@ export class CartGame {
       else { r.pitch = 0; r.h.set(0, 0, c.x, c.y, c.z); }
     }
     for (const [id, r] of this.rolling) if (!live.has(id)) { r.h.stop(); this.rolling.delete(id); }
-    const v = p.vehicle as Cart | null;
+    const v = this.riding();
     if (v && !v.dead) {
       if (!this.inside) this.inside = g.sounds.loop('entity.minecart.inside');
       const speed = Math.fround(Math.sqrt(v.vx * v.vx + v.vz * v.vz));

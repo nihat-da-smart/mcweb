@@ -425,6 +425,14 @@ export class Survival {
     p.fallDistance = 0; p.flying = false;
   }
   toWorldSpawn() { const g = this.game, s = g.worldSpawn; if (s) g.player.setPos(s[0] + 0.5, s[1], s[2] + 0.5); }
+  /** Entity.propagateFallToPassengers: a mount that took fall damage passes the fall on to its rider (LivingEntity.causeFallDamage) */
+  riderFall(dist: number) {
+    const dmg = Math.floor(dist + 1.0e-6 - 3);
+    if (dmg <= 0 || this.invulnerable) return;
+    const p = this.game.player;
+    this.game.sounds.play(dmg > 4 ? 'entity.player.big_fall' : 'entity.player.small_fall', 1, 1, [p.x, p.y, p.z]);
+    this.hurt('fall', dmg);
+  }
   /** Block.fallOn for the block the player landed on, then LivingEntity.causeFallDamage */
   private landed(dist: number, state: number) {
     const g = this.game, b = g.blocks, name = b.name(state), info = g.info;

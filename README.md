@@ -201,6 +201,13 @@ Ported from the game code and data, checked with small test worlds and by eye:
   the grown bears after you), hunt foxes and stay angry for a while
 - mooshrooms on the mushroom fields: a bowl fills with mushroom stew, a bucket with milk, shears take five
   mushrooms and leave a plain cow, lightning turns a red one brown and back; calves take after their parents
+- horses, donkeys and mules on the plains and savannas, each with its own health, speed and jump strength (herds
+  share a coat colour, every horse has its own markings): tame one by riding it until it stops throwing you off
+  (food calms it first), saddle it and steer it with your keys, hold the jump key to charge the jump bar and let go
+  to leap; its hearts take the place of the food bar. They graze, rear up, swish their tails and gallop with the
+  right hoof sounds; they wear horse armour, donkeys and mules carry a chest, sneak and use (or the inventory key
+  while riding) opens their inventory, shears take the armour and saddle off. A horse and a donkey have a mule,
+  foals take after their parents. Riding into deep water gets you off
 - status effects: the game's 30-odd effects with their own rules (poison, wither, regeneration, absorption,
   resistance, speed, slowness, jump boost, levitation, slow falling, haste, mining fatigue, strength,
   weakness, water breathing, fire resistance, health boost and the rest), the `/effect` command, effect icons
@@ -314,8 +321,9 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 
 ## Not there yet
 
-- the other mobs: villagers, golems, horses, cats, parrots, dolphins, axolotls and the rest of the animals.
-  Where the game would spawn one of those, nothing appears
+- the other mobs: villagers, golems, skeleton and zombie horses, llamas, camels, cats, parrots, dolphins,
+  axolotls and the rest of the animals. Where the game would spawn one of those, nothing appears. Leads and
+  name tags; the mount itself in its inventory screen
 - the rest of combat: crossbows, tridents, maces and spears as weapons of their own (they hit like plain
   melee weapons), tipped and spectral arrow effects, arrows sticking out of bodies, totems, enchantments,
   drinking and throwing potions yourself. Mobs do not wear armour and zombies with a spear do not charge
