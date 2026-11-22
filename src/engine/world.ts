@@ -34,15 +34,22 @@ export class Chunk {
   constructor(public cx: number, public cz: number) {}
 }
 interface Job { type: string; cx: number; cz: number; msg: any; transfer?: Transferable[]; }
+/** jobs a worker holds at most: the one it works on and one that waits */
+const DEPTH = 2;
+/** how many chunks ahead of a moving player the order of work may start */
+const LEAD = 2;
 
 export class World {
   chunks = new Map<number, Chunk>();
-  private workers: Worker[] = []; private idle: number[] = [];
+  private workers: Worker[] = [];
+  /** jobs every worker has been handed and not answered yet (a worker that is not ready counts as full) */
+  private jobs: number[] = [];
   ready = 0; renderDist = 8; biomeNames: string[] = [];
   private spiral: number[][] = []; private spiralR = -1;
   private lastUnload = 0; private saving = false; private lastSave = 0;
   private cacheKey = -1; private cacheChunk: Chunk | null = null;
-  stats = { gen: 0, deco: 0, mesh: 0, loaded: 0, errors: 0 };
+  /** jobs done and the worker time they took (ms) */
+  stats = { gen: 0, deco: 0, mesh: 0, loaded: 0, errors: 0, genMs: 0, decoMs: 0, meshMs: 0 };
   onError: (msg: string) => void = () => {};
   /** called when a chunk and its eight neighbours are complete: run post-processing and start ticking it */
   onLive: (c: Chunk) => void = () => {};
@@ -78,12 +85,12 @@ export class World {
       w.onerror = (e) => { this.stats.errors++; this.onError('worker: ' + e.message); };
       w.onmessageerror = () => { this.stats.errors++; this.onError('worker: a message could not be read'); };
       w.postMessage({ type: 'init', seed, base, shared: isShared(), ...init });
-      this.workers.push(w);
+      this.workers.push(w); this.jobs.push(DEPTH);
     }
   }
   get nWorkers() { return this.workers.length; }
   /** stop workers and release GPU meshes; the world must not be used afterwards */
-  dispose() { for (const w of this.workers) w.terminate(); this.workers = []; this.idle = []; for (const c of this.chunks.values()) if (c.hasMesh) this.sink.drop(c); this.chunks.clear(); this.cacheKey = -1; this.disposed = true; }
+  dispose() { for (const w of this.workers) w.terminate(); this.workers = []; this.jobs = []; for (const c of this.chunks.values()) if (c.hasMesh) this.sink.drop(c); this.chunks.clear(); this.cacheKey = -1; this.disposed = true; }
   disposed = false;
   get(cx: number, cz: number): Chunk | undefined { return this.chunks.get(key(cx, cz)); }
   chunk(cx: number, cz: number): Chunk { const k = key(cx, cz); let c = this.chunks.get(k); if (!c) { c = new Chunk(cx, cz); this.chunks.set(k, c); } return c; }
@@ -207,23 +214,35 @@ export class World {
   }
 
   // ---------------- jobs
-  private send(job: Job): boolean {
-    const wi = this.idle.pop(); if (wi === undefined) return false;
-    this.workers[wi].postMessage(job.msg, job.transfer ?? []);
+  /**
+   * A worker for a job: an idle one, or with `queue` one that is still busy with its only job. The second job waits in the
+   * worker's own queue, so the worker goes straight on when it finishes instead of standing still until this thread
+   * finds the time to answer it.
+   */
+  private pick(queue: boolean): number {
+    let best = -1, least = queue ? DEPTH : 1;
+    for (let i = 0; i < this.jobs.length; i++) if (this.jobs[i] < least) { best = i; least = this.jobs[i]; if (!least) break; }
+    return best;
+  }
+  private send(job: Job, queue = false): boolean {
+    const wi = this.pick(queue); if (wi < 0) return false;
+    this.jobs[wi]++; this.workers[wi].postMessage(job.msg, job.transfer ?? []);
     return true;
   }
   private onMsg(wi: number, m: any) {
     if (this.disposed) return;
-    if (m.type === 'ready') { this.ready++; this.idle.push(wi); this.biomeNames = m.biomeNames; return; }
+    if (m.type === 'ready') { this.ready++; this.jobs[wi] = 0; this.biomeNames = m.biomeNames; return; }
     if (m.type === 'biome' || m.type === 'spawn' || m.type === 'feature') { const f = this.pendingAsk.get(m.id); this.pendingAsk.delete(m.id); f?.(m); return; }
-    this.idle.push(wi);
+    this.jobs[wi]--;
     if (m.type === 'error') {
       this.stats.errors++; this.onError(`${m.job} ${m.cx},${m.cz}: ${m.message}`);
       const c = this.get(m.cx, m.cz);
       if (c) { if (c.meshing && c.remeshJob) this.remeshing--; c.meshing = false; if (m.job === 'mesh') c.meshRev = c.rev; }
+      this.pump(1.5);
       return;
     }
     const c = this.chunk(m.cx, m.cz);
+    if (m.ms) { if (m.type === 'gen') this.stats.genMs += m.ms; else if (m.type === 'deco') this.stats.decoMs += m.ms; else if (m.type === 'mesh') this.stats.meshMs += m.ms; }
     if (m.type === 'gen') {
       c.blocks = m.blocks; c.rt = null; c.biomes = m.biomes; c.wsWG = m.wsWG; c.ofWG = m.ofWG; c.stage = 1; c.busy = false; this.stats.gen++;
       // terrain marks are packed local indices
@@ -244,11 +263,13 @@ export class World {
     } else if (m.type === 'mesh') {
       if (c.remeshJob) this.remeshing--;
       c.meshing = false; this.stats.mesh++;
-      if (!c.blocks) return;
+      if (!c.blocks) { this.pump(1.5); return; }
       c.meshRev = m.rev; c.light = m.light; c.hasMesh = true; c.special = m.special && m.special.length ? m.special : null;
       this.sink.upload(c, m.solid, m.solidCount, m.trans, m.transCount);
       if (c.lightMarks) this.onLight(c);
     }
+    // the worker that answered gets its next job now, not at the next frame
+    this.pump(1.5);
   }
   private async load(c: Chunk) {
     c.busy = true;
@@ -276,49 +297,124 @@ export class World {
     this.spiral.sort((a, b) => a[3] - b[3]);
   }
 
+  // where the work is centred: the chunk of the player, and how far ahead of it (in chunks) the order of work starts
+  private ccx = 0; private ccz = 0; private leadX = 0; private leadZ = 0;
+  private lastPx = NaN; private lastPz = 0; private lastPosT = 0;
+  /** everything around the player is built: the workers may prepare one more ring in the background */
+  private settled = false;
+  /** the loading screen is up: nobody watches frames, so post-processing may take more of each */
+  loading = false;
+  /**
+   * Hands out first-time work (generate, decorate, mesh) until the workers are full or `budget` milliseconds are spent.
+   * How far out each step has to go for a chunk at distance R to be drawn: it is meshed once it is live, it goes live
+   * when the chunks around it are complete (all their neighbours decorated), which takes decoration out to R + 2 and
+   * terrain out to R + 3. The order starts a little ahead of a moving player, and the same distances measured from there
+   * prepare the rows that come into range next.
+   */
+  private pump(budget: number) {
+    if (this.disposed || this.pick(true) < 0) return;
+    const R = this.renderDist, G = R + 3, D = R + 2, lx = this.leadX, lz = this.leadZ, sx = this.ccx + lx, sz = this.ccz + lz;
+    if (this.spiralR !== G + LEAD + 1) this.buildSpiral(G + LEAD + 1);
+    const started = performance.now(); let n = 0, open = 0, full = false;
+    for (const off of this.spiral) {
+      // distances from the player and from the point ahead; the nearer one decides what the chunk needs
+      const dl = off[2], dt = Math.max(Math.abs(off[0] + lx), Math.abs(off[1] + lz)), d = dl < dt ? dl : dt;
+      if (d > G) continue;
+      const c = this.chunk(sx + off[0], sz + off[1]);
+      if (c.stage === 0) {
+        open++;
+        if (c.busy) continue;
+        if (this.store.has(c.cx, c.cz)) { void this.load(c); continue; }
+        if (!this.send({ type: 'gen', cx: c.cx, cz: c.cz, msg: { type: 'gen', cx: c.cx, cz: c.cz } }, true)) { full = true; break; }
+        c.busy = true;
+      } else if (c.stage === 1) {
+        if (d > D) continue;
+        open++;
+        // a decoration job takes its nine chunks with it: only for a worker that starts at once
+        if (c.busy || this.pick(false) < 0 || !this.canDecorate(c)) continue;
+        const chunks = this.region(c, (q) => q.blocks!), biomes = this.region(c, (q) => q.biomes!), wsWG = this.region(c, (q) => q.wsWG!), ofWG = this.region(c, (q) => q.ofWG!);
+        this.region(c, (q) => { q.busy = true; q.blocks = null; });
+        this.cacheKey = -1;
+        this.send({ type: 'deco', cx: c.cx, cz: c.cz, msg: { type: 'deco', cx: c.cx, cz: c.cz, chunks, biomes, wsWG, ofWG }, transfer: transferable(chunks.map((q) => q.buffer)) });
+      } else if (!c.hasMesh && (dt <= R || (dl <= R && dt <= R + 1))) {
+        open++;
+        if (c.meshing || !c.live || c.stableN !== 9) continue;
+        if (this.pick(true) < 0) { full = true; break; }
+        this.requestMesh(c, started, true);
+      } else continue;
+      if ((++n & 3) === 0 && (this.pick(true) < 0 || performance.now() - started > budget)) { full = true; break; }
+    }
+    this.settled = !full && open === 0;
+  }
+  /** with nothing left to do around the player, one more ring of terrain is prepared: whichever way they set off, the first row is there */
+  private pumpRing() {
+    const G = this.renderDist + 4, D = G - 1;
+    for (const off of this.spiral) {
+      if (this.pick(false) < 0) return;
+      const d = off[2]; if (d > G || d < D) continue;
+      const c = this.chunk(this.ccx + off[0], this.ccz + off[1]);
+      if (c.busy) continue;
+      if (c.stage === 0) {
+        if (this.store.has(c.cx, c.cz)) { void this.load(c); continue; }
+        c.busy = true; this.send({ type: 'gen', cx: c.cx, cz: c.cz, msg: { type: 'gen', cx: c.cx, cz: c.cz } });
+      } else if (c.stage === 1 && d === D && this.canDecorate(c)) {
+        const chunks = this.region(c, (q) => q.blocks!), biomes = this.region(c, (q) => q.biomes!), wsWG = this.region(c, (q) => q.wsWG!), ofWG = this.region(c, (q) => q.ofWG!);
+        this.region(c, (q) => { q.busy = true; q.blocks = null; });
+        this.cacheKey = -1;
+        this.send({ type: 'deco', cx: c.cx, cz: c.cz, msg: { type: 'deco', cx: c.cx, cz: c.cz, chunks, biomes, wsWG, ofWG }, transfer: transferable(chunks.map((q) => q.buffer)) });
+      }
+    }
+  }
+
   /** schedule work around the player; call once per frame */
   update(px: number, pz: number, now: number) {
     if (this.disposed) return;
     const R = this.renderDist, ccx = Math.floor(px / 16), ccz = Math.floor(pz / 16);
-    if (this.spiralR !== R + 4) this.buildSpiral(R + 4);
-    if (this.idle.length) {
-      // handing a job to a worker copies the chunks it needs, which takes a moment: no more of that per frame than fits into
-      // a few milliseconds (the edits of the player always go out)
-      const started = performance.now(), spent = () => performance.now() - started > 2.5;
-      // remeshes of chunks that are already visible: player edits at once, simulation changes in batches and on a share of the
-      // workers only, so that flowing water never holds back generation
+    this.ccx = ccx; this.ccz = ccz;
+    // where the player is heading: three seconds ahead at this speed, two chunks at most
+    if (this.lastPx !== this.lastPx) { this.lastPx = px; this.lastPz = pz; this.lastPosT = now; }
+    else if (now - this.lastPosT >= 250) {
+      const k = 1000 / (now - this.lastPosT), vx = (px - this.lastPx) * k, vz = (pz - this.lastPz) * k, sp = Math.hypot(vx, vz);
+      this.lastPx = px; this.lastPz = pz; this.lastPosT = now;
+      const reach = sp > 1 && sp < 200 ? Math.min(LEAD, (sp * 3) / 16) / sp : 0;
+      this.leadX = Math.round(vx * reach); this.leadZ = Math.round(vz * reach);
+    }
+    const started = performance.now(), spent = () => performance.now() - started > 2.5;
+    // remeshes of chunks that are already visible. What the player did goes out at once, ahead of everything else
+    let stale = 0;
+    for (const c of this.chunks.values()) {
+      if (!c.hasMesh || c.meshing || c.meshRev === c.rev || !c.live || c.stableN !== 9) continue;
+      if (c.urgent && this.pick(true) >= 0) this.requestMesh(c, now, true); else stale++;
+    }
+    // new terrain next
+    this.pump(2.5);
+    // then what the simulation changed (water finding its way through a cave): in batches that are rarer the farther away
+    // the chunk is, on a share of the workers, and on workers that have nothing else to do. Only a change close to the
+    // player, or one that has waited long, may queue up behind new terrain
+    if (stale) {
       const cap = Math.max(1, this.workers.length >> 1);
       for (const c of this.chunks.values()) {
-        if (!this.idle.length) break;
-        if (!c.hasMesh || c.meshing || c.liveN !== 9 || c.meshRev === c.rev) continue;
-        if (c.urgent || (this.remeshing < cap && now - c.meshT > (c.soft ? 1500 : 250) && !spent())) this.requestMesh(c, now);
-      }
-      for (const off of this.spiral) {
-        if (!this.idle.length || spent()) break;
-        const c = this.chunk(ccx + off[0], ccz + off[1]), d = off[2];
-        if (c.busy) continue;
-        if (c.stage === 0) {
-          if (this.store.has(c.cx, c.cz)) { void this.load(c); continue; }
-          c.busy = true; this.send({ type: 'gen', cx: c.cx, cz: c.cz, msg: { type: 'gen', cx: c.cx, cz: c.cz } });
-        } else if (c.stage === 1) {
-          if (d <= R + 3 && this.canDecorate(c)) {
-            const chunks = this.region(c, (n) => n.blocks!), biomes = this.region(c, (n) => n.biomes!), wsWG = this.region(c, (n) => n.wsWG!), ofWG = this.region(c, (n) => n.ofWG!);
-            this.region(c, (n) => { n.busy = true; n.blocks = null; });
-            this.cacheKey = -1;
-            this.send({ type: 'deco', cx: c.cx, cz: c.cz, msg: { type: 'deco', cx: c.cx, cz: c.cz, chunks, biomes, wsWG, ofWG }, transfer: transferable(chunks.map((b) => b.buffer)) });
-          }
-        } else if (d <= R && c.liveN === 9 && !c.hasMesh && !c.meshing) this.requestMesh(c, now);
+        if (this.remeshing >= cap || spent()) break;
+        if (!c.hasMesh || c.meshing || c.meshRev === c.rev || !c.live || c.stableN !== 9) continue;
+        const d = Math.max(Math.abs(c.cx - ccx), Math.abs(c.cz - ccz)), wait = (c.soft ? 1500 : 250) * (d <= 1 ? 1 : d <= 4 ? 2 : 4), age = now - c.meshT;
+        if (age <= wait) continue;
+        const queue = d <= 1 || age > wait * 4;
+        if (this.pick(queue) >= 0) this.requestMesh(c, now, queue);
       }
     }
+    if (this.settled && this.leadX === 0 && this.leadZ === 0) this.pumpRing();
     // chunks whose surroundings are complete go through post-processing before they are meshed: a few per frame, and no
     // more than fit into a couple of milliseconds, so that walking into new terrain does not cost frames
-    const t0 = performance.now();
-    for (let n = 0; n < 6 && this.goLive.length; ) {
+    const t0 = performance.now(), most = this.loading ? 12 : 2;
+    let went = false;
+    for (let n = 0; n < (this.loading ? 48 : 6) && this.goLive.length; ) {
       const c = this.goLive.shift()!;
       if (c.live || c.stableN !== 9 || !c.blocks) continue;
-      this.onLive(c); this.setLive(c, true); c.post = []; c.gticks = []; c.saved = null; c.unsaved = true; n++;
-      if (performance.now() - t0 > 2) break;
+      this.onLive(c); this.setLive(c, true); c.post = []; c.gticks = []; c.saved = null; c.unsaved = true; n++; went = true;
+      if (performance.now() - t0 > most) break;
     }
+    // a chunk that just went live can be meshed: no need to wait for the next frame
+    if (went) this.pump(1);
     if (now - this.lastUnload > 1000) { this.lastUnload = now; this.unloadFar(ccx, ccz); }
     this.saveStep(now);
   }
@@ -360,11 +456,11 @@ export class World {
     }
     if (this.saveQueue.length && (!this.saveScan || this.saveQueue.length >= 48)) this.draining = true;
   }
-  private requestMesh(c: Chunk, now: number) {
+  private requestMesh(c: Chunk, now: number, queue = false) {
     const chunks = this.region(c, (n) => n.blocks), biomes = this.region(c, (n) => n.biomes);
     c.meshing = true; c.urgent = false; c.soft = true; c.meshT = now; c.remeshJob = c.hasMesh;
     if (c.remeshJob) this.remeshing++;
-    this.send({ type: 'mesh', cx: c.cx, cz: c.cz, msg: { type: 'mesh', cx: c.cx, cz: c.cz, rev: c.rev, chunks, biomes } });
+    this.send({ type: 'mesh', cx: c.cx, cz: c.cz, msg: { type: 'mesh', cx: c.cx, cz: c.cz, rev: c.rev, chunks, biomes } }, queue);
   }
   private unloadFar(ccx: number, ccz: number) {
     const lim = this.renderDist + 6;

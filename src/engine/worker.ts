@@ -33,7 +33,7 @@ function biomeGetter(cx: number, cz: number, biomes: (Uint8Array | null)[]): Bio
 }
 
 self.onmessage = async (e: MessageEvent) => {
-  const m = e.data;
+  const m = e.data, t0 = performance.now(), ms = () => performance.now() - t0;
   try {
     if (m.type === 'init') {
       setShared(!!m.shared);
@@ -48,13 +48,13 @@ self.onmessage = async (e: MessageEvent) => {
       (self as any).postMessage({ type: 'ready', biomeNames: gen.biomeNames });
     } else if (m.type === 'gen') {
       const r = gen.generate(m.cx, m.cz);
-      (self as any).postMessage({ type: 'gen', cx: m.cx, cz: m.cz, blocks: r.blocks, biomes: r.biomes, post: r.post, wsWG: r.wsWG, ofWG: r.ofWG }, transferable([r.blocks.buffer, r.post.buffer, r.wsWG.buffer, r.ofWG.buffer]));
+      (self as any).postMessage({ type: 'gen', ms: ms(), cx: m.cx, cz: m.cz, blocks: r.blocks, biomes: r.biomes, post: r.post, wsWG: r.wsWG, ofWG: r.ofWG }, transferable([r.blocks.buffer, r.post.buffer, r.wsWG.buffer, r.ofWG.buffer]));
     } else if (m.type === 'deco') {
       const r = deco!.decorate(m.cx, m.cz, m.chunks, m.biomes, m.wsWG, m.ofWG);
-      (self as any).postMessage({ type: 'deco', cx: m.cx, cz: m.cz, chunks: m.chunks, changed: r.changed, post: r.post, ticks: r.ticks }, transferable(m.chunks.map((c: Uint16Array) => c.buffer)));
+      (self as any).postMessage({ type: 'deco', ms: ms(), cx: m.cx, cz: m.cz, chunks: m.chunks, changed: r.changed, post: r.post, ticks: r.ticks }, transferable(m.chunks.map((c: Uint16Array) => c.buffer)));
     } else if (m.type === 'mesh') {
       const r = mesher.mesh(m.chunks, m.cx, m.cz, biomeGetter(m.cx, m.cz, m.biomes));
-      (self as any).postMessage({ type: 'mesh', cx: m.cx, cz: m.cz, rev: m.rev, solid: r.solid, solidCount: r.solidCount, trans: r.trans, transCount: r.transCount, light: r.sky, special: r.special }, [r.solid, r.trans, r.sky.buffer, r.special.buffer]);
+      (self as any).postMessage({ type: 'mesh', ms: ms(), cx: m.cx, cz: m.cz, rev: m.rev, solid: r.solid, solidCount: r.solidCount, trans: r.trans, transCount: r.transCount, light: r.sky, special: r.special }, [r.solid, r.trans, r.sky.buffer, r.special.buffer]);
     } else if (m.type === 'feature') {
       // a configured feature placed in the live world (a sapling growing): runs on copies of the 3x3 chunks and reports what it wrote
       const L = deco!.L, cx = m.x >> 4, cz = m.z >> 4;

@@ -831,6 +831,7 @@ export class Game {
     }
     const p = this.player, w = this.world;
     this.controls.frame(now);
+    w.loading = !this.ready;
     w.update(p.x, p.z, now);
     const here = w.get(Math.floor(p.x / 16), Math.floor(p.z / 16));
     this.ready = this.spawned && !!here && here.hasMesh;
