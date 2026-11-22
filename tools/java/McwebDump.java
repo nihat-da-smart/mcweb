@@ -171,6 +171,14 @@ public class McwebDump {
       String own = "blocks/" + BuiltInRegistries.BLOCK.getKey(b).getPath();
       if (lt.isEmpty()) extra(e, "noLoot", "true");
       else { String path = lt.get().identifier().getPath(); if (!path.equals(own)) extra(e, "loot", q(path.startsWith("blocks/") ? path.substring(7) : path)); }
+      // FireBlock.igniteOdds and burnOdds: how readily fire catches on the block and how fast it burns away
+      try {
+        net.minecraft.world.level.block.Block fire = net.minecraft.world.level.block.Blocks.FIRE;
+        java.lang.reflect.Field fi = net.minecraft.world.level.block.FireBlock.class.getDeclaredField("igniteOdds"), fb = net.minecraft.world.level.block.FireBlock.class.getDeclaredField("burnOdds");
+        fi.setAccessible(true); fb.setAccessible(true);
+        int io = ((it.unimi.dsi.fastutil.objects.Object2IntMap<Block>) fi.get(fire)).getInt(b), bo = ((it.unimi.dsi.fastutil.objects.Object2IntMap<Block>) fb.get(fire)).getInt(b);
+        if (io > 0 || bo > 0) extra(e, "fire", "[" + io + "," + bo + "]");
+      } catch (Throwable t) { throw new RuntimeException(t); }
       String ins = b.defaultBlockState().instrument().getSerializedName();
       if (!ins.equals("harp")) extra(e, "instrument", q(ins));
       if (e.length() > 0) { if (extras.length() > 0) extras.append(','); extras.append(q(BuiltInRegistries.BLOCK.getKey(b).getPath())).append(":{").append(e).append('}'); }

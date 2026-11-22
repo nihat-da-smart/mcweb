@@ -334,11 +334,13 @@ export class Transfer {
       leave(got); return 1;
     }
     if (id === 'flint_and_steel') {
-      // FlintAndSteelDispenseItemBehavior (setting fire to the block in front comes with fire itself): campfires and candles
-      // are lit, TNT goes off; when there is nothing to light the steel wears all the same
+      // the flint and steel behaviour of DispenseItemBehavior.bootStrap: fire in front where it can burn, else campfires and
+      // candles are lit and TNT goes off; with nothing to light the dispenser only clicks
       const tn = b.name(target), unlit = b.hasProp(target, 'lit') && b.get(target, 'lit') === 'false' && b.get(target, 'waterlogged') !== 'true';
-      if (unlit && (g.info.isA(tn, 'CampfireBlock') || g.info.isA(tn, 'AbstractCandleBlock'))) g.sim.setBlock(tx, ty, tz, b.with(target, 'lit', 'true'), 3);
+      if (g.sim.fire.canBePlacedAt(tx, ty, tz)) g.sim.fire.place(tx, ty, tz);
+      else if (unlit && (g.info.isA(tn, 'CampfireBlock') || g.info.isA(tn, 'AbstractCandleBlock'))) g.sim.setBlock(tx, ty, tz, b.with(target, 'lit', 'true'), 3);
       else if (tn === 'tnt') { if (!g.projectiles.prime(tx, ty, tz, null)) return 0; g.sim.removeBlock(tx, ty, tz); }
+      else return 0;
       wear(); return 1;
     }
     if (id === 'bone_meal') {

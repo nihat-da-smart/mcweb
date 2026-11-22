@@ -66,6 +66,8 @@ if (mode === 'gen') {
   sim.containerSignal = (s, x, y, z) => transfer.signal(s, x, y, z);
   sim.onDispense = (s, x, y, z) => transfer.dispense(s, x, y, z);
   sim.jukeboxSignal = (x, y, z, analog) => bes!.jukeboxSignal(x, y, z, analog);
+  // nobody plays on the oracle server: fire is never near a player, so it neither ages nor spreads (ServerLevel.canSpreadFireAround)
+  sim.fire.canSpread = () => false;
   sim.onEvent = (type, x, y, z) => { if (type === 9003) bes!.removed(x, y, z); };
   // a state may carry the items of a container: chest[facing=north]{Items:[{Slot:0b,id:"minecraft:stone",count:5}]}
   let nbtItems: [number, string, number][] = [];

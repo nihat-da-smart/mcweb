@@ -83,6 +83,9 @@ export class Rules {
       BaseTorchBlock: (s, x, y, z, L) => sturdy(L.get(x, y - 1, z), 1, 1),
       CandleBlock: (s, x, y, z, L) => sturdy(L.get(x, y - 1, z), 1, 1),
       BaseRailBlock: (s, x, y, z, L) => sturdy(L.get(x, y - 1, z), 1, 2),
+      // fire stands on a sturdy top or next to something that burns; soul fire only on its own ground
+      FireBlock: (s, x, y, z, L) => sturdy(L.get(x, y - 1, z), 1) || this.validFireLocation(x, y, z, L),
+      SoulFireBlock: (s, x, y, z, L) => tag('soul_fire_base_blocks')[L.get(x, y - 1, z)] === 1,
       BasePressurePlateBlock: (s, x, y, z, L) => { const n = L.get(x, y - 1, z); return sturdy(n, 1, 2) || sturdy(n, 1, 1); },
       DiodeBlock: (s, x, y, z, L) => sturdy(L.get(x, y - 1, z), 1, 2),
       RedstoneWireBlock: (s, x, y, z, L) => { const n = L.get(x, y - 1, z); return sturdy(n, 1) || is(n, 'hopper'); },
@@ -218,6 +221,40 @@ export class Rules {
    * (an isolated chunk). Small mushrooms are the only thing that depends on it. Tests against isolated oracle chunks set this to 15.
    */
   genLight = 0;
+  // ---------------- fire (FireBlock.igniteOdds and burnOdds, from the game's own table)
+  private fireOdds: [Uint8Array, Uint8Array] | null = null;
+  private odds(): [Uint8Array, Uint8Array] {
+    if (this.fireOdds) return this.fireOdds;
+    const b = this.blocks, n = this.info.count, ig = new Uint8Array(n), bu = new Uint8Array(n);
+    for (let s = 0; s < n; s++) {
+      const f = this.info.extras[b.name(s)]?.fire as number[] | undefined;
+      // (a waterlogged block neither catches fire nor burns)
+      if (f && b.get(s, 'waterlogged') !== 'true') { ig[s] = f[0]; bu[s] = f[1]; }
+    }
+    return (this.fireOdds = [ig, bu]);
+  }
+  igniteOdds(s: number): number { return this.odds()[0][s]; }
+  burnOdds(s: number): number { return this.odds()[1][s]; }
+  /** FireBlock.canBurn */
+  canBurn(s: number): boolean { return this.odds()[0][s] > 0; }
+  /** FireBlock.isValidFireLocation: something that burns on any side */
+  validFireLocation(x: number, y: number, z: number, L: Reader): boolean {
+    return this.canBurn(L.get(x, y - 1, z)) || this.canBurn(L.get(x, y + 1, z)) || this.canBurn(L.get(x, y, z - 1)) || this.canBurn(L.get(x, y, z + 1)) || this.canBurn(L.get(x - 1, y, z)) || this.canBurn(L.get(x + 1, y, z));
+  }
+  /**
+   * BaseFireBlock.getState: the fire that belongs at a position. Soul fire on soul sand and soul soil; else fire, which
+   * clings to the burnable blocks around it when it has no ground to stand on.
+   */
+  fireStateAt(x: number, y: number, z: number, L: Reader): number {
+    const b = this.blocks, below = L.get(x, y - 1, z);
+    if (this.tag('soul_fire_base_blocks')[below]) return b.id('soul_fire');
+    let s = b.id('fire');
+    if (!this.canBurn(below) && ((this.info.sturdy[below] >> 1) & 1) === 0) {
+      s = b.with(s, 'up', String(this.canBurn(L.get(x, y + 1, z)))); s = b.with(s, 'north', String(this.canBurn(L.get(x, y, z - 1)))); s = b.with(s, 'south', String(this.canBurn(L.get(x, y, z + 1))));
+      s = b.with(s, 'west', String(this.canBurn(L.get(x - 1, y, z)))); s = b.with(s, 'east', String(this.canBurn(L.get(x + 1, y, z))));
+    }
+    return s;
+  }
   canSurvive(s: number, x: number, y: number, z: number, L: Reader, light?: number): boolean {
     const fn = this.surv[this.blocks.stateBlock[s]];
     if (!fn) return true;

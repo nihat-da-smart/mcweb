@@ -139,6 +139,7 @@ export class ItemUse {
     const tr = g.itemData.get(held.id, 'block_transformer');
     if (tr && this.transform(String(tr), h)) return 1;
     if (held.id === 'bone_meal' && this.boneMeal(h)) return 1;
+    if (held.id === 'flint_and_steel' || held.id === 'fire_charge') return this.ignite(h, held.id);
     // SpawnEggItem.useOn: into the block that was clicked when nothing can stand in the way there, else next to its face
     const egg = this.eggType(held);
     if (egg) {
@@ -149,6 +150,28 @@ export class ItemUse {
       return 1;
     }
     return 0;
+  }
+  /**
+   * FlintAndSteelItem.useOn and FireChargeItem.useOn: an unlit campfire or candle is lit; else fire starts against the
+   * clicked face, where fire can be. The steel wears, the charge is used up.
+   */
+  private ignite(h: Hit, id: string): number {
+    const g = this.game, sv = g.survival, b = g.blocks, sim = g.sim, steel = id === 'flint_and_steel', name = b.name(h.state);
+    if (sv.mode === 'adventure') return 0;
+    const sound = (x: number, y: number, z: number) => {
+      if (steel) g.sounds.play('item.flintandsteel.use', 1, Math.random() * 0.4 + 0.8, [x + 0.5, y + 0.5, z + 0.5]);
+      else g.sounds.play('item.firecharge.use', 1, (Math.random() - Math.random()) * 0.2 + 1, [x + 0.5, y + 0.5, z + 0.5]);
+    };
+    const used = () => { if (steel) sv.damageHeld(1); else sv.consumeHeld(); return 1; };
+    // CampfireBlock.canLight, CandleBlock.canLight and CandleCakeBlock.canLight
+    if ((g.info.isA(name, 'CampfireBlock') || g.info.isA(name, 'AbstractCandleBlock')) && b.get(h.state, 'lit') === 'false' && b.get(h.state, 'waterlogged') !== 'true') {
+      sound(h.x, h.y, h.z); sim.setBlock(h.x, h.y, h.z, b.with(h.state, 'lit', 'true'), 11);
+      return used();
+    }
+    const x = h.x + DX[h.face], y = h.y + DY[h.face], z = h.z + DZ[h.face];
+    if (!sim.fire.canBePlacedAt(x, y, z)) return 0;
+    sound(x, y, z); sim.fire.place(x, y, z, steel ? 11 : 3);
+    return used();
   }
   /** SpawnEggItem.getType: the mob a spawn egg holds (the id of its entity_data component) */
   eggType(held: ItemStack): string | null {

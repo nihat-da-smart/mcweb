@@ -61,8 +61,15 @@ export class Ambient {
       case SMOKER: if (R() < 0.1) g.sounds.play('block.smoker.smoke', 1, 1, [x + 0.5, y, z + 0.5]); fx.spawn('smoke', x + 0.5, y + 1.1, z + 0.5); break;
       case FIRE: {
         if (Math.floor(R() * 24) === 0) g.sounds.play('block.fire.ambient', 1 + R(), R() * 0.7 + 0.3, [x + 0.5, y + 0.5, z + 0.5]);
-        // fire on the ground smokes from its upper half (the faces of fire that clings to burnable neighbours are left out)
-        for (let i = 0; i < 3; i++) fx.spawn('large_smoke', x + R(), y + R() * 0.5 + 0.5, z + R());
+        // BaseFireBlock.animateTick: fire on the ground smokes from its upper half; fire that clings to what burns, from those faces
+        const rules = g.sim.rules, w = g.world, burn = (bx: number, by: number, bz: number) => (b.name(s) === 'soul_fire' ? true : rules.canBurn(w.getState(bx, by, bz)));
+        const below = w.getState(x, y - 1, z);
+        if (burn(x, y - 1, z) || ((g.info.sturdy[below] >> 1) & 1) === 1) { for (let i = 0; i < 3; i++) fx.spawn('large_smoke', x + R(), y + R() * 0.5 + 0.5, z + R()); break; }
+        if (burn(x - 1, y, z)) for (let i = 0; i < 2; i++) fx.spawn('large_smoke', x + R() * 0.1, y + R(), z + R());
+        if (burn(x + 1, y, z)) for (let i = 0; i < 2; i++) fx.spawn('large_smoke', x + 1 - R() * 0.1, y + R(), z + R());
+        if (burn(x, y, z - 1)) for (let i = 0; i < 2; i++) fx.spawn('large_smoke', x + R(), y + R(), z + R() * 0.1);
+        if (burn(x, y, z + 1)) for (let i = 0; i < 2; i++) fx.spawn('large_smoke', x + R(), y + R(), z + 1 - R() * 0.1);
+        if (burn(x, y + 1, z)) for (let i = 0; i < 2; i++) fx.spawn('large_smoke', x + R(), y + 1 - R() * 0.1, z + R());
         break;
       }
       case CAMPFIRE: {

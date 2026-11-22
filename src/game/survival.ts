@@ -464,6 +464,12 @@ export class Survival {
     for (let x = Math.floor(b[0] + E); x <= Math.floor(b[3] - E); x++) for (let y = Math.floor(b[1] + E); y <= Math.floor(b[4] - E); y++) for (let z = Math.floor(b[2] + E); z <= Math.floor(b[5] - E); z++) {
       const name = blocks.name(g.world.getState(x, y, z));
       if (name === 'cactus') this.hurt('cactus', 1);
+      // BaseFireBlock.entityInside: fire sets alight (the longer one stays, the longer one burns) and burns: 1 a hit, soul fire 2
+      else if (name === 'fire' || name === 'soul_fire') {
+        if (this.invulnerable) this.fireTicks = Math.max(this.fireTicks, 1);
+        else { let ft = this.fireTicks; if (ft < 0) ft++; else ft += 1 + Math.floor(Math.random() * 2); if (ft >= 0 && ft < 160) ft = 160; this.fireTicks = ft; }
+        this.hurt('in_fire', name === 'fire' ? 1 : 2);
+      }
       else if (name === 'sweet_berry_bush' && +blocks.get(g.world.getState(x, y, z), 'age')! > 0 && (Math.abs(p.x - p.ox) >= 0.003 || Math.abs(p.z - p.oz) >= 0.003)) this.hurt('sweet_berry_bush', 1);
     }
     // cactus pricks from the side as well: its collision box is narrower than the block

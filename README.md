@@ -219,6 +219,19 @@ Ported from the game code and data, checked with small test worlds and by eye:
   slot, hearts, hunger, air and experience bars, messages above the hotbar, chat, F3
 - sounds: block step, break and place sounds, UI clicks and music, played from the game's sound events
 
+## Fire
+
+- flint and steel and fire charges start fires (and light campfires and candles); so do dispensers with
+  flint and steel, and lava, which sets what burns around and above it alight
+- fire ages, spreads to what burns within a block or two (further upwards), eats blocks away at the game's
+  own rate for each kind (planks, logs, wool, leaves and the rest), sets off TNT and goes out when it has
+  nothing left. It burns only within the game rule fire_spread_radius_around_player (128) of the player,
+  slower in damp biomes (jungles, swamps), forever on netherrack. Soul fire on soul sand and soul soil
+- fire clings to the sides of what burns, goes out when its footing goes, hurts and sets alight whoever
+  stands in it, burns dropped items (not netherite), and is put out by punching it or by water
+- checked against the real server for placement, survival and its shape (`fire_` scenes); the spreading is
+  random in the game too, so it was only compared by eye
+
 ## Redstone machines
 
 Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test cells for this part):
@@ -256,7 +269,6 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   melee weapons), tipped and spectral arrow effects, arrows sticking out of bodies, totems, enchantments,
   potions and status effects. Mobs do not wear armour and zombies with a spear do not charge
 - structures (villages, mineshafts and so on), the Nether and the End
-- fire: flint and steel and fire charges only light TNT, nothing is set on fire and fire does not spread
 - lecterns, crafters, sculk sensors, command block and spawner minecarts, the experimental minecart
   movement. Dispensers do not throw snowballs or eggs, shoot fire charges or place boats yet (those items
   drop out instead)

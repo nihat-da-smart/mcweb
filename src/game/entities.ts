@@ -8,8 +8,10 @@ import { limitPistonMovement, Pushed } from './pistonpush';
 export interface ItemEntity {
   id: number; x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number;
   stack: ItemStack; age: number; pickupDelay: number; onGround: boolean; bobOffs: number; tickCount: number; dead: boolean;
-  /** ItemEntity.health (5 when absent): explosions wear it down */
+  /** ItemEntity.health (5 when absent): explosions and fire wear it down */
   health?: number;
+  /** Entity.remainingFireTicks: a burning item */
+  fireTicks?: number;
 }
 /** fluid queries shared with the player code: height of the fluid in a block (0 to 1) and FlowingFluid.getFlow */
 export interface FluidInfo { fluidHeightAt(x: number, y: number, z: number, kind: number): number; flow(x: number, y: number, z: number, kind: number): [number, number, number]; }
@@ -110,7 +112,19 @@ export class Entities {
     e.age++;
     this.fluid(e, 1, 0.014) > 0 || this.fluid(e, 2, 0.0023333333333333335);
     // lava burns items, the void takes them, five minutes on the ground too
-    if (this.fluidDepth(e, 2) > 0 && !this.it.data.has(e.stack.id, 'damage_resistant')) e.dead = true;
+    const fireproof = this.it.data.has(e.stack.id, 'damage_resistant');
+    if (this.fluidDepth(e, 2) > 0 && !fireproof) e.dead = true;
+    // BaseFireBlock.entityInside: fire (1 a tick) and soul fire (2) eat away the five points an item has, and set it alight;
+    // a burning item loses a point a second until it lands in water
+    if (!fireproof && !e.dead) {
+      const b = this.box(e), E = 1.0e-5; let burn = 0;
+      for (let x = Math.floor(b[0] + E); x <= Math.floor(b[3] - E); x++) for (let y = Math.floor(b[1] + E); y <= Math.floor(b[4] - E); y++) for (let z = Math.floor(b[2] + E); z <= Math.floor(b[5] - E); z++) {
+        const n = this.sim.blocks.name(this.sim.get(x, y, z)); if (n === 'fire') burn = Math.max(burn, 1); else if (n === 'soul_fire') burn = 2;
+      }
+      if (burn) { e.fireTicks = Math.max(e.fireTicks ?? 0, 160); e.health = (e.health ?? 5) - burn; }
+      else if ((e.fireTicks ?? 0) > 0) { if (this.fluidDepth(e, 1) > 0) e.fireTicks = 0; else { if (e.fireTicks! % 20 === 0) e.health = (e.health ?? 5) - 1; e.fireTicks!--; } }
+      if ((e.health ?? 5) <= 0) e.dead = true;
+    }
     if (e.age >= 6000 || e.y < -128) e.dead = true;
   }
   private fluidDepth(e: ItemEntity, kind: number): number {

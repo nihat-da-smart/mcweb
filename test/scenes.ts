@@ -617,4 +617,38 @@ export const scenes: Scene[] = [
       for (let z = 14; z <= 18; z++) a.set(15, 1, z, 'powered_rail'); row(13, 14, 16, 'powered_rail'); row(16, 17, 16, 'powered_rail'); a.set(15, 1, 13, 'redstone_block');
     },
   },
+  // ---------------- fire (the oracle server has no player, so fire never spreads there: placement, survival and shapes only)
+  {
+    name: 'fire_place', times: [0, 1, 2, 5],
+    build: (a) => {
+      floor(a);
+      // on stone; in the air with nothing (goes out at once); in the air beside planks, under planks, between leaves
+      a.set(1, 1, 1, 'fire'); a.set(3, 3, 1, 'fire');
+      a.set(5, 3, 1, 'oak_planks'); a.set(6, 3, 1, 'fire[east=false,west=true]');
+      a.set(8, 4, 1, 'oak_planks'); a.set(8, 3, 1, 'fire[up=true]');
+      a.set(10, 3, 1, 'oak_leaves[persistent=true]'); a.set(12, 3, 1, 'oak_leaves[persistent=true]'); a.set(11, 3, 1, 'fire');
+      // soul fire: on soul sand and soul soil it stays, on stone it goes out
+      a.set(14, 0, 1, 'soul_sand'); a.set(14, 1, 1, 'soul_fire'); a.set(16, 0, 1, 'soul_soil'); a.set(16, 1, 1, 'soul_fire'); a.set(18, 1, 1, 'soul_fire');
+      // on netherrack, on wool, on glass (not a sturdy top for fire? glass is sturdy), on a slab top and a bottom slab
+      a.set(1, 0, 4, 'netherrack'); a.set(1, 1, 4, 'fire'); a.set(3, 0, 4, 'white_wool'); a.set(3, 1, 4, 'fire'); a.set(5, 0, 4, 'glass'); a.set(5, 1, 4, 'fire');
+      a.set(7, 1, 4, 'stone_slab[type=bottom]'); a.set(7, 2, 4, 'fire'); a.set(9, 1, 4, 'oak_slab[type=top]'); a.set(9, 2, 4, 'fire');
+      // the ground goes: fire on its own goes too; fire with planks beside it stays and clings; ground goes under soul fire
+      a.set(1, 1, 7, 'stone'); a.set(1, 2, 7, 'fire'); a.set(1, 1, 7, 'air');
+      a.set(3, 1, 7, 'stone'); a.set(4, 2, 7, 'oak_planks'); a.set(3, 2, 7, 'fire'); a.set(3, 1, 7, 'air');
+      a.set(6, 0, 7, 'soul_sand'); a.set(6, 1, 7, 'soul_fire'); a.set(6, 0, 7, 'stone');
+      // what burns comes and goes around fire on the ground: it keeps no faces; in the air it takes them on and off
+      a.set(9, 1, 7, 'fire'); a.set(10, 1, 7, 'oak_planks');
+      a.set(12, 2, 7, 'oak_planks'); a.set(13, 2, 7, 'fire[west=true]'); a.set(13, 3, 7, 'oak_log'); a.set(13, 2, 8, 'white_wool'); a.set(12, 2, 7, 'air');
+      // fire that ages keeps its age through a shape update; soul sand put under fire turns it to soul fire
+      a.set(15, 1, 7, 'fire[age=7]'); a.set(16, 1, 7, 'oak_planks');
+      a.set(18, 1, 7, 'fire[age=3]'); a.set(18, 0, 7, 'soul_sand');
+      // water flows over fire
+      a.set(1, 1, 10, 'fire'); a.set(2, 1, 10, 'fire'); a.set(0, 1, 10, 'water');
+      // a dispenser with flint and steel: fire in front on stone; nothing in the air; a campfire is lit; planks in front: a dry click
+      a.set(4, 1, 10, 'dispenser[facing=east]{Items:[{Slot:0b,id:"minecraft:flint_and_steel",count:1}]}'); a.set(4, 2, 10, 'redstone_block');
+      a.set(7, 2, 10, 'dispenser[facing=east]{Items:[{Slot:0b,id:"minecraft:flint_and_steel",count:1}]}'); a.set(7, 3, 10, 'redstone_block');
+      a.set(10, 1, 10, 'dispenser[facing=east]{Items:[{Slot:0b,id:"minecraft:flint_and_steel",count:1}]}'); a.set(11, 1, 10, 'campfire[lit=false]'); a.set(10, 2, 10, 'redstone_block');
+      a.set(13, 1, 10, 'dispenser[facing=east]{Items:[{Slot:0b,id:"minecraft:flint_and_steel",count:1}]}'); a.set(14, 1, 10, 'oak_planks'); a.set(13, 2, 10, 'redstone_block');
+    },
+  },
 ];

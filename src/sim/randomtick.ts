@@ -240,6 +240,9 @@ export class RandomTicks {
     const byClass: Record<string, Fn> = {
       LeavesBlock: (s, x, y, z) => { if (b.get(s, 'persistent') === 'false' && b.get(s, 'distance') === '7') sim.setBlock(x, y, z, sim.legacyBlock(info.fluid[s]), 3); },
       SpreadingSnowyBlock: spreading,
+      // LiquidBlock.randomTick is the fluid's: lava starts fires (LavaFluid.randomTick)
+      // (ServerLevel.tickChunk then gives the fluid its own random tick as well, so lava gets two in a row)
+      LiquidBlock: (s, x, y, z) => { if ((info.fluid[s] & 3) === 2) { sim.fire.lavaTick(x, y, z); sim.fire.lavaTick(x, y, z); } },
       // RedStoneOreBlock: the glow of ore that was touched goes out
       RedStoneOreBlock: (s, x, y, z) => { if (b.get(s, 'lit') === 'true') sim.setBlock(x, y, z, b.with(s, 'lit', 'false'), 3); },
       BeetrootBlock: (s, x, y, z) => { if (r.nextIntB(3) !== 0) crop(s, x, y, z); },

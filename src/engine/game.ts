@@ -228,7 +228,7 @@ export class Game {
     await this.closeWorld();
     const seed = parseSeed(save.seed);
     this.spawned = false; this.ready = false; this.hit = null; this.worldSpawn = null;
-    this.rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false }; this.randomTickSpeed = 3;
+    this.rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false }; this.fireSpreadRadius = 128; this.randomTickSpeed = 3;
     const store = new Store(save.id); await store.open();
     // one worker per processor core, less two: this thread needs one for itself to keep the frames even, and the
     // browser draws on another. (The workers no longer stand idle between jobs, so fewer of them do more than before.)
@@ -287,6 +287,7 @@ export class Game {
       this.worldSpawn = saved.spawn ?? null; this.spawned = true;
       if (saved.rules && typeof saved.rules === 'object') for (const k of Object.keys(this.rules) as (keyof Game['rules'])[]) if (typeof saved.rules[k] === 'boolean') this.rules[k] = saved.rules[k];
       if (typeof saved.tickSpeed === 'number') this.randomTickSpeed = saved.tickSpeed;
+      if (typeof saved.fireRadius === 'number') this.fireSpreadRadius = saved.fireRadius;
     } else {
       this.dayTime = 1000; this.slot = 0; this.survival.setMode(this.survival.mode);
       if (this.survival.creative) ['grass_block', 'dirt', 'stone', 'cobblestone', 'oak_planks', 'oak_log', 'glass', 'torch', 'oak_stairs'].forEach((id, i) => { if (this.assets.items?.[id]) this.hotbar[i] = { id, count: 1 }; });
@@ -318,7 +319,7 @@ export class Game {
   saveNow() {
     if (!this.save_ || !this.spawned || !this.world || this.world.disposed) return;
     const p = this.player;
-    void this.store.setMeta('player', { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, dayTime: this.dayTime, flying: p.flying, survival: this.survival.save(), spawn: this.worldSpawn, mobs: this.mobs.save(), projectiles: this.projectiles.save(), sleep: this.sleep.save(), rules: this.rules, tickSpeed: this.randomTickSpeed });
+    void this.store.setMeta('player', { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, dayTime: this.dayTime, flying: p.flying, survival: this.survival.save(), spawn: this.worldSpawn, mobs: this.mobs.save(), projectiles: this.projectiles.save(), sleep: this.sleep.save(), rules: this.rules, tickSpeed: this.randomTickSpeed, fireRadius: this.fireSpreadRadius });
     void this.world.flush(64);
   }
 
@@ -570,6 +571,9 @@ export class Game {
     sim.onDispense = (s, x, y, z) => this.survival.transfer.dispense(s, x, y, z);
     sim.openCount = (x, y, z) => this.special.openCount(x, y, z);
     sim.jukeboxSignal = (x, y, z, analog) => this.survival.blockEntities.jukeboxSignal(x, y, z, analog);
+    // fire: it spreads within the radius of the game rule around a player who is not a spectator, slower in damp biomes
+    sim.fire.canSpread = (x, y, z) => { const r = this.fireSpreadRadius, p = this.player; return r === -1 || (!this.survival.spectator && (p.x - x) ** 2 + (p.y - y) ** 2 + (p.z - z) ** 2 < r * r); };
+    sim.fire.burnout = (x, y, z) => this.worldgen.biomes[world.biomeNames[world.biomeQuart(x >> 2, y >> 2, z >> 2)]]?.attributes?.['minecraft:gameplay/increased_fire_burnout'] === true;
     // LevelReader.getEffectiveSkyBrightness and the angle of the sun, for daylight detectors
     sim.daylightInput = (x, y, z) => { const l = world.getLight(x, y, z); return [Math.max((l < 0 ? 15 : l >> 4) - this.skyDarken(), 0), this.env.get('visual/sun_angle', 1) as number]; };
     // TNT that a redstone signal reaches: nobody in particular lit it
@@ -591,7 +595,11 @@ export class Game {
     if (t) this.sounds.play(t[which] as string, (t[0] + 1) / 2, t[1] * 0.8, [x + 0.5, y + 0.5, z + 0.5]);
   }
   /** level event 2001: the break sound and the fragments of a block */
-  playBreak(state: number, x: number, y: number, z: number) { this.playBlockSound(state, 2, x, y, z); this.effects.destroyBlock(x, y, z, state); }
+  playBreak(state: number, x: number, y: number, z: number) {
+    // BaseFireBlock.playerWillDestroy (level event 1009): fire that is put out hisses and leaves no fragments
+    if (this.info.isA(this.blocks.name(state), 'BaseFireBlock')) { this.sounds.play('block.fire.extinguish', 0.5, 2.6 + (Math.random() - Math.random()) * 0.8, [x + 0.5, y + 0.5, z + 0.5]); return; }
+    this.playBlockSound(state, 2, x, y, z); this.effects.destroyBlock(x, y, z, state);
+  }
   /** BlockState.getMenuProvider: whether using the block opens a menu (a chest under a solid block stays shut) */
   hasMenu(state: number, x: number, y: number, z: number): boolean {
     const name = this.blocks.name(state), is = (c: string) => this.info.isA(name, c);
@@ -662,7 +670,7 @@ export class Game {
     // PistonHeadBlock.playerWillDestroy: in creative the base goes with the head and drops nothing
     this.sim.pistons.headBrokenInCreative(s, x, y, z);
     if (this.survival.inv.held?.id === 'shears' && this.blocks.name(s) === 'tripwire') this.sim.setBlock(x, y, z, this.blocks.with(s, 'disarmed', 'true'), 260);
-    if (this.sim.setBlock(x, y, z, this.sim.legacyBlock(this.info.fluid[s]), 3)) { this.playBlockSound(s, 2, x, y, z); this.effects.destroyBlock(x, y, z, s); }
+    if (this.sim.setBlock(x, y, z, this.sim.legacyBlock(this.info.fluid[s]), 3)) this.playBreak(s, x, y, z);
   }
   private useItem(h: Hit) {
     const st = this.survival.inv.held; if (!st) return false;
@@ -1149,5 +1157,7 @@ export class Game {
   }
   /** the game rules the port knows, saved with the world */
   rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false };
+  /** the game rule fire_spread_radius_around_player (-1: fire spreads everywhere) */
+  fireSpreadRadius = 128;
   saveRules() { this.saveNow(); }
 }

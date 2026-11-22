@@ -10,6 +10,7 @@ import { f } from '../gen/num';
 import { Redstone } from './redstone';
 import { Pistons } from './pistons';
 import { Rails } from './rails';
+import { Fire } from './fire';
 
 export const MIN_Y = -64, TOP_Y = 320;
 export interface Store {
@@ -134,7 +135,7 @@ export class Sim {
   private useH: (UseFn | null)[] = []; private removeH: (TickFn | null)[] = []; private insideH: (TickFn | null)[] = [];
   private indirectH: (Behaviour['indirect'] | null)[] = [];
   signalH: (SignalFn | null)[] = []; directH: (SignalFn | null)[] = []; analogH: (((s: number, x: number, y: number, z: number) => number) | null)[] = [];
-  redstone!: Redstone; pistons!: Pistons; rails!: Rails;
+  redstone!: Redstone; pistons!: Pistons; rails!: Rails; fire!: Fire;
   private triggerH: (Behaviour['trigger'] | null)[] = [];
   /** ServerLevel.blockEvents: a linked set, so the same event is queued once; they run after the scheduled ticks of a game tick */
   private events: BlockEvent[] = []; private eventKeys = new Set<string>();
@@ -184,7 +185,7 @@ export class Sim {
         if (cls.includes('LiquidBlock')) this.liquidBlock[s] = 1;
       }
     }
-    this.redstone = new Redstone(this); this.pistons = new Pistons(this); this.rails = new Rails(this);
+    this.redstone = new Redstone(this); this.pistons = new Pistons(this); this.rails = new Rails(this); this.fire = new Fire(this);
     this.buildBehaviours();
   }
 
@@ -744,7 +745,7 @@ export class Sim {
       FarmlandBlock: { tick: (s, x, y, z) => { if (!this.rules.canSurvive(s, x, y, z, this)) toDirt(s, x, y, z); } },
       PathBlock: { tick: toDirt },
     };
-    for (const more of [this.redstone.behaviours(), this.pistons.behaviours(), this.rails.behaviours()]) for (const k in more) table[k] = { ...(table[k] ?? {}), ...more[k] };
+    for (const more of [this.redstone.behaviours(), this.pistons.behaviours(), this.rails.behaviours(), this.fire.behaviours()]) for (const k in more) table[k] = { ...(table[k] ?? {}), ...more[k] };
     const pick = <K extends keyof Behaviour>(cls: string[], k: K): NonNullable<Behaviour[K]> | null => { for (const c of cls) { const h = table[c]?.[k]; if (h) return h as NonNullable<Behaviour[K]>; } return null; };
     for (let i = 0; i < b.names.length; i++) {
       const cls = info.blockData.get(b.names[i])?.cls ?? [];

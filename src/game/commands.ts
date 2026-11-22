@@ -20,6 +20,7 @@ const RULES: Record<string, { def: boolean | number; get(g: Game): boolean | num
   drowning_damage: { def: true, get: (g) => g.rules.drowningDamage, set: (g, v) => { g.rules.drowningDamage = !!v; } },
   mob_griefing: { def: true, get: (g) => g.rules.mobGriefing, set: (g, v) => { g.rules.mobGriefing = !!v; } },
   natural_health_regeneration: { def: true, get: (g) => g.rules.naturalRegeneration, set: (g, v) => { g.rules.naturalRegeneration = !!v; } },
+  fire_spread_radius_around_player: { def: 128, get: (g) => g.fireSpreadRadius, set: (g, v) => { g.fireSpreadRadius = Math.max(-1, Math.trunc(+v)); } },
   tnt_explodes: { def: true, get: (g) => g.rules.tntExplodes, set: (g, v) => { g.rules.tntExplodes = !!v; } },
   tnt_explosion_drop_decay: { def: false, get: (g) => g.rules.tntExplosionDropDecay, set: (g, v) => { g.rules.tntExplosionDropDecay = !!v; } },
 };

@@ -207,6 +207,9 @@ export class ShapeUpdater {
         if (tag('causes_periodic_geyser_eruptions')[below] && srcIfFluid) return get(c.s, 'potent_sulfur_state') === 'erupting' ? c.s : b.with(c.s, 'potent_sulfur_state', 'dormant');
         return b.with(c.s, 'potent_sulfur_state', 'wet');
       },
+      // ---------------- fire: gone without footing or fuel; else it clings anew to what burns around it, at its age
+      FireBlock: (c) => { if (!surv(c)) return AIR; const st = rules_.fireStateAt(c.x, c.y, c.z, c.R); return sb[st] === sb[c.s] ? b.with(st, 'age', get(c.s, 'age')!) : st; },
+      SoulFireBlock: (c) => (surv(c) ? c.s : AIR),
       // ---------------- attached blocks
       BaseTorchBlock: downOrAir,
       WallTorchBlock: (c) => (OPP[c.d] === facing(c.s) && !surv(c) ? AIR : c.s),
