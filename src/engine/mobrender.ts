@@ -98,6 +98,7 @@ export class MobRenderer {
     if (t === 'spider') return ['spider#main', 'spider/spider'];
     const tex = `${t}/${t}_${v}${baby ? '_baby' : ''}`;
     if (t === 'pig') return [baby ? 'pig_baby#main' : v === 'cold' ? 'cold_pig#main' : 'pig#main', tex];
+    if (t === 'fox') return [baby ? 'fox_baby#main' : 'fox#main', `fox/fox${m.data.variant === 'snow' ? '_snow' : ''}${m.data.sleeping ? '_sleep' : ''}${baby ? '_baby' : ''}`];
     if (t === 'polar_bear') return [baby ? 'polar_bear_baby#main' : 'polar_bear#main', baby ? 'bear/polarbear_baby' : 'bear/polarbear'];
     if (t === 'mooshroom') return [baby ? 'mooshroom_baby#main' : 'mooshroom#main', `cow/mooshroom_${m.data.variant ?? 'red'}${baby ? '_baby' : ''}`];
     if (t === 'cow') return [(v === 'temperate' ? 'cow' : v + '_cow') + (baby ? '_baby' : '') + '#main', tex];
@@ -243,6 +244,8 @@ export class MobRenderer {
     if (m.deathTime > 0 && !squid) { const f = Math.min(Math.sqrt(Math.max(((m.deathTime + partial - 1) / 20) * 1.6, 0)), 1); P.rotate(2, f * ((m.def.family ?? m.def.type) === 'spider' || m.def.type === 'silverfish' ? 180 : 90)); }
     // PhantomRenderer.setupRotations: it pitches with its flight
     if (m.def.type === 'phantom') P.rotate(0, lerp(m.xRotO, m.xRot, partial));
+    // FoxRenderer.setupRotations: a pouncing fox pitches along its leap
+    if (m.def.type === 'fox' && (m.data.pouncing || m.data.faceplanted)) P.rotate(0, -lerp(m.xRotO, m.xRot, partial));
     // CodRenderer, SalmonRenderer and TropicalFishRenderer.setupRotations: the body sways; on land the fish lies on its side
     if (fam === 'fish' && m.def.type !== 'pufferfish') {
       const salmon = m.def.type === 'salmon', amp = salmon && !m.inWater ? 1.3 : 1, ang = salmon && !m.inWater ? 1.7 : 1;
@@ -278,6 +281,18 @@ export class MobRenderer {
     // WolfRenderer.getModelTint: a wet wolf is darker
     const wet = m.def.type === 'wolf' ? (m as any).wetShade(partial) as number : 1, wetTint = Math.round(wet * 255) * 0x10101;
     part(layer, tex, m.def.type === 'tropical_fish' ? DYE[m.data.base] ?? 0xffffff : m.def.type === 'wolf' ? wetTint : 0xffffff);
+    // FoxHeldItemLayer: what a fox carries sits in its mouth
+    if (m.def.type === 'fox' && m.hand && this.ground) {
+      const head = M.get(layer).children.get('head'), sl = !!m.data.sleeping, fx = m as any;
+      if (head) {
+        P.push(); P.translate(head.x / 16, head.y / 16, head.z / 16);
+        if (m.baby) P.scale(0.75, 0.75, 0.75);
+        P.rotateRad(2, (fx.interestedAngleO + (fx.interestedAngle - fx.interestedAngleO) * partial) * 0.11 * Math.PI); P.rotate(1, headYaw); P.rotate(0, headPitch);
+        if (m.baby) P.translate(sl ? 0.4 : 0.06, 0.26, sl ? 0.15 : -0.5); else P.translate(sl ? 0.46 : 0.06, sl ? 0.26 : 0.27, sl ? 0.22 : -0.5);
+        P.rotate(0, 90); if (sl) P.rotate(2, 90);
+        this.ground(P, m.hand, light, -1); P.pop();
+      }
+    }
     // MushroomCowMushroomLayer: two mushrooms on its back and one on its head
     if (m.def.type === 'mooshroom' && !m.baby && this.block && this.blockId) {
       const st = this.blockId(m.data.variant === 'brown' ? 'brown_mushroom' : 'red_mushroom'), head = M.get(layer).children.get('head');

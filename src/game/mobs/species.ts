@@ -11,6 +11,7 @@ import { aquatic } from './aquatic';
 import { rabbit } from './rabbit';
 import { wolf } from './wolf';
 import { polarBear } from './bear';
+import { fox } from './fox';
 import { silverfish, SilverfishHooks } from './silverfish';
 import { Goal, MOVE, LOOK, JUMP, FloatGoal, PanicGoal, BreedGoal, TemptGoal, FollowParentGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal,
   PlayerTargetGoal, HurtByTargetGoal, MeleeAttackGoal, ZombieAttackGoal, SpiderAttackGoal, LeapAtTargetGoal, SwellGoal, RangedBowAttackGoal, RestrictSunGoal, FleeSunGoal, AvoidEntityGoal } from './goals';
@@ -62,7 +63,7 @@ export interface SpeciesHooks {
 }
 export function species(h: SpeciesHooks): Record<string, MobDef> {
   const base = baseSpecies(h);
-  return { ...base, ...monsters(base), enderman: enderman(h.enderman), slime: slime(h.slime), bat: bat(), silverfish: silverfish(h.silverfish), phantom: phantom(), witch: witch(), ...aquatic(), rabbit: rabbit(), wolf: wolf(h.biomeHas), polar_bear: polarBear() };
+  return { ...base, ...monsters(base), enderman: enderman(h.enderman), slime: slime(h.slime), bat: bat(), silverfish: silverfish(h.silverfish), phantom: phantom(), witch: witch(), ...aquatic(), rabbit: rabbit(), wolf: wolf(h.biomeHas), polar_bear: polarBear(), fox: fox(h.biomeHas) };
 }
 function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
   return {

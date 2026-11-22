@@ -533,6 +533,8 @@ export class Mob implements PathMob, Target {
       for (const s of w.loot('entities/' + this.def.type, this)) w.spawnItem(this.x, this.y, this.z, s);
       // a guaranteed drop in the other hand (the drowned's nautilus shell)
       if (this.data.offhand) { w.spawnItem(this.x, this.y, this.z, { id: this.data.offhand, count: 1 }); this.data.offhand = undefined; }
+      // Fox.dropAllDeathLoot: whatever is in a fox's mouth always drops
+      if (this.def.type === 'fox' && this.hand) { w.spawnItem(this.x, this.y, this.z, { id: this.hand, count: 1 }); this.hand = null; }
       // Mob.dropCustomDeathLoot: what it carried drops 8.5 % of the time when a player is behind the kill, worn down by a random amount
       if (this.hand && this.killedByPlayer && this.rnd.float() < 0.085) {
         const st: ItemStack = { id: this.hand, count: 1 }, max = w.itemData.get(this.hand, 'max_damage') ?? 0;

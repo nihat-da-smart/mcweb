@@ -44,6 +44,34 @@ export function witch(root: ModelPart, c: AnimCtx) {
   if (c.m.hand) { nose.x = 0; nose.y = 1; nose.z = -1.5; nose.xRot = -0.9; }
 }
 
+/** FoxModel.setupAnim (AdultFoxModel, BabyFoxModel): walking, crouching, sleeping curled up, sitting, the head tilt */
+export function fox(root: ModelPart, c: AnimCtx) {
+  const m = c.m as any, d = c.m.data, baby = c.m.baby, k = (n: string) => kid(root, n), head = k('head'), body = k('body'), rh = k('right_hind_leg'), lh = k('left_hind_leg'), rf = k('right_front_leg'), lf = k('left_front_leg');
+  const tail = body && kid(body, 'tail');
+  if (!head || !body || !rh || !lh || !rf || !lf || !tail) return;
+  const age = baby ? 0.5 : 1, crouch = m.crouchO + (m.crouch - m.crouchO) * c.partial;
+  // setWalkingPose
+  head.zRot = (m.interestedAngleO + (m.interestedAngle - m.interestedAngleO) * c.partial) * 0.11 * Math.PI;
+  rh.visible = lh.visible = rf.visible = lf.visible = true;
+  if (baby) keyframes(root, 'FoxBabyAnimation.FOX_BABY_WALK', Math.trunc(c.pos * 50), Math.min(c.speed * 2.5, 1));
+  else { const sw = (o: number) => Math.cos(c.pos * 0.6662 + o) * 1.4 * c.speed; rh.xRot = sw(0); lh.xRot = sw(Math.PI); rf.xRot = sw(Math.PI); lf.xRot = sw(0); }
+  if (d.crouching) {
+    body.xRot += 0.10471976; head.y += crouch * age;
+    const wig = Math.cos(c.age) * 0.05; body.yRot = wig; rh.zRot = wig; lh.zRot = wig; rf.zRot = wig / 2; lf.zRot = wig / 2;
+    if (!baby) body.y += crouch;
+  } else if (d.sleeping) {
+    rh.visible = lh.visible = rf.visible = lf.visible = false;
+    if (baby) { body.zRot = -Math.PI / 2; body.xRot = -Math.PI / 18; body.y += 1.5; body.z -= 1.5; body.x -= 1.5; tail.xRot = -2.1816616; tail.x -= 0.7; tail.z += 0.6; }
+    else { body.zRot = -Math.PI / 2; body.y += 5; tail.xRot = (-Math.PI * 5) / 6; head.x += 2; head.y += 2.99; head.yRot = (-Math.PI * 2) / 3; head.zRot = 0; }
+  } else if (d.sitting) {
+    head.xRot = 0; head.yRot = 0;
+    if (baby) { body.xRot = -0.959931; body.z -= 4.5 * age; body.y += 3 * age; tail.y -= 0.6; tail.z -= 2 * age; tail.xRot = 0.95993114; head.y -= 0.75; rf.xRot = -Math.PI / 12; lf.xRot = -Math.PI / 12; rf.z -= 1.5; lf.z -= 1.5; rf.x += 0.01; lf.x -= 0.01; rh.z -= 3.75; lh.z -= 3.75; rh.x += 0.01; lh.x -= 0.01; }
+    else { body.xRot = Math.PI / 6; body.y -= 7; body.z += 3; tail.xRot = Math.PI / 4; head.y -= 6.5; head.z += 2.75; rf.xRot = -Math.PI / 12; lf.xRot = -Math.PI / 12; rh.xRot = (-Math.PI * 5) / 12; rh.y += 4; rh.z -= 0.25; lh.xRot = (-Math.PI * 5) / 12; lh.y += 4; lh.z -= 0.25; tail.z--; }
+  }
+  if (d.pouncing && !baby) { body.y -= crouch / 2; head.y -= crouch / 2; }
+  if (!d.sleeping && !d.faceplanted && !d.crouching) { head.xRot = c.headPitch * RAD; head.yRot = c.headYaw * RAD; }
+  if (d.sleeping) { head.xRot = 0; head.yRot = (-Math.PI * 2) / 3; head.zRot = Math.cos(c.age * 0.027) / 22; }
+}
 /** PolarBearModel.setupAnim (a QuadrupedModel): the walk, and rearing up on the hind legs */
 export function polar_bear(root: ModelPart, c: AnimCtx) {
   const k = (n: string) => kid(root, n), head = k('head'), body = k('body'), rh = k('right_hind_leg'), lh = k('left_hind_leg'), rf = k('right_front_leg'), lf = k('left_front_leg');

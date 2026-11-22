@@ -1,0 +1,173 @@
+// Fox: red in the woods and white in the snow; it sleeps through the day under cover, stalks chickens, rabbits and fish
+// until it is close, crouches and pounces, eats sweet berries off the bush, carries things in its mouth, sits and looks
+// about, and keeps away from players, wolves and polar bears.
+import { Mob, MobDef, MobWorld, HurtSource, Target } from './entity';
+import {
+  Goal, MOVE, LOOK, JUMP, FloatGoal, PanicGoal, BreedGoal, FollowParentGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, LeapAtTargetGoal,
+  MeleeAttackGoal, AvoidEntityGoal, MoveToBlockGoal, NearestMobTargetGoal,
+} from './goals';
+
+const f = Math.fround;
+/** Fox.populateDefaultEquipmentSlots: one in five starts out with something in its mouth */
+function mouthItem(m: Mob): string | null {
+  if (m.rnd.float() >= 0.2) return null;
+  const o = m.rnd.float();
+  return o < 0.05 ? 'emerald' : o < 0.2 ? 'egg' : o < 0.4 ? (m.rnd.int(2) === 0 ? 'rabbit_foot' : 'rabbit_hide') : o < 0.6 ? 'wheat' : o < 0.8 ? 'leather' : 'feather';
+}
+
+export class Fox extends Mob {
+  crouch = 0; crouchO = 0; interestedAngle = 0; interestedAngleO = 0; private eaten = 0;
+  constructor(w: MobWorld, def: MobDef) { super(w, def); }
+  get sleeping(): boolean { return !!this.data.sleeping; }
+  get crouching(): boolean { return !!this.data.crouching; }
+  /** Fox.isFullyCrouched */
+  get fullyCrouched(): boolean { return this.crouch === 5; }
+  clearStates() { const d = this.data; d.interested = false; d.crouching = false; d.sitting = false; d.sleeping = false; d.pouncing = false; d.faceplanted = false; }
+  wakeUp() { this.data.sleeping = false; }
+  soundOf(kind: 'ambient' | 'hurt' | 'death'): string | undefined {
+    if (kind !== 'ambient') return `entity.fox.${kind}`;
+    if (this.sleeping) return 'entity.fox.sleep';
+    // Fox.getAmbientSound: at night, with nobody within sixteen blocks, it screeches now and then
+    const p = this.world.player;
+    if (!this.world.brightOutside() && this.rnd.float() < 0.1 && !(p.alive && Math.abs(p.x - this.x) < 16.3 && Math.abs(p.y - this.y) < 16.7 && Math.abs(p.z - this.z) < 16.3)) return 'entity.fox.screech';
+    return 'entity.fox.ambient';
+  }
+  hurt(type: string, amount: number, src: HurtSource | null = null): boolean { this.clearStates(); return super.hurt(type, amount, src); }
+  tick() {
+    super.tick();
+    if (!this.alive) return;
+    if (this.inWater || this.target || this.world.thundering()) this.wakeUp();
+    if (this.inWater || this.sleeping) this.data.sitting = false;
+    this.interestedAngleO = this.interestedAngle; this.interestedAngle = f(this.interestedAngle + ((this.data.interested ? 1 : 0) - this.interestedAngle) * 0.4);
+    this.crouchO = this.crouch; this.crouch = this.crouching ? Math.min(f(this.crouch + 0.2), 5) : 0;
+  }
+  protected aiStep() {
+    if (this.alive) {
+      // Fox.aiStep: food in its mouth gets eaten after half a minute on the ground
+      this.eaten++;
+      const food = this.hand && this.world.itemData.get(this.hand, 'food') && this.world.itemData.get(this.hand, 'consumable');
+      if (food && !this.target && this.onGround && !this.sleeping) {
+        if (this.eaten > 600) { this.hand = null; this.eaten = 0; }
+        else if (this.eaten > 560 && this.rnd.float() < 0.1) { this.playSound('entity.fox.eat', 1, 1); for (let i = 0; i < 8; i++) this.world.itemCrumb(this.hand!, this.x, this.y + 0.3, this.z); }
+      }
+      if (!this.target || !this.target.alive) { this.data.crouching = false; this.data.interested = false; }
+    }
+    if (this.sleeping) { this.jumping = false; this.xxa = 0; this.zza = 0; }
+    super.aiStep();
+  }
+  /** FoxBehaviorGoal.alertable: something that keeps it awake within twelve blocks (six up and down) */
+  alertable(): boolean {
+    const p = this.world.player, near = (x: number, y: number, z: number) => Math.abs(x - this.x) < 12.3 && Math.abs(y - this.y) < 6.7 && Math.abs(z - this.z) < 12.3;
+    if (p.alive && !p.creative && !p.sneaking && !this.data.trusted && near(p.x, p.y, p.z) && this.distSq(p.x, p.y, p.z) < 144) return true;
+    return this.world.mobs.some((o) => o !== this && o.alive && (o.def.type === 'chicken' || o.def.type === 'rabbit' || !!o.def.monster || (o.def.type === 'wolf' && !o.data.tame)) && near(o.x, o.y, o.z) && this.distSq(o.x, o.y, o.z) < 144);
+  }
+  /** FoxBehaviorGoal.hasShelter: no sky above its head */
+  hasShelter(): boolean { return !this.world.canSeeSky(Math.floor(this.x), Math.floor(this.y + this.height), Math.floor(this.z)) && this.walkTargetValue(Math.floor(this.x), Math.floor(this.y + this.height), Math.floor(this.z)) >= 0; }
+}
+/** Fox.SleepGoal: by day, under cover, with nothing about, after a little while standing still */
+class SleepGoal extends Goal {
+  private countdown: number;
+  constructor(private fox: Fox) { super(); this.flags = MOVE | LOOK | JUMP; this.countdown = fox.rnd.int(70); }
+  private canSleep(): boolean { if (this.countdown > 0) { this.countdown--; return false; } const f = this.fox; return f.world.brightOutside() && f.hasShelter() && !f.alertable(); }
+  canUse() { const f = this.fox; return f.xxa === 0 && f.yya === 0 && f.zza === 0 ? this.canSleep() || f.sleeping : false; }
+  canContinue() { return this.canSleep(); }
+  start() { const f = this.fox, d = f.data; d.sitting = false; d.crouching = false; d.interested = false; f.jumping = false; d.sleeping = true; f.nav.stop(); f.moveCtl.setWanted(f.x, f.y, f.z, 0); }
+  stop() { this.countdown = this.fox.rnd.int(70); this.fox.clearStates(); }
+}
+/** Fox.StalkPreyGoal: towards its prey; within six blocks it crouches and goes still */
+class StalkPreyGoal extends Goal {
+  constructor(private fox: Fox) { super(); this.flags = MOVE | LOOK; }
+  canUse() { const f = this.fox, t = f.target; return !f.sleeping && !!t && t.alive && f.distSq(t.x, t.y, t.z) > 36 && !f.crouching && !f.data.interested && !f.jumping; }
+  start() { this.fox.data.sitting = false; this.fox.data.faceplanted = false; }
+  stop() { const f = this.fox, t = f.target; if (t) { f.data.interested = true; f.data.crouching = true; f.nav.stop(); f.lookCtl.setLookAt(t.x, t.eyeY, t.z, f.maxHeadYRot(), f.maxHeadXRot()); } else { f.data.interested = false; f.data.crouching = false; } }
+  tick() {
+    const f = this.fox, t = f.target; if (!t) return;
+    f.lookCtl.setLookAt(t.x, t.eyeY, t.z, f.maxHeadYRot(), f.maxHeadXRot());
+    if (f.distSq(t.x, t.y, t.z) <= 36) { f.data.interested = true; f.data.crouching = true; f.nav.stop(); } else f.nav.moveToMob(t, 1.5);
+  }
+}
+/** Fox.FoxPounceGoal: fully crouched, it leaps at its prey and bites it on landing */
+class PounceGoal extends Goal {
+  constructor(private fox: Fox) { super(); this.flags = MOVE | JUMP; }
+  canUse() { const f = this.fox, t = f.target; return f.fullyCrouched && !!t && t.alive && f.canSee(t.x, t.eyeY, t.z); }
+  canContinue() { const f = this.fox, t = f.target; return !!t && t.alive && !(f.vy * f.vy < 0.05 && Math.abs(f.xRot) < 15 && f.onGround); }
+  interruptable() { return false; }
+  start() {
+    const f = this.fox, t = f.target; f.jumping = true; f.data.pouncing = true; f.data.interested = false;
+    if (t) { const dx = t.x - f.x, dy = t.y - f.y, dz = t.z - f.z, l = Math.hypot(dx, dy, dz) || 1; f.vx += (dx / l) * 0.8; f.vy += 0.9; f.vz += (dz / l) * 0.8; }
+    f.nav.stop();
+  }
+  stop() { const f = this.fox; f.data.crouching = false; f.crouch = 0; f.crouchO = 0; f.data.interested = false; f.data.pouncing = false; }
+  tick() {
+    const f = this.fox, t = f.target;
+    if (t) f.lookCtl.setLookAt(t.x, t.eyeY, t.z, 60, 30);
+    // the body pitches along its flight
+    if (f.vy * f.vy < 0.03 && f.xRot !== 0) f.xRot = f.xRot + 0.2 * ((((0 - f.xRot) % 360) + 540) % 360 - 180);
+    else { const h = Math.hypot(f.vx, f.vz), by = f.vy * (f.jumping && f.vy > 0 ? 6.5 : 1), l = Math.hypot(h, by); if (l > 1.0e-5) f.xRot = Math.sign(-by) * Math.acos(h / l) * (180 / Math.PI); }
+    if (t && Math.sqrt(f.distSq(t.x, t.y, t.z)) <= 2) f.attackTarget(t);
+  }
+}
+/** Fox.FoxEatBerriesGoal: to a ripe sweet berry bush, a short wait, then one berry in its mouth and the rest dropped */
+class EatBerriesGoal extends MoveToBlockGoal {
+  private waited = 0;
+  constructor(private fox: Fox) { super(fox, 1.2, 12, 1); }
+  protected acceptedDistance() { return 2; }
+  canUse() { return !this.fox.sleeping && super.canUse(); }
+  start() { this.waited = 0; this.fox.data.sitting = false; super.start(); }
+  protected valid(x: number, y: number, z: number): boolean { const w = this.fox.world, s = w.getState(x, y, z); return w.blocks.name(s) === 'sweet_berry_bush' && +(w.blocks.get(s, 'age') ?? 0) >= 2; }
+  tick() {
+    const f = this.fox, w = f.world;
+    if (this.isReached()) { if (this.waited >= 40) this.pick(); else this.waited++; }
+    else if (f.rnd.float() < 0.05) f.playSound('entity.fox.sniff', 1, 1);
+    super.tick();
+  }
+  private pick() {
+    const f = this.fox, w = f.world, p = this.pos; if (!w.mobGriefing()) return;
+    const s = w.getState(p[0], p[1], p[2]); if (w.blocks.name(s) !== 'sweet_berry_bush') return;
+    const age = +(w.blocks.get(s, 'age') ?? 0); let n = 1 + f.rnd.int(2) + (age === 3 ? 1 : 0);
+    if (!f.hand) { f.hand = 'sweet_berries'; n--; }
+    if (n > 0) w.spawnItem(p[0] + 0.5, p[1] + 0.5, p[2] + 0.5, { id: 'sweet_berries', count: n });
+    f.playSound('block.sweet_berry_bush.pick_berries', 1, 1);
+    w.setBlock(p[0], p[1], p[2], w.blocks.with(s, 'age', '1'));
+  }
+}
+/** Fox.PerchAndSearchGoal: now and then it sits down and looks about a few times */
+class PerchGoal extends Goal {
+  private rx = 0; private rz = 0; private lookTime = 0; private looks = 0;
+  constructor(private fox: Fox) { super(); this.flags = MOVE | LOOK; }
+  canUse() { const f = this.fox; return !f.lastHurtByMob && f.rnd.float() < 0.02 && !f.sleeping && !f.target && f.nav.isDone() && !f.alertable() && !f.data.pouncing && !f.crouching; }
+  canContinue() { return this.looks > 0; }
+  start() { this.reset(); this.looks = 2 + this.fox.rnd.int(3); this.fox.data.sitting = true; this.fox.nav.stop(); }
+  stop() { this.fox.data.sitting = false; }
+  tick() { const f = this.fox; if (--this.lookTime <= 0) { this.looks--; this.reset(); } f.lookCtl.setLookAt(f.x + this.rx, f.eyeY, f.z + this.rz, f.maxHeadYRot(), f.maxHeadXRot()); }
+  private reset() { const r = Math.PI * 2 * this.fox.rnd.double(); this.rx = Math.cos(r); this.rz = Math.sin(r); this.lookTime = this.delay(80 + this.fox.rnd.int(20)); }
+}
+class FoxPanicGoal extends PanicGoal {
+  constructor(private fox: Fox) { super(fox, 2.2); }
+  canUse() { return !this.fox.data.defending && super.canUse(); }
+}
+export function fox(biomeHas: (biome: string, tag: string) => boolean): MobDef {
+  return {
+    type: 'fox', width: 0.6, height: 0.7, eye: 0.4, babyWidth: 0.36, babyHeight: 0.42, babyEye: 0.24, maxHealth: 10, speed: 0.3, attackDamage: 2, followRange: 32, shadow: 0.4, food: 'fox_food',
+    sounds: { ambient: 'entity.fox.ambient', hurt: 'entity.fox.hurt', death: 'entity.fox.death', step: '' },
+    create: (w, d) => new Fox(w, d),
+    // Fox.checkFoxSpawnRules: on the ground of foxes and bright enough
+    spawnRule: (c) => c.tag(0, -1, 0, 'foxes_spawnable_on') && c.light(0, 0, 0) > 8,
+    // Fox.finalizeSpawn: the colour of the biome (a group shares it), something in its mouth now and then
+    finalize: (m, biome, group) => { const v = group?.fox ?? (biomeHas(biome, 'spawns_snow_foxes') ? 'snow' : 'red'); if (group) group.fox = v; m.data.variant = v; m.hand = mouthItem(m); },
+    breed: (child, a, b) => { child.data.variant = a.rnd.int(2) === 0 ? a.data.variant : b.data.variant; child.data.trusted = true; },
+    goals: (m) => {
+      const fx = m as Fox, red = () => m.data.variant !== 'snow', isLand = (o: Mob) => o.def.type === 'chicken' || o.def.type === 'rabbit', isFish = (o: Mob) => !!o.def.school;
+      m.goals.add(0, new FloatGoal(m)); m.goals.add(2, new FoxPanicGoal(fx)); m.goals.add(3, new BreedGoal(m, 1.0));
+      m.goals.add(4, new AvoidEntityGoal(m, { player: true }, 16, 1.6, 1.4)); m.goals.add(4, new AvoidEntityGoal(m, { mob: (o) => o.def.type === 'wolf' && !o.data.tame }, 8, 1.6, 1.4));
+      m.goals.add(4, new AvoidEntityGoal(m, { mob: (o) => o.def.type === 'polar_bear' }, 8, 1.6, 1.4));
+      m.goals.add(5, new StalkPreyGoal(fx)); m.goals.add(6, new PounceGoal(fx)); m.goals.add(7, new MeleeAttackGoal(m, 1.2, true)); m.goals.add(7, new SleepGoal(fx));
+      m.goals.add(8, new FollowParentGoal(m, 1.25)); m.goals.add(10, new EatBerriesGoal(fx)); m.goals.add(10, new LeapAtTargetGoal(m, 0.4));
+      m.goals.add(11, new WaterAvoidingRandomStrollGoal(m, 1.0)); m.goals.add(12, new LookAtPlayerGoal(m, 24)); m.goals.add(13, new PerchGoal(fx));
+      // Fox.setTargetGoals: red foxes go first for chickens and rabbits, snow foxes for fish
+      m.targets.add(4, new NearestMobTargetGoal(m, (o) => (red() ? isLand(o) : isFish(o)), false, 10));
+      m.targets.add(6, new NearestMobTargetGoal(m, (o) => (red() ? isFish(o) : isLand(o)), false, 20));
+    },
+  };
+}
+export type { Target };

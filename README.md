@@ -193,6 +193,10 @@ Ported from the game code and data, checked with small test worlds and by eye:
   tilted head when you hold their food, and shake themselves dry. A bone tames one now and then: tame wolves wear a
   collar you can dye, sit and stand when you use them, follow you (and teleport when left behind), fight whatever
   hurts you or whatever you hit, heal on meat and breed with each other
+- foxes, red in the woods and white in the snow: they sleep through the day under cover, stalk chickens and rabbits
+  (snow foxes fish first), crouch, wiggle and pounce, pick sweet berries off the bush, carry things in their mouth
+  (and drop them when they die), sit down to look around, screech at night and keep away from you, wolves and
+  polar bears; cubs bred by you trust you
 - polar bears on the ice and snow: they rear up with a roar before they swipe, guard their cubs (a hurt cub sends
   the grown bears after you), hunt foxes and stay angry for a while
 - mooshrooms on the mushroom fields: a bowl fills with mushroom stew, a bucket with milk, shears take five
@@ -310,7 +314,7 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 
 ## Not there yet
 
-- the other mobs: villagers, golems, horses, foxes, dolphins, axolotls and the rest of the animals.
+- the other mobs: villagers, golems, horses, cats, parrots, dolphins, axolotls and the rest of the animals.
   Where the game would spawn one of those, nothing appears
 - the rest of combat: crossbows, tridents, maces and spears as weapons of their own (they hit like plain
   melee weapons), tipped and spectral arrow effects, arrows sticking out of bodies, totems, enchantments,
