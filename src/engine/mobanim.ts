@@ -314,3 +314,37 @@ export function llama(root: ModelPart, c: AnimCtx) {
   const chest = !!(c.m as any).data.chest, lc = k('left_chest'), rc = k('right_chest');
   if (lc) lc.visible = chest; if (rc) rc.visible = chest;
 }
+
+/** ParrotRenderer.getVariantTexture (the texture of gray is "grey") */
+export const parrotTexture = (v: string | undefined) => 'parrot/parrot_' + (v === 'gray' ? 'grey' : v && ['red_blue', 'blue', 'green', 'yellow_blue'].includes(v) ? v : 'red_blue');
+export type ParrotPose = 'flying' | 'standing' | 'sitting' | 'party' | 'shoulder';
+/** ParrotModel.prepare and setupAnim: the legs and wings of a pose, the beat of the wings and the bob that goes with it, the dance */
+export function parrotPose(root: ModelPart, pose: ParrotPose, flapAngle: number, pos: number, speed: number, age: number, headYaw: number, headPitch: number) {
+  const head = kid(root, 'head'), body = kid(root, 'body'), tail = kid(root, 'tail'), lw = kid(root, 'left_wing'), rw = kid(root, 'right_wing'), ll = kid(root, 'left_leg'), rl = kid(root, 'right_leg');
+  if (!head || !body || !tail || !lw || !rw || !ll || !rl) return;
+  if (pose === 'flying') { ll.xRot += (Math.PI * 2) / 9; rl.xRot += (Math.PI * 2) / 9; }
+  else if (pose === 'sitting') {
+    for (const p of [head, tail, body, lw, rw, ll, rl]) p.y += 1.9;
+    tail.xRot += Math.PI / 6; lw.zRot = -0.0873; rw.zRot = 0.0873; ll.xRot += Math.PI / 2; rl.xRot += Math.PI / 2;
+  } else if (pose === 'party') { ll.zRot = -Math.PI / 9; rl.zRot = Math.PI / 9; }
+  head.xRot = headPitch * RAD; head.yRot = headYaw * RAD;
+  if (pose === 'sitting') return;
+  if (pose === 'party') {
+    const xp = Math.cos(age), yp = Math.sin(age);
+    head.x += xp; head.y += yp; head.xRot = 0; head.yRot = 0; head.zRot = Math.sin(age) * 0.4;
+    body.x += xp; body.y += yp; tail.x += xp; tail.y += yp;
+    lw.zRot = -0.0873 - flapAngle; lw.x += xp; lw.y += yp; rw.zRot = 0.0873 + flapAngle; rw.x += xp; rw.y += yp;
+    return;
+  }
+  if (pose === 'standing') { ll.xRot += Math.cos(pos * 0.6662) * 1.4 * speed; rl.xRot += Math.cos(pos * 0.6662 + Math.PI) * 1.4 * speed; }
+  const bob = flapAngle * 0.3;
+  head.y += bob; tail.xRot += Math.cos(pos * 0.6662) * 0.3 * speed; tail.y += bob; body.y += bob;
+  lw.zRot = -0.0873 - flapAngle; lw.y += bob; rw.zRot = 0.0873 + flapAngle; rw.y += bob; ll.y += bob; rl.y += bob;
+}
+/** ParrotRenderer.extractRenderState and ParrotModel.getPose: dancing, sitting, flying or standing, and how far the wings are up */
+export function parrot(root: ModelPart, c: AnimCtx) {
+  const p = c.m as Mob & { flap: number; oFlap: number; flapSpeed: number; oFlapSpeed: number; party: boolean }, t = c.partial;
+  const flap = p.oFlap + (p.flap - p.oFlap) * t, fs = p.oFlapSpeed + (p.flapSpeed - p.oFlapSpeed) * t;
+  const pose: ParrotPose = p.party ? 'party' : p.data.pose ? 'sitting' : !p.onGround ? 'flying' : 'standing';
+  parrotPose(root, pose, (Math.sin(flap) + 1) * fs, c.pos, c.speed, c.age, c.headYaw, c.headPitch);
+}

@@ -141,10 +141,12 @@ export class Game {
    */
   recordEvent(x: number, y: number, z: number, song: string | null) {
     const k = x + ',' + y + ',' + z;
-    if (!song) { this.sounds.stopRecord(k); return; }
+    // LevelEventHandler.stopJukeboxSongAndNotifyNearby and playJukeboxSong: the mobs close by hear it (parrots dance)
+    if (!song) { this.sounds.stopRecord(k); this.mobs?.recordNearby(x, y, z, false); return; }
     const d = this.survival.blockEntities.songData(song); if (!d || !this.ready) return;
     this.sounds.playRecord(k, d.sound, [x + 0.5, y + 0.5, z + 0.5]);
     this.overlayMessage(this.uiAssets.tr('record.nowPlaying', this.uiAssets.tr(d.name)), true);
+    this.mobs?.recordNearby(x, y, z, true);
   }
   /** how far the frame being drawn is into the current tick */
   partialTick = 0;

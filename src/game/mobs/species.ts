@@ -12,6 +12,7 @@ import { rabbit } from './rabbit';
 import { wolf } from './wolf';
 import { equines } from './equine';
 import { felines } from './feline';
+import { parrot } from './parrot';
 import { polarBear } from './bear';
 import { fox } from './fox';
 import { silverfish, SilverfishHooks } from './silverfish';
@@ -65,7 +66,7 @@ export interface SpeciesHooks {
 }
 export function species(h: SpeciesHooks): Record<string, MobDef> {
   const base = baseSpecies(h);
-  return { ...base, ...monsters(base), enderman: enderman(h.enderman), slime: slime(h.slime), bat: bat(), silverfish: silverfish(h.silverfish), phantom: phantom(), witch: witch(), ...aquatic(), ...equines(), ...felines(), rabbit: rabbit(), wolf: wolf(h.biomeHas), polar_bear: polarBear(), fox: fox(h.biomeHas) };
+  return { ...base, ...monsters(base), enderman: enderman(h.enderman), slime: slime(h.slime), bat: bat(), silverfish: silverfish(h.silverfish), phantom: phantom(), witch: witch(), ...aquatic(), ...equines(), ...felines(), rabbit: rabbit(), wolf: wolf(h.biomeHas), polar_bear: polarBear(), fox: fox(h.biomeHas), parrot: parrot() };
 }
 function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
   return {

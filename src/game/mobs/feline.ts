@@ -114,7 +114,7 @@ export class Ocelot extends Feline {
 }
 
 /** TamableAnimal.TamableAnimalPanicGoal: a panicking tame animal far from its owner jumps back to it */
-class TamePanicGoal extends PanicGoal {
+export class TamePanicGoal extends PanicGoal {
   constructor(private m: Mob, speed: number) { super(m, speed); }
   tick() { super.tick(); const m = this.m, p = m.world.player; if (m.data.tame && !m.data.sitting && p.alive && m.distSq(p.x, p.y, p.z) >= 144) teleportToOwner(m); }
 }
@@ -267,7 +267,7 @@ export function felines(): Record<string, MobDef> {
       },
     },
     ocelot: {
-      ...base('ocelot'), food: 'ocelot_food', ambientInterval: 900, babyChance: 1, category: 'monster',
+      ...base('ocelot'), food: 'ocelot_food', ambientInterval: 900, babyChance: 1, category: 'monster', heightmap: 'motion_blocking',
       create: (w, d) => new Ocelot(w, d),
       // checkOcelotSpawnRules and checkSpawnObstruction: two times in three, at sea level or above, on grass or leaves
       spawnRule: (c) => c.rnd(3) !== 0 && c.y >= c.seaLevel && (c.block(0, -1, 0) === 'grass_block' || c.tag(0, -1, 0, 'leaves')) && c.fluid(0, 0, 0) === 0,

@@ -114,16 +114,16 @@ const D2 = [2, 3, 0, 1];
 export class WalkNodeEvaluator implements NodeEvaluator {
   canPassDoors = true; canOpenDoors = false; canFloat = false; canWalkOverFences = false;
   private nodes = new Map<number, Node>(); private typeCache = new Map<number, number>(); private collisionCache = new Map<string, boolean>();
-  private level!: PathLevel; private mob!: PathMob; private ew = 1; private eh = 1; private ed = 1; private mobX = 0; private mobY = 0; private mobZ = 0;
+  protected level!: PathLevel; protected mob!: PathMob; private ew = 1; private eh = 1; private ed = 1; private mobX = 0; private mobY = 0; private mobZ = 0;
   private reusable: (Node | null)[] = [null, null, null, null];
-  constructor(private info: StateInfo, private types: Uint8Array, private noCollision: (box: number[]) => boolean) {}
+  constructor(protected info: StateInfo, protected types: Uint8Array, private noCollision: (box: number[]) => boolean) {}
   prepare(level: PathLevel, mob: PathMob) {
     this.level = level; this.mob = mob; this.nodes.clear();
     this.ew = Math.floor(f32(mob.width + 1)); this.eh = Math.floor(f32(mob.height + 1)); this.ed = this.ew;
     this.mobX = Math.floor(mob.x); this.mobY = Math.floor(mob.y); this.mobZ = Math.floor(mob.z);
   }
   done() { this.typeCache.clear(); this.collisionCache.clear(); }
-  private node(x: number, y: number, z: number): Node { const h = Node.hash(x, y, z); let n = this.nodes.get(h); if (!n) { n = new Node(x, y, z); this.nodes.set(h, n); } return n; }
+  protected node(x: number, y: number, z: number): Node { const h = Node.hash(x, y, z); let n = this.nodes.get(h); if (!n) { n = new Node(x, y, z); this.nodes.set(h, n); } return n; }
   private raw(x: number, y: number, z: number): number { return this.types[this.level.getState(x, y, z)]; }
   target(x: number, y: number, z: number): Target { return new Target(Math.floor(x), Math.floor(y), Math.floor(z)); }
 
@@ -148,7 +148,7 @@ export class WalkNodeEvaluator implements NodeEvaluator {
     }
     return this.startNode(bx, startY, bz);
   }
-  private startNode(x: number, y: number, z: number): Node { const n = this.node(x, y, z); n.type = this.cached(x, y, z); n.costMalus = this.mob.malus(n.type); return n; }
+  protected startNode(x: number, y: number, z: number): Node { const n = this.node(x, y, z); n.type = this.cached(x, y, z); n.costMalus = this.mob.malus(n.type); return n; }
   private canStartAt(x: number, y: number, z: number): boolean { const t = this.cached(x, y, z); return t !== PT.OPEN && this.mob.malus(t) >= 0; }
 
   getNeighbors(out: Node[], pos: Node): number {
@@ -237,7 +237,7 @@ export class WalkNodeEvaluator implements NodeEvaluator {
     if (v === undefined) { v = !this.noCollision(b); this.collisionCache.set(k, v); }
     return v;
   }
-  private cached(x: number, y: number, z: number): number {
+  protected cached(x: number, y: number, z: number): number {
     // positions are keyed relative to the mob (searches stay within a few hundred blocks of it)
     const k = ((x - this.mobX + 4096) * 8192 + (z - this.mobZ + 4096)) * 4096 + (y + 2048); let t = this.typeCache.get(k);
     if (t === undefined) { t = this.typeOfMob(x, y, z); this.typeCache.set(k, t); }
@@ -270,6 +270,87 @@ export class WalkNodeEvaluator implements NodeEvaluator {
   }
   /** WalkNodeEvaluator.getPathTypeStatic */
   pathType(x: number, y: number, z: number): number { return pathTypeAt(this.level, this.types, x, y, z); }
+}
+/**
+ * FlyNodeEvaluator (parrots): through the air in all 26 directions, a diagonal only when the straight ways beside it are
+ * passable; open air over the ground counts as walkable (and costs a little more each time it is taken)
+ */
+export class FlyNodeEvaluator extends WalkNodeEvaluator {
+  getStart(): Node {
+    const mob = this.mob, lvl = this.level, info = this.info, bx = Math.floor(mob.x), bz = Math.floor(mob.z);
+    let y: number;
+    if (this.canFloat && mob.inWater) { y = Math.floor(mob.y); for (let st = lvl.getState(bx, y, bz); (info.fluid[st] & 3) === 1 && info.flags[st] & F.LIQUID; st = lvl.getState(bx, y, bz)) y++; }
+    else y = Math.floor(mob.y + 0.5);
+    if (!this.canStartAt2(bx, y, bz)) {
+      // iteratePathfindingStartNodeCandidatePositions: ten random blocks in the box grown to 1.1 a side
+      const b = mob.box(), px = Math.max(0, 1.1 - (b[3] - b[0])), py = Math.max(0, 1.1 - (b[4] - b[1])), pz = Math.max(0, 1.1 - (b[5] - b[2]));
+      const x0 = Math.floor(b[0] - px), y0 = Math.floor(b[1] - py), z0 = Math.floor(b[2] - pz), x1 = Math.floor(b[3] + px), y1 = Math.floor(b[4] + py), z1 = Math.floor(b[5] + pz);
+      for (let i = 0; i < 10; i++) {
+        const cx = x0 + Math.floor(Math.random() * (x1 - x0 + 1)), cy = y0 + Math.floor(Math.random() * (y1 - y0 + 1)), cz = z0 + Math.floor(Math.random() * (z1 - z0 + 1));
+        if (this.canStartAt2(cx, cy, cz)) return this.startNode(cx, cy, cz);
+      }
+    }
+    return this.startNode(bx, y, bz);
+  }
+  private canStartAt2(x: number, y: number, z: number): boolean { return this.mob.malus(this.cached(x, y, z)) >= 0; }
+  getNeighbors(out: Node[], pos: Node): number {
+    let c = 0; const x = pos.x, y = pos.y, z = pos.z, ok = (n: Node | null) => !!n && n.costMalus >= 0, open = (n: Node | null) => !!n && !n.closed;
+    const add = (n: Node | null, cond: boolean) => { if (open(n) && cond) out[c++] = n!; };
+    const S = this.accept(x, y, z + 1), W = this.accept(x - 1, y, z), E = this.accept(x + 1, y, z), N = this.accept(x, y, z - 1), U = this.accept(x, y + 1, z), D = this.accept(x, y - 1, z);
+    add(S, true); add(W, true); add(E, true); add(N, true); add(U, true); add(D, true);
+    const SU = this.accept(x, y + 1, z + 1); add(SU, ok(S) && ok(U));
+    const WU = this.accept(x - 1, y + 1, z); add(WU, ok(W) && ok(U));
+    const EU = this.accept(x + 1, y + 1, z); add(EU, ok(E) && ok(U));
+    const NU = this.accept(x, y + 1, z - 1); add(NU, ok(N) && ok(U));
+    const SD = this.accept(x, y - 1, z + 1); add(SD, ok(S) && ok(D));
+    const WD = this.accept(x - 1, y - 1, z); add(WD, ok(W) && ok(D));
+    const ED = this.accept(x + 1, y - 1, z); add(ED, ok(E) && ok(D));
+    const ND = this.accept(x, y - 1, z - 1); add(ND, ok(N) && ok(D));
+    const NE = this.accept(x + 1, y, z - 1); add(NE, ok(N) && ok(E));
+    const SE = this.accept(x + 1, y, z + 1); add(SE, ok(S) && ok(E));
+    const NW = this.accept(x - 1, y, z - 1); add(NW, ok(N) && ok(W));
+    const SW = this.accept(x - 1, y, z + 1); add(SW, ok(S) && ok(W));
+    add(this.accept(x + 1, y + 1, z - 1), ok(NE) && ok(N) && ok(E) && ok(U) && ok(NU) && ok(EU));
+    add(this.accept(x + 1, y + 1, z + 1), ok(SE) && ok(S) && ok(E) && ok(U) && ok(SU) && ok(EU));
+    add(this.accept(x - 1, y + 1, z - 1), ok(NW) && ok(N) && ok(W) && ok(U) && ok(NU) && ok(WU));
+    add(this.accept(x - 1, y + 1, z + 1), ok(SW) && ok(S) && ok(W) && ok(U) && ok(SU) && ok(WU));
+    add(this.accept(x + 1, y - 1, z - 1), ok(NE) && ok(N) && ok(E) && ok(D) && ok(ND) && ok(ED));
+    add(this.accept(x + 1, y - 1, z + 1), ok(SE) && ok(S) && ok(E) && ok(D) && ok(SD) && ok(ED));
+    add(this.accept(x - 1, y - 1, z - 1), ok(NW) && ok(N) && ok(W) && ok(D) && ok(ND) && ok(WD));
+    add(this.accept(x - 1, y - 1, z + 1), ok(SW) && ok(S) && ok(W) && ok(D) && ok(SD) && ok(WD));
+    return c;
+  }
+  /** findAcceptedNode: any type the mob does not shun; walkable spots cost one more each time */
+  private accept(x: number, y: number, z: number): Node | null {
+    const t = this.cached(x, y, z), cost = this.mob.malus(t);
+    if (cost < 0) return null;
+    const n = this.node(x, y, z); n.type = t; n.costMalus = Math.max(n.costMalus, cost);
+    if (t === PT.WALKABLE) n.costMalus++;
+    return n;
+  }
+  /** FlyNodeEvaluator.getPathType: open air is judged by what is under it, then by its neighbours */
+  pathType(x: number, y: number, z: number): number {
+    const L = this.level, T = this.types; let t = T[L.getState(x, y, z)];
+    if (t === PT.OPEN && y >= L.minY + 1) {
+      const b = T[L.getState(x, y - 1, z)];
+      if (b === PT.FIRE || b === PT.LAVA) t = PT.FIRE;
+      else if (b === PT.DAMAGING) t = PT.DAMAGING;
+      else if (b === PT.COCOA) t = PT.COCOA;
+      else if (b === PT.FENCE) { if (!(x === Math.floor(this.mob.x) && y - 1 === Math.floor(this.mob.y) && z === Math.floor(this.mob.z))) t = PT.FENCE; }
+      else t = b !== PT.WALKABLE && b !== PT.OPEN && b !== PT.WATER ? PT.WALKABLE : PT.OPEN;
+    }
+    if (t === PT.WALKABLE || t === PT.OPEN) {
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
+        if (dx === 0 && dz === 0) continue;
+        const n = T[L.getState(x + dx, y + dy, z + dz)];
+        if (n === PT.DAMAGING) return PT.DAMAGING_IN_NEIGHBOR;
+        if (n === PT.FIRE || n === PT.LAVA) return PT.FIRE_IN_NEIGHBOR;
+        if (n === PT.WATER) return PT.WATER_BORDER;
+        if (n === PT.DAMAGE_CAUTIOUS) return PT.DAMAGE_CAUTIOUS;
+      }
+    }
+    return t;
+  }
 }
 /** WalkNodeEvaluator.getFloorLevel(BlockGetter, BlockPos) */
 export function floorLevel(level: PathLevel, info: StateInfo, x: number, y: number, z: number): number {

@@ -81,6 +81,32 @@ export const defaultRandomPosTowards = (mob: Mob, h: number, v: number, tx: numb
 /** DefaultRandomPos.getPosAway: a spot on the far side from a point, within a right angle either way */
 export const defaultPosAway = (mob: Mob, h: number, v: number, ax: number, az: number) =>
   bestOfTen(mob, () => { const d = directionWithin(mob, 0, h, v, mob.x - ax, mob.z - az, Math.PI / 2); return d ? defaultCheck(mob, toWorld(mob, d)) : null; });
+/** HoverRandomPos: a spot ahead on something to stand on, lifted one to three blocks above the ground there, out of the water, with no path penalty */
+export const hoverRandomPos = (mob: Mob, h: number, v: number, xDir: number, zDir: number, maxRad: number, hoverMax: number, hoverMin: number) => bestOfTen(mob, () => {
+  const d = directionWithin(mob, 0, h, v, xDir, zDir, maxRad); if (!d) return null;
+  const p = toWorld(mob, d), w = mob.world, solid = (y: number) => (w.info.flags[w.getState(p[0], y, p[2])] & F.SOLID) !== 0;
+  if (p[1] < w.minY || p[1] >= 320 || !mob.nav.stableDestination(p[0], p[1], p[2])) return null;
+  // RandomPos.moveUpToAboveSolid (the height is drawn either way)
+  let y = p[1];
+  const amount = mob.rnd.int(hoverMax - hoverMin + 1) + hoverMin;
+  if (solid(y)) {
+    y++; while (y <= 319 && solid(y)) y++;
+    const first = y; while (y <= 319 && y - first < amount) { y++; if (solid(y)) { y--; break; } }
+  }
+  const q: P3 = [p[0], y, p[2]];
+  return (w.info.fluid[w.getState(q[0], q[1], q[2])] & 3) === 1 || hasMalus(mob, q) ? null : q;
+});
+/** AirAndWaterRandomPos: a spot in the direction given, a little lower on average, moved up out of solid blocks, with no path penalty */
+export const airAndWaterRandomPos = (mob: Mob, h: number, v: number, flyingHeight: number, xDir: number, zDir: number, maxRad: number) => bestOfTen(mob, () => {
+  const d = directionWithin(mob, 0, h, v, xDir, zDir, maxRad); if (!d) return null;
+  d[1] += flyingHeight;
+  const p = toWorld(mob, d), w = mob.world;
+  if (p[1] < w.minY || p[1] >= 320) return null;
+  // RandomPos.moveUpOutOfSolid
+  const solid = () => (w.info.flags[w.getState(p[0], p[1], p[2])] & F.SOLID) !== 0;
+  if (solid()) { p[1]++; while (p[1] <= 319 && solid()) p[1]++; }
+  return hasMalus(mob, p) ? null : p;
+});
 export const landRandomPos = (mob: Mob, h: number, v: number) => bestOfTen(mob, () => landCheck(mob, toWorld(mob, randomDirection(mob, h, v))));
 export const landPosAway = (mob: Mob, h: number, v: number, ax: number, az: number) => bestOfTen(mob, () => { const d = directionWithin(mob, 0, h, v, mob.x - ax, mob.z - az, Math.PI / 2); return d ? landCheck(mob, toWorld(mob, d)) : null; });
 
@@ -563,7 +589,7 @@ export function teleportToOwner(m: Mob) {
     if (Math.abs(xd) < 2 && Math.abs(zd) < 2) continue;
     const yd = m.rnd.int(3) - 1, x = bx + xd, y = by + yd, z = bz + zd;
     if (pathTypeAt(w, w.types, x, y, z) !== 2 /* PT.WALKABLE */) continue;
-    if (w.info.isA(b.name(w.getState(x, y - 1, z)), 'LeavesBlock')) continue;
+    if (!m.def.fliesToOwner && w.info.isA(b.name(w.getState(x, y - 1, z)), 'LeavesBlock')) continue;
     const box = m.box(x + 0.5, y, z + 0.5); if (!m.noCollisionAt(box)) continue;
     m.setPos(x + 0.5, y, z + 0.5); m.nav.stop(); return;
   }

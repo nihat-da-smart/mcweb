@@ -106,6 +106,7 @@ export class MobRenderer {
     if (t === 'llama') return [baby ? 'llama_baby#main' : 'llama#main', `llama/llama_${m.data.coat ?? 'creamy'}${baby ? '_baby' : ''}`];
     if (t === 'cat') return [baby ? 'cat_baby#main' : 'cat#main', `cat/cat_${m.data.variant ?? 'black'}${baby ? '_baby' : ''}`];
     if (t === 'ocelot') return [baby ? 'ocelot_baby#main' : 'ocelot#main', baby ? 'cat/ocelot_baby' : 'cat/ocelot'];
+    if (t === 'parrot') return ['parrot#main', anims.parrotTexture(m.data.variant)];
     if (t === 'polar_bear') return [baby ? 'polar_bear_baby#main' : 'polar_bear#main', baby ? 'bear/polarbear_baby' : 'bear/polarbear'];
     if (t === 'mooshroom') return [baby ? 'mooshroom_baby#main' : 'mooshroom#main', `cow/mooshroom_${m.data.variant ?? 'red'}${baby ? '_baby' : ''}`];
     if (t === 'cow') return [(v === 'temperate' ? 'cow' : v + '_cow') + (baby ? '_baby' : '') + '#main', tex];

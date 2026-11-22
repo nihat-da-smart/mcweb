@@ -217,6 +217,11 @@ Ported from the game code and data, checked with small test worlds and by eye:
   not open), lit furnaces and beds, lies on beds, curls up by you when you sleep and often leaves a gift in the
   morning. Eleven coats, a classic or a royal voice, kittens with their own sounds; an ocelot comes to trust you
   after taking fish. Ocelots live in jungles; creepers keep away from both and phantoms turn back from cats
+- parrots in the jungles, five colours, spawned on top of the trees: they fly with the game's flying path finding,
+  perch on leaves and logs, follow other mobs about, flap with a beat that slows their fall and take no fall
+  damage. Seeds tame one (one try in ten), a cookie kills it; a tame parrot sits when told, follows you and lands
+  on a free shoulder, where it stays (and calls out now and then) until you fall, swim, fly, sleep or get hurt.
+  They imitate the hostile mobs close by and dance when a jukebox near them starts playing
 - status effects: the game's 30-odd effects with their own rules (poison, wither, regeneration, absorption,
   resistance, speed, slowness, jump boost, levitation, slow falling, haste, mining fatigue, strength,
   weakness, water breathing, fire resistance, health boost and the rest), the `/effect` command, effect icons
@@ -330,7 +335,7 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 
 ## Not there yet
 
-- the other mobs: villagers, golems, skeleton and zombie horses, trader llamas and caravans, camels, parrots, dolphins,
+- the other mobs: villagers, golems, skeleton and zombie horses, trader llamas and caravans, camels, dolphins,
   axolotls and the rest of the animals. Where the game would spawn one of those, nothing appears. Leads and
   name tags; the mount itself in its inventory screen. Cats only come from spawn eggs until villages and swamp
   huts are generated

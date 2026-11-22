@@ -4,6 +4,7 @@ import { FISH_BUCKETS } from './aquatic';
 import { Wolf } from './wolf';
 import { Horse } from './equine';
 import { Cat, Ocelot } from './feline';
+import { Parrot, imitateNearby, parrotAmbient, parrotPitch } from './parrot';
 import type { Game } from '../../engine/game';
 import { parseSeed } from '../../engine/game';
 import { F } from '../../shared/stateinfo';
@@ -33,7 +34,7 @@ export interface Blast {
 }
 export class Mobs {
   list: Mob[] = []; defs: Record<string, MobDef>; world: MobWorld;
-  private player: PlayerRef = { x: 0, y: 0, z: 0, eyeY: 0, width: 0.6, height: 1.8, yaw: 0, pitch: 0, alive: true, creative: false, sneaking: false, held: null, offhand: null, isPlayer: true, head: null , lastHurtBy: null, lastHurtByStamp: 0, lastHurt: null, lastHurtStamp: 0, moveX: 0, moveZ: 0, sleeping: false, sleepTimer: 0 };
+  private player: PlayerRef = { x: 0, y: 0, z: 0, eyeY: 0, width: 0.6, height: 1.8, yaw: 0, pitch: 0, alive: true, creative: false, sneaking: false, held: null, offhand: null, isPlayer: true, head: null , lastHurtBy: null, lastHurtByStamp: 0, lastHurt: null, lastHurtStamp: 0, moveX: 0, moveZ: 0, sleeping: false, sleepTimer: 0, flying: false, inWater: false };
   private noLeaves: Uint8Array; private spawnable: Uint8Array; private coldBiomes: Set<string>; private warmBiomes: Set<string>;
   /** TrackingEmitter: particles that keep coming from a mob for a few ticks */
   private emitters: { mob: Mob; kind: string; life: number }[] = [];
@@ -78,6 +79,7 @@ export class Mobs {
       playerHas: (id) => sv().effects.has(id), playerHealth: () => sv().health,
       throwPotion: (owner, potion, dx, dy, dz, power, uncertainty) => g.projectiles.throwPotion(owner, potion, dx, dy, dz, power, uncertainty),
       spit: (owner, x, y, z) => g.projectiles.spit(owner, x, y, z),
+      sitOnShoulder: (m) => self.sitOnShoulder(m),
       giveEffect: (t, e) => { if (t.isPlayer) { if (!sv().invulnerable) sv().effects.add(e); } else (t as Mob).effects.add(e); },
       inRain: (x, y, z, top) => g.weather.inRain(x, y, z, top),
       // Level.isBrightOutside: fifteen minus the darkening of the sky (night and weather) is at least eleven
@@ -183,7 +185,8 @@ export class Mobs {
   spawn(type: string, x: number, y: number, z: number, baby = false, yRot = Math.random() * 360, group?: Record<string, any>): Mob | null {
     const def = this.defs[type]; if (!def) return null;
     const m = this.make(def); m.setPos(x, y, z); m.setRot(yRot);
-    if (baby) m.age = -24000;
+    // (the kinds that are no AgeableMob, or that cannot be young like parrots, are always grown)
+    if (baby && def.ageable !== false) m.age = -24000;
     // Mob.finalizeSpawn
     def.equip?.(m);
     def.finalize?.(m, this.biomeAt(Math.floor(x), Math.floor(y), Math.floor(z)), group);
@@ -205,6 +208,12 @@ export class Mobs {
   private heightNoLeaves(x: number, z: number): number {
     const w = this.game.world, info = this.game.info;
     for (let y = w.topY(x, z); y >= MIN_Y; y--) { const s = w.getState(x, y, z); if (this.noLeaves[s] || (info.fluid[s] & 3)) return y + 1; }
+    return MIN_Y;
+  }
+  /** Heightmap MOTION_BLOCKING: the same, with leaves */
+  private heightMotionBlocking(x: number, z: number): number {
+    const w = this.game.world, info = this.game.info, b = this.game.blocks;
+    for (let y = w.topY(x, z); y >= MIN_Y; y--) { const s = w.getState(x, y, z); if (this.noLeaves[s] || (info.fluid[s] & 3) || (s !== 0 && info.isA(b.name(s), 'LeavesBlock'))) return y + 1; }
     return MIN_Y;
   }
   /** NaturalSpawner.isValidEmptySpawnBlock */
@@ -235,16 +244,16 @@ export class Mobs {
       for (let i = 0; i < count; i++) {
         let success = false;
         for (let attempts = 0; !success && attempts < 4; attempts++) {
-          // getTopNonCollidingPos with the ON_GROUND placement
-          let y = this.heightNoLeaves(x, z);
+          // getTopNonCollidingPos with the ON_GROUND placement (on top of the trees for the kinds that use MOTION_BLOCKING)
+          let y = md?.heightmap ? this.heightMotionBlocking(x, z) : this.heightNoLeaves(x, z);
           if (info.flags[w.getState(x, y - 1, z)] & F.PATH_LAND) y--;
           const below = w.getState(x, y - 1, z);
-          const ok = (info.flags[below] & F.VALID_SPAWN) !== 0 && this.emptySpawnBlock(w.getState(x, y, z)) && this.emptySpawnBlock(w.getState(x, y + 1, z));
+          const ok = this.validSpawnOn(md, below) && this.emptySpawnBlock(w.getState(x, y, z)) && this.emptySpawnBlock(w.getState(x, y + 1, z));
           if (ok) {
             const fx = Math.min(Math.max(x, xo + width), xo + 16 - width), fz = Math.min(Math.max(z, zo + width), zo + 16 - width), hw = width / 2;
             const box = [fx - hw, y, fz - hw, fx + hw, y + height, fz + hw];
-            // Animal.checkAnimalSpawnRules: grass below (the light is fine on the surface of a fresh chunk)
-            if (noCollision(w, g.blocks, info, box) && this.spawnable[w.getState(Math.floor(fx), y - 1, Math.floor(fz))]) {
+            // the spawn rules of the kind, else Animal.checkAnimalSpawnRules: grass below (the light is fine on the surface of a fresh chunk)
+            if (noCollision(w, g.blocks, info, box) && (md?.spawnRule ? this.spawnRuleOk(md, Math.floor(fx), y, Math.floor(fz)) : this.spawnable[w.getState(Math.floor(fx), y - 1, Math.floor(fz))])) {
               const yRot = random.nextFloat() * 360;
               // AgeableMob.finalizeSpawn: later members of a group are babies one time in twenty
               if (md) this.spawn(type, fx, y, fz, members > 0 && Math.random() <= (md.babyChance ?? 0.05), yRot, group);
@@ -264,8 +273,9 @@ export class Mobs {
     pl.x = p.x; pl.y = p.y; pl.z = p.z; pl.eyeY = p.y + p.eyeHeight; pl.yaw = p.yaw; pl.pitch = p.pitch; pl.alive = !sv.dead; pl.creative = sv.invulnerable;
     pl.lastHurtBy = sv.lastHurtBy && (sv.lastHurtBy as Mob).alive ? (sv.lastHurtBy as Mob) : null; pl.lastHurtByStamp = sv.lastHurtByStamp;
     pl.lastHurt = sv.lastHurtMob && (sv.lastHurtMob as Mob).alive ? (sv.lastHurtMob as Mob) : null; pl.lastHurtStamp = sv.lastHurtMobStamp;
-    pl.held = sv.inv.held?.id ?? null; pl.offhand = sv.inv.items[40]?.id ?? null; pl.head = sv.inv.items[39]?.id ?? null; pl.sneaking = p.crouching; pl.height = p.height; pl.moveX = p.xxa; pl.moveZ = p.zza; pl.sleeping = g.sleep.sleeping; pl.sleepTimer = g.sleep.counter;
+    pl.held = sv.inv.held?.id ?? null; pl.offhand = sv.inv.items[40]?.id ?? null; pl.head = sv.inv.items[39]?.id ?? null; pl.sneaking = p.crouching; pl.height = p.height; pl.moveX = p.xxa; pl.moveZ = p.zza; pl.sleeping = g.sleep.sleeping; pl.sleepTimer = g.sleep.counter; pl.flying = p.flying; pl.inWater = p.inWater;
     // (a sleeping player's box is 0.2 by 0.2: LivingEntity.SLEEPING_DIMENSIONS, so a cat can lie on the bed with it)
+    this.shoulderTick();
     const range = g.simulationDistance * 16, pb = g.sleep.sleeping ? [p.x - 0.1, p.y, p.z - 0.1, p.x + 0.1, p.y + 0.2, p.z + 0.1] : p.box();
     let removed = false;
     for (const m of this.list) {
@@ -413,7 +423,13 @@ export class Mobs {
     if (pl === 'any') return true;
     if (pl === 'water') return (info.fluid[w.getState(x, y, z)] & 3) === 1 && !(info.flags[w.getState(x, y + 1, z)] & F.CONDUCTOR);
     const below = w.getState(x, y - 1, z);
-    return (info.flags[below] & F.VALID_SPAWN) !== 0 && this.emptySpawnBlock(w.getState(x, y, z)) && this.emptySpawnBlock(w.getState(x, y + 1, z));
+    return this.validSpawnOn(md, below) && this.emptySpawnBlock(w.getState(x, y, z)) && this.emptySpawnBlock(w.getState(x, y + 1, z));
+  }
+  /** BlockState.isValidSpawn: a sturdy top for most kinds; leaves only for ocelots and parrots (Blocks.ocelotOrParrot) */
+  private validSpawnOn(md: MobDef | undefined, s: number): boolean {
+    const info = this.game.info;
+    if (info.flags[s] & F.VALID_SPAWN) return true;
+    return (md?.type === 'parrot' || md?.type === 'ocelot') && info.isA(this.game.blocks.name(s), 'LeavesBlock');
   }
   /** Monster.isDarkEnoughToSpawn: in a thunderstorm the sky counts as ten darker */
   darkEnough(x: number, y: number, z: number): boolean {
@@ -426,7 +442,7 @@ export class Mobs {
     const g = this.game, w = g.world, info = g.info, b = g.blocks;
     const below = w.getState(x, y - 1, z);
     const monster = () => this.darkEnough(x, y, z) && (info.flags[below] & F.VALID_SPAWN) !== 0;
-    const animal = () => { const l = w.getLight(x, y, z); return !!this.spawnable[below] && l >= 0 && Math.max(l >> 4, l & 15) > 8; };
+    const animal = () => { const l = w.getLight(x, y, z); return !!this.spawnable[below] && (l < 0 || Math.max(l >> 4, l & 15) > 8); };
     if (!md.spawnRule) return md.monster ? monster() : animal();
     const tags = g.worldgen.blockTags;
     return md.spawnRule({
@@ -704,9 +720,17 @@ export class Mobs {
     const egg = held ? g.itemData.get(held.id, 'entity_data')?.id : undefined;
     if (egg !== undefined) {
       if (String(egg).replace(/^minecraft:/, '') !== m.def.type || (m.def.monster && m.def.type !== 'zombie' && m.def.family !== 'zombie')) return false;
+      // Parrot.getBreedOffspring: parrots have no young
+      if (m instanceof Parrot) return false;
       const child = this.spawn(m.def.type, m.x, m.y, m.z, true, 0);
       if (child && !sv.creative) sv.consumeHeld();
       return !!child;
+    }
+    // Parrot.mobInteract: seeds to tame it, a cookie, sitting down
+    if (m instanceof Parrot) {
+      const r = m.interactWith(held?.id ?? null);
+      if (r === 'used' && !sv.creative) sv.consumeHeld();
+      return r !== null;
     }
     // Cat.mobInteract (collar, healing, taming, sitting) and Ocelot.mobInteract (trust); else breeding as for any animal
     if (m instanceof Cat || m instanceof Ocelot) {
@@ -730,12 +754,52 @@ export class Mobs {
   load(list: unknown) {
     this.list = [];
     if (!Array.isArray(list)) return;
-    for (const o of list as any[]) {
-      const def = this.defs[o.t]; if (!def || !Array.isArray(o.p)) continue;
-      const m = this.make(def); m.setPos(o.p[0], o.p[1], o.p[2]); m.setRot(o.r ?? 0); m.health = o.h ?? def.maxHealth; m.age = o.a ?? 0; m.data = o.d ?? {};
-      // what it carried; skeletons saved before they had bows get one
-      m.hand = typeof o.i === 'string' ? o.i : def.type === 'skeleton' && !('i' in o) ? 'bow' : null; m.fireTicks = o.f ?? 0; m.effects.load(o.e);
-      this.list.push(m);
+    for (const o of list as any[]) { const m = this.restore(o); if (m) this.list.push(m); }
+  }
+  /** a mob as it was saved (EntityType.create from its tag) */
+  private restore(o: any): Mob | null {
+    const def = this.defs[o?.t]; if (!def || !Array.isArray(o.p)) return null;
+    const m = this.make(def); m.setPos(o.p[0], o.p[1], o.p[2]); m.setRot(o.r ?? 0); m.health = o.h ?? def.maxHealth; m.age = o.a ?? 0; m.data = o.d ?? {};
+    // what it carried; skeletons saved before they had bows get one
+    m.hand = typeof o.i === 'string' ? o.i : def.type === 'skeleton' && !('i' in o) ? 'bow' : null; m.fireTicks = o.f ?? 0; m.effects.load(o.e);
+    return m;
+  }
+
+  // ---------------- parrots on the shoulders (ServerPlayer.setEntityOnShoulder, handleShoulderEntities, removeEntitiesOnShoulder)
+  /** setEntityOnShoulder: not while riding, off the ground or in water; the left shoulder first. The parrot is saved and leaves the world */
+  private sitOnShoulder(m: Mob): boolean {
+    const g = this.game, p = g.player, sv = g.survival, sh = sv.shoulder;
+    if (p.vehicle || !p.onGround || p.inWater) return false;
+    const i = !sh[0] ? 0 : !sh[1] ? 1 : -1; if (i < 0) return false;
+    sh[i as 0 | 1] = m.save(); sv.shoulderSince = g.gameTime; m.removed = true;
+    return true;
+  }
+  /** removeEntitiesOnShoulder: once they have sat for a second, the parrots hop off just above the player */
+  releaseShoulders() {
+    const g = this.game, sv = g.survival, sh = sv.shoulder, p = g.player;
+    if (!(sv.shoulderSince + 20 < g.gameTime)) return;
+    for (let i = 0; i < 2; i++) {
+      const o = sh[i]; sh[i] = null;
+      const m = o ? this.restore(o) : null; if (!m) continue;
+      m.setPos(p.x, p.y + Math.fround(0.7), p.z); this.list.push(m);
+    }
+  }
+  /** handleShoulderEntities: now and then a call or an imitation from each; a fall, water, flight or sleep sends them off */
+  private shoulderTick() {
+    const g = this.game, sv = g.survival, sh = sv.shoulder, p = g.player;
+    if (!sh || (!sh[0] && !sh[1])) return;
+    const r = { int: (n: number) => Math.floor(Math.random() * n), float: () => Math.fround(Math.random()) };
+    for (let i = 0; i < 2; i++) {
+      if (!sh[i] || sh[i].t !== 'parrot' || r.int(200) !== 0) continue;
+      if (!imitateNearby(this.world, r, p.box(), p.x, p.y, p.z)) { const s = parrotAmbient(r, this.world.difficulty() === 0); if (s) this.world.sound(s, p.x, p.y, p.z, 1, parrotPitch(r)); }
+    }
+    if (p.fallDistance > 0.5 || p.inWater || p.flying || g.sleep.sleeping) this.releaseShoulders();
+  }
+  /** LevelEventHandler.notifyNearbyEntities: the mobs within three blocks of a jukebox hear a song start or stop */
+  recordNearby(x: number, y: number, z: number, playing: boolean) {
+    for (const m of this.list) {
+      const b = m.box();
+      if (!m.removed && b[3] > x - 3 && b[0] < x + 4 && b[4] > y - 3 && b[1] < y + 4 && b[5] > z - 3 && b[2] < z + 4) (m as Parrot).setRecordPlayingNearby?.(x, y, z, playing);
     }
   }
 }

@@ -33,7 +33,9 @@ export interface PlayerRef extends Target { eyeY: number; width: number; height:
   /** the movement keys (Player.xxa and zza: left and forward, as one vector no longer than one) */
   moveX: number; moveZ: number;
   /** Player.isSleeping and getSleepTimer (100 after a night's sleep) */
-  sleeping: boolean; sleepTimer: number; }
+  sleeping: boolean; sleepTimer: number;
+  /** flying (creative), in water */
+  flying: boolean; inWater: boolean; }
 /** DamageSource: who is behind a blow and where it came from */
 export interface HurtSource {
   /** the living cause (DamageSource.getEntity) */
@@ -92,6 +94,8 @@ export interface MobWorld extends PathLevel {
   eject?(mob: Mob): void; riderFall?(dist: number): void;
   /** LlamaSpit from a mob toward a point */
   spit?(owner: Mob, x: number, y: number, z: number): void;
+  /** ServerPlayer.setEntityOnShoulder: the parrot leaves the world for a free shoulder */
+  sitOnShoulder?(m: Mob): boolean;
   /** a block tag holds the block of a state; a chest at a spot is open (ChestBlockEntity.getOpenCount) */
   blockTag(state: number, tag: string): boolean; chestOpen?(x: number, y: number, z: number): boolean;
   /** a structure of a structure tag stands at a spot; the moon's brightness tonight (1 at full moon); DyeColor.getMixedColor */
@@ -141,6 +145,8 @@ export interface MobDef {
   breedFamily?: string; childType?(a: Mob, b: Mob): string;
   /** AgeableMobGroupData.babySpawnChance (0.05 when unset); the height of the seat of a mob a player rides (passengerAttachments) */
   babyChance?: number; seat?: number;
+  /** Attributes.FLYING_SPEED */
+  flyingSpeed?: number;
   type: string; width: number; height: number; eye: number; babyWidth: number; babyHeight: number; babyEye: number;
   maxHealth: number; speed: number; stepHeight?: number; soundVolume?: number; fallImmune?: boolean; ambientInterval?: number;
   /** MobCategory: monsters despawn and count against their own cap */
@@ -182,6 +188,10 @@ export interface MobDef {
   waterAnimal?: boolean;
   /** not an AgeableMob: never spawns as a baby */
   ageable?: boolean;
+  /** TamableAnimal.canFlyToOwner: it may land on leaves when it jumps back to its owner (parrots) */
+  fliesToOwner?: boolean;
+  /** SpawnPlacements heightmap MOTION_BLOCKING: generated chunks start it on top of the trees (parrots, ocelots) */
+  heightmap?: 'motion_blocking';
   /** Mob.getMaxSpawnClusterSize (4 when unset); AbstractSchoolingFish: it schools */
   maxCluster?: number; school?: boolean;
   /** Mob.isMaxGroupSizeReached: no more of its spawn group after this one */
@@ -243,7 +253,7 @@ export class Mob implements PathMob, Target {
   }
   /** free per species state (chicken wings, sheep wool...) */
   data: Record<string, any> = {};
-  private moveDist = 0; private nextStep = 1; protected stuck: number[] | null = null;
+  private moveDist = 0; private nextStep = 1; protected flyDist = 0; protected stuck: number[] | null = null;
 
   constructor(public world: MobWorld, public def: MobDef) {
     this.health = def.maxHealth;
@@ -278,6 +288,8 @@ export class Mob implements PathMob, Target {
   get followRange(): number { return this.def.followRange ?? 16; }
   /** the movement speed attribute (baby zombies carry a modifier of one half on top) */
   get speedAttr(): number { const v = this.baseSpeed * this.effects.speedFactor(); return this.sprinting ? v * 1.3 : v; }
+  /** the FLYING_SPEED attribute */
+  get flyingSpeedAttr(): number { return this.def.flyingSpeed ?? f(0.4); }
   /** LivingEntity.setSprinting: thirty percent faster (SPEED_MODIFIER_SPRINTING) */
   sprinting = false;
   /** the base of the movement speed attribute */
@@ -400,11 +412,12 @@ export class Mob implements PathMob, Target {
       else if (this.onGround && name.endsWith('_bed') && this.vy < 0) this.vy = -this.vy * 0.66;
       else this.vy = 0;
     }
-    // step sounds (Entity.applyMovementEmissionAndPlaySound)
-    this.moveDist += Math.hypot(m[0], m[2]) * 0.6;
-    if (this.moveDist > this.nextStep) {
+    // step sounds (Entity.applyMovementEmissionAndPlaySound): a step on something, a wing beat over nothing
+    this.moveDist += Math.hypot(m[0], m[2]) * 0.6; this.flyDist += Math.hypot(m[0], m[1], m[2]) * 0.6;
+    const on = w.getState(Math.floor(this.x), Math.floor(this.y - 0.2), Math.floor(this.z));
+    if (w.info.flags[on] & F.AIR) this.processFlapping();
+    else if (this.moveDist > this.nextStep) {
       this.nextStep = Math.trunc(this.moveDist) + 1;
-      const on = w.getState(Math.floor(this.x), Math.floor(this.y - 0.2), Math.floor(this.z));
       // Entity.waterSwimSound: swimming makes a sound of its own
       if (!this.onGround && this.inWater && on !== 0 && !this.def.quiet) this.playSound(this.def.swimSound ?? 'entity.generic.swim', Math.min(1, Math.sqrt(this.vx * this.vx * 0.2 + this.vy * this.vy + this.vz * this.vz * 0.2) * 0.35), 1 + (this.rnd.float() - this.rnd.float()) * 0.4);
       else if (this.onGround && !this.inWater && on !== 0 && !this.def.quiet) this.playStepSound(on);
@@ -417,6 +430,8 @@ export class Mob implements PathMob, Target {
     const here = this.blockDataAt(Math.floor(this.x), Math.floor(this.y), Math.floor(this.z)).speed, sf = here === 1 ? this.blockDataAt(Math.floor(this.x), Math.floor(this.y - 0.500001), Math.floor(this.z)).speed : here;
     this.vx *= sf; this.vz *= sf;
   }
+  /** Entity.processFlappingMovement: the wing beats of the mobs that flap (parrots) */
+  protected processFlapping() {}
   /** Entity.playStepSound: the mob's own step sound, else the step sound of the block (creepers) */
   protected playStepSound(on: number) {
     const w = this.world;
@@ -453,7 +468,7 @@ export class Mob implements PathMob, Target {
   protected travel() {
     // a passenger goes where its vehicle goes
     if (this.vehicle) { this.vx = this.vy = this.vz = 0; this.fallDistance = 0; this.onGround = false; return; }
-    const w = this.world, G = 0.08;
+    const w = this.world, G = this.noGravity ? 0 : 0.08;
     if (this.inWater || this.inLava) {
       const falling = this.vy <= 0, oldY = this.y;
       this.moveRelative(f(0.02), this.xxa, this.yya, this.zza);
@@ -481,11 +496,16 @@ export class Mob implements PathMob, Target {
       else if (w.isLoaded(Math.floor(this.x), Math.floor(this.z))) { const slow = this.vy <= 0 && this.effects.has('slow_falling'); my -= slow ? Math.min(G, 0.01) : G; if (slow) this.fallDistance = 0; }
       else my = this.y > w.minY ? -0.1 : 0;
       const fr = f(bf * f(0.91));
-      this.vx *= fr; this.vy = my * f(0.98); this.vz *= fr;
+      // (a mob that moves the same way in every direction through the air slows down as much upwards: omnidirectionalAirMover)
+      this.vx *= fr; this.vy = my * (this.omniAir() ? f(0.91) : f(0.98)); this.vz *= fr;
     }
   }
   /** LivingEntity.getFlyingSpeed */
   protected flyingSpeed(): number { return f(0.02); }
+  /** Entity.omnidirectionalAirMover (parrots) */
+  protected omniAir(): boolean { return false; }
+  /** Entity.isNoGravity: a flying move control turns gravity off while it flies */
+  noGravity = false;
   protected fluidFall(g: number, falling: boolean) { if (falling && Math.abs(this.vy - 0.005) >= 0.003 && Math.abs(this.vy - g / 16) < 0.003) this.vy = -0.003; else this.vy -= g / 16; }
   protected containsLiquid(b: Box): boolean {
     const w = this.world;
@@ -590,7 +610,7 @@ export class Mob implements PathMob, Target {
       else if (this.eyeInWater) { d.inWater = (d.inWater ?? -1) + 1; if (d.inWater >= 600) d.convert = 300; }
       else d.inWater = -1;
     }
-    if (this.despawns() && this.checkDespawn()) return;
+    if (this.checkDespawn()) return;
     if (this.swingTime >= 0 && ++this.swingTime >= 6) this.swingTime = -1;
     // LivingEntity.baseTick: whoever hurt it is forgotten after five seconds, or when dead
     if (this.lastHurtByMob && (!this.lastHurtByMob.alive || this.tickCount - this.lastHurtByMobStamp > 100)) { this.lastHurtByMob = null; this.lastHurtByMobStamp = this.tickCount; }
@@ -641,7 +661,7 @@ export class Mob implements PathMob, Target {
     while (this.yBodyRot - this.yBodyRotO < -180) this.yBodyRotO -= 360; while (this.yBodyRot - this.yBodyRotO >= 180) this.yBodyRotO += 360;
     while (this.yHeadRot - this.yHeadRotO < -180) this.yHeadRotO -= 360; while (this.yHeadRot - this.yHeadRotO >= 180) this.yHeadRotO += 360;
     // walk animation (LivingEntity.calculateEntityAnimation)
-    if (this.alive) { const target = Math.min(Math.hypot(this.x - this.ox, this.z - this.oz) * 4, 1); this.walkSpeed += (target - this.walkSpeed) * 0.4; this.walkPos += this.walkSpeed; }
+    if (this.alive) { const target = Math.min(Math.hypot(this.x - this.ox, this.omniAir() ? this.y - this.oy : 0, this.z - this.oz) * 4, 1); this.walkSpeed += (target - this.walkSpeed) * 0.4; this.walkPos += this.walkSpeed; }
     else { this.walkSpeed = this.walkSpeedO = 0; }
   }
   /** the MobCategory: the default is monster or creature */
@@ -650,10 +670,13 @@ export class Mob implements PathMob, Target {
   despawns(): boolean { return this.category !== 'creature' && !this.data.persistent && !(this.def.type === 'zombie_villager' && this.data.convert !== undefined); }
   /** MobCategory.getDespawnDistance */
   despawnDistance(): number { return this.category === 'water_ambient' ? 64 : 128; }
-  /** Mob.checkDespawn: beyond the despawn distance it vanishes at once, beyond 32 blocks by chance once it has been idle a while */
+  /**
+   * Mob.checkDespawn (every mob, every tick): beyond the despawn distance one that may despawn vanishes at once, beyond 32 blocks
+   * by chance once it has been idle a while; within 32 blocks of the player any mob counts as busy (it keeps strolling about)
+   */
   protected checkDespawn(): boolean {
-    const p = this.world.player, d = this.distSq(p.x, p.y, p.z), far = this.despawnDistance();
-    if (d > far * far || (this.noActionTime > 600 && this.rnd.int(800) === 0 && d > 32 * 32)) { this.removed = true; return true; }
+    const p = this.world.player, d = this.distSq(p.x, p.y, p.z), far = this.despawnDistance(), may = this.despawns();
+    if (may && (d > far * far || (this.noActionTime > 600 && this.rnd.int(800) === 0 && d > 32 * 32))) { this.removed = true; return true; }
     if (d < 32 * 32) this.noActionTime = 0;
     return false;
   }

@@ -4,6 +4,7 @@ import type { Game } from './game';
 import { lightWord, type DynBatch } from './dynamic';
 import { EntityBatches, NO_CULL, OV_HURT, OV_NONE, type ModelPart, type Sink } from './geom';
 import { Pose } from './pose';
+import { parrotPose, parrotTexture } from './mobanim';
 
 const RAD = Math.PI / 180;
 const wrap = (v: number) => { let d = v % 360; if (d >= 180) d -= 360; if (d < -180) d += 360; return d; };
@@ -143,6 +144,14 @@ export class Avatar {
     };
     if (main) held(root.child('right_arm'), main.id, false, 0);
     if (off) held(root.child('left_arm'), off.id, true, 1);
+    // ParrotOnShoulderLayer: the parrots on the shoulders, with the player's walk and the turn of the head
+    if (M.has('parrot#main')) for (let i = 0; i < 2; i++) {
+      const o = sv.shoulder[i]; if (!o || o.t !== 'parrot') continue;
+      const pr = M.get('parrot#main'); pr.resetAll(); parrotPose(pr, 'shoulder', 0, pos, speed, age, headYaw, xRot);
+      P.push(); P.translate(i === 0 ? 0.4 : -0.4, crouch ? -1.3 : -1.5, 0);
+      s.batch = out.get(parrotTexture(o.d?.variant), NO_CULL, OV_NONE); s.light = lw; s.r = s.g = s.b = s.a = 1;
+      pr.render(P, s); P.pop();
+    }
   }
   /** HumanoidModel.setupSwimAnimation; `swingArm` is 0 right, 1 left, -1 none */
   private swimAnim(head: ModelPart, ra: ModelPart, la: ModelPart, rl: ModelPart, ll: ModelPart, pos: number, swim: number, swingArm: number, using: boolean) {

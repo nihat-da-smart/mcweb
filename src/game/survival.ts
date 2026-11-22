@@ -134,7 +134,7 @@ export class Survival {
     this.hurtTime = 0; this.invulnerableTime = 0; this.lastHurt = 0; this.dead = false; this.deathTime = 0; this.fireTicks = 0;
     this.attackTicker = 0; this.cooldowns.clear(); this.hurtDir = 0; this.wornKnown = false;
   }
-  setMode(m: GameMode) { if (m !== this.mode) this.previousMode = this.mode; this.mode = m; this.applyMode(); }
+  setMode(m: GameMode) { if (m !== this.mode) this.previousMode = this.mode; this.mode = m; this.applyMode(); if (m === 'spectator') this.game.mobs?.releaseShoulders?.(); }
   /** GameType.updatePlayerAbilities */
   private applyMode() {
     const p = this.game.player; if (!p) return;
@@ -149,8 +149,10 @@ export class Survival {
     const it = this.inv.items, sel = this.inv.selected, off = it[40];
     it[40] = it[sel]; it[sel] = off; this.stopUse();
   }
+  /** ServerPlayer.shoulderEntityLeft and shoulderEntityRight: the saved parrots on the shoulders, and when the last one sat down */
+  shoulder: [any, any] = [null, null]; shoulderSince = 0;
   save(): unknown {
-    return { eff: this.effects.save(), abs: this.absorption || undefined, rest: this.timeSinceRest, mode: this.mode, prev: this.previousMode ?? undefined, inv: this.inv.toJSON(), sel: this.inv.selected, health: this.health, food: this.food, sat: this.saturation, exh: this.exhaustion, air: this.air, fire: this.fireTicks,
+    return { sh: this.shoulder[0] || this.shoulder[1] ? this.shoulder : undefined, eff: this.effects.save(), abs: this.absorption || undefined, rest: this.timeSinceRest, mode: this.mode, prev: this.previousMode ?? undefined, inv: this.inv.toJSON(), sel: this.inv.selected, health: this.health, food: this.food, sat: this.saturation, exh: this.exhaustion, air: this.air, fire: this.fireTicks,
       xp: [this.xpLevel, this.xpProgress, this.xpTotal], items: this.entities.save(), dead: this.dead, ender: this.enderItems.some((i) => i) ? this.enderItems : undefined };
   }
   load(o: any) {
@@ -162,6 +164,7 @@ export class Survival {
     this.health = o.health ?? 20; this.food = o.food ?? 20; this.saturation = o.sat ?? 5; this.exhaustion = o.exh ?? 0; this.air = o.air ?? 300; this.fireTicks = o.fire ?? 0;
     if (Array.isArray(o.xp)) [this.xpLevel, this.xpProgress, this.xpTotal] = o.xp;
     this.entities.load(o.items);
+    this.shoulder = Array.isArray(o.sh) ? [o.sh[0] ?? null, o.sh[1] ?? null] : [null, null];
     if (Array.isArray(o.ender)) for (let i = 0; i < 27; i++) this.enderItems[i] = o.ender[i] ?? null;
     if (o.dead || this.health <= 0) { this.reset(); }
     this.applyMode();
@@ -348,8 +351,10 @@ export class Survival {
     // Player.isInvulnerableTo: the game rules that switch off drowning, falling and fire damage
     if ((type === 'drown' && !rules.drowningDamage) || (type === 'fall' && !rules.fallDamage) || (IS_FIRE.has(type) && !rules.fireDamage)) return false;
     // LivingEntity.hurtServer: fire resistance
-    if (IS_FIRE.has(type) && this.effects.has('fire_resistance')) return false;
     const immune = this.invulnerable && !BYPASSES_INVULNERABILITY.has(type);
+    // Player.hurtServer: anything that may hurt sends the parrots off the shoulders (not in creative, not once dying)
+    if (!immune && !this.dead && this.health > 0) g.mobs?.releaseShoulders?.();
+    if (IS_FIRE.has(type) && this.effects.has('fire_resistance')) return false;
     // whatever hurts a sleeper wakes them
     if (g.sleep.sleeping && amount > 0 && !immune) g.sleep.stop(true);
     if (immune || this.dead || this.health <= 0 || !(amount > 0)) return false;
@@ -404,7 +409,7 @@ export class Survival {
   }
   private die(type: string, src: HurtSource | null = null) {
     const g = this.game, p = g.player;
-    this.dead = true; this.deathTime = 0; this.stopDestroy(); this.stopUse(); this.timeSinceRest = 0;
+    this.dead = true; this.deathTime = 0; this.stopDestroy(); this.stopUse(); this.timeSinceRest = 0; g.mobs?.releaseShoulders?.();
     // DamageSource.getLocalizedDeathMessage: the victim, and whoever is behind the damage
     const by = src?.by, killer = by ? (by.isPlayer ? 'Player' : g.uiAssets.tr('entity.minecraft.' + (by as Mob).def.type)) : '';
     this.deathMessage = (type === 'mob' || type === 'arrow') && !killer ? g.uiAssets.tr('death.attack.generic', 'Player') : g.uiAssets.tr(DEATH[type] ?? DEATH.generic, 'Player', killer);

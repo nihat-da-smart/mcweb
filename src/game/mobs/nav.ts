@@ -1,8 +1,8 @@
 // Navigation and controls of a walking mob: GroundPathNavigation (with PathNavigation), MoveControl, LookControl,
 // BodyRotationControl.
-import { F } from '../../shared/stateinfo';
+import { F, type StateInfo } from '../../shared/stateinfo';
 import { Mob, wrapDegrees, rotateIfNecessary } from './entity';
-import { Path, PathFinder, WalkNodeEvaluator, SwimNodeEvaluator, PT, floorLevel, pathTypeAt } from './path';
+import { Path, PathFinder, WalkNodeEvaluator, SwimNodeEvaluator, FlyNodeEvaluator, PT, floorLevel, pathTypeAt } from './path';
 import { noCollision, clearLine } from './physics';
 
 const f = Math.fround, RAD = 180 / f(Math.PI);
@@ -21,6 +21,8 @@ export class GroundNavigation {
   amphibious = false;
   /** WaterBoundPathNavigation (fish, squid, dolphins): paths through the water only, from the middle of the body */
   water = false; private breaching = false;
+  /** FlyingPathNavigation (parrots): paths through the air, followed from where the mob is */
+  flying = false;
   constructor(private mob: Mob) {
     const w = mob.world;
     this.evaluator = new WalkNodeEvaluator(w.info, w.types, (b) => noCollision(w, w.blocks, w.info, b));
@@ -28,13 +30,20 @@ export class GroundNavigation {
   }
   set canFloat(v: boolean) { this.evaluator.canFloat = v; }
   get canFloat(): boolean { return this.evaluator.canFloat; }
+  /** FlyingPathNavigation.createPathFinder: flying nodes */
+  setFlying() {
+    const w = this.mob.world, canFloat = this.evaluator.canFloat;
+    this.flying = true;
+    this.evaluator = new FlyNodeEvaluator(w.info, w.types, (b) => noCollision(w, w.blocks, w.info, b)); this.evaluator.canFloat = canFloat; this.evaluator.canOpenDoors = false;
+    this.finder = new PathFinder(this.evaluator, Math.floor(this.followRange * 16));
+  }
   /** WaterBoundPathNavigation.createPathFinder: swimming nodes, through the surface for a dolphin */
   setWater(allowBreaching: boolean) {
     const w = this.mob.world;
     this.water = true; this.breaching = allowBreaching;
     this.finder = new PathFinder(new SwimNodeEvaluator(w.info, allowBreaching), Math.floor(this.followRange * 16));
   }
-  private canUpdatePath(): boolean { return this.water ? this.breaching || this.mob.inWater || this.mob.inLava : this.amphibious || this.mob.onGround || this.mob.inWater || this.mob.inLava; }
+  private canUpdatePath(): boolean { if (this.flying) return (this.canFloat && (this.mob.inWater || this.mob.inLava)) || !this.mob.vehicle; return this.water ? this.breaching || this.mob.inWater || this.mob.inLava : this.amphibious || this.mob.onGround || this.mob.inWater || this.mob.inLava; }
   isDone(): boolean { return !this.path || this.path.isDone(); }
   /** Drowned.closeToNextPos: the end of the path is within a distance */
   closeToTarget(d: number): boolean { const p = this.path; if (!p) return false; const t = p.target; return this.mob.distSq(t[0], t[1], t[2]) < d; }
@@ -67,7 +76,7 @@ export class GroundNavigation {
     const m = this.mob, w = m.world;
     x = Math.floor(x); y = Math.floor(y); z = Math.floor(z);
     if (!w.isLoaded(x, z)) return null;
-    if (!this.water) y = this.surfacePos(x, y, z);
+    if (!this.water && !this.flying) y = this.surfacePos(x, y, z);
     if (m.y < w.minY || !this.canUpdatePath()) return null;
     if (this.path && !this.path.isDone() && this.target && this.target[0] === x && this.target[1] === y && this.target[2] === z) return this.path;
     const maxLen = Math.max(this.followRange, 16);
@@ -84,7 +93,7 @@ export class GroundNavigation {
     this.trimPath();
     if (this.path!.count <= 0) return false;
     this.speedModifier = speed;
-    this.lastStuckCheck = this.tickN; this.lastStuckPos = [this.mob.x, this.surfaceY(), this.mob.z];
+    this.lastStuckCheck = this.tickN; this.lastStuckPos = [this.mob.x, this.flying ? this.mob.y : this.surfaceY(), this.mob.z];
     return true;
   }
   /** GroundPathNavigation.trimPath: a mob that shuns the sun and stands in the shade goes no further than the last shaded node */
@@ -101,11 +110,13 @@ export class GroundNavigation {
     if (this.isDone()) return;
     if (this.canUpdatePath()) this.follow();
     else if (this.path && !this.path.isDone()) {
-      const p = this.path.nextEntityPos(m.width), my = this.surfaceY();
-      if (my > p[1] && !m.onGround && Math.floor(m.x) === Math.floor(p[0]) && Math.floor(m.z) === Math.floor(p[2])) this.path.advance();
+      const p = this.path.nextEntityPos(m.width);
+      if (this.flying) { if (Math.floor(m.x) === Math.floor(p[0]) && Math.floor(m.y) === Math.floor(p[1]) && Math.floor(m.z) === Math.floor(p[2])) this.path.advance(); }
+      else { const my = this.surfaceY(); if (my > p[1] && !m.onGround && Math.floor(m.x) === Math.floor(p[0]) && Math.floor(m.z) === Math.floor(p[2])) this.path.advance(); }
     }
     if (this.isDone()) return;
     const t = this.path!.nextEntityPos(m.width), w = m.world, bx = Math.floor(t[0]), by = Math.floor(t[1]), bz = Math.floor(t[2]);
+    if (this.flying) { m.moveCtl.setWanted(t[0], t[1], t[2], this.speedModifier); return; }
     // getGroundY
     const gy = this.water || this.amphibious || w.info.flags[w.getState(bx, by - 1, bz)] & F.AIR ? t[1] : floorLevel(w, w.info, bx, by, bz);
     m.moveCtl.setWanted(t[0], gy, t[2], this.speedModifier);
@@ -117,7 +128,7 @@ export class GroundNavigation {
   }
   /** PathNavigation.followThePath */
   private follow() {
-    const m = this.mob, path = this.path!, pos = [m.x, this.amphibious || this.water ? m.y + m.height * 0.5 : this.surfaceY(), m.z];
+    const m = this.mob, path = this.path!, pos = [m.x, this.flying ? m.y : this.amphibious || this.water ? m.y + m.height * 0.5 : this.surfaceY(), m.z];
     this.maxDist = m.width > 0.75 ? m.width / 2 : 0.75 - m.width / 2;
     const n = path.nextNode;
     const xd = Math.abs(m.x - (n.x + 0.5)), yd = Math.abs(m.y - n.y), zd = Math.abs(m.z - (n.z + 0.5));
@@ -132,7 +143,8 @@ export class GroundNavigation {
     const c = path.nextNode, cur = [c.x + 0.5, c.y, c.z + 0.5];
     if (Math.hypot(pos[0] - cur[0], pos[1] - cur[1], pos[2] - cur[2]) >= 2) return false;
     // PathNavigation.canMoveDirectly (amphibious, in a liquid): a clear way to the node after
-    if (this.water || (this.amphibious && (this.mob.inWater || this.mob.inLava))) {
+    // (FlyingPathNavigation.canMoveDirectly: a clear way at half its height)
+    if (this.water || this.flying || (this.amphibious && (this.mob.inWater || this.mob.inLava))) {
       const e = path.entityPosAt(this.mob.width, path.nextNodeIndex), w = this.mob.world;
       if (clearLine(w, w.info, pos[0], pos[1], pos[2], e[0], e[1] + this.mob.height * 0.5, e[2])) return true;
     }
@@ -165,7 +177,7 @@ export class GroundNavigation {
   }
   private resetTimeout() { this.timeoutNode = null; this.timeoutTimer = 0; this.timeoutLimit = 0; this.stuck = false; }
   /** PathNavigation.isStableDestination */
-  stableDestination(x: number, y: number, z: number): boolean { const w = this.mob.world; return this.water ? !(w.info.flags[w.getState(x, y, z)] & F.SOLID_RENDER) : (w.info.flags[w.getState(x, y - 1, z)] & F.SOLID_RENDER) !== 0; }
+  stableDestination(x: number, y: number, z: number): boolean { const w = this.mob.world; if (this.flying) return standOn(w.info, w.getState(x, y, z)); return this.water ? !(w.info.flags[w.getState(x, y, z)] & F.SOLID_RENDER) : (w.info.flags[w.getState(x, y - 1, z)] & F.SOLID_RENDER) !== 0; }
 }
 
 const WAIT = 0, MOVE_TO = 1, STRAFE = 2, JUMPING = 3;
@@ -209,10 +221,47 @@ export class MoveControl {
       if (m.onGround || m.inWater || m.inLava) this.op = WAIT;
     } else m.zza = 0;
   }
-  private rotlerp(a: number, b: number, max: number): number {
+  protected rotlerp(a: number, b: number, max: number): number {
     let d = wrapDegrees(b - a); if (d > max) d = max; if (d < -max) d = -max;
     let r = a + d; if (r < 0) r += 360; else if (r > 360) r -= 360;
     return r;
+  }
+}
+/**
+ * FlyingMoveControl (parrots): toward the wanted spot it turns (up to maxTurn degrees of pitch a tick), gravity off, at
+ * its flying speed in the air and its walking speed on the ground; with nothing to do gravity comes back unless it hovers
+ */
+/** BlockState.entityCanStandOn: the top of the collision shape covers the whole face (worked out once per state) */
+const standCache = new WeakMap<StateInfo, Int8Array>();
+export function standOn(info: StateInfo, s: number): boolean {
+  let c = standCache.get(info); if (!c) standCache.set(info, c = new Int8Array(info.count));
+  if (c[s] === 0) {
+    const boxes = info.shapes[info.collision[s]], cells = new Uint8Array(256);
+    for (let i = 0; boxes && i + 5 < boxes.length; i += 6) {
+      if (boxes[i + 4] < 1 - 1e-7) continue;
+      for (let x = Math.max(0, Math.round(boxes[i] * 16)); x < Math.min(16, Math.round(boxes[i + 3] * 16)); x++) for (let z = Math.max(0, Math.round(boxes[i + 2] * 16)); z < Math.min(16, Math.round(boxes[i + 5] * 16)); z++) cells[x * 16 + z] = 1;
+    }
+    c[s] = cells.every((v) => v === 1) ? 1 : -1;
+  }
+  return c[s] === 1;
+}
+export class FlyingMoveControl extends MoveControl {
+  constructor(mob: Mob, private maxTurn: number, private hovers: boolean) { super(mob); }
+  tick() {
+    const m = this.mob, f = Math.fround;
+    if (this.op === MOVE_TO) {
+      this.op = WAIT; m.noGravity = true;
+      const xd = this.wx - m.x, yd = this.wy - m.y, zd = this.wz - m.z;
+      if (xd * xd + yd * yd + zd * zd < f(2.5000003e-7)) { m.yya = 0; m.zza = 0; return; }
+      m.yRot = this.rotlerp(m.yRot, f(f((Math.atan2(zd, xd) * 180) / Math.PI) - 90), 90);
+      const speed = f(this.speedMod * (m.onGround ? m.speedAttr : m.flyingSpeedAttr));
+      m.setSpeed(speed);
+      const sd = Math.sqrt(xd * xd + zd * zd);
+      if (Math.abs(yd) > f(1.0e-5) || Math.abs(sd) > f(1.0e-5)) { m.xRot = this.rotlerp(m.xRot, f(-((Math.atan2(yd, sd) * 180) / Math.PI)), this.maxTurn); m.yya = yd > 0 ? speed : -speed; }
+    } else {
+      if (!this.hovers) m.noGravity = false;
+      m.yya = 0; m.zza = 0;
+    }
   }
 }
 
