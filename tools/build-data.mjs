@@ -64,6 +64,9 @@ const resolveEntity = (n, seen = new Set()) => {
   return (entityTags[n] = list);
 };
 for (const n in rawEntityTags) resolveEntity(n);
-const out = { itemTags, entityTags, loot, predicates, recipes, transformers, numbers };
+// jukebox songs: the sound, how long it plays and what a comparator reads from the jukebox
+const jukeboxSongs = {};
+for (const n of files('jukebox_song')) { const j = read(path.join(root, 'jukebox_song', n + '.json')); jukeboxSongs[n] = { sound: short(typeof j.sound_event === 'string' ? j.sound_event : j.sound_event?.sound_id ?? ''), length: j.length_in_seconds ?? 0, comparator: j.comparator_output ?? 0, name: j.description?.translate ?? '' }; }
+const out = { itemTags, entityTags, loot, predicates, recipes, transformers, numbers, jukeboxSongs };
 fs.writeFileSync(path.join(pub, 'gamedata.json'), JSON.stringify(out));
 console.log(`gamedata: ${Object.keys(itemTags).length} item tags, ${Object.keys(loot).length} loot tables, ${Object.keys(transformers).length} block transformers, ${Object.keys(predicates).length} predicates, ${Object.keys(recipes).length} recipes, ${(fs.statSync(path.join(pub, 'gamedata.json')).size / 1024).toFixed(0)} KB`);

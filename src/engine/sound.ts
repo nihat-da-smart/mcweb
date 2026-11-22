@@ -1,6 +1,7 @@
 // Sound playback with the game's sound events (sounds.json): weighted variants, event references,
 // distance attenuation and music scheduling (MusicManager).
 type Entry = [string, number, number, number, number, number, number]; // name, volume, pitch, weight, stream, isEvent, attenuation
+interface Rec { a: HTMLAudioElement; x: number; y: number; z: number; volume: number; gain: GainNode | null; pan: StereoPannerNode | null; }
 export class Sounds {
   private ctx: AudioContext | null = null; private defs: Record<string, Entry[]> = {}; private buffers = new Map<string, Promise<AudioBuffer | null>>();
   private master!: GainNode; available = false; masterVolume = 1; musicVolume = 1;
@@ -73,4 +74,35 @@ export class Sounds {
     }
   }
   stopMusic() { this.music?.pause(); this.music = null; }
+  // ---------------- jukeboxes: streams that belong to a place and can be stopped (LevelEvent 1010 and 1011)
+  private records = new Map<string, Rec>();
+  /** where a record is heard from: SimpleSoundInstance.forJukeboxSong plays at volume 4, so it carries 64 blocks and fades evenly */
+  private placeRecord(r: Rec) {
+    const dx = r.x - this.listener.x, dy = r.y - this.listener.y, dz = r.z - this.listener.z, d = Math.hypot(dx, dy, dz);
+    const vol = Math.min(1, r.volume * 4) * Math.max(0, 1 - d / 64) * this.masterVolume;
+    let pan = 0;
+    if (d > 0.3) { const yr = (this.listener.yaw * Math.PI) / 180, rx = -Math.cos(yr), rz = -Math.sin(yr); pan = Math.max(-1, Math.min(1, (dx * rx + dz * rz) / d)); }
+    if (r.gain && r.pan) { r.gain.gain.value = vol; r.pan.pan.value = pan; } else r.a.volume = Math.min(1, vol);
+  }
+  playRecord(key: string, event: string, pos: [number, number, number]) {
+    this.stopRecord(key);
+    if (!this.available) return; this.ensure();
+    const s = this.pick(event); if (!s) return;
+    this.log.push(event); if (this.log.length > 32) this.log.shift();
+    const a = new Audio(`sounds/${s.name}.ogg`), r: Rec = { a, x: pos[0], y: pos[1], z: pos[2], volume: s.volume, gain: null, pan: null };
+    // through the audio graph when there is one, so the record is heard from its side
+    const ctx = this.ctx;
+    if (ctx && ctx.state === 'running') {
+      try { const src = ctx.createMediaElementSource(a); r.gain = ctx.createGain(); r.pan = ctx.createStereoPanner(); src.connect(r.gain); r.gain.connect(r.pan); r.pan.connect(this.master); } catch { r.gain = r.pan = null; }
+    }
+    this.placeRecord(r);
+    a.onended = a.onerror = () => { if (this.records.get(key) === r) this.records.delete(key); };
+    this.records.set(key, r); void a.play().catch(() => {});
+  }
+  stopRecord(key: string) { const r = this.records.get(key); if (r) { r.a.pause(); this.records.delete(key); } }
+  stopRecords() { for (const r of this.records.values()) r.a.pause(); this.records.clear(); }
+  /** the listener moved: jukeboxes fade with the distance */
+  tickRecords() { for (const r of this.records.values()) this.placeRecord(r); }
+  /** the places where a record plays (tests) */
+  get playingRecords(): string[] { return [...this.records.keys()]; }
 }

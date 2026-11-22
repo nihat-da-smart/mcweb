@@ -240,6 +240,8 @@ export class RandomTicks {
     const byClass: Record<string, Fn> = {
       LeavesBlock: (s, x, y, z) => { if (b.get(s, 'persistent') === 'false' && b.get(s, 'distance') === '7') sim.setBlock(x, y, z, sim.legacyBlock(info.fluid[s]), 3); },
       SpreadingSnowyBlock: spreading,
+      // RedStoneOreBlock: the glow of ore that was touched goes out
+      RedStoneOreBlock: (s, x, y, z) => { if (b.get(s, 'lit') === 'true') sim.setBlock(x, y, z, b.with(s, 'lit', 'false'), 3); },
       BeetrootBlock: (s, x, y, z) => { if (r.nextIntB(3) !== 0) crop(s, x, y, z); },
       // the torchflower crop has two stages and turns into the flower at age 2
       TorchflowerCropBlock: (s, x, y, z) => {

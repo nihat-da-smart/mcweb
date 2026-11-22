@@ -1,6 +1,7 @@
 // The entities of the world that are neither mobs nor dropped items: arrows (AbstractArrow with Projectile) and primed
 // TNT (PrimedTnt). They move, hit and go off here; who gets hurt and how is the business of the mobs and the player.
 import type { Game } from '../engine/game';
+import { limitPistonMovement, type Pushed } from './pistonpush';
 import { F } from '../shared/stateinfo';
 import type { HurtSource, Mob, Target } from './mobs/entity';
 import { clipBox, clipLine, noCollision } from './mobs/physics';
@@ -115,7 +116,7 @@ export class Projectiles {
     if (hits.length) { a.x = hits[0].x; a.y = hits[0].y; a.z = hits[0].z; } else { a.x = tx; a.y = ty; a.z = tz; }
     // Entity.applyEffectsFromBlocks: fire and lava on the way set it alight
     this.ignite(a, px, py, pz);
-    if (!hits.length) { if (hit) this.onHitBlock(a, hit.bx, hit.by, hit.bz, hit.state); }
+    if (!hits.length) { if (hit) this.onHitBlock(a, hit.bx, hit.by, hit.bz, hit.state, hit.x, hit.y, hit.z, hit.face); }
     else for (const h of hits) { this.onHitEntity(a, h.t); if (a.dead) break; }
     if (a.dead) return;
     if (fluid !== 1) { a.vx *= f(0.99); a.vy *= f(0.99); a.vz *= f(0.99); }
@@ -196,9 +197,11 @@ export class Projectiles {
     if (a.vx * a.vx + a.vy * a.vy + a.vz * a.vz < 1.0e-7) { if (a.pickup === 1) sv.entities.spawn(a.x, a.y + 0.1, a.z, { id: a.item, count: 1 }); a.dead = true; }
   }
   /** AbstractArrow.onHitBlock: the arrow sticks a little short of the block, quivering */
-  private onHitBlock(a: Arrow, bx: number, by: number, bz: number, state: number) {
+  private onHitBlock(a: Arrow, bx: number, by: number, bz: number, state: number, hx = a.x, hy = a.y, hz = a.z, face = 1) {
     const g = this.game;
     a.lastState = state;
+    // TargetBlock.onProjectileHit: a signal that says how close to the middle the arrow landed
+    if (g.blocks.name(state) === 'target') g.sim.redstone.targetHit(bx, by, bz, hx, hy, hz, face, true);
     // TntBlock.onProjectileHit: a burning arrow lights it (a mob's arrow only where mobs may change the world)
     if (a.fireTicks > 0 && g.blocks.name(state) === 'tnt' && (a.owner === null || a.owner === 'player' || g.rules.mobGriefing) && this.prime(bx, by, bz, a.owner)) g.sim.setBlock(bx, by, bz, 0, 3);
     const back = f(0.05);
@@ -233,6 +236,25 @@ export class Projectiles {
     this.tnt.push({ id: this.nextId++, x, y: by, z, ox: x, oy: by, oz: z, vx: -Math.sin(rot) * 0.02, vy: f(0.2), vz: -Math.cos(rot) * 0.02, fuse, owner, onGround: false, dead: false });
     if (sound) g.sounds.play('entity.tnt.primed', 1, 1, [x, by, z]);
     return true;
+  }
+  /** primed TNT as a piston sees it (Entity.move with MoverType.PISTON): this is what makes a TNT cannon aim */
+  *pushed(): Iterable<Pushed> {
+    const sim = this.game.sim, W = 0.49, box = (t: PrimedTnt) => [t.x - W, t.y, t.z - W, t.x + W, t.y + 0.98, t.z + W];
+    for (const t of this.tnt) {
+      if (t.dead) continue;
+      yield {
+        get x() { return t.x; }, get y() { return t.y; }, get z() { return t.z; }, get onGround() { return t.onGround; },
+        box: () => box(t),
+        pistonMove: (axis, amount, gameTime) => {
+          amount = limitPistonMovement(t as PrimedTnt & { pistonDeltas?: number[]; pistonTime?: number }, axis, amount, gameTime); if (amount === 0) return;
+          const mv = [0, 0, 0]; mv[axis] = amount;
+          const m = sim.collideBox(box(t), mv[0], mv[1], mv[2]);
+          t.x += m[0]; t.y += m[1]; t.z += m[2];
+          t.onGround = m[1] !== mv[1] && mv[1] < 0;
+        },
+        setVel: (axis, v) => { if (axis === 0) t.vx = v; else if (axis === 1) t.vy = v; else t.vz = v; },
+      };
+    }
   }
   private tickTnt(t: PrimedTnt) {
     const g = this.game, W = 0.49;

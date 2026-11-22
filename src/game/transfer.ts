@@ -21,7 +21,8 @@ interface Cont {
   /** the slots a hopper may use through a face (null: no face, as when an item falls in) */
   slots(face: number | null): number[];
   canPlace(i: number, s: ItemStack): boolean;
-  canTake(i: number, s: ItemStack, face: number): boolean;
+  /** `into`: the container that wants the item */
+  canTake(i: number, s: ItemStack, face: number, into: Cont): boolean;
   changed(): void;
   /** the hopper behind this view, if it is one */
   hopper: BlockEntity | null;
@@ -42,6 +43,16 @@ export class Transfer {
   containerAt(x: number, y: number, z: number, ignoreBlocked = true): Cont | null {
     const g = this.game, b = g.blocks, bes = this.bes, s = g.world.getState(x, y, z), kind = bes.kindOf(s); if (!kind) return null;
     const name = b.name(s), first = bes.ensure(x, y, z); if (!first) return null;
+    if (kind[0] === 'daylight') return null;
+    if (kind[0] === 'jukebox') {
+      // JukeboxBlockEntity (ContainerSingleItem): one disc; it comes out only for someone with an empty slot to take it
+      return {
+        size: 1, get: () => first.items![0], set: (_i, st) => bes.jukeboxSet(first, st), slots: () => this.flatSlots(1),
+        canPlace: (_i, st) => !!bes.songOf(st) && !first.items![0],
+        canTake: (_i, _st, _face, into) => { for (let k = 0; k < into.size; k++) if (!into.get(k)) return true; return false; },
+        changed: () => bes.changed(first), hopper: null,
+      };
+    }
     const parts: BlockEntity[] = [first];
     if (g.info.isA(name, 'ChestBlock')) {
       if (!ignoreBlocked && this.chestBlocked(x, y, z)) return null;
@@ -131,7 +142,7 @@ export class Transfer {
     const g = this.game, items = g.survival.items, from = this.containerAt(h.x, h.y + 1, h.z), self = this.self(h);
     if (from) {
       for (const i of from.slots(DOWN)) {
-        const st = from.get(i); if (!st || !from.canTake(i, st, DOWN)) continue;
+        const st = from.get(i); if (!st || !from.canTake(i, st, DOWN, self)) continue;
         const one = items.copy(st, 1);
         this.addItem(from, self, one, null);
         if (one.count === 0) { if (--st.count <= 0) from.set(i, null); from.changed(); return true; }

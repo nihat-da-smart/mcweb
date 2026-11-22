@@ -2,7 +2,7 @@
 // item pickup, damage and death. One instance lives for the page; per world state is reset by attach().
 import type { Game, Hit } from '../engine/game';
 import { F } from '../shared/stateinfo';
-import { EV_DROPS, EV_MENU, EV_BE_REMOVED, EV_BELL, EV_BED } from '../sim/sim';
+import { EV_DROPS, EV_MENU, EV_BE_REMOVED, EV_BELL, EV_BED, EV_SPARKLE } from '../sim/sim';
 import { BlockEntities } from './blockentity';
 import { Transfer } from './transfer';
 import { Inventory, Items, type GameData, type ItemStack } from './items';
@@ -506,6 +506,14 @@ export class Survival {
     else if (type === EV_BE_REMOVED) this.blockEntities.removed(x, y, z);
     else if (type === EV_BED) this.game.sleep.use(x, y, z, data);
     else if (type === EV_BELL) this.game.special.ring(x, y, z, ['down', 'up', 'north', 'south', 'west', 'east'][data]);
+    else if (type === EV_SPARKLE) {
+      // RedStoneOreBlock.spawnParticles: red dust on every face that is not covered
+      const g = this.game, R = Math.random, D = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]];
+      for (const d of D) {
+        if (g.info.flags[g.world.getState(x + d[0], y + d[1], z + d[2])] & F.SOLID_RENDER) continue;
+        g.effects.spawn('dust', x + (d[0] ? 0.5 + 0.5625 * d[0] : R()), y + (d[1] ? 0.5 + 0.5625 * d[1] : R()), z + (d[2] ? 0.5 + 0.5625 * d[2] : R()), 0, 0, 0, [1, 0, 0]);
+      }
+    }
     else if (type === 2011) { const item = this.game.info.blockData.get(this.game.blocks.name(data))?.item; if (item && item !== 'air') this.entities.spawn(x + 0.5, y, z + 0.5, { id: item, count: 1 }); }
   }
 
@@ -547,6 +555,8 @@ export class Survival {
     this.destroying = true; this.destroyX = h.x; this.destroyY = h.y; this.destroyZ = h.z; this.destroyFace = h.face;
     this.destroyingItem = this.inv.held ? this.items.copy(this.inv.held) : null; this.destroyProgress = 0; this.destroyTicks = 0; this.destroyStart = g.gameTime;
     g.effects.hitBlock(h.x, h.y, h.z, h.face, state); this.hitSound(state, h.x, h.y, h.z);
+    // Block.attack: redstone ore lights up when it is hit
+    g.sim.redstone.touchOre(h.x, h.y, h.z);
     return false;
   }
   /** the attack key is held. Returns whether the arm swings. */
@@ -581,6 +591,8 @@ export class Survival {
     if (info.flags[state] & F.AIR) return;
     const tool = this.inv.held ? this.items.copy(this.inv.held) : null, correct = this.hasCorrectTool(state);
     g.playBreak(state, x, y, z);
+    // TripWireBlock.playerWillDestroy: string cut with shears is disarmed first, so the hooks let go without a signal
+    if (this.inv.held?.id === 'shears' && g.blocks.name(state) === 'tripwire') g.sim.setBlock(x, y, z, g.blocks.with(state, 'disarmed', 'true'), 260);
     const changed = g.sim.setBlock(x, y, z, g.sim.legacyBlock(info.fluid[state]), 3);
     // ItemStack.mineBlock: tools wear down on blocks that take time to break
     const t = g.itemData.get(this.inv.held?.id, 'tool');

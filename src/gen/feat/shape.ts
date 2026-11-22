@@ -216,6 +216,12 @@ export class ShapeUpdater {
       LanternBlock: (c, sup) => { wl(c); return c.d === (on(c.s, 'hanging') ? UP : DOWN) && !surv(c) ? AIR : sup(); },
       StandingSignBlock: downOrAir, BannerBlock: downOrAir, BasePressurePlateBlock: downOrAir, CakeBlock: downOrAir, CandleCakeBlock: downOrAir, FlowerPotBlock: downOrAir,
       WallSignBlock: backOrAir, TripWireHookBlock: backOrAir,
+      // string connects to string, and to a hook that faces it
+      TripWireBlock: (c, sup) => {
+        if (c.d < 2) return sup();
+        const nb = b.names[sb[c.ns]], joins = nb === 'tripwire_hook' ? facing(c.ns) === OPP[c.d] : sb[c.ns] === sb[c.s];
+        return b.with(c.s, DIRN[c.d], String(joins));
+      },
       WallBannerBlock: (c, sup) => (c.d === OPP[facing(c.s)] && !surv(c) ? AIR : sup()),
       CeilingHangingSignBlock: (c, sup) => (c.d === UP && !surv(c) ? AIR : sup()),
       WallHangingSignBlock: (c, sup) => (c.d >= 2 && CLOCKWISE[facing(c.s)] >> 1 === c.d >> 1 && !surv(c) ? AIR : sup()),

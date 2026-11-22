@@ -23,6 +23,8 @@ export interface Store {
   light?(x: number, y: number, z: number): number;
   /** entities whose box touches the given box (pressure plates); living = only players and mobs */
   entityCount?(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, living: boolean): number;
+  /** arrows whose box touches the given box (wooden buttons) */
+  arrowCount?(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): number;
 }
 /** events for the engine: 1501 lava fizz, 2001 block destroyed (data = old state), 2010 falling block landed, 2011 falling block broke and drops its item */
 export type SimEvent = (type: number, x: number, y: number, z: number, data: number) => void;
@@ -45,7 +47,7 @@ const flowing = (kind: number, amount: number, falling: boolean) => kind | (fall
 const fluidType = (fs: number) => (fs === 0 ? 0 : ((fs & 3) - 1) * 2 + ((fs & 4) !== 0 ? 1 : 2));
 
 /** what a block needs to know about the player using it */
-export interface UseCtx { /** horizontal direction the player faces (2 north, 3 south, 4 west, 5 east) */ facing: number; /** nothing in the main hand */ emptyHand: boolean; /** the clicked face and the height of the hit inside the block */ face?: number; hitY?: number; /** the off hand's turn: only what depends on the item in that hand happens */ offhand?: boolean; }
+export interface UseCtx { /** horizontal direction the player faces (2 north, 3 south, 4 west, 5 east) */ facing: number; /** nothing in the main hand */ emptyHand: boolean; /** the hand holds a block that could be placed (redstone ore lets it through) */ holdsBlock?: boolean; /** the clicked face and the height of the hit inside the block */ face?: number; hitY?: number; /** the off hand's turn: only what depends on the item in that hand happens */ offhand?: boolean; }
 /** InteractionResult of BlockState.useWithoutItem: 0 pass, 1 success (the hand swings), 2 consumed without a swing */
 export type UseFn = (s: number, x: number, y: number, z: number, ctx: UseCtx) => number;
 /** FallingBlockEntity: a block that left its place and falls until it can settle */
@@ -106,6 +108,8 @@ export const EV_BE_REMOVED = 9003;
 export const EV_BELL = 9004;
 /** a bed was used: data = its state */
 export const EV_BED = 9005;
+/** redstone ore was touched: red dust on its open faces */
+export const EV_SPARKLE = 9006;
 
 export class Sim {
   gameTime = 0; onEvent: SimEvent | null = null;
@@ -118,6 +122,10 @@ export class Sim {
   onDispense: ((s: number, x: number, y: number, z: number) => void) | null = null;
   /** AbstractContainerMenu.getRedstoneSignalFromContainer for the container block at a position (what a comparator reads) */
   containerSignal: ((s: number, x: number, y: number, z: number) => number) | null = null;
+  /** the jukebox at a position: 15 while a song plays, or (analog) the comparator output of the disc in it */
+  jukeboxSignal: ((x: number, y: number, z: number, analog: boolean) => number) | null = null;
+  /** what a daylight detector measures at a position: the sky light there less the darkening of the sky, and the angle of the sun in degrees */
+  daylightInput: ((x: number, y: number, z: number) => [number, number]) | null = null;
   /** ChestBlockEntity.getOpenCount: how many players have the chest at a position open (trapped chests) */
   openCount: ((x: number, y: number, z: number) => number) | null = null;
   /** a block gives items from a loot table that is not its own (picked berries) */

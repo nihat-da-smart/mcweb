@@ -219,6 +219,26 @@ Ported from the game code and data, checked with small test worlds and by eye:
   slot, hearts, hunger, air and experience bars, messages above the hotbar, chat, F3
 - sounds: block step, break and place sounds, UI clicks and music, played from the game's sound events
 
+## Redstone machines
+
+Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test cells for this part):
+
+- pistons and sticky pistons: what can be pushed, the 12 block limit, slime and honey blocks,
+  quasi-connectivity, a sticky piston that lets go of its block on a short pulse. Moving blocks are drawn
+  between ticks and push the player, mobs, items and primed TNT
+- hoppers, droppers and dispensers with their menus: hopper timing (8 ticks an item, locked by a signal),
+  items sucked in from above, droppers feeding containers. Dispensers shoot arrows, place and scoop water
+  and lava, light TNT, use bone meal and shears, put armour on the player and spawn mobs from eggs;
+  anything else is thrown out
+- comparators read containers (chests, barrels, furnaces, hoppers, droppers, dispensers), composters,
+  cauldrons, beehives, end portal frames, respawn anchors and jukeboxes
+- daylight detectors (both modes), target blocks, tripwire with hooks (shears cut it quietly), trapped
+  chests, wooden buttons and pressure plates that feel arrows, items and mobs, bells rung by a signal,
+  redstone ore that lights up when touched
+- jukeboxes: discs play (also when a hopper or dropper puts them in) with the title on screen and notes
+  rising, give full power while the song runs and tell comparators which disc it is. Note blocks show
+  their note
+
 ## Not there yet
 
 - the other mobs: endermen, slimes, witches, villagers, horses, wolves and the rest. Where the game would
@@ -228,7 +248,8 @@ Ported from the game code and data, checked with small test worlds and by eye:
   potions and status effects. Mobs do not wear armour and zombies with a spear do not charge
 - structures (villages, mineshafts and so on), the Nether and the End
 - fire: flint and steel and fire charges only light TNT, nothing is set on fire and fire does not spread
-- pistons, dispensers, droppers, hoppers, rails and minecarts, daylight detector output
+- rails and minecarts, lecterns, crafters, sculk sensors. Dispensers do not throw snowballs or eggs, shoot
+  fire charges or place boats yet (those items drop out instead)
 - enchanting, brewing, anvils, smithing, experience orbs
 - sign text, banner patterns, shulker box and decorated pot contents
 - the player model in the inventory screen

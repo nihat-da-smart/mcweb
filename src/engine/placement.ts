@@ -74,6 +74,14 @@ export class Placement {
         for (const dn of this.nearest(c.yaw, c.pitch)) { if (dn < 2) continue; const d = DIRS[dn]; if (this.sturdy(lvl.getState(c.x + d[0], c.y, c.z + d[2]), OPP[dn])) return b.with(b.id(wall), 'facing', DIRN[OPP[dn]]); }
         return -1;
       }
+    } else if (this.is(block, 'TripWireHookBlock')) {
+      // the first sideways direction the player looks along that has a wall for the hook (the clicked face first)
+      let ok = false;
+      for (const dn of [OPP[c.face], ...this.nearest(c.yaw, c.pitch)]) { if (dn < 2) continue; const d = DIRS[dn]; if (this.sturdy(lvl.getState(c.x + d[0], c.y, c.z + d[2]), OPP[dn])) { s = b.with(b.with(b.with(s, 'facing', DIRN[OPP[dn]]), 'powered', 'false'), 'attached', 'false'); ok = true; break; } }
+      if (!ok) return -1;
+    } else if (this.is(block, 'TripWireBlock')) {
+      // string joins string, and hooks that face it
+      for (const dn of [2, 3, 4, 5]) { const d = DIRS[dn], n = lvl.getState(c.x + d[0], c.y, c.z + d[2]), nn = b.name(n); s = b.with(s, DIRN[dn], String(nn === 'tripwire_hook' ? b.get(n, 'facing') === DIRN[OPP[dn]] : nn === 'tripwire')); }
     } else if (this.is(block, 'LadderBlock')) {
       const order = c.face >= 2 ? [OPP[c.face], ...this.nearest(c.yaw, c.pitch)] : this.nearest(c.yaw, c.pitch); let ok = false;
       for (const dn of order) { if (dn < 2) continue; const d = DIRS[dn]; if (this.sturdy(lvl.getState(c.x + d[0], c.y, c.z + d[2]), OPP[dn])) { s = b.with(s, 'facing', DIRN[OPP[dn]]); ok = true; break; } }

@@ -177,7 +177,8 @@ export class Hud {
     // the overlay message (action bar): 60 ticks, fading over the last 20
     if (game.overlayTime > 0 && game.overlayText) {
       const t = game.overlayTime - _partial, alpha = Math.min(255, Math.trunc((t * 255) / 20));
-      if (alpha > 8) g.centered(game.overlayText, w / 2, h - 68 - 4, 0xffffff, true, alpha / 255);
+      // animateOverlayMessageColor: Mth.hsvToArgb(t / 50, 0.7, 0.6)
+      if (alpha > 8) g.centered(game.overlayText, w / 2, h - 68 - 4, game.overlayAnimated ? hsv((t / 50) % 1, 0.7, 0.6) : 0xffffff, true, alpha / 255);
     }
     // the chat (the chat screen draws it itself while it is open)
     if (!game.chatHud.focused) game.chatHud.render(g);

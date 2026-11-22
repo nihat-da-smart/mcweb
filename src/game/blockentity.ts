@@ -9,11 +9,13 @@ export interface BlockEntity {
   lit?: number; litTotal?: number; cook?: number; cookTotal?: number; speed?: number; xp?: number;
   /** hopper: ticks until it moves the next item (TransferCooldown), and the game tick it last had its turn in */
   cooldown?: number; ticked?: number;
+  /** jukebox: the song that plays (JukeboxSongPlayer) and for how many ticks it has */
+  song?: string; songTicks?: number;
 }
 const short = (id: string) => (id.startsWith('minecraft:') ? id.slice(10) : id);
 const key = (x: number, y: number, z: number) => x + ',' + y + ',' + z;
 /** block class to block entity type and slot count */
-const KINDS: [string, string, number][] = [['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3], ['DispenserBlock', 'dispenser', 9], ['HopperBlock', 'hopper', 5]];
+const KINDS: [string, string, number][] = [['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3], ['DispenserBlock', 'dispenser', 9], ['HopperBlock', 'hopper', 5], ['DaylightDetectorBlock', 'daylight', 0], ['JukeboxBlock', 'jukebox', 1]];
 
 export class BlockEntities {
   private map = new Map<string, BlockEntity>();
@@ -44,6 +46,8 @@ export class BlockEntities {
   removed(x: number, y: number, z: number) {
     const k = key(x, y, z), e = this.map.get(k); if (!e) return;
     this.map.delete(k);
+    // JukeboxBlockEntity: the disc jumps out on top and the music stops (setRemoved)
+    if (e.type === 'jukebox') { this.jukeboxPop(e); this.game.recordEvent(e.x, e.y, e.z, null); this.changedAt(x, z); return; }
     const g = this.game, ents = g.survival.entities, R = Math.random, tri = (mode: number, dev: number) => mode + dev * (R() - R());
     for (const s of e.items ?? []) {
       if (!s) continue;
@@ -57,8 +61,59 @@ export class BlockEntities {
   /** everything in a chunk, for saving */
   pack(cx: number, cz: number): BlockEntity[] | null { const out: BlockEntity[] = []; for (const e of this.map.values()) if (e.x >> 4 === cx && e.z >> 4 === cz) out.push(e); return out.length ? out : null; }
   restore(list: unknown) { if (Array.isArray(list)) for (const e of list) if (e && typeof e.type === 'string') this.map.set(key(e.x, e.y, e.z), e as BlockEntity); }
-  dropChunk(cx: number, cz: number) { for (const [k, e] of this.map) if (e.x >> 4 === cx && e.z >> 4 === cz) this.map.delete(k); }
+  dropChunk(cx: number, cz: number) { for (const [k, e] of this.map) if (e.x >> 4 === cx && e.z >> 4 === cz) { if (e.song) this.game.recordEvent(e.x, e.y, e.z, null); this.map.delete(k); } }
   clear() { this.map.clear(); }
+
+  // ---------------- jukeboxes (JukeboxBlockEntity and JukeboxSongPlayer)
+  /** JukeboxSong.fromStack: the song of an item, if it can be played */
+  songOf(s: ItemStack | null): string | null { const p = s ? this.game.itemData.get(s.id, 'jukebox_playable') : null; return p ? short(String(p)) : null; }
+  /** the song's sound event, length in seconds, comparator output and title (data built by an older setup knows no songs: the disc's own sound then, at a guessed length) */
+  songData(id: string | null | undefined): { sound: string; length: number; comparator: number; name: string } | null {
+    if (!id) return null;
+    const all = this.game.survival.gameData.jukeboxSongs;
+    return all ? all[id] ?? null : { sound: 'music_disc.' + id, length: 180, comparator: 1, name: 'jukebox_song.minecraft.' + id };
+  }
+  /** JukeboxBlockEntity.onSongChanged: the blocks around hear about the signal, comparators read again */
+  private songChanged(e: BlockEntity) { const g = this.game; g.sim.updateNeighborsAt(e.x, e.y, e.z, g.blocks.stateBlock[g.blocks.id('jukebox')]); this.changed(e); }
+  /** JukeboxBlockEntity.setTheItem: a disc goes in and plays, or the slot is emptied and the music stops */
+  jukeboxSet(e: BlockEntity, st: ItemStack | null) {
+    const g = this.game, b = g.blocks; e.items![0] = st;
+    // notifyItemChangedInJukebox (not when the block itself is already gone)
+    const state = g.world.getState(e.x, e.y, e.z);
+    if (g.info.isA(b.name(state), 'JukeboxBlock')) g.sim.setBlock(e.x, e.y, e.z, b.with(state, 'has_record', st ? 'true' : 'false'), 2);
+    const song = this.songOf(st);
+    if (song && this.songData(song)) {
+      // JukeboxSongPlayer.play
+      e.song = song; e.songTicks = 0; g.recordEvent(e.x, e.y, e.z, song); this.songChanged(e);
+    } else this.jukeboxStop(e);
+  }
+  /** JukeboxSongPlayer.stop */
+  private jukeboxStop(e: BlockEntity) {
+    if (!e.song) return;
+    delete e.song; e.songTicks = 0; this.game.recordEvent(e.x, e.y, e.z, null); this.songChanged(e);
+  }
+  /** JukeboxBlockEntity.popOutTheItem: the disc jumps out on top */
+  jukeboxPop(e: BlockEntity) {
+    const st = e.items![0]; if (!st) return;
+    const g = this.game, R = Math.random;
+    this.jukeboxSet(e, null);
+    const x = e.x + 0.5 + (Math.fround(R()) - 0.5) * 0.7, z = e.z + 0.5 + (Math.fround(R()) - 0.5) * 0.7;
+    g.survival.entities.spawn(x, e.y + 1.01, z, { ...st });
+    this.songChanged(e);
+  }
+  /** what the jukebox at a position tells redstone: 15 while a song plays, and the number of its disc for comparators */
+  jukeboxSignal(x: number, y: number, z: number, analog: boolean): number {
+    const e = this.map.get(key(x, y, z)); if (!e || e.type !== 'jukebox') return 0;
+    return analog ? this.songData(this.songOf(e.items![0]))?.comparator ?? 0 : e.song ? 15 : 0;
+  }
+  /** JukeboxSongPlayer.tick: the song ends a second after its length; a note rises every second */
+  private tickJukebox(e: BlockEntity) {
+    const g = this.game, d = this.songData(e.song), t = e.songTicks ?? 0;
+    const len = d ? Math.fround(Math.fround(d.length) * 20) : 0;
+    if (!d || t >= Math.ceil(len) + 20) { this.jukeboxStop(e); return; }
+    if (t % 20 === 0) g.effects.spawn('note', e.x + 0.5, e.y + 1.2, e.z + 0.5, Math.floor(Math.random() * 4) / 24, 0, 0);
+    e.songTicks = t + 1;
+  }
 
   // ---------------- furnaces (AbstractFurnaceBlockEntity)
   private recipeType(block: string): string { return block === 'blast_furnace' ? 'blasting' : block === 'smoker' ? 'smoking' : 'smelting'; }
@@ -147,10 +202,13 @@ export class BlockEntities {
     if (changed) this.changed(e); else if (isLit) this.touch(e);
   }
   tick() {
-    const transfer = this.game.survival.transfer;
+    const g = this.game, transfer = g.survival.transfer;
     for (const e of this.map.values()) {
       if (e.type === 'furnace') { if ((e.lit ?? 0) > 0 || (e.cook ?? 0) > 0 || (e.items![0] && e.items![1])) this.tickFurnace(e); }
       else if (e.type === 'hopper') transfer.tickHopper(e);
+      else if (e.type === 'jukebox') { if (e.song) this.tickJukebox(e); }
+      // DaylightDetectorBlock.tickEntity: a look at the sky once a second
+      else if (e.type === 'daylight' && g.sim.gameTime % 20 === 0) { const st = g.world.getState(e.x, e.y, e.z); if (g.info.isA(g.blocks.name(st), 'DaylightDetectorBlock')) g.sim.redstone.daylight(st, e.x, e.y, e.z); }
     }
   }
 }

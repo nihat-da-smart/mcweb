@@ -1,7 +1,8 @@
 // Redstone: signal queries (SignalGetter), the blocks that make signals (levers, buttons, pressure plates, torches, wire,
 // repeaters, comparators, observers) and the blocks that react to them (doors, trapdoors, fence gates, lamps, note blocks,
 // copper bulbs). Ported class by class from the game; the update order comes from the block update engine in sim.ts.
-import { EV_MENU, type Sim, type Behaviour, type SignalFn, type UseFn } from './sim';
+import { EV_MENU, EV_BELL, EV_SPARKLE, type Sim, type Behaviour, type SignalFn, type UseFn } from './sim';
+import { cosT } from '../gen/num';
 import { F } from '../shared/stateinfo';
 
 const DOWN = 0, UP = 1;
@@ -26,6 +27,23 @@ export class Redstone {
   private comparatorOut = new Map<string, number>();
   private wire: number;
   private diodeShouldTurnOn: (s: number, x: number, y: number, z: number) => boolean = () => false;
+  private hookPlaced: (s: number, x: number, y: number, z: number) => void = () => {};
+  /** DaylightDetectorBlock.updateSignalStrength for the detector at a position (the engine calls it every 20 game ticks) */
+  daylight: (s: number, x: number, y: number, z: number) => void = () => {};
+  /** RedStoneOreBlock.attack and stepOn: the ore at a position was hit or walked on */
+  touchOre: (x: number, y: number, z: number) => void = () => {};
+  /**
+   * TargetBlock.onProjectileHit: something that was shot or thrown hit the block at (hx, hy, hz) on a face. The closer to
+   * the middle of the face, the stronger the signal (1 to 15). Returns it.
+   */
+  targetHit(x: number, y: number, z: number, hx: number, hy: number, hz: number, face: number, arrow: boolean): number {
+    const sim = this.sim, b = sim.blocks, s = sim.get(x, y, z), frac = (v: number) => v - Math.floor(v);
+    const dx = Math.abs(frac(hx) - 0.5), dy = Math.abs(frac(hy) - 0.5), dz = Math.abs(frac(hz) - 0.5);
+    const dist = face < 2 ? Math.max(dx, dz) : face < 4 ? Math.max(dx, dy) : Math.max(dy, dz);
+    const power = Math.max(1, Math.ceil(15 * Math.min(1, Math.max(0, (0.5 - dist) / 0.5))));
+    if (!sim.hasScheduledTick(x, y, z, b.stateBlock[s])) { sim.setBlock(x, y, z, b.with(s, 'power', String(power)), 3); sim.scheduleBlockTick(x, y, z, b.stateBlock[s], arrow ? 20 : 8); }
+    return power;
+  }
   constructor(private sim: Sim) { this.wire = sim.blocks.has('redstone_wire') ? sim.blocks.block('redstone_wire') : -1; }
 
   // ---------------- SignalGetter
@@ -83,6 +101,19 @@ export class Redstone {
     const attachedDirect: SignalFn = (s, _x, _y, _z, dir) => (on(s, 'powered') && connected(s) === dir ? 15 : 0);
     // (affectNeighborsAfterRemoval of the redstone parts: a block that a piston takes away tells nobody, the piston does that)
     const removedWhilePowered = (s: number, x: number, y: number, z: number) => { if (!sim.movedByPiston && on(s, 'powered')) attachedNeighbours(s, x, y, z); };
+
+    /** ButtonBlock.checkPressed: wooden buttons stay in while an arrow touches them */
+    const checkButton = (s: number, x: number, y: number, z: number) => {
+      let pressed = false;
+      if (extra(s).plate === 'everything' && sim.store.arrowCount) {
+        const sh = info.shapes[info.outline[s]]; let x0 = 1, y0 = 1, z0 = 1, x1 = 0, y1 = 0, z1 = 0;
+        for (let i = 0; i < sh.length; i += 6) { x0 = Math.min(x0, sh[i]); y0 = Math.min(y0, sh[i + 1]); z0 = Math.min(z0, sh[i + 2]); x1 = Math.max(x1, sh[i + 3]); y1 = Math.max(y1, sh[i + 4]); z1 = Math.max(z1, sh[i + 5]); }
+        pressed = sim.store.arrowCount(x + x0, y + y0, z + z0, x + x1, y + y1, z + z1) > 0;
+      }
+      const was = on(s, 'powered');
+      if (pressed !== was) { sim.setBlock(x, y, z, b.with(s, 'powered', bool(pressed)), 3); attachedNeighbours(s, x, y, z); sim.sound(pressed ? extra(s).buttonOn : extra(s).buttonOff, x, y, z); }
+      if (pressed) sim.scheduleBlockTick(x, y, z, sb[s], extra(s).ticks ?? 20);
+    };
 
     // redstone torches
     const torchInput = (s: number, x: number, y: number, z: number) => { if (!b.hasProp(s, 'facing')) return this.hasSignal(x, y - 1, z, DOWN); const o = OPP[facing(s)]; return this.hasSignal(x + DX[o], y, z + DZ[o], o); };
@@ -225,6 +256,87 @@ export class Redstone {
     const trapped = (x: number, y: number, z: number) => Math.min(15, Math.max(0, sim.openCount ? sim.openCount(x, y, z) : 0));
     const propIndex = (s: number, p: string) => { const q = b.props[sb[s]].find((e) => e[0] === p)!; return q[1].indexOf(b.get(s, p)!); };
 
+    // tripwire: hooks at both ends of a line of string (TripWireHookBlock.calculateState)
+    const HOOK = b.has('tripwire_hook') ? b.block('tripwire_hook') : -1, STRING = b.has('tripwire') ? b.block('tripwire') : -1;
+    const hookNotify = (block: number, x: number, y: number, z: number, dir: number) => { const f = OPP[dir]; sim.updateNeighborsAt(x, y, z, block); sim.updateNeighborsAt(x + DX[f], y, z + DZ[f], block); };
+    const hookSound = (x: number, y: number, z: number, attached: boolean, powered: boolean, wasAttached: boolean, wasPowered: boolean) => {
+      if (powered && !wasPowered) sim.sound('block.tripwire.click_on', x, y, z, 0.4, 0.6);
+      else if (!powered && wasPowered) sim.sound('block.tripwire.click_off', x, y, z, 0.4, 0.5);
+      else if (attached && !wasAttached) sim.sound('block.tripwire.attach', x, y, z, 0.4, 0.7);
+      else if (!attached && wasAttached) sim.sound('block.tripwire.detach', x, y, z, 0.4, 1.2 / (r.nextFloat() * 0.2 + 0.9));
+    };
+    const hookRemoved = (s: number, x: number, y: number, z: number) => {
+      const attached = on(s, 'attached'), powered = on(s, 'powered');
+      if (attached || powered) calculateHook(x, y, z, s, true, false, -1, -1);
+      if (powered) hookNotify(sb[s], x, y, z, facing(s));
+    };
+    const calculateHook = (x: number, y: number, z: number, s: number, destroyed: boolean, canUpdate: boolean, wireSource: number, wireSourceState: number) => {
+      if (!b.hasProp(s, 'facing')) return;
+      const dir = facing(s), wasAttached = b.hasProp(s, 'attached') && on(s, 'attached'), wasPowered = b.hasProp(s, 'powered') && on(s, 'powered'), block = sb[s];
+      let attached = !destroyed, powered = false, receiver = 0; const wires: number[] = new Array(42).fill(-1);
+      for (let i = 1; i < 42; i++) {
+        let ws = sim.get(x + DX[dir] * i, y, z + DZ[dir] * i);
+        if (sb[ws] === HOOK) { if (facing(ws) === OPP[dir]) receiver = i; break; }
+        if (sb[ws] !== STRING && i !== wireSource) { wires[i] = -1; attached = false; continue; }
+        if (i === wireSource && wireSourceState >= 0) ws = wireSourceState;
+        const armed = !on(ws, 'disarmed');
+        powered = powered || (armed && on(ws, 'powered'));
+        wires[i] = ws;
+        if (i === wireSource) { sim.scheduleBlockTick(x, y, z, block, 10); attached = attached && armed; }
+      }
+      attached = attached && receiver > 1; powered = powered && attached;
+      const ns = b.with(b.with(b.id(b.names[block]), 'attached', bool(attached)), 'powered', bool(powered));
+      if (receiver > 0) {
+        const tx = x + DX[dir] * receiver, tz = z + DZ[dir] * receiver, opp = OPP[dir];
+        sim.setBlock(tx, y, tz, b.with(ns, 'facing', DIRN[opp]), 3);
+        hookNotify(block, tx, y, tz, opp);
+        if (sb[sim.get(x, y, z)] !== HOOK) { hookRemoved(ns, x, y, z); return; }
+        hookSound(tx, y, tz, attached, powered, wasAttached, wasPowered);
+      }
+      hookSound(x, y, z, attached, powered, wasAttached, wasPowered);
+      if (!destroyed) { sim.setBlock(x, y, z, b.with(ns, 'facing', DIRN[dir]), 3); if (canUpdate) hookNotify(block, x, y, z, dir); }
+      if (wasAttached !== attached) for (let i = 1; i < receiver; i++) {
+        const wd = wires[i]; if (wd < 0) continue;
+        const tx = x + DX[dir] * i, tz = z + DZ[dir] * i, ts = sim.get(tx, y, tz);
+        if (sb[ts] === STRING || sb[ts] === HOOK) sim.setBlock(tx, y, tz, b.hasProp(wd, 'attached') ? b.with(wd, 'attached', bool(attached)) : wd, 3);
+      }
+    };
+    this.hookPlaced = (s, x, y, z) => calculateHook(x, y, z, s, false, false, -1, -1);
+    /** TripWireBlock.updateSource: the hooks to the south and to the west hear what the string is doing */
+    const updateSource = (x: number, y: number, z: number, s: number) => {
+      for (const dir of [3, 4]) for (let i = 1; i < 42; i++) {
+        const tx = x + DX[dir] * i, tz = z + DZ[dir] * i, bs = sim.get(tx, y, tz);
+        if (sb[bs] === HOOK) { if (facing(bs) === OPP[dir]) calculateHook(tx, y, tz, bs, false, true, i, s); break; }
+        if (sb[bs] !== STRING) break;
+      }
+    };
+    /** TripWireBlock.checkPressed: anything inside the string's shape holds it down */
+    const checkString = (x: number, y: number, z: number, touched: boolean) => {
+      let s = sim.get(x, y, z); if (sb[s] !== STRING) return;
+      const was = on(s, 'powered'), sh = info.shapes[info.outline[s]];
+      let pressed = touched;
+      if (!touched && sh.length) pressed = sim.entityCount(x + sh[0], y + sh[1], z + sh[2], x + sh[3], y + sh[4], z + sh[5], false) > 0;
+      if (pressed !== was) { s = b.with(s, 'powered', bool(pressed)); sim.setBlock(x, y, z, s, 3); updateSource(x, y, z, s); }
+      if (pressed) sim.scheduleBlockTick(x, y, z, STRING, 10); else if (was) sim.scheduleBlockTick(x, y, z, STRING, 1);
+    };
+    /** DaylightDetectorBlock.updateSignalStrength */
+    const daylight = (s: number, x: number, y: number, z: number) => {
+      if (!sim.daylightInput) return;
+      const input = sim.daylightInput(x, y, z); let target = input[0], angle = Math.fround(input[1] * Math.fround(Math.PI / 180));
+      if (on(s, 'inverted')) target = 15 - target;
+      else if (target > 0) {
+        const offset = angle < Math.fround(Math.PI) ? 0 : Math.fround(Math.PI * 2);
+        angle = Math.fround(angle + Math.fround(Math.fround(offset - angle) * Math.fround(0.2)));
+        target = Math.round(Math.fround(target * cosT(angle)));
+      }
+      target = Math.min(15, Math.max(0, target));
+      if (+b.get(s, 'power')! !== target) sim.setBlock(x, y, z, b.with(s, 'power', String(target)), 3);
+    };
+    this.daylight = daylight;
+    /** RedStoneOreBlock.interact: the ore lights up when it is touched */
+    const touchOre = (s: number, x: number, y: number, z: number) => { sim.event(EV_SPARKLE, x, y, z, s); if (!on(s, 'lit')) sim.setBlock(x, y, z, b.with(s, 'lit', 'true'), 3); };
+    this.touchOre = (x, y, z) => { const s = sim.get(x, y, z); if (info.isA(b.names[sb[s]], 'RedStoneOreBlock')) touchOre(s, x, y, z); };
+
     return {
       LeverBlock: {
         use: (s, x, y, z) => { const ns = sim.cycle(s, 'powered'); sim.setBlock(x, y, z, ns, 3); attachedNeighbours(ns, x, y, z); sim.sound('block.lever.click', x, y, z, 0.3, on(ns, 'powered') ? 0.6 : 0.5); return 1; },
@@ -237,8 +349,9 @@ export class Redstone {
           sim.scheduleBlockTick(x, y, z, sb[s], extra(s).ticks ?? 20); sim.sound(extra(s).buttonOn, x, y, z);
           return 1;
         },
-        // checkPressed without arrows: the button pops back out
-        tick: (s, x, y, z) => { if (!on(s, 'powered')) return; sim.setBlock(x, y, z, b.with(s, 'powered', 'false'), 3); attachedNeighbours(s, x, y, z); sim.sound(extra(s).buttonOff, x, y, z); },
+        // the button pops back out, unless it is wooden and an arrow is stuck in it
+        tick: (s, x, y, z) => { if (on(s, 'powered')) checkButton(s, x, y, z); },
+        inside: (s, x, y, z) => { if (extra(s).plate === 'everything' && !on(s, 'powered')) checkButton(s, x, y, z); },
         onRemove: removedWhilePowered, signal: powered15, direct: attachedDirect,
       },
       PoweredBlock: { signal: () => 15 },
@@ -282,6 +395,11 @@ export class Redstone {
       ChestBlock: container, BarrelBlock: container, AbstractFurnaceBlock: container,
       // TrappedChestBlock: a signal as strong as the number of players looking inside, strong into the block below
       TrappedChestBlock: { signal: (_s, x, y, z) => trapped(x, y, z), direct: (_s, x, y, z, dir) => (dir === UP ? trapped(x, y, z) : 0) },
+      // JukeboxBlock: full power on every side while a song plays; comparators read which disc it is
+      JukeboxBlock: {
+        signal: (_s, x, y, z) => (sim.jukeboxSignal ? sim.jukeboxSignal(x, y, z, false) : 0),
+        analog: (_s, x, y, z) => (sim.jukeboxSignal ? sim.jukeboxSignal(x, y, z, true) : 0), onRemove: outputGone,
+      },
       DispenserBlock: {
         use: menu, analog: containerSignal, onRemove: outputGone,
         // power next to it or next to the block above: one item goes out four ticks later
@@ -351,7 +469,37 @@ export class Redstone {
           sim.setBlock(x, y, z, b.with(s, 'powered', bool(signal)), 3);
         },
       },
-      DaylightDetectorBlock: { use: (s, x, y, z) => { sim.setBlock(x, y, z, sim.cycle(s, 'inverted'), 2); return 1; } },
+      DaylightDetectorBlock: {
+        use: (s, x, y, z) => { const ns = sim.cycle(s, 'inverted'); sim.setBlock(x, y, z, ns, 2); daylight(ns, x, y, z); return 1; },
+        signal: (s) => +b.get(s, 'power')!,
+      },
+      // TargetBlock: the signal of a hit lasts 20 ticks for arrows and 8 for anything else that is thrown
+      TargetBlock: {
+        signal: (s) => +b.get(s, 'power')!,
+        tick: (s, x, y, z) => { if (+b.get(s, 'power')! !== 0) sim.setBlock(x, y, z, b.with(s, 'power', '0'), 3); },
+        onPlace: (s, x, y, z, old) => { if (sb[old] !== sb[s] && +b.get(s, 'power')! > 0 && !sim.hasScheduledTick(x, y, z, sb[s])) sim.setBlock(x, y, z, b.with(s, 'power', '0'), 18); },
+      },
+      TripWireHookBlock: {
+        tick: (s, x, y, z) => calculateHook(x, y, z, s, false, true, -1, -1),
+        onRemove: (s, x, y, z) => { if (!sim.movedByPiston) hookRemoved(s, x, y, z); },
+        signal: powered15, direct: (s, _x, _y, _z, dir) => (on(s, 'powered') && facing(s) === dir ? 15 : 0),
+      },
+      TripWireBlock: {
+        onPlace: (s, x, y, z, old) => { if (sb[old] !== sb[s]) updateSource(x, y, z, s); },
+        onRemove: (s, x, y, z) => { if (!sim.movedByPiston) updateSource(x, y, z, b.with(s, 'powered', 'true')); },
+        inside: (s, x, y, z) => { if (!on(s, 'powered') && !sim.hasScheduledTick(x, y, z, STRING)) checkString(x, y, z, true); },
+        tick: (_s, x, y, z) => { if (on(sim.get(x, y, z), 'powered')) checkString(x, y, z, false); },
+      },
+      // BellBlock: a signal that arrives rings the bell towards the way it faces
+      BellBlock: {
+        neighbor: (s, x, y, z) => {
+          const signal = this.hasNeighborSignal(x, y, z);
+          if (signal === on(s, 'powered')) return;
+          if (signal) { sim.event(EV_BELL, x, y, z, facing(s)); sim.sound('block.bell.use', x, y, z, 2, 1); }
+          sim.setBlock(x, y, z, b.with(s, 'powered', bool(signal)), 3);
+        },
+      },
+      RedStoneOreBlock: { use: (s, x, y, z, ctx) => { touchOre(s, x, y, z); return ctx.holdsBlock ? 0 : 1; } },
       DiodeBlock: {
         tick: (s, x, y, z) => {
           if (comparator(s)) { refreshComparator(s, x, y, z); return; }
@@ -471,5 +619,7 @@ export class Redstone {
   placed(s: number, x: number, y: number, z: number) {
     const sim = this.sim, b = sim.blocks, blk = b.stateBlock[s];
     if (sim.info.isA(b.names[blk], 'DiodeBlock') && this.diodeShouldTurnOn(s, x, y, z)) sim.scheduleBlockTick(x, y, z, blk, 1);
+    // TripWireHookBlock.setPlacedBy: the hook looks for string and a partner
+    if (sim.info.isA(b.names[blk], 'TripWireHookBlock')) this.hookPlaced(s, x, y, z);
   }
 }

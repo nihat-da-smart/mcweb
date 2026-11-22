@@ -7,6 +7,7 @@ export interface GameData {
   /** block_transformer data: what hoes, shovels and axes do to blocks */ transformers?: Record<string, any[]>;
   /** named number providers (fuel burn times, composter chances) */ numbers?: Record<string, any>;
   /** entity type tags (absent in data built by older tools) */ entityTags?: Record<string, string[]>;
+  /** jukebox songs by id: sound event, length in seconds, comparator output, translation key of the title */ jukeboxSongs?: Record<string, { sound: string; length: number; comparator: number; name: string }>;
 }
 
 export class Items {

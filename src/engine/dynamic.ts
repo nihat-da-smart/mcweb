@@ -198,6 +198,11 @@ export class Effects {
         p.r = (R() * 0.2 + 0.8) * c[0] * base; p.g = (R() * 0.2 + 0.8) * c[1] * base; p.b = (R() * 0.2 + 0.8) * c[2] * base;
         break;
       }
+      case 'note': { // NoteParticle: xa is the note as a colour (0 to 1)
+        scatter(0, 0, 0); p.friction = 0.66; p.speedUp = true; p.vx *= 0.01; p.vy = p.vy * 0.01 + 0.2; p.vz *= 0.01; p.size *= 1.5; p.life = 6; p.grow = 1; p.physics = false;
+        const TAU = Math.PI * 2; p.r = Math.max(0, Math.sin(xa * TAU) * 0.65 + 0.35); p.g = Math.max(0, Math.sin((xa + 1 / 3) * TAU) * 0.65 + 0.35); p.b = Math.max(0, Math.sin((xa + 2 / 3) * TAU) * 0.65 + 0.35);
+        break;
+      }
       case 'lava': { // LavaParticle
         scatter(0, 0, 0); p.gravity = 0.75; p.friction = 0.999; p.vx *= 0.8; p.vz *= 0.8; p.vy = R() * 0.4 + 0.05; p.size *= R() * 2.0 + 0.2; p.life = Math.trunc(16.0 / (R() * 0.8 + 0.2)); p.grow = 3; p.lit = 2;
         break;

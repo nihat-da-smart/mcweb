@@ -494,4 +494,75 @@ export const scenes: Scene[] = [
       a.set(10, 2, 16, `dropper[facing=east]{Items:[${item('stone', 2)}]}`); a.set(10, 1, 16, 'hopper[facing=east]'); a.set(11, 1, 16, 'chest[facing=north]'); a.set(11, 1, 17, 'comparator[facing=north]'); a.set(11, 1, 18, 'redstone_wire');
     },
   },
+
+  // ---------------- tripwire, bells, targets
+  {
+    name: 'tripwire', times: [0, 1, 2, 9, 10, 11, 12, 20, 21],
+    build: (a) => {
+      floor(a);
+      // two hooks facing each other on blocks, with lamps behind them; the string goes down last
+      const pair = (z: number, x0: number, x1: number) => {
+        a.set(x0 - 1, 1, z, 'stone'); a.set(x1 + 1, 1, z, 'stone'); a.set(x0 - 2, 1, z, 'redstone_lamp'); a.set(x1 + 2, 1, z, 'redstone_lamp');
+        a.set(x0, 1, z, 'tripwire_hook[facing=east]'); a.set(x1, 1, z, 'tripwire_hook[facing=west]');
+      };
+      const string = (z: number, x0: number, x1: number, state = 'tripwire') => { for (let x = x0; x <= x1; x++) a.set(x, 1, z, state); };
+      // a whole line; a line with a gap; a line whose string is pressed down
+      pair(1, 3, 7); string(1, 4, 6);
+      pair(3, 3, 7); a.set(4, 1, 3, 'tripwire'); a.set(6, 1, 3, 'tripwire');
+      pair(5, 3, 7); string(5, 4, 5); a.set(6, 1, 5, 'tripwire[powered=true]');
+      // a piece of string taken out of a line: the hooks fire and let go ten ticks later; cut with shears (disarmed) nothing fires
+      pair(7, 3, 7); string(7, 4, 6); a.set(5, 1, 7, 'air');
+      pair(9, 3, 7); string(9, 4, 6); a.set(5, 1, 9, 'tripwire[disarmed=true,attached=true,east=true,west=true]'); a.set(5, 1, 9, 'air');
+      // a hook taken away; the block behind a hook taken away; hooks right next to each other (too short); a long line
+      pair(11, 3, 7); string(11, 4, 6); a.set(3, 1, 11, 'air');
+      pair(13, 3, 7); string(13, 4, 6); a.set(8, 1, 13, 'air');
+      pair(15, 3, 4);
+      pair(17, 3, 18); string(17, 4, 17);
+      // lines north to south, and string that crosses a line
+      a.set(12, 1, 0, 'stone'); a.set(12, 1, 6, 'stone'); a.set(12, 1, 1, 'tripwire_hook[facing=south]'); a.set(12, 1, 5, 'tripwire_hook[facing=north]');
+      for (let z = 2; z <= 4; z++) a.set(12, 1, z, 'tripwire');
+      a.set(11, 1, 3, 'tripwire'); a.set(13, 1, 3, 'tripwire'); a.set(14, 1, 3, 'tripwire[powered=true]');
+      // a hook that is put down powered with nothing to hold it; a bell that gets power; a target that is put down with a signal
+      a.set(16, 1, 1, 'stone'); a.set(17, 1, 1, 'tripwire_hook[facing=east,powered=true,attached=true]'); a.set(15, 1, 1, 'redstone_lamp'); a.set(17, 1, 2, 'stone');
+      a.set(16, 1, 5, 'bell[attachment=floor,facing=north]'); a.set(17, 1, 5, 'redstone_block');
+      a.set(16, 1, 8, 'redstone_lamp'); a.set(17, 1, 8, 'target[power=9]'); a.set(18, 1, 8, 'redstone_wire');
+      a.set(16, 1, 10, 'stone'); a.set(16, 1, 11, 'oak_button[face=wall,facing=south,powered=true]'); a.set(15, 1, 10, 'redstone_lamp');
+    },
+  },
+  // ---------------- jukeboxes
+  {
+    name: 'jukebox', times: [1, 2, 3, 4, 5, 8, 9, 10, 12, 16, 20],
+    build: (a) => {
+      floor(a);
+      const item = (id: string, count: number, slot = 0) => `{Slot:${slot}b,id:"minecraft:${id}",count:${count}}`;
+      const hopper = (...items: string[]) => `hopper[facing=down]{Items:[${items.join(',')}]}`;
+      // a jukebox with dust beside it and a comparator behind it, and something on top
+      const juke = (x: number, z: number, top: string) => { a.set(x, 1, z, 'jukebox'); a.set(x + 1, 1, z, 'redstone_wire'); a.set(x, 1, z + 1, 'comparator[facing=north]'); a.set(x, 1, z + 2, 'redstone_wire'); a.set(x, 2, z, top); };
+      // discs from a hopper: full power while they play, and each disc has its own number for comparators
+      juke(1, 1, hopper(item('music_disc_13', 1))); juke(4, 1, hopper(item('music_disc_cat', 1))); juke(7, 1, hopper(item('music_disc_pigstep', 1)));
+      // not a disc: it stays in the hopper; a disc behind something else in the hopper; two discs (one goes in)
+      juke(10, 1, hopper(item('stone', 5))); juke(13, 1, hopper(item('stone', 1), item('music_disc_5', 1, 1))); juke(16, 1, hopper(item('music_disc_11', 1), item('music_disc_wait', 1, 1)));
+      // a disc that is in the jukebox without having been put in (from the block's data) does not play, but can be read
+      a.set(1, 1, 5, 'jukebox[has_record=true]{RecordItem:{id:"minecraft:music_disc_stal",count:1}}'); a.set(2, 1, 5, 'redstone_wire'); a.set(1, 1, 6, 'comparator[facing=north]'); a.set(1, 1, 7, 'redstone_wire');
+      // a hopper below takes the disc out again if it has an empty slot: the hoppers made in either order, one with something in it, a full one
+      const drain = (x: number, z: number, upperFirst: boolean, lower: string) => {
+        a.set(x + 1, 1, z, 'stone'); a.set(x - 1, 1, z, 'stone'); a.set(x - 2, 1, z, 'stone');
+        const up = () => a.set(x, 3, z, hopper(item('music_disc_13', 1))), low = () => a.set(x, 1, z, lower);
+        if (upperFirst) up(); else low();
+        a.set(x, 2, z, 'jukebox');
+        if (upperFirst) low(); else up();
+        a.set(x + 1, 2, z, 'redstone_wire'); a.set(x - 1, 2, z, 'comparator[facing=east]'); a.set(x - 2, 2, z, 'redstone_wire');
+        a.set(x, 1, z + 1, 'comparator[facing=north]'); a.set(x, 1, z + 2, 'redstone_wire');
+      };
+      drain(6, 5, true, 'hopper[facing=down]'); drain(11, 5, false, 'hopper[facing=down]');
+      drain(16, 5, true, hopper(item('stone', 1)));
+      drain(6, 9, true, hopper(item('stone', 64), item('stone', 64, 1), item('stone', 64, 2), item('stone', 64, 3), item('stone', 1, 4)));
+      // a dropper puts a disc in; what the signal of a jukebox does to a lamp, a repeater, a piston, and to dust behind a block
+      a.set(1, 1, 13, `dropper[facing=east]{Items:[${item('music_disc_far', 1)}]}`); a.set(2, 1, 13, 'jukebox'); a.set(3, 1, 13, 'redstone_wire'); a.set(2, 1, 14, 'comparator[facing=north]'); a.set(2, 1, 15, 'redstone_wire');
+      a.set(1, 2, 13, 'redstone_block');
+      a.set(6, 1, 13, 'jukebox'); a.set(7, 1, 13, 'redstone_lamp'); a.set(6, 1, 14, 'repeater[facing=north]'); a.set(6, 1, 15, 'redstone_wire'); a.set(6, 2, 13, hopper(item('music_disc_13', 1)));
+      a.set(10, 1, 13, 'jukebox'); a.set(11, 1, 13, 'piston[facing=east]'); a.set(12, 1, 13, 'glass'); a.set(10, 2, 13, hopper(item('music_disc_13', 1)));
+      a.set(15, 1, 13, 'jukebox'); a.set(16, 1, 13, 'stone'); a.set(17, 1, 13, 'redstone_wire'); a.set(15, 1, 14, 'stone'); a.set(15, 1, 15, 'redstone_torch[lit=true]'); a.set(15, 2, 13, hopper(item('music_disc_13', 1)));
+    },
+  },
 ];

@@ -59,12 +59,13 @@ if (mode === 'gen') {
   const gameData = JSON.parse(fs.readFileSync('public/gamedata.json', 'utf8')), itemData = new ItemData(JSON.parse(fs.readFileSync('public/itemdata.json', 'utf8')));
   const game: any = {
     blocks, info, sim, worldgen: data, itemData, mode: 'none', world: { getState: (x: number, y: number, z: number) => store.get(x, y, z), markUnsaved() {} },
-    sounds: { play() {} }, effects: { spawn() {} }, projectiles: { prime: () => true, dispenseArrow() {} }, mobs: { list: [] }, itemUse: { pourAt: () => false, scoopAt: () => null, growAt: () => false, eggType: () => null },
+    sounds: { play() {} }, recordEvent() {}, effects: { spawn() {} }, projectiles: { prime: () => true, dispenseArrow() {} }, mobs: { list: [] }, itemUse: { pourAt: () => false, scoopAt: () => null, growAt: () => false, eggType: () => null },
     survival: { items: new Items(itemData, gameData.itemTags), entities: { items: [], spawn() {} }, gameData, giveXp() {} },
   };
   bes = game.survival.blockEntities = new BlockEntities(game); const transfer: Transfer = (game.survival.transfer = new Transfer(game));
   sim.containerSignal = (s, x, y, z) => transfer.signal(s, x, y, z);
   sim.onDispense = (s, x, y, z) => transfer.dispense(s, x, y, z);
+  sim.jukeboxSignal = (x, y, z, analog) => bes!.jukeboxSignal(x, y, z, analog);
   sim.onEvent = (type, x, y, z) => { if (type === 9003) bes!.removed(x, y, z); };
   // a state may carry the items of a container: chest[facing=north]{Items:[{Slot:0b,id:"minecraft:stone",count:5}]}
   let nbtItems: [number, string, number][] = [];
@@ -73,6 +74,8 @@ if (mode === 'gen') {
     if (m[2]) for (const kv of m[2].split(',')) { const [k, v] = kv.split('='); s = blocks.with(s, k, v); given.push(k); }
     nbtItems = [];
     if (m[3]) for (const it of m[3].matchAll(/\{Slot:(\d+)b,id:"minecraft:([a-z0-9_]+)",count:(\d+)\}/g)) nbtItems.push([+it[1], it[2], +it[3]]);
+    // a jukebox that starts with a disc in it (RecordItem): slot 0
+    const rec = m[3] ? /RecordItem:\{id:"minecraft:([a-z0-9_]+)",count:(\d+)\}/.exec(m[3]) : null; if (rec) nbtItems.push([0, rec[1], +rec[2]]);
     return [s, given];
   };
   /** the block entity data of a setblock command: the container starts with these items */

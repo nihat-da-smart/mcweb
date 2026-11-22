@@ -121,7 +121,20 @@ export class Game {
   ambient!: Ambient; sleep!: Sleep;
   /** Gui.overlayMessageString: a line above the hotbar that fades after three seconds */
   overlayText = ''; overlayTime = 0;
-  overlayMessage(text: string) { this.overlayText = text; this.overlayTime = 60; }
+  /** Gui.setOverlayMessage; `animate`: the colours of the rainbow run through it (the title of a record) */
+  overlayAnimated = false;
+  overlayMessage(text: string, animate = false) { this.overlayText = text; this.overlayTime = 60; this.overlayAnimated = animate; }
+  /**
+   * Level events 1010 and 1011 (LevelEventHandler.playJukeboxSong and stopJukeboxSong): the jukebox at a position starts a
+   * song, or falls silent when `song` is null.
+   */
+  recordEvent(x: number, y: number, z: number, song: string | null) {
+    const k = x + ',' + y + ',' + z;
+    if (!song) { this.sounds.stopRecord(k); return; }
+    const d = this.survival.blockEntities.songData(song); if (!d || !this.ready) return;
+    this.sounds.playRecord(k, d.sound, [x + 0.5, y + 0.5, z + 0.5]);
+    this.overlayMessage(this.uiAssets.tr('record.nowPlaying', this.uiAssets.tr(d.name)), true);
+  }
   /** how far the frame being drawn is into the current tick */
   partialTick = 0;
   /** a system message in the chat (ChatComponent.addClientSystemMessage) */
@@ -283,6 +296,7 @@ export class Game {
     this.saveNow();
     for (let i = 0; i < 40 && this.world.pendingSaves() > 0; i++) await this.world.flush(256);
     this.world.dispose(); this.store.close(); this.save_ = null; this.ready = false;
+    this.sounds.stopRecords();
   }
   /** enter a world from the menus */
   async play(save: SaveInfo) {
@@ -461,11 +475,12 @@ export class Game {
   /** the block update engine of this world: neighbour updates, scheduled ticks, fluids and chunk post-processing */
   private createSim(world: World, seed: bigint): Sim {
     const rules = new Rules(this.blocks, this.info, this.worldgen.blockTags, this.worldgen.fluidTags ?? {}), shapes = new ShapeUpdater(this.blocks, this.info, rules);
+    // blocks whose block entity does something every tick: it is made with the block
     const hopper = new Uint8Array(this.info.count);
-    for (let i = 0; i < hopper.length; i++) if (this.info.isA(this.blocks.name(i), 'HopperBlock')) hopper[i] = 1;
+    for (let i = 0; i < hopper.length; i++) { const n = this.blocks.name(i); if (this.info.isA(n, 'HopperBlock') || this.info.isA(n, 'DaylightDetectorBlock')) hopper[i] = 1; }
     const store: SimStore = {
       get: (x, y, z) => world.getState(x, y, z),
-      // (a hopper works from the moment it stands: its block entity is made with the block)
+      // (a hopper works from the moment it stands, a daylight detector too)
       set: (x, y, z, s) => { const r = world.setState(x, y, z, s); if (r && hopper[s] && this.survival.blockEntities) this.survival.blockEntities.ensure(x, y, z); return r; },
       loaded: (cx, cz) => { const c = world.get(cx, cz); return !!c && !!c.blocks && c.decoN === 9; },
       ticking: (cx, cz) => { const c = world.get(cx, cz); return !!c && c.live && c.stableN === 9; },
@@ -482,6 +497,7 @@ export class Game {
         }
         return n;
       },
+      arrowCount: (x0, y0, z0, x1, y1, z1) => { let n = 0; for (const a of this.projectiles.arrows) if (!a.dead && a.x - 0.25 < x1 && a.x + 0.25 > x0 && a.y < y1 && a.y + 0.5 > y0 && a.z - 0.25 < z1 && a.z + 0.25 > z0) n++; return n; },
     };
     const sim = new Sim(this.blocks, this.info, rules, shapes, store, new LegacyRandom(seed ^ 0x5deece66dn));
     const b = this.blocks, sb = b.stateBlock, brown = b.block('brown_mushroom'), red = b.block('red_mushroom');
@@ -535,12 +551,16 @@ export class Game {
       if (game.mode === 'play' && !game.survival.spectator && !game.survival.dead) yield game.player;
       yield* game.mobs.list;
       if (game.survival.entities) yield* game.survival.entities.pushed();
+      yield* game.projectiles.pushed();
     }, () => sim.gameTime);
     sim.pistons.onMove = (e, np) => { if (this.ready) push.onMove(e, np); };
     // containers keep their contents with the engine: what comparators read, what dispensers and droppers do
     sim.containerSignal = (s, x, y, z) => this.survival.transfer.signal(s, x, y, z);
     sim.onDispense = (s, x, y, z) => this.survival.transfer.dispense(s, x, y, z);
     sim.openCount = (x, y, z) => this.special.openCount(x, y, z);
+    sim.jukeboxSignal = (x, y, z, analog) => this.survival.blockEntities.jukeboxSignal(x, y, z, analog);
+    // LevelReader.getEffectiveSkyBrightness and the angle of the sun, for daylight detectors
+    sim.daylightInput = (x, y, z) => { const l = world.getLight(x, y, z); return [Math.max((l < 0 ? 15 : l >> 4) - this.skyDarken(), 0), this.env.get('visual/sun_angle', 1) as number]; };
     // TNT that a redstone signal reaches: nobody in particular lit it
     sim.onPrime = (x, y, z) => this.projectiles.prime(x, y, z, null);
     sim.onEvent = (type, x, y, z, data) => {
@@ -548,6 +568,8 @@ export class Game {
       if (type === 2001) { this.playBlockSound(data, 2, x, y, z); this.effects.destroyBlock(x, y, z, data); }
       else if (type === 1501) this.sounds.play('block.lava.extinguish', 0.5, 2.6 + (Math.random() - Math.random()) * 0.8, [x + 0.5, y + 0.5, z + 0.5]);
       else if (type === 1502) this.sounds.play('block.redstone_torch.burnout', 0.5, 2.6 + (Math.random() - Math.random()) * 0.8, [x + 0.5, y + 0.5, z + 0.5]);
+      // NoteBlock.triggerEvent: a note in the colour of its pitch
+      else if (type === 2100) this.effects.spawn('note', x + 0.5, y + 1.2, z + 0.5, data / 24, 0, 0);
       else this.survival.onSimEvent(type, x, y, z, data);
     };
     return sim;
@@ -628,6 +650,7 @@ export class Game {
     if (this.info.flags[s] & F.AIR) return;
     // PistonHeadBlock.playerWillDestroy: in creative the base goes with the head and drops nothing
     this.sim.pistons.headBrokenInCreative(s, x, y, z);
+    if (this.survival.inv.held?.id === 'shears' && this.blocks.name(s) === 'tripwire') this.sim.setBlock(x, y, z, this.blocks.with(s, 'disarmed', 'true'), 260);
     if (this.sim.setBlock(x, y, z, this.sim.legacyBlock(this.info.fluid[s]), 3)) { this.playBlockSound(s, 2, x, y, z); this.effects.destroyBlock(x, y, z, s); }
   }
   private useItem(h: Hit) {
@@ -766,6 +789,20 @@ export class Game {
       try { if (this.useHand(hand)) return; } finally { inv.hand = 0; }
     }
   }
+  /**
+   * JukeboxBlock.useItemOn and useWithoutItem: a disc in the hand goes into an empty jukebox; a jukebox with a disc gives
+   * it back (to the main hand's click only, as for every use without an item).
+   */
+  private useJukebox(x: number, y: number, z: number, state: number, hand: number): number {
+    const sv = this.survival, bes = sv.blockEntities, e = bes.ensure(x, y, z); if (!e) return 0;
+    if (this.blocks.get(state, 'has_record') === 'true') { if (hand !== 0) return 0; bes.jukeboxPop(e); return 1; }
+    const held = sv.inv.held;
+    if (!held || !bes.songOf(held)) return 0;
+    const disc = sv.items.copy(held, 1);
+    sv.consumeHeld(1);
+    bes.jukeboxSet(e, disc);
+    return 1;
+  }
   /** one hand's turn of startUseItem; true when the use ends here */
   private useHand(hand: number): boolean {
     const sv = this.survival, inv = sv.inv, held = inv.held, h = this.hit;
@@ -779,7 +816,8 @@ export class Game {
       let result = 0;
       // TntBlock.useItemOn: flint and steel or a fire charge lights the fuse
       if (!sneaking && held && (held.id === 'flint_and_steel' || held.id === 'fire_charge') && this.blocks.name(h.state) === 'tnt') result = this.igniteTnt(h, held.id);
-      if (result === 0 && !sneaking) result = this.sim.useBlock(h.x, h.y, h.z, { facing: horizontalFacing(this.player.yaw), emptyHand: !held, face: h.face, hitY: h.py - h.y, offhand: hand === 1 });
+      if (result === 0 && !sneaking && this.info.isA(this.blocks.name(h.state), 'JukeboxBlock')) result = this.useJukebox(h.x, h.y, h.z, h.state, hand);
+      if (result === 0 && !sneaking) result = this.sim.useBlock(h.x, h.y, h.z, { facing: horizontalFacing(this.player.yaw), emptyHand: !held, face: h.face, hitY: h.py - h.y, offhand: hand === 1, holdsBlock: !!held && !!this.assets.items?.[held.id]?.block });
       // ItemStack.useOn: tools that change the block, bone meal, then block items (not for those who may not build, nor with
       // an item that is cooling down)
       const usable = !!held && sv.mayBuild && !sv.isOnCooldown(held.id);
@@ -852,6 +890,8 @@ export class Game {
       this.player.bowTicks = this.survival.useKind === 'bow' ? this.survival.ticksUsing : -1;
       this.player.tick({ forward: k.up.isDown, backward: k.down.isDown, left: k.left.isDown, right: k.right.isDown, jump: k.jump.isDown, shift: k.shift.isDown, sprint: k.sprint.isDown });
       if (!this.survival.spectator) this.touchBlocks();
+      // Block.stepOn: redstone ore lights up under feet that do not sneak (Entity.getOnPosLegacy, a fifth of a block down)
+      if (p.onGround && !p.crouching && !this.survival.spectator) this.sim.redstone.touchOre(Math.floor(p.x), Math.floor(p.y - 0.2), Math.floor(p.z));
     }
     this.survival.tick();
     // block entities tick after the entities: the blocks that pistons are moving, which push whoever is in their way
@@ -999,6 +1039,7 @@ export class Game {
       frame.lines = this.debugKeys.lines(frame.x, frame.y, frame.z, pt, this.options.cameraType !== 0 && !sv.spectator);
     }
     this.sounds.setListener(frame.x, frame.y, frame.z, frame.yaw);
+    this.sounds.tickRecords();
     this.renderer.render(frame, this.env);
     {
       // Hud.extractCrosshair: first person only; a spectator sees it over what can be opened or entered
