@@ -9,6 +9,7 @@ import { ShapeUpdater, UPDATE_SHAPE_ORDER } from '../gen/feat/shape';
 import { f } from '../gen/num';
 import { Redstone } from './redstone';
 import { Pistons } from './pistons';
+import { Rails } from './rails';
 
 export const MIN_Y = -64, TOP_Y = 320;
 export interface Store {
@@ -133,7 +134,7 @@ export class Sim {
   private useH: (UseFn | null)[] = []; private removeH: (TickFn | null)[] = []; private insideH: (TickFn | null)[] = [];
   private indirectH: (Behaviour['indirect'] | null)[] = [];
   signalH: (SignalFn | null)[] = []; directH: (SignalFn | null)[] = []; analogH: (((s: number, x: number, y: number, z: number) => number) | null)[] = [];
-  redstone!: Redstone; pistons!: Pistons;
+  redstone!: Redstone; pistons!: Pistons; rails!: Rails;
   private triggerH: (Behaviour['trigger'] | null)[] = [];
   /** ServerLevel.blockEvents: a linked set, so the same event is queued once; they run after the scheduled ticks of a game tick */
   private events: BlockEvent[] = []; private eventKeys = new Set<string>();
@@ -183,7 +184,7 @@ export class Sim {
         if (cls.includes('LiquidBlock')) this.liquidBlock[s] = 1;
       }
     }
-    this.redstone = new Redstone(this); this.pistons = new Pistons(this);
+    this.redstone = new Redstone(this); this.pistons = new Pistons(this); this.rails = new Rails(this);
     this.buildBehaviours();
   }
 
@@ -401,6 +402,8 @@ export class Sim {
   updateNeighborsAtExceptFromFacing(x: number, y: number, z: number, block: number, skip: number) { this.addAndRun({ kind: 0, x, y, z, dir: 0, ns: 0, flags: 0, limit: 0, block, idx: NEIGHBOR_ORDER[0] === skip ? 1 : 0, skip }); }
   /** Level.neighborChanged for one position */
   neighborChanged(x: number, y: number, z: number, block: number) { this.addAndRun({ kind: 2, x, y, z, dir: 0, ns: 0, flags: 0, limit: 0, block, idx: 0, skip: -1 }); }
+  /** Level.neighborChanged(state, pos, ...): one position, with the state the caller saw (FullNeighborUpdate) */
+  neighborChangedWith(s: number, x: number, y: number, z: number, block: number) { this.addAndRun({ kind: 3, x, y, z, dir: 0, ns: s, flags: 0, limit: 0, block, idx: 0, skip: -1 }); }
   /** LevelAccessor.neighborShapeChanged: the block at (x, y, z) hears that its neighbour in direction dir is now ns */
   neighborShapeChanged(dir: number, x: number, y: number, z: number, ns: number, flags: number, limit: number) { this.addAndRun({ kind: 1, x, y, z, dir, ns, flags, limit, block: 0, idx: 0, skip: -1 }); }
   /** Level.updateNeighbourForOutputSignal: comparators next to a measurable block, also behind one solid block */
@@ -741,7 +744,7 @@ export class Sim {
       FarmlandBlock: { tick: (s, x, y, z) => { if (!this.rules.canSurvive(s, x, y, z, this)) toDirt(s, x, y, z); } },
       PathBlock: { tick: toDirt },
     };
-    for (const more of [this.redstone.behaviours(), this.pistons.behaviours()]) for (const k in more) table[k] = { ...(table[k] ?? {}), ...more[k] };
+    for (const more of [this.redstone.behaviours(), this.pistons.behaviours(), this.rails.behaviours()]) for (const k in more) table[k] = { ...(table[k] ?? {}), ...more[k] };
     const pick = <K extends keyof Behaviour>(cls: string[], k: K): NonNullable<Behaviour[K]> | null => { for (const c of cls) { const h = table[c]?.[k]; if (h) return h as NonNullable<Behaviour[K]>; } return null; };
     for (let i = 0; i < b.names.length; i++) {
       const cls = info.blockData.get(b.names[i])?.cls ?? [];

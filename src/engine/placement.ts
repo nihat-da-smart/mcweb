@@ -120,6 +120,9 @@ export class Placement {
     } else if (this.is(block, 'HopperBlock')) {
       // the spout points at the block that was clicked, or down
       s = b.with(b.with(s, 'facing', c.face < 2 ? 'down' : DIRN[OPP[c.face]]), 'enabled', 'true');
+    } else if (this.is(block, 'BaseRailBlock')) {
+      // along the way the player faces; the rail finds its neighbours when it is placed (RailState)
+      const h = this.horizontal(c.yaw); s = b.with(s, 'shape', h === 'east' || h === 'west' ? 'east_west' : 'north_south');
     } else if (this.is(block, 'ObserverBlock')) {
       s = b.with(s, 'facing', DIRN[this.nearest(c.yaw, c.pitch)[0]]);
     } else if (this.is(block, 'DirectionalBlock') || block === 'barrel' || block === 'dispenser' || block === 'dropper') {

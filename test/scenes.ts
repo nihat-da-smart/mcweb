@@ -565,4 +565,56 @@ export const scenes: Scene[] = [
       a.set(15, 1, 13, 'jukebox'); a.set(16, 1, 13, 'stone'); a.set(17, 1, 13, 'redstone_wire'); a.set(15, 1, 14, 'stone'); a.set(15, 1, 15, 'redstone_torch[lit=true]'); a.set(15, 2, 13, hopper(item('music_disc_13', 1)));
     },
   },
+  // ---------------- rails
+  {
+    // rails find each other when they are placed (RailState): lines, bends, junctions, slopes, and what a signal does to a junction
+    name: 'rail_shapes', times: [0, 1, 3],
+    build: (a) => {
+      floor(a);
+      const line = (pts: [number, number][], y = 1, block = 'rail') => { for (const [x, z] of pts) a.set(x, y, z, block); };
+      // a line laid eastwards, one laid southwards, the same with powered rails
+      line([[1, 1], [2, 1], [3, 1], [4, 1]]); line([[6, 1], [6, 2], [6, 3]]); line([[8, 1], [9, 1], [10, 1]], 1, 'powered_rail'); line([[12, 1], [12, 2], [12, 3]], 1, 'detector_rail');
+      // bends in every direction, laid from either end
+      line([[1, 5], [2, 5], [2, 6], [2, 7]]); line([[4, 7], [4, 6], [4, 5], [5, 5]]); line([[8, 5], [7, 5], [7, 6], [7, 7]]); line([[10, 7], [10, 6], [10, 5], [11, 5], [11, 6]]);
+      // a ring, a T (the fourth rail last), a crossing, and three in a row with one beside the middle
+      line([[14, 5], [15, 5], [15, 6], [14, 6]]); line([[1, 10], [2, 10], [3, 10], [2, 11]]); line([[6, 10], [7, 10], [8, 10], [7, 9], [7, 11]]); line([[11, 9], [11, 10], [11, 11], [12, 10]]);
+      // straight rails cannot bend: a powered rail beside a line, a line that meets one
+      line([[14, 10], [15, 10], [16, 10]]); a.set(15, 1, 11, 'powered_rail'); line([[14, 13], [15, 13]], 1, 'activator_rail'); a.set(16, 1, 13, 'rail'); a.set(16, 1, 14, 'rail');
+      // slopes: up eastwards, up northwards, a rail placed at the top first, a slope of powered rails
+      a.set(3, 1, 14, 'stone'); a.set(4, 1, 14, 'stone'); a.set(4, 2, 14, 'stone'); line([[1, 14], [2, 14]]); a.set(3, 2, 14, 'rail'); a.set(4, 3, 14, 'rail');
+      a.set(7, 1, 15, 'stone'); a.set(7, 2, 15, 'rail'); a.set(7, 1, 16, 'rail'); a.set(7, 1, 17, 'rail');
+      a.set(10, 1, 15, 'stone'); a.set(10, 1, 16, 'powered_rail'); a.set(10, 2, 15, 'powered_rail'); a.set(10, 1, 17, 'powered_rail');
+      // a rail that says which way it lies stays so only if nothing joins it
+      a.set(1, 1, 17, 'rail[shape=east_west]'); a.set(3, 1, 17, 'rail[shape=south_east]'); a.set(3, 1, 18, 'rail');
+      // a junction with a signal beside it bends the other way (three neighbours, signal source)
+      line([[13, 16], [14, 16], [15, 16], [14, 17]]); a.set(14, 1, 15, 'redstone_block');
+      line([[17, 16], [18, 16], [19, 16], [18, 17]]); a.set(18, 1, 15, 'lever[face=floor,facing=north,powered=true]');
+      // a rail whose ground goes away drops; so does the top of a slope whose step goes
+      a.set(18, 1, 1, 'rail'); a.set(18, 0, 1, 'air'); a.set(16, 1, 2, 'stone'); a.set(15, 1, 2, 'rail'); a.set(16, 2, 2, 'rail'); a.set(16, 1, 2, 'air');
+    },
+  },
+  {
+    // powered and activator rails: power runs along eight more rails of the same kind, up and down slopes, not round corners
+    name: 'rail_power', times: [0, 1, 2, 3, 4, 6, 8, 10, 12],
+    build: (a) => {
+      floor(a);
+      const row = (x0: number, x1: number, z: number, block: string) => { for (let x = x0; x <= x1; x++) a.set(x, 1, z, block); };
+      // twelve in a row with the source at one end, in the middle, and none
+      row(1, 12, 1, 'powered_rail'); a.set(0, 1, 1, 'redstone_block');
+      row(1, 19, 3, 'powered_rail'); a.set(10, 1, 4, 'redstone_torch');
+      row(1, 5, 5, 'activator_rail'); row(6, 10, 5, 'powered_rail'); a.set(0, 1, 5, 'redstone_block');
+      // along a slope and over its top
+      for (let i = 0; i < 4; i++) { if (i > 0) a.fill(2 + i, 1, 7, 2 + i, i, 7, 'stone'); a.set(2 + i, 1 + i, 7, 'powered_rail'); }
+      a.set(1, 1, 7, 'powered_rail'); a.set(6, 4, 7, 'stone'); a.fill(6, 1, 7, 6, 3, 7, 'stone'); a.set(6, 4, 7, 'powered_rail'); a.fill(7, 1, 7, 7, 3, 7, 'stone'); a.set(7, 4, 7, 'powered_rail'); a.set(0, 1, 7, 'redstone_block');
+      // power that comes late (a lever through repeaters) and power that goes (a torch that is switched off)
+      row(4, 12, 9, 'powered_rail'); a.set(0, 1, 9, 'lever[face=floor,facing=north,powered=true]'); a.set(1, 1, 9, 'repeater[facing=west,delay=2]'); a.set(2, 1, 9, 'repeater[facing=west,delay=2]'); a.set(3, 1, 9, 'stone');
+      row(4, 12, 11, 'activator_rail'); a.set(3, 1, 11, 'stone'); a.set(3, 2, 11, 'redstone_torch'); a.set(0, 1, 11, 'lever[face=floor,facing=north,powered=true]'); a.set(1, 1, 11, 'repeater[facing=west,delay=3]'); a.set(2, 1, 11, 'redstone_wire');
+      // what a powered rail powers: nothing (it is no source); a detector rail without a cart is off; dust beside rails
+      row(1, 3, 13, 'powered_rail'); a.set(0, 1, 13, 'redstone_block'); a.set(4, 1, 13, 'redstone_wire'); a.set(2, 1, 14, 'redstone_lamp');
+      row(8, 10, 13, 'detector_rail'); a.set(11, 1, 13, 'redstone_wire'); a.set(9, 1, 14, 'redstone_lamp');
+      // two lines side by side do not feed each other; a line across another one
+      row(1, 6, 16, 'powered_rail'); row(1, 6, 17, 'powered_rail'); a.set(0, 1, 16, 'redstone_block');
+      for (let z = 14; z <= 18; z++) a.set(15, 1, z, 'powered_rail'); row(13, 14, 16, 'powered_rail'); row(16, 17, 16, 'powered_rail'); a.set(15, 1, 13, 'redstone_block');
+    },
+  },
 ];
