@@ -127,6 +127,8 @@ export class Mesher {
     };
     const shape = new Float32Array(12), vShade = new Float32Array(4), vLight = new Int32Array(4);
     const faceVisible = new Int8Array(6);
+    // the tint of a block is the same for all its faces: looked up once per tint index (bit set in tintMask)
+    const tintOf = new Int32Array(8); let tintMask = 0;
     const rnd = this.rnd;
     let top = HEIGHT - 1;
     // find highest non-air layer of the centre chunk to bound the loop
@@ -143,7 +145,7 @@ export class Mesher {
       if (!slots.length) continue;
       let seeded = false, ox = 0, oy = 0, oz = 0;
       if (flags[s] & F.OFFSET) { const o = info.offset(blocks.name(s), wx, wz); ox = o[0]; oy = o[1]; oz = o[2]; }
-      faceVisible.fill(-1);
+      faceVisible.fill(-1); tintMask = 0;
       const block = blocks.stateBlock[s];
       let useAO = true, first = true;
       for (const slot of slots) {
@@ -218,7 +220,12 @@ export class Mesher {
             vShade.fill(1); vLight.fill(packed);
           }
           let tr = 255, tg = 255, tb = 255;
-          if (qd.tint >= 0) { const col = this.tints.color(s, qd.tint, wx, wy, wz, biomeAt); if (col >= 0) { tr = (col >> 16) & 255; tg = (col >> 8) & 255; tb = col & 255; } }
+          if (qd.tint >= 0) {
+            const ti = qd.tint; let col: number;
+            if (ti < 8 && tintMask & (1 << ti)) col = tintOf[ti];
+            else { col = this.tints.color(s, ti, wx, wy, wz, biomeAt); if (ti < 8) { tintOf[ti] = col; tintMask |= 1 << ti; } }
+            if (col >= 0) { tr = (col >> 16) & 255; tg = (col >> 8) & 255; tb = col & 255; }
+          }
           const out = qd.layer === 2 ? trans : solid, P = qd.p, UV = qd.uv, sh = qd.shade;
           // two triangles: 0 1 2, 0 2 3
           for (let k = 0; k < 6; k++) {

@@ -103,6 +103,10 @@ Commands work in worlds with "Allow Commands" (on by default for creative worlds
   chunk can be drawn once the terrain three chunks further out exists, because trees and ores of a chunk reach
   into its neighbours. The workers get their next job the moment they finish one, work starts a little ahead
   of where you are heading, and one more ring of terrain is prepared while you stand still.
+- What the simulation changes is drawn with the frame after the game tick it happened in, within four chunks
+  of you: a lamp blinks in step with its clock and a line of repeaters runs instead of hopping. Farther away
+  changes are drawn up to ten times a second, and flowing water and lava four times a second (new terrain
+  is full of both, still finding their level).
 
 ## What matches the game
 

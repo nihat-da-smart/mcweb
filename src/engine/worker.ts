@@ -4,7 +4,7 @@ import { StateInfo } from '../shared/stateinfo';
 import { StateModels } from '../shared/models';
 import { Tints, BiomeGetter } from '../shared/tint';
 import { Mesher } from '../shared/mesher';
-import { TerrainGenerator, MIN_Y } from '../gen/chunkgen';
+import { TerrainGenerator, MIN_Y, HEIGHT } from '../gen/chunkgen';
 import { BiomeZoom } from '../gen/climate';
 import { obfuscateSeed } from '../gen/num';
 import { Decorator } from '../gen/decorate';
@@ -15,21 +15,35 @@ import { initWasm } from '../gen/wasm/host';
 let gen: TerrainGenerator, mesher: Mesher, zoom: BiomeZoom, deco: Decorator | null = null;
 const QMIN = MIN_Y >> 2;
 
+// biomes at block positions around the chunk being meshed (two blocks beyond it on each side), -1: not looked up yet
+const BW = 20, bcache = new Int16Array(BW * BW * HEIGHT);
 function biomeGetter(cx: number, cz: number, biomes: (Uint8Array | null)[]): BiomeGetter {
   const uni = new Int16Array(96);
+  let mixed = false;
   for (let qy = 0; qy < 96; qy++) {
     let b = -2;
     outer: for (const arr of biomes) { if (!arr) continue; for (let c = 0; c < 16; c++) { const v = arr[qy + c * 96]; if (b === -2) b = v; else if (b !== v) { b = -1; break outer; } } }
-    uni[qy] = b;
+    uni[qy] = b; if (b < 0) mixed = true;
   }
-  const bx = (cx - 1) * 4, bz = (cz - 1) * 4;
-  return (x, y, z) => {
-    const q0 = Math.min(Math.max(((y - 2) >> 2) - QMIN, 0), 95), q1 = Math.min(q0 + 1, 95);
-    if (uni[q0] >= 0 && uni[q0] === uni[q1]) return uni[q0];
+  // a tint is the average over the 25 columns around a block (BiomeColors), so every position is asked for again and again
+  // by its neighbours: each is worked out once per job
+  if (mixed) bcache.fill(-1);
+  const bx = (cx - 1) * 4, bz = (cz - 1) * 4, x0 = cx * 16 - 2, z0 = cz * 16 - 2;
+  const slow = (x: number, y: number, z: number): number => {
     zoom.locate(x, y, z);
     const lx = Math.min(Math.max(zoom.qx - bx, 0), 11), lz = Math.min(Math.max(zoom.qz - bz, 0), 11), ly = Math.min(Math.max(zoom.qy - QMIN, 0), 95);
     const arr = biomes[(lz >> 2) * 3 + (lx >> 2)];
     return arr ? arr[ly + ((lx & 3) + (lz & 3) * 4) * 96] : 0;
+  };
+  return (x, y, z) => {
+    const q0 = Math.min(Math.max(((y - 2) >> 2) - QMIN, 0), 95), q1 = Math.min(q0 + 1, 95);
+    if (uni[q0] >= 0 && uni[q0] === uni[q1]) return uni[q0];
+    const lx = x - x0, lz = z - z0, ly = y - MIN_Y;
+    if (lx < 0 || lx >= BW || lz < 0 || lz >= BW || ly < 0 || ly >= HEIGHT) return slow(x, y, z);
+    const k = (ly * BW + lz) * BW + lx;
+    let v = bcache[k];
+    if (v < 0) v = bcache[k] = slow(x, y, z);
+    return v;
   };
 }
 

@@ -76,10 +76,15 @@ export class BiomeSource {
 }
 
 /** BiomeManager.getBiome fuzzy zoom: returns the quart position (packed in out[0..2]) to read the noise biome from */
+/** cells the biome zoom remembers the offsets of (a power of two) */
+const ZC = 4096;
 export class BiomeZoom {
   private sh: number; private sl: number;
   constructor(zoomSeed: bigint) { this.sh = num.bigHi(zoomSeed); this.sl = num.bigLo(zoomSeed); }
   qx = 0; qy = 0; qz = 0;
+  // the three offsets of a quart cell depend on nothing but the cell, and neighbouring positions ask for the same eight
+  // cells over and over: the last ones are remembered (a miss costs 32 64-bit multiplications)
+  private ck = new Int32Array(ZC * 3).fill(0x7fffffff); private cv = new Float64Array(ZC * 3);
   locate(x: number, y: number, z: number): void {
     const ax = x - 2, ay = y - 2, az = z - 2, px = ax >> 2, py = ay >> 2, pz = az >> 2;
     const fx = (ax & 3) / 4.0, fy = (ay & 3) / 4.0, fz = (az & 3) / 4.0;
@@ -92,20 +97,24 @@ export class BiomeZoom {
     this.qx = (minI & 4) === 0 ? px : px + 1; this.qy = (minI & 2) === 0 ? py : py + 1; this.qz = (minI & 1) === 0 ? pz : pz + 1;
   }
   private fiddled(xr: number, yr: number, zr: number, dx: number, dy: number, dz: number): number {
-    let h = this.sh, l = this.sl;
-    // rval = LCG.next(rval, c): rval *= rval * M + I; rval += c
-    const step = (ch: number, cl: number) => {
-      let tl = mul64(h, l, 0x5851F42D | 0, 0x4C957F2D | 0), th = num.H;
-      tl = add64(th, tl, 0x14057B7E | 0, 0xF767814F | 0); th = num.H;
-      tl = mul64(h, l, th, tl); th = num.H;
-      l = add64(th, tl, ch, cl); h = num.H;
-    };
-    step(xr >> 31, xr); step(yr >> 31, yr); step(zr >> 31, zr); step(xr >> 31, xr); step(yr >> 31, yr); step(zr >> 31, zr);
-    const fid = () => ((((l >>> 24) | (h << 8)) & 1023) / 1024.0 - 0.5) * 0.9;
-    const fxv = fid(); step(this.sh, this.sl);
-    const fyv = fid(); step(this.sh, this.sl);
-    const fzv = fid();
-    const a = dz + fzv, b = dy + fyv, c = dx + fxv;
+    const ck = this.ck, cv = this.cv, k = (((Math.imul(xr, 73856093) ^ Math.imul(yr, 19349663) ^ Math.imul(zr, 83492791)) >>> 0) & (ZC - 1)) * 3;
+    if (ck[k] !== xr || ck[k + 1] !== yr || ck[k + 2] !== zr) {
+      let h = this.sh, l = this.sl;
+      // rval = LCG.next(rval, c): rval *= rval * M + I; rval += c
+      const step = (ch: number, cl: number) => {
+        let tl = mul64(h, l, 0x5851F42D | 0, 0x4C957F2D | 0), th = num.H;
+        tl = add64(th, tl, 0x14057B7E | 0, 0xF767814F | 0); th = num.H;
+        tl = mul64(h, l, th, tl); th = num.H;
+        l = add64(th, tl, ch, cl); h = num.H;
+      };
+      step(xr >> 31, xr); step(yr >> 31, yr); step(zr >> 31, zr); step(xr >> 31, xr); step(yr >> 31, yr); step(zr >> 31, zr);
+      const fid = () => ((((l >>> 24) | (h << 8)) & 1023) / 1024.0 - 0.5) * 0.9;
+      cv[k] = fid(); step(this.sh, this.sl);
+      cv[k + 1] = fid(); step(this.sh, this.sl);
+      cv[k + 2] = fid();
+      ck[k] = xr; ck[k + 1] = yr; ck[k + 2] = zr;
+    }
+    const a = dz + cv[k + 2], b = dy + cv[k + 1], c = dx + cv[k];
     return a * a + b * b + c * c;
   }
 }

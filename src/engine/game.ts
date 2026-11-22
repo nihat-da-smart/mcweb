@@ -850,6 +850,8 @@ export class Game {
       else if (this.mode === 'title') { this.orbit += 0.05; this.env.tick(6000, p.x, p.y + 30, p.z, w.biomeQuart, this.rand); this.renderer.tick(); }
     }
     if (n >= 10) this.acc = 0;
+    // what the ticks of this frame changed goes to the mesh workers before the frame is drawn: it shows with the next one
+    if (n > 0) w.remesh(now, false);
     const a = paused ? 1 : Math.min(1, this.acc / 0.05);
     this.partialTick = a;
     let frame: Frame;

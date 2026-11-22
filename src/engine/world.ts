@@ -1,6 +1,6 @@
 // Main-thread world: chunk storage, job scheduling (terrain -> features -> mesh), persistence.
 import type { Blocks } from '../shared/blocks';
-import type { StateInfo } from '../shared/stateinfo';
+import { F, type StateInfo } from '../shared/stateinfo';
 import { Store, rleEncode, rleDecode, SavedChunk } from './storage';
 import { canShare, setShared, isShared, transferable } from '../shared/shared';
 
@@ -25,8 +25,14 @@ export class Chunk {
   live = false;
   /** live chunks among this one and its eight neighbours; a chunk is meshed when all nine are (their post-processing can still change it) */
   liveN = 0; meshT = 0;
+  /** place in the order of new meshes (see World.remesh) */
+  dist = 0;
   /** the pending remesh only refreshes light that leaked in from a neighbour: it can wait longer */
   soft = true; remeshJob = false;
+  /** nothing but water or lava moved since the last mesh: flows are slow, and new terrain is full of them */
+  slow = true;
+  /** the count of light changes (World.editSeq) when the last mesh was asked for, and at the last change of light in the 3x3 chunks around */
+  meshSeq = 0; regionSeq = 0;
   /** per section: how many blocks tick randomly (LevelChunkSection.isRandomlyTicking); built on first use */
   rt: Uint16Array | null = null;
   /** small mushrooms waiting for the first light pass (the game removes them where it is too bright) */
@@ -38,6 +44,8 @@ interface Job { type: string; cx: number; cz: number; msg: any; transfer?: Trans
 const DEPTH = 2;
 /** how many chunks ahead of a moving player the order of work may start */
 const LEAD = 2;
+/** within this many chunks of the player, what the simulation changes gets its new mesh at once */
+const NEAR = 4;
 
 export class World {
   chunks = new Map<number, Chunk>();
@@ -68,8 +76,10 @@ export class World {
   /** something outside the block array changed in the chunk at a block position */
   markUnsaved(x: number, z: number) { const c = this.get(x >> 4, z >> 4); if (c) c.unsaved = true; }
   private goLive: Chunk[] = []; private remeshing = 0;
-  /** set while the player edits blocks: those remeshes jump the queue, simulation changes are batched */
+  /** set while the player edits blocks: those remeshes jump the queue even far away */
   urgentEdits = false;
+  /** chunks whose mesh is out of date, and a count of the block changes that altered light */
+  private stale = new Set<Chunk>(); private editSeq = 0;
   private setLive(c: Chunk, v: boolean) {
     if (c.live === v) return;
     c.live = v;
@@ -157,24 +167,36 @@ export class World {
     if (old === s) return false;
     c.blocks[i] = s; c.unsaved = true;
     if (c.rt) { const d = this.rtFlag[s] - this.rtFlag[old]; if (d) c.rt[(y - MIN_Y) >> 4] += d; }
-    // states that look the same need no new mesh; a change that leaves light alone only reaches chunks it touches
+    // states that look the same need no new mesh
     const sameLight = this.lightOf(old) === this.lightOf(s), lx = x & 15, lz = z & 15;
     if (sameLight && this.lookOf(old) === this.lookOf(s)) return true;
-    // how far the change can alter light: nowhere when light is unaffected, else as far as the brightest light around it reaches
+    // The chunk gets a new mesh, and so do the neighbours the block is right next to. Light that changed farther off is
+    // found when that mesh comes back: its light is compared with the old one along the edges of the chunk, and a
+    // neighbour follows only where the two differ (lightSpread). A chunk that is not drawn cannot tell its neighbours:
+    // there those within reach of the light are marked on suspicion, and may take their time.
     let reach = 0;
+    // water or lava spreading into air or drying up
+    const fo = this.info.fluid[old] !== 0, fn = this.info.fluid[s] !== 0;
+    const flow = (fo || fn) && (fo || (this.info.flags[old] & F.AIR) !== 0) && (fn || (this.info.flags[s] & F.AIR) !== 0);
     if (!sameLight) {
-      if (this.info.emission[old] !== this.info.emission[s]) reach = 15;
-      else for (let d = -1; d < 6 && reach < 15; d++) { const l = this.getLight(x + (d === 4 ? -1 : d === 5 ? 1 : 0), y + (d === 0 ? -1 : d === 1 ? 1 : 0), z + (d === 2 ? -1 : d === 3 ? 1 : 0)); reach = l < 0 ? 15 : Math.max(reach, l >> 4, l & 15); }
+      const seq = ++this.editSeq;
+      for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) { const n = this.get(c.cx + dx, c.cz + dz); if (n) n.regionSeq = seq; }
+      if (!c.hasMesh) {
+        // a light that went on or off reaches as far as it shines, anything else as far as the brightest light around it
+        const e0 = this.info.emission[old], e1 = this.info.emission[s];
+        if (e0 !== e1) reach = Math.max(e0, e1);
+        if (this.lightOf(old) - e0 * 16 !== this.lightOf(s) - e1 * 16) for (let d = -1; d < 6 && reach < 15; d++) { const l = this.getLight(x + (d === 4 ? -1 : d === 5 ? 1 : 0), y + (d === 0 ? -1 : d === 1 ? 1 : 0), z + (d === 2 ? -1 : d === 3 ? 1 : 0)); reach = l < 0 ? 15 : Math.max(reach, l >> 4, l & 15); }
+      }
     }
     for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
-      // distance from the block to the neighbouring chunk in each direction
-      const gx = dx < 0 ? lx + 1 : dx > 0 ? 16 - lx : 0, gz = dz < 0 ? lz + 1 : dz > 0 ? 16 - lz : 0, gap = Math.max(gx, gz);
-      const touches = gap <= 1;
-      if (!touches && gap > reach) continue;
+      // distance from the block to the neighbouring chunk along each axis (light travels the sum of the two)
+      const gx = dx < 0 ? lx + 1 : dx > 0 ? 16 - lx : 0, gz = dz < 0 ? lz + 1 : dz > 0 ? 16 - lz : 0;
+      const touches = gx <= 1 && gz <= 1;
+      if (!touches && gx + gz > reach) continue;
       const n = this.get(c.cx + dx, c.cz + dz); if (!n) continue;
-      n.rev++;
+      n.rev++; this.stale.add(n);
       if (this.urgentEdits) n.urgent = true;
-      if (touches) n.soft = false;
+      if (touches) { n.soft = false; if (!flow) n.slow = false; }
     }
     return true;
   }
@@ -267,9 +289,14 @@ export class World {
       if (c.remeshJob) this.remeshing--;
       c.meshing = false; this.stats.mesh++;
       if (!c.blocks) { this.pump(1); return; }
+      const before = c.hasMesh ? c.light : null;
       c.meshRev = m.rev; c.light = m.light; c.hasMesh = true; c.special = m.special && m.special.length ? m.special : null;
       this.sink.upload(c, m.solid, m.solidCount, m.trans, m.transCount);
+      if (before) this.lightSpread(c, before, m.light);
+      if (c.meshRev !== c.rev) this.stale.add(c);
       if (c.lightMarks) this.onLight(c);
+      // what this mesh showed to be out of date next to it goes out now, not with the next frame
+      this.remesh(performance.now(), false);
     }
     // the worker that answered gets its next job now, not at the next frame
     this.pump(1);
@@ -395,29 +422,10 @@ export class World {
       const ax = Math.round(vx * reach), az = Math.round(vz * reach);
       if (ax !== this.leadX || az !== this.leadZ) { this.leadX = ax; this.leadZ = az; this.touch(); }
     }
-    const started = performance.now(), spent = () => performance.now() - started > 2.5;
-    // remeshes of chunks that are already visible. What the player did goes out at once, ahead of everything else
-    let stale = 0;
-    for (const c of this.chunks.values()) {
-      if (!c.hasMesh || c.meshing || c.meshRev === c.rev || !c.live || c.stableN !== 9) continue;
-      if (c.urgent && this.pick(true) >= 0) this.requestMesh(c, now, true); else stale++;
-    }
-    // new terrain next
+    // new meshes for what changed next to the player first, then new terrain, then the changes farther away
+    this.remesh(now, false);
     this.pump(2.5);
-    // then what the simulation changed (water finding its way through a cave): in batches that are rarer the farther away
-    // the chunk is, on a share of the workers, and on workers that have nothing else to do. Only a change close to the
-    // player, or one that has waited long, may queue up behind new terrain
-    if (stale) {
-      const cap = Math.max(1, this.workers.length >> 1);
-      for (const c of this.chunks.values()) {
-        if (this.remeshing >= cap || spent()) break;
-        if (!c.hasMesh || c.meshing || c.meshRev === c.rev || !c.live || c.stableN !== 9) continue;
-        const d = Math.max(Math.abs(c.cx - ccx), Math.abs(c.cz - ccz)), wait = (c.soft ? 1500 : 250) * (d <= 1 ? 1 : d <= 4 ? 2 : 4), age = now - c.meshT;
-        if (age <= wait) continue;
-        const queue = d <= 1 || age > wait * 4;
-        if (this.pick(queue) >= 0) this.requestMesh(c, now, queue);
-      }
-    }
+    this.remesh(now);
     if (this.settled && this.ringDirty && this.leadX === 0 && this.leadZ === 0) this.ringDirty = this.pumpRing();
     // chunks whose surroundings are complete go through post-processing before they are meshed: a few per frame, and no
     // more than fit into a couple of milliseconds, so that walking into new terrain does not cost frames
@@ -472,9 +480,78 @@ export class World {
     }
     if (this.saveQueue.length && (!this.saveScan || this.saveQueue.length >= 48)) this.draining = true;
   }
+  /**
+   * The light of a chunk's new mesh against that of the mesh before, along the four edges of the chunk. Where they differ,
+   * light changed across the border, and the neighbour on that side is out of date, unless its own mesh was asked for
+   * after the last change of light around it (then it has seen the change already: without this the two would send each
+   * other back and forth). The corner columns stand for the diagonal neighbours, whose smooth lighting reads them.
+   */
+  private lightSpread(c: Chunk, a: Uint8Array, b: Uint8Array) {
+    let w = false, e = false, n = false, s = false, nw = false, ne = false, sw = false, se = false;
+    for (let o = 0; o < a.length; o += 256) {
+      for (let x = 0; x < 16; x++) {
+        if (a[o + x] !== b[o + x]) { n = true; if (x === 0) nw = true; else if (x === 15) ne = true; }
+        if (a[o + 240 + x] !== b[o + 240 + x]) { s = true; if (x === 0) sw = true; else if (x === 15) se = true; }
+      }
+      for (let r = o + 16; r < o + 240; r += 16) { if (a[r] !== b[r]) w = true; if (a[r + 15] !== b[r + 15]) e = true; }
+    }
+    if (nw || sw) w = true; if (ne || se) e = true;
+    const mark = (dx: number, dz: number) => {
+      const q = this.get(c.cx + dx, c.cz + dz);
+      if (!q || !q.hasMesh || q.meshSeq >= q.regionSeq) return;
+      q.rev++; q.soft = false; q.slow = false; this.stale.add(q);
+    };
+    if (w) mark(-1, 0); if (e) mark(1, 0); if (n) mark(0, -1); if (s) mark(0, 1);
+    if (nw) mark(-1, -1); if (ne) mark(1, -1); if (sw) mark(-1, 1); if (se) mark(1, 1);
+  }
+  /**
+   * New meshes for chunks that changed. What the player did goes out at once, and so does what the simulation changed
+   * within NEAR chunks (a lamp has to blink in step with its clock, a repeater chain has to run, not hop); farther away
+   * the changes of a few ticks share a mesh, on a share of the workers and behind new terrain (`far`, once per frame).
+   * Called at every frame, after the game ticks of a frame and when a mesh comes back, so that a change is on its way to
+   * a worker before the frame that follows it is drawn.
+   */
+  remesh(now: number, far = true) {
+    if (!this.stale.size || this.disposed) return;
+    const ccx = this.ccx, ccz = this.ccz;
+    let list: Chunk[] | null = null;
+    for (const c of this.stale) {
+      // chunks without a mesh get their first one from pump; that one is as new as can be
+      if (!c.hasMesh || c.meshRev === c.rev) { if (!c.meshing) this.stale.delete(c); continue; }
+      if (c.meshing || !c.live || c.stableN !== 9) continue;
+      const d = Math.max(Math.abs(c.cx - ccx), Math.abs(c.cz - ccz));
+      // batches: suspected light, flows (new terrain is full of water and lava finding their level: a mesh for every step
+      // of every chunk would hold up the terrain behind it), anything while the loading screen is up, anything far away
+      const tier = d <= 1 ? 1 : d <= 4 ? 2 : 4;
+      const wait = c.urgent ? 0 : c.soft ? 1500 * tier : c.slow || this.loading ? 250 * tier : d <= NEAR ? 0 : d <= 8 ? 100 : 250;
+      if (wait && (!far || now - c.meshT <= wait)) continue;
+      // order: what the player did, then what is to show at once by distance, then the batches by distance
+      c.dist = wait ? d + 1000 : c.urgent ? -1 : d;
+      (list ??= []).push(c);
+    }
+    if (!list) return;
+    if (list.length > 1) list.sort((p, q) => p.dist - q.dist);
+    const started = performance.now(), cap = Math.max(1, this.workers.length >> 1);
+    for (const c of list) {
+      if (c.dist < 1000) {
+        // one worker stays with new terrain however much is going on around the player
+        if (c.dist >= 0 && this.remeshing >= Math.max(1, this.workers.length - 1)) continue;
+        if (this.pick(true) < 0) break;
+        this.requestMesh(c, now, true);
+      } else {
+        // a batch waits for a worker with nothing to do, on half of them at most; only one next to the player, or one
+        // that has waited long, may queue up behind a worker's job
+        const queue = c.dist <= 1001 || now - c.meshT > 2000;
+        if (this.remeshing >= cap || this.pick(queue) < 0) continue;
+        this.requestMesh(c, now, queue);
+      }
+      // without shared memory a mesh request copies its nine chunks
+      if (performance.now() - started > 2.5) break;
+    }
+  }
   private requestMesh(c: Chunk, now: number, queue = false) {
     const chunks = this.region(c, (n) => n.blocks), biomes = this.region(c, (n) => n.biomes);
-    c.meshing = true; c.urgent = false; c.soft = true; c.meshT = now; c.remeshJob = c.hasMesh;
+    c.meshing = true; c.urgent = false; c.soft = true; c.slow = true; c.meshT = now; c.remeshJob = c.hasMesh; c.meshSeq = this.editSeq;
     if (c.remeshJob) this.remeshing++;
     this.send({ type: 'mesh', cx: c.cx, cz: c.cz, msg: { type: 'mesh', cx: c.cx, cz: c.cz, rev: c.rev, chunks, biomes } }, queue);
   }
@@ -511,5 +588,5 @@ export class World {
   pendingSaves(): number { let n = this.saveQueue.length; for (const c of this.chunks.values()) if (c.unsaved) n++; return n; }
   countMeshed(): number { let n = 0; for (const c of this.chunks.values()) if (c.hasMesh) n++; return n; }
   /** LevelRenderer.allChanged (F3 + A): every chunk mesh is built again */
-  reloadAll() { for (const c of this.chunks.values()) if (c.hasMesh) { c.rev++; c.soft = false; } }
+  reloadAll() { for (const c of this.chunks.values()) if (c.hasMesh) { c.rev++; c.soft = false; c.slow = false; this.stale.add(c); } }
 }
