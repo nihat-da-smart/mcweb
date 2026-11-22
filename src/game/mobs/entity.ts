@@ -74,6 +74,8 @@ export interface MobDef {
   /** MobCategory: monsters despawn and count against their own cap */
   /** the radius of the blob shadow (the renderer's shadowRadius) */
   shadow?: number;
+  /** EntityType.Builder.ridingOffset, as the height of the seat above the feet (0.7 for zombies and skeletons) */
+  ridingOffset?: number;
   monster?: boolean; attackDamage?: number; followRange?: number; armor?: number; sunSensitive?: boolean; climbs?: boolean; xp?: number; babySpeed?: number;
   /** work at the start of every tick (the creeper's fuse) */
   tick?(mob: Mob): void;
@@ -223,6 +225,9 @@ export class Mob implements PathMob, Target {
   }
   private blockDataAt(x: number, y: number, z: number) { const w = this.world; return w.info.blockData.get(w.blocks.name(w.getState(x, y, z)))!; }
 
+  /** the minecart this mob sits in (Entity.getVehicle), and how far its feet hang below the seat */
+  vehicle: unknown | null = null;
+  get ridingOffset(): number { return this.def.ridingOffset ?? 0; }
   pistonDeltas?: number[]; pistonTime?: number;
   /** Entity.move(MoverType.PISTON) */
   pistonMove(axis: number, amount: number, gameTime: number) {
@@ -294,6 +299,8 @@ export class Mob implements PathMob, Target {
   }
   /** LivingEntity.travel */
   private travel() {
+    // a passenger goes where its vehicle goes
+    if (this.vehicle) { this.vx = this.vy = this.vz = 0; this.fallDistance = 0; this.onGround = false; return; }
     const w = this.world, G = 0.08;
     if (this.inWater || this.inLava) {
       const falling = this.vy <= 0, oldY = this.y;

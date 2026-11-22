@@ -3,6 +3,7 @@
 // drawn into the same per texture batches as the block entities.
 import type { Mob } from '../game/mobs/entity';
 import type { Arrow } from '../game/projectiles';
+import type { Cart, Carts } from '../game/carts';
 import { lightWord } from './dynamic';
 import { ModelSet, ModelPart, EntityBatches, CULL, NO_CULL, DECAL, SHADOW, OV_NONE, OV_HURT, OV_WHITE, Sink } from './geom';
 import { F, StateInfo } from '../shared/stateinfo';
@@ -202,6 +203,34 @@ export class MobRenderer {
       if (!m.baby && name !== 'white') part('sheep#wool_undercoat', 'sheep/sheep_wool_undercoat', wool);
       if (!m.data.sheared) part(m.baby ? 'sheep_baby#wool' : 'sheep#wool', m.baby ? 'sheep/sheep_wool_baby' : 'sheep/sheep_wool', wool);
     }
+  }
+  /**
+   * AbstractMinecartRenderer.submit (the old movement's oldRender): a cart on rails lies along the track under it, tilted on
+   * slopes; it rocks for a moment when it is hit. `contents` draws the block it carries into the prepared pose.
+   */
+  drawCart(c: Cart, carts: Carts, out: EntityBatches, cx: number, cy: number, cz: number, partial: number, light: number, displayOffset: number, contents: ((P: Pose) => void) | null) {
+    const M = this.models; if (!M.has('minecart#main')) return;
+    const P = this.pose, s = this.sink, x = lerp(c.xo, c.x, partial), y = lerp(c.yo, c.y, partial), z = lerp(c.zo, c.z, partial);
+    P.reset(); P.translate(x - cx, y - cy, z - cz);
+    // a hair of offset per cart, so that two in the same place do not flicker
+    const seed = (c.id * 493286711) | 0, o = (sh: number) => ((((seed >> sh) & 7) + 0.5) / 8 - 0.5) * 0.004;
+    P.translate(o(16), o(20), o(24));
+    let rot = rotLerp(partial, c.yRotO, c.yRot), xRot = 0;
+    const pos = carts.getPos(x, y, z);
+    if (pos) {
+      const p0 = carts.getPosOffs(x, y, z, 0.3) ?? pos, p1 = carts.getPosOffs(x, y, z, -0.3) ?? pos;
+      P.translate(pos[0] - x, (p0[1] + p1[1]) / 2 - y, pos[2] - z);
+      let dx = p1[0] - p0[0], dy = p1[1] - p0[1], dz = p1[2] - p0[2]; const len = Math.hypot(dx, dy, dz);
+      if (len !== 0) { dx /= len; dy /= len; dz /= len; rot = (Math.atan2(dz, dx) * 180) / Math.PI; xRot = Math.atan(dy) * 73; }
+    }
+    P.translate(0, 0.375, 0); P.rotate(1, 180 - rot); P.rotate(2, -xRot);
+    const hurt = c.hurtTime - partial;
+    if (hurt > 0) P.rotate(0, ((Math.sin(hurt) * hurt * Math.max(c.damage - partial, 0)) / 10) * c.hurtDir);
+    if (contents) { P.push(); P.scale(0.75, 0.75, 0.75); P.translate(-0.5, (displayOffset - 8) / 16, 0.5); P.rotate(1, 90); contents(P); P.pop(); }
+    P.scale(-1, -1, 1);
+    const root = M.get('minecart#main'); root.resetAll();
+    s.batch = out.get('minecart/minecart', CULL, OV_NONE); s.light = lightWord(light); s.r = s.g = s.b = s.a = 1; s.flat = false;
+    root.render(P, s);
   }
   /** ArrowRenderer: the arrow model turned along its flight, quivering for a moment after it struck */
   drawArrow(a: Arrow, out: EntityBatches, cx: number, cy: number, cz: number, partial: number, light: number) {

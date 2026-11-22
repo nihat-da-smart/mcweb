@@ -21,6 +21,8 @@ export interface Blast {
   kind: 'mob' | 'tnt';
   /** the mob or the primed TNT that went off (its own blast does not touch it) */
   source?: Mob | null; tnt?: PrimedTnt | null;
+  /** MinecartTNT: its blast spares rails and the blocks they lie on */
+  keepRails?: boolean;
   /** Explosion.getIndirectSourceEntity: who is behind it (the creeper itself, whoever lit the fuse) */
   owner?: Target | null;
 }
@@ -344,6 +346,8 @@ export class Mobs {
       if (t.dead || t === o.tnt) continue;
       const h = hit(t.x, t.y, t.z, t.y, [t.x - 0.49, t.y, t.z - 0.49, t.x + 0.49, t.y + 0.98, t.z + 0.49]); if (h) { t.vx += h[1]; t.vy += h[2]; t.vz += h[3]; }
     }
+    // minecarts break (a TNT cart goes off in its turn)
+    g.carts?.blast(hit, null);
     for (const e of sim.entities) {
       if (e.dead) continue;
       const h = hit(e.x, e.y, e.z, e.y + 0.98 * 0.85, [e.x - 0.49, e.y, e.z - 0.49, e.x + 0.49, e.y + 0.98, e.z + 0.49]); if (h) { e.vx += h[1]; e.vy += h[2]; e.vz += h[3]; }
@@ -361,6 +365,7 @@ export class Mobs {
     const drops: { stack: ItemStack; pos: number[] }[] = [], tntBlock = b.has('tnt') ? b.block('tnt') : -1;
     for (const pos of list) {
       const s = w.getState(pos[0], pos[1], pos[2]); if (info.flags[s] & F.AIR) continue;
+      if (o.keepRails && (sim.rails.shape[s] >= 0 || sim.rails.shape[w.getState(pos[0], pos[1] + 1, pos[2])] >= 0)) continue;
       const isTnt = b.stateBlock[s] === tntBlock;
       // TntBlock.dropFromExplosion: TNT leaves no item, it goes off itself
       if (!isTnt && (!(info.fluid[s] & 3) || b.hasProp(s, 'waterlogged'))) for (const st of sv.loot.blockDrops({ state: s, x: pos[0], y: pos[1], z: pos[2], tool: null, entity: false, explosionRadius: decay ? radius : undefined })) {

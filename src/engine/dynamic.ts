@@ -322,6 +322,17 @@ export class Effects {
    * Emits one block model at a camera relative position: a falling block (with its corner there), or with `to` and
    * `scale` a block that stands centred on the position and is scaled about its middle (primed TNT), into a batch of its own.
    */
+  /** a block model drawn through a pose matrix (the block a minecart carries) */
+  blockPosed(state: number, m: number[], light: number, to: DynBatch) {
+    const lw = lightWord(light);
+    for (const slot of this.models.slots(state)) {
+      const baked = slot.alts[0]; if (!baked) continue;
+      for (const q of baked.quads) {
+        const sh = q.shade, P = q.p, UV = q.uv, c = pack(sh, sh, sh, 1);
+        for (const k of [0, 1, 2, 0, 2, 3]) { const x = P[k * 3], y = P[k * 3 + 1], z = P[k * 3 + 2]; to.vert(m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14], UV[k * 2], UV[k * 2 + 1], c, lw); }
+      }
+    }
+  }
   block(state: number, x: number, y: number, z: number, light: number, to: DynBatch | null = null, scale = 1, tintAt: number[] | null = null) {
     const lw = lightWord(light);
     for (const slot of this.models.slots(state)) {

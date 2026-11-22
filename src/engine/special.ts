@@ -177,6 +177,8 @@ export class SpecialBlocks {
       }
     }
   }
+  /** a special block drawn through a pose of the caller's, closed and with a given light (the chest in a minecart) */
+  posed(state: number, m: number[], light: number) { this.pose.m = m.slice(); this.one(state, 0, -4096, 0, 0, 0, light); }
   /** one block with the pose at its corner; also used for the item form (ItemStackRenderer special models) */
   one(state: number, x: number, y: number, z: number, partial: number, gameTime: number, lightOverride = -2) {
     const i = this.info(state), P = this.pose, M = this.models;

@@ -56,6 +56,30 @@ export class Sounds {
       src.connect(g); g.connect(p); p.connect(this.master); src.start();
     });
   }
+  /**
+   * A sound that plays round and round and is steered while it does (AbstractTickableSoundInstance with looping): the
+   * rolling of a minecart. `set` gives it its volume, pitch and place each tick (no place: it is heard everywhere).
+   */
+  loop(event: string): { set(volume: number, pitch: number, x?: number, y?: number, z?: number): void; stop(): void } | null {
+    if (!this.available) return null; this.ensure(); const ctx = this.ctx; if (!ctx) return null;
+    const s = this.pick(event); if (!s) return null;
+    const g = ctx.createGain(), p = ctx.createStereoPanner(); g.gain.value = 0; g.connect(p); p.connect(this.master);
+    let src: AudioBufferSourceNode | null = null, stopped = false, rate = 1;
+    void this.buffer(s.name).then((buf) => { if (!buf || stopped || !this.ctx) return; src = this.ctx.createBufferSource(); src.buffer = buf; src.loop = true; src.playbackRate.value = rate; src.connect(g); src.start(); });
+    return {
+      set: (volume, pitch, x, y, z) => {
+        let vol = Math.min(Math.max(volume * s.volume, 0), 1), pan = 0;
+        if (x !== undefined && y !== undefined && z !== undefined) {
+          const dx = x - this.listener.x, dy = y - this.listener.y, dz = z - this.listener.z, d = Math.hypot(dx, dy, dz), max = s.att * Math.max(volume, 1);
+          vol = d >= max ? 0 : vol * (1 - d / max);
+          if (d > 0.3) { const yr = (this.listener.yaw * Math.PI) / 180, rx = -Math.cos(yr), rz = -Math.sin(yr); pan = Math.max(-1, Math.min(1, (dx * rx + dz * rz) / d)); }
+        }
+        rate = Math.min(Math.max(pitch * s.pitch, 0.5), 2);
+        g.gain.value = vol * this.masterVolume; p.pan.value = pan; if (src) src.playbackRate.value = rate;
+      },
+      stop: () => { stopped = true; try { src?.stop(); } catch { /* not started */ } g.disconnect(); },
+    };
+  }
   /** MusicManager.tick: start a track of the wanted event after a random delay between minDelay and maxDelay ticks */
   tickMusic(event: string, minDelay: number, maxDelay: number, replace: boolean) {
     if (!this.available) return;

@@ -41,7 +41,8 @@ export class Avatar {
     while (this.bodyRot - this.bodyRotO >= 180) this.bodyRotO += 360;
     // WalkAnimationState.update
     this.walkSpeedO = this.walkSpeed;
-    this.walkSpeed += (Math.min(Math.sqrt(side) * 4, 1) - this.walkSpeed) * 0.4; this.walkPos += this.walkSpeed;
+    // (a passenger's legs are still: LivingEntity.calculateEntityAnimation stops the walk)
+    if (p.vehicle) this.walkSpeed = 0; else { this.walkSpeed += (Math.min(Math.sqrt(side) * 4, 1) - this.walkSpeed) * 0.4; this.walkPos += this.walkSpeed; }
     // LivingEntity.updateSwimAmount
     this.swimO = this.swim; this.swim = p.pose === 'swim' ? Math.min(1, this.swim + 0.09) : Math.max(0, this.swim - 0.09);
   }
@@ -93,6 +94,8 @@ export class Avatar {
         }
       };
       const first = using >= 0 ? using === 0 : leftPose !== 'bow' ? false : true;
+      // HumanoidModel.setupAnim for a passenger: seated, the legs out in front
+      if (p.vehicle) { ra.xRot += -Math.PI / 5; la.xRot += -Math.PI / 5; rl.xRot = -1.4137167; rl.yRot = Math.PI / 10; rl.zRot = 0.07853982; ll.xRot = -1.4137167; ll.yRot = -Math.PI / 10; ll.zRot = -0.07853982; }
       poseArm(first); if ((first ? rightPose : leftPose) !== 'bow') poseArm(!first);
       // setupAttackAnimation
       if (sw > 0) {

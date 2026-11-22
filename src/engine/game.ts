@@ -20,6 +20,9 @@ import { LegacyRandom } from '../gen/random';
 import { Effects } from './dynamic';
 import { RandomTicks } from '../sim/randomtick';
 import { BiomeZoom } from '../gen/climate';
+import { CartGame } from '../game/cartgame';
+import type { Pose } from './pose';
+import type { Cart } from '../game/carts';
 import { PistonPush, Pushed } from '../game/pistonpush';
 import { coldEnoughToSnow } from '../gen/biomeinfo';
 import { obfuscateSeed } from '../gen/num';
@@ -103,7 +106,7 @@ export class Game {
   get locked(): boolean { return this.controls.grabbed; }
   mode: 'title' | 'play' = 'title';
   dayTime = 1000; gameTime = 0; ready = false;
-  hit: Hit | null = null; mobHit: Mob | null = null; survival!: Survival;
+  hit: Hit | null = null; mobHit: Mob | null = null; cartHit: Cart | null = null; carts!: CartGame; survival!: Survival;
   /** the stack on the cursor of the creative inventory: it stays there when the screen closes, as in the game */
   cursor: { stack: ItemStack | null } = { stack: null }; itemUse!: ItemUse;
   /** the player's inventory slots; the first nine are the hotbar */
@@ -244,6 +247,7 @@ export class Game {
       const t = this.info.soundTypes[this.info.blockData.get(this.blocks.name(st))?.sound ?? 0]; if (t) this.sounds.play(t[3], t[0] * 0.15, t[1], [p.x, p.y, p.z]);
     };
     this.sim = this.createSim(world, seed);
+    this.carts = new CartGame(this);
     this.placement = new Placement(this.blocks, this.info, { getState: (x, y, z) => world.getState(x, y, z), setState: (x, y, z, st) => world.setState(x, y, z, st), rawLight: (x, y, z) => { const l = world.getLight(x, y, z); return l < 0 ? 15 : Math.max(l >> 4, l & 15); } }, this.worldgen.blockTags, this.sim.rules, this.sim.shapes);
     this.placement.powerState = (s, x, y, z) => this.sim.redstone.placementState(s, x, y, z);
     {
@@ -296,7 +300,7 @@ export class Game {
     this.saveNow();
     for (let i = 0; i < 40 && this.world.pendingSaves() > 0; i++) await this.world.flush(256);
     this.world.dispose(); this.store.close(); this.save_ = null; this.ready = false;
-    this.sounds.stopRecords();
+    this.sounds.stopRecords(); this.carts?.clear();
   }
   /** enter a world from the menus */
   async play(save: SaveInfo) {
@@ -454,10 +458,15 @@ export class Game {
   }
   /** ServerGamePacketListenerImpl.tryPickItem: select the block's item, fetch it from the inventory, or (creative) conjure it */
   private pickBlock() {
+    if (this.cartHit) { const cid = this.carts.pickItem(this.cartHit); if (this.assets.items?.[cid]) this.pickItemId(cid); return; }
     if (!this.hit) return;
     // (PistonHeadBlock.getCloneItemStack: the head of a piston stands for the piston)
     const hb = this.blocks.name(this.hit.state);
     const id = hb === 'piston_head' ? (this.blocks.get(this.hit.state, 'type') === 'sticky' ? 'sticky_piston' : 'piston') : this.info.blockData.get(hb)?.item; if (!id || id === 'air' || !this.assets.items?.[id]) return;
+    this.pickItemId(id);
+  }
+  /** Minecraft.pickBlock's second half: the item comes to the hand from the inventory, or out of thin air for a creative player */
+  private pickItemId(id: string) {
     const inv = this.survival.inv, items = inv.items;
     let found = -1; for (let i = 0; i < 36; i++) if (items[i] && items[i]!.id === id && !items[i]!.damage) { found = i; break; }
     // Inventory.getSuitableHotbarSlot: the first empty hotbar slot from the selected one on, else the selected one
@@ -552,6 +561,7 @@ export class Game {
       yield* game.mobs.list;
       if (game.survival.entities) yield* game.survival.entities.pushed();
       yield* game.projectiles.pushed();
+      if (game.carts) yield* game.carts.pushed();
     }, () => sim.gameTime);
     sim.pistons.onMove = (e, np) => { if (this.ready) push.onMove(e, np); };
     // containers keep their contents with the engine: what comparators read, what dispensers and droppers do
@@ -680,6 +690,16 @@ export class Game {
     // entity collision check (the player must not be inside the new collision shape)
     const all = [{ x: px, y: py, z: pz, state }, ...extra];
     for (const p of all) { const sh = info.shapes[info.collision[p.state]]; for (let k = 0; k < sh.length; k += 6) if (this.player.intersects([p.x + sh[k], p.y + sh[k + 1], p.z + sh[k + 2], p.x + sh[k + 3], p.y + sh[k + 4], p.z + sh[k + 5]])) return false; }
+    // (Level.isUnobstructed: mobs and minecarts are in the way of a new block just as the player is)
+    const hitsBox = (q: number[], bb: number[]) => q[0] < bb[3] && q[3] > bb[0] && q[1] < bb[4] && q[4] > bb[1] && q[2] < bb[5] && q[5] > bb[2];
+    for (const p of all) {
+      const sh = info.shapes[info.collision[p.state]];
+      for (let k = 0; k < sh.length; k += 6) {
+        const q = [p.x + sh[k], p.y + sh[k + 1], p.z + sh[k + 2], p.x + sh[k + 3], p.y + sh[k + 4], p.z + sh[k + 5]];
+        for (const m of this.mobs.list) if (m.alive && Math.abs(m.x - p.x) < 4 && Math.abs(m.z - p.z) < 4 && hitsBox(q, m.box())) return false;
+        for (const c of this.carts.carts.list) if (!c.dead && hitsBox(q, this.carts.carts.box(c))) return false;
+      }
+    }
     // BlockItem.place sets the block with flags 11, setPlacedBy adds the second half of double blocks with flags 3
     all.forEach((p, i) => this.sim.setBlock(p.x, p.y, p.z, p.state, i === 0 ? 11 : 3));
     this.sim.redstone.placed(state, px, py, pz);
@@ -752,6 +772,12 @@ export class Game {
       this.hand.swing(this.itemData.swingDuration(this.hotbar[this.slot]?.id));
       return false;
     }
+    if (this.cartHit) {
+      this.carts.attack(this.cartHit); sv.resetAttackStrength();
+      if (sv.creative) this.destroyDelay = 5;
+      this.hand.swing(this.itemData.swingDuration(this.hotbar[this.slot]?.id));
+      return false;
+    }
     const h = this.targetBlock(); let end = false;
     if (h) {
       // startDestroyBlock: at once with instabuild, else digging begins; an adventure player may not dig (Player.blockActionRestricted)
@@ -810,6 +836,9 @@ export class Game {
     if (this.mobHit) {
       // an entity under the crosshair is used first (shears, buckets, food)
       if (this.mobs.interact(this.mobHit)) { swing(); return true; }
+    } else if (this.cartHit) {
+      // Entity.interact: only the main hand's turn counts for carts (the furnace cart looks at what that hand holds)
+      if (hand === 0 && this.carts.interact(this.cartHit)) { swing(); return true; }
     } else if (h) {
       // MultiPlayerGameMode.performUseItemOn: the block reacts first, unless the player sneaks with something in a hand
       const count = held ? held.count : 0, sneaking = this.input.shift && (!!inv.items[inv.selected] || !!inv.items[40]);
@@ -821,6 +850,7 @@ export class Game {
       // ItemStack.useOn: tools that change the block, bone meal, then block items (not for those who may not build, nor with
       // an item that is cooling down)
       const usable = !!held && sv.mayBuild && !sv.isOnCooldown(held.id);
+      if (result === 0 && usable && held && this.sim.rails.shape[h.state] >= 0) result = this.carts.place(held.id, h.x, h.y, h.z, h.state);
       if (result === 0 && usable) result = this.itemUse.useOn(h);
       if (result === 0 && usable && this.useItem(h)) result = 1;
       if (result === 1) {
@@ -862,9 +892,13 @@ export class Game {
       this.mobHit = null;
       const mh = this.mobs.pick(p.x, ey, p.z, e[0], e[1], e[2], this.survival.creative ? 5 : 3);
       if (mh && mh.dist < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity)) { this.mobHit = mh.mob; this.hit = null; }
+      // a minecart counts like a mob (a spectator's ray goes through it)
+      this.cartHit = null;
+      const ch = this.survival.spectator ? null : this.carts.pick(p.x, ey, p.z, e[0], e[1], e[2], this.survival.creative ? 5 : 3);
+      if (ch && ch.dist < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity) && (!mh || !this.mobHit || ch.dist < mh.dist)) { this.cartHit = ch.cart; this.mobHit = null; this.hit = null; }
       this.handleKeybinds();
       if (this.missTime > 0) this.missTime--;
-    } else { this.hit = null; this.mobHit = null; this.missTime = 10000; this.survival.stopDestroy(); }
+    } else { this.hit = null; this.mobHit = null; this.cartHit = null; this.missTime = 10000; this.survival.stopDestroy(); }
     // ServerLevel.tick: scheduled ticks, then the chunks (ice and snow, random block ticks), then block events (pistons)
     this.sim.tick(() => {
       if (this.randomTickSpeed <= 0) return;
@@ -878,6 +912,8 @@ export class Game {
     this.special.tick(p.x, p.y, p.z);
     this.mobs.tick();
     this.projectiles.tick();
+    // minecarts, with whoever rides in them
+    this.carts.preTick(); this.carts.tick();
     this.player.hungry = !this.survival.creative && this.survival.food <= 6;
     this.sleep.tick();
     if (this.overlayTime > 0) this.overlayTime--;
@@ -888,7 +924,9 @@ export class Game {
       this.player.sprintWindow = this.options.sprintWindow; this.player.autoJump = this.options.autoJump;
       // AbstractClientPlayer.getFieldOfViewModifier: the view narrows while a bow is drawn
       this.player.bowTicks = this.survival.useKind === 'bow' ? this.survival.ticksUsing : -1;
-      this.player.tick({ forward: k.up.isDown, backward: k.down.isDown, left: k.left.isDown, right: k.right.isDown, jump: k.jump.isDown, shift: k.shift.isDown, sprint: k.sprint.isDown });
+      const inp = { forward: k.up.isDown, backward: k.down.isDown, left: k.left.isDown, right: k.right.isDown, jump: k.jump.isDown, shift: k.shift.isDown, sprint: k.sprint.isDown };
+      // a passenger does not walk: the cart has already moved it, the keys only say where it would like to go
+      if (p.vehicle) p.keys = inp; else this.player.tick(inp);
       if (!this.survival.spectator) this.touchBlocks();
       // Block.stepOn: redstone ore lights up under feet that do not sneak (Entity.getOnPosLegacy, a fifth of a block down)
       if (p.onGround && !p.crouching && !this.survival.spectator) this.sim.redstone.touchOre(Math.floor(p.x), Math.floor(p.y - 0.2), Math.floor(p.z));
@@ -975,7 +1013,7 @@ export class Game {
       // the crosshair target is picked again for every frame (GameRenderer.pick with the partial tick); those who may not
       // build see no outline, and F1 hides it with the rest of the interface
       let outline: number[][] | null = null;
-      if (!this.ui.screen && !o.hideGui && sv.mayBuild && !sv.dead) { const e = p.look(), fh = this.clip(ex, ey, ez, e[0], e[1], e[2], this.reach); if (fh && !this.mobHit) outline = fh.boxes; }
+      if (!this.ui.screen && !o.hideGui && sv.mayBuild && !sv.dead) { const e = p.look(), fh = this.clip(ex, ey, ez, e[0], e[1], e[2], this.reach); if (fh && !this.mobHit && !this.cartHit) outline = fh.boxes; }
       frame = { x: cx, y: cy, z: cz, yaw, pitch, fov: this.options.fov * fm * fluidFov, partial: a, eyeFluid, waterVision: p.waterVision(), outline, underHorizon: cy - 63 < 0 && eyeFluid === 0, roll };
       // GameRenderer.renderItemInHand: only in first person, not while asleep, not for spectators, not with the interface hidden
       if (!third && !asleep && !o.hideGui && !sv.spectator) {
@@ -1014,6 +1052,26 @@ export class Game {
         const light = w.getLight(Math.floor(ar.x), Math.floor(ar.y), Math.floor(ar.z));
         this.mobRenderer.drawArrow(ar, this.special.batches, frame.x, frame.y, frame.z, pt, light);
         if (ar.fireTicks > 0) this.effects.flame(ar.ox + (ar.x - ar.ox) * pt - frame.x, ar.oy + (ar.y - ar.oy) * pt - frame.y, ar.oz + (ar.z - ar.oz) * pt - frame.z, 0.5, 0.5, frame.yaw, light);
+      }
+      // minecarts, with the block each kind carries (a primed TNT cart swells and flashes like the block)
+      if (hasModels && this.carts.carts.list.length) {
+        const b = this.blocks, CG = this.carts.carts;
+        for (const c of CG.list) {
+          if (c.dead || Math.abs(c.x - frame.x) > 96 || Math.abs(c.z - frame.z) > 96) continue;
+          const light = w.getLight(Math.floor(c.x), Math.floor(c.y + 0.35), Math.floor(c.z));
+          let contents: ((P: Pose) => void) | null = null, off = 6;
+          if (c.type === 'chest_minecart') { off = 8; contents = (P) => this.special.posed(b.id('chest', { facing: 'north' }), P.m, light); }
+          else if (c.type === 'furnace_minecart') contents = (P) => this.effects.blockPosed(b.id('furnace', { facing: 'north', lit: c.fuel! > 0 ? 'true' : 'false' }), P.m, light, this.special.batches.get('#atlas', CULL, 0));
+          else if (c.type === 'hopper_minecart') { off = 1; contents = (P) => this.effects.blockPosed(b.id('hopper'), P.m, light, this.special.batches.get('#atlas', CULL, 0)); }
+          else if (c.type === 'tnt_minecart') contents = (P) => {
+            const fuse = c.fuse! > -1 ? c.fuse! - pt + 1 : -1;
+            if (fuse > -1 && fuse < 10) { let k = Math.min(Math.max(1 - fuse / 10, 0), 1); k *= k; k *= k; const swell = k * 0.3; P.translate(-swell * 0.5, 0, -swell * 0.5); P.scale(1 + swell, 1 + swell, 1 + swell); }
+            const lit = fuse >= 0 && Math.trunc(fuse / 5) % 2 === 0;
+            this.effects.blockPosed(b.id('tnt'), P.m, light, this.special.batches.get('#atlas', CULL, lit ? OV_WHITE + 15 : 0));
+          };
+          this.mobRenderer.drawCart(c, CG, this.special.batches, frame.x, frame.y, frame.z, pt, light, off, contents);
+          drawShadow(this.special.batches, w, this.info, c.xo + (c.x - c.xo) * pt, c.yo + (c.y - c.yo) * pt, c.zo + (c.z - c.zo) * pt, 0.7, 1, frame.x, frame.y, frame.z, darken);
+        }
       }
       if (this.projectiles.tnt.length) {
         const tntState = this.blocks.id('tnt');

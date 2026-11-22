@@ -1,5 +1,6 @@
 // The entities of the world that are neither mobs nor dropped items: arrows (AbstractArrow with Projectile) and primed
 // TNT (PrimedTnt). They move, hit and go off here; who gets hurt and how is the business of the mobs and the player.
+import type { Cart } from './carts';
 import type { Game } from '../engine/game';
 import { limitPistonMovement, type Pushed } from './pistonpush';
 import { F } from '../shared/stateinfo';
@@ -172,6 +173,8 @@ export class Projectiles {
     // Projectile.canHitEntity: not the one who shot it, until the arrow has left them
     for (const m of g.mobs.list) if (m.alive && !(m === a.owner && !a.leftOwner) && Math.abs(m.x - x0) < 8 && Math.abs(m.z - z0) < 8) test(m, m.box());
     if (!sv.dead && !sv.spectator && !(a.owner === 'player' && !a.leftOwner)) test(g.mobs.world.player, g.player.box());
+    // minecarts can be shot
+    if (g.carts) for (const c of g.carts.carts.list) if (!c.dead && Math.abs(c.x - x0) < 8 && Math.abs(c.z - z0) < 8) test({ x: c.x, y: c.y, z: c.z, isPlayer: false, cart: c } as unknown as Target, g.carts.carts.box(c));
     out.sort((p, q) => p.d - q.d);
     return out;
   }
@@ -179,6 +182,15 @@ export class Projectiles {
   private onHitEntity(a: Arrow, t: Target) {
     const g = this.game, sv = g.survival, pow = Math.hypot(a.vx, a.vy, a.vz);
     let damage = Math.ceil(Math.min(Math.max(pow * a.baseDamage, 0), 2147483647));
+    const cart = (t as unknown as { cart?: Cart }).cart;
+    if (cart) {
+      // VehicleEntity.hurtServer; MinecartTNT.hurtServer: a burning arrow sets it off at once, the harder the faster the arrow
+      if (a.fireTicks > 0 && cart.type === 'tnt_minecart') g.carts.carts.explode(cart, pow * pow);
+      else g.carts.carts.hurt(cart, damage, a.owner === 'player' && sv.creative);
+      g.sounds.play('entity.arrow.hit', 1, 1.2 / (Math.random() * 0.2 + 0.9), [a.x, a.y, a.z]);
+      a.dead = true;
+      return;
+    }
     // a critical arrow adds up to half as much again, and two
     if (a.crit) damage = Math.min(Math.floor(Math.random() * (Math.trunc(damage / 2) + 2)) + damage, 2147483647);
     const src: HurtSource = { by: this.target(a.owner), x: a.x, y: a.y, z: a.z, mx: a.vx, mz: a.vz };

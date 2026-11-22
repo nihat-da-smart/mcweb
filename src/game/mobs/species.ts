@@ -97,7 +97,7 @@ export function species(h: SpeciesHooks): Record<string, MobDef> {
     },
     // ---------------- monsters
     zombie: {
-      type: 'zombie', shadow: 0.5, width: 0.6, height: 1.95, eye: 1.74, babyWidth: 0.3, babyHeight: 0.975, babyEye: 0.93, maxHealth: 20, speed: 0.23, monster: true, attackDamage: 3, followRange: 35, armor: 2,
+      type: 'zombie', shadow: 0.5, ridingOffset: 0.7, width: 0.6, height: 1.95, eye: 1.74, babyWidth: 0.3, babyHeight: 0.975, babyEye: 0.93, maxHealth: 20, speed: 0.23, monster: true, attackDamage: 3, followRange: 35, armor: 2,
       sunSensitive: true, xp: 5, babySpeed: 1.5, ambientInterval: 80, humanoid: true, sounds: sounds('zombie'), food: '',
       // Zombie.doHurtTarget: a burning zombie with empty hands sets its victim alight
       onHit: (m, t) => {
@@ -113,7 +113,7 @@ export function species(h: SpeciesHooks): Record<string, MobDef> {
       },
     },
     skeleton: {
-      type: 'skeleton', shadow: 0.5, width: 0.6, height: 1.99, eye: 1.74, babyWidth: 0.6, babyHeight: 1.99, babyEye: 1.74, maxHealth: 20, speed: 0.25, monster: true, attackDamage: 2,
+      type: 'skeleton', shadow: 0.5, ridingOffset: 0.7, width: 0.6, height: 1.99, eye: 1.74, babyWidth: 0.6, babyHeight: 1.99, babyEye: 1.74, maxHealth: 20, speed: 0.25, monster: true, attackDamage: 2,
       sunSensitive: true, xp: 5, ambientInterval: 80, humanoid: true, sounds: sounds('skeleton'), food: '',
       // AbstractSkeleton.populateDefaultEquipmentSlots
       equip: (m) => { m.hand = 'bow'; },

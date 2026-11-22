@@ -3,6 +3,7 @@
 // (AbstractContainerMenu.getRedstoneSignalFromContainer).
 import type { Game } from '../engine/game';
 import type { BlockEntity } from './blockentity';
+import { CART_TYPES, CART_HALF, CART_HEIGHT, type Cart, type CartType } from './carts';
 import type { ItemStack } from './items';
 import { F } from '../shared/stateinfo';
 
@@ -121,9 +122,25 @@ export class Transfer {
     return true;
   }
   private self(h: BlockEntity): Cont { return this.containerAt(h.x, h.y, h.z)!; }
+  /** a cart with items as a container (AbstractMinecartContainer): any slot from any side, and nobody is told when it changes */
+  cartCont(c: Cart): Cont {
+    const list = c.items!;
+    return { size: list.length, get: (i) => list[i], set: (i, st) => { list[i] = st; }, slots: () => this.flatSlots(list.length), canPlace: () => true, canTake: () => true, changed: () => {}, hopper: null };
+  }
+  /**
+   * HopperBlockEntity.getContainerAt: the container block at a position, or else one of the carts with items whose box
+   * reaches into that block (getEntityContainer picks at random when there are several).
+   */
+  anyContainerAt(x: number, y: number, z: number): Cont | null {
+    const c = this.containerAt(x, y, z); if (c) return c;
+    const carts = this.game.carts; if (!carts) return null;
+    const found: Cart[] = [];
+    for (const k of carts.carts.inBox(x, y, z, x + 1, y + 1, z + 1)) if (k.items) found.push(k);
+    return found.length ? this.cartCont(found[Math.floor(Math.random() * found.length)]) : null;
+  }
   /** ejectItems: one item into the container the spout points at */
   private eject(h: BlockEntity, state: number): boolean {
-    const dir = DIR[this.game.blocks.get(state, 'facing')!], to = this.containerAt(h.x + DX[dir], h.y + DY[dir], h.z + DZ[dir]);
+    const dir = DIR[this.game.blocks.get(state, 'facing')!], to = this.anyContainerAt(h.x + DX[dir], h.y + DY[dir], h.z + DZ[dir]);
     if (!to) return false;
     const face = OPP[dir], items = this.game.survival.items;
     if (this.full(to, face)) return false;
@@ -138,8 +155,20 @@ export class Transfer {
     return false;
   }
   /** suckInItems: one item out of the container above, or dropped items lying in and over the bowl */
-  private suck(h: BlockEntity): boolean {
-    const g = this.game, items = g.survival.items, from = this.containerAt(h.x, h.y + 1, h.z), self = this.self(h);
+  private suck(h: BlockEntity): boolean { return this.suckInto(this.self(h), h.x + 0.5, h.y + 0.5, h.z + 0.5, true); }
+  /**
+   * HopperBlockEntity.suckInItems for anything that works as a hopper (Hopper.getLevelX/Y/Z: the middle of a hopper block,
+   * half a block above the floor of a hopper cart). `aligned`: a block, which a full block on top closes; a cart is not.
+   */
+  private suckInto(self: Cont, lx: number, ly: number, lz: number, aligned: boolean): boolean {
+    const g = this.game, items = g.survival.items, ax = Math.floor(lx), ay = Math.floor(ly + 1.0), az = Math.floor(lz);
+    let from = this.containerAt(ax, ay, az);
+    if (!from && g.carts) {
+      // getEntityContainer: a cart with items around the point one block up
+      const found: Cart[] = [];
+      for (const k of g.carts.carts.inBox(lx - 0.5, ly + 0.5, lz - 0.5, lx + 0.5, ly + 1.5, lz + 0.5)) if (k.items && k.items !== (self as any).list) found.push(k);
+      if (found.length) from = this.cartCont(found[Math.floor(Math.random() * found.length)]);
+    }
     if (from) {
       for (const i of from.slots(DOWN)) {
         const st = from.get(i); if (!st || !from.canTake(i, st, DOWN, self)) continue;
@@ -150,10 +179,14 @@ export class Transfer {
       return false;
     }
     // a full block on top keeps items out, unless it is one of those that do not block hoppers (bee nests and hives)
-    const above = g.world.getState(h.x, h.y + 1, h.z);
-    if (g.info.collision[above] === 1 && !this.tagged('does_not_block_hoppers', above)) return false;
+    const above = g.world.getState(ax, ay, az);
+    if (aligned && g.info.collision[above] === 1 && !this.tagged('does_not_block_hoppers', above)) return false;
     // Hopper.SUCK_AABB: the column from the rim of the bowl to the top of the block above
-    const x0 = h.x, y0 = h.y + 11 / 16, z0 = h.z, x1 = h.x + 1, y1 = h.y + 2, z1 = h.z + 1;
+    return this.takeItems(self, lx - 0.5, ly - 0.5 + 11 / 16, lz - 0.5, lx + 0.5, ly - 0.5 + 2, lz + 0.5);
+  }
+  /** HopperBlockEntity.addItem(container, itemEntity) for the dropped items in a box: the first that fits (at least in part) is taken */
+  private takeItems(self: Cont, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): boolean {
+    const g = this.game, items = g.survival.items;
     for (const e of g.survival.entities.items) {
       if (e.dead || !(e.x - 0.125 < x1 && e.x + 0.125 > x0 && e.y < y1 && e.y + 0.25 > y0 && e.z - 0.125 < z1 && e.z + 0.125 > z0)) continue;
       const rest = items.copy(e.stack);
@@ -162,6 +195,19 @@ export class Transfer {
       e.stack = rest;
     }
     return false;
+  }
+  /** MinecartHopper.suckInItems: as a hopper half a block up, and then the items that touch the cart */
+  suckCart(c: Cart): boolean {
+    const self = this.cartCont(c); (self as any).list = c.items;
+    if (this.suckInto(self, c.x, c.y + 0.5, c.z, false)) return true;
+    return this.takeItems(self, c.x - CART_HALF - 0.25, c.y, c.z - CART_HALF - 0.25, c.x + CART_HALF + 0.25, c.y + CART_HEIGHT, c.z + CART_HALF + 0.25);
+  }
+  /** AbstractContainerMenu.getRedstoneSignalFromContainer for a list of stacks */
+  signalOf(list: (ItemStack | null)[]): number {
+    const items = this.game.survival.items; let pct = 0;
+    for (const st of list) if (st) pct = Math.fround(pct + Math.fround(st.count / Math.min(99, items.maxStack(st.id))));
+    pct = Math.fround(pct / list.length);
+    return Math.floor(Math.fround(pct * 14)) + (pct > 0 ? 1 : 0);
   }
   private tags = new Map<string, Set<string>>();
   private tagged(tag: string, state: number): boolean {
@@ -236,7 +282,7 @@ export class Transfer {
       if (rest.count > 0) { this.spit(x, y, z, dir, rest); this.click(1000, x, y, z); this.smoke(x, y, z, dir); }
     };
     if (b.name(s) === 'dropper') {
-      const into = this.containerAt(fx, fy, fz);
+      const into = this.anyContainerAt(fx, fy, fz);
       if (!into) throwOut();
       else { const one = items.copy(stack, 1); this.addItem(this.containerAt(x, y, z), into, one, OPP[dir]); if (one.count === 0) stack.count--; }
     } else {
@@ -256,6 +302,20 @@ export class Transfer {
     const target = g.world.getState(tx, ty, tz), hit = (bx: number[]) => bx[0] < tx + 1 && bx[3] > tx && bx[1] < ty + 1 && bx[4] > ty && bx[2] < tz + 1 && bx[5] > tz;
     /** ItemStack.hurtAndBreak: the tool wears, and is gone when it is worn out */
     const wear = () => { if (!sv.items.damageable(stack)) return; stack.damage = (stack.damage ?? 0) + 1; if (stack.damage >= sv.items.maxDamage(id)) stack.count = 0; };
+    // MinecartDispenseItemBehavior: a cart goes onto the rail in front (or the one a block lower), else the item is thrown out
+    if (g.carts && (CART_TYPES as string[]).includes(id)) {
+      const R = g.sim.rails, slope = (st: number) => R.shape[st] >= 2 && R.shape[st] <= 5;
+      let off: number;
+      if (R.shape[target] >= 0) off = slope(target) ? 0.6 : 0.1;
+      else {
+        const below = g.world.getState(tx, ty - 1, tz);
+        if (!(g.info.flags[target] & F.AIR) || R.shape[below] < 0) return null;
+        off = dir !== 0 && slope(below) ? -0.4 : -0.9;
+      }
+      g.carts.carts.add(id as CartType, x + 0.5 + DX[dir] * 1.125, Math.floor(y + 0.5) + DY[dir] + off, z + 0.5 + DZ[dir] * 1.125);
+      g.world.markUnsaved(tx, tz);
+      stack.count--; return 1;
+    }
     // ProjectileDispenseBehavior: arrows leave 0.7 from the middle and a tenth up, at speed 1.1 with a spread of 6
     if (id === 'arrow' || id === 'spectral_arrow' || id === 'tipped_arrow') {
       g.projectiles.dispenseArrow(x + 0.5 + 0.7 * DX[dir], y + 0.5 + 0.7 * DY[dir] + 0.1, z + 0.5 + 0.7 * DZ[dir], DX[dir], DY[dir], DZ[dir], id);

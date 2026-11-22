@@ -54,6 +54,29 @@ export class Player {
     this.insideStep = blocks.stateSet(tags['minecraft:inside_step_sound_blocks'] ?? []);
     this.waterId = blocks.block('water'); this.bubble = blocks.has('bubble_column') ? blocks.block('bubble_column') : -1;
   }
+  // ---------------- riding (a minecart)
+  readonly isPlayer = true;
+  /** the cart the player sits in (Entity.getVehicle); the feet hang 0.6 below the seat (Player.DEFAULT_VEHICLE_ATTACHMENT) */
+  vehicle: unknown | null = null; readonly ridingOffset = 0.6;
+  get yRot(): number { return this.yaw; }
+  /** ServerPlayer.getLastClientMoveIntent: where the keys point, turned by the view */
+  moveIntent(): [number, number] {
+    const k = this.keys, left = k.left === k.right ? 0 : k.left ? 1 : -1, forward = k.forward === k.backward ? 0 : k.forward ? 1 : -1;
+    const l = left * left + forward * forward; if (l < 1.0e-7) return [0, 0];
+    const n = l > 1 ? Math.sqrt(l) : 1, mx = left / n, mz = forward / n, sin = Math.sin(this.yaw * DEG), cos = Math.cos(this.yaw * DEG);
+    return [mx * cos - mz * sin, mz * cos + mx * sin];
+  }
+  /** Entity.startRiding: seated, standing height, nothing of the walk left */
+  rideStart() { this.sprinting = false; this.crouching = false; this.swimming = false; this.flying = false; this.pose = 'stand'; this.fallDistance = 0; this.vx = this.vy = this.vz = 0; }
+  /** the tick of a passenger: the vehicle moves it (Entity.rideTick); what the camera interpolates is kept in step */
+  rideTick(inp?: Input) {
+    this.ox = this.x; this.oy = this.y; this.oz = this.z; this.eyeHeightO = this.eyeHeight; this.fovModO = this.fovMod; this.bobO = this.bob; this.walkDistO = this.walkDist;
+    if (inp) this.keys = { ...inp };
+    this.pose = 'stand'; this.eyeHeight += (POSE.stand.eye - this.eyeHeight) * 0.5;
+    this.onGround = false; this.fallDistance = 0; this.sprinting = false; this.crouching = false; this.swimming = false;
+    this.fovMod += (1 - this.fovMod) * 0.5;
+    this.updateFluids();
+  }
   setPos(x: number, y: number, z: number) { this.x = this.ox = x; this.y = this.oy = y; this.z = this.oz = z; this.vx = this.vy = this.vz = 0; }
   get height() { return POSE[this.pose].h; }
   box(x = this.x, y = this.y, z = this.z, h: number = this.height): Box { return [x - W, y, z - W, x + W, y + h, z + W]; }

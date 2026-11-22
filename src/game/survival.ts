@@ -89,14 +89,18 @@ export class Survival {
     // saved with a chunk: its block entities, and the blocks that pistons were moving in it
     g.world.packExtra = (c) => {
       const be = this.blockEntities.pack(c.cx, c.cz), moving = g.sim.pistons.pack(c.cx, c.cz);
-      return moving ? [...(be ?? []), { pistons: moving }] : be;
+      const carts = g.carts ? g.carts.carts.pack(c.cx, c.cz) : [];
+      if (!moving && !carts.length) return be;
+      const out: any[] = [...(be ?? [])]; if (moving) out.push({ pistons: moving }); if (carts.length) out.push({ carts });
+      return out;
     };
     g.world.onRestoreExtra = (_c, extra) => {
       if (!Array.isArray(extra)) return;
       for (const e of extra) if (e && Array.isArray(e.pistons)) g.sim.pistons.unpack(e.pistons);
+      for (const e of extra) if (e && Array.isArray(e.carts)) g.carts?.carts.unpack(e.carts);
       this.blockEntities.restore(extra);
     };
-    const unload = g.world.onUnload; g.world.onUnload = (c) => { unload(c); this.blockEntities.dropChunk(c.cx, c.cz); };
+    const unload = g.world.onUnload; g.world.onUnload = (c) => { unload(c); this.blockEntities.dropChunk(c.cx, c.cz); g.carts?.carts.dropChunk(c.cx, c.cz); };
     this.reset(); this.inv.clear(); this.inv.selected = 0;
     this.destroying = false; this.destroyDelay = 0;
     g.player.onLand = (dist, state) => this.landed(dist, state);
@@ -472,6 +476,8 @@ export class Survival {
   /** Player.checkMovementStatistics: swimming and sprinting make hungry, by distance in centimetres */
   private movementExhaustion() {
     const p = this.game.player, dx = p.x - p.ox, dy = p.y - p.oy, dz = p.z - p.oz;
+    // (a passenger is carried: Player.checkMovementStatistics only counts for those on foot)
+    if (p.vehicle) return;
     if (p.swimming || p.eyeInWater) { const cm = Math.round(Math.sqrt(dx * dx + dy * dy + dz * dz) * 100); if (cm > 0) this.exhaust(0.01 * cm * 0.01); }
     else if (p.inWater) { const cm = Math.round(Math.sqrt(dx * dx + dz * dz) * 100); if (cm > 0) this.exhaust(0.01 * cm * 0.01); }
     else if (p.onGround && p.sprinting) { const cm = Math.round(Math.sqrt(dx * dx + dz * dz) * 100); if (cm > 0) this.exhaust(0.1 * cm * 0.01); }
