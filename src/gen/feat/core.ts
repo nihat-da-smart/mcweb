@@ -29,6 +29,8 @@ export class Core {
   /** set of placed feature names per biome index (BiomeGenerationSettings.hasFeature) */
   biomeFeatures: Set<string>[]; hasPrecipitation: boolean[];
   topName: string | null = null;
+  /** block entity data that features leave with the chunk (a dungeon's chest loot table and spawner mob) */
+  bes: any[] | null = null;
   private tagCache = new Map<string, Uint8Array>(); private setCache = new Map<string, Uint8Array>();
   private predCache = new WeakMap<object, Pred>(); private provCache = new WeakMap<object, Prov>(); private ruleCache = new WeakMap<object, RuleTest>();
   private placedCache = new WeakMap<object, Placed>(); private placedByName = new Map<string, Placed>(); private parseCache = new WeakMap<object, number>();

@@ -23,6 +23,7 @@ const RULES: Record<string, { def: boolean | number; get(g: Game): boolean | num
   drowning_damage: { def: true, get: (g) => g.rules.drowningDamage, set: (g, v) => { g.rules.drowningDamage = !!v; } },
   spawn_phantoms: { def: true, get: (g) => g.rules.spawnPhantoms, set: (g, v) => { g.rules.spawnPhantoms = !!v; } },
   spawn_wandering_traders: { def: true, get: (g) => g.rules.spawnWanderingTraders, set: (g, v) => { g.rules.spawnWanderingTraders = !!v; } },
+  spawner_blocks_work: { def: true, get: (g) => g.rules.spawnerBlocksWork, set: (g, v) => { g.rules.spawnerBlocksWork = !!v; } },
   mob_griefing: { def: true, get: (g) => g.rules.mobGriefing, set: (g, v) => { g.rules.mobGriefing = !!v; } },
   natural_health_regeneration: { def: true, get: (g) => g.rules.naturalRegeneration, set: (g, v) => { g.rules.naturalRegeneration = !!v; } },
   fire_spread_radius_around_player: { def: 128, get: (g) => g.fireSpreadRadius, set: (g, v) => { g.fireSpreadRadius = Math.max(-1, Math.trunc(+v)); } },

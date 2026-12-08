@@ -144,6 +144,13 @@ export class ItemUse {
     if (held.id === 'flint_and_steel' || held.id === 'fire_charge') return this.ignite(h, held.id);
     // SpawnEggItem.useOn: into the block that was clicked when nothing can stand in the way there, else next to its face
     const egg = this.eggType(held);
+    // SpawnEggItem.useOn: a spawner takes the egg's mob (when the game rule lets spawners work)
+    if (egg && g.blocks.name(g.world.getState(h.x, h.y, h.z)) === 'spawner') {
+      if (!g.rules.spawnerBlocksWork) { g.chatHud.add(g.uiAssets.tr('advMode.notEnabled.spawner')); return 0; }
+      const be = g.survival.blockEntities.ensure(h.x, h.y, h.z); if (!be) return 0;
+      g.spawners.setEntityId(be, egg); g.survival.consumeHeld();
+      return 1;
+    }
     if (egg) {
       const g2 = this.game, into = g2.info.collision[g2.world.getState(h.x, h.y, h.z)] === 0;
       const x = into ? h.x : h.x + DX[h.face], y = into ? h.y : h.y + DY[h.face], z = into ? h.z : h.z + DZ[h.face];

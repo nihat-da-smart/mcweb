@@ -64,6 +64,7 @@ import { GuiEntity } from './guientity';
 import { Pois } from '../game/poi';
 import { Composter } from '../game/composter';
 import { Knot } from '../game/mobs/leash';
+import { Spawners } from '../game/spawner';
 import { MerchantMenu, type Merchant } from '../game/merchant';
 import { orbIcon } from '../game/xporbs';
 import { ItemUse } from '../game/itemuse';
@@ -250,7 +251,7 @@ export class Game {
     await this.closeWorld();
     const seed = parseSeed(save.seed);
     this.spawned = false; this.ready = false; this.hit = null; this.worldSpawn = null;
-    this.rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false, advanceWeather: true, spawnPhantoms: true, spawnWanderingTraders: true }; this.fireSpreadRadius = 128; this.randomTickSpeed = 3;
+    this.rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false, advanceWeather: true, spawnPhantoms: true, spawnWanderingTraders: true, spawnerBlocksWork: true }; this.fireSpreadRadius = 128; this.randomTickSpeed = 3;
     const store = new Store(save.id); await store.open();
     // one worker per processor core, less two: this thread needs one for itself to keep the frames even, and the
     // browser draws on another. (The workers no longer stand idle between jobs, so fewer of them do more than before.)
@@ -764,6 +765,8 @@ export class Game {
   /** the points of interest of the loaded chunks (workstations, beds, bells) */
   pois!: Pois;
   readonly composter = new Composter(this);
+  /** monster spawners: their rounds of mobs and the mob spinning inside */
+  readonly spawners = new Spawners(this);
   /** the villager the player trades with, and the screen of the trade (AbstractVillager.tradingPlayer) */
   tradingVillager: Merchant | null = null; private tradingScreen: Screen | null = null;
   /** Villager.startTrading (and the wandering trader's): the prices of the player's reputation and the trading screen */
@@ -1207,6 +1210,8 @@ export class Game {
         // MobRenderer.getShadowRadius: half the size under a baby
         drawShadow(this.special.batches, w, this.info, m.ox + (m.x - m.ox) * pt, m.oy + (m.y - m.oy) * pt, m.oz + (m.z - m.oz) * pt, m.shadowRadius, 1, frame.x, frame.y, frame.z, darken);
       }
+      // SpawnerRenderer: the mob spinning inside each spawner
+      if (hasModels) this.spawners.drawAll(frame.x, frame.y, frame.z, pt);
       // LeashKnotRenderer, and LeashRenderer: the rope from the mob's leash point to its holder's hand
       if (hasModels) for (const k of this.mobs.knots) this.mobRenderer.drawKnot(this.special.batches, k.px - frame.x, k.py - frame.y, k.pz - frame.z, w.getLight(k.x, k.y, k.z));
       for (const m of this.mobs.list) {
@@ -1357,7 +1362,7 @@ export class Game {
     const p = this.player; p.setPos(x, y, z); p.yaw = yaw; p.pitch = Math.max(-90, Math.min(90, pitch)); p.fallDistance = 0;
   }
   /** the game rules the port knows, saved with the world */
-  rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false, advanceWeather: true, spawnPhantoms: true, spawnWanderingTraders: true };
+  rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false, advanceWeather: true, spawnPhantoms: true, spawnWanderingTraders: true, spawnerBlocksWork: true };
   /** the game rule fire_spread_radius_around_player (-1: fire spreads everywhere) */
   fireSpreadRadius = 128;
   saveRules() { this.saveNow(); }

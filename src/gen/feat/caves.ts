@@ -192,11 +192,15 @@ FEATURES.monster_room = (D, _c, r, ox, oy, oz) => {
       if (solidRender(x + DX[facing], y, z + DZ[facing])) facing = OPPOSITE[facing];
     }
     safeSet(x, y, z, D.id('chest', { facing: DIR_NAMES[facing] }));
-    r.nextLong(); // loot table seed
+    // RandomizableContainer.setBlockEntityLootTable: the dungeon's loot, seeded here
+    const seed = r.nextLong();
+    if (b.stateBlock[L.get(x, y, z)] === chest) D.bes?.push({ x, y, z, nbt: { LootTable: 'minecraft:chests/simple_dungeon', LootTableSeed: String(seed) } });
     break;
   }
   safeSet(ox, oy, oz, D.id('spawner'));
-  r.nextIntB(4); // spawner mob
+  // MonsterRoomFeature.randomEntityId: a skeleton, a zombie (twice as likely) or a spider
+  const mob = ['skeleton', 'zombie', 'zombie', 'spider'][r.nextIntB(4)];
+  if (b.stateBlock[L.get(ox, oy, oz)] === spawner) D.bes?.push({ x: ox, y: oy, z: oz, nbt: { SpawnData: { entity: { id: 'minecraft:' + mob } } } });
   return true;
 };
 

@@ -1,6 +1,7 @@
 // Block entities: the data that some blocks keep besides their state (chest contents, a furnace and its fire).
 import type { Game } from '../engine/game';
 import type { ItemStack } from './items';
+import { Spawners, type SpawnerData } from './spawner';
 
 export interface BlockEntity {
   type: string; x: number; y: number; z: number;
@@ -13,11 +14,13 @@ export interface BlockEntity {
   song?: string; songTicks?: number;
   /** RandomizableContainer: the loot table that fills the container when it is first looked into, and its seed */
   lootTable?: string; lootSeed?: string;
+  /** spawner: BaseSpawner's settings and countdown */
+  spawner?: SpawnerData;
 }
 const short = (id: string) => (id.startsWith('minecraft:') ? id.slice(10) : id);
 const key = (x: number, y: number, z: number) => x + ',' + y + ',' + z;
 /** block class to block entity type and slot count */
-const KINDS: [string, string, number][] = [['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3], ['DispenserBlock', 'dispenser', 9], ['HopperBlock', 'hopper', 5], ['DaylightDetectorBlock', 'daylight', 0], ['JukeboxBlock', 'jukebox', 1]];
+const KINDS: [string, string, number][] = [['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3], ['DispenserBlock', 'dispenser', 9], ['HopperBlock', 'hopper', 5], ['DaylightDetectorBlock', 'daylight', 0], ['JukeboxBlock', 'jukebox', 1], ['SpawnerBlock', 'spawner', 0]];
 
 export class BlockEntities {
   private map = new Map<string, BlockEntity>();
@@ -54,6 +57,8 @@ export class BlockEntities {
       const e: BlockEntity = { type: kind[0], x: be.x, y: be.y, z: be.z, items: new Array(kind[1]).fill(null) };
       const nbt = be.nbt ?? {};
       if (nbt.LootTable) { e.lootTable = String(nbt.LootTable); e.lootSeed = String(nbt.LootTableSeed ?? '0'); }
+      // SpawnerBlockEntity: the mob of its spawn data (BaseSpawner.setEntityId)
+      if (kind[0] === 'spawner') { const id = nbt.SpawnData?.entity?.id; e.spawner = Spawners.create(typeof id === 'string' ? id.replace(/^minecraft:/, '') : null); }
       this.map.set(key(be.x, be.y, be.z), e); this.game.world.markUnsaved(be.x, be.z);
     }
   }
@@ -84,6 +89,8 @@ export class BlockEntities {
   private changedAt(x: number, z: number) { this.game.world.markUnsaved(x, z); }
   /** everything in a chunk, for saving */
   pack(cx: number, cz: number): BlockEntity[] | null { const out: BlockEntity[] = []; for (const e of this.map.values()) if (e.x >> 4 === cx && e.z >> 4 === cz) out.push(e); return out.length ? out : null; }
+  /** the spawners there are (drawn with their mob inside) */
+  *spawnerList(): Iterable<BlockEntity> { for (const e of this.map.values()) if (e.type === 'spawner') yield e; }
   restore(list: unknown) { if (Array.isArray(list)) for (const e of list) if (e && typeof e.type === 'string') this.map.set(key(e.x, e.y, e.z), e as BlockEntity); }
   dropChunk(cx: number, cz: number) { for (const [k, e] of this.map) if (e.x >> 4 === cx && e.z >> 4 === cz) { if (e.song) this.game.recordEvent(e.x, e.y, e.z, null); this.map.delete(k); } }
   clear() { this.map.clear(); }
@@ -231,6 +238,7 @@ export class BlockEntities {
       if (e.type === 'furnace') { if ((e.lit ?? 0) > 0 || (e.cook ?? 0) > 0 || (e.items![0] && e.items![1])) this.tickFurnace(e); }
       else if (e.type === 'hopper') transfer.tickHopper(e);
       else if (e.type === 'jukebox') { if (e.song) this.tickJukebox(e); }
+      else if (e.type === 'spawner') this.game.spawners.tick(e);
       // DaylightDetectorBlock.tickEntity: a look at the sky once a second
       else if (e.type === 'daylight' && g.sim.gameTime % 20 === 0) { const st = g.world.getState(e.x, e.y, e.z); if (g.info.isA(g.blocks.name(st), 'DaylightDetectorBlock')) g.sim.redstone.daylight(st, e.x, e.y, e.z); }
     }

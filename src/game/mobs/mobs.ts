@@ -708,10 +708,7 @@ export class Mobs {
         const hw = md.width / 2, box = [xx - hw, sy, zz - hw, xx + hw, sy + md.height, zz + hw];
         if (!noCollision(w, g.blocks, info, box)) continue;
         // Mob.checkSpawnObstruction: no liquid (water mobs and drowned may be in it) and nobody in the way
-        let blocked = false;
-        if (md.placement !== 'water') for (let bx = Math.floor(box[0]); bx <= Math.floor(box[3]) && !blocked; bx++) for (let by = Math.floor(box[1]); by <= Math.floor(box[4]) && !blocked; by++) for (let bz = Math.floor(box[2]); bz <= Math.floor(box[5]); bz++) if (info.fluid[w.getState(bx, by, bz)] & 3) { blocked = true; break; }
-        for (const o of this.list) { if (blocked) break; if (!o.alive) continue; const ob = o.box(); if (box[0] < ob[3] && box[3] > ob[0] && box[1] < ob[4] && box[4] > ob[1] && box[2] < ob[5] && box[5] > ob[2]) blocked = true; }
-        if (blocked) continue;
+        if (this.obstructed(md, box)) continue;
         const m = this.spawn(md.type, xx, sy, zz, md.family === 'zombie' || md.type === 'zombie' ? babies : !md.monster && md.ageable !== false && members > 0 && Math.random() <= (md.babyChance ?? 0.05), undefined, group);
         // PathfinderMob.checkSpawnRules: the spot must suit it (dark for monsters)
         if (m && m.walkTargetValue(x, sy, z) < 0) { this.list.pop(); continue; }
@@ -723,6 +720,26 @@ export class Mobs {
     }
   }
 
+  /** Mob.checkSpawnObstruction: liquid in the box (but for water mobs), or a living thing in the way (Level.isUnobstructed) */
+  obstructed(md: MobDef, box: number[]): boolean {
+    const w = this.game.world, info = this.game.info;
+    if (md.placement !== 'water') for (let bx = Math.floor(box[0]); bx <= Math.floor(box[3]); bx++) for (let by = Math.floor(box[1]); by <= Math.floor(box[4]); by++) for (let bz = Math.floor(box[2]); bz <= Math.floor(box[5]); bz++) if (info.fluid[w.getState(bx, by, bz)] & 3) return true;
+    for (const o of this.list) { if (!o.alive) continue; const ob = o.box(); if (box[0] < ob[3] && box[3] > ob[0] && box[1] < ob[4] && box[4] > ob[1] && box[2] < ob[5] && box[5] > ob[2]) return true; }
+    return false;
+  }
+  /**
+   * SpawnPlacements.checkSpawnRules with EntitySpawnReason.SPAWNER: monsters only need the dark (Mob.checkMobSpawnRules lets a
+   * spawner put them on any block, and the sky does not matter); silverfish and blazes take any light (a silverfish not
+   * with a player within five blocks); the other kinds keep their own rules
+   */
+  spawnerRuleOk(md: MobDef, x: number, y: number, z: number): boolean {
+    if (!md.monster) return this.spawnRuleOk(md, x, y, z);
+    if (md.type === 'silverfish') { const p = this.game.player; return this.game.survival.dead || (p.x - x - 0.5) ** 2 + (p.y - y - 0.5) ** 2 + (p.z - z - 0.5) ** 2 > 25; }
+    if (md.type === 'blaze' || md.type === 'slime' || md.type === 'magma_cube' || md.type === 'endermite') return true;
+    return this.darkEnough(x, y, z);
+  }
+  /** a mob of a kind that is only drawn (the one inside a spawner): not in the world */
+  display(type: string): Mob | null { const def = this.defs[type]; if (!def) return null; const m = this.make(def); m.setPos(0, 0, 0); return m; }
   /** SpawnPlacementTypes.ON_GROUND, IN_WATER and NO_RESTRICTIONS */
   private placementOk(md: MobDef, x: number, y: number, z: number): boolean {
     const w = this.game.world, info = this.game.info, pl = md.placement ?? 'ground';
