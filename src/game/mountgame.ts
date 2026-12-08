@@ -141,6 +141,6 @@ export class Mounts {
       saddleOk: (id) => h.canEquip(id, 'saddle'), armorOk: (id) => h.canEquip(id, 'body'),
       saddleActive: () => h.canWearSaddle() && !!h.def.tags?.has('can_equip_saddle'), armorActive: () => h.llama || !!h.def.tags?.has('can_wear_horse_armor'),
     });
-    g.ui.open(new HorseInventoryScreen(g, menu, g.uiAssets.tr('entity.minecraft.' + h.def.type)));
+    g.ui.open(new HorseInventoryScreen(g, menu, g.uiAssets.tr('entity.minecraft.' + h.def.type), h));
   }
 }

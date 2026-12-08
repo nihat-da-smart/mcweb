@@ -5,6 +5,7 @@ import type { Game, ItemStack } from '../engine/game';
 import { Menu, Slot, InventoryMenu, CraftingMenu, ChestMenu, FurnaceMenu, DispenserMenu, HopperMenu, HorseInventoryMenu, type ClickType } from '../game/menu';
 import { keyName, mouseName } from '../engine/keys';
 import type { EnchantmentMenu } from '../game/enchantmenu';
+import type { Mob } from '../game/mobs/entity';
 import type { AnvilMenu, GrindstoneMenu } from '../game/anvilmenu';
 import { LegacyRandom } from '../gen/random';
 import type { AttributeModifier } from '../shared/itemdata';
@@ -216,6 +217,16 @@ export class InventoryScreen extends ContainerScreen {
   }
   /** containerTick: a player who became creative gets the creative inventory */
   tick() { super.tick(); if (this.ui.screen === this && this.game.survival.creative) this.game.openInventory(); }
+  /** InventoryScreen.extractBackground: the player in the black box, turned toward the mouse */
+  protected renderBg(g: Gfx, mx = 0, my = 0) {
+    super.renderBg(g, mx, my);
+    entityInBox(g, this.game, this.left + 26, this.top + 8, this.left + 75, this.top + 78, 30, 0.0625, mx, my);
+  }
+}
+/** InventoryScreen.extractEntityInInventoryFollowsMouse: the picture of the player (or a mob) drawn into its box */
+export function entityInBox(g: Gfx, game: Game, x0: number, y0: number, x1: number, y1: number, size: number, offsetY: number, mx: number, my: number, mob: Mob | null = null) {
+  const c = game.guiEntity?.draw(game, mob, x0, y0, x1, y1, size, offsetY, mx, my, g.scale);
+  if (c) g.image(c, x0, y0, x1 - x0, y1 - y0, 0, 0, c.width, c.height);
 }
 /** CraftingScreen: the 3 x 3 grid of a crafting table */
 export class CraftingScreen extends ContainerScreen {
@@ -256,17 +267,18 @@ export class HopperScreen extends ContainerScreen {
  * carries one. (The mount itself is not drawn in its box yet.)
  */
 export class HorseInventoryScreen extends ContainerScreen {
-  constructor(game: Game, menu: HorseInventoryMenu, title: string) {
+  constructor(game: Game, menu: HorseInventoryMenu, title: string, private mount: Mob | null = null) {
     super(game, menu);
     this.texture = 'horse'; this.title = title; this.inventoryLabel = game.uiAssets.tr('container.inventory');
   }
-  protected renderBg(g: Gfx) {
+  protected renderBg(g: Gfx, mx = 0, my = 0) {
     const im = g.a.files[this.texture], m = this.menu as HorseInventoryMenu, left = this.left, top = this.top;
     if (im) g.image(im, left, top, this.imageWidth, this.imageHeight, 0, 0, this.imageWidth, this.imageHeight);
     const sp = g.a.sprites['container/horse/chest_slots'];
     if (m.columns > 0 && sp) g.image(g.a.atlas, left + 79, top + 17, m.columns * 18, 54, sp.x, sp.y, (m.columns * 18 * sp.w) / sp.gw, sp.h);
     if (m.mount.saddleActive()) g.sprite('container/slot', left + 7, top + 17, 18, 18);
     if (m.mount.armorActive()) g.sprite('container/slot', left + 7, top + 35, 18, 18);
+    if (this.mount) entityInBox(g, this.game, left + 26, top + 18, left + 78, top + 70, 17, 0.25, mx, my, this.mount);
   }
 }
 /** AbstractFurnaceScreen: the flame shrinks with the fuel, the arrow fills with the cooking progress */

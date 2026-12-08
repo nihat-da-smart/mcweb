@@ -60,6 +60,7 @@ import { Survival, type GameMode } from '../game/survival';
 import { Entities } from '../game/entities';
 import { EnchantmentMenu, BOOKSHELF_OFFSETS } from '../game/enchantmenu';
 import { AnvilMenu, GrindstoneMenu } from '../game/anvilmenu';
+import { GuiEntity } from './guientity';
 import { orbIcon } from '../game/xporbs';
 import { ItemUse } from '../game/itemuse';
 import type { ItemStack } from '../game/items';
@@ -101,7 +102,7 @@ export class Saves {
 const horizontalFacing = (yaw: number) => [3, 4, 2, 5][Math.floor(yaw / 90 + 0.5) & 3];
 export class Game {
   blocks!: Blocks; info!: StateInfo; assets!: AssetsJson; worldgen: any; models!: StateModels;
-  renderer!: Renderer; ui!: UiManager; uiAssets!: UiAssets; icons!: Icons; hud!: Hud;
+  renderer!: Renderer; ui!: UiManager; uiAssets!: UiAssets; icons!: Icons; hud!: Hud; guiEntity: GuiEntity | null = null;
   options = new Options(); saves = new Saves(); sounds = new Sounds(); private spin = 0;
   // per world
   freeze = false; freezeAt = 0; // debug: stop game ticks (now / at a game time) but keep rendering, like /tick freeze
@@ -199,6 +200,7 @@ export class Game {
     });
     this.hand = new Hand(assets, this.models, this.itemData, atlasImg);
     this.icons = new Icons(assets, this.models, atlasImg);
+    this.guiEntity = new GuiEntity(atlasImg);
     this.hand.special = this.icons.special = (id) => this.special.itemParts(id);
     this.ui = new UiManager($('ui') as HTMLCanvasElement, uiAssets);
     this.hud = new Hud(this);

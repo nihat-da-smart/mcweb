@@ -50,13 +50,17 @@ export class Avatar {
     // LivingEntity.updateSwimAmount
     this.swimO = this.swim; this.swim = p.pose === 'swim' ? Math.min(1, this.swim + 0.09) : Math.max(0, this.swim - 0.09);
   }
-  draw(g: Game, out: EntityBatches, items: DynBatch, cx: number, cy: number, cz: number, partial: number, light: number) {
+  /**
+   * `gui`: drawn into a screen (InventoryScreen.extractEntityInInventoryFollowsMouse) with the pose of the picture and
+   * the turn toward the mouse in place of the place and look of the player
+   */
+  draw(g: Game, out: EntityBatches, items: DynBatch, cx: number, cy: number, cz: number, partial: number, light: number, gui: { m: number[]; bodyRot: number; headYaw: number; xRot: number } | null = null) {
     const M = g.entityModels, p = g.player, sv = g.survival;
     if (!M.has('player#main') || (sv.dead && sv.deathTime >= 20)) return;
     const P = this.pose, asleep = g.sleep.sleeping, crouch = p.crouching && !asleep;
     const x = p.ox + (p.x - p.ox) * partial, y = p.oy + (p.y - p.oy) * partial, z = p.oz + (p.z - p.oz) * partial;
-    const bodyRot = lerp(partial, this.bodyRotO, this.bodyRot), headYaw = wrap(p.yaw - bodyRot), xRot = p.pitch, swim = lerp(partial, this.swimO, this.swim);
-    P.reset(); P.translate(x - cx, y - cy, z - cz);
+    const bodyRot = gui ? gui.bodyRot : lerp(partial, this.bodyRotO, this.bodyRot), headYaw = gui ? gui.headYaw : wrap(p.yaw - bodyRot), xRot = gui ? gui.xRot : p.pitch, swim = lerp(partial, this.swimO, this.swim);
+    P.reset(); if (gui) P.m = gui.m.slice(); else P.translate(x - cx, y - cy, z - cz);
     // AvatarRenderer.getRenderOffset, then LivingEntityRenderer.submit
     if (crouch) P.translate(0, -2 / 16, 0);
     if (asleep) { const st = STEP[g.sleep.facing] ?? [0, 0]; P.translate(-st[0] * 0.1, 0, -st[1] * 0.1); }

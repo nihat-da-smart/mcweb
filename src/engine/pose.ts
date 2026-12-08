@@ -3,6 +3,14 @@ const DEG = Math.PI / 180;
 const nrm = (x: number, y: number, z: number): [number, number, number] => { const l = Math.hypot(x, y, z) || 1; return [x / l, y / l, z / l]; };
 // Lighting.DIFFUSE_LIGHT_0 / 1 (overworld)
 export const L0 = nrm(0.2, 1.0, -0.7), L1 = nrm(-0.2, 1.0, 0.7);
+/** Lighting.ENTITY_IN_UI: the lights of an entity drawn in a screen (the player in the inventory) */
+export const UI_L0 = nrm(0.2, -1.0, 1.0), UI_L1 = nrm(-0.2, -1.0, 0.0);
+/** Lighting.setupFor: draws in between light the models from these directions; returns what to restore */
+export function setLights(a: readonly number[], b: readonly number[]): [number[], number[]] {
+  const old: [number[], number[]] = [L0.slice(), L1.slice()];
+  for (let i = 0; i < 3; i++) { L0[i] = a[i]; L1[i] = b[i]; }
+  return old;
+}
 /** minecraft_mix_light: brightness of a surface with a world space normal */
 export const diffuse = (nx: number, ny: number, nz: number) => Math.min(1, (Math.max(0, L0[0] * nx + L0[1] * ny + L0[2] * nz) + Math.max(0, L1[0] * nx + L1[1] * ny + L1[2] * nz)) * 0.6 + 0.4);
 

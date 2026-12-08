@@ -2,7 +2,7 @@
 // hotbars and the survival inventory with its bin.
 import type { Gfx } from './gfx';
 import { TextField, LEFT } from './ui';
-import { ContainerScreen } from './containers';
+import { ContainerScreen, entityInBox } from './containers';
 import type { Game, ItemStack } from '../engine/game';
 import { Menu, Slot, InventoryMenu, type ClickType, type MenuHost, type StackList } from '../game/menu';
 import { keyName, numericValue } from '../engine/keys';
@@ -345,6 +345,7 @@ export class CreativeScreen extends ContainerScreen {
     if (bg) g.image(bg, left, top, this.imageWidth, this.imageHeight, 0, 0, this.imageWidth, this.imageHeight);
     if (this.tab.type !== 'inventory') g.sprite(this.canScroll() ? 'container/creative_inventory/scroller' : 'container/creative_inventory/scroller_disabled', left + 175, top + 18 + Math.trunc((112 - 17) * this.scrollOffs), 12, 15);
     this.drawTab(g, this.tab);
+    if (this.tab.type === 'inventory') entityInBox(g, this.game, left + 73, top + 6, left + 105, top + 49, 20, 0.0625, this.ui.mx, this.ui.my);
   }
   protected renderLabels(g: Gfx) { if (this.tab.type !== 'inventory') g.text(this.tab.title, this.left + 8, this.top + 6, 0x404040, false); }
   renderOver(g: Gfx, mx: number, my: number) {

@@ -245,14 +245,16 @@ export class MobRenderer {
     s.batch = out.get('llama/llama_spit', NO_CULL, OV_NONE); s.light = lightWord(light); s.a = 1; s.flat = false; s.r = 1; s.g = 1; s.b = 1;
     M.get(lay).render(P, s);
   }
-  draw(m: Mob, out: EntityBatches, cx: number, cy: number, cz: number, partial: number, light: number) {
+  /** `gui`: drawn into a screen (the horse in its inventory) with that pose and turn in place of its own place and look */
+  draw(m: Mob, out: EntityBatches, cx: number, cy: number, cz: number, partial: number, light: number, gui: { m: number[]; bodyRot: number; headYaw: number; xRot: number } | null = null) {
     const P = this.pose, s = this.sink, M = this.models, [layer, tex] = this.layer(m);
     if (!M.has(layer)) return;
     const x = lerp(m.ox, m.x, partial), y = lerp(m.oy, m.y, partial), z = lerp(m.oz, m.z, partial);
     const headRot = rotLerp(partial, m.yHeadRotO, m.yHeadRot), bodyRot = rotLerp(partial, m.yBodyRotO, m.yBodyRot);
     let headYaw = (headRot - bodyRot) % 360; if (headYaw >= 180) headYaw -= 360; if (headYaw < -180) headYaw += 360;
-    const headPitch = lerp(m.xRotO, m.xRot, partial);
-    P.reset(); P.translate(x - cx, y - cy, z - cz);
+    let headPitch = lerp(m.xRotO, m.xRot, partial);
+    if (gui) { headYaw = gui.headYaw; headPitch = gui.xRot; }
+    P.reset(); if (gui) P.m = gui.m.slice(); else P.translate(x - cx, y - cy, z - cz);
     const fam = m.def.family ?? m.def.type, age = m.tickCount + partial;
     // GlowSquidRenderer.getBlockLightLevel: it shines unless it was hurt in the last few seconds
     if (m.def.type === 'glow_squid') { const t = 1 - (m.data.dark ?? 0) / 10, g = Math.trunc(t < 0 ? 0 : t > 1 ? 15 : t * 15), l = light < 0 ? 240 : light; light = (l & 0xf0) | (g === 15 ? 15 : Math.max(g, l & 15)); }
@@ -261,7 +263,7 @@ export class MobRenderer {
     // EndermanRenderer.getRenderOffset: a screaming enderman trembles
     if (m.def.type === 'enderman' && (m as any).creepy) P.translate(gauss() * 0.02, 0, gauss() * 0.02);
     // LivingEntityRenderer.setupRotations: a zombie turning into something else shakes
-    let br = bodyRot; if (m.data.convert !== undefined) br += Math.cos(Math.floor(m.tickCount + partial) * 3.25) * Math.PI * 0.4;
+    let br = gui ? gui.bodyRot : bodyRot; if (m.data.convert !== undefined) br += Math.cos(Math.floor(m.tickCount + partial) * 3.25) * Math.PI * 0.4;
     // SquidRenderer.setupRotations: turned with its body, pitched and spun around its middle (and no tipping over when it dies)
     const squid = fam === 'squid' ? (m as any) : null;
     if (squid) { P.translate(0, m.baby ? 0.25 : 0.5, 0); P.rotate(1, 180 - br); P.rotate(0, lerp(squid.xBodyRotO, squid.xBodyRot, partial)); P.rotate(1, lerp(squid.zBodyRotO, squid.zBodyRot, partial)); P.translate(0, m.baby ? -0.6 : -1.2, 0); }
