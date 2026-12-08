@@ -247,7 +247,15 @@ Ported from the game code and data, checked with small test worlds and by eye:
 - spawn eggs for the mobs that exist (on a block, into water, on a mob of the same kind for a baby)
 - item tooltips list what an item does when held or worn (attack damage and speed, armour, toughness)
 - beds: sleeping through the night, the respawn point, the messages when you cannot sleep
-- experience levels (from smelting, breeding and kills)
+- experience: the orbs that ores, kills, breeding, smelting and death leave behind (they merge, drift
+  toward you, bounce, float up in water and are picked up one at a time), levels with the game's curve
+- enchanting: every enchantment as data from the game (sharpness, protection, efficiency, fortune, silk
+  touch, looting, unbreaking, mending, fire aspect, knockback, power, infinity, feather falling, respiration
+  and the rest), the enchanting table with bookshelves and the game's random offers, enchanted loot and
+  books, the `/enchant` command, the glint on enchanted items in the inventory
+- anvils (repair with material or a second item, merging enchantments from books, renaming, the rising cost
+  of each use, "Too Expensive!", anvils that wear out and break) and grindstones (enchantments off, curses
+  stay, some experience back); falling anvils hurt what they land on
 - block entity models from the game's own model definitions: chests, shulker boxes, banners, heads and
   skulls, decorated pots, bells (they swing when rung), the books on enchanting tables and lecterns; the same
   models are used for these items in the inventory, in the hand and on the ground
