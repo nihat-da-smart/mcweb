@@ -14,7 +14,7 @@ const readJson = (p) => JSON.parse(fs.readFileSync(p, 'utf8'));
 const readPng = (p) => PNG.sync.read(fs.readFileSync(p));
 
 // ---- sprite atlas
-const spriteDirs = ['hud', 'hud/heart', 'widget', 'tooltip', 'container', 'container/creative_inventory', 'container/furnace', 'container/blast_furnace', 'container/smoker', 'container/slot', 'container/inventory', 'container/horse', 'container/enchanting_table', 'container/anvil', 'container/grindstone', 'container/smithing', 'icon', 'gamemode_switcher', 'pause_menu', 'friends'];
+const spriteDirs = ['hud', 'hud/heart', 'widget', 'tooltip', 'container', 'container/creative_inventory', 'container/furnace', 'container/blast_furnace', 'container/smoker', 'container/slot', 'container/inventory', 'container/horse', 'container/enchanting_table', 'container/anvil', 'container/grindstone', 'container/smithing', 'container/villager', 'container/stonecutter', 'container/loom', 'container/cartography_table', 'container/brewing_stand', 'container/beacon', 'container/crafter', 'container/bundle', 'icon', 'gamemode_switcher', 'pause_menu', 'friends'];
 const sprites = [];
 for (const d of [...spriteDirs, '../../mob_effect']) {
   const dir = path.join(mc, 'textures/gui/sprites', d);
@@ -54,7 +54,7 @@ const copies = {
   'steve.png': 'textures/entity/player/wide/steve.png',
   'crafting_table.png': 'textures/gui/container/crafting_table.png', 'furnace.png': 'textures/gui/container/furnace.png', 'blast_furnace.png': 'textures/gui/container/blast_furnace.png',
   'smoker.png': 'textures/gui/container/smoker.png', 'generic_54.png': 'textures/gui/container/generic_54.png', 'dispenser.png': 'textures/gui/container/dispenser.png',
-  'hopper.png': 'textures/gui/container/hopper.png', 'horse.png': 'textures/gui/container/horse.png', 'enchanting_table.png': 'textures/gui/container/enchanting_table.png', 'anvil.png': 'textures/gui/container/anvil.png', 'grindstone.png': 'textures/gui/container/grindstone.png', 'smithing.png': 'textures/gui/container/smithing.png', 'shulker_box.png': 'textures/gui/container/shulker_box.png',
+  'hopper.png': 'textures/gui/container/hopper.png', 'horse.png': 'textures/gui/container/horse.png', 'enchanting_table.png': 'textures/gui/container/enchanting_table.png', 'anvil.png': 'textures/gui/container/anvil.png', 'grindstone.png': 'textures/gui/container/grindstone.png', 'smithing.png': 'textures/gui/container/smithing.png', 'shulker_box.png': 'textures/gui/container/shulker_box.png', 'villager.png': 'textures/gui/container/villager.png', 'stonecutter.png': 'textures/gui/container/stonecutter.png', 'loom.png': 'textures/gui/container/loom.png', 'cartography_table.png': 'textures/gui/container/cartography_table.png', 'brewing_stand.png': 'textures/gui/container/brewing_stand.png', 'beacon.png': 'textures/gui/container/beacon.png', 'crafter.png': 'textures/gui/container/crafter.png',
   'gamemode_switcher.png': 'textures/gui/container/gamemode_switcher.png',
 };
 const files = [];
@@ -98,7 +98,7 @@ fs.writeFileSync(path.join(out, 'font.json'), JSON.stringify({ sheets, glyphs, s
 const langPath = path.join(mc, 'lang/en_us.json'); let lang = {};
 if (fs.existsSync(langPath)) {
   const all = readJson(langPath);
-  for (const [k, v] of Object.entries(all)) if (/^(menu\.|gui\.|options\.|effect\.minecraft\.|potion\.|selectWorld\.|createWorld\.|itemGroup\.|container\.|title\.|key\.|gameMode\.|debug\.|narrator\.button\.|biome\.minecraft\.|multiplayer\.downloadingTerrain|death\.|deathScreen\.|entity\.minecraft\.|block\.minecraft\.bed\.|block\.minecraft\.tnt\.disabled|attribute\.name\.|attribute\.modifier\.|item\.modifiers\.|block\.minecraft\.spawn\.|block\.minecraft\.set_spawn|sleep\.|multiplayer\.stopSleeping|controls\.|inventory\.|chat\.|chat_screen\.|commands\.|command\.|argument\.|parsing\.|clear\.failed|screenshot\.|multiplayer\.socialInteractions\.not_available|permissions\.requires|item\.durability|item\.unbreakable|record\.|jukebox_song\.|mount\.)/.test(k)) lang[k] = v;
+  for (const [k, v] of Object.entries(all)) if (/^(menu\.|gui\.|options\.|effect\.minecraft\.|potion\.|selectWorld\.|createWorld\.|itemGroup\.|container\.|title\.|key\.|gameMode\.|debug\.|narrator\.button\.|biome\.minecraft\.|multiplayer\.downloadingTerrain|death\.|deathScreen\.|entity\.minecraft\.|block\.minecraft\.bed\.|block\.minecraft\.tnt\.disabled|attribute\.name\.|attribute\.modifier\.|item\.modifiers\.|block\.minecraft\.spawn\.|block\.minecraft\.set_spawn|sleep\.|multiplayer\.stopSleeping|controls\.|inventory\.|chat\.|chat_screen\.|commands\.|command\.|argument\.|parsing\.|clear\.failed|screenshot\.|multiplayer\.socialInteractions\.not_available|permissions\.requires|item\.durability|item\.unbreakable|record\.|jukebox_song\.|mount\.|enchantment\.|merchant\.|filled_map\.|book\.|upgrade\.|trim_pattern\.|trim_material\.|painting\.|instrument\.|item\.minecraft\.smithing_template)/.test(k)) lang[k] = v;
 }
 fs.writeFileSync(path.join(out, 'lang.json'), JSON.stringify(lang));
 const splash = path.join(mc, 'texts/splashes.txt');

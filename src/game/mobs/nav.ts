@@ -29,6 +29,11 @@ export class GroundNavigation {
     this.finder = new PathFinder(this.evaluator, Math.floor(this.followRange * 16));
   }
   set canFloat(v: boolean) { this.evaluator.canFloat = v; }
+  /** PathNavigation.setRequiredPathLength: paths as long as this whatever the follow range, with as many more nodes searched */
+  setRequiredPathLength(len: number) { this.followRange = Math.max(this.followRange, len); this.finder.maxVisitedNodes = Math.floor(this.followRange * 16); }
+  /** GroundPathNavigation.setCanOpenDoors: closed wooden doors count as open ones on the way */
+  set canOpenDoors(v: boolean) { this.evaluator.canOpenDoors = v; }
+  get canOpenDoors(): boolean { return this.evaluator.canOpenDoors; }
   get canFloat(): boolean { return this.evaluator.canFloat; }
   /** FlyingPathNavigation.createPathFinder: flying nodes */
   setFlying() {
@@ -85,6 +90,13 @@ export class GroundNavigation {
     return path;
   }
   moveTo(x: number, y: number, z: number, speed: number, reachRange = 1): boolean { return this.moveToPath(this.createPath(x, y, z, reachRange), speed); }
+  /** a path to a block without following it or changing the navigation (AcquirePoi.findPathToPois and its canReach) */
+  probe(x: number, y: number, z: number, reachRange: number): Path | null {
+    const m = this.mob, w = m.world;
+    x = Math.floor(x); y = Math.floor(y); z = Math.floor(z);
+    if (!w.isLoaded(x, z) || m.y < w.minY) return null;
+    return this.finder.findPath(w, m, x, y, z, Math.max(this.followRange, 16), reachRange, 1);
+  }
   moveToMob(t: { x: number; y: number; z: number }, speed: number): boolean { return this.moveTo(t.x, t.y, t.z, speed, 1); }
   moveToPath(p: Path | null, speed: number): boolean {
     if (!p) { this.path = null; return false; }

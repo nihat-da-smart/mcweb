@@ -6,7 +6,9 @@ export interface ItemStack { id: string; count: number; /** the damage component
   /** the enchantments component, and the stored_enchantments of an enchanted book: level by enchantment id */
   ench?: Record<string, number>; stored?: Record<string, number>;
   /** repair_cost (anvil work so far) and custom_name (renamed in an anvil) */
-  repairCost?: number; name?: string; }
+  repairCost?: number; name?: string;
+  /** dyed_color: the colour of dyed leather (0xRRGGBB) */
+  color?: number; }
 const sameMap = (a?: Record<string, number>, b?: Record<string, number>) => {
   const ka = a ? Object.keys(a) : [], kb = b ? Object.keys(b) : [];
   return ka.length === kb.length && ka.every((k) => a![k] === b?.[k]);
@@ -26,8 +28,8 @@ export class Items {
   maxDamage(id: string): number { return this.data.get(id, 'max_damage') ?? 0; }
   damageable(s: ItemStack): boolean { return this.maxDamage(s.id) > 0 && !this.data.has(s.id, 'unbreakable'); }
   /** ItemStack.isSameItemSameComponents */
-  same(a: ItemStack | null, b: ItemStack | null): boolean { return !!a && !!b && a.id === b.id && (a.damage ?? 0) === (b.damage ?? 0) && a.potion === b.potion && JSON.stringify(a.mob) === JSON.stringify(b.mob) && sameMap(a.ench, b.ench) && sameMap(a.stored, b.stored) && (a.repairCost ?? 0) === (b.repairCost ?? 0) && a.name === b.name; }
-  copy(s: ItemStack, count = s.count): ItemStack { const c: ItemStack = { id: s.id, count }; if (s.damage) c.damage = s.damage; if (s.potion) c.potion = s.potion; if (s.mob) c.mob = { ...s.mob }; if (s.ench) c.ench = { ...s.ench }; if (s.stored) c.stored = { ...s.stored }; if (s.repairCost) c.repairCost = s.repairCost; if (s.name !== undefined) c.name = s.name; return c; }
+  same(a: ItemStack | null, b: ItemStack | null): boolean { return !!a && !!b && a.id === b.id && (a.damage ?? 0) === (b.damage ?? 0) && a.potion === b.potion && JSON.stringify(a.mob) === JSON.stringify(b.mob) && sameMap(a.ench, b.ench) && sameMap(a.stored, b.stored) && (a.repairCost ?? 0) === (b.repairCost ?? 0) && a.name === b.name && a.color === b.color; }
+  copy(s: ItemStack, count = s.count): ItemStack { const c: ItemStack = { id: s.id, count }; if (s.damage) c.damage = s.damage; if (s.potion) c.potion = s.potion; if (s.mob) c.mob = { ...s.mob }; if (s.ench) c.ench = { ...s.ench }; if (s.stored) c.stored = { ...s.stored }; if (s.repairCost) c.repairCost = s.repairCost; if (s.name !== undefined) c.name = s.name; if (s.color !== undefined) c.color = s.color; return c; }
   inTag(id: string, tag: string): boolean {
     tag = tag.replace(/^#/, '').replace(/^minecraft:/, '');
     let set = this.tagSets.get(tag);

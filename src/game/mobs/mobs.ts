@@ -1,5 +1,7 @@
 // All mobs of the world: ticking, spawning at chunk generation (NaturalSpawner.spawnMobsForChunkGeneration), the player's
 // attacks and interactions, saving. Mobs in chunks that are not loaded stay in the list and simply wait.
+import { Trading } from '../trading';
+import { Villager, type GroundItem } from './villager';
 import { FISH_BUCKETS } from './aquatic';
 import { Wolf } from './wolf';
 import { Horse } from './equine';
@@ -38,6 +40,8 @@ export class Mobs {
   private noLeaves: Uint8Array; private spawnable: Uint8Array; private coldBiomes: Set<string>; private warmBiomes: Set<string>;
   /** TrackingEmitter: particles that keep coming from a mob for a few ticks */
   private emitters: { mob: Mob; kind: string; life: number }[] = [];
+  /** the villager trades, made when the first villager asks for them */
+  trading: Trading | null = null;
   constructor(private game: Game) {
     const g = game, b = g.blocks, info = g.info, tags = g.worldgen.blockTags, sv = () => g.survival, tagSets: Record<string, Uint8Array> = {};
     this.noLeaves = b.stateSet(tags['minecraft:blocks_motion_in_heightmap_no_leaves'] ?? []);
@@ -92,6 +96,43 @@ export class Mobs {
       ignitePlayer: (seconds) => { const v = sv(); if (!v.invulnerable) v.fireTicks = Math.max(v.fireTicks, seconds * 20); },
       canSeeSky: (x, y, z) => { for (let yy = y + 1, top = g.world.topY(x, z); yy <= top; yy++) { const s = g.world.getState(x, yy, z); if (info.opacity[s] > 0 || (info.fluid[s] & 3)) return false; } return true; },
       monstersBurn: () => !!g.env.get('gameplay/monsters_burn', 1),
+      villagers: {
+        get pois() { return g.pois; },
+        get trading() { return (self.trading ??= new Trading(sv().gameData as any, sv().items, sv().ench)); },
+        dayTime: () => g.dayTime, day: () => Math.floor(g.dayTime / 24000),
+        hero: () => sv().effects.amp('hero_of_the_village'),
+        // BedBlock: both halves show the sleeper
+        setBedOccupied: (x, y, z, occ) => {
+          const s = g.world.getState(x, y, z); if (!info.isA(b.name(s), 'BedBlock')) return;
+          g.sim.setBlock(x, y, z, b.with(s, 'occupied', occ ? 'true' : 'false'), 3);
+          const f = ['north', 'east', 'south', 'west'].indexOf(b.get(s, 'facing') ?? 'north'), d = [[0, 1], [-1, 0], [0, -1], [1, 0]][f] ?? [0, 0];
+          const fx = x + d[0], fz = z + d[1], fs = g.world.getState(fx, y, fz);
+          if (info.isA(b.name(fs), 'BedBlock')) g.sim.setBlock(fx, y, fz, b.with(fs, 'occupied', occ ? 'true' : 'false'), 3);
+        },
+        tradingWith: (v) => g.tradingVillager === v,
+        standUp: (x, y, z, facing, yaw) => g.sleep.standUp(x, y, z, facing, yaw),
+        // the item entities in a box that may be picked up; LivingEntity.take plays the pickup sound
+        items: (box) => {
+          const out: GroundItem[] = [];
+          for (const e of sv().entities.items) {
+            if (e.dead || e.pickupDelay !== 0 || e.stack.count <= 0) continue;
+            if (e.x + 0.125 <= box[0] || e.x - 0.125 >= box[3] || e.y + 0.25 <= box[1] || e.y >= box[4] || e.z + 0.125 <= box[2] || e.z - 0.125 >= box[5]) continue;
+            out.push({ stack: e.stack, x: e.x, y: e.y, z: e.z, take: (n) => { if (n <= 0) return; e.stack.count -= n; if (e.stack.count <= 0) e.dead = true; g.sounds.play('entity.item.pickup', 0.2, (Math.random() - Math.random()) * 1.4 + 2.0, [e.x, e.y, e.z]); } });
+          }
+          return out;
+        },
+        throwItem: (x, y, z, stack, vx, vy, vz) => { sv().entities.spawn(x, y, z, stack, vx, vy, vz, 10); },
+        compost: (x, y, z, st, id) => g.composter.insert(x, y, z, st, id),
+        extractCompost: (x, y, z, st) => g.composter.extract(x, y, z, st),
+        compostEffects: (x, y, z, ok) => g.composter.fillEffects(x, y, z, ok),
+        // DoorBlock.setOpen: the door's own sound (BlockSetType)
+        setDoorOpen: (x, y, z, open) => {
+          const s = g.world.getState(x, y, z); if (!info.isA(b.name(s), 'DoorBlock') || (b.get(s, 'open') === 'true') === open) return;
+          g.sim.setBlock(x, y, z, b.with(s, 'open', open ? 'true' : 'false'), 10);
+          const e = info.extras[b.name(s)] ?? {}, snd = open ? e.doorOpen : e.doorClose;
+          if (snd) g.sounds.play(snd, 1, Math.random() * 0.1 + 0.9, [x + 0.5, y + 0.5, z + 0.5]);
+        },
+      },
     };
     const holdable = new Set<string>((tags['minecraft:enderman_holdable'] ?? []).map((n: string) => n.replace('minecraft:', '')));
     const slimeBiomes = new Set<string>((g.worldgen.biomeTags?.['minecraft:allows_surface_slime_spawns'] ?? []).map((n: string) => n.replace('minecraft:', '')));
@@ -232,7 +273,13 @@ export class Mobs {
       const type = String(e.nbt?.id ?? '').replace('minecraft:', '');
       if (!this.defs[type]) { this.pendingStructure.push(e); continue; }
       const m = this.spawn(type, e.x, e.y, e.z, (e.nbt.Age ?? 0) < 0, e.yaw);
-      if (m) { if (e.nbt.PersistenceRequired) m.data.persistent = true; this.fromNbt?.(m, e.nbt); }
+      if (m) {
+        if (e.nbt.PersistenceRequired) m.data.persistent = true;
+        // Villager.readAdditionalSaveData: the profession and level of the template (the type comes from the biome in finalizeSpawn)
+        const vd = e.nbt.VillagerData;
+        if (m instanceof Villager && vd) { const p = String(vd.profession ?? 'minecraft:none').replace('minecraft:', ''); m.setProfession(p); m.data.vlevel = vd.level ?? 1; }
+        this.fromNbt?.(m, e.nbt);
+      }
     }
   }
   /** entities of kinds that do not exist yet (kept for whoever wants them) */
@@ -748,6 +795,14 @@ export class Mobs {
     }
     // Wolf.mobInteract: taming, feeding, collars, sitting down
     if (m instanceof Wolf) { const r = m.interactWith(held?.id ?? null); if (r) { if (r === 'used' && !sv.creative) sv.consumeHeld(); return true; } }
+    // Villager.mobInteract: a young one only shakes its head, a villager without trades too; else the trading screen
+    if (m instanceof Villager && held?.id !== 'villager_spawn_egg' && m.alive && !m.trading && !m.sleeping) {
+      if (m.baby) { m.setUnhappy(); return true; }
+      const none = m.offers.length === 0;
+      if (none) { m.setUnhappy(); return true; }
+      g.openTrading(m);
+      return true;
+    }
     // Mob.checkAndHandleImportantInteractions: its own spawn egg makes a young one (of the kinds that have young)
     const egg = held ? g.itemData.get(held.id, 'entity_data')?.id : undefined;
     if (egg !== undefined) {

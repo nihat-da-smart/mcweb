@@ -23,6 +23,9 @@ const VILLAGER_HATS: Record<string, string> = {
   'villager/profession/fletcher': 'full', 'villager/profession/shepherd': 'full', 'villager/profession/fisherman': 'full', 'villager/profession/librarian': 'full',
 };
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+/** LivingEntityRenderer.sleepDirectionToRotation */
+const SLEEP_ROT: Record<string, number> = { south: 90, west: 0, north: 270, east: 180 };
+const BED_STEP: Record<string, [number, number]> = { north: [0, -1], south: [0, 1], west: [-1, 0], east: [1, 0] };
 /** Mth.rotLerp */
 const rotLerp = (t: number, a: number, b: number) => { let d = (b - a) % 360; if (d >= 180) d -= 360; if (d < -180) d += 360; return a + t * d; };
 
@@ -80,6 +83,7 @@ export class MobRenderer {
     if (t === 'sheep') return baby ? ['sheep_baby#main', 'sheep/sheep_baby'] : ['sheep#main', 'sheep/sheep'];
     if (t === 'zombie') return baby ? ['zombie_baby#main', 'zombie/zombie_baby'] : ['zombie#main', 'zombie/zombie'];
     if (t === 'husk' || t === 'drowned') return baby ? [t + '_baby#main', `zombie/${t}_baby`] : [t + '#main', 'zombie/' + t];
+    if (t === 'villager') return baby ? ['villager_baby#main', 'villager/villager_baby'] : ['villager#main', 'villager/villager'];
     if (t === 'zombie_villager') return baby ? ['zombie_villager_baby#main', 'zombie_villager/zombie_villager_baby'] : ['zombie_villager#main', 'zombie_villager/zombie_villager'];
     if (t === 'stray' || t === 'bogged' || t === 'parched') return [t + '#main', 'skeleton/' + t];
     if (t === 'cave_spider') return ['cave_spider#main', 'spider/cave_spider'];
@@ -266,7 +270,10 @@ export class MobRenderer {
     let br = gui ? gui.bodyRot : bodyRot; if (m.data.convert !== undefined) br += Math.cos(Math.floor(m.tickCount + partial) * 3.25) * Math.PI * 0.4;
     // SquidRenderer.setupRotations: turned with its body, pitched and spun around its middle (and no tipping over when it dies)
     const squid = fam === 'squid' ? (m as any) : null;
-    if (squid) { P.translate(0, m.baby ? 0.25 : 0.5, 0); P.rotate(1, 180 - br); P.rotate(0, lerp(squid.xBodyRotO, squid.xBodyRot, partial)); P.rotate(1, lerp(squid.zBodyRotO, squid.zBodyRot, partial)); P.translate(0, m.baby ? -0.6 : -1.2, 0); }
+    // LivingEntityRenderer: a sleeper lies along its bed, the head a little way towards the pillow
+    const bedFacing = !gui && m.data.bed ? (m.data.bedFacing as string | undefined) : undefined;
+    if (bedFacing) { const st = BED_STEP[bedFacing] ?? [0, 0]; P.translate(-st[0] * 0.1, 0, -st[1] * 0.1); P.rotate(1, SLEEP_ROT[bedFacing] ?? br); P.rotate(2, 90); P.rotate(1, 270); }
+    else if (squid) { P.translate(0, m.baby ? 0.25 : 0.5, 0); P.rotate(1, 180 - br); P.rotate(0, lerp(squid.xBodyRotO, squid.xBodyRot, partial)); P.rotate(1, lerp(squid.zBodyRotO, squid.zBodyRot, partial)); P.translate(0, m.baby ? -0.6 : -1.2, 0); }
     else P.rotate(1, 180 - br);
     // DrownedRenderer.setupRotations: tipped forwards into the swim, around the middle of the body
     const swimA = m.def.type === 'drowned' ? lerp(m.data.swimO ?? 0, m.data.swim ?? 0, partial) : 0;
@@ -389,7 +396,7 @@ export class MobRenderer {
     // the clothes of strays and bogged, the drowned's seaweed (SkeletonClothingLayer, DrownedOuterLayer)
     if (m.def.type === 'stray' || m.def.type === 'bogged') part(m.def.type + '#outer', `skeleton/${m.def.type}_overlay`, 0xffffff);
     if (m.def.type === 'drowned') part(m.baby ? 'drowned_baby#outer' : 'drowned#outer', m.baby ? 'zombie/drowned_outer_layer_baby' : 'zombie/drowned_outer_layer', 0xffffff);
-    if (m.def.type === 'zombie_villager') this.villagerLayers(m, 'zombie_villager', part);
+    if (m.def.type === 'zombie_villager' || m.def.type === 'villager') this.villagerLayers(m, m.def.type, part);
     // CreeperPowerLayer: a creeper charged by lightning wears a swirl of light that drifts over it
     if (m.def.type === 'creeper' && m.data.powered && M.has('creeper#armor')) {
       const root = M.get('creeper#armor'), t = m.tickCount + partial; this.anim(root, m, partial, headYaw, headPitch);

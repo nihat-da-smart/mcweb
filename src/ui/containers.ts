@@ -1,12 +1,15 @@
 // Container screens (AbstractContainerScreen): slots, the carried stack, dragging, shift and number keys, tooltips.
 import type { Gfx } from './gfx';
-import { Screen, LEFT, RIGHT, TextField } from './ui';
+import { Screen, LEFT, RIGHT, TextField, uiSound } from './ui';
 import type { Game, ItemStack } from '../engine/game';
 import { Menu, Slot, InventoryMenu, CraftingMenu, ChestMenu, FurnaceMenu, DispenserMenu, HopperMenu, HorseInventoryMenu, type ClickType } from '../game/menu';
 import { keyName, mouseName } from '../engine/keys';
 import type { EnchantmentMenu } from '../game/enchantmenu';
 import type { Mob } from '../game/mobs/entity';
 import type { AnvilMenu, GrindstoneMenu } from '../game/anvilmenu';
+import type { MerchantMenu } from '../game/merchant';
+import { costA } from '../game/trading';
+import { LEVEL_XP } from '../game/mobs/villager';
 import { LegacyRandom } from '../gen/random';
 import type { AttributeModifier } from '../shared/itemdata';
 
@@ -427,5 +430,123 @@ export class GrindstoneScreen extends ContainerScreen {
     super.renderBg(g);
     const m = this.menu as GrindstoneMenu;
     if ((m.inputs.items[0] || m.inputs.items[1]) && !m.result.items[0]) g.sprite('container/grindstone/error', this.left + 92, this.top + 31, 28, 21);
+  }
+}
+/** MerchantScreen: the list of offers (seven at a time), the payment slots, the experience bar of the villager's level */
+export class MerchantScreen extends ContainerScreen {
+  private shopItem = 0; private scrollOff = 0; private dragging = false;
+  constructor(game: Game, menu: MerchantMenu, title: string) {
+    super(game, menu);
+    this.texture = 'villager'; this.title = title; this.imageWidth = 276; this.imageHeight = 166; this.inventoryLabel = game.uiAssets.tr('container.inventory');
+  }
+  private get m() { return this.menu as MerchantMenu; }
+  private canScroll(n: number) { return n > 7; }
+  protected renderBg(g: Gfx) {
+    const im = g.a.files[this.texture], left = this.left, top = this.top, offers = this.m.offers;
+    if (im) g.image(im, left, top, 276, 166, 0, 0, 276, 166);
+    if (offers.length && this.shopItem >= 0 && this.shopItem < offers.length && offers[this.shopItem].uses >= offers[this.shopItem].maxUses) g.sprite('container/villager/out_of_stock', left + 83 + 99, top + 35, 28, 21);
+    // the trade offer buttons (Button.Plain, no label)
+    for (let i = 0; i < 7; i++) {
+      if (i >= offers.length) continue;
+      const bx = left + 5, by = top + 18 + 20 * i, over = this.ui.mx >= bx && this.ui.mx < bx + 88 && this.ui.my >= by && this.ui.my < by + 20;
+      g.sprite(over ? 'widget/button_highlighted' : 'widget/button', bx, by, 88, 20);
+    }
+  }
+  protected renderLabels(g: Gfx) {
+    const a = this.game.uiAssets, lv = this.m.villager.level, left = this.left, top = this.top;
+    const t = lv > 0 && lv <= 5 && this.showProgressBar() ? a.tr('merchant.title', this.title, a.tr('merchant.level.' + lv)) : this.title;
+    g.text(t, left + 49 + 138 - Math.trunc(a.textWidth(t) / 2), top + 6, 0x404040, false);
+    g.text(this.inventoryLabel ?? '', left + 107, top + this.inventoryLabelY, 0x404040, false);
+    const tl = a.tr('merchant.trades');
+    g.text(tl, left + 5 - Math.trunc(a.textWidth(tl) / 2) + 48, top + 6, 0x404040, false);
+  }
+  /** Villager.showProgressBar: a merchant with levels */
+  private showProgressBar() { return true; }
+  render(g: Gfx, mx: number, my: number, now = 0) {
+    super.render(g, mx, my, now);
+  }
+  renderOver(g: Gfx, mx: number, my: number, now: number) {
+    const offers = this.m.offers, left = this.left, top = this.top, hud = this.game.hud;
+    if (offers.length) {
+      // MerchantScreen.extractScroller
+      const steps = offers.length + 1 - 7;
+      if (steps > 1) {
+        const leftOver = 139 - (27 + Math.trunc(((steps - 1) * 139) / steps)), stepH = 1 + Math.trunc(leftOver / steps) + Math.trunc(139 / steps);
+        let off = Math.min(113, this.scrollOff * stepH); if (this.scrollOff === steps - 1) off = 113;
+        g.sprite('container/villager/scroller', left + 94, top + 18 + off, 6, 27);
+      } else g.sprite('container/villager/scroller_disabled', left + 94, top + 18, 6, 27);
+      let y = top + 16 + 1, i = 0;
+      for (const o of offers) {
+        if (this.canScroll(offers.length) && (i < this.scrollOff || i >= 7 + this.scrollOff)) { i++; continue; }
+        const dy = y + 2, base = o.a, cost = { ...o.a, count: costA(o, this.game.survival.items) }, x1 = left + 5 + 5;
+        // extractAndDecorateCostA: a lowered price shows the old one struck through
+        if (base.count === cost.count) hud.stack(g, cost, x1, dy);
+        else {
+          hud.stack(g, { ...cost, count: 1 }, x1, dy);
+          g.right(String(base.count), x1 + 17, dy + 9);
+          g.right(String(cost.count), x1 + 14 + 17, dy + 9);
+          g.sprite('container/villager/discount_strikethrough', x1 + 7, dy + 12, 9, 2);
+        }
+        if (o.b) hud.stack(g, o.b, left + 5 + 35, dy);
+        g.sprite(o.uses >= o.maxUses ? 'container/villager/trade_arrow_out_of_stock' : 'container/villager/trade_arrow', left + 5 + 35 + 20, dy + 3, 10, 9);
+        hud.stack(g, o.result, left + 5 + 68, dy);
+        y += 20; i++;
+      }
+      const sel = offers[Math.min(this.shopItem, offers.length - 1)];
+      if (this.showProgressBar()) this.progressBar(g, left, top);
+      if (sel && sel.uses >= sel.maxUses && mx >= left + 186 && mx < left + 186 + 22 && my >= top + 35 && my < top + 35 + 21) this.tooltip(g, this.game.uiAssets.tr('merchant.deprecated'), mx, my);
+      // TradeOfferButton.extractToolTip
+      for (let b = 0; b < 7; b++) {
+        const bx = left + 5, by = top + 18 + 20 * b;
+        if (!(mx >= bx && mx < bx + 88 && my >= by && my < by + 20) || offers.length <= b + this.scrollOff) continue;
+        const o = offers[b + this.scrollOff];
+        const st = mx < bx + 20 ? { ...o.a, count: costA(o, this.game.survival.items) } : mx < bx + 50 && mx > bx + 30 ? o.b : mx > bx + 65 ? o.result : null;
+        if (st) this.tooltip(g, this.itemTooltip(st), mx, my);
+      }
+    }
+    super.renderOver(g, mx, my, now);
+  }
+  /** MerchantScreen.extractProgressBar */
+  private progressBar(g: Gfx, left: number, top: number) {
+    const v = this.m.villager, lv = v.level, xp = v.xp;
+    if (lv >= 5) return;
+    g.sprite('container/villager/experience_bar_background', left + 136, top + 16, 102, 5);
+    const min = LEVEL_XP[lv - 1];
+    if (xp < min || lv >= 5) return;
+    const mult = 102 / (LEVEL_XP[lv] - min), w = Math.min(Math.floor(mult * (xp - min)), 102);
+    const sp = g.a.sprites['container/villager/experience_bar_current'];
+    if (sp && w > 0) g.image(g.a.atlas, left + 136, top + 16, w, 5, sp.x, sp.y, (w * sp.w) / 102, sp.h);
+    const fx = this.m.futureXp;
+    if (fx > 0) {
+      const fw = Math.min(Math.floor(fx * mult), 102 - w), rs = g.a.sprites['container/villager/experience_bar_result'];
+      if (rs && fw > 0) g.image(g.a.atlas, left + 136 + w, top + 16, fw, 5, rs.x + (w * rs.w) / 102, rs.y, (fw * rs.w) / 102, rs.h);
+    }
+  }
+  mouseDown(mx: number, my: number, button: number, dbl = false): boolean {
+    const left = this.left, top = this.top, offers = this.m.offers;
+    if (button === LEFT) {
+      if (this.canScroll(offers.length) && mx > left + 94 && mx < left + 94 + 6 && my > top + 18 && my <= top + 18 + 139 + 1) this.dragging = true;
+      for (let b = 0; b < 7; b++) {
+        const bx = left + 5, by = top + 18 + 20 * b;
+        if (mx >= bx && mx < bx + 88 && my >= by && my < by + 20 && b < offers.length) {
+          uiSound.click(); this.shopItem = b + this.scrollOff; this.m.tryMoveItems(this.shopItem); return true;
+        }
+      }
+    }
+    return super.mouseDown(mx, my, button, dbl);
+  }
+  mouseMove(mx: number, my: number) {
+    if (this.dragging) {
+      const n = this.m.offers.length, t0 = this.top + 18, t1 = t0 + 139, max = n - 7;
+      const s = Math.fround(Math.fround((my - t0 - 13.5) / (t1 - t0 - 27)) * max + 0.5);
+      this.scrollOff = Math.min(Math.max(Math.trunc(s), 0), Math.max(max, 0));
+    }
+    super.mouseMove(mx, my);
+  }
+  mouseUp(mx: number, my: number, button = 0): boolean { this.dragging = false; return super.mouseUp(mx, my, button); }
+  mouseScrolled(_mx: number, _my: number, _sx: number, sy: number): boolean {
+    const n = this.m.offers.length;
+    if (this.canScroll(n)) this.scrollOff = Math.min(Math.max(Math.trunc(this.scrollOff - sy), 0), n - 7);
+    return true;
   }
 }

@@ -408,7 +408,12 @@ export class Redstone {
       },
       CakeBlock: { analog: (s) => (7 - +b.get(s, 'bites')!) * 2 },
       // what comparators read from blocks that show it in their state
-      CandleCakeBlock: { analog: () => 14 }, ComposterBlock: { analog: (s) => +b.get(s, 'level')! }, LayeredCauldronBlock: { analog: (s) => +b.get(s, 'level')! }, LavaCauldronBlock: { analog: () => 3 },
+      CandleCakeBlock: { analog: () => 14 }, ComposterBlock: {
+        analog: (s) => +b.get(s, 'level')!,
+        // the seventh layer ripens a second later into bone meal
+        onPlace: (s, x, y, z) => { if (b.get(s, 'level') === '7') sim.blockTick(x, y, z, 20); },
+        tick: (s, x, y, z) => { if (b.get(s, 'level') === '7') { sim.setBlock(x, y, z, b.with(s, 'level', '8'), 3); sim.sound('block.composter.ready', x, y, z, 1, 1); } },
+      }, LayeredCauldronBlock: { analog: (s) => +b.get(s, 'level')! }, LavaCauldronBlock: { analog: () => 3 },
       BeehiveBlock: { analog: (s) => +b.get(s, 'honey_level')! }, EndPortalFrameBlock: { analog: (s) => (on(s, 'eye') ? 15 : 0) },
       RespawnAnchorBlock: { analog: (s) => Math.floor(Math.fround(Math.fround(+b.get(s, 'charges')! / 4) * 15)) }, CopperGolemStatueBlock: { analog: (s) => propIndex(s, 'copper_golem_pose') + 1 },
       // and from containers

@@ -88,6 +88,11 @@ const flatTags = (dir) => {
   return out;
 };
 const enchantmentTags = flatTags('tags/enchantment'), damageTags = flatTags('tags/damage_type');
-const out = { itemTags, entityTags, loot, predicates, recipes, transformers, numbers, jukeboxSongs, enchantments, enchantmentTags, damageTags };
+// villager trades: the trades, the sets a villager draws from at each level, and the tags that group them
+const villagerTrades = {}, tradeSets = {};
+for (const n of files('villager_trade')) villagerTrades[n] = read(path.join(root, 'villager_trade', n + '.json'));
+for (const n of files('trade_set')) tradeSets[n] = read(path.join(root, 'trade_set', n + '.json'));
+const tradeTags = flatTags('tags/villager_trade');
+const out = { itemTags, entityTags, loot, predicates, recipes, transformers, numbers, jukeboxSongs, enchantments, enchantmentTags, damageTags, villagerTrades, tradeSets, tradeTags };
 fs.writeFileSync(path.join(pub, 'gamedata.json'), JSON.stringify(out));
 console.log(`gamedata: ${Object.keys(itemTags).length} item tags, ${Object.keys(loot).length} loot tables, ${Object.keys(transformers).length} block transformers, ${Object.keys(predicates).length} predicates, ${Object.keys(recipes).length} recipes, ${(fs.statSync(path.join(pub, 'gamedata.json')).size / 1024).toFixed(0)} KB`);

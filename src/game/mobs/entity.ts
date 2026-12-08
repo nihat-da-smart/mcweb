@@ -66,6 +66,8 @@ export interface MobWorld extends PathLevel {
   /** a straight line from a point to the middle of a block meets nothing before that block */
   clipReaches(x: number, y: number, z: number, bx: number, by: number, bz: number): boolean;
   player: PlayerRef; mobs: Mob[]; itemData: ItemData;
+  /** what villagers need: points of interest, trades, the time of day */
+  villagers?: import('./villager').VillagerHooks;
   sound(name: string | undefined, x: number, y: number, z: number, volume: number, pitch: number): void;
   inTag(item: string | null, tag: string): boolean;
   /** drops of an entity loot table */

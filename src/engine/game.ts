@@ -43,7 +43,7 @@ import { Hud } from '../ui/hud';
 import { TitleScreen, PauseScreen, LoadingScreen, DeathScreen } from '../ui/screens';
 import { CreativeScreen } from '../ui/creative';
 import { ChatScreen } from '../ui/chatscreen';
-import { InventoryScreen, CraftingScreen, ChestScreen, FurnaceScreen, DispenserScreen, HopperScreen, EnchantmentScreen, AnvilScreen, GrindstoneScreen } from '../ui/containers';
+import { InventoryScreen, CraftingScreen, ChestScreen, FurnaceScreen, DispenserScreen, HopperScreen, EnchantmentScreen, AnvilScreen, MerchantScreen, GrindstoneScreen } from '../ui/containers';
 import { ChestMenu, FurnaceMenu, DispenserMenu, HopperMenu } from '../game/menu';
 import type { Screen } from '../ui/ui';
 import { ModelSet, CULL, OV_WHITE } from './geom';
@@ -61,6 +61,10 @@ import { Entities } from '../game/entities';
 import { EnchantmentMenu, BOOKSHELF_OFFSETS } from '../game/enchantmenu';
 import { AnvilMenu, GrindstoneMenu } from '../game/anvilmenu';
 import { GuiEntity } from './guientity';
+import { Pois } from '../game/poi';
+import { Composter } from '../game/composter';
+import { MerchantMenu } from '../game/merchant';
+import type { Villager } from '../game/mobs/villager';
 import { orbIcon } from '../game/xporbs';
 import { ItemUse } from '../game/itemuse';
 import type { ItemStack } from '../game/items';
@@ -517,7 +521,7 @@ export class Game {
     const store: SimStore = {
       get: (x, y, z) => world.getState(x, y, z),
       // (a hopper works from the moment it stands, a daylight detector too)
-      set: (x, y, z, s) => { const r = world.setState(x, y, z, s); if (r && hopper[s] && this.survival.blockEntities) this.survival.blockEntities.ensure(x, y, z); return r; },
+      set: (x, y, z, s) => { const r = world.setState(x, y, z, s); if (r) { if (hopper[s] && this.survival.blockEntities) this.survival.blockEntities.ensure(x, y, z); this.pois?.changed(x, y, z, s); } return r; },
       loaded: (cx, cz) => { const c = world.get(cx, cz); return !!c && !!c.blocks && c.decoN === 9; },
       ticking: (cx, cz) => { const c = world.get(cx, cz); return !!c && c.live && c.stableN === 9; },
       light: (x, y, z) => { const l = world.getLight(x, y, z); return l < 0 ? 0 : Math.max(l >> 4, l & 15); },
@@ -538,7 +542,10 @@ export class Game {
     };
     const sim = new Sim(this.blocks, this.info, rules, shapes, store, new LegacyRandom(seed ^ 0x5deece66dn));
     const b = this.blocks, sb = b.stateBlock, brown = b.block('brown_mushroom'), red = b.block('red_mushroom');
+    // points of interest: indexed when a chunk goes live or is loaded live, forgotten when it unloads, kept up as blocks change
+    const pois = (this.pois = new Pois(this.blocks, this.info, this.info.count));
     world.onLive = (c) => {
+      if (c.blocks) pois.scanChunk(c.cx, c.cz, c.blocks, -64);
       // small mushrooms wait for light: the game removes them at this point where the raw brightness is 13 or more
       const now: number[] = [], later: number[] = [];
       for (let i = 0; i < c.post.length; i += 3) { const k = sb[world.getState(c.post[i], c.post[i + 1], c.post[i + 2])]; (k === brown || k === red ? later : now).push(c.post[i], c.post[i + 1], c.post[i + 2]); }
@@ -586,12 +593,13 @@ export class Game {
     this.mobRenderer.ground = (P, id, light, color) => this.hand.emitGround(P, this.effects.solid, id, light, color);
     this.mobRenderer.block = (P, st, light) => this.effects.blockPosed(st, P.m, light, this.special.batches.get('#atlas', CULL, 0));
     world.packTicks = (c) => sim.packTicks(c.cx, c.cz);
-    world.onUnload = (c) => sim.dropChunk(c.cx, c.cz);
+    world.onUnload = (c) => { sim.dropChunk(c.cx, c.cz); pois.dropChunk(c.cx, c.cz); };
     // lightning rods in saved chunks (the weather looks for them; new ones register themselves when placed)
     const rodStates = new Uint8Array(this.info.count); for (let i = 0; i < rodStates.length; i++) if (this.info.isA(this.blocks.name(i), 'LightningRodBlock')) rodStates[i] = 1;
     world.onRestore = (_c, ticks) => sim.unpackTicks(ticks);
     world.onLoad = (c) => {
       const bl = c.blocks; if (!bl) return;
+      if (c.live) pois.scanChunk(c.cx, c.cz, bl, -64);
       for (let i = 0; i < bl.length; i++) if (rodStates[bl[i]]) { const x = c.cx * 16 + (i & 15), z = c.cz * 16 + ((i >> 4) & 15), y = (i >> 8) - 64; sim.redstone.rods.set(x + ',' + y + ',' + z, [x, y, z]); }
     };
     sim.onSound = (name, x, y, z, volume, pitch) => { if (this.ready) this.sounds.play(name, volume, pitch, [x, y, z]); };
@@ -751,6 +759,28 @@ export class Game {
     this.menuAt = { screen, x, y, z, valid };
   }
   private menuAt: { screen: Screen; x: number; y: number; z: number; valid: (s: number) => boolean } | null = null;
+  /** the points of interest of the loaded chunks (workstations, beds, bells) */
+  pois!: Pois;
+  readonly composter = new Composter(this);
+  /** the villager the player trades with, and the screen of the trade (AbstractVillager.tradingPlayer) */
+  tradingVillager: Villager | null = null; private tradingScreen: Screen | null = null;
+  /** Villager.startTrading: the prices of the player's reputation and the trading screen */
+  openTrading(v: Villager) {
+    const sv = this.survival; sv.stopDestroy();
+    v.startTrading();
+    const menu = new MerchantMenu(sv.host, v);
+    const screen = new MerchantScreen(this, menu, this.uiAssets.tr('entity.minecraft.villager.' + v.profession));
+    this.tradingVillager = v; this.tradingScreen = screen;
+    this.ui.open(screen);
+  }
+  /** MerchantMenu.stillValid: the villager alive, still trading and within reach of its box */
+  private checkTrading() {
+    const v = this.tradingVillager; if (!v) return;
+    if (this.ui.screen !== this.tradingScreen) { this.tradingVillager = null; this.tradingScreen = null; if (v.trading) v.stopTrading(); return; }
+    const p = this.player, b = v.box(), ex = p.x, ey = p.y + p.eyeHeight, ez = p.z;
+    const dx = Math.max(b[0] - ex, 0, ex - b[3]), dy = Math.max(b[1] - ey, 0, ey - b[4]), dz = Math.max(b[2] - ez, 0, ez - b[5]), range = (this.survival.creative ? 5 : 3) + 4;
+    if (!v.alive || v.removed || !v.trading || dx * dx + dy * dy + dz * dz >= range * range) { this.tradingVillager = null; this.tradingScreen = null; this.ui.close(); v.stopTrading(); }
+  }
   /** ServerPlayer.tick: a menu whose block was taken away or left behind closes */
   private checkMenu() {
     const m = this.menuAt; if (!m) return;
@@ -955,6 +985,7 @@ export class Game {
       // TntBlock.useItemOn: flint and steel or a fire charge lights the fuse
       if (!sneaking && held && (held.id === 'flint_and_steel' || held.id === 'fire_charge') && this.blocks.name(h.state) === 'tnt') result = this.igniteTnt(h, held.id);
       if (result === 0 && !sneaking && this.info.isA(this.blocks.name(h.state), 'JukeboxBlock')) result = this.useJukebox(h.x, h.y, h.z, h.state, hand);
+      if (result === 0 && !sneaking && this.blocks.name(h.state) === 'composter') result = this.composter.use(h.x, h.y, h.z, h.state, hand);
       if (result === 0 && !sneaking) result = this.sim.useBlock(h.x, h.y, h.z, { facing: horizontalFacing(this.player.yaw), emptyHand: !held, face: h.face, hitY: h.py - h.y, offhand: hand === 1, holdsBlock: !!held && !!this.assets.items?.[held.id]?.block });
       // ItemStack.useOn: tools that change the block, bone meal, then block items (not for those who may not build, nor with
       // an item that is cooling down)
@@ -1027,6 +1058,7 @@ export class Game {
     this.mobs.tick();
     this.mounts.tick();
     this.checkMenu();
+    this.checkTrading();
     this.projectiles.tick();
     this.weather.tickBolts();
     // minecarts, with whoever rides in them

@@ -44,6 +44,16 @@ export function witch(root: ModelPart, c: AnimCtx) {
   if (c.m.hand) { nose.x = 0; nose.y = 1; nose.z = -1.5; nose.xRot = -0.9; }
 }
 
+/** VillagerModel.setupAnim: the head (shaking when it is unhappy) and the legs */
+export function villager(root: ModelPart, c: AnimCtx) {
+  const head = kid(root, 'head'), rl = kid(root, 'right_leg'), ll = kid(root, 'left_leg');
+  if (!head || !rl || !ll) return;
+  head.yRot = c.headYaw * RAD; head.xRot = c.headPitch * RAD;
+  if (((c.m as unknown as { unhappy?: number }).unhappy ?? 0) > 0) { head.zRot = 0.3 * Math.sin(0.45 * c.age); head.xRot = 0.4; } else head.zRot = 0;
+  rl.xRot = Math.cos(c.pos * 0.6662) * 1.4 * c.speed * 0.5; ll.xRot = Math.cos(c.pos * 0.6662 + Math.PI) * 1.4 * c.speed * 0.5;
+  rl.yRot = 0; ll.yRot = 0;
+}
+
 /** FoxModel.setupAnim (AdultFoxModel, BabyFoxModel): walking, crouching, sleeping curled up, sitting, the head tilt */
 export function fox(root: ModelPart, c: AnimCtx) {
   const m = c.m as any, d = c.m.data, baby = c.m.baby, k = (n: string) => kid(root, n), head = k('head'), body = k('body'), rh = k('right_hind_leg'), lh = k('left_hind_leg'), rf = k('right_front_leg'), lf = k('left_front_leg');

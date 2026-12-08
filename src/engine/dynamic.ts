@@ -154,6 +154,11 @@ export class Effects {
         p.r = p.g = p.b = R() * 0.3 + 0.7; p.size = 0.1 * (R() * R() * 6.0 + 1.0); p.life = Math.trunc(16.0 / (R() * 0.8 + 0.2)) + 2; byAge();
         break;
       }
+      case 'happy_villager': case 'composter': { // SuspendedTownParticle (HappyVillagerProvider, ComposterFillProvider): specks that hang in the air
+        scatter(xa, ya, za); p.vx *= 0.02; p.vy *= 0.02; p.vz *= 0.02; p.friction = 0.99; p.physics = false; p.size *= R() * 0.6 + 0.5;
+        p.life = kind === 'composter' ? 3 + Math.floor(R() * 5) : Math.trunc(20.0 / (R() * 0.8 + 0.2)); p.tex = frames[Math.floor(R() * frames.length)];
+        break;
+      }
       case 'heart': case 'angry_villager': { // HeartParticle
         if (kind === 'angry_villager') { p.y += 0.5; p.oy = p.y; }
         scatter(0, 0, 0); p.speedUp = true; p.friction = 0.86; p.vx *= 0.01; p.vy *= 0.01; p.vz *= 0.01; p.vy += 0.1; p.size *= 1.5; p.life = 16; p.physics = false; p.grow = 1;
