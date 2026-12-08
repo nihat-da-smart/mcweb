@@ -63,6 +63,7 @@ import { AnvilMenu, GrindstoneMenu } from '../game/anvilmenu';
 import { GuiEntity } from './guientity';
 import { Pois } from '../game/poi';
 import { Composter } from '../game/composter';
+import { Knot } from '../game/mobs/leash';
 import { MerchantMenu, type Merchant } from '../game/merchant';
 import { orbIcon } from '../game/xporbs';
 import { ItemUse } from '../game/itemuse';
@@ -117,7 +118,7 @@ export class Game {
   get locked(): boolean { return this.controls.grabbed; }
   mode: 'title' | 'play' = 'title';
   dayTime = 1000; gameTime = 0; ready = false;
-  hit: Hit | null = null; mobHit: Mob | null = null; cartHit: Cart | null = null; carts!: CartGame; mounts!: Mounts; weather!: Weather; survival!: Survival;
+  hit: Hit | null = null; mobHit: Mob | null = null; cartHit: Cart | null = null; knotHit: Knot | null = null; carts!: CartGame; mounts!: Mounts; weather!: Weather; survival!: Survival;
   /** Biome.getPrecipitationAt: 0 none, 1 rain, 2 snow */
   precipitationAt: (x: number, y: number, z: number) => number = () => P_NONE;
   /** the stack on the cursor of the creative inventory: it stays there when the screen closes, as in the game */
@@ -913,6 +914,11 @@ export class Game {
       this.hand.swing(this.itemData.swingDuration(this.hotbar[this.slot]?.id));
       return false;
     }
+    if (this.knotHit) {
+      this.mobs.attackKnot(this.knotHit); sv.resetAttackStrength();
+      this.hand.swing(this.itemData.swingDuration(this.hotbar[this.slot]?.id));
+      return false;
+    }
     if (this.cartHit) {
       this.carts.attack(this.cartHit); sv.resetAttackStrength();
       if (sv.creative) this.destroyDelay = 5;
@@ -977,6 +983,9 @@ export class Game {
     if (this.mobHit) {
       // an entity under the crosshair is used first (shears, buckets, food)
       if (this.mobs.interact(this.mobHit)) { swing(); return true; }
+    } else if (this.knotHit) {
+      // LeashFenceKnotEntity.interact
+      if (hand === 0 && this.mobs.knotInteract(this.knotHit)) { swing(); return true; }
     } else if (this.cartHit) {
       // Entity.interact: only the main hand's turn counts for carts (the furnace cart looks at what that hand holds)
       if (hand === 0 && this.carts.interact(this.cartHit)) { swing(); return true; }
@@ -988,6 +997,8 @@ export class Game {
       if (!sneaking && held && (held.id === 'flint_and_steel' || held.id === 'fire_charge') && this.blocks.name(h.state) === 'tnt') result = this.igniteTnt(h, held.id);
       if (result === 0 && !sneaking && this.info.isA(this.blocks.name(h.state), 'JukeboxBlock')) result = this.useJukebox(h.x, h.y, h.z, h.state, hand);
       if (result === 0 && !sneaking && this.blocks.name(h.state) === 'composter') result = this.composter.use(h.x, h.y, h.z, h.state, hand);
+      // FenceBlock.useWithoutItem and LeadItem.useOn: the player's mobs on leads are tied to the fence
+      if (result === 0 && hand === 0 && (!sneaking || held?.id === 'lead') && (this.worldgen.blockTags['minecraft:fences'] ?? []).includes('minecraft:' + this.blocks.name(h.state)) && this.mobs.bindPlayerMobs(h.x, h.y, h.z)) result = 1;
       if (result === 0 && !sneaking) result = this.sim.useBlock(h.x, h.y, h.z, { facing: horizontalFacing(this.player.yaw), emptyHand: !held, face: h.face, hitY: h.py - h.y, offhand: hand === 1, holdsBlock: !!held && !!this.assets.items?.[held.id]?.block });
       // ItemStack.useOn: tools that change the block, bone meal, then block items (not for those who may not build, nor with
       // an item that is cooling down)
@@ -1038,9 +1049,15 @@ export class Game {
       this.cartHit = null;
       const ch = this.survival.spectator ? null : this.carts.pick(p.x, ey, p.z, e[0], e[1], e[2], this.survival.creative ? 5 : 3);
       if (ch && ch.dist < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity) && (!mh || !this.mobHit || ch.dist < mh.dist)) { this.cartHit = ch.cart; this.mobHit = null; this.hit = null; }
+      // a knot on a fence counts like a mob
+      this.knotHit = null;
+      const kh = this.survival.spectator ? null : this.mobs.pickKnot(p.x, ey, p.z, e[0], e[1], e[2], this.survival.creative ? 5 : 3);
+      if (kh && kh.dist < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity) && (!this.mobHit || kh.dist < (mh?.dist ?? Infinity)) && (!this.cartHit || kh.dist < (ch?.dist ?? Infinity))) {
+        this.knotHit = kh.knot; this.mobHit = null; this.cartHit = null; this.hit = null;
+      }
       this.handleKeybinds();
       if (this.missTime > 0) this.missTime--;
-    } else { this.hit = null; this.mobHit = null; this.cartHit = null; this.missTime = 10000; this.survival.stopDestroy(); }
+    } else { this.hit = null; this.mobHit = null; this.cartHit = null; this.knotHit = null; this.missTime = 10000; this.survival.stopDestroy(); }
     // ServerLevel.tick: the weather, scheduled ticks, then the chunks (lightning, ice and snow, random block ticks), then block events (pistons)
     this.weather.tick();
     this.sim.tick(() => {
@@ -1189,6 +1206,24 @@ export class Game {
         if (m.fireTicks > 0 && m.alive) this.effects.flame(m.ox + (m.x - m.ox) * pt - frame.x, m.oy + (m.y - m.oy) * pt - frame.y, m.oz + (m.z - m.oz) * pt - frame.z, m.width, m.height, frame.yaw, w.getLight(Math.floor(m.x), Math.floor(m.y + m.eyeHeight), Math.floor(m.z)));
         // MobRenderer.getShadowRadius: half the size under a baby
         drawShadow(this.special.batches, w, this.info, m.ox + (m.x - m.ox) * pt, m.oy + (m.y - m.oy) * pt, m.oz + (m.z - m.oz) * pt, m.shadowRadius, 1, frame.x, frame.y, frame.z, darken);
+      }
+      // LeashKnotRenderer, and LeashRenderer: the rope from the mob's leash point to its holder's hand
+      if (hasModels) for (const k of this.mobs.knots) this.mobRenderer.drawKnot(this.special.batches, k.px - frame.x, k.py - frame.y, k.pz - frame.z, w.getLight(k.x, k.y, k.z));
+      for (const m of this.mobs.list) {
+        const hd = m.leash; if (!hd || m.removed || Math.abs(m.x - frame.x) > 96 || Math.abs(m.z - frame.z) > 96) continue;
+        const lp = (a: number, b: number) => a + (b - a) * pt, br = (lp(m.yBodyRotO, m.yBodyRot) * Math.PI) / 180;
+        // Leashable.getLeashOffset: eye height, four tenths of the width forward, turned with the body
+        const ox = -Math.sin(br) * m.width * 0.4, oz = Math.cos(br) * m.width * 0.4;
+        const sx = lp(m.ox, m.x) + ox, sy = lp(m.oy, m.y) + m.eyeHeight, sz = lp(m.oz, m.z) + oz;
+        let ex: number, ey2: number, ez: number, el: number;
+        if (hd === 'player') {
+          // Player.getRopeHoldPosition: by the right hand
+          const pb = (this.avatar.bodyYaw(pt) * Math.PI) / 180, xo = -0.22, zo = p.crouching ? -0.2 : 0.07;
+          ex = lp(p.ox, p.x) + xo * Math.cos(pb) - zo * Math.sin(pb); ey2 = lp(p.oy, p.y) + p.height - 1; ez = lp(p.oz, p.z) + xo * Math.sin(pb) + zo * Math.cos(pb);
+          el = w.getLight(Math.floor(p.x), Math.floor(p.y + p.eyeHeight), Math.floor(p.z));
+        } else if (hd instanceof Knot) { ex = hd.px; ey2 = hd.py + 0.2; ez = hd.pz; el = w.getLight(hd.x, hd.y, hd.z); }
+        else { ex = lp(hd.ox, hd.x); ey2 = lp(hd.oy, hd.y) + hd.eyeHeight * 0.7; ez = lp(hd.oz, hd.z); el = w.getLight(Math.floor(hd.x), Math.floor(hd.y + hd.eyeHeight), Math.floor(hd.z)); }
+        this.effects.rope(sx - frame.x, sy - frame.y, sz - frame.z, ex - frame.x, ey2 - frame.y, ez - frame.z, w.getLight(Math.floor(m.x), Math.floor(m.y + m.eyeHeight), Math.floor(m.z)), el);
       }
       // dropped items, and the cracks on the block that is being dug
       for (const e of sv.entities.items) {

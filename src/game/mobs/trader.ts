@@ -142,14 +142,6 @@ export function traders(): Record<string, MobDef> {
  * TraderLlama: follows its trader (it comes on a lead), defends it, and leaves with it. (A trader llama that is
  * on nobody's lead counts down its own two days.)
  */
-export class TraderFollowGoal extends Goal {
-  constructor(private l: Mob) { super(); this.flags = MOVE; }
-  private trader(): Mob | null { const id = this.l.data.trader as number | undefined; return id === undefined ? null : this.l.world.mobs.find((o) => o.id === id && o.alive) ?? null; }
-  canUse() { const t = this.trader(); return !!t && this.l.distSq(t.x, t.y, t.z) > 36; }
-  canContinue() { const t = this.trader(); return !!t && this.l.distSq(t.x, t.y, t.z) > 9 && !this.l.nav.isDone(); }
-  start() { const t = this.trader(); if (t) this.l.nav.moveTo(t.x, t.y, t.z, 1.0); }
-  tick() { const t = this.trader(); if (t && this.l.nav.isDone()) this.l.nav.moveTo(t.x, t.y, t.z, 1.0); }
-}
 /** TraderLlamaDefendWanderingTraderGoal: whoever hurts its trader */
 export class DefendTraderGoal extends Goal {
   private stamp = 0;
@@ -163,7 +155,10 @@ export class DefendTraderGoal extends Goal {
 /** TraderLlama.maybeDespawn: with its trader, or when its own count runs out */
 export function traderLlamaTick(m: Mob) {
   if (m.data.tame) return;
-  const id = m.data.trader as number | undefined, t = id === undefined ? null : m.world.mobs.find((o) => o.id === id && o.alive);
+  const h = m.leash, t = h && typeof h === 'object' && 'def' in h && h.def.type === 'wandering_trader' && h.alive ? h : null;
+  if (t) m.data.trader = t.id;
+  // canDespawn: not while someone else holds its lead
+  else if (m.leash) return;
   m.data.despawn = t ? (t.data.despawn ?? 1) - 1 : (m.data.despawn ?? 47999) - 1;
   if (m.data.despawn <= 0) m.removed = true;
 }

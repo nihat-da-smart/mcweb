@@ -324,6 +324,12 @@ export class Transfer {
       g.projectiles.dispenseArrow(x + 0.5 + 0.7 * DX[dir], y + 0.5 + 0.7 * DY[dir] + 0.1, z + 0.5 + 0.7 * DZ[dir], DX[dir], DY[dir], DZ[dir], id);
       stack.count--; return 2;
     }
+    // ProjectileDispenseBehavior for snowballs and eggs (speed 1.1, spread 6) and bottles (1.375, 3), from 0.7 out of the middle
+    if (id === 'snowball' || id === 'egg' || id === 'blue_egg' || id === 'brown_egg' || id === 'splash_potion' || id === 'lingering_potion' || id === 'experience_bottle') {
+      const bottle = !id.endsWith('egg') && id !== 'snowball';
+      g.projectiles.dispenseThrown(stack, x + 0.5 + 0.7 * DX[dir], y + 0.5 + 0.7 * DY[dir], z + 0.5 + 0.7 * DZ[dir], DX[dir], DY[dir], DZ[dir], bottle ? 1.1 * 1.25 : 1.1, bottle ? 3 : 6);
+      stack.count--; return 2;
+    }
     if (id === 'tnt') {
       if (!g.projectiles.prime(tx, ty, tz, null)) return 0;
       stack.count--; return 1;

@@ -58,6 +58,17 @@ export function iron_golem(root: ModelPart, c: AnimCtx) {
   rl.xRot = -1.5 * triangleWave(c.pos, 13) * c.speed; ll.xRot = 1.5 * triangleWave(c.pos, 13) * c.speed; rl.yRot = 0; ll.yRot = 0;
 }
 
+/** SnowGolemModel.setupAnim: the head follows the look, the upper body a quarter of the way, the arms with it */
+export function snow_golem(root: ModelPart, c: AnimCtx) {
+  const head = kid(root, 'head'), up = kid(root, 'upper_body'), la = kid(root, 'left_arm'), ra = kid(root, 'right_arm');
+  if (!head || !up || !la || !ra) return;
+  head.yRot = c.headYaw * RAD; head.xRot = c.headPitch * RAD;
+  up.yRot = c.headYaw * RAD * 0.25;
+  const s = Math.sin(up.yRot), co = Math.cos(up.yRot);
+  la.yRot = up.yRot; ra.yRot = up.yRot + Math.PI;
+  la.x = co * 5; la.z = -s * 5; ra.x = -co * 5; ra.z = s * 5;
+}
+
 /** VillagerModel.setupAnim: the head (shaking when it is unhappy) and the legs */
 export function villager(root: ModelPart, c: AnimCtx) {
   const head = kid(root, 'head'), rl = kid(root, 'right_leg'), ll = kid(root, 'left_leg');

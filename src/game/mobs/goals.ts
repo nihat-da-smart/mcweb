@@ -22,13 +22,15 @@ const reduced = (ticks: number) => Math.ceil(ticks / 2);
 
 export class GoalSelector {
   private goals: Goal[] = []; private locked = new Map<number, Goal>();
+  /** GoalSelector.disabledFlags: the controls no goal may hold (a mob pulled on its lead may not walk) */
+  disabled = 0;
   add(priority: number, goal: Goal) { goal.priority = priority; this.goals.push(goal); }
   private stopGoal(g: Goal) { if (g.running) { g.running = false; g.stop(); } }
   tick() {
-    for (const g of this.goals) if (g.running && !g.canContinue()) this.stopGoal(g);
+    for (const g of this.goals) if (g.running && ((g.flags & this.disabled) !== 0 || !g.canContinue())) this.stopGoal(g);
     for (const [flag, g] of this.locked) if (!g.running) this.locked.delete(flag);
     for (const g of this.goals) {
-      if (g.running) continue;
+      if (g.running || (g.flags & this.disabled) !== 0) continue;
       let free = true;
       for (let flag = 1; flag <= 8 && free; flag <<= 1) if (g.flags & flag) { const cur = this.locked.get(flag); if (cur && cur.running && !(cur.interruptable() && g.priority < cur.priority)) free = false; }
       if (!free || !g.canUse()) continue;

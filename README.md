@@ -268,7 +268,15 @@ Ported from the game code and data, checked with small test worlds and by eye:
   children when a bed is free; zombies turn the villagers they kill into zombie villagers, which a golden
   apple cures; lightning makes witches
 - iron golems (built from iron blocks and a carved pumpkin, or called by the villagers), guarding villages,
-  mended with iron ingots; wandering traders with their trader llamas; composters
+  mended with iron ingots; wandering traders with their trader llamas on leads; composters
+- snow golems: built from snow blocks and a carved pumpkin, they throw snowballs at monsters, leave snow
+  behind them, melt in warm biomes and rain, and lose their pumpkin to shears
+- thrown items: snowballs (knockback, and damage to blazes), eggs (a chick one time in eight, sometimes
+  four), ender pearls (teleport, fall damage, now and then an endermite), bottles o' enchanting, splash and
+  lingering potions with their clouds; dispensers throw them too
+- leads: on animals and golems, the rope with its sag, tied to fences with a knot (a click on the fence
+  ties every mob you hold), pulled along with the game's elastic pull, snapping past twelve blocks, kept in
+  the save
 - the player in the inventory screen and the creative inventory, the mount in its inventory screen
 - block entity models from the game's own model definitions: chests, shulker boxes, banners, heads and
   skulls, decorated pots, bells (they swing when rung), the books on enchanting tables and lecterns; the same
@@ -357,17 +365,16 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 
 ## Not there yet
 
-- the other mobs: snow golems, skeleton and zombie horses, camels, dolphins, axolotls, goats, pandas, bees,
-  frogs, turtles and the rest of the animals, illagers and raids. Where the game would spawn one of those,
-  nothing appears. Leads and name tags (trader llamas just follow their trader)
+- the other mobs: skeleton and zombie horses, camels, dolphins, axolotls, goats, pandas, bees, frogs, turtles
+  and the rest of the animals, illagers and raids. Where the game would spawn one of those, nothing appears.
+  Name tags
 - the rest of combat: crossbows, tridents, maces and spears as weapons of their own (they hit like plain
-  melee weapons), tipped and spectral arrow effects, arrows sticking out of bodies, totems, enchantments,
-  drinking and throwing potions yourself. Mobs do not wear armour and zombies with a spear do not charge
+  melee weapons), tipped and spectral arrow effects, arrows sticking out of bodies, totems. Mobs do not wear
+  armour and zombies with a spear do not charge
 - the structures that are not jigsaw pieces (mineshafts, temples, strongholds, monuments, mansions, shipwrecks,
-  ruined portals and the rest), the Nether and the End; thrown snowballs, eggs and ender pearls
+  ruined portals and the rest), the Nether and the End
 - crafters, sculk sensors, command block and spawner minecarts, the experimental minecart
-  movement. Dispensers do not throw snowballs or eggs, shoot fire charges or place boats yet (those items
-  drop out instead)
+  movement. Dispensers do not shoot fire charges or place boats yet (those items drop out instead)
 - brewing, smithing, the stonecutter, loom and cartography table, maps
 - sign text, banner patterns, shulker box and decorated pot contents
 - command suggestions while typing, the menu of a spectator, advancements, statistics, the other option

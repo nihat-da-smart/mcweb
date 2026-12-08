@@ -85,6 +85,12 @@ export interface MobWorld extends PathLevel {
   hurtPlayer(type: string, amount: number, src?: HurtSource | null): boolean;
   /** an upward push on the player (an iron golem's blow) */
   launchPlayer?(vy: number): void;
+  /** a thrown item from a mob (a snow golem's snowball): Projectile.shoot from a point */
+  throwProjectile?(owner: Mob, item: string, x: number, y: number, z: number, dx: number, dy: number, dz: number, pow: number, uncertainty: number): void;
+  /** a biome in a biome tag */
+  biomeTag?(biome: string, tag: string): boolean;
+  /** BlockState.canSurvive for a block placed at a position */
+  canSurvive?(x: number, y: number, z: number, block: string): boolean;
   /** Level.explode with ExplosionInteraction.MOB: blocks break, everything nearby is hurt and pushed */
   explode(source: Mob | null, x: number, y: number, z: number, radius: number): void;
   /** a mob looses an arrow: from where, towards where (Projectile.shoot), how fast and how wide of the mark, and its base damage */
@@ -307,6 +313,8 @@ export class Mob implements PathMob, Target {
   get killedByPlayer(): boolean { return this.hurtByPlayerStamp >= 0 && this.tickCount - this.hurtByPlayerStamp < 100; }
   /** who dealt the last blow (the loot table's "attacker"): nobody when fire or a fall finished the mob */
   killer: Target | null = null;
+  /** Leashable.LeashData: what holds this mob's lead, and the spin the rope gives it */
+  leash: import('./leash').Holder | null = null; leashMom = { v: 0 };
   /** Level.getLightLevelDependentMagicValue at the eyes: 0 in the dark, above 0.5 in daylight */
   lightMagic(): number {
     const w = this.world, l = w.getLight(Math.floor(this.x), Math.floor(this.eyeY), Math.floor(this.z)), raw = l < 0 ? 15 : Math.max(l & 15, (l >> 4) - w.skyDarken()), v = raw / 15;

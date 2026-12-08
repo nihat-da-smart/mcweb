@@ -19,6 +19,8 @@ const ARMOR_LAYERS: [number, string, string][] = [[38, 'player#chestplate', 'hum
 const ARMOR_NAMES = ['feet', 'legs', 'chest', 'head'];
 
 export class Avatar {
+  /** the body's turn between ticks (LivingEntity.yBodyRot), for what hangs from the player (the rope of a lead) */
+  bodyYaw(partial: number): number { return this.bodyRotO + (this.bodyRot - this.bodyRotO) * partial; }
   private bodyRot = 0; private bodyRotO = 0; private walkPos = 0; private walkSpeed = 0; private walkSpeedO = 0; private swim = 0; private swimO = 0; private ticks = 0; private started = false;
   private pose = new Pose(); private sink: Sink = { batch: null as unknown as DynBatch, r: 1, g: 1, b: 1, a: 1, light: 0 };
   /** once per game tick, after the player moved */

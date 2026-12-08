@@ -2,7 +2,8 @@
 // attacks and interactions, saving. Mobs in chunks that are not loaded stay in the list and simply wait.
 import { Trading } from '../trading';
 import { Villager, startCure, type GroundItem } from './villager';
-import { IronGolem } from './golem';
+import { IronGolem, SnowGolem } from './golem';
+import { Knot, canBeLeashed, elasticPull, type Holder, type HolderInfo } from './leash';
 import { WanderingTrader, traderSpawnTick, type TraderSpawnData } from './trader';
 import { FISH_BUCKETS } from './aquatic';
 import { Wolf } from './wolf';
@@ -73,6 +74,9 @@ export class Mobs {
       convert: (mob, type, sound) => this.convert(mob, type, sound),
       hurtPlayer: (type, amount, src) => sv().hurt(type, amount, src ?? null),
       launchPlayer: (vy) => { g.player.vy += vy; },
+      throwProjectile: (owner, item, x, y, z, dx, dy, dz, pow, unc) => g.projectiles.throwFromMob(owner, item, x, y, z, dx, dy, dz, pow, unc),
+      biomeTag: (biome, tag) => (g.worldgen.biomeTags['minecraft:' + tag] ?? []).includes('minecraft:' + biome),
+      canSurvive: (x, y, z, block) => g.sim.rules.canSurvive(b.id(block), x, y, z, g.sim),
       eject: (m) => { if (g.player.vehicle === m) g.mounts.dismount(); }, riderFall: (dist) => sv().riderFall(dist),
       blockTag: (state, tag) => !!(tagSets[tag] ??= b.stateSet(tags['minecraft:' + tag] ?? []))[state],
       chestOpen: (x, y, z) => g.special.openCount(x, y, z) > 0,
@@ -217,6 +221,172 @@ export class Mobs {
     if (sound) this.world.sound(sound, mob.x, mob.y, mob.z, 2, (Math.random() - Math.random()) * 0.2 + 1);
     return n;
   }
+  // ---------------- leads (Leashable, LeadItem, LeashFenceKnotEntity)
+  knots: Knot[] = [];
+  /** where a holder of a lead is, its size and how it moves (Entity.getKnownMovement) */
+  holderInfo(h: Holder): HolderInfo {
+    const g = this.game, sv = g.survival;
+    if (h === 'player') { const p = g.player; return { x: p.x, y: p.y, z: p.z, w: 0.6, h: p.height, vx: p.x - p.ox, vy: p.y - p.oy, vz: p.z - p.oz, gone: sv.dead || sv.spectator }; }
+    if (h instanceof Knot) return { x: h.px, y: h.py, z: h.pz, w: 0.375, h: 0.5, vx: 0, vy: 0, vz: 0, gone: h.removed };
+    return { x: h.x, y: h.y, z: h.z, w: h.width, h: h.height, vx: h.vx, vy: h.vy, vz: h.vz, gone: !h.alive || h.removed };
+  }
+  /** Leashable.leashDistanceTo: from the middle of one box to the middle of the other */
+  private leashDist(m: Mob, h: HolderInfo): number { return Math.hypot(m.x - h.x, m.y + m.height / 2 - (h.y + h.h / 2), m.z - h.z); }
+  /** Leashable.setLeashedTo (and the saved form of the holder: p, a fence position, or a mob's uuid) */
+  setLeash(m: Mob, h: Holder) {
+    const old = m.leash;
+    m.leash = h;
+    if (h === 'player') m.data.leash = 'p';
+    else if (h instanceof Knot) m.data.leash = [h.x, h.y, h.z];
+    else { h.data.uuid ??= Math.random().toString(36).slice(2) + Date.now().toString(36); m.data.leash = 'u:' + h.data.uuid; }
+    if (old instanceof Knot && old !== h) this.knotLeft(old);
+    if (this.game.player.vehicle === m) this.game.mounts.dismount();
+  }
+  /** Leashable.dropLeash (with a lead item) or removeLeash (without) */
+  dropLeash(m: Mob, drop: boolean) {
+    const h = m.leash; if (!h) return;
+    m.leash = null; m.data.leash = undefined; m.leashMom.v = 0;
+    m.goals.disabled = 0;
+    if (drop) this.world.spawnItem(m.x, m.y, m.z, { id: 'lead', count: 1 });
+    if (h instanceof Knot) this.knotLeft(h);
+  }
+  /** LeashFenceKnotEntity.notifyLeasheeRemoved: a knot with nothing on it goes */
+  private knotLeft(k: Knot) { if (!this.list.some((o) => o.leash === k)) k.removed = true; }
+  getOrCreateKnot(x: number, y: number, z: number): Knot {
+    let k = this.knots.find((q) => !q.removed && q.x === x && q.y === y && q.z === z);
+    if (!k) { k = new Knot(x, y, z); this.knots.push(k); }
+    return k;
+  }
+  /** the mobs on the lead of a holder, within the 32 blocks around (Leashable.leashableLeashedTo) */
+  leashedTo(h: Holder, x: number, y: number, z: number): Mob[] { return this.list.filter((m) => m.leash === h && !m.removed && Math.abs(m.x - x) <= 16 && Math.abs(m.y - y) <= 16 && Math.abs(m.z - z) <= 16); }
+  /** Leashable.canHaveALeashAttachedTo */
+  private canAttach(m: Mob, h: Holder): boolean { return m !== h && canBeLeashed(m) && this.leashDist(m, this.holderInfo(h)) <= 12; }
+  /** Leashable.tickLeash: the saved holder found again, a gone holder drops the lead, too far it snaps, a little far it pulls */
+  private leashTick(m: Mob) {
+    const g = this.game;
+    if (!m.leash) {
+      // restoreLeashFromSave: the player, a knot on its fence, or a mob by its uuid; after five seconds without it the lead drops
+      const d = m.data.leash;
+      if (d === 'p') { this.setLeash(m, 'player'); }
+      else if (Array.isArray(d)) { this.setLeash(m, this.getOrCreateKnot(d[0], d[1], d[2])); }
+      else if (typeof d === 'string' && d.startsWith('u:')) { const o = this.list.find((q) => q.data.uuid === d.slice(2) && q.alive); if (o) this.setLeash(m, o); }
+      if (!m.leash) { if (m.tickCount > 100) { m.data.leash = undefined; this.world.spawnItem(m.x, m.y, m.z, { id: 'lead', count: 1 }); } return; }
+    }
+    if (!m.alive) { this.dropLeash(m, true); return; }
+    const h = this.holderInfo(m.leash);
+    if (h.gone) { this.dropLeash(m, true); return; }
+    const dist = this.leashDist(m, h);
+    if (dist > 12) {
+      // leashTooFarBehaviour
+      g.sounds.play('item.lead.break', 1, 1, [h.x, h.y, h.z]);
+      this.dropLeash(m, true); m.goals.disabled |= 1;
+      return;
+    }
+    if (dist > 6 - h.w - m.width && elasticPull(m, h, m.leashMom)) {
+      // onElasticLeashPull: the fall so far counts again from here, and it may not walk while it is pulled
+      m.fallDistance = 0; m.goals.disabled |= 1;
+    } else if (m.def.type !== 'iron_golem' || true) {
+      // PathfinderMob.closeRangeLeashBehaviour: towards the holder until two blocks off (not while it panics)
+      if (!m.isPanicking()) {
+        m.goals.disabled &= ~1;
+        const dx = h.x - m.x, dy = h.y - m.y, dz = h.z - m.z, l = Math.hypot(dx, dy, dz) || 1, k = Math.max(Math.hypot(m.x - h.x, m.y - h.y, m.z - h.z) - 2, 0) / l;
+        m.nav.moveTo(m.x + dx * k, m.y + dy * k, m.z + dz * k, 1.0);
+      }
+    }
+    m.yRot -= m.leashMom.v;
+    // Leashable.angularFriction
+    const w = g.world, below = w.getState(Math.floor(m.x), Math.floor(m.y - 0.5000001), Math.floor(m.z));
+    m.leashMom.v *= m.onGround ? (g.info.blockData.get(g.blocks.name(below))?.friction ?? 0.6) * 0.91 : m.inWater ? 0.8 : 0.91;
+  }
+  /** BlockAttachedEntity.tick: every five seconds a knot whose fence is gone is too (the leads on it drop with their mobs' next tick) */
+  private knotTick() {
+    if (!this.knots.length) return;
+    const g = this.game, fences = g.worldgen.blockTags['minecraft:fences'] ?? [];
+    for (const k of this.knots) {
+      if (k.removed) continue;
+      if (++k.check >= 100) {
+        k.check = 0;
+        if (!fences.includes('minecraft:' + g.blocks.name(g.world.getState(k.x, k.y, k.z)))) { k.removed = true; g.sounds.play('item.lead.untied', 1, 1, [k.px, k.py, k.pz]); }
+      }
+    }
+    this.knots = this.knots.filter((k) => !k.removed);
+  }
+  /**
+   * Entity.interact for leads, before the mob's own use: sneaking with mobs on a lead ties them to this one; shears cut every
+   * lead it has; the player's own lead is taken off again; a lead in the hand puts it on (from whatever held it before)
+   */
+  leashInteract(m: Mob): boolean | null {
+    const g = this.game, sv = g.survival, held = sv.inv.held, p = g.player;
+    if (g.input.shift && canBeLeashed(m) && m.alive && !m.baby) {
+      const mine = this.leashedTo('player', m.x, m.y + m.height / 2, m.z);
+      let any = false;
+      for (const o of mine) if (this.canAttach(o, m)) { this.setLeash(o, m); any = true; }
+      if (any) { m.playSound('item.lead.tied', 1, 1); return true; }
+    }
+    if (held?.id === 'shears') {
+      // Entity.shearOffAllLeashConnections
+      const on = this.leashedTo(m, m.x, m.y, m.z);
+      if (m.leash || on.length) {
+        if (m.leash) this.dropLeash(m, true);
+        for (const o of on) this.dropLeash(o, true);
+        g.sounds.play('item.shears.snip', 1, 1, [m.x, m.y, m.z]);
+        if (!sv.creative) sv.damageHeld(1);
+        return true;
+      }
+    }
+    if (!m.alive) return null;
+    if (m.leash === 'player') { this.dropLeash(m, !sv.creative); m.playSound('item.lead.untied', 1, 1); return true; }
+    if (held?.id === 'lead' && this.canAttach(m, 'player')) {
+      if (m.leash) this.dropLeash(m, true);
+      this.setLeash(m, 'player');
+      m.playSound('item.lead.tied', 1, 1);
+      if (!sv.creative) sv.consumeHeld(1);
+      void p; return true;
+    }
+    return null;
+  }
+  /** LeadItem.bindPlayerMobs: the player's mobs within the 32 blocks around are tied to a knot on the fence */
+  bindPlayerMobs(x: number, y: number, z: number): boolean {
+    const mine = this.leashedTo('player', x + 0.5, y + 0.5, z + 0.5); if (!mine.length) return false;
+    const had = this.knots.find((q) => !q.removed && q.x === x && q.y === y && q.z === z), k = had ?? this.getOrCreateKnot(x, y, z);
+    let any = false;
+    for (const m of mine) if (this.canAttach(m, k)) { this.setLeash(m, k); any = true; }
+    if (any) { this.game.sounds.play('item.lead.tied', 1, 1, [k.px, k.py, k.pz]); return true; }
+    if (!had) k.removed = true;
+    return false;
+  }
+  /** LeashFenceKnotEntity.interact: the player's mobs onto it, else its mobs back to the player (not when sneaking) */
+  knotInteract(k: Knot): boolean {
+    const g = this.game, sv = g.survival, held = sv.inv.held;
+    if (held?.id === 'shears') {
+      const on = this.leashedTo(k, k.px, k.py, k.pz);
+      if (on.length) { for (const o of on) this.dropLeash(o, true); g.sounds.play('item.shears.snip', 1, 1, [k.px, k.py, k.pz]); if (!sv.creative) sv.damageHeld(1); return true; }
+    }
+    let attached = false;
+    for (const m of this.leashedTo('player', k.px, k.py, k.pz)) if (this.canAttach(m, k)) { this.setLeash(m, k); attached = true; }
+    let back = false;
+    if (!attached && !g.input.shift) for (const m of this.leashedTo(k, k.px, k.py, k.pz)) if (this.canAttach(m, 'player')) { this.setLeash(m, 'player'); back = true; }
+    if (!attached && !back) return false;
+    g.sounds.play('item.lead.tied', 1, 1, [k.px, k.py, k.pz]);
+    return true;
+  }
+  /** BlockAttachedEntity.hurtServer: a punched knot is gone, with the untie sound */
+  attackKnot(k: Knot) { k.removed = true; this.game.sounds.play('item.lead.untied', 1, 1, [k.px, k.py, k.pz]); }
+  /** the knot under the crosshair */
+  pickKnot(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, reach: number): { knot: Knot; dist: number } | null {
+    let best: Knot | null = null, bd = reach;
+    for (const k of this.knots) {
+      if (k.removed) continue;
+      const b = k.box(); let t0 = 0, t1 = bd, hit = true; const o = [ox, oy, oz], d = [dx, dy, dz];
+      for (let a = 0; a < 3 && hit; a++) {
+        if (Math.abs(d[a]) < 1.0e-9) { if (o[a] < b[a] || o[a] > b[a + 3]) hit = false; continue; }
+        let ta = (b[a] - o[a]) / d[a], tb = (b[a + 3] - o[a]) / d[a]; if (ta > tb) { const t = ta; ta = tb; tb = t; }
+        if (ta > t0) t0 = ta; if (tb < t1) t1 = tb; if (t0 > t1) hit = false;
+      }
+      if (hit && t0 < bd) { bd = t0; best = k; }
+    }
+    return best ? { knot: best, dist: bd } : null;
+  }
   /** WanderingTraderSpawner: its countdown and chance, saved with the world */
   traderData: TraderSpawnData = { delay: 24000, chance: 25, tick: 1200 };
   /**
@@ -247,8 +417,9 @@ export class Mobs {
     if (!t) return false;
     for (let i = 0; i < 2; i++) {
       const q = near(Math.floor(t.x), Math.floor(t.z), 4); if (!q) continue;
+      // TraderLlama on the trader's lead (Leashable.setLeashedTo)
       const l = this.spawn('trader_llama', q[0] + 0.5, q[1], q[2] + 0.5, false);
-      if (l) { l.age = 0; l.data.trader = t.id; }
+      if (l) { l.age = 0; l.data.trader = t.id; this.setLeash(l, t); }
     }
     t.data.despawn = 48000; t.data.wander = ref; t.data.home = ref;
     return true;
@@ -262,6 +433,16 @@ export class Mobs {
     const name = (p: number[]) => b.name(w.getState(p[0], p[1], p[2]));
     const add = (p: number[], d: number[], k: number) => [p[0] + d[0] * k, p[1] + d[1] * k, p[2] + d[2] * k];
     const head = [x, y, z]; if (name(head) !== 'carved_pumpkin' && name(head) !== 'jack_o_lantern') return;
+    // the snow golem first: two snow blocks under the pumpkin, in any direction
+    for (const up of D) {
+      const body = add(head, up, -1), foot = add(head, up, -2);
+      if (name(body) !== 'snow_block' || name(foot) !== 'snow_block') continue;
+      for (const p of [head, body, foot]) { const st = w.getState(p[0], p[1], p[2]); g.sim.setBlock(p[0], p[1], p[2], 0, 2); g.sim.event(2001, p[0], p[1], p[2], st); }
+      const m = this.spawn('snow_golem', foot[0] + 0.5, foot[1] + 0.05, foot[2] + 0.5, false, 0);
+      if (m) m.data.persistent = true;
+      for (const p of [head, body, foot]) g.sim.updateNeighborsAt(p[0], p[1], p[2], b.stateBlock[0]);
+      return;
+    }
     for (const up of D) for (const right of D) {
       if (right[0] * up[0] + right[1] * up[1] + right[2] * up[2] !== 0) continue;
       const body = add(head, up, -1), foot = add(head, up, -2);
@@ -406,6 +587,7 @@ export class Mobs {
       // Mob.checkDespawn also catches the monsters that were left behind in chunks that no longer tick
       if (m.despawns() && m.distSq(p.x, p.y, p.z) > m.despawnDistance() ** 2) { m.removed = true; removed = true; continue; }
       if (Math.abs(m.x - p.x) > range || Math.abs(m.z - p.z) > range) continue;
+      if (m.leash || m.data.leash !== undefined) this.leashTick(m);
       m.tick();
       // Entity.positionRider: the player on it goes along
       if (p.vehicle === m && !m.removed) g.mounts.positionRider(m as Horse);
@@ -422,6 +604,7 @@ export class Mobs {
       }
     }
     if (removed) { for (const m of this.list) if (m.removed) g.projectiles.forget(m); this.list = this.list.filter((m) => !m.removed); }
+    this.knotTick();
     if (this.emitters.length) {
       for (const e of this.emitters) {
         const m = e.mob;
@@ -814,6 +997,7 @@ export class Mobs {
   /** right click on a mob; true when something happened */
   interact(m: Mob): boolean {
     const g = this.game, sv = g.survival, held = sv.inv.held;
+    if (!held || g.itemData.get(held.id, 'entity_data') === undefined) { const r = this.leashInteract(m); if (r !== null) return r; }
     if ((m.def.type === 'sheep' || m.def.type === 'bogged') && held?.id === 'shears') {
       if (!this.shear(m)) return false;
       if (!sv.creative) sv.damageHeld(1);
@@ -858,6 +1042,12 @@ export class Mobs {
     }
     // Wolf.mobInteract: taming, feeding, collars, sitting down
     if (m instanceof Wolf) { const r = m.interactWith(held?.id ?? null); if (r) { if (r === 'used' && !sv.creative) sv.consumeHeld(); return true; } }
+    // SnowGolem.mobInteract: shears take its pumpkin off
+    if (m instanceof SnowGolem && held?.id === 'shears') {
+      if (!m.shear()) return false;
+      if (!sv.creative) sv.damageHeld(1);
+      return true;
+    }
     // ZombieVillager.mobInteract: a golden apple cures one that is weakened (and is kept otherwise)
     if (m.def.type === 'zombie_villager' && held?.id === 'golden_apple' && m.alive) {
       if (m.effects.has('weakness') && m.data.cure === undefined) { if (!sv.creative) sv.consumeHeld(); startCure(m); }

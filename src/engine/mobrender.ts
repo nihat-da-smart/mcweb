@@ -84,6 +84,7 @@ export class MobRenderer {
     if (t === 'zombie') return baby ? ['zombie_baby#main', 'zombie/zombie_baby'] : ['zombie#main', 'zombie/zombie'];
     if (t === 'husk' || t === 'drowned') return baby ? [t + '_baby#main', `zombie/${t}_baby`] : [t + '#main', 'zombie/' + t];
     if (t === 'iron_golem') return ['iron_golem#main', 'iron_golem/iron_golem'];
+    if (t === 'snow_golem') return ['snow_golem#main', 'snow_golem/snow_golem'];
     if (t === 'villager') return baby ? ['villager_baby#main', 'villager/villager_baby'] : ['villager#main', 'villager/villager'];
     if (t === 'zombie_villager') return baby ? ['zombie_villager_baby#main', 'zombie_villager/zombie_villager_baby'] : ['zombie_villager#main', 'zombie_villager/zombie_villager'];
     if (t === 'stray' || t === 'bogged' || t === 'parched') return [t + '#main', 'skeleton/' + t];
@@ -246,6 +247,13 @@ export class MobRenderer {
     const cy = y + 0.1, c = [[-0.5, -0.25, u0, v1], [0.5, -0.25, u1, v1], [0.5, 0.75, u1, v0], [-0.5, 0.75, u0, v0]];
     for (const i of [0, 1, 2, 0, 2, 3]) { const [a, d, u, v] = c[i]; b.vert(x + rx * a + ux * d, cy + uy * d, z + rz * a + uz * d, u, v, col, lw); }
   }
+  /** LeashKnotRenderer: the knot on its fence post */
+  drawKnot(out: EntityBatches, x: number, y: number, z: number, light: number) {
+    const P = this.pose, s = this.sink, M = this.models, lay = 'leash_knot#main'; if (!M.has(lay)) return;
+    P.reset(); P.translate(x, y, z); P.scale(-1, -1, 1);
+    s.batch = out.get('lead_knot/lead_knot', CULL, OV_NONE); s.light = lightWord(light); s.a = 1; s.flat = false; s.r = 1; s.g = 1; s.b = 1;
+    M.get(lay).render(P, s);
+  }
   drawSpit(out: EntityBatches, x: number, y: number, z: number, yRot: number, xRot: number, light: number) {
     const P = this.pose, s = this.sink, M = this.models, lay = 'llama_spit#main'; if (!M.has(lay)) return;
     P.reset(); P.translate(x, y + 0.15, z); P.rotate(1, yRot - 90); P.rotate(2, xRot);
@@ -394,6 +402,15 @@ export class MobRenderer {
       else if (arms) { arms.transform(P); P.rotateRad(0, 0.75); P.scale(1.07, 1.07, 1.07); P.translate(0, 0.13, -0.34); P.rotateRad(0, Math.PI); }
       this.ground(P, m.hand, light, m.hand === 'potion' ? potionColor(potionEffects((m.data.potion as string) ?? 'water')) : -1);
       P.pop();
+    }
+    // SnowGolemHeadLayer: the carved pumpkin on its head, until it is sheared off
+    if (m.def.type === 'snow_golem' && m.data.pumpkin !== false && this.block && this.blockId) {
+      const head = M.get('snow_golem#main').children.get('head');
+      if (head) {
+        P.push(); M.get('snow_golem#main').transform(P); head.transform(P);
+        P.translate(0, -0.34375, 0); P.rotate(1, 180); P.scale(0.625, -0.625, -0.625); P.translate(-0.5, -0.5, -0.5);
+        this.block(P, this.blockId('carved_pumpkin'), light); P.pop();
+      }
     }
     // IronGolemCrackinessLayer, and IronGolemFlowerLayer: the poppy held out in the right hand
     if (m.def.type === 'iron_golem') {

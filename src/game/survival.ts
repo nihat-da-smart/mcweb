@@ -28,6 +28,7 @@ const DAMAGE: Record<string, { sound: string; exhaustion: number; bypassInvulner
   arrow: { sound: 'entity.player.hurt', exhaustion: 0.1 }, spit: { sound: 'entity.player.hurt', exhaustion: 0.1 },
   in_wall: { sound: 'entity.player.hurt', exhaustion: 0 }, out_of_world: { sound: 'entity.player.hurt', exhaustion: 0 }, generic: { sound: 'entity.player.hurt', exhaustion: 0 },
   falling_anvil: { sound: 'entity.player.hurt', exhaustion: 0.1 }, falling_block: { sound: 'entity.player.hurt', exhaustion: 0.1 },
+  thrown: { sound: 'entity.player.hurt', exhaustion: 0.1 }, ender_pearl: { sound: 'entity.player.hurt', exhaustion: 0 },
 };
 /** the inventory slot of every equipment slot */
 const EQUIPMENT: Record<string, number> = { feet: 36, legs: 37, chest: 38, head: 39, offhand: 40 };
@@ -35,7 +36,7 @@ const EQUIPMENT: Record<string, number> = { feet: 36, legs: 37, chest: 38, head:
 export type UseKind = '' | 'eat' | 'bow' | 'block';
 /** death.attack.<type> messages need the language file; these are the English ones for the sources that exist so far */
 const DEATH: Record<string, string> = {
-  falling_anvil: 'death.attack.anvil', falling_block: 'death.attack.fallingBlock',
+  falling_anvil: 'death.attack.anvil', falling_block: 'death.attack.fallingBlock', thrown: 'death.attack.thrown', ender_pearl: 'death.attack.fall',
   fall: 'death.attack.fall', drown: 'death.attack.drown', lava: 'death.attack.lava', in_fire: 'death.attack.inFire', on_fire: 'death.attack.onFire', hot_floor: 'death.attack.hotFloor',
   mob: 'death.attack.mob', explosion: 'death.attack.explosion', player_explosion: 'death.attack.explosion.player', arrow: 'death.attack.arrow', spit: 'death.attack.mob', cactus: 'death.attack.cactus', sweet_berry_bush: 'death.attack.sweetBerryBush', starve: 'death.attack.starve', in_wall: 'death.attack.inWall', out_of_world: 'death.attack.outOfWorld', generic: 'death.attack.generic', generic_kill: 'death.attack.genericKill',
 };

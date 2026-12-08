@@ -513,6 +513,32 @@ export class Effects {
    * FlameFeatureRenderer: the flames around a burning entity, a stack of fire sprites that turns with the camera.
    * Position relative to the camera, the entity's box, the camera yaw in degrees and the light of the entity.
    */
+  /**
+   * LeashRenderer: the rope of a lead from the mob (start) to its holder (end), sagging in the middle: two crossed strips of 24
+   * pieces, brown in alternating shades, lit from one end's light to the other's
+   */
+  rope(sx: number, sy: number, sz: number, ex: number, ey: number, ez: number, startLight: number, endLight: number) {
+    const t = this.models.tex('block/white_wool'); if (t < 0) return;
+    const uv = this.models.tileUV(t), u = (uv[0] + uv[2]) / 2, v = (uv[1] + uv[3]) / 2;
+    const dx = ex - sx, dy = ey - sy, dz = ez - sz, k = (1 / Math.sqrt(dx * dx + dz * dz || 1e-9)) * 0.05 / 2, dxo = dz * k, dzo = dx * k;
+    const sb = startLight < 0 ? 0 : startLight & 15, ss = startLight < 0 ? 15 : (startLight >> 4) & 15, eb = endLight < 0 ? 0 : endLight & 15, es = endLight < 0 ? 15 : (endLight >> 4) & 15;
+    // LeashFeatureRenderer.addVertexPair: one step of the strip, the two edges apart by the width
+    const pair = (i: number, back: boolean, fudge: number): number[][] => {
+      const p = i / 24, bl = Math.trunc(sb + (eb - sb) * p), sl = Math.trunc(ss + (es - ss) * p), lw = (bl * 16) | ((sl * 16) << 8);
+      const mod = i % 2 === (back ? 1 : 0) ? 0.7 : 1, col = pack(0.5 * mod, 0.4 * mod, 0.3 * mod, 1);
+      const x = dx * p, y = dy > 0 ? dy * p * p : dy - dy * (1 - p) * (1 - p), z = dz * p;
+      return [[sx + x - dxo, sy + y + fudge, sz + z + dzo, col, lw], [sx + x + dxo, sy + y + 0.05 - fudge, sz + z - dzo, col, lw]];
+    };
+    for (const back of [false, true]) {
+      const fudge = back ? 0 : 0.05;
+      let prev = pair(back ? 24 : 0, back, fudge);
+      for (let n = 1; n <= 24; n++) {
+        const cur = pair(back ? 24 - n : n, back, fudge), q = [prev[0], prev[1], cur[1], cur[0]];
+        for (const j of [0, 1, 2, 0, 2, 3]) { const c = q[j]; this.solid.vert(c[0], c[1], c[2], u, v, c[3], c[4]); }
+        prev = cur;
+      }
+    }
+  }
   flame(x: number, y: number, z: number, width: number, height: number, yaw: number, light: number) {
     const t0 = this.models.tex('block/fire_0'), t1 = this.models.tex('block/fire_1'); if (t0 < 0 || t1 < 0) return;
     const yr = (yaw * Math.PI) / 180, rx = -Math.cos(yr), rz = -Math.sin(yr), cx = Math.sin(yr), cz = -Math.cos(yr), s = width * 1.4;

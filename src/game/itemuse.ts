@@ -1,4 +1,5 @@
 // Items used on blocks and in the air: the data driven block transformers of hoes, shovels and axes, bone meal, buckets.
+import { THROWABLE } from './projectiles';
 import { FISH_BUCKETS } from './mobs/aquatic';
 import type { Game, Hit } from '../engine/game';
 import { F } from '../shared/stateinfo';
@@ -199,6 +200,19 @@ export class ItemUse {
   /** BucketItem.use: scoop up a source block, or pour the bucket out. 1 when something happened. */
   use(): number {
     const g = this.game, sv = g.survival, held = sv.inv.held; if (!held) return 0;
+    // SnowballItem, EggItem, EnderpearlItem, ExperienceBottleItem, ThrowablePotionItem: thrown from the hand with their sound
+    const th = THROWABLE[held.id];
+    if (th) {
+      if (sv.isOnCooldown(held.id)) return 0;
+      const p = g.player;
+      g.sounds.play(th[0], 0.5, 0.4 / (Math.random() * 0.4 + 0.8), [p.x, p.y + p.eyeHeight, p.z]);
+      g.projectiles.throwFromPlayer(held);
+      // the use_cooldown component (ender pearls: a second)
+      const cd = g.itemData.get(held.id, 'use_cooldown');
+      if (cd) sv.addCooldown(held.id, Math.round((cd.seconds ?? 0) * 20));
+      if (!sv.creative) sv.consumeHeld(1);
+      return 1;
+    }
     // MobBucketItem: a bucket of fish pours its water and lets the fish out into it
     const fish = FISH_BUCKETS[held.id];
     const fluid = held.id === 'water_bucket' || fish ? 1 : held.id === 'lava_bucket' ? 2 : held.id === 'bucket' ? 0 : -1;

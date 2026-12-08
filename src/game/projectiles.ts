@@ -36,12 +36,23 @@ function lerpRotation(rotO: number, rot: number): number {
   return rotO + 0.2 * (rot - rotO);
 }
 
-/** a thrown item (ThrowableItemProjectile): for now the splash potions witches throw */
+/** a thrown item (ThrowableItemProjectile): snowballs, eggs, ender pearls, bottles o' enchanting, splash and lingering potions */
 export interface Thrown { id: number; x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number; item: string; potion: string; owner: Owner; leftOwner: boolean; dead: boolean; tickCount: number; }
+/** AreaEffectCloud: what a lingering potion leaves where it broke */
+export interface Cloud { id: number; x: number; y: number; z: number; radius: number; potion: string; color: number; tickCount: number; dead: boolean; owner: Owner; victims: Map<unknown, number> }
+/** ThrowableItemProjectile.getDefaultGravity of each kind */
+const THROWN_GRAVITY: Record<string, number> = { splash_potion: 0.05, lingering_potion: 0.05, experience_bottle: 0.07 };
+/** how each throwable leaves the hand (the item's use): its sound, the upward tilt and the speed */
+export const THROWABLE: Record<string, [string, number, number]> = {
+  snowball: ['entity.snowball.throw', 0, 1.5], egg: ['entity.egg.throw', 0, 1.5], blue_egg: ['entity.egg.throw', 0, 1.5], brown_egg: ['entity.egg.throw', 0, 1.5],
+  ender_pearl: ['entity.ender_pearl.throw', 0, 1.5], experience_bottle: ['entity.experience_bottle.throw', -20, 0.7],
+  splash_potion: ['entity.splash_potion.throw', -20, 0.5], lingering_potion: ['entity.lingering_potion.throw', -20, 0.5],
+};
+const EGG_VARIANT: Record<string, string> = { egg: 'temperate', blue_egg: 'cold', brown_egg: 'warm' };
 export class Projectiles {
-  arrows: Arrow[] = []; tnt: PrimedTnt[] = []; thrown: Thrown[] = []; spits: Thrown[] = []; private nextId = 1;
+  arrows: Arrow[] = []; tnt: PrimedTnt[] = []; thrown: Thrown[] = []; spits: Thrown[] = []; clouds: Cloud[] = []; private nextId = 1;
   constructor(private game: Game) {}
-  clear() { this.arrows = []; this.tnt = []; this.thrown = []; this.spits = []; }
+  clear() { this.arrows = []; this.tnt = []; this.thrown = []; this.spits = []; this.clouds = []; }
   /** the living thing behind an owner, as something that can be hurt or blamed */
   target(o: Owner): Target | null { return o === 'player' ? this.game.mobs.world.player : o; }
 
@@ -324,6 +335,132 @@ export class Projectiles {
     t.vx = (dx * n + triangle(0, u)) * pow; t.vy = (dy * n + triangle(0, u)) * pow; t.vz = (dz * n + triangle(0, u)) * pow;
     this.thrown.push(t);
   }
+  /**
+   * Item.use of a throwable: Projectile.spawnProjectileFromRotation from just below the player's eyes, along the look tilted
+   * by the item's angle, with the player's own movement added (not the vertical part on the ground)
+   */
+  throwFromPlayer(stack: ItemStack): Thrown {
+    const p = this.game.player, [, tilt, pow] = THROWABLE[stack.id], y = p.y + p.eyeHeight - f(0.1);
+    const t: Thrown = { id: this.nextId++, x: p.x, y, z: p.z, ox: p.x, oy: y, oz: p.z, vx: 0, vy: 0, vz: 0, item: stack.id, potion: stack.potion ?? '', owner: 'player', leftOwner: false, dead: false, tickCount: 0 };
+    const xr = f(p.pitch * DEG), yr = f(p.yaw * DEG), xr2 = f((p.pitch + tilt) * DEG);
+    this.aim(t, -Math.sin(yr) * Math.cos(xr), -Math.sin(xr2), Math.cos(yr) * Math.cos(xr), pow, 1);
+    t.vx += p.x - p.ox; if (!p.onGround) t.vy += p.y - p.oy; t.vz += p.z - p.oz;
+    this.thrown.push(t); return t;
+  }
+  /** ProjectileDispenseBehavior for throwables: from 0.7 out of the dispenser's middle, with no thrower */
+  dispenseThrown(stack: ItemStack, x: number, y: number, z: number, dx: number, dy: number, dz: number, pow: number, uncertainty: number) {
+    const t: Thrown = { id: this.nextId++, x, y, z, ox: x, oy: y, oz: z, vx: 0, vy: 0, vz: 0, item: stack.id, potion: stack.potion ?? '', owner: null, leftOwner: true, dead: false, tickCount: 0 };
+    this.aim(t, dx, dy, dz, pow, uncertainty); this.thrown.push(t);
+  }
+  /** a mob's throw of an item (a snow golem's snowball): Projectile.spawnProjectileUsingShoot from just below its eyes */
+  throwFromMob(owner: Mob, item: string, x: number, y: number, z: number, dx: number, dy: number, dz: number, pow: number, uncertainty: number) {
+    const t: Thrown = { id: this.nextId++, x, y, z, ox: x, oy: y, oz: z, vx: 0, vy: 0, vz: 0, item, potion: '', owner, leftOwner: false, dead: false, tickCount: 0 };
+    this.aim(t, dx, dy, dz, pow, uncertainty); this.thrown.push(t);
+  }
+  /** Projectile.shoot */
+  private aim(t: Thrown, dx: number, dy: number, dz: number, pow: number, uncertainty: number) {
+    const l = Math.hypot(dx, dy, dz), n = l < 1.0e-5 ? 0 : 1 / l, u = 0.0172275 * uncertainty;
+    t.vx = (dx * n + triangle(0, u)) * pow; t.vy = (dy * n + triangle(0, u)) * pow; t.vz = (dz * n + triangle(0, u)) * pow;
+  }
+  /** what a thrown item does where it lands (onHitEntity and onHit of each kind) */
+  private landThrown(t: Thrown, target: Target | null, margin: number, ox: number, oy: number, oz: number) {
+    const g = this.game, sv = g.survival, R = Math.random, by = this.target(t.owner), src: HurtSource = { by: (by as Mob) ?? undefined, x: t.x, y: t.y, z: t.z };
+    const gauss = () => { let u = 0; while (u === 0) u = R(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * R()); };
+    // the blow of a snowball, an egg or a pearl: nothing (three for a blaze from a snowball), but a knock and a flinch
+    const hitWith = (dmg: number) => {
+      if (!target) return;
+      if (target === g.mobs.world.player) sv.hurt('thrown', dmg, src); else (target as Mob).hurt('thrown', target && (target as Mob).def?.type === 'blaze' && t.item === 'snowball' ? 3 : dmg, src);
+    };
+    switch (t.item) {
+      case 'splash_potion': this.splash(t, margin); return;
+      case 'lingering_potion': this.linger(t); return;
+      case 'snowball': hitWith(0); for (let i = 0; i < 8; i++) g.effects.item('snowball', t.x, t.y, t.z, 0, 0, 0); return;
+      case 'egg': case 'blue_egg': case 'brown_egg': {
+        hitWith(0);
+        // ThrownEgg.onHit: one time in eight a chick hatches, one time in 32 of those four of them
+        if (Math.floor(R() * 8) === 0) {
+          const n = Math.floor(R() * 32) === 0 ? 4 : 1;
+          for (let i = 0; i < n; i++) { const c = g.mobs.spawn('chicken', t.x, t.y, t.z, true, Math.atan2(-t.vx, t.vz) * RAD); if (c) { c.age = -24000; c.data.variant = EGG_VARIANT[t.item]; } }
+        }
+        for (let i = 0; i < 8; i++) g.effects.item(t.item, t.x, t.y, t.z, 0, 0, 0);
+        return;
+      }
+      case 'ender_pearl': {
+        hitWith(0);
+        for (let i = 0; i < 32; i++) g.effects.spawn('portal', t.x, t.y + R() * 2, t.z, gauss(), 0, gauss());
+        // ThrownEnderpearl.onHit: the thrower, alive and awake, goes to where the pearl was at the start of this tick
+        if (t.owner === 'player' && !sv.dead && !g.sleep.sleeping) {
+          const p = g.player;
+          if (R() < 0.05 && g.rules.spawnMonsters !== false) g.mobs.spawn('endermite', p.x, p.y, p.z, false, p.yaw);
+          if (p.vehicle) g.mounts.dismount();
+          p.setPos(ox, oy, oz); p.vx = p.vy = p.vz = 0; p.fallDistance = 0;
+          sv.hurt('ender_pearl', 5, null);
+          g.sounds.play('entity.player.teleport', 1, 1, [ox, oy, oz]);
+        }
+        return;
+      }
+      case 'experience_bottle': {
+        // ThrownExperienceBottle.onHitAsPotion: the burst of a water bottle, and three to eleven points of experience
+        this.burst(t, 0x385dc6, false);
+        g.survival.orbs.award(t.x, t.y, t.z, 3 + Math.floor(R() * 5) + Math.floor(R() * 5));
+        return;
+      }
+    }
+  }
+  /** level events 2002 and 2007: the glass, the coloured spray and the breaking sound where a bottle broke */
+  private burst(t: Thrown, color: number, instant: boolean) {
+    const g = this.game, R = Math.random;
+    const gauss = () => { let u = 0; while (u === 0) u = R(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * R()); };
+    const bx = Math.floor(t.x), by0 = Math.floor(t.y), bz = Math.floor(t.z), x = bx + 0.5, y = by0, z = bz + 0.5;
+    for (let i = 0; i < 8; i++) g.effects.item(t.item === 'experience_bottle' ? 'experience_bottle' : 'splash_potion', x, y, z, gauss() * 0.15, R() * 0.2, gauss() * 0.15);
+    const r = ((color >> 16) & 255) / 255, gr = ((color >> 8) & 255) / 255, b = (color & 255) / 255;
+    for (let i = 0; i < 100; i++) {
+      const dist = R() * 4, ang = R() * Math.PI * 2, xs = Math.cos(ang) * dist, ys = 0.01 + R() * 0.5, zs = Math.sin(ang) * dist, k = 0.75 + R() * 0.25;
+      g.effects.spawn(instant ? 'instant_effect' : 'effect', x + xs * 0.1, y + 0.3, z + zs * 0.1, xs, ys, zs, [r * k, gr * k, b * k], dist);
+    }
+    g.sounds.play('entity.splash_potion.break', 1, R() * 0.1 + 0.9, [bx + 0.5, by0 + 0.5, bz + 0.5]);
+  }
+  /** ThrownLingeringPotion.onHitAsPotion: a cloud of radius 3 that waits half a second and shrinks away over thirty seconds */
+  private linger(t: Thrown) {
+    const effects = potionEffects(t.potion), color = potionColor(effects);
+    this.burst(t, color, effects.some((e) => e[0] === 'instant_health' || e[0] === 'instant_damage'));
+    this.clouds.push({ id: this.nextId++, x: t.x, y: t.y, z: t.z, radius: 3, potion: t.potion, color, tickCount: 0, dead: false, owner: t.owner, victims: new Map() });
+  }
+  /**
+   * AreaEffectCloud.tick: every quarter second whoever stands inside it (not touched within the last second) gets a quarter
+   * of the potion's effects, and the cloud shrinks half a block for each; the specks of its colour rise from it
+   */
+  private tickCloud(c: Cloud) {
+    const g = this.game, sv = g.survival, R = Math.random, WAIT = 10, DURATION = 600;
+    c.tickCount++;
+    const waiting = c.tickCount < WAIT;
+    // the particles (the client's half)
+    const rad = waiting ? 0.2 : c.radius, n = waiting ? 2 : Math.ceil(Math.PI * c.radius * c.radius), col = [((c.color >> 16) & 255) / 255, ((c.color >> 8) & 255) / 255, (c.color & 255) / 255];
+    for (let i = 0; i < n; i++) {
+      const a = R() * Math.PI * 2, d = Math.sqrt(R()) * rad, x = c.x + Math.cos(a) * d, z = c.z + Math.sin(a) * d;
+      if (waiting) g.effects.spawn('entity_effect', x, c.y, z, 0, 0, 0, R() < 0.5 ? [1, 1, 1] : col);
+      else g.effects.spawn('entity_effect', x, c.y, z, (0.5 - R()) * 0.15, 0.01, (0.5 - R()) * 0.15, col);
+    }
+    if (c.tickCount >= WAIT + DURATION) { c.dead = true; return; }
+    if (waiting) return;
+    c.radius -= 3 / DURATION; if (c.radius < 0.5) { c.dead = true; return; }
+    if (c.tickCount % 5 !== 0) return;
+    for (const [k, until] of c.victims) if (c.tickCount >= until) c.victims.delete(k);
+    const effects = potionEffects(c.potion); if (!effects.length) { c.victims.clear(); return; }
+    const by = this.target(c.owner), src = { by, x: c.x, y: c.y, z: c.z };
+    const inside = (bb: number[]) => bb[3] > c.x - c.radius && bb[0] < c.x + c.radius && bb[4] > c.y && bb[1] < c.y + 0.5 && bb[5] > c.z - c.radius && bb[2] < c.z + c.radius;
+    const touch = (key: unknown, x: number, z: number, bb: number[], holder: EffectHolder) => {
+      if (c.dead || c.victims.has(key) || !inside(bb) || (x - c.x) ** 2 + (z - c.z) ** 2 > c.radius * c.radius) return;
+      c.victims.set(key, c.tickCount + 20);
+      for (const [id, dur, amp] of effects) {
+        if (id === 'instant_health' || id === 'instant_damage' || id === 'saturation') { holder.instant(id, amp, 0.5, src); continue; }
+        holder.add({ id, dur: dur === -1 ? -1 : Math.max(1, Math.trunc(dur * 0.25)), amp });
+      }
+      c.radius -= 0.5; if (c.radius < 0.5) c.dead = true;
+    };
+    if (!sv.dead && !sv.spectator) touch('player', g.player.x, g.player.z, g.player.box(), sv.effects);
+    for (const m of g.mobs.list) if (m.alive) touch(m, m.x, m.z, m.box(), m.effects);
+  }
   // ---------------- llama spit
   /** LlamaSpit: from beside the llama's head (half its width and a half out along its body's facing), shot at 1.5 with an uncertainty of 10 */
   spit(owner: Mob, tx: number, ty: number, tz: number) {
@@ -370,7 +507,7 @@ export class Projectiles {
   private tickThrown(t: Thrown) {
     const g = this.game, w = g.world;
     t.ox = t.x; t.oy = t.y; t.oz = t.z;
-    t.vy -= 0.05;
+    t.vy -= THROWN_GRAVITY[t.item] ?? 0.03;
     const water = (g.info.fluid[w.getState(Math.floor(t.x), Math.floor(t.y), Math.floor(t.z))] & 3) === 1, k = water ? 0.8 : 0.99;
     if (water) for (let i = 0; i < 4; i++) g.effects.spawn('bubble', t.x - t.vx * 0.25, t.y - t.vy * 0.25, t.z - t.vz * 0.25, t.vx, t.vy, t.vz);
     t.vx *= k; t.vy *= k; t.vz *= k;
@@ -397,7 +534,7 @@ export class Projectiles {
       if (!ob || !(s[0] < ob[3] && s[3] > ob[0] && s[1] < ob[4] && s[4] > ob[1] && s[2] < ob[5] && s[5] > ob[2])) t.leftOwner = true;
     }
     t.tickCount++;
-    if (best || hit) { this.splash(t, margin); t.dead = true; return; }
+    if (best || hit) { this.landThrown(t, best, margin, t.ox, t.oy, t.oz); t.dead = true; return; }
     if (t.y < -128) t.dead = true;
   }
   /**
@@ -434,6 +571,7 @@ export class Projectiles {
   }
 
   tick() {
+    if (this.clouds.length) { for (const c of this.clouds) if (!c.dead) this.tickCloud(c); this.clouds = this.clouds.filter((c) => !c.dead); }
     if (this.thrown.length) { for (const t of this.thrown) if (!t.dead) this.tickThrown(t); if (this.thrown.some((t) => t.dead)) this.thrown = this.thrown.filter((t) => !t.dead); }
     if (this.spits.length) { for (const t of this.spits) if (!t.dead) this.tickSpit(t); this.spits = this.spits.filter((t) => !t.dead); }
     if (this.arrows.length) {

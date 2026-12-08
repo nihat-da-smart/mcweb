@@ -17,7 +17,7 @@ import { polarBear } from './bear';
 import { fox } from './fox';
 import { villagers, cureTick } from './villager';
 import { golems } from './golem';
-import { traders, TraderFollowGoal, DefendTraderGoal, traderLlamaTick } from './trader';
+import { traders, DefendTraderGoal, traderLlamaTick } from './trader';
 import { silverfish, SilverfishHooks } from './silverfish';
 import { Goal, MOVE, LOOK, JUMP, FloatGoal, PanicGoal, BreedGoal, TemptGoal, FollowParentGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal,
   PlayerTargetGoal, NearestMobTargetGoal, HurtByTargetGoal, MeleeAttackGoal, ZombieAttackGoal, SpiderAttackGoal, LeapAtTargetGoal, SwellGoal, RangedBowAttackGoal, RestrictSunGoal, FleeSunGoal, AvoidEntityGoal } from './goals';
@@ -76,7 +76,7 @@ export function species(h: SpeciesHooks): Record<string, MobDef> {
   all.trader_llama = {
     ...llama, type: 'trader_llama', canMate: (a, b) => a !== b && (b.def.type === 'llama' || b.def.type === 'trader_llama') && llama.canMate!(a, { ...b, def: llama } as never), childType: () => 'trader_llama',
     tick: traderLlamaTick,
-    goals: (m) => { llama.goals(m); m.goals.add(1, new PanicGoal(m, 2.0)); m.goals.add(2, new TraderFollowGoal(m)); m.targets.add(1, new DefendTraderGoal(m)); },
+    goals: (m) => { llama.goals(m); m.goals.add(1, new PanicGoal(m, 2.0)); m.targets.add(1, new DefendTraderGoal(m)); },
   };
   // ZombieVillager.tick: the cure under way
   all.zombie_villager = { ...all.zombie_villager, tick: cureTick };

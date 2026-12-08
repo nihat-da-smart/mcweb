@@ -3,7 +3,8 @@
 // hold out a poppy to a villager. Villagers that slept lately and panic or gossip together call one up when none is near;
 // players build them from iron blocks under a carved pumpkin.
 import { Mob, MobDef, MobWorld, HurtSource, Target } from './entity';
-import { Goal, MOVE, LOOK, MeleeAttackGoal, LookAtPlayerGoal, RandomLookAroundGoal, HurtByTargetGoal, NearestMobTargetGoal, landRandomPos, defaultRandomPosTowards } from './goals';
+import { Goal, MOVE, LOOK, MeleeAttackGoal, LookAtPlayerGoal, RandomLookAroundGoal, HurtByTargetGoal, NearestMobTargetGoal, WaterAvoidingRandomStrollGoal, landRandomPos, defaultRandomPosTowards } from './goals';
+import { RangedAttackGoal } from './witch';
 import { Villager } from './villager';
 
 type P3 = [number, number, number];
@@ -128,8 +129,58 @@ class DefendVillageTargetGoal extends Goal {
   stop() { this.g.target = null; }
 }
 
+/**
+ * Snow golems (SnowGolem): built from two snow blocks under a carved pumpkin; they throw snowballs at monsters, leave snow
+ * where they walk, melt in hot biomes and in water or rain, and lose their pumpkin to shears
+ */
+export class SnowGolem extends Mob {
+  constructor(w: MobWorld, def: MobDef) { super(w, def); }
+  get hasPumpkin(): boolean { return this.data.pumpkin !== false; }
+  /** SnowGolem.performRangedAttack: a snowball at speed 1.6 a little above the target's eyes, and the shooting sound */
+  throwAt(t: Target) {
+    const dx = t.x - this.x, dz = t.z - this.z, yd = t.eyeY - Math.fround(1.1), yo = Math.sqrt(dx * dx + dz * dz) * Math.fround(0.2), y0 = this.eyeY - Math.fround(0.1);
+    this.world.throwProjectile?.(this, 'snowball', this.x, y0, this.z, dx, yd + yo - y0, dz, 1.6, 12);
+    this.playSound('entity.snow_golem.shoot', 1, 0.4 / (this.rnd.float() * 0.4 + 0.8));
+  }
+  protected aiStep() {
+    super.aiStep();
+    if (!this.alive) return;
+    const w = this.world, bx = Math.floor(this.x), by = Math.floor(this.y), bz = Math.floor(this.z);
+    // SnowGolem.aiStep: in the snow_golem_melts biomes it burns away; water and rain hurt it too (isSensitiveToWater)
+    if (w.biomeTag?.(w.biomeAt(bx, by, bz), 'snow_golem_melts')) this.hurt('on_fire', 1);
+    if (this.inWater || w.inRain(this.x, this.y, this.z, this.y + this.height)) this.hurt('drown', 1);
+    if (!w.mobGriefing()) return;
+    // snow on the four corners of its feet, where snow can lie
+    for (let i = 0; i < 4; i++) {
+      const x = Math.floor(this.x + ((i % 2) * 2 - 1) * 0.25), z = Math.floor(this.z + ((Math.floor(i / 2) % 2) * 2 - 1) * 0.25);
+      if (w.blocks.name(w.getState(x, by, z)) === 'air' && w.canSurvive?.(x, by, z, 'snow')) w.setBlock(x, by, z, w.blocks.id('snow'));
+    }
+  }
+  /** SnowGolem.shear: the pumpkin comes off */
+  shear(): boolean {
+    if (!this.hasPumpkin || !this.alive) return false;
+    this.playSound('entity.snow_golem.shear', 1, 1);
+    this.data.pumpkin = false;
+    this.world.spawnItem(this.x, this.y + this.def.eye, this.z, { id: 'carved_pumpkin', count: 1 });
+    return true;
+  }
+  despawns(): boolean { return false; }
+}
+
 export function golems(): Record<string, MobDef> {
   return {
+    snow_golem: {
+      type: 'snow_golem', shadow: 0.5, width: 0.7, height: 1.9, eye: 1.7, babyWidth: 0.7, babyHeight: 1.9, babyEye: 1.7, maxHealth: 4, speed: 0.2, category: 'misc', ageable: false, food: '',
+      sounds: { ambient: 'entity.snow_golem.ambient', hurt: 'entity.snow_golem.hurt', death: 'entity.snow_golem.death' },
+      create: (w, d) => new SnowGolem(w, d),
+      goals: (m) => {
+        const g = m as SnowGolem;
+        m.goals.add(1, new RangedAttackGoal(g, 1.25, 20, 20, 10)); m.goals.add(2, new WaterAvoidingRandomStrollGoal(m, 1.0, 1.0000001e-5));
+        m.goals.add(3, new LookAtPlayerGoal(m, 6)); m.goals.add(4, new RandomLookAroundGoal(m));
+        // the monsters about (Enemy)
+        m.targets.add(1, new NearestMobTargetGoal(m, (o) => !!o.def.monster, true, 10));
+      },
+    },
     iron_golem: {
       type: 'iron_golem', shadow: 0.7, width: 1.4, height: 2.7, eye: 2.295, babyWidth: 1.4, babyHeight: 2.7, babyEye: 2.295, maxHealth: 100, speed: 0.25, attackDamage: 15,
       stepHeight: 1, knockbackResistance: 1, fallImmune: true, noDrown: true, category: 'misc', ageable: false, food: '',
