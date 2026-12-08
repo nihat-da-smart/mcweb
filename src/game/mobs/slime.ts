@@ -10,6 +10,8 @@ export class Slime extends Mob {
   squish = 0; oSquish = 0; targetSquish = 0; private wasOnGround = false;
   constructor(w: MobWorld, def: MobDef) { super(w, def); this.moveCtl = new CubeMoveControl(this); this.data.size ??= 1; }
   get size(): number { return this.data.size ?? 1; }
+  /** Slime.setSize: as many points as its size */
+  get xpReward(): number { return this.size; }
   /** AbstractCubeMob.setSize: dimensions, health, speed and damage grow with the size */
   setSize(size: number, heal: boolean) { this.data.size = Math.min(Math.max(size, 1), 127); if (heal) this.health = this.maxHealth; }
   get maxHealth(): number { return this.size * this.size; }

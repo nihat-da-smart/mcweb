@@ -54,7 +54,8 @@ export class BlockEntities {
       const px = x + R() * 0.75 + 0.125, py = y + R() * 0.75 + 0.125, pz = z + R() * 0.75 + 0.125;
       while (s.count > 0) { const n = Math.min(s.count, Math.floor(R() * 21) + 10); s.count -= n; ents.spawn(px, py, pz, { ...s, count: n }, tri(0, 0.11485000171139836), tri(0.2, 0.11485000171139836), tri(0, 0.11485000171139836)); }
     }
-    if (e.xp) g.survival.giveXp(Math.floor(e.xp));
+    // AbstractFurnaceBlockEntity.getRecipesToAwardAndPopExperience: the stored points as orbs at the middle of the block
+    if (e.xp) { let n = Math.floor(e.xp); if (e.xp - n > 0 && Math.random() < e.xp - n) n++; g.survival.orbs.award(x + 0.5, y + 0.5, z + 0.5, n); }
     this.changedAt(x, z);
   }
   private changedAt(x: number, z: number) { this.game.world.markUnsaved(x, z); }

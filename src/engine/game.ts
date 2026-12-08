@@ -58,6 +58,7 @@ import { MobRenderer, drawShadow } from './mobrender';
 import { Avatar } from './avatar';
 import { Survival, type GameMode } from '../game/survival';
 import { Entities } from '../game/entities';
+import { orbIcon } from '../game/xporbs';
 import { ItemUse } from '../game/itemuse';
 import type { ItemStack } from '../game/items';
 export type { ItemStack } from '../game/items';
@@ -677,7 +678,7 @@ export class Game {
       const list = { items: be.items!, changed: () => { const id = be.items![0]?.id ?? null; if (id !== last) { last = id; bes.ingredientChanged(be); } else bes.changed(be); } };
       const menu = new FurnaceMenu(sv.host, {
         list, canSmelt: (id) => !!bes.cookingRecipe(name, id), isFuel: (id) => bes.isFuel(id),
-        takeXp: () => { const v = be.xp ?? 0; let n = Math.floor(v); if (v - n > 0 && Math.random() < v - n) n++; be.xp = 0; sv.giveXp(n); },
+        takeXp: () => { const v = be.xp ?? 0; let n = Math.floor(v); if (v - n > 0 && Math.random() < v - n) n++; be.xp = 0; sv.orbs.award(this.player.x, this.player.y, this.player.z, n); },
         litProgress: () => Math.min(Math.max((be.lit ?? 0) / ((be.litTotal ?? 0) === 0 ? 200 : be.litTotal!), 0), 1),
         burnProgress: () => ((be.cookTotal ?? 0) !== 0 && (be.cook ?? 0) !== 0 ? Math.min(Math.max(be.cook! / be.cookTotal!, 0), 1) : 0), lit: () => (be.lit ?? 0) > 0,
       });
@@ -1093,6 +1094,13 @@ export class Game {
         if (Math.abs(x - frame.x) > 64 || Math.abs(z - frame.z) > 64) continue;
         this.hand.emitDropped(this.effects.solid, e.stack.id, Entities.renderCount(e.stack.count), x - frame.x, y - frame.y, z - frame.z, e.age + pt, e.bobOffs, w.getLight(Math.floor(x), Math.floor(y + 0.125), Math.floor(z)), hasModels ? this.special.batches : null);
         // ItemEntityRenderer: a small faint shadow
+        drawShadow(this.special.batches, w, this.info, x, y, z, 0.15, 0.75, frame.x, frame.y, frame.z, darken);
+      }
+      // experience orbs, with the same faint shadow as an item
+      if (hasModels && sv.orbs) for (const o of sv.orbs.list) {
+        const x = o.ox + (o.x - o.ox) * pt, y = o.oy + (o.y - o.oy) * pt, z = o.oz + (o.z - o.oz) * pt;
+        if (o.dead || Math.abs(x - frame.x) > 64 || Math.abs(z - frame.z) > 64) continue;
+        this.mobRenderer.drawOrb(this.special.batches, x - frame.x, y - frame.y, z - frame.z, orbIcon(o.value), o.tickCount + pt, w.getLight(Math.floor(x), Math.floor(y), Math.floor(z)), frame.yaw, frame.pitch);
         drawShadow(this.special.batches, w, this.info, x, y, z, 0.15, 0.75, frame.x, frame.y, frame.z, darken);
       }
       // arrows, and primed TNT: the block a little swollen in its last half second, flashing white every quarter second

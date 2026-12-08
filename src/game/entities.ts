@@ -134,28 +134,9 @@ export class Entities {
     }
     return depth;
   }
-  private inBlock(e: ItemEntity): boolean {
-    const info = this.sim.info, b = this.box(e), E = 1.0e-7;
-    for (let x = Math.floor(b[0] + E); x <= Math.floor(b[3] - E); x++) for (let y = Math.floor(b[1] + E); y <= Math.floor(b[4] - E); y++) for (let z = Math.floor(b[2] + E); z <= Math.floor(b[5] - E); z++) {
-      const sh = info.collision[this.sim.get(x, y, z)]; if (sh === 0) continue;
-      const a = info.shapes[sh];
-      for (let i = 0; i < a.length; i += 6) if (b[0] + E < x + a[i + 3] && b[3] - E > x + a[i] && b[1] + E < y + a[i + 4] && b[4] - E > y + a[i + 1] && b[2] + E < z + a[i + 5] && b[5] - E > z + a[i + 2]) return true;
-    }
-    return false;
-  }
+  private inBlock(e: ItemEntity): boolean { return boxInBlock(this.sim, this.box(e)); }
   /** Entity.moveTowardsClosestSpace */
-  private pushOut(e: ItemEntity) {
-    const sim = this.sim, bx = Math.floor(e.x), by = Math.floor(e.y + H / 2), bz = Math.floor(e.z), dx = e.x - bx, dy = e.y + H / 2 - by, dz = e.z - bz;
-    const full = (x: number, y: number, z: number) => (sim.info.flags[sim.get(x, y, z)] & F.FULL_COLLISION) !== 0;
-    let best = -1, bestD = Infinity;
-    const cand: [number, number][] = [[2, dz], [3, 1 - dz], [4, dx], [5, 1 - dx], [1, 1 - dy]];
-    const off = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]];
-    for (const [d, dist] of cand) { if (dist < bestD && !full(bx + off[d][0], by + off[d][1], bz + off[d][2])) { bestD = dist; best = d; } }
-    if (best < 0) best = 1;
-    const speed = this.rng.nextFloat() * 0.2 + 0.1, sign = best === 4 || best === 2 || best === 0 ? -1 : 1;
-    e.vx *= 0.75; e.vy *= 0.75; e.vz *= 0.75;
-    if (best >= 4) e.vx = sign * speed; else if (best <= 1) e.vy = sign * speed; else e.vz = sign * speed;
-  }
+  private pushOut(e: ItemEntity) { moveTowardsClosestSpace(this.sim, this.rng, e, e.y + H / 2); }
   private mergable(e: ItemEntity): boolean { return !e.dead && e.pickupDelay !== 32767 && e.age < 6000 && e.stack.count < this.it.maxStack(e.stack.id); }
   private mergeNear(e: ItemEntity) {
     for (const o of this.items) {
@@ -188,4 +169,27 @@ export class Entities {
     this.items = [];
     if (Array.isArray(list)) for (const o of list) if (o && o.s && typeof o.s.id === 'string') { const e = this.spawn(o.x, o.y, o.z, o.s, o.vx ?? 0, o.vy ?? 0, o.vz ?? 0, o.pd ?? 0); e.age = o.age ?? 0; }
   }
+}
+/** Level.noCollision turned around: some block's collision boxes overlap the box */
+export function boxInBlock(sim: Sim, b: number[]): boolean {
+  const info = sim.info, E = 1.0e-7;
+  for (let x = Math.floor(b[0] + E); x <= Math.floor(b[3] - E); x++) for (let y = Math.floor(b[1] + E); y <= Math.floor(b[4] - E); y++) for (let z = Math.floor(b[2] + E); z <= Math.floor(b[5] - E); z++) {
+    const sh = info.collision[sim.get(x, y, z)]; if (sh === 0) continue;
+    const a = info.shapes[sh];
+    for (let i = 0; i < a.length; i += 6) if (b[0] + E < x + a[i + 3] && b[3] - E > x + a[i] && b[1] + E < y + a[i + 4] && b[4] - E > y + a[i + 1] && b[2] + E < z + a[i + 5] && b[5] - E > z + a[i + 2]) return true;
+  }
+  return false;
+}
+/** Entity.moveTowardsClosestSpace: an entity stuck in a block is sent towards the nearest open side (not down), cy the height of its middle */
+export function moveTowardsClosestSpace(sim: Sim, rng: Rng, e: { x: number; y: number; z: number; vx: number; vy: number; vz: number }, cy: number) {
+  const bx = Math.floor(e.x), by = Math.floor(cy), bz = Math.floor(e.z), dx = e.x - bx, dy = cy - by, dz = e.z - bz;
+  const full = (x: number, y: number, z: number) => (sim.info.flags[sim.get(x, y, z)] & F.FULL_COLLISION) !== 0;
+  let best = -1, bestD = Infinity;
+  const cand: [number, number][] = [[2, dz], [3, 1 - dz], [4, dx], [5, 1 - dx], [1, 1 - dy]];
+  const off = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]];
+  for (const [d, dist] of cand) { if (dist < bestD && !full(bx + off[d][0], by + off[d][1], bz + off[d][2])) { bestD = dist; best = d; } }
+  if (best < 0) best = 1;
+  const speed = rng.nextFloat() * 0.2 + 0.1, sign = best === 4 || best === 2 || best === 0 ? -1 : 1;
+  e.vx *= 0.75; e.vy *= 0.75; e.vz *= 0.75;
+  if (best >= 4) e.vx = sign * speed; else if (best <= 1) e.vy = sign * speed; else e.vz = sign * speed;
 }

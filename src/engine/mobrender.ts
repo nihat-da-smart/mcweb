@@ -225,6 +225,20 @@ export class MobRenderer {
     }
   }
   /** LlamaSpitRenderer: the gob raised 0.15, turned by its yaw less 90 degrees and tipped by its pitch */
+  /** ExperienceOrbRenderer: one of the orb pictures turned to the camera, the colour cycling from green to yellow, lit a little brighter */
+  drawOrb(out: EntityBatches, x: number, y: number, z: number, icon: number, age: number, light: number, yaw: number, pitch: number) {
+    const b = out.get('experience/experience_orb', DECAL, OV_NONE);
+    const u0 = ((icon % 4) * 16) / 64, u1 = u0 + 0.25, v0 = (Math.floor(icon / 4) * 16) / 64, v1 = v0 + 0.25;
+    const t = age / 2, r = Math.trunc((Math.sin(t) + 1) * 0.5 * 255), bl = Math.trunc((Math.sin(t + (Math.PI * 4) / 3) + 1) * 0.1 * 255);
+    const col = (128 << 24) | (bl << 16) | (255 << 8) | r;
+    // getBlockLightLevel + 7
+    const lw = lightWord(light < 0 ? -1 : (light & 0xf0) | Math.min(15, (light & 15) + 7));
+    // Camera.rotation: yaw then pitch; the quad is 0.3 across, from a quarter below the middle to three quarters above
+    const yr = (yaw * Math.PI) / 180, pr = (pitch * Math.PI) / 180, k = 0.3;
+    const rx = -Math.cos(yr) * k, rz = -Math.sin(yr) * k, ux = -Math.sin(yr) * Math.sin(pr) * k, uy = Math.cos(pr) * k, uz = Math.cos(yr) * Math.sin(pr) * k;
+    const cy = y + 0.1, c = [[-0.5, -0.25, u0, v1], [0.5, -0.25, u1, v1], [0.5, 0.75, u1, v0], [-0.5, 0.75, u0, v0]];
+    for (const i of [0, 1, 2, 0, 2, 3]) { const [a, d, u, v] = c[i]; b.vert(x + rx * a + ux * d, cy + uy * d, z + rz * a + uz * d, u, v, col, lw); }
+  }
   drawSpit(out: EntityBatches, x: number, y: number, z: number, yRot: number, xRot: number, light: number) {
     const P = this.pose, s = this.sink, M = this.models, lay = 'llama_spit#main'; if (!M.has(lay)) return;
     P.reset(); P.translate(x, y + 0.15, z); P.rotate(1, yRot - 90); P.rotate(2, xRot);

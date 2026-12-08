@@ -8,6 +8,7 @@ import { Transfer } from './transfer';
 import { Inventory, Items, type GameData, type ItemStack } from './items';
 import { Loot, type Rng } from './loot';
 import { Entities, type ItemEntity } from './entities';
+import { Orbs } from './xporbs';
 import { Recipes } from './recipes';
 import { EffectHolder, potionEffects, type Effect } from './effects';
 import type { MenuHost } from './menu';
@@ -44,7 +45,9 @@ export class Survival {
   mode: GameMode = 'survival'; /** MultiPlayerGameMode.previousLocalPlayerMode: what F3+N and the switcher go back to */ previousMode: GameMode | null = null; gameData: GameData;
   /** PlayerEnderChestContainer */
   enderItems: (ItemStack | null)[] = new Array(27).fill(null);
-  items: Items; inv: Inventory; loot!: Loot; entities!: Entities; recipes: Recipes; host: MenuHost; blockEntities: BlockEntities; transfer: Transfer;
+  items: Items; inv: Inventory; loot!: Loot; entities!: Entities; orbs!: Orbs;
+  /** Player.takeXpDelay: an orb can be taken every other tick */
+  takeXpDelay = 0; recipes: Recipes; host: MenuHost; blockEntities: BlockEntities; transfer: Transfer;
   private rng: Rng = { nextFloat: () => Math.random(), nextInt: (n) => Math.floor(Math.random() * n) };
   // LivingEntity / Player state
   health = 20; food = 20; saturation = 5; exhaustion = 0; private foodTimer = 0; air = 300;
@@ -105,6 +108,7 @@ export class Survival {
     // furnace_smelt in loot tables: animals that die burning drop cooked meat
     this.loot.smelt = (id) => this.blockEntities.cookingRecipe('furnace', id)?.result.id ?? null;
     this.entities = new Entities(g.sim, this.items, this.rng, g.player);
+    this.orbs = new Orbs(g.sim, this.rng, g.player); this.takeXpDelay = 0;
     this.entities.onPickup = (e) => { g.sounds.play('entity.item.pickup', 0.2, (Math.random() - Math.random()) * 1.4 + 2.0, [e.x, e.y, e.z]); };
     g.sim.onLoot = (table, state, x, y, z) => { for (const s of this.loot.table(table, { state, x, y, z, tool: this.inv.held, entity: true })) this.entities.popResource(x, y, z, s); };
     this.blockEntities.clear(); this.enderItems.fill(null); g.special.clear();
@@ -153,7 +157,7 @@ export class Survival {
   shoulder: [any, any] = [null, null]; shoulderSince = 0;
   save(): unknown {
     return { sh: this.shoulder[0] || this.shoulder[1] ? this.shoulder : undefined, eff: this.effects.save(), abs: this.absorption || undefined, rest: this.timeSinceRest, mode: this.mode, prev: this.previousMode ?? undefined, inv: this.inv.toJSON(), sel: this.inv.selected, health: this.health, food: this.food, sat: this.saturation, exh: this.exhaustion, air: this.air, fire: this.fireTicks,
-      xp: [this.xpLevel, this.xpProgress, this.xpTotal], items: this.entities.save(), dead: this.dead, ender: this.enderItems.some((i) => i) ? this.enderItems : undefined };
+      xp: [this.xpLevel, this.xpProgress, this.xpTotal], items: this.entities.save(), orbs: this.orbs.save(), dead: this.dead, ender: this.enderItems.some((i) => i) ? this.enderItems : undefined };
   }
   load(o: any) {
     if (!o) return;
@@ -164,6 +168,7 @@ export class Survival {
     this.health = o.health ?? 20; this.food = o.food ?? 20; this.saturation = o.sat ?? 5; this.exhaustion = o.exh ?? 0; this.air = o.air ?? 300; this.fireTicks = o.fire ?? 0;
     if (Array.isArray(o.xp)) [this.xpLevel, this.xpProgress, this.xpTotal] = o.xp;
     this.entities.load(o.items);
+    this.orbs.load(o.orbs);
     this.shoulder = Array.isArray(o.sh) ? [o.sh[0] ?? null, o.sh[1] ?? null] : [null, null];
     if (Array.isArray(o.ender)) for (let i = 0; i < 27; i++) this.enderItems[i] = o.ender[i] ?? null;
     if (o.dead || this.health <= 0) { this.reset(); }
@@ -417,6 +422,8 @@ export class Survival {
     // Inventory.dropAll: every stack is thrown in a random direction (with the game rule keep_inventory all of it stays)
     if (!g.rules.keepInventory) {
       for (let i = 0; i < this.inv.items.length; i++) { const s = this.inv.items[i]; if (!s) continue; this.inv.items[i] = null; this.throwItem(s, true); }
+      // Player.getBaseExperienceReward: seven points a level, a hundred at most, as orbs where the player died
+      if (!this.spectator) this.orbs.award(p.x, p.y, p.z, Math.min(this.xpLevel * 7, 100));
       this.xpLevel = 0; this.xpProgress = 0; this.xpTotal = 0;
     }
     g.onDeath();
@@ -466,7 +473,8 @@ export class Survival {
     { const main = this.inv.items[this.inv.selected]; if (main !== this.lastMain || (main?.id ?? null) !== this.lastMainId) { if ((main?.id ?? null) !== this.lastMainId) this.attackTicker = 0; this.lastMain = main; this.lastMainId = main?.id ?? null; } }
     for (const [id, c] of this.cooldowns) if (c[1] <= this.tickCount) this.cooldowns.delete(id);
     this.trackEquipment();
-    if (this.dead) { this.deathTime++; this.entities.tick(null, () => false); return; }
+    if (this.takeXpDelay > 0) this.takeXpDelay--;
+    if (this.dead) { this.deathTime++; this.entities.tick(null, () => false); this.orbs.tick(null, null, () => false); return; }
     if (!g.sleep.sleeping) this.timeSinceRest++;
     this.effects.tick(this.tickCount);
     if (this.health > this.maxHealth) this.health = this.maxHealth;
@@ -494,6 +502,11 @@ export class Survival {
     // Player.aiStep: items within one block around the player (half a block above and below) are picked up
     const b = p.box(), pick = this.health > 0 && !this.spectator ? [b[0] - 1, b[1] - 0.5, b[2] - 1, b[3] + 1, b[4] + 0.5, b[5] + 1] : null;
     this.entities.tick(pick, (s) => this.inv.add(s));
+    // ExperienceOrb.playerTouch: one orb every other tick
+    this.orbs.tick(pick ? { x: p.x, y: p.y, z: p.z, eyeHeight: p.eyeHeight } : null, pick, (o) => {
+      if (this.takeXpDelay !== 0) return false;
+      this.takeXpDelay = 2; this.giveXp(o.value); return true;
+    });
     this.tickDestroy();
     this.tickUse();
     this.blockEntities.tick();
@@ -672,6 +685,8 @@ export class Survival {
     // IceBlock.playerDestroy: without silk touch the ice melts into water when something is below it
     if (name === 'ice') { const below = g.world.getState(x, y - 1, z); if ((info.flags[below] & F.SOLID) !== 0 || (info.fluid[below] & 3) !== 0) g.sim.setBlock(x, y, z, g.blocks.id('water'), 3); return; }
     for (const s of this.loot.blockDrops({ state, x, y, z, tool, entity: true })) this.entities.popResource(x, y, z, s);
+    // Block.spawnAfterBreak: ores, spawners and sculk give experience
+    this.orbs.forBlock(name, x, y, z, false);
     // InfestedBlock.spawnAfterBreak
     g.mobs.infestedBroken(x, y, z, state);
   }

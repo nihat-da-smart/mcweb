@@ -60,7 +60,7 @@ export class Mobs {
       inTag: (item, tag) => !!item && sv().items.inTag(item, tag),
       loot: (table, mob) => sv().loot.table(table, { state: 0, x: Math.floor(mob.x), y: Math.floor(mob.y), z: Math.floor(mob.z), tool: sv().inv.held, entity: true, byPlayer: mob.killedByPlayer, killer: mob.killer ? (mob.killer.isPlayer ? 'player' : (mob.killer as Mob).def.type) : null, mob: { type: mob.def.type, onFire: mob.fireTicks > 0, baby: mob.baby, sheared: !!mob.data.sheared, size: mob.data.size, components: self.components(mob) } }),
       spawnItem: (x, y, z, stack) => { sv().entities.spawn(x, y, z, stack); },
-      giveXp: (n) => sv().giveXp(n),
+      giveXp: (n, x, y, z, single) => { if (single) sv().orbs.spawn(x, y, z, n); else sv().orbs.award(x, y, z, n); },
       particle: (kind, x, y, z, vx, vy, vz, rgb) => g.effects.spawn(kind, x, y, z, vx, vy, vz, rgb),
       itemCrumb: (id, x, y, z) => g.effects.item(id, x, y, z, 0, 0, 0, 1),
       spawn: (type, x, y, z, baby) => this.spawn(type, x, y, z, baby),

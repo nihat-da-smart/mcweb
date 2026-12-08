@@ -71,7 +71,8 @@ export interface MobWorld extends PathLevel {
   /** drops of an entity loot table */
   loot(table: string, mob: Mob): ItemStack[];
   spawnItem(x: number, y: number, z: number, stack: ItemStack): void;
-  giveXp(amount: number): void;
+  /** experience orbs at a spot (ExperienceOrb.award), or one orb of that value (breeding) */
+  giveXp(amount: number, x: number, y: number, z: number, single?: boolean): void;
   particle(kind: string, x: number, y: number, z: number, vx: number, vy: number, vz: number, rgb?: number[]): void;
   /** a crumb of an item's texture flying off (ItemParticleOption: the slime's slime balls) */
   itemCrumb(id: string, x: number, y: number, z: number): void;
@@ -591,7 +592,7 @@ export class Mob implements PathMob, Target {
         w.spawnItem(this.x, this.y, this.z, st); this.hand = null;
       }
       // Mob.getBaseExperienceReward: a little more for every piece of equipment; Zombie: two and a half times as much for a baby
-      if (this.killedByPlayer) w.giveXp(this.xpReward !== undefined ? Math.trunc(this.xpReward * (this.baby ? 2.5 : 1)) + (this.hand ? 1 + this.rnd.int(3) : 0) : 1 + this.rnd.int(3));
+      if (this.killedByPlayer) w.giveXp(this.xpReward !== undefined ? Math.trunc(this.xpReward * (this.baby ? 2.5 : 1)) + (this.hand ? 1 + this.rnd.int(3) : 0) : 1 + this.rnd.int(3), this.x, this.y, this.z);
     }
   }
 
