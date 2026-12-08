@@ -256,6 +256,20 @@ Ported from the game code and data, checked with small test worlds and by eye:
 - anvils (repair with material or a second item, merging enchantments from books, renaming, the rising cost
   of each use, "Too Expensive!", anvils that wear out and break) and grindstones (enchantments off, curses
   stay, some experience back); falling anvils hurt what they land on
+- the structures built from jigsaw pieces, as the game builds them: villages (all five kinds), pillager
+  outposts, ancient cities, trail ruins and trial chambers, with the terrain shaped around them (beardifier),
+  template processors, and chests filled from their loot tables when first opened; checked piece for piece
+  and block for block against the real server
+- villagers: their look from the biome, professions taken from the workstation they claim, beds, bells and
+  the day's schedule (work, meeting, play, rest), sleeping in their beds, doors opened and closed behind them,
+  panic near monsters; trading with the trade sets of the game (demand, restocks twice a day, levels from
+  Novice to Master, reputation and gossip lowering or raising prices), the merchant screen, wares shown in
+  their arms; farmers harvest, replant, bake bread and fill composters; villagers share food and have
+  children when a bed is free; zombies turn the villagers they kill into zombie villagers, which a golden
+  apple cures; lightning makes witches
+- iron golems (built from iron blocks and a carved pumpkin, or called by the villagers), guarding villages,
+  mended with iron ingots; wandering traders with their trader llamas; composters
+- the player in the inventory screen and the creative inventory, the mount in its inventory screen
 - block entity models from the game's own model definitions: chests, shulker boxes, banners, heads and
   skulls, decorated pots, bells (they swing when rung), the books on enchanting tables and lecterns; the same
   models are used for these items in the inventory, in the hand and on the ground
@@ -343,20 +357,19 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 
 ## Not there yet
 
-- the other mobs: villagers, golems, skeleton and zombie horses, trader llamas and caravans, camels, dolphins,
-  axolotls and the rest of the animals. Where the game would spawn one of those, nothing appears. Leads and
-  name tags; the mount itself in its inventory screen. Cats only come from spawn eggs until villages and swamp
-  huts are generated
+- the other mobs: snow golems, skeleton and zombie horses, camels, dolphins, axolotls, goats, pandas, bees,
+  frogs, turtles and the rest of the animals, illagers and raids. Where the game would spawn one of those,
+  nothing appears. Leads and name tags (trader llamas just follow their trader)
 - the rest of combat: crossbows, tridents, maces and spears as weapons of their own (they hit like plain
   melee weapons), tipped and spectral arrow effects, arrows sticking out of bodies, totems, enchantments,
   drinking and throwing potions yourself. Mobs do not wear armour and zombies with a spear do not charge
-- structures (villages, mineshafts and so on), the Nether and the End
-- lecterns, crafters, sculk sensors, command block and spawner minecarts, the experimental minecart
+- the structures that are not jigsaw pieces (mineshafts, temples, strongholds, monuments, mansions, shipwrecks,
+  ruined portals and the rest), the Nether and the End; thrown snowballs, eggs and ender pearls
+- crafters, sculk sensors, command block and spawner minecarts, the experimental minecart
   movement. Dispensers do not throw snowballs or eggs, shoot fire charges or place boats yet (those items
   drop out instead)
-- enchanting, brewing, anvils, smithing, experience orbs
+- brewing, smithing, the stonecutter, loom and cartography table, maps
 - sign text, banner patterns, shulker box and decorated pot contents
-- the player model in the inventory screen
 - command suggestions while typing, the menu of a spectator, advancements, statistics, the other option
   screens (sounds, language, resource packs and so on)
 - multiplayer
