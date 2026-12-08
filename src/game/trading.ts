@@ -20,7 +20,7 @@ export function costA(o: Offer, items: Items): number {
 }
 /** MerchantOffer.satisfiedBy */
 export function satisfiedBy(o: Offer, a: ItemStack | null, b: ItemStack | null, items: Items): boolean {
-  if (!a || a.id !== o.a.id || a.count < costA(o, items)) return false;
+  if (!a || a.id !== o.a.id || a.count < costA(o, items) || (o.a.potion !== undefined && a.potion !== o.a.potion)) return false;
   return !o.b ? !b : !!b && b.id === o.b.id && b.count >= o.b.count;
 }
 
@@ -79,7 +79,9 @@ export class Trading {
   /** TradeCost.toItemCost */
   private cost(c: any, r: Rnd, extra: number): ItemStack {
     const id = short(c.id), n = Math.min(Math.max(this.int(c.count ?? 1, r) + extra, 0), this.items.maxStack(id));
-    return { id, count: n };
+    // ItemCost components: the potion a bottle must hold (the wandering trader buys water bottles)
+    const pc = c.components?.['minecraft:potion_contents'];
+    return pc ? { id, count: n, potion: short(typeof pc === 'string' ? pc : pc.potion ?? 'water') } : { id, count: n };
   }
   private stack(g: any): ItemStack {
     const s: ItemStack = { id: short(g.id), count: g.count ?? 1 };

@@ -83,6 +83,7 @@ export class MobRenderer {
     if (t === 'sheep') return baby ? ['sheep_baby#main', 'sheep/sheep_baby'] : ['sheep#main', 'sheep/sheep'];
     if (t === 'zombie') return baby ? ['zombie_baby#main', 'zombie/zombie_baby'] : ['zombie#main', 'zombie/zombie'];
     if (t === 'husk' || t === 'drowned') return baby ? [t + '_baby#main', `zombie/${t}_baby`] : [t + '#main', 'zombie/' + t];
+    if (t === 'iron_golem') return ['iron_golem#main', 'iron_golem/iron_golem'];
     if (t === 'villager') return baby ? ['villager_baby#main', 'villager/villager_baby'] : ['villager#main', 'villager/villager'];
     if (t === 'zombie_villager') return baby ? ['zombie_villager_baby#main', 'zombie_villager/zombie_villager_baby'] : ['zombie_villager#main', 'zombie_villager/zombie_villager'];
     if (t === 'stray' || t === 'bogged' || t === 'parched') return [t + '#main', 'skeleton/' + t];
@@ -107,6 +108,8 @@ export class MobRenderer {
     if (t === 'fox') return [baby ? 'fox_baby#main' : 'fox#main', `fox/fox${m.data.variant === 'snow' ? '_snow' : ''}${m.data.sleeping ? '_sleep' : ''}${baby ? '_baby' : ''}`];
     if (t === 'horse') return [baby ? 'horse_baby#main' : 'horse#main', `horse/horse_${m.data.coat ?? 'white'}${baby ? '_baby' : ''}`];
     if (t === 'donkey' || t === 'mule') return [baby ? t + '_baby#main' : t + '#main', `horse/${t}${baby ? '_baby' : ''}`];
+    if (t === 'wandering_trader') return ['wandering_trader#main', 'wandering_trader/wandering_trader'];
+    if (t === 'trader_llama') return [baby ? 'llama_baby#main' : 'llama#main', `llama/llama_${m.data.coat ?? 'creamy'}${baby ? '_baby' : ''}`];
     if (t === 'llama') return [baby ? 'llama_baby#main' : 'llama#main', `llama/llama_${m.data.coat ?? 'creamy'}${baby ? '_baby' : ''}`];
     if (t === 'cat') return [baby ? 'cat_baby#main' : 'cat#main', `cat/cat_${m.data.variant ?? 'black'}${baby ? '_baby' : ''}`];
     if (t === 'ocelot') return [baby ? 'ocelot_baby#main' : 'ocelot#main', baby ? 'cat/ocelot_baby' : 'cat/ocelot'];
@@ -267,7 +270,7 @@ export class MobRenderer {
     // EndermanRenderer.getRenderOffset: a screaming enderman trembles
     if (m.def.type === 'enderman' && (m as any).creepy) P.translate(gauss() * 0.02, 0, gauss() * 0.02);
     // LivingEntityRenderer.setupRotations: a zombie turning into something else shakes
-    let br = gui ? gui.bodyRot : bodyRot; if (m.data.convert !== undefined) br += Math.cos(Math.floor(m.tickCount + partial) * 3.25) * Math.PI * 0.4;
+    let br = gui ? gui.bodyRot : bodyRot; if (m.data.convert !== undefined || m.data.cure !== undefined) br += Math.cos(Math.floor(m.tickCount + partial) * 3.25) * Math.PI * 0.4;
     // SquidRenderer.setupRotations: turned with its body, pitched and spun around its middle (and no tipping over when it dies)
     const squid = fam === 'squid' ? (m as any) : null;
     // LivingEntityRenderer: a sleeper lies along its bed, the head a little way towards the pillow
@@ -275,6 +278,11 @@ export class MobRenderer {
     if (bedFacing) { const st = BED_STEP[bedFacing] ?? [0, 0]; P.translate(-st[0] * 0.1, 0, -st[1] * 0.1); P.rotate(1, SLEEP_ROT[bedFacing] ?? br); P.rotate(2, 90); P.rotate(1, 270); }
     else if (squid) { P.translate(0, m.baby ? 0.25 : 0.5, 0); P.rotate(1, 180 - br); P.rotate(0, lerp(squid.xBodyRotO, squid.xBodyRot, partial)); P.rotate(1, lerp(squid.zBodyRotO, squid.zBodyRot, partial)); P.translate(0, m.baby ? -0.6 : -1.2, 0); }
     else P.rotate(1, 180 - br);
+    // IronGolemRenderer.setupRotations: it sways from side to side as it walks
+    if (m.def.type === 'iron_golem') {
+      const ws = m.alive ? Math.min(lerp(m.walkSpeedO, m.walkSpeed, partial), 1) : 0, wp = (m.alive ? m.walkPos - m.walkSpeed * (1 - partial) : 0) + 6;
+      if (!(ws < 0.01)) P.rotate(2, 6.5 * ((Math.abs((wp % 13) - 6.5) - 3.25) / 3.25));
+    }
     // DrownedRenderer.setupRotations: tipped forwards into the swim, around the middle of the body
     const swimA = m.def.type === 'drowned' ? lerp(m.data.swimO ?? 0, m.data.swim ?? 0, partial) : 0;
     if (swimA > 0) { const h = m.height / 2; P.translate(0, h, 0); P.rotate(0, lerp(0, -10 - lerp(m.xRotO, m.xRot, partial), swimA)); P.translate(0, -h, 0); }
@@ -344,7 +352,12 @@ export class MobRenderer {
     // WolfCollarLayer: the collar of a tame wolf in its dye colour
     if (m.def.type === 'wolf' && m.data.tame) part(layer, m.baby ? 'wolf/wolf_collar_baby' : 'wolf/wolf_collar', DYE[m.data.collar ?? 'red'] ?? 0xffffff);
     // LlamaDecorLayer: the carpet it wears
-    if (m.def.type === 'llama' && this.equipLayers) { const eq = m.data.equip as ({ id: string } | null)[] | undefined; if (eq?.[1]) for (const l of this.equipLayers(eq[1].id, 'llama_body')) part(m.baby ? 'llama_baby#decor' : 'llama#decor', 'equipment/llama_body/' + l.texture, 0xffffff); }
+    if ((m.def.type === 'llama' || m.def.type === 'trader_llama') && this.equipLayers) {
+      const eq = m.data.equip as ({ id: string } | null)[] | undefined;
+      if (eq?.[1]) for (const l of this.equipLayers(eq[1].id, 'llama_body')) part(m.baby ? 'llama_baby#decor' : 'llama#decor', 'equipment/llama_body/' + l.texture, 0xffffff);
+      // LlamaDecorLayer: a trader llama without a carpet wears the trader's blanket
+      else if (m.def.type === 'trader_llama') part(m.baby ? 'llama_baby#decor' : 'llama#decor', 'equipment/llama_body/trader_llama' + (m.baby ? '_baby' : ''), 0xffffff);
+    }
     // CatCollarLayer: a tame cat's collar on its own, slightly larger model
     if (m.def.type === 'cat' && m.data.tame) part(m.baby ? 'cat_baby#collar' : 'cat#collar', m.baby ? 'cat/cat_collar_baby' : 'cat/cat_collar', DYE[m.data.collar ?? 'red'] ?? 0xffffff);
     // HorseMarkingLayer: white or black markings over the coat; SimpleEquipmentLayer: the horse armour (HORSE_BODY, a leather
@@ -374,13 +387,24 @@ export class MobRenderer {
       }
     }
     // WitchItemLayer: a potion she drinks is held at her nose, anything else lies on her crossed arms
-    if (m.def.type === 'witch' && m.hand && this.ground) {
+    if ((m.def.type === 'witch' || m.def.type === 'villager' || m.def.type === 'wandering_trader') && m.hand && this.ground) {
       const root = M.get(layer), head = root.children.get('head'), nose = head?.children.get('nose'), arms = root.children.get('arms');
       P.push(); root.transform(P);
       if (m.hand === 'potion' && head && nose) { head.transform(P); nose.transform(P); P.translate(0.0625, 0.25, 0); P.rotate(2, 180); P.rotate(0, 140); P.rotate(2, 10); P.rotate(0, 180); }
       else if (arms) { arms.transform(P); P.rotateRad(0, 0.75); P.scale(1.07, 1.07, 1.07); P.translate(0, 0.13, -0.34); P.rotateRad(0, Math.PI); }
       this.ground(P, m.hand, light, m.hand === 'potion' ? potionColor(potionEffects((m.data.potion as string) ?? 'water')) : -1);
       P.pop();
+    }
+    // IronGolemCrackinessLayer, and IronGolemFlowerLayer: the poppy held out in the right hand
+    if (m.def.type === 'iron_golem') {
+      const c = (m as unknown as { crackiness(): number }).crackiness();
+      if (c > 0) part('iron_golem#main', 'iron_golem/iron_golem_crackiness_' + ['', 'low', 'medium', 'high'][c], 0xffffff);
+      const arm = M.get('iron_golem#main').children.get('right_arm');
+      if ((m as unknown as { flowerTick: number }).flowerTick > 0 && arm && this.block && this.blockId) {
+        P.push(); M.get('iron_golem#main').transform(P); arm.transform(P);
+        P.translate(-1.1875, 1.0625, -0.9375); P.translate(0.5, 0.5, 0.5); P.scale(0.5, 0.5, 0.5); P.rotate(0, -90); P.translate(-0.5, -0.5, -0.5);
+        this.block(P, this.blockId('poppy'), light); P.pop();
+      }
     }
     if (m.def.type === 'spider') part('spider#main', 'spider/spider_eyes', 0xffffff, true);
     if (m.def.type === 'cave_spider') part('cave_spider#main', 'spider/spider_eyes', 0xffffff, true);

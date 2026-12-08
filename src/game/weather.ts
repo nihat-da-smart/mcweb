@@ -185,8 +185,10 @@ export class Weather {
     // one tick more of fire (whoever does not burn already is not set alight by this: Entity.getFireImmuneTicks is 0, a
     // player's 20 keeps the count below zero; the fires the bolt lights do that) and five points of damage
     if (!sv.dead && !sv.spectator && hit(p.box())) { if (sv.fireTicks > 0) sv.fireTicks++; sv.hurt('lightning_bolt', 5, null); }
-    for (const m of g.mobs.list) {
-      if (!m.alive || !hit(m.box())) continue;
+    for (const m of [...g.mobs.list]) {
+      if (!m.alive || m.removed || !hit(m.box())) continue;
+      // Villager.thunderHit: a villager struck by lightning becomes a witch
+      if (m.def.type === 'villager') { (m as any).releaseAllPois?.(); const w = g.mobs.convert(m, 'witch'); if (w) { w.data.persistent = true; continue; } }
       m.fireTicks++; m.hurt('lightning_bolt', 5, null);
       if (m.def.type === 'creeper') m.data.powered = true;
       // MushroomCow.thunderHit: once per bolt it changes colour

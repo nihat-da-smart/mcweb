@@ -44,6 +44,20 @@ export function witch(root: ModelPart, c: AnimCtx) {
   if (c.m.hand) { nose.x = 0; nose.y = 1; nose.z = -1.5; nose.xRot = -0.9; }
 }
 
+/** Mth.triangleWave */
+const triangleWave = (i: number, p: number) => (Math.abs((i % p) - p * 0.5) - p * 0.25) / (p * 0.25);
+/** IronGolemModel.setupAnim: the arms swing up for a blow, one holds out a poppy, else they swing with the walk */
+export function iron_golem(root: ModelPart, c: AnimCtx) {
+  const head = kid(root, 'head'), ra = kid(root, 'right_arm'), la = kid(root, 'left_arm'), rl = kid(root, 'right_leg'), ll = kid(root, 'left_leg');
+  if (!head || !ra || !la || !rl || !ll) return;
+  const g = c.m as unknown as { attackTick: number; flowerTick: number }, atk = g.attackTick > 0 ? g.attackTick - c.partial : 0;
+  if (atk > 0) { ra.xRot = -2 + 1.5 * triangleWave(atk, 10); la.xRot = -2 + 1.5 * triangleWave(atk, 10); }
+  else if (g.flowerTick > 0) { ra.xRot = -0.8 + 0.025 * triangleWave(g.flowerTick, 70); la.xRot = 0; }
+  else { ra.xRot = (-0.2 + 1.5 * triangleWave(c.pos, 13)) * c.speed; la.xRot = (-0.2 - 1.5 * triangleWave(c.pos, 13)) * c.speed; }
+  head.yRot = c.headYaw * RAD; head.xRot = c.headPitch * RAD;
+  rl.xRot = -1.5 * triangleWave(c.pos, 13) * c.speed; ll.xRot = 1.5 * triangleWave(c.pos, 13) * c.speed; rl.yRot = 0; ll.yRot = 0;
+}
+
 /** VillagerModel.setupAnim: the head (shaking when it is unhappy) and the legs */
 export function villager(root: ModelPart, c: AnimCtx) {
   const head = kid(root, 'head'), rl = kid(root, 'right_leg'), ll = kid(root, 'left_leg');
@@ -53,6 +67,8 @@ export function villager(root: ModelPart, c: AnimCtx) {
   rl.xRot = Math.cos(c.pos * 0.6662) * 1.4 * c.speed * 0.5; ll.xRot = Math.cos(c.pos * 0.6662 + Math.PI) * 1.4 * c.speed * 0.5;
   rl.yRot = 0; ll.yRot = 0;
 }
+
+export const wandering_trader = villager;
 
 /** FoxModel.setupAnim (AdultFoxModel, BabyFoxModel): walking, crouching, sleeping curled up, sitting, the head tilt */
 export function fox(root: ModelPart, c: AnimCtx) {

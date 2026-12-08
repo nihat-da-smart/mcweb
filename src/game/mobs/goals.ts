@@ -305,8 +305,8 @@ export class PlayerTargetGoal extends TargetGoal {
  */
 export class HurtByTargetGoal extends TargetGoal {
   private stamp = 0;
-  constructor(mob: Mob, private alert = false) { super(mob); }
-  canUse() { const m = this.mob; return m.lastHurtByMobStamp !== this.stamp && canAttack(m, m.lastHurtByMob); }
+  constructor(mob: Mob, private alert = false, private allowed: (t: Target) => boolean = () => true) { super(mob); }
+  canUse() { const m = this.mob; return m.lastHurtByMobStamp !== this.stamp && canAttack(m, m.lastHurtByMob) && this.allowed(m.lastHurtByMob); }
   start() {
     const m = this.mob;
     m.target = this.targetMob = m.lastHurtByMob; this.stamp = m.lastHurtByMobStamp; this.unseenMemory = 300;

@@ -39,7 +39,7 @@ export interface VillagerHooks {
   /** the bed at a position was taken or left */
   setBedOccupied(x: number, y: number, z: number, occupied: boolean): void;
   /** the trading screen is open with this villager */
-  tradingWith(v: Villager): boolean;
+  tradingWith(v: Mob): boolean;
   /** DoorBlock.setOpen */
   setDoorOpen(x: number, y: number, z: number, open: boolean): void;
   /** BedBlock.findStandUpPosition */
@@ -127,6 +127,8 @@ export class Villager extends Mob {
     const iv = this.def.ambientInterval ?? 80;
     if (this.ambientSoundTime > -iv + 20) { this.ambientSoundTime = -iv; this.playSound(yes ? 'entity.villager.yes' : 'entity.villager.no'); }
   }
+  readonly showProgressBar = true;
+  tradeSound(): string { return 'entity.villager.yes'; }
   /** Villager.startTrading */
   startTrading() { this.updateSpecialPrices(); this.trading = true; this.nav.stop(); }
   /** Villager.stopTrading: the special prices are gone */
@@ -187,6 +189,7 @@ export class Villager extends Mob {
       if (this.trading && picked.size) this.updateSpecialPrices();
     }
     this.data.lastGossip = now; o.data.lastGossip = now;
+    this.spawnGolemIfNeeded(now, 5);
   }
 
   // ---------------- inventory (SimpleContainer of eight slots)
@@ -275,12 +278,55 @@ export class Villager extends Mob {
     this.stopSleeping(); this.stopTrading();
     // tellWitnessesThatIWasMurdered: the villagers that saw the player kill it talk about it
     if (this.killedByPlayer) for (const o of this.world.mobs) if (o !== this && o instanceof Villager && o.alive && o.distSq(this.x, this.y, this.z) < 16 * 16 && o.canSee(this.x, this.eyeY, this.z)) o.gossip('major_negative', 25);
-    // Villager.releaseAllPois
-    const h = this.hooks; if (h) for (const k of ['home', 'job', 'meet', 'potential']) { const p = this.data[k] as P3 | undefined; if (p) h.pois.release(p[0], p[1], p[2], this.id); }
-    // what it carried falls (InventoryCarrier: dropped with the equipment)
+    this.releaseAllPois();
+    // Zombie.killedEntity: on Normal half of the villagers a zombie kills rise again as zombie villagers, with all they were
+    const k = this.killer;
+    if (k && !k.isPlayer && ((k as Mob).def.type === 'zombie' || (k as Mob).def.family === 'zombie') && this.rnd.int(2) === 0) {
+      const z = this.world.convert(this, 'zombie_villager', 'entity.zombie.infect');
+      if (z) { copyVillagerData(this, z); z.health = z.def.maxHealth; return; }
+    }
+    // what it carried falls (InventoryCarrier: dropped with the equipment); the wares it showed do not
+    this.hand = null;
     for (const t of this.inv) if (t) this.world.spawnItem(this.x, this.y, this.z, t);
     this.data.inv = undefined;
     super.die();
+  }
+  /** Villager.releaseAllPois */
+  releaseAllPois() {
+    const h = this.hooks; if (h) for (const k of ['home', 'job', 'meet', 'potential']) { const p = this.data[k] as P3 | undefined; if (p) h.pois.release(p[0], p[1], p[2], this.id); }
+  }
+  /** GolemSensor: an iron golem within sixteen blocks is remembered for half a minute */
+  private golemSeen = -1e9; private golemScan = 0;
+  /** Villager.wantsToSpawnGolem: slept within the last day, and no golem seen lately */
+  wantsGolem(now: number): boolean { return this.data.lastSlept !== undefined && now - this.data.lastSlept < 24000 && now >= this.golemSeen; }
+  /**
+   * Villager.spawnGolemIfNeeded: when enough of the villagers within ten blocks want a golem, one is summoned somewhere within
+   * eight blocks (SpawnUtil.trySpawnMob, LEGACY_IRON_GOLEM) and they all know of it
+   */
+  spawnGolemIfNeeded(now: number, need: number) {
+    if (!this.wantsGolem(now)) return;
+    const w = this.world, near = w.mobs.filter((o) => o instanceof Villager && o.alive && Math.abs(o.x - this.x) <= 10.3 && Math.abs(o.y - this.y) <= 10 + this.height && Math.abs(o.z - this.z) <= 10.3) as Villager[];
+    if (near.filter((v) => v.wantsGolem(now)).slice(0, 5).length < need) return;
+    const bx = Math.floor(this.x), by = Math.floor(this.y), bz = Math.floor(this.z), b = w.blocks, info = w.info;
+    const bad = (n: string) => n === 'cobweb' || n === 'cactus' || n.endsWith('glass_pane') || n.endsWith('glass') || n.endsWith('leaves') || n === 'conduit' || n === 'ice' || n === 'tnt' || n === 'glowstone' || n === 'beacon' || n === 'sea_lantern' || n === 'frosted_ice';
+    const empty = (x: number, y: number, z: number) => { const s = w.getState(x, y, z); return info.collision[s] === 0 && !(info.fluid[s] & 3); };
+    for (let i = 0; i < 10; i++) {
+      const x = bx + this.rnd.int(17) - 8, z = bz + this.rnd.int(17) - 8;
+      // moveToPossibleSpawnPosition: down from six above to six below, onto something solid with air or liquid over it
+      let y = by + 6, above = w.getState(x, y, z), found = false;
+      for (let k = 6; k >= -6; k--) {
+        y--; const st = w.getState(x, y, z), n = b.name(st);
+        if (!bad(n) && (b.name(above) === 'air' || (info.fluid[above] & 3) !== 0) && (info.collision[st] !== 0 || n === 'powder_snow')) { y++; found = true; break; }
+        above = st;
+      }
+      if (!found) continue;
+      // IronGolem.checkSpawnObstruction: something to stand on, and three free blocks
+      if (info.collision[w.getState(x, y - 1, z)] === 0 || !empty(x, y, z) || !empty(x, y + 1, z) || !empty(x, y + 2, z)) continue;
+      const g = w.spawn('iron_golem', x + 0.5, y, z + 0.5, false);
+      if (!g) continue;
+      for (const v of near) v.golemSeen = now + 600;
+      return;
+    }
   }
   /** LivingEntity.startSleeping: on the bed, the bed taken */
   startSleeping(p: P3) {
@@ -351,6 +397,9 @@ export class Villager extends Mob {
     // ResetProfession: a novice without experience whose job site is gone is unemployed again
     if (!this.data.job && this.profession !== 'none' && this.profession !== 'nitwit' && this.xp === 0 && this.level <= 1) this.setProfession('none');
     this.doors();
+    // GolemSensor (every ten seconds), and VillagerPanicTrigger: panicking villagers call a golem every five seconds
+    if (--this.golemScan <= 0) { this.golemScan = 200; if (this.world.mobs.some((o) => o.def.type === 'iron_golem' && o.alive && o.distSq(this.x, this.y, this.z) < 256)) this.golemSeen = now + 600; }
+    if (this.data.panic && now % 100 === 0) this.spawnGolemIfNeeded(now, 3);
     // SecondaryPoiSensor: the farmland within four blocks (two up and down), for farmers
     if (this.profession === 'farmer' && --this.farmlandScan <= 0) {
       this.farmlandScan = 40; this.farmland = [];
@@ -471,6 +520,45 @@ export class Villager extends Mob {
   }
   /** the nearest point of interest, for a villager that strayed from its village */
   nearestPoi(): Poi | null { return this.hooks?.pois.near(() => true, this.x, this.y, this.z, 48)[0] ?? null; }
+}
+
+/** what a villager and a zombie villager pass on when one becomes the other (ZombieVillager and Zombie.convertVillagerToZombieVillager) */
+export function copyVillagerData(from: Mob, to: Mob) {
+  const d = from.data, j = (x: unknown) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
+  for (const k of ['vtype', 'prof', 'vlevel', 'xp']) if (d[k] !== undefined) to.data[k] = d[k];
+  to.data.offers = j(d.offers); to.data.gossip = j(d.gossip);
+}
+
+/**
+ * ZombieVillager.startConverting: a golden apple for a weakened zombie villager starts the cure, three to five minutes long,
+ * with strength for that long (the cure sound is heard)
+ */
+export function startCure(m: Mob) {
+  m.data.cure = m.rnd.int(2401) + 3600; m.data.cureByPlayer = true;
+  m.effects.remove('weakness');
+  m.effects.add({ id: 'strength', dur: m.data.cure, amp: 0 });
+  m.world.sound('entity.zombie_villager.cure', m.x, m.eyeY, m.z, 1 + m.rnd.float(), m.rnd.float() * 0.7 + 0.3);
+}
+/** ZombieVillager.tick and getConversionProgress: iron bars and beds nearby speed it up; then finishConversion */
+export function cureTick(m: Mob) {
+  if (m.data.cure === undefined || !m.alive) return;
+  let amount = 1;
+  if (m.rnd.float() < 0.01) {
+    const w = m.world, x0 = Math.trunc(m.x), y0 = Math.trunc(m.y), z0 = Math.trunc(m.z); let n = 0;
+    for (let x = x0 - 4; x < x0 + 4 && n < 14; x++) for (let y = y0 - 4; y < y0 + 4 && n < 14; y++) for (let z = z0 - 4; z < z0 + 4 && n < 14; z++) {
+      if (!w.blockTag(w.getState(x, y, z), 'speeds_up_zombie_villager_curing')) continue;
+      if (m.rnd.float() < 0.3) amount++;
+      n++;
+    }
+  }
+  m.data.cure -= amount;
+  if (m.data.cure > 0) return;
+  // finishConversion: a villager with all the zombie villager kept, a little sick, and grateful to the player who cured it
+  const v = m.world.convert(m, 'villager', 'entity.zombie_villager.converted') as Villager | null;
+  if (!v) return;
+  copyVillagerData(m, v);
+  v.effects.add({ id: 'nausea', dur: 200, amp: 0 });
+  if (m.data.cureByPlayer) { v.gossip('major_positive', 20); v.gossip('minor_positive', 25); }
 }
 
 // ---------------------------------------------------------------- the activities
@@ -887,6 +975,37 @@ class TradeGoal extends Goal {
   everyTick() { return true; }
   tick() { const p = this.v.world.player; this.v.lookCtl.setLookAt(p.x, p.eyeY, p.z); this.v.nav.stop(); }
 }
+/**
+ * SetLookAndInteract and ShowTradesToPlayer: a player within four blocks is looked at, and what the player holds that one of
+ * the trades asks for brings the wares of those trades into the villager's hands, one after another every two seconds
+ */
+class ShowTradesGoal extends Goal {
+  private items: string[] = []; private idx = 0; private cycle = 0; private look = 0; private held: string | null | undefined = undefined;
+  constructor(private v: Villager) { super(); this.flags = LOOK; }
+  private ok(): boolean {
+    const v = this.v, p = v.world.player, a = v.activity();
+    return v.alive && p.alive && !v.baby && !v.sleeping && !v.trading && !v.data.panic && a !== 'rest' && a !== 'play' && v.distSq(p.x, p.y, p.z) <= 17 && v.canSee(p.x, p.eyeY, p.z);
+  }
+  canUse() { const v = this.v, p = v.world.player; return this.ok() && v.distSq(p.x, p.y, p.z) <= 16; }
+  canContinue() { return this.ok() && this.look > 0; }
+  start() { this.idx = 0; this.cycle = 0; this.look = 40; this.held = undefined; }
+  stop() { this.v.hand = null; }
+  everyTick() { return true; }
+  tick() {
+    const v = this.v, p = v.world.player, item = p.held ?? null;
+    v.lookCtl.setLookAt(p.x, p.eyeY, p.z);
+    if (this.held === undefined || item !== this.held) {
+      this.held = item; this.items = [];
+      if (item) {
+        for (const o of v.offers) if (o.uses < o.maxUses && (o.a.id === item || o.b?.id === item)) this.items.push(o.result.id);
+        if (this.items.length) { this.look = 900; this.idx = 0; v.hand = this.items[0]; }
+      }
+    }
+    if (this.items.length) { if (this.items.length >= 2 && ++this.cycle >= 40) { this.idx = (this.idx + 1) % this.items.length; this.cycle = 0; v.hand = this.items[this.idx]; } }
+    else { v.hand = null; this.look = Math.min(this.look, 40); }
+    this.look--;
+  }
+}
 /** a villager courted by another stands still and looks back */
 class HeldGoal extends Goal {
   constructor(private v: Villager) { super(); this.flags = MOVE | LOOK; }
@@ -907,6 +1026,7 @@ export function villagerGoals(m: Mob) {
   v.goals.add(3, new MeetGoal(v));
   v.goals.add(4, new IdleGoal(v));
   v.goals.add(4, new PlayGoal(v));
+  v.goals.add(5, new ShowTradesGoal(v));
   v.goals.add(6, new LookAtPlayerGoal(v, 8));
   v.goals.add(8, new RandomLookAroundGoal(v));
 }

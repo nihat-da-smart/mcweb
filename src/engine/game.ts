@@ -63,8 +63,7 @@ import { AnvilMenu, GrindstoneMenu } from '../game/anvilmenu';
 import { GuiEntity } from './guientity';
 import { Pois } from '../game/poi';
 import { Composter } from '../game/composter';
-import { MerchantMenu } from '../game/merchant';
-import type { Villager } from '../game/mobs/villager';
+import { MerchantMenu, type Merchant } from '../game/merchant';
 import { orbIcon } from '../game/xporbs';
 import { ItemUse } from '../game/itemuse';
 import type { ItemStack } from '../game/items';
@@ -250,7 +249,7 @@ export class Game {
     await this.closeWorld();
     const seed = parseSeed(save.seed);
     this.spawned = false; this.ready = false; this.hit = null; this.worldSpawn = null;
-    this.rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false, advanceWeather: true, spawnPhantoms: true }; this.fireSpreadRadius = 128; this.randomTickSpeed = 3;
+    this.rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false, advanceWeather: true, spawnPhantoms: true, spawnWanderingTraders: true }; this.fireSpreadRadius = 128; this.randomTickSpeed = 3;
     const store = new Store(save.id); await store.open();
     // one worker per processor core, less two: this thread needs one for itself to keep the frames even, and the
     // browser draws on another. (The workers no longer stand idle between jobs, so fewer of them do more than before.)
@@ -310,6 +309,7 @@ export class Game {
       // saves from before the inventory existed only have a hotbar
       if (saved.survival) this.survival.load(saved.survival); else { this.survival.inv.load(saved.hotbar); this.slot = saved.slot ?? 0; this.survival.setMode(this.survival.mode); }
       this.mobs.load(saved.mobs); this.projectiles.load(saved.projectiles);
+      if (saved.trader) this.mobs.traderData = { delay: saved.trader.delay ?? 24000, chance: saved.trader.chance ?? 25, tick: saved.trader.tick ?? 1200 };
       this.sleep.load(saved.sleep);
       this.worldSpawn = saved.spawn ?? null; this.spawned = true;
       if (saved.rules && typeof saved.rules === 'object') for (const k of Object.keys(this.rules) as (keyof Game['rules'])[]) if (typeof saved.rules[k] === 'boolean') this.rules[k] = saved.rules[k];
@@ -347,7 +347,7 @@ export class Game {
   saveNow() {
     if (!this.save_ || !this.spawned || !this.world || this.world.disposed) return;
     const p = this.player;
-    void this.store.setMeta('player', { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, dayTime: this.dayTime, flying: p.flying, survival: this.survival.save(), spawn: this.worldSpawn, mobs: this.mobs.save(), projectiles: this.projectiles.save(), sleep: this.sleep.save(), rules: this.rules, tickSpeed: this.randomTickSpeed, fireRadius: this.fireSpreadRadius, weather: this.weather.save() });
+    void this.store.setMeta('player', { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, dayTime: this.dayTime, flying: p.flying, survival: this.survival.save(), spawn: this.worldSpawn, mobs: this.mobs.save(), trader: this.mobs.traderData, projectiles: this.projectiles.save(), sleep: this.sleep.save(), rules: this.rules, tickSpeed: this.randomTickSpeed, fireRadius: this.fireSpreadRadius, weather: this.weather.save() });
     void this.world.flush(64);
   }
 
@@ -603,6 +603,7 @@ export class Game {
       for (let i = 0; i < bl.length; i++) if (rodStates[bl[i]]) { const x = c.cx * 16 + (i & 15), z = c.cz * 16 + ((i >> 4) & 15), y = (i >> 8) - 64; sim.redstone.rods.set(x + ',' + y + ',' + z, [x, y, z]); }
     };
     sim.onSound = (name, x, y, z, volume, pitch) => { if (this.ready) this.sounds.play(name, volume, pitch, [x, y, z]); };
+    sim.onPumpkin = (x, y, z) => this.mobs?.pumpkinPlaced(x, y, z);
     // blocks on their way with a piston push the player, the mobs and what lies on the ground
     const game = this;
     const push = new PistonPush(this.info, sim.pistons, function* (): Iterable<Pushed> {
@@ -763,13 +764,14 @@ export class Game {
   pois!: Pois;
   readonly composter = new Composter(this);
   /** the villager the player trades with, and the screen of the trade (AbstractVillager.tradingPlayer) */
-  tradingVillager: Villager | null = null; private tradingScreen: Screen | null = null;
-  /** Villager.startTrading: the prices of the player's reputation and the trading screen */
-  openTrading(v: Villager) {
+  tradingVillager: Merchant | null = null; private tradingScreen: Screen | null = null;
+  /** Villager.startTrading (and the wandering trader's): the prices of the player's reputation and the trading screen */
+  openTrading(v: Merchant) {
     const sv = this.survival; sv.stopDestroy();
     v.startTrading();
     const menu = new MerchantMenu(sv.host, v);
-    const screen = new MerchantScreen(this, menu, this.uiAssets.tr('entity.minecraft.villager.' + v.profession));
+    const title = v.def.type === 'villager' ? 'entity.minecraft.villager.' + (v.data.prof ?? 'none') : 'entity.minecraft.' + v.def.type;
+    const screen = new MerchantScreen(this, menu, this.uiAssets.tr(title));
     this.tradingVillager = v; this.tradingScreen = screen;
     this.ui.open(screen);
   }
@@ -1320,7 +1322,7 @@ export class Game {
     const p = this.player; p.setPos(x, y, z); p.yaw = yaw; p.pitch = Math.max(-90, Math.min(90, pitch)); p.fallDistance = 0;
   }
   /** the game rules the port knows, saved with the world */
-  rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false, advanceWeather: true, spawnPhantoms: true };
+  rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false, advanceWeather: true, spawnPhantoms: true, spawnWanderingTraders: true };
   /** the game rule fire_spread_radius_around_player (-1: fire spreads everywhere) */
   fireSpreadRadius = 128;
   saveRules() { this.saveNow(); }

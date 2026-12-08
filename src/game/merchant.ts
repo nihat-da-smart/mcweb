@@ -3,7 +3,17 @@
 import { Menu, Slot, type MenuHost, type StackList } from './menu';
 import type { ItemStack } from './items';
 import { costA, satisfiedBy, type Offer } from './trading';
-import type { Villager } from './mobs/villager';
+import type { Mob } from './mobs/entity';
+
+/** Merchant: what the trading menu needs from a villager or a wandering trader */
+export interface Merchant extends Mob {
+  readonly offers: Offer[]; readonly level: number; readonly xp: number; readonly trading: boolean;
+  /** Villager.showProgressBar: a merchant with levels shows them */
+  readonly showProgressBar: boolean;
+  notifyTrade(o: Offer): void; notifyTradeUpdated(yes: boolean): void; startTrading(): void; stopTrading(): void;
+  /** AbstractVillager.getNotifyTradeSound */
+  tradeSound(): string;
+}
 
 class ResultSlot extends Slot {
   constructor(list: StackList, x: number, y: number, private menu: MerchantMenu) { super(list, 2, x, y); }
@@ -16,7 +26,7 @@ export class MerchantMenu extends Menu {
   trade: StackList;
   /** the offer the payment satisfies; the one picked in the list; the experience the result would give */
   activeOffer: Offer | null = null; selectionHint = 0; futureXp = 0;
-  constructor(host: MenuHost, readonly villager: Villager) {
+  constructor(host: MenuHost, readonly villager: Merchant) {
     super(host);
     this.trade = { items: [null, null, null], changed: () => this.updateSellItem() };
     this.add(new Slot(this.trade, 0, 136, 37));
@@ -71,7 +81,7 @@ export class MerchantMenu extends Menu {
     const clicked = this.items().copy(stack);
     if (index === 2) {
       if (!this.moveTo(stack, 3, 39, true)) return null;
-      slot.set(null); slot.onTake(clicked); this.villager.playSound('entity.villager.yes', 1, 1);
+      slot.set(null); slot.onTake(clicked); this.villager.playSound(this.villager.tradeSound(), 1, 1);
       return clicked;
     } else if (index !== 0 && index !== 1) {
       if (index >= 3 && index < 30) { if (!this.moveTo(stack, 30, 39, false)) return null; }
@@ -102,7 +112,7 @@ export class MerchantMenu extends Menu {
     const items = this.items(), l = this.trade.items;
     for (let i = 3; i < 39; i++) {
       const s = this.slots[i].get();
-      if (!s || s.id !== cost.id) continue;
+      if (!s || s.id !== cost.id || (cost.potion !== undefined && s.potion !== cost.potion)) continue;
       const cur = l[slot];
       if (cur && !items.same(cur, s)) continue;
       const max = items.maxStack(s.id), move = Math.min(max - (cur ? cur.count : 0), s.count);

@@ -407,6 +407,7 @@ export class Redstone {
         neighbor: flipBulb, analog: (_s, x, y, z) => (on(sim.get(x, y, z), 'lit') ? 15 : 0),
       },
       CakeBlock: { analog: (s) => (7 - +b.get(s, 'bites')!) * 2 },
+      CarvedPumpkinBlock: { onPlace: (s, x, y, z, old) => { if (sb[old] !== sb[s]) sim.onPumpkin?.(x, y, z); } },
       // what comparators read from blocks that show it in their state
       CandleCakeBlock: { analog: () => 14 }, ComposterBlock: {
         analog: (s) => +b.get(s, 'level')!,

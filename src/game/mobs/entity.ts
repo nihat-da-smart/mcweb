@@ -83,6 +83,8 @@ export interface MobWorld extends PathLevel {
   convert(mob: Mob, type: string, sound?: string): Mob | null;
   /** LivingEntity.hurtServer on the player */
   hurtPlayer(type: string, amount: number, src?: HurtSource | null): boolean;
+  /** an upward push on the player (an iron golem's blow) */
+  launchPlayer?(vy: number): void;
   /** Level.explode with ExplosionInteraction.MOB: blocks break, everything nearby is hurt and pushed */
   explode(source: Mob | null, x: number, y: number, z: number, radius: number): void;
   /** a mob looses an arrow: from where, towards where (Projectile.shoot), how fast and how wide of the mark, and its base damage */
@@ -191,6 +193,10 @@ export interface MobDef {
   waterAnimal?: boolean;
   /** not an AgeableMob: never spawns as a baby */
   ageable?: boolean;
+  /** the KNOCKBACK_RESISTANCE attribute (iron golems shrug off every push) */
+  knockbackResistance?: number;
+  /** never runs out of air (IronGolem.decreaseAirSupply) */
+  noDrown?: boolean;
   /** TamableAnimal.canFlyToOwner: it may land on leaves when it jumps back to its owner (parrots) */
   fliesToOwner?: boolean;
   /** SpawnPlacements heightmap MOTION_BLOCKING: generated chunks start it on top of the trees (parrots, ocelots) */
@@ -570,6 +576,7 @@ export class Mob implements PathMob, Target {
   protected armorToughness(): number { return 0; }
   /** LivingEntity.knockback: half of the old motion is kept, the push comes on top, and a mob on the ground hops */
   knockback(power: number, xd: number, zd: number) {
+    power *= 1 - (this.def.knockbackResistance ?? 0);
     if (power <= 0) return;
     while (xd * xd + zd * zd < 1.0e-5) { xd = (Math.random() - Math.random()) * 0.01; zd = (Math.random() - Math.random()) * 0.01; }
     const l = Math.hypot(xd, zd), kx = (xd / l) * power, kz = (zd / l) * power;
@@ -634,7 +641,7 @@ export class Mob implements PathMob, Target {
     // LivingEntity.baseTick: air, suffocation, timers
     const preAir = this.airSupply;
     if (this.alive) {
-      if (this.eyeInWater && !this.def.tags?.has('can_breathe_under_water') && !this.effects.has('water_breathing')) { this.airSupply--; if (this.airSupply <= -20) { this.airSupply = 0; this.hurt('drown', 2); } }
+      if (this.eyeInWater && !this.def.tags?.has('can_breathe_under_water') && !this.def.noDrown && !this.effects.has('water_breathing')) { this.airSupply--; if (this.airSupply <= -20) { this.airSupply = 0; this.hurt('drown', 2); } }
       else if (this.airSupply < 300) this.airSupply = Math.min(this.airSupply + 4, 300);
       const es = w.getState(Math.floor(this.x), Math.floor(this.eyeY), Math.floor(this.z));
       if ((w.info.flags[es] & F.SUFFOCATING) && !noCollision(w, w.blocks, w.info, [this.x - this.width * 0.4, this.eyeY - 5.0e-7, this.z - this.width * 0.4, this.x + this.width * 0.4, this.eyeY + 5.0e-7, this.z + this.width * 0.4])) this.hurt('in_wall', 1);
@@ -672,7 +679,7 @@ export class Mob implements PathMob, Target {
   /** the MobCategory: the default is monster or creature */
   get category(): string { return this.def.category ?? (this.def.monster ? 'monster' : 'creature'); }
   /** Mob.removeWhenFarAway and persistence: animals stay, so does a mob that was named or picked something up */
-  despawns(): boolean { return this.category !== 'creature' && !this.data.persistent && !(this.def.type === 'zombie_villager' && this.data.convert !== undefined); }
+  despawns(): boolean { return this.category !== 'creature' && !this.data.persistent && !(this.def.type === 'zombie_villager' && (this.data.convert !== undefined || this.data.cure !== undefined || (this.data.xp ?? 0) > 0)); }
   /** MobCategory.getDespawnDistance */
   despawnDistance(): number { return this.category === 'water_ambient' ? 64 : 128; }
   /**

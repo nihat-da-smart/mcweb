@@ -1,7 +1,9 @@
 // All mobs of the world: ticking, spawning at chunk generation (NaturalSpawner.spawnMobsForChunkGeneration), the player's
 // attacks and interactions, saving. Mobs in chunks that are not loaded stay in the list and simply wait.
 import { Trading } from '../trading';
-import { Villager, type GroundItem } from './villager';
+import { Villager, startCure, type GroundItem } from './villager';
+import { IronGolem } from './golem';
+import { WanderingTrader, traderSpawnTick, type TraderSpawnData } from './trader';
 import { FISH_BUCKETS } from './aquatic';
 import { Wolf } from './wolf';
 import { Horse } from './equine';
@@ -70,6 +72,7 @@ export class Mobs {
       spawn: (type, x, y, z, baby) => this.spawn(type, x, y, z, baby),
       convert: (mob, type, sound) => this.convert(mob, type, sound),
       hurtPlayer: (type, amount, src) => sv().hurt(type, amount, src ?? null),
+      launchPlayer: (vy) => { g.player.vy += vy; },
       eject: (m) => { if (g.player.vehicle === m) g.mounts.dismount(); }, riderFall: (dist) => sv().riderFall(dist),
       blockTag: (state, tag) => !!(tagSets[tag] ??= b.stateSet(tags['minecraft:' + tag] ?? []))[state],
       chestOpen: (x, y, z) => g.special.openCount(x, y, z) > 0,
@@ -214,6 +217,65 @@ export class Mobs {
     if (sound) this.world.sound(sound, mob.x, mob.y, mob.z, 2, (Math.random() - Math.random()) * 0.2 + 1);
     return n;
   }
+  /** WanderingTraderSpawner: its countdown and chance, saved with the world */
+  traderData: TraderSpawnData = { delay: 24000, chance: 25, tick: 1200 };
+  /**
+   * WanderingTraderSpawner.spawn: one time in ten, near the player or the bell of a village within 48 blocks, where there is
+   * room, with two trader llamas within four blocks of it
+   */
+  private spawnTrader(): boolean {
+    const g = this.game, p = g.player, w = g.world, info = g.info;
+    if (Math.floor(Math.random() * 10) !== 0) return false;
+    const bell = g.pois.near((t) => t === 'meeting', p.x, p.y, p.z, 48)[0];
+    const ref: [number, number, number] = bell ? [bell.x, bell.y, bell.z] : [Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)];
+    const md = this.defs.wandering_trader;
+    const near = (cx: number, cz: number, r: number): [number, number, number] | null => {
+      for (let i = 0; i < 10; i++) {
+        const x = cx + Math.floor(Math.random() * r * 2) - r, z = cz + Math.floor(Math.random() * r * 2) - r;
+        if (!w.isLoaded(x, z)) continue;
+        const y = this.heightNoLeaves(x, z);
+        if (this.placementOk(md, x, y, z)) return [x, y, z];
+      }
+      return null;
+    };
+    const pos = near(ref[0], ref[2], 48); if (!pos) return false;
+    // hasEnoughSpace: nothing with a collision shape in the two by three blocks it stands in
+    for (let x = pos[0]; x <= pos[0] + 1; x++) for (let y = pos[1]; y <= pos[1] + 2; y++) for (let z = pos[2]; z <= pos[2] + 1; z++) if (info.collision[w.getState(x, y, z)] !== 0) return false;
+    const bt = g.worldgen.biomeTags?.['minecraft:without_wandering_trader_spawns'] ?? [];
+    if (bt.includes('minecraft:' + this.biomeAt(pos[0], pos[1], pos[2]))) return false;
+    const t = this.spawn('wandering_trader', pos[0] + 0.5, pos[1], pos[2] + 0.5, false);
+    if (!t) return false;
+    for (let i = 0; i < 2; i++) {
+      const q = near(Math.floor(t.x), Math.floor(t.z), 4); if (!q) continue;
+      const l = this.spawn('trader_llama', q[0] + 0.5, q[1], q[2] + 0.5, false);
+      if (l) { l.age = 0; l.data.trader = t.id; }
+    }
+    t.data.despawn = 48000; t.data.wander = ref; t.data.home = ref;
+    return true;
+  }
+  /**
+   * CarvedPumpkinBlock.trySpawnGolem: a T of iron blocks under the pumpkin (air beside the head and the foot), standing or lying
+   * in any direction, becomes an iron golem built by a player; the blocks break away
+   */
+  pumpkinPlaced(x: number, y: number, z: number) {
+    const g = this.game, w = g.world, b = g.blocks, D: [number, number, number][] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+    const name = (p: number[]) => b.name(w.getState(p[0], p[1], p[2]));
+    const add = (p: number[], d: number[], k: number) => [p[0] + d[0] * k, p[1] + d[1] * k, p[2] + d[2] * k];
+    const head = [x, y, z]; if (name(head) !== 'carved_pumpkin' && name(head) !== 'jack_o_lantern') return;
+    for (const up of D) for (const right of D) {
+      if (right[0] * up[0] + right[1] * up[1] + right[2] * up[2] !== 0) continue;
+      const body = add(head, up, -1), foot = add(head, up, -2);
+      const iron = [body, add(body, right, -1), add(body, right, 1), foot], air = [add(head, right, -1), add(head, right, 1), add(foot, right, -1), add(foot, right, 1)];
+      if (!iron.every((p) => name(p) === 'iron_block') || !air.every((p) => b.name(w.getState(p[0], p[1], p[2])) === 'air' || name(p) === 'cave_air' || name(p) === 'void_air')) continue;
+      // clearPatternBlocks: each block breaks with its particles
+      for (const p of [head, ...iron]) { const st = w.getState(p[0], p[1], p[2]); g.sim.setBlock(p[0], p[1], p[2], 0, 2); g.sim.event(2001, p[0], p[1], p[2], st); }
+      const m = this.spawn('iron_golem', foot[0] + 0.5, foot[1] + 0.05, foot[2] + 0.5, false, 0);
+      if (m) { m.data.playerCreated = true; m.data.persistent = true; }
+      // updatePatternBlocks: the neighbours learn of the change
+      for (const p of [head, ...iron]) g.sim.updateNeighborsAt(p[0], p[1], p[2], b.stateBlock[0]);
+      return;
+    }
+  }
   /** the kinds of mob that exist here (what /summon and entity selectors accept) */
   types(): string[] { return Object.keys(this.defs); }
   /** the biome at a block, without its namespace */
@@ -336,6 +398,7 @@ export class Mobs {
     pl.held = sv.inv.held?.id ?? null; pl.offhand = sv.inv.items[40]?.id ?? null; pl.head = sv.inv.items[39]?.id ?? null; pl.sneaking = p.crouching; pl.height = p.height; pl.moveX = p.xxa; pl.moveZ = p.zza; pl.sleeping = g.sleep.sleeping; pl.sleepTimer = g.sleep.counter; pl.flying = p.flying; pl.inWater = p.inWater;
     // (a sleeping player's box is 0.2 by 0.2: LivingEntity.SLEEPING_DIMENSIONS, so a cat can lie on the bed with it)
     this.shoulderTick();
+    traderSpawnTick(this.traderData, () => this.spawnTrader(), g.rules.spawnWanderingTraders !== false && !sv.dead);
     const range = g.simulationDistance * 16, pb = g.sleep.sleeping ? [p.x - 0.1, p.y, p.z - 0.1, p.x + 0.1, p.y + 0.2, p.z + 0.1] : p.box();
     let removed = false;
     for (const m of this.list) {
@@ -795,6 +858,22 @@ export class Mobs {
     }
     // Wolf.mobInteract: taming, feeding, collars, sitting down
     if (m instanceof Wolf) { const r = m.interactWith(held?.id ?? null); if (r) { if (r === 'used' && !sv.creative) sv.consumeHeld(); return true; } }
+    // ZombieVillager.mobInteract: a golden apple cures one that is weakened (and is kept otherwise)
+    if (m.def.type === 'zombie_villager' && held?.id === 'golden_apple' && m.alive) {
+      if (m.effects.has('weakness') && m.data.cure === undefined) { if (!sv.creative) sv.consumeHeld(); startCure(m); }
+      return true;
+    }
+    // IronGolem.mobInteract: an iron ingot mends it
+    if (m instanceof IronGolem && held?.id === 'iron_ingot') {
+      if (!m.repair()) return false;
+      if (!sv.creative) sv.consumeHeld();
+      return true;
+    }
+    // WanderingTrader.mobInteract
+    if (m instanceof WanderingTrader && held?.id !== 'villager_spawn_egg' && m.alive && !m.trading) {
+      if (m.offers.length) g.openTrading(m);
+      return true;
+    }
     // Villager.mobInteract: a young one only shakes its head, a villager without trades too; else the trading screen
     if (m instanceof Villager && held?.id !== 'villager_spawn_egg' && m.alive && !m.trading && !m.sleeping) {
       if (m.baby) { m.setUnhappy(); return true; }

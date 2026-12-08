@@ -40,7 +40,7 @@ export class Horse extends Mob {
   get temper(): number { return this.data.temper ?? 0; }
   /** AbstractChestedHorse */
   get chested(): boolean { return this.def.type !== 'horse'; }
-  get llama(): boolean { return this.def.type === 'llama'; }
+  get llama(): boolean { return this.def.family === 'llama'; }
   /** getMaxTemper; Llama.getInventoryColumns (its strength, one to five) */
   get maxTemper(): number { return this.llama ? 30 : 100; }
   get columns(): number { return !this.hasChest ? 0 : this.llama ? this.data.strength ?? 3 : 5; }

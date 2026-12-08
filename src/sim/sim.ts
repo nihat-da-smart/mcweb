@@ -122,6 +122,8 @@ export class Sim {
   onPrime: ((x: number, y: number, z: number) => boolean) | null = null;
   /** a falling block that hurts (an anvil) landed: what is alive in its box takes the damage */
   onFallingHurt: ((box: number[], damage: number, type: string) => void) | null = null;
+  /** CarvedPumpkinBlock.onPlace: a pumpkin placed on top of a golem's blocks (the game looks for the pattern) */
+  onPumpkin: ((x: number, y: number, z: number) => void) | null = null;
   /** DispenserBlock.dispenseFrom: the contents live with the engine, which throws, shoots or places one item */
   onDispense: ((s: number, x: number, y: number, z: number) => void) | null = null;
   /** AbstractContainerMenu.getRedstoneSignalFromContainer for the container block at a position (what a comparator reads) */

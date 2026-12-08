@@ -15,10 +15,12 @@ import { felines } from './feline';
 import { parrot } from './parrot';
 import { polarBear } from './bear';
 import { fox } from './fox';
-import { villagers } from './villager';
+import { villagers, cureTick } from './villager';
+import { golems } from './golem';
+import { traders, TraderFollowGoal, DefendTraderGoal, traderLlamaTick } from './trader';
 import { silverfish, SilverfishHooks } from './silverfish';
 import { Goal, MOVE, LOOK, JUMP, FloatGoal, PanicGoal, BreedGoal, TemptGoal, FollowParentGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal,
-  PlayerTargetGoal, HurtByTargetGoal, MeleeAttackGoal, ZombieAttackGoal, SpiderAttackGoal, LeapAtTargetGoal, SwellGoal, RangedBowAttackGoal, RestrictSunGoal, FleeSunGoal, AvoidEntityGoal } from './goals';
+  PlayerTargetGoal, NearestMobTargetGoal, HurtByTargetGoal, MeleeAttackGoal, ZombieAttackGoal, SpiderAttackGoal, LeapAtTargetGoal, SwellGoal, RangedBowAttackGoal, RestrictSunGoal, FleeSunGoal, AvoidEntityGoal } from './goals';
 
 /** AbstractSkeleton.meleeGoal: what a skeleton does when it has lost its bow */
 class SkeletonMeleeGoal extends MeleeAttackGoal {
@@ -67,7 +69,18 @@ export interface SpeciesHooks {
 }
 export function species(h: SpeciesHooks): Record<string, MobDef> {
   const base = baseSpecies(h);
-  return { ...base, ...villagers(), ...monsters(base), enderman: enderman(h.enderman), slime: slime(h.slime), bat: bat(), silverfish: silverfish(h.silverfish), phantom: phantom(), witch: witch(), ...aquatic(), ...equines(), ...felines(), rabbit: rabbit(), wolf: wolf(h.biomeHas), polar_bear: polarBear(), fox: fox(h.biomeHas), parrot: parrot() };
+  const all: Record<string, MobDef> = { ...base, ...villagers(), ...golems(), ...monsters(base), enderman: enderman(h.enderman), slime: slime(h.slime), bat: bat(), silverfish: silverfish(h.silverfish), phantom: phantom(), witch: witch(), ...aquatic(), ...equines(), ...felines(), rabbit: rabbit(), wolf: wolf(h.biomeHas), polar_bear: polarBear(), fox: fox(h.biomeHas), parrot: parrot() };
+  Object.assign(all, traders());
+  // TraderLlama: a llama that follows its trader and leaves with it
+  const llama = all.llama;
+  all.trader_llama = {
+    ...llama, type: 'trader_llama', canMate: (a, b) => a !== b && (b.def.type === 'llama' || b.def.type === 'trader_llama') && llama.canMate!(a, { ...b, def: llama } as never), childType: () => 'trader_llama',
+    tick: traderLlamaTick,
+    goals: (m) => { llama.goals(m); m.goals.add(1, new PanicGoal(m, 2.0)); m.goals.add(2, new TraderFollowGoal(m)); m.targets.add(1, new DefendTraderGoal(m)); },
+  };
+  // ZombieVillager.tick: the cure under way
+  all.zombie_villager = { ...all.zombie_villager, tick: cureTick };
+  return all;
 }
 function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
   return {
@@ -148,6 +161,9 @@ function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
         m.goals.add(3, new ZombieAttackGoal(m, 1.0, false)); m.goals.add(7, new WaterAvoidingRandomStrollGoal(m, 1.0)); m.goals.add(8, new LookAtPlayerGoal(m, 8)); m.goals.add(8, new RandomLookAroundGoal(m));
         // the other zombies around join a fight
         m.targets.add(1, new HurtByTargetGoal(m, true)); m.targets.add(2, new PlayerTargetGoal(m));
+        // villagers (sensed through walls) and iron golems
+        m.targets.add(3, new NearestMobTargetGoal(m, (o) => o.def.type === 'villager' || o.def.type === 'wandering_trader', false));
+        m.targets.add(3, new NearestMobTargetGoal(m, (o) => o.def.type === 'iron_golem', true));
       },
     },
     skeleton: {

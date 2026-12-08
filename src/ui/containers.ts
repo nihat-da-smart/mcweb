@@ -461,7 +461,7 @@ export class MerchantScreen extends ContainerScreen {
     g.text(tl, left + 5 - Math.trunc(a.textWidth(tl) / 2) + 48, top + 6, 0x404040, false);
   }
   /** Villager.showProgressBar: a merchant with levels */
-  private showProgressBar() { return true; }
+  private showProgressBar() { return this.m.villager.showProgressBar; }
   render(g: Gfx, mx: number, my: number, now = 0) {
     super.render(g, mx, my, now);
   }
