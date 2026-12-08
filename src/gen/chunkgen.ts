@@ -166,6 +166,30 @@ export class TerrainGenerator {
     return [rx, rz];
   }
 
+  // ---------------- NoiseBasedChunkGenerator.getBaseHeight
+  /**
+   * The first free height of a column from the noise alone (no structures, surface or carvers): above the highest
+   * block that is not air (`motion` false: WORLD_SURFACE_WG) or that blocks motion (OCEAN_FLOOR_WG); MIN_Y if none.
+   */
+  baseHeight(x: number, z: number, motion = false): number {
+    const rs = this.rs, ctx = new SamplerContext(true), vol = new Volume(1, this.gen.height, 1, x, this.gen.minY, z);
+    const bound = (sm: Sampler) => new Bound(sm, ctx), q = this.aqFns;
+    const aquifer = new Aquifer({ barrier: bound(q.barrier), floodedness: bound(q.floodedness), spread: bound(q.spread), lava: bound(q.lava), exclusion: bound(q.exclusion), surfaceLevel: bound(q.surfaceLevel) },
+      rs.factory('minecraft:aquifer'), vol, this.picker, this.lava, this.water);
+    const dens = bound(this.finalDensity).volume(vol), def = this.defaultBlock;
+    let out = this.gen.minY;
+    for (let y = vol.sizeY - 1; y >= 0; y--) {
+      const by = vol.minY + y; let s = aquifer.computeSubstance(x, by, z, dens[vol.index(0, y, 0)]);
+      if (s < 0) s = def;
+      if (motion ? s === def : s !== 0) { out = by + 1; break; }
+    }
+    release(dens); ctx.dispose();
+    return out;
+  }
+
+  /** the terrain shaping of structures near the chunk (Beardifier), set by the structure system */
+  beardifier: ((cx: number, cz: number) => Sampler | null) | null = null;
+
   // ---------------- terrain
   generate(cx: number, cz: number, stages = 3): TerrainResult {
     const rs = this.rs, st = this.st;
@@ -174,6 +198,7 @@ export class TerrainGenerator {
     for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) { const b = this.chunkBiomes(cx + dx, cz + dz); for (let i = 0; i < b.length; i++) possible.add(b[i]); }
     const chunk = new ProtoChunk(cx, cz, st, this.motion);
     const ctx = new SamplerContext(true);
+    ctx.beardifier = this.beardifier ? this.beardifier(cx, cz) : null;
     const vol = new Volume(16, this.gen.height, 16, cx << 4, this.gen.minY, cz << 4);
     const bound = (s: Sampler) => new Bound(s, ctx);
     const samplers = (fn: DF) => new Bound(rs.compiler.getSampler(fn), ctx);

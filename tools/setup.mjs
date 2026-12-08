@@ -106,6 +106,7 @@ run('build-blocks.mjs', reports);
 run('build-items.mjs', reports);
 run('build-data.mjs', clientDir);
 run('build-worldgen.mjs', clientDir, reports);
+run('build-structures.mjs', clientDir);
 run('build-assets.mjs', clientDir);
 run('build-ui.mjs', clientDir);
 run('build-entities.mjs', clientDir);

@@ -12,12 +12,15 @@ import './feat/caves';
 import './feat/sculk';
 import './feat/misc';
 import './feat/template';
+import type { StructurePlacer, GenOut } from './struct/place';
 
-export interface DecoResult { changed: number; post: Int32Array; ticks: Int32Array; }
+export interface DecoResult { changed: number; post: Int32Array; ticks: Int32Array; /** block entity data and entities of structures */ bes: any[]; ents: any[] }
 export class Decorator extends Core {
   private order: string[][]; private indexOf: Map<string, number>[]; private stepsOfBiome: Int32Array[][];
   /** restrict decoration to these placed features (testing) */
   only: Set<string> | null = null;
+  /** the structure pieces placed before the features of each step (none in tests of features alone) */
+  structures: StructurePlacer | null = null;
   /** run every placed feature this many times (testing against oracles that list a chunk twice) */
   repeat = 1;
   constructor(data: any, blocks: Blocks, info: StateInfo, gen: TerrainGenerator, seed: bigint) {
@@ -36,8 +39,10 @@ export class Decorator extends Core {
     const decorationSeed = random.setDecorationSeed(this.seed, ox, oz);
     const possible = new Set<number>();
     for (const b of biomes) for (let i = 0; i < b.length; i++) possible.add(b[i]);
-    const steps = Math.max(11, this.order.length);
+    const steps = Math.max(11, this.order.length), out: GenOut = { bes: [], ents: [] };
     for (let step = 0; step < steps; step++) {
+      // the structures of the step come first, each with its own seed
+      if (this.structures) { this.topName = null; L.writer = 'structure'; this.structures.placeStep(step, decorationSeed, random, cx, cz, out); }
       if (step >= this.order.length) continue;
       const set = new Set<number>();
       for (const biome of possible) { const l = this.stepsOfBiome[biome][step]; for (let i = 0; i < l.length; i++) set.add(l[i]); }
@@ -51,6 +56,6 @@ export class Decorator extends Core {
       }
     }
     this.topName = null;
-    return { changed: L.changed, post: Int32Array.from(L.post), ticks: Int32Array.from(L.ticks) };
+    return { changed: L.changed, post: Int32Array.from(L.post), ticks: Int32Array.from(L.ticks), bes: out.bes, ents: out.ents };
   }
 }

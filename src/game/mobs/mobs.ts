@@ -226,6 +226,19 @@ export class Mobs {
     return !(n.endsWith('campfire') && b.get(s, 'lit') === 'true');
   }
   /** runs once for every newly generated chunk, with the game's own random sequence for that chunk */
+  /** StructureTemplate.placeEntities: the mobs a structure brought (Mob.finalizeSpawn with the STRUCTURE reason) */
+  fromStructure(list: { x: number; y: number; z: number; yaw: number; nbt: any }[]) {
+    for (const e of list) {
+      const type = String(e.nbt?.id ?? '').replace('minecraft:', '');
+      if (!this.defs[type]) { this.pendingStructure.push(e); continue; }
+      const m = this.spawn(type, e.x, e.y, e.z, (e.nbt.Age ?? 0) < 0, e.yaw);
+      if (m) { if (e.nbt.PersistenceRequired) m.data.persistent = true; this.fromNbt?.(m, e.nbt); }
+    }
+  }
+  /** entities of kinds that do not exist yet (kept for whoever wants them) */
+  pendingStructure: { x: number; y: number; z: number; yaw: number; nbt: any }[] = [];
+  /** applies saved entity data that a kind understands (villager data, variants) */
+  fromNbt: ((m: Mob, nbt: any) => void) | null = null;
   spawnForChunk(cx: number, cz: number, seed: bigint) {
     const g = this.game, w = g.world, info = g.info, xo = cx << 4, zo = cz << 4;
     const biome = w.biomeNames[w.biomeQuart((xo + 8) >> 2, 319 >> 2, (zo + 8) >> 2)], def = g.worldgen.biomes[biome]?.attributes ?? {};

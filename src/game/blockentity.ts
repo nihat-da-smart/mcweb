@@ -11,6 +11,8 @@ export interface BlockEntity {
   cooldown?: number; ticked?: number;
   /** jukebox: the song that plays (JukeboxSongPlayer) and for how many ticks it has */
   song?: string; songTicks?: number;
+  /** RandomizableContainer: the loot table that fills the container when it is first looked into, and its seed */
+  lootTable?: string; lootSeed?: string;
 }
 const short = (id: string) => (id.startsWith('minecraft:') ? id.slice(10) : id);
 const key = (x: number, y: number, z: number) => x + ',' + y + ',' + z;
@@ -33,7 +35,27 @@ export class BlockEntities {
     const kind = this.kindOf(this.game.world.getState(x, y, z));
     if (!kind) return null;
     if (!e || e.type !== kind[0]) { e = { type: kind[0], x, y, z, items: new Array(kind[1]).fill(null) }; this.map.set(k, e); }
+    if (e.lootTable) this.unpack(e);
     return e;
+  }
+  /** RandomizableContainer.unpackLootTable: the loot table rolls once, the first time anything looks at the items */
+  private unpack(e: BlockEntity) {
+    const t = e.lootTable!, seed = BigInt(e.lootSeed ?? '0'); delete e.lootTable; delete e.lootSeed;
+    const loot = this.game.survival.loot, n = e.items?.length ?? 27;
+    const items = loot.fill(short(t), seed, n, { state: this.game.world.getState(e.x, e.y, e.z), x: e.x, y: e.y, z: e.z, tool: null, entity: false });
+    e.items = e.items ?? new Array(n).fill(null);
+    for (let i = 0; i < n; i++) if (!e.items[i] && items[i]) e.items[i] = items[i];
+    this.game.world.markUnsaved(e.x, e.z);
+  }
+  /** the block entities a structure placed with a new chunk: containers keep their loot table for later */
+  fromStructure(list: { x: number; y: number; z: number; nbt: any }[]) {
+    for (const be of list) {
+      const kind = this.kindOf(this.game.world.getState(be.x, be.y, be.z)); if (!kind) continue;
+      const e: BlockEntity = { type: kind[0], x: be.x, y: be.y, z: be.z, items: new Array(kind[1]).fill(null) };
+      const nbt = be.nbt ?? {};
+      if (nbt.LootTable) { e.lootTable = String(nbt.LootTable); e.lootSeed = String(nbt.LootTableSeed ?? '0'); }
+      this.map.set(key(be.x, be.y, be.z), e); this.game.world.markUnsaved(be.x, be.z);
+    }
   }
   /** BlockEntity.setChanged: the chunk has something to save, and comparators next to the block read it again */
   changed(e: BlockEntity) {
@@ -45,6 +67,7 @@ export class BlockEntities {
   /** BlockEntity.preRemoveSideEffects: the block is gone, its contents spill out (Containers.dropContents) */
   removed(x: number, y: number, z: number) {
     const k = key(x, y, z), e = this.map.get(k); if (!e) return;
+    if (e.lootTable) this.unpack(e);
     this.map.delete(k);
     // JukeboxBlockEntity: the disc jumps out on top and the music stops (setRemoved)
     if (e.type === 'jukebox') { this.jukeboxPop(e); this.game.recordEvent(e.x, e.y, e.z, null); this.changedAt(x, z); return; }

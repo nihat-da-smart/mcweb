@@ -3,6 +3,7 @@ import type { Blocks } from '../shared/blocks';
 import type { StateInfo } from '../shared/stateinfo';
 import type { GameData, Items, ItemStack } from './items';
 import type { Enchantments } from './enchant';
+import { LegacyRandom } from '../gen/random';
 
 export interface Rng { nextFloat(): number; nextInt(n: number): number; }
 export interface LootCtx {
@@ -17,6 +18,8 @@ export interface LootCtx {
   attacker?: (id: string) => number;
 }
 const short = (id: string) => (id.startsWith('minecraft:') ? id.slice(10) : id);
+/** Util.shuffle */
+function shuffle<T>(l: T[], r: LegacyRandom) { for (let i = l.length; i > 1; i--) { const j = r.nextIntB(i), t = l[i - 1]; l[i - 1] = l[j]; l[j] = t; } }
 
 export class Loot {
   /** the furnace result of an item (furnace_smelt), set once recipes are known */
@@ -32,6 +35,34 @@ export class Loot {
   }
   /** Block.getDrops */
   blockDrops(c: LootCtx): ItemStack[] { return this.roll_(this.tableOf(this.blocks.name(c.state)), c); }
+  /**
+   * LootTable.fill (RandomizableContainer.unpackLootTable): a container's slots filled from a table with the seed it
+   * got when it was placed: the items rolled, then spread over shuffled free slots, some stacks split up on the way
+   */
+  fill(id: string, seed: bigint, size: number, c: LootCtx): (ItemStack | null)[] {
+    const r = new LegacyRandom(seed !== 0n ? seed : BigInt(Math.floor(Math.random() * 281474976710656))), keep = this.rng;
+    this.rng = { nextFloat: () => r.nextFloat(), nextInt: (n: number) => r.nextIntB(n) };
+    try {
+      const items = this.table(id, c), slots: number[] = [];
+      for (let i = 0; i < size; i++) slots.push(i);
+      shuffle(slots, r);
+      // shuffleAndSplitItems
+      const result: ItemStack[] = [], splittable: ItemStack[] = [];
+      for (const s of items) { if (s.count <= 0) continue; if (s.count > 1) splittable.push(s); else result.push(s); }
+      const nextInt = (lo: number, hi: number) => (lo >= hi ? lo : r.nextIntB(hi - lo + 1) + lo);
+      while (slots.length - result.length - splittable.length > 0 && splittable.length) {
+        const s = splittable.splice(nextInt(0, splittable.length - 1), 1)[0], n = nextInt(1, Math.trunc(s.count / 2));
+        const part = { ...s, count: n }; s.count -= n;
+        if (s.count > 1 && r.nextBoolean()) splittable.push(s); else result.push(s);
+        if (part.count > 1 && r.nextBoolean()) splittable.push(part); else result.push(part);
+      }
+      result.push(...splittable);
+      shuffle(result, r);
+      const out: (ItemStack | null)[] = new Array(size).fill(null);
+      for (const s of result) { if (!slots.length) break; out[slots.pop()!] = s; }
+      return out;
+    } finally { this.rng = keep; }
+  }
   /** any loot table by its path (till/rooted_dirt, harvest/sweet_berry_bush, ...) */
   table(id: string, c: LootCtx): ItemStack[] { return this.roll_(this.data.loot[short(id)] ?? null, c); }
   private roll_(table: any, c: LootCtx): ItemStack[] {

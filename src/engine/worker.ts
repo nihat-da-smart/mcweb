@@ -11,6 +11,10 @@ import { Decorator } from '../gen/decorate';
 import { WorldgenRandom, Xoroshiro } from '../gen/random';
 import { setShared, transferable } from '../shared/shared';
 import { initWasm } from '../gen/wasm/host';
+import { StructureSystem } from '../gen/struct/starts';
+import { StructurePlacer } from '../gen/struct/place';
+/** Block.hasDynamicShape */
+const DYNAMIC = new Set(['moving_piston', 'bamboo', 'scaffolding', 'powder_snow', 'pointed_dripstone', 'sulfur_spike']);
 
 let gen: TerrainGenerator, mesher: Mesher, zoom: BiomeZoom, deco: Decorator | null = null;
 const QMIN = MIN_Y >> 2;
@@ -52,7 +56,7 @@ self.onmessage = async (e: MessageEvent) => {
   try {
     if (m.type === 'init') {
       setShared(!!m.shared);
-      const [worldgen, blocksJ, statesJ, assets] = await Promise.all(['worldgen.json', 'blocks.json', 'states.json', 'assets.json'].map((f) => fetch(m.base + f).then((r) => r.json())));
+      const [worldgen, blocksJ, statesJ, assets, structsJ] = await Promise.all(['worldgen.json', 'blocks.json', 'states.json', 'assets.json', 'structures.json'].map((f) => fetch(m.base + f).then((r) => (r.ok ? r.json() : null)).catch(() => null)));
       const blocks = new Blocks(blocksJ), info = new StateInfo(statesJ), models = new StateModels(blocks, assets);
       const seed = BigInt(m.seed);
       // the noise loops run as WebAssembly where the browser has it (the same results, about three times as fast)
@@ -62,13 +66,21 @@ self.onmessage = async (e: MessageEvent) => {
       const tints = new Tints(blocks, gen.biomeNames, worldgen.biomes, m.grass, m.foliage, m.dry);
       mesher = new Mesher(blocks, info, models, tints);
       deco = new Decorator(worldgen, blocks, info, gen, seed);
+      // structures (data built by an older setup has none): their starts shape the terrain and their pieces are placed with the features
+      if (structsJ && m.structures !== false) {
+        const dynamic = new Uint8Array(blocks.stateBlock.length);
+        for (let s = 0; s < dynamic.length; s++) { const n = blocks.names[blocks.stateBlock[s]]; if (n.endsWith('shulker_box') || DYNAMIC.has(n)) dynamic[s] = 1; }
+        const sys = new StructureSystem(structsJ, worldgen.biomeTags, gen, blocks, info, seed, dynamic);
+        gen.beardifier = (cx, cz) => sys.beardifier(cx, cz);
+        deco.structures = new StructurePlacer(deco, sys);
+      }
       (self as any).postMessage({ type: 'ready', biomeNames: gen.biomeNames, wasm: fast, ms: ms() });
     } else if (m.type === 'gen') {
       const r = gen.generate(m.cx, m.cz);
       (self as any).postMessage({ type: 'gen', ms: ms(), cx: m.cx, cz: m.cz, blocks: r.blocks, biomes: r.biomes, post: r.post, wsWG: r.wsWG, ofWG: r.ofWG }, transferable([r.blocks.buffer, r.post.buffer, r.wsWG.buffer, r.ofWG.buffer]));
     } else if (m.type === 'deco') {
       const r = deco!.decorate(m.cx, m.cz, m.chunks, m.biomes, m.wsWG, m.ofWG);
-      (self as any).postMessage({ type: 'deco', ms: ms(), cx: m.cx, cz: m.cz, chunks: m.chunks, changed: r.changed, post: r.post, ticks: r.ticks }, transferable(m.chunks.map((c: Uint16Array) => c.buffer)));
+      (self as any).postMessage({ type: 'deco', ms: ms(), cx: m.cx, cz: m.cz, chunks: m.chunks, changed: r.changed, post: r.post, ticks: r.ticks, bes: r.bes, ents: r.ents }, transferable(m.chunks.map((c: Uint16Array) => c.buffer)));
     } else if (m.type === 'mesh') {
       const r = mesher.mesh(m.chunks, m.cx, m.cz, biomeGetter(m.cx, m.cz, m.biomes));
       (self as any).postMessage({ type: 'mesh', ms: ms(), cx: m.cx, cz: m.cz, rev: m.rev, solid: r.solid, solidCount: r.solidCount, trans: r.trans, transCount: r.transCount, light: r.sky, special: r.special }, [r.solid, r.trans, r.sky.buffer, r.special.buffer]);

@@ -7,6 +7,8 @@ import { TerrainGenerator, MIN_Y } from '../src/gen/chunkgen';
 import { Decorator } from '../src/gen/decorate';
 import { Blocks } from '../src/shared/blocks';
 import { StateInfo } from '../src/shared/stateinfo';
+import { StructureSystem } from '../src/gen/struct/starts';
+import { StructurePlacer } from '../src/gen/struct/place';
 const [dir, x0s, x1s, z0s, z1s, ...rest] = process.argv.slice(2);
 const x0 = +x0s, x1 = +x1s, z0 = +z0s, z1 = +z1s;
 const opt: Record<string, string> = {}; for (const a of rest) { const [k, v] = a.split('='); opt[k] = v ?? '1'; }
@@ -17,12 +19,20 @@ const blocks = new Blocks(JSON.parse(fs.readFileSync('public/blocks.json', 'utf8
 const info = new StateInfo(JSON.parse(fs.readFileSync('public/states.json', 'utf8')));
 const gen = new TerrainGenerator(data, blocks, 12345n);
 const deco = new Decorator(data, blocks, info, gen, 12345n);
+// structs=1: structures shape the terrain and are placed with the features (structures.json)
+if (process.argv.includes('structs=1')) {
+  const sj = JSON.parse(fs.readFileSync('public/structures.json', 'utf8')), dyn = new Uint8Array(blocks.stateBlock.length);
+  for (let s = 0; s < dyn.length; s++) if (blocks.names[blocks.stateBlock[s]].endsWith('shulker_box')) dyn[s] = 1;
+  const sys = new StructureSystem(sj, data.biomeTags, gen, blocks, info, 12345n, dyn);
+  gen.beardifier = (cx, cz) => sys.beardifier(cx, cz);
+  deco.structures = new StructurePlacer(deco, sys);
+}
 if (opt.ld) (globalThis as any).__ld = true;
 // isolated oracle chunks have no light data at all around them (see Rules.genLight)
 if (opt.iso || opt.isopos) deco.rules.genLight = +(opt.light ?? 15);
 const trace = opt.trace ? new Map<string, string>() : null; deco.L.trace = trace;
 if (opt.only) deco.only = new Set(opt.only.split(',').map((s) => (s.includes(':') ? s : 'minecraft:' + s)));
-const cache = '/tmp/tcache'; fs.mkdirSync(cache, { recursive: true });
+const cache = process.argv.includes('structs=1') ? '/tmp/tcache_s' : '/tmp/tcache'; fs.mkdirSync(cache, { recursive: true });
 interface C { blocks: Uint16Array; biomes: Uint8Array; wsWG: Int16Array; ofWG: Int16Array; }
 const chunks = new Map<string, C>();
 const t0 = Date.now();

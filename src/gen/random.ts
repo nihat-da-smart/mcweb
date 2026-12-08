@@ -129,6 +129,7 @@ export class WorldgenRandom extends BitRandom {
     const r = BigInt.asIntN(64, (BigInt(blockX) * xs + BigInt(blockZ) * zs) ^ seed); this.setSeed(r); return r;
   }
   setFeatureSeed(seed: bigint, index: number, step: number) { this.setSeed(BigInt.asIntN(64, seed + BigInt(index) + BigInt(10000 * step))); }
+  setLargeFeatureWithSalt(seed: bigint, x: number, z: number, salt: number) { this.setSeed(BigInt.asIntN(64, BigInt(x) * 341873128712n + BigInt(z) * 132897987541n + seed + BigInt(salt))); }
   setLargeFeatureSeed(seed: bigint, cx: number, cz: number) {
     this.setSeed(seed); const xs = this.nextLong(), zs = this.nextLong();
     this.setSeed(BigInt.asIntN(64, (BigInt(cx) * xs) ^ (BigInt(cz) * zs) ^ seed));

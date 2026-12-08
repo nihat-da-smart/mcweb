@@ -545,6 +545,8 @@ export class Game {
       sim.postProcess(now);
       if (c.gticks.length) sim.unpackTicks(Int32Array.from(c.gticks));
       c.lightMarks = later.length ? later : null;
+      // what structures placed: chests with their loot tables, the villagers and animals of a village
+      if (c.gen) { this.survival.blockEntities.fromStructure(c.gen.bes); this.mobs?.fromStructure(c.gen.ents); }
       // ChunkStatus.SPAWN: the animals a new chunk starts with
       this.mobs?.spawnForChunk(c.cx, c.cz, seed);
     };

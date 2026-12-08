@@ -21,6 +21,8 @@ export class Chunk {
   unsaved = false; urgent = false;
   /** generation leftovers that run when the chunk goes live: post-processing marks (x, y, z) and scheduled ticks */
   post: number[] = []; gticks: number[] = []; saved: Int32Array | null = null;
+  /** what structures left for the chunk to take on when it goes live: block entity data and entities */
+  gen: { bes: any[]; ents: any[] } | null = null;
   /** post-processing has run: the chunk takes part in the simulation */
   live = false;
   /** live chunks among this one and its eight neighbours; a chunk is meshed when all nine are (their post-processing can still change it) */
@@ -285,6 +287,7 @@ export class World {
       const post: Int32Array = m.post, ticks: Int32Array = m.ticks;
       for (let k = 0; k < post.length; k += 3) { const n = this.get(post[k] >> 4, post[k + 2] >> 4); if (n && !n.live) n.post.push(post[k], post[k + 1], post[k + 2]); }
       for (let k = 0; k < ticks.length; k += 5) { const n = this.get(ticks[k] >> 4, ticks[k + 2] >> 4); if (n && !n.live) n.gticks.push(ticks[k], ticks[k + 1], ticks[k + 2], ticks[k + 3], ticks[k + 4]); }
+      if ((m.bes && m.bes.length) || (m.ents && m.ents.length)) c.gen = { bes: [...(c.gen?.bes ?? []), ...(m.bes ?? [])], ents: [...(c.gen?.ents ?? []), ...(m.ents ?? [])] };
       this.cacheKey = -1;
       c.unsaved = true; this.setDecorated(c); this.stats.deco++;
     } else if (m.type === 'mesh') {
@@ -310,7 +313,7 @@ export class World {
     c.busy = false; this.touch();
     if (!s) { this.store.keys.delete(c.cx + ',' + c.cz); return; }
     c.blocks = rleDecode(s.rle, VOL); c.rt = null; c.biomes = s.biomes; c.wsWG = s.wsWG; c.ofWG = s.ofWG; c.stage = 1; this.stats.loaded++;
-    c.post = s.post ? Array.from(s.post) : []; c.gticks = s.gticks ? Array.from(s.gticks) : []; c.saved = s.ticks ?? null; c.lightMarks = null;
+    c.post = s.post ? Array.from(s.post) : []; c.gticks = s.gticks ? Array.from(s.gticks) : []; c.saved = s.ticks ?? null; c.lightMarks = null; c.gen = s.gen ?? null;
     this.setLive(c, !!s.live);
     if (s.stage === 2) this.setDecorated(c);
     this.cacheKey = -1;
@@ -437,7 +440,7 @@ export class World {
     for (let n = 0; n < (this.loading ? 48 : 6) && this.goLive.length; ) {
       const c = this.goLive.shift()!;
       if (c.live || c.stableN !== 9 || !c.blocks) continue;
-      this.onLive(c); this.setLive(c, true); c.post = []; c.gticks = []; c.saved = null; c.unsaved = true; n++; went = true;
+      this.onLive(c); this.setLive(c, true); c.post = []; c.gticks = []; c.saved = null; c.gen = null; c.unsaved = true; n++; went = true;
       if (performance.now() - t0 > most) break;
     }
     // a chunk that just went live can be meshed: no need to wait for the next frame
@@ -449,7 +452,7 @@ export class World {
   private packChunk(c: Chunk): { cx: number; cz: number; data: SavedChunk } {
     const data: SavedChunk = { stage: c.stage, rle: rleEncode(c.blocks!), biomes: c.biomes!, wsWG: c.wsWG!, ofWG: c.ofWG!, live: c.live };
     if (c.live) { const t = this.packTicks(c); if (t && t.length) data.ticks = t; }
-    else { if (c.post.length) data.post = Int32Array.from(c.post); if (c.gticks.length) data.gticks = Int32Array.from(c.gticks); }
+    else { if (c.post.length) data.post = Int32Array.from(c.post); if (c.gticks.length) data.gticks = Int32Array.from(c.gticks); if (c.gen) data.gen = c.gen; }
     const extra = this.packExtra(c); if (extra) data.extra = extra;
     c.unsaved = false;
     return { cx: c.cx, cz: c.cz, data };
@@ -571,7 +574,7 @@ export class World {
       if (c.stage === 2) this.unsetDecorated(c);
       if (c.hasMesh) { this.sink.drop(c); c.hasMesh = false; }
       c.blocks = null; c.rt = null; c.biomes = null; c.wsWG = null; c.ofWG = null; c.light = null; c.stage = 0; c.meshRev = 0;
-      c.post = []; c.gticks = []; this.setLive(c, false); c.saved = null; c.lightMarks = null;
+      c.post = []; c.gticks = []; c.gen = null; this.setLive(c, false); c.saved = null; c.lightMarks = null;
       if (c.decoN === 0 && c.stableN === 0 && c.liveN === 0) this.chunks.delete(k);
     }
     this.cacheKey = -1;

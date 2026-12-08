@@ -4,6 +4,8 @@ export interface SavedChunk {
   stage: number; rle: Uint16Array; biomes: Uint8Array; wsWG: Int16Array; ofWG: Int16Array;
   /** post-processing marks (x, y, z) and generation ticks (x, y, z, delay * 2 + fluid, type) that have not run yet */
   post?: Int32Array; gticks?: Int32Array;
+  /** block entity data and entities that structures left for the chunk (until it goes live) */
+  gen?: { bes: any[]; ents: any[] };
   /** the chunk went through post-processing; ticks = scheduled ticks that were pending when it was saved */
   live?: boolean; ticks?: Int32Array;
   /** block entities of the chunk (plain data) */

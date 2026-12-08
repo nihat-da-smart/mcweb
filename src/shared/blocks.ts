@@ -28,7 +28,14 @@ export class Blocks {
     return s;
   }
   parse(def: StateDef): number {
-    if (typeof def === 'string') return this.id(def);
+    if (typeof def === 'string') {
+      // "name[key=value,...]" (BlockStateParser without block entity data)
+      const i = def.indexOf('[');
+      if (i < 0) return this.id(def);
+      const props: Record<string, string> = {};
+      for (const kv of def.slice(i + 1, def.lastIndexOf(']')).split(',')) { const e = kv.indexOf('='); if (e > 0) props[kv.slice(0, e).trim()] = kv.slice(e + 1).trim(); }
+      return this.id(def.slice(0, i), props);
+    }
     return this.id((def.id ?? def.Name)!, def.properties ?? def.Properties);
   }
   name(state: number): string { return this.names[this.stateBlock[state]]; }

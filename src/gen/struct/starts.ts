@@ -1,0 +1,251 @@
+// Where structures start and what they reach: the structure sets with their placements (StructurePlacement), the
+// starts of a chunk (ChunkGenerator.createStructures), the starts that reach a chunk (createReferences) and the
+// terrain shaping around them during noise generation (Beardifier).
+import type { Blocks } from '../../shared/blocks';
+import type { StateInfo } from '../../shared/stateinfo';
+import type { TerrainGenerator } from '../chunkgen';
+import type { Sampler, SamplerContext, Volume } from '../density';
+import { LegacyRandom, WorldgenRandom } from '../random';
+import { sampleHeight } from '../providers';
+import { BB, Template, makeElem, addPieces, EMPTY, type Elem, type JigsawWorld, type Piece, type Pool, type JigsawConfig } from './jigsaw';
+
+export interface StructuresJson { sets: Record<string, any>; structures: Record<string, any>; pools: Record<string, any>; processors: Record<string, any>; templates: Record<string, any> }
+/** GenerationStep.Decoration */
+export const STEPS = ['raw_generation', 'lakes', 'local_modifications', 'underground_structures', 'surface_structures', 'strongholds', 'underground_ores', 'underground_decoration', 'fluid_springs', 'vegetal_decoration', 'top_layer_modification'];
+export interface Start { id: string; adaptation: string; pieces: Piece[]; box: BB; cx: number; cz: number }
+
+const floorDiv = (a: number, b: number) => Math.floor(a / b);
+const ns = (id: string) => (id.includes(':') ? id : 'minecraft:' + id);
+
+interface SetDef { id: string; p: any; structures: { id: string; weight: number }[] }
+
+export class StructureSystem implements JigsawWorld {
+  minY = -64; maxY = 319;
+  private templates = new Map<string, Template | null>();
+  private pools = new Map<string, Pool | null>();
+  private sets: SetDef[];
+  private setById = new Map<string, SetDef>();
+  private startCache = new Map<number, Start[]>();
+  private refCache = new Map<number, Start[]>();
+  private biomeOk = new Map<string, Uint8Array>();
+  /** the structures of every generation step, in registry order (ChunkGenerator.applyBiomeDecoration) */
+  readonly byStep: string[][];
+  constructor(readonly data: StructuresJson, private biomeTags: Record<string, string[]>, private gen: TerrainGenerator, private blocks: Blocks, private info: StateInfo, private seed: bigint, private dynamic: Uint8Array) {
+    this.minY = -64; this.maxY = this.minY + 384 - 1;
+    // ChunkGeneratorStructureState.createForNormal: the sets with a structure that can find its biome in this dimension
+    this.sets = Object.entries(data.sets).map(([id, s]) => ({ id, p: s.placement, structures: (s.structures as any[]).map((e) => ({ id: ns(e.structure), weight: e.weight ?? 1 })) }))
+      .filter((s) => s.structures.some((e) => this.biomesOf(e.id).some((v) => v)));
+    for (const s of this.sets) this.setById.set(s.id, s);
+    this.byStep = STEPS.map((st) => Object.keys(data.structures).filter((k) => String(data.structures[k].step) === st));
+  }
+  // ---------------- JigsawWorld
+  template(id: string): Template | null {
+    let t = this.templates.get(id);
+    if (t === undefined) { const j = this.data.templates[id]; t = j ? new Template(j, this.blocks, this.info, this.dynamic) : null; this.templates.set(id, t); }
+    return t;
+  }
+  pool(id: string): Pool | null {
+    let p = this.pools.get(id);
+    if (p === undefined) {
+      const j = this.data.pools[id];
+      if (!j) p = null;
+      else {
+        const templates: Elem[] = [];
+        for (const e of j.elements as any[]) { const el = makeElem(e.element); for (let i = 0; i < (e.weight ?? 1); i++) templates.push(el); }
+        p = { templates, fallback: ns(j.fallback ?? 'minecraft:empty'), maxSize: -2147483648 };
+      }
+      this.pools.set(id, p);
+    }
+    return p;
+  }
+  private heights = new Map<number, number>();
+  firstFree(x: number, z: number, oceanFloor = false): number {
+    const k = ((x + 30000000) * 60000001 + (z + 30000000)) * 2 + (oceanFloor ? 1 : 0);
+    let h = this.heights.get(k);
+    if (h === undefined) { h = this.gen.baseHeight(x, z, oceanFloor); if (this.heights.size > 20000) this.heights.clear(); this.heights.set(k, h); }
+    return h;
+  }
+  // ---------------- biomes
+  /** a structure's biomes as a flag per biome of the generator */
+  private biomesOf(id: string): Uint8Array {
+    let m = this.biomeOk.get(id);
+    if (!m) {
+      const def = this.data.structures[id], names = this.gen.biomeNames; m = new Uint8Array(names.length);
+      const list: string[] = !def ? [] : typeof def.biomes === 'string' ? (def.biomes.startsWith('#') ? this.biomeTags[ns(def.biomes.slice(1))] ?? [] : [def.biomes]) : def.biomes ?? [];
+      for (const b of list) { const i = names.indexOf(ns(b)); if (i >= 0) m[i] = 1; }
+      this.biomeOk.set(id, m);
+    }
+    return m;
+  }
+  // ---------------- placement
+  /** StructurePlacement.isStructureChunk */
+  private isStructureChunk(s: SetDef, cx: number, cz: number): boolean {
+    const p = s.p, type = String(p.type).replace('minecraft:', '');
+    if (type !== 'random_spread') return false;
+    const spacing = p.spacing, separation = p.separation, salt = p.salt, gx = floorDiv(cx, spacing), gz = floorDiv(cz, spacing);
+    const r = new WorldgenRandom(new LegacyRandom(0n)); r.setLargeFeatureWithSalt(this.seed, gx, gz, salt);
+    const lim = spacing - separation, tri = p.spread_type === 'triangular';
+    const ox = tri ? Math.trunc((r.nextIntB(lim) + r.nextIntB(lim)) / 2) : r.nextIntB(lim), oz = tri ? Math.trunc((r.nextIntB(lim) + r.nextIntB(lim)) / 2) : r.nextIntB(lim);
+    if (gx * spacing + ox !== cx || gz * spacing + oz !== cz) return false;
+    // applyAdditionalChunkRestrictions: the frequency, reduced in one of four ways
+    const freq = Math.fround(p.frequency ?? 1);
+    if (freq < 1) {
+      const m = String(p.frequency_reduction_method ?? 'default'), q = new WorldgenRandom(new LegacyRandom(0n));
+      let ok: boolean;
+      if (m === 'legacy_type_1') { q.setSeed(BigInt(cx >> 4) ^ (BigInt(cz >> 4) << 4n) ^ this.seed); q.nextInt(); ok = q.nextIntB(Math.trunc(1 / freq)) === 0; }
+      else if (m === 'legacy_type_2') { q.setLargeFeatureWithSalt(this.seed, cx, cz, 10387320); ok = q.nextFloat() < freq; }
+      else if (m === 'legacy_type_3') { q.setLargeFeatureSeed(this.seed, cx, cz); ok = q.nextDouble() < freq; }
+      else { q.setLargeFeatureWithSalt(this.seed, salt, cx, cz); ok = q.nextFloat() < freq; }
+      if (!ok) return false;
+    }
+    // ExclusionZone: no other set's placement chunk within the range
+    if (p.exclusion_zone) {
+      const other = this.setById.get(ns(p.exclusion_zone.other_set)), n = p.exclusion_zone.chunk_count;
+      if (other) for (let x = cx - n; x <= cx + n; x++) for (let z = cz - n; z <= cz + n; z++) if (this.isStructureChunk(other, x, z)) return false;
+    }
+    return true;
+  }
+  /** ChunkGenerator.createStructures: the structures that start in a chunk */
+  startsAt(cx: number, cz: number): Start[] {
+    const k = (cx + 2000000) * 4000001 + (cz + 2000000);
+    let l = this.startCache.get(k); if (l) return l;
+    l = [];
+    for (const s of this.sets) {
+      if (!this.isStructureChunk(s, cx, cz)) continue;
+      if (s.structures.length === 1) { const st = this.generate(s.structures[0].id, cx, cz); if (st) l.push(st); continue; }
+      // a weighted pick, then the others until one works
+      const options = s.structures.slice(), r = new WorldgenRandom(new LegacyRandom(0n)); r.setLargeFeatureSeed(this.seed, cx, cz);
+      let total = 0; for (const o of options) total += o.weight;
+      while (options.length) {
+        let choice = r.nextIntB(total), sel = 0;
+        for (const o of options) { choice -= o.weight; if (choice < 0) break; sel++; }
+        const o = options[sel], st = this.generate(o.id, cx, cz);
+        if (st) { l.push(st); break; }
+        options.splice(sel, 1); total -= o.weight;
+      }
+    }
+    if (this.startCache.size > 50000) this.startCache.clear();
+    this.startCache.set(k, l);
+    return l;
+  }
+  /** Structure.generate for the structure types there are: the start, or null */
+  private generate(id: string, cx: number, cz: number): Start | null {
+    const def = this.data.structures[id]; if (!def) return null;
+    const type = String(def.type).replace('minecraft:', ''), ok = this.biomesOf(id);
+    const biome = (x: number, y: number, z: number) => ok[this.gen.uncachedBiome(x >> 2, y >> 2, z >> 2)] === 1;
+    let pieces: Piece[] | null = null;
+    if (type === 'jigsaw') {
+      const r = new WorldgenRandom(new LegacyRandom(0n)); r.setLargeFeatureSeed(this.seed, cx, cz);
+      const y = sampleHeight(def.start_height, r, { minY: this.minY, height: 384, seaLevel: 63 });
+      const md = def.max_distance_from_center, pad = def.dimension_padding;
+      const c: JigsawConfig = {
+        startPool: ns(def.start_pool), startJigsaw: def.start_jigsaw_name ? ns(def.start_jigsaw_name) : null, maxDepth: def.size, expansionHack: !!def.use_expansion_hack,
+        heightmap: def.project_start_to_heightmap ?? null, maxH: typeof md === 'number' ? md : md.horizontal, maxV: typeof md === 'number' ? md : md.vertical ?? 384,
+        padBottom: typeof pad === 'number' ? pad : pad?.bottom ?? 0, padTop: typeof pad === 'number' ? pad : pad?.top ?? 0, liquid: def.liquid_settings ?? 'apply_waterlogging',
+        // Structure.GenerationContext.couldStructureExistInColumn
+        couldExist: (x, z) => { for (let qy = this.minY >> 2; qy <= this.maxY >> 2; qy++) if (ok[this.gen.uncachedBiome(x >> 2, qy, z >> 2)] === 1) return true; return false; },
+      };
+      const stub = addPieces(this, r, c, cx << 4, y, cz << 4);
+      if (!stub || !biome(stub.x, stub.y, stub.z)) return null;
+      pieces = stub.build();
+    }
+    if (!pieces || !pieces.length) return null;
+    const box = pieces[0].box.copy(); for (const p of pieces) box.encapsulateBox(p.box);
+    const adaptation = String(def.terrain_adaptation ?? 'none');
+    // Structure.adjustBoundingBox
+    return { id, adaptation, pieces, box: adaptation !== 'none' ? box.inflated(12) : box, cx, cz };
+  }
+  /** the starts within eight chunks whose box reaches over this chunk (StructureManager.startsForStructure) */
+  referencing(cx: number, cz: number): Start[] {
+    const k = (cx + 2000000) * 4000001 + (cz + 2000000);
+    let l = this.refCache.get(k); if (l) return l;
+    l = [];
+    const x0 = cx << 4, z0 = cz << 4;
+    for (let sx = cx - 8; sx <= cx + 8; sx++) for (let sz = cz - 8; sz <= cz + 8; sz++) for (const st of this.startsAt(sx, sz)) if (st.box.intersectsXZ(x0, z0, x0 + 15, z0 + 15)) l.push(st);
+    if (this.refCache.size > 20000) this.refCache.clear();
+    this.refCache.set(k, l);
+    return l;
+  }
+  /** Beardifier.forStructuresInChunk: the shaping of the terrain around the pieces near a chunk, or null */
+  beardifier(cx: number, cz: number): Sampler | null {
+    const starts = this.referencing(cx, cz).filter((s) => s.adaptation !== 'none');
+    if (!starts.length) return null;
+    const x0 = cx << 4, z0 = cz << 4, rigids: [BB, number, number][] = [], junctions: number[] = [];
+    let any: BB | null = null;
+    const include = (b: BB) => { any = any ? any.encapsulateBox(b) : b.copy(); };
+    for (const st of starts) {
+      const adj = ADAPT[st.adaptation] ?? 0;
+      for (const p of st.pieces) {
+        if (!p.box.intersectsXZ(x0 - 12, z0 - 12, x0 + 15 + 12, z0 + 15 + 12)) continue;
+        if (p.elem.projection === 'rigid') { rigids.push([p.box, adj, p.ground]); include(p.box); }
+        for (const j of p.junctions) {
+          if (j.x > x0 - 12 && j.z > z0 - 12 && j.x < x0 + 15 + 12 && j.z < z0 + 15 + 12) { junctions.push(j.x, j.groundY, j.z); include(new BB(j.x, j.groundY, j.z, j.x, j.groundY, j.z)); }
+        }
+      }
+    }
+    if (!any) return null;
+    return new Beard(rigids, junctions, (any as BB).inflated(24));
+  }
+}
+
+// ---------------------------------------------------------------- Beardifier
+/** TerrainAdjustment */
+const NONE = 0, BURY = 1, BEARD_THIN = 2, BEARD_BOX = 3, ENCAPSULATE = 4;
+const ADAPT: Record<string, number> = { none: NONE, bury: BURY, beard_thin: BEARD_THIN, beard_box: BEARD_BOX, encapsulate: ENCAPSULATE };
+const fr = Math.fround;
+const KERNEL = new Float32Array(13824);
+for (let zi = 0; zi < 24; zi++) for (let xi = 0; xi < 24; xi++) for (let yi = 0; yi < 24; yi++) {
+  const dx = xi - 12, dy = yi - 12 + 0.5, dz = zi - 12;
+  KERNEL[zi * 576 + xi * 24 + yi] = Math.pow(Math.E, -(dx * dx + dy * dy + dz * dz) / 16.0);
+}
+const F64 = new Float64Array(1), U32 = new Uint32Array(F64.buffer);
+/** Mth.fastInvSqrt (doubles, the bits of the value halved and taken from a magic constant) */
+function fastInvSqrt(x: number): number {
+  const xhalf = 0.5 * x; F64[0] = x;
+  const lo = U32[0], hi = U32[1], shLo = ((lo >>> 1) | ((hi & 1) << 31)) >>> 0, shHi = hi >> 1;
+  let rLo = 0xC7B537AA - shLo, borrow = 0; if (rLo < 0) { rLo += 4294967296; borrow = 1; }
+  U32[0] = rLo; U32[1] = (0x5FE6EB50 - shHi - borrow) >>> 0;
+  const y = F64[0];
+  return y * (1.5 - xhalf * y * y);
+}
+function buryContribution(dx: number, dy: number, dz: number): number {
+  const d = fr(fr(fr(dx * dx) + fr(dy * dy)) + fr(dz * dz));
+  return d >= 36 ? 0 : fr(1 - fr(fr(Math.sqrt(d)) / 6));
+}
+function beardContribution(dx: number, dy: number, dz: number, yToGround: number): number {
+  const xi = dx + 12, yi = dy + 12, zi = dz + 12;
+  if (xi < 0 || xi >= 24 || yi < 0 || yi >= 24 || zi < 0 || zi >= 24) return 0;
+  const dyo = fr(yToGround + 0.5), d = fr(fr(fr(dx * dx) + fr(dyo * dyo)) + fr(dz * dz));
+  const value = fr(fr(-dyo * fr(fastInvSqrt(fr(d / 2)))) / 2);
+  return fr(value * KERNEL[zi * 576 + xi * 24 + yi]);
+}
+class Beard implements Sampler {
+  constructor(private rigids: [BB, number, number][], private junctions: number[], private box: BB) {}
+  private at(x: number, y: number, z: number): number {
+    let v = 0;
+    for (const [b, adj, ground] of this.rigids) {
+      const dx = Math.max(0, Math.max(b.x0 - x, x - b.x1)), dz = Math.max(0, Math.max(b.z0 - z, z - b.z1));
+      const groundY = b.y0 + ground, dyToGround = y - groundY;
+      const dy = adj === BURY || adj === BEARD_THIN ? dyToGround : adj === BEARD_BOX ? Math.max(0, Math.max(groundY - y, y - b.y1)) : adj === ENCAPSULATE ? Math.max(0, Math.max(b.y0 - y, y - b.y1)) : 0;
+      const c = adj === BURY ? buryContribution(dx, fr(dy / 2), dz) : adj === BEARD_THIN || adj === BEARD_BOX ? fr(beardContribution(dx, dy, dz, dyToGround) * fr(0.8)) : adj === ENCAPSULATE ? fr(buryContribution(fr(dx / 2), fr(dy / 2), fr(dz / 2)) * fr(0.8)) : 0;
+      v = fr(v + c);
+    }
+    const j = this.junctions;
+    for (let i = 0; i < j.length; i += 3) { const dx = x - j[i], dy = y - j[i + 1], dz = z - j[i + 2]; v = fr(v + fr(beardContribution(dx, dy, dz, dy) * fr(0.4))); }
+    return v;
+  }
+  sampleValue(_c: SamplerContext, x: number, y: number, z: number): number { return this.box.inside(x, y, z) ? this.at(x, y, z) : 0; }
+  sampleVolume(_c: SamplerContext, out: Float32Array, vol: Volume): void {
+    out.fill(0);
+    const b = this.box;
+    if (b.x1 < vol.minX || b.x0 > vol.maxX() || b.y1 < vol.minY || b.y0 > vol.maxY() || b.z1 < vol.minZ || b.z0 > vol.maxZ()) return;
+    const minX = floorDiv(Math.max(0, b.x0 - vol.minX), vol.stepX), minY = floorDiv(Math.max(0, b.y0 - vol.minY), vol.stepY), minZ = floorDiv(Math.max(0, b.z0 - vol.minZ), vol.stepZ);
+    const maxX = Math.min(vol.sizeX - 1, floorDiv(b.x1 - vol.minX, vol.stepX)), maxY = Math.min(vol.sizeY - 1, floorDiv(b.y1 - vol.minY, vol.stepY)), maxZ = Math.min(vol.sizeZ - 1, floorDiv(b.z1 - vol.minZ, vol.stepZ));
+    for (let z = minZ; z <= maxZ; z++) { const bz = vol.blockZ(z);
+      for (let x = minX; x <= maxX; x++) { const bx = vol.blockX(x);
+        for (let y = minY; y <= maxY; y++) out[vol.index(x, y, z)] = this.at(bx, vol.blockY(y), bz);
+      }
+    }
+  }
+}
+void EMPTY;
