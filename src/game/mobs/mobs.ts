@@ -34,7 +34,7 @@ export interface Blast {
 }
 export class Mobs {
   list: Mob[] = []; defs: Record<string, MobDef>; world: MobWorld;
-  private player: PlayerRef = { x: 0, y: 0, z: 0, eyeY: 0, width: 0.6, height: 1.8, yaw: 0, pitch: 0, alive: true, creative: false, sneaking: false, held: null, offhand: null, isPlayer: true, head: null , lastHurtBy: null, lastHurtByStamp: 0, lastHurt: null, lastHurtStamp: 0, moveX: 0, moveZ: 0, sleeping: false, sleepTimer: 0, flying: false, inWater: false };
+  readonly player: PlayerRef = { x: 0, y: 0, z: 0, eyeY: 0, width: 0.6, height: 1.8, yaw: 0, pitch: 0, alive: true, creative: false, sneaking: false, held: null, offhand: null, isPlayer: true, head: null , lastHurtBy: null, lastHurtByStamp: 0, lastHurt: null, lastHurtStamp: 0, moveX: 0, moveZ: 0, sleeping: false, sleepTimer: 0, flying: false, inWater: false };
   private noLeaves: Uint8Array; private spawnable: Uint8Array; private coldBiomes: Set<string>; private warmBiomes: Set<string>;
   /** TrackingEmitter: particles that keep coming from a mob for a few ticks */
   private emitters: { mob: Mob; kind: string; life: number }[] = [];
@@ -58,7 +58,7 @@ export class Mobs {
       get player() { return self.player; }, get mobs() { return self.list; }, itemData: g.itemData,
       sound: (name, x, y, z, volume, pitch) => { if (name) g.sounds.play(name, volume, pitch, [x, y, z]); },
       inTag: (item, tag) => !!item && sv().items.inTag(item, tag),
-      loot: (table, mob) => sv().loot.table(table, { state: 0, x: Math.floor(mob.x), y: Math.floor(mob.y), z: Math.floor(mob.z), tool: sv().inv.held, entity: true, byPlayer: mob.killedByPlayer, killer: mob.killer ? (mob.killer.isPlayer ? 'player' : (mob.killer as Mob).def.type) : null, mob: { type: mob.def.type, onFire: mob.fireTicks > 0, baby: mob.baby, sheared: !!mob.data.sheared, size: mob.data.size, components: self.components(mob) } }),
+      loot: (table, mob) => sv().loot.table(table, { state: 0, x: Math.floor(mob.x), y: Math.floor(mob.y), z: Math.floor(mob.z), tool: sv().inv.held, entity: true, byPlayer: mob.killedByPlayer, attacker: mob.killer?.isPlayer ? (id) => sv().ench.level(sv().inv.held, id) : undefined, killer: mob.killer ? (mob.killer.isPlayer ? 'player' : (mob.killer as Mob).def.type) : null, mob: { type: mob.def.type, onFire: mob.fireTicks > 0, baby: mob.baby, sheared: !!mob.data.sheared, size: mob.data.size, components: self.components(mob) } }),
       spawnItem: (x, y, z, stack) => { sv().entities.spawn(x, y, z, stack); },
       giveXp: (n, x, y, z, single) => { if (single) sv().orbs.spawn(x, y, z, n); else sv().orbs.award(x, y, z, n); },
       particle: (kind, x, y, z, vx, vy, vz, rgb) => g.effects.spawn(kind, x, y, z, vx, vy, vz, rgb),
@@ -584,15 +584,27 @@ export class Mobs {
    * Player.attack: the attack damage attribute scaled by how far the swing has recharged; a full swing knocks back when
    * sprinting, is critical when falling, and sweeps with a sword when standing on the ground.
    */
+  /** the post_attack effects of the weapon in the player's hand on a mob it hit (fire aspect sets it alight) */
+  private postAttack(held: ItemStack | null | undefined, m: Mob) {
+    const sv = this.game.survival;
+    sv.ench.postAttack(held, 'mainhand', 'attacker', { damage: 'player', direct: true, entity: m.def.type, attacker: 'player', tool: held ?? null }, sv.erand, (affected, e, l) => {
+      if (affected !== 'victim' || !m.alive) return;
+      const t = String(e.type).replace(/^minecraft:/, '');
+      if (t === 'ignite') m.fireTicks = Math.max(m.fireTicks, Math.floor(sv.ench.value(e.duration, l) * 20));
+    });
+  }
   attack(m: Mob) {
     const g = this.game, p = g.player, sv = g.survival, held = sv.inv.items[sv.inv.selected];
     let dmg = sv.attribute('attack_damage', 1);
     // getAttackStrengthScale(0.5): the swing recharges over 20 / attack speed ticks
     const scale = sv.attackStrengthScale(0.5);
+    // getEnchantedDamage: what the weapon's enchantments add (sharpness, smite against the undead...), scaled by the charge
+    const ectx = (o: Mob) => ({ damage: 'player', direct: true, entity: o.def.type, attacker: 'player', tool: held, onFire: o.fireTicks > 0 });
+    const magic = scale * (sv.ench.modify(held, 'damage', dmg, ectx(m), sv.erand) - dmg);
     dmg *= 0.2 + scale * scale * 0.8;
     // Player.onAttack
     sv.attackTicker = 0;
-    if (!(dmg > 0)) return;
+    if (!(dmg > 0 || magic > 0)) return;
     const full = scale > 0.9, sprintHit = p.sprinting && full, at: [number, number, number] = [p.x, p.y, p.z];
     if (sprintHit) g.sounds.play('entity.player.attack.knockback', 1, 1, at);
     // canCriticalAttack: falling, off the ground, not in water, not sprinting
@@ -602,26 +614,33 @@ export class Mobs {
     const mx = p.x - p.ox, mz = p.z - p.oz, maxSpeed = 0.1 * 2.5;
     const sweep = full && !crit && !sprintHit && p.onGround && mx * mx + mz * mz < maxSpeed * maxSpeed && !!held && sv.items.inTag(held.id, 'swords');
     const before = m.health, yr = (p.yaw * Math.PI) / 180, sin = Math.sin(yr), cos = Math.cos(yr), src: HurtSource = { by: this.player, x: p.x, y: p.y, z: p.z };
-    if (!m.hurt('player', dmg, src)) { g.sounds.play('entity.player.attack.nodamage', 1, 1, at); return; }
+    if (!m.hurt('player', dmg + magic, src)) { g.sounds.play('entity.player.attack.nodamage', 1, 1, at); return; }
     // LivingEntity.setLastHurtMob: tame animals take up the fight
     sv.lastHurtMob = m; sv.lastHurtMobStamp = g.gameTime;
-    // causeExtraKnockback: a sprinting hit throws the victim where the player faces, and takes the sprint out of the player
-    if (sprintHit) { m.knockback(0.5, sin, -cos); p.vx *= 0.6; p.vz *= 0.6; p.sprinting = false; }
+    // causeExtraKnockback: the knockback of the weapon (attribute and enchantment, halved) and half a block for a sprinting hit
+    // throw the victim where the player faces, and take the sprint out of the player
+    const kb = sv.ench.modify(held, 'knockback', sv.attribute('attack_knockback', 0), ectx(m), sv.erand) / 2 + (sprintHit ? 0.5 : 0);
+    if (kb > 0) { m.knockback(kb, sin, -cos); p.vx *= 0.6; p.vz *= 0.6; p.sprinting = false; }
     if (sweep) {
       // doSweepAttack: everything alive within a block of the victim and three blocks of the player takes a point of damage
       g.sounds.play('entity.player.attack.sweep', 1, 1, at);
-      const mb = m.box(), q = [mb[0] - 1, mb[1] - 0.25, mb[2] - 1, mb[3] + 1, mb[4] + 0.25, mb[5] + 1], sweepDmg = 1 * scale;
+      const mb = m.box(), q = [mb[0] - 1, mb[1] - 0.25, mb[2] - 1, mb[3] + 1, mb[4] + 0.25, mb[5] + 1], sweepBase = 1 + sv.attribute('sweeping_damage_ratio', 0) * dmg;
       for (const o of this.list) {
         if (o === m || !o.alive) continue;
         const ob = o.box(); if (!(q[0] < ob[3] && q[3] > ob[0] && q[1] < ob[4] && q[4] > ob[1] && q[2] < ob[5] && q[5] > ob[2])) continue;
         if (o.distSq(p.x, p.y, p.z) >= 9) continue;
-        if (o.hurt('player', sweepDmg, src)) o.knockback(0.4, sin, -cos);
+        const sweepDmg = sv.ench.modify(held, 'damage', sweepBase, ectx(o), sv.erand) * scale;
+        if (o.hurt('player', sweepDmg, src)) { o.knockback(0.4, sin, -cos); this.postAttack(held, o); }
       }
       this.world.particle('sweep_attack', p.x - sin, p.y + p.height * 0.5, p.z + cos, 0, 0, 0);
     }
     // attackVisualEffects
     if (crit) { g.sounds.play('entity.player.attack.crit', 1, 1, at); this.emitters.push({ mob: m, kind: 'crit', life: 0 }); }
     if (!crit && !sweep) g.sounds.play(full ? 'entity.player.attack.strong' : 'entity.player.attack.weak', 1, 1, at);
+    // magicCrit: the sparkles of an enchanted blow
+    if (magic > 0) this.emitters.push({ mob: m, kind: 'enchanted_hit', life: 0 });
+    // EnchantmentHelper.doPostAttackEffectsWithItemSource: fire aspect and the like
+    this.postAttack(held, m);
     // weapons wear (ItemStack.postHurtEnemy)
     const weapon = held ? g.itemData.get(held.id, 'weapon') : null;
     if (weapon && !sv.creative) sv.damageSlot(sv.inv.selected, weapon.item_damage_per_attack ?? 1);

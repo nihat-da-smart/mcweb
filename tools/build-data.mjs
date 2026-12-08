@@ -67,6 +67,27 @@ for (const n in rawEntityTags) resolveEntity(n);
 // jukebox songs: the sound, how long it plays and what a comparator reads from the jukebox
 const jukeboxSongs = {};
 for (const n of files('jukebox_song')) { const j = read(path.join(root, 'jukebox_song', n + '.json')); jukeboxSongs[n] = { sound: short(typeof j.sound_event === 'string' ? j.sound_event : j.sound_event?.sound_id ?? ''), length: j.length_in_seconds ?? 0, comparator: j.comparator_output ?? 0, name: j.description?.translate ?? '' }; }
-const out = { itemTags, entityTags, loot, predicates, recipes, transformers, numbers, jukeboxSongs };
+// enchantments (the definitions with their effects) and the enchantment and damage type tags, flattened
+const enchantments = {};
+for (const n of files('enchantment')) enchantments[n] = read(path.join(root, 'enchantment', n + '.json'));
+const flatTags = (dir) => {
+  const raw = {}, out = {};
+  for (const n of files(dir)) raw[n] = read(path.join(root, dir, n + '.json')).values;
+  const res = (n, seen = new Set()) => {
+    if (out[n]) return out[n];
+    const list = [];
+    if (seen.has(n)) return list; seen.add(n);
+    for (const v of raw[n] ?? []) {
+      const id = typeof v === 'string' ? v : v.id;
+      if (id.startsWith('#')) { for (const x of res(short(id.slice(1)), seen)) if (!list.includes(x)) list.push(x); }
+      else if (!list.includes(short(id))) list.push(short(id));
+    }
+    return (out[n] = list);
+  };
+  for (const n in raw) res(n);
+  return out;
+};
+const enchantmentTags = flatTags('tags/enchantment'), damageTags = flatTags('tags/damage_type');
+const out = { itemTags, entityTags, loot, predicates, recipes, transformers, numbers, jukeboxSongs, enchantments, enchantmentTags, damageTags };
 fs.writeFileSync(path.join(pub, 'gamedata.json'), JSON.stringify(out));
 console.log(`gamedata: ${Object.keys(itemTags).length} item tags, ${Object.keys(loot).length} loot tables, ${Object.keys(transformers).length} block transformers, ${Object.keys(predicates).length} predicates, ${Object.keys(recipes).length} recipes, ${(fs.statSync(path.join(pub, 'gamedata.json')).size / 1024).toFixed(0)} KB`);

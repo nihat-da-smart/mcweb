@@ -43,7 +43,7 @@ import { Hud } from '../ui/hud';
 import { TitleScreen, PauseScreen, LoadingScreen, DeathScreen } from '../ui/screens';
 import { CreativeScreen } from '../ui/creative';
 import { ChatScreen } from '../ui/chatscreen';
-import { InventoryScreen, CraftingScreen, ChestScreen, FurnaceScreen, DispenserScreen, HopperScreen } from '../ui/containers';
+import { InventoryScreen, CraftingScreen, ChestScreen, FurnaceScreen, DispenserScreen, HopperScreen, EnchantmentScreen } from '../ui/containers';
 import { ChestMenu, FurnaceMenu, DispenserMenu, HopperMenu } from '../game/menu';
 import type { Screen } from '../ui/ui';
 import { ModelSet, CULL, OV_WHITE } from './geom';
@@ -58,6 +58,7 @@ import { MobRenderer, drawShadow } from './mobrender';
 import { Avatar } from './avatar';
 import { Survival, type GameMode } from '../game/survival';
 import { Entities } from '../game/entities';
+import { EnchantmentMenu, BOOKSHELF_OFFSETS } from '../game/enchantmenu';
 import { orbIcon } from '../game/xporbs';
 import { ItemUse } from '../game/itemuse';
 import type { ItemStack } from '../game/items';
@@ -162,6 +163,8 @@ export class Game {
   avatar = new Avatar(); hand!: Hand; itemData!: ItemData; randomTicks!: RandomTicks; trees!: Trees; mobs!: Mobs; projectiles!: Projectiles; mobRenderer!: MobRenderer; entityModels!: ModelSet; special!: SpecialBlocks;
   /** game rule randomTickSpeed and the simulation distance in chunks */
   randomTickSpeed = 3; simulationDistance = 12;
+  /** the block tags of the enchanting table's bookshelves */
+  private enchProvider: Uint8Array | null = null; private enchTransmit: Uint8Array | null = null;
   private motion!: Uint8Array; private grass!: Uint8ClampedArray; private foliage!: Uint8ClampedArray; private dry!: Uint8ClampedArray;
   private orbit = 0; private canvas!: HTMLCanvasElement; private wantLock = false;
   worldSpawn: [number, number, number] | null = null;
@@ -255,6 +258,7 @@ export class Game {
     this.sleep = new Sleep(this);
     this.player.effect = (id) => this.survival.effects.amp(id);
     this.player.effectSpeed = () => this.survival.effects.speedFactor();
+    this.player.attribute = (t, b) => this.survival.attribute(t, b);
     this.player.onStep = (st) => {
       const p = this.player;
       if (st < 0) { this.sounds.play('entity.player.swim', 0.35, 1 + (Math.random() - Math.random()) * 0.4, [p.x, p.y, p.z]); return; }
@@ -643,6 +647,19 @@ export class Game {
     const sv = this.survival, bes = sv.blockEntities, b = this.blocks, name = b.name(state), a = this.uiAssets, is = (c: string) => this.info.isA(name, c);
     let screen: Screen | null = null;
     if (is('CraftingTableBlock')) screen = new CraftingScreen(this);
+    else if (is('EnchantingTableBlock')) {
+      // EnchantingTableBlock.isValidBookShelf: a bookshelf two blocks out with nothing solid between it and the table
+      const tags = this.worldgen.blockTags, prov = (this.enchProvider ??= b.stateSet(tags['minecraft:enchantment_power_provider'] ?? [])), trans = (this.enchTransmit ??= b.stateSet(tags['minecraft:enchantment_power_transmitter'] ?? []));
+      const w = this.world;
+      const menu = new EnchantmentMenu(sv.host, {
+        ench: sv.ench, creative: () => sv.creative, level: () => sv.xpLevel, seed: () => sv.enchantSeed,
+        bookshelves: () => BOOKSHELF_OFFSETS.filter(([dx, dy, dz]) => prov[w.getState(x + dx, y + dy, z + dz)] && trans[w.getState(x + Math.trunc(dx / 2), y + dy, z + Math.trunc(dz / 2))]).length,
+        // Player.onEnchantmentPerformed
+        paid: (n) => { sv.xpLevel -= n; if (sv.xpLevel < 0) { sv.xpLevel = 0; sv.xpProgress = 0; sv.xpTotal = 0; } sv.enchantSeed = (Math.random() * 2 ** 32) | 0; },
+        sound: () => this.sounds.play('block.enchantment_table.use', 1, Math.random() * 0.1 + 0.9, [x + 0.5, y + 0.5, z + 0.5]),
+      });
+      screen = new EnchantmentScreen(this, menu, a.tr('container.enchant'));
+    }
     else if (is('ChestBlock') || is('BarrelBlock') || is('EnderChestBlock')) {
       const barrel = is('BarrelBlock'), ender = is('EnderChestBlock');
       if (is('ChestBlock') && sv.transfer.chestWontOpen(x, y, z)) return;

@@ -4,6 +4,8 @@ import { Screen, LEFT, RIGHT } from './ui';
 import type { Game, ItemStack } from '../engine/game';
 import { Menu, Slot, InventoryMenu, CraftingMenu, ChestMenu, FurnaceMenu, DispenserMenu, HopperMenu, HorseInventoryMenu, type ClickType } from '../game/menu';
 import { keyName, mouseName } from '../engine/keys';
+import type { EnchantmentMenu } from '../game/enchantmenu';
+import { LegacyRandom } from '../gen/random';
 import type { AttributeModifier } from '../shared/itemdata';
 
 /** AbstractContainerScreen.getContainerClickButton: the left button clicks with 0, the right one with 1 */
@@ -167,7 +169,17 @@ export abstract class ContainerScreen extends Screen {
   }
   /** Screen.getTooltipFromItem: the name in the colour of its rarity; with F3 + H also the durability and the item's id */
   protected itemTooltip(st: ItemStack, _slot: Slot | null = null): string[] {
-    const g = this.game, lines = [(RARITY[g.itemData.get(st.id, 'rarity') ?? 'common'] ?? '') + g.itemName(st.id)];
+    const g = this.game, E = g.survival.ench, enchanted = !!(st.ench && Object.keys(st.ench).length);
+    // ItemStack.getRarity: enchantments raise common and uncommon items to rare, rare ones to epic; a custom name is in italics
+    let rarity = g.itemData.get(st.id, 'rarity') ?? 'common';
+    if (enchanted) rarity = rarity === 'common' || rarity === 'uncommon' ? 'rare' : rarity === 'rare' ? 'epic' : rarity;
+    const lines = [(RARITY[rarity] ?? '') + (st.name !== undefined ? '\u00a7o' + st.name : g.itemName(st.id))];
+    // ItemEnchantments.addToTooltip: the stored enchantments of a book, then the item's own, in the tooltip order of the tag
+    const order = E.tags['tooltip_order'] ?? [], rank = (id: string) => { const i = order.indexOf(id); return i < 0 ? 1e9 : i; };
+    for (const m of [st.stored, st.ench]) if (m) for (const id of Object.keys(m).sort((p, q) => rank(p) - rank(q))) {
+      const l = m[id], tr = g.uiAssets.tr.bind(g.uiAssets);
+      lines.push((E.inTag(id, 'curse') ? '\u00a7c' : '\u00a77') + tr(E.name(id)) + (l !== 1 || E.maxLevel(id) !== 1 ? ' ' + tr('enchantment.level.' + l) : ''));
+    }
     // ItemStack.addAttributeTooltips: what the item changes about its bearer, by the place it has to be in. A weapon's
     // damage and speed are shown together with the player's own (one point of damage, four swings a second).
     const mods = g.itemData.get(st.id, 'attribute_modifiers'), a = g.uiAssets, fmt = (v: number) => String(Math.round(v * 100) / 100);
@@ -271,5 +283,76 @@ export class FurnaceScreen extends ContainerScreen {
     }
     const w = Math.ceil(f.burnProgress() * 24), sp = a.sprites[this.sprites + '/burn_progress'];
     if (sp && w > 0) g.image(a.atlas, left + 79, top + 34, w, 16, sp.x, sp.y, (w * sp.w) / 24, sp.h);
+  }
+}
+const ENCH_WORDS = 'the elder scrolls klaatu berata niktu xyzzy bless curse light darkness fire air earth water hot dry cold wet ignite snuff embiggen twist shorten stretch fiddle destroy imbue galvanize enchant free limited range of towards inside sphere cube self other ball mental physical grow shrink demon elemental spirit animal creature beast humanoid undead fresh stale phnglui mglwnafh cthulhu rlyeh wgahnagl fhtagn baguette'.split(' ');
+/** EnchantmentScreen: the three offers with their level costs and runes, the clue and the price in a tooltip */
+export class EnchantmentScreen extends ContainerScreen {
+  private names = new LegacyRandom(0n); private mx = 0; private my = 0;
+  constructor(game: Game, menu: EnchantmentMenu, title: string) {
+    super(game, menu);
+    this.texture = 'enchanting_table'; this.title = title; this.inventoryLabel = game.uiAssets.tr('container.inventory');
+  }
+  private get m() { return this.menu as EnchantmentMenu; }
+  /** EnchantmentNames.getRandomName: three or four words of the rune list, cut to the width */
+  private randomName(g: Gfx, max: number): string {
+    const r = this.names, n = r.nextIntB(2) + 3, words: string[] = [];
+    for (let i = 0; i < n; i++) words.push(ENCH_WORDS[r.nextIntB(ENCH_WORDS.length)]);
+    let out = '', w = 0;
+    for (const ch of words.join(' ')) { const cw = g.a.altWidth(ch); if (w + cw > max) break; out += ch; w += cw; }
+    return out;
+  }
+  render(g: Gfx, mx: number, my: number, now = 0) { this.mx = mx; this.my = my; super.render(g, mx, my, now); }
+  protected renderBg(g: Gfx) {
+    super.renderBg(g);
+    const m = this.m, sv = this.game.survival, inf = sv.creative, left = this.left, top = this.top, gold = m.slotsList.items[1]?.count ?? 0;
+    this.names.setSeed(BigInt(m.seed | 0));
+    for (let i = 0; i < 3; i++) {
+      const lx = left + 60, tx = lx + 20, cost = m.costs[i], y = top + 14 + 19 * i;
+      if (cost === 0) { g.sprite('container/enchanting_table/enchantment_slot_disabled', lx, y, 108, 19); continue; }
+      const costText = String(cost), tw = 86 - g.a.textWidth(costText), words = this.randomName(g, tw);
+      let col = 0x685e4a;
+      if ((gold < i + 1 || sv.xpLevel < cost) && !inf) {
+        g.sprite('container/enchanting_table/enchantment_slot_disabled', lx, y, 108, 19);
+        g.sprite(`container/enchanting_table/level_${i + 1}_disabled`, lx + 1, y + 1, 16, 16);
+        g.textAlt(words, tx, top + 16 + 19 * i, (col & 0xfefefe) >> 1);
+        col = 0x407f10;
+      } else {
+        const xx = this.mx - lx, yy = this.my - y;
+        if (xx >= 0 && yy >= 0 && xx < 108 && yy < 19) { g.sprite('container/enchanting_table/enchantment_slot_highlighted', lx, y, 108, 19); g.requestCursor('pointer'); col = 0xffff80; }
+        else g.sprite('container/enchanting_table/enchantment_slot', lx, y, 108, 19);
+        g.sprite(`container/enchanting_table/level_${i + 1}`, lx + 1, y + 1, 16, 16);
+        g.textAlt(words, tx, top + 16 + 19 * i, col);
+        col = 0x80ff20;
+      }
+      g.text(costText, tx + 86 - g.a.textWidth(costText), top + 16 + 19 * i + 7, col);
+    }
+  }
+  mouseDown(mx: number, my: number, button: number, dbl = false): boolean {
+    for (let i = 0; i < 3; i++) {
+      const xx = mx - (this.left + 60), yy = my - (this.top + 14 + 19 * i);
+      if (xx >= 0 && yy >= 0 && xx < 108 && yy < 19 && !this.game.survival.spectator && this.m.clickButton(i)) return true;
+    }
+    return super.mouseDown(mx, my, button, dbl);
+  }
+  renderOver(g: Gfx, mx: number, my: number, now: number) {
+    super.renderOver(g, mx, my, now);
+    const m = this.m, sv = this.game.survival, E = sv.ench, a = this.game.uiAssets, gold = m.slotsList.items[1]?.count ?? 0;
+    for (let i = 0; i < 3; i++) {
+      const id = m.enchantClue[i], lv = m.levelClue[i], need = i + 1, x = mx - this.left - 60, y = my - this.top - 14 - 19 * i;
+      if (!id || !(x >= -1 && x < 108 + 1 && y >= -1 && y < 17 + 1) || m.costs[i] <= 0 || lv < 0) continue;
+      const full = '§7' + a.tr(E.name(id)) + (lv !== 1 || E.maxLevel(id) !== 1 ? ' ' + a.tr('enchantment.level.' + lv) : '') + '§f';
+      const lines = ['§f' + a.tr('container.enchant.clue', full)];
+      if (!sv.creative) {
+        lines.push('');
+        if (sv.xpLevel < m.costs[i]) lines.push('§c' + a.tr('container.enchant.level.requirement', m.costs[i]));
+        else {
+          lines.push((gold >= need ? '§7' : '§c') + (need === 1 ? a.tr('container.enchant.lapis.one') : a.tr('container.enchant.lapis.many', need)));
+          lines.push('§7' + (need === 1 ? a.tr('container.enchant.level.one') : a.tr('container.enchant.level.many', need)));
+        }
+      }
+      g.tooltip(lines, mx, my);
+      break;
+    }
   }
 }

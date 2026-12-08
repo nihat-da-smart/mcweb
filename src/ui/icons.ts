@@ -157,4 +157,26 @@ export class Icons {
     return [(i % COLS) * this.size, Math.floor(i / COLS) * this.size];
   }
   draw(ctx: CanvasRenderingContext2D, id: string, x: number, y: number, size = 16, variant = -1) { const c = this.cell(id, variant); ctx.drawImage(this.sheet, c[0], c[1], this.size, this.size, x, y, size, size); }
+  private glintImg: HTMLImageElement | null = null; private glintCanvas: HTMLCanvasElement | null = null;
+  /**
+   * RenderTypes.glint over an item in the GUI: the purple shimmer of enchanted_glint_item.png, turned 10 degrees and drifting
+   * (RenderStateShard.setupGlintTexturing at the default glint speed), kept to the item's own pixels and added on top
+   */
+  drawGlint(ctx: CanvasRenderingContext2D, id: string, x: number, y: number, size = 16, variant = -1) {
+    if (!this.glintImg) { this.glintImg = new Image(); this.glintImg.src = 'enchanted_glint_item.png'; }
+    const im = this.glintImg; if (!im.complete || !im.naturalWidth) return;
+    const c = this.cell(id, variant), S = this.size, gc = (this.glintCanvas ??= document.createElement('canvas'));
+    if (gc.width !== S) { gc.width = S; gc.height = S; }
+    const g = gc.getContext('2d')!, ms = performance.now() * 0.5 * 8, u = (ms % 110000) / 110000, v = (ms % 30000) / 30000;
+    g.globalCompositeOperation = 'source-over'; g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, S, S);
+    // the texture twice as wide as the item, tiled, moved by the two scroll offsets and turned
+    const T = S * 2;
+    g.translate(S / 2, S / 2); g.rotate(Math.PI / 18); g.translate(-S / 2 - u * T, -S / 2 + v * T);
+    for (let ty = -2; ty <= 2; ty++) for (let tx = -2; tx <= 2; tx++) g.drawImage(im, tx * T, ty * T, T, T);
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalCompositeOperation = 'destination-in'; g.drawImage(this.sheet, c[0], c[1], S, S, 0, 0, S, S);
+    const op = ctx.globalCompositeOperation, a = ctx.globalAlpha;
+    ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = a * 0.6; ctx.drawImage(gc, 0, 0, S, S, x, y, size, size);
+    ctx.globalCompositeOperation = op; ctx.globalAlpha = a;
+  }
 }

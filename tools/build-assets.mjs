@@ -222,6 +222,8 @@ for (const n of ['grass', 'foliage', 'dry_foliage']) { const p = path.join(mc, '
   }
   const clouds = path.join(mc, 'textures/environment/clouds.png');
   if (fs.existsSync(clouds)) fs.copyFileSync(clouds, path.join(out, 'clouds.png'));
+  // the shimmer of enchanted items and armour
+  for (const n of ['enchanted_glint_item', 'enchanted_glint_armor']) { const p = path.join(mc, 'textures/misc', n + '.png'); if (fs.existsSync(p)) fs.copyFileSync(p, path.join(out, n + '.png')); }
   // default player skin for the first person arm
   const skin = path.join(mc, 'textures/entity/player/wide/steve.png');
   if (fs.existsSync(skin)) fs.copyFileSync(skin, path.join(out, 'skin.png'));

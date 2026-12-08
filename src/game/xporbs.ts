@@ -47,13 +47,13 @@ export class Orbs {
       if (o) { o.count++; o.age = 0; } else this.spawn(x, y, z, v);
     }
   }
-  /** Block.tryDropExperience after a block was mined with the right tool (none for silk touch) */
-  forBlock(name: string, x: number, y: number, z: number, silk: boolean) {
-    if (silk) return;
+  /** Block.tryDropExperience after a block was mined with the right tool */
+  forBlock(name: string, x: number, y: number, z: number, process: (n: number) => number) {
     let n = 0;
     if (name === 'spawner') n = 15 + this.int(15) + this.int(15);
     else { const r = BLOCK_XP[name]; if (!r) return; n = r[0] + this.int(r[1] - r[0] + 1); }
-    // Block.popExperience: at the middle of the block
+    // EnchantmentHelper.processBlockExperience (silk touch takes it all), then Block.popExperience at the middle of the block
+    n = process(n);
     if (n > 0) this.award(x + 0.5, y + 0.5, z + 0.5, n);
   }
   private tickOrb(o: Orb, p: OrbPlayer | null) {

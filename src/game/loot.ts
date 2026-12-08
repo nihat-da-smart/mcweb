@@ -2,6 +2,7 @@
 import type { Blocks } from '../shared/blocks';
 import type { StateInfo } from '../shared/stateinfo';
 import type { GameData, Items, ItemStack } from './items';
+import type { Enchantments } from './enchant';
 
 export interface Rng { nextFloat(): number; nextInt(n: number): number; }
 export interface LootCtx {
@@ -12,12 +13,16 @@ export interface LootCtx {
   killer?: string | null;
   /** set when an explosion broke the block: drops survive one time in `radius` */
   explosionRadius?: number;
+  /** the level of an enchantment on the attacker's equipment (looting), when a living attacker is behind the kill */
+  attacker?: (id: string) => number;
 }
 const short = (id: string) => (id.startsWith('minecraft:') ? id.slice(10) : id);
 
 export class Loot {
   /** the furnace result of an item (furnace_smelt), set once recipes are known */
   smelt: ((id: string) => string | null) | null = null;
+  /** the enchantments, for fortune, silk touch, looting and enchanted loot */
+  ench: Enchantments | null = null;
   constructor(private data: GameData, private blocks: Blocks, private info: StateInfo, private items: Items, private rng: Rng, private blockAt: (x: number, y: number, z: number) => number, private blockTags: Record<string, string[]>) {}
   /** the loot table a block uses: its own, the one of the block it drops like, or none */
   tableOf(block: string): any | null {
@@ -85,15 +90,53 @@ export class Loot {
     if (t === 'binomial') { const n = this.int(p.n), pr = typeof p.p === 'number' ? p.p : p.p.value; let k = 0; for (let i = 0; i < n; i++) if (this.rng.nextFloat() < pr) k++; return k; }
     return 0;
   }
+  /** a number provider read as a float */
+  private float(p: any): number {
+    if (typeof p === 'number') return p;
+    const t = short(p.type ?? 'constant');
+    if (t === 'constant') return p.value;
+    if (t === 'uniform') { const lo = this.float(p.min), hi = this.float(p.max); return lo + this.rng.nextFloat() * (hi - lo); }
+    return this.int(p);
+  }
+  /** EnchantRandomlyFunction: one enchantment out of the options (that suits the item, unless it is a book) at a random level */
+  private enchantRandomly(s: ItemStack, f: any): ItemStack {
+    const E = this.ench!, book = s.id === 'book', check = !book && f.only_compatible !== false;
+    const list = E.source(f.options).filter((id) => E.defs[id] && (!check || E.supports(id, s.id)));
+    if (!list.length) return s;
+    const id = list[Math.floor(this.rng.nextFloat() * list.length)], max = E.maxLevel(id), l = 1 + Math.floor(this.rng.nextFloat() * max);
+    if (book || s.id === 'enchanted_book') { const b: ItemStack = { id: 'enchanted_book', count: s.count, stored: { ...(s.stored ?? {}) } }; b.stored![id] = Math.max(b.stored![id] ?? 0, l); return b; }
+    E.enchant(s, id, l); return s;
+  }
   private apply(f: any, s: ItemStack, c: LootCtx): ItemStack {
     if (f.condition && !this.test(f.condition, c)) return s;
     switch (short(f.type)) {
       case 'set_count': s.count = (f.add ? s.count : 0) + this.int(f.count); break;
       case 'limit_count': { const l = f.limit; if (typeof l === 'number') s.count = l; else { if (l.min !== undefined) s.count = Math.max(s.count, this.int(l.min)); if (l.max !== undefined) s.count = Math.min(s.count, this.int(l.max)); } break; }
       case 'apply_bonus': {
-        // enchantment level 0 (no enchantments yet): ore drops and uniform bonuses stay as they are, the binomial formula still rolls its extra rounds
+        // ApplyBonusCount: the level of the enchantment (fortune) on the tool
         if (!c.tool) break;
-        if (short(f.formula) === 'binomial_with_bonus_count') { const p = f.parameters ?? {}; for (let i = 0; i < (p.extra ?? 0); i++) if (this.rng.nextFloat() < p.probability) s.count++; }
+        const L = this.ench?.level(c.tool, short(f.enchantment)) ?? 0, form = short(f.formula), p = f.parameters ?? {};
+        if (form === 'binomial_with_bonus_count') { for (let i = 0; i < L + (p.extra ?? 0); i++) if (this.rng.nextFloat() < p.probability) s.count++; }
+        else if (form === 'uniform_bonus_count') s.count += Math.floor(this.rng.nextFloat() * ((p.bonusMultiplier ?? 1) * L + 1));
+        else if (form === 'ore_drops' && L > 0) { const b = Math.max(Math.floor(this.rng.nextFloat() * (L + 2)) - 1, 0); s.count *= b + 1; }
+        break;
+      }
+      // EnchantedCountIncreaseFunction (looting): a level's worth more per level of the attacker's enchantment
+      case 'enchanted_count_increase': {
+        const L = c.attacker?.(short(f.enchantment)) ?? 0; if (L <= 0) break;
+        s.count += Math.round(L * this.float(f.count));
+        if (f.limit) s.count = Math.min(s.count, f.limit);
+        break;
+      }
+      // EnchantRandomlyFunction, EnchantWithLevelsFunction, SetEnchantmentsFunction
+      case 'enchant_randomly': if (this.ench) s = this.enchantRandomly(s, f); break;
+      case 'enchant_with_levels': if (this.ench) s = this.ench.enchantItem({ nextInt: (n: number) => Math.floor(this.rng.nextFloat() * n), nextFloat: () => this.rng.nextFloat() }, s, this.int(f.levels), this.ench.source(f.options)); break;
+      case 'set_enchantments': if (this.ench) {
+        const book = s.id === 'book' || s.id === 'enchanted_book';
+        if (s.id === 'book') s = { id: 'enchanted_book', count: s.count };
+        const m: Record<string, number> = f.add ? { ...((book ? s.stored : s.ench) ?? {}) } : {};
+        for (const k in f.enchantments ?? {}) { const id = short(k), l = this.int(f.enchantments[k]); m[id] = f.add ? (m[id] ?? 0) + l : l; if (m[id] <= 0) delete m[id]; }
+        if (book) s.stored = m; else s.ench = m;
         break;
       }
       case 'furnace_smelt': { const r = this.smelt?.(s.id); if (r) s.id = r; break; }
@@ -122,12 +165,17 @@ export class Loot {
       case 'all_of': return (cond.terms ?? []).every((t: any) => this.test(t, c));
       case 'inverted': return !this.test(cond.term, c);
       case 'random_chance': return this.rng.nextFloat() < (typeof cond.chance === 'number' ? cond.chance : cond.chance.value);
-      case 'table_bonus': return this.rng.nextFloat() < cond.chances[0]; // enchantment level 0
+      case 'table_bonus': { const L = this.ench?.level(c.tool, short(cond.enchantment)) ?? 0; return this.rng.nextFloat() < cond.chances[Math.min(L, cond.chances.length - 1)]; }
       case 'match_tool': {
         const p = cond.predicate ?? {};
         if (!c.tool) return false;
         if (p.items !== undefined && !this.items.matches(c.tool.id, p.items)) return false;
-        if (p.predicates?.['minecraft:enchantments']) return false; // no enchanted tools yet
+        // the enchantments the tool must have, at a level in range
+        for (const e of p.predicates?.['minecraft:enchantments'] ?? []) {
+          const ids = e.enchantments === undefined ? Object.keys(c.tool.ench ?? {}) : (Array.isArray(e.enchantments) ? e.enchantments : [e.enchantments]).flatMap((x: string) => (x.startsWith('#') ? this.ench?.source(x) ?? [] : [short(x)]));
+          const lv = ids.map((id: string) => this.ench?.level(c.tool, id) ?? 0), lo = e.levels?.min ?? (typeof e.levels === 'number' ? e.levels : 1), hi = e.levels?.max ?? (typeof e.levels === 'number' ? e.levels : 255);
+          if (!lv.some((l: number) => l > 0 && l >= lo && l <= hi)) return false;
+        }
         return true;
       }
       case 'location_check': {
@@ -159,7 +207,7 @@ export class Loot {
         return true;
       }
       case 'killed_by_player': return !!c.byPlayer;
-      case 'random_chance_with_enchanted_bonus': return this.rng.nextFloat() < (cond.unenchanted_chance ?? 0);
+      case 'random_chance_with_enchanted_bonus': { const L = c.attacker?.(short(cond.enchantment)) ?? 0; return this.rng.nextFloat() < (L > 0 && this.ench ? this.ench.value(cond.enchanted_chance, L) : cond.unenchanted_chance ?? 0); }
     }
     return false;
   }

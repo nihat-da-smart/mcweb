@@ -438,7 +438,7 @@ export class Player {
       ix /= il; iz /= il; ix = f(ix * 0.98); iz = f(iz * 0.98);
       // LocalPlayer.modifyInput: eating and drinking slow the player (to a fifth), then sneaking and crawling
       if (this.usingItem) { ix = f(ix * f(this.useSpeed)); iz = f(iz * f(this.useSpeed)); }
-      if (movingSlowly) { ix = f(ix * SNEAK); iz = f(iz * SNEAK); }
+      if (movingSlowly) { const k = f(this.attribute('sneaking_speed', SNEAK)); ix = f(ix * k); iz = f(iz * k); }
       const len = Math.hypot(ix, iz), dxn = Math.abs(ix / len), dzn = Math.abs(iz / len), tan = dzn > dxn ? dxn / dzn : dzn / dxn, m = Math.min(len * Math.sqrt(1 + tan * tan), 1);
       ix = (ix / len) * m; iz = (iz / len) * m;
     }
@@ -475,6 +475,8 @@ export class Player {
   /** the level of an effect on the player (-1: none) and the movement factor of the effects, set by the game */
   effect: (id: string) => number = () => -1;
   effectSpeed: () => number = () => 1;
+  /** an attribute of the player with its modifiers (enchantments such as depth strider and swift sneak), set by the game */
+  attribute: (type: string, base: number) => number = (_t, b) => b;
   private travel(inp: Input) {
     const shift = inp.shift;
     if (this.swimming) {
@@ -485,8 +487,12 @@ export class Player {
     if ((this.inWater || this.inLava) && !this.flying) {
       const falling = this.vy <= 0, oldY = this.y;
       if (this.inWater) {
-        let slow = this.sprinting ? f(0.9) : f(0.8);
-        this.moveRelative(f(0.02), this.xxa, 0, this.zza);
+        // LivingEntity.travelInWater: water movement efficiency (depth strider) takes the drag and speed towards those on land
+        let slow = this.sprinting ? f(0.9) : f(0.8), speed = f(0.02), ww = f(this.attribute('water_movement_efficiency', 0));
+        if (!this.onGround) ww = f(ww * 0.5);
+        if (ww > 0) { slow = f(slow + (f(0.54600006) - slow) * ww); speed = f(speed + (this.speed() - speed) * ww); }
+        if (this.effect('dolphins_grace') >= 0) slow = f(0.96);
+        this.moveRelative(speed, this.xxa, 0, this.zza);
         this.move(this.vx, this.vy, this.vz, shift);
         if (this.horizontalCollision && this.onClimbable()) this.vy = 0.2;
         this.vx *= slow; this.vy *= f(0.8); this.vz *= slow;

@@ -690,6 +690,7 @@ export class Sim {
     };
     const table: Record<string, Behaviour> = {
       CraftingTableBlock: { use: (s, x, y, z) => { this.event(EV_MENU, x, y, z, s); return 1; } },
+      EnchantingTableBlock: { use: (s, x, y, z) => { this.event(EV_MENU, x, y, z, s); return 1; } },
       AbstractBedBlock: { use: (s, x, y, z) => { this.event(EV_BED, x, y, z, s); return 1; } },
       AbstractFurnaceBlock: { use: (s, x, y, z) => { this.event(EV_MENU, x, y, z, s); return 1; } },
       BarrelBlock: { use: (s, x, y, z) => { this.event(EV_MENU, x, y, z, s); return 1; } },

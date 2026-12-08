@@ -8,6 +8,7 @@ import { potionEffects, potionColor, type Effect, type EffectHolder } from './ef
 import type { HurtSource, Mob, Target } from './mobs/entity';
 import { clipBox, clipLine, noCollision } from './mobs/physics';
 import { triangle } from './combat';
+import type { ItemStack } from './items';
 
 /** who shot an arrow or lit a fuse: a mob, the player, or nobody */
 export type Owner = Mob | 'player' | null;
@@ -18,6 +19,8 @@ export interface Arrow {
   baseDamage: number; crit: boolean; /** AbstractArrow.Pickup: 0 nobody, 1 anybody, 2 creative players only */ pickup: number;
   owner: Owner; /** the arrow has left its owner's reach, so it can hit them too */ leftOwner: boolean;
   fireTicks: number; /** the item it was shot as and can be picked up as */ item: string; /** the block it stuck in */ lastState: number;
+  /** AbstractArrow.firedFromWeapon: the bow it came from, whose enchantments (power, punch) it carries */
+  weapon?: ItemStack;
   /** Arrow.addEffect: what a tipped arrow (or a stray's) does to whatever it hits */
   effects?: Effect[];
 }
@@ -71,12 +74,18 @@ export class Projectiles {
     return a;
   }
   /** BowItem.shootProjectile: from just below the player's eyes along the view, with the player's own motion on top (Projectile.shootFromRotation) */
-  shootFromPlayer(pow: number, uncertainty: number, crit: boolean, item: string, pickup: number): Arrow {
+  shootFromPlayer(pow: number, uncertainty: number, crit: boolean, item: string, pickup: number, weapon?: ItemStack): Arrow {
     const p = this.game.player, a = this.newArrow(p.x, p.y + p.eyeHeight - 0.10000000149011612, p.z, 'player', item, pickup);
     const xr = f(p.pitch * DEG), yr = f(p.yaw * DEG);
     this.shoot(a, -Math.sin(yr) * Math.cos(xr), -Math.sin(xr), Math.cos(yr) * Math.cos(xr), pow, uncertainty);
     a.vx += p.x - p.ox; if (!p.onGround) a.vy += p.y - p.oy; a.vz += p.z - p.oz;
     a.crit = crit;
+    if (weapon) {
+      a.weapon = weapon;
+      // EnchantmentHelper.onProjectileSpawned: flame sets the arrow alight
+      const sv = this.game.survival;
+      for (const [id, l] of sv.ench.of(weapon)) for (const e of sv.ench.defs[id]?.effects?.['minecraft:projectile_spawned'] ?? []) if (String(e.effect?.type).endsWith('ignite')) a.fireTicks = Math.max(a.fireTicks, Math.floor(sv.ench.value(e.effect.duration, l) * 20));
+    }
     return a;
   }
   private arrowBox(a: Arrow): number[] { return [a.x - 0.25, a.y, a.z - 0.25, a.x + 0.25, a.y + 0.5, a.z + 0.25]; }
@@ -186,7 +195,10 @@ export class Projectiles {
   /** AbstractArrow.onHitEntity */
   private onHitEntity(a: Arrow, t: Target) {
     const g = this.game, sv = g.survival, pow = Math.hypot(a.vx, a.vy, a.vz);
-    let damage = Math.ceil(Math.min(Math.max(pow * a.baseDamage, 0), 2147483647));
+    // EnchantmentHelper.modifyDamage with the bow it came from (power)
+    const tType = t.isPlayer ? 'player' : (t as Mob).def?.type, ectx = { damage: 'arrow', direct: false, entity: tType, attacker: a.owner === 'player' ? 'player' : undefined, directAttacker: a.item === 'spectral_arrow' ? 'spectral_arrow' : 'arrow', tool: a.weapon ?? null };
+    const base = a.weapon ? sv.ench.modify(a.weapon, 'damage', a.baseDamage, ectx, sv.erand) : a.baseDamage;
+    let damage = Math.ceil(Math.min(Math.max(pow * base, 0), 2147483647));
     const cart = (t as unknown as { cart?: Cart }).cart;
     if (cart) {
       // VehicleEntity.hurtServer; MinecartTNT.hurtServer: a burning arrow sets it off at once, the harder the faster the arrow
@@ -205,6 +217,11 @@ export class Projectiles {
     if (mob ? mob.hurt('arrow', damage, src) : sv.hurt('arrow', damage, src)) {
       // Arrow.doPostHurtEffects: its effects go into the target
       if (a.effects) for (const e of a.effects) (mob ? mob.effects : sv.effects).add({ ...e });
+      // AbstractArrow.doKnockback: punch pushes the mob along the arrow's flight
+      if (mob && a.weapon) {
+        const kb = sv.ench.modify(a.weapon, 'knockback', 0, ectx, sv.erand), h = Math.hypot(a.vx, a.vz);
+        if (kb > 0 && h > 0) { const k = (kb * 0.6) / h; mob.vx += a.vx * k; mob.vy += 0.1; mob.vz += a.vz * k; }
+      }
       g.sounds.play('entity.arrow.hit', 1, 1.2 / (Math.random() * 0.2 + 0.9), [a.x, a.y, a.z]);
       a.dead = true;
       return;

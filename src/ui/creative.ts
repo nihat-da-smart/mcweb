@@ -94,7 +94,13 @@ export class CreativeScreen extends ContainerScreen {
     const a = game.assets, have = (id: string) => !!a.items?.[id], op = game.options.operatorItemsTab && game.cheats;
     for (const [id, key, top, column, right, icon, type] of DEFS) {
       const src = id === 'op_blocks' ? (op ? OP_ITEMS : []) : (a.tabs ?? []).find((t) => t.id === id)?.items ?? [];
-      const items = type === 'category' ? src.filter((i, k) => have(i) && src.indexOf(i) === k) : [];
+      let items = type === 'category' ? src.filter((i, k) => have(i) && src.indexOf(i) === k) : [];
+      // CreativeModeTabs.generateEnchantmentBookTypesOnlyMaxLevel: a book at the highest level of every enchantment
+      const bi = items.indexOf('enchanted_book');
+      if (bi >= 0) {
+        const E = game.survival.ench, order = E.tags['tooltip_order'] ?? [], ids = [...order.filter((e) => E.defs[e]), ...Object.keys(E.defs).filter((e) => !order.includes(e))];
+        items = [...items.slice(0, bi), ...ids.map((e) => `enchanted_book#${e}=${E.maxLevel(e)}`), ...items.slice(bi + 1)];
+      }
       this.all.push({ id, title: game.uiAssets.tr(key), top, column, right, icon, type, items, set: new Set(items) });
     }
     // the search tab lists what the other tabs hold, every item once
@@ -106,6 +112,19 @@ export class CreativeScreen extends ContainerScreen {
   }
   private get defaultTab(): Tab { return this.shown.find((t) => t.id === 'building_blocks') ?? this.shown[0]; }
   private tr(key: string, ...a: (string | number)[]) { return this.game.uiAssets.tr(key, ...a); }
+  /** a tab entry as a stack: "enchanted_book#sharpness=5" is a book that stores that enchantment */
+  private entry(key: string): Entry {
+    const [id, rest] = key.split('#');
+    if (!rest) return { id, count: 1 };
+    const [e, l] = rest.split('='), st: Entry = { id, count: 1 };
+    if (id === 'enchanted_book') st.stored = { [e]: +l }; else st.ench = { [e]: +l };
+    return st;
+  }
+  /** what the search finds an entry by besides its item name: the enchantment it stores */
+  private entryName(key: string): string {
+    const rest = key.split('#')[1]; if (!rest) return '';
+    const E = this.game.survival.ench; return this.game.uiAssets.tr(E.name(rest.split('=')[0]));
+  }
   private isCreativeSlot(slot: Slot | null): slot is Slot { return !!slot && slot.list === this.picker.container; }
 
   init() {
@@ -228,7 +247,7 @@ export class CreativeScreen extends ContainerScreen {
         if (row.every((s) => !s)) for (let i = 0; i < 9; i++) menu.items.push(i === h ? { id: 'paper', count: 1, locked: true, name: this.tr('inventory.hotbarInfo', g.keyLabel(keys.saveHotbar), g.keyLabel(keys.hotbar[h])) } : null);
         else for (const s of row) menu.items.push(s ? it.copy(s) : null);
       });
-    } else if (tab.type === 'category') menu.items = tab.items.map((id) => ({ id, count: 1 }));
+    } else if (tab.type === 'category') menu.items = tab.items.map((id) => this.entry(id));
     if (tab.type === 'inventory') {
       if (!this.originalSlots) this.originalSlots = menu.slots.slice();
       menu.slots = [];
@@ -257,7 +276,7 @@ export class CreativeScreen extends ContainerScreen {
   private refreshSearchResults() {
     const menu = this.picker, g = this.game, all = this.tab.items; let term = this.search.value;
     this.visibleTags = [];
-    if (!term) menu.items = all.map((id) => ({ id, count: 1 }));
+    if (!term) menu.items = all.map((id) => this.entry(id));
     else {
       let found: string[];
       const split = (t: string): [string | null, string] => { const c = t.indexOf(':'); return c < 0 ? [null, t] : [t.slice(0, c).trim(), t.slice(c + 1).trim()]; };
@@ -271,9 +290,9 @@ export class CreativeScreen extends ContainerScreen {
         found = all.filter((i) => hit.has(i));
       } else {
         const [ns, path] = split(term.toLowerCase());
-        found = all.filter((i) => (ns === null || 'minecraft'.includes(ns)) && (i.includes(path) || g.itemName(i).toLowerCase().includes(path)));
+        found = all.filter((i) => (ns === null || 'minecraft'.includes(ns)) && (i.includes(path) || g.itemName(i.split('#')[0]).toLowerCase().includes(path) || this.entryName(i).toLowerCase().includes(path)));
       }
-      menu.items = found.map((id) => ({ id, count: 1 }));
+      menu.items = found.map((id) => this.entry(id));
     }
     this.scrollOffs = 0; menu.scrollTo(0);
   }

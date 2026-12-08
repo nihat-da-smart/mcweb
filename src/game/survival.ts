@@ -9,6 +9,7 @@ import { Inventory, Items, type GameData, type ItemStack } from './items';
 import { Loot, type Rng } from './loot';
 import { Entities, type ItemEntity } from './entities';
 import { Orbs } from './xporbs';
+import { Enchantments } from './enchant';
 import { Recipes } from './recipes';
 import { EffectHolder, potionEffects, type Effect } from './effects';
 import type { MenuHost } from './menu';
@@ -47,7 +48,12 @@ export class Survival {
   enderItems: (ItemStack | null)[] = new Array(27).fill(null);
   items: Items; inv: Inventory; loot!: Loot; entities!: Entities; orbs!: Orbs;
   /** Player.takeXpDelay: an orb can be taken every other tick */
-  takeXpDelay = 0; recipes: Recipes; host: MenuHost; blockEntities: BlockEntities; transfer: Transfer;
+  takeXpDelay = 0;
+  ench: Enchantments;
+  /** Player.enchantmentSeed: the seed of the offers an enchanting table makes, changed by every enchanting */
+  enchantSeed = (Math.random() * 2 ** 31) | 0;
+  /** a random source for enchantment rolls */
+  erand = { nextInt: (n: number) => Math.floor(Math.random() * n), nextFloat: () => Math.random() }; recipes: Recipes; host: MenuHost; blockEntities: BlockEntities; transfer: Transfer;
   private rng: Rng = { nextFloat: () => Math.random(), nextInt: (n) => Math.floor(Math.random() * n) };
   // LivingEntity / Player state
   health = 20; food = 20; saturation = 5; exhaustion = 0; private foodTimer = 0; air = 300;
@@ -87,6 +93,7 @@ export class Survival {
     selfRef = this;
     this.gameData = data;
     this.items = new Items(game.itemData, data.itemTags);
+    this.ench = new Enchantments(data as never, this.items);
     this.inv = new Inventory(this.items, () => this.creative);
     this.recipes = new Recipes(data, this.items);
     this.blockEntities = new BlockEntities(game);
@@ -107,6 +114,7 @@ export class Survival {
     this.loot = new Loot(this.data, g.blocks, g.info, this.items, this.rng, (x, y, z) => g.world.getState(x, y, z), g.worldgen.blockTags);
     // furnace_smelt in loot tables: animals that die burning drop cooked meat
     this.loot.smelt = (id) => this.blockEntities.cookingRecipe('furnace', id)?.result.id ?? null;
+    this.loot.ench = this.ench;
     this.entities = new Entities(g.sim, this.items, this.rng, g.player);
     this.orbs = new Orbs(g.sim, this.rng, g.player); this.takeXpDelay = 0;
     this.entities.onPickup = (e) => { g.sounds.play('entity.item.pickup', 0.2, (Math.random() - Math.random()) * 1.4 + 2.0, [e.x, e.y, e.z]); };
@@ -157,7 +165,7 @@ export class Survival {
   shoulder: [any, any] = [null, null]; shoulderSince = 0;
   save(): unknown {
     return { sh: this.shoulder[0] || this.shoulder[1] ? this.shoulder : undefined, eff: this.effects.save(), abs: this.absorption || undefined, rest: this.timeSinceRest, mode: this.mode, prev: this.previousMode ?? undefined, inv: this.inv.toJSON(), sel: this.inv.selected, health: this.health, food: this.food, sat: this.saturation, exh: this.exhaustion, air: this.air, fire: this.fireTicks,
-      xp: [this.xpLevel, this.xpProgress, this.xpTotal], items: this.entities.save(), orbs: this.orbs.save(), dead: this.dead, ender: this.enderItems.some((i) => i) ? this.enderItems : undefined };
+      xp: [this.xpLevel, this.xpProgress, this.xpTotal], items: this.entities.save(), orbs: this.orbs.save(), es: this.enchantSeed, dead: this.dead, ender: this.enderItems.some((i) => i) ? this.enderItems : undefined };
   }
   load(o: any) {
     if (!o) return;
@@ -169,6 +177,7 @@ export class Survival {
     if (Array.isArray(o.xp)) [this.xpLevel, this.xpProgress, this.xpTotal] = o.xp;
     this.entities.load(o.items);
     this.orbs.load(o.orbs);
+    if (typeof o.es === 'number') this.enchantSeed = o.es;
     this.shoulder = Array.isArray(o.sh) ? [o.sh[0] ?? null, o.sh[1] ?? null] : [null, null];
     if (Array.isArray(o.ender)) for (let i = 0; i < 27; i++) this.enderItems[i] = o.ender[i] ?? null;
     if (o.dead || this.health <= 0) { this.reset(); }
@@ -236,7 +245,7 @@ export class Survival {
   /** LivingEntity.getAttributeValue: the base value with the modifiers of everything held and worn */
   attribute(type: string, base: number): number {
     const it = this.inv.items, d = this.game.itemData, mods: AttributeModifier[] = [];
-    const add = (slot: string, st: ItemStack | null) => { if (st) for (const m of d.modifiers(st.id, type, slot)) mods.push(m); };
+    const add = (slot: string, st: ItemStack | null) => { if (st) { for (const m of d.modifiers(st.id, type, slot)) mods.push(m); for (const m of this.ench.attributeMods(st, slot, type)) mods.push(m); } };
     add('mainhand', it[this.inv.selected]); add('offhand', it[40]);
     for (let i = 0; i < 4; i++) add(ARMOR_SLOTS[i], it[36 + i]);
     // the modifiers of the status effects (MobEffect.addAttributeModifier)
@@ -260,6 +269,8 @@ export class Survival {
   /** ItemStack.hurtAndBreak for a slot of the inventory: the item wears, and breaks when it is worn out */
   damageSlot(slot: number, amount: number) {
     const s = this.inv.items[slot]; if (!s || this.creative || amount <= 0 || !this.items.damageable(s)) return;
+    // EnchantmentHelper.processDurabilityChange: unbreaking lets some of the wear pass
+    amount = Math.trunc(this.ench.modify(s, 'item_damage', amount, { tool: s }, this.erand)); if (amount <= 0) return;
     s.damage = (s.damage ?? 0) + amount;
     if (s.damage >= this.items.maxDamage(s.id)) {
       // LivingEntity.breakItem: the sound and a few splinters of the item
@@ -388,9 +399,34 @@ export class Survival {
         if (!blocked) this.hurtDir = (Math.atan2(zd, xd) * 180) / Math.PI - p.yaw;
       }
     }
+    // EnchantmentHelper.doPostAttackEffects: thorns on what the player wears hurts the mob behind the blow
+    if (src?.by && !src.by.isPlayer && !blocked) this.postAttackOnMe(type, src.by as Mob);
     if (this.health <= 0) this.die(type, src);
     else if (full && !blocked) g.sounds.play(d.sound, 1, (Math.random() - Math.random()) * 0.2 + 1.0, [p.x, p.y, p.z]);
     return !blocked || amount > 0;
+  }
+  /** ExperienceOrb.repairPlayerItems (mending): a random worn or held item that is damaged takes the points first, two durability a point */
+  private repairWithXp(amount: number): number {
+    const it = this.inv.items, cand = [this.inv.selected, 40, 36, 37, 38, 39].filter((i) => it[i] && (it[i]!.damage ?? 0) > 0 && this.ench.has(it[i], 'repair_with_xp'));
+    if (!cand.length) return amount;
+    const s = it[cand[Math.floor(Math.random() * cand.length)]]!, toRepair = Math.trunc(this.ench.modify(s, 'repair_with_xp', amount, { tool: s }, this.erand));
+    const fix = Math.min(toRepair, s.damage ?? 0);
+    s.damage = (s.damage ?? 0) - fix; if (!s.damage) delete s.damage;
+    if (fix > 0) { const left = amount - Math.trunc((fix * amount) / toRepair); return left > 0 ? this.repairWithXp(left) : 0; }
+    return 0;
+  }
+  private postAttackOnMe(type: string, by: Mob) {
+    const it = this.inv.items, slots: [number, string][] = [[this.inv.selected, 'mainhand'], [40, 'offhand'], [36, 'feet'], [37, 'legs'], [38, 'chest'], [39, 'head']];
+    for (const [i, slot] of slots) this.ench.postAttack(it[i], slot, 'victim', { damage: type, direct: true, entity: 'player', attacker: by.def.type }, this.erand, (affected, e, l) => {
+      const run = (q: any) => {
+        const t = String(q.type).replace(/^minecraft:/, '');
+        if (t === 'all_of') { for (const x of q.effects ?? []) run(x); return; }
+        if (t === 'damage_entity' && affected === 'attacker' && by.alive) { const lo = this.ench.value(q.min_damage, l), hi = this.ench.value(q.max_damage, l); by.hurt(String(q.damage_type).replace(/^minecraft:/, ''), lo + Math.random() * (hi - lo), { by: this.game.mobs.player, x: this.game.player.x, y: this.game.player.y, z: this.game.player.z }); }
+        else if (t === 'change_item_damage') this.damageSlot(i, Math.trunc(this.ench.value(q.amount, l)));
+        else if (t === 'ignite' && affected === 'attacker') by.fireTicks = Math.max(by.fireTicks, Math.floor(this.ench.value(q.duration, l) * 20));
+      };
+      run(e);
+    });
   }
   /** Player.actuallyHurt: armour takes its share (and wears), the rest comes off the health and costs some food */
   private actuallyHurt(type: string, amount: number, exhaustion: number) {
@@ -407,8 +443,12 @@ export class Survival {
       }
       amount = afterArmor(amount, this.armorValue, this.attribute('armor_toughness', 0));
     }
-    // getDamageAfterMagicAbsorb (resistance), then the absorption hearts take what they can
+    // getDamageAfterMagicAbsorb: resistance, then the protection of the enchantments worn (a point is 4 %, 80 % at most)
     amount = this.effects.resist(amount, type);
+    if (amount > 0 && !this.ench.damageIs(type, 'bypasses_enchantments')) {
+      const it = this.inv.items, prot = this.ench.protection([[it[this.inv.selected], 'mainhand'], [it[40], 'offhand'], [it[36], 'feet'], [it[37], 'legs'], [it[38], 'chest'], [it[39], 'head']], type, 'player', this.erand);
+      if (prot > 0) amount *= 1 - Math.min(Math.max(prot, 0), 20) / 25;
+    }
     const before = amount; amount = Math.max(amount - this.absorption, 0); this.absorption -= before - amount;
     if (amount !== 0) { this.exhaust(exhaustion); this.health = Math.max(this.health - amount, 0); }
   }
@@ -485,7 +525,9 @@ export class Survival {
       const ex = Math.floor(p.x), ey = Math.floor(p.y + p.eyeHeight), ez = Math.floor(p.z), eyeState = g.world.getState(ex, ey, ez);
       if ((info.flags[eyeState] & F.SUFFOCATING) !== 0 && this.inWall()) this.hurt('in_wall', 1);
       if (p.eyeInWater && g.blocks.name(eyeState) !== 'bubble_column' && !this.effects.has('water_breathing')) {
-        this.air -= 1;
+        // LivingEntity.decreaseAirSupply: the oxygen bonus (respiration) saves breath now and then
+        const ob = this.attribute('oxygen_bonus', 0);
+        if (!(ob > 0 && Math.random() >= 1 / (ob + 1))) this.air -= 1;
         if (this.air <= -20) { this.air = 0; this.hurt('drown', 2); }
       } else if (this.air < 300) this.air = Math.min(this.air + 4, 300);
       // Entity.baseTick: lava and fire
@@ -505,7 +547,10 @@ export class Survival {
     // ExperienceOrb.playerTouch: one orb every other tick
     this.orbs.tick(pick ? { x: p.x, y: p.y, z: p.z, eyeHeight: p.eyeHeight } : null, pick, (o) => {
       if (this.takeXpDelay !== 0) return false;
-      this.takeXpDelay = 2; this.giveXp(o.value); return true;
+      this.takeXpDelay = 2;
+      const left = this.repairWithXp(o.value);
+      if (left > 0) this.giveXp(left); else this.game.sounds.play('entity.experience_orb.pickup', 0.1, (Math.random() - Math.random()) * 0.35 + 0.9, [p.x, p.y, p.z]);
+      return true;
     });
     this.tickDestroy();
     this.tickUse();
@@ -611,12 +656,14 @@ export class Survival {
   private digSpeed(state: number): number {
     const p = this.game.player;
     let speed = (this.toolRule(state, 'speed') as number | undefined) ?? 1;
+    // the mining_efficiency attribute (efficiency) adds to a tool that is fast on the block
+    if (speed > 1) speed += this.attribute('mining_efficiency', 0);
     // haste (or conduit power) a fifth faster per level; mining fatigue slows to a crawl
     const haste = Math.max(this.effects.amp('haste'), this.effects.amp('conduit_power'));
     if (haste >= 0) speed *= 1 + (haste + 1) * 0.2;
     const fat = this.effects.amp('mining_fatigue');
     if (fat >= 0) speed *= fat === 0 ? 0.3 : fat === 1 ? 0.09 : fat === 2 ? 0.0027 : 8.1e-4;
-    if (p.eyeInWater) speed *= 0.2; // submerged_mining_speed
+    if (p.eyeInWater) speed *= this.attribute('submerged_mining_speed', 0.2);
     if (!p.onGround) speed /= 5;
     return Math.fround(speed);
   }
@@ -686,7 +733,7 @@ export class Survival {
     if (name === 'ice') { const below = g.world.getState(x, y - 1, z); if ((info.flags[below] & F.SOLID) !== 0 || (info.fluid[below] & 3) !== 0) g.sim.setBlock(x, y, z, g.blocks.id('water'), 3); return; }
     for (const s of this.loot.blockDrops({ state, x, y, z, tool, entity: true })) this.entities.popResource(x, y, z, s);
     // Block.spawnAfterBreak: ores, spawners and sculk give experience
-    this.orbs.forBlock(name, x, y, z, false);
+    this.orbs.forBlock(name, x, y, z, (n) => Math.trunc(this.ench.modify(tool, 'block_experience', n, { tool }, this.erand)));
     // InfestedBlock.spawnAfterBreak
     g.mobs.infestedBroken(x, y, z, state);
   }
@@ -755,9 +802,11 @@ export class Survival {
       const ammo = this.findProjectile(), pow = bowPower(this.ticksUsing);
       if ((ammo || this.creative) && !(pow < 0.1)) {
         // ProjectileWeaponItem.draw: one arrow is used up, unless the player has no need of materials (then nobody can pick it up)
-        const id = ammo?.stack.id ?? 'arrow';
-        if (!this.creative && ammo) this.inv.shrink(ammo.slot, 1);
-        g.projectiles.shootFromPlayer(Math.fround(pow * 3), 1, pow === 1, id, this.creative ? 2 : 1);
+        const id = ammo?.stack.id ?? 'arrow', bow = this.inv.items[slot] ?? undefined;
+        // EnchantmentHelper.processAmmoUse: infinity spends no plain arrow (that arrow can then only be picked up in creative)
+        const use = Math.trunc(this.ench.modify(bow, 'ammo_use', 1, { tool: ammo?.stack ?? { id, count: 1 } }, this.erand));
+        if (!this.creative && ammo && use > 0) this.inv.shrink(ammo.slot, 1);
+        g.projectiles.shootFromPlayer(Math.fround(pow * 3), 1, pow === 1, id, this.creative || use === 0 ? 2 : 1, bow ? this.items.copy(bow) : undefined);
         this.damageSlot(slot, 1);
         g.sounds.play('entity.arrow.shoot', 1, 1 / (Math.random() * 0.4 + 1.2) + pow * 0.5, [p.x, p.y, p.z]);
       }

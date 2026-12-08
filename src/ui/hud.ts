@@ -24,6 +24,7 @@ export class Hud {
     const game = this.game, c = g.ctx;
     if (pop > 0) { const sq = 1 + pop / 5; c.save(); c.translate(x + 8, y + 12); c.scale(1 / sq, (sq + 1) / 2); c.translate(-(x + 8), -(y + 12)); }
     game.icons.draw(c, st.id, x, y, 16, variant);
+    if (game.survival.ench.glint(st)) game.icons.drawGlint(c, st.id, x, y, 16, variant);
     if (pop > 0) c.restore();
     const max = game.itemData.get(st.id, 'max_damage') ?? 0;
     if (st.damage && max > 0) {

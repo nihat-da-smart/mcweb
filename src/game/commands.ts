@@ -127,8 +127,17 @@ export class Commands {
     return { player: p, mobs: mm, items: ii, count };
   }
   /** an item id (ItemArgument) */
+  /** the components written after an item id, [enchantments={sharpness:5},damage=10] (the ones this port keeps) */
+  private comps = '';
+  private applyComponents(st: ItemStack) {
+    const c = this.comps; if (!c) return;
+    const map = (name: string) => { const m = new RegExp('(?:minecraft:)?' + name + '=\\{([^}]*)\\}').exec(c); if (!m) return undefined; const o: Record<string, number> = {}; for (const kv of m[1].split(',')) { const [k, v] = kv.split(':').length > 2 ? [kv.split(':').slice(0, 2).join(':'), kv.split(':')[2]] : kv.split(':'); if (k && v) o[short(k.trim().replace(/^["']|["']$/g, ''))] = parseInt(v, 10); } return o; };
+    const e = map('enchantments'), se = map('stored_enchantments'), d = /(?:minecraft:)?damage=(\d+)/.exec(c), n = /(?:minecraft:)?custom_name=["']([^"']*)["']/.exec(c);
+    if (e) st.ench = e; if (se) st.stored = se; if (d) st.damage = +d[1]; if (n) st.name = n[1];
+  }
   private item(r: Reader): string {
     const at = r.pos, w = this.need(r), id = short(w.replace(/[[{].*$/, ''));
+    this.comps = w.slice(w.replace(/[[{].*$/, '').length);
     if (w.startsWith('#')) throw new Fail(this.tr('argument.item.tag.disallowed'), at);
     if (!this.game.assets.items?.[id] || id === 'air') throw new Fail(this.tr('argument.item.id.invalid', 'minecraft:' + id), at);
     return id;
@@ -219,6 +228,19 @@ export class Commands {
       else if (kind === 'thunder') { g.weather.set(0, dur(THUNDER_DURATION), true, true); this.ok('commands.weather.set.thunder'); }
       else throw new Fail(this.tr('command.unknown.argument'), r.pos);
     },
+    /** EnchantCommand: an enchantment on the item in the player's main hand */
+    enchant(this: Commands, r: Reader) {
+      this.targets(r, true);
+      const at = r.pos, name = short(this.need(r)), sv = this.game.survival, E = sv.ench;
+      if (!E.defs[name]) throw new Fail(this.tr('argument.resource.not_found', 'minecraft:' + name, 'minecraft:enchantment'), at);
+      const level = r.done ? 1 : this.int(r, 0);
+      if (level > E.maxLevel(name)) throw new Fail(this.tr('commands.enchant.failed.level', level, E.maxLevel(name)));
+      const held = sv.inv.held;
+      if (!held) throw new Fail(this.tr('commands.enchant.failed.itemless', this.playerName));
+      if (!E.supports(name, held.id) || Object.keys(held.ench ?? {}).some((o) => o !== name && !E.compatible(o, name))) throw new Fail(this.tr('commands.enchant.failed.incompatible', this.itemLabel(held.id)));
+      E.enchant(held, name, level); if (held.ench) held.ench[name] = level;
+      this.ok('commands.enchant.success.single', this.tr(E.name(name)) + (level !== 1 || E.maxLevel(name) !== 1 ? ' ' + this.tr('enchantment.level.' + level) : ''), this.playerName);
+    },
     give(this: Commands, r: Reader) {
       this.targets(r, true);
       const id = this.item(r), count = r.done ? 1 : this.int(r, 1), g = this.game, sv = g.survival, max = sv.items.maxStack(id);
@@ -226,6 +248,7 @@ export class Commands {
       // GiveCommand: stack by stack into the inventory; what does not fit is dropped at the player's feet
       for (let left = count; left > 0;) {
         const n = Math.min(max, left), st: ItemStack = { id, count: n }; left -= n;
+        this.applyComponents(st);
         const before = st.count;
         sv.inv.add(st);
         if (st.count === 0 || st.count < before) g.sounds.play('entity.item.pickup', 0.2, ((Math.random() - Math.random()) * 0.7 + 1) * 2, [g.player.x, g.player.y, g.player.z]);

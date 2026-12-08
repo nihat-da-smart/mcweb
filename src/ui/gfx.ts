@@ -57,12 +57,14 @@ export class Gfx {
       }
     }
   }
-  private run(s: string, x: number, y: number, rgb: number) {
+  /** text in the minecraft:alt font (no shadow), as the enchanting table writes its offers */
+  textAlt(s: string, x: number, y: number, rgb: number) { this.run(s, x, y, rgb, this.a.altGlyphs); }
+  private run(s: string, x: number, y: number, rgb: number, glyphs = this.a.glyphs) {
     const sheets = this.a.fontSheets(rgb), c = this.ctx;
     [x, y] = this.snap(x, y);
     for (const ch of s) {
       if (ch === ' ') { x += this.a.space; continue; }
-      const g = this.a.glyphs[ch]; if (!g) { x += 6; continue; }
+      const g = glyphs[ch]; if (!g) { x += 6; continue; }
       // only the columns the glyph fills (its advance less the gap, and one spare): the rest of its cell is empty, and the
       // cell next to it on the sheet belongs to another character
       const sw = Math.min(g[3], Math.ceil((g[5] - 0.5) / g[7]));

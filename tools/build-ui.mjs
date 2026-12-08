@@ -14,7 +14,7 @@ const readJson = (p) => JSON.parse(fs.readFileSync(p, 'utf8'));
 const readPng = (p) => PNG.sync.read(fs.readFileSync(p));
 
 // ---- sprite atlas
-const spriteDirs = ['hud', 'hud/heart', 'widget', 'tooltip', 'container', 'container/creative_inventory', 'container/furnace', 'container/blast_furnace', 'container/smoker', 'container/slot', 'container/inventory', 'container/horse', 'icon', 'gamemode_switcher', 'pause_menu', 'friends'];
+const spriteDirs = ['hud', 'hud/heart', 'widget', 'tooltip', 'container', 'container/creative_inventory', 'container/furnace', 'container/blast_furnace', 'container/smoker', 'container/slot', 'container/inventory', 'container/horse', 'container/enchanting_table', 'container/anvil', 'container/grindstone', 'container/smithing', 'icon', 'gamemode_switcher', 'pause_menu', 'friends'];
 const sprites = [];
 for (const d of [...spriteDirs, '../../mob_effect']) {
   const dir = path.join(mc, 'textures/gui/sprites', d);
@@ -54,7 +54,7 @@ const copies = {
   'steve.png': 'textures/entity/player/wide/steve.png',
   'crafting_table.png': 'textures/gui/container/crafting_table.png', 'furnace.png': 'textures/gui/container/furnace.png', 'blast_furnace.png': 'textures/gui/container/blast_furnace.png',
   'smoker.png': 'textures/gui/container/smoker.png', 'generic_54.png': 'textures/gui/container/generic_54.png', 'dispenser.png': 'textures/gui/container/dispenser.png',
-  'hopper.png': 'textures/gui/container/hopper.png', 'horse.png': 'textures/gui/container/horse.png', 'shulker_box.png': 'textures/gui/container/shulker_box.png',
+  'hopper.png': 'textures/gui/container/hopper.png', 'horse.png': 'textures/gui/container/horse.png', 'enchanting_table.png': 'textures/gui/container/enchanting_table.png', 'anvil.png': 'textures/gui/container/anvil.png', 'grindstone.png': 'textures/gui/container/grindstone.png', 'smithing.png': 'textures/gui/container/smithing.png', 'shulker_box.png': 'textures/gui/container/shulker_box.png',
   'gamemode_switcher.png': 'textures/gui/container/gamemode_switcher.png',
 };
 const files = [];
@@ -70,11 +70,11 @@ for (let i = 0; i < 6; i++) {
 for (let i = 0; i < 10; i++) { const p = path.join(mc, `textures/block/destroy_stage_${i}.png`); if (fs.existsSync(p)) fs.copyFileSync(p, path.join(out, `destroy_${i}.png`)); }
 
 // ---- font (bitmap providers of the default font)
-const glyphs = {}; const sheets = [];
+const glyphs = {}; const sheets = [], altGlyphs = {};
 const fontDef = path.join(mc, 'font/include/default.json');
-if (fs.existsSync(fontDef)) {
+const bitmaps = (def, glyphs) => {
   // later providers do not override earlier ones
-  for (const pr of readJson(fontDef).providers) {
+  for (const pr of readJson(def).providers) {
     if (pr.type !== 'bitmap') continue;
     const file = pr.file.replace('minecraft:', ''), png = readPng(path.join(mc, 'textures', file));
     const rows = pr.chars.map((r) => Array.from(r)), cw = png.width / rows[0].length, ch = png.height / rows.length;
@@ -87,8 +87,12 @@ if (fs.existsSync(fontDef)) {
       glyphs[c] = [sheet, gx * cw, gy * ch, cw, ch, Math.trunc(0.5 + aw * scale) + 1, pr.ascent, scale];
     }));
   }
-}
-fs.writeFileSync(path.join(out, 'font.json'), JSON.stringify({ sheets, glyphs, space: 4 }));
+};
+if (fs.existsSync(fontDef)) bitmaps(fontDef, glyphs);
+// the standard galactic alphabet of the enchanting table (the minecraft:alt font)
+const altDef = path.join(mc, 'font/alt.json');
+if (fs.existsSync(altDef)) bitmaps(altDef, altGlyphs);
+fs.writeFileSync(path.join(out, 'font.json'), JSON.stringify({ sheets, glyphs, space: 4, alt: altGlyphs }));
 
 // ---- language strings and splashes
 const langPath = path.join(mc, 'lang/en_us.json'); let lang = {};
