@@ -1,10 +1,11 @@
 // Container screens (AbstractContainerScreen): slots, the carried stack, dragging, shift and number keys, tooltips.
 import type { Gfx } from './gfx';
-import { Screen, LEFT, RIGHT } from './ui';
+import { Screen, LEFT, RIGHT, TextField } from './ui';
 import type { Game, ItemStack } from '../engine/game';
 import { Menu, Slot, InventoryMenu, CraftingMenu, ChestMenu, FurnaceMenu, DispenserMenu, HopperMenu, HorseInventoryMenu, type ClickType } from '../game/menu';
 import { keyName, mouseName } from '../engine/keys';
 import type { EnchantmentMenu } from '../game/enchantmenu';
+import type { AnvilMenu, GrindstoneMenu } from '../game/anvilmenu';
 import { LegacyRandom } from '../gen/random';
 import type { AttributeModifier } from '../shared/itemdata';
 
@@ -354,5 +355,65 @@ export class EnchantmentScreen extends ContainerScreen {
       g.tooltip(lines, mx, my);
       break;
     }
+  }
+}
+/** AnvilScreen: the name field, the cost of the work (red when too dear), the cross when nothing can come of the two items */
+export class AnvilScreen extends ContainerScreen {
+  private name!: TextField;
+  constructor(game: Game, menu: AnvilMenu, title: string) {
+    super(game, menu);
+    this.texture = 'anvil'; this.title = title; this.titleX = 60; this.inventoryLabel = game.uiAssets.tr('container.inventory');
+    // AnvilScreen.slotChanged: a new or changed first item puts its name in the field
+    menu.firstChanged = (it) => { this.name.setValue(it ? this.hoverName(it) : ''); this.name.active = !!it; this.name.setFocused(true); };
+  }
+  private get m() { return this.menu as AnvilMenu; }
+  private hoverName(s: ItemStack) { return s.name ?? this.game.itemName(s.id); }
+  init() {
+    super.init();
+    const old = this.name?.value ?? '', it = this.m.inputs.items[0];
+    // AnvilScreen.onNameChanged: the item's own name typed back counts as no name
+    this.name = this.add(new TextField(this.left + 62, this.top + 24, 103, 12, (v) => {
+      const s = this.m.inputs.items[0]; if (!s) return;
+      this.m.setItemName(s.name === undefined && v === this.hoverName(s) ? '' : v);
+    }));
+    this.name.bordered = false; this.name.maxLength = 50; this.name.textColor = 0xffffff; this.name.canLoseFocus = false;
+    this.name.setValue(old); this.name.active = !!it; this.name.setFocused(true);
+  }
+  keyDown(e: KeyboardEvent): boolean {
+    // the field takes every key but Escape while it can be typed in (AnvilScreen.keyPressed)
+    if (e.code === 'Escape') return super.keyDown(e);
+    if (this.name.keyDown(e) || this.name.active) return true;
+    return super.keyDown(e);
+  }
+  protected renderBg(g: Gfx) {
+    super.renderBg(g);
+    const m = this.m, left = this.left, top = this.top;
+    g.sprite(m.inputs.items[0] ? 'container/anvil/text_field' : 'container/anvil/text_field_disabled', left + 59, top + 20, 110, 16);
+    if ((m.inputs.items[0] || m.inputs.items[1]) && !m.result.items[0]) g.sprite('container/anvil/error', left + 99, top + 45, 28, 21);
+  }
+  protected renderLabels(g: Gfx) {
+    super.renderLabels(g);
+    const m = this.m, sv = this.game.survival, a = this.game.uiAssets, cost = m.cost;
+    if (cost <= 0) return;
+    let col = 0x80ff20, line: string | null;
+    if (cost >= 40 && !sv.creative) { line = a.tr('container.repair.expensive'); col = 0xff6060; }
+    else if (!m.result.items[0]) line = null;
+    else { line = a.tr('container.repair.cost', cost); if (!m.slots[2].mayPickup()) col = 0xff6060; }
+    if (!line) return;
+    const tx = this.imageWidth - 8 - a.textWidth(line) - 2;
+    g.fill(this.left + tx - 2, this.top + 67, this.imageWidth - 8 - (tx - 2), 12, 0x4f000000);
+    g.text(line, this.left + tx, this.top + 69, col);
+  }
+}
+/** GrindstoneScreen: the cross when the two items cannot be ground together */
+export class GrindstoneScreen extends ContainerScreen {
+  constructor(game: Game, menu: GrindstoneMenu, title: string) {
+    super(game, menu);
+    this.texture = 'grindstone'; this.title = title; this.inventoryLabel = game.uiAssets.tr('container.inventory');
+  }
+  protected renderBg(g: Gfx) {
+    super.renderBg(g);
+    const m = this.menu as GrindstoneMenu;
+    if ((m.inputs.items[0] || m.inputs.items[1]) && !m.result.items[0]) g.sprite('container/grindstone/error', this.left + 92, this.top + 31, 28, 21);
   }
 }

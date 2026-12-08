@@ -43,7 +43,7 @@ import { Hud } from '../ui/hud';
 import { TitleScreen, PauseScreen, LoadingScreen, DeathScreen } from '../ui/screens';
 import { CreativeScreen } from '../ui/creative';
 import { ChatScreen } from '../ui/chatscreen';
-import { InventoryScreen, CraftingScreen, ChestScreen, FurnaceScreen, DispenserScreen, HopperScreen, EnchantmentScreen } from '../ui/containers';
+import { InventoryScreen, CraftingScreen, ChestScreen, FurnaceScreen, DispenserScreen, HopperScreen, EnchantmentScreen, AnvilScreen, GrindstoneScreen } from '../ui/containers';
 import { ChestMenu, FurnaceMenu, DispenserMenu, HopperMenu } from '../game/menu';
 import type { Screen } from '../ui/ui';
 import { ModelSet, CULL, OV_WHITE } from './geom';
@@ -59,6 +59,7 @@ import { Avatar } from './avatar';
 import { Survival, type GameMode } from '../game/survival';
 import { Entities } from '../game/entities';
 import { EnchantmentMenu, BOOKSHELF_OFFSETS } from '../game/enchantmenu';
+import { AnvilMenu, GrindstoneMenu } from '../game/anvilmenu';
 import { orbIcon } from '../game/xporbs';
 import { ItemUse } from '../game/itemuse';
 import type { ItemStack } from '../game/items';
@@ -614,6 +615,12 @@ export class Game {
     sim.daylightInput = (x, y, z) => { const l = world.getLight(x, y, z); return [Math.max((l < 0 ? 15 : l >> 4) - this.skyDarken(), 0), this.env.get('visual/sun_angle', 1) as number]; };
     // TNT that a redstone signal reaches: nobody in particular lit it
     sim.onPrime = (x, y, z) => this.projectiles.prime(x, y, z, null);
+    // FallingBlockEntity.causeFallDamage: living things in the box of the block, but no creative or spectator player
+    sim.onFallingHurt = (box, dmg, type) => {
+      const hits = (q: number[]) => q[0] < box[3] && q[3] > box[0] && q[1] < box[4] && q[4] > box[1] && q[2] < box[5] && q[5] > box[2];
+      if (!this.survival.creative && !this.survival.spectator && !this.survival.dead && hits(this.player.box())) this.survival.hurt(type, dmg);
+      for (const m of this.mobs.list) if (m.alive && hits(m.box())) m.hurt(type, dmg);
+    };
     sim.onEvent = (type, x, y, z, data) => {
       if (!this.ready) return;
       if (type === 2001) { this.playBlockSound(data, 2, x, y, z); this.effects.destroyBlock(x, y, z, data); }
@@ -639,13 +646,15 @@ export class Game {
   /** BlockState.getMenuProvider: whether using the block opens a menu (a chest under a solid block stays shut) */
   hasMenu(state: number, x: number, y: number, z: number): boolean {
     const name = this.blocks.name(state), is = (c: string) => this.info.isA(name, c);
-    if (is('CraftingTableBlock') || is('AbstractFurnaceBlock') || is('BarrelBlock') || is('DispenserBlock') || is('HopperBlock')) return true;
+    if (is('CraftingTableBlock') || is('AbstractFurnaceBlock') || is('BarrelBlock') || is('DispenserBlock') || is('HopperBlock') || is('EnchantingTableBlock') || is('AnvilBlock') || is('GrindstoneBlock')) return true;
     return (is('ChestBlock') || is('EnderChestBlock')) && !(this.info.flags[this.world.getState(x, y + 1, z)] & F.CONDUCTOR);
   }
   /** a block with a menu was used. `quiet`: by a spectator, for whom no lid opens and nothing sounds. */
   openMenu(x: number, y: number, z: number, state: number, quiet = false) {
     const sv = this.survival, bes = sv.blockEntities, b = this.blocks, name = b.name(state), a = this.uiAssets, is = (c: string) => this.info.isA(name, c);
     let screen: Screen | null = null;
+    // the block the menu belongs to: the same kind of block must stay in its place
+    let valid = (s: number) => b.name(s) === name;
     if (is('CraftingTableBlock')) screen = new CraftingScreen(this);
     else if (is('EnchantingTableBlock')) {
       // EnchantingTableBlock.isValidBookShelf: a bookshelf two blocks out with nothing solid between it and the table
@@ -659,6 +668,32 @@ export class Game {
         sound: () => this.sounds.play('block.enchantment_table.use', 1, Math.random() * 0.1 + 0.9, [x + 0.5, y + 0.5, z + 0.5]),
       });
       screen = new EnchantmentScreen(this, menu, a.tr('container.enchant'));
+    }
+    else if (is('AnvilBlock')) {
+      const at: [number, number, number] = [x + 0.5, y + 0.5, z + 0.5];
+      const menu = new AnvilMenu(sv.host, {
+        ench: sv.ench, creative: () => sv.creative, level: () => sv.xpLevel, pay: (n) => sv.addLevels(-n),
+        // AnvilMenu.onTake / AnvilBlock.damage: one use in eight or so takes its toll; a damaged anvil breaks apart
+        used: () => {
+          const cur = this.world.getState(x, y, z), cn = b.name(cur), next = { anvil: 'chipped_anvil', chipped_anvil: 'damaged_anvil', damaged_anvil: '' }[cn];
+          if (!sv.creative && next !== undefined && Math.random() < 0.12) {
+            if (!next) { this.sim.setBlock(x, y, z, this.sim.legacyBlock(this.info.fluid[cur]), 3); this.sounds.play('block.anvil.destroy', 1, Math.random() * 0.1 + 0.9, at); return; }
+            this.sim.setBlock(x, y, z, b.with(b.id(next), 'facing', b.get(cur, 'facing')!), 2);
+          }
+          this.sounds.play('block.anvil.use', 1, Math.random() * 0.1 + 0.9, at);
+        },
+      });
+      menu.defaultName = (s) => this.itemName(s.id);
+      screen = new AnvilScreen(this, menu, a.tr('container.repair'));
+      valid = (s) => this.info.isA(b.name(s), 'AnvilBlock');
+    }
+    else if (is('GrindstoneBlock')) {
+      const at: [number, number, number] = [x + 0.5, y + 0.5, z + 0.5];
+      const menu = new GrindstoneMenu(sv.host, {
+        ench: sv.ench, xp: (n) => sv.orbs.award(x + 0.5, y + 0.5, z + 0.5, n),
+        sound: () => this.sounds.play('block.grindstone.use', 1, Math.random() * 0.1 + 0.9, at),
+      });
+      screen = new GrindstoneScreen(this, menu, a.tr('container.grindstone_title'));
     }
     else if (is('ChestBlock') || is('BarrelBlock') || is('EnderChestBlock')) {
       const barrel = is('BarrelBlock'), ender = is('EnderChestBlock');
@@ -708,6 +743,17 @@ export class Game {
     }
     if (!screen) return;
     sv.stopDestroy(); this.ui.open(screen);
+    // AbstractContainerMenu.stillValid: the menu lasts while its block is there and within reach (plus 4 blocks)
+    this.menuAt = { screen, x, y, z, valid };
+  }
+  private menuAt: { screen: Screen; x: number; y: number; z: number; valid: (s: number) => boolean } | null = null;
+  /** ServerPlayer.tick: a menu whose block was taken away or left behind closes */
+  private checkMenu() {
+    const m = this.menuAt; if (!m) return;
+    if (this.ui.screen !== m.screen) { this.menuAt = null; return; }
+    const p = this.player, ex = p.x, ey = p.y + p.eyeHeight, ez = p.z, r = this.reach + 4;
+    const dx = Math.max(m.x - ex, 0, ex - m.x - 1), dy = Math.max(m.y - ey, 0, ey - m.y - 1), dz = Math.max(m.z - ez, 0, ez - m.z - 1);
+    if (!m.valid(this.world.getState(m.x, m.y, m.z)) || dx * dx + dy * dy + dz * dz >= r * r) { this.menuAt = null; this.ui.close(); }
   }
   /** the player died: the death screen takes over */
   onDeath() { this.ui.open(new DeathScreen(this)); }
@@ -976,6 +1022,7 @@ export class Game {
     this.mounts.preTick();
     this.mobs.tick();
     this.mounts.tick();
+    this.checkMenu();
     this.projectiles.tick();
     this.weather.tickBolts();
     // minecarts, with whoever rides in them

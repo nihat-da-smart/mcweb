@@ -241,8 +241,10 @@ export class Player {
       this.minorCollision = !(al < 1.0e-5 || ml < 1.0e-5) && Math.acos((gx * m[0] + gz * m[2]) / Math.sqrt(al * ml)) < 0.13962634;
     } else this.minorCollision = false;
     // fall distance (checkFallDamage)
+    // (the fall of this tick counts before the landing, as a float: Entity.checkFallDamage)
+    if (!this.inWater && m[1] < 0) this.fallDistance -= Math.fround(m[1]);
     if (this.onGround) { if (this.fallDistance > 0 && this.onLand) this.onLand(this.fallDistance, this.level.getState(Math.floor(this.x), Math.floor(this.y - 0.2), Math.floor(this.z))); this.fallDistance = 0; }
-    else if (this.inWater) this.fallDistance = 0; else if (m[1] < 0) this.fallDistance -= m[1];
+    else if (this.inWater) this.fallDistance = 0;
     if (xc) this.vx = 0; if (zc) this.vz = 0;
     if (this.verticalCollision) {
       const p = this.onPos(0.2), name = this.blocks.name(this.level.getState(p[0], p[1], p[2]));

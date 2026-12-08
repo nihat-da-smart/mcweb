@@ -27,6 +27,7 @@ const DAMAGE: Record<string, { sound: string; exhaustion: number; bypassInvulner
   mob: { sound: 'entity.player.hurt', exhaustion: 0.1 }, explosion: { sound: 'entity.player.hurt', exhaustion: 0.1 }, player_explosion: { sound: 'entity.player.hurt', exhaustion: 0.1 },
   arrow: { sound: 'entity.player.hurt', exhaustion: 0.1 }, spit: { sound: 'entity.player.hurt', exhaustion: 0.1 },
   in_wall: { sound: 'entity.player.hurt', exhaustion: 0 }, out_of_world: { sound: 'entity.player.hurt', exhaustion: 0 }, generic: { sound: 'entity.player.hurt', exhaustion: 0 },
+  falling_anvil: { sound: 'entity.player.hurt', exhaustion: 0.1 }, falling_block: { sound: 'entity.player.hurt', exhaustion: 0.1 },
 };
 /** the inventory slot of every equipment slot */
 const EQUIPMENT: Record<string, number> = { feet: 36, legs: 37, chest: 38, head: 39, offhand: 40 };
@@ -34,6 +35,7 @@ const EQUIPMENT: Record<string, number> = { feet: 36, legs: 37, chest: 38, head:
 export type UseKind = '' | 'eat' | 'bow' | 'block';
 /** death.attack.<type> messages need the language file; these are the English ones for the sources that exist so far */
 const DEATH: Record<string, string> = {
+  falling_anvil: 'death.attack.anvil', falling_block: 'death.attack.fallingBlock',
   fall: 'death.attack.fall', drown: 'death.attack.drown', lava: 'death.attack.lava', in_fire: 'death.attack.inFire', on_fire: 'death.attack.onFire', hot_floor: 'death.attack.hotFloor',
   mob: 'death.attack.mob', explosion: 'death.attack.explosion', player_explosion: 'death.attack.explosion.player', arrow: 'death.attack.arrow', spit: 'death.attack.mob', cactus: 'death.attack.cactus', sweet_berry_bush: 'death.attack.sweetBerryBush', starve: 'death.attack.starve', in_wall: 'death.attack.inWall', out_of_world: 'death.attack.outOfWorld', generic: 'death.attack.generic', generic_kill: 'death.attack.genericKill',
 };
@@ -376,6 +378,8 @@ export class Survival {
     if (immune || this.dead || this.health <= 0 || !(amount > 0)) return false;
     const blockedAmount = this.applyBlocking(type, amount, src), blocked = blockedAmount > 0;
     amount -= blockedAmount;
+    // LivingEntity.hurtServer: a blow from above (a falling anvil or block) wears the helmet, which takes a quarter of it
+    if (this.ench.damageIs(type, 'damages_helmet') && this.inv.items[39]) { this.hurtEquipment([39], amount); amount *= 0.75; }
     // LivingEntity.setLastHurtByMob: whoever is behind the blow
     if (src?.by && !src.by.isPlayer) { this.lastHurtBy = src.by; this.lastHurtByStamp = g.gameTime; }
     let full = true;
@@ -432,15 +436,7 @@ export class Survival {
   private actuallyHurt(type: string, amount: number, exhaustion: number) {
     if (!BYPASSES_ARMOR.has(type)) {
       // LivingEntity.doHurtEquipment: every piece loses a quarter of the blow in durability, at least one point
-      if (amount > 0) {
-        const wear = Math.trunc(Math.max(1, amount / 4)), d = this.game.itemData;
-        for (let i = 0; i < 4; i++) {
-          const st = this.inv.items[36 + i]; if (!st) continue;
-          const eq = d.get(st.id, 'equippable'), resist = d.get(st.id, 'damage_resistant');
-          if (!eq || eq.damage_on_hurt === false || (resist && String(resist.types).includes('is_fire') && IS_FIRE.has(type))) continue;
-          this.damageSlot(36 + i, wear);
-        }
-      }
+      this.hurtEquipment([36, 37, 38, 39], amount, type);
       amount = afterArmor(amount, this.armorValue, this.attribute('armor_toughness', 0));
     }
     // getDamageAfterMagicAbsorb: resistance, then the protection of the enchantments worn (a point is 4 %, 80 % at most)
@@ -451,6 +447,17 @@ export class Survival {
     }
     const before = amount; amount = Math.max(amount - this.absorption, 0); this.absorption -= before - amount;
     if (amount !== 0) { this.exhaust(exhaustion); this.health = Math.max(this.health - amount, 0); }
+  }
+  /** LivingEntity.doHurtEquipment: every piece loses a quarter of the blow in durability, at least one point */
+  private hurtEquipment(slots: number[], amount: number, type = '') {
+    if (!(amount > 0)) return;
+    const wear = Math.trunc(Math.max(1, amount / 4)), d = this.game.itemData;
+    for (const i of slots) {
+      const st = this.inv.items[i]; if (!st) continue;
+      const eq = d.get(st.id, 'equippable'), resist = d.get(st.id, 'damage_resistant');
+      if (!eq || eq.damage_on_hurt === false || (resist && String(resist.types).includes('is_fire') && IS_FIRE.has(type))) continue;
+      this.damageSlot(i, wear);
+    }
   }
   private die(type: string, src: HurtSource | null = null) {
     const g = this.game, p = g.player;
@@ -636,7 +643,14 @@ export class Survival {
         g.effects.spawn('dust', x + (d[0] ? 0.5 + 0.5625 * d[0] : R()), y + (d[1] ? 0.5 + 0.5625 * d[1] : R()), z + (d[2] ? 0.5 + 0.5625 * d[2] : R()), 0, 0, 0, [1, 0, 0]);
       }
     }
-    else if (type === 2011) { const item = this.game.info.blockData.get(this.game.blocks.name(data))?.item; if (item && item !== 'air') this.entities.spawn(x + 0.5, y, z + 0.5, { id: item, count: 1 }); }
+    else if (type === 2011 || type === 2012) {
+      // Fallable.onBrokenAfterFall: an anvil that breaks after a fall makes its sound (level event 1029)
+      const g = this.game, name = g.blocks.name(data);
+      if (g.info.isA(name, 'AnvilBlock')) g.sounds.play('block.anvil.destroy', 1, Math.random() * 0.1 + 0.9, [x + 0.5, y + 0.5, z + 0.5]);
+      const item = g.info.blockData.get(name)?.item; if (type === 2011 && item && item !== 'air') this.entities.spawn(x + 0.5, y, z + 0.5, { id: item, count: 1 });
+    }
+    // AnvilBlock.onLand (level event 1031)
+    else if (type === 2010 && this.game.info.isA(this.game.blocks.name(data), 'AnvilBlock')) this.game.sounds.play('block.anvil.land', 0.3, Math.random() * 0.1 + 0.9, [x + 0.5, y + 0.5, z + 0.5]);
   }
 
   // ---------------- mining (MultiPlayerGameMode and ServerPlayerGameMode)

@@ -351,7 +351,7 @@ export class Carts {
     c.hCollision = xc || zc;
     c.onGround = vc && dy < 0.0;
     // Entity.checkFallDamage
-    if (!c.inWater && m[1] < 0.0) c.fallDistance -= m[1];
+    if (!c.inWater && m[1] < 0.0) c.fallDistance -= Math.fround(m[1]);
     if (c.onGround) {
       // MinecartTNT.causeFallDamage: a long fall sets it off
       if (c.fallDistance >= 3.0 && c.type === 'tnt_minecart') { const power = c.fallDistance / 10.0; this.explode(c, power * power); }

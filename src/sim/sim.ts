@@ -28,7 +28,7 @@ export interface Store {
   /** arrows whose box touches the given box (wooden buttons) */
   arrowCount?(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): number;
 }
-/** events for the engine: 1501 lava fizz, 2001 block destroyed (data = old state), 2010 falling block landed, 2011 falling block broke and drops its item */
+/** events for the engine: 1501 lava fizz, 2001 block destroyed (data = old state), 2010 falling block landed, 2011 falling block broke and drops its item, 2012 falling block broke to nothing */
 export type SimEvent = (type: number, x: number, y: number, z: number, data: number) => void;
 
 const DOWN = 0, UP = 1;
@@ -53,7 +53,7 @@ export interface UseCtx { /** horizontal direction the player faces (2 north, 3 
 /** InteractionResult of BlockState.useWithoutItem: 0 pass, 1 success (the hand swings), 2 consumed without a swing */
 export type UseFn = (s: number, x: number, y: number, z: number, ctx: UseCtx) => number;
 /** FallingBlockEntity: a block that left its place and falls until it can settle */
-export interface FallingEntity { x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number; state: number; time: number; onGround: boolean; dead: boolean; }
+export interface FallingEntity { fall?: number; cancelDrop?: boolean; x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number; state: number; time: number; onGround: boolean; dead: boolean; }
 interface Tick { x: number; y: number; z: number; type: number; trigger: number; prio: number; sub: number; }
 const drainOrder = (a: Tick, b: Tick) => a.trigger - b.trigger || a.prio - b.prio || a.sub - b.sub;
 const intraOrder = (a: Tick, b: Tick) => a.prio - b.prio || a.sub - b.sub;
@@ -120,6 +120,8 @@ export class Sim {
   sound(name: string | undefined, x: number, y: number, z: number, volume = 1, pitch = 1) { if (this.onSound && name) this.onSound(name, x + 0.5, y + 0.5, z + 0.5, volume, pitch); }
   /** TntBlock.prime: the engine makes a primed TNT entity for the block at a position; false when TNT may not go off */
   onPrime: ((x: number, y: number, z: number) => boolean) | null = null;
+  /** a falling block that hurts (an anvil) landed: what is alive in its box takes the damage */
+  onFallingHurt: ((box: number[], damage: number, type: string) => void) | null = null;
   /** DispenserBlock.dispenseFrom: the contents live with the engine, which throws, shoots or places one item */
   onDispense: ((s: number, x: number, y: number, z: number) => void) | null = null;
   /** AbstractContainerMenu.getRedstoneSignalFromContainer for the container block at a position (what a comparator reads) */
@@ -341,6 +343,24 @@ export class Sim {
     e.x += m[0]; e.y += m[1]; e.z += m[2];
     const hx = m[0] !== e.vx, hz = m[2] !== e.vz, vert = m[1] !== e.vy;
     e.onGround = vert && e.vy < 0;
+    // Entity.checkFallDamage and FallingBlockEntity.causeFallDamage: a falling anvil hurts what it lands on, two points
+    // a block (forty at most), and may take some damage itself (AnvilBlock.falling sets that up)
+    if (m[1] < 0) e.fall = (e.fall ?? 0) - Math.fround(m[1]);
+    if (e.onGround) {
+      const fall = e.fall ?? 0, name = b.name(e.state);
+      if (fall > 0 && (name === 'anvil' || name === 'chipped_anvil' || name === 'damaged_anvil')) {
+        const dist = Math.ceil(fall - 1);
+        if (dist >= 0) {
+          const dmg = Math.min(Math.floor(dist * 2), 40);
+          this.onFallingHurt?.([e.x - W, e.y, e.z - W, e.x + W, e.y + 0.98, e.z + W], dmg, 'falling_anvil');
+          if (dmg > 0 && this.random.nextFloat() < 0.05 + dist * 0.05) {
+            if (name === 'damaged_anvil') e.cancelDrop = true;
+            else e.state = b.with(b.id(name === 'anvil' ? 'chipped_anvil' : 'damaged_anvil'), 'facing', b.get(e.state, 'facing')!);
+          }
+        }
+      }
+      e.fall = 0;
+    }
     if (hx) e.vx = 0; if (hz) e.vz = 0; if (vert) e.vy = 0;
     const px = Math.floor(e.x), py = Math.floor(e.y), pz = Math.floor(e.z);
     const concrete = this.info.isA(b.name(e.state), 'ConcretePowderBlock'), stuck = concrete && (this.fluid(px, py, pz) & 3) === WATER;
@@ -349,7 +369,8 @@ export class Sim {
     } else {
       const cur = this.get(px, py, pz);
       e.vx *= 0.7; e.vy *= -0.5; e.vz *= 0.7;
-      if (b.name(cur) !== 'moving_piston') {
+      if (b.name(cur) !== 'moving_piston' && e.cancelDrop) { e.dead = true; this.event(2012, px, py, pz, e.state); }
+      else if (b.name(cur) !== 'moving_piston') {
         e.dead = true;
         const mayReplace = (this.info.flags[cur] & F.REPLACEABLE) !== 0;
         const keepsFalling = this.isFree(this.get(px, py - 1, pz)) && (!concrete || !stuck);
@@ -691,6 +712,8 @@ export class Sim {
     const table: Record<string, Behaviour> = {
       CraftingTableBlock: { use: (s, x, y, z) => { this.event(EV_MENU, x, y, z, s); return 1; } },
       EnchantingTableBlock: { use: (s, x, y, z) => { this.event(EV_MENU, x, y, z, s); return 1; } },
+      AnvilBlock: { use: (s, x, y, z) => { this.event(EV_MENU, x, y, z, s); return 1; } },
+      GrindstoneBlock: { use: (s, x, y, z) => { this.event(EV_MENU, x, y, z, s); return 1; } },
       AbstractBedBlock: { use: (s, x, y, z) => { this.event(EV_BED, x, y, z, s); return 1; } },
       AbstractFurnaceBlock: { use: (s, x, y, z) => { this.event(EV_MENU, x, y, z, s); return 1; } },
       BarrelBlock: { use: (s, x, y, z) => { this.event(EV_MENU, x, y, z, s); return 1; } },

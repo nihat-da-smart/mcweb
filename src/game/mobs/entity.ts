@@ -403,8 +403,10 @@ export class Mob implements PathMob, Target {
     this.horizontalCollision = xc || zc; this.verticalCollision = dy !== m[1];
     this.onGround = this.verticalCollision && dy < 0;
     // checkFallDamage
+    // (the fall of this tick counts before the landing, as a float: Entity.checkFallDamage)
+    if (!this.inWater && m[1] < 0) this.fallDistance -= Math.fround(m[1]);
     if (this.onGround) { if (this.fallDistance > 0) this.land(this.fallDistance); this.fallDistance = 0; }
-    else if (this.inWater) this.fallDistance = 0; else if (m[1] < 0) this.fallDistance -= m[1];
+    else if (this.inWater) this.fallDistance = 0;
     if (xc) this.vx = 0; if (zc) this.vz = 0;
     if (this.verticalCollision) {
       const name = w.blocks.name(w.getState(Math.floor(this.x), Math.floor(this.y - 0.2), Math.floor(this.z)));
