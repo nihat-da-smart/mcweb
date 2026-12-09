@@ -28,7 +28,7 @@ export class Loot {
   ench: Enchantments | null = null;
   constructor(private data: GameData, private blocks: Blocks, private info: StateInfo, private items: Items, private rng: Rng, private blockAt: (x: number, y: number, z: number) => number, private blockTags: Record<string, string[]>) {}
   /** the block entity a block's loot reads (set by the game) */
-  blockEntityAt: ((x: number, y: number, z: number) => { items?: (ItemStack | null)[]; customName?: string } | null) | null = null;
+  blockEntityAt: ((x: number, y: number, z: number) => { items?: (ItemStack | null)[]; customName?: string; patterns?: { pattern: string; color: string }[]; itemName?: string; rarity?: string } | null) | null = null;
   /** the loot table a block uses: its own, the one of the block it drops like, or none */
   tableOf(block: string): any | null {
     const e = this.info.extras[block];
@@ -182,6 +182,9 @@ export class Loot {
         const inc: string[] = (f.include ?? []).map((n: string) => short(n));
         if (inc.includes('container') && be.items?.some((i) => i)) s.container = be.items.map((i) => (i ? this.items.copy(i) : null));
         if (inc.includes('custom_name') && be.customName !== undefined) s.name = be.customName;
+        if (inc.includes('banner_patterns') && be.patterns?.length) s.patterns = be.patterns.map((l) => ({ ...l }));
+        if (inc.includes('item_name') && be.itemName) s.itemName = be.itemName;
+        if (inc.includes('rarity') && be.rarity) s.rarity = be.rarity;
         break;
       }
       // enchanted_count_increase adds nothing without looting; explosion_decay only matters in explosions;

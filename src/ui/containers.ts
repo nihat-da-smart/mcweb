@@ -8,6 +8,9 @@ import type { EnchantmentMenu } from '../game/enchantmenu';
 import type { Mob } from '../game/mobs/entity';
 import type { AnvilMenu, GrindstoneMenu } from '../game/anvilmenu';
 import type { SmithingMenu, StonecutterMenu } from '../game/smithing';
+import type { LoomMenu } from '../game/loommenu';
+import { bannerFlag, entityImage } from './bannerimg';
+import { DYE } from '../engine/special';
 import type { MerchantMenu } from '../game/merchant';
 import type { BeaconMenu } from '../game/beaconmenu';
 import type { ShulkerBoxMenu } from '../game/menu';
@@ -182,7 +185,7 @@ export abstract class ContainerScreen extends Screen {
   protected itemTooltip(st: ItemStack, _slot: Slot | null = null): string[] {
     const g = this.game, E = g.survival.ench, enchanted = !!(st.ench && Object.keys(st.ench).length);
     // ItemStack.getRarity: enchantments raise common and uncommon items to rare, rare ones to epic; a custom name is in italics
-    let rarity = g.itemData.get(st.id, 'rarity') ?? 'common';
+    let rarity = st.rarity ?? g.itemData.get(st.id, 'rarity') ?? 'common';
     if (enchanted) rarity = rarity === 'common' || rarity === 'uncommon' ? 'rare' : rarity === 'rare' ? 'epic' : rarity;
     const lines = [(RARITY[rarity] ?? '') + (st.name !== undefined ? '\u00a7o' + st.name : g.stackName(st))];
     // SmithingTemplateItem.appendHoverText: what the template applies to and what it takes
@@ -236,6 +239,11 @@ export abstract class ContainerScreen extends Screen {
       let lines = 0, count = 0;
       for (const it of st.container) { if (!it) continue; count++; if (lines <= 4) { lines++; out.push(indent + tr('container.shulkerBox.itemCount', it.count, it.name ?? g.stackName(it))); } }
       if (count - lines > 0) out.push(indent + '\u00a7o' + tr('container.shulkerBox.more', count - lines));
+    }
+    // BannerPatternLayers.addToTooltip: the first six layers, each the pattern's name in its colour
+    if (st.patterns?.length) {
+      const defs = g.survival.gameData.bannerPatterns ?? {};
+      for (const l of st.patterns.slice(0, 6)) out.push(indent + '\u00a77' + tr((defs[l.pattern]?.key ?? 'block.minecraft.banner.' + l.pattern) + '.' + l.color));
     }
     if (st.charged?.length) {
       // runs of equal projectiles are counted together
@@ -746,6 +754,103 @@ export class StonecutterScreen extends ContainerScreen {
       const rows = this.offscreenRows();
       this.scrollOffs = Math.min(Math.max(this.scrollOffs - Math.fround(sy / rows), 0), 1);
       this.startIndex = Math.trunc(this.scrollOffs * rows + 0.5) * 4;
+    }
+    return true;
+  }
+}
+/** LoomScreen: the patterns there are for the banner, dye and pattern item, four by four with a scroller, and the result */
+export class LoomScreen extends ContainerScreen {
+  private scrollOffs = 0; private scrolling = false; private startRow = 0;
+  private displayPatterns = false; private hasMaxPatterns = false;
+  /** the patterns of the result, for its picture (null: none) */
+  private resultPatterns: { pattern: string; color: string }[] | null = null;
+  private bannerStack: ItemStack | null = null; private dyeStack: ItemStack | null = null; private patternStack: ItemStack | null = null;
+  constructor(game: Game, menu: LoomMenu, title: string) {
+    super(game, menu);
+    this.texture = 'loom'; this.title = title; this.titleY = 4; this.inventoryLabel = game.uiAssets.tr('container.inventory');
+    menu.listener = () => this.containerChanged();
+  }
+  private get m() { return this.menu as LoomMenu; }
+  private totalRowCount() { return Math.ceil(this.m.selectable.length / 4); }
+  private scrollBarActive() { return this.displayPatterns && this.m.selectable.length > 16; }
+  /** containerChanged */
+  private containerChanged() {
+    const m = this.m, it = this.game.survival.items, result = m.resultSlot.get();
+    this.resultPatterns = result ? result.patterns ?? [] : null;
+    const banner = m.bannerSlot.get(), dye = m.dyeSlot.get(), pat = m.patternSlot.get();
+    this.hasMaxPatterns = (banner?.patterns?.length ?? 0) >= 6;
+    if (this.hasMaxPatterns) this.resultPatterns = null;
+    const matches = (a: ItemStack | null, b: ItemStack | null) => (!a && !b) || (it.same(a, b) && a!.count === b!.count);
+    if (!matches(banner, this.bannerStack) || !matches(dye, this.dyeStack) || !matches(pat, this.patternStack)) this.displayPatterns = !!banner && !!dye && !this.hasMaxPatterns && m.selectable.length > 0;
+    if (this.startRow >= this.totalRowCount()) { this.startRow = 0; this.scrollOffs = 0; }
+    this.bannerStack = banner ? it.copy(banner) : null; this.dyeStack = dye ? it.copy(dye) : null; this.patternStack = pat ? it.copy(pat) : null;
+  }
+  private patternKey(p: string) { return this.game.survival.gameData.bannerPatterns?.[p]?.key ?? 'block.minecraft.banner.' + p; }
+  private patternTex(p: string) { return this.game.survival.gameData.bannerPatterns?.[p]?.asset ?? p; }
+  protected renderBg(g: Gfx, mx = 0, my = 0) {
+    super.renderBg(g, mx, my);
+    const left = this.left, top = this.top, m = this.m, sy = Math.trunc(41 * this.scrollOffs), sx = left + 119, sTop = top + 13;
+    g.sprite(this.scrollBarActive() ? 'container/loom/scroller' : 'container/loom/scroller_disabled', sx, sTop + sy, 12, 15);
+    if (mx >= sx && mx < sx + 12 && my >= sTop && my < sTop + 56) g.requestCursor(this.scrollBarActive() ? (this.scrolling ? 'ns-resize' : 'pointer') : 'not-allowed');
+    const result = m.resultSlot.get();
+    if (this.resultPatterns && !this.hasMaxPatterns && result) {
+      // GuiBannerResultRenderer: the flag of the result, its colour that of the banner item
+      const pic = bannerFlag(DYE[result.id.replace(/_banner$/, '')] ?? 0xffffff, this.resultPatterns.map((l) => ({ tex: this.patternTex(l.pattern), color: DYE[l.color] ?? 0xffffff })));
+      if (pic) g.image(pic, left + 141, top + 8, 20, 40, 0, 0, 20, 40);
+    } else if (this.hasMaxPatterns) g.sprite('container/loom/error', left + m.resultSlot.x - 5, top + m.resultSlot.y - 5, 26, 26);
+    if (!this.displayPatterns) return;
+    const x = left + 60, y = top + 13, list = m.selectable;
+    for (let row = 0; row < 4; row++) for (let col = 0; col < 4; col++) {
+      const index = (row + this.startRow) * 4 + col; if (index >= list.length) return;
+      const px = x + col * 14, py = y + row * 14, over = mx >= px && my >= py && mx < px + 14 && my < py + 14;
+      let sprite = 'pattern';
+      if (index === m.selected) sprite = 'pattern_selected';
+      else if (over) { sprite = 'pattern_highlighted'; g.requestCursor('pointer'); }
+      g.sprite('container/loom/' + sprite, px, py, 14, 14);
+      // extractBannerOnButton: a five by ten picture of the pattern in white on grey
+      g.fill(px + 4, py + 2, 5, 10, 0xff000000 | DYE.gray);
+      const im = entityImage('banner/' + this.patternTex(list[index]));
+      if (im) g.image(im, px + 4, py + 2, 5, 10, 0, 1, 21, 40);
+    }
+  }
+  /** the name of the pattern under the pointer, in the colour of the dye */
+  renderOver(g: Gfx, mx: number, my: number, now: number) {
+    super.renderOver(g, mx, my, now);
+    if (!this.displayPatterns || this.m.carried) return;
+    const x = this.left + 60, y = this.top + 13, list = this.m.selectable, dye = this.dyeStack ? this.game.itemData.get(this.dyeStack.id, 'dye') : null;
+    for (let row = 0; row < 4; row++) for (let col = 0; col < 4; col++) {
+      const index = (row + this.startRow) * 4 + col; if (index >= list.length) return;
+      const px = x + col * 14, py = y + row * 14;
+      if (index !== this.m.selected && mx >= px && my >= py && mx < px + 14 && my < py + 14) this.tooltip(g, [this.game.uiAssets.tr(this.patternKey(list[index]) + '.' + String(dye ?? 'white').replace(/^minecraft:/, ''))], mx, my);
+    }
+  }
+  mouseDown(mx: number, my: number, button: number, dbl = false): boolean {
+    if (this.displayPatterns) {
+      const xo = this.left + 60, yo = this.top + 13;
+      for (let row = 0; row < 4; row++) for (let col = 0; col < 4; col++) {
+        const dx = mx - (xo + col * 14), dy = my - (yo + row * 14), index = (row + this.startRow) * 4 + col;
+        if (dx >= 0 && dy >= 0 && dx < 14 && dy < 14 && !this.game.survival.spectator && this.m.clickMenuButton(index)) { this.game.sounds.play('ui.loom.select_pattern', 0.25, 1); return true; }
+      }
+      const sx = this.left + 119, sy = this.top + 9;
+      if (mx >= sx && mx < sx + 12 && my >= sy && my < sy + 56) this.scrolling = true;
+    }
+    return super.mouseDown(mx, my, button, dbl);
+  }
+  mouseMove(mx: number, my: number) {
+    const off = this.totalRowCount() - 4;
+    if (this.scrolling && this.displayPatterns && off > 0) {
+      const y0 = this.top + 13, y1 = y0 + 56;
+      this.scrollOffs = Math.min(Math.max(Math.fround((my - y0 - 7.5) / (y1 - y0 - 15)), 0), 1);
+      this.startRow = Math.max(Math.trunc(this.scrollOffs * off + 0.5), 0);
+    }
+    super.mouseMove(mx, my);
+  }
+  mouseUp(mx: number, my: number, button = 0): boolean { this.scrolling = false; return super.mouseUp(mx, my, button); }
+  mouseScrolled(_mx: number, _my: number, _sx: number, sy: number): boolean {
+    const off = this.totalRowCount() - 4;
+    if (this.displayPatterns && off > 0) {
+      this.scrollOffs = Math.min(Math.max(this.scrollOffs - Math.fround(sy / off), 0), 1);
+      this.startRow = Math.max(Math.trunc(this.scrollOffs * off + 0.5), 0);
     }
     return true;
   }

@@ -1,6 +1,6 @@
 // Block entities: the data that some blocks keep besides their state (chest contents, a furnace and its fire).
 import type { Game } from '../engine/game';
-import type { ItemStack } from './items';
+import type { ItemStack, BannerLayer } from './items';
 import { Spawners, type SpawnerData } from './spawner';
 import { DYE } from '../engine/special';
 
@@ -30,6 +30,8 @@ export interface BlockEntity {
   front?: SignText; back?: SignText; waxed?: boolean;
   /** BaseContainerBlockEntity.name: the name given in an anvil, the title of its screen */
   customName?: string;
+  /** banner (BannerBlockEntity): the pattern layers over its base colour; item_name and rarity carried over (an ominous banner) */
+  patterns?: BannerLayer[]; itemName?: string; rarity?: string;
 }
 /** SignText: four lines, the dye they are written in and whether they glow */
 export interface SignText { lines: string[]; color: string; glow: boolean; }
@@ -49,7 +51,7 @@ interface Brew { input: string; potions: string[] | null; reagent: string; out: 
 const short = (id: string) => (id.startsWith('minecraft:') ? id.slice(10) : id);
 const key = (x: number, y: number, z: number) => x + ',' + y + ',' + z;
 /** block class to block entity type and slot count */
-const KINDS: [string, string, number][] = [['ShulkerBoxBlock', 'shulker_box', 27], ['SignBlock', 'sign', 0], ['BeaconBlock', 'beacon', 0], ['EndGatewayBlock', 'gateway', 0], ['BrewingStandBlock', 'brewing', 5], ['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3], ['DispenserBlock', 'dispenser', 9], ['HopperBlock', 'hopper', 5], ['DaylightDetectorBlock', 'daylight', 0], ['JukeboxBlock', 'jukebox', 1], ['SpawnerBlock', 'spawner', 0]];
+const KINDS: [string, string, number][] = [['AbstractBannerBlock', 'banner', 0], ['ShulkerBoxBlock', 'shulker_box', 27], ['SignBlock', 'sign', 0], ['BeaconBlock', 'beacon', 0], ['EndGatewayBlock', 'gateway', 0], ['BrewingStandBlock', 'brewing', 5], ['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3], ['DispenserBlock', 'dispenser', 9], ['HopperBlock', 'hopper', 5], ['DaylightDetectorBlock', 'daylight', 0], ['JukeboxBlock', 'jukebox', 1], ['SpawnerBlock', 'spawner', 0]];
 
 export class BlockEntities {
   private map = new Map<string, BlockEntity>();
@@ -89,6 +91,8 @@ export class BlockEntities {
       // SpawnerBlockEntity: the mob of its spawn data (BaseSpawner.setEntityId)
       if (kind[0] === 'spawner') { const id = nbt.SpawnData?.entity?.id; e.spawner = Spawners.create(typeof id === 'string' ? id.replace(/^minecraft:/, '') : null); }
       if (kind[0] === 'gateway' && Array.isArray(nbt.exit_portal)) { e.exit = nbt.exit_portal.slice(0, 3); e.exact = !!nbt.ExactTeleport; }
+      // BannerBlockEntity.loadAdditional: the patterns of a template's banner (an end city's, a village's)
+      if (kind[0] === 'banner' && Array.isArray(nbt.patterns)) e.patterns = nbt.patterns.filter((l: any) => l && typeof l.pattern === 'string').map((l: any) => ({ pattern: short(l.pattern), color: String(l.color ?? 'white') }));
       // what the template's container holds (the potions in an end ship's brewing stand)
       if (Array.isArray(nbt.Items) && e.items) for (const it of nbt.Items) {
         const slot = it?.Slot ?? -1; if (typeof it?.id !== 'string' || slot < 0 || slot >= e.items.length) continue;

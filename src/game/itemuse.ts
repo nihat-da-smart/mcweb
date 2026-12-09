@@ -288,7 +288,8 @@ export class ItemUse {
   fillResult(result: ItemStack, limitCreative = true) {
     const sv = this.game.survival, inv = sv.inv, held = inv.held!;
     if (limitCreative && sv.creative) { if (!inv.items.some((s) => sv.items.same(s, result))) inv.add({ ...result }); return; }
-    if (--held.count <= 0) { inv.items[inv.heldSlot] = { ...result }; return; }
+    // (ItemStack.consume: nothing is used up in creative)
+    if (!sv.creative && --held.count <= 0) { inv.items[inv.heldSlot] = { ...result }; return; }
     const r: ItemStack = { ...result }; inv.add(r); if (r.count > 0) sv.throwItem(r);
   }
   /**
@@ -319,6 +320,12 @@ export class ItemUse {
       if (water) { if (lvl === 3) return 0; this.fillResult({ id: 'glass_bottle', count: 1 }); set(name, lvl + 1); g.sounds.play('item.bottle.empty', 1, 1, at); return 1; }
       // dyedItemIteration: the colour washes out of leather, a level of water with it
       if (sv.items.inTag(held.id, 'cauldron_can_remove_dye')) { if (held.color === undefined) return 0; delete held.color; lower(); return 1; }
+      // bannerInteraction: the last pattern of a banner washes off (into a banner of its own)
+      if (sv.items.inTag(held.id, 'banners')) {
+        if (!held.patterns?.length) return 0;
+        const cleaned = sv.items.copy(held, 1); cleaned.patterns = held.patterns.slice(0, -1); if (!cleaned.patterns.length) delete cleaned.patterns;
+        this.fillResult(cleaned, false); lower(); return 1;
+      }
       return 0;
     }
     if (name === 'lava_cauldron' && held.id === 'bucket') { this.fillResult({ id: 'lava_bucket', count: 1 }); set('cauldron'); g.sounds.play('item.bucket.fill_lava', 1, 1, at); return 1; }

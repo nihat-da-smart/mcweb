@@ -527,6 +527,13 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   bar darkens the world. It drops a nether star, and whatever it kills leaves a wither rose
 - night vision now lights up the world (and the fog), flickering in its last ten seconds; monsters, villagers and bats
   make their sounds as often as in the game
+- banners: the loom weaves a pattern in the colour of a dye onto a banner (the patterns that need no item, or the one a
+  banner pattern item gives), six to a banner, with the result shown on the flag. Patterns show on placed banners (the
+  end city's too), in your hand, in item frames and on icons, and are listed in the tooltip. A patterned banner with a
+  plain one of its colour makes a copy, a banner with a shield decorates the shield, and a cauldron of water washes the
+  last pattern off
+- signs, hanging signs, banners, heads and coral fans now go on walls as well as on the ground (or a ceiling, for
+  hanging signs), in the direction you look; heads turn their face to you
 
 ## Not there yet
 
@@ -537,9 +544,9 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   piglins on hoglins)
 - crafters, sculk sensors, command block and spawner minecarts, the experimental minecart
   movement. Dispensers do not shoot fire charges or place boats yet (those items drop out instead)
-- the loom and cartography table, maps. Pointed dripstone does not drip, grow or fall. Armour stands, maps in
-  item frames. Enchanted items and armour do not shimmer in the world (only their icons do)
-- banner patterns, decorated pot contents
+- the cartography table, maps. Pointed dripstone does not drip, grow or fall. Armour stands, maps in item frames.
+  Enchanted items and armour do not shimmer in the world (only their icons do)
+- decorated pot contents
 - command suggestions while typing, the menu of a spectator, advancements, statistics, the other option
   screens (sounds, language, resource packs and so on)
 - multiplayer

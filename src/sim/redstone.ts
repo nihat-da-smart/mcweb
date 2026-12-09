@@ -655,6 +655,8 @@ export class Redstone {
     if (is('DoorBlock')) { const p = this.hasNeighborSignal(x, y, z) || this.hasNeighborSignal(x, y + 1, z); return b.with(b.with(s, 'powered', bool(p)), 'open', bool(p)); }
     if (is('TrapDoorBlock') || is('FenceGateBlock')) { const p = this.hasNeighborSignal(x, y, z); return b.with(b.with(s, 'powered', bool(p)), 'open', bool(p)); }
     if (is('RepeaterBlock')) return b.with(s, 'locked', bool(sim.shapes.repeaterLocked(s, x, y, z, sim)));
+    // AbstractSkullBlock.getStateForPlacement: a head placed by power works its mouth
+    if (is('AbstractSkullBlock')) return b.with(s, 'powered', bool(this.hasNeighborSignal(x, y, z)));
     return s;
   }
   /** Block.setPlacedBy for diodes: a repeater or comparator placed next to power turns on one tick later */

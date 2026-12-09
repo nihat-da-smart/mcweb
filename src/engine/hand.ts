@@ -11,7 +11,7 @@ import type { ItemData } from '../shared/itemdata';
 import type { Mat } from './gl';
 import { Pose, L0, L1 } from './pose';
 import { EntityBatches } from './geom';
-import { stackTint, tintSig, type TintStack } from '../game/itemtint';
+import { stackTint, tintSig, patterned, type TintStack } from '../game/itemtint';
 import { firstPersonAttack, firstPersonUse } from './spearanim';
 
 export interface Stack { id: string; count: number; /** what a loaded crossbow holds */ charged?: { id: string }[]; }
@@ -52,7 +52,7 @@ export class Hand {
   /** the player is in a riptide spin (AvatarRenderState.isAutoSpinAttack) */
   spinning = false;
   /** the block entity model of an item with a special renderer, if there is one */
-  special: ((id: string) => { tex: string; mode: number; quads: GQuad[] }[] | null) | null = null;
+  special: ((id: string, st?: TintStack | null) => { tex: string; mode: number; quads: GQuad[] }[] | null) | null = null;
   // FirstPersonHandsAndItems: the visible item of the main hand and of the off hand, and how far each is raised
   private shown: Stack | null = null; private height = 0; private oHeight = 0;
   private shownOff: Stack | null = null; private heightOff = 0; private oHeightOff = 0;
@@ -183,7 +183,7 @@ export class Hand {
   static readonly CHARGED_ARROW = -3; static readonly CHARGED_ROCKET = -4;
   /** the geometry of an item: as held (variant -1), in one of its in-use variants, as an icon or dropped (-2), or loaded (-3, -4) */
   private parts(id: string, variant = -1, color = -1, st: TintStack | null = null): GPart[] {
-    const item = this.assets.items?.[id], tinted = !!st && (!!item?.parts.some((p) => p.kinds) || (!!st.trim && !!item?.trims));
+    const item = this.assets.items?.[id], tinted = !!st && (!!item?.parts.some((p) => p.kinds) || (!!st.trim && !!item?.trims) || patterned(id, st));
     const key = (variant === -1 ? id : id + '#' + variant) + (color >= 0 ? '@' + color : '') + (tinted ? '%' + tintSig(st) : '');
     let g = this.geo.get(key);
     if (g) return g;
@@ -212,7 +212,7 @@ export class Hand {
       // dropped items: special models lie like blocks do
       const gnd = model.gnd ?? (model.elements.length || (model.layers && model.layers.length) ? null : { r: [0, 0, 0], t: [0, 3, 0], s: [0.25, 0.25, 0.25] });
       // models drawn by special renderers (chests, banners, heads...): the block entity model with its own texture
-      const sp = part.special && this.special ? this.special(id) : null;
+      const sp = part.special && this.special ? this.special(id, tinted ? st : null) : null;
       if (sp) { for (const grp of sp) g.push({ quads: grp.quads, fixed: model.fixed ?? null, fp, fpl, tp, tpl, gnd, shift: part.shift, tex: grp.tex, mode: grp.mode }); continue; }
       if (!quads.length && model.particle) {
         // other special models (shields, tridents...): a plain cube of the particle texture stands in for them

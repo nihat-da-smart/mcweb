@@ -43,7 +43,7 @@ import { Hud } from '../ui/hud';
 import { TitleScreen, PauseScreen, LoadingScreen, DeathScreen, WinScreen } from '../ui/screens';
 import { CreativeScreen } from '../ui/creative';
 import { ChatScreen } from '../ui/chatscreen';
-import { InventoryScreen, CraftingScreen, ChestScreen, FurnaceScreen, DispenserScreen, HopperScreen, EnchantmentScreen, AnvilScreen, MerchantScreen, GrindstoneScreen, BrewingStandScreen, SmithingScreen, StonecutterScreen, BeaconScreen, ShulkerBoxScreen } from '../ui/containers';
+import { InventoryScreen, CraftingScreen, ChestScreen, FurnaceScreen, DispenserScreen, HopperScreen, EnchantmentScreen, AnvilScreen, MerchantScreen, GrindstoneScreen, BrewingStandScreen, SmithingScreen, StonecutterScreen, BeaconScreen, ShulkerBoxScreen, LoomScreen } from '../ui/containers';
 import { BeaconMenu } from '../game/beaconmenu';
 import { Signs } from '../game/signs';
 import { progressBox } from '../game/mobs/shulker';
@@ -52,7 +52,7 @@ import { fontSheet } from './worldtext';
 import { ChestMenu, FurnaceMenu, DispenserMenu, HopperMenu, BrewingStandMenu, ShulkerBoxMenu } from '../game/menu';
 import type { Screen } from '../ui/ui';
 import { ModelSet, CULL, OV_WHITE, EntityBatches } from './geom';
-import { SpecialBlocks } from './special';
+import { SpecialBlocks, DYE, type BannerTex } from './special';
 import { Ambient } from '../game/ambient';
 import { Ambience } from '../game/ambience';
 import type { Music } from './sound';
@@ -68,6 +68,7 @@ import { Entities } from '../game/entities';
 import { EnchantmentMenu, BOOKSHELF_OFFSETS } from '../game/enchantmenu';
 import { AnvilMenu, GrindstoneMenu } from '../game/anvilmenu';
 import { SmithingMenu, StonecutterMenu } from '../game/smithing';
+import { LoomMenu } from '../game/loommenu';
 import { trimTexture } from './armor';
 import { GuiEntity } from './guientity';
 import { Pois } from '../game/poi';
@@ -272,7 +273,16 @@ export class Game {
     this.hand = new Hand(assets, this.models, this.itemData, atlasImg);
     this.icons = new Icons(assets, this.models, atlasImg);
     this.guiEntity = new GuiEntity(atlasImg);
-    this.hand.special = this.icons.special = (id) => this.special.itemParts(id);
+    this.hand.special = this.icons.special = (id, st) => this.special.itemParts(id, st);
+    // banner patterns: Sheets.getBannerSprite (the pattern's asset id) in the dye's texture colour, worked out once per list
+    const patternTexs = new WeakMap<object, BannerTex[]>();
+    this.special.patternTex = (layers) => {
+      let r = patternTexs.get(layers); if (r) return r;
+      const defs = this.survival.gameData.bannerPatterns ?? {};
+      r = layers.filter((l) => defs[l.pattern]).map((l) => ({ tex: defs[l.pattern].asset, color: DYE[l.color] ?? 0xffffff }));
+      patternTexs.set(layers, r); return r;
+    };
+    this.special.bannerAt = (x, y, z) => { const p = this.survival.blockEntities.get(x, y, z)?.patterns; return p?.length ? this.special.patternTex!(p) : null; };
     this.ui = new UiManager($('ui') as HTMLCanvasElement, uiAssets);
     this.hud = new Hud(this);
     await this.sounds.load(); uiSound.click = () => this.sounds.play('ui.button.click', 0.25, 1);
@@ -561,6 +571,10 @@ export class Game {
   itemName(id: string): string { return this.assets.items?.[id]?.name ?? id; }
   /** Item.getName for a stack: a potion, splash or lingering potion or tipped arrow is named after its potion (Potion.getName) */
   stackName(st: ItemStack): string {
+    // an item_name given to the stack (the ominous banner's)
+    if (st.itemName) return this.uiAssets.tr(st.itemName);
+    // ShieldItem.getName: a shield with a banner on it is named after the banner's colour
+    if (st.id === 'shield' && st.baseColor) return this.uiAssets.tr('item.minecraft.shield.' + st.baseColor);
     const base = st.potion ? POTIONS[st.potion.replace(/^minecraft:/, '')]?.[0] : undefined;
     if (base && (st.id === 'potion' || st.id === 'splash_potion' || st.id === 'lingering_potion' || st.id === 'tipped_arrow')) {
       const k = 'item.minecraft.' + st.id + '.effect.' + base, t = this.uiAssets.tr(k);
@@ -830,7 +844,7 @@ export class Game {
   /** BlockState.getMenuProvider: whether using the block opens a menu (a chest under a solid block stays shut) */
   hasMenu(state: number, x: number, y: number, z: number): boolean {
     const name = this.blocks.name(state), is = (c: string) => this.info.isA(name, c);
-    if (is('CraftingTableBlock') || is('AbstractFurnaceBlock') || is('BarrelBlock') || is('DispenserBlock') || is('HopperBlock') || is('EnchantingTableBlock') || is('AnvilBlock') || is('GrindstoneBlock') || is('BrewingStandBlock') || is('StonecutterBlock') || is('BeaconBlock') || is('ShulkerBoxBlock')) return true;
+    if (is('CraftingTableBlock') || is('AbstractFurnaceBlock') || is('BarrelBlock') || is('DispenserBlock') || is('HopperBlock') || is('EnchantingTableBlock') || is('AnvilBlock') || is('GrindstoneBlock') || is('BrewingStandBlock') || is('StonecutterBlock') || is('LoomBlock') || is('BeaconBlock') || is('ShulkerBoxBlock')) return true;
     return (is('ChestBlock') || is('EnderChestBlock')) && !(this.info.flags[this.world.getState(x, y + 1, z)] & F.CONDUCTOR);
   }
   /** a block with a menu was used. `quiet`: by a spectator, for whom no lid opens and nothing sounds. */
@@ -854,6 +868,19 @@ export class Game {
       let last = -1;
       const menu = new StonecutterMenu(sv.host, { recipes: sv.recipes, taken: () => { if (last === this.gameTime) return; last = this.gameTime; this.sounds.play('ui.stonecutter.take_result', 1, 1, [x + 0.5, y + 0.5, z + 0.5]); } });
       screen = new StonecutterScreen(this, menu, a.tr('container.stonecutter'));
+    }
+    else if (is('LoomBlock')) {
+      // LoomMenu: the patterns of the banner pattern tags, the dye and provides_banner_patterns components of the items
+      let last = -1;
+      const tags = sv.gameData.bannerPatternTags ?? {}, it = sv.items;
+      const menu = new LoomMenu(sv.host, {
+        patternTag: (t) => (t.startsWith('#') ? tags[t.slice(1).replace(/^minecraft:/, '')] ?? [] : [t.replace(/^minecraft:/, '')]),
+        isBanner: (s) => it.inTag(s.id, 'banners'),
+        dyeOf: (s) => { const d = this.itemData.get(s.id, 'dye'); return it.inTag(s.id, 'loom_dyes') && d ? String(d).replace(/^minecraft:/, '') : null; },
+        patternsOf: (s) => { const p = this.itemData.get(s.id, 'provides_banner_patterns'); return it.inTag(s.id, 'loom_patterns') && typeof p === 'string' ? p : null; },
+        taken: () => { if (last === this.gameTime) return; last = this.gameTime; this.sounds.play('ui.loom.take_result', 1, 1, [x + 0.5, y + 0.5, z + 0.5]); },
+      });
+      screen = new LoomScreen(this, menu, a.tr('container.loom'));
     }
     else if (is('CraftingTableBlock')) screen = new CraftingScreen(this);
     else if (is('EnchantingTableBlock')) {
@@ -1094,11 +1121,13 @@ export class Game {
     this.playBlockSound(state, 4, px, py, pz);
     // BlockItem.updateCustomBlockEntityTag: what the item carries goes into the block entity (a shulker box's contents, the
     // name a container was given in an anvil)
-    if (st.container || st.name !== undefined) {
+    if (st.container || st.name !== undefined || st.patterns || st.itemName) {
       const be = this.survival.blockEntities.ensure(px, py, pz);
       if (be) {
         if (st.container && be.items) st.container.forEach((it, i) => { if (i < be.items!.length) be.items![i] = it ? this.survival.items.copy(it) : null; });
-        if (st.name !== undefined && be.items) be.customName = st.name;
+        if (st.name !== undefined && (be.items || be.type === 'banner')) be.customName = st.name;
+        // BannerBlockEntity.applyImplicitComponents: the patterns, the item name and rarity of the banner placed
+        if (be.type === 'banner') { if (st.patterns) be.patterns = st.patterns.map((l) => ({ ...l })); if (st.itemName) be.itemName = st.itemName; if (st.rarity) be.rarity = st.rarity; }
         this.survival.blockEntities.changed(be);
       }
     }

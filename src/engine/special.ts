@@ -35,6 +35,8 @@ interface Lid { open: number; oOpen: number; should: boolean; }
 interface Book { open: number; oOpen: number; rot: number; oRot: number; tRot: number; flip: number; oFlip: number; flipT: number; flipA: number; time: number; seen: number; }
 interface Bell { ticks: number; dir: string; }
 export interface ItemPart { tex: string; mode: number; quads: CapturedQuad[]; }
+/** a banner pattern layer as drawn: the pattern's texture (under banner/ or shield/) and the dye's texture colour */
+export interface BannerTex { tex: string; color: number; }
 export interface SpecialLevel { getState(x: number, y: number, z: number): number; getLight(x: number, y: number, z: number): number; special(cx: number, cz: number): Int32Array | null; }
 
 export class SpecialBlocks {
@@ -129,16 +131,30 @@ export class SpecialBlocks {
    * The model a special item shows (SpecialModelRenderer): the block in the pose its item definition asks for, as unlit quads
    * in block space grouped by texture. null when the item has no block entity model.
    */
-  itemParts(id: string): ItemPart[] | null {
-    let r = this.itemCache.get(id); if (r !== undefined) return r;
+  /** the pattern layers of the banner at a position (BannerBlockEntity), with their texture and colour */
+  bannerAt: ((x: number, y: number, z: number) => BannerTex[] | null) | null = null;
+  /** a stack's patterns as textures and colours (the pattern's asset id, the dye's texture colour) */
+  patternTex: ((layers: { pattern: string; color: string }[]) => BannerTex[]) | null = null;
+  itemParts(id: string, st?: { patterns?: { pattern: string; color: string }[]; baseColor?: string } | null): ItemPart[] | null {
+    const patterned = !!st && (!!st.patterns?.length || !!st.baseColor) && (id === 'shield' || id.endsWith('_banner'));
+    const ck = patterned ? id + '#' + JSON.stringify([st!.baseColor ?? '', st!.patterns ?? []]) : id;
+    let r = this.itemCache.get(ck); if (r !== undefined) return r;
     r = null;
-    const b = this.blocks;
-    // ShieldSpecialRenderer: the plate and the handle of ShieldModel in the plain texture (no banner pattern), turned the
-    // way its item definition asks for (scaled by 1, -1, -1)
+    const b = this.blocks, layers = patterned && st!.patterns && this.patternTex ? this.patternTex(st!.patterns).slice(0, 16) : [];
+    // ShieldSpecialRenderer: the plate and the handle of ShieldModel in the plain texture, or with a banner on it its base
+    // colour and patterns (BannerRenderer.submitPatterns with the shield's textures), turned the way its item definition
+    // asks for (scaled by 1, -1, -1)
     if (id === 'shield' && this.models.has('shield#main')) {
       this.captured = r = []; this.pose.reset(); this.pose.scale(1, -1, -1);
-      try { this.draw(this.models.get('shield#main'), 'shield/shield_base_nopattern', CULL, 0xf0); } finally { this.captured = null; this.sink.capture = null; }
-      this.itemCache.set(id, r); return r;
+      try {
+        const model = this.models.get('shield#main');
+        this.draw(model, patterned ? 'shield/shield_base' : 'shield/shield_base_nopattern', CULL, 0xf0);
+        if (patterned) {
+          this.draw(model, 'shield/base', DECAL, 0xf0, DYE[st!.baseColor ?? 'white'] ?? 0xffffff);
+          for (const l of layers) this.draw(model, 'shield/' + l.tex, DECAL, 0xf0, l.color);
+        }
+      } finally { this.captured = null; this.sink.capture = null; }
+      this.itemCache.set(ck, r); return r;
     }
     // TridentSpecialRenderer: TridentModel in its texture, turned the way its item definition asks for (scaled by 1, -1, -1)
     if (id === 'trident' && this.models.has('trident#main')) {
@@ -154,11 +170,14 @@ export class SpecialBlocks {
       if (w && b.hasProp(state, w[0])) {
         state = b.with(state, w[0], w[1]);
         this.captured = r = []; this.pose.reset();
-        try { this.one(state, 0, 0, 0, 0, 0, 0xf0); } finally { this.captured = null; this.sink.capture = null; }
+        this.itemLayers = kind === SP_BANNER ? layers : null;
+        try { this.one(state, 0, 0, 0, 0, 0, 0xf0); } finally { this.captured = null; this.sink.capture = null; this.itemLayers = null; }
       }
     }
-    this.itemCache.set(id, r); return r;
+    this.itemCache.set(ck, r); return r;
   }
+  /** the layers of the banner item being drawn (BannerSpecialRenderer: from the stack, not a block entity) */
+  private itemLayers: BannerTex[] | null = null;
 
   // ---------------- drawing
   private lightAt(x: number, y: number, z: number) { return this.level.getLight(x, y, z); }
@@ -232,8 +251,10 @@ export class SpecialBlocks {
         flagRoot.child('flag').xRot = (-0.0125 + 0.01 * Math.cos(2 * PI * phase)) * PI;
         this.draw(M.get(kind + '#main'), 'banner/banner_base', CULL, light);
         this.draw(flagRoot, 'banner/banner_base', CULL, light);
-        // the base colour is the first pattern layer
+        // the base colour is the first pattern layer, then the banner's own (at most sixteen)
         this.draw(flagRoot, 'banner/base', DECAL, light, i.color);
+        const layers = lightOverride !== -2 ? this.itemLayers : this.bannerAt?.(x, y, z);
+        if (layers) for (let k = 0; k < layers.length && k < 16; k++) this.draw(flagRoot, 'banner/' + layers[k].tex, DECAL, light, layers[k].color);
         break;
       }
       case SP_SKULL: {

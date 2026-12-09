@@ -1,7 +1,7 @@
 // Item icons rendered from the real item/block models with the GUI display transform and GUI lighting.
 import type { AssetsJson, DisplayTransform, StateModels } from '../shared/models';
 import { program } from '../engine/gl';
-import { stackTint, tintSig, type TintStack } from '../game/itemtint';
+import { stackTint, tintSig, patterned, type TintStack } from '../game/itemtint';
 
 const COLS = 48;
 type M3 = number[];
@@ -54,7 +54,7 @@ export class Icons {
     this.sheet.width = COLS * size; this.sheet.height = Math.ceil((Object.keys(this.assets.items ?? {}).length + 56) / COLS) * size;
   }
   /** the block entity model of an item with a special renderer (chests, banners, heads...), if there is one */
-  special: ((id: string) => { tex: string; mode: number; quads: { p: number[]; uv: number[]; n: number[]; rgb: number[] }[] }[] | null) | null = null;
+  special: ((id: string, st?: TintStack | null) => { tex: string; mode: number; quads: { p: number[]; uv: number[]; n: number[]; rgb: number[] }[] }[] | null) | null = null;
   private texs = new Map<string, WebGLTexture | null>(); private waiting = new Map<string, Set<string>>(); private dirty = new Set<string>(); private atlasTex!: WebGLTexture;
   /** an entity texture in the icon context; while it loads the icon is drawn without it and redrawn when it arrives */
   private entityTex(name: string, forId: string): WebGLTexture | null {
@@ -105,7 +105,7 @@ export class Icons {
         const l = ctx === 'gui' ? Math.min(1, (Math.max(0, lights[0][0] * nn[0] + lights[0][1] * nn[1] + lights[0][2] * nn[2]) + Math.max(0, lights[1][0] * nn[0] + lights[1][1] * nn[1] + lights[1][2] * nn[2])) * 0.6 + 0.4) : 1;
         for (const k of [0, 1, 2, 0, 2, 3]) { const p = tr(P[k]); to.push(p[0], p[1], p[2], UV[k][0], UV[k][1], col[0] * l, col[1] * l, col[2] * l, 1); }
       };
-      const sp = part.special && this.special ? this.special(id) : null;
+      const sp = part.special && this.special ? this.special(id, st) : null;
       if (sp) {
         for (const grp of sp) {
           const verts: number[] = []; groups.push({ tex: grp.tex, blend: grp.mode === 2, verts });
@@ -144,17 +144,18 @@ export class Icons {
   /** returns the cell (source x, y) of an item icon on the sheet, rendering it on first use; `variant`: the look of an item in use */
   cell(id: string, variant = -1, st: TintStack | null = null): [number, number] {
     // stacks whose tints come from them (potions, dyed leather, firework stars) have icons of their own
-    const item = this.assets.items?.[id], tinted = !!st && (!!item?.parts.some((p) => p.kinds) || (!!st.trim && !!item?.trims)), key = (variant === -1 ? id : id + '@' + variant) + (tinted ? '#' + tintSig(st) : '');
+    const item = this.assets.items?.[id], tinted = !!st && (!!item?.parts.some((p) => p.kinds) || (!!st.trim && !!item?.trims) || patterned(id, st)), key = (variant === -1 ? id : id + '@' + variant) + (tinted ? '#' + tintSig(st) : '');
     let i = this.index.get(key);
-    if (i === undefined || this.dirty.has(id)) {
+    // (an icon is drawn again once a texture it waited for has loaded)
+    if (i === undefined || this.dirty.has(key)) {
       if (i === undefined) { i = this.next++; this.index.set(key, i); this.grow(); }
-      if (variant === -1 && !tinted) this.dirty.delete(id);
+      this.dirty.delete(key);
       const gl = this.gl, SIZE = this.size;
       gl.viewport(0, 0, SIZE, SIZE); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       gl.bindVertexArray(this.vao); gl.bindBuffer(gl.ARRAY_BUFFER, this.buf);
       for (const grp of this.build(id, 'gui', variant, tinted ? st : null)) {
         const geo = grp.verts, n = geo.length / 9; if (!n) continue;
-        const tex = grp.tex === null ? this.atlasTex : this.entityTex(grp.tex, id); if (!tex) continue;
+        const tex = grp.tex === null ? this.atlasTex : this.entityTex(grp.tex, key); if (!tex) continue;
         // model space -> clip: one model unit is 16 GUI pixels, the icon is 16 pixels wide
         for (let k = 0; k < geo.length; k += 9) { geo[k] *= 2; geo[k + 1] *= 2; geo[k + 2] *= -0.5; }
         gl.bindTexture(gl.TEXTURE_2D, tex); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(geo), gl.DYNAMIC_DRAW); gl.drawArrays(gl.TRIANGLES, 0, n);

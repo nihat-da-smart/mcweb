@@ -214,15 +214,17 @@ export abstract class CraftingBase extends Menu {
     this.grid = { items: new Array(gridW * gridH).fill(null), changed: () => this.gridChanged() };
   }
   /** slotChangedCraftingGrid */
-  gridChanged() { this.result.items[0] = this.recipes.craft(this.grid.items, this.gridW, this.gridH)?.result ?? null; }
-  /** ResultSlot.onTake: one of every ingredient is used up; buckets and bottles stay behind */
+  /** the recipe the result comes from */
+  recipe: string | null = null;
+  gridChanged() { const c = this.recipes.craft(this.grid.items, this.gridW, this.gridH); this.result.items[0] = c?.result ?? null; this.recipe = c?.id ?? null; }
+  /** ResultSlot.onTake: one of every ingredient is used up; buckets and bottles stay behind (and a copied banner's pattern) */
   takeResult() {
     const g = this.grid.items, it = this.host.items;
     for (let i = 0; i < g.length; i++) {
       const s = g[i]; if (!s) continue;
-      const rest = this.recipes.remainder(s.id);
+      const r = this.recipes.remaining(this.recipe, s);
       if (--s.count <= 0) g[i] = null;
-      if (rest) { const r: ItemStack = { id: rest, count: 1 }; if (!g[i]) g[i] = r; else if (it.same(g[i], r)) g[i]!.count++; else if (!this.host.give(r) || r.count > 0) this.host.drop(r); }
+      if (r) { if (!g[i]) g[i] = r; else if (it.same(g[i], r)) g[i]!.count += r.count; else if (!this.host.give(r) || r.count > 0) this.host.drop(r); }
     }
     this.gridChanged();
   }

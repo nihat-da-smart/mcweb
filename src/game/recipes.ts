@@ -10,7 +10,7 @@ interface Transmute { kind: 2; id: string; input: Ingredient; material: Ingredie
 interface Special { kind: 3; id: string; type: string; def: any; result: ItemStack; }
 type Recipe = Shaped | Shapeless | Transmute | Special;
 /** the special recipe types there is something for */
-const SPECIAL = new Set(['crafting_special_firework_rocket', 'crafting_special_firework_star', 'crafting_special_firework_star_fade', 'crafting_dye', 'crafting_special_repairitem', 'crafting_imbue']);
+const SPECIAL = new Set(['crafting_special_firework_rocket', 'crafting_special_firework_star', 'crafting_special_firework_star_fade', 'crafting_dye', 'crafting_special_repairitem', 'crafting_imbue', 'crafting_special_bannerduplicate', 'crafting_special_shielddecoration']);
 /** DyeColor: each dye's firework colour (FireworkExplosion colours) */
 export const FIREWORK_DYES: [string, number][] = [
   ['white', 15790320], ['orange', 15435844], ['magenta', 12801229], ['light_blue', 6719955], ['yellow', 14602026], ['lime', 4312372], ['pink', 14188952], ['gray', 4408131],
@@ -33,12 +33,14 @@ export interface Stonecutting { id: string; input: Ingredient; result: ItemStack
 
 export class Recipes {
   private crafting: Recipe[] = [];
+  /** each crafting recipe's type, by id (what its ingredients leave behind can depend on it) */
+  private types = new Map<string, string>();
   /** the smithing recipes and the stonecutter's, in the order of their ids */
   private smithing: Smithing[] = []; readonly stonecutting: Stonecutting[] = [];
   constructor(data: GameData, private items: Items) {
     // the game walks its recipes in the order of their ids
     for (const id of Object.keys(data.recipes).sort()) {
-      const r = data.recipes[id], type = short(r.type ?? '');
+      const r = data.recipes[id], type = short(r.type ?? ''); this.types.set(id, type);
       // (the repair recipe has no result of its own: it is whatever is repaired)
       if (type === 'crafting_special_repairitem') { this.crafting.push({ kind: 3, id, type, def: r, result: { id: '', count: 1 } }); continue; }
       if (type === 'smithing_trim') { this.smithing.push({ id, trim: true, template: this.ingredient(r.template), base: this.ingredient(r.base), addition: this.ingredient(r.addition), result: null, pattern: short(String(r.pattern)) }); continue; }
@@ -94,6 +96,12 @@ export class Recipes {
   stonecutterFor(s: ItemStack | null): Stonecutting[] { return s ? this.stonecutting.filter((r) => this.test(r.input, s)) : []; }
   private test(ing: Ingredient, s: ItemStack): boolean { return this.items.matches(s.id, ing); }
   remainder(id: string): string | null { return REMAINDER[id] ?? null; }
+  /** Recipe.getRemainingItems: what an ingredient leaves in the grid (BannerDuplicateRecipe gives the patterned banner back) */
+  remaining(recipe: string | null, s: ItemStack): ItemStack | null {
+    const rest = this.remainder(s.id); if (rest) return { id: rest, count: 1 };
+    if (recipe && this.types.get(recipe) === 'crafting_special_bannerduplicate' && s.patterns?.length) return this.items.copy(s, 1);
+    return null;
+  }
   /** RecipeManager.getRecipeFor for a crafting grid: the first recipe that matches, with its assembled result */
   craft(grid: (ItemStack | null)[], gw: number, gh: number): { id: string; result: ItemStack } | null {
     // CraftingInput.ofPositioned: the bounding box of the filled cells
@@ -207,6 +215,36 @@ export class Recipes {
         const curses: Record<string, number> = {};
         for (const m of [a.ench, b.ench]) if (m) for (const [id, l] of Object.entries(m)) if (this.curse(id)) curses[id] = Math.max(curses[id] ?? 0, l);
         if (Object.keys(curses).length) out.ench = curses;
+        return out;
+      }
+      case 'crafting_special_bannerduplicate': {
+        // BannerDuplicateRecipe: a banner with patterns (six at most) and a plain one of the same colour; the copy keeps
+        // everything the patterned one carries (TransmuteRecipe.createWithOriginalComponents)
+        if (filled.length !== 2) return null;
+        let color: string | null = null, src: ItemStack | null = null, target = false;
+        for (const s of filled) {
+          if (!t(d.banner, s) || !this.items.inTag(s.id, 'banners')) return null;
+          const c = s.id.slice(0, -7);
+          if (color === null) color = c; else if (color !== c) return null;
+          const n = s.patterns?.length ?? 0;
+          if (n > 6) return null;
+          if (n > 0) { if (src) return null; src = s; } else { if (target) return null; target = true; }
+        }
+        if (!src || !target) return null;
+        return { ...this.items.copy(src, r.result.count), id: r.result.id };
+      }
+      case 'crafting_special_shielddecoration': {
+        // ShieldDecorationRecipe: a banner and a shield without patterns; the shield takes the banner's patterns and colour
+        if (filled.length !== 2) return null;
+        let banner: ItemStack | null = null, target: ItemStack | null = null;
+        for (const s of filled) {
+          if (t(d.banner, s) && this.items.inTag(s.id, 'banners')) { if (banner) return null; banner = s; }
+          else { if (!t(d.target, s) || target || s.patterns?.length) return null; target = s; }
+        }
+        if (!banner || !target) return null;
+        const out: ItemStack = { ...this.items.copy(target, r.result.count), id: r.result.id };
+        if (banner.patterns?.length) out.patterns = banner.patterns.map((l) => ({ ...l })); else delete out.patterns;
+        out.baseColor = banner.id.slice(0, -7);
         return out;
       }
       case 'crafting_imbue': {

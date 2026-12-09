@@ -21,7 +21,7 @@ export class Placement {
   private power(s: number, c: PlaceCtx): number { return this.powerState ? this.powerState(s, c.x, c.y, c.z) : s; }
   /** rules and shapes are the shared ports of BlockState.canSurvive and updateShape that world generation and the simulation use */
   constructor(private blocks: Blocks, private info: StateInfo, private level: LevelRW, blockTags: Record<string, string[]>, private rules: Rules, private shapes: ShapeUpdater) {
-    for (const t of ['walls', 'snow']) this.tags[t] = blocks.stateSet(blockTags['minecraft:' + t] ?? []);
+    for (const t of ['walls', 'snow', 'wall_hanging_signs', 'all_hanging_signs']) this.tags[t] = blocks.stateSet(blockTags['minecraft:' + t] ?? []);
     this.reader = { get: (x, y, z) => level.getState(x, y, z), light: level.rawLight ? (x, y, z) => level.rawLight!(x, y, z) : undefined };
   }
   private is(block: string, cls: string) { return this.info.isA(block, cls); }
@@ -37,12 +37,78 @@ export class Placement {
   private waterAt(x: number, y: number, z: number): boolean { const f = this.info.fluid[this.level.getState(x, y, z)]; return (f & 3) === 1 && (f & 4) !== 0; }
   private setIf(s: number, prop: string, value: string): number { return this.blocks.hasProp(s, prop) ? this.blocks.with(s, prop, value) : s; }
 
+  /** the wall form of a StandingAndWallBlockItem's block (signs, hanging signs, banners, heads, coral fans), if it has one */
+  private wallOf(block: string): string | null {
+    if (!(this.is(block, 'StandingSignBlock') || this.is(block, 'CeilingHangingSignBlock') || this.is(block, 'BannerBlock') || this.is(block, 'SkullBlock') || this.is(block, 'BaseCoralFanBlock'))) return null;
+    const w = block.endsWith('_hanging_sign') ? block.replace(/_hanging_sign$/, '_wall_hanging_sign') : block.replace(/_([a-z]+)$/, '_wall_$1');
+    return w !== block && this.blocks.has(w) ? w : null;
+  }
+  /** RotationSegment.convertToSegment: sixteen steps around */
+  private segment(deg: number): number { return Math.floor(Math.fround(deg * Math.fround(16 / 360)) + 0.5) & 15; }
+  /** the standing (or ceiling) form's getStateForPlacement */
+  private standingState(block: string, c: PlaceCtx): number {
+    const b = this.blocks, lvl = this.level, s = b.id(block);
+    // SkullBlock turns its face to the player; signs and banners turn their front to them
+    if (this.is(block, 'SkullBlock')) return b.with(s, 'rotation', String(this.segment(c.yaw)));
+    if (this.is(block, 'CeilingHangingSignBlock')) {
+      // attached to the middle (the chains in a V) under anything without a full bottom, or when sneaking; under another
+      // hanging sign along the same axis it hangs straight
+      const above = lvl.getState(c.x, c.y + 1, c.z), dir = this.horizontal(c.yaw);
+      let middle = this.rules.faceCover(this.info.collision[above], 0) !== 2 || c.sneaking;
+      if (this.tags.all_hanging_signs[above] && !c.sneaking) {
+        const axis = (d: string) => (d === 'north' || d === 'south' ? 'z' : 'x');
+        if (b.hasProp(above, 'facing')) { if (axis(b.get(above, 'facing')!) === axis(dir)) middle = false; }
+        else if (b.hasProp(above, 'rotation')) { const r = +b.get(above, 'rotation')!; if (r % 4 === 0 && (r % 8 === 0 ? 'z' : 'x') === axis(dir)) middle = false; }
+      }
+      const seg = !middle ? (H2D[OPPN[dir]] === 2 ? 8 : H2D[OPPN[dir]] === 3 ? 0 : H2D[OPPN[dir]] === 4 ? 4 : 12) : this.segment(c.yaw + 180);
+      return b.with(b.with(s, 'attached', String(middle)), 'rotation', String(seg));
+    }
+    return b.with(s, 'rotation', String(this.segment(c.yaw + 180)));
+  }
+  /** the wall form's getStateForPlacement: the first sideways direction looked along that it can hang on, or -1 */
+  private wallState(wall: string, c: PlaceCtx): number {
+    const b = this.blocks, lvl = this.level, s = b.id(wall), skull = this.is(wall, 'WallSkullBlock'), hanging = this.is(wall, 'WallHangingSignBlock');
+    for (const dn of this.nearest(c.yaw, c.pitch)) {
+      if (dn < 2) continue;
+      // (a wall hanging sign never faces along the axis of the clicked face)
+      if (hanging && c.face >= 2 && (dn >> 1) === (c.face >> 1)) continue;
+      const st = b.with(s, 'facing', DIRN[OPP[dn]]);
+      if (skull) { const d = DIRS[dn], n = lvl.getState(c.x + d[0], c.y, c.z + d[2]); if (!(this.info.flags[n] & (F.REPLACEABLE | F.AIR))) return st; continue; }
+      if (this.canSurvive(st, c.x, c.y, c.z) && (!hanging || this.hangingFits(st, c))) return st;
+    }
+    return -1;
+  }
+  /** WallHangingSignBlock.canPlace: a sturdy side (or a wall hanging sign along the same axis) on its left or right */
+  private hangingFits(st: number, c: PlaceCtx): boolean {
+    const b = this.blocks, lvl = this.level, f = b.get(st, 'facing')!, axis = (d: string) => (d === 'north' || d === 'south' ? 'z' : 'x');
+    const at = (side: string, face: string) => {
+      const d = DIRS[H2D[side]], n = lvl.getState(c.x + d[0], c.y, c.z + d[2]);
+      return this.tags.wall_hanging_signs[n] ? axis(b.get(n, 'facing')!) === axis(f) : this.sturdy(n, H2D[face]);
+    };
+    return at(CW[f], CCW[f]) || at(CCW[f], CW[f]);
+  }
+  /** StandingAndWallBlockItem.getPlacementState: along the directions looked in, the standing form for the attachment side, else the wall form */
+  private standingOrWall(block: string, wall: string, c: PlaceCtx): number {
+    const up = this.is(block, 'CeilingHangingSignBlock'), attach = up ? 1 : 0, skip = up ? 0 : 1;
+    const wallSt = this.wallState(wall, c);
+    for (const dn of this.nearest(c.yaw, c.pitch)) {
+      if (dn === skip) continue;
+      const st = dn === attach ? this.standingState(block, c) : wallSt;
+      if (st >= 0 && this.canSurvive(st, c.x, c.y, c.z) && (!this.is(this.blocks.name(st), 'WallHangingSignBlock') || this.hangingFits(st, c))) return st;
+    }
+    return -1;
+  }
+
   /** state to place for a block item, or -1 when it cannot be placed there. May place a second block (doors, beds, tall plants) via extra. */
   stateFor(block: string, c: PlaceCtx, extra: { x: number; y: number; z: number; state: number }[] = []): number {
     const b = this.blocks, lvl = this.level; let s = b.id(block);
     const face = DIRN[c.face], hfacing = this.horizontal(c.yaw), upperHalf = c.hy - c.y > 0.5;
     const cur = lvl.getState(c.x, c.y, c.z);
-    if (this.is(block, 'SlabBlock')) {
+    const wall = this.wallOf(block);
+    if (wall !== null) {
+      s = this.standingOrWall(block, wall, c);
+      if (s < 0) return -1;
+    } else if (this.is(block, 'SlabBlock')) {
       if (b.name(cur) === block) return b.with(b.with(cur, 'type', 'double'), 'waterlogged', 'false');
       s = b.with(s, 'type', c.face !== 0 && (c.face === 1 || !upperHalf) ? 'bottom' : 'top');
     } else if (this.is(block, 'StairBlock')) {

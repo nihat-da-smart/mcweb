@@ -2,7 +2,11 @@
 import { potionColor, potionEffects } from './effects';
 
 /** the parts of a stack a tint can depend on */
-export interface TintStack { potion?: string; color?: number; explosion?: { colors: number[] }; /** an armour trim picks a model of its own */ trim?: { material: string } }
+export interface TintStack { potion?: string; color?: number; explosion?: { colors: number[] }; /** an armour trim picks a model of its own */ trim?: { material: string };
+  /** a banner's or a shield's patterns and a shield's base colour (drawn by their special renderers) */
+  patterns?: { pattern: string; color: string }[]; baseColor?: string }
+/** whether a stack's banner patterns change how it looks (banners and shields) */
+export function patterned(id: string, st: TintStack | null | undefined): boolean { return !!st && (!!st.patterns?.length || !!st.baseColor) && (id === 'shield' || id.endsWith('_banner')); }
 /** the colour of a stack dependent tint, or -1 for the model's own default */
 export function stackTint(kind: string | undefined, st: TintStack | null | undefined): number {
   if (!kind || !st) return -1;
@@ -22,4 +26,4 @@ export function stackTint(kind: string | undefined, st: TintStack | null | undef
   return -1;
 }
 /** what tells two stacks' tints apart (part of the cache key of an icon or a model) */
-export function tintSig(st: TintStack | null | undefined): string { return st ? `${st.potion ?? ''}|${st.color ?? ''}|${st.explosion?.colors.join('.') ?? ''}|${st.trim?.material ?? ''}` : ''; }
+export function tintSig(st: TintStack | null | undefined): string { return st ? `${st.potion ?? ''}|${st.color ?? ''}|${st.explosion?.colors.join('.') ?? ''}|${st.trim?.material ?? ''}|${st.baseColor ?? ''}|${st.patterns?.map((l) => l.pattern + '.' + l.color).join(',') ?? ''}` : ''; }
