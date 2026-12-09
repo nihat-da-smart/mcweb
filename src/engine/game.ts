@@ -40,7 +40,7 @@ import { UiManager, uiSound } from '../ui/ui';
 import { Sounds } from './sound';
 import { Icons } from '../ui/icons';
 import { Hud } from '../ui/hud';
-import { TitleScreen, PauseScreen, LoadingScreen, DeathScreen } from '../ui/screens';
+import { TitleScreen, PauseScreen, LoadingScreen, DeathScreen, WinScreen } from '../ui/screens';
 import { CreativeScreen } from '../ui/creative';
 import { ChatScreen } from '../ui/chatscreen';
 import { InventoryScreen, CraftingScreen, ChestScreen, FurnaceScreen, DispenserScreen, HopperScreen, EnchantmentScreen, AnvilScreen, MerchantScreen, GrindstoneScreen, BrewingStandScreen, SmithingScreen, StonecutterScreen } from '../ui/containers';
@@ -73,7 +73,10 @@ import { Spears } from '../game/spear';
 import { MerchantMenu, type Merchant } from '../game/merchant';
 import { orbIcon } from '../game/xporbs';
 import { ItemUse } from '../game/itemuse';
-import { Portals, OVERWORLD, NETHER, DIM_PREFIX, type Travel } from '../game/portal';
+import { Portals, OVERWORLD, NETHER, END, DIM_PREFIX, type Travel } from '../game/portal';
+import { EndFight, type Crystal } from '../game/endfight';
+import { EnderDragon, type DragonPart } from '../game/mobs/dragon';
+import { DragonRenderer } from './dragonrender';
 import type { ItemStack } from '../game/items';
 export type { ItemStack } from '../game/items';
 
@@ -113,6 +116,9 @@ export class Saves {
 const horizontalFacing = (yaw: number) => [3, 4, 2, 5][Math.floor(yaw / 90 + 0.5) & 3];
 /** Musics.MENU */
 const MENU_MUSIC: Music = { sound: 'minecraft:music.menu', min_delay: 20, max_delay: 600, replace_current_music: true };
+/** Musics.END_BOSS and Musics.CREDITS */
+const BOSS_MUSIC: Music = { sound: 'minecraft:music.dragon', min_delay: 0, max_delay: 0, replace_current_music: true };
+export const CREDITS_MUSIC: Music = { sound: 'minecraft:music.credits', min_delay: 0, max_delay: 0, replace_current_music: true };
 export class Game {
   blocks!: Blocks; info!: StateInfo; assets!: AssetsJson; worldgen: any; models!: StateModels;
   renderer!: Renderer; ui!: UiManager; uiAssets!: UiAssets; icons!: Icons; hud!: Hud; guiEntity: GuiEntity | null = null;
@@ -158,6 +164,8 @@ export class Game {
   /** an environment attribute that the dimension type sets for the whole dimension (no biome changes these) */
   dimAttr(name: string): any { return this.dimType()?.attributes?.['minecraft:' + name]; }
   dimType(dim = this.dim): any { return dim === OVERWORLD ? this.worldgen.dimension : this.worldgen.dims?.[dim]?.dimension ?? this.worldgen.dimension; }
+  /** the dragon part the crosshair is on; the end crystal it is on */
+  mobHitPart: DragonPart | null = null; crystalHit: Crystal | null = null;
   hit: Hit | null = null; mobHit: Mob | null = null; cartHit: Cart | null = null; knotHit: Knot | null = null; ballHit: import('../game/projectiles').Fireball | null = null; carts!: CartGame; mounts!: Mounts; weather!: Weather; survival!: Survival;
   /** Biome.getPrecipitationAt: 0 none, 1 rain, 2 snow */
   precipitationAt: (x: number, y: number, z: number) => number = () => P_NONE;
@@ -198,8 +206,14 @@ export class Game {
   }
   /** how far the frame being drawn is into the current tick */
   partialTick = 0;
-  /** the End crystals that world generation placed (EndSpikeFeature), as their spawn data */
-  endCrystals: any[] = [];
+  /** ServerPlayer.seenCredits: the end poem has been shown (the first trip home from the End) */
+  seenCredits = false;
+  /** ServerPlayer.showEndCredits and the WIN_GAME event: the poem and the credits, then home (ServerboundClientCommandPacket PERFORM_RESPAWN) */
+  showCredits(home: () => void) { this.seenCredits = true; this.ui.open(new WinScreen(this, true, () => { this.ui.close(); home(); })); }
+  /** the End crystals and the dragon fight (EndCrystal, EnderDragonFight) of the dimension */
+  endFight = new EndFight(this);
+  /** the world seed */
+  seed = 0n;
   /** where the camera was in the last frame (what sounds and bursts measure their distance from) */
   camera: { x: number; y: number; z: number } | null = null;
   /** a system message in the chat (ChatComponent.addClientSystemMessage) */
@@ -210,7 +224,7 @@ export class Game {
   keyLabel(k: { key: string }): string { return keyDisplay(k.key, (key, ...a) => this.uiAssets.tr(key, ...a)); }
   /** Level.skyDarken: how much darker than full daylight the sky is; four and more counts as night */
   skyDarken(): number { return Math.trunc(15 - (this.env.get('gameplay/sky_light_level', 1) as number)); }
-  avatar = new Avatar(); hand!: Hand; itemData!: ItemData; randomTicks!: RandomTicks; trees!: Trees; mobs!: Mobs; projectiles!: Projectiles; mobRenderer!: MobRenderer; entityModels!: ModelSet; special!: SpecialBlocks;
+  avatar = new Avatar(); hand!: Hand; itemData!: ItemData; randomTicks!: RandomTicks; trees!: Trees; mobs!: Mobs; projectiles!: Projectiles; mobRenderer!: MobRenderer; dragonRenderer!: DragonRenderer; entityModels!: ModelSet; special!: SpecialBlocks;
   /** game rule randomTickSpeed and the simulation distance in chunks */
   randomTickSpeed = 3; simulationDistance = 12;
   /** the block tags of the enchanting table's bookshelves */
@@ -314,7 +328,7 @@ export class Game {
       if (pb >= 0) watch.fill(1, this.blocks.base[pb], this.blocks.base[pb] + this.blocks.count(pb));
       world.watch = watch; world.onWatch = (x, y, z, _old, s) => this.portals.changed(x, y, z, watch[s] === 1);
     }
-    this.portals.load(null); this.endCrystals = [];
+    this.portals.load(null); this.endFight.load(null, []); this.seed = seed;
     while (world.ready < nW) await new Promise((r) => setTimeout(r, 30));
     this.store = store; this.world = world;
     this.player = new Player(world, this.blocks, this.info, this.worldgen.blockTags);
@@ -369,10 +383,11 @@ export class Game {
       const here = dimSaved ?? (dim === (saved.dim ?? OVERWORLD) ? { mobs: saved.mobs, projectiles: saved.projectiles, items: saved.survival?.items, orbs: saved.survival?.orbs } : {});
       this.mobs.load(here.mobs); this.projectiles.load(here.projectiles);
       this.survival.entities.load(here.items); this.survival.orbs.load(here.orbs);
-      this.portals.load(here.portals); this.endCrystals = Array.isArray(here.crystals) ? here.crystals : [];
+      // (saves from before the crystals were entities hold their spawn data)
+      this.portals.load(here.portals); this.endFight.load(here.fight, Array.isArray(here.crystals) ? here.crystals : []);
       if (travel) { this.player.setPos(travel.x, travel.y, travel.z); this.player.yaw = travel.yaw; this.player.pitch = travel.pitch; this.player.vx = travel.vx; this.player.vy = travel.vy; this.player.vz = travel.vz; }
       if (saved.trader) this.mobs.traderData = { delay: saved.trader.delay ?? 24000, chance: saved.trader.chance ?? 25, tick: saved.trader.tick ?? 1200 };
-      this.sleep.load(saved.sleep);
+      this.sleep.load(saved.sleep); this.seenCredits = !!saved.seenCredits;
       this.worldSpawn = saved.spawn ?? null; this.spawned = true;
       if (saved.rules && typeof saved.rules === 'object') for (const k of Object.keys(this.rules) as (keyof Game['rules'])[]) if (typeof saved.rules[k] === 'boolean') this.rules[k] = saved.rules[k];
       if (typeof saved.tickSpeed === 'number') this.randomTickSpeed = saved.tickSpeed;
@@ -415,8 +430,8 @@ export class Game {
     if (!this.save_ || !this.spawned || !this.world || this.world.disposed) return;
     const p = this.player;
     // the things of the dimension under its own key; the player's own state with the dimension they are in
-    void this.store.setMeta('dim:' + this.dim, { mobs: this.mobs.save(), projectiles: this.projectiles.save(), items: this.survival.entities.save(), orbs: this.survival.orbs.save(), portals: this.portals.save(), crystals: this.endCrystals });
-    void this.store.setMeta('player', { dim: this.dim, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, dayTime: this.dayTime, flying: p.flying, survival: this.survival.save(), spawn: this.worldSpawn, trader: this.mobs.traderData, sleep: this.sleep.save(), rules: this.rules, tickSpeed: this.randomTickSpeed, fireRadius: this.fireSpreadRadius, portalDelay: this.netherPortalDelay, portalCreativeDelay: this.netherPortalCreativeDelay, weather: this.weather.save() });
+    void this.store.setMeta('dim:' + this.dim, { mobs: this.mobs.save(), projectiles: this.projectiles.save(), items: this.survival.entities.save(), orbs: this.survival.orbs.save(), portals: this.portals.save(), fight: this.endFight.save() });
+    void this.store.setMeta('player', { dim: this.dim, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, dayTime: this.dayTime, flying: p.flying, survival: this.survival.save(), spawn: this.worldSpawn, trader: this.mobs.traderData, sleep: this.sleep.save(), seenCredits: this.seenCredits || undefined, rules: this.rules, tickSpeed: this.randomTickSpeed, fireRadius: this.fireSpreadRadius, portalDelay: this.netherPortalDelay, portalCreativeDelay: this.netherPortalCreativeDelay, weather: this.weather.save() });
     void this.world.flush(64);
   }
 
@@ -643,7 +658,7 @@ export class Game {
         for (const e of c.gen.ents) {
           if (String(e.nbt?.id) === 'minecraft:chest_minecart' && this.carts) { const cart = this.carts.carts.add('chest_minecart', e.x, e.y, e.z); cart.lootTable = e.nbt.LootTable; cart.lootSeed = e.nbt.LootTableSeed; }
           // the End's crystals on their spikes (kept with the dimension until the crystals themselves are there)
-          else if (String(e.nbt?.id) === 'minecraft:end_crystal') this.endCrystals.push(e);
+          else if (String(e.nbt?.id) === 'minecraft:end_crystal') this.endFight.addFromGen(e);
           else ents.push(e);
         }
         this.mobs?.fromStructure(ents);
@@ -680,6 +695,7 @@ export class Game {
     this.ambient ??= new Ambient(this);
     this.ambience ??= new Ambience(this);
     this.mobRenderer ??= new MobRenderer(this.entityModels);
+    this.dragonRenderer ??= new DragonRenderer(this.entityModels);
     // what mobs carry is drawn with the item models of the hand renderer
     this.mobRenderer.held = (P, id, left, light, variant) => this.hand.emitHeld(P, this.effects.solid, this.special.batches, id, left, light, variant);
     this.mobRenderer.usingVariant = (id, ticks) => this.hand.usingVariant(id, ticks);
@@ -739,6 +755,14 @@ export class Game {
       else if (type === 2009) { for (let i = 0; i < 8; i++) this.effects.spawn('cloud', x + Math.random(), y + 1.2, z + Math.random()); }
       // NoteBlock.triggerEvent: a note in the colour of its pitch
       else if (type === 2100) this.effects.spawn('note', x + 0.5, y + 1.2, z + 0.5, data / 24, 0, 0);
+      // LevelEventHandler.singleBlockTeleportationParticles: the dragon egg's trail of portal particles
+      else if (type === 2015) {
+        const tx = x + (data >> 10) - 16, ty = y + ((data >> 5) & 31) - 8, tz = z + (data & 31) - 16, R = Math.random;
+        for (let i = 0; i < 128; i++) {
+          const d = R(), vx = (Math.fround(R()) - 0.5) * 0.2, vy = (Math.fround(R()) - 0.5) * 0.2, vz = (Math.fround(R()) - 0.5) * 0.2;
+          this.effects.spawn('portal', tx + (x - tx) * d + (R() - 0.5) + 0.5, ty + (y - ty) * d + R() - 0.5, tz + (z - tz) * d + (R() - 0.5) + 0.5, vx, vy, vz);
+        }
+      }
       else this.survival.onSimEvent(type, x, y, z, data);
     };
     return sim;
@@ -1041,8 +1065,16 @@ export class Game {
     if (this.spears.cannotAttack(held, 0)) return false;
     // MultiPlayerGameMode.piercingAttack: a spear stabs along its reach, whatever the crosshair is on (and digs nothing)
     if (held && this.itemData.get(held.id, 'piercing_weapon')) { this.spears.stab(held); this.swingAttack(); return true; }
+    if (this.crystalHit) {
+      // Player.attack on an end crystal: it goes up (a creative player breaks even an invulnerable one)
+      this.endFight.hurt(this.crystalHit, 'player', false, sv.creative); sv.resetAttackStrength();
+      this.swingAttack();
+      return false;
+    }
     if (this.mobHit) {
       // Minecraft.startAttack on an entity: MultiPlayerGameMode.attack (the swing starts to recharge), then the arm swings
+      // (on a dragon, the blow lands on the part the crosshair is on)
+      if (this.mobHitPart && this.mobHit instanceof EnderDragon) this.mobHit.hitPart = this.mobHitPart;
       this.mobs.attack(this.mobHit); sv.resetAttackStrength();
       if (sv.creative) this.destroyDelay = 5;
       this.swingAttack();
@@ -1182,6 +1214,8 @@ export class Game {
   cameraBiome(): number { const p = this.player; return this.world.biomeQuart(Math.floor(p.x) >> 2, Math.floor(p.y + p.eyeHeight) >> 2, Math.floor(p.z) >> 2); }
   /** Minecraft.getSituationalMusic in a level: the background music of where the camera is (BackgroundMusic.select) */
   private situationalMusic(): Music | null {
+    // Musics.END_BOSS while the dragon's bar is up
+    if (this.dim === END && this.endFight.bar.visible) return BOSS_MUSIC;
     const bg = this.env.point('audio/background_music', this.cameraBiome()) as { default?: Music; creative?: Music; underwater?: Music };
     if (this.ambience.underwater && bg.underwater) return bg.underwater;
     return (this.survival.creative && bg.creative) || bg.default || null;
@@ -1197,7 +1231,14 @@ export class Game {
       // GameRenderer.pick: a mob in front of the block is the target (entity reach 3, 5 in creative)
       this.mobHit = null;
       const mh = this.mobs.pick(p.x, ey, p.z, e[0], e[1], e[2], this.survival.creative ? 5 : 3);
-      if (mh && mh.dist < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity)) { this.mobHit = mh.mob; this.hit = null; }
+      this.mobHitPart = null;
+      if (mh && mh.dist < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity)) { this.mobHit = mh.mob; this.mobHitPart = mh.part ?? null; this.hit = null; }
+      // an end crystal counts like a mob (EndCrystal.isPickable)
+      this.crystalHit = null;
+      const xh = this.survival.spectator ? null : this.endFight.pick(p.x, ey, p.z, e[0], e[1], e[2], this.survival.creative ? 5 : 3);
+      if (xh && xh.dist < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity) && (!this.mobHit || xh.dist < (mh?.dist ?? Infinity))) {
+        this.crystalHit = xh.crystal; this.mobHit = null; this.hit = null;
+      }
       // a minecart counts like a mob (a spectator's ray goes through it)
       this.cartHit = null;
       const ch = this.survival.spectator ? null : this.carts.pick(p.x, ey, p.z, e[0], e[1], e[2], this.survival.creative ? 5 : 3);
@@ -1216,7 +1257,7 @@ export class Game {
       }
       this.handleKeybinds();
       if (this.missTime > 0) this.missTime--;
-    } else { this.hit = null; this.mobHit = null; this.cartHit = null; this.knotHit = null; this.ballHit = null; this.missTime = 10000; this.survival.stopDestroy(); }
+    } else { this.hit = null; this.mobHit = null; this.cartHit = null; this.knotHit = null; this.ballHit = null; this.crystalHit = null; this.missTime = 10000; this.survival.stopDestroy(); }
     // ServerLevel.tick: the weather, scheduled ticks, then the chunks (lightning, ice and snow, random block ticks), then block events (pistons)
     this.weather.tick();
     this.sim.tick(() => {
@@ -1233,6 +1274,8 @@ export class Game {
     this.special.tick(p.x, p.y, p.z);
     // a player on a horse first: where it was, and whether it gets off; the horse puts it back on its seat as it moves
     this.mounts.preTick();
+    // ServerLevel.tick: the dragon fight before the entities; the crystals with them
+    this.endFight.tick();
     this.mobs.tick();
     this.mounts.tick();
     this.checkMenu();
@@ -1300,7 +1343,9 @@ export class Game {
     this.acc += dt; let n = 0;
     while (this.acc >= 0.05 && n++ < 10) {
       this.acc -= 0.05; this.ui.tick(); this.chatHud.tick();
-      this.sounds.tickMusic(this.mode === 'title' ? MENU_MUSIC : this.situationalMusic(), this.mode === 'title' ? 1 : this.env.point('audio/music_volume', this.cameraBiome()), this.ui.screen instanceof LoadingScreen);
+      // Screen.getBackgroundMusic (the credits) before the music of the place
+      const screenMusic = (this.ui.screen as { music?: Music } | null)?.music;
+      this.sounds.tickMusic(screenMusic ?? (this.mode === 'title' ? MENU_MUSIC : this.situationalMusic()), screenMusic || this.mode === 'title' ? 1 : this.env.point('audio/music_volume', this.cameraBiome()), this.ui.screen instanceof LoadingScreen);
       if (this.ready && !paused && !this.freeze && !(this.freezeAt > 0 && this.gameTime >= this.freezeAt)) this.tick();
       else if (this.mode === 'title') { this.orbit += 0.05; this.env.tick(6000, p.x, p.y + 30, p.z, w.biomeQuart, this.rand); this.renderer.tick(); }
       // the textures keep moving while a world loads (the portal behind the loading screen)
@@ -1377,16 +1422,29 @@ export class Game {
       if (hasModels) this.special.build(frame.x, frame.y, frame.z, pt, this.gameTime); else this.special.batches.reset();
       frame.dynEntity = this.special.batches.list;
       frame.portalTime = ((this.gameTime % 24000) + pt) / 24000;
+      frame.bossFog = this.endFight.bar.visible;
       this.effects.buildSprites(this.special.batches, view, frame.x, frame.y, frame.z, pt);
       const darken = Math.trunc(15 - (this.env.get('gameplay/sky_light_level', 1) as number));
       if (hasModels) for (const m of this.mobs.list) {
-        if (m.removed || Math.abs(m.x - frame.x) > 96 || Math.abs(m.z - frame.z) > 96 || !w.isLoaded(Math.floor(m.x), Math.floor(m.z))) continue;
+        // (the dragon is seen from as far as it is tracked, ten chunks)
+        const far = m instanceof EnderDragon ? 160 : 96;
+        if (m.removed || Math.abs(m.x - frame.x) > far || Math.abs(m.z - frame.z) > far || !w.isLoaded(Math.floor(m.x), Math.floor(m.z))) continue;
+        if (m instanceof EnderDragon) {
+          this.dragonRenderer.drawDragon(m, this.special.batches, frame.x, frame.y, frame.z, pt, w.getLight(Math.floor(m.x), Math.floor(m.y), Math.floor(m.z)), m.podium());
+          continue;
+        }
         // EntityRenderer.getBlockLightLevel: blazes and magma cubes glow at full block light
         const ml = w.getLight(Math.floor(m.x), Math.floor(m.y + m.eyeHeight), Math.floor(m.z));
         this.mobRenderer.draw(m, this.special.batches, frame.x, frame.y, frame.z, pt, m.def.fullBright ? (ml < 0 ? 0xff : (ml & 0xf0) | 15) : ml);
         if (m.showsFire() && m.alive) this.effects.flame(m.ox + (m.x - m.ox) * pt - frame.x, m.oy + (m.y - m.oy) * pt - frame.y, m.oz + (m.z - m.oz) * pt - frame.z, m.width, m.height, frame.yaw, w.getLight(Math.floor(m.x), Math.floor(m.y + m.eyeHeight), Math.floor(m.z)));
         // MobRenderer.getShadowRadius: half the size under a baby
         drawShadow(this.special.batches, w, this.info, m.ox + (m.x - m.ox) * pt, m.oy + (m.y - m.oy) * pt, m.oz + (m.z - m.oz) * pt, m.shadowRadius, 1, frame.x, frame.y, frame.z, darken);
+      }
+      // EndCrystalRenderer (within 128 blocks, or anywhere while it sends a beam), with a shadow of half a block
+      if (hasModels) for (const c of this.endFight.list) {
+        if (c.dead || (!c.beam && (Math.abs(c.x - frame.x) > 128 || Math.abs(c.z - frame.z) > 128)) || !w.isLoaded(Math.floor(c.x), Math.floor(c.z))) continue;
+        this.dragonRenderer.drawCrystal(c, this.special.batches, frame.x, frame.y, frame.z, pt, w.getLight(Math.floor(c.x), Math.floor(c.y), Math.floor(c.z)));
+        drawShadow(this.special.batches, w, this.info, c.x, c.y, c.z, 0.5, 1, frame.x, frame.y, frame.z, darken);
       }
       // SpawnerRenderer: the mob spinning inside each spawner
       if (hasModels) this.spawners.drawAll(frame.x, frame.y, frame.z, pt);
@@ -1442,6 +1500,7 @@ export class Game {
         if (b.dead) continue;
         const x = b.ox + (b.x - b.ox) * pt, y = b.oy + (b.y - b.oy) * pt, z = b.oz + (b.z - b.oz) * pt;
         if (b.tickCount < 2 && (x - frame.x) ** 2 + (y - frame.y) ** 2 + (z - frame.z) ** 2 < 12.25) continue;
+        if (b.dragon) { if (hasModels) this.dragonRenderer.drawFireball(this.special.batches, x - frame.x, y - frame.y, z - frame.z, frame.yaw, frame.pitch, w.getLight(Math.floor(x), Math.floor(y), Math.floor(z))); continue; }
         this.hand.emitThrown(this.effects.solid, 'fire_charge', x - frame.x, y - frame.y, z - frame.z, frame.yaw, frame.pitch, 0xff, -1, b.small ? 0.75 : 3);
       }
       // eyes of ender (ThrownItemRenderer at full brightness; not in the first two ticks while close to the camera)
@@ -1512,7 +1571,11 @@ export class Game {
     }
     this.sounds.setListener(frame.x, frame.y, frame.z, frame.yaw);
     this.sounds.tickRecords();
+    // a screen with the end portal's stars behind it (the credits, a trip to or from the End) gets them from the renderer
+    const scr0 = this.ui.screen as { portalBackground?: boolean; glPortal?: boolean } | null;
+    frame.portalScreen = !!scr0?.portalBackground; frame.portalTime ??= ((this.gameTime % 24000) + frame.partial) / 24000;
     this.renderer.render(frame, this.env);
+    if (scr0 && scr0.portalBackground) scr0.glPortal = true;
     {
       // Hud.extractCrosshair: first person only; a spectator sees it over what can be opened or entered
       const sv = this.survival, scr = this.ui.screen;

@@ -2,6 +2,7 @@
 import { Button, IconButton, Screen, Slider, TextField, LEFT } from './ui';
 import type { Gfx } from './gfx';
 import { Game, SaveInfo, randomSeed } from '../engine/game';
+import { LegacyRandom } from '../gen/random';
 import type { GameMode } from '../game/survival';
 import { keyName, mouseName } from '../engine/keys';
 import { ControlsScreen, VideoSettingsScreen, intRange } from './controls';
@@ -134,8 +135,10 @@ export class ConfirmScreen extends MenuScreen {
 
 export class LoadingScreen extends Screen {
   backdrop = 'none' as const; holdsPointer = true;
+  /** the stars of the end portal come from the renderer (set once it has drawn them) */
+  portalBackground: boolean; glPortal = false;
   /** LevelLoadingScreen.Reason: a trip through a nether portal shows the portal behind the progress */
-  constructor(private game: Game, private reason: 'nether_portal' | 'end_portal' | 'other' = 'other') { super(); }
+  constructor(private game: Game, private reason: 'nether_portal' | 'end_portal' | 'other' = 'other') { super(); this.portalBackground = reason === 'end_portal'; }
   init() {}
   /** the stars of the end portal behind a trip into or out of the End (RenderPipelines.END_PORTAL over the whole screen) */
   private stars: HTMLImageElement | null = null;
@@ -144,6 +147,8 @@ export class LoadingScreen extends Screen {
     const portal = this.reason === 'nether_portal' ? this.game.renderer.atlas.spriteImage('block/nether_portal') : null;
     if (portal) { g.ctx.imageSmoothingEnabled = false; g.image(portal, 0, 0, this.width, this.height, 0, 0, portal.width, portal.height); }
     else if (this.reason === 'end_portal') {
+      // (drawn by the renderer behind the interface when the world is there to draw it)
+      if (this.glPortal) return;
       g.fill(0, 0, this.width, this.height, 0xff050a0d);
       if (!this.stars) { this.stars = new Image(); this.stars.src = 'entity/end_portal/end_portal.png'; }
       const im = this.stars;
@@ -313,4 +318,125 @@ export class DeathScreen extends Screen {
   }
   onEscape() { /* death has to be acknowledged */ }
   keyDown(): boolean { return true; }
+}
+
+/**
+ * WinScreen: after the first trip home from the End, the end poem and the credits roll up over the stars of the end portal
+ * (half a unit a tick; space speeds them up five times, each control key fifteen more, the up arrow runs them back). At the
+ * end, or with Escape, the player wakes up at home.
+ */
+export class WinScreen extends Screen {
+  backdrop = 'none' as const; allowedInPortal = true;
+  /** Musics.CREDITS */
+  music = { sound: 'minecraft:music.credits', min_delay: 0, max_delay: 0, replace_current_music: true };
+  private lines: string[] = []; private centered = new Set<number>(); private started = false; private finished = false;
+  private scroll = 0; private base: number; private speed: number; private dir = 1; private fast = false; private mods = new Set<string>(); private last = -1;
+  private stars: HTMLImageElement | null = null; private vignette: HTMLCanvasElement | null = null;
+  constructor(private game: Game, private poem: boolean, private onFinished: () => void) { super(); this.base = poem ? 0.5 : 0.75; this.speed = this.base; this.portalBackground = poem; }
+  private respawn() { if (this.finished) return; this.finished = true; this.onFinished(); }
+  init() {
+    if (this.started) return;
+    this.started = true;
+    const get = (f: string) => fetch('ui/' + f).then((r) => (r.ok ? r.text() : '')).catch(() => '');
+    void Promise.all([get('end.txt'), get('credits.json'), get('postcredits.txt')]).then(([poem, credits, post]) => {
+      const g = this.ui.g, lines: string[] = [], centered = new Set<number>(), empty = () => lines.push('');
+      // (BufferedReader.readLine: a last line break ends the last line, it does not start another)
+      const readLines = (t: string) => { const l = t.split(/\r\n|\r|\n/); if (l.length && l[l.length - 1] === '') l.pop(); return l; };
+      const addPoem = (text: string) => {
+        const r = new LegacyRandom(8124371n), OBF = '§f§k§a§b';
+        for (let line of readLines(text)) {
+          line = line.split('PLAYERNAME').join('Player');
+          for (let pos = line.indexOf(OBF); pos !== -1; pos = line.indexOf(OBF)) line = line.slice(0, pos) + '§f§k' + 'XXXXXXXX'.substring(0, r.nextIntB(4) + 3) + line.slice(pos + OBF.length);
+          // Font.split at 256 units, the colour carried on to the next line
+          let carry = '';
+          for (const part of line === '' ? [] : g.wrap(line, 256)) {
+            lines.push(carry + part);
+            const codes = (carry + part).match(/§[0-9a-fk-or]/gi); if (codes) carry = codes.join('');
+          }
+          empty();
+        }
+        for (let i = 0; i < 8; i++) empty();
+      };
+      const credit = (s: string, center: boolean) => { if (center) centered.add(lines.length); lines.push(s); };
+      if (this.poem) addPoem(poem);
+      try {
+        for (const sec of JSON.parse(credits || '[]')) {
+          credit('§f============', true); credit('§e' + sec.section, true); credit('§f============', true); empty(); empty();
+          for (const d of sec.disciplines ?? []) {
+            if (d.discipline) { credit('§e' + d.discipline, true); empty(); empty(); }
+            for (const t of d.titles ?? []) {
+              credit('§7' + t.title, false);
+              for (const n of t.names ?? []) credit('§f           ' + n, false);
+              empty(); empty();
+            }
+          }
+        }
+      } catch (e) { console.error("Couldn't load credits", e); }
+      if (this.poem) addPoem(post);
+      this.lines = lines; this.centered = centered;
+    });
+  }
+  private calcSpeed() { this.speed = this.fast ? this.base * (5 + this.mods.size * 15) * this.dir : this.base * this.dir; }
+  keyDown(e: KeyboardEvent): boolean {
+    if (e.key === 'Escape') { this.respawn(); return true; }
+    if (e.code === 'ArrowUp') this.dir = -1; else if (e.code === 'ControlLeft' || e.code === 'ControlRight') this.mods.add(e.code); else if (e.code === 'Space') this.fast = true;
+    this.calcSpeed(); return true;
+  }
+  keyUp(e: KeyboardEvent): boolean {
+    if (e.code === 'ArrowUp') this.dir = 1;
+    if (e.code === 'Space') this.fast = false; else if (e.code === 'ControlLeft' || e.code === 'ControlRight') this.mods.delete(e.code);
+    this.calcSpeed(); return true;
+  }
+  tick() { if (this.lines.length && this.scroll > this.lines.length * 12 + this.height + this.height + 24) this.respawn(); }
+  onEscape() { this.respawn(); }
+  /** the stars of the end portal come from the renderer (set once it has drawn them) */
+  portalBackground = true; glPortal = false;
+  renderBackground(g: Gfx) {
+    const f = g.a.files;
+    if (this.poem) {
+      // the stars of the end portal over the whole screen (by the renderer, unless it has not drawn them)
+      if (this.glPortal) return;
+      g.fill(0, 0, this.width, this.height, 0xff050a0d);
+      if (!this.stars) { this.stars = new Image(); this.stars.src = 'entity/end_portal/end_portal.png'; }
+      const im = this.stars;
+      if (im.complete && im.width) { const c = g.ctx; c.save(); c.imageSmoothingEnabled = false; c.globalAlpha = 0.35; g.tiled(im, 0, 0, this.width, this.height, 128); c.restore(); }
+    } else if (f.menu_background) {
+      // the menu background, drifting with the scroll
+      const c = g.ctx; c.save(); c.translate(0, -((this.scroll * 0.5) % 32)); g.tiled(f.menu_background, 0, 0, this.width, this.height + 32, 32); c.restore();
+    }
+  }
+  renderContent(g: Gfx, _mx: number, _my: number, now: number) {
+    // RenderPipelines.VIGNETTE: the picture darkened by the vignette (what is under it times one less its colour), which is
+    // black laid over it with the vignette's colour as its opacity
+    const vim = g.a.files.credits_vignette;
+    if (vim && vim.complete && vim.width) {
+      if (!this.vignette) {
+        const cv = document.createElement('canvas'); cv.width = vim.width; cv.height = vim.height;
+        const x = cv.getContext('2d')!; x.drawImage(vim, 0, 0);
+        const d = x.getImageData(0, 0, cv.width, cv.height), px = d.data;
+        for (let i = 0; i < px.length; i += 4) { const a = Math.max(px[i], px[i + 1], px[i + 2]) * (px[i + 3] / 255); px[i] = px[i + 1] = px[i + 2] = 0; px[i + 3] = a; }
+        x.putImageData(d, 0, 0); this.vignette = cv;
+      }
+      const c = g.ctx; c.save(); c.imageSmoothingEnabled = true; c.drawImage(this.vignette, 0, 0, this.width, this.height); c.restore();
+    }
+    // (the scroll moves by the real time since the last frame, in ticks)
+    const dt = this.last < 0 ? 0 : Math.min((now - this.last) / 50, 10); this.last = now;
+    this.scroll = Math.max(0, this.scroll + dt * this.speed);
+    const f = g.a.files, logoX = Math.floor(this.width / 2) - 128, logoY = this.height + 50, yOffs = -this.scroll, c = g.ctx;
+    c.save(); c.translate(0, yOffs);
+    if (f.logo) g.image(f.logo, logoX, logoY, 256, 44, 0, 0, f.logo.width, (f.logo.height * 44) / 64);
+    if (f.edition) g.image(f.edition, logoX + 64, logoY + 44 - 7, 128, 14, 0, 0, f.edition.width, (f.edition.height * 14) / 16);
+    let y = logoY + 100;
+    for (let i = 0; i < this.lines.length; i++) {
+      // the last line stops in the middle of the screen
+      if (i === this.lines.length - 1) { const diff = y + yOffs - (this.height / 2 - 6); if (diff < 0) c.translate(0, -diff); }
+      if (y + yOffs + 12 + 8 > 0 && y + yOffs < this.height) {
+        const line = this.lines[i];
+        if (this.centered.has(i)) g.formatted(line, logoX + 128 - Math.floor(g.formattedWidth(line) / 2), y, 0xffffff);
+        else g.formatted(line, logoX, y, 0xffffff);
+      }
+      y += 12;
+    }
+    c.restore();
+  }
 }

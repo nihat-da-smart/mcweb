@@ -203,6 +203,22 @@ export class Hud {
     el.style.backgroundImage = `url(${c.toDataURL()})`; el.style.width = el.style.height = css + 'px'; el.style.margin = `${-css / 2}px 0 0 ${-css / 2}px`;
   }
   /** Hud.extractRenderState. The key that toggles the interface hides everything but the closing eyes of a sleeper. */
+  /** LerpingBossEvent: the bar slides to a new value over a tenth of a second */
+  private bossFrom = 1; private bossTo = 1; private bossSet = 0;
+  /** BossHealthOverlay: the dragon's pink bar at the top of the screen, its name above it */
+  private bossBar(g: Gfx) {
+    const game = this.game, bar = game.endFight.bar;
+    if (!bar.visible) { this.bossFrom = this.bossTo = bar.progress; return; }
+    const now = performance.now(), cur = () => this.bossFrom + (this.bossTo - this.bossFrom) * Math.min(Math.max((now - this.bossSet) / 100, 0), 1);
+    if (bar.progress !== this.bossTo) { this.bossFrom = cur(); this.bossTo = bar.progress; this.bossSet = now; }
+    const p = Math.fround(cur()), x = Math.floor(g.width / 2) - 91, y = 12;
+    g.sprite('boss_bar/pink_background', x, y, 182, 5);
+    // Mth.lerpDiscrete
+    const width = Math.floor(p * (182 - 1)) + (p > 0 ? 1 : 0), sp = g.a.sprites['boss_bar/pink_progress'];
+    if (sp && width > 0) g.image(g.a.atlas, x, y, width, 5, sp.x, sp.y, (width * sp.w) / 182, sp.h);
+    const name = game.uiAssets.tr('entity.minecraft.ender_dragon');
+    g.text(name, Math.floor(g.width / 2) - Math.floor(g.a.textWidth(name) / 2), y - 9, 0xffffff);
+  }
   render(g: Gfx, _partial: number) {
     const game = this.game, w = g.width, h = g.height, sv = game.survival, hidden = game.options.hideGui, cx = Math.floor(w / 2);
     // Hud.extractPortalOverlay: the portal's own picture over the view while its swirl lasts, faint at first
@@ -245,6 +261,7 @@ export class Hud {
       this.vehicleHealth(g); this.contextual(g);
       // the effect icons, unless a screen shows them itself
       if (!game.ui.screen) this.effectIcons(g);
+      this.bossBar(g);
       const sel = game.hotbar[game.slot];
       if (!sv.spectator && game.highlightTimer > 0 && sel && !game.ui.screen) {
         const alpha = Math.min(1, (game.highlightTimer * 256) / 10 / 255);

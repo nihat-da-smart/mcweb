@@ -724,8 +724,9 @@ export class Survival {
     this.destroying = true; this.destroyX = h.x; this.destroyY = h.y; this.destroyZ = h.z; this.destroyFace = h.face;
     this.destroyingItem = this.inv.held ? this.items.copy(this.inv.held) : null; this.destroyProgress = 0; this.destroyTicks = 0; this.destroyStart = g.gameTime;
     g.effects.hitBlock(h.x, h.y, h.z, h.face, state); this.hitSound(state, h.x, h.y, h.z);
-    // Block.attack: redstone ore lights up when it is hit
+    // Block.attack: redstone ore lights up when it is hit; the dragon egg gets away (ServerPlayerGameMode: not in creative)
     g.sim.redstone.touchOre(h.x, h.y, h.z);
+    if (!this.creative && g.blocks.name(state) === 'dragon_egg') g.sim.eggTeleport(state, h.x, h.y, h.z);
     return false;
   }
   /** the attack key is held. Returns whether the arm swings. */

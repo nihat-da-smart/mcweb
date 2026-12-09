@@ -14,7 +14,7 @@ const readJson = (p) => JSON.parse(fs.readFileSync(p, 'utf8'));
 const readPng = (p) => PNG.sync.read(fs.readFileSync(p));
 
 // ---- sprite atlas
-const spriteDirs = ['hud', 'hud/heart', 'widget', 'tooltip', 'container', 'container/creative_inventory', 'container/furnace', 'container/blast_furnace', 'container/smoker', 'container/slot', 'container/inventory', 'container/horse', 'container/enchanting_table', 'container/anvil', 'container/grindstone', 'container/smithing', 'container/villager', 'container/stonecutter', 'container/loom', 'container/cartography_table', 'container/brewing_stand', 'container/beacon', 'container/crafter', 'container/bundle', 'icon', 'gamemode_switcher', 'pause_menu', 'friends'];
+const spriteDirs = ['hud', 'hud/heart', 'boss_bar', 'widget', 'tooltip', 'container', 'container/creative_inventory', 'container/furnace', 'container/blast_furnace', 'container/smoker', 'container/slot', 'container/inventory', 'container/horse', 'container/enchanting_table', 'container/anvil', 'container/grindstone', 'container/smithing', 'container/villager', 'container/stonecutter', 'container/loom', 'container/cartography_table', 'container/brewing_stand', 'container/beacon', 'container/crafter', 'container/bundle', 'icon', 'gamemode_switcher', 'pause_menu', 'friends'];
 const sprites = [];
 for (const d of [...spriteDirs, '../../mob_effect']) {
   const dir = path.join(mc, 'textures/gui/sprites', d);
@@ -55,7 +55,7 @@ const copies = {
   'crafting_table.png': 'textures/gui/container/crafting_table.png', 'furnace.png': 'textures/gui/container/furnace.png', 'blast_furnace.png': 'textures/gui/container/blast_furnace.png',
   'smoker.png': 'textures/gui/container/smoker.png', 'generic_54.png': 'textures/gui/container/generic_54.png', 'dispenser.png': 'textures/gui/container/dispenser.png',
   'hopper.png': 'textures/gui/container/hopper.png', 'horse.png': 'textures/gui/container/horse.png', 'enchanting_table.png': 'textures/gui/container/enchanting_table.png', 'anvil.png': 'textures/gui/container/anvil.png', 'grindstone.png': 'textures/gui/container/grindstone.png', 'smithing.png': 'textures/gui/container/smithing.png', 'shulker_box.png': 'textures/gui/container/shulker_box.png', 'villager.png': 'textures/gui/container/villager.png', 'stonecutter.png': 'textures/gui/container/stonecutter.png', 'loom.png': 'textures/gui/container/loom.png', 'cartography_table.png': 'textures/gui/container/cartography_table.png', 'brewing_stand.png': 'textures/gui/container/brewing_stand.png', 'beacon.png': 'textures/gui/container/beacon.png', 'crafter.png': 'textures/gui/container/crafter.png',
-  'gamemode_switcher.png': 'textures/gui/container/gamemode_switcher.png',
+  'gamemode_switcher.png': 'textures/gui/container/gamemode_switcher.png', 'credits_vignette.png': 'textures/misc/credits_vignette.png',
 };
 const files = [];
 for (const [dst, src] of Object.entries(copies)) { const p = path.join(mc, src); if (fs.existsSync(p)) { fs.copyFileSync(p, path.join(out, dst)); files.push(dst); } }
@@ -103,6 +103,8 @@ if (fs.existsSync(langPath)) {
 fs.writeFileSync(path.join(out, 'lang.json'), JSON.stringify(lang));
 const splash = path.join(mc, 'texts/splashes.txt');
 fs.writeFileSync(path.join(out, 'splashes.txt'), fs.existsSync(splash) ? fs.readFileSync(splash) : '');
+// the end poem and the credits (WinScreen)
+for (const t of ['end.txt', 'credits.json', 'postcredits.txt']) { const p = path.join(mc, 'texts', t); if (fs.existsSync(p)) fs.copyFileSync(p, path.join(out, t)); }
 // version.json of the client jar (F3 + V prints it)
 let version = null; try { version = readJson(path.join(root, 'version.json')); } catch { /* an older extraction without it */ }
 fs.writeFileSync(path.join(out, 'ui.json'), JSON.stringify({ width: AW, height: AH, sprites: rects, files, panorama: pano.length === 6 ? pano : [], panoramaOverlay: fs.existsSync(path.join(out, 'panorama_overlay.png')), version }));

@@ -450,6 +450,15 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   the End's sky, and the obsidian platform you arrive on. Leaving through an end portal in the End takes you home
 - chorus plants and flowers: they grow, branch out and die off, need their support, and break when an arrow hits the
   flower. Chorus fruit teleports you to a random spot nearby
+- the ender dragon fight: the dragon circles the spikes, strafes you with fireballs that leave clouds of breath, lands on
+  the exit podium to roar and breathe fire, charges, knocks you aside with its wings and bites, breaks through blocks,
+  and heals from the nearest end crystal by its beam. Blows on the head and neck count in full, elsewhere a quarter.
+  End crystals spin on their spikes and blow up when hit, shot or snowballed (breaking the one healing the dragon hurts
+  it). The boss bar, the fog and the dragon music while it lives. Killed, it flies to the podium and dies in rays of light
+  with its experience; the exit portal opens, the dragon egg appears on top (it teleports when clicked) and a new end
+  gateway opens, leading out to the outer islands (an exit gateway is built there, back to the middle). The first trip
+  home through the exit portal shows the end poem and the credits. Four end crystals on the exit portal bring the
+  dragon back (the spikes are rebuilt)
 
 ## Not there yet
 
@@ -458,8 +467,8 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   Name tags
 - the rest of combat: tridents, maces, spectral arrows, arrows sticking out of bodies, totems, elytra (and the
   rocket boost). Zombies and skeletons do not wear armour and zombies with a spear do not charge
-- ocean monuments and woodland mansions, respawn anchors. In the End: the ender dragon and its crystals, end cities,
-  shulkers and elytra. Mobs that ride mobs (strider and chicken jockeys, baby piglins on hoglins)
+- ocean monuments and woodland mansions, respawn anchors. In the End: end cities, shulkers and elytra, the beam of
+  an end gateway. Mobs that ride mobs (strider and chicken jockeys, baby piglins on hoglins)
 - crafters, sculk sensors, command block and spawner minecarts, the experimental minecart
   movement. Dispensers do not shoot fire charges or place boats yet (those items drop out instead)
 - the loom and cartography table, maps. Pointed dripstone does not drip, grow or fall. Armour stands, item frames

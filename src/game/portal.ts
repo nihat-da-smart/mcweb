@@ -20,6 +20,8 @@ export interface Travel {
   respawn?: boolean;
   /** through an end portal into the End: the platform is made once the chunks are there (EndPlatformFeature.createEndPlatform) */
   end?: boolean;
+  /** through a new gateway out to the islands: where the search came out, the gateway gone through, the island being made */
+  gateway?: { x: number; z: number; from: [number, number, number]; island: null | 'pending' | 'done' };
 }
 /** BlockUtil.FoundRectangle */
 interface Rect { x: number; y: number; z: number; w: number; h: number }
@@ -72,7 +74,8 @@ export class Portals {
   private endPortal: { x: number; y: number; z: number; gateway: boolean } | null = null;
   private insideEnd(x: number, y: number, z: number, gateway: boolean) {
     if (this.cooldown > 0) { this.cooldown = 10; return; }
-    if (gateway) { const e = this.game.survival.blockEntities.get(x, y, z); if (!e?.exit) return; }
+    // (a gateway without an exit leads nowhere, except in the End where one is found for it)
+    if (gateway && this.game.dim !== END) { const e = this.game.survival.blockEntities.get(x, y, z); if (!e?.exit) return; }
     this.endPortal = { x, y, z, gateway };
   }
   /**
@@ -82,13 +85,33 @@ export class Portals {
   private endTrip(e: { x: number; y: number; z: number; gateway: boolean }) {
     const g = this.game, pl = g.player;
     if (e.gateway) {
-      const be = g.survival.blockEntities.get(e.x, e.y, e.z), ex = be?.exit; if (!ex) return;
-      pl.x = pl.ox = ex[0] + 0.5; pl.y = pl.oy = ex[1]; pl.z = pl.oz = ex[2] + 0.5; pl.fallDistance = 0;
+      const be = g.survival.blockEntities.get(e.x, e.y, e.z), ex = be?.exit;
+      if (!ex) {
+        // TheEndGatewayBlockEntity.getPortalPosition without an exit: one is found (or made) out on the islands; the player
+        // waits there until the chunks are in (findOrCreateValidTeleportPos)
+        if (g.dim !== END || this.searching) return;
+        this.searching = true;
+        // (the gateway's chunk stays loaded until its exit is known)
+        const w = g.world, home = w.get(e.x >> 4, e.z >> 4); if (home) w.pinned.add(home);
+        void w.ask({ type: 'gatewayExit', x: e.x, z: e.z }).then((r: { x: number; z: number }) => {
+          this.searching = false;
+          if (g.dim !== END || !g.spawned || g.changingDim || g.world !== w) { if (home) w.pinned.delete(home); return; }
+          this.arriving = { dim: END, x: r.x, y: pl.y, z: r.z, yaw: pl.yaw, pitch: pl.pitch, vx: 0, vy: 0, vz: 0, gateway: { x: r.x, z: r.z, from: [e.x, e.y, e.z], island: null } };
+          g.spawned = false; pl.setPos(r.x, pl.y, r.z); pl.vx = pl.vy = pl.vz = 0;
+        });
+        return;
+      }
+      // (findExitPosition: the top of the tallest block near the exit, unless the teleport is exact)
+      const to = be?.exact ? ex : this.exitNear(ex);
+      pl.x = pl.ox = to[0] + 0.5; pl.y = pl.oy = to[1]; pl.z = pl.oz = to[2] + 0.5; pl.fallDistance = 0;
       return;
     }
     if (this.leaving || g.changingDim) return;
     this.leaving = true;
-    if (g.dim === END) void g.changeDimension({ dim: OVERWORLD, x: pl.x, y: pl.y, z: pl.z, yaw: pl.yaw, pitch: pl.pitch, vx: 0, vy: 0, vz: 0, respawn: true }, 'end_portal');
+    const home = () => void g.changeDimension({ dim: OVERWORLD, x: pl.x, y: pl.y, z: pl.z, yaw: pl.yaw, pitch: pl.pitch, vx: 0, vy: 0, vz: 0, respawn: true }, 'end_portal');
+    // EndPortalBlock.entityInside: the first time home from the End, the poem and the credits come first
+    if (g.dim === END && !g.seenCredits) g.showCredits(home);
+    else if (g.dim === END) home();
     else void g.changeDimension({ dim: END, x: 100.5, y: 49, z: 0.5, yaw: 90, pitch: pl.pitch, vx: pl.vx, vy: pl.vy, vz: pl.vz, end: true }, 'end_portal');
   }
   /** Entity.setAsInsidePortal, on the server's player and the client's */
@@ -159,10 +182,68 @@ export class Portals {
   }
   /** the world opened on the other side: the player waits where the way out will be */
   arrive(t: Travel) { this.arriving = t; this.freshClient(); this.leaving = false; }
+  private searching = false;
+  /** TheEndGatewayBlockEntity.findTallestBlock: around a spot, the highest full block of the columns (the middle one too when `bedrock`), else the spot */
+  private tallest(x: number, y: number, z: number, dist: number, bedrock: boolean): [number, number, number] {
+    const g = this.game, w = g.world, info = g.info; let best: [number, number, number] | null = null;
+    for (let xd = -dist; xd <= dist; xd++) for (let zd = -dist; zd <= dist; zd++) {
+      if (xd === 0 && zd === 0 && !bedrock) continue;
+      for (let yy = y; yy > (best ? best[1] : w.minY); yy--) {
+        const s = w.getState(x + xd, yy, z + zd);
+        if (info.flags[s] & F.FULL_COLLISION && (bedrock || g.blocks.name(s) !== 'bedrock')) { best = [x + xd, yy, z + zd]; break; }
+      }
+    }
+    return best ?? [x, y, z];
+  }
+  /** findExitPosition: the top of the tallest block within five of the exit (no bedrock), from two above it */
+  private exitNear(ex: number[]): [number, number, number] { const t = this.tallest(ex[0], ex[1] + 2, ex[2], 5, false); return [t[0], t[1] + 1, t[2]]; }
+  /** findValidSpawnInChunk: the end stone from y 30 up with two blocks of room over it nearest the middle of the world */
+  private validSpawn(cx: number, cz: number): [number, number, number] | null {
+    const g = this.game, w = g.world, info = g.info, stone = g.blocks.has('end_stone') ? g.blocks.block('end_stone') : -1, c = w.get(cx, cz);
+    let top = 30; if (c?.blocks) { for (let i = c.blocks.length - 1; i >= 0; i--) if (c.blocks[i] !== 0) { top = ((((i >> 8) + w.minY) >> 4) << 4) + 15; break; } }
+    let best: [number, number, number] | null = null, bd = 0;
+    for (let y = 30; y <= top; y++) for (let z = cz * 16; z < cz * 16 + 16; z++) for (let x = cx * 16; x < cx * 16 + 16; x++) {
+      if (g.blocks.stateBlock[w.getState(x, y, z)] !== stone) continue;
+      if (info.flags[w.getState(x, y + 1, z)] & F.FULL_COLLISION || info.flags[w.getState(x, y + 2, z)] & F.FULL_COLLISION) continue;
+      const d = (x + 0.5) ** 2 + (y + 0.5) ** 2 + (z + 0.5) ** 2;
+      if (!best || d < bd) { best = [x, y, z]; bd = d; }
+    }
+    return best;
+  }
+  /**
+   * The arrival out on the islands: the exit spot (or a new island at y 75 when the chunk has none), a gateway ten blocks over
+   * its tallest block back to the one gone through, and the player on top of what is there
+   */
+  private arriveGateway(t: Travel): boolean {
+    const gw = t.gateway!, g = this.game, w = g.world, cx = Math.floor(gw.x / 16), cz = Math.floor(gw.z / 16);
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) { const c = w.get(cx + dx, cz + dz); if (!c || !c.blocks || c.decoN !== 9) return false; }
+    let spot = this.validSpawn(cx, cz);
+    if (!spot) {
+      const center: [number, number, number] = [Math.floor(gw.x + 0.5), 75, Math.floor(gw.z + 0.5)];
+      if (gw.island === null) {
+        const job = w.placeFeature('minecraft:end_island', center[0], center[1], center[2], []);
+        if (!job) return false;
+        gw.island = 'pending';
+        void job.then((res) => { if (res.ok && g.world === w) for (let k = 0; k < res.writes.length; k += 4) g.sim.setBlock(res.writes[k], res.writes[k + 1], res.writes[k + 2], res.writes[k + 3], 3); gw.island = 'done'; });
+        return false;
+      }
+      if (gw.island !== 'done') return false;
+      spot = center;
+    }
+    const tall = this.tallest(spot[0], spot[1], spot[2], 16, true), portal: [number, number, number] = [tall[0], tall[1] + 10, tall[2]];
+    // spawnGatewayPortal with EndGatewayConfiguration.knownExit: back to the gateway gone through
+    g.endFight.placeGatewayAt(portal[0], portal[1], portal[2], gw.from, false);
+    const src = g.survival.blockEntities.ensure(gw.from[0], gw.from[1], gw.from[2]); if (src) { src.exit = portal; w.markUnsaved(gw.from[0], gw.from[2]); }
+    const home = w.get(gw.from[0] >> 4, gw.from[2] >> 4); if (home) w.pinned.delete(home);
+    const to = src?.exact ? portal : this.exitNear(portal), pl = g.player;
+    pl.setPos(to[0] + 0.5, to[1], to[2] + 0.5); pl.vx = pl.vy = pl.vz = 0; pl.fallDistance = 0;
+    return true;
+  }
   /** each frame until done: once the chunks around are there, the way out (an old portal or a new one) and the player's place in it */
   tryArrive() {
     const t = this.arriving; if (!t) return;
     const g = this.game, w = g.world, P = t.portal;
+    if (t.gateway) { if (this.arriveGateway(t)) { this.arriving = null; g.spawned = true; } return; }
     if (t.end) {
       // the End: once the chunks around the platform are in, it is made anew (what was in the way drops) and the player stands on it
       for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) { const c = w.get((100 >> 4) + dx, dz); if (!c || !c.blocks || c.decoN !== 9) return; }

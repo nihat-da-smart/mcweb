@@ -1,13 +1,13 @@
 // WebGL2 renderer: terrain (solid/cutout + translucent), sky (disc, sunrise, sun, moon, stars), fog, block outline.
 import { aabbVisible, frustumPlanes, mul, perspective, program, rotX, rotY, rotZ, scale, translate, uniforms, viewRot, Mat, ident } from './gl';
-import { EntityBatch, CULL, DECAL, SHADOW, SWIRL, PARTICLE, END_PORTAL, END_GATEWAY, OV_HURT, OV_WHITE } from './geom';
+import { EntityBatch, CULL, DECAL, SHADOW, SWIRL, PARTICLE, END_PORTAL, END_GATEWAY, RAYS, OV_HURT, OV_WHITE } from './geom';
 import type { Chunk, MeshSink } from './world';
 import { Atlas } from './atlas';
 import type { AssetsJson } from '../shared/models';
 import { Env, MOON_PHASES } from './env';
 import { LegacyRandom } from '../gen/random';
 import { Clouds } from './clouds';
-import type { DynBatch } from './dynamic';
+import { DynBatch } from './dynamic';
 
 const STRIDE = 28;
 export class GLMesh {
@@ -34,12 +34,14 @@ void main() {
 }`;
 const TERRAIN_FS = `#version 300 es
 precision highp float;
-uniform sampler2D uAtlas; uniform float uCutout;
+uniform sampler2D uAtlas; uniform float uCutout; uniform sampler2D uMask; uniform float uDissolve;
 in vec2 vUV; in vec4 vColor; in vec3 vAdd; in float vSph; in float vCyl; out vec4 o;
 ${FOG}
 void main() {
-  vec4 c = texture(uAtlas, vUV) * vColor;
-  if (c.a < uCutout) discard;
+  vec4 t = texture(uAtlas, vUV), c = t * vColor;
+  // entity.fsh with DISSOLVE (the dying dragon): the colour's alpha says how much is left of the mask, and is not translucency
+  if (uDissolve > 0.5) { if (t.a < 0.1 || vColor.a < texture(uMask, vUV).a) discard; c = vec4(t.rgb * vColor.rgb, t.a); }
+  else if (c.a < uCutout) discard;
   o = vec4(applyFog(c.rgb + vAdd, vSph, vCyl), c.a);
 }`;
 /**
@@ -98,6 +100,10 @@ export interface Frame {
   x: number; y: number; z: number; yaw: number; pitch: number; fov: number; partial: number;
   /** the shader game time of the end portals: the game time of the last day, in parts of a day */
   portalTime?: number;
+  /** a boss bar asks for fog (the ender dragon's) */
+  bossFog?: boolean;
+  /** the end portal's stars over the whole picture (the screen in front asks for them) */
+  portalScreen?: boolean;
   /** 0 air, 1 water, 2 lava */
   eyeFluid: number; waterVision: number; outline: number[][] | null; underHorizon: boolean; roll?: Mat | null;
   /** the lowest y of the dimension (the void darkens the view below it) */
@@ -183,7 +189,10 @@ export class Renderer implements MeshSink {
     const gl = this.gl; let any = false, decal = false, shadow = false, overlay = 0;
     for (const b of list) {
       if (!b.batch.count || b.mode === END_PORTAL || b.mode === END_GATEWAY) continue;
-      const tex = b.mode === SWIRL ? this.repeatTexture(b.tex) : this.entityTexture(b.tex); if (!tex) continue;
+      // a texture key 'a|b' is drawn with b as the dissolve mask; '~a' is a texture that repeats (the crystal beam)
+      const bar = b.tex.indexOf('|'), name = bar >= 0 ? b.tex.slice(0, bar) : b.tex;
+      const tex = b.mode === RAYS ? this.whiteTexture() : b.mode === SWIRL || name[0] === '~' ? this.repeatTexture(name.replace('~', '')) : this.entityTexture(name); if (!tex) continue;
+      const mask = bar >= 0 ? this.entityTexture(b.tex.slice(bar + 1)) : null; if (bar >= 0 && !mask) continue;
       if (!any) { any = true; gl.uniform1f(this.tu.uCutout, 0.1); gl.uniform3f(this.tu.uOffset, 0, 0, 0); gl.activeTexture(gl.TEXTURE0); }
       if (b.mode >= DECAL && !decal) { decal = true; gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); }
       // RenderType.entityShadow: no alpha test to speak of, and a depth bias like the crumbling overlay
@@ -199,8 +208,13 @@ export class Renderer implements MeshSink {
         else if (overlay >= OV_WHITE) gl.uniform4f(this.tu.uOverlay, 1, 1, 1, 1 - Math.trunc((1 - ((overlay - OV_WHITE) / 15) * 0.75) * 255) / 255);
         else gl.uniform4f(this.tu.uOverlay, 0, 0, 0, 0);
       }
+      // RenderTypes.dragonRays: the colour itself, added (no texture, no light map)
+      if (b.mode === RAYS) { gl.blendFunc(gl.SRC_ALPHA, gl.ONE); gl.uniform1f(this.tu.uCutout, 0); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, tex); gl.activeTexture(gl.TEXTURE0); }
+      if (mask) { gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, mask); gl.activeTexture(gl.TEXTURE0); gl.uniform1f(this.tu.uDissolve, 1); }
       gl.bindTexture(gl.TEXTURE_2D, tex);
       this.drawDyn(b.batch, b.mode === CULL);
+      if (mask) gl.uniform1f(this.tu.uDissolve, 0);
+      if (b.mode === RAYS) { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.lightTex); gl.activeTexture(gl.TEXTURE0); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.uniform1f(this.tu.uCutout, 0.1); }
     }
     if (!any) return;
     if (overlay) gl.uniform4f(this.tu.uOverlay, 0, 0, 0, 0);
@@ -308,7 +322,7 @@ export class Renderer implements MeshSink {
     if (!gl) throw new Error('WebGL2 is not available');
     this.gl = gl;
     this.atlas = new Atlas(gl, info, atlasImg, animImg);
-    this.terrain = program(gl, TERRAIN_VS, TERRAIN_FS); this.tu = uniforms(gl, this.terrain, ['uProj', 'uView', 'uOffset', 'uLightmap', 'uAtlas', 'uCutout', 'uFogColor', 'uFog', 'uOverlay']);
+    this.terrain = program(gl, TERRAIN_VS, TERRAIN_FS); this.tu = uniforms(gl, this.terrain, ['uProj', 'uView', 'uOffset', 'uLightmap', 'uAtlas', 'uCutout', 'uFogColor', 'uFog', 'uOverlay', 'uMask', 'uDissolve']);
     this.sky = program(gl, SKY_VS, SKY_FS); this.su = uniforms(gl, this.sky, ['uMVP', 'uColor', 'uMode', 'uTex', 'uFogColor', 'uFog']);
     this.line = program(gl, LINE_VS, LINE_FS); this.lu = uniforms(gl, this.line, ['uMVP', 'uColor']);
     this.lightTex = gl.createTexture()!;
@@ -425,6 +439,8 @@ export class Renderer implements MeshSink {
       const rf = f.weather?.fog ?? 0;
       if (rf > 0) { envStart += -160 * rf; envEnd = Math.max(Math.min(96, envEnd), envEnd - 256 * rf); }
       skyEnd = Math.min(rdBlocks, env.get('visual/sky_fog_end_distance', pt) as number);
+      // BossHealthOverlay.shouldCreateWorldFog (the dragon's bar): the world closes in
+      if (f.bossFog) { envStart = Math.min(envStart, 10); envEnd = Math.min(envEnd, 96); skyEnd = envEnd; }
     }
     // void darkness
     const voidRange = 32, dark = Math.min(Math.max((voidRange + (f.minY ?? -64) - f.y) / voidRange, 0), 1);
@@ -446,12 +462,13 @@ export class Renderer implements MeshSink {
     gl.uniform4f(this.su.uFogColor, fogCol[0], fogCol[1], fogCol[2], 1); gl.uniform4f(this.su.uFog, 0, skyEnd, skyEnd, skyEnd);
     const drawSky = (name: string, m: Mat, mode: number, col: number[]) => { const r = this.skyRanges[name]; gl.uniformMatrix4fv(this.su.uMVP, false, m); gl.uniform1i(this.su.uMode, mode); gl.uniform4f(this.su.uColor, col[0], col[1], col[2], col[3] ?? 1); gl.drawArrays(gl.TRIANGLES, r[0], r[1]); };
     // the End's sky: its texture tiled over a box around the camera, in dark grey (SkyRenderer.renderEndSky)
-    if (f.eyeFluid === 0 && env.skybox === 'end') {
+    // (GameRenderer: no sky at all while a boss bar makes fog)
+    if (f.eyeFluid === 0 && env.skybox === 'end' && !f.bossFog) {
       const t = this.repeatTexture('_env/end_sky');
       if (t) { gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(this.su.uTex, 0); drawSky('endsky', pv, 2, [40 / 255, 40 / 255, 40 / 255, 1]); gl.disable(gl.BLEND); }
     }
     // the overworld's sky; the Nether has none (DimensionType.skybox)
-    if (f.eyeFluid === 0 && env.skybox === 'overworld') {
+    if (f.eyeFluid === 0 && env.skybox === 'overworld' && !f.bossFog) {
       const skyC = env.get('visual/sky_color', pt) as number[];
       gl.disable(gl.BLEND);
       drawSky('top', pv, 0, [skyC[0], skyC[1], skyC[2], 1]);
@@ -487,7 +504,7 @@ export class Renderer implements MeshSink {
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); gl.frontFace(gl.CCW);
     gl.useProgram(this.terrain);
     gl.uniformMatrix4fv(this.tu.uProj, false, proj); gl.uniformMatrix4fv(this.tu.uView, false, view);
-    gl.uniform1i(this.tu.uAtlas, 0); gl.uniform1i(this.tu.uLightmap, 1);
+    gl.uniform1i(this.tu.uAtlas, 0); gl.uniform1i(this.tu.uLightmap, 1); gl.uniform1i(this.tu.uMask, 4);
     gl.uniform4f(this.tu.uFogColor, fogCol[0], fogCol[1], fogCol[2], 1); gl.uniform4f(this.tu.uFog, envStart, envEnd, rdStart, rdEnd);
     const planes = frustumPlanes(pv);
     const vis: { c: Chunk; m: { solid: GLMesh | null; trans: GLMesh | null }; ox: number; oz: number; d: number }[] = [];
@@ -573,5 +590,24 @@ export class Renderer implements MeshSink {
       if (handEntity) this.drawEntities(f.handEntity);
       gl.bindVertexArray(null);
     }
+    if (f.portalScreen) this.drawPortalScreen(f.portalTime ?? 0);
+  }
+  /** a quad over the whole screen in clip space */
+  private screenQuad: DynBatch | null = null;
+  /** RenderPipelines.END_PORTAL over the whole screen (behind the credits, behind a trip to or from the End) */
+  drawPortalScreen(time: number): boolean {
+    const sky = this.repeatTexture('_env/end_sky'), portal = this.repeatTexture('end_portal/end_portal'); if (!sky || !portal) return false;
+    const gl = this.gl;
+    if (!this.portalProg) { this.portalProg = program(gl, PORTAL_VS, PORTAL_FS); this.pu = uniforms(gl, this.portalProg, ['uProj', 'uView', 'uSky', 'uPortal', 'uTime', 'uLayers', 'uFogColor', 'uFog']); }
+    if (!this.screenQuad) { const b = new DynBatch(); for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]) b.vert(x, y, 0, 0, 0, 0, 0); this.screenQuad = b; }
+    gl.useProgram(this.portalProg);
+    const id = ident(); gl.uniformMatrix4fv(this.pu.uProj, false, id); gl.uniformMatrix4fv(this.pu.uView, false, id);
+    gl.uniform4f(this.pu.uFogColor, 0, 0, 0, 0); gl.uniform4f(this.pu.uFog, 1e9, 1e9, 1e9, 1e9); gl.uniform1f(this.pu.uTime, time); gl.uniform1i(this.pu.uLayers, 15);
+    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, sky); gl.uniform1i(this.pu.uSky, 2);
+    gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, portal); gl.uniform1i(this.pu.uPortal, 3);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); this.drawDynRaw(this.screenQuad); gl.enable(gl.DEPTH_TEST);
+    gl.bindVertexArray(null); gl.useProgram(this.terrain);
+    return true;
   }
 }

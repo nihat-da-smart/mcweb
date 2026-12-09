@@ -47,6 +47,8 @@ export interface Sink { batch: DynBatch; r: number; g: number; b: number; a: num
 
 export class ModelPart {
   x = 0; y = 0; z = 0; xRot = 0; yRot = 0; zRot = 0; xScale = 1; yScale = 1; zScale = 1; visible = true; skipDraw = false;
+  /** ModelPart.rotateBy: a rotation (quaternion x, y, z, w) after the angles */
+  quat: number[] | null = null;
   children = new Map<string, ModelPart>(); polys: Polygon[] = []; private initial: number[];
   constructor(j: PartJson, texW: number, texH: number) {
     this.initial = j.p;
@@ -55,13 +57,14 @@ export class ModelPart {
     this.resetPose();
   }
   child(name: string): ModelPart { const c = this.children.get(name); if (!c) throw new Error("Can't find part " + name); return c; }
-  resetPose() { const p = this.initial; this.x = p[0]; this.y = p[1]; this.z = p[2]; this.xRot = p[3]; this.yRot = p[4]; this.zRot = p[5]; this.xScale = p[6] ?? 1; this.yScale = p[7] ?? 1; this.zScale = p[8] ?? 1; }
+  resetPose() { this.quat = null; const p = this.initial; this.x = p[0]; this.y = p[1]; this.z = p[2]; this.xRot = p[3]; this.yRot = p[4]; this.zRot = p[5]; this.xScale = p[6] ?? 1; this.yScale = p[7] ?? 1; this.zScale = p[8] ?? 1; }
   /** Model.resetPose: this part and everything below it */
   resetAll() { this.resetPose(); for (const c of this.children.values()) c.resetAll(); }
   /** ModelPart.translateAndRotate */
   transform(pose: Pose) {
     pose.translate(this.x / 16, this.y / 16, this.z / 16);
     if (this.xRot !== 0 || this.yRot !== 0 || this.zRot !== 0) { pose.rotateRad(2, this.zRot); pose.rotateRad(1, this.yRot); pose.rotateRad(0, this.xRot); }
+    if (this.quat) pose.mul(quatMatrix(this.quat));
     if (this.xScale !== 1 || this.yScale !== 1 || this.zScale !== 1) pose.scale(this.xScale, this.yScale, this.zScale);
   }
   render(pose: Pose, out: Sink) {
@@ -72,6 +75,20 @@ export class ModelPart {
     pose.pop();
   }
 }
+
+/** the rotation matrix of a quaternion (x, y, z, w), column major */
+export function quatMatrix(q: number[]): number[] {
+  const [x, y, z, w] = q;
+  return [1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w), 0, 2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w), 0,
+    2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y), 0, 0, 0, 0, 1];
+}
+/** Quaternionf.mul: a then b */
+export function quatMul(a: number[], b: number[]): number[] {
+  return [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+    a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
+}
+/** a rotation of an angle (radians) about an axis of length one, as a quaternion */
+export const quatAxis = (a: number, x: number, y: number, z: number): number[] => { const s = Math.sin(a / 2); return [x * s, y * s, z * s, Math.cos(a / 2)]; };
 
 /** ModelPart.Cube.compile: positions through the pose, one brightness per polygon from its transformed normal */
 export function emit(polys: Polygon[], pose: Pose, out: Sink) {
@@ -125,6 +142,8 @@ export const SWIRL = 4;
 export const PARTICLE = 5;
 /** the end portal and gateway effect (RenderPipelines.END_PORTAL and END_GATEWAY: 15 and 16 layers of stars, in screen space) */
 export const END_PORTAL = 6, END_GATEWAY = 7;
+/** RenderTypes.dragonRays: coloured triangles added to what is there (the dying dragon's light) */
+export const RAYS = 8;
 /** OverlayTexture cells: none, the red of a hurt mob, and white at u = 0..15 (a creeper about to blow) as WHITE + u */
 export const OV_NONE = 0, OV_HURT = 1, OV_WHITE = 2;
 export class EntityBatches {

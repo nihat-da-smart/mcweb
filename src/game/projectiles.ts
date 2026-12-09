@@ -8,6 +8,8 @@ import { potionEffects, potionColor, type Effect, type EffectHolder } from './ef
 import type { HurtSource, Mob, Target } from './mobs/entity';
 import { clipBox, clipLine, noCollision, type LineHit } from './mobs/physics';
 import { triangle } from './combat';
+import { EnderDragon, partBox, type DragonPart } from './mobs/dragon';
+import type { Crystal } from './endfight';
 import type { FireworkExplosion, ItemStack } from './items';
 
 /** who shot an arrow or lit a fuse: a mob, the player, or nobody */
@@ -73,9 +75,21 @@ export interface Fireball {
   id: number; x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number;
   small: boolean; /** LargeFireball.explosionPower */ power: number; /** accelerationPower */ accel: number;
   owner: Owner; leftOwner: boolean; dead: boolean; tickCount: number;
+  /** a DragonFireball: a trail of breath, and a cloud of it where it lands */
+  dragon?: boolean;
 }
 /** AreaEffectCloud: what a lingering potion leaves where it broke */
-export interface Cloud { id: number; x: number; y: number; z: number; radius: number; potion: string; color: number; tickCount: number; dead: boolean; owner: Owner; victims: Map<unknown, number> }
+export interface Cloud {
+  id: number; x: number; y: number; z: number; radius: number; potion: string; color: number; tickCount: number; dead: boolean; owner: Owner; victims: Map<unknown, number>;
+  /** AreaEffectCloud's settings where they are not a lingering potion's: waitTime, duration, radiusPerTick, radiusOnUse, potionDurationScale */
+  wait?: number; duration?: number; perTick?: number; onUse?: number; scale?: number;
+  /** its own effects (id, duration, amplifier) and particle (dragon's breath) */
+  effects?: [string, number, number][]; particle?: string;
+}
+/** a dragon part or an end crystal as something a projectile can hit */
+type PartTarget = Target & { dragonPart?: DragonPart; crystal?: Crystal };
+const partTarget = (p: DragonPart): PartTarget => ({ x: p.x, y: p.y, z: p.z, eyeY: p.y + p.h * 0.85, width: p.w, height: p.h, alive: true, creative: false, sneaking: false, isPlayer: false, dragonPart: p });
+const crystalTarget = (c: Crystal): PartTarget => ({ x: c.x, y: c.y, z: c.z, eyeY: c.y + 1.7, width: 2, height: 2, alive: !c.dead, creative: false, sneaking: false, isPlayer: false, crystal: c });
 /** ThrowableItemProjectile.getDefaultGravity of each kind */
 const THROWN_GRAVITY: Record<string, number> = { splash_potion: 0.05, lingering_potion: 0.05, experience_bottle: 0.07 };
 /** how each throwable leaves the hand (the item's use): its sound, the upward tilt and the speed */
@@ -272,7 +286,13 @@ export class Projectiles {
     };
     // Projectile.canHitEntity: not the one who shot it, until the arrow has left them; AbstractArrow.canHitEntity: nor what it pierced
     const done = a.pierced;
-    for (const m of g.mobs.list) if (m.alive && !(m === a.owner && !a.leftOwner) && !done?.has(m) && Math.abs(m.x - x0) < 8 && Math.abs(m.z - z0) < 8) test(m, m.box());
+    for (const m of g.mobs.list) {
+      if (!m.alive || (m === a.owner && !a.leftOwner) || done?.has(m)) continue;
+      // the dragon is hit by its parts (EnderDragonPart.isPickable), never by its body
+      if (m instanceof EnderDragon) { for (const part of m.parts) test(partTarget(part), partBox(part)); continue; }
+      if (Math.abs(m.x - x0) < 8 && Math.abs(m.z - z0) < 8) test(m, m.box());
+    }
+    for (const c of g.endFight.list) if (!c.dead && !done?.has(c) && Math.abs(c.x - x0) < 8 && Math.abs(c.z - z0) < 8) test(crystalTarget(c), g.endFight.box(c));
     if (!sv.dead && !sv.spectator && !(a.owner === 'player' && !a.leftOwner) && !done?.has(g.mobs.world.player)) test(g.mobs.world.player, g.player.box());
     // minecarts can be shot
     if (g.carts) for (const c of g.carts.carts.list) if (!c.dead && !done?.has(c) && Math.abs(c.x - x0) < 8 && Math.abs(c.z - z0) < 8) test({ x: c.x, y: c.y, z: c.z, isPlayer: false, cart: c } as unknown as Target, g.carts.carts.box(c));
@@ -282,6 +302,18 @@ export class Projectiles {
   /** AbstractArrow.onHitEntity: true when the arrow bounced off */
   private onHitEntity(a: Arrow, t: Target): boolean {
     const g = this.game, sv = g.survival, pow = Math.hypot(a.vx, a.vy, a.vz);
+    // EndCrystal.hurtServer: whatever the damage, it goes up (and the arrow with it)
+    const crystal = (t as PartTarget).crystal;
+    if (crystal) {
+      if (g.endFight.hurt(crystal, a.owner === 'player' ? 'player' : (a.owner as Mob | null))) {
+        g.sounds.play(a.hitSound ?? 'entity.arrow.hit', 1, 1.2 / (Math.random() * 0.2 + 0.9), [a.x, a.y, a.z]);
+        if (!a.pierce) a.dead = true; else (a.pierced ??= new Set()).add(crystal);
+        return false;
+      }
+      return false;
+    }
+    // EnderDragonPart.hurtServer: the blow goes to the dragon, through the part
+    const part = (t as PartTarget).dragonPart; if (part) t = part.dragon;
     // EnchantmentHelper.modifyDamage with the bow it came from (power)
     const tType = t.isPlayer ? 'player' : (t as Mob).def?.type, ectx = { damage: 'arrow', direct: false, entity: tType, attacker: a.owner === 'player' ? 'player' : undefined, directAttacker: a.item === 'spectral_arrow' ? 'spectral_arrow' : 'arrow', tool: a.weapon ?? null };
     const base = a.weapon ? sv.ench.modify(a.weapon, 'damage', a.baseDamage, ectx, sv.erand) : a.baseDamage;
@@ -303,8 +335,9 @@ export class Projectiles {
       if (!a.pierce) a.dead = true;
       return false;
     }
-    const src: HurtSource = { by: this.target(a.owner), x: a.x, y: a.y, z: a.z, mx: a.vx, mz: a.vz };
+    const src: HurtSource = { by: this.target(a.owner), x: a.x, y: a.y, z: a.z, mx: a.vx, mz: a.vz, arrow: a };
     const mob = t.isPlayer ? null : (t as Mob), fireBefore = mob ? mob.fireTicks : sv.fireTicks;
+    if (part) part.dragon.hitPart = part;
     // a burning arrow sets what it hits alight for five seconds
     if (a.fireTicks > 0) { if (mob) mob.fireTicks = Math.max(mob.fireTicks, 100); else sv.fireTicks = Math.max(sv.fireTicks, sv.invulnerable ? 1 : 100); }
     if (mob ? mob.hurt('arrow', damage, src) : sv.hurt('arrow', damage, src)) {
@@ -507,6 +540,10 @@ export class Projectiles {
     // the blow of a snowball, an egg or a pearl: nothing (three for a blaze from a snowball), but a knock and a flinch
     const hitWith = (dmg: number) => {
       if (!target) return;
+      // an end crystal goes up whatever hits it; a dragon's part passes the blow on
+      const pt = target as PartTarget;
+      if (pt.crystal) { g.endFight.hurt(pt.crystal, t.owner === 'player' ? 'player' : (t.owner as Mob | null)); return; }
+      if (pt.dragonPart) { pt.dragonPart.dragon.hitPart = pt.dragonPart; pt.dragonPart.dragon.hurt('thrown', dmg, src); return; }
       if (target === g.mobs.world.player) sv.hurt('thrown', dmg, src); else (target as Mob).hurt('thrown', target && (target as Mob).def?.type === 'blaze' && t.item === 'snowball' ? 3 : dmg, src);
     };
     switch (t.item) {
@@ -569,22 +606,25 @@ export class Projectiles {
    * of the potion's effects, and the cloud shrinks half a block for each; the specks of its colour rise from it
    */
   private tickCloud(c: Cloud) {
-    const g = this.game, sv = g.survival, R = Math.random, WAIT = 10, DURATION = 600;
+    const g = this.game, sv = g.survival, R = Math.random, WAIT = c.wait ?? 10, DURATION = c.duration ?? 600, PER_TICK = c.perTick ?? -3 / 600, ON_USE = c.onUse ?? -0.5, SCALE = c.scale ?? 0.25;
     c.tickCount++;
     const waiting = c.tickCount < WAIT;
-    // the particles (the client's half)
-    const rad = waiting ? 0.2 : c.radius, n = waiting ? 2 : Math.ceil(Math.PI * c.radius * c.radius), col = [((c.color >> 16) & 255) / 255, ((c.color >> 8) & 255) / 255, (c.color & 255) / 255];
-    for (let i = 0; i < n; i++) {
-      const a = R() * Math.PI * 2, d = Math.sqrt(R()) * rad, x = c.x + Math.cos(a) * d, z = c.z + Math.sin(a) * d;
-      if (waiting) g.effects.spawn('entity_effect', x, c.y, z, 0, 0, 0, R() < 0.5 ? [1, 1, 1] : col);
-      else g.effects.spawn('entity_effect', x, c.y, z, (0.5 - R()) * 0.15, 0.01, (0.5 - R()) * 0.15, col);
+    // the particles (the client's half): while it waits, on every other tick, two specks at its middle
+    if (!waiting || R() < 0.5) {
+      const rad = waiting ? 0.2 : c.radius, n = waiting ? 2 : Math.ceil(Math.PI * c.radius * c.radius), col = [((c.color >> 16) & 255) / 255, ((c.color >> 8) & 255) / 255, (c.color & 255) / 255];
+      for (let i = 0; i < n; i++) {
+        const a = R() * Math.PI * 2, d = Math.sqrt(R()) * rad, x = c.x + Math.cos(a) * d, z = c.z + Math.sin(a) * d;
+        if (c.particle) { if (waiting) g.effects.spawn(c.particle, x, c.y, z, 0, 0, 0, undefined, 1); else g.effects.spawn(c.particle, x, c.y, z, (0.5 - R()) * 0.15, 0.01, (0.5 - R()) * 0.15, undefined, 1); }
+        else if (waiting) g.effects.spawn('entity_effect', x, c.y, z, 0, 0, 0, R() < 0.5 ? [1, 1, 1] : col);
+        else g.effects.spawn('entity_effect', x, c.y, z, 0, 0, 0, col);
+      }
     }
-    if (c.tickCount >= WAIT + DURATION) { c.dead = true; return; }
+    if (c.tickCount - WAIT >= DURATION) { c.dead = true; return; }
     if (waiting) return;
-    c.radius -= 3 / DURATION; if (c.radius < 0.5) { c.dead = true; return; }
+    if (PER_TICK !== 0) { c.radius += PER_TICK; if (c.radius < 0.5) { c.dead = true; return; } }
     if (c.tickCount % 5 !== 0) return;
     for (const [k, until] of c.victims) if (c.tickCount >= until) c.victims.delete(k);
-    const effects = potionEffects(c.potion); if (!effects.length) { c.victims.clear(); return; }
+    const effects = c.effects ?? potionEffects(c.potion); if (!effects.length) { c.victims.clear(); return; }
     const by = this.target(c.owner), src = { by, x: c.x, y: c.y, z: c.z };
     const inside = (bb: number[]) => bb[3] > c.x - c.radius && bb[0] < c.x + c.radius && bb[4] > c.y && bb[1] < c.y + 0.5 && bb[5] > c.z - c.radius && bb[2] < c.z + c.radius;
     const touch = (key: unknown, x: number, z: number, bb: number[], holder: EffectHolder) => {
@@ -592,9 +632,9 @@ export class Projectiles {
       c.victims.set(key, c.tickCount + 20);
       for (const [id, dur, amp] of effects) {
         if (id === 'instant_health' || id === 'instant_damage' || id === 'saturation') { holder.instant(id, amp, 0.5, src); continue; }
-        holder.add({ id, dur: dur === -1 ? -1 : Math.max(1, Math.trunc(dur * 0.25)), amp });
+        holder.add({ id, dur: dur === -1 ? -1 : Math.max(1, Math.trunc(dur * SCALE)), amp });
       }
-      c.radius -= 0.5; if (c.radius < 0.5) c.dead = true;
+      if (ON_USE !== 0) { c.radius += ON_USE; if (c.radius < 0.5) c.dead = true; }
     };
     if (!sv.dead && !sv.spectator) touch('player', g.player.x, g.player.z, g.player.box(), sv.effects);
     for (const m of g.mobs.list) if (m.alive) touch(m, m.x, m.z, m.box(), m.effects);
@@ -605,6 +645,36 @@ export class Projectiles {
     const l = Math.hypot(dx, dy, dz), n = l < 1.0e-5 ? 0 : 1 / l;
     const b: Fireball = { id: this.nextId++, x, y, z, ox: x, oy: y, oz: z, vx: dx * n * 0.1, vy: dy * n * 0.1, vz: dz * n * 0.1, small, power, accel: 0.1, owner, leftOwner: false, dead: false, tickCount: 0 };
     this.fireballs.push(b); return b;
+  }
+  /** new DragonFireball(level, dragon, direction): at a point, moving along a direction at the acceleration power */
+  shootDragonFireball(owner: Mob, x: number, y: number, z: number, dx: number, dy: number, dz: number): Fireball {
+    const b = this.shootFireball(owner, x, y, z, dx, dy, dz, false); b.dragon = true; return b;
+  }
+  /** an AreaEffectCloud of the dragon's breath (DragonSittingFlamingPhase, DragonFireball.onHit): instant damage, waiting a second first */
+  dragonCloud(owner: Owner, x: number, y: number, z: number, radius: number, duration: number, perTick: number, amp: number): Cloud {
+    const c: Cloud = { id: this.nextId++, x, y, z, radius, potion: '', color: 0, tickCount: 0, dead: false, owner, victims: new Map(), wait: 20, duration, perTick, onUse: 0, scale: 0.25, effects: [['instant_damage', 1, amp]], particle: 'dragon_breath' };
+    this.clouds.push(c); return c;
+  }
+  /**
+   * DragonFireball.onHit (not on its own dragon): a cloud of breath of radius 3 that spreads to 7 over thirty seconds, on
+   * whoever is within four blocks if anybody is, with level event 2006 (a burst of breath and the sound)
+   */
+  private dragonBurst(b: Fireball) {
+    const g = this.game, R = Math.random, q = [b.x - 0.5 - 4, b.y - 2, b.z - 0.5 - 4, b.x + 0.5 + 4, b.y + 1 + 2, b.z + 0.5 + 4];
+    const near = (bb: number[]) => q[0] < bb[3] && q[3] > bb[0] && q[1] < bb[4] && q[4] > bb[1] && q[2] < bb[5] && q[5] > bb[2];
+    let cx = b.x, cy = b.y, cz = b.z;
+    const cands: { x: number; y: number; z: number }[] = [];
+    if (!g.survival.dead && !g.survival.spectator && near(g.player.box())) cands.push(g.player);
+    for (const m of g.mobs.list) if (m.alive && near(m.box())) cands.push(m);
+    for (const e of cands) if ((e.x - b.x) ** 2 + (e.y - b.y) ** 2 + (e.z - b.z) ** 2 < 16) { cx = e.x; cy = e.y; cz = e.z; break; }
+    const bx = Math.floor(b.x), by = Math.floor(b.y), bz = Math.floor(b.z);
+    for (let i = 0; i < 200; i++) {
+      const dist = Math.fround(R() * 4), ang = R() * Math.PI * 2, vx = Math.cos(ang) * dist, vy = 0.01 + R() * 0.5, vz = Math.sin(ang) * dist;
+      g.effects.spawn('dragon_breath', bx + vx * 0.1, by + 0.3, bz + vz * 0.1, vx, vy, vz, undefined, dist);
+    }
+    g.sounds.play('entity.dragon_fireball.explode', 1, R() * 0.1 + 0.9, [bx + 0.5, by + 0.5, bz + 0.5]);
+    this.dragonCloud(b.owner, cx, cy, cz, 3, 600, (7 - 3) / 600, 1);
+    b.dead = true;
   }
   /** Projectile.deflect with ProjectileDeflection.AIM_DEFLECT by the player's blow: off where the player looks, the player's now */
   deflect(b: Fireball) {
@@ -617,7 +687,7 @@ export class Projectiles {
   pickFireball(x: number, y: number, z: number, dx: number, dy: number, dz: number, reach: number): { ball: Fireball; dist: number } | null {
     let best: { ball: Fireball; dist: number } | null = null;
     for (const b of this.fireballs) {
-      if (b.dead || b.small) continue;
+      if (b.dead || b.small || b.dragon) continue;
       const k = clipBox(x, y, z, dx * reach, dy * reach, dz * reach, [b.x - 1.5, b.y - 1, b.z - 1.5, b.x + 1.5, b.y + 2, b.z + 1.5]);
       if (k >= 0 && (!best || k * reach < best.dist)) best = { ball: b, dist: k * reach };
     }
@@ -646,7 +716,8 @@ export class Projectiles {
       if (kk >= 0 && kk < bestK) { bestK = kk; best = tg; }
     };
     if (!g.survival.dead && !g.survival.spectator && (b.leftOwner || b.owner !== 'player')) test(g.mobs.world.player, g.player.box());
-    for (const m of g.mobs.list) if (m.alive && (b.leftOwner || m !== b.owner)) test(m, m.box());
+    // (AbstractHurtingProjectile.canHitEntity: nothing without physics, so not the dragon)
+    for (const m of g.mobs.list) if (m.alive && !m.noPhysics && (b.leftOwner || m !== b.owner)) test(m, m.box());
     if (best) { ex = px + (ex - px) * bestK; ey = py + (ey - py) * bestK; ez = pz + (ez - pz) * bestK; }
     b.x = ex; b.y = ey; b.z = ez;
     // Projectile.checkLeftOwner, after the hit was looked for
@@ -656,9 +727,9 @@ export class Projectiles {
       if (!ob || !(s[0] < ob[3] && s[3] > ob[0] && s[1] < ob[4] && s[4] > ob[1] && s[2] < ob[5] && s[5] > ob[2])) b.leftOwner = true;
     }
     b.tickCount++;
-    if (best || hit) this.fireballHit(b, best, best ? null : hit);
-    // createParticleTrail
-    if (!b.dead) g.effects.spawn('smoke', b.x, b.y + 0.5, b.z);
+    if (best || hit) { if (b.dragon) this.dragonBurst(b); else this.fireballHit(b, best, best ? null : hit); }
+    // createParticleTrail (DragonFireball.getTrailParticle: dragon's breath)
+    if (!b.dead) { if (b.dragon) g.effects.spawn('dragon_breath', b.x, b.y + 0.5, b.z, 0, 0, 0, undefined, 1); else g.effects.spawn('smoke', b.x, b.y + 0.5, b.z); }
     if (b.y < w.minY - 128) b.dead = true;
   }
   /** LargeFireball.onHit (six points to whatever it hit, then the blast) and SmallFireball.onHit (five and fire, or fire on the block) */
@@ -911,7 +982,11 @@ export class Projectiles {
       if (kk >= 0 && kk < bestK) { bestK = kk; best = tg; }
     };
     if (!g.survival.dead && !g.survival.spectator && (t.leftOwner || t.owner !== 'player')) test(g.mobs.world.player, g.player.box());
-    for (const m of g.mobs.list) if (m.alive && (t.leftOwner || m !== t.owner)) test(m, m.box());
+    for (const m of g.mobs.list) {
+      if (!m.alive || (!t.leftOwner && m === t.owner)) continue;
+      if (m instanceof EnderDragon) { for (const part of m.parts) test(partTarget(part), partBox(part)); } else test(m, m.box());
+    }
+    for (const c of g.endFight.list) if (!c.dead) test(crystalTarget(c), g.endFight.box(c));
     if (best) { ex = px + (ex - px) * bestK; ey = py + (ey - py) * bestK; ez = pz + (ez - pz) * bestK; }
     t.x = ex; t.y = ey; t.z = ez;
     // Projectile.tick: checkLeftOwner (the box swept by the motion, grown by a block) and the age
@@ -984,7 +1059,7 @@ export class Projectiles {
     return {
       a: this.arrows.filter((a) => !a.dead).map((a) => ({ p: [a.x, a.y, a.z], v: [a.vx, a.vy, a.vz], r: [a.yRot, a.xRot], g: a.inGround, l: a.life, d: a.baseDamage, c: a.crit, k: a.pickup, i: a.item, f: a.fireTicks, s: a.lastState, o: a.owner === 'player' ? 1 : 0, h: a.hitSound, pt: a.potion, pl: a.pierce })),
       t: this.tnt.filter((t) => !t.dead).map((t) => ({ p: [t.x, t.y, t.z], v: [t.vx, t.vy, t.vz], f: t.fuse, o: t.owner === 'player' ? 1 : 0 })),
-      b: this.fireballs.filter((b) => !b.dead).map((b) => ({ p: [b.x, b.y, b.z], v: [b.vx, b.vy, b.vz], s: b.small ? 1 : 0, e: b.power, a: b.accel, o: b.owner === 'player' ? 1 : 0 })),
+      b: this.fireballs.filter((b) => !b.dead).map((b) => ({ p: [b.x, b.y, b.z], v: [b.vx, b.vy, b.vz], s: b.small ? 1 : 0, e: b.power, a: b.accel, o: b.owner === 'player' ? 1 : 0, d: b.dragon ? 1 : undefined })),
       // FireworkRocketEntity.addAdditionalSaveData: Life, LifeTime, FireworksItem, ShotAtAngle
       r: this.rockets.filter((r) => !r.dead).map((r) => ({ p: [r.x, r.y, r.z], v: [r.vx, r.vy, r.vz], l: r.life, t: r.lifetime, i: r.item, a: r.angled ? 1 : 0, o: r.owner === 'player' ? 1 : 0 })),
     };
@@ -999,7 +1074,7 @@ export class Projectiles {
     }
     for (const s of Array.isArray(o.b) ? o.b : []) {
       if (!Array.isArray(s.p) || !Array.isArray(s.v)) continue;
-      this.fireballs.push({ id: this.nextId++, x: s.p[0], y: s.p[1], z: s.p[2], ox: s.p[0], oy: s.p[1], oz: s.p[2], vx: s.v[0], vy: s.v[1], vz: s.v[2], small: !!s.s, power: s.e ?? 1, accel: s.a ?? 0.1, owner: s.o ? 'player' : null, leftOwner: true, dead: false, tickCount: 20 });
+      this.fireballs.push({ id: this.nextId++, x: s.p[0], y: s.p[1], z: s.p[2], ox: s.p[0], oy: s.p[1], oz: s.p[2], vx: s.v[0], vy: s.v[1], vz: s.v[2], small: !!s.s, power: s.e ?? 1, accel: s.a ?? 0.1, owner: s.o ? 'player' : null, leftOwner: true, dead: false, tickCount: 20, dragon: !!s.d });
     }
     for (const s of Array.isArray(o.r) ? o.r : []) {
       if (!Array.isArray(s.p) || !Array.isArray(s.v) || !s.i || typeof s.i.id !== 'string') continue;

@@ -316,6 +316,11 @@ export class Commands {
         const [x, y, z] = r.done ? [g.player.x, g.player.y, g.player.z] : this.vec3(r); r.rest();
         g.weather.strike(x, y, z); this.ok('commands.summon.success', this.mobName(type)); return;
       }
+      // EntityType.END_CRYSTAL: not a mob, but it can be summoned (with its base)
+      if (type === 'end_crystal') {
+        const [x, y, z] = r.done ? [g.player.x, g.player.y, g.player.z] : this.vec3(r); r.rest();
+        g.endFight.add(x, y, z, true); this.ok('commands.summon.success', this.mobName(type)); return;
+      }
       if (!g.mobs.types().includes(type)) throw new Fail(/^[a-z0-9_.:\/-]+$/.test(type) ? this.tr('commands.summon.failed') : this.tr('argument.id.invalid'), at);
       const [x, y, z] = r.done ? [g.player.x, g.player.y, g.player.z] : this.vec3(r);
       r.rest();

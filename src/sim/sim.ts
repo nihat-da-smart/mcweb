@@ -465,6 +465,21 @@ export class Sim {
   /** BlockState.updateIndirectNeighbourShapes (redstone wire and its diagonal neighbours) */
   updateIndirectNeighbourShapes(s: number, x: number, y: number, z: number, flags: number, limit = 512) { const h = this.indirectH[this.sb[s]]; if (h) h(s, x, y, z, flags, limit - 1); }
   /** Level.removeBlock: the fluid of the block stays */
+  /**
+   * DragonEggBlock.teleport: up to a thousand tries at a spot within 15 blocks across and 7 up or down that is air on
+   * something; level event 2015 draws the trail of portal particles
+   */
+  eggTeleport(s: number, x: number, y: number, z: number) {
+    const r = this.random;
+    for (let i = 0; i < 1000; i++) {
+      const tx = x + r.nextIntB(16) - r.nextIntB(16), ty = y + r.nextIntB(8) - r.nextIntB(8), tz = z + r.nextIntB(16) - r.nextIntB(16);
+      if (ty < MIN_Y || ty >= TOP_Y) continue;
+      if (!(this.info.flags[this.get(tx, ty, tz)] & F.AIR) || this.info.flags[this.get(tx, ty - 1, tz)] & F.AIR) continue;
+      this.event(2015, x, y, z, ((tx - x + 16) << 10) | ((ty - y + 8) << 5) | (tz - z + 16));
+      this.setBlock(tx, ty, tz, s, 2); this.removeBlock(x, y, z);
+      return;
+    }
+  }
   removeBlock(x: number, y: number, z: number): boolean { return this.setBlock(x, y, z, this.legacyBlock(this.fl[this.get(x, y, z)]), 3); }
   /** Block.dropResources */
   dropResources(s: number, x: number, y: number, z: number) { this.event(EV_DROPS, x, y, z, s); }
@@ -760,6 +775,7 @@ export class Sim {
     const table: Record<string, Behaviour> = {
       CraftingTableBlock: { use: (s, x, y, z) => { this.event(EV_MENU, x, y, z, s); return 1; } },
       StonecutterBlock: { use: (s, x, y, z) => { this.event(EV_MENU, x, y, z, s); return 1; } },
+      DragonEggBlock: { use: (s, x, y, z) => { this.eggTeleport(s, x, y, z); return 1; } },
       EnchantingTableBlock: { use: (s, x, y, z) => { this.event(EV_MENU, x, y, z, s); return 1; } },
       AnvilBlock: { use: (s, x, y, z) => { this.event(EV_MENU, x, y, z, s); return 1; } },
       GrindstoneBlock: { use: (s, x, y, z) => { this.event(EV_MENU, x, y, z, s); return 1; } },

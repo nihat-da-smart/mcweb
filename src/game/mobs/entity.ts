@@ -50,6 +50,8 @@ export interface HurtSource {
   mx?: number; mz?: number;
   /** delivered by a large fireball (a ghast's own, sent back by a player, kills a ghast outright) */
   fireball?: boolean;
+  /** delivered by an arrow (DamageSource.getDirectEntity): a sitting dragon sets it alight */
+  arrow?: { fireTicks: number };
 }
 export interface MobWorld extends PathLevel {
   blocks: Blocks; info: StateInfo; fluids: FluidInfo; types: Uint8Array;
@@ -81,7 +83,7 @@ export interface MobWorld extends PathLevel {
   spawnItem(x: number, y: number, z: number, stack: ItemStack): void;
   /** experience orbs at a spot (ExperienceOrb.award), or one orb of that value (breeding) */
   giveXp(amount: number, x: number, y: number, z: number, single?: boolean): void;
-  particle(kind: string, x: number, y: number, z: number, vx: number, vy: number, vz: number, rgb?: number[]): void;
+  particle(kind: string, x: number, y: number, z: number, vx: number, vy: number, vz: number, rgb?: number[], power?: number): void;
   /** a crumb of an item's texture flying off (ItemParticleOption: the slime's slime balls) */
   itemCrumb(id: string, x: number, y: number, z: number): void;
   spawn(type: string, x: number, y: number, z: number, baby: boolean): Mob | null;
@@ -123,6 +125,13 @@ export interface MobWorld extends PathLevel {
   difficulty(): number;
   /** Entity.igniteForSeconds on the player */
   ignitePlayer(seconds: number): void;
+  /** the dragon fight of the dimension (ServerLevel.getDragonFight: the End's only); the crystals in the world */
+  dragonFight?(): import('../endfight').DragonFightRef | null; endCrystals?(): import('../endfight').Crystal[];
+  /** Level.removeBlock: air, or the fluid that was in the block */
+  removeBlock?(x: number, y: number, z: number): boolean;
+  /** a DragonFireball from a point along a direction; an AreaEffectCloud of dragon's breath (instant damage of an amplifier) */
+  dragonFireball?(owner: Mob, x: number, y: number, z: number, dx: number, dy: number, dz: number): void;
+  dragonCloud?(owner: Mob, x: number, y: number, z: number, radius: number, duration: number, perTick: number, amp: number): { dead: boolean } | null;
   /** the sky is visible from a block (no light blocking block above) */
   canSeeSky(x: number, y: number, z: number): boolean;
   /** the timeline says the undead burn (daytime) */
@@ -304,6 +313,8 @@ export class Mob implements PathMob, Target {
   get eyeHeight(): number { return this.baby ? this.def.babyEye : this.def.eye; }
   get eyeY(): number { return this.y + this.eyeHeight; }
   get alive(): boolean { return !this.removed && this.health > 0; }
+  /** Entity.noPhysics: no collisions, and nothing pushes it or is pushed by it (the ender dragon) */
+  get noPhysics(): boolean { return false; }
   /** EntityRenderer.shadowRadius (halved for the young) */
   get shadowRadius(): number { return (this.def.shadow ?? 0) * (this.baby ? 0.5 : 1); }
   /** the max health attribute */

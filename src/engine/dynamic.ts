@@ -292,6 +292,15 @@ export class Effects {
         p.tex = frames[0];
         break;
       }
+      case 'dragon_breath': { // DragonBreathParticle: purple puffs that drift without gravity, slowing sideways (PowerParticleOption)
+        p.friction = 0.96; p.vx = xa; p.vy = ya; p.vz = za;
+        p.r = R() * (0.8745098 - 0.7176471) + 0.7176471; p.g = 0; p.b = R() * (0.9764706 - 0.8235294) + 0.8235294;
+        p.size *= 0.75; p.life = Math.trunc(20.0 / (R() * 0.8 + 0.2)); p.physics = false; p.grow = 1; p.speedUp = true;
+        // Particle.setPower
+        if (power !== 1) { p.vx *= power; p.vy = (p.vy - 0.1) * power + 0.1; p.vz *= power; }
+        byAge();
+        break;
+      }
       case 'squid_ink': case 'glow_squid_ink': // SquidInkParticle: a glowing blob of ink that slows, sinks in the air and fades
         p.friction = 0.92; p.size = 0.5; p.physics = false; p.lit = 1; p.vx = xa; p.vy = ya; p.vz = za;
         if (kind === 'squid_ink') { p.r = p.g = p.b = 0; } else { p.r = 0.2; p.g = 0.8; p.b = 0.6; }
@@ -347,7 +356,8 @@ export class Effects {
         if (m[2] !== p.vz) p.vz = 0;
       }
       if (p.speedUp && p.y === p.oy) { p.vx *= 1.1; p.vz *= 1.1; }
-      p.vx *= p.friction; p.vy *= p.friction; p.vz *= p.friction;
+      // (DragonBreathParticle.tick: the friction is only sideways)
+      p.vx *= p.friction; if (p.kind !== 'dragon_breath') p.vy *= p.friction; p.vz *= p.friction;
       if (p.onGround) { p.vx *= 0.7; p.vz *= 0.7; }
     }
     const k = p.kind;
@@ -388,7 +398,7 @@ export class Effects {
       }
       return true;
     }
-    if (k === 'poof' || k === 'spit' || k === 'smoke' || k === 'large_smoke' || k === 'ash' || k === 'white_ash' || k === 'cloud' || k === 'explosion' || k === 'dust' || k === 'sweep_attack' || k === 'entity_effect' || k === 'effect' || k === 'instant_effect' || k === 'witch' || k === 'squid_ink' || k === 'glow_squid_ink' || k === 'glow') p.tex = p.frames[Math.trunc((p.age * (p.frames.length - 1)) / p.life)] ?? p.frames[p.frames.length - 1];
+    if (k === 'poof' || k === 'spit' || k === 'smoke' || k === 'large_smoke' || k === 'ash' || k === 'white_ash' || k === 'cloud' || k === 'explosion' || k === 'dust' || k === 'sweep_attack' || k === 'entity_effect' || k === 'effect' || k === 'instant_effect' || k === 'witch' || k === 'squid_ink' || k === 'glow_squid_ink' || k === 'glow' || k === 'dragon_breath') p.tex = p.frames[Math.trunc((p.age * (p.frames.length - 1)) / p.life)] ?? p.frames[p.frames.length - 1];
     else if (k === 'crit' || k === 'enchanted_hit' || k === 'damage_indicator') { p.g *= 0.96; p.b *= 0.9; }
     else if (k === 'lava' && Math.random() > p.age / p.life) this.spawn('smoke', p.x, p.y, p.z, p.vx, p.vy, p.vz);
     return true;

@@ -5,6 +5,7 @@ import { FISH_BUCKETS } from './mobs/aquatic';
 import type { Game, Hit } from '../engine/game';
 import { F } from '../shared/stateinfo';
 import type { ItemStack } from './items';
+import { END } from './portal';
 
 const short = (id: string) => (id.startsWith('minecraft:') ? id.slice(10) : id);
 const FACE = ['down', 'up', 'north', 'south', 'west', 'east'], DX = [0, 0, 0, 0, -1, 1], DY = [-1, 1, 0, 0, 0, 0], DZ = [0, 0, -1, 1, 0, 0];
@@ -175,6 +176,19 @@ export class ItemUse {
     if (tr && this.transform(String(tr), h)) return 1;
     if (held.id === 'bone_meal' && this.boneMeal(h)) return 1;
     if (held.id === 'flint_and_steel' || held.id === 'fire_charge') return this.ignite(h, held.id);
+    // EndCrystalItem.useOn: on obsidian or bedrock with air above and nothing in the two blocks over it, a crystal without its
+    // base; in the End it may be the last of the four that bring the dragon back
+    if (held.id === 'end_crystal') {
+      const n = g.blocks.name(g.world.getState(h.x, h.y, h.z)), x = h.x, y = h.y + 1, z = h.z;
+      if ((n !== 'obsidian' && n !== 'bedrock') || !(g.info.flags[g.world.getState(x, y, z)] & F.AIR)) return 0;
+      const q = [x, y, z, x + 1, y + 2, z + 1], meets = (b: number[]) => q[0] < b[3] && q[3] > b[0] && q[1] < b[4] && q[4] > b[1] && q[2] < b[5] && q[5] > b[2];
+      if ((!g.survival.dead && !g.survival.spectator && meets(g.player.box())) || g.mobs.list.some((m) => !m.removed && meets(m.box())) ||
+        g.endFight.list.some((c) => !c.dead && meets(g.endFight.box(c))) || g.survival.entities.items.some((e) => !e.dead && meets([e.x - 0.125, e.y, e.z - 0.125, e.x + 0.125, e.y + 0.25, e.z + 0.125]))) return 0;
+      g.endFight.add(x + 0.5, y, z + 0.5, false);
+      if (g.dim === END) g.endFight.tryRespawn();
+      g.survival.consumeHeld();
+      return 1;
+    }
     // EnderEyeItem.useOn: an eye goes into an empty end portal frame; a full ring of them opens the portal
     if (held.id === 'ender_eye') {
       const st = g.world.getState(h.x, h.y, h.z);

@@ -104,10 +104,12 @@ export class Gfx {
   formatted(s: string, x: number, y: number, rgb = 0xffffff, shadow = true, alpha = 1): number {
     if (s.indexOf('\u00a7') < 0) return this.text(s, x, y, rgb, shadow, alpha);
     const c = this.ctx, old = c.globalAlpha, x0 = x; c.globalAlpha = old * alpha;
-    let color = rgb, bold = false, italic = false, under = false, strike = false, run = '';
+    let color = rgb, bold = false, italic = false, under = false, strike = false, obf = false, run = '';
     const dark = (v: number) => ((((v >> 16) & 255) >> 2) << 16) | ((((v >> 8) & 255) >> 2) << 8) | ((v & 255) >> 2);
     const flush = () => {
       if (!run) return;
+      // ChatFormatting.OBFUSCATED: every character becomes a random one of the same width, anew every frame
+      if (obf) run = this.scramble(run);
       const w = this.a.textWidth(run) + (bold ? Array.from(run).length : 0);
       const draw = (dx: number, dy: number, col: number) => {
         if (italic) { c.save(); c.transform(1, 0, -0.25, 1, (y + dy + 7) * 0.25, 0); }
@@ -125,15 +127,26 @@ export class Gfx {
         const k = s[++i].toLowerCase(), col = k === '#' ? parseInt(s.slice(i + 1, i + 7), 16) : FORMAT_COLORS[k];
         flush();
         if (k === '#') i += 6;
-        if (col !== undefined) { color = col; bold = italic = under = strike = false; }
-        else if (k === 'l') bold = true; else if (k === 'o') italic = true; else if (k === 'n') under = true; else if (k === 'm') strike = true;
-        else if (k === 'r') { color = rgb; bold = italic = under = strike = false; }
+        if (col !== undefined) { color = col; bold = italic = under = strike = obf = false; }
+        else if (k === 'l') bold = true; else if (k === 'o') italic = true; else if (k === 'n') under = true; else if (k === 'm') strike = true; else if (k === 'k') obf = true;
+        else if (k === 'r') { color = rgb; bold = italic = under = strike = obf = false; }
         continue;
       }
       run += s[i];
     }
     flush(); c.globalAlpha = old;
     return x - x0;
+  }
+  /** the printable characters by their width (for obfuscated text) */
+  private byWidth: Map<number, string[]> | null = null;
+  private scramble(s: string): string {
+    if (!this.byWidth) {
+      this.byWidth = new Map();
+      for (let c = 33; c < 127; c++) { const ch = String.fromCharCode(c), w = this.a.textWidth(ch); let l = this.byWidth.get(w); if (!l) this.byWidth.set(w, (l = [])); l.push(ch); }
+    }
+    let out = '';
+    for (const ch of s) { const l = ch === ' ' ? null : this.byWidth.get(this.a.textWidth(ch)); out += l ? l[Math.floor(Math.random() * l.length)] : ch; }
+    return out;
   }
   /** bold text: every glyph twice, one unit apart, and one unit wider */
   private runSpaced(s: string, x: number, y: number, rgb: number, bold: boolean) {

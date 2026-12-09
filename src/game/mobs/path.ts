@@ -44,7 +44,7 @@ export class Path {
     return true;
   }
 }
-class BinaryHeap {
+export class BinaryHeap {
   private heap: (Node | null)[] = new Array(128).fill(null); size = 0;
   insert(node: Node) { if (this.size === this.heap.length) this.heap.length = this.size << 1; this.heap[this.size] = node; node.heapIdx = this.size; this.upHeap(this.size++); }
   clear() { this.size = 0; }

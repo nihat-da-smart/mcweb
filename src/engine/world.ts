@@ -81,6 +81,8 @@ export class World {
   onLoad: (c: Chunk) => void = () => {};
   /** something outside the block array changed in the chunk at a block position */
   markUnsaved(x: number, z: number) { const c = this.get(x >> 4, z >> 4); if (c) c.unsaved = true; }
+  /** chunks kept loaded whatever the distance (the chunk of an end gateway until the trip through it is over) */
+  pinned = new Set<Chunk>();
   private goLive: Chunk[] = []; private remeshing = 0;
   /** set while the player edits blocks: those remeshes jump the queue even far away */
   urgentEdits = false;
@@ -291,7 +293,7 @@ export class World {
     if (this.disposed) return;
     this.touch();
     if (m.type === 'ready') { this.ready++; this.jobs[wi] = 0; this.biomeNames = m.biomeNames; this.wasm = !!m.wasm; this.stats.initMs = Math.max(this.stats.initMs, m.ms ?? 0); return; }
-    if (m.type === 'biome' || m.type === 'spawn' || m.type === 'feature' || m.type === 'structs' || m.type === 'locate') { const f = this.pendingAsk.get(m.id); this.pendingAsk.delete(m.id); f?.(m); return; }
+    if (m.type === 'biome' || m.type === 'spawn' || m.type === 'feature' || m.type === 'structs' || m.type === 'locate' || m.type === 'gatewayExit') { const f = this.pendingAsk.get(m.id); this.pendingAsk.delete(m.id); f?.(m); return; }
     this.jobs[wi]--;
     if (m.type === 'error') {
       this.stats.errors++; this.onError(`${m.job} ${m.cx},${m.cz}: ${m.message}`);
@@ -597,7 +599,7 @@ export class World {
     for (const [k, c] of this.chunks) {
       const d = Math.max(Math.abs(c.cx - ccx), Math.abs(c.cz - ccz));
       if (d > this.renderDist + 1 && c.hasMesh) { this.sink.drop(c); c.hasMesh = false; c.meshRev = 0; c.light = null; c.special = null; }
-      if (d <= lim) continue;
+      if (d <= lim || this.pinned.has(c)) continue;
       if (c.busy || c.meshing || c.unsaved) continue;
       if (c.live) { const t = this.packTicks(c); if (t && t.length) { c.unsaved = true; continue; } }
       this.onUnload(c);

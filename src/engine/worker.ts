@@ -124,6 +124,19 @@ self.onmessage = async (e: MessageEvent) => {
     } else if (m.type === 'locate') {
       // the eye of ender's search for the nearest stronghold
       (self as any).postMessage({ type: 'locate', id: m.id, pos: structSys?.locateRings(m.ids, m.x, m.y, m.z) ?? null });
+    } else if (m.type === 'gatewayExit') {
+      // TheEndGatewayBlockEntity.findExitPortalXZPosTentative (on the terrain alone): 1024 blocks out from the middle along the
+      // gateway's direction, back towards the middle while the chunk there has land, then out again while it has none
+      const l = Math.hypot(m.x, m.z), dx = l < 1.0e-5 ? 0 : m.x / l, dz = l < 1.0e-5 ? 0 : m.z / l, seen = new Map<string, boolean>();
+      const empty = (x: number, z: number) => {
+        const cx = Math.floor(x / 16), cz = Math.floor(z / 16), k = cx + ',' + cz; let e = seen.get(k);
+        if (e === undefined) { const b = gen.generate(cx, cz).blocks; e = true; for (let i = 0; i < b.length; i++) if (b[i] !== 0) { e = false; break; } seen.set(k, e); }
+        return e;
+      };
+      let ox = dx * 1024, oz = dz * 1024;
+      for (let n = 16; !empty(ox, oz) && n-- > 0; ) { ox -= dx * 16; oz -= dz * 16; }
+      for (let n = 16; empty(ox, oz) && n-- > 0; ) { ox += dx * 16; oz += dz * 16; }
+      (self as any).postMessage({ type: 'gatewayExit', id: m.id, x: ox, z: oz });
     } else if (m.type === 'biome') {
       // spawn search helper: uncached biome at quart position
       (self as any).postMessage({ type: 'biome', id: m.id, biome: gen.uncachedBiome(m.qx, m.qy, m.qz) });

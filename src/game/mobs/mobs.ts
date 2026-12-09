@@ -24,6 +24,8 @@ import { MOON_PHASES } from '../../engine/env';
 const MOON_BRIGHTNESS = [1, 0.75, 0.5, 0.25, 0, 0.25, 0.5, 0.75];
 import { species, SHEEP_COLORS } from './species';
 import { Piglin } from './piglin';
+import { EnderDragon, partBox, type DragonPart } from './dragon';
+import { END } from '../portal';
 import { SteerableMob } from './steerable';
 
 const MIN_Y = -64;
@@ -33,7 +35,7 @@ const zombieKind = (d: MobDef) => d.type === 'zombie' || d.family === 'zombie' |
 export interface Blast {
   x: number; y: number; z: number; radius: number;
   /** ExplosionInteraction: a mob that blows up (blocks go only where mobs may change the world, drops are thinned out) or TNT */
-  kind: 'mob' | 'tnt';
+  kind: 'mob' | 'tnt' | 'block' | 'none';
   /** the mob or the primed TNT that went off (its own blast does not touch it) */
   source?: Mob | null; tnt?: PrimedTnt | null;
   /** MinecartTNT: its blast spares rails and the blocks they lie on */
@@ -74,7 +76,7 @@ export class Mobs {
       loot: (table, mob) => sv().loot.table(table, { state: 0, x: Math.floor(mob.x), y: Math.floor(mob.y), z: Math.floor(mob.z), tool: sv().inv.held, entity: true, byPlayer: mob.killedByPlayer, attacker: mob.killer?.isPlayer ? (id) => sv().ench.level(sv().inv.held, id) : undefined, killer: mob.killer ? (mob.killer.isPlayer ? 'player' : (mob.killer as Mob).def.type) : null, mob: { type: mob.def.type, onFire: mob.fireTicks > 0, baby: mob.baby, sheared: !!mob.data.sheared, size: mob.data.size, components: self.components(mob) } }),
       spawnItem: (x, y, z, stack) => { sv().entities.spawn(x, y, z, stack); },
       giveXp: (n, x, y, z, single) => { if (single) sv().orbs.spawn(x, y, z, n); else sv().orbs.award(x, y, z, n); },
-      particle: (kind, x, y, z, vx, vy, vz, rgb) => g.effects.spawn(kind, x, y, z, vx, vy, vz, rgb),
+      particle: (kind, x, y, z, vx, vy, vz, rgb, power) => g.effects.spawn(kind, x, y, z, vx, vy, vz, rgb, power),
       itemCrumb: (id, x, y, z) => g.effects.item(id, x, y, z, 0, 0, 0, 1),
       spawn: (type, x, y, z, baby) => this.spawn(type, x, y, z, baby),
       convert: (mob, type, sound) => this.convert(mob, type, sound),
@@ -108,6 +110,10 @@ export class Mobs {
         return 2 * (0.75 + gs + Math.min(Math.max(moon * 0.25, 0), gs));
       },
       ignitePlayer: (seconds) => { const v = sv(); if (!v.invulnerable) v.fireTicks = Math.max(v.fireTicks, seconds * 20); },
+      dragonFight: () => (g.dim === END ? g.endFight : null), endCrystals: () => g.endFight.list,
+      removeBlock: (x, y, z) => g.sim.removeBlock(x, y, z),
+      dragonFireball: (owner, x, y, z, dx, dy, dz) => { g.projectiles.shootDragonFireball(owner, x, y, z, dx, dy, dz); },
+      dragonCloud: (owner, x, y, z, radius, duration, perTick, amp) => g.projectiles.dragonCloud(owner, x, y, z, radius, duration, perTick, amp),
       canSeeSky: (x, y, z) => { for (let yy = y + 1, top = g.world.topY(x, z); yy <= top; yy++) { const s = g.world.getState(x, yy, z); if (info.opacity[s] > 0 || (info.fluid[s] & 3)) return false; } return true; },
       monstersBurn: () => !!g.env.get('gameplay/monsters_burn', 1),
       villagers: {
@@ -638,7 +644,7 @@ export class Mobs {
       if (!m.removed) { g.touchBox(m.box()); if (m.onGround) g.sim.redstone.touchOre(Math.floor(m.x), Math.floor(m.y - 0.2), Math.floor(m.z)); }
       // Entity.push between the player and a mob it touches
       // (the player and the mob it rides do not push each other, a ridden mob is not pushed, a riding player is not)
-      if (m.alive && !sv.dead && p.vehicle !== m) {
+      if (m.alive && !sv.dead && p.vehicle !== m && !m.noPhysics) {
         const b = m.box();
         if (pb[0] < b[3] && pb[3] > b[0] && pb[1] < b[4] && pb[4] > b[1] && pb[2] < b[5] && pb[5] > b[2]) {
           let xa = m.x - p.x, za = m.z - p.z, dd = Math.max(Math.abs(xa), Math.abs(za));
@@ -911,9 +917,14 @@ export class Mobs {
     }
     for (const m of this.list) {
       if (m === o.source || m.removed) continue;
-      const h = hit(m.x, m.y, m.z, m.eyeY, m.box()); if (!h) continue;
+      const h = hit(m.x, m.y, m.z, m.eyeY, m.box());
+      // the dragon's parts are hit each on its own (Level.getEntities takes them in): the head and neck feel the full blast
+      if (m instanceof EnderDragon) for (const part of m.parts) { const ph = hit(part.x, part.y, part.z, part.y + part.h * 0.85, partBox(part)); if (ph) { m.hitPart = part; m.hurt(type, ph[0], src); } }
+      if (!h) continue;
       m.hurt(type, h[0], src); m.vx += h[1]; m.vy += h[2]; m.vz += h[3];
     }
+    // end crystals go up in the blast (without another explosion of their own)
+    g.endFight.blast(hit, o.owner ? (o.owner.isPlayer ? 'player' : (o.owner as Mob)) : null);
     // arrows in flight, other primed TNT (pushed from its feet) and falling blocks are thrown about but take no harm
     for (const a of g.projectiles.arrows) {
       if (a.dead || a.inGround) continue;
@@ -937,7 +948,8 @@ export class Mobs {
     // interactWithBlocks: in random order every block drops its loot and turns to air. A mob's explosion leaves the blocks
     // alone without the game rule mob_griefing and thins the drops out (mob_explosion_drop_decay); TNT keeps them all
     // unless tnt_explosion_drop_decay is set.
-    const list = o.kind === 'mob' && !g.rules.mobGriefing ? [] : [...blown.values()], decay = o.kind === 'mob' || g.rules.tntExplosionDropDecay;
+    // (ExplosionInteraction.BLOCK, an end crystal's: the blocks always go, the drops thinned out by block_explosion_drop_decay)
+    const list = o.kind === 'none' || (o.kind === 'mob' && !g.rules.mobGriefing) ? [] : [...blown.values()], decay = o.kind === 'mob' || o.kind === 'block' || g.rules.tntExplosionDropDecay;
     for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)), t = list[i]; list[i] = list[j]; list[j] = t; }
     const drops: { stack: ItemStack; pos: number[] }[] = [], tntBlock = b.has('tnt') ? b.block('tnt') : -1;
     for (const pos of list) {
@@ -971,21 +983,31 @@ export class Mobs {
     for (const m of this.list) if (m instanceof Cat && m.alive && m.data.pose) { const b = m.box(); if (b[3] > x && b[0] < x + 1 && b[4] > y + 1 && b[1] < y + 2 && b[5] > z && b[2] < z + 1) return true; }
     return false;
   }
-  pick(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, reach: number): { mob: Mob; dist: number } | null {
-    let best: Mob | null = null, bd = reach; const riding = this.game.player.vehicle;
-    for (const m of this.list) {
-      // (not the mob the player rides: ProjectileUtil.getEntityHitResult leaves out the shooter's own vehicle)
-      if (!m.alive || m === riding || Math.abs(m.x - ox) > reach + 2 || Math.abs(m.z - oz) > reach + 2) continue;
-      const b = m.box(); let t0 = 0, t1 = bd, hit = true;
-      const o = [ox, oy, oz], d = [dx, dy, dz];
-      for (let a = 0; a < 3 && hit; a++) {
-        if (Math.abs(d[a]) < 1.0e-9) { if (o[a] < b[a] || o[a] > b[a + 3]) hit = false; continue; }
+  pick(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, reach: number): { mob: Mob; dist: number; part?: DragonPart } | null {
+    let best: Mob | null = null, bd = reach, bestPart: DragonPart | undefined; const riding = this.game.player.vehicle;
+    const o = [ox, oy, oz], d = [dx, dy, dz];
+    const clip = (b: number[]): number => {
+      let t0 = 0, t1 = bd;
+      for (let a = 0; a < 3; a++) {
+        if (Math.abs(d[a]) < 1.0e-9) { if (o[a] < b[a] || o[a] > b[a + 3]) return -1; continue; }
         let ta = (b[a] - o[a]) / d[a], tb = (b[a + 3] - o[a]) / d[a]; if (ta > tb) { const t = ta; ta = tb; tb = t; }
-        if (ta > t0) t0 = ta; if (tb < t1) t1 = tb; if (t0 > t1) hit = false;
+        if (ta > t0) t0 = ta; if (tb < t1) t1 = tb; if (t0 > t1) return -1;
       }
-      if (hit && t0 < bd) { bd = t0; best = m; }
+      return t0;
+    };
+    for (const m of this.list) {
+      if (!m.alive || m === riding) continue;
+      // the dragon is not picked itself: its parts are (EnderDragon.isPickable, EnderDragonPart.isPickable)
+      if (m instanceof EnderDragon) {
+        for (const part of m.parts) { const t = clip(partBox(part)); if (t >= 0 && t < bd) { bd = t; best = m; bestPart = part; } }
+        continue;
+      }
+      // (not the mob the player rides: ProjectileUtil.getEntityHitResult leaves out the shooter's own vehicle)
+      if (Math.abs(m.x - ox) > reach + 2 || Math.abs(m.z - oz) > reach + 2) continue;
+      const t = clip(m.box());
+      if (t >= 0 && t < bd) { bd = t; best = m; bestPart = undefined; }
     }
-    return best ? { mob: best, dist: bd } : null;
+    return best ? { mob: best, dist: bd, part: bestPart } : null;
   }
   /**
    * Player.attack: the attack damage attribute scaled by how far the swing has recharged; a full swing knocks back when
@@ -1229,7 +1251,7 @@ export class Mobs {
     return false;
   }
 
-  save(): unknown[] { return this.list.filter((m) => m.alive).map((m) => m.save()); }
+  save(): unknown[] { return this.list.filter((m) => m.alive || (m.def.type === 'ender_dragon' && !m.removed)).map((m) => m.save()); }
   load(list: unknown) {
     this.list = [];
     if (!Array.isArray(list)) return;
