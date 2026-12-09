@@ -195,6 +195,8 @@ export class CartGame {
         this.unpack(c);
         const list = { items: c.items!, changed: () => {} }, title = a.tr('entity.minecraft.' + c.type);
         sv.stopDestroy(); this.menuCart = c;
+        // MinecartChest.interact: piglins that see it mind
+        if (c.type === 'chest_minecart') g.mobs.angerPiglins(true);
         g.ui.open(c.type === 'chest_minecart' ? new ChestScreen(g, new ChestMenu(sv.host, [list]), title) : new HopperScreen(g, new HopperMenu(sv.host, list), title));
         return true;
       }

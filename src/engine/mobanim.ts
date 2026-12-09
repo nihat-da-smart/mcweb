@@ -213,6 +213,105 @@ export function zombified_piglin(root: ModelPart, c: AnimCtx) {
   if (le) le.zRot = -def - Math.cos(fq * 1.2) * amp;
   if (re) re.zRot = def + Math.cos(fq) * amp;
 }
+/** AnimationUtils.swingWeaponDown: a raised weapon comes down, the other arm swinging along */
+function swingWeaponDown(ra: ModelPart, la: ModelPart, attack: number, age: number) {
+  const a2 = Math.sin(attack * Math.PI), a1 = Math.sin((1 - (1 - attack) * (1 - attack)) * Math.PI);
+  ra.zRot = 0; la.zRot = 0; ra.yRot = Math.PI / 20; la.yRot = -Math.PI / 20;
+  ra.xRot = -1.8849558 + Math.cos(age * 0.09) * 0.15 + a2 * 2.2 - a1 * 0.4; la.xRot = Math.cos(age * 0.19) * 0.5 + a2 * 1.2 - a1 * 0.4;
+  ra.zRot += Math.cos(age * 0.09) * 0.05 + 0.05; ra.xRot += Math.sin(age * 0.067) * 0.05; la.zRot -= Math.cos(age * 0.09) * 0.05 + 0.05; la.xRot -= Math.sin(age * 0.067) * 0.05;
+}
+/**
+ * PiglinModel.setupAnim (on HumanoidModel and AbstractPiglinModel): the walk, the items in either hand, the swing, the
+ * bob of the arms, the ears, then what it is doing: dancing, a weapon raised, a crossbow drawn or held, gold admired
+ */
+export function piglin(root: ModelPart, c: AnimCtx) {
+  const head = kid(root, 'head'), body = kid(root, 'body'), ra = kid(root, 'right_arm'), la = kid(root, 'left_arm'), rl = kid(root, 'right_leg'), ll = kid(root, 'left_leg');
+  if (!head || !body || !ra || !la || !rl || !ll) return;
+  const { pos, speed, m, partial, age } = c, pose = (m as unknown as { armPose?: string }).armPose ?? 'default';
+  head.xRot = c.headPitch * RAD; head.yRot = c.headYaw * RAD;
+  ra.xRot = Math.cos(pos * 0.6662 + Math.PI) * 2 * speed * 0.5; la.xRot = Math.cos(pos * 0.6662) * 2 * speed * 0.5;
+  rl.xRot = Math.cos(pos * 0.6662) * 1.4 * speed; ll.xRot = Math.cos(pos * 0.6662 + Math.PI) * 1.4 * speed;
+  rl.yRot = 0.005; ll.yRot = -0.005; rl.zRot = 0.005; ll.zRot = -0.005;
+  ra.yRot = 0; la.yRot = 0;
+  // poseRightArm / poseLeftArm: an arm that holds something carries it a little forwards
+  if (m.hand) ra.xRot = ra.xRot * 0.5 - Math.PI / 10;
+  if (typeof m.data.offhand === 'string') la.xRot = la.xRot * 0.5 - Math.PI / 10;
+  // PiglinModel.setupAttackAnimation: a raised weapon swings down, anything else the usual swing
+  const sw = m.swingTime >= 0 ? Math.min((m.swingTime + partial) / 6, 1) : 0;
+  if (sw > 0 && pose === 'melee') swingWeaponDown(ra, la, sw, age);
+  else if (sw > 0) {
+    body.yRot = Math.sin(Math.sqrt(sw) * Math.PI * 2) * 0.2;
+    ra.z = Math.sin(body.yRot) * 5; ra.x = -Math.cos(body.yRot) * 5; la.z = -Math.sin(body.yRot) * 5; la.x = Math.cos(body.yRot) * 5;
+    ra.yRot += body.yRot; la.yRot += body.yRot; la.xRot += body.yRot;
+    let q = 1 - sw; q *= q; q *= q; q = 1 - q;
+    ra.xRot -= Math.sin(q * Math.PI) * 1.2 + Math.sin(sw * Math.PI) * -(head.xRot - 0.7) * 0.75; ra.yRot += body.yRot * 2; ra.zRot += Math.sin(sw * Math.PI) * -0.4;
+  }
+  // AnimationUtils.bobModelPart
+  ra.zRot += Math.cos(age * 0.09) * 0.05 + 0.05; ra.xRot += Math.sin(age * 0.067) * 0.05;
+  la.zRot -= Math.cos(age * 0.09) * 0.05 + 0.05; la.xRot -= Math.sin(age * 0.067) * 0.05;
+  // AbstractPiglinModel: the ears, thirty degrees out (five on a baby), flapping with time and the walk
+  const le = kid(head, 'left_ear'), re = kid(head, 'right_ear'), ear = (m.baby ? 5 : 30) * RAD, fq = age * 0.1 + pos * 0.5, amp = 0.08 + speed * 0.4;
+  if (le) le.zRot = -ear - Math.cos(fq * 1.2) * amp;
+  if (re) re.zRot = ear + Math.cos(fq) * amp;
+  if (pose === 'dancing') {
+    const d = age / 60;
+    if (re) re.zRot = Math.PI / 6 + RAD * Math.sin(d * 30) * 10;
+    if (le) le.zRot = -Math.PI / 6 - RAD * Math.cos(d * 30) * 10;
+    head.x += Math.sin(d * 10); head.y += Math.sin(d * 40) + 0.4;
+    ra.zRot = RAD * (70 + Math.cos(d * 40) * 10); la.zRot = -ra.zRot;
+    ra.y += Math.sin(d * 40) * 0.5 - 0.5; la.y += Math.sin(d * 40) * 0.5 + 0.5; body.y += Math.sin(d * 40) * 0.35;
+  } else if (pose === 'melee' && sw === 0) ra.xRot = -1.8;
+  // AnimationUtils.animateCrossbowHold and animateCrossbowCharge
+  else if (pose === 'crossbow_hold') { ra.yRot = -0.3 + head.yRot; la.yRot = 0.6 + head.yRot; ra.xRot = -Math.PI / 2 + head.xRot + 0.1; la.xRot = -1.5 + head.xRot; }
+  else if (pose === 'crossbow_charge') {
+    ra.yRot = -0.8; ra.xRot = -0.97079635; la.xRot = ra.xRot;
+    const a = Math.min(Math.max(m.useTicks, 0), 25) / 25;
+    la.yRot = 0.4 + (0.85 - 0.4) * a; la.xRot += (-Math.PI / 2 - la.xRot) * a;
+  } else if (pose === 'admiring') { head.xRot = 0.5; head.yRot = 0; la.yRot = 0.5; la.xRot = -0.9; }
+}
+/** HoglinModel.setupAnim (and BabyHoglinModel): the ears and legs with the walk, the head turned, the headbutt */
+export function hoglin(root: ModelPart, c: AnimCtx) {
+  const head = kid(root, 'head'); if (!head) return;
+  const { pos, speed, m } = c, re = kid(head, 'right_ear'), le = kid(head, 'left_ear');
+  if (re) re.zRot = (-Math.PI * 2) / 9 - speed * Math.sin(pos);
+  if (le) le.zRot = (Math.PI * 2) / 9 + speed * Math.sin(pos);
+  head.yRot = c.headYaw * RAD;
+  const t = (m as unknown as { attackAnim?: number }).attackAnim ?? 0, k = 1 - Math.abs(10 - 2 * t) / 10;
+  head.xRot = 0.87266463 + (-Math.PI / 9 - 0.87266463) * k;
+  if (m.baby) head.y += k * 2.5;
+  const rf = kid(root, 'right_front_leg'), lf = kid(root, 'left_front_leg'), rh = kid(root, 'right_hind_leg'), lh = kid(root, 'left_hind_leg');
+  const a = Math.cos(pos) * 1.2 * speed, b = Math.cos(pos + Math.PI) * 1.2 * speed;
+  if (rf) rf.xRot = a;
+  if (lf) lf.xRot = b;
+  if (rh) rh.xRot = b;
+  if (lh) lh.xRot = a;
+}
+/** StriderModel.setupAnim (AdultStriderModel, BabyStriderModel): the body sways and bobs, the legs stride, the bristles flow */
+export function strider(root: ModelPart, c: AnimCtx) {
+  const body = kid(root, 'body'), rl = kid(root, 'right_leg'), ll = kid(root, 'left_leg'); if (!body || !rl || !ll) return;
+  const { m, pos, age } = c, sp = Math.min(c.speed, 0.25), ridden = !!(m as unknown as { ridden?: boolean }).ridden;
+  body.xRot = ridden ? 0 : c.headPitch * RAD; body.yRot = ridden ? 0 : c.headYaw * RAD;
+  body.zRot = 0.1 * Math.sin(pos * 1.5) * 4 * sp;
+  ll.xRot = Math.sin(pos * 1.5 * 0.5) * 2 * sp; rl.xRot = Math.sin(pos * 1.5 * 0.5 + Math.PI) * 2 * sp;
+  ll.zRot = (Math.PI / 18) * Math.cos(pos * 1.5 * 0.5) * sp; rl.zRot = (Math.PI / 18) * Math.cos(pos * 1.5 * 0.5 + Math.PI) * sp;
+  // StriderModel.animateBristle
+  const flow = Math.cos(pos * 1.5 + Math.PI) * sp;
+  const bristle = (a: ModelPart | undefined, b: ModelPart | undefined, d: ModelPart | undefined, add: (p: ModelPart, r: number) => void) => {
+    if (!a || !b || !d) return;
+    add(a, flow * 0.6); add(b, flow * 1.2); add(d, flow * 1.3);
+    add(a, 0.1 * Math.sin(age * 0.4)); add(b, 0.1 * Math.sin(age * 0.2)); add(d, 0.05 * Math.sin(age * -0.4));
+  };
+  if (m.baby) {
+    body.y = 17.25 - 1 * Math.cos(pos * 1.5) * 2 * sp;
+    ll.y = 20 + 2 * Math.sin(pos * 1.5 * 0.5 + Math.PI) * 2 * sp; rl.y = 20 + 2 * Math.sin(pos * 1.5 * 0.5) * 2 * sp;
+    bristle(kid(body, 'bristle2'), kid(body, 'bristle1'), kid(body, 'bristle0'), (p, r) => { p.xRot += r; });
+  } else {
+    bristle(kid(body, 'right_top_bristle'), kid(body, 'right_middle_bristle'), kid(body, 'right_bottom_bristle'), (p, r) => { p.zRot += r; });
+    bristle(kid(body, 'left_top_bristle'), kid(body, 'left_middle_bristle'), kid(body, 'left_bottom_bristle'), (p, r) => { p.zRot += r; });
+    body.y = 2 - 2 * Math.cos(pos * 1.5) * 2 * sp;
+    ll.y = 8 + 2 * Math.sin(pos * 1.5 * 0.5 + Math.PI) * 2 * sp; rl.y = 8 + 2 * Math.sin(pos * 1.5 * 0.5) * 2 * sp;
+  }
+}
 /** GhastModel.animateTentacles: each of the nine tentacles swings on its own phase */
 export function ghast(root: ModelPart, c: AnimCtx) {
   for (let i = 0; i < 9; i++) { const t = kid(root, 'tentacle' + i); if (t) t.xRot = 0.2 * Math.sin(c.age * 0.3 + i) + 0.4; }

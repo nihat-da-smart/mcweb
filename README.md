@@ -163,7 +163,9 @@ Ported from the game code and data, checked with small test worlds and by eye:
   (same groups, same spots for a given seed), come in the cold, temperate and warm variants of their biome,
   wander, look at you, flee when hurt, follow food, breed, grow up, graze, lay eggs. Path finding, movement
   and the goal system are ports of the game's own. You can fight them (attack cooldown, knockback, critical
-  hits, drops from the loot tables), shear sheep and milk cows
+  hits, drops from the loot tables), shear sheep and milk cows. Saddle a pig and ride it, steering it with a
+  carrot on a stick (use it for a burst of speed; it wears down into a fishing rod); lightning turns a pig into
+  a zombified piglin
 - monsters: zombies (baby ones too), skeletons, creepers and spiders. They appear in the dark with the game's
   spawn rules and limits (70 around you), vanish when you get too far away, hunt you by sight, climb
   (spiders), leap, burn in daylight (zombies and skeletons) and blow up (creepers, with craters, block drops
@@ -398,17 +400,33 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   stone swords and the wither effect. They spawn by the Nether's own light rules, and fortresses bring their own
   crowd (blazes, wither skeletons) wherever their pieces stand. Structures now carry their own spawns everywhere:
   witches and black cats in swamp huts, nothing at all in ancient cities
+- piglins, run on the game's brain (memories that run out, sensors, activities) as the game does: they leave you
+  alone while you wear a piece of golden armour. Hand one a gold ingot (or drop it near one) and it looks the
+  gold over for six seconds, then throws you what it bartered (the game's own bartering loot). They pick up the
+  gold they love, better weapons and armour (and wear them), eat porkchops, and turn on whoever opens a chest,
+  barrel or ender chest in their sight, breaks gold or a container near them, hurts one of them or wears no gold.
+  Crossbows (drawn with their sounds, held loaded, shot at six degrees of wobble), golden swords raised to strike,
+  and the odd golden spear that they charge at you with; they hunt hoglins together and now and then dance over a
+  kill, flee zombified piglins, wither skeletons and soul fire, and open doors. Outside the Nether they shake and
+  turn into zombified piglins after fifteen seconds. Piglin brutes with golden axes guard the bastions around
+  the spot they started on. Hoglins headbutt and toss you, fight as a herd and flee when outnumbered by piglins,
+  keep away from warped fungus, nether portals and respawn anchors, breed on crimson fungus and turn into zoglins
+  outside the Nether, which attack anything but creepers. Bastion remnants bring their own piglins, brutes and
+  hoglins. Mobs now draw what they hold in either hand and the armour they wear
+- striders walk on lava (half a block into it), go back to it when they are on land, where they turn grey,
+  shiver and slow down, and hurt in water and rain. They spawn on lava seas. Saddle one and steer it with a
+  warped fungus on a stick across the lava
 
 ## Not there yet
 
 - the other mobs: skeleton and zombie horses, camels, dolphins, axolotls, goats, pandas, bees, frogs, turtles
   and the rest of the animals, illagers and raids. Where the game would spawn one of those, nothing appears.
   Name tags
-- the rest of combat: crossbows, tridents, maces and spears as weapons of their own (they hit like plain
-  melee weapons), tipped and spectral arrow effects, arrows sticking out of bodies, totems. Mobs do not wear
-  armour and zombies with a spear do not charge
-- ocean monuments and woodland mansions, the End (eyes of ender, the end portal). Piglins, hoglins, striders
-  and respawn anchors
+- the rest of combat: crossbows in your hands, tridents, maces and spears as weapons of their own (they hit like
+  plain melee weapons), tipped and spectral arrow effects, arrows sticking out of bodies, totems. Zombies and
+  skeletons do not wear armour and zombies with a spear do not charge
+- ocean monuments and woodland mansions, the End (eyes of ender, the end portal), respawn anchors. Mobs that
+  ride mobs (strider and chicken jockeys, baby piglins on hoglins)
 - crafters, sculk sensors, command block and spawner minecarts, the experimental minecart
   movement. Dispensers do not shoot fire charges or place boats yet (those items drop out instead)
 - brewing, smithing, the stonecutter, loom and cartography table, maps

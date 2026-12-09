@@ -20,6 +20,8 @@ import { golems } from './golem';
 import { traders, DefendTraderGoal, traderLlamaTick } from './trader';
 import { silverfish, SilverfishHooks } from './silverfish';
 import { netherMobs, NetherHooks } from './nether';
+import { piglinMobs, type PiglinHooks } from './piglin';
+import { Pig, steerableMobs } from './steerable';
 import { Goal, MOVE, LOOK, JUMP, FloatGoal, PanicGoal, BreedGoal, TemptGoal, FollowParentGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal,
   PlayerTargetGoal, NearestMobTargetGoal, HurtByTargetGoal, MeleeAttackGoal, ZombieAttackGoal, SpiderAttackGoal, LeapAtTargetGoal, SwellGoal, RangedBowAttackGoal, RestrictSunGoal, FleeSunGoal, AvoidEntityGoal } from './goals';
 
@@ -69,12 +71,16 @@ export interface SpeciesHooks {
   eatBlock(x: number, y: number, z: number, grassBlock: boolean): void;
   /** the Nether's mobs: their fireballs */
   nether: NetherHooks;
+  /** piglins and hoglins: crossbow bolts, and where they turn into zombies */
+  piglins: PiglinHooks;
 }
 export function species(h: SpeciesHooks): Record<string, MobDef> {
   const base = baseSpecies(h);
   const all: Record<string, MobDef> = { ...base, ...villagers(), ...golems(), ...monsters(base), enderman: enderman(h.enderman), slime: slime(h.slime), bat: bat(), silverfish: silverfish(h.silverfish), phantom: phantom(), witch: witch(), ...aquatic(), ...equines(), ...felines(), rabbit: rabbit(), wolf: wolf(h.biomeHas), polar_bear: polarBear(), fox: fox(h.biomeHas), parrot: parrot() };
   Object.assign(all, traders());
   Object.assign(all, netherMobs(base, all.slime, h.nether));
+  Object.assign(all, piglinMobs(h.piglins));
+  Object.assign(all, steerableMobs());
   // TraderLlama: a llama that follows its trader and leaves with it
   const llama = all.llama;
   all.trader_llama = {
@@ -90,8 +96,10 @@ function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
   return {
     pig: {
       type: 'pig', shadow: 0.7, width: 0.9, height: 0.9, eye: 0.9 * 0.85, babyWidth: 0.45, babyHeight: 0.45, babyEye: 0.45 * 0.85, maxHealth: 10, speed: 0.25, sounds: sounds('pig'), food: 'pig_food',
+      create: (w, d) => new Pig(w, d),
       goals: (m) => {
-        m.goals.add(0, new FloatGoal(m)); m.goals.add(1, new PanicGoal(m, 1.25)); m.goals.add(3, new BreedGoal(m, 1.0)); m.goals.add(4, new TemptGoal(m, 1.2, 'pig_food'));
+        m.goals.add(0, new FloatGoal(m)); m.goals.add(1, new PanicGoal(m, 1.25)); m.goals.add(3, new BreedGoal(m, 1.0));
+        m.goals.add(4, new TemptGoal(m, 1.2, '', 2.5, false, ['carrot_on_a_stick'])); m.goals.add(4, new TemptGoal(m, 1.2, 'pig_food'));
         m.goals.add(5, new FollowParentGoal(m, 1.1)); m.goals.add(6, new WaterAvoidingRandomStrollGoal(m, 1.0)); m.goals.add(7, new LookAtPlayerGoal(m, 6)); m.goals.add(8, new RandomLookAroundGoal(m));
       },
     },
@@ -153,7 +161,7 @@ function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
     // ---------------- monsters
     zombie: {
       type: 'zombie', shadow: 0.5, ridingOffset: 0.7, width: 0.6, height: 1.95, eye: 1.74, babyWidth: 0.3, babyHeight: 0.975, babyEye: 0.93, maxHealth: 20, speed: 0.23, monster: true, attackDamage: 3, followRange: 35, armor: 2,
-      sunSensitive: true, xp: 5, babySpeed: 1.5, ambientInterval: 80, humanoid: true, sounds: sounds('zombie'), food: '',
+      sunSensitive: true, xp: 5, babySpeed: 1.5, ambientInterval: 80, humanoid: true, fixedAge: true, sounds: sounds('zombie'), food: '',
       // Zombie.doHurtTarget: a burning zombie with empty hands sets its victim alight
       onHit: (m, t) => {
         const d = m.world.difficulty(); if (m.hand || m.fireTicks <= 0 || !(m.rnd.float() < d * 0.3)) return;

@@ -97,6 +97,11 @@ export class MobRenderer {
     if (t === 'ghast') return ['ghast#main', m.data.charging ? 'ghast/ghast_shooting' : 'ghast/ghast'];
     if (t === 'blaze') return ['blaze#main', 'blaze/blaze'];
     if (t === 'wither_skeleton') return ['wither_skeleton#main', 'skeleton/wither_skeleton'];
+    if (t === 'piglin') return baby ? ['piglin_baby#main', 'piglin/piglin_baby'] : ['piglin#main', 'piglin/piglin'];
+    if (t === 'piglin_brute') return ['piglin_brute#main', 'piglin/piglin_brute'];
+    if (t === 'hoglin' || t === 'zoglin') return baby ? [t + '_baby#main', `hoglin/${t}_baby`] : [t + '#main', 'hoglin/' + t];
+    // StriderRenderer: grey and cold away from lava
+    if (t === 'strider') return [baby ? 'strider_baby#main' : 'strider#main', `strider/strider${m.data.cold ? '_cold' : ''}${baby ? '_baby' : ''}`];
     if (t === 'bat') return ['bat#main', 'bat/bat'];
     if (t === 'silverfish') return ['silverfish#main', 'silverfish/silverfish'];
     if (t === 'phantom') return ['phantom#main', 'phantom/phantom'];
@@ -284,7 +289,8 @@ export class MobRenderer {
     // EndermanRenderer.getRenderOffset: a screaming enderman trembles
     if (m.def.type === 'enderman' && (m as any).creepy) P.translate(gauss() * 0.02, 0, gauss() * 0.02);
     // LivingEntityRenderer.setupRotations: a zombie turning into something else shakes
-    let br = gui ? gui.bodyRot : bodyRot; if (m.data.convert !== undefined || m.data.cure !== undefined) br += Math.cos(Math.floor(m.tickCount + partial) * 3.25) * Math.PI * 0.4;
+    // (and a cold strider: StriderRenderer.isShaking)
+    let br = gui ? gui.bodyRot : bodyRot; if (m.data.convert !== undefined || m.data.cure !== undefined || m.data.cold) br += Math.cos(Math.floor(m.tickCount + partial) * 3.25) * Math.PI * 0.4;
     // SquidRenderer.setupRotations: turned with its body, pitched and spun around its middle (and no tipping over when it dies)
     const squid = fam === 'squid' ? (m as any) : null;
     // LivingEntityRenderer: a sleeper lies along its bed, the head a little way towards the pillow
@@ -374,6 +380,11 @@ export class MobRenderer {
     }
     // CatCollarLayer: a tame cat's collar on its own, slightly larger model
     if (m.def.type === 'cat' && m.data.tame) part(m.baby ? 'cat_baby#collar' : 'cat#collar', m.baby ? 'cat/cat_collar_baby' : 'cat/cat_collar', DYE[m.data.collar ?? 'red'] ?? 0xffffff);
+    // SimpleEquipmentLayer: the saddle of a pig or a strider (PIG_SADDLE, STRIDER_SADDLE)
+    if ((m.def.type === 'pig' || m.def.type === 'strider') && m.data.saddle && !m.baby && this.equipLayers) {
+      const kind = m.def.type + '_saddle';
+      for (const l of this.equipLayers(m.data.saddle.id, kind)) part(m.def.type + '#saddle', `equipment/${kind}/${l.texture}`, 0xffffff);
+    }
     // HorseMarkingLayer: white or black markings over the coat; SimpleEquipmentLayer: the horse armour (HORSE_BODY, a leather
     // one in its colour with the undyed overlay), then the saddle (HORSE_SADDLE, DONKEY_SADDLE, MULE_SADDLE) with reins when ridden
     if (fam === 'equine') {
@@ -396,8 +407,30 @@ export class MobRenderer {
         arm.transform(P);
         if (thin) arm.x -= 1;
         P.rotate(0, -90); P.rotate(1, 180); P.translate(1 / 16, 2 / 16, -10 / 16);
-        this.held(P, m.hand, false, light, m.useTicks >= 0 ? this.usingVariant(m.hand, m.useTicks) : -1);
+        // a crossbow being drawn shows its pull, a loaded one its bolt
+        this.held(P, m.hand, false, light, m.useTicks >= 0 ? this.usingVariant(m.hand, m.useTicks) : m.hand === 'crossbow' && m.data.charged ? -3 : -1);
         P.pop();
+      }
+    }
+    // ItemInHandLayer: the other hand (a piglin admiring its gold, the drowned's nautilus shell)
+    if (typeof m.data.offhand === 'string' && m.def.humanoid && this.held) {
+      const root = M.get(layer), arm = root.children.get('left_arm');
+      if (arm) { P.push(); root.transform(P); arm.transform(P); P.rotate(0, -90); P.rotate(1, 180); P.translate(-1 / 16, 2 / 16, -10 / 16); this.held(P, m.data.offhand, true, light, -1); P.pop(); }
+    }
+    // HumanoidArmorLayer: what a mob wears, each piece on the armour model of its slot (the young on theirs, with the young
+    // textures); EquipmentLayerRenderer draws it without the red of a hurt mob
+    const armor = m.data.armor as ({ id: string } | null)[] | undefined;
+    if (armor && this.equipLayers) {
+      const base = layer.slice(0, layer.indexOf('#'));
+      for (const [i, slot, kind] of [[1, 'chestplate', 'humanoid'], [2, 'leggings', 'humanoid_leggings'], [3, 'boots', 'humanoid'], [0, 'helmet', 'humanoid']] as const) {
+        const st = armor[i], lay = base + '#' + slot, type = m.baby ? 'humanoid_baby' : kind; if (!st || !M.has(lay)) continue;
+        const root = M.get(lay); this.anim(root, m, partial, headYaw, headPitch);
+        for (const l of this.equipLayers(st.id, type)) {
+          const c = l.dyeable ? l.dye ?? 0xa06540 : 0xffffff;
+          s.batch = out.get('equipment/' + type + '/' + l.texture, NO_CULL, OV_NONE); s.light = lightWord(light); s.a = 1; s.flat = false;
+          s.r = ((c >> 16) & 255) / 255; s.g = ((c >> 8) & 255) / 255; s.b = (c & 255) / 255;
+          root.render(P, s);
+        }
       }
     }
     // WitchItemLayer: a potion she drinks is held at her nose, anything else lies on her crossed arms

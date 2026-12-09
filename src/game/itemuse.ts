@@ -1,4 +1,5 @@
 // Items used on blocks and in the air: the data driven block transformers of hoes, shovels and axes, bone meal, buckets.
+import { SteerableMob } from './mobs/steerable';
 import { THROWABLE } from './projectiles';
 import { FISH_BUCKETS } from './mobs/aquatic';
 import type { Game, Hit } from '../engine/game';
@@ -217,6 +218,14 @@ export class ItemUse {
   /** BucketItem.use: scoop up a source block, or pour the bucket out. 1 when something happened. */
   use(): number {
     const g = this.game, sv = g.survival, held = sv.inv.held; if (!held) return 0;
+    // FoodOnAStickItem.use: on the saddled pig (or strider) it steers, the stick gives a boost and wears down (into a fishing rod)
+    const steers = held.id === 'carrot_on_a_stick' ? 'pig' : held.id === 'warped_fungus_on_a_stick' ? 'strider' : null;
+    if (steers) {
+      const v = g.player.vehicle;
+      if (!(v instanceof SteerableMob) || v.def.type !== steers || !v.controlled || !v.boost()) return 0;
+      sv.damageHeld(steers === 'pig' ? 7 : 1, 'fishing_rod');
+      return 1;
+    }
     // SnowballItem, EggItem, EnderpearlItem, ExperienceBottleItem, ThrowablePotionItem: thrown from the hand with their sound
     const th = THROWABLE[held.id];
     if (th) {

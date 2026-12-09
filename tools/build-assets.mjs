@@ -103,6 +103,11 @@ const items = {}; let tabs = [];
           const scale = t.scale ?? 1, entries = [...t.entries].sort((a, b) => a.threshold - b.threshold);
           return [{ min: null, parts: pick(t.fallback, tr) }, ...entries.map((e) => ({ min: e.threshold / scale, parts: pick(e.model, tr) }))];
         }
+        // CrossbowPull: the ticks of use over the charge time (CrossbowItem.getChargeDuration, 25 ticks without quick charge)
+        if (strip(t.type) === 'range_dispatch' && strip(t.property) === 'crossbow/pull') {
+          const entries = [...t.entries].sort((a, b) => a.threshold - b.threshold);
+          return [{ min: null, parts: pick(t.fallback, tr) }, ...entries.map((e) => ({ min: e.threshold * 25, parts: pick(e.model, tr) }))];
+        }
         return [{ min: null, parts: pick(t, tr) }];
       }
       case 'select': {
@@ -124,6 +129,12 @@ const items = {}; let tabs = [];
     if (JSON.stringify(gui) !== JSON.stringify(parts)) { items[id].gui = gui; for (const p of gui) modelNames.add(p.model); }
     const using = usingOf(def.model, null);
     if (using) { items[id].using = using; for (const u of using) for (const p of u.parts) modelNames.add(p.model); }
+    // SelectItemModel on minecraft:charge_type: a loaded crossbow shows its arrow or rocket
+    if (strip(def.model.type) === 'select' && strip(def.model.property) === 'charge_type') {
+      const charged = {};
+      for (const c of def.model.cases) for (const w of Array.isArray(c.when) ? c.when : [c.when]) { charged[w] = pick(c.model, null); for (const p of charged[w]) modelNames.add(p.model); }
+      items[id].charged = charged;
+    }
     // ClientItem.Properties: first person swap animation settings
     if (def.hand_animation_on_swap === false) items[id].noSwap = true;
     if (typeof def.swap_animation_scale === 'number' && def.swap_animation_scale !== 1) items[id].swapScale = def.swap_animation_scale;

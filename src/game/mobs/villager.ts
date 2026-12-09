@@ -28,7 +28,7 @@ const COMPOSTABLE = ['wheat_seeds', 'beetroot_seeds'];
 const SEED_CROPS: Record<string, string> = { wheat_seeds: 'wheat', potato: 'potatoes', carrot: 'carrots', beetroot_seeds: 'beetroots', torchflower_seeds: 'torchflower_crop', pitcher_pod: 'pitcher_crop' };
 
 /** an item lying in the world, as a villager may take it */
-export interface GroundItem { stack: ItemStack; x: number; y: number; z: number; take(n: number): void }
+export interface GroundItem { stack: ItemStack; readonly x: number; readonly y: number; readonly z: number; take(n: number): void; /** picked up or gone */ readonly gone?: boolean; /** it may not be picked up yet */ delayed?: boolean }
 /** what villagers need from the game */
 export interface VillagerHooks {
   pois: Pois; trading: Trading;
@@ -44,8 +44,8 @@ export interface VillagerHooks {
   setDoorOpen(x: number, y: number, z: number, open: boolean): void;
   /** BedBlock.findStandUpPosition */
   standUp(x: number, y: number, z: number, facing: string, yaw: number): number[] | null;
-  /** the items lying in a box that may be picked up */
-  items(box: number[]): GroundItem[];
+  /** the items lying in a box that may be picked up (`all`: those that may not be picked up yet too) */
+  items(box: number[], all?: boolean): GroundItem[];
   /** BehaviorUtils.throwItem: a stack thrown from a point with a speed */
   throwItem(x: number, y: number, z: number, stack: ItemStack, vx: number, vy: number, vz: number): void;
   /** ComposterBlock: one item in (the new state), the bone meal out, the effects of a fill */

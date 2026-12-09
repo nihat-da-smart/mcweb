@@ -111,6 +111,8 @@ export const airAndWaterRandomPos = (mob: Mob, h: number, v: number, flyingHeigh
 });
 export const landRandomPos = (mob: Mob, h: number, v: number) => bestOfTen(mob, () => landCheck(mob, toWorld(mob, randomDirection(mob, h, v))));
 export const landPosAway = (mob: Mob, h: number, v: number, ax: number, az: number) => bestOfTen(mob, () => { const d = directionWithin(mob, 0, h, v, mob.x - ax, mob.z - az, Math.PI / 2); return d ? landCheck(mob, toWorld(mob, d)) : null; });
+/** LandRandomPos.getPosAway with a least and a greatest distance across */
+export const landPosAwayRange = (mob: Mob, minH: number, maxH: number, v: number, ax: number, az: number) => bestOfTen(mob, () => { const d = directionWithin(mob, minH, maxH, v, mob.x - ax, mob.z - az, Math.PI / 2); return d ? landCheck(mob, toWorld(mob, d)) : null; });
 
 // DamageTypeTags.PANIC_CAUSES, for the kinds of damage that exist here
 const PANIC_CAUSES = new Set(['player', 'mob', 'cactus', 'in_fire', 'on_fire', 'lava', 'hot_floor', 'explosion', 'player_explosion', 'arrow']);
@@ -195,7 +197,8 @@ export class RandomLookAroundGoal extends Goal {
 }
 export class TemptGoal extends Goal {
   private calm = 0; private px = 0; private py = 0; private pz = 0; private pRotX = 0; private pRotY = 0;
-  constructor(private mob: Mob, private speed: number, private tag: string, private stopDist = 2.5, private scare = false) { super(); this.flags = MOVE | LOOK; }
+  /** `items`: what tempts it besides the tag (a pig follows a carrot on a stick) */
+  constructor(private mob: Mob, private speed: number, private tag: string, private stopDist = 2.5, private scare = false, private items: string[] = []) { super(); this.flags = MOVE | LOOK; }
   /** TemptGoal.canScare: a skittish animal close by gives up when the player moves or turns */
   protected canScare(): boolean { return this.scare; }
   canContinue() {
@@ -214,7 +217,8 @@ export class TemptGoal extends Goal {
     if (this.calm > 0) { this.calm--; return false; }
     const m = this.mob, p = m.world.player;
     // TEMPT_RANGE 10, no line of sight needed
-    return p.alive && m.distSq(p.x, p.y, p.z) <= 100 && (m.world.inTag(p.held, this.tag) || m.world.inTag(p.offhand, this.tag));
+    const tempts = (id: string | null) => !!id && ((!!this.tag && m.world.inTag(id, this.tag)) || this.items.includes(id));
+    return p.alive && m.distSq(p.x, p.y, p.z) <= 100 && (tempts(p.held) || tempts(p.offhand));
   }
   stop() { this.mob.nav.stop(); this.calm = reduced(100); }
   tick() {
@@ -531,10 +535,12 @@ export abstract class MoveToBlockGoal extends Goal {
   everyTick() { return true; }
   tick() {
     const t = this.target(), m = this.mob, d = (t[0] + 0.5 - m.x) ** 2 + (t[1] + 0.5 - m.y) ** 2 + (t[2] + 0.5 - m.z) ** 2, a = this.acceptedDistance();
-    if (!(d < a * a)) { this.reached = false; this.tryTicks++; if (this.tryTicks % 40 === 0) m.nav.moveTo(t[0] + 0.5, t[1], t[2] + 0.5, this.speed); }
+    if (!(d < a * a)) { this.reached = false; this.tryTicks++; if (this.tryTicks % this.recalcEvery() === 0) m.nav.moveTo(t[0] + 0.5, t[1], t[2] + 0.5, this.speed); }
     else { this.reached = true; this.tryTicks--; }
   }
   protected isReached(): boolean { return this.reached; }
+  /** MoveToBlockGoal.shouldRecalculatePath: every two seconds */
+  protected recalcEvery(): number { return 40; }
   protected findNearest(): boolean {
     const m = this.mob, bx = Math.floor(m.x), by = Math.floor(m.y), bz = Math.floor(m.z);
     for (let y = this.vStart; y <= this.vRange; y = y > 0 ? -y : 1 - y)

@@ -157,14 +157,17 @@ export class Hand {
     for (let i = 0; i < u.length; i++) if (u[i].min === null || ticks >= u[i].min!) v = i;
     return v;
   }
-  /** the geometry of an item: as held (variant -1), in one of its in-use variants, or (variant -2) as an icon or dropped */
+  /** the variants of a loaded crossbow (ChargeType): with an arrow, with a rocket */
+  static readonly CHARGED_ARROW = -3; static readonly CHARGED_ROCKET = -4;
+  /** the geometry of an item: as held (variant -1), in one of its in-use variants, as an icon or dropped (-2), or loaded (-3, -4) */
   private parts(id: string, variant = -1, color = -1): GPart[] {
     const key = (variant === -1 ? id : id + '#' + variant) + (color >= 0 ? '@' + color : '');
     let g = this.geo.get(key);
     if (g) return g;
     g = [];
     const item = this.assets.items?.[id];
-    for (const part of (variant >= 0 ? item?.using?.[variant]?.parts : variant === -2 ? item?.gui ?? item?.parts : item?.parts) ?? []) {
+    const loaded = variant === -3 ? item?.charged?.arrow : variant === -4 ? item?.charged?.rocket : undefined;
+    for (const part of (variant >= 0 ? item?.using?.[variant]?.parts : variant === -2 ? item?.gui ?? item?.parts : loaded ?? item?.parts) ?? []) {
       const model = this.assets.models[part.model]; if (!model) continue;
       const quads: GQuad[] = [];
       // `color` stands in for the first tint (the potion colour of a potion item)

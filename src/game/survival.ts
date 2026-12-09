@@ -271,7 +271,8 @@ export class Survival {
   cooldownPercent(id: string, a: number): number { const c = this.cooldowns.get(id); return c ? Math.min(Math.max((c[1] - (this.tickCount + a)) / (c[1] - c[0]), 0), 1) : 0; }
   addCooldown(id: string, ticks: number) { this.cooldowns.set(id, [this.tickCount, this.tickCount + ticks]); }
   /** ItemStack.hurtAndBreak for a slot of the inventory: the item wears, and breaks when it is worn out */
-  damageSlot(slot: number, amount: number) {
+  /** `becomes`: ItemStack.hurtAndConvertOnBreak, what is left in the hand when it breaks (a carrot on a stick's fishing rod) */
+  damageSlot(slot: number, amount: number, becomes?: string) {
     const s = this.inv.items[slot]; if (!s || this.creative || amount <= 0 || !this.items.damageable(s)) return;
     // EnchantmentHelper.processDurabilityChange: unbreaking lets some of the wear pass
     amount = Math.trunc(this.ench.modify(s, 'item_damage', amount, { tool: s }, this.erand)); if (amount <= 0) return;
@@ -279,7 +280,7 @@ export class Survival {
     if (s.damage >= this.items.maxDamage(s.id)) {
       // LivingEntity.breakItem: the sound and a few splinters of the item
       const g = this.game, p = g.player;
-      this.inv.items[slot] = null;
+      this.inv.items[slot] = becomes ? { ...s, id: becomes, count: 1, damage: undefined } : null;
       g.sounds.play(g.itemData.get(s.id, 'break_sound') ?? 'entity.item.break', 0.8, 0.8 + Math.random() * 0.4, [p.x, p.y, p.z]);
       this.itemParticles(s.id, 5);
     }
@@ -742,6 +743,8 @@ export class Survival {
     if (info.flags[state] & F.AIR) return;
     const tool = this.inv.held ? this.items.copy(this.inv.held) : null, correct = this.hasCorrectTool(state);
     g.playBreak(state, x, y, z);
+    // Block.playerWillDestroy: breaking what piglins guard angers them, seen or not
+    if (g.mobs.world.blockTag(state, 'guarded_by_piglins')) g.mobs.angerPiglins(false);
     // TripWireBlock.playerWillDestroy: string cut with shears is disarmed first, so the hooks let go without a signal
     if (this.inv.held?.id === 'shears' && g.blocks.name(state) === 'tripwire') g.sim.setBlock(x, y, z, g.blocks.with(state, 'disarmed', 'true'), 260);
     const changed = g.sim.setBlock(x, y, z, g.sim.legacyBlock(info.fluid[state]), 3);
@@ -768,7 +771,7 @@ export class Survival {
     g.mobs.infestedBroken(x, y, z, state);
   }
   /** ItemStack.hurtAndBreak for the held item */
-  damageHeld(amount: number) { this.damageSlot(this.inv.heldSlot, amount); }
+  damageHeld(amount: number, becomes?: string) { this.damageSlot(this.inv.heldSlot, amount, becomes); }
   // ---------------- using items (LivingEntity.startUsingItem, Consumable, BowItem, BlocksAttacks)
   /** ticks left of the item use in progress (0: none) and its full length */
   useRemaining = 0; useTotal = 0; private useItem: ItemStack | null = null; /** the hand that uses: 0 main, 1 off */ useHand = 0;

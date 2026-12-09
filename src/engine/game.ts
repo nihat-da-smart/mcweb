@@ -815,6 +815,8 @@ export class Game {
         }
       };
       set(true);
+      // ChestBlock, BarrelBlock and EnderChestBlock.useWithoutItem: the piglins that see it take offence
+      this.mobs.angerPiglins(true);
       screen = new ChestScreen(this, new ChestMenu(sv.host, lists, () => set(false)), title);
     } else if (is('AbstractFurnaceBlock')) {
       const be = bes.ensure(x, y, z); if (!be) return;

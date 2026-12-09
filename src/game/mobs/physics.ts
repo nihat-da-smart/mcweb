@@ -7,13 +7,22 @@ export type Box = number[];
 export interface BlockReader { getState(x: number, y: number, z: number): number; }
 const EPS = 1.0e-7, f = Math.fround;
 
-/** collision boxes of the blocks around a region (expanded by one block), as x0 y0 z0 x1 y1 z1 runs */
-export function collectBoxes(level: BlockReader, blocks: Blocks, info: StateInfo, b: Box, out: number[]) {
+/**
+ * collision boxes of the blocks around a region (expanded by one block), as x0 y0 z0 x1 y1 z1 runs. `lavaFeet`: the feet of an
+ * entity that stands on lava (LiquidBlock.getCollisionShape with EntityCollisionContext.canStandOnFluid): the top of a lava
+ * source with no lava above it is solid half a block up, for whatever stands above that
+ */
+export function collectBoxes(level: BlockReader, blocks: Blocks, info: StateInfo, b: Box, out: number[], lavaFeet = NaN) {
   out.length = 0;
   const x0 = Math.floor(b[0] - EPS) - 1, x1 = Math.floor(b[3] + EPS) + 1, y0 = Math.floor(b[1] - EPS) - 1, y1 = Math.floor(b[4] + EPS) + 1, z0 = Math.floor(b[2] - EPS) - 1, z1 = Math.floor(b[5] + EPS) + 1;
   for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) for (let y = y0; y <= y1; y++) {
     const s = level.getState(x, y, z); if (s === 0) continue;
-    const sh = info.collision[s]; if (sh === 0) { if (info.moving[s] && info.movingBoxes) info.movingBoxes(x, y, z, out, info.noClip); continue; }
+    const sh = info.collision[s];
+    if (sh === 0) {
+      if (lavaFeet === lavaFeet && (info.fluid[s] & 7) === 6 && lavaFeet > y + 0.5 - 1.0e-5 && (info.fluid[level.getState(x, y + 1, z)] & 3) !== 2) out.push(x, y, z, x + 1, y + 0.5, z + 1);
+      else if (info.moving[s] && info.movingBoxes) info.movingBoxes(x, y, z, out, info.noClip);
+      continue;
+    }
     const a = info.shapes[sh];
     let ox = 0, oz = 0;
     if (info.flags[s] & F.OFFSET) { const o = info.offset(blocks.name(s), x, z); ox = o[0]; oz = o[2]; }
@@ -49,15 +58,15 @@ export function collideWithShapes(mx: number, my: number, mz: number, b: Box, bo
 const sweep = (b: Box, dx: number, dy: number, dz: number): Box => [Math.min(b[0], b[0] + dx), Math.min(b[1], b[1] + dy), Math.min(b[2], b[2] + dz), Math.max(b[3], b[3] + dx), Math.max(b[4], b[4] + dy), Math.max(b[5], b[5] + dz)];
 const scratch: number[] = [];
 /** Entity.collide: the allowed part of a movement, stepping up onto ledges no higher than `step` when on the ground */
-export function collide(level: BlockReader, blocks: Blocks, info: StateInfo, aabb: Box, mx: number, my: number, mz: number, onGround: boolean, step: number): [number, number, number] {
+export function collide(level: BlockReader, blocks: Blocks, info: StateInfo, aabb: Box, mx: number, my: number, mz: number, onGround: boolean, step: number, lavaFeet = NaN): [number, number, number] {
   let res: [number, number, number] = [mx, my, mz];
-  if (mx * mx + my * my + mz * mz !== 0) { collectBoxes(level, blocks, info, sweep(aabb, mx, my, mz), scratch); res = collideWithShapes(mx, my, mz, aabb, scratch); }
+  if (mx * mx + my * my + mz * mz !== 0) { collectBoxes(level, blocks, info, sweep(aabb, mx, my, mz), scratch, lavaFeet); res = collideWithShapes(mx, my, mz, aabb, scratch); }
   const xc = mx !== res[0], yc = my !== res[1], zc = mz !== res[2], groundAfter = yc && my < 0;
   if (step > 0 && (groundAfter || onGround) && (xc || zc)) {
     const g: Box = groundAfter ? [aabb[0], aabb[1] + res[1], aabb[2], aabb[3], aabb[4] + res[1], aabb[5]] : aabb;
     let sb = sweep(g, mx, step, mz);
     if (!groundAfter) sb = sweep(sb, 0, -f(1.0e-5), 0);
-    collectBoxes(level, blocks, info, sb, scratch);
+    collectBoxes(level, blocks, info, sb, scratch, lavaFeet);
     const boxes = scratch.slice();
     // candidate step heights: the collider edges above the box bottom, lowest first
     const skip = f(res[1]), cands = new Set<number>();

@@ -13,6 +13,7 @@ export interface AssetsJson {
     parts: ItemPartJson[]; block: string | null; stack: number; name: string; noSwap?: boolean; swapScale?: number;
     /** the model of the icon and of the dropped item, where it differs from the one a hand holds */ gui?: ItemPartJson[];
     /** the models shown while the item is used, each from a number of ticks of use on (null: from the start) */ using?: { min: number | null; parts: ItemPartJson[] }[];
+    /** a loaded crossbow's models by what it holds (ChargeType: arrow, rocket) */ charged?: Record<string, ItemPartJson[]>;
   }>;
   /** EquipmentClientInfo: the texture layers of an equipment asset per layer type (humanoid, humanoid_leggings) */
   equipment?: Record<string, Record<string, { texture: string; dye?: number; dyeable?: boolean }[]>>;

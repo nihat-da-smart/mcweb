@@ -1,8 +1,9 @@
-// Riding mobs (horses, donkeys and mules): getting on and off (Entity.startRiding, AbstractHorse.getDismountLocationForPassenger),
-// where the rider sits (positionRider), the keys of the rider and the charged jump (LocalPlayer.aiStep's jumpRidingScale),
-// and the mount's inventory (HorseInventoryMenu).
+// Riding mobs (horses, donkeys and mules; saddled pigs and striders): getting on and off (Entity.startRiding,
+// AbstractHorse.getDismountLocationForPassenger), where the rider sits (positionRider), the keys of the rider and the charged
+// jump (LocalPlayer.aiStep's jumpRidingScale), and the mount's inventory (HorseInventoryMenu).
 import type { Game } from '../engine/game';
 import { Horse } from './mobs/equine';
+import { SteerableMob } from './mobs/steerable';
 import { HorseInventoryMenu, type StackList } from './menu';
 import { HorseInventoryScreen } from '../ui/containers';
 import { collectBoxes, intersectsAny } from './mobs/physics';
@@ -20,6 +21,8 @@ export class Mounts {
   constructor(private g: Game) {}
   /** the mob the player rides */
   get horse(): Horse | null { const v = this.g.player.vehicle; return v instanceof Horse ? v : null; }
+  /** the horse, pig or strider the player rides */
+  get steed(): Horse | SteerableMob | null { const v = this.g.player.vehicle; return v instanceof Horse || v instanceof SteerableMob ? v : null; }
   /** LocalPlayer.jumpableVehicle: a mount the player steers, that can jump */
   jumpable(): Horse | null { const h = this.horse; return h && h.controlled ? h : null; }
 
@@ -39,22 +42,34 @@ export class Mounts {
     g.overlayMessage(msg === 'mount.onboard' ? `Press ${key} to Dismount` : msg);
     return true;
   }
+  /** Entity.startRiding for a saddled pig or strider (Pig.mobInteract, Strider.mobInteract) */
+  ride(m: SteerableMob): boolean {
+    const g = this.g, p = g.player;
+    if (m.ridden || !m.alive || (p.vehicle && !this.steed)) return false;
+    if (this.steed) this.dismount();
+    p.vehicle = m; m.ridden = true; p.rideStart();
+    this.jumpTicks = 0; this.jumpScale = 0; p.xxa = 0; p.zza = 0;
+    this.positionRider(m); p.ox = p.x; p.oy = p.y; p.oz = p.z;
+    const key = g.keyLabel(g.options.keys.shift), msg = g.uiAssets.tr('mount.onboard', key);
+    g.overlayMessage(msg === 'mount.onboard' ? `Press ${key} to Dismount` : msg);
+    return true;
+  }
   /** Entity.positionRider: on the horse's seat, which moves back and up as it rears (getPassengerAttachmentPoint) */
-  positionRider(h: Horse) {
+  positionRider(h: Horse | SteerableMob) {
     const p = this.g.player, s = h.seat();
     p.x = h.x + s[0]; p.y = h.y + s[1] - p.ridingOffset; p.z = h.z + s[2]; p.vx = 0; p.vy = 0; p.vz = 0;
   }
   /** Entity.stopRiding and LivingEntity.dismountVehicle */
   dismount() {
-    const g = this.g, p = g.player, h = this.horse; if (!h) return;
-    p.vehicle = null; h.ridden = false; this.jumpTicks = 0; this.jumpScale = 0; h.jumpPending = 0;
+    const g = this.g, p = g.player, h = this.steed; if (!h) return;
+    p.vehicle = null; h.ridden = false; this.jumpTicks = 0; this.jumpScale = 0; if (h instanceof Horse) h.jumpPending = 0;
     // a mount that is gone leaves the rider where it is; otherwise beside it (AbstractHorse.getDismountLocationForPassenger)
     const to = h.removed ? [p.x, Math.max(p.y, h.y), p.z] as const : this.dismountSpot(h);
     p.x = to[0]; p.y = to[1]; p.z = to[2]; p.ox = p.x; p.oy = p.y; p.oz = p.z; p.vx = 0; p.vy = 0; p.vz = 0; p.fallDistance = 0;
     if (to[3]) p.pose = to[3];
   }
   /** to the side of the main hand first (the right one), then the other side, else where the horse stands */
-  private dismountSpot(h: Horse): readonly [number, number, number, ('stand' | 'crouch' | 'swim')?] {
+  private dismountSpot(h: Horse | SteerableMob): readonly [number, number, number, ('stand' | 'crouch' | 'swim')?] {
     for (const side of [90, -90]) {
       // Entity.getCollisionHorizontalEscapeVector: just clear of the horse's box, along that direction
       const d = (h.width + 0.6 + f(1.0e-5)) / 2, a = f((h.yRot + side) * DEG), sn = -sinT(a), cs = cosT(a), m = Math.max(Math.abs(sn), Math.abs(cs));
@@ -64,7 +79,7 @@ export class Mounts {
     return [h.x, h.y, h.z];
   }
   /** AbstractHorse.getDismountLocationInDirection: the first floor at most three quarters of a block above the horse with room for a pose */
-  private spotInDirection(h: Horse, dx: number, dz: number): [number, number, number, 'stand' | 'crouch' | 'swim'] | null {
+  private spotInDirection(h: Horse | SteerableMob, dx: number, dz: number): [number, number, number, 'stand' | 'crouch' | 'swim'] | null {
     const g = this.g, w = g.world, info = g.info, b = g.blocks;
     const tx = h.x + dx, tz = h.z + dz, bx = Math.floor(tx), bz = Math.floor(tz), limit = h.y + h.height + 0.75;
     const top = (y: number) => { const sh = info.collision[w.getState(bx, y, bz)]; if (sh === 0) return -1; const a = info.shapes[sh]; let m = -1; for (let i = 0; i < a.length; i += 6) m = Math.max(m, a[i + 4]); return m; };
@@ -75,7 +90,8 @@ export class Mounts {
       do {
         const fl = floorAt(by);
         if (by + fl > limit) break;
-        if (fl > -Infinity && fl < 1) {
+        // Strider.getDismountLocationForPassenger: never into lava
+        if (fl > -Infinity && fl < 1 && !(h instanceof SteerableMob && (info.fluid[w.getState(bx, by, bz)] & 3) === 2)) {
           const y = by + fl, box = [tx - 0.3, y, tz - 0.3, tx + 0.3, y + height, tz + 0.3];
           collectBoxes(w, b, info, box, scratch);
           if (!intersectsAny(box, scratch)) return [tx, y, tz, pose];
@@ -89,7 +105,7 @@ export class Mounts {
   // ---------------- every game tick
   /** before the mobs move: a riding player remembers where it was (the camera glides between the two places), and may get off */
   preTick() {
-    const g = this.g, p = g.player, h = this.horse; if (!h) return;
+    const g = this.g, p = g.player, h = this.steed; if (!h) return;
     p.rideTick();
     // Player.rideTick: the sneak key gets off; LivingEntity.baseTick: eyes under water get off a horse; so does a dead player, or a mount that is gone
     if (g.input.shift || g.survival.dead || h.removed || (p.eyeInWater && h.def.tags?.has('dismounts_underwater'))) this.dismount();

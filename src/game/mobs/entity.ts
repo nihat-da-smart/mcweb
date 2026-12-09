@@ -28,6 +28,10 @@ export interface Target {
 }
 /** the player as mobs see it */
 export interface PlayerRef extends Target { eyeY: number; width: number; height: number; yaw: number; pitch: number; alive: boolean; creative: boolean; sneaking: boolean; held: string | null; offhand: string | null; isPlayer: true; /** what it wears on its head */ head: string | null;
+  /** the armour it wears, feet to head */
+  armor: (string | null)[];
+  /** how far it moved in the last tick (Entity.getKnownMovement) */
+  motion: number[];
   /** LivingEntity.getLastHurtByMob and getLastHurtMob with their timestamps (what tame animals take up) */
   lastHurtBy: Target | null; lastHurtByStamp: number; lastHurt: Target | null; lastHurtStamp: number;
   /** the movement keys (Player.xxa and zza: left and forward, as one vector no longer than one) */
@@ -85,8 +89,8 @@ export interface MobWorld extends PathLevel {
   convert(mob: Mob, type: string, sound?: string): Mob | null;
   /** LivingEntity.hurtServer on the player */
   hurtPlayer(type: string, amount: number, src?: HurtSource | null): boolean;
-  /** an upward push on the player (an iron golem's blow) */
-  launchPlayer?(vy: number): void;
+  /** a push on the player: upwards (an iron golem's blow), and sideways (a hoglin's toss) */
+  launchPlayer?(vy: number, vx?: number, vz?: number): void;
   /** a thrown item from a mob (a snow golem's snowball): Projectile.shoot from a point */
   throwProjectile?(owner: Mob, item: string, x: number, y: number, z: number, dx: number, dy: number, dz: number, pow: number, uncertainty: number): void;
   /** a biome in a biome tag */
@@ -177,7 +181,7 @@ export interface MobDef {
   /** after a blow landed on its target; after a fall of some blocks; how far it is willing to drop while chasing */
   onHit?(mob: Mob, target: Target): void; onFall?(mob: Mob, dist: number): void; chaseFall?(mob: Mob): number;
   /** Mob.finalizeSpawn: what a newly spawned one carries (populateDefaultEquipmentSlots) */
-  equip?(mob: Mob): void;
+  equip?(mob: Mob, reason?: 'structure'): void;
   /** the model holds its arms like a humanoid (items show in its hand) */
   humanoid?: boolean;
   /** sound events: ambient, hurt, death, step */
@@ -192,7 +196,7 @@ export interface MobDef {
   /** MobCategory: monster, creature, ambient, water_creature, water_ambient, underground_water_creature, axolotls (default: monster or creature) */
   category?: string;
   /** SpawnPlacements: where natural spawning may put it (on the ground, in water, anywhere) */
-  placement?: 'ground' | 'water' | 'any';
+  placement?: 'ground' | 'water' | 'any' | 'lava';
   /** its own spawn rules (SpawnPlacements predicate) instead of the monster or animal ones */
   spawnRule?(c: SpawnCheck): boolean;
   /** Mob.finalizeSpawn after the equipment: the look it takes from where it appears; `group` is the SpawnGroupData shared by a spawn group */
@@ -201,6 +205,8 @@ export interface MobDef {
   waterAnimal?: boolean;
   /** not an AgeableMob: never spawns as a baby */
   ageable?: boolean;
+  /** no AgeableMob: a baby stays a baby (zombies, piglins, zoglins) */
+  fixedAge?: boolean;
   /** the KNOCKBACK_RESISTANCE attribute (iron golems shrug off every push) */
   knockbackResistance?: number;
   /** never runs out of air (IronGolem.decreaseAirSupply) */
@@ -422,7 +428,7 @@ export class Mob implements PathMob, Target {
   move(dx: number, dy: number, dz: number) {
     const w = this.world;
     if (this.stuck) { dx *= this.stuck[0]; dy *= this.stuck[1]; dz *= this.stuck[2]; this.stuck = null; this.vx = this.vy = this.vz = 0; }
-    const m = collide(w, w.blocks, w.info, this.box(), dx, dy, dz, this.onGround, this.maxUpStep()), len = m[0] * m[0] + m[1] * m[1] + m[2] * m[2];
+    const m = collide(w, w.blocks, w.info, this.box(), dx, dy, dz, this.onGround, this.maxUpStep(), this.standsOnLava() ? this.y : NaN), len = m[0] * m[0] + m[1] * m[1] + m[2] * m[2];
     if (len > 1.0e-7 || dx * dx + dy * dy + dz * dz - len < 1.0e-7) { this.x += m[0]; this.y += m[1]; this.z += m[2]; }
     const xc = Math.abs(dx - m[0]) >= 1.0e-5, zc = Math.abs(dz - m[2]) >= 1.0e-5;
     this.horizontalCollision = xc || zc; this.verticalCollision = dy !== m[1];
@@ -445,7 +451,7 @@ export class Mob implements PathMob, Target {
     const on = w.getState(Math.floor(this.x), Math.floor(this.y - 0.2), Math.floor(this.z));
     if (w.info.flags[on] & F.AIR) this.processFlapping();
     else if (this.moveDist > this.nextStep) {
-      this.nextStep = Math.trunc(this.moveDist) + 1;
+      this.nextStep = this.nextStepAt(this.moveDist);
       // Entity.waterSwimSound: swimming makes a sound of its own
       if (!this.onGround && this.inWater && on !== 0 && !this.def.quiet) this.playSound(this.def.swimSound ?? 'entity.generic.swim', Math.min(1, Math.sqrt(this.vx * this.vx * 0.2 + this.vy * this.vy + this.vz * this.vz * 0.2) * 0.35), 1 + (this.rnd.float() - this.rnd.float()) * 0.4);
       else if (this.onGround && !this.inWater && on !== 0 && !this.def.quiet) this.playStepSound(on);
@@ -460,6 +466,10 @@ export class Mob implements PathMob, Target {
   }
   /** Entity.processFlappingMovement: the wing beats of the mobs that flap (parrots) */
   protected processFlapping() {}
+  /** Entity.nextStep: the distance walked at which the next step sounds */
+  protected nextStepAt(dist: number): number { return Math.trunc(dist) + 1; }
+  /** Entity.canStandOnFluid: lava for a strider */
+  standsOnLava(): boolean { return false; }
   /** Entity.playStepSound: the mob's own step sound, else the step sound of the block (creepers) */
   protected playStepSound(on: number) {
     const w = this.world;
@@ -497,7 +507,8 @@ export class Mob implements PathMob, Target {
     // a passenger goes where its vehicle goes
     if (this.vehicle) { this.vx = this.vy = this.vz = 0; this.fallDistance = 0; this.onGround = false; return; }
     const w = this.world, G = this.noGravity ? 0 : 0.08;
-    if (this.inWater || this.inLava) {
+    // LivingEntity.shouldTravelInFluid: not for what stands on the fluid it is in
+    if ((this.inWater || this.inLava) && !(this.standsOnLava() && (w.info.fluid[w.getState(Math.floor(this.x), Math.floor(this.y), Math.floor(this.z))] & 3) === 2)) {
       const falling = this.vy <= 0, oldY = this.y;
       this.moveRelative(f(0.02), this.xxa, this.yya, this.zza);
       this.move(this.vx, this.vy, this.vz);
@@ -732,7 +743,7 @@ export class Mob implements PathMob, Target {
     } else this.noJumpDelay = 0;
     this.travel();
     // AgeableMob and Animal
-    if (this.alive) { if (this.age < 0) { if (++this.age === 0) this.age = this.forcedAge; } else if (this.age > 0) this.age--; }
+    if (this.alive && !this.def.fixedAge) { if (this.age < 0) { if (++this.age === 0) this.age = this.forcedAge; } else if (this.age > 0) this.age--; }
     if (this.age !== 0) this.inLove = 0;
     if (this.inLove > 0 && --this.inLove % 10 === 0) this.world.particle('heart', this.x + (Math.random() * 2 - 1) * this.width, this.y + Math.random() * this.height + 0.5, this.z + (Math.random() * 2 - 1) * this.width, this.rnd.gaussian() * 0.02, this.rnd.gaussian() * 0.02, this.rnd.gaussian() * 0.02);
     this.def.aiStep?.(this);
@@ -772,6 +783,8 @@ export class Mob implements PathMob, Target {
       if (!this.isVehicle) { this.vx -= xa; this.vz -= za; } if (!o.isVehicle) { o.vx += xa; o.vz += za; }
     }
   }
+  /** readAdditionalSaveData for the saved data of a structure's template (what a kind understands of it) */
+  readNbt(_nbt: any) {}
   /** Animal.mobInteract: food makes an adult fall in love and a baby grow */
   interact(item: string | null): boolean {
     if (this.def.interact?.(this, item)) return true;

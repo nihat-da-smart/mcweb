@@ -189,7 +189,9 @@ export class GroundNavigation {
   }
   private resetTimeout() { this.timeoutNode = null; this.timeoutTimer = 0; this.timeoutLimit = 0; this.stuck = false; }
   /** PathNavigation.isStableDestination */
-  stableDestination(x: number, y: number, z: number): boolean { const w = this.mob.world; if (this.flying) return standOn(w.info, w.getState(x, y, z)); return this.water ? !(w.info.flags[w.getState(x, y, z)] & F.SOLID_RENDER) : (w.info.flags[w.getState(x, y - 1, z)] & F.SOLID_RENDER) !== 0; }
+  /** StriderPathNavigation.isStableDestination: lava will do */
+  lavaStable = false;
+  stableDestination(x: number, y: number, z: number): boolean { const w = this.mob.world; if (this.lavaStable && w.blocks.name(w.getState(x, y, z)) === 'lava') return true; if (this.flying) return standOn(w.info, w.getState(x, y, z)); return this.water ? !(w.info.flags[w.getState(x, y, z)] & F.SOLID_RENDER) : (w.info.flags[w.getState(x, y - 1, z)] & F.SOLID_RENDER) !== 0; }
 }
 
 const WAIT = 0, MOVE_TO = 1, STRAFE = 2, JUMPING = 3;

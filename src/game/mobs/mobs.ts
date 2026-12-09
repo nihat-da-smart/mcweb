@@ -23,6 +23,8 @@ import { MOON_PHASES } from '../../engine/env';
 // DimensionType.MOON_BRIGHTNESS_PER_PHASE
 const MOON_BRIGHTNESS = [1, 0.75, 0.5, 0.25, 0, 0.25, 0.5, 0.75];
 import { species, SHEEP_COLORS } from './species';
+import { Piglin } from './piglin';
+import { SteerableMob } from './steerable';
 
 const MIN_Y = -64;
 /** the Zombie kinds (Zombie and its subclasses): one in twenty a baby, and spawn eggs make babies of them */
@@ -43,7 +45,7 @@ export interface Blast {
 }
 export class Mobs {
   list: Mob[] = []; defs: Record<string, MobDef>; world: MobWorld;
-  readonly player: PlayerRef = { x: 0, y: 0, z: 0, eyeY: 0, width: 0.6, height: 1.8, yaw: 0, pitch: 0, alive: true, creative: false, sneaking: false, held: null, offhand: null, isPlayer: true, head: null , lastHurtBy: null, lastHurtByStamp: 0, lastHurt: null, lastHurtStamp: 0, moveX: 0, moveZ: 0, sleeping: false, sleepTimer: 0, flying: false, inWater: false };
+  readonly player: PlayerRef = { x: 0, y: 0, z: 0, eyeY: 0, width: 0.6, height: 1.8, yaw: 0, pitch: 0, alive: true, creative: false, sneaking: false, held: null, offhand: null, isPlayer: true, head: null, armor: [null, null, null, null], motion: [0, 0, 0], lastHurtBy: null, lastHurtByStamp: 0, lastHurt: null, lastHurtStamp: 0, moveX: 0, moveZ: 0, sleeping: false, sleepTimer: 0, flying: false, inWater: false };
   private noLeaves: Uint8Array; private spawnable: Uint8Array; private coldBiomes: Set<string>; private warmBiomes: Set<string>;
   /** TrackingEmitter: particles that keep coming from a mob for a few ticks */
   private emitters: { mob: Mob; kind: string; life: number }[] = [];
@@ -77,7 +79,7 @@ export class Mobs {
       spawn: (type, x, y, z, baby) => this.spawn(type, x, y, z, baby),
       convert: (mob, type, sound) => this.convert(mob, type, sound),
       hurtPlayer: (type, amount, src) => sv().hurt(type, amount, src ?? null),
-      launchPlayer: (vy) => { g.player.vy += vy; },
+      launchPlayer: (vy, vx = 0, vz = 0) => { g.player.vy += vy; g.player.vx += vx; g.player.vz += vz; },
       throwProjectile: (owner, item, x, y, z, dx, dy, dz, pow, unc) => g.projectiles.throwFromMob(owner, item, x, y, z, dx, dy, dz, pow, unc),
       biomeTag: (biome, tag) => (g.worldgen.biomeTags['minecraft:' + tag] ?? []).includes('minecraft:' + biome),
       canSurvive: (x, y, z, block) => g.sim.rules.canSurvive(b.id(block), x, y, z, g.sim),
@@ -124,12 +126,16 @@ export class Mobs {
         tradingWith: (v) => g.tradingVillager === v,
         standUp: (x, y, z, facing, yaw) => g.sleep.standUp(x, y, z, facing, yaw),
         // the item entities in a box that may be picked up; LivingEntity.take plays the pickup sound
-        items: (box) => {
+        // (`all`: also those that may not be picked up yet, as the brains of piglins see them; their places follow the items)
+        items: (box, all = false) => {
           const out: GroundItem[] = [];
           for (const e of sv().entities.items) {
-            if (e.dead || e.pickupDelay !== 0 || e.stack.count <= 0) continue;
+            if (e.dead || (!all && e.pickupDelay !== 0) || e.stack.count <= 0) continue;
             if (e.x + 0.125 <= box[0] || e.x - 0.125 >= box[3] || e.y + 0.25 <= box[1] || e.y >= box[4] || e.z + 0.125 <= box[2] || e.z - 0.125 >= box[5]) continue;
-            out.push({ stack: e.stack, x: e.x, y: e.y, z: e.z, take: (n) => { if (n <= 0) return; e.stack.count -= n; if (e.stack.count <= 0) e.dead = true; g.sounds.play('entity.item.pickup', 0.2, (Math.random() - Math.random()) * 1.4 + 2.0, [e.x, e.y, e.z]); } });
+            out.push({
+              stack: e.stack, get x() { return e.x; }, get y() { return e.y; }, get z() { return e.z; }, get gone() { return e.dead || e.stack.count <= 0; }, delayed: e.pickupDelay !== 0,
+              take: (n) => { if (n <= 0) return; e.stack.count -= n; if (e.stack.count <= 0) e.dead = true; g.sounds.play('entity.item.pickup', 0.2, (Math.random() - Math.random()) * 1.4 + 2.0, [e.x, e.y, e.z]); },
+            });
           }
           return out;
         },
@@ -188,6 +194,17 @@ export class Mobs {
           shoot: (owner, x, y, z, dx, dy, dz, small, power) => { g.projectiles.shootFireball(owner, x, y, z, dx, dy, dz, small, power); },
           levelSound: (name, x, y, z, volume) => g.sounds.play(name, volume, (Math.random() - Math.random()) * 0.2 + 1, [x, y, z]),
         },
+      },
+      piglins: {
+        // CrossbowItem.shootProjectile at a target: from just under the eyes, aimed at a third of its height and lifted by a fifth of the distance
+        crossbow: (owner, t, uncertainty) => {
+          const y0 = owner.eyeY - Math.fround(0.1), xd = t.x - owner.x, zd = t.z - owner.z, dist = Math.sqrt(xd * xd + zd * zd);
+          const a = g.projectiles.shootFrom(owner, owner.x, y0, owner.z, xd, t.y + t.height * Math.fround(0.33333334) - y0 + dist * Math.fround(0.2), zd, 1.6, uncertainty, 2);
+          a.hitSound = 'item.crossbow.hit';
+          g.sounds.play('item.crossbow.shoot', 1, 1, [owner.x, owner.y, owner.z]);
+        },
+        // EnvironmentAttributes.PIGLINS_ZOMBIFY: everywhere but where the dimension says otherwise (the Nether)
+        zombify: () => g.dimAttr('gameplay/piglins_zombify') !== false,
       },
     });
     // the entity type tags of every kind (can_breathe_under_water, undead, ...)
@@ -477,13 +494,15 @@ export class Mobs {
     const w = this.game.world, name = (w.biomeNames[w.biomeQuart(x >> 2, y >> 2, z >> 2)] ?? '').replace('minecraft:', '');
     return this.coldBiomes.has(name) ? 'cold' : this.warmBiomes.has(name) ? 'warm' : 'temperate';
   }
-  spawn(type: string, x: number, y: number, z: number, baby = false, yRot = Math.random() * 360, group?: Record<string, any>): Mob | null {
+  /** `reason`: EntitySpawnReason.STRUCTURE for the mobs of a structure's template (whose saved data comes first) */
+  spawn(type: string, x: number, y: number, z: number, baby = false, yRot = Math.random() * 360, group?: Record<string, any>, reason?: 'structure', nbt?: any): Mob | null {
     const def = this.defs[type]; if (!def) return null;
     const m = this.make(def); m.setPos(x, y, z); m.setRot(yRot);
     // (the kinds that are no AgeableMob, or that cannot be young like parrots, are always grown)
     if (baby && def.ageable !== false) m.age = -24000;
+    if (nbt) { m.readNbt(nbt); this.fromNbt?.(m, nbt); }
     // Mob.finalizeSpawn
-    def.equip?.(m);
+    def.equip?.(m, reason);
     def.finalize?.(m, this.biomeAt(Math.floor(x), Math.floor(y), Math.floor(z)), group);
     if (type !== 'pig' && type !== 'cow' && type !== 'chicken' && type !== 'sheep') { this.list.push(m); return m; }
     const climate = this.climate(Math.floor(x), Math.floor(y), Math.floor(z));
@@ -526,7 +545,8 @@ export class Mobs {
     for (const e of list) {
       const type = String(e.nbt?.id ?? '').replace('minecraft:', '');
       if (!this.defs[type]) { this.pendingStructure.push(e); continue; }
-      const m = this.spawn(type, e.x, e.y, e.z, (e.nbt.Age ?? 0) < 0, e.yaw);
+      // StructureTemplate.addEntitiesToWorld: the saved data, then Mob.finalizeSpawn with EntitySpawnReason.STRUCTURE
+      const m = this.spawn(type, e.x, e.y, e.z, (e.nbt.Age ?? 0) < 0, e.yaw, undefined, 'structure', e.nbt);
       if (m) {
         if (e.nbt.PersistenceRequired) m.data.persistent = true;
         // the variant a structure gives it (the black cat of a swamp hut)
@@ -534,7 +554,6 @@ export class Mobs {
         // Villager.readAdditionalSaveData: the profession and level of the template (the type comes from the biome in finalizeSpawn)
         const vd = e.nbt.VillagerData;
         if (m instanceof Villager && vd) { const p = String(vd.profession ?? 'minecraft:none').replace('minecraft:', ''); m.setProfession(p); m.data.vlevel = vd.level ?? 1; }
-        this.fromNbt?.(m, e.nbt);
       }
     }
   }
@@ -560,11 +579,21 @@ export class Mobs {
       for (let i = 0; i < count; i++) {
         let success = false;
         for (let attempts = 0; !success && attempts < 4; attempts++) {
-          // getTopNonCollidingPos with the ON_GROUND placement (on top of the trees for the kinds that use MOTION_BLOCKING)
+          // getTopNonCollidingPos (on top of the trees for the kinds that use MOTION_BLOCKING); under a ceiling, the first
+          // block under the first gap below the roof
           let y = md?.heightmap ? this.heightMotionBlocking(x, z) : this.heightNoLeaves(x, z);
-          if (info.flags[w.getState(x, y - 1, z)] & F.PATH_LAND) y--;
-          const below = w.getState(x, y - 1, z);
-          const ok = this.validSpawnOn(md, below) && this.emptySpawnBlock(w.getState(x, y, z)) && this.emptySpawnBlock(w.getState(x, y + 1, z));
+          if (g.dimType()?.has_ceiling) {
+            do y--; while (y > w.minY && !(info.flags[w.getState(x, y, z)] & F.AIR));
+            do y--; while ((info.flags[w.getState(x, y, z)] & F.AIR) && y > w.minY);
+          }
+          let ok: boolean;
+          // SpawnPlacementTypes.IN_LAVA (striders), else ON_GROUND with its adjustSpawnPosition
+          if (md?.placement === 'lava') ok = (info.fluid[w.getState(x, y, z)] & 3) === 2;
+          else {
+            if (info.flags[w.getState(x, y - 1, z)] & F.PATH_LAND) y--;
+            const below = w.getState(x, y - 1, z);
+            ok = this.validSpawnOn(md, below) && this.emptySpawnBlock(w.getState(x, y, z)) && this.emptySpawnBlock(w.getState(x, y + 1, z));
+          }
           if (ok) {
             const fx = Math.min(Math.max(x, xo + width), xo + 16 - width), fz = Math.min(Math.max(z, zo + width), zo + 16 - width), hw = width / 2;
             const box = [fx - hw, y, fz - hw, fx + hw, y + height, fz + hw];
@@ -589,7 +618,7 @@ export class Mobs {
     pl.x = p.x; pl.y = p.y; pl.z = p.z; pl.eyeY = p.y + p.eyeHeight; pl.yaw = p.yaw; pl.pitch = p.pitch; pl.alive = !sv.dead; pl.creative = sv.invulnerable;
     pl.lastHurtBy = sv.lastHurtBy && (sv.lastHurtBy as Mob).alive ? (sv.lastHurtBy as Mob) : null; pl.lastHurtByStamp = sv.lastHurtByStamp;
     pl.lastHurt = sv.lastHurtMob && (sv.lastHurtMob as Mob).alive ? (sv.lastHurtMob as Mob) : null; pl.lastHurtStamp = sv.lastHurtMobStamp;
-    pl.held = sv.inv.held?.id ?? null; pl.offhand = sv.inv.items[40]?.id ?? null; pl.head = sv.inv.items[39]?.id ?? null; pl.sneaking = p.crouching; pl.height = p.height; pl.moveX = p.xxa; pl.moveZ = p.zza; pl.sleeping = g.sleep.sleeping; pl.sleepTimer = g.sleep.counter; pl.flying = p.flying; pl.inWater = p.inWater;
+    pl.held = sv.inv.held?.id ?? null; pl.offhand = sv.inv.items[40]?.id ?? null; pl.head = sv.inv.items[39]?.id ?? null; for (let i = 0; i < 4; i++) pl.armor[i] = sv.inv.items[36 + i]?.id ?? null; pl.motion[0] = p.x - p.ox; pl.motion[1] = p.y - p.oy; pl.motion[2] = p.z - p.oz; pl.sneaking = p.crouching; pl.height = p.height; pl.moveX = p.xxa; pl.moveZ = p.zza; pl.sleeping = g.sleep.sleeping; pl.sleepTimer = g.sleep.counter; pl.flying = p.flying; pl.inWater = p.inWater;
     // (a sleeping player's box is 0.2 by 0.2: LivingEntity.SLEEPING_DIMENSIONS, so a cat can lie on the bed with it)
     this.shoulderTick();
     // the custom spawners of the overworld (WanderingTraderSpawner, PhantomSpawner) run only there
@@ -604,7 +633,7 @@ export class Mobs {
       if (m.leash || m.data.leash !== undefined) this.leashTick(m);
       m.tick();
       // Entity.positionRider: the player on it goes along
-      if (p.vehicle === m && !m.removed) g.mounts.positionRider(m as Horse);
+      if (p.vehicle === m && !m.removed) g.mounts.positionRider(m as Horse | SteerableMob);
       // Entity.applyEffectsFromBlocks: the blocks a mob stands in hear about it (pressure plates)
       if (!m.removed) { g.touchBox(m.box()); if (m.onGround) g.sim.redstone.touchOre(Math.floor(m.x), Math.floor(m.y - 0.2), Math.floor(m.z)); }
       // Entity.push between the player and a mob it touches
@@ -754,7 +783,7 @@ export class Mobs {
   /** Mob.checkSpawnObstruction: liquid in the box (but for water mobs), or a living thing in the way (Level.isUnobstructed) */
   obstructed(md: MobDef, box: number[]): boolean {
     const w = this.game.world, info = this.game.info;
-    if (md.placement !== 'water') for (let bx = Math.floor(box[0]); bx <= Math.floor(box[3]); bx++) for (let by = Math.floor(box[1]); by <= Math.floor(box[4]); by++) for (let bz = Math.floor(box[2]); bz <= Math.floor(box[5]); bz++) if (info.fluid[w.getState(bx, by, bz)] & 3) return true;
+    if (md.placement !== 'water' && md.placement !== 'lava') for (let bx = Math.floor(box[0]); bx <= Math.floor(box[3]); bx++) for (let by = Math.floor(box[1]); by <= Math.floor(box[4]); by++) for (let bz = Math.floor(box[2]); bz <= Math.floor(box[5]); bz++) if (info.fluid[w.getState(bx, by, bz)] & 3) return true;
     for (const o of this.list) { if (!o.alive) continue; const ob = o.box(); if (box[0] < ob[3] && box[3] > ob[0] && box[1] < ob[4] && box[4] > ob[1] && box[2] < ob[5] && box[5] > ob[2]) return true; }
     return false;
   }
@@ -769,12 +798,24 @@ export class Mobs {
     if (md.type === 'blaze' || md.type === 'slime' || md.type === 'magma_cube' || md.type === 'endermite') return true;
     return this.darkEnough(x, y, z);
   }
+  /** PiglinAi.angerNearbyPiglins: the idle piglins within sixteen blocks of the player (that see the player, when that matters) turn on the player */
+  angerPiglins(onlyIfSeen: boolean) {
+    const pb = this.game.player.box();
+    for (const m of this.list) {
+      if (!(m instanceof Piglin) || m.brute || !m.alive) continue;
+      const b = m.box();
+      if (b[3] < pb[0] - 16 || b[0] > pb[3] + 16 || b[4] < pb[1] - 16 || b[1] > pb[4] + 16 || b[5] < pb[2] - 16 || b[2] > pb[5] + 16) continue;
+      m.angerAt(this.player, onlyIfSeen);
+    }
+  }
   /** a mob of a kind that is only drawn (the one inside a spawner): not in the world */
   display(type: string): Mob | null { const def = this.defs[type]; if (!def) return null; const m = this.make(def); m.setPos(0, 0, 0); return m; }
   /** SpawnPlacementTypes.ON_GROUND, IN_WATER and NO_RESTRICTIONS */
   private placementOk(md: MobDef, x: number, y: number, z: number): boolean {
     const w = this.game.world, info = this.game.info, pl = md.placement ?? 'ground';
     if (pl === 'any') return true;
+    // SpawnPlacementTypes.IN_LAVA
+    if (pl === 'lava') return (info.fluid[w.getState(x, y, z)] & 3) === 2;
     if (pl === 'water') return (info.fluid[w.getState(x, y, z)] & 3) === 1 && !(info.flags[w.getState(x, y + 1, z)] & F.CONDUCTOR);
     const below = w.getState(x, y - 1, z);
     return this.validSpawnOn(md, below) && this.emptySpawnBlock(w.getState(x, y, z)) && this.emptySpawnBlock(w.getState(x, y + 1, z));
@@ -1099,6 +1140,25 @@ export class Mobs {
     if (m instanceof Horse && held?.id === 'shears' && !g.input.shift) {
       const st = m.shearEquipment();
       if (st) { sv.entities.spawn(m.x, m.y + (m.def.seat ?? 0), m.z, st); if (!sv.creative) sv.damageHeld(1); return true; }
+    }
+    // Mob.attemptToShearEquipment: shears take a pig's or strider's saddle off
+    if (m instanceof SteerableMob && held?.id === 'shears' && m.saddled && !g.input.shift) {
+      const st = m.data.saddle; m.data.saddle = undefined;
+      sv.entities.spawn(m.x, m.y + 1, m.z, st); m.playSound('item.saddle.unequip', 1, 1);
+      if (!sv.creative) sv.damageHeld(1);
+      return true;
+    }
+    // Pig.mobInteract and Strider.mobInteract: a saddled one is ridden (not with its food in hand, not while sneaking); its
+    // food breeds it as for any animal (a strider eats it with a sound of its own); a saddle goes onto a grown one
+    if (m instanceof SteerableMob) {
+      const food = !!held && this.world.inTag(held.id, m.def.food);
+      if (!food && m.saddled && !m.ridden && !g.input.shift) return g.mounts.ride(m);
+      if (m.interact(held?.id ?? null)) {
+        if (food && m.def.type === 'strider') m.playSound('entity.strider.eat', 1, 1 + (m.rnd.float() - m.rnd.float()) * 0.2);
+        if (!sv.creative) sv.consumeHeld();
+        return true;
+      }
+      if (held?.id === 'saddle' && m.canSaddle()) { m.putSaddle(held); if (!sv.creative) sv.consumeHeld(); return true; }
     }
     // Wolf.mobInteract: taming, feeding, collars, sitting down
     if (m instanceof Wolf) { const r = m.interactWith(held?.id ?? null); if (r) { if (r === 'used' && !sv.creative) sv.consumeHeld(); return true; } }

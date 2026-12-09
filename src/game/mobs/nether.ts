@@ -305,7 +305,7 @@ export function netherMobs(base: Record<string, MobDef>, slimeDef: MobDef, h: Ne
       goals: (m) => { slimeDef.goals(m); m.targets.add(3, new NearestMobTargetGoal(m, (o) => o.def.type === 'iron_golem', true)); },
     },
     ghast: {
-      type: 'ghast', width: 4, height: 4, eye: 2.6, babyWidth: 4, babyHeight: 4, babyEye: 2.6, maxHealth: 10, speed: 0.7, flyingSpeed: 0.06, monster: true, fireImmune: true, fallImmune: true,
+      type: 'ghast', width: 4, height: 4, eye: 2.6, babyWidth: 4, babyHeight: 4, babyEye: 2.6, maxHealth: 10, speed: 0.7, flyingSpeed: 0.06, monster: true, fireImmune: true, fallImmune: true, ambientInterval: 80,
       followRange: 100, xp: 5, shadow: 1.5, soundVolume: 5, ageable: false, maxCluster: 1, food: '', create: (w, d) => new Ghast(w, d),
       sounds: { ambient: 'entity.ghast.ambient', hurt: 'entity.ghast.hurt', death: 'entity.ghast.death', step: '' },
       // Ghast.checkGhastSpawnRules: one try in twenty
@@ -316,7 +316,7 @@ export function netherMobs(base: Record<string, MobDef>, slimeDef: MobDef, h: Ne
       },
     },
     blaze: {
-      type: 'blaze', width: 0.6, height: 1.8, eye: 1.8 * 0.85, babyWidth: 0.6, babyHeight: 1.8, babyEye: 1.53, maxHealth: 20, speed: f(0.23), monster: true, fireImmune: true,
+      type: 'blaze', width: 0.6, height: 1.8, eye: 1.8 * 0.85, babyWidth: 0.6, babyHeight: 1.8, babyEye: 1.53, maxHealth: 20, speed: f(0.23), monster: true, fireImmune: true, ambientInterval: 80,
       attackDamage: 6, followRange: 48, xp: 10, shadow: 0.5, bright: true, fullBright: true, waterSensitive: true, ageable: false, food: '', create: (w, d) => new Blaze(w, d),
       sounds: { ambient: 'entity.blaze.ambient', hurt: 'entity.blaze.hurt', death: 'entity.blaze.death', step: '' },
       // Monster.checkAnyLightMonsterSpawnRules: no need for the dark
