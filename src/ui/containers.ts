@@ -9,6 +9,8 @@ import type { Mob } from '../game/mobs/entity';
 import type { AnvilMenu, GrindstoneMenu } from '../game/anvilmenu';
 import type { SmithingMenu, StonecutterMenu } from '../game/smithing';
 import type { MerchantMenu } from '../game/merchant';
+import type { BeaconMenu } from '../game/beaconmenu';
+import { BEACON_EFFECTS } from '../game/blockentity';
 import { costA } from '../game/trading';
 import { LEVEL_XP } from '../game/mobs/villager';
 import { LegacyRandom } from '../gen/random';
@@ -465,6 +467,83 @@ export class EnchantmentScreen extends ContainerScreen {
       g.tooltip(lines, mx, my);
       break;
     }
+  }
+}
+/** a button of the beacon screen: a power (of a tier, primary or not), the second level of the primary, done or cancel */
+interface BeaconButton { x: number; y: number; kind: 'power' | 'upgrade' | 'confirm' | 'cancel'; effect: string; primary: boolean; tier: number }
+/**
+ * BeaconScreen: the primary powers of the first three tiers, the secondary of the fourth (regeneration, or the primary at
+ * level II), the payment slot with the items it takes, and done and cancel
+ */
+export class BeaconScreen extends ContainerScreen {
+  private primary: string | null; private secondary: string | null;
+  constructor(game: Game, menu: BeaconMenu) {
+    super(game, menu);
+    this.texture = 'beacon'; this.imageWidth = 230; this.imageHeight = 219;
+    this.primary = menu.acc.primary(); this.secondary = menu.acc.secondary();
+  }
+  private get m() { return this.menu as BeaconMenu; }
+  /** BeaconScreen.init: the buttons where the game puts them */
+  private buttons(): BeaconButton[] {
+    const l = this.left, t = this.top, out: BeaconButton[] = [];
+    for (let tier = 0; tier <= 2; tier++) {
+      const n = BEACON_EFFECTS[tier].length, total = n * 22 + (n - 1) * 2;
+      for (let c = 0; c < n; c++) out.push({ x: l + 76 + c * 24 - Math.trunc(total / 2), y: t + 22 + tier * 25, kind: 'power', effect: BEACON_EFFECTS[tier][c], primary: true, tier });
+    }
+    const n = BEACON_EFFECTS[3].length + 1, total = n * 22 + (n - 1) * 2;
+    for (let c = 0; c < n - 1; c++) out.push({ x: l + 167 + c * 24 - Math.trunc(total / 2), y: t + 47, kind: 'power', effect: BEACON_EFFECTS[3][c], primary: false, tier: 3 });
+    out.push({ x: l + 167 + (n - 1) * 24 - Math.trunc(total / 2), y: t + 47, kind: 'upgrade', effect: this.primary ?? '', primary: false, tier: 3 });
+    out.push({ x: l + 164, y: t + 107, kind: 'confirm', effect: '', primary: false, tier: 0 });
+    out.push({ x: l + 190, y: t + 107, kind: 'cancel', effect: '', primary: false, tier: 0 });
+    return out;
+  }
+  /** updateStatus: a power of a tier the pyramid reaches; the upgrade only once there is a primary; done needs a payment */
+  private state(b: BeaconButton): { visible: boolean; active: boolean; selected: boolean } {
+    const levels = this.m.levels;
+    if (b.kind === 'confirm') return { visible: true, active: this.m.hasPayment() && !!this.primary, selected: false };
+    if (b.kind === 'cancel') return { visible: true, active: true, selected: false };
+    if (b.kind === 'upgrade' && !this.primary) return { visible: false, active: false, selected: false };
+    return { visible: true, active: b.tier < levels, selected: b.effect === (b.primary ? this.primary : this.secondary) };
+  }
+  private at(mx: number, my: number): BeaconButton | null { for (const b of this.buttons()) if (mx >= b.x && my >= b.y && mx < b.x + 22 && my < b.y + 22 && this.state(b).visible) return b; return null; }
+  protected renderBg(g: Gfx, mx = 0, my = 0) {
+    super.renderBg(g);
+    const l = this.left, t = this.top, hud = this.game.hud;
+    for (const [id, x] of [['netherite_ingot', 20], ['emerald', 41], ['diamond', 63], ['gold_ingot', 86], ['iron_ingot', 108]] as [string, number][]) hud.stack(g, { id, count: 1 }, l + x, t + 109);
+    const hover = this.at(mx, my);
+    for (const b of this.buttons()) {
+      const st = this.state(b); if (!st.visible) continue;
+      g.sprite(!st.active ? 'container/beacon/button_disabled' : st.selected ? 'container/beacon/button_selected' : b === hover ? 'container/beacon/button_highlighted' : 'container/beacon/button', b.x, b.y, 22, 22);
+      const icon = b.kind === 'confirm' ? 'container/beacon/confirm' : b.kind === 'cancel' ? 'container/beacon/cancel' : 'mob_effect/' + b.effect;
+      g.sprite(icon, b.x + 2, b.y + 2, 18, 18);
+      if (b === hover && st.active) g.requestCursor('pointer');
+    }
+  }
+  /** BeaconScreen.extractLabels: the two headings only */
+  protected renderLabels(g: Gfx) {
+    const a = this.game.uiAssets;
+    g.centered(a.tr('block.minecraft.beacon.primary'), this.left + 62, this.top + 10, 0xe0e0e0);
+    g.centered(a.tr('block.minecraft.beacon.secondary'), this.left + 169, this.top + 10, 0xe0e0e0);
+  }
+  renderOver(g: Gfx, mx: number, my: number, now: number) {
+    super.renderOver(g, mx, my, now);
+    const b = this.at(mx, my), a = this.game.uiAssets; if (!b) return;
+    g.tooltip([b.kind === 'confirm' ? a.tr('gui.done') : b.kind === 'cancel' ? a.tr('gui.cancel') : a.tr('effect.minecraft.' + b.effect) + (b.kind === 'upgrade' ? ' II' : '')], mx, my);
+  }
+  mouseDown(mx: number, my: number, button: number, dbl = false): boolean {
+    const b = button === LEFT ? this.at(mx, my) : null;
+    if (b && this.state(b).active && !this.game.survival.spectator) {
+      uiSound.click();
+      if (b.kind === 'cancel') this.ui.close();
+      // BeaconConfirmButton: ServerboundSetBeaconPacket, then the menu closes
+      else if (b.kind === 'confirm') { this.m.updateEffects(this.primary, this.secondary); this.ui.close(); }
+      else if (!this.state(b).selected) {
+        if (b.primary) { this.primary = b.effect; if (this.secondary !== b.effect) this.secondary = null; }
+        else this.secondary = b.effect;
+      }
+      return true;
+    }
+    return super.mouseDown(mx, my, button, dbl);
   }
 }
 /** AnvilScreen: the name field, the cost of the work (red when too dear), the cross when nothing can come of the two items */

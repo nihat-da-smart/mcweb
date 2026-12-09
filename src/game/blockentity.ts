@@ -2,6 +2,7 @@
 import type { Game } from '../engine/game';
 import type { ItemStack } from './items';
 import { Spawners, type SpawnerData } from './spawner';
+import { DYE } from '../engine/special';
 
 export interface BlockEntity {
   type: string; x: number; y: number; z: number;
@@ -22,13 +23,27 @@ export interface BlockEntity {
   exit?: number[]; exact?: boolean;
   /** end gateway: its age in ticks (the beam of the first ten seconds); its `cooldown` after a trip is two seconds of beam */
   age?: number;
+  /** beacon (BeaconBlockEntity): the levels of its pyramid, the powers chosen, the beam's sections (colour and height pairs),
+   * the sections being measured and the height measured up to */
+  levels?: number; primary?: string | null; secondary?: string | null; beam?: number[]; checking?: number[]; lastCheckY?: number;
+}
+/** BeaconBlockEntity.BEACON_EFFECTS: the powers by the level they need */
+export const BEACON_EFFECTS = [['speed', 'haste'], ['resistance', 'jump_boost'], ['strength'], ['regeneration']];
+/** BeaconBlockEntity.validateEffects: the secondary power only with four levels, each within the pyramid's levels, the
+ * secondary being regeneration or the primary again */
+export function validBeaconEffects(primary: string | null, secondary: string | null, levels: number): boolean {
+  if (secondary && levels < 4) return false;
+  const need = (e: string | null) => { if (!e) return 0; const i = BEACON_EFFECTS.findIndex((l) => l.includes(e)); return i < 0 ? Infinity : i + 1; };
+  const pl = need(primary), sl = need(secondary);
+  if (pl > levels || sl > levels) return false;
+  return pl >= 4 ? false : sl === 0 || sl >= 4 || primary === secondary;
 }
 /** a brewing recipe (BrewingRecipe): the bottle it takes (with its potion), the reagent, what it turns the bottle into */
 interface Brew { input: string; potions: string[] | null; reagent: string; out: ItemStack }
 const short = (id: string) => (id.startsWith('minecraft:') ? id.slice(10) : id);
 const key = (x: number, y: number, z: number) => x + ',' + y + ',' + z;
 /** block class to block entity type and slot count */
-const KINDS: [string, string, number][] = [['EndGatewayBlock', 'gateway', 0], ['BrewingStandBlock', 'brewing', 5], ['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3], ['DispenserBlock', 'dispenser', 9], ['HopperBlock', 'hopper', 5], ['DaylightDetectorBlock', 'daylight', 0], ['JukeboxBlock', 'jukebox', 1], ['SpawnerBlock', 'spawner', 0]];
+const KINDS: [string, string, number][] = [['BeaconBlock', 'beacon', 0], ['EndGatewayBlock', 'gateway', 0], ['BrewingStandBlock', 'brewing', 5], ['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3], ['DispenserBlock', 'dispenser', 9], ['HopperBlock', 'hopper', 5], ['DaylightDetectorBlock', 'daylight', 0], ['JukeboxBlock', 'jukebox', 1], ['SpawnerBlock', 'spawner', 0]];
 
 export class BlockEntities {
   private map = new Map<string, BlockEntity>();
@@ -90,6 +105,8 @@ export class BlockEntities {
     const k = key(x, y, z), e = this.map.get(k); if (!e) return;
     if (e.lootTable) this.unpack(e);
     this.map.delete(k);
+    // BeaconBlockEntity.setRemoved
+    if (e.type === 'beacon') this.game.sounds.play('block.beacon.deactivate', 1, 1, [x + 0.5, y + 0.5, z + 0.5]);
     // JukeboxBlockEntity: the disc jumps out on top and the music stops (setRemoved)
     if (e.type === 'jukebox') { this.jukeboxPop(e); this.game.recordEvent(e.x, e.y, e.z, null); this.changedAt(x, z); return; }
     const g = this.game, ents = g.survival.entities, R = Math.random, tri = (mode: number, dev: number) => mode + dev * (R() - R());
@@ -108,7 +125,14 @@ export class BlockEntities {
   /** the spawners there are (drawn with their mob inside) */
   *spawnerList(): Iterable<BlockEntity> { for (const e of this.map.values()) if (e.type === 'spawner') yield e; }
   *gateways(): Iterable<BlockEntity> { for (const e of this.map.values()) if (e.type === 'gateway') yield e; }
-  restore(list: unknown) { if (Array.isArray(list)) for (const e of list) if (e && typeof e.type === 'string') this.map.set(key(e.x, e.y, e.z), e as BlockEntity); }
+  *beacons(): Iterable<BlockEntity> { for (const e of this.map.values()) if (e.type === 'beacon') yield e; }
+  restore(list: unknown) {
+    if (Array.isArray(list)) for (const e of list) if (e && typeof e.type === 'string') {
+      // BeaconBlockEntity.loadAdditional: the powers only; the pyramid and the beam are measured again
+      if (e.type === 'beacon') { e.levels = 0; delete e.beam; delete e.checking; delete e.lastCheckY; }
+      this.map.set(key(e.x, e.y, e.z), e as BlockEntity);
+    }
+  }
   dropChunk(cx: number, cz: number) { for (const [k, e] of this.map) if (e.x >> 4 === cx && e.z >> 4 === cz) { if (e.song) this.game.recordEvent(e.x, e.y, e.z, null); this.map.delete(k); } }
   clear() { this.map.clear(); }
 
@@ -322,6 +346,61 @@ export class BlockEntities {
     if (shown !== state) g.sim.setBlock(e.x, e.y, e.z, shown, 2);
     if (changed) this.changed(e);
   }
+  /**
+   * BeaconBlockEntity.tick: ten blocks a tick, the beam is measured up to the surface (coloured by stained glass, stopped
+   * by what blocks light, bedrock aside); every four seconds the pyramid is counted, and the powers go to the players near
+   */
+  private tickBeacon(e: BlockEntity) {
+    const g = this.game, w = g.world, b = g.blocks, x = e.x, y = e.y, z = e.z;
+    let cy: number;
+    if ((e.lastCheckY ?? 0) < y) { cy = y; e.checking = []; e.lastCheckY = y - 1; } else cy = e.lastCheckY! + 1;
+    const ch = (e.checking ??= []);
+    const top = w.topY(x, z) + 1;
+    for (let i = 0; i < 10 && cy <= top; i++) {
+      const st = w.getState(x, cy, z), n = b.name(st), dye = n === 'beacon' ? 'white' : (n.match(/^(\w+?)_stained_glass(_pane)?$/)?.[1] ?? null), color = dye ? DYE[dye] ?? -1 : -1;
+      if (color >= 0) {
+        if (ch.length <= 2) ch.push(color, 1);
+        else if (ch[ch.length - 2] === color) ch[ch.length - 1]++;
+        else { const a = ch[ch.length - 2], avg = (s: number) => (((a >> s) & 255) + ((color >> s) & 255)) >> 1; ch.push((avg(16) << 16) | (avg(8) << 8) | avg(0), 1); }
+      } else {
+        if (!ch.length || (g.info.opacity[st] >= 15 && n !== 'bedrock')) { ch.length = 0; e.lastCheckY = top; break; }
+        ch[ch.length - 1]++;
+      }
+      cy++; e.lastCheckY!++;
+    }
+    const before = e.levels ?? 0, beam = e.beam ?? [];
+    if (g.sim.gameTime % 80 === 0) {
+      if (beam.length) e.levels = this.beaconBase(x, y, z);
+      if ((e.levels ?? 0) > 0 && beam.length) { this.beaconEffects(e); g.sounds.play('block.beacon.ambient', 1, 1, [x + 0.5, y + 0.5, z + 0.5]); }
+    }
+    if ((e.lastCheckY ?? 0) >= top) {
+      e.lastCheckY = w.minY - 1;
+      e.beam = ch.slice(); e.checking = [];
+      const now = (e.levels ?? 0) > 0;
+      if (before <= 0 && now) g.sounds.play('block.beacon.activate', 1, 1, [x + 0.5, y + 0.5, z + 0.5]);
+      else if (before > 0 && !now) g.sounds.play('block.beacon.deactivate', 1, 1, [x + 0.5, y + 0.5, z + 0.5]);
+    }
+  }
+  /** BeaconBlockEntity.updateBase: the full layers of beacon base blocks under it, up to four */
+  private beaconBase(x: number, y: number, z: number): number {
+    const g = this.game, base = (this.beaconBaseSet ??= g.blocks.stateSet(g.worldgen.blockTags['minecraft:beacon_base_blocks'] ?? []));
+    let levels = 0;
+    for (let step = 1; step <= 4; levels = step++) {
+      const ly = y - step; if (ly < g.world.minY) break;
+      for (let lx = x - step; lx <= x + step; lx++) for (let lz = z - step; lz <= z + step; lz++) if (!base[g.world.getState(lx, ly, lz)]) return levels;
+    }
+    return levels;
+  }
+  private beaconBaseSet: Uint8Array | null = null;
+  /** BeaconBlockEntity.applyEffects: the players within ten blocks a level (and any height above) get its powers for a while */
+  private beaconEffects(e: BlockEntity) {
+    const g = this.game, sv = g.survival, lv = e.levels ?? 0, prim = e.primary ?? null, sec = e.secondary ?? null;
+    if (!prim || sv.dead || sv.spectator) return;
+    const r = lv * 10 + 10, dur = (9 + lv * 2) * 20, amp = lv >= 4 && prim === sec ? 1 : 0, pb = g.player.box();
+    if (!(pb[3] > e.x - r && pb[0] < e.x + 1 + r && pb[5] > e.z - r && pb[2] < e.z + 1 + r && pb[4] > e.y - r && pb[1] < e.y + 1 + r + (g.world.buildTop - g.world.minY))) return;
+    sv.effects.add({ id: prim, amp, dur, ambient: true, particles: true, icon: true });
+    if (lv >= 4 && prim !== sec && sec) sv.effects.add({ id: sec, amp: 0, dur, ambient: true, particles: true, icon: true });
+  }
   tick() {
     const g = this.game, transfer = g.survival.transfer;
     for (const e of this.map.values()) {
@@ -330,6 +409,7 @@ export class BlockEntities {
       else if (e.type === 'hopper') transfer.tickHopper(e);
       else if (e.type === 'jukebox') { if (e.song) this.tickJukebox(e); }
       else if (e.type === 'spawner') this.game.spawners.tick(e);
+      else if (e.type === 'beacon') this.tickBeacon(e);
       // TheEndGatewayBlockEntity.portalTick: it ages, its cooldown runs out, and every two minutes it flashes anyway
       else if (e.type === 'gateway') { const cool = (e.cooldown ?? 0) > 0; e.age = (e.age ?? 0) + 1; if (cool) e.cooldown!--; else if (e.age % 2400 === 0) e.cooldown = 40; }
       // DaylightDetectorBlock.tickEntity: a look at the sky once a second

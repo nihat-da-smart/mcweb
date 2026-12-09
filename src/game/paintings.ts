@@ -114,7 +114,8 @@ export class Paintings {
   draw(cx: number, cy: number, cz: number) {
     const g = this.g, P = this.pose;
     for (const p of this.list) {
-      if (p.removed) continue;
+      // (the chunk it hangs in is not there to see)
+      if (p.removed || !g.world.isLoaded(p.x, p.z)) continue;
       const [ex, ey, ez] = this.center(p);
       if ((ex - cx) ** 2 + (ey - cy) ** 2 + (ez - cz) ** 2 > 128 * 128) continue;
       const v = this.v(p), w = v.w, h = v.h, ox = -w / 2, oy = -h / 2, E = 0.03125;

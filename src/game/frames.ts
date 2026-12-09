@@ -162,7 +162,8 @@ export class Frames {
   draw(cx: number, cy: number, cz: number) {
     const g = this.g, P = this.pose, out = g.effects.solid;
     for (const f of this.list) {
-      if (f.removed) continue;
+      // (the chunk it hangs in is not there to see)
+      if (f.removed || !g.world.isLoaded(f.x, f.z)) continue;
       const x = f.x + 0.5 - cx, y = f.y + 0.5 - cy, z = f.z + 0.5 - cz;
       if (x * x + y * y + z * z > 128 * 128) continue;
       const l = g.world.getLight(f.x, f.y, f.z), light = l < 0 ? 0xf0 : f.glow ? (l & 0xf0) | Math.max(5, l & 15) : l;

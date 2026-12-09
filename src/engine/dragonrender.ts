@@ -164,14 +164,30 @@ export class DragonRenderer {
    * cooling down after a trip (purple, fifty blocks), a beam grows and shrinks through it, an inner one that turns and a
    * faint wider glow. (x, y, z): the block's corner relative to the camera
    */
+  /** TheEndGatewayRenderer: magenta while it opens (as high as the world), purple for the two seconds after a trip */
   drawGatewayBeam(out: EntityBatches, x: number, y: number, z: number, age: number, cooldown: number, pt: number, gameTime: number, maxY: number) {
     const spawning = age < 200;
     let s = spawning ? Math.min(Math.max((age + pt) / 200, 0), 1) : 1 - Math.min(Math.max((cooldown - pt) / 40, 0), 1);
     s = Math.fround(Math.sin(s * Math.PI));
     const h = Math.floor(s * (spawning ? maxY : 50)); if (h <= 0) return;
-    const color = spawning ? 0xc74ebd : 0x8932b8, t = (((gameTime % 40) + 40) % 40) + pt, start = -h, height = h * 2, end = start + height;
-    const P = this.P, lw = lightWord(255), abgr = (a: number) => ((a << 24) | ((color & 255) << 16) | (color & 0xff00) | ((color >> 16) & 255)) >>> 0;
+    const t = (((gameTime % 40) + 40) % 40) + pt;
+    this.lightBeam(out, '~end_portal/end_gateway_beam', x, y, z, s, t, -h, h * 2, spawning ? 0xc74ebd : 0x8932b8, 0.15, 0.175);
+  }
+  /** BeaconRenderer.submit: a section of beam per colour from the block up, the last one to the top of the sky */
+  drawBeaconBeam(out: EntityBatches, x: number, y: number, z: number, sections: number[], pt: number, gameTime: number, camDist: number) {
+    const t = (((gameTime % 40) + 40) % 40) + pt, sc = Math.max(1, camDist / 96);
+    let start = 0;
+    for (let i = 0; i < sections.length; i += 2) {
+      const last = i === sections.length - 2, h = last ? 2048 : sections[i + 1];
+      this.lightBeam(out, '~beacon/beacon_beam', x, y, z, 1, t, start, h, sections[i], 0.2 * sc, 0.25 * sc);
+      start += sections[i + 1];
+    }
+  }
+  /** BeaconRenderer.submitBeaconBeam: a turning square core and a still, faint glow around it, the texture scrolling up */
+  private lightBeam(out: EntityBatches, tex: string, x: number, y: number, z: number, scale: number, t: number, start: number, height: number, color: number, r1: number, r2: number) {
+    const end = start + height, P = this.P, lw = lightWord(255), abgr = (a: number) => ((a << 24) | ((color & 255) << 16) | (color & 0xff00) | ((color >> 16) & 255)) >>> 0;
     const scroll = height < 0 ? t : -t, off = Math.fround(Math.fround(scroll * 0.2) - Math.floor(scroll * 0.1)), voff = off - Math.floor(off);
+    const lo = Math.min(start, end), hi = Math.max(start, end);
     P.reset(); P.translate(x + 0.5, y, z + 0.5);
     // the four sides of a beam, each only from the side it faces (the pipelines cull)
     const part = (b: DynBatch, col: number, c: number[], v1: number, v2: number) => {
@@ -182,18 +198,18 @@ export class DragonRenderer {
         const mx = (X(ax, az) + X(bx, bz)) / 2, mz = (Z(ax, az) + Z(bx, bz)) / 2, nx = Z(bx, bz) - Z(ax, az), nz = -(X(bx, bz) - X(ax, az));
         if (nx * mx + nz * mz > 0) continue;
         // in pieces of eight blocks: the fog is worked out at the corners (the game's beam shader does it for every pixel)
-        for (let y0 = start; y0 < end; y0 += 8) {
-          const y1 = Math.min(y0 + 8, end), w0 = v2 + ((v1 - v2) * (y0 - start)) / (end - start), w1 = v2 + ((v1 - v2) * (y1 - start)) / (end - start);
+        for (let y0 = lo; y0 < hi; y0 += 8) {
+          const y1 = Math.min(y0 + 8, hi), w0 = v2 + ((v1 - v2) * (y0 - start)) / (end - start), w1 = v2 + ((v1 - v2) * (y1 - start)) / (end - start);
           const q = [[ax, y1, az, 1, w1], [ax, y0, az, 1, w0], [bx, y0, bz, 0, w0], [bx, y1, bz, 0, w1]];
           for (const k of QUAD) this.put(b, q[k][0], q[k][1], q[k][2], q[k][3], q[k][4], col, lw);
         }
       }
     };
-    const r1 = 0.15, r2 = 0.175, v2 = -1 + voff;
+    const v2 = -1 + voff;
     P.push(); P.rotate(1, t * 2.25 - 45);
-    part(out.get('~end_portal/end_gateway_beam', NO_CULL), abgr(255), [0, r1, r1, 0, -r1, 0, 0, -r1], height * s * (0.5 / r1) + v2, v2);
+    part(out.get(tex, NO_CULL), abgr(255), [0, r1, r1, 0, -r1, 0, 0, -r1], height * scale * (0.5 / r1) + v2, v2);
     P.pop();
-    part(out.get('~end_portal/end_gateway_beam', DECAL), abgr(32), [-r2, -r2, r2, -r2, -r2, r2, r2, r2], height * s + v2, v2);
+    part(out.get(tex, DECAL), abgr(32), [-r2, -r2, r2, -r2, -r2, r2, r2, r2], height * scale + v2, v2);
   }
 
   /** DragonFireballRenderer: a quad of two blocks turned to the camera, at full block light */

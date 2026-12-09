@@ -43,7 +43,8 @@ import { Hud } from '../ui/hud';
 import { TitleScreen, PauseScreen, LoadingScreen, DeathScreen, WinScreen } from '../ui/screens';
 import { CreativeScreen } from '../ui/creative';
 import { ChatScreen } from '../ui/chatscreen';
-import { InventoryScreen, CraftingScreen, ChestScreen, FurnaceScreen, DispenserScreen, HopperScreen, EnchantmentScreen, AnvilScreen, MerchantScreen, GrindstoneScreen, BrewingStandScreen, SmithingScreen, StonecutterScreen } from '../ui/containers';
+import { InventoryScreen, CraftingScreen, ChestScreen, FurnaceScreen, DispenserScreen, HopperScreen, EnchantmentScreen, AnvilScreen, MerchantScreen, GrindstoneScreen, BrewingStandScreen, SmithingScreen, StonecutterScreen, BeaconScreen } from '../ui/containers';
+import { BeaconMenu } from '../game/beaconmenu';
 import { ChestMenu, FurnaceMenu, DispenserMenu, HopperMenu, BrewingStandMenu } from '../game/menu';
 import type { Screen } from '../ui/ui';
 import { ModelSet, CULL, OV_WHITE } from './geom';
@@ -630,10 +631,10 @@ export class Game {
     const rules = new Rules(this.blocks, this.info, this.worldgen.blockTags, this.worldgen.fluidTags ?? {}), shapes = new ShapeUpdater(this.blocks, this.info, rules);
     // blocks whose block entity does something every tick: it is made with the block
     const hopper = new Uint8Array(this.info.count);
-    for (let i = 0; i < hopper.length; i++) { const n = this.blocks.name(i); if (this.info.isA(n, 'HopperBlock') || this.info.isA(n, 'DaylightDetectorBlock')) hopper[i] = 1; }
+    for (let i = 0; i < hopper.length; i++) { const n = this.blocks.name(i); if (this.info.isA(n, 'HopperBlock') || this.info.isA(n, 'DaylightDetectorBlock') || this.info.isA(n, 'BeaconBlock')) hopper[i] = 1; }
     const store: SimStore = {
       get: (x, y, z) => world.getState(x, y, z),
-      // (a hopper works from the moment it stands, a daylight detector too)
+      // (a hopper works from the moment it stands, a daylight detector and a beacon too)
       set: (x, y, z, s) => { const r = world.setState(x, y, z, s); if (r) { if (hopper[s] && this.survival.blockEntities) this.survival.blockEntities.ensure(x, y, z); this.pois?.changed(x, y, z, s); } return r; },
       loaded: (cx, cz) => { const c = world.get(cx, cz); return !!c && !!c.blocks && c.decoN === 9; },
       ticking: (cx, cz) => { const c = world.get(cx, cz); return !!c && c.live && c.stableN === 9; },
@@ -820,7 +821,7 @@ export class Game {
   /** BlockState.getMenuProvider: whether using the block opens a menu (a chest under a solid block stays shut) */
   hasMenu(state: number, x: number, y: number, z: number): boolean {
     const name = this.blocks.name(state), is = (c: string) => this.info.isA(name, c);
-    if (is('CraftingTableBlock') || is('AbstractFurnaceBlock') || is('BarrelBlock') || is('DispenserBlock') || is('HopperBlock') || is('EnchantingTableBlock') || is('AnvilBlock') || is('GrindstoneBlock') || is('BrewingStandBlock') || is('StonecutterBlock')) return true;
+    if (is('CraftingTableBlock') || is('AbstractFurnaceBlock') || is('BarrelBlock') || is('DispenserBlock') || is('HopperBlock') || is('EnchantingTableBlock') || is('AnvilBlock') || is('GrindstoneBlock') || is('BrewingStandBlock') || is('StonecutterBlock') || is('BeaconBlock')) return true;
     return (is('ChestBlock') || is('EnderChestBlock')) && !(this.info.flags[this.world.getState(x, y + 1, z)] & F.CONDUCTOR);
   }
   /** a block with a menu was used. `quiet`: by a spectator, for whom no lid opens and nothing sounds. */
@@ -927,6 +928,16 @@ export class Game {
         burnProgress: () => ((be.cookTotal ?? 0) !== 0 && (be.cook ?? 0) !== 0 ? Math.min(Math.max(be.cook! / be.cookTotal!, 0), 1) : 0), lit: () => (be.lit ?? 0) > 0,
       });
       screen = new FurnaceScreen(this, menu, a.tr('container.' + (name === 'blast_furnace' ? 'blast_furnace' : name === 'smoker' ? 'smoker' : 'furnace')), name === 'blast_furnace' || name === 'smoker' ? name : 'furnace', 'container/' + (name === 'blast_furnace' || name === 'smoker' ? name : 'furnace'));
+    }
+    else if (is('BeaconBlock')) {
+      const be = bes.ensure(x, y, z); if (!be) return;
+      const menu = new BeaconMenu(sv.host, {
+        levels: () => be.levels ?? 0, primary: () => be.primary ?? null, secondary: () => be.secondary ?? null,
+        isPayment: (id) => sv.items.inTag(id, 'beacon_payment_items'),
+        // the data of the menu set on the beacon: a beacon that shines sounds the choice
+        set: (p1, p2) => { if (be.beam?.length) this.sounds.play('block.beacon.power_select', 1, 1, [x + 0.5, y + 0.5, z + 0.5]); be.primary = p1; be.secondary = p2; bes.changed(be); },
+      });
+      screen = new BeaconScreen(this, menu);
     }
     else if (is('BrewingStandBlock')) {
       const be = bes.ensure(x, y, z); if (!be) return;
@@ -1531,6 +1542,11 @@ export class Game {
       if (hasModels) for (const e of sv.blockEntities.gateways()) {
         if (!((e.age ?? 0) < 200 || (e.cooldown ?? 0) > 0) || Math.abs(e.x - frame.x) > 256 || Math.abs(e.z - frame.z) > 256) continue;
         this.dragonRenderer.drawGatewayBeam(this.special.batches, e.x - frame.x, e.y - frame.y, e.z - frame.z, e.age ?? 0, e.cooldown ?? 0, pt, this.gameTime, w.buildTop);
+      }
+      // BeaconRenderer: the beam of a beacon on a pyramid (seen from up to 256 blocks off)
+      if (hasModels) for (const e of sv.blockEntities.beacons()) {
+        if (!(e.levels ?? 0) || !e.beam?.length || Math.abs(e.x - frame.x) > 256 || Math.abs(e.z - frame.z) > 256) continue;
+        this.dragonRenderer.drawBeaconBeam(this.special.batches, e.x - frame.x, e.y - frame.y, e.z - frame.z, e.beam, pt, this.gameTime, Math.hypot(e.x + 0.5 - frame.x, e.z + 0.5 - frame.z));
       }
       // SpawnerRenderer: the mob spinning inside each spawner
       if (hasModels) this.spawners.drawAll(frame.x, frame.y, frame.z, pt);

@@ -474,6 +474,10 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   reads how far the item is turned
 - paintings: the largest picture that fits where you put one up, over solid blocks; they drop when hit, when a block
   behind them goes or in a blast
+- beacons: on a pyramid of iron, gold, emerald, diamond or netherite blocks (one to four levels) a beacon shines its
+  beam into the sky, tinted by stained glass and panes above it, and every four seconds gives the players near (ten
+  blocks a level, any height) the power chosen in its menu for an ingot, an emerald or a diamond: speed or haste,
+  resistance or jump boost, strength, and with four levels regeneration or the primary power at level II
 
 ## Not there yet
 
