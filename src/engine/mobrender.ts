@@ -10,7 +10,7 @@ import type { Cart, Carts } from '../game/carts';
 import { lightWord } from './dynamic';
 import { ModelSet, ModelPart, EntityBatches, CULL, NO_CULL, DECAL, SHADOW, SWIRL, OV_NONE, OV_HURT, OV_WHITE, Sink } from './geom';
 import { F, StateInfo } from '../shared/stateinfo';
-import { Pose } from './pose';
+import { Pose, diffuse } from './pose';
 import { DYE } from './special';
 import * as anims from './mobanim';
 import { thirdPersonHandUse } from './spearanim';
@@ -116,6 +116,8 @@ export class MobRenderer {
     // VexRenderer.getTextureLocation: the angry look while it charges
     if (t === 'vex') return ['vex#main', m.data.charging ? 'illager/vex_charging' : 'illager/vex'];
     if (t === 'ravager') return ['ravager#main', 'illager/ravager'];
+    if (t === 'guardian') return ['guardian#main', 'guardian/guardian'];
+    if (t === 'elder_guardian') return ['elder_guardian#main', 'guardian/guardian_elder'];
     // WitherBossRenderer.getTextureLocation: while it swells, the blue texture, flickering in its last four seconds
     if (t === 'wither') { const inv = Math.floor((m.data.invul as number | undefined) ?? 0); return ['wither#main', inv > 0 && (inv > 80 || Math.floor(inv / 5) % 2 !== 1) ? 'wither/wither_invulnerable' : 'wither/wither']; }
     if (t === 'squid' || t === 'glow_squid') return baby ? [t + '_baby#main', `squid/${t}_baby`] : [t + '#main', 'squid/' + t];
@@ -564,6 +566,46 @@ export class MobRenderer {
       if (!m.baby && (jeb || name !== 'white')) part('sheep#wool_undercoat', 'sheep/sheep_wool_undercoat', wool);
       if (!m.data.sheared) part(m.baby ? 'sheep_baby#wool' : 'sheep#wool', m.baby ? 'sheep/sheep_wool_baby' : 'sheep/sheep_wool', wool);
     }
+    // GuardianRenderer.submit: the beam from its eye to the middle of its target
+    const gb = (m.def.family === 'guardian' && !gui) ? (m as unknown as { beamTarget: (Mob & { isPlayer?: boolean }) | null; attackTime: number; attackScale(p: number): number }) : null;
+    if (gb?.beamTarget) {
+      const t = gb.beamTarget as unknown as { x: number; y: number; z: number; ox?: number; oy?: number; oz?: number; height: number };
+      const tx = (t.ox !== undefined ? lerp(t.ox, t.x, partial) : t.x) - x, ty = (t.oy !== undefined ? lerp(t.oy, t.y, partial) : t.y) + t.height * 0.5 - (y + m.eyeHeight), tz = (t.oz !== undefined ? lerp(t.oz, t.z, partial) : t.z) - z;
+      const at = gb.attackTime + partial;
+      P.reset(); P.translate(x - cx, y - cy + m.eyeHeight, z - cz);
+      this.guardianBeam(out, tx, ty, tz, at, gb.attackScale(partial), (at * 0.5) % 1);
+    }
+  }
+  /** GuardianRenderer.renderBeam: two crossed strips along the beam, its colour going from purple to yellow as it charges, and a cap */
+  private guardianBeam(out: EntityBatches, bx: number, by: number, bz: number, time: number, scale: number, texVOff: number) {
+    const P = this.pose, f = Math.fround, len = f(Math.sqrt(bx * bx + by * by + bz * bz) + 1), n = Math.sqrt(bx * bx + by * by + bz * bz) || 1;
+    const ny = by / n, xRot = f(Math.acos(ny)), yRot = f(Math.PI / 2 - f(Math.atan2(bz / n, bx / n)));
+    P.rotateRad(1, yRot); P.rotateRad(0, xRot);
+    const rot = time * 0.05 * -1.5, cs = scale * scale, red = 64 + Math.trunc(cs * 191), green = 32 + Math.trunc(cs * 191), blue = 128 - Math.trunc(cs * 64);
+    const c = (a: number, r: number) => [Math.cos(rot + a) * r, Math.sin(rot + a) * r];
+    const [wnx, wnz] = c((Math.PI * 3) / 4, 0.282), [enx, enz] = c(Math.PI / 4, 0.282), [wsx, wsz] = c((Math.PI * 5) / 4, 0.282), [esx, esz] = c((Math.PI * 7) / 4, 0.282);
+    const [wx, wz] = c(Math.PI, 0.2), [ex, ez] = c(0, 0.2), [nx, nz] = c(Math.PI / 2, 0.2), [sx, sz] = c((Math.PI * 3) / 2, 0.2);
+    const minV = -1 + texVOff, maxV = minV + len * 2.5, vBase = Math.floor(time) % 2 === 0 ? 0.5 : 0;
+    // full brightness, lit as a surface facing up through the pose
+    const nn = P.normal(0, 1, 0), l = diffuse(nn[0], nn[1], nn[2]), col = (0xff000000 | (Math.round(blue * l) << 16) | (Math.round(green * l) << 8) | Math.round(red * l)) >>> 0;
+    const b = out.get('~guardian/guardian_beam', CULL, OV_NONE), lw = lightWord(255), m = P.m;
+    const v = (x: number, y: number, z: number, u: number, vv: number) => b.vert(m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14], u, vv, col, lw);
+    const quads = [
+      [[wx, len, wz, 0.4999, maxV], [wx, 0, wz, 0.4999, minV], [ex, 0, ez, 0, minV], [ex, len, ez, 0, maxV]],
+      [[nx, len, nz, 0.4999, maxV], [nx, 0, nz, 0.4999, minV], [sx, 0, sz, 0, minV], [sx, len, sz, 0, maxV]],
+      [[wnx, len, wnz, 0.5, vBase + 0.5], [enx, len, enz, 1, vBase + 0.5], [esx, len, esz, 1, vBase], [wsx, len, wsz, 0.5, vBase]],
+    ];
+    for (const q of quads) for (const i of [0, 1, 2, 0, 2, 3]) v(q[i][0], q[i][1], q[i][2], q[i][3], q[i][4]);
+  }
+  /** ElderGuardianParticleGroup: the elder guardian's ghost swinging past before the eyes, see-through, fading in and out */
+  drawElderGhost(out: EntityBatches, ageScale: number, yaw: number, pitch: number) {
+    const M = this.models, lay = 'elder_guardian#main'; if (!M.has(lay)) return;
+    const P = this.pose, s = this.sink, root = M.get(lay);
+    root.resetAll();
+    P.reset(); P.rotate(1, 180 - yaw); P.rotate(0, -pitch); P.rotate(0, 60 - 150 * ageScale);
+    P.scale(0.42553192, -0.42553192, -0.42553192); P.translate(0, -0.56, 3.5);
+    s.batch = out.get('guardian/guardian_elder', DECAL, OV_NONE); s.light = lightWord(255); s.r = s.g = s.b = 1; s.a = 0.05 + 0.5 * Math.sin(ageScale * Math.PI); s.flat = false;
+    root.render(P, s); s.a = 1;
   }
   /**
    * AbstractMinecartRenderer.submit (the old movement's oldRender): a cart on rails lies along the track under it, tilted on

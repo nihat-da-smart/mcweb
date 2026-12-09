@@ -76,7 +76,7 @@ the off hand, Q throws, middle click clones in creative. In the creative invento
 
 Commands work in worlds with "Allow Commands" (on by default for creative worlds): `/gamemode`, `/time`,
 `/give`, `/tp`, `/kill`, `/summon`, `/clear`, `/setblock`, `/fill`, `/gamerule`, `/xp`, `/spawnpoint`,
-`/setworldspawn`, `/seed`, `/say`, `/me`, `/help`. The up and down arrows walk through what you sent before.
+`/setworldspawn`, `/seed`, `/locate structure`, `/say`, `/me`, `/help`. The up and down arrows walk through what you sent before.
 
 ### What a browser does differently
 
@@ -547,13 +547,20 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   of the Village (better prices); lose every villager and the raid is lost. Raids are kept in the save. Game rule `raids`
 - patrols: by day, every ten minutes or so, a few pillagers behind a captain walk the land far from villages and attack
   when you come close. Game rule `spawn_patrols`
+- ocean monuments, as the game builds them: the prismarine building on the floor of deep oceans with its wings, arches,
+  penthouse and the grid of rooms joined at random (sponge rooms, the core with its gold), filled with water; checked block
+  for block against the real server. Guardians spawn in them: they swim about, put out their spikes when still (and hurt
+  what strikes them then), and charge a beam for four seconds before it strikes, with the rising hum. Three elder
+  guardians guard each monument, keep near their post and every minute curse the players within 50 blocks with Mining
+  Fatigue III (the ghost before the eyes, and the sound)
+- `/locate structure <structure or #tag>` finds the nearest one, as the game searches
 
 ## Not there yet
 
 - the other mobs: skeleton and zombie horses, camels, dolphins, axolotls, goats, pandas, bees, frogs, turtles
   and the rest of the animals, the illusioner. Where the game would spawn one of those, nothing appears
 - the rest of combat: zombies and skeletons do not wear armour and zombies with a spear do not charge
-- ocean monuments and woodland mansions. Mobs that ride mobs (strider and chicken jockeys, baby
+- woodland mansions. Mobs that ride mobs (strider and chicken jockeys, baby
   piglins on hoglins)
 - crafters, sculk sensors, command block and spawner minecarts, the experimental minecart
   movement. Dispensers do not shoot fire charges or place boats yet (those items drop out instead)

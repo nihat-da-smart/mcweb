@@ -17,6 +17,7 @@ import { strongholdPieces } from './stronghold';
 import { shipwreckPieces, oceanRuinPieces, RuinedPortalPiece } from './ruins';
 import { templateBox } from './tplace';
 import { endCityPieces } from './endcity';
+import { monumentPieces } from './monument';
 import { coldEnoughToSnow } from '../biomeinfo';
 
 export interface StructuresJson { sets: Record<string, any>; structures: Record<string, any>; pools: Record<string, any>; processors: Record<string, any>; templates: Record<string, any> }
@@ -78,6 +79,16 @@ export class StructureSystem implements JigsawWorld {
     return h;
   }
   // ---------------- biomes
+  /** a biome tag as a flag per biome of the generator */
+  private tagFlags(tag: string): Uint8Array {
+    let m = this.biomeOk.get('#' + tag);
+    if (!m) {
+      const names = this.gen.biomeNames; m = new Uint8Array(names.length);
+      for (const b of this.biomeTags[tag] ?? []) { const i = names.indexOf(ns(b)); if (i >= 0) m[i] = 1; }
+      this.biomeOk.set('#' + tag, m);
+    }
+    return m;
+  }
   /** a structure's biomes as a flag per biome of the generator */
   private biomesOf(id: string): Uint8Array {
     let m = this.biomeOk.get(id);
@@ -149,6 +160,51 @@ export class StructureSystem implements JigsawWorld {
         if (d >= bestD) continue;
         if (!this.startsAt(p[0], p[1]).some((st) => ids.includes(st.id))) continue;
         best = [p[0] << 4, 0, p[1] << 4]; bestD = d;
+      }
+    }
+    return best;
+  }
+  /**
+   * ChunkGenerator.findNearestMapStructure (the /locate command): the ring placements for their nearest real start, then the
+   * random spreads ring by ring of their grid cells out to `maxRadius` cells, stopping at the first ring that has one. The
+   * locate position is the chunk's corner moved by the placement's locate offset; y is 0 (32 for a ring's distance).
+   */
+  locate(ids: string[], x: number, y: number, z: number, maxRadius = 100): [number, number, number, string] | null {
+    let best: [number, number, number, string] | null = null, bestD = Infinity;
+    const offset = (s: SetDef, cx: number, cz: number, id: string): [number, number, number, string] => { const o = s.p.locate_offset ?? [0, 0, 0]; return [(cx << 4) + o[0], o[1], (cz << 4) + o[2], id]; };
+    const d2 = (q: [number, number, number, string]) => (q[0] - x) ** 2 + (q[1] - y) ** 2 + (q[2] - z) ** 2;
+    for (const s of this.sets) {
+      if (String(s.p.type).replace('minecraft:', '') !== 'concentric_rings') continue;
+      const want = s.structures.filter((o) => ids.includes(o.id)); if (!want.length) continue;
+      const rg = this.ringsOf(s);
+      for (let i = 0; i < rg.initial.length; i++) {
+        const p = this.ringPosition(s, i), dd = ((p[0] << 4) + 8 - x) ** 2 + (32 - y) ** 2 + ((p[1] << 4) + 8 - z) ** 2;
+        if (best && dd >= bestD) continue;
+        const st = this.startsAt(p[0], p[1]).find((q) => ids.includes(q.id));
+        if (st) { best = offset(s, p[0], p[1], st.id); bestD = dd; }
+      }
+    }
+    const spreads = this.sets.filter((s) => String(s.p.type).replace('minecraft:', '') === 'random_spread' && s.structures.some((o) => ids.includes(o.id)));
+    if (spreads.length) {
+      const ocx = x >> 4, ocz = z >> 4;
+      for (let radius = 0; radius <= maxRadius; radius++) {
+        let found = false;
+        for (const s of spreads) {
+          const p = s.p, spacing = p.spacing, lim = spacing - p.separation, tri = p.spread_type === 'triangular';
+          let hit: [number, number, number, string] | null = null;
+          for (let gx = -radius; gx <= radius && !hit; gx++) for (let gz = -radius; gz <= radius && !hit; gz++) {
+            if (gx !== -radius && gx !== radius && gz !== -radius && gz !== radius) continue;
+            // RandomSpreadStructurePlacement.getPotentialStructureChunk
+            const cellX = floorDiv(ocx + spacing * gx, spacing), cellZ = floorDiv(ocz + spacing * gz, spacing);
+            const r = new WorldgenRandom(new LegacyRandom(0n)); r.setLargeFeatureWithSalt(this.seed, cellX, cellZ, p.salt);
+            const ox = tri ? Math.trunc((r.nextIntB(lim) + r.nextIntB(lim)) / 2) : r.nextIntB(lim), oz = tri ? Math.trunc((r.nextIntB(lim) + r.nextIntB(lim)) / 2) : r.nextIntB(lim);
+            const cx = cellX * spacing + ox, cz = cellZ * spacing + oz;
+            const st = this.startsAt(cx, cz).find((q) => ids.includes(q.id) && s.structures.some((o) => o.id === q.id));
+            if (st) hit = offset(s, cx, cz, st.id);
+          }
+          if (hit) { found = true; const dd = d2(hit); if (dd < bestD) { best = hit; bestD = dd; } }
+        }
+        if (found) return best;
       }
     }
     return best;
@@ -284,6 +340,12 @@ export class StructureSystem implements JigsawWorld {
         const y = Math.min(occupied(bx, bz), occupied(bx, bz + oz), occupied(bx + ox, bz), occupied(bx + ox, bz + oz));
         if (y >= 60 && biome(bx, y, bz)) pieces = endCityPieces((n) => this.template(n), [bx, y, bz], rot, r);
       }
+    } else if (type === 'ocean_monument') {
+      // OceanMonumentStructure: every biome within 29 blocks of the chunk's ninth block at sea level is ocean or river
+      const around = this.tagFlags('minecraft:required_ocean_monument_surrounding'), x = (cx << 4) + 9, z = (cz << 4) + 9, y = this.gen.gen.seaLevel, r = 29;
+      let all = true;
+      for (let qz = (z - r) >> 2; qz <= (z + r) >> 2 && all; qz++) for (let qx = (x - r) >> 2; qx <= (x + r) >> 2 && all; qx++) for (let qy = (y - r) >> 2; qy <= (y + r) >> 2; qy++) if (!around[this.gen.uncachedBiome(qx, qy, qz)]) { all = false; break; }
+      if (all) pieces = onTop(true, () => monumentPieces(random(), cx, cz));
     } else if (type === 'mineshaft') {
       // the pieces come first; the biome is checked at the start position after the move
       const m = mineshaftPieces(random(), cx, cz, def.mineshaft_type === 'mesa' ? 'mesa' : 'normal', (x, z) => this.firstFree(x, z));

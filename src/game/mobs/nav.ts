@@ -283,6 +283,9 @@ export class LookControl {
   protected wx = 0; protected wy = 0; protected wz = 0; protected yMax = 10; protected xMax = 40; protected cooldown = 0;
   constructor(private mob: Mob) {}
   setLookAt(x: number, y: number, z: number, yMax = this.mob.headRotSpeed(), xMax = this.mob.maxHeadXRot()) { this.wx = x; this.wy = y; this.wz = z; this.yMax = yMax; this.xMax = xMax; this.cooldown = 2; }
+  /** LookControl.getWantedX/Y/Z and isLookingAtTarget */
+  get wantedX(): number { return this.wx; } get wantedY(): number { return this.wy; } get wantedZ(): number { return this.wz; }
+  get lookingAtTarget(): boolean { return this.cooldown > 0; }
   private towards(from: number, to: number, max: number): number { return from + Math.min(Math.max(wrapDegrees(to - from), -max), max); }
   tick() {
     const m = this.mob;

@@ -142,6 +142,9 @@ export class Mobs {
         items: (box) => self.world.villagers!.items(box),
       },
       playerHas: (id) => sv().effects.has(id), playerHealth: () => sv().health,
+      playerEffect: (id) => { const e = sv().effects.list.get(id); return e ? { amp: e.amp, dur: e.dur } : null; },
+      loopSound: (name) => g.sounds.loop(name),
+      elderCurse: () => g.elderCurse(),
       throwPotion: (owner, potion, dx, dy, dz, power, uncertainty) => g.projectiles.throwPotion(owner, potion, dx, dy, dz, power, uncertainty),
       spit: (owner, x, y, z) => g.projectiles.spit(owner, x, y, z),
       sitOnShoulder: (m) => self.sitOnShoulder(m),
@@ -1014,6 +1017,13 @@ export class Mobs {
       blockLight: () => { const l = w.getLight(x, y, z); return l < 0 ? 0 : l & 15; },
       block: (dx, dy, dz) => b.name(w.getState(x + dx, y + dy, z + dz)), fluid: (dx, dy, dz) => info.fluid[w.getState(x + dx, y + dy, z + dz)] & 3,
       seeSky: (dx, dy, dz) => this.world.canSeeSky(x + dx, y + dy, z + dz),
+      seeSkyFromBelowWater: () => {
+        const sea = 63;
+        if (y >= sea) return this.world.canSeeSky(x, y, z);
+        if (!this.world.canSeeSky(x, sea, z)) return false;
+        for (let yy = sea - 1; yy > y; yy--) { const s = w.getState(x, yy, z); if (info.opacity[s] > 0 && !(info.fluid[s] & 3)) return false; }
+        return true;
+      },
       light: (dx, dy, dz) => { const l = w.getLight(x + dx, y + dy, z + dz); return l < 0 ? 15 : Math.max(l >> 4, l & 15); },
       tag: (dx, dy, dz, tag) => (tags['minecraft:' + tag] ?? []).includes('minecraft:' + b.name(w.getState(x + dx, y + dy, z + dz))),
       biomeTag: (tag) => (g.worldgen.biomeTags['minecraft:' + tag] ?? []).includes('minecraft:' + this.biomeAt(x, y, z)),

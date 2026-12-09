@@ -321,7 +321,7 @@ export class World {
     if (this.disposed) return;
     this.touch();
     if (m.type === 'ready') { this.ready++; this.jobs[wi] = 0; this.biomeNames = m.biomeNames; this.wasm = !!m.wasm; this.stats.initMs = Math.max(this.stats.initMs, m.ms ?? 0); return; }
-    if (m.type === 'biome' || m.type === 'spawn' || m.type === 'feature' || m.type === 'structs' || m.type === 'locate' || m.type === 'gatewayExit') { const f = this.pendingAsk.get(m.id); this.pendingAsk.delete(m.id); f?.(m); return; }
+    if (m.type === 'biome' || m.type === 'spawn' || m.type === 'feature' || m.type === 'structs' || m.type === 'locate' || m.type === 'locateStructure' || m.type === 'gatewayExit') { const f = this.pendingAsk.get(m.id); this.pendingAsk.delete(m.id); f?.(m); return; }
     this.jobs[wi]--;
     if (m.type === 'error') {
       this.stats.errors++; this.onError(`${m.job} ${m.cx},${m.cz}: ${m.message}`);

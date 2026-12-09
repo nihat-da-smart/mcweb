@@ -648,3 +648,40 @@ export function ravager(root: ModelPart, c: AnimCtx) {
   rh.xRot = Math.cos(c.pos * 0.6662) * leg; lh.xRot = Math.cos(c.pos * 0.6662 + Math.PI) * leg;
   rf.xRot = Math.cos(c.pos * 0.6662 + Math.PI) * leg; lf.xRot = Math.cos(c.pos * 0.6662) * leg;
 }
+// GuardianModel: the spikes on their stalks, from their place on the layer outwards by the offset
+const SPIKE_X = [0, 0, 8, -8, -8, 8, 8, -8, 0, 0, 8, -8], SPIKE_Y = [-8, -8, -8, -8, 0, 0, 0, 0, 8, 8, 8, 8], SPIKE_Z = [8, -8, 0, 0, -8, -8, 8, 8, 8, -8, 0, 0];
+/**
+ * GuardianModel.setupAnim: the head turns with the look, the spikes come out as it rests (and quiver), the eye looks at
+ * what it is after (or the camera), the three parts of the tail beat
+ */
+export function guardian(root: ModelPart, c: AnimCtx) {
+  const head = kid(root, 'head'); if (!head) return;
+  const g = c.m as unknown as { spikes: number; spikesO: number; tail: number; tailO: number; beamTarget: { x: number; y: number; z: number; eyeY: number; ox?: number; oy?: number; oz?: number } | null; yHeadRot: number; yHeadRotO: number; xRot: number; xRotO: number };
+  const m = c.m, p = c.partial;
+  head.yRot = c.headYaw * RAD; head.xRot = c.headPitch * RAD;
+  const spikes = g.spikesO + (g.spikes - g.spikesO) * p, withdrawal = (1 - spikes) * 0.55;
+  for (let i = 0; i < 12; i++) {
+    const s = kid(head, 'spike' + i); if (!s) continue;
+    const off = 1 + Math.cos(c.age * 1.5 + i) * 0.01 - withdrawal;
+    s.x = SPIKE_X[i] * off; s.y = 16 + SPIKE_Y[i] * off; s.z = SPIKE_Z[i] * off;
+  }
+  // the eye: up or down to the target's eyes, and across as far as it lies to the side of the look
+  const eye = kid(head, 'eye'), t = (g.beamTarget ?? m.world.player) as { x: number; y: number; z: number; eyeY: number; ox?: number; oy?: number; oz?: number };
+  if (eye && t) {
+    const ex = m.ox + (m.x - m.ox) * p, ey = m.oy + (m.y - m.oy) * p + m.eyeHeight, ez = m.oz + (m.z - m.oz) * p;
+    const tx = t.ox !== undefined ? t.ox + (t.x - t.ox) * p : t.x, tz = t.oz !== undefined ? t.oz + (t.z - t.oz) * p : t.z, ty = (t.oy !== undefined ? t.oy + (t.y - t.oy) * p : t.y) + (t.eyeY - t.y);
+    eye.y = ty - ey > 0 ? 0 : 1;
+    const yr = (g.yHeadRotO + (g.yHeadRot - g.yHeadRotO) * p) * RAD, xr = (g.xRotO + (g.xRot - g.xRotO) * p) * RAD;
+    const vx = -Math.sin(yr) * Math.cos(xr), vz = Math.cos(yr) * Math.cos(xr);
+    let dx = ex - tx, dz = ez - tz; const l = Math.hypot(dx, dz);
+    if (l < 1.0e-4) { dx = 0; dz = 0; } else { dx /= l; dz /= l; }
+    // Vec3.yRot(pi / 2)
+    const rx = dx * Math.cos(Math.PI / 2) + dz * Math.sin(Math.PI / 2), rz = dz * Math.cos(Math.PI / 2) - dx * Math.sin(Math.PI / 2);
+    const dot = vx * rx + vz * rz;
+    eye.x = Math.sqrt(Math.abs(dot)) * 2 * Math.sign(dot);
+  }
+  const swim = g.tailO + (g.tail - g.tailO) * p, t0 = kid(head, 'tail0'), t1 = t0 && kid(t0, 'tail1'), t2 = t1 && kid(t1, 'tail2');
+  if (t0) t0.yRot = Math.sin(swim) * Math.PI * 0.05;
+  if (t1) t1.yRot = Math.sin(swim) * Math.PI * 0.1;
+  if (t2) t2.yRot = Math.sin(swim) * Math.PI * 0.15;
+}

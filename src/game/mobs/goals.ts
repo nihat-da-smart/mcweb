@@ -18,7 +18,8 @@ export abstract class Goal {
   /** Goal.adjustedTickDelay: goals tick every other tick unless they ask for every tick */
   protected delay(ticks: number): number { return this.everyTick() ? ticks : Math.ceil(ticks / 2); }
 }
-const reduced = (ticks: number) => Math.ceil(ticks / 2);
+/** Goal.reducedTickDelay */
+export const reduced = (ticks: number) => Math.ceil(ticks / 2);
 
 export class GoalSelector {
   private goals: Goal[] = []; private locked = new Map<number, Goal>();
@@ -59,9 +60,25 @@ function directionWithin(mob: Mob, minH: number, maxH: number, v: number, xDir: 
 }
 function toWorld(mob: Mob, d: P3): P3 { return [Math.floor(d[0] + mob.x), Math.floor(d[1] + mob.y), Math.floor(d[2] + mob.z)]; }
 const hasMalus = (mob: Mob, p: P3) => mob.malus(pathTypeAt(mob.world, mob.world.types, p[0], p[1], p[2])) !== 0;
+/** Mob.hasHome and isWithinHome (the restriction an elder guardian keeps to): [x, y, z, radius] in data.homeR */
+export const homeOf = (mob: Mob) => mob.data.homeR as number[] | undefined;
+export function withinHome(mob: Mob, x: number, y: number, z: number): boolean {
+  const h = homeOf(mob); if (!h) return true;
+  return (h[0] - x) ** 2 + (h[1] - y) ** 2 + (h[2] - z) ** 2 < h[3] * h[3];
+}
+/** GoalUtils.mobRestricted: a mob near enough its home keeps its random spots inside it */
+const restricted = (mob: Mob, h: number) => { const o = homeOf(mob); return !!o && (o[0] + 0.5 - mob.x) ** 2 + (o[1] + 0.5 - mob.y) ** 2 + (o[2] + 0.5 - mob.z) ** 2 < (o[3] + h + 1) ** 2; };
+/** RandomPos.generateRandomPosTowardDirection: with a home the direction leans back towards it */
+function towardHome(mob: Mob, h: number, d: P3): P3 {
+  const o = homeOf(mob); if (!o || h <= 1) return d;
+  const r = mob.rnd, k = Math.trunc(h / 2);
+  const x = mob.x > o[0] ? d[0] - r.int(k) : d[0] + r.int(k), z = mob.z > o[2] ? d[2] - r.int(k) : d[2] + r.int(k);
+  return [x, d[1], z];
+}
 /** DefaultRandomPos: inside the build height, on a stable block, without a path penalty */
-function defaultCheck(mob: Mob, p: P3): P3 | null {
+function defaultCheck(mob: Mob, p: P3, restrict = false): P3 | null {
   if (p[1] < mob.world.minY || p[1] >= 320) return null;
+  if (restrict && !withinHome(mob, p[0], p[1], p[2])) return null;
   if (!mob.nav.stableDestination(p[0], p[1], p[2])) return null;
   return hasMalus(mob, p) ? null : p;
 }
@@ -76,7 +93,7 @@ function landCheck(mob: Mob, p: P3): P3 | null {
   if ((info.fluid[w.getState(q[0], q[1], q[2])] & 3) === 1 || hasMalus(mob, q)) return null;
   return q;
 }
-export const defaultRandomPos = (mob: Mob, h: number, v: number) => bestOfTen(mob, () => defaultCheck(mob, toWorld(mob, randomDirection(mob, h, v))));
+export const defaultRandomPos = (mob: Mob, h: number, v: number) => { const rs = restricted(mob, h); return bestOfTen(mob, () => defaultCheck(mob, toWorld(mob, towardHome(mob, h, randomDirection(mob, h, v))), rs)); };
 /** DefaultRandomPos.getPosTowards: a spot in the direction of a point, within so many radians either side */
 export const defaultRandomPosTowards = (mob: Mob, h: number, v: number, tx: number, ty: number, tz: number, maxRad: number) =>
   bestOfTen(mob, () => { const d = directionWithin(mob, 0, h, v, tx - mob.x, tz - mob.z, maxRad); return d ? defaultCheck(mob, toWorld(mob, d)) : null; });
@@ -150,13 +167,18 @@ export class PanicGoal extends Goal {
 }
 export class RandomStrollGoal extends Goal {
   private pos: P3 = [0, 0, 0];
-  constructor(protected mob: Mob, private speed: number, private interval = 120) { super(); this.flags = MOVE; }
+  /** RandomStrollGoal.forceTrigger: the next try goes ahead at once (a guardian that was hurt) */
+  private forced = false;
+  constructor(protected mob: Mob, private speed: number, public interval = 120) { super(); this.flags = MOVE; }
+  trigger() { this.forced = true; }
   canUse() {
     const m = this.mob;
-    if (m.noActionTime >= 100) return false;
-    if (m.rnd.int(reduced(this.interval)) !== 0) return false;
+    if (!this.forced) {
+      if (m.noActionTime >= 100) return false;
+      if (m.rnd.int(reduced(this.interval)) !== 0) return false;
+    }
     const p = this.position(); if (!p) return false;
-    this.pos = p; return true;
+    this.pos = p; this.forced = false; return true;
   }
   protected position(): P3 | null { return defaultRandomPos(this.mob, 10, 7); }
   canContinue() { return !this.mob.nav.isDone(); }
@@ -287,7 +309,7 @@ function attackable(mob: Mob, mustSee: boolean): boolean {
   return !mustSee || mob.canSee(p.x, p.eyeY, p.z);
 }
 /** TargetGoal: a target is kept while it can be attacked, is within the follow range and has been seen lately */
-abstract class TargetGoal extends Goal {
+export abstract class TargetGoal extends Goal {
   private unseen = 0; protected targetMob: Target | null = null; protected unseenMemory = 60;
   constructor(protected mob: Mob) { super(); this.flags = TARGET; }
   start() { this.unseen = 0; }

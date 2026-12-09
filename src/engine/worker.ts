@@ -121,6 +121,10 @@ self.onmessage = async (e: MessageEvent) => {
         so: (structSys!.data as any).structures?.[st.id]?.spawn_overrides,
       }));
       (self as any).postMessage({ type: 'structs', id: m.id, refs });
+    } else if (m.type === 'locateStructure') {
+      // the /locate command: the nearest start of these structures
+      const known = !!structSys && m.ids.some((id: string) => !!(structSys!.data as any).structures?.[id]);
+      (self as any).postMessage({ type: 'locateStructure', id: m.id, unknown: !known, pos: known ? structSys!.locate(m.ids, m.x, m.y, m.z) : null });
     } else if (m.type === 'locate') {
       // the eye of ender's search for the nearest stronghold
       (self as any).postMessage({ type: 'locate', id: m.id, pos: structSys?.locateRings(m.ids, m.x, m.y, m.z) ?? null });

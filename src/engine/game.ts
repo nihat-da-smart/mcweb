@@ -225,6 +225,10 @@ export class Game {
   raids = new Raids(this);
   /** Level.destroyBlockProgress by mobs (a vindicator at a door): the cracks of each */
   mobCracks = new Map<number, number[]>();
+  /** ElderGuardianParticle: the ages of the elder guardian ghosts on screen (thirty ticks each) */
+  elderGhosts: number[] = [];
+  /** ClientboundGameEventPacket.GUARDIAN_ELDER_EFFECT: the ghost, and the curse at the player */
+  elderCurse() { const p = this.player; this.elderGhosts.push(0); this.sounds.play('entity.elder_guardian.curse', 1, 1, [p.x, p.y, p.z]); }
   /** the world seed */
   seed = 0n;
   /** where the camera was in the last frame (what sounds and bursts measure their distance from) */
@@ -356,7 +360,7 @@ export class Game {
     while (world.ready < nW) await new Promise((r) => setTimeout(r, 30));
     this.store = store; this.world = world;
     this.player = new Player(world, this.blocks, this.info, this.worldgen.blockTags);
-    this.mobs = new Mobs(this); this.raids = new Raids(this); this.mobCracks.clear(); this.projectiles = new Projectiles(this); this.itemFrames = new ItemFrames(this); this.paintings = new Paintings(this);
+    this.mobs = new Mobs(this); this.raids = new Raids(this); this.mobCracks.clear(); this.elderGhosts.length = 0; this.projectiles = new Projectiles(this); this.itemFrames = new ItemFrames(this); this.paintings = new Paintings(this);
     this.signs ??= new Signs(this);
     // Level.getEntityCollisions: the shulkers are solid to whatever moves (Shulker.canBeCollidedWith)
     this.info.entityBoxes = (r, out) => {
@@ -1485,6 +1489,7 @@ export class Game {
     // ServerLevel.tick: the dragon fight before the entities; the crystals with them
     this.endFight.tick();
     this.raids.tick();
+    for (let i = this.elderGhosts.length - 1; i >= 0; i--) if (++this.elderGhosts[i] >= 30) this.elderGhosts.splice(i, 1);
     this.mobs.tick();
     this.itemFrames.tick(); this.paintings.tick();
     this.mounts.tick();
@@ -1682,6 +1687,8 @@ export class Game {
           }
         }
       }
+      // ElderGuardianParticleGroup: the ghosts before the eyes
+      if (hasModels) for (const age of this.elderGhosts) this.mobRenderer.drawElderGhost(this.special.batches, (age + pt) / 30, frame.yaw, frame.pitch);
       // EndCrystalRenderer (within 128 blocks, or anywhere while it sends a beam), with a shadow of half a block
       if (hasModels) for (const c of this.endFight.list) {
         if (c.dead || (!c.beam && (Math.abs(c.x - frame.x) > 128 || Math.abs(c.z - frame.z) > 128)) || !w.isLoaded(Math.floor(c.x), Math.floor(c.z))) continue;

@@ -190,6 +190,26 @@ export class Commands {
     me(this: Commands, r: Reader) { const m = r.rest().trim(); if (!m) throw new Fail(this.tr('command.unknown.command'), r.pos); this.game.chatHud.add(this.tr('chat.type.emote', this.playerName, m), false); },
     say(this: Commands, r: Reader) { const m = r.rest().trim(); if (!m) throw new Fail(this.tr('command.unknown.command'), r.pos); this.game.chatHud.add(this.tr('chat.type.announcement', this.playerName, m), false); },
     seed(this: Commands) { this.ok('commands.seed.success', '[§a' + (this.game.save_?.seed ?? '') + '§r]'); },
+    /**
+     * LocateCommand.locateStructure: the nearest start of a structure (or of any in a #tag), searched by the generator 100
+     * grid cells out; the answer names the block where it starts (the y left as ~) and how far it is across the ground
+     */
+    locate(this: Commands, r: Reader) {
+      const at = r.pos, kind = this.need(r);
+      if (kind !== 'structure') throw new Fail(this.tr('command.unknown.argument'), at);
+      const at2 = r.pos, arg = this.need(r), g = this.game, tag = arg.startsWith('#'), id = (tag ? arg.slice(1) : arg).includes(':') ? (tag ? arg.slice(1) : arg) : 'minecraft:' + (tag ? arg.slice(1) : arg);
+      const ids: string[] = tag ? g.worldgen.structureTags?.[id] ?? [] : [id], printable = (tag ? '#' : '') + id;
+      if (tag && !g.worldgen.structureTags?.[id]) throw new Fail(this.tr('commands.locate.structure.invalid', printable), at2);
+      const p = g.player, bx = Math.floor(p.x), by = Math.floor(p.y), bz = Math.floor(p.z), w0 = g.world;
+      void g.world.ask({ type: 'locateStructure', ids, x: bx, y: by, z: bz }).then((res) => {
+        if (g.world !== w0) return;
+        if (res?.unknown) { g.chat('§c' + this.tr('commands.locate.structure.invalid', printable)); return; }
+        const pos = res?.pos as [number, number, number, string] | null;
+        if (!pos) { g.chat('§c' + this.tr('commands.locate.structure.not_found', printable)); return; }
+        const name = tag ? `${printable} (${pos[3]})` : id, f = Math.fround, dx = f(pos[0] - bx), dz = f(pos[2] - bz);
+        this.ok('commands.locate.structure.success', name, '§a[' + this.tr('chat.coordinates', pos[0], '~', pos[2]) + ']§r', Math.floor(f(Math.sqrt(f(f(dx * dx) + f(dz * dz))))));
+      });
+    },
     gamemode(this: Commands, r: Reader) {
       const at = r.pos, w = this.need(r);
       if (!GAME_MODES.includes(w as GameMode)) throw new Fail(this.tr('argument.gamemode.invalid', w), at);

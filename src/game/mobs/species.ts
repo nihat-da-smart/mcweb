@@ -26,6 +26,7 @@ import { netherMobs, NetherHooks } from './nether';
 import { piglinMobs, type PiglinHooks } from './piglin';
 import { Pig, steerableMobs } from './steerable';
 import { illagers } from './illager';
+import { guardians } from './guardian';
 import { Goal, MOVE, LOOK, JUMP, FloatGoal, PanicGoal, BreedGoal, TemptGoal, FollowParentGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal,
   PlayerTargetGoal, NearestMobTargetGoal, HurtByTargetGoal, MeleeAttackGoal, ZombieAttackGoal, SpiderAttackGoal, LeapAtTargetGoal, SwellGoal, RangedBowAttackGoal, RestrictSunGoal, FleeSunGoal, AvoidEntityGoal } from './goals';
 
@@ -88,6 +89,7 @@ export function species(h: SpeciesHooks): Record<string, MobDef> {
   Object.assign(all, piglinMobs(h.piglins));
   Object.assign(all, steerableMobs());
   Object.assign(all, illagers());
+  Object.assign(all, guardians());
   // TraderLlama: a llama that follows its trader and leaves with it
   const llama = all.llama;
   all.trader_llama = {

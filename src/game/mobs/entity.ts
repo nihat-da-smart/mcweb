@@ -130,6 +130,12 @@ export interface MobWorld extends PathLevel {
   giveEffect(t: Target, e: Effect): void;
   /** the player has an effect; the player's health */
   playerHas(id: string): boolean; playerHealth(): number;
+  /** the amplifier and ticks left of an effect on the player (-1: for ever), or null */
+  playerEffect?(id: string): { amp: number; dur: number } | null;
+  /** a sound that loops while it is steered (AbstractTickableSoundInstance), heard everywhere unless given a place */
+  loopSound?(name: string): import('./guardian').LoopSound | null;
+  /** ClientboundGameEventPacket.GUARDIAN_ELDER_EFFECT: the elder guardian's ghost before the eyes, and its curse */
+  elderCurse?(): void;
   /** a thrown splash potion (ThrownSplashPotion) from a mob towards a direction */
   throwPotion(owner: Mob, potion: string, dx: number, dy: number, dz: number, power: number, uncertainty: number): void;
   /** Entity.ejectPassengers: the player gets off this mob; the player on a mob that fell takes its own fall damage (propagateFallToPassengers) */
@@ -179,6 +185,8 @@ export interface SpawnCheck {
   block(dx: number, dy: number, dz: number): string; fluid(dx: number, dy: number, dz: number): number;
   /** LevelReader.canSeeSky at an offset; the raw light (block and sky without the darkening) */
   seeSky(dx: number, dy: number, dz: number): boolean; light(dx: number, dy: number, dz: number): number;
+  /** LevelReader.canSeeSkyFromBelowWater at the spot: the sky over the sea above it, nothing but water or clear blocks in between */
+  seeSkyFromBelowWater(): boolean;
   /** a block tag holds the block at an offset */
   tag(dx: number, dy: number, dz: number, tag: string): boolean;
   /** a biome tag holds the biome of the spot */
