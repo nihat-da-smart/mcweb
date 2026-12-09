@@ -99,7 +99,10 @@ self.onmessage = async (e: MessageEvent) => {
       L.rec = [];
       const random = new WorldgenRandom(Xoroshiro.fromSeed(BigInt(m.seed)));
       let ok = false;
-      try { ok = deco!.placeConfigured(m.feature, random, m.x, m.y, m.z); } finally { /* the log is read below */ }
+      // (the block entities it makes: a bee nest's bees)
+      const bes: { x: number; y: number; z: number; nbt: unknown }[] = [];
+      deco!.bes = bes;
+      try { ok = deco!.placeConfigured(m.feature, random, m.x, m.y, m.z); } finally { deco!.bes = null; }
       const rec = L.rec; L.rec = null;
       const seen = new Set<number>(), writes: number[] = [];
       if (ok) for (let k = 0; k < rec.length; k += 3) {
@@ -107,7 +110,7 @@ self.onmessage = async (e: MessageEvent) => {
         const st = m.chunks[ci][i]; if (st === rec[k + 2]) continue;
         writes.push(((cx - 1 + (ci % 3)) << 4) + (i & 15), (i >> 8) + MIN_Y, ((cz - 1 + Math.floor(ci / 3)) << 4) + ((i >> 4) & 15), st);
       }
-      (self as any).postMessage({ type: 'feature', id: m.id, ok, writes: Int32Array.from(writes) });
+      (self as any).postMessage({ type: 'feature', id: m.id, ok, writes: Int32Array.from(writes), bes: ok ? bes : [] });
     } else if (m.type === 'spawn') {
       const p = gen.findSpawn();
       (self as any).postMessage({ type: 'spawn', id: m.id, x: p[0], z: p[1] });

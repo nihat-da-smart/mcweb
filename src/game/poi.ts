@@ -29,6 +29,8 @@ export class Pois {
       const n = blocks.name(s);
       if (job[n]) this.typeOf[s] = job[n];
       else if (n === 'bell') this.typeOf[s] = 'meeting';
+      // PoiTypes.BEEHIVE and BEE_NEST (the bee_home tag)
+      else if (n === 'beehive' || n === 'bee_nest') this.typeOf[s] = 'bee_home';
       else if (info.isA(n, 'BedBlock') && blocks.get(s, 'part') === 'head') this.typeOf[s] = 'home';
     }
   }

@@ -834,7 +834,7 @@ export class Projectiles {
       } else hurt = isPlayer ? sv.hurt('magic', 5, null) : (target as Mob).hurt('magic', 5, null);
       if (hurt && (isPlayer ? !sv.dead : (target as Mob).alive)) (isPlayer ? sv.effects : (target as Mob).effects).add({ id: 'wither', dur: 200, amp: 1 });
     }
-    g.mobs.explode({ x: b.x, y: b.y, z: b.z, radius: 1, kind: 'mob', source: null, owner: owner ?? null, maxResistance: b.skull!.dangerous ? 0.8 : undefined });
+    g.mobs.explode({ x: b.x, y: b.y, z: b.z, radius: 1, kind: 'mob', source: null, owner: owner ?? null, maxResistance: b.skull!.dangerous ? 0.8 : undefined, witherSkull: true });
     b.dead = true;
   }
   /** new DragonFireball(level, dragon, direction): at a point, moving along a direction at the acceleration power */

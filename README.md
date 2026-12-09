@@ -554,10 +554,19 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   guardians guard each monument, keep near their post and every minute curse the players within 50 blocks with Mining
   Fatigue III (the ghost before the eyes, and the sound)
 - `/locate structure <structure or #tag>` finds the nearest one, as the game searches
+- bees: nests on trees (with two or three bees inside) where the game puts them, and on trees grown from saplings near
+  flowers; beehives to craft. Bees fly out to the flowers near their hive, gather nectar for twenty seconds or more,
+  drip it on the way back, help the crops below them grow and bring it home, where it becomes honey (a full hive drips).
+  They stay in at night and in the rain, and a bee with no hive looks for one. Shears take honeycomb from a full hive and
+  a bottle takes honey; without a lit campfire below, the bees come out angry, as they do when you break their hive
+  without silk touch, blow it up, set fire beside it or hurt one of them. A sting poisons and leaves its stinger in you,
+  and the bee that stung dies within a minute. Silk touch (or creative) keeps the bees and honey in the item, shown in
+  its tooltip. Bees breed with flowers; a wither rose withers them and an open eyeblossom poisons them. Their buzz rises
+  with their speed
 
 ## Not there yet
 
-- the other mobs: skeleton and zombie horses, camels, dolphins, axolotls, goats, pandas, bees, frogs, turtles
+- the other mobs: skeleton and zombie horses, camels, dolphins, axolotls, goats, pandas, frogs, turtles
   and the rest of the animals, the illusioner. Where the game would spawn one of those, nothing appears
 - the rest of combat: zombies and skeletons do not wear armour and zombies with a spear do not charge
 - woodland mansions. Mobs that ride mobs (strider and chicken jockeys, baby

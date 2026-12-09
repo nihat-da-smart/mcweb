@@ -112,6 +112,8 @@ export const EV_BELL = 9004;
 export const EV_BED = 9005;
 /** redstone ore was touched: red dust on its open faces */
 export const EV_SPARKLE = 9006;
+/** fire appeared next to a beehive (BeehiveBlock.updateShape): its bees come out */
+export const EV_HIVE_FIRE = 9007;
 
 export class Sim {
   gameTime = 0; onEvent: SimEvent | null = null;
@@ -186,6 +188,8 @@ export class Sim {
   private subTick = 0;
   private blockTicks = new Map<number, ChunkTicks>(); private fluidTicks = new Map<number, ChunkTicks>();
   private fl: Uint8Array; private sb: Uint16Array;
+  /** the fire block and the beehive blocks (BeehiveBlock.updateShape) */
+  private fireBlock: number; private hiveBlocks = new Set<number>();
   private container: Uint8Array; private washed: Uint8Array;
   private liquidBlock: Uint8Array;
   private onPlaceH: (OnPlace | null)[] = []; private neighborH: (NeighborChanged | null)[] = []; private tickH: (TickFn | null)[] = [];
@@ -199,6 +203,8 @@ export class Sim {
     const b = blocks, n = info.count;
     this.fl = info.fluid; this.sb = b.stateBlock;
     this.VOID_AIR = b.id('void_air'); this.WATER_BLOCK = b.block('water'); this.LAVA_BLOCK = b.block('lava'); this.bubble = b.block('bubble_column');
+    this.fireBlock = b.has('fire') ? b.block('fire') : -1;
+    for (let i = 0; i < b.names.length; i++) if (info.isA(b.names[i], 'BeehiveBlock')) this.hiveBlocks.add(i);
     this.washed = rules.tag('washed_away_by_fluids'); this.dragDown = rules.tag('enables_bubble_column_drag_down'); this.pushUp = rules.tag('enables_bubble_column_push_up');
     // LiquidBlockContainer: 1 = SimpleWaterloggedBlock that accepts water, 2 = container that never takes more liquid
     this.container = new Uint8Array(n); this.liquidBlock = new Uint8Array(n);
@@ -540,6 +546,8 @@ export class Sim {
     if (u.kind === 1) {
       if (u.y < MIN_Y || u.y >= TOP_Y) return false;
       const cur = this.store.get(u.x, u.y, u.z);
+      // BeehiveBlock.updateShape: fire next to a hive drives its bees out
+      if (this.sb[u.ns] === this.fireBlock && this.hiveBlocks.has(this.sb[cur])) this.event(EV_HIVE_FIRE, u.x, u.y, u.z, 0);
       const ns = this.shapes.update(cur, u.x, u.y, u.z, u.dir, u.ns, this, this, this.random);
       if (ns !== cur) {
         if (this.info.flags[ns] & F.AIR) this.destroyBlock(u.x, u.y, u.z, (u.flags & 32) === 0, u.limit);

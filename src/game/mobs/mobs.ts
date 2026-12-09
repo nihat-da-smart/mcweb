@@ -53,6 +53,8 @@ export interface Blast {
   source?: Mob | null; tnt?: PrimedTnt | null;
   /** MinecartTNT: its blast spares rails and the blocks they lie on */
   keepRails?: boolean;
+  /** a wither skull went off (WitherSkull, one of the blasts that let bees out of a hive) */
+  witherSkull?: boolean;
   /** Explosion.createFire: fire is left on a third of the blown spots that have solid ground (beds out of place, fireballs) */
   fire?: boolean;
   /** Explosion.getIndirectSourceEntity: who is behind it (the creeper itself, whoever lit the fuse) */
@@ -144,6 +146,18 @@ export class Mobs {
       playerHas: (id) => sv().effects.has(id), playerHealth: () => sv().health,
       playerEffect: (id) => { const e = sv().effects.list.get(id); return e ? { amp: e.amp, dur: e.dur } : null; },
       loopSound: (name) => g.sounds.loop(name),
+      stingPlayer: () => { sv().stingerCount++; },
+      bees: {
+        stayInHive: () => !!g.env.get('gameplay/bees_stay_in_hive', 1),
+        raining: () => g.weather.rainLevel > 0.2,
+        hive: (x, y, z) => {
+          if (!g.mobs.world.blockTag(g.world.getState(x, y, z), 'beehives')) return null;
+          const e = g.beehives.entity(x, y, z); return e ? { full: (e.bees?.length ?? 0) >= 3, nearFire: g.beehives.fireNear(x, y, z) } : null;
+        },
+        enterHive: (bee, x, y, z) => g.beehives.addOccupant(bee, x, y, z),
+        hivesNear: (x, y, z, r) => g.pois.near((t) => t === 'bee_home', x + 0.5, y + 0.5, z + 0.5, r).map((p) => [p.x, p.y, p.z]),
+        growParticles: (x, y, z) => g.itemUse.growthParticles(x, y, z, 15),
+      },
       elderCurse: () => g.elderCurse(),
       throwPotion: (owner, potion, dx, dy, dz, power, uncertainty) => g.projectiles.throwPotion(owner, potion, dx, dy, dz, power, uncertainty),
       spit: (owner, x, y, z) => g.projectiles.spit(owner, x, y, z),
@@ -284,7 +298,7 @@ export class Mobs {
     if (m.data.color) c['sheep/color'] = m.data.color;
     return c;
   }
-  clear() { this.list = []; }
+  clear() { for (const m of this.list) m.silence(); this.list = []; }
   private shulkerCache: Shulker[] = []; private shulkerStamp = -1;
   /** the shulkers in the world, gathered once a tick (their boxes are solid to everything else) */
   shulkers(): Shulker[] {
@@ -783,7 +797,7 @@ export class Mobs {
       // Mob.checkDespawn also catches the monsters that were left behind in chunks that no longer tick
       if (m.despawns() && m.distSq(p.x, p.y, p.z) > m.despawnDistance() ** 2) { m.removed = true; removed = true; continue; }
       // (beyond the simulation distance only where a ticket keeps the chunks: the dragon over the middle of the End)
-      if ((Math.abs(m.x - p.x) > range || Math.abs(m.z - p.z) > range) && !g.world.ticketed(Math.floor(m.x) >> 4, Math.floor(m.z) >> 4)) continue;
+      if ((Math.abs(m.x - p.x) > range || Math.abs(m.z - p.z) > range) && !g.world.ticketed(Math.floor(m.x) >> 4, Math.floor(m.z) >> 4)) { m.silence(); continue; }
       // a passenger is ticked by its vehicle (ServerLevel.tickPassenger)
       if (m.vehicle instanceof Mob && !m.vehicle.removed) continue;
       if (m.vehicle instanceof Mob) m.vehicle = null;
@@ -804,7 +818,7 @@ export class Mobs {
         }
       }
     }
-    if (removed) { for (const m of this.list) if (m.removed) g.projectiles.forget(m); this.list = this.list.filter((m) => !m.removed); }
+    if (removed) { for (const m of this.list) if (m.removed) { g.projectiles.forget(m); m.silence(); } this.list = this.list.filter((m) => !m.removed); }
     this.knotTick();
     // EvokerFangs.tick: the bite, then gone
     if (this.fangs.length) { for (const fa of this.fangs) fa.tick((x, y, z) => g.sounds.play('entity.evoker_fangs.attack', 1, Math.random() * 0.2 + 0.85, [x, y, z])); this.fangs = this.fangs.filter((fa) => !fa.dead); }
@@ -1099,7 +1113,11 @@ export class Mobs {
       // ServerExplosion.interactWithBlocks in random order: BlockBehaviour.onExplosionHit with TRIGGER_BLOCK
       const list = [...blown.values()];
       for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)), t = list[i]; list[i] = list[j]; list[j] = t; }
-      for (const pos of list) sim.triggerBlock(pos[0], pos[1], pos[2]);
+      for (const pos of list) {
+        sim.triggerBlock(pos[0], pos[1], pos[2]);
+        // BeehiveBlock.onExplosionHit: even a gust stirs up the bees around a hive
+        if (this.world.blockTag(w.getState(pos[0], pos[1], pos[2]), 'beehives')) g.beehives.angerNearby(pos[0], pos[1], pos[2]);
+      }
       // ServerExplosion.isSmall: below a radius of two the small gust
       g.sounds.play(wind.sound, 4, (1 + (Math.random() - Math.random()) * 0.2) * 0.7, [cx, cy, cz]);
       this.world.particle(radius < 2 ? wind.small : wind.large, cx, cy, cz, 1, 0, 0);
@@ -1154,13 +1172,17 @@ export class Mobs {
     for (const pos of list) {
       const s = w.getState(pos[0], pos[1], pos[2]); if (info.flags[s] & F.AIR) continue;
       if (o.keepRails && (sim.rails.shape[s] >= 0 || sim.rails.shape[w.getState(pos[0], pos[1] + 1, pos[2])] >= 0)) continue;
-      const isTnt = b.stateBlock[s] === tntBlock;
+      const isTnt = b.stateBlock[s] === tntBlock, hive = this.world.blockTag(s, 'beehives');
+      // BeehiveBlock.getDrops: blown up by TNT, a creeper, the wither or its skull, or a TNT minecart, the bees come out
+      if (hive && (o.tnt || o.source || o.keepRails || o.witherSkull)) { const be = sv.blockEntities.get(pos[0], pos[1], pos[2]); if (be) g.beehives.releaseAll(be, s, 'emergency', false); }
       // TntBlock.dropFromExplosion: TNT leaves no item, it goes off itself
       if (!isTnt && (!(info.fluid[s] & 3) || b.hasProp(s, 'waterlogged'))) for (const st of sv.loot.blockDrops({ state: s, x: pos[0], y: pos[1], z: pos[2], tool: null, entity: false, explosionRadius: decay ? radius : undefined })) {
         // addOrAppendStack: equal items pile up at one position
         const e = drops.find((q) => q.stack.id === st.id && q.stack.count + st.count <= sv.items.maxStack(st.id)); if (e) e.stack.count += st.count; else drops.push({ stack: st, pos });
       }
       sim.setBlock(pos[0], pos[1], pos[2], 0, 3);
+      // BeehiveBlock.onExplosionHit: the bees around turn on the player
+      if (hive) g.beehives.angerNearby(pos[0], pos[1], pos[2]);
       // TntBlock.wasExploded: the fuse of a block caught in a blast is short (half a second to a second and a half)
       if (isTnt) g.projectiles.prime(pos[0], pos[1], pos[2], o.owner ? (o.owner.isPlayer ? 'player' : (o.owner as Mob)) : null, Math.floor(Math.random() * 20) + 10, false);
     }
@@ -1506,10 +1528,13 @@ export class Mobs {
 
   save(): unknown[] { return this.list.filter((m) => m.alive || (m.def.type === 'ender_dragon' && !m.removed)).map((m) => m.save()); }
   load(list: unknown) {
+    for (const m of this.list) m.silence();
     this.list = [];
     if (!Array.isArray(list)) return;
     for (const o of list as any[]) { const m = this.restore(o); if (m) this.list.push(m); }
   }
+  /** a saved mob back in the world (a bee out of its hive) */
+  fromSaved(o: any): Mob | null { const m = this.restore(o); if (m) this.list.push(m); return m; }
   /** a mob as it was saved (EntityType.create from its tag) */
   private restore(o: any): Mob | null {
     const def = this.defs[o?.t]; if (!def || !Array.isArray(o.p)) return null;

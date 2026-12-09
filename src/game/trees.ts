@@ -88,6 +88,8 @@ export class Trees {
       // TreeFeature places with flag 19: neighbours are told, shapes are already final
       const wr = res.writes;
       for (let k = 0; k < wr.length; k += 4) sim.setBlock(wr[k], wr[k + 1], wr[k + 2], wr[k + 3], 19);
+      // the block entities it made (a bee nest with its bees)
+      if (res.bes?.length) game.survival.blockEntities.fromStructure(res.bes);
     });
   }
   /** the block above the place where the shortest tree of this sapling would end is inside the world (bone meal check) */

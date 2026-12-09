@@ -32,6 +32,8 @@ export interface BlockEntity {
   customName?: string;
   /** banner (BannerBlockEntity): the pattern layers over its base colour; item_name and rarity carried over (an ominous banner) */
   patterns?: BannerLayer[]; itemName?: string; rarity?: string;
+  /** beehive (BeehiveBlockEntity): the bees inside, and the flower one of them knew */
+  bees?: import('./beehive').BeeOccupant[]; flowerPos?: number[];
 }
 /** SignText: four lines, the dye they are written in and whether they glow */
 export interface SignText { lines: string[]; color: string; glow: boolean; }
@@ -51,7 +53,7 @@ interface Brew { input: string; potions: string[] | null; reagent: string; out: 
 const short = (id: string) => (id.startsWith('minecraft:') ? id.slice(10) : id);
 const key = (x: number, y: number, z: number) => x + ',' + y + ',' + z;
 /** block class to block entity type and slot count */
-const KINDS: [string, string, number][] = [['AbstractBannerBlock', 'banner', 0], ['ShulkerBoxBlock', 'shulker_box', 27], ['SignBlock', 'sign', 0], ['BeaconBlock', 'beacon', 0], ['EndGatewayBlock', 'gateway', 0], ['BrewingStandBlock', 'brewing', 5], ['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3], ['DispenserBlock', 'dispenser', 9], ['HopperBlock', 'hopper', 5], ['DaylightDetectorBlock', 'daylight', 0], ['JukeboxBlock', 'jukebox', 1], ['SpawnerBlock', 'spawner', 0]];
+const KINDS: [string, string, number][] = [['AbstractBannerBlock', 'banner', 0], ['BeehiveBlock', 'beehive', 0], ['ShulkerBoxBlock', 'shulker_box', 27], ['SignBlock', 'sign', 0], ['BeaconBlock', 'beacon', 0], ['EndGatewayBlock', 'gateway', 0], ['BrewingStandBlock', 'brewing', 5], ['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3], ['DispenserBlock', 'dispenser', 9], ['HopperBlock', 'hopper', 5], ['DaylightDetectorBlock', 'daylight', 0], ['JukeboxBlock', 'jukebox', 1], ['SpawnerBlock', 'spawner', 0]];
 
 export class BlockEntities {
   private map = new Map<string, BlockEntity>();
@@ -93,6 +95,8 @@ export class BlockEntities {
       if (kind[0] === 'gateway' && Array.isArray(nbt.exit_portal)) { e.exit = nbt.exit_portal.slice(0, 3); e.exact = !!nbt.ExactTeleport; }
       // BannerBlockEntity.loadAdditional: the patterns of a template's banner (an end city's, a village's)
       if (kind[0] === 'banner' && Array.isArray(nbt.patterns)) e.patterns = nbt.patterns.filter((l: any) => l && typeof l.pattern === 'string').map((l: any) => ({ pattern: short(l.pattern), color: String(l.color ?? 'white') }));
+      // BeehiveDecorator: the bees of a new nest
+      if (kind[0] === 'beehive' && Array.isArray(nbt.bees)) e.bees = nbt.bees;
       // what the template's container holds (the potions in an end ship's brewing stand)
       if (Array.isArray(nbt.Items) && e.items) for (const it of nbt.Items) {
         const slot = it?.Slot ?? -1; if (typeof it?.id !== 'string' || slot < 0 || slot >= e.items.length) continue;
@@ -423,6 +427,7 @@ export class BlockEntities {
       else if (e.type === 'jukebox') { if (e.song) this.tickJukebox(e); }
       else if (e.type === 'spawner') this.game.spawners.tick(e);
       else if (e.type === 'beacon') this.tickBeacon(e);
+      else if (e.type === 'beehive') g.beehives.tick(e);
       // TheEndGatewayBlockEntity.portalTick: it ages, its cooldown runs out, and every two minutes it flashes anyway
       else if (e.type === 'gateway') { const cool = (e.cooldown ?? 0) > 0; e.age = (e.age ?? 0) + 1; if (cool) e.cooldown!--; else if (e.age % 2400 === 0) e.cooldown = 40; }
       // DaylightDetectorBlock.tickEntity: a look at the sky once a second

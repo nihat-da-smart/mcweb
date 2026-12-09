@@ -4,7 +4,7 @@ import type { Game } from '../engine/game';
 import { F } from '../shared/stateinfo';
 
 const NONE = 0, TORCH = 1, WALL_TORCH = 2, REDSTONE_TORCH = 3, REDSTONE_WALL_TORCH = 4, FURNACE = 5, SMOKER = 6, BLAST_FURNACE = 7, FIRE = 8, CAMPFIRE = 9, LAVA = 10, LEAVES = 11, ROD = 12, PORTAL = 13, BREWING = 14,
-  END_PORTAL = 15, END_GATEWAY = 16, END_ROD = 17, ANCHOR = 18;
+  END_PORTAL = 15, END_GATEWAY = 16, END_ROD = 17, ANCHOR = 18, HIVE = 19;
 const FACE_STEP: Record<string, [number, number, number]> = { down: [0, -1, 0], up: [0, 1, 0], north: [0, 0, -1], south: [0, 0, 1], west: [-1, 0, 0], east: [1, 0, 0] };
 // Direction steps of the horizontal facings
 const STEP: Record<string, [number, number]> = { north: [0, -1], south: [0, 1], west: [-1, 0], east: [1, 0] };
@@ -33,6 +33,7 @@ export class Ambient {
       else if (info.isA(name, 'EndPortalBlock')) kinds[s] = END_PORTAL;
       else if (name === 'end_rod') kinds[s] = END_ROD;
       else if (name === 'respawn_anchor' && b.get(s, 'charges') !== '0') kinds[s] = ANCHOR;
+      else if (info.isA(name, 'BeehiveBlock') && b.get(s, 'honey_level') === '5') kinds[s] = HIVE;
       // TorchBlock.flameParticle
       if (kinds[s] === TORCH || kinds[s] === WALL_TORCH) this.flame[name] = name.startsWith('soul') ? 'soul_fire_flame' : name.startsWith('copper') ? 'copper_fire_flame' : 'flame';
     }
@@ -63,6 +64,8 @@ export class Ambient {
     const g = this.game, fx = g.effects, b = g.blocks, R = Math.random;
     switch (kind) {
       case TORCH: fx.spawn('smoke', x + 0.5, y + 0.7, z + 0.5); fx.spawn(this.flame[b.name(s)], x + 0.5, y + 0.7, z + 0.5); break;
+      // BeehiveBlock.animateTick: a full hive drips honey
+      case HIVE: g.beehives.animate(x, y, z, s); break;
       case ANCHOR: {
         // RespawnAnchorBlock.animateTick: now and then its hum, and a rising speck of the portal's purple over it
         if (Math.floor(R() * 100) === 0) g.sounds.play('block.respawn_anchor.ambient', 1, 1, [x + 0.5, y + 0.5, z + 0.5]);

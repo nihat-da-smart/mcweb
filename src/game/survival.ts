@@ -2,7 +2,7 @@
 // item pickup, damage and death. One instance lives for the page; per world state is reset by attach().
 import type { Game, Hit } from '../engine/game';
 import { F } from '../shared/stateinfo';
-import { EV_DROPS, EV_MENU, EV_BE_REMOVED, EV_BELL, EV_BED, EV_SPARKLE } from '../sim/sim';
+import { EV_DROPS, EV_MENU, EV_BE_REMOVED, EV_BELL, EV_BED, EV_SPARKLE, EV_HIVE_FIRE } from '../sim/sim';
 import { BlockEntities } from './blockentity';
 import { Transfer } from './transfer';
 import { Inventory, Items, type GameData, type ItemStack } from './items';
@@ -555,7 +555,7 @@ export class Survival {
   respawn() {
     const g = this.game, p = g.player;
     this.reset();
-    p.fallDistance = 0; p.flying = false; p.spinTicks = 0; this.spinDmg = 0; this.spinItem = null; this.resetImpulse(); this.arrowCount = 0; this.removeArrowTime = 0;
+    p.fallDistance = 0; p.flying = false; p.spinTicks = 0; this.spinDmg = 0; this.spinItem = null; this.resetImpulse(); this.arrowCount = 0; this.removeArrowTime = 0; this.stingerCount = 0; this.removeStingerTime = 0;
     // the respawn point is in the overworld (a bed) or where its anchor is: from another dimension the player is taken there
     // first, and placed on arrival
     const target = g.sleep.respawnDim;
@@ -614,6 +614,11 @@ export class Survival {
     if (this.arrowCount > 0) {
       if (this.removeArrowTime <= 0) this.removeArrowTime = 20 * (30 - this.arrowCount);
       if (--this.removeArrowTime <= 0) this.arrowCount--;
+    }
+    // and so does a bee's stinger
+    if (this.stingerCount > 0) {
+      if (this.removeStingerTime <= 0) this.removeStingerTime = 20 * (30 - this.stingerCount);
+      if (--this.removeStingerTime <= 0) this.stingerCount--;
     }
     if (!g.sleep.sleeping) this.timeSinceRest++;
     this.effects.tick(this.tickCount);
@@ -726,6 +731,8 @@ export class Survival {
         this.hurt('in_fire', name === 'fire' ? 1 : 2);
       }
       else if (name === 'sweet_berry_bush' && +blocks.get(g.world.getState(x, y, z), 'age')! > 0 && (Math.abs(p.x - p.ox) >= 0.003 || Math.abs(p.z - p.oz) >= 0.003)) this.hurt('sweet_berry_bush', 1);
+      // WitherRoseBlock.entityInside: withers (not a player who cannot be hurt)
+      else if (name === 'wither_rose' && !this.invulnerable) this.effects.add({ id: 'wither', dur: 40, amp: 0 });
       else if (name === 'water_cauldron' || name === 'lava_cauldron' || name === 'powder_snow_cauldron') {
         // the contents of a cauldron, up to how full it is: water puts out a fire (and a level of it goes), lava burns
         const st = g.world.getState(x, y, z), top = name === 'lava_cauldron' ? 0.9375 : (6 + 3 * +blocks.get(st, 'level')!) / 16;
@@ -785,6 +792,7 @@ export class Survival {
     else if (type === EV_BE_REMOVED) this.blockEntities.removed(x, y, z);
     else if (type === EV_BED) this.game.sleep.use(x, y, z, data);
     else if (type === EV_BELL) { this.game.special.ring(x, y, z, ['down', 'up', 'north', 'south', 'west', 'east'][data]); this.game.raids.bellRung(x, y, z); }
+    else if (type === EV_HIVE_FIRE) this.game.beehives.fireNext(x, y, z);
     else if (type === EV_SPARKLE) {
       // RedStoneOreBlock.spawnParticles: red dust on every face that is not covered
       const g = this.game, R = Math.random, D = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]];
@@ -884,6 +892,10 @@ export class Survival {
     const g = this.game, state = g.world.getState(x, y, z), info = g.info;
     if (info.flags[state] & F.AIR) return;
     const tool = this.inv.held ? this.items.copy(this.inv.held) : null, correct = this.hasCorrectTool(state);
+    // ServerPlayerGameMode.destroyBlock: the block entity is taken before the block goes (its loot copies from it)
+    let be = this.blockEntities.get(x, y, z);
+    if (be?.lootTable) be = this.blockEntities.ensure(x, y, z);
+    if (be) be = { ...be, items: be.items?.map((i) => (i ? this.items.copy(i) : null)), bees: be.bees ? JSON.parse(JSON.stringify(be.bees)) : be.bees };
     g.playBreak(state, x, y, z);
     // Block.playerWillDestroy: breaking what piglins guard angers them, seen or not
     if (g.mobs.world.blockTag(state, 'guarded_by_piglins')) g.mobs.angerPiglins(false);
@@ -906,7 +918,9 @@ export class Survival {
       if ((info.flags[below] & F.SOLID) !== 0 || (info.fluid[below] & 3) !== 0) g.sim.setBlock(x, y, z, g.blocks.id('water'), 3);
       return;
     }
-    for (const s of this.loot.blockDrops({ state, x, y, z, tool, entity: true })) this.entities.popResource(x, y, z, s);
+    for (const s of this.loot.blockDrops({ state, x, y, z, tool, entity: true, be })) this.entities.popResource(x, y, z, s);
+    // BeehiveBlock.playerDestroy: without silk touch the bees come out after the player
+    if (g.mobs.world.blockTag(state, 'beehives')) g.beehives.playerDestroy(x, y, z, state, be, tool);
     // Block.spawnAfterBreak: ores, spawners and sculk give experience
     this.orbs.forBlock(name, x, y, z, (n) => Math.trunc(this.ench.modify(tool, 'block_experience', n, { tool }, this.erand)));
     // InfestedBlock.spawnAfterBreak
@@ -1130,6 +1144,8 @@ export class Survival {
   tryResetImpulse() { if (this.impulseGrace === 0) this.resetImpulse(); }
   /** LivingEntity.getArrowCount and removeArrowTime: arrows stuck in the player, each falling out after a while */
   arrowCount = 0; private removeArrowTime = 0;
+  /** LivingEntity.getStingerCount and removeStingerTime: the stingers bees left in the player */
+  stingerCount = 0; private removeStingerTime = 0;
   /** LivingEntity.autoSpinAttackDmg and autoSpinAttackItemStack: what a riptide spin strikes with */
   private spinDmg = 0; private spinItem: ItemStack | null = null;
   /** Player.startAutoSpinAttack */

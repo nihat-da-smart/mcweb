@@ -277,7 +277,7 @@ export class World {
    * with what it wrote: x, y, z, state per block. `clear` (x, y, z, state...) is applied to the copies first.
    * null when a chunk of the region is not loaded.
    */
-  placeFeature(feature: string, x: number, y: number, z: number, clear: number[]): Promise<{ ok: boolean; writes: Int32Array }> | null {
+  placeFeature(feature: string, x: number, y: number, z: number, clear: number[]): Promise<{ ok: boolean; writes: Int32Array; bes: { x: number; y: number; z: number; nbt: any }[] }> | null {
     const cx = x >> 4, cz = z >> 4, chunks: Uint16Array[] = [], biomes: Uint8Array[] = [], ws: Int16Array[] = [], of: Int16Array[] = [];
     for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
       const c = this.get(cx + dx, cz + dz); if (!c || !c.blocks || !c.biomes) return null;

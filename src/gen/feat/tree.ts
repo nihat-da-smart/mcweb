@@ -460,7 +460,10 @@ const DECORATORS: Record<string, Decorator> = {
       const x = ux(k), y = uy(k), z = uz(k);
       if (T.isAir(x, y, z) && T.isAir(x, y, z + 1)) {
         T.setDeco(x, y, z, T.D.id('bee_nest', { facing: 'south' }));
-        const bees = 2 + r.nextIntB(2); for (let i = 0; i < bees; i++) r.nextIntB(599);
+        // BeehiveBlockEntity.Occupant.create: two or three bees, each some way through its time inside
+        const n = 2 + r.nextIntB(2), bees: unknown[] = [];
+        for (let i = 0; i < n; i++) bees.push({ data: { t: 'bee' }, ticks: r.nextIntB(599), min: 600 });
+        T.D.bes?.push({ x, y, z, nbt: { bees } });
         return;
       }
     }

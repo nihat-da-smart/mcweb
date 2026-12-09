@@ -126,6 +126,33 @@ export const airAndWaterRandomPos = (mob: Mob, h: number, v: number, flyingHeigh
   if (solid()) { p[1]++; while (p[1] <= 319 && solid()) p[1]++; }
   return hasMalus(mob, p) ? null : p;
 });
+/** AirRandomPos.getPosTowards: as AirAndWaterRandomPos towards a point, but never in water */
+export const airRandomPosTowards = (mob: Mob, h: number, v: number, flyingHeight: number, tx: number, tz: number, maxRad: number) => bestOfTen(mob, () => {
+  const d = directionWithin(mob, 0, h, v, tx - mob.x, tz - mob.z, maxRad); if (!d) return null;
+  d[1] += flyingHeight;
+  const p = toWorld(mob, d), w = mob.world;
+  if (p[1] < w.minY || p[1] >= 320) return null;
+  const solid = () => (w.info.flags[w.getState(p[0], p[1], p[2])] & F.SOLID) !== 0;
+  if (solid()) { p[1]++; while (p[1] <= 319 && solid()) p[1]++; }
+  if (hasMalus(mob, p)) return null;
+  return (w.info.fluid[w.getState(p[0], p[1], p[2])] & 3) === 1 ? null : p;
+});
+/** BlockPos.withinManhattan: the positions around a point by growing manhattan distance, in the game's order */
+export function* withinManhattan(ox: number, oy: number, oz: number, rx: number, ry: number, rz: number): Generator<[number, number, number]> {
+  const maxDepth = rx + ry + rz;
+  for (let depth = 0; depth <= maxDepth; depth++) {
+    const maxX = Math.min(rx, depth);
+    for (let x = -maxX; x <= maxX; x++) {
+      const maxY = Math.min(ry, depth - Math.abs(x));
+      for (let y = -maxY; y <= maxY; y++) {
+        const z = depth - Math.abs(x) - Math.abs(y);
+        if (z > rz) continue;
+        yield [ox + x, oy + y, oz + z];
+        if (z !== 0) yield [ox + x, oy + y, oz - z];
+      }
+    }
+  }
+}
 export const landRandomPos = (mob: Mob, h: number, v: number) => bestOfTen(mob, () => landCheck(mob, toWorld(mob, randomDirection(mob, h, v))));
 export const landPosAway = (mob: Mob, h: number, v: number, ax: number, az: number) => bestOfTen(mob, () => { const d = directionWithin(mob, 0, h, v, mob.x - ax, mob.z - az, Math.PI / 2); return d ? landCheck(mob, toWorld(mob, d)) : null; });
 /** LandRandomPos.getPosAway with a least and a greatest distance across */

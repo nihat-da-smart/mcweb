@@ -260,6 +260,23 @@ export class Avatar {
         ar.render(P, s); P.pop();
       }
     }
+    // BeeStingerLayer (StuckInBodyLayer, ON_SURFACE): the stingers, on a face of the cube, with the same seed as the arrows
+    if (sv.stingerCount > 0 && M.has('bee_stinger#main')) {
+      const r = new LegacyRandom(1n), st = M.get('bee_stinger#main'), parts = ['head', 'body', 'left_arm', 'right_arm', 'left_leg', 'right_leg'].map((n) => root.child(n));
+      const snap = (v: number) => (v > 0.5 ? 1 : 0.5);
+      for (let i = 0; i < sv.stingerCount; i++) {
+        const part = parts[r.nextIntB(parts.length)], cube = part.cubes[r.nextIntB(part.cubes.length)] ?? [0, 0, 0, 0, 0, 0];
+        P.push(); root.transform(P); part.transform(P);
+        let mx = r.nextFloat(), my = r.nextFloat(), mz = r.nextFloat();
+        const plane = r.nextIntB(3);
+        if (plane === 0) mx = snap(mx); else if (plane === 1) my = snap(my); else mz = snap(mz);
+        P.translate((cube[0] + (cube[3] - cube[0]) * mx) / 16, (cube[1] + (cube[4] - cube[1]) * my) / 16, (cube[2] + (cube[5] - cube[2]) * mz) / 16);
+        const dx = -(mx * 2 - 1), dy = -(my * 2 - 1), dz = -(mz * 2 - 1), dxz = Math.sqrt(dx * dx + dz * dz);
+        P.rotate(1, Math.atan2(dx, dz) * (180 / Math.PI) - 90); P.rotate(2, Math.atan2(dy, dxz) * (180 / Math.PI));
+        st.resetAll(); s.batch = out.get('bee/bee_stinger', CULL, OV_NONE); s.light = lw; s.r = s.g = s.b = s.a = 1;
+        st.render(P, s); P.pop();
+      }
+    }
     // ParrotOnShoulderLayer: the parrots on the shoulders, with the player's walk and the turn of the head
     if (M.has('parrot#main')) for (let i = 0; i < 2; i++) {
       const o = sv.shoulder[i]; if (!o || o.t !== 'parrot') continue;

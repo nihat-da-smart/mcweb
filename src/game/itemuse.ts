@@ -109,8 +109,20 @@ export class ItemUse {
       sim.setBlock(h.x, h.y, h.z, b.with(s, 'berries', 'true'), 2); done = true;
     }
     if (!done) return false;
+    // level event 1505: the sound and the green specks of growth
     g.sounds.play('item.bone_meal.use', 1, 1, [h.x + 0.5, h.y + 0.5, h.z + 0.5]);
+    this.growthParticles(h.x, h.y, h.z, 15);
     return true;
+  }
+  /** ParticleUtils.spawnParticleInBlock with happy villager specks: within the block, up to the top of its shape */
+  growthParticles(x: number, y: number, z: number, count: number) {
+    const g = this.game, s = g.world.getState(x, y, z), info = g.info, gs = () => { let u = 0, v = 0; while (u === 0) u = Math.random(); while (v === 0) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+    let top = 1;
+    if (!(info.flags[s] & F.AIR)) { top = 0; const sh = info.shapes[info.outline[s]] ?? []; for (let k = 0; k < sh.length; k += 6) top = Math.max(top, sh[k + 4]); }
+    for (let i = 0; i < count; i++) {
+      const vx = gs() * 0.02, vy = gs() * 0.02, vz = gs() * 0.02;
+      g.effects.spawn('happy_villager', x + Math.random(), y + Math.random() * top, z + Math.random(), vx, vy, vz);
+    }
   }
   /** BucketPickup.pickupBlock at a position: a source block, or the water inside a waterlogged block. Returns the filled bucket or null */
   scoopAt(x: number, y: number, z: number, at: [number, number, number] = [x + 0.5, y + 0.5, z + 0.5]): string | null {

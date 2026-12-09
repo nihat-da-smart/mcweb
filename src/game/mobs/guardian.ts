@@ -18,7 +18,8 @@ export class Guardian extends Mob {
   moving = false;
   /** DATA_ID_ATTACK_TARGET: what the beam is on (null: no beam), and clientSideAttackTime since it was set */
   private beam: Target | null = null; attackTime = 0;
-  strollGoal: RandomStrollGoal | null = null;
+  // (set by its goals, made in the constructor of Mob: declared so the field does not reset it)
+  declare strollGoal: RandomStrollGoal | null;
   private beamSound: LoopSound | null = null;
   constructor(w: MobWorld, def: MobDef) {
     super(w, def);

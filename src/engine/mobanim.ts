@@ -685,3 +685,38 @@ export function guardian(root: ModelPart, c: AnimCtx) {
   if (t1) t1.yRot = Math.sin(swim) * Math.PI * 0.1;
   if (t2) t2.yRot = Math.sin(swim) * Math.PI * 0.15;
 }
+
+/** Mth.rotLerpRad */
+const rotLerpRad = (t: number, from: number, to: number) => { let d = (to - from) % (Math.PI * 2); if (d < -Math.PI) d += Math.PI * 2; if (d >= Math.PI) d -= Math.PI * 2; return from + t * d; };
+/**
+ * BeeModel.setupAnim (AdultBeeModel and BabyBeeModel): the sting shows until it is used; in the air the wings beat and the legs
+ * hang, and a calm bee bobs up and down (an adult's antennae with it); curled up to sting, the body turns under
+ */
+export function bee(root: ModelPart, c: AnimCtx) {
+  const m = c.m as Mob & { rollAmount: number; rollAmountO: number };
+  const bone = kid(root, 'bone'); if (!bone) return;
+  const body = kid(bone, 'body'), rw = kid(bone, 'right_wing'), lw = kid(bone, 'left_wing'), fl = kid(bone, 'front_legs'), ml = kid(bone, 'middle_legs'), bl = kid(bone, 'back_legs');
+  if (!body || !rw || !lw || !fl || !ml || !bl) return;
+  const st = kid(body, 'stinger'); if (st) st.visible = !m.data.stung;
+  // BeeRenderer.extractRenderState: on the ground and (all but) still
+  const grounded = m.onGround && m.vx * m.vx + m.vy * m.vy + m.vz * m.vz < 1e-7;
+  const angry = (m.data.angerEnd ?? -1) > 0 && (m.data.angerEnd ?? -1) - m.world.gameTime() > 0;
+  if (!grounded) {
+    const sp = Math.fround(c.age * 120.32113 * (Math.PI / 180));
+    rw.yRot = 0; rw.zRot = Math.cos(sp) * Math.PI * 0.15;
+    lw.xRot = rw.xRot; lw.yRot = rw.yRot; lw.zRot = -rw.zRot;
+    fl.xRot = Math.PI / 4; ml.xRot = Math.PI / 4; bl.xRot = Math.PI / 4;
+  }
+  if (!angry && !grounded) {
+    const s = Math.cos(c.age * 0.18);
+    bone.xRot = 0.1 + s * Math.PI * 0.025;
+    bone.y -= Math.cos(c.age * 0.18) * 0.9;
+    fl.xRot = -s * Math.PI * 0.1 + Math.PI / 8;
+    bl.xRot = -s * Math.PI * 0.05 + Math.PI / 4;
+    const la = kid(body, 'left_antenna'), ra = kid(body, 'right_antenna');
+    if (la) la.xRot = s * Math.PI * 0.03;
+    if (ra) ra.xRot = s * Math.PI * 0.03;
+  }
+  const roll = m.rollAmountO + (m.rollAmount - m.rollAmountO) * c.partial;
+  if (roll > 0) bone.xRot = rotLerpRad(roll, bone.xRot, 3.0915928);
+}

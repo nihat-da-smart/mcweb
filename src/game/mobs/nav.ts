@@ -23,6 +23,10 @@ export class GroundNavigation {
   water = false; private breaching = false;
   /** FlyingPathNavigation (parrots): paths through the air, followed from where the mob is */
   flying = false;
+  /** PathNavigation.setMaxVisitedNodesMultiplier (a bee looking for its hive searches farther) */
+  visitedMult = 1;
+  /** a kind's own isStableDestination (a bee: anything with a block under it) */
+  stableOverride: ((x: number, y: number, z: number) => boolean) | null = null;
   constructor(private mob: Mob) {
     const w = mob.world;
     this.evaluator = new WalkNodeEvaluator(w.info, w.types, (b) => noCollision(w, w.blocks, w.info, b));
@@ -85,7 +89,7 @@ export class GroundNavigation {
     if (m.y < w.minY || !this.canUpdatePath()) return null;
     if (this.path && !this.path.isDone() && this.target && this.target[0] === x && this.target[1] === y && this.target[2] === z) return this.path;
     const maxLen = Math.max(this.followRange, 16);
-    const path = this.finder.findPath(w, m, x, y, z, maxLen, reachRange, 1);
+    const path = this.finder.findPath(w, m, x, y, z, maxLen, reachRange, this.visitedMult);
     if (path) { this.target = path.target; this.reachRange = reachRange; this.resetTimeout(); }
     return path;
   }
@@ -191,7 +195,7 @@ export class GroundNavigation {
   /** PathNavigation.isStableDestination */
   /** StriderPathNavigation.isStableDestination: lava will do */
   lavaStable = false;
-  stableDestination(x: number, y: number, z: number): boolean { const w = this.mob.world; if (this.lavaStable && w.blocks.name(w.getState(x, y, z)) === 'lava') return true; if (this.flying) return standOn(w.info, w.getState(x, y, z)); return this.water ? !(w.info.flags[w.getState(x, y, z)] & F.SOLID_RENDER) : (w.info.flags[w.getState(x, y - 1, z)] & F.SOLID_RENDER) !== 0; }
+  stableDestination(x: number, y: number, z: number): boolean { if (this.stableOverride) return this.stableOverride(x, y, z); const w = this.mob.world; if (this.lavaStable && w.blocks.name(w.getState(x, y, z)) === 'lava') return true; if (this.flying) return standOn(w.info, w.getState(x, y, z)); return this.water ? !(w.info.flags[w.getState(x, y, z)] & F.SOLID_RENDER) : (w.info.flags[w.getState(x, y - 1, z)] & F.SOLID_RENDER) !== 0; }
 }
 
 const WAIT = 0, MOVE_TO = 1, STRAFE = 2, JUMPING = 3;
@@ -281,15 +285,17 @@ export class FlyingMoveControl extends MoveControl {
 
 export class LookControl {
   protected wx = 0; protected wy = 0; protected wz = 0; protected yMax = 10; protected xMax = 40; protected cooldown = 0;
-  constructor(private mob: Mob) {}
+  constructor(protected mob: Mob) {}
   setLookAt(x: number, y: number, z: number, yMax = this.mob.headRotSpeed(), xMax = this.mob.maxHeadXRot()) { this.wx = x; this.wy = y; this.wz = z; this.yMax = yMax; this.xMax = xMax; this.cooldown = 2; }
   /** LookControl.getWantedX/Y/Z and isLookingAtTarget */
   get wantedX(): number { return this.wx; } get wantedY(): number { return this.wy; } get wantedZ(): number { return this.wz; }
   get lookingAtTarget(): boolean { return this.cooldown > 0; }
   private towards(from: number, to: number, max: number): number { return from + Math.min(Math.max(wrapDegrees(to - from), -max), max); }
+  /** LookControl.resetXRotOnTick (not for a bee at its flower) */
+  protected resetXRot(): boolean { return true; }
   tick() {
     const m = this.mob;
-    m.xRot = 0;
+    if (this.resetXRot()) m.xRot = 0;
     if (this.cooldown > 0) {
       this.cooldown--;
       const xd = this.wx - m.x, yd = this.wy - m.eyeY, zd = this.wz - m.z, sd = Math.sqrt(xd * xd + zd * zd);

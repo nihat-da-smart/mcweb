@@ -16,6 +16,8 @@ export interface LootCtx {
   explosionRadius?: number;
   /** the level of an enchantment on the attacker's equipment (looting), when a living attacker is behind the kill */
   attacker?: (id: string) => number;
+  /** the block entity of the broken block, taken before the block went (LootContextParams.BLOCK_ENTITY) */
+  be?: { items?: (ItemStack | null)[]; customName?: string; patterns?: { pattern: string; color: string }[]; itemName?: string; rarity?: string; bees?: unknown[] } | null;
 }
 const short = (id: string) => (id.startsWith('minecraft:') ? id.slice(10) : id);
 /** Util.shuffle */
@@ -28,7 +30,7 @@ export class Loot {
   ench: Enchantments | null = null;
   constructor(private data: GameData, private blocks: Blocks, private info: StateInfo, private items: Items, private rng: Rng, private blockAt: (x: number, y: number, z: number) => number, private blockTags: Record<string, string[]>) {}
   /** the block entity a block's loot reads (set by the game) */
-  blockEntityAt: ((x: number, y: number, z: number) => { items?: (ItemStack | null)[]; customName?: string; patterns?: { pattern: string; color: string }[]; itemName?: string; rarity?: string } | null) | null = null;
+  blockEntityAt: ((x: number, y: number, z: number) => { items?: (ItemStack | null)[]; customName?: string; patterns?: { pattern: string; color: string }[]; itemName?: string; rarity?: string; bees?: unknown[] } | null) | null = null;
   /** the loot table a block uses: its own, the one of the block it drops like, or none */
   tableOf(block: string): any | null {
     const e = this.info.extras[block];
@@ -179,13 +181,22 @@ export class Loot {
       case 'set_ominous_bottle_amplifier': { s.omen = Math.max(0, Math.min(4, this.int(f.amplifier))); break; }
       case 'copy_components': {
         if (short(f.source ?? '') !== 'block_entity') break;
-        const be = this.blockEntityAt?.(c.x, c.y, c.z); if (!be) break;
+        const be = c.be ?? this.blockEntityAt?.(c.x, c.y, c.z); if (!be) break;
         const inc: string[] = (f.include ?? []).map((n: string) => short(n));
         if (inc.includes('container') && be.items?.some((i) => i)) s.container = be.items.map((i) => (i ? this.items.copy(i) : null));
         if (inc.includes('custom_name') && be.customName !== undefined) s.name = be.customName;
         if (inc.includes('banner_patterns') && be.patterns?.length) s.patterns = be.patterns.map((l) => ({ ...l }));
         if (inc.includes('item_name') && be.itemName) s.itemName = be.itemName;
         if (inc.includes('rarity') && be.rarity) s.rarity = be.rarity;
+        // BeehiveBlockEntity.collectImplicitComponents: the bees (an empty list too)
+        if (inc.includes('bees') && 'bees' in be) s.bees = JSON.parse(JSON.stringify(be.bees ?? []));
+        break;
+      }
+      // CopyBlockState: the block's properties go on the item (a hive's honey level)
+      case 'copy_state': {
+        const props: string[] = f.properties ?? [], out: Record<string, string> = { ...(s.blockState ?? {}) };
+        for (const pr of props) { const v = this.blocks.get(c.state, pr); if (v !== undefined) out[pr] = v; }
+        if (Object.keys(out).length) s.blockState = out;
         break;
       }
       // enchanted_count_increase adds nothing without looting; explosion_decay only matters in explosions;

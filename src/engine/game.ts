@@ -70,6 +70,7 @@ import { AnvilMenu, GrindstoneMenu } from '../game/anvilmenu';
 import { SmithingMenu, StonecutterMenu } from '../game/smithing';
 import { LoomMenu } from '../game/loommenu';
 import { Raids } from '../game/raids';
+import { Beehives } from '../game/beehive';
 import { trimTexture } from './armor';
 import { GuiEntity } from './guientity';
 import { Pois } from '../game/poi';
@@ -223,6 +224,7 @@ export class Game {
   endFight = new EndFight(this);
   /** the raids of the dimension and its pillager patrols */
   raids = new Raids(this);
+  beehives = new Beehives(this);
   /** Level.destroyBlockProgress by mobs (a vindicator at a door): the cracks of each */
   mobCracks = new Map<number, number[]>();
   /** ElderGuardianParticle: the ages of the elder guardian ghosts on screen (thirty ticks each) */
@@ -401,6 +403,7 @@ export class Game {
       const tints = new Tints(this.blocks, world.biomeNames, this.worldgen.biomes, this.grass, this.foliage, this.dry);
       this.effects = new Effects(this.blocks, this.info, this.models, tints, world, (x, y, z) => world.biomeQuart(x >> 2, y >> 2, z >> 2));
       this.effects.particleDefs = this.particleDefs;
+      this.effects.onDrip = (x, y, z) => this.sounds.play('block.beehive.drip', 0.3 + Math.random() * 0.7, 1, [x, y, z]);
       this.hand.reset(); this.missTime = 0; this.rightClickDelay = 0; this.destroyDelay = 0; this.options.keys.releaseAll(); this.options.keys.resetToggleKeys();
       this.options.cameraType = 0; this.chatHud.clear(false); this.cursor.stack = null;
     }
@@ -1084,6 +1087,8 @@ export class Game {
         this.survival.entities.spawn(x + 0.5, y + 0.5, z + 0.5, box);
       }
     }
+    // BeehiveBlock.playerWillDestroy: a creative player still gets a hive that holds bees or honey
+    if (this.mobs.world.blockTag(s, 'beehives')) this.beehives.creativeDrop(x, y, z, s, this.survival.blockEntities.get(x, y, z));
     if (this.survival.inv.held?.id === 'shears' && this.blocks.name(s) === 'tripwire') this.sim.setBlock(x, y, z, this.blocks.with(s, 'disarmed', 'true'), 260);
     if (this.sim.setBlock(x, y, z, this.sim.legacyBlock(this.info.fluid[s]), 3)) this.playBreak(s, x, y, z);
   }
@@ -1109,8 +1114,10 @@ export class Game {
     }
     const ctx: PlaceCtx = { x: px, y: py, z: pz, face: h.face, hx: h.px, hy: h.py, hz: h.pz, yaw: this.player.yaw, pitch: this.player.pitch, sneaking: this.input.shift };
     const extra: { x: number; y: number; z: number; state: number }[] = [];
-    const state = this.placement.stateFor(block, ctx, extra);
+    let state = this.placement.stateFor(block, ctx, extra);
     if (state < 0) return false;
+    // BlockItem.updateBlockStateFromTag: the block_state the item carries (a hive's honey)
+    if (st.blockState) for (const [k, v] of Object.entries(st.blockState)) if (b.get(state, k) !== undefined) state = b.with(state, k, String(v));
     // entity collision check (the player must not be inside the new collision shape)
     const all = [{ x: px, y: py, z: pz, state }, ...extra];
     for (const p of all) { const sh = info.shapes[info.collision[p.state]]; for (let k = 0; k < sh.length; k += 6) if (this.player.intersects([p.x + sh[k], p.y + sh[k + 1], p.z + sh[k + 2], p.x + sh[k + 3], p.y + sh[k + 4], p.z + sh[k + 5]])) return false; }
@@ -1131,9 +1138,11 @@ export class Game {
     this.playBlockSound(state, 4, px, py, pz);
     // BlockItem.updateCustomBlockEntityTag: what the item carries goes into the block entity (a shulker box's contents, the
     // name a container was given in an anvil)
-    if (st.container || st.name !== undefined || st.patterns || st.itemName) {
+    if (st.container || st.name !== undefined || st.patterns || st.itemName || st.bees) {
       const be = this.survival.blockEntities.ensure(px, py, pz);
       if (be) {
+        // BeehiveBlockEntity.applyImplicitComponents: the bees in the hive's item
+        if (be.type === 'beehive' && st.bees) be.bees = JSON.parse(JSON.stringify(st.bees));
         if (st.container && be.items) st.container.forEach((it, i) => { if (i < be.items!.length) be.items![i] = it ? this.survival.items.copy(it) : null; });
         if (st.name !== undefined && (be.items || be.type === 'banner')) be.customName = st.name;
         // BannerBlockEntity.applyImplicitComponents: the patterns, the item name and rarity of the banner placed
@@ -1341,6 +1350,8 @@ export class Game {
       if (!sneaking && held && (held.id === 'flint_and_steel' || held.id === 'fire_charge') && this.blocks.name(h.state) === 'tnt') result = this.igniteTnt(h, held.id);
       if (result === 0 && !sneaking && this.info.isA(this.blocks.name(h.state), 'JukeboxBlock')) result = this.useJukebox(h.x, h.y, h.z, h.state, hand);
       if (result === 0 && !sneaking && this.blocks.name(h.state) === 'composter') result = this.composter.use(h.x, h.y, h.z, h.state, hand);
+      // BeehiveBlock.useItemOn: shears or a bottle on a hive full of honey
+      if (result === 0 && !sneaking && held && this.mobs.world.blockTag(h.state, 'beehives')) result = this.beehives.useItemOn(h.x, h.y, h.z, h.state, held);
       // AbstractCauldronBlock.useItemOn (CauldronInteractions); a refused lava bucket under water still ends the use
       if (result === 0 && !sneaking) { const c = this.itemUse.cauldron(h); if (c === 2) return true; result = c; }
       // FenceBlock.useWithoutItem and LeadItem.useOn: the player's mobs on leads are tied to the fence

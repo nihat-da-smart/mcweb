@@ -136,6 +136,10 @@ export interface MobWorld extends PathLevel {
   loopSound?(name: string): import('./guardian').LoopSound | null;
   /** ClientboundGameEventPacket.GUARDIAN_ELDER_EFFECT: the elder guardian's ghost before the eyes, and its curse */
   elderCurse?(): void;
+  /** what bees need: hives, the weather, plants */
+  bees?: import('./bee').BeeHooks;
+  /** LivingEntity.setStingerCount on the player: one more stinger stuck in it */
+  stingPlayer?(): void;
   /** a thrown splash potion (ThrownSplashPotion) from a mob towards a direction */
   throwPotion(owner: Mob, potion: string, dx: number, dy: number, dz: number, power: number, uncertainty: number): void;
   /** Entity.ejectPassengers: the player gets off this mob; the player on a mob that fell takes its own fall damage (propagateFallToPassengers) */
@@ -547,6 +551,9 @@ export class Mob implements PathMob, Target {
       if (name === 'cobweb') { this.stuck = [0.25, 0.05, 0.25]; this.fallDistance = 0; }
       else if (name === 'sweet_berry_bush') { this.stuck = [0.8, 0.75, 0.8]; this.fallDistance = 0; if (+(w.blocks.get(s, 'age') ?? 0) > 0 && (Math.abs(this.x - this.ox) >= 0.003 || Math.abs(this.z - this.oz) >= 0.003)) this.hurt('sweet_berry_bush', 1); }
       else if (name === 'cactus') this.hurt('cactus', 1);
+      // WitherRoseBlock.entityInside: withers; EyeblossomBlock: an open one poisons a bee that is not poisoned yet
+      else if (name === 'wither_rose') this.effects.add({ id: 'wither', dur: 40, amp: 0 });
+      else if (name === 'open_eyeblossom' && this.def.type === 'bee' && !this.effects.has('poison')) this.effects.add({ id: 'poison', dur: 25, amp: 0 });
       else if (name === 'fire' || name === 'soul_fire') { this.ticksFrozen = 0; this.hurt('in_fire', name === 'fire' ? 1 : 2); if (this.fireTicks < 160) this.fireTicks = 160; }
       else if (name === 'powder_snow') { snow = true; if (this.fireTicks > 0 && w.mobGriefing()) melt.push([x, y, z]); }
       else if (name === 'water_cauldron' || name === 'powder_snow_cauldron' || name === 'lava_cauldron') {
@@ -806,6 +813,8 @@ export class Mob implements PathMob, Target {
   /** the MobCategory: the default is monster or creature */
   get category(): string { return this.def.category ?? (this.def.monster ? 'monster' : 'creature'); }
   /** Mob.removeWhenFarAway and persistence: animals stay, so does a mob that was named or picked something up */
+  /** the mob is no longer ticked here (gone, or out of range): the sounds it keeps going stop */
+  silence() {}
   despawns(): boolean { return this.category !== 'creature' && !this.data.persistent && !(this.def.type === 'zombie_villager' && (this.data.convert !== undefined || this.data.cure !== undefined || (this.data.xp ?? 0) > 0)); }
   /** MobCategory.getDespawnDistance */
   despawnDistance(): number { return this.category === 'water_ambient' ? 64 : 128; }
@@ -858,11 +867,13 @@ export class Mob implements PathMob, Target {
   protected serverAiStep() {
     this.noActionTime++;
     if ((this.tickCount + this.id) % 2 !== 0 && this.tickCount > 1) { this.targets.tickRunning(false); this.goals.tickRunning(false); } else { this.targets.tick(); this.goals.tick(); }
-    this.nav.tick();
+    if (!this.navPaused()) this.nav.tick();
     this.customServerAiStep();
     this.moveCtl.tick(); this.lookCtl.tick();
     this.jumpControlTick();
   }
+  /** a kind's navigation that holds still for a while (a bee at its flower) */
+  protected navPaused(): boolean { return false; }
   /** Mob.customServerAiStep: work of a kind between the navigation and the controls */
   protected customServerAiStep() {}
   /** JumpControl.tick: a jump asked for in this tick happens */

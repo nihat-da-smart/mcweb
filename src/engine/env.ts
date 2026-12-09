@@ -16,6 +16,7 @@ const ATTRS: Record<string, AttrDef> = {
   'visual/block_light_tint': { type: 'rgb', def: rgb(0xffd88c) }, 'visual/sky_light_color': { type: 'rgb', def: rgb(0xffffff) },
   'visual/sky_light_factor': { type: 'float', def: 1, min: 0, max: 1 }, 'visual/night_vision_color': { type: 'rgb', def: rgb(0x999999) },
   'visual/ambient_light_color': { type: 'rgb', def: rgb(0) }, 'gameplay/sky_light_level': { type: 'float', def: 15, min: 0, max: 15 }, 'gameplay/monsters_burn': { type: 'bool', def: false },
+  'gameplay/bees_stay_in_hive': { type: 'bool', def: false },
   // the sounds of a place: not blended between biomes, the biome the position is in decides (see Env.point)
   'audio/background_music': { type: 'enum', def: {} }, 'audio/music_volume': { type: 'float', def: 1, min: 0, max: 1 }, 'audio/ambient_sounds': { type: 'enum', def: {} },
   'visual/ambient_particles': { type: 'enum', def: [] },
@@ -148,6 +149,7 @@ const WEATHER: [string, string, any, any][] = [
   ['visual/sky_light_color', 'alpha_blend', [...NIGHT_SKY, q8(0.3125)], [...NIGHT_SKY, q8(0.52734375)]],
   ['visual/sky_light_factor', 'alpha_blend', { value: 0.24, alpha: 0.3125 }, { value: 0.24, alpha: 0.52734375 }],
   ['visual/star_brightness', 'override', 0, 0],
+  ['gameplay/bees_stay_in_hive', 'override', true, true],
   ['visual/sunrise_sunset_color', 'multiply', [q8(0.5), q8(0.5), q8(0.6), 1], [q8(0.25), q8(0.25), q8(0.3), 1]],
 ];
 /** what the weather is for the environment: the rain and thunder levels of this tick, and a lightning flash */
@@ -206,8 +208,10 @@ export class Env {
         const wl = WEATHER.find((q) => q[0] === k);
         if (wl) {
           const thunder = weather.thunder, rain = fr(weather.rain - thunder);
-          if (rain > 0) v = lerpVal(def, rain, v, modify(def, wl[1], v, wl[2]));
-          if (thunder > 0) v = lerpVal(def, thunder, v, modify(def, wl[1], v, wl[3]));
+          // (a value that is not blended changes as soon as there is any rain: the step of AttributeType.ofNotInterpolated)
+          const step = def.type === 'bool';
+          if (rain > 0) v = step ? modify(def, wl[1], v, wl[2]) : lerpVal(def, rain, v, modify(def, wl[1], v, wl[2]));
+          if (thunder > 0) v = step ? modify(def, wl[1], v, wl[3]) : lerpVal(def, thunder, v, modify(def, wl[1], v, wl[3]));
         }
       }
       // ClientLevel: a lightning flash lights the sky up

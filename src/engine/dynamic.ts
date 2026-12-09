@@ -58,6 +58,8 @@ export class Effects {
   private sprites: Sprite[] = []; private emitters: { x: number; y: number; z: number; age: number; /** GustSeedParticle: scale, lifetime, ticks between */ gust?: number[] }[] = [];
   /** particle type -> sprite names (assets/minecraft/particles), filled in when the client assets are there */
   particleDefs: Record<string, string[]> = {};
+  /** HoneyFallAndLandParticle: a drop of honey landed (its drip sound), set by the game */
+  onDrip: ((x: number, y: number, z: number) => void) | null = null;
   /** explosions of this tick waiting for their debris (ClientExplosionTracker) */
   private explosions: { x: number; y: number; z: number; radius: number; blocks: number }[] = [];
   private particleTex = new Map<number, number>();
@@ -373,6 +375,19 @@ export class Effects {
         p.bw = 0.005; p.bh = 0.01; p.gravity = 1.5; p.life = Math.trunc((kind === 'landing_lava' ? 16 : 64) / (R() * 0.8 + 0.2));
         if (kind === 'falling_water') { p.r = 0.2; p.g = 0.3; p.b = 1; } else { p.r = 1; p.g = 0.2857143; p.b = 0.083333336; }
         break;
+      // DripParticle.HoneyHangProvider, HoneyFallProvider (HoneyFallAndLandParticle), HoneyLandProvider and NectarFallProvider
+      case 'dripping_honey':
+        p.bw = 0.005; p.bh = 0.01; p.life = 100; p.gravity = 0.0003; p.friction = 0.98 * 0.02; p.r = 0.622; p.g = 0.508; p.b = 0.082;
+        break;
+      case 'falling_honey':
+        p.bw = 0.005; p.bh = 0.01; p.gravity = 0.25; p.life = Math.trunc(64 / (R() * 0.8 + 0.2)); p.r = 0.582; p.g = 0.448; p.b = 0.082;
+        break;
+      case 'landing_honey':
+        p.bw = 0.005; p.bh = 0.01; p.gravity = 1.5; p.life = Math.trunc(128 / (R() * 0.8 + 0.2)); p.r = 0.522; p.g = 0.408; p.b = 0.082;
+        break;
+      case 'falling_nectar':
+        p.bw = 0.005; p.bh = 0.01; p.gravity = 0.175; p.life = Math.trunc(16 / (R() * 0.8 + 0.2)); p.r = 0.92; p.g = 0.782; p.b = 0.72;
+        break;
       case 'lava': { // LavaParticle
         scatter(0, 0, 0); p.gravity = 0.75; p.friction = 0.999; p.vx *= 0.8; p.vz *= 0.8; p.vy = R() * 0.4 + 0.05; p.size *= R() * 2.0 + 0.2; p.life = Math.trunc(16.0 / (R() * 0.8 + 0.2)); p.grow = 3; p.lit = 2;
         break;
@@ -389,6 +404,7 @@ export class Effects {
     if (p.age++ >= p.life) {
       // a hanging drop lets go
       if (p.kind === 'dripping_water' || p.kind === 'dripping_lava') this.spawn(p.kind === 'dripping_water' ? 'falling_water' : 'falling_lava', p.x, p.y, p.z);
+      if (p.kind === 'dripping_honey') this.spawn('falling_honey', p.x, p.y, p.z);
       return false;
     }
     if (!p.still) {
@@ -420,6 +436,9 @@ export class Effects {
       top = Math.max(top, this.fluidHeight(bx, by, bz, 0));
       if (top > 0 && p.y < by + top) return false;
     }
+    // a falling drop of honey that lands spreads, with its drip; nectar is just gone
+    if (k === 'falling_honey' && p.onGround) { this.spawn('landing_honey', p.x, p.y, p.z); this.onDrip?.(p.x, p.y, p.z); return false; }
+    if (k === 'falling_nectar' && p.onGround) return false;
     if (k === 'dripping_water' || k === 'dripping_lava' || k === 'falling_water' || k === 'falling_lava' || k === 'landing_lava') {
       // a falling drop that lands splashes (water) or spreads (lava)
       if ((k === 'falling_water' || k === 'falling_lava') && p.onGround) { this.spawn(k === 'falling_water' ? 'splash' : 'landing_lava', p.x, p.y, p.z); return false; }

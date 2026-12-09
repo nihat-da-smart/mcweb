@@ -77,7 +77,8 @@ class GoToLavaGoal extends MoveToBlockGoal {
   }
 }
 export class Strider extends SteerableMob {
-  temptGoal: TemptGoal | null = null;
+  // (set by its goals, made in the constructor of Mob: declared so the field does not reset it)
+  declare temptGoal: TemptGoal | null;
   constructor(w: MobWorld, def: MobDef) {
     super(w, def);
     this.malusOverride.set(PT.WATER, -1); this.malusOverride.set(PT.LAVA, 0); this.malusOverride.set(PT.FIRE_IN_NEIGHBOR, 0); this.malusOverride.set(PT.FIRE, 0);

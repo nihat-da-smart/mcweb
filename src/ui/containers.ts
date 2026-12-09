@@ -203,6 +203,9 @@ export abstract class ContainerScreen extends Screen {
     }
     // DyedItemColor: dyed (its hex code with advanced tooltips)
     if (st.color !== undefined) lines.push(g.options.advancedItemTooltips ? '\u00a77' + g.uiAssets.tr('item.color', '#' + st.color.toString(16).toUpperCase().padStart(6, '0')) : '\u00a77\u00a7o' + g.uiAssets.tr('item.dyed'));
+    // BlockItemStateProperties.addToTooltip: a hive's honey
+    const honey = (st.blockState ?? g.itemData.get(st.id, 'block_state'))?.honey_level;
+    if (honey !== undefined) lines.push('\u00a77' + g.uiAssets.tr('container.beehive.honey', +honey, 5));
     // ItemStack.addAttributeTooltips: what the item changes about its bearer, by the place it has to be in. A weapon's
     // damage and speed are shown together with the player's own (one point of damage, four swings a second).
     const mods = g.itemData.get(st.id, 'attribute_modifiers'), a = g.uiAssets, fmt = (v: number) => String(Math.round(v * 100) / 100);
@@ -234,6 +237,9 @@ export abstract class ContainerScreen extends Screen {
    */
   private componentLines(st: ItemStack, out: string[], indent: string) {
     const g = this.game, a = g.uiAssets, tr = a.tr.bind(a);
+    // Bees.addToTooltip: how many bees a hive holds
+    const bees = st.bees ?? g.itemData.get(st.id, 'bees');
+    if (Array.isArray(bees)) out.push(indent + '\u00a77' + tr('container.beehive.bees', bees.length, 3));
     // ItemContainerContents.addToTooltip: the first five stacks a shulker box holds, and how many more
     if (st.container) {
       let lines = 0, count = 0;
