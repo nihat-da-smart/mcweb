@@ -4,6 +4,7 @@
 import { potionColor, potionEffects } from '../game/effects';
 import { TROPICAL_PATTERNS } from '../game/mobs/aquatic';
 import type { Mob } from '../game/mobs/entity';
+import type { ItemStack } from '../game/items';
 import type { Arrow } from '../game/projectiles';
 import type { Cart, Carts } from '../game/carts';
 import { lightWord } from './dynamic';
@@ -73,6 +74,8 @@ export class MobRenderer {
   ground: ((P: Pose, id: string, light: number, color: number) => void) | null = null;
   /** the state id of a block by name (the mooshroom's mushrooms), set by the game */
   blockId: ((name: string) => number) | null = null;
+  /** the texture of a worn stack's armour trim on a layer type (null: none) */
+  trimOf: ((st: ItemStack, layerType: string) => string | null) | null = null;
   /** the layers of an item's equipment asset for a layer type (EquipmentClientInfo: horse_body, horse_saddle...) */
   equipLayers: ((id: string, type: string) => { texture: string; dye?: number; dyeable?: boolean }[]) | null = null;
   /** the in-use look of an item after some ticks of use (-1: as ever) */
@@ -437,6 +440,9 @@ export class MobRenderer {
           s.r = ((c >> 16) & 255) / 255; s.g = ((c >> 8) & 255) / 255; s.b = (c & 255) / 255;
           root.render(P, s);
         }
+        // the trim over the layers (EquipmentLayerRenderer)
+        const tt = this.trimOf?.(st as ItemStack, type);
+        if (tt) { s.batch = out.get(tt, NO_CULL, OV_NONE); s.light = lightWord(light); s.a = 1; s.flat = false; s.r = s.g = s.b = 1; root.render(P, s); }
       }
     }
     // WitchItemLayer: a potion she drinks is held at her nose, anything else lies on her crossed arms

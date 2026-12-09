@@ -26,16 +26,26 @@ const short = (id: string) => (id.startsWith('minecraft:') ? id.slice(10) : id);
 /** Item.getCraftingRemainder: what stays in the grid when the item is used in a recipe */
 const REMAINDER: Record<string, string> = { water_bucket: 'bucket', lava_bucket: 'bucket', milk_bucket: 'bucket', honey_bottle: 'glass_bottle', dragon_breath: 'glass_bottle' };
 
+/** SmithingTransformRecipe (the netherite upgrade) and SmithingTrimRecipe; a missing template or addition takes an empty slot */
+interface Smithing { id: string; trim: boolean; template: Ingredient | null; base: Ingredient; addition: Ingredient | null; result: ItemStack | null; pattern: string }
+/** StonecutterRecipe: one item of the input makes the result */
+export interface Stonecutting { id: string; input: Ingredient; result: ItemStack }
+
 export class Recipes {
   private crafting: Recipe[] = [];
+  /** the smithing recipes and the stonecutter's, in the order of their ids */
+  private smithing: Smithing[] = []; readonly stonecutting: Stonecutting[] = [];
   constructor(data: GameData, private items: Items) {
     // the game walks its recipes in the order of their ids
     for (const id of Object.keys(data.recipes).sort()) {
       const r = data.recipes[id], type = short(r.type ?? '');
       // (the repair recipe has no result of its own: it is whatever is repaired)
       if (type === 'crafting_special_repairitem') { this.crafting.push({ kind: 3, id, type, def: r, result: { id: '', count: 1 } }); continue; }
+      if (type === 'smithing_trim') { this.smithing.push({ id, trim: true, template: this.ingredient(r.template), base: this.ingredient(r.base), addition: this.ingredient(r.addition), result: null, pattern: short(String(r.pattern)) }); continue; }
       if (!r.result || (typeof r.result !== 'string' && typeof r.result.id !== 'string')) continue;
       const result = (): ItemStack => (typeof r.result === 'string' ? { id: short(r.result), count: 1 } : { id: short(r.result.id), count: r.result.count ?? 1 });
+      if (type === 'smithing_transform') { this.smithing.push({ id, trim: false, template: r.template === undefined ? null : this.ingredient(r.template), base: this.ingredient(r.base), addition: r.addition === undefined ? null : this.ingredient(r.addition), result: result(), pattern: '' }); continue; }
+      if (type === 'stonecutting') { this.stonecutting.push({ id, input: this.ingredient(r.ingredient), result: result() }); continue; }
       if (SPECIAL.has(type)) { this.crafting.push({ kind: 3, id, type, def: r, result: result() }); continue; }
       if (type === 'crafting_shaped') {
         // ShapedRecipePattern.shrink: empty rows and columns around the pattern do not count
@@ -54,6 +64,34 @@ export class Recipes {
     }
   }
   private ingredient(i: any): Ingredient { return Array.isArray(i) ? i.map((x) => String(x)) : String(i); }
+  /** RecipePropertySet.SMITHING_TEMPLATE, SMITHING_BASE and SMITHING_ADDITION (0, 1, 2): what may go into a smithing slot */
+  smithingAccepts(slot: number, s: ItemStack): boolean {
+    return this.smithing.some((r) => { const ing = slot === 0 ? r.template : slot === 1 ? r.base : r.addition; return ing !== null && this.test(ing, s); });
+  }
+  /**
+   * RecipeManager.getRecipeFor(SMITHING) and SmithingRecipe.assemble: the first recipe whose template, base and addition
+   * match (Ingredient.testOptionalIngredient: a recipe without one wants the slot empty), and what it makes. A trim needs a
+   * material that provides one, and gives nothing when the armour already has that very trim.
+   */
+  smith(template: ItemStack | null, base: ItemStack | null, addition: ItemStack | null, materialOf: (id: string) => string | null): { id: string; result: ItemStack | null } | null {
+    const opt = (ing: Ingredient | null, s: ItemStack | null) => (ing === null ? !s : !!s && this.test(ing, s));
+    for (const r of this.smithing) {
+      if (!opt(r.template, template) || !base || !this.test(r.base, base) || !opt(r.addition, addition)) continue;
+      if (!r.trim) {
+        // TransmuteRecipe.createWithOriginalComponents: the new item keeps everything the old one carried
+        const out = this.items.copy(base, r.result!.count); out.id = r.result!.id;
+        return { id: r.id, result: out };
+      }
+      // SmithingTrimRecipe.applyTrim
+      const material = addition ? materialOf(addition.id) : null; if (!material) return { id: r.id, result: null };
+      if (base.trim && base.trim.material === material && base.trim.pattern === r.pattern) return { id: r.id, result: null };
+      const out = this.items.copy(base, 1); out.trim = { material, pattern: r.pattern };
+      return { id: r.id, result: out };
+    }
+    return null;
+  }
+  /** SelectableRecipe.SingleInputSet.selectByInput: the stonecutter's recipes for an item, in the order of their ids */
+  stonecutterFor(s: ItemStack | null): Stonecutting[] { return s ? this.stonecutting.filter((r) => this.test(r.input, s)) : []; }
   private test(ing: Ingredient, s: ItemStack): boolean { return this.items.matches(s.id, ing); }
   remainder(id: string): string | null { return REMAINDER[id] ?? null; }
   /** RecipeManager.getRecipeFor for a crafting grid: the first recipe that matches, with its assembled result */

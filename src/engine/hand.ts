@@ -175,13 +175,15 @@ export class Hand {
   static readonly CHARGED_ARROW = -3; static readonly CHARGED_ROCKET = -4;
   /** the geometry of an item: as held (variant -1), in one of its in-use variants, as an icon or dropped (-2), or loaded (-3, -4) */
   private parts(id: string, variant = -1, color = -1, st: TintStack | null = null): GPart[] {
-    const item = this.assets.items?.[id], tinted = !!st && !!item?.parts.some((p) => p.kinds);
+    const item = this.assets.items?.[id], tinted = !!st && (!!item?.parts.some((p) => p.kinds) || (!!st.trim && !!item?.trims));
     const key = (variant === -1 ? id : id + '#' + variant) + (color >= 0 ? '@' + color : '') + (tinted ? '%' + tintSig(st) : '');
     let g = this.geo.get(key);
     if (g) return g;
     g = [];
     const loaded = variant === -3 ? item?.charged?.arrow : variant === -4 ? item?.charged?.rocket : undefined;
-    for (const part of (variant >= 0 ? item?.using?.[variant]?.parts : variant === -2 ? item?.gui ?? item?.parts : loaded ?? item?.parts) ?? []) {
+    // (trimmed armour shows its trim: SelectItemModel on trim_material)
+    const trimmed = st?.trim ? item?.trims?.[st.trim.material] : undefined;
+    for (const part of (variant >= 0 ? item?.using?.[variant]?.parts : variant === -2 ? trimmed ?? item?.gui ?? item?.parts : loaded ?? trimmed ?? item?.parts) ?? []) {
       const model = this.assets.models[part.model]; if (!model) continue;
       const quads: GQuad[] = [];
       // `color` stands in for the first tint (the potion colour of a thrown potion); the tints that come from the stack follow it

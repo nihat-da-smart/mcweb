@@ -3,8 +3,10 @@
 // The models are emitted by the same code as in the world, into batches of their own, and drawn by a small WebGL
 // context; the GUI copies the picture into its place, under the slots and tooltips that come after it.
 import { program } from './gl';
-import { EntityBatches, DECAL, OV_HURT, OV_WHITE, type EntityBatch } from './geom';
-import { DynBatch } from './dynamic';
+import { EntityBatches, DECAL, NO_CULL, OV_NONE, OV_HURT, OV_WHITE, type EntityBatch, type ModelPart, type Sink } from './geom';
+import { DynBatch, lightWord } from './dynamic';
+import { trimTexture } from './armor';
+import type { ItemStack } from '../game/items';
 import { Pose, setLights, UI_L0, UI_L1 } from './pose';
 import type { Game } from './game';
 import type { Mob } from '../game/mobs/entity';
@@ -84,6 +86,56 @@ export class GuiEntity {
         try { R.draw(mob, batches, 0, 0, 0, 1, -1, turn); } finally { [R.held, R.ground, R.block] = keep; }
       }
     } finally { setLights(old[0], old[1]); }
+    this.present(gl, W, H);
+    return this.canvas;
+  }
+  /**
+   * SmithingScreen's preview: an armour stand without its base plate but with arms, turned (body 210 degrees) and tilted
+   * (25 degrees) at 25 GUI units a block, that wears the result or else holds it in its left hand
+   */
+  drawArmorStand(g: Game, st: ItemStack | null, x0: number, y0: number, x1: number, y1: number, guiScale: number): HTMLCanvasElement | null {
+    const gl = this.init(); if (!gl) return null;
+    const W = (x1 - x0) * guiScale, H = (y1 - y0) * guiScale, M = g.entityModels;
+    if (this.canvas.width !== W || this.canvas.height !== H) { this.canvas.width = W; this.canvas.height = H; }
+    this.batches.reset(); this.items.reset();
+    if (M.has('armor_stand#main')) {
+      // GuiEntityRenderer with the translation (0, 1, 0) and the rotation XYZ (25, 0, 180); then ArmorStandRenderer.setupRotations
+      // (180 - body rotation) and LivingEntityRenderer.submit
+      const P = new Pose(), sc = guiScale * 25, old = setLights(UI_L0, UI_L1);
+      P.translate(W / 2, H / 2, 0); P.scale(sc, sc, -sc); P.translate(0, 1, 0); P.rotate(0, 25); P.rotate(2, 180);
+      P.rotate(1, 180 - 210); P.scale(-1, -1, 1); P.translate(0, -1.501, 0);
+      try {
+        const lw = lightWord(-1), s: Sink = { batch: this.batches.get('armorstand/armorstand', NO_CULL, OV_NONE), r: 1, g: 1, b: 1, a: 1, light: lw };
+        const root = M.get('armor_stand#main'); root.resetAll(); poseStand(root);
+        root.child('head').children.get('hat')!.visible = false; root.child('base_plate').visible = false;
+        root.render(P, s);
+        const eq = st ? g.itemData.get(st.id, 'equippable') : null, slot = eq?.slot as string | undefined;
+        const layer = { head: ['helmet', 'humanoid'], chest: ['chestplate', 'humanoid'], legs: ['leggings', 'humanoid_leggings'], feet: ['boots', 'humanoid'] }[slot ?? ''];
+        if (st && layer && eq?.asset_id && M.has('armor_stand#' + layer[0])) {
+          // HumanoidArmorLayer: the piece on the armour model of its slot, its layers, then its trim
+          const ar = M.get('armor_stand#' + layer[0]); ar.resetAll(); poseStand(ar);
+          const asset = String(eq.asset_id).replace(/^minecraft:/, ''), type = layer[1];
+          for (const l of g.assets.equipment?.[asset]?.[type] ?? []) {
+            const c = l.dyeable ? st.color ?? l.dye ?? 0 : 0xffffff; if (l.dyeable && !c) continue;
+            s.batch = this.batches.get('equipment/' + type + '/' + l.texture, NO_CULL, OV_NONE); s.r = ((c >> 16) & 255) / 255; s.g = ((c >> 8) & 255) / 255; s.b = (c & 255) / 255;
+            ar.render(P, s);
+          }
+          const tt = trimTexture(g, st, asset, type);
+          if (tt) { s.batch = this.batches.get(tt, NO_CULL, OV_NONE); s.r = s.g = s.b = 1; ar.render(P, s); }
+        } else if (st) {
+          // ItemInHandLayer: anything else in the left hand
+          P.push(); root.transform(P); root.child('left_arm').transform(P);
+          P.rotate(0, -90); P.rotate(1, 180); P.translate(-1 / 16, 2 / 16, -10 / 16);
+          g.hand.emitHeld(P, this.items, this.batches, st.id, true, -1, -1, st);
+          P.pop();
+        }
+      } finally { setLights(old[0], old[1]); }
+    }
+    this.present(gl, W, H);
+    return this.canvas;
+  }
+  /** the batches drawn into the picture, the models first, then the items */
+  private present(gl: WebGL2RenderingContext, W: number, H: number) {
     gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.uniform2f(this.uSize, W, H); gl.activeTexture(gl.TEXTURE0);
     // (no face culling: the picture mirrors along z, and the models are closed anyway)
@@ -98,6 +150,11 @@ export class GuiEntity {
     };
     for (const b of this.batches.list as EntityBatch[]) if (b.mode < DECAL) draw(b.batch, this.entityTex(b.tex), b.overlay);
     draw(this.items, this.atlas, 0);
-    return this.canvas;
   }
+}
+/** ArmorStandArmorModel.setupAnim with the stand's default pose (ArmorStand.DEFAULT_*_POSE), in degrees */
+function poseStand(root: ModelPart) {
+  const D = Math.PI / 180, set = (n: string, x: number, y: number, z: number) => { const p = root.children.get(n); if (p) { p.xRot = x * D; p.yRot = y * D; p.zRot = z * D; } };
+  set('head', 0, 0, 0); set('body', 0, 0, 0); set('left_arm', -10, 0, -10); set('right_arm', -15, 0, 10); set('left_leg', -1, 0, -1); set('right_leg', 1, 0, 1);
+  for (const n of ['right_body_stick', 'left_body_stick', 'shoulder_stick']) set(n, 0, 0, 0);
 }

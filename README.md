@@ -437,6 +437,12 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 - cauldrons: buckets of water, lava and powder snow fill them and empty them again, bottles take the water out a
   level at a time or pour it back, and the water washes the dye out of leather armour. Water in a cauldron puts
   out what burns in it (a level of it goes), lava sets it alight and burns
+- smithing tables: the netherite upgrade (the new piece keeps its enchantments, damage and name) and armour trims in
+  every pattern and material, drawn on worn armour (in a darker shade on armour of the same material) and on the
+  item icons, with their tooltips. The screen shows what each slot takes, crosses the arrow when nothing comes of
+  it, and dresses an armour stand in the result
+- stonecutters: every stonecutting recipe of the item put in, chosen from a scrolling list, made one at a time or
+  all at once with a shift click
 
 ## Not there yet
 
@@ -449,7 +455,8 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   ride mobs (strider and chicken jockeys, baby piglins on hoglins)
 - crafters, sculk sensors, command block and spawner minecarts, the experimental minecart
   movement. Dispensers do not shoot fire charges or place boats yet (those items drop out instead)
-- smithing, the stonecutter, loom and cartography table, maps. Pointed dripstone does not drip, grow or fall
+- the loom and cartography table, maps. Pointed dripstone does not drip, grow or fall. Armour stands, item frames
+  and paintings. Enchanted items and armour do not shimmer in the world (only their icons do)
 - sign text, banner patterns, shulker box and decorated pot contents
 - command suggestions while typing, the menu of a spectator, advancements, statistics, the other option
   screens (sounds, language, resource packs and so on)

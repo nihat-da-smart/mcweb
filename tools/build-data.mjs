@@ -94,6 +94,10 @@ const villagerTrades = {}, tradeSets = {};
 for (const n of files('villager_trade')) villagerTrades[n] = read(path.join(root, 'villager_trade', n + '.json'));
 for (const n of files('trade_set')) tradeSets[n] = read(path.join(root, 'trade_set', n + '.json'));
 const tradeTags = flatTags('tags/villager_trade');
-const out = { itemTags, entityTags, loot, predicates, recipes, transformers, numbers, jukeboxSongs, enchantments, enchantmentTags, damageTags, villagerTrades, tradeSets, tradeTags };
+// armour trims: the materials (their palette and the colour of their name) and the patterns (their texture, decal or not)
+const trimMaterials = {}, trimPatterns = {};
+for (const n of files('trim_material')) { const j = read(path.join(root, 'trim_material', n + '.json')); trimMaterials[n] = { palette: short(j.palette_id ?? j.asset_name ?? n), color: j.description?.color ?? null, key: j.description?.translate ?? '' }; }
+for (const n of files('trim_pattern')) { const j = read(path.join(root, 'trim_pattern', n + '.json')); trimPatterns[n] = { asset: short(j.asset_id ?? n), decal: !!j.decal, key: j.description?.translate ?? '' }; }
+const out = { itemTags, entityTags, loot, predicates, recipes, transformers, numbers, jukeboxSongs, enchantments, enchantmentTags, damageTags, villagerTrades, tradeSets, tradeTags, trimMaterials, trimPatterns };
 fs.writeFileSync(path.join(pub, 'gamedata.json'), JSON.stringify(out));
 console.log(`gamedata: ${Object.keys(itemTags).length} item tags, ${Object.keys(loot).length} loot tables, ${Object.keys(transformers).length} block transformers, ${Object.keys(predicates).length} predicates, ${Object.keys(recipes).length} recipes, ${(fs.statSync(path.join(pub, 'gamedata.json')).size / 1024).toFixed(0)} KB`);

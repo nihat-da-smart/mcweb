@@ -88,7 +88,9 @@ export class Icons {
     // the icon has a model of its own for some items (a trident lies flat), items in use show how far along they are, and a
     // loaded crossbow shows what it holds (variants -3 and -4)
     const loaded = variant === -3 ? item.charged?.arrow : variant === -4 ? item.charged?.rocket : undefined;
-    for (const part of (variant >= 0 && item.using?.[variant] ? item.using[variant].parts : loaded ?? (ctx === 'gui' ? item.gui ?? item.parts : item.parts))) {
+    // (trimmed armour shows its trim: SelectItemModel on trim_material)
+    const trimmed = st?.trim ? item.trims?.[st.trim.material] : undefined;
+    for (const part of (variant >= 0 && item.using?.[variant] ? item.using[variant].parts : loaded ?? trimmed ?? (ctx === 'gui' ? item.gui ?? item.parts : item.parts))) {
       const model = this.assets.models[part.model]; if (!model) continue;
       const d: DisplayTransform = (ctx === 'gui' ? model.gui : model.fp) ?? { r: [0, 0, 0], t: [0, 0, 0], s: [1, 1, 1] };
       const R = mm(rx((d.r[0] * Math.PI) / 180), mm(ry((d.r[1] * Math.PI) / 180), rz((d.r[2] * Math.PI) / 180)));
@@ -142,7 +144,7 @@ export class Icons {
   /** returns the cell (source x, y) of an item icon on the sheet, rendering it on first use; `variant`: the look of an item in use */
   cell(id: string, variant = -1, st: TintStack | null = null): [number, number] {
     // stacks whose tints come from them (potions, dyed leather, firework stars) have icons of their own
-    const tinted = !!st && !!this.assets.items?.[id]?.parts.some((p) => p.kinds), key = (variant === -1 ? id : id + '@' + variant) + (tinted ? '#' + tintSig(st) : '');
+    const item = this.assets.items?.[id], tinted = !!st && (!!item?.parts.some((p) => p.kinds) || (!!st.trim && !!item?.trims)), key = (variant === -1 ? id : id + '@' + variant) + (tinted ? '#' + tintSig(st) : '');
     let i = this.index.get(key);
     if (i === undefined || this.dirty.has(id)) {
       if (i === undefined) { i = this.next++; this.index.set(key, i); this.grow(); }

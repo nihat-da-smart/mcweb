@@ -43,7 +43,7 @@ import { Hud } from '../ui/hud';
 import { TitleScreen, PauseScreen, LoadingScreen, DeathScreen } from '../ui/screens';
 import { CreativeScreen } from '../ui/creative';
 import { ChatScreen } from '../ui/chatscreen';
-import { InventoryScreen, CraftingScreen, ChestScreen, FurnaceScreen, DispenserScreen, HopperScreen, EnchantmentScreen, AnvilScreen, MerchantScreen, GrindstoneScreen, BrewingStandScreen } from '../ui/containers';
+import { InventoryScreen, CraftingScreen, ChestScreen, FurnaceScreen, DispenserScreen, HopperScreen, EnchantmentScreen, AnvilScreen, MerchantScreen, GrindstoneScreen, BrewingStandScreen, SmithingScreen, StonecutterScreen } from '../ui/containers';
 import { ChestMenu, FurnaceMenu, DispenserMenu, HopperMenu, BrewingStandMenu } from '../game/menu';
 import type { Screen } from '../ui/ui';
 import { ModelSet, CULL, OV_WHITE } from './geom';
@@ -62,6 +62,8 @@ import { Survival, type GameMode } from '../game/survival';
 import { Entities } from '../game/entities';
 import { EnchantmentMenu, BOOKSHELF_OFFSETS } from '../game/enchantmenu';
 import { AnvilMenu, GrindstoneMenu } from '../game/anvilmenu';
+import { SmithingMenu, StonecutterMenu } from '../game/smithing';
+import { trimTexture } from './armor';
 import { GuiEntity } from './guientity';
 import { Pois } from '../game/poi';
 import { Composter } from '../game/composter';
@@ -678,6 +680,7 @@ export class Game {
     this.mobRenderer.held = (P, id, left, light, variant) => this.hand.emitHeld(P, this.effects.solid, this.special.batches, id, left, light, variant);
     this.mobRenderer.usingVariant = (id, ticks) => this.hand.usingVariant(id, ticks);
     this.mobRenderer.blockId = (n) => this.blocks.id(n);
+    this.mobRenderer.trimOf = (st, type) => { const a = this.itemData.get(st.id, 'equippable')?.asset_id; return a ? trimTexture(this, st, String(a).replace(/^minecraft:/, ''), type) : null; };
     this.mobRenderer.equipLayers = (id, type) => { const a = this.itemData.get(id, 'equippable')?.asset_id; return a ? this.assets.equipment?.[String(a).replace(/^minecraft:/, '')]?.[type] ?? [] : []; };
     this.mobRenderer.ground = (P, id, light, color) => this.hand.emitGround(P, this.effects.solid, id, light, color);
     this.mobRenderer.block = (P, st, light) => this.effects.blockPosed(st, P.m, light, this.special.batches.get('#atlas', CULL, 0));
@@ -750,7 +753,7 @@ export class Game {
   /** BlockState.getMenuProvider: whether using the block opens a menu (a chest under a solid block stays shut) */
   hasMenu(state: number, x: number, y: number, z: number): boolean {
     const name = this.blocks.name(state), is = (c: string) => this.info.isA(name, c);
-    if (is('CraftingTableBlock') || is('AbstractFurnaceBlock') || is('BarrelBlock') || is('DispenserBlock') || is('HopperBlock') || is('EnchantingTableBlock') || is('AnvilBlock') || is('GrindstoneBlock') || is('BrewingStandBlock')) return true;
+    if (is('CraftingTableBlock') || is('AbstractFurnaceBlock') || is('BarrelBlock') || is('DispenserBlock') || is('HopperBlock') || is('EnchantingTableBlock') || is('AnvilBlock') || is('GrindstoneBlock') || is('BrewingStandBlock') || is('StonecutterBlock')) return true;
     return (is('ChestBlock') || is('EnderChestBlock')) && !(this.info.flags[this.world.getState(x, y + 1, z)] & F.CONDUCTOR);
   }
   /** a block with a menu was used. `quiet`: by a spectator, for whom no lid opens and nothing sounds. */
@@ -759,7 +762,23 @@ export class Game {
     let screen: Screen | null = null;
     // the block the menu belongs to: the same kind of block must stay in its place
     let valid = (s: number) => b.name(s) === name;
-    if (is('CraftingTableBlock')) screen = new CraftingScreen(this);
+    // (a smithing table is a crafting table of its own kind: SmithingTableBlock extends CraftingTableBlock)
+    if (is('SmithingTableBlock')) {
+      const menu = new SmithingMenu(sv.host, {
+        recipes: sv.recipes,
+        materialOf: (id) => { const m = this.itemData.get(id, 'provides_trim_material'); return m ? String(m).replace(/^minecraft:/, '') : null; },
+        // level event 1044
+        used: () => this.sounds.play('block.smithing_table.use', 1, Math.random() * 0.1 + 0.9, [x + 0.5, y + 0.5, z + 0.5]),
+      });
+      screen = new SmithingScreen(this, menu, a.tr('container.upgrade'));
+    }
+    else if (is('StonecutterBlock')) {
+      // StonecutterMenu's result slot: the sound at the block, once a game tick however much is taken
+      let last = -1;
+      const menu = new StonecutterMenu(sv.host, { recipes: sv.recipes, taken: () => { if (last === this.gameTime) return; last = this.gameTime; this.sounds.play('ui.stonecutter.take_result', 1, 1, [x + 0.5, y + 0.5, z + 0.5]); } });
+      screen = new StonecutterScreen(this, menu, a.tr('container.stonecutter'));
+    }
+    else if (is('CraftingTableBlock')) screen = new CraftingScreen(this);
     else if (is('EnchantingTableBlock')) {
       // EnchantingTableBlock.isValidBookShelf: a bookshelf two blocks out with nothing solid between it and the table
       const tags = this.worldgen.blockTags, prov = (this.enchProvider ??= b.stateSet(tags['minecraft:enchantment_power_provider'] ?? [])), trans = (this.enchTransmit ??= b.stateSet(tags['minecraft:enchantment_power_transmitter'] ?? []));

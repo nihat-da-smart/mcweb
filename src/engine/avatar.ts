@@ -1,5 +1,6 @@
 // The player's own body, seen from a detached camera (F5): AvatarRenderer with PlayerModel (HumanoidModel.setupAnim),
 // the held items of ItemInHandLayer, and the body rotation and walk cycle LivingEntity keeps per tick.
+import { trimTexture } from './armor';
 import type { Game } from './game';
 import { lightWord, type DynBatch } from './dynamic';
 import { EntityBatches, NO_CULL, OV_HURT, OV_NONE, type ModelPart, type Sink } from './geom';
@@ -168,6 +169,9 @@ export class Avatar {
         s.batch = out.get('equipment/' + type + '/' + l.texture, NO_CULL, OV_NONE); s.light = lw; s.r = ((c >> 16) & 255) / 255; s.g = ((c >> 8) & 255) / 255; s.b = (c & 255) / 255; s.a = 1;
         ar.render(P, s);
       }
+      // the trim over the layers (RenderTypes.armorTrim)
+      const tt = trimTexture(g, st, asset, type);
+      if (tt) { s.batch = out.get(tt, NO_CULL, OV_NONE); s.light = lw; s.r = s.g = s.b = s.a = 1; ar.render(P, s); }
     }
     // ItemInHandLayer: what the hands hold, in the pose of each arm (and as the item looks while it is used)
     const held = (arm: ModelPart, id: string, leftArm: boolean, hand: number) => {

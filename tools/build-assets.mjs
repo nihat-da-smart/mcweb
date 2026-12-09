@@ -10,6 +10,28 @@ const mc = path.join(root, 'assets/minecraft');
 const out = path.resolve('public');
 fs.mkdirSync(out, { recursive: true });
 const readJson = (p) => JSON.parse(fs.readFileSync(p, 'utf8'));
+/**
+ * PalettedPermutations.createPaletteMapping: a texture whose colours are those of the key palette, painted in the colours at
+ * the same places of another palette (a colour that is not in the key keeps itself, every pixel keeps its alpha)
+ */
+const permute = (tex, key, pal) => {
+  // (Palette.ID_CONVERTER: the palettes are pictures in textures/palettes, their colours read row by row)
+  const f = (n) => path.join(mc, 'textures', n + '.png'), fp = (n) => path.join(mc, 'textures/palettes', n + '.png');
+  if (!fs.existsSync(f(tex)) || !fs.existsSync(fp(key)) || !fs.existsSync(fp(pal))) return null;
+  const src = PNG.sync.read(fs.readFileSync(f(tex))), k = PNG.sync.read(fs.readFileSync(fp(key))).data, v = PNG.sync.read(fs.readFileSync(fp(pal))).data;
+  if (k.length !== v.length) return null;
+  const map = new Map();
+  for (let i = 0; i < k.length; i += 4) if (k[i + 3] !== 0) map.set((k[i] << 16) | (k[i + 1] << 8) | k[i + 2], [v[i], v[i + 1], v[i + 2], v[i + 3]]);
+  const out = new PNG({ width: src.width, height: src.height }), d = src.data, o = out.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const a = d[i + 3];
+    if (a === 0) { o[i] = d[i]; o[i + 1] = d[i + 1]; o[i + 2] = d[i + 2]; o[i + 3] = 0; continue; }
+    const c = map.get((d[i] << 16) | (d[i + 1] << 8) | d[i + 2]);
+    if (!c) { o[i] = d[i]; o[i + 1] = d[i + 1]; o[i + 2] = d[i + 2]; o[i + 3] = a; continue; }
+    o[i] = c[0]; o[i + 1] = c[1]; o[i + 2] = c[2]; o[i + 3] = Math.trunc((a * c[3]) / 255);
+  }
+  return out;
+};
 const strip = (s) => s.replace(/^minecraft:/, '');
 
 // ---- models: merge parent chains
@@ -133,6 +155,12 @@ const items = {}; let tabs = [];
     if (JSON.stringify(gui) !== JSON.stringify(parts)) { items[id].gui = gui; for (const p of gui) modelNames.add(p.model); }
     const using = usingOf(def.model, null);
     if (using) { items[id].using = using; for (const u of using) for (const p of u.parts) modelNames.add(p.model); }
+    // SelectItemModel on minecraft:trim_material: trimmed armour shows its trim over the item
+    if (strip(def.model.type) === 'select' && strip(def.model.property) === 'trim_material') {
+      const trims = {};
+      for (const c of def.model.cases) for (const w of Array.isArray(c.when) ? c.when : [c.when]) { trims[strip(w)] = pick(c.model, null); for (const p of trims[strip(w)]) modelNames.add(p.model); }
+      items[id].trims = trims;
+    }
     // SelectItemModel on minecraft:charge_type: a loaded crossbow shows its arrow or rocket
     if (strip(def.model.type) === 'select' && strip(def.model.property) === 'charge_type') {
       const charged = {};
@@ -147,9 +175,21 @@ const items = {}; let tabs = [];
 for (const n of modelNames) { const r = resolve(n); models[n] = r; for (const e of r.elements) for (const f of Object.values(e.faces)) if (f.tex) texNames.add(f.tex); if (r.particle) texNames.add(r.particle); for (const l of r.layers || []) texNames.add(l); }
 for (const f of fs.readdirSync(path.join(mc, 'textures/block'))) if (f.endsWith('.png')) texNames.add('block/' + f.slice(0, -4));
 
+// ---- sprites the items atlas makes from others (PalettedPermutations: the armour trims in each material's colours)
+const generated = new Map();
+{
+  const p = path.join(mc, 'atlases/items.json');
+  for (const src of fs.existsSync(p) ? readJson(p).sources ?? [] : []) {
+    if (strip(src.type) !== 'paletted_permutations') continue;
+    for (const t of src.textures) for (const [suffix, pal] of Object.entries(src.permutations)) {
+      const name = strip(t) + '_' + suffix, img = permute(strip(t), strip(src.palette_key), strip(pal));
+      if (img && texNames.has(name)) generated.set(name, img);
+    }
+  }
+}
 // ---- atlas: sprites of 16/32/64 px packed on a 16 px grid (first animation frame), plus an animation sheet
-const list = [...texNames].filter((n) => fs.existsSync(path.join(mc, 'textures', n + '.png'))).sort();
-const pngs = list.map((name) => PNG.sync.read(fs.readFileSync(path.join(mc, 'textures', name + '.png'))));
+const list = [...texNames].filter((n) => generated.has(n) || fs.existsSync(path.join(mc, 'textures', n + '.png'))).sort();
+const pngs = list.map((name) => generated.get(name) ?? PNG.sync.read(fs.readFileSync(path.join(mc, 'textures', name + '.png'))));
 const metas = list.map((name) => { const p = path.join(mc, 'textures', name + '.png.mcmeta'); return fs.existsSync(p) ? readJson(p) : {}; });
 const sizes = pngs.map((p) => { let s = 16; while (s < p.width && s < 64) s *= 2; return s; });
 // placement: large sprites first, each aligned to its own size
@@ -212,18 +252,21 @@ if (anims.length) {
   fs.writeFileSync(path.join(out, 'anim.png'), PNG.sync.write(sheet));
 }
 // ---- equipment assets (EquipmentClientInfo): the texture layers armour shows on a humanoid model
-const equipment = {};
+const equipment = {}, equipmentTrims = {};
 {
   const dir = path.join(mc, 'equipment');
   for (const f of fs.existsSync(dir) ? fs.readdirSync(dir).sort() : []) {
     if (!f.endsWith('.json')) continue;
-    const layers = readJson(path.join(dir, f)).layers || {}, e = {};
+    const j = readJson(path.join(dir, f)), layers = j.layers || {}, e = {};
+    // EquipmentClientInfo.TrimOverride: a trim of a given material (or pattern) drawn with another palette (a darker one on
+    // armour of the same material) or texture
+    if (Array.isArray(j.trim_overrides) && j.trim_overrides.length) equipmentTrims[f.slice(0, -5)] = j.trim_overrides.map((o) => ({ material: o.when?.material ? strip(o.when.material) : null, pattern: o.when?.pattern ? strip(o.when.pattern) : null, palette: o.palette ? strip(o.palette) : null, texture: o.texture ? strip(o.texture) : null }));
     // every layer type: armour on players (humanoid), on horses (horse_body), saddles (horse_saddle, donkey_saddle...)
     for (const type of Object.keys(layers).sort()) e[type] = layers[type].map((l) => ({ texture: strip(l.texture), ...(l.dyeable ? { dye: (l.dyeable.color_when_undyed ?? 0) & 0xffffff, dyeable: true } : {}) }));
     if (Object.keys(e).length) equipment[f.slice(0, -5)] = e;
   }
 }
-fs.writeFileSync(path.join(out, 'assets.json'), JSON.stringify({ atlas: { width: atlas.width, height: atlas.height, names: list, x: sx, y: sy, size: sizes, alpha, avg, mip, bias, anims }, models, blockstates, items, tabs, equipment }));
+fs.writeFileSync(path.join(out, 'assets.json'), JSON.stringify({ atlas: { width: atlas.width, height: atlas.height, names: list, x: sx, y: sy, size: sizes, alpha, avg, mip, bias, anims }, models, blockstates, items, tabs, equipment, equipmentTrims }));
 for (const n of ['grass', 'foliage', 'dry_foliage']) { const p = path.join(mc, 'textures/colormap', n + '.png'); if (fs.existsSync(p)) fs.copyFileSync(p, path.join(out, n + '_colormap.png')); }
 // celestial textures: sun + 8 moon phases in one strip
 {

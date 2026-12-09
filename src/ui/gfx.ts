@@ -84,13 +84,13 @@ export class Gfx {
   /** the same for text with formatting codes */
   centeredFormatted(s: string, cx: number, y: number, rgb = 0xffffff, shadow = true, alpha = 1) { this.formatted(s, Math.floor(cx) - Math.floor(this.formattedWidth(s) / 2), y, rgb, shadow, alpha); }
   /** the text without its formatting codes */
-  plain(s: string): string { return s.indexOf('\u00a7') < 0 ? s : s.replace(/\u00a7./g, ''); }
+  plain(s: string): string { return s.indexOf('\u00a7') < 0 ? s : s.replace(/\u00a7#[0-9a-fA-F]{6}|\u00a7./g, ''); }
   /** width of text with formatting codes (bold glyphs are one unit wider) */
   formattedWidth(s: string): number {
     if (s.indexOf('\u00a7') < 0) return this.a.textWidth(s);
     let w = 0, bold = false;
     for (let i = 0; i < s.length; i++) {
-      if (s[i] === '\u00a7' && i + 1 < s.length) { const c = s[++i].toLowerCase(); if (c === 'l') bold = true; else if (c === 'r' || FORMAT_COLORS[c] !== undefined) bold = false; continue; }
+      if (s[i] === '\u00a7' && i + 1 < s.length) { const c = s[++i].toLowerCase(); if (c === '#') { i += 6; bold = false; } else if (c === 'l') bold = true; else if (c === 'r' || FORMAT_COLORS[c] !== undefined) bold = false; continue; }
       const cp = s.codePointAt(i)!, ch = String.fromCodePoint(cp); if (cp > 0xffff) i++;
       w += this.a.textWidth(ch) + (bold ? 1 : 0);
     }
@@ -98,7 +98,8 @@ export class Gfx {
   }
   /**
    * Text with the legacy formatting codes: section sign plus 0-9a-f for a colour (which also ends the styles), l bold,
-   * o italic, n underlined, m struck through, r reset. Returns the width.
+   * o italic, n underlined, m struck through, r reset; and section sign, # and six hex digits for any other colour (a
+   * text component's TextColor). Returns the width.
    */
   formatted(s: string, x: number, y: number, rgb = 0xffffff, shadow = true, alpha = 1): number {
     if (s.indexOf('\u00a7') < 0) return this.text(s, x, y, rgb, shadow, alpha);
@@ -121,8 +122,9 @@ export class Gfx {
     };
     for (let i = 0; i < s.length; i++) {
       if (s[i] === '\u00a7' && i + 1 < s.length) {
-        const k = s[++i].toLowerCase(), col = FORMAT_COLORS[k];
+        const k = s[++i].toLowerCase(), col = k === '#' ? parseInt(s.slice(i + 1, i + 7), 16) : FORMAT_COLORS[k];
         flush();
+        if (k === '#') i += 6;
         if (col !== undefined) { color = col; bold = italic = under = strike = false; }
         else if (k === 'l') bold = true; else if (k === 'o') italic = true; else if (k === 'n') under = true; else if (k === 'm') strike = true;
         else if (k === 'r') { color = rgb; bold = italic = under = strike = false; }

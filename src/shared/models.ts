@@ -14,9 +14,12 @@ export interface AssetsJson {
     /** the model of the icon and of the dropped item, where it differs from the one a hand holds */ gui?: ItemPartJson[];
     /** the models shown while the item is used, each from a number of ticks of use on (null: from the start) */ using?: { min: number | null; parts: ItemPartJson[] }[];
     /** a loaded crossbow's models by what it holds (ChargeType: arrow, rocket) */ charged?: Record<string, ItemPartJson[]>;
+    /** trimmed armour's models by trim material (SelectItemModel on trim_material) */ trims?: Record<string, ItemPartJson[]>;
   }>;
   /** EquipmentClientInfo: the texture layers of an equipment asset per layer type (humanoid, humanoid_leggings) */
   equipment?: Record<string, Record<string, { texture: string; dye?: number; dyeable?: boolean }[]>>;
+  /** EquipmentClientInfo.trimOverrides: the palette (or texture) a trim of a material or pattern takes on this equipment */
+  equipmentTrims?: Record<string, { material: string | null; pattern: string | null; palette: string | null; texture: string | null }[]>;
   tabs?: { id: string; title: string; row: string; column: number; icon: string; items: string[] }[];
   blockstates: Record<string, { variants?: [string, VariantDef[]][]; multipart?: { when: any; apply: VariantDef[] }[] }>;
 }

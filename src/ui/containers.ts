@@ -7,6 +7,7 @@ import { keyName, mouseName } from '../engine/keys';
 import type { EnchantmentMenu } from '../game/enchantmenu';
 import type { Mob } from '../game/mobs/entity';
 import type { AnvilMenu, GrindstoneMenu } from '../game/anvilmenu';
+import type { SmithingMenu, StonecutterMenu } from '../game/smithing';
 import type { MerchantMenu } from '../game/merchant';
 import { costA } from '../game/trading';
 import { LEVEL_XP } from '../game/mobs/villager';
@@ -181,6 +182,11 @@ export abstract class ContainerScreen extends Screen {
     let rarity = g.itemData.get(st.id, 'rarity') ?? 'common';
     if (enchanted) rarity = rarity === 'common' || rarity === 'uncommon' ? 'rare' : rarity === 'rare' ? 'epic' : rarity;
     const lines = [(RARITY[rarity] ?? '') + (st.name !== undefined ? '\u00a7o' + st.name : g.stackName(st))];
+    // SmithingTemplateItem.appendHoverText: what the template applies to and what it takes
+    if (st.id.endsWith('_smithing_template')) {
+      const tr = g.uiAssets.tr.bind(g.uiAssets), k = 'item.minecraft.smithing_template.' + (st.id === 'netherite_upgrade_smithing_template' ? 'netherite_upgrade' : 'armor_trim');
+      lines.push('\u00a77' + tr('item.minecraft.smithing_template'), '', '\u00a77' + tr('item.minecraft.smithing_template.applies_to'), ' \u00a79' + tr(k + '.applies_to'), '\u00a77' + tr('item.minecraft.smithing_template.ingredients'), ' \u00a79' + tr(k + '.ingredients'));
+    }
     // ItemStack.addDetailsToTooltip: what a crossbow holds, a rocket's flight and stars, a star's burst, a potion's effects
     this.componentLines(st, lines, '');
     // ItemEnchantments.addToTooltip: the stored enchantments of a book, then the item's own, in the tooltip order of the tag
@@ -189,6 +195,8 @@ export abstract class ContainerScreen extends Screen {
       const l = m[id], tr = g.uiAssets.tr.bind(g.uiAssets);
       lines.push((E.inTag(id, 'curse') ? '\u00a7c' : '\u00a77') + tr(E.name(id)) + (l !== 1 || E.maxLevel(id) !== 1 ? ' ' + tr('enchantment.level.' + l) : ''));
     }
+    // DyedItemColor: dyed (its hex code with advanced tooltips)
+    if (st.color !== undefined) lines.push(g.options.advancedItemTooltips ? '\u00a77' + g.uiAssets.tr('item.color', '#' + st.color.toString(16).toUpperCase().padStart(6, '0')) : '\u00a77\u00a7o' + g.uiAssets.tr('item.dyed'));
     // ItemStack.addAttributeTooltips: what the item changes about its bearer, by the place it has to be in. A weapon's
     // damage and speed are shown together with the player's own (one point of damage, four swings a second).
     const mods = g.itemData.get(st.id, 'attribute_modifiers'), a = g.uiAssets, fmt = (v: number) => String(Math.round(v * 100) / 100);
@@ -257,8 +265,14 @@ export abstract class ContainerScreen extends Screen {
         out.push(indent + ((EFFECTS[id]?.cat ?? 0) < 0 ? '\u00a7c' : '\u00a79') + line);
       }
     }
-    // DyedItemColor: dyed (its hex code with advanced tooltips)
-    if (st.color !== undefined && indent === '') out.push(g.options.advancedItemTooltips ? '\u00a77' + tr('item.color', '#' + st.color.toString(16).toUpperCase().padStart(6, '0')) : '\u00a77\u00a7o' + tr('item.dyed'));
+    // ArmorTrim.addToTooltip: the pattern and the material, in the material's colour
+    const trim = st.trim, td = g.survival.gameData;
+    if (trim && indent === '') {
+      const mat = td.trimMaterials?.[trim.material], pat = td.trimPatterns?.[trim.pattern], col = mat?.color ? '\u00a7#' + mat.color.replace('#', '') : '';
+      out.push('\u00a77' + tr('item.minecraft.smithing_template.upgrade'));
+      out.push(' ' + col + (pat ? tr(pat.key) : trim.pattern));
+      out.push(' ' + col + (mat ? tr(mat.key) : trim.material));
+    }
   }
   /** FireworkExplosion.addAdditionalTooltip: the colours, what they fade to, a trail, a twinkle */
   private explosionLines(e: NonNullable<ItemStack['explosion']>, out: string[], indent: string) {
@@ -511,6 +525,136 @@ export class GrindstoneScreen extends ContainerScreen {
     super.renderBg(g);
     const m = this.menu as GrindstoneMenu;
     if ((m.inputs.items[0] || m.inputs.items[1]) && !m.result.items[0]) g.sprite('container/grindstone/error', this.left + 92, this.top + 31, 28, 21);
+  }
+}
+/** CyclingSlotBackground: the outlines an empty slot shows, one after the other every 30 ticks, fading over 4 */
+class CyclingSlot {
+  private icons: string[] = []; private tickN = 0; private index = 0;
+  constructor(private slot: number) {}
+  tick(icons: string[]) {
+    if (icons.join() !== this.icons.join()) { this.icons = icons; this.index = 0; }
+    if (this.icons.length && ++this.tickN % 30 === 0) this.index = (this.index + 1) % this.icons.length;
+  }
+  render(g: Gfx, menu: Menu, left: number, top: number, partial: number) {
+    const s = menu.slots[this.slot]; if (!this.icons.length || s.get()) return;
+    const fade = this.icons.length > 1 && this.tickN >= 30 ? Math.min((this.tickN % 30) + partial, 4) / 4 : 1, c = g.ctx;
+    const icon = (name: string, a: number) => { c.save(); c.globalAlpha = a; g.sprite(name, left + s.x, top + s.y, 16, 16); c.restore(); };
+    if (fade < 1) icon(this.icons[(((this.index - 1) % this.icons.length) + this.icons.length) % this.icons.length], 1 - fade);
+    icon(this.icons[this.index], fade);
+  }
+}
+/** SmithingTemplateItem: the outlines of the base and addition slots by template */
+const SLOT = (n: string) => 'container/slot/' + n;
+const TRIM_BASE = ['helmet', 'chestplate', 'leggings', 'boots'].map(SLOT), TRIM_ADD = ['ingot', 'redstone_dust', 'lapis_lazuli', 'quartz', 'diamond', 'emerald', 'amethyst_shard'].map(SLOT);
+const NETHERITE_BASE = ['helmet', 'sword', 'chestplate', 'pickaxe', 'leggings', 'axe', 'boots', 'hoe', 'shovel', 'nautilus_armor', 'spear'].map(SLOT), NETHERITE_ADD = [SLOT('ingot')];
+/** SmithingScreen: the outlines of what each slot takes, the crossed arrow, an armour stand that shows the result */
+export class SmithingScreen extends ContainerScreen {
+  private cycling = [new CyclingSlot(0), new CyclingSlot(1), new CyclingSlot(2)];
+  constructor(game: Game, menu: SmithingMenu, title: string) {
+    super(game, menu);
+    this.texture = 'smithing'; this.title = title; this.titleX = 44; this.titleY = 15; this.inventoryLabel = game.uiAssets.tr('container.inventory');
+  }
+  private get m() { return this.menu as SmithingMenu; }
+  /** the template in its slot: 'netherite_upgrade', 'armor_trim' or null */
+  private template(): string | null { const t = this.m.inputs.items[0]; return !t || !t.id.endsWith('_smithing_template') ? null : t.id === 'netherite_upgrade_smithing_template' ? 'netherite_upgrade' : 'armor_trim'; }
+  tick() {
+    super.tick();
+    const t = this.template();
+    this.cycling[0].tick([SLOT('smithing_template_armor_trim'), SLOT('smithing_template_netherite_upgrade')]);
+    this.cycling[1].tick(t === 'netherite_upgrade' ? NETHERITE_BASE : t ? TRIM_BASE : []);
+    this.cycling[2].tick(t === 'netherite_upgrade' ? NETHERITE_ADD : t ? TRIM_ADD : []);
+  }
+  protected renderBg(g: Gfx, mx = 0, my = 0) {
+    super.renderBg(g, mx, my);
+    const left = this.left, top = this.top;
+    if (this.m.hasRecipeError) g.sprite('container/smithing/error', left + 65, top + 46, 28, 21);
+    for (const c of this.cycling) c.render(g, this.menu, left, top, this.game.partialTick);
+    const c = this.game.guiEntity?.drawArmorStand(this.game, this.m.result.items[0], left + 121, top + 20, left + 161, top + 80, g.scale);
+    if (c) g.image(c, left + 121, top + 20, 40, 60, 0, 0, c.width, c.height);
+  }
+  /** SmithingScreen.extractOnboardingTooltips: what is missing, what a slot wants, why nothing comes of it */
+  renderOver(g: Gfx, mx: number, my: number, now: number) {
+    super.renderOver(g, mx, my, now);
+    const tr = this.game.uiAssets.tr.bind(this.game.uiAssets), left = this.left, top = this.top, t = this.template(), hov = this.hovered;
+    let tip: string | null = null;
+    if (this.m.hasRecipeError && mx >= left + 65 - 1 && mx < left + 65 + 28 + 1 && my >= top + 46 - 1 && my < top + 46 + 21 + 1) tip = tr('container.upgrade.error_tooltip');
+    if (hov) {
+      if (!this.m.inputs.items[0]) { if (hov.index === 0) tip = tr('container.upgrade.missing_template_tooltip'); }
+      else if (t && !hov.get()) {
+        if (hov.index === 1) tip = tr('item.minecraft.smithing_template.' + t + '.base_slot_description');
+        else if (hov.index === 2) tip = tr('item.minecraft.smithing_template.' + t + '.additions_slot_description');
+      }
+    }
+    if (tip) this.tooltip(g, g.wrap(tip, 115), mx, my);
+  }
+}
+/** StonecutterScreen: the recipes for the input, four in a row and three rows at a time, with a scroller */
+export class StonecutterScreen extends ContainerScreen {
+  private scrollOffs = 0; private scrolling = false; private startIndex = 0; private displayRecipes = false;
+  constructor(game: Game, menu: StonecutterMenu, title: string) {
+    super(game, menu);
+    this.texture = 'stonecutter'; this.title = title; this.titleY = 5; this.inventoryLabel = game.uiAssets.tr('container.inventory');
+    // containerChanged
+    menu.listener = () => { this.displayRecipes = menu.hasInputItem(); this.scrollOffs = 0; this.startIndex = 0; };
+  }
+  private get m() { return this.menu as StonecutterMenu; }
+  private scrollBarActive() { return this.displayRecipes && this.m.recipesForInput.length > 12; }
+  private offscreenRows() { return Math.trunc((this.m.recipesForInput.length + 4 - 1) / 4) - 3; }
+  protected renderBg(g: Gfx, mx = 0, my = 0) {
+    super.renderBg(g, mx, my);
+    const left = this.left, top = this.top, m = this.m, sy = Math.trunc(41 * this.scrollOffs);
+    g.sprite(this.scrollBarActive() ? 'container/stonecutter/scroller' : 'container/stonecutter/scroller_disabled', left + 119, top + 15 + sy, 12, 15);
+    if (!this.displayRecipes) return;
+    const x = left + 52, y = top + 14, end = this.startIndex + 12;
+    // extractButtons, then extractRecipes
+    for (let i = this.startIndex; i < end && i < m.recipesForInput.length; i++) {
+      const k = i - this.startIndex, px = x + (k % 4) * 16, py = y + Math.trunc(k / 4) * 18 + 2;
+      const sprite = i === m.selected ? 'recipe_selected' : mx >= px && my >= py && mx < px + 16 && my < py + 18 ? 'recipe_highlighted' : 'recipe';
+      g.sprite('container/stonecutter/' + sprite, px, py - 1, 16, 18);
+    }
+    for (let i = this.startIndex; i < end && i < m.recipesForInput.length; i++) {
+      const k = i - this.startIndex, px = x + (k % 4) * 16, py = y + Math.trunc(k / 4) * 18 + 2;
+      this.game.hud.stack(g, { ...m.recipesForInput[i].result, count: 1 }, px, py);
+    }
+  }
+  /** extractTooltip: the name of the recipe's result under the pointer */
+  renderOver(g: Gfx, mx: number, my: number, now: number) {
+    super.renderOver(g, mx, my, now);
+    if (!this.displayRecipes || this.m.carried) return;
+    const x = this.left + 52, y = this.top + 14, list = this.m.recipesForInput;
+    for (let i = this.startIndex; i < this.startIndex + 12 && i < list.length; i++) {
+      const k = i - this.startIndex, px = x + (k % 4) * 16, py = y + Math.trunc(k / 4) * 18 + 2;
+      if (mx >= px && mx < px + 16 && my >= py && my < py + 18) this.tooltip(g, this.itemTooltip(list[i].result), mx, my);
+    }
+  }
+  mouseDown(mx: number, my: number, button: number, dbl = false): boolean {
+    if (this.displayRecipes && button === LEFT) {
+      const x = this.left + 52, y = this.top + 14;
+      for (let i = this.startIndex; i < this.startIndex + 12; i++) {
+        const k = i - this.startIndex, dx = mx - (x + (k % 4) * 16), dy = my - (y + Math.trunc(k / 4) * 18);
+        if (dx >= 0 && dy >= 0 && dx < 16 && dy < 18 && this.m.clickMenuButton(i)) { this.game.sounds.play('ui.stonecutter.select_recipe', 0.25, 1); return true; }
+      }
+      const sx = this.left + 119, sy = this.top + 9;
+      if (mx >= sx && mx < sx + 12 && my >= sy && my < sy + 54) this.scrolling = true;
+    }
+    return super.mouseDown(mx, my, button, dbl);
+  }
+  mouseMove(mx: number, my: number) {
+    if (this.scrolling && this.scrollBarActive()) {
+      const y0 = this.top + 14, y1 = y0 + 54;
+      this.scrollOffs = Math.min(Math.max(Math.fround((my - y0 - 7.5) / (y1 - y0 - 15)), 0), 1);
+      this.startIndex = Math.trunc(this.scrollOffs * this.offscreenRows() + 0.5) * 4;
+    }
+    super.mouseMove(mx, my);
+  }
+  mouseUp(mx: number, my: number, button = 0): boolean { this.scrolling = false; return super.mouseUp(mx, my, button); }
+  mouseScrolled(_mx: number, _my: number, _sx: number, sy: number): boolean {
+    if (this.scrollBarActive()) {
+      const rows = this.offscreenRows();
+      this.scrollOffs = Math.min(Math.max(this.scrollOffs - Math.fround(sy / rows), 0), 1);
+      this.startIndex = Math.trunc(this.scrollOffs * rows + 0.5) * 4;
+    }
+    return true;
   }
 }
 /** MerchantScreen: the list of offers (seven at a time), the payment slots, the experience bar of the villager's level */

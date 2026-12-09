@@ -24,14 +24,20 @@ class TakeSlot extends Slot {
   mayPickup(): boolean { return this.may(); }
   onTake() { this.take(); }
 }
-abstract class CombinerMenu extends Menu {
+/** an input slot of an ItemCombinerMenu, with the test of its slot definition */
+class InputSlot extends Slot {
+  constructor(list: StackList, slot: number, x: number, y: number, private may: (s: ItemStack) => boolean) { super(list, slot, x, y); }
+  mayPlace(s: ItemStack): boolean { return this.may(s); }
+}
+/** ItemCombinerMenu: input slots (each with its test), the result slot after them, then the player's inventory */
+export abstract class CombinerMenu extends Menu {
   inputs: StackList; result: StackList = { items: [null] };
-  constructor(host: MenuHost, pos: [number, number, number, number, number, number]) {
+  constructor(host: MenuHost, pos: number[], may: ((s: ItemStack) => boolean)[] = []) {
     super(host);
-    this.inputs = { items: [null, null], changed: () => this.inputsChanged() };
-    this.add(new Slot(this.inputs, 0, pos[0], pos[1]));
-    this.add(new Slot(this.inputs, 1, pos[2], pos[3]));
-    this.add(new TakeSlot(this.result, pos[4], pos[5], () => this.mayPickup(), () => this.onTake()));
+    const n = pos.length / 2 - 1;
+    this.inputs = { items: new Array(n).fill(null), changed: () => this.inputsChanged() };
+    for (let i = 0; i < n; i++) this.add(new InputSlot(this.inputs, i, pos[i * 2], pos[i * 2 + 1], may[i] ?? (() => true)));
+    this.add(new TakeSlot(this.result, pos[n * 2], pos[n * 2 + 1], () => this.mayPickup(), () => this.onTake()));
     this.addInventory(8, 84);
   }
   protected get items() { return this.host.items; }
@@ -39,21 +45,31 @@ abstract class CombinerMenu extends Menu {
   abstract createResult(): void;
   protected mayPickup(): boolean { return true; }
   protected abstract onTake(): void;
-  /** ItemCombinerMenu.quickMoveStack: the result to the inventory, the inputs back, from the inventory into the inputs */
+  /** the index of the result slot; the inventory follows it, the hotbar after 27 slots */
+  get resultIndex() { return this.inputs.items.length; }
+  /** canMoveIntoInputSlots */
+  protected canMoveIntoInputs(_s: ItemStack): boolean { return true; }
+  /**
+   * ItemCombinerMenu.quickMoveStack: the result to the inventory (from its end), the inputs back, from the inventory into the
+   * inputs when they take it, else between the main inventory and the hotbar
+   */
   quickMove(index: number): ItemStack | null {
     const slot = this.slots[index], stack = slot.get(); if (!stack) return null;
-    const clicked = this.items.copy(stack);
-    if (index === 2) { if (!slot.mayPickup()) return null; if (!this.moveTo(stack, 3, 39, true)) return null; slot.set(null); slot.onTake(clicked); return clicked; }
-    if (index < 2) { if (!this.moveTo(stack, 3, 39, false)) return null; }
-    else if (!this.moveTo(stack, 0, 2, false)) return null;
+    const clicked = this.items.copy(stack), r = this.resultIndex, inv0 = r + 1, inv1 = inv0 + 27, use1 = inv1 + 9;
+    if (index === r) { if (!slot.mayPickup()) return null; if (!this.moveTo(stack, inv0, use1, true)) return null; }
+    else if (index < r) { if (!this.moveTo(stack, inv0, use1, false)) return null; }
+    else if (this.canMoveIntoInputs(stack) && index >= inv0 && index < use1) { if (!this.moveTo(stack, 0, r, false)) return null; }
+    else if (index >= inv0 && index < inv1) { if (!this.moveTo(stack, inv1, use1, false)) return null; }
+    else if (index >= inv1 && index < use1 && !this.moveTo(stack, inv0, inv1, false)) return null;
     slot.set(stack.count > 0 ? stack : null);
     if (stack.count === clicked.count) return null;
+    slot.onTake(clicked);
     return clicked;
   }
   removed() {
     super.removed();
     const l = this.inputs.items;
-    for (let i = 0; i < 2; i++) { const s = l[i]; if (s) { l[i] = null; this.giveBack(s); } }
+    for (let i = 0; i < l.length; i++) { const s = l[i]; if (s) { l[i] = null; this.giveBack(s); } }
   }
 }
 export class AnvilMenu extends CombinerMenu {
