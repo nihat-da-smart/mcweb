@@ -424,9 +424,35 @@ export class Survival {
     }
     // EnchantmentHelper.doPostAttackEffects: thorns on what the player wears hurts the mob behind the blow
     if (src?.by && !src.by.isPlayer && !blocked) this.postAttackOnMe(type, src.by as Mob);
-    if (this.health <= 0) this.die(type, src);
+    // LivingEntity.hurtServer: a totem of undying in a hand stops the death
+    if (this.health <= 0 && !this.checkTotemDeathProtection(type)) this.die(type, src);
     else if (full && !blocked) g.sounds.play(d.sound, 1, (Math.random() - Math.random()) * 0.2 + 1.0, [p.x, p.y, p.z]);
     return !blocked || amount > 0;
+  }
+  /**
+   * LivingEntity.checkTotemDeathProtection: the first hand holding something with death protection gives it up, the player
+   * lives on with one heart and the item's death effects (entity event 35: the totem's sound, its particles for a second
+   * and a half, and the item rising before the eyes)
+   */
+  private checkTotemDeathProtection(type: string): boolean {
+    if (BYPASSES_INVULNERABILITY.has(type)) return false;
+    const g = this.game, p = g.player;
+    for (const slot of [this.inv.selected, 40]) {
+      const it = this.inv.items[slot], dp = it ? g.itemData.get(it.id, 'death_protection') : null; if (!it || !dp) continue;
+      const used = this.items.copy(it); this.inv.shrink(slot, 1);
+      this.health = 1;
+      for (const e of dp.death_effects ?? []) {
+        const t = String(e.type).replace(/^minecraft:/, '');
+        if (t === 'clear_all_effects') this.effects.clear();
+        else if (t === 'apply_effects') { if (e.probability === undefined || Math.random() < e.probability) for (const x of e.effects ?? []) this.effects.add(effectOf(x)); }
+        else if (t === 'remove_effects') for (const id of [].concat(e.effects ?? [])) this.effects.remove(String(id).replace(/^minecraft:/, ''));
+      }
+      g.sounds.play('item.totem.use', 1, 1, [p.x, p.y, p.z]);
+      g.effects.trackingEmitter('totem_of_undying', p, 30);
+      g.hand.activate(used);
+      return true;
+    }
+    return false;
   }
   /** ExperienceOrb.repairPlayerItems (mending): a random worn or held item that is damaged takes the points first, two durability a point */
   private repairWithXp(amount: number): number {

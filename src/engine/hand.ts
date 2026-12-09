@@ -96,7 +96,13 @@ export class Hand {
   /** Player.resetAttackStrengthTicker (a swing that hit nothing) */
   resetAttackStrength() { this.swapTicker = 0; }
   /** once per game tick, after the input of that tick was handled */
+  /** ItemActivation: an item that rises spinning before the eyes for two seconds (the totem of undying that saved the player) */
+  private activation: { id: string; ticks: number; offX: number; offY: number } | null = null;
+  /** the width over the height of the view (the activation's sideways sway) */
+  aspect = 16 / 9;
+  activate(st: Stack) { this.activation = { id: st.id, ticks: 40, offX: Math.random() * 2 - 1, offY: Math.random() * 2 - 1 }; }
   tick(next: Stack | null, pitch: number, yaw: number, nextOff: Stack | null = null) {
+    if (this.activation && --this.activation.ticks <= 0) this.activation = null;
     // LivingEntity.baseTick
     this.oAnim = this.anim;
     if (this.swingDur >= 0) {
@@ -343,8 +349,11 @@ export class Hand {
    * Fills the batches for one frame. `view` is the camera rotation (world to view, without view bobbing), `bob` the view
    * bobbing matrix or null, `light` the packed world light at the player's eyes, `use` the item use in progress.
    */
-  build(partial: number, view: Mat, bob: Mat | null, pitch: number, yaw: number, light: number, use: UseState | null = null) {
+  get activating(): boolean { return !!this.activation; }
+  /** the hands and what they hold (`arms`), and the item activation over them */
+  build(partial: number, view: Mat, bob: Mat | null, pitch: number, yaw: number, light: number, use: UseState | null = null, arms = true) {
     this.items.reset(); this.skin.reset(); this.entity.reset();
+    if (!arms) { this.activationItem(partial); return; }
     const P = this.pose, lw = lightWord(light); P.reset();
     if (bob) P.mul(bob);
     P.rotate(0, (pitch - (this.xBobO + (this.xBob - this.xBobO) * partial)) * 0.1);
@@ -369,6 +378,22 @@ export class Hand {
     if (this.shownOff && only !== 0) {
       P.push();
       this.arm(1, this.shownOff, swinging && this.swingHand === 1 ? attack : 0, swinging && this.swingHand === 1, scale(this.shownOff) * (1 - (this.oHeightOff + (this.heightOff - this.oHeightOff) * partial)), use && use.hand === 1 ? use : null, partial, view, lw);
+      P.pop();
+    }
+    this.activationItem(partial);
+  }
+  /** ScreenEffectRenderer.renderItemActivationAnimation: the item flies up from far away, spins and settles, at full light */
+  private activationItem(partial: number) {
+    const act = this.activation; if (!act) return;
+    const P = this.pose, scale = (40 - act.ticks + partial) / 40, ts = scale * scale, tc = scale * ts;
+    const smooth = 10.25 * tc * ts - 24.95 * ts * ts + 25.5 * tc - 13.8 * ts + 4 * scale, pi = smooth * Math.PI;
+    const offX = act.offX * 0.3 * this.aspect, offY = act.offY * 0.3, sway = Math.abs(Math.sin(pi * 2));
+    P.reset(); P.translate(offX * sway, offY * sway, -10 + 9 * Math.sin(pi));
+    P.scale(0.8, 0.8, 0.8); P.rotate(1, 900 * Math.abs(Math.sin(pi))); P.rotate(0, 6 * Math.cos(scale * 8)); P.rotate(2, 6 * Math.cos(scale * 8));
+    const lw = lightWord(0xff);
+    for (const part of this.parts(act.id, -2)) {
+      P.push(); this.applyDisplay(part.fixed ?? null); P.translate(-0.5, -0.5, -0.5); if (part.shift) P.translate(part.shift[0], part.shift[1], part.shift[2]);
+      this.emit(part.tex ? this.entity.get(part.tex, part.mode ?? 0) : this.items, part.quads, IDENTITY, lw);
       P.pop();
     }
   }

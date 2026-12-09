@@ -485,6 +485,8 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   a stray. Cobwebs and berry bushes now hold the player back as well
 - the spyglass: up to the eye, the view narrows to a tenth inside its frame and turns slower; the arm goes up in the
   third person view. A carved pumpkin worn shows its blur, and the edges of the view darken in dark places (the vignette)
+- the totem of undying: held in either hand it saves you from a death (not from the void), with a heart left,
+  regeneration, absorption and fire resistance, its burst of green and gold, and the totem rising before your eyes
 - beacons: on a pyramid of iron, gold, emerald, diamond or netherite blocks (one to four levels) a beacon shines its
   beam into the sky, tinted by stained glass and panes above it, and every four seconds gives the players near (ten
   blocks a level, any height) the power chosen in its menu for an ingot, an emerald or a diamond: speed or haste,
@@ -495,7 +497,7 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 - the other mobs: skeleton and zombie horses, camels, dolphins, axolotls, goats, pandas, bees, frogs, turtles
   and the rest of the animals, illagers and raids. Where the game would spawn one of those, nothing appears.
   Name tags
-- the rest of combat: tridents, maces, spectral arrows, arrows sticking out of bodies, totems. Zombies and skeletons
+- the rest of combat: tridents, maces, spectral arrows, arrows sticking out of bodies. Zombies and skeletons
   do not wear armour and zombies with a spear do not charge
 - ocean monuments and woodland mansions, respawn anchors. Mobs that ride mobs (strider and chicken jockeys, baby
   piglins on hoglins)

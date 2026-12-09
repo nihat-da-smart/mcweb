@@ -317,6 +317,11 @@ export class Effects {
         p.vy *= 0.2; if (xa === 0 && za === 0) { p.vx *= 0.1; p.vz *= 0.1; }
         p.life = Math.trunc(8 / (R() * 0.8 + 0.2));
         break;
+      case 'totem_of_undying': // TotemParticle (a SimpleAnimatedParticle): green and gold sparks that burst out, slow and fall
+        p.vx = xa; p.vy = ya; p.vz = za; p.gravity = 1.25; p.friction = 0.6; p.size *= 0.75; p.life = 60 + Math.floor(R() * 12); p.lit = 1;
+        if (Math.floor(R() * 4) === 0) { p.r = 0.6 + R() * 0.2; p.g = 0.6 + R() * 0.3; p.b = R() * 0.2; } else { p.r = 0.1 + R() * 0.2; p.g = 0.4 + R() * 0.3; p.b = R() * 0.2; }
+        byAge();
+        break;
       case 'snowflake': // SnowflakeParticle: a flake thrown up out of powder snow that falls back, slowing
         p.gravity = 0.225; p.friction = 1; p.vx = xa + (R() * 2 - 1) * 0.05; p.vy = ya + (R() * 2 - 1) * 0.05; p.vz = za + (R() * 2 - 1) * 0.05;
         p.size = 0.1 * (R() * R() + 1); p.life = Math.trunc(16 / (R() * 0.8 + 0.2)) + 2; p.r = 0.923; p.g = 0.964; p.b = 0.999; byAge();
@@ -398,7 +403,7 @@ export class Effects {
     }
     // SquidInkParticle.tick: it sinks while it is in the air
     if ((k === 'squid_ink' || k === 'glow_squid_ink') && this.info.flags[this.level.getState(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z))] & 1) p.vy -= 0.0074;
-    if (k === 'firework' || k === 'end_rod') {
+    if (k === 'firework' || k === 'end_rod' || k === 'totem_of_undying') {
       // SimpleAnimatedParticle.tick: the picture by age; past half its life it fades out, and turns to its fade colour
       p.tex = p.frames[Math.trunc((p.age * (p.frames.length - 1)) / p.life)] ?? p.frames[p.frames.length - 1];
       const half = Math.trunc(p.life / 2);
@@ -472,7 +477,21 @@ export class Effects {
     return res;
   }
   /** Particle.tick for every particle (once per game tick) */
+  /** TrackingEmitter: particles from all over an entity for a while (the totem of undying's burst) */
+  private trackers: { kind: string; e: { x: number; y: number; z: number; height: number }; width: number; life: number; lifeTime: number }[] = [];
+  trackingEmitter(kind: string, e: { x: number; y: number; z: number; height: number }, lifeTime = 3, width = 0.6) {
+    const t = { kind, e, width, life: 0, lifeTime }; this.trackers.push(t); this.tickTracker(t);
+  }
+  private tickTracker(t: { kind: string; e: { x: number; y: number; z: number; height: number }; width: number; life: number; lifeTime: number }): boolean {
+    for (let i = 0; i < 16; i++) {
+      const xa = Math.random() * 2 - 1, ya = Math.random() * 2 - 1, za = Math.random() * 2 - 1;
+      if (xa * xa + ya * ya + za * za > 1) continue;
+      this.spawn(t.kind, t.e.x + t.width * (xa / 4), t.e.y + t.e.height * (0.5 + ya / 4), t.e.z + t.width * (za / 4), xa, ya + 0.2, za);
+    }
+    return ++t.life < t.lifeTime;
+  }
   tick() {
+    if (this.trackers.length) this.trackers = this.trackers.filter((t) => this.tickTracker(t));
     const ps = this.particles; let n = 0;
     for (const p of ps) {
       p.ox = p.x; p.oy = p.y; p.oz = p.z;

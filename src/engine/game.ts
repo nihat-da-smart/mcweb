@@ -1516,9 +1516,12 @@ export class Game {
       this.camera = { x: cx, y: cy, z: cz };
       frame = { x: cx, y: cy, z: cz, yaw, pitch, fov: this.options.fov * fm * fluidFov, partial: a, eyeFluid, spectator: this.survival.spectator, waterVision: p.waterVision(), outline, underHorizon: cy - 63 < 0 && eyeFluid === 0, roll: worldRoll, minY: w.minY };
       // GameRenderer.renderItemInHand: only in first person, not while asleep, not for spectators, not with the interface hidden
-      // (and ItemInHandRenderer: nothing in the hands shows while looking through a spyglass)
-      if (!third && !asleep && !o.hideGui && !sv.spectator && !sv.scoping) {
-        this.hand.build(a, viewRot(p.yaw, p.pitch), roll, p.pitch, p.yaw, w.getLight(Math.floor(ex), Math.floor(ey), Math.floor(ez)), sv.usingItem ? { left: sv.useRemaining, total: sv.useTotal, hand: sv.useHand, kind: sv.useKind, id: sv.usedItemId ?? '', charge: sv.chargeDuration(sv.inv.items[sv.useHand === 1 ? 40 : sv.inv.selected]), feedback: this.spears.ticksSinceFeedback(a) } : null);
+      // (and ItemInHandRenderer: nothing in the hands shows while looking through a spyglass); the item activation of a
+      // totem shows whenever the interface does (ScreenEffectRenderer)
+      this.hand.aspect = this.canvas.clientWidth / Math.max(1, this.canvas.clientHeight);
+      const arms = !third && !asleep && !o.hideGui && !sv.spectator && !sv.scoping;
+      if (arms || (!o.hideGui && this.hand.activating)) {
+        this.hand.build(a, viewRot(p.yaw, p.pitch), roll, p.pitch, p.yaw, w.getLight(Math.floor(ex), Math.floor(ey), Math.floor(ez)), sv.usingItem ? { left: sv.useRemaining, total: sv.useTotal, hand: sv.useHand, kind: sv.useKind, id: sv.usedItemId ?? '', charge: sv.chargeDuration(sv.inv.items[sv.useHand === 1 ? 40 : sv.inv.selected]), feedback: this.spears.ticksSinceFeedback(a) } : null, arms);
         frame.handItems = this.hand.items; frame.handSkin = this.hand.skin; frame.handEntity = this.hand.entity.list; frame.handFov = 70 * fluidFov;
       }
     }
