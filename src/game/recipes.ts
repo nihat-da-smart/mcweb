@@ -1,11 +1,27 @@
-// Crafting recipes (RecipeManager for the crafting type): shaped, shapeless and transmute recipes from the game data.
-import type { GameData, Items, ItemStack } from './items';
+// Crafting recipes (RecipeManager for the crafting type): shaped, shapeless and transmute recipes from the game data, and
+// the special ones that build their result from what goes in (fireworks, dyed leather, repairs, tipped arrows).
+import type { FireworkExplosion, GameData, Items, ItemStack } from './items';
 
 type Ingredient = string | string[];
 interface Shaped { kind: 0; id: string; w: number; h: number; cells: (Ingredient | null)[]; count: number; symmetrical: boolean; result: ItemStack; }
 interface Shapeless { kind: 1; id: string; ingredients: Ingredient[]; result: ItemStack; }
 interface Transmute { kind: 2; id: string; input: Ingredient; material: Ingredient; result: ItemStack; }
-type Recipe = Shaped | Shapeless | Transmute;
+/** a recipe whose result depends on its ingredients: its type and its definition */
+interface Special { kind: 3; id: string; type: string; def: any; result: ItemStack; }
+type Recipe = Shaped | Shapeless | Transmute | Special;
+/** the special recipe types there is something for */
+const SPECIAL = new Set(['crafting_special_firework_rocket', 'crafting_special_firework_star', 'crafting_special_firework_star_fade', 'crafting_dye', 'crafting_special_repairitem', 'crafting_imbue']);
+/** DyeColor: each dye's firework colour (FireworkExplosion colours) */
+export const FIREWORK_DYES: [string, number][] = [
+  ['white', 15790320], ['orange', 15435844], ['magenta', 12801229], ['light_blue', 6719955], ['yellow', 14602026], ['lime', 4312372], ['pink', 14188952], ['gray', 4408131],
+  ['light_gray', 11250603], ['cyan', 2651799], ['purple', 8073150], ['blue', 2437522], ['brown', 5320730], ['green', 3887386], ['red', 11743532], ['black', 1973019],
+];
+/** DyeColor.getTextureDiffuseColor: what a dye adds to dyed leather */
+const DYE_DIFFUSE: Record<string, number> = {
+  white: 16383998, orange: 16351261, magenta: 13061821, light_blue: 3847130, yellow: 16701501, lime: 8439583, pink: 15961002, gray: 4673362,
+  light_gray: 10329495, cyan: 1481884, purple: 8991416, blue: 3949738, brown: 8606770, green: 6192150, red: 11546150, black: 1908001,
+};
+const FIREWORK_OF: Record<string, number> = Object.fromEntries(FIREWORK_DYES);
 const short = (id: string) => (id.startsWith('minecraft:') ? id.slice(10) : id);
 /** Item.getCraftingRemainder: what stays in the grid when the item is used in a recipe */
 const REMAINDER: Record<string, string> = { water_bucket: 'bucket', lava_bucket: 'bucket', milk_bucket: 'bucket', honey_bottle: 'glass_bottle', dragon_breath: 'glass_bottle' };
@@ -16,8 +32,11 @@ export class Recipes {
     // the game walks its recipes in the order of their ids
     for (const id of Object.keys(data.recipes).sort()) {
       const r = data.recipes[id], type = short(r.type ?? '');
-      if (!r.result || (typeof r.result !== 'string' && typeof r.result.id !== 'string')) continue; // results built from the ingredients need item components
+      // (the repair recipe has no result of its own: it is whatever is repaired)
+      if (type === 'crafting_special_repairitem') { this.crafting.push({ kind: 3, id, type, def: r, result: { id: '', count: 1 } }); continue; }
+      if (!r.result || (typeof r.result !== 'string' && typeof r.result.id !== 'string')) continue;
       const result = (): ItemStack => (typeof r.result === 'string' ? { id: short(r.result), count: 1 } : { id: short(r.result.id), count: r.result.count ?? 1 });
+      if (SPECIAL.has(type)) { this.crafting.push({ kind: 3, id, type, def: r, result: result() }); continue; }
       if (type === 'crafting_shaped') {
         // ShapedRecipePattern.shrink: empty rows and columns around the pattern do not count
         let rows: string[] = r.pattern.slice();
@@ -55,12 +74,114 @@ export class Recipes {
         const used = new Array(filled.length).fill(false);
         const assign = (i: number): boolean => { if (i === r.ingredients.length) return true; for (let k = 0; k < filled.length; k++) if (!used[k] && this.test(r.ingredients[i], filled[k])) { used[k] = true; if (assign(i + 1)) return true; used[k] = false; } return false; };
         if (assign(0)) return { id: r.id, result: { ...r.result } };
-      } else {
+      } else if (r.kind === 2) {
         if (filled.length !== 2) continue;
         const [a, b] = filled, input = this.test(r.input, a) && this.test(r.material, b) ? a : this.test(r.input, b) && this.test(r.material, a) ? b : null;
-        if (input && input.id !== r.result.id) return { id: r.id, result: { ...r.result } };
+        // TransmuteRecipe.assemble: the result keeps what the input carried (ItemStack.transmuteCopy)
+        if (input && input.id !== r.result.id) return { id: r.id, result: { ...this.items.copy(input), id: r.result.id, count: r.result.count } };
+      } else {
+        const out = this.special(r, filled, w, h, at);
+        if (out) return { id: r.id, result: out };
       }
     }
     return null;
   }
+  /** the dye an item is, if it has the dye component (dyes do) */
+  private dyeOf(s: ItemStack): string | null { const d = this.items.data.get(s.id, 'dye'); return typeof d === 'string' ? short(d) : null; }
+  /** a special recipe's matches and assemble at once: the result, or null when the grid does not fit it */
+  private special(r: Special, filled: ItemStack[], w: number, h: number, at: (x: number, y: number) => ItemStack | null): ItemStack | null {
+    const d = r.def, t = (ing: any, s: ItemStack) => ing !== undefined && this.test(this.ingredient(ing), s);
+    switch (r.type) {
+      case 'crafting_special_firework_rocket': {
+        // FireworkRocketRecipe: one shell (paper), one to three fuel (gunpowder) for the flight, any stars
+        if (filled.length < 2) return null;
+        let shell = false, fuel = 0; const stars: FireworkExplosion[] = [];
+        for (const s of filled) {
+          if (t(d.shell, s)) { if (shell) return null; shell = true; }
+          else if (t(d.fuel, s)) { if (++fuel > 3) return null; }
+          else if (t(d.star, s)) { if (s.explosion) stars.push(JSON.parse(JSON.stringify(s.explosion))); }
+          else return null;
+        }
+        if (!shell || fuel < 1) return null;
+        const out: ItemStack = { ...r.result };
+        // a component equal to the item's own default is not kept (PatchedDataComponentMap.set)
+        if (stars.length || fuel !== (this.items.data.get(out.id, 'fireworks')?.flight_duration ?? 0)) out.fireworks = { flight: fuel, explosions: stars };
+        return out;
+      }
+      case 'crafting_special_firework_star': {
+        // FireworkStarRecipe: gunpowder and dyes; a shape item, a diamond (trail) and glowstone dust (twinkle) at most once each
+        if (filled.length < 2) return null;
+        let fuel = false, dye = false, shape: FireworkExplosion['shape'] | null = null, trail = false, twinkle = false; const colors: number[] = [];
+        for (const s of filled) {
+          if (t(d.twinkle, s)) { if (twinkle) return null; twinkle = true; }
+          else if (t(d.trail, s)) { if (trail) return null; trail = true; }
+          else if (t(d.fuel, s)) { if (fuel) return null; fuel = true; }
+          else if (t(d.dye, s) && this.dyeOf(s)) { dye = true; colors.push(FIREWORK_OF[this.dyeOf(s)!] ?? FIREWORK_OF.white); }
+          else {
+            const found = Object.keys(d.shapes ?? {}).find((k) => t(d.shapes[k], s)) as FireworkExplosion['shape'] | undefined;
+            if (!found || shape) return null;
+            shape = found;
+          }
+        }
+        if (!fuel || !dye) return null;
+        return { ...r.result, explosion: { shape: shape ?? 'small_ball', colors, fade: [], trail, twinkle } };
+      }
+      case 'crafting_special_firework_star_fade': {
+        // FireworkStarFadeRecipe: a star and dyes: the colours it fades to
+        if (filled.length < 2) return null;
+        let target: ItemStack | null = null; const fade: number[] = [];
+        for (const s of filled) {
+          if (t(d.dye, s) && this.dyeOf(s)) fade.push(FIREWORK_OF[this.dyeOf(s)!] ?? FIREWORK_OF.white);
+          else { if (!t(d.target, s) || target) return null; target = s; }
+        }
+        if (!target || !fade.length) return null;
+        const e: FireworkExplosion = target.explosion ? JSON.parse(JSON.stringify(target.explosion)) : { shape: 'small_ball', colors: [], fade: [], trail: false, twinkle: false };
+        e.fade = fade;
+        return { ...this.items.copy(target), id: r.result.id, count: r.result.count, explosion: e };
+      }
+      case 'crafting_dye': {
+        // DyeRecipe and DyedItemColor.applyDyes: the average of the colours there are, brought up to their average brightness
+        if (filled.length < 2) return null;
+        let target: ItemStack | null = null; const dyes: string[] = [];
+        for (const s of filled) {
+          if (t(d.target, s)) { if (target) return null; target = s; }
+          else { const k = this.dyeOf(s); if (!t(d.dye, s) || !k) return null; dyes.push(k); }
+        }
+        if (!target || !dyes.length) return null;
+        let rt = 0, gt = 0, bt = 0, it = 0, n = 0;
+        const add = (c: number) => { const r0 = (c >> 16) & 255, g0 = (c >> 8) & 255, b0 = c & 255; it += Math.max(r0, g0, b0); rt += r0; gt += g0; bt += b0; n++; };
+        if (target.color !== undefined) add(target.color);
+        for (const k of dyes) add(DYE_DIFFUSE[k] ?? DYE_DIFFUSE.white);
+        let rr = Math.trunc(rt / n), gg = Math.trunc(gt / n), bb = Math.trunc(bt / n);
+        const avg = Math.fround(it / n), max = Math.max(rr, gg, bb);
+        rr = Math.trunc(Math.fround((rr * avg) / max)); gg = Math.trunc(Math.fround((gg * avg) / max)); bb = Math.trunc(Math.fround((bb * avg) / max));
+        return { ...this.items.copy(target), id: r.result.id, count: r.result.count, color: (rr << 16) | (gg << 8) | bb };
+      }
+      case 'crafting_special_repairitem': {
+        // RepairItemRecipe: two worn items of the same kind make one with both their durability and a twentieth more; only
+        // curses stay on it
+        if (filled.length !== 2) return null;
+        const [a, b] = filled, max = this.items.maxDamage(a.id);
+        if (a.id !== b.id || a.count !== 1 || b.count !== 1 || !this.items.damageable(a)) return null;
+        const left = max - (a.damage ?? 0) + (max - (b.damage ?? 0)) + Math.trunc((max * 5) / 100);
+        const out: ItemStack = { id: a.id, count: 1 }, dmg = Math.max(max - left, 0);
+        if (dmg) out.damage = dmg;
+        const curses: Record<string, number> = {};
+        for (const m of [a.ench, b.ench]) if (m) for (const [id, l] of Object.entries(m)) if (this.curse(id)) curses[id] = Math.max(curses[id] ?? 0, l);
+        if (Object.keys(curses).length) out.ench = curses;
+        return out;
+      }
+      case 'crafting_imbue': {
+        // ImbueRecipe: eight of the material around the source in a full grid; the result takes the source's potion
+        if (w !== 3 || h !== 3 || filled.length !== 9) return null;
+        for (let y = 0; y < 3; y++) for (let x = 0; x < 3; x++) if (!t(x === 1 && y === 1 ? d.source : d.material, at(x, y)!)) return null;
+        const src = at(1, 1)!, out: ItemStack = { ...r.result };
+        if (src.potion) out.potion = src.potion;
+        return out;
+      }
+    }
+    return null;
+  }
+  /** whether an enchantment is a curse (the curse tag of the game data) */
+  curse = (_id: string): boolean => false;
 }

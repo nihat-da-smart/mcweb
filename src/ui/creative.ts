@@ -6,6 +6,7 @@ import { ContainerScreen, entityInBox } from './containers';
 import type { Game, ItemStack } from '../engine/game';
 import { Menu, Slot, InventoryMenu, type ClickType, type MenuHost, type StackList } from '../game/menu';
 import { keyName, numericValue } from '../engine/keys';
+import { POTIONS } from '../game/effects';
 
 /** what the picker lists: a stack, for the note in an empty saved hotbar with a name of its own and locked in place */
 interface Entry extends ItemStack { name?: string; locked?: boolean; }
@@ -95,6 +96,11 @@ export class CreativeScreen extends ContainerScreen {
     for (const [id, key, top, column, right, icon, type] of DEFS) {
       const src = id === 'op_blocks' ? (op ? OP_ITEMS : []) : (a.tabs ?? []).find((t) => t.id === id)?.items ?? [];
       let items = type === 'category' ? src.filter((i, k) => have(i) && src.indexOf(i) === k) : [];
+      // CreativeModeTabs.generateFireworksAllDurations and generatePotionEffectTypes: a rocket of each craftable flight, and the
+      // potion items once for every potion there is
+      const expand = (id: string, list: string[]) => { const k = items.indexOf(id); if (k >= 0) items = [...items.slice(0, k), ...list, ...items.slice(k + 1)]; };
+      expand('firework_rocket', [1, 2, 3].map((n) => `firework_rocket#flight=${n}`));
+      for (const id of ['potion', 'splash_potion', 'lingering_potion', 'tipped_arrow']) expand(id, Object.keys(POTIONS).map((p) => `${id}#potion=${p}`));
       // CreativeModeTabs.generateEnchantmentBookTypesOnlyMaxLevel: a book at the highest level of every enchantment
       const bi = items.indexOf('enchanted_book');
       if (bi >= 0) {
@@ -117,12 +123,16 @@ export class CreativeScreen extends ContainerScreen {
     const [id, rest] = key.split('#');
     if (!rest) return { id, count: 1 };
     const [e, l] = rest.split('='), st: Entry = { id, count: 1 };
-    if (id === 'enchanted_book') st.stored = { [e]: +l }; else st.ench = { [e]: +l };
+    if (e === 'potion') st.potion = l;
+    // (a flight equal to the item's own default is not kept on the stack)
+    else if (e === 'flight') { if (+l !== (this.game.itemData.get(id, 'fireworks')?.flight_duration ?? 0)) st.fireworks = { flight: +l, explosions: [] }; }
+    else if (id === 'enchanted_book') st.stored = { [e]: +l }; else st.ench = { [e]: +l };
     return st;
   }
   /** what the search finds an entry by besides its item name: the enchantment it stores */
   private entryName(key: string): string {
     const rest = key.split('#')[1]; if (!rest) return '';
+    if (rest.startsWith('potion=') || rest.startsWith('flight=')) return this.game.stackName(this.entry(key));
     const E = this.game.survival.ench; return this.game.uiAssets.tr(E.name(rest.split('=')[0]));
   }
   private isCreativeSlot(slot: Slot | null): slot is Slot { return !!slot && slot.list === this.picker.container; }

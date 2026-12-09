@@ -20,7 +20,7 @@ export interface AssetsJson {
   tabs?: { id: string; title: string; row: string; column: number; icon: string; items: string[] }[];
   blockstates: Record<string, { variants?: [string, VariantDef[]][]; multipart?: { when: any; apply: VariantDef[] }[] }>;
 }
-export interface ItemPartJson { model: string; tints: number[]; shift: number[] | null; special?: string; }
+export interface ItemPartJson { model: string; tints: number[]; shift: number[] | null; special?: string; /** ItemTintSource kinds that depend on the stack ('potion', 'dye', 'firework'; '' for the others) */ kinds?: string[]; }
 export interface VariantDef { model: string; x: number; y: number; uvlock: boolean; weight: number; }
 export interface DisplayTransform { r: number[]; t: number[]; s: number[]; }
 /** CardinalLighting by face (down, up, north, south, west, east): DEFAULT, or NETHER where the dimension type says so */

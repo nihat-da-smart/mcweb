@@ -10,6 +10,8 @@ import type { EntityBatches } from './geom';
 import { diffuse } from './pose';
 /** the cutout draw mode of the entity batches without back face culling (geom.NO_CULL) */
 const NO_CULL = 1;
+/** the blended mode of the entity batches for translucent particles (geom.PARTICLE) */
+const PARTICLE = 5;
 
 const WORDS = 7;
 /** vertex buffer in the terrain format: x y z u v (float32), colour rgba8, light (block8, sky8, 0, 0) */
@@ -44,6 +46,10 @@ interface Sprite {
   bw: number; bh: number;
   /** where it started (PortalParticle) */
   sx?: number; sy?: number; sz?: number;
+  /** Particle.alpha below 1: drawn blended (the translucent layer) */
+  a?: number;
+  /** FireworkParticles.SparkParticle: the colour it fades to (SimpleAnimatedParticle.setFadeColor), a trail of sparks, a twinkle */
+  fade?: number[] | null; trail?: boolean; twinkle?: boolean;
 }
 
 export class Effects {
@@ -129,6 +135,32 @@ export class Effects {
     const speed = (R() + R() + 1) * 0.15, dd = Math.sqrt(vx * vx + vy * vy + vz * vz);
     vx = (vx / dd) * speed * 0.4 * mul + xa; vy = ((vy / dd) * speed * 0.4 + 0.1) * mul + ya; vz = (vz / dd) * speed * 0.4 * mul + za;
     this.particles.push({ x, y, z, ox: x, oy: y, oz: z, vx, vy, vz, age: 0, life: Math.trunc(4.0 / (R() * 0.9 + 0.1)), size: (0.1 * (R() * 0.5 + 0.5) * 2.0) / 2, tex, uo: R() * 3, vo: R() * 3, color: pack(1, 1, 1, 1), onGround: false, stopped: false, trans: this.models.assets.atlas.alpha[tex] === 2 });
+  }
+  /**
+   * FireworkParticles.SparkParticle (a SimpleAnimatedParticle): a spark of a burst or of a rocket's flight. Gravity 0.1, drag
+   * 0.91, full bright, three quarters of the usual size, 48 to 59 ticks; `fade` is the colour it turns to in its second half
+   * (-1 none), `trail` leaves sparks behind in its first half, `twinkle` blinks it in its last two thirds.
+   */
+  spark(x: number, y: number, z: number, xa: number, ya: number, za: number, color: number, fade: number, trail: boolean, twinkle: boolean, age = 0): Sprite | null {
+    const frames = this.particleDefs['firework']; if (!frames || !frames.length || this.sprites.length > 8192) return null;
+    const R = Math.random, c = (v: number) => (v & 255) / 255;
+    const p: Sprite = {
+      kind: 'firework', x, y, z, ox: x, oy: y, oz: z, vx: xa, vy: ya, vz: za, age: 0, life: 48 + Math.floor(R() * 12), size: 0.1 * (R() * 0.5 + 0.5) * 2.0 * 0.75,
+      r: c(color >> 16), g: c(color >> 8), b: c(color), gravity: 0.1, friction: 0.91, physics: true, speedUp: false, onGround: false, stopped: false, frames, tex: frames[0], grow: 0, lit: 1, still: false, bw: 0.1, bh: 0.2,
+      a: 0.99, fade: fade >= 0 ? [c(fade >> 16), c(fade >> 8), c(fade)] : null, trail, twinkle,
+    };
+    if (age) p.age = age;
+    this.sprites.push(p);
+    return p;
+  }
+  /** FireworkParticles.OverlayParticle (the flash provider): a big soft glow of a star's colour for four ticks */
+  flash(x: number, y: number, z: number, color: number) {
+    const frames = this.particleDefs['flash']; if (!frames || !frames.length) return;
+    const c = (v: number) => (v & 255) / 255;
+    this.sprites.push({
+      kind: 'flash', x, y, z, ox: x, oy: y, oz: z, vx: 0, vy: 0, vz: 0, age: 0, life: 4, size: 1, r: c(color >> 16), g: c(color >> 8), b: c(color), gravity: 0, friction: 0.98,
+      physics: false, speedUp: false, onGround: false, stopped: false, frames, tex: frames[0], grow: 0, lit: 0, still: true, bw: 0.1, bh: 0.2, a: 0.6,
+    });
   }
   /** ClientLevel.addParticle for the sprite particles (the providers of ParticleResources) */
   spawn(kind: string, x: number, y: number, z: number, xa = 0, ya = 0, za = 0, rgb?: number[], power = 1) {
@@ -340,6 +372,22 @@ export class Effects {
     }
     // SquidInkParticle.tick: it sinks while it is in the air
     if ((k === 'squid_ink' || k === 'glow_squid_ink') && this.info.flags[this.level.getState(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z))] & 1) p.vy -= 0.0074;
+    if (k === 'firework') {
+      // SimpleAnimatedParticle.tick: the picture by age; past half its life it fades out, and turns to its fade colour
+      p.tex = p.frames[Math.trunc((p.age * (p.frames.length - 1)) / p.life)] ?? p.frames[p.frames.length - 1];
+      const half = Math.trunc(p.life / 2);
+      if (p.age > half) {
+        p.a = 1 - (p.age - half) / p.life;
+        if (p.fade) { p.r += (p.fade[0] - p.r) * 0.2; p.g += (p.fade[1] - p.g) * 0.2; p.b += (p.fade[2] - p.b) * 0.2; }
+      }
+      // SparkParticle.tick: in its first half a trail spark every other tick, half way through its own life (it never fades:
+      // the spark's own fade fields, which the trail copies, are never set)
+      if (p.trail && p.age < half && (p.age + p.life) % 2 === 0) {
+        const t = this.spark(p.x, p.y, p.z, 0, 0, 0, 0, -1, false, !!p.twinkle);
+        if (t) { t.r = p.r; t.g = p.g; t.b = p.b; t.age = Math.trunc(t.life / 2); }
+      }
+      return true;
+    }
     if (k === 'poof' || k === 'spit' || k === 'smoke' || k === 'large_smoke' || k === 'ash' || k === 'white_ash' || k === 'cloud' || k === 'explosion' || k === 'dust' || k === 'sweep_attack' || k === 'entity_effect' || k === 'effect' || k === 'instant_effect' || k === 'witch' || k === 'squid_ink' || k === 'glow_squid_ink' || k === 'glow') p.tex = p.frames[Math.trunc((p.age * (p.frames.length - 1)) / p.life)] ?? p.frames[p.frames.length - 1];
     else if (k === 'crit' || k === 'enchanted_hit' || k === 'damage_indicator') { p.g *= 0.96; p.b *= 0.9; }
     else if (k === 'lava' && Math.random() > p.age / p.life) this.spawn('smoke', p.x, p.y, p.z, p.vx, p.vy, p.vz);
@@ -583,8 +631,13 @@ export class Effects {
     for (const p of this.sprites) {
       const x = p.ox + (p.x - p.ox) * partial - camX, y = p.oy + (p.y - p.oy) * partial - camY, z = p.oz + (p.z - p.oz) * partial - camZ, t = (p.age + partial) / p.life;
       // getQuadSize of the particle classes
-      const s = p.grow === 1 ? p.size * Math.min(Math.max(t * 32, 0), 1) : p.grow === 2 ? p.size * (1 - t * t * 0.5) : p.grow === 3 ? p.size * (1 - t * t) : p.grow === 4 ? p.size * (1 - (1 - t) * (1 - t)) : p.size;
+      // SparkParticle.extract: a twinkling spark shows only every other third of a tick count in its last two thirds
+      if (p.twinkle && !(p.age < Math.trunc(p.life / 3) || Math.trunc((p.age + p.life) / 3) % 2 === 0)) continue;
+      // OverlayParticle: the flash swells and shrinks over its four ticks as it fades (a negative size is the same quad turned round)
+      const flash = p.kind === 'flash', fa = (p.age + partial - 1) * 0.25;
+      const s = flash ? Math.abs(7.1 * Math.sin(fa * Math.PI)) : p.grow === 1 ? p.size * Math.min(Math.max(t * 32, 0), 1) : p.grow === 2 ? p.size * (1 - t * t * 0.5) : p.grow === 3 ? p.size * (1 - t * t) : p.grow === 4 ? p.size * (1 - (1 - t) * (1 - t)) : p.size;
       if (s <= 0) continue;
+      const alpha = flash ? 0.6 - fa * 0.5 : p.a ?? 1;
       // getLightCoords: the light of the block it is in; explosions glow, lava and flames carry their own block light
       let lw = 240 | (240 << 8);
       if (p.lit !== 1) {
@@ -595,7 +648,7 @@ export class Effects {
         else if (p.lit === 4) sk = Math.min(sky + Math.trunc((p.age / p.life) ** 4 * 240), 240);
         lw = bl | (sk << 8);
       }
-      const b = out.get('_particle/' + p.tex, NO_CULL), color = pack(p.r, p.g, p.b, 1);
+      const b = out.get('_particle/' + p.tex, p.a !== undefined ? PARTICLE : NO_CULL), color = pack(p.r, p.g, p.b, Math.min(Math.max(alpha, 0), 1));
       // the right edge of the sprite is on the right of the screen: (1,-1) (1,1) (-1,1) (-1,-1) with uv (1,1) (1,0) (0,0) (0,1)
       for (const k of SPRITE_ORDER) { const q = SPRITE_CORNERS[k]; b.vert(x + (rx * q[0] + ux * q[1]) * s, y + (ry * q[0] + uy * q[1]) * s, z + (rz * q[0] + uz * q[1]) * s, q[2], q[3], color, lw); }
     }

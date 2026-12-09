@@ -8,7 +8,7 @@ import { potionEffects, potionColor, type Effect, type EffectHolder } from './ef
 import type { HurtSource, Mob, Target } from './mobs/entity';
 import { clipBox, clipLine, noCollision, type LineHit } from './mobs/physics';
 import { triangle } from './combat';
-import type { ItemStack } from './items';
+import type { FireworkExplosion, ItemStack } from './items';
 
 /** who shot an arrow or lit a fuse: a mob, the player, or nobody */
 export type Owner = Mob | 'player' | null;
@@ -25,7 +25,28 @@ export interface Arrow {
   effects?: Effect[];
   /** AbstractArrow.soundEvent: the sound of its hit (a crossbow's bolt has its own) */
   hitSound?: string;
+  /** the potion of a tipped arrow (it comes back with the arrow when it is picked up) */
+  potion?: string;
+  /** AbstractArrow.pierceLevel: how many more it may go through (a crossbow's piercing), and those it went through already */
+  pierce?: number; pierced?: Set<unknown>;
 }
+/**
+ * FireworkRocketEntity: a rocket that rises faster and faster (or flies straight on, when a crossbow or a dispenser shot it at
+ * an angle) and bursts into the stars it was made with when its time is up, or when it runs into something.
+ */
+export interface Rocket {
+  id: number; x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number;
+  yRot: number; xRot: number; yRotO: number; xRotO: number; life: number; lifetime: number; item: ItemStack;
+  /** shotAtAngle: no lift of its own, and it is drawn along its flight */
+  angled: boolean; owner: Owner; leftOwner: boolean; dead: boolean; tickCount: number; hcol: boolean;
+}
+/** FireworkParticles.Starter: the burst of a rocket, one star every other tick (no picture of its own) */
+interface Burst { x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; lifetime: number; explosions: FireworkExplosion[]; twinkle: boolean; dead: boolean }
+/** FireworkParticles.Starter: the outlines of the star and the creeper face, as x and y steps */
+const STAR_COORDS = [[0.0, 1.0], [0.3455, 0.309], [0.9511, 0.309], [Math.fround(0.37959182), Math.fround(-0.12653062)], [Math.fround(0.6122449), Math.fround(-0.8040816)], [0.0, Math.fround(-0.35918367)]];
+const CREEPER_COORDS = [[0.0, 0.2], [0.2, 0.2], [0.2, 0.6], [0.6, 0.6], [0.6, 0.2], [0.2, 0.2], [0.2, 0.0], [0.4, 0.0], [0.4, -0.6], [0.2, -0.6], [0.2, -0.4], [0.0, -0.4]];
+/** DyeColor.BLACK.getFireworkColor: the colour of a star made without one */
+const BLACK_FIREWORK = 1973019;
 export interface PrimedTnt {
   id: number; x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number;
   fuse: number; owner: Owner; onGround: boolean; dead: boolean;
@@ -63,9 +84,11 @@ export const THROWABLE: Record<string, [string, number, number]> = {
 };
 const EGG_VARIANT: Record<string, string> = { egg: 'temperate', blue_egg: 'cold', brown_egg: 'warm' };
 export class Projectiles {
-  arrows: Arrow[] = []; tnt: PrimedTnt[] = []; thrown: Thrown[] = []; spits: Thrown[] = []; clouds: Cloud[] = []; fireballs: Fireball[] = []; private nextId = 1;
+  arrows: Arrow[] = []; tnt: PrimedTnt[] = []; thrown: Thrown[] = []; spits: Thrown[] = []; clouds: Cloud[] = []; fireballs: Fireball[] = []; rockets: Rocket[] = []; private nextId = 1;
+  /** the bursts of rockets that went off (client particles), and sounds that wait for the time sound takes to get here */
+  private bursts: Burst[] = []; private delayed: { ticks: number; id: string; vol: number; pitch: number; at: [number, number, number] }[] = [];
   constructor(private game: Game) {}
-  clear() { this.arrows = []; this.tnt = []; this.thrown = []; this.spits = []; this.clouds = []; this.fireballs = []; }
+  clear() { this.arrows = []; this.tnt = []; this.thrown = []; this.spits = []; this.clouds = []; this.fireballs = []; this.rockets = []; this.bursts = []; this.delayed = []; }
   /** the living thing behind an owner, as something that can be hurt or blamed */
   target(o: Owner): Target | null { return o === 'player' ? this.game.mobs.world.player : o; }
 
@@ -97,20 +120,52 @@ export class Projectiles {
     a.baseDamage = baseDamage; if (effects) a.effects = effects; this.shoot(a, dx, dy, dz, pow, uncertainty);
     return a;
   }
+  /**
+   * ArrowItem.createArrow for the player: from just below the eyes, as the ammunition it was (a tipped arrow keeps its potion),
+   * carrying the weapon it came from (EnchantmentHelper.onProjectileSpawned: flame sets it alight; piercing lets it go through)
+   */
+  private playerArrow(ammo: ItemStack, pickup: number, weapon?: ItemStack): Arrow {
+    const p = this.game.player, a = this.newArrow(p.x, p.y + p.eyeHeight - 0.10000000149011612, p.z, 'player', ammo.id, pickup);
+    if (ammo.potion) a.potion = ammo.potion;
+    if (weapon) {
+      a.weapon = weapon;
+      const sv = this.game.survival;
+      for (const [id, l] of sv.ench.of(weapon)) for (const e of sv.ench.defs[id]?.effects?.['minecraft:projectile_spawned'] ?? []) if (String(e.effect?.type).endsWith('ignite')) a.fireTicks = Math.max(a.fireTicks, Math.floor(sv.ench.value(e.effect.duration, l) * 20));
+      // EnchantmentHelper.getPiercingCount, with the arrow as the item in question
+      const n = Math.max(0, Math.trunc(sv.ench.modify(weapon, 'projectile_piercing', 0, { tool: ammo }, sv.erand)));
+      if (n > 0) a.pierce = n;
+    }
+    return a;
+  }
   /** BowItem.shootProjectile: from just below the player's eyes along the view, with the player's own motion on top (Projectile.shootFromRotation) */
-  shootFromPlayer(pow: number, uncertainty: number, crit: boolean, item: string, pickup: number, weapon?: ItemStack): Arrow {
-    const p = this.game.player, a = this.newArrow(p.x, p.y + p.eyeHeight - 0.10000000149011612, p.z, 'player', item, pickup);
+  shootFromPlayer(pow: number, uncertainty: number, crit: boolean, ammo: ItemStack, pickup: number, weapon?: ItemStack): Arrow {
+    const p = this.game.player, a = this.playerArrow(ammo, pickup, weapon);
     const xr = f(p.pitch * DEG), yr = f(p.yaw * DEG);
     this.shoot(a, -Math.sin(yr) * Math.cos(xr), -Math.sin(xr), Math.cos(yr) * Math.cos(xr), pow, uncertainty);
     a.vx += p.x - p.ox; if (!p.onGround) a.vy += p.y - p.oy; a.vz += p.z - p.oz;
     a.crit = crit;
-    if (weapon) {
-      a.weapon = weapon;
-      // EnchantmentHelper.onProjectileSpawned: flame sets the arrow alight
-      const sv = this.game.survival;
-      for (const [id, l] of sv.ench.of(weapon)) for (const e of sv.ench.defs[id]?.effects?.['minecraft:projectile_spawned'] ?? []) if (String(e.effect?.type).endsWith('ignite')) a.fireTicks = Math.max(a.fireTicks, Math.floor(sv.ench.value(e.effect.duration, l) * 20));
-    }
     return a;
+  }
+  /**
+   * CrossbowItem.createProjectile and shootProjectile for the player: a critical bolt with the crossbow's own hit sound, or a
+   * rocket shot at an angle from a little lower. It leaves along the view turned by `angle` degrees about the player's up
+   * (multishot), without the player's motion. An arrow that cost nothing (multishot, creative) is for creative players only.
+   */
+  shootCrossbow(proj: ItemStack, weapon: ItemStack, power: number, uncertainty: number, angle: number) {
+    const p = this.game.player, xr = f(p.pitch * DEG), yr = f(-p.yaw * DEG), xu = f((p.pitch - 90) * DEG);
+    // Entity.calculateViewVector for the view and for the up vector, then the view turned about the up vector
+    const vx = Math.sin(yr) * Math.cos(xr), vy = -Math.sin(xr), vz = Math.cos(yr) * Math.cos(xr);
+    const ux = Math.sin(yr) * Math.cos(xu), uy = -Math.sin(xu), uz = Math.cos(yr) * Math.cos(xu);
+    const c = Math.cos(f(angle * DEG)), sn = Math.sin(f(angle * DEG));
+    const dx = vx * c + (uy * vz - uz * vy) * sn, dy = vy * c + (uz * vx - ux * vz) * sn, dz = vz * c + (ux * vy - uy * vx) * sn;
+    if (proj.id === 'firework_rocket') {
+      const r = this.newRocket(p.x, p.y + p.eyeHeight - f(0.15), p.z, proj, 'player', true);
+      this.aimRocket(r, dx, dy, dz, power, uncertainty);
+      return;
+    }
+    const a = this.playerArrow(proj, proj.intangible ? 2 : 1, weapon);
+    a.crit = true; a.hitSound = 'item.crossbow.hit';
+    this.shoot(a, dx, dy, dz, power, uncertainty);
   }
   private arrowBox(a: Arrow): number[] { return [a.x - 0.25, a.y, a.z - 0.25, a.x + 0.25, a.y + 0.5, a.z + 0.25]; }
   /** the fluid the point of an arrow is in: 1 water, 2 lava, 0 neither */
@@ -150,13 +205,18 @@ export class Projectiles {
     a.xRot = lerpRotation(a.xRot, f(Math.atan2(a.vy, Math.hypot(a.vx, a.vz)) * RAD)); a.yRot = lerpRotation(a.yRot, f(Math.atan2(a.vx, a.vz) * RAD));
     this.checkLeftOwner(a);
     // AbstractArrow.stepMoveAndHit: up to the first block in the way, or whatever living thing comes before it
+    // (an arrow that pierces goes on through what it hit, towards the block, and may hit more on the way)
     const hit = clipLine(w, b, info, px, py, pz, px + a.vx, py + a.vy, pz + a.vz), tx = hit ? hit.x : px + a.vx, ty = hit ? hit.y : py + a.vy, tz = hit ? hit.z : pz + a.vz;
-    const hits = this.findHitEntities(a, px, py, pz, tx, ty, tz);
-    if (hits.length) { a.x = hits[0].x; a.y = hits[0].y; a.z = hits[0].z; } else { a.x = tx; a.y = ty; a.z = tz; }
-    // Entity.applyEffectsFromBlocks: fire and lava on the way set it alight
-    this.ignite(a, px, py, pz);
-    if (!hits.length) { if (hit) this.onHitBlock(a, hit.bx, hit.by, hit.bz, hit.state, hit.x, hit.y, hit.z, hit.face); }
-    else for (const h of hits) { this.onHitEntity(a, h.t); if (a.dead) break; }
+    for (let step = 0; step < 16 && !a.dead; step++) {
+      const x0 = a.x, y0 = a.y, z0 = a.z, hits = this.findHitEntities(a, x0, y0, z0, tx, ty, tz);
+      if (hits.length) { a.x = hits[0].x; a.y = hits[0].y; a.z = hits[0].z; } else { a.x = tx; a.y = ty; a.z = tz; }
+      // Entity.applyEffectsFromBlocks: fire and lava on the way set it alight
+      this.ignite(a, x0, y0, z0);
+      if (!hits.length) { if (hit) this.onHitBlock(a, hit.bx, hit.by, hit.bz, hit.state, hit.x, hit.y, hit.z, hit.face); break; }
+      let deflected = false;
+      for (const h of hits) { deflected = this.onHitEntity(a, h.t); if (a.dead || deflected) break; }
+      if (!(a.pierce && !deflected)) break;
+    }
     if (a.dead) return;
     if (fluid !== 1) { a.vx *= f(0.99); a.vy *= f(0.99); a.vz *= f(0.99); }
     if (!a.inGround) a.vy -= 0.05;
@@ -208,54 +268,68 @@ export class Projectiles {
       } else return;
       out.push({ t, x: hx, y: hy, z: hz, d: (t.x - x0) ** 2 + (t.y - y0) ** 2 + (t.z - z0) ** 2 });
     };
-    // Projectile.canHitEntity: not the one who shot it, until the arrow has left them
-    for (const m of g.mobs.list) if (m.alive && !(m === a.owner && !a.leftOwner) && Math.abs(m.x - x0) < 8 && Math.abs(m.z - z0) < 8) test(m, m.box());
-    if (!sv.dead && !sv.spectator && !(a.owner === 'player' && !a.leftOwner)) test(g.mobs.world.player, g.player.box());
+    // Projectile.canHitEntity: not the one who shot it, until the arrow has left them; AbstractArrow.canHitEntity: nor what it pierced
+    const done = a.pierced;
+    for (const m of g.mobs.list) if (m.alive && !(m === a.owner && !a.leftOwner) && !done?.has(m) && Math.abs(m.x - x0) < 8 && Math.abs(m.z - z0) < 8) test(m, m.box());
+    if (!sv.dead && !sv.spectator && !(a.owner === 'player' && !a.leftOwner) && !done?.has(g.mobs.world.player)) test(g.mobs.world.player, g.player.box());
     // minecarts can be shot
-    if (g.carts) for (const c of g.carts.carts.list) if (!c.dead && Math.abs(c.x - x0) < 8 && Math.abs(c.z - z0) < 8) test({ x: c.x, y: c.y, z: c.z, isPlayer: false, cart: c } as unknown as Target, g.carts.carts.box(c));
+    if (g.carts) for (const c of g.carts.carts.list) if (!c.dead && !done?.has(c) && Math.abs(c.x - x0) < 8 && Math.abs(c.z - z0) < 8) test({ x: c.x, y: c.y, z: c.z, isPlayer: false, cart: c } as unknown as Target, g.carts.carts.box(c));
     out.sort((p, q) => p.d - q.d);
     return out;
   }
-  /** AbstractArrow.onHitEntity */
-  private onHitEntity(a: Arrow, t: Target) {
+  /** AbstractArrow.onHitEntity: true when the arrow bounced off */
+  private onHitEntity(a: Arrow, t: Target): boolean {
     const g = this.game, sv = g.survival, pow = Math.hypot(a.vx, a.vy, a.vz);
     // EnchantmentHelper.modifyDamage with the bow it came from (power)
     const tType = t.isPlayer ? 'player' : (t as Mob).def?.type, ectx = { damage: 'arrow', direct: false, entity: tType, attacker: a.owner === 'player' ? 'player' : undefined, directAttacker: a.item === 'spectral_arrow' ? 'spectral_arrow' : 'arrow', tool: a.weapon ?? null };
     const base = a.weapon ? sv.ench.modify(a.weapon, 'damage', a.baseDamage, ectx, sv.erand) : a.baseDamage;
     let damage = Math.ceil(Math.min(Math.max(pow * base, 0), 2147483647));
     const cart = (t as unknown as { cart?: Cart }).cart;
+    // an arrow that pierces counts what it went through; past its level it is gone
+    if (a.pierce) {
+      a.pierced ??= new Set();
+      if (a.pierced.size >= a.pierce + 1) { a.dead = true; return false; }
+      a.pierced.add(cart ?? t);
+    }
+    // a critical arrow adds up to half as much again, and two
+    if (a.crit) damage = Math.min(Math.floor(Math.random() * (Math.trunc(damage / 2) + 2)) + damage, 2147483647);
     if (cart) {
       // VehicleEntity.hurtServer; MinecartTNT.hurtServer: a burning arrow sets it off at once, the harder the faster the arrow
       if (a.fireTicks > 0 && cart.type === 'tnt_minecart') g.carts.carts.explode(cart, pow * pow);
       else g.carts.carts.hurt(cart, damage, a.owner === 'player' && sv.creative);
       g.sounds.play(a.hitSound ?? 'entity.arrow.hit', 1, 1.2 / (Math.random() * 0.2 + 0.9), [a.x, a.y, a.z]);
-      a.dead = true;
-      return;
+      if (!a.pierce) a.dead = true;
+      return false;
     }
-    // a critical arrow adds up to half as much again, and two
-    if (a.crit) damage = Math.min(Math.floor(Math.random() * (Math.trunc(damage / 2) + 2)) + damage, 2147483647);
     const src: HurtSource = { by: this.target(a.owner), x: a.x, y: a.y, z: a.z, mx: a.vx, mz: a.vz };
     const mob = t.isPlayer ? null : (t as Mob), fireBefore = mob ? mob.fireTicks : sv.fireTicks;
     // a burning arrow sets what it hits alight for five seconds
     if (a.fireTicks > 0) { if (mob) mob.fireTicks = Math.max(mob.fireTicks, 100); else sv.fireTicks = Math.max(sv.fireTicks, sv.invulnerable ? 1 : 100); }
     if (mob ? mob.hurt('arrow', damage, src) : sv.hurt('arrow', damage, src)) {
-      // Arrow.doPostHurtEffects: its effects go into the target
+      // Arrow.doPostHurtEffects: its effects go into the target (a tipped arrow's potion for an eighth of the time)
       if (a.effects) for (const e of a.effects) (mob ? mob.effects : sv.effects).add({ ...e });
+      if (a.potion) {
+        const scale = g.itemData.get(a.item, 'potion_duration_scale') ?? 1;
+        for (const [id, dur, amp] of potionEffects(a.potion)) (mob ? mob.effects : sv.effects).add({ id, dur: dur === -1 ? -1 : Math.max(Math.floor(dur * scale), 1), amp });
+      }
       // AbstractArrow.doKnockback: punch pushes the mob along the arrow's flight
       if (mob && a.weapon) {
         const kb = sv.ench.modify(a.weapon, 'knockback', 0, ectx, sv.erand), h = Math.hypot(a.vx, a.vz);
         if (kb > 0 && h > 0) { const k = (kb * 0.6) / h; mob.vx += a.vx * k; mob.vy += 0.1; mob.vz += a.vz * k; }
       }
       g.sounds.play(a.hitSound ?? 'entity.arrow.hit', 1, 1.2 / (Math.random() * 0.2 + 0.9), [a.x, a.y, a.z]);
-      a.dead = true;
-      return;
+      if (!a.pierce) a.dead = true;
+      return false;
     }
     // it did no harm (a shield, a creative player, the moment after another blow): it bounces off (ProjectileDeflection.REVERSE)
     if (mob) mob.fireTicks = fireBefore; else sv.fireTicks = fireBefore;
     const rot = 170 + Math.random() * 20;
     a.vx *= -0.1; a.vy *= -0.1; a.vz *= -0.1; a.yRot += rot; a.yRotO += rot;
-    if (a.vx * a.vx + a.vy * a.vy + a.vz * a.vz < 1.0e-7) { if (a.pickup === 1) sv.entities.spawn(a.x, a.y + 0.1, a.z, { id: a.item, count: 1 }); a.dead = true; }
+    if (a.vx * a.vx + a.vy * a.vy + a.vz * a.vz < 1.0e-7) { if (a.pickup === 1) sv.entities.spawn(a.x, a.y + 0.1, a.z, this.pickupStack(a)); a.dead = true; }
+    return true;
   }
+  /** AbstractArrow.getPickupItem: the arrow as it was shot (a tipped arrow with its potion) */
+  private pickupStack(a: Arrow): ItemStack { const s: ItemStack = { id: a.item, count: 1 }; if (a.potion) s.potion = a.potion; return s; }
   /** AbstractArrow.onHitBlock: the arrow sticks a little short of the block, quivering */
   private onHitBlock(a: Arrow, bx: number, by: number, bz: number, state: number, hx = a.x, hy = a.y, hz = a.z, face = 1) {
     const g = this.game;
@@ -269,6 +343,8 @@ export class Projectiles {
     a.vx = a.vy = a.vz = 0;
     g.sounds.play(a.hitSound ?? 'entity.arrow.hit', 1, 1.2 / (Math.random() * 0.2 + 0.9), [a.x, a.y, a.z]);
     a.inGround = true; a.shake = 7; a.crit = false;
+    // resetPiercedEntities: what it went through no longer counts
+    a.pierced = undefined;
   }
   /** AbstractArrow.playerTouch: an arrow at rest goes back into the inventory of whoever walks over it */
   private pickUp() {
@@ -279,7 +355,7 @@ export class Projectiles {
       if (a.dead || !a.inGround || a.shake > 0 || a.pickup === 0) continue;
       const ab = this.arrowBox(a);
       if (!(ab[0] < q[3] && ab[3] > q[0] && ab[1] < q[4] && ab[4] > q[1] && ab[2] < q[5] && ab[5] > q[2])) continue;
-      if (a.pickup === 2 ? !sv.creative : !sv.inv.add({ id: a.item, count: 1 })) continue;
+      if (a.pickup === 2 ? !sv.creative : !sv.inv.add(this.pickupStack(a))) continue;
       g.sounds.play('entity.item.pickup', 0.2, (Math.random() - Math.random()) * 1.4 + 2.0, [a.x, a.y, a.z]);
       a.dead = true;
     }
@@ -558,6 +634,171 @@ export class Projectiles {
     if (!b.small) g.mobs.explode({ x: b.x, y: b.y, z: b.z, radius: b.power, kind: 'mob', source: null, owner: by, fire: g.rules.mobGriefing !== false });
     b.dead = true;
   }
+  // ---------------- firework rockets (FireworkRocketEntity)
+  /** Fireworks.flightDuration of a rocket item (the item's own default when the stack does not say) */
+  private flightOf(item: ItemStack): number { return item.fireworks ? item.fireworks.flight : this.game.itemData.get(item.id, 'fireworks')?.flight_duration ?? 0; }
+  /** new FireworkRocketEntity(level, x, y, z, item): a little sideways drift and a slow start upwards; it lives ten ticks per flight level and more */
+  private newRocket(x: number, y: number, z: number, item: ItemStack, owner: Owner, angled = false): Rocket {
+    const R = Math.random, copy = this.game.survival.items.copy(item, 1);
+    const r: Rocket = {
+      id: this.nextId++, x, y, z, ox: x, oy: y, oz: z, vx: triangle(0, 0.002297), vy: 0.05, vz: triangle(0, 0.002297), yRot: 0, xRot: 0, yRotO: 0, xRotO: 0,
+      life: 0, lifetime: 10 * (1 + this.flightOf(copy)) + Math.floor(R() * 6) + Math.floor(R() * 7), item: copy, angled, owner, leftOwner: false, dead: false, tickCount: 0, hcol: false,
+    };
+    this.rockets.push(r); return r;
+  }
+  /** Projectile.shoot for a rocket */
+  private aimRocket(r: Rocket, dx: number, dy: number, dz: number, pow: number, uncertainty: number) {
+    const l = Math.hypot(dx, dy, dz), n = l < 1.0e-5 ? 0 : 1 / l, u = 0.0172275 * uncertainty;
+    r.vx = (dx * n + triangle(0, u)) * pow; r.vy = (dy * n + triangle(0, u)) * pow; r.vz = (dz * n + triangle(0, u)) * pow;
+    r.yRot = r.yRotO = f(Math.atan2(r.vx, r.vz) * RAD); r.xRot = r.xRotO = f(Math.atan2(r.vy, Math.hypot(r.vx, r.vz)) * RAD);
+  }
+  /** FireworkRocketItem.useOn: the rocket goes up from where the block was clicked, a little out from its face */
+  launchRocket(item: ItemStack, x: number, y: number, z: number) { this.newRocket(x, y, z, item, 'player'); }
+  /** FireworkRocketItem.asProjectile for a dispenser: shot at an angle, at half speed, from just outside the dispenser's face */
+  dispenseRocket(item: ItemStack, x: number, y: number, z: number, dx: number, dy: number, dz: number) {
+    const r = this.newRocket(x, y, z, item, null, true); r.leftOwner = true;
+    this.aimRocket(r, dx, dy, dz, 0.5, 1);
+  }
+  private tickRocket(r: Rocket) {
+    const g = this.game, R = Math.random;
+    if (!g.world.isLoaded(Math.floor(r.x), Math.floor(r.z))) return;
+    r.ox = r.x; r.oy = r.y; r.oz = r.z; r.yRotO = r.yRot; r.xRotO = r.xRot;
+    // Projectile.checkLeftOwner
+    if (!r.leftOwner) {
+      const ob = this.ownerBox(r.owner), q = [r.x - 0.125, r.y, r.z - 0.125, r.x + 0.125, r.y + 0.25, r.z + 0.125];
+      const sw = [Math.min(q[0], q[0] + r.vx) - 1, Math.min(q[1], q[1] + r.vy) - 1, Math.min(q[2], q[2] + r.vz) - 1, Math.max(q[3], q[3] + r.vx) + 1, Math.max(q[4], q[4] + r.vy) + 1, Math.max(q[5], q[5] + r.vz) + 1];
+      if (!ob || !(sw[0] < ob[3] && sw[3] > ob[0] && sw[1] < ob[4] && sw[4] > ob[1] && sw[2] < ob[5] && sw[5] > ob[2])) r.leftOwner = true;
+    }
+    // a rocket of its own climbs faster and faster, sideways too until it runs into a wall
+    if (!r.angled) { const k = r.hcol ? 1 : 1.15; r.vx *= k; r.vz *= k; r.vy += 0.04; }
+    const mx = r.vx, my = r.vy, mz = r.vz;
+    // ProjectileUtil.getHitResultOnMoveVector: the first block on the way, or a living thing before it
+    const px = r.x, py = r.y, pz = r.z, margin = Math.max(0, Math.min(0.3, (r.tickCount - 2) / 20));
+    const hit = clipLine(g.world, g.blocks, g.info, px, py, pz, px + mx, py + my, pz + mz);
+    const ex = hit ? hit.x : px + mx, ey = hit ? hit.y : py + my, ez = hit ? hit.z : pz + mz;
+    const area = [Math.min(px, px + mx) - 1.125, Math.min(py, py + my) - 1, Math.min(pz, pz + mz) - 1.125, Math.max(px, px + mx) + 1.125, Math.max(py, py + my) + 1.25, Math.max(pz, pz + mz) + 1.125];
+    let best: Target | null = null, bestK = Infinity;
+    const test = (tg: Target, bb: number[]) => {
+      if (!(area[0] < bb[3] && area[3] > bb[0] && area[1] < bb[4] && area[4] > bb[1] && area[2] < bb[5] && area[5] > bb[2])) return;
+      const kk = clipBox(px, py, pz, ex - px, ey - py, ez - pz, [bb[0] - margin, bb[1] - margin, bb[2] - margin, bb[3] + margin, bb[4] + margin, bb[5] + margin]);
+      if (kk >= 0 && kk < bestK) { bestK = kk; best = tg; }
+    };
+    if (!g.survival.dead && !g.survival.spectator && (r.leftOwner || r.owner !== 'player')) test(g.mobs.world.player, g.player.box());
+    for (const m of g.mobs.list) if (m.alive && (r.leftOwner || m !== r.owner) && Math.abs(m.x - px) < 8 && Math.abs(m.z - pz) < 8) test(m, m.box());
+    // Entity.move: the rocket's own box is stopped by blocks, but it keeps the motion it had
+    const m = g.sim.collideBox([r.x - 0.125, r.y, r.z - 0.125, r.x + 0.125, r.y + 0.25, r.z + 0.125], mx, my, mz);
+    r.x += m[0]; r.y += m[1]; r.z += m[2]; r.hcol = Math.abs(m[0] - mx) > 1.0e-5 || Math.abs(m[2] - mz) > 1.0e-5;
+    r.vx = mx; r.vy = my; r.vz = mz;
+    r.tickCount++;
+    // onHitEntity: it goes off against anything alive; onHitBlock: only one with stars goes off against a block
+    const target = best as Target | null;
+    if (target) { this.explodeRocket(r); return; }
+    if (hit) {
+      if (g.blocks.name(hit.state) === 'target') g.sim.redstone.targetHit(hit.bx, hit.by, hit.bz, hit.x, hit.y, hit.z, hit.face, true);
+      if (r.item.fireworks?.explosions.length) { this.explodeRocket(r); return; }
+    }
+    // Projectile.updateRotation
+    r.xRot = lerpRotation(r.xRotO, f(Math.atan2(r.vy, Math.hypot(r.vx, r.vz)) * RAD)); r.yRot = lerpRotation(r.yRotO, f(Math.atan2(r.vx, r.vz) * RAD));
+    if (r.life === 0) g.sounds.play('entity.firework_rocket.launch', 3, 1, [r.x, r.y, r.z]);
+    r.life++;
+    // the sparks it leaves behind
+    const gauss = () => { let u = 0; while (u === 0) u = R(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * R()); };
+    g.effects.spark(r.x, r.y, r.z, gauss() * 0.05, -r.vy * 0.5, gauss() * 0.05, 0xffffff, -1, false, false);
+    if (r.life > r.lifetime) this.explodeRocket(r);
+    if (r.y < -128) r.dead = true;
+  }
+  /**
+   * FireworkRocketEntity.explode: the burst (entity event 17), and with stars the blast: everything alive within five blocks
+   * that it can see (its feet or its middle) takes 5 and 2 per star, less the further off.
+   */
+  private explodeRocket(r: Rocket) {
+    const g = this.game, sv = g.survival, stars = r.item.fireworks?.explosions ?? [];
+    r.dead = true;
+    this.fireworks(r.x, r.y, r.z, r.vx, r.vy, r.vz, stars);
+    if (!stars.length) return;
+    const amount = 5 + stars.length * 2, src: HurtSource = { by: this.target(r.owner), x: r.x, y: r.y, z: r.z };
+    const sees = (x: number, y: number, z: number, h: number) => { for (let i = 0; i < 2; i++) if (!clipLine(g.world, g.blocks, g.info, r.x, r.y, r.z, x, y + h * 0.5 * i, z)) return true; return false; };
+    const blast = (x: number, y: number, z: number, h: number, hurt: (d: number) => void) => {
+      const d2 = (x - r.x) ** 2 + (y - r.y) ** 2 + (z - r.z) ** 2;
+      if (d2 > 25 || !sees(x, y, z, h)) return;
+      hurt(amount * f(Math.sqrt((5 - Math.sqrt(d2)) / 5)));
+    };
+    const near = (bb: number[]) => bb[3] > r.x - 0.125 - 5 && bb[0] < r.x + 0.125 + 5 && bb[4] > r.y - 5 && bb[1] < r.y + 0.25 + 5 && bb[5] > r.z - 0.125 - 5 && bb[2] < r.z + 0.125 + 5;
+    if (!sv.dead && !sv.spectator && near(g.player.box())) blast(g.player.x, g.player.y, g.player.z, g.player.height, (d) => sv.hurt('fireworks', d, src));
+    for (const m of g.mobs.list) if (m.alive && near(m.box())) blast(m.x, m.y, m.z, m.height, (d) => m.hurt('fireworks', d, src));
+  }
+  /** ClientLevel.createFireworks: a rocket without stars just puffs; otherwise a Starter sets off its stars */
+  fireworks(x: number, y: number, z: number, vx: number, vy: number, vz: number, stars: FireworkExplosion[]) {
+    const g = this.game, R = Math.random, gauss = () => { let u = 0; while (u === 0) u = R(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * R()); };
+    if (!stars.length) { for (let i = 0; i < Math.floor(R() * 3) + 2; i++) g.effects.spawn('poof', x, y, z, gauss() * 0.05, 0.005, gauss() * 0.05); return; }
+    const twinkle = stars.some((e) => e.twinkle);
+    this.bursts.push({ x, y, z, vx, vy, vz, life: 0, lifetime: stars.length * 2 - 1 + (twinkle ? 15 : 0), explosions: stars, twinkle, dead: false });
+  }
+  /** ClientLevel.playLocalSound with the distance delay: farther than ten blocks, a sound takes a fortieth of a second a block */
+  private soundFromAfar(id: string, vol: number, pitch: number, at: [number, number, number]) {
+    const c = this.game.camera, d2 = c ? (c.x - at[0]) ** 2 + (c.y - at[1]) ** 2 + (c.z - at[2]) ** 2 : 0;
+    if (d2 > 100) this.delayed.push({ ticks: Math.trunc((Math.sqrt(d2) / 40) * 20), id, vol, pitch, at }); else this.game.sounds.play(id, vol, pitch, at);
+  }
+  /** FireworkParticles.Starter.tick */
+  private tickBurst(b: Burst) {
+    const g = this.game, R = Math.random, c = g.camera, far = !!c && (c.x - b.x) ** 2 + (c.y - b.y) ** 2 + (c.z - b.z) ** 2 >= 256;
+    if (b.life === 0) {
+      const large = b.explosions.length >= 3 || b.explosions.some((e) => e.shape === 'large_ball');
+      this.soundFromAfar('entity.firework_rocket.' + (large ? 'large_blast' : 'blast') + (far ? '_far' : ''), 20, 0.95 + R() * 0.1, [b.x, b.y, b.z]);
+    }
+    if (b.life % 2 === 0 && b.life / 2 < b.explosions.length) {
+      const e = b.explosions[b.life / 2], colors = e.colors.length ? e.colors : [BLACK_FIREWORK], fade = e.fade, trail = !!e.trail, tw = !!e.twinkle;
+      const spark = (xa: number, ya: number, za: number) => g.effects.spark(b.x, b.y, b.z, xa, ya, za, colors[Math.floor(R() * colors.length)], fade.length ? fade[Math.floor(R() * fade.length)] : -1, trail, tw);
+      if (e.shape === 'small_ball' || e.shape === 'large_ball') {
+        // createParticleBall: the shell of a cube of directions, each to a sphere of the base speed
+        const speed = e.shape === 'large_ball' ? 0.5 : 0.25, steps = e.shape === 'large_ball' ? 4 : 2;
+        const gauss = () => { let u = 0; while (u === 0) u = R(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * R()); };
+        for (let ys = -steps; ys <= steps; ys++) for (let xs = -steps; xs <= steps; xs++) for (let zs = -steps; zs <= steps; zs++) {
+          const xa = xs + (R() - R()) * 0.5, ya = ys + (R() - R()) * 0.5, za = zs + (R() - R()) * 0.5, len = Math.sqrt(xa * xa + ya * ya + za * za) / speed + gauss() * 0.05;
+          spark(xa / len, ya / len, za / len);
+          if (ys !== -steps && ys !== steps && xs !== -steps && xs !== steps) zs += steps * 2 - 1;
+        }
+      } else if (e.shape === 'star' || e.shape === 'creeper') {
+        // createParticleShape: the outline, mirrored, at three angles (all nearly in one plane for the creeper's flat face)
+        const coords = e.shape === 'star' ? STAR_COORDS : CREEPER_COORDS, speed = 0.5, flat = e.shape === 'creeper';
+        spark(coords[0][0] * speed, coords[0][1] * speed, 0);
+        const base = f(R() * Math.PI), mod = flat ? 0.034 : 0.34;
+        for (let step = 0; step < 3; step++) {
+          const angle = base + step * f(Math.PI) * mod;
+          let ox = coords[0][0], oy = coords[0][1];
+          for (let i = 1; i < coords.length; i++) {
+            const tx = coords[i][0], ty = coords[i][1];
+            for (let sub = 0.25; sub <= 1.0; sub += 0.25) {
+              let xa = (ox + (tx - ox) * sub) * speed; const ya = (oy + (ty - oy) * sub) * speed, za = xa * Math.sin(angle);
+              xa *= Math.cos(angle);
+              for (let flip = -1; flip <= 1; flip += 2) spark(xa * flip, ya, za * flip);
+            }
+            ox = tx; oy = ty;
+          }
+        }
+      } else {
+        // createParticleBurst: a fountain thrown along the rocket's own motion
+        const gauss = () => { let u = 0; while (u === 0) u = R(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * R()); };
+        const bx = gauss() * 0.05, bz = gauss() * 0.05;
+        for (let i = 0; i < 70; i++) spark(b.vx * 0.5 + gauss() * 0.15 + bx, b.vy * 0.5 + R() * 0.5, b.vz * 0.5 + gauss() * 0.15 + bz);
+      }
+      g.effects.flash(b.x, b.y, b.z, colors[0]);
+    }
+    b.life++;
+    if (b.life > b.lifetime) {
+      if (b.twinkle) this.soundFromAfar('entity.firework_rocket.twinkle' + (far ? '_far' : ''), 20, 0.9 + R() * 0.15, [b.x, b.y, b.z]);
+      b.dead = true;
+    }
+  }
+  /** the client side of rockets: their bursts and the sounds on their way (they go on while the world is paused for nobody) */
+  private tickClientFireworks() {
+    if (this.bursts.length) { for (const b of this.bursts) if (!b.dead) this.tickBurst(b); this.bursts = this.bursts.filter((b) => !b.dead); }
+    if (this.delayed.length) {
+      for (const d of this.delayed) if (--d.ticks <= 0) this.game.sounds.play(d.id, d.vol, d.pitch, d.at);
+      this.delayed = this.delayed.filter((d) => d.ticks > 0);
+    }
+  }
+
   // ---------------- llama spit
   /** LlamaSpit: from beside the llama's head (half its width and a half out along its body's facing), shot at 1.5 with an uncertainty of 10 */
   spit(owner: Mob, tx: number, ty: number, tz: number) {
@@ -672,6 +913,8 @@ export class Projectiles {
     if (this.fireballs.length) { for (const b of this.fireballs) if (!b.dead) this.tickFireball(b); if (this.fireballs.some((b) => b.dead)) this.fireballs = this.fireballs.filter((b) => !b.dead); }
     if (this.thrown.length) { for (const t of this.thrown) if (!t.dead) this.tickThrown(t); if (this.thrown.some((t) => t.dead)) this.thrown = this.thrown.filter((t) => !t.dead); }
     if (this.spits.length) { for (const t of this.spits) if (!t.dead) this.tickSpit(t); this.spits = this.spits.filter((t) => !t.dead); }
+    if (this.rockets.length) { for (const r of this.rockets) if (!r.dead) this.tickRocket(r); if (this.rockets.some((r) => r.dead)) this.rockets = this.rockets.filter((r) => !r.dead); }
+    this.tickClientFireworks();
     if (this.arrows.length) {
       // (Entity.applyEffectsFromBlocks: what an arrow touches hears about it, flying or stuck)
       for (const a of this.arrows) if (!a.dead) { this.tickArrow(a); if (!a.dead) this.game.touchBox([a.x - 0.25, a.y, a.z - 0.25, a.x + 0.25, a.y + 0.5, a.z + 0.25]); }
@@ -686,12 +929,14 @@ export class Projectiles {
     }
   }
   /** a mob that is gone no longer owns anything (its arrows can hit anybody from then on) */
-  forget(m: Mob) { for (const a of this.arrows) if (a.owner === m) { a.owner = null; a.leftOwner = true; } for (const t of this.tnt) if (t.owner === m) t.owner = null; for (const b of this.fireballs) if (b.owner === m) b.dead = true; }
+  forget(m: Mob) { for (const a of this.arrows) if (a.owner === m) { a.owner = null; a.leftOwner = true; } for (const t of this.tnt) if (t.owner === m) t.owner = null; for (const b of this.fireballs) if (b.owner === m) b.dead = true; for (const r of this.rockets) if (r.owner === m) { r.owner = null; r.leftOwner = true; } }
   save(): unknown {
     return {
-      a: this.arrows.filter((a) => !a.dead).map((a) => ({ p: [a.x, a.y, a.z], v: [a.vx, a.vy, a.vz], r: [a.yRot, a.xRot], g: a.inGround, l: a.life, d: a.baseDamage, c: a.crit, k: a.pickup, i: a.item, f: a.fireTicks, s: a.lastState, o: a.owner === 'player' ? 1 : 0, h: a.hitSound })),
+      a: this.arrows.filter((a) => !a.dead).map((a) => ({ p: [a.x, a.y, a.z], v: [a.vx, a.vy, a.vz], r: [a.yRot, a.xRot], g: a.inGround, l: a.life, d: a.baseDamage, c: a.crit, k: a.pickup, i: a.item, f: a.fireTicks, s: a.lastState, o: a.owner === 'player' ? 1 : 0, h: a.hitSound, pt: a.potion, pl: a.pierce })),
       t: this.tnt.filter((t) => !t.dead).map((t) => ({ p: [t.x, t.y, t.z], v: [t.vx, t.vy, t.vz], f: t.fuse, o: t.owner === 'player' ? 1 : 0 })),
       b: this.fireballs.filter((b) => !b.dead).map((b) => ({ p: [b.x, b.y, b.z], v: [b.vx, b.vy, b.vz], s: b.small ? 1 : 0, e: b.power, a: b.accel, o: b.owner === 'player' ? 1 : 0 })),
+      // FireworkRocketEntity.addAdditionalSaveData: Life, LifeTime, FireworksItem, ShotAtAngle
+      r: this.rockets.filter((r) => !r.dead).map((r) => ({ p: [r.x, r.y, r.z], v: [r.vx, r.vy, r.vz], l: r.life, t: r.lifetime, i: r.item, a: r.angled ? 1 : 0, o: r.owner === 'player' ? 1 : 0 })),
     };
   }
   load(o: any) {
@@ -699,12 +944,18 @@ export class Projectiles {
     for (const s of Array.isArray(o.a) ? o.a : []) {
       if (!Array.isArray(s.p) || !Array.isArray(s.v)) continue;
       const a = this.newArrow(s.p[0], s.p[1], s.p[2], s.o ? 'player' : null, typeof s.i === 'string' ? s.i : 'arrow', s.k ?? 0);
-      a.vx = s.v[0]; a.vy = s.v[1]; a.vz = s.v[2]; a.yRot = a.yRotO = s.r?.[0] ?? 0; a.xRot = a.xRotO = s.r?.[1] ?? 0; a.inGround = !!s.g; a.life = s.l ?? 0; a.baseDamage = s.d ?? 2; a.crit = !!s.c; a.fireTicks = s.f ?? 0; a.lastState = s.s ?? 0; if (typeof s.h === 'string') a.hitSound = s.h;
+      a.vx = s.v[0]; a.vy = s.v[1]; a.vz = s.v[2]; a.yRot = a.yRotO = s.r?.[0] ?? 0; a.xRot = a.xRotO = s.r?.[1] ?? 0; a.inGround = !!s.g; a.life = s.l ?? 0; a.baseDamage = s.d ?? 2; a.crit = !!s.c; a.fireTicks = s.f ?? 0; a.lastState = s.s ?? 0; if (typeof s.h === 'string') a.hitSound = s.h; if (typeof s.pt === 'string') a.potion = s.pt; if (s.pl > 0) a.pierce = s.pl;
       a.leftOwner = true; a.tickCount = 20;
     }
     for (const s of Array.isArray(o.b) ? o.b : []) {
       if (!Array.isArray(s.p) || !Array.isArray(s.v)) continue;
       this.fireballs.push({ id: this.nextId++, x: s.p[0], y: s.p[1], z: s.p[2], ox: s.p[0], oy: s.p[1], oz: s.p[2], vx: s.v[0], vy: s.v[1], vz: s.v[2], small: !!s.s, power: s.e ?? 1, accel: s.a ?? 0.1, owner: s.o ? 'player' : null, leftOwner: true, dead: false, tickCount: 20 });
+    }
+    for (const s of Array.isArray(o.r) ? o.r : []) {
+      if (!Array.isArray(s.p) || !Array.isArray(s.v) || !s.i || typeof s.i.id !== 'string') continue;
+      const r = this.newRocket(s.p[0], s.p[1], s.p[2], s.i, s.o ? 'player' : null, !!s.a);
+      r.vx = s.v[0]; r.vy = s.v[1]; r.vz = s.v[2]; r.life = s.l ?? 0; r.lifetime = s.t ?? 0; r.leftOwner = true; r.tickCount = 20;
+      r.yRot = r.yRotO = f(Math.atan2(r.vx, r.vz) * RAD); r.xRot = r.xRotO = f(Math.atan2(r.vy, Math.hypot(r.vx, r.vz)) * RAD);
     }
     for (const s of Array.isArray(o.t) ? o.t : []) {
       if (!Array.isArray(s.p) || !Array.isArray(s.v)) continue;

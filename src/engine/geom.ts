@@ -121,6 +121,8 @@ export const CULL = 0, NO_CULL = 1, DECAL = 2;
 export const SHADOW = 3;
 /** EnergySwirlLayer (a charged creeper): light added over the model, through a texture that repeats */
 export const SWIRL = 4;
+/** translucent particles (SingleQuadParticle.Layer.TRANSLUCENT): blended, and like the game's particles they write depth */
+export const PARTICLE = 5;
 /** OverlayTexture cells: none, the red of a hurt mob, and white at u = 0..15 (a creeper about to blow) as WHITE + u */
 export const OV_NONE = 0, OV_HURT = 1, OV_WHITE = 2;
 export class EntityBatches {

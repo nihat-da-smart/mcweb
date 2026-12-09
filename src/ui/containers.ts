@@ -12,6 +12,8 @@ import { costA } from '../game/trading';
 import { LEVEL_XP } from '../game/mobs/villager';
 import { LegacyRandom } from '../gen/random';
 import type { AttributeModifier } from '../shared/itemdata';
+import { EFFECTS, potionEffects } from '../game/effects';
+import { FIREWORK_DYES } from '../game/recipes';
 
 /** AbstractContainerScreen.getContainerClickButton: the left button clicks with 0, the right one with 1 */
 const clickButton = (button: number) => (button === LEFT ? 0 : button === RIGHT ? 1 : button + 1);
@@ -178,7 +180,9 @@ export abstract class ContainerScreen extends Screen {
     // ItemStack.getRarity: enchantments raise common and uncommon items to rare, rare ones to epic; a custom name is in italics
     let rarity = g.itemData.get(st.id, 'rarity') ?? 'common';
     if (enchanted) rarity = rarity === 'common' || rarity === 'uncommon' ? 'rare' : rarity === 'rare' ? 'epic' : rarity;
-    const lines = [(RARITY[rarity] ?? '') + (st.name !== undefined ? '\u00a7o' + st.name : g.itemName(st.id))];
+    const lines = [(RARITY[rarity] ?? '') + (st.name !== undefined ? '\u00a7o' + st.name : g.stackName(st))];
+    // ItemStack.addDetailsToTooltip: what a crossbow holds, a rocket's flight and stars, a star's burst, a potion's effects
+    this.componentLines(st, lines, '');
     // ItemEnchantments.addToTooltip: the stored enchantments of a book, then the item's own, in the tooltip order of the tag
     const order = E.tags['tooltip_order'] ?? [], rank = (id: string) => { const i = order.indexOf(id); return i < 0 ? 1e9 : i; };
     for (const m of [st.stored, st.ench]) if (m) for (const id of Object.keys(m).sort((p, q) => rank(p) - rank(q))) {
@@ -210,6 +214,60 @@ export abstract class ContainerScreen extends Screen {
     return lines;
   }
   protected tooltip(g: Gfx, lines: string | string[], mx: number, my: number) { g.tooltip(typeof lines === 'string' ? [lines] : lines, mx, my); }
+  /**
+   * The tooltip lines of a stack's components, each line after `indent` (a loaded crossbow's projectiles have theirs indented):
+   * ChargedProjectiles, Fireworks, FireworkExplosion and PotionContents.addToTooltip
+   */
+  private componentLines(st: ItemStack, out: string[], indent: string) {
+    const g = this.game, a = g.uiAssets, tr = a.tr.bind(a);
+    if (st.charged?.length) {
+      // runs of equal projectiles are counted together
+      for (let i = 0; i < st.charged.length;) {
+        const p = st.charged[i]; let n = 1;
+        while (i + n < st.charged.length && g.survival.items.same(st.charged[i + n], p)) n++;
+        out.push(indent + (n === 1 ? tr('item.minecraft.crossbow.projectile.single', '[' + g.stackName(p) + ']') : tr('item.minecraft.crossbow.projectile.multiple', n, g.stackName(p))));
+        this.componentLines(p, out, indent + '  \u00a77');
+        i += n;
+      }
+    }
+    if (st.id === 'firework_rocket' || st.fireworks) {
+      const fw = st.fireworks ?? { flight: g.itemData.get(st.id, 'fireworks')?.flight_duration ?? 0, explosions: [] };
+      if (fw.flight > 0) out.push(indent + '\u00a77' + tr('item.minecraft.firework_rocket.flight_duration', fw.flight));
+      for (let i = 0; i < fw.explosions.length;) {
+        const e = fw.explosions[i]; let n = 1;
+        while (i + n < fw.explosions.length && JSON.stringify(fw.explosions[i + n]) === JSON.stringify(e)) n++;
+        const shape = tr('item.minecraft.firework_star.shape.' + e.shape);
+        out.push(indent + '\u00a77' + (n === 1 ? tr('item.minecraft.firework_rocket.single_star', shape) : tr('item.minecraft.firework_rocket.multiple_stars', n, shape)));
+        this.explosionLines(e, out, indent + '  ');
+        i += n;
+      }
+    }
+    if (st.explosion) { out.push(indent + '\u00a77' + tr('item.minecraft.firework_star.shape.' + st.explosion.shape)); this.explosionLines(st.explosion, out, indent); }
+    // PotionContents.addPotionTooltip: each effect with its level and its time (a tipped arrow's an eighth as long)
+    if (st.potion && g.itemData.get(st.id, 'potion_contents') !== undefined) {
+      const effects = potionEffects(st.potion), scale = g.itemData.get(st.id, 'potion_duration_scale') ?? 1;
+      if (!effects.length) out.push(indent + '\u00a77' + tr('effect.none'));
+      for (const [id, dur, amp] of effects) {
+        let line = tr('effect.minecraft.' + id);
+        if (amp > 0) line = tr('potion.withAmplifier', line, tr('potion.potency.' + amp));
+        if (dur === -1 || dur > 20) {
+          const t = dur === -1 ? tr('effect.duration.infinite') : (() => { const sec = Math.floor(Math.floor(dur * scale) / 20), h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), x = String(sec % 60).padStart(2, '0'); return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`; })();
+          line = tr('potion.withDuration', line, t);
+        }
+        out.push(indent + ((EFFECTS[id]?.cat ?? 0) < 0 ? '\u00a7c' : '\u00a79') + line);
+      }
+    }
+    // DyedItemColor: dyed (its hex code with advanced tooltips)
+    if (st.color !== undefined && indent === '') out.push(g.options.advancedItemTooltips ? '\u00a77' + tr('item.color', '#' + st.color.toString(16).toUpperCase().padStart(6, '0')) : '\u00a77\u00a7o' + tr('item.dyed'));
+  }
+  /** FireworkExplosion.addAdditionalTooltip: the colours, what they fade to, a trail, a twinkle */
+  private explosionLines(e: NonNullable<ItemStack['explosion']>, out: string[], indent: string) {
+    const tr = this.game.uiAssets.tr.bind(this.game.uiAssets), name = (c: number) => { const d = FIREWORK_DYES.find(([, v]) => v === c); return tr(d ? 'item.minecraft.firework_star.' + d[0] : 'item.minecraft.firework_star.custom_color'); };
+    if (e.colors.length) out.push(indent + '\u00a77' + e.colors.map(name).join(', '));
+    if (e.fade.length) out.push(indent + '\u00a77' + tr('item.minecraft.firework_star.fade_to') + ' ' + e.fade.map(name).join(', '));
+    if (e.trail) out.push(indent + '\u00a77' + tr('item.minecraft.firework_star.trail'));
+    if (e.twinkle) out.push(indent + '\u00a77' + tr('item.minecraft.firework_star.flicker'));
+  }
 }
 
 /** InventoryScreen: the survival inventory with the 2 x 2 crafting grid */
@@ -382,7 +440,7 @@ export class AnvilScreen extends ContainerScreen {
     menu.firstChanged = (it) => { this.name.setValue(it ? this.hoverName(it) : ''); this.name.active = !!it; this.name.setFocused(true); };
   }
   private get m() { return this.menu as AnvilMenu; }
-  private hoverName(s: ItemStack) { return s.name ?? this.game.itemName(s.id); }
+  private hoverName(s: ItemStack) { return s.name ?? this.game.stackName(s); }
   init() {
     super.init();
     const old = this.name?.value ?? '', it = this.m.inputs.items[0];

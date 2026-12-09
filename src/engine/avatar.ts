@@ -5,6 +5,7 @@ import { lightWord, type DynBatch } from './dynamic';
 import { EntityBatches, NO_CULL, OV_HURT, OV_NONE, type ModelPart, type Sink } from './geom';
 import { Pose } from './pose';
 import { parrotPose, parrotTexture } from './mobanim';
+import { chargeLook } from './hand';
 
 const RAD = Math.PI / 180;
 const wrap = (v: number) => { let d = v % 360; if (d >= 180) d -= 360; if (d < -180) d += 360; return d; };
@@ -77,10 +78,14 @@ export class Avatar {
     const main = sv.inv.items[sv.inv.selected], off = sv.inv.items[40], sw = g.hand.swingProgress(partial), left = g.hand.swingHand === 1, age = this.ticks + partial;
     // AvatarRenderer.getArmPose: an arm that holds something is raised a little; the one that uses an item shows it
     // (a bow takes both arms, and then the other one just carries)
-    const using = sv.usingItem ? sv.useHand : -1, kind = sv.useKind;
-    let rightPose = !main ? 'empty' : using === 0 && kind === 'block' ? 'block' : using === 0 && kind === 'bow' ? 'bow' : 'item';
-    let leftPose = !off ? 'empty' : using === 1 && kind === 'block' ? 'block' : using === 1 && kind === 'bow' ? 'bow' : 'item';
-    if (rightPose === 'bow') leftPose = off ? 'item' : 'empty';
+    // (a loaded crossbow is held up to aim unless the player swings; one being charged is drawn with both hands)
+    const using = sv.usingItem ? sv.useHand : -1, kind = sv.useKind, swinging = g.hand.isSwinging;
+    const armPose = (st: typeof main, hand: number) => !st ? 'empty' : !swinging && st.id === 'crossbow' && chargeLook(st) !== -1 ? 'crossbow_hold'
+      : using === hand && kind === 'block' ? 'block' : using === hand && kind === 'bow' ? 'bow' : using === hand && kind === 'crossbow' ? 'crossbow_charge' : 'item';
+    const TWO_HANDED = ['bow', 'crossbow_charge', 'crossbow_hold'];
+    const rightPose = armPose(main, 0);
+    const leftPose = TWO_HANDED.includes(rightPose) ? (off ? 'item' : 'empty') : armPose(off, 1);
+    const charge = sv.chargeDuration(using === 1 ? off : main), usedTicks = sv.ticksUsing + (sv.usingItem ? partial : 0);
     const animate = (root: ModelPart) => {
       root.resetAll();
       const head = root.child('head'), body = root.child('body'), ra = root.child('right_arm'), la = root.child('left_arm'), rl = root.child('right_leg'), ll = root.child('left_leg');
@@ -97,16 +102,27 @@ export class Avatar {
           // poseBlockingArm
           arm.xRot = arm.xRot * 0.5 - 0.9424779 + Math.min(Math.max(head.xRot, (-Math.PI * 4) / 9), 0.43633232);
           arm.yRot = (right ? -30 : 30) * RAD + Math.min(Math.max(head.yRot, -Math.PI / 6), Math.PI / 6);
+        } else if (pose === 'crossbow_hold') {
+          // AnimationUtils.animateCrossbowHold: the holding arm along the look, the other across to steady it
+          const hold = right ? ra : la, other = right ? la : ra;
+          hold.yRot = (right ? -0.3 : 0.3) + head.yRot; other.yRot = (right ? 0.6 : -0.6) + head.yRot;
+          hold.xRot = -Math.PI / 2 + head.xRot + 0.1; other.xRot = -1.5 + head.xRot;
+        } else if (pose === 'crossbow_charge') {
+          // AnimationUtils.animateCrossbowCharge: the other arm pulls the string back as the charge goes on
+          const hold = right ? ra : la, pull = right ? la : ra, t = Math.min(Math.max(usedTicks, 0), charge) / (charge || 1);
+          hold.yRot = right ? -0.8 : 0.8; hold.xRot = -0.97079635; pull.xRot = hold.xRot;
+          pull.yRot = (0.4 + (0.85 - 0.4) * t) * (right ? 1 : -1); pull.xRot = pull.xRot + (-Math.PI / 2 - pull.xRot) * t;
         } else {
           // BOW_AND_ARROW: both arms point where the head looks, the drawing arm across the chest
           ra.yRot = -0.1 + head.yRot - (right ? 0 : 0.4); la.yRot = 0.1 + head.yRot + (right ? 0.4 : 0);
           ra.xRot = -Math.PI / 2 + head.xRot; la.xRot = -Math.PI / 2 + head.xRot;
         }
       };
-      const first = using >= 0 ? using === 0 : leftPose !== 'bow' ? false : true;
+      // the arm that uses an item goes first; else the main arm when the off hand's pose takes both hands, else the off hand's
+      const first = using >= 0 ? using === 0 : TWO_HANDED.includes(leftPose);
       // HumanoidModel.setupAnim for a passenger: seated, the legs out in front
       if (p.vehicle) { ra.xRot += -Math.PI / 5; la.xRot += -Math.PI / 5; rl.xRot = -1.4137167; rl.yRot = Math.PI / 10; rl.zRot = 0.07853982; ll.xRot = -1.4137167; ll.yRot = -Math.PI / 10; ll.zRot = -0.07853982; }
-      poseArm(first); if ((first ? rightPose : leftPose) !== 'bow') poseArm(!first);
+      poseArm(first); if (!TWO_HANDED.includes(first ? rightPose : leftPose)) poseArm(!first);
       // setupAttackAnimation
       if (sw > 0) {
         body.yRot = Math.sin(Math.sqrt(sw) * Math.PI * 2) * 0.2 * (left ? -1 : 1);
@@ -136,7 +152,8 @@ export class Avatar {
       if (!layers) continue;
       const ar = M.get(layer); animate(ar);
       for (const l of layers) {
-        const c = l.dyeable ? l.dye ?? 0 : 0xffffff; if (l.dyeable && !c) continue;
+        // EquipmentLayerRenderer.getColorForLayer: a dyeable layer takes the stack's dyed colour, else its undyed one
+        const c = l.dyeable ? st.color ?? l.dye ?? 0 : 0xffffff; if (l.dyeable && !c) continue;
         s.batch = out.get('equipment/' + type + '/' + l.texture, NO_CULL, OV_NONE); s.light = lw; s.r = ((c >> 16) & 255) / 255; s.g = ((c >> 8) & 255) / 255; s.b = (c & 255) / 255; s.a = 1;
         ar.render(P, s);
       }
@@ -145,7 +162,8 @@ export class Avatar {
     const held = (arm: ModelPart, id: string, leftArm: boolean, hand: number) => {
       P.push(); root.transform(P); arm.transform(P);
       P.rotate(0, -90); P.rotate(1, 180); P.translate((leftArm ? -1 : 1) / 16, 2 / 16, -10 / 16);
-      g.hand.emitHeld(P, items, out, id, leftArm, light, using === hand ? g.hand.usingVariant(id, sv.ticksUsing) : -1);
+      const st = hand === 0 ? main : off, look = chargeLook(st);
+      g.hand.emitHeld(P, items, out, id, leftArm, light, look !== -1 ? look : using === hand ? g.hand.usingVariant(id, id === 'crossbow' ? (sv.ticksUsing * 25) / (charge || 1e-9) : sv.ticksUsing) : -1, st);
       P.pop();
     };
     if (main) held(root.child('right_arm'), main.id, false, 0);

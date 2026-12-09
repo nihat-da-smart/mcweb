@@ -1,5 +1,5 @@
 // Game bootstrap and main loop: assets, world lifecycle, player, input, interaction, rendering.
-import { potionColor, potionEffects } from '../game/effects';
+import { potionColor, potionEffects, POTIONS } from '../game/effects';
 import { Blocks } from '../shared/blocks';
 import { StateInfo, F, DIRS } from '../shared/stateinfo';
 import { AssetsJson, StateModels } from '../shared/models';
@@ -195,6 +195,8 @@ export class Game {
   }
   /** how far the frame being drawn is into the current tick */
   partialTick = 0;
+  /** where the camera was in the last frame (what sounds and bursts measure their distance from) */
+  camera: { x: number; y: number; z: number } | null = null;
   /** a system message in the chat (ChatComponent.addClientSystemMessage) */
   chat(text: string) { this.chatHud.add(text); }
   /** KeyboardHandler.debugFeedback: a chat line behind the yellow debug prefix */
@@ -507,6 +509,15 @@ export class Game {
   }
   selectSlot(i: number) { if (i !== this.slot) { this.slot = i; this.highlightTimer = this.hotbar[i] ? 40 : 0; } }
   itemName(id: string): string { return this.assets.items?.[id]?.name ?? id; }
+  /** Item.getName for a stack: a potion, splash or lingering potion or tipped arrow is named after its potion (Potion.getName) */
+  stackName(st: ItemStack): string {
+    const base = st.potion ? POTIONS[st.potion.replace(/^minecraft:/, '')]?.[0] : undefined;
+    if (base && (st.id === 'potion' || st.id === 'splash_potion' || st.id === 'lingering_potion' || st.id === 'tipped_arrow')) {
+      const k = 'item.minecraft.' + st.id + '.effect.' + base, t = this.uiAssets.tr(k);
+      if (t !== k) return t;
+    }
+    return this.itemName(st.id);
+  }
 
   // ---------------- interaction
   /** BlockGetter.clip against outline shapes */
@@ -775,7 +786,7 @@ export class Game {
           this.sounds.play('block.anvil.use', 1, Math.random() * 0.1 + 0.9, at);
         },
       });
-      menu.defaultName = (s) => this.itemName(s.id);
+      menu.defaultName = (s) => this.stackName(s);
       screen = new AnvilScreen(this, menu, a.tr('container.repair'));
       valid = (s) => this.info.isA(b.name(s), 'AnvilBlock');
     }
@@ -1304,10 +1315,11 @@ export class Game {
           worldRoll = roll ? mul(roll, m) : m;
         }
       }
+      this.camera = { x: cx, y: cy, z: cz };
       frame = { x: cx, y: cy, z: cz, yaw, pitch, fov: this.options.fov * fm * fluidFov, partial: a, eyeFluid, waterVision: p.waterVision(), outline, underHorizon: cy - 63 < 0 && eyeFluid === 0, roll: worldRoll, minY: w.minY };
       // GameRenderer.renderItemInHand: only in first person, not while asleep, not for spectators, not with the interface hidden
       if (!third && !asleep && !o.hideGui && !sv.spectator) {
-        this.hand.build(a, viewRot(p.yaw, p.pitch), roll, p.pitch, p.yaw, w.getLight(Math.floor(ex), Math.floor(ey), Math.floor(ez)), sv.usingItem ? { left: sv.useRemaining, total: sv.useTotal, hand: sv.useHand, kind: sv.useKind, id: sv.usedItemId ?? '' } : null);
+        this.hand.build(a, viewRot(p.yaw, p.pitch), roll, p.pitch, p.yaw, w.getLight(Math.floor(ex), Math.floor(ey), Math.floor(ez)), sv.usingItem ? { left: sv.useRemaining, total: sv.useTotal, hand: sv.useHand, kind: sv.useKind, id: sv.usedItemId ?? '', charge: sv.chargeDuration(sv.inv.items[sv.useHand === 1 ? 40 : sv.inv.selected]) } : null);
         frame.handItems = this.hand.items; frame.handSkin = this.hand.skin; frame.handEntity = this.hand.entity.list; frame.handFov = 70 * fluidFov;
       }
     }
@@ -1354,7 +1366,7 @@ export class Game {
       for (const e of sv.entities.items) {
         const x = e.ox + (e.x - e.ox) * pt, y = e.oy + (e.y - e.oy) * pt, z = e.oz + (e.z - e.oz) * pt;
         if (Math.abs(x - frame.x) > 64 || Math.abs(z - frame.z) > 64) continue;
-        this.hand.emitDropped(this.effects.solid, e.stack.id, Entities.renderCount(e.stack.count), x - frame.x, y - frame.y, z - frame.z, e.age + pt, e.bobOffs, w.getLight(Math.floor(x), Math.floor(y + 0.125), Math.floor(z)), hasModels ? this.special.batches : null);
+        this.hand.emitDropped(this.effects.solid, e.stack.id, Entities.renderCount(e.stack.count), x - frame.x, y - frame.y, z - frame.z, e.age + pt, e.bobOffs, w.getLight(Math.floor(x), Math.floor(y + 0.125), Math.floor(z)), hasModels ? this.special.batches : null, e.stack);
         // ItemEntityRenderer: a small faint shadow
         drawShadow(this.special.batches, w, this.info, x, y, z, 0.15, 0.75, frame.x, frame.y, frame.z, darken);
       }
@@ -1385,6 +1397,13 @@ export class Game {
         const x = b.ox + (b.x - b.ox) * pt, y = b.oy + (b.y - b.oy) * pt, z = b.oz + (b.z - b.oz) * pt;
         if (b.tickCount < 2 && (x - frame.x) ** 2 + (y - frame.y) ** 2 + (z - frame.z) ** 2 < 12.25) continue;
         this.hand.emitThrown(this.effects.solid, 'fire_charge', x - frame.x, y - frame.y, z - frame.z, frame.yaw, frame.pitch, 0xff, -1, b.small ? 0.75 : 3);
+      }
+      // FireworkEntityRenderer: the rocket item facing the camera; one shot at an angle lies along the view instead
+      for (const r of this.projectiles.rockets) {
+        if (r.dead) continue;
+        const x = r.ox + (r.x - r.ox) * pt, y = r.oy + (r.y - r.oy) * pt, z = r.oz + (r.z - r.oz) * pt;
+        if ((x - frame.x) ** 2 + (y - frame.y) ** 2 + (z - frame.z) ** 2 >= 4096) continue;
+        this.hand.emitThrown(this.effects.solid, r.item.id, x - frame.x, y - frame.y, z - frame.z, frame.yaw, frame.pitch, w.getLight(Math.floor(x), Math.floor(y), Math.floor(z)), -1, 1, r.angled);
       }
       // llama spit, facing the way it flies
       for (const t of this.projectiles.spits) {

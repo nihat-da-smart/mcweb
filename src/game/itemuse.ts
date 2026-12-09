@@ -151,6 +151,12 @@ export class ItemUse {
     if (tr && this.transform(String(tr), h)) return 1;
     if (held.id === 'bone_meal' && this.boneMeal(h)) return 1;
     if (held.id === 'flint_and_steel' || held.id === 'fire_charge') return this.ignite(h, held.id);
+    // FireworkRocketItem.useOn: the rocket goes up from where the block was clicked, 0.15 out from the face
+    if (held.id === 'firework_rocket') {
+      g.projectiles.launchRocket(held, h.px + DX[h.face] * 0.15, h.py + DY[h.face] * 0.15, h.pz + DZ[h.face] * 0.15);
+      g.survival.consumeHeld();
+      return 1;
+    }
     // SpawnEggItem.useOn: into the block that was clicked when nothing can stand in the way there, else next to its face
     const egg = this.eggType(held);
     // SpawnEggItem.useOn: a spawner takes the egg's mob (when the game rule lets spawners work)

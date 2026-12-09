@@ -1,6 +1,7 @@
 // Item icons rendered from the real item/block models with the GUI display transform and GUI lighting.
 import type { AssetsJson, DisplayTransform, StateModels } from '../shared/models';
 import { program } from '../engine/gl';
+import { stackTint, tintSig, type TintStack } from '../game/itemtint';
 
 const COLS = 48;
 type M3 = number[];
@@ -81,17 +82,22 @@ export class Icons {
    * geometry of an item in model space after the display transform, grouped by texture (null: the block atlas):
    * pos3 (x right, y up, z toward viewer), uv2, rgba4 per vertex
    */
-  build(id: string, ctx: 'gui' | 'fp' = 'gui', variant = -1): { tex: string | null; blend: boolean; verts: number[] }[] {
+  build(id: string, ctx: 'gui' | 'fp' = 'gui', variant = -1, st: TintStack | null = null): { tex: string | null; blend: boolean; verts: number[] }[] {
     const item = this.assets.items?.[id], out: number[] = [], groups: { tex: string | null; blend: boolean; verts: number[] }[] = [{ tex: null, blend: false, verts: out }]; if (!item) return groups;
     const atlas = this.assets.atlas;
-    // the icon has a model of its own for some items (a trident lies flat), and items in use show how far along they are
-    for (const part of (variant >= 0 && item.using?.[variant] ? item.using[variant].parts : ctx === 'gui' ? item.gui ?? item.parts : item.parts)) {
+    // the icon has a model of its own for some items (a trident lies flat), items in use show how far along they are, and a
+    // loaded crossbow shows what it holds (variants -3 and -4)
+    const loaded = variant === -3 ? item.charged?.arrow : variant === -4 ? item.charged?.rocket : undefined;
+    for (const part of (variant >= 0 && item.using?.[variant] ? item.using[variant].parts : loaded ?? (ctx === 'gui' ? item.gui ?? item.parts : item.parts))) {
       const model = this.assets.models[part.model]; if (!model) continue;
       const d: DisplayTransform = (ctx === 'gui' ? model.gui : model.fp) ?? { r: [0, 0, 0], t: [0, 0, 0], s: [1, 1, 1] };
       const R = mm(rx((d.r[0] * Math.PI) / 180), mm(ry((d.r[1] * Math.PI) / 180), rz((d.r[2] * Math.PI) / 180)));
       const lights = model.side === false ? LFLAT : L3D, sh = part.shift ?? [0, 0, 0];
       const tr = (p: number[]) => { const q = mv(R, [(p[0] + sh[0] - 0.5) * d.s[0], (p[1] + sh[1] - 0.5) * d.s[1], (p[2] + sh[2] - 0.5) * d.s[2]]); return [q[0] + d.t[0] / 16, q[1] + d.t[1] / 16, q[2] + d.t[2] / 16]; };
-      const tintOf = (i: number) => { const c = i >= 0 && i < part.tints.length ? part.tints[i] : -1; return c < 0 ? [1, 1, 1] : [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255]; };
+      const tintOf = (i: number) => {
+        const own = stackTint(part.kinds?.[i], st), c = own >= 0 ? own : i >= 0 && i < part.tints.length ? part.tints[i] : -1;
+        return c < 0 ? [1, 1, 1] : [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255];
+      };
       const emit = (P: number[][], UV: number[][], n: number[], col: number[], to: number[] = out) => {
         const nv = mv(R, n), nn = [nv[0], -nv[1], nv[2]];
         const l = ctx === 'gui' ? Math.min(1, (Math.max(0, lights[0][0] * nn[0] + lights[0][1] * nn[1] + lights[0][2] * nn[2]) + Math.max(0, lights[1][0] * nn[0] + lights[1][1] * nn[1] + lights[1][2] * nn[2])) * 0.6 + 0.4) : 1;
@@ -134,16 +140,17 @@ export class Icons {
     return groups;
   }
   /** returns the cell (source x, y) of an item icon on the sheet, rendering it on first use; `variant`: the look of an item in use */
-  cell(id: string, variant = -1): [number, number] {
-    const key = variant < 0 ? id : id + '@' + variant;
+  cell(id: string, variant = -1, st: TintStack | null = null): [number, number] {
+    // stacks whose tints come from them (potions, dyed leather, firework stars) have icons of their own
+    const tinted = !!st && !!this.assets.items?.[id]?.parts.some((p) => p.kinds), key = (variant === -1 ? id : id + '@' + variant) + (tinted ? '#' + tintSig(st) : '');
     let i = this.index.get(key);
     if (i === undefined || this.dirty.has(id)) {
-      if (i === undefined) { i = this.next++; this.index.set(key, i); }
-      if (variant < 0) this.dirty.delete(id);
+      if (i === undefined) { i = this.next++; this.index.set(key, i); this.grow(); }
+      if (variant === -1 && !tinted) this.dirty.delete(id);
       const gl = this.gl, SIZE = this.size;
       gl.viewport(0, 0, SIZE, SIZE); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       gl.bindVertexArray(this.vao); gl.bindBuffer(gl.ARRAY_BUFFER, this.buf);
-      for (const grp of this.build(id, 'gui', variant)) {
+      for (const grp of this.build(id, 'gui', variant, tinted ? st : null)) {
         const geo = grp.verts, n = geo.length / 9; if (!n) continue;
         const tex = grp.tex === null ? this.atlasTex : this.entityTex(grp.tex, id); if (!tex) continue;
         // model space -> clip: one model unit is 16 GUI pixels, the icon is 16 pixels wide
@@ -156,16 +163,23 @@ export class Icons {
     }
     return [(i % COLS) * this.size, Math.floor(i / COLS) * this.size];
   }
-  draw(ctx: CanvasRenderingContext2D, id: string, x: number, y: number, size = 16, variant = -1) { const c = this.cell(id, variant); ctx.drawImage(this.sheet, c[0], c[1], this.size, this.size, x, y, size, size); }
+  /** more icons than the sheet has room for: it grows by rows, keeping what is on it */
+  private grow() {
+    const rows = Math.ceil(this.next / COLS) * this.size;
+    if (rows <= this.sheet.height) return;
+    const old = document.createElement('canvas'); old.width = this.sheet.width; old.height = this.sheet.height; old.getContext('2d')!.drawImage(this.sheet, 0, 0);
+    this.sheet.height = rows + 8 * this.size; this.g.drawImage(old, 0, 0);
+  }
+  draw(ctx: CanvasRenderingContext2D, id: string, x: number, y: number, size = 16, variant = -1, st: TintStack | null = null) { const c = this.cell(id, variant, st); ctx.drawImage(this.sheet, c[0], c[1], this.size, this.size, x, y, size, size); }
   private glintImg: HTMLImageElement | null = null; private glintCanvas: HTMLCanvasElement | null = null;
   /**
    * RenderTypes.glint over an item in the GUI: the purple shimmer of enchanted_glint_item.png, turned 10 degrees and drifting
    * (RenderStateShard.setupGlintTexturing at the default glint speed), kept to the item's own pixels and added on top
    */
-  drawGlint(ctx: CanvasRenderingContext2D, id: string, x: number, y: number, size = 16, variant = -1) {
+  drawGlint(ctx: CanvasRenderingContext2D, id: string, x: number, y: number, size = 16, variant = -1, st: TintStack | null = null) {
     if (!this.glintImg) { this.glintImg = new Image(); this.glintImg.src = 'enchanted_glint_item.png'; }
     const im = this.glintImg; if (!im.complete || !im.naturalWidth) return;
-    const c = this.cell(id, variant), S = this.size, gc = (this.glintCanvas ??= document.createElement('canvas'));
+    const c = this.cell(id, variant, st), S = this.size, gc = (this.glintCanvas ??= document.createElement('canvas'));
     if (gc.width !== S) { gc.width = S; gc.height = S; }
     const g = gc.getContext('2d')!, ms = performance.now() * 0.5 * 8, u = (ms % 110000) / 110000, v = (ms % 30000) / 30000;
     g.globalCompositeOperation = 'source-over'; g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, S, S);

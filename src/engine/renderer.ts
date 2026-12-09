@@ -1,6 +1,6 @@
 // WebGL2 renderer: terrain (solid/cutout + translucent), sky (disc, sunrise, sun, moon, stars), fog, block outline.
 import { aabbVisible, frustumPlanes, mul, perspective, program, rotX, rotY, rotZ, scale, translate, uniforms, viewRot, Mat, ident } from './gl';
-import { EntityBatch, CULL, DECAL, SHADOW, SWIRL, OV_HURT, OV_WHITE } from './geom';
+import { EntityBatch, CULL, DECAL, SHADOW, SWIRL, PARTICLE, OV_HURT, OV_WHITE } from './geom';
 import type { Chunk, MeshSink } from './world';
 import { Atlas } from './atlas';
 import type { AssetsJson } from '../shared/models';
@@ -159,6 +159,8 @@ export class Renderer implements MeshSink {
       // RenderTypes.energySwirl: added on top (ADDITIVE_TRANSPARENCY)
       if (b.mode === SWIRL) { gl.blendFunc(gl.ONE, gl.ONE); if (shadow) { gl.disable(gl.POLYGON_OFFSET_FILL); shadow = false; } }
       if (b.mode === SHADOW && !shadow) { shadow = true; gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-1, -10); gl.uniform1f(this.tu.uCutout, 0.004); }
+      // particle.fsh: anything under a tenth of opacity is dropped; what is left is blended normally and writes depth
+      if (b.mode === PARTICLE) { gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(true); gl.uniform1f(this.tu.uCutout, 0.1); if (shadow) { gl.disable(gl.POLYGON_OFFSET_FILL); shadow = false; } }
       if (b.overlay !== overlay) {
         // OverlayTexture: rows 0..7 are red at alpha 178, the rest white with alpha 1 - u / 15 * 0.75; the alpha is the share of the model's own colour
         overlay = b.overlay;

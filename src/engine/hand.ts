@@ -11,10 +11,16 @@ import type { ItemData } from '../shared/itemdata';
 import type { Mat } from './gl';
 import { Pose, L0, L1 } from './pose';
 import { EntityBatches } from './geom';
+import { stackTint, tintSig, type TintStack } from '../game/itemtint';
 
-export interface Stack { id: string; count: number; }
-/** the item use in progress as the renderers need it: ticks left and in all, the using hand (0 main, 1 off), the kind and the item */
-export interface UseState { left: number; total: number; hand: number; kind: string; id: string; }
+export interface Stack { id: string; count: number; /** what a loaded crossbow holds */ charged?: { id: string }[]; }
+/**
+ * the item use in progress as the renderers need it: ticks left and in all, the using hand (0 main, 1 off), the kind and the
+ * item; `charge` is a crossbow's charge time (CrossbowItem.getChargeDuration)
+ */
+export interface UseState { left: number; total: number; hand: number; kind: string; id: string; charge?: number; }
+/** CrossbowItem.ChargeType of a stack as the models show it: -3 an arrow, -4 a rocket, -1 not loaded */
+export const chargeLook = (s: Stack | null | undefined): number => (!s?.charged?.length ? -1 : s.charged.some((x) => x.id === 'firework_rocket') ? -4 : -3);
 const DEG = Math.PI / 180;
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 
@@ -53,6 +59,8 @@ export class Hand {
   private xBob = 0; private yBob = 0; private xBobO = 0; private yBobO = 0; private bobInit = false;
   // Player
   private swapTicker = 0; private last: Stack | null = null;
+  /** the stacks the hands really hold (not the ones shown while the hand is lowered): which hands show depends on them */
+  private heldMain: Stack | null = null; private heldOff: Stack | null = null;
   private pose = new Pose();
   private geo = new Map<string, GPart[]>();
   private alpha: Uint8ClampedArray | null = null; private alphaW = 0;
@@ -76,6 +84,8 @@ export class Hand {
     this.swingDur = duration; this.swingTicks = 0; this.swingHand = hand;
     return true;
   }
+  /** LivingEntity.swinging: a swing is under way */
+  get isSwinging(): boolean { return this.swingDur >= 0; }
   /** the swing as the player model shows it: progress 0..1 at a partial tick and the swinging hand */
   swingProgress(partial: number): number { return this.swingDur >= 0 || this.anim > 0 || this.oAnim > 0 ? this.attack(partial) : 0; }
   /** FirstPersonHandsAndItems.itemUsed: the item drops out of view and comes back up */
@@ -98,6 +108,7 @@ export class Hand {
     this.swapTicker++;
     if (!same(this.last, next)) { if ((this.last?.id ?? null) !== (next?.id ?? null)) this.swapTicker = 0; this.last = next ? { id: next.id, count: next.count } : null; }
     // FirstPersonHandsAndItems.tick
+    this.heldMain = next; this.heldOff = nextOff;
     this.oHeight = this.height;
     if (same(this.shown, next) || (next !== null && this.assets.items?.[next.id]?.noSwap)) this.shown = next;
     const scale = clamp((this.swapTicker + 1) / this.data.attackDelay(next?.id), 0, 1);
@@ -160,18 +171,19 @@ export class Hand {
   /** the variants of a loaded crossbow (ChargeType): with an arrow, with a rocket */
   static readonly CHARGED_ARROW = -3; static readonly CHARGED_ROCKET = -4;
   /** the geometry of an item: as held (variant -1), in one of its in-use variants, as an icon or dropped (-2), or loaded (-3, -4) */
-  private parts(id: string, variant = -1, color = -1): GPart[] {
-    const key = (variant === -1 ? id : id + '#' + variant) + (color >= 0 ? '@' + color : '');
+  private parts(id: string, variant = -1, color = -1, st: TintStack | null = null): GPart[] {
+    const item = this.assets.items?.[id], tinted = !!st && !!item?.parts.some((p) => p.kinds);
+    const key = (variant === -1 ? id : id + '#' + variant) + (color >= 0 ? '@' + color : '') + (tinted ? '%' + tintSig(st) : '');
     let g = this.geo.get(key);
     if (g) return g;
     g = [];
-    const item = this.assets.items?.[id];
     const loaded = variant === -3 ? item?.charged?.arrow : variant === -4 ? item?.charged?.rocket : undefined;
     for (const part of (variant >= 0 ? item?.using?.[variant]?.parts : variant === -2 ? item?.gui ?? item?.parts : loaded ?? item?.parts) ?? []) {
       const model = this.assets.models[part.model]; if (!model) continue;
       const quads: GQuad[] = [];
-      // `color` stands in for the first tint (the potion colour of a potion item)
-      const tint = (i: number) => { const c = i >= 0 && i < part.tints.length ? (i === 0 && color >= 0 ? color : part.tints[i]) : -1; return c < 0 ? [1, 1, 1] : [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255]; };
+      // `color` stands in for the first tint (the potion colour of a thrown potion); the tints that come from the stack follow it
+      const own = (i: number) => (tinted ? stackTint(part.kinds?.[i], st) : -1);
+      const tint = (i: number) => { const c = i >= 0 && i < part.tints.length ? (i === 0 && color >= 0 ? color : own(i) >= 0 ? own(i) : part.tints[i]) : -1; return c < 0 ? [1, 1, 1] : [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255]; };
       if (model.layers && model.layers.length) {
         model.layers.forEach((layer, li) => { const ti = this.models.tex(layer); if (ti >= 0) this.extrude(ti, tint(li), quads); });
       } else if (model.elements.length) {
@@ -232,10 +244,10 @@ export class Hand {
    * ItemInHandLayer: the item a model holds, in the pose of that model's hand. `left` picks the left hand transform.
    * The quads go to `out` (block atlas) or `entityOut` (special models) in world space relative to the camera.
    */
-  emitHeld(P: Pose, out: DynBatch, entityOut: EntityBatches | null, id: string, left: boolean, light: number, variant = -1) {
+  emitHeld(P: Pose, out: DynBatch, entityOut: EntityBatches | null, id: string, left: boolean, light: number, variant = -1, st: TintStack | null = null) {
     const keep = this.pose; this.pose = P;
     const lw = lightWord(light);
-    for (const part of this.parts(id, variant)) {
+    for (const part of this.parts(id, variant, -1, st)) {
       P.push(); this.applyDisplay(left ? part.tpl : part.tp, left, P); P.translate(-0.5, -0.5, -0.5); if (part.shift) P.translate(part.shift[0], part.shift[1], part.shift[2]);
       if (!part.tex) this.emit(out, part.quads, IDENTITY, lw); else if (entityOut) this.emit(entityOut.get(part.tex, part.mode ?? 0), part.quads, IDENTITY, lw);
       P.pop();
@@ -258,8 +270,8 @@ export class Hand {
    * ItemEntityRenderer: a dropped stack at a camera relative position, bobbing and spinning. `age` is the entity age in
    * ticks including the partial tick, `copies` how many models the stack shows.
    */
-  emitDropped(out: DynBatch, id: string, copies: number, x: number, y: number, z: number, age: number, bobOffs: number, light: number, entityOut: EntityBatches | null = null) {
-    const P = this.pose, lw = lightWord(light), [minY, depth] = this.groundBounds(id), parts = this.parts(id, -2);
+  emitDropped(out: DynBatch, id: string, copies: number, x: number, y: number, z: number, age: number, bobOffs: number, light: number, entityOut: EntityBatches | null = null, st: TintStack | null = null) {
+    const P = this.pose, lw = lightWord(light), [minY, depth] = this.groundBounds(id), parts = this.parts(id, -2, -1, st);
     P.reset(); P.translate(x, y + Math.sin(age / 10 + bobOffs) * 0.1 + 0.1 - minY + 0.0625, z);
     P.rotate(1, ((age / 20 + bobOffs) * 180) / Math.PI);
     const draw = () => { for (const part of parts) { P.push(); this.applyDisplay(part.gnd); P.translate(-0.5, -0.5, -0.5); if (part.shift) P.translate(part.shift[0], part.shift[1], part.shift[2]); if (!part.tex) this.emit(out, part.quads, IDENTITY, lw); else if (entityOut) this.emit(entityOut.get(part.tex, part.mode ?? 0), part.quads, IDENTITY, lw); P.pop(); } };
@@ -286,9 +298,10 @@ export class Hand {
     this.pose = keep;
   }
   /** ThrownItemRenderer: a thrown item turned to face the camera, as it would lie on the ground; `color` tints its first layer */
-  emitThrown(out: DynBatch, id: string, x: number, y: number, z: number, yaw: number, pitch: number, light: number, color = -1, scale = 1) {
+  emitThrown(out: DynBatch, id: string, x: number, y: number, z: number, yaw: number, pitch: number, light: number, color = -1, scale = 1, angled = false) {
     const P = this.pose, lw = lightWord(light);
     P.reset(); P.translate(x, y, z); if (scale !== 1) P.scale(scale, scale, scale); P.rotate(1, 180 - yaw); P.rotate(0, -pitch);
+    if (angled) { P.rotate(2, 180); P.rotate(1, 180); P.rotate(0, 90); }
     for (const part of this.parts(id, -2, color)) {
       if (part.tex) continue;
       P.push(); this.applyDisplay(part.gnd); P.translate(-0.5, -0.5, -0.5); if (part.shift) P.translate(part.shift[0], part.shift[1], part.shift[2]); this.emit(out, part.quads, IDENTITY, lw); P.pop();
@@ -309,9 +322,16 @@ export class Hand {
     P.rotate(1, (yaw - (this.yBobO + (this.yBob - this.yBobO) * partial)) * 0.1);
     const attack = this.attack(partial), swinging = this.swingDur >= 0 || attack > 0;
     const scale = (st: Stack | null) => (st ? this.assets.items?.[st.id]?.swapScale ?? 1 : 1);
-    // FirstPersonHandsAndItemsRenderer.submitHandsWithItems: the main hand, then the off hand. While a bow is drawn only
-    // the hand that draws it is shown (evaluateWhichHandsToRender).
-    const only = use && use.kind === 'bow' ? use.hand : -1;
+    // FirstPersonHandsAndItemsRenderer.submitHandsWithItems: the main hand, then the off hand. While a bow or a crossbow is
+    // drawn only the hand that draws it is shown, and a loaded crossbow in the main hand is held alone (evaluateWhichHandsToRender).
+    const mainId = this.heldMain?.id, offId = this.heldOff?.id, ranged = (id?: string) => id === 'bow' || id === 'crossbow';
+    const loaded = (st: Stack | null) => st?.id === 'crossbow' && chargeLook(st) !== -1;
+    let only = -1;
+    if (ranged(mainId) || ranged(offId)) {
+      if (!use) only = loaded(this.heldMain) ? 0 : -1;
+      else if (use.kind === 'bow' || use.kind === 'crossbow') only = use.hand;
+      else only = use.hand === 0 && loaded(this.heldOff) ? 0 : -1;
+    }
     if (only !== 1) {
       P.push();
       this.arm(0, this.shown, swinging && this.swingHand === 0 ? attack : 0, swinging && this.swingHand === 0, scale(this.shown) * (1 - (this.oHeight + (this.height - this.oHeight) * partial)), use && use.hand === 0 ? use : null, partial, view, lw);
@@ -343,6 +363,7 @@ export class Hand {
     }
     // the use in progress counts for this hand only while it still shows the item that is used
     if (use && use.id !== st.id) use = null;
+    if (st.id === 'crossbow') { this.crossbow(hand, st, attack, use, partial, inv, view, lw); return; }
     if (use && use.kind === 'eat') {
       // applyEatTransform: the item comes up to the mouth and bobs while it is eaten
       const left = use.left - partial + 1, prog = left / use.total;
@@ -372,7 +393,41 @@ export class Hand {
       const xz = Math.sin(sq * Math.PI);
       P.rotate(2, m * xz * -20); P.rotate(0, xz * -80); P.rotate(1, m * -45);
     }
-    for (const part of this.parts(st.id, variant)) {
+    this.emitArmItem(hand, st.id, variant, view, lw, st as TintStack);
+  }
+  /**
+   * FirstPersonHandsAndItemsRenderer.submitArmWithItem for a crossbow: always held out in front, drawn back towards the face
+   * while it charges, and once loaded raised to aim along the middle of the view (the main hand only, not while swinging)
+   */
+  private crossbow(hand: number, st: Stack, attack: number, use: UseState | null, partial: number, inv: number, view: Mat, lw: number) {
+    const P = this.pose, m = hand === 0 ? 1 : -1, sq = Math.sqrt(attack), look = chargeLook(st);
+    P.translate(m * 0.56, -0.52 + inv * -0.6, -0.72);
+    let variant = look;
+    if (use && use.left > 0 && look === -1) {
+      P.translate(m * -0.4785682, -0.094387, 0.05731531);
+      P.rotate(0, -11.935); P.rotate(1, m * 65.3); P.rotate(2, m * -9.785);
+      const held = use.total - (use.left - partial + 1), charge = use.charge ?? 25;
+      let power = charge > 0 ? held / charge : 1; if (power > 1) power = 1;
+      if (power > 0.1) P.translate(0, Math.sin((held - 0.1) * 1.3) * (power - 0.1) * 0.004, 0);
+      P.translate(0, 0, power * 0.04);
+      P.scale(1, 1, 1 + power * 0.2);
+      P.rotate(1, m * -45);
+      // CrossbowPull: the ticks of use over the charge time, against the thresholds of a 25 tick charge
+      variant = this.usingVariant(st.id, charge > 0 ? ((use.total - use.left) * 25) / charge : 25);
+    } else {
+      // swingArm, then the aim of a loaded crossbow
+      P.translate(m * -0.4 * Math.sin(sq * Math.PI), 0.2 * Math.sin(sq * Math.PI * 2), -0.2 * Math.sin(attack * Math.PI));
+      P.rotate(1, m * (45 + Math.sin(attack * attack * Math.PI) * -20));
+      const xz = Math.sin(sq * Math.PI);
+      P.rotate(2, m * xz * -20); P.rotate(0, xz * -80); P.rotate(1, m * -45);
+      if (look !== -1 && attack < 0.001 && hand === 0) { P.translate(m * -0.641864, 0, 0); P.rotate(1, m * 10); }
+    }
+    this.emitArmItem(hand, st.id, variant, view, lw);
+  }
+  /** the item of an arm in its display transform for the hand that holds it */
+  private emitArmItem(hand: number, id: string, variant: number, view: Mat, lw: number, st: TintStack | null = null) {
+    const P = this.pose;
+    for (const part of this.parts(id, variant, -1, st)) {
       P.push();
       // ItemTransform.apply, then the layer's local transformation
       this.applyDisplay(hand === 0 ? part.fp : part.fpl, hand !== 0);
@@ -383,4 +438,5 @@ export class Hand {
     }
   }
 }
-function same(a: Stack | null, b: Stack | null): boolean { return a === b || (a !== null && b !== null && a.id === b.id && a.count === b.count); }
+// a stack shows anew (the hand drops and comes back up) when it is another item or a loaded crossbow is no longer, or newly, loaded
+function same(a: Stack | null, b: Stack | null): boolean { return a === b || (a !== null && b !== null && a.id === b.id && a.count === b.count && chargeLook(a) === chargeLook(b)); }

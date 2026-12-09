@@ -29,17 +29,20 @@ const DAMAGE: Record<string, { sound: string; exhaustion: number; bypassInvulner
   in_wall: { sound: 'entity.player.hurt', exhaustion: 0 }, out_of_world: { sound: 'entity.player.hurt', exhaustion: 0 }, generic: { sound: 'entity.player.hurt', exhaustion: 0 },
   falling_anvil: { sound: 'entity.player.hurt', exhaustion: 0.1 }, falling_block: { sound: 'entity.player.hurt', exhaustion: 0.1 },
   thrown: { sound: 'entity.player.hurt', exhaustion: 0.1 }, ender_pearl: { sound: 'entity.player.hurt', exhaustion: 0 },
-  fireball: { sound: 'entity.player.hurt_on_fire', exhaustion: 0.1 },
+  fireball: { sound: 'entity.player.hurt_on_fire', exhaustion: 0.1 }, fireworks: { sound: 'entity.player.hurt', exhaustion: 0.1 },
 };
 /** the inventory slot of every equipment slot */
 const EQUIPMENT: Record<string, number> = { feet: 36, legs: 37, chest: 38, head: 39, offhand: 40 };
 /** ItemUseAnimation of the item in use */
-export type UseKind = '' | 'eat' | 'bow' | 'block';
+export type UseKind = '' | 'eat' | 'bow' | 'block' | 'crossbow';
+/** CrossbowItem.DEFAULT_SOUNDS: the charging sounds when no enchantment has its own */
+const XBOW_SOUNDS: { start?: string; mid?: string; end?: string } = { start: 'item.crossbow.loading_start', mid: 'item.crossbow.loading_middle', end: 'item.crossbow.loading_end' };
+const noNs = (id: string) => id.replace(/^minecraft:/, '');
 /** death.attack.<type> messages need the language file; these are the English ones for the sources that exist so far */
 const DEATH: Record<string, string> = {
   falling_anvil: 'death.attack.anvil', falling_block: 'death.attack.fallingBlock', thrown: 'death.attack.thrown', ender_pearl: 'death.attack.fall',
   fall: 'death.attack.fall', drown: 'death.attack.drown', lava: 'death.attack.lava', in_fire: 'death.attack.inFire', on_fire: 'death.attack.onFire', hot_floor: 'death.attack.hotFloor',
-  mob: 'death.attack.mob', fireball: 'death.attack.fireball', explosion: 'death.attack.explosion', player_explosion: 'death.attack.explosion.player', arrow: 'death.attack.arrow', spit: 'death.attack.mob', cactus: 'death.attack.cactus', sweet_berry_bush: 'death.attack.sweetBerryBush', starve: 'death.attack.starve', in_wall: 'death.attack.inWall', out_of_world: 'death.attack.outOfWorld', generic: 'death.attack.generic', generic_kill: 'death.attack.genericKill',
+  mob: 'death.attack.mob', fireball: 'death.attack.fireball', fireworks: 'death.attack.fireworks', explosion: 'death.attack.explosion', player_explosion: 'death.attack.explosion.player', arrow: 'death.attack.arrow', spit: 'death.attack.mob', cactus: 'death.attack.cactus', sweet_berry_bush: 'death.attack.sweetBerryBush', starve: 'death.attack.starve', in_wall: 'death.attack.inWall', out_of_world: 'death.attack.outOfWorld', generic: 'death.attack.generic', generic_kill: 'death.attack.genericKill',
 };
 
 let selfRef: Survival | null = null;
@@ -100,6 +103,7 @@ export class Survival {
     this.ench = new Enchantments(data as never, this.items);
     this.inv = new Inventory(this.items, () => this.creative);
     this.recipes = new Recipes(data, this.items);
+    this.recipes.curse = (id) => this.ench.inTag(id, 'curse');
     this.blockEntities = new BlockEntities(game);
     this.transfer = new Transfer(game);
     this.host = { items: this.items, inventory: this.inv, give: (s) => this.inv.add(s), drop: (s) => { this.throwItem(s); }, creative: () => this.creative };
@@ -787,12 +791,76 @@ export class Survival {
     // UseEffects: most items slow the player to a fifth and do not let a sprint start
     const fx = g.itemData.get(s.id, 'use_effects'); g.player.useCanSprint = !!fx?.can_sprint; g.player.useSpeed = fx?.speed_multiplier ?? 0.2;
   }
-  /** Player.getProjectile: the arrows a bow would shoot (the off hand first, then the main hand, then the inventory in order) */
-  private findProjectile(): { slot: number; stack: ItemStack } | null {
+  /**
+   * Player.getProjectile: what a bow or a crossbow would shoot. The hands come first, the off hand before the main hand (a
+   * crossbow also takes a firework rocket from there), then the inventory in order, arrows only.
+   */
+  private findProjectile(weapon = 'bow'): { slot: number; stack: ItemStack } | null {
     const it = this.inv.items, ok = (st: ItemStack | null) => !!st && this.items.inTag(st.id, 'arrows');
-    for (const slot of [40, this.inv.selected]) if (ok(it[slot])) return { slot, stack: it[slot]! };
+    const held = (st: ItemStack | null) => ok(st) || (weapon === 'crossbow' && st?.id === 'firework_rocket');
+    for (const slot of [40, this.inv.selected]) if (held(it[slot])) return { slot, stack: it[slot]! };
     for (let slot = 0; slot < it.length; slot++) if (ok(it[slot])) return { slot, stack: it[slot]! };
     return null;
+  }
+  // ---------------- crossbows (CrossbowItem)
+  /** CrossbowItem.startSoundPlayed and midLoadSoundPlayed: fields of the item, so every crossbow shares them */
+  private xbowStart = false; private xbowMid = false;
+  /** CrossbowItem.getChargeDuration: 1.25 seconds, less with quick charge (EnchantmentHelper.modifyCrossbowChargingTime) */
+  chargeDuration(s: ItemStack | null | undefined): number { return Math.floor(Math.fround(Math.max(0, this.ench.unfiltered(s, 'crossbow_charge_time', Math.fround(1.25), this.erand))) * 20); }
+  /** CrossbowItem.ChargeType as the item model shows it: -3 loaded with an arrow, -4 with a rocket, -1 not loaded */
+  static chargeLook(s: ItemStack | null | undefined): number { return !s?.charged?.length ? -1 : s.charged.some((x) => x.id === 'firework_rocket') ? -4 : -3; }
+  /**
+   * ProjectileWeaponItem.draw and useAmmo: what a crossbow takes in. One arrow (or rocket) is spent; multishot adds copies that
+   * cost nothing, and so does everything a creative player loads (those can then only be picked up in creative).
+   */
+  private drawAmmo(weapon: ItemStack): ItemStack[] {
+    const found = this.findProjectile('crossbow'), proj: ItemStack | null = found ? found.stack : this.creative ? { id: 'arrow', count: 1 } : null;
+    if (!proj) return [];
+    const n = Math.max(0, Math.trunc(this.ench.modify(weapon, 'projectile_count', 1, { tool: weapon }, this.erand)));
+    const copy = this.items.copy(proj), out: ItemStack[] = [];
+    for (let i = 0; i < n; i++) {
+      const src: ItemStack = i === 0 ? proj : copy;
+      const use = i === 0 && !this.creative ? Math.trunc(this.ench.modify(weapon, 'ammo_use', 1, { tool: src }, this.erand)) : 0;
+      if (use > src.count) continue;
+      if (use === 0) { const c = this.items.copy(src, 1); c.intangible = true; out.push(c); continue; }
+      out.push(this.items.copy(src, use));
+      if (found && src === proj) this.inv.shrink(found.slot, use); else src.count -= use;
+    }
+    return out;
+  }
+  /** CrossbowItem.onUseTick: the loading sounds at a fifth and at half of the charge, then the load itself once it is full */
+  private crossbowTick(slot: number, remaining: number) {
+    const g = this.game, p = g.player, s = this.inv.items[slot]; if (!s) return;
+    const snd = this.ench.pickHighest(s, 'crossbow_charging_sounds') ?? XBOW_SOUNDS, at: [number, number, number] = [p.x, p.y, p.z];
+    const pct = Math.fround(this.useTotal - remaining) / this.chargeDuration(s);
+    if (pct < 0.2) this.xbowStart = this.xbowMid = false;
+    if (pct >= 0.2 && !this.xbowStart) { this.xbowStart = true; if (snd.start) g.sounds.play(noNs(snd.start), 0.5, 1, at); }
+    if (pct >= 0.5 && !this.xbowMid) { this.xbowMid = true; if (snd.mid) g.sounds.play(noNs(snd.mid), 0.5, 1, at); }
+    if (pct >= 1 && !s.charged?.length) {
+      const drawn = this.drawAmmo(s); if (!drawn.length) return;
+      // a new stack, as the server would send it: the hand shows the change
+      this.inv.items[slot] = { ...this.items.copy(s), charged: drawn };
+      if (snd.end) g.sounds.play(noNs(snd.end), 1, 1 / (Math.random() * 0.5 + 1) + 0.2, at);
+    }
+  }
+  /** CrossbowItem.performShooting: everything loaded leaves at once, fanned out by multishot; a player's bolts are critical */
+  private shootCrossbow(slot: number) {
+    const g = this.game, p = g.player, bow = this.inv.items[slot]; if (!bow?.charged?.length) return;
+    const loaded = bow.charged, weapon = this.items.copy(bow); delete weapon.charged;
+    this.inv.items[slot] = weapon;
+    const power = loaded.some((x) => x.id === 'firework_rocket') ? 1.6 : 3.15;
+    // ProjectileWeaponItem.shoot: the bolts are spread evenly over twice the spread angle, alternately to each side
+    const max = Math.fround(Math.max(0, this.ench.modify(weapon, 'projectile_spread', 0, { tool: weapon }, this.erand)));
+    const n = loaded.length, step = n === 1 ? 0 : Math.fround((2 * max) / (n - 1)), offset = Math.fround((((n - 1) % 2) * step) / 2);
+    let dir = 1;
+    for (let i = 0; i < n; i++) {
+      const proj = loaded[i], angle = offset + dir * Math.trunc((i + 1) / 2) * step; dir = -dir;
+      g.projectiles.shootCrossbow(proj, this.items.copy(weapon), power, 1, angle);
+      // CrossbowItem.getShotPitch: the first at its own pitch, the others higher or lower by turns
+      g.sounds.play('item.crossbow.shoot', 1, i === 0 ? 1 : 1 / (Math.random() * 0.5 + 1.8) + ((i & 1) === 1 ? 0.63 : 0.43), [p.x, p.y, p.z]);
+      this.damageSlot(slot, proj.id === 'firework_rocket' ? 3 : 1);
+      if (!this.inv.items[slot]) break;
+    }
   }
   /**
    * Item.use for the held item (MultiPlayerGameMode.useItem): 0 nothing happened, 1 success (the arm swings), 2 the item is
@@ -803,6 +871,12 @@ export class Survival {
     const d = g.itemData, c = d.get(s.id, 'consumable'), food = d.get(s.id, 'food');
     // BowItem.use: there must be an arrow somewhere (creative players need none)
     if (s.id === 'bow') { if (!this.creative && !this.findProjectile()) return 0; this.beginUse(s, 72000, 'bow'); return 2; }
+    // CrossbowItem.use: a loaded crossbow shoots at once; an empty one is drawn when there is something to load
+    if (s.id === 'crossbow') {
+      if (s.charged?.length) { this.shootCrossbow(this.inv.heldSlot); return 2; }
+      if (!this.creative && !this.findProjectile('crossbow')) return 0;
+      this.xbowStart = this.xbowMid = false; this.beginUse(s, 72000, 'crossbow'); return 2;
+    }
     if (c) {
       // food is eaten by the hungry (or when it can always be eaten)
       if (food && !(food.can_always_eat || this.creative || this.food < 20)) return 0;
@@ -831,6 +905,8 @@ export class Survival {
   /** LivingEntity.releaseUsingItem: the use key was let go (a drawn bow shoots, BowItem.releaseUsing) */
   releaseUse() {
     const g = this.game, p = g.player, s = this.useItem, slot = this.useHand === 1 ? 40 : this.inv.selected;
+    // CrossbowItem.useOnRelease: the use ticks once more as it ends (it may just have reached full charge)
+    if (s && this.useKind === 'crossbow' && this.inv.items[slot]?.id === s.id) this.crossbowTick(slot, this.useRemaining);
     if (s && this.useKind === 'bow' && this.inv.items[slot]?.id === s.id) {
       const ammo = this.findProjectile(), pow = bowPower(this.ticksUsing);
       if ((ammo || this.creative) && !(pow < 0.1)) {
@@ -839,7 +915,7 @@ export class Survival {
         // EnchantmentHelper.processAmmoUse: infinity spends no plain arrow (that arrow can then only be picked up in creative)
         const use = Math.trunc(this.ench.modify(bow, 'ammo_use', 1, { tool: ammo?.stack ?? { id, count: 1 } }, this.erand));
         if (!this.creative && ammo && use > 0) this.inv.shrink(ammo.slot, 1);
-        g.projectiles.shootFromPlayer(Math.fround(pow * 3), 1, pow === 1, id, this.creative || use === 0 ? 2 : 1, bow ? this.items.copy(bow) : undefined);
+        g.projectiles.shootFromPlayer(Math.fround(pow * 3), 1, pow === 1, ammo?.stack ?? { id, count: 1 }, this.creative || use === 0 ? 2 : 1, bow ? this.items.copy(bow) : undefined);
         this.damageSlot(slot, 1);
         g.sounds.play('entity.arrow.shoot', 1, 1 / (Math.random() * 0.4 + 1.2) + pow * 0.5, [p.x, p.y, p.z]);
       }
@@ -866,6 +942,9 @@ export class Survival {
         // Consumable.shouldEmitParticlesAndSounds: every fourth tick after the first fifth of the meal
         if (this.useTotal - this.useRemaining > Math.trunc(this.useTotal * 0.21875) && this.useRemaining % 4 === 0) this.consumeEffects(s);
         if (--this.useRemaining === 0) { this.finishUse(s); this.stopUse(); g.hand.itemUsed(this.useHand); }
+      } else if (this.useKind === 'crossbow') {
+        this.crossbowTick(inv.heldSlot, this.useRemaining); this.useItem = inv.held;
+        if (--this.useRemaining === 0) this.stopUse();
       } else if (--this.useRemaining === 0) this.stopUse();
     } finally { inv.hand = 0; }
   }

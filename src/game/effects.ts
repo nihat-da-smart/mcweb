@@ -25,6 +25,8 @@ export const POTIONS: Record<string, [string, [string, number, number][]]> = {
   fire_resistance: ['fire_resistance', [['fire_resistance', 3600, 0]]], long_fire_resistance: ['fire_resistance', [['fire_resistance', 9600, 0]]],
   swiftness: ['swiftness', [['speed', 3600, 0]]], long_swiftness: ['swiftness', [['speed', 9600, 0]]], strong_swiftness: ['swiftness', [['speed', 1800, 1]]],
   slowness: ['slowness', [['slowness', 1800, 0]]], long_slowness: ['slowness', [['slowness', 4800, 0]]], strong_slowness: ['slowness', [['slowness', 400, 3]]],
+  turtle_master: ['turtle_master', [['slowness', 400, 3], ['resistance', 400, 2]]], long_turtle_master: ['turtle_master', [['slowness', 800, 3], ['resistance', 800, 2]]],
+  strong_turtle_master: ['turtle_master', [['slowness', 400, 5], ['resistance', 400, 3]]],
   water_breathing: ['water_breathing', [['water_breathing', 3600, 0]]], long_water_breathing: ['water_breathing', [['water_breathing', 9600, 0]]],
   healing: ['healing', [['instant_health', 1, 0]]], strong_healing: ['healing', [['instant_health', 1, 1]]],
   harming: ['harming', [['instant_damage', 1, 0]]], strong_harming: ['harming', [['instant_damage', 1, 1]]],

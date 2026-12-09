@@ -73,7 +73,11 @@ const items = {}; let tabs = [];
     if (!node) return [];
     const tr = node.transformation && node.transformation.translation ? node.transformation.translation : shift;
     switch (strip(node.type)) {
-      case 'model': return [{ model: strip(node.model), tints: (node.tints || []).map(tintColor), shift: tr || null }];
+      case 'model': {
+        // the tints that depend on the stack (potion contents, a dyed colour, a firework star's colours) keep their kind
+        const tints = node.tints || [], kinds = tints.map((t) => (['potion', 'dye', 'firework'].includes(strip(t.type)) ? strip(t.type) : ''));
+        return [{ model: strip(node.model), tints: tints.map(tintColor), shift: tr || null, ...(kinds.some(Boolean) ? { kinds } : {}) }];
+      }
       case 'composite': return node.models.flatMap((m) => pick(m, tr, ctx));
       case 'condition': return pick(node.on_false, tr, ctx);
       case 'select': {

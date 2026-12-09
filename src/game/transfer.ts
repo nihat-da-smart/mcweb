@@ -237,7 +237,7 @@ export class Transfer {
   /** LevelEvent 1000 to 1002 and 2000: the click of the mechanism and the puff of smoke out of its mouth */
   private click(kind: number, x: number, y: number, z: number) {
     const s = this.game.sounds, at: [number, number, number] = [x + 0.5, y + 0.5, z + 0.5];
-    if (kind === 1000) s.play('block.dispenser.dispense', 1, 1, at); else if (kind === 1001) s.play('block.dispenser.fail', 1, 1.2, at); else s.play('block.dispenser.launch', 1, 1.2, at);
+    if (kind === 1000) s.play('block.dispenser.dispense', 1, 1, at); else if (kind === 1001) s.play('block.dispenser.fail', 1, 1.2, at); else if (kind === 1004) s.play('entity.firework_rocket.shoot', 1, 1.2, at); else s.play('block.dispenser.launch', 1, 1.2, at);
   }
   private smoke(x: number, y: number, z: number, dir: number) {
     const fx = this.game.effects, R = Math.random, dx = DX[dir], dy = DY[dir], dz = DZ[dir], gauss = () => (R() + R() + R() + R() - 2) * 0.866;
@@ -291,14 +291,15 @@ export class Transfer {
     } else {
       const done = this.behave(stack, x, y, z, dir, leave);
       if (done === null) throwOut();
-      else { this.click(done ? (done === 2 ? 1002 : 1000) : 1001, x, y, z); this.smoke(x, y, z, dir); }
+      else { this.click(done ? (done === 2 ? 1002 : done === 4 ? 1004 : 1000) : 1001, x, y, z); this.smoke(x, y, z, dir); }
     }
     list[slot] = replace ?? (stack.count > 0 ? stack : null);
     bes.changed(be);
   }
   /**
    * The dispense behaviours (DispenseItemBehavior.bootStrap) for the things this world has. Returns null when the item is
-   * simply thrown out, otherwise 1 (it worked), 2 (it worked and something was launched) or 0 (it failed, the dry click).
+   * simply thrown out, otherwise 1 (it worked), 2 (it worked and something was launched), 4 (a rocket went off) or 0 (it
+   * failed, the dry click).
    */
   private behave(stack: ItemStack, x: number, y: number, z: number, dir: number, leave: (id: string) => void): number | null {
     const g = this.game, sv = g.survival, b = g.blocks, id = stack.id, tx = x + DX[dir], ty = y + DY[dir], tz = z + DZ[dir];
@@ -329,6 +330,12 @@ export class Transfer {
       const bottle = !id.endsWith('egg') && id !== 'snowball';
       g.projectiles.dispenseThrown(stack, x + 0.5 + 0.7 * DX[dir], y + 0.5 + 0.7 * DY[dir], z + 0.5 + 0.7 * DZ[dir], DX[dir], DY[dir], DZ[dir], bottle ? 1.1 * 1.25 : 1.1, bottle ? 3 : 6);
       stack.count--; return 2;
+    }
+    // ProjectileDispenseBehavior for rockets (FireworkRocketItem.createDispenseConfig): from just outside the face, shot at an
+    // angle at half speed, with the rocket's own launch sound (level event 1004)
+    if (id === 'firework_rocket') {
+      g.projectiles.dispenseRocket(stack, x + 0.5 + DX[dir] * Math.fround(0.50001), y + 0.5 + DY[dir] * Math.fround(0.50001), z + 0.5 + DZ[dir] * Math.fround(0.50001), DX[dir], DY[dir], DZ[dir]);
+      stack.count--; return 4;
     }
     if (id === 'tnt') {
       if (!g.projectiles.prime(tx, ty, tz, null)) return 0;

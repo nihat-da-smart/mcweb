@@ -3,6 +3,7 @@ import type { Gfx } from './gfx';
 import type { Game, ItemStack } from '../engine/game';
 import { LegacyRandom } from '../gen/random';
 import { EFFECTS } from '../game/effects';
+import { chargeLook } from '../engine/hand';
 
 const FACING = ['south (Towards positive Z)', 'west (Towards negative X)', 'north (Towards negative Z)', 'east (Towards positive X)'];
 /** Rarity.color: the colour of an item's name */
@@ -22,9 +23,11 @@ export class Hud {
   /** GuiGraphics.renderItem + renderItemDecorations: the icon (squashed while it pops), the durability bar and the count */
   stack(g: Gfx, st: ItemStack, x: number, y: number, pop = 0, variant = -1) {
     const game = this.game, c = g.ctx;
+    // a loaded crossbow shows what it holds, wherever it is
+    if (variant === -1) variant = chargeLook(st);
     if (pop > 0) { const sq = 1 + pop / 5; c.save(); c.translate(x + 8, y + 12); c.scale(1 / sq, (sq + 1) / 2); c.translate(-(x + 8), -(y + 12)); }
-    game.icons.draw(c, st.id, x, y, 16, variant);
-    if (game.survival.ench.glint(st)) game.icons.drawGlint(c, st.id, x, y, 16, variant);
+    game.icons.draw(c, st.id, x, y, 16, variant, st);
+    if (game.survival.ench.glint(st)) game.icons.drawGlint(c, st.id, x, y, 16, variant, st);
     if (pop > 0) c.restore();
     const max = game.itemData.get(st.id, 'max_damage') ?? 0;
     if (st.damage && max > 0) {
@@ -220,7 +223,8 @@ export class Hud {
         // the off hand of a right-handed player is the left one: its slot sits left of the hotbar
         if (off) g.sprite('hud/hotbar_offhand_left', cx - 91 - 29, h - 23, 29, 24);
         // an item in use shows it (a bow bends as it is drawn)
-        const using = sv.usingItem ? sv.useHand : -1, look = (st: ItemStack) => game.hand.usingVariant(st.id, sv.ticksUsing);
+        // (CrossbowPull: a crossbow's ticks of use over its charge time, against the thresholds of a 25 tick charge)
+        const using = sv.usingItem ? sv.useHand : -1, look = (st: ItemStack) => (chargeLook(st) !== -1 ? -1 : game.hand.usingVariant(st.id, st.id === 'crossbow' ? (sv.ticksUsing * 25) / Math.max(sv.chargeDuration(st), 1e-9) : sv.ticksUsing));
         for (let i = 0; i < 9; i++) {
           const st = game.hotbar[i]; if (!st) continue;
           this.stack(g, st, cx - 90 + i * 20 + 2, h - 16 - 3, inv.popTime[i] > 0 ? inv.popTime[i] - _partial : 0, using === 0 && i === game.slot ? look(st) : -1);
@@ -244,7 +248,7 @@ export class Hud {
       const sel = game.hotbar[game.slot];
       if (!sv.spectator && game.highlightTimer > 0 && sel && !game.ui.screen) {
         const alpha = Math.min(1, (game.highlightTimer * 256) / 10 / 255);
-        g.centered(game.itemName(sel.id), w / 2, h - 59 + (sv.invulnerable ? 14 : 0), RARITY[game.itemData.get(sel.id, 'rarity') ?? 'common'] ?? 0xffffff, true, alpha);
+        g.centered(sel.name ?? game.stackName(sel), w / 2, h - 59 + (sv.invulnerable ? 14 : 0), RARITY[game.itemData.get(sel.id, 'rarity') ?? 'common'] ?? 0xffffff, true, alpha);
       }
     }
     // Gui.renderSleepOverlay: the eyes close over five seconds and open again in half a second

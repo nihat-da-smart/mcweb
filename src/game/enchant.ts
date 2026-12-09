@@ -156,6 +156,17 @@ export class Enchantments {
       for (const e of list) if (e.enchanted === enchanted && this.cond(e.requirements, l, ctx, rnd)) run(e.affected, e.effect, l);
     }
   }
+  /** Enchantment.modifyUnfilteredValue: a component that is one value effect with no conditions (crossbow_charge_time) */
+  unfiltered(s: ItemStack | null | undefined, comp: string, x: number, rnd: ERandom): number {
+    for (const [, l, e] of this.effects(s, comp)) x = this.effect(e, l, rnd, x);
+    return x;
+  }
+  /** EnchantmentHelper.pickHighestLevel: of a list component, the entry for the level of the highest enchantment that has it */
+  pickHighest(s: ItemStack | null | undefined, comp: string): any {
+    let best: any[] | null = null, lv = 0;
+    for (const [, l, list] of this.effects(s, comp)) if (!best || l > lv) { best = list; lv = l; }
+    return best ? best[Math.min(lv, best.length) - 1] : null;
+  }
   has(s: ItemStack | null | undefined, comp: string): boolean { for (const _ of this.effects(s, comp)) return true; return false; }
   /** the highest level of an enchantment with an effect component (repair_with_xp, prevent_equipment_drop...) */
   highest(s: ItemStack | null | undefined, comp: string): number { let m = 0; for (const [, l] of this.effects(s, comp)) m = Math.max(m, l); return m; }
