@@ -12,10 +12,14 @@ import { PathLevel, PathMob, PT_MALUS } from './path';
 import { snowCtx, collide, noCollision, clearLine, Box } from './physics';
 import { limitPistonMovement } from '../pistonpush';
 import { GoalSelector } from './goals';
+import type { GroundItem } from './villager';
 import { EffectHolder, type Effect } from '../effects';
 import { GroundNavigation, MoveControl, LookControl, BodyRotationControl } from './nav';
 
 const f = Math.fround, DEG = f(Math.PI / 180);
+/** the armour slots of data.armor, and Mob.getEquipmentForSlot: leather, copper, golden, chainmail, iron and diamond */
+const ARMOR_SLOTS = ['head', 'chest', 'legs', 'feet'], ARMOR_PIECES = ['helmet', 'chestplate', 'leggings', 'boots'];
+const ARMOR_KINDS = ['leather', 'copper', 'golden', 'chainmail', 'iron', 'diamond'];
 export const wrapDegrees = (a: number) => { a %= 360; if (a >= 180) a -= 360; if (a < -180) a += 360; return a; };
 /** Mth.rotateIfNecessary */
 export const rotateIfNecessary = (base: number, target: number, max: number) => target - Math.min(Math.max(wrapDegrees(target - base), -max), max);
@@ -154,8 +158,15 @@ export interface MobWorld extends PathLevel {
   inStructure?(x: number, y: number, z: number, tag: string): boolean; moonBrightness?(): number; mixDyes?(a: string, b: string): string;
   /** Level.isBrightOutside: daytime without a thunderstorm */
   brightOutside(): boolean;
-  /** DifficultyInstance.getEffectiveDifficulty on Normal: 1.5 in a new world, rising with its age and the moon */
-  difficulty(): number;
+  /**
+   * DifficultyInstance.getEffectiveDifficulty on Normal: 1.5 in a new world, rising with its age and the moon, and at a
+   * position with the time players have spent in its chunk
+   */
+  difficulty(x?: number, z?: number): number;
+  /** EnchantmentProvider by_cost_with_difficulty (mob_spawn_equipment): enchantments on a stack a mob spawns with */
+  enchantSpawn?(m: Mob, st: ItemStack, special: number): void;
+  /** ItemStack.hurtAndBreak on what a mob wears runs out: the break sound and the bits of the item */
+  itemBroke?(m: Mob, id: string): void;
   /** Entity.igniteForSeconds on the player */
   ignitePlayer(seconds: number): void;
   /** the dragon fight of the dimension (ServerLevel.getDragonFight: the End's only); the crystals in the world */
@@ -220,6 +231,8 @@ export interface MobDef {
   /** EntityType.Builder.ridingOffset, as the height of the seat above the feet (0.7 for zombies and skeletons) */
   ridingOffset?: number;
   monster?: boolean; attackDamage?: number; followRange?: number; armor?: number; sunSensitive?: boolean; climbs?: boolean; xp?: number; babySpeed?: number;
+  /** Mob.getPreferredWeaponType: the item tag of weapons it takes over any other (a skeleton's bows) */
+  preferredWeapons?: string;
   /** what its arrows carry (Stray, Bogged, Parched getArrow) */
   arrowEffects?: Effect[];
   /** ticks between a skeleton's shots below Hard difficulty (AbstractSkeleton.getAttackInterval) */
@@ -393,12 +406,19 @@ export class Mob implements PathMob, Target {
     return b[0] - r < t.x + w && b[3] + r > t.x - w && b[1] < t.y + t.height && b[4] > t.y && b[2] - r < t.z + w && b[5] + r > t.z - w;
   }
   /** the attack damage attribute with what the weapon in the hand adds */
-  attackDamage(): number { return attributeValue(this.def.attackDamage ?? 2, this.world.itemData.modifiers(this.hand, 'attack_damage', 'mainhand')) + this.effects.attackBonus(); }
+  attackDamage(): number {
+    // (EnchantmentHelper.modifyDamage: sharpness on what it holds adds half a point a level and half a point more)
+    const sh = (this.data.handEnch as Record<string, number> | undefined)?.sharpness ?? 0;
+    return attributeValue(this.def.attackDamage ?? 2, this.world.itemData.modifiers(this.hand, 'attack_damage', 'mainhand')) + this.effects.attackBonus() + (sh > 0 ? 0.5 * sh + 0.5 : 0);
+  }
   /** Mob.doHurtTarget */
   attackTarget(t: Target): boolean {
     this.swingTime = 0;
     const src: HurtSource = { by: this, x: this.x, y: this.y, z: this.z }, dmg = this.attackDamage();
     if (!(t.isPlayer ? this.world.hurtPlayer('mob', dmg, src) : (t as Mob).hurt('mob', dmg, src))) return false;
+    // (fire aspect on its weapon: four seconds alight a level)
+    const fa = (this.data.handEnch as Record<string, number> | undefined)?.fire_aspect ?? 0;
+    if (fa > 0) { if (t.isPlayer) this.world.ignitePlayer(4 * fa); else (t as Mob).fireTicks = Math.max((t as Mob).fireTicks, 80 * fa); }
     this.def.onHit?.(this, t); return true;
   }
   /** LivingEntity.startUsingItem / stopUsingItem for the item in the hand (a bow being drawn) */
@@ -685,15 +705,122 @@ export class Mob implements PathMob, Target {
   }
   /** LivingEntity.actuallyHurt: what is left of a blow after the armour (CombatRules.getDamageAfterAbsorb) comes off the health */
   protected actuallyHurt(type: string, amount: number, src?: HurtSource | null) {
+    // LivingEntity.getDamageAfterArmorAbsorb: the armour wears down first (LivingEntity.hurtArmor)
+    if (!BYPASSES_ARMOR.has(type)) this.hurtArmor(amount);
     const armor = this.armorPoints();
     if (armor > 0 && !BYPASSES_ARMOR.has(type)) amount = afterArmor(amount, armor, this.armorToughness(), src?.armorEffect ?? 0);
     amount = this.effects.resist(amount, type);
     const before = amount; amount = Math.max(amount - this.absorption, 0); this.absorption -= before - amount;
     if (amount !== 0) this.health -= amount;
   }
-  /** the ARMOR and ARMOR_TOUGHNESS attributes */
-  protected armorPoints(): number { return this.def.armor ?? 0; }
-  protected armorToughness(): number { return 0; }
+  /** the ARMOR and ARMOR_TOUGHNESS attributes: its own and those of the armour it wears */
+  protected armorPoints(): number { return this.wornAttribute('armor', this.def.armor ?? 0); }
+  protected armorToughness(): number { return this.wornAttribute('armor_toughness', 0); }
+  private wornAttribute(attr: string, base: number): number {
+    const ar = this.data.armor as (ItemStack | null)[] | undefined; if (!ar) return base;
+    let a = base; for (let i = 0; i < 4; i++) { const st = ar[i]; if (st) a += attributeValue(0, this.world.itemData.modifiers(st.id, attr, ARMOR_SLOTS[i])); }
+    return a;
+  }
+  // ---------------- what it wears (Mob.getItemBySlot for HEAD, CHEST, LEGS and FEET: data.armor, in that order)
+  /** DifficultyInstance.getSpecialMultiplier where it stands: nothing below an effective difficulty of 2, all of it at 4 */
+  specialMultiplier(): number { const e = this.world.difficulty(this.x, this.z); return e < 2 ? 0 : e > 4 ? 1 : (e - 2) / 2; }
+  /**
+   * Mob.populateDefaultEquipmentSlots: by the regional difficulty, now and then a set of armour of one kind (the better
+   * kinds less often), helmet first; each further piece is left off a quarter of the time
+   */
+  populateArmor() {
+    if (!(this.rnd.float() < 0.15 * this.specialMultiplier())) return;
+    let type = this.rnd.int(3);
+    for (let i = 1; i <= 3; i++) if (this.rnd.float() < 0.1087) type++;
+    const ar = (this.data.armor ??= [null, null, null, null]) as (ItemStack | null)[];
+    let first = true;
+    for (let i = 0; i < 4; i++) {
+      if (!first && this.rnd.float() < 0.25) break;
+      first = false;
+      if (!ar[i]) ar[i] = { id: ARMOR_KINDS[type] + '_' + ARMOR_PIECES[i], count: 1 };
+    }
+  }
+  /** Mob.populateDefaultEquipmentEnchantments: the weapon a quarter of the time, each piece of armour half (feet first), by the difficulty */
+  enchantEquipment() {
+    const sp = this.specialMultiplier(), w = this.world;
+    if (this.hand && this.rnd.float() < 0.25 * sp) { const st: ItemStack = { id: this.hand, count: 1 }; w.enchantSpawn?.(this, st, sp); if (st.ench && Object.keys(st.ench).length) this.data.handEnch = { ...st.ench }; }
+    const ar = this.data.armor as (ItemStack | null)[] | undefined;
+    if (ar) for (let i = 3; i >= 0; i--) { const st = ar[i]; if (st && this.rnd.float() < 0.5 * sp) w.enchantSpawn?.(this, st, sp); }
+  }
+  /** Mob.aiStep with CanPickUpLoot: what lies within reach (its box grown a block sideways) is taken up when it is better (mob_griefing permitting) */
+  private pickUpLoot() {
+    const w = this.world, h = w.villagers; if (!this.alive || !h || !w.mobGriefing()) return;
+    const b = this.box();
+    for (const it of h.items([b[0] - 1, b[1], b[2] - 1, b[3] + 1, b[4], b[5] + 1])) {
+      // Zombie.wantsToPickUp: never glow ink sacs
+      if (it.gone || it.stack.count <= 0 || (this.def.family ?? this.def.type) === 'zombie' && it.stack.id === 'glow_ink_sac') continue;
+      this.pickUpGear(it);
+    }
+  }
+  /** what it has in a slot: 0..3 the armour, 4 the main hand, 5 the other hand */
+  private gearAt(slot: number): ItemStack | null {
+    if (slot < 4) return (this.data.armor as (ItemStack | null)[] | undefined)?.[slot] ?? null;
+    if (slot === 4) return this.hand ? (this.data.handStack as ItemStack | undefined) ?? { id: this.hand, count: 1, ench: this.data.handEnch } : null;
+    return this.data.offhand ? (this.data.offStack as ItemStack | undefined) ?? { id: this.data.offhand, count: 1 } : null;
+  }
+  /**
+   * Mob.equipItemIfPossible: into the slot of its kind (armour, the other hand) or the main hand when that is better than
+   * what is there (the old one dropped now and then, always when it was picked up itself); a piece of armour that is not
+   * better goes into an empty main hand. What it took always drops when it dies.
+   */
+  private pickUpGear(it: GroundItem) {
+    const w = this.world, s = it.stack, es = w.itemData.get(s.id, 'equippable')?.slot as string | undefined;
+    let slot: number;
+    if (!es || es === 'mainhand') slot = 4; else if (es === 'offhand') slot = 5; else { slot = ARMOR_SLOTS.indexOf(es); if (slot < 0) return; }
+    let cur = this.gearAt(slot), ok = this.canReplaceGear(s, cur, slot);
+    if (slot < 4 && !ok) { slot = 4; cur = this.gearAt(4); ok = !cur; }
+    if (!ok) return;
+    const drops = (this.data.gearDrop ??= [false, false, false, false, false, false]) as boolean[];
+    if (cur && Math.max(this.rnd.float() - 0.1, 0) < (drops[slot] ? 2 : 0.085)) w.spawnItem(this.x, this.y, this.z, { ...cur });
+    // (EquipmentSlot.limit: one piece of armour; a hand takes the whole stack)
+    const n = slot < 4 ? 1 : s.count, eq: ItemStack = { ...s, count: n };
+    if (slot < 4) ((this.data.armor ??= [null, null, null, null]) as (ItemStack | null)[])[slot] = eq;
+    else if (slot === 4) { this.hand = eq.id; this.data.handStack = eq; this.data.handEnch = eq.ench ? { ...eq.ench } : undefined; }
+    else { this.data.offhand = eq.id; this.data.offStack = eq; }
+    drops[slot] = true; this.data.persistent = true;
+    it.take(n);
+  }
+  /** Mob.canReplaceCurrentItem: anything into an empty slot; armour by armour, then toughness; weapons by damage (a skeleton's bow first) */
+  private canReplaceGear(s: ItemStack, cur: ItemStack | null, slot: number): boolean {
+    if (!cur) return true;
+    const w = this.world, D = w.itemData;
+    // (canReplaceEqualItem: more enchantments, then less wear, then a name)
+    const equal = () => { const a = Object.keys(s.ench ?? {}).length, b = Object.keys(cur.ench ?? {}).length; if (a !== b) return a > b; const da = s.damage ?? 0, db = cur.damage ?? 0; return da !== db ? da < db : s.name !== undefined && cur.name === undefined; };
+    if (slot < 4) {
+      // (curse of binding keeps it on)
+      if (cur.ench?.binding_curse) return false;
+      const sl = ARMOR_SLOTS[slot], a = (st: ItemStack) => attributeValue(this.def.armor ?? 0, D.modifiers(st.id, 'armor', sl)), t = (st: ItemStack) => attributeValue(0, D.modifiers(st.id, 'armor_toughness', sl));
+      if (a(s) !== a(cur)) return a(s) > a(cur);
+      return t(s) !== t(cur) ? t(s) > t(cur) : equal();
+    }
+    if (slot !== 4) return false;
+    const pref = this.def.preferredWeapons;
+    if (pref) { const cp = w.inTag(cur.id, pref), np = w.inTag(s.id, pref); if (cp && !np) return false; if (!cp && np) return true; }
+    const d = (st: ItemStack) => attributeValue(this.def.attackDamage ?? 2, D.modifiers(st.id, 'attack_damage', 'mainhand'));
+    return d(s) !== d(cur) ? d(s) > d(cur) : equal();
+  }
+  /** Mob.doHurtEquipment on the armour: a quarter of the damage (at least one) off each damageable piece; one that runs out breaks */
+  protected hurtArmor(amount: number) {
+    const ar = this.data.armor as (ItemStack | null)[] | undefined; if (!ar || amount <= 0) return;
+    const dur = Math.trunc(Math.max(1, amount / 4));
+    for (let i = 0; i < 4; i++) this.wearOut(i, dur);
+  }
+  /** ItemStack.hurtAndBreak for a piece of armour it wears (unbreaking spares some of the wear) */
+  protected wearOut(slot: number, amount: number) {
+    const ar = this.data.armor as (ItemStack | null)[] | undefined, st = ar?.[slot]; if (!st || amount <= 0) return;
+    const D = this.world.itemData, max = D.get(st.id, 'max_damage') ?? 0; if (max <= 0 || D.has(st.id, 'unbreakable') || !D.get(st.id, 'equippable')) return;
+    // (unbreaking on armour spares a point of wear with a chance of 60 % / (level + 1))
+    const ub = st.ench?.unbreaking ?? 0;
+    if (ub > 0) { let spared = 0; for (let k = 0; k < amount; k++) if (this.rnd.float() < 0.6 / (ub + 1)) spared++; amount -= spared; }
+    if (amount <= 0) return;
+    st.damage = (st.damage ?? 0) + amount;
+    if (st.damage >= max) { ar![slot] = null; this.world.itemBroke?.(this, st.id); }
+  }
   /** LivingEntity.knockback: half of the old motion is kept, the push comes on top, and a mob on the ground hops */
   knockback(power: number, xd: number, zd: number) {
     power *= 1 - (this.def.knockbackResistance ?? 0);
@@ -713,18 +840,31 @@ export class Mob implements PathMob, Target {
     if (!this.baby || this.def.monster) {
       for (const s of w.loot('entities/' + this.def.type, this)) w.spawnItem(this.x, this.y, this.z, s);
       // a guaranteed drop in the other hand (the drowned's nautilus shell)
-      if (this.data.offhand) { w.spawnItem(this.x, this.y, this.z, { id: this.data.offhand, count: 1 }); this.data.offhand = undefined; }
+      if (this.data.offhand) { w.spawnItem(this.x, this.y, this.z, (this.data.offStack as ItemStack | undefined) ?? { id: this.data.offhand, count: 1 }); this.data.offhand = undefined; this.data.offStack = undefined; }
       // Fox.dropAllDeathLoot: whatever is in a fox's mouth always drops
       if (this.def.type === 'fox' && this.hand) { w.spawnItem(this.x, this.y, this.z, { id: this.hand, count: 1 }); this.hand = null; }
-      // Mob.dropCustomDeathLoot: what it carried drops 8.5 % of the time when a player is behind the kill, worn down by a random amount
-      if (this.hand && this.killedByPlayer && !this.data.noHandDrop && this.rnd.float() < 0.085) {
-        const st: ItemStack = { id: this.hand, count: 1 }, max = w.itemData.get(this.hand, 'max_damage') ?? 0;
-        if (this.hand === 'potion' && this.data.potion) st.potion = this.data.potion as string;
-        if (max > 0) { const d = max - this.rnd.int(1 + this.rnd.int(Math.max(max - 3, 1))); if (d > 0) st.damage = d; }
-        w.spawnItem(this.x, this.y, this.z, st); this.hand = null;
+      // Mob.dropCustomDeathLoot: what it carried drops 8.5 % of the time when a player is behind the kill, worn down by a random
+      // amount; what it picked up itself always drops, as it was. The hand, then the armour from the feet up.
+      const drops = this.data.gearDrop as boolean[] | undefined;
+      const dropGear = (slot: number, st: ItemStack | null): boolean => {
+        const kept = !!drops?.[slot];
+        if (!st || !(this.killedByPlayer || kept) || !(this.rnd.float() < (kept ? 2 : 0.085))) return false;
+        const out: ItemStack = { ...st };
+        if (!kept) { const max = w.itemData.get(st.id, 'max_damage') ?? 0; if (max > 0) { const d = max - this.rnd.int(1 + this.rnd.int(Math.max(max - 3, 1))); if (d > 0) out.damage = d; else delete out.damage; } }
+        w.spawnItem(this.x, this.y, this.z, out); return true;
+      };
+      if (this.hand && !this.data.noHandDrop) {
+        const st = this.gearAt(4)!; if (this.hand === 'potion' && this.data.potion) st.potion = this.data.potion as string;
+        if (dropGear(4, st)) { this.hand = null; this.data.handStack = undefined; this.data.handEnch = undefined; }
       }
-      // Mob.getBaseExperienceReward: a little more for every piece of equipment; Zombie: two and a half times as much for a baby
-      if (this.killedByPlayer) w.giveXp(this.xpReward !== undefined ? Math.trunc(this.xpReward * (this.baby ? 2.5 : 1)) + (this.hand ? 1 + this.rnd.int(3) : 0) : 1 + this.rnd.int(3), this.x, this.y, this.z);
+      const ar = this.data.armor as (ItemStack | null)[] | undefined;
+      if (ar) for (let i = 3; i >= 0; i--) if (dropGear(i, ar[i])) ar[i] = null;
+      // Mob.getBaseExperienceReward: a little more for every piece of equipment it keeps; Zombie: two and a half times as much for a baby
+      if (this.killedByPlayer) {
+        let xp = this.xpReward !== undefined ? Math.trunc(this.xpReward * (this.baby ? 2.5 : 1)) + (this.hand ? 1 + this.rnd.int(3) : 0) : 1 + this.rnd.int(3);
+        if (this.xpReward !== undefined && ar) for (let i = 3; i >= 0; i--) if (ar[i] && !drops?.[i]) xp += 1 + this.rnd.int(3);
+        w.giveXp(xp, this.x, this.y, this.z);
+      }
     }
   }
 
@@ -834,7 +974,11 @@ export class Mob implements PathMob, Target {
       // Monster.updateNoActionTime, and Mob.burnUndead for the ones that fear the sun
       const br = this.lightMagic();
       if (br > 0.5) this.noActionTime += 2;
-      if (this.def.sunSensitive && br > 0.5 && this.world.monstersBurn() && this.rnd.float() * 30 < (br - 0.4) * 2 && !this.inWater && !this.world.inRain(this.x, this.y, this.z, this.y + this.height) && this.world.canSeeSky(Math.floor(this.x), Math.floor(this.eyeY), Math.floor(this.z))) this.fireTicks = Math.max(this.fireTicks, 160);
+      if (this.def.sunSensitive && br > 0.5 && this.world.monstersBurn() && this.rnd.float() * 30 < (br - 0.4) * 2 && !this.inWater && !this.world.inRain(this.x, this.y, this.z, this.y + this.height) && this.world.canSeeSky(Math.floor(this.x), Math.floor(this.eyeY), Math.floor(this.z))) {
+        // a helmet takes the sun instead, and wears down
+        if ((this.data.armor as (ItemStack | null)[] | undefined)?.[0]) this.wearOut(0, this.rnd.int(2));
+        else this.fireTicks = Math.max(this.fireTicks, 160);
+      }
     }
     if (this.noJumpDelay > 0) this.noJumpDelay--;
     if (Math.abs(this.vx) < 0.003) this.vx = 0; if (Math.abs(this.vz) < 0.003) this.vz = 0; if (Math.abs(this.vy) < 0.003) this.vy = 0;
@@ -856,6 +1000,7 @@ export class Mob implements PathMob, Target {
     if (this.inLove > 0 && --this.inLove % 10 === 0) this.world.particle('heart', this.x + (Math.random() * 2 - 1) * this.width, this.y + Math.random() * this.height + 0.5, this.z + (Math.random() * 2 - 1) * this.width, this.rnd.gaussian() * 0.02, this.rnd.gaussian() * 0.02, this.rnd.gaussian() * 0.02);
     this.def.aiStep?.(this);
     this.pushEntities();
+    if (this.data.pickUpLoot) this.pickUpLoot();
     // LivingEntity.aiStep: water and rain hurt what is sensitive to them
     if (this.def.waterSensitive && this.alive && (this.inWater || this.world.inRain(this.x, this.y, this.z, this.y + this.height))) this.hurt('drown', 1);
   }

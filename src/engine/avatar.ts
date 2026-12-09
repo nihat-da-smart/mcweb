@@ -3,7 +3,7 @@
 import { trimTexture } from './armor';
 import type { Game } from './game';
 import { lightWord, type DynBatch } from './dynamic';
-import { CULL, EntityBatches, NO_CULL, OV_HURT, OV_NONE, type ModelPart, type Sink } from './geom';
+import { CULL, EntityBatches, NO_CULL, OV_HURT, OV_NONE, GLINT, GLINT_ARMOR, GLINT_STRENGTH, glintMatrix, type ModelPart, type Sink } from './geom';
 import { Pose } from './pose';
 import { LegacyRandom } from '../gen/random';
 import { parrotPose, parrotTexture } from './mobanim';
@@ -212,6 +212,8 @@ export class Avatar {
       // the trim over the layers (RenderTypes.armorTrim)
       const tt = trimTexture(g, st, asset, type);
       if (tt) { s.batch = out.get(tt, NO_CULL, OV_NONE); s.light = lw; s.r = s.g = s.b = s.a = 1; ar.render(P, s); }
+      // ItemStack.hasFoil: the shimmer over it (armorCutoutNoCullGlint, or trimmedArmorGlint over a trim)
+      if (g.hand.foil(st.id, st)) this.armorGlint(ar, P, s, out, lw);
     }
     // WingsLayer: the wings of what is worn on the chest (EquipmentClientInfo.LayerType.WINGS), a little behind the back
     const chest = sv.inv.items[38], ceq = chest ? g.itemData.get(chest.id, 'equippable') : null;
@@ -229,6 +231,7 @@ export class Avatar {
           s.batch = out.get('equipment/wings/' + l.texture, NO_CULL, OV_NONE); s.light = lw; s.r = ((c >> 16) & 255) / 255; s.g = ((c >> 8) & 255) / 255; s.b = (c & 255) / 255; s.a = 1;
           wr.render(P, s);
         }
+        if (g.hand.foil(chest.id, chest)) this.armorGlint(wr, P, s, out, lw);
         P.pop();
       }
     }
@@ -292,6 +295,13 @@ export class Avatar {
       s.batch = out.get('trident/trident_riptide', CULL, OV_NONE); s.light = lw; s.r = s.g = s.b = s.a = 1;
       sr.render(P, s);
     }
+  }
+  /** RenderTypes.armorEntityGlint: the shimmer of enchanted armour over its model (ARMOR_ENTITY_GLINT_TEXTURING, scale 0.16) */
+  private armorGlint(model: ModelPart, P: Pose, s: Sink, out: EntityBatches, lw: number) {
+    const flat = s.flat;
+    s.batch = out.get(GLINT_ARMOR, GLINT); s.light = lw; s.r = s.g = s.b = GLINT_STRENGTH; s.a = 1; s.flat = true; s.uvm = glintMatrix(0.16, performance.now());
+    model.render(P, s);
+    s.uvm = null; s.flat = flat;
   }
   /** HumanoidModel.setupSwimAnimation; `swingArm` is 0 right, 1 left, -1 none */
   private swimAnim(head: ModelPart, ra: ModelPart, la: ModelPart, rl: ModelPart, ll: ModelPart, pos: number, swim: number, swingArm: number, using: boolean) {

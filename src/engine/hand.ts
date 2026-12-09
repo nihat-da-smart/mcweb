@@ -10,7 +10,7 @@ import { DIRS } from '../shared/stateinfo';
 import type { ItemData } from '../shared/itemdata';
 import type { Mat } from './gl';
 import { Pose, L0, L1 } from './pose';
-import { EntityBatches } from './geom';
+import { EntityBatches, GLINT, GLINT_ITEM, GLINT_STRENGTH, glintMatrix } from './geom';
 import { stackTint, tintSig, patterned, type TintStack } from '../game/itemtint';
 import { firstPersonAttack, firstPersonUse } from './spearanim';
 
@@ -231,8 +231,30 @@ export class Hand {
     this.geo.set(key, g); return g;
   }
 
-  private emit(out: DynBatch, quads: GQuad[], view: Mat, light: number) {
+  /** ItemStack.hasFoil: what the item's data says, or else whether it is enchanted */
+  foil(id: string, st: TintStack | null | undefined): boolean {
+    const o = this.data.get(id, 'enchantment_glint_override');
+    if (o !== undefined) return !!o;
+    const e = (st as { ench?: Record<string, number> } | null | undefined)?.ench; return !!e && Object.keys(e).length > 0;
+  }
+  /**
+   * ItemRenderer.getFoilRenderType: the shimmer over a part of an item, as RenderTypes.glint over the atlas (scale 8) or
+   * entityGlint over a special model's own texture (scale 0.5)
+   */
+  private glint(entityOut: EntityBatches | null, quads: GQuad[], special: boolean, view: Mat, light: number) {
+    if (entityOut) this.emit(entityOut.get(GLINT_ITEM, GLINT), quads, view, light, glintMatrix(special ? 0.5 : 8, performance.now()));
+  }
+  private emit(out: DynBatch, quads: GQuad[], view: Mat, light: number, uvm: number[] | null = null) {
     const m = this.pose.m;
+    // the shimmer: no shading, just its strength (the glint shader's GlintAlpha)
+    if (uvm) {
+      const c = Math.round(GLINT_STRENGTH * 255), color = ((255 << 24) | (c << 16) | (c << 8) | c) >>> 0;
+      for (const q of quads) for (const k of [0, 1, 2, 0, 2, 3]) {
+        const x = q.p[k * 3], y = q.p[k * 3 + 1], z = q.p[k * 3 + 2], u = q.uv[k * 2], v = q.uv[k * 2 + 1];
+        out.vert(m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14], uvm[0] * u + uvm[1] * v + uvm[2], uvm[3] * u + uvm[4] * v + uvm[5], color, light);
+      }
+      return;
+    }
     for (const q of quads) {
       // normal in world space: the pose works in view space, the lights are fixed in the world
       const nv = this.pose.normal(q.n[0], q.n[1], q.n[2]);
@@ -259,10 +281,11 @@ export class Hand {
    */
   emitHeld(P: Pose, out: DynBatch, entityOut: EntityBatches | null, id: string, left: boolean, light: number, variant = -1, st: TintStack | null = null) {
     const keep = this.pose; this.pose = P;
-    const lw = lightWord(light);
+    const lw = lightWord(light), foil = this.foil(id, st);
     for (const part of this.parts(id, variant, -1, st)) {
       P.push(); this.applyDisplay(left ? part.tpl : part.tp, left, P); P.translate(-0.5, -0.5, -0.5); if (part.shift) P.translate(part.shift[0], part.shift[1], part.shift[2]);
       if (!part.tex) this.emit(out, part.quads, IDENTITY, lw); else if (entityOut) this.emit(entityOut.get(part.tex, part.mode ?? 0), part.quads, IDENTITY, lw);
+      if (foil && (!part.tex || entityOut)) this.glint(entityOut, part.quads, !!part.tex, IDENTITY, lw);
       P.pop();
     }
     this.pose = keep;
@@ -284,10 +307,17 @@ export class Hand {
    * ticks including the partial tick, `copies` how many models the stack shows.
    */
   emitDropped(out: DynBatch, id: string, copies: number, x: number, y: number, z: number, age: number, bobOffs: number, light: number, entityOut: EntityBatches | null = null, st: TintStack | null = null) {
-    const P = this.pose, lw = lightWord(light), [minY, depth] = this.groundBounds(id), parts = this.parts(id, -2, -1, st);
+    const P = this.pose, lw = lightWord(light), [minY, depth] = this.groundBounds(id), parts = this.parts(id, -2, -1, st), foil = this.foil(id, st);
     P.reset(); P.translate(x, y + Math.sin(age / 10 + bobOffs) * 0.1 + 0.1 - minY + 0.0625, z);
     P.rotate(1, ((age / 20 + bobOffs) * 180) / Math.PI);
-    const draw = () => { for (const part of parts) { P.push(); this.applyDisplay(part.gnd); P.translate(-0.5, -0.5, -0.5); if (part.shift) P.translate(part.shift[0], part.shift[1], part.shift[2]); if (!part.tex) this.emit(out, part.quads, IDENTITY, lw); else if (entityOut) this.emit(entityOut.get(part.tex, part.mode ?? 0), part.quads, IDENTITY, lw); P.pop(); } };
+    const draw = () => {
+      for (const part of parts) {
+        P.push(); this.applyDisplay(part.gnd); P.translate(-0.5, -0.5, -0.5); if (part.shift) P.translate(part.shift[0], part.shift[1], part.shift[2]);
+        if (!part.tex) this.emit(out, part.quads, IDENTITY, lw); else if (entityOut) this.emit(entityOut.get(part.tex, part.mode ?? 0), part.quads, IDENTITY, lw);
+        if (foil && (!part.tex || entityOut)) this.glint(entityOut, part.quads, !!part.tex, IDENTITY, lw);
+        P.pop();
+      }
+    };
     // the extra copies sit at offsets that only depend on the item
     let seed = 0; for (let i = 0; i < id.length; i++) seed = (Math.imul(seed, 31) + id.charCodeAt(i)) | 0;
     const rnd = () => { seed = (Math.imul(seed, 1103515245) + 12345) | 0; return ((seed >>> 8) & 0xffff) / 65536; };
@@ -303,10 +333,11 @@ export class Hand {
   /** ItemFrameRenderer: an item in its FIXED transform drawn into a pose (`head`: the HEAD transform, CustomHeadLayer) */
   emitFixed(P: Pose, out: DynBatch, entityOut: EntityBatches | null, id: string, light: number, st: TintStack | null = null, head = false) {
     const keep = this.pose; this.pose = P;
-    const lw = lightWord(light);
+    const lw = lightWord(light), foil = this.foil(id, st);
     for (const part of this.parts(id, -2, -1, st)) {
       P.push(); this.applyDisplay((head ? part.head : part.fixed) ?? null, false, P); P.translate(-0.5, -0.5, -0.5); if (part.shift) P.translate(part.shift[0], part.shift[1], part.shift[2]);
       if (!part.tex) this.emit(out, part.quads, IDENTITY, lw); else if (entityOut) this.emit(entityOut.get(part.tex, part.mode ?? 0), part.quads, IDENTITY, lw);
+      if (foil && (!part.tex || entityOut)) this.glint(entityOut, part.quads, !!part.tex, IDENTITY, lw);
       P.pop();
     }
     this.pose = keep;
@@ -495,11 +526,11 @@ export class Hand {
       P.rotate(2, m * xz * -20); P.rotate(0, xz * -80); P.rotate(1, m * -45);
       if (look !== -1 && attack < 0.001 && hand === 0) { P.translate(m * -0.641864, 0, 0); P.rotate(1, m * 10); }
     }
-    this.emitArmItem(hand, st.id, variant, view, lw);
+    this.emitArmItem(hand, st.id, variant, view, lw, st as TintStack);
   }
   /** the item of an arm in its display transform for the hand that holds it */
   private emitArmItem(hand: number, id: string, variant: number, view: Mat, lw: number, st: TintStack | null = null) {
-    const P = this.pose;
+    const P = this.pose, foil = this.foil(id, st);
     for (const part of this.parts(id, variant, -1, st)) {
       P.push();
       // ItemTransform.apply, then the layer's local transformation
@@ -507,6 +538,7 @@ export class Hand {
       P.translate(-0.5, -0.5, -0.5);
       if (part.shift) P.translate(part.shift[0], part.shift[1], part.shift[2]);
       this.emit(part.tex ? this.entity.get(part.tex, part.mode ?? 0) : this.items, part.quads, view, lw);
+      if (foil) this.glint(this.entity, part.quads, !!part.tex, view, lw);
       P.pop();
     }
   }

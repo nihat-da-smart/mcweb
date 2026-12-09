@@ -283,8 +283,9 @@ export function netherMobs(base: Record<string, MobDef>, slimeDef: MobDef, h: Ne
       speed: f(0.23), attackDamage: 5, drownsInto: undefined, create: (w, d) => new ZombifiedPiglin(w, d),
       sounds: { ...sounds('zombified_piglin'), step: 'entity.zombie.step' },
       sound: (m, kind) => (kind === 'ambient' && (m as ZombifiedPiglin).angry ? 'entity.zombified_piglin.angry' : `entity.zombified_piglin.${kind}`),
-      // ZombifiedPiglin.populateDefaultEquipmentSlots: a golden sword, one time in twenty a golden spear
-      equip: (m) => { m.hand = m.rnd.int(20) === 0 ? 'golden_spear' : 'golden_sword'; },
+      // Zombie.finalizeSpawn (whether it picks up loot), then ZombifiedPiglin.populateDefaultEquipmentSlots: a golden sword, one
+      // time in twenty a golden spear, and no armour; its enchantments
+      equip: (m) => { if (m.rnd.float() < 0.55 * m.specialMultiplier()) m.data.pickUpLoot = true; m.hand = m.rnd.int(20) === 0 ? 'golden_spear' : 'golden_sword'; m.enchantEquipment(); },
       onHit: undefined,
       // checkZombifiedPiglinSpawnRules: not on nether wart blocks
       spawnRule: (c) => c.block(0, -1, 0) !== 'nether_wart_block',
@@ -330,8 +331,9 @@ export function netherMobs(base: Record<string, MobDef>, slimeDef: MobDef, h: Ne
     wither_skeleton: {
       ...skeleton, freezesInto: undefined, type: 'wither_skeleton', family: 'skeleton', fireImmune: true, immuneTo: ['wither'], width: 0.7, height: 2.4, eye: 2.1, babyWidth: 0.7, babyHeight: 2.4, babyEye: 2.1,
       ridingOffset: 0.875, attackDamage: 4, shadow: 0.5, sounds: sounds('wither_skeleton'),
-      // WitherSkeleton.populateDefaultEquipmentSlots: a stone sword
-      equip: (m) => { m.hand = 'stone_sword'; },
+      // WitherSkeleton.populateDefaultEquipmentSlots: a stone sword (and no armour); then AbstractSkeleton.finalizeSpawn: its
+      // enchantments and whether it picks up loot
+      equip: (m) => { m.hand = 'stone_sword'; m.enchantEquipment(); if (m.rnd.float() < 0.55 * m.specialMultiplier()) m.data.pickUpLoot = true; },
       // WitherSkeleton.doHurtTarget: ten seconds of wither
       onHit: (m, t) => m.world.giveEffect(t, { id: 'wither', dur: 200, amp: 0 }),
       spawnRule: undefined,

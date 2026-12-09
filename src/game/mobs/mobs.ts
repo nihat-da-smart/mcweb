@@ -166,10 +166,27 @@ export class Mobs {
       inRain: (x, y, z, top) => g.weather.inRain(x, y, z, top),
       // Level.isBrightOutside: fifteen minus the darkening of the sky (night and weather) is at least eleven
       brightOutside: () => Math.trunc(15 - (g.env.get('gameplay/sky_light_level', 1) as number)) < 4,
-      difficulty: () => {
-        // DifficultyInstance.calculateDifficulty for Normal, without the time a chunk has been lived in
-        const gs = Math.min(Math.max((g.gameTime - 72000) / 1440000, 0), 1) * 0.25, moon = MOON_BRIGHTNESS[Math.max(0, MOON_PHASES.indexOf(g.env.get('visual/moon_phase', 1)))];
-        return 2 * (0.75 + gs + Math.min(Math.max(moon * 0.25, 0), gs));
+      difficulty: (x, z) => {
+        // DifficultyInstance.calculateDifficulty for Normal: the age of the world, the time players have spent in the chunk, the moon
+        const f = Math.fround, gs = f(Math.min(Math.max(f((g.gameTime - 72000) / 1440000), 0), 1) * 0.25), moon = MOON_BRIGHTNESS[Math.max(0, MOON_PHASES.indexOf(g.env.get('visual/moon_phase', 1)))];
+        const c = x !== undefined && z !== undefined ? g.world.get(Math.floor(x) >> 4, Math.floor(z) >> 4) : null;
+        const local = f(f(Math.min(Math.max(f((c?.inhabited ?? 0) / 3600000), 0), 1) * 0.75) + Math.min(Math.max(f(moon * 0.25), 0), gs));
+        return f(2 * f(f(0.75 + gs) + local));
+      },
+      // VanillaEnchantmentProviders.MOB_SPAWN_EQUIPMENT: by_cost_with_difficulty over #on_mob_spawn_equipment, a cost of 5 to 5 + 17 x the difficulty
+      enchantSpawn: (m, st, special) => {
+        const e = sv().ench, r = { nextInt: (n: number) => m.rnd.int(n), nextFloat: () => m.rnd.float() };
+        const cost = 5 + m.rnd.int(Math.trunc(special * 17) + 1);
+        e.enchantItem(r, st, cost, e.source('#on_mob_spawn_equipment'));
+      },
+      itemBroke: (m, id) => {
+        // LivingEntity.breakItem: the sound and the bits of the item
+        g.sounds.play(g.itemData.get(id, 'break_sound') ?? 'entity.item.break', 0.8, 0.8 + Math.random() * 0.4, [m.x, m.y, m.z]);
+        const R = Math.random, yr = (-m.yRot * Math.PI) / 180, cy = Math.cos(yr), sy = Math.sin(yr);
+        for (let i = 0; i < 5; i++) {
+          const dx = (R() - 0.5) * 0.1, dy = R() * 0.1 + 0.1, qx = (R() - 0.5) * 0.3, qy = -R() * 0.6 - 0.3, qz = 0.6;
+          g.effects.item(id, m.x + qx * cy + qz * sy, m.eyeY + qy, m.z + qz * cy - qx * sy, dx * cy, dy + 0.05, -dx * sy);
+        }
       },
       ignitePlayer: (seconds) => { const v = sv(); if (!v.invulnerable) v.fireTicks = Math.max(v.fireTicks, seconds * 20); },
       dragonFight: () => (g.dim === END ? g.endFight : null), endCrystals: () => g.endFight.list,
@@ -332,6 +349,8 @@ export class Mobs {
     const n = this.make(def); n.setPos(mob.x, mob.y, mob.z); n.yRot = n.yRotO = mob.yRot; n.yBodyRot = n.yBodyRotO = mob.yBodyRot; n.yHeadRot = n.yHeadRotO = mob.yHeadRot; n.xRot = mob.xRot;
     n.age = mob.age; n.hand = mob.hand; n.vx = mob.vx; n.vy = mob.vy; n.vz = mob.vz; n.fireTicks = mob.fireTicks;
     if (mob.data.persistent) n.data.persistent = true;
+    // (ConversionType.SINGLE: the equipment and what may drop of it, whether it picks up loot, its name)
+    for (const k of ['armor', 'gearDrop', 'handStack', 'handEnch', 'offhand', 'offStack', 'pickUpLoot', 'customName']) if (mob.data[k] !== undefined) n.data[k] = JSON.parse(JSON.stringify(mob.data[k]));
     mob.removed = true; this.list.push(n);
     if (sound) this.world.sound(sound, mob.x, mob.y, mob.z, 2, (Math.random() - Math.random()) * 0.2 + 1);
     return n;
@@ -834,6 +853,7 @@ export class Mobs {
       }
       this.emitters = this.emitters.filter((e) => e.life < 3);
     }
+    this.tickInhabited();
     this.naturalSpawn();
     this.phantomSpawner();
   }
@@ -862,6 +882,20 @@ export class Mobs {
   /** MobCategory.getMaxInstancesPerChunk: one player's share of the world (17 x 17 chunks) holds this many */
   private static CAPS: Record<string, number> = { monster: 70, creature: 10, ambient: 15, axolotls: 5, underground_water_creature: 5, water_creature: 5, water_ambient: 20 };
   private counts: Record<string, number> = {};
+  /**
+   * ServerChunkCache.tickSpawningChunk: LevelChunk.incrementInhabitedTime for the chunks within 128 blocks of the player
+   * (their regional difficulty rises with it); kept with the chunk, saved now and then
+   */
+  private tickInhabited() {
+    const g = this.game, w = g.world, p = g.player; if (g.survival.spectator) return;
+    const pcx = Math.floor(p.x / 16), pcz = Math.floor(p.z / 16);
+    for (let dz = -8; dz <= 8; dz++) for (let dx = -8; dx <= 8; dx++) {
+      const cx = pcx + dx, cz = pcz + dz, ex = cx * 16 + 8 - p.x, ez = cz * 16 + 8 - p.z;
+      if (ex * ex + ez * ez >= 16384) continue;
+      const c = w.get(cx, cz); if (!c || !c.live) continue;
+      if (++c.inhabited % 6000 === 0) c.unsaved = true;
+    }
+  }
   private naturalSpawn() {
     const g = this.game, w = g.world, p = g.player, pcx = Math.floor(p.x / 16), pcz = Math.floor(p.z / 16), counts = this.counts;
     // game rule spawn_mobs; a spectator does not count as a player mobs spawn around

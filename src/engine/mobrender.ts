@@ -8,7 +8,7 @@ import type { ItemStack } from '../game/items';
 import type { Arrow, Bullet } from '../game/projectiles';
 import type { Cart, Carts } from '../game/carts';
 import { lightWord } from './dynamic';
-import { ModelSet, ModelPart, EntityBatches, CULL, NO_CULL, DECAL, SHADOW, SWIRL, OV_NONE, OV_HURT, OV_WHITE, Sink } from './geom';
+import { ModelSet, ModelPart, EntityBatches, CULL, NO_CULL, DECAL, SHADOW, SWIRL, OV_NONE, OV_HURT, OV_WHITE, Sink, GLINT, GLINT_ARMOR, GLINT_STRENGTH, glintMatrix } from './geom';
 import { F, StateInfo } from '../shared/stateinfo';
 import { Pose, diffuse } from './pose';
 import { DYE } from './special';
@@ -67,7 +67,9 @@ const tropicalLarge = (m: Mob) => (TROPICAL_PATTERNS.find((q) => q[0] === m.data
 export class MobRenderer {
   private pose = new Pose(); private sink: Sink = { batch: null as any, r: 1, g: 1, b: 1, a: 1, light: 0 };
   /** ItemInHandLayer: draws an item in the pose of a hand (set by the game, which owns the item models); `variant` is the look of an item in use */
-  held: ((P: Pose, id: string, left: boolean, light: number, variant: number) => void) | null = null;
+  held: ((P: Pose, id: string, left: boolean, light: number, variant: number, st?: ItemStack | null) => void) | null = null;
+  /** ItemStack.hasFoil: a stack shows the glint, set by the game */
+  foil: ((st: ItemStack) => boolean) | null = null;
   /** an item stack in its HEAD transform (CustomHeadLayer) */
   headItem: ((P: Pose, st: ItemStack, light: number) => void) | null = null;
   /** draws a block model into a pose (the enderman's carried block), set by the game */
@@ -463,8 +465,9 @@ export class MobRenderer {
         arm.transform(P);
         if (thin) arm.x -= 1;
         P.rotate(0, -90); P.rotate(1, 180); P.translate(1 / 16, 2 / 16, -10 / 16);
-        // a crossbow being drawn shows its pull, a loaded one its bolt
-        this.held(P, m.hand, false, light, m.useTicks >= 0 ? this.usingVariant(m.hand, m.useTicks) : m.hand === 'crossbow' && m.data.charged ? -3 : -1);
+        // a crossbow being drawn shows its pull, a loaded one its bolt (an enchanted one its glint)
+        const hst = (m.data.handStack as ItemStack | undefined) ?? (m.data.handEnch ? { id: m.hand, count: 1, ench: m.data.handEnch } : null);
+        this.held(P, m.hand, false, light, m.useTicks >= 0 ? this.usingVariant(m.hand, m.useTicks) : m.hand === 'crossbow' && m.data.charged ? -3 : -1, hst);
         P.pop();
       }
     }
@@ -482,7 +485,7 @@ export class MobRenderer {
         const st = armor[i], lay = base + '#' + slot, type = m.baby ? 'humanoid_baby' : kind; if (!st || !M.has(lay)) continue;
         const root = M.get(lay); this.anim(root, m, partial, headYaw, headPitch);
         for (const l of this.equipLayers(st.id, type)) {
-          const c = l.dyeable ? l.dye ?? 0xa06540 : 0xffffff;
+          const c = l.dyeable ? (st as ItemStack).color ?? l.dye ?? 0xa06540 : 0xffffff;
           s.batch = out.get('equipment/' + type + '/' + l.texture, NO_CULL, OV_NONE); s.light = lightWord(light); s.a = 1; s.flat = false;
           s.r = ((c >> 16) & 255) / 255; s.g = ((c >> 8) & 255) / 255; s.b = (c & 255) / 255;
           root.render(P, s);
@@ -490,6 +493,11 @@ export class MobRenderer {
         // the trim over the layers (EquipmentLayerRenderer)
         const tt = this.trimOf?.(st as ItemStack, type);
         if (tt) { s.batch = out.get(tt, NO_CULL, OV_NONE); s.light = lightWord(light); s.a = 1; s.flat = false; s.r = s.g = s.b = 1; root.render(P, s); }
+        // and the shimmer of enchanted armour (RenderTypes.armorEntityGlint)
+        if (this.foil?.(st as ItemStack)) {
+          s.batch = out.get(GLINT_ARMOR, GLINT); s.light = lightWord(light); s.a = 1; s.flat = true; s.r = s.g = s.b = GLINT_STRENGTH; s.uvm = glintMatrix(0.16, performance.now());
+          root.render(P, s); s.uvm = null; s.flat = false;
+        }
       }
     }
     // WitchItemLayer: a potion she drinks is held at her nose, anything else lies on her crossed arms

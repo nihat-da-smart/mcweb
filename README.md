@@ -563,18 +563,26 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   and the bee that stung dies within a minute. Silk touch (or creative) keeps the bees and honey in the item, shown in
   its tooltip. Bees breed with flowers; a wither rose withers them and an open eyeblossom poisons them. Their buzz rises
   with their speed
+- the regional difficulty, as the game reckons it on Normal: it rises with the age of the world, the time you spend near
+  a place (kept with each chunk) and the moon. By it, zombies, husks, zombie villagers, skeletons, strays, bogged and
+  parched now and then spawn in armour (leather, copper, gold, chainmail, iron, now and then diamond), their gear may be
+  enchanted, and many of them pick up what lies near them when it is better than what they have: armour, weapons (a
+  skeleton prefers a bow), or anything for an empty hand. What a mob picked up always drops when it dies; its own gear
+  drops now and then when you killed it. A helmet keeps the sun off a zombie or skeleton (and wears down), armour wears
+  down under blows and breaks, and an enchanted weapon hits harder (sharpness) or sets alight (fire aspect)
+- enchanted items shimmer in the world as they do in the inventory: in the hand, on the ground, in item frames, and on
+  the armour and elytra the player and mobs wear
 
 ## Not there yet
 
 - the other mobs: skeleton and zombie horses, camels, dolphins, axolotls, goats, pandas, frogs, turtles
   and the rest of the animals, the illusioner. Where the game would spawn one of those, nothing appears
-- the rest of combat: zombies and skeletons do not wear armour and zombies with a spear do not charge
+- the rest of combat: zombies with a spear do not charge
 - woodland mansions. Mobs that ride mobs (strider and chicken jockeys, baby
   piglins on hoglins)
 - crafters, sculk sensors, command block and spawner minecarts, the experimental minecart
   movement. Dispensers do not shoot fire charges or place boats yet (those items drop out instead)
-- the cartography table, maps. Pointed dripstone does not drip, grow or fall. Armour stands, maps in item frames.
-  Enchanted items and armour do not shimmer in the world (only their icons do)
+- the cartography table, maps. Pointed dripstone does not drip, grow or fall. Armour stands, maps in item frames
 - decorated pot contents
 - command suggestions while typing, the menu of a spectator, advancements, statistics, the other option
   screens (sounds, language, resource packs and so on)

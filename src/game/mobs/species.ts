@@ -178,8 +178,14 @@ function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
         const d = m.world.difficulty(); if (m.hand || m.fireTicks <= 0 || !(m.rnd.float() < d * 0.3)) return;
         if (t.isPlayer) m.world.ignitePlayer(2 * Math.trunc(d)); else (t as Mob).fireTicks = Math.max((t as Mob).fireTicks, 2 * Math.trunc(d) * 20);
       },
-      // Zombie.populateDefaultEquipmentSlots: one in a hundred carries a weapon (Normal difficulty)
-      equip: (m) => { if (m.rnd.float() < 0.01) { const r = m.rnd.int(6); m.hand = r === 0 ? 'iron_sword' : r === 1 ? 'iron_spear' : 'iron_shovel'; } },
+      // Zombie.finalizeSpawn: whether it picks up loot, by the regional difficulty; then the armour (Mob.populateDefaultEquipmentSlots),
+      // one in a hundred carries a weapon (Normal difficulty), and the enchantments (populateDefaultEquipmentEnchantments)
+      equip: (m) => {
+        if (m.rnd.float() < 0.55 * m.specialMultiplier()) m.data.pickUpLoot = true;
+        m.populateArmor();
+        if (m.rnd.float() < 0.01) { const r = m.rnd.int(6); m.hand = r === 0 ? 'iron_sword' : r === 1 ? 'iron_spear' : 'iron_shovel'; }
+        m.enchantEquipment();
+      },
       goals: (m) => {
         m.goals.add(3, new ZombieAttackGoal(m, 1.0, false)); m.goals.add(7, new WaterAvoidingRandomStrollGoal(m, 1.0)); m.goals.add(8, new LookAtPlayerGoal(m, 8)); m.goals.add(8, new RandomLookAroundGoal(m));
         // the other zombies around join a fight
@@ -192,8 +198,10 @@ function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
     skeleton: {
       type: 'skeleton', shadow: 0.5, ridingOffset: 0.7, width: 0.6, height: 1.99, eye: 1.74, babyWidth: 0.6, babyHeight: 1.99, babyEye: 1.74, maxHealth: 20, speed: 0.25, monster: true, attackDamage: 2, freezesInto: 'stray',
       sunSensitive: true, xp: 5, ambientInterval: 80, humanoid: true, sounds: sounds('skeleton'), food: '',
-      // AbstractSkeleton.populateDefaultEquipmentSlots
-      equip: (m) => { m.hand = 'bow'; },
+      // AbstractSkeleton.finalizeSpawn: the armour and a bow (populateDefaultEquipmentSlots), their enchantments, and whether it
+      // picks up loot, by the regional difficulty; a bow is the weapon it prefers
+      equip: (m) => { m.populateArmor(); m.hand = 'bow'; m.enchantEquipment(); if (m.rnd.float() < 0.55 * m.specialMultiplier()) m.data.pickUpLoot = true; },
+      preferredWeapons: 'skeleton_preferred_weapons',
       goals: (m) => {
         m.goals.add(2, new RestrictSunGoal(m)); m.goals.add(3, new FleeSunGoal(m, 1.0)); m.goals.add(3, new AvoidEntityGoal(m, { mob: (o) => o.def.type === 'wolf' }, 6, 1.0, 1.2));
         // reassessWeaponGoal: the bow goal while it holds a bow (40 ticks between shots below Hard), fists otherwise

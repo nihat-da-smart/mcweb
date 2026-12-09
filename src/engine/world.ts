@@ -25,6 +25,8 @@ export class Chunk {
   gen: { bes: any[]; ents: any[] } | null = null;
   /** post-processing has run: the chunk takes part in the simulation */
   live = false;
+  /** LevelChunk.inhabitedTime: the ticks a player has spent near the chunk (regional difficulty) */
+  inhabited = 0;
   /** live chunks among this one and its eight neighbours; a chunk is meshed when all nine are (their post-processing can still change it) */
   liveN = 0; meshT = 0;
   /** place in the order of new meshes (see World.remesh) */
@@ -374,6 +376,7 @@ export class World {
     if (!s) { this.store.keys.delete(this.store.prefix + c.cx + ',' + c.cz); return; }
     c.blocks = rleDecode(s.rle, VOL); c.rt = null; c.biomes = s.biomes; c.wsWG = s.wsWG; c.ofWG = s.ofWG; c.stage = 1; this.stats.loaded++;
     c.post = s.post ? Array.from(s.post) : []; c.gticks = s.gticks ? Array.from(s.gticks) : []; c.saved = s.ticks ?? null; c.lightMarks = null; c.gen = s.gen ?? null;
+    c.inhabited = s.inhabited ?? 0;
     this.setLive(c, !!s.live);
     if (s.stage === 2) this.setDecorated(c);
     this.cacheKey = -1;
@@ -512,6 +515,7 @@ export class World {
   /** what is written to the store for a chunk */
   private packChunk(c: Chunk): { cx: number; cz: number; data: SavedChunk } {
     const data: SavedChunk = { stage: c.stage, rle: rleEncode(c.blocks!), biomes: c.biomes!, wsWG: c.wsWG!, ofWG: c.ofWG!, live: c.live };
+    if (c.inhabited) data.inhabited = c.inhabited;
     if (c.live) { const t = this.packTicks(c); if (t && t.length) data.ticks = t; }
     else { if (c.post.length) data.post = Int32Array.from(c.post); if (c.gticks.length) data.gticks = Int32Array.from(c.gticks); if (c.gen) data.gen = c.gen; }
     const extra = this.packExtra(c); if (extra) data.extra = extra;

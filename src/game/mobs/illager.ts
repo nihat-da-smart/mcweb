@@ -170,8 +170,6 @@ export class Vindicator extends Raider {
     this.hand = 'iron_axe'; this.data.handEnch = undefined;
     const r = this.raid; if (r && this.rnd.float() <= r.enchantOdds()) this.data.handEnch = { sharpness: wave > 5 ? 2 : 1 };
   }
-  /** sharpness on the raid axe (half a point more for each level beyond the first) */
-  attackDamage(): number { const s = this.data.handEnch?.sharpness ?? 0; return super.attackDamage() + (s > 0 ? 0.5 * s + 0.5 : 0); }
 }
 
 // ---------------- the evoker and its spells (SpellcasterIllager)

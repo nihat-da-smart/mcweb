@@ -1,6 +1,6 @@
 // WebGL2 renderer: terrain (solid/cutout + translucent), sky (disc, sunrise, sun, moon, stars), fog, block outline.
 import { aabbVisible, frustumPlanes, mul, perspective, program, rotX, rotY, rotZ, scale, translate, uniforms, viewRot, Mat, ident } from './gl';
-import { EntityBatch, CULL, DECAL, SHADOW, SWIRL, PARTICLE, END_PORTAL, END_GATEWAY, RAYS, SEE_THROUGH, NAME, OV_HURT, OV_WHITE } from './geom';
+import { EntityBatch, CULL, DECAL, SHADOW, SWIRL, PARTICLE, END_PORTAL, END_GATEWAY, RAYS, SEE_THROUGH, NAME, GLINT, OV_HURT, OV_WHITE } from './geom';
 import type { Chunk, MeshSink } from './world';
 import { Atlas } from './atlas';
 import type { AssetsJson } from '../shared/models';
@@ -178,6 +178,8 @@ export class Renderer implements MeshSink {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   }
   private entityTex = new Map<string, WebGLTexture | null>();
+  /** the fog colour of the frame (the glint draws with black fog and puts this back) */
+  private fogRGB: number[] = [0, 0, 0];
   /** textures/entity/<name>.png, loaded on first use (null until it has arrived) */
   /** images the game already holds, drawn under a name that starts with @ (the sheets of the font, for text in the world) */
   private provided = new Map<string, TexImageSource>();
@@ -215,6 +217,8 @@ export class Renderer implements MeshSink {
   private repeatTex = new Map<string, WebGLTexture | null>();
   private repeatTexture(name: string): WebGLTexture | null {
     const t = this.repeatTex.get(name); if (t !== undefined) return t;
+    // (a name that starts with % is an image of the game's own, beside the page: the glint)
+    const src = name[0] === '%' ? name.slice(1) + '.png' : 'entity/' + name + '.png';
     this.repeatTex.set(name, null);
     const img = new Image();
     img.onload = () => {
@@ -226,7 +230,7 @@ export class Renderer implements MeshSink {
       gl.bindTexture(gl.TEXTURE_2D, this.atlas.tex);
       this.repeatTex.set(name, tex);
     };
-    img.src = 'entity/' + name + '.png';
+    img.src = src;
     return null;
   }
   /** one white texel, for geometry that has only colour (lightning) */
@@ -242,12 +246,12 @@ export class Renderer implements MeshSink {
   /** entity models: cutout passes first, then the decals (banner patterns) blended over the same geometry */
   private drawEntities(list: EntityBatch[] | null | undefined) {
     if (!list || !list.length) return;
-    const gl = this.gl; let any = false, decal = false, shadow = false, overlay = 0, noDepth = false;
+    const gl = this.gl; let any = false, decal = false, shadow = false, overlay = 0, noDepth = false, glint = false;
     for (const b of list) {
       if (!b.batch.count || b.mode === END_PORTAL || b.mode === END_GATEWAY) continue;
       // a texture key 'a|b' is drawn with b as the dissolve mask; '~a' is a texture that repeats (the crystal beam)
       const bar = b.tex.indexOf('|'), name = bar >= 0 ? b.tex.slice(0, bar) : b.tex;
-      const tex = b.mode === RAYS ? this.whiteTexture() : b.mode === SWIRL || name[0] === '~' ? this.repeatTexture(name.replace('~', '')) : this.entityTexture(name); if (!tex) continue;
+      const tex = b.mode === RAYS ? this.whiteTexture() : b.mode === SWIRL || b.mode === GLINT || name[0] === '~' ? this.repeatTexture(name.replace('~', '')) : this.entityTexture(name); if (!tex) continue;
       const mask = bar >= 0 ? this.entityTexture(b.tex.slice(bar + 1)) : null; if (bar >= 0 && !mask) continue;
       if (!any) { any = true; gl.uniform1f(this.tu.uCutout, 0.1); gl.uniform3f(this.tu.uOffset, 0, 0, 0); gl.activeTexture(gl.TEXTURE0); }
       if (b.mode >= DECAL && !decal) { decal = true; gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); }
@@ -268,6 +272,15 @@ export class Renderer implements MeshSink {
       }
       // RenderTypes.dragonRays: the colour itself, added (no texture, no light map)
       if (b.mode === RAYS) { gl.blendFunc(gl.SRC_ALPHA, gl.ONE); gl.uniform1f(this.tu.uCutout, 0); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, tex); gl.activeTexture(gl.TEXTURE0); }
+      // the glint: the colour times itself added (GLINT_TRANSPARENCY), no light map, and fog that fades it out
+      if (b.mode === GLINT && !glint) {
+        // (EQUAL_DEPTH_TEST: only where the item itself was drawn, not through the holes of its texture)
+        glint = true; gl.blendFuncSeparate(gl.SRC_COLOR, gl.ONE, gl.ZERO, gl.ONE); gl.uniform1f(this.tu.uCutout, 0.1); gl.depthMask(false); gl.depthFunc(gl.EQUAL);
+        if (noDepth) { noDepth = false; gl.enable(gl.DEPTH_TEST); }
+        if (shadow) { gl.disable(gl.POLYGON_OFFSET_FILL); shadow = false; }
+        gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.whiteTexture()); gl.activeTexture(gl.TEXTURE0);
+        gl.uniform4f(this.tu.uFogColor, 0, 0, 0, 1);
+      }
       if (mask) { gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, mask); gl.activeTexture(gl.TEXTURE0); gl.uniform1f(this.tu.uDissolve, 1); }
       gl.bindTexture(gl.TEXTURE_2D, tex);
       this.drawDyn(b.batch, b.mode === CULL);
@@ -275,6 +288,7 @@ export class Renderer implements MeshSink {
       if (b.mode === RAYS) { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.lightTex); gl.activeTexture(gl.TEXTURE0); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.uniform1f(this.tu.uCutout, 0.1); }
     }
     if (!any) return;
+    if (glint) { gl.depthFunc(gl.LEQUAL); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.lightTex); gl.activeTexture(gl.TEXTURE0); const c = this.fogRGB; gl.uniform4f(this.tu.uFogColor, c[0], c[1], c[2], 1); }
     if (noDepth) gl.enable(gl.DEPTH_TEST);
     if (overlay) gl.uniform4f(this.tu.uOverlay, 0, 0, 0, 0);
     if (shadow) gl.disable(gl.POLYGON_OFFSET_FILL);
@@ -571,7 +585,7 @@ export class Renderer implements MeshSink {
     gl.useProgram(this.terrain);
     gl.uniformMatrix4fv(this.tu.uProj, false, proj); gl.uniformMatrix4fv(this.tu.uView, false, view);
     gl.uniform1i(this.tu.uAtlas, 0); gl.uniform1i(this.tu.uLightmap, 1); gl.uniform1i(this.tu.uMask, 4);
-    gl.uniform4f(this.tu.uFogColor, fogCol[0], fogCol[1], fogCol[2], 1); gl.uniform4f(this.tu.uFog, envStart, envEnd, rdStart, rdEnd);
+    gl.uniform4f(this.tu.uFogColor, fogCol[0], fogCol[1], fogCol[2], 1); gl.uniform4f(this.tu.uFog, envStart, envEnd, rdStart, rdEnd); this.fogRGB = fogCol;
     const planes = frustumPlanes(pv);
     const vis: { c: Chunk; m: { solid: GLMesh | null; trans: GLMesh | null }; ox: number; oz: number; d: number }[] = [];
     const ccx = Math.floor(f.x / 16), ccz = Math.floor(f.z / 16);

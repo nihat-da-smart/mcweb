@@ -755,7 +755,8 @@ export class Game {
     this.mobRenderer ??= new MobRenderer(this.entityModels);
     this.dragonRenderer ??= new DragonRenderer(this.entityModels);
     // what mobs carry is drawn with the item models of the hand renderer
-    this.mobRenderer.held = (P, id, left, light, variant) => this.hand.emitHeld(P, this.effects.solid, this.special.batches, id, left, light, variant);
+    this.mobRenderer.held = (P, id, left, light, variant, st) => this.hand.emitHeld(P, this.effects.solid, this.special.batches, id, left, light, variant, st ?? null);
+    this.mobRenderer.foil = (st) => this.hand.foil(st.id, st);
     this.mobRenderer.headItem = (P, st, light) => this.hand.emitFixed(P, this.effects.solid, this.special.batches, st.id, light, st, true);
     this.mobRenderer.usingVariant = (id, ticks) => this.hand.usingVariant(id, ticks);
     this.mobRenderer.blockId = (n) => this.blocks.id(n);
@@ -1742,7 +1743,7 @@ export class Game {
       for (const e of sv.entities.items) {
         const x = e.ox + (e.x - e.ox) * pt, y = e.oy + (e.y - e.oy) * pt, z = e.oz + (e.z - e.oz) * pt;
         if (Math.abs(x - frame.x) > 64 || Math.abs(z - frame.z) > 64) continue;
-        this.hand.emitDropped(this.effects.solid, e.stack.id, Entities.renderCount(e.stack.count), x - frame.x, y - frame.y, z - frame.z, e.age + pt, e.bobOffs, w.getLight(Math.floor(x), Math.floor(y + 0.125), Math.floor(z)), hasModels ? this.special.batches : null, e.stack);
+        this.hand.emitDropped(this.effects.solid, e.stack.id, Entities.renderCount(e.stack.count), x - frame.x, y - frame.y, z - frame.z, e.age + pt, e.bobOffs, w.getLight(Math.floor(x), Math.floor(y + 0.125), Math.floor(z)), this.special.batches, e.stack);
         // ItemEntityRenderer: a small faint shadow
         drawShadow(this.special.batches, w, this.info, x, y, z, 0.15, 0.75, frame.x, frame.y, frame.z, darken);
       }

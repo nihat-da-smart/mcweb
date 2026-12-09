@@ -10,6 +10,8 @@ export interface SavedChunk {
   live?: boolean; ticks?: Int32Array;
   /** block entities of the chunk (plain data) */
   extra?: unknown;
+  /** LevelChunk.inhabitedTime */
+  inhabited?: number;
 }
 let rleScratch = new Uint16Array(0);
 export function rleEncode(a: Uint16Array): Uint16Array {

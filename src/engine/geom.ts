@@ -43,7 +43,7 @@ function bakeCube(c: number[], texW: number, texH: number, out: Polygon[]) {
 /** a transformed polygon kept for later (item models): corners in block units, texture coordinates, normal and tint */
 export interface CapturedQuad { p: number[]; uv: number[]; n: number[]; rgb: number[]; }
 /** where the polygons of a draw go: a batch, a tint and the light of the position; with `capture` they are collected unlit instead */
-export interface Sink { batch: DynBatch; r: number; g: number; b: number; a: number; light: number; capture?: CapturedQuad[] | null; /** no shading by the normal (emissive layers) */ flat?: boolean; /** a shift of the texture (RenderTypes.energySwirl) */ du?: number; dv?: number; }
+export interface Sink { batch: DynBatch; r: number; g: number; b: number; a: number; light: number; capture?: CapturedQuad[] | null; /** no shading by the normal (emissive layers) */ flat?: boolean; /** a shift of the texture (RenderTypes.energySwirl) */ du?: number; dv?: number; /** a texture matrix (the glint): u' = m0 u + m1 v + m2, v' = m3 u + m4 v + m5 */ uvm?: number[] | null; }
 
 export class ModelPart {
   x = 0; y = 0; z = 0; xRot = 0; yRot = 0; zRot = 0; xScale = 1; yScale = 1; zScale = 1; visible = true; skipDraw = false;
@@ -115,8 +115,9 @@ export function emit(polys: Polygon[], pose: Pose, out: Sink) {
       const x = v[i * 5] / 16, y = v[i * 5 + 1] / 16, z = v[i * 5 + 2] / 16;
       q[i * 3] = m[0] * x + m[4] * y + m[8] * z + m[12]; q[i * 3 + 1] = m[1] * x + m[5] * y + m[9] * z + m[13]; q[i * 3 + 2] = m[2] * x + m[6] * y + m[10] * z + m[14];
     }
-    const du = out.du ?? 0, dv = out.dv ?? 0;
-    for (const i of QUAD) b.vert(q[i * 3], q[i * 3 + 1], q[i * 3 + 2], v[i * 5 + 3] + du, v[i * 5 + 4] + dv, col, out.light);
+    const du = out.du ?? 0, dv = out.dv ?? 0, uvm = out.uvm;
+    if (uvm) for (const i of QUAD) { const u = v[i * 5 + 3], w = v[i * 5 + 4]; b.vert(q[i * 3], q[i * 3 + 1], q[i * 3 + 2], uvm[0] * u + uvm[1] * w + uvm[2], uvm[3] * u + uvm[4] * w + uvm[5], col, out.light); }
+    else for (const i of QUAD) b.vert(q[i * 3], q[i * 3 + 1], q[i * 3 + 2], v[i * 5 + 3] + du, v[i * 5 + 4] + dv, col, out.light);
   }
 }
 const SCRATCH = new Float64Array(12), QUAD = [0, 1, 2, 0, 2, 3];
@@ -149,6 +150,25 @@ export const RAYS = 8;
 /** Font.DisplayMode.SEE_THROUGH (name tags seen through what is in the way): blended, no depth test; then NAME, the same name
  * where nothing hides it (Font.DisplayMode.NORMAL) */
 export const SEE_THROUGH = 9, NAME = 10;
+/**
+ * RenderTypes.glint, entityGlint and armorEntityGlint: the shimmer of an enchanted item added over what is already drawn
+ * (GLINT_TRANSPARENCY: the colour times itself, added; no light map; the same depth as the item)
+ */
+export const GLINT = 11;
+/** the textures of the shimmer (textures/misc), for items and for what is worn */
+export const GLINT_ITEM = '%enchanted_glint_item', GLINT_ARMOR = '%enchanted_glint_armor';
+/** Options.glintStrength and glintSpeed at their defaults */
+export const GLINT_STRENGTH = 0.75, GLINT_SPEED = 0.5;
+/**
+ * TextureTransform.setupGlintTexturing: the texture matrix of the shimmer at a scale (8 for items, 0.5 for entity models,
+ * 0.16 for armour) at a time in milliseconds, as [m0..m5] with u' = m0 u + m1 v + m2, v' = m3 u + m4 v + m5
+ */
+export function glintMatrix(scale: number, ms: number): number[] {
+  const t = Math.floor(ms * GLINT_SPEED * 8), o0 = Math.fround((t % 110000) / 110000), o1 = Math.fround((t % 30000) / 30000);
+  const c = Math.cos(Math.PI / 18), sn = Math.sin(Math.PI / 18);
+  // translation(-o0, o1) then rotateZ(10 degrees) then scale
+  return [c * scale, -sn * scale, -o0, sn * scale, c * scale, o1];
+}
 /** OverlayTexture cells: none, the red of a hurt mob, and white at u = 0..15 (a creeper about to blow) as WHITE + u */
 export const OV_NONE = 0, OV_HURT = 1, OV_WHITE = 2;
 export class EntityBatches {
