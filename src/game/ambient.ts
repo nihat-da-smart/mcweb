@@ -3,7 +3,7 @@
 import type { Game } from '../engine/game';
 import { F } from '../shared/stateinfo';
 
-const NONE = 0, TORCH = 1, WALL_TORCH = 2, REDSTONE_TORCH = 3, REDSTONE_WALL_TORCH = 4, FURNACE = 5, SMOKER = 6, BLAST_FURNACE = 7, FIRE = 8, CAMPFIRE = 9, LAVA = 10, LEAVES = 11, ROD = 12, PORTAL = 13;
+const NONE = 0, TORCH = 1, WALL_TORCH = 2, REDSTONE_TORCH = 3, REDSTONE_WALL_TORCH = 4, FURNACE = 5, SMOKER = 6, BLAST_FURNACE = 7, FIRE = 8, CAMPFIRE = 9, LAVA = 10, LEAVES = 11, ROD = 12, PORTAL = 13, BREWING = 14;
 // Direction steps of the horizontal facings
 const STEP: Record<string, [number, number]> = { north: [0, -1], south: [0, 1], west: [-1, 0], east: [1, 0] };
 
@@ -26,6 +26,7 @@ export class Ambient {
       else if (info.isA(name, 'LeavesBlock')) kinds[s] = LEAVES;
       else if (info.isA(name, 'LightningRodBlock')) kinds[s] = ROD;
       else if (name === 'nether_portal') kinds[s] = PORTAL;
+      else if (info.isA(name, 'BrewingStandBlock')) kinds[s] = BREWING;
       // TorchBlock.flameParticle
       if (kinds[s] === TORCH || kinds[s] === WALL_TORCH) this.flame[name] = name.startsWith('soul') ? 'soul_fire_flame' : name.startsWith('copper') ? 'copper_fire_flame' : 'flame';
     }
@@ -76,6 +77,8 @@ export class Ambient {
         if (kind === FURNACE) fx.spawn('flame', x + 0.5 + dx, y + dy, z + 0.5 + dz);
         break;
       }
+      // BrewingStandBlock.animateTick: a wisp of smoke over the rod
+      case BREWING: fx.spawn('smoke', x + 0.4 + R() * 0.2, y + 0.7 + R() * 0.3, z + 0.4 + R() * 0.2); break;
       case SMOKER: if (R() < 0.1) g.sounds.play('block.smoker.smoke', 1, 1, [x + 0.5, y, z + 0.5]); fx.spawn('smoke', x + 0.5, y + 1.1, z + 0.5); break;
       case FIRE: {
         if (Math.floor(R() * 24) === 0) g.sounds.play('block.fire.ambient', 1 + R(), R() * 0.7 + 0.3, [x + 0.5, y + 0.5, z + 0.5]);

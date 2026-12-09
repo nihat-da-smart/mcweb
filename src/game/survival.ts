@@ -601,6 +601,18 @@ export class Survival {
         this.hurt('in_fire', name === 'fire' ? 1 : 2);
       }
       else if (name === 'sweet_berry_bush' && +blocks.get(g.world.getState(x, y, z), 'age')! > 0 && (Math.abs(p.x - p.ox) >= 0.003 || Math.abs(p.z - p.oz) >= 0.003)) this.hurt('sweet_berry_bush', 1);
+      else if (name === 'water_cauldron' || name === 'lava_cauldron' || name === 'powder_snow_cauldron') {
+        // the contents of a cauldron, up to how full it is: water puts out a fire (and a level of it goes), lava burns
+        const st = g.world.getState(x, y, z), top = name === 'lava_cauldron' ? 0.9375 : (6 + 3 * +blocks.get(st, 'level')!) / 16;
+        if (!(b[0] < x + 0.875 && b[3] > x + 0.125 && b[2] < z + 0.875 && b[5] > z + 0.125 && b[1] < y + top && b[4] > y + 0.25)) continue;
+        if (name === 'lava_cauldron') { this.fireTicks = Math.max(this.fireTicks, this.invulnerable ? 1 : 300); if (this.hurt('lava', 4)) g.sounds.play('entity.generic.burn', 0.4, 2.0 + Math.random() * 0.4, [p.x, p.y, p.z]); }
+        else if (this.fireTicks > 0) {
+          this.fireTicks = 0; g.sounds.play('entity.generic.extinguish_fire', 0.7, 1.6 + (Math.random() - Math.random()) * 0.4, [p.x, p.y, p.z]);
+          // LayeredCauldronBlock.handleEntityOnFireInside (powder snow melts into water as it does)
+          const lv = +blocks.get(st, 'level')! - 1, kind = name === 'powder_snow_cauldron' ? 'water_cauldron' : name;
+          g.sim.setBlock(x, y, z, lv <= 0 ? blocks.id('cauldron') : blocks.with(blocks.id(kind), 'level', String(lv)), 3);
+        }
+      }
     }
     // cactus pricks from the side as well: its collision box is narrower than the block
     for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {

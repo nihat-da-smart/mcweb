@@ -71,7 +71,7 @@ export class Transfer {
         }
       }
     }
-    const per = kind[1], size = per * parts.length, furnace = kind[0] === 'furnace', items = g.survival.items;
+    const per = kind[1], size = per * parts.length, furnace = kind[0] === 'furnace', brewing = kind[0] === 'brewing', items = g.survival.items;
     const cont: Cont = {
       size,
       get: (i) => parts[Math.floor(i / per)].items![i % per],
@@ -81,14 +81,19 @@ export class Transfer {
         // AbstractFurnaceBlockEntity.setItem: another ingredient starts cooking from zero
         if (furnace && i === 0 && !(st && items.same(old, st))) bes.ingredientChanged(e);
       },
-      slots: (face) => (furnace && face !== null ? (face === DOWN ? [2, 1] : face === UP ? [0] : [1]) : this.flatSlots(size)),
+      // WorldlyContainer.getSlotsForFace: a furnace's result comes out below, its ingredient goes in on top and fuel at the
+      // sides; a brewing stand takes its reagent on top, bottles and fuel at the sides, and gives up bottles below
+      slots: (face) => (furnace && face !== null ? (face === DOWN ? [2, 1] : face === UP ? [0] : [1]) : brewing && face !== null ? (face === UP ? [3] : face === DOWN ? [0, 1, 2, 3] : [0, 1, 2, 4]) : this.flatSlots(size)),
       canPlace: (i, st) => {
+        // BrewingStandBlockEntity.canPlaceItem: fuel, a reagent, or a bottle into an empty bottle slot
+        if (brewing) return i === 4 ? bes.isBrewingFuel(st.id) : i === 3 ? bes.isReagent(st.id) : bes.isPotionInput(st.id) && !first.items![i];
         if (!furnace) return true;
         if (i === 2) return false;
         if (i === 1) return bes.isFuel(st.id) || (st.id === 'bucket' && first.items![1]?.id !== 'bucket');
         return true;
       },
-      canTake: (i, st, face) => !(furnace && face === DOWN && i === 1) || st.id === 'water_bucket' || st.id === 'bucket',
+      // (a brewing stand's reagent slot gives up only the glass bottle a dragon's breath leaves)
+      canTake: (i, st, face) => (brewing ? i !== 3 || st.id === 'glass_bottle' : !(furnace && face === DOWN && i === 1) || st.id === 'water_bucket' || st.id === 'bucket'),
       changed: () => { for (const e of parts) bes.changed(e); },
       hopper: kind[0] === 'hopper' ? first : null,
     };
@@ -278,8 +283,8 @@ export class Transfer {
     const throwOut = () => { this.spit(x, y, z, dir, items.copy(stack, 1)); stack.count--; this.click(1000, x, y, z); this.smoke(x, y, z, dir); };
     /** consumeWithRemainder: one is used up; what it leaves takes the slot, or goes into the dispenser, or is thrown out */
     let replace: ItemStack | null = null;
-    const leave = (id: string) => {
-      const rest: ItemStack = { id, count: 1 };
+    const leave = (id: string, potion?: string) => {
+      const rest: ItemStack = { id, count: 1 }; if (potion) rest.potion = potion;
       if (--stack.count <= 0) { replace = rest; return; }
       this.insert(be, rest);
       if (rest.count > 0) { this.spit(x, y, z, dir, rest); this.click(1000, x, y, z); this.smoke(x, y, z, dir); }
@@ -301,7 +306,7 @@ export class Transfer {
    * simply thrown out, otherwise 1 (it worked), 2 (it worked and something was launched), 4 (a rocket went off) or 0 (it
    * failed, the dry click).
    */
-  private behave(stack: ItemStack, x: number, y: number, z: number, dir: number, leave: (id: string) => void): number | null {
+  private behave(stack: ItemStack, x: number, y: number, z: number, dir: number, leave: (id: string, potion?: string) => void): number | null {
     const g = this.game, sv = g.survival, b = g.blocks, id = stack.id, tx = x + DX[dir], ty = y + DY[dir], tz = z + DZ[dir];
     const target = g.world.getState(tx, ty, tz), hit = (bx: number[]) => bx[0] < tx + 1 && bx[3] > tx && bx[1] < ty + 1 && bx[4] > ty && bx[2] < tz + 1 && bx[5] > tz;
     /** ItemStack.hurtAndBreak: the tool wears, and is gone when it is worn out */
@@ -336,6 +341,20 @@ export class Transfer {
     if (id === 'firework_rocket') {
       g.projectiles.dispenseRocket(stack, x + 0.5 + DX[dir] * Math.fround(0.50001), y + 0.5 + DY[dir] * Math.fround(0.50001), z + 0.5 + DZ[dir] * Math.fround(0.50001), DX[dir], DY[dir], DZ[dir]);
       stack.count--; return 4;
+    }
+    // a glass bottle fills from the water in front; else it is thrown out all the same, but with the click of a failure
+    // (OptionalDispenseItemBehavior falling back on DefaultDispenseItemBehavior.execute)
+    if (id === 'glass_bottle') {
+      if ((g.info.fluid[target] & 3) !== 1) { this.spit(x, y, z, dir, sv.items.copy(stack, 1)); stack.count--; return 0; }
+      leave('potion', 'water'); return 1;
+    }
+    // a water bottle turns the dirt in front to mud, splashing over the dispenser (any other potion is thrown out)
+    if (id === 'potion' && stack.potion === 'water' && (g.worldgen.blockTags['minecraft:convertible_to_mud'] ?? []).includes('minecraft:' + b.name(target))) {
+      const gs = () => { let u = 0, v = 0; while (u === 0) u = Math.random(); while (v === 0) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+      for (let i = 0; i < 5; i++) g.effects.spawn('splash', x + Math.random(), y + 1, z + Math.random(), gs(), gs(), gs());
+      g.sounds.play('item.bottle.empty', 1, 1, [x + 0.5, y + 0.5, z + 0.5]);
+      g.sim.setBlock(tx, ty, tz, b.id('mud'), 3);
+      leave('glass_bottle'); return 1;
     }
     if (id === 'tnt') {
       if (!g.projectiles.prime(tx, ty, tz, null)) return 0;

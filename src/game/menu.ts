@@ -391,6 +391,57 @@ class FurnaceResultSlot extends Slot {
   mayPlace(): boolean { return false; }
   onTake() { this.f.takeXp(); }
 }
+/** what the brewing stand's menu sees of its block entity (the slots, and ContainerData: brew time and fuel) */
+export interface BrewingAccess {
+  list: StackList; isPotionInput(id: string): boolean; isReagent(id: string): boolean; isFuel(id: string): boolean;
+  brew(): number; brewTotal(): number; uses(): number; usesTotal(): number;
+}
+/** BrewingStandMenu.PotionSlot: one bottle at a time */
+class PotionSlot extends Slot {
+  constructor(list: StackList, slot: number, x: number, y: number, private b: BrewingAccess) { super(list, slot, x, y); this.icon = 'container/slot/potion'; }
+  mayPlace(s: ItemStack): boolean { return this.b.isPotionInput(s.id); }
+  maxStack(): number { return 1; }
+}
+class ReagentSlot extends Slot {
+  constructor(list: StackList, private b: BrewingAccess) { super(list, 3, 79, 17); }
+  mayPlace(s: ItemStack): boolean { return this.b.isReagent(s.id); }
+}
+class BrewingFuelSlot extends Slot {
+  constructor(list: StackList, private b: BrewingAccess) { super(list, 4, 17, 17); this.icon = 'container/slot/brewing_fuel'; }
+  mayPlace(s: ItemStack): boolean { return this.b.isFuel(s.id); }
+}
+/** BrewingStandMenu: 0-2 bottles, 3 reagent, 4 fuel, 5-31 main, 32-40 hotbar */
+export class BrewingStandMenu extends Menu {
+  constructor(host: MenuHost, public stand: BrewingAccess) {
+    super(host);
+    const l = stand.list;
+    this.add(new PotionSlot(l, 0, 56, 51, stand)); this.add(new PotionSlot(l, 1, 79, 58, stand)); this.add(new PotionSlot(l, 2, 102, 51, stand));
+    this.add(new ReagentSlot(l, stand)); this.add(new BrewingFuelSlot(l, stand));
+    this.addInventory(8, 84);
+  }
+  quickMove(index: number): ItemStack | null {
+    const slot = this.slots[index], stack = slot.get(); if (!stack) return null;
+    const clicked = this.host.items.copy(stack), b = this.stand;
+    let ok = true;
+    if ((index < 0 || index > 2) && index !== 3 && index !== 4) {
+      // fuel first (and what does not fit there may still be a reagent), then the reagent slot, then the bottles
+      if (b.isFuel(clicked.id)) {
+        // (the game stops here once the fuel went in, keeping what is left where it was)
+        if (this.moveTo(stack, 4, 5, false) || (b.isReagent(stack.id) && !this.moveTo(stack, 3, 4, false))) { slot.set(stack.count > 0 ? stack : null); return null; }
+      }
+      else if (b.isReagent(stack.id)) ok = this.moveTo(stack, 3, 4, false);
+      else if (b.isPotionInput(clicked.id)) ok = this.moveTo(stack, 0, 3, false);
+      else if (index >= 5 && index < 32) ok = this.moveTo(stack, 32, 41, false);
+      else if (index >= 32 && index < 41) ok = this.moveTo(stack, 5, 32, false);
+      else ok = this.moveTo(stack, 5, 41, false);
+    } else ok = this.moveTo(stack, 5, 41, true);
+    if (!ok) return null;
+    slot.set(stack.count > 0 ? stack : null);
+    if (stack.count === clicked.count) return null;
+    slot.onTake(stack);
+    return clicked;
+  }
+}
 /** AbstractFurnaceMenu: 0 ingredient, 1 fuel, 2 result, 3-29 main, 30-38 hotbar */
 export class FurnaceMenu extends Menu {
   constructor(host: MenuHost, public furnace: FurnaceAccess) {

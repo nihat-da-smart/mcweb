@@ -485,6 +485,18 @@ export class Mob implements PathMob, Target {
       else if (name === 'sweet_berry_bush') { this.stuck = [0.8, 0.75, 0.8]; this.fallDistance = 0; if (+(w.blocks.get(s, 'age') ?? 0) > 0 && (Math.abs(this.x - this.ox) >= 0.003 || Math.abs(this.z - this.oz) >= 0.003)) this.hurt('sweet_berry_bush', 1); }
       else if (name === 'cactus') this.hurt('cactus', 1);
       else if (name === 'fire' || name === 'soul_fire') { this.hurt('in_fire', name === 'fire' ? 1 : 2); if (this.fireTicks < 160) this.fireTicks = 160; }
+      else if (name === 'water_cauldron' || name === 'powder_snow_cauldron' || name === 'lava_cauldron') {
+        // LayeredCauldronBlock and LavaCauldronBlock.entityInside: what fills a cauldron, up to how full it is
+        const top = name === 'lava_cauldron' ? 0.9375 : (6 + 3 * +(w.blocks.get(s, 'level') ?? 1)) / 16;
+        if (!(b[0] < x + 0.875 && b[3] > x + 0.125 && b[2] < z + 0.875 && b[5] > z + 0.125 && b[1] < y + top && b[4] > y + 0.25)) continue;
+        if (name === 'lava_cauldron') { if (!this.def.fireImmune) { this.fireTicks = Math.max(this.fireTicks, 300); if (this.hurt('lava', 4)) this.playSound('entity.generic.burn', 0.4, 2 + Math.random() * 0.4); } }
+        else if (this.fireTicks > 0) {
+          // a burning mob puts itself out, and a level of the water goes (powder snow melts into water as it does)
+          this.fireTicks = 0;
+          const lv = +(w.blocks.get(s, 'level') ?? 1) - 1, kind = name === 'powder_snow_cauldron' ? 'water_cauldron' : name;
+          w.setBlock(x, y, z, lv <= 0 ? w.blocks.id('cauldron') : w.blocks.with(w.blocks.id(kind), 'level', String(lv)));
+        }
+      }
     }
   }
   /** LivingEntity.causeFallDamage */

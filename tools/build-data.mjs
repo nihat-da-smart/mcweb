@@ -45,7 +45,8 @@ const predicates = {};
 for (const n of files('predicate')) predicates[n] = read(path.join(root, 'predicate', n + '.json'));
 const recipes = {};
 for (const n of files('recipe')) {
-  if (n.includes('/')) continue; // brewing lives in its own folder and arrives with the brewing stand
+  // (the brewing stand's recipes live in a folder of their own; nothing else does)
+  if (n.includes('/') && !n.startsWith('brewing/')) continue;
   const j = read(path.join(root, 'recipe', n + '.json')); delete j.show_notification; recipes[n] = j;
 }
 // entity type tags (loot tables ask what killed a mob: a creeper only drops a music disc to #skeletons)

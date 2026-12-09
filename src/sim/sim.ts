@@ -764,6 +764,7 @@ export class Sim {
       GrindstoneBlock: { use: (s, x, y, z) => { this.event(EV_MENU, x, y, z, s); return 1; } },
       AbstractBedBlock: { use: (s, x, y, z) => { this.event(EV_BED, x, y, z, s); return 1; } },
       AbstractFurnaceBlock: { use: (s, x, y, z) => { this.event(EV_MENU, x, y, z, s); return 1; } },
+      BrewingStandBlock: { use: (s, x, y, z) => { this.event(EV_MENU, x, y, z, s); return 1; } },
       BarrelBlock: { use: (s, x, y, z) => { this.event(EV_MENU, x, y, z, s); return 1; } },
       EnderChestBlock: { use: (s, x, y, z) => { if (!(info.flags[this.get(x, y + 1, z)] & F.CONDUCTOR)) this.event(EV_MENU, x, y, z, s); return 1; } },
       // BellBlock.onHit / isProperHit: the bell rings when it is hit on a side it can swing along

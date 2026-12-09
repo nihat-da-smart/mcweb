@@ -43,8 +43,8 @@ import { Hud } from '../ui/hud';
 import { TitleScreen, PauseScreen, LoadingScreen, DeathScreen } from '../ui/screens';
 import { CreativeScreen } from '../ui/creative';
 import { ChatScreen } from '../ui/chatscreen';
-import { InventoryScreen, CraftingScreen, ChestScreen, FurnaceScreen, DispenserScreen, HopperScreen, EnchantmentScreen, AnvilScreen, MerchantScreen, GrindstoneScreen } from '../ui/containers';
-import { ChestMenu, FurnaceMenu, DispenserMenu, HopperMenu } from '../game/menu';
+import { InventoryScreen, CraftingScreen, ChestScreen, FurnaceScreen, DispenserScreen, HopperScreen, EnchantmentScreen, AnvilScreen, MerchantScreen, GrindstoneScreen, BrewingStandScreen } from '../ui/containers';
+import { ChestMenu, FurnaceMenu, DispenserMenu, HopperMenu, BrewingStandMenu } from '../game/menu';
 import type { Screen } from '../ui/ui';
 import { ModelSet, CULL, OV_WHITE } from './geom';
 import { SpecialBlocks } from './special';
@@ -750,7 +750,7 @@ export class Game {
   /** BlockState.getMenuProvider: whether using the block opens a menu (a chest under a solid block stays shut) */
   hasMenu(state: number, x: number, y: number, z: number): boolean {
     const name = this.blocks.name(state), is = (c: string) => this.info.isA(name, c);
-    if (is('CraftingTableBlock') || is('AbstractFurnaceBlock') || is('BarrelBlock') || is('DispenserBlock') || is('HopperBlock') || is('EnchantingTableBlock') || is('AnvilBlock') || is('GrindstoneBlock')) return true;
+    if (is('CraftingTableBlock') || is('AbstractFurnaceBlock') || is('BarrelBlock') || is('DispenserBlock') || is('HopperBlock') || is('EnchantingTableBlock') || is('AnvilBlock') || is('GrindstoneBlock') || is('BrewingStandBlock')) return true;
     return (is('ChestBlock') || is('EnderChestBlock')) && !(this.info.flags[this.world.getState(x, y + 1, z)] & F.CONDUCTOR);
   }
   /** a block with a menu was used. `quiet`: by a spectator, for whom no lid opens and nothing sounds. */
@@ -841,6 +841,14 @@ export class Game {
         burnProgress: () => ((be.cookTotal ?? 0) !== 0 && (be.cook ?? 0) !== 0 ? Math.min(Math.max(be.cook! / be.cookTotal!, 0), 1) : 0), lit: () => (be.lit ?? 0) > 0,
       });
       screen = new FurnaceScreen(this, menu, a.tr('container.' + (name === 'blast_furnace' ? 'blast_furnace' : name === 'smoker' ? 'smoker' : 'furnace')), name === 'blast_furnace' || name === 'smoker' ? name : 'furnace', 'container/' + (name === 'blast_furnace' || name === 'smoker' ? name : 'furnace'));
+    }
+    else if (is('BrewingStandBlock')) {
+      const be = bes.ensure(x, y, z); if (!be) return;
+      const menu = new BrewingStandMenu(sv.host, {
+        list: { items: be.items!, changed: () => bes.changed(be) }, isPotionInput: (id) => bes.isPotionInput(id), isReagent: (id) => bes.isReagent(id), isFuel: (id) => bes.isBrewingFuel(id),
+        brew: () => be.brew ?? 0, brewTotal: () => be.brewTotal ?? 400, uses: () => be.uses ?? 0, usesTotal: () => be.usesTotal ?? 20,
+      });
+      screen = new BrewingStandScreen(this, menu, a.tr('container.brewing'));
     }
     else if (is('DispenserBlock') || is('HopperBlock')) {
       const be = bes.ensure(x, y, z); if (!be) return;
@@ -1109,6 +1117,8 @@ export class Game {
       if (!sneaking && held && (held.id === 'flint_and_steel' || held.id === 'fire_charge') && this.blocks.name(h.state) === 'tnt') result = this.igniteTnt(h, held.id);
       if (result === 0 && !sneaking && this.info.isA(this.blocks.name(h.state), 'JukeboxBlock')) result = this.useJukebox(h.x, h.y, h.z, h.state, hand);
       if (result === 0 && !sneaking && this.blocks.name(h.state) === 'composter') result = this.composter.use(h.x, h.y, h.z, h.state, hand);
+      // AbstractCauldronBlock.useItemOn (CauldronInteractions); a refused lava bucket under water still ends the use
+      if (result === 0 && !sneaking) { const c = this.itemUse.cauldron(h); if (c === 2) return true; result = c; }
       // FenceBlock.useWithoutItem and LeadItem.useOn: the player's mobs on leads are tied to the fence
       if (result === 0 && hand === 0 && (!sneaking || held?.id === 'lead') && (this.worldgen.blockTags['minecraft:fences'] ?? []).includes('minecraft:' + this.blocks.name(h.state)) && this.mobs.bindPlayerMobs(h.x, h.y, h.z)) result = 1;
       if (result === 0 && !sneaking) result = this.sim.useBlock(h.x, h.y, h.z, { facing: horizontalFacing(this.player.yaw), emptyHand: !held, face: h.face, hitY: h.py - h.y, offhand: hand === 1, holdsBlock: !!held && !!this.assets.items?.[held.id]?.block });

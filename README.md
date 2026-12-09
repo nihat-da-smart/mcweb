@@ -429,6 +429,14 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 - striders walk on lava (half a block into it), go back to it when they are on land, where they turn grey,
   shiver and slow down, and hurt in water and rain. They spawn on lava seas. Saddle one and steer it with a
   warped fungus on a stick across the lava
+- brewing stands with every brewing recipe of the game (awkward, mundane and thick potions, the effects, longer
+  and stronger ones, corrupted ones, splash and lingering), fuelled with blaze powder (twenty brews each), the
+  bubbles, the progress arrow and the sound when a brew is done. Hoppers fill them from the top and the sides and
+  take the potions out below, and a comparator reads them
+- glass bottles fill from water (by hand or from a dispenser), and a water bottle poured on dirt makes mud
+- cauldrons: buckets of water, lava and powder snow fill them and empty them again, bottles take the water out a
+  level at a time or pour it back, and the water washes the dye out of leather armour. Water in a cauldron puts
+  out what burns in it (a level of it goes), lava sets it alight and burns
 
 ## Not there yet
 
@@ -441,7 +449,7 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   ride mobs (strider and chicken jockeys, baby piglins on hoglins)
 - crafters, sculk sensors, command block and spawner minecarts, the experimental minecart
   movement. Dispensers do not shoot fire charges or place boats yet (those items drop out instead)
-- brewing, smithing, the stonecutter, loom and cartography table, maps
+- smithing, the stonecutter, loom and cartography table, maps. Pointed dripstone does not drip, grow or fall
 - sign text, banner patterns, shulker box and decorated pot contents
 - command suggestions while typing, the menu of a spectator, advancements, statistics, the other option
   screens (sounds, language, resource packs and so on)

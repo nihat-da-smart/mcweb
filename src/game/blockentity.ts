@@ -16,11 +16,15 @@ export interface BlockEntity {
   lootTable?: string; lootSeed?: string;
   /** spawner: BaseSpawner's settings and countdown */
   spawner?: SpawnerData;
+  /** brewing stand: ticks of brewing left and in all, the uses left of the fuel and in all, the fuel's speed, the reagent that brews */
+  brew?: number; brewTotal?: number; uses?: number; usesTotal?: number; brewSpeed?: number; reagent?: string;
 }
+/** a brewing recipe (BrewingRecipe): the bottle it takes (with its potion), the reagent, what it turns the bottle into */
+interface Brew { input: string; potions: string[] | null; reagent: string; out: ItemStack }
 const short = (id: string) => (id.startsWith('minecraft:') ? id.slice(10) : id);
 const key = (x: number, y: number, z: number) => x + ',' + y + ',' + z;
 /** block class to block entity type and slot count */
-const KINDS: [string, string, number][] = [['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3], ['DispenserBlock', 'dispenser', 9], ['HopperBlock', 'hopper', 5], ['DaylightDetectorBlock', 'daylight', 0], ['JukeboxBlock', 'jukebox', 1], ['SpawnerBlock', 'spawner', 0]];
+const KINDS: [string, string, number][] = [['BrewingStandBlock', 'brewing', 5], ['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3], ['DispenserBlock', 'dispenser', 9], ['HopperBlock', 'hopper', 5], ['DaylightDetectorBlock', 'daylight', 0], ['JukeboxBlock', 'jukebox', 1], ['SpawnerBlock', 'spawner', 0]];
 
 export class BlockEntities {
   private map = new Map<string, BlockEntity>();
@@ -232,10 +236,84 @@ export class BlockEntities {
     if (wasLit !== isLit) { changed = true; g.sim.setBlock(e.x, e.y, e.z, b.with(state, 'lit', isLit ? 'true' : 'false'), 3); }
     if (changed) this.changed(e); else if (isLit) this.touch(e);
   }
+  // ---------------- brewing stands (BrewingStandBlockEntity)
+  private brews: Brew[] | null = null;
+  /** the brewing recipes of the game data, in the order of their ids (RecipeManager) */
+  private brewRecipes(): Brew[] {
+    if (this.brews) return this.brews;
+    const all = this.game.survival.gameData.recipes, list: Brew[] = [];
+    for (const id of Object.keys(all).sort()) {
+      const r = all[id]; if (short(String(r.type ?? '')) !== 'brewing' || !r.input || !r.reagent || !r.output) continue;
+      const p = r.input.potion_contents?.potions, potion = r.output.components?.['minecraft:potion_contents']?.potion;
+      const out: ItemStack = { id: short(String(r.output.id)), count: r.output.count ?? 1 }; if (potion) out.potion = short(String(potion));
+      list.push({ input: String(r.input.item), potions: p === undefined ? null : (Array.isArray(p) ? p : [p]).map((x: string) => short(String(x))), reagent: String(r.reagent.item), out });
+    }
+    return (this.brews = list);
+  }
+  /** RecipeManager.getRecipeFor(BREWING): the first recipe for a bottle and a reagent */
+  brewRecipe(input: ItemStack, reagent: ItemStack): Brew | null {
+    const items = this.game.survival.items;
+    for (const r of this.brewRecipes()) if (items.matches(input.id, r.input) && (!r.potions || (!!input.potion && r.potions.includes(input.potion))) && items.matches(reagent.id, r.reagent)) return r;
+    return null;
+  }
+  /** RecipePropertySet.BREWING_REAGENTS: what goes into the top slot */
+  isReagent(id: string): boolean { const items = this.game.survival.items; return this.brewRecipes().some((r) => items.matches(id, r.reagent)); }
+  /** PotionIngredient.isPotionInput: what goes into the bottle slots (the recipes' bottles, and glass bottles) */
+  isPotionInput(id: string): boolean { const items = this.game.survival.items; return this.brewRecipes().some((r) => items.matches(id, r.input)) || items.inTag(id, 'brewing_potion_inputs'); }
+  /** the brewing_fuel component: blaze powder */
+  isBrewingFuel(id: string): boolean { return this.game.itemData.has(id, 'brewing_fuel'); }
+  /** whether any of the bottles brews with the reagent there is (BrewingStandBlockEntity.isBrewable) */
+  private brewable(e: BlockEntity): boolean {
+    const it = e.items!, ing = it[3]; if (!ing || !this.isReagent(ing.id)) return false;
+    for (let i = 0; i < 3; i++) if (it[i] && this.brewRecipe(it[i]!, ing)) return true;
+    return false;
+  }
+  /** Containers.dropItemStack: something falls out of the block (what a used up fuel or reagent leaves when the slot is taken) */
+  private dropAt(e: BlockEntity, st: ItemStack) { const R = Math.random; this.game.survival.entities.spawn(e.x + R() * 0.75 + 0.125, e.y + R() * 0.75 + 0.125, e.z + R() * 0.75 + 0.125, st); }
+  /** BrewingStandBlockEntity.doBrew: every bottle the reagent works on is turned, the reagent is used up, the stand bubbles */
+  private doBrew(e: BlockEntity) {
+    const g = this.game, it = e.items!, ing = it[3]!;
+    for (let i = 0; i < 3; i++) { const c = it[i]; if (!c) continue; const r = this.brewRecipe(c, ing); if (r) it[i] = { ...r.out }; }
+    const rest = g.survival.recipes.remainder(ing.id);
+    if (--ing.count <= 0) it[3] = rest ? { id: rest, count: 1 } : null; else if (rest) this.dropAt(e, { id: rest, count: 1 });
+    // level event 1035
+    g.sounds.play('block.brewing_stand.brew', 1, 1, [e.x + 0.5, e.y + 0.5, e.z + 0.5]);
+  }
+  /** BrewingStandBlockEntity.serverTick */
+  private tickBrewing(e: BlockEntity) {
+    const g = this.game, b = g.blocks, it = e.items!, state = g.world.getState(e.x, e.y, e.z), name = b.name(state);
+    if (!g.info.isA(name, 'BrewingStandBlock')) return;
+    let changed = false;
+    // a new piece of fuel is taken when the last one is used up
+    const fuel = it[4], bf = fuel ? g.itemData.get(fuel.id, 'brewing_fuel') : null;
+    if ((e.uses ?? 0) <= 0 && fuel && bf) {
+      e.uses = this.number(bf.uses, name, true); e.usesTotal = e.uses; e.brewSpeed = this.number(bf.speed_multiplier, name, false);
+      const rest = g.survival.recipes.remainder(fuel.id);
+      if (--fuel.count <= 0) it[4] = rest ? { id: rest, count: 1 } : null; else if (rest) this.dropAt(e, { id: rest, count: 1 });
+      changed = true;
+    }
+    const brewable = this.brewable(e), ing = it[3];
+    if ((e.brew ?? 0) > 0) {
+      e.brew!--;
+      if (e.brew === 0 && brewable) this.doBrew(e);
+      else if (!brewable || ing?.id !== e.reagent) e.brew = 0;
+      changed = true;
+    } else if (brewable && (e.uses ?? 0) > 0) {
+      // twenty seconds a brew, less with a faster fuel; each brew uses up one use of the fuel
+      const sp = (e.brewSpeed ?? 1) > 0 ? e.brewSpeed! : 1;
+      e.uses!--; e.brew = Math.ceil(Math.fround(400 / sp)); e.brewTotal = e.brew; e.reagent = ing!.id;
+      changed = true;
+    }
+    // the stand shows a bottle where there is one
+    let shown = state; for (let i = 0; i < 3; i++) shown = b.with(shown, 'has_bottle_' + i, it[i] ? 'true' : 'false');
+    if (shown !== state) g.sim.setBlock(e.x, e.y, e.z, shown, 2);
+    if (changed) this.changed(e);
+  }
   tick() {
     const g = this.game, transfer = g.survival.transfer;
     for (const e of this.map.values()) {
-      if (e.type === 'furnace') { if ((e.lit ?? 0) > 0 || (e.cook ?? 0) > 0 || (e.items![0] && e.items![1])) this.tickFurnace(e); }
+      if (e.type === 'brewing') this.tickBrewing(e);
+      else if (e.type === 'furnace') { if ((e.lit ?? 0) > 0 || (e.cook ?? 0) > 0 || (e.items![0] && e.items![1])) this.tickFurnace(e); }
       else if (e.type === 'hopper') transfer.tickHopper(e);
       else if (e.type === 'jukebox') { if (e.song) this.tickJukebox(e); }
       else if (e.type === 'spawner') this.game.spawners.tick(e);

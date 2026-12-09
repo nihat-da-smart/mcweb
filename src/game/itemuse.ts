@@ -151,6 +151,18 @@ export class ItemUse {
     if (tr && this.transform(String(tr), h)) return 1;
     if (held.id === 'bone_meal' && this.boneMeal(h)) return 1;
     if (held.id === 'flint_and_steel' || held.id === 'fire_charge') return this.ignite(h, held.id);
+    // PotionItem.useOn: water poured on dirt (from above or a side) turns it to mud
+    if (held.id === 'potion' && held.potion === 'water' && h.face !== 0 && (g.worldgen.blockTags['minecraft:convertible_to_mud'] ?? []).includes('minecraft:' + g.blocks.name(h.state))) {
+      const at: [number, number, number] = [h.x + 0.5, h.y + 0.5, h.z + 0.5];
+      g.sounds.play('entity.generic.splash', 1, 1, at);
+      this.fillResult({ id: 'glass_bottle', count: 1 });
+      // ServerLevel.sendParticles with a speed of 1: each drop gets a random push (which a splash ignores when it goes up)
+      const gs = () => { let u = 0, v = 0; while (u === 0) u = Math.random(); while (v === 0) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+      for (let i = 0; i < 5; i++) g.effects.spawn('splash', h.x + Math.random(), h.y + 1, h.z + Math.random(), gs(), gs(), gs());
+      g.sounds.play('item.bottle.empty', 1, 1, at);
+      g.sim.setBlock(h.x, h.y, h.z, g.blocks.id('mud'), 3);
+      return 1;
+    }
     // FireworkRocketItem.useOn: the rocket goes up from where the block was clicked, 0.15 out from the face
     if (held.id === 'firework_rocket') {
       g.projectiles.launchRocket(held, h.px + DX[h.face] * 0.15, h.py + DY[h.face] * 0.15, h.pz + DZ[h.face] * 0.15);
@@ -205,11 +217,50 @@ export class ItemUse {
     return e && typeof e.id === 'string' && held.id.endsWith('_spawn_egg') ? short(e.id) : null;
   }
   /** ItemUtils.createFilledResult: the used bucket becomes the other kind (creative keeps what it holds) */
-  private swapBucket(result: string) {
+  private swapBucket(result: string) { this.fillResult({ id: result, count: 1 }); }
+  /**
+   * ItemUtils.createFilledResult: the held item turns into another (a bucket or a bottle filled or emptied). A creative player
+   * keeps the held one and gets the new one only if they have none yet (unless `limitCreative` is off).
+   */
+  fillResult(result: ItemStack, limitCreative = true) {
     const sv = this.game.survival, inv = sv.inv, held = inv.held!;
-    if (sv.creative) { if (!inv.items.some((s) => s && s.id === result)) inv.add({ id: result, count: 1 }); return; }
-    if (--held.count <= 0) { inv.items[inv.heldSlot] = { id: result, count: 1 }; return; }
-    const r: ItemStack = { id: result, count: 1 }; inv.add(r); if (r.count > 0) sv.throwItem(r);
+    if (limitCreative && sv.creative) { if (!inv.items.some((s) => sv.items.same(s, result))) inv.add({ ...result }); return; }
+    if (--held.count <= 0) { inv.items[inv.heldSlot] = { ...result }; return; }
+    const r: ItemStack = { ...result }; inv.add(r); if (r.count > 0) sv.throwItem(r);
+  }
+  /**
+   * CauldronInteractions (AbstractCauldronBlock.useItemOn): buckets fill or empty a cauldron, bottles take water out or put
+   * it in, water washes the dye out of leather. 0: nothing for this item (the empty hand is tried), 1: done, 2: refused but
+   * taken (lava or powder snow under water)
+   */
+  cauldron(h: Hit): number {
+    const g = this.game, sv = g.survival, b = g.blocks, sim = g.sim, held = sv.inv.held; if (!held) return 0;
+    const x = h.x, y = h.y, z = h.z, s = g.world.getState(x, y, z), name = b.name(s), lvl = +(b.get(s, 'level') ?? 0), at: [number, number, number] = [x + 0.5, y + 0.5, z + 0.5];
+    if (!['cauldron', 'water_cauldron', 'lava_cauldron', 'powder_snow_cauldron'].includes(name)) return 0;
+    const underWater = () => (g.info.fluid[g.world.getState(x, y + 1, z)] & 3) === 1;
+    const set = (id: string, level?: number) => sim.setBlock(x, y, z, level === undefined ? b.id(id) : b.with(b.id(id), 'level', String(level)), 3);
+    // the buckets, the same for every kind of cauldron
+    if (held.id === 'water_bucket') { this.fillResult({ id: 'bucket', count: 1 }); set('water_cauldron', 3); g.sounds.play('item.bucket.empty', 1, 1, at); return 1; }
+    if (held.id === 'lava_bucket') { if (underWater()) return 2; this.fillResult({ id: 'bucket', count: 1 }); set('lava_cauldron'); g.sounds.play('item.bucket.empty_lava', 1, 1, at); return 1; }
+    if (held.id === 'powder_snow_bucket') { if (underWater()) return 2; this.fillResult({ id: 'bucket', count: 1 }); set('powder_snow_cauldron', 3); g.sounds.play('item.bucket.empty_powder_snow', 1, 1, at); return 1; }
+    const water = held.id === 'potion' && held.potion === 'water';
+    /** LayeredCauldronBlock.lowerFillLevel */
+    const lower = () => (lvl - 1 <= 0 ? set('cauldron') : set(name, lvl - 1));
+    if (name === 'cauldron') {
+      if (water) { this.fillResult({ id: 'glass_bottle', count: 1 }); set('water_cauldron', 1); g.sounds.play('item.bottle.empty', 1, 1, at); return 1; }
+      return 0;
+    }
+    if (name === 'water_cauldron') {
+      if (held.id === 'bucket') { if (lvl !== 3) return 0; this.fillResult({ id: 'water_bucket', count: 1 }); set('cauldron'); g.sounds.play('item.bucket.fill', 1, 1, at); return 1; }
+      if (held.id === 'glass_bottle') { this.fillResult({ id: 'potion', count: 1, potion: 'water' }); lower(); g.sounds.play('item.bottle.fill', 1, 1, at); return 1; }
+      if (water) { if (lvl === 3) return 0; this.fillResult({ id: 'glass_bottle', count: 1 }); set(name, lvl + 1); g.sounds.play('item.bottle.empty', 1, 1, at); return 1; }
+      // dyedItemIteration: the colour washes out of leather, a level of water with it
+      if (sv.items.inTag(held.id, 'cauldron_can_remove_dye')) { if (held.color === undefined) return 0; delete held.color; lower(); return 1; }
+      return 0;
+    }
+    if (name === 'lava_cauldron' && held.id === 'bucket') { this.fillResult({ id: 'lava_bucket', count: 1 }); set('cauldron'); g.sounds.play('item.bucket.fill_lava', 1, 1, at); return 1; }
+    if (name === 'powder_snow_cauldron' && held.id === 'bucket') { if (lvl !== 3) return 0; this.fillResult({ id: 'powder_snow_bucket', count: 1 }); set('cauldron'); g.sounds.play('item.bucket.fill_powder_snow', 1, 1, at); return 1; }
+    return 0;
   }
   /** MobBucketItem.spawn: the fish of a bucket keeps its health and look, never despawns, and says hello */
   releaseFish(stack: ItemStack, x: number, y: number, z: number) {
@@ -230,6 +281,14 @@ export class ItemUse {
       const v = g.player.vehicle;
       if (!(v instanceof SteerableMob) || v.def.type !== steers || !v.controlled || !v.boost()) return 0;
       sv.damageHeld(steers === 'pig' ? 7 : 1, 'fishing_rod');
+      return 1;
+    }
+    // BottleItem.use: a glass bottle aimed at water (a source, or a block that holds water) fills
+    if (held.id === 'glass_bottle') {
+      const p = g.player, e = p.look(), h = g.clip(p.x, p.y + p.eyeHeight, p.z, e[0], e[1], e[2], g.reach, true);
+      if (!h || (g.info.fluid[g.world.getState(h.x, h.y, h.z)] & 3) !== 1) return 0;
+      g.sounds.play('item.bottle.fill', 1, 1, [p.x, p.y, p.z]);
+      this.fillResult({ id: 'potion', count: 1, potion: 'water' });
       return 1;
     }
     // SnowballItem, EggItem, EnderpearlItem, ExperienceBottleItem, ThrowablePotionItem: thrown from the hand with their sound

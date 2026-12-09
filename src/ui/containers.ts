@@ -2,7 +2,7 @@
 import type { Gfx } from './gfx';
 import { Screen, LEFT, RIGHT, TextField, uiSound } from './ui';
 import type { Game, ItemStack } from '../engine/game';
-import { Menu, Slot, InventoryMenu, CraftingMenu, ChestMenu, FurnaceMenu, DispenserMenu, HopperMenu, HorseInventoryMenu, type ClickType } from '../game/menu';
+import { Menu, Slot, InventoryMenu, CraftingMenu, ChestMenu, FurnaceMenu, DispenserMenu, HopperMenu, HorseInventoryMenu, BrewingStandMenu, type ClickType } from '../game/menu';
 import { keyName, mouseName } from '../engine/keys';
 import type { EnchantmentMenu } from '../game/enchantmenu';
 import type { Mob } from '../game/mobs/entity';
@@ -359,6 +359,29 @@ export class FurnaceScreen extends ContainerScreen {
     if (sp && w > 0) g.image(a.atlas, left + 79, top + 34, w, 16, sp.x, sp.y, (w * sp.w) / 24, sp.h);
   }
 }
+/** BrewingStandScreen: the fuel bar, the brewing arrow and the bubbles rising while it brews */
+export class BrewingStandScreen extends ContainerScreen {
+  constructor(game: Game, menu: BrewingStandMenu, title: string) {
+    super(game, menu);
+    this.texture = 'brewing_stand'; this.title = title; this.titleX = Math.floor((176 - game.uiAssets.textWidth(title)) / 2); this.inventoryLabel = game.uiAssets.tr('container.inventory');
+  }
+  protected renderBg(g: Gfx) {
+    super.renderBg(g);
+    const b = (this.menu as BrewingStandMenu).stand, a = g.a, left = this.left, top = this.top;
+    const uses = b.uses(), total = b.usesTotal(), fuel = total > 0 ? Math.min(Math.max(Math.ceil((18 * uses) / total), 0), 18) : 0;
+    const fs = a.sprites['container/brewing_stand/fuel_length'];
+    if (fs && fuel > 0) g.image(a.atlas, left + 60, top + 44, fuel, 4, fs.x, fs.y, (fuel * fs.w) / 18, fs.h);
+    const t = b.brew(), tt = b.brewTotal();
+    if (t > 0 && tt > 0) {
+      const len = Math.trunc(28 * (1 - Math.fround(t / tt))), ps = a.sprites['container/brewing_stand/brew_progress'];
+      if (ps && len > 0) g.image(a.atlas, left + 97, top + 16, 9, len, ps.x, ps.y, ps.w, (len * ps.h) / 28);
+      const bl = BUBBLES[Math.trunc(t / 2) % 7], bs = a.sprites['container/brewing_stand/bubbles'];
+      if (bs && bl > 0) g.image(a.atlas, left + 63, top + 14 + 29 - bl, 12, bl, bs.x, bs.y + ((29 - bl) * bs.h) / 29, bs.w, (bl * bs.h) / 29);
+    }
+  }
+}
+/** BrewingStandScreen.BUBBLELENGTHS */
+const BUBBLES = [29, 24, 20, 16, 11, 6, 0];
 const ENCH_WORDS = 'the elder scrolls klaatu berata niktu xyzzy bless curse light darkness fire air earth water hot dry cold wet ignite snuff embiggen twist shorten stretch fiddle destroy imbue galvanize enchant free limited range of towards inside sphere cube self other ball mental physical grow shrink demon elemental spirit animal creature beast humanoid undead fresh stale phnglui mglwnafh cthulhu rlyeh wgahnagl fhtagn baguette'.split(' ');
 /** EnchantmentScreen: the three offers with their level costs and runes, the clue and the price in a tooltip */
 export class EnchantmentScreen extends ContainerScreen {
