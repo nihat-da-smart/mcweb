@@ -137,11 +137,24 @@ export class Renderer implements MeshSink {
   }
   private entityTex = new Map<string, WebGLTexture | null>();
   /** textures/entity/<name>.png, loaded on first use (null until it has arrived) */
+  /** images the game already holds, drawn under a name that starts with @ (the sheets of the font, for text in the world) */
+  private provided = new Map<string, TexImageSource>();
+  provideTexture(name: string, img: TexImageSource) { this.provided.set(name, img); }
   private entityTexture(name: string): WebGLTexture | null {
     // block models drawn as entities (primed TNT) use the block atlas
     if (name === '#atlas') return this.atlas.tex;
     const t = this.entityTex.get(name); if (t !== undefined) return t;
     this.entityTex.set(name, null);
+    if (name[0] === '@') {
+      const img = this.provided.get(name); if (!img) return null;
+      const gl = this.gl, tex = gl.createTexture()!;
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      this.entityTex.set(name, tex);
+      return tex;
+    }
     const img = new Image();
     img.onload = () => {
       const gl = this.gl, tex = gl.createTexture()!;

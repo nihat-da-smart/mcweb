@@ -317,6 +317,13 @@ export class Effects {
         p.vy *= 0.2; if (xa === 0 && za === 0) { p.vx *= 0.1; p.vz *= 0.1; }
         p.life = Math.trunc(8 / (R() * 0.8 + 0.2));
         break;
+      case 'wax_on': case 'wax_off': case 'scrape': // GlowParticle.WaxOnProvider, WaxOffProvider and ScrapeProvider: specks that drift off a block and brighten
+        p.friction = 0.96; p.speedUp = true; p.size *= 0.75; p.physics = false; p.lit = 3;
+        if (kind === 'wax_on') { p.r = 0.91; p.g = 0.55; p.b = 0.08; } else if (kind === 'wax_off') { p.r = 1; p.g = 0.9; p.b = 1; }
+        else if (R() < 0.5) { p.r = 0.29; p.g = 0.58; p.b = 0.51; } else { p.r = 0.43; p.g = 0.77; p.b = 0.62; }
+        p.vx = kind === 'scrape' ? xa * 0.01 : (xa * 0.01) / 2; p.vy = ya * 0.01; p.vz = kind === 'scrape' ? za * 0.01 : (za * 0.01) / 2;
+        p.life = Math.floor(R() * 30) + 10;
+        break;
       case 'electric_spark': // GlowParticle.ElectricSparkProvider: a quick white spark that glows as it goes
         p.friction = 0.96; p.speedUp = true; p.size *= 0.75; p.physics = false; p.lit = 3; p.r = 1; p.g = 0.9; p.b = 1;
         p.vx = xa * 0.25; p.vy = ya * 0.25; p.vz = za * 0.25; p.life = Math.floor(R() * 2) + 2;

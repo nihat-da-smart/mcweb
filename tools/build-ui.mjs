@@ -59,6 +59,11 @@ const copies = {
 };
 const files = [];
 for (const [dst, src] of Object.entries(copies)) { const p = path.join(mc, src); if (fs.existsSync(p)) { fs.copyFileSync(p, path.join(out, dst)); files.push(dst); } }
+// the pictures of the sign editing screens, one per wood
+for (const [dir, pre] of [['textures/gui/signs', 'sign_'], ['textures/gui/hanging_signs', 'hanging_sign_']]) {
+  const d = path.join(mc, dir); if (!fs.existsSync(d)) continue;
+  for (const f of fs.readdirSync(d)) if (f.endsWith('.png')) { fs.copyFileSync(path.join(d, f), path.join(out, pre + f)); files.push(pre + f); }
+}
 // title panorama (only useful when the jar ships real images)
 const pano = [];
 for (let i = 0; i < 6; i++) {
@@ -98,7 +103,7 @@ fs.writeFileSync(path.join(out, 'font.json'), JSON.stringify({ sheets, glyphs, s
 const langPath = path.join(mc, 'lang/en_us.json'); let lang = {};
 if (fs.existsSync(langPath)) {
   const all = readJson(langPath);
-  for (const [k, v] of Object.entries(all)) if (/^(menu\.|gui\.|options\.|effect\.minecraft\.|potion\.|selectWorld\.|createWorld\.|itemGroup\.|container\.|title\.|key\.|gameMode\.|debug\.|narrator\.button\.|biome\.minecraft\.|multiplayer\.downloadingTerrain|death\.|deathScreen\.|entity\.minecraft\.|block\.minecraft\.bed\.|block\.minecraft\.beacon\.|block\.minecraft\.tnt\.disabled|attribute\.name\.|attribute\.modifier\.|item\.modifiers\.|block\.minecraft\.spawn\.|block\.minecraft\.set_spawn|sleep\.|multiplayer\.stopSleeping|controls\.|inventory\.|chat\.|chat_screen\.|commands\.|command\.|argument\.|parsing\.|clear\.failed|screenshot\.|multiplayer\.socialInteractions\.not_available|permissions\.requires|item\.durability|item\.unbreakable|record\.|jukebox_song\.|mount\.|enchantment\.|merchant\.|filled_map\.|book\.|upgrade\.|trim_pattern\.|trim_material\.|painting\.|instrument\.|item\.minecraft\.smithing_template)/.test(k)) lang[k] = v;
+  for (const [k, v] of Object.entries(all)) if (/^(menu\.|gui\.|options\.|effect\.minecraft\.|potion\.|selectWorld\.|createWorld\.|itemGroup\.|container\.|title\.|key\.|gameMode\.|debug\.|narrator\.button\.|biome\.minecraft\.|multiplayer\.downloadingTerrain|death\.|deathScreen\.|entity\.minecraft\.|block\.minecraft\.bed\.|block\.minecraft\.beacon\.|sign\.edit|hanging_sign\.edit|block\.minecraft\.tnt\.disabled|attribute\.name\.|attribute\.modifier\.|item\.modifiers\.|block\.minecraft\.spawn\.|block\.minecraft\.set_spawn|sleep\.|multiplayer\.stopSleeping|controls\.|inventory\.|chat\.|chat_screen\.|commands\.|command\.|argument\.|parsing\.|clear\.failed|screenshot\.|multiplayer\.socialInteractions\.not_available|permissions\.requires|item\.durability|item\.unbreakable|record\.|jukebox_song\.|mount\.|enchantment\.|merchant\.|filled_map\.|book\.|upgrade\.|trim_pattern\.|trim_material\.|painting\.|instrument\.|item\.minecraft\.smithing_template)/.test(k)) lang[k] = v;
 }
 fs.writeFileSync(path.join(out, 'lang.json'), JSON.stringify(lang));
 const splash = path.join(mc, 'texts/splashes.txt');

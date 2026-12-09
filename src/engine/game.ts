@@ -45,6 +45,8 @@ import { CreativeScreen } from '../ui/creative';
 import { ChatScreen } from '../ui/chatscreen';
 import { InventoryScreen, CraftingScreen, ChestScreen, FurnaceScreen, DispenserScreen, HopperScreen, EnchantmentScreen, AnvilScreen, MerchantScreen, GrindstoneScreen, BrewingStandScreen, SmithingScreen, StonecutterScreen, BeaconScreen } from '../ui/containers';
 import { BeaconMenu } from '../game/beaconmenu';
+import { Signs } from '../game/signs';
+import { fontSheet } from './worldtext';
 import { ChestMenu, FurnaceMenu, DispenserMenu, HopperMenu, BrewingStandMenu } from '../game/menu';
 import type { Screen } from '../ui/ui';
 import { ModelSet, CULL, OV_WHITE } from './geom';
@@ -252,6 +254,8 @@ export class Game {
     this.motion = this.blocks.stateSet(worldgen.blockTags['minecraft:blocks_motion_in_heightmap'] ?? []);
     const canvas = (this.canvas = $('c') as HTMLCanvasElement);
     this.renderer = new Renderer(canvas, assets.atlas, atlasImg, animImg, celestial);
+    // the sheets of the font, for text in the world
+    uiAssets.sheets.forEach((s, k) => this.renderer.provideTexture(fontSheet(k), s));
     this.renderer.setClouds(cloudsImg);
     this.renderer.setSkin(await tryImage('skin.png'));
     this.itemData = new ItemData(await fetch('itemdata.json').then((r) => (r.ok ? r.json() : null)).catch(() => null));
@@ -336,6 +340,7 @@ export class Game {
     this.store = store; this.world = world;
     this.player = new Player(world, this.blocks, this.info, this.worldgen.blockTags);
     this.mobs = new Mobs(this); this.projectiles = new Projectiles(this); this.itemFrames = new ItemFrames(this); this.paintings = new Paintings(this);
+    this.signs ??= new Signs(this);
     // Level.getEntityCollisions: the shulkers are solid to whatever moves (Shulker.canBeCollidedWith)
     this.info.entityBoxes = (r, out) => {
       for (const sh of this.mobs.shulkers()) {
@@ -965,6 +970,8 @@ export class Game {
   readonly spawners = new Spawners(this);
   /** the player's spears: the stab and the charge */
   readonly spears = new Spears(this);
+  /** the text of signs: editing it, what dyes and ink do to it, and drawing it */
+  signs!: Signs;
   /** the villager the player trades with, and the screen of the trade (AbstractVillager.tradingPlayer) */
   tradingVillager: Merchant | null = null; private tradingScreen: Screen | null = null;
   /** Villager.startTrading (and the wandering trader's): the prices of the player's reputation and the trading screen */
@@ -1049,6 +1056,8 @@ export class Game {
     this.sim.pistons.placed(state, px, py, pz);
     this.playBlockSound(state, 4, px, py, pz);
     this.survival.consumeHeld();
+    // SignBlock.setPlacedBy: a new sign opens for writing
+    this.signs.placed(state, px, py, pz);
     return true;
   }
   /** Entity.applyEffectsFromBlocks: every block cell the player's box reaches into hears about it (pressure plates) */
@@ -1247,6 +1256,8 @@ export class Game {
       if (result === 0 && !sneaking) { const c = this.itemUse.cauldron(h); if (c === 2) return true; result = c; }
       // FenceBlock.useWithoutItem and LeadItem.useOn: the player's mobs on leads are tied to the fence
       if (result === 0 && hand === 0 && (!sneaking || held?.id === 'lead') && (this.worldgen.blockTags['minecraft:fences'] ?? []).includes('minecraft:' + this.blocks.name(h.state)) && this.mobs.bindPlayerMobs(h.x, h.y, h.z)) result = 1;
+      // SignBlock.useItemOn and useWithoutItem: dyes and ink on the text, or the text opens for editing
+      if (result === 0 && !sneaking) result = this.signs.use(h, held, hand);
       if (result === 0 && !sneaking) result = this.sim.useBlock(h.x, h.y, h.z, { facing: horizontalFacing(this.player.yaw), emptyHand: !held, face: h.face, hitY: h.py - h.y, offhand: hand === 1, holdsBlock: !!held && !!this.assets.items?.[held.id]?.block });
       // ItemStack.useOn: tools that change the block, bone meal, then block items (not for those who may not build, nor with
       // an item that is cooling down)
@@ -1548,6 +1559,8 @@ export class Game {
         if (!(e.levels ?? 0) || !e.beam?.length || Math.abs(e.x - frame.x) > 256 || Math.abs(e.z - frame.z) > 256) continue;
         this.dragonRenderer.drawBeaconBeam(this.special.batches, e.x - frame.x, e.y - frame.y, e.z - frame.z, e.beam, pt, this.gameTime, Math.hypot(e.x + 0.5 - frame.x, e.z + 0.5 - frame.z));
       }
+      // AbstractSignRenderer: the text of the signs
+      if (hasModels) this.signs.draw(frame.x, frame.y, frame.z);
       // SpawnerRenderer: the mob spinning inside each spawner
       if (hasModels) this.spawners.drawAll(frame.x, frame.y, frame.z, pt);
       // LeashKnotRenderer, and LeashRenderer: the rope from the mob's leash point to its holder's hand

@@ -26,7 +26,11 @@ export interface BlockEntity {
   /** beacon (BeaconBlockEntity): the levels of its pyramid, the powers chosen, the beam's sections (colour and height pairs),
    * the sections being measured and the height measured up to */
   levels?: number; primary?: string | null; secondary?: string | null; beam?: number[]; checking?: number[]; lastCheckY?: number;
+  /** sign (SignBlockEntity): the text of each side, and whether it is waxed against changes */
+  front?: SignText; back?: SignText; waxed?: boolean;
 }
+/** SignText: four lines, the dye they are written in and whether they glow */
+export interface SignText { lines: string[]; color: string; glow: boolean; }
 /** BeaconBlockEntity.BEACON_EFFECTS: the powers by the level they need */
 export const BEACON_EFFECTS = [['speed', 'haste'], ['resistance', 'jump_boost'], ['strength'], ['regeneration']];
 /** BeaconBlockEntity.validateEffects: the secondary power only with four levels, each within the pyramid's levels, the
@@ -43,7 +47,7 @@ interface Brew { input: string; potions: string[] | null; reagent: string; out: 
 const short = (id: string) => (id.startsWith('minecraft:') ? id.slice(10) : id);
 const key = (x: number, y: number, z: number) => x + ',' + y + ',' + z;
 /** block class to block entity type and slot count */
-const KINDS: [string, string, number][] = [['BeaconBlock', 'beacon', 0], ['EndGatewayBlock', 'gateway', 0], ['BrewingStandBlock', 'brewing', 5], ['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3], ['DispenserBlock', 'dispenser', 9], ['HopperBlock', 'hopper', 5], ['DaylightDetectorBlock', 'daylight', 0], ['JukeboxBlock', 'jukebox', 1], ['SpawnerBlock', 'spawner', 0]];
+const KINDS: [string, string, number][] = [['SignBlock', 'sign', 0], ['BeaconBlock', 'beacon', 0], ['EndGatewayBlock', 'gateway', 0], ['BrewingStandBlock', 'brewing', 5], ['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3], ['DispenserBlock', 'dispenser', 9], ['HopperBlock', 'hopper', 5], ['DaylightDetectorBlock', 'daylight', 0], ['JukeboxBlock', 'jukebox', 1], ['SpawnerBlock', 'spawner', 0]];
 
 export class BlockEntities {
   private map = new Map<string, BlockEntity>();
@@ -126,6 +130,7 @@ export class BlockEntities {
   *spawnerList(): Iterable<BlockEntity> { for (const e of this.map.values()) if (e.type === 'spawner') yield e; }
   *gateways(): Iterable<BlockEntity> { for (const e of this.map.values()) if (e.type === 'gateway') yield e; }
   *beacons(): Iterable<BlockEntity> { for (const e of this.map.values()) if (e.type === 'beacon') yield e; }
+  *signs(): Iterable<BlockEntity> { for (const e of this.map.values()) if (e.type === 'sign') yield e; }
   restore(list: unknown) {
     if (Array.isArray(list)) for (const e of list) if (e && typeof e.type === 'string') {
       // BeaconBlockEntity.loadAdditional: the powers only; the pyramid and the beam are measured again

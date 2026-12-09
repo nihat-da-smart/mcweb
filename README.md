@@ -474,6 +474,9 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   reads how far the item is turned
 - paintings: the largest picture that fits where you put one up, over solid blocks; they drop when hit, when a block
   behind them goes or in a blast
+- signs and hanging signs: a sign put up opens for writing (four lines, as wide as the board allows, with the cursor,
+  selection and clipboard keys of the game); using one again edits the side you face. Dyes colour the text, glow ink
+  makes it glow (outlined up close), an ink sac takes the glow away and honeycomb waxes the sign against changes
 - beacons: on a pyramid of iron, gold, emerald, diamond or netherite blocks (one to four levels) a beacon shines its
   beam into the sky, tinted by stained glass and panes above it, and every four seconds gives the players near (ten
   blocks a level, any height) the power chosen in its menu for an ingot, an emerald or a diamond: speed or haste,
@@ -492,7 +495,7 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   movement. Dispensers do not shoot fire charges or place boats yet (those items drop out instead)
 - the loom and cartography table, maps. Pointed dripstone does not drip, grow or fall. Armour stands, maps in
   item frames. Enchanted items and armour do not shimmer in the world (only their icons do)
-- sign text, banner patterns, shulker box and decorated pot contents
+- banner patterns, shulker box and decorated pot contents
 - command suggestions while typing, the menu of a spectator, advancements, statistics, the other option
   screens (sounds, language, resource packs and so on)
 - multiplayer
