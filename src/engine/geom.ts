@@ -50,9 +50,11 @@ export class ModelPart {
   /** ModelPart.rotateBy: a rotation (quaternion x, y, z, w) after the angles */
   quat: number[] | null = null;
   children = new Map<string, ModelPart>(); polys: Polygon[] = []; private initial: number[];
+  /** ModelPart.Cube's corners, without the growth (for StuckInBodyLayer) */
+  cubes: number[][] = [];
   constructor(j: PartJson, texW: number, texH: number) {
     this.initial = j.p;
-    if (j.c) for (const c of j.c) bakeCube(c, texW, texH, this.polys);
+    if (j.c) for (const c of j.c) { bakeCube(c, texW, texH, this.polys); this.cubes.push([c[2], c[3], c[4], c[2] + c[5], c[3] + c[6], c[4] + c[7]]); }
     if (j.k) for (const name in j.k) this.children.set(name, new ModelPart(j.k[name], texW, texH));
     this.resetPose();
   }

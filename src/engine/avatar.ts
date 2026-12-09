@@ -5,6 +5,7 @@ import type { Game } from './game';
 import { lightWord, type DynBatch } from './dynamic';
 import { CULL, EntityBatches, NO_CULL, OV_HURT, OV_NONE, type ModelPart, type Sink } from './geom';
 import { Pose } from './pose';
+import { LegacyRandom } from '../gen/random';
 import { parrotPose, parrotTexture } from './mobanim';
 import { chargeLook } from './hand';
 import { thirdPersonAttackHand, thirdPersonAttackItem, thirdPersonHandUse, thirdPersonUseItem } from './spearanim';
@@ -244,6 +245,21 @@ export class Avatar {
     };
     if (main) held(root.child('right_arm'), main.id, false, 0);
     if (off) held(root.child('left_arm'), off.id, true, 1);
+    // ArrowLayer (StuckInBodyLayer, IN_CUBE): the arrows stuck in the player, each in a random cube of a random body part,
+    // pointing out from where it went in (the same places every frame: the random is seeded with the player)
+    if (sv.arrowCount > 0 && M.has('arrow#main')) {
+      const r = new LegacyRandom(1n), ar = M.get('arrow#main'), parts = ['head', 'body', 'left_arm', 'right_arm', 'left_leg', 'right_leg'].map((n) => root.child(n));
+      for (let i = 0; i < sv.arrowCount; i++) {
+        const part = parts[r.nextIntB(parts.length)], cube = part.cubes[r.nextIntB(part.cubes.length)] ?? [0, 0, 0, 0, 0, 0];
+        P.push(); root.transform(P); part.transform(P);
+        const mx = r.nextFloat(), my = r.nextFloat(), mz = r.nextFloat();
+        P.translate((cube[0] + (cube[3] - cube[0]) * mx) / 16, (cube[1] + (cube[4] - cube[1]) * my) / 16, (cube[2] + (cube[5] - cube[2]) * mz) / 16);
+        const dx = -(mx * 2 - 1), dy = -(my * 2 - 1), dz = -(mz * 2 - 1), dxz = Math.sqrt(dx * dx + dz * dz);
+        P.rotate(1, Math.atan2(dx, dz) * (180 / Math.PI) - 90); P.rotate(2, Math.atan2(dy, dxz) * (180 / Math.PI));
+        ar.resetAll(); s.batch = out.get('projectiles/arrow', CULL, OV_NONE); s.light = lw; s.r = s.g = s.b = s.a = 1;
+        ar.render(P, s); P.pop();
+      }
+    }
     // ParrotOnShoulderLayer: the parrots on the shoulders, with the player's walk and the turn of the head
     if (M.has('parrot#main')) for (let i = 0; i < 2; i++) {
       const o = sv.shoulder[i]; if (!o || o.t !== 'parrot') continue;

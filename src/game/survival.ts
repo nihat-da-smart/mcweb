@@ -526,7 +526,7 @@ export class Survival {
   respawn() {
     const g = this.game, p = g.player;
     this.reset();
-    p.fallDistance = 0; p.flying = false; p.spinTicks = 0; this.spinDmg = 0; this.spinItem = null; this.resetImpulse();
+    p.fallDistance = 0; p.flying = false; p.spinTicks = 0; this.spinDmg = 0; this.spinItem = null; this.resetImpulse(); this.arrowCount = 0; this.removeArrowTime = 0;
     // the respawn point is in the overworld (a bed) or where its anchor is: from another dimension the player is taken there
     // first, and placed on arrival
     const target = g.sleep.respawnDim;
@@ -581,6 +581,11 @@ export class Survival {
     this.trackEquipment();
     if (this.takeXpDelay > 0) this.takeXpDelay--;
     if (this.dead) { this.deathTime++; this.entities.tick(null, () => false); this.orbs.tick(null, null, () => false); return; }
+    // LivingEntity.tick: an arrow falls out every (30 - count) seconds
+    if (this.arrowCount > 0) {
+      if (this.removeArrowTime <= 0) this.removeArrowTime = 20 * (30 - this.arrowCount);
+      if (--this.removeArrowTime <= 0) this.arrowCount--;
+    }
     if (!g.sleep.sleeping) this.timeSinceRest++;
     this.effects.tick(this.tickCount);
     if (this.health > this.maxHealth) this.health = this.maxHealth;
@@ -1094,6 +1099,8 @@ export class Survival {
   /** LivingEntity.resetCurrentImpulseContext and tryResetCurrentImpulseContext (once the grace time is over) */
   resetImpulse() { this.impulseGrace = 0; this.impulseY = null; }
   tryResetImpulse() { if (this.impulseGrace === 0) this.resetImpulse(); }
+  /** LivingEntity.getArrowCount and removeArrowTime: arrows stuck in the player, each falling out after a while */
+  arrowCount = 0; private removeArrowTime = 0;
   /** LivingEntity.autoSpinAttackDmg and autoSpinAttackItemStack: what a riptide spin strikes with */
   private spinDmg = 0; private spinItem: ItemStack | null = null;
   /** Player.startAutoSpinAttack */

@@ -517,14 +517,14 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   no harm, a push for everything near (a wind charge at your feet throws you up, and the landing from above where it
   burst does not hurt), and doors, trapdoors, fence gates, buttons, levers, bells and candles are worked as by a hand
 - spectral arrows: they trail white specks and make what they hit glow for ten seconds. Anything with the glowing
-  effect shows a white outline, through walls too
+  effect shows a white outline, through walls too. Arrows that hit you stay stuck in your body (seen in the third
+  person view) and fall out one by one
 
 ## Not there yet
 
 - the other mobs: skeleton and zombie horses, camels, dolphins, axolotls, goats, pandas, bees, frogs, turtles
   and the rest of the animals, illagers and raids. Where the game would spawn one of those, nothing appears
-- the rest of combat: arrows sticking out of bodies. Zombies and skeletons
-  do not wear armour and zombies with a spear do not charge
+- the rest of combat: zombies and skeletons do not wear armour and zombies with a spear do not charge
 - ocean monuments and woodland mansions. Mobs that ride mobs (strider and chicken jockeys, baby
   piglins on hoglins)
 - crafters, sculk sensors, command block and spawner minecarts, the experimental minecart
