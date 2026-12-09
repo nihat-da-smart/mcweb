@@ -44,6 +44,7 @@ function template(D: Core, id: string): Tpl | null {
 /** BlockState.rotate for the properties templates use (pillar axis, facing, side connections, 16 step rotation) */
 export function rotateState(D: Core, s: number, rot: number): number {
   if (rot === 0) return s;
+  const t = D.info.rotated(s, rot); if (t >= 0) return t;
   const b = D.blocks, props = b.props[b.stateBlock[s]];
   if (!props.length) return s;
   let out = s; const side: Record<string, string> = {}; let sides = false;

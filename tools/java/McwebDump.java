@@ -184,13 +184,29 @@ public class McwebDump {
       if (!ins.equals("harp")) extra(e, "instrument", q(ins));
       if (e.length() > 0) { if (extras.length() > 0) extras.append(','); extras.append(q(BuiltInRegistries.BLOCK.getKey(b).getPath())).append(":{").append(e).append('}'); }
     }
+    // BlockState.rotate and BlockState.mirror for every state that they change (structure pieces and templates turn and
+    // mirror their blocks with them): id, then the three rotations and the two mirrors as differences from the id
+    StringBuilder transform = new StringBuilder();
+    for (BlockState s : Block.BLOCK_STATE_REGISTRY) {
+      int id = Block.getId(s), r1 = id, r2 = id, r3 = id, lr = id, fb = id;
+      try {
+        r1 = Block.getId(s.rotate(net.minecraft.world.level.block.Rotation.CLOCKWISE_90));
+        r2 = Block.getId(s.rotate(net.minecraft.world.level.block.Rotation.CLOCKWISE_180));
+        r3 = Block.getId(s.rotate(net.minecraft.world.level.block.Rotation.COUNTERCLOCKWISE_90));
+        lr = Block.getId(s.mirror(net.minecraft.world.level.block.Mirror.LEFT_RIGHT));
+        fb = Block.getId(s.mirror(net.minecraft.world.level.block.Mirror.FRONT_BACK));
+      } catch (Throwable t) { /* a block that cannot turn: left as it is */ }
+      if (r1 == id && r2 == id && r3 == id && lr == id && fb == id) continue;
+      if (transform.length() > 0) transform.append(',');
+      transform.append(id).append(',').append(r1 - id).append(',').append(r2 - id).append(',').append(r3 - id).append(',').append(lr - id).append(',').append(fb - id);
+    }
     StringBuilder shapes = new StringBuilder();
     boolean firstS = true;
     for (String k : shapeIds.keySet()) { if (!firstS) shapes.append(','); firstS = false; shapes.append(k); }
     try (Writer w = new BufferedWriter(new FileWriter(args[0]))) {
       w.write("{\"count\":" + n + ",\"flags\":[" + flags + "],\"light\":[" + light + "],\"fluid\":[" + fluid + "],\"collision\":[" + col + "],\"outline\":[" + out + "],\"occlusion\":[" + occ
         + "],\"support\":[" + sup + "],\"faces\":[" + faces + "],\"sturdy\":[" + sturdy + "],\"destroySpeed\":[" + speed + "],\"mapColor\":[" + color + "],\"push\":[" + push
-        + "],\"blocks\":[" + blocks + "],\"soundTypes\":[" + String.join(",", soundIds.keySet()) + "],\"extras\":{" + extras + "},\"shapes\":[" + shapes + "]}");
+        + "],\"transform\":[" + transform + "],\"blocks\":[" + blocks + "],\"soundTypes\":[" + String.join(",", soundIds.keySet()) + "],\"extras\":{" + extras + "},\"shapes\":[" + shapes + "]}");
     }
     System.out.println("dumped " + n + " states, " + shapeIds.size() + " shapes");
     if (args.length > 1) dumpFeatureOrder(args[1]);

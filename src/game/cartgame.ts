@@ -100,8 +100,16 @@ export class CartGame {
 
   // ---------------- what a cart leaves behind
   /** VehicleEntity.destroy and AbstractMinecartContainer.remove: the cart as an item (unless a creative player broke it) and whatever it carried */
+  /** ContainerEntity.unpackChestVehicleLootTable: the loot table rolls the first time anything looks at the items */
+  unpack(c: Cart) {
+    if (!c.lootTable || !c.items) return;
+    const t = c.lootTable.replace(/^minecraft:/, ''), seed = BigInt(c.lootSeed ?? '0'); delete c.lootTable; delete c.lootSeed;
+    const items = this.g.survival.loot.fill(t, seed, c.items.length, { state: 0, x: Math.floor(c.x), y: Math.floor(c.y), z: Math.floor(c.z), tool: null, entity: false });
+    for (let i = 0; i < c.items.length; i++) if (!c.items[i] && items[i]) c.items[i] = items[i];
+  }
   private destroyed(c: Cart, drop: boolean) {
     const sv = this.g.survival;
+    this.unpack(c);
     if (drop) sv.entities.spawn(c.x, c.y, c.z, { id: c.type, count: 1 });
     if (c.items) for (const st of c.items) if (st) sv.entities.spawn(c.x, c.y + 0.3, c.z, st, (Math.random() - 0.5) * 0.2, 0.2, (Math.random() - 0.5) * 0.2);
     if (c.items) c.items.fill(null);
@@ -184,6 +192,7 @@ export class CartGame {
         { const key = g.keyLabel(g.options.keys.shift), msg = a.tr('mount.onboard', key); g.overlayMessage(msg === 'mount.onboard' ? `Press ${key} to Dismount` : msg); }
         return true;
       case 'chest_minecart': case 'hopper_minecart': {
+        this.unpack(c);
         const list = { items: c.items!, changed: () => {} }, title = a.tr('entity.minecraft.' + c.type);
         sv.stopDestroy(); this.menuCart = c;
         g.ui.open(c.type === 'chest_minecart' ? new ChestScreen(g, new ChestMenu(sv.host, [list]), title) : new HopperScreen(g, new HopperMenu(sv.host, list), title));

@@ -7,6 +7,8 @@ export interface StatesJson {
   soundTypes?: [number, number, string, string, string, string, string][];
   /** per block: data its constructor received that no state shows (block set sounds, press time, note block instrument) */
   extras?: Record<string, Record<string, any>>;
+  /** BlockState.rotate and mirror where they change the state: id, then clockwise 90, 180, counterclockwise 90, left-right and front-back as differences */
+  transform?: number[];
 }
 export const F = {
   AIR: 1, CAN_OCCLUDE: 2, SOLID_RENDER: 4, SOLID: 8, LIQUID: 16, REPLACEABLE: 32, NEEDS_TOOL: 64, RANDOM_TICK: 128, BLOCK_ENTITY: 256, IGNITED_BY_LAVA: 512,
@@ -42,8 +44,20 @@ export class StateInfo {
   soundTypes: [number, number, string, string, string, string, string][] = [];
   private coverCache = new Map<number, boolean>();
   extras: Record<string, Record<string, any>> = {};
+  /**
+   * BlockState.rotate (index 1 to 3: clockwise 90, 180, counterclockwise 90) and BlockState.mirror (index 4 left-right,
+   * 5 front-back) of every state, or null when the data was built by an older setup
+   */
+  turns: Int32Array[] | null = null;
   constructor(j: StatesJson) {
     this.extras = j.extras ?? {};
+    if (j.transform) {
+      const t: Int32Array[] = [];
+      for (let k = 0; k < 6; k++) { const a = new Int32Array(j.count); for (let i = 0; i < a.length; i++) a[i] = i; t.push(a); }
+      const tr = j.transform;
+      for (let i = 0; i < tr.length; i += 6) for (let k = 1; k < 6; k++) t[k][tr[i]] = tr[i] + tr[i + k];
+      this.turns = t;
+    }
     const n = (this.count = j.count);
     this.flags = Uint32Array.from(j.flags); this.fluid = Uint8Array.from(j.fluid);
     this.emission = new Uint8Array(n); this.opacity = new Uint8Array(n);
@@ -66,6 +80,10 @@ export class StateInfo {
     }
   }
   is(s: number, flag: number) { return (this.flags[s] & flag) !== 0; }
+  /** BlockState.rotate (0 none, 1 clockwise 90, 2 180, 3 counterclockwise 90), or -1 without the data */
+  rotated(s: number, rot: number): number { return rot === 0 ? s : this.turns ? this.turns[rot][s] : -1; }
+  /** BlockState.mirror (0 none, 1 left-right, 2 front-back), or -1 without the data */
+  mirrored(s: number, mirror: number): number { return mirror === 0 ? s : this.turns ? this.turns[3 + mirror][s] : -1; }
   /** whether the block's class or one of its superclasses has the given simple name */
   isA(block: string, cls: string): boolean { const d = this.blockData.get(block); return !!d && d.cls.includes(cls); }
   private off: [number, number, number] = [0, 0, 0];

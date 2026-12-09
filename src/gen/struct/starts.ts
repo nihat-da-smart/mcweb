@@ -8,11 +8,15 @@ import type { Sampler, SamplerContext, Volume } from '../density';
 import { LegacyRandom, WorldgenRandom } from '../random';
 import { sampleHeight } from '../providers';
 import { BB, Template, makeElem, addPieces, EMPTY, type Elem, type JigsawWorld, type Piece, type Pool, type JigsawConfig } from './jigsaw';
+import { StructurePiece } from './piece';
+import { SwampHutPiece, DesertPyramidPiece, JungleTemplePiece } from './scattered';
+import { iglooPieces, BuriedTreasurePiece } from './simple';
+import { mineshaftPieces } from './mineshaft';
 
 export interface StructuresJson { sets: Record<string, any>; structures: Record<string, any>; pools: Record<string, any>; processors: Record<string, any>; templates: Record<string, any> }
 /** GenerationStep.Decoration */
 export const STEPS = ['raw_generation', 'lakes', 'local_modifications', 'underground_structures', 'surface_structures', 'strongholds', 'underground_ores', 'underground_decoration', 'fluid_springs', 'vegetal_decoration', 'top_layer_modification'];
-export interface Start { id: string; adaptation: string; pieces: Piece[]; box: BB; cx: number; cz: number }
+export interface Start { id: string; type: string; adaptation: string; pieces: (Piece | StructurePiece)[]; box: BB; cx: number; cz: number }
 
 const floorDiv = (a: number, b: number) => Math.floor(a / b);
 const ns = (id: string) => (id.includes(':') ? id : 'minecraft:' + id);
@@ -133,7 +137,36 @@ export class StructureSystem implements JigsawWorld {
     const def = this.data.structures[id]; if (!def) return null;
     const type = String(def.type).replace('minecraft:', ''), ok = this.biomesOf(id);
     const biome = (x: number, y: number, z: number) => ok[this.gen.uncachedBiome(x >> 2, y >> 2, z >> 2)] === 1;
-    let pieces: Piece[] | null = null;
+    let pieces: (Piece | StructurePiece)[] | null = null;
+    const random = () => { const r = new WorldgenRandom(new LegacyRandom(0n)); r.setLargeFeatureSeed(this.seed, cx, cz); return r; };
+    const midX = (cx << 4) + 8, midZ = (cz << 4) + 8;
+    // Structure.GenerationContext.couldValidBiomeExistOnTopOfChunkCenter: a valid biome somewhere in the middle column
+    const couldExist = () => { for (let qy = (this.minY - 1) >> 2; qy <= this.maxY >> 2; qy++) if (ok[this.gen.uncachedBiome(midX >> 2, qy, midZ >> 2)] === 1) return true; return false; };
+    // ChunkGenerator.getFirstOccupiedHeight
+    const occupied = (x: number, z: number, oceanFloor = false) => this.firstFree(x, z, oceanFloor) - 1;
+    // Structure.getLowestY: the lowest of the four corners of a box from the chunk's corner
+    const lowestY = (w: number, d: number) => { const x = cx << 4, z = cz << 4; return Math.min(occupied(x, z), occupied(x, z + d), occupied(x + w, z), occupied(x + w, z + d)); };
+    // onTopOfChunkCenter, then Structure.isValidBiome at the stub
+    const onTop = (oceanFloor: boolean, build: () => StructurePiece[]): StructurePiece[] | null => {
+      if (!couldExist()) return null;
+      const y = occupied(midX, midZ, oceanFloor);
+      return biome(midX, y, midZ) ? build() : null;
+    };
+    if (type === 'swamp_hut') pieces = onTop(false, () => [new SwampHutPiece(random(), cx << 4, cz << 4)]);
+    else if (type === 'desert_pyramid' || type === 'jungle_temple') {
+      // SinglePieceStructure: not where a corner lies below the sea
+      const [w, d] = type === 'desert_pyramid' ? [21, 21] : [12, 15];
+      if (couldExist() && lowestY(w, d) >= 63) {
+        const y = occupied(midX, midZ);
+        if (biome(midX, y, midZ)) pieces = [type === 'desert_pyramid' ? new DesertPyramidPiece(random(), cx << 4, cz << 4) : new JungleTemplePiece(random(), cx << 4, cz << 4)];
+      }
+    } else if (type === 'igloo') pieces = onTop(false, () => { const r = random(), rot = r.nextIntB(4); return iglooPieces((n) => this.template(n), [cx << 4, 90, cz << 4], rot, r); });
+    else if (type === 'buried_treasure') pieces = onTop(true, () => [new BuriedTreasurePiece((cx << 4) + 9, 90, (cz << 4) + 9)]);
+    else if (type === 'mineshaft') {
+      // the pieces come first; the biome is checked at the start position after the move
+      const m = mineshaftPieces(random(), cx, cz, def.mineshaft_type === 'mesa' ? 'mesa' : 'normal', (x, z) => this.firstFree(x, z));
+      if (biome(midX, m.y, cz << 4)) pieces = m.pieces;
+    }
     if (type === 'jigsaw') {
       const r = new WorldgenRandom(new LegacyRandom(0n)); r.setLargeFeatureSeed(this.seed, cx, cz);
       const y = sampleHeight(def.start_height, r, { minY: this.minY, height: 384, seaLevel: 63 });
@@ -153,7 +186,7 @@ export class StructureSystem implements JigsawWorld {
     const box = pieces[0].box.copy(); for (const p of pieces) box.encapsulateBox(p.box);
     const adaptation = String(def.terrain_adaptation ?? 'none');
     // Structure.adjustBoundingBox
-    return { id, adaptation, pieces, box: adaptation !== 'none' ? box.inflated(12) : box, cx, cz };
+    return { id, type, adaptation, pieces, box: adaptation !== 'none' ? box.inflated(12) : box, cx, cz };
   }
   /** the starts within eight chunks whose box reaches over this chunk (StructureManager.startsForStructure) */
   referencing(cx: number, cz: number): Start[] {
@@ -177,6 +210,7 @@ export class StructureSystem implements JigsawWorld {
       const adj = ADAPT[st.adaptation] ?? 0;
       for (const p of st.pieces) {
         if (!p.box.intersectsXZ(x0 - 12, z0 - 12, x0 + 15 + 12, z0 + 15 + 12)) continue;
+        if (p instanceof StructurePiece) { rigids.push([p.box, adj, 0]); include(p.box); continue; }
         if (p.elem.projection === 'rigid') { rigids.push([p.box, adj, p.ground]); include(p.box); }
         for (const j of p.junctions) {
           if (j.x > x0 - 12 && j.z > z0 - 12 && j.x < x0 + 15 + 12 && j.z < z0 + 15 + 12) { junctions.push(j.x, j.groundY, j.z); include(new BB(j.x, j.groundY, j.z, j.x, j.groundY, j.z)); }

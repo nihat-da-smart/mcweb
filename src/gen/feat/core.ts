@@ -46,6 +46,13 @@ export class Core {
     this.hasPrecipitation = gen.biomeNames.map((n) => data.biomes[n]?.has_precipitation !== false);
   }
   // ---------------- states, tags and sets
+  private biomeTagCache = new Map<string, Set<number>>();
+  /** the biomes of a biome tag, as the generator's biome indices */
+  biomeTag(name: string): Set<number> {
+    let t = this.biomeTagCache.get(name);
+    if (!t) { const l: string[] = this.data.biomeTags?.['minecraft:' + name] ?? []; t = new Set(l.map((b) => this.gen.biomeNames.indexOf(b)).filter((i) => i >= 0)); this.biomeTagCache.set(name, t); }
+    return t;
+  }
   tag(name: string): Uint8Array {
     name = strip(name.startsWith('#') ? name.slice(1) : name);
     let t = this.tagCache.get(name);

@@ -27,6 +27,8 @@ export interface Cart {
   onGround: boolean; onRails: boolean; flipped: boolean; hCollision: boolean; inWater: boolean; fallDistance: number;
   /** VehicleEntity: the wobble after a hit and the damage that adds up to breaking it */
   hurtTime: number; hurtDir: number; damage: number; dead: boolean; age: number;
+  /** ContainerEntity: the loot table that fills a chest minecart when first opened or broken (mineshafts), and its seed */
+  lootTable?: string; lootSeed?: string;
   rider: CartPeer | null;
   /** chest (27 slots) and hopper (5 slots) carts */
   items?: (ItemStack | null)[];

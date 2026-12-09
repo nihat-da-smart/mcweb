@@ -8,6 +8,8 @@ import { LegacyRandom, type RandomSource, type WorldgenRandom } from '../random'
 import { getSeedBig } from '../num';
 import { BB, tx, tz, type Elem, type Piece, type Template, type TInfo } from './jigsaw';
 import type { Start, StructureSystem } from './starts';
+import { StructurePiece, type PieceCtx } from './piece';
+import { desertPyramidAfterPlace } from './scattered';
 
 /** a block as the processors pass it along */
 interface PInfo { x: number; y: number; z: number; s: number; nbt: any }
@@ -39,14 +41,19 @@ export class StructurePlacer {
     let index = 0;
     for (const id of ids) {
       random.setFeatureSeed(decorationSeed, index, step);
-      for (const st of refs) if (st.id === id) this.placeInChunk(st, box, random, out);
+      for (const st of refs) if (st.id === id) this.placeInChunk(st, box, random, out, cx, cz);
       index++;
     }
   }
   /** StructureStart.placeInChunk */
-  private placeInChunk(st: Start, box: BB, random: RandomSource, out: GenOut) {
+  private placeInChunk(st: Start, box: BB, random: RandomSource, out: GenOut, cx: number, cz: number) {
     const center = st.pieces[0].box, c = center.center(), ref = [c[0], center.y0, c[2]];
-    for (const p of st.pieces) if (p.box.intersects(box)) this.placeElem(p.elem, p, box, ref, random, out);
+    const ctx: PieceCtx = { D: this.D, random, box, cx, cz, ref, out };
+    for (const p of st.pieces) {
+      if (!p.box.intersects(box)) continue;
+      if (p instanceof StructurePiece) p.postProcess(ctx); else this.placeElem(p.elem, p, box, ref, random, out);
+    }
+    if (st.type === 'desert_pyramid') desertPyramidAfterPlace(ctx, st.pieces as StructurePiece[]);
   }
   /** StructurePoolElement.place */
   private placeElem(e: Elem, p: Piece, box: BB, ref: number[], random: RandomSource, out: GenOut): boolean {

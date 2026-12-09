@@ -518,6 +518,8 @@ export class Mobs {
       const m = this.spawn(type, e.x, e.y, e.z, (e.nbt.Age ?? 0) < 0, e.yaw);
       if (m) {
         if (e.nbt.PersistenceRequired) m.data.persistent = true;
+        // the variant a structure gives it (the black cat of a swamp hut)
+        if (typeof e.nbt.variant === 'string') m.data.variant = e.nbt.variant.replace('minecraft:', '');
         // Villager.readAdditionalSaveData: the profession and level of the template (the type comes from the biome in finalizeSpawn)
         const vd = e.nbt.VillagerData;
         if (m instanceof Villager && vd) { const p = String(vd.profession ?? 'minecraft:none').replace('minecraft:', ''); m.setProfession(p); m.data.vlevel = vd.level ?? 1; }
