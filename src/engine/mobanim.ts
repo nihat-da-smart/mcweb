@@ -183,6 +183,57 @@ export function enderman(root: ModelPart, c: AnimCtx) {
   if ((c.m as any).creepy) { head.y -= 5; const hat = kid(head, 'hat'); if (hat) hat.y += 5; }
 }
 
+/**
+ * AbstractPiglinModel and ZombifiedPiglinModel: HumanoidModel's walk and swing, with the arms of a zombie held out
+ * (AnimationUtils.animateZombieArms, raised higher when it is after something) and the ears flapping
+ */
+export function zombified_piglin(root: ModelPart, c: AnimCtx) {
+  const head = kid(root, 'head'), body = kid(root, 'body'), ra = kid(root, 'right_arm'), la = kid(root, 'left_arm'), rl = kid(root, 'right_leg'), ll = kid(root, 'left_leg');
+  if (!head || !body || !ra || !la || !rl || !ll) return;
+  const { pos, speed, m, partial } = c, baby = m.baby;
+  head.xRot = c.headPitch * RAD; head.yRot = c.headYaw * RAD;
+  rl.xRot = Math.cos(pos * 0.6662) * 1.4 * speed; ll.xRot = Math.cos(pos * 0.6662 + Math.PI) * 1.4 * speed;
+  rl.yRot = 0.005; ll.yRot = -0.005; rl.zRot = 0.005; ll.zRot = -0.005;
+  // setupAttackAnimation: the body turns with the blow and carries the shoulders round
+  const sw = m.swingTime >= 0 ? Math.min((m.swingTime + partial) / 6, 1) : 0, ageScale = baby ? 0.5 : 1;
+  if (sw > 0) {
+    body.yRot = Math.sin(Math.sqrt(sw) * Math.PI * 2) * 0.2;
+    ra.z = Math.sin(body.yRot) * 5 * ageScale; ra.x = -Math.cos(body.yRot) * 5 * ageScale; la.z = -Math.sin(body.yRot) * 5 * ageScale; la.x = Math.cos(body.yRot) * 5 * ageScale;
+  }
+  // animateZombieArms: a baby holding something keeps its arms down
+  const raise = !baby || !m.hand, drop = raise ? -Math.PI / (m.aggressive ? 1.5 : 2.25) : 0;
+  const ay = (raise ? 1 : -1) * Math.sin(sw * Math.PI), ax = Math.sin((1 - (1 - sw) * (1 - sw)) * Math.PI);
+  const xr = drop + ay * 1.2 - ax * 0.4, yr = 0.1 - ay * 0.6;
+  ra.xRot = xr; ra.yRot = raise ? -yr : yr; ra.zRot = 0; la.xRot = xr; la.yRot = raise ? yr : -yr; la.zRot = 0;
+  // AnimationUtils.bobModelPart
+  ra.zRot += Math.cos(c.age * 0.09) * 0.05 + 0.05; ra.xRot += Math.sin(c.age * 0.067) * 0.05;
+  la.zRot -= Math.cos(c.age * 0.09) * 0.05 + 0.05; la.xRot -= Math.sin(c.age * 0.067) * 0.05;
+  // the ears: thirty degrees out (five on a baby), flapping with time and the walk
+  const le = kid(head, 'left_ear'), re = kid(head, 'right_ear'), def = (baby ? 5 : 30) * RAD, fq = c.age * 0.1 + pos * 0.5, amp = 0.08 + speed * 0.4;
+  if (le) le.zRot = -def - Math.cos(fq * 1.2) * amp;
+  if (re) re.zRot = def + Math.cos(fq) * amp;
+}
+/** GhastModel.animateTentacles: each of the nine tentacles swings on its own phase */
+export function ghast(root: ModelPart, c: AnimCtx) {
+  for (let i = 0; i < 9; i++) { const t = kid(root, 'tentacle' + i); if (t) t.xRot = 0.2 * Math.sin(c.age * 0.3 + i) + 0.4; }
+}
+/** BlazeModel.setupAnim: three rings of rods turning at their own speeds and bobbing, and the head */
+export function blaze(root: ModelPart, c: AnimCtx) {
+  const age = c.age;
+  let a = age * Math.PI * -0.1;
+  for (let i = 0; i < 4; i++) { const p = kid(root, 'part' + i); if (p) { p.y = -2 + Math.cos((i * 2 + age) * 0.25); p.x = Math.cos(a) * 9; p.z = Math.sin(a) * 9; } a += Math.PI / 2; }
+  a = Math.PI / 4 + age * Math.PI * 0.03;
+  for (let i = 4; i < 8; i++) { const p = kid(root, 'part' + i); if (p) { p.y = 2 + Math.cos((i * 2 + age) * 0.25); p.x = Math.cos(a) * 7; p.z = Math.sin(a) * 7; } a += Math.PI / 2; }
+  a = 0.47123894 + age * Math.PI * -0.05;
+  for (let i = 8; i < 12; i++) { const p = kid(root, 'part' + i); if (p) { p.y = 11 + Math.cos((i * 1.5 + age) * 0.5); p.x = Math.cos(a) * 5; p.z = Math.sin(a) * 5; } a += Math.PI / 2; }
+  const head = kid(root, 'head'); if (head) { head.yRot = c.headYaw * RAD; head.xRot = c.headPitch * RAD; }
+}
+/** MagmaCubeModel.setupAnim: the eight slices spread apart as it is stretched */
+export function magma_cube(root: ModelPart, c: AnimCtx) {
+  const m = c.m as unknown as { oSquish: number; squish: number }, sq = Math.max(0, m.oSquish + (m.squish - m.oSquish) * c.partial);
+  for (let i = 0; i < 8; i++) { const p = kid(root, 'cube' + i); if (p) p.y = -(4 - i) * sq * 1.7; }
+}
+
 // ---------------- keyframe animations (KeyframeAnimation, from animations.json)
 interface Anim { len: number; loop: boolean; bones: Record<string, [number, number[][]][]>; }
 let ANIMS: Record<string, Anim> = {};

@@ -40,6 +40,7 @@ const bundle = {
   placed: registry(path.join(wg, 'placed_feature')),
   stateProviders: registry(path.join(wg, 'block_state_provider')),
   fluidTags: tags(path.join(data, 'tags/fluid')),
+  structureTags: tags(path.join(data, 'tags/worldgen/structure')),
   dimension: readJson(path.join(data, 'dimension_type/overworld.json')),
   timelines: registry(path.join(data, 'timeline')),
   featureOrder: null,

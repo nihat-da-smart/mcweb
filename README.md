@@ -392,6 +392,12 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   fog and lighting, no weather, and beds blow up in it. Dying there brings you back to the overworld
 - lava there flows three times as fast and twice as far, water poured from a bucket hisses away, ice melts into
   nothing and wet sponges dry at once. Ash, white ash and spores drift through their biomes
+- its mobs: zombified piglins (neutral until one is hurt, then the whole crowd around joins in, angry for half a
+  minute or more), magma cubes, ghasts that drift about and shoot fireballs (hit one back to kill the ghast), blazes
+  that rise above you and fire volleys of three small fireballs that set things alight, and wither skeletons with
+  stone swords and the wither effect. They spawn by the Nether's own light rules, and fortresses bring their own
+  crowd (blazes, wither skeletons) wherever their pieces stand. Structures now carry their own spawns everywhere:
+  witches and black cats in swamp huts, nothing at all in ancient cities
 
 ## Not there yet
 
@@ -401,8 +407,8 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 - the rest of combat: crossbows, tridents, maces and spears as weapons of their own (they hit like plain
   melee weapons), tipped and spectral arrow effects, arrows sticking out of bodies, totems. Mobs do not wear
   armour and zombies with a spear do not charge
-- ocean monuments and woodland mansions, the End (eyes of ender, the end portal). The Nether's own mobs
-  (ghasts, piglins, blazes, striders and the rest) and respawn anchors
+- ocean monuments and woodland mansions, the End (eyes of ender, the end portal). Piglins, hoglins, striders
+  and respawn anchors
 - crafters, sculk sensors, command block and spawner minecarts, the experimental minecart
   movement. Dispensers do not shoot fire charges or place boats yet (those items drop out instead)
 - brewing, smithing, the stonecutter, loom and cartography table, maps

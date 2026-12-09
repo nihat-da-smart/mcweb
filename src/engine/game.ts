@@ -155,7 +155,7 @@ export class Game {
   /** an environment attribute that the dimension type sets for the whole dimension (no biome changes these) */
   dimAttr(name: string): any { return this.dimType()?.attributes?.['minecraft:' + name]; }
   dimType(dim = this.dim): any { return dim === OVERWORLD ? this.worldgen.dimension : this.worldgen.dims?.[dim]?.dimension ?? this.worldgen.dimension; }
-  hit: Hit | null = null; mobHit: Mob | null = null; cartHit: Cart | null = null; knotHit: Knot | null = null; carts!: CartGame; mounts!: Mounts; weather!: Weather; survival!: Survival;
+  hit: Hit | null = null; mobHit: Mob | null = null; cartHit: Cart | null = null; knotHit: Knot | null = null; ballHit: import('../game/projectiles').Fireball | null = null; carts!: CartGame; mounts!: Mounts; weather!: Weather; survival!: Survival;
   /** Biome.getPrecipitationAt: 0 none, 1 rain, 2 snow */
   precipitationAt: (x: number, y: number, z: number) => number = () => P_NONE;
   /** the stack on the cursor of the creative inventory: it stays there when the screen closes, as in the game */
@@ -994,6 +994,13 @@ export class Game {
       this.hand.swing(this.itemData.swingDuration(this.hotbar[this.slot]?.id));
       return false;
     }
+    if (this.ballHit) {
+      // Player.attack on a redirectable projectile: ProjectileDeflection.AIM_DEFLECT, with a sound and no damage
+      this.projectiles.deflect(this.ballHit); sv.resetAttackStrength();
+      this.sounds.play('entity.player.attack.nodamage', 1, 1, [this.player.x, this.player.y, this.player.z]);
+      this.hand.swing(this.itemData.swingDuration(this.hotbar[this.slot]?.id));
+      return false;
+    }
     if (this.knotHit) {
       this.mobs.attackKnot(this.knotHit); sv.resetAttackStrength();
       this.hand.swing(this.itemData.swingDuration(this.hotbar[this.slot]?.id));
@@ -1143,9 +1150,15 @@ export class Game {
       if (kh && kh.dist < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity) && (!this.mobHit || kh.dist < (mh?.dist ?? Infinity)) && (!this.cartHit || kh.dist < (ch?.dist ?? Infinity))) {
         this.knotHit = kh.knot; this.mobHit = null; this.cartHit = null; this.hit = null;
       }
+      // a ghast's fireball is a target too (Projectile.isPickable, a block of pick radius): a blow sends it back
+      this.ballHit = null;
+      const bh = this.survival.spectator ? null : this.projectiles.pickFireball(p.x, ey, p.z, e[0], e[1], e[2], this.survival.creative ? 5 : 3);
+      if (bh && bh.dist < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity) && (!this.mobHit || bh.dist < (mh?.dist ?? Infinity)) && (!this.cartHit || bh.dist < (ch?.dist ?? Infinity)) && (!this.knotHit || bh.dist < (kh?.dist ?? Infinity))) {
+        this.ballHit = bh.ball; this.mobHit = null; this.cartHit = null; this.knotHit = null; this.hit = null;
+      }
       this.handleKeybinds();
       if (this.missTime > 0) this.missTime--;
-    } else { this.hit = null; this.mobHit = null; this.cartHit = null; this.knotHit = null; this.missTime = 10000; this.survival.stopDestroy(); }
+    } else { this.hit = null; this.mobHit = null; this.cartHit = null; this.knotHit = null; this.ballHit = null; this.missTime = 10000; this.survival.stopDestroy(); }
     // ServerLevel.tick: the weather, scheduled ticks, then the chunks (lightning, ice and snow, random block ticks), then block events (pistons)
     this.weather.tick();
     this.sim.tick(() => {
@@ -1308,8 +1321,10 @@ export class Game {
       const darken = Math.trunc(15 - (this.env.get('gameplay/sky_light_level', 1) as number));
       if (hasModels) for (const m of this.mobs.list) {
         if (m.removed || Math.abs(m.x - frame.x) > 96 || Math.abs(m.z - frame.z) > 96 || !w.isLoaded(Math.floor(m.x), Math.floor(m.z))) continue;
-        this.mobRenderer.draw(m, this.special.batches, frame.x, frame.y, frame.z, pt, w.getLight(Math.floor(m.x), Math.floor(m.y + m.eyeHeight), Math.floor(m.z)));
-        if (m.fireTicks > 0 && m.alive) this.effects.flame(m.ox + (m.x - m.ox) * pt - frame.x, m.oy + (m.y - m.oy) * pt - frame.y, m.oz + (m.z - m.oz) * pt - frame.z, m.width, m.height, frame.yaw, w.getLight(Math.floor(m.x), Math.floor(m.y + m.eyeHeight), Math.floor(m.z)));
+        // EntityRenderer.getBlockLightLevel: blazes and magma cubes glow at full block light
+        const ml = w.getLight(Math.floor(m.x), Math.floor(m.y + m.eyeHeight), Math.floor(m.z));
+        this.mobRenderer.draw(m, this.special.batches, frame.x, frame.y, frame.z, pt, m.def.fullBright ? (ml < 0 ? 0xff : (ml & 0xf0) | 15) : ml);
+        if (m.showsFire() && m.alive) this.effects.flame(m.ox + (m.x - m.ox) * pt - frame.x, m.oy + (m.y - m.oy) * pt - frame.y, m.oz + (m.z - m.oz) * pt - frame.z, m.width, m.height, frame.yaw, w.getLight(Math.floor(m.x), Math.floor(m.y + m.eyeHeight), Math.floor(m.z)));
         // MobRenderer.getShadowRadius: half the size under a baby
         drawShadow(this.special.batches, w, this.info, m.ox + (m.x - m.ox) * pt, m.oy + (m.y - m.oy) * pt, m.oz + (m.z - m.oz) * pt, m.shadowRadius, 1, frame.x, frame.y, frame.z, darken);
       }
@@ -1361,6 +1376,13 @@ export class Game {
         const x = t.ox + (t.x - t.ox) * pt, y = t.oy + (t.y - t.oy) * pt, z = t.oz + (t.z - t.oz) * pt;
         if (t.tickCount < 2 && (x - frame.x) ** 2 + (y - frame.y) ** 2 + (z - frame.z) ** 2 < 12.25) continue;
         this.hand.emitThrown(this.effects.solid, t.item, x - frame.x, y - frame.y, z - frame.z, frame.yaw, frame.pitch, w.getLight(Math.floor(x), Math.floor(y), Math.floor(z)), potionColor(potionEffects(t.potion)));
+      }
+      // fireballs (ThrownItemRenderer of a fire charge, three times as big for a ghast's, three quarters for a small one, at full brightness)
+      for (const b of this.projectiles.fireballs) {
+        if (b.dead) continue;
+        const x = b.ox + (b.x - b.ox) * pt, y = b.oy + (b.y - b.oy) * pt, z = b.oz + (b.z - b.oz) * pt;
+        if (b.tickCount < 2 && (x - frame.x) ** 2 + (y - frame.y) ** 2 + (z - frame.z) ** 2 < 12.25) continue;
+        this.hand.emitThrown(this.effects.solid, 'fire_charge', x - frame.x, y - frame.y, z - frame.z, frame.yaw, frame.pitch, 0xff, -1, b.small ? 0.75 : 3);
       }
       // llama spit, facing the way it flies
       for (const t of this.projectiles.spits) {

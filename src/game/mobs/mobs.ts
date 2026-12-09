@@ -25,6 +25,8 @@ const MOON_BRIGHTNESS = [1, 0.75, 0.5, 0.25, 0, 0.25, 0.5, 0.75];
 import { species, SHEEP_COLORS } from './species';
 
 const MIN_Y = -64;
+/** the Zombie kinds (Zombie and its subclasses): one in twenty a baby, and spawn eggs make babies of them */
+const zombieKind = (d: MobDef) => d.type === 'zombie' || d.family === 'zombie' || !!d.zombieGroup;
 /** Level.explode: where, how strong, and whose doing */
 export interface Blast {
   x: number; y: number; z: number; radius: number;
@@ -55,7 +57,7 @@ export class Mobs {
     this.coldBiomes = set('spawns_cold_variant_farm_animals'); this.warmBiomes = set('spawns_warm_variant_farm_animals');
     const self = this;
     this.world = {
-      blocks: b, info, fluids: g.player, types: pathTypes(b, info, tags), minY: MIN_Y,
+      blocks: b, info, fluids: g.player, types: pathTypes(b, info, tags), get minY() { return g.world?.minY ?? MIN_Y; },
       getState: (x, y, z) => g.world.getState(x, y, z), isLoaded: (x, z) => g.world.isLoaded(x, z), getLight: (x, y, z) => g.world.getLight(x, y, z),
       skyDarken: () => Math.trunc(15 - (g.env.get('gameplay/sky_light_level', 1) as number)), gameTime: () => g.gameTime,
       thundering: () => g.weather.isThundering(),
@@ -83,7 +85,8 @@ export class Mobs {
       blockTag: (state, tag) => !!(tagSets[tag] ??= b.stateSet(tags['minecraft:' + tag] ?? []))[state],
       chestOpen: (x, y, z) => g.special.openCount(x, y, z) > 0,
       // no structures yet (swamp huts would make black cats)
-      inStructure: () => false,
+      // StructureManager.getStructureWithPieceAt for a structure tag
+      inStructure: (x, y, z, tag) => (g.worldgen.structureTags?.['minecraft:' + tag] ?? []).some((id: string) => g.world.structureAt(Math.floor(x), Math.floor(y), Math.floor(z), id, true)),
       moonBrightness: () => MOON_BRIGHTNESS[Math.max(0, MOON_PHASES.indexOf(g.env.get('visual/moon_phase', 1)))],
       // DyeColor.getMixedColor: the dye the two dyes craft into, else one of them
       mixDyes: (a, c) => { const r = sv().recipes.craft([{ id: a + '_dye', count: 1 }, { id: c + '_dye', count: 1 }], 2, 1)?.result.id; return r?.endsWith('_dye') ? r.slice(0, -4) : Math.random() < 0.5 ? a : c; },
@@ -179,6 +182,12 @@ export class Mobs {
       eatBlock: (x, y, z, grassBlock) => {
         const sim = g.sim;
         if (grassBlock) { sim.event(2001, x, y, z, b.id('grass_block')); sim.setBlock(x, y, z, b.id('dirt'), 2); } else sim.destroyBlock(x, y, z, false);
+      },
+      nether: {
+        fireballs: {
+          shoot: (owner, x, y, z, dx, dy, dz, small, power) => { g.projectiles.shootFireball(owner, x, y, z, dx, dy, dz, small, power); },
+          levelSound: (name, x, y, z, volume) => g.sounds.play(name, volume, (Math.random() - Math.random()) * 0.2 + 1, [x, y, z]),
+        },
       },
     });
     // the entity type tags of every kind (can_breathe_under_water, undead, ...)
@@ -493,14 +502,14 @@ export class Mobs {
   /** Heightmap MOTION_BLOCKING_NO_LEAVES: the first free y above the highest block that stops movement and is not leaves */
   private heightNoLeaves(x: number, z: number): number {
     const w = this.game.world, info = this.game.info;
-    for (let y = w.topY(x, z); y >= MIN_Y; y--) { const s = w.getState(x, y, z); if (this.noLeaves[s] || (info.fluid[s] & 3)) return y + 1; }
-    return MIN_Y;
+    for (let y = w.topY(x, z); y >= w.minY; y--) { const s = w.getState(x, y, z); if (this.noLeaves[s] || (info.fluid[s] & 3)) return y + 1; }
+    return w.minY;
   }
   /** Heightmap MOTION_BLOCKING: the same, with leaves */
   private heightMotionBlocking(x: number, z: number): number {
     const w = this.game.world, info = this.game.info, b = this.game.blocks;
-    for (let y = w.topY(x, z); y >= MIN_Y; y--) { const s = w.getState(x, y, z); if (this.noLeaves[s] || (info.fluid[s] & 3) || (s !== 0 && info.isA(b.name(s), 'LeavesBlock'))) return y + 1; }
-    return MIN_Y;
+    for (let y = w.topY(x, z); y >= w.minY; y--) { const s = w.getState(x, y, z); if (this.noLeaves[s] || (info.fluid[s] & 3) || (s !== 0 && info.isA(b.name(s), 'LeavesBlock'))) return y + 1; }
+    return w.minY;
   }
   /** NaturalSpawner.isValidEmptySpawnBlock */
   private emptySpawnBlock(s: number): boolean {
@@ -681,8 +690,8 @@ export class Mobs {
   private spawnCategoryForChunk(cat: string, cx: number, cz: number) {
     const g = this.game, w = g.world, info = g.info, p = g.player, ri = (n: number) => Math.floor(Math.random() * n);
     // getRandomPosWithin: anywhere between the bottom of the world and just above the surface
-    const sx = (cx << 4) + ri(16), sz = (cz << 4) + ri(16), top = w.topY(sx, sz) + 1, sy = MIN_Y + ri(top - MIN_Y + 1);
-    if (sy < MIN_Y + 1 || (info.flags[w.getState(sx, sy, sz)] & F.CONDUCTOR)) return;
+    const sx = (cx << 4) + ri(16), sz = (cz << 4) + ri(16), top = w.topY(sx, sz) + 1, sy = w.minY + ri(top - w.minY + 1);
+    if (sy < w.minY + 1 || (info.flags[w.getState(sx, sy, sz)] & F.CONDUCTOR)) return;
     let cluster = 0;
     for (let group = 0; group < 3; group++) {
       let x = sx, z = sz, pick: any = null, md: MobDef | undefined, max = Math.ceil(Math.random() * 4), members = 0, babies = false;
@@ -694,7 +703,7 @@ export class Mobs {
         // isRightDistanceToPlayerAndSpawnPoint: not within 24 blocks of the player or of the world spawn
         if (dist <= 576 || !w.isLoaded(x, z)) continue;
         const ws = g.worldSpawn; if (ws && (xx - ws[0] - 0.5) ** 2 + (sy - ws[1] - 0.5) ** 2 + (zz - ws[2] - 0.5) ** 2 < 576) continue;
-        const biome = w.biomeNames[w.biomeQuart(x >> 2, sy >> 2, z >> 2)], list: any[] = g.worldgen.biomes[biome]?.attributes?.['minecraft:gameplay/natural_mob_spawns']?.argument?.spawns_by_category?.[cat] ?? [];
+        const biome = w.biomeNames[w.biomeQuart(x >> 2, sy >> 2, z >> 2)], list = this.mobsAt(cat, x, sy, z, biome);
         if (!pick) {
           let total = 0; for (const e of list) total += e.weight ?? 1;
           if (total <= 0) break;
@@ -702,7 +711,7 @@ export class Mobs {
           const cnt = pick.count; max = typeof cnt === 'number' ? cnt : cnt.min_inclusive + ri(cnt.max_inclusive - cnt.min_inclusive + 1);
           md = this.defs[String(pick.type).replace('minecraft:', '')];
           // Zombie.ZombieGroupData: one group in twenty is made of babies
-          babies = (md?.type === 'zombie' || md?.family === 'zombie') && Math.random() < 0.05;
+          babies = !!md && zombieKind(md) && Math.random() < 0.05;
         }
         // a kind of mob that does not exist here yet: nothing of this group can appear
         if (!md) break;
@@ -714,7 +723,7 @@ export class Mobs {
         if (!noCollision(w, g.blocks, info, box)) continue;
         // Mob.checkSpawnObstruction: no liquid (water mobs and drowned may be in it) and nobody in the way
         if (this.obstructed(md, box)) continue;
-        const m = this.spawn(md.type, xx, sy, zz, md.family === 'zombie' || md.type === 'zombie' ? babies : !md.monster && md.ageable !== false && members > 0 && Math.random() <= (md.babyChance ?? 0.05), undefined, group);
+        const m = this.spawn(md.type, xx, sy, zz, zombieKind(md) ? babies : !md.monster && md.ageable !== false && members > 0 && Math.random() <= (md.babyChance ?? 0.05), undefined, group);
         // PathfinderMob.checkSpawnRules: the spot must suit it (dark for monsters)
         if (m && m.walkTargetValue(x, sy, z) < 0) { this.list.pop(); continue; }
         cluster++; members++; this.counts[cat]++;
@@ -725,6 +734,23 @@ export class Mobs {
     }
   }
 
+  /**
+   * NaturalSpawner.mobsAt: on nether bricks inside a fortress its monsters; inside a structure that has spawns of its own for
+   * the category (where its pieces are, or anywhere in its box) those (ChunkGenerator.getMobsAt); else the biome's
+   */
+  private mobsAt(cat: string, x: number, y: number, z: number, biome: string): any[] {
+    const g = this.game, w = g.world, refs = w.structureRefs(x >> 4, z >> 4) ?? [];
+    const inside = (b: number[]) => x >= b[0] && x <= b[3] && y >= b[1] && y <= b[4] && z >= b[2] && z <= b[5];
+    if (cat === 'monster' && g.blocks.name(w.getState(x, y - 1, z)) === 'nether_bricks') {
+      const fort = refs.find((r) => r.id === 'minecraft:fortress' && inside(r.box));
+      if (fort?.so?.monster) return fort.so.monster.spawns;
+    }
+    for (const r of refs) {
+      const o = r.so?.[cat]; if (!o) continue;
+      if (o.bounding_box === 'piece' ? r.pieces.some(inside) : inside(r.box)) return o.spawns;
+    }
+    return g.worldgen.biomes[biome]?.attributes?.['minecraft:gameplay/natural_mob_spawns']?.argument?.spawns_by_category?.[cat] ?? [];
+  }
   /** Mob.checkSpawnObstruction: liquid in the box (but for water mobs), or a living thing in the way (Level.isUnobstructed) */
   obstructed(md: MobDef, box: number[]): boolean {
     const w = this.game.world, info = this.game.info;
@@ -753,17 +779,25 @@ export class Mobs {
     const below = w.getState(x, y - 1, z);
     return this.validSpawnOn(md, below) && this.emptySpawnBlock(w.getState(x, y, z)) && this.emptySpawnBlock(w.getState(x, y + 1, z));
   }
-  /** BlockState.isValidSpawn: a sturdy top for most kinds; leaves only for ocelots and parrots (Blocks.ocelotOrParrot) */
+  /** BlockState.isValidSpawn: a sturdy top for most kinds; leaves only for ocelots and parrots (Blocks.ocelotOrParrot); magma only for what fire does not hurt */
   private validSpawnOn(md: MobDef | undefined, s: number): boolean {
-    const info = this.game.info;
+    const info = this.game.info, name = this.game.blocks.name(s);
+    if (name === 'magma_block') return !!md?.fireImmune;
     if (info.flags[s] & F.VALID_SPAWN) return true;
     return (md?.type === 'parrot' || md?.type === 'ocelot') && info.isA(this.game.blocks.name(s), 'LeavesBlock');
   }
-  /** Monster.isDarkEnoughToSpawn: in a thunderstorm the sky counts as ten darker */
+  /**
+   * Monster.isDarkEnoughToSpawn: the dimension's monster_spawn_block_light_limit (none in the Nether) and its
+   * monster_spawn_light_level (any light up to 7 in the overworld, 7 in the Nether, 15 in the End); in a thunderstorm the sky counts as ten darker
+   */
   darkEnough(x: number, y: number, z: number): boolean {
     const l = this.game.world.getLight(x, y, z); if (l < 0) return false;
+    const dt = this.game.dimType(), limit = dt?.monster_spawn_block_light_limit ?? 0, test = dt?.monster_spawn_light_level ?? { type: 'minecraft:uniform', min_inclusive: 0, max_inclusive: 7 };
     const ri = (n: number) => Math.floor(Math.random() * n), sky = l >> 4, blk = l & 15, raw = Math.max(blk, sky - (this.world.thundering() ? 10 : this.world.skyDarken()));
-    return !(sky > ri(32) || blk > 0 || raw > ri(8));
+    if (sky > ri(32)) return false;
+    if (limit < 15 && blk > limit) return false;
+    const sample = typeof test === 'number' ? test : test.min_inclusive + ri(test.max_inclusive - test.min_inclusive + 1);
+    return sample >= raw;
   }
   /** the spawn rules of a kind at a spot: its own, or those of monsters (dark) and animals (grass and light) */
   private spawnRuleOk(md: MobDef, x: number, y: number, z: number): boolean {
@@ -1001,7 +1035,7 @@ export class Mobs {
       yOff = 1 + d;
     }
     // Zombie.finalizeSpawn: one in twenty is a baby
-    const m = this.spawn(type, bx + 0.5, by + yOff, bz + 0.5, (type === 'zombie' || def.family === 'zombie') && Math.random() < 0.05);
+    const m = this.spawn(type, bx + 0.5, by + yOff, bz + 0.5, zombieKind(def) && Math.random() < 0.05);
     if (m) m.playSound(m.def.sounds.ambient);
     return m;
   }
@@ -1101,7 +1135,7 @@ export class Mobs {
     // Mob.checkAndHandleImportantInteractions: its own spawn egg makes a young one (of the kinds that have young)
     const egg = held ? g.itemData.get(held.id, 'entity_data')?.id : undefined;
     if (egg !== undefined) {
-      if (String(egg).replace(/^minecraft:/, '') !== m.def.type || (m.def.monster && m.def.type !== 'zombie' && m.def.family !== 'zombie')) return false;
+      if (String(egg).replace(/^minecraft:/, '') !== m.def.type || (m.def.monster && !zombieKind(m.def))) return false;
       // Parrot.getBreedOffspring: parrots have no young
       if (m instanceof Parrot) return false;
       const child = this.spawn(m.def.type, m.x, m.y, m.z, true, 0);

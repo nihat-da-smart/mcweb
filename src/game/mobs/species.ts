@@ -19,6 +19,7 @@ import { villagers, cureTick } from './villager';
 import { golems } from './golem';
 import { traders, DefendTraderGoal, traderLlamaTick } from './trader';
 import { silverfish, SilverfishHooks } from './silverfish';
+import { netherMobs, NetherHooks } from './nether';
 import { Goal, MOVE, LOOK, JUMP, FloatGoal, PanicGoal, BreedGoal, TemptGoal, FollowParentGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal,
   PlayerTargetGoal, NearestMobTargetGoal, HurtByTargetGoal, MeleeAttackGoal, ZombieAttackGoal, SpiderAttackGoal, LeapAtTargetGoal, SwellGoal, RangedBowAttackGoal, RestrictSunGoal, FleeSunGoal, AvoidEntityGoal } from './goals';
 
@@ -66,11 +67,14 @@ export interface SpeciesHooks {
   silverfish: SilverfishHooks;
   /** a sheep ate the block at a position (the plant itself, or the grass block below it) */
   eatBlock(x: number, y: number, z: number, grassBlock: boolean): void;
+  /** the Nether's mobs: their fireballs */
+  nether: NetherHooks;
 }
 export function species(h: SpeciesHooks): Record<string, MobDef> {
   const base = baseSpecies(h);
   const all: Record<string, MobDef> = { ...base, ...villagers(), ...golems(), ...monsters(base), enderman: enderman(h.enderman), slime: slime(h.slime), bat: bat(), silverfish: silverfish(h.silverfish), phantom: phantom(), witch: witch(), ...aquatic(), ...equines(), ...felines(), rabbit: rabbit(), wolf: wolf(h.biomeHas), polar_bear: polarBear(), fox: fox(h.biomeHas), parrot: parrot() };
   Object.assign(all, traders());
+  Object.assign(all, netherMobs(base, all.slime, h.nether));
   // TraderLlama: a llama that follows its trader and leaves with it
   const llama = all.llama;
   all.trader_llama = {

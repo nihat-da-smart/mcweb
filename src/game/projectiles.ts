@@ -6,7 +6,7 @@ import { limitPistonMovement, type Pushed } from './pistonpush';
 import { F } from '../shared/stateinfo';
 import { potionEffects, potionColor, type Effect, type EffectHolder } from './effects';
 import type { HurtSource, Mob, Target } from './mobs/entity';
-import { clipBox, clipLine, noCollision } from './mobs/physics';
+import { clipBox, clipLine, noCollision, type LineHit } from './mobs/physics';
 import { triangle } from './combat';
 import type { ItemStack } from './items';
 
@@ -29,6 +29,8 @@ export interface PrimedTnt {
   fuse: number; owner: Owner; onGround: boolean; dead: boolean;
 }
 const DEG = Math.PI / 180, RAD = 180 / Math.PI, f = Math.fround;
+// Direction steps by index: down, up, north, south, west, east
+const DX = [0, 0, 0, 0, -1, 1], DY = [-1, 1, 0, 0, 0, 0], DZ = [0, 0, -1, 1, 0, 0];
 /** Projectile.lerpRotation: a fifth of the way towards the new angle, the short way round */
 function lerpRotation(rotO: number, rot: number): number {
   while (rot - rotO < -180) rotO -= 360;
@@ -38,6 +40,15 @@ function lerpRotation(rotO: number, rot: number): number {
 
 /** a thrown item (ThrowableItemProjectile): snowballs, eggs, ender pearls, bottles o' enchanting, splash and lingering potions */
 export interface Thrown { id: number; x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number; item: string; potion: string; owner: Owner; leftOwner: boolean; dead: boolean; tickCount: number; }
+/**
+ * A fireball (AbstractHurtingProjectile): a ghast's large one, which blows up where it hits, or the small one of a blaze or
+ * a dispenser, which sets fire. It needs no gravity: its motion grows along itself by the acceleration power every tick.
+ */
+export interface Fireball {
+  id: number; x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number;
+  small: boolean; /** LargeFireball.explosionPower */ power: number; /** accelerationPower */ accel: number;
+  owner: Owner; leftOwner: boolean; dead: boolean; tickCount: number;
+}
 /** AreaEffectCloud: what a lingering potion leaves where it broke */
 export interface Cloud { id: number; x: number; y: number; z: number; radius: number; potion: string; color: number; tickCount: number; dead: boolean; owner: Owner; victims: Map<unknown, number> }
 /** ThrowableItemProjectile.getDefaultGravity of each kind */
@@ -50,9 +61,9 @@ export const THROWABLE: Record<string, [string, number, number]> = {
 };
 const EGG_VARIANT: Record<string, string> = { egg: 'temperate', blue_egg: 'cold', brown_egg: 'warm' };
 export class Projectiles {
-  arrows: Arrow[] = []; tnt: PrimedTnt[] = []; thrown: Thrown[] = []; spits: Thrown[] = []; clouds: Cloud[] = []; private nextId = 1;
+  arrows: Arrow[] = []; tnt: PrimedTnt[] = []; thrown: Thrown[] = []; spits: Thrown[] = []; clouds: Cloud[] = []; fireballs: Fireball[] = []; private nextId = 1;
   constructor(private game: Game) {}
-  clear() { this.arrows = []; this.tnt = []; this.thrown = []; this.spits = []; this.clouds = []; }
+  clear() { this.arrows = []; this.tnt = []; this.thrown = []; this.spits = []; this.clouds = []; this.fireballs = []; }
   /** the living thing behind an owner, as something that can be hurt or blamed */
   target(o: Owner): Target | null { return o === 'player' ? this.game.mobs.world.player : o; }
 
@@ -461,6 +472,90 @@ export class Projectiles {
     if (!sv.dead && !sv.spectator) touch('player', g.player.x, g.player.z, g.player.box(), sv.effects);
     for (const m of g.mobs.list) if (m.alive) touch(m, m.x, m.z, m.box(), m.effects);
   }
+  // ---------------- fireballs
+  /** new LargeFireball or SmallFireball: at a point, moving along a direction at the acceleration power (0.1) */
+  shootFireball(owner: Owner, x: number, y: number, z: number, dx: number, dy: number, dz: number, small: boolean, power = 1): Fireball {
+    const l = Math.hypot(dx, dy, dz), n = l < 1.0e-5 ? 0 : 1 / l;
+    const b: Fireball = { id: this.nextId++, x, y, z, ox: x, oy: y, oz: z, vx: dx * n * 0.1, vy: dy * n * 0.1, vz: dz * n * 0.1, small, power, accel: 0.1, owner, leftOwner: false, dead: false, tickCount: 0 };
+    this.fireballs.push(b); return b;
+  }
+  /** Projectile.deflect with ProjectileDeflection.AIM_DEFLECT by the player's blow: off where the player looks, the player's now */
+  deflect(b: Fireball) {
+    const p = this.game.player, e = p.look();
+    b.vx = e[0]; b.vy = e[1]; b.vz = e[2]; b.owner = 'player';
+    // AbstractHurtingProjectile.onDeflection: a blow sets the acceleration back to its start
+    b.accel = 0.1;
+  }
+  /** the large fireball the crosshair is on (a pick radius of one block), with its distance along the look */
+  pickFireball(x: number, y: number, z: number, dx: number, dy: number, dz: number, reach: number): { ball: Fireball; dist: number } | null {
+    let best: { ball: Fireball; dist: number } | null = null;
+    for (const b of this.fireballs) {
+      if (b.dead || b.small) continue;
+      const k = clipBox(x, y, z, dx * reach, dy * reach, dz * reach, [b.x - 1.5, b.y - 1, b.z - 1.5, b.x + 1.5, b.y + 2, b.z + 1.5]);
+      if (k >= 0 && (!best || k * reach < best.dist)) best = { ball: b, dist: k * reach };
+    }
+    return best;
+  }
+  /** AbstractHurtingProjectile.tick */
+  private tickFireball(b: Fireball) {
+    const g = this.game, w = g.world, info = g.info, half = b.small ? 0.15625 : 0.5, h = b.small ? 0.3125 : 1;
+    b.ox = b.x; b.oy = b.y; b.oz = b.z;
+    // a fireball whose mob is gone, or that flies into unloaded land, is gone too
+    if ((b.owner && b.owner !== 'player' && b.owner.removed) || !w.isLoaded(Math.floor(b.x), Math.floor(b.z))) { b.dead = true; return; }
+    // applyInertia: faster along its way by the acceleration power, then slowed by the air (or more by water, with bubbles)
+    const water = (info.fluid[w.getState(Math.floor(b.x), Math.floor(b.y + h / 2), Math.floor(b.z))] & 3) === 1, k = water ? f(0.8) : f(0.95);
+    if (water) for (let i = 0; i < 4; i++) g.effects.spawn('bubble', b.x - b.vx * 0.25, b.y - b.vy * 0.25, b.z - b.vz * 0.25, b.vx, b.vy, b.vz);
+    const l = Math.hypot(b.vx, b.vy, b.vz), n = l < 1.0e-5 ? 0 : 1 / l;
+    b.vx = (b.vx + b.vx * n * b.accel) * k; b.vy = (b.vy + b.vy * n * b.accel) * k; b.vz = (b.vz + b.vz * n * b.accel) * k;
+    // ProjectileUtil.getHitResultOnMoveVector: the blocks in the way, then whatever living thing is nearer
+    const px = b.x, py = b.y, pz = b.z, margin = Math.max(0, Math.min(0.3, (b.tickCount - 2) / 20));
+    const hit = clipLine(w, g.blocks, info, px, py, pz, px + b.vx, py + b.vy, pz + b.vz);
+    let ex = hit ? hit.x : px + b.vx, ey = hit ? hit.y : py + b.vy, ez = hit ? hit.z : pz + b.vz;
+    const area = [Math.min(px - half, px - half + b.vx) - 1, Math.min(py, py + b.vy) - 1, Math.min(pz - half, pz - half + b.vz) - 1, Math.max(px + half, px + half + b.vx) + 1, Math.max(py + h, py + h + b.vy) + 1, Math.max(pz + half, pz + half + b.vz) + 1];
+    let best: Target | null = null, bestK = Infinity;
+    const test = (tg: Target, bb: number[]) => {
+      if (!(area[0] < bb[3] && area[3] > bb[0] && area[1] < bb[4] && area[4] > bb[1] && area[2] < bb[5] && area[5] > bb[2])) return;
+      const kk = clipBox(px, py, pz, ex - px, ey - py, ez - pz, [bb[0] - margin, bb[1] - margin, bb[2] - margin, bb[3] + margin, bb[4] + margin, bb[5] + margin]);
+      if (kk >= 0 && kk < bestK) { bestK = kk; best = tg; }
+    };
+    if (!g.survival.dead && !g.survival.spectator && (b.leftOwner || b.owner !== 'player')) test(g.mobs.world.player, g.player.box());
+    for (const m of g.mobs.list) if (m.alive && (b.leftOwner || m !== b.owner)) test(m, m.box());
+    if (best) { ex = px + (ex - px) * bestK; ey = py + (ey - py) * bestK; ez = pz + (ez - pz) * bestK; }
+    b.x = ex; b.y = ey; b.z = ez;
+    // Projectile.checkLeftOwner, after the hit was looked for
+    if (!b.leftOwner) {
+      const ob = this.ownerBox(b.owner), q = [b.x - half, b.y, b.z - half, b.x + half, b.y + h, b.z + half];
+      const s = [Math.min(q[0], q[0] + b.vx) - 1, Math.min(q[1], q[1] + b.vy) - 1, Math.min(q[2], q[2] + b.vz) - 1, Math.max(q[3], q[3] + b.vx) + 1, Math.max(q[4], q[4] + b.vy) + 1, Math.max(q[5], q[5] + b.vz) + 1];
+      if (!ob || !(s[0] < ob[3] && s[3] > ob[0] && s[1] < ob[4] && s[4] > ob[1] && s[2] < ob[5] && s[5] > ob[2])) b.leftOwner = true;
+    }
+    b.tickCount++;
+    if (best || hit) this.fireballHit(b, best, best ? null : hit);
+    // createParticleTrail
+    if (!b.dead) g.effects.spawn('smoke', b.x, b.y + 0.5, b.z);
+    if (b.y < w.minY - 128) b.dead = true;
+  }
+  /** LargeFireball.onHit (six points to whatever it hit, then the blast) and SmallFireball.onHit (five and fire, or fire on the block) */
+  private fireballHit(b: Fireball, target: Target | null, block: LineHit | null) {
+    const g = this.game, sv = g.survival, by = this.target(b.owner), src: HurtSource = { by: by ?? undefined, x: b.x, y: b.y, z: b.z, fireball: !b.small };
+    const hurt = (dmg: number): boolean => (target === g.mobs.world.player ? sv.hurt('fireball', dmg, src) : (target as Mob).hurt('fireball', dmg, src));
+    if (target) {
+      if (!b.small) hurt(6);
+      else {
+        // SmallFireball.onHitEntity: five seconds of fire, which it keeps only if the blow landed
+        const isPlayer = target === g.mobs.world.player, before = isPlayer ? sv.fireTicks : (target as Mob).fireTicks;
+        if (isPlayer) g.mobs.world.ignitePlayer(5); else if (!(target as Mob).def.fireImmune) (target as Mob).fireTicks = Math.max((target as Mob).fireTicks, 100);
+        if (!hurt(5)) { if (isPlayer) sv.fireTicks = before; else (target as Mob).fireTicks = before; }
+      }
+    } else if (block && b.small) {
+      // SmallFireball.onHitBlock: fire in front of the face it hit (not from a mob where mob griefing is off)
+      if (!(b.owner && b.owner !== 'player') || g.rules.mobGriefing !== false) {
+        const fx = block.bx + DX[block.face], fy = block.by + DY[block.face], fz = block.bz + DZ[block.face];
+        if (g.info.flags[g.world.getState(fx, fy, fz)] & F.AIR) g.sim.setBlock(fx, fy, fz, g.sim.fire.stateAt(fx, fy, fz), 3);
+      }
+    }
+    if (!b.small) g.mobs.explode({ x: b.x, y: b.y, z: b.z, radius: b.power, kind: 'mob', source: null, owner: by, fire: g.rules.mobGriefing !== false });
+    b.dead = true;
+  }
   // ---------------- llama spit
   /** LlamaSpit: from beside the llama's head (half its width and a half out along its body's facing), shot at 1.5 with an uncertainty of 10 */
   spit(owner: Mob, tx: number, ty: number, tz: number) {
@@ -572,6 +667,7 @@ export class Projectiles {
 
   tick() {
     if (this.clouds.length) { for (const c of this.clouds) if (!c.dead) this.tickCloud(c); this.clouds = this.clouds.filter((c) => !c.dead); }
+    if (this.fireballs.length) { for (const b of this.fireballs) if (!b.dead) this.tickFireball(b); if (this.fireballs.some((b) => b.dead)) this.fireballs = this.fireballs.filter((b) => !b.dead); }
     if (this.thrown.length) { for (const t of this.thrown) if (!t.dead) this.tickThrown(t); if (this.thrown.some((t) => t.dead)) this.thrown = this.thrown.filter((t) => !t.dead); }
     if (this.spits.length) { for (const t of this.spits) if (!t.dead) this.tickSpit(t); this.spits = this.spits.filter((t) => !t.dead); }
     if (this.arrows.length) {
@@ -588,11 +684,12 @@ export class Projectiles {
     }
   }
   /** a mob that is gone no longer owns anything (its arrows can hit anybody from then on) */
-  forget(m: Mob) { for (const a of this.arrows) if (a.owner === m) { a.owner = null; a.leftOwner = true; } for (const t of this.tnt) if (t.owner === m) t.owner = null; }
+  forget(m: Mob) { for (const a of this.arrows) if (a.owner === m) { a.owner = null; a.leftOwner = true; } for (const t of this.tnt) if (t.owner === m) t.owner = null; for (const b of this.fireballs) if (b.owner === m) b.dead = true; }
   save(): unknown {
     return {
       a: this.arrows.filter((a) => !a.dead).map((a) => ({ p: [a.x, a.y, a.z], v: [a.vx, a.vy, a.vz], r: [a.yRot, a.xRot], g: a.inGround, l: a.life, d: a.baseDamage, c: a.crit, k: a.pickup, i: a.item, f: a.fireTicks, s: a.lastState, o: a.owner === 'player' ? 1 : 0 })),
       t: this.tnt.filter((t) => !t.dead).map((t) => ({ p: [t.x, t.y, t.z], v: [t.vx, t.vy, t.vz], f: t.fuse, o: t.owner === 'player' ? 1 : 0 })),
+      b: this.fireballs.filter((b) => !b.dead).map((b) => ({ p: [b.x, b.y, b.z], v: [b.vx, b.vy, b.vz], s: b.small ? 1 : 0, e: b.power, a: b.accel, o: b.owner === 'player' ? 1 : 0 })),
     };
   }
   load(o: any) {
@@ -602,6 +699,10 @@ export class Projectiles {
       const a = this.newArrow(s.p[0], s.p[1], s.p[2], s.o ? 'player' : null, typeof s.i === 'string' ? s.i : 'arrow', s.k ?? 0);
       a.vx = s.v[0]; a.vy = s.v[1]; a.vz = s.v[2]; a.yRot = a.yRotO = s.r?.[0] ?? 0; a.xRot = a.xRotO = s.r?.[1] ?? 0; a.inGround = !!s.g; a.life = s.l ?? 0; a.baseDamage = s.d ?? 2; a.crit = !!s.c; a.fireTicks = s.f ?? 0; a.lastState = s.s ?? 0;
       a.leftOwner = true; a.tickCount = 20;
+    }
+    for (const s of Array.isArray(o.b) ? o.b : []) {
+      if (!Array.isArray(s.p) || !Array.isArray(s.v)) continue;
+      this.fireballs.push({ id: this.nextId++, x: s.p[0], y: s.p[1], z: s.p[2], ox: s.p[0], oy: s.p[1], oz: s.p[2], vx: s.v[0], vy: s.v[1], vz: s.v[2], small: !!s.s, power: s.e ?? 1, accel: s.a ?? 0.1, owner: s.o ? 'player' : null, leftOwner: true, dead: false, tickCount: 20 });
     }
     for (const s of Array.isArray(o.t) ? o.t : []) {
       if (!Array.isArray(s.p) || !Array.isArray(s.v)) continue;

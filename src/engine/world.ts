@@ -49,6 +49,8 @@ const LEAD = 2;
 /** within this many chunks of the player, what the simulation changes gets its new mesh at once */
 const NEAR = 4;
 
+/** a structure that reaches over a chunk: its id, its box, and the boxes of its pieces over the chunk (x0, y0, z0, x1, y1, z1) */
+export interface StructRef { id: string; box: number[]; pieces: number[][]; /** Structure.spawnOverrides by mob category */ so?: Record<string, { bounding_box: string; spawns: any[] }> }
 export class World {
   chunks = new Map<number, Chunk>();
   private workers: Worker[] = [];
@@ -220,6 +222,25 @@ export class World {
     for (let y = HEIGHT - 1; y >= 0; y--) if (c.blocks[y * 256 + b] !== 0) return y + MIN_Y;
     return MIN_Y - 1;
   }
+  private structCache = new Map<number, StructRef[] | null>();
+  /**
+   * The structures that reach over a chunk (the chunk's structure references): asked of a worker the first time, so null
+   * until the answer is in
+   */
+  structureRefs(cx: number, cz: number): StructRef[] | null {
+    const k = key(cx, cz);
+    if (this.structCache.has(k)) return this.structCache.get(k)!;
+    if (this.structCache.size > 4096) this.structCache.clear();
+    this.structCache.set(k, null);
+    void this.ask({ type: 'structs', cx, cz }).then((r) => { if (!this.disposed) this.structCache.set(k, r.refs ?? []); });
+    return null;
+  }
+  /** StructureManager.getStructureAt and structureHasPieceAt: a structure of this id whose box (or one of whose pieces) holds the block */
+  structureAt(x: number, y: number, z: number, id: string, piece = false): boolean {
+    const refs = this.structureRefs(x >> 4, z >> 4); if (!refs) return false;
+    const inside = (b: number[]) => x >= b[0] && x <= b[3] && y >= b[1] && y <= b[4] && z >= b[2] && z <= b[5];
+    return refs.some((r) => r.id === id && (piece ? r.pieces.some(inside) : inside(r.box)));
+  }
   ask(msg: any, transfer: Transferable[] = []): Promise<any> { return new Promise((res) => { const id = ++this.askId; this.pendingAsk.set(id, res); this.workers[id % this.workers.length].postMessage({ ...msg, id }, transfer); }); }
   /**
    * Runs a configured feature at a position of the live world on a worker (copies of the 3x3 chunks around it) and resolves
@@ -270,7 +291,7 @@ export class World {
     if (this.disposed) return;
     this.touch();
     if (m.type === 'ready') { this.ready++; this.jobs[wi] = 0; this.biomeNames = m.biomeNames; this.wasm = !!m.wasm; this.stats.initMs = Math.max(this.stats.initMs, m.ms ?? 0); return; }
-    if (m.type === 'biome' || m.type === 'spawn' || m.type === 'feature') { const f = this.pendingAsk.get(m.id); this.pendingAsk.delete(m.id); f?.(m); return; }
+    if (m.type === 'biome' || m.type === 'spawn' || m.type === 'feature' || m.type === 'structs') { const f = this.pendingAsk.get(m.id); this.pendingAsk.delete(m.id); f?.(m); return; }
     this.jobs[wi]--;
     if (m.type === 'error') {
       this.stats.errors++; this.onError(`${m.job} ${m.cx},${m.cz}: ${m.message}`);

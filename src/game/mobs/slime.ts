@@ -28,6 +28,16 @@ export class Slime extends Mob {
   playSound(name: string | undefined, volume = this.soundVolume(), pitch = this.soundPitch()) { super.playSound(name, volume, pitch); }
   /** AbstractCubeMob.jumpFromGround: straight up at the jump power, keeping the way it moves */
   protected jumpFromGround() { this.vy = f(0.42); }
+  /** AbstractCubeMob.getJumpDelay, getJumpSound and getSquishSound (MagmaCube has its own) */
+  jumpDelay(): number { return this.rnd.int(20) + 10; }
+  jumpSound(): string { return this.tiny ? 'entity.slime.jump_small' : 'entity.slime.jump'; }
+  protected squishSound(): string { return this.tiny ? 'entity.slime.squish_small' : 'entity.slime.squish'; }
+  /** AbstractCubeMob.getParticleType: what flies off where it lands (slime balls) */
+  protected landParticle(x: number, y: number, z: number) { this.world.itemCrumb('slime_ball', x, y, z); }
+  /** AbstractCubeMob.decreaseSquish */
+  protected decreaseSquish() { this.targetSquish *= f(0.6); }
+  /** AbstractCubeMob.canDealDamage: the smallest slimes are harmless */
+  protected canDealDamage(): boolean { return !this.tiny; }
   tick() {
     this.oSquish = this.squish;
     this.squish += (this.targetSquish - this.squish) * 0.5;
@@ -38,16 +48,16 @@ export class Slime extends Mob {
       const size = this.width * 2, r = size / 2;
       for (let i = 0; i < size * 16; i++) {
         const dir = this.rnd.float() * Math.PI * 2, d = this.rnd.float() * 0.5 + 0.5;
-        this.world.itemCrumb('slime_ball', this.x + Math.sin(dir) * r * d, this.y, this.z + Math.cos(dir) * r * d);
+        this.landParticle(this.x + Math.sin(dir) * r * d, this.y, this.z + Math.cos(dir) * r * d);
       }
-      this.playSound(this.tiny ? 'entity.slime.squish_small' : 'entity.slime.squish', this.soundVolume(), ((this.rnd.float() - this.rnd.float()) * 0.2 + 1) / 0.8);
+      this.playSound(this.squishSound(), this.soundVolume(), ((this.rnd.float() - this.rnd.float()) * 0.2 + 1) / 0.8);
       this.targetSquish = -0.5;
     } else if (!this.onGround && this.wasOnGround) this.targetSquish = 1;
     this.wasOnGround = this.onGround;
-    this.targetSquish *= 0.6;
+    this.decreaseSquish();
     // AbstractCubeMob.playerTouch: a slime that is not tiny hurts the player it touches
     const p = this.world.player;
-    if (this.alive && !this.tiny && p.alive && !p.creative) {
+    if (this.alive && this.canDealDamage() && p.alive && !p.creative) {
       const b = this.box(), pw = p.width / 2;
       if (p.x - pw - 1 < b[3] && p.x + pw + 1 > b[0] && p.y - 0.5 < b[4] && p.y + p.height + 0.5 > b[1] && p.z - pw - 1 < b[5] && p.z + pw + 1 > b[2] && this.inMeleeRange(p) && this.canSee(p.x, p.eyeY, p.z)) {
         if (this.world.hurtPlayer('mob', this.attackDamage(), { by: this, x: this.x, y: this.y, z: this.z })) this.playSound('entity.slime.attack', 1, (this.rnd.float() - this.rnd.float()) * 0.2 + 1);
@@ -80,9 +90,9 @@ class CubeMoveControl extends MoveControl {
     if (s.onGround) {
       s.setSpeed(f(this.wantedSpeed * s.speedAttr));
       if (this.jumpDelay-- <= 0) {
-        this.jumpDelay = s.rnd.int(20) + 10; if (this.aggressive) this.jumpDelay = Math.trunc(this.jumpDelay / 3);
+        this.jumpDelay = s.jumpDelay(); if (this.aggressive) this.jumpDelay = Math.trunc(this.jumpDelay / 3);
         s.jumpNext = true;
-        s.playSound(s.tiny ? 'entity.slime.jump_small' : 'entity.slime.jump');
+        s.playSound(s.jumpSound());
       } else { s.xxa = 0; s.zza = 0; s.setSpeed(0); }
     } else s.setSpeed(f(this.wantedSpeed * s.speedAttr));
   }

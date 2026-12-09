@@ -283,9 +283,9 @@ export class Hand {
     this.pose = keep;
   }
   /** ThrownItemRenderer: a thrown item turned to face the camera, as it would lie on the ground; `color` tints its first layer */
-  emitThrown(out: DynBatch, id: string, x: number, y: number, z: number, yaw: number, pitch: number, light: number, color = -1) {
+  emitThrown(out: DynBatch, id: string, x: number, y: number, z: number, yaw: number, pitch: number, light: number, color = -1, scale = 1) {
     const P = this.pose, lw = lightWord(light);
-    P.reset(); P.translate(x, y, z); P.rotate(1, 180 - yaw); P.rotate(0, -pitch);
+    P.reset(); P.translate(x, y, z); if (scale !== 1) P.scale(scale, scale, scale); P.rotate(1, 180 - yaw); P.rotate(0, -pitch);
     for (const part of this.parts(id, -2, color)) {
       if (part.tex) continue;
       P.push(); this.applyDisplay(part.gnd); P.translate(-0.5, -0.5, -0.5); if (part.shift) P.translate(part.shift[0], part.shift[1], part.shift[2]); this.emit(out, part.quads, IDENTITY, lw); P.pop();

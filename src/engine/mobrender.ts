@@ -91,6 +91,12 @@ export class MobRenderer {
     if (t === 'cave_spider') return ['cave_spider#main', 'spider/cave_spider'];
     if (t === 'enderman') return ['enderman#main', 'enderman/enderman'];
     if (t === 'slime') return ['slime#main', 'slime/slime'];
+    if (t === 'magma_cube') return ['magma_cube#main', 'slime/magmacube'];
+    if (t === 'zombified_piglin') return baby ? ['zombified_piglin_baby#main', 'piglin/zombified_piglin_baby'] : ['zombified_piglin#main', 'piglin/zombified_piglin'];
+    // GhastRenderer: the open eyes and mouth while it charges a shot
+    if (t === 'ghast') return ['ghast#main', m.data.charging ? 'ghast/ghast_shooting' : 'ghast/ghast'];
+    if (t === 'blaze') return ['blaze#main', 'blaze/blaze'];
+    if (t === 'wither_skeleton') return ['wither_skeleton#main', 'skeleton/wither_skeleton'];
     if (t === 'bat') return ['bat#main', 'bat/bat'];
     if (t === 'silverfish') return ['silverfish#main', 'silverfish/silverfish'];
     if (t === 'phantom') return ['phantom#main', 'phantom/phantom'];
@@ -321,7 +327,7 @@ export class MobRenderer {
     // PhantomRenderer.scale
     if (m.def.type === 'phantom') { const sc = 1 + 0.15 * (m.data.size ?? 0); P.scale(sc, sc, sc); P.translate(0, 1.3125, 0.1875); }
     // AbstractCubeMobRenderer.scale: the size, squashed and stretched by the squish
-    if (m.def.type === 'slime') {
+    if (m.def.type === 'slime' || m.def.type === 'magma_cube') {
       const sl = m as any, size = sl.size as number, ss = lerp(sl.oSquish, sl.squish, partial) / (size * 0.5 + 1), w = 1 / (ss + 1);
       P.scale(0.999, 0.999, 0.999); P.translate(0, 0.001, 0); P.scale(w * size, (1 / w) * size, w * size);
     }

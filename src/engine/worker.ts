@@ -16,7 +16,7 @@ import { StructurePlacer } from '../gen/struct/place';
 /** Block.hasDynamicShape */
 const DYNAMIC = new Set(['moving_piston', 'bamboo', 'scaffolding', 'powder_snow', 'pointed_dripstone', 'sulfur_spike']);
 
-let gen: TerrainGenerator, mesher: Mesher, zoom: BiomeZoom, deco: Decorator | null = null;
+let gen: TerrainGenerator, mesher: Mesher, zoom: BiomeZoom, deco: Decorator | null = null, structSys: StructureSystem | null = null;
 const QMIN = MIN_Y >> 2;
 
 // biomes at block positions around the chunk being meshed (two blocks beyond it on each side), -1: not looked up yet
@@ -78,6 +78,7 @@ self.onmessage = async (e: MessageEvent) => {
         for (let s = 0; s < dynamic.length; s++) { const n = blocks.names[blocks.stateBlock[s]]; if (n.endsWith('shulker_box') || DYNAMIC.has(n)) dynamic[s] = 1; }
         const sys = new StructureSystem(structsJ, wg.biomeTags, gen, blocks, info, seed, dynamic);
         gen.beardifier = (cx, cz) => sys.beardifier(cx, cz);
+        structSys = sys;
         deco.structures = new StructurePlacer(deco, sys);
       }
       (self as any).postMessage({ type: 'ready', biomeNames: gen.biomeNames, wasm: fast, ms: ms() });
@@ -110,6 +111,16 @@ self.onmessage = async (e: MessageEvent) => {
     } else if (m.type === 'spawn') {
       const p = gen.findSpawn();
       (self as any).postMessage({ type: 'spawn', id: m.id, x: p[0], z: p[1] });
+    } else if (m.type === 'structs') {
+      // the chunk's structure references (StructureManager.getAllStructuresAt): each start whose box reaches over the chunk,
+      // with its box and the boxes of its pieces that do
+      const x0 = m.cx << 4, z0 = m.cz << 4;
+      const refs = (structSys?.referencing(m.cx, m.cz) ?? []).map((st) => ({
+        id: st.id, box: [st.box.x0, st.box.y0, st.box.z0, st.box.x1, st.box.y1, st.box.z1],
+        pieces: st.pieces.filter((p) => p.box.intersectsXZ(x0, z0, x0 + 15, z0 + 15)).map((p) => [p.box.x0, p.box.y0, p.box.z0, p.box.x1, p.box.y1, p.box.z1]),
+        so: (structSys!.data as any).structures?.[st.id]?.spawn_overrides,
+      }));
+      (self as any).postMessage({ type: 'structs', id: m.id, refs });
     } else if (m.type === 'biome') {
       // spawn search helper: uncached biome at quart position
       (self as any).postMessage({ type: 'biome', id: m.id, biome: gen.uncachedBiome(m.qx, m.qy, m.qz) });

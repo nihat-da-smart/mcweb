@@ -44,6 +44,8 @@ export interface HurtSource {
   x?: number; y?: number; z?: number;
   /** the motion of the projectile that delivered it: the knockback follows that instead */
   mx?: number; mz?: number;
+  /** delivered by a large fireball (a ghast's own, sent back by a player, kills a ghast outright) */
+  fireball?: boolean;
 }
 export interface MobWorld extends PathLevel {
   blocks: Blocks; info: StateInfo; fluids: FluidInfo; types: Uint8Array;
@@ -223,6 +225,12 @@ export interface MobDef {
   tags?: Set<string>;
   /** EntityType.fireImmune */
   fireImmune?: boolean;
+  /** getLightLevelDependentMagicValue is always 1 (blazes, magma cubes); the renderer's getBlockLightLevel is 15 */
+  bright?: boolean; fullBright?: boolean;
+  /** LivingEntity.isSensitiveToWater: water and rain hurt it (blazes) */
+  waterSensitive?: boolean;
+  /** Zombie.ZombieGroupData: a spawn group may be all babies (the Zombie kinds) */
+  zombieGroup?: boolean;
   /** the sound a mob makes while it swims, and its ambient, hurt and death sounds when they depend on its state */
   sound?(mob: Mob, kind: 'ambient' | 'hurt' | 'death'): string | undefined;
 }
@@ -317,6 +325,7 @@ export class Mob implements PathMob, Target {
   leash: import('./leash').Holder | null = null; leashMom = { v: 0 };
   /** Level.getLightLevelDependentMagicValue at the eyes: 0 in the dark, above 0.5 in daylight */
   lightMagic(): number {
+    if (this.def.bright) return 1;
     const w = this.world, l = w.getLight(Math.floor(this.x), Math.floor(this.eyeY), Math.floor(this.z)), raw = l < 0 ? 15 : Math.max(l & 15, (l >> 4) - w.skyDarken()), v = raw / 15;
     return v / (4 - 3 * v);
   }
@@ -718,8 +727,8 @@ export class Mob implements PathMob, Target {
       if (!inW || (this.onGround && !(fh > thr))) {
         if (!this.inLava || (this.onGround && this.lavaHeight <= thr)) {
           if ((this.onGround || (inW && fh <= thr)) && this.noJumpDelay === 0) { this.jumpFromGround(); this.noJumpDelay = 10; }
-        } else this.vy += f(0.04);
-      } else this.vy += f(0.04);
+        } else this.jumpInLiquid(true);
+      } else this.jumpInLiquid(false);
     } else this.noJumpDelay = 0;
     this.travel();
     // AgeableMob and Animal
@@ -728,7 +737,13 @@ export class Mob implements PathMob, Target {
     if (this.inLove > 0 && --this.inLove % 10 === 0) this.world.particle('heart', this.x + (Math.random() * 2 - 1) * this.width, this.y + Math.random() * this.height + 0.5, this.z + (Math.random() * 2 - 1) * this.width, this.rnd.gaussian() * 0.02, this.rnd.gaussian() * 0.02, this.rnd.gaussian() * 0.02);
     this.def.aiStep?.(this);
     this.pushEntities();
+    // LivingEntity.aiStep: water and rain hurt what is sensitive to them
+    if (this.def.waterSensitive && this.alive && (this.inWater || this.world.inRain(this.x, this.y, this.z, this.y + this.height))) this.hurt('drown', 1);
   }
+  /** LivingEntity.jumpInLiquid: a little upwards through water or lava */
+  protected jumpInLiquid(_lava: boolean) { this.vy += f(0.04); }
+  /** Entity.isOnFire as the renderer sees it: the flames drawn over it */
+  showsFire(): boolean { return this.fireTicks > 0; }
   /** Mob.serverAiStep */
   protected serverAiStep() {
     this.noActionTime++;
