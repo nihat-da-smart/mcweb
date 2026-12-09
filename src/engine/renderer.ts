@@ -44,6 +44,46 @@ void main() {
   else if (c.a < uCutout) discard;
   o = vec4(applyFog(c.rgb + vAdd, vSph, vCyl), c.a);
 }`;
+/** rendertype_outline: the model's texture cut out, in one colour (white: no team) */
+const OUTLINE_VS = `#version 300 es
+layout(location=0) in vec3 aPos; layout(location=1) in vec2 aUV;
+uniform mat4 uProj; uniform mat4 uView; out vec2 vUV;
+void main() { gl_Position = uProj * uView * vec4(aPos, 1.0); vUV = aUV; }`;
+const OUTLINE_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uTex; in vec2 vUV; out vec4 o;
+void main() { if (texture(uTex, vUV).a < 0.1) discard; o = vec4(1.0); }`;
+/** core/screenquad: a quad over the target, with the texture coordinates of the target */
+const SCREEN_VS = `#version 300 es
+layout(location=0) in vec3 aPos; out vec2 texCoord;
+void main() { gl_Position = vec4(aPos.xy, 0.0, 1.0); texCoord = aPos.xy * 0.5 + 0.5; }`;
+/** post/entity_sobel: where the silhouette's alpha changes, its colour */
+const SOBEL_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uIn; uniform vec2 uInSize; uniform vec2 uDir; in vec2 texCoord; out vec4 fragColor;
+void main() {
+  vec2 oneTexel = 1.0 / uInSize;
+  vec4 center = texture(uIn, texCoord), left = texture(uIn, texCoord - vec2(oneTexel.x, 0.0)), right = texture(uIn, texCoord + vec2(oneTexel.x, 0.0));
+  vec4 up = texture(uIn, texCoord - vec2(0.0, oneTexel.y)), down = texture(uIn, texCoord + vec2(0.0, oneTexel.y));
+  float total = clamp(abs(center.a - left.a) + abs(center.a - right.a) + abs(center.a - up.a) + abs(center.a - down.a), 0.0, 1.0);
+  vec3 outColor = center.rgb * center.a + left.rgb * left.a + right.rgb * right.a + up.rgb * up.a + down.rgb * down.a;
+  fragColor = vec4(outColor * 0.2, total);
+}`;
+/** post/entity_outline_box_blur: a blur of radius two along one axis, with linear sampling; the alpha is summed, not averaged */
+const OUTLINE_BLUR_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uIn; uniform vec2 uInSize; uniform vec2 uDir; in vec2 texCoord; out vec4 fragColor;
+void main() {
+  vec2 sampleStep = (1.0 / uInSize) * uDir; vec4 blurred = vec4(0.0); float radius = 2.0;
+  for (float a = -radius + 0.5; a <= radius; a += 2.0) blurred += texture(uIn, texCoord + sampleStep * a);
+  blurred += texture(uIn, texCoord + sampleStep * radius) / 2.0;
+  fragColor = vec4((blurred / (radius + 0.5)).rgb, blurred.a);
+}`;
+/** post/blit */
+const BLIT_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uIn; uniform vec2 uInSize; uniform vec2 uDir; in vec2 texCoord; out vec4 fragColor;
+void main() { fragColor = texture(uIn, texCoord); }`;
 /**
  * rendertype_end_portal: the sky texture and 15 (16 for a gateway) layers of the portal texture, each scaled, turned and
  * drifting with the game time, all placed by where the fragment is on the screen (projection_from_position)
@@ -114,6 +154,8 @@ export interface Frame {
   dynSolid?: DynBatch | null; dynTrans?: DynBatch | null; /** block breaking cracks */ dynCrack?: DynBatch | null;
   /** models with their own textures (block entities, mobs), sorted by draw mode */
   dynEntity?: EntityBatch[] | null;
+  /** the models of what glows (the glowing effect), drawn again for their outline (OutlineBufferSource) */
+  glowing?: EntityBatch[] | null;
   /** first person arm (player skin) and held item (block atlas) in view space, drawn on top with their own projection */
   handItems?: DynBatch | null; handSkin?: DynBatch | null; handEntity?: EntityBatch[] | null; handFov?: number;
   /** rain, snow and lightning (camera relative), how hard it rains and thunders, and how far the rain lets one see (AtmosphericFogEnvironment) */
@@ -609,7 +651,61 @@ export class Renderer implements MeshSink {
       if (handEntity) this.drawEntities(f.handEntity);
       gl.bindVertexArray(null);
     }
+    // LevelRenderer.doEntityOutline: the outlines of what glows, over everything, the hand included
+    if (f.glowing && f.glowing.some((b) => b.batch.count > 0)) this.drawOutline(f.glowing, proj, view, w, h);
     if (f.portalScreen) this.drawPortalScreen(f.portalTime ?? 0);
+  }
+  /**
+   * The entity outline: the glowing models as white silhouettes (RenderTypes.outline: the texture's cutout, no depth test)
+   * into a target of their own, then the post chain entity_outline (entity_sobel keeps the edges, two passes of
+   * entity_outline_box_blur widen them) and the result blended over the screen (BlendFunction.ENTITY_OUTLINE_BLIT)
+   */
+  private outlineProg: WebGLProgram | null = null; private ou: Record<string, WebGLUniformLocation | null> = {};
+  private postProgs: Record<string, WebGLProgram> = {}; private postU: Record<string, Record<string, WebGLUniformLocation | null>> = {};
+  private outlineTargets: { fb: WebGLFramebuffer; tex: WebGLTexture }[] = []; private outlineSize = [0, 0];
+  private drawOutline(list: EntityBatch[], proj: Mat, view: Mat, w: number, h: number) {
+    const gl = this.gl;
+    if (!this.outlineProg) {
+      this.outlineProg = program(gl, OUTLINE_VS, OUTLINE_FS); this.ou = uniforms(gl, this.outlineProg, ['uProj', 'uView', 'uTex']);
+      for (const [k, fs] of [['sobel', SOBEL_FS], ['blur', OUTLINE_BLUR_FS], ['blit', BLIT_FS]] as [string, string][]) { this.postProgs[k] = program(gl, SCREEN_VS, fs); this.postU[k] = uniforms(gl, this.postProgs[k], ['uIn', 'uInSize', 'uDir']); }
+    }
+    if (this.outlineSize[0] !== w || this.outlineSize[1] !== h) {
+      for (const t of this.outlineTargets) { gl.deleteFramebuffer(t.fb); gl.deleteTexture(t.tex); }
+      this.outlineTargets = [0, 1].map(() => {
+        const tex = gl.createTexture()!; gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        const fb = gl.createFramebuffer()!; gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+        return { fb, tex };
+      });
+      this.outlineSize = [w, h]; gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+    const [A, B] = this.outlineTargets;
+    // the silhouettes into A
+    gl.bindFramebuffer(gl.FRAMEBUFFER, A.fb); gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE);
+    gl.useProgram(this.outlineProg); gl.uniformMatrix4fv(this.ou.uProj, false, proj); gl.uniformMatrix4fv(this.ou.uView, false, view); gl.uniform1i(this.ou.uTex, 0);
+    gl.activeTexture(gl.TEXTURE0);
+    for (const b of list) {
+      if (!b.batch.count) continue;
+      const name = b.tex, tex = name[0] === '~' ? this.repeatTexture(name.slice(1)) : this.entityTexture(name); if (!tex) continue;
+      gl.bindTexture(gl.TEXTURE_2D, tex); this.drawDynRaw(b.batch);
+    }
+    // the post chain: A -> sobel -> B -> blur across -> A -> blur down -> B
+    const pass = (k: string, from: { tex: WebGLTexture }, to: { fb: WebGLFramebuffer } | null, dir: number[]) => {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, to ? to.fb : null); gl.viewport(0, 0, w, h);
+      if (to) { gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); }
+      const prog = this.postProgs[k], u = this.postU[k]; gl.useProgram(prog);
+      gl.bindTexture(gl.TEXTURE_2D, from.tex); gl.uniform1i(u.uIn, 0); gl.uniform2f(u.uInSize, w, h); gl.uniform2f(u.uDir, dir[0], dir[1]);
+      if (!this.screenQuad) { const q = new DynBatch(); for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]) q.vert(x, y, 0, 0, 0, 0, 0); this.screenQuad = q; }
+      this.drawDynRaw(this.screenQuad);
+    };
+    pass('sobel', A, B, [0, 0]); pass('blur', B, A, [1, 0]); pass('blur', A, B, [0, 1]);
+    gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+    pass('blit', B, null, [0, 0]);
+    gl.disable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE); gl.bindVertexArray(null); gl.bindTexture(gl.TEXTURE_2D, this.atlas.tex); gl.useProgram(this.terrain);
   }
   /** a quad over the whole screen in clip space */
   private screenQuad: DynBatch | null = null;

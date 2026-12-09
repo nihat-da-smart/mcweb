@@ -516,12 +516,14 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 - wind charges: thrown (half a second apart) or dispensed, they fly straight on and burst into a gust where they hit:
   no harm, a push for everything near (a wind charge at your feet throws you up, and the landing from above where it
   burst does not hurt), and doors, trapdoors, fence gates, buttons, levers, bells and candles are worked as by a hand
+- spectral arrows: they trail white specks and make what they hit glow for ten seconds. Anything with the glowing
+  effect shows a white outline, through walls too
 
 ## Not there yet
 
 - the other mobs: skeleton and zombie horses, camels, dolphins, axolotls, goats, pandas, bees, frogs, turtles
   and the rest of the animals, illagers and raids. Where the game would spawn one of those, nothing appears
-- the rest of combat: spectral arrows, arrows sticking out of bodies. Zombies and skeletons
+- the rest of combat: arrows sticking out of bodies. Zombies and skeletons
   do not wear armour and zombies with a spear do not charge
 - ocean monuments and woodland mansions. Mobs that ride mobs (strider and chicken jockeys, baby
   piglins on hoglins)

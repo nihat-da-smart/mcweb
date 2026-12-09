@@ -51,7 +51,7 @@ import { noCollision } from '../game/mobs/physics';
 import { fontSheet } from './worldtext';
 import { ChestMenu, FurnaceMenu, DispenserMenu, HopperMenu, BrewingStandMenu, ShulkerBoxMenu } from '../game/menu';
 import type { Screen } from '../ui/ui';
-import { ModelSet, CULL, OV_WHITE } from './geom';
+import { ModelSet, CULL, OV_WHITE, EntityBatches } from './geom';
 import { SpecialBlocks } from './special';
 import { Ambient } from '../game/ambient';
 import { Ambience } from '../game/ambience';
@@ -996,6 +996,8 @@ export class Game {
   /** the text of signs: editing it, what dyes and ink do to it, and drawing it */
   signs!: Signs;
   private namePose = new Pose();
+  /** the models of glowing mobs for the outline pass */
+  private glowBatches = new EntityBatches();
   /** the villager the player trades with, and the screen of the trade (AbstractVillager.tradingPlayer) */
   tradingVillager: Merchant | null = null; private tradingScreen: Screen | null = null;
   /** Villager.startTrading (and the wandering trader's): the prices of the player's reputation and the trading screen */
@@ -1579,6 +1581,7 @@ export class Game {
       // everything with a texture of its own goes into one set of batches: block entities, mobs, shadows, sprite particles
       if (hasModels) this.special.build(frame.x, frame.y, frame.z, pt, this.gameTime); else this.special.batches.reset();
       frame.dynEntity = this.special.batches.list;
+      this.glowBatches.reset(); frame.glowing = this.glowBatches.list;
       frame.portalTime = ((this.gameTime % 24000) + pt) / 24000;
       frame.bossFog = this.endFight.bar.visible;
       this.effects.buildSprites(this.special.batches, view, frame.x, frame.y, frame.z, pt);
@@ -1594,6 +1597,8 @@ export class Game {
         // EntityRenderer.getBlockLightLevel: blazes and magma cubes glow at full block light
         const ml = w.getLight(Math.floor(m.x), Math.floor(m.y + m.eyeHeight), Math.floor(m.z));
         this.mobRenderer.draw(m, this.special.batches, frame.x, frame.y, frame.z, pt, m.def.fullBright ? (ml < 0 ? 0xff : (ml & 0xf0) | 15) : ml);
+        // Minecraft.shouldEntityAppearGlowing: a mob with the glowing effect is drawn again for its outline
+        if (m.effects.has('glowing')) this.mobRenderer.draw(m, this.glowBatches, frame.x, frame.y, frame.z, pt, 0xff);
         if (m.showsFire() && m.alive) this.effects.flame(m.ox + (m.x - m.ox) * pt - frame.x, m.oy + (m.y - m.oy) * pt - frame.y, m.oz + (m.z - m.oz) * pt - frame.z, m.width, m.height, frame.yaw, w.getLight(Math.floor(m.x), Math.floor(m.y + m.eyeHeight), Math.floor(m.z)));
         // MobRenderer.getShadowRadius: half the size under a baby
         drawShadow(this.special.batches, w, this.info, m.ox + (m.x - m.ox) * pt, m.oy + (m.y - m.oy) * pt, m.oz + (m.z - m.oz) * pt, m.shadowRadius, 1, frame.x, frame.y, frame.z, darken);

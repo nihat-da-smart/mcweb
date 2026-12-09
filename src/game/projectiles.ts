@@ -318,6 +318,8 @@ export class Projectiles {
     // Entity.baseTick
     if (a.fireTicks > 0) a.fireTicks--;
     if (a.y < -64 - 64) a.dead = true;
+    // SpectralArrow.tick: a white speck of an effect where it flies
+    if (a.item === 'spectral_arrow' && !a.inGround) g.effects.spawn('effect', a.x, a.y, a.z, 0, 0, 0, [1, 1, 1]);
   }
   /** fire and lava in the cells an arrow crossed in this tick */
   private ignite(a: Arrow, px: number, py: number, pz: number) {
@@ -465,8 +467,10 @@ export class Projectiles {
     // a burning arrow sets what it hits alight for five seconds
     if (a.fireTicks > 0) { if (mob) mob.fireTicks = Math.max(mob.fireTicks, 100); else sv.fireTicks = Math.max(sv.fireTicks, sv.invulnerable ? 1 : 100); }
     if (mob ? mob.hurt('arrow', damage, src) : sv.hurt('arrow', damage, src)) {
-      // Arrow.doPostHurtEffects: its effects go into the target (a tipped arrow's potion for an eighth of the time)
+      // Arrow.doPostHurtEffects: its effects go into the target (a tipped arrow's potion for an eighth of the time);
+      // SpectralArrow.doPostHurtEffects: ten seconds of glowing
       if (a.effects) for (const e of a.effects) (mob ? mob.effects : sv.effects).add({ ...e });
+      if (a.item === 'spectral_arrow') (mob ? mob.effects : sv.effects).add({ id: 'glowing', dur: 200, amp: 0 });
       if (a.potion) {
         const scale = g.itemData.get(a.item, 'potion_duration_scale') ?? 1;
         for (const [id, dur, amp] of potionEffects(a.potion)) (mob ? mob.effects : sv.effects).add({ id, dur: dur === -1 ? -1 : Math.max(Math.floor(dur * scale), 1), amp });
