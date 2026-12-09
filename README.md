@@ -372,6 +372,22 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   rising, give full power while the song runs and tell comparators which disc it is. Note blocks show
   their note
 
+## The Nether
+
+- generated from the game's own Nether settings: the legacy random source and biome noises, terrain without
+  aquifers, lava seas, the five Nether biomes with their decoration (basalt deltas and columns, blackstone
+  blobs, huge crimson and warped fungi with their roots, vines and wart, glowstone, soul fire, quartz and
+  gold ores, ancient debris). Checked against the real server in isolated chunks: 0 differ. Nether
+  fortresses (built piece by piece as the game does, with blaze spawners and their chests), bastion
+  remnants, nether fossils and Nether ruined portals
+- nether portals: an obsidian frame lit with flint and steel or a fire charge fills with portal blocks
+  (any size from 2x3 to 21x21), the purple swirl closes in while you stand in it, and after four seconds
+  (at once in creative, both game rules) you arrive on the other side. The game's portal forcer looks for a
+  portal near the matching spot (coordinates times or divided by eight) and builds one when there is none,
+  so the trip back leads to the portal you came through. Breaking the frame empties the portal
+- each dimension keeps its own chunks, mobs, items and portals in the save. The Nether has no sky, its own
+  fog and lighting, no weather, and beds blow up in it. Dying there brings you back to the overworld
+
 ## Not there yet
 
 - the other mobs: skeleton and zombie horses, camels, dolphins, axolotls, goats, pandas, bees, frogs, turtles
@@ -380,7 +396,8 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 - the rest of combat: crossbows, tridents, maces and spears as weapons of their own (they hit like plain
   melee weapons), tipped and spectral arrow effects, arrows sticking out of bodies, totems. Mobs do not wear
   armour and zombies with a spear do not charge
-- ocean monuments and woodland mansions, the Nether and the End (eyes of ender, the end portal)
+- ocean monuments and woodland mansions, the End (eyes of ender, the end portal). The Nether's own mobs
+  (ghasts, piglins, blazes, striders and the rest) and respawn anchors
 - crafters, sculk sensors, command block and spawner minecarts, the experimental minecart
   movement. Dispensers do not shoot fire charges or place boats yet (those items drop out instead)
 - brewing, smithing, the stonecutter, loom and cartography table, maps
