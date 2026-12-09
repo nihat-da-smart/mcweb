@@ -159,6 +159,8 @@ export const landPosAway = (mob: Mob, h: number, v: number, ax: number, az: numb
 export const landPosAwayRange = (mob: Mob, minH: number, maxH: number, v: number, ax: number, az: number) => bestOfTen(mob, () => { const d = directionWithin(mob, minH, maxH, v, mob.x - ax, mob.z - az, Math.PI / 2); return d ? landCheck(mob, toWorld(mob, d)) : null; });
 
 // DamageTypeTags.PANIC_CAUSES, for the kinds of damage that exist here
+/** PanicGoal.shouldPanic: hurt lately by something that makes animals run */
+export const panicking = (m: Mob) => { const d = m.recentDamage(); return !!d && PANIC_CAUSES.has(d); };
 const PANIC_CAUSES = new Set(['player', 'spear', 'mace_smash', 'mob', 'cactus', 'freeze', 'hot_floor', 'sulfur_cube_hot', 'in_fire', 'lava', 'lightning_bolt', 'on_fire', 'arrow', 'dragon_breath', 'explosion', 'fireball', 'fireworks', 'indirect_magic', 'magic', 'mob_projectile', 'player_explosion', 'sonic_boom', 'sting', 'thrown', 'trident', 'unattributed_fireball', 'wind_charge', 'wither', 'wither_skull']);
 
 // ---------------- goals
@@ -296,8 +298,8 @@ export class FollowParentGoal extends Goal {
   tick() { if (--this.recalc <= 0) { this.recalc = this.delay(10); this.mob.nav.moveToMob(this.parent!, this.speed); } }
 }
 export class BreedGoal extends Goal {
-  private partner: Mob | null = null; private loveTime = 0;
-  constructor(private mob: Mob, private speed: number) { super(); this.flags = MOVE | LOOK; }
+  protected partner: Mob | null = null; private loveTime = 0;
+  constructor(protected mob: Mob, private speed: number) { super(); this.flags = MOVE | LOOK; }
   canUse() {
     const m = this.mob; if (m.inLove <= 0) return false;
     let best: Mob | null = null, bd = Infinity;
@@ -314,12 +316,13 @@ export class BreedGoal extends Goal {
     const m = this.mob, p = this.partner!;
     m.lookCtl.setLookAt(p.x, p.eyeY, p.z, 10, m.maxHeadXRot());
     m.nav.moveToMob(p, this.speed);
-    if (++this.loveTime >= this.delay(60) && m.distSq(p.x, p.y, p.z) < 9) {
-      // Animal.spawnChildFromBreeding
-      const child = m.world.spawn(m.def.childType ? m.def.childType(m, p) : m.def.type, m.x, m.y, m.z, true);
-      if (child && m.def.breed) m.def.breed(child, m, p, m.world.biomeAt(Math.floor(m.x), Math.floor(m.y), Math.floor(m.z)));
-      if (child) { m.age = 6000; p.age = 6000; m.inLove = 0; p.inLove = 0; m.world.giveXp(m.rnd.int(7) + 1, m.x, m.y, m.z, true); }
-    }
+    if (++this.loveTime >= this.delay(60) && m.distSq(p.x, p.y, p.z) < 9) this.breed(m, p);
+  }
+  /** BreedGoal.breed: Animal.spawnChildFromBreeding */
+  protected breed(m: Mob, p: Mob) {
+    const child = m.world.spawn(m.def.childType ? m.def.childType(m, p) : m.def.type, m.x, m.y, m.z, true);
+    if (child && m.def.breed) m.def.breed(child, m, p, m.world.biomeAt(Math.floor(m.x), Math.floor(m.y), Math.floor(m.z)));
+    if (child) { m.age = 6000; p.age = 6000; m.inLove = 0; p.inLove = 0; m.world.giveXp(m.rnd.int(7) + 1, m.x, m.y, m.z, true); }
   }
 }
 

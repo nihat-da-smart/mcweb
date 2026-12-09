@@ -16,7 +16,7 @@ const ATTRS: Record<string, AttrDef> = {
   'visual/block_light_tint': { type: 'rgb', def: rgb(0xffd88c) }, 'visual/sky_light_color': { type: 'rgb', def: rgb(0xffffff) },
   'visual/sky_light_factor': { type: 'float', def: 1, min: 0, max: 1 }, 'visual/night_vision_color': { type: 'rgb', def: rgb(0x999999) },
   'visual/ambient_light_color': { type: 'rgb', def: rgb(0) }, 'gameplay/sky_light_level': { type: 'float', def: 15, min: 0, max: 15 }, 'gameplay/monsters_burn': { type: 'bool', def: false },
-  'gameplay/bees_stay_in_hive': { type: 'bool', def: false },
+  'gameplay/bees_stay_in_hive': { type: 'bool', def: false }, 'gameplay/turtle_egg_hatch_chance': { type: 'float', def: 0, min: 0, max: 1 },
   // the sounds of a place: not blended between biomes, the biome the position is in decides (see Env.point)
   'audio/background_music': { type: 'enum', def: {} }, 'audio/music_volume': { type: 'float', def: 1, min: 0, max: 1 }, 'audio/ambient_sounds': { type: 'enum', def: {} },
   'visual/ambient_particles': { type: 'enum', def: [] },

@@ -51,6 +51,8 @@ export interface GameData {
   paintings?: Record<string, { asset: string; w: number; h: number; title: string; author: string }>; paintingTags?: Record<string, string[]>;
   /** banner patterns (their texture and the key of their name) and the banner pattern tags (no_item_required, pattern_item/...) */
   bannerPatterns?: Record<string, { asset: string; key: string }>; bannerPatternTags?: Record<string, string[]>;
+  /** damage type tags (is_lightning...) */
+  damageTags?: Record<string, string[]>;
 }
 
 export class Items {

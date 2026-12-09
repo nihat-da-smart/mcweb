@@ -720,3 +720,28 @@ export function bee(root: ModelPart, c: AnimCtx) {
   const roll = m.rollAmountO + (m.rollAmount - m.rollAmountO) * c.partial;
   if (roll > 0) bone.xRot = rotLerpRad(roll, bone.xRot, 3.0915928);
 }
+
+/**
+ * TurtleModel.setupAnim (QuadrupedModel first): on land the flippers paddle sideways (the front ones fast and wide while it
+ * digs to lay), in the water they stroke; one carrying eggs shows its belly and sits a pixel higher
+ */
+export function turtle(root: ModelPart, c: AnimCtx) {
+  const head = kid(root, 'head'), rh = kid(root, 'right_hind_leg'), lh = kid(root, 'left_hind_leg'), rf = kid(root, 'right_front_leg'), lf = kid(root, 'left_front_leg');
+  if (!head || !rh || !lh || !rf || !lf) return;
+  const m = c.m, pos = c.pos, sp = c.speed;
+  head.xRot = c.headPitch * RAD; head.yRot = c.headYaw * RAD;
+  rh.xRot = Math.cos(pos * 0.6662) * 1.4 * sp; lh.xRot = Math.cos(pos * 0.6662 + Math.PI) * 1.4 * sp;
+  rf.xRot = Math.cos(pos * 0.6662 + Math.PI) * 1.4 * sp; lf.xRot = Math.cos(pos * 0.6662) * 1.4 * sp;
+  if (!m.inWater && m.onGround) {
+    const laying = !!m.data.laying, k = laying ? 4 : 1, amp = laying ? 2 : 1, swingPos = pos * 5;
+    const front = Math.cos(k * swingPos), hind = Math.cos(swingPos);
+    rf.yRot = -front * 8 * sp * amp; lf.yRot = front * 8 * sp * amp;
+    rh.yRot = -hind * 3 * sp; lh.yRot = hind * 3 * sp;
+  } else {
+    const s = Math.cos(pos * 0.6662 * 0.6) * 0.5 * sp;
+    rh.xRot = s; lh.xRot = -s; rf.zRot = -s; lf.zRot = s;
+  }
+  // AdultTurtleModel: the egg belly
+  const belly = kid(root, 'egg_belly');
+  if (belly) { belly.visible = !m.baby && !!m.data.egg; if (belly.visible) root.y -= 1; }
+}

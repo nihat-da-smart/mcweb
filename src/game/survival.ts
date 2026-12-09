@@ -584,6 +584,8 @@ export class Survival {
     else if (name === 'slime_block' || name === 'powder_snow' || (info.fluid[state] & 3) === 1) mod = 0;
     else if (info.isA(name, 'BedBlock')) mod = 0.5;
     if (name === 'farmland' && dist > 0.5 && Math.random() < dist - 0.5) g.sim.setBlock(Math.floor(g.player.x), Math.floor(g.player.y - 0.2), Math.floor(g.player.z), b.id('dirt'), 3);
+    // TurtleEggBlock.fallOn: landing on eggs cracks one a third of the time
+    if (name === 'turtle_egg') g.turtleEggs.tread(Math.floor(g.player.x), Math.floor(g.player.y - 0.2), Math.floor(g.player.z), 'player', 3);
     // LivingEntity.causeFallDamage: after a mace smash only what fell below where it struck counts
     let fd = dist;
     if (this.impulseY !== null) { fd = Math.min(dist, this.impulseY - g.player.y); if (fd <= 0) this.resetImpulse(); else this.tryResetImpulse(); }
@@ -621,6 +623,8 @@ export class Survival {
       if (--this.removeStingerTime <= 0) this.stingerCount--;
     }
     if (!g.sleep.sleeping) this.timeSinceRest++;
+    // Player.turtleHelmetTick: a turtle shell on the head gives ten seconds of water breathing above the water
+    if (this.inv.items[39]?.id === 'turtle_helmet' && !p.eyeInWater) this.effects.add({ id: 'water_breathing', dur: 200, amp: 0, ambient: false, particles: false, icon: true });
     this.effects.tick(this.tickCount);
     if (this.health > this.maxHealth) this.health = this.maxHealth;
     if (this.hurtTime > 0) this.hurtTime--;
@@ -752,6 +756,8 @@ export class Survival {
       for (let y = Math.floor(b[1] + E); y <= Math.floor(b[4] - E); y++) if (blocks.name(g.world.getState(x, y, z)) === 'cactus') this.hurt('cactus', 1);
     }
     if (p.onGround && !p.crouching && blocks.name(g.world.getState(Math.floor(p.x), Math.floor(p.y - 0.2), Math.floor(p.z))) === 'magma_block') this.hurt('hot_floor', 1);
+    // TurtleEggBlock.stepOn: a player who does not sneak may crack a turtle egg
+    if (p.onGround && !p.crouching) g.turtleEggs.tread(Math.floor(p.x), Math.floor(p.y - 0.2), Math.floor(p.z), 'player', 100);
   }
   /** Player.checkMovementStatistics: swimming and sprinting make hungry, by distance in centimetres */
   private movementExhaustion() {
@@ -921,6 +927,8 @@ export class Survival {
     for (const s of this.loot.blockDrops({ state, x, y, z, tool, entity: true, be })) this.entities.popResource(x, y, z, s);
     // BeehiveBlock.playerDestroy: without silk touch the bees come out after the player
     if (g.mobs.world.blockTag(state, 'beehives')) g.beehives.playerDestroy(x, y, z, state, be, tool);
+    // TurtleEggBlock.playerDestroy: the eggs break one at a time (the rest are put back)
+    if (name === 'turtle_egg') g.turtleEggs.decrease(x, y, z, state);
     // Block.spawnAfterBreak: ores, spawners and sculk give experience
     this.orbs.forBlock(name, x, y, z, (n) => Math.trunc(this.ench.modify(tool, 'block_experience', n, { tool }, this.erand)));
     // InfestedBlock.spawnAfterBreak

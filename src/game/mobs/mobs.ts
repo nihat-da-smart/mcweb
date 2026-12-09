@@ -81,6 +81,7 @@ export class Mobs {
     const self = this;
     this.world = {
       blocks: b, info, fluids: g.player, types: pathTypes(b, info, tags), get minY() { return g.world?.minY ?? MIN_Y; },
+      get seaLevel() { return g.dim === 'minecraft:the_nether' ? 32 : 63; },
       getState: (x, y, z) => g.world.getState(x, y, z), isLoaded: (x, z) => g.world.isLoaded(x, z), getLight: (x, y, z) => g.world.getLight(x, y, z),
       skyDarken: () => Math.trunc(15 - (g.env.get('gameplay/sky_light_level', 1) as number)), gameTime: () => g.gameTime,
       thundering: () => g.weather.isThundering(),
@@ -92,7 +93,7 @@ export class Mobs {
       get player() { return self.player; }, get mobs() { return self.list; }, itemData: g.itemData,
       sound: (name, x, y, z, volume, pitch) => { if (name) g.sounds.play(name, volume, pitch, [x, y, z]); },
       inTag: (item, tag) => !!item && sv().items.inTag(item, tag),
-      loot: (table, mob) => sv().loot.table(table, { state: 0, x: Math.floor(mob.x), y: Math.floor(mob.y), z: Math.floor(mob.z), tool: sv().inv.held, entity: true, byPlayer: mob.killedByPlayer, attacker: mob.killer?.isPlayer ? (id) => sv().ench.level(sv().inv.held, id) : undefined, killer: mob.killer ? (mob.killer.isPlayer ? 'player' : (mob.killer as Mob).def.type) : null, mob: { type: mob.def.type, onFire: mob.fireTicks > 0, baby: mob.baby, sheared: !!mob.data.sheared, size: mob.data.size, components: self.components(mob), captain: mob instanceof Raider && mob.isCaptain(), inRaid: mob instanceof Raider && !!mob.raid } }),
+      loot: (table, mob) => sv().loot.table(table, { state: 0, x: Math.floor(mob.x), y: Math.floor(mob.y), z: Math.floor(mob.z), tool: sv().inv.held, entity: true, byPlayer: mob.killedByPlayer, damageType: mob.recentDamage() ?? undefined, attacker: mob.killer?.isPlayer ? (id) => sv().ench.level(sv().inv.held, id) : undefined, killer: mob.killer ? (mob.killer.isPlayer ? 'player' : (mob.killer as Mob).def.type) : null, mob: { type: mob.def.type, onFire: mob.fireTicks > 0, baby: mob.baby, sheared: !!mob.data.sheared, size: mob.data.size, components: self.components(mob), captain: mob instanceof Raider && mob.isCaptain(), inRaid: mob instanceof Raider && !!mob.raid } }),
       spawnItem: (x, y, z, stack, lasting) => { const e = sv().entities.spawn(x, y, z, stack); if (lasting) e.age = -6000; },
       witherSkull: (owner, x, y, z, dx, dy, dz, dangerous) => { g.projectiles.shootWitherSkull(owner, x, y, z, dx, dy, dz, dangerous); },
       globalSound: (name) => g.sounds.play(name, 1, 1),
@@ -191,6 +192,8 @@ export class Mobs {
       ignitePlayer: (seconds) => { const v = sv(); if (!v.invulnerable) v.fireTicks = Math.max(v.fireTicks, seconds * 20); },
       dragonFight: () => (g.dim === END ? g.endFight : null), endCrystals: () => g.endFight.list,
       removeBlock: (x, y, z) => g.sim.removeBlock(x, y, z),
+      // TurtleEggBlock.fallOn: anything but a zombie landing on eggs cracks one a third of the time
+      landedOn: (m, x, y, z) => { if ((m.def.family ?? m.def.type) !== 'zombie' && m.def.type !== 'zombified_piglin') g.turtleEggs.tread(x, y, z, m, 3); },
       dragonFireball: (owner, x, y, z, dx, dy, dz) => { g.projectiles.shootDragonFireball(owner, x, y, z, dx, dy, dz); },
       dragonCloud: (owner, x, y, z, radius, duration, perTick, amp) => g.projectiles.dragonCloud(owner, x, y, z, radius, duration, perTick, amp),
       canSeeSky: (x, y, z) => { for (let yy = y + 1, top = g.world.topY(x, z); yy <= top; yy++) { const s = g.world.getState(x, yy, z); if (info.opacity[s] > 0 || (info.fluid[s] & 3)) return false; } return true; },
@@ -826,7 +829,11 @@ export class Mobs {
       // Entity.positionRider: the player on it goes along
       if (p.vehicle === m && !m.removed) g.mounts.positionRider(m as Horse | SteerableMob);
       // Entity.applyEffectsFromBlocks: the blocks a mob stands in hear about it (pressure plates)
-      if (!m.removed) { g.touchBox(m.box()); if (m.onGround) g.sim.redstone.touchOre(Math.floor(m.x), Math.floor(m.y - 0.2), Math.floor(m.z)); }
+      if (!m.removed) {
+        g.touchBox(m.box());
+        // (and TurtleEggBlock.stepOn: a mob may crack a turtle egg it stands on)
+        if (m.onGround) { g.sim.redstone.touchOre(Math.floor(m.x), Math.floor(m.y - 0.2), Math.floor(m.z)); g.turtleEggs.tread(Math.floor(m.x), Math.floor(m.y - 0.2), Math.floor(m.z), m, 100); }
+      }
       // Entity.push between the player and a mob it touches
       // (the player and the mob it rides do not push each other, a ridden mob is not pushed, a riding player is not)
       if (m.alive && !sv.dead && p.vehicle !== m && !m.noPhysics) {

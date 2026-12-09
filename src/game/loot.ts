@@ -16,6 +16,8 @@ export interface LootCtx {
   explosionRadius?: number;
   /** the level of an enchantment on the attacker's equipment (looting), when a living attacker is behind the kill */
   attacker?: (id: string) => number;
+  /** the damage type that killed the mob (LootContextParams.DAMAGE_SOURCE) */
+  damageType?: string;
   /** the block entity of the broken block, taken before the block went (LootContextParams.BLOCK_ENTITY) */
   be?: { items?: (ItemStack | null)[]; customName?: string; patterns?: { pattern: string; color: string }[]; itemName?: string; rarity?: string; bees?: unknown[] } | null;
 }
@@ -266,6 +268,15 @@ export class Loot {
         return true;
       }
       case 'killed_by_player': return !!c.byPlayer;
+      // DamageSourcePredicate: the tags of the damage that killed (is_lightning for a turtle's bowl); anything else it asks is not known here
+      case 'damage_source_properties': {
+        const p = cond.predicate ?? {}; if (!c.damageType) return false;
+        for (const k in p) {
+          if (k !== 'tags') return false;
+          for (const t of p.tags as { id: string; expected: boolean }[]) { const has = !!this.data.damageTags?.[short(t.id.replace(/^#/, ''))]?.includes(c.damageType); if (has !== t.expected) return false; }
+        }
+        return true;
+      }
       case 'random_chance_with_enchanted_bonus': { const L = c.attacker?.(short(cond.enchantment)) ?? 0; return this.rng.nextFloat() < (L > 0 && this.ench ? this.ench.value(cond.enchanted_chance, L) : cond.unenchanted_chance ?? 0); }
     }
     return false;

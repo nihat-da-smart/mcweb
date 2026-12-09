@@ -572,10 +572,15 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   down under blows and breaks, and an enchanted weapon hits harder (sharpness) or sets alight (fire aspect)
 - enchanted items shimmer in the world as they do in the inventory: in the hand, on the ground, in item frames, and on
   the armour and elytra the player and mobs wear
+- turtles: they spawn on beaches and remember the beach they hatched on. Fed seagrass, two of them breed and one carries
+  eggs back to its home beach, digs in the sand and lays one to four eggs there. The eggs crack at night and hatch
+  into babies that head for the water; trampling and falling on them breaks them, and zombies and drowned seek them out
+  to stomp on them. A baby that grows up drops a scute (for turtle shells, which let you breathe under water a little
+  longer), lightning kills a turtle and leaves a bowl, and eggs stack when you place more on the same block
 
 ## Not there yet
 
-- the other mobs: skeleton and zombie horses, camels, dolphins, axolotls, goats, pandas, frogs, turtles
+- the other mobs: skeleton and zombie horses, camels, dolphins, axolotls, goats, pandas, frogs
   and the rest of the animals, the illusioner. Where the game would spawn one of those, nothing appears
 - the rest of combat: zombies with a spear do not charge
 - woodland mansions. Mobs that ride mobs (strider and chicken jockeys, baby

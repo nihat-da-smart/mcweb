@@ -120,6 +120,7 @@ export class MobRenderer {
     if (t === 'ravager') return ['ravager#main', 'illager/ravager'];
     if (t === 'guardian') return ['guardian#main', 'guardian/guardian'];
     if (t === 'elder_guardian') return ['elder_guardian#main', 'guardian/guardian_elder'];
+    if (t === 'turtle') return baby ? ['turtle_baby#main', 'turtle/turtle_baby'] : ['turtle#main', 'turtle/turtle'];
     // BeeRenderer.getTextureLocation: angry, with nectar, a baby
     if (t === 'bee') { const angry = (m.data.angerEnd ?? -1) > 0 && (m.data.angerEnd ?? -1) - m.world.gameTime() > 0; return [baby ? 'bee_baby#main' : 'bee#main', `bee/bee${angry ? '_angry' : ''}${m.data.nectar ? '_nectar' : ''}${baby ? '_baby' : ''}`]; }
     // WitherBossRenderer.getTextureLocation: while it swells, the blue texture, flickering in its last four seconds

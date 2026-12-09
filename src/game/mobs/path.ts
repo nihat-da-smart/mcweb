@@ -78,6 +78,8 @@ export interface PathLevel { getState(x: number, y: number, z: number): number; 
 export interface PathMob {
   x: number; y: number; z: number; onGround: boolean; width: number; height: number; inWater: boolean;
   maxUpStep(): number; malus(type: number): number; maxFallDistance(): number; box(): number[];
+  /** Mob.setPathfindingMalus: the mob's own costs (AmphibiousNodeEvaluator changes some while it searches) */
+  malusOverride?: Map<number, number>;
 }
 
 /** WalkNodeEvaluator.getPathTypeFromState for every block state */
@@ -192,7 +194,10 @@ export class WalkNodeEvaluator implements NodeEvaluator {
     if (this.canFloat && (info.fluid[this.level.getState(x, y, z)] & 3) === 1) return y + 0.5;
     return floorLevel(this.level, info, x, y, z);
   }
-  private findAcceptedNode(x: number, y: number, z: number, jumpSize: number, nodeHeight: number, dir: number, current: number): Node | null {
+  /** WalkNodeEvaluator.isAmphibious: water is a place to be, not something to look below */
+  protected amphibious(): boolean { return false; }
+  /** `dir` is the horizontal direction of the step (HX, HZ), -1 for a step up or down */
+  protected findAcceptedNode(x: number, y: number, z: number, jumpSize: number, nodeHeight: number, dir: number, current: number): Node | null {
     let best: Node | null = null;
     const maxY = this.floorLevel(x, y, z);
     if (maxY - nodeHeight > Math.max(1.125, this.mob.maxUpStep())) return null;
@@ -202,7 +207,7 @@ export class WalkNodeEvaluator implements NodeEvaluator {
     if (type === PT.WALKABLE) return best;
     if ((!best || best.costMalus < 0) && jumpSize > 0 && (type !== PT.FENCE || this.canWalkOverFences) && type !== PT.UNPASSABLE_RAIL && type !== PT.TRAPDOOR && type !== PT.POWDER_SNOW) {
       best = this.tryJumpOn(x, y, z, jumpSize, nodeHeight, dir, current);
-    } else if (type === PT.WATER && !this.canFloat) {
+    } else if (!this.amphibious() && type === PT.WATER && !this.canFloat) {
       // tryFindFirstNonWaterBelow
       let yy = y - 1;
       while (yy > this.level.minY) { const t = this.cached(x, yy, z); if (t !== PT.WATER) return best; best = this.nodeMax(x, yy, z, t, this.mob.malus(t)); yy--; }
@@ -220,7 +225,7 @@ export class WalkNodeEvaluator implements NodeEvaluator {
     if (!above) return null;
     if (this.mob.width >= 1) return above;
     if (above.type !== PT.OPEN && above.type !== PT.WALKABLE) return above;
-    const cx = x - HX[dir] + 0.5, cz = z - HZ[dir] + 0.5, hw = this.mob.width / 2;
+    const cx = x - (dir >= 0 ? HX[dir] : 0) + 0.5, cz = z - (dir >= 0 ? HZ[dir] : 0) + 0.5, hw = this.mob.width / 2;
     const grow = [cx - hw, this.floorLevel(Math.floor(cx), y + 1, Math.floor(cz)) + 0.001, cz - hw, cx + hw, this.mob.height + this.floorLevel(above.x, above.y, above.z) - 0.002, cz + hw];
     return this.hasCollisions(grow) ? null : above;
   }
@@ -436,6 +441,55 @@ export class SwimNodeEvaluator implements NodeEvaluator {
       if ((info.fluid[s] & 3) !== 1) return PT.BLOCKED;
     }
     return info.flags[L.getState(lx, ly, lz)] & F.PATH_WATER ? PT.WATER : PT.BLOCKED;
+  }
+}
+
+/**
+ * AmphibiousNodeEvaluator (turtles, axolotls, frogs): the walking nodes, and up and down through water. While it searches,
+ * water costs nothing, dry land six and the water by a wall four (the costs of the mob before go back after, but for water);
+ * a mob that prefers shallow water pays a little more for water more than ten blocks under the sea level.
+ */
+export class AmphibiousNodeEvaluator extends WalkNodeEvaluator {
+  private oldWalkable: number | undefined; private oldBorder: number | undefined;
+  constructor(info: StateInfo, types: Uint8Array, noCollision: (box: number[]) => boolean, private prefersShallow: boolean, private seaLevel: number) { super(info, types, noCollision); }
+  prepare(level: PathLevel, mob: PathMob) {
+    super.prepare(level, mob);
+    const o = mob.malusOverride; if (!o) return;
+    o.set(PT.WATER, 0);
+    this.oldWalkable = o.get(PT.WALKABLE); o.set(PT.WALKABLE, 6);
+    this.oldBorder = o.get(PT.WATER_BORDER); o.set(PT.WATER_BORDER, 4);
+  }
+  done() {
+    const o = this.mob.malusOverride;
+    if (o) { if (this.oldWalkable === undefined) o.delete(PT.WALKABLE); else o.set(PT.WALKABLE, this.oldWalkable); if (this.oldBorder === undefined) o.delete(PT.WATER_BORDER); else o.set(PT.WATER_BORDER, this.oldBorder); }
+    super.done();
+  }
+  /** in the water the search starts from half a block up its box */
+  getStart(): Node {
+    if (!this.mob.inWater) return super.getStart();
+    const b = this.mob.box(); return this.startNode(Math.floor(b[0]), Math.floor(b[1] + 0.5), Math.floor(b[2]));
+  }
+  target(x: number, y: number, z: number): Target { return super.target(x, y + 0.5, z); }
+  getNeighbors(out: Node[], pos: Node): number {
+    let n = super.getNeighbors(out, pos);
+    const above = this.cached(pos.x, pos.y + 1, pos.z), cur = this.cached(pos.x, pos.y, pos.z);
+    const jump = this.mob.malus(above) >= 0 && cur !== PT.STICKY_HONEY ? Math.floor(Math.max(1, this.mob.maxUpStep())) : 0;
+    const h = this.floorLevel(pos.x, pos.y, pos.z);
+    const up = this.findAcceptedNode(pos.x, pos.y + 1, pos.z, Math.max(0, jump - 1), h, -1, cur);
+    const down = this.findAcceptedNode(pos.x, pos.y - 1, pos.z, jump, h, -1, cur);
+    if (this.verticalValid(up, pos)) out[n++] = up!;
+    if (this.verticalValid(down, pos) && cur !== PT.TRAPDOOR) out[n++] = down!;
+    if (this.prefersShallow) for (let i = 0; i < n; i++) if (out[i].type === PT.WATER && out[i].y < this.seaLevel - 10) out[i].costMalus++;
+    return n;
+  }
+  private verticalValid(v: Node | null, pos: Node): boolean { return !!v && !v.closed && (v.costMalus >= 0 || pos.costMalus < 0) && v.type === PT.WATER; }
+  protected amphibious(): boolean { return true; }
+  /** water touching anything that blocks the way is the edge of the water */
+  pathType(x: number, y: number, z: number): number {
+    const L = this.level, T = this.types;
+    if (T[L.getState(x, y, z)] !== PT.WATER) return super.pathType(x, y, z);
+    for (let d = 0; d < 6; d++) if (T[L.getState(x + DX6[d], y + DY6[d], z + DZ6[d])] === PT.BLOCKED) return PT.WATER_BORDER;
+    return PT.WATER;
   }
 }
 

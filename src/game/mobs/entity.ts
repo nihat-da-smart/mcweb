@@ -63,6 +63,8 @@ export interface HurtSource {
 }
 export interface MobWorld extends PathLevel {
   blocks: Blocks; info: StateInfo; fluids: FluidInfo; types: Uint8Array;
+  /** the sea level of the dimension (63 in the overworld) */
+  seaLevel?: number;
   isLoaded(x: number, z: number): boolean;
   /** Entity.isInRain for a box from y to top at (x, z) */
   inRain(x: number, y: number, z: number, top: number): boolean;
@@ -173,6 +175,8 @@ export interface MobWorld extends PathLevel {
   dragonFight?(): import('../endfight').DragonFightRef | null; endCrystals?(): import('../endfight').Crystal[];
   /** Level.removeBlock: air, or the fluid that was in the block */
   removeBlock?(x: number, y: number, z: number): boolean;
+  /** Block.fallOn for the block a mob landed on (turtle eggs) */
+  landedOn?(m: Mob, x: number, y: number, z: number): void;
   /** a DragonFireball from a point along a direction; an AreaEffectCloud of dragon's breath (instant damage of an amplifier) */
   dragonFireball?(owner: Mob, x: number, y: number, z: number, dx: number, dy: number, dz: number): void;
   dragonCloud?(owner: Mob, x: number, y: number, z: number, radius: number, duration: number, perTick: number, amp: number): { dead: boolean } | null;
@@ -233,6 +237,8 @@ export interface MobDef {
   monster?: boolean; attackDamage?: number; followRange?: number; armor?: number; sunSensitive?: boolean; climbs?: boolean; xp?: number; babySpeed?: number;
   /** Mob.getPreferredWeaponType: the item tag of weapons it takes over any other (a skeleton's bows) */
   preferredWeapons?: string;
+  /** Entity.isPushedByFluid false (turtles) */
+  notPushedByFluid?: boolean;
   /** what its arrows carry (Stray, Bogged, Parched getArrow) */
   arrowEffects?: Effect[];
   /** ticks between a skeleton's shots below Hard difficulty (AbstractSkeleton.getAttackInterval) */
@@ -475,7 +481,7 @@ export class Mob implements PathMob, Target {
     }
     this.waterHeight = wh; this.lavaHeight = lh; this.inWater = wh > 0; this.inLava = lh > 0; this.eyeInWater = eyeW;
     if (this.inWater) { this.fallDistance = 0; this.fireTicks = 0; }
-    if (count && fx * fx + fy * fy + fz * fz >= 1.0e-5 && !this.def.waterAnimal) {
+    if (count && fx * fx + fy * fy + fz * fz >= 1.0e-5 && !this.def.waterAnimal && !this.def.notPushedByFluid) {
       let ix = (fx / count) * 0.014, iy = (fy / count) * 0.014, iz = (fz / count) * 0.014; const l = Math.hypot(ix, iy, iz);
       if (Math.abs(this.vx) < 0.003 && Math.abs(this.vz) < 0.003 && l < 0.0045) { ix = (ix / l) * 0.0045; iy = (iy / l) * 0.0045; iz = (iz / l) * 0.0045; }
       this.vx += ix; this.vy += iy; this.vz += iz;
@@ -601,6 +607,7 @@ export class Mob implements PathMob, Target {
   }
   /** LivingEntity.causeFallDamage */
   protected land(dist: number) {
+    this.world.landedOn?.(this, Math.floor(this.x), Math.floor(this.y - 0.2), Math.floor(this.z));
     this.def.onFall?.(this, dist);
     // the fall_damage_immune entity tag (cats, ocelots, chickens, parrots...)
     if (this.def.fallImmune || this.def.tags?.has('fall_damage_immune')) return;
@@ -955,6 +962,8 @@ export class Mob implements PathMob, Target {
   /** Mob.removeWhenFarAway and persistence: animals stay, so does a mob that was named or picked something up */
   /** the mob is no longer ticked here (gone, or out of range): the sounds it keeps going stop */
   silence() {}
+  /** AgeableMob.ageBoundaryReached: a young one has grown up */
+  protected ageBoundaryReached() {}
   despawns(): boolean { return this.category !== 'creature' && !this.data.persistent && !(this.def.type === 'zombie_villager' && (this.data.convert !== undefined || this.data.cure !== undefined || (this.data.xp ?? 0) > 0)); }
   /** MobCategory.getDespawnDistance */
   despawnDistance(): number { return this.category === 'water_ambient' ? 64 : 128; }
@@ -994,8 +1003,8 @@ export class Mob implements PathMob, Target {
       } else this.jumpInLiquid(false);
     } else this.noJumpDelay = 0;
     this.travel();
-    // AgeableMob and Animal
-    if (this.alive && !this.def.fixedAge) { if (this.age < 0) { if (++this.age === 0) this.age = this.forcedAge; } else if (this.age > 0) this.age--; }
+    // AgeableMob and Animal (growing up: ageBoundaryReached)
+    if (this.alive && !this.def.fixedAge) { if (this.age < 0) { if (++this.age === 0) { this.age = this.forcedAge; this.ageBoundaryReached(); } } else if (this.age > 0) this.age--; }
     if (this.age !== 0) this.inLove = 0;
     if (this.inLove > 0 && --this.inLove % 10 === 0) this.world.particle('heart', this.x + (Math.random() * 2 - 1) * this.width, this.y + Math.random() * this.height + 0.5, this.z + (Math.random() * 2 - 1) * this.width, this.rnd.gaussian() * 0.02, this.rnd.gaussian() * 0.02, this.rnd.gaussian() * 0.02);
     this.def.aiStep?.(this);
@@ -1040,12 +1049,14 @@ export class Mob implements PathMob, Target {
   }
   /** readAdditionalSaveData for the saved data of a structure's template (what a kind understands of it) */
   readNbt(_nbt: any) {}
+  /** Animal.canFallInLove: not while already in love */
+  canFallInLove(): boolean { return this.inLove <= 0; }
   /** Animal.mobInteract: food makes an adult fall in love and a baby grow */
   interact(item: string | null): boolean {
     if (this.def.interact?.(this, item)) return true;
     if (!item || !this.world.inTag(item, this.def.food)) return false;
-    if (this.age === 0 && this.inLove <= 0) { this.inLove = 600; this.playSound('entity.generic.eat', 1, 1); for (let i = 0; i < 7; i++) this.world.particle('heart', this.x + (Math.random() * 2 - 1) * this.width, this.y + Math.random() * this.height + 0.5, this.z + (Math.random() * 2 - 1) * this.width, this.rnd.gaussian() * 0.02, this.rnd.gaussian() * 0.02, this.rnd.gaussian() * 0.02); return true; }
-    if (this.age < 0) { const secs = Math.trunc((-this.age / 20) * 0.1); this.age = Math.min(0, this.age + secs * 20); this.playSound('entity.generic.eat', 1, 1); return true; }
+    if (this.age === 0 && this.canFallInLove()) { this.inLove = 600; this.playSound('entity.generic.eat', 1, 1); for (let i = 0; i < 7; i++) this.world.particle('heart', this.x + (Math.random() * 2 - 1) * this.width, this.y + Math.random() * this.height + 0.5, this.z + (Math.random() * 2 - 1) * this.width, this.rnd.gaussian() * 0.02, this.rnd.gaussian() * 0.02, this.rnd.gaussian() * 0.02); return true; }
+    if (this.age < 0) { const secs = Math.trunc((-this.age / 20) * 0.1); this.age = Math.min(0, this.age + secs * 20); if (this.age === 0) this.ageBoundaryReached(); this.playSound('entity.generic.eat', 1, 1); return true; }
     return false;
   }
   save(): any { return { t: this.def.type, p: [this.x, this.y, this.z], r: this.yRot, h: this.health, a: this.age, d: this.data, i: this.hand ?? undefined, f: this.fireTicks > 0 ? this.fireTicks : undefined, e: this.effects.list.size ? this.effects.save() : undefined }; }

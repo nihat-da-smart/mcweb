@@ -16,6 +16,8 @@ export interface Environment {
   advanceTree?(x: number, y: number, z: number, state: number): void;
   /** the biome has precipitation at all */
   hasPrecipitation(x: number, y: number, z: number): boolean;
+  /** EnvironmentAttributes.TURTLE_EGG_HATCH_CHANCE now; a young turtle hatched from an egg at a position (the i-th of the clutch) */
+  turtleHatchChance?(): number; hatchTurtle?(x: number, y: number, z: number, i: number): void;
 }
 type Fn = (s: number, x: number, y: number, z: number) => void;
 const DX = [0, 0, 0, 0, -1, 1], DY = [-1, 1, 0, 0, 0, 0], DZ = [0, 0, -1, 1, 0, 0];
@@ -88,7 +90,7 @@ export class RandomTicks {
     const isAir = (s: number) => (info.flags[s] & F.AIR) !== 0;
     const prop = (s: number, p: string) => +b.get(s, p)!;
     const maxOf = (s: number, p: string) => { const d = b.props[b.stateBlock[s]].find((q) => q[0] === p)!; return d[1].length - 1; };
-    const dirt = b.id('dirt'), snowTag = rules.tag('snow'), growsCrops = rules.tag('grows_crops'), maintains = rules.tag('maintains_farmland');
+    const dirt = b.id('dirt'), snowTag = rules.tag('snow'), growsCrops = rules.tag('grows_crops'), maintains = rules.tag('maintains_farmland'), sandTag = rules.tag('sand');
 
     // SpreadingSnowyBlock.canStayAlive: LightEngine.getLightDampeningInto(state, above, UP, above.getLightDampening()) < 15
     const canStayAlive = (x: number, y: number, z: number): boolean => {
@@ -331,6 +333,16 @@ export class RandomTicks {
       BuddingAmethystBlock: budding,
       SaplingBlock: (s, x, y, z) => {
         if (this.maxLocalRaw(x, y + 1, z) >= 9 && r.nextIntB(7) === 0) { if (this.env.advanceTree) this.env.advanceTree(x, y, z, s); else if (b.get(s, 'stage') === '0') sim.setBlock(x, y, z, b.with(s, 'stage', '1'), 260); }
+      },
+      // TurtleEggBlock.randomTick: by the chance of the hour, an egg on sand cracks; cracked twice, it hatches its young
+      TurtleEggBlock: (s, x, y, z) => {
+        const chance = this.env.turtleHatchChance?.() ?? 0;
+        if (!(chance > 0 && r.nextFloat() < chance) || !sandTag[get(x, y - 1, z)]) return;
+        const hatch = prop(s, 'hatch');
+        if (hatch < 2) { sim.sound('entity.turtle.egg_crack', x, y, z, 0.7, 0.9 + r.nextFloat() * 0.2); sim.setBlock(x, y, z, b.with(s, 'hatch', String(hatch + 1)), 2); return; }
+        sim.sound('entity.turtle.egg_hatch', x, y, z, 0.7, 0.9 + r.nextFloat() * 0.2);
+        sim.removeBlock(x, y, z);
+        for (let i = 0; i < prop(s, 'eggs'); i++) { sim.event(2001, x, y, z, s); this.env.hatchTurtle?.(x, y, z, i); }
       },
       // MangrovePropaguleBlock: hanging ones ripen, planted ones grow like saplings (without the light check)
       MangrovePropaguleBlock: (s, x, y, z) => {

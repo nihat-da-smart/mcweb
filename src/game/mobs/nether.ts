@@ -10,6 +10,7 @@ import { triangle } from '../combat';
 import {
   Goal, MOVE, LOOK, ZombieAttackGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, HurtByTargetGoal, PlayerTargetGoal, NearestMobTargetGoal,
 } from './goals';
+import { ZombieAttackTurtleEggGoal } from './turtle';
 
 const f = Math.fround, RAD = 180 / Math.PI;
 const sounds = (name: string) => ({ ambient: `entity.${name}.ambient`, hurt: `entity.${name}.hurt`, death: `entity.${name}.death`, step: `entity.${name}.step` });
@@ -291,6 +292,7 @@ export function netherMobs(base: Record<string, MobDef>, slimeDef: MobDef, h: Ne
       spawnRule: (c) => c.block(0, -1, 0) !== 'nether_wart_block',
       goals: (m) => {
         const z = m as ZombifiedPiglin;
+        m.goals.add(4, new ZombieAttackTurtleEggGoal(m, 1.0, 3));
         m.goals.add(2, new ZombieAttackGoal(m, 1, false)); m.goals.add(7, new WaterAvoidingRandomStrollGoal(m, 1));
         m.goals.add(8, new LookAtPlayerGoal(m, 8)); m.goals.add(8, new RandomLookAroundGoal(m));
         // the whole crowd around takes up the fight of one that is hurt; the player only while it is angry at them

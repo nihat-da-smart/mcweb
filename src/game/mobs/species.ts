@@ -28,6 +28,7 @@ import { Pig, steerableMobs } from './steerable';
 import { illagers } from './illager';
 import { guardians } from './guardian';
 import { bee } from './bee';
+import { turtle, ZombieAttackTurtleEggGoal } from './turtle';
 import { Goal, MOVE, LOOK, JUMP, FloatGoal, PanicGoal, BreedGoal, TemptGoal, FollowParentGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal,
   PlayerTargetGoal, NearestMobTargetGoal, HurtByTargetGoal, MeleeAttackGoal, ZombieAttackGoal, SpiderAttackGoal, LeapAtTargetGoal, SwellGoal, RangedBowAttackGoal, RestrictSunGoal, FleeSunGoal, AvoidEntityGoal } from './goals';
 
@@ -92,6 +93,7 @@ export function species(h: SpeciesHooks): Record<string, MobDef> {
   Object.assign(all, illagers());
   Object.assign(all, guardians());
   all.bee = bee();
+  all.turtle = turtle();
   // TraderLlama: a llama that follows its trader and leaves with it
   const llama = all.llama;
   all.trader_llama = {
@@ -187,6 +189,8 @@ function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
         m.enchantEquipment();
       },
       goals: (m) => {
+        // Zombie.registerGoals: turtle eggs to stamp on (every kind of zombie)
+        m.goals.add(4, new ZombieAttackTurtleEggGoal(m, 1.0, 3));
         m.goals.add(3, new ZombieAttackGoal(m, 1.0, false)); m.goals.add(7, new WaterAvoidingRandomStrollGoal(m, 1.0)); m.goals.add(8, new LookAtPlayerGoal(m, 8)); m.goals.add(8, new RandomLookAroundGoal(m));
         // the other zombies around join a fight
         m.targets.add(1, new HurtByTargetGoal(m, true)); m.targets.add(2, new PlayerTargetGoal(m));

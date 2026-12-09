@@ -71,6 +71,7 @@ import { SmithingMenu, StonecutterMenu } from '../game/smithing';
 import { LoomMenu } from '../game/loommenu';
 import { Raids } from '../game/raids';
 import { Beehives } from '../game/beehive';
+import { TurtleEggs } from '../game/turtleeggs';
 import { trimTexture } from './armor';
 import { GuiEntity } from './guientity';
 import { Pois } from '../game/poi';
@@ -225,6 +226,7 @@ export class Game {
   /** the raids of the dimension and its pillager patrols */
   raids = new Raids(this);
   beehives = new Beehives(this);
+  turtleEggs = new TurtleEggs(this);
   /** Level.destroyBlockProgress by mobs (a vindicator at a door): the cracks of each */
   mobCracks = new Map<number, number[]>();
   /** ElderGuardianParticle: the ages of the elder guardian ghosts on screen (thirty ticks each) */
@@ -748,6 +750,9 @@ export class Game {
       coldEnoughToSnow: (x, y, z) => coldEnoughToSnow(biomeAt(x, y, z), x, y, z, sea),
       hasPrecipitation: (x, y, z) => biomeAt(x, y, z).rain,
       advanceTree: (x, y, z, s) => this.trees.advance(x, y, z, s),
+      turtleHatchChance: () => +(this.env.get('gameplay/turtle_egg_hatch_chance', 1) ?? 0),
+      // (EntitySpawnReason.BREEDING: a young one whose home is the nest)
+      hatchTurtle: (x, y, z, i) => { const t = this.mobs.spawn('turtle', x + 0.3 + i * 0.2, y, z + 0.3, true, 0); if (t) t.data.home = [x, y, z]; },
     });
     this.trees = new Trees(this);
     this.ambient ??= new Ambient(this);
@@ -1106,6 +1111,9 @@ export class Game {
       replace = top ? h.face === 0 || (!above && h.face >= 2) : h.face === 1 || (above && h.face >= 2);
     }
     if (!replace && b.name(h.state) === block && (info.isA(block, 'SnowLayerBlock') || info.isA(block, 'MultifaceBlock') || info.isA(block, 'VineBlock'))) replace = h.face === 1 || !info.isA(block, 'SnowLayerBlock');
+    // TurtleEggBlock, SeaPickleBlock and CandleBlock.canBeReplaced: one more into a block of the same with room for it, unless sneaking
+    const stackProp = block === 'turtle_egg' ? 'eggs' : block === 'sea_pickle' ? 'pickles' : info.isA(block, 'CandleBlock') ? 'candles' : null;
+    if (!replace && stackProp && !this.input.shift && b.name(h.state) === block && +(b.get(h.state, stackProp) ?? 4) < 4) replace = true;
     const px = replace ? h.x : h.x + d[0], py = replace ? h.y : h.y + d[1], pz = replace ? h.z : h.z + d[2];
     if (py < MIN_Y || py >= MIN_Y + HEIGHT) return false;
     const cur = w.getState(px, py, pz);
@@ -1117,6 +1125,8 @@ export class Game {
     const extra: { x: number; y: number; z: number; state: number }[] = [];
     let state = this.placement.stateFor(block, ctx, extra);
     if (state < 0) return false;
+    // getStateForPlacement of those: the block there with one more
+    if (stackProp && b.name(cur) === block) state = b.with(cur, stackProp, String(Math.min(4, +(b.get(cur, stackProp) ?? 1) + 1)));
     // BlockItem.updateBlockStateFromTag: the block_state the item carries (a hive's honey)
     if (st.blockState) for (const [k, v] of Object.entries(st.blockState)) if (b.get(state, k) !== undefined) state = b.with(state, k, String(v));
     // entity collision check (the player must not be inside the new collision shape)

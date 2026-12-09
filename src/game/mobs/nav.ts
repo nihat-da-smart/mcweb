@@ -2,7 +2,7 @@
 // BodyRotationControl.
 import { F, type StateInfo } from '../../shared/stateinfo';
 import { Mob, wrapDegrees, rotateIfNecessary } from './entity';
-import { Path, PathFinder, WalkNodeEvaluator, SwimNodeEvaluator, FlyNodeEvaluator, PT, floorLevel, pathTypeAt } from './path';
+import { Path, PathFinder, WalkNodeEvaluator, SwimNodeEvaluator, FlyNodeEvaluator, AmphibiousNodeEvaluator, PT, floorLevel, pathTypeAt } from './path';
 import { noCollision, clearLine } from './physics';
 
 const f = Math.fround, RAD = 180 / f(Math.PI);
@@ -44,6 +44,13 @@ export class GroundNavigation {
     const w = this.mob.world, canFloat = this.evaluator.canFloat;
     this.flying = true;
     this.evaluator = new FlyNodeEvaluator(w.info, w.types, (b) => noCollision(w, w.blocks, w.info, b)); this.evaluator.canFloat = canFloat; this.evaluator.canOpenDoors = false;
+    this.finder = new PathFinder(this.evaluator, Math.floor(this.followRange * 16));
+  }
+  /** AmphibiousPathNavigation: walking nodes and swimming up and down (AmphibiousNodeEvaluator), followed in the water as well */
+  setAmphibious(prefersShallow = false) {
+    const w = this.mob.world;
+    this.amphibious = true;
+    this.evaluator = new AmphibiousNodeEvaluator(w.info, w.types, (b) => noCollision(w, w.blocks, w.info, b), prefersShallow, w.seaLevel ?? 63); this.evaluator.canPassDoors = true;
     this.finder = new PathFinder(this.evaluator, Math.floor(this.followRange * 16));
   }
   /** WaterBoundPathNavigation.createPathFinder: swimming nodes, through the surface for a dolphin */

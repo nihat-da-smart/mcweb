@@ -6,6 +6,7 @@ import { Mob as MobClass } from './entity';
 import { MoveControl } from './nav';
 import { PT } from './path';
 import { Goal, MOVE, ZombieAttackGoal, RandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, HurtByTargetGoal, PlayerTargetGoal, defaultRandomPosTowards } from './goals';
+import { ZombieAttackTurtleEggGoal } from './turtle';
 
 const f = Math.fround;
 const sounds = (name: string) => ({ ambient: `entity.${name}.ambient`, hurt: `entity.${name}.hurt`, death: `entity.${name}.death`, step: `entity.${name}.step` });
@@ -183,6 +184,7 @@ export function monsters(base: Record<string, MobDef>): Record<string, MobDef> {
       },
       goals: (m) => {
         const d = m as Drowned;
+        m.goals.add(4, new ZombieAttackTurtleEggGoal(m, 1.0, 3));
         m.goals.add(1, new DrownedGoToWaterGoal(m, 1)); m.goals.add(2, new DrownedTridentAttackGoal(d)); m.goals.add(2, new DrownedAttackGoal(m, 1, false)); m.goals.add(5, new DrownedGoToBeachGoal(d, 1));
         m.goals.add(6, new DrownedSwimUpGoal(d, 1)); m.goals.add(7, new RandomStrollGoal(m, 1)); m.goals.add(8, new LookAtPlayerGoal(m, 8)); m.goals.add(8, new RandomLookAroundGoal(m));
         m.targets.add(1, new HurtByTargetGoal(m, true)); m.targets.add(2, new PlayerTargetGoal(m, () => !m.world.brightOutside() || targetInWaterOf(m)));
