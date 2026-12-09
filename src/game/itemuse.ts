@@ -144,6 +144,30 @@ export class ItemUse {
     g.sounds.play(fluid === 1 ? 'item.bucket.empty' : 'item.bucket.empty_lava', 1, 1, [x + 0.5, y + 0.5, z + 0.5]);
     return true;
   }
+  /**
+   * EndPortalFrameBlock.getOrCreatePortalShape().find: BlockPattern.find of the ring of twelve frames with eyes, facing in,
+   * tried from each position of the 5 x 5 x 5 box above the frame (x first, then y, then z) in every orientation. Returns the
+   * pattern's front top left corner, or null.
+   */
+  private endPortalShape(x: number, y: number, z: number): [number, number, number] | null {
+    const g = this.game, b = g.blocks, w = g.world;
+    const ROWS = ['?vvv?', '>???<', '>???<', '>???<', '?^^^?'], FACE: Record<string, string> = { '^': 'south', '>': 'west', v: 'north', '<': 'east' };
+    const STEP = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]];
+    const test = (ch: string, s: number) => ch === '?' || (b.name(s) === 'end_portal_frame' && b.get(s, 'eye') === 'true' && b.get(s, 'facing') === FACE[ch]);
+    for (let tz = z; tz < z + 5; tz++) for (let ty = y; ty < y + 5; ty++) for (let tx = x; tx < x + 5; tx++) {
+      for (let fd = 0; fd < 6; fd++) for (let ud = 0; ud < 6; ud++) {
+        if (ud === fd || ud === (fd ^ 1)) continue;
+        const F = STEP[fd], U = STEP[ud], R = [F[1] * U[2] - F[2] * U[1], F[2] * U[0] - F[0] * U[2], F[0] * U[1] - F[1] * U[0]];
+        let ok = true;
+        for (let c = 0; c < 5 && ok; c++) for (let r = 0; r < 5; r++) {
+          const ch = ROWS[r][c]; if (ch === '?') continue;
+          if (!test(ch, w.getState(tx - U[0] * r + R[0] * c, ty - U[1] * r + R[1] * c, tz - U[2] * r + R[2] * c))) { ok = false; break; }
+        }
+        if (ok) return [tx, ty, tz];
+      }
+    }
+    return null;
+  }
   /** Item.useOn for items that are not blocks: 1 when the item did something */
   useOn(h: Hit): number {
     const g = this.game, held = g.survival.inv.held; if (!held) return 0;
@@ -151,6 +175,26 @@ export class ItemUse {
     if (tr && this.transform(String(tr), h)) return 1;
     if (held.id === 'bone_meal' && this.boneMeal(h)) return 1;
     if (held.id === 'flint_and_steel' || held.id === 'fire_charge') return this.ignite(h, held.id);
+    // EnderEyeItem.useOn: an eye goes into an empty end portal frame; a full ring of them opens the portal
+    if (held.id === 'ender_eye') {
+      const st = g.world.getState(h.x, h.y, h.z);
+      if (g.blocks.name(st) !== 'end_portal_frame' || g.blocks.get(st, 'eye') === 'true') return 0;
+      g.sim.setBlock(h.x, h.y, h.z, g.blocks.with(st, 'eye', 'true'), 2);
+      g.sim.updateNeighbourForOutputSignal(h.x, h.y, h.z, g.blocks.stateBlock[st]);
+      g.survival.consumeHeld();
+      // level event 1503: the sound and a puff of smoke over the eye
+      g.sounds.play('block.end_portal_frame.fill', 1, 1, [h.x + 0.5, h.y + 0.5, h.z + 0.5]);
+      for (let i = 0; i < 16; i++) g.effects.spawn('smoke', h.x + (5 + Math.random() * 6) / 16, h.y + 0.8125, h.z + (5 + Math.random() * 6) / 16);
+      const m = this.endPortalShape(h.x, h.y, h.z);
+      if (m) {
+        const px = m[0] - 3, py = m[1], pz = m[2] - 3;
+        for (let dx = 0; dx < 3; dx++) for (let dz = 0; dz < 3; dz++) { g.sim.destroyBlock(px + dx, py, pz + dz, true); g.sim.setBlock(px + dx, py, pz + dz, g.blocks.id('end_portal'), 2); }
+        // global level event 1038: heard from wherever the player is, two blocks off in the portal's direction
+        const p = g.player, ex = px + 1.5 - p.x, ey = py + 0.5 - (p.y + p.eyeHeight), ez = pz + 1.5 - p.z, l = Math.hypot(ex, ey, ez) || 1;
+        g.sounds.play('block.end_portal.spawn', 1, 1, [p.x + (ex / l) * 2, p.y + p.eyeHeight + (ey / l) * 2, p.z + (ez / l) * 2]);
+      }
+      return 1;
+    }
     // PotionItem.useOn: water poured on dirt (from above or a side) turns it to mud
     if (held.id === 'potion' && held.potion === 'water' && h.face !== 0 && (g.worldgen.blockTags['minecraft:convertible_to_mud'] ?? []).includes('minecraft:' + g.blocks.name(h.state))) {
       const at: [number, number, number] = [h.x + 0.5, h.y + 0.5, h.z + 0.5];
@@ -289,6 +333,21 @@ export class ItemUse {
       if (!h || (g.info.fluid[g.world.getState(h.x, h.y, h.z)] & 3) !== 1) return 0;
       g.sounds.play('item.bottle.fill', 1, 1, [p.x, p.y, p.z]);
       this.fillResult({ id: 'potion', count: 1, potion: 'water' });
+      return 1;
+    }
+    // EnderEyeItem.use: not at a portal frame; the eye flies off toward the nearest stronghold (found by the generator)
+    if (held.id === 'ender_eye') {
+      const p = g.player, e = p.look(), h = g.clip(p.x, p.y + p.eyeHeight, p.z, e[0], e[1], e[2], g.reach);
+      if (h && g.blocks.name(h.state) === 'end_portal_frame') return 0;
+      const hand = sv.inv.hand, slot = sv.inv.heldSlot, ids = g.worldgen.structureTags?.['minecraft:eye_of_ender_located'] ?? [];
+      const x = p.x, y = p.y + p.height * 0.5, z = p.z;
+      void g.world.ask({ type: 'locate', ids, x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) }).then((r) => {
+        const st = sv.inv.items[slot]; if (!r?.pos || !st || st.id !== 'ender_eye' || g.world !== w0) return;
+        g.projectiles.throwEye(st, x, y, z, r.pos[0], r.pos[1], r.pos[2]);
+        g.sounds.play('entity.ender_eye.launch', 1, 0.33 + Math.random() * (0.5 - 0.33), [p.x, p.y, p.z]);
+        if (!sv.creative) { st.count--; if (st.count <= 0) sv.inv.items[slot] = null; }
+      });
+      const w0 = g.world; void hand;
       return 1;
     }
     // SnowballItem, EggItem, EnderpearlItem, ExperienceBottleItem, ThrowablePotionItem: thrown from the hand with their sound

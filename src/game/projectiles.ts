@@ -61,6 +61,8 @@ function lerpRotation(rotO: number, rot: number): number {
   return rotO + 0.2 * (rot - rotO);
 }
 
+/** EyeOfEnder: a thrown eye flying toward a stronghold, then breaking or dropping */
+export interface Eye { x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number; tx: number; ty: number; tz: number; life: number; survive: boolean; item: ItemStack; dead: boolean; tickCount: number }
 /** a thrown item (ThrowableItemProjectile): snowballs, eggs, ender pearls, bottles o' enchanting, splash and lingering potions */
 export interface Thrown { id: number; x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number; item: string; potion: string; owner: Owner; leftOwner: boolean; dead: boolean; tickCount: number; }
 /**
@@ -84,11 +86,11 @@ export const THROWABLE: Record<string, [string, number, number]> = {
 };
 const EGG_VARIANT: Record<string, string> = { egg: 'temperate', blue_egg: 'cold', brown_egg: 'warm' };
 export class Projectiles {
-  arrows: Arrow[] = []; tnt: PrimedTnt[] = []; thrown: Thrown[] = []; spits: Thrown[] = []; clouds: Cloud[] = []; fireballs: Fireball[] = []; rockets: Rocket[] = []; private nextId = 1;
+  arrows: Arrow[] = []; tnt: PrimedTnt[] = []; thrown: Thrown[] = []; spits: Thrown[] = []; clouds: Cloud[] = []; fireballs: Fireball[] = []; rockets: Rocket[] = []; eyes: Eye[] = []; private nextId = 1;
   /** the bursts of rockets that went off (client particles), and sounds that wait for the time sound takes to get here */
   private bursts: Burst[] = []; private delayed: { ticks: number; id: string; vol: number; pitch: number; at: [number, number, number] }[] = [];
   constructor(private game: Game) {}
-  clear() { this.arrows = []; this.tnt = []; this.thrown = []; this.spits = []; this.clouds = []; this.fireballs = []; this.rockets = []; this.bursts = []; this.delayed = []; }
+  clear() { this.arrows = []; this.tnt = []; this.thrown = []; this.spits = []; this.clouds = []; this.fireballs = []; this.rockets = []; this.eyes = []; this.bursts = []; this.delayed = []; }
   /** the living thing behind an owner, as something that can be hurt or blamed */
   target(o: Owner): Target | null { return o === 'player' ? this.game.mobs.world.player : o; }
 
@@ -338,6 +340,8 @@ export class Projectiles {
     if (g.blocks.name(state) === 'target') g.sim.redstone.targetHit(bx, by, bz, hx, hy, hz, face, true);
     // TntBlock.onProjectileHit: a burning arrow lights it (a mob's arrow only where mobs may change the world)
     if (a.fireTicks > 0 && g.blocks.name(state) === 'tnt' && (a.owner === null || a.owner === 'player' || g.rules.mobGriefing) && this.prime(bx, by, bz, a.owner)) g.sim.setBlock(bx, by, bz, 0, 3);
+    // ChorusFlowerBlock.onProjectileHit: an arrow (an impact projectile) breaks a chorus flower (Projectile.mayInteract and mayBreak)
+    if (g.blocks.name(state) === 'chorus_flower' && (a.owner === null || a.owner === 'player' || g.rules.mobGriefing)) g.sim.destroyBlock(bx, by, bz, true);
     const back = f(0.05);
     a.x -= Math.sign(a.vx) * back; a.y -= Math.sign(a.vy) * back; a.z -= Math.sign(a.vz) * back;
     a.vx = a.vy = a.vz = 0;
@@ -416,6 +420,51 @@ export class Projectiles {
   }
 
   // ---------------- tick
+  // ---------------- eyes of ender
+  /** EnderEyeItem.use: an eye leaves the player's middle toward the stronghold's corner (EyeOfEnder.signalTo) */
+  throwEye(item: ItemStack, x: number, y: number, z: number, tx: number, ty: number, tz: number) {
+    const e: Eye = { x, y, z, ox: x, oy: y, oz: z, vx: 0, vy: 0, vz: 0, tx, ty, tz, life: 0, survive: Math.floor(Math.random() * 5) > 0, item: { ...item, count: 1 }, dead: false, tickCount: 0 };
+    // too far off: a point twelve blocks along the way and eight up
+    const dx = tx - x, dz = tz - z, h = Math.sqrt(dx * dx + dz * dz);
+    if (h > 12) { e.tx = x + (dx / h) * 12; e.ty = y + 8; e.tz = z + (dz / h) * 12; }
+    this.eyes.push(e);
+  }
+  /** EyeOfEnder.tick: it steers for its point, trailing portal particles (bubbles under water); after 80 ticks it breaks or drops */
+  private tickEye(e: Eye) {
+    const g = this.game;
+    e.ox = e.x; e.oy = e.y; e.oz = e.z; e.tickCount++;
+    const nx = e.x + e.vx, ny = e.y + e.vy, nz = e.z + e.vz;
+    // updateDeltaMovement
+    const hx = e.tx - nx, hz = e.tz - nz, hl = Math.sqrt(hx * hx + hz * hz);
+    let speed = Math.sqrt(e.vx * e.vx + e.vz * e.vz); speed = speed + 0.0025 * (hl - speed);
+    let my = e.vy;
+    if (hl < 1) { speed *= 0.8; my *= 0.8; }
+    const want = ny - e.vy < e.ty ? 1 : -1;
+    // (a target right above it leaves the horizontal part at rest)
+    const k = hl > 0 ? speed / hl : 0;
+    const vx = hx * k, vz = hz * k, vy = my + (want - my) * 0.015;
+    // the particles, a quarter of the movement back
+    const px = nx - vx * 0.25, py = ny - vy * 0.25, pz = nz - vz * 0.25;
+    if ((g.info.fluid[g.world.getState(Math.floor(e.x), Math.floor(e.y), Math.floor(e.z))] & 3) === 1) for (let i = 0; i < 4; i++) g.effects.spawn('bubble', px, py, pz, vx, vy, vz);
+    else g.effects.spawn('portal', px + Math.random() * 0.6 - 0.3, py - 0.5, pz + Math.random() * 0.6 - 0.3, vx, vy, vz);
+    e.vx = vx; e.vy = vy; e.vz = vz;
+    e.x = nx; e.y = ny; e.z = nz;
+    if (++e.life > 80) {
+      g.sounds.play('entity.ender_eye.death', 1, 1, [e.x, e.y, e.z]);
+      e.dead = true;
+      if (e.survive) g.survival.entities.spawn(e.x, e.y, e.z, e.item);
+      else {
+        // level event 2003: the eye shatters, portal particles rush in from a ring of five blocks
+        const bx = Math.floor(e.x) + 0.5, by = Math.floor(e.y), bz = Math.floor(e.z) + 0.5, gs = () => { let u = 0, v = 0; while (u === 0) u = Math.random(); while (v === 0) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+        for (let i = 0; i < 8; i++) g.effects.item(e.item.id, bx, by, bz, gs() * 0.15, Math.random() * 0.2, gs() * 0.15);
+        for (let a = 0; a < Math.PI * 2; a += Math.PI / 20) {
+          g.effects.spawn('portal', bx + Math.cos(a) * 5, by - 0.4, bz + Math.sin(a) * 5, Math.cos(a) * -5, 0, Math.sin(a) * -5);
+          g.effects.spawn('portal', bx + Math.cos(a) * 5, by - 0.4, bz + Math.sin(a) * 5, Math.cos(a) * -7, 0, Math.sin(a) * -7);
+        }
+      }
+    }
+  }
+
   // ---------------- thrown potions
   /** Projectile.spawnProjectileUsingShoot: a splash potion from just below a mob's eyes */
   throwPotion(owner: Mob, potion: string, dx: number, dy: number, dz: number, pow: number, uncertainty: number) {
@@ -914,6 +963,7 @@ export class Projectiles {
     if (this.thrown.length) { for (const t of this.thrown) if (!t.dead) this.tickThrown(t); if (this.thrown.some((t) => t.dead)) this.thrown = this.thrown.filter((t) => !t.dead); }
     if (this.spits.length) { for (const t of this.spits) if (!t.dead) this.tickSpit(t); this.spits = this.spits.filter((t) => !t.dead); }
     if (this.rockets.length) { for (const r of this.rockets) if (!r.dead) this.tickRocket(r); if (this.rockets.some((r) => r.dead)) this.rockets = this.rockets.filter((r) => !r.dead); }
+    if (this.eyes.length) { for (const e of this.eyes) if (!e.dead) this.tickEye(e); this.eyes = this.eyes.filter((e) => !e.dead); }
     this.tickClientFireworks();
     if (this.arrows.length) {
       // (Entity.applyEffectsFromBlocks: what an arrow touches hears about it, flying or stuck)

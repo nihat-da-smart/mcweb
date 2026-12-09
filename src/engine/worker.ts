@@ -121,6 +121,9 @@ self.onmessage = async (e: MessageEvent) => {
         so: (structSys!.data as any).structures?.[st.id]?.spawn_overrides,
       }));
       (self as any).postMessage({ type: 'structs', id: m.id, refs });
+    } else if (m.type === 'locate') {
+      // the eye of ender's search for the nearest stronghold
+      (self as any).postMessage({ type: 'locate', id: m.id, pos: structSys?.locateRings(m.ids, m.x, m.y, m.z) ?? null });
     } else if (m.type === 'biome') {
       // spawn search helper: uncached biome at quart position
       (self as any).postMessage({ type: 'biome', id: m.id, biome: gen.uncachedBiome(m.qx, m.qy, m.qz) });

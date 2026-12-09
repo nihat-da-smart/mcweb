@@ -3,6 +3,7 @@
 import { f, lerpF, lerp3F, clampF, floorMod, floorDiv } from './num';
 import { Noise, NormalNoiseDef, NoiseParams, createSmearedFbm, smearedFbmRangeMax } from './noise';
 import type { RandomSource } from './random';
+import { SimplexNoise } from './biomeinfo';
 
 // ---------------------------------------------------------------- volume + buffers
 export class Volume {
@@ -128,7 +129,7 @@ export interface WorldgenData {
   density: Record<string, any>;
   noise: Record<string, NoiseParams>;
 }
-export interface CompileEnv { noise(name: string): Noise; noiseDef(name: string): NormalNoiseDef; randomFor(seedName: string): RandomSource; }
+export interface CompileEnv { noise(name: string): Noise; noiseDef(name: string): NormalNoiseDef; randomFor(seedName: string): RandomSource; /** CompileContext.createEndIslandRandom */ endIslandRandom?(): RandomSource; }
 type Rule = (fn: DF) => DF;
 
 export abstract class DF {
@@ -791,6 +792,67 @@ class OldBlended extends DF {
   }
 }
 
+/** DistanceToPointFunction: the distance of a block to a point by a metric (DistanceMetric.compute, in floats) */
+class DistToPoint extends DF {
+  key: string;
+  constructor(public p: number[], public metric: string) { super(); this.key = `dist(${p.join(',')},${metric})`; }
+  axes() { return 7; }
+  range() { return iv(0, Infinity); }
+  rewrite() { return this; }
+  compile(): Sampler {
+    const [px, py, pz] = this.p, m = this.metric;
+    const value = (x: number, y: number, z: number) => {
+      const dx = px - x, dy = py - y, dz = pz - z;
+      if (m === 'manhattan') return f(f(Math.abs(dx) + Math.abs(dy)) + Math.abs(dz));
+      if (m === 'chebyshev') return Math.max(Math.abs(dx), Math.abs(dy), Math.abs(dz));
+      const sq = f(f(f(dx * dx) + f(dy * dy)) + f(dz * dz));
+      return m === 'euclidean_squared' ? sq : f(Math.sqrt(sq));
+    };
+    return {
+      sampleValue: (_c, x, y, z) => value(x, y, z),
+      sampleVolume: (_c, out, vol) => { let i = 0; for (let z = 0; z < vol.sizeZ; z++) for (let x = 0; x < vol.sizeX; x++) for (let y = 0; y < vol.sizeY; y++) out[i++] = value(vol.blockX(x), vol.blockY(y), vol.blockZ(z)); },
+    };
+  }
+}
+const ISLAND_THRESHOLD = f(-0.9);
+/** EndIslandFunction (end_outer_islands): the small islands of the outer End from a simplex noise over chunks, in floats */
+class EndIslands extends DF {
+  key = 'end_outer_islands';
+  axes() { return 5; }
+  range() { return iv(-0.84375, 0.5625); }
+  rewrite() { return this; }
+  compile(c: CompileEnv): Sampler {
+    // createEndIslandRandom, 17292 values skipped, a simplex noise without its offset
+    const r = c.endIslandRandom!(); r.consumeCount(17292);
+    const noise = new SimplexNoise(r, true), cache = new Map<number, number>();
+    /** EndIslandFunction.getHeightValue (Java's division and remainder round toward zero) */
+    const height = (sectionX: number, sectionZ: number): number => {
+      const chunkX = Math.trunc(sectionX / 2), chunkZ = Math.trunc(sectionZ / 2), subX = sectionX % 2, subZ = sectionZ % 2;
+      let doffs = -100;
+      for (let xo = -12; xo <= 12; xo++) for (let zo = -12; zo <= 12; zo++) {
+        const tx = chunkX + xo, tz = chunkZ + zo;
+        if (!(tx * tx + tz * tz > 4096 && noise.get(tx, tz) < ISLAND_THRESHOLD)) continue;
+        const size = f(f(f(f(Math.abs(tx) * 3439) + f(Math.abs(tz) * 147)) % 13) + 9);
+        const xd = subX - xo * 2, zd = subZ - zo * 2;
+        let nd = f(100 - f(f(Math.sqrt(xd * xd + zd * zd)) * size));
+        nd = Math.min(Math.max(nd, -100), 80);
+        if (nd > doffs) doffs = nd;
+      }
+      return doffs;
+    };
+    const value = (x: number, z: number) => {
+      const sx = Math.trunc(x / 8), sz = Math.trunc(z / 8), k = (sx + 0x200000) * 0x400000 + (sz + 0x200000);
+      let v = cache.get(k);
+      if (v === undefined) { v = f(f(height(sx, sz) - 8) / 128); if (cache.size > 20000) cache.clear(); cache.set(k, v); }
+      return v;
+    };
+    return {
+      sampleValue: (_c, x, _y, z) => value(x, z),
+      sampleVolume: (_c, out, vol) => { for (let z = 0; z < vol.sizeZ; z++) for (let x = 0; x < vol.sizeX; x++) { const o = vol.index(x, 0, z); out.fill(value(vol.blockX(x), vol.blockZ(z)), o, o + vol.sizeY); } },
+    };
+  }
+}
+
 // ---------------------------------------------------------------- decoding + compiler
 const strip = (s: string) => s.replace(/^minecraft:/, '');
 export class DensityCompiler {
@@ -829,6 +891,8 @@ export class DensityCompiler {
       case 'cache': return new Cache(d('input'));
       case 'slice': return new Slice(n.axis, n.coordinate, d('input'));
       case 'old_blended_noise': return new OldBlended(n.xz_scale, n.y_scale, n.xz_factor, n.y_factor, n.smear_scale_multiplier);
+      case 'distance_to_point': return new DistToPoint(n.point, n.metric ?? 'euclidean');
+      case 'end_outer_islands': return new EndIslands();
       default: throw new Error('unsupported density function type ' + n.type);
     }
   }

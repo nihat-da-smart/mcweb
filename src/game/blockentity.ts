@@ -18,13 +18,15 @@ export interface BlockEntity {
   spawner?: SpawnerData;
   /** brewing stand: ticks of brewing left and in all, the uses left of the fuel and in all, the fuel's speed, the reagent that brews */
   brew?: number; brewTotal?: number; uses?: number; usesTotal?: number; brewSpeed?: number; reagent?: string;
+  /** end gateway (TheEndGatewayBlockEntity): where it leads, whether to that very block; `cooldown` is its teleport cooldown */
+  exit?: number[]; exact?: boolean;
 }
 /** a brewing recipe (BrewingRecipe): the bottle it takes (with its potion), the reagent, what it turns the bottle into */
 interface Brew { input: string; potions: string[] | null; reagent: string; out: ItemStack }
 const short = (id: string) => (id.startsWith('minecraft:') ? id.slice(10) : id);
 const key = (x: number, y: number, z: number) => x + ',' + y + ',' + z;
 /** block class to block entity type and slot count */
-const KINDS: [string, string, number][] = [['BrewingStandBlock', 'brewing', 5], ['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3], ['DispenserBlock', 'dispenser', 9], ['HopperBlock', 'hopper', 5], ['DaylightDetectorBlock', 'daylight', 0], ['JukeboxBlock', 'jukebox', 1], ['SpawnerBlock', 'spawner', 0]];
+const KINDS: [string, string, number][] = [['EndGatewayBlock', 'gateway', 0], ['BrewingStandBlock', 'brewing', 5], ['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3], ['DispenserBlock', 'dispenser', 9], ['HopperBlock', 'hopper', 5], ['DaylightDetectorBlock', 'daylight', 0], ['JukeboxBlock', 'jukebox', 1], ['SpawnerBlock', 'spawner', 0]];
 
 export class BlockEntities {
   private map = new Map<string, BlockEntity>();
@@ -63,6 +65,7 @@ export class BlockEntities {
       if (nbt.LootTable) { e.lootTable = String(nbt.LootTable); e.lootSeed = String(nbt.LootTableSeed ?? '0'); }
       // SpawnerBlockEntity: the mob of its spawn data (BaseSpawner.setEntityId)
       if (kind[0] === 'spawner') { const id = nbt.SpawnData?.entity?.id; e.spawner = Spawners.create(typeof id === 'string' ? id.replace(/^minecraft:/, '') : null); }
+      if (kind[0] === 'gateway' && Array.isArray(nbt.exit_portal)) { e.exit = nbt.exit_portal.slice(0, 3); e.exact = !!nbt.ExactTeleport; }
       this.map.set(key(be.x, be.y, be.z), e); this.game.world.markUnsaved(be.x, be.z);
     }
   }

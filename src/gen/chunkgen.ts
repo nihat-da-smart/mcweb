@@ -54,8 +54,25 @@ export interface TerrainResult {
   heightmaps: Int16Array[];
 }
 
+/**
+ * TheEndBiomeSource: the End's own biome around the middle (within 64 chunks), further out by the height of the islands
+ * (the noise router's erosion) at the middle of the chunk: highlands, midlands, barrens, small islands
+ */
+class EndBiomeSource {
+  names = ['minecraft:the_end', 'minecraft:end_highlands', 'minecraft:end_midlands', 'minecraft:small_end_islands', 'minecraft:end_barrens'];
+  constructor(private erosion: Sampler) {}
+  find(qx: number, qy: number, qz: number): number {
+    const bx = qx << 2, by = qy << 2, bz = qz << 2, cx = bx >> 4, cz = bz >> 4;
+    if (cx * cx + cz * cz <= 4096) return 0;
+    const h = this.erosion.sampleValue(EMPTY_UNCACHED, (cx * 2 + 1) * 8, by, (cz * 2 + 1) * 8);
+    return h > 0.25 ? 1 : h >= -0.0625 ? 2 : h < -0.21875 ? 3 : 4;
+  }
+}
+
 export class TerrainGenerator {
   rs: RandomState; blocks: Blocks; st: StateTables; source: BiomeSource; zoom: BiomeZoom; material: MaterialSystem;
+  /** the End's biome source, when this is the End */
+  private end: EndBiomeSource | null = null;
   biomeNames: string[]; climates: BiomeClimate[];
   private motion: Uint8Array; private motionNoLeaves: Uint8Array; private uncarvable: Uint8Array;
   private finalDensity: Sampler; private climateS: Sampler[]; private aqFns: Record<string, Sampler>;
@@ -71,9 +88,10 @@ export class TerrainGenerator {
     const s = data.settings, r = s.noise_router, rs = this.rs;
     this.gen = { minY: s.noise.min_y, height: s.noise.height, seaLevel: s.sea_level };
     if (data.dimension) { this.dimMinY = data.dimension.min_y; this.dimHeight = data.dimension.height; }
-    if (!data.biomeParams) throw new Error('biome parameter table missing (run setup with the server jar)');
-    this.source = new BiomeSource(data.biomeParams);
-    this.biomeNames = this.source.names;
+    if (data.dimId === 'minecraft:the_end') this.end = new EndBiomeSource(rs.sampler(r.erosion));
+    else if (!data.biomeParams) throw new Error('biome parameter table missing (run setup with the server jar)');
+    this.source = new BiomeSource(data.biomeParams ?? []);
+    this.biomeNames = this.end ? this.end.names : this.source.names;
     this.climates = this.biomeNames.map((n) => { const b = data.biomes[n] ?? {}; return { temperature: b.temperature ?? 0.5, frozen: b.temperature_modifier === 'frozen' }; });
     this.zoom = new BiomeZoom(obfuscateSeed(seed));
     // state tables
@@ -105,6 +123,13 @@ export class TerrainGenerator {
   chunkBiomes(cx: number, cz: number): Uint8Array {
     const k = this.ckey(cx, cz); let b = this.biomeCache.get(k);
     if (b) return b;
+    if (this.end) {
+      // TheEndBiomeSource asks for each quart on its own
+      b = new Uint8Array(4 * QY * 4);
+      for (let x = 0; x < 4; x++) for (let z = 0; z < 4; z++) for (let y = 0; y < QY; y++) b[y + (x + z * 4) * QY] = this.end.find((cx << 2) + x, (MIN_Y >> 2) + y, (cz << 2) + z);
+      this.biomeCache.set(k, b);
+      return b;
+    }
     const vol = new Volume(4, QY, 4, cx << 4, MIN_Y, cz << 4, 4, 4, 4), ctx = new SamplerContext(true);
     const bufs = this.climateS.map((s) => { const o = new Float32Array(vol.size); s.sampleVolume(ctx, o, vol); return o; });
     ctx.dispose();
@@ -124,6 +149,7 @@ export class TerrainGenerator {
     return b[y + ((qx & 3) + (qz & 3) * 4) * QY];
   }
   uncachedBiome(qx: number, qy: number, qz: number): number {
+    if (this.end) return this.end.find(qx, qy, qz);
     const x = qx << 2, y = qy << 2, z = qz << 2, s = this.climateS, c = EMPTY_UNCACHED;
     return this.source.find(s[0].sampleValue(c, x, y, z), s[1].sampleValue(c, x, y, z), s[2].sampleValue(c, x, y, z), s[3].sampleValue(c, x, y, z), s[4].sampleValue(c, x, y, z), s[5].sampleValue(c, x, y, z));
   }

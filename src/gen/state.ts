@@ -9,6 +9,8 @@ export interface WorldgenBundle {
   biomeParams: { biome: string; parameters: Record<string, number | number[]> }[] | null;
   /** the dimension type (min_y, height, has_skylight, ...) */
   dimension?: any;
+  /** the dimension's id (the End has a biome source of its own) */
+  dimId?: string;
 }
 export const nsId = (s: string) => (s.includes(':') ? s : 'minecraft:' + s);
 

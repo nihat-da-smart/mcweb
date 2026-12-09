@@ -3,10 +3,10 @@
 // EnchantTableRenderer and LecternRenderer with their models (ChestModel, BannerFlagModel, SkullModel, BellModel, BookModel)
 // and the client side animation state (ChestLidController, EnchantingTableBlockEntity.bookAnimationTick, BellBlockEntity).
 import type { Blocks } from '../shared/blocks';
-import { SP_CHEST, SP_SHULKER, SP_BANNER, SP_SKULL, SP_POT, SP_BELL, SP_ENCHANT, SP_LECTERN, specialKinds } from '../shared/special';
-import type { StateInfo } from '../shared/stateinfo';
+import { SP_CHEST, SP_SHULKER, SP_BANNER, SP_SKULL, SP_POT, SP_BELL, SP_ENCHANT, SP_LECTERN, SP_END_PORTAL, SP_END_GATEWAY, specialKinds } from '../shared/special';
+import { F, type StateInfo } from '../shared/stateinfo';
 import { lightWord } from './dynamic';
-import { ModelSet, ModelPart, EntityBatches, CULL, NO_CULL, DECAL, Sink, CapturedQuad } from './geom';
+import { ModelSet, ModelPart, EntityBatches, CULL, NO_CULL, DECAL, END_PORTAL, END_GATEWAY, Sink, CapturedQuad } from './geom';
 import { Pose } from './pose';
 
 const PI = Math.PI;
@@ -46,8 +46,8 @@ export class SpecialBlocks {
   private shulker: { root: ModelPart; lid: ModelPart } | null = null;
   private book: { root: ModelPart; leftLid: ModelPart; rightLid: ModelPart; leftPages: ModelPart; rightPages: ModelPart; flip1: ModelPart; flip2: ModelPart } | null = null;
   christmas: boolean;
-  constructor(private blocks: Blocks, info: StateInfo, private models: ModelSet, private level: SpecialLevel) {
-    this.kinds = specialKinds(blocks, info);
+  constructor(private blocks: Blocks, private stateInfo: StateInfo, private models: ModelSet, private level: SpecialLevel) {
+    this.kinds = specialKinds(blocks, stateInfo);
     // SpecialDates.isExtendedChristmas
     const d = new Date(); this.christmas = d.getMonth() === 11 && d.getDate() >= 24 && d.getDate() <= 26;
   }
@@ -266,7 +266,28 @@ export class SpecialBlocks {
         this.drawBook(0, 0.1, 0.9, 1.2, light);
         break;
       }
+      // TheEndPortalRenderer: the top and bottom of a slab from 6 to 12 sixteenths; TheEndGatewayRenderer: every face of the
+      // block that shows (the stars are worked out on screen, so only the places matter)
+      case SP_END_PORTAL: case SP_END_GATEWAY: {
+        const portal = i.kind === SP_END_PORTAL, out = this.batches.get(portal ? '#end_portal' : '#end_gateway', portal ? END_PORTAL : END_GATEWAY);
+        const m = P.m, y0 = portal ? 0.375 : 0, y1 = portal ? 0.75 : 1;
+        const v = (px: number, py: number, pz: number) => out.vert(m[0] * px + m[4] * py + m[8] * pz + m[12], m[1] * px + m[5] * py + m[9] * pz + m[13], m[2] * px + m[6] * py + m[10] * pz + m[14], 0, 0, 0xffffffff, 0);
+        const quad = (a: number[], b: number[], c: number[], d: number[]) => { for (const q of [a, b, c, a, c, d]) v(q[0], q[1], q[2]); };
+        const shows = (dx: number, dy: number, dz: number) => portal ? dy !== 0 : this.faceShows(state, this.level.getState(x + dx, y + dy, z + dz));
+        if (shows(0, -1, 0)) quad([0, y0, 0], [1, y0, 0], [1, y0, 1], [0, y0, 1]);
+        if (shows(0, 1, 0)) quad([0, y1, 0], [0, y1, 1], [1, y1, 1], [1, y1, 0]);
+        if (shows(0, 0, -1)) quad([0, y0, 0], [0, y1, 0], [1, y1, 0], [1, y0, 0]);
+        if (shows(0, 0, 1)) quad([0, y0, 1], [1, y0, 1], [1, y1, 1], [0, y1, 1]);
+        if (shows(-1, 0, 0)) quad([0, y0, 0], [0, y0, 1], [0, y1, 1], [0, y1, 0]);
+        if (shows(1, 0, 0)) quad([1, y0, 0], [1, y1, 0], [1, y1, 1], [1, y0, 1]);
+        break;
+      }
     }
+  }
+  /** Block.shouldRenderFace for a gateway: not against another gateway, nor against a full opaque block */
+  private faceShows(state: number, other: number): boolean {
+    if (this.blocks.stateBlock[other] === this.blocks.stateBlock[state]) return false;
+    return !(this.stateInfo.flags[other] & F.SOLID_RENDER);
   }
   /** BookModel.State.forAnimation and BookModel.setupAnim */
   private drawBook(progress: number, flip1: number, flip2: number, open: number, light: number) {

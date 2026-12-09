@@ -92,6 +92,32 @@ export class Rules {
       DoorBlock: (s, x, y, z, L) => { const n = L.get(x, y - 1, z); return b.get(s, 'half') === 'lower' ? sturdy(n, 1) : sb[n] === sb[s]; },
       BigDripleafBlock: (s, x, y, z, L) => { const n = L.get(x, y - 1, z); return sb[n] === sb[s] || is(n, 'big_dripleaf_stem') || tag('supports_big_dripleaf')[n] === 1; },
       BigDripleafStemBlock: (s, x, y, z, L) => { const n = L.get(x, y - 1, z), a = L.get(x, y + 1, z); return (sb[n] === sb[s] || tag('supports_big_dripleaf')[n] === 1) && (sb[a] === sb[s] || is(a, 'big_dripleaf')); },
+      // ChorusPlantBlock.canSurvive: on the plant or what supports it, or beside a plant that stands on one (and then free above or below)
+      ChorusPlantBlock: (s, x, y, z, L) => {
+        const below = L.get(x, y - 1, z), sup = tag('supports_chorus_plant');
+        const capped = !(info_.flags[L.get(x, y + 1, z)] & F.AIR) && !(info_.flags[below] & F.AIR);
+        for (const d of HORIZ) {
+          const n = L.get(x + DX[d], y, z + DZ[d]);
+          if (sb[n] !== sb[s]) continue;
+          if (capped) return false;
+          const nb = L.get(x + DX[d], y - 1, z + DZ[d]);
+          if (sb[nb] === sb[s] || sup[nb]) return true;
+        }
+        return sb[below] === sb[s] || sup[below] === 1;
+      },
+      // ChorusFlowerBlock.canSurvive: on the plant or what supports a flower, or out in the air beside exactly one plant
+      ChorusFlowerBlock: (s, x, y, z, L) => {
+        const below = L.get(x, y - 1, z), plant = b.has('chorus_plant') ? b.block('chorus_plant') : -1;
+        if (sb[below] === plant || tag('supports_chorus_flower')[below]) return true;
+        if (!(info_.flags[below] & F.AIR)) return false;
+        let one = false;
+        for (const d of HORIZ) {
+          const n = L.get(x + DX[d], y, z + DZ[d]);
+          if (sb[n] === plant) { if (one) return false; one = true; }
+          else if (!(info_.flags[n] & F.AIR)) return false;
+        }
+        return one;
+      },
       CactusBlock: (s, x, y, z, L) => {
         for (const d of HORIZ) { const n = L.get(x + DX[d], y, z + DZ[d]); if ((info_.flags[n] & F.SOLID) || (fl[n] & 3) === 2) return false; }
         const below = L.get(x, y - 1, z);

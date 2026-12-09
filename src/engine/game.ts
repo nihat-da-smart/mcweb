@@ -198,6 +198,8 @@ export class Game {
   }
   /** how far the frame being drawn is into the current tick */
   partialTick = 0;
+  /** the End crystals that world generation placed (EndSpikeFeature), as their spawn data */
+  endCrystals: any[] = [];
   /** where the camera was in the last frame (what sounds and bursts measure their distance from) */
   camera: { x: number; y: number; z: number } | null = null;
   /** a system message in the chat (ChatComponent.addClientSystemMessage) */
@@ -312,7 +314,7 @@ export class Game {
       if (pb >= 0) watch.fill(1, this.blocks.base[pb], this.blocks.base[pb] + this.blocks.count(pb));
       world.watch = watch; world.onWatch = (x, y, z, _old, s) => this.portals.changed(x, y, z, watch[s] === 1);
     }
-    this.portals.load(null);
+    this.portals.load(null); this.endCrystals = [];
     while (world.ready < nW) await new Promise((r) => setTimeout(r, 30));
     this.store = store; this.world = world;
     this.player = new Player(world, this.blocks, this.info, this.worldgen.blockTags);
@@ -367,7 +369,7 @@ export class Game {
       const here = dimSaved ?? (dim === (saved.dim ?? OVERWORLD) ? { mobs: saved.mobs, projectiles: saved.projectiles, items: saved.survival?.items, orbs: saved.survival?.orbs } : {});
       this.mobs.load(here.mobs); this.projectiles.load(here.projectiles);
       this.survival.entities.load(here.items); this.survival.orbs.load(here.orbs);
-      this.portals.load(here.portals);
+      this.portals.load(here.portals); this.endCrystals = Array.isArray(here.crystals) ? here.crystals : [];
       if (travel) { this.player.setPos(travel.x, travel.y, travel.z); this.player.yaw = travel.yaw; this.player.pitch = travel.pitch; this.player.vx = travel.vx; this.player.vy = travel.vy; this.player.vz = travel.vz; }
       if (saved.trader) this.mobs.traderData = { delay: saved.trader.delay ?? 24000, chance: saved.trader.chance ?? 25, tick: saved.trader.tick ?? 1200 };
       this.sleep.load(saved.sleep);
@@ -379,7 +381,7 @@ export class Game {
       if (typeof saved.portalCreativeDelay === 'number') this.netherPortalCreativeDelay = saved.portalCreativeDelay;
       this.weather.load(saved.weather);
       // a portal still has to find or build the way out on the other side: the player waits until the chunks there are in
-      if (travel?.portal) { this.spawned = false; this.portals.arrive(travel); }
+      if (travel?.portal || travel?.end) { this.spawned = false; this.portals.arrive(travel); }
       else if (travel?.respawn) { if (!this.sleep.respawnAtBed()) this.survival.toWorldSpawn(); }
     } else {
       this.dayTime = 1000; this.slot = 0; this.survival.setMode(this.survival.mode);
@@ -413,7 +415,7 @@ export class Game {
     if (!this.save_ || !this.spawned || !this.world || this.world.disposed) return;
     const p = this.player;
     // the things of the dimension under its own key; the player's own state with the dimension they are in
-    void this.store.setMeta('dim:' + this.dim, { mobs: this.mobs.save(), projectiles: this.projectiles.save(), items: this.survival.entities.save(), orbs: this.survival.orbs.save(), portals: this.portals.save() });
+    void this.store.setMeta('dim:' + this.dim, { mobs: this.mobs.save(), projectiles: this.projectiles.save(), items: this.survival.entities.save(), orbs: this.survival.orbs.save(), portals: this.portals.save(), crystals: this.endCrystals });
     void this.store.setMeta('player', { dim: this.dim, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, dayTime: this.dayTime, flying: p.flying, survival: this.survival.save(), spawn: this.worldSpawn, trader: this.mobs.traderData, sleep: this.sleep.save(), rules: this.rules, tickSpeed: this.randomTickSpeed, fireRadius: this.fireSpreadRadius, portalDelay: this.netherPortalDelay, portalCreativeDelay: this.netherPortalCreativeDelay, weather: this.weather.save() });
     void this.world.flush(64);
   }
@@ -640,6 +642,8 @@ export class Game {
         const ents: any[] = [];
         for (const e of c.gen.ents) {
           if (String(e.nbt?.id) === 'minecraft:chest_minecart' && this.carts) { const cart = this.carts.carts.add('chest_minecart', e.x, e.y, e.z); cart.lootTable = e.nbt.LootTable; cart.lootSeed = e.nbt.LootTableSeed; }
+          // the End's crystals on their spikes (kept with the dimension until the crystals themselves are there)
+          else if (String(e.nbt?.id) === 'minecraft:end_crystal') this.endCrystals.push(e);
           else ents.push(e);
         }
         this.mobs?.fromStructure(ents);
@@ -1372,6 +1376,7 @@ export class Game {
       // everything with a texture of its own goes into one set of batches: block entities, mobs, shadows, sprite particles
       if (hasModels) this.special.build(frame.x, frame.y, frame.z, pt, this.gameTime); else this.special.batches.reset();
       frame.dynEntity = this.special.batches.list;
+      frame.portalTime = ((this.gameTime % 24000) + pt) / 24000;
       this.effects.buildSprites(this.special.batches, view, frame.x, frame.y, frame.z, pt);
       const darken = Math.trunc(15 - (this.env.get('gameplay/sky_light_level', 1) as number));
       if (hasModels) for (const m of this.mobs.list) {
@@ -1438,6 +1443,13 @@ export class Game {
         const x = b.ox + (b.x - b.ox) * pt, y = b.oy + (b.y - b.oy) * pt, z = b.oz + (b.z - b.oz) * pt;
         if (b.tickCount < 2 && (x - frame.x) ** 2 + (y - frame.y) ** 2 + (z - frame.z) ** 2 < 12.25) continue;
         this.hand.emitThrown(this.effects.solid, 'fire_charge', x - frame.x, y - frame.y, z - frame.z, frame.yaw, frame.pitch, 0xff, -1, b.small ? 0.75 : 3);
+      }
+      // eyes of ender (ThrownItemRenderer at full brightness; not in the first two ticks while close to the camera)
+      for (const e of this.projectiles.eyes) {
+        if (e.dead) continue;
+        const x = e.ox + (e.x - e.ox) * pt, y = e.oy + (e.y - e.oy) * pt, z = e.oz + (e.z - e.oz) * pt;
+        if (e.tickCount < 2 && (x - frame.x) ** 2 + (y - frame.y) ** 2 + (z - frame.z) ** 2 < 12.25) continue;
+        this.hand.emitThrown(this.effects.solid, e.item.id, x - frame.x, y - frame.y, z - frame.z, frame.yaw, frame.pitch, 0xff, -1, 1);
       }
       // FireworkEntityRenderer: the rocket item facing the camera; one shot at an angle lies along the view instead
       for (const r of this.projectiles.rockets) {

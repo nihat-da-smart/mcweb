@@ -131,6 +131,27 @@ export class StructureSystem implements JigsawWorld {
     rg.resolved[i] = pos;
     return pos;
   }
+  /**
+   * ChunkGenerator.findNearestMapStructure for structures placed on concentric rings (the eye of ender's strongholds): the
+   * ring position nearest to the block whose structure really starts there, as its locate position (the chunk's corner).
+   * The positions are resolved nearest first; one that moved in its biome search is never more than 112 blocks off.
+   */
+  locateRings(ids: string[], x: number, y: number, z: number): [number, number, number] | null {
+    let best: [number, number, number] | null = null, bestD = Infinity;
+    for (const s of this.sets) {
+      if (String(s.p.type).replace('minecraft:', '') !== 'concentric_rings' || !s.structures.some((o) => ids.includes(o.id))) continue;
+      const rg = this.ringsOf(s), d2 = (cx: number, cz: number) => { const dx = cx * 16 + 8 - x, dy = 32 - y, dz = cz * 16 + 8 - z; return dx * dx + dy * dy + dz * dz; };
+      const order = rg.initial.map((p, i) => ({ i, d: Math.sqrt(d2(p[0], p[1])) })).sort((a, b) => a.d - b.d);
+      for (const o of order) {
+        if (o.d - 160 > Math.sqrt(bestD)) break;
+        const p = this.ringPosition(s, o.i), d = d2(p[0], p[1]);
+        if (d >= bestD) continue;
+        if (!this.startsAt(p[0], p[1]).some((st) => ids.includes(st.id))) continue;
+        best = [p[0] << 4, 0, p[1] << 4]; bestD = d;
+      }
+    }
+    return best;
+  }
   /** the chunks of a ring set's structures near a chunk (each search reaches seven chunks from its first position) */
   ringChunks(s: SetDef, cx: number, cz: number, range: number): number[][] {
     const rg = this.ringsOf(s), out: number[][] = [];

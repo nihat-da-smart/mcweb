@@ -146,6 +146,13 @@ export class ShapeUpdater {
         for (let d = 0; d < 6; d++) if (on(n, DIRN[d])) return n;
         return AIR;
       },
+      // ChorusPlantBlock.updateShape: joined toward the plant, flowers and (below) what supports it; a tick to fall when it cannot stay
+      ChorusPlantBlock: (c, sup) => {
+        if (!surv(c)) { if (c.T) c.T.blockTick(c.x, c.y, c.z, 1, sb[c.s]); return sup(); }
+        const flower = blk('chorus_flower'), j = sb[c.ns] === sb[c.s] || sb[c.ns] === flower || (c.d === DOWN && tag('supports_chorus_plant')[c.ns] === 1);
+        return b.with(c.s, DIRN[c.d], String(j));
+      },
+      ChorusFlowerBlock: (c, sup) => { if (c.d !== UP && c.T && !surv(c)) c.T.blockTick(c.x, c.y, c.z, 1, sb[c.s]); return sup(); },
       MossyCarpetBlock: (c) => {
         if (!surv(c)) return AIR;
         const u = this.mossyCarpetState(c.s, c.x, c.y, c.z, c.R, false);

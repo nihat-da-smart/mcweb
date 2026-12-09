@@ -276,6 +276,42 @@ export class RandomTicks {
         } else if (age === 15 && height < 3) { sim.setBlock(x, y + 1, z, cactus, 3); sim.setBlock(x, y, z, b.with(s, 'age', '0'), 260); }
         if (age < 15) sim.setBlock(x, y, z, b.with(s, 'age', String(age + 1)), 260);
       },
+      // ChorusFlowerBlock.randomTick: a flower grows up into a column, branches out sideways or dies
+      ChorusFlowerBlock: (s, x, y, z) => {
+        const plantB = b.has('chorus_plant') ? b.block('chorus_plant') : -1, sb = b.stateBlock, tag = (n: string) => rules.tag(n);
+        if (plantB < 0 || !isAir(get(x, y + 1, z)) || y + 1 > sim.maxY) return;
+        const age = prop(s, 'age'); if (age >= 5) return;
+        const HX = [0, 1, 0, -1], HZ = [-1, 0, 1, 0];
+        const emptyAround = (px: number, py: number, pz: number, ignore: number) => { for (let d = 0; d < 4; d++) if (d !== ignore && !isAir(get(px + HX[d], py, pz + HZ[d]))) return false; return true; };
+        const plantAt = (px: number, py: number, pz: number) => {
+          const st = b.id('chorus_plant'), j = (n: number) => sb[n] === plantB || sb[n] === sb[s], d = get(px, py - 1, pz);
+          return b.with(b.with(b.with(b.with(b.with(b.with(st, 'down', String(j(d) || tag('supports_chorus_plant')[d] === 1)), 'up', String(j(get(px, py + 1, pz)))), 'north', String(j(get(px, py, pz - 1)))), 'east', String(j(get(px + 1, py, pz)))), 'south', String(j(get(px, py, pz + 1)))), 'west', String(j(get(px - 1, py, pz))));
+        };
+        const grown = (px: number, py: number, pz: number, a: number) => { sim.setBlock(px, py, pz, b.with(s, 'age', String(a)), 2); sim.sound('block.chorus_flower.grow', px, py, pz); };
+        const dead = () => { sim.setBlock(x, y, z, b.with(s, 'age', '5'), 2); sim.sound('block.chorus_flower.death', x, y, z); };
+        let up = false, onSupport = false;
+        const below = get(x, y - 1, z);
+        if (tag('supports_chorus_flower')[below]) up = true;
+        else if (sb[below] === plantB) {
+          let height = 1;
+          for (let i = 0; i < 4; i++) {
+            const t = get(x, y - (height + 1), z);
+            if (sb[t] !== plantB) { if (tag('supports_chorus_flower')[t]) onSupport = true; break; }
+            height++;
+          }
+          if (height < 2 || height <= r.nextIntB(onSupport ? 5 : 4)) up = true;
+        } else if (isAir(below)) up = true;
+        if (up && emptyAround(x, y + 1, z, -1) && isAir(get(x, y + 2, z))) { sim.setBlock(x, y, z, plantAt(x, y, z), 2); grown(x, y + 1, z, age); }
+        else if (age < 4) {
+          let n = r.nextIntB(4); if (onSupport) n++;
+          let branched = false;
+          for (let i = 0; i < n; i++) {
+            const d = r.nextIntB(4), tx = x + HX[d], tz = z + HZ[d];
+            if (isAir(get(tx, y, tz)) && isAir(get(tx, y - 1, tz)) && emptyAround(tx, y, tz, (d + 2) & 3)) { grown(tx, y, tz, age + 1); branched = true; }
+          }
+          if (branched) sim.setBlock(x, y, z, plantAt(x, y, z), 2); else dead();
+        } else dead();
+      },
       BambooSaplingBlock: (_s, x, y, z) => { if (r.nextIntB(3) === 0 && isAir(get(x, y + 1, z)) && this.raw(x, y + 1, z, 0) >= 9) sim.setBlock(x, y + 1, z, b.id('bamboo', { leaves: 'small' }), 3); },
       BambooStalkBlock: (s, x, y, z) => {
         if (b.get(s, 'stage') !== '0') return;

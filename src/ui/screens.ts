@@ -137,10 +137,18 @@ export class LoadingScreen extends Screen {
   /** LevelLoadingScreen.Reason: a trip through a nether portal shows the portal behind the progress */
   constructor(private game: Game, private reason: 'nether_portal' | 'end_portal' | 'other' = 'other') { super(); }
   init() {}
+  /** the stars of the end portal behind a trip into or out of the End (RenderPipelines.END_PORTAL over the whole screen) */
+  private stars: HTMLImageElement | null = null;
   renderBackground(g: Gfx) {
     const f = g.a.files; g.fill(0, 0, this.width, this.height, 0xff101010);
     const portal = this.reason === 'nether_portal' ? this.game.renderer.atlas.spriteImage('block/nether_portal') : null;
     if (portal) { g.ctx.imageSmoothingEnabled = false; g.image(portal, 0, 0, this.width, this.height, 0, 0, portal.width, portal.height); }
+    else if (this.reason === 'end_portal') {
+      g.fill(0, 0, this.width, this.height, 0xff050a0d);
+      if (!this.stars) { this.stars = new Image(); this.stars.src = 'entity/end_portal/end_portal.png'; }
+      const im = this.stars;
+      if (im.complete && im.width) { const c = g.ctx; c.save(); c.imageSmoothingEnabled = false; c.globalAlpha = 0.35; g.tiled(im, 0, 0, this.width, this.height, 128); c.restore(); }
+    }
     else if (f.menu_background) g.tiled(f.menu_background, 0, 0, this.width, this.height, 32);
   }
   renderContent(g: Gfx) {

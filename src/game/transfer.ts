@@ -47,7 +47,7 @@ export class Transfer {
   containerAt(x: number, y: number, z: number, ignoreBlocked = true): Cont | null {
     const g = this.game, b = g.blocks, bes = this.bes, s = g.world.getState(x, y, z), kind = bes.kindOf(s); if (!kind) return null;
     const name = b.name(s), first = bes.ensure(x, y, z); if (!first) return null;
-    if (kind[0] === 'daylight') return null;
+    if (kind[0] === 'daylight' || kind[0] === 'gateway') return null;
     if (kind[0] === 'jukebox') {
       // JukeboxBlockEntity (ContainerSingleItem): one disc; it comes out only for someone with an empty slot to take it
       return {

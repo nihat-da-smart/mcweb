@@ -443,6 +443,13 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   it, and dresses an armour stand in the result
 - stonecutters: every stonecutting recipe of the item put in, chosen from a scrolling list, made one at a time or
   all at once with a shift click
+- the way to the End: eyes of ender fly off toward the nearest stronghold (and break, or drop to be picked up again),
+  go into the end portal frames, and a full ring of them opens the end portal with its starry surface. Through it,
+  the End: the main island with its ring of obsidian spikes (two of them caged in iron bars, fire on every top), the
+  outer islands with their highlands, midlands, barrens and small islands, chorus plants, gateways back to the middle,
+  the End's sky, and the obsidian platform you arrive on. Leaving through an end portal in the End takes you home
+- chorus plants and flowers: they grow, branch out and die off, need their support, and break when an arrow hits the
+  flower. Chorus fruit teleports you to a random spot nearby
 
 ## Not there yet
 
@@ -451,8 +458,8 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   Name tags
 - the rest of combat: tridents, maces, spectral arrows, arrows sticking out of bodies, totems, elytra (and the
   rocket boost). Zombies and skeletons do not wear armour and zombies with a spear do not charge
-- ocean monuments and woodland mansions, the End (eyes of ender, the end portal), respawn anchors. Mobs that
-  ride mobs (strider and chicken jockeys, baby piglins on hoglins)
+- ocean monuments and woodland mansions, respawn anchors. In the End: the ender dragon and its crystals, end cities,
+  shulkers and elytra. Mobs that ride mobs (strider and chicken jockeys, baby piglins on hoglins)
 - crafters, sculk sensors, command block and spawner minecarts, the experimental minecart
   movement. Dispensers do not shoot fire charges or place boats yet (those items drop out instead)
 - the loom and cartography table, maps. Pointed dripstone does not drip, grow or fall. Armour stands, item frames

@@ -5,6 +5,7 @@ import type { Game } from '../engine/game';
 import { F } from '../shared/stateinfo';
 import type { Axis } from '../sim/portalshape';
 import { noCollision } from './mobs/physics';
+import { endPlatform } from '../gen/feat/end';
 
 export const OVERWORLD = 'minecraft:overworld', NETHER = 'minecraft:the_nether', END = 'minecraft:the_end';
 /** the keys a dimension's chunks are saved under start with this */
@@ -17,6 +18,8 @@ export interface Travel {
   portal?: { approx: [number, number, number]; found: [number, number, number] | null; axis: Axis; offset: [number, number, number] };
   /** a respawn: the bed or the world spawn is worked out on arrival */
   respawn?: boolean;
+  /** through an end portal into the End: the platform is made once the chunks are there (EndPlatformFeature.createEndPlatform) */
+  end?: boolean;
 }
 /** BlockUtil.FoundRectangle */
 interface Rect { x: number; y: number; z: number; w: number; h: number }
@@ -54,10 +57,39 @@ export class Portals {
     const g = this.game, w = g.world, sh = g.sim.shapes.portals, E = 1e-5;
     for (let x = Math.floor(b[0] + E); x <= Math.floor(b[3] - E); x++) for (let y = Math.floor(b[1] + E); y <= Math.floor(b[4] - E); y++) for (let z = Math.floor(b[2] + E); z <= Math.floor(b[5] - E); z++) {
       const s = w.getState(x, y, z);
-      if (!sh.isPortal(s)) continue;
+      if (!sh.isPortal(s)) {
+        // EndPortalBlock.entityInside, within its slab from 6 to 12 sixteenths; EndGatewayBlock.entityInside, anywhere in it
+        const n = g.blocks.name(s);
+        if (n === 'end_portal' && b[1] < y + 0.75 && b[4] > y + 0.375) this.insideEnd(x, y, z, false);
+        else if (n === 'end_gateway') this.insideEnd(x, y, z, true);
+        continue;
+      }
       const thin = sh.axisOf(s) === 'x' ? b[2] < z + 0.625 && b[5] > z + 0.375 : b[0] < x + 0.625 && b[3] > x + 0.375;
       if (thin) this.inside(x, y, z);
     }
+  }
+  /** an end portal (or gateway) the player is in this tick: the trip happens at once (no transition time), unless cooling down */
+  private endPortal: { x: number; y: number; z: number; gateway: boolean } | null = null;
+  private insideEnd(x: number, y: number, z: number, gateway: boolean) {
+    if (this.cooldown > 0) { this.cooldown = 10; return; }
+    if (gateway) { const e = this.game.survival.blockEntities.get(x, y, z); if (!e?.exit) return; }
+    this.endPortal = { x, y, z, gateway };
+  }
+  /**
+   * EndPortalBlock.getPortalDestination: into the End onto its obsidian platform (made anew, facing west), or out of it to
+   * the respawn point; TheEndGatewayBlockEntity.getPortalPosition: to the gateway's exit, in the same dimension
+   */
+  private endTrip(e: { x: number; y: number; z: number; gateway: boolean }) {
+    const g = this.game, pl = g.player;
+    if (e.gateway) {
+      const be = g.survival.blockEntities.get(e.x, e.y, e.z), ex = be?.exit; if (!ex) return;
+      pl.x = pl.ox = ex[0] + 0.5; pl.y = pl.oy = ex[1]; pl.z = pl.oz = ex[2] + 0.5; pl.fallDistance = 0;
+      return;
+    }
+    if (this.leaving || g.changingDim) return;
+    this.leaving = true;
+    if (g.dim === END) void g.changeDimension({ dim: OVERWORLD, x: pl.x, y: pl.y, z: pl.z, yaw: pl.yaw, pitch: pl.pitch, vx: 0, vy: 0, vz: 0, respawn: true }, 'end_portal');
+    else void g.changeDimension({ dim: END, x: 100.5, y: 49, z: 0.5, yaw: 90, pitch: pl.pitch, vx: pl.vx, vy: pl.vy, vz: pl.vz, end: true }, 'end_portal');
   }
   /** Entity.setAsInsidePortal, on the server's player and the client's */
   private inside(x: number, y: number, z: number) {
@@ -89,6 +121,8 @@ export class Portals {
     else { this.spinSpeed = Math.fround((this.effect * 20 + nausea * 7) / (this.effect + nausea)); this.spinTime = Math.fround(this.spinTime + this.spinSpeed); }
     // Entity.handlePortal
     if (this.cooldown > 0) this.cooldown--;
+    const ep = this.endPortal; this.endPortal = null;
+    if (ep && !g.player.vehicle && !sv.dead) { this.cooldown = 10; this.endTrip(ep); }
     const p = this.proc;
     if (!p) return;
     if (!p.inside) { p.time = Math.max(p.time - 4, 0); if (p.time <= 0) this.proc = null; return; }
@@ -129,6 +163,16 @@ export class Portals {
   tryArrive() {
     const t = this.arriving; if (!t) return;
     const g = this.game, w = g.world, P = t.portal;
+    if (t.end) {
+      // the End: once the chunks around the platform are in, it is made anew (what was in the way drops) and the player stands on it
+      for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) { const c = w.get((100 >> 4) + dx, dz); if (!c || !c.blocks || c.decoN !== 9) return; }
+      const sb = g.blocks.stateBlock, obsidian = g.blocks.id('obsidian');
+      endPlatform((x, y, z) => w.getState(x, y, z), (x, y, z, s) => { g.sim.destroyBlock(x, y, z, true); g.sim.setBlock(x, y, z, s, 3); }, obsidian, (a, b) => sb[a] === sb[b], 100, 49, 0);
+      g.player.setPos(100.5, 49, 0.5); g.player.yaw = 90; g.player.pitch = t.pitch;
+      g.sounds.play('block.portal.travel', 0.25, Math.random() * 0.4 + 0.8);
+      this.arriving = null; g.spawned = true;
+      return;
+    }
     if (!P) { this.arriving = null; g.spawned = true; return; }
     const [ax, , az] = P.found ?? P.approx, r = P.found ? 1 : 2;
     for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) { const c = w.get((ax >> 4) + dx, (az >> 4) + dz); if (!c || !c.blocks || c.decoN !== 9) return; }

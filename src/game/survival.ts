@@ -15,6 +15,7 @@ import { EffectHolder, potionEffects, type Effect } from './effects';
 import type { MenuHost } from './menu';
 import type { HurtSource, Mob } from './mobs/entity';
 import { attributeValue, type AttributeModifier } from '../shared/itemdata';
+import { noCollision } from './mobs/physics';
 import { ARMOR_SLOTS, BYPASSES_ARMOR, BYPASSES_INVULNERABILITY, BYPASSES_SHIELD, IS_FIRE, IS_PROJECTILE, NO_KNOCKBACK, afterArmor, bowPower } from './combat';
 
 export type GameMode = 'survival' | 'creative' | 'adventure' | 'spectator';
@@ -977,6 +978,9 @@ export class Survival {
     this.consumeEffects(s);
     this.applyConsumeEffects(s);
     if (food) { this.eat(food.nutrition ?? 0, food.saturation ?? 0); g.sounds.play('entity.player.burp', 0.5, 0.9 + Math.random() * 0.1, [p.x, p.y, p.z]); }
+    // ItemStack.applyAfterUseComponentSideEffects: the use_cooldown component (a chorus fruit: a second before the next)
+    const cd = g.itemData.get(s.id, 'use_cooldown');
+    if (cd) this.addCooldown(s.id, Math.round((cd.seconds ?? 0) * 20));
     if (this.creative) return;
     this.inv.shrink(this.inv.heldSlot, 1);
     if (rest?.id) { const r: ItemStack = { id: String(rest.id).replace(/^minecraft:/, ''), count: rest.count ?? 1 }; if (!this.inv.held) this.inv.items[this.inv.heldSlot] = r; else { this.inv.add(r); if (r.count > 0) this.throwItem(r); } }
@@ -989,8 +993,41 @@ export class Survival {
       if (t === 'apply_effects') { if (e.probability === undefined || Math.random() < e.probability) for (const x of e.effects ?? []) this.effects.add(effectOf(x)); }
       else if (t === 'remove_effects') for (const id of [].concat(e.effects ?? [])) this.effects.remove(String(id).replace(/^minecraft:/, ''));
       else if (t === 'clear_all_effects') this.effects.clear();
+      else if (t === 'teleport_randomly') this.teleportRandomly(e.diameter ?? 16);
     }
     if (s.potion) for (const [id, dur, amp] of potionEffects(s.potion)) this.effects.add({ id, dur, amp });
+  }
+  /**
+   * TeleportRandomlyConsumeEffect (chorus fruit): up to sixteen tries at a random place within the diameter, down to the
+   * ground there (LivingEntity.randomTeleport: where the player fits and is dry), with the trail of portal particles
+   */
+  private teleportRandomly(diameter: number) {
+    const g = this.game, p = g.player, w = g.world, info = g.info, minY = g.dimType().min_y ?? -64, logical = g.dimType().logical_height ?? 384;
+    for (let i = 0; i < 16; i++) {
+      const xx = p.x + (Math.random() - 0.5) * diameter, zz = p.z + (Math.random() - 0.5) * diameter;
+      let y = Math.min(Math.max(p.y + (Math.random() - 0.5) * diameter, minY), minY + logical - 1);
+      if (p.vehicle) g.mounts?.dismount();
+      const bx = Math.floor(xx), bz = Math.floor(zz); let by = Math.floor(y);
+      if (!w.isLoaded(bx, bz)) continue;
+      let landed = false;
+      while (!landed && by > minY) { if (info.flags[w.getState(bx, by - 1, bz)] & F.SOLID) landed = true; else { y--; by--; } }
+      if (!landed) continue;
+      const box = p.box(xx, y, zz);
+      if (!noCollision(w, g.blocks, info, box)) continue;
+      let wet = false;
+      for (let x = Math.floor(box[0]); x <= Math.floor(box[3] - 1e-7) && !wet; x++) for (let yy = Math.floor(box[1]); yy <= Math.floor(box[4] - 1e-7) && !wet; yy++) for (let z = Math.floor(box[2]); z <= Math.floor(box[5] - 1e-7); z++) if (info.fluid[w.getState(x, yy, z)] & 3) { wet = true; break; }
+      if (wet) continue;
+      const ox = p.x, oy = p.y, oz = p.z;
+      p.setPos(xx, y, zz); p.ox = xx; p.oy = y; p.oz = zz;
+      // entity event 46: 128 portal particles along the way
+      for (let k = 0; k < 128; k++) {
+        const d = k / 127, xa = (Math.random() - 0.5) * 0.2, ya = (Math.random() - 0.5) * 0.2, za = (Math.random() - 0.5) * 0.2;
+        g.effects.spawn('portal', ox + (xx - ox) * d + (Math.random() - 0.5) * 0.6 * 2, oy + (y - oy) * d + Math.random() * p.height, oz + (zz - oz) * d + (Math.random() - 0.5) * 0.6 * 2, xa, ya, za);
+      }
+      g.sounds.play('item.chorus_fruit.teleport', 1, 1, [xx, y, zz]);
+      p.fallDistance = 0;
+      return;
+    }
   }
   /** an item of the held stack was used up (placing a block, eating) */
   consumeHeld(n = 1) { if (!this.creative) this.inv.shrink(this.inv.heldSlot, n); }

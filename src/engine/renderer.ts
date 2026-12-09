@@ -1,6 +1,6 @@
 // WebGL2 renderer: terrain (solid/cutout + translucent), sky (disc, sunrise, sun, moon, stars), fog, block outline.
 import { aabbVisible, frustumPlanes, mul, perspective, program, rotX, rotY, rotZ, scale, translate, uniforms, viewRot, Mat, ident } from './gl';
-import { EntityBatch, CULL, DECAL, SHADOW, SWIRL, PARTICLE, OV_HURT, OV_WHITE } from './geom';
+import { EntityBatch, CULL, DECAL, SHADOW, SWIRL, PARTICLE, END_PORTAL, END_GATEWAY, OV_HURT, OV_WHITE } from './geom';
 import type { Chunk, MeshSink } from './world';
 import { Atlas } from './atlas';
 import type { AssetsJson } from '../shared/models';
@@ -42,6 +42,35 @@ void main() {
   if (c.a < uCutout) discard;
   o = vec4(applyFog(c.rgb + vAdd, vSph, vCyl), c.a);
 }`;
+/**
+ * rendertype_end_portal: the sky texture and 15 (16 for a gateway) layers of the portal texture, each scaled, turned and
+ * drifting with the game time, all placed by where the fragment is on the screen (projection_from_position)
+ */
+const PORTAL_VS = `#version 300 es
+layout(location=0) in vec3 aPos; uniform mat4 uProj; uniform mat4 uView; out vec4 vProj; out float vSph; out float vCyl;
+void main() { gl_Position = uProj * uView * vec4(aPos, 1.0); vec4 p = gl_Position * 0.5; vProj = vec4(p.x + p.w, p.y + p.w, gl_Position.z, gl_Position.w); vSph = length(aPos); vCyl = max(length(aPos.xz), abs(aPos.y)); }`;
+const PORTAL_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uSky; uniform sampler2D uPortal; uniform float uTime; uniform int uLayers;
+in vec4 vProj; in float vSph; in float vCyl; out vec4 o;
+${FOG}
+const vec3 COLORS[16] = vec3[](vec3(0.022087, 0.098399, 0.110818), vec3(0.011892, 0.095924, 0.089485), vec3(0.027636, 0.101689, 0.100326), vec3(0.046564, 0.109883, 0.114838),
+  vec3(0.064901, 0.117696, 0.097189), vec3(0.063761, 0.086895, 0.123646), vec3(0.084817, 0.111994, 0.166380), vec3(0.097489, 0.154120, 0.091064),
+  vec3(0.106152, 0.131144, 0.195191), vec3(0.097721, 0.110188, 0.187229), vec3(0.133516, 0.138278, 0.148582), vec3(0.070006, 0.243332, 0.235792),
+  vec3(0.196766, 0.142899, 0.214696), vec3(0.047281, 0.315338, 0.321970), vec3(0.204675, 0.390010, 0.302066), vec3(0.080955, 0.314821, 0.661491));
+const mat4 SCALE_TRANSLATE = mat4(0.5, 0.0, 0.0, 0.25, 0.0, 0.5, 0.0, 0.25, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0);
+mat2 rotZ(float r) { return mat2(cos(r), -sin(r), sin(r), cos(r)); }
+mat4 portalLayer(float layer) {
+  mat4 tr = mat4(1.0, 0.0, 0.0, 17.0 / layer, 0.0, 1.0, 0.0, (2.0 + layer / 1.5) * (uTime * 1.5), 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0);
+  mat2 r = rotZ(radians((layer * layer * 4321.0 + layer * 9.0) * 2.0));
+  mat2 s = mat2((4.5 - layer / 4.0) * 2.0);
+  return mat4(s * r) * tr * SCALE_TRANSLATE;
+}
+void main() {
+  vec3 c = textureProj(uSky, vProj).rgb * COLORS[0];
+  for (int i = 0; i < 16; i++) { if (i >= uLayers) break; c += textureProj(uPortal, vProj * portalLayer(float(i + 1))).rgb * COLORS[i]; }
+  o = vec4(applyFog(c, vSph, vCyl), 1.0);
+}`;
 const SKY_VS = `#version 300 es
 layout(location=0) in vec3 aPos; layout(location=1) in vec4 aColor; layout(location=2) in vec2 aUV;
 uniform mat4 uMVP; out float vSph; out float vCyl; out vec4 vColor; out vec2 vUV;
@@ -67,6 +96,8 @@ precision highp float; uniform vec4 uColor; out vec4 o; void main() { o = uColor
 
 export interface Frame {
   x: number; y: number; z: number; yaw: number; pitch: number; fov: number; partial: number;
+  /** the shader game time of the end portals: the game time of the last day, in parts of a day */
+  portalTime?: number;
   /** 0 air, 1 water, 2 lava */
   eyeFluid: number; waterVision: number; outline: number[][] | null; underHorizon: boolean; roll?: Mat | null;
   /** the lowest y of the dimension (the void darkens the view below it) */
@@ -151,7 +182,7 @@ export class Renderer implements MeshSink {
     if (!list || !list.length) return;
     const gl = this.gl; let any = false, decal = false, shadow = false, overlay = 0;
     for (const b of list) {
-      if (!b.batch.count) continue;
+      if (!b.batch.count || b.mode === END_PORTAL || b.mode === END_GATEWAY) continue;
       const tex = b.mode === SWIRL ? this.repeatTexture(b.tex) : this.entityTexture(b.tex); if (!tex) continue;
       if (!any) { any = true; gl.uniform1f(this.tu.uCutout, 0.1); gl.uniform3f(this.tu.uOffset, 0, 0, 0); gl.activeTexture(gl.TEXTURE0); }
       if (b.mode >= DECAL && !decal) { decal = true; gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); }
@@ -176,6 +207,37 @@ export class Renderer implements MeshSink {
     if (shadow) gl.disable(gl.POLYGON_OFFSET_FILL);
     if (decal) { gl.disable(gl.BLEND); gl.depthMask(true); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }
     gl.bindTexture(gl.TEXTURE_2D, this.atlas.tex); gl.uniform1f(this.tu.uCutout, 0.5);
+  }
+  /** the end portal and gateway faces of the special blocks, with their own program (RenderTypes.endPortal and endGateway) */
+  private portalProg: WebGLProgram | null = null; private pu: Record<string, WebGLUniformLocation | null> = {};
+  private drawPortals(list: EntityBatch[] | null | undefined, proj: Mat, view: Mat, fogCol: number[], fog: number[], time: number) {
+    if (!list || !list.some((b) => (b.mode === END_PORTAL || b.mode === END_GATEWAY) && b.batch.count)) return;
+    const sky = this.repeatTexture('_env/end_sky'), portal = this.repeatTexture('end_portal/end_portal'); if (!sky || !portal) return;
+    const gl = this.gl;
+    if (!this.portalProg) { this.portalProg = program(gl, PORTAL_VS, PORTAL_FS); this.pu = uniforms(gl, this.portalProg, ['uProj', 'uView', 'uSky', 'uPortal', 'uTime', 'uLayers', 'uFogColor', 'uFog']); }
+    gl.useProgram(this.portalProg);
+    gl.uniformMatrix4fv(this.pu.uProj, false, proj); gl.uniformMatrix4fv(this.pu.uView, false, view);
+    gl.uniform4f(this.pu.uFogColor, fogCol[0], fogCol[1], fogCol[2], 1); gl.uniform4f(this.pu.uFog, fog[0], fog[1], fog[2], fog[3]);
+    gl.uniform1f(this.pu.uTime, time);
+    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, sky); gl.uniform1i(this.pu.uSky, 2);
+    gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, portal); gl.uniform1i(this.pu.uPortal, 3);
+    gl.activeTexture(gl.TEXTURE0);
+    for (const b of list) {
+      if ((b.mode !== END_PORTAL && b.mode !== END_GATEWAY) || !b.batch.count) continue;
+      gl.uniform1i(this.pu.uLayers, b.mode === END_PORTAL ? 15 : 16);
+      this.drawDynRaw(b.batch);
+    }
+    gl.useProgram(this.terrain);
+  }
+  /** a per-frame batch with whatever program is bound (only its positions matter to the portal program) */
+  private drawDynRaw(b: DynBatch) {
+    const gl = this.gl;
+    if (!this.dynVao) return;
+    gl.bindVertexArray(this.dynVao); gl.bindBuffer(gl.ARRAY_BUFFER, this.dynBuf);
+    const data = b.f.subarray(0, b.n);
+    if (data.byteLength > this.dynCap) { this.dynCap = b.f.byteLength; gl.bufferData(gl.ARRAY_BUFFER, this.dynCap, gl.DYNAMIC_DRAW); }
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
+    gl.disable(gl.CULL_FACE); gl.drawArrays(gl.TRIANGLES, 0, b.count); gl.enable(gl.CULL_FACE);
   }
   private dynVao: WebGLVertexArrayObject | null = null; private dynBuf: WebGLBuffer | null = null; private dynCap = 0;
   /** draws a per-frame batch with the terrain program (which must be bound); culling is off because billboards have no fixed winding */
@@ -272,6 +334,15 @@ export class Renderer implements MeshSink {
       const P = flip ? [[-1, -1, u1, v1], [1, -1, u0, v1], [1, 1, u0, v0], [-1, 1, u1, v0]] : [[-1, -1, u0, v0], [1, -1, u1, v0], [1, 1, u1, v1], [-1, 1, u0, v1]];
       for (const k of [0, 1, 2, 0, 2, 3]) vert(P[k][0], 0, P[k][1], 1, 1, 1, 1, P[k][2], P[k][3]);
     };
+    // SkyRenderer.buildEndSky: the six faces of a box 200 blocks wide, the texture sixteen times over each
+    range('endsky', () => {
+      for (let i = 0; i < 6; i++) {
+        const a = [0, Math.PI / 2, -Math.PI / 2, Math.PI, Math.PI / 2, -Math.PI / 2][i], c = Math.cos(a), sn = Math.sin(a);
+        const rot = (x: number, y: number, z: number) => (i === 0 ? [x, y, z] : i <= 3 ? [x, y * c - z * sn, y * sn + z * c] : [x * c - y * sn, x * sn + y * c, z]);
+        const P = [[-100, -100, -100, 0, 0], [-100, -100, 100, 0, 16], [100, -100, 100, 16, 16], [100, -100, -100, 16, 0]];
+        for (const k of [0, 1, 2, 0, 2, 3]) { const q = rot(P[k][0], P[k][1], P[k][2]); vert(q[0], q[1], q[2], 1, 1, 1, 1, P[k][3], P[k][4]); }
+      }
+    });
     range('sun', () => quad(0, 0, 1 / 9, 1, false));
     for (let p = 0; p < 8; p++) range('moon' + p, () => quad((p + 1) / 9, 0, (p + 2) / 9, 1, true));
     range('stars', () => {
@@ -374,6 +445,11 @@ export class Renderer implements MeshSink {
     gl.useProgram(this.sky); gl.bindVertexArray(this.skyVao);
     gl.uniform4f(this.su.uFogColor, fogCol[0], fogCol[1], fogCol[2], 1); gl.uniform4f(this.su.uFog, 0, skyEnd, skyEnd, skyEnd);
     const drawSky = (name: string, m: Mat, mode: number, col: number[]) => { const r = this.skyRanges[name]; gl.uniformMatrix4fv(this.su.uMVP, false, m); gl.uniform1i(this.su.uMode, mode); gl.uniform4f(this.su.uColor, col[0], col[1], col[2], col[3] ?? 1); gl.drawArrays(gl.TRIANGLES, r[0], r[1]); };
+    // the End's sky: its texture tiled over a box around the camera, in dark grey (SkyRenderer.renderEndSky)
+    if (f.eyeFluid === 0 && env.skybox === 'end') {
+      const t = this.repeatTexture('_env/end_sky');
+      if (t) { gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(this.su.uTex, 0); drawSky('endsky', pv, 2, [40 / 255, 40 / 255, 40 / 255, 1]); gl.disable(gl.BLEND); }
+    }
     // the overworld's sky; the Nether has none (DimensionType.skybox)
     if (f.eyeFluid === 0 && env.skybox === 'overworld') {
       const skyC = env.get('visual/sky_color', pt) as number[];
@@ -428,6 +504,8 @@ export class Renderer implements MeshSink {
     for (const v of vis) { const s = v.m.solid; if (!s) continue; gl.uniform3f(this.tu.uOffset, v.ox, -f.y, v.oz); gl.bindVertexArray(s.vao); gl.drawArrays(gl.TRIANGLES, 0, s.count); this.tris += s.count / 3; }
     this.drawDyn(f.dynSolid);
     this.drawEntities(f.dynEntity);
+    // the end portals and gateways (GlobalSettings.GameTime: the time of day of the game clock, in parts of a day)
+    this.drawPortals(f.dynEntity, proj, view, fogCol, [envStart, envEnd, rdStart, rdEnd], f.portalTime ?? 0);
     // ---- block breaking cracks (RenderType.crumbling): darkens what is behind, pulled towards the camera
     if (f.dynCrack && f.dynCrack.count) {
       gl.enable(gl.BLEND); gl.blendFunc(gl.DST_COLOR, gl.SRC_COLOR); gl.depthMask(false); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-1, -10);

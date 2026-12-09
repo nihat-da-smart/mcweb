@@ -123,6 +123,8 @@ export const SHADOW = 3;
 export const SWIRL = 4;
 /** translucent particles (SingleQuadParticle.Layer.TRANSLUCENT): blended, and like the game's particles they write depth */
 export const PARTICLE = 5;
+/** the end portal and gateway effect (RenderPipelines.END_PORTAL and END_GATEWAY: 15 and 16 layers of stars, in screen space) */
+export const END_PORTAL = 6, END_GATEWAY = 7;
 /** OverlayTexture cells: none, the red of a hurt mob, and white at u = 0..15 (a creeper about to blow) as WHITE + u */
 export const OV_NONE = 0, OV_HURT = 1, OV_WHITE = 2;
 export class EntityBatches {

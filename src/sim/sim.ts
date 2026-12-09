@@ -815,7 +815,7 @@ export class Sim {
         },
       },
       SugarCaneBlock: { tick: surviveOrBreak }, CactusBlock: { tick: surviveOrBreak }, BambooStalkBlock: { tick: surviveOrBreak }, GrowingPlantBlock: { tick: surviveOrBreak },
-      HangingMossBlock: { tick: surviveOrBreak }, BigDripleafStemBlock: { tick: surviveOrBreak }, ChorusPlantBlock: { tick: surviveOrBreak },
+      HangingMossBlock: { tick: surviveOrBreak }, BigDripleafStemBlock: { tick: surviveOrBreak }, ChorusPlantBlock: { tick: surviveOrBreak }, ChorusFlowerBlock: { tick: surviveOrBreak },
       FarmlandBlock: { tick: (s, x, y, z) => { if (!this.rules.canSurvive(s, x, y, z, this)) toDirt(s, x, y, z); } },
       PathBlock: { tick: toDirt },
       // SpongeBlock: soaks up the water around when it is placed and whenever something next to it changes
