@@ -203,21 +203,28 @@ export class Hud {
     el.style.backgroundImage = `url(${c.toDataURL()})`; el.style.width = el.style.height = css + 'px'; el.style.margin = `${-css / 2}px 0 0 ${-css / 2}px`;
   }
   /** Hud.extractRenderState. The key that toggles the interface hides everything but the closing eyes of a sleeper. */
-  /** LerpingBossEvent: the bar slides to a new value over a tenth of a second */
-  private bossFrom = 1; private bossTo = 1; private bossSet = 0;
-  /** BossHealthOverlay: the dragon's pink bar at the top of the screen, its name above it */
+  /** LerpingBossEvent: each bar slides to a new value over a tenth of a second */
+  private bossLerp = new Map<string, { from: number; to: number; set: number }>();
+  /**
+   * BossHealthOverlay: the bars at the top of the screen (the dragon's pink, a wither's purple), each with its name above it,
+   * one under another down to a third of the screen
+   */
   private bossBar(g: Gfx) {
-    const game = this.game, bar = game.endFight.bar;
-    if (!bar.visible) { this.bossFrom = this.bossTo = bar.progress; return; }
-    const now = performance.now(), cur = () => this.bossFrom + (this.bossTo - this.bossFrom) * Math.min(Math.max((now - this.bossSet) / 100, 0), 1);
-    if (bar.progress !== this.bossTo) { this.bossFrom = cur(); this.bossTo = bar.progress; this.bossSet = now; }
-    const p = Math.fround(cur()), x = Math.floor(g.width / 2) - 91, y = 12;
-    g.sprite('boss_bar/pink_background', x, y, 182, 5);
-    // Mth.lerpDiscrete
-    const width = Math.floor(p * (182 - 1)) + (p > 0 ? 1 : 0), sp = g.a.sprites['boss_bar/pink_progress'];
-    if (sp && width > 0) g.image(g.a.atlas, x, y, width, 5, sp.x, sp.y, (width * sp.w) / 182, sp.h);
-    const name = game.uiAssets.tr('entity.minecraft.ender_dragon');
-    g.text(name, Math.floor(g.width / 2) - Math.floor(g.a.textWidth(name) / 2), y - 9, 0xffffff);
+    const bars = this.game.bossBars(), now = performance.now();
+    for (const k of [...this.bossLerp.keys()]) if (!bars.some((b) => b.id === k)) this.bossLerp.delete(k);
+    let y = 12;
+    for (const bar of bars) {
+      let l = this.bossLerp.get(bar.id); if (!l) this.bossLerp.set(bar.id, (l = { from: bar.progress, to: bar.progress, set: now }));
+      const cur = () => l!.from + (l!.to - l!.from) * Math.min(Math.max((now - l!.set) / 100, 0), 1);
+      if (bar.progress !== l.to) { l.from = cur(); l.to = bar.progress; l.set = now; }
+      const p = Math.fround(cur()), x = Math.floor(g.width / 2) - 91;
+      g.sprite(`boss_bar/${bar.color}_background`, x, y, 182, 5);
+      // Mth.lerpDiscrete
+      const width = Math.floor(p * (182 - 1)) + (p > 0 ? 1 : 0), sp = g.a.sprites[`boss_bar/${bar.color}_progress`];
+      if (sp && width > 0) g.image(g.a.atlas, x, y, width, 5, sp.x, sp.y, (width * sp.w) / 182, sp.h);
+      g.text(bar.name, Math.floor(g.width / 2) - Math.floor(g.a.textWidth(bar.name) / 2), y - 9, 0xffffff);
+      y += 10 + 9; if (y >= g.height / 3) break;
+    }
   }
   /** Hud.vignetteBrightness: eases (a hundredth a tick) towards how dark it is where the camera is */
   private vignetteBrightness = 1; private vignetteMask: HTMLCanvasElement | null = null;

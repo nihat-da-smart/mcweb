@@ -519,6 +519,14 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 - spectral arrows: they trail white specks and make what they hit glow for ten seconds. Anything with the glowing
   effect shows a white outline, through walls too. Arrows that hit you stay stuck in your body (seen in the third
   person view) and fall out one by one
+- the wither: three wither skeleton skulls on a T of soul sand or soul soil (in any direction, from your hand or a
+  dispenser) build it. It swells for eleven seconds while it heals, then blows up and goes after everything alive
+  that is not undead: the middle head fires at its target every two seconds, the side heads at targets of their own
+  (and, idle too long, a blue skull that breaks even obsidian). Skulls hurt, wither you and blow up; it heals a point a
+  second, breaks out of whatever it is in when hurt, and at half health its armour shimmers and turns arrows. Its purple
+  bar darkens the world. It drops a nether star, and whatever it kills leaves a wither rose
+- night vision now lights up the world (and the fog), flickering in its last ten seconds; monsters, villagers and bats
+  make their sounds as often as in the game
 
 ## Not there yet
 

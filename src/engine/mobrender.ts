@@ -110,6 +110,8 @@ export class MobRenderer {
     if (t === 'silverfish') return ['silverfish#main', 'silverfish/silverfish'];
     if (t === 'phantom') return ['phantom#main', 'phantom/phantom'];
     if (t === 'witch') return ['witch#main', 'witch/witch'];
+    // WitherBossRenderer.getTextureLocation: while it swells, the blue texture, flickering in its last four seconds
+    if (t === 'wither') { const inv = Math.floor((m.data.invul as number | undefined) ?? 0); return ['wither#main', inv > 0 && (inv > 80 || Math.floor(inv / 5) % 2 !== 1) ? 'wither/wither_invulnerable' : 'wither/wither']; }
     if (t === 'squid' || t === 'glow_squid') return baby ? [t + '_baby#main', `squid/${t}_baby`] : [t + '#main', 'squid/' + t];
     if (t === 'cod') return ['cod#main', 'fish/cod'];
     if (t === 'wolf') { const v = m.data.variant ?? 'pale', st = m.data.tame ? '_tame' : (m as any).angry ? '_angry' : ''; return [baby ? 'wolf_baby#main' : 'wolf#main', `wolf/wolf${v === 'pale' ? '' : '_' + v}${st}${baby ? '_baby' : ''}`]; }
@@ -360,6 +362,8 @@ export class MobRenderer {
       const sc = (1 + g * 0.4) * wobble; P.scale(sc, (1 + g * 0.1) / wobble, sc);
       if (overlay === OV_NONE && Math.trunc(g0 * 10) % 2 !== 0) overlay = OV_WHITE + Math.trunc(Math.min(Math.max(g0, 0.5), 1) * 15);
     }
+    // WitherBossRenderer.scale: twice the size, shrunk by up to a quarter while it swells
+    if (m.def.type === 'wither') { const inv = (m.data.invul as number | undefined) ?? 0, sc = 2 - (inv > 0 ? ((inv - partial) / 220) * 0.5 : 0); P.scale(sc, sc, sc); }
     // PhantomRenderer.scale
     if (m.def.type === 'phantom') { const sc = 1 + 0.15 * (m.data.size ?? 0); P.scale(sc, sc, sc); P.translate(0, 1.3125, 0.1875); }
     // AbstractCubeMobRenderer.scale: the size, squashed and stretched by the squish
@@ -511,6 +515,12 @@ export class MobRenderer {
     if (m.def.type === 'stray' || m.def.type === 'bogged') part(m.def.type + '#outer', `skeleton/${m.def.type}_overlay`, 0xffffff);
     if (m.def.type === 'drowned') part(m.baby ? 'drowned_baby#outer' : 'drowned#outer', m.baby ? 'zombie/drowned_outer_layer_baby' : 'zombie/drowned_outer_layer', 0xffffff);
     if (m.def.type === 'zombie_villager' || m.def.type === 'villager') this.villagerLayers(m, m.def.type, part);
+    // WitherArmorLayer (an EnergySwirlLayer): at half health or less its armour shimmers over it
+    if (m.def.type === 'wither' && m.health <= m.maxHealth / 2 && M.has('wither#armor')) {
+      const root = M.get('wither#armor'), t = m.tickCount + partial; this.anim(root, m, partial, headYaw, headPitch);
+      s.batch = out.get('wither/wither_armor', SWIRL); s.light = lightWord(light); s.r = s.g = s.b = 128 / 255; s.a = 1; s.flat = false;
+      s.du = (Math.cos(t * 0.02) * 3) % 1; s.dv = (t * 0.01) % 1; root.render(P, s); s.du = 0; s.dv = 0;
+    }
     // CreeperPowerLayer: a creeper charged by lightning wears a swirl of light that drifts over it
     if (m.def.type === 'creeper' && m.data.powered && M.has('creeper#armor')) {
       const root = M.get('creeper#armor'), t = m.tickCount + partial; this.anim(root, m, partial, headYaw, headPitch);
@@ -574,6 +584,15 @@ export class MobRenderer {
     s.batch = out.get('shulker/spark', NO_CULL, OV_NONE); s.a = 1; root.render(P, s);
     P.scale(1.5, 1.5, 1.5);
     s.batch = out.get('shulker/spark', DECAL, OV_NONE); s.a = 0x26 / 255; root.render(P, s); s.a = 1;
+  }
+  /** WitherSkullRenderer: the skull of the wither's head (the blue one for a dangerous skull), turned with its flight, at full light */
+  drawWitherSkull(out: EntityBatches, x: number, y: number, z: number, dangerous: boolean, yRot: number, xRot: number) {
+    const M = this.models; if (!M.has('wither_skull#main')) return;
+    const P = this.pose, s = this.sink, root = M.get('wither_skull#main'), head = root.children.get('head');
+    root.resetAll(); if (head) { head.yRot = yRot * (Math.PI / 180); head.xRot = xRot * (Math.PI / 180); }
+    P.reset(); P.translate(x, y, z); P.scale(-1, -1, 1);
+    s.batch = out.get(dangerous ? 'wither/wither_invulnerable' : 'wither/wither', NO_CULL, OV_NONE); s.light = lightWord(0xff); s.r = s.g = s.b = s.a = 1; s.flat = false;
+    root.render(P, s);
   }
   /**
    * WindChargeRenderer: WindChargeModel, its core and its whirl turning opposite ways, translucent, the texture drifting

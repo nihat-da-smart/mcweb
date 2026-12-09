@@ -411,14 +411,23 @@ export class Transfer {
     if (egg) { if (g.mobs.spawnFromEgg(egg, tx, ty, tz, dir !== UP, false)) stack.count--; return 1; }
     // EquipmentDispenseItemBehavior: armour and shields go onto the player standing in front, if that slot is free
     const eq = g.itemData.get(id, 'equippable');
-    if (eq && eq.dispensable !== false && EQUIPMENT[eq.slot] !== undefined) {
-      if (g.mode === 'play' && !sv.dead && !sv.spectator && hit(g.player.box()) && !sv.inv.items[EQUIPMENT[eq.slot]]) {
-        sv.inv.items[EQUIPMENT[eq.slot]] = sv.items.copy(stack, 1); stack.count--;
-        if (eq.equip_sound) g.sounds.play(String(eq.equip_sound).replace('minecraft:', ''), 1, 1, [g.player.x, g.player.y, g.player.z]);
-        return 1;
+    const equip = (): boolean => {
+      if (!(g.mode === 'play' && !sv.dead && !sv.spectator && hit(g.player.box()) && !sv.inv.items[EQUIPMENT[eq.slot]])) return false;
+      sv.inv.items[EQUIPMENT[eq.slot]] = sv.items.copy(stack, 1); stack.count--;
+      if (eq.equip_sound) g.sounds.play(String(eq.equip_sound).replace('minecraft:', ''), 1, 1, [g.player.x, g.player.y, g.player.z]);
+      return true;
+    };
+    // the wither skeleton skull's behaviour: in front of a wither's T of soul sand it is set in place (turned the way the
+    // dispenser faces) and may finish the wither; else it is put on, or nothing happens
+    if (id === 'wither_skeleton_skull') {
+      if (g.info.flags[target] & F.AIR && ty >= g.world.minY + 2 && g.mobs.witherBase(tx, ty, tz)) {
+        const seg = dir === 2 ? 8 : dir === 3 ? 0 : dir === 4 ? 4 : dir === 5 ? 12 : 12;
+        g.sim.setBlock(tx, ty, tz, b.id('wither_skeleton_skull', { rotation: String(seg) }), 3);
+        g.mobs.witherSkullPlaced(tx, ty, tz); stack.count--; return 1;
       }
-      return null;
+      return eq && equip() ? 1 : 0;
     }
+    if (eq && eq.dispensable !== false && EQUIPMENT[eq.slot] !== undefined) return equip() ? 1 : null;
     return null;
   }
 }

@@ -998,6 +998,8 @@ export class Game {
   private namePose = new Pose();
   /** the models of glowing mobs for the outline pass */
   private glowBatches = new EntityBatches();
+  /** GameRenderer.darkenWorldAmount: how far a boss that darkens the screen (the wither) has darkened the world */
+  private darken = 0; private darkenO = 0;
   /** the villager the player trades with, and the screen of the trade (AbstractVillager.tradingPlayer) */
   tradingVillager: Merchant | null = null; private tradingScreen: Screen | null = null;
   /** Villager.startTrading (and the wandering trader's): the prices of the player's reputation and the trading screen */
@@ -1103,6 +1105,9 @@ export class Game {
     this.survival.consumeHeld();
     // SignBlock.setPlacedBy: a new sign opens for writing
     this.signs.placed(state, px, py, pz);
+    // WitherSkullBlock.setPlacedBy: the last skull of a wither's pattern builds it
+    const placedName = this.blocks.name(state);
+    if (placedName === 'wither_skeleton_skull' || placedName === 'wither_skeleton_wall_skull') this.mobs.witherSkullPlaced(px, py, pz);
     return true;
   }
   /** Entity.applyEffectsFromBlocks: every block cell the player's box reaches into hears about it (pressure plates) */
@@ -1338,6 +1343,21 @@ export class Game {
     return 1;
   }
 
+  /**
+   * BossHealthOverlay's events: the dragon's pink bar while the fight is on, and a purple bar for every wither the player is
+   * in range of (ServerBossEvent of WitherBoss, which darkens the world; its progress fills as it swells)
+   */
+  bossBars(): { id: string; name: string; color: string; progress: number; darken: boolean }[] {
+    const out: { id: string; name: string; color: string; progress: number; darken: boolean }[] = [];
+    if (this.endFight.bar.visible) out.push({ id: 'dragon', name: this.uiAssets.tr('entity.minecraft.ender_dragon'), color: 'pink', progress: this.endFight.bar.progress, darken: false });
+    const p = this.player;
+    for (const m of this.mobs?.list ?? []) {
+      if (m.def.type !== 'wither' || m.removed || (m.x - p.x) ** 2 + (m.z - p.z) ** 2 > 160 * 160) continue;
+      const inv = (m.data.invul as number | undefined) ?? 0, name = (m.data.customName as string | undefined) ?? this.uiAssets.tr('entity.minecraft.wither');
+      out.push({ id: 'wither' + m.id, name, color: 'purple', progress: inv > 0 ? 1 - inv / 220 : Math.max(m.health, 0) / m.maxHealth, darken: true });
+    }
+    return out;
+  }
   // ---------------- loop
   /** the biome the camera is in (getNoiseBiomeAtPosition), for the attributes that are not blended between biomes */
   cameraBiome(): number { const p = this.player; return this.world.biomeQuart(Math.floor(p.x) >> 2, Math.floor(p.y + p.eyeHeight) >> 2, Math.floor(p.z) >> 2); }
@@ -1436,6 +1456,9 @@ export class Game {
     this.sleep.tick();
     if (this.overlayTime > 0) this.overlayTime--;
     this.hud.tickVignette();
+    // GameRenderer.tick: a boss bar that darkens the screen brings the darkness on over a second, it lifts over four
+    this.darkenO = this.darken;
+    if (this.bossBars().some((b) => b.darken)) this.darken = Math.min(this.darken + 0.05, 1); else if (this.darken > 0) this.darken = Math.max(this.darken - 0.0125, 0);
     // LocalPlayer.handlePortalTransitionEffect and Entity.handlePortal: the swirl, and the trip once it has been long enough
     this.portals.tick();
     // the dead and the sleeping do not move
@@ -1561,7 +1584,10 @@ export class Game {
         }
       }
       this.camera = { x: cx, y: cy, z: cz };
-      frame = { x: cx, y: cy, z: cz, yaw, pitch, fov: this.options.fov * fm * fluidFov, partial: a, eyeFluid, spectator: this.survival.spectator, waterVision: p.waterVision(), outline, underHorizon: cy - 63 < 0 && eyeFluid === 0, roll: worldRoll, minY: w.minY };
+      // GameRenderer.getNightVisionScale: full, flickering in its last ten seconds (conduit power gives the water vision instead)
+      const nv = this.survival.effects.list.get('night_vision');
+      const nightVision = nv && !this.survival.effects.has('darkness') ? (nv.dur === -1 || nv.dur > 200 ? 1 : 0.7 + Math.sin((nv.dur - a) * Math.PI * 0.2) * 0.3) : this.survival.effects.has('conduit_power') ? p.waterVision() : 0;
+      frame = { x: cx, y: cy, z: cz, yaw, pitch, fov: this.options.fov * fm * fluidFov, partial: a, eyeFluid, spectator: this.survival.spectator, waterVision: p.waterVision(), outline, underHorizon: cy - 63 < 0 && eyeFluid === 0, roll: worldRoll, minY: w.minY, nightVision, darken: this.darkenO + (this.darken - this.darkenO) * a };
       // GameRenderer.renderItemInHand: only in first person, not while asleep, not for spectators, not with the interface hidden
       // (and ItemInHandRenderer: nothing in the hands shows while looking through a spyglass); the item activation of a
       // totem shows whenever the interface does (ScreenEffectRenderer)
@@ -1686,6 +1712,7 @@ export class Game {
         if (b.tickCount < 2 && (x - frame.x) ** 2 + (y - frame.y) ** 2 + (z - frame.z) ** 2 < 12.25) continue;
         if (b.dragon) { if (hasModels) this.dragonRenderer.drawFireball(this.special.batches, x - frame.x, y - frame.y, z - frame.z, frame.yaw, frame.pitch, w.getLight(Math.floor(x), Math.floor(y), Math.floor(z))); continue; }
         if (b.wind) { if (hasModels) this.mobRenderer.drawWindCharge(this.special.batches, x - frame.x, y - frame.y, z - frame.z, b.tickCount + pt, w.getLight(Math.floor(x), Math.floor(y), Math.floor(z))); continue; }
+        if (b.skull) { const k = b.skull; if (hasModels) this.mobRenderer.drawWitherSkull(this.special.batches, x - frame.x, y - frame.y, z - frame.z, k.dangerous, k.yRotO + (k.yRot - k.yRotO) * pt, k.xRotO + (k.xRot - k.xRotO) * pt); continue; }
         this.hand.emitThrown(this.effects.solid, 'fire_charge', x - frame.x, y - frame.y, z - frame.z, frame.yaw, frame.pitch, 0xff, -1, b.small ? 0.75 : 3);
       }
       // item frames with what they hold

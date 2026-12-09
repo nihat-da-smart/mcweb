@@ -234,15 +234,19 @@ export class Env {
     if (def.type === 'angle') { let d = ((b as number) - (a as number)) % 360; if (d >= 180) d -= 360; if (d < -180) d += 360; return Math.abs(d) >= 90 ? b : fr((a as number) + partial * d); }
     return lerpVal(def, partial, a, b);
   }
-  /** fills a 16x16 RGBA lightmap (lightmap.fsh) */
-  lightmap(out: Uint8Array, partial: number, gamma = 0.5) {
+  /**
+   * fills a 16x16 RGBA lightmap (lightmap.fsh): `nightVision` lifts the ambient light to the night vision colour, `darken`
+   * (BossOverlayWorldDarkeningFactor) tints everything towards a dim red
+   */
+  lightmap(out: Uint8Array, partial: number, gamma = 0.5, nightVision = 0, darken = 0) {
     const skyFactor = this.get('visual/sky_light_factor', partial) as number, blockFactor = this.flicker + 1.4;
-    const tint = this.get('visual/block_light_tint', partial) as Vec, skyCol = this.get('visual/sky_light_color', partial) as Vec, amb = this.get('visual/ambient_light_color', partial) as Vec;
+    const tint = this.get('visual/block_light_tint', partial) as Vec, skyCol = this.get('visual/sky_light_color', partial) as Vec, amb0 = this.get('visual/ambient_light_color', partial) as Vec;
+    const nv = this.get('visual/night_vision_color', partial) as Vec, amb = [0, 1, 2].map((i) => Math.max(amb0[i], nv[i] * nightVision)), dk = [0.7, 0.6, 0.6];
     const bright = (l: number) => l / (4 - 3 * l);
     for (let sy = 0; sy < 16; sy++) for (let bx = 0; bx < 16; bx++) {
       const bl = bx / 15, sl = sy / 15, bb = bright(bl) * blockFactor, sb = bright(sl) * skyFactor, par = (2 * bl - 1) * (2 * bl - 1) * 0.9;
       const c = [0, 0, 0];
-      for (let i = 0; i < 3; i++) { let v = amb[i] + skyCol[i] * sb + (tint[i] + (1 - tint[i]) * par) * bb; c[i] = Math.min(Math.max(v, 0), 1); }
+      for (let i = 0; i < 3; i++) { let v = amb[i] + skyCol[i] * sb + (tint[i] + (1 - tint[i]) * par) * bb; v = v + darken * (v * dk[i] - v); c[i] = Math.min(Math.max(v, 0), 1); }
       const mx = Math.max(c[0], c[1], c[2]), inv = 1 - mx, scaled = 1 - inv * inv * inv * inv;
       const o = (sy * 16 + bx) * 4;
       for (let i = 0; i < 3; i++) { const ng = mx > 0 ? c[i] * (scaled / mx) : 0; out[o + i] = Math.round((c[i] + (ng - c[i]) * gamma) * 255); }

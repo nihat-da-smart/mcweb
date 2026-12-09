@@ -84,7 +84,14 @@ export interface MobWorld extends PathLevel {
   inTag(item: string | null, tag: string): boolean;
   /** drops of an entity loot table */
   loot(table: string, mob: Mob): ItemStack[];
-  spawnItem(x: number, y: number, z: number, stack: ItemStack): void;
+  /** `lasting`: ItemEntity.setExtendedLifetime (a nether star: ten minutes before it is gone) */
+  spawnItem(x: number, y: number, z: number, stack: ItemStack, lasting?: boolean): void;
+  /** WitherSkull: from a point towards a direction; a blue one is dangerous */
+  witherSkull?(owner: Mob, x: number, y: number, z: number, dx: number, dy: number, dz: number, dangerous: boolean): void;
+  /** a sound heard everywhere at full volume (Level.globalLevelEvent) */
+  globalSound?(name: string): void;
+  /** LivingEntity.createWitherRose: what a wither kills leaves a wither rose where it died (placed, or dropped) */
+  witherRose?(x: number, y: number, z: number): void;
   /** experience orbs at a spot (ExperienceOrb.award), or one orb of that value (breeding) */
   giveXp(amount: number, x: number, y: number, z: number, single?: boolean): void;
   particle(kind: string, x: number, y: number, z: number, vx: number, vy: number, vz: number, rgb?: number[], power?: number): void;
@@ -670,6 +677,7 @@ export class Mob implements PathMob, Target {
   protected die() {
     const w = this.world;
     this.useTicks = -1;
+    if ((this.killer as Mob | null)?.def?.type === 'wither') w.witherRose?.(this.x, this.y, this.z);
     // baby animals leave nothing behind, monsters always do (Monster.shouldDropLoot / shouldDropExperience)
     if (!this.baby || this.def.monster) {
       for (const s of w.loot('entities/' + this.def.type, this)) w.spawnItem(this.x, this.y, this.z, s);
@@ -755,7 +763,7 @@ export class Mob implements PathMob, Target {
       }
     }
     // Mob.baseTick: ambient sound
-    if (this.alive && this.rnd.int(1000) < this.ambientSoundTime++) { this.ambientSoundTime = -(this.def.ambientInterval ?? 120); this.playSound(this.soundOf('ambient')); }
+    if (this.alive && this.rnd.int(1000) < this.ambientSoundTime++) { this.ambientSoundTime = -this.ambientInterval(); this.playSound(this.soundOf('ambient')); }
     this.aiStep();
     // LivingEntity.tick: the body follows the movement (Mob.tickHeadTurn)
     this.bodyCtl.tick();
@@ -766,6 +774,11 @@ export class Mob implements PathMob, Target {
     if (this.alive) { const target = Math.min(Math.hypot(this.x - this.ox, this.omniAir() ? this.y - this.oy : 0, this.z - this.oz) * 4, 1); this.walkSpeed += (target - this.walkSpeed) * 0.4; this.walkPos += this.walkSpeed; }
     else { this.walkSpeed = this.walkSpeedO = 0; }
   }
+  /**
+   * Mob.getAmbientSoundInterval: four seconds (monsters, villagers, bats), six for animals, golems and water creatures
+   * (Animal, AbstractGolem, WaterAnimal), or the kind's own
+   */
+  ambientInterval(): number { const t = this.def.type; return this.def.ambientInterval ?? (this.def.monster || this.category === 'ambient' || t === 'villager' || t === 'wandering_trader' ? 80 : 120); }
   /** the MobCategory: the default is monster or creature */
   get category(): string { return this.def.category ?? (this.def.monster ? 'monster' : 'creature'); }
   /** Mob.removeWhenFarAway and persistence: animals stay, so does a mob that was named or picked something up */

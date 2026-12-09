@@ -9,6 +9,7 @@ import { enderDragon } from './dragon';
 import { shulker, type ShulkerHooks } from './shulker';
 import { phantom } from './phantom';
 import { witch } from './witch';
+import { wither } from './wither';
 import { aquatic } from './aquatic';
 import { rabbit } from './rabbit';
 import { wolf } from './wolf';
@@ -80,7 +81,7 @@ export interface SpeciesHooks {
 }
 export function species(h: SpeciesHooks): Record<string, MobDef> {
   const base = baseSpecies(h);
-  const all: Record<string, MobDef> = { ...base, ...villagers(), ...golems(), ...monsters(base), enderman: enderman(h.enderman), slime: slime(h.slime), bat: bat(), silverfish: silverfish(h.silverfish), phantom: phantom(), ender_dragon: enderDragon(), shulker: shulker(h.shulker), witch: witch(), ...aquatic(), ...equines(), ...felines(), rabbit: rabbit(), wolf: wolf(h.biomeHas), polar_bear: polarBear(), fox: fox(h.biomeHas), parrot: parrot() };
+  const all: Record<string, MobDef> = { ...base, ...villagers(), ...golems(), ...monsters(base), enderman: enderman(h.enderman), slime: slime(h.slime), bat: bat(), silverfish: silverfish(h.silverfish), phantom: phantom(), ender_dragon: enderDragon(), shulker: shulker(h.shulker), witch: witch(), wither: wither(), ...aquatic(), ...equines(), ...felines(), rabbit: rabbit(), wolf: wolf(h.biomeHas), polar_bear: polarBear(), fox: fox(h.biomeHas), parrot: parrot() };
   Object.assign(all, traders());
   Object.assign(all, netherMobs(base, all.slime, h.nether));
   Object.assign(all, piglinMobs(h.piglins));

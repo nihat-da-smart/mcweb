@@ -145,7 +145,7 @@ export interface Frame {
   /** the end portal's stars over the whole picture (the screen in front asks for them) */
   portalScreen?: boolean;
   /** 0 air, 1 water, 2 lava */
-  eyeFluid: number; waterVision: number; /** the camera is a spectator's */ spectator?: boolean; outline: number[][] | null; underHorizon: boolean; roll?: Mat | null;
+  eyeFluid: number; waterVision: number; /** GameRenderer.getNightVisionScale (0 without night vision) and getDarkenWorldAmount (a boss that darkens the world) */ nightVision?: number; darken?: number; /** the camera is a spectator's */ spectator?: boolean; outline: number[][] | null; underHorizon: boolean; roll?: Mat | null;
   /** the lowest y of the dimension (the void darkens the view below it) */
   minY?: number;
   /** game time in ticks (clouds drift with it) */
@@ -506,7 +506,12 @@ export class Renderer implements MeshSink {
     // void darkness
     const voidRange = 32, dark = Math.min(Math.max((voidRange + (f.minY ?? -64) - f.y) / voidRange, 0), 1);
     if (dark > 0 && f.eyeFluid !== 2 && f.eyeFluid !== 3) { const b = (1 - dark) * (1 - dark); fogCol = fogCol.map((c) => c * b); }
-    if (f.eyeFluid === 1 && fogCol[0] !== 0 && fogCol[1] !== 0 && fogCol[2] !== 0) { const t = 1 / Math.max(fogCol[0], fogCol[1], fogCol[2]); fogCol = fogCol.map((c) => c + f.waterVision * (c * t - c)); }
+    // FogRenderer.computeFogColor: a boss that darkens the world tints the fog, then the fog is brightened towards its brightest
+    // colour by the water vision (in water) or by night vision
+    const darken = f.darken ?? 0;
+    if (darken > 0) fogCol = [fogCol[0] + darken * (fogCol[0] * 0.7 - fogCol[0]), fogCol[1] + darken * (fogCol[1] * 0.6 - fogCol[1]), fogCol[2] + darken * (fogCol[2] * 0.6 - fogCol[2])];
+    const brighten = f.eyeFluid === 1 ? f.waterVision : f.nightVision ?? 0;
+    if (brighten > 0 && fogCol[0] !== 0 && fogCol[1] !== 0 && fogCol[2] !== 0) { const t = 1 / Math.max(fogCol[0], fogCol[1], fogCol[2]); fogCol = fogCol.map((c) => c + brighten * (c * t - c)); }
     const span = Math.min(Math.max(rdBlocks / 10, 4), 64), rdStart = rdBlocks - span, rdEnd = rdBlocks;
 
     gl.clearColor(fogCol[0], fogCol[1], fogCol[2], 1);
@@ -558,7 +563,7 @@ export class Renderer implements MeshSink {
     }
 
     // ---- terrain
-    env.lightmap(this.lightData, pt, this.gamma);
+    env.lightmap(this.lightData, pt, this.gamma, f.nightVision ?? 0, darken);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.lightTex);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 16, 16, gl.RGBA, gl.UNSIGNED_BYTE, this.lightData);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.atlas.tex);

@@ -279,7 +279,7 @@ class ShulkerPeekGoal extends Goal {
 export function shulker(h: ShulkerHooks): MobDef {
   return {
     type: 'shulker', width: 1, height: 1, eye: 0.5, babyWidth: 1, babyHeight: 1, babyEye: 0.5, maxHealth: 30, speed: 0.25, food: '', xp: 5,
-    category: 'monster', ageable: false, fallImmune: true, shadow: 0, ambientInterval: 80,
+    category: 'monster', ageable: false, fallImmune: true, shadow: 0, ambientInterval: 120,
     sounds: { ambient: 'entity.shulker.ambient', hurt: 'entity.shulker.hurt', death: 'entity.shulker.death', step: '' },
     // a closed one sounds different when hit, and keeps quiet
     sound: (m, kind) => kind === 'ambient' ? ((m as Shulker).closed ? undefined : 'entity.shulker.ambient') : kind === 'hurt' ? ((m as Shulker).closed ? 'entity.shulker.hurt_closed' : 'entity.shulker.hurt') : 'entity.shulker.death',

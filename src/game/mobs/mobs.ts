@@ -54,6 +54,8 @@ export interface Blast {
   fire?: boolean;
   /** Explosion.getIndirectSourceEntity: who is behind it (the creeper itself, whoever lit the fuse) */
   owner?: Target | null;
+  /** WitherSkull.getBlockExplosionResistance of a blue skull: no block resists more than this, but what a wither cannot break */
+  maxResistance?: number;
 }
 export class Mobs {
   list: Mob[] = []; defs: Record<string, MobDef>; world: MobWorld;
@@ -84,7 +86,10 @@ export class Mobs {
       sound: (name, x, y, z, volume, pitch) => { if (name) g.sounds.play(name, volume, pitch, [x, y, z]); },
       inTag: (item, tag) => !!item && sv().items.inTag(item, tag),
       loot: (table, mob) => sv().loot.table(table, { state: 0, x: Math.floor(mob.x), y: Math.floor(mob.y), z: Math.floor(mob.z), tool: sv().inv.held, entity: true, byPlayer: mob.killedByPlayer, attacker: mob.killer?.isPlayer ? (id) => sv().ench.level(sv().inv.held, id) : undefined, killer: mob.killer ? (mob.killer.isPlayer ? 'player' : (mob.killer as Mob).def.type) : null, mob: { type: mob.def.type, onFire: mob.fireTicks > 0, baby: mob.baby, sheared: !!mob.data.sheared, size: mob.data.size, components: self.components(mob) } }),
-      spawnItem: (x, y, z, stack) => { sv().entities.spawn(x, y, z, stack); },
+      spawnItem: (x, y, z, stack, lasting) => { const e = sv().entities.spawn(x, y, z, stack); if (lasting) e.age = -6000; },
+      witherSkull: (owner, x, y, z, dx, dy, dz, dangerous) => { g.projectiles.shootWitherSkull(owner, x, y, z, dx, dy, dz, dangerous); },
+      globalSound: (name) => g.sounds.play(name, 1, 1),
+      witherRose: (x, y, z) => this.witherRose(x, y, z),
       giveXp: (n, x, y, z, single) => { if (single) sv().orbs.spawn(x, y, z, n); else sv().orbs.award(x, y, z, n); },
       particle: (kind, x, y, z, vx, vy, vz, rgb, power) => g.effects.spawn(kind, x, y, z, vx, vy, vz, rgb, power),
       itemCrumb: (id, x, y, z) => g.effects.item(id, x, y, z, 0, 0, 0, 1),
@@ -522,6 +527,61 @@ export class Mobs {
       return;
     }
   }
+  /**
+   * LivingEntity.createWitherRose: where mobs may change the world, a wither rose takes the spot (if it is air and the rose
+   * can stand there), else one drops
+   */
+  witherRose(x: number, y: number, z: number) {
+    const g = this.game, w = g.world, bx = Math.floor(x), by = Math.floor(y), bz = Math.floor(z), rose = g.blocks.id('wither_rose');
+    if (g.rules.mobGriefing !== false && g.info.flags[w.getState(bx, by, bz)] & F.AIR && g.sim.rules.canSurvive(rose, bx, by, bz, g.sim)) { g.sim.setBlock(bx, by, bz, rose, 3); return; }
+    g.survival.entities.spawn(x, y, z, { id: 'wither_rose', count: 1 });
+  }
+  /**
+   * WitherSkullBlock.checkSpawn: a wither skeleton skull placed to finish a T of soul sand or soul soil (in any direction)
+   * topped by three skulls, with nothing under the arms, builds a wither: the blocks break away and it appears where the
+   * stem ends, swelling (not where the world is peaceful)
+   */
+  /** WitherSkullBlock.canSpawnMob (getOrCreateWitherBase): a T of soul sand or soul soil with a free top row through this spot */
+  witherBase(x: number, y: number, z: number): boolean {
+    const g = this.game, w = g.world, b = g.blocks, D: [number, number, number][] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+    const base = (p: number[]) => (g.worldgen.blockTags['minecraft:wither_summon_base_blocks'] ?? ['minecraft:soul_sand', 'minecraft:soul_soil']).includes('minecraft:' + b.name(w.getState(p[0], p[1], p[2])));
+    const air = (p: number[]) => (g.info.flags[w.getState(p[0], p[1], p[2])] & F.AIR) !== 0;
+    const add = (p: number[], d: number[], k: number) => [p[0] + d[0] * k, p[1] + d[1] * k, p[2] + d[2] * k];
+    for (const up of D) for (const right of D) {
+      if (right[0] * up[0] + right[1] * up[1] + right[2] * up[2] !== 0) continue;
+      for (const c of [-1, 0, 1]) {
+        const top = add([x, y, z], right, -c), mid = add(top, up, -1), foot = add(top, up, -2);
+        if ([add(mid, right, -1), mid, add(mid, right, 1), foot].every(base) && [add(foot, right, -1), add(foot, right, 1)].every(air)) return true;
+      }
+    }
+    return false;
+  }
+  witherSkullPlaced(x: number, y: number, z: number): boolean {
+    const g = this.game, w = g.world, b = g.blocks, D: [number, number, number][] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+    const name = (p: number[]) => b.name(w.getState(p[0], p[1], p[2]));
+    const skull = (p: number[]) => { const n = name(p); return n === 'wither_skeleton_skull' || n === 'wither_skeleton_wall_skull'; };
+    const base = (p: number[]) => (g.worldgen.blockTags['minecraft:wither_summon_base_blocks'] ?? ['minecraft:soul_sand', 'minecraft:soul_soil']).includes('minecraft:' + name(p));
+    const air = (p: number[]) => (g.info.flags[w.getState(p[0], p[1], p[2])] & F.AIR) !== 0;
+    const add = (p: number[], d: number[], k: number) => [p[0] + d[0] * k, p[1] + d[1] * k, p[2] + d[2] * k];
+    if (!skull([x, y, z]) || y < w.minY) return false;
+    for (const up of D) for (const right of D) {
+      if (right[0] * up[0] + right[1] * up[1] + right[2] * up[2] !== 0) continue;
+      for (const c of [-1, 0, 1]) {
+        const top = add([x, y, z], right, -c), mid = add(top, up, -1), foot = add(top, up, -2);
+        const skulls = [add(top, right, -1), top, add(top, right, 1)], blocks = [add(mid, right, -1), mid, add(mid, right, 1), foot], gaps = [add(foot, right, -1), add(foot, right, 1)];
+        if (!skulls.every(skull) || !blocks.every(base) || !gaps.every(air)) continue;
+        // CarvedPumpkinBlock.clearPatternBlocks: each breaks with its particles
+        for (const p of [...skulls, ...blocks]) { const st = w.getState(p[0], p[1], p[2]); g.sim.setBlock(p[0], p[1], p[2], 0, 2); g.sim.event(2001, p[0], p[1], p[2], st); }
+        // facing along x (BlockPattern's forwards: the direction across the T) gives a yaw of 0, along z one of 90
+        const fwd = [up[1] * right[2] - up[2] * right[1], up[2] * right[0] - up[0] * right[2], up[0] * right[1] - up[1] * right[0]], yaw = fwd[0] !== 0 ? 0 : 90;
+        const m = this.spawn('wither', foot[0] + 0.5, foot[1] + 0.55, foot[2] + 0.5, false, yaw) as (Mob & { makeInvulnerable(): void }) | null;
+        if (m) { m.yBodyRot = m.yBodyRotO = yaw; m.makeInvulnerable(); }
+        for (const p of [...skulls, ...blocks]) g.sim.updateNeighborsAt(p[0], p[1], p[2], b.stateBlock[0]);
+        return true;
+      }
+    }
+    return false;
+  }
   /** the kinds of mob that exist here (what /summon and entity selectors accept) */
   types(): string[] { return Object.keys(this.defs); }
   /** the biome at a block, without its namespace */
@@ -905,6 +965,7 @@ export class Mobs {
   explode(o: Blast) {
     const g = this.game, w = g.world, info = g.info, b = g.blocks, sv = g.survival, sim = g.sim, cx = o.x, cy = o.y, cz = o.z, radius = o.radius;
     const barrier = b.has('barrier') ? b.id('barrier') : -1, bedrock = b.has('bedrock') ? b.id('bedrock') : -1, wind = o.wind;
+    const immune = g.worldgen.blockTags['minecraft:wither_immune'] ?? [], witherImmune = (s: number) => immune.includes('minecraft:' + b.name(s));
     // calculateExplodedPositions: 1352 rays from the centre lose power in every block they cross
     const blown = new Map<string, number[]>(), touched = new Set<number>();
     for (let xx = 0; xx < 16; xx++) for (let yy = 0; yy < 16; yy++) for (let zz = 0; zz < 16; zz++) {
@@ -917,7 +978,11 @@ export class Mobs {
         if (by < w.minY || by >= w.buildTop) break;
         const s = w.getState(bx, by, bz), air = (info.flags[s] & F.AIR) !== 0, fluid = (info.fluid[s] & 3) !== 0;
         if (o.wind && (s === barrier || s === bedrock)) power -= (3600000 + 0.3) * 0.3;
-        else if (!air || fluid) power -= (Math.max(info.blockData.get(b.name(s))?.resistance ?? 0, fluid ? 100 : 0) + 0.3) * 0.3;
+        else if (!air || fluid) {
+          let res = Math.max(info.blockData.get(b.name(s))?.resistance ?? 0, fluid ? 100 : 0);
+          if (o.maxResistance !== undefined && !air && !witherImmune(s)) res = Math.min(res, o.maxResistance);
+          power -= (res + 0.3) * 0.3;
+        }
         if (power > 0) { touched.add((bx - Math.floor(cx) + 64) | ((by - Math.floor(cy) + 64) << 8) | ((bz - Math.floor(cz) + 64) << 16)); if (!air) blown.set(bx + ',' + by + ',' + bz, [bx, by, bz]); }
         xp += xd * 0.3; yp += yd * 0.3; zp += zd * 0.3; power -= 0.22500001;
       }

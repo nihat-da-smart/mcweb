@@ -551,3 +551,16 @@ export function shulker(root: ModelPart, c: AnimCtx) {
   if (lid) { lid.x = 0; lid.y = 16 + s * 8 + extra; lid.z = 0; lid.yRot = peek > 0.3 ? q * q * q * q * Math.PI * 0.125 : 0; }
   if (head) { head.xRot = m.xRot * RAD; head.yRot = (m.yHeadRot - 180 - m.yBodyRot) * RAD; }
 }
+/**
+ * WitherBossModel.setupAnim: the side heads turned towards their own targets (relative to the body), the middle one with the
+ * look, the ribcage and the tail swaying
+ */
+export function wither(root: ModelPart, c: AnimCtx) {
+  const m = c.m as Mob & { yRotHeads: number[]; xRotHeads: number[] }, body = m.yBodyRotO + (((((m.yBodyRot - m.yBodyRotO) % 360) + 540) % 360) - 180) * c.partial;
+  const side = (n: string, i: number) => { const h = kid(root, n); if (h) { h.yRot = (m.yRotHeads[i] - body) * RAD; h.xRot = m.xRotHeads[i] * RAD; } };
+  side('right_head', 0); side('left_head', 1);
+  const anim = Math.cos(c.age * 0.1), rib = kid(root, 'ribcage'), tail = kid(root, 'tail'), head = kid(root, 'center_head');
+  if (rib) rib.xRot = (0.065 + 0.05 * anim) * Math.PI;
+  if (tail && rib) { tail.x = -2; tail.y = 6.9 + Math.cos(rib.xRot) * 10; tail.z = -0.5 + Math.sin(rib.xRot) * 10; tail.xRot = (0.265 + 0.1 * anim) * Math.PI; }
+  if (head) { head.yRot = c.headYaw * RAD; head.xRot = c.headPitch * RAD; }
+}
