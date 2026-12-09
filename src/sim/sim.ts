@@ -159,6 +159,22 @@ export class Sim {
     if (ctx.offhand && !this.info.isA(this.blocks.name(s), 'AbstractCandleBlock')) return 0;
     return h ? h(s, x, y, z, ctx) : 0;
   }
+  /**
+   * BlockBehaviour.onExplosionHit with Explosion.BlockInteraction.TRIGGER_BLOCK (a gust of wind): a button is pressed, a
+   * lever pulled, a door, trapdoor or fence gate that a hand could work and no signal holds is swung, a bell rings along its
+   * facing and a lit candle goes out
+   */
+  triggerBlock(x: number, y: number, z: number) {
+    const s = this.get(x, y, z), b = this.blocks, name = b.name(s), isA = (c: string) => this.info.isA(name, c), on = (p: string) => b.get(s, p) === 'true';
+    const DIR: Record<string, number> = { north: 2, south: 3, west: 4, east: 5 }, facing = DIR[b.get(s, 'facing') ?? 'north'] ?? 2;
+    const use = () => { const h = this.useH[this.sb[s]]; if (h) h(s, x, y, z, { facing, emptyHand: true }); };
+    if (isA('ButtonBlock')) { if (!on('powered')) use(); }
+    else if (isA('LeverBlock')) use();
+    else if (isA('DoorBlock')) { if (b.get(s, 'half') === 'lower' && !on('powered')) use(); }
+    else if (isA('TrapDoorBlock') || isA('FenceGateBlock')) { if (!on('powered')) use(); }
+    else if (isA('BellBlock')) { this.event(EV_BELL, x, y, z, facing); this.sound('block.bell.use', x, y, z, 2, 1); }
+    else if (isA('AbstractCandleBlock') && on('lit')) { this.setBlock(x, y, z, b.with(s, 'lit', 'false'), 11); this.sound('block.candle.extinguish', x, y, z); }
+  }
   /** falling blocks in flight (rendered by the engine at their interpolated position) */
   entities: FallingEntity[] = [];
   private subTick = 0;

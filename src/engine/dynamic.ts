@@ -55,7 +55,7 @@ interface Sprite {
 export class Effects {
   solid = new DynBatch(); trans = new DynBatch(); /** the destroy stage overlay, blended over the block */ crack = new DynBatch();
   private particles: Particle[] = [];
-  private sprites: Sprite[] = []; private emitters: { x: number; y: number; z: number; age: number }[] = [];
+  private sprites: Sprite[] = []; private emitters: { x: number; y: number; z: number; age: number; /** GustSeedParticle: scale, lifetime, ticks between */ gust?: number[] }[] = [];
   /** particle type -> sprite names (assets/minecraft/particles), filled in when the client assets are there */
   particleDefs: Record<string, string[]> = {};
   /** explosions of this tick waiting for their debris (ClientExplosionTracker) */
@@ -96,6 +96,26 @@ export class Effects {
         this.addTerrain(x + rx * wx + shape[i], y + ry * wy + shape[i + 1], z + rz * wz + shape[i + 2], rx - 0.5, ry - 0.5, rz - 0.5, tex, color, trans);
       }
     }
+  }
+  /**
+   * ParticleUtils.spawnSmashAttackParticles (level event 2013, a mace's smash): dust pillars of the block under the victim,
+   * a third of them rising from its middle and two thirds in a ring three and a half blocks out (TerrainParticle.DustPillarProvider)
+   */
+  smashDust(x: number, y: number, z: number, state: number, count: number) {
+    const tex = this.particleSprite(state); if (tex < 0) return;
+    let r = 0.6, g = 0.6, b = 0.6;
+    if (this.blocks.name(state) !== 'grass_block') { const col = this.tints.color(state, 0, x, y, z, this.biomeAt); if (col >= 0) { r *= ((col >> 16) & 255) / 255; g *= ((col >> 8) & 255) / 255; b *= (col & 255) / 255; } }
+    const color = pack(r, g, b, 1), trans = this.models.assets.atlas.alpha[tex] === 2, R = Math.random;
+    const gauss = () => { let u = 0; while (u === 0) u = R(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * R()); };
+    const cx = x + 0.5, cy = y + 1, cz = z + 0.5;
+    const pillar = (px: number, pz: number, spread: number) => {
+      const ya = gauss() * spread; gauss(); gauss();
+      this.addTerrain(px, cy, pz, 0, 0, 0, tex, color, trans);
+      const p = this.particles[this.particles.length - 1]; if (!p) return;
+      p.vx = gauss() / 30; p.vy = ya + gauss() / 2; p.vz = gauss() / 30; p.life = Math.floor(R() * 20) + 20;
+    };
+    for (let i = 0; i < count / 3; i++) pillar(cx + gauss() / 2, cz + gauss() / 2, Math.fround(0.2));
+    for (let i = 0; i < count / 1.5; i++) pillar(cx + 3.5 * Math.cos(i) + gauss() / 2, cz + 3.5 * Math.sin(i) + gauss() / 2, Math.fround(0.05));
   }
   /** ClientLevel.addBreakingBlockEffects: one small chip from the face of a block that is being dug */
   hitBlock(x: number, y: number, z: number, face: number, state: number) {
@@ -165,6 +185,8 @@ export class Effects {
   /** ClientLevel.addParticle for the sprite particles (the providers of ParticleResources) */
   spawn(kind: string, x: number, y: number, z: number, xa = 0, ya = 0, za = 0, rgb?: number[], power = 1) {
     if (kind === 'explosion_emitter') { this.emitters.push({ x, y, z, age: 0 }); return; }
+    // GustSeedParticle.Provider: the large gust of three blocks for seven ticks, the small one of a block every third tick
+    if (kind === 'gust_emitter_large' || kind === 'gust_emitter_small') { this.emitters.push({ x, y, z, age: 0, gust: kind === 'gust_emitter_large' ? [3, 7, 0] : [1, 3, 2] }); return; }
     const frames = this.particleDefs[kind]; if (!frames || !frames.length || this.sprites.length > 8192) return;
     const R = Math.random;
     // Particle(level, x, y, z): a short life, and SingleQuadParticle's size
@@ -218,6 +240,10 @@ export class Effects {
       case 'bubble': { // BubbleParticle: rises through water and is gone when it leaves it
         p.size *= R() * 0.6 + 0.2; p.vx = xa * 0.2 + (R() * 2 - 1) * 0.02; p.vy = ya * 0.2 + (R() * 2 - 1) * 0.02; p.vz = za * 0.2 + (R() * 2 - 1) * 0.02;
         p.life = Math.trunc(8.0 / (R() * 0.8 + 0.2)); p.gravity = -0.05; p.friction = 0.85;
+        break;
+      }
+      case 'gust': case 'small_gust': { // GustParticle (SmallProvider: scaled to 0.15): a whirl of wind, at full light, by age
+        p.life = 12 + Math.floor(R() * 4); p.size = kind === 'small_gust' ? 0.15 : 1; p.lit = 1; p.still = true; byAge();
         break;
       }
       case 'explosion': { // HugeExplosionParticle: xa is how far the emitter is through its life
@@ -421,7 +447,7 @@ export class Effects {
     }
     // SnowflakeParticle.tick: slower every tick, down more than across
     if (k === 'snowflake') { p.vx *= 0.95; p.vy *= 0.9; p.vz *= 0.95; }
-    if (k === 'snowflake' || k === 'poof' || k === 'spit' || k === 'smoke' || k === 'large_smoke' || k === 'ash' || k === 'white_ash' || k === 'cloud' || k === 'explosion' || k === 'dust' || k === 'sweep_attack' || k === 'entity_effect' || k === 'effect' || k === 'instant_effect' || k === 'witch' || k === 'squid_ink' || k === 'glow_squid_ink' || k === 'glow' || k === 'dragon_breath') p.tex = p.frames[Math.trunc((p.age * (p.frames.length - 1)) / p.life)] ?? p.frames[p.frames.length - 1];
+    if (k === 'snowflake' || k === 'poof' || k === 'spit' || k === 'smoke' || k === 'large_smoke' || k === 'ash' || k === 'white_ash' || k === 'cloud' || k === 'explosion' || k === 'gust' || k === 'small_gust' || k === 'dust' || k === 'sweep_attack' || k === 'entity_effect' || k === 'effect' || k === 'instant_effect' || k === 'witch' || k === 'squid_ink' || k === 'glow_squid_ink' || k === 'glow' || k === 'dragon_breath') p.tex = p.frames[Math.trunc((p.age * (p.frames.length - 1)) / p.life)] ?? p.frames[p.frames.length - 1];
     else if (k === 'crit' || k === 'enchanted_hit' || k === 'damage_indicator') { p.g *= 0.96; p.b *= 0.9; }
     else if (k === 'lava' && Math.random() > p.age / p.life) this.spawn('smoke', p.x, p.y, p.z, p.vx, p.vy, p.vz);
     return true;
@@ -513,6 +539,13 @@ export class Effects {
     // HugeExplosionSeedParticle: six bursts a tick for eight ticks, scattered around the centre
     const R = Math.random; let en = 0;
     for (const e of this.emitters) {
+      if (e.gust) {
+        // GustSeedParticle.tick: three gusts every so often, scattered by its scale
+        const [sc, life, gap] = e.gust;
+        if (e.age % (gap + 1) === 0) for (let i = 0; i < 3; i++) this.spawn('gust', e.x + (R() - R()) * sc, e.y + (R() - R()) * sc, e.z + (R() - R()) * sc, e.age / life);
+        if (e.age++ !== life) this.emitters[en++] = e;
+        continue;
+      }
       for (let i = 0; i < 6; i++) this.spawn('explosion', e.x + (R() - R()) * 4.0, e.y + (R() - R()) * 4.0, e.z + (R() - R()) * 4.0, e.age / 8);
       if (++e.age < 8) this.emitters[en++] = e;
     }

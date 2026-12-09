@@ -35,8 +35,17 @@ const zombieKind = (d: MobDef) => d.type === 'zombie' || d.family === 'zombie' |
 /** Level.explode: where, how strong, and whose doing */
 export interface Blast {
   x: number; y: number; z: number; radius: number;
-  /** ExplosionInteraction: a mob that blows up (blocks go only where mobs may change the world, drops are thinned out) or TNT */
-  kind: 'mob' | 'tnt' | 'block' | 'none';
+  /**
+   * ExplosionInteraction: a mob that blows up (blocks go only where mobs may change the world, drops are thinned out) or TNT;
+   * 'trigger' (a gust of wind): no block breaks, the ones a hand would work are worked (doors, buttons, levers, bells, candles)
+   */
+  kind: 'mob' | 'tnt' | 'block' | 'none' | 'trigger';
+  /**
+   * SimpleExplosionDamageCalculator of a gust (a wind charge, wind burst): no harm to anything, a push scaled by `knockback`,
+   * barrier and bedrock stop it; the gust's particles and sound; `windCharge`: a wind charge set it off (the player it lifts
+   * takes no fall damage from above where it was pushed)
+   */
+  wind?: { knockback: number; small: string; large: string; sound: string; windCharge?: boolean };
   /** the mob or the primed TNT that went off (its own blast does not touch it) */
   source?: Mob | null; tnt?: PrimedTnt | null;
   /** MinecartTNT: its blast spares rails and the blocks they lie on */
@@ -895,6 +904,7 @@ export class Mobs {
   // ---------------- explosions (ServerExplosion)
   explode(o: Blast) {
     const g = this.game, w = g.world, info = g.info, b = g.blocks, sv = g.survival, sim = g.sim, cx = o.x, cy = o.y, cz = o.z, radius = o.radius;
+    const barrier = b.has('barrier') ? b.id('barrier') : -1, bedrock = b.has('bedrock') ? b.id('bedrock') : -1, wind = o.wind;
     // calculateExplodedPositions: 1352 rays from the centre lose power in every block they cross
     const blown = new Map<string, number[]>(), touched = new Set<number>();
     for (let xx = 0; xx < 16; xx++) for (let yy = 0; yy < 16; yy++) for (let zz = 0; zz < 16; zz++) {
@@ -906,7 +916,8 @@ export class Mobs {
         const bx = Math.floor(xp), by = Math.floor(yp), bz = Math.floor(zp);
         if (by < w.minY || by >= w.buildTop) break;
         const s = w.getState(bx, by, bz), air = (info.flags[s] & F.AIR) !== 0, fluid = (info.fluid[s] & 3) !== 0;
-        if (!air || fluid) power -= (Math.max(info.blockData.get(b.name(s))?.resistance ?? 0, fluid ? 100 : 0) + 0.3) * 0.3;
+        if (o.wind && (s === barrier || s === bedrock)) power -= (3600000 + 0.3) * 0.3;
+        else if (!air || fluid) power -= (Math.max(info.blockData.get(b.name(s))?.resistance ?? 0, fluid ? 100 : 0) + 0.3) * 0.3;
         if (power > 0) { touched.add((bx - Math.floor(cx) + 64) | ((by - Math.floor(cy) + 64) << 8) | ((bz - Math.floor(cz) + 64) << 16)); if (!air) blown.set(bx + ',' + by + ',' + bz, [bx, by, bz]); }
         xp += xd * 0.3; yp += yd * 0.3; zp += zd * 0.3; power -= 0.22500001;
       }
@@ -928,9 +939,37 @@ export class Mobs {
     const hit = (x: number, y: number, z: number, eyeY: number, bb: number[]): [number, number, number, number] | null => {
       const dist = Math.hypot(x - cx, y - cy, z - cz) / dr; if (dist > 1) return null;
       let dx = x - cx, dy = eyeY - cy, dz = z - cz; const l = Math.hypot(dx, dy, dz); if (l < 1.0e-5) { dx = dy = dz = 0; } else { dx /= l; dy /= l; dz /= l; }
-      const exposure = seen(bb), impact = (1 - dist) * exposure, dmg = ((impact * impact + impact) / 2) * 7 * dr + 1, k = (1 - dist) * exposure;
+      const exposure = seen(bb), impact = (1 - dist) * exposure, dmg = wind ? 0 : ((impact * impact + impact) / 2) * 7 * dr + 1, k = (1 - dist) * exposure * (wind ? wind.knockback : 1);
       return [dmg, dx * k, dy * k, dz * k];
     };
+    if (wind) {
+      // a gust harms nothing: it only pushes (ServerExplosion.hurtEntities with shouldDamageEntity false)
+      for (const e of sv.entities.items) { if (e.dead) continue; const h = hit(e.x, e.y, e.z, e.y + 0.2125, [e.x - 0.125, e.y, e.z - 0.125, e.x + 0.125, e.y + 0.25, e.z + 0.125]); if (h) { e.vx += h[1]; e.vy += h[2]; e.vz += h[3]; } }
+      for (const m of this.list) {
+        if (m === o.source || m.removed || !m.alive) continue;
+        const h = hit(m.x, m.y, m.z, m.eyeY, m.box()); if (h) { m.vx += h[1]; m.vy += h[2]; m.vz += h[3]; }
+      }
+      for (const a of g.projectiles.arrows) { if (a.dead || a.inGround) continue; const h = hit(a.x, a.y, a.z, a.y + 0.13, [a.x - 0.25, a.y, a.z - 0.25, a.x + 0.25, a.y + 0.5, a.z + 0.25]); if (h) { a.vx += h[1]; a.vy += h[2]; a.vz += h[3]; } }
+      for (const t of g.projectiles.tnt) { if (t.dead) continue; const h = hit(t.x, t.y, t.z, t.y, [t.x - 0.49, t.y, t.z - 0.49, t.x + 0.49, t.y + 0.98, t.z + 0.49]); if (h) { t.vx += h[1]; t.vy += h[2]; t.vz += h[3]; } }
+      for (const e of sim.entities) { if (e.dead) continue; const h = hit(e.x, e.y, e.z, e.y + 0.98 * 0.85, [e.x - 0.49, e.y, e.z - 0.49, e.x + 0.49, e.y + 0.98, e.z + 0.49]); if (h) { e.vx += h[1]; e.vy += h[2]; e.vz += h[3]; } }
+      const p = g.player;
+      if (!sv.dead && !sv.spectator) {
+        const h = hit(p.x, p.y, p.z, p.y + p.eyeHeight, p.box());
+        if (h) {
+          if (!(sv.creative && p.flying)) { p.vx += h[1]; p.vy += h[2]; p.vz += h[3]; }
+          // ServerPlayer.onExplosionHit: a wind charge's push spares the fall from above where it struck
+          sv.ignoreFallFromImpulse(!!wind.windCharge, p.y);
+        }
+      }
+      // ServerExplosion.interactWithBlocks in random order: BlockBehaviour.onExplosionHit with TRIGGER_BLOCK
+      const list = [...blown.values()];
+      for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)), t = list[i]; list[i] = list[j]; list[j] = t; }
+      for (const pos of list) sim.triggerBlock(pos[0], pos[1], pos[2]);
+      // ServerExplosion.isSmall: below a radius of two the small gust
+      g.sounds.play(wind.sound, 4, (1 + (Math.random() - Math.random()) * 0.2) * 0.7, [cx, cy, cz]);
+      this.world.particle(radius < 2 ? wind.small : wind.large, cx, cy, cz, 1, 0, 0);
+      return;
+    }
     // ItemEntity.hurtServer: five points of damage destroy a dropped stack (the ones lying there before the blast: what its
     // victims drop comes after)
     for (const e of sv.entities.items) {
@@ -968,7 +1007,7 @@ export class Mobs {
     const p = g.player;
     if (!sv.dead && !sv.spectator) {
       const h = hit(p.x, p.y, p.z, p.y + p.eyeHeight, p.box());
-      if (h) { sv.hurt(type, h[0], src); if (!(sv.creative && p.flying)) { p.vx += h[1]; p.vy += h[2]; p.vz += h[3]; } }
+      if (h) { sv.hurt(type, h[0], src); if (!(sv.creative && p.flying)) { p.vx += h[1]; p.vy += h[2]; p.vz += h[3]; } sv.ignoreFallFromImpulse(false, p.y); }
     }
     // interactWithBlocks: in random order every block drops its loot and turns to air. A mob's explosion leaves the blocks
     // alone without the game rule mob_griefing and thins the drops out (mob_explosion_drop_decay); TNT keeps them all
@@ -1042,9 +1081,40 @@ export class Mobs {
   afterPlayerHit(held: ItemStack | null | undefined, m: Mob) { this.postAttack(held, m); }
   /** Player.magicCrit: the sparkles of an enchanted blow */
   magicCrit(m: Mob) { this.emitters.push({ mob: m, kind: 'enchanted_hit', life: 0 }); }
-  private postAttack(held: ItemStack | null | undefined, m: Mob) {
+  /**
+   * MaceItem.hurtEnemy: the smasher hangs in the air (and takes no fall damage from above where it struck), the blow is
+   * heard on the ground or in the air, dust rises around the victim and everything alive within three and a half blocks
+   * of it is thrown back, twice as hard after a fall of more than five blocks
+   */
+  private maceSmash(m: Mob) {
+    const g = this.game, p = g.player, sv = g.survival, heavy = p.fallDistance > 5;
+    p.vy = Math.fround(0.01);
+    sv.ignoreFallFromImpulse(true, sv.impulseY !== null && sv.impulseY <= p.y ? sv.impulseY : p.y);
+    g.sounds.play(m.onGround ? (heavy ? 'item.mace.smash_ground_heavy' : 'item.mace.smash_ground') : 'item.mace.smash_air', 1, 1, [p.x, p.y, p.z]);
+    // level event 2013 (ParticleUtils.spawnSmashAttackParticles) at the block under the victim
+    const ox = Math.floor(m.x), oy = Math.floor(m.y - 0.2), oz = Math.floor(m.z), state = g.world.getState(ox, oy, oz);
+    if (state) g.effects.smashDust(ox, oy, oz, state, 750);
+    const mb = m.box(), q = [mb[0] - 3.5, mb[1] - 3.5, mb[2] - 3.5, mb[3] + 3.5, mb[4] + 3.5, mb[5] + 3.5];
+    for (const o of this.list) {
+      if (o === m || !o.alive || o.removed) continue;
+      const ob = o.box(); if (!(q[0] < ob[3] && q[3] > ob[0] && q[1] < ob[4] && q[4] > ob[1] && q[2] < ob[5] && q[5] > ob[2])) continue;
+      const dx = o.x - m.x, dy = o.y - m.y, dz = o.z - m.z, len = Math.hypot(dx, dy, dz); if (len * len > 3.5 * 3.5) continue;
+      const power = (3.5 - len) * Math.fround(0.7) * (heavy ? 2 : 1) * (1 - (o.def.knockbackResistance ?? 0));
+      if (power > 0 && len > 0) { o.vx += (dx / len) * power; o.vy += Math.fround(0.7); o.vz += (dz / len) * power; }
+    }
+  }
+  private postAttack(held: ItemStack | null | undefined, m: Mob, damage = 'player') {
     const sv = this.game.survival;
-    sv.ench.postAttack(held, 'mainhand', 'attacker', { damage: 'player', direct: true, entity: m.def.type, attacker: 'player', tool: held ?? null }, sv.erand, (affected, e, l) => {
+    const p = this.game.player;
+    sv.ench.postAttack(held, 'mainhand', 'attacker', { damage, direct: true, entity: m.def.type, attacker: 'player', tool: held ?? null, attackerFall: p.fallDistance, attackerFlying: p.fallFlying || p.flying }, sv.erand, (affected, e, l) => {
+      const t0 = String(e.type).replace(/^minecraft:/, '');
+      // ExplodeEffect (wind burst): a gust at the attacker's feet that harms nothing and throws it up
+      if (t0 === 'explode' && affected === 'attacker') {
+        const kb = e.knockback_multiplier !== undefined ? sv.ench.value(e.knockback_multiplier, l) : 1, noNs = (v: unknown) => String(v ?? '').replace(/^minecraft:/, '');
+        const part = (v: any) => noNs(typeof v === 'string' ? v : v?.type);
+        this.explode({ x: p.x, y: p.y, z: p.z, radius: Math.max(sv.ench.value(e.radius, l), 0), kind: 'trigger', owner: null, wind: { knockback: kb, small: part(e.small_particle), large: part(e.large_particle), sound: noNs(typeof e.sound === 'string' ? e.sound : e.sound?.sound_id) } });
+        return;
+      }
       if (affected !== 'victim' || !m.alive) return;
       const t = String(e.type).replace(/^minecraft:/, '');
       if (t === 'ignite') m.fireTicks = Math.max(m.fireTicks, Math.floor(sv.ench.value(e.duration, l) * 20));
@@ -1054,10 +1124,13 @@ export class Mobs {
   attack(m: Mob, spin?: { dmg: number; item: ItemStack | null }) {
     const g = this.game, p = g.player, sv = g.survival, held = spin ? spin.item : sv.inv.items[sv.inv.selected];
     let dmg = spin ? spin.dmg : sv.attribute('attack_damage', 1);
+    // MaceItem.canSmashAttack: a mace swung while falling more than a block and a half (not gliding) smashes, a blow of its
+    // own kind (MaceItem.getItemDamageSource)
+    const smash = !!held && held.id === 'mace' && p.fallDistance > 1.5 && !p.fallFlying, dtype = smash ? 'mace_smash' : 'player';
     // getAttackStrengthScale(0.5): the swing recharges over 20 / attack speed ticks
     const scale = sv.attackStrengthScale(0.5);
     // getEnchantedDamage: what the weapon's enchantments add (sharpness, smite against the undead...), scaled by the charge
-    const ectx = (o: Mob) => ({ damage: 'player', direct: true, entity: o.def.type, attacker: 'player', tool: held, onFire: o.fireTicks > 0 });
+    const ectx = (o: Mob) => ({ damage: dtype, direct: true, entity: o.def.type, attacker: 'player', tool: held, onFire: o.fireTicks > 0 });
     const magic = scale * (sv.ench.modify(held, 'damage', dmg, ectx(m), sv.erand) - dmg);
     dmg *= 0.2 + scale * scale * 0.8;
     // Player.onAttack
@@ -1065,6 +1138,12 @@ export class Mobs {
     if (!(dmg > 0 || magic > 0)) return;
     const full = scale > 0.9, sprintHit = p.sprinting && full, at: [number, number, number] = [p.x, p.y, p.z];
     if (sprintHit) g.sounds.play('entity.player.attack.knockback', 1, 1, at);
+    // MaceItem.getAttackDamageBonus: four a block for the first three blocks fallen, two for the next five, one beyond;
+    // density adds its share for every block (EnchantmentHelper.modifyFallBasedDamage)
+    if (smash) {
+      const fd = p.fallDistance, bonus = fd <= 3 ? 4 * fd : fd <= 8 ? 12 + 2 * (fd - 3) : 22 + fd - 8;
+      dmg += Math.fround(bonus + sv.ench.modify(held, 'smash_damage_per_fallen_block', 0, ectx(m), sv.erand) * fd);
+    }
     // canCriticalAttack: falling, off the ground, not in water, not sprinting
     const crit = full && p.fallDistance > 0 && !p.onGround && !p.inWater && !p.sprinting && !p.flying;
     if (crit) dmg *= 1.5;
@@ -1072,7 +1151,9 @@ export class Mobs {
     const mx = p.x - p.ox, mz = p.z - p.oz, maxSpeed = 0.1 * 2.5;
     const sweep = full && !crit && !sprintHit && p.onGround && mx * mx + mz * mz < maxSpeed * maxSpeed && !!held && sv.items.inTag(held.id, 'swords');
     const before = m.health, yr = (p.yaw * Math.PI) / 180, sin = Math.sin(yr), cos = Math.cos(yr), src: HurtSource = { by: this.player, x: p.x, y: p.y, z: p.z };
-    if (!m.hurt('player', dmg + magic, src)) { g.sounds.play('entity.player.attack.nodamage', 1, 1, at); return; }
+    // CombatRules.getDamageAfterAbsorb: breach on the weapon takes some of the armour's share away
+    const armorEffect = held ? sv.ench.modify(held, 'armor_effectiveness', 0, ectx(m), sv.erand) : 0; if (armorEffect) src.armorEffect = armorEffect;
+    if (!m.hurt(dtype, dmg + magic, src)) { g.sounds.play('entity.player.attack.nodamage', 1, 1, at); return; }
     // LivingEntity.setLastHurtMob: tame animals take up the fight
     sv.lastHurtMob = m; sv.lastHurtMobStamp = g.gameTime;
     // causeExtraKnockback: the knockback of the weapon (attribute and enchantment, halved) and half a block for a sprinting hit
@@ -1097,8 +1178,12 @@ export class Mobs {
     if (!crit && !sweep) g.sounds.play(full ? 'entity.player.attack.strong' : 'entity.player.attack.weak', 1, 1, at);
     // magicCrit: the sparkles of an enchanted blow
     if (magic > 0) this.emitters.push({ mob: m, kind: 'enchanted_hit', life: 0 });
+    // ItemStack.hurtEnemy: a smash stops the fall and throws everything around back
+    if (smash) this.maceSmash(m);
     // EnchantmentHelper.doPostAttackEffectsWithItemSource: fire aspect and the like
-    this.postAttack(held, m);
+    this.postAttack(held, m, dtype);
+    // MaceItem.postHurtEnemy: the fall so far is forgotten
+    if (smash) p.fallDistance = 0;
     // weapons wear (ItemStack.postHurtEnemy)
     const weapon = held ? g.itemData.get(held.id, 'weapon') : null, wslot = spin ? sv.inv.items.indexOf(held) : sv.inv.selected;
     if (weapon && !sv.creative && wslot >= 0) sv.damageSlot(wslot, weapon.item_damage_per_attack ?? 1);

@@ -575,6 +575,18 @@ export class MobRenderer {
     P.scale(1.5, 1.5, 1.5);
     s.batch = out.get('shulker/spark', DECAL, OV_NONE); s.a = 0x26 / 255; root.render(P, s); s.a = 1;
   }
+  /**
+   * WindChargeRenderer: WindChargeModel, its core and its whirl turning opposite ways, translucent, the texture drifting
+   * sideways over it (RenderTypes.breezeWind)
+   */
+  drawWindCharge(out: EntityBatches, x: number, y: number, z: number, age: number, light: number) {
+    const M = this.models; if (!M.has('wind_charge#main')) return;
+    const P = this.pose, s = this.sink, root = M.get('wind_charge#main'), bone = root.child('bone');
+    root.resetAll(); bone.child('wind_charge').yRot = -age * 16 * (Math.PI / 180); bone.child('wind').yRot = age * 16 * (Math.PI / 180);
+    P.reset(); P.translate(x, y, z);
+    s.batch = out.get('~projectiles/wind_charge', DECAL, OV_NONE); s.light = lightWord(light); s.r = s.g = s.b = s.a = 1; s.flat = false;
+    s.du = (age * 0.03) % 1; s.dv = 0; root.render(P, s); s.du = 0;
+  }
   drawArrow(a: Arrow, out: EntityBatches, cx: number, cy: number, cz: number, partial: number, light: number) {
     const M = this.models;
     if (a.trident) {

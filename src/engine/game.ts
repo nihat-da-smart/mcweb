@@ -1680,6 +1680,7 @@ export class Game {
         const x = b.ox + (b.x - b.ox) * pt, y = b.oy + (b.y - b.oy) * pt, z = b.oz + (b.z - b.oz) * pt;
         if (b.tickCount < 2 && (x - frame.x) ** 2 + (y - frame.y) ** 2 + (z - frame.z) ** 2 < 12.25) continue;
         if (b.dragon) { if (hasModels) this.dragonRenderer.drawFireball(this.special.batches, x - frame.x, y - frame.y, z - frame.z, frame.yaw, frame.pitch, w.getLight(Math.floor(x), Math.floor(y), Math.floor(z))); continue; }
+        if (b.wind) { if (hasModels) this.mobRenderer.drawWindCharge(this.special.batches, x - frame.x, y - frame.y, z - frame.z, b.tickCount + pt, w.getLight(Math.floor(x), Math.floor(y), Math.floor(z))); continue; }
         this.hand.emitThrown(this.effects.solid, 'fire_charge', x - frame.x, y - frame.y, z - frame.z, frame.yaw, frame.pitch, 0xff, -1, b.small ? 0.75 : 3);
       }
       // item frames with what they hold

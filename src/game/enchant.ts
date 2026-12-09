@@ -12,7 +12,7 @@ export interface EnchDef {
 /** a random source with the calls the enchantment rolls use */
 export interface ERandom { nextInt(n: number): number; nextFloat(): number }
 /** what a condition may ask about: the damage, the entity it is about, the attacker and the item */
-export interface ECtx { damage?: string; direct?: boolean; entity?: string; attacker?: string; directAttacker?: string; tool?: ItemStack | null; onFire?: boolean }
+export interface ECtx { damage?: string; direct?: boolean; entity?: string; attacker?: string; directAttacker?: string; tool?: ItemStack | null; onFire?: boolean; /** the attacker's fall so far and whether it flies or glides (EntityFlagsPredicate.isFlying) */ attackerFall?: number; attackerFlying?: boolean }
 /** our damage type names where they differ from the game's ids */
 const DAMAGE_ID: Record<string, string> = { player: 'player_attack', mob: 'mob_attack' };
 const short = (s: string) => (s.startsWith('minecraft:') ? s.slice(10) : s);
@@ -114,8 +114,18 @@ export class Enchantments {
         if (!who) return false;
         const type = p['minecraft:entity_type'] ?? p.type;
         if (type) { const list = Array.isArray(type) ? type : [type]; if (!list.some((t: string) => (t.startsWith('#') ? (this.entityTags[short(t.slice(1))] ?? []).includes(who) : short(t) === who))) return false; }
+        const ofAttacker = c.entity === 'direct_attacker' || c.entity === 'attacker';
         if (p.flags?.is_on_fire !== undefined && !!ctx.onFire !== p.flags.is_on_fire) return false;
-        if (p.location || p.movement || p.periodic_tick || p.vehicle || p.stepping_on) return false;
+        // (what is known of the attacker: whether it flies, how far it has fallen: MovementPredicate.fall_distance)
+        if (p.flags?.is_flying !== undefined && (!ofAttacker || !!ctx.attackerFlying !== p.flags.is_flying)) return false;
+        if (p.movement) {
+          const fd = p.movement.fall_distance, keys = Object.keys(p.movement);
+          if (!ofAttacker || keys.some((k) => k !== 'fall_distance') || ctx.attackerFall === undefined) return false;
+          const lo = typeof fd === 'number' ? fd : fd?.min, hi = typeof fd === 'number' ? fd : fd?.max;
+          if ((lo !== undefined && ctx.attackerFall < lo) || (hi !== undefined && ctx.attackerFall > hi)) return false;
+        }
+        if (p.location || p.periodic_tick || p.vehicle || p.stepping_on) return false;
+        if (p.flags && Object.keys(p.flags).some((k) => k !== 'is_on_fire' && k !== 'is_flying')) return false;
         return true;
       }
       default: return false;

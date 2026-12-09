@@ -24,10 +24,14 @@ export const BYPASSES_INVULNERABILITY = set('out_of_world generic_kill');
 /** the equipment slots in the order of the inventory's armour slots 36 to 39, and LivingEntity.hurtArmor's order */
 export const ARMOR_SLOTS = ['feet', 'legs', 'chest', 'head'] as const;
 
-/** CombatRules.getDamageAfterAbsorb: armour takes up to four fifths of a blow, heavy blows cut through unless it is tough */
-export function afterArmor(damage: number, armor: number, toughness: number): number {
+/**
+ * CombatRules.getDamageAfterAbsorb: armour takes up to four fifths of a blow, heavy blows cut through unless it is tough.
+ * `effectiveness`: what the weapon's enchantments add to the share armour takes (breach takes some off), kept within 0 and 1
+ */
+export function afterArmor(damage: number, armor: number, toughness: number, effectiveness = 0): number {
   const f = Math.fround, t = f(2 + toughness / 4), real = Math.min(Math.max(f(armor - damage / t), f(armor * f(0.2))), 20);
-  return f(damage * f(1 - real / 25));
+  let frac = f(real / 25); if (effectiveness) frac = Math.min(Math.max(f(frac + effectiveness), 0), 1);
+  return f(damage * f(1 - frac));
 }
 /** BowItem.getPowerForTime: a bow is fully drawn after a second */
 export function bowPower(ticks: number): number {

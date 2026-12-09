@@ -18,11 +18,11 @@ export class Witch extends Mob {
   /** the drinking modifier takes 0.25 off her speed: she stands still to drink */
   get baseSpeed(): number { return this.def.speed - (this.drinking ? 0.25 : 0); }
   hurt(type: string, amount: number, src: HurtSource | null = null): boolean { this.src = src; try { return super.hurt(type, amount, src); } finally { this.src = null; } }
-  protected actuallyHurt(type: string, amount: number) {
+  protected actuallyHurt(type: string, amount: number, src?: HurtSource | null) {
     // Witch.getDamageAfterMagicAbsorb: nothing from her own potions, and magic does only 15 % of its harm
     if (this.src?.by === this) amount = 0;
     if (RESISTANT.has(type)) amount *= 0.15;
-    super.actuallyHurt(type, amount);
+    super.actuallyHurt(type, amount, src);
   }
   protected aiStep() {
     if (this.alive) {

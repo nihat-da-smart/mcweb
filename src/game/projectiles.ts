@@ -85,6 +85,8 @@ export interface Fireball {
   owner: Owner; leftOwner: boolean; dead: boolean; tickCount: number;
   /** a DragonFireball: a trail of breath, and a cloud of it where it lands */
   dragon?: boolean;
+  /** a WindCharge: straight on at its speed, a gust where it hits (`noDeflect`: the ticks before a blow can turn it) */
+  wind?: boolean;
 }
 /** ShulkerBullet: homes in on its target along the block grid, one axis at a time */
 export interface Bullet {
@@ -777,6 +779,33 @@ export class Projectiles {
     const b: Fireball = { id: this.nextId++, x, y, z, ox: x, oy: y, oz: z, vx: dx * n * 0.1, vy: dy * n * 0.1, vz: dz * n * 0.1, small, power, accel: 0.1, owner, leftOwner: false, dead: false, tickCount: 0 };
     this.fireballs.push(b); return b;
   }
+  /**
+   * WindChargeItem.use: a wind charge from the player's eyes along the view at 1.5, with the player's own motion on top
+   * (Projectile.shootFromRotation); it neither speeds up nor slows down (AbstractWindCharge: no acceleration, inertia 1)
+   */
+  throwWindCharge(): Fireball {
+    const p = this.game.player, x = p.x, y = p.y + p.eyeHeight, z = p.z;
+    const b: Fireball = { id: this.nextId++, x, y, z, ox: x, oy: y, oz: z, vx: 0, vy: 0, vz: 0, small: false, power: 1.2, accel: 0, owner: 'player', leftOwner: false, dead: false, tickCount: 0, wind: true };
+    const xr = f(p.pitch * DEG), yr = f(p.yaw * DEG), u = 0.0172275;
+    let dx = -Math.sin(yr) * Math.cos(xr), dy = -Math.sin(xr), dz = Math.cos(yr) * Math.cos(xr); const l = Math.hypot(dx, dy, dz);
+    dx = dx / l + triangle(0, u); dy = dy / l + triangle(0, u); dz = dz / l + triangle(0, u);
+    b.vx = dx * 1.5 + (p.x - p.ox); b.vy = dy * 1.5 + (p.onGround ? 0 : p.y - p.oy); b.vz = dz * 1.5 + (p.z - p.oz);
+    this.fireballs.push(b); return b;
+  }
+  /** WindChargeItem.asProjectile from a dispenser: a block out of its middle, about a block a tick along the facing, a little off */
+  dispenseWindCharge(x: number, y: number, z: number, dx: number, dy: number, dz: number): Fireball {
+    const r = this.game.sim.random, tri = (mode: number) => mode + 0.11485 * (r.nextDouble() - r.nextDouble());
+    const b: Fireball = { id: this.nextId++, x, y, z, ox: x, oy: y, oz: z, vx: tri(dx), vy: tri(dy), vz: tri(dz), small: false, power: 1.2, accel: 0, owner: null, leftOwner: true, dead: false, tickCount: 0, wind: true };
+    this.fireballs.push(b); return b;
+  }
+  /**
+   * WindCharge.explode: a gust of 1.2 that harms nothing, pushes everything near (1.22 times) and works doors, buttons and
+   * the like (ExplosionInteraction.TRIGGER)
+   */
+  private windBurst(b: Fireball, x: number, y: number, z: number) {
+    this.game.mobs.explode({ x, y, z, radius: 1.2, kind: 'trigger', owner: null, wind: { knockback: 1.22, small: 'gust_emitter_small', large: 'gust_emitter_large', sound: 'entity.wind_charge.wind_burst', windCharge: true } });
+    b.dead = true;
+  }
   /** new DragonFireball(level, dragon, direction): at a point, moving along a direction at the acceleration power */
   shootDragonFireball(owner: Mob, x: number, y: number, z: number, dx: number, dy: number, dz: number): Fireball {
     const b = this.shootFireball(owner, x, y, z, dx, dy, dz, false); b.dragon = true; return b;
@@ -818,7 +847,7 @@ export class Projectiles {
   pickFireball(x: number, y: number, z: number, dx: number, dy: number, dz: number, reach: number): { ball: Fireball; dist: number } | null {
     let best: { ball: Fireball; dist: number } | null = null;
     for (const b of this.fireballs) {
-      if (b.dead || b.small || b.dragon) continue;
+      if (b.dead || b.small || b.dragon || b.wind) continue;
       const k = clipBox(x, y, z, dx * reach, dy * reach, dz * reach, [b.x - 1.5, b.y - 1, b.z - 1.5, b.x + 1.5, b.y + 2, b.z + 1.5]);
       if (k >= 0 && (!best || k * reach < best.dist)) best = { ball: b, dist: k * reach };
     }
@@ -830,8 +859,11 @@ export class Projectiles {
     b.ox = b.x; b.oy = b.y; b.oz = b.z;
     // a fireball whose mob is gone, or that flies into unloaded land, is gone too
     if ((b.owner && b.owner !== 'player' && b.owner.removed) || !w.isLoaded(Math.floor(b.x), Math.floor(b.z))) { b.dead = true; return; }
-    // applyInertia: faster along its way by the acceleration power, then slowed by the air (or more by water, with bubbles)
-    const water = (info.fluid[w.getState(Math.floor(b.x), Math.floor(b.y + h / 2), Math.floor(b.z))] & 3) === 1, k = water ? f(0.8) : f(0.95);
+    // AbstractWindCharge.tick: thirty blocks over the top of the world it bursts
+    if (b.wind && Math.floor(b.y) > w.buildTop - 1 + 30) { this.windBurst(b, b.x, b.y, b.z); return; }
+    // applyInertia: faster along its way by the acceleration power, then slowed by the air (or more by water, with bubbles;
+    // a wind charge keeps its speed in both)
+    const water = (info.fluid[w.getState(Math.floor(b.x), Math.floor(b.y + h / 2), Math.floor(b.z))] & 3) === 1, k = b.wind ? 1 : water ? f(0.8) : f(0.95);
     if (water) for (let i = 0; i < 4; i++) g.effects.spawn('bubble', b.x - b.vx * 0.25, b.y - b.vy * 0.25, b.z - b.vz * 0.25, b.vx, b.vy, b.vz);
     const l = Math.hypot(b.vx, b.vy, b.vz), n = l < 1.0e-5 ? 0 : 1 / l;
     b.vx = (b.vx + b.vx * n * b.accel) * k; b.vy = (b.vy + b.vy * n * b.accel) * k; b.vz = (b.vz + b.vz * n * b.accel) * k;
@@ -858,10 +890,22 @@ export class Projectiles {
       if (!ob || !(s[0] < ob[3] && s[3] > ob[0] && s[1] < ob[4] && s[4] > ob[1] && s[2] < ob[5] && s[5] > ob[2])) b.leftOwner = true;
     }
     b.tickCount++;
-    if (best || hit) { if (b.dragon) this.dragonBurst(b); else this.fireballHit(b, best, best ? null : hit); }
-    // createParticleTrail (DragonFireball.getTrailParticle: dragon's breath)
-    if (!b.dead) { if (b.dragon) g.effects.spawn('dragon_breath', b.x, b.y + 0.5, b.z, 0, 0, 0, undefined, 1); else g.effects.spawn('smoke', b.x, b.y + 0.5, b.z); }
+    if (best || hit) { if (b.dragon) this.dragonBurst(b); else if (b.wind) this.windHit(b, best, best ? null : hit); else this.fireballHit(b, best, best ? null : hit); }
+    // createParticleTrail (DragonFireball.getTrailParticle: dragon's breath; a wind charge leaves none)
+    if (!b.dead && !b.wind) { if (b.dragon) g.effects.spawn('dragon_breath', b.x, b.y + 0.5, b.z, 0, 0, 0, undefined, 1); else g.effects.spawn('smoke', b.x, b.y + 0.5, b.z); }
     if (b.y < w.minY - 128) b.dead = true;
+  }
+  /**
+   * AbstractWindCharge.onHitEntity (a point of damage, then the gust where it is) and onHitBlock (the gust a quarter of a
+   * block out from the face it hit)
+   */
+  private windHit(b: Fireball, target: Target | null, block: LineHit | null) {
+    const g = this.game, sv = g.survival, by = this.target(b.owner), src: HurtSource = { by: by ?? undefined, x: b.x, y: b.y, z: b.z };
+    if (target) {
+      if (b.owner === 'player' && target !== g.mobs.world.player) { sv.lastHurtMob = target as Mob; sv.lastHurtMobStamp = g.gameTime; }
+      if (target === g.mobs.world.player) sv.hurt('wind_charge', 1, src); else (target as Mob).hurt('wind_charge', 1, src);
+      this.windBurst(b, b.x, b.y, b.z);
+    } else if (block) this.windBurst(b, block.x + DX[block.face] * 0.25, block.y + DY[block.face] * 0.25, block.z + DZ[block.face] * 0.25);
   }
   /** LargeFireball.onHit (six points to whatever it hit, then the blast) and SmallFireball.onHit (five and fire, or fire on the block) */
   private fireballHit(b: Fireball, target: Target | null, block: LineHit | null) {
@@ -1340,7 +1384,7 @@ export class Projectiles {
     return {
       a: this.arrows.filter((a) => !a.dead).map((a) => ({ p: [a.x, a.y, a.z], v: [a.vx, a.vy, a.vz], r: [a.yRot, a.xRot], g: a.inGround, l: a.life, d: a.baseDamage, c: a.crit, k: a.pickup, i: a.item, f: a.fireTicks, s: a.lastState, o: a.owner === 'player' ? 1 : 0, h: a.hitSound, pt: a.potion, pl: a.pierce, tr: a.trident ? { s: a.trident.stack, d: a.trident.dealt ? 1 : 0 } : undefined })),
       t: this.tnt.filter((t) => !t.dead).map((t) => ({ p: [t.x, t.y, t.z], v: [t.vx, t.vy, t.vz], f: t.fuse, o: t.owner === 'player' ? 1 : 0 })),
-      b: this.fireballs.filter((b) => !b.dead).map((b) => ({ p: [b.x, b.y, b.z], v: [b.vx, b.vy, b.vz], s: b.small ? 1 : 0, e: b.power, a: b.accel, o: b.owner === 'player' ? 1 : 0, d: b.dragon ? 1 : undefined })),
+      b: this.fireballs.filter((b) => !b.dead).map((b) => ({ p: [b.x, b.y, b.z], v: [b.vx, b.vy, b.vz], s: b.small ? 1 : 0, e: b.power, a: b.accel, o: b.owner === 'player' ? 1 : 0, d: b.dragon ? 1 : undefined, w: b.wind ? 1 : undefined })),
       // FireworkRocketEntity.addAdditionalSaveData: Life, LifeTime, FireworksItem, ShotAtAngle
       r: this.rockets.filter((r) => !r.dead).map((r) => ({ p: [r.x, r.y, r.z], v: [r.vx, r.vy, r.vz], l: r.life, t: r.lifetime, i: r.item, a: r.angled ? 1 : 0, o: r.owner === 'player' ? 1 : 0, s: r.attached ? 1 : undefined })),
       // ShulkerBullet.addAdditionalSaveData: Target (the player, here), Dir, Steps, TXD, TYD, TZD
@@ -1359,7 +1403,7 @@ export class Projectiles {
     }
     for (const s of Array.isArray(o.b) ? o.b : []) {
       if (!Array.isArray(s.p) || !Array.isArray(s.v)) continue;
-      this.fireballs.push({ id: this.nextId++, x: s.p[0], y: s.p[1], z: s.p[2], ox: s.p[0], oy: s.p[1], oz: s.p[2], vx: s.v[0], vy: s.v[1], vz: s.v[2], small: !!s.s, power: s.e ?? 1, accel: s.a ?? 0.1, owner: s.o ? 'player' : null, leftOwner: true, dead: false, tickCount: 20, dragon: !!s.d });
+      this.fireballs.push({ id: this.nextId++, x: s.p[0], y: s.p[1], z: s.p[2], ox: s.p[0], oy: s.p[1], oz: s.p[2], vx: s.v[0], vy: s.v[1], vz: s.v[2], small: !!s.s, power: s.e ?? 1, accel: s.a ?? 0.1, owner: s.o ? 'player' : null, leftOwner: true, dead: false, tickCount: 20, dragon: !!s.d, wind: !!s.w });
     }
     for (const s of Array.isArray(o.r) ? o.r : []) {
       if (!Array.isArray(s.p) || !Array.isArray(s.v) || !s.i || typeof s.i.id !== 'string') continue;

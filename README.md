@@ -508,12 +508,20 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   strikes. Riptide, in water or rain, flings you along the look in a spin that strikes the first mob in the way (and
   ends against a wall), with the whirl of water around you in the third person view. Drowned holding a trident throw
   one every two seconds from ten blocks. Animals now flee every kind of harm the game says they flee
+- the mace: swung while falling more than a block and a half it smashes, adding four a block for the first three
+  blocks fallen, two for the next five and one beyond (critical as usual), stops your fall, throws back everything
+  within three and a half blocks of the victim with a ring of dust, and spares you the fall damage from above where you
+  struck. Density adds to every block fallen, breach takes armour's share away, and wind burst throws you back up in a
+  gust (higher with each level), still without the fall damage when you come down where you started
+- wind charges: thrown (half a second apart) or dispensed, they fly straight on and burst into a gust where they hit:
+  no harm, a push for everything near (a wind charge at your feet throws you up, and the landing from above where it
+  burst does not hurt), and doors, trapdoors, fence gates, buttons, levers, bells and candles are worked as by a hand
 
 ## Not there yet
 
 - the other mobs: skeleton and zombie horses, camels, dolphins, axolotls, goats, pandas, bees, frogs, turtles
   and the rest of the animals, illagers and raids. Where the game would spawn one of those, nothing appears
-- the rest of combat: maces, spectral arrows, arrows sticking out of bodies. Zombies and skeletons
+- the rest of combat: spectral arrows, arrows sticking out of bodies. Zombies and skeletons
   do not wear armour and zombies with a spear do not charge
 - ocean monuments and woodland mansions. Mobs that ride mobs (strider and chicken jockeys, baby
   piglins on hoglins)

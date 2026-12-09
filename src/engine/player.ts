@@ -261,7 +261,7 @@ export class Player {
     if (here === 1) { const p = this.onPos(0.500001); return this.blockData(p[0], p[1], p[2]).jump; }
     return here;
   }
-  private onClimbable(): boolean { return this.climbable[this.level.getState(Math.floor(this.x), Math.floor(this.y), Math.floor(this.z))] === 1; }
+  onClimbable(): boolean { return this.climbable[this.level.getState(Math.floor(this.x), Math.floor(this.y), Math.floor(this.z))] === 1; }
 
   private move(dx: number, dy: number, dz: number, shift: boolean) {
     if (this.noClip) { this.x += dx; this.y += dy; this.z += dz; this.horizontalCollision = this.verticalCollision = this.minorCollision = false; this.onGround = false; this.hasSupport = false; return; }

@@ -371,6 +371,17 @@ export class ItemUse {
       const w0 = g.world; void hand;
       return 1;
     }
+    // WindChargeItem.use: a wind charge thrown along the look, half a second before the next (the use_cooldown component)
+    if (held.id === 'wind_charge') {
+      if (sv.isOnCooldown(held.id)) return 0;
+      const p = g.player;
+      g.projectiles.throwWindCharge();
+      g.sounds.play('entity.wind_charge.throw', 0.5, 0.4 / (Math.random() * 0.4 + 0.8), [p.x, p.y, p.z]);
+      const cd = g.itemData.get(held.id, 'use_cooldown');
+      if (cd) sv.addCooldown(held.id, Math.round((cd.seconds ?? 0) * 20));
+      if (!sv.creative) sv.consumeHeld(1);
+      return 1;
+    }
     // SnowballItem, EggItem, EnderpearlItem, ExperienceBottleItem, ThrowablePotionItem: thrown from the hand with their sound
     const th = THROWABLE[held.id];
     if (th) {

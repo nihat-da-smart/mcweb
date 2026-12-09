@@ -26,7 +26,7 @@ const DAMAGE: Record<string, { sound: string; exhaustion: number; bypassInvulner
   in_fire: { sound: 'entity.player.hurt_on_fire', exhaustion: 0.1 }, on_fire: { sound: 'entity.player.hurt_on_fire', exhaustion: 0 }, hot_floor: { sound: 'entity.player.hurt_on_fire', exhaustion: 0.1 },
   cactus: { sound: 'entity.player.hurt', exhaustion: 0.1 }, sweet_berry_bush: { sound: 'entity.player.hurt_sweet_berry_bush', exhaustion: 0.1 }, starve: { sound: 'entity.player.hurt', exhaustion: 0 },
   mob: { sound: 'entity.player.hurt', exhaustion: 0.1 }, explosion: { sound: 'entity.player.hurt', exhaustion: 0.1 }, player_explosion: { sound: 'entity.player.hurt', exhaustion: 0.1 },
-  arrow: { sound: 'entity.player.hurt', exhaustion: 0.1 }, spit: { sound: 'entity.player.hurt', exhaustion: 0.1 }, trident: { sound: 'entity.player.hurt', exhaustion: 0.1 },
+  arrow: { sound: 'entity.player.hurt', exhaustion: 0.1 }, spit: { sound: 'entity.player.hurt', exhaustion: 0.1 }, trident: { sound: 'entity.player.hurt', exhaustion: 0.1 }, mace_smash: { sound: 'entity.player.hurt', exhaustion: 0.1 }, wind_charge: { sound: 'entity.player.hurt', exhaustion: 0.1 },
   in_wall: { sound: 'entity.player.hurt', exhaustion: 0 }, out_of_world: { sound: 'entity.player.hurt', exhaustion: 0 }, generic: { sound: 'entity.player.hurt', exhaustion: 0 },
   falling_anvil: { sound: 'entity.player.hurt', exhaustion: 0.1 }, falling_block: { sound: 'entity.player.hurt', exhaustion: 0.1 },
   thrown: { sound: 'entity.player.hurt', exhaustion: 0.1 }, ender_pearl: { sound: 'entity.player.hurt', exhaustion: 0 },
@@ -44,7 +44,7 @@ const noNs = (id: string) => id.replace(/^minecraft:/, '');
 const DEATH: Record<string, string> = {
   falling_anvil: 'death.attack.anvil', falling_block: 'death.attack.fallingBlock', thrown: 'death.attack.thrown', ender_pearl: 'death.attack.fall',
   fall: 'death.attack.fall', drown: 'death.attack.drown', lava: 'death.attack.lava', in_fire: 'death.attack.inFire', on_fire: 'death.attack.onFire', hot_floor: 'death.attack.hotFloor',
-  freeze: 'death.attack.freeze', mob: 'death.attack.mob', fireball: 'death.attack.fireball', fireworks: 'death.attack.fireworks', explosion: 'death.attack.explosion', player_explosion: 'death.attack.explosion.player', arrow: 'death.attack.arrow', trident: 'death.attack.trident', spit: 'death.attack.mob', cactus: 'death.attack.cactus', sweet_berry_bush: 'death.attack.sweetBerryBush', starve: 'death.attack.starve', in_wall: 'death.attack.inWall', out_of_world: 'death.attack.outOfWorld', generic: 'death.attack.generic', generic_kill: 'death.attack.genericKill',
+  freeze: 'death.attack.freeze', mob: 'death.attack.mob', fireball: 'death.attack.fireball', fireworks: 'death.attack.fireworks', explosion: 'death.attack.explosion', player_explosion: 'death.attack.explosion.player', arrow: 'death.attack.arrow', trident: 'death.attack.trident', mace_smash: 'death.attack.mace_smash', wind_charge: 'death.attack.mob', spit: 'death.attack.mob', cactus: 'death.attack.cactus', sweet_berry_bush: 'death.attack.sweetBerryBush', starve: 'death.attack.starve', in_wall: 'death.attack.inWall', out_of_world: 'death.attack.outOfWorld', generic: 'death.attack.generic', generic_kill: 'death.attack.genericKill',
 };
 
 let selfRef: Survival | null = null;
@@ -526,7 +526,7 @@ export class Survival {
   respawn() {
     const g = this.game, p = g.player;
     this.reset();
-    p.fallDistance = 0; p.flying = false; p.spinTicks = 0; this.spinDmg = 0; this.spinItem = null;
+    p.fallDistance = 0; p.flying = false; p.spinTicks = 0; this.spinDmg = 0; this.spinItem = null; this.resetImpulse();
     // the respawn point is in the overworld (a bed) or where its anchor is: from another dimension the player is taken there
     // first, and placed on arrival
     const target = g.sleep.respawnDim;
@@ -555,8 +555,12 @@ export class Survival {
     else if (name === 'slime_block' || name === 'powder_snow' || (info.fluid[state] & 3) === 1) mod = 0;
     else if (info.isA(name, 'BedBlock')) mod = 0.5;
     if (name === 'farmland' && dist > 0.5 && Math.random() < dist - 0.5) g.sim.setBlock(Math.floor(g.player.x), Math.floor(g.player.y - 0.2), Math.floor(g.player.z), b.id('dirt'), 3);
-    const dmg = Math.floor((dist + 1.0e-6 - 3) * mod);
+    // LivingEntity.causeFallDamage: after a mace smash only what fell below where it struck counts
+    let fd = dist;
+    if (this.impulseY !== null) { fd = Math.min(dist, this.impulseY - g.player.y); if (fd <= 0) this.resetImpulse(); else this.tryResetImpulse(); }
+    const dmg = Math.floor((fd + 1.0e-6 - 3) * mod);
     if (dmg <= 0 || this.invulnerable) return;
+    this.resetImpulse();
     const p = g.player;
     g.sounds.play(dmg > 4 ? 'entity.player.big_fall' : 'entity.player.small_fall', 1, 1, [p.x, p.y, p.z]);
     // LivingEntity.playBlockFallSound
@@ -1080,6 +1084,16 @@ export class Survival {
     if (p.onGround) p.moveSelf(0, f(1.1999999), 0);
     g.sounds.play(sound, 1, 1, [p.x, p.y, p.z]);
   }
+  /**
+   * LivingEntity.currentImpulseImpactPos (its height) and currentImpulseContextResetGraceTime: after a mace smash a fall
+   * counts only from below where the blow was struck
+   */
+  impulseY: number | null = null; private impulseGrace = 0;
+  /** LivingEntity.setIgnoreFallDamageFromCurrentImpulse */
+  ignoreFallFromImpulse(ignore: boolean, y: number) { if (ignore) { this.impulseGrace = Math.max(this.impulseGrace, 40); this.impulseY = y; } else this.impulseGrace = 0; }
+  /** LivingEntity.resetCurrentImpulseContext and tryResetCurrentImpulseContext (once the grace time is over) */
+  resetImpulse() { this.impulseGrace = 0; this.impulseY = null; }
+  tryResetImpulse() { if (this.impulseGrace === 0) this.resetImpulse(); }
   /** LivingEntity.autoSpinAttackDmg and autoSpinAttackItemStack: what a riptide spin strikes with */
   private spinDmg = 0; private spinItem: ItemStack | null = null;
   /** Player.startAutoSpinAttack */
@@ -1091,6 +1105,10 @@ export class Survival {
    */
   tickSpin(before: number[]) {
     const g = this.game, p = g.player;
+    // ServerGamePacketListenerImpl.handleMovePlayer: on the ground, in a liquid, on a ladder or gliding, the push is over
+    // once its grace time is (and LivingEntity.aiStep counts the grace time down)
+    if (this.impulseGrace > 0) this.impulseGrace--;
+    if (p.onGround || (p.vy < 1.0e-5 && (p.inWater || p.inLava)) || p.onClimbable() || this.spectator || p.fallFlying || p.spinTicks > 0) this.tryResetImpulse();
     if (p.spinTicks <= 0) return;
     p.spinTicks--;
     const b = p.box(), q = [Math.min(before[0], b[0]), Math.min(before[1], b[1]), Math.min(before[2], b[2]), Math.max(before[3], b[3]), Math.max(before[4], b[4]), Math.max(before[5], b[5])];

@@ -54,6 +54,8 @@ export interface HurtSource {
   arrow?: { fireTicks: number };
   /** delivered by a shulker's bullet (an open shulker it hits may split) */
   bullet?: boolean;
+  /** EnchantmentHelper.modifyArmorEffectiveness of the weapon: what it adds to the share the armour takes (breach) */
+  armorEffect?: number;
 }
 export interface MobWorld extends PathLevel {
   blocks: Blocks; info: StateInfo; fluids: FluidInfo; types: Uint8Array;
@@ -623,8 +625,8 @@ export class Mob implements PathMob, Target {
     let took = true;
     if (this.invulnerableTime > 10) {
       if (amount <= this.lastHurt) return false;
-      this.actuallyHurt(type, amount - this.lastHurt); this.lastHurt = amount; took = false;
-    } else { this.lastHurt = amount; this.invulnerableTime = 20; this.actuallyHurt(type, amount); this.hurtDuration = 10; this.hurtTime = 10; }
+      this.actuallyHurt(type, amount - this.lastHurt, src); this.lastHurt = amount; took = false;
+    } else { this.lastHurt = amount; this.invulnerableTime = 20; this.actuallyHurt(type, amount, src); this.hurtDuration = 10; this.hurtTime = 10; }
     // resolveMobResponsibleForDamage and resolvePlayerResponsibleForDamage
     const by = src?.by;
     if (by && by !== this) { this.lastHurtByMob = by; this.lastHurtByMobStamp = this.tickCount; if (by.isPlayer) this.hurtByPlayerStamp = this.tickCount; }
@@ -644,9 +646,9 @@ export class Mob implements PathMob, Target {
     return true;
   }
   /** LivingEntity.actuallyHurt: what is left of a blow after the armour (CombatRules.getDamageAfterAbsorb) comes off the health */
-  protected actuallyHurt(type: string, amount: number) {
+  protected actuallyHurt(type: string, amount: number, src?: HurtSource | null) {
     const armor = this.armorPoints();
-    if (armor > 0 && !BYPASSES_ARMOR.has(type)) amount = afterArmor(amount, armor, this.armorToughness());
+    if (armor > 0 && !BYPASSES_ARMOR.has(type)) amount = afterArmor(amount, armor, this.armorToughness(), src?.armorEffect ?? 0);
     amount = this.effects.resist(amount, type);
     const before = amount; amount = Math.max(amount - this.absorption, 0); this.absorption -= before - amount;
     if (amount !== 0) this.health -= amount;
