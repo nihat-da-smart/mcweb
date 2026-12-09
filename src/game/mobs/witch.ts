@@ -1,18 +1,23 @@
 // Witch: throws splash potions (slowness from afar, poison at full health, now and then weakness up close, harming otherwise)
 // and drinks her own: water breathing under water, fire resistance when burning, healing when hurt, swiftness to catch up.
 import { Mob, MobDef, MobWorld, HurtSource, Target } from './entity';
-import { Goal, MOVE, LOOK, FloatGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, HurtByTargetGoal, PlayerTargetGoal } from './goals';
+import { Goal, MOVE, LOOK, FloatGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, HurtByTargetGoal, PlayerTargetGoal, NearestMobTargetGoal } from './goals';
+import { Raider, isRaider, LongDistancePatrolGoal, ObtainRaidLeaderBannerGoal, PathfindToRaidGoal, RaiderMoveThroughVillageGoal, RaiderCelebrationGoal } from './raider';
 import { potionEffects } from '../effects';
 import { IS_FIRE } from '../combat';
 
 /** the damage_type tag witch_resistant_to */
 const RESISTANT = new Set(['magic', 'indirect_magic', 'sonic_boom', 'thorns']);
 
-export class Witch extends Mob {
+export class Witch extends Raider {
   /** ticks left drinking the potion in her hand */
   usingTime = 0;
+  /** NearestHealableRaiderTargetGoal's cooldown: she goes after players only once it has run out */
+  healCooldown = 0;
   private src: HurtSource | null = null;
   constructor(w: MobWorld, def: MobDef) { super(w, def); }
+  canBeLeader(): boolean { return false; }
+  celebrateSound() { return 'entity.witch.celebrate'; }
   /** DATA_USING_ITEM */
   get drinking(): boolean { return !!this.data.drinking; }
   /** the drinking modifier takes 0.25 off her speed: she stands still to drink */
@@ -26,6 +31,7 @@ export class Witch extends Mob {
   }
   protected aiStep() {
     if (this.alive) {
+      if (this.healCooldown > 0) this.healCooldown--;
       if (this.drinking) {
         if (this.usingTime-- <= 0) {
           const p = this.data.potion as string | undefined; this.hand = null; this.data.potion = undefined; this.data.drinking = undefined;
@@ -55,7 +61,9 @@ export class Witch extends Mob {
     const d = t.x + tv[0] - this.x, e = t.eyeY - 1.1 - this.y, f = t.z + tv[1] - this.z, g = Math.sqrt(d * d + f * f);
     const has = (id: string) => (t.isPlayer ? this.world.playerHas(id) : (t as Mob).effects.has(id)), health = t.isPlayer ? this.world.playerHealth() : (t as Mob).health;
     let potion = 'harming';
-    if (g >= 8 && !has('slowness')) potion = 'slowness';
+    // a raider she helps: healing when it is nearly dead, regeneration otherwise
+    if (isRaider(t)) { potion = (t as Mob).health <= 4 ? 'healing' : 'regeneration'; this.target = null; }
+    else if (g >= 8 && !has('slowness')) potion = 'slowness';
     else if (health >= 8 && !has('poison')) potion = 'poison';
     else if (g <= 3 && !has('weakness') && this.rnd.float() < 0.25) potion = 'weakness';
     this.world.throwPotion(this, potion, d, e + g * 0.2, f, g <= 2 ? 0.45 : 0.75, 8);
@@ -84,6 +92,11 @@ export class RangedAttackGoal extends Goal {
     } else if (this.attackTime < 0) this.attackTime = Math.floor(this.intervalMin + (Math.sqrt(d) / this.radius) * (this.intervalMax - this.intervalMin));
   }
 }
+/** NearestHealableRaiderTargetGoal */
+class HealRaiderTargetGoal extends NearestMobTargetGoal {
+  constructor(private w: Witch) { super(w, (o) => isRaider(o) && o.def.type !== 'witch', true, 0, () => w.healCooldown <= 0 && w.rnd.int(2) === 0 && w.hasActiveRaid()); }
+  start() { this.w.healCooldown = this.delay(200); super.start(); }
+}
 export function witch(): MobDef {
   return {
     type: 'witch', width: 0.6, height: 1.95, eye: 1.62, babyWidth: 0.6, babyHeight: 1.95, babyEye: 1.62, maxHealth: 26, speed: 0.25, monster: true, attackDamage: 2, xp: 5, shadow: 0.5, food: '',
@@ -91,9 +104,16 @@ export function witch(): MobDef {
     sounds: { ambient: 'entity.witch.ambient', hurt: 'entity.witch.hurt', death: 'entity.witch.death', step: '' },
     goals: (m) => {
       const w = m as Witch;
+      // the goals of PatrollingMonster and Raider
+      m.goals.add(4, new LongDistancePatrolGoal(w, 0.7, 0.595)); m.goals.add(1, new ObtainRaidLeaderBannerGoal(w)); m.goals.add(3, new PathfindToRaidGoal(w));
+      m.goals.add(4, new RaiderMoveThroughVillageGoal(w, 1.05, 1)); m.goals.add(5, new RaiderCelebrationGoal(w));
       m.goals.add(1, new FloatGoal(m)); m.goals.add(2, new RangedAttackGoal(w, 1, 60, 60, 10)); m.goals.add(2, new WaterAvoidingRandomStrollGoal(m, 1));
       m.goals.add(3, new LookAtPlayerGoal(m, 8)); m.goals.add(3, new RandomLookAroundGoal(m));
-      m.targets.add(1, new HurtByTargetGoal(m)); m.targets.add(3, new PlayerTargetGoal(m));
+      m.targets.add(1, new HurtByTargetGoal(m, false, (t) => !isRaider(t)));
+      // NearestHealableRaiderTargetGoal: in a raid, now and then a raider (not a witch) to help, then ten seconds before players again
+      m.targets.add(2, new HealRaiderTargetGoal(w));
+      // NearestAttackableWitchTargetGoal: players, while she is not busy helping
+      m.targets.add(3, new PlayerTargetGoal(m, () => w.healCooldown <= 0));
     },
   };
 }

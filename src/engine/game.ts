@@ -69,6 +69,7 @@ import { EnchantmentMenu, BOOKSHELF_OFFSETS } from '../game/enchantmenu';
 import { AnvilMenu, GrindstoneMenu } from '../game/anvilmenu';
 import { SmithingMenu, StonecutterMenu } from '../game/smithing';
 import { LoomMenu } from '../game/loommenu';
+import { Raids } from '../game/raids';
 import { trimTexture } from './armor';
 import { GuiEntity } from './guientity';
 import { Pois } from '../game/poi';
@@ -220,6 +221,10 @@ export class Game {
   showCredits(home: () => void) { this.seenCredits = true; this.ui.open(new WinScreen(this, true, () => { this.ui.close(); home(); })); }
   /** the End crystals and the dragon fight (EndCrystal, EnderDragonFight) of the dimension */
   endFight = new EndFight(this);
+  /** the raids of the dimension and its pillager patrols */
+  raids = new Raids(this);
+  /** Level.destroyBlockProgress by mobs (a vindicator at a door): the cracks of each */
+  mobCracks = new Map<number, number[]>();
   /** the world seed */
   seed = 0n;
   /** where the camera was in the last frame (what sounds and bursts measure their distance from) */
@@ -327,7 +332,7 @@ export class Game {
     await this.closeWorld();
     const seed = parseSeed(save.seed);
     this.spawned = false; this.ready = false; this.hit = null; this.worldSpawn = null;
-    this.rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false, advanceWeather: true, spawnPhantoms: true, spawnWanderingTraders: true, spawnerBlocksWork: true }; this.fireSpreadRadius = 128; this.randomTickSpeed = 3;
+    this.rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false, advanceWeather: true, spawnPhantoms: true, spawnWanderingTraders: true, spawnerBlocksWork: true, raids: true, spawnPatrols: true }; this.fireSpreadRadius = 128; this.randomTickSpeed = 3;
     const store = new Store(save.id); await store.open();
     const saved = await store.getMeta<any>('player');
     // the dimension the player was in, or the one a portal is taking them to; its chunks are kept under their own keys
@@ -351,7 +356,7 @@ export class Game {
     while (world.ready < nW) await new Promise((r) => setTimeout(r, 30));
     this.store = store; this.world = world;
     this.player = new Player(world, this.blocks, this.info, this.worldgen.blockTags);
-    this.mobs = new Mobs(this); this.projectiles = new Projectiles(this); this.itemFrames = new ItemFrames(this); this.paintings = new Paintings(this);
+    this.mobs = new Mobs(this); this.raids = new Raids(this); this.mobCracks.clear(); this.projectiles = new Projectiles(this); this.itemFrames = new ItemFrames(this); this.paintings = new Paintings(this);
     this.signs ??= new Signs(this);
     // Level.getEntityCollisions: the shulkers are solid to whatever moves (Shulker.canBeCollidedWith)
     this.info.entityBoxes = (r, out) => {
@@ -421,7 +426,7 @@ export class Game {
       if (saved.survival) this.survival.load(saved.survival); else { this.survival.inv.load(saved.hotbar); this.slot = saved.slot ?? 0; this.survival.setMode(this.survival.mode); }
       // what lives in the dimension: its mobs, arrows and tnt, dropped items and orbs (older saves kept the overworld's with the player)
       const here = dimSaved ?? (dim === (saved.dim ?? OVERWORLD) ? { mobs: saved.mobs, projectiles: saved.projectiles, items: saved.survival?.items, orbs: saved.survival?.orbs } : {});
-      this.mobs.load(here.mobs); this.projectiles.load(here.projectiles); this.itemFrames.load(here.frames); this.paintings.load(here.paintings);
+      this.raids.load(here.raids); this.mobs.load(here.mobs); this.projectiles.load(here.projectiles); this.itemFrames.load(here.frames); this.paintings.load(here.paintings);
       this.survival.entities.load(here.items); this.survival.orbs.load(here.orbs);
       // (saves from before the crystals were entities hold their spawn data)
       this.portals.load(here.portals); this.endFight.load(here.fight, Array.isArray(here.crystals) ? here.crystals : []);
@@ -470,7 +475,7 @@ export class Game {
     if (!this.save_ || !this.spawned || !this.world || this.world.disposed) return;
     const p = this.player;
     // the things of the dimension under its own key; the player's own state with the dimension they are in
-    void this.store.setMeta('dim:' + this.dim, { mobs: this.mobs.save(), projectiles: this.projectiles.save(), items: this.survival.entities.save(), orbs: this.survival.orbs.save(), portals: this.portals.save(), fight: this.endFight.save(), frames: this.itemFrames.save(), paintings: this.paintings.save() });
+    void this.store.setMeta('dim:' + this.dim, { raids: this.raids.save(), mobs: this.mobs.save(), projectiles: this.projectiles.save(), items: this.survival.entities.save(), orbs: this.survival.orbs.save(), portals: this.portals.save(), fight: this.endFight.save(), frames: this.itemFrames.save(), paintings: this.paintings.save() });
     void this.store.setMeta('player', { dim: this.dim, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, dayTime: this.dayTime, flying: p.flying, survival: this.survival.save(), spawn: this.worldSpawn, trader: this.mobs.traderData, sleep: this.sleep.save(), seenCredits: this.seenCredits || undefined, rules: this.rules, tickSpeed: this.randomTickSpeed, fireRadius: this.fireSpreadRadius, portalDelay: this.netherPortalDelay, portalCreativeDelay: this.netherPortalCreativeDelay, weather: this.weather.save() });
     void this.world.flush(64);
   }
@@ -744,6 +749,7 @@ export class Game {
     this.dragonRenderer ??= new DragonRenderer(this.entityModels);
     // what mobs carry is drawn with the item models of the hand renderer
     this.mobRenderer.held = (P, id, left, light, variant) => this.hand.emitHeld(P, this.effects.solid, this.special.batches, id, left, light, variant);
+    this.mobRenderer.headItem = (P, st, light) => this.hand.emitFixed(P, this.effects.solid, this.special.batches, st.id, light, st, true);
     this.mobRenderer.usingVariant = (id, ticks) => this.hand.usingVariant(id, ticks);
     this.mobRenderer.blockId = (n) => this.blocks.id(n);
     this.mobRenderer.trimOf = (st, type) => { const a = this.itemData.get(st.id, 'equippable')?.asset_id; return a ? trimTexture(this, st, String(a).replace(/^minecraft:/, ''), type) : null; };
@@ -1376,8 +1382,14 @@ export class Game {
    * BossHealthOverlay's events: the dragon's pink bar while the fight is on, and a purple bar for every wither the player is
    * in range of (ServerBossEvent of WitherBoss, which darkens the world; its progress fills as it swells)
    */
-  bossBars(): { id: string; name: string; color: string; progress: number; darken: boolean }[] {
-    const out: { id: string; name: string; color: string; progress: number; darken: boolean }[] = [];
+  bossBars(): { id: string; name: string; color: string; progress: number; darken: boolean; overlay?: string }[] {
+    const out: { id: string; name: string; color: string; progress: number; darken: boolean; overlay?: string }[] = [];
+    // Raid.raidEvent: the red bar in ten notches of the raid the player is in
+    for (const [id, r] of this.raids.list) {
+      if (!r.barVisible || !r.active || r.stopped || !r.playerIn()) continue;
+      const tr = this.uiAssets.tr.bind(this.uiAssets), name = r.barArg !== null ? tr('event.minecraft.raid') + ' - ' + tr(r.barName, r.barArg) : tr(r.barName);
+      out.push({ id: 'raid' + id, name, color: 'red', progress: r.progress, darken: false, overlay: 'notched_10' });
+    }
     if (this.endFight.bar.visible) out.push({ id: 'dragon', name: this.uiAssets.tr('entity.minecraft.ender_dragon'), color: 'pink', progress: this.endFight.bar.progress, darken: false });
     const p = this.player;
     for (const m of this.mobs?.list ?? []) {
@@ -1472,6 +1484,7 @@ export class Game {
     this.mounts.preTick();
     // ServerLevel.tick: the dragon fight before the entities; the crystals with them
     this.endFight.tick();
+    this.raids.tick();
     this.mobs.tick();
     this.itemFrames.tick(); this.paintings.tick();
     this.mounts.tick();
@@ -1641,6 +1654,8 @@ export class Game {
       frame.bossFog = this.endFight.bar.visible;
       this.effects.buildSprites(this.special.batches, view, frame.x, frame.y, frame.z, pt);
       const darken = Math.trunc(15 - (this.env.get('gameplay/sky_light_level', 1) as number));
+      // EvokerFangsRenderer
+      if (hasModels) for (const fa of this.mobs.fangs) this.mobRenderer.drawFangs(fa, this.special.batches, frame.x, frame.y, frame.z, pt, w.getLight(Math.floor(fa.x), Math.floor(fa.y), Math.floor(fa.z)));
       if (hasModels) for (const m of this.mobs.list) {
         // (the dragon is seen from as far as it is tracked, ten chunks)
         const far = m instanceof EnderDragon ? 160 : 96;
@@ -1803,6 +1818,8 @@ export class Game {
         }
       }
       if (sv.destroyStage >= 0) this.effects.crackBlock(w.getState(sv.destroyX, sv.destroyY, sv.destroyZ), sv.destroyX - frame.x, sv.destroyY - frame.y, sv.destroyZ - frame.z, sv.destroyStage);
+      // the cracks mobs make (Level.destroyBlockProgress: a vindicator at a door)
+      for (const c of this.mobCracks.values()) this.effects.crackBlock(w.getState(c[0], c[1], c[2]), c[0] - frame.x, c[1] - frame.y, c[2] - frame.z, c[3]);
       // the player's own body is seen from a detached camera (never a spectator's)
       if (hasModels && this.options.cameraType !== 0 && !sv.spectator) {
         const px = p.ox + (p.x - p.ox) * pt, py = p.oy + (p.y - p.oy) * pt, pz = p.oz + (p.z - p.oz) * pt, light = w.getLight(Math.floor(p.x), Math.floor(p.y + p.eyeHeight), Math.floor(p.z));
@@ -1871,7 +1888,7 @@ export class Game {
     const p = this.player; p.setPos(x, y, z); p.yaw = yaw; p.pitch = Math.max(-90, Math.min(90, pitch)); p.fallDistance = 0;
   }
   /** the game rules the port knows, saved with the world */
-  rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false, advanceWeather: true, spawnPhantoms: true, spawnWanderingTraders: true, spawnerBlocksWork: true };
+  rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false, advanceWeather: true, spawnPhantoms: true, spawnWanderingTraders: true, spawnerBlocksWork: true, raids: true, spawnPatrols: true };
   /** the game rule fire_spread_radius_around_player (-1: fire spreads everywhere) */
   fireSpreadRadius = 128;
   /** the game rules players_nether_portal_default_delay and players_nether_portal_creative_delay (ticks in a portal before the trip) */

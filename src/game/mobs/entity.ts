@@ -80,6 +80,8 @@ export interface MobWorld extends PathLevel {
   player: PlayerRef; mobs: Mob[]; itemData: ItemData;
   /** what villagers need: points of interest, trades, the time of day */
   villagers?: import('./villager').VillagerHooks;
+  /** what raiders need: raids, villages, homes, the ominous banner */
+  raids?: import('./raider').RaidHooks;
   sound(name: string | undefined, x: number, y: number, z: number, volume: number, pitch: number): void;
   inTag(item: string | null, tag: string): boolean;
   /** drops of an entity loot table */
@@ -116,6 +118,14 @@ export interface MobWorld extends PathLevel {
   shootArrow(owner: Mob, x: number, y: number, z: number, dx: number, dy: number, dz: number, power: number, uncertainty: number, baseDamage: number, effects?: Effect[]): void;
   /** Drowned.performRangedAttack: a trident thrown at a target (nobody may pick it up) */
   throwTrident(owner: Mob, t: Target): void;
+  /** CrossbowAttackMob.performCrossbowAttack: the loaded bolt (three with multishot) at a target, so far off the mark */
+  crossbow?(owner: Mob, t: Target, uncertainty: number, multishot?: boolean, piercing?: number): void;
+  /** EvokerFangs rising at a spot, facing a way (degrees), after a delay */
+  fangs?(x: number, y: number, z: number, yRot: number, delay: number, owner: Mob | null): void;
+  /** Level.destroyBlockProgress: the cracks a mob makes in a block (-1: none) */
+  breakProgress?(id: number, x: number, y: number, z: number, stage: number): void;
+  /** LivingEntity.knockback on the player */
+  knockPlayer?(power: number, xd: number, zd: number): void;
   /** LivingEntity.addEffect on a target (the player or a mob) */
   giveEffect(t: Target, e: Effect): void;
   /** the player has an effect; the player's health */
@@ -150,6 +160,8 @@ export interface MobWorld extends PathLevel {
   /** the timeline says the undead burn (daytime) */
   monstersBurn(): boolean;
 }
+/** EntitySpawnReason, where it matters: placed with a structure, in a patrol, by a raid, called up by a mob, a command (natural when unset) */
+export type SpawnReason = 'structure' | 'patrol' | 'event' | 'summoned' | 'command';
 /** what a spawn rule (SpawnPlacements predicate) can look at: the spot, its surroundings and the default rules */
 export interface SpawnCheck {
   x: number; y: number; z: number; biome: string; seaLevel: number;
@@ -157,6 +169,8 @@ export interface SpawnCheck {
   monster(): boolean; animal(): boolean; dark(): boolean;
   /** Mob.checkMobSpawnRules: the block below is one mobs may spawn on; LevelReader.getMaxLocalRawBrightness at the spot */
   monsterGround(): boolean; rawLight(): number;
+  /** the block light at the spot */
+  blockLight(): number;
   /** the spot is at or above the WORLD_SURFACE heightmap (nothing but air above it) */
   seeSkyOrAbove(): boolean;
   /** a player within so many blocks of the middle of the spot */
@@ -203,7 +217,7 @@ export interface MobDef {
   /** after a blow landed on its target; after a fall of some blocks; how far it is willing to drop while chasing */
   onHit?(mob: Mob, target: Target): void; onFall?(mob: Mob, dist: number): void; chaseFall?(mob: Mob): number;
   /** Mob.finalizeSpawn: what a newly spawned one carries (populateDefaultEquipmentSlots) */
-  equip?(mob: Mob, reason?: 'structure'): void;
+  equip?(mob: Mob, reason?: SpawnReason): void;
   /** the model holds its arms like a humanoid (items show in its hand) */
   humanoid?: boolean;
   /** sound events: ambient, hurt, death, step */
@@ -441,7 +455,9 @@ export class Mob implements PathMob, Target {
   vehicle: unknown | null = null;
   get ridingOffset(): number { return this.def.ridingOffset ?? 0; }
   /** Entity.isVehicle: something rides it (it is not pushed then) */
-  get isVehicle(): boolean { return false; }
+  get isVehicle(): boolean { return this.riders.length > 0; }
+  /** the mobs that ride it (Entity.passengers: a raider on a ravager) */
+  riders: Mob[] = [];
   pistonDeltas?: number[]; pistonTime?: number;
   /** Entity.move(MoverType.PISTON) */
   pistonMove(axis: number, amount: number, gameTime: number) {
@@ -686,7 +702,7 @@ export class Mob implements PathMob, Target {
       // Fox.dropAllDeathLoot: whatever is in a fox's mouth always drops
       if (this.def.type === 'fox' && this.hand) { w.spawnItem(this.x, this.y, this.z, { id: this.hand, count: 1 }); this.hand = null; }
       // Mob.dropCustomDeathLoot: what it carried drops 8.5 % of the time when a player is behind the kill, worn down by a random amount
-      if (this.hand && this.killedByPlayer && this.rnd.float() < 0.085) {
+      if (this.hand && this.killedByPlayer && !this.data.noHandDrop && this.rnd.float() < 0.085) {
         const st: ItemStack = { id: this.hand, count: 1 }, max = w.itemData.get(this.hand, 'max_damage') ?? 0;
         if (this.hand === 'potion' && this.data.potion) st.potion = this.data.potion as string;
         if (max > 0) { const d = max - this.rnd.int(1 + this.rnd.int(Math.max(max - 3, 1))); if (d > 0) st.damage = d; }

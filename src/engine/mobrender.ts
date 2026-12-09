@@ -68,6 +68,8 @@ export class MobRenderer {
   private pose = new Pose(); private sink: Sink = { batch: null as any, r: 1, g: 1, b: 1, a: 1, light: 0 };
   /** ItemInHandLayer: draws an item in the pose of a hand (set by the game, which owns the item models); `variant` is the look of an item in use */
   held: ((P: Pose, id: string, left: boolean, light: number, variant: number) => void) | null = null;
+  /** an item stack in its HEAD transform (CustomHeadLayer) */
+  headItem: ((P: Pose, st: ItemStack, light: number) => void) | null = null;
   /** draws a block model into a pose (the enderman's carried block), set by the game */
   block: ((P: Pose, state: number, light: number) => void) | null = null;
   /** draws an item the way it lies on the ground into a pose (CrossedArmsItemLayer), set by the game; `color` tints a potion */
@@ -110,6 +112,10 @@ export class MobRenderer {
     if (t === 'silverfish') return ['silverfish#main', 'silverfish/silverfish'];
     if (t === 'phantom') return ['phantom#main', 'phantom/phantom'];
     if (t === 'witch') return ['witch#main', 'witch/witch'];
+    if (t === 'pillager' || t === 'vindicator' || t === 'evoker') return [t + '#main', 'illager/' + t];
+    // VexRenderer.getTextureLocation: the angry look while it charges
+    if (t === 'vex') return ['vex#main', m.data.charging ? 'illager/vex_charging' : 'illager/vex'];
+    if (t === 'ravager') return ['ravager#main', 'illager/ravager'];
     // WitherBossRenderer.getTextureLocation: while it swells, the blue texture, flickering in its last four seconds
     if (t === 'wither') { const inv = Math.floor((m.data.invul as number | undefined) ?? 0); return ['wither#main', inv > 0 && (inv > 80 || Math.floor(inv / 5) % 2 !== 1) ? 'wither/wither_invulnerable' : 'wither/wither']; }
     if (t === 'squid' || t === 'glow_squid') return baby ? [t + '_baby#main', `squid/${t}_baby`] : [t + '#main', 'squid/' + t];
@@ -433,7 +439,18 @@ export class MobRenderer {
     if (m.def.type === 'tropical_fish') { const big = tropicalLarge(m), i = TROPICAL_PATTERNS.findIndex((q) => q[0] === m.data.pattern); part(big ? 'tropical_fish_large#pattern' : 'tropical_fish_small#pattern', `fish/tropical_${big ? 'b' : 'a'}_pattern_${(i < 0 ? 0 : TROPICAL_PATTERNS[i][2]) + 1}`, DYE[m.data.patternColor] ?? 0xffffff); }
     // ItemInHandLayer: what a humanoid mob carries, in the pose of its right arm (HumanoidModel.translateToHand; the thin
     // arm of a skeleton holds it a pixel further out)
-    if (m.hand && m.def.humanoid && this.held) {
+    // (VindicatorRenderer shows its axe only when it attacks, EvokerRenderer what it holds only while casting)
+    const showsHand = m.def.type === 'vindicator' ? m.aggressive : m.def.type === 'evoker' ? !!(m as unknown as { casting: boolean }).casting : true;
+    // VexModel.translateToHand: through the inner root and the body, the item at a little over half size
+    if (m.hand && m.def.type === 'vex' && this.held) {
+      const root = M.get(layer), inner = root.children.get('root'), body = inner?.children.get('body'), arm = body?.children.get('right_arm');
+      if (inner && body && arm) {
+        P.push(); root.transform(P); inner.transform(P); body.transform(P); arm.transform(P); P.scale(0.55, 0.55, 0.55); P.translate(0.046875, -0.15625, 0.078125);
+        P.rotate(0, -90); P.rotate(1, 180); P.translate(1 / 16, 2 / 16, -10 / 16);
+        this.held(P, m.hand, false, light, -1);
+        P.pop();
+      }
+    } else if (m.hand && m.def.humanoid && this.held && showsHand) {
       const root = M.get(layer), arm = root.children.get('right_arm');
       if (arm) {
         const thin = (m.def.family ?? m.def.type) === 'skeleton';
@@ -479,6 +496,12 @@ export class MobRenderer {
       else if (arms) { arms.transform(P); P.rotateRad(0, 0.75); P.scale(1.07, 1.07, 1.07); P.translate(0, 0.13, -0.34); P.rotateRad(0, Math.PI); }
       this.ground(P, m.hand, light, m.hand === 'potion' ? potionColor(potionEffects((m.data.potion as string) ?? 'water')) : -1);
       P.pop();
+    }
+    // CustomHeadLayer: what is worn on the head that is no armour (an illager captain's ominous banner), in its HEAD transform
+    const worn = m.data.head as ItemStack | undefined;
+    if (worn && this.headItem) {
+      const root = M.get(layer), head = root.children.get('head');
+      if (head) { P.push(); root.transform(P); head.transform(P); P.translate(0, -0.25, 0); P.rotate(1, 180); P.scale(0.625, -0.625, -0.625); this.headItem(P, worn, light); P.pop(); }
     }
     // SnowGolemHeadLayer: the carved pumpkin on its head, until it is sheared off
     if (m.def.type === 'snow_golem' && m.data.pumpkin !== false && this.block && this.blockId) {
@@ -598,6 +621,21 @@ export class MobRenderer {
    * WindChargeRenderer: WindChargeModel, its core and its whirl turning opposite ways, translucent, the texture drifting
    * sideways over it (RenderTypes.breezeWind)
    */
+  /** EvokerFangsRenderer and EvokerFangsModel.setupAnim: the jaws rise out of the ground, snap shut and sink away */
+  drawFangs(fa: { x: number; y: number; z: number; yRot: number; progress(p: number): number }, out: EntityBatches, cx: number, cy: number, cz: number, partial: number, light: number) {
+    const M = this.models, bite = fa.progress(partial); if (bite === 0 || !M.has('evoker_fangs#main')) return;
+    const P = this.pose, s = this.sink, root = M.get('evoker_fangs#main'), base = root.children.get('base'), up = base?.children.get('upper_jaw'), lo = base?.children.get('lower_jaw');
+    if (!base || !up || !lo) return;
+    root.resetAll();
+    let amt = Math.min(bite * 2, 1); amt = 1 - amt * amt * amt;
+    up.zRot = Math.PI - amt * 0.35 * Math.PI; lo.zRot = Math.PI + amt * 0.35 * Math.PI;
+    base.y -= (bite + Math.sin(bite * 2.7)) * 7.2;
+    const pre = bite > 0.9 ? (1 - bite) / 0.1 : 1;
+    root.y = 24 - 20 * pre; root.xScale = root.yScale = root.zScale = pre;
+    P.reset(); P.translate(fa.x - cx, fa.y - cy, fa.z - cz); P.rotate(1, 90 - fa.yRot); P.scale(-1, -1, 1); P.translate(0, -1.501, 0);
+    s.batch = out.get('illager/evoker_fangs', CULL, OV_NONE); s.light = lightWord(light); s.r = s.g = s.b = s.a = 1; s.flat = false;
+    root.render(P, s);
+  }
   drawWindCharge(out: EntityBatches, x: number, y: number, z: number, age: number, light: number) {
     const M = this.models; if (!M.has('wind_charge#main')) return;
     const P = this.pose, s = this.sink, root = M.get('wind_charge#main'), bone = root.child('bone');

@@ -15,7 +15,10 @@ import { parseSeed } from '../../engine/game';
 import { F } from '../../shared/stateinfo';
 import { LegacyRandom, WorldgenRandom } from '../../gen/random';
 import type { ItemStack } from '../items';
-import { Mob, MobDef, MobWorld, PlayerRef, HurtSource, Target } from './entity';
+import { Mob, MobDef, MobWorld, PlayerRef, HurtSource, Target, type SpawnReason } from './entity';
+import { Raider } from './raider';
+import { EvokerFangs } from './illager';
+import { ominousBanner } from '../raids';
 import { pathTypes } from './path';
 import { noCollision, clearLine, collectBoxes, clipLine } from './physics';
 import type { PrimedTnt } from '../projectiles';
@@ -59,6 +62,8 @@ export interface Blast {
 }
 export class Mobs {
   list: Mob[] = []; defs: Record<string, MobDef>; world: MobWorld;
+  /** the evoker fangs about (EvokerFangs entities) */
+  fangs: EvokerFangs[] = [];
   readonly player: PlayerRef = { x: 0, y: 0, z: 0, eyeY: 0, width: 0.6, height: 1.8, yaw: 0, pitch: 0, alive: true, creative: false, sneaking: false, held: null, offhand: null, isPlayer: true, head: null, armor: [null, null, null, null], motion: [0, 0, 0], lastHurtBy: null, lastHurtByStamp: 0, lastHurt: null, lastHurtStamp: 0, moveX: 0, moveZ: 0, sleeping: false, sleepTimer: 0, flying: false, inWater: false };
   private noLeaves: Uint8Array; private spawnable: Uint8Array; private coldBiomes: Set<string>; private warmBiomes: Set<string>;
   /** TrackingEmitter: particles that keep coming from a mob for a few ticks */
@@ -85,7 +90,7 @@ export class Mobs {
       get player() { return self.player; }, get mobs() { return self.list; }, itemData: g.itemData,
       sound: (name, x, y, z, volume, pitch) => { if (name) g.sounds.play(name, volume, pitch, [x, y, z]); },
       inTag: (item, tag) => !!item && sv().items.inTag(item, tag),
-      loot: (table, mob) => sv().loot.table(table, { state: 0, x: Math.floor(mob.x), y: Math.floor(mob.y), z: Math.floor(mob.z), tool: sv().inv.held, entity: true, byPlayer: mob.killedByPlayer, attacker: mob.killer?.isPlayer ? (id) => sv().ench.level(sv().inv.held, id) : undefined, killer: mob.killer ? (mob.killer.isPlayer ? 'player' : (mob.killer as Mob).def.type) : null, mob: { type: mob.def.type, onFire: mob.fireTicks > 0, baby: mob.baby, sheared: !!mob.data.sheared, size: mob.data.size, components: self.components(mob) } }),
+      loot: (table, mob) => sv().loot.table(table, { state: 0, x: Math.floor(mob.x), y: Math.floor(mob.y), z: Math.floor(mob.z), tool: sv().inv.held, entity: true, byPlayer: mob.killedByPlayer, attacker: mob.killer?.isPlayer ? (id) => sv().ench.level(sv().inv.held, id) : undefined, killer: mob.killer ? (mob.killer.isPlayer ? 'player' : (mob.killer as Mob).def.type) : null, mob: { type: mob.def.type, onFire: mob.fireTicks > 0, baby: mob.baby, sheared: !!mob.data.sheared, size: mob.data.size, components: self.components(mob), captain: mob instanceof Raider && mob.isCaptain(), inRaid: mob instanceof Raider && !!mob.raid } }),
       spawnItem: (x, y, z, stack, lasting) => { const e = sv().entities.spawn(x, y, z, stack); if (lasting) e.age = -6000; },
       witherSkull: (owner, x, y, z, dx, dy, dz, dangerous) => { g.projectiles.shootWitherSkull(owner, x, y, z, dx, dy, dz, dangerous); },
       globalSound: (name) => g.sounds.play(name, 1, 1),
@@ -113,6 +118,29 @@ export class Mobs {
       shootArrow: (owner, x, y, z, dx, dy, dz, power, uncertainty, baseDamage, effects) => { g.projectiles.shootFrom(owner, x, y, z, dx, dy, dz, power, uncertainty, baseDamage, effects); },
       // (on Normal difficulty: 14 - 2 * 4 degrees of spread)
       throwTrident: (owner, t) => g.projectiles.mobTrident(owner, t, 2),
+      // CrossbowAttackMob.shootCrossbowProjectile: aimed a fifth of the distance high at a third of the target's height,
+      // the side bolts of multishot ten degrees off
+      crossbow: (owner, t, uncertainty, multishot = false, piercing = 0) => {
+        const f = Math.fround, y0 = owner.eyeY - f(0.1), xd = t.x - owner.x, zd = t.z - owner.z, dist = Math.sqrt(xd * xd + zd * zd), yd = t.y + t.height * f(0.33333334) - y0 + dist * f(0.2);
+        for (const ang of multishot ? [0, -10, 10] : [0]) {
+          const c = Math.cos((ang * Math.PI) / 180), sn = Math.sin((ang * Math.PI) / 180);
+          const a = g.projectiles.shootFrom(owner, owner.x, y0, owner.z, xd * c - zd * sn, yd, xd * sn + zd * c, 1.6, uncertainty, 2);
+          a.hitSound = 'item.crossbow.hit'; if (piercing > 0) a.pierce = piercing;
+        }
+        g.sounds.play('item.crossbow.shoot', 1, 1 / (Math.random() * 0.4 + 0.8), [owner.x, owner.y, owner.z]);
+      },
+      fangs: (x, y, z, yRot, delay, owner) => { self.fangs.push(new EvokerFangs(x, y, z, yRot, delay, owner, self.world)); },
+      breakProgress: (id, x, y, z, stage) => { if (stage < 0 || stage >= 10) g.mobCracks.delete(id); else g.mobCracks.set(id, [x, y, z, stage]); },
+      knockPlayer: (power, xd, zd) => sv().knockback(power, xd, zd),
+      raids: {
+        raidAt: (x, y, z) => g.raids.raidAt(x, y, z),
+        isVillage: (x, y, z) => g.raids.isVillage(x, y, z),
+        randomHome: (x, y, z, d, ok) => g.raids.randomHome(x, y, z, d, ok),
+        ominousBanner: () => ominousBanner(),
+        ringBell: (x, y, z) => g.sim.ringBell(x, y, z),
+        celebrationRocket: (x, y, z, color, flight) => g.projectiles.mobRocket({ id: 'firework_rocket', count: 1, fireworks: { flight, explosions: [{ shape: 'burst', colors: [color], fade: [], trail: false, twinkle: false }] } }, x, y, z),
+        items: (box) => self.world.villagers!.items(box),
+      },
       playerHas: (id) => sv().effects.has(id), playerHealth: () => sv().health,
       throwPotion: (owner, potion, dx, dy, dz, power, uncertainty) => g.projectiles.throwPotion(owner, potion, dx, dy, dz, power, uncertainty),
       spit: (owner, x, y, z) => g.projectiles.spit(owner, x, y, z),
@@ -592,7 +620,7 @@ export class Mobs {
     return this.coldBiomes.has(name) ? 'cold' : this.warmBiomes.has(name) ? 'warm' : 'temperate';
   }
   /** `reason`: EntitySpawnReason.STRUCTURE for the mobs of a structure's template (whose saved data comes first) */
-  spawn(type: string, x: number, y: number, z: number, baby = false, yRot = Math.random() * 360, group?: Record<string, any>, reason?: 'structure', nbt?: any): Mob | null {
+  spawn(type: string, x: number, y: number, z: number, baby = false, yRot = Math.random() * 360, group?: Record<string, any>, reason?: SpawnReason, nbt?: any): Mob | null {
     const def = this.defs[type]; if (!def) return null;
     const m = this.make(def); m.setPos(x, y, z); m.setRot(yRot);
     // (the kinds that are no AgeableMob, or that cannot be young like parrots, are always grown)
@@ -601,6 +629,8 @@ export class Mobs {
     // Mob.finalizeSpawn
     def.equip?.(m, reason);
     def.finalize?.(m, this.biomeAt(Math.floor(x), Math.floor(y), Math.floor(z)), group);
+    // PatrollingMonster and Raider finalizeSpawn: leaders with the banner, patrols, who may join raids
+    if (m instanceof Raider) m.finalizeRaider(reason);
     if (type !== 'pig' && type !== 'cow' && type !== 'chicken' && type !== 'sheep') { this.list.push(m); return m; }
     const climate = this.climate(Math.floor(x), Math.floor(y), Math.floor(z));
     if (type === 'sheep') {
@@ -616,6 +646,29 @@ export class Mobs {
 
   // ---------------- chunk generation spawns
   /** Heightmap MOTION_BLOCKING_NO_LEAVES: the first free y above the highest block that stops movement and is not leaves */
+  /** Entity.startRiding for a mob on a mob (a raider on a ravager) */
+  ride(rider: Mob, vehicle: Mob) {
+    if (rider.vehicle instanceof Mob) rider.vehicle.riders = rider.vehicle.riders.filter((r) => r !== rider);
+    rider.vehicle = vehicle; vehicle.riders.push(rider);
+    this.positionRider(vehicle, rider); rider.ox = rider.x; rider.oy = rider.y; rider.oz = rider.z;
+  }
+  /** Entity.rideTick for the passengers of a mob: each ticks after it, then goes where it sits (positionRider); the dead get off */
+  private tickRiders(v: Mob) {
+    for (const r of v.riders.slice()) {
+      if (r.removed || v.removed) { r.vehicle = null; v.riders = v.riders.filter((q) => q !== r); continue; }
+      r.vx = r.vy = r.vz = 0; r.tick();
+      if (r.removed) { r.vehicle = null; v.riders = v.riders.filter((q) => q !== r); continue; }
+      this.positionRider(v, r);
+    }
+  }
+  /** Entity.positionRider: the vehicle's passenger attachment (turned with it) less the rider's vehicle attachment */
+  private positionRider(v: Mob, r: Mob) {
+    // EntityType passengerAttachments: the ravager's seat is a little behind its middle; the rest sit on top
+    const seat = v.def.seat ?? v.height, back = v.def.type === 'ravager' ? -0.0625 : 0, a = (-v.yRot * Math.PI) / 180;
+    r.setPos(v.x + back * Math.sin(a), v.y + seat - r.ridingOffset, v.z + back * Math.cos(a));
+  }
+  /** Heightmap MOTION_BLOCKING_NO_LEAVES for those outside (patrols) */
+  heightNoLeavesAt(x: number, z: number): number { return this.heightNoLeaves(x, z); }
   private heightNoLeaves(x: number, z: number): number {
     const w = this.game.world, info = this.game.info;
     for (let y = w.topY(x, z); y >= w.minY; y--) { const s = w.getState(x, y, z); if (this.noLeaves[s] || (info.fluid[s] & 3)) return y + 1; }
@@ -728,8 +781,12 @@ export class Mobs {
       if (m.despawns() && m.distSq(p.x, p.y, p.z) > m.despawnDistance() ** 2) { m.removed = true; removed = true; continue; }
       // (beyond the simulation distance only where a ticket keeps the chunks: the dragon over the middle of the End)
       if ((Math.abs(m.x - p.x) > range || Math.abs(m.z - p.z) > range) && !g.world.ticketed(Math.floor(m.x) >> 4, Math.floor(m.z) >> 4)) continue;
+      // a passenger is ticked by its vehicle (ServerLevel.tickPassenger)
+      if (m.vehicle instanceof Mob && !m.vehicle.removed) continue;
+      if (m.vehicle instanceof Mob) m.vehicle = null;
       if (m.leash || m.data.leash !== undefined) this.leashTick(m);
       m.tick();
+      if (m.riders.length) this.tickRiders(m);
       // Entity.positionRider: the player on it goes along
       if (p.vehicle === m && !m.removed) g.mounts.positionRider(m as Horse | SteerableMob);
       // Entity.applyEffectsFromBlocks: the blocks a mob stands in hear about it (pressure plates)
@@ -746,6 +803,8 @@ export class Mobs {
     }
     if (removed) { for (const m of this.list) if (m.removed) g.projectiles.forget(m); this.list = this.list.filter((m) => !m.removed); }
     this.knotTick();
+    // EvokerFangs.tick: the bite, then gone
+    if (this.fangs.length) { for (const fa of this.fangs) fa.tick((x, y, z) => g.sounds.play('entity.evoker_fangs.attack', 1, Math.random() * 0.2 + 0.85, [x, y, z])); this.fangs = this.fangs.filter((fa) => !fa.dead); }
     if (this.emitters.length) {
       for (const e of this.emitters) {
         const m = e.mob;
@@ -952,6 +1011,7 @@ export class Mobs {
       seeSkyOrAbove: () => y >= w.topY(x, z) + 1,
       playerWithin: (r) => { const p = g.player; return !g.survival.dead && (p.x - x - 0.5) ** 2 + (p.y - y - 0.5) ** 2 + (p.z - z - 0.5) ** 2 < r * r; },
       rawLight: () => { const l = w.getLight(x, y, z); return l < 0 ? 15 : Math.max(l & 15, (l >> 4) - this.world.skyDarken()); },
+      blockLight: () => { const l = w.getLight(x, y, z); return l < 0 ? 0 : l & 15; },
       block: (dx, dy, dz) => b.name(w.getState(x + dx, y + dy, z + dz)), fluid: (dx, dy, dz) => info.fluid[w.getState(x + dx, y + dy, z + dz)] & 3,
       seeSky: (dx, dy, dz) => this.world.canSeeSky(x + dx, y + dy, z + dz),
       light: (dx, dy, dz) => { const l = w.getLight(x + dx, y + dy, z + dz); return l < 0 ? 15 : Math.max(l >> 4, l & 15); },
@@ -1446,6 +1506,8 @@ export class Mobs {
     const m = this.make(def); m.setPos(o.p[0], o.p[1], o.p[2]); m.setRot(o.r ?? 0); m.health = o.h ?? def.maxHealth; m.age = o.a ?? 0; m.data = o.d ?? {};
     // what it carried; skeletons saved before they had bows get one
     m.hand = typeof o.i === 'string' ? o.i : def.type === 'skeleton' && !('i' in o) ? 'bow' : null; m.fireTicks = o.f ?? 0; m.effects.load(o.e);
+    // Raider.readAdditionalSaveData: back into its raid
+    this.game.raids.restoreRaider(m);
     return m;
   }
 

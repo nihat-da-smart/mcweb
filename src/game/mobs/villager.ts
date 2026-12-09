@@ -53,7 +53,7 @@ export interface VillagerHooks {
   extractCompost(x: number, y: number, z: number, state: number): number;
   compostEffects(x: number, y: number, z: number, success: boolean): void;
 }
-type Activity = 'idle' | 'work' | 'meet' | 'rest' | 'play';
+type Activity = 'idle' | 'work' | 'meet' | 'rest' | 'play' | 'raid' | 'pre_raid' | 'hide';
 type P3 = [number, number, number];
 type Retry = { prev: number; next: number; delay: number };
 const near = (m: Mob, p: P3, d: number) => (p[0] + 0.5 - m.x) ** 2 + (p[1] + 0.5 - m.y) ** 2 + (p[2] + 0.5 - m.z) ** 2 < d * d;
@@ -85,6 +85,9 @@ export class Villager extends Mob {
   get food(): number { return this.data.food ?? 0; }
   /** the activity of the schedule at this time of day, as the brain allows it: work needs a job site, meeting a meeting point */
   activity(): Activity {
+    // the activities a raid brings (SetRaidStatus) and the one a bell brings (ReactToBell: off to hide)
+    if (this.data.raidAct) return this.data.raidAct as Activity;
+    if (this.data.heardBell !== undefined) return 'hide';
     const t = this.hooks ? ((this.hooks.dayTime() % 24000) + 24000) % 24000 : 6000;
     if (this.baby) return t < 10 ? 'rest' : t < 3000 ? 'idle' : t < 6000 ? 'play' : t < 10000 ? 'idle' : t < 12000 ? 'play' : 'rest';
     const a: Activity = t < 10 ? 'rest' : t < 2000 ? 'idle' : t < 9000 ? 'work' : t < 11000 ? 'meet' : t < 12000 ? 'idle' : 'rest';
@@ -386,7 +389,20 @@ export class Villager extends Mob {
     this.pickUp();
   }
   /** the core behaviours of the brain, every tick */
+  /**
+   * SetRaidStatus (in the core of the brain) and ResetRaidStatus (in the raid packages), each one tick in twenty: a raid
+   * around brings the pre-raid activity, then the raid one once its first wave is here; it ends when the raid is gone,
+   * stopped or lost. ReactToBell: a bell heard while there is no raid sends it to hide.
+   */
+  private raidStatus() {
+    const r = this.world.raids; if (!r) return;
+    const at = () => r.raidAt(Math.floor(this.x), Math.floor(this.y), Math.floor(this.z));
+    if (this.rnd.int(20) === 0) { const raid = at(); if (raid) this.data.raidAct = raid.groupsSpawned > 0 && !raid.betweenWaves ? 'raid' : 'pre_raid'; }
+    if (this.data.raidAct && this.rnd.int(20) === 0) { const raid = at(); if (!raid || raid.stopped || raid.loss) this.data.raidAct = undefined; }
+    if (this.data.heardBell !== undefined && at()) this.data.heardBell = undefined;
+  }
   protected customServerAiStep() {
+    this.raidStatus();
     const h = this.hooks; if (!h) return;
     // the tickets of a villager loaded from a save
     if (!this.claimsRestored) { this.claimsRestored = true; for (const k of ['home', 'job', 'meet', 'potential']) { const p = this.data[k] as P3 | undefined; if (p) h.pois.restoreClaim(p[0], p[1], p[2], this.id); } }
@@ -877,6 +893,66 @@ class MeetGoal extends ActivityGoal {
     return runOne(v, [[() => strollAroundTask(v, 'meet', 40), 2], [() => interactTask(v), 2], [() => nothing(v, 20, 60), 1]]);
   }
 }
+/**
+ * The pre-raid, raid and hide packages. Before a raid: the bell is rung (one tick in twenty within three blocks of it) and
+ * the villagers gather about it. In a raid: each hides in a house (LocateHidingPlace: a bed within two blocks, any within
+ * 24, or its own); after a victory they come out under the sky to cheer and send up fireworks
+ * (CelebrateVillagersSurvivedRaid). After a bell rang: fifteen seconds hidden at a bed (SetHiddenState), or fifteen of trying.
+ */
+class RaidGoal extends ActivityGoal {
+  private hidePlace: P3 | null = null; private hidden = 0;
+  active() { const a = this.v.activity(); return a === 'raid' || a === 'pre_raid' || a === 'hide'; }
+  stop() { super.stop(); this.hidePlace = null; this.hidden = 0; }
+  protected always(): boolean {
+    const v = this.v, w = v.world, r = w.raids, raid = r?.raidAt(Math.floor(v.x), Math.floor(v.y), Math.floor(v.z)) ?? null, a = v.activity(), now = w.gameTime();
+    if (a === 'pre_raid') {
+      const m = v.data.meet as P3 | undefined;
+      if (m && r && v.rnd.float() > 0.95 && (m[0] - Math.floor(v.x)) ** 2 + (m[1] - Math.floor(v.y)) ** 2 + (m[2] - Math.floor(v.z)) ** 2 < 9) r.ringBell(m[0], m[1], m[2]);
+      if (v.nav.isDone()) {
+        if (m && manhattan(v, m) <= 150 && v.rnd.int(8) < 6) v.nav.moveTo(m[0] + 0.5, m[1], m[2] + 0.5, 0.75, 2);
+        else { const q = landRandomPos(v, 10, 7); if (q) v.nav.moveTo(q[0], q[1], q[2], 0.75); }
+      }
+      return true;
+    }
+    if (a === 'raid') {
+      if (raid?.victory) {
+        // CelebrateVillagersSurvivedRaid: under the open sky, a cheer now and then and a firework of a random colour
+        const sky = w.canSeeSky(Math.floor(v.x), Math.floor(v.eyeY), Math.floor(v.z));
+        if (sky) {
+          if (v.rnd.int(100) === 0) v.playSound('entity.villager.celebrate');
+          if (v.rnd.int(200) === 0 && r) r.celebrationRocket(v.x, v.eyeY, v.z, FIREWORK_COLORS[v.rnd.int(16)], v.rnd.int(3));
+        } else if (v.nav.isDone()) { const q = landRandomPos(v, 10, 7); if (q) v.nav.moveTo(q[0], q[1], q[2], 0.55); }
+        return true;
+      }
+      if (raid && raid.active && !raid.over) this.locateHidingPlace(24, 0.7, 1);
+      return true;
+    }
+    if (a === 'hide') {
+      const heard = v.data.heardBell as number;
+      // SetHiddenState: fifteen seconds at the place (or fifteen seconds of trying), then back to the day's schedule
+      if (this.hidden > 300 || heard + 300 <= now) { v.data.heardBell = undefined; this.hidePlace = null; this.hidden = 0; return true; }
+      if (this.hidePlace && (this.hidePlace[0] + 0.5 - v.x) ** 2 + (this.hidePlace[1] + 0.5 - v.y) ** 2 + (this.hidePlace[2] + 0.5 - v.z) ** 2 < 9) this.hidden++;
+      this.locateHidingPlace(32, 0.625, 2);
+      return true;
+    }
+    return false;
+  }
+  /** LocateHidingPlace: a bed within reach, else a random one within the radius, else its own; walked to unless close */
+  private locateHidingPlace(radius: number, speed: number, close: number) {
+    const v = this.v, h = v.hooks; if (!h || !v.nav.isDone()) return;
+    const bx = Math.floor(v.x), by = Math.floor(v.y), bz = Math.floor(v.z), near = (p: { x: number; y: number; z: number }) => (p.x + 0.5 - v.x) ** 2 + (p.y + 0.5 - v.y) ** 2 + (p.z + 0.5 - v.z) ** 2 < close * close;
+    const closeBed = h.pois.near((t) => t === 'home', bx, by, bz, close + 1).find(near);
+    let p: P3 | null = closeBed ? [closeBed.x, closeBed.y, closeBed.z] : null;
+    if (!p) { const list = h.pois.near((t) => t === 'home', bx, by, bz, radius); if (list.length) { const q = list[v.rnd.int(list.length)]; p = [q.x, q.y, q.z]; } }
+    if (!p && v.data.home) p = v.data.home as P3;
+    if (!p) return;
+    this.hidePlace = p;
+    if ((p[0] + 0.5 - v.x) ** 2 + (p[1] + 0.5 - v.y) ** 2 + (p[2] + 0.5 - v.z) ** 2 >= close * close) v.nav.moveTo(p[0] + 0.5, p[1], p[2] + 0.5, speed, close);
+  }
+  protected choose(): Task | null { return null; }
+}
+/** DyeColor.getFireworkColor */
+const FIREWORK_COLORS = [15790320, 15435844, 12801229, 6719955, 14602026, 4312372, 14188952, 4408131, 11250603, 2651799, 8073150, 2437522, 5320730, 3887386, 11743532, 1973019];
 /** the idle package: talking with other villagers, courting one, strolling about the village, a rest */
 class IdleGoal extends ActivityGoal {
   active() { return this.v.activity() === 'idle'; }
@@ -1019,6 +1095,7 @@ export function villagerGoals(m: Mob) {
   v.goals.add(0, new FloatGoal(v));
   v.goals.add(1, new TradeGoal(v));
   v.goals.add(1, new PanicGoal(v));
+  v.goals.add(2, new RaidGoal(v));
   v.goals.add(2, new HeldGoal(v));
   v.goals.add(2, new TakeJobGoal(v));
   v.goals.add(3, new RestGoal(v));

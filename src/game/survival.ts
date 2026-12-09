@@ -51,6 +51,8 @@ let selfRef: Survival | null = null;
 const self = () => selfRef!;
 /** a consumable's effect entry: { id, duration, amplifier, ambient, show_particles, show_icon } */
 const effectOf = (x: any): Effect => ({ id: String(x.id).replace(/^minecraft:/, ''), dur: x.duration ?? 0, amp: x.amplifier ?? 0, ambient: !!x.ambient, particles: x.show_particles !== false, icon: x.show_icon !== false });
+/** MobEffect.withSoundOnAdded: the omens sound when they come */
+const OMEN_SOUNDS: Record<string, string> = { bad_omen: 'event.mob_effect.bad_omen', raid_omen: 'event.mob_effect.raid_omen', trial_omen: 'event.mob_effect.trial_omen' };
 export class Survival {
   mode: GameMode = 'survival'; /** MultiPlayerGameMode.previousLocalPlayerMode: what F3+N and the switcher go back to */ previousMode: GameMode | null = null; gameData: GameData;
   /** PlayerEnderChestContainer */
@@ -75,7 +77,30 @@ export class Survival {
     exhaust: (n) => this.exhaust(n), feed: (food, sat) => this.eat(food, sat),
     get absorption() { return self().absorption; }, set absorption(v: number) { self().absorption = Math.max(0, Math.min(v, self().maxAbsorption)); },
     particle: (_id, color, ambient) => { const g = this.game, p = g.player; g.effects.spawn('entity_effect', p.x + (Math.random() * 2 - 1) * 0.3, p.y + Math.random() * p.height, p.z + (Math.random() * 2 - 1) * 0.3, 1, 1, 1, [((color >> 16) & 255) / 255, ((color >> 8) & 255) / 255, (color & 255) / 255, ambient ? 0.15 : 1]); },
+    added: (id) => { const s = OMEN_SOUNDS[id]; if (s) { const p = this.game.player; this.game.sounds.play(s, 1, 1, [p.x, p.y, p.z]); } },
+    special: (id, amp) => this.omenTick(id, amp),
   });
+  /** Player.raidOmenPosition: where the Raid Omen was taken up (the raid starts there when it runs out) */
+  raidOmenPos: number[] | null = null;
+  /**
+   * BadOmenMobEffect.applyEffectTick: in a village (not in Peaceful or as a spectator) Bad Omen turns into thirty seconds
+   * of Raid Omen of its level, unless a raid there is already as strong as it gets; RaidOmenMobEffect: as it runs out the
+   * raid starts (or grows) where it began
+   */
+  private omenTick(id: string, amp: number): boolean {
+    const g = this.game, p = g.player, x = Math.floor(p.x), y = Math.floor(p.y), z = Math.floor(p.z);
+    if (this.spectator) return true;
+    if (id === 'bad_omen') {
+      if (!g.raids.isVillage(x, y, z)) return true;
+      const r = g.raids.raidAt(x, y, z);
+      if (r && r.omenLevel >= r.maxOmen) return true;
+      this.effects.add({ id: 'raid_omen', dur: 600, amp });
+      this.raidOmenPos = [x, y, z];
+      return false;
+    }
+    if (id === 'raid_omen' && this.raidOmenPos) { g.raids.createOrExtend(this.raidOmenPos); this.raidOmenPos = null; return false; }
+    return true;
+  }
   /** the max health attribute: twenty, four more per level of health boost */
   get maxHealth(): number { const b = this.effects.amp('health_boost'); return 20 + (b >= 0 ? 4 * (b + 1) : 0); }
   /** the max absorption attribute */
@@ -187,10 +212,11 @@ export class Survival {
   shoulder: [any, any] = [null, null]; shoulderSince = 0;
   save(): unknown {
     return { sh: this.shoulder[0] || this.shoulder[1] ? this.shoulder : undefined, eff: this.effects.save(), abs: this.absorption || undefined, rest: this.timeSinceRest, mode: this.mode, prev: this.previousMode ?? undefined, inv: this.inv.toJSON(), sel: this.inv.selected, health: this.health, food: this.food, sat: this.saturation, exh: this.exhaustion, air: this.air, fire: this.fireTicks, frz: this.ticksFrozen || undefined,
-      xp: [this.xpLevel, this.xpProgress, this.xpTotal], items: this.entities.save(), orbs: this.orbs.save(), es: this.enchantSeed, dead: this.dead, ender: this.enderItems.some((i) => i) ? this.enderItems : undefined };
+      xp: [this.xpLevel, this.xpProgress, this.xpTotal], items: this.entities.save(), orbs: this.orbs.save(), es: this.enchantSeed, dead: this.dead, ender: this.enderItems.some((i) => i) ? this.enderItems : undefined, rop: this.raidOmenPos ?? undefined };
   }
   load(o: any) {
     if (!o) return;
+    this.raidOmenPos = Array.isArray(o.rop) ? o.rop : null;
     if (GAME_MODES.includes(o.mode)) this.mode = o.mode;
     this.previousMode = GAME_MODES.includes(o.prev) ? o.prev : null;
     this.inv.load(o.inv); this.inv.selected = o.sel ?? 0;
@@ -360,8 +386,9 @@ export class Survival {
     // blockUsingItem: a mob that struck the item itself
     const by = src?.by;
     if (blocked > 0 && !IS_PROJECTILE.has(type) && by && !by.isPlayer && type === 'mob') {
-      // LivingEntity.blockedByItem: what gets through a partial block tugs at the defender
-      if (!(blocked >= damage)) this.knockback(0.5, p.x - by.x, p.z - by.z);
+      // LivingEntity.blockedByItem: what gets through a partial block tugs at the defender (a ravager is stunned or shoves instead)
+      const own = (by as { blockedByItem?(): void }).blockedByItem;
+      if (own) own.call(by); else if (!(blocked >= damage)) this.knockback(0.5, p.x - by.x, p.z - by.z);
       // Player.blockUsingItem: a weapon that disables blocking (an axe) knocks the item down for a while
       const weapon = g.itemData.get((by as Mob).hand, 'weapon'), secs = (weapon?.disable_blocking_for_seconds ?? 0) * (ba.disable_cooldown_scale ?? 1);
       if (secs > 0) {
@@ -757,7 +784,7 @@ export class Survival {
     else if (type === EV_MENU) this.game.openMenu(x, y, z, data);
     else if (type === EV_BE_REMOVED) this.blockEntities.removed(x, y, z);
     else if (type === EV_BED) this.game.sleep.use(x, y, z, data);
-    else if (type === EV_BELL) this.game.special.ring(x, y, z, ['down', 'up', 'north', 'south', 'west', 'east'][data]);
+    else if (type === EV_BELL) { this.game.special.ring(x, y, z, ['down', 'up', 'north', 'south', 'west', 'east'][data]); this.game.raids.bellRung(x, y, z); }
     else if (type === EV_SPARKLE) {
       // RedStoneOreBlock.spawnParticles: red dust on every face that is not covered
       const g = this.game, R = Math.random, D = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]];
@@ -1181,8 +1208,13 @@ export class Survival {
   /** Consumable.onConsumeEffects: apply_effects (with their chance), remove_effects, clear_all_effects; the potion's own */
   private applyConsumeEffects(s: ItemStack) {
     const g = this.game, c = g.itemData.get(s.id, 'consumable');
+    // OminousBottleAmplifier.onConsume: an hour and forty minutes of Bad Omen of the bottle's level
+    const omen = g.itemData.get(s.id, 'ominous_bottle_amplifier');
+    if (typeof omen === 'number') this.effects.add({ id: 'bad_omen', dur: 120000, amp: s.omen ?? omen, ambient: false, particles: false, icon: true });
     for (const e of c?.on_consume_effects ?? []) {
       const t = String(e.type).replace(/^minecraft:/, '');
+      // PlaySoundConsumeEffect: at the player, for everyone around
+      if (t === 'play_sound') { const p = g.player, snd = typeof e.sound === 'string' ? e.sound : e.sound?.sound_id; if (snd) g.sounds.play(String(snd).replace(/^minecraft:/, ''), 1, 1, [p.x, p.y, p.z]); continue; }
       if (t === 'apply_effects') { if (e.probability === undefined || Math.random() < e.probability) for (const x of e.effects ?? []) this.effects.add(effectOf(x)); }
       else if (t === 'remove_effects') for (const id of [].concat(e.effects ?? [])) this.effects.remove(String(id).replace(/^minecraft:/, ''));
       else if (t === 'clear_all_effects') this.effects.clear();

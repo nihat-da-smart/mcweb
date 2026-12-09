@@ -1111,6 +1111,8 @@ export class Projectiles {
   }
   /** FireworkRocketItem.useOn: the rocket goes up from where the block was clicked, a little out from its face */
   launchRocket(item: ItemStack, x: number, y: number, z: number) { this.newRocket(x, y, z, item, 'player'); }
+  /** a rocket a mob sends up (CelebrateVillagersSurvivedRaid: villagers cheering a raid's end) */
+  mobRocket(item: ItemStack, x: number, y: number, z: number) { this.newRocket(x, y, z, item, null); }
   /** FireworkRocketItem.asProjectile for a dispenser: shot at an angle, at half speed, from just outside the dispenser's face */
   dispenseRocket(item: ItemStack, x: number, y: number, z: number, dx: number, dy: number, dz: number) {
     const r = this.newRocket(x, y, z, item, null, true); r.leftOwner = true;

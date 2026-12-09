@@ -25,8 +25,10 @@ export interface ItemStack { id: string; count: number; /** the damage component
   variant?: string;
   /** banner_patterns: the layers on a banner or a shield (pattern id and dye colour), base_color: a shield's banner colour */
   patterns?: BannerLayer[]; baseColor?: string;
-  /** item_name and rarity given to a stack (the ominous banner) */
-  itemName?: string; rarity?: string; }
+  /** item_name and rarity given to a stack (the ominous banner); tooltip_display: the components the tooltip leaves out */
+  itemName?: string; rarity?: string; hidden?: string[];
+  /** ominous_bottle_amplifier: the level of Bad Omen an ominous bottle gives (0 to 4) */
+  omen?: number; }
 /** BannerPatternLayers.Layer: a pattern in a dye colour */
 export interface BannerLayer { pattern: string; color: string }
 /** FireworkExplosion: its shape, colours and the colours it fades to, a trail, a twinkle */
@@ -59,12 +61,14 @@ export class Items {
   same(a: ItemStack | null, b: ItemStack | null): boolean { return !!a && !!b && a.id === b.id && (a.damage ?? 0) === (b.damage ?? 0) && a.potion === b.potion && JSON.stringify(a.mob) === JSON.stringify(b.mob) && sameMap(a.ench, b.ench) && sameMap(a.stored, b.stored) && (a.repairCost ?? 0) === (b.repairCost ?? 0) && a.name === b.name && a.color === b.color
     && JSON.stringify(a.charged) === JSON.stringify(b.charged) && JSON.stringify(a.fireworks) === JSON.stringify(b.fireworks) && JSON.stringify(a.explosion) === JSON.stringify(b.explosion) && !a.intangible === !b.intangible
     && a.trim?.material === b.trim?.material && a.trim?.pattern === b.trim?.pattern && a.variant === b.variant && JSON.stringify(a.container ?? null) === JSON.stringify(b.container ?? null)
-    && JSON.stringify(a.patterns ?? null) === JSON.stringify(b.patterns ?? null) && a.baseColor === b.baseColor && a.itemName === b.itemName && a.rarity === b.rarity; }
+    && JSON.stringify(a.patterns ?? null) === JSON.stringify(b.patterns ?? null) && a.baseColor === b.baseColor && a.itemName === b.itemName && a.rarity === b.rarity
+    && JSON.stringify(a.hidden ?? null) === JSON.stringify(b.hidden ?? null) && a.omen === b.omen; }
   copy(s: ItemStack, count = s.count): ItemStack { const c: ItemStack = { id: s.id, count }; if (s.damage) c.damage = s.damage; if (s.potion) c.potion = s.potion; if (s.mob) c.mob = { ...s.mob }; if (s.ench) c.ench = { ...s.ench }; if (s.stored) c.stored = { ...s.stored }; if (s.repairCost) c.repairCost = s.repairCost; if (s.name !== undefined) c.name = s.name; if (s.color !== undefined) c.color = s.color; if (s.variant) c.variant = s.variant;
     if (s.charged) c.charged = s.charged.map((x) => this.copy(x)); if (s.fireworks) c.fireworks = JSON.parse(JSON.stringify(s.fireworks)); if (s.explosion) c.explosion = JSON.parse(JSON.stringify(s.explosion)); if (s.intangible) c.intangible = true;
     if (s.trim) c.trim = { ...s.trim };
     if (s.container) c.container = s.container.map((x) => (x ? this.copy(x) : null));
     if (s.patterns) c.patterns = s.patterns.map((l) => ({ ...l })); if (s.baseColor) c.baseColor = s.baseColor; if (s.itemName) c.itemName = s.itemName; if (s.rarity) c.rarity = s.rarity;
+    if (s.hidden) c.hidden = s.hidden.slice(); if (s.omen !== undefined) c.omen = s.omen;
     return c; }
   inTag(id: string, tag: string): boolean {
     tag = tag.replace(/^#/, '').replace(/^minecraft:/, '');

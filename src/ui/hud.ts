@@ -219,9 +219,13 @@ export class Hud {
       if (bar.progress !== l.to) { l.from = cur(); l.to = bar.progress; l.set = now; }
       const p = Math.fround(cur()), x = Math.floor(g.width / 2) - 91;
       g.sprite(`boss_bar/${bar.color}_background`, x, y, 182, 5);
+      if (bar.overlay) g.sprite(`boss_bar/${bar.overlay}_background`, x, y, 182, 5);
       // Mth.lerpDiscrete
-      const width = Math.floor(p * (182 - 1)) + (p > 0 ? 1 : 0), sp = g.a.sprites[`boss_bar/${bar.color}_progress`];
-      if (sp && width > 0) g.image(g.a.atlas, x, y, width, 5, sp.x, sp.y, (width * sp.w) / 182, sp.h);
+      const width = Math.floor(p * (182 - 1)) + (p > 0 ? 1 : 0);
+      for (const name of [`boss_bar/${bar.color}_progress`, ...(bar.overlay ? [`boss_bar/${bar.overlay}_progress`] : [])]) {
+        const sp = g.a.sprites[name];
+        if (sp && width > 0) g.image(g.a.atlas, x, y, width, 5, sp.x, sp.y, (width * sp.w) / 182, sp.h);
+      }
       g.text(bar.name, Math.floor(g.width / 2) - Math.floor(g.a.textWidth(bar.name) / 2), y - 9, 0xffffff);
       y += 10 + 9; if (y >= g.height / 3) break;
     }

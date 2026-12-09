@@ -564,3 +564,87 @@ export function wither(root: ModelPart, c: AnimCtx) {
   if (tail && rib) { tail.x = -2; tail.y = 6.9 + Math.cos(rib.xRot) * 10; tail.z = -0.5 + Math.sin(rib.xRot) * 10; tail.xRot = (0.265 + 0.1 * anim) * Math.PI; }
   if (head) { head.yRot = c.headYaw * RAD; head.xRot = c.headPitch * RAD; }
 }
+/**
+ * IllagerModel.setupAnim (pillager, vindicator, evoker): the walk (or sitting astride a ravager), then the arm pose of
+ * AbstractIllager.getArmPose: crossed over the chest, a weapon swung down, both hands up to cast, a crossbow held or drawn,
+ * or a cheer
+ */
+export function illager(root: ModelPart, c: AnimCtx) {
+  const head = kid(root, 'head'), hat = head && kid(head, 'hat'), arms = kid(root, 'arms'), ra = kid(root, 'right_arm'), la = kid(root, 'left_arm'), rl = kid(root, 'right_leg'), ll = kid(root, 'left_leg');
+  if (!head || !arms || !ra || !la || !rl || !ll) return;
+  const { m, pos, speed, age, partial } = c, pose = (m as unknown as { armPose(): string }).armPose?.() ?? 'crossed';
+  if (hat) hat.visible = false;
+  head.yRot = c.headYaw * RAD; head.xRot = c.headPitch * RAD;
+  if (m.vehicle) {
+    ra.xRot = -Math.PI / 5; ra.yRot = 0; ra.zRot = 0; la.xRot = -Math.PI / 5; la.yRot = 0; la.zRot = 0;
+    rl.xRot = -1.4137167; rl.yRot = Math.PI / 10; rl.zRot = 0.07853982; ll.xRot = -1.4137167; ll.yRot = -Math.PI / 10; ll.zRot = -0.07853982;
+  } else {
+    ra.xRot = Math.cos(pos * 0.6662 + Math.PI) * 2 * speed * 0.5; ra.yRot = 0; ra.zRot = 0;
+    la.xRot = Math.cos(pos * 0.6662) * 2 * speed * 0.5; la.yRot = 0; la.zRot = 0;
+    rl.xRot = Math.cos(pos * 0.6662) * 1.4 * speed * 0.5; rl.yRot = 0; rl.zRot = 0;
+    ll.xRot = Math.cos(pos * 0.6662 + Math.PI) * 1.4 * speed * 0.5; ll.yRot = 0; ll.zRot = 0;
+  }
+  const sw = m.swingTime >= 0 ? Math.min((m.swingTime + partial) / 6, 1) : 0;
+  if (pose === 'attacking') {
+    if (!m.hand) {
+      // AnimationUtils.animateZombieArms and bobArms
+      const ay = Math.sin(sw * Math.PI), ax = Math.sin((1 - (1 - sw) * (1 - sw)) * Math.PI), xr = -Math.PI / 1.5 + ay * 1.2 - ax * 0.4, yr = 0.1 - ay * 0.6;
+      ra.xRot = xr; ra.yRot = -yr; ra.zRot = 0; la.xRot = xr; la.yRot = yr; la.zRot = 0;
+      ra.zRot += Math.cos(age * 0.09) * 0.05 + 0.05; ra.xRot += Math.sin(age * 0.067) * 0.05; la.zRot -= Math.cos(age * 0.09) * 0.05 + 0.05; la.xRot -= Math.sin(age * 0.067) * 0.05;
+    } else swingWeaponDown(ra, la, sw, age);
+  } else if (pose === 'spellcasting') {
+    ra.z = 0; ra.x = -5; la.z = 0; la.x = 5;
+    ra.xRot = Math.cos(age * 0.6662) * 0.25; la.xRot = Math.cos(age * 0.6662) * 0.25;
+    ra.zRot = (Math.PI * 3) / 4; la.zRot = (-Math.PI * 3) / 4; ra.yRot = 0; la.yRot = 0;
+  } else if (pose === 'crossbow_hold') { ra.yRot = -0.3 + head.yRot; la.yRot = 0.6 + head.yRot; ra.xRot = -Math.PI / 2 + head.xRot + 0.1; la.xRot = -1.5 + head.xRot; }
+  else if (pose === 'crossbow_charge') {
+    const max = (m as unknown as { chargeDuration?(): number }).chargeDuration?.() ?? 25;
+    ra.yRot = -0.8; ra.xRot = -0.97079635; la.xRot = ra.xRot;
+    const a = Math.min(Math.max(m.useTicks + partial, 0), max) / max;
+    la.yRot = 0.4 + (0.85 - 0.4) * a; la.xRot += (-Math.PI / 2 - la.xRot) * a;
+  } else if (pose === 'celebrating') {
+    ra.z = 0; ra.x = -5; ra.xRot = Math.cos(age * 0.6662) * 0.05; ra.zRot = 2.670354; ra.yRot = 0;
+    la.z = 0; la.x = 5; la.xRot = Math.cos(age * 0.6662) * 0.05; la.zRot = (-Math.PI * 3) / 4; la.yRot = 0;
+  }
+  const crossed = pose === 'crossed';
+  arms.visible = crossed; la.visible = !crossed; ra.visible = !crossed;
+}
+/** VexModel.setupAnim: the arms bob out to the sides (forward with the sword in a charge), the wings beat fast */
+export function vex(root: ModelPart, c: AnimCtx) {
+  const head = find(root, 'head'), body = find(root, 'body'), ra = find(root, 'right_arm'), la = find(root, 'left_arm'), rw = find(root, 'right_wing'), lw = find(root, 'left_wing');
+  if (!head || !body || !ra || !la || !rw || !lw) return;
+  const { m, age } = c, bob = Math.cos(age * 5.5 * RAD) * 0.1;
+  head.yRot = c.headYaw * RAD; head.xRot = c.headPitch * RAD;
+  ra.zRot = Math.PI / 5 + bob; la.zRot = -(Math.PI / 5 + bob);
+  if (m.data.charging) {
+    body.xRot = 0;
+    if (!m.hand) { ra.xRot = -1.2217305; ra.yRot = Math.PI / 12; ra.zRot = -0.47123888 - bob; la.xRot = -1.2217305; la.yRot = -Math.PI / 12; la.zRot = 0.47123888 + bob; }
+    else { ra.xRot = (Math.PI * 7) / 6; ra.yRot = Math.PI / 12; ra.zRot = -0.47123888 - bob; }
+  } else body.xRot = Math.PI / 20;
+  lw.yRot = 1.0995574 + Math.cos(age * 45.836624 * RAD) * RAD * 16.2; rw.yRot = -lw.yRot;
+  lw.xRot = 0.47123888; lw.zRot = -0.47123888; rw.xRot = 0.47123888; rw.zRot = 0.47123888;
+}
+/** RavagerModel.setupAnim: the head lunges in a strike, sways when stunned, the jaw drops to roar; the legs with the walk */
+export function ravager(root: ModelPart, c: AnimCtx) {
+  const neck = kid(root, 'neck'), head = neck && kid(neck, 'head'), mouth = head && kid(head, 'mouth');
+  const rh = kid(root, 'right_hind_leg'), lh = kid(root, 'left_hind_leg'), rf = kid(root, 'right_front_leg'), lf = kid(root, 'left_front_leg');
+  if (!neck || !head || !mouth || !rh || !lh || !rf || !lf) return;
+  const r = c.m as unknown as { stunnedTick: number; attackTick: number; roarTick: number }, p = c.partial;
+  const stunned = r.stunnedTick > 0 ? r.stunnedTick - p : 0, attack = r.attackTick > 0 ? r.attackTick - p : 0, roar = r.roarTick > 0 ? (20 - r.roarTick + p) / 20 : 0;
+  if (attack > 0) {
+    const tw = triangleWave(attack, 10), sc = (1 + tw) * 0.5, hp = sc * sc * sc * 12, yo = hp * Math.sin(neck.xRot);
+    neck.z = -6.5 + hp; neck.y = -7 - yo;
+    mouth.xRot = attack > 5 ? Math.sin((-4 + attack) / 4) * Math.PI * 0.4 : (Math.PI / 20) * Math.sin((Math.PI * attack) / 10);
+  } else {
+    const yo = -1 * Math.sin(neck.xRot);
+    neck.x = 0; neck.y = -7 - yo; neck.z = 5.5;
+    const st = stunned > 0;
+    neck.xRot = st ? 0.21991149 : 0; mouth.xRot = Math.PI * (st ? 0.05 : 0.01);
+    if (st) neck.x = Math.sin((stunned / 40) * 10) * 3;
+    else if (roar > 0) mouth.xRot = (Math.PI / 2) * Math.sin(roar * Math.PI * 0.25);
+  }
+  head.xRot = c.headPitch * RAD; head.yRot = c.headYaw * RAD;
+  const leg = 0.4 * c.speed;
+  rh.xRot = Math.cos(c.pos * 0.6662) * leg; lh.xRot = Math.cos(c.pos * 0.6662 + Math.PI) * leg;
+  rf.xRot = Math.cos(c.pos * 0.6662 + Math.PI) * leg; lf.xRot = Math.cos(c.pos * 0.6662) * leg;
+}

@@ -241,7 +241,7 @@ export abstract class ContainerScreen extends Screen {
       if (count - lines > 0) out.push(indent + '\u00a7o' + tr('container.shulkerBox.more', count - lines));
     }
     // BannerPatternLayers.addToTooltip: the first six layers, each the pattern's name in its colour
-    if (st.patterns?.length) {
+    if (st.patterns?.length && !st.hidden?.includes('banner_patterns')) {
       const defs = g.survival.gameData.bannerPatterns ?? {};
       for (const l of st.patterns.slice(0, 6)) out.push(indent + '\u00a77' + tr((defs[l.pattern]?.key ?? 'block.minecraft.banner.' + l.pattern) + '.' + l.color));
     }
@@ -269,9 +269,7 @@ export abstract class ContainerScreen extends Screen {
     }
     if (st.explosion) { out.push(indent + '\u00a77' + tr('item.minecraft.firework_star.shape.' + st.explosion.shape)); this.explosionLines(st.explosion, out, indent); }
     // PotionContents.addPotionTooltip: each effect with its level and its time (a tipped arrow's an eighth as long)
-    if (st.potion && g.itemData.get(st.id, 'potion_contents') !== undefined) {
-      const effects = potionEffects(st.potion), scale = g.itemData.get(st.id, 'potion_duration_scale') ?? 1;
-      if (!effects.length) out.push(indent + '\u00a77' + tr('effect.none'));
+    const effectLines = (effects: [string, number, number][], scale: number) => {
       for (const [id, dur, amp] of effects) {
         let line = tr('effect.minecraft.' + id);
         if (amp > 0) line = tr('potion.withAmplifier', line, tr('potion.potency.' + amp));
@@ -281,7 +279,15 @@ export abstract class ContainerScreen extends Screen {
         }
         out.push(indent + ((EFFECTS[id]?.cat ?? 0) < 0 ? '\u00a7c' : '\u00a79') + line);
       }
+    };
+    if (st.potion && g.itemData.get(st.id, 'potion_contents') !== undefined) {
+      const effects = potionEffects(st.potion), scale = g.itemData.get(st.id, 'potion_duration_scale') ?? 1;
+      if (!effects.length) out.push(indent + '\u00a77' + tr('effect.none'));
+      effectLines(effects, scale);
     }
+    // OminousBottleAmplifier.addToTooltip: the Bad Omen it gives
+    const omen = g.itemData.get(st.id, 'ominous_bottle_amplifier');
+    if (typeof omen === 'number') effectLines([['bad_omen', 120000, st.omen ?? omen]], 1);
     // ArmorTrim.addToTooltip: the pattern and the material, in the material's colour
     const trim = st.trim, td = g.survival.gameData;
     if (trim && indent === '') {

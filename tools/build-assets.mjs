@@ -61,6 +61,8 @@ function resolve(name) {
   if (display.thirdperson_lefthand) out.tpl = tr(display.thirdperson_lefthand);
   // the transform of an item in a frame (ItemDisplayContext.FIXED)
   if (display.fixed) out.fixed = tr(display.fixed);
+  // the transform of an item worn on the head (ItemDisplayContext.HEAD: a banner on an illager captain)
+  if (display.head) out.head = tr(display.head);
   if (generated && !elements) { out.layers = []; for (let i = 0; i < 8; i++) { const t = tex('#layer' + i); if (!t) break; out.layers.push(t); } }
   if (elements) out.elements = elements.map((e) => ({
     from: e.from, to: e.to, rotation: e.rotation || null, shade: e.shade !== false, shadeDir: e.shade_direction_override || null, emission: e.light_emission || 0,

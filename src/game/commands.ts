@@ -24,6 +24,8 @@ const RULES: Record<string, { def: boolean | number; get(g: Game): boolean | num
   spawn_phantoms: { def: true, get: (g) => g.rules.spawnPhantoms, set: (g, v) => { g.rules.spawnPhantoms = !!v; } },
   spawn_wandering_traders: { def: true, get: (g) => g.rules.spawnWanderingTraders, set: (g, v) => { g.rules.spawnWanderingTraders = !!v; } },
   spawner_blocks_work: { def: true, get: (g) => g.rules.spawnerBlocksWork, set: (g, v) => { g.rules.spawnerBlocksWork = !!v; } },
+  raids: { def: true, get: (g) => g.rules.raids, set: (g, v) => { g.rules.raids = !!v; } },
+  spawn_patrols: { def: true, get: (g) => g.rules.spawnPatrols, set: (g, v) => { g.rules.spawnPatrols = !!v; } },
   mob_griefing: { def: true, get: (g) => g.rules.mobGriefing, set: (g, v) => { g.rules.mobGriefing = !!v; } },
   natural_health_regeneration: { def: true, get: (g) => g.rules.naturalRegeneration, set: (g, v) => { g.rules.naturalRegeneration = !!v; } },
   players_nether_portal_default_delay: { def: 80, get: (g) => g.netherPortalDelay, set: (g, v) => { g.netherPortalDelay = Math.max(0, Math.trunc(+v)); } },

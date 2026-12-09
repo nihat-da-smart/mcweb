@@ -26,7 +26,7 @@ const DEG = Math.PI / 180;
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 
 interface GQuad { p: number[]; uv: number[]; n: number[]; rgb: number[]; }
-interface GPart { quads: GQuad[]; /** ItemDisplayContext.FIXED (an item frame) */ fixed?: DisplayTransform | null; fp: DisplayTransform | null; /** first person left hand, third person right and left hand */ fpl: DisplayTransform | null; tp: DisplayTransform | null; tpl: DisplayTransform | null; gnd: DisplayTransform | null; shift: number[] | null; /** entity texture and draw mode of a special model (the block atlas otherwise) */ tex?: string; mode?: number; }
+interface GPart { quads: GQuad[]; /** ItemDisplayContext.FIXED (an item frame) and HEAD (worn) */ fixed?: DisplayTransform | null; head?: DisplayTransform | null; fp: DisplayTransform | null; /** first person left hand, third person right and left hand */ fpl: DisplayTransform | null; tp: DisplayTransform | null; tpl: DisplayTransform | null; gnd: DisplayTransform | null; shift: number[] | null; /** entity texture and draw mode of a special model (the block atlas otherwise) */ tex?: string; mode?: number; }
 const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 
 /** ModelPart.Cube: the six polygons of a box with the usual box unwrap, positions in model units (1/16 block) */
@@ -213,7 +213,7 @@ export class Hand {
       const gnd = model.gnd ?? (model.elements.length || (model.layers && model.layers.length) ? null : { r: [0, 0, 0], t: [0, 3, 0], s: [0.25, 0.25, 0.25] });
       // models drawn by special renderers (chests, banners, heads...): the block entity model with its own texture
       const sp = part.special && this.special ? this.special(id, tinted ? st : null) : null;
-      if (sp) { for (const grp of sp) g.push({ quads: grp.quads, fixed: model.fixed ?? null, fp, fpl, tp, tpl, gnd, shift: part.shift, tex: grp.tex, mode: grp.mode }); continue; }
+      if (sp) { for (const grp of sp) g.push({ quads: grp.quads, fixed: model.fixed ?? null, head: model.head ?? null, fp, fpl, tp, tpl, gnd, shift: part.shift, tex: grp.tex, mode: grp.mode }); continue; }
       if (!quads.length && model.particle) {
         // other special models (shields, tridents...): a plain cube of the particle texture stands in for them
         const ti = this.models.tex(model.particle);
@@ -226,7 +226,7 @@ export class Hand {
           for (const [P, n] of F) quads.push({ p: P.flat(), uv, n, rgb: [1, 1, 1] });
         }
       }
-      g.push({ quads, fixed: model.fixed ?? null, fp, fpl, tp, tpl, gnd, shift: part.shift });
+      g.push({ quads, fixed: model.fixed ?? null, head: model.head ?? null, fp, fpl, tp, tpl, gnd, shift: part.shift });
     }
     this.geo.set(key, g); return g;
   }
@@ -300,12 +300,12 @@ export class Hand {
       for (let i = 1; i < copies; i++) { P.push(); P.translate((rnd() * 2 - 1) * 0.15 * 0.5, (rnd() * 2 - 1) * 0.15 * 0.5, 0); draw(); P.pop(); P.translate(0, 0, off); }
     }
   }
-  /** ItemFrameRenderer: an item in its FIXED transform drawn into a pose */
-  emitFixed(P: Pose, out: DynBatch, entityOut: EntityBatches | null, id: string, light: number, st: TintStack | null = null) {
+  /** ItemFrameRenderer: an item in its FIXED transform drawn into a pose (`head`: the HEAD transform, CustomHeadLayer) */
+  emitFixed(P: Pose, out: DynBatch, entityOut: EntityBatches | null, id: string, light: number, st: TintStack | null = null, head = false) {
     const keep = this.pose; this.pose = P;
     const lw = lightWord(light);
     for (const part of this.parts(id, -2, -1, st)) {
-      P.push(); this.applyDisplay(part.fixed ?? null, false, P); P.translate(-0.5, -0.5, -0.5); if (part.shift) P.translate(part.shift[0], part.shift[1], part.shift[2]);
+      P.push(); this.applyDisplay((head ? part.head : part.fixed) ?? null, false, P); P.translate(-0.5, -0.5, -0.5); if (part.shift) P.translate(part.shift[0], part.shift[1], part.shift[2]);
       if (!part.tex) this.emit(out, part.quads, IDENTITY, lw); else if (entityOut) this.emit(entityOut.get(part.tex, part.mode ?? 0), part.quads, IDENTITY, lw);
       P.pop();
     }

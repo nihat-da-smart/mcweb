@@ -56,6 +56,10 @@ export interface EffectHost {
   /** absorption hearts */
   absorption: number;
   particle(id: string, color: number, ambient: boolean): void;
+  /** MobEffect.onEffectAdded: the sound of an omen (withSoundOnAdded) */
+  added?(id: string, amp: number): void;
+  /** MobEffect.applyEffectTick of the effects that act on the world (the omens): false takes the effect away */
+  special?(id: string, amp: number, dur: number): boolean;
 }
 export class EffectHolder {
   list = new Map<string, Effect>();
@@ -67,7 +71,7 @@ export class EffectHolder {
     if (this.host.canBeAffected && !this.host.canBeAffected(e.id)) return false;
     if (INSTANT.has(e.id)) { this.instant(e.id, e.amp, 1); return true; }
     const old = this.list.get(e.id);
-    if (!old) { this.list.set(e.id, { ...e }); this.added(e); return true; }
+    if (!old) { this.list.set(e.id, { ...e }); this.added(e); this.host.added?.(e.id, e.amp); return true; }
     let changed = false;
     if (e.amp > old.amp) { old.amp = e.amp; old.dur = e.dur; changed = true; }
     else if (e.amp === old.amp && (old.dur !== -1 && (e.dur === -1 || e.dur > old.dur))) { old.dur = e.dur; changed = true; }
@@ -98,6 +102,8 @@ export class EffectHolder {
       else if (id === 'regeneration') { const i = 50 >> amp; if ((i > 0 ? d % i === 0 : true) && h.health < h.maxHealth) h.heal(1); }
       else if (id === 'hunger') h.exhaust?.(0.005 * (amp + 1));
       else if (id === 'saturation') h.feed?.(amp + 1, 1);
+      // BadOmenMobEffect and RaidOmenMobEffect (every tick, and when one tick is left)
+      else if ((id === 'bad_omen' || (id === 'raid_omen' && e.dur === 1)) && h.special && !h.special(id, amp, e.dur)) { this.remove(id); continue; }
       if (e.dur > 0) e.dur--;
       if (e.dur === 0) { this.remove(id); continue; }
     }

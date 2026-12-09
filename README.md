@@ -534,11 +534,24 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   last pattern off
 - signs, hanging signs, banners, heads and coral fans now go on walls as well as on the ground (or a ceiling, for
   hanging signs), in the direction you look; heads turn their face to you
+- illagers: pillagers (they charge and fire their crossbows, and spawn around pillager outposts), vindicators (an axe;
+  one named Johnny goes after everything), evokers (lines and rings of fangs from the ground, vexes that fly through
+  walls, and the wololo that turns blue sheep red) and ravagers (they charge through leaves, and a shield block stuns
+  them before they roar and fling everything near away). Witches drink potions and heal other raiders. Captains wear
+  the ominous banner on their heads and drop an ominous bottle
+- raids: drinking an ominous bottle gives Bad Omen (level I to V), which in a village becomes Raid Omen and after
+  thirty seconds a raid, announced by a horn: waves of pillagers, vindicators, evokers, witches and ravagers (a pillager
+  or vindicator riding it) as the game counts them for the difficulty, with a bonus wave at higher omen levels, under
+  the raid bar. Villagers hide in their houses and ring the bell, and a rung bell makes the raiders near glow. A wave
+  that loses its leader fetches the dropped banner. Win and the villagers celebrate with fireworks while you get Hero
+  of the Village (better prices); lose every villager and the raid is lost. Raids are kept in the save. Game rule `raids`
+- patrols: by day, every ten minutes or so, a few pillagers behind a captain walk the land far from villages and attack
+  when you come close. Game rule `spawn_patrols`
 
 ## Not there yet
 
 - the other mobs: skeleton and zombie horses, camels, dolphins, axolotls, goats, pandas, bees, frogs, turtles
-  and the rest of the animals, illagers and raids. Where the game would spawn one of those, nothing appears
+  and the rest of the animals, the illusioner. Where the game would spawn one of those, nothing appears
 - the rest of combat: zombies and skeletons do not wear armour and zombies with a spear do not charge
 - ocean monuments and woodland mansions. Mobs that ride mobs (strider and chicken jockeys, baby
   piglins on hoglins)

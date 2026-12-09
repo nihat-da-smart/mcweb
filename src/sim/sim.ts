@@ -175,6 +175,12 @@ export class Sim {
     else if (isA('BellBlock')) { this.event(EV_BELL, x, y, z, facing); this.sound('block.bell.use', x, y, z, 2, 1); }
     else if (isA('AbstractCandleBlock') && on('lit')) { this.setBlock(x, y, z, b.with(s, 'lit', 'false'), 11); this.sound('block.candle.extinguish', x, y, z); }
   }
+  /** BellBlock.attemptToRing without a direction (a villager before a raid): the bell swings along its facing */
+  ringBell(x: number, y: number, z: number) {
+    const s = this.get(x, y, z), b = this.blocks; if (!this.info.isA(b.name(s), 'BellBlock')) return;
+    const DIR: Record<string, number> = { north: 2, south: 3, west: 4, east: 5 };
+    this.event(EV_BELL, x, y, z, DIR[b.get(s, 'facing') ?? 'north'] ?? 2); this.sound('block.bell.use', x, y, z, 2, 1);
+  }
   /** falling blocks in flight (rendered by the engine at their interpolated position) */
   entities: FallingEntity[] = [];
   private subTick = 0;
