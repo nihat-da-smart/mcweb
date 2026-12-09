@@ -50,7 +50,9 @@ export class Frames {
     if (intersectsAny(b, out)) return false;
     const s = w.getState(f.x - DX[f.dir], f.y - DY[f.dir], f.z - DZ[f.dir]);
     if (!(g.info.flags[s] & F.SOLID) && !(f.dir >= 2 && g.info.isA(g.blocks.name(s), 'DiodeBlock'))) return false;
-    return !this.list.some((o) => o !== f && !o.removed && o.dir === f.dir && this.meets(this.box(o), b));
+    if (this.list.some((o) => o !== f && !o.removed && o.dir === f.dir && this.meets(this.box(o), b))) return false;
+    // (nor a painting facing the same way: HangingEntity.canCoexist)
+    return !g.paintings?.list.some((o) => !o.removed && o.dir === f.dir && this.meets(g.paintings.box(o), b));
   }
   private meets(a: number[], b: number[]): boolean { return a[0] < b[3] && a[3] > b[0] && a[1] < b[4] && a[4] > b[1] && a[2] < b[5] && a[5] > b[2]; }
   /** ItemFrameItem.useOn: a frame in front of the face that was clicked, inside the build height */

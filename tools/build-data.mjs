@@ -98,6 +98,10 @@ const tradeTags = flatTags('tags/villager_trade');
 const trimMaterials = {}, trimPatterns = {};
 for (const n of files('trim_material')) { const j = read(path.join(root, 'trim_material', n + '.json')); trimMaterials[n] = { palette: short(j.palette_id ?? j.asset_name ?? n), color: j.description?.color ?? null, key: j.description?.translate ?? '' }; }
 for (const n of files('trim_pattern')) { const j = read(path.join(root, 'trim_pattern', n + '.json')); trimPatterns[n] = { asset: short(j.asset_id ?? n), decal: !!j.decal, key: j.description?.translate ?? '' }; }
-const out = { itemTags, entityTags, loot, predicates, recipes, transformers, numbers, jukeboxSongs, enchantments, enchantmentTags, damageTags, villagerTrades, tradeSets, tradeTags, trimMaterials, trimPatterns };
+// painting variants (the picture, its size in blocks, its title and author) and the tags that group them (placeable)
+const paintings = {};
+for (const n of files('painting_variant')) { const j = read(path.join(root, 'painting_variant', n + '.json')); paintings[n] = { asset: short(j.asset_id ?? n), w: j.width ?? 1, h: j.height ?? 1, title: j.title?.translate ?? '', author: j.author?.translate ?? '' }; }
+const paintingTags = flatTags('tags/painting_variant');
+const out = { itemTags, entityTags, loot, predicates, recipes, transformers, numbers, jukeboxSongs, enchantments, enchantmentTags, damageTags, villagerTrades, tradeSets, tradeTags, trimMaterials, trimPatterns, paintings, paintingTags };
 fs.writeFileSync(path.join(pub, 'gamedata.json'), JSON.stringify(out));
 console.log(`gamedata: ${Object.keys(itemTags).length} item tags, ${Object.keys(loot).length} loot tables, ${Object.keys(transformers).length} block transformers, ${Object.keys(predicates).length} predicates, ${Object.keys(recipes).length} recipes, ${(fs.statSync(path.join(pub, 'gamedata.json')).size / 1024).toFixed(0)} KB`);

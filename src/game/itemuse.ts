@@ -176,6 +176,8 @@ export class ItemUse {
     if (tr && this.transform(String(tr), h)) return 1;
     if (held.id === 'bone_meal' && this.boneMeal(h)) return 1;
     if (held.id === 'flint_and_steel' || held.id === 'fire_charge') return this.ignite(h, held.id);
+    // HangingEntityItem.useOn: a painting on the side of a block
+    if (held.id === 'painting') return g.paintings.place(h, held);
     // ItemFrameItem.useOn: a frame on the face that was clicked
     if (held.id === 'item_frame' || held.id === 'glow_item_frame') return g.itemFrames.place(h, held.id === 'glow_item_frame');
     // EndCrystalItem.useOn: on obsidian or bedrock with air above and nothing in the two blocks over it, a crystal without its

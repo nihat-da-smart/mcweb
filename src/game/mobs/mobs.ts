@@ -958,7 +958,7 @@ export class Mobs {
     // minecarts break (a TNT cart goes off in its turn)
     g.carts?.blast(hit, null);
     // item frames break with what they hold (BlockAttachedEntity.ignoreExplosion: not in a blast that leaves the blocks be)
-    if (!(o.kind === 'none' || (o.kind === 'mob' && !g.rules.mobGriefing))) g.itemFrames?.blast(hit, o.owner?.isPlayer ? 'player' : null);
+    if (!(o.kind === 'none' || (o.kind === 'mob' && !g.rules.mobGriefing))) { g.itemFrames?.blast(hit, o.owner?.isPlayer ? 'player' : null); g.paintings?.blast(hit, o.owner?.isPlayer ? 'player' : null); }
     for (const e of sim.entities) {
       if (e.dead) continue;
       const h = hit(e.x, e.y, e.z, e.y + 0.98 * 0.85, [e.x - 0.49, e.y, e.z - 0.49, e.x + 0.49, e.y + 0.98, e.z + 0.49]); if (h) { e.vx += h[1]; e.vy += h[2]; e.vz += h[3]; }

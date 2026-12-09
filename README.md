@@ -472,6 +472,8 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 - item frames and glow item frames: on any face of a solid block, they take an item, turn it an eighth at every use,
   give it back when hit and drop when hit again, when their block goes or in a blast. A comparator behind the block
   reads how far the item is turned
+- paintings: the largest picture that fits where you put one up, over solid blocks; they drop when hit, when a block
+  behind them goes or in a blast
 
 ## Not there yet
 
@@ -484,8 +486,8 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   piglins on hoglins)
 - crafters, sculk sensors, command block and spawner minecarts, the experimental minecart
   movement. Dispensers do not shoot fire charges or place boats yet (those items drop out instead)
-- the loom and cartography table, maps. Pointed dripstone does not drip, grow or fall. Armour stands and
-  paintings, maps in item frames. Enchanted items and armour do not shimmer in the world (only their icons do)
+- the loom and cartography table, maps. Pointed dripstone does not drip, grow or fall. Armour stands, maps in
+  item frames. Enchanted items and armour do not shimmer in the world (only their icons do)
 - sign text, banner patterns, shulker box and decorated pot contents
 - command suggestions while typing, the menu of a spectator, advancements, statistics, the other option
   screens (sounds, language, resource packs and so on)

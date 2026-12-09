@@ -18,7 +18,9 @@ export interface ItemStack { id: string; count: number; /** the damage component
   /** intangible_projectile: an arrow that only creative players may pick up again (the extra arrows of multishot) */
   intangible?: boolean;
   /** trim: the armour trim of a piece of armour (trim material and trim pattern ids) */
-  trim?: { material: string; pattern: string }; }
+  trim?: { material: string; pattern: string };
+  /** painting/variant: the picture a painting item puts up */
+  variant?: string; }
 /** FireworkExplosion: its shape, colours and the colours it fades to, a trail, a twinkle */
 export interface FireworkExplosion { shape: 'small_ball' | 'large_ball' | 'star' | 'creeper' | 'burst'; colors: number[]; fade: number[]; trail?: boolean; twinkle?: boolean }
 const sameMap = (a?: Record<string, number>, b?: Record<string, number>) => {
@@ -33,6 +35,8 @@ export interface GameData {
   /** jukebox songs by id: sound event, length in seconds, comparator output, translation key of the title */ jukeboxSongs?: Record<string, { sound: string; length: number; comparator: number; name: string }>;
   /** armour trim materials (palette, the colour of the name, its translation key) and patterns (texture, decal, translation key) */
   trimMaterials?: Record<string, { palette: string; color: string | null; key: string }>; trimPatterns?: Record<string, { asset: string; decal: boolean; key: string }>;
+  /** painting variants: the picture, its size in blocks, its title and author; and the painting variant tags (placeable) */
+  paintings?: Record<string, { asset: string; w: number; h: number; title: string; author: string }>; paintingTags?: Record<string, string[]>;
 }
 
 export class Items {
@@ -44,8 +48,8 @@ export class Items {
   /** ItemStack.isSameItemSameComponents */
   same(a: ItemStack | null, b: ItemStack | null): boolean { return !!a && !!b && a.id === b.id && (a.damage ?? 0) === (b.damage ?? 0) && a.potion === b.potion && JSON.stringify(a.mob) === JSON.stringify(b.mob) && sameMap(a.ench, b.ench) && sameMap(a.stored, b.stored) && (a.repairCost ?? 0) === (b.repairCost ?? 0) && a.name === b.name && a.color === b.color
     && JSON.stringify(a.charged) === JSON.stringify(b.charged) && JSON.stringify(a.fireworks) === JSON.stringify(b.fireworks) && JSON.stringify(a.explosion) === JSON.stringify(b.explosion) && !a.intangible === !b.intangible
-    && a.trim?.material === b.trim?.material && a.trim?.pattern === b.trim?.pattern; }
-  copy(s: ItemStack, count = s.count): ItemStack { const c: ItemStack = { id: s.id, count }; if (s.damage) c.damage = s.damage; if (s.potion) c.potion = s.potion; if (s.mob) c.mob = { ...s.mob }; if (s.ench) c.ench = { ...s.ench }; if (s.stored) c.stored = { ...s.stored }; if (s.repairCost) c.repairCost = s.repairCost; if (s.name !== undefined) c.name = s.name; if (s.color !== undefined) c.color = s.color;
+    && a.trim?.material === b.trim?.material && a.trim?.pattern === b.trim?.pattern && a.variant === b.variant; }
+  copy(s: ItemStack, count = s.count): ItemStack { const c: ItemStack = { id: s.id, count }; if (s.damage) c.damage = s.damage; if (s.potion) c.potion = s.potion; if (s.mob) c.mob = { ...s.mob }; if (s.ench) c.ench = { ...s.ench }; if (s.stored) c.stored = { ...s.stored }; if (s.repairCost) c.repairCost = s.repairCost; if (s.name !== undefined) c.name = s.name; if (s.color !== undefined) c.color = s.color; if (s.variant) c.variant = s.variant;
     if (s.charged) c.charged = s.charged.map((x) => this.copy(x)); if (s.fireworks) c.fireworks = JSON.parse(JSON.stringify(s.fireworks)); if (s.explosion) c.explosion = JSON.parse(JSON.stringify(s.explosion)); if (s.intangible) c.intangible = true;
     if (s.trim) c.trim = { ...s.trim };
     return c; }
