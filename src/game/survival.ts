@@ -34,7 +34,7 @@ const DAMAGE: Record<string, { sound: string; exhaustion: number; bypassInvulner
 /** the inventory slot of every equipment slot */
 const EQUIPMENT: Record<string, number> = { feet: 36, legs: 37, chest: 38, head: 39, offhand: 40 };
 /** ItemUseAnimation of the item in use */
-export type UseKind = '' | 'eat' | 'bow' | 'block' | 'crossbow';
+export type UseKind = '' | 'eat' | 'bow' | 'block' | 'crossbow' | 'spear';
 /** CrossbowItem.DEFAULT_SOUNDS: the charging sounds when no enchantment has its own */
 const XBOW_SOUNDS: { start?: string; mid?: string; end?: string } = { start: 'item.crossbow.loading_start', mid: 'item.crossbow.loading_middle', end: 'item.crossbow.loading_end' };
 const noNs = (id: string) => id.replace(/^minecraft:/, '');
@@ -899,9 +899,16 @@ export class Survival {
     }
     // items that block attacks are held up for as long as the use key is down
     if (d.get(s.id, 'blocks_attacks')) { this.beginUse(s, 72000, 'block'); return 2; }
+    // a kinetic weapon (a spear) is held out for a charge; it remembers whom it strikes for as long as it is held
+    const kw = d.get(s.id, 'kinetic_weapon');
+    if (kw) {
+      this.beginUse(s, 72000, 'spear'); g.spears.recent = new Map();
+      if (kw.sound) { const p = g.player; g.sounds.play(noNs(String(kw.sound)), 1, 1, [p.x, p.y, p.z]); }
+      return 2;
+    }
     return 0;
   }
-  stopUse() { this.useRemaining = 0; this.useItem = null; this.useKind = ''; if (this.game.player) this.game.player.usingItem = false; }
+  stopUse() { this.useRemaining = 0; this.useItem = null; this.useKind = ''; if (this.game.player) this.game.player.usingItem = false; if (this.game.spears) this.game.spears.recent = null; }
   /** LivingEntity.releaseUsingItem: the use key was let go (a drawn bow shoots, BowItem.releaseUsing) */
   releaseUse() {
     const g = this.game, p = g.player, s = this.useItem, slot = this.useHand === 1 ? 40 : this.inv.selected;
@@ -944,6 +951,10 @@ export class Survival {
         if (--this.useRemaining === 0) { this.finishUse(s); this.stopUse(); g.hand.itemUsed(this.useHand); }
       } else if (this.useKind === 'crossbow') {
         this.crossbowTick(inv.heldSlot, this.useRemaining); this.useItem = inv.held;
+        if (--this.useRemaining === 0) this.stopUse();
+      } else if (this.useKind === 'spear') {
+        // ItemStack.onUseTick: KineticWeapon.damageEntities
+        g.spears.kineticTick(s, this.useTotal - this.useRemaining);
         if (--this.useRemaining === 0) this.stopUse();
       } else if (--this.useRemaining === 0) this.stopUse();
     } finally { inv.hand = 0; }

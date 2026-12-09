@@ -152,7 +152,9 @@ Ported from the game code and data, checked with small test worlds and by eye:
   particles and sounds, tool durability
 - drops from the game's loot tables, item entities with their physics, merging and pickup
 - inventory and crafting: every click type of the container screens, all shaped, shapeless and transmute
-  recipes, the 2x2 and 3x3 grids
+  recipes, the 2x2 and 3x3 grids, and the recipes that build their result from what goes in: firework stars
+  (shape, colours, trail, twinkle, fade) and rockets (flight and stars), dyed leather, two worn tools made into one,
+  tipped arrows. Potions, dyed leather and firework stars show their own colours, potions their effects
 - chests (single and double, with lid animation), barrels, ender chests and furnaces, blast furnaces and
   smokers with fuel values and cooking times from the game data; contents are saved with the world
 - tool actions: tilling, path making, stripping, scraping and wax removal from the game's block transformer
@@ -413,6 +415,17 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   keep away from warped fungus, nether portals and respawn anchors, breed on crimson fungus and turn into zoglins
   outside the Nether, which attack anything but creepers. Bastion remnants bring their own piglins, brutes and
   hoglins. Mobs now draw what they hold in either hand and the armour they wear
+- crossbows: hold the use key to draw one (quick charge draws it faster, with its own sounds), it stays loaded,
+  and the next use shoots. Its bolts are critical hits; multishot shoots three at once, piercing goes through
+  mobs, and a firework rocket in the off hand is loaded and shot instead of an arrow
+- firework rockets launched from a block, a dispenser or a crossbow: they climb (or fly straight when shot),
+  leave sparks behind and burst into their stars (small and large balls, stars, creeper faces, bursts) with
+  trails, twinkles and fading colours, the flash and the blast heard from afar a little later; the stars hurt
+  what is close by
+- spears: the attack key stabs everything along the spear's reach (once the swing has recharged; spears dig
+  nothing), the use key holds it out for a charge that strikes what you run or ride into by the speed of the
+  charge, knocks it back and throws riders off. Lunge throws you forward on a stab. First and third person
+  animations for the stab and the charge
 - striders walk on lava (half a block into it), go back to it when they are on land, where they turn grey,
   shiver and slow down, and hurt in water and rain. They spawn on lava seas. Saddle one and steer it with a
   warped fungus on a stick across the lava
@@ -422,9 +435,8 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 - the other mobs: skeleton and zombie horses, camels, dolphins, axolotls, goats, pandas, bees, frogs, turtles
   and the rest of the animals, illagers and raids. Where the game would spawn one of those, nothing appears.
   Name tags
-- the rest of combat: crossbows in your hands, tridents, maces and spears as weapons of their own (they hit like
-  plain melee weapons), tipped and spectral arrow effects, arrows sticking out of bodies, totems. Zombies and
-  skeletons do not wear armour and zombies with a spear do not charge
+- the rest of combat: tridents, maces, spectral arrows, arrows sticking out of bodies, totems, elytra (and the
+  rocket boost). Zombies and skeletons do not wear armour and zombies with a spear do not charge
 - ocean monuments and woodland mansions, the End (eyes of ender, the end portal), respawn anchors. Mobs that
   ride mobs (strider and chicken jockeys, baby piglins on hoglins)
 - crafters, sculk sensors, command block and spawner minecarts, the experimental minecart

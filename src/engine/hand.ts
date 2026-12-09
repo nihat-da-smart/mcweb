@@ -12,13 +12,14 @@ import type { Mat } from './gl';
 import { Pose, L0, L1 } from './pose';
 import { EntityBatches } from './geom';
 import { stackTint, tintSig, type TintStack } from '../game/itemtint';
+import { firstPersonAttack, firstPersonUse } from './spearanim';
 
 export interface Stack { id: string; count: number; /** what a loaded crossbow holds */ charged?: { id: string }[]; }
 /**
  * the item use in progress as the renderers need it: ticks left and in all, the using hand (0 main, 1 off), the kind and the
  * item; `charge` is a crossbow's charge time (CrossbowItem.getChargeDuration)
  */
-export interface UseState { left: number; total: number; hand: number; kind: string; id: string; charge?: number; }
+export interface UseState { left: number; total: number; hand: number; kind: string; id: string; charge?: number; /** ticks since a charging spear last struck (LivingEntity.getTicksSinceLastKineticHitFeedback) */ feedback?: number; }
 /** CrossbowItem.ChargeType of a stack as the models show it: -3 an arrow, -4 a rocket, -1 not loaded */
 export const chargeLook = (s: Stack | null | undefined): number => (!s?.charged?.length ? -1 : s.charged.some((x) => x.id === 'firework_rocket') ? -4 : -3);
 const DEG = Math.PI / 180;
@@ -77,13 +78,15 @@ export class Hand {
   /** a new world: the hand starts lowered and empty, like a player who just joined */
   reset() { this.shown = null; this.height = this.oHeight = 0; this.shownOff = null; this.heightOff = this.oHeightOff = 0; this.swingDur = -1; this.swingTicks = 0; this.anim = this.oAnim = 0; this.swingHand = 0; this.bobInit = false; this.swapTicker = 0; this.last = null; }
   /** LivingEntity.swing: refused during the first half of a running swing */
-  swing(duration = 6, hand = 0): boolean {
+  swing(duration = 6, hand = 0, type = 'whack'): boolean {
     if (this.swingDur >= 0 && this.swingTicks <= Math.trunc(this.swingDur / 2) && this.swingTicks > 0) return false;
     // a different swing description restarts the animation values, the same one keeps them so the motion wraps around
-    if (this.swingDur !== duration || this.swingHand !== hand) { this.oAnim = 0; this.anim = 0; }
-    this.swingDur = duration; this.swingTicks = 0; this.swingHand = hand;
+    if (this.swingDur !== duration || this.swingHand !== hand || this.swingType !== type) { this.oAnim = 0; this.anim = 0; }
+    this.swingDur = duration; this.swingTicks = 0; this.swingHand = hand; this.swingType = type;
     return true;
   }
+  /** SwingAnimationType of the swing under way: whack, stab (a spear) or none */
+  swingType = 'whack';
   /** LivingEntity.swinging: a swing is under way */
   get isSwinging(): boolean { return this.swingDur >= 0; }
   /** the swing as the player model shows it: progress 0..1 at a partial tick and the swinging hand */
@@ -371,8 +374,11 @@ export class Hand {
       const pow = 1 - Math.pow(prog, 27);
       P.translate(pow * 0.6 * m, pow * -0.5, 0); P.rotate(1, m * pow * 90); P.rotate(0, pow * 10); P.rotate(2, m * pow * 30);
     }
-    // applyItemArmTransform, swingArm (translation, then applyItemArmAttackTransform)
-    P.translate(m * 0.56, -0.52 + inv * -0.6, -0.72);
+    // applyItemArmTransform, swingArm (translation, then applyItemArmAttackTransform); a spear being charged keeps the
+    // hand up (ItemUseAnimation.SPEAR has its own arm transform)
+    const spear = !!use && use.kind === 'spear';
+    P.translate(m * 0.56, -0.52 + (spear ? 0 : inv * -0.6), -0.72);
+    if (spear) firstPersonUse(P, this.data.get(st.id, 'kinetic_weapon') ?? {}, use!.total - (use!.left - partial + 1), use!.feedback ?? 0, m);
     let variant = -1;
     if (use) variant = this.usingVariant(st.id, use.total - use.left);
     if (use && use.kind === 'bow') {
@@ -386,8 +392,9 @@ export class Hand {
       P.scale(1, 1, 1 + power * 0.2);
       P.rotate(1, m * -45);
     }
-    // (ItemUseAnimation.BLOCK: a shield moves by its blocking model alone)
-    if (!use && swinging) {
+    // (ItemUseAnimation.BLOCK: a shield moves by its blocking model alone); a stab (a spear) is thrust instead of swung
+    if (!use && swinging && this.swingType === 'stab') firstPersonAttack(P, attack, m);
+    else if (!use && swinging && this.swingType !== 'none') {
       P.translate(m * -0.4 * Math.sin(sq * Math.PI), 0.2 * Math.sin(sq * Math.PI * 2), -0.2 * Math.sin(attack * Math.PI));
       P.rotate(1, m * (45 + Math.sin(attack * attack * Math.PI) * -20));
       const xz = Math.sin(sq * Math.PI);

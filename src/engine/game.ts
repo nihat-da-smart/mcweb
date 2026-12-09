@@ -67,6 +67,7 @@ import { Pois } from '../game/poi';
 import { Composter } from '../game/composter';
 import { Knot } from '../game/mobs/leash';
 import { Spawners } from '../game/spawner';
+import { Spears } from '../game/spear';
 import { MerchantMenu, type Merchant } from '../game/merchant';
 import { orbIcon } from '../game/xporbs';
 import { ItemUse } from '../game/itemuse';
@@ -857,6 +858,8 @@ export class Game {
   readonly composter = new Composter(this);
   /** monster spawners: their rounds of mobs and the mob spinning inside */
   readonly spawners = new Spawners(this);
+  /** the player's spears: the stab and the charge */
+  readonly spears = new Spears(this);
   /** the villager the player trades with, and the screen of the trade (AbstractVillager.tradingPlayer) */
   tradingVillager: Merchant | null = null; private tradingScreen: Screen | null = null;
   /** Villager.startTrading (and the wandering trader's): the prices of the player's reputation and the trading screen */
@@ -988,6 +991,8 @@ export class Game {
     this.continueAttack(!this.ui.screen && !instant && k.attack.isDown && this.controls.mouseGrabbed);
     this.world.urgentEdits = false;
   }
+  /** LivingEntity.swing with the held item's attack animation (a whack, or a spear's stab) */
+  private swingAttack() { const id = this.hotbar[this.slot]?.id; this.hand.swing(this.itemData.swingDuration(id), 0, this.itemData.swingType(id)); }
   private targetBlock(): Hit | null { const h = this.hit; return h && !(this.info.flags[this.world.getState(h.x, h.y, h.z)] & F.AIR) ? h : null; }
   /** MultiPlayerGameMode.destroyBlock for a player with instabuild: some tools (swords, tridents, maces) do not break blocks in creative */
   private creativeDestroy(h: Hit) {
@@ -1000,29 +1005,34 @@ export class Game {
     const sv = this.survival;
     // a spectator's click does nothing here (it would enter the view of a mob)
     if (sv.spectator) return true;
+    // Player.cannotAttackWithItem: a spear does nothing until its swing has recharged
+    const held = this.hotbar[this.slot];
+    if (this.spears.cannotAttack(held, 0)) return false;
+    // MultiPlayerGameMode.piercingAttack: a spear stabs along its reach, whatever the crosshair is on (and digs nothing)
+    if (held && this.itemData.get(held.id, 'piercing_weapon')) { this.spears.stab(held); this.swingAttack(); return true; }
     if (this.mobHit) {
       // Minecraft.startAttack on an entity: MultiPlayerGameMode.attack (the swing starts to recharge), then the arm swings
       this.mobs.attack(this.mobHit); sv.resetAttackStrength();
       if (sv.creative) this.destroyDelay = 5;
-      this.hand.swing(this.itemData.swingDuration(this.hotbar[this.slot]?.id));
+      this.swingAttack();
       return false;
     }
     if (this.ballHit) {
       // Player.attack on a redirectable projectile: ProjectileDeflection.AIM_DEFLECT, with a sound and no damage
       this.projectiles.deflect(this.ballHit); sv.resetAttackStrength();
       this.sounds.play('entity.player.attack.nodamage', 1, 1, [this.player.x, this.player.y, this.player.z]);
-      this.hand.swing(this.itemData.swingDuration(this.hotbar[this.slot]?.id));
+      this.swingAttack();
       return false;
     }
     if (this.knotHit) {
       this.mobs.attackKnot(this.knotHit); sv.resetAttackStrength();
-      this.hand.swing(this.itemData.swingDuration(this.hotbar[this.slot]?.id));
+      this.swingAttack();
       return false;
     }
     if (this.cartHit) {
       this.carts.attack(this.cartHit); sv.resetAttackStrength();
       if (sv.creative) this.destroyDelay = 5;
-      this.hand.swing(this.itemData.swingDuration(this.hotbar[this.slot]?.id));
+      this.swingAttack();
       return false;
     }
     const h = this.targetBlock(); let end = false;
@@ -1031,20 +1041,22 @@ export class Game {
       if (!sv.mayBuild) { /* only the arm swings */ } else if (sv.creative) { this.creativeDestroy(h); this.destroyDelay = 5; } else sv.startDestroy(h);
       if (this.info.flags[this.world.getState(h.x, h.y, h.z)] & F.AIR) end = true;
     } else { if (!sv.creative) this.missTime = 10; sv.resetAttackStrength(); } // a miss; creative has no miss time
-    this.hand.swing(this.itemData.swingDuration(this.hotbar[this.slot]?.id));
+    this.swingAttack();
     return end;
   }
   private continueAttack(down: boolean) {
     if (!down) this.missTime = 0;
     if (this.missTime > 0 || this.survival.usingItem) return;
+    // a piercing weapon (a spear) does not dig: holding the key does nothing more
+    if (this.itemData.get(this.hotbar[this.slot]?.id, 'piercing_weapon')) return;
     const sv = this.survival, h = down ? this.hit : null;
     if (!h || !sv.mayBuild) { sv.stopDestroy(); return; }
     if (this.info.flags[this.world.getState(h.x, h.y, h.z)] & F.AIR) return;
     if (sv.creative) {
       // continueDestroyBlock (instabuild): one block every six ticks while the key is held
       if (this.destroyDelay > 0) this.destroyDelay--; else { this.destroyDelay = 5; this.creativeDestroy(h); }
-      this.hand.swing(this.itemData.swingDuration(this.hotbar[this.slot]?.id));
-    } else if (sv.continueDestroy(h)) this.hand.swing(this.itemData.swingDuration(this.hotbar[this.slot]?.id));
+      this.swingAttack();
+    } else if (sv.continueDestroy(h)) this.swingAttack();
   }
   /** Minecraft.startUseItem: the main hand first, then the off hand, until one of them does something */
   private startUseItem() {
@@ -1079,7 +1091,7 @@ export class Game {
   /** one hand's turn of startUseItem; true when the use ends here */
   private useHand(hand: number): boolean {
     const sv = this.survival, inv = sv.inv, held = inv.held, h = this.hit;
-    const swing = () => this.hand.swing(this.itemData.swingDuration(held?.id, 'interact_animation'), hand);
+    const swing = () => this.hand.swing(this.itemData.swingDuration(held?.id, 'interact_animation'), hand, this.itemData.swingType(held?.id, 'interact_animation'));
     if (this.mobHit) {
       // an entity under the crosshair is used first (shears, buckets, food)
       if (this.mobs.interact(this.mobHit)) { swing(); return true; }
@@ -1319,7 +1331,7 @@ export class Game {
       frame = { x: cx, y: cy, z: cz, yaw, pitch, fov: this.options.fov * fm * fluidFov, partial: a, eyeFluid, waterVision: p.waterVision(), outline, underHorizon: cy - 63 < 0 && eyeFluid === 0, roll: worldRoll, minY: w.minY };
       // GameRenderer.renderItemInHand: only in first person, not while asleep, not for spectators, not with the interface hidden
       if (!third && !asleep && !o.hideGui && !sv.spectator) {
-        this.hand.build(a, viewRot(p.yaw, p.pitch), roll, p.pitch, p.yaw, w.getLight(Math.floor(ex), Math.floor(ey), Math.floor(ez)), sv.usingItem ? { left: sv.useRemaining, total: sv.useTotal, hand: sv.useHand, kind: sv.useKind, id: sv.usedItemId ?? '', charge: sv.chargeDuration(sv.inv.items[sv.useHand === 1 ? 40 : sv.inv.selected]) } : null);
+        this.hand.build(a, viewRot(p.yaw, p.pitch), roll, p.pitch, p.yaw, w.getLight(Math.floor(ex), Math.floor(ey), Math.floor(ez)), sv.usingItem ? { left: sv.useRemaining, total: sv.useTotal, hand: sv.useHand, kind: sv.useKind, id: sv.usedItemId ?? '', charge: sv.chargeDuration(sv.inv.items[sv.useHand === 1 ? 40 : sv.inv.selected]), feedback: this.spears.ticksSinceFeedback(a) } : null);
         frame.handItems = this.hand.items; frame.handSkin = this.hand.skin; frame.handEntity = this.hand.entity.list; frame.handFov = 70 * fluidFov;
       }
     }

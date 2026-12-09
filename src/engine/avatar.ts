@@ -6,6 +6,7 @@ import { EntityBatches, NO_CULL, OV_HURT, OV_NONE, type ModelPart, type Sink } f
 import { Pose } from './pose';
 import { parrotPose, parrotTexture } from './mobanim';
 import { chargeLook } from './hand';
+import { thirdPersonAttackHand, thirdPersonAttackItem, thirdPersonHandUse, thirdPersonUseItem } from './spearanim';
 
 const RAD = Math.PI / 180;
 const wrap = (v: number) => { let d = v % 360; if (d >= 180) d -= 360; if (d < -180) d += 360; return d; };
@@ -80,8 +81,11 @@ export class Avatar {
     // (a bow takes both arms, and then the other one just carries)
     // (a loaded crossbow is held up to aim unless the player swings; one being charged is drawn with both hands)
     const using = sv.usingItem ? sv.useHand : -1, kind = sv.useKind, swinging = g.hand.isSwinging;
+    // (a spear is held pointing along the look, and so is anything that stabs, HumanoidMobRenderer.usesSpearPose)
+    const stab = swinging && g.hand.swingType === 'stab';
     const armPose = (st: typeof main, hand: number) => !st ? 'empty' : !swinging && st.id === 'crossbow' && chargeLook(st) !== -1 ? 'crossbow_hold'
-      : using === hand && kind === 'block' ? 'block' : using === hand && kind === 'bow' ? 'bow' : using === hand && kind === 'crossbow' ? 'crossbow_charge' : 'item';
+      : using === hand && kind === 'block' ? 'block' : using === hand && kind === 'bow' ? 'bow' : using === hand && kind === 'crossbow' ? 'crossbow_charge'
+      : using === hand && kind === 'spear' ? 'spear' : (stab && g.hand.swingHand === hand) || sv.items.inTag(st.id, 'spears') ? 'spear' : 'item';
     const TWO_HANDED = ['bow', 'crossbow_charge', 'crossbow_hold'];
     const rightPose = armPose(main, 0);
     const leftPose = TWO_HANDED.includes(rightPose) ? (off ? 'item' : 'empty') : armPose(off, 1);
@@ -102,6 +106,10 @@ export class Avatar {
           // poseBlockingArm
           arm.xRot = arm.xRot * 0.5 - 0.9424779 + Math.min(Math.max(head.xRot, (-Math.PI * 4) / 9), 0.43633232);
           arm.yRot = (right ? -30 : 30) * RAD + Math.min(Math.max(head.yRot, -Math.PI / 6), Math.PI / 6);
+        } else if (pose === 'spear') {
+          // SpearAnimations.thirdPersonHandUse (with the charge of the hand that uses the spear)
+          const st = right ? main : off, mine = using === (right ? 0 : 1);
+          thirdPersonHandUse(arm, head, right, st ? g.itemData.get(st.id, 'kinetic_weapon') : null, mine ? usedTicks : 0, swim > 0);
         } else if (pose === 'crossbow_hold') {
           // AnimationUtils.animateCrossbowHold: the holding arm along the look, the other across to steady it
           const hold = right ? ra : la, other = right ? la : ra;
@@ -128,8 +136,11 @@ export class Avatar {
         body.yRot = Math.sin(Math.sqrt(sw) * Math.PI * 2) * 0.2 * (left ? -1 : 1);
         ra.z = Math.sin(body.yRot) * 5; ra.x = -Math.cos(body.yRot) * 5; la.z = -Math.sin(body.yRot) * 5; la.x = Math.cos(body.yRot) * 5;
         ra.yRot += body.yRot; la.yRot += body.yRot; la.xRot += body.yRot;
-        const q = 1 - sw, aa = Math.sin((1 - q * q * q * q) * Math.PI), bb = Math.sin(sw * Math.PI) * -(head.xRot - 0.7) * 0.75, arm = left ? la : ra;
-        arm.xRot -= aa * 1.2 + bb; arm.yRot += body.yRot * 2; arm.zRot += Math.sin(sw * Math.PI) * -0.4;
+        if (g.hand.swingType === 'stab') thirdPersonAttackHand(ra, la, body, sw, !left);
+        else if (g.hand.swingType !== 'none') {
+          const q = 1 - sw, aa = Math.sin((1 - q * q * q * q) * Math.PI), bb = Math.sin(sw * Math.PI) * -(head.xRot - 0.7) * 0.75, arm = left ? la : ra;
+          arm.xRot -= aa * 1.2 + bb; arm.yRot += body.yRot * 2; arm.zRot += Math.sin(sw * Math.PI) * -0.4;
+        }
       }
       if (crouch) { body.xRot = 0.5; ra.xRot += 0.4; la.xRot += 0.4; rl.z += 4; ll.z += 4; head.y += 4.2; body.y += 3.2; la.y += 3.2; ra.y += 3.2; }
       // AnimationUtils.bobModelPart
@@ -162,7 +173,10 @@ export class Avatar {
     const held = (arm: ModelPart, id: string, leftArm: boolean, hand: number) => {
       P.push(); root.transform(P); arm.transform(P);
       P.rotate(0, -90); P.rotate(1, 180); P.translate((leftArm ? -1 : 1) / 16, 2 / 16, -10 / 16);
-      const st = hand === 0 ? main : off, look = chargeLook(st);
+      const st = hand === 0 ? main : off, look = chargeLook(st), kw = st ? g.itemData.get(st.id, 'kinetic_weapon') : null;
+      // SpearAnimations.thirdPersonAttackItem for the arm that stabs, then the charge of the arm that holds a spear out
+      if (swinging && g.hand.swingType === 'stab' && g.hand.swingHand === hand) thirdPersonAttackItem(P, sw, kw?.forward_movement ?? 0);
+      if (using === hand && kind === 'spear' && kw) thirdPersonUseItem(P, kw, usedTicks, sw, g.spears.ticksSinceFeedback(partial), !leftArm);
       g.hand.emitHeld(P, items, out, id, leftArm, light, look !== -1 ? look : using === hand ? g.hand.usingVariant(id, id === 'crossbow' ? (sv.ticksUsing * 25) / (charge || 1e-9) : sv.ticksUsing) : -1, st);
       P.pop();
     };

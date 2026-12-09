@@ -2,6 +2,7 @@
 // for MobRenderer. Angles in radians; `pos` and `speed` are the walk animation position and speed.
 import type { Mob } from '../game/mobs/entity';
 import type { ModelPart } from './geom';
+import { thirdPersonHandUse } from './spearanim';
 
 const RAD = Math.PI / 180;
 export interface AnimCtx { m: Mob; partial: number; pos: number; speed: number; headYaw: number; headPitch: number; age: number; }
@@ -205,6 +206,11 @@ export function zombified_piglin(root: ModelPart, c: AnimCtx) {
   const ay = (raise ? 1 : -1) * Math.sin(sw * Math.PI), ax = Math.sin((1 - (1 - sw) * (1 - sw)) * Math.PI);
   const xr = drop + ay * 1.2 - ax * 0.4, yr = 0.1 - ay * 0.6;
   ra.xRot = xr; ra.yRot = raise ? -yr : yr; ra.zRot = 0; la.xRot = xr; la.yRot = raise ? yr : -yr; la.zRot = 0;
+  // a spear is held out as the player holds one (HumanoidModel's SPEAR pose), and then the arms are not a zombie's
+  if (m.hand?.endsWith('_spear')) {
+    ra.xRot = Math.cos(pos * 0.6662 + Math.PI) * speed; ra.zRot = 0; la.xRot = Math.cos(pos * 0.6662) * speed; la.yRot = 0; la.zRot = 0;
+    thirdPersonHandUse(ra, head, true, null, 0, false);
+  }
   // AnimationUtils.bobModelPart
   ra.zRot += Math.cos(c.age * 0.09) * 0.05 + 0.05; ra.xRot += Math.sin(c.age * 0.067) * 0.05;
   la.zRot -= Math.cos(c.age * 0.09) * 0.05 + 0.05; la.xRot -= Math.sin(c.age * 0.067) * 0.05;
@@ -233,8 +239,9 @@ export function piglin(root: ModelPart, c: AnimCtx) {
   rl.xRot = Math.cos(pos * 0.6662) * 1.4 * speed; ll.xRot = Math.cos(pos * 0.6662 + Math.PI) * 1.4 * speed;
   rl.yRot = 0.005; ll.yRot = -0.005; rl.zRot = 0.005; ll.zRot = -0.005;
   ra.yRot = 0; la.yRot = 0;
-  // poseRightArm / poseLeftArm: an arm that holds something carries it a little forwards
+  // poseRightArm / poseLeftArm: an arm that holds something carries it a little forwards (a spear is held out)
   if (m.hand) ra.xRot = ra.xRot * 0.5 - Math.PI / 10;
+  if (m.hand?.endsWith('_spear') && pose !== 'crossbow_hold' && pose !== 'crossbow_charge') thirdPersonHandUse(ra, head, true, null, 0, false);
   if (typeof m.data.offhand === 'string') la.xRot = la.xRot * 0.5 - Math.PI / 10;
   // PiglinModel.setupAttackAnimation: a raised weapon swings down, anything else the usual swing
   const sw = m.swingTime >= 0 ? Math.min((m.swingTime + partial) / 6, 1) : 0;

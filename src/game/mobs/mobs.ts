@@ -992,6 +992,9 @@ export class Mobs {
    * sprinting, is critical when falling, and sweeps with a sword when standing on the ground.
    */
   /** the post_attack effects of the weapon in the player's hand on a mob it hit (fire aspect sets it alight) */
+  afterPlayerHit(held: ItemStack | null | undefined, m: Mob) { this.postAttack(held, m); }
+  /** Player.magicCrit: the sparkles of an enchanted blow */
+  magicCrit(m: Mob) { this.emitters.push({ mob: m, kind: 'enchanted_hit', life: 0 }); }
   private postAttack(held: ItemStack | null | undefined, m: Mob) {
     const sv = this.game.survival;
     sv.ench.postAttack(held, 'mainhand', 'attacker', { damage: 'player', direct: true, entity: m.def.type, attacker: 'player', tool: held ?? null }, sv.erand, (affected, e, l) => {

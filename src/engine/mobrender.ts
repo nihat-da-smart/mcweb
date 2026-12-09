@@ -12,6 +12,7 @@ import { F, StateInfo } from '../shared/stateinfo';
 import { Pose } from './pose';
 import { DYE } from './special';
 import * as anims from './mobanim';
+import { thirdPersonHandUse } from './spearanim';
 
 const RAD = Math.PI / 180;
 const gauss = () => { let u = 0, v = 0; while (u === 0) u = Math.random(); while (v === 0) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
@@ -169,6 +170,11 @@ export class MobRenderer {
       const drop = -Math.PI / (m.aggressive ? 1.5 : 2.25), ay = Math.sin(sw * Math.PI), ax = Math.sin((1 - (1 - sw) * (1 - sw)) * Math.PI);
       const xr = drop + ay * 1.2 - ax * 0.4, yr = 0.1 - ay * 0.6, age = m.tickCount + partial, bz = Math.cos(age * 0.09) * 0.05 + 0.05, bx = Math.sin(age * 0.067) * 0.05;
       ra.xRot = xr + bx; ra.yRot = -yr; ra.zRot = bz; la.xRot = xr - bx; la.yRot = yr; la.zRot = -bz;
+      // a zombie with a spear holds it out like a player does (HumanoidModel's SPEAR pose), and its arms are not a zombie's
+      if (m.hand?.endsWith('_spear') && head) {
+        ra.xRot = Math.cos(pos * 0.6662 + Math.PI) * speed + bx; ra.zRot = bz; la.xRot = Math.cos(pos * 0.6662) * speed - bx; la.yRot = 0; la.zRot = -bz;
+        thirdPersonHandUse(ra, head, true, null, 0, false); ra.zRot += bz; ra.xRot += bx;
+      }
       // DrownedModel.setupAnim: a swimming drowned strokes with its arms over its head and kicks
       const sa = lerp(m.data.swimO ?? 0, m.data.swim ?? 0, partial);
       if (sa > 0) {
