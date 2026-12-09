@@ -25,6 +25,7 @@ const MOON_BRIGHTNESS = [1, 0.75, 0.5, 0.25, 0, 0.25, 0.5, 0.75];
 import { species, SHEEP_COLORS } from './species';
 import { Piglin } from './piglin';
 import { EnderDragon, partBox, type DragonPart } from './dragon';
+import { Shulker } from './shulker';
 import { END } from '../portal';
 import { SteerableMob } from './steerable';
 
@@ -201,6 +202,18 @@ export class Mobs {
           levelSound: (name, x, y, z, volume) => g.sounds.play(name, volume, (Math.random() - Math.random()) * 0.2 + 1, [x, y, z]),
         },
       },
+      shulker: {
+        shulkers: () => this.shulkers(),
+        shoot: (sh, avoidAxis) => { if (sh.target) g.projectiles.shootBullet(sh, sh.target, avoidAxis); },
+        // Entity.move(MoverType.SHULKER): the player and the mobs in the way of the lid (not other shulkers)
+        push: (box, dx, dy, dz, self) => {
+          const hit = (q: number[]) => box[0] < q[3] && box[3] > q[0] && box[1] < q[4] && box[4] > q[1] && box[2] < q[5] && box[5] > q[2];
+          if (!g.survival.dead && !g.survival.spectator && !g.player.vehicle && hit(g.player.box())) g.player.moveBy(dx, dy, dz);
+          for (const m of this.list) if (m !== self && m.alive && !m.noPhysics && !(m instanceof Shulker) && hit(m.box())) m.move(dx, dy, dz);
+        },
+        trail: (fx, fy, fz, tx, ty, tz) => g.teleportTrail(fx, fy, fz, tx, ty, tz),
+        inBorder: () => true,
+      },
       piglins: {
         // CrossbowItem.shootProjectile at a target: from just under the eyes, aimed at a third of its height and lifted by a fifth of the distance
         crossbow: (owner, t, uncertainty) => {
@@ -225,6 +238,13 @@ export class Mobs {
     return c;
   }
   clear() { this.list = []; }
+  private shulkerCache: Shulker[] = []; private shulkerStamp = -1;
+  /** the shulkers in the world, gathered once a tick (their boxes are solid to everything else) */
+  shulkers(): Shulker[] {
+    const t = this.game.gameTime;
+    if (this.shulkerStamp !== t) { this.shulkerStamp = t; this.shulkerCache = this.list.filter((m): m is Shulker => m instanceof Shulker && !m.removed); }
+    return this.shulkerCache;
+  }
   /** the properties of one state carried over to another block that has them (infested deepslate keeps its axis) */
   private copyProps(from: number, to: number): number {
     const b = this.game.blocks, ps = b.props[b.stateBlock[from]];
@@ -937,6 +957,8 @@ export class Mobs {
     }
     // minecarts break (a TNT cart goes off in its turn)
     g.carts?.blast(hit, null);
+    // item frames break with what they hold (BlockAttachedEntity.ignoreExplosion: not in a blast that leaves the blocks be)
+    if (!(o.kind === 'none' || (o.kind === 'mob' && !g.rules.mobGriefing))) g.itemFrames?.blast(hit, o.owner?.isPlayer ? 'player' : null);
     for (const e of sim.entities) {
       if (e.dead) continue;
       const h = hit(e.x, e.y, e.z, e.y + 0.98 * 0.85, [e.x - 0.49, e.y, e.z - 0.49, e.x + 0.49, e.y + 0.98, e.z + 0.49]); if (h) { e.vx += h[1]; e.vy += h[2]; e.vz += h[3]; }

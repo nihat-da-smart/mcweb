@@ -5,7 +5,7 @@ import { potionColor, potionEffects } from '../game/effects';
 import { TROPICAL_PATTERNS } from '../game/mobs/aquatic';
 import type { Mob } from '../game/mobs/entity';
 import type { ItemStack } from '../game/items';
-import type { Arrow } from '../game/projectiles';
+import type { Arrow, Bullet } from '../game/projectiles';
 import type { Cart, Carts } from '../game/carts';
 import { lightWord } from './dynamic';
 import { ModelSet, ModelPart, EntityBatches, CULL, NO_CULL, DECAL, SHADOW, SWIRL, OV_NONE, OV_HURT, OV_WHITE, Sink } from './geom';
@@ -118,6 +118,8 @@ export class MobRenderer {
     if (t === 'tropical_fish') { const big = tropicalLarge(m); return [big ? 'tropical_fish_large#main' : 'tropical_fish_small#main', big ? 'fish/tropical_b' : 'fish/tropical_a']; }
     if (t === 'pufferfish') { const s = m.data.puff ?? 0; return [s === 0 ? 'pufferfish_small#main' : s === 1 ? 'pufferfish_medium#main' : 'pufferfish_big#main', 'fish/pufferfish']; }
     if (t === 'creeper') return ['creeper#main', 'creeper/creeper'];
+    // ShulkerRenderer.getTextureLocation: its dye colour, or the purple one
+    if (t === 'shulker') return ['shulker#main', m.data.color ? 'shulker/shulker_' + m.data.color : 'shulker/shulker'];
     if (t === 'spider') return ['spider#main', 'spider/spider'];
     const tex = `${t}/${t}_${v}${baby ? '_baby' : ''}`;
     if (t === 'pig') return [baby ? 'pig_baby#main' : v === 'cold' ? 'cold_pig#main' : 'pig#main', tex];
@@ -290,6 +292,9 @@ export class MobRenderer {
     let headPitch = lerp(m.xRotO, m.xRot, partial);
     if (gui) { headYaw = gui.headYaw; headPitch = gui.xRot; }
     P.reset(); if (gui) P.m = gui.m.slice(); else P.translate(x - cx, y - cy, z - cz);
+    // ShulkerRenderer.getRenderOffset: it slides in from where it teleported from
+    const shulker = m.def.type === 'shulker' ? (m as Mob & { renderOffset(p: number): number[] | null; face: number }) : null;
+    if (shulker && !gui) { const o = shulker.renderOffset(partial); if (o) P.translate(o[0], o[1], o[2]); }
     const fam = m.def.family ?? m.def.type, age = m.tickCount + partial;
     // GlowSquidRenderer.getBlockLightLevel: it shines unless it was hurt in the last few seconds
     if (m.def.type === 'glow_squid') { const t = 1 - (m.data.dark ?? 0) / 10, g = Math.trunc(t < 0 ? 0 : t > 1 ? 15 : t * 15), l = light < 0 ? 240 : light; light = (l & 0xf0) | (g === 15 ? 15 : Math.max(g, l & 15)); }
@@ -306,7 +311,8 @@ export class MobRenderer {
     const bedFacing = !gui && m.data.bed ? (m.data.bedFacing as string | undefined) : undefined;
     if (bedFacing) { const st = BED_STEP[bedFacing] ?? [0, 0]; P.translate(-st[0] * 0.1, 0, -st[1] * 0.1); P.rotate(1, SLEEP_ROT[bedFacing] ?? br); P.rotate(2, 90); P.rotate(1, 270); }
     else if (squid) { P.translate(0, m.baby ? 0.25 : 0.5, 0); P.rotate(1, 180 - br); P.rotate(0, lerp(squid.xBodyRotO, squid.xBodyRot, partial)); P.rotate(1, lerp(squid.zBodyRotO, squid.zBodyRot, partial)); P.translate(0, m.baby ? -0.6 : -1.2, 0); }
-    else P.rotate(1, 180 - br);
+    // ShulkerRenderer.setupRotations: turned with its body half way round
+    else P.rotate(1, shulker ? -br : 180 - br);
     // IronGolemRenderer.setupRotations: it sways from side to side as it walks
     if (m.def.type === 'iron_golem') {
       const ws = m.alive ? Math.min(lerp(m.walkSpeedO, m.walkSpeed, partial), 1) : 0, wp = (m.alive ? m.walkPos - m.walkSpeed * (1 - partial) : 0) + 6;
@@ -328,6 +334,18 @@ export class MobRenderer {
       const salmon = m.def.type === 'salmon', amp = salmon && !m.inWater ? 1.3 : 1, ang = salmon && !m.inWater ? 1.7 : 1;
       P.rotate(1, amp * 4.3 * Math.sin(ang * 0.6 * age));
       if (!m.inWater) { if (m.def.type === 'cod') P.translate(0.1, 0.1, -0.1); else P.translate(0.2, 0.1, 0); P.rotate(2, 90); }
+    }
+    // ShulkerRenderer.setupRotations: then about its middle onto the face it holds (Direction.getRotation of the opposite face)
+    if (shulker) {
+      P.translate(0, 0.5, 0);
+      switch (shulker.face ^ 1) {
+        case 0: P.rotate(0, 180); break;
+        case 2: P.rotate(0, 90); P.rotate(2, 180); break;
+        case 3: P.rotate(0, 90); break;
+        case 4: P.rotate(0, 90); P.rotate(2, 90); break;
+        case 5: P.rotate(0, 90); P.rotate(2, -90); break;
+      }
+      P.translate(0, -0.5, 0);
     }
     P.scale(-1, -1, 1);
     // OverlayTexture: red for a hurt or dying mob, flashing white for a creeper whose fuse burns
@@ -351,7 +369,8 @@ export class MobRenderer {
       if (!M.has(lay)) return;
       const root = M.get(lay); this.anim(root, m, partial, headYaw, headPitch);
       // RenderType.eyes: blended over the model, unshaded and at full brightness
-      s.batch = eyes ? out.get(texture, DECAL) : translucent ? out.get(texture, DECAL, overlay) : out.get(texture, NO_CULL, overlay); s.light = eyes ? lightWord(255) : lightWord(light); s.a = 1; s.flat = eyes;
+      // (a shulker's shell is culled: RenderTypes.entityCutoutZOffset)
+      s.batch = eyes ? out.get(texture, DECAL) : translucent ? out.get(texture, DECAL, overlay) : out.get(texture, shulker ? CULL : NO_CULL, overlay); s.light = eyes ? lightWord(255) : lightWord(light); s.a = 1; s.flat = eyes;
       s.r = ((color >> 16) & 255) / 255; s.g = ((color >> 8) & 255) / 255; s.b = (color & 255) / 255;
       root.render(P, s); s.flat = false;
     };
@@ -532,6 +551,20 @@ export class MobRenderer {
     root.render(P, s);
   }
   /** ArrowRenderer: the arrow model turned along its flight, quivering for a moment after it struck */
+  /** ShulkerBulletRenderer: the spark spinning on three axes, and a larger see-through copy around it, at full brightness */
+  drawBullet(u: Bullet, out: EntityBatches, cx: number, cy: number, cz: number, partial: number, light: number) {
+    const M = this.models; if (!M.has('shulker_bullet#main')) return;
+    const P = this.pose, s = this.sink, root = M.get('shulker_bullet#main'), main = root.children.get('main'), age = u.tickCount + partial;
+    root.resetAll();
+    if (main) { main.yRot = lerp(u.yRotO, u.yRot, partial) * RAD; main.xRot = lerp(u.xRotO, u.xRot, partial) * RAD; }
+    P.reset(); P.translate(lerp(u.ox, u.x, partial) - cx, lerp(u.oy, u.y, partial) - cy, lerp(u.oz, u.z, partial) - cz);
+    P.translate(0, 0.15, 0); P.rotate(1, Math.sin(age * 0.1) * 180); P.rotate(0, Math.cos(age * 0.1) * 180); P.rotate(2, Math.sin(age * 0.15) * 360);
+    P.scale(-0.5, -0.5, 0.5);
+    s.light = lightWord((light < 0 ? 0xf0 : light & 0xf0) | 15); s.flat = false; s.r = 1; s.g = 1; s.b = 1;
+    s.batch = out.get('shulker/spark', NO_CULL, OV_NONE); s.a = 1; root.render(P, s);
+    P.scale(1.5, 1.5, 1.5);
+    s.batch = out.get('shulker/spark', DECAL, OV_NONE); s.a = 0x26 / 255; root.render(P, s); s.a = 1;
+  }
   drawArrow(a: Arrow, out: EntityBatches, cx: number, cy: number, cz: number, partial: number, light: number) {
     const M = this.models; if (!M.has('arrow#main')) return;
     const P = this.pose, s = this.sink, root = M.get('arrow#main');

@@ -280,7 +280,7 @@ export class FlyingMoveControl extends MoveControl {
 }
 
 export class LookControl {
-  private wx = 0; private wy = 0; private wz = 0; private yMax = 10; private xMax = 40; private cooldown = 0;
+  protected wx = 0; protected wy = 0; protected wz = 0; protected yMax = 10; protected xMax = 40; protected cooldown = 0;
   constructor(private mob: Mob) {}
   setLookAt(x: number, y: number, z: number, yMax = this.mob.headRotSpeed(), xMax = this.mob.maxHeadXRot()) { this.wx = x; this.wy = y; this.wz = z; this.yMax = yMax; this.xMax = xMax; this.cooldown = 2; }
   private towards(from: number, to: number, max: number): number { return from + Math.min(Math.max(wrapDegrees(to - from), -max), max); }

@@ -59,6 +59,8 @@ function resolve(name) {
   if (display.firstperson_lefthand) out.fpl = tr(display.firstperson_lefthand);
   if (display.thirdperson_righthand) out.tp = tr(display.thirdperson_righthand);
   if (display.thirdperson_lefthand) out.tpl = tr(display.thirdperson_lefthand);
+  // the transform of an item in a frame (ItemDisplayContext.FIXED)
+  if (display.fixed) out.fixed = tr(display.fixed);
   if (generated && !elements) { out.layers = []; for (let i = 0; i < 8; i++) { const t = tex('#layer' + i); if (!t) break; out.layers.push(t); } }
   if (elements) out.elements = elements.map((e) => ({
     from: e.from, to: e.to, rotation: e.rotation || null, shade: e.shade !== false, shadeDir: e.shade_direction_override || null, emission: e.light_emission || 0,

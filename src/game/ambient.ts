@@ -4,7 +4,8 @@ import type { Game } from '../engine/game';
 import { F } from '../shared/stateinfo';
 
 const NONE = 0, TORCH = 1, WALL_TORCH = 2, REDSTONE_TORCH = 3, REDSTONE_WALL_TORCH = 4, FURNACE = 5, SMOKER = 6, BLAST_FURNACE = 7, FIRE = 8, CAMPFIRE = 9, LAVA = 10, LEAVES = 11, ROD = 12, PORTAL = 13, BREWING = 14,
-  END_PORTAL = 15, END_GATEWAY = 16;
+  END_PORTAL = 15, END_GATEWAY = 16, END_ROD = 17;
+const FACE_STEP: Record<string, [number, number, number]> = { down: [0, -1, 0], up: [0, 1, 0], north: [0, 0, -1], south: [0, 0, 1], west: [-1, 0, 0], east: [1, 0, 0] };
 // Direction steps of the horizontal facings
 const STEP: Record<string, [number, number]> = { north: [0, -1], south: [0, 1], west: [-1, 0], east: [1, 0] };
 
@@ -30,6 +31,7 @@ export class Ambient {
       else if (info.isA(name, 'BrewingStandBlock')) kinds[s] = BREWING;
       else if (info.isA(name, 'EndGatewayBlock')) kinds[s] = END_GATEWAY;
       else if (info.isA(name, 'EndPortalBlock')) kinds[s] = END_PORTAL;
+      else if (name === 'end_rod') kinds[s] = END_ROD;
       // TorchBlock.flameParticle
       if (kinds[s] === TORCH || kinds[s] === WALL_TORCH) this.flame[name] = name.startsWith('soul') ? 'soul_fire_flame' : name.startsWith('copper') ? 'copper_fire_flame' : 'flame';
     }
@@ -60,6 +62,13 @@ export class Ambient {
     const g = this.game, fx = g.effects, b = g.blocks, R = Math.random;
     switch (kind) {
       case TORCH: fx.spawn('smoke', x + 0.5, y + 0.7, z + 0.5); fx.spawn(this.flame[b.name(s)], x + 0.5, y + 0.7, z + 0.5); break;
+      case END_ROD: {
+        // EndRodBlock.animateTick: one time in five a speck somewhere along the rod
+        const st = FACE_STEP[b.get(s, 'facing') ?? 'up'], f = Math.fround;
+        const px = x + 0.55 - f(R()) * f(0.1), py = y + 0.55 - f(R()) * f(0.1), pz = z + 0.55 - f(R()) * f(0.1), r = f(0.4 - f(f(R()) + f(R())) * 0.4);
+        if (Math.floor(R() * 5) === 0) { const gs = () => { let u = 0, v = 0; while (u === 0) u = R(); while (v === 0) v = R(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }; fx.spawn('end_rod', px + st[0] * r, py + st[1] * r, pz + st[2] * r, gs() * 0.005, gs() * 0.005, gs() * 0.005); }
+        break;
+      }
       case WALL_TORCH: {
         // the flame sits at the far end of the tilted stick, away from the wall the torch faces out of
         const st = STEP[b.get(s, 'facing') ?? 'north'], px = x + 0.5 - 0.27 * st[0], pz = z + 0.5 - 0.27 * st[1];

@@ -16,6 +16,7 @@ import { mineshaftPieces } from './mineshaft';
 import { strongholdPieces } from './stronghold';
 import { shipwreckPieces, oceanRuinPieces, RuinedPortalPiece } from './ruins';
 import { templateBox } from './tplace';
+import { endCityPieces } from './endcity';
 import { coldEnoughToSnow } from '../biomeinfo';
 
 export interface StructuresJson { sets: Record<string, any>; structures: Record<string, any>; pools: Record<string, any>; processors: Record<string, any>; templates: Record<string, any> }
@@ -272,6 +273,16 @@ export class StructureSystem implements JigsawWorld {
       if (y > sea && biome(x, y, z)) {
         const rot = r.nextIntB(4), name = 'nether_fossils/fossil_' + (r.nextIntB(14) + 1), t = this.template('minecraft:' + name);
         if (t) pieces = [new NetherFossilPiece(t, name, [x, y, z], rot)];
+      }
+    } else if (type === 'end_city') {
+      // EndCityStructure: from the block at 7, 7 of the chunk, as high as the lowest corner of a 5 by 5 box turned with the city
+      const bx = (cx << 4) + 7, bz = (cz << 4) + 7;
+      let could = false;
+      for (let qy = (this.minY - 1) >> 2; qy <= this.maxY >> 2 && !could; qy++) could = ok[this.gen.uncachedBiome(bx >> 2, qy, bz >> 2)] === 1;
+      if (could) {
+        const r = random(), rot = r.nextIntB(4), ox = rot === 1 || rot === 2 ? -5 : 5, oz = rot === 2 || rot === 3 ? -5 : 5;
+        const y = Math.min(occupied(bx, bz), occupied(bx, bz + oz), occupied(bx + ox, bz), occupied(bx + ox, bz + oz));
+        if (y >= 60 && biome(bx, y, bz)) pieces = endCityPieces((n) => this.template(n), [bx, y, bz], rot, r);
       }
     } else if (type === 'mineshaft') {
       // the pieces come first; the biome is checked at the start position after the move

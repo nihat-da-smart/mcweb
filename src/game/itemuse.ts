@@ -176,6 +176,8 @@ export class ItemUse {
     if (tr && this.transform(String(tr), h)) return 1;
     if (held.id === 'bone_meal' && this.boneMeal(h)) return 1;
     if (held.id === 'flint_and_steel' || held.id === 'fire_charge') return this.ignite(h, held.id);
+    // ItemFrameItem.useOn: a frame on the face that was clicked
+    if (held.id === 'item_frame' || held.id === 'glow_item_frame') return g.itemFrames.place(h, held.id === 'glow_item_frame');
     // EndCrystalItem.useOn: on obsidian or bedrock with air above and nothing in the two blocks over it, a crystal without its
     // base; in the End it may be the last of the four that bring the dragon back
     if (held.id === 'end_crystal') {
@@ -222,7 +224,8 @@ export class ItemUse {
       return 1;
     }
     // FireworkRocketItem.useOn: the rocket goes up from where the block was clicked, 0.15 out from the face
-    if (held.id === 'firework_rocket') {
+    // (not while gliding: then it is used in the air)
+    if (held.id === 'firework_rocket' && !g.player.fallFlying) {
       g.projectiles.launchRocket(held, h.px + DX[h.face] * 0.15, h.py + DY[h.face] * 0.15, h.pz + DZ[h.face] * 0.15);
       g.survival.consumeHeld();
       return 1;
@@ -341,6 +344,8 @@ export class ItemUse {
       sv.damageHeld(steers === 'pig' ? 7 : 1, 'fishing_rod');
       return 1;
     }
+    // FireworkRocketItem.use: gliding, the rocket goes off on the player and drives them along the look
+    if (held.id === 'firework_rocket' && g.player.fallFlying) { g.projectiles.boostRocket(held); sv.consumeHeld(); return 1; }
     // BottleItem.use: a glass bottle aimed at water (a source, or a block that holds water) fills
     if (held.id === 'glass_bottle') {
       const p = g.player, e = p.look(), h = g.clip(p.x, p.y + p.eyeHeight, p.z, e[0], e[1], e[2], g.reach, true);

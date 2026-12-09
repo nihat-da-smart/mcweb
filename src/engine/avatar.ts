@@ -26,6 +26,9 @@ export class Avatar {
   bodyYaw(partial: number): number { return this.bodyRotO + (this.bodyRot - this.bodyRotO) * partial; }
   private bodyRot = 0; private bodyRotO = 0; private walkPos = 0; private walkSpeed = 0; private walkSpeedO = 0; private swim = 0; private swimO = 0; private ticks = 0; private started = false;
   private pose = new Pose(); private sink: Sink = { batch: null as unknown as DynBatch, r: 1, g: 1, b: 1, a: 1, light: 0 };
+  /** ElytraAnimationState: the spread of the wings; the motion of the tick before (AvatarRenderState.deltaMovementOnPreviousTick) */
+  private eX = Math.PI / 12; private eY = 0; private eZ = -Math.PI / 12; private eXO = this.eX; private eYO = 0; private eZO = this.eZ;
+  private vPrev = [0, 0, 0]; private vNow = [0, 0, 0];
   /** once per game tick, after the player moved */
   tick(g: Game) {
     const p = g.player;
@@ -54,6 +57,17 @@ export class Avatar {
     if (p.vehicle) this.walkSpeed = 0; else { this.walkSpeed += (Math.min(Math.sqrt(side) * 4, 1) - this.walkSpeed) * 0.4; this.walkPos += this.walkSpeed; }
     // LivingEntity.updateSwimAmount
     this.swimO = this.swim; this.swim = p.pose === 'swim' ? Math.min(1, this.swim + 0.09) : Math.max(0, this.swim - 0.09);
+    // ElytraAnimationState.tick: spread out while gliding (swept back the steeper the dive), tucked in while sneaking
+    this.eXO = this.eX; this.eYO = this.eY; this.eZO = this.eZ;
+    const f = Math.fround;
+    let tx = f(Math.PI / 12), tz = f(-Math.PI / 12), ty = 0;
+    if (p.fallFlying) {
+      let ratio = 1;
+      if (p.vy < 0) { const l = Math.hypot(p.vx, p.vy, p.vz); ratio = f(1 - Math.pow(-p.vy / l, 1.5)); }
+      tx = f(Math.PI / 12) + ratio * (f(Math.PI / 9) - f(Math.PI / 12)); tz = f(-Math.PI / 12) + ratio * (f(-Math.PI / 2) - f(-Math.PI / 12));
+    } else if (p.crouching) { tx = f((Math.PI * 2) / 9); tz = f(-Math.PI / 4); ty = f(0.08726646); }
+    this.eX += (tx - this.eX) * f(0.3); this.eY += (ty - this.eY) * f(0.3); this.eZ += (tz - this.eZ) * f(0.3);
+    this.vPrev = this.vNow; this.vNow = [p.vx, p.vy, p.vz];
   }
   /**
    * `gui`: drawn into a screen (InventoryScreen.extractEntityInInventoryFollowsMouse) with the pose of the picture and
@@ -72,7 +86,16 @@ export class Avatar {
     if (!asleep) P.rotate(1, 180 - bodyRot);
     if (sv.dead) P.rotate(2, Math.min(Math.sqrt(Math.max(((sv.deathTime + partial - 1) / 20) * 1.6, 0)), 1) * 90);
     else if (asleep) { P.rotate(1, SLEEP_ROT[g.sleep.facing] ?? bodyRot); P.rotate(2, 90); P.rotate(1, 270); }
-    if (swim > 0 && !asleep) { P.rotate(0, lerp(swim, 0, p.inWater ? -90 - xRot : -90)); if (p.pose === 'swim') P.translate(0, -1, 0.3); }
+    // AvatarRenderer.setupRotations: gliding, the body tips forward along the look (over the first second) and rolls into the turn
+    if (p.fallFlying && !gui && !asleep && !sv.dead) {
+      const t = p.fallFlyTicks + partial, sc = Math.min(Math.max((t * t) / 100, 0), 1);
+      P.rotate(0, sc * (-90 - xRot));
+      const mx = lerp(partial, this.vPrev[0], this.vNow[0]), mz = lerp(partial, this.vPrev[2], this.vNow[2]), look = p.look(), lh = Math.hypot(look[0], look[2]), mh = Math.hypot(mx, mz);
+      if (mh * mh > 1.0e-5 && lh * lh > 1.0e-5) {
+        const dot = (mx / mh) * (look[0] / lh) + (mz / mh) * (look[2] / lh), sign = mx * look[2] - mz * look[0];
+        P.rotateRad(1, Math.sign(sign) * Math.acos(Math.min(1, Math.abs(dot))));
+      }
+    } else if (swim > 0 && !asleep) { P.rotate(0, lerp(swim, 0, p.inWater ? -90 - xRot : -90)); if (p.pose === 'swim') P.translate(0, -1, 0.3); }
     P.scale(-1, -1, 1); P.scale(0.9375, 0.9375, 0.9375); P.translate(0, -1.501, 0);
 
     // HumanoidModel.setupAnim, for the body and again for every piece of armour (they are models of their own)
@@ -95,8 +118,11 @@ export class Avatar {
       root.resetAll();
       const head = root.child('head'), body = root.child('body'), ra = root.child('right_arm'), la = root.child('left_arm'), rl = root.child('right_leg'), ll = root.child('left_leg');
       head.xRot = xRot * RAD; head.yRot = headYaw * RAD;
-      ra.xRot = Math.cos(pos * 0.6662 + Math.PI) * 2 * speed * 0.5; la.xRot = Math.cos(pos * 0.6662) * 2 * speed * 0.5;
-      rl.xRot = Math.cos(pos * 0.6662) * 1.4 * speed; ll.xRot = Math.cos(pos * 0.6662 + Math.PI) * 1.4 * speed;
+      // gliding: the head looks ahead, and the faster the flight the stiller the limbs (HumanoidMobRenderer speedValue)
+      let sv2 = 1;
+      if (p.fallFlying && !gui) { head.xRot = -Math.PI / 4; sv2 = Math.fround((p.vx * p.vx + p.vy * p.vy + p.vz * p.vz) / 0.2); sv2 = Math.max(1, sv2 * sv2 * sv2); }
+      ra.xRot = (Math.cos(pos * 0.6662 + Math.PI) * 2 * speed * 0.5) / sv2; la.xRot = (Math.cos(pos * 0.6662) * 2 * speed * 0.5) / sv2;
+      rl.xRot = (Math.cos(pos * 0.6662) * 1.4 * speed) / sv2; ll.xRot = (Math.cos(pos * 0.6662 + Math.PI) * 1.4 * speed) / sv2;
       rl.yRot = 0.005; ll.yRot = -0.005; rl.zRot = 0.005; ll.zRot = -0.005;
       // poseRightArm and poseLeftArm: the arm that uses an item comes first, else the off hand's (a two handed pose overrides the other arm)
       const poseArm = (right: boolean) => {
@@ -172,6 +198,25 @@ export class Avatar {
       // the trim over the layers (RenderTypes.armorTrim)
       const tt = trimTexture(g, st, asset, type);
       if (tt) { s.batch = out.get(tt, NO_CULL, OV_NONE); s.light = lw; s.r = s.g = s.b = s.a = 1; ar.render(P, s); }
+    }
+    // WingsLayer: the wings of what is worn on the chest (EquipmentClientInfo.LayerType.WINGS), a little behind the back
+    const chest = sv.inv.items[38], ceq = chest ? g.itemData.get(chest.id, 'equippable') : null;
+    if (chest && ceq?.asset_id && M.has('elytra#main')) {
+      const asset = String(ceq.asset_id).replace(/^minecraft:/, ''), layers = eqAssets ? eqAssets[asset]?.wings : null;
+      if (layers) {
+        const wr = M.get('elytra#main'); wr.resetAll();
+        const lw2 = wr.child('left_wing'), rw = wr.child('right_wing');
+        // ElytraModel.setupAnim
+        lw2.y = crouch ? 3 : 0; lw2.xRot = lerp(partial, this.eXO, this.eX); lw2.zRot = lerp(partial, this.eZO, this.eZ); lw2.yRot = lerp(partial, this.eYO, this.eY);
+        rw.yRot = -lw2.yRot; rw.y = lw2.y; rw.xRot = lw2.xRot; rw.zRot = -lw2.zRot;
+        P.push(); P.translate(0, 0, 0.125);
+        for (const l of layers) {
+          const c = l.dyeable ? chest.color ?? l.dye ?? 0 : 0xffffff; if (l.dyeable && !c) continue;
+          s.batch = out.get('equipment/wings/' + l.texture, NO_CULL, OV_NONE); s.light = lw; s.r = ((c >> 16) & 255) / 255; s.g = ((c >> 8) & 255) / 255; s.b = (c & 255) / 255; s.a = 1;
+          wr.render(P, s);
+        }
+        P.pop();
+      }
     }
     // ItemInHandLayer: what the hands hold, in the pose of each arm (and as the item looks while it is used)
     const held = (arm: ModelPart, id: string, leftArm: boolean, hand: number) => {

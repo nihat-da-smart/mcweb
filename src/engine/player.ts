@@ -9,7 +9,7 @@ export interface Input { forward: boolean; backward: boolean; left: boolean; rig
 const f = Math.fround;
 const DEG = f(Math.PI / 180);
 const W = f(f(0.6) / 2); // half width as float
-const POSE = { stand: { h: f(1.8), eye: f(1.62) }, crouch: { h: f(1.5), eye: f(1.27) }, swim: { h: f(0.6), eye: f(0.4) } };
+const POSE = { stand: { h: f(1.8), eye: f(1.62) }, crouch: { h: f(1.5), eye: f(1.27) }, swim: { h: f(0.6), eye: f(0.4) }, fly: { h: f(0.6), eye: f(0.4) } };
 const GRAVITY = 0.08, JUMP = f(0.42), STEP = f(0.6), WALK = f(0.1), FLY = f(0.05), SNEAK = 0.3;
 const EPS = 1.0e-7;
 type Box = [number, number, number, number, number, number];
@@ -46,6 +46,14 @@ export class Player {
   useCanSprint = false; useSpeed = 0.2;
   /** ticks a bow has been drawn for (-1: none), for the field of view */
   bowTicks = -1;
+  /** LivingEntity.isFallFlying (gliding on an elytra) and fallFlyTicks */
+  fallFlying = false; fallFlyTicks = 0;
+  /** a glider on the chest that its next damage will not break (LivingEntity.canGlideUsing), set by the game */
+  canGlideWith: () => boolean = () => false;
+  /** LivingEntity.updateFallFlying: the elytra wears every second of gliding; handleFallFlyingCollisions: the damage of hitting a wall */
+  onGlideWear: (() => void) | null = null; onFlyIntoWall: ((damage: number) => void) | null = null;
+  /** the vehicle check of LivingEntity.canGlide (the game knows what the player rides) */
+  riding: () => boolean = () => false;
   private climbable: Uint8Array; private fences: Uint8Array; private boxes: number[] = [];
   private waterId: number; private bubble: number;
 
@@ -99,6 +107,8 @@ export class Player {
       if (info.flags[s] & F.OFFSET) { const o = info.offset(this.blocks.name(s), x, z); ox = o[0]; oz = o[2]; }
       for (let i = 0; i < a.length; i += 6) out.push(x + a[i] + ox, y + a[i + 1], z + a[i + 2] + oz, x + a[i + 3] + ox, y + a[i + 4], z + a[i + 5] + oz);
     }
+    // Level.getEntityCollisions: shulkers are solid
+    info.entityBoxes?.(b, out);
   }
   private static axisCollide(axis: number, b: Box, boxes: number[], d: number): number {
     if (Math.abs(d) < EPS) return 0;
@@ -169,6 +179,12 @@ export class Player {
     if (vertical) this.vy = 0;
   }
   setVel(axis: number, v: number) { if (axis === 0) this.vx = v; else if (axis === 1) this.vy = v; else this.vz = v; }
+  /** Entity.move(MoverType.SHULKER): a shulker's lid shoves the player, as far as the blocks let it */
+  moveBy(dx: number, dy: number, dz: number) {
+    const m = this.collide(dx, dy, dz);
+    this.x += m[0]; this.y += m[1]; this.z += m[2];
+    if (m[1] !== dy) { this.onGround = dy < 0; this.vy = 0; }
+  }
   private canFallAtLeast(dx: number, dz: number, h: number): boolean {
     const b = this.box();
     return this.noCollision([b[0] + EPS + dx, b[1] - h - EPS, b[2] + EPS + dz, b[3] - EPS + dx, b[1], b[5] - EPS + dz]);
@@ -265,7 +281,8 @@ export class Player {
         } else if (this.inWater) { this.nextStep = Math.trunc(this.moveDist) + 1; this.onStep?.(-1); }
       }
     }
-    const sf = this.speedFactor(); this.vx *= sf; this.vz *= sf;
+    // Player.getBlockSpeedFactor: nothing slows a flying or gliding player
+    const sf = this.flying || this.fallFlying ? 1 : this.speedFactor(); this.vx *= sf; this.vz *= sf;
     // LocalPlayer.move
     this.updateAutoJump(f(this.x - px), f(this.z - pz));
   }
@@ -388,7 +405,7 @@ export class Player {
     this.noClip = this.spectator;
     const fits = (h: number) => { const b = this.box(this.x, this.y, this.z, h); return this.noCollision([b[0] + EPS, b[1] + EPS, b[2] + EPS, b[3] - EPS, b[4] - EPS, b[5] - EPS]); };
     if (fits(POSE.swim.h)) {
-      const want: keyof typeof POSE = this.swimming ? 'swim' : old.shift && !this.flying ? 'crouch' : 'stand';
+      const want: keyof typeof POSE = this.swimming ? 'swim' : this.fallFlying ? 'fly' : old.shift && !this.flying ? 'crouch' : 'stand';
       this.pose = this.spectator || fits(POSE[want].h) ? want : fits(POSE.crouch.h) ? 'crouch' : 'swim';
     }
     const target = POSE[this.pose].eye; this.eyeHeight += (target - this.eyeHeight) * 0.5;
@@ -410,7 +427,7 @@ export class Player {
     // LocalPlayer.hasEnoughFoodToDoExhaustiveManoeuvres: no sprinting on three drumsticks or less
     const canSprint = (allowShallow: boolean) => !this.hungry && (allowShallow || !shallow);
     // canStartSprinting: a second tap forward within the sprint window, or the sprint key
-    if (!this.sprinting && hasForward && canSprint(this.flying) && !slowUse && (!movingSlowly || underWater)) {
+    if (!this.sprinting && hasForward && canSprint(this.flying) && !slowUse && (!this.fallFlying || underWater) && (!movingSlowly || underWater)) {
       if (!hadForward) { if (this.sprintTrigger > 0) this.sprinting = true; else this.sprintTrigger = this.sprintWindow; }
       if (inp.sprint) this.sprinting = true;
     }
@@ -418,14 +435,17 @@ export class Player {
       if (this.swimming) { if (!canSprint(true) || !this.inWater || (!hasForward && !this.onGround && !inp.shift)) this.sprinting = false; }
       else if (!canSprint(this.flying) || !hasForward || (this.horizontalCollision && !this.minorCollision)) this.sprinting = false;
     }
+    let toggled = false;
     if (this.mayFly) {
-      if (this.spectator) this.flying = true;
+      if (this.spectator) { if (!this.flying) { this.flying = true; toggled = true; } }
       else if (!wasJump && inp.jump && !wasAutoJump) {
         // a second tap of the jump key within seven ticks starts or stops flying
         if (this.jumpTrigger === 0) this.jumpTrigger = 7;
-        else if (!this.swimming) { this.flying = !this.flying; if (this.flying && this.onGround) this.jumpFromGround(); this.jumpTrigger = 0; }
+        else if (!this.swimming) { this.flying = !this.flying; if (this.flying && this.onGround) this.jumpFromGround(); this.jumpTrigger = 0; toggled = true; }
       }
     }
+    // Player.tryToStartFallFlying: a fresh press of jump in the air with an elytra on (not in a fluid, not on a ladder)
+    if (inp.jump && !toggled && !wasJump && !this.onClimbable() && !this.fallFlying && this.canGlide() && !this.inWater && !this.inLava) this.fallFlying = true;
     if (this.inWater && inp.shift && !this.flying) this.vy -= f(0.04);
     if (this.eyeInWater) this.waterVisionTime = Math.min(600, this.waterVisionTime + (this.spectator ? 10 : 1)); else if (this.waterVisionTime > 0) this.waterVisionTime = Math.max(0, this.waterVisionTime - 10);
     if (this.flying) { const up = (inp.jump ? 1 : 0) - (inp.shift ? 1 : 0); if (up !== 0) this.vy += up * f(this.flySpeed * 3); }
@@ -453,8 +473,11 @@ export class Player {
         } else this.vy += f(0.04);
       } else this.vy += f(0.04);
     } else this.jumpDelay = 0;
+    if (this.fallFlying) this.updateFallFlying();
     this.travel(inp);
     if (this.onGround && this.flying && !this.spectator) this.flying = false;
+    // LivingEntity.tick
+    this.fallFlyTicks = this.fallFlying ? this.fallFlyTicks + 1 : 0;
     // fov and view bobbing state
     let fm = 1; if (this.flying) fm *= 1.1; fm *= (this.speed() / 0.1 + 1) / 2;
     if (this.bowTicks >= 0) { const sc = Math.min(this.bowTicks / 20, 1); fm *= 1 - sc * sc * 0.15; }
@@ -463,6 +486,30 @@ export class Player {
     this.walkDist += Math.min(hd * 0.6, 1);
     const tb = this.onGround && !this.swimming ? Math.min(0.1, Math.hypot(this.vx, this.vz)) : 0;
     this.bob += (tb - this.bob) * 0.4;
+  }
+  /** LivingEntity.canGlide (Player: not while flying): in the air, riding nothing, not levitating, with a glider on */
+  canGlide(): boolean { return !this.flying && !this.onGround && !this.riding() && this.effect('levitation') < 0 && this.canGlideWith(); }
+  /** LivingEntity.updateFallFlying: the fall so far is forgotten unless diving fast; it ends when it can no longer glide; the elytra wears every second */
+  private updateFallFlying() {
+    if (this.vy > -0.5 && this.fallDistance > 1) this.fallDistance = 1;
+    if (!this.canGlide()) { this.fallFlying = false; return; }
+    const n = this.fallFlyTicks + 1;
+    if (n % 10 === 0 && (n / 10) % 2 === 0) this.onGlideWear?.();
+  }
+  /** Entity.calculateViewVector with Mth's sine table, as the elytra uses it (getLookAngle) */
+  private lookAngle(): [number, number, number] {
+    const xr = f(this.pitch * DEG), yr = f(-this.yaw * DEG), yc = cosT(yr), ys = sinT(yr), xc = cosT(xr), xs = sinT(xr);
+    return [f(ys * xc), -xs, f(yc * xc)];
+  }
+  /** LivingEntity.updateFallFlyingMovement: lift from the pitch, speed traded for height and back, the way bent towards the look */
+  private fallFlyingMovement() {
+    const look = this.lookAngle(), lean = f(this.pitch * DEG), lookH = Math.sqrt(look[0] * look[0] + look[2] * look[2]), moveH = Math.sqrt(this.vx * this.vx + this.vz * this.vz);
+    const gravity = this.vy <= 0 && this.effect('slow_falling') >= 0 ? Math.min(GRAVITY, 0.01) : GRAVITY, c = Math.cos(lean), lift = c * c;
+    let mx = this.vx, my = this.vy + gravity * (-1 + lift * 0.75), mz = this.vz;
+    if (my < 0 && lookH > 0) { const k = my * -0.1 * lift; mx += (look[0] * k) / lookH; my += k; mz += (look[2] * k) / lookH; }
+    if (lean < 0 && lookH > 0) { const k = moveH * -sinT(lean) * 0.04; mx += (-look[0] * k) / lookH; my += k * 3.2; mz += (-look[2] * k) / lookH; }
+    if (lookH > 0) { mx += ((look[0] / lookH) * moveH - mx) * 0.1; mz += ((look[2] / lookH) * moveH - mz) * 0.1; }
+    this.vx = mx * f(0.99); this.vy = my * f(0.98); this.vz = mz * f(0.99);
   }
   private jumpFromGround() {
     // LivingEntity.getJumpPower: the jump strength, the block's jump factor, and a tenth more per level of jump boost
@@ -508,8 +555,21 @@ export class Player {
       }
       // jumpOutOfFluid
       if (this.horizontalCollision) { const b = this.box(this.x + this.vx, this.y + this.vy + f(0.6) - this.y + oldY, this.z + this.vz); if (this.noCollision(b) && !this.containsLiquid(b)) this.vy = f(0.3); }
-    } else {
-      // travelInAir (also used while flying, with the vertical speed restored afterwards)
+    } else if (this.fallFlying && !this.flying) {
+      // LivingEntity.travelFallFlying: a ladder ends the glide; a wall met at speed hurts
+      if (this.onClimbable()) { this.travelInAir(shift); this.fallFlying = false; }
+      else {
+        const before = Math.sqrt(this.vx * this.vx + this.vz * this.vz);
+        this.fallFlyingMovement();
+        this.move(this.vx, this.vy, this.vz, shift);
+        if (this.horizontalCollision) { const dmg = f((before - Math.sqrt(this.vx * this.vx + this.vz * this.vz)) * 10 - 3); if (dmg > 0) this.onFlyIntoWall?.(dmg); }
+      }
+    } else this.travelInAir(shift);
+    if (this.flying) this.vy = oldVy * 0.6;
+  }
+  /** LivingEntity.travelInAir (also used while flying, with the vertical speed restored afterwards) */
+  private travelInAir(shift: boolean) {
+    {
       const p = this.onPos(0.500001);
       const bf = this.onGround ? this.blockData(p[0], p[1], p[2]).friction : 1;
       const fs = this.onGround ? (bf > 0.6 ? this.speed() * f(f(0.21600002) / (bf * bf * bf)) : this.speed()) : this.flying ? (this.sprinting ? this.flySpeed * 2 : this.flySpeed) : this.sprinting ? f(0.025999999) : f(0.02);
@@ -530,7 +590,6 @@ export class Player {
       const fr = f(bf * f(0.91));
       this.vx *= fr; this.vy = my * f(0.98); this.vz *= fr;
     }
-    if (this.flying) this.vy = oldVy * 0.6;
   }
   private fluidFall(g: number, falling: boolean) {
     if (this.sprinting) return;

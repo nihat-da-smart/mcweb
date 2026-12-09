@@ -68,6 +68,13 @@ export class BlockEntities {
       // SpawnerBlockEntity: the mob of its spawn data (BaseSpawner.setEntityId)
       if (kind[0] === 'spawner') { const id = nbt.SpawnData?.entity?.id; e.spawner = Spawners.create(typeof id === 'string' ? id.replace(/^minecraft:/, '') : null); }
       if (kind[0] === 'gateway' && Array.isArray(nbt.exit_portal)) { e.exit = nbt.exit_portal.slice(0, 3); e.exact = !!nbt.ExactTeleport; }
+      // what the template's container holds (the potions in an end ship's brewing stand)
+      if (Array.isArray(nbt.Items) && e.items) for (const it of nbt.Items) {
+        const slot = it?.Slot ?? -1; if (typeof it?.id !== 'string' || slot < 0 || slot >= e.items.length) continue;
+        const st: ItemStack = { id: it.id.replace(/^minecraft:/, ''), count: it.count ?? 1 }, pc = it.components?.['minecraft:potion_contents'];
+        if (pc) st.potion = String(typeof pc === 'string' ? pc : pc.potion ?? 'water').replace(/^minecraft:/, '');
+        e.items[slot] = st;
+      }
       this.map.set(key(be.x, be.y, be.z), e); this.game.world.markUnsaved(be.x, be.z);
     }
   }

@@ -9,6 +9,7 @@ import type { HurtSource, Mob, Target } from './mobs/entity';
 import { clipBox, clipLine, noCollision, type LineHit } from './mobs/physics';
 import { triangle } from './combat';
 import { EnderDragon, partBox, type DragonPart } from './mobs/dragon';
+import { collisionFaceFull } from './mobs/shulker';
 import type { Crystal } from './endfight';
 import type { FireworkExplosion, ItemStack } from './items';
 
@@ -41,6 +42,8 @@ export interface Rocket {
   yRot: number; xRot: number; yRotO: number; xRotO: number; life: number; lifetime: number; item: ItemStack;
   /** shotAtAngle: no lift of its own, and it is drawn along its flight */
   angled: boolean; owner: Owner; leftOwner: boolean; dead: boolean; tickCount: number; hcol: boolean;
+  /** attachedToEntity: a rocket a gliding player set off, which drives them on */
+  attached?: boolean;
 }
 /** FireworkParticles.Starter: the burst of a rocket, one star every other tick (no picture of its own) */
 interface Burst { x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; lifetime: number; explosions: FireworkExplosion[]; twinkle: boolean; dead: boolean }
@@ -56,6 +59,9 @@ export interface PrimedTnt {
 const DEG = Math.PI / 180, RAD = 180 / Math.PI, f = Math.fround;
 // Direction steps by index: down, up, north, south, west, east
 const DX = [0, 0, 0, 0, -1, 1], DY = [-1, 1, 0, 0, 0, 0], DZ = [0, 0, -1, 1, 0, 0];
+const gaussian = () => { let u = 0, v = 0; while (u === 0) u = Math.random(); while (v === 0) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+/** BlockState.entityCanStandOn: the top of the collision shape is whole */
+const collisionTopFull = (g: Game, state: number) => collisionFaceFull(g.mobs.world, state, 1);
 /** Projectile.lerpRotation: a fifth of the way towards the new angle, the short way round */
 function lerpRotation(rotO: number, rot: number): number {
   while (rot - rotO < -180) rotO -= 360;
@@ -78,6 +84,17 @@ export interface Fireball {
   /** a DragonFireball: a trail of breath, and a cloud of it where it lands */
   dragon?: boolean;
 }
+/** ShulkerBullet: homes in on its target along the block grid, one axis at a time */
+export interface Bullet {
+  id: number; x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number;
+  yRot: number; xRot: number; yRotO: number; xRotO: number;
+  owner: Mob | null; target: Target | null; leftOwner: boolean; dead: boolean; tickCount: number;
+  /** currentMoveDirection (-1: none), flightSteps and the wanted motion */
+  dir: number; steps: number; tdx: number; tdy: number; tdz: number;
+}
+const BDX = [0, 0, 0, 0, -1, 1], BDY = [-1, 1, 0, 0, 0, 0], BDZ = [0, 0, -1, 1, 0, 0];
+/** Direction.getAxis of each direction (0 x, 1 y, 2 z) */
+export const AXIS_OF = [1, 1, 2, 2, 0, 0];
 /** AreaEffectCloud: what a lingering potion leaves where it broke */
 export interface Cloud {
   id: number; x: number; y: number; z: number; radius: number; potion: string; color: number; tickCount: number; dead: boolean; owner: Owner; victims: Map<unknown, number>;
@@ -100,11 +117,11 @@ export const THROWABLE: Record<string, [string, number, number]> = {
 };
 const EGG_VARIANT: Record<string, string> = { egg: 'temperate', blue_egg: 'cold', brown_egg: 'warm' };
 export class Projectiles {
-  arrows: Arrow[] = []; tnt: PrimedTnt[] = []; thrown: Thrown[] = []; spits: Thrown[] = []; clouds: Cloud[] = []; fireballs: Fireball[] = []; rockets: Rocket[] = []; eyes: Eye[] = []; private nextId = 1;
+  arrows: Arrow[] = []; tnt: PrimedTnt[] = []; thrown: Thrown[] = []; spits: Thrown[] = []; clouds: Cloud[] = []; fireballs: Fireball[] = []; rockets: Rocket[] = []; eyes: Eye[] = []; bullets: Bullet[] = []; private nextId = 1;
   /** the bursts of rockets that went off (client particles), and sounds that wait for the time sound takes to get here */
   private bursts: Burst[] = []; private delayed: { ticks: number; id: string; vol: number; pitch: number; at: [number, number, number] }[] = [];
   constructor(private game: Game) {}
-  clear() { this.arrows = []; this.tnt = []; this.thrown = []; this.spits = []; this.clouds = []; this.fireballs = []; this.rockets = []; this.eyes = []; this.bursts = []; this.delayed = []; }
+  clear() { this.arrows = []; this.tnt = []; this.thrown = []; this.spits = []; this.clouds = []; this.fireballs = []; this.rockets = []; this.eyes = []; this.bullets = []; this.bursts = []; this.delayed = []; }
   /** the living thing behind an owner, as something that can be hurt or blamed */
   target(o: Owner): Target | null { return o === 'player' ? this.game.mobs.world.player : o; }
 
@@ -754,6 +771,121 @@ export class Projectiles {
     if (!b.small) g.mobs.explode({ x: b.x, y: b.y, z: b.z, radius: b.power, kind: 'mob', source: null, owner: by, fire: g.rules.mobGriefing !== false });
     b.dead = true;
   }
+  // ---------------- shulker bullets (ShulkerBullet)
+  /** new ShulkerBullet(level, shulker, target, axis): from the middle of the shulker, first off any axis but the one it hangs on */
+  shootBullet(owner: Mob, target: Target, avoidAxis: number): Bullet {
+    const b = owner.box(), x = (b[0] + b[3]) / 2, y = (b[1] + b[4]) / 2, z = (b[2] + b[5]) / 2;
+    const u: Bullet = { id: this.nextId++, x, y, z, ox: x, oy: y, oz: z, vx: 0, vy: 0, vz: 0, yRot: 0, xRot: 0, yRotO: 0, xRotO: 0, owner, target, leftOwner: false, dead: false, tickCount: 0, dir: 1, steps: 0, tdx: 0, tdy: 0, tdz: 0 };
+    this.selectBulletDirection(u, avoidAxis, target);
+    this.bullets.push(u); return u;
+  }
+  /** ShulkerBullet.selectNextMoveDirection: a step along an axis towards the target (not the axis to avoid) through air, or anywhere */
+  private selectBulletDirection(u: Bullet, avoidAxis: number, target: Target | null) {
+    const w = this.game.world, R = Math.random, air = (x: number, y: number, z: number) => this.game.info.flags[w.getState(x, y, z)] & F.AIR;
+    let yOffset = 0.5, tx: number, ty: number, tz: number;
+    if (!target) { tx = Math.floor(u.x); ty = Math.floor(u.y) - 1; tz = Math.floor(u.z); }
+    else { yOffset = target.height * 0.5; tx = Math.floor(target.x); ty = Math.floor(target.y + yOffset); tz = Math.floor(target.z); }
+    let gx = tx + 0.5, gy = ty + yOffset, gz = tz + 0.5, sel = -1;
+    if (!((tx + 0.5 - u.x) ** 2 + (ty + 0.5 - u.y) ** 2 + (tz + 0.5 - u.z) ** 2 < 4)) {
+      const cx = Math.floor(u.x), cy = Math.floor(u.y), cz = Math.floor(u.z), options: number[] = [];
+      if (avoidAxis !== 0) { if (cx < tx && air(cx + 1, cy, cz)) options.push(5); else if (cx > tx && air(cx - 1, cy, cz)) options.push(4); }
+      if (avoidAxis !== 1) { if (cy < ty && air(cx, cy + 1, cz)) options.push(1); else if (cy > ty && air(cx, cy - 1, cz)) options.push(0); }
+      if (avoidAxis !== 2) { if (cz < tz && air(cx, cy, cz + 1)) options.push(3); else if (cz > tz && air(cx, cy, cz - 1)) options.push(2); }
+      sel = Math.floor(R() * 6);
+      if (!options.length) { for (let attempts = 5; !air(cx + BDX[sel], cy + BDY[sel], cz + BDZ[sel]) && attempts > 0; attempts--) sel = Math.floor(R() * 6); }
+      else sel = options[Math.floor(R() * options.length)];
+      gx = u.x + BDX[sel]; gy = u.y + BDY[sel]; gz = u.z + BDZ[sel];
+    }
+    u.dir = sel;
+    const xa = gx - u.x, ya = gy - u.y, za = gz - u.z, d = Math.sqrt(xa * xa + ya * ya + za * za);
+    if (d === 0) { u.tdx = u.tdy = u.tdz = 0; } else { u.tdx = (xa / d) * 0.15; u.tdy = (ya / d) * 0.15; u.tdz = (za / d) * 0.15; }
+    u.steps = 10 + Math.floor(R() * 5) * 10;
+  }
+  /** the bullet the crosshair is on (it can be shot down: isPickable), with its distance along the look */
+  pickBullet(x: number, y: number, z: number, dx: number, dy: number, dz: number, reach: number): { bullet: Bullet; dist: number } | null {
+    let best: { bullet: Bullet; dist: number } | null = null;
+    for (const u of this.bullets) {
+      if (u.dead) continue;
+      const k = clipBox(x, y, z, dx * reach, dy * reach, dz * reach, [u.x - 0.15625, u.y, u.z - 0.15625, u.x + 0.15625, u.y + 0.3125, u.z + 0.15625]);
+      if (k >= 0 && (!best || k * reach < best.dist)) best = { bullet: u, dist: k * reach };
+    }
+    return best;
+  }
+  /** ShulkerBullet.hurtServer: any blow destroys it, with a burst of crits */
+  hurtBullet(u: Bullet) {
+    const g = this.game;
+    g.sounds.play('entity.shulker_bullet.hurt', 1, 1, [u.x, u.y, u.z]);
+    for (let i = 0; i < 15; i++) g.effects.spawn('crit', u.x + gaussian() * 0.2, u.y + gaussian() * 0.2, u.z + gaussian() * 0.2, 0, 0, 0);
+    u.dead = true;
+  }
+  /** ShulkerBullet.tick */
+  private tickBullet(u: Bullet) {
+    const g = this.game, w = g.world, info = g.info, t = u.target, half = 0.15625, h = 0.3125;
+    u.ox = u.x; u.oy = u.y; u.oz = u.z; u.yRotO = u.yRot; u.xRotO = u.xRot;
+    if (!w.isLoaded(Math.floor(u.x), Math.floor(u.z))) { u.dead = true; return; }
+    // Projectile.checkLeftOwner
+    if (!u.leftOwner) {
+      const ob = u.owner && !u.owner.removed ? u.owner.box() : null, q = [u.x - half, u.y, u.z - half, u.x + half, u.y + h, u.z + half];
+      const sw = [Math.min(q[0], q[0] + u.vx) - 1, Math.min(q[1], q[1] + u.vy) - 1, Math.min(q[2], q[2] + u.vz) - 1, Math.max(q[3], q[3] + u.vx) + 1, Math.max(q[4], q[4] + u.vy) + 1, Math.max(q[5], q[5] + u.vz) + 1];
+      if (!ob || !(sw[0] < ob[3] && sw[3] > ob[0] && sw[1] < ob[4] && sw[4] > ob[1] && sw[2] < ob[5] && sw[5] > ob[2])) u.leftOwner = true;
+    }
+    const live = t && t.alive && !(t.isPlayer && g.survival.spectator);
+    if (t && !t.alive && !t.isPlayer) u.target = null;
+    if (!live) u.vy -= 0.04;
+    else {
+      u.tdx = Math.min(Math.max(u.tdx * 1.025, -1), 1); u.tdy = Math.min(Math.max(u.tdy * 1.025, -1), 1); u.tdz = Math.min(Math.max(u.tdz * 1.025, -1), 1);
+      u.vx += (u.tdx - u.vx) * 0.2; u.vy += (u.tdy - u.vy) * 0.2; u.vz += (u.tdz - u.vz) * 0.2;
+    }
+    // ProjectileUtil.getHitResultOnMoveVector: a block in the way, then whatever is nearer along the move
+    const px = u.x, py = u.y, pz = u.z, margin = Math.max(0, Math.min(0.3, (u.tickCount - 2) / 20));
+    const hit = clipLine(w, g.blocks, info, px, py, pz, px + u.vx, py + u.vy, pz + u.vz);
+    const ex = hit ? hit.x : px + u.vx, ey = hit ? hit.y : py + u.vy, ez = hit ? hit.z : pz + u.vz;
+    const area = [Math.min(px - half, px - half + u.vx) - 1, Math.min(py, py + u.vy) - 1, Math.min(pz - half, pz - half + u.vz) - 1, Math.max(px + half, px + half + u.vx) + 1, Math.max(py + h, py + h + u.vy) + 1, Math.max(pz + half, pz + half + u.vz) + 1];
+    let best: Target | null = null, bestK = Infinity;
+    const test = (tg: Target, bb: number[]) => {
+      if (!(area[0] < bb[3] && area[3] > bb[0] && area[1] < bb[4] && area[4] > bb[1] && area[2] < bb[5] && area[5] > bb[2])) return;
+      const kk = clipBox(px, py, pz, ex - px, ey - py, ez - pz, [bb[0] - margin, bb[1] - margin, bb[2] - margin, bb[3] + margin, bb[4] + margin, bb[5] + margin]);
+      if (kk >= 0 && kk < bestK) { bestK = kk; best = tg; }
+    };
+    if (!g.survival.dead && !g.survival.spectator) test(g.mobs.world.player, g.player.box());
+    for (const m of g.mobs.list) if (m.alive && !m.noPhysics && (u.leftOwner || m !== u.owner)) test(m, m.box());
+    u.x += u.vx; u.y += u.vy; u.z += u.vz;
+    u.tickCount++;
+    const target = best as Target | null;
+    if (target) {
+      // onHitEntity: four points of mob projectile damage, and ten seconds of levitation if it hurt
+      const src: HurtSource = { by: u.owner ?? undefined, x: u.x, y: u.y, z: u.z, mx: u.vx, mz: u.vz, bullet: true };
+      const isPlayer = target === g.mobs.world.player;
+      if (isPlayer ? g.survival.hurt('mob_projectile', 4, src) : (target as Mob).hurt('mob_projectile', 4, src)) g.mobs.world.giveEffect(target, { id: 'levitation', amp: 0, dur: 200 });
+      u.dead = true; return;
+    }
+    if (hit) {
+      // onHitBlock: two puffs of an explosion and the sound
+      for (let i = 0; i < 2; i++) g.effects.spawn('explosion', u.x + gaussian() * 0.2, u.y + gaussian() * 0.2, u.z + gaussian() * 0.2, 0, 0, 0);
+      g.sounds.play('entity.shulker_bullet.hit', 1, 1, [u.x, u.y, u.z]);
+      u.dead = true; return;
+    }
+    // ProjectileUtil.rotateTowardsMovement(0.5)
+    if (u.vx * u.vx + u.vy * u.vy + u.vz * u.vz !== 0) {
+      let yr = f(Math.atan2(u.vz, u.vx) * RAD + 90), xr = f(Math.atan2(Math.hypot(u.vx, u.vz), u.vy) * RAD - 90);
+      while (xr - u.xRotO < -180) u.xRotO -= 360; while (xr - u.xRotO >= 180) u.xRotO += 360;
+      while (yr - u.yRotO < -180) u.yRotO -= 360; while (yr - u.yRotO >= 180) u.yRotO += 360;
+      xr = u.xRotO + 0.5 * (xr - u.xRotO); yr = u.yRotO + 0.5 * (yr - u.yRotO);
+      u.xRot = xr; u.yRot = yr;
+    }
+    g.effects.spawn('end_rod', u.x - u.vx, u.y - u.vy + 0.15, u.z - u.vz, 0, 0, 0);
+    const tg = u.target;
+    if (tg) {
+      if (u.steps > 0 && --u.steps === 0) this.selectBulletDirection(u, u.dir < 0 ? -1 : AXIS_OF[u.dir], tg);
+      if (u.dir >= 0) {
+        const cx = Math.floor(u.x), cy = Math.floor(u.y), cz = Math.floor(u.z), axis = AXIS_OF[u.dir], nx = cx + BDX[u.dir], ny = cy + BDY[u.dir], nz = cz + BDZ[u.dir];
+        // Level.loadedAndEntityCanStandOn: a block with a full top in the way; else in line with the target along this axis
+        if (w.isLoaded(nx, nz) && collisionTopFull(g, w.getState(nx, ny, nz))) this.selectBulletDirection(u, axis, tg);
+        else if ([cx, cy, cz][axis] === [Math.floor(tg.x), Math.floor(tg.y), Math.floor(tg.z)][axis]) this.selectBulletDirection(u, axis, tg);
+      }
+    }
+    if (u.y < w.minY - 128) u.dead = true;
+  }
   // ---------------- firework rockets (FireworkRocketEntity)
   /** Fireworks.flightDuration of a rocket item (the item's own default when the stack does not say) */
   private flightOf(item: ItemStack): number { return item.fireworks ? item.fireworks.flight : this.game.itemData.get(item.id, 'fireworks')?.flight_duration ?? 0; }
@@ -772,6 +904,11 @@ export class Projectiles {
     r.vx = (dx * n + triangle(0, u)) * pow; r.vy = (dy * n + triangle(0, u)) * pow; r.vz = (dz * n + triangle(0, u)) * pow;
     r.yRot = r.yRotO = f(Math.atan2(r.vx, r.vz) * RAD); r.xRot = r.xRotO = f(Math.atan2(r.vy, Math.hypot(r.vx, r.vz)) * RAD);
   }
+  /** new FireworkRocketEntity(level, stack, player): stuck to the gliding player */
+  boostRocket(item: ItemStack) {
+    const p = this.game.player, r = this.newRocket(p.x, p.y, p.z, item, 'player');
+    r.attached = true;
+  }
   /** FireworkRocketItem.useOn: the rocket goes up from where the block was clicked, a little out from its face */
   launchRocket(item: ItemStack, x: number, y: number, z: number) { this.newRocket(x, y, z, item, 'player'); }
   /** FireworkRocketItem.asProjectile for a dispenser: shot at an angle, at half speed, from just outside the dispenser's face */
@@ -783,6 +920,7 @@ export class Projectiles {
     const g = this.game, R = Math.random;
     if (!g.world.isLoaded(Math.floor(r.x), Math.floor(r.z))) return;
     r.ox = r.x; r.oy = r.y; r.oz = r.z; r.yRotO = r.yRot; r.xRotO = r.xRot;
+    if (r.attached) { this.tickAttachedRocket(r); return; }
     // Projectile.checkLeftOwner
     if (!r.leftOwner) {
       const ob = this.ownerBox(r.owner), q = [r.x - 0.125, r.y, r.z - 0.125, r.x + 0.125, r.y + 0.25, r.z + 0.125];
@@ -828,10 +966,38 @@ export class Projectiles {
     if (r.y < -128) r.dead = true;
   }
   /**
+   * FireworkRocketEntity.tick for a rocket on a gliding player: the player is driven along the look towards one and a half
+   * blocks a tick; the rocket sits at the hand that held it and goes off when its time is up (hurting the player with stars)
+   */
+  private tickAttachedRocket(r: Rocket) {
+    const g = this.game, p = g.player, sv = g.survival, R = Math.random;
+    if (sv.dead) { r.dead = true; return; }
+    let hx = 0, hz = 0;
+    if (p.fallFlying) {
+      const DEGF = f(Math.PI / 180), xr = f(p.pitch * DEGF), yr = f(-p.yaw * DEGF), lx = f(Math.sin(yr) * Math.cos(xr)), ly = -Math.sin(xr), lz = f(Math.cos(yr) * Math.cos(xr));
+      p.vx += lx * 0.1 + (lx * 1.5 - p.vx) * 0.5; p.vy += ly * 0.1 + (ly * 1.5 - p.vy) * 0.5; p.vz += lz * 0.1 + (lz * 1.5 - p.vz) * 0.5;
+      // LivingEntity.getHandHoldingItemAngle: half a block out to the side of the hand that holds rockets
+      const held = sv.inv.items[sv.inv.selected]?.id === 'firework_rocket' || sv.inv.items[40]?.id === 'firework_rocket';
+      if (held) { const right = sv.inv.items[sv.inv.selected]?.id === 'firework_rocket', a = -(p.yaw + (right ? 80 : -80)) * (Math.PI / 180); hx = Math.sin(a) * 0.5; hz = Math.cos(a) * 0.5; }
+    }
+    r.x = p.x + hx; r.y = p.y; r.z = p.z + hz; r.vx = p.vx; r.vy = p.vy; r.vz = p.vz;
+    r.xRot = lerpRotation(r.xRotO, f(Math.atan2(r.vy, Math.hypot(r.vx, r.vz)) * RAD)); r.yRot = lerpRotation(r.yRotO, f(Math.atan2(r.vx, r.vz) * RAD));
+    if (r.life === 0) g.sounds.play('entity.firework_rocket.launch', 3, 1, [r.x, r.y, r.z]);
+    r.life++; r.tickCount++;
+    const gauss = () => { let u = 0; while (u === 0) u = R(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * R()); };
+    g.effects.spark(r.x, r.y, r.z, gauss() * 0.05, -r.vy * 0.5, gauss() * 0.05, 0xffffff, -1, false, false);
+    if (r.life > r.lifetime) {
+      // dealExplosionDamage: the player it is stuck to takes the whole of it
+      const stars = r.item.fireworks?.explosions ?? [];
+      if (stars.length) sv.hurt('fireworks', 5 + stars.length * 2, { by: g.mobs.world.player, x: r.x, y: r.y, z: r.z });
+      this.explodeRocket(r, true);
+    }
+  }
+  /**
    * FireworkRocketEntity.explode: the burst (entity event 17), and with stars the blast: everything alive within five blocks
    * that it can see (its feet or its middle) takes 5 and 2 per star, less the further off.
    */
-  private explodeRocket(r: Rocket) {
+  private explodeRocket(r: Rocket, skipPlayer = false) {
     const g = this.game, sv = g.survival, stars = r.item.fireworks?.explosions ?? [];
     r.dead = true;
     this.fireworks(r.x, r.y, r.z, r.vx, r.vy, r.vz, stars);
@@ -844,7 +1010,7 @@ export class Projectiles {
       hurt(amount * f(Math.sqrt((5 - Math.sqrt(d2)) / 5)));
     };
     const near = (bb: number[]) => bb[3] > r.x - 0.125 - 5 && bb[0] < r.x + 0.125 + 5 && bb[4] > r.y - 5 && bb[1] < r.y + 0.25 + 5 && bb[5] > r.z - 0.125 - 5 && bb[2] < r.z + 0.125 + 5;
-    if (!sv.dead && !sv.spectator && near(g.player.box())) blast(g.player.x, g.player.y, g.player.z, g.player.height, (d) => sv.hurt('fireworks', d, src));
+    if (!skipPlayer && !sv.dead && !sv.spectator && near(g.player.box())) blast(g.player.x, g.player.y, g.player.z, g.player.height, (d) => sv.hurt('fireworks', d, src));
     for (const m of g.mobs.list) if (m.alive && near(m.box())) blast(m.x, m.y, m.z, m.height, (d) => m.hurt('fireworks', d, src));
   }
   /** ClientLevel.createFireworks: a rocket without stars just puffs; otherwise a Starter sets off its stars */
@@ -1039,6 +1205,7 @@ export class Projectiles {
     if (this.spits.length) { for (const t of this.spits) if (!t.dead) this.tickSpit(t); this.spits = this.spits.filter((t) => !t.dead); }
     if (this.rockets.length) { for (const r of this.rockets) if (!r.dead) this.tickRocket(r); if (this.rockets.some((r) => r.dead)) this.rockets = this.rockets.filter((r) => !r.dead); }
     if (this.eyes.length) { for (const e of this.eyes) if (!e.dead) this.tickEye(e); this.eyes = this.eyes.filter((e) => !e.dead); }
+    if (this.bullets.length) { for (const u of this.bullets) if (!u.dead) this.tickBullet(u); if (this.bullets.some((u) => u.dead)) this.bullets = this.bullets.filter((u) => !u.dead); }
     this.tickClientFireworks();
     if (this.arrows.length) {
       // (Entity.applyEffectsFromBlocks: what an arrow touches hears about it, flying or stuck)
@@ -1054,14 +1221,16 @@ export class Projectiles {
     }
   }
   /** a mob that is gone no longer owns anything (its arrows can hit anybody from then on) */
-  forget(m: Mob) { for (const a of this.arrows) if (a.owner === m) { a.owner = null; a.leftOwner = true; } for (const t of this.tnt) if (t.owner === m) t.owner = null; for (const b of this.fireballs) if (b.owner === m) b.dead = true; for (const r of this.rockets) if (r.owner === m) { r.owner = null; r.leftOwner = true; } }
+  forget(m: Mob) { for (const a of this.arrows) if (a.owner === m) { a.owner = null; a.leftOwner = true; } for (const t of this.tnt) if (t.owner === m) t.owner = null; for (const b of this.fireballs) if (b.owner === m) b.dead = true; for (const u of this.bullets) if (u.owner === m) u.owner = null; for (const r of this.rockets) if (r.owner === m) { r.owner = null; r.leftOwner = true; } }
   save(): unknown {
     return {
       a: this.arrows.filter((a) => !a.dead).map((a) => ({ p: [a.x, a.y, a.z], v: [a.vx, a.vy, a.vz], r: [a.yRot, a.xRot], g: a.inGround, l: a.life, d: a.baseDamage, c: a.crit, k: a.pickup, i: a.item, f: a.fireTicks, s: a.lastState, o: a.owner === 'player' ? 1 : 0, h: a.hitSound, pt: a.potion, pl: a.pierce })),
       t: this.tnt.filter((t) => !t.dead).map((t) => ({ p: [t.x, t.y, t.z], v: [t.vx, t.vy, t.vz], f: t.fuse, o: t.owner === 'player' ? 1 : 0 })),
       b: this.fireballs.filter((b) => !b.dead).map((b) => ({ p: [b.x, b.y, b.z], v: [b.vx, b.vy, b.vz], s: b.small ? 1 : 0, e: b.power, a: b.accel, o: b.owner === 'player' ? 1 : 0, d: b.dragon ? 1 : undefined })),
       // FireworkRocketEntity.addAdditionalSaveData: Life, LifeTime, FireworksItem, ShotAtAngle
-      r: this.rockets.filter((r) => !r.dead).map((r) => ({ p: [r.x, r.y, r.z], v: [r.vx, r.vy, r.vz], l: r.life, t: r.lifetime, i: r.item, a: r.angled ? 1 : 0, o: r.owner === 'player' ? 1 : 0 })),
+      r: this.rockets.filter((r) => !r.dead).map((r) => ({ p: [r.x, r.y, r.z], v: [r.vx, r.vy, r.vz], l: r.life, t: r.lifetime, i: r.item, a: r.angled ? 1 : 0, o: r.owner === 'player' ? 1 : 0, s: r.attached ? 1 : undefined })),
+      // ShulkerBullet.addAdditionalSaveData: Target (the player, here), Dir, Steps, TXD, TYD, TZD
+      u: this.bullets.filter((u) => !u.dead).map((u) => ({ p: [u.x, u.y, u.z], v: [u.vx, u.vy, u.vz], t: u.target?.isPlayer ? 1 : 0, d: u.dir, s: u.steps, w: [u.tdx, u.tdy, u.tdz] })),
     };
   }
   load(o: any) {
@@ -1079,8 +1248,12 @@ export class Projectiles {
     for (const s of Array.isArray(o.r) ? o.r : []) {
       if (!Array.isArray(s.p) || !Array.isArray(s.v) || !s.i || typeof s.i.id !== 'string') continue;
       const r = this.newRocket(s.p[0], s.p[1], s.p[2], s.i, s.o ? 'player' : null, !!s.a);
-      r.vx = s.v[0]; r.vy = s.v[1]; r.vz = s.v[2]; r.life = s.l ?? 0; r.lifetime = s.t ?? 0; r.leftOwner = true; r.tickCount = 20;
+      r.vx = s.v[0]; r.vy = s.v[1]; r.vz = s.v[2]; r.life = s.l ?? 0; r.lifetime = s.t ?? 0; r.leftOwner = true; r.tickCount = 20; if (s.s) r.attached = true;
       r.yRot = r.yRotO = f(Math.atan2(r.vx, r.vz) * RAD); r.xRot = r.xRotO = f(Math.atan2(r.vy, Math.hypot(r.vx, r.vz)) * RAD);
+    }
+    for (const s of Array.isArray(o.u) ? o.u : []) {
+      if (!Array.isArray(s.p) || !Array.isArray(s.v)) continue;
+      this.bullets.push({ id: this.nextId++, x: s.p[0], y: s.p[1], z: s.p[2], ox: s.p[0], oy: s.p[1], oz: s.p[2], vx: s.v[0], vy: s.v[1], vz: s.v[2], yRot: 0, xRot: 0, yRotO: 0, xRotO: 0, owner: null, target: s.t ? this.game.mobs.world.player : null, leftOwner: true, dead: false, tickCount: 20, dir: s.d ?? -1, steps: s.s ?? 0, tdx: s.w?.[0] ?? 0, tdy: s.w?.[1] ?? 0, tdz: s.w?.[2] ?? 0 });
     }
     for (const s of Array.isArray(o.t) ? o.t : []) {
       if (!Array.isArray(s.p) || !Array.isArray(s.v)) continue;

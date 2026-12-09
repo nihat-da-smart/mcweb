@@ -130,6 +130,8 @@ export class Sim {
   containerSignal: ((s: number, x: number, y: number, z: number) => number) | null = null;
   /** the jukebox at a position: 15 while a song plays, or (analog) the comparator output of the disc in it */
   jukeboxSignal: ((x: number, y: number, z: number, analog: boolean) => number) | null = null;
+  /** what a comparator reads from the one item frame facing a direction in a block (-Infinity: none), set by the game */
+  itemFrameSignal: ((x: number, y: number, z: number, dir: number) => number) | null = null;
   /** what a daylight detector measures at a position: the sky light there less the darkening of the sky, and the angle of the sun in degrees */
   daylightInput: ((x: number, y: number, z: number) => [number, number]) | null = null;
   /** ChestBlockEntity.getOpenCount: how many players have the chest at a position open (trapped chests) */

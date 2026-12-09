@@ -86,7 +86,9 @@ if (ord === 'zxr2') list.sort((p, q) => p[1] - q[1] || q[0] - p[0]);
 for (const [cx, cz] of list) {
   const cs: C[] = []; for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) cs.push(terrain(cx + dx, cz + dz));
   deco.repeat = isoCount.get(cx + ',' + cz) ?? 1;
-  deco.decorate(cx, cz, cs.map((c) => c.blocks), cs.map((c) => c.biomes), cs.map((c) => c.wsWG), cs.map((c) => c.ofWG)); n++;
+  const dr = deco.decorate(cx, cz, cs.map((c) => c.blocks), cs.map((c) => c.biomes), cs.map((c) => c.wsWG), cs.map((c) => c.ofWG)); n++;
+  // bes=1: the loot containers and the entities the structures placed
+  if (opt.bes) { for (const b of dr.bes) if (b.nbt?.LootTable) console.log('be', b.x, b.y, b.z, b.nbt.LootTable, b.nbt.LootTableSeed); for (const e of dr.ents) console.log('ent', JSON.stringify(e)); }
 }
 const t2 = Date.now();
 // dump=dir: our decorated chunks of the compared area, as <cx>_<cz>.u16

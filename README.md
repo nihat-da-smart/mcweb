@@ -460,20 +460,32 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   The middle of the main island stays loaded while you are in the End, so the fight starts on arrival. The first trip
   home through the exit portal shows the end poem and the credits. Four end crystals on the exit portal bring the
   dragon back (the spikes are rebuilt)
+- end cities on the outer islands, the same as the game's for the same seed: towers, bridges, fat towers, now and then
+  a ship with a dragon head, loot chests, the ship's potions and its elytra in an item frame. End rods give off their
+  specks
+- shulkers: they hold on to any face of a block, peek out now and then and open up to shoot homing bullets that make
+  you float (shoot the bullets down, or hit them); closed they shrug off arrows, hurt they teleport, and a bullet into
+  an open one may split off another. You can stand on them, and the lid pushes what is in its way
+- elytra: jump in the air with an elytra on to glide, faster as you dive and slower as you climb, wearing down a little
+  every second; hitting a wall too fast hurts. A firework rocket used while gliding drives you on (one with stars
+  hurts). The wings show on your back in the third person view, and the wind gets louder as you speed up
+- item frames and glow item frames: on any face of a solid block, they take an item, turn it an eighth at every use,
+  give it back when hit and drop when hit again, when their block goes or in a blast. A comparator behind the block
+  reads how far the item is turned
 
 ## Not there yet
 
 - the other mobs: skeleton and zombie horses, camels, dolphins, axolotls, goats, pandas, bees, frogs, turtles
   and the rest of the animals, illagers and raids. Where the game would spawn one of those, nothing appears.
   Name tags
-- the rest of combat: tridents, maces, spectral arrows, arrows sticking out of bodies, totems, elytra (and the
-  rocket boost). Zombies and skeletons do not wear armour and zombies with a spear do not charge
-- ocean monuments and woodland mansions, respawn anchors. In the End: end cities, shulkers and elytra. Mobs that
-  ride mobs (strider and chicken jockeys, baby piglins on hoglins)
+- the rest of combat: tridents, maces, spectral arrows, arrows sticking out of bodies, totems. Zombies and skeletons
+  do not wear armour and zombies with a spear do not charge
+- ocean monuments and woodland mansions, respawn anchors. Mobs that ride mobs (strider and chicken jockeys, baby
+  piglins on hoglins)
 - crafters, sculk sensors, command block and spawner minecarts, the experimental minecart
   movement. Dispensers do not shoot fire charges or place boats yet (those items drop out instead)
-- the loom and cartography table, maps. Pointed dripstone does not drip, grow or fall. Armour stands, item frames
-  and paintings. Enchanted items and armour do not shimmer in the world (only their icons do)
+- the loom and cartography table, maps. Pointed dripstone does not drip, grow or fall. Armour stands and
+  paintings, maps in item frames. Enchanted items and armour do not shimmer in the world (only their icons do)
 - sign text, banner patterns, shulker box and decorated pot contents
 - command suggestions while typing, the menu of a spectator, advancements, statistics, the other option
   screens (sounds, language, resource packs and so on)

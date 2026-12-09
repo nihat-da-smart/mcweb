@@ -197,6 +197,11 @@ export class Effects {
         p.tex = frames[Math.floor(R() * frames.length)];
         break;
       }
+      case 'end_rod': { // EndRodParticle (a SimpleAnimatedParticle): drifts as sent, sinking a little, through anything, bright, fading to cream
+        p.vx = xa; p.vy = ya; p.vz = za; p.gravity = 0.0125; p.friction = 0.91; p.physics = false; p.size *= 0.75; p.life = 60 + Math.floor(R() * 12); p.lit = 1;
+        p.fade = [0xf2 / 255, 0xde / 255, 0xc9 / 255]; byAge();
+        break;
+      }
       case 'crit': case 'enchanted_hit': case 'damage_indicator': { // CritParticle and its providers
         scatter(0, 0, 0); p.friction = 0.7; p.gravity = 0.5; p.vx *= 0.1; p.vy *= 0.1; p.vz *= 0.1;
         p.vx += xa * 0.4; p.vy += (kind === 'damage_indicator' ? ya + 1.0 : ya) * 0.4; p.vz += za * 0.4;
@@ -382,7 +387,7 @@ export class Effects {
     }
     // SquidInkParticle.tick: it sinks while it is in the air
     if ((k === 'squid_ink' || k === 'glow_squid_ink') && this.info.flags[this.level.getState(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z))] & 1) p.vy -= 0.0074;
-    if (k === 'firework') {
+    if (k === 'firework' || k === 'end_rod') {
       // SimpleAnimatedParticle.tick: the picture by age; past half its life it fades out, and turns to its fade colour
       p.tex = p.frames[Math.trunc((p.age * (p.frames.length - 1)) / p.life)] ?? p.frames[p.frames.length - 1];
       const half = Math.trunc(p.life / 2);

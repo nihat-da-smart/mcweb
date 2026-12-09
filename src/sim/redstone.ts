@@ -171,7 +171,12 @@ export class Redstone {
       // ComparatorBlock.getInputSignal: containers and other measurable blocks behind the comparator, also through one solid block
       let ts = sim.get(tx, y, tz), ah = sim.analogH[sb[ts]];
       if (ah) return ah(ts, tx, y, tz);
-      if (input < 15 && conductor(ts)) { const ux = tx + DX[d], uz = tz + DZ[d]; ts = sim.get(ux, y, uz); ah = sim.analogH[sb[ts]]; if (ah) return ah(ts, ux, y, uz); }
+      if (input < 15 && conductor(ts)) {
+        // (or the item frame facing its way on the far side of that block: ComparatorBlock.getItemFrame)
+        const ux = tx + DX[d], uz = tz + DZ[d]; ts = sim.get(ux, y, uz); ah = sim.analogH[sb[ts]];
+        const v = Math.max(sim.itemFrameSignal ? sim.itemFrameSignal(ux, y, uz, d) : -Infinity, ah ? ah(ts, ux, y, uz) : -Infinity);
+        if (v !== -Infinity) return v;
+      }
       return input;
     };
     const alternate = (s: number, x: number, y: number, z: number) => {

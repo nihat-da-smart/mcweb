@@ -542,3 +542,12 @@ export function parrot(root: ModelPart, c: AnimCtx) {
   const pose: ParrotPose = p.party ? 'party' : p.data.pose ? 'sitting' : !p.onGround ? 'flying' : 'standing';
   parrotPose(root, pose, (Math.sin(flap) + 1) * fs, c.pos, c.speed, c.age, c.headYaw, c.headPitch);
 }
+
+/** ShulkerModel.setupAnim: the lid rises with the peek (bobbing and twisting when wide open), the head turns inside */
+export function shulker(root: ModelPart, c: AnimCtx) {
+  const m = c.m as Mob & { peekAt(p: number): number }, peek = m.peekAt(c.partial), lid = kid(root, 'lid'), head = kid(root, 'head');
+  const f = Math.fround, bs = f(f(0.5 + peek) * f(Math.PI)), s = Math.sin(bs), q = -1 + s;
+  const extra = bs > f(Math.PI) ? Math.sin(c.age * 0.1) * 0.7 : 0;
+  if (lid) { lid.x = 0; lid.y = 16 + s * 8 + extra; lid.z = 0; lid.yRot = peek > 0.3 ? q * q * q * q * Math.PI * 0.125 : 0; }
+  if (head) { head.xRot = m.xRot * RAD; head.yRot = (m.yHeadRot - 180 - m.yBodyRot) * RAD; }
+}

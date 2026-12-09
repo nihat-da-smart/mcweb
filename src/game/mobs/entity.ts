@@ -52,6 +52,8 @@ export interface HurtSource {
   fireball?: boolean;
   /** delivered by an arrow (DamageSource.getDirectEntity): a sitting dragon sets it alight */
   arrow?: { fireTicks: number };
+  /** delivered by a shulker's bullet (an open shulker it hits may split) */
+  bullet?: boolean;
 }
 export interface MobWorld extends PathLevel {
   blocks: Blocks; info: StateInfo; fluids: FluidInfo; types: Uint8Array;

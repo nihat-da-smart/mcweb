@@ -75,6 +75,7 @@ import { orbIcon } from '../game/xporbs';
 import { ItemUse } from '../game/itemuse';
 import { Portals, OVERWORLD, NETHER, END, DIM_PREFIX, type Travel } from '../game/portal';
 import { EndFight, type Crystal } from '../game/endfight';
+import { Frames as ItemFrames, type Frame as ItemFrame } from '../game/frames';
 import { EnderDragon, type DragonPart } from '../game/mobs/dragon';
 import { DragonRenderer } from './dragonrender';
 import type { ItemStack } from '../game/items';
@@ -166,7 +167,7 @@ export class Game {
   dimType(dim = this.dim): any { return dim === OVERWORLD ? this.worldgen.dimension : this.worldgen.dims?.[dim]?.dimension ?? this.worldgen.dimension; }
   /** the dragon part the crosshair is on; the end crystal it is on */
   mobHitPart: DragonPart | null = null; crystalHit: Crystal | null = null;
-  hit: Hit | null = null; mobHit: Mob | null = null; cartHit: Cart | null = null; knotHit: Knot | null = null; ballHit: import('../game/projectiles').Fireball | null = null; carts!: CartGame; mounts!: Mounts; weather!: Weather; survival!: Survival;
+  hit: Hit | null = null; mobHit: Mob | null = null; cartHit: Cart | null = null; knotHit: Knot | null = null; ballHit: import('../game/projectiles').Fireball | null = null; bulletHit: import('../game/projectiles').Bullet | null = null; frameHit: ItemFrame | null = null; itemFrames!: ItemFrames; carts!: CartGame; mounts!: Mounts; weather!: Weather; survival!: Survival;
   /** Biome.getPrecipitationAt: 0 none, 1 rain, 2 snow */
   precipitationAt: (x: number, y: number, z: number) => number = () => P_NONE;
   /** the stack on the cursor of the creative inventory: it stays there when the screen closes, as in the game */
@@ -332,9 +333,27 @@ export class Game {
     while (world.ready < nW) await new Promise((r) => setTimeout(r, 30));
     this.store = store; this.world = world;
     this.player = new Player(world, this.blocks, this.info, this.worldgen.blockTags);
-    this.mobs = new Mobs(this); this.projectiles = new Projectiles(this);
+    this.mobs = new Mobs(this); this.projectiles = new Projectiles(this); this.itemFrames = new ItemFrames(this);
+    // Level.getEntityCollisions: the shulkers are solid to whatever moves (Shulker.canBeCollidedWith)
+    this.info.entityBoxes = (r, out) => {
+      for (const sh of this.mobs.shulkers()) {
+        if (!sh.alive) continue;
+        const q = sh.box();
+        if (r[0] - 1e-7 < q[3] && r[3] + 1e-7 > q[0] && r[1] - 1e-7 < q[4] && r[4] + 1e-7 > q[1] && r[2] - 1e-7 < q[5] && r[5] + 1e-7 > q[2]) out.push(q[0], q[1], q[2], q[3], q[4], q[5]);
+      }
+    };
     this.sleep = new Sleep(this);
     this.player.effect = (id) => this.survival.effects.amp(id);
+    // LivingEntity.canGlideUsing: a glider worn where it is worn (the chest) that its next damage will not break
+    this.player.canGlideWith = () => {
+      const st = this.survival.inv.items[38]; if (!st || this.itemData.get(st.id, 'glider') === undefined) return false;
+      if (this.itemData.get(st.id, 'equippable')?.slot !== 'chest') return false;
+      return !this.survival.items.damageable(st) || (st.damage ?? 0) < this.survival.items.maxDamage(st.id) - 1;
+    };
+    this.player.onGlideWear = () => this.survival.damageSlot(38, 1);
+    // LivingEntity.handleFallFlyingCollisions: the fall sound and fly_into_wall damage
+    this.player.onFlyIntoWall = (dmg) => { const p = this.player; this.sounds.play(Math.trunc(dmg) > 4 ? 'entity.player.big_fall' : 'entity.player.small_fall', 1, 1, [p.x, p.y, p.z]); this.survival.hurt('fly_into_wall', dmg); };
+    this.player.riding = () => !!this.player.vehicle;
     this.player.effectSpeed = () => this.survival.effects.speedFactor();
     this.player.attribute = (t, b) => this.survival.attribute(t, b);
     this.player.onStep = (st) => {
@@ -381,7 +400,7 @@ export class Game {
       if (saved.survival) this.survival.load(saved.survival); else { this.survival.inv.load(saved.hotbar); this.slot = saved.slot ?? 0; this.survival.setMode(this.survival.mode); }
       // what lives in the dimension: its mobs, arrows and tnt, dropped items and orbs (older saves kept the overworld's with the player)
       const here = dimSaved ?? (dim === (saved.dim ?? OVERWORLD) ? { mobs: saved.mobs, projectiles: saved.projectiles, items: saved.survival?.items, orbs: saved.survival?.orbs } : {});
-      this.mobs.load(here.mobs); this.projectiles.load(here.projectiles);
+      this.mobs.load(here.mobs); this.projectiles.load(here.projectiles); this.itemFrames.load(here.frames);
       this.survival.entities.load(here.items); this.survival.orbs.load(here.orbs);
       // (saves from before the crystals were entities hold their spawn data)
       this.portals.load(here.portals); this.endFight.load(here.fight, Array.isArray(here.crystals) ? here.crystals : []);
@@ -430,7 +449,7 @@ export class Game {
     if (!this.save_ || !this.spawned || !this.world || this.world.disposed) return;
     const p = this.player;
     // the things of the dimension under its own key; the player's own state with the dimension they are in
-    void this.store.setMeta('dim:' + this.dim, { mobs: this.mobs.save(), projectiles: this.projectiles.save(), items: this.survival.entities.save(), orbs: this.survival.orbs.save(), portals: this.portals.save(), fight: this.endFight.save() });
+    void this.store.setMeta('dim:' + this.dim, { mobs: this.mobs.save(), projectiles: this.projectiles.save(), items: this.survival.entities.save(), orbs: this.survival.orbs.save(), portals: this.portals.save(), fight: this.endFight.save(), frames: this.itemFrames.save() });
     void this.store.setMeta('player', { dim: this.dim, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, dayTime: this.dayTime, flying: p.flying, survival: this.survival.save(), spawn: this.worldSpawn, trader: this.mobs.traderData, sleep: this.sleep.save(), seenCredits: this.seenCredits || undefined, rules: this.rules, tickSpeed: this.randomTickSpeed, fireRadius: this.fireSpreadRadius, portalDelay: this.netherPortalDelay, portalCreativeDelay: this.netherPortalCreativeDelay, weather: this.weather.save() });
     void this.world.flush(64);
   }
@@ -659,6 +678,8 @@ export class Game {
           if (String(e.nbt?.id) === 'minecraft:chest_minecart' && this.carts) { const cart = this.carts.carts.add('chest_minecart', e.x, e.y, e.z); cart.lootTable = e.nbt.LootTable; cart.lootSeed = e.nbt.LootTableSeed; }
           // the End's crystals on their spikes (kept with the dimension until the crystals themselves are there)
           else if (String(e.nbt?.id) === 'minecraft:end_crystal') this.endFight.addFromGen(e);
+          // the elytra in its frame on an end ship
+          else if (String(e.nbt?.id) === 'minecraft:item_frame' || String(e.nbt?.id) === 'minecraft:glow_item_frame') this.itemFrames.fromStructure(e);
           else ents.push(e);
         }
         this.mobs?.fromStructure(ents);
@@ -732,6 +753,7 @@ export class Game {
     sim.openCount = (x, y, z) => this.special.openCount(x, y, z);
     { const unload = world.onUnload; world.onUnload = (c) => { unload(c); for (const [k, r] of sim.redstone.rods) if (r[0] >> 4 === c.cx && r[2] >> 4 === c.cz) sim.redstone.rods.delete(k); }; }
     sim.jukeboxSignal = (x, y, z, analog) => this.survival.blockEntities.jukeboxSignal(x, y, z, analog);
+    sim.itemFrameSignal = (x, y, z, dir) => (this.itemFrames ? this.itemFrames.signal(x, y, z, dir) : -Infinity);
     // fire: it spreads within the radius of the game rule around a player who is not a spectator, slower in damp biomes
     sim.fire.canSpread = (x, y, z) => { const r = this.fireSpreadRadius, p = this.player; return r === -1 || (!this.survival.spectator && (p.x - x) ** 2 + (p.y - y) ** 2 + (p.z - z) ** 2 < r * r); };
     sim.fire.raining = () => this.weather.isRaining(); sim.fire.rainingAt = (x, y, z) => this.weather.rainingAt(x, y, z);
@@ -756,16 +778,32 @@ export class Game {
       // NoteBlock.triggerEvent: a note in the colour of its pitch
       else if (type === 2100) this.effects.spawn('note', x + 0.5, y + 1.2, z + 0.5, data / 24, 0, 0);
       // LevelEventHandler.singleBlockTeleportationParticles: the dragon egg's trail of portal particles
-      else if (type === 2015) {
-        const tx = x + (data >> 10) - 16, ty = y + ((data >> 5) & 31) - 8, tz = z + (data & 31) - 16, R = Math.random;
-        for (let i = 0; i < 128; i++) {
-          const d = R(), vx = (Math.fround(R()) - 0.5) * 0.2, vy = (Math.fround(R()) - 0.5) * 0.2, vz = (Math.fround(R()) - 0.5) * 0.2;
-          this.effects.spawn('portal', tx + (x - tx) * d + (R() - 0.5) + 0.5, ty + (y - ty) * d + R() - 0.5, tz + (z - tz) * d + (R() - 0.5) + 0.5, vx, vy, vz);
-        }
-      }
+      else if (type === 2015) this.teleportTrail(x, y, z, x + (data >> 10) - 16, y + ((data >> 5) & 31) - 8, z + (data & 31) - 16);
       else this.survival.onSimEvent(type, x, y, z, data);
     };
     return sim;
+  }
+  private glide: { h: NonNullable<ReturnType<Game['sounds']['loop']>>; time: number } | null = null; private wasFallFlying = false;
+  /** ElytraOnPlayerSoundInstance.tick: silent for a second, then rising over the next with the speed squared (a quarter is full) */
+  private elytraSound() {
+    const p = this.player;
+    if (p.fallFlying && !this.wasFallFlying && !this.glide) { const h = this.sounds.loop('item.elytra.flying'); if (h) this.glide = { h, time: 0 }; }
+    this.wasFallFlying = p.fallFlying;
+    const gl = this.glide; if (!gl) return;
+    gl.time++;
+    if (this.survival.dead || !(gl.time <= 20 || p.fallFlying)) { gl.h.stop(); this.glide = null; return; }
+    const speed = Math.fround(p.vx * p.vx + p.vy * p.vy + p.vz * p.vz);
+    let vol = speed >= 1.0e-7 ? Math.min(Math.max(speed / 4, 0), 1) : 0;
+    if (gl.time < 20) vol = 0; else if (gl.time < 40) vol *= (gl.time - 20) / 20;
+    gl.h.set(vol, vol > 0.8 ? 1 + (vol - 0.8) : 1, p.x, p.y, p.z);
+  }
+  /** LevelEventHandler.singleBlockTeleportationParticles (level events 2015 and 2016): portal particles from where it went to where it was */
+  teleportTrail(x: number, y: number, z: number, tx: number, ty: number, tz: number) {
+    const R = Math.random;
+    for (let i = 0; i < 128; i++) {
+      const d = R(), vx = (Math.fround(R()) - 0.5) * 0.2, vy = (Math.fround(R()) - 0.5) * 0.2, vz = (Math.fround(R()) - 0.5) * 0.2;
+      this.effects.spawn('portal', tx + (x - tx) * d + (R() - 0.5) + 0.5, ty + (y - ty) * d + R() - 0.5, tz + (z - tz) * d + (R() - 0.5) + 0.5, vx, vy, vz);
+    }
   }
   /** sound of a block's sound type: which = 2 break, 4 place; played like level event 2001 at (volume + 1) / 2 and pitch * 0.8 */
   private playBlockSound(state: number, which: number, x: number, y: number, z: number) {
@@ -1080,6 +1118,18 @@ export class Game {
       this.swingAttack();
       return false;
     }
+    if (this.frameHit) {
+      // Player.attack on an item frame: its item comes out, or it drops
+      this.itemFrames.attack(this.frameHit); sv.resetAttackStrength();
+      this.swingAttack();
+      return false;
+    }
+    if (this.bulletHit) {
+      // Player.attack on a shulker's bullet: any blow destroys it (ShulkerBullet.hurtServer)
+      this.projectiles.hurtBullet(this.bulletHit); sv.resetAttackStrength();
+      this.swingAttack();
+      return false;
+    }
     if (this.ballHit) {
       // Player.attack on a redirectable projectile: ProjectileDeflection.AIM_DEFLECT, with a sound and no damage
       this.projectiles.deflect(this.ballHit); sv.resetAttackStrength();
@@ -1158,6 +1208,9 @@ export class Game {
     if (this.mobHit) {
       // an entity under the crosshair is used first (shears, buckets, food)
       if (this.mobs.interact(this.mobHit)) { swing(); return true; }
+    } else if (this.frameHit) {
+      // ItemFrame.interact: the hand's item goes in, or the item turns
+      if (this.itemFrames.interact(this.frameHit)) { swing(); return true; }
     } else if (this.knotHit) {
       // LeashFenceKnotEntity.interact
       if (hand === 0 && this.mobs.knotInteract(this.knotHit)) { swing(); return true; }
@@ -1255,9 +1308,21 @@ export class Game {
       if (bh && bh.dist < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity) && (!this.mobHit || bh.dist < (mh?.dist ?? Infinity)) && (!this.cartHit || bh.dist < (ch?.dist ?? Infinity)) && (!this.knotHit || bh.dist < (kh?.dist ?? Infinity))) {
         this.ballHit = bh.ball; this.mobHit = null; this.cartHit = null; this.knotHit = null; this.hit = null;
       }
+      // and so is a shulker's bullet (ShulkerBullet.isPickable)
+      this.bulletHit = null;
+      const uh = this.survival.spectator ? null : this.projectiles.pickBullet(p.x, ey, p.z, e[0], e[1], e[2], this.survival.creative ? 5 : 3);
+      if (uh && uh.dist < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity) && (!this.mobHit || uh.dist < (mh?.dist ?? Infinity)) && (!this.cartHit || uh.dist < (ch?.dist ?? Infinity)) && (!this.knotHit || uh.dist < (kh?.dist ?? Infinity)) && (!this.ballHit || uh.dist < (bh?.dist ?? Infinity))) {
+        this.bulletHit = uh.bullet; this.ballHit = null; this.mobHit = null; this.cartHit = null; this.knotHit = null; this.hit = null;
+      }
+      // an item frame on a wall (BlockAttachedEntity.isPickable)
+      this.frameHit = null;
+      const fh = this.survival.spectator ? null : this.itemFrames.pick(p.x, ey, p.z, e[0], e[1], e[2], this.survival.creative ? 5 : 3);
+      if (fh && fh.dist < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity) && (!this.mobHit || fh.dist < (mh?.dist ?? Infinity)) && (!this.cartHit || fh.dist < (ch?.dist ?? Infinity)) && (!this.knotHit || fh.dist < (kh?.dist ?? Infinity)) && (!this.ballHit || fh.dist < (bh?.dist ?? Infinity)) && (!this.bulletHit || fh.dist < (uh?.dist ?? Infinity)) && (!this.crystalHit || fh.dist < (xh?.dist ?? Infinity))) {
+        this.frameHit = fh.frame; this.bulletHit = null; this.ballHit = null; this.mobHit = null; this.cartHit = null; this.knotHit = null; this.crystalHit = null; this.hit = null;
+      }
       this.handleKeybinds();
       if (this.missTime > 0) this.missTime--;
-    } else { this.hit = null; this.mobHit = null; this.cartHit = null; this.knotHit = null; this.ballHit = null; this.crystalHit = null; this.missTime = 10000; this.survival.stopDestroy(); }
+    } else { this.hit = null; this.mobHit = null; this.cartHit = null; this.knotHit = null; this.ballHit = null; this.bulletHit = null; this.frameHit = null; this.crystalHit = null; this.missTime = 10000; this.survival.stopDestroy(); }
     // ServerLevel.tick: the weather, scheduled ticks, then the chunks (lightning, ice and snow, random block ticks), then block events (pistons)
     this.weather.tick();
     this.sim.tick(() => {
@@ -1277,6 +1342,7 @@ export class Game {
     // ServerLevel.tick: the dragon fight before the entities; the crystals with them
     this.endFight.tick();
     this.mobs.tick();
+    this.itemFrames.tick();
     this.mounts.tick();
     this.checkMenu();
     this.checkTrading();
@@ -1304,6 +1370,8 @@ export class Game {
       if (p.onGround && !p.crouching && !this.survival.spectator) this.sim.redstone.touchOre(Math.floor(p.x), Math.floor(p.y - 0.2), Math.floor(p.z));
     }
     this.survival.tick();
+    // LocalPlayer.onSyncedDataUpdated: a glide that starts brings the wind (ElytraOnPlayerSoundInstance)
+    this.elytraSound();
     // LocalPlayer's ambient sound handlers: under water, bubble columns, the biome's loop, additions and mood
     this.ambience.tick();
     // block entities tick after the entities: the blocks that pistons are moving, which push whoever is in their way
@@ -1508,6 +1576,10 @@ export class Game {
         if (b.dragon) { if (hasModels) this.dragonRenderer.drawFireball(this.special.batches, x - frame.x, y - frame.y, z - frame.z, frame.yaw, frame.pitch, w.getLight(Math.floor(x), Math.floor(y), Math.floor(z))); continue; }
         this.hand.emitThrown(this.effects.solid, 'fire_charge', x - frame.x, y - frame.y, z - frame.z, frame.yaw, frame.pitch, 0xff, -1, b.small ? 0.75 : 3);
       }
+      // item frames with what they hold
+      this.itemFrames.draw(frame.x, frame.y, frame.z);
+      // shulker bullets
+      if (hasModels) for (const u of this.projectiles.bullets) if (!u.dead) this.mobRenderer.drawBullet(u, this.special.batches, frame.x, frame.y, frame.z, pt, w.getLight(Math.floor(u.x), Math.floor(u.y), Math.floor(u.z)));
       // eyes of ender (ThrownItemRenderer at full brightness; not in the first two ticks while close to the camera)
       for (const e of this.projectiles.eyes) {
         if (e.dead) continue;
@@ -1516,8 +1588,9 @@ export class Game {
         this.hand.emitThrown(this.effects.solid, e.item.id, x - frame.x, y - frame.y, z - frame.z, frame.yaw, frame.pitch, 0xff, -1, 1);
       }
       // FireworkEntityRenderer: the rocket item facing the camera; one shot at an angle lies along the view instead
+      // (the one on a gliding player is out of sight in the first person)
       for (const r of this.projectiles.rockets) {
-        if (r.dead) continue;
+        if (r.dead || (r.attached && this.options.cameraType === 0)) continue;
         const x = r.ox + (r.x - r.ox) * pt, y = r.oy + (r.y - r.oy) * pt, z = r.oz + (r.z - r.oz) * pt;
         if ((x - frame.x) ** 2 + (y - frame.y) ** 2 + (z - frame.z) ** 2 >= 4096) continue;
         this.hand.emitThrown(this.effects.solid, r.item.id, x - frame.x, y - frame.y, z - frame.z, frame.yaw, frame.pitch, w.getLight(Math.floor(x), Math.floor(y), Math.floor(z)), -1, 1, r.angled);
