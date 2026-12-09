@@ -1261,6 +1261,8 @@ export class Game {
       if (result === 0 && hand === 0 && (!sneaking || held?.id === 'lead') && (this.worldgen.blockTags['minecraft:fences'] ?? []).includes('minecraft:' + this.blocks.name(h.state)) && this.mobs.bindPlayerMobs(h.x, h.y, h.z)) result = 1;
       // SignBlock.useItemOn and useWithoutItem: dyes and ink on the text, or the text opens for editing
       if (result === 0 && !sneaking) result = this.signs.use(h, held, hand);
+      // RespawnAnchorBlock.useItemOn and useWithoutItem
+      if (result === 0 && !sneaking && this.blocks.name(h.state) === 'respawn_anchor') result = this.sleep.useAnchor(h.x, h.y, h.z, h.state, held, hand);
       if (result === 0 && !sneaking) result = this.sim.useBlock(h.x, h.y, h.z, { facing: horizontalFacing(this.player.yaw), emptyHand: !held, face: h.face, hitY: h.py - h.y, offhand: hand === 1, holdsBlock: !!held && !!this.assets.items?.[held.id]?.block });
       // ItemStack.useOn: tools that change the block, bone meal, then block items (not for those who may not build, nor with
       // an item that is cooling down)

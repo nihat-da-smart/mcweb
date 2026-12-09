@@ -18,7 +18,7 @@ export class Sleep {
   /** Player.sleepCounter: up to 100 while asleep, then on to 110 while the eyes open again */
   counter = 0;
   /** the bed that was used last (its head) and where the player looked at the time */
-  respawn: { x: number; y: number; z: number; yaw: number; /** set by command: valid without a bed */ forced?: boolean } | null = null;
+  respawn: { x: number; y: number; z: number; yaw: number; /** set by command: valid without a bed */ forced?: boolean; /** a respawn anchor's dimension (the overworld when absent) */ dim?: string } | null = null;
   /** a respawn at a bed whose chunk still has to load */
   private pending = false;
   private climbable: Set<string>;
@@ -29,7 +29,48 @@ export class Sleep {
   /** /spawnpoint: the respawn position is set without a bed (ServerPlayer.setRespawnPosition, forced) */
   setRespawn(x: number, y: number, z: number, yaw: number) { this.respawn = { x, y, z, yaw, forced: true }; }
   save(): unknown { return { respawn: this.respawn }; }
-  load(o: any) { this.clear(); const r = o?.respawn; if (r && typeof r.x === 'number') this.respawn = { x: r.x, y: r.y, z: r.z, yaw: r.yaw ?? 0, ...(r.forced ? { forced: true } : {}) }; }
+  load(o: any) { this.clear(); const r = o?.respawn; if (r && typeof r.x === 'number') this.respawn = { x: r.x, y: r.y, z: r.z, yaw: r.yaw ?? 0, ...(r.forced ? { forced: true } : {}), ...(typeof r.dim === 'string' ? { dim: r.dim } : {}) }; }
+  /** the dimension the player respawns in */
+  get respawnDim(): string { return this.respawn?.dim ?? 'minecraft:overworld'; }
+
+  // ---------------- respawn anchors
+  /** RespawnAnchorBlock.useItemOn and useWithoutItem: glowstone charges it (up to four); a charged one sets the respawn point
+   * where anchors work, and blows up anywhere else. 0 when the click goes on to the item. */
+  useAnchor(x: number, y: number, z: number, state: number, held: { id: string } | null, hand: number): number {
+    const g = this.game, b = g.blocks, sv = g.survival;
+    state = g.world.getState(x, y, z); if (b.name(state) !== 'respawn_anchor') return 0;
+    const charges = +(b.get(state, 'charges') ?? 0), at: [number, number, number] = [x + 0.5, y + 0.5, z + 0.5];
+    if (held?.id === 'glowstone' && charges < 4) {
+      g.sim.setBlock(x, y, z, b.with(state, 'charges', String(charges + 1)), 3);
+      g.sounds.play('block.respawn_anchor.charge', 1, 1, at);
+      sv.consumeHeld();
+      return 1;
+    }
+    // (glowstone in the off hand charges it on the off hand's turn)
+    if (hand === 0 && sv.inv.items[40]?.id === 'glowstone' && charges < 4) return 0;
+    if (hand !== 0 || charges === 0) return 0;
+    if (!g.dimAttr('gameplay/respawn_anchor_works')) { this.explodeAnchor(x, y, z); return 1; }
+    const r = this.respawn;
+    if (!r || r.x !== x || r.y !== y || r.z !== z || this.respawnDim !== g.dim) {
+      this.respawn = { x, y, z, yaw: 0, dim: g.dim };
+      g.chat(g.uiAssets.tr('block.minecraft.set_spawn'));
+      g.sounds.play('block.respawn_anchor.set_spawn', 1, 1, at);
+    }
+    return 1;
+  }
+  /** RespawnAnchorBlock.explode: a blast of five with fire (water next to it shields its own block) */
+  private explodeAnchor(x: number, y: number, z: number) {
+    const g = this.game;
+    g.sim.setBlock(x, y, z, 0, 3);
+    g.mobs.explode({ x: x + 0.5, y: y + 0.5, z: z + 0.5, radius: 5, kind: 'tnt', fire: true });
+  }
+  /** RespawnAnchorBlock.findStandUpPosition: around it, then a level down, a level up, and on top; safe places first */
+  private anchorStandUp(x: number, y: number, z: number): number[] | null {
+    const H = [[0, -1], [-1, 0], [0, 1], [1, 0], [-1, -1], [1, -1], [-1, 1], [1, 1]];
+    const offsets = [...H.map(([dx, dz]) => [dx, 0, dz]), ...H.map(([dx, dz]) => [dx, -1, dz]), ...H.map(([dx, dz]) => [dx, 1, dz]), [0, 1, 0]];
+    for (const careful of [true, false]) for (const [dx, dy, dz] of offsets) { const r = this.dismount(x + dx, y + dy, z + dz, careful); if (r) return r; }
+    return null;
+  }
 
   /** the player used one of the two halves of a bed */
   use(x: number, y: number, z: number, state: number) {
@@ -176,16 +217,30 @@ export class Sleep {
     const r = this.respawn, g = this.game; if (!r) { this.pending = false; return false; }
     if (!g.world.isLoaded(r.x, r.z)) return true;
     this.pending = false;
-    const s = g.world.getState(r.x, r.y, r.z), pos = this.isBed(s) ? this.standUp(r.x, r.y, r.z, g.blocks.get(s, 'facing') ?? 'north', r.yaw) : null;
+    const s = g.world.getState(r.x, r.y, r.z), name = g.blocks.name(s);
+    // ServerPlayer.findRespawnAndUseSpawnBlock: a charged anchor where anchors work gives up a charge to the player
+    if (name === 'respawn_anchor' && (r.forced || +(g.blocks.get(s, 'charges') ?? 0) > 0) && g.dimAttr('gameplay/respawn_anchor_works')) {
+      const pos = this.anchorStandUp(r.x, r.y, r.z);
+      if (pos) {
+        if (!r.forced) { g.sim.setBlock(r.x, r.y, r.z, g.blocks.with(s, 'charges', String(+(g.blocks.get(s, 'charges') ?? 1) - 1)), 3); g.sounds.play('block.respawn_anchor.deplete', 1, 1, [r.x, r.y, r.z]); }
+        this.place(pos, [r.x, r.y, r.z]); return true;
+      }
+    }
+    const pos = this.isBed(s) ? this.standUp(r.x, r.y, r.z, g.blocks.get(s, 'facing') ?? 'north', r.yaw) : null;
     if (pos) { this.place(pos, [r.x, r.y, r.z]); return true; }
     // a forced position needs no bed: the block and the one above it must leave room to stand
     if (r.forced && !this.isBed(s)) {
       const free = (st: number) => g.info.collision[st] === 0;
       if (free(s) && free(g.world.getState(r.x, r.y + 1, r.z))) { g.player.setPos(r.x + 0.5, r.y + 0.1, r.z + 0.5); g.player.yaw = r.yaw; g.player.pitch = 0; return true; }
     }
-    // the bed is gone or boxed in: back to the world spawn
+    // the bed or the anchor is gone, empty or boxed in: back to the world spawn (in the overworld)
     this.respawn = null;
     g.chat(g.uiAssets.tr('block.minecraft.spawn.not_valid'));
+    if (g.dim !== 'minecraft:overworld') {
+      const sp = g.worldSpawn ?? [0, 100, 0], p = g.player;
+      void g.changeDimension({ dim: 'minecraft:overworld', x: sp[0] + 0.5, y: sp[1], z: sp[2] + 0.5, yaw: p.yaw, pitch: 0, vx: 0, vy: 0, vz: 0, respawn: true });
+      return true;
+    }
     g.survival.toWorldSpawn();
     return false;
   }

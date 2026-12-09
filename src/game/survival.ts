@@ -525,10 +525,12 @@ export class Survival {
     const g = this.game, p = g.player;
     this.reset();
     p.fallDistance = 0; p.flying = false;
-    // the respawn point is in the overworld: from another dimension the player is taken there first, and placed on arrival
-    if (g.dim !== 'minecraft:overworld') {
+    // the respawn point is in the overworld (a bed) or where its anchor is: from another dimension the player is taken there
+    // first, and placed on arrival
+    const target = g.sleep.respawnDim;
+    if (g.dim !== target) {
       const r = g.sleep.respawn, s = g.worldSpawn, at = r ? [r.x + 0.5, r.y + 0.6, r.z + 0.5] : s ? [s[0] + 0.5, s[1], s[2] + 0.5] : [0.5, 100, 0.5];
-      void g.changeDimension({ dim: 'minecraft:overworld', x: at[0], y: at[1], z: at[2], yaw: r?.yaw ?? p.yaw, pitch: 0, vx: 0, vy: 0, vz: 0, respawn: true });
+      void g.changeDimension({ dim: target, x: at[0], y: at[1], z: at[2], yaw: r?.yaw ?? p.yaw, pitch: 0, vx: 0, vy: 0, vz: 0, respawn: true });
       return;
     }
     // the bed the player last slept in, or else the world spawn

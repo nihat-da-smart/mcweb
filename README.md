@@ -488,6 +488,9 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 - name tags: a name tag renamed in an anvil names a mob, which then stays; its name shows over it while you look at it
   (faintly through walls). Dinnerbone and Grumm turn upside down, a sheep named jeb_ cycles through the colours and a
   rabbit named Toast looks like one; a named mob that kills you is named in the death message
+- respawn anchors: glowstone charges them (by hand or from a dispenser), and in the Nether a charged one sets your respawn
+  point there; dying, you come back next to it for a charge. Used anywhere else it blows up. Charged, it glows, hums and
+  gives off purple specks
 - the totem of undying: held in either hand it saves you from a death (not from the void), with a heart left,
   regeneration, absorption and fire resistance, its burst of green and gold, and the totem rising before your eyes
 - beacons: on a pyramid of iron, gold, emerald, diamond or netherite blocks (one to four levels) a beacon shines its
@@ -501,7 +504,7 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   and the rest of the animals, illagers and raids. Where the game would spawn one of those, nothing appears
 - the rest of combat: tridents, maces, spectral arrows, arrows sticking out of bodies. Zombies and skeletons
   do not wear armour and zombies with a spear do not charge
-- ocean monuments and woodland mansions, respawn anchors. Mobs that ride mobs (strider and chicken jockeys, baby
+- ocean monuments and woodland mansions. Mobs that ride mobs (strider and chicken jockeys, baby
   piglins on hoglins)
 - crafters, sculk sensors, command block and spawner minecarts, the experimental minecart
   movement. Dispensers do not shoot fire charges or place boats yet (those items drop out instead)

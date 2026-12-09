@@ -384,6 +384,13 @@ export class Transfer {
       if (!g.itemUse.growAt(tx, ty, tz)) return 0;
       stack.count--; return 1;
     }
+    // the glowstone behaviour: a respawn anchor in front is charged (a full one only clicks); otherwise it is thrown out
+    if (id === 'glowstone' && b.name(target) === 'respawn_anchor') {
+      const ch = +(b.get(target, 'charges') ?? 0); if (ch >= 4) return 0;
+      g.sim.setBlock(tx, ty, tz, b.with(target, 'charges', String(ch + 1)), 3);
+      g.sounds.play('block.respawn_anchor.charge', 1, 1, [tx + 0.5, ty + 0.5, tz + 0.5]);
+      stack.count--; return 1;
+    }
     if (id === 'shears') {
       for (const m of g.mobs.list) if (!m.removed && m.alive && hit(m.box()) && g.mobs.shear(m)) { wear(); return 1; }
       return 0;
