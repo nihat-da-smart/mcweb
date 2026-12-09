@@ -1,6 +1,6 @@
 // WebGL2 renderer: terrain (solid/cutout + translucent), sky (disc, sunrise, sun, moon, stars), fog, block outline.
 import { aabbVisible, frustumPlanes, mul, perspective, program, rotX, rotY, rotZ, scale, translate, uniforms, viewRot, Mat, ident } from './gl';
-import { EntityBatch, CULL, DECAL, SHADOW, SWIRL, PARTICLE, END_PORTAL, END_GATEWAY, RAYS, OV_HURT, OV_WHITE } from './geom';
+import { EntityBatch, CULL, DECAL, SHADOW, SWIRL, PARTICLE, END_PORTAL, END_GATEWAY, RAYS, SEE_THROUGH, NAME, OV_HURT, OV_WHITE } from './geom';
 import type { Chunk, MeshSink } from './world';
 import { Atlas } from './atlas';
 import type { AssetsJson } from '../shared/models';
@@ -143,6 +143,7 @@ export class Renderer implements MeshSink {
   private entityTexture(name: string): WebGLTexture | null {
     // block models drawn as entities (primed TNT) use the block atlas
     if (name === '#atlas') return this.atlas.tex;
+    if (name === '#white') return this.whiteTexture();
     const t = this.entityTex.get(name); if (t !== undefined) return t;
     this.entityTex.set(name, null);
     if (name[0] === '@') {
@@ -199,7 +200,7 @@ export class Renderer implements MeshSink {
   /** entity models: cutout passes first, then the decals (banner patterns) blended over the same geometry */
   private drawEntities(list: EntityBatch[] | null | undefined) {
     if (!list || !list.length) return;
-    const gl = this.gl; let any = false, decal = false, shadow = false, overlay = 0;
+    const gl = this.gl; let any = false, decal = false, shadow = false, overlay = 0, noDepth = false;
     for (const b of list) {
       if (!b.batch.count || b.mode === END_PORTAL || b.mode === END_GATEWAY) continue;
       // a texture key 'a|b' is drawn with b as the dissolve mask; '~a' is a texture that repeats (the crystal beam)
@@ -214,6 +215,8 @@ export class Renderer implements MeshSink {
       if (b.mode === SHADOW && !shadow) { shadow = true; gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-1, -10); gl.uniform1f(this.tu.uCutout, 0.004); }
       // particle.fsh: anything under a tenth of opacity is dropped; what is left is blended normally and writes depth
       if (b.mode === PARTICLE) { gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(true); gl.uniform1f(this.tu.uCutout, 0.1); if (shadow) { gl.disable(gl.POLYGON_OFFSET_FILL); shadow = false; } }
+      if (b.mode === SEE_THROUGH && !noDepth) { noDepth = true; gl.disable(gl.DEPTH_TEST); if (shadow) { gl.disable(gl.POLYGON_OFFSET_FILL); shadow = false; } gl.uniform1f(this.tu.uCutout, 0.004); }
+      if (b.mode === NAME && noDepth) { noDepth = false; gl.enable(gl.DEPTH_TEST); }
       if (b.overlay !== overlay) {
         // OverlayTexture: rows 0..7 are red at alpha 178, the rest white with alpha 1 - u / 15 * 0.75; the alpha is the share of the model's own colour
         overlay = b.overlay;
@@ -230,6 +233,7 @@ export class Renderer implements MeshSink {
       if (b.mode === RAYS) { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.lightTex); gl.activeTexture(gl.TEXTURE0); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.uniform1f(this.tu.uCutout, 0.1); }
     }
     if (!any) return;
+    if (noDepth) gl.enable(gl.DEPTH_TEST);
     if (overlay) gl.uniform4f(this.tu.uOverlay, 0, 0, 0, 0);
     if (shadow) gl.disable(gl.POLYGON_OFFSET_FILL);
     if (decal) { gl.disable(gl.BLEND); gl.depthMask(true); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }

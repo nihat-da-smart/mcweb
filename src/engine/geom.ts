@@ -144,6 +144,9 @@ export const PARTICLE = 5;
 export const END_PORTAL = 6, END_GATEWAY = 7;
 /** RenderTypes.dragonRays: coloured triangles added to what is there (the dying dragon's light) */
 export const RAYS = 8;
+/** Font.DisplayMode.SEE_THROUGH (name tags seen through what is in the way): blended, no depth test; then NAME, the same name
+ * where nothing hides it (Font.DisplayMode.NORMAL) */
+export const SEE_THROUGH = 9, NAME = 10;
 /** OverlayTexture cells: none, the red of a hurt mob, and white at u = 0..15 (a creeper about to blow) as WHITE + u */
 export const OV_NONE = 0, OV_HURT = 1, OV_WHITE = 2;
 export class EntityBatches {

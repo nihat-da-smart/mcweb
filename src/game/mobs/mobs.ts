@@ -1146,6 +1146,13 @@ export class Mobs {
   /** right click on a mob; true when something happened */
   interact(m: Mob): boolean {
     const g = this.game, sv = g.survival, held = sv.inv.held;
+    // Mob.checkAndHandleImportantInteractions and NameTagItem.interactLivingEntity: a name tag with a name names the mob, which
+    // then never despawns
+    if (held?.id === 'name_tag' && held.name !== undefined && m.alive) {
+      m.data.customName = held.name; m.data.persistent = true;
+      if (!sv.creative) sv.consumeHeld();
+      return true;
+    }
     if (!held || g.itemData.get(held.id, 'entity_data') === undefined) { const r = this.leashInteract(m); if (r !== null) return r; }
     if ((m.def.type === 'sheep' || m.def.type === 'bogged') && held?.id === 'shears') {
       if (!this.shear(m)) return false;

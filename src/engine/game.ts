@@ -25,7 +25,7 @@ import { CartGame } from '../game/cartgame';
 import { Mounts } from '../game/mountgame';
 import { setAnimations } from './mobanim';
 import { Weather, NONE as P_NONE, RAIN as P_RAIN, SNOW as P_SNOW } from '../game/weather';
-import type { Pose } from './pose';
+import { Pose } from './pose';
 import type { Cart } from '../game/carts';
 import { PistonPush, Pushed } from '../game/pistonpush';
 import { coldEnoughToSnow } from '../gen/biomeinfo';
@@ -974,6 +974,7 @@ export class Game {
   readonly spears = new Spears(this);
   /** the text of signs: editing it, what dyes and ink do to it, and drawing it */
   signs!: Signs;
+  private namePose = new Pose();
   /** the villager the player trades with, and the screen of the trade (AbstractVillager.tradingPlayer) */
   tradingVillager: Merchant | null = null; private tradingScreen: Screen | null = null;
   /** Villager.startTrading (and the wandering trader's): the prices of the player's reputation and the trading screen */
@@ -1551,6 +1552,15 @@ export class Game {
         if (m.showsFire() && m.alive) this.effects.flame(m.ox + (m.x - m.ox) * pt - frame.x, m.oy + (m.y - m.oy) * pt - frame.y, m.oz + (m.z - m.oz) * pt - frame.z, m.width, m.height, frame.yaw, w.getLight(Math.floor(m.x), Math.floor(m.y + m.eyeHeight), Math.floor(m.z)));
         // MobRenderer.getShadowRadius: half the size under a baby
         drawShadow(this.special.batches, w, this.info, m.ox + (m.x - m.ox) * pt, m.oy + (m.y - m.oy) * pt, m.oz + (m.z - m.oz) * pt, m.shadowRadius, 1, frame.x, frame.y, frame.z, darken);
+        // MobRenderer.shouldShowName: a named mob shows its name while the crosshair is on it, within 64 blocks
+        const name = m.data.customName as string | undefined;
+        if (name && !this.options.hideGui && (m === this.mobHit || m.data.nameVisible)) {
+          const nx = m.ox + (m.x - m.ox) * pt - frame.x, ny = m.oy + (m.y - m.oy) * pt + m.height + 0.5 - frame.y, nz = m.oz + (m.z - m.oz) * pt - frame.z;
+          if (nx * nx + (ny - m.height - 0.5) ** 2 + nz * nz <= 4096) {
+            const P = this.namePose; P.reset(); P.translate(nx, ny, nz); P.rotate(1, 180 - frame.yaw); P.rotate(0, -frame.pitch); P.scale(0.025, -0.025, 0.025);
+            this.signs.text.nameTag(this.special.batches, P, name, ml < 0 ? 0xf0 : ml);
+          }
+        }
       }
       // EndCrystalRenderer (within 128 blocks, or anywhere while it sends a beam), with a shadow of half a block
       if (hasModels) for (const c of this.endFight.list) {

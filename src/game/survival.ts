@@ -508,7 +508,7 @@ export class Survival {
     const g = this.game, p = g.player;
     this.dead = true; this.deathTime = 0; this.stopDestroy(); this.stopUse(); this.timeSinceRest = 0; g.mobs?.releaseShoulders?.();
     // DamageSource.getLocalizedDeathMessage: the victim, and whoever is behind the damage
-    const by = src?.by, killer = by ? (by.isPlayer ? 'Player' : g.uiAssets.tr('entity.minecraft.' + (by as Mob).def.type)) : '';
+    const by = src?.by, killer = by ? (by.isPlayer ? 'Player' : ((by as Mob).data?.customName as string | undefined) ?? g.uiAssets.tr('entity.minecraft.' + (by as Mob).def.type)) : '';
     this.deathMessage = (type === 'mob' || type === 'arrow') && !killer ? g.uiAssets.tr('death.attack.generic', 'Player') : g.uiAssets.tr(DEATH[type] ?? DEATH.generic, 'Player', killer);
     g.sounds.play('entity.player.death', 1, (Math.random() - Math.random()) * 0.2 + 1.0, [p.x, p.y, p.z]);
     // Inventory.dropAll: every stack is thrown in a random direction (with the game rule keep_inventory all of it stays)

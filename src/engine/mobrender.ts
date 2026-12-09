@@ -113,7 +113,8 @@ export class MobRenderer {
     if (t === 'squid' || t === 'glow_squid') return baby ? [t + '_baby#main', `squid/${t}_baby`] : [t + '#main', 'squid/' + t];
     if (t === 'cod') return ['cod#main', 'fish/cod'];
     if (t === 'wolf') { const v = m.data.variant ?? 'pale', st = m.data.tame ? '_tame' : (m as any).angry ? '_angry' : ''; return [baby ? 'wolf_baby#main' : 'wolf#main', `wolf/wolf${v === 'pale' ? '' : '_' + v}${st}${baby ? '_baby' : ''}`]; }
-    if (t === 'rabbit') return [baby ? 'rabbit_baby#main' : 'rabbit#main', `rabbit/rabbit_${m.data.variant ?? 'brown'}${baby ? '_baby' : ''}`];
+    // (RabbitRenderer: one named Toast has a look of its own)
+    if (t === 'rabbit') return [baby ? 'rabbit_baby#main' : 'rabbit#main', `rabbit/rabbit_${m.data.customName === 'Toast' ? 'toast' : m.data.variant ?? 'brown'}${baby ? '_baby' : ''}`];
     if (t === 'salmon') { const s = m.data.variant; return [s === 'small' ? 'salmon_small#main' : s === 'large' ? 'salmon_large#main' : 'salmon#main', 'fish/salmon']; }
     if (t === 'tropical_fish') { const big = tropicalLarge(m); return [big ? 'tropical_fish_large#main' : 'tropical_fish_small#main', big ? 'fish/tropical_b' : 'fish/tropical_a']; }
     if (t === 'pufferfish') { const s = m.data.puff ?? 0; return [s === 0 ? 'pufferfish_small#main' : s === 1 ? 'pufferfish_medium#main' : 'pufferfish_big#main', 'fish/pufferfish']; }
@@ -323,6 +324,8 @@ export class MobRenderer {
     if (swimA > 0) { const h = m.height / 2; P.translate(0, h, 0); P.rotate(0, lerp(0, -10 - lerp(m.xRotO, m.xRot, partial), swimA)); P.translate(0, -h, 0); }
     // the dying mob tips over (a spider onto its back: getFlipDegrees)
     if (m.deathTime > 0 && !squid) { const f = Math.min(Math.sqrt(Math.max(((m.deathTime + partial - 1) / 20) * 1.6, 0)), 1); P.rotate(2, f * ((m.def.family ?? m.def.type) === 'spider' || m.def.type === 'silverfish' ? 180 : 90)); }
+    // LivingEntityRenderer.isUpsideDown: Dinnerbone and Grumm stand on their heads
+    else if (!squid && (m.data.customName === 'Dinnerbone' || m.data.customName === 'Grumm')) { P.translate(0, m.height + 0.1, 0); P.rotate(2, 180); }
     // PhantomRenderer.setupRotations: it pitches with its flight
     if (m.def.type === 'phantom') P.rotate(0, lerp(m.xRotO, m.xRot, partial));
     // FoxRenderer.setupRotations: a pouncing fox pitches along its leap
@@ -515,10 +518,17 @@ export class MobRenderer {
       s.du = (t * 0.01) % 1; s.dv = (t * 0.01) % 1; root.render(P, s); s.du = 0; s.dv = 0;
     }
     if (m.def.type === 'sheep') {
-      // Sheep wool colour: the dye colour at three quarters, white stays a light grey
-      const name = m.data.color ?? 'white', c = DYE[name] ?? 0xffffff;
-      const wool = name === 'white' ? 0xe6e6e6 : (Math.floor(((c >> 16) & 255) * 0.75) << 16) | (Math.floor(((c >> 8) & 255) * 0.75) << 8) | Math.floor((c & 255) * 0.75);
-      if (!m.baby && name !== 'white') part('sheep#wool_undercoat', 'sheep/sheep_wool_undercoat', wool);
+      // ColorLerper.Type.SHEEP: the dye colour at three quarters, white stays a light grey; a sheep named jeb_ runs through all
+      // sixteen, a second and a quarter each
+      const woolOf = (n: string) => { const c = DYE[n] ?? 0xffffff; return n === 'white' ? 0xe6e6e6 : (Math.floor(((c >> 16) & 255) * 0.75) << 16) | (Math.floor(((c >> 8) & 255) * 0.75) << 8) | Math.floor((c & 255) * 0.75); };
+      const name = m.data.color ?? 'white', jeb = m.data.customName === 'jeb_';
+      let wool = woolOf(name);
+      if (jeb) {
+        const t = m.tickCount + partial, tc = Math.floor(t), v = Math.floor(tc / 25), dyes = Object.keys(DYE), sub = ((tc % 25) + (t - tc)) / 25;
+        const a = woolOf(dyes[v % 16]), b = woolOf(dyes[(v + 1) % 16]), li = (sh: number) => { const x = (a >> sh) & 255; return x + Math.floor(sub * (((b >> sh) & 255) - x)); };
+        wool = (li(16) << 16) | (li(8) << 8) | li(0);
+      }
+      if (!m.baby && (jeb || name !== 'white')) part('sheep#wool_undercoat', 'sheep/sheep_wool_undercoat', wool);
       if (!m.data.sheared) part(m.baby ? 'sheep_baby#wool' : 'sheep#wool', m.baby ? 'sheep/sheep_wool_baby' : 'sheep/sheep_wool', wool);
     }
   }
