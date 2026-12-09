@@ -27,6 +27,15 @@ export class Player {
   xxa = 0; zza = 0;
   private supportX = 0; private supportY = 0; private supportZ = 0; private hasSupport = false;
   private stuck: number[] | null = null;
+  /** Entity.makeStuckInBlock: the next move goes at these fractions of the speed (cobwebs, berry bushes, powder snow) */
+  makeStuck(sx: number, sy: number, sz: number) { this.fallDistance = 0; this.stuck = [sx, sy, sz]; }
+  /** the powder_snow modifier of the movement speed (LivingEntity.tryAddFrost: ADD_VALUE, minus a twentieth at the most), set by the game */
+  frost = 0;
+  /** PowderSnowBlock.canEntityWalkOnPowderSnow: leather boots on (set by the game) */
+  leatherBoots: () => boolean = () => false;
+  private powderSnow = -1;
+  /** Entity.wasInPowderSnow: the player was in powder snow at the end of the last tick (set by the game) */
+  wasInPowderSnow = false;
   fovMod = 1; fovModO = 1; bob = 0; bobO = 0; walkDist = 0; walkDistO = 0;
   private moveDist = 0; private nextStep = 1; private insideStep: Uint8Array;
   /** called with the block state whose step sound should play, or -1 for a swim sound */
@@ -46,6 +55,8 @@ export class Player {
   useCanSprint = false; useSpeed = 0.2;
   /** ticks a bow has been drawn for (-1: none), for the field of view */
   bowTicks = -1;
+  /** Player.isScoping in the first person view (set by the game) */
+  scoping: () => boolean = () => false;
   /** LivingEntity.isFallFlying (gliding on an elytra) and fallFlyTicks */
   fallFlying = false; fallFlyTicks = 0;
   /** a glider on the chest that its next damage will not break (LivingEntity.canGlideUsing), set by the game */
@@ -63,6 +74,7 @@ export class Player {
     this.fences = fence;
     this.insideStep = blocks.stateSet(tags['minecraft:inside_step_sound_blocks'] ?? []);
     this.waterId = blocks.block('water'); this.bubble = blocks.has('bubble_column') ? blocks.block('bubble_column') : -1;
+    this.powderSnow = blocks.has('powder_snow') ? blocks.id('powder_snow') : -1;
   }
   // ---------------- riding (a minecart)
   readonly isPlayer = true;
@@ -84,7 +96,7 @@ export class Player {
     if (inp) this.keys = { ...inp };
     this.pose = 'stand'; this.eyeHeight += (POSE.stand.eye - this.eyeHeight) * 0.5;
     this.onGround = false; this.fallDistance = 0; this.sprinting = false; this.crouching = false; this.swimming = false;
-    this.fovMod += (1 - this.fovMod) * 0.5;
+    this.fovMod += ((this.scoping() ? 0.1 : 1) - this.fovMod) * 0.5;
     this.updateFluids();
   }
   setPos(x: number, y: number, z: number) { this.x = this.ox = x; this.y = this.oy = y; this.z = this.oz = z; this.vx = this.vy = this.vz = 0; }
@@ -101,7 +113,16 @@ export class Player {
     const x0 = Math.floor(b[0] - EPS) - 1, x1 = Math.floor(b[3] + EPS) + 1, y0 = Math.floor(b[1] - EPS) - 1, y1 = Math.floor(b[4] + EPS) + 1, z0 = Math.floor(b[2] - EPS) - 1, z1 = Math.floor(b[5] + EPS) + 1;
     for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) for (let y = y0; y <= y1; y++) {
       const s = lvl.getState(x, y, z); if (s === 0) continue;
-      const sh = info.collision[s]; if (sh === 0) { if (info.moving[s] && info.movingBoxes) info.movingBoxes(x, y, z, out, info.noClip); continue; }
+      const sh = info.collision[s];
+      if (sh === 0) {
+        if (info.moving[s] && info.movingBoxes) info.movingBoxes(x, y, z, out, info.noClip);
+        // PowderSnowBlock.getCollisionShape: a fall from high enough lands on it, leather boots walk on top unless sneaking
+        else if (s === this.powderSnow) {
+          if (this.fallDistance > 2.5) out.push(x, y, z, x + 1, y + 0.8999999761581421, z + 1);
+          else if (this.leatherBoots() && this.y > y + 1 - 9.999999747378752e-6 && !this.keys.shift) out.push(x, y, z, x + 1, y + 1, z + 1);
+        }
+        continue;
+      }
       const a = info.shapes[sh];
       let ox = 0, oz = 0;
       if (info.flags[s] & F.OFFSET) { const o = info.offset(this.blocks.name(s), x, z); ox = o[0]; oz = o[2]; }
@@ -481,6 +502,8 @@ export class Player {
     // fov and view bobbing state
     let fm = 1; if (this.flying) fm *= 1.1; fm *= (this.speed() / 0.1 + 1) / 2;
     if (this.bowTicks >= 0) { const sc = Math.min(this.bowTicks / 20, 1); fm *= 1 - sc * sc * 0.15; }
+    // (a spyglass at the eye narrows the view to a tenth, SpyglassItem.ZOOM_FOV_MODIFIER)
+    else if (this.scoping()) fm = 0.1;
     this.fovMod += (fm - this.fovMod) * 0.5; this.fovMod = Math.min(Math.max(this.fovMod, 0.1), 1.5);
     const hd = Math.hypot(this.x - this.ox, this.z - this.oz);
     this.walkDist += Math.min(hd * 0.6, 1);
@@ -520,7 +543,7 @@ export class Player {
     if (this.sprinting) { const a = f(this.yaw * DEG); this.vx += -sinT(a) * 0.2; this.vz += cosT(a) * 0.2; }
   }
   /** the movement speed attribute: walking, sprinting (ADD_MULTIPLIED_TOTAL 0.3) and the speed and slowness effects */
-  private speed(): number { return f((this.sprinting ? WALK * 1.3 : WALK) * this.effectSpeed()); }
+  private speed(): number { const base = this.frost ? f(WALK + this.frost) : WALK; return f((this.sprinting ? base * 1.3 : base) * this.effectSpeed()); }
   /** the level of an effect on the player (-1: none) and the movement factor of the effects, set by the game */
   effect: (id: string) => number = () => -1;
   effectSpeed: () => number = () => 1;
@@ -580,7 +603,8 @@ export class Player {
         if (this.vy < 0 && shift) this.vy = 0;
       }
       this.move(this.vx, this.vy, this.vz, shift);
-      if ((this.horizontalCollision || this.jumping) && this.onClimbable()) this.vy = 0.2;
+      // (and in powder snow with leather boots on, one climbs out the same way)
+      if ((this.horizontalCollision || this.jumping) && (this.onClimbable() || (this.wasInPowderSnow && this.leatherBoots()))) this.vy = 0.2;
       let my = this.vy;
       // LivingEntity.travelInAir: levitation lifts, slow falling falls at a hundredth a tick
       const lev = this.effect('levitation');

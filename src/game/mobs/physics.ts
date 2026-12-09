@@ -12,6 +12,11 @@ const EPS = 1.0e-7, f = Math.fround;
  * entity that stands on lava (LiquidBlock.getCollisionShape with EntityCollisionContext.canStandOnFluid): the top of a lava
  * source with no lava above it is solid half a block up, for whatever stands above that
  */
+/**
+ * PowderSnowBlock.getCollisionShape for the mob that is moving (set around its collide): a mob that has fallen far enough
+ * lands on the snow, the mobs that walk on it stand on top, everything else sinks in
+ */
+export const snowCtx = { on: false, id: -1, fall: 0, walk: false, y: 0 };
 export function collectBoxes(level: BlockReader, blocks: Blocks, info: StateInfo, b: Box, out: number[], lavaFeet = NaN) {
   out.length = 0;
   const x0 = Math.floor(b[0] - EPS) - 1, x1 = Math.floor(b[3] + EPS) + 1, y0 = Math.floor(b[1] - EPS) - 1, y1 = Math.floor(b[4] + EPS) + 1, z0 = Math.floor(b[2] - EPS) - 1, z1 = Math.floor(b[5] + EPS) + 1;
@@ -21,6 +26,10 @@ export function collectBoxes(level: BlockReader, blocks: Blocks, info: StateInfo
     if (sh === 0) {
       if (lavaFeet === lavaFeet && (info.fluid[s] & 7) === 6 && lavaFeet > y + 0.5 - 1.0e-5 && (info.fluid[level.getState(x, y + 1, z)] & 3) !== 2) out.push(x, y, z, x + 1, y + 0.5, z + 1);
       else if (info.moving[s] && info.movingBoxes) info.movingBoxes(x, y, z, out, info.noClip);
+      else if (snowCtx.on && s === snowCtx.id) {
+        if (snowCtx.fall > 2.5) out.push(x, y, z, x + 1, y + 0.8999999761581421, z + 1);
+        else if (snowCtx.walk && snowCtx.y > y + 1 - 9.999999747378752e-6) out.push(x, y, z, x + 1, y + 1, z + 1);
+      }
       continue;
     }
     const a = info.shapes[sh];

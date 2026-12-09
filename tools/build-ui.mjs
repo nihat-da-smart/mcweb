@@ -56,6 +56,7 @@ const copies = {
   'smoker.png': 'textures/gui/container/smoker.png', 'generic_54.png': 'textures/gui/container/generic_54.png', 'dispenser.png': 'textures/gui/container/dispenser.png',
   'hopper.png': 'textures/gui/container/hopper.png', 'horse.png': 'textures/gui/container/horse.png', 'enchanting_table.png': 'textures/gui/container/enchanting_table.png', 'anvil.png': 'textures/gui/container/anvil.png', 'grindstone.png': 'textures/gui/container/grindstone.png', 'smithing.png': 'textures/gui/container/smithing.png', 'shulker_box.png': 'textures/gui/container/shulker_box.png', 'villager.png': 'textures/gui/container/villager.png', 'stonecutter.png': 'textures/gui/container/stonecutter.png', 'loom.png': 'textures/gui/container/loom.png', 'cartography_table.png': 'textures/gui/container/cartography_table.png', 'brewing_stand.png': 'textures/gui/container/brewing_stand.png', 'beacon.png': 'textures/gui/container/beacon.png', 'crafter.png': 'textures/gui/container/crafter.png',
   'gamemode_switcher.png': 'textures/gui/container/gamemode_switcher.png', 'credits_vignette.png': 'textures/misc/credits_vignette.png',
+  'vignette.png': 'textures/misc/vignette.png', 'pumpkinblur.png': 'textures/misc/pumpkinblur.png', 'spyglass_scope.png': 'textures/misc/spyglass_scope.png', 'powder_snow_outline.png': 'textures/misc/powder_snow_outline.png',
 };
 const files = [];
 for (const [dst, src] of Object.entries(copies)) { const p = path.join(mc, src); if (fs.existsSync(p)) { fs.copyFileSync(p, path.join(out, dst)); files.push(dst); } }

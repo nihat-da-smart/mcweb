@@ -317,6 +317,10 @@ export class Effects {
         p.vy *= 0.2; if (xa === 0 && za === 0) { p.vx *= 0.1; p.vz *= 0.1; }
         p.life = Math.trunc(8 / (R() * 0.8 + 0.2));
         break;
+      case 'snowflake': // SnowflakeParticle: a flake thrown up out of powder snow that falls back, slowing
+        p.gravity = 0.225; p.friction = 1; p.vx = xa + (R() * 2 - 1) * 0.05; p.vy = ya + (R() * 2 - 1) * 0.05; p.vz = za + (R() * 2 - 1) * 0.05;
+        p.size = 0.1 * (R() * R() + 1); p.life = Math.trunc(16 / (R() * 0.8 + 0.2)) + 2; p.r = 0.923; p.g = 0.964; p.b = 0.999; byAge();
+        break;
       case 'wax_on': case 'wax_off': case 'scrape': // GlowParticle.WaxOnProvider, WaxOffProvider and ScrapeProvider: specks that drift off a block and brighten
         p.friction = 0.96; p.speedUp = true; p.size *= 0.75; p.physics = false; p.lit = 3;
         if (kind === 'wax_on') { p.r = 0.91; p.g = 0.55; p.b = 0.08; } else if (kind === 'wax_off') { p.r = 1; p.g = 0.9; p.b = 1; }
@@ -410,7 +414,9 @@ export class Effects {
       }
       return true;
     }
-    if (k === 'poof' || k === 'spit' || k === 'smoke' || k === 'large_smoke' || k === 'ash' || k === 'white_ash' || k === 'cloud' || k === 'explosion' || k === 'dust' || k === 'sweep_attack' || k === 'entity_effect' || k === 'effect' || k === 'instant_effect' || k === 'witch' || k === 'squid_ink' || k === 'glow_squid_ink' || k === 'glow' || k === 'dragon_breath') p.tex = p.frames[Math.trunc((p.age * (p.frames.length - 1)) / p.life)] ?? p.frames[p.frames.length - 1];
+    // SnowflakeParticle.tick: slower every tick, down more than across
+    if (k === 'snowflake') { p.vx *= 0.95; p.vy *= 0.9; p.vz *= 0.95; }
+    if (k === 'snowflake' || k === 'poof' || k === 'spit' || k === 'smoke' || k === 'large_smoke' || k === 'ash' || k === 'white_ash' || k === 'cloud' || k === 'explosion' || k === 'dust' || k === 'sweep_attack' || k === 'entity_effect' || k === 'effect' || k === 'instant_effect' || k === 'witch' || k === 'squid_ink' || k === 'glow_squid_ink' || k === 'glow' || k === 'dragon_breath') p.tex = p.frames[Math.trunc((p.age * (p.frames.length - 1)) / p.life)] ?? p.frames[p.frames.length - 1];
     else if (k === 'crit' || k === 'enchanted_hit' || k === 'damage_indicator') { p.g *= 0.96; p.b *= 0.9; }
     else if (k === 'lava' && Math.random() > p.age / p.life) this.spawn('smoke', p.x, p.y, p.z, p.vx, p.vy, p.vz);
     return true;

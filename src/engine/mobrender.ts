@@ -302,9 +302,9 @@ export class MobRenderer {
     if (m.def.type === 'pufferfish') P.translate(0, Math.cos(age * 0.05) * 0.08, 0);
     // EndermanRenderer.getRenderOffset: a screaming enderman trembles
     if (m.def.type === 'enderman' && (m as any).creepy) P.translate(gauss() * 0.02, 0, gauss() * 0.02);
-    // LivingEntityRenderer.setupRotations: a zombie turning into something else shakes
-    // (and a cold strider: StriderRenderer.isShaking)
-    let br = gui ? gui.bodyRot : bodyRot; if (m.data.convert !== undefined || m.data.cure !== undefined || m.data.cold) br += Math.cos(Math.floor(m.tickCount + partial) * 3.25) * Math.PI * 0.4;
+    // LivingEntityRenderer.setupRotations: a mob frozen through shakes, and so does a zombie turning into something else and
+    // a skeleton turning into a stray (and a cold strider: StriderRenderer.isShaking)
+    let br = gui ? gui.bodyRot : bodyRot; if (m.data.convert !== undefined || m.data.cure !== undefined || m.data.cold || m.data.freezeConvert !== undefined || m.ticksFrozen >= 140) br += Math.cos(Math.floor(m.tickCount + partial) * 3.25) * Math.PI * 0.4;
     // SquidRenderer.setupRotations: turned with its body, pitched and spun around its middle (and no tipping over when it dies)
     const squid = fam === 'squid' ? (m as any) : null;
     // LivingEntityRenderer: a sleeper lies along its bed, the head a little way towards the pillow

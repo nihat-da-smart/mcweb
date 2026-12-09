@@ -477,6 +477,14 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 - signs and hanging signs: a sign put up opens for writing (four lines, as wide as the board allows, with the cursor,
   selection and clipboard keys of the game); using one again edits the side you face. Dyes colour the text, glow ink
   makes it glow (outlined up close), an ink sac takes the glow away and honeycomb waxes the sign against changes
+- powder snow: you sink into it (a fall of more than two and a half blocks lands on it first, and takes no damage),
+  it holds you back, throws up flakes as you wade, fogs the view from inside and slowly freezes you: frost creeps over
+  the screen, you slow down, and once frozen through it hurts every two seconds. Leather armour keeps the cold out;
+  leather boots walk on top of it and climb out of it. Burning, you melt it as the fire goes out. Mobs freeze too (five
+  times as hard for blazes, magma cubes and striders), shake when frozen through, and a skeleton stuck in it turns into
+  a stray. Cobwebs and berry bushes now hold the player back as well
+- the spyglass: up to the eye, the view narrows to a tenth inside its frame and turns slower; the arm goes up in the
+  third person view. A carved pumpkin worn shows its blur, and the edges of the view darken in dark places (the vignette)
 - beacons: on a pyramid of iron, gold, emerald, diamond or netherite blocks (one to four levels) a beacon shines its
   beam into the sky, tinted by stained glass and panes above it, and every four seconds gives the players near (ten
   blocks a level, any height) the power chosen in its menu for an ingot, an emerald or a diamond: speed or haste,

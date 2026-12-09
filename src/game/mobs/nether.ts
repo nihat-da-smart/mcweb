@@ -328,7 +328,7 @@ export function netherMobs(base: Record<string, MobDef>, slimeDef: MobDef, h: Ne
       },
     },
     wither_skeleton: {
-      ...skeleton, type: 'wither_skeleton', family: 'skeleton', fireImmune: true, immuneTo: ['wither'], width: 0.7, height: 2.4, eye: 2.1, babyWidth: 0.7, babyHeight: 2.4, babyEye: 2.1,
+      ...skeleton, freezesInto: undefined, type: 'wither_skeleton', family: 'skeleton', fireImmune: true, immuneTo: ['wither'], width: 0.7, height: 2.4, eye: 2.1, babyWidth: 0.7, babyHeight: 2.4, babyEye: 2.1,
       ridingOffset: 0.875, attackDamage: 4, shadow: 0.5, sounds: sounds('wither_skeleton'),
       // WitherSkeleton.populateDefaultEquipmentSlots: a stone sword
       equip: (m) => { m.hand = 'stone_sword'; },

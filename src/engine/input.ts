@@ -178,6 +178,8 @@ export class Controls {
     const g = this.game, o = g.options, ss = o.sensitivity * 0.6000000238418579 + 0.20000000298023224 /* the game's float constants 0.6F and 0.2F */, mod = ss * ss * ss, sens = mod * 8;
     let xo: number, yo: number;
     if (o.smoothCamera) { xo = this.smoothX.next(this.accDX * sens, dt * sens); yo = this.smoothY.next(this.accDY * sens, dt * sens); }
+    // (through a spyglass the view turns at an eighth of the speed)
+    else if (o.cameraType === 0 && g.survival.scoping) { this.smoothX.reset(); this.smoothY.reset(); xo = this.accDX * mod; yo = this.accDY * mod; }
     else { this.smoothX.reset(); this.smoothY.reset(); xo = this.accDX * sens; yo = this.accDY * sens; }
     // Entity.turn
     const p = g.player;

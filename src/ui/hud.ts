@@ -219,8 +219,68 @@ export class Hud {
     const name = game.uiAssets.tr('entity.minecraft.ender_dragon');
     g.text(name, Math.floor(g.width / 2) - Math.floor(g.a.textWidth(name) / 2), y - 9, 0xffffff);
   }
+  /** Hud.vignetteBrightness: eases (a hundredth a tick) towards how dark it is where the camera is */
+  private vignetteBrightness = 1; private vignetteMask: HTMLCanvasElement | null = null;
+  /** Hud.scopeScale: the spyglass's circle opens up as it comes to the eye */
+  private scopeScale = 0.5; private lastFrame = 0;
+  /** Hud.updateVignetteBrightness, once a tick */
+  tickVignette() {
+    const game = this.game, p = game.player; if (!p || !game.world) return;
+    const l = game.world.getLight(Math.floor(p.x), Math.floor(p.y + p.eyeHeight), Math.floor(p.z));
+    // Level.getMaxLocalRawBrightness, then Lightmap.getBrightness for the dimension's ambient light
+    const raw = l < 0 ? 15 : Math.max((l >> 4) - game.skyDarken(), l & 15), v = raw / 15, curved = v / (4 - 3 * v), amb = game.dimType()?.ambient_light ?? 0;
+    const level = amb + (1 - amb) * curved, target = Math.min(Math.max(1 - level, 0), 1);
+    this.vignetteBrightness += (target - this.vignetteBrightness) * 0.01;
+  }
+  /** a picture stretched over the whole screen at an opacity (Hud.extractTextureOverlay) */
+  private textureOverlay(g: Gfx, name: string, alpha: number, smooth = false) {
+    const im = g.a.files[name]; if (!im) return;
+    const c = g.ctx; c.save(); c.globalAlpha = alpha; c.imageSmoothingEnabled = smooth; c.drawImage(im, 0, 0, g.width, g.height); c.restore();
+  }
+  /**
+   * Hud.extractCameraOverlays: the vignette, then in the first person view the spyglass's circle or what is worn on the head
+   * (a carved pumpkin), then the frost of powder snow
+   */
+  private cameraOverlays(g: Gfx) {
+    const game = this.game, sv = game.survival, c = g.ctx, w = g.width, h = g.height;
+    const now = performance.now(), dt = this.lastFrame ? Math.min((now - this.lastFrame) / 50, 20) : 0; this.lastFrame = now;
+    if (game.options.vignette) {
+      // RenderPipelines.VIGNETTE (what is under it times one less the vignette's colour): black at the vignette's opacity
+      const vim = g.a.files.vignette;
+      if (vim && vim.width && !this.vignetteMask) {
+        const cv = document.createElement('canvas'); cv.width = vim.width; cv.height = vim.height;
+        const x = cv.getContext('2d')!; x.drawImage(vim, 0, 0);
+        const d = x.getImageData(0, 0, cv.width, cv.height), px = d.data;
+        for (let i = 0; i < px.length; i += 4) { const a = px[i] * (px[i + 3] / 255); px[i] = px[i + 1] = px[i + 2] = 0; px[i + 3] = a; }
+        x.putImageData(d, 0, 0); this.vignetteMask = cv;
+      }
+      const b = Math.min(Math.max(this.vignetteBrightness, 0), 1);
+      if (this.vignetteMask && b > 0) { c.save(); c.globalAlpha = b; c.imageSmoothingEnabled = true; c.drawImage(this.vignetteMask, 0, 0, w, h); c.restore(); }
+    }
+    this.scopeScale += (1.125 - this.scopeScale) * Math.min(0.5 * dt, 1);
+    if (game.options.cameraType === 0) {
+      if (sv.scoping) {
+        // Hud.extractSpyglassOverlay: the circle as large as the shorter side (and a little more), black around it
+        const side = Math.min(w, h), ratio = Math.min(w / side, h / side) * this.scopeScale, sw = Math.floor(side * ratio), sh = sw;
+        const left = Math.trunc((w - sw) / 2), top = Math.trunc((h - sh) / 2), im = g.a.files.spyglass_scope;
+        if (im) { c.save(); c.imageSmoothingEnabled = false; c.drawImage(im, left, top, sw, sh); c.restore(); }
+        g.fill(0, top + sh, w, h - top - sh, 0xff000000); g.fill(0, 0, w, top, 0xff000000);
+        g.fill(0, top, left, sh, 0xff000000); g.fill(left + sw, top, w - left - sw, sh, 0xff000000);
+      } else {
+        this.scopeScale = 0.5;
+        // the camera_overlay of what is worn (a carved pumpkin's blur)
+        for (const slot of [36, 37, 38, 39]) {
+          const it = sv.inv.items[slot]; if (!it) continue;
+          const eq = game.itemData.get(it.id, 'equippable'), want = ({ 36: 'feet', 37: 'legs', 38: 'chest', 39: 'head' } as Record<number, string>)[slot];
+          if (eq?.camera_overlay && eq.slot === want) { const name = String(eq.camera_overlay).replace(/^minecraft:/, '').split('/').pop()!; this.textureOverlay(g, name, 1, name === 'pumpkinblur'); }
+        }
+      }
+    }
+    if (sv.ticksFrozen > 0) this.textureOverlay(g, 'powder_snow_outline', sv.percentFrozen);
+  }
   render(g: Gfx, _partial: number) {
     const game = this.game, w = g.width, h = g.height, sv = game.survival, hidden = game.options.hideGui, cx = Math.floor(w / 2);
+    this.cameraOverlays(g);
     // Hud.extractPortalOverlay: the portal's own picture over the view while its swirl lasts, faint at first
     const pe = game.portals.oEffect + (game.portals.effect - game.portals.oEffect) * _partial;
     if (pe > 0) {

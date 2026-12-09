@@ -31,11 +31,12 @@ const DAMAGE: Record<string, { sound: string; exhaustion: number; bypassInvulner
   falling_anvil: { sound: 'entity.player.hurt', exhaustion: 0.1 }, falling_block: { sound: 'entity.player.hurt', exhaustion: 0.1 },
   thrown: { sound: 'entity.player.hurt', exhaustion: 0.1 }, ender_pearl: { sound: 'entity.player.hurt', exhaustion: 0 },
   fireball: { sound: 'entity.player.hurt_on_fire', exhaustion: 0.1 }, fireworks: { sound: 'entity.player.hurt', exhaustion: 0.1 },
+  freeze: { sound: 'entity.player.hurt_freeze', exhaustion: 0 },
 };
 /** the inventory slot of every equipment slot */
 const EQUIPMENT: Record<string, number> = { feet: 36, legs: 37, chest: 38, head: 39, offhand: 40 };
 /** ItemUseAnimation of the item in use */
-export type UseKind = '' | 'eat' | 'bow' | 'block' | 'crossbow' | 'spear';
+export type UseKind = '' | 'eat' | 'bow' | 'block' | 'crossbow' | 'spear' | 'spyglass';
 /** CrossbowItem.DEFAULT_SOUNDS: the charging sounds when no enchantment has its own */
 const XBOW_SOUNDS: { start?: string; mid?: string; end?: string } = { start: 'item.crossbow.loading_start', mid: 'item.crossbow.loading_middle', end: 'item.crossbow.loading_end' };
 const noNs = (id: string) => id.replace(/^minecraft:/, '');
@@ -43,7 +44,7 @@ const noNs = (id: string) => id.replace(/^minecraft:/, '');
 const DEATH: Record<string, string> = {
   falling_anvil: 'death.attack.anvil', falling_block: 'death.attack.fallingBlock', thrown: 'death.attack.thrown', ender_pearl: 'death.attack.fall',
   fall: 'death.attack.fall', drown: 'death.attack.drown', lava: 'death.attack.lava', in_fire: 'death.attack.inFire', on_fire: 'death.attack.onFire', hot_floor: 'death.attack.hotFloor',
-  mob: 'death.attack.mob', fireball: 'death.attack.fireball', fireworks: 'death.attack.fireworks', explosion: 'death.attack.explosion', player_explosion: 'death.attack.explosion.player', arrow: 'death.attack.arrow', spit: 'death.attack.mob', cactus: 'death.attack.cactus', sweet_berry_bush: 'death.attack.sweetBerryBush', starve: 'death.attack.starve', in_wall: 'death.attack.inWall', out_of_world: 'death.attack.outOfWorld', generic: 'death.attack.generic', generic_kill: 'death.attack.genericKill',
+  freeze: 'death.attack.freeze', mob: 'death.attack.mob', fireball: 'death.attack.fireball', fireworks: 'death.attack.fireworks', explosion: 'death.attack.explosion', player_explosion: 'death.attack.explosion.player', arrow: 'death.attack.arrow', spit: 'death.attack.mob', cactus: 'death.attack.cactus', sweet_berry_bush: 'death.attack.sweetBerryBush', starve: 'death.attack.starve', in_wall: 'death.attack.inWall', out_of_world: 'death.attack.outOfWorld', generic: 'death.attack.generic', generic_kill: 'death.attack.genericKill',
 };
 
 let selfRef: Survival | null = null;
@@ -83,6 +84,16 @@ export class Survival {
   /** Player.hurtDir: where the last blow that pushed the player came from, in degrees from the view (the damage tilt) */
   hurtDir = 0;
   fireTicks = 0; private tickCount = 0;
+  /** Entity.ticksFrozen (powder snow: fully frozen at 140) and isInPowderSnow */
+  ticksFrozen = 0; inPowderSnow = false;
+  /** Entity.getPercentFrozen */
+  get percentFrozen(): number { return Math.fround(Math.min(this.ticksFrozen, 140) / 140); }
+  /** LivingEntity.canFreeze: not a spectator, and nothing of leather worn */
+  canFreeze(): boolean {
+    if (this.spectator) return false;
+    for (const slot of [36, 37, 38, 39]) { const it = this.inv.items[slot]; if (it && /^leather_(boots|leggings|chestplate|helmet)$/.test(it.id)) return false; }
+    return true;
+  }
   /** Player.attackStrengthTicker: ticks since the last swing, a miss or a change of the item in the main hand */
   attackTicker = 0; private lastMain: ItemStack | null = null; private lastMainId: string | null = null;
   /** ItemCooldowns: the tick a cooldown started and ends at, by item */
@@ -152,7 +163,7 @@ export class Survival {
   }
   private reset() {
     this.health = 20; this.food = 20; this.saturation = 5; this.exhaustion = 0; this.foodTimer = 0; this.air = 300; this.effects.clear(); this.absorption = 0;
-    this.hurtTime = 0; this.invulnerableTime = 0; this.lastHurt = 0; this.dead = false; this.deathTime = 0; this.fireTicks = 0;
+    this.hurtTime = 0; this.invulnerableTime = 0; this.lastHurt = 0; this.dead = false; this.deathTime = 0; this.fireTicks = 0; this.ticksFrozen = 0;
     this.attackTicker = 0; this.cooldowns.clear(); this.hurtDir = 0; this.wornKnown = false;
   }
   setMode(m: GameMode) { if (m !== this.mode) this.previousMode = this.mode; this.mode = m; this.applyMode(); if (m === 'spectator') this.game.mobs?.releaseShoulders?.(); }
@@ -173,7 +184,7 @@ export class Survival {
   /** ServerPlayer.shoulderEntityLeft and shoulderEntityRight: the saved parrots on the shoulders, and when the last one sat down */
   shoulder: [any, any] = [null, null]; shoulderSince = 0;
   save(): unknown {
-    return { sh: this.shoulder[0] || this.shoulder[1] ? this.shoulder : undefined, eff: this.effects.save(), abs: this.absorption || undefined, rest: this.timeSinceRest, mode: this.mode, prev: this.previousMode ?? undefined, inv: this.inv.toJSON(), sel: this.inv.selected, health: this.health, food: this.food, sat: this.saturation, exh: this.exhaustion, air: this.air, fire: this.fireTicks,
+    return { sh: this.shoulder[0] || this.shoulder[1] ? this.shoulder : undefined, eff: this.effects.save(), abs: this.absorption || undefined, rest: this.timeSinceRest, mode: this.mode, prev: this.previousMode ?? undefined, inv: this.inv.toJSON(), sel: this.inv.selected, health: this.health, food: this.food, sat: this.saturation, exh: this.exhaustion, air: this.air, fire: this.fireTicks, frz: this.ticksFrozen || undefined,
       xp: [this.xpLevel, this.xpProgress, this.xpTotal], items: this.entities.save(), orbs: this.orbs.save(), es: this.enchantSeed, dead: this.dead, ender: this.enderItems.some((i) => i) ? this.enderItems : undefined };
   }
   load(o: any) {
@@ -182,7 +193,7 @@ export class Survival {
     this.previousMode = GAME_MODES.includes(o.prev) ? o.prev : null;
     this.inv.load(o.inv); this.inv.selected = o.sel ?? 0;
     this.timeSinceRest = o.rest ?? 0; this.effects.load(o.eff); this.absorption = o.abs ?? 0;
-    this.health = o.health ?? 20; this.food = o.food ?? 20; this.saturation = o.sat ?? 5; this.exhaustion = o.exh ?? 0; this.air = o.air ?? 300; this.fireTicks = o.fire ?? 0;
+    this.health = o.health ?? 20; this.food = o.food ?? 20; this.saturation = o.sat ?? 5; this.exhaustion = o.exh ?? 0; this.air = o.air ?? 300; this.fireTicks = o.fire ?? 0; this.ticksFrozen = o.frz ?? 0;
     if (Array.isArray(o.xp)) [this.xpLevel, this.xpProgress, this.xpTotal] = o.xp;
     this.entities.load(o.items);
     this.orbs.load(o.orbs);
@@ -562,6 +573,13 @@ export class Survival {
       this.tickFood();
       this.movementExhaustion();
     } else if (p.y < g.world.minY - 64) this.hurt('out_of_world', 4);
+    this.insideBlocks();
+    // LivingEntity.aiStep, freezing: thawing out of powder snow, the slowness of the cold underfoot, and a hurt every two
+    // seconds once frozen through
+    if (!this.inPowderSnow || !this.canFreeze()) this.ticksFrozen = Math.max(0, this.ticksFrozen - 2);
+    const on = g.world.getState(Math.floor(p.x), Math.floor(p.y - 0.2), Math.floor(p.z));
+    p.frost = this.ticksFrozen > 0 && !(info.flags[on] & F.AIR) ? Math.fround(-0.05 * this.percentFrozen) : 0;
+    if (this.tickCount % 40 === 0 && this.ticksFrozen >= 140 && this.canFreeze()) this.hurt('freeze', 1);
     // Player.aiStep: items within one block around the player (half a block above and below) are picked up
     const b = p.box(), pick = this.health > 0 && !this.spectator ? [b[0] - 1, b[1] - 0.5, b[2] - 1, b[3] + 1, b[4] + 0.5, b[5] + 1] : null;
     this.entities.tick(pick, (s) => this.inv.add(s));
@@ -589,6 +607,42 @@ export class Survival {
     }
     return false;
   }
+  /**
+   * Entity.applyEffectsFromBlocks for what holds the player back: cobwebs, berry bushes and powder snow slow the next move
+   * (powder snow only around the feet); powder snow freezes, puts a fire out and melts under one who burns. A spectator
+   * goes through it all.
+   */
+  private insideBlocks() {
+    const g = this.game, p = g.player, blocks = g.blocks;
+    this.inPowderSnow = false; p.wasInPowderSnow = false;
+    if (this.spectator || this.dead) return;
+    const b = p.box(), E = 1e-5, feet = blocks.name(g.world.getState(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)));
+    let snow = false; const melt: number[][] = [];
+    for (let x = Math.floor(b[0] + E); x <= Math.floor(b[3] - E); x++) for (let y = Math.floor(b[1] + E); y <= Math.floor(b[4] - E); y++) for (let z = Math.floor(b[2] + E); z <= Math.floor(b[5] - E); z++) {
+      const name = blocks.name(g.world.getState(x, y, z));
+      // CobwebBlock.entityInside (weaving lets one through faster)
+      if (name === 'cobweb') { if (this.effects.has('weaving')) p.makeStuck(0.5, 0.25, 0.5); else p.makeStuck(0.25, 0.05000000074505806, 0.25); }
+      else if (name === 'sweet_berry_bush') p.makeStuck(0.800000011920929, 0.75, 0.800000011920929);
+      else if (name === 'powder_snow') {
+        snow = true;
+        if (feet === 'powder_snow') {
+          p.makeStuck(0.8999999761581421, 1.5, 0.8999999761581421);
+          // flakes thrown up by one who moves through it
+          if ((p.x !== p.ox || p.z !== p.oz) && Math.random() < 0.5) g.effects.spawn('snowflake', p.x, y + 1, p.z, (Math.random() * 2 - 1) * 0.083333336, 0.05000000074505806, (Math.random() * 2 - 1) * 0.083333336);
+        }
+        if (this.fireTicks > 0) melt.push([x, y, z]);
+      }
+    }
+    // InsideBlockEffectType.FREEZE and EXTINGUISH, after the snow a burning player stands in has melted
+    for (const [x, y, z] of melt) g.sim.destroyBlock(x, y, z, false);
+    if (snow) {
+      // (Entity.wasInPowderSnow for the next tick's move: the climb out with leather boots)
+      this.inPowderSnow = true; p.wasInPowderSnow = true;
+      if (this.canFreeze()) this.ticksFrozen = Math.min(140, this.ticksFrozen + 1);
+      // Entity.clearFire
+      this.fireTicks = Math.min(0, this.fireTicks);
+    }
+  }
   /** blocks that hurt on contact: cactus and berry bushes the box reaches into, magma underfoot */
   private touch() {
     const g = this.game, p = g.player, b = p.box(), E = 1e-5, blocks = g.blocks;
@@ -597,6 +651,8 @@ export class Survival {
       if (name === 'cactus') this.hurt('cactus', 1);
       // BaseFireBlock.entityInside: fire sets alight (the longer one stays, the longer one burns) and burns: 1 a hit, soul fire 2
       else if (name === 'fire' || name === 'soul_fire') {
+        // (InsideBlockEffectType.CLEAR_FREEZE)
+        this.ticksFrozen = 0;
         if (this.invulnerable) this.fireTicks = Math.max(this.fireTicks, 1);
         else { let ft = this.fireTicks; if (ft < 0) ft++; else ft += 1 + Math.floor(Math.random() * 2); if (ft >= 0 && ft < 160) ft = 160; this.fireTicks = ft; }
         this.hurt('in_fire', name === 'fire' ? 1 : 2);
@@ -885,6 +941,8 @@ export class Survival {
     const d = g.itemData, c = d.get(s.id, 'consumable'), food = d.get(s.id, 'food');
     // BowItem.use: there must be an arrow somewhere (creative players need none)
     if (s.id === 'bow') { if (!this.creative && !this.findProjectile()) return 0; this.beginUse(s, 72000, 'bow'); return 2; }
+    // SpyglassItem.use: up to the eye for a minute at the most
+    if (s.id === 'spyglass') { const p = g.player; g.sounds.play('item.spyglass.use', 1, 1, [p.x, p.y, p.z]); this.beginUse(s, 1200, 'spyglass'); return 2; }
     // CrossbowItem.use: a loaded crossbow shoots at once; an empty one is drawn when there is something to load
     if (s.id === 'crossbow') {
       if (s.charged?.length) { this.shootCrossbow(this.inv.heldSlot); return 2; }
@@ -941,8 +999,12 @@ export class Survival {
         g.sounds.play('entity.arrow.shoot', 1, 1 / (Math.random() * 0.4 + 1.2) + pow * 0.5, [p.x, p.y, p.z]);
       }
     }
+    // SpyglassItem.releaseUsing
+    if (s && this.useKind === 'spyglass') g.sounds.play('item.spyglass.stop_using', 1, 1, [p.x, p.y, p.z]);
     this.stopUse();
   }
+  /** Player.isScoping: looking through a spyglass */
+  get scoping(): boolean { return this.useRemaining > 0 && this.useKind === 'spyglass'; }
   private consumeEffects(s: ItemStack) {
     const g = this.game, p = g.player, c = g.itemData.get(s.id, 'consumable') ?? {}, drink = c.animation === 'drink';
     const sound = (typeof c.sound === 'string' ? c.sound : c.sound?.sound_id ?? 'entity.generic.eat').replace(/^minecraft:/, '');
@@ -970,7 +1032,11 @@ export class Survival {
         // ItemStack.onUseTick: KineticWeapon.damageEntities
         g.spears.kineticTick(s, this.useTotal - this.useRemaining);
         if (--this.useRemaining === 0) this.stopUse();
-      } else if (--this.useRemaining === 0) this.stopUse();
+      } else if (--this.useRemaining === 0) {
+        // SpyglassItem.finishUsingItem
+        if (this.useKind === 'spyglass') { const p = g.player; g.sounds.play('item.spyglass.stop_using', 1, 1, [p.x, p.y, p.z]); }
+        this.stopUse();
+      }
     } finally { inv.hand = 0; }
   }
   /** Consumable.onConsume and FoodProperties.onConsume */

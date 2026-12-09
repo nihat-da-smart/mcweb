@@ -9,7 +9,7 @@ import type { ItemData } from '../../shared/itemdata';
 import { attributeValue } from '../../shared/itemdata';
 import { BYPASSES_ARMOR, NO_KNOCKBACK, IS_FIRE, afterArmor } from '../combat';
 import { PathLevel, PathMob, PT_MALUS } from './path';
-import { collide, noCollision, clearLine, Box } from './physics';
+import { snowCtx, collide, noCollision, clearLine, Box } from './physics';
 import { limitPistonMovement } from '../pistonpush';
 import { GoalSelector } from './goals';
 import { EffectHolder, type Effect } from '../effects';
@@ -236,6 +236,8 @@ export interface MobDef {
   family?: string;
   /** Zombie.convertsInWater: after half a minute with its eyes under water it shakes, and fifteen seconds later becomes this */
   drownsInto?: string;
+  /** Skeleton.doFreezeConversion: what it becomes after seven seconds in powder snow and fifteen of shaking */
+  freezesInto?: string;
   /** a new mob of this kind, for the kinds with a class of their own */
   create?(w: MobWorld, def: MobDef): Mob;
   /** the entity type tags that hold this kind (filled in from the game data) */
@@ -441,7 +443,10 @@ export class Mob implements PathMob, Target {
   move(dx: number, dy: number, dz: number) {
     const w = this.world;
     if (this.stuck) { dx *= this.stuck[0]; dy *= this.stuck[1]; dz *= this.stuck[2]; this.stuck = null; this.vx = this.vy = this.vz = 0; }
+    if (snowCtx.id === -1) snowCtx.id = w.blocks.has('powder_snow') ? w.blocks.id('powder_snow') : -2;
+    snowCtx.on = true; snowCtx.fall = this.fallDistance; snowCtx.walk = !!this.def.tags?.has('powder_snow_walkable_mobs'); snowCtx.y = this.y;
     const m = collide(w, w.blocks, w.info, this.box(), dx, dy, dz, this.onGround, this.maxUpStep(), this.standsOnLava() ? this.y : NaN), len = m[0] * m[0] + m[1] * m[1] + m[2] * m[2];
+    snowCtx.on = false;
     if (len > 1.0e-7 || dx * dx + dy * dy + dz * dz - len < 1.0e-7) { this.x += m[0]; this.y += m[1]; this.z += m[2]; }
     const xc = Math.abs(dx - m[0]) >= 1.0e-5, zc = Math.abs(dz - m[2]) >= 1.0e-5;
     this.horizontalCollision = xc || zc; this.verticalCollision = dy !== m[1];
@@ -472,6 +477,10 @@ export class Mob implements PathMob, Target {
     // blocks the mob is inside of (cobwebs, berry bushes, fire); then rain puts a fire out (Entity.move)
     const wasOnFire = this.fireTicks > 0;
     this.insideBlocks();
+    // LivingEntity.aiStep, freezing: out of the snow it thaws; frozen through it is hurt every two seconds (five times as
+    // much for the mobs of the nether's heat)
+    if (!this.inPowderSnow || !this.canFreeze()) this.ticksFrozen = Math.max(0, this.ticksFrozen - 2);
+    if (this.tickCount % 40 === 0 && this.ticksFrozen >= 140 && this.canFreeze() && this.alive) this.hurt('freeze', this.def.tags?.has('freeze_hurts_extra_types') ? 5 : 1);
     if (this.fireTicks > 0 && this.world.inRain(this.x, this.y, this.z, this.y + this.height)) this.fireTicks = 0;
     if (wasOnFire && this.fireTicks <= 0) this.playSound('entity.generic.extinguish_fire', 0.7, 1.6 + (this.rnd.float() - this.rnd.float()) * 0.4);
     const here = this.blockDataAt(Math.floor(this.x), Math.floor(this.y), Math.floor(this.z)).speed, sf = here === 1 ? this.blockDataAt(Math.floor(this.x), Math.floor(this.y - 0.500001), Math.floor(this.z)).speed : here;
@@ -489,15 +498,22 @@ export class Mob implements PathMob, Target {
     if (this.def.sounds.step) this.playSound(this.def.sounds.step, 0.15, 1);
     else { const t = w.info.soundTypes[w.info.blockData.get(w.blocks.name(on))?.sound ?? 0]; if (t) this.playSound(t[3], t[0] * 0.15, t[1]); }
   }
+  /** Entity.ticksFrozen and isInPowderSnow */
+  ticksFrozen = 0; inPowderSnow = false;
+  /** Entity.canFreeze: not the mobs of the cold (strays, polar bears, snow golems) nor the wither */
+  canFreeze(): boolean { return !this.def.tags?.has('freeze_immune_entity_types'); }
   protected insideBlocks() {
     const w = this.world, b = this.box();
+    let snow = false; const melt: number[][] = [];
+    this.inPowderSnow = false;
     for (let x = Math.floor(b[0] + 1.0e-5); x <= Math.floor(b[3] - 1.0e-5); x++) for (let y = Math.floor(b[1] + 1.0e-5); y <= Math.floor(b[4] - 1.0e-5); y++) for (let z = Math.floor(b[2] + 1.0e-5); z <= Math.floor(b[5] - 1.0e-5); z++) {
       const s = w.getState(x, y, z); if (s === 0) continue;
       const name = w.blocks.name(s);
       if (name === 'cobweb') { this.stuck = [0.25, 0.05, 0.25]; this.fallDistance = 0; }
       else if (name === 'sweet_berry_bush') { this.stuck = [0.8, 0.75, 0.8]; this.fallDistance = 0; if (+(w.blocks.get(s, 'age') ?? 0) > 0 && (Math.abs(this.x - this.ox) >= 0.003 || Math.abs(this.z - this.oz) >= 0.003)) this.hurt('sweet_berry_bush', 1); }
       else if (name === 'cactus') this.hurt('cactus', 1);
-      else if (name === 'fire' || name === 'soul_fire') { this.hurt('in_fire', name === 'fire' ? 1 : 2); if (this.fireTicks < 160) this.fireTicks = 160; }
+      else if (name === 'fire' || name === 'soul_fire') { this.ticksFrozen = 0; this.hurt('in_fire', name === 'fire' ? 1 : 2); if (this.fireTicks < 160) this.fireTicks = 160; }
+      else if (name === 'powder_snow') { snow = true; if (this.fireTicks > 0 && w.mobGriefing()) melt.push([x, y, z]); }
       else if (name === 'water_cauldron' || name === 'powder_snow_cauldron' || name === 'lava_cauldron') {
         // LayeredCauldronBlock and LavaCauldronBlock.entityInside: what fills a cauldron, up to how full it is
         const top = name === 'lava_cauldron' ? 0.9375 : (6 + 3 * +(w.blocks.get(s, 'level') ?? 1)) / 16;
@@ -510,6 +526,15 @@ export class Mob implements PathMob, Target {
           w.setBlock(x, y, z, lv <= 0 ? w.blocks.id('cauldron') : w.blocks.with(w.blocks.id(kind), 'level', String(lv)));
         }
       }
+    }
+    // PowderSnowBlock.entityInside: held back where its feet are in the snow; it freezes, and the snow a burning mob is in
+    // melts (with mob griefing) as the fire goes out
+    if (snow) {
+      if (w.blocks.name(w.getState(Math.floor(this.x), Math.floor(this.y), Math.floor(this.z))) === 'powder_snow') { this.stuck = [0.8999999761581421, 1.5, 0.8999999761581421]; this.fallDistance = 0; }
+      for (const [x, y, z] of melt) w.destroyBlock(x, y, z, false);
+      this.inPowderSnow = true;
+      if (this.canFreeze()) this.ticksFrozen = Math.min(140, this.ticksFrozen + 1);
+      this.fireTicks = Math.min(0, this.fireTicks);
     }
   }
   /** LivingEntity.causeFallDamage */
@@ -674,6 +699,14 @@ export class Mob implements PathMob, Target {
       if (d.convert !== undefined) { if (--d.convert < 0) { this.world.convert(this, this.def.drownsInto, this.def.type === 'husk' ? 'entity.husk.converted_to_zombie' : 'entity.zombie.converted_to_drowned'); return; } }
       else if (this.eyeInWater) { d.inWater = (d.inWater ?? -1) + 1; if (d.inWater >= 600) d.convert = 300; }
       else d.inWater = -1;
+    }
+    // Skeleton.tick: seven seconds in powder snow start the change into a stray, fifteen more finish it
+    if (this.def.freezesInto && this.alive) {
+      const d = this.data;
+      if (this.inPowderSnow) {
+        if (d.freezeConvert !== undefined) { if (--d.freezeConvert < 0) { this.world.convert(this, this.def.freezesInto, 'entity.skeleton.converted_to_stray'); return; } }
+        else { d.inSnow = (d.inSnow ?? 0) + 1; if (d.inSnow >= 140) d.freezeConvert = 300; }
+      } else { d.inSnow = -1; delete d.freezeConvert; }
     }
     if (this.checkDespawn()) return;
     if (this.swingTime >= 0 && ++this.swingTime >= 6) this.swingTime = -1;

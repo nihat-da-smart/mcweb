@@ -183,7 +183,7 @@ function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
       },
     },
     skeleton: {
-      type: 'skeleton', shadow: 0.5, ridingOffset: 0.7, width: 0.6, height: 1.99, eye: 1.74, babyWidth: 0.6, babyHeight: 1.99, babyEye: 1.74, maxHealth: 20, speed: 0.25, monster: true, attackDamage: 2,
+      type: 'skeleton', shadow: 0.5, ridingOffset: 0.7, width: 0.6, height: 1.99, eye: 1.74, babyWidth: 0.6, babyHeight: 1.99, babyEye: 1.74, maxHealth: 20, speed: 0.25, monster: true, attackDamage: 2, freezesInto: 'stray',
       sunSensitive: true, xp: 5, ambientInterval: 80, humanoid: true, sounds: sounds('skeleton'), food: '',
       // AbstractSkeleton.populateDefaultEquipmentSlots
       equip: (m) => { m.hand = 'bow'; },

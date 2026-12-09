@@ -105,7 +105,7 @@ export interface Frame {
   /** the end portal's stars over the whole picture (the screen in front asks for them) */
   portalScreen?: boolean;
   /** 0 air, 1 water, 2 lava */
-  eyeFluid: number; waterVision: number; outline: number[][] | null; underHorizon: boolean; roll?: Mat | null;
+  eyeFluid: number; waterVision: number; /** the camera is a spectator's */ spectator?: boolean; outline: number[][] | null; underHorizon: boolean; roll?: Mat | null;
   /** the lowest y of the dimension (the void darkens the view below it) */
   minY?: number;
   /** game time in ticks (clouds drift with it) */
@@ -431,6 +431,8 @@ export class Renderer implements MeshSink {
       fogCol = [...(env.get('visual/water_fog_color', pt) as number[])];
       envStart = env.get('visual/water_fog_start_distance', pt); envEnd = (env.get('visual/water_fog_end_distance', pt) as number) * Math.max(0.25, f.waterVision); skyEnd = envEnd;
     } else if (f.eyeFluid === 2) { fogCol = [0.6, 0.1, 0]; envStart = 0.25; envEnd = 1; skyEnd = envEnd; }
+    // PowderedSnowFogEnvironment: two blocks of pale blue (a spectator sees further)
+    else if (f.eyeFluid === 3) { fogCol = [0x9f / 255, 0xbb / 255, 0xcc / 255]; if (f.spectator) { envStart = -8; envEnd = this.renderDist * 16 * 0.5; } else { envStart = 0; envEnd = 2; } skyEnd = envEnd; }
     else {
       let fc = env.get('visual/fog_color', pt) as number[];
       if (this.renderDist >= 4) {
@@ -457,7 +459,7 @@ export class Renderer implements MeshSink {
     }
     // void darkness
     const voidRange = 32, dark = Math.min(Math.max((voidRange + (f.minY ?? -64) - f.y) / voidRange, 0), 1);
-    if (dark > 0 && f.eyeFluid !== 2) { const b = (1 - dark) * (1 - dark); fogCol = fogCol.map((c) => c * b); }
+    if (dark > 0 && f.eyeFluid !== 2 && f.eyeFluid !== 3) { const b = (1 - dark) * (1 - dark); fogCol = fogCol.map((c) => c * b); }
     if (f.eyeFluid === 1 && fogCol[0] !== 0 && fogCol[1] !== 0 && fogCol[2] !== 0) { const t = 1 / Math.max(fogCol[0], fogCol[1], fogCol[2]); fogCol = fogCol.map((c) => c + f.waterVision * (c * t - c)); }
     const span = Math.min(Math.max(rdBlocks / 10, 4), 64), rdStart = rdBlocks - span, rdEnd = rdBlocks;
 

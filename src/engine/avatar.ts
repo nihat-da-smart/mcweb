@@ -109,7 +109,7 @@ export class Avatar {
     const stab = swinging && g.hand.swingType === 'stab';
     const armPose = (st: typeof main, hand: number) => !st ? 'empty' : !swinging && st.id === 'crossbow' && chargeLook(st) !== -1 ? 'crossbow_hold'
       : using === hand && kind === 'block' ? 'block' : using === hand && kind === 'bow' ? 'bow' : using === hand && kind === 'crossbow' ? 'crossbow_charge'
-      : using === hand && kind === 'spear' ? 'spear' : (stab && g.hand.swingHand === hand) || sv.items.inTag(st.id, 'spears') ? 'spear' : 'item';
+      : using === hand && kind === 'spear' ? 'spear' : using === hand && kind === 'spyglass' ? 'spyglass' : (stab && g.hand.swingHand === hand) || sv.items.inTag(st.id, 'spears') ? 'spear' : 'item';
     const TWO_HANDED = ['bow', 'crossbow_charge', 'crossbow_hold'];
     const rightPose = armPose(main, 0);
     const leftPose = TWO_HANDED.includes(rightPose) ? (off ? 'item' : 'empty') : armPose(off, 1);
@@ -137,6 +137,10 @@ export class Avatar {
           // SpearAnimations.thirdPersonHandUse (with the charge of the hand that uses the spear)
           const st = right ? main : off, mine = using === (right ? 0 : 1);
           thirdPersonHandUse(arm, head, right, st ? g.itemData.get(st.id, 'kinetic_weapon') : null, mine ? usedTicks : 0, swim > 0);
+        } else if (pose === 'spyglass') {
+          // HumanoidModel.ArmPose.SPYGLASS: the arm up to the eye, following the head
+          arm.xRot = Math.min(Math.max(head.xRot - 1.9198622 - (crouch ? 0.2617994 : 0), -2.4), 3.3);
+          arm.yRot = head.yRot + (right ? -0.2617994 : 0.2617994);
         } else if (pose === 'crossbow_hold') {
           // AnimationUtils.animateCrossbowHold: the holding arm along the look, the other across to steady it
           const hold = right ? ra : la, other = right ? la : ra;

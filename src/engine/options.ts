@@ -5,6 +5,8 @@ import { KeyBinds } from './keys';
 export type CameraType = 0 | 1 | 2;
 export class Options {
   fov = 70; renderDistance = 8; guiScale = 0; gamma = 0.5; viewBobbing = true;
+  /** the darkened edges of the view in dark places (Options.vignette) */
+  vignette = true;
   /** AttackIndicatorStatus: 0 off, 1 under the crosshair, 2 next to the hotbar */
   attackIndicator = 1;
   // mouse settings

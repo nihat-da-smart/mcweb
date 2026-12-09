@@ -176,15 +176,15 @@ export function monsters(base: Record<string, MobDef>): Record<string, MobDef> {
       },
     },
     stray: {
-      ...skeleton, type: 'stray', family: 'skeleton', sounds: sounds('stray'), arrowEffects: [{ id: 'slowness', dur: 600, amp: 0 }],
+      ...skeleton, freezesInto: undefined, type: 'stray', family: 'skeleton', sounds: sounds('stray'), arrowEffects: [{ id: 'slowness', dur: 600, amp: 0 }],
       // Stray.checkStraySpawnRules: under the open sky, looking through powder snow
       spawnRule: (c) => { let dy = 1; while (c.block(0, dy, 0) === 'powder_snow') dy++; return c.monster() && c.seeSky(0, dy - 1, 0); },
     },
     bogged: {
-      ...skeleton, type: 'bogged', family: 'skeleton', maxHealth: 16, sounds: sounds('bogged'), attackInterval: 70, arrowEffects: [{ id: 'poison', dur: 100, amp: 0 }],
+      ...skeleton, freezesInto: undefined, type: 'bogged', family: 'skeleton', maxHealth: 16, sounds: sounds('bogged'), attackInterval: 70, arrowEffects: [{ id: 'poison', dur: 100, amp: 0 }],
       // (shears take its mushrooms: Mobs.shear)
     },
-    parched: { ...skeleton, type: 'parched', family: 'skeleton', immuneTo: ['weakness'], maxHealth: 16, sounds: sounds('parched'), attackInterval: 70, spawnRule: surface, arrowEffects: [{ id: 'weakness', dur: 600, amp: 0 }] },
+    parched: { ...skeleton, freezesInto: undefined, type: 'parched', family: 'skeleton', immuneTo: ['weakness'], maxHealth: 16, sounds: sounds('parched'), attackInterval: 70, spawnRule: surface, arrowEffects: [{ id: 'weakness', dur: 600, amp: 0 }] },
     // CaveSpider.doHurtTarget: seven seconds of poison on Normal
     cave_spider: { ...spider, type: 'cave_spider', family: 'spider', width: 0.7, height: 0.5, eye: 0.45, babyWidth: 0.7, babyHeight: 0.5, babyEye: 0.45, maxHealth: 12, shadow: 0.56, onHit: (m, t) => m.world.giveEffect(t, { id: 'poison', dur: 7 * 20, amp: 0 }) },
   };

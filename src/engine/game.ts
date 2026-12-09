@@ -358,6 +358,8 @@ export class Game {
       return !this.survival.items.damageable(st) || (st.damage ?? 0) < this.survival.items.maxDamage(st.id) - 1;
     };
     this.player.onGlideWear = () => this.survival.damageSlot(38, 1);
+    this.player.leatherBoots = () => this.survival.inv.items[36]?.id === 'leather_boots';
+    this.player.scoping = () => this.options.cameraType === 0 && this.survival.scoping;
     // LivingEntity.handleFallFlyingCollisions: the fall sound and fly_into_wall damage
     this.player.onFlyIntoWall = (dmg) => { const p = this.player; this.sounds.play(Math.trunc(dmg) > 4 ? 'entity.player.big_fall' : 'entity.player.small_fall', 1, 1, [p.x, p.y, p.z]); this.survival.hurt('fly_into_wall', dmg); };
     this.player.riding = () => !!this.player.vehicle;
@@ -1388,6 +1390,7 @@ export class Game {
     this.player.hungry = !this.survival.creative && this.survival.food <= 6;
     this.sleep.tick();
     if (this.overlayTime > 0) this.overlayTime--;
+    this.hud.tickVignette();
     // LocalPlayer.handlePortalTransitionEffect and Entity.handlePortal: the swirl, and the trip once it has been long enough
     this.portals.tick();
     // the dead and the sleeping do not move
@@ -1478,6 +1481,8 @@ export class Game {
       const es = w.getState(Math.floor(cx), Math.floor(cy), Math.floor(cz)), fl = this.info.fluid[es];
       let eyeFluid = 0;
       if (fl & 3) { const above = this.info.fluid[w.getState(Math.floor(cx), Math.floor(cy) + 1, Math.floor(cz))]; const h = (above & 3) === (fl & 3) ? 1 : (fl >> 4) / 9; if (cy < Math.floor(cy) + h) eyeFluid = fl & 3; }
+      // Camera.getFluidInCamera: FogType.POWDER_SNOW with the camera in powder snow (3 here)
+      if (!eyeFluid && this.blocks.name(w.getState(Math.floor(cx), Math.floor(cy), Math.floor(cz))) === 'powder_snow') eyeFluid = 3;
       let roll: Mat | null = null;
       if (this.options.viewBobbing) {
         const wd = -(p.walkDistO + (p.walkDist - p.walkDistO) * a), b = p.bobO + (p.bob - p.bobO) * a;
@@ -1492,7 +1497,7 @@ export class Game {
       }
       const fm = p.fovModO + (p.fovMod - p.fovModO) * a;
       // Camera.modifyFovBasedOnDeathOrFluid: the view narrows inside water and lava (fov effect scale 1)
-      const fluidFov = eyeFluid ? 0.85714287 : 1;
+      const fluidFov = eyeFluid === 1 || eyeFluid === 2 ? 0.85714287 : 1;
       // the crosshair target is picked again for every frame (GameRenderer.pick with the partial tick); those who may not
       // build see no outline, and F1 hides it with the rest of the interface
       let outline: number[][] | null = null;
@@ -1509,9 +1514,10 @@ export class Game {
         }
       }
       this.camera = { x: cx, y: cy, z: cz };
-      frame = { x: cx, y: cy, z: cz, yaw, pitch, fov: this.options.fov * fm * fluidFov, partial: a, eyeFluid, waterVision: p.waterVision(), outline, underHorizon: cy - 63 < 0 && eyeFluid === 0, roll: worldRoll, minY: w.minY };
+      frame = { x: cx, y: cy, z: cz, yaw, pitch, fov: this.options.fov * fm * fluidFov, partial: a, eyeFluid, spectator: this.survival.spectator, waterVision: p.waterVision(), outline, underHorizon: cy - 63 < 0 && eyeFluid === 0, roll: worldRoll, minY: w.minY };
       // GameRenderer.renderItemInHand: only in first person, not while asleep, not for spectators, not with the interface hidden
-      if (!third && !asleep && !o.hideGui && !sv.spectator) {
+      // (and ItemInHandRenderer: nothing in the hands shows while looking through a spyglass)
+      if (!third && !asleep && !o.hideGui && !sv.spectator && !sv.scoping) {
         this.hand.build(a, viewRot(p.yaw, p.pitch), roll, p.pitch, p.yaw, w.getLight(Math.floor(ex), Math.floor(ey), Math.floor(ez)), sv.usingItem ? { left: sv.useRemaining, total: sv.useTotal, hand: sv.useHand, kind: sv.useKind, id: sv.usedItemId ?? '', charge: sv.chargeDuration(sv.inv.items[sv.useHand === 1 ? 40 : sv.inv.selected]), feedback: this.spears.ticksSinceFeedback(a) } : null);
         frame.handItems = this.hand.items; frame.handSkin = this.hand.skin; frame.handEntity = this.hand.entity.list; frame.handFov = 70 * fluidFov;
       }
