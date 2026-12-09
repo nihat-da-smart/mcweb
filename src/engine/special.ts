@@ -87,6 +87,8 @@ export class SpecialBlocks {
     if (!l) { if (!open) return; l = { open: 0, oOpen: 0, should: false }; this.lids.set(k, l); }
     l.should = open;
   }
+  /** a lid that is not shut (ShulkerBoxBlockEntity.AnimationStatus other than CLOSED) */
+  lidOpen(x: number, y: number, z: number): boolean { const l = this.lids.get(x + ',' + y + ',' + z); return !!l && (l.open > 0 || l.should); }
   /** ChestBlockEntity.getOpenCount: the player is the only one who opens chests */
   openCount(x: number, y: number, z: number): number { return this.lids.get(x + ',' + y + ',' + z)?.should ? 1 : 0; }
   /** BellBlockEntity.onHit */
@@ -211,7 +213,9 @@ export class SpecialBlocks {
           case 'east': P.rotate(0, 90); P.rotate(2, -90); break;
         }
         P.scale(1, -1, -1); P.translate(0, -1, 0);
-        const progress = 0; this.shulker.lid.y = 24 - progress * 0.5 * 16; this.shulker.lid.yRot = 270 * progress * (PI / 180);
+        // ShulkerBoxBlockEntity.getProgress: the lid rises and turns a tenth of the way a tick
+        const lid = this.lids.get(x + ',' + y + ',' + z), progress = lid ? lid.oOpen + (lid.open - lid.oOpen) * partial : 0;
+        this.shulker.lid.y = 24 - progress * 0.5 * 16; this.shulker.lid.yRot = 270 * progress * (PI / 180);
         this.draw(this.shulker.root, i.tex, NO_CULL, light);
         break;
       }

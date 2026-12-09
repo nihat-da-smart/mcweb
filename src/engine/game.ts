@@ -43,11 +43,13 @@ import { Hud } from '../ui/hud';
 import { TitleScreen, PauseScreen, LoadingScreen, DeathScreen, WinScreen } from '../ui/screens';
 import { CreativeScreen } from '../ui/creative';
 import { ChatScreen } from '../ui/chatscreen';
-import { InventoryScreen, CraftingScreen, ChestScreen, FurnaceScreen, DispenserScreen, HopperScreen, EnchantmentScreen, AnvilScreen, MerchantScreen, GrindstoneScreen, BrewingStandScreen, SmithingScreen, StonecutterScreen, BeaconScreen } from '../ui/containers';
+import { InventoryScreen, CraftingScreen, ChestScreen, FurnaceScreen, DispenserScreen, HopperScreen, EnchantmentScreen, AnvilScreen, MerchantScreen, GrindstoneScreen, BrewingStandScreen, SmithingScreen, StonecutterScreen, BeaconScreen, ShulkerBoxScreen } from '../ui/containers';
 import { BeaconMenu } from '../game/beaconmenu';
 import { Signs } from '../game/signs';
+import { progressBox } from '../game/mobs/shulker';
+import { noCollision } from '../game/mobs/physics';
 import { fontSheet } from './worldtext';
-import { ChestMenu, FurnaceMenu, DispenserMenu, HopperMenu, BrewingStandMenu } from '../game/menu';
+import { ChestMenu, FurnaceMenu, DispenserMenu, HopperMenu, BrewingStandMenu, ShulkerBoxMenu } from '../game/menu';
 import type { Screen } from '../ui/ui';
 import { ModelSet, CULL, OV_WHITE } from './geom';
 import { SpecialBlocks } from './special';
@@ -828,7 +830,7 @@ export class Game {
   /** BlockState.getMenuProvider: whether using the block opens a menu (a chest under a solid block stays shut) */
   hasMenu(state: number, x: number, y: number, z: number): boolean {
     const name = this.blocks.name(state), is = (c: string) => this.info.isA(name, c);
-    if (is('CraftingTableBlock') || is('AbstractFurnaceBlock') || is('BarrelBlock') || is('DispenserBlock') || is('HopperBlock') || is('EnchantingTableBlock') || is('AnvilBlock') || is('GrindstoneBlock') || is('BrewingStandBlock') || is('StonecutterBlock') || is('BeaconBlock')) return true;
+    if (is('CraftingTableBlock') || is('AbstractFurnaceBlock') || is('BarrelBlock') || is('DispenserBlock') || is('HopperBlock') || is('EnchantingTableBlock') || is('AnvilBlock') || is('GrindstoneBlock') || is('BrewingStandBlock') || is('StonecutterBlock') || is('BeaconBlock') || is('ShulkerBoxBlock')) return true;
     return (is('ChestBlock') || is('EnderChestBlock')) && !(this.info.flags[this.world.getState(x, y + 1, z)] & F.CONDUCTOR);
   }
   /** a block with a menu was used. `quiet`: by a spectator, for whom no lid opens and nothing sounds. */
@@ -898,13 +900,14 @@ export class Game {
       if (is('ChestBlock') && sv.transfer.chestWontOpen(x, y, z)) return;
       const be = ender ? null : bes.ensure(x, y, z); if (!ender && !be) return;
       const lists = [ender ? { items: sv.enderItems, changed: () => {} } : { items: be!.items!, changed: () => bes.changed(be!) }];
-      let title = a.tr(barrel ? 'container.barrel' : ender ? 'container.enderchest' : 'container.chest');
+      // (a container named in an anvil shows its name: ChestBlock.MENU_PROVIDER_COMBINER takes the first half's, then the second's)
+      let title = (!ender && be!.customName) || a.tr(barrel ? 'container.barrel' : ender ? 'container.enderchest' : 'container.chest');
       // the halves of a double chest, the right one first (ChestBlock.getBlockType / DoubleBlockCombiner)
       const type = b.get(state, 'type'), halves = [[x, z]]; let sx = x + 0.5, sz = z + 0.5;
       if (is('ChestBlock') && type && type !== 'single') {
         const f = ['north', 'east', 'south', 'west'].indexOf(b.get(state, 'facing')!), d = [[0, -1], [1, 0], [0, 1], [-1, 0]][(f + (type === 'left' ? 1 : 3)) & 3];
         const ox = x + d[0], oz = z + d[1], other = this.world.getState(ox, y, oz), ob = b.name(other) === name ? bes.ensure(ox, y, oz) : null;
-        if (ob) { const ol = { items: ob.items!, changed: () => bes.changed(ob) }; if (type === 'right') lists.push(ol); else lists.unshift(ol); title = a.tr('container.chestDouble'); halves.push([ox, oz]); sx = (x + ox) / 2 + 0.5; sz = (z + oz) / 2 + 0.5; }
+        if (ob) { const ol = { items: ob.items!, changed: () => bes.changed(ob) }; if (type === 'right') lists.push(ol); else lists.unshift(ol); const first = type === 'right' ? be! : ob, second = type === 'right' ? ob : be!; title = first.customName ?? second.customName ?? a.tr('container.chestDouble'); halves.push([ox, oz]); sx = (x + ox) / 2 + 0.5; sz = (z + oz) / 2 + 0.5; }
       }
       // ChestBlockEntity.playSound: one sound, between the halves of a double chest; BarrelBlockEntity: at the face it opens on
       let sy = y + 0.5;
@@ -934,7 +937,25 @@ export class Game {
         litProgress: () => Math.min(Math.max((be.lit ?? 0) / ((be.litTotal ?? 0) === 0 ? 200 : be.litTotal!), 0), 1),
         burnProgress: () => ((be.cookTotal ?? 0) !== 0 && (be.cook ?? 0) !== 0 ? Math.min(Math.max(be.cook! / be.cookTotal!, 0), 1) : 0), lit: () => (be.lit ?? 0) > 0,
       });
-      screen = new FurnaceScreen(this, menu, a.tr('container.' + (name === 'blast_furnace' ? 'blast_furnace' : name === 'smoker' ? 'smoker' : 'furnace')), name === 'blast_furnace' || name === 'smoker' ? name : 'furnace', 'container/' + (name === 'blast_furnace' || name === 'smoker' ? name : 'furnace'));
+      screen = new FurnaceScreen(this, menu, be.customName ?? a.tr('container.' + (name === 'blast_furnace' ? 'blast_furnace' : name === 'smoker' ? 'smoker' : 'furnace')), name === 'blast_furnace' || name === 'smoker' ? name : 'furnace', 'container/' + (name === 'blast_furnace' || name === 'smoker' ? name : 'furnace'));
+    }
+    else if (is('ShulkerBoxBlock')) {
+      const be = bes.ensure(x, y, z); if (!be) return;
+      // ShulkerBoxBlock.canOpen: a closed box needs room for its lid to rise half a block
+      const facing = ['down', 'up', 'north', 'south', 'west', 'east'].indexOf(b.get(state, 'facing') ?? 'up');
+      if (!this.special.openCount(x, y, z) && !this.special.lidOpen(x, y, z)) {
+        const bb = progressBox(facing, 0, 0.5, x + 0.5, y, z + 0.5), E = 1e-6;
+        if (!noCollision(this.world, b, this.info, [bb[0] + E, bb[1] + E, bb[2] + E, bb[3] - E, bb[4] - E, bb[5] - E])) return;
+      }
+      // ShulkerBoxBlockEntity.startOpen and stopOpen: the lid, and its sound
+      const set = (open: boolean) => {
+        if (quiet) return;
+        this.special.setOpen(x, y, z, open);
+        this.sounds.play(open ? 'block.shulker_box.open' : 'block.shulker_box.close', 0.5, Math.random() * 0.1 + 0.9, [x + 0.5, y + 0.5, z + 0.5]);
+      };
+      set(true);
+      this.mobs.angerPiglins(true);
+      screen = new ShulkerBoxScreen(this, new ShulkerBoxMenu(sv.host, { items: be.items!, changed: () => bes.changed(be) }, () => set(false)), be.customName ?? a.tr('container.shulkerBox'));
     }
     else if (is('BeaconBlock')) {
       const be = bes.ensure(x, y, z); if (!be) return;
@@ -952,12 +973,12 @@ export class Game {
         list: { items: be.items!, changed: () => bes.changed(be) }, isPotionInput: (id) => bes.isPotionInput(id), isReagent: (id) => bes.isReagent(id), isFuel: (id) => bes.isBrewingFuel(id),
         brew: () => be.brew ?? 0, brewTotal: () => be.brewTotal ?? 400, uses: () => be.uses ?? 0, usesTotal: () => be.usesTotal ?? 20,
       });
-      screen = new BrewingStandScreen(this, menu, a.tr('container.brewing'));
+      screen = new BrewingStandScreen(this, menu, be.customName ?? a.tr('container.brewing'));
     }
     else if (is('DispenserBlock') || is('HopperBlock')) {
       const be = bes.ensure(x, y, z); if (!be) return;
       const list = { items: be.items!, changed: () => bes.changed(be) }, hopper = is('HopperBlock');
-      screen = hopper ? new HopperScreen(this, new HopperMenu(sv.host, list), a.tr('container.hopper')) : new DispenserScreen(this, new DispenserMenu(sv.host, list), a.tr(name === 'dropper' ? 'container.dropper' : 'container.dispenser'));
+      screen = hopper ? new HopperScreen(this, new HopperMenu(sv.host, list), be.customName ?? a.tr('container.hopper')) : new DispenserScreen(this, new DispenserMenu(sv.host, list), be.customName ?? a.tr(name === 'dropper' ? 'container.dropper' : 'container.dispenser'));
     }
     if (!screen) return;
     sv.stopDestroy(); this.ui.open(screen);
@@ -1013,6 +1034,15 @@ export class Game {
     if (this.info.flags[s] & F.AIR) return;
     // PistonHeadBlock.playerWillDestroy: in creative the base goes with the head and drops nothing
     this.sim.pistons.headBrokenInCreative(s, x, y, z);
+    // ShulkerBoxBlock.playerWillDestroy: a creative player breaking a box that holds something still gets it, contents and all
+    if (this.info.isA(this.blocks.name(s), 'ShulkerBoxBlock')) {
+      const be = this.survival.blockEntities.get(x, y, z);
+      if (be?.items?.some((i) => i)) {
+        const box: ItemStack = { id: this.blocks.name(s), count: 1, container: be.items.map((i) => (i ? this.survival.items.copy(i) : null)) };
+        if (be.customName !== undefined) box.name = be.customName;
+        this.survival.entities.spawn(x + 0.5, y + 0.5, z + 0.5, box);
+      }
+    }
     if (this.survival.inv.held?.id === 'shears' && this.blocks.name(s) === 'tripwire') this.sim.setBlock(x, y, z, this.blocks.with(s, 'disarmed', 'true'), 260);
     if (this.sim.setBlock(x, y, z, this.sim.legacyBlock(this.info.fluid[s]), 3)) this.playBreak(s, x, y, z);
   }
@@ -1058,6 +1088,16 @@ export class Game {
     this.sim.redstone.placed(state, px, py, pz);
     this.sim.pistons.placed(state, px, py, pz);
     this.playBlockSound(state, 4, px, py, pz);
+    // BlockItem.updateCustomBlockEntityTag: what the item carries goes into the block entity (a shulker box's contents, the
+    // name a container was given in an anvil)
+    if (st.container || st.name !== undefined) {
+      const be = this.survival.blockEntities.ensure(px, py, pz);
+      if (be) {
+        if (st.container && be.items) st.container.forEach((it, i) => { if (i < be.items!.length) be.items![i] = it ? this.survival.items.copy(it) : null; });
+        if (st.name !== undefined && be.items) be.customName = st.name;
+        this.survival.blockEntities.changed(be);
+      }
+    }
     this.survival.consumeHeld();
     // SignBlock.setPlacedBy: a new sign opens for writing
     this.signs.placed(state, px, py, pz);

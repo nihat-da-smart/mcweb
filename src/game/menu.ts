@@ -306,6 +306,26 @@ export class ChestMenu extends Menu {
   removed() { super.removed(); this.onClose(); }
 }
 
+/** ShulkerBoxSlot: anything but another shulker box (Item.canFitInsideContainerItems) */
+class ShulkerBoxSlot extends Slot {
+  mayPlace(s: ItemStack): boolean { return !/shulker_box$/.test(s.id); }
+}
+/** ShulkerBoxMenu: the box's 27 slots over the player inventory */
+export class ShulkerBoxMenu extends Menu {
+  constructor(host: MenuHost, list: StackList, private onClose: () => void = () => {}) {
+    super(host);
+    for (let y = 0; y < 3; y++) for (let x = 0; x < 9; x++) this.add(new ShulkerBoxSlot(list, x + y * 9, 8 + x * 18, 18 + y * 18));
+    this.addInventory(8, 84);
+  }
+  quickMove(index: number): ItemStack | null {
+    const slot = this.slots[index], stack = slot.get(); if (!stack) return null;
+    const clicked = this.host.items.copy(stack);
+    if (!(index < 27 ? this.moveTo(stack, 27, this.slots.length, true) : this.moveTo(stack, 0, 27, false))) return null;
+    slot.set(stack.count > 0 ? stack : null);
+    return clicked;
+  }
+  removed() { super.removed(); this.onClose(); }
+}
 /** DispenserMenu (dispensers and droppers): a 3 x 3 grid over the player inventory */
 export class DispenserMenu extends Menu {
   constructor(host: MenuHost, list: StackList) {

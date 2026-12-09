@@ -87,6 +87,8 @@ export class Transfer {
       canPlace: (i, st) => {
         // BrewingStandBlockEntity.canPlaceItem: fuel, a reagent, or a bottle into an empty bottle slot
         if (brewing) return i === 4 ? bes.isBrewingFuel(st.id) : i === 3 ? bes.isReagent(st.id) : bes.isPotionInput(st.id) && !first.items![i];
+        // ShulkerBoxBlockEntity.canPlaceItemThroughFace: no shulker box goes into one
+        if (kind[0] === 'shulker_box') return !/shulker_box$/.test(st.id);
         if (!furnace) return true;
         if (i === 2) return false;
         if (i === 1) return bes.isFuel(st.id) || (st.id === 'bucket' && first.items![1]?.id !== 'bucket');

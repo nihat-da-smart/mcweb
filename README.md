@@ -491,6 +491,10 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 - respawn anchors: glowstone charges them (by hand or from a dispenser), and in the Nether a charged one sets your respawn
   point there; dying, you come back next to it for a charge. Used anywhere else it blows up. Charged, it glows, hums and
   gives off purple specks
+- shulker boxes: 27 slots that open when there is room for the lid (which rises and turns), take anything but another
+  shulker box (hoppers too), and keep what they hold when broken: the box carries it, lists it in its tooltip and puts
+  it back when placed. A creative player breaking a full box still gets it. Containers renamed in an anvil keep the name
+  as the title of their screen
 - the totem of undying: held in either hand it saves you from a death (not from the void), with a heart left,
   regeneration, absorption and fire resistance, its burst of green and gold, and the totem rising before your eyes
 - beacons: on a pyramid of iron, gold, emerald, diamond or netherite blocks (one to four levels) a beacon shines its
@@ -510,7 +514,7 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   movement. Dispensers do not shoot fire charges or place boats yet (those items drop out instead)
 - the loom and cartography table, maps. Pointed dripstone does not drip, grow or fall. Armour stands, maps in
   item frames. Enchanted items and armour do not shimmer in the world (only their icons do)
-- banner patterns, shulker box and decorated pot contents
+- banner patterns, decorated pot contents
 - command suggestions while typing, the menu of a spectator, advancements, statistics, the other option
   screens (sounds, language, resource packs and so on)
 - multiplayer

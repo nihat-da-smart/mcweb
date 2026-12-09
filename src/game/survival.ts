@@ -134,6 +134,8 @@ export class Survival {
     this.loot = new Loot(this.data, g.blocks, g.info, this.items, this.rng, (x, y, z) => g.world.getState(x, y, z), g.worldgen.blockTags);
     // furnace_smelt in loot tables: animals that die burning drop cooked meat
     this.loot.smelt = (id) => this.blockEntities.cookingRecipe('furnace', id)?.result.id ?? null;
+    // copy_components from the block entity (a shulker box's contents, a container's name)
+    this.loot.blockEntityAt = (x, y, z) => { const e = this.blockEntities.get(x, y, z); if (e?.lootTable) this.blockEntities.ensure(x, y, z); return e; };
     this.loot.ench = this.ench;
     this.entities = new Entities(g.sim, this.items, this.rng, g.player);
     this.orbs = new Orbs(g.sim, this.rng, g.player); this.takeXpDelay = 0;

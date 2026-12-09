@@ -10,6 +10,7 @@ import type { AnvilMenu, GrindstoneMenu } from '../game/anvilmenu';
 import type { SmithingMenu, StonecutterMenu } from '../game/smithing';
 import type { MerchantMenu } from '../game/merchant';
 import type { BeaconMenu } from '../game/beaconmenu';
+import type { ShulkerBoxMenu } from '../game/menu';
 import { BEACON_EFFECTS } from '../game/blockentity';
 import { costA } from '../game/trading';
 import { LEVEL_XP } from '../game/mobs/villager';
@@ -230,6 +231,12 @@ export abstract class ContainerScreen extends Screen {
    */
   private componentLines(st: ItemStack, out: string[], indent: string) {
     const g = this.game, a = g.uiAssets, tr = a.tr.bind(a);
+    // ItemContainerContents.addToTooltip: the first five stacks a shulker box holds, and how many more
+    if (st.container) {
+      let lines = 0, count = 0;
+      for (const it of st.container) { if (!it) continue; count++; if (lines <= 4) { lines++; out.push(indent + tr('container.shulkerBox.itemCount', it.count, it.name ?? g.stackName(it))); } }
+      if (count - lines > 0) out.push(indent + '\u00a7o' + tr('container.shulkerBox.more', count - lines));
+    }
     if (st.charged?.length) {
       // runs of equal projectiles are counted together
       for (let i = 0; i < st.charged.length;) {
@@ -323,6 +330,13 @@ export class ChestScreen extends ContainerScreen {
     const im = g.a.files[this.texture], rows = (this.menu as ChestMenu).rows; if (!im) return;
     g.image(im, this.left, this.top, 176, rows * 18 + 17, 0, 0, 176, rows * 18 + 17);
     g.image(im, this.left, this.top + rows * 18 + 17, 176, 96, 0, 126, 176, 96);
+  }
+}
+/** ShulkerBoxScreen */
+export class ShulkerBoxScreen extends ContainerScreen {
+  constructor(game: Game, menu: ShulkerBoxMenu, title: string) {
+    super(game, menu);
+    this.texture = 'shulker_box'; this.title = title; this.imageHeight = 167; this.inventoryLabel = game.uiAssets.tr('container.inventory'); this.inventoryLabelY = this.imageHeight - 94;
   }
 }
 /** DispenserScreen: dispensers and droppers share the picture */

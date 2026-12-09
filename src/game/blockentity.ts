@@ -28,6 +28,8 @@ export interface BlockEntity {
   levels?: number; primary?: string | null; secondary?: string | null; beam?: number[]; checking?: number[]; lastCheckY?: number;
   /** sign (SignBlockEntity): the text of each side, and whether it is waxed against changes */
   front?: SignText; back?: SignText; waxed?: boolean;
+  /** BaseContainerBlockEntity.name: the name given in an anvil, the title of its screen */
+  customName?: string;
 }
 /** SignText: four lines, the dye they are written in and whether they glow */
 export interface SignText { lines: string[]; color: string; glow: boolean; }
@@ -47,7 +49,7 @@ interface Brew { input: string; potions: string[] | null; reagent: string; out: 
 const short = (id: string) => (id.startsWith('minecraft:') ? id.slice(10) : id);
 const key = (x: number, y: number, z: number) => x + ',' + y + ',' + z;
 /** block class to block entity type and slot count */
-const KINDS: [string, string, number][] = [['SignBlock', 'sign', 0], ['BeaconBlock', 'beacon', 0], ['EndGatewayBlock', 'gateway', 0], ['BrewingStandBlock', 'brewing', 5], ['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3], ['DispenserBlock', 'dispenser', 9], ['HopperBlock', 'hopper', 5], ['DaylightDetectorBlock', 'daylight', 0], ['JukeboxBlock', 'jukebox', 1], ['SpawnerBlock', 'spawner', 0]];
+const KINDS: [string, string, number][] = [['ShulkerBoxBlock', 'shulker_box', 27], ['SignBlock', 'sign', 0], ['BeaconBlock', 'beacon', 0], ['EndGatewayBlock', 'gateway', 0], ['BrewingStandBlock', 'brewing', 5], ['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3], ['DispenserBlock', 'dispenser', 9], ['HopperBlock', 'hopper', 5], ['DaylightDetectorBlock', 'daylight', 0], ['JukeboxBlock', 'jukebox', 1], ['SpawnerBlock', 'spawner', 0]];
 
 export class BlockEntities {
   private map = new Map<string, BlockEntity>();
@@ -113,6 +115,8 @@ export class BlockEntities {
     if (e.type === 'beacon') this.game.sounds.play('block.beacon.deactivate', 1, 1, [x + 0.5, y + 0.5, z + 0.5]);
     // JukeboxBlockEntity: the disc jumps out on top and the music stops (setRemoved)
     if (e.type === 'jukebox') { this.jukeboxPop(e); this.game.recordEvent(e.x, e.y, e.z, null); this.changedAt(x, z); return; }
+    // a shulker box keeps what it holds: it went into the box that dropped (or into nothing)
+    if (e.type === 'shulker_box') { this.changedAt(x, z); return; }
     const g = this.game, ents = g.survival.entities, R = Math.random, tri = (mode: number, dev: number) => mode + dev * (R() - R());
     for (const s of e.items ?? []) {
       if (!s) continue;
