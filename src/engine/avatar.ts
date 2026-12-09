@@ -3,7 +3,7 @@
 import { trimTexture } from './armor';
 import type { Game } from './game';
 import { lightWord, type DynBatch } from './dynamic';
-import { EntityBatches, NO_CULL, OV_HURT, OV_NONE, type ModelPart, type Sink } from './geom';
+import { CULL, EntityBatches, NO_CULL, OV_HURT, OV_NONE, type ModelPart, type Sink } from './geom';
 import { Pose } from './pose';
 import { parrotPose, parrotTexture } from './mobanim';
 import { chargeLook } from './hand';
@@ -84,12 +84,15 @@ export class Avatar {
     if (crouch) P.translate(0, -2 / 16, 0);
     if (asleep) { const st = STEP[g.sleep.facing] ?? [0, 0]; P.translate(-st[0] * 0.1, 0, -st[1] * 0.1); }
     if (!asleep) P.rotate(1, 180 - bodyRot);
+    // (LivingEntityRenderer.setupRotations: a riptide spin turns the body to lie along the look and whirls it about that line)
+    const spin = p.spinTicks > 0 && !gui;
     if (sv.dead) P.rotate(2, Math.min(Math.sqrt(Math.max(((sv.deathTime + partial - 1) / 20) * 1.6, 0)), 1) * 90);
+    else if (spin) { P.rotate(0, -90 - xRot); P.rotate(1, (this.ticks + partial) * -75); }
     else if (asleep) { P.rotate(1, SLEEP_ROT[g.sleep.facing] ?? bodyRot); P.rotate(2, 90); P.rotate(1, 270); }
     // AvatarRenderer.setupRotations: gliding, the body tips forward along the look (over the first second) and rolls into the turn
     if (p.fallFlying && !gui && !asleep && !sv.dead) {
       const t = p.fallFlyTicks + partial, sc = Math.min(Math.max((t * t) / 100, 0), 1);
-      P.rotate(0, sc * (-90 - xRot));
+      if (!spin) P.rotate(0, sc * (-90 - xRot));
       const mx = lerp(partial, this.vPrev[0], this.vNow[0]), mz = lerp(partial, this.vPrev[2], this.vNow[2]), look = p.look(), lh = Math.hypot(look[0], look[2]), mh = Math.hypot(mx, mz);
       if (mh * mh > 1.0e-5 && lh * lh > 1.0e-5) {
         const dot = (mx / mh) * (look[0] / lh) + (mz / mh) * (look[2] / lh), sign = mx * look[2] - mz * look[0];
@@ -109,8 +112,11 @@ export class Avatar {
     const stab = swinging && g.hand.swingType === 'stab';
     const armPose = (st: typeof main, hand: number) => !st ? 'empty' : !swinging && st.id === 'crossbow' && chargeLook(st) !== -1 ? 'crossbow_hold'
       : using === hand && kind === 'block' ? 'block' : using === hand && kind === 'bow' ? 'bow' : using === hand && kind === 'crossbow' ? 'crossbow_charge'
-      : using === hand && kind === 'spear' ? 'spear' : using === hand && kind === 'spyglass' ? 'spyglass' : (stab && g.hand.swingHand === hand) || sv.items.inTag(st.id, 'spears') ? 'spear' : 'item';
+      : using === hand && kind === 'spear' ? 'spear' : using === hand && kind === 'spyglass' ? 'spyglass' : using === hand && kind === 'trident' ? 'trident'
+      : (stab && g.hand.swingHand === hand) || sv.items.inTag(st.id, 'spears') ? 'spear' : 'item';
     const TWO_HANDED = ['bow', 'crossbow_charge', 'crossbow_hold'];
+    // ArmPose.affectsOffhandPose: these leave the other arm as it was
+    const AFFECTS_OFF = [...TWO_HANDED, 'trident'];
     const rightPose = armPose(main, 0);
     const leftPose = TWO_HANDED.includes(rightPose) ? (off ? 'item' : 'empty') : armPose(off, 1);
     const charge = sv.chargeDuration(using === 1 ? off : main), usedTicks = sv.ticksUsing + (sv.usingItem ? partial : 0);
@@ -137,6 +143,9 @@ export class Avatar {
           // SpearAnimations.thirdPersonHandUse (with the charge of the hand that uses the spear)
           const st = right ? main : off, mine = using === (right ? 0 : 1);
           thirdPersonHandUse(arm, head, right, st ? g.itemData.get(st.id, 'kinetic_weapon') : null, mine ? usedTicks : 0, swim > 0);
+        } else if (pose === 'trident') {
+          // THROW_TRIDENT: the arm raised straight up behind the head
+          arm.xRot = arm.xRot * 0.5 - Math.PI; arm.yRot = 0;
         } else if (pose === 'spyglass') {
           // HumanoidModel.ArmPose.SPYGLASS: the arm up to the eye, following the head
           arm.xRot = Math.min(Math.max(head.xRot - 1.9198622 - (crouch ? 0.2617994 : 0), -2.4), 3.3);
@@ -161,7 +170,7 @@ export class Avatar {
       const first = using >= 0 ? using === 0 : TWO_HANDED.includes(leftPose);
       // HumanoidModel.setupAnim for a passenger: seated, the legs out in front
       if (p.vehicle) { ra.xRot += -Math.PI / 5; la.xRot += -Math.PI / 5; rl.xRot = -1.4137167; rl.yRot = Math.PI / 10; rl.zRot = 0.07853982; ll.xRot = -1.4137167; ll.yRot = -Math.PI / 10; ll.zRot = -0.07853982; }
-      poseArm(first); if (!TWO_HANDED.includes(first ? rightPose : leftPose)) poseArm(!first);
+      poseArm(first); if (!AFFECTS_OFF.includes(first ? rightPose : leftPose)) poseArm(!first);
       // setupAttackAnimation
       if (sw > 0) {
         body.yRot = Math.sin(Math.sqrt(sw) * Math.PI * 2) * 0.2 * (left ? -1 : 1);
@@ -242,6 +251,13 @@ export class Avatar {
       P.push(); P.translate(i === 0 ? 0.4 : -0.4, crouch ? -1.3 : -1.5, 0);
       s.batch = out.get(parrotTexture(o.d?.variant), NO_CULL, OV_NONE); s.light = lw; s.r = s.g = s.b = s.a = 1;
       pr.render(P, s); P.pop();
+    }
+    // SpinAttackEffectLayer: two whirls of water about a riptide spin, the outer one turning faster
+    if (spin && M.has('spin_attack#main')) {
+      const sr = M.get('spin_attack#main'); sr.resetAll();
+      for (let i = 0; i < 2; i++) sr.child('box' + i).yRot = wrap(age * -(45 + (i + 1) * 5)) * RAD;
+      s.batch = out.get('trident/trident_riptide', CULL, OV_NONE); s.light = lw; s.r = s.g = s.b = s.a = 1;
+      sr.render(P, s);
     }
   }
   /** HumanoidModel.setupSwimAnimation; `swingArm` is 0 right, 1 left, -1 none */

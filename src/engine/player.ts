@@ -9,7 +9,7 @@ export interface Input { forward: boolean; backward: boolean; left: boolean; rig
 const f = Math.fround;
 const DEG = f(Math.PI / 180);
 const W = f(f(0.6) / 2); // half width as float
-const POSE = { stand: { h: f(1.8), eye: f(1.62) }, crouch: { h: f(1.5), eye: f(1.27) }, swim: { h: f(0.6), eye: f(0.4) }, fly: { h: f(0.6), eye: f(0.4) } };
+const POSE = { stand: { h: f(1.8), eye: f(1.62) }, crouch: { h: f(1.5), eye: f(1.27) }, swim: { h: f(0.6), eye: f(0.4) }, fly: { h: f(0.6), eye: f(0.4) }, spin: { h: f(0.6), eye: f(0.4) } };
 const GRAVITY = 0.08, JUMP = f(0.42), STEP = f(0.6), WALK = f(0.1), FLY = f(0.05), SNEAK = 0.3;
 const EPS = 1.0e-7;
 type Box = [number, number, number, number, number, number];
@@ -59,6 +59,8 @@ export class Player {
   scoping: () => boolean = () => false;
   /** LivingEntity.isFallFlying (gliding on an elytra) and fallFlyTicks */
   fallFlying = false; fallFlyTicks = 0;
+  /** LivingEntity.autoSpinAttackTicks: a riptide spin in progress (Pose.SPIN_ATTACK) */
+  spinTicks = 0;
   /** a glider on the chest that its next damage will not break (LivingEntity.canGlideUsing), set by the game */
   canGlideWith: () => boolean = () => false;
   /** LivingEntity.updateFallFlying: the elytra wears every second of gliding; handleFallFlyingCollisions: the damage of hitting a wall */
@@ -200,6 +202,8 @@ export class Player {
     if (vertical) this.vy = 0;
   }
   setVel(axis: number, v: number) { if (axis === 0) this.vx = v; else if (axis === 1) this.vy = v; else this.vz = v; }
+  /** Entity.move(MoverType.SELF) from outside the tick (a riptide lifting the player off the ground) */
+  moveSelf(dx: number, dy: number, dz: number) { this.move(dx, dy, dz, false); }
   /** Entity.move(MoverType.SHULKER): a shulker's lid shoves the player, as far as the blocks let it */
   moveBy(dx: number, dy: number, dz: number) {
     const m = this.collide(dx, dy, dz);
@@ -426,7 +430,7 @@ export class Player {
     this.noClip = this.spectator;
     const fits = (h: number) => { const b = this.box(this.x, this.y, this.z, h); return this.noCollision([b[0] + EPS, b[1] + EPS, b[2] + EPS, b[3] - EPS, b[4] - EPS, b[5] - EPS]); };
     if (fits(POSE.swim.h)) {
-      const want: keyof typeof POSE = this.swimming ? 'swim' : this.fallFlying ? 'fly' : old.shift && !this.flying ? 'crouch' : 'stand';
+      const want: keyof typeof POSE = this.swimming ? 'swim' : this.fallFlying ? 'fly' : this.spinTicks > 0 ? 'spin' : old.shift && !this.flying ? 'crouch' : 'stand';
       this.pose = this.spectator || fits(POSE[want].h) ? want : fits(POSE.crouch.h) ? 'crouch' : 'swim';
     }
     const target = POSE[this.pose].eye; this.eyeHeight += (target - this.eyeHeight) * 0.5;

@@ -501,12 +501,19 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   beam into the sky, tinted by stained glass and panes above it, and every four seconds gives the players near (ten
   blocks a level, any height) the power chosen in its menu for an ingot, an emerald or a diamond: speed or haste,
   resistance or jump boost, strength, and with four levels regeneration or the primary power at level II
+- tridents: held back for half a second and let go, a trident flies (keeping its speed under water), strikes for eight
+  (impaling adds against what lives in water), drops off what it hit and sticks where it lands; a creative player keeps
+  the one in hand. Loyalty brings it back through anything, faster the higher it is, and drops it where it is if you
+  die. Channeling calls lightning down on what it hits in a thunderstorm under the open sky, and on a lightning rod it
+  strikes. Riptide, in water or rain, flings you along the look in a spin that strikes the first mob in the way (and
+  ends against a wall), with the whirl of water around you in the third person view. Drowned holding a trident throw
+  one every two seconds from ten blocks. Animals now flee every kind of harm the game says they flee
 
 ## Not there yet
 
 - the other mobs: skeleton and zombie horses, camels, dolphins, axolotls, goats, pandas, bees, frogs, turtles
   and the rest of the animals, illagers and raids. Where the game would spawn one of those, nothing appears
-- the rest of combat: tridents, maces, spectral arrows, arrows sticking out of bodies. Zombies and skeletons
+- the rest of combat: maces, spectral arrows, arrows sticking out of bodies. Zombies and skeletons
   do not wear armour and zombies with a spear do not charge
 - ocean monuments and woodland mansions. Mobs that ride mobs (strider and chicken jockeys, baby
   piglins on hoglins)

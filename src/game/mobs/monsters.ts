@@ -1,6 +1,7 @@
 // The kin of the zombie (Husk, Drowned, ZombieVillager), of the skeleton (Stray, Bogged, Parched) and of the spider
 // (CaveSpider): their own sizes, sounds, spawn rules and the few things they do differently.
-import type { Mob, MobDef, MobWorld, SpawnCheck } from './entity';
+import type { Mob, MobDef, MobWorld, SpawnCheck, Target } from './entity';
+import { RangedAttackGoal } from './witch';
 import { Mob as MobClass } from './entity';
 import { MoveControl } from './nav';
 import { PT } from './path';
@@ -34,6 +35,11 @@ class Drowned extends MobClass {
   wantsToSwim(): boolean { return this.searchingForLand || (!!this.target && targetInWater(this)); }
   /** Entity.isUnderWater */
   get underWater(): boolean { return this.eyeInWater; }
+  /** Drowned.performRangedAttack: a trident like the one it holds is thrown (and it keeps its own) */
+  throwAt(t: Target) {
+    this.world.throwTrident(this, t);
+    this.playSound('entity.drowned.shoot', 1, 1 / (this.rnd.float() * 0.4 + 0.8));
+  }
   protected travel() {
     // Drowned.travelInWater: swimming it keeps its way, otherwise it moves as anyone does in water
     if (this.inWater && this.underWater && this.wantsToSwim() && !this.vehicle) {
@@ -136,6 +142,13 @@ class DrownedSwimUpGoal extends Goal {
   }
 }
 /** Drowned.DrownedAttackGoal: as a zombie's, while the target is fair game */
+/** Drowned.DrownedTridentAttackGoal: one that holds a trident keeps it raised and throws it every two seconds from ten blocks */
+class DrownedTridentAttackGoal extends RangedAttackGoal {
+  constructor(private d: Drowned) { super(d, 1, 40, 40, 10); }
+  canUse() { return super.canUse() && this.d.hand === 'trident'; }
+  start() { super.start(); this.d.aggressive = true; this.d.startUsing(); }
+  stop() { super.stop(); this.d.stopUsing(); this.d.aggressive = false; }
+}
 class DrownedAttackGoal extends ZombieAttackGoal {
   canUse() { return super.canUse() && (this.mob as Drowned).okTarget(); }
   canContinue() { return super.canContinue() && (this.mob as Drowned).okTarget(); }
@@ -170,7 +183,7 @@ export function monsters(base: Record<string, MobDef>): Record<string, MobDef> {
       },
       goals: (m) => {
         const d = m as Drowned;
-        m.goals.add(1, new DrownedGoToWaterGoal(m, 1)); m.goals.add(2, new DrownedAttackGoal(m, 1, false)); m.goals.add(5, new DrownedGoToBeachGoal(d, 1));
+        m.goals.add(1, new DrownedGoToWaterGoal(m, 1)); m.goals.add(2, new DrownedTridentAttackGoal(d)); m.goals.add(2, new DrownedAttackGoal(m, 1, false)); m.goals.add(5, new DrownedGoToBeachGoal(d, 1));
         m.goals.add(6, new DrownedSwimUpGoal(d, 1)); m.goals.add(7, new RandomStrollGoal(m, 1)); m.goals.add(8, new LookAtPlayerGoal(m, 8)); m.goals.add(8, new RandomLookAroundGoal(m));
         m.targets.add(1, new HurtByTargetGoal(m, true)); m.targets.add(2, new PlayerTargetGoal(m, () => !m.world.brightOutside() || targetInWaterOf(m)));
       },

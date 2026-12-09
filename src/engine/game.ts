@@ -1445,8 +1445,10 @@ export class Game {
       this.player.bowTicks = this.survival.useKind === 'bow' ? this.survival.ticksUsing : -1;
       const inp = { forward: k.up.isDown, backward: k.down.isDown, left: k.left.isDown, right: k.right.isDown, jump: k.jump.isDown, shift: k.shift.isDown, sprint: k.sprint.isDown };
       // a passenger does not walk: the cart has already moved it, the keys only say where it would like to go
+      const before = p.box();
       if (p.vehicle) { const was = !!p.keys?.jump; p.keys = inp; this.mounts.rideInput(was); } else this.player.tick(inp);
       if (!this.survival.spectator) this.touchBlocks();
+      this.survival.tickSpin(before);
       // Block.stepOn: redstone ore lights up under feet that do not sneak (Entity.getOnPosLegacy, a fifth of a block down)
       if (p.onGround && !p.crouching && !this.survival.spectator) this.sim.redstone.touchOre(Math.floor(p.x), Math.floor(p.y - 0.2), Math.floor(p.z));
     }
@@ -1564,6 +1566,7 @@ export class Game {
       this.hand.aspect = this.canvas.clientWidth / Math.max(1, this.canvas.clientHeight);
       const arms = !third && !asleep && !o.hideGui && !sv.spectator && !sv.scoping;
       if (arms || (!o.hideGui && this.hand.activating)) {
+        this.hand.spinning = p.spinTicks > 0;
         this.hand.build(a, viewRot(p.yaw, p.pitch), roll, p.pitch, p.yaw, w.getLight(Math.floor(ex), Math.floor(ey), Math.floor(ez)), sv.usingItem ? { left: sv.useRemaining, total: sv.useTotal, hand: sv.useHand, kind: sv.useKind, id: sv.usedItemId ?? '', charge: sv.chargeDuration(sv.inv.items[sv.useHand === 1 ? 40 : sv.inv.selected]), feedback: this.spears.ticksSinceFeedback(a) } : null, arms);
         frame.handItems = this.hand.items; frame.handSkin = this.hand.skin; frame.handEntity = this.hand.entity.list; frame.handFov = 70 * fluidFov;
       }

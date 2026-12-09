@@ -576,7 +576,19 @@ export class MobRenderer {
     s.batch = out.get('shulker/spark', DECAL, OV_NONE); s.a = 0x26 / 255; root.render(P, s); s.a = 1;
   }
   drawArrow(a: Arrow, out: EntityBatches, cx: number, cy: number, cz: number, partial: number, light: number) {
-    const M = this.models; if (!M.has('arrow#main')) return;
+    const M = this.models;
+    if (a.trident) {
+      // ThrownTridentRenderer: TridentModel along the flight, the prongs at the trident's own position
+      if (!M.has('trident#main')) return;
+      const P = this.pose, s = this.sink, root = M.get('trident#main');
+      P.reset(); P.translate(lerp(a.ox, a.x, partial) - cx, lerp(a.oy, a.y, partial) - cy, lerp(a.oz, a.z, partial) - cz);
+      P.rotate(1, lerp(a.yRotO, a.yRot, partial) - 90); P.rotate(2, lerp(a.xRotO, a.xRot, partial) + 90);
+      root.resetAll();
+      s.batch = out.get('trident/trident', CULL, OV_NONE); s.light = lightWord(light); s.r = s.g = s.b = s.a = 1; s.flat = false;
+      root.render(P, s);
+      return;
+    }
+    if (!M.has('arrow#main')) return;
     const P = this.pose, s = this.sink, root = M.get('arrow#main');
     P.reset(); P.translate(lerp(a.ox, a.x, partial) - cx, lerp(a.oy, a.y, partial) - cy, lerp(a.oz, a.z, partial) - cz);
     P.rotate(1, lerp(a.yRotO, a.yRot, partial) - 90); P.rotate(2, lerp(a.xRotO, a.xRot, partial));

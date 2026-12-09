@@ -115,7 +115,7 @@ export const landPosAway = (mob: Mob, h: number, v: number, ax: number, az: numb
 export const landPosAwayRange = (mob: Mob, minH: number, maxH: number, v: number, ax: number, az: number) => bestOfTen(mob, () => { const d = directionWithin(mob, minH, maxH, v, mob.x - ax, mob.z - az, Math.PI / 2); return d ? landCheck(mob, toWorld(mob, d)) : null; });
 
 // DamageTypeTags.PANIC_CAUSES, for the kinds of damage that exist here
-const PANIC_CAUSES = new Set(['player', 'mob', 'cactus', 'in_fire', 'on_fire', 'lava', 'hot_floor', 'explosion', 'player_explosion', 'arrow']);
+const PANIC_CAUSES = new Set(['player', 'spear', 'mace_smash', 'mob', 'cactus', 'freeze', 'hot_floor', 'sulfur_cube_hot', 'in_fire', 'lava', 'lightning_bolt', 'on_fire', 'arrow', 'dragon_breath', 'explosion', 'fireball', 'fireworks', 'indirect_magic', 'magic', 'mob_projectile', 'player_explosion', 'sonic_boom', 'sting', 'thrown', 'trident', 'unattributed_fireball', 'wind_charge', 'wither', 'wither_skull']);
 
 // ---------------- goals
 export class FloatGoal extends Goal {

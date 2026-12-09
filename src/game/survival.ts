@@ -26,7 +26,7 @@ const DAMAGE: Record<string, { sound: string; exhaustion: number; bypassInvulner
   in_fire: { sound: 'entity.player.hurt_on_fire', exhaustion: 0.1 }, on_fire: { sound: 'entity.player.hurt_on_fire', exhaustion: 0 }, hot_floor: { sound: 'entity.player.hurt_on_fire', exhaustion: 0.1 },
   cactus: { sound: 'entity.player.hurt', exhaustion: 0.1 }, sweet_berry_bush: { sound: 'entity.player.hurt_sweet_berry_bush', exhaustion: 0.1 }, starve: { sound: 'entity.player.hurt', exhaustion: 0 },
   mob: { sound: 'entity.player.hurt', exhaustion: 0.1 }, explosion: { sound: 'entity.player.hurt', exhaustion: 0.1 }, player_explosion: { sound: 'entity.player.hurt', exhaustion: 0.1 },
-  arrow: { sound: 'entity.player.hurt', exhaustion: 0.1 }, spit: { sound: 'entity.player.hurt', exhaustion: 0.1 },
+  arrow: { sound: 'entity.player.hurt', exhaustion: 0.1 }, spit: { sound: 'entity.player.hurt', exhaustion: 0.1 }, trident: { sound: 'entity.player.hurt', exhaustion: 0.1 },
   in_wall: { sound: 'entity.player.hurt', exhaustion: 0 }, out_of_world: { sound: 'entity.player.hurt', exhaustion: 0 }, generic: { sound: 'entity.player.hurt', exhaustion: 0 },
   falling_anvil: { sound: 'entity.player.hurt', exhaustion: 0.1 }, falling_block: { sound: 'entity.player.hurt', exhaustion: 0.1 },
   thrown: { sound: 'entity.player.hurt', exhaustion: 0.1 }, ender_pearl: { sound: 'entity.player.hurt', exhaustion: 0 },
@@ -36,7 +36,7 @@ const DAMAGE: Record<string, { sound: string; exhaustion: number; bypassInvulner
 /** the inventory slot of every equipment slot */
 const EQUIPMENT: Record<string, number> = { feet: 36, legs: 37, chest: 38, head: 39, offhand: 40 };
 /** ItemUseAnimation of the item in use */
-export type UseKind = '' | 'eat' | 'bow' | 'block' | 'crossbow' | 'spear' | 'spyglass';
+export type UseKind = '' | 'eat' | 'bow' | 'block' | 'crossbow' | 'spear' | 'spyglass' | 'trident';
 /** CrossbowItem.DEFAULT_SOUNDS: the charging sounds when no enchantment has its own */
 const XBOW_SOUNDS: { start?: string; mid?: string; end?: string } = { start: 'item.crossbow.loading_start', mid: 'item.crossbow.loading_middle', end: 'item.crossbow.loading_end' };
 const noNs = (id: string) => id.replace(/^minecraft:/, '');
@@ -44,7 +44,7 @@ const noNs = (id: string) => id.replace(/^minecraft:/, '');
 const DEATH: Record<string, string> = {
   falling_anvil: 'death.attack.anvil', falling_block: 'death.attack.fallingBlock', thrown: 'death.attack.thrown', ender_pearl: 'death.attack.fall',
   fall: 'death.attack.fall', drown: 'death.attack.drown', lava: 'death.attack.lava', in_fire: 'death.attack.inFire', on_fire: 'death.attack.onFire', hot_floor: 'death.attack.hotFloor',
-  freeze: 'death.attack.freeze', mob: 'death.attack.mob', fireball: 'death.attack.fireball', fireworks: 'death.attack.fireworks', explosion: 'death.attack.explosion', player_explosion: 'death.attack.explosion.player', arrow: 'death.attack.arrow', spit: 'death.attack.mob', cactus: 'death.attack.cactus', sweet_berry_bush: 'death.attack.sweetBerryBush', starve: 'death.attack.starve', in_wall: 'death.attack.inWall', out_of_world: 'death.attack.outOfWorld', generic: 'death.attack.generic', generic_kill: 'death.attack.genericKill',
+  freeze: 'death.attack.freeze', mob: 'death.attack.mob', fireball: 'death.attack.fireball', fireworks: 'death.attack.fireworks', explosion: 'death.attack.explosion', player_explosion: 'death.attack.explosion.player', arrow: 'death.attack.arrow', trident: 'death.attack.trident', spit: 'death.attack.mob', cactus: 'death.attack.cactus', sweet_berry_bush: 'death.attack.sweetBerryBush', starve: 'death.attack.starve', in_wall: 'death.attack.inWall', out_of_world: 'death.attack.outOfWorld', generic: 'death.attack.generic', generic_kill: 'death.attack.genericKill',
 };
 
 let selfRef: Survival | null = null;
@@ -526,7 +526,7 @@ export class Survival {
   respawn() {
     const g = this.game, p = g.player;
     this.reset();
-    p.fallDistance = 0; p.flying = false;
+    p.fallDistance = 0; p.flying = false; p.spinTicks = 0; this.spinDmg = 0; this.spinItem = null;
     // the respawn point is in the overworld (a bed) or where its anchor is: from another dimension the player is taken there
     // first, and placed on arrival
     const target = g.sleep.respawnDim;
@@ -971,6 +971,11 @@ export class Survival {
     const d = g.itemData, c = d.get(s.id, 'consumable'), food = d.get(s.id, 'food');
     // BowItem.use: there must be an arrow somewhere (creative players need none)
     if (s.id === 'bow') { if (!this.creative && !this.findProjectile()) return 0; this.beginUse(s, 72000, 'bow'); return 2; }
+    // TridentItem.use: not when the next use would break it, and one with riptide only in water or rain
+    if (s.id === 'trident') {
+      if (this.nextDamageWillBreak(s) || (this.riptide(s) > 0 && !this.inWaterOrRain())) return 0;
+      this.beginUse(s, 72000, 'trident'); return 2;
+    }
     // SpyglassItem.use: up to the eye for a minute at the most
     if (s.id === 'spyglass') { const p = g.player; g.sounds.play('item.spyglass.use', 1, 1, [p.x, p.y, p.z]); this.beginUse(s, 1200, 'spyglass'); return 2; }
     // CrossbowItem.use: a loaded crossbow shoots at once; an empty one is drawn when there is something to load
@@ -1031,7 +1036,71 @@ export class Survival {
     }
     // SpyglassItem.releaseUsing
     if (s && this.useKind === 'spyglass') g.sounds.play('item.spyglass.stop_using', 1, 1, [p.x, p.y, p.z]);
+    const ticks = this.ticksUsing, trident = !!s && this.useKind === 'trident' && this.inv.items[slot]?.id === s.id;
     this.stopUse();
+    if (trident) this.releaseTrident(slot, ticks);
+  }
+  /** ItemStack.nextDamageWillBreak */
+  private nextDamageWillBreak(s: ItemStack): boolean { return this.items.damageable(s) && (s.damage ?? 0) >= this.items.maxDamage(s.id) - 1; }
+  /** EnchantmentHelper.getTridentSpinAttackStrength: how hard riptide throws the player (0 without it) */
+  private riptide(s: ItemStack): number { return this.ench.unfiltered(s, 'trident_spin_attack_strength', 0, this.erand); }
+  /** Entity.isInWaterOrRain for the player */
+  private inWaterOrRain(): boolean { const p = this.game.player; return p.inWater || this.game.weather.inRain(p.x, p.y, p.z, p.y + p.height); }
+  /** ItemStack.hurtWithoutBreaking: wear (less with unbreaking) that stops one short of breaking the item; none in creative */
+  private wearWithoutBreaking(s: ItemStack, amount: number) {
+    if (this.creative || !this.items.damageable(s)) return;
+    amount = Math.trunc(this.ench.modify(s, 'item_damage', amount, { tool: s }, this.erand)); if (amount === 0) return;
+    s.damage = Math.min((s.damage ?? 0) + amount, this.items.maxDamage(s.id) - 1);
+  }
+  /**
+   * TridentItem.releaseUsing: after half a second a trident is thrown (a creative player keeps it), or with riptide, in water or
+   * rain and riding nothing, the player is flung along the look and spins for a second, striking the first thing it meets
+   */
+  private releaseTrident(slot: number, held: number) {
+    const g = this.game, p = g.player, st = this.inv.items[slot];
+    if (!st || held < 10) return;
+    const rip = this.riptide(st);
+    if (rip > 0 && !(this.inWaterOrRain() && !p.vehicle)) return;
+    if (this.nextDamageWillBreak(st)) return;
+    const sound = noNs(String(this.ench.pickHighest(st, 'trident_sound') ?? 'item.trident.throw'));
+    this.wearWithoutBreaking(st, 1);
+    if (rip === 0) {
+      // ItemStack.consumeAndReturn: the trident leaves the hand, except for a player who needs no materials
+      const thrown = this.items.copy(st, 1); if (!this.creative) this.inv.shrink(slot, 1);
+      const t = g.projectiles.throwTrident(thrown, this.creative);
+      g.sounds.play(sound, 1, 1, [t.x, t.y, t.z]);
+      return;
+    }
+    const f = Math.fround, yr = f(p.yaw * (Math.PI / 180)), xr = f(p.pitch * (Math.PI / 180));
+    let xd = f(-Math.sin(yr) * Math.cos(xr)), yd = f(-Math.sin(xr)), zd = f(Math.cos(yr) * Math.cos(xr));
+    const k = f(rip / f(Math.sqrt(xd * xd + yd * yd + zd * zd)));
+    xd = f(xd * k); yd = f(yd * k); zd = f(zd * k);
+    p.vx += xd; p.vy += yd; p.vz += zd;
+    this.startSpin(20, 8, st);
+    if (p.onGround) p.moveSelf(0, f(1.1999999), 0);
+    g.sounds.play(sound, 1, 1, [p.x, p.y, p.z]);
+  }
+  /** LivingEntity.autoSpinAttackDmg and autoSpinAttackItemStack: what a riptide spin strikes with */
+  private spinDmg = 0; private spinItem: ItemStack | null = null;
+  /** Player.startAutoSpinAttack */
+  startSpin(ticks: number, dmg: number, item: ItemStack) { this.game.player.spinTicks = ticks; this.spinDmg = dmg; this.spinItem = item; }
+  /**
+   * LivingEntity.aiStep and checkAutoSpinAttack: while the spin lasts, the first living thing in the space the player swept
+   * through this tick takes the blow (Player.attack with the trident's 8 damage) and the player bounces back off it; running
+   * into a wall ends the spin
+   */
+  tickSpin(before: number[]) {
+    const g = this.game, p = g.player;
+    if (p.spinTicks <= 0) return;
+    p.spinTicks--;
+    const b = p.box(), q = [Math.min(before[0], b[0]), Math.min(before[1], b[1]), Math.min(before[2], b[2]), Math.max(before[3], b[3]), Math.max(before[4], b[4]), Math.max(before[5], b[5])];
+    const hit = (o: number[]) => q[0] < o[3] && q[3] > o[0] && q[1] < o[4] && q[4] > o[1] && q[2] < o[5] && q[5] > o[2];
+    const mob = g.mobs.list.find((m) => m.alive && !m.removed && m !== p.vehicle && hit(m.box()));
+    if (mob) {
+      g.mobs.attack(mob, { dmg: this.spinDmg, item: this.spinItem });
+      p.spinTicks = 0; p.vx *= -0.2; p.vy *= -0.2; p.vz *= -0.2;
+    } else if (!this.entities.items.some((it) => !it.dead && hit([it.x - 0.125, it.y, it.z - 0.125, it.x + 0.125, it.y + 0.25, it.z + 0.125])) && p.horizontalCollision) p.spinTicks = 0;
+    if (p.spinTicks <= 0) { this.spinDmg = 0; this.spinItem = null; }
   }
   /** Player.isScoping: looking through a spyglass */
   get scoping(): boolean { return this.useRemaining > 0 && this.useKind === 'spyglass'; }

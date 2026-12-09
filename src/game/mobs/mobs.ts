@@ -97,6 +97,8 @@ export class Mobs {
       mixDyes: (a, c) => { const r = sv().recipes.craft([{ id: a + '_dye', count: 1 }, { id: c + '_dye', count: 1 }], 2, 1)?.result.id; return r?.endsWith('_dye') ? r.slice(0, -4) : Math.random() < 0.5 ? a : c; },
       explode: (source, x, y, z, radius) => this.explode({ x, y, z, radius, kind: 'mob', source, owner: source }),
       shootArrow: (owner, x, y, z, dx, dy, dz, power, uncertainty, baseDamage, effects) => { g.projectiles.shootFrom(owner, x, y, z, dx, dy, dz, power, uncertainty, baseDamage, effects); },
+      // (on Normal difficulty: 14 - 2 * 4 degrees of spread)
+      throwTrident: (owner, t) => g.projectiles.mobTrident(owner, t, 2),
       playerHas: (id) => sv().effects.has(id), playerHealth: () => sv().health,
       throwPotion: (owner, potion, dx, dy, dz, power, uncertainty) => g.projectiles.throwPotion(owner, potion, dx, dy, dz, power, uncertainty),
       spit: (owner, x, y, z) => g.projectiles.spit(owner, x, y, z),
@@ -1048,9 +1050,10 @@ export class Mobs {
       if (t === 'ignite') m.fireTicks = Math.max(m.fireTicks, Math.floor(sv.ench.value(e.duration, l) * 20));
     });
   }
-  attack(m: Mob) {
-    const g = this.game, p = g.player, sv = g.survival, held = sv.inv.items[sv.inv.selected];
-    let dmg = sv.attribute('attack_damage', 1);
+  /** `spin`: a riptide spin's blow (LivingEntity.doAutoAttackOnTouch), with its own damage and the trident that flung the player */
+  attack(m: Mob, spin?: { dmg: number; item: ItemStack | null }) {
+    const g = this.game, p = g.player, sv = g.survival, held = spin ? spin.item : sv.inv.items[sv.inv.selected];
+    let dmg = spin ? spin.dmg : sv.attribute('attack_damage', 1);
     // getAttackStrengthScale(0.5): the swing recharges over 20 / attack speed ticks
     const scale = sv.attackStrengthScale(0.5);
     // getEnchantedDamage: what the weapon's enchantments add (sharpness, smite against the undead...), scaled by the charge
@@ -1097,8 +1100,8 @@ export class Mobs {
     // EnchantmentHelper.doPostAttackEffectsWithItemSource: fire aspect and the like
     this.postAttack(held, m);
     // weapons wear (ItemStack.postHurtEnemy)
-    const weapon = held ? g.itemData.get(held.id, 'weapon') : null;
-    if (weapon && !sv.creative) sv.damageSlot(sv.inv.selected, weapon.item_damage_per_attack ?? 1);
+    const weapon = held ? g.itemData.get(held.id, 'weapon') : null, wslot = spin ? sv.inv.items.indexOf(held) : sv.inv.selected;
+    if (weapon && !sv.creative && wslot >= 0) sv.damageSlot(wslot, weapon.item_damage_per_attack ?? 1);
     // the dark hearts of a hit that took more than a heart (ServerLevel.sendParticles with DAMAGE_INDICATOR)
     const dealt = before - Math.max(m.health, 0);
     if (dealt > 2) for (let i = Math.trunc(dealt * 0.5); i > 0; i--) this.world.particle('damage_indicator', m.x + m.rnd.gaussian() * 0.1, m.y + m.height * 0.5, m.z + m.rnd.gaussian() * 0.1, m.rnd.gaussian() * 0.2, m.rnd.gaussian() * 0.2, m.rnd.gaussian() * 0.2);

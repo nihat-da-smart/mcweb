@@ -140,6 +140,12 @@ export class SpecialBlocks {
       try { this.draw(this.models.get('shield#main'), 'shield/shield_base_nopattern', CULL, 0xf0); } finally { this.captured = null; this.sink.capture = null; }
       this.itemCache.set(id, r); return r;
     }
+    // TridentSpecialRenderer: TridentModel in its texture, turned the way its item definition asks for (scaled by 1, -1, -1)
+    if (id === 'trident' && this.models.has('trident#main')) {
+      this.captured = r = []; this.pose.reset(); this.pose.scale(1, -1, -1);
+      try { this.draw(this.models.get('trident#main'), 'trident/trident', CULL, 0xf0); } finally { this.captured = null; this.sink.capture = null; }
+      this.itemCache.set(id, r); return r;
+    }
     if (this.models.has('chest#main') && b.has(id)) {
       let state = b.id(id); const kind = this.kinds[state];
       // the transformation of each item definition equals one placement of the block

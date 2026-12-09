@@ -32,6 +32,8 @@ export interface Arrow {
   potion?: string;
   /** AbstractArrow.pierceLevel: how many more it may go through (a crossbow's piercing), and those it went through already */
   pierce?: number; pierced?: Set<unknown>;
+  /** ThrownTrident: the trident it is (picked up as it was), its loyalty, whether it struck, and its flight back */
+  trident?: { stack: ItemStack; loyalty: number; dealt: boolean; returning: boolean; ret: number };
 }
 /**
  * FireworkRocketEntity: a rocket that rises faster and faster (or flies straight on, when a crossbow or a dispenser shot it at
@@ -170,6 +172,51 @@ export class Projectiles {
     }
     return a;
   }
+  /** ThrownTrident(level, owner, stack): from just below the eyes, carrying the trident's loyalty (its return acceleration) */
+  private newTrident(x: number, y: number, z: number, owner: Owner, stack: ItemStack, pickup: number): Arrow {
+    const sv = this.game.survival, a = this.newArrow(x, y, z, owner, 'trident', pickup);
+    const loyalty = Math.min(Math.max(Math.trunc(sv.ench.modify(stack, 'trident_return_acceleration', 0, {}, sv.erand)), 0), 127);
+    a.trident = { stack, loyalty, dealt: false, returning: false, ret: 0 };
+    a.hitSound = 'item.trident.hit_ground';
+    return a;
+  }
+  /** TridentItem.releaseUsing: the trident thrown at 2.5 along the view, with the player's motion (a creative player's is for show) */
+  throwTrident(stack: ItemStack, creative: boolean): Arrow {
+    const p = this.game.player, a = this.newTrident(p.x, p.y + p.eyeHeight - 0.10000000149011612, p.z, 'player', stack, creative ? 2 : 1);
+    const xr = f(p.pitch * DEG), yr = f(p.yaw * DEG);
+    this.shoot(a, -Math.sin(yr) * Math.cos(xr), -Math.sin(xr), Math.cos(yr) * Math.cos(xr), 2.5, 1);
+    a.vx += p.x - p.ox; if (!p.onGround) a.vy += p.y - p.oy; a.vz += p.z - p.oz;
+    return a;
+  }
+  /** Drowned.performRangedAttack: at a third of the target's height, aimed higher with the distance, at 1.6 (nobody picks it up) */
+  mobTrident(owner: Mob, t: { x: number; y: number; z: number; height: number }, difficulty: number) {
+    const a = this.newTrident(owner.x, owner.y + owner.eyeHeight - 0.10000000149011612, owner.z, owner, { id: 'trident', count: 1 }, 0);
+    const xd = t.x - owner.x, yd = t.y + t.height / 3 - a.y, zd = t.z - owner.z, dist = Math.hypot(xd, zd);
+    this.shoot(a, xd, yd + dist * 0.2, zd, 1.6, 14 - difficulty * 4);
+  }
+  /**
+   * ThrownTrident.tick before the arrow's: one that struck (or lay still a while) with loyalty flies back to its owner, through
+   * anything, faster the more loyal; false when it is gone (its owner is dead: it drops)
+   */
+  private tridentReturn(a: Arrow): boolean {
+    const g = this.game, sv = g.survival, t = a.trident!;
+    if (a.inGroundTime > 4) t.dealt = true;
+    if (!(t.loyalty > 0 && (t.dealt || t.returning) && a.owner)) return true;
+    const mob = a.owner === 'player' ? null : (a.owner as Mob);
+    if (mob ? mob.removed || !mob.alive : sv.dead || sv.spectator) {
+      if (a.pickup === 1) sv.entities.spawn(a.x, a.y + 0.1, a.z, sv.items.copy(t.stack));
+      a.dead = true; return false;
+    }
+    const ex = mob ? mob.x : g.player.x, ey = mob ? mob.y + mob.eyeHeight : g.player.y + g.player.eyeHeight, ez = mob ? mob.z : g.player.z;
+    if (mob && Math.hypot(ex - a.x, ey - a.y, ez - a.z) < mob.width + 1) { a.dead = true; return false; }
+    t.returning = true; a.inGround = false;
+    const dx = ex - a.x, dy = ey - a.y, dz = ez - a.z, len = Math.hypot(dx, dy, dz) || 1, acc = 0.05 * t.loyalty;
+    a.y += dy * 0.015 * t.loyalty;
+    a.vx = a.vx * 0.95 + (dx / len) * acc; a.vy = a.vy * 0.95 + (dy / len) * acc; a.vz = a.vz * 0.95 + (dz / len) * acc;
+    if (t.ret === 0) g.sounds.play('item.trident.return', 10, 1, [a.x, a.y, a.z]);
+    t.ret++;
+    return true;
+  }
   /** BowItem.shootProjectile: from just below the player's eyes along the view, with the player's own motion on top (Projectile.shootFromRotation) */
   shootFromPlayer(pow: number, uncertainty: number, crit: boolean, ammo: ItemStack, pickup: number, weapon?: ItemStack): Arrow {
     const p = this.game.player, a = this.playerArrow(ammo, pickup, weapon);
@@ -210,6 +257,18 @@ export class Projectiles {
     const g = this.game, w = g.world, info = g.info, b = g.blocks;
     if (!w.isLoaded(Math.floor(a.x), Math.floor(a.z))) return;
     a.ox = a.x; a.oy = a.y; a.oz = a.z; a.yRotO = a.yRot; a.xRotO = a.xRot; a.tickCount++;
+    if (a.trident && !this.tridentReturn(a)) return;
+    // a returning trident has no physics: it goes straight through, turned the way it came from, with no gravity
+    if (a.trident?.returning) {
+      a.inGroundTime = 0; if (a.shake > 0) a.shake--;
+      a.xRot = lerpRotation(a.xRot, f(Math.atan2(a.vy, Math.hypot(a.vx, a.vz)) * RAD)); a.yRot = lerpRotation(a.yRot, f(Math.atan2(-a.vx, -a.vz) * RAD));
+      const x0 = a.x, y0 = a.y, z0 = a.z;
+      a.x += a.vx; a.y += a.vy; a.z += a.vz;
+      this.ignite(a, x0, y0, z0);
+      a.vx *= f(0.99); a.vy *= f(0.99); a.vz *= f(0.99);
+      if (a.fireTicks > 0) a.fireTicks--;
+      return;
+    }
     const bx = Math.floor(a.x), by = Math.floor(a.y), bz = Math.floor(a.z), state = w.getState(bx, by, bz);
     // an arrow whose tip is inside a block's shape is stuck in it
     if (!(info.flags[state] & F.AIR) && info.collision[state] !== 0) {
@@ -224,14 +283,15 @@ export class Projectiles {
       const E = 0.06;
       if (a.lastState !== state && noCollision(w, b, info, [a.x - E, a.y - E, a.z - E, a.x + E, a.y + E, a.z + E])) {
         a.inGround = false; a.vx *= Math.random() * 0.2; a.vy *= Math.random() * 0.2; a.vz *= Math.random() * 0.2; a.life = 0;
-      } else if (++a.life >= 1200) a.dead = true;
+      } else if (++a.life >= 1200 && !(a.trident && a.trident.loyalty > 0 && a.pickup === 1)) a.dead = true;
       a.inGroundTime++;
       return;
     }
     a.inGroundTime = 0;
     const px = a.x, py = a.y, pz = a.z;
     if (fluid === 1) {
-      a.vx *= f(0.6); a.vy *= f(0.6); a.vz *= f(0.6);
+      // (AbstractArrow.getWaterInertia: a trident keeps its speed in water)
+      const k = a.trident ? f(0.99) : f(0.6); a.vx *= k; a.vy *= k; a.vz *= k;
       for (let i = 0; i < 4; i++) g.effects.spawn('bubble', px - a.vx * 0.25, py - a.vy * 0.25, pz - a.vz * 0.25, a.vx, a.vy, a.vz);
     }
     if (a.crit) for (let i = 0; i < 4; i++) g.effects.spawn('crit', px + (a.vx * i) / 4, py + (a.vy * i) / 4, pz + (a.vz * i) / 4, -a.vx, -a.vy + 0.2, -a.vz);
@@ -285,6 +345,11 @@ export class Projectiles {
   }
   /** ProjectileUtil.getManyEntityHitResult: everything alive the flight path runs through (or near, after the first ticks), nearest first */
   private findHitEntities(a: Arrow, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): { t: Target; x: number; y: number; z: number }[] {
+    // ThrownTrident.findHitEntities: nothing once it has struck, else the nearest only
+    if (a.trident) { if (a.trident.dealt) return []; const r = this.findHitEntities_(a, x0, y0, z0, x1, y1, z1); return r.slice(0, 1); }
+    return this.findHitEntities_(a, x0, y0, z0, x1, y1, z1);
+  }
+  private findHitEntities_(a: Arrow, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): { t: Target; x: number; y: number; z: number }[] {
     const g = this.game, sv = g.survival, out: { t: Target; x: number; y: number; z: number; d: number }[] = [], s = this.sweep(a);
     const dx = x1 - x0, dy = y1 - y0, dz = z1 - z0, margin = Math.max(0, Math.min(0.3, (a.tickCount - 2) / 20));
     const test = (t: Target, bb: number[]) => {
@@ -316,8 +381,48 @@ export class Projectiles {
     out.sort((p, q) => p.d - q.d);
     return out;
   }
+  /**
+   * ThrownTrident.onHitEntity: eight damage and impaling against what lives in water, channeling's lightning in a
+   * thunderstorm under the open sky, then it falls back off the target (ProjectileDeflection.REVERSE, slowed hard)
+   */
+  private onTridentHit(a: Arrow, t: Target): boolean {
+    const g = this.game, sv = g.survival, tr = a.trident!;
+    const crystal = (t as PartTarget).crystal;
+    // (Entity.projectileReceivesSideEffectsOnHit: an enderman that was not hurt lets it fly on, Enderman)
+    let sideEffects = true;
+    if (crystal) { g.endFight.hurt(crystal, a.owner === 'player' ? 'player' : (a.owner as Mob | null)); tr.dealt = true; }
+    else {
+      const part = (t as PartTarget).dragonPart; if (part) { t = part.dragon; part.dragon.hitPart = part; }
+      const cart = (t as unknown as { cart?: Cart }).cart;
+      const tType = t.isPlayer ? 'player' : (t as Mob).def?.type, ectx = { damage: 'trident', direct: false, entity: tType, attacker: a.owner === 'player' ? 'player' : undefined, directAttacker: 'trident', tool: tr.stack };
+      const dmg = sv.ench.modify(tr.stack, 'damage', 8, ectx, sv.erand);
+      tr.dealt = true;
+      if (cart) g.carts.carts.hurt(cart, dmg, a.owner === 'player' && sv.creative);
+      else {
+        const src: HurtSource = { by: this.target(a.owner), x: a.x, y: a.y, z: a.z, mx: a.vx, mz: a.vz, arrow: a };
+        const mob = t.isPlayer ? null : (t as Mob), hurt = mob ? mob.hurt('trident', dmg, src) : sv.hurt('trident', dmg, src);
+        if (!hurt && mob?.def.type === 'enderman') sideEffects = false;
+        if (hurt) {
+          // EnchantmentHelper.doPostAttackEffects with the trident: channeling calls down lightning on a target under the open
+          // sky while it thunders
+          if (sv.ench.level(tr.stack, 'channeling') > 0 && g.weather.isThundering() && g.weather.canSeeSky(Math.floor(t.x), Math.floor(t.y), Math.floor(t.z))) {
+            g.weather.strike(t.x, t.y, t.z);
+            g.sounds.play('item.trident.thunder', 5, 1, [t.x, t.y, t.z]);
+          }
+          // AbstractArrow.doKnockback with the trident's own knockback enchantments
+          if (mob) { const kb = sv.ench.modify(tr.stack, 'knockback', 0, ectx, sv.erand), h = Math.hypot(a.vx, a.vz); if (kb > 0 && h > 0) { const k = (kb * 0.6) / h; mob.vx += a.vx * k; mob.vy += 0.1; mob.vz += a.vz * k; } }
+        }
+      }
+    }
+    if (!sideEffects) return false;
+    g.sounds.play('item.trident.hit', 1, 1, [a.x, a.y, a.z]);
+    const rot = 170 + Math.random() * 20;
+    a.vx *= -0.5 * 0.02; a.vy *= -0.5 * 0.2; a.vz *= -0.5 * 0.02; a.yRot += rot; a.yRotO += rot;
+    return true;
+  }
   /** AbstractArrow.onHitEntity: true when the arrow bounced off */
   private onHitEntity(a: Arrow, t: Target): boolean {
+    if (a.trident) return this.onTridentHit(a, t);
     const g = this.game, sv = g.survival, pow = Math.hypot(a.vx, a.vy, a.vz);
     // EndCrystal.hurtServer: whatever the damage, it goes up (and the arrow with it)
     const crystal = (t as PartTarget).crystal;
@@ -380,8 +485,8 @@ export class Projectiles {
     if (a.vx * a.vx + a.vy * a.vy + a.vz * a.vz < 1.0e-7) { if (a.pickup === 1) sv.entities.spawn(a.x, a.y + 0.1, a.z, this.pickupStack(a)); a.dead = true; }
     return true;
   }
-  /** AbstractArrow.getPickupItem: the arrow as it was shot (a tipped arrow with its potion) */
-  private pickupStack(a: Arrow): ItemStack { const s: ItemStack = { id: a.item, count: 1 }; if (a.potion) s.potion = a.potion; return s; }
+  /** AbstractArrow.getPickupItem: the arrow as it was shot (a tipped arrow with its potion; a trident as it was) */
+  private pickupStack(a: Arrow): ItemStack { if (a.trident) return this.game.survival.items.copy(a.trident.stack); const s: ItemStack = { id: a.item, count: 1 }; if (a.potion) s.potion = a.potion; return s; }
   /** AbstractArrow.onHitBlock: the arrow sticks a little short of the block, quivering */
   private onHitBlock(a: Arrow, bx: number, by: number, bz: number, state: number, hx = a.x, hy = a.y, hz = a.z, face = 1) {
     const g = this.game;
@@ -392,6 +497,13 @@ export class Projectiles {
     if (a.fireTicks > 0 && g.blocks.name(state) === 'tnt' && (a.owner === null || a.owner === 'player' || g.rules.mobGriefing) && this.prime(bx, by, bz, a.owner)) g.sim.setBlock(bx, by, bz, 0, 3);
     // ChorusFlowerBlock.onProjectileHit: an arrow (an impact projectile) breaks a chorus flower (Projectile.mayInteract and mayBreak)
     if (g.blocks.name(state) === 'chorus_flower' && (a.owner === null || a.owner === 'player' || g.rules.mobGriefing)) g.sim.destroyBlock(bx, by, bz, true);
+    // ThrownTrident.hitBlockEnchantmentEffects: channeling brings lightning down on a lightning rod under the open sky in a
+    // thunderstorm, where the trident struck it
+    if (a.trident && g.survival.ench.level(a.trident.stack, 'channeling') > 0 && g.weather.isThundering() && g.info.isA(g.blocks.name(state), 'LightningRodBlock') && g.weather.canSeeSky(bx, by, bz)) {
+      const e = 1.0e-5, cx = Math.min(Math.max(hx, bx + e), bx + 1 - e), cy = Math.min(Math.max(hy, by + e), by + 1 - e), cz = Math.min(Math.max(hz, bz + e), bz + 1 - e);
+      g.weather.strike(cx, cy, cz);
+      g.sounds.play('item.trident.thunder', 5, 1, [cx, cy, cz]);
+    }
     const back = f(0.05);
     a.x -= Math.sign(a.vx) * back; a.y -= Math.sign(a.vy) * back; a.z -= Math.sign(a.vz) * back;
     a.vx = a.vy = a.vz = 0;
@@ -406,10 +518,12 @@ export class Projectiles {
     if (sv.dead || sv.spectator) return;
     const b = p.box(), q = [b[0] - 1, b[1] - 0.5, b[2] - 1, b[3] + 1, b[4] + 0.5, b[5] + 1];
     for (const a of this.arrows) {
-      if (a.dead || !a.inGround || a.shake > 0 || a.pickup === 0) continue;
+      // (a trident is picked up only by whoever threw it, or by anyone when nobody did; one flying back is caught)
+      if (a.dead || !(a.inGround || a.trident?.returning) || a.shake > 0 || (a.pickup === 0 && !a.trident?.returning)) continue;
+      if (a.trident && a.owner !== null && a.owner !== 'player') continue;
       const ab = this.arrowBox(a);
       if (!(ab[0] < q[3] && ab[3] > q[0] && ab[1] < q[4] && ab[4] > q[1] && ab[2] < q[5] && ab[5] > q[2])) continue;
-      if (a.pickup === 2 ? !sv.creative : !sv.inv.add(this.pickupStack(a))) continue;
+      if (a.pickup === 0 || a.pickup === 2 ? !(a.pickup === 2 && sv.creative) && !(a.trident?.returning && sv.inv.add(this.pickupStack(a))) : !sv.inv.add(this.pickupStack(a))) continue;
       g.sounds.play('entity.item.pickup', 0.2, (Math.random() - Math.random()) * 1.4 + 2.0, [a.x, a.y, a.z]);
       a.dead = true;
     }
@@ -1224,7 +1338,7 @@ export class Projectiles {
   forget(m: Mob) { for (const a of this.arrows) if (a.owner === m) { a.owner = null; a.leftOwner = true; } for (const t of this.tnt) if (t.owner === m) t.owner = null; for (const b of this.fireballs) if (b.owner === m) b.dead = true; for (const u of this.bullets) if (u.owner === m) u.owner = null; for (const r of this.rockets) if (r.owner === m) { r.owner = null; r.leftOwner = true; } }
   save(): unknown {
     return {
-      a: this.arrows.filter((a) => !a.dead).map((a) => ({ p: [a.x, a.y, a.z], v: [a.vx, a.vy, a.vz], r: [a.yRot, a.xRot], g: a.inGround, l: a.life, d: a.baseDamage, c: a.crit, k: a.pickup, i: a.item, f: a.fireTicks, s: a.lastState, o: a.owner === 'player' ? 1 : 0, h: a.hitSound, pt: a.potion, pl: a.pierce })),
+      a: this.arrows.filter((a) => !a.dead).map((a) => ({ p: [a.x, a.y, a.z], v: [a.vx, a.vy, a.vz], r: [a.yRot, a.xRot], g: a.inGround, l: a.life, d: a.baseDamage, c: a.crit, k: a.pickup, i: a.item, f: a.fireTicks, s: a.lastState, o: a.owner === 'player' ? 1 : 0, h: a.hitSound, pt: a.potion, pl: a.pierce, tr: a.trident ? { s: a.trident.stack, d: a.trident.dealt ? 1 : 0 } : undefined })),
       t: this.tnt.filter((t) => !t.dead).map((t) => ({ p: [t.x, t.y, t.z], v: [t.vx, t.vy, t.vz], f: t.fuse, o: t.owner === 'player' ? 1 : 0 })),
       b: this.fireballs.filter((b) => !b.dead).map((b) => ({ p: [b.x, b.y, b.z], v: [b.vx, b.vy, b.vz], s: b.small ? 1 : 0, e: b.power, a: b.accel, o: b.owner === 'player' ? 1 : 0, d: b.dragon ? 1 : undefined })),
       // FireworkRocketEntity.addAdditionalSaveData: Life, LifeTime, FireworksItem, ShotAtAngle
@@ -1240,6 +1354,8 @@ export class Projectiles {
       const a = this.newArrow(s.p[0], s.p[1], s.p[2], s.o ? 'player' : null, typeof s.i === 'string' ? s.i : 'arrow', s.k ?? 0);
       a.vx = s.v[0]; a.vy = s.v[1]; a.vz = s.v[2]; a.yRot = a.yRotO = s.r?.[0] ?? 0; a.xRot = a.xRotO = s.r?.[1] ?? 0; a.inGround = !!s.g; a.life = s.l ?? 0; a.baseDamage = s.d ?? 2; a.crit = !!s.c; a.fireTicks = s.f ?? 0; a.lastState = s.s ?? 0; if (typeof s.h === 'string') a.hitSound = s.h; if (typeof s.pt === 'string') a.potion = s.pt; if (s.pl > 0) a.pierce = s.pl;
       a.leftOwner = true; a.tickCount = 20;
+      // ThrownTrident.readAdditionalSaveData: DealtDamage, and the loyalty again from the item
+      if (s.tr?.s && typeof s.tr.s.id === 'string') { const sv = this.game.survival; a.trident = { stack: s.tr.s, loyalty: Math.min(Math.max(Math.trunc(sv.ench.modify(s.tr.s, 'trident_return_acceleration', 0, {}, sv.erand)), 0), 127), dealt: !!s.tr.d, returning: false, ret: 0 }; }
     }
     for (const s of Array.isArray(o.b) ? o.b : []) {
       if (!Array.isArray(s.p) || !Array.isArray(s.v)) continue;

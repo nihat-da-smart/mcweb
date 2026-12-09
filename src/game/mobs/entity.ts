@@ -105,6 +105,8 @@ export interface MobWorld extends PathLevel {
   explode(source: Mob | null, x: number, y: number, z: number, radius: number): void;
   /** a mob looses an arrow: from where, towards where (Projectile.shoot), how fast and how wide of the mark, and its base damage */
   shootArrow(owner: Mob, x: number, y: number, z: number, dx: number, dy: number, dz: number, power: number, uncertainty: number, baseDamage: number, effects?: Effect[]): void;
+  /** Drowned.performRangedAttack: a trident thrown at a target (nobody may pick it up) */
+  throwTrident(owner: Mob, t: Target): void;
   /** LivingEntity.addEffect on a target (the player or a mob) */
   giveEffect(t: Target, e: Effect): void;
   /** the player has an effect; the player's health */

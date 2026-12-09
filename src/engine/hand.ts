@@ -49,6 +49,8 @@ const ARM = [...cube(40, 16, -3, -2, -2, 4, 12, 4, 0, 64, 64), ...cube(40, 32, -
 export class Hand {
   /** held item geometry (block atlas) and arm geometry (player skin), rebuilt every frame */
   items = new DynBatch(); skin = new DynBatch(); /** held special models (entity textures) */ entity = new EntityBatches();
+  /** the player is in a riptide spin (AvatarRenderState.isAutoSpinAttack) */
+  spinning = false;
   /** the block entity model of an item with a special renderer, if there is one */
   special: ((id: string) => { tex: string; mode: number; quads: GQuad[] }[] | null) | null = null;
   // FirstPersonHandsAndItems: the visible item of the main hand and of the off hand, and how far each is raised
@@ -443,8 +445,21 @@ export class Hand {
       P.scale(1, 1, 1 + power * 0.2);
       P.rotate(1, m * -45);
     }
-    // (ItemUseAnimation.BLOCK: a shield moves by its blocking model alone); a stab (a spear) is thrust instead of swung
-    if (!use && swinging && this.swingType === 'stab') firstPersonAttack(P, attack, m);
+    if (use && use.kind === 'trident') {
+      // ItemUseAnimation.TRIDENT: the trident goes up over the shoulder, is drawn back over half a second and trembles once ready
+      P.translate(m * -0.5, 0.7, 0.1);
+      P.rotate(0, -55); P.rotate(1, m * 35.3); P.rotate(2, m * -9.785);
+      const held = use.total - (use.left - partial + 1);
+      let power = held / 10; if (power > 1) power = 1;
+      if (power > 0.1) P.translate(0, Math.sin((held - 0.1) * 1.3) * (power - 0.1) * 0.004, 0);
+      P.translate(0, 0, power * 0.2);
+      P.scale(1, 1, 1 + power * 0.2);
+      P.rotate(1, m * -45);
+    }
+    // (ItemUseAnimation.BLOCK: a shield moves by its blocking model alone); a stab (a spear) is thrust instead of swung;
+    // during a riptide spin whatever is held points ahead along the flight
+    if (!use && this.spinning) { P.translate(m * -0.4, 0.8, 0.3); P.rotate(1, m * 65); P.rotate(2, m * -85); }
+    else if (!use && swinging && this.swingType === 'stab') firstPersonAttack(P, attack, m);
     else if (!use && swinging && this.swingType !== 'none') {
       P.translate(m * -0.4 * Math.sin(sq * Math.PI), 0.2 * Math.sin(sq * Math.PI * 2), -0.2 * Math.sin(attack * Math.PI));
       P.rotate(1, m * (45 + Math.sin(attack * attack * Math.PI) * -20));
