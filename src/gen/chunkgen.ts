@@ -60,7 +60,7 @@ export class TerrainGenerator {
   private motion: Uint8Array; private motionNoLeaves: Uint8Array; private uncarvable: Uint8Array;
   private finalDensity: Sampler; private climateS: Sampler[]; private aqFns: Record<string, Sampler>;
   private biomeCache = new Map<number, Uint8Array>(); private carverCache = new Map<number, Carver[]>(); private carvers = new Map<string, Carver>();
-  private gen: GenContext; private picker: FluidPicker; private lava: number; private water: number; private defaultBlock: number;
+  private gen: GenContext; private picker: FluidPicker; private lava: number; private water: number; readonly defaultBlock: number;
   private grass: number; private mycelium: number; private dirt: number;
 
   constructor(public data: WorldgenBundle, blocks: Blocks, public seed: bigint) {
@@ -187,6 +187,17 @@ export class TerrainGenerator {
     return out;
   }
 
+  /** NoiseBasedChunkGenerator.getBaseColumn: the states of a column from the noise and aquifers alone, from the bottom up */
+  baseColumn(x: number, z: number): Uint16Array {
+    const rs = this.rs, ctx = new SamplerContext(true), vol = new Volume(1, this.gen.height, 1, x, this.gen.minY, z);
+    const bound = (sm: Sampler) => new Bound(sm, ctx), q = this.aqFns;
+    const aquifer = new Aquifer({ barrier: bound(q.barrier), floodedness: bound(q.floodedness), spread: bound(q.spread), lava: bound(q.lava), exclusion: bound(q.exclusion), surfaceLevel: bound(q.surfaceLevel) },
+      rs.factory('minecraft:aquifer'), vol, this.picker, this.lava, this.water);
+    const dens = bound(this.finalDensity).volume(vol), def = this.defaultBlock, out = new Uint16Array(vol.sizeY);
+    for (let y = vol.sizeY - 1; y >= 0; y--) { const s = aquifer.computeSubstance(x, vol.minY + y, z, dens[vol.index(0, y, 0)]); out[y] = s < 0 ? def : s; }
+    release(dens); ctx.dispose();
+    return out;
+  }
   /** the terrain shaping of structures near the chunk (Beardifier), set by the structure system */
   beardifier: ((cx: number, cz: number) => Sampler | null) | null = null;
 

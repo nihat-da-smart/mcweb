@@ -12,6 +12,10 @@ import { StructurePiece } from './piece';
 import { SwampHutPiece, DesertPyramidPiece, JungleTemplePiece } from './scattered';
 import { iglooPieces, BuriedTreasurePiece } from './simple';
 import { mineshaftPieces } from './mineshaft';
+import { strongholdPieces } from './stronghold';
+import { shipwreckPieces, oceanRuinPieces, RuinedPortalPiece } from './ruins';
+import { templateBox } from './tplace';
+import { coldEnoughToSnow } from '../biomeinfo';
 
 export interface StructuresJson { sets: Record<string, any>; structures: Record<string, any>; pools: Record<string, any>; processors: Record<string, any>; templates: Record<string, any> }
 /** GenerationStep.Decoration */
@@ -82,9 +86,58 @@ export class StructureSystem implements JigsawWorld {
     return m;
   }
   // ---------------- placement
+  // ---------------- concentric rings (strongholds)
+  private rings = new Map<string, { initial: number[][]; forks: LegacyRandom[]; resolved: (number[] | null)[]; ok: Uint8Array }>();
+  /**
+   * ChunkGeneratorStructureState.generateRingPositions: where the rings put their structures before the biome search
+   * (the search of each position is done when a chunk near it asks, see ringPosition)
+   */
+  private ringsOf(s: SetDef) {
+    let rg = this.rings.get(s.id); if (rg) return rg;
+    const p = s.p, distance = p.distance, count = p.count;
+    let spread = p.spread;
+    const r = new LegacyRandom(this.seed), initial: number[][] = [], forks: LegacyRandom[] = [];
+    let angle = r.nextDouble() * Math.PI * 2, inCircle = 0, circle = 0;
+    for (let i = 0; i < count; i++) {
+      const dist = 4 * distance + distance * circle * 6 + (r.nextDouble() - 0.5) * (distance * 2.5);
+      initial.push([Math.round(Math.cos(angle) * dist), Math.round(Math.sin(angle) * dist)]);
+      forks.push(r.fork());
+      angle += (Math.PI * 2) / spread;
+      if (++inCircle === spread) { circle++; inCircle = 0; spread += Math.trunc((2 * spread) / (circle + 1)); spread = Math.min(spread, count - i); angle += r.nextDouble() * Math.PI * 2; }
+    }
+    // the preferred biomes of the search
+    const names = this.gen.biomeNames, ok = new Uint8Array(names.length), pref = p.preferred_biomes;
+    const list: string[] = typeof pref === 'string' ? (pref.startsWith('#') ? this.biomeTags[ns(pref.slice(1))] ?? [] : [pref]) : pref ?? [];
+    for (const b of list) { const i = names.indexOf(ns(b)); if (i >= 0) ok[i] = 1; }
+    rg = { initial, forks, resolved: initial.map(() => null), ok };
+    this.rings.set(s.id, rg);
+    return rg;
+  }
+  /** BiomeSource.findBiomeHorizontal over 112 blocks around a ring position: one of the preferred biomes at random, or the position itself */
+  private ringPosition(s: SetDef, i: number): number[] {
+    const rg = this.ringsOf(s);
+    let pos = rg.resolved[i]; if (pos) return pos;
+    const [ix, iz] = rg.initial[i], r = rg.forks[i], qx = ((ix << 4) + 8) >> 2, qz = ((iz << 4) + 8) >> 2, rad = 112 >> 2;
+    let found = 0, rx = 0, rz = 0, any = false;
+    for (let z = -rad; z <= rad; z++) for (let x = -rad; x <= rad; x++) {
+      if (!rg.ok[this.gen.uncachedBiome(qx + x, 0, qz + z)]) continue;
+      if (!any || r.nextIntB(found + 1) === 0) { rx = (qx + x) << 2; rz = (qz + z) << 2; any = true; }
+      found++;
+    }
+    pos = any ? [rx >> 4, rz >> 4] : [ix, iz];
+    rg.resolved[i] = pos;
+    return pos;
+  }
+  /** the chunks of a ring set's structures near a chunk (each search reaches seven chunks from its first position) */
+  ringChunks(s: SetDef, cx: number, cz: number, range: number): number[][] {
+    const rg = this.ringsOf(s), out: number[][] = [];
+    for (let i = 0; i < rg.initial.length; i++) if (Math.abs(rg.initial[i][0] - cx) <= range + 8 && Math.abs(rg.initial[i][1] - cz) <= range + 8) { const p = this.ringPosition(s, i); if (Math.abs(p[0] - cx) <= range && Math.abs(p[1] - cz) <= range) out.push(p); }
+    return out;
+  }
   /** StructurePlacement.isStructureChunk */
   private isStructureChunk(s: SetDef, cx: number, cz: number): boolean {
     const p = s.p, type = String(p.type).replace('minecraft:', '');
+    if (type === 'concentric_rings') return this.ringChunks(s, cx, cz, 0).some((q) => q[0] === cx && q[1] === cz);
     if (type !== 'random_spread') return false;
     const spacing = p.spacing, separation = p.separation, salt = p.salt, gx = floorDiv(cx, spacing), gz = floorDiv(cz, spacing);
     const r = new WorldgenRandom(new LegacyRandom(0n)); r.setLargeFeatureWithSalt(this.seed, gx, gz, salt);
@@ -162,7 +215,24 @@ export class StructureSystem implements JigsawWorld {
       }
     } else if (type === 'igloo') pieces = onTop(false, () => { const r = random(), rot = r.nextIntB(4); return iglooPieces((n) => this.template(n), [cx << 4, 90, cz << 4], rot, r); });
     else if (type === 'buried_treasure') pieces = onTop(true, () => [new BuriedTreasurePiece((cx << 4) + 9, 90, (cz << 4) + 9)]);
-    else if (type === 'mineshaft') {
+    else if (type === 'shipwreck') {
+      const beached = !!def.is_beached;
+      pieces = onTop(!beached, () => {
+        // Structure.getLowestY(context, minX, minZ, sizeX, sizeZ) and getMeanFirstOccupiedHeight(context, minX, sizeX, minZ, sizeZ)
+        const corners = (x: number, sx: number, z: number, sz: number) => [occupied(x, z), occupied(x, z + sz), occupied(x + sx, z), occupied(x + sx, z + sz)];
+        const lowest = (x: number, z: number, sx: number, sz: number) => Math.min(...corners(x, sx, z, sz));
+        const mean = (x: number, sx: number, z: number, sz: number) => { const c = corners(x, sx, z, sz); return Math.trunc((c[0] + c[1] + c[2] + c[3]) / 4); };
+        return shipwreckPieces((n) => this.template(n), random(), cx, cz, beached, (x, a, z, b) => lowest(x, a, z, b), mean);
+      });
+    } else if (type === 'ocean_ruin') {
+      pieces = onTop(true, () => oceanRuinPieces((n) => this.template(n), random(), cx, cz, def.biome_temp === 'cold' ? 'cold' : 'warm', def.large_probability ?? 0, def.cluster_probability ?? 0));
+    } else if (type === 'ruined_portal') {
+      const p = this.ruinedPortal(def, random(), cx, cz, biome);
+      if (p) pieces = [p];
+    } else if (type === 'stronghold') {
+      // StrongholdStructure: the start is the chunk's corner, the biome checked there
+      if (biome(cx << 4, 0, cz << 4)) pieces = strongholdPieces(random(), this.seed, cx, cz);
+    } else if (type === 'mineshaft') {
       // the pieces come first; the biome is checked at the start position after the move
       const m = mineshaftPieces(random(), cx, cz, def.mineshaft_type === 'mesa' ? 'mesa' : 'normal', (x, z) => this.firstFree(x, z));
       if (biome(midX, m.y, cz << 4)) pieces = m.pieces;
@@ -187,6 +257,48 @@ export class StructureSystem implements JigsawWorld {
     const adaptation = String(def.terrain_adaptation ?? 'none');
     // Structure.adjustBoundingBox
     return { id, type, adaptation, pieces, box: adaptation !== 'none' ? box.inflated(12) : box, cx, cz };
+  }
+  /** RuinedPortalStructure.findGenerationPoint: a setup, a portal, its turn and mirror, and a height that fits the placement */
+  private ruinedPortal(def: any, r: WorldgenRandom, cx: number, cz: number, biome: (x: number, y: number, z: number) => boolean): RuinedPortalPiece | null {
+    const fr = Math.fround, setups: any[] = def.setups ?? [];
+    let setup = setups[0];
+    if (setups.length > 1) {
+      let total = 0; for (const q of setups) total = fr(total + fr(q.weight ?? 1));
+      let pick = r.nextFloat();
+      setup = null;
+      for (const q of setups) { pick = fr(pick - fr(fr(q.weight ?? 1) / total)); if (pick < 0) { setup = q; break; } }
+      if (!setup) return null;
+    }
+    const sample = (lim: number) => { lim = fr(lim); return lim === 0 ? false : lim === 1 ? true : r.nextFloat() < lim; };
+    const airPocket = sample(setup.air_pocket_probability ?? 0);
+    const name = r.nextFloat() < fr(0.05) ? 'ruined_portal/giant_portal_' + (r.nextIntB(3) + 1) : 'ruined_portal/portal_' + (r.nextIntB(10) + 1);
+    const t = this.template('minecraft:' + name); if (!t) return null;
+    const rot = r.nextIntB(4), mirror = r.nextFloat() < fr(0.5) ? 0 : 2, pivot = [Math.trunc(t.sx / 2), 0, Math.trunc(t.sz / 2)];
+    const base = [cx << 4, 0, cz << 4], bb = templateBox(t, base, rot, pivot, mirror), ctr = bb.center(), placement = String(setup.placement ?? 'on_land_surface');
+    const surfaceY = this.firstFree(ctr[0], ctr[2], placement === 'on_ocean_floor') - 1;
+    const y = this.findSuitableY(r, placement, airPocket, surfaceY, bb.y1 - bb.y0 + 1, bb);
+    const origin = [cx << 4, y, cz << 4];
+    if (!biome(origin[0], origin[1], origin[2])) return null;
+    const b = this.gen.uncachedBiome(origin[0] >> 2, origin[1] >> 2, origin[2] >> 2);
+    const cold = !!setup.can_be_cold && coldEnoughToSnow(this.gen.climates[b], origin[0], origin[1], origin[2], 63);
+    return new RuinedPortalPiece(t, name, origin, placement, { cold, mossiness: fr(setup.mossiness ?? 0), airPocket, overgrown: !!setup.overgrown, vines: !!setup.vines, blackstone: !!setup.replace_with_blackstone }, rot, mirror, pivot);
+  }
+  private findSuitableY(r: WorldgenRandom, placement: string, airPocket: boolean, surfaceY: number, ySpan: number, bb: BB): number {
+    const minY = this.minY + 15, between = (a: number, b: number) => r.nextIntB(b - a + 1) + a, within = (a: number, b: number) => (a < b ? between(a, b) : b);
+    let newY: number;
+    if (placement === 'in_nether') newY = airPocket ? between(32, 100) : r.nextFloat() < Math.fround(0.5) ? between(27, 29) : between(29, 100);
+    else if (placement === 'in_mountain') newY = within(70, surfaceY - ySpan);
+    else if (placement === 'underground') newY = within(minY, surfaceY - ySpan);
+    else if (placement === 'partly_buried') newY = surfaceY - ySpan + between(2, 8);
+    else newY = surfaceY;
+    const cols = [[bb.x0, bb.z0], [bb.x1, bb.z0], [bb.x0, bb.z1], [bb.x1, bb.z1]].map(([x, z]) => this.gen.baseColumn(x, z));
+    const def = this.gen.defaultBlock, ocean = placement === 'on_ocean_floor';
+    let y = newY;
+    for (; y > minY; y--) {
+      let n = 0;
+      for (const c of cols) { const s = c[y - this.minY]; if (ocean ? s === def : s !== 0) { if (++n === 3) return y; } }
+    }
+    return y;
   }
   /** the starts within eight chunks whose box reaches over this chunk (StructureManager.startsForStructure) */
   referencing(cx: number, cz: number): Start[] {

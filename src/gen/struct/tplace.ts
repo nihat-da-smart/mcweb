@@ -240,13 +240,42 @@ export function gravityProc(D: Core, heightmap: string, offset: number): TProc {
   return { process: (_D, _pos, _ref, o, p) => ({ x: p.x, y: D.L.height(type, p.x, p.z) + offset + o.y, z: p.z, s: p.s, nbt: p.nbt }) };
 }
 /** RuleProcessor with ProcessorRule entries: input and location predicates (and the position test), one positional random for all */
-export function ruleProc(D: Core, rules: { input: any; location: any; position?: any; output: string }[]): TProc {
-  const rs = rules.map((r) => ({ input: D.rule(r.input), loc: D.rule(r.location), pos: posTest(r.position), out: D.blocks.parse(r.output) }));
+export function ruleProc(D: Core, rules: { input: any; location: any; position?: any; output: string; loot?: string }[]): TProc {
+  const rs = rules.map((r) => ({ input: D.rule(r.input), loc: D.rule(r.location), pos: posTest(r.position), out: D.blocks.parse(r.output), loot: r.loot }));
   return {
     process: (_D, _pos, ref, o, p) => {
       const rnd = new LegacyRandom(getSeedBig(p.x, p.y, p.z)), here = D.L.get(p.x, p.y, p.z);
-      for (const r of rs) if (r.input(p.s, rnd, p.y) && r.loc(here, rnd, p.y) && r.pos(o, p, ref, rnd)) return { x: p.x, y: p.y, z: p.z, s: r.out, nbt: p.nbt };
+      for (const r of rs) if (r.input(p.s, rnd, p.y) && r.loc(here, rnd, p.y) && r.pos(o, p, ref, rnd)) {
+        // AppendLoot: the block entity gets the loot table and a seed from the same random
+        const nbt = r.loot ? { ...(p.nbt ?? {}), LootTable: r.loot, LootTableSeed: String(rnd.nextLong()) } : p.nbt;
+        return { x: p.x, y: p.y, z: p.z, s: r.out, nbt };
+      }
       return p;
+    },
+  };
+}
+/**
+ * CappedProcessor: the delegate is tried on the whole piece in an order shuffled with a random of the world seed at the
+ * template position, until it has changed the limit of blocks
+ */
+export function cappedProc(delegate: TProc, limit: number): TProc {
+  return {
+    process: (_D, _pos, _ref, _o, p) => p,
+    wholePiece: true,
+    finalize: (D, pos, ref, originals, list, st) => {
+      if (limit === 0 || !list.length || originals.length !== list.length) return list;
+      const r = new LegacyRandom(D.seed).forkPositional().at(pos[0], pos[1], pos[2]);
+      const max = Math.min(limit, list.length);
+      if (max < 1) return list;
+      const idx = list.map((_q, i) => i);
+      for (let i = idx.length; i > 1; i--) { const j = r.nextIntB(i), t = idx[i - 1]; idx[i - 1] = idx[j]; idx[j] = t; }
+      let replaced = 0;
+      for (const i of idx) {
+        if (replaced >= max) break;
+        const before = list[i], after = delegate.process(D, pos, ref, originals[i], before, st);
+        if (after && (after.s !== before.s || after.x !== before.x || after.y !== before.y || after.z !== before.z || JSON.stringify(after.nbt) !== JSON.stringify(before.nbt))) { replaced++; list[i] = after; }
+      }
+      return list;
     },
   };
 }

@@ -48,9 +48,10 @@ export class StructurePlacer {
   /** StructureStart.placeInChunk */
   private placeInChunk(st: Start, box: BB, random: RandomSource, out: GenOut, cx: number, cz: number) {
     const center = st.pieces[0].box, c = center.center(), ref = [c[0], center.y0, c[2]];
-    const ctx: PieceCtx = { D: this.D, random, box, cx, cz, ref, out };
+    // ChunkGenerator.getWritableArea is made anew for every start (a ruined portal grows it to hold the whole portal)
+    const ctx: PieceCtx = { D: this.D, random, box: box.copy(), cx, cz, ref, out };
     for (const p of st.pieces) {
-      if (!p.box.intersects(box)) continue;
+      if (!p.box.intersects(ctx.box)) continue;
       if (p instanceof StructurePiece) p.postProcess(ctx); else this.placeElem(p.elem, p, box, ref, random, out);
     }
     if (st.type === 'desert_pyramid') desertPyramidAfterPlace(ctx, st.pieces as StructurePiece[]);

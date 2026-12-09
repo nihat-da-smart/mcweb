@@ -260,6 +260,15 @@ Ported from the game code and data, checked with small test worlds and by eye:
   outposts, ancient cities, trail ruins and trial chambers, with the terrain shaped around them (beardifier),
   template processors, and chests filled from their loot tables when first opened; checked piece for piece
   and block for block against the real server
+- the structures built by code and from templates, as the game builds them: mineshafts (with rails, cobwebs,
+  chest minecarts and cave spider spawners, the badlands kind of dark oak), desert pyramids (with the TNT trap
+  and suspicious sand), jungle temples (tripwire and dispenser traps, the lever puzzle), swamp huts (a witch and
+  a black cat), igloos (some with a basement), buried treasure, shipwrecks, ocean ruins (warm and cold, in
+  clusters), ruined portals (every kind of setup) and strongholds (on the game's rings, with libraries, prisons
+  and the portal room of end portal frames); checked piece for piece and block for block against the real server
+- monster spawners: the mob spinning inside, rounds of up to four mobs in the dark while a player is within 16
+  blocks, up to six around it; dungeons have their zombie, skeleton or spider spawner and loot chests. Game rule
+  `spawner_blocks_work`
 - villagers: their look from the biome, professions taken from the workstation they claim, beds, bells and
   the day's schedule (work, meeting, play, rest), sleeping in their beds, doors opened and closed behind them,
   panic near monsters; trading with the trade sets of the game (demand, restocks twice a day, levels from
@@ -371,8 +380,7 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 - the rest of combat: crossbows, tridents, maces and spears as weapons of their own (they hit like plain
   melee weapons), tipped and spectral arrow effects, arrows sticking out of bodies, totems. Mobs do not wear
   armour and zombies with a spear do not charge
-- the structures that are not jigsaw pieces (mineshafts, temples, strongholds, monuments, mansions, shipwrecks,
-  ruined portals and the rest), the Nether and the End
+- ocean monuments and woodland mansions, the Nether and the End (eyes of ender, the end portal)
 - crafters, sculk sensors, command block and spawner minecarts, the experimental minecart
   movement. Dispensers do not shoot fire charges or place boats yet (those items drop out instead)
 - brewing, smithing, the stonecutter, loom and cartography table, maps
