@@ -69,6 +69,8 @@ export interface Frame {
   x: number; y: number; z: number; yaw: number; pitch: number; fov: number; partial: number;
   /** 0 air, 1 water, 2 lava */
   eyeFluid: number; waterVision: number; outline: number[][] | null; underHorizon: boolean; roll?: Mat | null;
+  /** the lowest y of the dimension (the void darkens the view below it) */
+  minY?: number;
   /** game time in ticks (clouds drift with it) */
   time?: number;
   /** camera relative geometry of this frame in the terrain vertex format (particles, falling blocks) */
@@ -352,7 +354,7 @@ export class Renderer implements MeshSink {
       skyEnd = Math.min(rdBlocks, env.get('visual/sky_fog_end_distance', pt) as number);
     }
     // void darkness
-    const voidRange = 32, dark = Math.min(Math.max((voidRange + -64 - f.y) / voidRange, 0), 1);
+    const voidRange = 32, dark = Math.min(Math.max((voidRange + (f.minY ?? -64) - f.y) / voidRange, 0), 1);
     if (dark > 0 && f.eyeFluid !== 2) { const b = (1 - dark) * (1 - dark); fogCol = fogCol.map((c) => c * b); }
     if (f.eyeFluid === 1 && fogCol[0] !== 0 && fogCol[1] !== 0 && fogCol[2] !== 0) { const t = 1 / Math.max(fogCol[0], fogCol[1], fogCol[2]); fogCol = fogCol.map((c) => c + f.waterVision * (c * t - c)); }
     const span = Math.min(Math.max(rdBlocks / 10, 4), 64), rdStart = rdBlocks - span, rdEnd = rdBlocks;
@@ -370,7 +372,8 @@ export class Renderer implements MeshSink {
     gl.useProgram(this.sky); gl.bindVertexArray(this.skyVao);
     gl.uniform4f(this.su.uFogColor, fogCol[0], fogCol[1], fogCol[2], 1); gl.uniform4f(this.su.uFog, 0, skyEnd, skyEnd, skyEnd);
     const drawSky = (name: string, m: Mat, mode: number, col: number[]) => { const r = this.skyRanges[name]; gl.uniformMatrix4fv(this.su.uMVP, false, m); gl.uniform1i(this.su.uMode, mode); gl.uniform4f(this.su.uColor, col[0], col[1], col[2], col[3] ?? 1); gl.drawArrays(gl.TRIANGLES, r[0], r[1]); };
-    if (f.eyeFluid === 0) {
+    // the overworld's sky; the Nether has none (DimensionType.skybox)
+    if (f.eyeFluid === 0 && env.skybox === 'overworld') {
       const skyC = env.get('visual/sky_color', pt) as number[];
       gl.disable(gl.BLEND);
       drawSky('top', pv, 0, [skyC[0], skyC[1], skyC[2], 1]);
@@ -457,7 +460,7 @@ export class Renderer implements MeshSink {
     this.drawDyn(f.dynTrans);
     gl.depthMask(true); gl.disable(gl.BLEND); gl.bindVertexArray(null);
     // ---- clouds
-    if (this.clouds && f.eyeFluid === 0) {
+    if (this.clouds && f.eyeFluid === 0 && env.skybox === 'overworld') {
       this.clouds.render(pv, env.get('visual/cloud_color', pt) as number[], env.get('visual/cloud_height', pt) as number, env.get('visual/cloud_fog_end_distance', pt) as number, f.x, f.y, f.z, (f.time ?? 0) + pt);
       gl.useProgram(this.terrain);
     }

@@ -166,7 +166,7 @@ FEATURES.monster_room = (D, _c, r, ox, oy, oz) => {
   for (let dx = minX; dx <= maxX; dx++) for (let dy = 3; dy >= -1; dy--) for (let dz = minZ; dz <= maxZ; dz++) {
     const x = ox + dx, y = oy + dy, z = oz + dz, s = L.get(x, y, z), sbk = b.stateBlock[s];
     if (dx === minX || dy === -1 || dz === minZ || dx === maxX || dz === maxZ) {
-      if (y >= MIN_Y && !L.solid(L.get(x, y - 1, z))) L.set(x, y, z, air);
+      if (y >= L.minY && !L.solid(L.get(x, y - 1, z))) L.set(x, y, z, air);
       else if (L.solid(s) && sbk !== chest) safeSet(x, y, z, dy === -1 && r.nextIntB(4) !== 0 ? mossy : cobble);
     } else if (sbk !== chest && sbk !== spawner) safeSet(x, y, z, air);
   }

@@ -51,13 +51,14 @@ class Ctx {
 export class MaterialSystem {
   clayBands: number[]; private clayOffset: Noise; private surfaceNoise: Noise; surfaceSecondary: Noise;
   private badPillar: Noise; private badRoof: Noise; private badSurface: Noise; private icePillar: Noise; private iceRoof: Noise; private iceSurface: Noise;
-  prelimFn: DF; private scratch = new Xoroshiro(1, 0, 0, 0);
+  prelimFn: DF; private scratch: any;
   private defaultBlock: number; private water: number; private snowBlock: number; private packedIce: number; private dirt: number;
   private erodedBadlands: number; private frozenOcean: number; private deepFrozenOcean: number;
   constructor(private rs: RandomState, private blocks: Blocks, private st: StateTables, public seaLevel: number, private biomeNames: string[], private climates: BiomeClimate[]) {
     const s = rs.data.settings;
     this.defaultBlock = blocks.parse(s.default_block);
-    this.prelimFn = rs.fn(s.noise_router.chunk_surface_level);
+    this.prelimFn = rs.fn(s.noise_router.chunk_surface_level ?? 0);
+    this.scratch = rs.random.scratch();
     const n = (k: string) => rs.noise(k);
     this.clayOffset = n('clay_bands_offset');
     this.clayBands = this.generateBands(rs.random.fromHashOf('minecraft:clay_bands'));
@@ -109,7 +110,7 @@ export class MaterialSystem {
         const prefilled = (fnDef: any) => { const bd = c.samplers(this.rs.fn(fnDef)); const buf = new Float32Array(c.expected.size); bd.s.sampleVolume(bd.c, buf, c.expected); return () => { const i = c.expected.indexOfBlock(c.blockX, c.blockY, c.blockZ); return i === -1 ? bd.value(c.blockX, c.blockY, c.blockZ) : buf[i]; }; };
         const density = prefilled(def.density), richness = prefilled(def.richness);
         const gapB = c.samplers(this.rs.fn(def.filler_gap));
-        const factory = this.rs.factory('minecraft:ore'), scratch = new Xoroshiro(1, 0, 0, 0);
+        const factory = this.rs.factory('minecraft:ore'), scratch = factory.scratch() as any;
         return (x, y, z) => {
           const d = density(); if (d <= 0) return -1;
           const r = factory.atInto(scratch, x, y, z);
@@ -158,7 +159,7 @@ export class MaterialSystem {
       }
       case 'temperature': return () => coldEnoughToSnow(this.climates[c.getBiome()], c.blockX, c.blockY, c.blockZ, this.seaLevel);
       case 'vertical_gradient': {
-        const lo = anchorY(def.true_at_and_below, c.gen), hi = anchorY(def.false_at_and_above, c.gen), fct = this.rs.factory(def.random_name), scratch = new Xoroshiro(1, 0, 0, 0);
+        const lo = anchorY(def.true_at_and_below, c.gen), hi = anchorY(def.false_at_and_above, c.gen), fct = this.rs.factory(def.random_name), scratch = fct.scratch() as any;
         return lazyY(() => { const y = c.blockY; if (y <= lo) return true; if (y >= hi) return false; const p = mapD(y, lo, hi, 1.0, 0.0); return fct.atInto(scratch, c.blockX, y, c.blockZ).nextFloat() < p; });
       }
       case 'water': { const off = def.offset, mul = def.surface_depth_multiplier, add = def.add_stone_depth; return lazyY(() => c.waterHeight === -2147483648 || c.blockY + (add ? c.stoneAbove : 0) >= c.waterHeight + off + c.surfaceDepth * mul); }

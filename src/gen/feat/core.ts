@@ -4,7 +4,7 @@ import { StateInfo } from '../../shared/stateinfo';
 import type { TerrainGenerator } from '../chunkgen';
 import { nsId } from '../state';
 import { RandomSource, WorldgenRandom, LegacyRandom } from '../random';
-import { sampleInt, sampleHeight, GenY } from '../providers';
+import { sampleInt, sampleHeight, GenY, anchorY } from '../providers';
 import { NormalNoiseDef, Noise } from '../noise';
 import { f, clampedMapD } from '../num';
 import { BIOME_INFO, coldEnoughToSnow } from '../biomeinfo';
@@ -37,7 +37,7 @@ export class Core {
   private strStates = new Map<string, number>();
   constructor(data: any, public blocks: Blocks, public info: StateInfo, public gen: TerrainGenerator, public seed: bigint) {
     this.data = data;
-    this.L = new Level(blocks, info, gen, data.blockTags);
+    this.L = new Level(blocks, info, gen, data.blockTags, data.dimension);
     this.rules = new Rules(blocks, info, data.blockTags, data.fluidTags ?? {});
     this.shapes = new ShapeUpdater(blocks, info, this.rules);
     const s = data.settings;
@@ -117,6 +117,7 @@ export class Core {
         };
       }
       case 'solid': return (x, y, z) => L.solid(L.get(x + ox, y + oy, z + oz));
+      case 'height_range': { const lo = anchorY(d.min_inclusive, this.genY), hi = anchorY(d.max_inclusive, this.genY); return (_x, y) => y >= lo && y <= hi; }
       case 'replaceable': return (x, y, z) => L.replaceable(L.get(x + ox, y + oy, z + oz));
       case 'has_sturdy_face': { const dir = DIR_ID[d.direction]; return (x, y, z) => L.sturdy(L.get(x + ox, y + oy, z + oz), dir); }
       case 'inside_world_bounds': return (_x, y) => !L.outsideBuildHeight(y + oy);
@@ -246,7 +247,7 @@ export class Core {
     switch (t) {
       case 'count': { const c = d.count; return (r, x, y, z, out) => { const n = sampleInt(c, r); for (let i = 0; i < n; i++) out.push(x, y, z); }; }
       case 'in_square': return (r, x, y, z, out) => { const nx = r.nextIntB(16) + x, nz = r.nextIntB(16) + z; out.push(nx, y, nz); };
-      case 'heightmap': { const type = HM_NAMES[d.heightmap]; return (_r, x, _y, z, out) => { const h = L.height(type, x, z); if (h > MIN_Y) out.push(x, h, z); }; }
+      case 'heightmap': { const type = HM_NAMES[d.heightmap]; return (_r, x, _y, z, out) => { const h = L.height(type, x, z); if (h > L.minY) out.push(x, h, z); }; }
       case 'height_range': { const h = d.height, g = this.genY; return (r, x, _y, z, out) => { out.push(x, sampleHeight(h, r, g), z); }; }
       case 'biome': return (_r, x, y, z, out) => { if (this.topName !== null && this.biomeFeatures[L.biome(x, y, z)].has(this.topName)) out.push(x, y, z); };
       case 'rarity_filter': { const p = f(1.0 / d.chance); return (r, x, y, z, out) => { if (r.nextFloat() < p) out.push(x, y, z); }; }
@@ -287,7 +288,7 @@ export class Core {
             for (let i = 0; i < sampleInt(c, r); i++) {
               const px = r.nextIntB(16) + x, pz = r.nextIntB(16) + z, startY = L.height(MOTION_BLOCKING, px, pz);
               let cur = L.get(px, startY, pz), curLayer = 0, res = 2147483647;
-              for (let yy = startY; yy >= MIN_Y + 1; yy--) {
+              for (let yy = startY; yy >= L.minY + 1; yy--) {
                 const below = L.get(px, yy - 1, pz);
                 if (!empty(below) && empty(cur) && below !== bedrock) { if (curLayer === layer) { res = yy; break; } curLayer++; }
                 cur = below;

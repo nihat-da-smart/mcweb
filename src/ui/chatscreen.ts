@@ -4,7 +4,7 @@ import type { Gfx } from './gfx';
 import type { Game } from '../engine/game';
 
 export class ChatScreen extends Screen {
-  pauses = false; backdrop = 'none' as const; keepsCrosshair = true; private input!: TextField; private historyPos = -1; private historyBuffer = '';
+  pauses = false; backdrop = 'none' as const; keepsCrosshair = true; allowedInPortal = true; private input!: TextField; private historyPos = -1; private historyBuffer = '';
   constructor(private game: Game, private initial: string) { super(); }
   init() {
     const chat = this.game.chatHud;

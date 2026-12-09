@@ -1,0 +1,290 @@
+// Nether portals: a frame lit with fire, standing in it (the purple swirl, then the trip after 80 ticks, at once in
+// creative), and on the other side PortalForcer: the closest portal there, else a new one in the nearest spot with room
+// (with a small floor of obsidian when there is none). The overworld and the Nether are 8 to 1 (coordinate_scale).
+import type { Game } from '../engine/game';
+import { F } from '../shared/stateinfo';
+import type { Axis } from '../sim/portalshape';
+import { noCollision } from './mobs/physics';
+
+export const OVERWORLD = 'minecraft:overworld', NETHER = 'minecraft:the_nether', END = 'minecraft:the_end';
+/** the keys a dimension's chunks are saved under start with this */
+export const DIM_PREFIX: Record<string, string> = { [OVERWORLD]: '', [NETHER]: 'nether:', [END]: 'end:' };
+
+/** where the player arrives when the world opens in another dimension */
+export interface Travel {
+  dim: string; x: number; y: number; z: number; yaw: number; pitch: number; vx: number; vy: number; vz: number;
+  /** through a nether portal: the way out is found (or built) once the chunks are there */
+  portal?: { approx: [number, number, number]; found: [number, number, number] | null; axis: Axis; offset: [number, number, number] };
+  /** a respawn: the bed or the world spawn is worked out on arrival */
+  respawn?: boolean;
+}
+/** BlockUtil.FoundRectangle */
+interface Rect { x: number; y: number; z: number; w: number; h: number }
+
+const DX = [0, 0, 0, 0, -1, 1], DZ = [0, 0, -1, 1, 0, 0], NORTH = 2, SOUTH = 3, WEST = 4, EAST = 5;
+const CLOCKWISE = [0, 1, EAST, WEST, NORTH, SOUTH], OPP = [1, 0, 3, 2, 5, 4];
+const key = (x: number, y: number, z: number) => x + ',' + y + ',' + z;
+const PLAYER_W = 0.6, PLAYER_H = 1.8;
+
+export class Portals {
+  /** the nether portal blocks of this dimension (PoiManager's NETHER_PORTAL records), kept with the dimension's save */
+  private index = new Set<string>();
+  /** Entity.portalProcess of the player: where it went in, how long it has stood there, whether it is in one this tick */
+  private proc: { x: number; y: number; z: number; time: number; inside: boolean } | null = null;
+  /** Entity.portalCooldown */
+  cooldown = 0;
+  /** the client's own copy (LocalPlayer): it drives the swirl and the sound */
+  private clientProc: { inside: boolean } | null = null; private clientCooldown = 0;
+  /** LocalPlayer.portalEffectIntensity, oPortalEffectIntensity, spinningEffectTime and spinningEffectSpeed */
+  effect = 0; oEffect = 0; spinTime = 0; spinSpeed = 0;
+  /** a trip that still has to find its way out on this side */
+  arriving: Travel | null = null;
+  private leaving = false;
+  constructor(private game: Game) {}
+
+  // ---------------- the index
+  save(): string[] { return [...this.index]; }
+  load(list: unknown) { this.index = new Set(Array.isArray(list) ? list.filter((k) => typeof k === 'string') : []); this.leaving = false; this.proc = null; }
+  /** a portal block appeared or went away (World.onWatch) */
+  changed(x: number, y: number, z: number, on: boolean) { if (on) this.index.add(key(x, y, z)); else this.index.delete(key(x, y, z)); }
+
+  // ---------------- standing in a portal
+  /** Entity.checkInsideBlocks for nether portals: the player's box against the thin middle of each portal block */
+  touch(b: number[]) {
+    const g = this.game, w = g.world, sh = g.sim.shapes.portals, E = 1e-5;
+    for (let x = Math.floor(b[0] + E); x <= Math.floor(b[3] - E); x++) for (let y = Math.floor(b[1] + E); y <= Math.floor(b[4] - E); y++) for (let z = Math.floor(b[2] + E); z <= Math.floor(b[5] - E); z++) {
+      const s = w.getState(x, y, z);
+      if (!sh.isPortal(s)) continue;
+      const thin = sh.axisOf(s) === 'x' ? b[2] < z + 0.625 && b[5] > z + 0.375 : b[0] < x + 0.625 && b[3] > x + 0.375;
+      if (thin) this.inside(x, y, z);
+    }
+  }
+  /** Entity.setAsInsidePortal, on the server's player and the client's */
+  private inside(x: number, y: number, z: number) {
+    if (this.cooldown > 0) this.cooldown = 10;
+    else if (!this.proc) this.proc = { x, y, z, time: 0, inside: true };
+    else if (!this.proc.inside) { this.proc.x = x; this.proc.y = y; this.proc.z = z; this.proc.inside = true; }
+    if (this.clientCooldown > 0) this.clientCooldown = 10;
+    else if (!this.clientProc) this.clientProc = { inside: true };
+    else this.clientProc.inside = true;
+  }
+  /** a new player on arrival (the client makes one for the new level) */
+  private freshClient() { this.clientProc = null; this.clientCooldown = 0; this.effect = this.oEffect = 0; }
+  /** once per tick, before the player moves: the client's swirl, then the server's count down to the trip */
+  tick() {
+    const g = this.game, sv = g.survival;
+    // LocalPlayer.handlePortalTransitionEffect: screens close, the swirl builds up over 80 ticks and fades four times as fast
+    this.oEffect = this.effect;
+    let step = 0;
+    if (this.clientProc?.inside) {
+      if (g.ui.screen && !g.ui.screen.allowedInPortal) g.closeScreenForPortal();
+      if (this.effect === 0) g.sounds.play('block.portal.trigger', 0.25, Math.random() * 0.4 + 0.8);
+      step = 0.0125; this.clientProc.inside = false;
+    } else if (this.effect > 0) step = -0.05;
+    this.effect = Math.min(Math.max(Math.fround(this.effect + step), 0), 1);
+    if (this.clientCooldown > 0) this.clientCooldown--;
+    // LocalPlayer.tickSpinningEffect (the nausea effect joins in where it is drawn)
+    const nausea = g.survival.effects.has('nausea') ? 1 : 0;
+    if (this.effect <= 0 && nausea <= 0) this.spinSpeed = 0;
+    else { this.spinSpeed = Math.fround((this.effect * 20 + nausea * 7) / (this.effect + nausea)); this.spinTime = Math.fround(this.spinTime + this.spinSpeed); }
+    // Entity.handlePortal
+    if (this.cooldown > 0) this.cooldown--;
+    const p = this.proc;
+    if (!p) return;
+    if (!p.inside) { p.time = Math.max(p.time - 4, 0); if (p.time <= 0) this.proc = null; return; }
+    p.inside = false;
+    // NetherPortalBlock.getPortalTransitionTime: the game rules for invulnerable players (creative, spectator) and the rest
+    const wait = Math.max(0, sv.creative || sv.spectator ? g.netherPortalCreativeDelay : g.netherPortalDelay);
+    const allowed = !g.player.vehicle && !sv.dead;
+    if (allowed && p.time++ >= wait) {
+      this.cooldown = 10;
+      void this.leave(p.x, p.y, p.z);
+    }
+  }
+
+  // ---------------- the trip
+  /** NetherPortalBlock.getPortalDestination: the other dimension, at the scaled position */
+  private async leave(ex: number, ey: number, ez: number) {
+    const g = this.game, pl = g.player, here = g.dim;
+    if (this.leaving || g.changingDim || (here !== OVERWORLD && here !== NETHER && here !== END)) return;
+    const to = here === NETHER ? OVERWORLD : NETHER;
+    const scale = (g.dimType(here).coordinate_scale ?? 1) / (g.dimType(to).coordinate_scale ?? 1), lim = 29999984;
+    const approx: [number, number, number] = [Math.floor(Math.min(Math.max(pl.x * scale, -lim), lim - 1e-5)), Math.floor(pl.y), Math.floor(Math.min(Math.max(pl.z * scale, -lim), lim - 1e-5))];
+    // where the player stands in the portal it leaves, in its own frame (Entity.getRelativePortalPosition)
+    const s = g.world.getState(ex, ey, ez), sh = g.sim.shapes.portals;
+    let axis: Axis = 'x', offset: [number, number, number] = [0.5, 0, 0];
+    if (sh.isPortal(s)) { axis = sh.axisOf(s); offset = relativePosition(this.rectangle(ex, ey, ez, axis, s), axis, pl.x, pl.y, pl.z); }
+    this.leaving = true;
+    // PortalForcer.findClosestPortalPosition: the portals of the other side, as its save lists them
+    const there = await g.store.getMeta<any>('dim:' + to);
+    if (g.dim !== here || g.changingDim) { this.leaving = false; return; }
+    const found = closest(Array.isArray(there?.portals) ? there.portals : [], approx, to === NETHER ? 16 : 128);
+    if (!found && g.survival.spectator) { this.leaving = false; return; }
+    const at = found ?? approx;
+    await g.changeDimension({ dim: to, x: at[0] + 0.5, y: at[1], z: at[2] + 0.5, yaw: pl.yaw, pitch: pl.pitch, vx: pl.vx, vy: pl.vy, vz: pl.vz, portal: { approx, found, axis, offset } }, 'nether_portal');
+  }
+  /** the world opened on the other side: the player waits where the way out will be */
+  arrive(t: Travel) { this.arriving = t; this.freshClient(); this.leaving = false; }
+  /** each frame until done: once the chunks around are there, the way out (an old portal or a new one) and the player's place in it */
+  tryArrive() {
+    const t = this.arriving; if (!t) return;
+    const g = this.game, w = g.world, P = t.portal;
+    if (!P) { this.arriving = null; g.spawned = true; return; }
+    const [ax, , az] = P.found ?? P.approx, r = P.found ? 1 : 2;
+    for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) { const c = w.get((ax >> 4) + dx, (az >> 4) + dz); if (!c || !c.blocks || c.decoN !== 9) return; }
+    const sh = g.sim.shapes.portals;
+    let rect: Rect | null = null, exitAxis: Axis = 'x';
+    if (P.found) {
+      const s = w.getState(P.found[0], P.found[1], P.found[2]);
+      if (sh.isPortal(s)) { exitAxis = sh.axisOf(s); rect = this.rectangle(P.found[0], P.found[1], P.found[2], exitAxis, s); }
+      else this.index.delete(key(P.found[0], P.found[1], P.found[2]));
+    }
+    if (!rect) { rect = this.createPortal(P.approx[0], P.approx[1], P.approx[2], P.axis); exitAxis = P.axis; }
+    const pl = g.player;
+    if (rect) {
+      // NetherPortalBlock.createDimensionTransition: the same place in the new frame, turned a quarter where the axes differ
+      const bs = w.getState(rect.x, rect.y, rect.z); if (sh.isPortal(bs)) exitAxis = sh.axisOf(bs);
+      const turn = P.axis === exitAxis ? 0 : 90, xa = exitAxis === 'x';
+      const right = PLAYER_W / 2 + (rect.w - PLAYER_W) * P.offset[0], up = (rect.h - PLAYER_H) * P.offset[1], fwd = 0.5 + P.offset[2];
+      const pos = this.freePosition(rect.x + (xa ? right : fwd), rect.y + up, rect.z + (xa ? fwd : right));
+      pl.setPos(pos[0], pos[1], pos[2]);
+      // Relative.ROTATION and DELTA: the view turns with the frame and so does the motion
+      pl.yaw = Math.fround(t.yaw + turn); pl.pitch = t.pitch;
+      const a = (-turn * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+      pl.vx = t.vx * c + t.vz * s; pl.vy = t.vy; pl.vz = t.vz * c - t.vx * s;
+      // TeleportTransition.PLAY_PORTAL_SOUND (LevelEvent 1032)
+      g.sounds.play('block.portal.travel', 0.25, Math.random() * 0.4 + 0.8);
+    }
+    this.arriving = null; g.spawned = true;
+  }
+  /** BlockUtil.getLargestRectangleAround for the portal blocks equal to s, along its axis and up (21 each way at most) */
+  private rectangle(cx: number, cy: number, cz: number, axis: Axis, s: number): Rect {
+    const w = this.game.world, ax = axis === 'x' ? 1 : 0, az = axis === 'z' ? 1 : 0;
+    // getLimit: how many blocks in a row from (x, y, z) that way, the start not counted
+    const limit = (x: number, y: number, z: number, dx: number, dy: number, dz: number, max: number) => { let m = 0; while (m < max && w.getState(x + dx * (m + 1), y + dy * (m + 1), z + dz * (m + 1)) === s) m++; return m; };
+    const neg1 = limit(cx, cy, cz, -ax, 0, -az, 21), pos1 = limit(cx, cy, cz, ax, 0, az, 21), c1 = neg1;
+    const bounds: [number, number][] = new Array(c1 + 1 + pos1);
+    bounds[c1] = [limit(cx, cy, cz, 0, -1, 0, 21), limit(cx, cy, cz, 0, 1, 0, 21)];
+    const c2 = bounds[c1][0];
+    for (let i = 1; i <= neg1; i++) { const last = bounds[c1 - (i - 1)], x = cx - ax * i, z = cz - az * i; bounds[c1 - i] = [limit(x, cy, z, 0, -1, 0, last[0]), limit(x, cy, z, 0, 1, 0, last[1])]; }
+    for (let i = 1; i <= pos1; i++) { const last = bounds[c1 + i - 1], x = cx + ax * i, z = cz + az * i; bounds[c1 + i] = [limit(x, cy, z, 0, -1, 0, last[0]), limit(x, cy, z, 0, 1, 0, last[1])]; }
+    let min1 = 0, min2 = 0, size1 = 0, size2 = 0;
+    const cols = new Array<number>(bounds.length);
+    for (let i2 = c2; i2 >= 0; i2--) {
+      for (let i1 = 0; i1 < bounds.length; i1++) { const lo = c2 - bounds[i1][0], hi = c2 + bounds[i1][1]; cols[i1] = i2 >= lo && i2 <= hi ? hi + 1 - i2 : 0; }
+      const [start, end, height] = maxRectangle(cols), ns1 = 1 + end - start;
+      if (ns1 * height > size1 * size2) { min1 = start; min2 = i2; size1 = ns1; size2 = height; }
+    }
+    return { x: cx + ax * (min1 - c1), y: cy + (min2 - c2), z: cz + az * (min1 - c1), w: size1, h: size2 };
+  }
+  /** Heightmap MOTION_BLOCKING of a column: above the highest block that stops motion or holds a fluid */
+  private motionHeight(x: number, z: number): number {
+    const g = this.game, w = g.world, info = g.info, motion = g.motionTable();
+    for (let y = w.buildTop - 1; y >= w.minY; y--) { const s = w.getState(x, y, z); if (s !== 0 && (motion[s] || (info.fluid[s] & 3) !== 0)) return y + 1; }
+    return w.minY;
+  }
+  /** PortalShape.findCollisionFreePosition, simply: up to a block higher where the player does not fit */
+  private freePosition(x: number, y: number, z: number): [number, number, number] {
+    const g = this.game, fits = (yy: number) => noCollision(g.world, g.blocks, g.info, [x - PLAYER_W / 2, yy, z - PLAYER_W / 2, x + PLAYER_W / 2, yy + PLAYER_H, z + PLAYER_W / 2]);
+    for (let d = 0; d <= 1.0001; d += 0.0625) if (fits(y + d)) return [x, y + d, z];
+    return [x, y, z];
+  }
+  /** PortalForcer.canPortalReplaceBlock */
+  private replaceable(s: number) { const info = this.game.info; return (info.flags[s] & F.REPLACEABLE) !== 0 && (info.fluid[s] & 3) === 0; }
+  /** PortalForcer.canHostFrame: solid ground under a 4 by 5 frame of free blocks, shifted sideways by `offset` */
+  private canHostFrame(ox: number, oy: number, oz: number, dir: number, offset: number): boolean {
+    const w = this.game.world, info = this.game.info, cw = CLOCKWISE[dir];
+    for (let width = -1; width < 3; width++) for (let height = -1; height < 4; height++) {
+      const x = ox + DX[dir] * width + DX[cw] * offset, z = oz + DZ[dir] * width + DZ[cw] * offset, s = w.getState(x, oy + height, z);
+      if (height < 0 && !(info.flags[s] & F.SOLID)) return false;
+      if (height >= 0 && !this.replaceable(s)) return false;
+    }
+    return true;
+  }
+  /** PortalForcer.createPortal: the closest spot with room within 16 blocks (a full one, else a partial one), else one made */
+  private createPortal(ox: number, oy: number, oz: number, axis: Axis): Rect | null {
+    const g = this.game, w = g.world, sim = g.sim, dir = axis === 'x' ? EAST : SOUTH;
+    const logical = g.dimType().logical_height ?? w.buildTop - w.minY, maxY = Math.min(w.buildTop - 1, w.minY + logical - 1);
+    let fullD = -1, full: number[] | null = null, partD = -1, part: number[] | null = null;
+    for (const [cx, cz] of spiral(ox, oz, 16, EAST, SOUTH)) {
+      const height = Math.min(maxY, this.motionHeight(cx, cz));
+      for (let y = height; y >= w.minY; y--) {
+        if (!this.replaceable(w.getState(cx, y, cz))) continue;
+        const first = y;
+        while (y > w.minY && this.replaceable(w.getState(cx, y - 1, cz))) y--;
+        if (y + 4 > maxY) continue;
+        const dy = first - y;
+        if (dy > 0 && dy < 3) continue;
+        if (!this.canHostFrame(cx, y, cz, dir, 0)) continue;
+        const d = (cx - ox) ** 2 + (y - oy) ** 2 + (cz - oz) ** 2;
+        if (this.canHostFrame(cx, y, cz, dir, -1) && this.canHostFrame(cx, y, cz, dir, 1) && (fullD === -1 || fullD > d)) { fullD = d; full = [cx, y, cz]; }
+        if (fullD === -1 && (partD === -1 || partD > d)) { partD = d; part = [cx, y, cz]; }
+      }
+    }
+    if (fullD === -1 && partD !== -1) { full = part; fullD = partD; }
+    const obsidian = g.blocks.id('obsidian');
+    if (fullD === -1 || !full) {
+      // nowhere: a floor of obsidian with room above it, at least at y 70
+      const lo = Math.max(w.minY + 1, 70), hi = maxY - 9;
+      if (hi < lo) return null;
+      full = [ox - DX[dir], Math.min(Math.max(oy, lo), hi), oz - DZ[dir]];
+      const cw = CLOCKWISE[dir];
+      for (let box = -1; box < 2; box++) for (let width = 0; width < 2; width++) for (let height = -1; height < 3; height++)
+        sim.setBlock(full[0] + width * DX[dir] + box * DX[cw], full[1] + height, full[2] + width * DZ[dir] + box * DZ[cw], height < 0 ? obsidian : 0, 3);
+    }
+    for (let width = -1; width < 3; width++) for (let height = -1; height < 4; height++)
+      if (width === -1 || width === 2 || height === -1 || height === 3) sim.setBlock(full[0] + width * DX[dir], full[1] + height, full[2] + width * DZ[dir], obsidian, 3);
+    const portal = axis === 'x' ? g.sim.shapes.portals.portalX : g.sim.shapes.portals.portalZ;
+    for (let width = 0; width < 2; width++) for (let height = 0; height < 3; height++) sim.setBlock(full[0] + width * DX[dir], full[1] + height, full[2] + width * DZ[dir], portal, 18);
+    return { x: full[0], y: full[1], z: full[2], w: 2, h: 3 };
+  }
+}
+
+/** PortalForcer.findClosestPortalPosition over the saved portal blocks: nearest within the square, then the lowest */
+function closest(list: string[], at: [number, number, number], radius: number): [number, number, number] | null {
+  let best: [number, number, number] | null = null, bd = Infinity;
+  for (const k of list) {
+    const [x, y, z] = k.split(',').map(Number);
+    if (Math.abs(x - at[0]) > radius || Math.abs(z - at[2]) > radius) continue;
+    const d = (x - at[0]) ** 2 + (y - at[1]) ** 2 + (z - at[2]) ** 2;
+    if (d < bd || (d === bd && best && y < best[1])) { bd = d; best = [x, y, z]; }
+  }
+  return best;
+}
+/** BlockUtil.getMaxRectangleLocation: the largest rectangle under a histogram (start, end, height) */
+function maxRectangle(cols: number[]): [number, number, number] {
+  let maxStart = 0, maxEnd = 0, maxHeight = 0;
+  const stack: number[] = [0];
+  for (let col = 1; col <= cols.length; col++) {
+    const h = col === cols.length ? 0 : cols[col];
+    while (stack.length) {
+      const sh = cols[stack[stack.length - 1]];
+      if (h >= sh) { stack.push(col); break; }
+      stack.pop();
+      const start = stack.length ? stack[stack.length - 1] + 1 : 0;
+      if (sh * (col - start) > maxHeight * (maxEnd - maxStart)) { maxEnd = col; maxStart = start; maxHeight = sh; }
+    }
+    if (!stack.length) stack.push(col);
+  }
+  return [maxStart, maxEnd - 1, maxHeight];
+}
+/** PortalShape.getRelativePosition: where in the portal the player stands, 0 to 1 across and up, and the offset through it */
+function relativePosition(r: Rect, axis: Axis, x: number, y: number, z: number): [number, number, number] {
+  const width = r.w - PLAYER_W, height = r.h - PLAYER_H, clamp = (v: number) => Math.min(Math.max(v, 0), 1);
+  const along = axis === 'x' ? x : z, base = axis === 'x' ? r.x : r.z;
+  const right = width > 0 ? clamp((along - (base + PLAYER_W / 2)) / width) : 0.5;
+  const up = height > 0 ? clamp((y - r.y) / height) : 0;
+  const fwd = axis === 'x' ? z - (r.z + 0.5) : x - (r.x + 0.5);
+  return [right, up, fwd];
+}
+/** BlockPos.spiralAround (the columns, centre first, in rings) */
+function* spiral(ox: number, oz: number, radius: number, first: number, second: number): Generator<[number, number]> {
+  const dirs = [first, second, OPP[first], OPP[second]], legs = 4 * radius;
+  let x = ox + DX[second], z = oz + DZ[second], leg = -1, legSize = 0, legIndex = 0;
+  for (;;) {
+    const d = dirs[(leg + 4) % 4]; x += DX[d]; z += DZ[d];
+    if (legIndex >= legSize) { if (leg >= legs) return; leg++; legIndex = 0; legSize = (leg >> 1) + 1; }
+    legIndex++;
+    yield [x, z];
+  }
+}

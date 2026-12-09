@@ -91,7 +91,7 @@ export class Atlas {
   private levels: Img[] = []; private bytes: Uint8Array[] = [];
   /** the animated sprites lie close together (atlases built by the current tools): one upload per level refreshes them all */
   private block = false;
-  constructor(private gl: WebGL2RenderingContext, info: AssetsJson['atlas'], atlasImg: HTMLImageElement, animImg: HTMLImageElement | null) {
+  constructor(private gl: WebGL2RenderingContext, private info: AssetsJson['atlas'], atlasImg: HTMLImageElement, animImg: HTMLImageElement | null) {
     const base = pixels(atlasImg), W = info.width, H = info.height;
     const levels = this.levels;
     for (let l = 0; l <= MIPS; l++) levels.push({ w: W >> l, h: H >> l, d: new Uint8ClampedArray((W >> l) * (H >> l) * 4) });
@@ -129,6 +129,20 @@ export class Atlas {
   private store(a: Anim, l: number, d: ArrayLike<number> & { subarray(a: number, b: number): ArrayLike<number> }) {
     const dst = this.levels[l], s = a.size >> l, x = a.x >> l, y = a.y >> l;
     for (let r = 0; r < s; r++) dst.d.set(d.subarray(r * s * 4, (r + 1) * s * 4), ((y + r) * dst.w + x) * 4);
+  }
+  private spriteCanvases = new Map<string, { c: HTMLCanvasElement; ctx: CanvasRenderingContext2D; i: number; img: ImageData }>();
+  /** the pixels of a sprite as they are now (an animated one at its current frame), on a canvas of its own (the portal overlay) */
+  spriteImage(name: string): HTMLCanvasElement | null {
+    let e = this.spriteCanvases.get(name);
+    if (!e) {
+      const i = this.info.names.indexOf(name); if (i < 0) return null;
+      const s = this.info.size[i], c = document.createElement('canvas'); c.width = c.height = s;
+      const ctx = c.getContext('2d')!; e = { c, ctx, i, img: ctx.createImageData(s, s) }; this.spriteCanvases.set(name, e);
+    }
+    const L = this.levels[0], x = this.info.x[e.i], y = this.info.y[e.i], s = this.info.size[e.i];
+    for (let r = 0; r < s; r++) e.img.data.set(L.d.subarray(((y + r) * L.w + x) * 4, ((y + r) * L.w + x + s) * 4), r * s * 4);
+    e.ctx.putImageData(e.img, 0, 0);
+    return e.c;
   }
   /** SpriteContents.Ticker.tickAndUpload for every animated sprite; call once per game tick */
   tick() {

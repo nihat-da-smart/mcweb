@@ -14,6 +14,14 @@ export function rotX(a: number): Mat { const c = Math.cos(a), s = Math.sin(a), o
 export function rotY(a: number): Mat { const c = Math.cos(a), s = Math.sin(a), o = ident(); o[0] = c; o[2] = -s; o[8] = s; o[10] = c; return o; }
 export function rotZ(a: number): Mat { const c = Math.cos(a), s = Math.sin(a), o = ident(); o[0] = c; o[1] = s; o[4] = -s; o[5] = c; return o; }
 export function translate(x: number, y: number, z: number): Mat { const o = ident(); o[12] = x; o[13] = y; o[14] = z; return o; }
+/** a rotation by angle (radians, right-handed) about the unit axis (x, y, z) */
+export function rotAxis(a: number, x: number, y: number, z: number): Mat {
+  const c = Math.cos(a), s = Math.sin(a), t = 1 - c, o = ident();
+  o[0] = c + x * x * t; o[1] = y * x * t + z * s; o[2] = z * x * t - y * s;
+  o[4] = x * y * t - z * s; o[5] = c + y * y * t; o[6] = z * y * t + x * s;
+  o[8] = x * z * t + y * s; o[9] = y * z * t - x * s; o[10] = c + z * z * t;
+  return o;
+}
 export function scale(x: number, y: number, z: number): Mat { const o = ident(); o[0] = x; o[5] = y; o[10] = z; return o; }
 /** camera rotation: Rx(pitch) * Ry(yaw + 180), angles in degrees (game convention) */
 export function viewRot(yawDeg: number, pitchDeg: number): Mat { return mul(rotX((pitchDeg * Math.PI) / 180), rotY(((yawDeg + 180) * Math.PI) / 180)); }

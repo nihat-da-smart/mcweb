@@ -69,6 +69,8 @@ export class XoroPositional implements PositionalFactory {
   at(x: number, y: number, z: number): Xoroshiro { const l = getSeed(x, y, z); return new Xoroshiro(num.H ^ this.loH, l ^ this.loL, this.hiH, this.hiL); }
   /** reseed an existing instance (no allocation) */
   atInto(r: Xoroshiro, x: number, y: number, z: number): Xoroshiro { const l = getSeed(x, y, z); r.set(num.H ^ this.loH, l ^ this.loL, this.hiH, this.hiL); return r; }
+  /** an instance for atInto */
+  scratch(): Xoroshiro { return new Xoroshiro(1, 0, 0, 0); }
   fromHashOf(name: string): Xoroshiro {
     let h = hashCache.get(name);
     if (!h) { const d = new DataView(md5(name).buffer); h = [d.getInt32(0, false), d.getInt32(4, false), d.getInt32(8, false), d.getInt32(12, false)]; hashCache.set(name, h); }
@@ -110,7 +112,20 @@ export class LegacyRandom extends BitRandom {
     return bits <= 24 ? hi >>> (24 - bits) : (hi * (1 << (bits - 24)) + (lo >>> (48 - bits))) | 0;
   }
   fork(): LegacyRandom { return new LegacyRandom(this.nextLong()); }
-  forkPositional(): PositionalFactory { const seed = this.nextLong(); return { at: (x, y, z) => { const l = getSeed(x, y, z); return new LegacyRandom(big(num.H, l) ^ seed); }, fromHashOf: (n) => { let h = 0; for (let i = 0; i < n.length; i++) h = (Math.imul(h, 31) + n.charCodeAt(i)) | 0; return new LegacyRandom(BigInt(h) ^ seed); } }; }
+  forkPositional(): LegacyPositional { return new LegacyPositional(this.nextLong()); }
+  /** setSeed of a 64 bit value given as its high and low words (no BigInt) */
+  setSeedHL(h: number, l: number) { this.hi = ((((h & 0xffff) << 8) | ((l >>> 24) & 0xff)) ^ 0x5de) & 0xffffff; this.lo = (l & 0xffffff) ^ 0xece66d; this.g.reset(); }
+}
+
+/** LegacyRandomSource.LegacyPositionalRandomFactory */
+export class LegacyPositional implements PositionalFactory {
+  private h: number; private l: number;
+  constructor(public seed: bigint) { this.h = bigHi(seed); this.l = bigLo(seed); }
+  at(x: number, y: number, z: number): LegacyRandom { const r = new LegacyRandom(0n); return this.atInto(r, x, y, z); }
+  atInto(r: LegacyRandom, x: number, y: number, z: number): LegacyRandom { const l = getSeed(x, y, z); r.setSeedHL(num.H ^ this.h, l ^ this.l); return r; }
+  fromHashOf(name: string): LegacyRandom { let h = 0; for (let i = 0; i < name.length; i++) h = (Math.imul(h, 31) + name.charCodeAt(i)) | 0; const r = new LegacyRandom(0n); r.setSeedHL((h < 0 ? -1 : 0) ^ this.h, h ^ this.l); return r; }
+  /** an instance for atInto */
+  scratch(): LegacyRandom { return new LegacyRandom(0n); }
 }
 
 export class WorldgenRandom extends BitRandom {

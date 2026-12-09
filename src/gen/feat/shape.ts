@@ -5,6 +5,7 @@ import type { Blocks } from '../../shared/blocks';
 import { type StateInfo, F } from '../../shared/stateinfo';
 import type { RandomSource } from '../random';
 import type { Rules, Reader } from './rules';
+import { PortalShapes } from '../../sim/portalshape';
 
 /** scheduled ticks requested by shape updates (ScheduledTickAccess) */
 export interface TickSink {
@@ -32,8 +33,11 @@ const WATER_DELAY = 5, LAVA_DELAY = 30;
 export class ShapeUpdater {
   private handlers: Handler[][] = [];
   private ctxPool: Ctx[] = [];
+  /** nether portal frames, and the lowest y of the dimension they are in (PortalShape.calculateBottomLeft stops there) */
+  portals: PortalShapes; minY = -64;
   constructor(public blocks: Blocks, public info: StateInfo, public rules: Rules) {
     const b = blocks, sb = b.stateBlock, fl = info.fluid, rules_ = rules;
+    const portals = (this.portals = new PortalShapes(blocks, info, (n) => rules.tag(n)));
     const tag = (n: string) => rules_.tag(n);
     const get = (s: number, p: string) => b.get(s, p);
     const on = (s: number, p: string) => b.get(s, p) === 'true';
@@ -210,6 +214,12 @@ export class ShapeUpdater {
       // ---------------- fire: gone without footing or fuel; else it clings anew to what burns around it, at its age
       FireBlock: (c) => { if (!surv(c)) return AIR; const st = rules_.fireStateAt(c.x, c.y, c.z, c.R); return sb[st] === sb[c.s] ? b.with(st, 'age', get(c.s, 'age')!) : st; },
       SoulFireBlock: (c) => (surv(c) ? c.s : AIR),
+      // NetherPortalBlock.updateShape: a portal block goes out when a neighbour along its plane is not portal and the frame is not whole
+      NetherPortalBlock: (c, sup) => {
+        const along = c.d < 2 ? 'y' : c.d < 4 ? 'z' : 'x', axis = portals.axisOf(c.s);
+        if (!(axis !== along && along !== 'y') && sb[c.ns] !== portals.portal && !portals.isComplete(portals.findAny(c.R, this.minY, c.x, c.y, c.z, axis))) return AIR;
+        return sup();
+      },
       // ---------------- attached blocks
       BaseTorchBlock: downOrAir,
       WallTorchBlock: (c) => (OPP[c.d] === facing(c.s) && !surv(c) ? AIR : c.s),

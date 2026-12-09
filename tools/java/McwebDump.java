@@ -220,10 +220,14 @@ public class McwebDump {
   static void dumpFeatureOrder(String file) throws Exception {
     net.minecraft.core.HolderLookup.Provider reg = net.minecraft.data.registries.VanillaRegistries.createWorldLookup();
     var presets = reg.lookupOrThrow(net.minecraft.core.registries.Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST);
-    var preset = presets.getOrThrow(net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterLists.OVERWORLD);
-    var src = net.minecraft.world.level.biome.MultiNoiseBiomeSource.createFromPreset(preset);
+    dumpFeatureOrder(file, reg, net.minecraft.world.level.biome.MultiNoiseBiomeSource.createFromPreset(presets.getOrThrow(net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterLists.OVERWORLD)).possibleBiomes());
+    // the other dimensions sort the features of their own biomes (feature_order_the_nether.json, feature_order_the_end.json)
+    dumpFeatureOrder(file.replace(".json", "_the_nether.json"), reg, net.minecraft.world.level.biome.MultiNoiseBiomeSource.createFromPreset(presets.getOrThrow(net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterLists.NETHER)).possibleBiomes());
+    dumpFeatureOrder(file.replace(".json", "_the_end.json"), reg, net.minecraft.world.level.biome.TheEndBiomeSource.create(reg.lookupOrThrow(net.minecraft.core.registries.Registries.BIOME)).possibleBiomes());
+  }
+  static void dumpFeatureOrder(String file, net.minecraft.core.HolderLookup.Provider reg, java.util.Set<net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome>> biomes) throws Exception {
     var steps = net.minecraft.world.level.biome.FeatureSorter.buildFeaturesPerStep(
-      List.copyOf(src.possibleBiomes()), b -> b.value().getGenerationSettings().features(), true);
+      List.copyOf(biomes), b -> b.value().getGenerationSettings().features(), true);
     IdentityHashMap<Object, String> names = new IdentityHashMap<>();
     reg.lookupOrThrow(net.minecraft.core.registries.Registries.PLACED_FEATURE).listElements().forEach(h -> names.put(h.value(), h.key().identifier().toString()));
     StringBuilder sb = new StringBuilder("[");

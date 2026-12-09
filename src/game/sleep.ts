@@ -38,6 +38,13 @@ export class Sleep {
     const nd = part === 'foot' ? 1 : -1, other = w.getState(x + st[0] * nd, y, z + st[1] * nd);
     if (b.name(other) !== name || b.get(other, 'part') === part) return;
     if (part !== 'head') { x += st[0]; z += st[1]; state = other; }
+    // BedRule.explodes: in the Nether and the End a bed blows up when used (BedBlock.useWithoutItem)
+    if (g.dim !== 'minecraft:overworld') {
+      g.sim.removeBlock(x, y, z); const ox = x - st[0], oz = z - st[1];
+      if (b.name(w.getState(ox, y, oz)) === name) g.sim.removeBlock(ox, y, oz);
+      g.mobs.explode({ x: x + 0.5, y: y + 0.5, z: z + 0.5, radius: 5, kind: 'tnt', fire: true });
+      return;
+    }
     if (b.get(state, 'occupied') === 'true') { g.overlayMessage(g.uiAssets.tr('block.minecraft.bed.occupied')); return; }
     const problem = this.start(x, y, z, state, facing);
     if (problem) g.overlayMessage(g.uiAssets.tr(problem));

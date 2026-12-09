@@ -3,7 +3,7 @@
 import type { Game } from '../engine/game';
 import { F } from '../shared/stateinfo';
 
-const NONE = 0, TORCH = 1, WALL_TORCH = 2, REDSTONE_TORCH = 3, REDSTONE_WALL_TORCH = 4, FURNACE = 5, SMOKER = 6, BLAST_FURNACE = 7, FIRE = 8, CAMPFIRE = 9, LAVA = 10, LEAVES = 11, ROD = 12;
+const NONE = 0, TORCH = 1, WALL_TORCH = 2, REDSTONE_TORCH = 3, REDSTONE_WALL_TORCH = 4, FURNACE = 5, SMOKER = 6, BLAST_FURNACE = 7, FIRE = 8, CAMPFIRE = 9, LAVA = 10, LEAVES = 11, ROD = 12, PORTAL = 13;
 // Direction steps of the horizontal facings
 const STEP: Record<string, [number, number]> = { north: [0, -1], south: [0, 1], west: [-1, 0], east: [1, 0] };
 
@@ -25,6 +25,7 @@ export class Ambient {
       else if ((info.fluid[s] & 3) === 2 && name === 'lava') kinds[s] = LAVA;
       else if (info.isA(name, 'LeavesBlock')) kinds[s] = LEAVES;
       else if (info.isA(name, 'LightningRodBlock')) kinds[s] = ROD;
+      else if (name === 'nether_portal') kinds[s] = PORTAL;
       // TorchBlock.flameParticle
       if (kinds[s] === TORCH || kinds[s] === WALL_TORCH) this.flame[name] = name.startsWith('soul') ? 'soul_fire_flame' : name.startsWith('copper') ? 'copper_fire_flame' : 'flame';
     }
@@ -92,6 +93,20 @@ export class Ambient {
         let top = 319; while (top > y && g.info.flags[g.world.getState(x, top, z)] & F.AIR) top--;
         if (top !== y) break;
         const f = b.get(s, 'facing'); g.weather.sparks(x, y, z, f === 'east' || f === 'west' ? 0 : f === 'north' || f === 'south' ? 2 : 1, 1, 2);
+        break;
+      }
+      case PORTAL: {
+        // NetherPortalBlock.animateTick: now and then its hum, and four specks drifting out across it
+        if (Math.floor(R() * 100) === 0) g.sounds.play('block.portal.ambient', 0.5, R() * 0.4 + 0.8, [x + 0.5, y + 0.5, z + 0.5]);
+        const w = g.world, portal = (q: number) => this.kinds[q] === PORTAL;
+        for (let i = 0; i < 4; i++) {
+          let px = x + R(), py = y + R(), pz = z + R(), xa = (R() - 0.5) * 0.5, ya = (R() - 0.5) * 0.5, za = (R() - 0.5) * 0.5;
+          const flip = Math.floor(R() * 2) * 2 - 1;
+          if (!portal(w.getState(x - 1, y, z)) && !portal(w.getState(x + 1, y, z))) { px = x + 0.5 + 0.25 * flip; xa = R() * 2 * flip; }
+          else { pz = z + 0.5 + 0.25 * flip; za = R() * 2 * flip; }
+          void py;
+          fx.spawn('portal', px, py, pz, xa, ya, za);
+        }
         break;
       }
       case LAVA: {

@@ -159,12 +159,12 @@ FEATURES.fossil = (D, c, r, ox, oy, oz) => {
   const L = D.L, rot = r.nextIntB(4), index = r.nextIntB(c.fossil_structures.length);
   const base = template(D, c.fossil_structures[index]), overlay = template(D, c.overlay_structures[index]);
   if (!base || !overlay) { D.missing.set('fossil structures', (D.missing.get('fossil structures') ?? 0) + 1); return false; }
-  const cx = ox >> 4, cz = oz >> 4, box: Box = { x0: cx * 16 - 16, y0: MIN_Y, z0: cz * 16 - 16, x1: cx * 16 + 31, y1: TOP_Y - 1, z1: cz * 16 + 31 };
+  const cx = ox >> 4, cz = oz >> 4, box: Box = { x0: cx * 16 - 16, y0: L.minY, z0: cz * 16 - 16, x1: cx * 16 + 31, y1: L.topY - 1, z1: cz * 16 + 31 };
   const sizeX = rot === 1 || rot === 3 ? base.sz : base.sx, sizeZ = rot === 1 || rot === 3 ? base.sx : base.sz;
   const lowX = ox + Math.trunc(-sizeX / 2), lowZ = oz + Math.trunc(-sizeZ / 2);
   let lowest = oy;
   for (let xs = 0; xs < sizeX; xs++) for (let zs = 0; zs < sizeZ; zs++) lowest = Math.min(lowest, L.height(OCEAN_FLOOR_WG, lowX + xs, lowZ + zs));
-  const targetY = Math.max(lowest - 15 - r.nextIntB(10), MIN_Y + 10);
+  const targetY = Math.max(lowest - 15 - r.nextIntB(10), L.minY + 10);
   // StructureTemplate.getZeroPositionWithTransform
   const ex = base.sx - 1, ez = base.sz - 1;
   const tx = lowX + (rot === 1 ? ez : rot === 2 ? ex : 0), tz = lowZ + (rot === 3 ? ex : rot === 2 ? ez : 0);

@@ -26,6 +26,8 @@ const RULES: Record<string, { def: boolean | number; get(g: Game): boolean | num
   spawner_blocks_work: { def: true, get: (g) => g.rules.spawnerBlocksWork, set: (g, v) => { g.rules.spawnerBlocksWork = !!v; } },
   mob_griefing: { def: true, get: (g) => g.rules.mobGriefing, set: (g, v) => { g.rules.mobGriefing = !!v; } },
   natural_health_regeneration: { def: true, get: (g) => g.rules.naturalRegeneration, set: (g, v) => { g.rules.naturalRegeneration = !!v; } },
+  players_nether_portal_default_delay: { def: 80, get: (g) => g.netherPortalDelay, set: (g, v) => { g.netherPortalDelay = Math.max(0, Math.trunc(+v)); } },
+  players_nether_portal_creative_delay: { def: 0, get: (g) => g.netherPortalCreativeDelay, set: (g, v) => { g.netherPortalCreativeDelay = Math.max(0, Math.trunc(+v)); } },
   fire_spread_radius_around_player: { def: 128, get: (g) => g.fireSpreadRadius, set: (g, v) => { g.fireSpreadRadius = Math.max(-1, Math.trunc(+v)); } },
   advance_weather: { def: true, get: (g) => g.rules.advanceWeather, set: (g, v) => { g.rules.advanceWeather = !!v; } },
   tnt_explodes: { def: true, get: (g) => g.rules.tntExplodes, set: (g, v) => { g.rules.tntExplodes = !!v; } },

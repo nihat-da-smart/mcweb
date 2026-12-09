@@ -1,7 +1,7 @@
 // Stateless job worker: terrain generation, feature decoration, meshing.
 import { Blocks } from '../shared/blocks';
 import { StateInfo } from '../shared/stateinfo';
-import { StateModels } from '../shared/models';
+import { StateModels, setCardinalLighting } from '../shared/models';
 import { Tints, BiomeGetter } from '../shared/tint';
 import { Mesher } from '../shared/mesher';
 import { TerrainGenerator, MIN_Y, HEIGHT } from '../gen/chunkgen';
@@ -56,21 +56,27 @@ self.onmessage = async (e: MessageEvent) => {
   try {
     if (m.type === 'init') {
       setShared(!!m.shared);
+      // the face shading of the dimension (the Nether's sides are lit more evenly) is baked into the models
+      setCardinalLighting(String(m.dimType?.cardinal_light ?? 'default'));
       const [worldgen, blocksJ, statesJ, assets, structsJ] = await Promise.all(['worldgen.json', 'blocks.json', 'states.json', 'assets.json', 'structures.json'].map((f) => fetch(m.base + f).then((r) => (r.ok ? r.json() : null)).catch(() => null)));
       const blocks = new Blocks(blocksJ), info = new StateInfo(statesJ), models = new StateModels(blocks, assets);
       const seed = BigInt(m.seed);
       // the noise loops run as WebAssembly where the browser has it (the same results, about three times as fast)
       const fast = m.wasm !== false && initWasm();
-      gen = new TerrainGenerator(worldgen, blocks, seed);
+      // another dimension: its noise settings, biome source, dimension type and feature order over the shared data
+      const dim = String(m.dim ?? 'minecraft:overworld'), dd = worldgen.dims?.[dim];
+      const wg = dd ? { ...worldgen, settings: dd.settings, dimension: dd.dimension, biomeParams: dd.biomeParams, featureOrder: dd.featureOrder ?? worldgen.featureOrder, dimId: dim } : worldgen;
+      gen = new TerrainGenerator(wg, blocks, seed);
       zoom = new BiomeZoom(obfuscateSeed(seed));
       const tints = new Tints(blocks, gen.biomeNames, worldgen.biomes, m.grass, m.foliage, m.dry);
       mesher = new Mesher(blocks, info, models, tints);
-      deco = new Decorator(worldgen, blocks, info, gen, seed);
+      mesher.hasSkyLight = wg.dimension?.has_skylight !== false;
+      deco = new Decorator(wg, blocks, info, gen, seed);
       // structures (data built by an older setup has none): their starts shape the terrain and their pieces are placed with the features
       if (structsJ && m.structures !== false) {
         const dynamic = new Uint8Array(blocks.stateBlock.length);
         for (let s = 0; s < dynamic.length; s++) { const n = blocks.names[blocks.stateBlock[s]]; if (n.endsWith('shulker_box') || DYNAMIC.has(n)) dynamic[s] = 1; }
-        const sys = new StructureSystem(structsJ, worldgen.biomeTags, gen, blocks, info, seed, dynamic);
+        const sys = new StructureSystem(structsJ, wg.biomeTags, gen, blocks, info, seed, dynamic);
         gen.beardifier = (cx, cz) => sys.beardifier(cx, cz);
         deco.structures = new StructurePlacer(deco, sys);
       }

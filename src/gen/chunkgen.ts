@@ -1,7 +1,7 @@
 // Terrain generation for one chunk: biomes, noise fill with aquifers, surface (material rules), carvers.
 import { RandomState, WorldgenBundle, nsId } from './state';
 import { SamplerContext, EMPTY_UNCACHED, Volume, DF, Sampler, release } from './density';
-import { Aquifer, Bound, FluidPicker } from './aquifer';
+import { Aquifer, AquiferLike, Bound, DisabledAquifer, FluidPicker } from './aquifer';
 import { BiomeSource, BiomeZoom } from './climate';
 import { MaterialSystem, ChunkLike, GenContext, StateTables } from './material';
 import { CarvingMask, Carver, makeCarver } from './carver';
@@ -16,18 +16,18 @@ const QY = HEIGHT >> 2; // 96 quart layers
 
 export class ProtoChunk implements ChunkLike {
   blocks = blockArray(16 * HEIGHT * 16);
-  wsWG = new Int16Array(256).fill(MIN_Y); ofWG = new Int16Array(256).fill(MIN_Y);
+  wsWG: Int16Array; ofWG: Int16Array;
   post: number[] = [];
   private nonAir = new Int32Array(SECTIONS);
-  constructor(public cx: number, public cz: number, private st: StateTables, private motion: Uint8Array) {}
+  constructor(public cx: number, public cz: number, private st: StateTables, private motion: Uint8Array, private minY = MIN_Y) { this.wsWG = new Int16Array(256).fill(minY); this.ofWG = new Int16Array(256).fill(minY); }
   get(x: number, y: number, z: number): number { return this.blocks[((y - MIN_Y) * 16 + z) * 16 + x]; }
   private upd(map: Int16Array, opaque: boolean, x: number, y: number, z: number, pred: (s: number) => boolean) {
     const i = z * 16 + x, first = map[i];
     if (y <= first - 2) return;
     if (opaque) { if (y >= first) map[i] = y + 1; }
     else if (first - 1 === y) {
-      for (let yy = y - 1; yy >= MIN_Y; yy--) if (pred(this.get(x, yy, z))) { map[i] = yy + 1; return; }
-      map[i] = MIN_Y;
+      for (let yy = y - 1; yy >= this.minY; yy--) if (pred(this.get(x, yy, z))) { map[i] = yy + 1; return; }
+      map[i] = this.minY;
     }
   }
   private notAir = (s: number) => !this.st.air[s];
@@ -60,13 +60,17 @@ export class TerrainGenerator {
   private motion: Uint8Array; private motionNoLeaves: Uint8Array; private uncarvable: Uint8Array;
   private finalDensity: Sampler; private climateS: Sampler[]; private aqFns: Record<string, Sampler>;
   private biomeCache = new Map<number, Uint8Array>(); private carverCache = new Map<number, Carver[]>(); private carvers = new Map<string, Carver>();
-  private gen: GenContext; private picker: FluidPicker; private lava: number; private water: number; readonly defaultBlock: number;
+  /** the noise settings' vertical range and sea level (WorldGenerationContext of the generator) */
+  gen: GenContext; private picker: FluidPicker;
+  /** the dimension's build range (DimensionType min_y and height) */
+  dimMinY = MIN_Y; dimHeight = HEIGHT; private lava: number; private water: number; readonly defaultBlock: number;
   private grass: number; private mycelium: number; private dirt: number;
 
   constructor(public data: WorldgenBundle, blocks: Blocks, public seed: bigint) {
     this.blocks = blocks; this.rs = new RandomState(data, seed);
     const s = data.settings, r = s.noise_router, rs = this.rs;
     this.gen = { minY: s.noise.min_y, height: s.noise.height, seaLevel: s.sea_level };
+    if (data.dimension) { this.dimMinY = data.dimension.min_y; this.dimHeight = data.dimension.height; }
     if (!data.biomeParams) throw new Error('biome parameter table missing (run setup with the server jar)');
     this.source = new BiomeSource(data.biomeParams);
     this.biomeNames = this.source.names;
@@ -174,8 +178,7 @@ export class TerrainGenerator {
   baseHeight(x: number, z: number, motion = false): number {
     const rs = this.rs, ctx = new SamplerContext(true), vol = new Volume(1, this.gen.height, 1, x, this.gen.minY, z);
     const bound = (sm: Sampler) => new Bound(sm, ctx), q = this.aqFns;
-    const aquifer = new Aquifer({ barrier: bound(q.barrier), floodedness: bound(q.floodedness), spread: bound(q.spread), lava: bound(q.lava), exclusion: bound(q.exclusion), surfaceLevel: bound(q.surfaceLevel) },
-      rs.factory('minecraft:aquifer'), vol, this.picker, this.lava, this.water);
+    const aquifer = this.aquifer(ctx, vol);
     const dens = bound(this.finalDensity).volume(vol), def = this.defaultBlock;
     let out = this.gen.minY;
     for (let y = vol.sizeY - 1; y >= 0; y--) {
@@ -191,12 +194,19 @@ export class TerrainGenerator {
   baseColumn(x: number, z: number): Uint16Array {
     const rs = this.rs, ctx = new SamplerContext(true), vol = new Volume(1, this.gen.height, 1, x, this.gen.minY, z);
     const bound = (sm: Sampler) => new Bound(sm, ctx), q = this.aqFns;
-    const aquifer = new Aquifer({ barrier: bound(q.barrier), floodedness: bound(q.floodedness), spread: bound(q.spread), lava: bound(q.lava), exclusion: bound(q.exclusion), surfaceLevel: bound(q.surfaceLevel) },
-      rs.factory('minecraft:aquifer'), vol, this.picker, this.lava, this.water);
+    const aquifer = this.aquifer(ctx, vol);
     const dens = bound(this.finalDensity).volume(vol), def = this.defaultBlock, out = new Uint16Array(vol.sizeY);
     for (let y = vol.sizeY - 1; y >= 0; y--) { const s = aquifer.computeSubstance(x, vol.minY + y, z, dens[vol.index(0, y, 0)]); out[y] = s < 0 ? def : s; }
     release(dens); ctx.dispose();
     return out;
+  }
+  /** NoiseChunk's aquifer: noise based where the settings enable aquifers, else the plain fluid picker */
+  private aquifer(ctx: SamplerContext, vol: Volume): AquiferLike {
+    const q = this.aqFns;
+    if (!q.barrier) return new DisabledAquifer(this.picker);
+    const bound = (sm: Sampler) => new Bound(sm, ctx);
+    return new Aquifer({ barrier: bound(q.barrier), floodedness: bound(q.floodedness), spread: bound(q.spread), lava: bound(q.lava), exclusion: bound(q.exclusion), surfaceLevel: bound(q.surfaceLevel) },
+      this.rs.factory('minecraft:aquifer'), vol, this.picker, this.lava, this.water);
   }
   /** the terrain shaping of structures near the chunk (Beardifier), set by the structure system */
   beardifier: ((cx: number, cz: number) => Sampler | null) | null = null;
@@ -207,15 +217,14 @@ export class TerrainGenerator {
     const biomes = this.chunkBiomes(cx, cz);
     const possible = new Set<number>();
     for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) { const b = this.chunkBiomes(cx + dx, cz + dz); for (let i = 0; i < b.length; i++) possible.add(b[i]); }
-    const chunk = new ProtoChunk(cx, cz, st, this.motion);
+    const chunk = new ProtoChunk(cx, cz, st, this.motion, this.dimMinY);
     const ctx = new SamplerContext(true);
     ctx.beardifier = this.beardifier ? this.beardifier(cx, cz) : null;
     const vol = new Volume(16, this.gen.height, 16, cx << 4, this.gen.minY, cz << 4);
     const bound = (s: Sampler) => new Bound(s, ctx);
     const samplers = (fn: DF) => new Bound(rs.compiler.getSampler(fn), ctx);
     const q = this.aqFns;
-    const aquifer = new Aquifer({ barrier: bound(q.barrier), floodedness: bound(q.floodedness), spread: bound(q.spread), lava: bound(q.lava), exclusion: bound(q.exclusion), surfaceLevel: bound(q.surfaceLevel) },
-      rs.factory('minecraft:aquifer'), vol, this.picker, this.lava, this.water);
+    const aquifer = this.aquifer(ctx, vol);
     // doFill
     const dens = bound(this.finalDensity).volume(vol);
     const def = this.defaultBlock, blocks = chunk.blocks;
@@ -237,7 +246,7 @@ export class TerrainGenerator {
     return { blocks: chunk.blocks, biomes, post: Int32Array.from(chunk.post), wsWG: chunk.wsWG, ofWG: chunk.ofWG, heightmaps: this.primeHeightmaps(chunk.blocks) };
   }
 
-  private carve(chunk: ProtoChunk, aquifer: Aquifer, samplers: (fn: DF) => Bound, cx: number, cz: number) {
+  private carve(chunk: ProtoChunk, aquifer: AquiferLike, samplers: (fn: DF) => Bound, cx: number, cz: number) {
     const g = this.gen, random = new WorldgenRandom(new LegacyRandom(0n));
     const mask = new CarvingMask(g.minY + 1, g.minY + g.height - 1 - 7);
     for (let dx = -8; dx <= 8; dx++) for (let dz = -8; dz <= 8; dz++) {
@@ -270,14 +279,14 @@ export class TerrainGenerator {
   /** Heightmap.primeHeightmaps for the four final types; values are "first available" y */
   primeHeightmaps(blocks: Uint16Array): Int16Array[] {
     const st = this.st, motion = this.motion, noLeaves = this.motionNoLeaves;
-    const ws = new Int16Array(256).fill(MIN_Y), of = new Int16Array(256).fill(MIN_Y), mb = new Int16Array(256).fill(MIN_Y), mbnl = new Int16Array(256).fill(MIN_Y);
+    const lo = this.dimMinY, ws = new Int16Array(256).fill(lo), of = new Int16Array(256).fill(lo), mb = new Int16Array(256).fill(lo), mbnl = new Int16Array(256).fill(lo);
     let top = SECTIONS - 1;
     outer: for (; top >= 0; top--) { const b = top * 4096; for (let i = 0; i < 4096; i++) if (!st.air[blocks[b + i]]) break outer; }
     if (top < 0) return [ws, of, mb, mbnl];
     const topY = MIN_Y + top * 16 + 15;
     for (let x = 0; x < 16; x++) for (let z = 0; z < 16; z++) {
       const c = z * 16 + x; let need = 15;
-      for (let y = topY; y >= MIN_Y && need; y--) {
+      for (let y = topY; y >= lo && need; y--) {
         const s = blocks[((y - MIN_Y) * 16 + z) * 16 + x];
         if (s === 0) continue;
         if ((need & 1) && !st.air[s]) { ws[c] = y + 1; need &= ~1; }

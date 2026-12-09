@@ -70,5 +70,15 @@ const fo = path.join(out, 'feature_order.json');
 if (fs.existsSync(fo)) bundle.featureOrder = readJson(fo);
 const bp = reports && path.join(reports, 'biome_parameters/minecraft/overworld.json');
 if (bp && fs.existsSync(bp)) bundle.biomeParams = readJson(bp).biomes;
+// the other dimensions: their noise settings, dimension type, biome parameters (the nether) and feature order
+bundle.dims = {};
+for (const [dim, settings] of [['the_nether', 'nether'], ['the_end', 'end']]) {
+  const d = { settings: readJson(path.join(wg, 'noise_settings', settings + '.json')), dimension: readJson(path.join(data, 'dimension_type', dim + '.json')), biomeParams: null, featureOrder: null };
+  const p = reports && path.join(reports, 'biome_parameters/minecraft/' + settings + '.json');
+  if (p && fs.existsSync(p)) d.biomeParams = readJson(p).biomes;
+  const f = path.join(out, 'feature_order_' + dim + '.json');
+  if (fs.existsSync(f)) d.featureOrder = readJson(f);
+  bundle.dims['minecraft:' + dim] = d;
+}
 fs.writeFileSync(path.join(out, 'worldgen.json'), JSON.stringify(bundle, (_k, v) => (typeof v === 'bigint' ? String(v) : v)));
 console.log('worldgen bundle:', Object.entries(bundle).map(([k, v]) => k + '=' + (v ? (Array.isArray(v) ? v.length : Object.keys(v).length) : 0)).join(' '));

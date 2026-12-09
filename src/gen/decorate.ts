@@ -12,6 +12,7 @@ import './feat/caves';
 import './feat/sculk';
 import './feat/misc';
 import './feat/template';
+import './feat/nether';
 import type { StructurePlacer, GenOut } from './struct/place';
 
 export interface DecoResult { changed: number; post: Int32Array; ticks: Int32Array; /** block entity data and entities of structures */ bes: any[]; ents: any[] }
@@ -53,7 +54,7 @@ export class Decorator extends Core {
         if (this.only && !this.only.has(name)) continue;
         random.setFeatureSeed(decorationSeed, index, step);
         this.topName = name; L.writer = name;
-        for (let k = 0; k < this.repeat; k++) this.place(this.placed(name), random, ox, MIN_Y, oz);
+        for (let k = 0; k < this.repeat; k++) this.place(this.placed(name), random, ox, L.minY, oz);
       }
     }
     this.topName = null; this.bes = null;

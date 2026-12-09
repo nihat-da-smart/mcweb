@@ -168,7 +168,7 @@ export abstract class StructurePiece {
     const wx = this.worldX(x, z), wz = this.worldZ(x, z), L = c.D.L;
     let wy = this.worldY(startY);
     if (!c.box.inside(wx, wy, wz)) return;
-    while (this.isReplaceableByStructures(c, L.get(wx, wy, wz)) && wy > MIN_Y + 1) { L.set(wx, wy, wz, s.s); wy--; }
+    while (this.isReplaceableByStructures(c, L.get(wx, wy, wz)) && wy > L.minY + 1) { L.set(wx, wy, wz, s.s); wy--; }
   }
   isReplaceableByStructures(c: PieceCtx, s: number): boolean {
     const L = c.D.L, n = c.D.blocks.names[c.D.blocks.stateBlock[s]];

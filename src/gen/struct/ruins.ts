@@ -98,7 +98,7 @@ export class OceanRuinPiece extends TemplateStructurePiece {
     const x0 = Math.min(pos[0], corner[0]), x1 = Math.max(pos[0], corner[0]), z0 = Math.min(pos[2], corner[2]), z1 = Math.max(pos[2], corner[2]);
     for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) {
       let floorY = pos[1] - 1, s = L.get(x, floorY, z);
-      while ((L.isAir(s) || (L.fluid[s] & 3) === 1 || ice[s]) && floorY > MIN_Y + 1) { floorY--; s = L.get(x, floorY, z); }
+      while ((L.isAir(s) || (L.fluid[s] & 3) === 1 || ice[s]) && floorY > L.minY + 1) { floorY--; s = L.get(x, floorY, z); }
       minY = Math.min(minY, floorY);
       if (floorY < topY - 2) area++;
     }

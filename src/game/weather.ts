@@ -47,8 +47,10 @@ export class Weather {
   }
 
   // ---------------- levels (Level.getRainLevel, getThunderLevel, isRaining, isThundering)
-  rain(a: number): number { return f(this.oRainLevel + f(a * f(this.rainLevel - this.oRainLevel))); }
-  thunder(a: number): number { return f(f(this.oThunderLevel + f(a * f(this.thunderLevel - this.oThunderLevel))) * this.rain(a)); }
+  /** ServerLevel.canHaveWeather: only the overworld (the cycle goes on there while the player is elsewhere) */
+  private here(): boolean { return this.g.dim === 'minecraft:overworld'; }
+  rain(a: number): number { return this.here() ? f(this.oRainLevel + f(a * f(this.rainLevel - this.oRainLevel))) : 0; }
+  thunder(a: number): number { return this.here() ? f(f(this.oThunderLevel + f(a * f(this.thunderLevel - this.oThunderLevel))) * this.rain(a)) : 0; }
   isRaining(): boolean { return this.rain(1) > 0.2; }
   isThundering(): boolean { return this.thunder(1) > 0.9; }
   /** the weather command (ServerLevel.setWeatherParameters) */

@@ -134,9 +134,15 @@ export class ConfirmScreen extends MenuScreen {
 
 export class LoadingScreen extends Screen {
   backdrop = 'none' as const; holdsPointer = true;
-  constructor(private game: Game) { super(); }
+  /** LevelLoadingScreen.Reason: a trip through a nether portal shows the portal behind the progress */
+  constructor(private game: Game, private reason: 'nether_portal' | 'end_portal' | 'other' = 'other') { super(); }
   init() {}
-  renderBackground(g: Gfx) { const f = g.a.files; g.fill(0, 0, this.width, this.height, 0xff101010); if (f.menu_background) g.tiled(f.menu_background, 0, 0, this.width, this.height, 32); }
+  renderBackground(g: Gfx) {
+    const f = g.a.files; g.fill(0, 0, this.width, this.height, 0xff101010);
+    const portal = this.reason === 'nether_portal' ? this.game.renderer.atlas.spriteImage('block/nether_portal') : null;
+    if (portal) { g.ctx.imageSmoothingEnabled = false; g.image(portal, 0, 0, this.width, this.height, 0, 0, portal.width, portal.height); }
+    else if (f.menu_background) g.tiled(f.menu_background, 0, 0, this.width, this.height, 32);
+  }
   renderContent(g: Gfx) {
     // LevelLoadingScreen: chunk status map around the player plus progress text
     const game = this.game, cx = this.width / 2, cy = this.height / 2;
@@ -279,7 +285,7 @@ export class InBedScreen extends Screen {
 
 /** DeathScreen: the world keeps running behind a red veil until the player respawns */
 export class DeathScreen extends Screen {
-  pauses = false; private age = 0; private buttons: Button[] = [];
+  pauses = false; allowedInPortal = true; private age = 0; private buttons: Button[] = [];
   constructor(private game: Game) { super(); }
   init() {
     const a = this.game.uiAssets, cx = this.width / 2, y = Math.floor(this.height / 4);

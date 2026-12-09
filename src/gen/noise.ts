@@ -175,7 +175,7 @@ function normalizationFactor(target: number, octs: Oct[]): number {
 }
 export class NormalNoiseDef {
   octs: Oct[]; factor: number; rangeMax: number;
-  constructor(p: NoiseParams) {
+  constructor(public p: NoiseParams) {
     const mods = p.amplitude_modifiers ?? [], count = p.octave_count ?? 1, base = p.base_amplitude ?? 1;
     const norm = p.normalize ?? true;
     this.octs = buildOctaves(p.base_octave, base, count, norm !== false, mods);
@@ -198,6 +198,29 @@ export class NormalNoiseDef {
       const vf = f(this.factor * o.amp);
       ns.push(a); fr.push(o.freq); am.push(vf);
       ns.push(b); fr.push(o.freq * F_INPUT); am.push(vf);
+    }
+    return new NoiseStack(ns, fr, am);
+  }
+  /** NormalNoise.createForLegacyNetherBiome: two stacks made the old way (LegacyFbmInitializer) from one random */
+  createForLegacyNetherBiome(random: RandomSource): NoiseStack {
+    const p = this.p, count = p.octave_count ?? 1, amps = p.amplitude_modifiers?.length ? p.amplitude_modifiers : new Array<number>(count).fill(1);
+    const vf = f(this.factor * (p.base_amplitude ?? 1));
+    const ns: PerlinNoise[] = [], fr: number[] = [], am: number[] = [];
+    for (const mul of [1, F_INPUT]) {
+      const octaves = amps.length, zero = -p.base_octave, levels: (PerlinNoise | null)[] = new Array(octaves).fill(null);
+      const zeroOctave = new PerlinNoise(random);
+      if (zero >= 0 && zero < octaves && amps[zero] !== 0) levels[zero] = zeroOctave;
+      for (let i = zero - 1; i >= 0; i--) {
+        if (i < octaves && amps[i] !== 0) levels[i] = new PerlinNoise(random);
+        else random.consumeCount(262);
+      }
+      if (zero < octaves - 1) throw new Error('Positive octaves are temporarily disabled');
+      let factor = Math.pow(2.0, -zero), valueFactor = Math.pow(2.0, octaves - 1) / (Math.pow(2.0, octaves) - 1.0);
+      for (let i = 0; i < octaves; i++) {
+        const n = levels[i];
+        if (n) { ns.push(n); fr.push(factor * mul); am.push(f(f(valueFactor * amps[i]) * vf)); }
+        factor *= 2.0; valueFactor /= 2.0;
+      }
     }
     return new NoiseStack(ns, fr, am);
   }

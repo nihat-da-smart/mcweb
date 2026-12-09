@@ -704,7 +704,7 @@ FEATURES.tree = (D, c, r, ox, oy, oz) => {
   const rootY = oy;
   if (rp) oy += sampleInt(rp.trunk_offset_y, r);
   const minY = Math.min(rootY, oy), maxY = Math.max(rootY, oy) + treeHeight + 1;
-  if (!(minY >= MIN_Y + 1 && maxY <= 320)) return false;
+  if (!(minY >= D.L.minY + 1 && maxY <= D.L.topY)) return false;
   const ms = c.minimum_size, minClipped: number | undefined = ms.min_clipped_height, ignoreVines = !!c.ignore_vines, vine = D.blocks.block('vine');
   let clipped = treeHeight;
   scan: for (let y = 0; y <= treeHeight + 1; y++) {
@@ -760,7 +760,7 @@ function hugeMushroom(brown: boolean): (D: Core, c: any, r: RandomSource, ox: nu
   return (D, c, r, ox, oy, oz) => {
     const L = D.L, cap = D.prov(c.cap_provider), stem = D.prov(c.stem_provider), rad: number = c.foliage_radius ?? 2, on = D.pred(c.can_place_on), repl = D.tag('replaceable_by_mushrooms'), leaves = D.tag('leaves'), b = D.blocks;
     let h = r.nextIntB(3) + 4; if (r.nextIntB(12) === 0) h *= 2;
-    if (!(oy >= MIN_Y + 1 && oy + h + 1 <= 319)) return false;
+    if (!(oy >= L.minY + 1 && oy + h + 1 <= L.topY - 1)) return false;
     if (!on(ox, oy - 1, oz)) return false;
     for (let dy = 0; dy <= h; dy++) {
       const radius = brown ? (dy <= 3 ? 0 : rad) : 0;

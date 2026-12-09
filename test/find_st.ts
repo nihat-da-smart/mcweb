@@ -6,7 +6,10 @@ import { StructureSystem } from '../src/gen/struct/starts';
 import { initWasm } from '../src/gen/wasm/host';
 initWasm();
 const P = '/home/claude/work/mcweb/public/';
-const data = JSON.parse(fs.readFileSync(P + 'worldgen.json', 'utf8'));
+const data0 = JSON.parse(fs.readFileSync(P + 'worldgen.json', 'utf8'));
+// DIM=the_nether / the_end: that dimension's settings over the shared data (as the worker builds it)
+const dd = process.env.DIM ? data0.dims['minecraft:' + process.env.DIM] : null;
+const data = dd ? { ...data0, settings: dd.settings, dimension: dd.dimension, biomeParams: dd.biomeParams, featureOrder: dd.featureOrder ?? data0.featureOrder } : data0;
 const blocks = new Blocks(JSON.parse(fs.readFileSync(P + 'blocks.json', 'utf8')));
 const info = new StateInfo(JSON.parse(fs.readFileSync(P + 'states.json', 'utf8')));
 const sj = JSON.parse(fs.readFileSync(P + 'structures.json', 'utf8'));

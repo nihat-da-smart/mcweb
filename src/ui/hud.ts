@@ -202,6 +202,13 @@ export class Hud {
   /** Hud.extractRenderState. The key that toggles the interface hides everything but the closing eyes of a sleeper. */
   render(g: Gfx, _partial: number) {
     const game = this.game, w = g.width, h = g.height, sv = game.survival, hidden = game.options.hideGui, cx = Math.floor(w / 2);
+    // Hud.extractPortalOverlay: the portal's own picture over the view while its swirl lasts, faint at first
+    const pe = game.portals.oEffect + (game.portals.effect - game.portals.oEffect) * _partial;
+    if (pe > 0) {
+      let al = Math.fround(pe); if (al < 1) { al = Math.fround(al * al); al = Math.fround(al * al); al = Math.fround(al * 0.8 + 0.2); }
+      const img = game.renderer.atlas.spriteImage('block/nether_portal');
+      if (img) { const c = g.ctx; c.save(); c.globalAlpha = al; c.imageSmoothingEnabled = false; g.image(img, 0, 0, w, h, 0, 0, img.width, img.height); c.restore(); }
+    }
     game.icons.setScale(g.scale); this.crosshair(g);
     if (!hidden) {
       const inv = sv.inv;

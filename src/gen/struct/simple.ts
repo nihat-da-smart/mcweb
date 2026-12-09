@@ -1,6 +1,6 @@
 // Structures of one or a few pieces: TemplateStructurePiece (a template placed with its settings, data markers handled
 // by the piece), igloos (IglooPieces) and buried treasure (BuriedTreasurePieces).
-import type { RandomSource } from '../random';
+import { LegacyRandom, type RandomSource } from '../random';
 import { WORLD_SURFACE_WG, OCEAN_FLOOR_WG, MIN_Y, DX, DY, DZ } from '../feat/level';
 import { BB, type Template } from './jigsaw';
 import { StructurePiece, NORTH, type PieceCtx } from './piece';
@@ -75,6 +75,29 @@ export function iglooPieces(template: (n: string) => Template | null, pos: numbe
   return out;
 }
 
+// ---------------------------------------------------------------- nether fossils
+/** NetherFossilPieces.NetherFossilPiece: placed whole by every chunk it reaches, now and then with a dried ghast at its foot */
+export class NetherFossilPiece extends TemplateStructurePiece {
+  constructor(template: Template, name: string, pos: number[], rot: number) { super('nether_fossil', 0, template, name, settings({ rot }), pos); }
+  handleDataMarker() {}
+  postProcess(c: PieceCtx) {
+    const D = c.D, L = D.L, st = this.ps;
+    if (!st.procs.length) st.procs.push(ignoreProc(D, ['structure_block', 'air']));
+    const fossil = templateBox(this.template, this.pos, st.rot, st.pivot, st.mirror);
+    c.box.encapsulateBox(fossil);
+    super.postProcess(c);
+    // placeDriedGhast: a positional random from the world seed at the fossil's centre
+    const [mx, my, mz] = fossil.center(), r = new LegacyRandom(D.seed).forkPositional().at(mx, my, mz);
+    if (r.nextFloat() < Math.fround(0.5)) {
+      const x = fossil.x0 + r.nextIntB(fossil.x1 - fossil.x0 + 1), y = fossil.y0, z = fossil.z0 + r.nextIntB(fossil.z1 - fossil.z0 + 1);
+      if (L.isAir(L.get(x, y, z)) && c.box.inside(x, y, z)) {
+        const s = D.blocks.parse('dried_ghast'), t = D.info.rotated(s, r.nextIntB(4));
+        L.set(x, y, z, t >= 0 ? t : s);
+      }
+    }
+  }
+}
+
 // ---------------------------------------------------------------- buried treasure
 export class BuriedTreasurePiece extends StructurePiece {
   constructor(x: number, y: number, z: number) { super('buried_treasure', 0, new BB(x, y, z, x, y, z)); }
@@ -83,7 +106,7 @@ export class BuriedTreasurePiece extends StructurePiece {
     const D = c.D, L = D.L, b = D.blocks, name = (s: number) => b.names[b.stateBlock[s]];
     const isLiquid = (s: number) => name(s) === 'water' || name(s) === 'lava';
     const x = this.box.x0, z = this.box.z0;
-    for (let y = L.height(OCEAN_FLOOR_WG, x, z); y > MIN_Y; y--) {
+    for (let y = L.height(OCEAN_FLOOR_WG, x, z); y > L.minY; y--) {
       const cur = L.get(x, y, z), below = L.get(x, y - 1, z), bn = name(below);
       if (bn !== 'sandstone' && bn !== 'stone' && bn !== 'andesite' && bn !== 'granite' && bn !== 'diorite') continue;
       const soft = !L.isAir(cur) && !isLiquid(cur) ? cur : b.parse('sand');

@@ -6,7 +6,11 @@ import { initWasm } from '../src/gen/wasm/host';
 const [dir, stagesS, maxS] = process.argv.slice(2);
 if (process.env.WASM === '1') console.log('WebAssembly noise:', initWasm());
 const stages = +stagesS, max = +(maxS ?? 1000);
-const data = JSON.parse(fs.readFileSync('public/worldgen.json', 'utf8'));
+const data0 = JSON.parse(fs.readFileSync('public/worldgen.json', 'utf8'));
+// DIM=the_nether / the_end: that dimension's settings over the shared data (as the worker builds it)
+const dimArg = process.env.DIM, dd = dimArg ? data0.dims['minecraft:' + dimArg] : null;
+const data = dd ? { ...data0, settings: dd.settings, dimension: dd.dimension, biomeParams: dd.biomeParams, featureOrder: dd.featureOrder ?? data0.featureOrder, dimId: 'minecraft:' + dimArg } : data0;
+const dimMinQ = dd ? (dd.dimension.min_y - MIN_Y) >> 2 : 0, dimMaxQ = dd ? dimMinQ + (dd.dimension.height >> 2) : 96;
 const blocks = new Blocks(JSON.parse(fs.readFileSync('public/blocks.json', 'utf8')));
 const gen = new TerrainGenerator(data, blocks, 12345n);
 const meta = JSON.parse(fs.readFileSync(dir + '/meta.json', 'utf8'));
@@ -28,7 +32,7 @@ for (const file of files) {
   if (cb) { bad += cb; badChunks++; }
   // biomes (truth index (qy*4+qz)*4+qx)
   const tb = fs.readFileSync(`${dir}/${cx}_${cz}.bio`);
-  for (let qy = 0; qy < 96; qy++) for (let qz = 0; qz < 4; qz++) for (let qx = 0; qx < 4; qx++) {
+  for (let qy = dimMinQ; qy < dimMaxQ; qy++) for (let qz = 0; qz < 4; qz++) for (let qx = 0; qx < 4; qx++) {
     bioTotal++; if (meta.biomes[tb[(qy * 4 + qz) * 4 + qx]] !== gen.biomeNames[r.biomes[qy + (qx + qz * 4) * 96]]) bioBad++;
   }
 }

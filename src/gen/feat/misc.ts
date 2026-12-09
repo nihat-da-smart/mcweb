@@ -250,7 +250,7 @@ FEATURES.blue_ice = (D, _c, r, ox, oy, oz) => {
 };
 FEATURES.spike = (D, c, r, ox, oy, oz) => {
   const L = D.L, state = D.state(c.state), on = D.pred(c.can_place_on), repl = D.pred(c.can_replace);
-  while (L.isEmpty(ox, oy, oz) && oy > MIN_Y + 2) oy--;
+  while (L.isEmpty(ox, oy, oz) && oy > L.minY + 2) oy--;
   if (!on(ox, oy, oz)) return false;
   oy += r.nextIntB(4);
   const height = r.nextIntB(4) + 7, width = Math.trunc(height / 4) + r.nextIntB(2);

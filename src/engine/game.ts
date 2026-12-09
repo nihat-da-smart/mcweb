@@ -34,7 +34,7 @@ import { Hand } from './hand';
 import { ItemData } from '../shared/itemdata';
 import { Tints } from '../shared/tint';
 import { viewRot } from './gl';
-import { rotX, rotY, rotZ, mul, translate, Mat } from './gl';
+import { rotX, rotY, rotZ, mul, translate, scale, rotAxis, Mat } from './gl';
 import { UiAssets } from '../ui/assets';
 import { UiManager, uiSound } from '../ui/ui';
 import { Sounds } from './sound';
@@ -68,6 +68,7 @@ import { Spawners } from '../game/spawner';
 import { MerchantMenu, type Merchant } from '../game/merchant';
 import { orbIcon } from '../game/xporbs';
 import { ItemUse } from '../game/itemuse';
+import { Portals, OVERWORLD, NETHER, DIM_PREFIX, type Travel } from '../game/portal';
 import type { ItemStack } from '../game/items';
 export type { ItemStack } from '../game/items';
 
@@ -119,6 +120,35 @@ export class Game {
   get locked(): boolean { return this.controls.grabbed; }
   mode: 'title' | 'play' = 'title';
   dayTime = 1000; gameTime = 0; ready = false;
+  /** the dimension the player is in (minecraft:overworld, minecraft:the_nether, minecraft:the_end) */
+  dim = OVERWORLD;
+  /** set before the world reopens in another dimension: where the player arrives there */
+  private travel: Travel | null = null;
+  /** a dimension change is under way */
+  changingDim = false;
+  /** nether portals: the player's trips and the portals of the dimension */
+  readonly portals = new Portals(this);
+  /** BlockTags.BLOCKS_MOTION_IN_HEIGHTMAP as a table over the states */
+  motionTable(): Uint8Array { return this.motion; }
+  /** LocalPlayer.handlePortalTransitionEffect: screens other than the chat and the death screen close in a portal */
+  closeScreenForPortal() { this.ui.close(); }
+  /**
+   * Another dimension: everything is saved, the world closes and opens again there with the player at the travel's place
+   * (a portal still finds or builds the way out once the chunks are in). The loading screen shows the portal meanwhile.
+   */
+  async changeDimension(t: Travel, reason: 'nether_portal' | 'end_portal' | 'other' = 'other') {
+    const save = this.save_; if (!save || this.changingDim) return;
+    this.changingDim = true;
+    try {
+      this.ui.open(new LoadingScreen(this, reason));
+      this.travel = t;
+      await this.closeWorld();
+      await this.openWorld(save, true);
+      this.mode = 'play';
+    } finally { this.changingDim = false; }
+  }
+  /** the dimension type of the dimension the player is in */
+  dimType(dim = this.dim): any { return dim === OVERWORLD ? this.worldgen.dimension : this.worldgen.dims?.[dim]?.dimension ?? this.worldgen.dimension; }
   hit: Hit | null = null; mobHit: Mob | null = null; cartHit: Cart | null = null; knotHit: Knot | null = null; carts!: CartGame; mounts!: Mounts; weather!: Weather; survival!: Survival;
   /** Biome.getPrecipitationAt: 0 none, 1 rain, 2 snow */
   precipitationAt: (x: number, y: number, z: number) => number = () => P_NONE;
@@ -253,12 +283,25 @@ export class Game {
     this.spawned = false; this.ready = false; this.hit = null; this.worldSpawn = null;
     this.rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false, advanceWeather: true, spawnPhantoms: true, spawnWanderingTraders: true, spawnerBlocksWork: true }; this.fireSpreadRadius = 128; this.randomTickSpeed = 3;
     const store = new Store(save.id); await store.open();
+    const saved = await store.getMeta<any>('player');
+    // the dimension the player was in, or the one a portal is taking them to; its chunks are kept under their own keys
+    const travel = this.travel; this.travel = null;
+    const dim = travel?.dim ?? (typeof saved?.dim === 'string' && (saved.dim === OVERWORLD || this.worldgen.dims?.[saved.dim]) ? saved.dim : OVERWORLD);
+    this.dim = dim; store.prefix = DIM_PREFIX[dim] ?? '';
+    const dimSaved = await store.getMeta<any>('dim:' + dim);
     // one worker per processor core, less two: this thread needs one for itself to keep the frames even, and the
     // browser draws on another. (The workers no longer stand idle between jobs, so fewer of them do more than before.)
     const nW = Math.max(2, Math.min(8, (navigator.hardwareConcurrency || 4) - 2));
-    const world = new World(this.blocks, this.info, this.renderer, store, seed.toString(), { grass: this.grass, foliage: this.foliage, dry: this.dry }, nW);
+    const world = new World(this.blocks, this.info, this.renderer, store, seed.toString(), { grass: this.grass, foliage: this.foliage, dry: this.dry, dim, dimType: this.dimType(dim) }, nW);
     world.onError = (m) => console.error(m);
     world.renderDist = this.options.renderDistance;
+    // nether portal blocks are counted as they come and go (PoiManager): the trips look for them
+    {
+      const watch = new Uint8Array(this.info.count), pb = this.blocks.has('nether_portal') ? this.blocks.block('nether_portal') : -1;
+      if (pb >= 0) watch.fill(1, this.blocks.base[pb], this.blocks.base[pb] + this.blocks.count(pb));
+      world.watch = watch; world.onWatch = (x, y, z, _old, s) => this.portals.changed(x, y, z, watch[s] === 1);
+    }
+    this.portals.load(null);
     while (world.ready < nW) await new Promise((r) => setTimeout(r, 30));
     this.store = store; this.world = world;
     this.player = new Player(world, this.blocks, this.info, this.worldgen.blockTags);
@@ -303,21 +346,30 @@ export class Game {
         return k;
       };
     }
-    this.env = new Env(this.worldgen, world.biomeNames);
-    const saved = await store.getMeta<any>('player');
+    this.env = new Env({ ...this.worldgen, dimension: this.dimType(dim) }, world.biomeNames);
     this.survival.attach(); this.survival.mode = save.mode ?? 'creative';
     if (saved) {
       this.player.setPos(saved.x, saved.y, saved.z); this.player.yaw = saved.yaw; this.player.pitch = saved.pitch; this.dayTime = saved.dayTime ?? 1000; this.player.flying = !!saved.flying;
       // saves from before the inventory existed only have a hotbar
       if (saved.survival) this.survival.load(saved.survival); else { this.survival.inv.load(saved.hotbar); this.slot = saved.slot ?? 0; this.survival.setMode(this.survival.mode); }
-      this.mobs.load(saved.mobs); this.projectiles.load(saved.projectiles);
+      // what lives in the dimension: its mobs, arrows and tnt, dropped items and orbs (older saves kept the overworld's with the player)
+      const here = dimSaved ?? (dim === (saved.dim ?? OVERWORLD) ? { mobs: saved.mobs, projectiles: saved.projectiles, items: saved.survival?.items, orbs: saved.survival?.orbs } : {});
+      this.mobs.load(here.mobs); this.projectiles.load(here.projectiles);
+      this.survival.entities.load(here.items); this.survival.orbs.load(here.orbs);
+      this.portals.load(here.portals);
+      if (travel) { this.player.setPos(travel.x, travel.y, travel.z); this.player.yaw = travel.yaw; this.player.pitch = travel.pitch; this.player.vx = travel.vx; this.player.vy = travel.vy; this.player.vz = travel.vz; }
       if (saved.trader) this.mobs.traderData = { delay: saved.trader.delay ?? 24000, chance: saved.trader.chance ?? 25, tick: saved.trader.tick ?? 1200 };
       this.sleep.load(saved.sleep);
       this.worldSpawn = saved.spawn ?? null; this.spawned = true;
       if (saved.rules && typeof saved.rules === 'object') for (const k of Object.keys(this.rules) as (keyof Game['rules'])[]) if (typeof saved.rules[k] === 'boolean') this.rules[k] = saved.rules[k];
       if (typeof saved.tickSpeed === 'number') this.randomTickSpeed = saved.tickSpeed;
       if (typeof saved.fireRadius === 'number') this.fireSpreadRadius = saved.fireRadius;
+      if (typeof saved.portalDelay === 'number') this.netherPortalDelay = saved.portalDelay;
+      if (typeof saved.portalCreativeDelay === 'number') this.netherPortalCreativeDelay = saved.portalCreativeDelay;
       this.weather.load(saved.weather);
+      // a portal still has to find or build the way out on the other side: the player waits until the chunks there are in
+      if (travel?.portal) { this.spawned = false; this.portals.arrive(travel); }
+      else if (travel?.respawn) { if (!this.sleep.respawnAtBed()) this.survival.toWorldSpawn(); }
     } else {
       this.dayTime = 1000; this.slot = 0; this.survival.setMode(this.survival.mode);
       if (this.survival.creative) ['grass_block', 'dirt', 'stone', 'cobblestone', 'oak_planks', 'oak_log', 'glass', 'torch', 'oak_stairs'].forEach((id, i) => { if (this.assets.items?.[id]) this.hotbar[i] = { id, count: 1 }; });
@@ -349,7 +401,9 @@ export class Game {
   saveNow() {
     if (!this.save_ || !this.spawned || !this.world || this.world.disposed) return;
     const p = this.player;
-    void this.store.setMeta('player', { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, dayTime: this.dayTime, flying: p.flying, survival: this.survival.save(), spawn: this.worldSpawn, mobs: this.mobs.save(), trader: this.mobs.traderData, projectiles: this.projectiles.save(), sleep: this.sleep.save(), rules: this.rules, tickSpeed: this.randomTickSpeed, fireRadius: this.fireSpreadRadius, weather: this.weather.save() });
+    // the things of the dimension under its own key; the player's own state with the dimension they are in
+    void this.store.setMeta('dim:' + this.dim, { mobs: this.mobs.save(), projectiles: this.projectiles.save(), items: this.survival.entities.save(), orbs: this.survival.orbs.save(), portals: this.portals.save() });
+    void this.store.setMeta('player', { dim: this.dim, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, dayTime: this.dayTime, flying: p.flying, survival: this.survival.save(), spawn: this.worldSpawn, trader: this.mobs.traderData, sleep: this.sleep.save(), rules: this.rules, tickSpeed: this.randomTickSpeed, fireRadius: this.fireSpreadRadius, portalDelay: this.netherPortalDelay, portalCreativeDelay: this.netherPortalCreativeDelay, weather: this.weather.save() });
     void this.world.flush(64);
   }
 
@@ -543,6 +597,9 @@ export class Game {
       arrowCount: (x0, y0, z0, x1, y1, z1) => { let n = 0; for (const a of this.projectiles.arrows) if (!a.dead && a.x - 0.25 < x1 && a.x + 0.25 > x0 && a.y < y1 && a.y + 0.5 > y0 && a.z - 0.25 < z1 && a.z + 0.25 > z0) n++; return n; },
     };
     const sim = new Sim(this.blocks, this.info, rules, shapes, store, new LegacyRandom(seed ^ 0x5deece66dn));
+    // portals: their frames end at the bottom of the dimension, and fire lights them only in the overworld and the Nether
+    shapes.minY = world.minY;
+    sim.fire.emptyPortal = (x, y, z, axis) => (this.dim === OVERWORLD || this.dim === NETHER ? shapes.portals.findEmpty(sim, world.minY, x, y, z, axis) : null);
     const b = this.blocks, sb = b.stateBlock, brown = b.block('brown_mushroom'), red = b.block('red_mushroom');
     // points of interest: indexed when a chunk goes live or is loaded live, forgotten when it unloads, kept up as blocks change
     const pois = (this.pois = new Pois(this.blocks, this.info, this.info.count));
@@ -863,7 +920,7 @@ export class Game {
     return true;
   }
   /** Entity.applyEffectsFromBlocks: every block cell the player's box reaches into hears about it (pressure plates) */
-  private touchBlocks() { this.touchBox(this.player.box()); }
+  private touchBlocks() { const b = this.player.box(); this.touchBox(b); this.portals.touch(b); }
   /** the same for any entity box (mobs, dropped items, arrows) */
   touchBox(b: number[]) {
     const E = 1e-5;
@@ -1097,6 +1154,8 @@ export class Game {
     this.player.hungry = !this.survival.creative && this.survival.food <= 6;
     this.sleep.tick();
     if (this.overlayTime > 0) this.overlayTime--;
+    // LocalPlayer.handlePortalTransitionEffect and Entity.handlePortal: the swirl, and the trip once it has been long enough
+    this.portals.tick();
     // the dead and the sleeping do not move
     if (this.survival.dead || this.sleep.sleeping) { p.ox = p.x; p.oy = p.y; p.oz = p.z; p.vx = p.vy = p.vz = 0; } else {
       // KeyboardInput.tick: the movement keys as they are now
@@ -1138,6 +1197,7 @@ export class Game {
     this.controls.frame(now);
     w.loading = !this.ready;
     w.update(p.x, p.z, now);
+    if (!this.spawned && this.portals.arriving) this.portals.tryArrive();
     const here = w.get(Math.floor(p.x / 16), Math.floor(p.z / 16));
     this.ready = this.spawned && !!here && here.hasMesh;
     if (this.mode === 'play' && this.ready) {
@@ -1151,6 +1211,8 @@ export class Game {
       this.sounds.tickMusic(this.mode === 'title' ? 'music.menu' : 'music.creative', this.mode === 'title' ? 20 : 12000, this.mode === 'title' ? 600 : 24000, this.mode === 'title');
       if (this.ready && !paused && !this.freeze && !(this.freezeAt > 0 && this.gameTime >= this.freezeAt)) this.tick();
       else if (this.mode === 'title') { this.orbit += 0.05; this.env.tick(6000, p.x, p.y + 30, p.z, w.biomeQuart, this.rand); this.renderer.tick(); }
+      // the textures keep moving while a world loads (the portal behind the loading screen)
+      else if (!this.ready) this.renderer.tick();
     }
     if (n >= 10) this.acc = 0;
     // what the ticks of this frame changed goes to the mesh workers before the frame is drawn: it shows with the next one
@@ -1195,7 +1257,18 @@ export class Game {
       // build see no outline, and F1 hides it with the rest of the interface
       let outline: number[][] | null = null;
       if (!this.ui.screen && !o.hideGui && sv.mayBuild && !sv.dead) { const e = p.look(), fh = this.clip(ex, ey, ez, e[0], e[1], e[2], this.reach); if (fh && !this.mobHit && !this.cartHit) outline = fh.boxes; }
-      frame = { x: cx, y: cy, z: cz, yaw, pitch, fov: this.options.fov * fm * fluidFov, partial: a, eyeFluid, waterVision: p.waterVision(), outline, underHorizon: cy - 63 < 0 && eyeFluid === 0, roll };
+      // GameRenderer.renderLevel: standing in a portal (or with nausea) the view swirls, squeezed about a turning tilted axis
+      let worldRoll = roll;
+      {
+        const pi = this.portals.oEffect + (this.portals.effect - this.portals.oEffect) * a, ni = sv.effects.has('nausea') ? 1 : 0, spin = Math.max(pi, ni);
+        if (spin > 0) {
+          let skew = 5 / (spin * spin + 5) - spin * 0.04; skew *= skew;
+          const ang = ((this.portals.spinTime + a * this.portals.spinSpeed) * Math.PI) / 180, h = Math.SQRT2 / 2;
+          const m = mul(rotAxis(ang, 0, h, h), mul(scale(1 / skew, 1, 1), rotAxis(-ang, 0, h, h)));
+          worldRoll = roll ? mul(roll, m) : m;
+        }
+      }
+      frame = { x: cx, y: cy, z: cz, yaw, pitch, fov: this.options.fov * fm * fluidFov, partial: a, eyeFluid, waterVision: p.waterVision(), outline, underHorizon: cy - 63 < 0 && eyeFluid === 0, roll: worldRoll, minY: w.minY };
       // GameRenderer.renderItemInHand: only in first person, not while asleep, not for spectators, not with the interface hidden
       if (!third && !asleep && !o.hideGui && !sv.spectator) {
         this.hand.build(a, viewRot(p.yaw, p.pitch), roll, p.pitch, p.yaw, w.getLight(Math.floor(ex), Math.floor(ey), Math.floor(ez)), sv.usingItem ? { left: sv.useRemaining, total: sv.useTotal, hand: sv.useHand, kind: sv.useKind, id: sv.usedItemId ?? '' } : null);
@@ -1374,5 +1447,7 @@ export class Game {
   rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false, advanceWeather: true, spawnPhantoms: true, spawnWanderingTraders: true, spawnerBlocksWork: true };
   /** the game rule fire_spread_radius_around_player (-1: fire spreads everywhere) */
   fireSpreadRadius = 128;
+  /** the game rules players_nether_portal_default_delay and players_nether_portal_creative_delay (ticks in a portal before the trip) */
+  netherPortalDelay = 80; netherPortalCreativeDelay = 0;
   saveRules() { this.saveNow(); }
 }

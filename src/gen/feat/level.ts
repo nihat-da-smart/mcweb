@@ -34,7 +34,10 @@ export class Level {
   rec: number[] | null = null;
   /** WorldGenRegion.getRandom(): seeded from the centre chunk */
   private rand: RandomSource | null = null;
-  constructor(public blocks: Blocks, public info: StateInfo, public gen: TerrainGenerator, blockTags: Record<string, string[]>) {
+  /** the dimension's build limits: lowest y and the y above the highest (LevelHeightAccessor) */
+  minY = MIN_Y; topY = TOP_Y;
+  constructor(public blocks: Blocks, public info: StateInfo, public gen: TerrainGenerator, blockTags: Record<string, string[]>, dim?: { min_y: number; height: number }) {
+    if (dim) { this.minY = dim.min_y; this.topY = dim.min_y + dim.height; }
     const n = info.count; this.flags = info.flags; this.fluid = info.fluid;
     this.air = new Uint8Array(n); this.tWS = new Uint8Array(n);
     const motion = blocks.stateSet(blockTags['minecraft:blocks_motion_in_heightmap'] ?? []), noLeaves = blocks.stateSet(blockTags['minecraft:blocks_motion_in_heightmap_no_leaves'] ?? []);
@@ -63,11 +66,11 @@ export class Level {
     }
   }
   private prime(b: Uint16Array): Int16Array[] {
-    const ws = new Int16Array(256).fill(MIN_Y), of = new Int16Array(256).fill(MIN_Y), mb = new Int16Array(256).fill(MIN_Y), nl = new Int16Array(256).fill(MIN_Y);
+    const lo = this.minY, ws = new Int16Array(256).fill(lo), of = new Int16Array(256).fill(lo), mb = new Int16Array(256).fill(lo), nl = new Int16Array(256).fill(lo);
     const tWS = this.tWS, tOF = this.tOF, tMB = this.tMB, tNL = this.tNL;
     for (let c = 0; c < 256; c++) {
       let need = 15;
-      for (let y = TOP_Y - 1; y >= MIN_Y && need; y--) {
+      for (let y = this.topY - 1; y >= lo && need; y--) {
         const s = b[(y - MIN_Y) * 256 + c];
         if (s === 0) continue;
         if ((need & 1) && tWS[s]) { ws[c] = y + 1; need &= ~1; }
@@ -80,9 +83,9 @@ export class Level {
   }
   get random(): RandomSource { return (this.rand ??= this.gen.rs.factory('minecraft:worldgen_region_random').at(this.cx << 4, 0, this.cz << 4)); }
   inRegion(x: number, z: number): boolean { const lx = x - this.ox, lz = z - this.oz; return lx >= 0 && lx < 48 && lz >= 0 && lz < 48; }
-  outsideBuildHeight(y: number): boolean { return y < MIN_Y || y >= TOP_Y; }
+  outsideBuildHeight(y: number): boolean { return y < this.minY || y >= this.topY; }
   get(x: number, y: number, z: number): number {
-    if (y < MIN_Y || y >= TOP_Y) return this.VOID_AIR;
+    if (y < this.minY || y >= this.topY) return this.VOID_AIR;
     const lx = x - this.ox, lz = z - this.oz;
     if (lx < 0 || lx >= 48 || lz < 0 || lz >= 48) return 0;
     return this.chunks[(lz >> 4) * 3 + (lx >> 4)][((y - MIN_Y) * 16 + (lz & 15)) * 16 + (lx & 15)];
@@ -91,7 +94,7 @@ export class Level {
   set(x: number, y: number, z: number, s: number, heightmaps = true): boolean {
     const lx = x - this.ox, lz = z - this.oz;
     if (lx < 0 || lx >= 48 || lz < 0 || lz >= 48) return false;
-    if (y < MIN_Y || y >= TOP_Y) return true;
+    if (y < this.minY || y >= this.topY) return true;
     const ci = (lz >> 4) * 3 + (lx >> 4), c = this.chunks[ci], col = (lz & 15) * 16 + (lx & 15), i = (y - MIN_Y) * 256 + col;
     const sec = (y - MIN_Y) >> 4, na = this.nonAir[ci];
     // BlockState.getPostProcessPos: small mushrooms mark themselves, soul sand and magma the block above
@@ -115,14 +118,14 @@ export class Level {
     if (table[s]) { if (y >= first) map[col] = y + 1; }
     else if (first - 1 === y) {
       let yy = y - 1;
-      for (; yy >= MIN_Y; yy--) if (table[c[(yy - MIN_Y) * 256 + col]]) break;
+      for (; yy >= this.minY; yy--) if (table[c[(yy - MIN_Y) * 256 + col]]) break;
       map[col] = yy + 1;
     }
   }
   /** WorldGenLevel.getHeight: first free y of the column (chunk height + 1) */
   height(type: number, x: number, z: number): number {
     const lx = x - this.ox, lz = z - this.oz;
-    if (lx < 0 || lx >= 48 || lz < 0 || lz >= 48) return MIN_Y;
+    if (lx < 0 || lx >= 48 || lz < 0 || lz >= 48) return this.minY;
     const ci = (lz >> 4) * 3 + (lx >> 4), col = (lz & 15) * 16 + (lx & 15);
     switch (type) {
       case WORLD_SURFACE_WG: return this.wsWG[ci][col];
@@ -141,16 +144,16 @@ export class Level {
     const yy = Math.min(Math.max(qy, -16), 79) + 16;
     return this.biomes[lcz * 3 + lcx][yy + ((qx & 3) + (qz & 3) * 4) * 96];
   }
-  markPost(x: number, y: number, z: number) { if (this.inRegion(x, z) && y >= MIN_Y && y < TOP_Y) this.post.push(x, y, z); }
+  markPost(x: number, y: number, z: number) { if (this.inRegion(x, z) && y >= this.minY && y < this.topY) this.post.push(x, y, z); }
   /** Feature.markAboveForPostProcessing */
   markAbove(x: number, y: number, z: number) { for (let i = 1; i <= 2; i++) { if (this.air[this.get(x, y + i, z)]) return; this.markPost(x, y + i, z); } }
   /**
    * Scheduled ticks requested during generation, 5 ints each: x, y, z, delay * 2 + (1 for a fluid tick), type. The type is the block
    * index, or the fluid type (1 water, 2 flowing water, 3 lava, 4 flowing lava). The engine runs them once the chunk is live.
    */
-  blockTick(x: number, y: number, z: number, delay: number, block?: number) { if (this.inRegion(x, z) && y >= MIN_Y && y < TOP_Y) this.ticks.push(x, y, z, delay * 2, block ?? this.blocks.stateBlock[this.get(x, y, z)]); }
+  blockTick(x: number, y: number, z: number, delay: number, block?: number) { if (this.inRegion(x, z) && y >= this.minY && y < this.topY) this.ticks.push(x, y, z, delay * 2, block ?? this.blocks.stateBlock[this.get(x, y, z)]); }
   fluidTick(x: number, y: number, z: number, delay: number, state?: number) {
-    if (!this.inRegion(x, z) || y < MIN_Y || y >= TOP_Y) return;
+    if (!this.inRegion(x, z) || y < this.minY || y >= this.topY) return;
     const s = state ?? this.get(x, y, z), fs = this.fluid[s], liquid = (this.flags[s] & F.LIQUID) !== 0;
     this.ticks.push(x, y, z, delay * 2 + 1, liquid && fs !== 0 ? ((fs & 3) - 1) * 2 + ((fs & 4) !== 0 ? 1 : 2) : 1);
   }

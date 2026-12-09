@@ -29,7 +29,10 @@ export class Store {
   /** fallback when IndexedDB is unavailable: chunks stay in memory for the session */
   private mem = new Map<string, SavedChunk>();
   keys = new Set<string>();
+  /** chunk keys of a dimension other than the overworld start with this ('nether:', 'end:') */
+  prefix = '';
   constructor(private name: string) {}
+  private key(cx: number, cz: number) { return this.prefix + cx + ',' + cz; }
   async open() {
     try {
       this.db = await new Promise<IDBDatabase>((res, rej) => {
@@ -47,15 +50,15 @@ export class Store {
       try { const t = this.db.transaction(store, mode); const r = f(t.objectStore(store)); r.onsuccess = () => res(r.result as T); r.onerror = () => res(undefined); } catch { res(undefined); }
     });
   }
-  has(cx: number, cz: number) { return this.keys.has(cx + ',' + cz); }
-  loadChunk(cx: number, cz: number): Promise<SavedChunk | undefined> { if (!this.db) return Promise.resolve(this.mem.get(cx + ',' + cz)); return this.req<SavedChunk>('chunks', 'readonly', (s) => s.get(cx + ',' + cz)); }
+  has(cx: number, cz: number) { return this.keys.has(this.key(cx, cz)); }
+  loadChunk(cx: number, cz: number): Promise<SavedChunk | undefined> { if (!this.db) return Promise.resolve(this.mem.get(this.key(cx, cz))); return this.req<SavedChunk>('chunks', 'readonly', (s) => s.get(this.key(cx, cz))); }
   saveChunks(list: { cx: number; cz: number; data: SavedChunk }[]): Promise<void> {
     return new Promise((res) => {
       if (!list.length) return res();
-      if (!this.db) { for (const c of list) { this.mem.set(c.cx + ',' + c.cz, c.data); this.keys.add(c.cx + ',' + c.cz); } return res(); }
+      if (!this.db) { for (const c of list) { this.mem.set(this.key(c.cx, c.cz), c.data); this.keys.add(this.key(c.cx, c.cz)); } return res(); }
       try {
         const t = this.db.transaction('chunks', 'readwrite'), s = t.objectStore('chunks');
-        for (const c of list) { s.put(c.data, c.cx + ',' + c.cz); this.keys.add(c.cx + ',' + c.cz); }
+        for (const c of list) { s.put(c.data, this.key(c.cx, c.cz)); this.keys.add(this.key(c.cx, c.cz)); }
         t.oncomplete = () => res(); t.onerror = () => res(); t.onabort = () => res();
       } catch { res(); }
     });

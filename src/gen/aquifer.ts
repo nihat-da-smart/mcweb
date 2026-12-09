@@ -1,6 +1,6 @@
 // Port of Aquifer.NoiseBasedAquifer (26.x).
 import { Sampler, SamplerContext, Volume, acquire, release } from './density';
-import { XoroPositional, Xoroshiro } from './random';
+import type { PosFactory } from './state';
 import { clampD, clampedMapD, mapD, floorDiv } from './num';
 
 export class Bound {
@@ -21,13 +21,26 @@ const gridY = (y: number) => floorDiv(y, 12);
 
 export interface AquiferConfig { barrier: Bound; floodedness: Bound; spread: Bound; lava: Bound; exclusion: Bound; surfaceLevel: Bound; }
 
-export class Aquifer {
+export interface AquiferLike {
+  shouldScheduleFluidUpdate: boolean;
+  /** -1 for "solid" (the default block), otherwise a block state id */
+  computeSubstance(x: number, y: number, z: number, density: number): number;
+}
+/** Aquifer.createDisabled: the fluid of the dimension wherever the density leaves room (the Nether, the End) */
+export class DisabledAquifer implements AquiferLike {
+  shouldScheduleFluidUpdate = false;
+  constructor(private picker: FluidPicker) {}
+  computeSubstance(_x: number, y: number, _z: number, density: number): number { return density > 0.0 ? -1 : at(this.picker(y), y); }
+}
+
+export class Aquifer implements AquiferLike {
   shouldScheduleFluidUpdate = false;
   private minGridX: number; private minGridY: number; private minGridZ: number; private gridSizeX: number; private gridSizeZ: number;
   private cache: (FluidStatus | null)[]; private locX: Int32Array; private locY: Int32Array; private locZ: Int32Array; private locSet: Uint8Array;
-  private skipAboveY: number; private surfaceCache = new Map<number, number>(); private scratch = new Xoroshiro(1, 0, 0, 0);
+  private skipAboveY: number; private surfaceCache = new Map<number, number>(); private scratch: any;
   private barrierValue = NaN;
-  constructor(private cfg: AquiferConfig, private factory: XoroPositional, volume: Volume, private picker: FluidPicker, private lavaId: number, private waterId: number) {
+  constructor(private cfg: AquiferConfig, private factory: PosFactory, volume: Volume, private picker: FluidPicker, private lavaId: number, private waterId: number) {
+    this.scratch = factory.scratch();
     this.minGridX = (volume.minX - 5) >> 4;
     const maxGridX = ((volume.maxX() - 5) >> 4) + 1;
     this.gridSizeX = maxGridX - this.minGridX + 1;
@@ -75,7 +88,7 @@ export class Aquifer {
     for (let x1 = 0; x1 <= 1; x1++) for (let y1 = -1; y1 <= 1; y1++) for (let z1 = 0; z1 <= 1; z1++) {
       const gx = xa + x1, gy = ya + y1, gz = za + z1, idx = this.index(gx, gy, gz);
       if (!this.locSet[idx]) {
-        const r = this.factory.atInto(this.scratch, gx, gy, gz);
+        const r = this.factory.atInto(this.scratch, gx, gy, gz) as any;
         this.locX[idx] = (gx << 4) + r.nextIntB(10); this.locY[idx] = gy * 12 + r.nextIntB(9); this.locZ[idx] = (gz << 4) + r.nextIntB(10);
         this.locSet[idx] = 1;
       }

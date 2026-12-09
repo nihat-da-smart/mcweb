@@ -12,7 +12,10 @@ import { StructurePlacer } from '../src/gen/struct/place';
 const [dir, x0s, x1s, z0s, z1s, ...rest] = process.argv.slice(2);
 const x0 = +x0s, x1 = +x1s, z0 = +z0s, z1 = +z1s;
 const opt: Record<string, string> = {}; for (const a of rest) { const [k, v] = a.split('='); opt[k] = v ?? '1'; }
-const data = JSON.parse(fs.readFileSync('public/worldgen.json', 'utf8'));
+const data0 = JSON.parse(fs.readFileSync('public/worldgen.json', 'utf8'));
+// dim=the_nether / the_end: that dimension's settings over the shared data (as the worker builds it)
+const dimArg = process.argv.find((a) => a.startsWith('dim='))?.slice(4), dd = dimArg ? data0.dims['minecraft:' + dimArg] : null;
+const data = dd ? { ...data0, settings: dd.settings, dimension: dd.dimension, biomeParams: dd.biomeParams, featureOrder: dd.featureOrder ?? data0.featureOrder, dimId: 'minecraft:' + dimArg } : data0;
 // norarity=1: the oracle datapack was built with NORARITY=1 (rarity filters removed from the kept features)
 if (opt.norarity && opt.only) for (const n of opt.only.split(',')) { const p = data.placed['minecraft:' + n.replace('minecraft:', '')]; if (p) p.placement = p.placement.filter((m: any) => m.type !== 'minecraft:rarity_filter'); }
 const blocks = new Blocks(JSON.parse(fs.readFileSync('public/blocks.json', 'utf8')));
@@ -32,7 +35,7 @@ if (opt.ld) (globalThis as any).__ld = true;
 if (opt.iso || opt.isopos) deco.rules.genLight = +(opt.light ?? 15);
 const trace = opt.trace ? new Map<string, string>() : null; deco.L.trace = trace;
 if (opt.only) deco.only = new Set(opt.only.split(',').map((s) => (s.includes(':') ? s : 'minecraft:' + s)));
-const cache = process.argv.includes('structs=1') ? '/tmp/tcache_s' : '/tmp/tcache'; fs.mkdirSync(cache, { recursive: true });
+const cache = (process.argv.includes('structs=1') ? '/tmp/tcache_s' : '/tmp/tcache') + (dimArg ? '_' + dimArg : ''); fs.mkdirSync(cache, { recursive: true });
 interface C { blocks: Uint16Array; biomes: Uint8Array; wsWG: Int16Array; ofWG: Int16Array; }
 const chunks = new Map<string, C>();
 const t0 = Date.now();
@@ -86,6 +89,8 @@ for (const [cx, cz] of list) {
   deco.decorate(cx, cz, cs.map((c) => c.blocks), cs.map((c) => c.biomes), cs.map((c) => c.wsWG), cs.map((c) => c.ofWG)); n++;
 }
 const t2 = Date.now();
+// dump=dir: our decorated chunks of the compared area, as <cx>_<cz>.u16
+if (opt.dump) { fs.mkdirSync(opt.dump, { recursive: true }); for (let cz = z0; cz <= z1; cz++) for (let cx = x0; cx <= x1; cx++) { const b = terrain(cx, cz).blocks; fs.writeFileSync(`${opt.dump}/${cx}_${cz}.u16`, new Uint8Array(b.buffer, b.byteOffset, b.byteLength)); } }
 const attributed = new Map<string, number>(), unattributed = new Map<string, number>();
 let total = 0, bad = 0; const kinds = new Map<string, number>(); const ex: string[] = []; const want = new Map<string, number>(), got = new Map<string, number>();
 const grid = new Map<string, number>();

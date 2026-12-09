@@ -189,6 +189,8 @@ export abstract class Screen {
   widgets: Widget[] = []; width = 0; height = 0; ui!: UiManager;
   /** whether the game simulation pauses while this screen is open */
   pauses = true;
+  /** Screen.isAllowedInPortal: stays open while the player stands in a nether portal (the chat, the death screen) */
+  allowedInPortal = false;
   /** what is drawn behind: 'world' dims the game view, 'panorama' leaves the title backdrop visible, 'none' draws nothing */
   backdrop: 'world' | 'panorama' | 'none' = 'world';
   /** the pause key and the debug keys still work behind this screen (a pause without its menu, the game mode switcher) */

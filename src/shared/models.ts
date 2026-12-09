@@ -22,7 +22,9 @@ export interface AssetsJson {
 export interface ItemPartJson { model: string; tints: number[]; shift: number[] | null; special?: string; }
 export interface VariantDef { model: string; x: number; y: number; uvlock: boolean; weight: number; }
 export interface DisplayTransform { r: number[]; t: number[]; s: number[]; }
+/** CardinalLighting by face (down, up, north, south, west, east): DEFAULT, or NETHER where the dimension type says so */
 export const SHADE = [0.5, 1.0, 0.8, 0.8, 0.6, 0.6];
+export function setCardinalLighting(type: string) { const v = type === 'nether' ? [0.9, 0.9, 0.8, 0.8, 0.6, 0.6] : [0.5, 1.0, 0.8, 0.8, 0.6, 0.6]; for (let i = 0; i < 6; i++) SHADE[i] = v[i]; }
 export interface Quad {
   p: Float32Array;   // 4 vertices xyz in block units
   uv: Float32Array;  // 4 vertices atlas uv

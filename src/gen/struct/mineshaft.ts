@@ -164,7 +164,7 @@ export class MineShaftCorridor extends MineShaftPiece {
     const [wx, wy0, wz] = this.worldPos(x, startY, z), L = c.D.L;
     if (!c.box.inside(wx, wy0, wz)) return;
     let y = wy0;
-    while (this.isReplaceableByStructures(c, L.get(wx, y, wz)) && y > MIN_Y + 1) y--;
+    while (this.isReplaceableByStructures(c, L.get(wx, y, wz)) && y > L.minY + 1) y--;
     if (!L.sturdy(L.get(wx, y, wz), UP)) return;
     while (y < wy0) { y++; L.set(wx, y, wz, s.s); }
   }
@@ -179,7 +179,7 @@ export class MineShaftCorridor extends MineShaftPiece {
       if (checkBelow) {
         const py = wy - dist, below = L.get(wx, py, wz), empty = this.isReplaceableByStructures(c, below) && b.stateBlock[below] !== lava;
         if (!empty && L.sturdy(below, UP)) { column(pillar.s, wy - dist + 1, wy); return; }
-        checkBelow = dist <= 20 && empty && py > MIN_Y + 1;
+        checkBelow = dist <= 20 && empty && py > L.minY + 1;
       }
       if (checkAbove) {
         const py = wy + dist, above = L.get(wx, py, wz), empty = this.isReplaceableByStructures(c, above);
@@ -189,7 +189,7 @@ export class MineShaftCorridor extends MineShaftPiece {
           column(b.parse('iron_chain'), wy + 2, wy + dist);
           return;
         }
-        checkAbove = dist <= 50 && empty && py < TOP_Y - 1;
+        checkAbove = dist <= 50 && empty && py < L.topY - 1;
       }
     }
   }

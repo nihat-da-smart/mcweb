@@ -178,7 +178,9 @@ export class ItemUse {
       return used();
     }
     const x = h.x + DX[h.face], y = h.y + DY[h.face], z = h.z + DZ[h.face];
-    if (!sim.fire.canBePlacedAt(x, y, z)) return 0;
+    // UseOnContext.getHorizontalDirection: a portal frame next to the spot is filled across the way the player faces
+    const facing = [3, 4, 2, 5][Math.floor(g.player.yaw / 90 + 0.5) & 3];
+    if (!sim.fire.canBePlacedAt(x, y, z, facing)) return 0;
     sound(x, y, z); sim.fire.place(x, y, z, steel ? 11 : 3);
     return used();
   }

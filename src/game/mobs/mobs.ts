@@ -34,6 +34,8 @@ export interface Blast {
   source?: Mob | null; tnt?: PrimedTnt | null;
   /** MinecartTNT: its blast spares rails and the blocks they lie on */
   keepRails?: boolean;
+  /** Explosion.createFire: fire is left on a third of the blown spots that have solid ground (beds out of place, fireballs) */
+  fire?: boolean;
   /** Explosion.getIndirectSourceEntity: who is behind it (the creeper itself, whoever lit the fuse) */
   owner?: Target | null;
 }
@@ -581,7 +583,8 @@ export class Mobs {
     pl.held = sv.inv.held?.id ?? null; pl.offhand = sv.inv.items[40]?.id ?? null; pl.head = sv.inv.items[39]?.id ?? null; pl.sneaking = p.crouching; pl.height = p.height; pl.moveX = p.xxa; pl.moveZ = p.zza; pl.sleeping = g.sleep.sleeping; pl.sleepTimer = g.sleep.counter; pl.flying = p.flying; pl.inWater = p.inWater;
     // (a sleeping player's box is 0.2 by 0.2: LivingEntity.SLEEPING_DIMENSIONS, so a cat can lie on the bed with it)
     this.shoulderTick();
-    traderSpawnTick(this.traderData, () => this.spawnTrader(), g.rules.spawnWanderingTraders !== false && !sv.dead);
+    // the custom spawners of the overworld (WanderingTraderSpawner, PhantomSpawner) run only there
+    if (g.dim === 'minecraft:overworld') traderSpawnTick(this.traderData, () => this.spawnTrader(), g.rules.spawnWanderingTraders !== false && !sv.dead);
     const range = g.simulationDistance * 16, pb = g.sleep.sleeping ? [p.x - 0.1, p.y, p.z - 0.1, p.x + 0.1, p.y + 0.2, p.z + 0.1] : p.box();
     let removed = false;
     for (const m of this.list) {
@@ -626,7 +629,7 @@ export class Mobs {
   private phantomTick = 0;
   private phantomSpawner() {
     const g = this.game, sv = g.survival, p = g.player;
-    if (!g.rules.spawnMonsters || !g.rules.spawnPhantoms || !g.rules.spawnMobs) return;
+    if (g.dim !== 'minecraft:overworld' || !g.rules.spawnMonsters || !g.rules.spawnPhantoms || !g.rules.spawnMobs) return;
     if (--this.phantomTick > 0) return;
     this.phantomTick += (60 + Math.floor(Math.random() * 60)) * 20;
     if (g.skyDarken() < 5 || sv.dead || sv.spectator) return;
@@ -797,7 +800,7 @@ export class Mobs {
       let power = radius * (0.7 + Math.random() * 0.6), xp = cx, yp = cy, zp = cz;
       while (power > 0) {
         const bx = Math.floor(xp), by = Math.floor(yp), bz = Math.floor(zp);
-        if (by < MIN_Y || by >= 320) break;
+        if (by < w.minY || by >= w.buildTop) break;
         const s = w.getState(bx, by, bz), air = (info.flags[s] & F.AIR) !== 0, fluid = (info.fluid[s] & 3) !== 0;
         if (!air || fluid) power -= (Math.max(info.blockData.get(b.name(s))?.resistance ?? 0, fluid ? 100 : 0) + 0.3) * 0.3;
         if (power > 0) { touched.add((bx - Math.floor(cx) + 64) | ((by - Math.floor(cy) + 64) << 8) | ((bz - Math.floor(cz) + 64) << 16)); if (!air) blown.set(bx + ',' + by + ',' + bz, [bx, by, bz]); }
@@ -876,6 +879,10 @@ export class Mobs {
       if (isTnt) g.projectiles.prime(pos[0], pos[1], pos[2], o.owner ? (o.owner.isPlayer ? 'player' : (o.owner as Mob)) : null, Math.floor(Math.random() * 20) + 10, false);
     }
     for (const dq of drops) sv.entities.popResource(dq.pos[0], dq.pos[1], dq.pos[2], dq.stack);
+    if (o.fire) for (const pos of [...blown.values()]) {
+      if (Math.floor(Math.random() * 3) !== 0 || !(info.flags[w.getState(pos[0], pos[1], pos[2])] & F.AIR) || !(info.flags[w.getState(pos[0], pos[1] - 1, pos[2])] & F.SOLID_RENDER)) continue;
+      sim.setBlock(pos[0], pos[1], pos[2], sim.fire.stateAt(pos[0], pos[1], pos[2]), 3);
+    }
     g.sounds.play('entity.generic.explode', 4, (1 + (Math.random() - Math.random()) * 0.2) * 0.7, [cx, cy, cz]);
     // ClientboundExplodePacket: the big burst for an explosion of radius two or more, and debris flying out of the crater
     this.world.particle(radius >= 2 ? 'explosion_emitter' : 'explosion', cx, cy, cz, 1, 0, 0);

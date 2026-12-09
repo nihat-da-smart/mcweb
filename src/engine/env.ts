@@ -148,6 +148,7 @@ export interface WeatherNow { rain: number; thunder: number; flash: boolean; }
 export const MOON_PHASES = ['full_moon', 'waning_gibbous', 'third_quarter', 'waning_crescent', 'new_moon', 'waxing_crescent', 'first_quarter', 'waxing_gibbous'];
 
 export class Env {
+  skybox = 'overworld';
   private base = new Map<string, Val>(); private tracks = new Map<string, Track[]>();
   private biomeMods: Map<string, { mod: string; arg: any }>[] = [];
   private biomeAttrs = new Set<string>();
@@ -163,7 +164,10 @@ export class Env {
       for (const [k, v] of Object.entries(data.biomes[name]?.attributes ?? {})) { const n = short(k), def = ATTRS[n]; if (!def) continue; m.set(n, entry(def, v)); this.biomeAttrs.add(n); }
       this.biomeMods.push(m);
     }
-    for (const tl of ['minecraft:villager_schedule', 'minecraft:day', 'minecraft:moon', 'minecraft:early_game']) {
+    // DimensionType.skybox (overworld, end, none) and the timelines of the dimension: the day and the moon only in the overworld
+    this.skybox = String(data.dimension.skybox ?? 'overworld');
+    const overworld = (data.dimension.timelines ?? '#minecraft:in_overworld') === '#minecraft:in_overworld';
+    for (const tl of overworld ? ['minecraft:villager_schedule', 'minecraft:day', 'minecraft:moon', 'minecraft:early_game'] : ['minecraft:villager_schedule']) {
       const t = data.timelines[tl]; if (!t) continue;
       for (const [k, v] of Object.entries(t.tracks ?? {})) { const n = short(k), def = ATTRS[n]; if (!def) continue; let l = this.tracks.get(n); if (!l) this.tracks.set(n, (l = [])); l.push(new Track(def, v, t.period_ticks ?? null)); }
     }

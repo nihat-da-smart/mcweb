@@ -41,6 +41,8 @@ export class Mesher {
   private rnd = new LegacyRandom(0n);
   private waterStill: number; private waterFlow: number; private lavaStill: number; private lavaFlow: number; private waterOverlay: number;
   private leafOrHalfTransparent: Uint8Array; private special: Uint8Array;
+  /** DimensionType.hasSkyLight (the Nether and the End have none) */
+  hasSkyLight = true;
   constructor(private blocks: Blocks, private info: StateInfo, private models: StateModels, private tints: Tints) {
     this.waterStill = models.tex('block/water_still'); this.waterFlow = models.tex('block/water_flow'); this.lavaStill = models.tex('block/lava_still'); this.lavaFlow = models.tex('block/lava_flow');
     this.waterOverlay = models.tex('block/water_overlay');
@@ -71,17 +73,17 @@ export class Mesher {
 
   private computeLight() {
     const reg = this.region, sky = this.sky, blk = this.blk, info = this.info, opacity = info.opacity, lf = info.lightFaceFull, emission = info.emission, q = this.queue, bottom = this.bottom;
-    // everything above the highest block is open sky
+    // everything above the highest block is open sky (a dimension without sky light has none anywhere)
     const open = (this.top + 1) * LAYER;
-    sky.fill(0, 0, open); sky.fill(15, open); blk.fill(0);
+    sky.fill(0, 0, open); sky.fill(this.hasSkyLight ? 15 : 0, open); blk.fill(0);
+    let head = 0, tail = 0; const mask = q.length - 1;
     // direct sky light per column
-    for (let c = 0; c < LAYER; c++) {
+    if (this.hasSkyLight) for (let c = 0; c < LAYER; c++) {
       let y = this.top, above = 0;
       for (; y >= 0; y--) { const i = y * LAYER + c, s = reg[i]; if (s !== 0 && (opacity[s] > 0 || lf[above * 6] || lf[s * 6 + 1])) break; sky[i] = 15; above = s; }
       bottom[c] = y + 1;
     }
-    let head = 0, tail = 0; const mask = q.length - 1;
-    for (let z = 0; z < R; z++) for (let x = 0; x < R; x++) {
+    if (this.hasSkyLight) for (let z = 0; z < R; z++) for (let x = 0; x < R; x++) {
       const c = z * R + x, b = bottom[c]; if (b >= HEIGHT) continue;
       let top = b;
       if (x > 0) top = Math.max(top, bottom[c - 1]); if (x < R - 1) top = Math.max(top, bottom[c + 1]); if (z > 0) top = Math.max(top, bottom[c - R]); if (z < R - 1) top = Math.max(top, bottom[c + R]);

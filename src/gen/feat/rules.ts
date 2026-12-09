@@ -162,6 +162,8 @@ export class Rules {
       let sv: Survive | null = null, mp: MayPlace = mayHandlers.VegetationBlock;
       for (const c of cls) if (survHandlers[c]) { sv = survHandlers[c]; break; }
       for (const c of cls) if (mayHandlers[c]) { mp = mayHandlers[c]; break; }
+      // NetherRootsBlock and NetherFungusBlock: each stands on the blocks of its own tag (supports_warped_roots, ...)
+      if (cls[0] === 'NetherRootsBlock' || cls[0] === 'NetherFungusBlock') { const own = tag('supports_' + b.names[i]); mp = (s) => own[s] === 1; }
       this.surv.push(sv); this.may.push(mp);
     }
     const pair = (head: string, body: string, dir: number) => {

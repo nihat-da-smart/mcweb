@@ -10,7 +10,8 @@ import { sampleHeight } from '../providers';
 import { BB, Template, makeElem, addPieces, EMPTY, type Elem, type JigsawWorld, type Piece, type Pool, type JigsawConfig } from './jigsaw';
 import { StructurePiece } from './piece';
 import { SwampHutPiece, DesertPyramidPiece, JungleTemplePiece } from './scattered';
-import { iglooPieces, BuriedTreasurePiece } from './simple';
+import { iglooPieces, BuriedTreasurePiece, NetherFossilPiece } from './simple';
+import { fortressPieces } from './fortress';
 import { mineshaftPieces } from './mineshaft';
 import { strongholdPieces } from './stronghold';
 import { shipwreckPieces, oceanRuinPieces, RuinedPortalPiece } from './ruins';
@@ -39,13 +40,15 @@ export class StructureSystem implements JigsawWorld {
   /** the structures of every generation step, in registry order (ChunkGenerator.applyBiomeDecoration) */
   readonly byStep: string[][];
   constructor(readonly data: StructuresJson, private biomeTags: Record<string, string[]>, private gen: TerrainGenerator, private blocks: Blocks, private info: StateInfo, private seed: bigint, private dynamic: Uint8Array) {
-    this.minY = -64; this.maxY = this.minY + 384 - 1;
+    this.minY = gen.dimMinY; this.maxY = this.minY + gen.dimHeight - 1;
     // ChunkGeneratorStructureState.createForNormal: the sets with a structure that can find its biome in this dimension
     this.sets = Object.entries(data.sets).map(([id, s]) => ({ id, p: s.placement, structures: (s.structures as any[]).map((e) => ({ id: ns(e.structure), weight: e.weight ?? 1 })) }))
       .filter((s) => s.structures.some((e) => this.biomesOf(e.id).some((v) => v)));
     for (const s of this.sets) this.setById.set(s.id, s);
     this.byStep = STEPS.map((st) => Object.keys(data.structures).filter((k) => String(data.structures[k].step) === st));
   }
+  /** WorldGenerationContext of the generator in this dimension: the overlap of the noise range and the build range */
+  genCtx() { const g = this.gen.gen, minY = Math.max(this.minY, g.minY); return { minY, height: Math.min(this.maxY + 1 - this.minY, g.height), seaLevel: g.seaLevel }; }
   // ---------------- JigsawWorld
   template(id: string): Template | null {
     let t = this.templates.get(id);
@@ -232,6 +235,23 @@ export class StructureSystem implements JigsawWorld {
     } else if (type === 'stronghold') {
       // StrongholdStructure: the start is the chunk's corner, the biome checked there
       if (biome(cx << 4, 0, cz << 4)) pieces = strongholdPieces(random(), this.seed, cx, cz);
+    } else if (type === 'fortress') {
+      // NetherFortressStructure: the start at the chunk's corner at y 64, the biome checked there
+      if (biome(cx << 4, 64, cz << 4)) pieces = fortressPieces(random(), cx, cz);
+    } else if (type === 'nether_fossil') {
+      // NetherFossilStructure: a random spot of the chunk, down from a random height to floor below air in the bare noise column
+      const r = random(), x = (cx << 4) + r.nextIntB(16), z = (cz << 4) + r.nextIntB(16), g = this.gen.gen, sea = g.seaLevel;
+      let y = sampleHeight(def.height, r, this.genCtx());
+      const col = this.gen.baseColumn(x, z), at = (yy: number) => { const i = yy - g.minY; return i >= 0 && i < col.length ? col[i] : 0; };
+      const soulSand = this.blocks.block('soul_sand');
+      while (y > sea) {
+        const cur = at(y), below = at(--y);
+        if (cur === 0 && (this.blocks.stateBlock[below] === soulSand || ((this.info.sturdy[below] >> 1) & 1) === 1)) break;
+      }
+      if (y > sea && biome(x, y, z)) {
+        const rot = r.nextIntB(4), name = 'nether_fossils/fossil_' + (r.nextIntB(14) + 1), t = this.template('minecraft:' + name);
+        if (t) pieces = [new NetherFossilPiece(t, name, [x, y, z], rot)];
+      }
     } else if (type === 'mineshaft') {
       // the pieces come first; the biome is checked at the start position after the move
       const m = mineshaftPieces(random(), cx, cz, def.mineshaft_type === 'mesa' ? 'mesa' : 'normal', (x, z) => this.firstFree(x, z));
@@ -239,7 +259,7 @@ export class StructureSystem implements JigsawWorld {
     }
     if (type === 'jigsaw') {
       const r = new WorldgenRandom(new LegacyRandom(0n)); r.setLargeFeatureSeed(this.seed, cx, cz);
-      const y = sampleHeight(def.start_height, r, { minY: this.minY, height: 384, seaLevel: 63 });
+      const y = sampleHeight(def.start_height, r, this.genCtx());
       const md = def.max_distance_from_center, pad = def.dimension_padding;
       const c: JigsawConfig = {
         startPool: ns(def.start_pool), startJigsaw: def.start_jigsaw_name ? ns(def.start_jigsaw_name) : null, maxDepth: def.size, expansionHack: !!def.use_expansion_hack,
@@ -280,7 +300,7 @@ export class StructureSystem implements JigsawWorld {
     const origin = [cx << 4, y, cz << 4];
     if (!biome(origin[0], origin[1], origin[2])) return null;
     const b = this.gen.uncachedBiome(origin[0] >> 2, origin[1] >> 2, origin[2] >> 2);
-    const cold = !!setup.can_be_cold && coldEnoughToSnow(this.gen.climates[b], origin[0], origin[1], origin[2], 63);
+    const cold = !!setup.can_be_cold && coldEnoughToSnow(this.gen.climates[b], origin[0], origin[1], origin[2], this.gen.gen.seaLevel);
     return new RuinedPortalPiece(t, name, origin, placement, { cold, mossiness: fr(setup.mossiness ?? 0), airPocket, overgrown: !!setup.overgrown, vines: !!setup.vines, blackstone: !!setup.replace_with_blackstone }, rot, mirror, pivot);
   }
   private findSuitableY(r: WorldgenRandom, placement: string, airPocket: boolean, surfaceY: number, ySpan: number, bb: BB): number {
@@ -296,7 +316,7 @@ export class StructureSystem implements JigsawWorld {
     let y = newY;
     for (; y > minY; y--) {
       let n = 0;
-      for (const c of cols) { const s = c[y - this.minY]; if (ocean ? s === def : s !== 0) { if (++n === 3) return y; } }
+      for (const c of cols) { const i = y - this.gen.gen.minY, s = i >= 0 && i < c.length ? c[i] : 0; if (ocean ? s === def : s !== 0) { if (++n === 3) return y; } }
     }
     return y;
   }

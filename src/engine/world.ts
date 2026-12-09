@@ -91,8 +91,12 @@ export class World {
   }
   private pendingAsk = new Map<number, (m: any) => void>(); private askId = 0;
 
-  constructor(public blocks: Blocks, public info: StateInfo, private sink: MeshSink, private store: Store, seed: string, init: { grass: Uint8ClampedArray; foliage: Uint8ClampedArray; dry: Uint8ClampedArray }, nWorkers: number) {
+  /** the dimension and its build limits: the lowest y and the y above the highest (the block arrays always span -64 to 319) */
+  dim = 'minecraft:overworld'; minY = MIN_Y; buildTop = MIN_Y + HEIGHT;
+  constructor(public blocks: Blocks, public info: StateInfo, private sink: MeshSink, private store: Store, seed: string, init: { grass: Uint8ClampedArray; foliage: Uint8ClampedArray; dry: Uint8ClampedArray; dim?: string; dimType?: { min_y: number; height: number } }, nWorkers: number) {
     const base = new URL('.', location.href).href;
+    if (init.dim) this.dim = init.dim;
+    if (init.dimType) { this.minY = Math.max(MIN_Y, init.dimType.min_y); this.buildTop = Math.min(MIN_Y + HEIGHT, init.dimType.min_y + init.dimType.height); }
     // block arrays in shared memory where the page is isolated: mesh jobs then read the chunks in place
     setShared(canShare());
     for (let i = 0; i < nWorkers; i++) {
@@ -164,13 +168,15 @@ export class World {
   /** look[s]: render class of a state (equal = same mesh), lightOf[s]: light class (equal = same light propagation); set by the game */
   lookOf: (s: number) => number = (s) => s; lightOf: (s: number) => number = (s) => s;
   setState(x: number, y: number, z: number, s: number): boolean {
-    if (y < MIN_Y || y >= MIN_Y + HEIGHT) return false;
+    // Level.isOutsideBuildHeight: nothing is set below or above the dimension's build range
+    if (y < this.minY || y >= this.buildTop) return false;
     const c = this.at(x, z);
     if (!c || !c.blocks || c.decoN !== 9) return false;
     const i = ((y - MIN_Y) * 16 + (z & 15)) * 16 + (x & 15), old = c.blocks[i];
     if (old === s) return false;
     c.blocks[i] = s; c.unsaved = true;
     if (c.rt) { const d = this.rtFlag[s] - this.rtFlag[old]; if (d) c.rt[(y - MIN_Y) >> 4] += d; }
+    if (this.watch && (this.watch[old] | this.watch[s])) this.onWatch(x, y, z, old, s);
     // states that look the same need no new mesh
     const sameLight = this.lightOf(old) === this.lightOf(s), lx = x & 15, lz = z & 15;
     if (sameLight && this.lookOf(old) === this.lookOf(s)) return true;
@@ -204,6 +210,9 @@ export class World {
     }
     return true;
   }
+  /** states whose coming and going someone keeps track of (nether portals: PoiManager), and who is told */
+  watch: Uint8Array | null = null;
+  onWatch: (x: number, y: number, z: number, old: number, s: number) => void = () => {};
   /** highest non-air block y in a column, or MIN_Y - 1 */
   topY(x: number, z: number): number {
     const c = this.at(x, z); if (!c || !c.blocks) return MIN_Y - 1;
@@ -311,7 +320,7 @@ export class World {
     const s = await this.store.loadChunk(c.cx, c.cz);
     if (this.disposed) return;
     c.busy = false; this.touch();
-    if (!s) { this.store.keys.delete(c.cx + ',' + c.cz); return; }
+    if (!s) { this.store.keys.delete(this.store.prefix + c.cx + ',' + c.cz); return; }
     c.blocks = rleDecode(s.rle, VOL); c.rt = null; c.biomes = s.biomes; c.wsWG = s.wsWG; c.ofWG = s.ofWG; c.stage = 1; this.stats.loaded++;
     c.post = s.post ? Array.from(s.post) : []; c.gticks = s.gticks ? Array.from(s.gticks) : []; c.saved = s.ticks ?? null; c.lightMarks = null; c.gen = s.gen ?? null;
     this.setLive(c, !!s.live);

@@ -480,9 +480,15 @@ export class Survival {
   respawn() {
     const g = this.game, p = g.player;
     this.reset();
+    p.fallDistance = 0; p.flying = false;
+    // the respawn point is in the overworld: from another dimension the player is taken there first, and placed on arrival
+    if (g.dim !== 'minecraft:overworld') {
+      const r = g.sleep.respawn, s = g.worldSpawn, at = r ? [r.x + 0.5, r.y + 0.6, r.z + 0.5] : s ? [s[0] + 0.5, s[1], s[2] + 0.5] : [0.5, 100, 0.5];
+      void g.changeDimension({ dim: 'minecraft:overworld', x: at[0], y: at[1], z: at[2], yaw: r?.yaw ?? p.yaw, pitch: 0, vx: 0, vy: 0, vz: 0, respawn: true });
+      return;
+    }
     // the bed the player last slept in, or else the world spawn
     if (!g.sleep.respawnAtBed()) this.toWorldSpawn();
-    p.fallDistance = 0; p.flying = false;
   }
   toWorldSpawn() { const g = this.game, s = g.worldSpawn; if (s) g.player.setPos(s[0] + 0.5, s[1], s[2] + 0.5); }
   /** Entity.propagateFallToPassengers: a mount that took fall damage passes the fall on to its rider (LivingEntity.causeFallDamage) */
@@ -544,11 +550,11 @@ export class Survival {
         if (p.inWater || (!p.inLava && g.weather.inRain(p.x, p.y, p.z, p.y + p.height))) { this.fireTicks = 0; g.sounds.play('entity.generic.extinguish_fire', 0.7, 1.6 + (Math.random() - Math.random()) * 0.4, [p.x, p.y, p.z]); }
         else { if (this.fireTicks % 20 === 0 && !p.inLava) this.hurt('on_fire', 1); this.fireTicks--; }
       }
-      if (p.y < -64 - 64) this.hurt('out_of_world', 4);
+      if (p.y < g.world.minY - 64) this.hurt('out_of_world', 4);
       this.touch();
       this.tickFood();
       this.movementExhaustion();
-    } else if (p.y < -64 - 64) this.hurt('out_of_world', 4);
+    } else if (p.y < g.world.minY - 64) this.hurt('out_of_world', 4);
     // Player.aiStep: items within one block around the player (half a block above and below) are picked up
     const b = p.box(), pick = this.health > 0 && !this.spectator ? [b[0] - 1, b[1] - 0.5, b[2] - 1, b[3] + 1, b[4] + 0.5, b[5] + 1] : null;
     this.entities.tick(pick, (s) => this.inv.add(s));

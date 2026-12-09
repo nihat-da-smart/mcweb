@@ -170,7 +170,7 @@ FEATURES.block_column = (D, c, r, x, y, z) => {
 // ---------------- lakes, snow and ice, boulders, magma, piles
 FEATURES.lake = (D, c, r, ox, oy, oz) => {
   const L = D.L;
-  if (oy <= MIN_Y + 4) return false;
+  if (oy <= L.minY + 4) return false;
   ox -= 8; oy -= 4; oz -= 8;
   const grid = new Uint8Array(2048), spots = r.nextIntB(4) + 4;
   for (let i = 0; i < spots; i++) {
@@ -230,8 +230,8 @@ FEATURES.freeze_top_layer = (D, _c, _r, ox, _oy, oz) => {
 };
 FEATURES.block_blob = (D, c, r, x, y, z) => {
   const L = D.L, on = D.pred(c.can_place_on), s = D.state(c.state);
-  while (y > MIN_Y + 3 && !on(x, y - 1, z)) y--;
-  if (y <= MIN_Y + 3) return false;
+  while (y > L.minY + 3 && !on(x, y - 1, z)) y--;
+  if (y <= L.minY + 3) return false;
   for (let i = 0; i < 3; i++) {
     const xr = r.nextIntB(2), yr = r.nextIntB(2), zr = r.nextIntB(2), tr = f(f((xr + yr + zr) * f(0.333)) + 0.5), lim = f(tr * tr);
     for (let dz = -zr; dz <= zr; dz++) for (let dy = -yr; dy <= yr; dy++) for (let dx = -xr; dx <= xr; dx++) if (dx * dx + dy * dy + dz * dz <= lim) L.set(x + dx, y + dy, z + dz, s);
@@ -259,7 +259,7 @@ FEATURES.underwater_magma = (D, c, r, ox, oy, oz) => {
 };
 FEATURES.block_pile = (D, c, r, ox, oy, oz) => {
   const L = D.L, prov = D.prov(c.state_provider), path = D.blocks.block('dirt_path');
-  if (oy < MIN_Y + 5) return false;
+  if (oy < L.minY + 5) return false;
   const xr = 2 + r.nextIntB(2), zr = 2 + r.nextIntB(2);
   const tryPlace = (x: number, y: number, z: number) => {
     if (!L.isEmpty(x, y, z)) return;

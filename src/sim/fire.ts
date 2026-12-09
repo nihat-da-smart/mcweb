@@ -2,6 +2,7 @@
 // fire that lava starts (LavaFluid.randomTick). Ported from the game; what burns and how readily comes from its own table.
 import type { Sim, Behaviour } from './sim';
 import { F } from '../shared/stateinfo';
+import type { Axis, PortalShape } from './portalshape';
 
 const DX = [0, 0, 0, 0, -1, 1], DY = [-1, 1, 0, 0, 0, 0], DZ = [0, 0, -1, 1, 0, 0];
 
@@ -20,11 +21,28 @@ export class Fire {
   /** BaseFireBlock.getState */
   stateAt(x: number, y: number, z: number): number { return this.sim.rules.fireStateAt(x, y, z, this.sim); }
   private withAge(st: number, age: number): number { const b = this.sim.blocks; return b.stateBlock[st] === this.fire ? b.with(st, 'age', String(age)) : st; }
-  /** BaseFireBlock.canBePlacedAt (without portals): air where the fire that belongs there can stay */
-  canBePlacedAt(x: number, y: number, z: number): boolean {
+  /**
+   * PortalShape.findEmptyPortalShape where portals can be lit (BaseFireBlock.inPortalDimension: the overworld and the
+   * Nether): an empty obsidian frame around the position, along the preferred axis first; null elsewhere
+   */
+  emptyPortal: ((x: number, y: number, z: number, axis: Axis) => PortalShape | null) | null = null;
+  /** BaseFireBlock.canBePlacedAt: air where the fire that belongs there can stay, or inside an empty portal frame */
+  canBePlacedAt(x: number, y: number, z: number, facing = -1): boolean {
     const sim = this.sim;
     if (!(sim.info.flags[sim.get(x, y, z)] & F.AIR)) return false;
-    return sim.rules.canSurvive(this.stateAt(x, y, z), x, y, z, sim);
+    return sim.rules.canSurvive(this.stateAt(x, y, z), x, y, z, sim) || this.isPortal(x, y, z, facing);
+  }
+  /** BaseFireBlock.isPortal: next to a frame block, a frame there to fill (the axis across the way the player faces) */
+  private isPortal(x: number, y: number, z: number, facing: number): boolean {
+    const sim = this.sim, find = this.emptyPortal;
+    if (!find) return false;
+    const frame = sim.shapes.portals.frame;
+    for (let d = 0; d < 6; d++) {
+      if (!frame[sim.get(x + DX[d], y + DY[d], z + DZ[d])]) continue;
+      const axis: Axis = facing >= 2 ? (facing < 4 ? 'x' : 'z') : sim.random.nextIntB(2) === 0 ? 'x' : 'z';
+      return find(x, y, z, axis) !== null;
+    }
+    return false;
   }
   /** light a fire at a position (flint and steel, fire charges, lava, lightning) */
   place(x: number, y: number, z: number, flags = 3): boolean { return this.sim.setBlock(x, y, z, this.stateAt(x, y, z), flags); }
@@ -104,8 +122,13 @@ export class Fire {
   }
   behaviours(): Record<string, Behaviour> {
     const sim = this.sim, sb = sim.blocks.stateBlock;
-    /** BaseFireBlock.onPlace (portals are another world's business): a fire that cannot stay goes out at once */
-    const placed = (s: number, x: number, y: number, z: number, old: number) => { if (sb[old] !== sb[s] && !sim.rules.canSurvive(s, x, y, z, sim)) sim.removeBlock(x, y, z); };
+    /** BaseFireBlock.onPlace: a fire in an empty portal frame lights the portal; a fire that cannot stay goes out at once */
+    const placed = (s: number, x: number, y: number, z: number, old: number) => {
+      if (sb[old] === sb[s]) return;
+      const shape = this.emptyPortal ? this.emptyPortal(x, y, z, 'x') : null;
+      if (shape) { const p = sim.shapes.portals, st = shape.axis === 'x' ? p.portalX : p.portalZ; for (const [px, py, pz] of p.positions(shape)) sim.setBlock(px, py, pz, st, 18); return; }
+      if (!sim.rules.canSurvive(s, x, y, z, sim)) sim.removeBlock(x, y, z);
+    };
     return {
       BaseFireBlock: { onPlace: placed },
       FireBlock: {
