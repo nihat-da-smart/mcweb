@@ -224,6 +224,14 @@ export class Sim {
   }
   /** LevelTicks.hasScheduledTick */
   hasScheduledTick(x: number, y: number, z: number, block: number): boolean { const c = this.blockTicks.get(chunkKey(x >> 4, z >> 4)); return !!c && c.keys.has(ChunkTicks.key({ x, y, z, type: block })); }
+  /** the dimension's gameplay/fast_lava: lava flows faster, further and keeps more of its height (LavaFluid.isFastLava) */
+  fastLava = false;
+  /** the dimension's gameplay/water_evaporates: no water can be poured, ice melts away, wet sponges dry */
+  waterEvaporates = false;
+  /** Fluid.getTickDelay, FlowingFluid.getDropOff and getSlopeFindDistance */
+  fluidDelay(kind: number): number { return kind === LAVA && this.fastLava ? 10 : TICK_DELAY[kind]; }
+  private dropOff(kind: number): number { return kind === LAVA && this.fastLava ? 1 : DROP_OFF[kind]; }
+  private slopeFind(kind: number): number { return kind === LAVA && this.fastLava ? 4 : SLOPE_DISTANCE[kind]; }
   scheduleFluidTick(x: number, y: number, z: number, type: number, delay: number) { if (type !== 0) this.schedule(this.fluidTicks, x, y, z, type, delay); }
   // TickSink for shape updates: the tick belongs to the block (or the fluid inside the block) at that position
   blockTick(x: number, y: number, z: number, delay: number, block = this.sb[this.get(x, y, z)]) { this.scheduleBlockTick(x, y, z, block, delay); }
@@ -576,7 +584,7 @@ export class Sim {
     }
     const as = this.get(x, y + 1, z), af = this.fl[as];
     if (af !== 0 && (af & 3) === kind && this.canPassThroughWall(UP, state, as)) return flowing(kind, 8, true);
-    const amount = highest - DROP_OFF[kind];
+    const amount = highest - this.dropOff(kind);
     return amount <= 0 ? 0 : flowing(kind, amount, false);
   }
   /** FlowingFluid.spreadTo, with LavaFluid's stone on top of water */
@@ -604,7 +612,7 @@ export class Sim {
       const tx = x + DX[d], tz = z + DZ[d], ts = ctx.state(tx, y, tz), tf = this.fl[ts];
       if (!(this.canMaybePassThrough(kind, state, d, ts, tf) && this.canHoldSpecific(ts, kind * 2))) continue;
       if (ctx.hole(tx, y, tz)) return pass;
-      if (pass < SLOPE_DISTANCE[kind]) { const v = this.slopeDistance(kind, tx, y, tz, pass + 1, OPP[d], ts, ctx); if (v < lowest) lowest = v; }
+      if (pass < this.slopeFind(kind)) { const v = this.slopeDistance(kind, tx, y, tz, pass + 1, OPP[d], ts, ctx); if (v < lowest) lowest = v; }
     }
     return lowest;
   }
@@ -626,7 +634,7 @@ export class Sim {
     return out;
   }
   private spreadToSides(kind: number, x: number, y: number, z: number, fs: number, state: number) {
-    let neighbor = (fs >> 4) - DROP_OFF[kind];
+    let neighbor = (fs >> 4) - this.dropOff(kind);
     if (fs & 8) neighbor = 7;
     if (neighbor <= 0) return;
     const spreads = this.getSpread(kind, x, y, z, state);
@@ -652,7 +660,7 @@ export class Sim {
     const kind = fs & 3;
     if ((fs & 4) === 0) {
       const nf = this.newLiquid(kind, x, y, z, this.get(x, y, z));
-      let delay = TICK_DELAY[kind];
+      let delay = this.fluidDelay(kind);
       // LavaFluid.getSpreadDelay: rising lava is slow three times out of four
       if (kind === LAVA && nf !== 0 && (fs & 8) === 0 && (nf & 8) === 0 && this.height(nf, x, y, z) > this.height(fs, x, y, z) && this.random.nextIntB(4) !== 0) delay *= 4;
       if (nf === 0) { fs = 0; state = this.AIR; this.setBlock(x, y, z, state, 3); }
@@ -694,10 +702,48 @@ export class Sim {
     return true;
   }
   private liquidChanged(s: number, x: number, y: number, z: number) {
-    if (this.shouldSpreadLiquid(s, x, y, z)) this.scheduleFluidTick(x, y, z, fluidType(this.fl[s]), TICK_DELAY[this.fl[s] & 3]);
+    if (this.shouldSpreadLiquid(s, x, y, z)) this.scheduleFluidTick(x, y, z, fluidType(this.fl[s]), this.fluidDelay(this.fl[s] & 3));
     if (this.shouldBubbleOccupy(s)) { const below = this.get(x, y - 1, z); if (this.dragDown[below] || this.pushUp[below]) this.scheduleBlockTick(x, y, z, this.sb[s], 20); }
   }
 
+  /**
+   * SpongeBlock.tryAbsorbWater: a breadth-first walk from the sponge over the water around it (BlockPos.breadthFirstTraversal,
+   * six steps deep, 65 blocks at most) that takes the water away; the sponge turns wet if it took any
+   */
+  private absorbWater(x0: number, y0: number, z0: number) {
+    const b = this.blocks, queue: number[] = [x0, y0, z0, 0], seen = new Set<string>();
+    let count = 0;
+    for (let qi = 0; qi < queue.length; qi += 4) {
+      const x = queue[qi], y = queue[qi + 1], z = queue[qi + 2], depth = queue[qi + 3], k = x + ',' + y + ',' + z;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      if (x !== x0 || y !== y0 || z !== z0) {
+        const s = this.get(x, y, z);
+        if ((this.fl[s] & 3) !== WATER) continue;
+        if (!this.pickupWater(s, x, y, z)) {
+          if (this.liquidBlock[s]) this.setBlock(x, y, z, this.AIR, 3);
+          else {
+            const n = b.name(s);
+            if (n !== 'kelp' && n !== 'kelp_plant' && n !== 'seagrass' && n !== 'tall_seagrass') continue;
+            this.dropResources(s, x, y, z); this.setBlock(x, y, z, this.AIR, 3);
+          }
+        }
+      }
+      if (++count >= 65) break;
+      if (depth < 6) for (let d = 0; d < 6; d++) queue.push(x + DX[d], y + DY[d], z + DZ[d], depth + 1);
+    }
+    if (count > 1) { this.setBlock(x0, y0, z0, b.id('wet_sponge'), 2); this.sound('block.sponge.absorb', x0, y0, z0); }
+  }
+  /** BucketPickup.pickupBlock for water: a source block or a bubble column goes, a waterlogged block gives up its water */
+  private pickupWater(s: number, x: number, y: number, z: number): boolean {
+    const b = this.blocks;
+    if (b.name(s) === 'bubble_column') { this.setBlock(x, y, z, this.AIR, 11); return true; }
+    if (this.liquidBlock[s]) { if (b.get(s, 'level') !== '0') return false; this.setBlock(x, y, z, this.AIR, 11); return true; }
+    if (b.get(s, 'waterlogged') !== 'true') return false;
+    this.setBlock(x, y, z, b.with(s, 'waterlogged', 'false'), 3);
+    if (!this.rules.canSurvive(s, x, y, z, this)) this.destroyBlock(x, y, z, true);
+    return true;
+  }
   // ---------------- block behaviours (onPlace, neighborChanged, tick)
   private buildBehaviours() {
     const b = this.blocks, info = this.info, sb = this.sb;
@@ -770,6 +816,16 @@ export class Sim {
       HangingMossBlock: { tick: surviveOrBreak }, BigDripleafStemBlock: { tick: surviveOrBreak }, ChorusPlantBlock: { tick: surviveOrBreak },
       FarmlandBlock: { tick: (s, x, y, z) => { if (!this.rules.canSurvive(s, x, y, z, this)) toDirt(s, x, y, z); } },
       PathBlock: { tick: toDirt },
+      // SpongeBlock: soaks up the water around when it is placed and whenever something next to it changes
+      SpongeBlock: { onPlace: (s, x, y, z, old) => { if (sb[old] !== sb[s]) this.absorbWater(x, y, z); }, neighbor: (_s, x, y, z) => this.absorbWater(x, y, z) },
+      // WetSpongeBlock.onPlace: it dries at once where water evaporates
+      WetSpongeBlock: {
+        onPlace: (_s, x, y, z) => {
+          if (!this.waterEvaporates) return;
+          this.setBlock(x, y, z, b.id('sponge'), 3); this.event(2009, x, y, z);
+          this.sound('block.wet_sponge.dries', x, y, z, 1, (1 + r.nextFloat() * 0.2) * 0.7);
+        },
+      },
     };
     for (const more of [this.redstone.behaviours(), this.pistons.behaviours(), this.rails.behaviours(), this.fire.behaviours()]) for (const k in more) table[k] = { ...(table[k] ?? {}), ...more[k] };
     const pick = <K extends keyof Behaviour>(cls: string[], k: K): NonNullable<Behaviour[K]> | null => { for (const c of cls) { const h = table[c]?.[k]; if (h) return h as NonNullable<Behaviour[K]>; } return null; };

@@ -49,6 +49,8 @@ import type { Screen } from '../ui/ui';
 import { ModelSet, CULL, OV_WHITE } from './geom';
 import { SpecialBlocks } from './special';
 import { Ambient } from '../game/ambient';
+import { Ambience } from '../game/ambience';
+import type { Music } from './sound';
 import { Sleep } from '../game/sleep';
 import { Trees } from '../game/trees';
 import { Mobs } from '../game/mobs/mobs';
@@ -106,6 +108,8 @@ export class Saves {
 
 /** Direction.fromYRot as a direction index (2 north, 3 south, 4 west, 5 east) */
 const horizontalFacing = (yaw: number) => [3, 4, 2, 5][Math.floor(yaw / 90 + 0.5) & 3];
+/** Musics.MENU */
+const MENU_MUSIC: Music = { sound: 'minecraft:music.menu', min_delay: 20, max_delay: 600, replace_current_music: true };
 export class Game {
   blocks!: Blocks; info!: StateInfo; assets!: AssetsJson; worldgen: any; models!: StateModels;
   renderer!: Renderer; ui!: UiManager; uiAssets!: UiAssets; icons!: Icons; hud!: Hud; guiEntity: GuiEntity | null = null;
@@ -148,6 +152,8 @@ export class Game {
     } finally { this.changingDim = false; }
   }
   /** the dimension type of the dimension the player is in */
+  /** an environment attribute that the dimension type sets for the whole dimension (no biome changes these) */
+  dimAttr(name: string): any { return this.dimType()?.attributes?.['minecraft:' + name]; }
   dimType(dim = this.dim): any { return dim === OVERWORLD ? this.worldgen.dimension : this.worldgen.dims?.[dim]?.dimension ?? this.worldgen.dimension; }
   hit: Hit | null = null; mobHit: Mob | null = null; cartHit: Cart | null = null; knotHit: Knot | null = null; carts!: CartGame; mounts!: Mounts; weather!: Weather; survival!: Survival;
   /** Biome.getPrecipitationAt: 0 none, 1 rain, 2 snow */
@@ -168,7 +174,7 @@ export class Game {
   /** F2 was pressed: the next frame is saved as a picture */
   private wantShot = false; private lastShot = '';
   particleDefs: Record<string, string[]> = {};
-  ambient!: Ambient; sleep!: Sleep;
+  ambient!: Ambient; sleep!: Sleep; ambience!: Ambience;
   /** Gui.overlayMessageString: a line above the hotbar that fades after three seconds */
   overlayText = ''; overlayTime = 0;
   /** Gui.setOverlayMessage; `animate`: the colours of the rainbow run through it (the title of a record) */
@@ -383,7 +389,7 @@ export class Game {
     this.saveNow();
     for (let i = 0; i < 40 && this.world.pendingSaves() > 0; i++) await this.world.flush(256);
     this.world.dispose(); this.store.close(); this.save_ = null; this.ready = false;
-    this.sounds.stopRecords(); this.carts?.clear(); this.weather?.clear();
+    this.sounds.stopAll(); this.ambience?.dispose(); this.carts?.clear(); this.weather?.clear();
   }
   /** enter a world from the menus */
   async play(save: SaveInfo) {
@@ -599,6 +605,8 @@ export class Game {
     const sim = new Sim(this.blocks, this.info, rules, shapes, store, new LegacyRandom(seed ^ 0x5deece66dn));
     // portals: their frames end at the bottom of the dimension, and fire lights them only in the overworld and the Nether
     shapes.minY = world.minY;
+    // the dimension's lava (the Nether's is fast)
+    sim.fastLava = !!this.dimAttr('gameplay/fast_lava'); shapes.lavaDelay = sim.fluidDelay(2); sim.waterEvaporates = !!this.dimAttr('gameplay/water_evaporates');
     sim.fire.emptyPortal = (x, y, z, axis) => (this.dim === OVERWORLD || this.dim === NETHER ? shapes.portals.findEmpty(sim, world.minY, x, y, z, axis) : null);
     const b = this.blocks, sb = b.stateBlock, brown = b.block('brown_mushroom'), red = b.block('red_mushroom');
     // points of interest: indexed when a chunk goes live or is loaded live, forgotten when it unloads, kept up as blocks change
@@ -652,6 +660,7 @@ export class Game {
     });
     this.trees = new Trees(this);
     this.ambient ??= new Ambient(this);
+    this.ambience ??= new Ambience(this);
     this.mobRenderer ??= new MobRenderer(this.entityModels);
     // what mobs carry is drawn with the item models of the hand renderer
     this.mobRenderer.held = (P, id, left, light, variant) => this.hand.emitHeld(P, this.effects.solid, this.special.batches, id, left, light, variant);
@@ -707,6 +716,8 @@ export class Game {
       if (type === 2001) { this.playBlockSound(data, 2, x, y, z); this.effects.destroyBlock(x, y, z, data); }
       else if (type === 1501) this.sounds.play('block.lava.extinguish', 0.5, 2.6 + (Math.random() - Math.random()) * 0.8, [x + 0.5, y + 0.5, z + 0.5]);
       else if (type === 1502) this.sounds.play('block.redstone_torch.burnout', 0.5, 2.6 + (Math.random() - Math.random()) * 0.8, [x + 0.5, y + 0.5, z + 0.5]);
+      // WetSpongeBlock.onPlace: the steam of a sponge that dries
+      else if (type === 2009) { for (let i = 0; i < 8; i++) this.effects.spawn('cloud', x + Math.random(), y + 1.2, z + Math.random()); }
       // NoteBlock.triggerEvent: a note in the colour of its pitch
       else if (type === 2100) this.effects.spawn('note', x + 0.5, y + 1.2, z + 0.5, data / 24, 0, 0);
       else this.survival.onSimEvent(type, x, y, z, data);
@@ -1102,6 +1113,14 @@ export class Game {
   }
 
   // ---------------- loop
+  /** the biome the camera is in (getNoiseBiomeAtPosition), for the attributes that are not blended between biomes */
+  cameraBiome(): number { const p = this.player; return this.world.biomeQuart(Math.floor(p.x) >> 2, Math.floor(p.y + p.eyeHeight) >> 2, Math.floor(p.z) >> 2); }
+  /** Minecraft.getSituationalMusic in a level: the background music of where the camera is (BackgroundMusic.select) */
+  private situationalMusic(): Music | null {
+    const bg = this.env.point('audio/background_music', this.cameraBiome()) as { default?: Music; creative?: Music; underwater?: Music };
+    if (this.ambience.underwater && bg.underwater) return bg.underwater;
+    return (this.survival.creative && bg.creative) || bg.default || null;
+  }
   private tick() {
     this.gameTime++; if (this.rules.advanceTime && !this.rules.clockPaused) this.dayTime++;
     const p = this.player;
@@ -1171,6 +1190,8 @@ export class Game {
       if (p.onGround && !p.crouching && !this.survival.spectator) this.sim.redstone.touchOre(Math.floor(p.x), Math.floor(p.y - 0.2), Math.floor(p.z));
     }
     this.survival.tick();
+    // LocalPlayer's ambient sound handlers: under water, bubble columns, the biome's loop, additions and mood
+    this.ambience.tick();
     // block entities tick after the entities: the blocks that pistons are moving, which push whoever is in their way
     this.sim.tickBlockEntities();
     this.hand.tick(this.hotbar[this.slot], p.pitch, p.yaw, this.hotbar[40]);
@@ -1188,7 +1209,7 @@ export class Game {
     const noWorld = !this.save_ || !this.world || this.world.disposed || !this.env;
     if (noWorld || (this.mode === 'title' && this.renderer.hasPanorama)) {
       this.controls.frame(now);
-      this.acc += dt; while (this.acc >= 0.05) { this.acc -= 0.05; this.ui.tick(); this.sounds.tickMusic('music.menu', 20, 600, true); }
+      this.acc += dt; while (this.acc >= 0.05) { this.acc -= 0.05; this.ui.tick(); this.sounds.tickMusic(MENU_MUSIC, 1, false); }
       if (this.renderer.hasPanorama) this.renderer.renderPanorama(this.spin);
       this.hud.showCrosshair(false);
       this.ui.render(1, now); return;
@@ -1208,7 +1229,7 @@ export class Game {
     this.acc += dt; let n = 0;
     while (this.acc >= 0.05 && n++ < 10) {
       this.acc -= 0.05; this.ui.tick(); this.chatHud.tick();
-      this.sounds.tickMusic(this.mode === 'title' ? 'music.menu' : 'music.creative', this.mode === 'title' ? 20 : 12000, this.mode === 'title' ? 600 : 24000, this.mode === 'title');
+      this.sounds.tickMusic(this.mode === 'title' ? MENU_MUSIC : this.situationalMusic(), this.mode === 'title' ? 1 : this.env.point('audio/music_volume', this.cameraBiome()), this.ui.screen instanceof LoadingScreen);
       if (this.ready && !paused && !this.freeze && !(this.freezeAt > 0 && this.gameTime >= this.freezeAt)) this.tick();
       else if (this.mode === 'title') { this.orbit += 0.05; this.env.tick(6000, p.x, p.y + 30, p.z, w.biomeQuart, this.rand); this.renderer.tick(); }
       // the textures keep moving while a world loads (the portal behind the loading screen)

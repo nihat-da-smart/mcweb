@@ -750,8 +750,16 @@ export class Survival {
     if (!changed || !correct) return;
     this.exhaust(0.005);
     const name = g.blocks.name(state);
-    // IceBlock.playerDestroy: without silk touch the ice melts into water when something is below it
-    if (name === 'ice') { const below = g.world.getState(x, y - 1, z); if ((info.flags[below] & F.SOLID) !== 0 || (info.fluid[below] & 3) !== 0) g.sim.setBlock(x, y, z, g.blocks.id('water'), 3); return; }
+    // IceBlock.playerDestroy: the drops (with silk touch, the ice), then without silk touch the ice melts: into water when
+    // something is below it, into nothing where water evaporates
+    if (name === 'ice') {
+      for (const s of this.loot.blockDrops({ state, x, y, z, tool, entity: true })) this.entities.popResource(x, y, z, s);
+      if (tool?.ench?.silk_touch) return;
+      if (g.sim.waterEvaporates) { g.sim.setBlock(x, y, z, g.blocks.id('air'), 3); return; }
+      const below = g.world.getState(x, y - 1, z);
+      if ((info.flags[below] & F.SOLID) !== 0 || (info.fluid[below] & 3) !== 0) g.sim.setBlock(x, y, z, g.blocks.id('water'), 3);
+      return;
+    }
     for (const s of this.loot.blockDrops({ state, x, y, z, tool, entity: true })) this.entities.popResource(x, y, z, s);
     // Block.spawnAfterBreak: ores, spawners and sculk give experience
     this.orbs.forBlock(name, x, y, z, (n) => Math.trunc(this.ench.modify(tool, 'block_experience', n, { tool }, this.erand)));

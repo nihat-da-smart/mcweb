@@ -1,7 +1,7 @@
 // Environment attribute system (dimension constants, biome layer with gaussian interpolation, timeline tracks)
 // plus the lightmap formula from the game's lightmap shader.
 type Vec = number[];
-type Val = number | Vec | string | boolean;
+type Val = number | Vec | string | boolean | Record<string, any>;
 interface AttrDef { type: 'float' | 'angle' | 'rgb' | 'argb' | 'enum' | 'bool'; def: Val; min?: number; max?: number; }
 const rgb = (v: number): Vec => [((v >> 16) & 255) / 255, ((v >> 8) & 255) / 255, (v & 255) / 255];
 const ATTRS: Record<string, AttrDef> = {
@@ -16,7 +16,12 @@ const ATTRS: Record<string, AttrDef> = {
   'visual/block_light_tint': { type: 'rgb', def: rgb(0xffd88c) }, 'visual/sky_light_color': { type: 'rgb', def: rgb(0xffffff) },
   'visual/sky_light_factor': { type: 'float', def: 1, min: 0, max: 1 }, 'visual/night_vision_color': { type: 'rgb', def: rgb(0x999999) },
   'visual/ambient_light_color': { type: 'rgb', def: rgb(0) }, 'gameplay/sky_light_level': { type: 'float', def: 15, min: 0, max: 15 }, 'gameplay/monsters_burn': { type: 'bool', def: false },
+  // the sounds of a place: not blended between biomes, the biome the position is in decides (see Env.point)
+  'audio/background_music': { type: 'enum', def: {} }, 'audio/music_volume': { type: 'float', def: 1, min: 0, max: 1 }, 'audio/ambient_sounds': { type: 'enum', def: {} },
+  'visual/ambient_particles': { type: 'enum', def: [] },
 };
+/** the attributes that are not spatially interpolated: they are taken at one place, not blended over the biomes around it */
+const POINT = new Set(['audio/background_music', 'audio/music_volume', 'audio/ambient_sounds', 'visual/ambient_particles']);
 const fr = Math.fround;
 function parse(def: AttrDef, v: any): Val {
   if (def.type === 'rgb' || def.type === 'argb') {
@@ -35,6 +40,8 @@ function lerpVal(def: AttrDef, a: number, x: Val, y: Val): Val {
 }
 function modify(def: AttrDef, mod: string, base: Val, arg: any): Val {
   if (mod === 'override') return arg;
+  // the list modifiers (ambient particles): more entries after the ones there are
+  if (mod === 'append' && def.type === 'enum' && Array.isArray(base)) return [...base, ...(arg as any[])];
   if (def.type === 'float' || def.type === 'angle') {
     const b = base as number;
     switch (mod) {
@@ -186,6 +193,7 @@ export class Env {
         } } }
     this.last = this.cur; this.cur = new Map();
     for (const k in ATTRS) {
+      if (POINT.has(k)) continue;
       const def = ATTRS[k]; let v = this.base.get(k)!;
       if (this.biomeAttrs.has(k) && order.length) {
         const ap = (b: number) => { const e = this.biomeMods[b]?.get(k); return e ? modify(def, e.mod, v, e.arg) : v; };
@@ -208,6 +216,17 @@ export class Env {
       this.cur.set(k, v);
     }
     if (!this.last.size) this.last = this.cur;
+  }
+  /**
+   * EnvironmentAttributeSystem.getValue for an attribute that is not spatially interpolated: the dimension's value with
+   * the modifier of the biome the position is in (getNoiseBiomeAtPosition), then the timelines and the range.
+   */
+  point(name: string, biome: number, clockTicks = 0): any {
+    const def = ATTRS[name]; let v = this.base.get(name)!;
+    const e = this.biomeMods[biome]?.get(name); if (e) v = modify(def, e.mod, v, e.arg);
+    for (const t of this.tracks.get(name) ?? []) v = t.apply(v, clockTicks);
+    if (typeof v === 'number') { if (def.min !== undefined) v = Math.max(def.min, v); if (def.max !== undefined) v = Math.min(def.max, v); }
+    return v;
   }
   get(name: string, partial: number): any {
     const def = ATTRS[name], a = this.last.get(name), b = this.cur.get(name);

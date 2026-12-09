@@ -32,10 +32,25 @@ export class Ambient {
   }
   tick() {
     const g = this.game, p = g.player, w = g.world, kinds = this.kinds, xt = Math.floor(p.x), yt = Math.floor(p.y), zt = Math.floor(p.z), ri = (n: number) => Math.floor(Math.random() * n);
+    const flags = g.info.flags, fx = g.effects, R = Math.random;
     for (let i = 0; i < 1334; i++) {
       const r = i & 1 ? 32 : 16, x = xt + ri(r) - ri(r), y = yt + ri(r) - ri(r), z = zt + ri(r) - ri(r), s = w.getState(x, y, z);
       if (s !== 0 && kinds[s] !== NONE) this.animate(kinds[s], s, x, y, z);
+      // ClientLevel.doAnimateTick: the biome's own particles in whatever is not a full block (ash, spores)
+      if (!(flags[s] & F.FULL_COLLISION)) { const l = this.particlesAt(x, y, z); for (const e of l) if (Math.fround(R()) <= e.p) fx.spawn(e.type, x + R(), y + R(), z + R()); }
     }
+  }
+  private partsEnv: unknown = null; private partsByBiome = new Map<number, { type: string; p: number }[]>();
+  /** the visual/ambient_particles of the biome a block is in, kept per biome */
+  private particlesAt(x: number, y: number, z: number): { type: string; p: number }[] {
+    const g = this.game; if (this.partsEnv !== g.env) { this.partsEnv = g.env; this.partsByBiome.clear(); }
+    const b = g.world.biomeQuart(x >> 2, y >> 2, z >> 2); let l = this.partsByBiome.get(b);
+    if (!l) {
+      const v = (g.env.point('visual/ambient_particles', b) ?? []) as { particle: { type: string } | string; probability: number }[];
+      l = v.map((e) => ({ type: String(typeof e.particle === 'string' ? e.particle : e.particle.type).replace('minecraft:', ''), p: Math.fround(e.probability) }));
+      this.partsByBiome.set(b, l);
+    }
+    return l;
   }
   private animate(kind: number, s: number, x: number, y: number, z: number) {
     const g = this.game, fx = g.effects, b = g.blocks, R = Math.random;

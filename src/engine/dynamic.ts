@@ -193,6 +193,29 @@ export class Effects {
         p.r = p.g = p.b = R() * 0.3; p.size *= 0.75 * scale; p.life = Math.max(Math.trunc((8 / (R() * 0.8 + 0.2)) * scale), 1); p.grow = 1; byAge();
         break;
       }
+      case 'cloud': { // PlayerCloudParticle: a puff that hangs, then fades
+        scatter(0, 0, 0); p.friction = 0.96; p.vx = p.vx * 0.1 + xa; p.vy = p.vy * 0.1 + ya; p.vz = p.vz * 0.1 + za;
+        p.r = p.g = p.b = 1 - R() * 0.3; p.size *= 1.875; p.life = Math.max(Math.trunc(Math.trunc(8 / (R() * 0.8 + 0.3)) * 2.5), 1); p.grow = 1; p.physics = false; byAge();
+        break;
+      }
+      case 'ash': case 'white_ash': { // AshParticle and WhiteAshParticle (BaseAshSmokeParticle): flakes that sink in the Nether's air
+        let ax = 0, ay = 0, az = 0;
+        if (kind === 'white_ash') { ax = R() * -1.9 * R() * 0.1; ay = R() * -0.5 * R() * 0.1 * 5.0; az = R() * -1.9 * R() * 0.1; }
+        scatter(0, 0, 0); p.friction = 0.96; p.speedUp = true; p.vx = p.vx * 0.1 + ax; p.vy = p.vy * -0.1 + ay; p.vz = p.vz * 0.1 + az;
+        p.gravity = kind === 'ash' ? 0.1 : 0.0125; p.r = p.g = p.b = kind === 'ash' ? R() * 0.5 : 0;
+        if (kind === 'white_ash') { p.r = 0xba / 255; p.g = 0xb1 / 255; p.b = 0xc2 / 255; }
+        p.size *= 0.75; p.life = Math.max(Math.trunc(20 / (R() * 0.8 + 0.2)), 1); p.grow = 1; p.physics = false; byAge();
+        break;
+      }
+      case 'crimson_spore': case 'warped_spore': { // SuspendedParticle (CrimsonSporeProvider, WarpedSporeProvider): specks that drift
+        const gauss = () => { let u = 0; while (u === 0) u = R(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * R()); };
+        const crimson = kind === 'crimson_spore';
+        scatter(crimson ? gauss() * 1.0e-6 : 0, crimson ? gauss() * 1.0e-4 : R() * -1.9 * R() * 0.1, crimson ? gauss() * 1.0e-6 : 0);
+        p.y -= 0.125; p.oy = p.y; p.size *= R() * 0.6 + 0.6; p.life = Math.trunc(16 / (R() * 0.8 + 0.2)); p.physics = false; p.friction = 1; p.gravity = 0;
+        if (crimson) { p.r = 0.9; p.g = 0.4; p.b = 0.5; } else { p.r = 0.1; p.g = 0.1; p.b = 0.3; }
+        p.tex = frames[Math.floor(R() * frames.length)];
+        break;
+      }
       case 'flame': case 'soul_fire_flame': case 'copper_fire_flame': case 'small_flame': { // FlameParticle (RisingParticle)
         scatter(xa, ya, za); p.friction = 0.96; p.vx = p.vx * 0.01 + xa; p.vy = p.vy * 0.01 + ya; p.vz = p.vz * 0.01 + za;
         p.x += (R() - R()) * 0.05; p.y += (R() - R()) * 0.05; p.z += (R() - R()) * 0.05; p.ox = p.x; p.oy = p.y; p.oz = p.z;
@@ -317,7 +340,7 @@ export class Effects {
     }
     // SquidInkParticle.tick: it sinks while it is in the air
     if ((k === 'squid_ink' || k === 'glow_squid_ink') && this.info.flags[this.level.getState(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z))] & 1) p.vy -= 0.0074;
-    if (k === 'poof' || k === 'spit' || k === 'smoke' || k === 'large_smoke' || k === 'explosion' || k === 'dust' || k === 'sweep_attack' || k === 'entity_effect' || k === 'effect' || k === 'instant_effect' || k === 'witch' || k === 'squid_ink' || k === 'glow_squid_ink' || k === 'glow') p.tex = p.frames[Math.trunc((p.age * (p.frames.length - 1)) / p.life)] ?? p.frames[p.frames.length - 1];
+    if (k === 'poof' || k === 'spit' || k === 'smoke' || k === 'large_smoke' || k === 'ash' || k === 'white_ash' || k === 'cloud' || k === 'explosion' || k === 'dust' || k === 'sweep_attack' || k === 'entity_effect' || k === 'effect' || k === 'instant_effect' || k === 'witch' || k === 'squid_ink' || k === 'glow_squid_ink' || k === 'glow') p.tex = p.frames[Math.trunc((p.age * (p.frames.length - 1)) / p.life)] ?? p.frames[p.frames.length - 1];
     else if (k === 'crit' || k === 'enchanted_hit' || k === 'damage_indicator') { p.g *= 0.96; p.b *= 0.9; }
     else if (k === 'lava' && Math.random() > p.age / p.life) this.spawn('smoke', p.x, p.y, p.z, p.vx, p.vy, p.vz);
     return true;

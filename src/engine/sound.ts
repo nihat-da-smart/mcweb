@@ -1,6 +1,8 @@
 // Sound playback with the game's sound events (sounds.json): weighted variants, event references,
 // distance attenuation and music scheduling (MusicManager).
 type Entry = [string, number, number, number, number, number, number]; // name, volume, pitch, weight, stream, isEvent, attenuation
+/** Music: a sound event with the shortest and longest wait before it, and whether it replaces other music */
+export interface Music { sound: string; min_delay: number; max_delay: number; replace_current_music?: boolean; }
 interface Rec { a: HTMLAudioElement; x: number; y: number; z: number; volume: number; gain: GainNode | null; pan: StereoPannerNode | null; }
 export class Sounds {
   private ctx: AudioContext | null = null; private defs: Record<string, Entry[]> = {}; private buffers = new Map<string, Promise<AudioBuffer | null>>();
@@ -8,7 +10,7 @@ export class Sounds {
   private listener = { x: 0, y: 0, z: 0, yaw: 0 };
   /** the most recent events that were played (debugging and tests) */
   log: string[] = [];
-  private music: HTMLAudioElement | null = null; private musicEvent = ''; private nextSong = 100; private playingEvent = '';
+  private music: HTMLAudioElement | null = null; private musicEvent = ''; private nextSong = 100; private playingEvent = ''; private musicBase = 1; private musicGain = 1;
   async load(base = '') {
     try { const r = await fetch(base + 'sounds.json'); if (!r.ok) return; this.defs = await r.json(); this.available = true; } catch { this.available = false; }
     const resume = () => { this.ensure(); void this.ctx?.resume(); };
@@ -59,14 +61,20 @@ export class Sounds {
   /**
    * A sound that plays round and round and is steered while it does (AbstractTickableSoundInstance with looping): the
    * rolling of a minecart. `set` gives it its volume, pitch and place each tick (no place: it is heard everywhere).
+   * repeat = false: a sound that plays once but can be stopped and steered while it does (`done` once it is over).
    */
-  loop(event: string): { set(volume: number, pitch: number, x?: number, y?: number, z?: number): void; stop(): void } | null {
+  loop(event: string, repeat = true): { set(volume: number, pitch: number, x?: number, y?: number, z?: number): void; stop(): void; readonly done: boolean } | null {
     if (!this.available) return null; this.ensure(); const ctx = this.ctx; if (!ctx) return null;
     const s = this.pick(event); if (!s) return null;
     const g = ctx.createGain(), p = ctx.createStereoPanner(); g.gain.value = 0; g.connect(p); p.connect(this.master);
-    let src: AudioBufferSourceNode | null = null, stopped = false, rate = 1;
-    void this.buffer(s.name).then((buf) => { if (!buf || stopped || !this.ctx) return; src = this.ctx.createBufferSource(); src.buffer = buf; src.loop = true; src.playbackRate.value = rate; src.connect(g); src.start(); });
+    let src: AudioBufferSourceNode | null = null, stopped = false, rate = 1, ended = false;
+    void this.buffer(s.name).then((buf) => {
+      if (!buf || stopped || !this.ctx) { ended = true; return; }
+      src = this.ctx.createBufferSource(); src.buffer = buf; src.loop = repeat; src.playbackRate.value = rate; src.connect(g); src.start();
+      src.onended = () => { ended = true; };
+    });
     return {
+      get done() { return ended || stopped; },
       set: (volume, pitch, x, y, z) => {
         let vol = Math.min(Math.max(volume * s.volume, 0), 1), pan = 0;
         if (x !== undefined && y !== undefined && z !== undefined) {
@@ -80,24 +88,57 @@ export class Sounds {
       stop: () => { stopped = true; try { src?.stop(); } catch { /* not started */ } g.disconnect(); },
     };
   }
-  /** MusicManager.tick: start a track of the wanted event after a random delay between minDelay and maxDelay ticks */
-  tickMusic(event: string, minDelay: number, maxDelay: number, replace: boolean) {
-    if (!this.available) return;
-    const playing = this.music && !this.music.ended && !this.music.paused;
-    if (playing && replace && this.playingEvent !== event) { this.music!.pause(); this.music = null; this.nextSong = Math.floor(minDelay / 2 + Math.random() * (minDelay / 2)); }
-    if (this.music && (this.music.ended || this.music.error)) { this.music = null; this.nextSong = Math.min(Number.MAX_SAFE_INTEGER, minDelay + Math.floor(Math.random() * (maxDelay - minDelay + 1))); }
-    if (!this.music) {
-      this.nextSong = Math.min(this.nextSong, minDelay + Math.floor(Math.random() * (maxDelay - minDelay + 1)));
-      if (this.nextSong-- <= 0) {
-        const s = this.pick(event); this.nextSong = Number.MAX_SAFE_INTEGER; this.musicEvent = event;
-        if (!s) return;
-        const a = new Audio(`sounds/${s.name}.ogg`); a.volume = Math.min(1, s.volume * this.musicVolume * this.masterVolume);
-        a.onerror = () => { if (this.music === a) { this.music = null; this.nextSong = 200; } };
-        this.music = a; this.playingEvent = event; void a.play().catch(() => { if (this.music === a) { this.music = null; this.nextSong = 40; } });
-      }
-    }
+  /** MusicManager.MusicFrequency: the most minutes between two songs (DEFAULT 20, FREQUENT 10, CONSTANT none) */
+  musicFrequency: 'DEFAULT' | 'FREQUENT' | 'CONSTANT' = 'DEFAULT';
+  /** MusicManager.MusicFrequency.getNextSongDelay */
+  private songDelay(m: Music | null): number {
+    const most = this.musicFrequency === 'FREQUENT' ? 12000 : this.musicFrequency === 'CONSTANT' ? 0 : 24000;
+    if (!m) return most;
+    if (this.musicFrequency === 'CONSTANT') return 100;
+    const lo = Math.min(m.min_delay, most), hi = Math.min(m.max_delay, most);
+    return lo >= hi ? lo : lo + Math.floor(Math.random() * (hi - lo + 1));
   }
-  stopMusic() { this.music?.pause(); this.music = null; }
+  private musicVol(): number { return Math.min(1, this.musicBase * this.musicVolume * this.masterVolume * this.musicGain); }
+  /** SoundManager.isActive for the music: started and neither over nor stopped */
+  private musicActive(): boolean { const a = this.music; return !!a && !a.ended && !a.paused && !a.error; }
+  /**
+   * MusicManager.tick, once a client tick: the music of the moment (Minecraft.getSituationalMusic, null for none), the
+   * music volume of the place (the music fades toward it) and whether a level is loading (no song starts then)
+   */
+  tickMusic(m: Music | null, volume: number, loading: boolean) {
+    if (!this.available) return;
+    if (this.music && this.musicGain !== volume && !this.fadeMusic(volume, m)) return;
+    if (!m) { this.nextSong = Math.max(this.nextSong, 100); return; }
+    const event = m.sound.replace('minecraft:', '');
+    if (this.music) {
+      // canReplace: music that replaces whatever else is playing (the menu, the End)
+      if (m.replace_current_music && event !== this.playingEvent) { this.music.pause(); this.nextSong = Math.floor(Math.random() * (Math.floor(m.min_delay / 2) + 1)); }
+      if (!this.musicActive()) { this.music = null; this.nextSong = Math.min(this.nextSong, this.songDelay(m)); }
+    }
+    this.nextSong = Math.min(this.nextSong, m.max_delay);
+    if (!this.music && !loading && --this.nextSong <= 0) this.startMusic(event, m);
+  }
+  /** MusicManager.startPlaying */
+  private startMusic(event: string, m: Music) {
+    const s = this.pick(event); this.nextSong = Number.MAX_SAFE_INTEGER; this.musicEvent = event;
+    if (!s) { this.nextSong = this.songDelay(m); return; }
+    const a = new Audio(`sounds/${s.name}.ogg`); this.musicBase = s.volume; a.volume = this.musicVol();
+    a.onerror = () => { if (this.music === a) { this.music = null; this.nextSong = 200; } };
+    // a browser may refuse to play before the page was used: try again shortly
+    this.music = a; this.playingEvent = event; void a.play().catch(() => { if (this.music === a) { this.music = null; this.nextSong = 40; } });
+  }
+  /** MusicManager.fadePlaying: the gain of the music moves toward the volume; false once it has faded out and stopped */
+  private fadeMusic(volume: number, m: Music | null): boolean {
+    const fr = Math.fround; let g = this.musicGain;
+    if (g < volume) { g = fr(g + Math.min(Math.max(g, 5.0e-4), 0.005)); if (g > volume) g = volume; }
+    else { g = fr(fr(0.03 * volume) + fr(0.97 * g)); if (Math.abs(g - volume) < 1.0e-4 || g < volume) g = volume; }
+    this.musicGain = g = Math.min(Math.max(g, 0), 1);
+    if (g <= 1.0e-4) { this.stopMusic(m); return false; }
+    if (this.music) this.music.volume = this.musicVol();
+    return true;
+  }
+  /** MusicManager.stopPlaying: the next song comes after a delay */
+  stopMusic(m: Music | null = null) { this.music?.pause(); this.music = null; this.nextSong = this.songDelay(m) + 100; }
   // ---------------- jukeboxes: streams that belong to a place and can be stopped (LevelEvent 1010 and 1011)
   private records = new Map<string, Rec>();
   /** where a record is heard from: SimpleSoundInstance.forJukeboxSong plays at volume 4, so it carries 64 blocks and fades evenly */
@@ -125,6 +166,8 @@ export class Sounds {
   }
   stopRecord(key: string) { const r = this.records.get(key); if (r) { r.a.pause(); this.records.delete(key); } }
   stopRecords() { for (const r of this.records.values()) r.a.pause(); this.records.clear(); }
+  /** SoundManager.stop on a new level: the records and the music stop (the music manager notices on its next tick) */
+  stopAll() { this.music?.pause(); this.stopRecords(); }
   /** the listener moved: jukeboxes fade with the distance */
   tickRecords() { for (const r of this.records.values()) this.placeRecord(r); }
   /** the places where a record plays (tests) */

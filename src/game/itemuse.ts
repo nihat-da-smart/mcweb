@@ -121,12 +121,20 @@ export class ItemUse {
     g.sounds.play(lava ? 'item.bucket.fill_lava' : 'item.bucket.fill', 1, 1, at);
     return lava ? 'lava_bucket' : 'water_bucket';
   }
+  /** BucketItem.emptyContents where water evaporates (the Nether): a hiss and a puff of smoke instead of water */
+  private evaporate(x: number, y: number, z: number): boolean {
+    const g = this.game; if (!g.sim.waterEvaporates) return false;
+    g.sounds.play('block.fire.extinguish', 0.5, 2.6 + (Math.random() - Math.random()) * 0.8, [x + 0.5, y + 0.5, z + 0.5]);
+    for (let i = 0; i < 8; i++) g.effects.spawn('large_smoke', x + Math.random(), y + Math.random(), z + Math.random());
+    return true;
+  }
   /** BucketItem.emptyContents without a player (a dispenser): the fluid goes into the block at the position if it can */
   pourAt(fluid: number, x: number, y: number, z: number): boolean {
     const g = this.game, info = g.info, b = g.blocks, sim = g.sim, s = g.world.getState(x, y, z);
     const air = (info.flags[s] & F.AIR) !== 0, replace = (info.flags[s] & F.REPLACEABLE) !== 0 || !(info.flags[s] & F.SOLID);
     const container = fluid === 1 && b.hasProp(s, 'waterlogged') && b.get(s, 'waterlogged') === 'false' && !(info.isA(b.name(s), 'SlabBlock') && b.get(s, 'type') === 'double');
     if (!(air || replace || container)) return false;
+    if (fluid === 1 && this.evaporate(x, y, z)) return true;
     if (container) { sim.setBlock(x, y, z, b.with(s, 'waterlogged', 'true'), 3); sim.fluidTick(x, y, z, 5); }
     else {
       if (replace && !air && !(info.flags[s] & F.LIQUID)) sim.destroyBlock(x, y, z, true);
@@ -253,6 +261,7 @@ export class ItemUse {
       const s = at(x, y, z), air = (info.flags[s] & F.AIR) !== 0, replace = (info.flags[s] & F.REPLACEABLE) !== 0 || !(info.flags[s] & F.SOLID);
       const container = fluid === 1 && b.hasProp(s, 'waterlogged') && b.get(s, 'waterlogged') === 'false' && !(info.isA(b.name(s), 'SlabBlock') && b.get(s, 'type') === 'double');
       if (!(air || ((replace || container) && (!g.input.shift || !direct)))) return direct ? pour(h.x + DX[h.face], h.y + DY[h.face], h.z + DZ[h.face], false) : false;
+      if (fluid === 1 && this.evaporate(x, y, z)) { pouredAt = [x, y, z]; return true; }
       if (container) { sim.setBlock(x, y, z, b.with(s, 'waterlogged', 'true'), 3); sim.fluidTick(x, y, z, 5); }
       else {
         if (replace && !air && !(info.flags[s] & F.LIQUID)) sim.destroyBlock(x, y, z, true);

@@ -140,7 +140,7 @@ Ported from the game code and data, checked with small test worlds and by eye:
 - block updates: the neighbour update queue, shape updates for about 60 block classes (plants, vines, fences,
   panes, doors, beds, snow, leaves and more) and scheduled ticks in the game's order
 - water and lava: spreading, slopes toward holes, infinite sources, drying up, obsidian, cobblestone, stone
-  and basalt, bubble columns
+  and basalt, bubble columns, sponges that soak up the water around them
 - falling blocks (sand, gravel, concrete powder, anvils) with the game's entity physics
 - redstone: wire, torches (with burnout), repeaters, comparators, observers, levers, buttons, pressure plates,
   lamps, copper bulbs, note blocks, and doors, trapdoors and fence gates opened by hand or by power
@@ -313,7 +313,10 @@ Ported from the game code and data, checked with small test worlds and by eye:
   key binds screens, inventory, crafting table, chest, furnace, creative inventory (item tabs, search,
   saved hotbars, survival inventory with the bin), game mode switcher, death screen, hotbar with off hand
   slot, hearts, hunger, air and experience bars, messages above the hotbar, chat, F3
-- sounds: block step, break and place sounds, UI clicks and music, played from the game's sound events
+- sounds: block step, break and place sounds and UI clicks, played from the game's sound events. Music as the game picks
+  it (MusicManager): the background music of the biome you are in, creative and underwater music, the menu music, the
+  pale garden's silence, the waits between songs. The biome's ambience: Nether loops and their additions, the cave
+  mood sounds that come in the dark, the sounds under water and in bubble columns
 
 ## Fire
 
@@ -387,6 +390,8 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   so the trip back leads to the portal you came through. Breaking the frame empties the portal
 - each dimension keeps its own chunks, mobs, items and portals in the save. The Nether has no sky, its own
   fog and lighting, no weather, and beds blow up in it. Dying there brings you back to the overworld
+- lava there flows three times as fast and twice as far, water poured from a bucket hisses away, ice melts into
+  nothing and wet sponges dry at once. Ash, white ash and spores drift through their biomes
 
 ## Not there yet
 

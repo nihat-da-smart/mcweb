@@ -288,8 +288,8 @@ export class RandomTicks {
       CaveVinesBlock: head(0, 0.1, isAir, true),
       WeepingVinesBlock: head(0, 0.1, isAir), TwistingVinesBlock: head(1, 0.1, isAir),
       VineBlock: vine, MushroomBlock: mushroom, FarmlandBlock: farmland,
-      // IceBlock.melt in a dimension where water does not evaporate
-      IceBlock: (s, x, y, z) => { if (this.blockLight(x, y, z) > 11 - info.opacity[s]) sim.setBlock(x, y, z, b.id('water'), 3); },
+      // IceBlock.melt: into water, or into nothing where water evaporates
+      IceBlock: (s, x, y, z) => { if (this.blockLight(x, y, z) > 11 - info.opacity[s]) sim.setBlock(x, y, z, sim.waterEvaporates ? b.id('air') : b.id('water'), 3); },
       SnowLayerBlock: (_s, x, y, z) => { if (this.blockLight(x, y, z) > 11) sim.setBlock(x, y, z, b.id('air'), 3); },
       SweetBerryBushBlock: ageUp(3, 5, true), CocoaBlock: ageUp(2, 5, false), NetherWartBlock: ageUp(3, 10, false),
       BuddingAmethystBlock: budding,

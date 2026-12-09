@@ -35,6 +35,8 @@ export class ShapeUpdater {
   private ctxPool: Ctx[] = [];
   /** nether portal frames, and the lowest y of the dimension they are in (PortalShape.calculateBottomLeft stops there) */
   portals: PortalShapes; minY = -64;
+  /** LavaFluid.getTickDelay of the dimension (10 where lava is fast) */
+  lavaDelay = LAVA_DELAY;
   constructor(public blocks: Blocks, public info: StateInfo, public rules: Rules) {
     const b = blocks, sb = b.stateBlock, fl = info.fluid, rules_ = rules;
     const portals = (this.portals = new PortalShapes(blocks, info, (n) => rules.tag(n)));
@@ -172,7 +174,7 @@ export class ShapeUpdater {
       LiquidBlock: (c, sup) => {
         const f0 = fl[c.s], f1 = fl[c.ns];
         if (c.T) {
-          if ((f0 & 4) !== 0 || ((f1 & 3) !== 0 && (f1 & 4) !== 0)) c.T.fluidTick(c.x, c.y, c.z, (f0 & 3) === 2 ? LAVA_DELAY : WATER_DELAY, c.s);
+          if ((f0 & 4) !== 0 || ((f1 & 3) !== 0 && (f1 & 4) !== 0)) c.T.fluidTick(c.x, c.y, c.z, (f0 & 3) === 2 ? this.lavaDelay : WATER_DELAY, c.s);
           if (c.d === DOWN && rules_.fluidIn(f0, 'bubble_column_can_occupy') && (f0 & 4) !== 0 && f0 >> 4 >= 8 && (tag('enables_bubble_column_drag_down')[c.ns] || tag('enables_bubble_column_push_up')[c.ns])) c.T.blockTick(c.x, c.y, c.z, 20, sb[c.s]);
         }
         return sup();
