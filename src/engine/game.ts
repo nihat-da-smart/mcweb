@@ -1446,6 +1446,11 @@ export class Game {
         this.dragonRenderer.drawCrystal(c, this.special.batches, frame.x, frame.y, frame.z, pt, w.getLight(Math.floor(c.x), Math.floor(c.y), Math.floor(c.z)));
         drawShadow(this.special.batches, w, this.info, c.x, c.y, c.z, 0.5, 1, frame.x, frame.y, frame.z, darken);
       }
+      // TheEndGatewayRenderer: the beams of new gateways and of those that cool down (seen from 256 blocks)
+      if (hasModels) for (const e of sv.blockEntities.gateways()) {
+        if (!((e.age ?? 0) < 200 || (e.cooldown ?? 0) > 0) || Math.abs(e.x - frame.x) > 256 || Math.abs(e.z - frame.z) > 256) continue;
+        this.dragonRenderer.drawGatewayBeam(this.special.batches, e.x - frame.x, e.y - frame.y, e.z - frame.z, e.age ?? 0, e.cooldown ?? 0, pt, this.gameTime, w.buildTop);
+      }
       // SpawnerRenderer: the mob spinning inside each spawner
       if (hasModels) this.spawners.drawAll(frame.x, frame.y, frame.z, pt);
       // LeashKnotRenderer, and LeashRenderer: the rope from the mob's leash point to its holder's hand

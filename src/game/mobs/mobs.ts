@@ -635,7 +635,8 @@ export class Mobs {
       if (m.removed) { removed = true; continue; }
       // Mob.checkDespawn also catches the monsters that were left behind in chunks that no longer tick
       if (m.despawns() && m.distSq(p.x, p.y, p.z) > m.despawnDistance() ** 2) { m.removed = true; removed = true; continue; }
-      if (Math.abs(m.x - p.x) > range || Math.abs(m.z - p.z) > range) continue;
+      // (beyond the simulation distance only where a ticket keeps the chunks: the dragon over the middle of the End)
+      if ((Math.abs(m.x - p.x) > range || Math.abs(m.z - p.z) > range) && !g.world.ticketed(Math.floor(m.x) >> 4, Math.floor(m.z) >> 4)) continue;
       if (m.leash || m.data.leash !== undefined) this.leashTick(m);
       m.tick();
       // Entity.positionRider: the player on it goes along

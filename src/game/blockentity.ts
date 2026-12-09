@@ -20,6 +20,8 @@ export interface BlockEntity {
   brew?: number; brewTotal?: number; uses?: number; usesTotal?: number; brewSpeed?: number; reagent?: string;
   /** end gateway (TheEndGatewayBlockEntity): where it leads, whether to that very block; `cooldown` is its teleport cooldown */
   exit?: number[]; exact?: boolean;
+  /** end gateway: its age in ticks (the beam of the first ten seconds); its `cooldown` after a trip is two seconds of beam */
+  age?: number;
 }
 /** a brewing recipe (BrewingRecipe): the bottle it takes (with its potion), the reagent, what it turns the bottle into */
 interface Brew { input: string; potions: string[] | null; reagent: string; out: ItemStack }
@@ -98,6 +100,7 @@ export class BlockEntities {
   pack(cx: number, cz: number): BlockEntity[] | null { const out: BlockEntity[] = []; for (const e of this.map.values()) if (e.x >> 4 === cx && e.z >> 4 === cz) out.push(e); return out.length ? out : null; }
   /** the spawners there are (drawn with their mob inside) */
   *spawnerList(): Iterable<BlockEntity> { for (const e of this.map.values()) if (e.type === 'spawner') yield e; }
+  *gateways(): Iterable<BlockEntity> { for (const e of this.map.values()) if (e.type === 'gateway') yield e; }
   restore(list: unknown) { if (Array.isArray(list)) for (const e of list) if (e && typeof e.type === 'string') this.map.set(key(e.x, e.y, e.z), e as BlockEntity); }
   dropChunk(cx: number, cz: number) { for (const [k, e] of this.map) if (e.x >> 4 === cx && e.z >> 4 === cz) { if (e.song) this.game.recordEvent(e.x, e.y, e.z, null); this.map.delete(k); } }
   clear() { this.map.clear(); }
@@ -320,6 +323,8 @@ export class BlockEntities {
       else if (e.type === 'hopper') transfer.tickHopper(e);
       else if (e.type === 'jukebox') { if (e.song) this.tickJukebox(e); }
       else if (e.type === 'spawner') this.game.spawners.tick(e);
+      // TheEndGatewayBlockEntity.portalTick: it ages, its cooldown runs out, and every two minutes it flashes anyway
+      else if (e.type === 'gateway') { const cool = (e.cooldown ?? 0) > 0; e.age = (e.age ?? 0) + 1; if (cool) e.cooldown!--; else if (e.age % 2400 === 0) e.cooldown = 40; }
       // DaylightDetectorBlock.tickEntity: a look at the sky once a second
       else if (e.type === 'daylight' && g.sim.gameTime % 20 === 0) { const st = g.world.getState(e.x, e.y, e.z); if (g.info.isA(g.blocks.name(st), 'DaylightDetectorBlock')) g.sim.redstone.daylight(st, e.x, e.y, e.z); }
     }

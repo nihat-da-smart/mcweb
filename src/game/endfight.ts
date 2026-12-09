@@ -107,6 +107,9 @@ export class EndFight implements DragonFightRef {
       this.bar.near = !g.survival.dead && d2 <= 192 * 192; this.ticksSinceLastPlayerScan = 0;
     }
     this.bar.visible = this.bar.near && !this.dragonKilled;
+    // TicketType.DRAGON: with a player near, the middle of the island stays loaded wherever the player is (the rings the
+    // dragon flies on and the spikes; the game keeps nine chunks around, four are enough for those)
+    g.world.ticket = this.bar.near ? { cx: 0, cz: 0, r: 4 } : null;
     if (!this.bar.near || !this.arenaLoaded()) return;
     if (this.needsStateScanning) { this.scanState(); this.needsStateScanning = false; }
     if (this.respawnStage) {
@@ -333,6 +336,8 @@ export class EndFight implements DragonFightRef {
       const sx = xx === x, sy = yy === y, sz = zz === z, end = Math.abs(yy - y) === 2;
       sim.setBlock(xx, yy, zz, sx && sy && sz ? b.id('end_gateway') : sy ? 0 : (end && sx && sz) || ((sx || sz) && !end) ? bedrock : 0, 3);
     }
+    // a new block entity: its first ten seconds show the beam
+    const be = g.survival.blockEntities.ensure(x, y, z); if (be) { be.age = 0; be.cooldown = 0; }
   }
   /** onCrystalDestroyed: a crystal of a respawn stops it; else the dragon takes ten points through its head when it was drawing on that crystal */
   private onCrystalDestroyed(c: Crystal, by: 'player' | Mob | null) {

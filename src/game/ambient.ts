@@ -3,7 +3,8 @@
 import type { Game } from '../engine/game';
 import { F } from '../shared/stateinfo';
 
-const NONE = 0, TORCH = 1, WALL_TORCH = 2, REDSTONE_TORCH = 3, REDSTONE_WALL_TORCH = 4, FURNACE = 5, SMOKER = 6, BLAST_FURNACE = 7, FIRE = 8, CAMPFIRE = 9, LAVA = 10, LEAVES = 11, ROD = 12, PORTAL = 13, BREWING = 14;
+const NONE = 0, TORCH = 1, WALL_TORCH = 2, REDSTONE_TORCH = 3, REDSTONE_WALL_TORCH = 4, FURNACE = 5, SMOKER = 6, BLAST_FURNACE = 7, FIRE = 8, CAMPFIRE = 9, LAVA = 10, LEAVES = 11, ROD = 12, PORTAL = 13, BREWING = 14,
+  END_PORTAL = 15, END_GATEWAY = 16;
 // Direction steps of the horizontal facings
 const STEP: Record<string, [number, number]> = { north: [0, -1], south: [0, 1], west: [-1, 0], east: [1, 0] };
 
@@ -27,6 +28,8 @@ export class Ambient {
       else if (info.isA(name, 'LightningRodBlock')) kinds[s] = ROD;
       else if (name === 'nether_portal') kinds[s] = PORTAL;
       else if (info.isA(name, 'BrewingStandBlock')) kinds[s] = BREWING;
+      else if (info.isA(name, 'EndGatewayBlock')) kinds[s] = END_GATEWAY;
+      else if (info.isA(name, 'EndPortalBlock')) kinds[s] = END_PORTAL;
       // TorchBlock.flameParticle
       if (kinds[s] === TORCH || kinds[s] === WALL_TORCH) this.flame[name] = name.startsWith('soul') ? 'soul_fire_flame' : name.startsWith('copper') ? 'copper_fire_flame' : 'flame';
     }
@@ -80,6 +83,20 @@ export class Ambient {
       // BrewingStandBlock.animateTick: a wisp of smoke over the rod
       case BREWING: fx.spawn('smoke', x + 0.4 + R() * 0.2, y + 0.7 + R() * 0.3, z + 0.4 + R() * 0.2); break;
       case SMOKER: if (R() < 0.1) g.sounds.play('block.smoker.smoke', 1, 1, [x + 0.5, y, z + 0.5]); fx.spawn('smoke', x + 0.5, y + 1.1, z + 0.5); break;
+      // EndPortalBlock.animateTick: a wisp of smoke over the portal
+      case END_PORTAL: fx.spawn('smoke', x + R(), y + 0.8, z + R()); break;
+      case END_GATEWAY: {
+        // EndGatewayBlock.animateTick: a speck of the portal for every face that shows, flung out across the middle of one side
+        const w = g.world; let n = 0;
+        for (const [dx, dy, dz] of [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]]) { const o = w.getState(x + dx, y + dy, z + dz); if (b.stateBlock[o] !== b.stateBlock[s] && !(g.info.flags[o] & F.SOLID_RENDER)) n++; }
+        for (let i = 0; i < n; i++) {
+          let px = x + R(), pz = z + R(), xa = (R() - 0.5) * 0.5, za = (R() - 0.5) * 0.5;
+          const py = y + R(), ya = (R() - 0.5) * 0.5, flip = Math.floor(R() * 2) * 2 - 1;
+          if (R() < 0.5) { pz = z + 0.5 + 0.25 * flip; za = Math.fround(R()) * 2 * flip; } else { px = x + 0.5 + 0.25 * flip; xa = Math.fround(R()) * 2 * flip; }
+          fx.spawn('portal', px, py, pz, xa, ya, za);
+        }
+        break;
+      }
       case FIRE: {
         if (Math.floor(R() * 24) === 0) g.sounds.play('block.fire.ambient', 1 + R(), R() * 0.7 + 0.3, [x + 0.5, y + 0.5, z + 0.5]);
         // BaseFireBlock.animateTick: fire on the ground smokes from its upper half; fire that clings to what burns, from those faces

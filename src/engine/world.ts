@@ -83,6 +83,34 @@ export class World {
   markUnsaved(x: number, z: number) { const c = this.get(x >> 4, z >> 4); if (c) c.unsaved = true; }
   /** chunks kept loaded whatever the distance (the chunk of an end gateway until the trip through it is over) */
   pinned = new Set<Chunk>();
+  /**
+   * A ticket (TicketType.DRAGON): the chunks within `r` of a chunk are kept loaded whatever the player's distance (terrain
+   * out to r + 2 and decoration to r + 1 for that), the inner ones simulated
+   */
+  ticket: { cx: number; cz: number; r: number } | null = null;
+  /** a chunk inside the ticket's loaded square */
+  ticketed(cx: number, cz: number): boolean { const t = this.ticket; return !!t && Math.abs(cx - t.cx) <= t.r && Math.abs(cz - t.cz) <= t.r; }
+  /** terrain and decoration for the ticket, when a worker is free (the player's surroundings come first) */
+  private pumpTicket() {
+    const t = this.ticket; if (!t || this.disposed) return;
+    const G = t.r + 2, D = t.r + 1;
+    for (let d = 0; d <= G; d++) for (let dz = -d; dz <= d; dz++) for (let dx = -d; dx <= d; dx++) {
+      if (Math.max(Math.abs(dx), Math.abs(dz)) !== d) continue;
+      if (this.pick(false) < 0) return;
+      const c = this.chunk(t.cx + dx, t.cz + dz);
+      if (c.stage === 0) {
+        if (c.busy) continue;
+        if (this.store.has(c.cx, c.cz)) { void this.load(c); continue; }
+        c.busy = true; this.send({ type: 'gen', cx: c.cx, cz: c.cz, msg: { type: 'gen', cx: c.cx, cz: c.cz } });
+      } else if (c.stage === 1 && d <= D) {
+        if (c.busy || !this.canDecorate(c)) continue;
+        const chunks = this.region(c, (q) => q.blocks!), biomes = this.region(c, (q) => q.biomes!), wsWG = this.region(c, (q) => q.wsWG!), ofWG = this.region(c, (q) => q.ofWG!);
+        this.region(c, (q) => { q.busy = true; q.blocks = null; });
+        this.cacheKey = -1;
+        this.send({ type: 'deco', cx: c.cx, cz: c.cz, msg: { type: 'deco', cx: c.cx, cz: c.cz, chunks, biomes, wsWG, ofWG }, transfer: transferable(chunks.map((q) => q.buffer)) });
+      }
+    }
+  }
   private goLive: Chunk[] = []; private remeshing = 0;
   /** set while the player edits blocks: those remeshes jump the queue even far away */
   urgentEdits = false;
@@ -465,6 +493,7 @@ export class World {
     this.pump(2.5);
     this.remesh(now);
     if (this.settled && this.ringDirty && this.leadX === 0 && this.leadZ === 0) this.ringDirty = this.pumpRing();
+    if (this.ticket && this.settled) this.pumpTicket();
     // chunks whose surroundings are complete go through post-processing before they are meshed: a few per frame, and no
     // more than fit into a couple of milliseconds, so that walking into new terrain does not cost frames
     const t0 = performance.now(), most = this.loading ? 12 : 2;
@@ -599,7 +628,9 @@ export class World {
     for (const [k, c] of this.chunks) {
       const d = Math.max(Math.abs(c.cx - ccx), Math.abs(c.cz - ccz));
       if (d > this.renderDist + 1 && c.hasMesh) { this.sink.drop(c); c.hasMesh = false; c.meshRev = 0; c.light = null; c.special = null; }
-      if (d <= lim || this.pinned.has(c)) continue;
+      // (nor what a ticket keeps, with the ring that holds it complete)
+      const t = this.ticket;
+      if (d <= lim || this.pinned.has(c) || (t && Math.abs(c.cx - t.cx) <= t.r + 3 && Math.abs(c.cz - t.cz) <= t.r + 3)) continue;
       if (c.busy || c.meshing || c.unsaved) continue;
       if (c.live) { const t = this.packTicks(c); if (t && t.length) { c.unsaved = true; continue; } }
       this.onUnload(c);

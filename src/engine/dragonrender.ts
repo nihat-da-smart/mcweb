@@ -159,6 +159,43 @@ export class DragonRenderer {
     }
   }
 
+  /**
+   * TheEndGatewayRenderer with BeaconRenderer.submitBeaconBeam: while a gateway is new (magenta, as high as the world) or
+   * cooling down after a trip (purple, fifty blocks), a beam grows and shrinks through it, an inner one that turns and a
+   * faint wider glow. (x, y, z): the block's corner relative to the camera
+   */
+  drawGatewayBeam(out: EntityBatches, x: number, y: number, z: number, age: number, cooldown: number, pt: number, gameTime: number, maxY: number) {
+    const spawning = age < 200;
+    let s = spawning ? Math.min(Math.max((age + pt) / 200, 0), 1) : 1 - Math.min(Math.max((cooldown - pt) / 40, 0), 1);
+    s = Math.fround(Math.sin(s * Math.PI));
+    const h = Math.floor(s * (spawning ? maxY : 50)); if (h <= 0) return;
+    const color = spawning ? 0xc74ebd : 0x8932b8, t = (((gameTime % 40) + 40) % 40) + pt, start = -h, height = h * 2, end = start + height;
+    const P = this.P, lw = lightWord(255), abgr = (a: number) => ((a << 24) | ((color & 255) << 16) | (color & 0xff00) | ((color >> 16) & 255)) >>> 0;
+    const scroll = height < 0 ? t : -t, off = Math.fround(Math.fround(scroll * 0.2) - Math.floor(scroll * 0.1)), voff = off - Math.floor(off);
+    P.reset(); P.translate(x + 0.5, y, z + 0.5);
+    // the four sides of a beam, each only from the side it faces (the pipelines cull)
+    const part = (b: DynBatch, col: number, c: number[], v1: number, v2: number) => {
+      const [wnx, wnz, enx, enz, wsx, wsz, esx, esz] = c;
+      for (const [ax, az, bx, bz] of [[wnx, wnz, enx, enz], [esx, esz, wsx, wsz], [enx, enz, esx, esz], [wsx, wsz, wnx, wnz]]) {
+        const m = P.m, X = (px: number, pz: number) => m[0] * px + m[8] * pz + m[12], Z = (px: number, pz: number) => m[2] * px + m[10] * pz + m[14];
+        // facing the camera: the side's outward normal against the way to its middle
+        const mx = (X(ax, az) + X(bx, bz)) / 2, mz = (Z(ax, az) + Z(bx, bz)) / 2, nx = Z(bx, bz) - Z(ax, az), nz = -(X(bx, bz) - X(ax, az));
+        if (nx * mx + nz * mz > 0) continue;
+        // in pieces of eight blocks: the fog is worked out at the corners (the game's beam shader does it for every pixel)
+        for (let y0 = start; y0 < end; y0 += 8) {
+          const y1 = Math.min(y0 + 8, end), w0 = v2 + ((v1 - v2) * (y0 - start)) / (end - start), w1 = v2 + ((v1 - v2) * (y1 - start)) / (end - start);
+          const q = [[ax, y1, az, 1, w1], [ax, y0, az, 1, w0], [bx, y0, bz, 0, w0], [bx, y1, bz, 0, w1]];
+          for (const k of QUAD) this.put(b, q[k][0], q[k][1], q[k][2], q[k][3], q[k][4], col, lw);
+        }
+      }
+    };
+    const r1 = 0.15, r2 = 0.175, v2 = -1 + voff;
+    P.push(); P.rotate(1, t * 2.25 - 45);
+    part(out.get('~end_portal/end_gateway_beam', NO_CULL), abgr(255), [0, r1, r1, 0, -r1, 0, 0, -r1], height * s * (0.5 / r1) + v2, v2);
+    P.pop();
+    part(out.get('~end_portal/end_gateway_beam', DECAL), abgr(32), [-r2, -r2, r2, -r2, -r2, r2, r2, r2], height * s + v2, v2);
+  }
+
   /** DragonFireballRenderer: a quad of two blocks turned to the camera, at full block light */
   drawFireball(out: EntityBatches, x: number, y: number, z: number, yaw: number, pitch: number, light: number) {
     const P = this.P, b = out.get('enderdragon/dragon_fireball', NO_CULL), lw = lightWord(light < 0 ? 0xff : (light & 0xf0) | 15);

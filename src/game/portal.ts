@@ -74,8 +74,13 @@ export class Portals {
   private endPortal: { x: number; y: number; z: number; gateway: boolean } | null = null;
   private insideEnd(x: number, y: number, z: number, gateway: boolean) {
     if (this.cooldown > 0) { this.cooldown = 10; return; }
-    // (a gateway without an exit leads nowhere, except in the End where one is found for it)
-    if (gateway && this.game.dim !== END) { const e = this.game.survival.blockEntities.get(x, y, z); if (!e?.exit) return; }
+    // (a gateway without an exit leads nowhere, except in the End where one is found for it; TheEndGatewayBlock.entityInside:
+    // not while it cools down, and going in starts its cooldown)
+    if (gateway) {
+      const e = this.game.survival.blockEntities.ensure(x, y, z); if (!e || (e.cooldown ?? 0) > 0) return;
+      if (this.game.dim !== END && !e.exit) return;
+      e.cooldown = 40;
+    }
     this.endPortal = { x, y, z, gateway };
   }
   /**
