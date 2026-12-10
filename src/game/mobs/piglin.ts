@@ -147,6 +147,8 @@ abstract class BrainMob extends Base {
   /** MoveToTargetSink.checkExtraStartConditions: a kind that may not set off (an armadillo rolled up) */
   protected mayWalk(): boolean { return true; }
   /** MoveToTargetSink (150 to 250 ticks at most): a path to the walk target, made again when the target moves more than two blocks */
+  /** MoveToTargetSink's shortest and longest time on one walk target (150 and 250 unless a kind says otherwise) */
+  protected sinkTimes: [number, number] = [150, 250];
   private walkSink() {
     const M = this.mem, now = this.world.gameTime();
     let wt = M.get<WalkTarget>('walk_target');
@@ -155,7 +157,7 @@ abstract class BrainMob extends Base {
       if (this.walkCooldown > 0) { this.walkCooldown--; return; }
       const reached = this.reached(wt);
       if (reached || !this.computePath(wt)) { M.erase('walk_target'); if (reached) M.erase('cant_reach_walk_target_since'); return; }
-      this.walkLast = trackerBlock(wt.t); this.walkEnd = now + 150 + this.rnd.int(101);
+      this.walkLast = trackerBlock(wt.t); this.walkEnd = now + this.sinkTimes[0] + this.rnd.int(this.sinkTimes[1] - this.sinkTimes[0] + 1);
       this.nav.moveToPath(this.walkPath, wt.speed);
     }
     wt = M.get<WalkTarget>('walk_target');

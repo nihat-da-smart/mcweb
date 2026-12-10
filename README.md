@@ -681,10 +681,15 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   hand and in the tooltip). A pot holds a single stack: what you put in makes it rock with a puff of dust and a sound
   that rises as it fills, anything else makes it turn. Hoppers fill and empty it and comparators read it. Broken with a
   tool it shatters into its sherds and what it held; by hand (or with silk touch) it drops whole. Arrows shatter it too
+- sniffers: they hatch from sniffer eggs (dug out of the suspicious sand of warm ocean ruins), which crack twice and
+  hatch after twenty minutes, ten on moss. Now and then a grown one sniffs the air or takes a long sniff, then walks to
+  a patch of dirt, grass, moss or mud it has not dug before, searches it nose down, digs, and comes up with torchflower
+  seeds or a pitcher pod, then stands up happy and rests for eight minutes. Torchflower seeds tempt them, and two fed
+  ones lay an egg instead of having a young one. Their young take two days to grow up
 
 ## Not there yet
 
-- the other mobs: the sniffer, the warden, the breeze, the happy ghast, the copper golem,
+- the other mobs: the warden, the breeze, the happy ghast, the copper golem,
   the nautilus, the sulfur cube, the illusioner.
   Where the game would spawn one of those, nothing appears
 - woodland mansions. Strider jockeys and baby piglins on hoglins

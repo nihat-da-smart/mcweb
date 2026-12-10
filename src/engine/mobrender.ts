@@ -124,6 +124,7 @@ export class MobRenderer {
     if (t === 'vex') return ['vex#main', m.data.charging ? 'illager/vex_charging' : 'illager/vex'];
     if (t === 'allay') return ['allay#main', 'allay/allay'];
     if (t === 'creaking') return ['creaking#main', 'creaking/creaking'];
+    if (t === 'sniffer') return baby ? ['sniffer_baby#main', 'sniffer/snifflet'] : ['sniffer#main', 'sniffer/sniffer'];
     if (t === 'ravager') return ['ravager#main', 'illager/ravager'];
     if (t === 'guardian') return ['guardian#main', 'guardian/guardian'];
     if (t === 'elder_guardian') return ['elder_guardian#main', 'guardian/guardian_elder'];

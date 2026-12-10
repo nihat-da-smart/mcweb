@@ -138,6 +138,8 @@ export class Sim {
   heartState: ((s: number, x: number, y: number, z: number) => number) | null = null;
   /** EyeblossomBlock.tryChangingState (and FlowerPotBlock.randomTick for one in a pot): `random` for a random tick */
   eyeblossom: ((s: number, x: number, y: number, z: number, random: boolean) => void) | null = null;
+  /** an egg hatched (SnifferEggBlock): the young one of a kind at a block */
+  onHatch: ((type: string, x: number, y: number, z: number) => void) | null = null;
   /** BrushableBlockEntity.checkReset, for the block's tick (the game keeps the block entity) */
   brushReset: ((x: number, y: number, z: number) => void) | null = null;
   /** CreakingHeartBlock.getAnalogOutputSignal */
@@ -887,6 +889,20 @@ export class Sim {
       BrushableBlock: {
         onPlace: (s, x, y, z) => this.scheduleBlockTick(x, y, z, sb[s], 2),
         tick: (s, x, y, z) => { this.brushReset?.(x, y, z); this.startFalling(this.get(x, y, z), x, y, z); },
+      },
+      // SnifferEggBlock: placed, it cracks a third of the way through twenty minutes (ten on moss, with specks to show it),
+      // cracks again, and then hatches
+      SnifferEggBlock: {
+        onPlace: (s, x, y, z) => {
+          const boosted = this.rules.tag('sniffer_egg_hatch_boost')[this.get(x, y - 1, z)] === 1;
+          if (boosted) this.event(3009, x, y, z, 0);
+          this.scheduleBlockTick(x, y, z, sb[s], (boosted ? 12000 : 24000) / 3 + this.random.nextIntB(300));
+        },
+        tick: (s, x, y, z) => {
+          const hatch = +(b.get(s, 'hatch') ?? 0);
+          if (hatch < 2) { this.sound('block.sniffer_egg.crack', x, y, z, 0.7, 0.9 + this.random.nextFloat() * 0.2); this.setBlock(x, y, z, b.with(s, 'hatch', String(hatch + 1)), 2); }
+          else { this.sound('block.sniffer_egg.hatch', x, y, z, 0.7, 0.9 + this.random.nextFloat() * 0.2); this.destroyBlock(x, y, z, false); this.onHatch?.('sniffer', x, y, z); }
+        },
       },
       // EyeblossomBlock.tick: one that a neighbour of its kind set going opens or closes too
       EyeblossomBlock: { tick: (s, x, y, z) => this.eyeblossom?.(s, x, y, z, false) },

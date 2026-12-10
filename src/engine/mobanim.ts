@@ -972,3 +972,16 @@ export function creaking(root: ModelPart, c: AnimCtx) {
   if (m.canMove) keyframes(root, P + 'WALK', Math.trunc(c.pos * 50), Math.min(c.speed, 1));
   for (const [k, n] of [['attackStart', 'ATTACK'], ['invulnStart', 'INVULNERABLE'], ['deathStart', 'DEATH']] as const) { const t = since(m[k], c.age); if (t !== null) keyframes(root, P + n, t); }
 }
+/**
+ * SnifferModel.setupAnim: the head follows the look; it walks, or with its nose to the ground while it searches; the
+ * animations of its states (digging, the long sniff, standing up, feeling happy, the sniff of the air) play over that
+ */
+export function sniffer(root: ModelPart, c: AnimCtx) {
+  const m = c.m as unknown as { searching: boolean; anim: Record<string, number | undefined> };
+  const head = find(root, 'head');
+  if (head) { head.xRot = c.headPitch * RAD; head.yRot = c.headYaw * RAD; }
+  const P = 'SnifferAnimation.SNIFFER_';
+  // KeyframeAnimation.applyWalk(pos, speed, 9, 100)
+  keyframes(root, P + (m.searching ? 'SNIFF_SEARCH' : 'WALK'), Math.trunc(c.pos * 50 * 9), Math.min(c.speed * 100, 1));
+  for (const [k, n] of [['digging', 'DIG'], ['sniffing', 'LONGSNIFF'], ['rising', 'STAND_UP'], ['happy', 'HAPPY'], ['scenting', 'SNIFFSNIFF']] as const) { const t = since(m.anim[k], c.age); if (t !== null) keyframes(root, P + n, t); }
+}

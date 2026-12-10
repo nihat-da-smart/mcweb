@@ -157,7 +157,7 @@ export interface MobWorld extends PathLevel {
   /** Zombie.hurtServer: another of its kind turns up somewhere dark nearby, after the target */
   reinforce?(m: Mob, target: Target): void;
   /** a sound that loops while it is steered (AbstractTickableSoundInstance), heard everywhere unless given a place */
-  loopSound?(name: string): import('./guardian').LoopSound | null;
+  loopSound?(name: string, repeat?: boolean): import('./guardian').LoopSound | null;
   /** ClientboundGameEventPacket.GUARDIAN_ELDER_EFFECT: the elder guardian's ghost before the eyes, and its curse */
   elderCurse?(): void;
   /** ItemStack.isSameItemSameComponents */
@@ -166,6 +166,8 @@ export interface MobWorld extends PathLevel {
   vibration?(x: number, y: number, z: number, target: () => number[] | null, ticks: number): void;
   /** VibrationSystem.Listener.isOccluded: wool (occludes_vibration_signals) in the way along every side of the line */
   vibrationOccluded?(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): boolean;
+  /** a bit of a block (ParticleTypes.BLOCK) flying off from a point, tinted for the block at (bx, by, bz) */
+  blockDust?(state: number, x: number, y: number, z: number, bx: number, by: number, bz: number): void;
   /** ParticleTypes.BLOCK_CRUMBLE of a block state (by name, with properties in brackets) */
   crumble?(x: number, y: number, z: number, state: string): void;
   /** Entity.hasLineOfSight with ClipContext.Block.VISUAL: nothing in the way but glass, panes, bars and powder snow */
@@ -281,6 +283,8 @@ export interface MobDef {
   bodyFollowsMount?: boolean;
   /** Attributes.FLYING_SPEED */
   flyingSpeed?: number;
+  /** AgeableMob.getBabyStartAge: how young a new young one is (-24000 unless the kind says otherwise) */
+  babyAge?: number;
   type: string; width: number; height: number; eye: number; babyWidth: number; babyHeight: number; babyEye: number;
   maxHealth: number; speed: number; stepHeight?: number; soundVolume?: number; fallImmune?: boolean; ambientInterval?: number;
   /** MobCategory: monsters despawn and count against their own cap */

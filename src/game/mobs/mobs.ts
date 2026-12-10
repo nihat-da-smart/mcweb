@@ -165,7 +165,7 @@ export class Mobs {
       playerEffect: (id) => { const e = sv().effects.list.get(id); return e ? { amp: e.amp, dur: e.dur } : null; },
       removePlayerEffect: (id) => sv().effects.remove(id),
       reinforce: (m, t) => self.reinforce(m, t),
-      loopSound: (name) => g.sounds.loop(name),
+      loopSound: (name, repeat) => g.sounds.loop(name, repeat),
       stingPlayer: () => { sv().stingerCount++; },
       bees: {
         stayInHive: () => !!g.env.get('gameplay/bees_stay_in_hive', 1),
@@ -184,6 +184,7 @@ export class Mobs {
       vibrationOccluded: (x0, y0, z0, x1, y1, z1) => self.vibrationOccluded(x0, y0, z0, x1, y1, z1),
       visualClear: (x0, y0, z0, x1, y1, z1) => clearLine(g.world, g.info, x0, y0, z0, x1, y1, z1, self.visualShapes()),
       crumble: (x, y, z, state) => g.effects.crumble(x, y, z, b.parse(state)),
+      blockDust: (state, x, y, z, bx, by, bz) => g.effects.blockDust(state, x, y, z, 0, 0, 0, bx, by, bz),
       hearts: { protects: (x, y, z, m) => m instanceof Creaking && g.hearts.protects(x, y, z, m), hurt: (x, y, z) => g.hearts.creakingHurt(x, y, z) },
       throwPotion: (owner, potion, dx, dy, dz, power, uncertainty) => g.projectiles.throwPotion(owner, potion, dx, dy, dz, power, uncertainty),
       spit: (owner, x, y, z) => g.projectiles.spit(owner, x, y, z),
@@ -692,7 +693,7 @@ export class Mobs {
     const def = this.defs[type]; if (!def) return null;
     const m = this.make(def); m.setPos(x, y, z); m.setRot(yRot);
     // (the kinds that are no AgeableMob, or that cannot be young like parrots, are always grown)
-    if (baby && def.ageable !== false) m.age = -24000;
+    if (baby && def.ageable !== false) m.age = def.babyAge ?? -24000;
     if (nbt) { m.readNbt(nbt); this.fromNbt?.(m, nbt); }
     // Mob.finalizeSpawn
     def.equip?.(m, reason);

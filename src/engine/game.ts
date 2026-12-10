@@ -829,6 +829,8 @@ export class Game {
     sim.heartSignal = (s, x, y, z) => this.hearts.signal(s, x, y, z);
     sim.eyeblossom = (s, x, y, z, random) => this.hearts.eyeblossom(s, x, y, z, random);
     sim.brushReset = (x, y, z) => this.archaeology.checkReset(x, y, z);
+    // SnifferEggBlock.tick: a young sniffer out of the egg (EntitySpawnReason.BREEDING), in the middle of the block
+    sim.onHatch = (type, x, y, z) => { this.mobs.spawn(type, x + 0.5, y + 0.5, z + 0.5, true, Math.random() * 360); };
     sim.itemFrameSignal = (x, y, z, dir) => (this.itemFrames ? this.itemFrames.signal(x, y, z, dir) : -Infinity);
     // fire: it spreads within the radius of the game rule around a player who is not a spectator, slower in damp biomes
     sim.fire.canSpread = (x, y, z) => { const r = this.fireSpreadRadius, p = this.player; return r === -1 || (!this.survival.spectator && (p.x - x) ** 2 + (p.y - y) ** 2 + (p.z - z) ** 2 < r * r); };
@@ -853,6 +855,14 @@ export class Game {
       if (type === 2001) { this.playBlockSound(data, 2, x, y, z); this.effects.destroyBlock(x, y, z, data); }
       else if (type === 1501) this.sounds.play('block.lava.extinguish', 0.5, 2.6 + (Math.random() - Math.random()) * 0.8, [x + 0.5, y + 0.5, z + 0.5]);
       else if (type === 1502) this.sounds.play('block.redstone_torch.burnout', 0.5, 2.6 + (Math.random() - Math.random()) * 0.8, [x + 0.5, y + 0.5, z + 0.5]);
+      // level event 3009 (SnifferEggBlock.onPlace on moss): three to six specks off every face (ParticleUtils.spawnParticlesOnBlockFaces)
+      else if (type === 3009) {
+        const R = () => Math.random() - 0.5;
+        for (const [sx, sy, sz] of [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]]) for (let i = 3 + Math.floor(Math.random() * 4); i > 0; i--) {
+          const vx = R(), vy = R(), vz = R();
+          this.effects.spawn('egg_crack', x + 0.5 + (sx === 0 ? R() : sx * 0.55), y + 0.5 + (sy === 0 ? R() : sy * 0.55), z + 0.5 + (sz === 0 ? R() : sz * 0.55), sx === 0 ? vx : 0, sy === 0 ? vy : 0, sz === 0 ? vz : 0);
+        }
+      }
       // WetSpongeBlock.onPlace: the steam of a sponge that dries
       else if (type === 2009) { for (let i = 0; i < 8; i++) this.effects.spawn('cloud', x + Math.random(), y + 1.2, z + Math.random()); }
       // NoteBlock.triggerEvent: a note in the colour of its pitch
