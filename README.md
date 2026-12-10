@@ -219,6 +219,12 @@ Ported from the game code and data, checked with small test worlds and by eye:
   where the world is harder) leaves a skeleton horse that turns into four skeleton horsemen with lightning when you
   come within ten blocks: tame horses, each carrying a skeleton with an iron helmet and enchanted gear. Skeleton
   horses walk under water instead of swimming. An untouched trap goes after fifteen minutes
+- camels in the desert and in desert villages: they stroll about, sit down for a while now and then (and get up
+  when a rider wants to go), follow you while you hold cactus, which heals them, makes two of them breed and their
+  young grow, and the young keep near the grown ones. Saddled, a camel carries you (sneak and use opens its
+  inventory), the sprint key makes it go faster, and the jump key charges a dash forwards; the jump bar shows the
+  dash cooling down. A husk in the desert at night may come riding a camel husk with an iron spear and a parched
+  behind it: the camel husk charges four times as fast, eats rabbit feet and can be ridden once its riders are gone
 - mobs ride mobs: one spider in a hundred comes with a skeleton on its back, a young zombie may ride a chicken
   (chicken jockeys go when you are far away), and the rider steers: its walk, its strafing and its charge move
   the mount. Riders reach from around their mount, are saved with it and stay on it after loading. Zombies,
@@ -591,8 +597,8 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 
 ## Not there yet
 
-- the other mobs: camels, dolphins, axolotls, goats, pandas, frogs and the rest of the animals, the
-  illusioner. Where the game would spawn one of those, nothing appears
+- the other mobs: dolphins, axolotls, goats, pandas, frogs and the rest of the animals, the illusioner.
+  Where the game would spawn one of those, nothing appears
 - woodland mansions. Strider jockeys and baby piglins on hoglins
 - crafters, sculk sensors, command block and spawner minecarts, the experimental minecart
   movement. Dispensers do not shoot fire charges or place boats yet (those items drop out instead)

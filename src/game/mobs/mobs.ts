@@ -695,7 +695,7 @@ export class Mobs {
   }
   /** a mob that was just spawned taken back, with whoever rides it */
   private unspawn(m: Mob) {
-    const gone = new Set<Mob>(); const add = (q: Mob) => { gone.add(q); for (const r of q.riders) add(r); }; add(m);
+    const gone = new Set<Mob>(); const add = (q: Mob) => { gone.add(q); for (const r of q.riders) add(r); }; add(m.rootVehicle);
     for (const q of gone) q.removed = true;
     this.list = this.list.filter((q) => !gone.has(q));
   }
@@ -718,7 +718,7 @@ export class Mobs {
     // EntityType passengerAttachments (scaled for a young one): a ravager's and a chicken's seat is a little behind the middle
     const sc = v.baby ? v.def.babyHeight / v.def.height : 1, seat = (v.def.seat ?? v.def.height) * sc, back = -(v.def.seatBack ?? 0) * sc, a = (-v.yRot * Math.PI) / 180;
     // (a horse's seat moves back and up as it rears)
-    if (v instanceof Horse) { const s = v.seat(); r.setPos(v.x + s[0], v.y + s[1] - r.ridingOffset, v.z + s[2]); }
+    if (v instanceof Horse) { const s = v.seat(Math.max(0, v.riders.indexOf(r)), r); r.setPos(v.x + s[0], v.y + s[1] - r.ridingOffset, v.z + s[2]); }
     else r.setPos(v.x + back * Math.sin(a), v.y + seat - r.ridingOffset, v.z + back * Math.cos(a));
     // AbstractSkeleton.rideTick: the body turns with the mount it steers
     if (r.def.bodyFollowsMount && r.controlledVehicle === v) r.yBodyRot = v.yBodyRot;
@@ -821,7 +821,7 @@ export class Mobs {
   // ---------------- tick
   tick() {
     const g = this.game, p = g.player, sv = g.survival, pl = this.player;
-    pl.x = p.x; pl.y = p.y; pl.z = p.z; pl.eyeY = p.y + p.eyeHeight; pl.yaw = p.yaw; pl.pitch = p.pitch; pl.alive = !sv.dead; pl.creative = sv.invulnerable; pl.spectator = sv.spectator;
+    pl.x = p.x; pl.y = p.y; pl.z = p.z; pl.eyeY = p.y + p.eyeHeight; pl.yaw = p.yaw; pl.pitch = p.pitch; pl.alive = !sv.dead; pl.creative = sv.invulnerable; pl.spectator = sv.spectator; pl.sprinting = p.sprinting;
     pl.lastHurtBy = sv.lastHurtBy && (sv.lastHurtBy as Mob).alive ? (sv.lastHurtBy as Mob) : null; pl.lastHurtByStamp = sv.lastHurtByStamp;
     pl.lastHurt = sv.lastHurtMob && (sv.lastHurtMob as Mob).alive ? (sv.lastHurtMob as Mob) : null; pl.lastHurtStamp = sv.lastHurtMobStamp;
     pl.held = sv.inv.held?.id ?? null; pl.offhand = sv.inv.items[40]?.id ?? null; pl.head = sv.inv.items[39]?.id ?? null; for (let i = 0; i < 4; i++) pl.armor[i] = sv.inv.items[36 + i]?.id ?? null; pl.motion[0] = p.x - p.ox; pl.motion[1] = p.y - p.oy; pl.motion[2] = p.z - p.oz; pl.sneaking = p.crouching; pl.height = p.height; pl.moveX = p.xxa; pl.moveZ = p.zza; pl.sleeping = g.sleep.sleeping; pl.sleepTimer = g.sleep.counter; pl.flying = p.flying; pl.inWater = p.inWater;

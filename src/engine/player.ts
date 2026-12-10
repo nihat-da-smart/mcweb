@@ -93,11 +93,14 @@ export class Player {
   /** Entity.startRiding: seated, standing height, nothing of the walk left */
   rideStart() { this.sprinting = false; this.crouching = false; this.swimming = false; this.flying = false; this.pose = 'stand'; this.fallDistance = 0; this.vx = this.vy = this.vz = 0; }
   /** the tick of a passenger: the vehicle moves it (Entity.rideTick); what the camera interpolates is kept in step */
-  rideTick(inp?: Input) {
+  rideTick(inp?: Input, mountSprints = false) {
     this.ox = this.x; this.oy = this.y; this.oz = this.z; this.eyeHeightO = this.eyeHeight; this.fovModO = this.fovMod; this.bobO = this.bob; this.walkDistO = this.walkDist;
     if (inp) this.keys = { ...inp };
     this.pose = 'stand'; this.eyeHeight += (POSE.stand.eye - this.eyeHeight) * 0.5;
+    const wasSprinting = this.sprinting;
     this.onGround = false; this.fallDistance = 0; this.sprinting = false; this.crouching = false; this.swimming = false;
+    // LocalPlayer.aiStep: on a mount that can sprint (a camel) the sprint key starts a sprint that lasts while going forwards
+    if (mountSprints && this.keys.forward && !this.keys.backward && (wasSprinting || this.keys.sprint)) this.sprinting = true;
     this.fovMod += ((this.scoping() ? 0.1 : 1) - this.fovMod) * 0.5;
     this.updateFluids();
   }

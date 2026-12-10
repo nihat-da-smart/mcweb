@@ -24,7 +24,7 @@ export class Mounts {
   /** the horse, pig or strider the player rides */
   get steed(): Horse | SteerableMob | null { const v = this.g.player.vehicle; return v instanceof Horse || v instanceof SteerableMob ? v : null; }
   /** LocalPlayer.jumpableVehicle: a mount the player steers, that can jump */
-  jumpable(): Horse | null { const h = this.horse; return h && h.controlled ? h : null; }
+  jumpable(): Horse | null { const h = this.horse; return h && h.controlled && h.canJump() ? h : null; }
 
   /** Entity.startRiding with AbstractHorse.doPlayerRide: the player turns the way the horse looks */
   mount(h: Horse): boolean {
@@ -106,7 +106,7 @@ export class Mounts {
   /** before the mobs move: a riding player remembers where it was (the camera glides between the two places), and may get off */
   preTick() {
     const g = this.g, p = g.player, h = this.steed; if (!h) return;
-    p.rideTick();
+    p.rideTick(undefined, h instanceof Horse && h.canSprint);
     // Player.rideTick: the sneak key gets off; LivingEntity.baseTick: eyes under water get off a horse; so does a dead player, or a mount that is gone
     if (g.input.shift || g.survival.dead || h.removed || (p.eyeInWater && h.def.tags?.has('dismounts_underwater'))) this.dismount();
   }
@@ -133,7 +133,8 @@ export class Mounts {
     }
     p.xxa = ix; p.zza = iz;
     const h = this.jumpable(), jump = !!k.jump;
-    if (!h) { this.jumpScale = 0; return; }
+    // (a camel's dash charges only once it has cooled down)
+    if (!h || h.jumpCooldown > 0) { this.jumpScale = 0; return; }
     if (this.jumpTicks < 0) { this.jumpTicks++; if (this.jumpTicks === 0) this.jumpScale = 0; }
     if (wasJumping && !jump) { this.jumpTicks = -10; h.onPlayerJump(Math.floor(f(this.jumpScale * 100))); }
     else if (!wasJumping && jump) { this.jumpTicks = 0; this.jumpScale = 0; }
@@ -148,7 +149,7 @@ export class Mounts {
     let last = [h.equip[0]?.id, h.equip[1]?.id];
     const equip: StackList = {
       items: h.equip, changed: () => {
-        for (let i = 0; i < 2; i++) { const st = h.equip[i]; if (st && st.id !== last[i]) h.playSound(i === 0 ? 'entity.horse.saddle' : h.equipSound(st.id), 1, 1); }
+        for (let i = 0; i < 2; i++) { const st = h.equip[i]; if (st && st.id !== last[i]) h.playSound(i === 0 ? h.saddleSound() : h.equipSound(st.id), 1, 1); }
         last = [h.equip[0]?.id, h.equip[1]?.id];
       },
     };

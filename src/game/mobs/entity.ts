@@ -44,8 +44,8 @@ export interface PlayerRef extends Target { eyeY: number; width: number; height:
   sleeping: boolean; sleepTimer: number;
   /** flying (creative), in water */
   flying: boolean; inWater: boolean;
-  /** a spectator (EntitySelector.NO_SPECTATORS leaves it out) */
-  spectator?: boolean; }
+  /** a spectator (EntitySelector.NO_SPECTATORS leaves it out); sprinting (on a camel it goes faster) */
+  spectator?: boolean; sprinting?: boolean; }
 /** DamageSource: who is behind a blow and where it came from */
 export interface HurtSource {
   /** the living cause (DamageSource.getEntity) */
@@ -994,10 +994,12 @@ export class Mob implements PathMob, Target {
     while (this.yBodyRot - this.yBodyRotO < -180) this.yBodyRotO -= 360; while (this.yBodyRot - this.yBodyRotO >= 180) this.yBodyRotO += 360;
     while (this.yHeadRot - this.yHeadRotO < -180) this.yHeadRotO -= 360; while (this.yHeadRot - this.yHeadRotO >= 180) this.yHeadRotO += 360;
     // walk animation (LivingEntity.calculateEntityAnimation)
-    if (this.alive) { const target = Math.min(Math.hypot(this.x - this.ox, this.omniAir() ? this.y - this.oy : 0, this.z - this.oz) * 4, 1); this.walkSpeed += (target - this.walkSpeed) * 0.4; this.walkPos += this.walkSpeed; }
+    if (this.alive) { const [target, k] = this.walkAnim(Math.hypot(this.x - this.ox, this.omniAir() ? this.y - this.oy : 0, this.z - this.oz)); this.walkSpeed += (target - this.walkSpeed) * k; this.walkPos += this.walkSpeed; }
     else { this.walkSpeed = this.walkSpeedO = 0; }
     if (this.tickCount % 5 === 0) this.updateControlFlags();
   }
+  /** LivingEntity.updateWalkAnimation: how fast the walk animation goes for a distance moved, and how quickly it follows */
+  protected walkAnim(dist: number): [number, number] { return [Math.min(dist * 4, 1), 0.4]; }
   /** Mob.updateControlFlags: a mob its rider steers leaves walking, jumping and looking to the rider (a ravager keeps them under a raider) */
   protected updateControlFlags() {
     const c = this.controller, free = !c || (this.def.type === 'ravager' && !!c.def.tags?.has('raiders')), bits = MOVE | JUMP | LOOK;

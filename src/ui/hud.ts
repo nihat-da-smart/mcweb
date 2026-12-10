@@ -141,10 +141,15 @@ export class Hud {
    */
   private contextual(g: Gfx) {
     const game = this.game, sv = game.survival, w = g.width, h = g.height, xLeft = Math.floor((w - 182) / 2), hasXp = !sv.invulnerable;
-    if (game.mounts.jumpable()) {
+    const jumper = game.mounts.jumpable();
+    if (jumper) {
       g.sprite('hud/jump_bar_background', xLeft, h - 29, 182, 5);
-      const scale = game.mounts.jumpScale, prog = Math.floor(scale * 181) + (scale > 0 ? 1 : 0), sp = g.a.sprites['hud/jump_bar_progress'];
-      if (prog > 0 && sp) g.image(g.a.atlas, xLeft, h - 29, prog, 5, sp.x, sp.y, (prog * sp.w) / sp.gw, sp.h);
+      // (JumpableVehicleBar: a camel cooling down from its dash shows the cooldown bar)
+      if (jumper.jumpCooldown > 0) g.sprite('hud/jump_bar_cooldown', xLeft, h - 29, 182, 5);
+      else {
+        const scale = game.mounts.jumpScale, prog = Math.floor(scale * 181) + (scale > 0 ? 1 : 0), sp = g.a.sprites['hud/jump_bar_progress'];
+        if (prog > 0 && sp) g.image(g.a.atlas, xLeft, h - 29, prog, 5, sp.x, sp.y, (prog * sp.w) / sp.gw, sp.h);
+      }
     } else if (hasXp) {
       g.sprite('hud/experience_bar_background', xLeft, h - 29);
       const prog = Math.trunc(sv.xpProgress * 183);

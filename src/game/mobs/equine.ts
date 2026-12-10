@@ -4,7 +4,7 @@
 // a chest, a horse and a donkey have a mule. Zombie horses come out at night with a zombie on them who charges with an
 // iron spear, burn in the sun unless they wear armour, eat red mushrooms and can be tamed; skeleton horses come with
 // lightning as a trap that turns into four skeleton horsemen when a player comes near.
-import { Mob, MobDef, MobWorld, HurtSource, Target } from './entity';
+import { Mob, MobDef, MobWorld, HurtSource, Target, type PlayerRef } from './entity';
 import { RangedAttackGoal } from './witch';
 import type { ItemStack } from '../items';
 import { sinT, cosT } from '../../gen/num';
@@ -34,7 +34,7 @@ export class Horse extends Mob {
   ridden = false;
   eatAnim = 0; eatAnimO = 0; standAnim = 0; standAnimO = 0; mouthAnim = 0; mouthAnimO = 0;
   tailCounter = 0;
-  private eatingCounter = 0; private mouthCounter = 0; private standCounter = 0; private gallopCounter = 0;
+  private eatingCounter = 0; private mouthCounter = 0; private standCounter = 0; protected gallopCounter = 0;
   /** AbstractHorse.playerJumpPendingScale and allowStandSliding: the charge of the next jump, and moving on while it rears for it */
   jumpPending = 0; allowStandSliding = false;
   constructor(w: MobWorld, def: MobDef) { super(w, def); }
@@ -153,7 +153,7 @@ export class Horse extends Mob {
     if (this.tamed && sneaking) return 'inventory';
     if (item && id) {
       // ItemStack.interactLivingEntity: a saddle goes on (Equippable.equipOnTarget); then body armour (equipBodyArmor)
-      if (this.canEquip(id, 'saddle') && !this.equip[0]) { this.equip[0] = { ...item, count: 1 }; this.playSound('entity.horse.saddle', 1, 1); return 'consume'; }
+      if (this.canEquip(id, 'saddle') && !this.equip[0]) { this.equip[0] = { ...item, count: 1 }; this.playSound(this.saddleSound(), 1, 1); return 'consume'; }
       if (this.canEquip(id, 'body') && !this.equip[1]) { this.equip[1] = { ...item, count: 1 }; this.playSound(this.equipSound(id), 1, 1); return 'consume'; }
     }
     return 'mount';
@@ -218,29 +218,52 @@ export class Horse extends Mob {
   }
   /** LivingEntity.getFlyingSpeed: a ridden horse keeps a tenth of its speed in the air */
   protected flyingSpeed(): number { return this.controlled ? f(this.speed * f(0.1)) : f(0.02); }
+  /** AbstractHorse.getRiddenInput: half speed sideways, a quarter backwards, nothing while it rears on the ground */
+  protected riddenInput(p: PlayerRef): [number, number] {
+    let sx = f(p.moveX * f(0.5)), fz = p.moveZ;
+    if (fz <= 0) fz = f(fz * f(0.25));
+    if (this.onGround && this.jumpPending === 0 && this.standing && !this.allowStandSliding) { sx = 0; fz = 0; }
+    return [sx, fz];
+  }
+  /** AbstractHorse.getRiddenRotation: the rider's turn, and half its pitch */
+  protected riddenRotation(p: PlayerRef): [number, number] { return [p.yaw % 360, Math.min(Math.max((p.pitch * 0.5) % 360, -90), 90)]; }
+  /** AbstractHorse.getRiddenSpeed */
+  protected riddenSpeed(_p: PlayerRef): number { return this.speedAttr; }
+  /** the jump power of the attribute and the block it stands on, with jump boost (LivingEntity.getJumpPower) */
+  protected jumpPower(scale: number): number {
+    const jb = this.effects.amp('jump_boost'), here = this.blockDataAt(Math.floor(this.x), Math.floor(this.y), Math.floor(this.z)).jump;
+    const jf = here === 1 ? this.blockDataAt(Math.floor(this.x), Math.floor(this.y - 0.500001), Math.floor(this.z)).jump : here;
+    return f(f(f(f(this.jumpStrength) * scale) * jf) + (jb >= 0 ? f(0.1 * (jb + 1)) : 0));
+  }
+  /** AbstractHorse.executeRidersJump: up by the jump strength scaled by the charge, and forward when moving forward */
+  protected executeRidersJump(amount: number, fz: number) {
+    this.vy = this.jumpPower(amount);
+    if (fz > 0) { const s = sinT(f(this.yRot * DEG)), c = cosT(f(this.yRot * DEG)); this.vx += f(f(f(-0.4) * s) * amount); this.vz += f(f(f(0.4) * c) * amount); }
+  }
+  /** a kind's own work in tickRidden after the turn (a camel gets up for a rider who wants to go) */
+  protected tickRidden(_p: PlayerRef) {}
+  /** PlayerRideableJumping.canJump and getJumpCooldown (a camel's dash) */
+  canJump(): boolean { return true; }
+  get jumpCooldown(): number { return 0; }
+  /** Entity.canSprint: a rider may sprint on it (camels) */
+  get canSprint(): boolean { return false; }
+  /** AbstractHorse.getSaddleSound */
+  saddleSound(): string { return 'entity.horse.saddle'; }
   /** LivingEntity.travelRidden with AbstractHorse.getRiddenInput and tickRidden */
   protected travel() {
     if (!this.controlled || this.vehicle || !this.alive) { super.travel(); return; }
     const p = this.world.player;
-    // getRiddenInput: half speed sideways, a quarter backwards, nothing while it rears on the ground
-    let sx = f(p.moveX * f(0.5)), fz = p.moveZ;
-    if (fz <= 0) fz = f(fz * f(0.25));
-    if (this.onGround && this.jumpPending === 0 && this.standing && !this.allowStandSliding) { sx = 0; fz = 0; }
+    const [sx, fz] = this.riddenInput(p);
     // tickRidden: it turns to where the rider looks, and a charged jump goes off from the ground
-    this.yRot = p.yaw % 360; this.xRot = Math.min(Math.max((p.pitch * 0.5) % 360, -90), 90);
+    const [yr, xr] = this.riddenRotation(p); this.yRot = yr; this.xRot = xr;
     this.yRotO = this.yBodyRot = this.yHeadRot = this.yRot;
     if (fz <= 0) this.gallopCounter = 0;
     if (this.onGround) {
-      if (this.jumpPending > 0 && !this.jumping) {
-        // executeRidersJump: up by the jump strength scaled by the charge, and forward when moving forward
-        const jb = this.effects.amp('jump_boost'), here = this.blockDataAt(Math.floor(this.x), Math.floor(this.y), Math.floor(this.z)).jump;
-        const jf = here === 1 ? this.blockDataAt(Math.floor(this.x), Math.floor(this.y - 0.500001), Math.floor(this.z)).jump : here;
-        this.vy = f(f(f(f(this.jumpStrength) * this.jumpPending) * jf) + (jb >= 0 ? f(0.1 * (jb + 1)) : 0));
-        if (fz > 0) { const s = sinT(f(this.yRot * DEG)), c = cosT(f(this.yRot * DEG)); this.vx += f(f(f(-0.4) * s) * this.jumpPending); this.vz += f(f(f(0.4) * c) * this.jumpPending); }
-      }
+      if (this.jumpPending > 0 && !this.jumping) this.executeRidersJump(this.jumpPending, fz);
       this.jumpPending = 0;
     }
-    this.speed = this.speedAttr; this.xxa = sx; this.yya = 0; this.zza = fz;
+    this.tickRidden(p);
+    this.speed = this.riddenSpeed(p); this.xxa = sx; this.yya = 0; this.zza = fz;
     super.travel();
   }
   /** AbstractHorse.causeFallDamage: six blocks are safe and the damage is halved; the rider falls too */
@@ -296,7 +319,7 @@ export class Horse extends Mob {
   /** AbstractHorse.canParent: tame, grown, at full health, in love and without a rider */
   canParent(): boolean { return !this.ridden && this.tamed && !this.baby && this.health >= this.maxHealth && this.inLove > 0; }
   /** AbstractHorse.getPassengerAttachmentPoint: the seat, moved back and up as it rears */
-  seat(): [number, number, number] {
+  seat(_index = 0, _rider?: unknown): [number, number, number] {
     // (a llama's seat is three tenths of a block back: its passengerAttachments)
     const s = this.standAnimO, yr = -this.yRot * DEG, bz = (this.llama ? -0.3 : 0) - 0.7 * s, by = this.def.seat! + 0.15 * s;
     return [bz * Math.sin(yr), by, bz * Math.cos(yr)];

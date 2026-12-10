@@ -163,6 +163,17 @@ export function monsters(base: Record<string, MobDef>): Record<string, MobDef> {
       // Husk.doHurtTarget: with empty hands its blow brings hunger
       onHit: (m, t) => { if (!m.hand) m.world.giveEffect(t, { id: 'hunger', dur: 140 * Math.trunc(m.world.difficulty()), amp: 0 }); },
       spawnRule: surface,
+      // Husk.finalizeSpawn: one in ten that spawns by itself where a camel husk fits takes an iron spear and rides one, with a parched behind
+      finalize: (m, _biome, _group, reason) => {
+        if (reason !== 'natural' || m.baby) return;
+        const w = m.world, hw = 0.85, box = [m.x - hw, m.y, m.z - hw, m.x + hw, m.y + 2.375, m.z + hw];
+        if (!m.noCollisionAt(box) || !(m.rnd.float() < 0.1)) return;
+        m.hand = 'iron_spear'; m.data.handEnch = undefined;
+        const c = w.spawn('camel_husk', m.x, m.y, m.z, false, 'natural'); if (!c) return;
+        w.ride?.(m, c);
+        const p = w.spawn('parched', m.x, m.y, m.z, false, 'natural'); if (!p) return;
+        p.setRot(m.yRot); w.ride?.(p, c);
+      },
     },
     zombie: { ...zombie, drownsInto: 'drowned' },
     zombie_villager: {

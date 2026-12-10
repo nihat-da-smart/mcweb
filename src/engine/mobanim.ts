@@ -378,6 +378,24 @@ export function keyframes(root: ModelPart, name: string, millis: number, scale =
 /** AnimationState.getTimeInMillis for a state started at a tick (undefined: not running) */
 export const since = (start: number | undefined, age: number): number | null => (start === undefined ? null : Math.trunc((age - start) * 50));
 
+/**
+ * CamelModel.setupAnim (AdultCamelModel, BabyCamelModel, CamelSaddleModel): the head turns no more than 30 degrees and
+ * goes up after a dash, the walk, sitting down, sitting, getting up, the idle twitch and the dash; reins only under a rider
+ */
+export function camel(root: ModelPart, c: AnimCtx) {
+  const m = c.m as any, body = kid(root, 'body'), head = body ? kid(body, 'head') : undefined; if (!head) return;
+  const P = c.m.baby ? 'CamelBabyAnimation.CAMEL_BABY_' : 'CamelAnimation.CAMEL_', cl = (v: number, a: number, b: number) => Math.min(Math.max(v, a), b);
+  let xr = cl(c.headPitch, -25, 45); const cd = Math.max((m.dashCooldown ?? 0) - c.partial, 0);
+  if (cd > 0) xr = cl(xr + (45 * cd) / 55, -25, 70);
+  head.yRot = cl(c.headYaw, -30, 30) * RAD; head.xRot = xr * RAD;
+  // KeyframeAnimation.applyWalk(pos, speed, 2, 2.5)
+  keyframes(root, P + 'WALK', Math.trunc(c.pos * 50 * 2), Math.min(c.speed * 2.5, 1));
+  const a = m.anim ?? {};
+  for (const [k, n] of [['sit', 'SIT'], ['sitPose', 'SIT_POSE'], ['sitUp', 'STANDUP'], ['idle', 'IDLE'], ['dash', 'DASH']] as const) {
+    const t = since(a[k], c.age); if (t !== null) keyframes(root, P + n, t);
+  }
+  const reins = kid(head, 'reins'); if (reins) reins.visible = c.m.isVehicle;
+}
 /** BatModel.setupAnim: a resting bat turns its head; the flying and resting animations */
 export function bat(root: ModelPart, c: AnimCtx) {
   const head = kid(root, 'head');

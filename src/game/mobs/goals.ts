@@ -319,11 +319,14 @@ export class BreedGoal extends Goal {
     if (++this.loveTime >= this.delay(60) && m.distSq(p.x, p.y, p.z) < 9) this.breed(m, p);
   }
   /** BreedGoal.breed: Animal.spawnChildFromBreeding */
-  protected breed(m: Mob, p: Mob) {
-    const child = m.world.spawn(m.def.childType ? m.def.childType(m, p) : m.def.type, m.x, m.y, m.z, true);
-    if (child && m.def.breed) m.def.breed(child, m, p, m.world.biomeAt(Math.floor(m.x), Math.floor(m.y), Math.floor(m.z)));
-    if (child) { m.age = 6000; p.age = 6000; m.inLove = 0; p.inLove = 0; m.world.giveXp(m.rnd.int(7) + 1, m.x, m.y, m.z, true); }
-  }
+  protected breed(m: Mob, p: Mob) { spawnChildFromBreeding(m, p); }
+}
+/** Animal.spawnChildFromBreeding: a young one where the first parent is, both parents rest five minutes, and experience */
+export function spawnChildFromBreeding(m: Mob, p: Mob): Mob | null {
+  const child = m.world.spawn(m.def.childType ? m.def.childType(m, p) : m.def.type, m.x, m.y, m.z, true);
+  if (child && m.def.breed) m.def.breed(child, m, p, m.world.biomeAt(Math.floor(m.x), Math.floor(m.y), Math.floor(m.z)));
+  if (child) { m.age = 6000; p.age = 6000; m.inLove = 0; p.inLove = 0; m.world.giveXp(m.rnd.int(7) + 1, m.x, m.y, m.z, true); }
+  return child;
 }
 
 // ---------------- hostile goals

@@ -146,6 +146,9 @@ export class MobRenderer {
     if (t === 'fox') return [baby ? 'fox_baby#main' : 'fox#main', `fox/fox${m.data.variant === 'snow' ? '_snow' : ''}${m.data.sleeping ? '_sleep' : ''}${baby ? '_baby' : ''}`];
     if (t === 'horse') return [baby ? 'horse_baby#main' : 'horse#main', `horse/horse_${m.data.coat ?? 'white'}${baby ? '_baby' : ''}`];
     if (t === 'donkey' || t === 'mule') return [baby ? t + '_baby#main' : t + '#main', `horse/${t}${baby ? '_baby' : ''}`];
+    // CamelRenderer and CamelHuskRenderer (the husk on the grown camel's model)
+    if (t === 'camel') return [baby ? 'camel_baby#main' : 'camel#main', baby ? 'camel/camel_baby' : 'camel/camel'];
+    if (t === 'camel_husk') return ['camel#main', 'camel/camel_husk'];
     // UndeadHorseRenderer
     if (t === 'zombie_horse' || t === 'skeleton_horse') return [baby ? t + '_baby#main' : t + '#main', `horse/horse_${t === 'zombie_horse' ? 'zombie' : 'skeleton'}${baby ? '_baby' : ''}`];
     if (t === 'wandering_trader') return ['wandering_trader#main', 'wandering_trader/wandering_trader'];
@@ -453,6 +456,11 @@ export class MobRenderer {
       if (eq?.[1] && !m.baby && this.equipLayers) for (const l of this.equipLayers(eq[1].id, 'horse_body')) if (!l.dyeable || l.dye) part('horse_armor#main', 'equipment/horse_body/' + l.texture, l.dyeable ? l.dye! : 0xffffff);
       const kind = m.def.type + '_saddle';
       if (eq?.[0] && !m.baby && this.equipLayers) for (const l of this.equipLayers(eq[0].id, kind)) part(m.def.type + '#saddle', `equipment/${kind}/${l.texture}`, 0xffffff);
+    }
+    // CamelRenderer.createCamelSaddleLayer: the saddle (CAMEL_SADDLE, CAMEL_HUSK_SADDLE) on its own model with the reins
+    if (fam === 'camel' && !m.baby && this.equipLayers) {
+      const eq = m.data.equip as ({ id: string } | null)[] | undefined, kind = m.def.type + '_saddle';
+      if (eq?.[0]) for (const l of this.equipLayers(eq[0].id, kind)) part(m.def.type + '#saddle', `equipment/${kind}/${l.texture}`, 0xffffff);
     }
     // TropicalFishPatternLayer: the pattern in its own colour over the base
     if (m.def.type === 'tropical_fish') { const big = tropicalLarge(m), i = TROPICAL_PATTERNS.findIndex((q) => q[0] === m.data.pattern); part(big ? 'tropical_fish_large#pattern' : 'tropical_fish_small#pattern', `fish/tropical_${big ? 'b' : 'a'}_pattern_${(i < 0 ? 0 : TROPICAL_PATTERNS[i][2]) + 1}`, DYE[m.data.patternColor] ?? 0xffffff); }

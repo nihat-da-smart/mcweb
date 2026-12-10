@@ -59,8 +59,14 @@ function trackerBlock(t: Tracker): number[] { const e = t.e; return e ? [Math.fl
 /** the activities whose memory is erased when the brain leaves them (ActivityData.create with a memory) */
 const ACTIVITY_MEMORY: Record<string, string> = { admire: 'admiring_item', fight: 'attack_target', avoid: 'avoid_target', celebrate: 'celebrate_location' };
 
-/** a mob with a brain: its sensors once a second, then its behaviours, steering the navigation and the look control through its walk and look targets */
-abstract class BrainMob extends Mob {
+/** the constructor of a kind of mob (abstract classes too), for Brained */
+type MobCtor = abstract new (...args: any[]) => Mob;
+/**
+ * a mob with a brain: its sensors once a second, then its behaviours, steering the navigation and the look control through
+ * its walk and look targets. A mixin, so that a kind of horse can have one too (camels)
+ */
+export function Brained<B extends MobCtor>(Base: B) {
+abstract class BrainMob extends Base {
   readonly mem = new Memories(() => this.world.gameTime());
   activity = 'idle';
   /** NEAREST_LIVING_ENTITIES and NEAREST_VISIBLE_LIVING_ENTITIES, nearest first (the player is one of them) */
@@ -69,7 +75,7 @@ abstract class BrainMob extends Mob {
   // LookAtTargetSink and MoveToTargetSink (the tick they end, -1 when they do not run), and the RunOne gates that do nothing for a while
   private lookEnd = -1; private walkEnd = -1; private walkLast: number[] | null = null; private walkCooldown = 0; private walkPath: Path | null = null;
   private gates = new Map<string, number>();
-  constructor(w: MobWorld, def: MobDef) { super(w, def); this.sensorIn = this.rnd.int(20); }
+  constructor(...args: any[]) { super(...args); this.sensorIn = this.rnd.int(20); }
   /** LivingEntity.getVisibilityPercent: a sneaking player is seen at four fifths of the distance */
   private visibility(t: Target): number { return t.isPlayer && t.sneaking ? 0.8 : 1; }
   /** TargetingConditions.test for the follow range: never less than two blocks */
@@ -181,7 +187,7 @@ abstract class BrainMob extends Mob {
     return true;
   }
   /** InteractWith: up to one of a kind it sees within a distance, to stop that close */
-  protected interactWith(kind: string, dist: number, speed: number, close: number): boolean {
+  protected interactWithKind(kind: string, dist: number, speed: number, close: number): boolean {
     if (this.mem.has('walk_target') || !this.visible.some((o) => typeOf(o) === kind)) return false;
     const t = this.visible.find((o) => typeOf(o) === kind && this.distSq(o.x, o.y, o.z) <= dist * dist);
     if (t) { this.mem.set('interaction_target', t); this.setLook(trackEntity(t, true)); this.setWalk(trackEntity(t, false), speed, close); }
@@ -313,6 +319,12 @@ abstract class BrainMob extends Mob {
     }
   }
 }
+return BrainMob;
+}
+/** the brain mobs that are no horses (piglins, hoglins, goats, frogs...) */
+export abstract class BrainMob extends Brained(Mob) {}
+export { trackEntity, trackBlock, trackerPos };
+export type { Tracker, WalkTarget };
 
 // ---------------- hoglins and zoglins
 /** HoglinBase.hurtAndThrowTarget: a grown one strikes for half its damage plus up to the rest at random, and tosses what it hit */
@@ -747,7 +759,7 @@ export class Piglin extends BrainMob {
     this.startAttacking(this.findTarget());
     const look = (k: string) => () => this.lookAtNearest((o) => typeOf(o) === k, 8);
     this.runOne('look', [[1, look('player')], [1, look('piglin')], [1, look('piglin_brute')], [1, () => this.lookAtNearest(() => true, 8)], [1, [30, 60]]]);
-    this.runOne('move', [[2, () => this.stroll(f(0.6))], [2, () => this.interactWith('piglin', 8, f(0.6), 2)], [2, () => this.interactWith('piglin_brute', 8, f(0.6), 2)],
+    this.runOne('move', [[2, () => this.stroll(f(0.6))], [2, () => this.interactWithKind('piglin', 8, f(0.6), 2)], [2, () => this.interactWithKind('piglin_brute', 8, f(0.6), 2)],
       [2, () => this.strollToHome(f(0.6), 2, 100)], [2, () => this.strollAroundHome(f(0.6), 5)], [1, [30, 60]]]);
     this.setLookAndInteract();
     void M;
@@ -858,7 +870,7 @@ export class Piglin extends BrainMob {
   }
   /** createIdleMovementBehaviors: a stroll, to another piglin, to what it looks at (unless a player shows it gold), or nothing */
   private idleMove() {
-    this.runOne('move', [[2, () => this.stroll(f(0.6))], [2, () => this.interactWith('piglin', 8, f(0.6), 2)],
+    this.runOne('move', [[2, () => this.stroll(f(0.6))], [2, () => this.interactWithKind('piglin', 8, f(0.6), 2)],
       [2, () => !this.mem.has('nearest_player_holding_wanted_item') && this.walkToLook(f(0.6), 3)], [1, [30, 60]]]);
   }
   /** the FIGHT activity of a piglin (and the shorter one of a brute) */
