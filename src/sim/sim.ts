@@ -345,8 +345,15 @@ export class Sim {
   // ---------------- falling blocks (FallingBlock.tick, FallingBlockEntity)
   /** FallingBlock.isFree */
   private isFree(s: number): boolean { const fl = this.info.flags[s]; return (fl & (F.AIR | F.LIQUID | F.REPLACEABLE)) !== 0 || this.rules.tag('fire')[s] === 1; }
-  private startFalling(s: number, x: number, y: number, z: number) {
-    if (!this.isFree(this.get(x, y - 1, z)) || y < MIN_Y) return;
+  /** CoralBlock.scanForWater and BaseCoralPlantTypeBlock.scanForWater: water on some side (a plant or fan in water holds its own) */
+  coralWet(s: number, x: number, y: number, z: number, plant: boolean): boolean {
+    if (plant && this.blocks.get(s, 'waterlogged') === 'true') return true;
+    for (let d = 0; d < 6; d++) if ((this.fluid(x + DX[d], y + DY[d], z + DZ[d]) & 3) === WATER) return true;
+    return false;
+  }
+  /** `force`: FallingBlockEntity.fall itself, whatever is below (a scaffold that lost its hold) */
+  private startFalling(s: number, x: number, y: number, z: number, force = false) {
+    if ((!force && !this.isFree(this.get(x, y - 1, z))) || y < MIN_Y) return;
     const b = this.blocks, state = b.hasProp(s, 'waterlogged') ? b.with(s, 'waterlogged', 'false') : s;
     this.setBlock(x, y, z, this.legacyBlock(this.fl[s]), 3);
     this.entities.push({ x: x + 0.5, y, z: z + 0.5, ox: x + 0.5, oy: y, oz: z + 0.5, vx: 0, vy: 0, vz: 0, state, time: 0, onGround: false, dead: false });
@@ -797,6 +804,15 @@ export class Sim {
   private buildBehaviours() {
     const b = this.blocks, info = this.info, sb = this.sb;
     const surviveOrBreak: TickFn = (s, x, y, z) => { if (!this.rules.canSurvive(s, x, y, z, this)) this.destroyBlock(x, y, z, true); };
+    // BaseCoralPlantTypeBlock.tryScheduleDieTick and the plants' and fans' tick: dead, dry, turned as it was
+    const coralDies = {
+      onPlace: (s: number, x: number, y: number, z: number) => { if (!this.coralWet(s, x, y, z, true)) this.scheduleBlockTick(x, y, z, sb[s], 60 + this.random.nextIntB(40)); },
+      tick: (s: number, x: number, y: number, z: number) => {
+        if (this.coralWet(s, x, y, z, true)) return;
+        let d = b.with(b.id('dead_' + b.name(s)), 'waterlogged', 'false'); if (b.hasProp(s, 'facing')) d = b.with(d, 'facing', b.get(s, 'facing')!);
+        this.setBlock(x, y, z, d, 2);
+      },
+    };
     const toDirt: TickFn = (_s, x, y, z) => { this.setBlock(x, y, z, b.id('dirt'), 3); };
     const r = this.random, on = (s: number, p: string) => b.get(s, p) === 'true', extra = (s: number) => info.extras[b.names[sb[s]]] ?? {};
     const pickBerries = (sound: string, lo: number, span: number): UseFn => (s, x, y, z) => {
@@ -829,9 +845,6 @@ export class Sim {
       } },
       // ChestBlock.isChestBlockedAt: a solid block on top keeps the lid shut
       ChestBlock: { use: (s, x, y, z) => { if (!(info.flags[this.get(x, y + 1, z)] & F.CONDUCTOR)) this.event(EV_MENU, x, y, z, s); return 1; } },
-      CakeBlock: {
-        use: (s, x, y, z) => { const bites = +b.get(s, 'bites')!; if (bites < 6) this.setBlock(x, y, z, b.with(s, 'bites', String(bites + 1)), 3); else this.setBlock(x, y, z, 0, 3); return 1; },
-      },
       SweetBerryBushBlock: {
         use: (s, x, y, z) => {
           if (+b.get(s, 'age')! <= 1) return 0;
@@ -852,6 +865,21 @@ export class Sim {
       },
       BubbleColumnBlock: { tick: (s, x, y, z) => this.updateColumn(x, y, z, s, this.get(x, y - 1, z)) },
       FallingBlock: { onPlace: (s, x, y, z) => this.scheduleBlockTick(x, y, z, sb[s], 2), tick: (s, x, y, z) => this.startFalling(s, x, y, z) },
+      // CoralBlock, CoralPlantBlock, CoralFanBlock and CoralWallFanBlock: out of water (the plants and fans hold their own) a coral
+      // dies three to five seconds after it was put there or something beside it changed (updateShape asks for the tick)
+      CoralBlock: { tick: (s, x, y, z) => { if (!this.coralWet(s, x, y, z, false)) this.setBlock(x, y, z, b.id('dead_' + b.name(s)), 2); } },
+      CoralPlantBlock: coralDies, CoralFanBlock: coralDies, CoralWallFanBlock: coralDies,
+      // ScaffoldingBlock.onPlace and tick (updateShape asks for the tick too): a tick later the distance is worked out again;
+      // at seven a scaffold that was already that far falls (FallingBlockEntity.fall), one that just got there breaks
+      ScaffoldingBlock: {
+        onPlace: (s, x, y, z) => this.scheduleBlockTick(x, y, z, sb[s], 1),
+        tick: (s, x, y, z) => {
+          const dist = this.rules.scaffoldDistance(x, y, z, this);
+          const ns = b.with(b.with(s, 'distance', String(dist)), 'bottom', String(dist > 0 && b.name(this.get(x, y - 1, z)) !== 'scaffolding'));
+          if (dist === 7) { if (b.get(s, 'distance') === '7') this.startFalling(ns, x, y, z, true); else this.destroyBlock(x, y, z, true); }
+          else if (ns !== s) this.setBlock(x, y, z, ns, 3);
+        },
+      },
       LeavesBlock: {
         tick: (s, x, y, z) => {
           // LeavesBlock.updateDistance

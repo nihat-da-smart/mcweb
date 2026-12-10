@@ -352,7 +352,7 @@ export class Hud {
     if (game.overlayTime > 0 && game.overlayText) {
       const t = game.overlayTime - _partial, alpha = Math.min(255, Math.trunc((t * 255) / 20));
       // animateOverlayMessageColor: Mth.hsvToArgb(t / 50, 0.7, 0.6)
-      if (alpha > 8) g.centered(game.overlayText, w / 2, h - 68 - 4, game.overlayAnimated ? hsv((t / 50) % 1, 0.7, 0.6) : 0xffffff, true, alpha / 255);
+      if (alpha > 8) g.centered(game.overlayText, w / 2, h - 68 - 4, game.overlayAnimated ? hsv((t / 50) % 1, 0.7, 0.6) : game.overlayColor, true, alpha / 255);
     }
     // the chat (the chat screen draws it itself while it is open)
     if (!game.chatHud.focused) game.chatHud.render(g);

@@ -365,6 +365,18 @@ Ported from the game code and data, checked with small test worlds and by eye:
   turning with the game's sensitivity curve and the cinematic camera, the wheel with scroll sensitivity
 - attack and use key timing (one block every six ticks while breaking in creative, every four while placing),
   both hands (the off hand is used when the main hand has nothing to do)
+- placing blocks as the game decides it (BlockPlaceContext and canBeReplaced): one more pink petal, wildflower, leaf
+  litter, sea pickle, candle or turtle egg into a block that has room for it (not while sneaking), from above or from
+  the block beside it; snow layer on snow layer; the missing half of a slab; a free face of glow lichen, sculk vein,
+  resin clump or a vine along the way you look; replaceable plants give way to other blocks but not to their own
+  item; nothing is used up when a block would stay as it was. Scaffolding on scaffolding goes up the column, out
+  along the top or (sneaking) out of the side, and a scaffold too far from a hold falls or breaks. Signs, banners,
+  heads, torches, ladders, buttons, lanterns, bells, cocoa and the rest turn the way the clicked face and your look
+  say. Bamboo starts as a shoot, pointed dripstone points away from where you look and merges with a tip from the
+  other side, kelp and vines grow from a random age and turn the old tip to stem, concrete powder sets beside
+  water, coral away from water dies a few seconds later. "The height limit for building is 319" at the top
+- cakes: a candle on a whole cake, slices that feed you (only when hungry), a candle blown out, the candle back when
+  a candle cake is bitten. Lit candles flicker with flames and smoke
 - the four game modes: survival, creative, adventure (no breaking or placing) and spectator (flies through
   blocks, opens containers to look), with the game mode switcher and "Allow Commands" per world
 - the chat with its history, scrolling and fading lines, and commands with the game's syntax, feedback and
@@ -653,7 +665,7 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 - crafters, sculk sensors, command block and spawner minecarts, the experimental minecart
   movement. Dispensers do not shoot fire charges or place boats yet (those items drop out instead)
 - the cartography table, maps. Pointed dripstone does not drip, grow or fall. Armour stands, maps in item frames
-- decorated pot contents
+- decorated pot contents, flower pots, campfire cooking, chiseled bookshelves, lecterns and books, shelves
 - command suggestions while typing, the menu of a spectator, advancements, statistics, the other option
   screens (sounds, language, resource packs and so on)
 - multiplayer

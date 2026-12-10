@@ -254,13 +254,14 @@ abstract class BrainMob extends Base {
     this.mem.set('attack_target', t); this.mem.erase('cant_reach_walk_target_since');
     return true;
   }
-  /** SetEntityLookTargetSometimes: once in a while the nearest thing it sees within eight blocks */
+  /** SetEntityLookTargetSometimes: once in a while the nearest thing it sees within so many blocks (eight unless told) */
   private lookSometimesIn = 0;
-  protected lookSometimes(lo: number, hi: number) {
+  protected lookSometimes(lo: number, hi: number, dist = 8) {
     if (this.mem.has('look_target')) return;
-    const t = this.visible.find((o) => this.distSq(o.x, o.y, o.z) <= 64); if (!t) return;
-    if (this.lookSometimesIn > 0) { this.lookSometimesIn--; return; }
-    this.lookSometimesIn = uniform(this, lo, hi);
+    const t = this.visible.find((o) => this.distSq(o.x, o.y, o.z) <= dist * dist); if (!t) return;
+    // (Ticker.tickDownAndCheck)
+    if (this.lookSometimesIn === 0) { this.lookSometimesIn = uniform(this, lo, hi) - 1; return; }
+    if (--this.lookSometimesIn !== 0) return;
     this.setLook(trackEntity(t, true));
   }
   // ---------------- the animal behaviours the brains of animals share
@@ -668,9 +669,9 @@ export class Piglin extends BrainMob {
     this.swingTime = 0;
     for (const s of list) {
       if (s.count <= 0) continue;
-      // BehaviorUtils.throwItem: at three tenths of a block a tick
+      // BehaviorUtils.throwItem: from under the eyes, at three tenths of a block a tick along the line from its feet
       const y0 = this.eyeY - f(0.3);
-      let dx = at[0] - this.x, dy = at[1] + 1 - y0, dz = at[2] - this.z; const l = Math.hypot(dx, dy, dz) || 1;
+      let dx = at[0] - this.x, dy = at[1] + 1 - this.y, dz = at[2] - this.z; const l = Math.hypot(dx, dy, dz) || 1;
       dx = (dx / l) * f(0.3); dy = (dy / l) * f(0.3); dz = (dz / l) * f(0.3);
       h.throwItem(this.x, y0, this.z, s, dx, dy, dz);
     }

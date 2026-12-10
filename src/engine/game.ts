@@ -1,7 +1,7 @@
 // Game bootstrap and main loop: assets, world lifecycle, player, input, interaction, rendering.
 import { potionColor, potionEffects, POTIONS } from '../game/effects';
 import { Blocks } from '../shared/blocks';
-import { StateInfo, F, DIRS } from '../shared/stateinfo';
+import { StateInfo, F, DIRS, OPP } from '../shared/stateinfo';
 import { AssetsJson, StateModels } from '../shared/models';
 import { Renderer, Frame } from './renderer';
 import { World, MIN_Y, HEIGHT } from './world';
@@ -53,7 +53,7 @@ import { ChestMenu, FurnaceMenu, DispenserMenu, HopperMenu, BrewingStandMenu, Sh
 import type { Screen } from '../ui/ui';
 import { ModelSet, CULL, OV_WHITE, EntityBatches } from './geom';
 import { SpecialBlocks, DYE, type BannerTex } from './special';
-import { Ambient } from '../game/ambient';
+import { Ambient, candleWicks } from '../game/ambient';
 import { Ambience } from '../game/ambience';
 import type { Music } from './sound';
 import { Sleep } from '../game/sleep';
@@ -205,7 +205,8 @@ export class Game {
   overlayText = ''; overlayTime = 0;
   /** Gui.setOverlayMessage; `animate`: the colours of the rainbow run through it (the title of a record) */
   overlayAnimated = false;
-  overlayMessage(text: string, animate = false) { this.overlayText = text; this.overlayTime = 60; this.overlayAnimated = animate; }
+  overlayMessage(text: string, animate = false, color = 0xffffff) { this.overlayText = text; this.overlayTime = 60; this.overlayAnimated = animate; this.overlayColor = color; }
+  overlayColor = 0xffffff;
   /**
    * Level events 1010 and 1011 (LevelEventHandler.playJukeboxSong and stopJukeboxSong): the jukebox at a position starts a
    * song, or falls silent when `song` is null.
@@ -609,6 +610,11 @@ export class Game {
 
   // ---------------- interaction
   /** BlockGetter.clip against outline shapes */
+  /** the block is scaffolding or light and the player holds the same in the main hand */
+  private holdsOwnOutline(s: number): boolean {
+    const n = this.blocks.name(s); if (n !== 'scaffolding' && n !== 'light') return false;
+    return this.survival?.inv.items[this.survival.inv.selected]?.id === n;
+  }
   clip(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, reach: number, sources = false, visual = false): Hit | null {
     const w = this.world, info = this.info;
     let x = Math.floor(ox), y = Math.floor(oy), z = Math.floor(oz);
@@ -619,7 +625,11 @@ export class Game {
       const s = w.getState(x, y, z);
       if (s !== 0) {
         // the camera collides with what the player collides with, except glass (ClipContext.Block.VISUAL)
-        const sh = visual ? (info.isA(this.blocks.name(s), 'TransparentBlock') ? 0 : info.collision[s]) : info.outline[s], src = sources && (info.fluid[s] & 4) !== 0;
+        let sh = visual ? (info.isA(this.blocks.name(s), 'TransparentBlock') ? 0 : info.collision[s]) : info.outline[s];
+        const src = sources && (info.fluid[s] & 4) !== 0;
+        // ScaffoldingBlock.getShape and LightBlock.getShape: to a player with one of them in the main hand, a whole block
+        // (EntityCollisionContext.isHoldingItem)
+        if (!visual && this.holdsOwnOutline(s)) sh = 1;
         if (sh !== 0 || src) {
           // ClipContext.Fluid.SOURCE_ONLY (buckets): a source block counts with the box of its surface
           let a = info.shapes[sh];
@@ -1117,32 +1127,33 @@ export class Game {
     const item = this.assets.items?.[st.id]; if (!item) return false;
     const block = item.block;
     if (!block) return false;
-    const info = this.info, w = this.world, b = this.blocks, d = DIRS[h.face];
-    // BlockPlaceContext: place into the clicked block when it is replaceable (or a slab that can be doubled), else next to it
-    let replace = (info.flags[h.state] & F.REPLACEABLE) !== 0;
-    if (!replace && b.name(h.state) === block && info.isA(block, 'SlabBlock') && b.get(h.state, 'type') !== 'double') {
-      const top = b.get(h.state, 'type') === 'top', above = h.py - h.y > 0.5;
-      replace = top ? h.face === 0 || (!above && h.face >= 2) : h.face === 1 || (above && h.face >= 2);
+    const info = this.info, w = this.world, b = this.blocks, d = DIRS[h.face], sneaking = this.input.shift;
+    // BlockPlaceContext: into the clicked block when that may be replaced by this one (BlockState.canBeReplaced: a replaceable
+    // block by anything but its own item, one more of a sea pickle, candle, egg, petal or leaf litter, the missing half of a
+    // slab, another layer of snow, a free face of a vine or lichen), else into the block beside the clicked face when that
+    // may be (canPlace)
+    const rc = { face: h.face, hitY: h.py - h.y, sneaking };
+    let replaceClicked = this.placement.canBeReplaced(h.state, block, rc, true), face = h.face, hx = h.px, hy = h.py, hz = h.pz;
+    let px = replaceClicked ? h.x : h.x + d[0], py = replaceClicked ? h.y : h.y + d[1], pz = replaceClicked ? h.z : h.z + d[2];
+    if (!replaceClicked && !this.placement.canBeReplaced(w.getState(px, py, pz), block, rc, false)) return false;
+    // ScaffoldingBlockItem.updatePlacementContext: scaffolding on scaffolding goes where the column leads (BlockPlaceContext.at
+    // that spot, facing the way it went); anywhere else it needs a hold within reach
+    if (block === 'scaffolding') {
+      const to = this.scaffoldSpot(px, py, pz, h, rc);
+      if (!to) return false;
+      if (to.dir >= 0) { const e = DIRS[to.dir]; [px, py, pz] = to.pos; face = to.dir; hx = px + 0.5 + e[0] * 0.5; hy = py + 0.5 + e[1] * 0.5; hz = pz + 0.5 + e[2] * 0.5; replaceClicked = true; }
     }
-    if (!replace && b.name(h.state) === block && (info.isA(block, 'SnowLayerBlock') || info.isA(block, 'MultifaceBlock') || info.isA(block, 'VineBlock'))) replace = h.face === 1 || !info.isA(block, 'SnowLayerBlock');
-    // TurtleEggBlock, SeaPickleBlock and CandleBlock.canBeReplaced: one more into a block of the same with room for it, unless sneaking
-    const stackProp = block === 'turtle_egg' ? 'eggs' : block === 'sea_pickle' ? 'pickles' : info.isA(block, 'CandleBlock') ? 'candles' : null;
-    if (!replace && stackProp && !this.input.shift && b.name(h.state) === block && +(b.get(h.state, stackProp) ?? 4) < 4) replace = true;
-    const px = replace ? h.x : h.x + d[0], py = replace ? h.y : h.y + d[1], pz = replace ? h.z : h.z + d[2];
     if (py < MIN_Y || py >= MIN_Y + HEIGHT) return false;
     const cur = w.getState(px, py, pz);
-    if (!replace) {
-      const same = b.name(cur) === block && info.isA(block, 'SlabBlock') && b.get(cur, 'type') !== 'double';
-      if (!(cur === 0 || info.flags[cur] & F.REPLACEABLE || same)) return false;
-    }
-    const ctx: PlaceCtx = { x: px, y: py, z: pz, face: h.face, hx: h.px, hy: h.py, hz: h.pz, yaw: this.player.yaw, pitch: this.player.pitch, sneaking: this.input.shift };
+    const ctx: PlaceCtx = { x: px, y: py, z: pz, face, hx, hy, hz, yaw: this.player.yaw, pitch: this.player.pitch, sneaking, replaceClicked };
     const extra: { x: number; y: number; z: number; state: number }[] = [];
     let state = this.placement.stateFor(block, ctx, extra);
     if (state < 0) return false;
-    // getStateForPlacement of those: the block there with one more
-    if (stackProp && b.name(cur) === block) state = b.with(cur, stackProp, String(Math.min(4, +(b.get(cur, stackProp) ?? 1) + 1)));
     // BlockItem.updateBlockStateFromTag: the block_state the item carries (a hive's honey)
     if (st.blockState) for (const [k, v] of Object.entries(st.blockState)) if (b.get(state, k) !== undefined) state = b.with(state, k, String(v));
+    // BlockItem.placeBlock: Level.setBlock changes nothing when the block would stay as it is, and then nothing is placed (a
+    // vine with no side left to grow onto)
+    if (state === cur) return false;
     // entity collision check (the player must not be inside the new collision shape)
     const all = [{ x: px, y: py, z: pz, state }, ...extra];
     for (const p of all) { const sh = info.shapes[info.collision[p.state]]; for (let k = 0; k < sh.length; k += 6) if (this.player.intersects([p.x + sh[k], p.y + sh[k + 1], p.z + sh[k + 2], p.x + sh[k + 3], p.y + sh[k + 4], p.z + sh[k + 5]])) return false; }
@@ -1160,6 +1171,8 @@ export class Game {
     all.forEach((p, i) => this.sim.setBlock(p.x, p.y, p.z, p.state, i === 0 ? 11 : 3));
     this.sim.redstone.placed(state, px, py, pz);
     this.sim.pistons.placed(state, px, py, pz);
+    // CoralBlock.getStateForPlacement: a coral block put down away from water dies three to five seconds later
+    if (info.isA(b.name(state), 'CoralBlock') && !this.sim.coralWet(state, px, py, pz, false)) this.sim.blockTick(px, py, pz, 60 + Math.floor(Math.random() * 40));
     this.playBlockSound(state, 4, px, py, pz);
     // BlockItem.updateCustomBlockEntityTag: what the item carries goes into the block entity (a shulker box's contents, the
     // name a container was given in an anvil)
@@ -1182,6 +1195,28 @@ export class Game {
     const placedName = this.blocks.name(state);
     if (placedName === 'wither_skeleton_skull' || placedName === 'wither_skeleton_wall_skull') this.mobs.witherSkullPlaced(px, py, pz);
     return true;
+  }
+  /**
+   * ScaffoldingBlockItem.updatePlacementContext: scaffolding clicked with scaffolding goes up its column (from its top, along
+   * the way the player faces; sneaking, straight out of the clicked face) into the first spot past the scaffolds that takes it,
+   * no more than seven sideways. The spot and the way it went (-1: the spot as it was), or null.
+   */
+  private scaffoldSpot(px: number, py: number, pz: number, h: Hit, rc: { face: number; hitY: number; sneaking: boolean }): { pos: number[]; dir: number } | null {
+    const w = this.world, b = this.blocks;
+    if (b.name(w.getState(px, py, pz)) !== 'scaffolding') return this.placement.scaffoldDistance(px, py, pz) === 7 ? null : { pos: [px, py, pz], dir: -1 };
+    // (BlockHitResult.isInside: the eyes are in the clicked block, so the face is the far one)
+    const p = this.player, ey = p.y + p.eyeHeight, inside = Math.floor(p.x) === h.x && Math.floor(ey) === h.y && Math.floor(p.z) === h.z;
+    const dir = rc.sneaking ? (inside ? OPP[h.face] : h.face) : h.face === 1 ? [3, 4, 2, 5][Math.floor(p.yaw / 90 + 0.5) & 3] : 1;
+    const d = DIRS[dir], top = MIN_Y + HEIGHT - 1;
+    let x = px + d[0], y = py + d[1], z = pz + d[2];
+    for (let count = 0; count < 7;) {
+      if (y < MIN_Y || y > top) { if (y > top) this.overlayMessage(this.uiAssets.tr('build.tooHigh', String(top)), false, 0xff5555); break; }
+      const s = w.getState(x, y, z);
+      if (b.name(s) !== 'scaffolding') return this.placement.canBeReplaced(s, 'scaffolding', rc, true) ? { pos: [x, y, z], dir } : null;
+      x += d[0]; y += d[1]; z += d[2];
+      if (dir >= 2) count++;
+    }
+    return null;
   }
   /** Entity.applyEffectsFromBlocks: every block cell the player's box reaches into hears about it (pressure plates) */
   private touchBlocks() { const b = this.player.box(); this.touchBox(b); this.portals.touch(b); }
@@ -1341,6 +1376,46 @@ export class Game {
    * JukeboxBlock.useItemOn and useWithoutItem: a disc in the hand goes into an empty jukebox; a jukebox with a disc gives
    * it back (to the main hand's click only, as for every use without an item).
    */
+  /**
+   * CakeBlock.useItemOn: a candle on a cake not yet bitten makes a candle cake. CandleCakeBlock.useItemOn: flint and steel and
+   * fire charges light it (ItemStack.useOn), an empty hand on its top half blows a lit candle out. Then useWithoutItem (the
+   * main hand only): CakeBlock.eat, a slice for two hunger points while the player can eat (a candle cake becomes a cake with
+   * a slice gone, and the candle drops).
+   */
+  private useCake(h: Hit, held: ItemStack | null, hand: number): number {
+    const b = this.blocks, name = b.name(h.state), sv = this.survival, candleCake = this.info.isA(name, 'CandleCakeBlock'), at: [number, number, number] = [h.x + 0.5, h.y + 0.5, h.z + 0.5];
+    if (name !== 'cake' && !candleCake) return 0;
+    if (!candleCake) {
+      if (held && sv.items.inTag(held.id, 'candles') && b.get(h.state, 'bites') === '0' && this.info.isA(this.assets.items?.[held.id]?.block ?? '', 'CandleBlock')) {
+        const cake = held.id === 'candle' ? 'candle_cake' : held.id + '_cake';
+        if (!b.has(cake)) return 0;
+        if (!sv.creative) sv.consumeHeld();
+        this.sounds.play('block.cake.add_candle', 1, 1, at);
+        this.sim.setBlock(h.x, h.y, h.z, b.id(cake), 3);
+        return 1;
+      }
+    } else {
+      if (held && (held.id === 'flint_and_steel' || held.id === 'fire_charge')) return 0;
+      if (h.py - h.y > 0.5 && !held && b.get(h.state, 'lit') === 'true') {
+        this.sim.setBlock(h.x, h.y, h.z, b.with(h.state, 'lit', 'false'), 11); this.candleSmoke(h.x, h.y, h.z, h.state);
+        this.sounds.play('block.candle.extinguish', 1, 1, at);
+        return 1;
+      }
+    }
+    // (InteractionResult.TRY_WITH_EMPTY_HAND: useWithoutItem is asked for the main hand only)
+    if (hand !== 0 || !(sv.invulnerable || sv.food < 20)) return 0;
+    sv.eat(2, Math.fround(2 * Math.fround(0.1) * 2));
+    const cake = candleCake ? b.id('cake') : h.state, bites = +b.get(cake, 'bites')!;
+    if (bites < 6) this.sim.setBlock(h.x, h.y, h.z, b.with(cake, 'bites', String(bites + 1)), 3);
+    else this.sim.setBlock(h.x, h.y, h.z, this.sim.legacyBlock(this.info.fluid[h.state]), 3);
+    // (Block.dropResources of the candle cake: its candle)
+    if (candleCake) this.sim.dropResources(h.state, h.x, h.y, h.z);
+    return 1;
+  }
+  /** the smoke of a candle (or candle cake) that was blown out, one wisp from each wick */
+  private candleSmoke(x: number, y: number, z: number, state: number) {
+    for (const o of candleWicks(this.blocks.name(state), this.blocks.get(state, 'candles'))) this.effects.spawn('smoke', x + o[0], y + o[1], z + o[2], 0, Math.fround(0.1), 0);
+  }
   private useJukebox(x: number, y: number, z: number, state: number, hand: number): number {
     const sv = this.survival, bes = sv.blockEntities, e = bes.ensure(x, y, z); if (!e) return 0;
     if (this.blocks.get(state, 'has_record') === 'true') { if (hand !== 0) return 0; bes.jukeboxPop(e); return 1; }
@@ -1385,13 +1460,21 @@ export class Game {
       if (result === 0 && !sneaking) result = this.signs.use(h, held, hand);
       // RespawnAnchorBlock.useItemOn and useWithoutItem
       if (result === 0 && !sneaking && this.blocks.name(h.state) === 'respawn_anchor') result = this.sleep.useAnchor(h.x, h.y, h.z, h.state, held, hand);
+      // CakeBlock and CandleCakeBlock.useItemOn and useWithoutItem: a candle onto a whole cake, a slice eaten, a candle blown out
+      if (result === 0 && !sneaking) result = this.useCake(h, held, hand);
+      const litCandle = this.info.isA(this.blocks.name(h.state), 'CandleBlock') && this.blocks.get(h.state, 'lit') === 'true';
       if (result === 0 && !sneaking) result = this.sim.useBlock(h.x, h.y, h.z, { facing: horizontalFacing(this.player.yaw), emptyHand: !held, face: h.face, hitY: h.py - h.y, offhand: hand === 1, holdsBlock: !!held && !!this.assets.items?.[held.id]?.block });
+      // AbstractCandleBlock.extinguish: a wisp of smoke off every wick
+      if (result === 1 && litCandle && this.blocks.get(this.world.getState(h.x, h.y, h.z), 'lit') === 'false') this.candleSmoke(h.x, h.y, h.z, h.state);
       // ItemStack.useOn: tools that change the block, bone meal, then block items (not for those who may not build, nor with
       // an item that is cooling down)
       const usable = !!held && sv.mayBuild && !sv.isOnCooldown(held.id);
       if (result === 0 && usable && held && this.sim.rails.shape[h.state] >= 0) result = this.carts.place(held.id, h.x, h.y, h.z, h.state);
       if (result === 0 && usable) result = this.itemUse.useOn(h);
       if (result === 0 && usable && this.useItem(h)) result = 1;
+      // ServerGamePacketListenerImpl.handleUseItemOn: a block (or bucket) that found no room on top of the highest layer says why
+      const top = MIN_Y + HEIGHT - 1;
+      if (result === 0 && h.face === 1 && h.y >= top && held && !sv.isOnCooldown(held.id) && (!!this.assets.items?.[held.id]?.block || held.id.endsWith('bucket'))) this.overlayMessage(this.uiAssets.tr('build.tooHigh', String(top)), false, 0xff5555);
       if (result === 1) {
         swing();
         // the item is shown anew when its count changed (and always for creative players, whose items do not run out)

@@ -174,12 +174,7 @@ export class Rules {
         // wall attachments hang from the block the bell faces
         const d = DIR[b.get(s, 'facing')!]; return sturdy(L.get(x + DX[d], y, z + DZ[d]), OPP[d]);
       },
-      ScaffoldingBlock: (s, x, y, z, L) => {
-        const below = L.get(x, y - 1, z); let dist = 7;
-        if (b.names[sb[below]] === 'scaffolding') dist = +b.get(below, 'distance')!; else if (sturdy(below, 1)) return true;
-        for (const d of HORIZ) { const n = L.get(x + DX[d], y, z + DZ[d]); if (b.names[sb[n]] === 'scaffolding') { dist = Math.min(dist, +b.get(n, 'distance')! + 1); if (dist === 1) break; } }
-        return dist < 7;
-      },
+      ScaffoldingBlock: (s, x, y, z, L) => this.scaffoldDistance(x, y, z, L) < 7,
       CakeBlock: (s, x, y, z, L) => (info_.flags[L.get(x, y - 1, z)] & F.SOLID) !== 0,
       FarmlandBlock: (s, x, y, z, L) => { const a = L.get(x, y + 1, z); return (info_.flags[a] & F.SOLID) === 0 || info_.isA(b.names[sb[a]], 'FenceGateBlock'); },
       PathBlock: (s, x, y, z, L) => { const a = L.get(x, y + 1, z); return (info_.flags[a] & F.SOLID) === 0 || info_.isA(b.names[sb[a]], 'FenceGateBlock'); },
@@ -239,6 +234,21 @@ export class Rules {
     }
     this.faceCache.set(key, r);
     return r;
+  }
+  /**
+   * ScaffoldingBlock.getDistance: 0 over a sturdy top, else the distance of the scaffold below, or one more than the nearest
+   * scaffold beside it (7: nothing holds it)
+   */
+  scaffoldDistance(x: number, y: number, z: number, L: Reader): number {
+    const b = this.blocks, below = L.get(x, y - 1, z), isScaffold = (n: number) => b.names[b.stateBlock[n]] === 'scaffolding';
+    let dist = 7;
+    if (isScaffold(below)) dist = +b.get(below, 'distance')!;
+    else if (((this.info.sturdy[below] >> 1) & 1) === 1) return 0;
+    for (const [dx, dz] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+      const n = L.get(x + dx, y, z + dz);
+      if (isScaffold(n)) { dist = Math.min(dist, +b.get(n, 'distance')! + 1); if (dist === 1) break; }
+    }
+    return dist;
   }
   /** MultifaceBlock.canAttachTo: the neighbour in direction dir offers a full face towards us */
   multifaceAttach(neighbor: number, dir: number): boolean {

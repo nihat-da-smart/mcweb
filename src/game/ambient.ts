@@ -4,7 +4,14 @@ import type { Game } from '../engine/game';
 import { F } from '../shared/stateinfo';
 
 const NONE = 0, TORCH = 1, WALL_TORCH = 2, REDSTONE_TORCH = 3, REDSTONE_WALL_TORCH = 4, FURNACE = 5, SMOKER = 6, BLAST_FURNACE = 7, FIRE = 8, CAMPFIRE = 9, LAVA = 10, LEAVES = 11, ROD = 12, PORTAL = 13, BREWING = 14,
-  END_PORTAL = 15, END_GATEWAY = 16, END_ROD = 17, ANCHOR = 18, HIVE = 19;
+  END_PORTAL = 15, END_GATEWAY = 16, END_ROD = 17, ANCHOR = 18, HIVE = 19, CANDLE = 20;
+/** CandleBlock.PARTICLE_OFFSETS (by the number of candles) and CandleCakeBlock's: where the wicks burn, in sixteenths */
+const WICKS: number[][][] = [[], [[8, 8, 8]], [[6, 7, 8], [10, 8, 7]], [[8, 5, 10], [6, 7, 8], [9, 8, 7]], [[7, 5, 9], [10, 7, 9], [6, 7, 6], [9, 8, 6]]];
+/** AbstractCandleBlock.getParticleOffsets: the wicks of a candle block or a candle cake, as fractions of the block */
+export function candleWicks(name: string, candles: string | undefined): number[][] {
+  if (name.endsWith('candle_cake')) return [[0.5, 1, 0.5]];
+  return (WICKS[+(candles ?? 1)] ?? WICKS[1]).map((w) => w.map((v) => v * 0.0625));
+}
 const FACE_STEP: Record<string, [number, number, number]> = { down: [0, -1, 0], up: [0, 1, 0], north: [0, 0, -1], south: [0, 0, 1], west: [-1, 0, 0], east: [1, 0, 0] };
 // Direction steps of the horizontal facings
 const STEP: Record<string, [number, number]> = { north: [0, -1], south: [0, 1], west: [-1, 0], east: [1, 0] };
@@ -34,6 +41,7 @@ export class Ambient {
       else if (name === 'end_rod') kinds[s] = END_ROD;
       else if (name === 'respawn_anchor' && b.get(s, 'charges') !== '0') kinds[s] = ANCHOR;
       else if (info.isA(name, 'BeehiveBlock') && b.get(s, 'honey_level') === '5') kinds[s] = HIVE;
+      else if (info.isA(name, 'AbstractCandleBlock') && b.get(s, 'lit') === 'true') kinds[s] = CANDLE;
       // TorchBlock.flameParticle
       if (kinds[s] === TORCH || kinds[s] === WALL_TORCH) this.flame[name] = name.startsWith('soul') ? 'soul_fire_flame' : name.startsWith('copper') ? 'copper_fire_flame' : 'flame';
     }
@@ -64,6 +72,14 @@ export class Ambient {
     const g = this.game, fx = g.effects, b = g.blocks, R = Math.random;
     switch (kind) {
       case TORCH: fx.spawn('smoke', x + 0.5, y + 0.7, z + 0.5); fx.spawn(this.flame[b.name(s)], x + 0.5, y + 0.7, z + 0.5); break;
+      // AbstractCandleBlock.animateTick and addParticlesAndSound: a little flame on every wick, now and then smoke and a crackle
+      case CANDLE:
+        for (const o of candleWicks(b.name(s), b.get(s, 'candles'))) {
+          const px = x + o[0], py = y + o[1], pz = z + o[2], chance = Math.fround(R());
+          if (chance < 0.3) { fx.spawn('smoke', px, py, pz); if (chance < 0.17) g.sounds.play('block.candle.ambient', 1 + Math.fround(R()), Math.fround(R()) * 0.7 + 0.3, [px + 0.5, py + 0.5, pz + 0.5]); }
+          fx.spawn('small_flame', px, py, pz);
+        }
+        break;
       // BeehiveBlock.animateTick: a full hive drips honey
       case HIVE: g.beehives.animate(x, y, z, s); break;
       case ANCHOR: {
