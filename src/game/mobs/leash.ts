@@ -37,7 +37,8 @@ export function elasticPull(m: Mob, h: HolderInfo, mom: { v: number }): boolean 
 /** Mob.canBeLeashed and its overrides (no monsters, villagers, bats or fish; an angry wolf neither) */
 export function canBeLeashed(m: Mob): boolean {
   const t = m.def.type, cat = m.category;
-  if (t === 'villager' || t === 'wandering_trader' || t === 'bat' || cat === 'water_creature' && t !== 'squid' && t !== 'glow_squid') return false;
+  // (Panda.canBeLeashed: never)
+  if (t === 'villager' || t === 'wandering_trader' || t === 'bat' || t === 'panda' || cat === 'water_creature' && t !== 'squid' && t !== 'glow_squid') return false;
   if (m.def.waterAnimal && t !== 'squid' && t !== 'glow_squid') return false;
   if (t === 'wolf' && (m as unknown as { angry?: boolean }).angry) return false;
   return !m.def.monster;

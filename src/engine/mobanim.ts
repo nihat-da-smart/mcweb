@@ -823,3 +823,41 @@ export function turtle(root: ModelPart, c: AnimCtx) {
   const belly = kid(root, 'egg_belly');
   if (belly) { belly.visible = !m.baby && !!m.data.egg; if (belly.visible) root.y -= 1; }
 }
+/**
+ * PandaModel.setupAnim (a QuadrupedModel) and BabyPandaModel.animateSitting: the walk; the head shaken while it is unhappy and
+ * drawn back for a sneeze; sitting (eating with both paws, or cowering), lying on its back and rolling, the paws waving
+ */
+export function panda(root: ModelPart, c: AnimCtx) {
+  const k = (n: string) => kid(root, n), head = k('head'), body = k('body'), rh = k('right_hind_leg'), lh = k('left_hind_leg'), rf = k('right_front_leg'), lf = k('left_front_leg');
+  if (!head || !body || !rh || !lh || !rf || !lf) return;
+  const p = c.m as any, age = c.age, lerp = (t: number, a: number, b: number) => a + (b - a) * t, sw = (o: number) => Math.cos(c.pos * 0.6662 + o) * 1.4 * c.speed;
+  head.xRot = c.headPitch * RAD; head.yRot = c.headYaw * RAD;
+  rh.xRot = sw(0); lh.xRot = sw(Math.PI); rf.xRot = sw(Math.PI); lf.xRot = sw(0);
+  const sit = lerp(c.partial, p.sitAmountO, p.sitAmount), back = lerp(c.partial, p.onBackAmountO, p.onBackAmount), roll = c.m.baby ? 0 : lerp(c.partial, p.rollAmountO, p.rollAmount);
+  if (p.unhappy > 0) {
+    head.yRot = 0.35 * Math.sin(0.6 * age); head.zRot = 0.35 * Math.sin(0.6 * age);
+    rf.xRot = -0.75 * Math.sin(0.3 * age); lf.xRot = 0.75 * Math.sin(0.3 * age);
+  } else head.zRot = 0;
+  if (p.sneezing) {
+    const t = p.sneezeCounter as number;
+    // (the second part counts in whole fifths, as the model does)
+    if (t < 15) head.xRot = (-Math.PI / 4) * t / 14; else if (t < 20) head.xRot = -Math.PI / 4 + (Math.PI / 4) * Math.trunc((t - 15) / 5);
+  }
+  if (sit > 0) {
+    if (c.m.baby) {
+      body.xRot = rotLerpRad(sit, body.xRot, Math.PI / 18); body.z = lerp(sit, body.z, -1.5); head.z = lerp(sit, head.z, -11.5); head.y = lerp(sit, head.y, 17.5);
+      rf.z = lerp(sit, rf.z, -5); lf.z = lerp(sit, lf.z, -5); rh.z = lerp(sit, rh.z, 3); lh.z = lerp(sit, lh.z, 3);
+    } else { body.xRot = rotLerpRad(sit, body.xRot, 1.7407963); head.xRot = rotLerpRad(sit, head.xRot, Math.PI / 2); }
+    rf.zRot = -0.27079642; lf.zRot = 0.27079642; rh.zRot = 0.5707964; lh.zRot = -0.5707964;
+    if (p.eating) { const e = Math.sin(age * 0.6); head.xRot = Math.PI / 2 + 0.2 * e; rf.xRot = -0.4 - 0.2 * e; lf.xRot = -0.4 - 0.2 * e; }
+    if (p.scared) { head.xRot = 2.1707964; rf.xRot = -0.9; lf.xRot = -0.9; }
+  } else { rh.zRot = 0; lh.zRot = 0; rf.zRot = 0; lf.zRot = 0; }
+  if (back > 0) {
+    rh.xRot = -0.6 * Math.sin(age * 0.15); lh.xRot = 0.6 * Math.sin(age * 0.15); rf.xRot = 0.3 * Math.sin(age * 0.25); lf.xRot = -0.3 * Math.sin(age * 0.25);
+    head.xRot = rotLerpRad(back, head.xRot, Math.PI / 2);
+  }
+  if (roll > 0) {
+    head.xRot = rotLerpRad(roll, head.xRot, 2.0561945);
+    rh.xRot = -0.5 * Math.sin(age * 0.5); lh.xRot = 0.5 * Math.sin(age * 0.5); rf.xRot = 0.5 * Math.sin(age * 0.5); lf.xRot = -0.5 * Math.sin(age * 0.5);
+  }
+}

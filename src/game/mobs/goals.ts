@@ -174,10 +174,11 @@ export class FloatGoal extends Goal {
 }
 export class PanicGoal extends Goal {
   private pos: P3 = [0, 0, 0];
-  constructor(private mob: Mob, private speed: number) { super(); this.flags = MOVE; }
+  /** `causes`: the damage that sets it off (PanicGoal.panicCausingDamageTypes) */
+  constructor(private mob: Mob, private speed: number, private causes: Set<string> = PANIC_CAUSES) { super(); this.flags = MOVE; }
   canUse() {
     const m = this.mob, d = m.recentDamage();
-    if (!d || !PANIC_CAUSES.has(d)) return false;
+    if (!d || !this.causes.has(d)) return false;
     if (m.fireTicks > 0) { const w = this.water(); if (w) { this.pos = w; return true; } }
     const p = defaultRandomPos(m, 5, 4); if (!p) return false;
     this.pos = p; return true;
@@ -381,11 +382,13 @@ export class HurtByTargetGoal extends TargetGoal {
         // (a tame animal only rallies those of the same owner: TamableAnimal)
         if (o === m || o.def !== m.def || !o.alive || o.target || o === m.target || !!o.data.tame !== !!m.data.tame) continue;
         if (o.x + o.width / 2 <= m.x - r || o.x - o.width / 2 >= m.x + 1 + r || o.z + o.width / 2 <= m.z - r || o.z - o.width / 2 >= m.z + 1 + r || o.y + o.height <= m.y - 10 || o.y >= m.y + 11) continue;
-        o.target = m.target;
+        this.alertOther(o, m.target!);
       }
     }
     super.start();
   }
+  /** HurtByTargetGoal.alertOther: one of its kind takes up the fight */
+  protected alertOther(o: Mob, t: Target) { o.target = t; }
 }
 export class MeleeAttackGoal extends Goal {
   private recalc = 0; protected untilAttack = 0; private lastCheck = -100; private px = 0; private py = 0; private pz = 0; private path: ReturnType<Mob['nav']['createPath']> = null;

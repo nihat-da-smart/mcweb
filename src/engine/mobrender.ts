@@ -152,6 +152,8 @@ export class MobRenderer {
     if (t === 'tadpole') return ['tadpole#main', 'tadpole/tadpole'];
     if (t === 'armadillo') return [baby ? 'armadillo_baby#main' : 'armadillo#main', baby ? 'armadillo/armadillo_baby' : 'armadillo/armadillo'];
     if (t === 'goat') return [baby ? 'goat_baby#main' : 'goat#main', baby ? 'goat/goat_baby' : 'goat/goat'];
+    // PandaRenderer.getTextureLocation: by the genes it shows
+    if (t === 'panda') { const g = (m as any).variant as string; return [baby ? 'panda_baby#main' : 'panda#main', baby ? (g === 'normal' ? 'panda/panda_baby' : `panda/${g}_panda_baby`) : g === 'normal' ? 'panda/panda' : 'panda/panda_' + g]; }
     // CamelRenderer and CamelHuskRenderer (the husk on the grown camel's model)
     if (t === 'camel') return [baby ? 'camel_baby#main' : 'camel#main', baby ? 'camel/camel_baby' : 'camel/camel'];
     if (t === 'camel_husk') return ['camel#main', 'camel/camel_husk'];
@@ -366,6 +368,26 @@ export class MobRenderer {
     if (m.def.type === 'phantom') P.rotate(0, lerp(m.xRotO, m.xRot, partial));
     // FoxRenderer.setupRotations: a pouncing fox pitches along its leap
     if (m.def.type === 'fox' && (m.data.pouncing || m.data.faceplanted)) P.rotate(0, -lerp(m.xRotO, m.xRot, partial));
+    // PandaRenderer.setupRotations: the roll forwards in four quarters with its hops, sitting up (shaking when frightened) and
+    // lying on its back
+    if (m.def.type === 'panda') {
+      const pd = m as any, xr = lerp(m.xRotO, m.xRot, partial), rt = pd.rollCounter > 0 ? pd.rollCounter + partial : 0;
+      if (rt > 0) {
+        const tr = rt - Math.floor(rt), rp = Math.floor(rt), nx = rp + 1, y = m.baby ? 0.3 : 0.8;
+        const ang = (a: number, b: number, th: number) => (nx < th ? lerp(a, b, tr) : a);
+        if (rp < 8) { const a = ang((90 * rp) / 7, (90 * nx) / 7, 8); P.translate(0, (y + 0.2) * (a / 90), 0); P.rotate(0, -a); }
+        else if (rp < 16) { const a = ang(90 + (90 * (rp - 8)) / 7, 90 + (90 * (nx - 8)) / 7, 16); P.translate(0, y + 0.2 + ((y - 0.2) * (a - 90)) / 90, 0); P.rotate(0, -a); }
+        else if (rp < 24) { const a = ang(180 + (90 * (rp - 16)) / 7, 180 + (90 * (nx - 16)) / 7, 24); P.translate(0, y + (y * (270 - a)) / 90, 0); P.rotate(0, -a); }
+        else if (rp < 32) { const a = ang(270 + (90 * (rp - 24)) / 7, 270 + (90 * (nx - 24)) / 7, 32); P.translate(0, y * ((360 - a) / 90), 0); P.rotate(0, -a); }
+      }
+      const sit = lerp(pd.sitAmountO, pd.sitAmount, partial);
+      if (sit > 0) {
+        P.translate(0, 0.8 * sit, 0); P.rotate(0, lerp(xr, xr + 90, sit)); P.translate(0, -1 * sit, 0);
+        if (pd.scared) { P.rotate(1, Math.cos(age * 1.25) * Math.PI * 0.05); if (m.baby) P.translate(0, 0.8, 0.55); }
+      }
+      const back = lerp(pd.onBackAmountO, pd.onBackAmount, partial);
+      if (back > 0) { P.translate(0, (m.baby ? 0.5 : 1.3) * back, 0); P.rotate(0, lerp(xr, xr + 180, back)); }
+    }
     // CatRenderer.setupRotations: a cat lying down rolls onto its side (a little further over on a sleeping player)
     if (m.def.type === 'cat') { const c = m as any, l = lerp(c.lieDownO, c.lieDown, partial); if (l > 0) { P.translate(0.4 * l, 0.15 * l, 0.1 * l); P.rotate(2, 90 * l); if (c.onSleeper) P.translate(0.15 * l, 0, 0); } }
     // CodRenderer, SalmonRenderer and TropicalFishRenderer.setupRotations: the body sways; on land the fish lies on its side
@@ -424,6 +446,12 @@ export class MobRenderer {
       P.push();
       if (xr < 0) P.translate(0, 1 - a * 0.5, -1 + a * 0.5); else P.translate(0, 1 + a * 0.8, -1 + a * 0.2);
       this.ground(P, m.hand, light, -1); P.pop();
+    }
+    // PandaHoldsItemLayer: what a sitting panda holds is in its paws before it, going to its mouth while it eats
+    if (m.def.type === 'panda' && m.hand && this.ground && (m as any).sitting && !(m as any).scared) {
+      let z = -0.6, y = 1.4;
+      if ((m as any).eating) { z -= 0.2 * Math.sin(age * 0.6) + 0.2; y -= 0.09 * Math.sin(age * 0.6); }
+      P.push(); P.translate(0.1, y, z); this.ground(P, m.hand, light, -1); P.pop();
     }
     // FoxHeldItemLayer: what a fox carries sits in its mouth
     if (m.def.type === 'fox' && m.hand && this.ground) {

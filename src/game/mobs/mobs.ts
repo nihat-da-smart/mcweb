@@ -11,6 +11,7 @@ import { Horse } from './equine';
 import { Cat, Ocelot } from './feline';
 import { Goat } from './goat';
 import { Armadillo } from './armadillo';
+import { Panda } from './panda';
 import { Tadpole } from './frog';
 import { Parrot, imitateNearby, parrotAmbient, parrotPitch } from './parrot';
 import type { Game } from '../../engine/game';
@@ -1496,6 +1497,13 @@ export class Mobs {
     }
     // Tadpole.mobInteract: a slimeball makes it grow sooner (not while it is held young)
     if (m instanceof Tadpole && held && sv.items.inTag(held.id, 'frog_food') && m.feed()) { if (!sv.creative) sv.consumeHeld(); return true; }
+    // Panda.mobInteract: frightened it pays no heed, lying on its back it gets up; bamboo grows a young one, makes a grown one
+    // fall in love, or else it sits down and eats it; a golden dandelion works on a young one only past all that (spawn eggs as ever)
+    if (m instanceof Panda && (!held || g.itemData.get(held.id, 'entity_data') === undefined)) {
+      const r = m.interactWith(held ?? null, sv.creative);
+      if (r === 'consume' && !sv.creative) sv.consumeHeld();
+      if (r !== 'pass' || held?.id !== 'golden_dandelion' || m.scared) return r !== 'pass';
+    }
     // AgeableMob.canUseGoldenDandelion and setAgeLocked: a golden dandelion holds a young one young, or lets it grow again
     if (held?.id === 'golden_dandelion' && m.alive && m.canAgeLock() && (m instanceof Tadpole || m.baby)) {
       m.toggleAgeLock();
@@ -1596,6 +1604,8 @@ export class Mobs {
       // Parrot.getBreedOffspring: parrots have no young
       if (m instanceof Parrot) return false;
       const child = this.spawn(m.def.type, m.x, m.y, m.z, true, 0);
+      // (Panda.getBreedOffspring with itself as the partner: the young one takes after it)
+      if (child instanceof Panda) child.setGeneFromParents(m as Panda, m as Panda);
       if (child && !sv.creative) sv.consumeHeld();
       return !!child;
     }

@@ -258,9 +258,10 @@ export class Effects {
         p.r = p.g = p.b = R() * 0.3; p.size *= 0.75 * scale; p.life = Math.max(Math.trunc((8 / (R() * 0.8 + 0.2)) * scale), 1); p.grow = 1; byAge();
         break;
       }
-      case 'cloud': { // PlayerCloudParticle: a puff that hangs, then fades
+      case 'cloud': case 'sneeze': { // PlayerCloudParticle: a puff that hangs, then fades (SneezeProvider: green and see-through)
         scatter(0, 0, 0); p.friction = 0.96; p.vx = p.vx * 0.1 + xa; p.vy = p.vy * 0.1 + ya; p.vz = p.vz * 0.1 + za;
         p.r = p.g = p.b = 1 - R() * 0.3; p.size *= 1.875; p.life = Math.max(Math.trunc(Math.trunc(8 / (R() * 0.8 + 0.3)) * 2.5), 1); p.grow = 1; p.physics = false; byAge();
+        if (kind === 'sneeze') { p.r = 0.22; p.g = 1; p.b = 0.53; p.a = 0.4; }
         break;
       }
       case 'ash': case 'white_ash': { // AshParticle and WhiteAshParticle (BaseAshSmokeParticle): flakes that sink in the Nether's air

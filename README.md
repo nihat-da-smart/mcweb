@@ -243,6 +243,13 @@ Ported from the game code and data, checked with small test worlds and by eye:
   froglight of the frog's colour. Slimeballs tempt them and make two breed, and then one of them lays frogspawn on
   the water by the shore. It hatches into tadpoles after three to ten minutes. Tadpoles swim about, grow into frogs
   of the climate they grow up in (sooner for every slimeball), and can be scooped up in a bucket and let out again
+- pandas in jungles and bamboo jungles, each with two genes that decide how it looks and acts: lazy ones amble and
+  lie on their backs, worried ones keep away from you and from monsters and cower in thunderstorms, playful ones
+  roll about, weak ones have half the health, aggressive ones bite back (and come along when another panda is hurt),
+  brown ones are brown. Pandas pick up bamboo and cake, sit down and eat it; fed bamboo they sit and eat, fall in love,
+  or (the young) grow. Two only breed with bamboo growing close by, else they grumble, and the young take a gene from
+  each parent. The young roll about too and sneeze now and then (sometimes a slimeball), startling the grown ones.
+  Leads do not hold them
 - golden dandelions: used on a young animal (or a tadpole) it stays young until another one lets it grow again
 - wolf armour: made from scutes, it goes on a grown tame wolf and takes every blow for it (magic, drowning and the
   like still get through), cracking as it wears down until it breaks. A scute mends it while the wolf sits, shears
