@@ -426,6 +426,8 @@ export class Redstone {
       RespawnAnchorBlock: { analog: (s) => Math.floor(Math.fround(Math.fround(+b.get(s, 'charges')! / 4) * 15)) }, CopperGolemStatueBlock: { analog: (s) => propIndex(s, 'copper_golem_pose') + 1 },
       // and from containers
       ChestBlock: container, BarrelBlock: container, AbstractFurnaceBlock: container, BrewingStandBlock: container, ChiseledBookShelfBlock: container,
+      // CreakingHeartBlock: how near its creaking is (the block entity's own reading)
+      CreakingHeartBlock: { analog: (s, x, y, z) => (sim.heartSignal ? sim.heartSignal(s, x, y, z) : 0), onRemove: outputGone },
       // TrappedChestBlock: a signal as strong as the number of players looking inside, strong into the block below
       TrappedChestBlock: { signal: (_s, x, y, z) => trapped(x, y, z), direct: (_s, x, y, z, dir) => (dir === UP ? trapped(x, y, z) : 0) },
       // JukeboxBlock: full power on every side while a song plays; comparators read which disc it is

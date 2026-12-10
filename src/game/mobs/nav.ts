@@ -41,6 +41,11 @@ export class GroundNavigation {
   set canOpenDoors(v: boolean) { this.evaluator.canOpenDoors = v; }
   get canOpenDoors(): boolean { return this.evaluator.canOpenDoors; }
   get canFloat(): boolean { return this.evaluator.canFloat; }
+  /** a kind's own walking nodes (a creaking keeps near its heart): floating and doors carry over */
+  useEvaluator(e: WalkNodeEvaluator) {
+    e.canFloat = this.evaluator.canFloat; e.canOpenDoors = this.evaluator.canOpenDoors;
+    this.evaluator = e; this.finder = new PathFinder(e, Math.floor(this.followRange * 16));
+  }
   /** FlyingPathNavigation.createPathFinder: flying nodes */
   setFlying() {
     const w = this.mob.world, canFloat = this.evaluator.canFloat;

@@ -123,6 +123,7 @@ export class MobRenderer {
     // VexRenderer.getTextureLocation: the angry look while it charges
     if (t === 'vex') return ['vex#main', m.data.charging ? 'illager/vex_charging' : 'illager/vex'];
     if (t === 'allay') return ['allay#main', 'allay/allay'];
+    if (t === 'creaking') return ['creaking#main', 'creaking/creaking'];
     if (t === 'ravager') return ['ravager#main', 'illager/ravager'];
     if (t === 'guardian') return ['guardian#main', 'guardian/guardian'];
     if (t === 'elder_guardian') return ['elder_guardian#main', 'guardian/guardian_elder'];
@@ -362,8 +363,10 @@ export class MobRenderer {
     // DrownedRenderer.setupRotations: tipped forwards into the swim, around the middle of the body
     const swimA = m.def.type === 'drowned' ? lerp(m.data.swimO ?? 0, m.data.swim ?? 0, partial) : 0;
     if (swimA > 0) { const h = m.height / 2; P.translate(0, h, 0); P.rotate(0, lerp(0, -10 - lerp(m.xRotO, m.xRot, partial), swimA)); P.translate(0, -h, 0); }
-    // the dying mob tips over (a spider onto its back: getFlipDegrees)
-    if (m.deathTime > 0 && !squid) { const f = Math.min(Math.sqrt(Math.max(((m.deathTime + partial - 1) / 20) * 1.6, 0)), 1); P.rotate(2, f * ((m.def.family ?? m.def.type) === 'spider' || m.def.type === 'silverfish' ? 180 : 90)); }
+    // the dying mob tips over (a spider onto its back: getFlipDegrees); a creaking torn down with its heart stays upright
+    // and shows no red (CreakingRenderer.extractRenderState)
+    const tearing = m.def.type === 'creaking' && !!m.data.tearingDown;
+    if (m.deathTime > 0 && !squid && !tearing) { const f = Math.min(Math.sqrt(Math.max(((m.deathTime + partial - 1) / 20) * 1.6, 0)), 1); P.rotate(2, f * ((m.def.family ?? m.def.type) === 'spider' || m.def.type === 'silverfish' ? 180 : 90)); }
     // LivingEntityRenderer.isUpsideDown: Dinnerbone and Grumm stand on their heads
     else if (!squid && (m.data.customName === 'Dinnerbone' || m.data.customName === 'Grumm')) { P.translate(0, m.height + 0.1, 0); P.rotate(2, 180); }
     // PhantomRenderer.setupRotations: it pitches with its flight
@@ -412,7 +415,7 @@ export class MobRenderer {
     }
     P.scale(-1, -1, 1);
     // OverlayTexture: red for a hurt or dying mob, flashing white for a creeper whose fuse burns
-    let overlay = m.hurtTime > 0 || m.deathTime > 0 ? OV_HURT : OV_NONE;
+    let overlay = (m.hurtTime > 0 || m.deathTime > 0) && !tearing ? OV_HURT : OV_NONE;
     if (m.def.type === 'creeper') {
       // CreeperRenderer.scale and getWhiteOverlayProgress
       const g0 = lerp(m.data.oldSwell ?? 0, m.data.swell ?? 0, partial) / 28, wobble = 1 + Math.sin(g0 * 100) * g0 * 0.01;
@@ -623,6 +626,8 @@ export class MobRenderer {
     // SlimeOuterLayer: the see-through jelly around the core
     if (m.def.type === 'slime') part('slime#outer', 'slime/slime', 0xffffff, false, true);
     if (m.def.type === 'phantom') part('phantom#main', 'phantom/phantom_eyes', 0xffffff, true);
+    // CreakingRenderer's LivingEntityEmissiveLayer: the eyes glow while it is awake (and flicker as it crumbles)
+    if (m.def.type === 'creaking' && (tearing ? (m as any).eyesGlowing : (m as any).active)) part('creaking#eyes', 'creaking/creaking_eyes', 0xffffff, true);
     if (m.def.type === 'enderman') {
       part('enderman#main', 'enderman/enderman_eyes', 0xffffff, true);
       // CarriedBlockLayer: the block held out in front, turned

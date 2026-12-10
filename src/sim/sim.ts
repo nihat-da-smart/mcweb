@@ -134,6 +134,12 @@ export class Sim {
   jukeboxSignal: ((x: number, y: number, z: number, analog: boolean) => number) | null = null;
   /** Level.gameEvent for the listeners there are (allays hearing note blocks) */
   gameEvent: ((event: string, x: number, y: number, z: number) => void) | null = null;
+  /** CreakingHeartBlock.updateState (set by the game, which knows the time of night) */
+  heartState: ((s: number, x: number, y: number, z: number) => number) | null = null;
+  /** EyeblossomBlock.tryChangingState (and FlowerPotBlock.randomTick for one in a pot): `random` for a random tick */
+  eyeblossom: ((s: number, x: number, y: number, z: number, random: boolean) => void) | null = null;
+  /** CreakingHeartBlock.getAnalogOutputSignal */
+  heartSignal: ((s: number, x: number, y: number, z: number) => number) | null = null;
   /** what a comparator reads from the one item frame facing a direction in a block (-Infinity: none), set by the game */
   itemFrameSignal: ((x: number, y: number, z: number, dir: number) => number) | null = null;
   /** what a daylight detector measures at a position: the sky light there less the darkening of the sky, and the angle of the sun in degrees */
@@ -871,6 +877,11 @@ export class Sim {
       // dies three to five seconds after it was put there or something beside it changed (updateShape asks for the tick)
       CoralBlock: { tick: (s, x, y, z) => { if (!this.coralWet(s, x, y, z, false)) this.setBlock(x, y, z, b.id('dead_' + b.name(s)), 2); } },
       CoralPlantBlock: coralDies, CoralFanBlock: coralDies, CoralWallFanBlock: coralDies,
+      // CreakingHeartBlock.tick (updateShape asks for it every time a neighbour changes): an uprooted heart that has its
+      // logs again wakes
+      CreakingHeartBlock: { tick: (s, x, y, z) => { const ns = this.heartState ? this.heartState(s, x, y, z) : s; if (ns !== s) this.setBlock(x, y, z, ns, 3); } },
+      // EyeblossomBlock.tick: one that a neighbour of its kind set going opens or closes too
+      EyeblossomBlock: { tick: (s, x, y, z) => this.eyeblossom?.(s, x, y, z, false) },
       // ScaffoldingBlock.onPlace and tick (updateShape asks for the tick too): a tick later the distance is worked out again;
       // at seven a scaffold that was already that far falls (FallingBlockEntity.fall), one that just got there breaks
       ScaffoldingBlock: {

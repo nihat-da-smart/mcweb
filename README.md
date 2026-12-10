@@ -664,17 +664,26 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   play becomes its target for thirty seconds (it hears the vibration, shown as the particle, if no wool is in the
   way), and it keeps tossing what it finds onto it. Near a playing jukebox it dances, and an amethyst shard then makes
   a second allay (once every five minutes). It heals over time, flies, and cannot be hurt by the player it serves
+- creaking hearts and creakings: a heart between two pale oak logs of its axis lies dormant by day and wakes at night.
+  Awake, with a player within 32 blocks, it raises a creaking nearby that guards it. A creaking cannot move at all while
+  you look at it (glass does not hide it, a carved pumpkin on your head does once it is awake); a look from within
+  twelve blocks wakes it, and then it stalks you whenever you look away. It cannot be hurt: a blow only makes it shudder,
+  while its heart calls out with trails of light and grows resin on the logs around it. Break the heart (or blow it up)
+  and the creaking twitches and crumbles; a natural heart gives experience. At dawn, or more than 34 blocks from its
+  heart, the creaking sinks away. A comparator reads how near the creaking is. One from a spawn egg dies at a blow
+- eyeblossoms open at night and close at dawn, each one setting off the others around it, with a little trail of light;
+  potted ones too
 
 ## Not there yet
 
-- the other mobs: the sniffer, the warden, the breeze, the creaking, the happy ghast, the copper golem,
+- the other mobs: the sniffer, the warden, the breeze, the happy ghast, the copper golem,
   the nautilus, the sulfur cube, the illusioner.
   Where the game would spawn one of those, nothing appears
 - woodland mansions. Strider jockeys and baby piglins on hoglins
 - crafters, sculk sensors, command block and spawner minecarts, the experimental minecart
   movement. Dispensers do not shoot fire charges or place boats yet (those items drop out instead)
 - the cartography table, maps. Pointed dripstone does not drip, grow or fall. Armour stands, maps in item frames
-- decorated pot contents, lecterns and books, shelves. Eyeblossoms do not open and close yet
+- decorated pot contents, lecterns and books, shelves
 - command suggestions while typing, the menu of a spectator, advancements, statistics, the other option
   screens (sounds, language, resource packs and so on)
 - multiplayer

@@ -959,3 +959,16 @@ export function allay(root: ModelPart, c: AnimCtx) {
   la.zRot = -armBob; ra.zRot = armBob;
   ra.yRot = 0.27925268 * holding; la.yRot = -0.27925268 * holding;
 }
+/**
+ * CreakingModel.setupAnim: the head follows the look; it walks only while it may move; the blow, the shudder when it is
+ * struck, and the twitching of its last two seconds play over that
+ */
+export function creaking(root: ModelPart, c: AnimCtx) {
+  const m = c.m as unknown as { canMove: boolean; attackStart?: number; invulnStart?: number; deathStart?: number };
+  const head = find(root, 'head');
+  if (head) { head.xRot = c.headPitch * RAD; head.yRot = c.headYaw * RAD; }
+  const P = 'CreakingAnimation.CREAKING_';
+  // KeyframeAnimation.applyWalk(pos, speed, 1, 1)
+  if (m.canMove) keyframes(root, P + 'WALK', Math.trunc(c.pos * 50), Math.min(c.speed, 1));
+  for (const [k, n] of [['attackStart', 'ATTACK'], ['invulnStart', 'INVULNERABLE'], ['deathStart', 'DEATH']] as const) { const t = since(m[k], c.age); if (t !== null) keyframes(root, P + n, t); }
+}

@@ -101,7 +101,7 @@ export function noCollision(level: BlockReader, blocks: Blocks, info: StateInfo,
  * BlockGetter.clip with collision shapes: true when nothing solid lies between two points
  * (a walk through the grid cells of the segment, testing the boxes of each).
  */
-export function clearLine(level: BlockReader, info: StateInfo, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): boolean {
+export function clearLine(level: BlockReader, info: StateInfo, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, shapes: Uint16Array = info.collision): boolean {
   const dx = x1 - x0, dy = y1 - y0, dz = z1 - z0;
   let x = Math.floor(x0), y = Math.floor(y0), z = Math.floor(z0);
   const ex = Math.floor(x1), ey = Math.floor(y1), ez = Math.floor(z1);
@@ -109,7 +109,7 @@ export function clearLine(level: BlockReader, info: StateInfo, x0: number, y0: n
   const tdx = sx === 0 ? Infinity : sx / dx, tdy = sy === 0 ? Infinity : sy / dy, tdz = sz === 0 ? Infinity : sz / dz;
   let tx = sx === 0 ? Infinity : tdx * (sx > 0 ? 1 - (x0 - x) : x0 - x), ty = sy === 0 ? Infinity : tdy * (sy > 0 ? 1 - (y0 - y) : y0 - y), tz = sz === 0 ? Infinity : tdz * (sz > 0 ? 1 - (z0 - z) : z0 - z);
   for (let guard = 0; guard < 512; guard++) {
-    const s = level.getState(x, y, z), sh = info.collision[s];
+    const s = level.getState(x, y, z), sh = shapes[s];
     if (sh !== 0) {
       const a = info.shapes[sh];
       for (let i = 0; i < a.length; i += 6) if (segmentHitsBox(x0, y0, z0, dx, dy, dz, x + a[i], y + a[i + 1], z + a[i + 2], x + a[i + 3], y + a[i + 4], z + a[i + 5])) return false;

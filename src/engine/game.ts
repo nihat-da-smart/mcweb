@@ -71,6 +71,7 @@ import { SmithingMenu, StonecutterMenu } from '../game/smithing';
 import { LoomMenu } from '../game/loommenu';
 import { Raids } from '../game/raids';
 import { Beehives } from '../game/beehive';
+import { CreakingHearts } from '../game/hearts';
 import { TurtleEggs } from '../game/turtleeggs';
 import { trimTexture } from './armor';
 import { GuiEntity } from './guientity';
@@ -231,6 +232,7 @@ export class Game {
   /** the raids of the dimension and its pillager patrols */
   raids = new Raids(this);
   beehives = new Beehives(this);
+  hearts = new CreakingHearts(this);
   turtleEggs = new TurtleEggs(this);
   /** Level.destroyBlockProgress by mobs (a vindicator at a door): the cracks of each */
   mobCracks = new Map<number, number[]>();
@@ -405,6 +407,7 @@ export class Game {
     this.weather = new Weather(this);
     this.sim.redstone.rodSparks = (x, y, z, axis) => this.weather.sparks(x, y, z, axis, 10, 19);
     this.placement = new Placement(this.blocks, this.info, { getState: (x, y, z) => world.getState(x, y, z), setState: (x, y, z, st) => world.setState(x, y, z, st), rawLight: (x, y, z) => { const l = world.getLight(x, y, z); return l < 0 ? 15 : Math.max(l >> 4, l & 15); } }, this.worldgen.blockTags, this.sim.rules, this.sim.shapes);
+    this.placement.heartState = (s, x, y, z) => this.hearts.updateState(s, x, y, z);
     this.placement.powerState = (s, x, y, z) => this.sim.redstone.placementState(s, x, y, z);
     {
       const tints = new Tints(this.blocks, world.biomeNames, this.worldgen.biomes, this.grass, this.foliage, this.dry);
@@ -688,7 +691,7 @@ export class Game {
     const rules = new Rules(this.blocks, this.info, this.worldgen.blockTags, this.worldgen.fluidTags ?? {}), shapes = new ShapeUpdater(this.blocks, this.info, rules);
     // blocks whose block entity does something every tick: it is made with the block
     const hopper = new Uint8Array(this.info.count);
-    for (let i = 0; i < hopper.length; i++) { const n = this.blocks.name(i); if (this.info.isA(n, 'HopperBlock') || this.info.isA(n, 'DaylightDetectorBlock') || this.info.isA(n, 'BeaconBlock') || this.info.isA(n, 'CampfireBlock')) hopper[i] = 1; }
+    for (let i = 0; i < hopper.length; i++) { const n = this.blocks.name(i); if (this.info.isA(n, 'HopperBlock') || this.info.isA(n, 'DaylightDetectorBlock') || this.info.isA(n, 'BeaconBlock') || this.info.isA(n, 'CampfireBlock') || this.info.isA(n, 'CreakingHeartBlock')) hopper[i] = 1; }
     const store: SimStore = {
       get: (x, y, z) => world.getState(x, y, z),
       // (a hopper works from the moment it stands, a daylight detector, a beacon and a campfire too)
@@ -818,6 +821,9 @@ export class Game {
     { const unload = world.onUnload; world.onUnload = (c) => { unload(c); for (const [k, r] of sim.redstone.rods) if (r[0] >> 4 === c.cx && r[2] >> 4 === c.cz) sim.redstone.rods.delete(k); }; }
     sim.jukeboxSignal = (x, y, z, analog) => this.survival.blockEntities.jukeboxSignal(x, y, z, analog);
     sim.gameEvent = (event, x, y, z) => this.mobs?.gameEvent(event, x, y, z);
+    sim.heartState = (s, x, y, z) => this.hearts.updateState(s, x, y, z);
+    sim.heartSignal = (s, x, y, z) => this.hearts.signal(s, x, y, z);
+    sim.eyeblossom = (s, x, y, z, random) => this.hearts.eyeblossom(s, x, y, z, random);
     sim.itemFrameSignal = (x, y, z, dir) => (this.itemFrames ? this.itemFrames.signal(x, y, z, dir) : -Infinity);
     // fire: it spreads within the radius of the game rule around a player who is not a spectator, slower in damp biomes
     sim.fire.canSpread = (x, y, z) => { const r = this.fireSpreadRadius, p = this.player; return r === -1 || (!this.survival.spectator && (p.x - x) ** 2 + (p.y - y) ** 2 + (p.z - z) ** 2 < r * r); };
@@ -1120,6 +1126,8 @@ export class Game {
     }
     // BeehiveBlock.playerWillDestroy: a creative player still gets a hive that holds bees or honey
     if (this.mobs.world.blockTag(s, 'beehives')) this.beehives.creativeDrop(x, y, z, s, this.survival.blockEntities.get(x, y, z));
+    // CreakingHeartBlock.playerWillDestroy: its creaking dies
+    if (this.hearts.isHeart(s)) this.hearts.playerWillDestroy(x, y, z, s, true);
     if (this.survival.inv.held?.id === 'shears' && this.blocks.name(s) === 'tripwire') this.sim.setBlock(x, y, z, this.blocks.with(s, 'disarmed', 'true'), 260);
     if (this.sim.setBlock(x, y, z, this.sim.legacyBlock(this.info.fluid[s]), 3)) this.playBreak(s, x, y, z);
   }

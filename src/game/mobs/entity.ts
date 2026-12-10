@@ -166,6 +166,12 @@ export interface MobWorld extends PathLevel {
   vibration?(x: number, y: number, z: number, target: () => number[] | null, ticks: number): void;
   /** VibrationSystem.Listener.isOccluded: wool (occludes_vibration_signals) in the way along every side of the line */
   vibrationOccluded?(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): boolean;
+  /** ParticleTypes.BLOCK_CRUMBLE of a block state (by name, with properties in brackets) */
+  crumble?(x: number, y: number, z: number, state: string): void;
+  /** Entity.hasLineOfSight with ClipContext.Block.VISUAL: nothing in the way but glass, panes, bars and powder snow */
+  visualClear?(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): boolean;
+  /** CreakingHeartBlockEntity at a position: whether it guards a creaking (isProtector), and its call when one is struck (creakingHurt) */
+  hearts?: { protects(x: number, y: number, z: number, m: Mob): boolean; hurt(x: number, y: number, z: number): void };
   /** what bees need: hives, the weather, plants */
   bees?: import('./bee').BeeHooks;
   /** LivingEntity.setStingerCount on the player: one more stinger stuck in it */
@@ -668,7 +674,7 @@ export class Mob implements PathMob, Target {
         // LayeredCauldronBlock and LavaCauldronBlock.entityInside: what fills a cauldron, up to how full it is
         const top = name === 'lava_cauldron' ? 0.9375 : (6 + 3 * +(w.blocks.get(s, 'level') ?? 1)) / 16;
         if (!(b[0] < x + 0.875 && b[3] > x + 0.125 && b[2] < z + 0.875 && b[5] > z + 0.125 && b[1] < y + top && b[4] > y + 0.25)) continue;
-        if (name === 'lava_cauldron') { if (!this.def.fireImmune) { this.fireTicks = Math.max(this.fireTicks, 300); if (this.hurt('lava', 4)) this.playSound('entity.generic.burn', 0.4, 2 + Math.random() * 0.4); } }
+        if (name === 'lava_cauldron') { if (!this.fireImmune()) { this.fireTicks = Math.max(this.fireTicks, 300); if (this.hurt('lava', 4)) this.playSound('entity.generic.burn', 0.4, 2 + Math.random() * 0.4); } }
         else if (this.fireTicks > 0) {
           // a burning mob puts itself out, and a level of the water goes (powder snow melts into water as it does)
           this.fireTicks = 0;
@@ -774,7 +780,7 @@ export class Mob implements PathMob, Target {
   /** LivingEntity.hurtServer: false when nothing happened (dead, the cooldown of an earlier and harder blow) */
   hurt(type: string, amount: number, src: HurtSource | null = null): boolean {
     if (!this.alive) return false;
-    if (IS_FIRE.has(type) && (this.effects.has('fire_resistance') || this.def.fireImmune)) return false;
+    if (IS_FIRE.has(type) && (this.effects.has('fire_resistance') || this.fireImmune())) return false;
     this.noActionTime = 0;
     if (!(amount > 0)) amount = 0;
     let took = true;
@@ -1000,7 +1006,7 @@ export class Mob implements PathMob, Target {
     this.climbing = !!this.def.climbs && this.horizontalCollision;
     // Entity.baseTick
     this.updateFluids();
-    if (this.def.fireImmune) { this.fireTicks = 0; }
+    if (this.fireImmune()) { this.fireTicks = 0; }
     else {
       if (this.inLava) { if (this.hurt('lava', 4)) this.playSound('entity.generic.burn', 0.4, 2 + Math.random() * 0.4); this.fireTicks = Math.max(this.fireTicks, 300); }
       if (this.fireTicks > 0) { if (this.fireTicks % 20 === 0 && !this.inLava) this.hurt('on_fire', 1); this.fireTicks--; }
@@ -1019,17 +1025,7 @@ export class Mob implements PathMob, Target {
     this.handleAirSupply(preAir);
     if (this.hurtTime > 0) this.hurtTime--;
     if (this.invulnerableTime > 0) this.invulnerableTime--;
-    if (this.health <= 0) {
-      // tickDeath: the body lies for a second, then goes up in smoke
-      if (++this.deathTime >= 20 && !this.removed) {
-        this.removed = true;
-        // LivingEntity.makePoofParticles
-        for (let i = 0; i < 20; i++) {
-          const xa = this.rnd.gaussian() * 0.02, ya = this.rnd.gaussian() * 0.02, za = this.rnd.gaussian() * 0.02;
-          w.particle('poof', this.x + (Math.random() * 2 - 1) * this.width - xa * 10, this.y + Math.random() * this.height - ya * 10, this.z + (Math.random() * 2 - 1) * this.width - za * 10, xa, ya, za);
-        }
-      }
-    }
+    if (this.health <= 0) this.tickDeath();
     // Mob.baseTick: ambient sound
     if (this.alive && this.rnd.int(1000) < this.ambientSoundTime++) { this.ambientSoundTime = -this.ambientInterval(); this.playSound(this.soundOf('ambient')); }
     this.aiStep();
@@ -1043,6 +1039,21 @@ export class Mob implements PathMob, Target {
     else { this.walkSpeed = this.walkSpeedO = 0; }
     if (this.tickCount % 5 === 0) this.updateControlFlags();
   }
+  /** LivingEntity.tickDeath: the body lies for a second, then goes up in smoke */
+  protected tickDeath() {
+    if (++this.deathTime >= 20 && !this.removed) { this.removed = true; this.poof(); }
+  }
+  /** LivingEntity.makePoofParticles */
+  poof() {
+    for (let i = 0; i < 20; i++) {
+      const xa = this.rnd.gaussian() * 0.02, ya = this.rnd.gaussian() * 0.02, za = this.rnd.gaussian() * 0.02;
+      this.world.particle('poof', this.x + (Math.random() * 2 - 1) * this.width - xa * 10, this.y + Math.random() * this.height - ya * 10, this.z + (Math.random() * 2 - 1) * this.width - za * 10, xa, ya, za);
+    }
+  }
+  /** Entity.fireImmune: the kind's (EntityType.fireImmune), or one of its own (a creaking bound to a heart) */
+  fireImmune(): boolean { return !!this.def.fireImmune; }
+  /** Entity.isPushable: other mobs and the player move it when they touch (a creaking stands fast while watched) */
+  pushable(): boolean { return true; }
   /** LivingEntity.updateWalkAnimation: how fast the walk animation goes for a distance moved, and how quickly it follows */
   protected walkAnim(dist: number): [number, number] { return [Math.min(dist * 4, 1), 0.4]; }
   /** Mob.updateControlFlags: a mob its rider steers leaves walking, jumping and looking to the rider (a ravager keeps them under a raider) */
@@ -1193,8 +1204,8 @@ export class Mob implements PathMob, Target {
       if (dd < 0.01) continue;
       dd = Math.sqrt(dd); xa /= dd; za /= dd;
       const pow = Math.min(1 / dd, 1); xa *= pow * 0.05; za *= pow * 0.05;
-      // Entity.push: a mob something rides is not pushed
-      if (!this.isVehicle) { this.vx -= xa; this.vz -= za; } if (!o.isVehicle) { o.vx += xa; o.vz += za; }
+      // Entity.push: a mob something rides is not pushed, nor one that is not pushable
+      if (!this.isVehicle && this.pushable()) { this.vx -= xa; this.vz -= za; } if (!o.isVehicle && o.pushable()) { o.vx += xa; o.vz += za; }
     }
   }
   /** readAdditionalSaveData for the saved data of a structure's template (what a kind understands of it) */

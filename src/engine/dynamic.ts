@@ -202,6 +202,29 @@ export class Effects {
       tgt: target, rot, rotO: rot, tilt, tiltO: tilt,
     });
   }
+  /**
+   * TrailParticle (TrailParticleOption): a fully lit square of a colour (each channel scaled by 0.875 to 1.125) that moves
+   * to a point, by the share of the ticks it has left, in `duration` ticks
+   */
+  trail(x: number, y: number, z: number, tx: number, ty: number, tz: number, color: number, duration: number) {
+    const frames = this.particleDefs['trail']; if (!frames || !frames.length || this.sprites.length > 8192) return;
+    const R = Math.random, ch = (sh: number) => Math.min(255, Math.trunc((((color >> sh) & 255) * Math.fround(0.875 + Math.fround(R()) * 0.25)))) / 255;
+    const r = ch(16), g = ch(8), b = ch(0);
+    this.sprites.push({
+      kind: 'trail', x, y, z, ox: x, oy: y, oz: z, vx: 0, vy: 0, vz: 0, age: 0, life: duration, size: 0.26, r, g, b, gravity: 0, friction: 1,
+      physics: false, speedUp: false, onGround: false, stopped: false, frames, tex: frames[Math.floor(R() * frames.length)], grow: 0, lit: 1, still: true, bw: 0.1, bh: 0.2,
+      tgt: () => [tx, ty, tz],
+    });
+  }
+  /** TerrainParticle.CrumblingProvider (block_crumble): a still bit of a block that falls for one to ten ticks */
+  crumble(x: number, y: number, z: number, state: number) {
+    const tex = this.particleSprite(state); if (tex < 0) return;
+    let r = 0.6, g = 0.6, b = 0.6;
+    if (this.blocks.name(state) !== 'grass_block') { const col = this.tints.color(state, 0, Math.floor(x), Math.floor(y), Math.floor(z), this.biomeAt); if (col >= 0) { r *= ((col >> 16) & 255) / 255; g *= ((col >> 8) & 255) / 255; b *= (col & 255) / 255; } }
+    this.addTerrain(x, y, z, 0, 0, 0, tex, pack(r, g, b, 1), this.models.assets.atlas.alpha[tex] === 2);
+    const p = this.particles[this.particles.length - 1]; if (!p || p.x !== x || p.age !== 0) return;
+    p.vx = p.vy = p.vz = 0; p.life = Math.floor(Math.random() * 10) + 1;
+  }
   /** ClientLevel.addParticle for the sprite particles (the providers of ParticleResources) */
   spawn(kind: string, x: number, y: number, z: number, xa = 0, ya = 0, za = 0, rgb?: number[], power = 1) {
     if (kind === 'explosion_emitter') { this.emitters.push({ x, y, z, age: 0 }); return; }
@@ -438,6 +461,12 @@ export class Effects {
       const a = 1 / left; p.x += a * (d[0] - p.x); p.y += a * (d[1] - p.y); p.z += a * (d[2] - p.z);
       const dx = p.x - d[0], dy = p.y - d[1], dz = p.z - d[2];
       p.rotO = p.rot; p.rot = Math.atan2(dx, dz); p.tiltO = p.tilt; p.tilt = Math.atan2(dy, Math.sqrt(dx * dx + dz * dz));
+      return true;
+    }
+    // TrailParticle.tick: to its point by the share of the ticks left
+    if (p.kind === 'trail') {
+      const d = p.tgt!(), left = p.life - p.age; if (!d || left <= 0) return false;
+      const a = 1 / left; p.x += a * (d[0] - p.x); p.y += a * (d[1] - p.y); p.z += a * (d[2] - p.z);
       return true;
     }
     // CampfireSmokeParticle.tick: it wanders a little sideways, sinks by a hair and fades over its last three seconds

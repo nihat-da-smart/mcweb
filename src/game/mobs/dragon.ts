@@ -637,7 +637,7 @@ export class EnderDragon extends Mob {
    * tickDeath: two hundred ticks rising a tenth of a block a tick, the last twenty in great bursts; the experience comes out
    * from tick 150 (12000 points the first time, 500 after), and at the end the fight hears it is over
    */
-  private tickDeath() {
+  protected tickDeath() {
     const w = this.world, R = this.rnd, fight = this.fight;
     fight?.updateDragon(this);
     this.dragonDeathTime++;

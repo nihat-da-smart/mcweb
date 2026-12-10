@@ -919,6 +919,8 @@ export class Survival {
     g.playBreak(state, x, y, z);
     // Block.playerWillDestroy: breaking what piglins guard angers them, seen or not
     if (g.mobs.world.blockTag(state, 'guarded_by_piglins')) g.mobs.angerPiglins(false);
+    // CreakingHeartBlock.playerWillDestroy: its creaking dies, and a natural heart gives experience
+    if (g.hearts.isHeart(state)) g.hearts.playerWillDestroy(x, y, z, state, false);
     // TripWireBlock.playerWillDestroy: string cut with shears is disarmed first, so the hooks let go without a signal
     if (this.inv.held?.id === 'shears' && g.blocks.name(state) === 'tripwire') g.sim.setBlock(x, y, z, g.blocks.with(state, 'disarmed', 'true'), 260);
     const changed = g.sim.setBlock(x, y, z, g.sim.legacyBlock(info.fluid[state]), 3);

@@ -39,6 +39,12 @@ export interface BlockEntity {
   cookTimes?: number[]; cookTotals?: number[];
   /** chiseled bookshelf (ChiseledBookShelfBlockEntity): the slot last put into or taken from (-1: none yet) */
   last?: number;
+  /**
+   * creaking heart (CreakingHeartBlockEntity): the uuid of the creaking it guards, the ticks since it was last looked for
+   * (ticksExisted), the ticks to its next look round, the ticks left of its call after a blow and where the call comes
+   * from, and its comparator output
+   */
+  creaking?: string; heartAge?: number; ticker?: number; emitter?: number; emitterTarget?: number[]; signal?: number;
 }
 /**
  * CampfireBlock.makeParticles: a puff of the campfire's smoke (higher and longer lived over a signal fire) somewhere over the
@@ -67,7 +73,7 @@ interface Brew { input: string; potions: string[] | null; reagent: string; out: 
 const short = (id: string) => (id.startsWith('minecraft:') ? id.slice(10) : id);
 const key = (x: number, y: number, z: number) => x + ',' + y + ',' + z;
 /** block class to block entity type and slot count */
-const KINDS: [string, string, number][] = [['AbstractBannerBlock', 'banner', 0], ['BeehiveBlock', 'beehive', 0], ['ShulkerBoxBlock', 'shulker_box', 27], ['SignBlock', 'sign', 0], ['BeaconBlock', 'beacon', 0], ['EndGatewayBlock', 'gateway', 0], ['BrewingStandBlock', 'brewing', 5], ['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3], ['DispenserBlock', 'dispenser', 9], ['HopperBlock', 'hopper', 5], ['DaylightDetectorBlock', 'daylight', 0], ['JukeboxBlock', 'jukebox', 1], ['SpawnerBlock', 'spawner', 0], ['CampfireBlock', 'campfire', 4], ['ChiseledBookShelfBlock', 'chiseled_bookshelf', 6]];
+const KINDS: [string, string, number][] = [['AbstractBannerBlock', 'banner', 0], ['BeehiveBlock', 'beehive', 0], ['ShulkerBoxBlock', 'shulker_box', 27], ['SignBlock', 'sign', 0], ['BeaconBlock', 'beacon', 0], ['EndGatewayBlock', 'gateway', 0], ['BrewingStandBlock', 'brewing', 5], ['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3], ['DispenserBlock', 'dispenser', 9], ['HopperBlock', 'hopper', 5], ['DaylightDetectorBlock', 'daylight', 0], ['JukeboxBlock', 'jukebox', 1], ['SpawnerBlock', 'spawner', 0], ['CampfireBlock', 'campfire', 4], ['ChiseledBookShelfBlock', 'chiseled_bookshelf', 6], ['CreakingHeartBlock', 'creaking_heart', 0]];
 
 export class BlockEntities {
   private map = new Map<string, BlockEntity>();
@@ -137,6 +143,8 @@ export class BlockEntities {
     if (e.type === 'beacon') this.game.sounds.play('block.beacon.deactivate', 1, 1, [x + 0.5, y + 0.5, z + 0.5]);
     // JukeboxBlockEntity: the disc jumps out on top and the music stops (setRemoved)
     if (e.type === 'jukebox') { this.jukeboxPop(e); this.game.recordEvent(e.x, e.y, e.z, null); this.changedAt(x, z); return; }
+    // CreakingHeartBlockEntity.preRemoveSideEffects: its creaking crumbles
+    if (e.type === 'creaking_heart') { this.game.hearts.removeProtector(e); return; }
     // a shulker box keeps what it holds: it went into the box that dropped (or into nothing)
     if (e.type === 'shulker_box') { this.changedAt(x, z); return; }
     const g = this.game, ents = g.survival.entities, R = Math.random, tri = (mode: number, dev: number) => mode + dev * (R() - R());
@@ -534,6 +542,7 @@ export class BlockEntities {
       else if (e.type === 'beacon') this.tickBeacon(e);
       else if (e.type === 'beehive') g.beehives.tick(e);
       else if (e.type === 'campfire') this.tickCampfire(e);
+      else if (e.type === 'creaking_heart') this.game.hearts.tick(e);
       // TheEndGatewayBlockEntity.portalTick: it ages, its cooldown runs out, and every two minutes it flashes anyway
       else if (e.type === 'gateway') { const cool = (e.cooldown ?? 0) > 0; e.age = (e.age ?? 0) + 1; if (cool) e.cooldown!--; else if (e.age % 2400 === 0) e.cooldown = 40; }
       // DaylightDetectorBlock.tickEntity: a look at the sky once a second

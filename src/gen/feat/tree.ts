@@ -594,7 +594,8 @@ const DECORATORS: Record<string, Decorator> = {
     for (const k of list) {
       const x = ux(k), y = uy(k), z = uz(k); let ok = true;
       for (let d = 0; d < 6; d++) if (!T.logsTag[L.get(x + DX[d], y + (d === 1 ? 1 : d === 0 ? -1 : 0), z + DZ[d])]) { ok = false; break; }
-      if (ok) { T.setDeco(x, y, z, T.D.id('creaking_heart', { creaking_heart_state: 'dormant', natural: 'true' })); return; }
+      // (its block entity comes with it, as the chunk would make one for the block)
+      if (ok) { T.setDeco(x, y, z, T.D.id('creaking_heart', { creaking_heart_state: 'dormant', natural: 'true' })); T.D.bes?.push({ x, y, z, nbt: {} }); return; }
     }
   },
   cocoa: (T, p) => {

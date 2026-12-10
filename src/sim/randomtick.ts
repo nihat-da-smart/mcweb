@@ -261,6 +261,9 @@ export class RandomTicks {
         sim.setBlock(x, y, z, age + 1 >= 2 ? b.id('torchflower') : b.with(s, 'age', String(age + 1)), 2);
       },
       CropBlock: crop,
+      // EyeblossomBlock.randomTick and FlowerPotBlock.randomTick: open at night, closed by day (the game decides)
+      EyeblossomBlock: (s, x, y, z) => this.sim.eyeblossom?.(s, x, y, z, true),
+      FlowerPotBlock: (s, x, y, z) => this.sim.eyeblossom?.(s, x, y, z, true),
       SugarCaneBlock: (s, x, y, z) => {
         if (!isAir(get(x, y + 1, z))) return;
         let height = 1; while (b.stateBlock[get(x, y - height, z)] === b.stateBlock[s]) height++;

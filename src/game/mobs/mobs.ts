@@ -14,6 +14,7 @@ import { Armadillo } from './armadillo';
 import { Panda } from './panda';
 import { Axolotl } from './axolotl';
 import { Allay } from './allay';
+import { Creaking } from './creaking';
 import { Tadpole } from './frog';
 import { Parrot, imitateNearby, parrotAmbient, parrotPitch } from './parrot';
 import type { Game } from '../../engine/game';
@@ -181,6 +182,9 @@ export class Mobs {
       sameStack: (a, b) => sv().items.same(a, b),
       vibration: (x, y, z, target, ticks) => g.effects.vibration(x, y, z, target, ticks),
       vibrationOccluded: (x0, y0, z0, x1, y1, z1) => self.vibrationOccluded(x0, y0, z0, x1, y1, z1),
+      visualClear: (x0, y0, z0, x1, y1, z1) => clearLine(g.world, g.info, x0, y0, z0, x1, y1, z1, self.visualShapes()),
+      crumble: (x, y, z, state) => g.effects.crumble(x, y, z, b.parse(state)),
+      hearts: { protects: (x, y, z, m) => m instanceof Creaking && g.hearts.protects(x, y, z, m), hurt: (x, y, z) => g.hearts.creakingHurt(x, y, z) },
       throwPotion: (owner, potion, dx, dy, dz, power, uncertainty) => g.projectiles.throwPotion(owner, potion, dx, dy, dz, power, uncertainty),
       spit: (owner, x, y, z) => g.projectiles.spit(owner, x, y, z),
       sitOnShoulder: (m) => self.sitOnShoulder(m),
@@ -790,6 +794,20 @@ export class Mobs {
       }
     }
   }
+  /**
+   * BlockBehaviour.getVisualShape of every state (ClipContext.Block.VISUAL): glass, panes and bars and powder snow are
+   * nothing, fences and snow their outline, mud and soul sand a whole block, the rest their collision
+   */
+  private visual: Uint16Array | null = null;
+  visualShapes(): Uint16Array {
+    if (this.visual) return this.visual;
+    const g = this.game, info = g.info, b = g.blocks, a = new Uint16Array(info.count), full = info.outline[b.id('stone')];
+    for (let s = 0; s < info.count; s++) {
+      const n = b.name(s), is = (c: string) => info.isA(n, c);
+      a[s] = is('TransparentBlock') || is('IronBarsBlock') || is('PowderSnowBlock') ? 0 : is('FenceBlock') || is('SnowLayerBlock') ? info.outline[s] : is('MudBlock') || is('SoulSandBlock') ? full : info.collision[s];
+    }
+    return (this.visual = a);
+  }
   /** entities of kinds that do not exist yet (kept for whoever wants them) */
   pendingStructure: { x: number; y: number; z: number; yaw: number; nbt: any }[] = [];
   /** applies saved entity data that a kind understands (villager data, variants) */
@@ -884,7 +902,7 @@ export class Mobs {
         const b = m.box();
         if (pb[0] < b[3] && pb[3] > b[0] && pb[1] < b[4] && pb[4] > b[1] && pb[2] < b[5] && pb[5] > b[2]) {
           let xa = m.x - p.x, za = m.z - p.z, dd = Math.max(Math.abs(xa), Math.abs(za));
-          if (dd >= 0.01) { dd = Math.sqrt(dd); xa /= dd; za /= dd; const pow = Math.min(1 / dd, 1); xa *= pow * 0.05; za *= pow * 0.05; if (!m.isVehicle) { m.vx += xa; m.vz += za; } if (!p.vehicle) { p.vx -= xa; p.vz -= za; } }
+          if (dd >= 0.01) { dd = Math.sqrt(dd); xa /= dd; za /= dd; const pow = Math.min(1 / dd, 1); xa *= pow * 0.05; za *= pow * 0.05; if (!m.isVehicle && m.pushable()) { m.vx += xa; m.vz += za; } if (!p.vehicle) { p.vx -= xa; p.vz -= za; } }
         }
       }
     }
@@ -1291,6 +1309,8 @@ export class Mobs {
         // addOrAppendStack: equal items pile up at one position
         const e = drops.find((q) => q.stack.id === st.id && q.stack.count + st.count <= sv.items.maxStack(st.id)); if (e) e.stack.count += st.count; else drops.push({ stack: st, pos });
       }
+      // CreakingHeartBlock.onExplosionHit: its creaking dies of the blast (a player who set it off gets the experience)
+      if (g.hearts.isHeart(s)) g.hearts.exploded(pos[0], pos[1], pos[2], s, o.owner ?? null);
       sim.setBlock(pos[0], pos[1], pos[2], 0, 3);
       // BeehiveBlock.onExplosionHit: the bees around turn on the player
       if (hive) g.beehives.angerNearby(pos[0], pos[1], pos[2]);

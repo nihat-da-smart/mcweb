@@ -960,7 +960,7 @@ export class Projectiles {
       else {
         // SmallFireball.onHitEntity: five seconds of fire, which it keeps only if the blow landed
         const isPlayer = target === g.mobs.world.player, before = isPlayer ? sv.fireTicks : (target as Mob).fireTicks;
-        if (isPlayer) g.mobs.world.ignitePlayer(5); else if (!(target as Mob).def.fireImmune) (target as Mob).fireTicks = Math.max((target as Mob).fireTicks, 100);
+        if (isPlayer) g.mobs.world.ignitePlayer(5); else if (!(target as Mob).fireImmune()) (target as Mob).fireTicks = Math.max((target as Mob).fireTicks, 100);
         if (!hurt(5)) { if (isPlayer) sv.fireTicks = before; else (target as Mob).fireTicks = before; }
       }
     } else if (block && b.small) {

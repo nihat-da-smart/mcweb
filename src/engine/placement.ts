@@ -25,6 +25,8 @@ export class Placement {
   /** the part of getStateForPlacement that looks at redstone power (lamps, doors, gates, repeaters, wire) */
   powerState: ((s: number, x: number, y: number, z: number) => number) | null = null;
   private power(s: number, c: PlaceCtx): number { return this.powerState ? this.powerState(s, c.x, c.y, c.z) : s; }
+  /** CreakingHeartBlock.updateState: a heart put between two pale oak logs of its axis wakes at once (set by the game) */
+  heartState: ((s: number, x: number, y: number, z: number) => number) | null = null;
   /** rules and shapes are the shared ports of BlockState.canSurvive and updateShape that world generation and the simulation use */
   constructor(private blocks: Blocks, private info: StateInfo, private level: LevelRW, blockTags: Record<string, string[]>, private rules: Rules, private shapes: ShapeUpdater) {
     for (const t of ['walls', 'snow', 'wall_hanging_signs', 'all_hanging_signs']) this.tags[t] = blocks.stateSet(blockTags['minecraft:' + t] ?? []);
@@ -175,6 +177,10 @@ export class Placement {
       s = b.with(s, 'shape', this.shapes.stairShape(s, c.x, c.y, c.z, this.reader));
     } else if (this.is(block, 'RotatedPillarBlock')) {
       s = b.with(s, 'axis', c.face < 2 ? 'y' : c.face < 4 ? 'z' : 'x');
+    } else if (this.is(block, 'CreakingHeartBlock')) {
+      // CreakingHeartBlock.getStateForPlacement: along the clicked face's axis, awake (or dormant by day) between its logs
+      s = b.with(s, 'axis', c.face < 2 ? 'y' : c.face < 4 ? 'z' : 'x');
+      if (this.heartState) s = this.heartState(s, c.x, c.y, c.z);
     } else if (this.is(block, 'TrapDoorBlock')) {
       // (one that replaces the clicked block faces the player, as if the click had been from above or below)
       if (!c.replaceClicked && c.face >= 2) s = b.with(b.with(s, 'facing', face), 'half', upperHalf ? 'top' : 'bottom'); else s = b.with(b.with(s, 'facing', OPPN[hfacing]), 'half', c.face === 1 ? 'bottom' : 'top');
