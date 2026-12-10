@@ -258,6 +258,12 @@ export class Effects {
         p.r = p.g = p.b = R() * 0.3; p.size *= 0.75 * scale; p.life = Math.max(Math.trunc((8 / (R() * 0.8 + 0.2)) * scale), 1); p.grow = 1; byAge();
         break;
       }
+      case 'campfire_cosy_smoke': case 'campfire_signal_smoke': { // CampfireSmokeParticle: a big slow puff, a picture picked at random
+        const signal = kind === 'campfire_signal_smoke';
+        p.size *= 3; p.bw = 0.125; p.bh = 0.25; p.life = Math.floor(R() * 50) + (signal ? 280 : 80); p.gravity = 3.0e-6;
+        p.vx = xa; p.vy = ya + R() / 500; p.vz = za; p.tex = frames[Math.floor(R() * frames.length)]; p.a = signal ? 0.95 : 0.9;
+        break;
+      }
       case 'cloud': case 'sneeze': { // PlayerCloudParticle: a puff that hangs, then fades (SneezeProvider: green and see-through)
         scatter(0, 0, 0); p.friction = 0.96; p.vx = p.vx * 0.1 + xa; p.vy = p.vy * 0.1 + ya; p.vz = p.vz * 0.1 + za;
         p.r = p.g = p.b = 1 - R() * 0.3; p.size *= 1.875; p.life = Math.max(Math.trunc(Math.trunc(8 / (R() * 0.8 + 0.3)) * 2.5), 1); p.grow = 1; p.physics = false; byAge();
@@ -407,6 +413,20 @@ export class Effects {
       if (p.kind === 'dripping_water' || p.kind === 'dripping_lava') this.spawn(p.kind === 'dripping_water' ? 'falling_water' : 'falling_lava', p.x, p.y, p.z);
       if (p.kind === 'dripping_honey') this.spawn('falling_honey', p.x, p.y, p.z);
       return false;
+    }
+    // CampfireSmokeParticle.tick: it wanders a little sideways, sinks by a hair and fades over its last three seconds
+    if (p.kind === 'campfire_cosy_smoke' || p.kind === 'campfire_signal_smoke') {
+      if ((p.a ?? 1) <= 0) return false;
+      const R = Math.random;
+      p.vx += (R() / 5000) * (R() < 0.5 ? 1 : -1); p.vz += (R() / 5000) * (R() < 0.5 ? 1 : -1); p.vy -= p.gravity;
+      if (!p.stopped) {
+        const m = this.collide(p, p.vx, p.vy, p.vz, p.bw, p.bh);
+        p.x += m[0]; p.y += m[1]; p.z += m[2];
+        if (Math.abs(p.vy) >= 1.0e-5 && Math.abs(m[1]) < 1.0e-5) p.stopped = true;
+        if (m[0] !== p.vx) p.vx = 0; if (m[2] !== p.vz) p.vz = 0;
+      }
+      if (p.age >= p.life - 60 && (p.a ?? 1) > 0.01) p.a = (p.a ?? 1) - 0.015;
+      return true;
     }
     if (!p.still) {
       p.vy -= 0.04 * p.gravity;

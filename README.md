@@ -377,6 +377,10 @@ Ported from the game code and data, checked with small test worlds and by eye:
   water, coral away from water dies a few seconds later. "The height limit for building is 319" at the top
 - cakes: a candle on a whole cake, slices that feed you (only when hungry), a candle blown out, the candle back when
   a candle cake is bitten. Lit candles flicker with flames and smoke
+- flower pots take any plant that has a potted form and give it back; campfires cook up to four pieces of food (lit
+  or not they take them; a dead fire lets the cooking fade), drop them done, and send up their columns of smoke (a
+  tall one over hay); chiseled bookshelves take books into the slot you click (two rows of three), give them back,
+  show which slots are full, feed comparators the slot touched last and work with hoppers
 - the four game modes: survival, creative, adventure (no breaking or placing) and spectator (flies through
   blocks, opens containers to look), with the game mode switcher and "Allow Commands" per world
 - the chat with its history, scrolling and fading lines, and commands with the game's syntax, feedback and
@@ -665,7 +669,7 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 - crafters, sculk sensors, command block and spawner minecarts, the experimental minecart
   movement. Dispensers do not shoot fire charges or place boats yet (those items drop out instead)
 - the cartography table, maps. Pointed dripstone does not drip, grow or fall. Armour stands, maps in item frames
-- decorated pot contents, flower pots, campfire cooking, chiseled bookshelves, lecterns and books, shelves
+- decorated pot contents, lecterns and books, shelves. Eyeblossoms do not open and close yet
 - command suggestions while typing, the menu of a spectator, advancements, statistics, the other option
   screens (sounds, language, resource packs and so on)
 - multiplayer

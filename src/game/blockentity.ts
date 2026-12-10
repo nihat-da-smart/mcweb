@@ -3,6 +3,7 @@ import type { Game } from '../engine/game';
 import type { ItemStack, BannerLayer } from './items';
 import { Spawners, type SpawnerData } from './spawner';
 import { DYE } from '../engine/special';
+import { Pose } from '../engine/pose';
 
 export interface BlockEntity {
   type: string; x: number; y: number; z: number;
@@ -34,6 +35,19 @@ export interface BlockEntity {
   patterns?: BannerLayer[]; itemName?: string; rarity?: string;
   /** beehive (BeehiveBlockEntity): the bees inside, and the flower one of them knew */
   bees?: import('./beehive').BeeOccupant[]; flowerPos?: number[];
+  /** campfire (CampfireBlockEntity): how long each of the four foods has cooked, and how long it takes */
+  cookTimes?: number[]; cookTotals?: number[];
+  /** chiseled bookshelf (ChiseledBookShelfBlockEntity): the slot last put into or taken from (-1: none yet) */
+  last?: number;
+}
+/**
+ * CampfireBlock.makeParticles: a puff of the campfire's smoke (higher and longer lived over a signal fire) somewhere over the
+ * fire, and, when it is smoking more, a little plain smoke too
+ */
+export function campfireSmoke(fx: { spawn(kind: string, x: number, y: number, z: number, xa?: number, ya?: number, za?: number): void }, x: number, y: number, z: number, signal: boolean, smoking: boolean) {
+  const R = Math.random, side = () => (R() < 0.5 ? 1 : -1);
+  fx.spawn(signal ? 'campfire_signal_smoke' : 'campfire_cosy_smoke', x + 0.5 + (R() / 3) * side(), y + R() + R(), z + 0.5 + (R() / 3) * side(), 0, 0.07, 0);
+  if (smoking) fx.spawn('smoke', x + 0.5 + (R() / 4) * side(), y + 0.4, z + 0.5 + (R() / 4) * side(), 0, 0.005, 0);
 }
 /** SignText: four lines, the dye they are written in and whether they glow */
 export interface SignText { lines: string[]; color: string; glow: boolean; }
@@ -53,7 +67,7 @@ interface Brew { input: string; potions: string[] | null; reagent: string; out: 
 const short = (id: string) => (id.startsWith('minecraft:') ? id.slice(10) : id);
 const key = (x: number, y: number, z: number) => x + ',' + y + ',' + z;
 /** block class to block entity type and slot count */
-const KINDS: [string, string, number][] = [['AbstractBannerBlock', 'banner', 0], ['BeehiveBlock', 'beehive', 0], ['ShulkerBoxBlock', 'shulker_box', 27], ['SignBlock', 'sign', 0], ['BeaconBlock', 'beacon', 0], ['EndGatewayBlock', 'gateway', 0], ['BrewingStandBlock', 'brewing', 5], ['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3], ['DispenserBlock', 'dispenser', 9], ['HopperBlock', 'hopper', 5], ['DaylightDetectorBlock', 'daylight', 0], ['JukeboxBlock', 'jukebox', 1], ['SpawnerBlock', 'spawner', 0]];
+const KINDS: [string, string, number][] = [['AbstractBannerBlock', 'banner', 0], ['BeehiveBlock', 'beehive', 0], ['ShulkerBoxBlock', 'shulker_box', 27], ['SignBlock', 'sign', 0], ['BeaconBlock', 'beacon', 0], ['EndGatewayBlock', 'gateway', 0], ['BrewingStandBlock', 'brewing', 5], ['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3], ['DispenserBlock', 'dispenser', 9], ['HopperBlock', 'hopper', 5], ['DaylightDetectorBlock', 'daylight', 0], ['JukeboxBlock', 'jukebox', 1], ['SpawnerBlock', 'spawner', 0], ['CampfireBlock', 'campfire', 4], ['ChiseledBookShelfBlock', 'chiseled_bookshelf', 6]];
 
 export class BlockEntities {
   private map = new Map<string, BlockEntity>();
@@ -205,7 +219,7 @@ export class BlockEntities {
   }
 
   // ---------------- furnaces (AbstractFurnaceBlockEntity)
-  private recipeType(block: string): string { return block === 'blast_furnace' ? 'blasting' : block === 'smoker' ? 'smoking' : 'smelting'; }
+  private recipeType(block: string): string { return block === 'blast_furnace' ? 'blasting' : block === 'smoker' ? 'smoking' : block.endsWith('campfire') ? 'campfire_cooking' : 'smelting'; }
   /** the cooking recipe of a furnace kind for an item (RecipeManager.CachedCheck) */
   cookingRecipe(block: string, id: string): { result: ItemStack; time: number; xp: number } | null {
     const type = this.recipeType(block); let m = this.cooking.get(type);
@@ -418,6 +432,95 @@ export class BlockEntities {
     sv.effects.add({ id: prim, amp, dur, ambient: true, particles: true, icon: true });
     if (lv >= 4 && prim !== sec && sec) sv.effects.add({ id: sec, amp: 0, dur, ambient: true, particles: true, icon: true });
   }
+  // ---------------- campfires (CampfireBlockEntity)
+  /**
+   * CampfireBlockEntity.placeFood: food that cooks on a campfire goes into its first free place (lit or not), with the time
+   * its recipe takes; false when there is no room
+   */
+  placeFood(e: BlockEntity, st: ItemStack, creative: boolean): boolean {
+    const items = e.items!;
+    for (let i = 0; i < items.length; i++) {
+      if (items[i]) continue;
+      const r = this.cookingRecipe('campfire', st.id); if (!r) return false;
+      (e.cookTotals ??= [0, 0, 0, 0])[i] = r.time; (e.cookTimes ??= [0, 0, 0, 0])[i] = 0;
+      items[i] = { ...st, count: 1 }; if (!creative) st.count--;
+      this.changed(e);
+      return true;
+    }
+    return false;
+  }
+  /**
+   * CampfireBlockEntity.cookTick (lit) and cooldownTick (out): food cooks a tick at a time and pops off done; on a dead fire
+   * what it had cooked fades two ticks at a time. particleTick: a lit fire sends up its column of smoke now and then, and
+   * what cooks on it smokes
+   */
+  private tickCampfire(e: BlockEntity) {
+    const g = this.game, st = g.world.getState(e.x, e.y, e.z), b = g.blocks, items = e.items!, times = (e.cookTimes ??= [0, 0, 0, 0]), totals = (e.cookTotals ??= [0, 0, 0, 0]);
+    if (!g.info.isA(b.name(st), 'CampfireBlock')) return;
+    const lit = b.get(st, 'lit') === 'true', R = Math.random;
+    let changed = false;
+    if (lit) {
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i]; if (!it) continue;
+        changed = true;
+        if (++times[i] >= totals[i]) {
+          const r = this.cookingRecipe('campfire', it.id), out: ItemStack = r ? { ...r.result } : it;
+          // Containers.dropItemStack at the block's corner: somewhere in it, tossed up a little
+          const tri = (mode: number, dev: number) => mode + dev * (R() - R());
+          g.survival.entities.spawn(e.x + R() * 0.75 + 0.125, e.y + R() * 0.75, e.z + R() * 0.75 + 0.125, out, tri(0, 0.11485000171139836), tri(0.2, 0.11485000171139836), tri(0, 0.11485000171139836));
+          items[i] = null;
+        }
+      }
+    } else for (let i = 0; i < items.length; i++) if (times[i] > 0) { changed = true; times[i] = Math.min(Math.max(times[i] - 2, 0), totals[i]); }
+    if (changed) this.changed(e);
+    if (!lit) return;
+    // (the client's particleTick)
+    const fx = g.effects, signal = b.get(st, 'signal_fire') === 'true';
+    if (Math.fround(R()) < 0.11) for (let n = Math.floor(R() * 2) + 2; n > 0; n--) campfireSmoke(fx, e.x, e.y, e.z, signal, false);
+    const rot = ['south', 'west', 'north', 'east'].indexOf(b.get(st, 'facing')!);
+    for (let i = 0; i < items.length; i++) {
+      if (!items[i] || !(Math.fround(R()) < 0.2)) continue;
+      const d = (((i + rot) % 4) + 4) % 4, step = [[0, 1], [-1, 0], [0, -1], [1, 0]][d], cw = [[-1, 0], [0, -1], [1, 0], [0, 1]][d];
+      const x = e.x + 0.5 - step[0] * 0.3125 + cw[0] * 0.3125, z = e.z + 0.5 - step[1] * 0.3125 + cw[1] * 0.3125;
+      for (let k = 0; k < 4; k++) fx.spawn('smoke', x, e.y + 0.5, z, 0, 5.0e-4, 0);
+    }
+  }
+  private pose = new Pose();
+  /**
+   * CampfireRenderer: each food lies flat over its corner of the fire, turned with the fire's facing, at three eighths
+   * of its size (the FIXED item transform)
+   */
+  drawCampfires(cx: number, cy: number, cz: number) {
+    const g = this.game, P = this.pose, b = g.blocks, out = g.effects.solid;
+    for (const e of this.map.values()) {
+      if (e.type !== 'campfire' || !e.items?.some((i) => i)) continue;
+      const x = e.x - cx, y = e.y - cy, z = e.z - cz; if (x * x + y * y + z * z > 64 * 64) continue;
+      const st = g.world.getState(e.x, e.y, e.z); if (!g.info.isA(b.name(st), 'CampfireBlock')) continue;
+      const l = g.world.getLight(e.x, e.y, e.z), light = l < 0 ? 0xf0 : l, rot = ['south', 'west', 'north', 'east'].indexOf(b.get(st, 'facing')!);
+      e.items.forEach((it, i) => {
+        if (!it) return;
+        P.reset(); P.translate(x + 0.5, y + 0.44921875, z + 0.5);
+        P.rotate(1, -[0, 90, 180, 270][(i + rot) % 4]); P.rotate(0, 90); P.translate(-0.3125, -0.3125, 0); P.scale(0.375, 0.375, 0.375);
+        g.hand.emitFixed(P, out, g.special.batches, it.id, light, it);
+      });
+    }
+  }
+
+  // ---------------- chiseled bookshelves (ChiseledBookShelfBlockEntity)
+  /**
+   * ChiseledBookShelfBlockEntity.setItem and removeItem: a book into a slot or out of it; the block shows which slots hold
+   * one, and comparators read the slot touched last
+   */
+  bookshelfSet(e: BlockEntity, slot: number, st: ItemStack | null) {
+    const g = this.game, b = g.blocks;
+    e.items![slot] = st; e.last = slot;
+    let s = g.world.getState(e.x, e.y, e.z);
+    if (!g.info.isA(b.name(s), 'ChiseledBookShelfBlock')) return;
+    for (let i = 0; i < 6; i++) s = b.with(s, `slot_${i}_occupied`, String(!!e.items![i]));
+    g.sim.setBlock(e.x, e.y, e.z, s, 3);
+    this.changed(e);
+  }
+
   tick() {
     const g = this.game, transfer = g.survival.transfer;
     for (const e of this.map.values()) {
@@ -428,6 +531,7 @@ export class BlockEntities {
       else if (e.type === 'spawner') this.game.spawners.tick(e);
       else if (e.type === 'beacon') this.tickBeacon(e);
       else if (e.type === 'beehive') g.beehives.tick(e);
+      else if (e.type === 'campfire') this.tickCampfire(e);
       // TheEndGatewayBlockEntity.portalTick: it ages, its cooldown runs out, and every two minutes it flashes anyway
       else if (e.type === 'gateway') { const cool = (e.cooldown ?? 0) > 0; e.age = (e.age ?? 0) + 1; if (cool) e.cooldown!--; else if (e.age % 2400 === 0) e.cooldown = 40; }
       // DaylightDetectorBlock.tickEntity: a look at the sky once a second

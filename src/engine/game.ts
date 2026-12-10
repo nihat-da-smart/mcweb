@@ -688,10 +688,10 @@ export class Game {
     const rules = new Rules(this.blocks, this.info, this.worldgen.blockTags, this.worldgen.fluidTags ?? {}), shapes = new ShapeUpdater(this.blocks, this.info, rules);
     // blocks whose block entity does something every tick: it is made with the block
     const hopper = new Uint8Array(this.info.count);
-    for (let i = 0; i < hopper.length; i++) { const n = this.blocks.name(i); if (this.info.isA(n, 'HopperBlock') || this.info.isA(n, 'DaylightDetectorBlock') || this.info.isA(n, 'BeaconBlock')) hopper[i] = 1; }
+    for (let i = 0; i < hopper.length; i++) { const n = this.blocks.name(i); if (this.info.isA(n, 'HopperBlock') || this.info.isA(n, 'DaylightDetectorBlock') || this.info.isA(n, 'BeaconBlock') || this.info.isA(n, 'CampfireBlock')) hopper[i] = 1; }
     const store: SimStore = {
       get: (x, y, z) => world.getState(x, y, z),
-      // (a hopper works from the moment it stands, a daylight detector and a beacon too)
+      // (a hopper works from the moment it stands, a daylight detector, a beacon and a campfire too)
       set: (x, y, z, s) => { const r = world.setState(x, y, z, s); if (r) { if (hopper[s] && this.survival.blockEntities) this.survival.blockEntities.ensure(x, y, z); this.pois?.changed(x, y, z, s); } return r; },
       loaded: (cx, cz) => { const c = world.get(cx, cz); return !!c && !!c.blocks && c.decoN === 9; },
       ticking: (cx, cz) => { const c = world.get(cx, cz); return !!c && c.live && c.stableN === 9; },
@@ -1416,6 +1416,67 @@ export class Game {
   private candleSmoke(x: number, y: number, z: number, state: number) {
     for (const o of candleWicks(this.blocks.name(state), this.blocks.get(state, 'candles'))) this.effects.spawn('smoke', x + o[0], y + o[1], z + o[2], 0, Math.fround(0.1), 0);
   }
+  /**
+   * FlowerPotBlock.useItemOn: a plant that fits goes into an empty pot (a pot that has one keeps it); useWithoutItem (the
+   * main hand, also with an item that does not fit): the plant comes out into the inventory, or drops
+   */
+  private useFlowerPot(h: Hit, held: ItemStack | null, hand: number): number {
+    const b = this.blocks, name = b.name(h.state), sv = this.survival;
+    if (!this.info.isA(name, 'FlowerPotBlock')) return 0;
+    const empty = name === 'flower_pot', plant = held ? this.assets.items?.[held.id]?.block : undefined;
+    // (FlowerPotBlock.POTTED_BY_CONTENT: potted_ and the plant, an azalea's pot named for its bush)
+    const potted = plant ? [`potted_${plant}`, `potted_${plant}_bush`].find((n) => b.has(n) && this.info.isA(n, 'FlowerPotBlock')) : undefined;
+    if (potted) {
+      if (!empty) return 2;
+      this.sim.setBlock(h.x, h.y, h.z, b.id(potted), 3);
+      if (!sv.creative) sv.consumeHeld();
+      return 1;
+    }
+    if (hand !== 0) return 0;
+    if (empty) return 2;
+    const content = name.slice('potted_'.length), block = b.has(content) ? content : content.replace(/_bush$/, ''), st: ItemStack = { id: this.info.blockData.get(block)?.item || block, count: 1 };
+    if (!sv.inv.add(st)) sv.throwItem(st);
+    this.sim.setBlock(h.x, h.y, h.z, b.id('flower_pot'), 3);
+    return 1;
+  }
+  /** CampfireBlock.useItemOn: food that cooks on a campfire goes onto it while it has room (else it is taken in for nothing) */
+  private useCampfire(h: Hit, held: ItemStack | null): number {
+    if (!held || !this.info.isA(this.blocks.name(h.state), 'CampfireBlock')) return 0;
+    const bes = this.survival.blockEntities;
+    if (!bes.cookingRecipe('campfire', held.id)) return 0;
+    const e = bes.ensure(h.x, h.y, h.z); if (!e) return 0;
+    if (!bes.placeFood(e, held, this.survival.creative)) return 2;
+    if (held.count <= 0) this.survival.inv.items[this.survival.inv.heldSlot] = null;
+    return 1;
+  }
+  /**
+   * ChiseledBookShelfBlock.useItemOn and useWithoutItem: on its front, a book goes into the slot clicked (two rows of three);
+   * with anything else in the main hand, or on a slot that has one, the book there comes out
+   */
+  private useBookshelf(h: Hit, held: ItemStack | null, hand: number): number {
+    const b = this.blocks, sv = this.survival, name = b.name(h.state);
+    if (!this.info.isA(name, 'ChiseledBookShelfBlock')) return 0;
+    const e = sv.blockEntities.ensure(h.x, h.y, h.z); if (!e) return 0;
+    // SelectableSlotContainer.getHitSlot: only the front counts; the column from the left as you face it, the row from the top
+    const facing = b.get(h.state, 'facing')!; if (['down', 'up', 'north', 'south', 'west', 'east'][h.face] !== facing) return 0;
+    const rx = h.px - h.x, ry = h.py - h.y, rz = h.pz - h.z;
+    const u = facing === 'north' ? 1 - rx : facing === 'south' ? rx : facing === 'west' ? rz : 1 - rz;
+    const section = (v: number, n: number) => Math.min(Math.max(Math.floor((Math.fround(v) * 16) / (16 / n)), 0), n - 1);
+    const slot = section(u, 3) + section(1 - ry, 2) * 3, at: [number, number, number] = [h.x + 0.5, h.y + 0.5, h.z + 0.5];
+    const book = !!held && sv.items.inTag(held.id, 'bookshelf_books');
+    if (book && !e.items![slot]) {
+      this.sounds.play(held!.id === 'enchanted_book' ? 'block.chiseled_bookshelf.insert.enchanted' : 'block.chiseled_bookshelf.insert', 1, 1, at);
+      const one = { ...held!, count: 1 }; if (!sv.creative) sv.consumeHeld();
+      sv.blockEntities.bookshelfSet(e, slot, one);
+      return 1;
+    }
+    if (hand !== 0) return 0;
+    const st = e.items![slot]; if (!st) return 2;
+    sv.blockEntities.bookshelfSet(e, slot, null);
+    this.sounds.play(st.id === 'enchanted_book' ? 'block.chiseled_bookshelf.pickup.enchanted' : 'block.chiseled_bookshelf.pickup', 1, 1, at);
+    if (!sv.inv.add(st)) sv.throwItem(st);
+    return 1;
+  }
   private useJukebox(x: number, y: number, z: number, state: number, hand: number): number {
     const sv = this.survival, bes = sv.blockEntities, e = bes.ensure(x, y, z); if (!e) return 0;
     if (this.blocks.get(state, 'has_record') === 'true') { if (hand !== 0) return 0; bes.jukeboxPop(e); return 1; }
@@ -1462,6 +1523,11 @@ export class Game {
       if (result === 0 && !sneaking && this.blocks.name(h.state) === 'respawn_anchor') result = this.sleep.useAnchor(h.x, h.y, h.z, h.state, held, hand);
       // CakeBlock and CandleCakeBlock.useItemOn and useWithoutItem: a candle onto a whole cake, a slice eaten, a candle blown out
       if (result === 0 && !sneaking) result = this.useCake(h, held, hand);
+      // FlowerPotBlock, CampfireBlock and ChiseledBookShelfBlock.useItemOn and useWithoutItem (2: taken in, but no swing)
+      for (const use of [() => this.useFlowerPot(h, held, hand), () => this.useCampfire(h, held), () => this.useBookshelf(h, held, hand)]) {
+        if (result !== 0 || sneaking) break;
+        const r = use(); if (r === 2) return true; result = r;
+      }
       const litCandle = this.info.isA(this.blocks.name(h.state), 'CandleBlock') && this.blocks.get(h.state, 'lit') === 'true';
       if (result === 0 && !sneaking) result = this.sim.useBlock(h.x, h.y, h.z, { facing: horizontalFacing(this.player.yaw), emptyHand: !held, face: h.face, hitY: h.py - h.y, offhand: hand === 1, holdsBlock: !!held && !!this.assets.items?.[held.id]?.block });
       // AbstractCandleBlock.extinguish: a wisp of smoke off every wick
@@ -1887,6 +1953,7 @@ export class Game {
       }
       // item frames with what they hold
       this.itemFrames.draw(frame.x, frame.y, frame.z);
+      this.survival.blockEntities.drawCampfires(frame.x, frame.y, frame.z);
       this.paintings.draw(frame.x, frame.y, frame.z);
       // shulker bullets
       if (hasModels) for (const u of this.projectiles.bullets) if (!u.dead) this.mobRenderer.drawBullet(u, this.special.batches, frame.x, frame.y, frame.z, pt, w.getLight(Math.floor(u.x), Math.floor(u.y), Math.floor(u.z)));

@@ -47,7 +47,18 @@ export class Transfer {
   containerAt(x: number, y: number, z: number, ignoreBlocked = true): Cont | null {
     const g = this.game, b = g.blocks, bes = this.bes, s = g.world.getState(x, y, z), kind = bes.kindOf(s); if (!kind) return null;
     const name = b.name(s), first = bes.ensure(x, y, z); if (!first) return null;
-    if (kind[0] === 'daylight' || kind[0] === 'gateway') return null;
+    if (kind[0] === 'daylight' || kind[0] === 'gateway' || kind[0] === 'campfire') return null;
+    if (kind[0] === 'chiseled_bookshelf') {
+      // ChiseledBookShelfBlockEntity (ListBackedContainer): one book a slot, books only; a book comes out only into a container
+      // with an empty slot or a stack it fits onto (canTakeItem)
+      const items = g.survival.items;
+      return {
+        size: 6, get: (i) => first.items![i], set: (i, st) => bes.bookshelfSet(first, i, st), slots: () => this.flatSlots(6),
+        canPlace: (i, st) => items.inTag(st.id, 'bookshelf_books') && !first.items![i],
+        canTake: (_i, st, _face, into) => { for (let k = 0; k < into.size; k++) { const t = into.get(k); if (!t || (items.same(t, st) && t.count + st.count <= items.maxStack(t.id))) return true; } return false; },
+        changed: () => bes.changed(first), hopper: null,
+      };
+    }
     if (kind[0] === 'jukebox') {
       // JukeboxBlockEntity (ContainerSingleItem): one disc; it comes out only for someone with an empty slot to take it
       return {
@@ -103,6 +114,8 @@ export class Transfer {
   }
   /** AbstractContainerMenu.getRedstoneSignalFromContainer: how full the container is, 0 to 15 */
   signal(_s: number, x: number, y: number, z: number): number {
+    // ChiseledBookShelfBlock.getAnalogOutputSignal: the slot last put into or taken from, counted from one
+    const e = this.bes.get(x, y, z); if (e?.type === 'chiseled_bookshelf') return (e.last ?? -1) + 1;
     const c = this.containerAt(x, y, z, false); if (!c) return 0;
     const items = this.game.survival.items; let pct = 0;
     for (let i = 0; i < c.size; i++) { const st = c.get(i); if (st) pct = Math.fround(pct + Math.fround(st.count / Math.min(99, items.maxStack(st.id)))); }
