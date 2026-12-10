@@ -22,6 +22,7 @@ import { panda } from './panda';
 import { allay } from './allay';
 import { creaking } from './creaking';
 import { sniffer } from './sniffer';
+import { breeze, type BreezeHooks } from './breeze';
 import { axolotl } from './axolotl';
 import { frogs } from './frog';
 import { dolphin } from './dolphin';
@@ -101,10 +102,12 @@ export interface SpeciesHooks {
   piglins: PiglinHooks;
   /** shulkers: their bullets, what their lids push, their teleports */
   shulker: ShulkerHooks;
+  /** breezes: their wind charges */
+  breeze: BreezeHooks;
 }
 export function species(h: SpeciesHooks): Record<string, MobDef> {
   const base = baseSpecies(h);
-  const all: Record<string, MobDef> = { ...base, ...villagers(), ...golems(), ...monsters(base), enderman: enderman(h.enderman), slime: slime(h.slime), bat: bat(), silverfish: silverfish(h.silverfish), phantom: phantom(), ender_dragon: enderDragon(), shulker: shulker(h.shulker), witch: witch(), wither: wither(), ...aquatic(), dolphin: dolphin(), ...equines(), ...camels(), goat: goat(), armadillo: armadillo(), panda: panda(), axolotl: axolotl(), allay: allay(), creaking: creaking(), sniffer: sniffer(), ...frogs(), ...felines(), rabbit: rabbit(), wolf: wolf(h.biomeHas), polar_bear: polarBear(), fox: fox(h.biomeHas), parrot: parrot() };
+  const all: Record<string, MobDef> = { ...base, ...villagers(), ...golems(), ...monsters(base), enderman: enderman(h.enderman), slime: slime(h.slime), bat: bat(), silverfish: silverfish(h.silverfish), phantom: phantom(), ender_dragon: enderDragon(), shulker: shulker(h.shulker), witch: witch(), wither: wither(), ...aquatic(), dolphin: dolphin(), ...equines(), ...camels(), goat: goat(), armadillo: armadillo(), panda: panda(), axolotl: axolotl(), allay: allay(), creaking: creaking(), sniffer: sniffer(), breeze: breeze(h.breeze), ...frogs(), ...felines(), rabbit: rabbit(), wolf: wolf(h.biomeHas), polar_bear: polarBear(), fox: fox(h.biomeHas), parrot: parrot() };
   Object.assign(all, traders());
   Object.assign(all, netherMobs(base, all.slime, h.nether));
   Object.assign(all, piglinMobs(h.piglins));

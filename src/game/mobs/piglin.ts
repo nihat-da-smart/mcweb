@@ -34,7 +34,9 @@ export class Memories {
   constructor(private now: () => number) {}
   get<T = any>(k: string): T | undefined {
     const e = this.m.get(k); if (!e) return undefined;
-    if (e.until <= this.now()) { this.m.delete(k); return undefined; }
+    // (MemorySlot.tick: the time to live counts down once a tick and the memory goes when it was already at nought, so a
+    // memory set for n ticks is still there n ticks later)
+    if (e.until < this.now()) { this.m.delete(k); return undefined; }
     return e.v as T;
   }
   has(k: string): boolean { return this.get(k) !== undefined; }
@@ -146,6 +148,9 @@ abstract class BrainMob extends Base {
   }
   /** MoveToTargetSink.checkExtraStartConditions: a kind that may not set off (an armadillo rolled up) */
   protected mayWalk(): boolean { return true; }
+  /** MoveToTargetSink.start and stop of a kind's own sink (a breeze slides) */
+  protected walkStarted() {}
+  protected walkStopped() {}
   /** MoveToTargetSink (150 to 250 ticks at most): a path to the walk target, made again when the target moves more than two blocks */
   /** MoveToTargetSink's shortest and longest time on one walk target (150 and 250 unless a kind says otherwise) */
   protected sinkTimes: [number, number] = [150, 250];
@@ -159,11 +164,13 @@ abstract class BrainMob extends Base {
       if (reached || !this.computePath(wt)) { M.erase('walk_target'); if (reached) M.erase('cant_reach_walk_target_since'); return; }
       this.walkLast = trackerBlock(wt.t); this.walkEnd = now + this.sinkTimes[0] + this.rnd.int(this.sinkTimes[1] - this.sinkTimes[0] + 1);
       this.nav.moveToPath(this.walkPath, wt.speed);
+      this.walkStarted();
     }
     wt = M.get<WalkTarget>('walk_target');
     if (now > this.walkEnd || !wt || this.nav.isDone() || this.reached(wt)) {
       if (wt && !this.reached(wt) && this.nav.stuck) this.walkCooldown = this.rnd.int(40);
       this.nav.stop(); M.erase('walk_target'); this.walkEnd = -1; this.walkPath = null;
+      this.walkStopped();
       return;
     }
     const b = trackerBlock(wt.t), l = this.walkLast!;
@@ -385,9 +392,11 @@ abstract class BrainMob extends Base {
   /** Brain.setActiveActivityToFirstValid: the memory of the activity it leaves is erased; a new one may make a sound */
   protected setActivity(a: string): boolean {
     if (a === this.activity) return false;
-    const mem = ACTIVITY_MEMORY[this.activity]; if (mem) this.mem.erase(mem);
+    const mem = this.activityMemory(this.activity); if (mem) this.mem.erase(mem);
     this.activity = a; return true;
   }
+  /** the memory an activity erases when the brain leaves it (none for a kind whose activities were made without one) */
+  protected activityMemory(a: string): string | undefined { return ACTIVITY_MEMORY[a]; }
   /** the conversion clock (AbstractPiglin and Hoglin.customServerAiStep): three hundred ticks where piglins zombify, shaking all the while */
   protected converting(h: PiglinHooks): boolean { return !this.data.immune && h.zombify(this.x, this.y, this.z); }
   protected tickConversion(h: PiglinHooks, into: string, sound: string) {

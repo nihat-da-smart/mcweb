@@ -686,10 +686,14 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   a patch of dirt, grass, moss or mud it has not dug before, searches it nose down, digs, and comes up with torchflower
   seeds or a pitcher pod, then stands up happy and rests for eight minutes. Torchflower seeds tempt them, and two fed
   ones lay an egg instead of having a young one. Their young take two days to grow up
+- breezes (spawn eggs for now; trial spawners come next): they fight only players and iron golems. A breeze charges up
+  and fires wind charges whose gust throws you high into the air, leaps in high arcs to land behind you, and slides
+  about you on its whirlwind when you are close. Arrows, snowballs, fireballs and the like bounce back off it; wind
+  charges hit it, and nothing another breeze does can hurt it. It takes no fall damage
 
 ## Not there yet
 
-- the other mobs: the warden, the breeze, the happy ghast, the copper golem,
+- the other mobs: the warden, the happy ghast, the copper golem,
   the nautilus, the sulfur cube, the illusioner.
   Where the game would spawn one of those, nothing appears
 - woodland mansions. Strider jockeys and baby piglins on hoglins

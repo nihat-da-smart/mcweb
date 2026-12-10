@@ -124,6 +124,7 @@ export class MobRenderer {
     if (t === 'vex') return ['vex#main', m.data.charging ? 'illager/vex_charging' : 'illager/vex'];
     if (t === 'allay') return ['allay#main', 'allay/allay'];
     if (t === 'creaking') return ['creaking#main', 'creaking/creaking'];
+    if (t === 'breeze') return ['breeze#main', 'breeze/breeze'];
     if (t === 'sniffer') return baby ? ['sniffer_baby#main', 'sniffer/snifflet'] : ['sniffer#main', 'sniffer/sniffer'];
     if (t === 'ravager') return ['ravager#main', 'illager/ravager'];
     if (t === 'guardian') return ['guardian#main', 'guardian/guardian'];
@@ -439,8 +440,8 @@ export class MobRenderer {
       const root = M.get(lay); this.anim(root, m, partial, headYaw, headPitch);
       // RenderType.eyes: blended over the model, unshaded and at full brightness
       // (a shulker's shell is culled: RenderTypes.entityCutoutZOffset)
-      // (RenderTypes.entityTranslucent for the whole model of an allay or a vex: blended, and it hides what is behind it)
-      const glassy = lay === layer && (m.def.type === 'allay' || m.def.type === 'vex');
+      // (RenderTypes.entityTranslucent for the whole model of an allay, a vex or a breeze: blended, and it hides what is behind it)
+      const glassy = lay === layer && (m.def.type === 'allay' || m.def.type === 'vex' || m.def.type === 'breeze');
       s.batch = eyes ? out.get(texture, DECAL) : translucent ? out.get(texture, DECAL, overlay) : glassy ? out.get(texture, PARTICLE, overlay) : out.get(texture, shulker ? CULL : NO_CULL, overlay); s.light = eyes ? lightWord(255) : lightWord(light); s.a = 1; s.flat = eyes;
       s.r = ((color >> 16) & 255) / 255; s.g = ((color >> 8) & 255) / 255; s.b = (color & 255) / 255;
       root.render(P, s); s.flat = false;
@@ -627,6 +628,20 @@ export class MobRenderer {
     // SlimeOuterLayer: the see-through jelly around the core
     if (m.def.type === 'slime') part('slime#outer', 'slime/slime', 0xffffff, false, true);
     if (m.def.type === 'phantom') part('phantom#main', 'phantom/phantom_eyes', 0xffffff, true);
+    // BreezeWindLayer: the gust it rides on, see-through and unshaded, its texture drifting sideways (RenderTypes.breezeWind);
+    // BreezeEyesLayer: the eyes at full brightness, still shaded by their faces (RenderTypes.breezeEyes)
+    if (m.def.type === 'breeze') {
+      if (M.has('breeze#wind')) {
+        const root = M.get('breeze#wind'); this.anim(root, m, partial, headYaw, headPitch);
+        s.batch = out.get('~breeze/breeze_wind', DECAL, OV_NONE); s.light = lightWord(light); s.r = s.g = s.b = s.a = 1; s.flat = true;
+        s.du = (Math.fround(age * Math.fround(0.02))) % 1; s.dv = 0; root.render(P, s); s.du = 0; s.flat = false;
+      }
+      if (M.has('breeze#eyes')) {
+        const root = M.get('breeze#eyes'); this.anim(root, m, partial, headYaw, headPitch);
+        s.batch = out.get('breeze/breeze_eyes', DECAL, OV_NONE); s.light = lightWord(255); s.r = s.g = s.b = s.a = 1; s.flat = false;
+        root.render(P, s);
+      }
+    }
     // CreakingRenderer's LivingEntityEmissiveLayer: the eyes glow while it is awake (and flicker as it crumbles)
     if (m.def.type === 'creaking' && (tearing ? (m as any).eyesGlowing : (m as any).active)) part('creaking#eyes', 'creaking/creaking_eyes', 0xffffff, true);
     if (m.def.type === 'enderman') {

@@ -385,6 +385,8 @@ export class Mob implements PathMob, Target {
   onGround = false; horizontalCollision = false; verticalCollision = false; fallDistance = 0;
   inWater = false; inLava = false; waterHeight = 0; lavaHeight = 0; eyeInWater = false;
   health: number; deathTime = 0; hurtTime = 0; hurtDuration = 0; invulnerableTime = 0; lastHurt = 0; lastDamageType: string | null = null; lastDamageStamp = 0;
+  /** DamageSource.getEntity of the last blow (getLastDamageSource) */
+  lastDamageBy: Target | null = null;
   /** LivingEntity.speed (set through setSpeed) and the travel input */
   speed = 0; xxa = 0; yya = 0; zza = 0; jumping = false; noJumpDelay = 0; noActionTime = 0;
   walkSpeed = 0; walkSpeedO = 0; walkPos = 0;
@@ -551,6 +553,8 @@ export class Mob implements PathMob, Target {
     return w.blocks.name(w.getState(x, y - 1, z)) === (this.def.homeBlock ?? 'grass_block') ? 10 : cost;
   }
   playSound(name: string | undefined, volume = this.def.soundVolume ?? 1, pitch = this.voicePitch()) { this.world.sound(name, this.x, this.y, this.z, volume, pitch); }
+  /** Mob.playAmbientSound */
+  protected playAmbientSound() { this.playSound(this.soundOf('ambient')); }
   soundOf(kind: 'ambient' | 'hurt' | 'death'): string | undefined { return this.def.sound ? this.def.sound(this, kind) : this.def.sounds[kind]; }
   voicePitch(): number { return (this.rnd.float() - this.rnd.float()) * 0.2 + (this.baby ? 1.5 : 1.0); }
 
@@ -795,7 +799,11 @@ export class Mob implements PathMob, Target {
     // resolveMobResponsibleForDamage and resolvePlayerResponsibleForDamage
     const by = src?.by;
     // (the damage types of the no_anger tag, a goat's ram, make nobody the attacker to take revenge on)
-    if (by && by !== this && type !== 'mob_attack_no_aggro') { this.lastHurtByMob = by; this.lastHurtByMobStamp = this.tickCount; if (by.isPlayer) this.hurtByPlayerStamp = this.tickCount; }
+    // (a wind charge angers none of the no_anger_from_wind_charge kinds, but who threw it still counts as having hurt it)
+    if (by && by !== this && type !== 'mob_attack_no_aggro') {
+      if (!(type === 'wind_charge' && this.def.tags?.has('no_anger_from_wind_charge'))) { this.lastHurtByMob = by; this.lastHurtByMobStamp = this.tickCount; }
+      if (by.isPlayer) this.hurtByPlayerStamp = this.tickCount;
+    }
     if (took) {
       // handleDamageEvent: the limbs flail
       this.walkSpeed = 1.5;
@@ -806,7 +814,7 @@ export class Mob implements PathMob, Target {
         this.knockback(0.4, xd, zd);
       }
     }
-    this.lastDamageType = type; this.lastDamageStamp = this.world.gameTime();
+    this.lastDamageType = type; this.lastDamageBy = by ?? null; this.lastDamageStamp = this.world.gameTime();
     if (this.health <= 0) { this.health = 0; this.killer = by && by !== this ? by : null; if (took) this.playSound(this.soundOf('death')); this.die(); }
     else if (took) this.playSound(this.soundOf('hurt'));
     this.def.onHurt?.(this, type, amount, src);
@@ -1031,7 +1039,7 @@ export class Mob implements PathMob, Target {
     if (this.invulnerableTime > 0) this.invulnerableTime--;
     if (this.health <= 0) this.tickDeath();
     // Mob.baseTick: ambient sound
-    if (this.alive && this.rnd.int(1000) < this.ambientSoundTime++) { this.ambientSoundTime = -this.ambientInterval(); this.playSound(this.soundOf('ambient')); }
+    if (this.alive && this.rnd.int(1000) < this.ambientSoundTime++) { this.ambientSoundTime = -this.ambientInterval(); this.playAmbientSound(); }
     this.aiStep();
     // LivingEntity.tick: the body follows the movement (Mob.tickHeadTurn)
     this.tickBodyControl();

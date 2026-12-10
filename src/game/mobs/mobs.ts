@@ -325,6 +325,9 @@ export class Mobs {
         trail: (fx, fy, fz, tx, ty, tz) => g.teleportTrail(fx, fy, fz, tx, ty, tz),
         inBorder: () => true,
       },
+      breeze: {
+        charge: (owner, x, y, z, dx, dy, dz, power, uncertainty) => { g.projectiles.shootBreezeCharge(owner, x, y, z, dx, dy, dz, power, uncertainty); },
+      },
       piglins: {
         // CrossbowItem.shootProjectile at a target: from just under the eyes, aimed at a third of its height and lifted by a fifth of the distance
         crossbow: (owner, t, uncertainty) => {

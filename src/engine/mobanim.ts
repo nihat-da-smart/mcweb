@@ -985,3 +985,11 @@ export function sniffer(root: ModelPart, c: AnimCtx) {
   keyframes(root, P + (m.searching ? 'SNIFF_SEARCH' : 'WALK'), Math.trunc(c.pos * 50 * 9), Math.min(c.speed * 100, 1));
   for (const [k, n] of [['digging', 'DIG'], ['sniffing', 'LONGSNIFF'], ['rising', 'STAND_UP'], ['happy', 'HAPPY'], ['scenting', 'SNIFFSNIFF']] as const) { const t = since(m.anim[k], c.age); if (t !== null) keyframes(root, P + n, t); }
 }
+/**
+ * BreezeModel.setupAnim: no turn of the head; the idle whirl of the rods and the gust, then the shot, the slide and the
+ * settling after it, the breath in and the leap, each from the tick it started
+ */
+export function breeze(root: ModelPart, c: AnimCtx) {
+  const m = c.m as unknown as { anim: Record<string, number | undefined> };
+  for (const [k, n] of [['idle', 'IDLE'], ['shoot', 'SHOOT'], ['slide', 'SLIDE'], ['slideBack', 'SLIDE_BACK'], ['inhale', 'INHALE'], ['longJump', 'JUMP']] as const) { const t = since(m.anim[k], c.age); if (t !== null) keyframes(root, 'BreezeAnimation.' + n, t); }
+}

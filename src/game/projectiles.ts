@@ -35,6 +35,8 @@ export interface Arrow {
   pierce?: number; pierced?: Set<unknown>;
   /** ThrownTrident: the trident it is (picked up as it was), its loyalty, whether it struck, and its flight back */
   trident?: { stack: ItemStack; loyalty: number; dealt: boolean; returning: boolean; ret: number };
+  /** Projectile.lastDeflectedBy: what turned it back last (it turns it no more) */
+  deflectedBy?: Target | null;
 }
 /**
  * FireworkRocketEntity: a rocket that rises faster and faster (or flies straight on, when a crossbow or a dispenser shot it at
@@ -47,6 +49,7 @@ export interface Rocket {
   angled: boolean; owner: Owner; leftOwner: boolean; dead: boolean; tickCount: number; hcol: boolean;
   /** attachedToEntity: a rocket a gliding player set off, which drives them on */
   attached?: boolean;
+  deflectedBy?: Target | null;
 }
 /** FireworkParticles.Starter: the burst of a rocket, one star every other tick (no picture of its own) */
 interface Burst { x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; lifetime: number; explosions: FireworkExplosion[]; twinkle: boolean; dead: boolean }
@@ -75,7 +78,7 @@ function lerpRotation(rotO: number, rot: number): number {
 /** EyeOfEnder: a thrown eye flying toward a stronghold, then breaking or dropping */
 export interface Eye { x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number; tx: number; ty: number; tz: number; life: number; survive: boolean; item: ItemStack; dead: boolean; tickCount: number }
 /** a thrown item (ThrowableItemProjectile): snowballs, eggs, ender pearls, bottles o' enchanting, splash and lingering potions */
-export interface Thrown { id: number; x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number; item: string; potion: string; owner: Owner; leftOwner: boolean; dead: boolean; tickCount: number; }
+export interface Thrown { id: number; x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number; item: string; potion: string; owner: Owner; leftOwner: boolean; dead: boolean; tickCount: number; deflectedBy?: Target | null; }
 /**
  * A fireball (AbstractHurtingProjectile): a ghast's large one, which blows up where it hits, or the small one of a blaze or
  * a dispenser, which sets fire. It needs no gravity: its motion grows along itself by the acceleration power every tick.
@@ -88,6 +91,9 @@ export interface Fireball {
   dragon?: boolean;
   /** a WindCharge: straight on at its speed, a gust where it hits (`noDeflect`: the ticks before a blow can turn it) */
   wind?: boolean;
+  /** a BreezeWindCharge: a breeze's, whose gust is wider (a radius of three) and pushes less hard */
+  breeze?: boolean;
+  deflectedBy?: Target | null;
   /** a WitherSkull (a blue one is dangerous), turned towards where it flies (ProjectileUtil.rotateTowardsMovement) */
   skull?: { dangerous: boolean; yRot: number; xRot: number; yRotO: number; xRotO: number };
 }
@@ -98,6 +104,7 @@ export interface Bullet {
   owner: Mob | null; target: Target | null; leftOwner: boolean; dead: boolean; tickCount: number;
   /** currentMoveDirection (-1: none), flightSteps and the wanted motion */
   dir: number; steps: number; tdx: number; tdy: number; tdz: number;
+  deflectedBy?: Target | null;
 }
 const BDX = [0, 0, 0, 0, -1, 1], BDY = [-1, 1, 0, 0, 0, 0], BDZ = [0, 0, -1, 1, 0, 0];
 /** Direction.getAxis of each direction (0 x, 1 y, 2 z) */
@@ -429,6 +436,7 @@ export class Projectiles {
   }
   /** AbstractArrow.onHitEntity: true when the arrow bounced off */
   private onHitEntity(a: Arrow, t: Target): boolean {
+    if (this.deflects(t)) { this.deflectOff(a, t); return true; }
     if (a.trident) return this.onTridentHit(a, t);
     const g = this.game, sv = g.survival, pow = Math.hypot(a.vx, a.vy, a.vz);
     // EndCrystal.hurtServer: whatever the damage, it goes up (and the arrow with it)
@@ -810,12 +818,37 @@ export class Projectiles {
     this.fireballs.push(b); return b;
   }
   /**
+   * new BreezeWindCharge(breeze) shot by Projectile.spawnProjectileUsingShoot: from its firing height along a direction at the
+   * power, off by the uncertainty (Projectile.getMovementToShoot); then straight on at that speed like any wind charge
+   */
+  shootBreezeCharge(owner: Mob, x: number, y: number, z: number, dx: number, dy: number, dz: number, pow: number, uncertainty: number): Fireball {
+    const b: Fireball = { id: this.nextId++, x, y, z, ox: x, oy: y, oz: z, vx: 0, vy: 0, vz: 0, small: false, power: 3, accel: 0, owner, leftOwner: false, dead: false, tickCount: 0, wind: true, breeze: true };
+    const l = Math.hypot(dx, dy, dz), n = l < f(1.0e-5) ? 0 : 1 / l, u = 0.0172275 * uncertainty, p = f(pow);
+    b.vx = (dx * n + triangle(0, u)) * p; b.vy = (dy * n + triangle(0, u)) * p; b.vz = (dz * n + triangle(0, u)) * p;
+    this.fireballs.push(b); return b;
+  }
+  /**
    * WindCharge.explode: a gust of 1.2 that harms nothing, pushes everything near (1.22 times) and works doors, buttons and
-   * the like (ExplosionInteraction.TRIGGER)
+   * the like (ExplosionInteraction.TRIGGER); BreezeWindCharge.explode: a gust of 3 with an ordinary push and its own sound
    */
   private windBurst(b: Fireball, x: number, y: number, z: number) {
-    this.game.mobs.explode({ x, y, z, radius: 1.2, kind: 'trigger', owner: null, wind: { knockback: 1.22, small: 'gust_emitter_small', large: 'gust_emitter_large', sound: 'entity.wind_charge.wind_burst', windCharge: true } });
+    if (b.breeze) this.game.mobs.explode({ x, y, z, radius: 3, kind: 'trigger', owner: null, wind: { knockback: 1, small: 'gust_emitter_small', large: 'gust_emitter_large', sound: 'entity.breeze.wind_burst' } });
+    else this.game.mobs.explode({ x, y, z, radius: 1.2, kind: 'trigger', owner: null, wind: { knockback: 1.22, small: 'gust_emitter_small', large: 'gust_emitter_large', sound: 'entity.wind_charge.wind_burst', windCharge: true } });
     b.dead = true;
+  }
+  /** Entity.deflection: a breeze (the deflects_projectiles tag) turns back what flies at it, but for wind charges */
+  private deflects(t: Target | null): t is Mob { return !!t && !t.isPlayer && !!(t as Mob).def?.tags?.has('deflects_projectiles'); }
+  /**
+   * Projectile.hitTargetOrDeflectSelf with Breeze.PROJECTILE_DEFLECTION: its sound, then ProjectileDeflection.REVERSE (back
+   * at half the speed, turned half way round), once for each thing that turns it; it hits nothing
+   */
+  private deflectOff(p: { vx: number; vy: number; vz: number; yRot?: number; yRotO?: number; deflectedBy?: Target | null }, t: Mob): boolean {
+    if (p.deflectedBy === t) return false;
+    this.game.sounds.play('entity.breeze.deflect', 1, 1, [t.x, t.y, t.z]);
+    const rot = 170 + f(Math.random()) * 20;
+    p.vx *= -0.5; p.vy *= -0.5; p.vz *= -0.5;
+    if (p.yRot !== undefined) { p.yRot = f(p.yRot + rot); p.yRotO = (p.yRotO ?? 0) + rot; }
+    p.deflectedBy = t; return true;
   }
   /** new WitherSkull(level, wither, direction): from one of its heads, at the acceleration power along the direction */
   shootWitherSkull(owner: Mob, x: number, y: number, z: number, dx: number, dy: number, dz: number, dangerous: boolean): Fireball {
@@ -936,7 +969,14 @@ export class Projectiles {
         sk.xRot = sk.xRotO + 0.2 * (xr - sk.xRotO); sk.yRot = sk.yRotO + 0.2 * (yr - sk.yRotO); void yr; void xr;
       }
     }
-    if (best || hit) { if (b.dragon) this.dragonBurst(b); else if (b.wind) this.windHit(b, best, best ? null : hit); else if (b.skull) this.skullHit(b, best); else this.fireballHit(b, best, best ? null : hit); }
+    // (AbstractHurtingProjectile.onDeflection: what a breeze turns back loses half its acceleration)
+    if (!b.wind && this.deflects(best)) {
+      const sk = b.skull, rp = { vx: b.vx, vy: b.vy, vz: b.vz, yRot: sk?.yRot, yRotO: sk?.yRotO, deflectedBy: b.deflectedBy };
+      if (this.deflectOff(rp, best)) {
+        b.accel *= 0.5; b.vx = rp.vx; b.vy = rp.vy; b.vz = rp.vz; b.deflectedBy = rp.deflectedBy;
+        if (sk) { sk.yRot = rp.yRot!; sk.yRotO = rp.yRotO!; }
+      }
+    } else if (best || hit) { if (b.dragon) this.dragonBurst(b); else if (b.wind) this.windHit(b, best, best ? null : hit); else if (b.skull) this.skullHit(b, best); else this.fireballHit(b, best, best ? null : hit); }
     // createParticleTrail (DragonFireball.getTrailParticle: dragon's breath; a wind charge leaves none)
     if (!b.dead && !b.wind) { if (b.dragon) g.effects.spawn('dragon_breath', b.x, b.y + 0.5, b.z, 0, 0, 0, undefined, 1); else g.effects.spawn('smoke', b.x, b.y + 0.5, b.z); }
     if (b.y < w.minY - 128) b.dead = true;
@@ -1056,14 +1096,14 @@ export class Projectiles {
     u.x += u.vx; u.y += u.vy; u.z += u.vz;
     u.tickCount++;
     const target = best as Target | null;
-    if (target) {
+    if (this.deflects(target)) this.deflectOff(u, target);
+    else if (target) {
       // onHitEntity: four points of mob projectile damage, and ten seconds of levitation if it hurt
       const src: HurtSource = { by: u.owner ?? undefined, x: u.x, y: u.y, z: u.z, mx: u.vx, mz: u.vz, bullet: true };
       const isPlayer = target === g.mobs.world.player;
       if (isPlayer ? g.survival.hurt('mob_projectile', 4, src) : (target as Mob).hurt('mob_projectile', 4, src)) g.mobs.world.giveEffect(target, { id: 'levitation', amp: 0, dur: 200 });
       u.dead = true; return;
-    }
-    if (hit) {
+    } else if (hit) {
       // onHitBlock: two puffs of an explosion and the sound
       for (let i = 0; i < 2; i++) g.effects.spawn('explosion', u.x + gaussian() * 0.2, u.y + gaussian() * 0.2, u.z + gaussian() * 0.2, 0, 0, 0);
       g.sounds.play('entity.shulker_bullet.hit', 1, 1, [u.x, u.y, u.z]);
@@ -1156,8 +1196,9 @@ export class Projectiles {
     r.tickCount++;
     // onHitEntity: it goes off against anything alive; onHitBlock: only one with stars goes off against a block
     const target = best as Target | null;
-    if (target) { this.explodeRocket(r); return; }
-    if (hit) {
+    if (this.deflects(target)) this.deflectOff(r, target);
+    else if (target) { this.explodeRocket(r); return; }
+    else if (hit) {
       if (g.blocks.name(hit.state) === 'target') g.sim.redstone.targetHit(hit.bx, hit.by, hit.bz, hit.x, hit.y, hit.z, hit.face, true);
       if (r.item.fireworks?.explosions.length) { this.explodeRocket(r); return; }
     }
@@ -1320,12 +1361,13 @@ export class Projectiles {
     t.tickCount++;
     if (!t.leftOwner) { const ob = this.ownerBox(t.owner); if (!ob || !(t.x + 1.125 > ob[0] && t.x - 1.125 < ob[3] && t.y + 1.25 > ob[1] && t.y - 1 < ob[4] && t.z + 1.125 > ob[2] && t.z - 1.125 < ob[5])) t.leftOwner = true; }
     const target = best as Target | null;
-    if (target) {
+    // (a breeze turns it back, but LlamaSpit.tick carries on with the motion it had before)
+    if (this.deflects(target)) { const v = [t.vx, t.vy, t.vz]; this.deflectOff(t, target); t.vx = v[0]; t.vy = v[1]; t.vz = v[2]; }
+    else if (target) {
       const src: HurtSource = { by: t.owner as Mob, x: t.x, y: t.y, z: t.z };
       if (target === g.mobs.world.player) g.survival.hurt('spit', 1, src); else (target as Mob).hurt('spit', 1, src);
       t.dead = true; return;
-    }
-    if (hit) { t.dead = true; return; }
+    } else if (hit) { t.dead = true; return; }
     // a block other than air in its box, or water: gone; else drag 0.99 and gravity 0.06
     const bx = Math.floor(ex), by = Math.floor(ey), bz = Math.floor(ez), st = w.getState(bx, by, bz);
     if ((st !== 0 && !(g.info.flags[st] & F.AIR)) || (g.info.fluid[st] & 3) === 1) { t.dead = true; return; }
@@ -1368,7 +1410,8 @@ export class Projectiles {
       if (!ob || !(s[0] < ob[3] && s[3] > ob[0] && s[1] < ob[4] && s[4] > ob[1] && s[2] < ob[5] && s[5] > ob[2])) t.leftOwner = true;
     }
     t.tickCount++;
-    if (best || hit) { this.landThrown(t, best, margin, t.ox, t.oy, t.oz); t.dead = true; return; }
+    if (this.deflects(best)) this.deflectOff(t, best);
+    else if (best || hit) { this.landThrown(t, best, margin, t.ox, t.oy, t.oz); t.dead = true; return; }
     if (t.y < -128) t.dead = true;
   }
   /**
@@ -1443,7 +1486,7 @@ export class Projectiles {
     return {
       a: this.arrows.filter((a) => !a.dead).map((a) => ({ p: [a.x, a.y, a.z], v: [a.vx, a.vy, a.vz], r: [a.yRot, a.xRot], g: a.inGround, l: a.life, d: a.baseDamage, c: a.crit, k: a.pickup, i: a.item, f: a.fireTicks, s: a.lastState, o: a.owner === 'player' ? 1 : 0, h: a.hitSound, pt: a.potion, pl: a.pierce, tr: a.trident ? { s: a.trident.stack, d: a.trident.dealt ? 1 : 0 } : undefined })),
       t: this.tnt.filter((t) => !t.dead).map((t) => ({ p: [t.x, t.y, t.z], v: [t.vx, t.vy, t.vz], f: t.fuse, o: t.owner === 'player' ? 1 : 0 })),
-      b: this.fireballs.filter((b) => !b.dead).map((b) => ({ p: [b.x, b.y, b.z], v: [b.vx, b.vy, b.vz], s: b.small ? 1 : 0, e: b.power, a: b.accel, o: b.owner === 'player' ? 1 : 0, d: b.dragon ? 1 : undefined, w: b.wind ? 1 : undefined, k: b.skull ? (b.skull.dangerous ? 2 : 1) : undefined })),
+      b: this.fireballs.filter((b) => !b.dead).map((b) => ({ p: [b.x, b.y, b.z], v: [b.vx, b.vy, b.vz], s: b.small ? 1 : 0, e: b.power, a: b.accel, o: b.owner === 'player' ? 1 : 0, d: b.dragon ? 1 : undefined, w: b.wind ? (b.breeze ? 2 : 1) : undefined, k: b.skull ? (b.skull.dangerous ? 2 : 1) : undefined })),
       // FireworkRocketEntity.addAdditionalSaveData: Life, LifeTime, FireworksItem, ShotAtAngle
       r: this.rockets.filter((r) => !r.dead).map((r) => ({ p: [r.x, r.y, r.z], v: [r.vx, r.vy, r.vz], l: r.life, t: r.lifetime, i: r.item, a: r.angled ? 1 : 0, o: r.owner === 'player' ? 1 : 0, s: r.attached ? 1 : undefined })),
       // ShulkerBullet.addAdditionalSaveData: Target (the player, here), Dir, Steps, TXD, TYD, TZD
@@ -1462,7 +1505,7 @@ export class Projectiles {
     }
     for (const s of Array.isArray(o.b) ? o.b : []) {
       if (!Array.isArray(s.p) || !Array.isArray(s.v)) continue;
-      this.fireballs.push({ id: this.nextId++, x: s.p[0], y: s.p[1], z: s.p[2], ox: s.p[0], oy: s.p[1], oz: s.p[2], vx: s.v[0], vy: s.v[1], vz: s.v[2], small: !!s.s, power: s.e ?? 1, accel: s.a ?? 0.1, owner: s.o ? 'player' : null, leftOwner: true, dead: false, tickCount: 20, dragon: !!s.d, wind: !!s.w, skull: s.k ? { dangerous: s.k === 2, yRot: 0, xRot: 0, yRotO: 0, xRotO: 0 } : undefined });
+      this.fireballs.push({ id: this.nextId++, x: s.p[0], y: s.p[1], z: s.p[2], ox: s.p[0], oy: s.p[1], oz: s.p[2], vx: s.v[0], vy: s.v[1], vz: s.v[2], small: !!s.s, power: s.e ?? 1, accel: s.a ?? 0.1, owner: s.o ? 'player' : null, leftOwner: true, dead: false, tickCount: 20, dragon: !!s.d, wind: !!s.w, breeze: s.w === 2 ? true : undefined, skull: s.k ? { dangerous: s.k === 2, yRot: 0, xRot: 0, yRotO: 0, xRotO: 0 } : undefined });
     }
     for (const s of Array.isArray(o.r) ? o.r : []) {
       if (!Array.isArray(s.p) || !Array.isArray(s.v) || !s.i || typeof s.i.id !== 'string') continue;
