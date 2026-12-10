@@ -422,7 +422,7 @@ export function equine(root: ModelPart, c: AnimCtx) {
   const at = (a: number, b: number) => a + (b - a) * c.partial, mix = (d: number, a: number, b: number) => a + d * (b - a);
   const eating = at(m.eatAnimO, m.eatAnim), standing = at(m.standAnimO, m.standAnim), feeding = at(m.mouthAnimO, m.mouthAnim), iSt = 1 - standing;
   // the numbers the baby models have of their own
-  const bh = baby && c.m.def.type === 'horse', bd = baby && !bh;
+  const bh = baby && (c.m.def.type === 'horse' || c.m.def.type === 'zombie_horse' || c.m.def.type === 'skeleton_horse'), bd = baby && !bh;
   const legY = bh ? 4 : bd ? 1 : 12, legZ = bh ? 0 : bd ? 0.5 : 4, standAngle = bd ? Math.PI / 3 : Math.PI / 12, legXOff = bd ? 0 : -Math.PI / 3, tailX = bh ? -Math.PI / 2 : bd ? -Math.PI / 4 : 0;
   const yRot = Math.min(Math.max(c.headYaw, -20), 20);
   let hx = c.headPitch * RAD;
@@ -450,7 +450,7 @@ export function equine(root: ModelPart, c: AnimCtx) {
   if (bd) hp.xRot = headX(-30 * RAD, Math.PI / 2);
   const lc = body.children.get('left_chest'), rc = body.children.get('right_chest');
   if (lc) lc.visible = !!m.data.chest; if (rc) rc.visible = !!m.data.chest;
-  for (const n of ['left_saddle_line', 'right_saddle_line']) { const r = hp.children.get(n); if (r) r.visible = !!m.ridden; }
+  for (const n of ['left_saddle_line', 'right_saddle_line']) { const r = hp.children.get(n); if (r) r.visible = !!m.ridden || c.m.riders.length > 0; }
 }
 /**
  * AdultFelineModel and BabyFelineModel.setupAnim (cats and ocelots): crouched with the tail low when creeping up, the tail

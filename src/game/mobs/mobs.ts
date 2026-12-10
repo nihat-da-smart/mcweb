@@ -101,7 +101,8 @@ export class Mobs {
       giveXp: (n, x, y, z, single) => { if (single) sv().orbs.spawn(x, y, z, n); else sv().orbs.award(x, y, z, n); },
       particle: (kind, x, y, z, vx, vy, vz, rgb, power) => g.effects.spawn(kind, x, y, z, vx, vy, vz, rgb, power),
       itemCrumb: (id, x, y, z) => g.effects.item(id, x, y, z, 0, 0, 0, 1),
-      spawn: (type, x, y, z, baby) => this.spawn(type, x, y, z, baby),
+      spawn: (type, x, y, z, baby, reason) => this.spawn(type, x, y, z, baby, undefined, undefined, reason),
+      ride: (r, v) => this.ride(r, v), lightning: (x, y, z, vis) => g.weather.strike(x, y, z, vis),
       convert: (mob, type, sound) => this.convert(mob, type, sound),
       hurtPlayer: (type, amount, src) => sv().hurt(type, amount, src ?? null),
       launchPlayer: (vy, vx = 0, vz = 0) => { g.player.vy += vy; g.player.vx += vx; g.player.vz += vz; },
@@ -109,6 +110,7 @@ export class Mobs {
       biomeTag: (biome, tag) => (g.worldgen.biomeTags['minecraft:' + tag] ?? []).includes('minecraft:' + biome),
       canSurvive: (x, y, z, block) => g.sim.rules.canSurvive(b.id(block), x, y, z, g.sim),
       eject: (m) => { if (g.player.vehicle === m) g.mounts.dismount(); }, riderFall: (dist) => sv().riderFall(dist),
+      dismountPlayer: () => { if (g.player.vehicle) g.mounts.dismount(); }, dismount: (m) => this.dismount(m),
       blockTag: (state, tag) => !!(tagSets[tag] ??= b.stateSet(tags['minecraft:' + tag] ?? []))[state],
       chestOpen: (x, y, z) => g.special.openCount(x, y, z) > 0,
       // no structures yet (swamp huts would make black cats)
@@ -667,7 +669,7 @@ export class Mobs {
     if (nbt) { m.readNbt(nbt); this.fromNbt?.(m, nbt); }
     // Mob.finalizeSpawn
     def.equip?.(m, reason);
-    def.finalize?.(m, this.biomeAt(Math.floor(x), Math.floor(y), Math.floor(z)), group);
+    def.finalize?.(m, this.biomeAt(Math.floor(x), Math.floor(y), Math.floor(z)), group, reason);
     // PatrollingMonster and Raider finalizeSpawn: leaders with the banner, patrols, who may join raids
     if (m instanceof Raider) m.finalizeRaider(reason);
     if (type !== 'pig' && type !== 'cow' && type !== 'chicken' && type !== 'sheep') { this.list.push(m); return m; }
@@ -691,6 +693,17 @@ export class Mobs {
     rider.vehicle = vehicle; vehicle.riders.push(rider);
     this.positionRider(vehicle, rider); rider.ox = rider.x; rider.oy = rider.y; rider.oz = rider.z;
   }
+  /** a mob that was just spawned taken back, with whoever rides it */
+  private unspawn(m: Mob) {
+    const gone = new Set<Mob>(); const add = (q: Mob) => { gone.add(q); for (const r of q.riders) add(r); }; add(m);
+    for (const q of gone) q.removed = true;
+    this.list = this.list.filter((q) => !gone.has(q));
+  }
+  /** Entity.stopRiding for a mob on a mob: it gets off where it is */
+  dismount(r: Mob) {
+    const v = r.vehicle; if (!(v instanceof Mob)) return;
+    v.riders = v.riders.filter((q) => q !== r); r.vehicle = null;
+  }
   /** Entity.rideTick for the passengers of a mob: each ticks after it, then goes where it sits (positionRider); the dead get off */
   private tickRiders(v: Mob) {
     for (const r of v.riders.slice()) {
@@ -702,9 +715,13 @@ export class Mobs {
   }
   /** Entity.positionRider: the vehicle's passenger attachment (turned with it) less the rider's vehicle attachment */
   private positionRider(v: Mob, r: Mob) {
-    // EntityType passengerAttachments: the ravager's seat is a little behind its middle; the rest sit on top
-    const seat = v.def.seat ?? v.height, back = v.def.type === 'ravager' ? -0.0625 : 0, a = (-v.yRot * Math.PI) / 180;
-    r.setPos(v.x + back * Math.sin(a), v.y + seat - r.ridingOffset, v.z + back * Math.cos(a));
+    // EntityType passengerAttachments (scaled for a young one): a ravager's and a chicken's seat is a little behind the middle
+    const sc = v.baby ? v.def.babyHeight / v.def.height : 1, seat = (v.def.seat ?? v.def.height) * sc, back = -(v.def.seatBack ?? 0) * sc, a = (-v.yRot * Math.PI) / 180;
+    // (a horse's seat moves back and up as it rears)
+    if (v instanceof Horse) { const s = v.seat(); r.setPos(v.x + s[0], v.y + s[1] - r.ridingOffset, v.z + s[2]); }
+    else r.setPos(v.x + back * Math.sin(a), v.y + seat - r.ridingOffset, v.z + back * Math.cos(a));
+    // AbstractSkeleton.rideTick: the body turns with the mount it steers
+    if (r.def.bodyFollowsMount && r.controlledVehicle === v) r.yBodyRot = v.yBodyRot;
   }
   /** Heightmap MOTION_BLOCKING_NO_LEAVES for those outside (patrols) */
   heightNoLeavesAt(x: number, z: number): number { return this.heightNoLeaves(x, z); }
@@ -804,7 +821,7 @@ export class Mobs {
   // ---------------- tick
   tick() {
     const g = this.game, p = g.player, sv = g.survival, pl = this.player;
-    pl.x = p.x; pl.y = p.y; pl.z = p.z; pl.eyeY = p.y + p.eyeHeight; pl.yaw = p.yaw; pl.pitch = p.pitch; pl.alive = !sv.dead; pl.creative = sv.invulnerable;
+    pl.x = p.x; pl.y = p.y; pl.z = p.z; pl.eyeY = p.y + p.eyeHeight; pl.yaw = p.yaw; pl.pitch = p.pitch; pl.alive = !sv.dead; pl.creative = sv.invulnerable; pl.spectator = sv.spectator;
     pl.lastHurtBy = sv.lastHurtBy && (sv.lastHurtBy as Mob).alive ? (sv.lastHurtBy as Mob) : null; pl.lastHurtByStamp = sv.lastHurtByStamp;
     pl.lastHurt = sv.lastHurtMob && (sv.lastHurtMob as Mob).alive ? (sv.lastHurtMob as Mob) : null; pl.lastHurtStamp = sv.lastHurtMobStamp;
     pl.held = sv.inv.held?.id ?? null; pl.offhand = sv.inv.items[40]?.id ?? null; pl.head = sv.inv.items[39]?.id ?? null; for (let i = 0; i < 4; i++) pl.armor[i] = sv.inv.items[36 + i]?.id ?? null; pl.motion[0] = p.x - p.ox; pl.motion[1] = p.y - p.oy; pl.motion[2] = p.z - p.oz; pl.sneaking = p.crouching; pl.height = p.height; pl.moveX = p.xxa; pl.moveZ = p.zza; pl.sleeping = g.sleep.sleeping; pl.sleepTimer = g.sleep.counter; pl.flying = p.flying; pl.inWater = p.inWater;
@@ -909,7 +926,8 @@ export class Mobs {
     if (g.survival.dead || !g.rules.spawnMobs || g.survival.spectator) return;
     // NaturalSpawner.createState: every mob in a loaded chunk counts against the cap of its category
     for (const k in Mobs.CAPS) counts[k] = 0;
-    for (const m of this.list) if (m.alive && !m.data.persistent && w.isLoaded(Math.floor(m.x), Math.floor(m.z))) counts[m.category]++;
+    // (not the persistent ones, nor riders and mobs on a lead: Mob.requiresCustomPersistence)
+    for (const m of this.list) if (m.alive && !m.data.persistent && !m.vehicle && !m.leash && w.isLoaded(Math.floor(m.x), Math.floor(m.z))) counts[m.category]++;
     // the persistent categories (animals) only get a turn every 400 ticks
     const cats: string[] = [];
     for (const k in Mobs.CAPS) {
@@ -967,9 +985,9 @@ export class Mobs {
         if (!noCollision(w, g.blocks, info, box)) continue;
         // Mob.checkSpawnObstruction: no liquid (water mobs and drowned may be in it) and nobody in the way
         if (this.obstructed(md, box)) continue;
-        const m = this.spawn(md.type, xx, sy, zz, zombieKind(md) ? babies : !md.monster && md.ageable !== false && members > 0 && Math.random() <= (md.babyChance ?? 0.05), undefined, group);
-        // PathfinderMob.checkSpawnRules: the spot must suit it (dark for monsters)
-        if (m && m.walkTargetValue(x, sy, z) < 0) { this.list.pop(); continue; }
+        const m = this.spawn(md.type, xx, sy, zz, zombieKind(md) ? babies : !md.monster && md.ageable !== false && members > 0 && Math.random() <= (md.babyChance ?? 0.05), undefined, group, 'natural');
+        // PathfinderMob.checkSpawnRules: the spot must suit it (dark for monsters); what it brought along goes with it
+        if (m && m.walkTargetValue(x, sy, z) < 0) { this.unspawn(m); continue; }
         cluster++; members++; this.counts[cat]++;
         // Mob.getMaxSpawnClusterSize, Mob.isMaxGroupSizeReached
         if (cluster >= (md.maxCluster ?? 4)) return;
@@ -1567,12 +1585,23 @@ export class Mobs {
     return false;
   }
 
-  save(): unknown[] { return this.list.filter((m) => m.alive || (m.def.type === 'ender_dragon' && !m.removed)).map((m) => m.save()); }
+  /** Entity.saveWithoutId and Passengers: a mob's riders are saved inside it, and get back on when it is loaded */
+  save(): unknown[] {
+    const keep = (m: Mob) => m.alive || (m.def.type === 'ender_dragon' && !m.removed);
+    const one = (m: Mob): any => { const o = m.save(), ps = m.riders.filter(keep); if (ps.length) o.ps = ps.map(one); return o; };
+    return this.list.filter((m) => keep(m) && !(m.vehicle instanceof Mob && keep(m.vehicle))).map(one);
+  }
   load(list: unknown) {
     for (const m of this.list) m.silence();
     this.list = [];
     if (!Array.isArray(list)) return;
-    for (const o of list as any[]) { const m = this.restore(o); if (m) this.list.push(m); }
+    for (const o of list as any[]) this.restoreWithRiders(o);
+  }
+  private restoreWithRiders(o: any): Mob | null {
+    const m = this.restore(o); if (!m) return null;
+    this.list.push(m);
+    for (const p of Array.isArray(o.ps) ? o.ps : []) { const r = this.restoreWithRiders(p); if (r) this.ride(r, m); }
+    return m;
   }
   /** a saved mob back in the world (a bee out of its hive) */
   fromSaved(o: any): Mob | null { const m = this.restore(o); if (m) this.list.push(m); return m; }

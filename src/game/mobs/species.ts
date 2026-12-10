@@ -30,7 +30,7 @@ import { guardians } from './guardian';
 import { bee } from './bee';
 import { turtle, ZombieAttackTurtleEggGoal } from './turtle';
 import { Goal, MOVE, LOOK, JUMP, FloatGoal, PanicGoal, BreedGoal, TemptGoal, FollowParentGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal,
-  PlayerTargetGoal, NearestMobTargetGoal, HurtByTargetGoal, MeleeAttackGoal, ZombieAttackGoal, SpiderAttackGoal, LeapAtTargetGoal, SwellGoal, RangedBowAttackGoal, RestrictSunGoal, FleeSunGoal, AvoidEntityGoal } from './goals';
+  PlayerTargetGoal, NearestMobTargetGoal, HurtByTargetGoal, MeleeAttackGoal, ZombieAttackGoal, SpiderAttackGoal, LeapAtTargetGoal, SwellGoal, RangedBowAttackGoal, RestrictSunGoal, FleeSunGoal, AvoidEntityGoal, SpearUseGoal } from './goals';
 
 /** AbstractSkeleton.meleeGoal: what a skeleton does when it has lost its bow */
 class SkeletonMeleeGoal extends MeleeAttackGoal {
@@ -148,6 +148,7 @@ function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
     },
     chicken: {
       type: 'chicken', shadow: 0.3, width: 0.4, height: 0.7, eye: 0.644, babyWidth: 0.3, babyHeight: 0.4, babyEye: 0.4 * 0.85, maxHealth: 4, speed: 0.25, fallImmune: true, sounds: sounds('chicken'), food: 'chicken_food',
+      seat: 0.7, seatBack: 0.1,
       goals: (m) => {
         m.goals.add(0, new FloatGoal(m)); m.goals.add(1, new PanicGoal(m, 1.4)); m.goals.add(2, new BreedGoal(m, 1.0)); m.goals.add(3, new TemptGoal(m, 1.0, 'chicken_food'));
         m.goals.add(4, new FollowParentGoal(m, 1.1)); m.goals.add(5, new WaterAvoidingRandomStrollGoal(m, 1.0)); m.goals.add(6, new LookAtPlayerGoal(m, 6)); m.goals.add(7, new RandomLookAroundGoal(m));
@@ -161,7 +162,8 @@ function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
         d.flapping = (d.flapping ?? 1) * 0.9;
         if (!m.onGround && m.vy < 0) m.vy *= 0.6;
         d.flap = (d.flap ?? 0) + d.flapping * 2;
-        if (m.alive && !m.baby) {
+        // (a chicken a zombie rides lays nothing: Chicken.isChickenJockey)
+        if (m.alive && !m.baby && !d.jockey) {
           if (d.eggTime === undefined) d.eggTime = m.rnd.int(6000) + 6000;
           if (--d.eggTime <= 0) {
             for (const s of m.world.loot('gameplay/chicken_lay', m)) m.world.spawnItem(m.x, m.y, m.z, s);
@@ -182,16 +184,28 @@ function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
       },
       // Zombie.finalizeSpawn: whether it picks up loot, by the regional difficulty; then the armour (Mob.populateDefaultEquipmentSlots),
       // one in a hundred carries a weapon (Normal difficulty), and the enchantments (populateDefaultEquipmentEnchantments)
-      equip: (m) => {
+      equip: (m, reason) => {
         if (m.rnd.float() < 0.55 * m.specialMultiplier()) m.data.pickUpLoot = true;
+        // Zombie.finalizeSpawn: a young one may ride a chicken near it (one in twenty), or else one that comes with it (one in twenty)
+        if (m.baby && reason !== 'jockey') {
+          const w = m.world;
+          if (m.rnd.float() < 0.05) {
+            const c = w.mobs.find((o) => o.def.type === 'chicken' && o.alive && !o.isVehicle && Math.abs(o.x - m.x) < 5 + (o.width + m.width) / 2 && Math.abs(o.z - m.z) < 5 + (o.width + m.width) / 2 && o.y < m.y + m.height + 3 && o.y + o.height > m.y - 3);
+            if (c) { c.data.jockey = true; w.ride?.(m, c); }
+          } else if (m.rnd.float() < 0.05) {
+            const c = w.spawn('chicken', m.x, m.y, m.z, false, 'jockey');
+            if (c) { c.setRot(m.yRot); c.data.jockey = true; w.ride?.(m, c); }
+          }
+        }
         m.populateArmor();
         if (m.rnd.float() < 0.01) { const r = m.rnd.int(6); m.hand = r === 0 ? 'iron_sword' : r === 1 ? 'iron_spear' : 'iron_shovel'; }
         m.enchantEquipment();
       },
       goals: (m) => {
         // Zombie.registerGoals: turtle eggs to stamp on (every kind of zombie)
-        m.goals.add(4, new ZombieAttackTurtleEggGoal(m, 1.0, 3));
-        m.goals.add(3, new ZombieAttackGoal(m, 1.0, false)); m.goals.add(7, new WaterAvoidingRandomStrollGoal(m, 1.0)); m.goals.add(8, new LookAtPlayerGoal(m, 8)); m.goals.add(8, new RandomLookAroundGoal(m));
+        m.goals.add(4, new ZombieAttackTurtleEggGoal(m, 1.0, 3)); m.goals.add(8, new LookAtPlayerGoal(m, 8)); m.goals.add(8, new RandomLookAroundGoal(m));
+        // Zombie.addBehaviourGoals: a spear is charged with (SpearUseGoal), anything else swung
+        m.goals.add(2, new SpearUseGoal(m, 1.0, 1.0, 10, 2)); m.goals.add(3, new ZombieAttackGoal(m, 1.0, false)); m.goals.add(7, new WaterAvoidingRandomStrollGoal(m, 1.0));
         // the other zombies around join a fight
         m.targets.add(1, new HurtByTargetGoal(m, true)); m.targets.add(2, new PlayerTargetGoal(m));
         // villagers (sensed through walls) and iron golems
@@ -201,7 +215,7 @@ function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
     },
     skeleton: {
       type: 'skeleton', shadow: 0.5, ridingOffset: 0.7, width: 0.6, height: 1.99, eye: 1.74, babyWidth: 0.6, babyHeight: 1.99, babyEye: 1.74, maxHealth: 20, speed: 0.25, monster: true, attackDamage: 2, freezesInto: 'stray',
-      sunSensitive: true, xp: 5, ambientInterval: 80, humanoid: true, sounds: sounds('skeleton'), food: '',
+      sunSensitive: true, xp: 5, ambientInterval: 80, humanoid: true, sounds: sounds('skeleton'), food: '', bodyFollowsMount: true,
       // AbstractSkeleton.finalizeSpawn: the armour and a bow (populateDefaultEquipmentSlots), their enchantments, and whether it
       // picks up loot, by the regional difficulty; a bow is the weapon it prefers
       equip: (m) => { m.populateArmor(); m.hand = 'bow'; m.enchantEquipment(); if (m.rnd.float() < 0.55 * m.specialMultiplier()) m.data.pickUpLoot = true; },
@@ -240,7 +254,13 @@ function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
     },
     spider: {
       type: 'spider', immuneTo: ['poison'], shadow: 0.8, width: 1.4, height: 0.9, eye: 0.65, babyWidth: 1.4, babyHeight: 0.9, babyEye: 0.65, maxHealth: 16, speed: 0.3, monster: true, attackDamage: 2, climbs: true, xp: 5, ambientInterval: 80,
-      sounds: sounds('spider'), food: '',
+      sounds: sounds('spider'), food: '', seat: 0.765,
+      // Spider.finalizeSpawn: one in a hundred comes with a skeleton on its back
+      equip: (m) => {
+        if (m.rnd.int(100) !== 0) return;
+        const s = m.world.spawn('skeleton', m.x, m.y, m.z, false, 'jockey');
+        if (s) { s.setRot(m.yRot); m.world.ride?.(s, m); }
+      },
       goals: (m) => {
         m.goals.add(1, new FloatGoal(m)); m.goals.add(3, new LeapAtTargetGoal(m, 0.4)); m.goals.add(4, new SpiderAttackGoal(m)); m.goals.add(5, new WaterAvoidingRandomStrollGoal(m, 0.8));
         m.goals.add(6, new LookAtPlayerGoal(m, 8)); m.goals.add(6, new RandomLookAroundGoal(m));

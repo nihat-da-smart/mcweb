@@ -112,7 +112,11 @@ export class Weather {
     for (let cx = pcx - r; cx <= pcx + r; cx++) for (let cz = pcz - r; cz <= pcz + r; cz++) {
       if (Math.floor(Math.random() * 100000) !== 0 || !g.world.isLoaded(cx * 16, cz * 16)) continue;
       const pos = this.target(cx * 16 + Math.floor(Math.random() * 16), cz * 16 + Math.floor(Math.random() * 16));
-      if (this.rainingAt(pos[0], pos[1], pos[2])) this.strike(pos[0] + 0.5, pos[1], pos[2] + 0.5);
+      if (!this.rainingAt(pos[0], pos[1], pos[2])) continue;
+      // a skeleton trap now and then (the regional difficulty in a hundred), never over a lightning rod: the bolt then burns nothing
+      const trap = g.rules.spawnMobs && Math.random() < g.mobs.world.difficulty(pos[0], pos[2]) * 0.01 && !g.blocks.name(g.world.getState(pos[0], pos[1] - 1, pos[2])).endsWith('lightning_rod');
+      if (trap) { const h = g.mobs.spawn('skeleton_horse', pos[0], pos[1], pos[2], false, undefined, undefined, 'event'); if (h) { h.data.trap = true; h.age = 0; } }
+      this.strike(pos[0] + 0.5, pos[1], pos[2] + 0.5, trap);
     }
   }
   /** ServerLevel.findLightningTargetAround: a lightning rod within 128 blocks, else someone in the column under the open sky, else the ground */

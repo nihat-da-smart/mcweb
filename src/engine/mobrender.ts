@@ -64,6 +64,10 @@ const SHADOW_ORDER = [0, 1, 2, 0, 2, 3];
 /** TropicalFish.Pattern.base: the patterns of the larger body */
 const tropicalLarge = (m: Mob) => (TROPICAL_PATTERNS.find((q) => q[0] === m.data.pattern)?.[1] ?? 0) === 1;
 
+/** HumanoidModel.setupAnim for a passenger: both legs forwards and a little apart */
+function ridingLegs(rl: ModelPart, ll: ModelPart) {
+  rl.xRot = -1.4137167; rl.yRot = Math.PI / 10; rl.zRot = 0.07853982; ll.xRot = -1.4137167; ll.yRot = -Math.PI / 10; ll.zRot = -0.07853982;
+}
 export class MobRenderer {
   private pose = new Pose(); private sink: Sink = { batch: null as any, r: 1, g: 1, b: 1, a: 1, light: 0 };
   /** ItemInHandLayer: draws an item in the pose of a hand (set by the game, which owns the item models); `variant` is the look of an item in use */
@@ -142,6 +146,8 @@ export class MobRenderer {
     if (t === 'fox') return [baby ? 'fox_baby#main' : 'fox#main', `fox/fox${m.data.variant === 'snow' ? '_snow' : ''}${m.data.sleeping ? '_sleep' : ''}${baby ? '_baby' : ''}`];
     if (t === 'horse') return [baby ? 'horse_baby#main' : 'horse#main', `horse/horse_${m.data.coat ?? 'white'}${baby ? '_baby' : ''}`];
     if (t === 'donkey' || t === 'mule') return [baby ? t + '_baby#main' : t + '#main', `horse/${t}${baby ? '_baby' : ''}`];
+    // UndeadHorseRenderer
+    if (t === 'zombie_horse' || t === 'skeleton_horse') return [baby ? t + '_baby#main' : t + '#main', `horse/horse_${t === 'zombie_horse' ? 'zombie' : 'skeleton'}${baby ? '_baby' : ''}`];
     if (t === 'wandering_trader') return ['wandering_trader#main', 'wandering_trader/wandering_trader'];
     if (t === 'trader_llama') return [baby ? 'llama_baby#main' : 'llama#main', `llama/llama_${m.data.coat ?? 'creamy'}${baby ? '_baby' : ''}`];
     if (t === 'llama') return [baby ? 'llama_baby#main' : 'llama#main', `llama/llama_${m.data.coat ?? 'creamy'}${baby ? '_baby' : ''}`];
@@ -182,6 +188,9 @@ export class MobRenderer {
       if (!ra || !la || !rl || !ll || !body) return;
       rl.xRot = Math.cos(pos * 0.6662) * 1.4 * speed; ll.xRot = Math.cos(pos * 0.6662 + Math.PI) * 1.4 * speed;
       rl.yRot = 0.005; ll.yRot = -0.005; rl.zRot = 0.005; ll.zRot = -0.005;
+      // HumanoidModel.setupAnim: a rider's legs straddle its mount (its arms are a zombie's anyway)
+      const riding = !!m.vehicle;
+      if (riding) ridingLegs(rl, ll);
       const sw = m.swingTime >= 0 ? Math.min((m.swingTime + partial) / 6, 1) : 0, scale = m.baby ? 0.5 : 1;
       if (sw > 0) {
         body.yRot = Math.sin(Math.sqrt(sw) * Math.PI * 2) * 0.2;
@@ -194,6 +203,7 @@ export class MobRenderer {
       // a zombie with a spear holds it out like a player does (HumanoidModel's SPEAR pose), and its arms are not a zombie's
       if (m.hand?.endsWith('_spear') && head) {
         ra.xRot = Math.cos(pos * 0.6662 + Math.PI) * speed + bx; ra.zRot = bz; la.xRot = Math.cos(pos * 0.6662) * speed - bx; la.yRot = 0; la.zRot = -bz;
+        if (riding) { ra.xRot -= Math.PI / 5; la.xRot -= Math.PI / 5; }
         thirdPersonHandUse(ra, head, true, null, 0, false); ra.zRot += bz; ra.xRot += bx;
       }
       // DrownedModel.setupAnim: a swimming drowned strokes with its arms over its head and kicks
@@ -218,6 +228,8 @@ export class MobRenderer {
       ra.xRot = Math.cos(pos * 0.6662 + Math.PI) * 2 * speed * 0.5; la.xRot = Math.cos(pos * 0.6662) * 2 * speed * 0.5;
       rl.xRot = Math.cos(pos * 0.6662) * 1.4 * speed; ll.xRot = Math.cos(pos * 0.6662 + Math.PI) * 1.4 * speed;
       rl.yRot = 0.005; ll.yRot = -0.005; rl.zRot = 0.005; ll.zRot = -0.005;
+      // HumanoidModel.setupAnim: astride a mount, the arms a little forwards
+      if (m.vehicle) { ra.xRot -= Math.PI / 5; la.xRot -= Math.PI / 5; ridingLegs(rl, ll); }
       const bow = m.hand === 'bow', age = m.tickCount + partial;
       la.yRot = 0; ra.yRot = 0;
       // AbstractSkeletonRenderer.getArmPose: BOW_AND_ARROW for the main arm

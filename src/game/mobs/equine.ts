@@ -1,13 +1,16 @@
 // Horses, donkeys and mules (AbstractHorse, AbstractChestedHorse, Horse, Donkey, Mule): random health, speed and jump
 // strength, tamed by riding them until they stop throwing the rider off, fed to heal, grow and calm down, saddled and
 // steered with the player's keys and a charged jump; they graze, rear up and swish their tails. Donkeys and mules carry
-// a chest, a horse and a donkey have a mule.
+// a chest, a horse and a donkey have a mule. Zombie horses come out at night with a zombie on them who charges with an
+// iron spear, burn in the sun unless they wear armour, eat red mushrooms and can be tamed; skeleton horses come with
+// lightning as a trap that turns into four skeleton horsemen when a player comes near.
 import { Mob, MobDef, MobWorld, HurtSource, Target } from './entity';
 import { RangedAttackGoal } from './witch';
 import type { ItemStack } from '../items';
 import { sinT, cosT } from '../../gen/num';
 import { attributeValue } from '../../shared/itemdata';
 import { Goal, MOVE, FloatGoal, PanicGoal, BreedGoal, TemptGoal, FollowParentGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, HurtByTargetGoal, NearestMobTargetGoal, defaultRandomPos } from './goals';
+import { triangle } from '../combat';
 
 const f = Math.fround, DEG = f(Math.PI / 180);
 /** Variant and Markings, by id */
@@ -35,7 +38,12 @@ export class Horse extends Mob {
   /** AbstractHorse.playerJumpPendingScale and allowStandSliding: the charge of the next jump, and moving on while it rears for it */
   jumpPending = 0; allowStandSliding = false;
   constructor(w: MobWorld, def: MobDef) { super(w, def); }
-  get isVehicle(): boolean { return this.ridden; }
+  get isVehicle(): boolean { return this.ridden || this.riders.length > 0; }
+  /** ZombieHorse and SkeletonHorse */
+  get zombie(): boolean { return this.def.type === 'zombie_horse'; }
+  get skeleton(): boolean { return this.def.type === 'skeleton_horse'; }
+  /** ZombieHorse.isMobControlled: a mob on it steers it */
+  get mobControlled(): boolean { return this.riders[0] instanceof Mob; }
   get tamed(): boolean { return !!this.data.tame; }
   get temper(): number { return this.data.temper ?? 0; }
   /** AbstractChestedHorse */
@@ -61,11 +69,15 @@ export class Horse extends Mob {
   /** isImmobile: busy grazing or rearing */
   immobile(): boolean { return this.eating || (!this.llama && this.standing); }
   /** the sounds of a foal (Horse) */
-  soundOf(kind: 'ambient' | 'hurt' | 'death'): string | undefined { return `entity.${this.baby && this.def.type === 'horse' ? 'baby_horse' : this.def.type}.${kind}`; }
+  soundOf(kind: 'ambient' | 'hurt' | 'death'): string | undefined {
+    // SkeletonHorse.getAmbientSound: another under water
+    if (this.skeleton && kind === 'ambient' && this.eyeInWater) return 'entity.skeleton_horse.ambient_water';
+    return `entity.${this.baby && this.def.type === 'horse' ? 'baby_horse' : this.def.type}.${kind}`;
+  }
   /** Llama.canPerformRearing: llamas do not rear */
   get rears(): boolean { return !this.llama; }
   /** canUseSlot(SADDLE) */
-  canWearSaddle(): boolean { return this.alive && !this.baby && this.tamed; }
+  canWearSaddle(): boolean { return this.zombie || this.skeleton || (this.alive && !this.baby && this.tamed); }
   /** isEquippableInSlot: the item's slot, and the kinds it may go on (Equippable.allowedEntities) */
   canEquip(id: string, slot: 'saddle' | 'body'): boolean {
     const e = this.world.itemData.get(id, 'equippable') as { slot?: string; allowed_entities?: string } | undefined;
@@ -76,6 +88,8 @@ export class Horse extends Mob {
     if (allowed && allowed.startsWith('#')) return !!this.def.tags?.has(allowed.slice(1).replace('minecraft:', ''));
     return !allowed || allowed.replace('minecraft:', '') === this.def.type;
   }
+  /** Mob.burnUndead with the body slot (ZombieHorse.sunProtectionSlot): horse armour keeps the sun off (it does not wear) */
+  protected sunShield(_wear: number): boolean { return !!this.equip[1]; }
   // ---------------- armour
   protected armorPoints(): number { const a = this.equip[1]; return a ? attributeValue(0, this.world.itemData.modifiers(a.id, 'armor', 'body')) : 0; }
   protected armorToughness(): number { const a = this.equip[1]; return a ? attributeValue(0, this.world.itemData.modifiers(a.id, 'armor_toughness', 'body')) : 0; }
@@ -119,8 +133,15 @@ export class Horse extends Mob {
    */
   interactWith(item: ItemStack | null, sneaking: boolean): HorseInteraction {
     const id = item?.id ?? null, openInventory = !this.baby && this.tamed && sneaking;
+    // ZombieHorse.interact: a zombie horse one deals with stays; SkeletonHorse.mobInteract: an untamed one takes nothing
+    if (this.zombie) this.data.persistent = true;
+    if (this.skeleton && !this.tamed) return 'pass';
+    // a mob that rides it is in the way (AbstractHorse.mobInteract while it is a vehicle)
+    if (this.riders.length) return 'pass';
+    // (a skeleton horse eats nothing: AbstractHorse.mobInteract has no food)
+    const food = this.llama ? 'llama_food' : this.zombie ? 'zombie_horse_food' : this.skeleton ? null : 'horse_food';
     if (!this.ridden && !openInventory && id) {
-      if (this.world.inTag(id, this.llama ? 'llama_food' : 'horse_food')) return this.feed(id) ? 'consume' : 'pass';
+      if (food && this.world.inTag(id, food)) return this.feed(id) ? 'consume' : 'pass';
       if (!this.tamed) { this.makeMad(); return 'done'; }
       if (this.chested && !this.hasChest && id === 'chest') {
         this.data.chest = true; this.data.items = new Array(this.columns * 3).fill(null);
@@ -181,6 +202,8 @@ export class Horse extends Mob {
     if (this.rnd.int(200) === 0) this.tailCounter = 1;
     super.aiStep();
     if (!this.alive) return;
+    // SkeletonHorse.aiStep: a trap nobody walked into goes after fifteen minutes
+    if (this.skeleton && this.data.trap && !this.data.persistent && (this.data.trapTime = (this.data.trapTime ?? 0) + 1) > 18000) { this.removed = true; return; }
     if (this.rnd.int(900) === 0 && this.deathTime === 0) this.health = Math.min(this.maxHealth, this.health + 1);
     // grazing: now and then it puts its head down on grass
     const w = this.world;
@@ -295,6 +318,11 @@ class RunAroundLikeCrazyGoal extends Goal {
     h.world.eject?.(h); h.makeMad(); h.tamingParticles(false);
   }
 }
+/** AbstractHorse.MountPanicGoal: a PanicGoal, but not while a mob rides and steers it */
+class MountPanicGoal extends PanicGoal {
+  constructor(private h: Horse, speed: number) { super(h, speed); }
+  canUse() { return !this.h.mobControlled && super.canUse(); }
+}
 /** RandomStandGoal: now and then it rears up and neighs */
 class RandomStandGoal extends Goal {
   private next: number;
@@ -308,18 +336,69 @@ class RandomStandGoal extends Goal {
   canContinue() { return false; }
   everyTick() { return true; }
 }
+/**
+ * SkeletonTrapGoal: a trap horse that a player comes within ten blocks of turns into a horseman, with lightning (that burns
+ * nothing) and three more skeleton horsemen around it; each skeleton wears an iron helmet if it has none, and its bow and
+ * helmet are enchanted anew by the difficulty there
+ */
+class SkeletonTrapGoal extends Goal {
+  constructor(private h: Horse) { super(); }
+  canUse() { const h = this.h, p = h.world.player; return !!h.data.trap && p.alive && !p.spectator && h.distSq(p.x, p.y, p.z) < 100; }
+  tick() {
+    const h = this.h, w = h.world;
+    h.data.trap = false; h.data.tame = true; h.age = 0;
+    w.lightning?.(h.x, h.y, h.z, true);
+    if (!this.horseman(h)) return;
+    for (let i = 0; i < 3; i++) {
+      const o = w.spawn('skeleton_horse', h.x, h.y, h.z, false); if (!o) continue;
+      o.invulnerableTime = 60; o.data.persistent = true; o.data.tame = true; o.age = 0;
+      if (!this.horseman(o)) continue;
+      o.vx += triangle(0, 1.1485); o.vz += triangle(0, 1.1485);
+    }
+  }
+  private horseman(on: Mob): Mob | null {
+    const w = on.world, s = w.spawn('skeleton', on.x, on.y, on.z, false); if (!s) return null;
+    s.invulnerableTime = 60; s.data.persistent = true;
+    const ar = (s.data.armor ??= [null, null, null, null]) as (ItemStack | null)[];
+    if (!ar[0]) ar[0] = { id: 'iron_helmet', count: 1 };
+    // EnchantmentHelper.enchantItemFromProvider (MOB_SPAWN_EQUIPMENT): the bow and the helmet, their old enchantments gone
+    const sp = s.specialMultiplier();
+    if (s.hand) { const st: ItemStack = { id: s.hand, count: 1 }; w.enchantSpawn?.(s, st, sp); s.data.handEnch = st.ench && Object.keys(st.ench).length ? { ...st.ench } : undefined; }
+    const helm: ItemStack = { ...ar[0], ench: undefined }; w.enchantSpawn?.(s, helm, sp); ar[0] = helm;
+    w.ride?.(s, on);
+    return s;
+  }
+}
 /** Llama.LlamaHurtByTargetGoal: it spits back once and lets it be */
 class LlamaHurtByTargetGoal extends HurtByTargetGoal {
   constructor(private l: Horse) { super(l); }
   canContinue() { if (this.l.didSpit) { this.l.didSpit = false; return false; } return super.canContinue(); }
 }
-/** AbstractHorse.randomizeAttributes (a donkey or mule only gets its health) */
+/**
+ * AbstractHorse.randomizeAttributes (a donkey or mule only gets its health); ZombieHorse and SkeletonHorse keep their
+ * health (25, 15) and the base speed of their kind, and draw their jump (and a zombie horse its speed) their own way
+ */
 function randomize(m: Mob) {
+  const r = () => m.rnd.double();
+  if (m.def.type === 'zombie_horse') {
+    m.data.hp = 25; m.health = 25;
+    m.data.jump = 0.5 + r() * f(0.06666667) + r() * f(0.06666667) + r() * f(0.06666667);
+    m.data.speed = (9 + r() + r() + r()) / f(42.16);
+    return;
+  }
+  if (m.def.type === 'skeleton_horse') { m.data.hp = 15; m.health = 15; m.data.jump = f(0.4) + r() * 0.2 + r() * 0.2 + r() * 0.2; return; }
   m.data.hp = 15 + m.rnd.int(8) + m.rnd.int(9); m.health = m.data.hp;
   if (m.def.type !== 'horse') return;
-  const r = () => m.rnd.double();
   m.data.speed = (f(0.45) + r() * 0.3 + r() * 0.3 + r() * 0.3) * 0.25;
   m.data.jump = f(0.4) + r() * 0.2 + r() * 0.2 + r() * 0.2;
+}
+/** AbstractHorse.registerGoals, then addBehaviourGoals: floating, panicking and being tempted, for a horse, donkey or mule */
+function horseGoals(m: Mob, behaviour: (m: Mob) => void) {
+  const hh = m as Horse;
+  m.goals.add(1, new RunAroundLikeCrazyGoal(hh, 1.2)); m.goals.add(2, new BreedGoal(m, 1.0)); m.goals.add(4, new FollowParentGoal(m, 1.0));
+  m.goals.add(6, new WaterAvoidingRandomStrollGoal(m, 0.7)); m.goals.add(7, new LookAtPlayerGoal(m, 6)); m.goals.add(8, new RandomLookAroundGoal(m));
+  m.goals.add(9, new RandomStandGoal(hh));
+  behaviour(m);
 }
 /** AbstractHorse.createOffspringAttribute: around the parents' average, by as much as they differ and a margin, reflected at the bounds */
 function offspring(child: Mob, a: number, b: number, min: number, max: number): number {
@@ -355,13 +434,34 @@ export function equines(): Record<string, MobDef> {
         const q = a.rnd.int(5); child.data.markings = q < 2 ? a.data.markings : q < 4 ? b.data.markings : HORSE_MARKINGS[a.rnd.int(5)];
       }
     },
-    goals: (m) => {
-      const hh = m as Horse;
-      m.goals.add(0, new FloatGoal(m)); m.goals.add(1, new PanicGoal(m, 1.2)); m.goals.add(1, new RunAroundLikeCrazyGoal(hh, 1.2)); m.goals.add(2, new BreedGoal(m, 1.0));
-      m.goals.add(3, new TemptGoal(m, 1.25, 'horse_tempt_items')); m.goals.add(4, new FollowParentGoal(m, 1.0)); m.goals.add(6, new WaterAvoidingRandomStrollGoal(m, 0.7));
-      m.goals.add(7, new LookAtPlayerGoal(m, 6)); m.goals.add(8, new RandomLookAroundGoal(m)); m.goals.add(9, new RandomStandGoal(hh));
-    },
+    // (AbstractHorse.MountPanicGoal: no panic while a mob steers it)
+    goals: (m) => horseGoals(m, () => { m.goals.add(0, new FloatGoal(m)); m.goals.add(1, new MountPanicGoal(m as Horse, 1.2)); m.goals.add(3, new TemptGoal(m, 1.25, 'horse_tempt_items')); }),
   });
+  /** ZombieHorse and SkeletonHorse: no breeding nor growing up; one burns in the sun, the other walks under water (getWaterSlowDown) */
+  const zombieHorse: MobDef = {
+    ...base('zombie_horse', 1.6, 1.52, 1.31875, 0.7, 0.2), maxHealth: 25, category: 'monster', sunSensitive: true, sunSlot: 'body', chargeSpeed: 1.4, food: 'zombie_horse_food',
+    babyChance: 0, maxCluster: 4, canMate: () => false,
+    // Monster.checkMonsterSpawnRules: in the dark
+    spawnRule: (c) => c.monster(),
+    finalize: (m, _biome, _group, reason) => {
+      randomize(m);
+      // ZombieHorse.finalizeSpawn: one that spawns by itself at night carries a zombie with an iron spear
+      if (reason === 'natural') {
+        const z = m.world.spawn('zombie', m.x, m.y, m.z, false, 'jockey'); if (!z) return;
+        z.setRot(m.yRot); z.hand = 'iron_spear'; z.data.handEnch = undefined;
+        m.world.ride?.(z, m);
+      }
+    },
+    goals: (m) => horseGoals(m, () => { m.goals.add(0, new FloatGoal(m)); m.goals.add(3, new TemptGoal(m, 1.25, 'zombie_horse_food')); }),
+  };
+  const skeletonHorse: MobDef = {
+    ...base('skeleton_horse', 1.6, 1.52, 1.31875, 0.7, 0.2), maxHealth: 15, babyChance: 0, waterSlowDown: 0.96, canMate: () => false,
+    // SkeletonHorse.checkSkeletonHorseSpawnRules: an animal's (grass and light) when it spawns by itself
+    swimSound: 'entity.skeleton_horse.swim',
+    finalize: (m) => randomize(m),
+    // SkeletonHorse.addBehaviourGoals adds nothing; a trap horse has its SkeletonTrapGoal
+    goals: (m) => { horseGoals(m, () => {}); m.goals.add(1, new SkeletonTrapGoal(m as Horse)); },
+  };
   const llama: MobDef = {
     ...base('llama', 1.87, 1.7765, 1.37, 0.5, f(0.175)), family: 'llama', width: 0.9, babyWidth: 0.45, shadow: 0.7, food: 'llama_food', babyChance: 0.05, breedFamily: 'llama',
     finalize: (m, _biome, group) => {
@@ -387,7 +487,7 @@ export function equines(): Record<string, MobDef> {
     },
   };
   return {
-    llama,
+    llama, zombie_horse: zombieHorse, skeleton_horse: skeletonHorse,
     horse: base('horse', 1.6, 1.52, 1.44375, 0.7, f(0.225)),
     donkey: base('donkey', 1.5, 1.425, 1.1125, 0.5, f(0.175)),
     mule: base('mule', 1.6, 1.52, 1.2125, 0.5, f(0.175)),

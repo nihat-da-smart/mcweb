@@ -8,7 +8,7 @@ import { PT } from './path';
 import { F } from '../../shared/stateinfo';
 import { triangle } from '../combat';
 import {
-  Goal, MOVE, LOOK, ZombieAttackGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, HurtByTargetGoal, PlayerTargetGoal, NearestMobTargetGoal,
+  Goal, MOVE, LOOK, ZombieAttackGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, HurtByTargetGoal, PlayerTargetGoal, NearestMobTargetGoal, SpearUseGoal,
 } from './goals';
 import { ZombieAttackTurtleEggGoal } from './turtle';
 

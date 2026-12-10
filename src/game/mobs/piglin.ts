@@ -494,8 +494,6 @@ export class Piglin extends BrainMob {
   // CrossbowAttack and the spear behaviours (SpearApproach, SpearAttack, SpearRetreat) keep their own state
   private cb = { running: false, state: 0, delay: 0, end: 0 };
   private spear: { status?: 'approach' | 'charging' | 'retreat'; run?: 'approach' | 'attack' | 'retreat'; engage: number; pos: number[] | null; flee: number[] | null; fleeTime: number; end: number } = { engage: 0, pos: null, flee: null, fleeTime: 0, end: 0 };
-  /** LivingEntity.recentKineticEnemies: what its spear struck lately, and when */
-  private stabbed = new Map<Target, number>();
   constructor(w: MobWorld, def: MobDef, private h: PiglinHooks) {
     super(w, def);
     // AbstractPiglin: doors on the way open for it, fire is kept away from
@@ -952,42 +950,6 @@ export class Piglin extends BrainMob {
       this.setLook(trackEntity(t, true)); s.fleeTime++; this.nav.moveTo(s.flee[0], s.flee[1], s.flee[2], 1);
     }
   }
-  /** KineticWeapon.damageEntities: while a spear is held out, what it runs into along its look is struck by the speed of the charge */
-  private kineticTick() {
-    const kw = this.hand ? this.world.itemData.get(this.hand, 'kinetic_weapon') : null; if (!kw || this.useTicks < 0) return;
-    let used = this.useTicks; const delay = kw.delay_ticks ?? 0; if (used < delay) return; used -= delay;
-    const yr = (this.yHeadRot * Math.PI) / 180, xr = (this.xRot * Math.PI) / 180, lx = -Math.sin(yr) * Math.cos(xr), ly = -Math.sin(xr), lz = Math.cos(yr) * Math.cos(xr);
-    const mx = this.x - this.ox, my = this.y - this.oy, mz = this.z - this.oz, mine = (lx * mx + ly * my + lz * mz) * 20, factor = 0.2;
-    const range = this.world.itemData.get(this.hand, 'attack_range') ?? {}, mf = range.mob_factor ?? 1, margin = range.hitbox_margin ?? 0;
-    const lo = (range.min_reach ?? 0) * mf, hi = (range.max_reach ?? 3) * mf + Math.max(0, lx * mx + ly * my + lz * mz);
-    const ex = this.x, ey = this.eyeY, ez = this.z, w = this.world;
-    // a block in the way before the reach begins stops it
-    const block = clipLine(w, w.blocks, w.info, ex, ey, ez, ex + lx * hi, ey + ly * hi, ez + lz * hi);
-    const end = block ? block.t * hi : hi; if (end < lo) return;
-    const fx = ex + lx * lo, fy = ey + ly * lo, fz = ez + lz * lo, dx = lx * (end - lo), dy = ly * (end - lo), dz = lz * (end - lo);
-    const now = w.gameTime(), test = (c: { max_duration_ticks?: number; min_speed?: number; min_relative_speed?: number } | undefined, rel: number) =>
-      !!c && used <= (c.max_duration_ticks ?? 0) && mine >= (c.min_speed ?? 0) * factor && rel >= (c.min_relative_speed ?? 0) * factor;
-    let hit = false;
-    for (const o of [w.player as Target, ...w.mobs]) {
-      if (o === this || !o.alive || (o.isPlayer && o.creative)) continue;
-      const hw = o.width / 2 + margin, b = [o.x - hw, o.y - margin, o.z - hw, o.x + hw, o.y + o.height + margin, o.z + hw];
-      const inside = fx >= b[0] && fx <= b[3] && fy >= b[1] && fy <= b[4] && fz >= b[2] && fz <= b[5];
-      if (!inside && clipBox(fx, fy, fz, dx, dy, dz, b) < 0) continue;
-      const last = this.stabbed.get(o); if (last !== undefined && now - last < (kw.contact_cooldown_ticks ?? 10)) continue;
-      this.stabbed.set(o, now);
-      const om = isMob(o) ? [o.x - o.ox, o.y - o.oy, o.z - o.oz] : w.player.motion;
-      const rel = Math.max(0, mine - (lx * om[0] + ly * om[1] + lz * om[2]) * 20);
-      const dmg = test(kw.damage_conditions, rel), kb = test(kw.knockback_conditions, rel);
-      if (!dmg && !kb) continue;
-      // LivingEntity.stabAttack: the mob's own damage and the speed of the charge
-      const amount = (this.def.attackDamage ?? 0) + Math.floor(rel * (kw.damage_multiplier ?? 1)), src: HurtSource = { by: this, x: this.x, y: this.y, z: this.z };
-      if (dmg) { if (o.isPlayer) w.hurtPlayer('mob', amount, src); else (o as Mob).hurt('mob', amount, src); }
-      if (kb) { const k = 0.4, px = lx * k, pz = lz * k; if (o.isPlayer) w.launchPlayer?.(0.1, px, pz); else { const m = o as Mob; m.vx += px; m.vy += 0.1; m.vz += pz; } }
-      hit = true;
-    }
-    if (hit && kw.hit_sound) this.playSound(String(kw.hit_sound).replace('minecraft:', ''), 1, 1);
-    for (const [o, t] of this.stabbed) if (now - t > 200) this.stabbed.delete(o);
-  }
   protected aiStep() {
     super.aiStep();
     if (!this.alive) return;
@@ -996,7 +958,6 @@ export class Piglin extends BrainMob {
       if (this.useTicks === 5) this.playSound('item.crossbow.loading_start', 0.5, 1);
       else if (this.useTicks === 13) this.playSound('item.crossbow.loading_middle', 0.5, 1);
     }
-    this.kineticTick();
     // Mob.aiStep: what it wants within reach is picked up (the game rule mob_griefing permitting)
     const h = this.world.villagers; if (!h || !this.world.mobGriefing()) return;
     const b = this.box();

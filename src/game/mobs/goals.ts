@@ -421,6 +421,47 @@ export class MeleeAttackGoal extends Goal {
   protected canPerformAttack(t: Target): boolean { const m = this.mob; return this.untilAttack <= 0 && m.inMeleeRange(t) && m.canSee(t.x, t.eyeY, t.z); }
   protected resetCooldown() { this.untilAttack = this.delay(20); }
 }
+/**
+ * SpearUseGoal: with a spear (a kinetic weapon) a monster closes in to its approach distance, charges with the spear held
+ * out until it is near the target, backs off to a spot six or seven blocks beyond, and charges again; a mount it rides
+ * carries it faster (Mob.chargeSpeedModifier)
+ */
+export class SpearUseGoal extends Goal {
+  private st: { engage: number; flee: number; away: number[] | null; done: boolean } | null = null;
+  private approachSq: number; private inRangeSq: number;
+  constructor(private mob: Mob, private chargeSpeed: number, private moveSpeed: number, approach: number, inRange: number) {
+    super(); this.flags = MOVE | LOOK; this.approachSq = approach * approach; this.inRangeSq = inRange * inRange;
+  }
+  private kw(): any { const h = this.mob.hand; return h ? this.mob.world.itemData.get(h, 'kinetic_weapon') : null; }
+  private able(): boolean { return !!this.mob.target && !!this.kw(); }
+  canUse() { return this.able() && this.mob.useTicks < 0; }
+  canContinue() { return !!this.st && !this.st.done && this.able(); }
+  start() { this.mob.aggressive = true; this.st = { engage: -1, flee: -1, away: null, done: false }; }
+  stop() { const m = this.mob; m.nav.stop(); m.aggressive = false; this.st = null; m.stopUsing(); }
+  tick() {
+    const st = this.st, m = this.mob, t = m.target; if (!st || !t) return;
+    const d2 = m.distSq(t.x, t.y, t.z), mount = m.rootVehicle, sp = mount !== m ? mount.chargeSpeed : 1, mountDist = m.vehicle ? 2 : 0;
+    m.lookAt(t, 30, 30); m.lookCtl.setLookAt(t.x, t.eyeY, t.z, 30, 30);
+    if (st.engage < 0) {
+      if (d2 > this.approachSq) { m.nav.moveToMob(t, sp * this.moveSpeed); return; }
+      // KineticWeapon.computeDamageUseDuration: the delay and the longest the charge does damage
+      const kw = this.kw(); st.engage = reduced((kw?.delay_ticks ?? 0) + (kw?.damage_conditions?.max_duration_ticks ?? 0)); m.startUsing();
+    }
+    if (st.engage > 0 && --st.engage === 0) {
+      m.stopUsing(); const d = Math.sqrt(d2);
+      st.away = landPosAwayRange(m, Math.max(0, 9 + mountDist - d), Math.max(1, 11 + mountDist - d), 7, t.x, t.z); st.flee = 1;
+    }
+    // SpearUseState.tickAndCheckFleeing: fifty goal ticks of backing off at most
+    if (st.flee > 0 && ++st.flee > reduced(100)) { st.done = true; return; }
+    if (st.away) {
+      m.nav.moveTo(st.away[0], st.away[1], st.away[2], sp * this.moveSpeed);
+      if (m.nav.isDone()) { if (st.flee > 0) { st.done = true; return; } st.away = null; }
+    } else {
+      m.nav.moveToMob(t, sp * this.chargeSpeed);
+      if (d2 < this.inRangeSq || m.nav.isDone()) { const d = Math.sqrt(d2); st.away = landPosAwayRange(m, 6 + mountDist - d, 7 + mountDist - d, 7, t.x, t.z); }
+    }
+  }
+}
 /** ZombieAttackGoal: the arms go up once the chase has lasted a moment and a blow is near */
 export class ZombieAttackGoal extends MeleeAttackGoal {
   private raise = 0;

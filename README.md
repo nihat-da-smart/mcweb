@@ -212,6 +212,17 @@ Ported from the game code and data, checked with small test worlds and by eye:
   right hoof sounds; they wear horse armour, donkeys and mules carry a chest, sneak and use (or the inventory key
   while riding) opens their inventory, shears take the armour and saddle off. A horse and a donkey have a mule,
   foals take after their parents. Riding into deep water gets you off
+- zombie horses come out on the plains and savannas at night, each with a zombie on its back holding an iron spear:
+  the zombie steers the horse and charges you with the spear held out (the horse carries the charge faster), backs
+  off and charges again. A zombie horse burns in the sun unless it wears horse armour, eats red mushrooms and can be
+  tamed and saddled by riding it like a horse; it does not breed. In a thunderstorm a bolt now and then (more often
+  where the world is harder) leaves a skeleton horse that turns into four skeleton horsemen with lightning when you
+  come within ten blocks: tame horses, each carrying a skeleton with an iron helmet and enchanted gear. Skeleton
+  horses walk under water instead of swimming. An untouched trap goes after fifteen minutes
+- mobs ride mobs: one spider in a hundred comes with a skeleton on its back, a young zombie may ride a chicken
+  (chicken jockeys go when you are far away), and the rider steers: its walk, its strafing and its charge move
+  the mount. Riders reach from around their mount, are saved with it and stay on it after loading. Zombies,
+  husks, zombie villagers and zombified piglins with a spear charge with it, back off and charge again
 - llamas in the hills and savannas, in herds of one coat: tamed by riding like horses (they cannot be steered),
   they carry a chest of one to five columns by their strength, wear a carpet, spit at wild wolves and at whoever
   hurts them (once), and wolves keep away from them. Strength and coat pass on to the young
@@ -580,11 +591,9 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 
 ## Not there yet
 
-- the other mobs: skeleton and zombie horses, camels, dolphins, axolotls, goats, pandas, frogs
-  and the rest of the animals, the illusioner. Where the game would spawn one of those, nothing appears
-- the rest of combat: zombies with a spear do not charge
-- woodland mansions. Mobs that ride mobs (strider and chicken jockeys, baby
-  piglins on hoglins)
+- the other mobs: camels, dolphins, axolotls, goats, pandas, frogs and the rest of the animals, the
+  illusioner. Where the game would spawn one of those, nothing appears
+- woodland mansions. Strider jockeys and baby piglins on hoglins
 - crafters, sculk sensors, command block and spawner minecarts, the experimental minecart
   movement. Dispensers do not shoot fire charges or place boats yet (those items drop out instead)
 - the cartography table, maps. Pointed dripstone does not drip, grow or fall. Armour stands, maps in item frames

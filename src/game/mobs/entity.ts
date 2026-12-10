@@ -9,9 +9,9 @@ import type { ItemData } from '../../shared/itemdata';
 import { attributeValue } from '../../shared/itemdata';
 import { BYPASSES_ARMOR, NO_KNOCKBACK, IS_FIRE, afterArmor } from '../combat';
 import { PathLevel, PathMob, PT_MALUS } from './path';
-import { snowCtx, collide, noCollision, clearLine, Box } from './physics';
+import { snowCtx, collide, noCollision, clearLine, clipLine, clipBox, Box } from './physics';
 import { limitPistonMovement } from '../pistonpush';
-import { GoalSelector } from './goals';
+import { GoalSelector, MOVE, JUMP, LOOK } from './goals';
 import type { GroundItem } from './villager';
 import { EffectHolder, type Effect } from '../effects';
 import { GroundNavigation, MoveControl, LookControl, BodyRotationControl } from './nav';
@@ -43,7 +43,9 @@ export interface PlayerRef extends Target { eyeY: number; width: number; height:
   /** Player.isSleeping and getSleepTimer (100 after a night's sleep) */
   sleeping: boolean; sleepTimer: number;
   /** flying (creative), in water */
-  flying: boolean; inWater: boolean; }
+  flying: boolean; inWater: boolean;
+  /** a spectator (EntitySelector.NO_SPECTATORS leaves it out) */
+  spectator?: boolean; }
 /** DamageSource: who is behind a blow and where it came from */
 export interface HurtSource {
   /** the living cause (DamageSource.getEntity) */
@@ -105,7 +107,11 @@ export interface MobWorld extends PathLevel {
   particle(kind: string, x: number, y: number, z: number, vx: number, vy: number, vz: number, rgb?: number[], power?: number): void;
   /** a crumb of an item's texture flying off (ItemParticleOption: the slime's slime balls) */
   itemCrumb(id: string, x: number, y: number, z: number): void;
-  spawn(type: string, x: number, y: number, z: number, baby: boolean): Mob | null;
+  spawn(type: string, x: number, y: number, z: number, baby: boolean, reason?: SpawnReason): Mob | null;
+  /** Entity.startRiding for a mob on a mob */
+  ride?(rider: Mob, vehicle: Mob): void;
+  /** a lightning bolt at a spot (visual only: it burns and hurts nothing) */
+  lightning?(x: number, y: number, z: number, visualOnly: boolean): void;
   /** Mob.convertTo: the mob becomes one of another kind in its place (same age, look and equipment), with a sound */
   convert(mob: Mob, type: string, sound?: string): Mob | null;
   /** LivingEntity.hurtServer on the player */
@@ -150,6 +156,8 @@ export interface MobWorld extends PathLevel {
   throwPotion(owner: Mob, potion: string, dx: number, dy: number, dz: number, power: number, uncertainty: number): void;
   /** Entity.ejectPassengers: the player gets off this mob; the player on a mob that fell takes its own fall damage (propagateFallToPassengers) */
   eject?(mob: Mob): void; riderFall?(dist: number): void;
+  /** Entity.stopRiding: the player off what it rides, a mob off the mob it rides */
+  dismountPlayer?(): void; dismount?(mob: Mob): void;
   /** LlamaSpit from a mob toward a point */
   spit?(owner: Mob, x: number, y: number, z: number): void;
   /** ServerPlayer.setEntityOnShoulder: the parrot leaves the world for a free shoulder */
@@ -186,7 +194,7 @@ export interface MobWorld extends PathLevel {
   monstersBurn(): boolean;
 }
 /** EntitySpawnReason, where it matters: placed with a structure, in a patrol, by a raid, called up by a mob, a command (natural when unset) */
-export type SpawnReason = 'structure' | 'patrol' | 'event' | 'summoned' | 'command';
+export type SpawnReason = 'structure' | 'patrol' | 'event' | 'summoned' | 'command' | 'natural' | 'jockey' | 'triggered';
 /** what a spawn rule (SpawnPlacements predicate) can look at: the spot, its surroundings and the default rules */
 export interface SpawnCheck {
   x: number; y: number; z: number; biome: string; seaLevel: number;
@@ -225,6 +233,14 @@ export interface MobDef {
   breedFamily?: string; childType?(a: Mob, b: Mob): string;
   /** AgeableMobGroupData.babySpawnChance (0.05 when unset); the height of the seat of a mob a player rides (passengerAttachments) */
   babyChance?: number; seat?: number;
+  /** the seat's offset back from the middle (EntityType passengerAttachments: a chicken's 0.1, a ravager's 0.0625) */
+  seatBack?: number;
+  /** Mob.chargeSpeedModifier: how much faster a rider's spear charge carries it (zombie horses) */
+  chargeSpeed?: number;
+  /** Mob.sunProtectionSlot: what keeps the sun off (the head, or the body armour of a zombie horse) */
+  sunSlot?: 'head' | 'body';
+  /** AbstractSkeleton.rideTick: its body turns with the mob it rides and steers */
+  bodyFollowsMount?: boolean;
   /** Attributes.FLYING_SPEED */
   flyingSpeed?: number;
   type: string; width: number; height: number; eye: number; babyWidth: number; babyHeight: number; babyEye: number;
@@ -267,7 +283,9 @@ export interface MobDef {
   /** its own spawn rules (SpawnPlacements predicate) instead of the monster or animal ones */
   spawnRule?(c: SpawnCheck): boolean;
   /** Mob.finalizeSpawn after the equipment: the look it takes from where it appears; `group` is the SpawnGroupData shared by a spawn group */
-  finalize?(mob: Mob, biome: string, group?: Record<string, any>): void;
+  finalize?(mob: Mob, biome: string, group?: Record<string, any>, reason?: SpawnReason): void;
+  /** LivingEntity.getWaterSlowDown (0.8 when unset): a skeleton horse keeps its pace under water */
+  waterSlowDown?: number;
   /** WaterAnimal and AgeableWaterCreature: air runs out on land, the current does not push it, any spot is as good as another */
   waterAnimal?: boolean;
   /** not an AgeableMob: never spawns as a baby */
@@ -333,7 +351,27 @@ export class Mob implements PathMob, Target {
   lastHurtByMob: Target | null = null; lastHurtByMobStamp = 0;
   /** the item in the main hand, and LivingEntity.getTicksUsingItem (-1: not in use) */
   hand: string | null = null; useTicks = -1;
-  goals = new GoalSelector(); targets = new GoalSelector(); nav: GroundNavigation; moveCtl: MoveControl; lookCtl: LookControl; bodyCtl: BodyRotationControl; jumpNext = false;
+  goals = new GoalSelector(); targets = new GoalSelector(); lookCtl: LookControl; bodyCtl: BodyRotationControl; jumpNext = false;
+  private ownNav!: GroundNavigation; private ownMoveCtl!: MoveControl;
+  /** Mob.getNavigation and getMoveControl: a mob that steers what it rides (a zombie on its horse) uses the mount's */
+  get nav(): GroundNavigation { const v = this.controlledVehicle; return v ? v.ownNav : this.ownNav; }
+  set nav(n: GroundNavigation) { this.ownNav = n; }
+  get moveCtl(): MoveControl { const v = this.controlledVehicle; return v ? v.ownMoveCtl : this.ownMoveCtl; }
+  set moveCtl(c: MoveControl) { this.ownMoveCtl = c; }
+  /** Mob.getControllingPassenger: the first mob riding it steers it, unless it is one that cannot (slimes and their kin) */
+  get controller(): Mob | null { const r = this.riders[0]; return r && !r.def.tags?.has('non_controlling_rider') ? r : null; }
+  /** Entity.getControlledVehicle: the mob it rides and steers */
+  get controlledVehicle(): Mob | null { const v = this.vehicle; return v instanceof Mob && v.controller === this ? v : null; }
+  /** Entity.getRootVehicle */
+  get rootVehicle(): Mob { let m: Mob = this; while (m.vehicle instanceof Mob) m = m.vehicle; return m; }
+  /** the body armour that keeps the sun off a kind whose sunSlot is the body; it takes the wear. False when there is none */
+  protected sunShield(_wear: number): boolean { return false; }
+  /** Mob.chargeSpeedModifier: how much faster a rider's charge carries it (a zombie horse's 1.4) */
+  get chargeSpeed(): number { return this.def.chargeSpeed ?? 1; }
+  /** Entity.lastKnownSpeed (computeSpeed): how far it moved in the last tick */
+  knownSpeed = [0, 0, 0];
+  /** LivingEntity.recentKineticEnemies: what its spear struck lately, and when */
+  private stabbed = new Map<Target, number>();
   malus = (t: number) => this.malusOverride.get(t) ?? PT_MALUS[t];
   malusOverride = new Map<number, number>();
   /** the status effects on the mob, and its absorption hearts */
@@ -380,7 +418,7 @@ export class Mob implements PathMob, Target {
   /** the max health attribute */
   get maxHealth(): number { return this.def.maxHealth; }
   /** Mob.xpReward */
-  get xpReward(): number | undefined { return this.def.xp; }
+  get xpReward(): number | undefined { return this.data.jockey ? 10 : this.def.xp; }
   box(x = this.x, y = this.y, z = this.z): Box { const w = this.width / 2; return [x - w, y, z - w, x + w, y + this.height, z + w]; }
   maxUpStep(): number { return this.def.stepHeight ?? 0.6; }
   /** Mob.getMaxFallDistance: while chasing it accepts falls that leave it a third of its health (difficulty Normal) */
@@ -408,8 +446,14 @@ export class Mob implements PathMob, Target {
   }
   /** Mob.isWithinMeleeAttackRange: the box grown sideways by the default reach touches the target's hit box */
   inMeleeRange(t: Target): boolean {
-    const b = this.box(), r = Math.sqrt(2.04) - 0.6, w = t.width / 2;
-    return b[0] - r < t.x + w && b[3] + r > t.x - w && b[1] < t.y + t.height && b[4] > t.y && b[2] - r < t.z + w && b[5] + r > t.z - w;
+    // AttackRange: a weapon's own reach for a mob (a spear's, scaled by its mob factor), with the least of it too close
+    const ar = this.hand ? (this.world.itemData.get(this.hand, 'attack_range') as { min_reach?: number; max_reach?: number; mob_factor?: number } | undefined) : undefined;
+    const max = ar ? (ar.max_reach ?? 3) * (ar.mob_factor ?? 1) : Math.sqrt(2.04) - 0.6, min = ar ? (ar.min_reach ?? 0) * (ar.mob_factor ?? 1) : 0;
+    // Mob.getAttackBoundingBox: a rider reaches from around what it rides as well
+    const b = this.box(), v = this.vehicle instanceof Mob ? this.vehicle.box() : null, w = t.width / 2;
+    const x0 = v ? Math.min(b[0], v[0]) : b[0], z0 = v ? Math.min(b[2], v[2]) : b[2], x1 = v ? Math.max(b[3], v[3]) : b[3], z1 = v ? Math.max(b[5], v[5]) : b[5];
+    const touch = (r: number) => x0 - r < t.x + w && x1 + r > t.x - w && b[1] < t.y + t.height && b[4] > t.y && z0 - r < t.z + w && z1 + r > t.z - w;
+    return touch(max) && (min <= 0 || !touch(min));
   }
   /** the attack damage attribute with what the weapon in the hand adds */
   attackDamage(): number {
@@ -491,7 +535,7 @@ export class Mob implements PathMob, Target {
 
   /** the minecart this mob sits in (Entity.getVehicle), and how far its feet hang below the seat */
   vehicle: unknown | null = null;
-  get ridingOffset(): number { return this.def.ridingOffset ?? 0; }
+  get ridingOffset(): number { return (this.def.ridingOffset ?? 0) * (this.baby ? this.def.babyHeight / this.def.height : 1); }
   /** Entity.isVehicle: something rides it (it is not pushed then) */
   get isVehicle(): boolean { return this.riders.length > 0; }
   /** the mobs that ride it (Entity.passengers: a raider on a ravager) */
@@ -631,7 +675,7 @@ export class Mob implements PathMob, Target {
       const falling = this.vy <= 0, oldY = this.y;
       this.moveRelative(f(0.02), this.xxa, this.yya, this.zza);
       this.move(this.vx, this.vy, this.vz);
-      if (this.inWater) { this.vx *= f(0.8); this.vy *= f(0.8); this.vz *= f(0.8); this.fluidFall(G, falling); }
+      if (this.inWater) { const k = f(this.def.waterSlowDown ?? 0.8); this.vx *= k; this.vy *= f(0.8); this.vz *= k; this.fluidFall(G, falling); }
       else {
         if (this.lavaHeight <= this.fluidJumpThreshold()) { this.vx *= 0.5; this.vy *= f(0.8); this.vz *= 0.5; this.fluidFall(G, falling); } else { this.vx *= 0.5; this.vy *= 0.5; this.vz *= 0.5; }
         this.vy -= G / 4;
@@ -879,6 +923,7 @@ export class Mob implements PathMob, Target {
   tick() {
     const w = this.world;
     this.tickCount++;
+    this.knownSpeed[0] = this.x - this.ox; this.knownSpeed[1] = this.y - this.oy; this.knownSpeed[2] = this.z - this.oz;
     this.ox = this.x; this.oy = this.y; this.oz = this.z; this.yRotO = this.yRot; this.xRotO = this.xRot; this.yBodyRotO = this.yBodyRot; this.yHeadRotO = this.yHeadRot;
     this.walkSpeedO = this.walkSpeed;
     if (!w.isLoaded(Math.floor(this.x), Math.floor(this.z))) return;
@@ -903,7 +948,7 @@ export class Mob implements PathMob, Target {
     // LivingEntity.baseTick: whoever hurt it is forgotten after five seconds, or when dead
     if (this.lastHurtByMob && (!this.lastHurtByMob.alive || this.tickCount - this.lastHurtByMobStamp > 100)) { this.lastHurtByMob = null; this.lastHurtByMobStamp = this.tickCount; }
     // LivingEntity.updatingUsingItem
-    if (this.useTicks >= 0) { if (this.alive && this.hand) this.useTicks++; else this.useTicks = -1; }
+    if (this.useTicks >= 0) { if (this.alive && this.hand) { this.useTicks++; this.kineticTick(); } else this.useTicks = -1; }
     this.climbing = !!this.def.climbs && this.horizontalCollision;
     // Entity.baseTick
     this.updateFluids();
@@ -951,6 +996,54 @@ export class Mob implements PathMob, Target {
     // walk animation (LivingEntity.calculateEntityAnimation)
     if (this.alive) { const target = Math.min(Math.hypot(this.x - this.ox, this.omniAir() ? this.y - this.oy : 0, this.z - this.oz) * 4, 1); this.walkSpeed += (target - this.walkSpeed) * 0.4; this.walkPos += this.walkSpeed; }
     else { this.walkSpeed = this.walkSpeedO = 0; }
+    if (this.tickCount % 5 === 0) this.updateControlFlags();
+  }
+  /** Mob.updateControlFlags: a mob its rider steers leaves walking, jumping and looking to the rider (a ravager keeps them under a raider) */
+  protected updateControlFlags() {
+    const c = this.controller, free = !c || (this.def.type === 'ravager' && !!c.def.tags?.has('raiders')), bits = MOVE | JUMP | LOOK;
+    this.goals.disabled = free ? this.goals.disabled & ~bits : this.goals.disabled | bits;
+  }
+  /**
+   * KineticWeapon.damageEntities: while a spear is held out, what it runs into along its look is struck by the speed of the
+   * charge (of what it rides, for a rider), knocked back or thrown off its own mount
+   */
+  protected kineticTick() {
+    const kw = this.hand ? this.world.itemData.get(this.hand, 'kinetic_weapon') : null; if (!kw) return;
+    let used = this.useTicks; const delay = kw.delay_ticks ?? 0; if (used < delay) return; used -= delay;
+    const yr = (this.yHeadRot * Math.PI) / 180, xr = (this.xRot * Math.PI) / 180, lx = -Math.sin(yr) * Math.cos(xr), ly = -Math.sin(xr), lz = Math.cos(yr) * Math.cos(xr);
+    // KineticWeapon.getMotion: a rider goes as fast as what it rides
+    const ks = this.rootVehicle.knownSpeed, mine = (lx * ks[0] + ly * ks[1] + lz * ks[2]) * 20, factor = 0.2;
+    const range = this.world.itemData.get(this.hand!, 'attack_range') ?? {}, mf = range.mob_factor ?? 1, margin = range.hitbox_margin ?? 0;
+    const lo = (range.min_reach ?? 0) * mf, hi = (range.max_reach ?? 3) * mf;
+    const ex = this.x, ey = this.eyeY, ez = this.z, w = this.world;
+    // a block in the way before the reach begins stops it
+    const block = clipLine(w, w.blocks, w.info, ex, ey, ez, ex + lx * hi, ey + ly * hi, ez + lz * hi);
+    const end = block ? block.t * hi : hi; if (end < lo) return;
+    const fx = ex + lx * lo, fy = ey + ly * lo, fz = ez + lz * lo, dx = lx * (end - lo), dy = ly * (end - lo), dz = lz * (end - lo);
+    const now = w.gameTime(), test = (c: { max_duration_ticks?: number; min_speed?: number; min_relative_speed?: number } | undefined, rel: number) =>
+      !!c && used <= (c.max_duration_ticks ?? 0) && mine >= (c.min_speed ?? 0) * factor && rel >= (c.min_relative_speed ?? 0) * factor;
+    let hit = false;
+    for (const o of [w.player as Target, ...w.mobs]) {
+      if (o === this || !o.alive || (o.isPlayer && o.creative) || o === this.vehicle) continue;
+      const hw = o.width / 2 + margin, b = [o.x - hw, o.y - margin, o.z - hw, o.x + hw, o.y + o.height + margin, o.z + hw];
+      const inside = fx >= b[0] && fx <= b[3] && fy >= b[1] && fy <= b[4] && fz >= b[2] && fz <= b[5];
+      if (!inside && clipBox(fx, fy, fz, dx, dy, dz, b) < 0) continue;
+      const last = this.stabbed.get(o); if (last !== undefined && now - last < (kw.contact_cooldown_ticks ?? 10)) continue;
+      this.stabbed.set(o, now);
+      const om = o.isPlayer ? w.player.motion : ((o as Mob).rootVehicle.knownSpeed);
+      const rel = Math.max(0, mine - (lx * om[0] + ly * om[1] + lz * om[2]) * 20);
+      const dmg = test(kw.damage_conditions, rel), kb = test(kw.knockback_conditions, rel), off = test(kw.dismount_conditions, rel);
+      if (!dmg && !kb && !off) continue;
+      // LivingEntity.stabAttack: the mob's own damage and the speed of the charge
+      const amount = (this.def.attackDamage ?? 0) + Math.floor(rel * (kw.damage_multiplier ?? 1)), src: HurtSource = { by: this, x: this.x, y: this.y, z: this.z };
+      if (dmg) { if (o.isPlayer) w.hurtPlayer('mob', amount, src); else (o as Mob).hurt('mob', amount, src); }
+      if (kb) { const k = 0.4, px = lx * k, pz = lz * k; if (o.isPlayer) w.launchPlayer?.(0.1, px, pz); else { const m = o as Mob; m.vx += px; m.vy += 0.1; m.vz += pz; } }
+      // a rider struck hard enough falls off what it rides
+      if (off) { if (o.isPlayer) w.dismountPlayer?.(); else if ((o as Mob).vehicle instanceof Mob) w.dismount?.(o as Mob); }
+      hit = true;
+    }
+    if (hit && kw.hit_sound) this.playSound(String(kw.hit_sound).replace('minecraft:', ''), 1, 1);
+    for (const [o, t] of this.stabbed) if (now - t > 200) this.stabbed.delete(o);
   }
   /**
    * Mob.getAmbientSoundInterval: four seconds (monsters, villagers, bats), six for animals, golems and water creatures
@@ -964,7 +1057,7 @@ export class Mob implements PathMob, Target {
   silence() {}
   /** AgeableMob.ageBoundaryReached: a young one has grown up */
   protected ageBoundaryReached() {}
-  despawns(): boolean { return this.category !== 'creature' && !this.data.persistent && !(this.def.type === 'zombie_villager' && (this.data.convert !== undefined || this.data.cure !== undefined || (this.data.xp ?? 0) > 0)); }
+  despawns(): boolean { return (this.category !== 'creature' || !!this.data.jockey) && !this.data.persistent && !this.vehicle && !this.leash && this.data.leash === undefined && !(this.def.type === 'zombie_villager' && (this.data.convert !== undefined || this.data.cure !== undefined || (this.data.xp ?? 0) > 0)); }
   /** MobCategory.getDespawnDistance */
   despawnDistance(): number { return this.category === 'water_ambient' ? 64 : 128; }
   /**
@@ -979,13 +1072,14 @@ export class Mob implements PathMob, Target {
   }
   /** LivingEntity.aiStep */
   protected aiStep() {
-    if (this.def.monster && this.alive) {
+    if ((this.def.monster || this.def.sunSensitive) && this.alive) {
       // Monster.updateNoActionTime, and Mob.burnUndead for the ones that fear the sun
       const br = this.lightMagic();
-      if (br > 0.5) this.noActionTime += 2;
+      if (br > 0.5 && this.def.monster) this.noActionTime += 2;
       if (this.def.sunSensitive && br > 0.5 && this.world.monstersBurn() && this.rnd.float() * 30 < (br - 0.4) * 2 && !this.inWater && !this.world.inRain(this.x, this.y, this.z, this.y + this.height) && this.world.canSeeSky(Math.floor(this.x), Math.floor(this.eyeY), Math.floor(this.z))) {
-        // a helmet takes the sun instead, and wears down
-        if ((this.data.armor as (ItemStack | null)[] | undefined)?.[0]) this.wearOut(0, this.rnd.int(2));
+        // a helmet (or a zombie horse's armour) takes the sun instead, and wears down
+        if (this.def.sunSlot === 'body') { if (!this.sunShield(this.rnd.int(2))) this.fireTicks = Math.max(this.fireTicks, 160); }
+        else if ((this.data.armor as (ItemStack | null)[] | undefined)?.[0]) this.wearOut(0, this.rnd.int(2));
         else this.fireTicks = Math.max(this.fireTicks, 160);
       }
     }
@@ -1021,9 +1115,9 @@ export class Mob implements PathMob, Target {
   protected serverAiStep() {
     this.noActionTime++;
     if ((this.tickCount + this.id) % 2 !== 0 && this.tickCount > 1) { this.targets.tickRunning(false); this.goals.tickRunning(false); } else { this.targets.tick(); this.goals.tick(); }
-    if (!this.navPaused()) this.nav.tick();
+    if (!this.navPaused()) this.ownNav.tick();
     this.customServerAiStep();
-    this.moveCtl.tick(); this.lookCtl.tick();
+    this.ownMoveCtl.tick(); this.lookCtl.tick();
     this.jumpControlTick();
   }
   /** a kind's navigation that holds still for a while (a bee at its flower) */

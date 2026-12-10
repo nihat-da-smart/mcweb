@@ -201,7 +201,7 @@ export function monsters(base: Record<string, MobDef>): Record<string, MobDef> {
     },
     parched: { ...skeleton, freezesInto: undefined, type: 'parched', family: 'skeleton', immuneTo: ['weakness'], maxHealth: 16, sounds: sounds('parched'), attackInterval: 70, spawnRule: surface, arrowEffects: [{ id: 'weakness', dur: 600, amp: 0 }] },
     // CaveSpider.doHurtTarget: seven seconds of poison on Normal
-    cave_spider: { ...spider, type: 'cave_spider', family: 'spider', width: 0.7, height: 0.5, eye: 0.45, babyWidth: 0.7, babyHeight: 0.5, babyEye: 0.45, maxHealth: 12, shadow: 0.56, onHit: (m, t) => m.world.giveEffect(t, { id: 'poison', dur: 7 * 20, amp: 0 }) },
+    cave_spider: { ...spider, type: 'cave_spider', family: 'spider', seat: undefined, width: 0.7, height: 0.5, eye: 0.45, babyWidth: 0.7, babyHeight: 0.5, babyEye: 0.45, maxHealth: 12, shadow: 0.56, onHit: (m, t) => m.world.giveEffect(t, { id: 'poison', dur: 7 * 20, amp: 0 }) },
   };
 }
 /** the player is in water (for the drowned's choice of targets) */
