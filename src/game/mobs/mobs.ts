@@ -13,6 +13,7 @@ import { Goat } from './goat';
 import { Armadillo } from './armadillo';
 import { Panda } from './panda';
 import { Axolotl } from './axolotl';
+import { Allay } from './allay';
 import { Tadpole } from './frog';
 import { Parrot, imitateNearby, parrotAmbient, parrotPitch } from './parrot';
 import type { Game } from '../../engine/game';
@@ -177,6 +178,9 @@ export class Mobs {
         growParticles: (x, y, z) => g.itemUse.growthParticles(x, y, z, 15),
       },
       elderCurse: () => g.elderCurse(),
+      sameStack: (a, b) => sv().items.same(a, b),
+      vibration: (x, y, z, target, ticks) => g.effects.vibration(x, y, z, target, ticks),
+      vibrationOccluded: (x0, y0, z0, x1, y1, z1) => self.vibrationOccluded(x0, y0, z0, x1, y1, z1),
       throwPotion: (owner, potion, dx, dy, dz, power, uncertainty) => g.projectiles.throwPotion(owner, potion, dx, dy, dz, power, uncertainty),
       spit: (owner, x, y, z) => g.projectiles.spit(owner, x, y, z),
       sitOnShoulder: (m) => self.sitOnShoulder(m),
@@ -844,7 +848,7 @@ export class Mobs {
   // ---------------- tick
   tick() {
     const g = this.game, p = g.player, sv = g.survival, pl = this.player;
-    pl.x = p.x; pl.y = p.y; pl.z = p.z; pl.eyeY = p.y + p.eyeHeight; pl.yaw = p.yaw; pl.pitch = p.pitch; pl.alive = !sv.dead; pl.creative = sv.invulnerable; pl.spectator = sv.spectator; pl.sprinting = p.sprinting; pl.passenger = !!p.vehicle;
+    pl.x = p.x; pl.y = p.y; pl.z = p.z; pl.eyeY = p.y + p.eyeHeight; pl.yaw = p.yaw; pl.pitch = p.pitch; pl.alive = !sv.dead; pl.creative = sv.invulnerable; pl.spectator = sv.spectator; pl.adventure = sv.mode === 'adventure'; pl.sprinting = p.sprinting; pl.passenger = !!p.vehicle;
     pl.lastHurtBy = sv.lastHurtBy && (sv.lastHurtBy as Mob).alive ? (sv.lastHurtBy as Mob) : null; pl.lastHurtByStamp = sv.lastHurtByStamp;
     pl.lastHurt = sv.lastHurtMob && (sv.lastHurtMob as Mob).alive ? (sv.lastHurtMob as Mob) : null; pl.lastHurtStamp = sv.lastHurtMobStamp;
     pl.held = sv.inv.held?.id ?? null; pl.offhand = sv.inv.items[40]?.id ?? null; pl.head = sv.inv.items[39]?.id ?? null; for (let i = 0; i < 4; i++) pl.armor[i] = sv.inv.items[36 + i]?.id ?? null; pl.motion[0] = p.x - p.ox; pl.motion[1] = p.y - p.oy; pl.motion[2] = p.z - p.oz; pl.sneaking = p.crouching; pl.height = p.height; pl.moveX = p.xxa; pl.moveZ = p.zza; pl.sleeping = g.sleep.sleeping; pl.sleepTimer = g.sleep.counter; pl.flying = p.flying; pl.inWater = p.inWater;
@@ -1506,6 +1510,12 @@ export class Mobs {
       return true;
     }
     if (!held || g.itemData.get(held.id, 'entity_data') === undefined) { const r = this.leashInteract(m); if (r !== null) return r; }
+    // Allay.mobInteract: an item for it to fetch more of, taken back with an empty hand; amethyst for a dancing one
+    if (m instanceof Allay && m.alive) {
+      const r = m.interactWith(held ?? null, sv.inv.hand === 0, (st) => { sv.inv.add(st); });
+      if (r === 'consume' && !sv.creative) sv.consumeHeld();
+      if (r) return true;
+    }
     if ((m.def.type === 'sheep' || m.def.type === 'bogged') && held?.id === 'shears') {
       if (!this.shear(m)) return false;
       if (!sv.creative) sv.damageHeld(1);
@@ -1736,6 +1746,26 @@ export class Mobs {
     }
     if (p.fallDistance > 0.5 || p.inWater || p.flying || g.sleep.sleeping) this.releaseShoulders();
   }
+  /**
+   * GameEventDispatcher.post for the listeners mobs carry: allays hear note blocks (as vibrations) and dance to jukeboxes
+   * (jukebox_play comes every second while a song plays)
+   */
+  gameEvent(event: string, x: number, y: number, z: number) {
+    for (const m of this.list) if (!m.removed && m instanceof Allay) m.onGameEvent(event, x, y, z);
+  }
+  /**
+   * VibrationSystem.Listener.isOccluded: from the middle of the source block to the middle of the listener's, nudged a hair
+   * towards each of the six sides, every line meets wool (BlockGetter.isBlockInLine with occludes_vibration_signals)
+   */
+  vibrationOccluded(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): boolean {
+    const w = this.world, fx = Math.floor(x0) + 0.5, fy = Math.floor(y0) + 0.5, fz = Math.floor(z0) + 0.5, tx = Math.floor(x1) + 0.5, ty = Math.floor(y1) + 0.5, tz = Math.floor(z1) + 0.5;
+    const wool = (x: number, y: number, z: number) => w.blockTag(w.getState(x, y, z), 'occludes_vibration_signals');
+    for (const [ox, oy, oz] of [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]]) {
+      const e = Math.fround(1.0e-5);
+      if (!blockInLine(fx + ox * e, fy + oy * e, fz + oz * e, tx, ty, tz, wool)) return false;
+    }
+    return true;
+  }
   /** LevelEventHandler.notifyNearbyEntities: the mobs within three blocks of a jukebox hear a song start or stop */
   recordNearby(x: number, y: number, z: number, playing: boolean) {
     for (const m of this.list) {
@@ -1743,4 +1773,26 @@ export class Mobs {
       if (!m.removed && b[3] > x - 3 && b[0] < x + 4 && b[4] > y - 3 && b[1] < y + 4 && b[5] > z - 3 && b[2] < z + 4) (m as Parrot).setRecordPlayingNearby?.(x, y, z, playing);
     }
   }
+}
+
+/**
+ * BlockGetter.traverseBlocks: the blocks a line passes through, from the one it starts in (nudged a hair along the line at
+ * both ends), until one is found
+ */
+function blockInLine(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, hit: (x: number, y: number, z: number) => boolean): boolean {
+  if (x0 === x1 && y0 === y1 && z0 === z1) return false;
+  const lerp = (t: number, a: number, b: number) => a + t * (b - a);
+  const tx = lerp(-1.0e-7, x1, x0), ty = lerp(-1.0e-7, y1, y0), tz = lerp(-1.0e-7, z1, z0), fx = lerp(-1.0e-7, x0, x1), fy = lerp(-1.0e-7, y0, y1), fz = lerp(-1.0e-7, z0, z1);
+  let bx = Math.floor(fx), by = Math.floor(fy), bz = Math.floor(fz);
+  if (hit(bx, by, bz)) return true;
+  const dx = tx - fx, dy = ty - fy, dz = tz - fz, sx = Math.sign(dx), sy = Math.sign(dy), sz = Math.sign(dz);
+  const tdx = sx === 0 ? Number.MAX_VALUE : sx / dx, tdy = sy === 0 ? Number.MAX_VALUE : sy / dy, tdz = sz === 0 ? Number.MAX_VALUE : sz / dz;
+  const frac = (v: number) => v - Math.floor(v);
+  let ax = tdx * (sx > 0 ? 1 - frac(fx) : frac(fx)), ay = tdy * (sy > 0 ? 1 - frac(fy) : frac(fy)), az = tdz * (sz > 0 ? 1 - frac(fz) : frac(fz));
+  for (let guard = 0; guard < 1024 && (ax <= 1 || ay <= 1 || az <= 1); guard++) {
+    if (ax < ay) { if (ax < az) { bx += sx; ax += tdx; } else { bz += sz; az += tdz; } }
+    else if (ay < az) { by += sy; ay += tdy; } else { bz += sz; az += tdz; }
+    if (hit(bx, by, bz)) return true;
+  }
+  return false;
 }

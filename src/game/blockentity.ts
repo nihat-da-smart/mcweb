@@ -193,7 +193,8 @@ export class BlockEntities {
   /** JukeboxSongPlayer.stop */
   private jukeboxStop(e: BlockEntity) {
     if (!e.song) return;
-    delete e.song; e.songTicks = 0; this.game.recordEvent(e.x, e.y, e.z, null); this.songChanged(e);
+    // (GameEvent.JUKEBOX_STOP_PLAY: dancing allays stop)
+    delete e.song; e.songTicks = 0; this.game.mobs?.gameEvent('jukebox_stop_play', e.x, e.y, e.z); this.game.recordEvent(e.x, e.y, e.z, null); this.songChanged(e);
   }
   /** JukeboxBlockEntity.popOutTheItem: the disc jumps out on top */
   jukeboxPop(e: BlockEntity) {
@@ -214,7 +215,8 @@ export class BlockEntities {
     const g = this.game, d = this.songData(e.song), t = e.songTicks ?? 0;
     const len = d ? Math.fround(Math.fround(d.length) * 20) : 0;
     if (!d || t >= Math.ceil(len) + 20) { this.jukeboxStop(e); return; }
-    if (t % 20 === 0) g.effects.spawn('note', e.x + 0.5, e.y + 1.2, e.z + 0.5, Math.floor(Math.random() * 4) / 24, 0, 0);
+    // (GameEvent.JUKEBOX_PLAY every second: allays within ten blocks dance)
+    if (t % 20 === 0) { g.mobs?.gameEvent('jukebox_play', e.x, e.y, e.z); g.effects.spawn('note', e.x + 0.5, e.y + 1.2, e.z + 0.5, Math.floor(Math.random() * 4) / 24, 0, 0); }
     e.songTicks = t + 1;
   }
 

@@ -258,6 +258,8 @@ export class Redstone {
       // NoteBlock.playNote and triggerEvent: mob heads sound under any block, the others need air above
       const ins = b.get(s, 'instrument')!, head = ins in HEAD_SOUNDS || ins === 'custom_head';
       if (!head && !(info.flags[sim.get(x, y + 1, z)] & F.AIR)) return;
+      // (GameEvent.NOTE_BLOCK_PLAY, even when a custom head has no sound to make)
+      sim.gameEvent?.('note_block_play', x, y, z);
       if (ins === 'custom_head') return;
       if (head) sim.sound('block.note_block.imitate.' + HEAD_SOUNDS[ins], x, y, z, 3, 1);
       else { sim.sound('block.note_block.' + ins, x, y, z, 3, Math.pow(2.0, (+b.get(s, 'note')! - 12) / 12.0)); sim.event(2100, x, y, z, +b.get(s, 'note')!); }

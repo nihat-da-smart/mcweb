@@ -932,3 +932,30 @@ export function axolotl(root: ModelPart, c: AnimCtx) {
     rf.xRot += lf.xRot * mir; rf.yRot += -lf.yRot * mir; rf.zRot += -lf.zRot * mir;
   }
 }
+/**
+ * AllayModel.setupAnim: the wings beat faster as it flies and tilt back at rest, the body leans into the flight, the arms bob
+ * at rest and reach forward round what it holds; dancing, it sways its body and head and now and then spins round twice
+ */
+export function allay(root: ModelPart, c: AnimCtx) {
+  const inner = kid(root, 'root'), head = find(root, 'head'), body = find(root, 'body'), ra = find(root, 'right_arm'), la = find(root, 'left_arm'), rw = find(root, 'right_wing'), lw = find(root, 'left_wing');
+  if (!inner || !head || !body || !ra || !la || !rw || !lw) return;
+  const m = c.m as unknown as { dancing: boolean; spinning: boolean; holdTicks: number; holdTicksO: number; spinTicks: number; spinTicksO: number };
+  const { speed, pos, age, partial } = c;
+  const flapAmount = Math.cos(age * 20 * RAD + pos) * Math.PI * 0.15 + speed, bob = age * 9 * RAD, flying = Math.min(speed / 0.3, 1), idle = 1 - flying;
+  const holding = (m.holdTicksO + (m.holdTicks - m.holdTicksO) * partial) / 5;
+  if (m.dancing) {
+    const dance = age * 8 * RAD + speed, spin = (m.spinTicksO + (m.spinTicks - m.spinTicksO) * partial) / 15;
+    if (m.spinning) inner.yRot = Math.PI * 4 * spin;
+    inner.zRot = Math.cos(dance) * 16 * RAD * (1 - spin);
+    head.yRot = Math.cos(dance) * 30 * RAD * (1 - spin); head.zRot = Math.cos(dance) * 14 * RAD * (1 - spin);
+  } else { head.xRot = c.headPitch * RAD; head.yRot = c.headYaw * RAD; }
+  rw.xRot = 0.43633232 * (1 - flying); rw.yRot = -Math.PI / 4 + flapAmount;
+  lw.xRot = 0.43633232 * (1 - flying); lw.yRot = Math.PI / 4 - flapAmount;
+  body.xRot = (flying * Math.PI) / 4;
+  const armX = holding * (-Math.PI / 3 + (-1.134464 + Math.PI / 3) * flying);
+  inner.y += Math.cos(bob) * 0.25 * idle;
+  ra.xRot = armX; la.xRot = armX;
+  const armBob = 0.43633232 - Math.cos(bob + Math.PI * 1.5) * Math.PI * 0.075 * idle * (1 - holding);
+  la.zRot = -armBob; ra.zRot = armBob;
+  ra.yRot = 0.27925268 * holding; la.yRot = -0.27925268 * holding;
+}

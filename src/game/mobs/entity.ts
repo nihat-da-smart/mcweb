@@ -47,7 +47,9 @@ export interface PlayerRef extends Target { eyeY: number; width: number; height:
   /** a spectator (EntitySelector.NO_SPECTATORS leaves it out); sprinting (on a camel it goes faster) */
   spectator?: boolean; sprinting?: boolean;
   /** riding something (an armadillo fears that) */
-  passenger?: boolean; }
+  passenger?: boolean;
+  /** in adventure mode (an allay brings nothing to such a player) */
+  adventure?: boolean; }
 /** DamageSource: who is behind a blow and where it came from */
 export interface HurtSource {
   /** the living cause (DamageSource.getEntity) */
@@ -158,6 +160,12 @@ export interface MobWorld extends PathLevel {
   loopSound?(name: string): import('./guardian').LoopSound | null;
   /** ClientboundGameEventPacket.GUARDIAN_ELDER_EFFECT: the elder guardian's ghost before the eyes, and its curse */
   elderCurse?(): void;
+  /** ItemStack.isSameItemSameComponents */
+  sameStack?(a: ItemStack, b: ItemStack): boolean;
+  /** VibrationParticleOption: the signal flying from a point to where a listener is (null: gone), arriving in so many ticks */
+  vibration?(x: number, y: number, z: number, target: () => number[] | null, ticks: number): void;
+  /** VibrationSystem.Listener.isOccluded: wool (occludes_vibration_signals) in the way along every side of the line */
+  vibrationOccluded?(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): boolean;
   /** what bees need: hives, the weather, plants */
   bees?: import('./bee').BeeHooks;
   /** LivingEntity.setStingerCount on the player: one more stinger stuck in it */

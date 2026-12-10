@@ -817,6 +817,7 @@ export class Game {
     sim.openCount = (x, y, z) => this.special.openCount(x, y, z);
     { const unload = world.onUnload; world.onUnload = (c) => { unload(c); for (const [k, r] of sim.redstone.rods) if (r[0] >> 4 === c.cx && r[2] >> 4 === c.cz) sim.redstone.rods.delete(k); }; }
     sim.jukeboxSignal = (x, y, z, analog) => this.survival.blockEntities.jukeboxSignal(x, y, z, analog);
+    sim.gameEvent = (event, x, y, z) => this.mobs?.gameEvent(event, x, y, z);
     sim.itemFrameSignal = (x, y, z, dir) => (this.itemFrames ? this.itemFrames.signal(x, y, z, dir) : -Infinity);
     // fire: it spreads within the radius of the game rule around a player who is not a spectator, slower in damp biomes
     sim.fire.canSpread = (x, y, z) => { const r = this.fireSpreadRadius, p = this.player; return r === -1 || (!this.survival.spectator && (p.x - x) ** 2 + (p.y - y) ** 2 + (p.z - z) ** 2 < r * r); };

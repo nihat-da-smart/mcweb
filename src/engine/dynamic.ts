@@ -50,6 +50,8 @@ interface Sprite {
   a?: number;
   /** FireworkParticles.SparkParticle: the colour it fades to (SimpleAnimatedParticle.setFadeColor), a trail of sparks, a twinkle */
   fade?: number[] | null; trail?: boolean; twinkle?: boolean;
+  /** VibrationSignalParticle: where it flies to (null: the listener is gone), and its turn and tilt towards it */
+  tgt?: () => number[] | null; rot?: number; rotO?: number; tilt?: number; tiltO?: number;
 }
 
 export class Effects {
@@ -182,6 +184,22 @@ export class Effects {
     this.sprites.push({
       kind: 'flash', x, y, z, ox: x, oy: y, oz: z, vx: 0, vy: 0, vz: 0, age: 0, life: 4, size: 1, r: c(color >> 16), g: c(color >> 8), b: c(color), gravity: 0, friction: 0.98,
       physics: false, speedUp: false, onGround: false, stopped: false, frames, tex: frames[0], grow: 0, lit: 0, still: true, bw: 0.1, bh: 0.2, a: 0.6,
+    });
+  }
+  /** the client's ticks, for the animated particle pictures (the vibration's seven frames, one a tick) */
+  private ticks = 0;
+  /**
+   * VibrationSignalParticle: a signal from a point to a listener that arrives in so many ticks, two crossed quads turned
+   * along its way, swaying as they go, at full block light
+   */
+  vibration(x: number, y: number, z: number, target: () => number[] | null, ticks: number) {
+    const frames = this.particleDefs['vibration']; if (!frames || !frames.length || ticks <= 0) return;
+    const d = target(); if (!d) return;
+    const dx = x - d[0], dy = y - d[1], dz = z - d[2], rot = Math.atan2(dx, dz), tilt = Math.atan2(dy, Math.sqrt(dx * dx + dz * dz));
+    this.sprites.push({
+      kind: 'vibration', x, y, z, ox: x, oy: y, oz: z, vx: 0, vy: 0, vz: 0, age: 0, life: ticks, size: 0.3, r: 1, g: 1, b: 1, gravity: 0, friction: 1,
+      physics: false, speedUp: false, onGround: false, stopped: false, frames, tex: frames[0], grow: 0, lit: 2, still: true, bw: 0.1, bh: 0.2, a: 1,
+      tgt: target, rot, rotO: rot, tilt, tiltO: tilt,
     });
   }
   /** ClientLevel.addParticle for the sprite particles (the providers of ParticleResources) */
@@ -414,6 +432,14 @@ export class Effects {
       if (p.kind === 'dripping_honey') this.spawn('falling_honey', p.x, p.y, p.z);
       return false;
     }
+    // VibrationSignalParticle.tick: towards the listener by the share of the ticks left, turned along the way
+    if (p.kind === 'vibration') {
+      const d = p.tgt?.(), left = p.life - p.age; if (!d || left <= 0) return false;
+      const a = 1 / left; p.x += a * (d[0] - p.x); p.y += a * (d[1] - p.y); p.z += a * (d[2] - p.z);
+      const dx = p.x - d[0], dy = p.y - d[1], dz = p.z - d[2];
+      p.rotO = p.rot; p.rot = Math.atan2(dx, dz); p.tiltO = p.tilt; p.tilt = Math.atan2(dy, Math.sqrt(dx * dx + dz * dz));
+      return true;
+    }
     // CampfireSmokeParticle.tick: it wanders a little sideways, sinks by a hair and fades over its last three seconds
     if (p.kind === 'campfire_cosy_smoke' || p.kind === 'campfire_signal_smoke') {
       if ((p.a ?? 1) <= 0) return false;
@@ -557,6 +583,7 @@ export class Effects {
     return ++t.life < t.lifeTime;
   }
   tick() {
+    this.ticks++;
     if (this.trackers.length) this.trackers = this.trackers.filter((t) => this.tickTracker(t));
     const ps = this.particles; let n = 0;
     for (const p of ps) {
@@ -744,6 +771,24 @@ export class Effects {
       h -= 0.45; yo += 0.45; r *= 0.9; zo -= 0.03;
     }
   }
+  /**
+   * VibrationSignalParticle.extract: two quads, turned along the way to the listener (Quaternionf rotationY, rotateX, rotateY
+   * by a slow sway), one of them turned round; the seven frames of its picture one a tick
+   */
+  private vibrationQuads(out: DynBatch, p: Sprite, x: number, y: number, z: number, partial: number, color: number, lw: number) {
+    const sway = Math.sin((p.age + partial - Math.PI * 2) * 0.05) * 2, rot = p.rotO! + (p.rot! - p.rotO!) * partial, tilt = p.tiltO! + (p.tilt! - p.tiltO!) * partial + Math.PI / 2;
+    const frame = this.ticks % 7, s = p.size;
+    for (const [ry, rx] of [[rot, -tilt], [rot - Math.PI, tilt]]) {
+      const cy = Math.cos(ry), sy = Math.sin(ry), cx = Math.cos(rx), sx = Math.sin(rx), cs = Math.cos(sway), ss = Math.sin(sway);
+      // Ry(ry) * Rx(rx) * Ry(sway) applied to (nx, ny, 0)
+      const at = (nx: number, ny: number) => {
+        const x1 = nx * cs, z1 = -nx * ss, y1 = ny;
+        const y2 = y1 * cx - z1 * sx, z2 = y1 * sx + z1 * cx;
+        return [x1 * cy + z2 * sy, y2, -x1 * sy + z2 * cy];
+      };
+      for (const k of SPRITE_ORDER) { const q = SPRITE_CORNERS[k], v = at(q[0], q[1]); out.vert(x + v[0] * s, y + v[1] * s, z + v[2] * s, q[2], (frame + q[3]) / 7, color, lw); }
+    }
+  }
   /** the sprite particles of this frame, as camera facing quads in the per texture batches of the entity pass (cutout, like Layer.OPAQUE) */
   buildSprites(out: EntityBatches, view: Mat, camX: number, camY: number, camZ: number, partial: number) {
     if (!this.sprites.length) return;
@@ -769,6 +814,7 @@ export class Effects {
         lw = bl | (sk << 8);
       }
       const b = out.get('_particle/' + p.tex, p.a !== undefined ? PARTICLE : NO_CULL), color = pack(p.r, p.g, p.b, Math.min(Math.max(alpha, 0), 1));
+      if (p.kind === 'vibration') { this.vibrationQuads(b, p, x, y, z, partial, color, lw); continue; }
       // the right edge of the sprite is on the right of the screen: (1,-1) (1,1) (-1,1) (-1,-1) with uv (1,1) (1,0) (0,0) (0,1)
       for (const k of SPRITE_ORDER) { const q = SPRITE_CORNERS[k]; b.vert(x + (rx * q[0] + ux * q[1]) * s, y + (ry * q[0] + uy * q[1]) * s, z + (rz * q[0] + uz * q[1]) * s, q[2], q[3], color, lw); }
     }

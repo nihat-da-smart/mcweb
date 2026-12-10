@@ -659,10 +659,15 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   into babies that head for the water; trampling and falling on them breaks them, and zombies and drowned seek them out
   to stomp on them. A baby that grows up drops a scute (for turtle shells, which let you breathe under water a little
   longer), lightning kills a turtle and leaves a bowl, and eggs stack when you place more on the same block
+- allays: they sit in the cages of pillager outposts. Hand one an item and it flies off after every matching item it
+  sees within 32 blocks, picks it up and throws it to you; take its item back with an empty hand. A note block you
+  play becomes its target for thirty seconds (it hears the vibration, shown as the particle, if no wool is in the
+  way), and it keeps tossing what it finds onto it. Near a playing jukebox it dances, and an amethyst shard then makes
+  a second allay (once every five minutes). It heals over time, flies, and cannot be hurt by the player it serves
 
 ## Not there yet
 
-- the other mobs: the sniffer, the allay, the warden, the breeze, the creaking, the happy ghast, the copper golem,
+- the other mobs: the sniffer, the warden, the breeze, the creaking, the happy ghast, the copper golem,
   the nautilus, the sulfur cube, the illusioner.
   Where the game would spawn one of those, nothing appears
 - woodland mansions. Strider jockeys and baby piglins on hoglins

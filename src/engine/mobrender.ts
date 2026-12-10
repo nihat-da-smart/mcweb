@@ -9,7 +9,7 @@ import type { ItemStack } from '../game/items';
 import type { Arrow, Bullet } from '../game/projectiles';
 import type { Cart, Carts } from '../game/carts';
 import { lightWord } from './dynamic';
-import { ModelSet, ModelPart, EntityBatches, CULL, NO_CULL, DECAL, SHADOW, SWIRL, OV_NONE, OV_HURT, OV_WHITE, Sink, GLINT, GLINT_ARMOR, GLINT_STRENGTH, glintMatrix } from './geom';
+import { ModelSet, ModelPart, EntityBatches, CULL, NO_CULL, DECAL, SHADOW, SWIRL, PARTICLE, OV_NONE, OV_HURT, OV_WHITE, Sink, GLINT, GLINT_ARMOR, GLINT_STRENGTH, glintMatrix } from './geom';
 import { F, StateInfo } from '../shared/stateinfo';
 import { Pose, diffuse } from './pose';
 import { DYE } from './special';
@@ -122,6 +122,7 @@ export class MobRenderer {
     if (t === 'pillager' || t === 'vindicator' || t === 'evoker') return [t + '#main', 'illager/' + t];
     // VexRenderer.getTextureLocation: the angry look while it charges
     if (t === 'vex') return ['vex#main', m.data.charging ? 'illager/vex_charging' : 'illager/vex'];
+    if (t === 'allay') return ['allay#main', 'allay/allay'];
     if (t === 'ravager') return ['ravager#main', 'illager/ravager'];
     if (t === 'guardian') return ['guardian#main', 'guardian/guardian'];
     if (t === 'elder_guardian') return ['elder_guardian#main', 'guardian/guardian_elder'];
@@ -434,7 +435,9 @@ export class MobRenderer {
       const root = M.get(lay); this.anim(root, m, partial, headYaw, headPitch);
       // RenderType.eyes: blended over the model, unshaded and at full brightness
       // (a shulker's shell is culled: RenderTypes.entityCutoutZOffset)
-      s.batch = eyes ? out.get(texture, DECAL) : translucent ? out.get(texture, DECAL, overlay) : out.get(texture, shulker ? CULL : NO_CULL, overlay); s.light = eyes ? lightWord(255) : lightWord(light); s.a = 1; s.flat = eyes;
+      // (RenderTypes.entityTranslucent for the whole model of an allay or a vex: blended, and it hides what is behind it)
+      const glassy = lay === layer && (m.def.type === 'allay' || m.def.type === 'vex');
+      s.batch = eyes ? out.get(texture, DECAL) : translucent ? out.get(texture, DECAL, overlay) : glassy ? out.get(texture, PARTICLE, overlay) : out.get(texture, shulker ? CULL : NO_CULL, overlay); s.light = eyes ? lightWord(255) : lightWord(light); s.a = 1; s.flat = eyes;
       s.r = ((color >> 16) & 255) / 255; s.g = ((color >> 8) & 255) / 255; s.b = (color & 255) / 255;
       root.render(P, s); s.flat = false;
     };
@@ -517,8 +520,18 @@ export class MobRenderer {
     // arm of a skeleton holds it a pixel further out)
     // (VindicatorRenderer shows its axe only when it attacks, EvokerRenderer what it holds only while casting)
     const showsHand = m.def.type === 'vindicator' ? m.aggressive : m.def.type === 'evoker' ? !!(m as unknown as { casting: boolean }).casting : true;
-    // VexModel.translateToHand: through the inner root and the body, the item at a little over half size
-    if (m.hand && m.def.type === 'vex' && this.held) {
+    // AllayModel.translateToHand: through the root and the body, before the arms, turned with them, at seven tenths
+    if (m.hand && m.def.type === 'allay' && this.held) {
+      const root = M.get(layer), inner = root.children.get('root'), body = inner?.children.get('body'), arm = body?.children.get('right_arm');
+      if (inner && body && arm) {
+        P.push(); root.transform(P); inner.transform(P); body.transform(P);
+        P.translate(0, 0.0625, 0.1875); P.rotate(0, (arm.xRot * 180) / Math.PI); P.scale(0.7, 0.7, 0.7); P.translate(0.0625, 0, 0);
+        P.rotate(0, -90); P.rotate(1, 180); P.translate(1 / 16, 2 / 16, -10 / 16);
+        this.held(P, m.hand, false, light, -1, (m.data.handStack as ItemStack | undefined) ?? null);
+        P.pop();
+      }
+    } else if (m.hand && m.def.type === 'vex' && this.held) {
+      // VexModel.translateToHand: through the inner root and the body, the item at a little over half size
       const root = M.get(layer), inner = root.children.get('root'), body = inner?.children.get('body'), arm = body?.children.get('right_arm');
       if (inner && body && arm) {
         P.push(); root.transform(P); inner.transform(P); body.transform(P); arm.transform(P); P.scale(0.55, 0.55, 0.55); P.translate(0.046875, -0.15625, 0.078125);
