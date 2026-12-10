@@ -673,6 +673,14 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   heart, the creaking sinks away. A comparator reads how near the creaking is. One from a spawn egg dies at a blow
 - eyeblossoms open at night and close at dawn, each one setting off the others around it, with a little trail of light;
   potted ones too
+- archaeology: hold use with a brush on suspicious sand or gravel (desert pyramids and wells, trail ruins, ocean
+  ruins) and it is brushed every half second, dust flying off the face; what is buried shows more and more as it comes
+  out of that face, and the tenth brush frees it and leaves plain sand or gravel. Stop for two seconds and the dust settles
+  back. Suspicious blocks fall like sand, and lose what they hid when they do
+- decorated pots: four bricks or pottery sherds in a diamond make one with those on its sides (shown on the pot, in the
+  hand and in the tooltip). A pot holds a single stack: what you put in makes it rock with a puff of dust and a sound
+  that rises as it fills, anything else makes it turn. Hoppers fill and empty it and comparators read it. Broken with a
+  tool it shatters into its sherds and what it held; by hand (or with silk touch) it drops whole. Arrows shatter it too
 
 ## Not there yet
 
@@ -683,7 +691,7 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 - crafters, sculk sensors, command block and spawner minecarts, the experimental minecart
   movement. Dispensers do not shoot fire charges or place boats yet (those items drop out instead)
 - the cartography table, maps. Pointed dripstone does not drip, grow or fall. Armour stands, maps in item frames
-- decorated pot contents, lecterns and books, shelves
+- lecterns and books, shelves
 - command suggestions while typing, the menu of a spectator, advancements, statistics, the other option
   screens (sounds, language, resource packs and so on)
 - multiplayer

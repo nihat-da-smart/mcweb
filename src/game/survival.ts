@@ -36,7 +36,7 @@ const DAMAGE: Record<string, { sound: string; exhaustion: number; bypassInvulner
 /** the inventory slot of every equipment slot */
 const EQUIPMENT: Record<string, number> = { feet: 36, legs: 37, chest: 38, head: 39, offhand: 40 };
 /** ItemUseAnimation of the item in use */
-export type UseKind = '' | 'eat' | 'bow' | 'block' | 'crossbow' | 'spear' | 'spyglass' | 'trident' | 'horn';
+export type UseKind = '' | 'eat' | 'bow' | 'block' | 'crossbow' | 'spear' | 'spyglass' | 'trident' | 'horn' | 'brush';
 /** CrossbowItem.DEFAULT_SOUNDS: the charging sounds when no enchantment has its own */
 const XBOW_SOUNDS: { start?: string; mid?: string; end?: string } = { start: 'item.crossbow.loading_start', mid: 'item.crossbow.loading_middle', end: 'item.crossbow.loading_end' };
 const noNs = (id: string) => id.replace(/^minecraft:/, '');
@@ -825,6 +825,9 @@ export class Survival {
       // Fallable.onBrokenAfterFall: an anvil that breaks after a fall makes its sound (level event 1029)
       const g = this.game, name = g.blocks.name(data);
       if (g.info.isA(name, 'AnvilBlock')) g.sounds.play('block.anvil.destroy', 1, Math.random() * 0.1 + 0.9, [x + 0.5, y + 0.5, z + 0.5]);
+      // a suspicious block that finds nowhere to land is simply gone (FallingBlockEntity.disableDrop: no item, and without
+      // a drop no onBrokenAfterFall either)
+      if (type === 2011 && g.info.isA(name, 'BrushableBlock')) return;
       const item = g.info.blockData.get(name)?.item; if (type === 2011 && item && item !== 'air') this.entities.spawn(x + 0.5, y, z + 0.5, { id: item, count: 1 });
     }
     // AnvilBlock.onLand (level event 1031)
@@ -909,13 +912,15 @@ export class Survival {
   }
   /** ServerPlayerGameMode.destroyBlock for a survival player */
   private destroyBlock(x: number, y: number, z: number) {
-    const g = this.game, state = g.world.getState(x, y, z), info = g.info;
+    const g = this.game, info = g.info; let state = g.world.getState(x, y, z);
     if (info.flags[state] & F.AIR) return;
     const tool = this.inv.held ? this.items.copy(this.inv.held) : null, correct = this.hasCorrectTool(state);
     // ServerPlayerGameMode.destroyBlock: the block entity is taken before the block goes (its loot copies from it)
     let be = this.blockEntities.get(x, y, z);
     if (be?.lootTable) be = this.blockEntities.ensure(x, y, z);
     if (be) be = { ...be, items: be.items?.map((i) => (i ? this.items.copy(i) : null)), bees: be.bees ? JSON.parse(JSON.stringify(be.bees)) : be.bees };
+    // DecoratedPotBlock.playerWillDestroy: a tool that breaks pots cracks it first (it shatters, into its sherds)
+    state = g.archaeology.playerWillDestroy(x, y, z, state);
     g.playBreak(state, x, y, z);
     // Block.playerWillDestroy: breaking what piglins guard angers them, seen or not
     if (g.mobs.world.blockTag(state, 'guarded_by_piglins')) g.mobs.angerPiglins(false);
@@ -1042,6 +1047,8 @@ export class Survival {
    * Item.use for the held item (MultiPlayerGameMode.useItem): 0 nothing happened, 1 success (the arm swings), 2 the item is
    * in use now or was used up without a swing.
    */
+  /** BrushItem.useOn: ten seconds of brushing (ItemUseAnimation.BRUSH) */
+  startBrush() { const s = this.inv.held; if (s && this.useRemaining <= 0) this.beginUse(s, 200, 'brush'); }
   startUse(): number {
     const g = this.game, s = this.inv.held; if (!s || this.dead || this.useRemaining > 0 || this.isOnCooldown(s.id)) return 0;
     const d = g.itemData, c = d.get(s.id, 'consumable'), food = d.get(s.id, 'food');
@@ -1231,6 +1238,11 @@ export class Survival {
         if (--this.useRemaining === 0) { this.finishUse(s); this.stopUse(); g.hand.itemUsed(this.useHand); }
       } else if (this.useKind === 'crossbow') {
         this.crossbowTick(inv.heldSlot, this.useRemaining); this.useItem = inv.held;
+        if (--this.useRemaining === 0) this.stopUse();
+      } else if (this.useKind === 'brush') {
+        // BrushItem.onUseTick, which lets go when the crosshair leaves the blocks
+        if (!g.archaeology.useTick(s, this.useRemaining)) { this.stopUse(); return; }
+        this.useItem = inv.held;
         if (--this.useRemaining === 0) this.stopUse();
       } else if (this.useKind === 'spear') {
         // ItemStack.onUseTick: KineticWeapon.damageEntities

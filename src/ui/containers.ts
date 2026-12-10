@@ -254,6 +254,11 @@ export abstract class ContainerScreen extends Screen {
       const defs = g.survival.gameData.bannerPatterns ?? {};
       for (const l of st.patterns.slice(0, 6)) out.push(indent + '\u00a77' + tr((defs[l.pattern]?.key ?? 'block.minecraft.banner.' + l.pattern) + '.' + l.color));
     }
+    // PotDecorations.addToTooltip: a blank line, then what is on the front, left, right and back, by name
+    if (st.id === 'decorated_pot') {
+      const sides = g.archaeology.potSides(st);
+      if (sides.some((s) => s)) { out.push(''); for (const k of [3, 1, 2, 0]) if (sides[k]) out.push(indent + '\u00a77' + g.stackName({ id: sides[k], count: 1 })); }
+    }
     if (st.charged?.length) {
       // runs of equal projectiles are counted together
       for (let i = 0; i < st.charged.length;) {

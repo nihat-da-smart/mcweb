@@ -10,7 +10,7 @@ interface Transmute { kind: 2; id: string; input: Ingredient; material: Ingredie
 interface Special { kind: 3; id: string; type: string; def: any; result: ItemStack; }
 type Recipe = Shaped | Shapeless | Transmute | Special;
 /** the special recipe types there is something for */
-const SPECIAL = new Set(['crafting_special_firework_rocket', 'crafting_special_firework_star', 'crafting_special_firework_star_fade', 'crafting_dye', 'crafting_special_repairitem', 'crafting_imbue', 'crafting_special_bannerduplicate', 'crafting_special_shielddecoration']);
+const SPECIAL = new Set(['crafting_decorated_pot', 'crafting_special_firework_rocket', 'crafting_special_firework_star', 'crafting_special_firework_star_fade', 'crafting_dye', 'crafting_special_repairitem', 'crafting_imbue', 'crafting_special_bannerduplicate', 'crafting_special_shielddecoration']);
 /** DyeColor: each dye's firework colour (FireworkExplosion colours) */
 export const FIREWORK_DYES: [string, number][] = [
   ['white', 15790320], ['orange', 15435844], ['magenta', 12801229], ['light_blue', 6719955], ['yellow', 14602026], ['lime', 4312372], ['pink', 14188952], ['gray', 4408131],
@@ -245,6 +245,17 @@ export class Recipes {
         const out: ItemStack = { ...this.items.copy(target, r.result.count), id: r.result.id };
         if (banner.patterns?.length) out.patterns = banner.patterns.map((l) => ({ ...l })); else delete out.patterns;
         out.baseColor = banner.id.slice(0, -7);
+        return out;
+      }
+      case 'crafting_decorated_pot': {
+        // DecoratedPotRecipe: four in a diamond of a full grid (back at the top, left and right, front at the bottom), each
+        // a brick or a sherd; the pot shows them on its sides
+        if (w !== 3 || h !== 3 || filled.length !== 4) return null;
+        const back = at(1, 0), left = at(0, 1), right = at(2, 1), front = at(1, 2);
+        if (!back || !left || !right || !front || !t(d.back, back) || !t(d.left, left) || !t(d.right, right) || !t(d.front, front)) return null;
+        const out: ItemStack = { ...r.result }, sides: [string, string, string, string] = [back.id, left.id, right.id, front.id];
+        const def = this.items.data.get(out.id, 'pot_decorations') ?? {};
+        if (sides.join(',') !== ['back', 'left', 'right', 'front'].map((k) => short(String(def[k]?.id ?? ''))).join(',')) out.pot = sides;
         return out;
       }
       case 'crafting_imbue': {

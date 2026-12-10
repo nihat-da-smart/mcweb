@@ -216,6 +216,16 @@ export class Effects {
       tgt: () => [tx, ty, tz],
     });
   }
+  /**
+   * ParticleTypes.BLOCK added with a motion (a brush's dust): a bit of the block flying off roughly that way (the Particle
+   * constructor scatters and rescales it), tinted for the block at (bx, by, bz)
+   */
+  blockDust(state: number, x: number, y: number, z: number, xa: number, ya: number, za: number, bx: number, by: number, bz: number) {
+    const tex = this.particleSprite(state); if (tex < 0) return;
+    let r = 0.6, g = 0.6, b = 0.6;
+    if (this.blocks.name(state) !== 'grass_block') { const col = this.tints.color(state, 0, bx, by, bz, this.biomeAt); if (col >= 0) { r *= ((col >> 16) & 255) / 255; g *= ((col >> 8) & 255) / 255; b *= (col & 255) / 255; } }
+    this.addTerrain(x, y, z, xa, ya, za, tex, pack(r, g, b, 1), this.models.assets.atlas.alpha[tex] === 2);
+  }
   /** TerrainParticle.CrumblingProvider (block_crumble): a still bit of a block that falls for one to ten ticks */
   crumble(x: number, y: number, z: number, state: number) {
     const tex = this.particleSprite(state); if (tex < 0) return;

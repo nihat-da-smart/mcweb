@@ -508,6 +508,8 @@ export class Projectiles {
     if (a.fireTicks > 0 && g.blocks.name(state) === 'tnt' && (a.owner === null || a.owner === 'player' || g.rules.mobGriefing) && this.prime(bx, by, bz, a.owner)) g.sim.setBlock(bx, by, bz, 0, 3);
     // ChorusFlowerBlock.onProjectileHit: an arrow (an impact projectile) breaks a chorus flower (Projectile.mayInteract and mayBreak)
     if (g.blocks.name(state) === 'chorus_flower' && (a.owner === null || a.owner === 'player' || g.rules.mobGriefing)) g.sim.destroyBlock(bx, by, bz, true);
+    // DecoratedPotBlock.onProjectileHit: it cracks and breaks, scattering its sherds and what it held
+    if (g.info.isA(g.blocks.name(state), 'DecoratedPotBlock') && (a.owner === null || a.owner === 'player' || g.rules.mobGriefing)) { g.sim.setBlock(bx, by, bz, g.blocks.with(state, 'cracked', 'true'), 260); g.sim.destroyBlock(bx, by, bz, true); }
     // ThrownTrident.hitBlockEnchantmentEffects: channeling brings lightning down on a lightning rod under the open sky in a
     // thunderstorm, where the trident struck it
     if (a.trident && g.survival.ench.level(a.trident.stack, 'channeling') > 0 && g.weather.isThundering() && g.info.isA(g.blocks.name(state), 'LightningRodBlock') && g.weather.canSeeSky(bx, by, bz)) {

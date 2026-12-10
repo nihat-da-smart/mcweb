@@ -32,7 +32,9 @@ export interface ItemStack { id: string; count: number; /** the damage component
   /** ominous_bottle_amplifier: the level of Bad Omen an ominous bottle gives (0 to 4) */
   omen?: number;
   /** bees: the bees a hive item carries (BeehiveBlockEntity.Occupant); block_state: properties the placed block takes */
-  bees?: import('./beehive').BeeOccupant[]; blockState?: Record<string, string>; }
+  bees?: import('./beehive').BeeOccupant[]; blockState?: Record<string, string>;
+  /** pot_decorations: the items on a decorated pot's sides (back, left, right, front; '' for none), when not the item's default */
+  pot?: [string, string, string, string]; }
 /** BannerPatternLayers.Layer: a pattern in a dye colour */
 export interface BannerLayer { pattern: string; color: string }
 /** FireworkExplosion: its shape, colours and the colours it fades to, a trail, a twinkle */
@@ -73,7 +75,14 @@ export class Items {
     && JSON.stringify(a.hidden ?? null) === JSON.stringify(b.hidden ?? null) && a.omen === b.omen
     && (a.instrument ?? this.data.get(a.id, 'instrument')) === (b.instrument ?? this.data.get(b.id, 'instrument'))
     && JSON.stringify(a.bees ?? this.data.get(a.id, 'bees') ?? null) === JSON.stringify(b.bees ?? this.data.get(b.id, 'bees') ?? null)
-    && JSON.stringify(a.blockState ?? this.data.get(a.id, 'block_state') ?? null) === JSON.stringify(b.blockState ?? this.data.get(b.id, 'block_state') ?? null); }
+    && JSON.stringify(a.blockState ?? this.data.get(a.id, 'block_state') ?? null) === JSON.stringify(b.blockState ?? this.data.get(b.id, 'block_state') ?? null)
+    && this.potKey(a) === this.potKey(b); }
+  /** a stack's pot_decorations as text (its own, or the item's default: the four bricks of a plain pot) */
+  private potKey(s: ItemStack): string {
+    if (s.pot) return s.pot.join(',');
+    const d = this.data.get(s.id, 'pot_decorations');
+    return d ? ['back', 'left', 'right', 'front'].map((k) => String(d[k]?.id ?? '').replace(/^minecraft:/, '')).join(',') : '';
+  }
   copy(s: ItemStack, count = s.count): ItemStack { const c: ItemStack = { id: s.id, count }; if (s.damage) c.damage = s.damage; if (s.potion) c.potion = s.potion; if (s.mob) c.mob = { ...s.mob }; if (s.ench) c.ench = { ...s.ench }; if (s.stored) c.stored = { ...s.stored }; if (s.repairCost) c.repairCost = s.repairCost; if (s.name !== undefined) c.name = s.name; if (s.color !== undefined) c.color = s.color; if (s.variant) c.variant = s.variant;
     if (s.charged) c.charged = s.charged.map((x) => this.copy(x)); if (s.fireworks) c.fireworks = JSON.parse(JSON.stringify(s.fireworks)); if (s.explosion) c.explosion = JSON.parse(JSON.stringify(s.explosion)); if (s.intangible) c.intangible = true;
     if (s.trim) c.trim = { ...s.trim };
@@ -81,6 +90,7 @@ export class Items {
     if (s.patterns) c.patterns = s.patterns.map((l) => ({ ...l })); if (s.baseColor) c.baseColor = s.baseColor; if (s.itemName) c.itemName = s.itemName; if (s.rarity) c.rarity = s.rarity;
     if (s.hidden) c.hidden = s.hidden.slice(); if (s.omen !== undefined) c.omen = s.omen; if (s.instrument) c.instrument = s.instrument;
     if (s.bees) c.bees = JSON.parse(JSON.stringify(s.bees)); if (s.blockState) c.blockState = { ...s.blockState };
+    if (s.pot) c.pot = [...s.pot];
     return c; }
   inTag(id: string, tag: string): boolean {
     tag = tag.replace(/^#/, '').replace(/^minecraft:/, '');

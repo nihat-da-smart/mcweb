@@ -476,6 +476,12 @@ export class Hand {
       P.scale(1, 1, 1 + power * 0.2);
       P.rotate(1, m * -45);
     }
+    if (use && use.kind === 'brush') {
+      // applyBrushTransform: the brush held flat and swept from side to side, once every ten ticks
+      const t = 1 - ((use.left % 10) - partial + 1) / 10, swipe = -15 + 75 * Math.cos(t * 2 * Math.PI);
+      if (m > 0) { P.translate(-0.25, 0.22, 0.35); P.rotate(0, -80); P.rotate(1, 90); P.rotate(2, 0); P.rotate(0, swipe); }
+      else { P.translate(0.1, 0.83, 0.35); P.rotate(0, -80); P.rotate(1, -90); P.rotate(0, swipe); P.translate(-0.3, 0.22, 0.35); }
+    }
     if (use && use.kind === 'trident') {
       // ItemUseAnimation.TRIDENT: the trident goes up over the shoulder, is drawn back over half a second and trembles once ready
       P.translate(m * -0.5, 0.7, 0.1);

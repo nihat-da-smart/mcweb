@@ -68,6 +68,8 @@ export class Transfer {
         changed: () => bes.changed(first), hopper: null,
       };
     }
+    // (block entities without slots, a banner's or a suspicious block's, are no containers)
+    if (kind[1] === 0) return null;
     const parts: BlockEntity[] = [first];
     if (g.info.isA(name, 'ChestBlock')) {
       if (!ignoreBlocked && this.chestBlocked(x, y, z)) return null;

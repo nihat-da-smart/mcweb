@@ -428,6 +428,8 @@ export class Redstone {
       ChestBlock: container, BarrelBlock: container, AbstractFurnaceBlock: container, BrewingStandBlock: container, ChiseledBookShelfBlock: container,
       // CreakingHeartBlock: how near its creaking is (the block entity's own reading)
       CreakingHeartBlock: { analog: (s, x, y, z) => (sim.heartSignal ? sim.heartSignal(s, x, y, z) : 0), onRemove: outputGone },
+      // DecoratedPotBlock (BlockContainerSingleItem): how full its one stack is
+      DecoratedPotBlock: container,
       // TrappedChestBlock: a signal as strong as the number of players looking inside, strong into the block below
       TrappedChestBlock: { signal: (_s, x, y, z) => trapped(x, y, z), direct: (_s, x, y, z, dir) => (dir === UP ? trapped(x, y, z) : 0) },
       // JukeboxBlock: full power on every side while a song plays; comparators read which disc it is

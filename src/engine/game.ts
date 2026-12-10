@@ -72,6 +72,7 @@ import { LoomMenu } from '../game/loommenu';
 import { Raids } from '../game/raids';
 import { Beehives } from '../game/beehive';
 import { CreakingHearts } from '../game/hearts';
+import { Archaeology } from '../game/archaeology';
 import { TurtleEggs } from '../game/turtleeggs';
 import { trimTexture } from './armor';
 import { GuiEntity } from './guientity';
@@ -233,6 +234,7 @@ export class Game {
   raids = new Raids(this);
   beehives = new Beehives(this);
   hearts = new CreakingHearts(this);
+  archaeology = new Archaeology(this);
   turtleEggs = new TurtleEggs(this);
   /** Level.destroyBlockProgress by mobs (a vindicator at a door): the cracks of each */
   mobCracks = new Map<number, number[]>();
@@ -303,6 +305,8 @@ export class Game {
       patternTexs.set(layers, r); return r;
     };
     this.special.bannerAt = (x, y, z) => { const p = this.survival.blockEntities.get(x, y, z)?.patterns; return p?.length ? this.special.patternTex!(p) : null; };
+    this.special.potAt = (x, y, z, partial) => this.archaeology.potAt(x, y, z, partial);
+    this.special.potTex = (st) => this.archaeology.potSides(st as ItemStack | null).map((i) => this.archaeology.sideTexture(i));
     this.ui = new UiManager($('ui') as HTMLCanvasElement, uiAssets);
     this.hud = new Hud(this);
     await this.sounds.load(); uiSound.click = () => this.sounds.play('ui.button.click', 0.25, 1);
@@ -824,6 +828,7 @@ export class Game {
     sim.heartState = (s, x, y, z) => this.hearts.updateState(s, x, y, z);
     sim.heartSignal = (s, x, y, z) => this.hearts.signal(s, x, y, z);
     sim.eyeblossom = (s, x, y, z, random) => this.hearts.eyeblossom(s, x, y, z, random);
+    sim.brushReset = (x, y, z) => this.archaeology.checkReset(x, y, z);
     sim.itemFrameSignal = (x, y, z, dir) => (this.itemFrames ? this.itemFrames.signal(x, y, z, dir) : -Infinity);
     // fire: it spreads within the radius of the game rule around a player who is not a spectator, slower in damp biomes
     sim.fire.canSpread = (x, y, z) => { const r = this.fireSpreadRadius, p = this.player; return r === -1 || (!this.survival.spectator && (p.x - x) ** 2 + (p.y - y) ** 2 + (p.z - z) ** 2 < r * r); };
@@ -883,7 +888,9 @@ export class Game {
   /** sound of a block's sound type: which = 2 break, 4 place; played like level event 2001 at (volume + 1) / 2 and pitch * 0.8 */
   private playBlockSound(state: number, which: number, x: number, y: number, z: number) {
     const t = this.info.soundTypes[this.info.blockData.get(this.blocks.name(state))?.sound ?? 0];
-    if (t) this.sounds.play(t[which] as string, (t[0] + 1) / 2, t[1] * 0.8, [x + 0.5, y + 0.5, z + 0.5]);
+    // DecoratedPotBlock.getSoundType: a cracked pot shatters
+    const cracked = which === 2 && this.blocks.get(state, 'cracked') === 'true' && this.blocks.name(state) === 'decorated_pot';
+    if (t) this.sounds.play(cracked ? 'block.decorated_pot.shatter' : (t[which] as string), (t[0] + 1) / 2, t[1] * 0.8, [x + 0.5, y + 0.5, z + 0.5]);
   }
   /** level event 2001: the break sound and the fragments of a block */
   playBreak(state: number, x: number, y: number, z: number) {
@@ -1128,6 +1135,9 @@ export class Game {
     if (this.mobs.world.blockTag(s, 'beehives')) this.beehives.creativeDrop(x, y, z, s, this.survival.blockEntities.get(x, y, z));
     // CreakingHeartBlock.playerWillDestroy: its creaking dies
     if (this.hearts.isHeart(s)) this.hearts.playerWillDestroy(x, y, z, s, true);
+    // DecoratedPotBlock.playerWillDestroy: a tool that breaks pots cracks it (it shatters)
+    const sp = this.archaeology.playerWillDestroy(x, y, z, s);
+    if (sp !== s) { if (this.sim.setBlock(x, y, z, this.sim.legacyBlock(this.info.fluid[s]), 3)) this.playBreak(sp, x, y, z); return; }
     if (this.survival.inv.held?.id === 'shears' && this.blocks.name(s) === 'tripwire') this.sim.setBlock(x, y, z, this.blocks.with(s, 'disarmed', 'true'), 260);
     if (this.sim.setBlock(x, y, z, this.sim.legacyBlock(this.info.fluid[s]), 3)) this.playBreak(s, x, y, z);
   }
@@ -1185,13 +1195,15 @@ export class Game {
     this.playBlockSound(state, 4, px, py, pz);
     // BlockItem.updateCustomBlockEntityTag: what the item carries goes into the block entity (a shulker box's contents, the
     // name a container was given in an anvil)
-    if (st.container || st.name !== undefined || st.patterns || st.itemName || st.bees) {
+    if (st.container || st.name !== undefined || st.patterns || st.itemName || st.bees || st.id === 'decorated_pot') {
       const be = this.survival.blockEntities.ensure(px, py, pz);
       if (be) {
         // BeehiveBlockEntity.applyImplicitComponents: the bees in the hive's item
         if (be.type === 'beehive' && st.bees) be.bees = JSON.parse(JSON.stringify(st.bees));
         if (st.container && be.items) st.container.forEach((it, i) => { if (i < be.items!.length) be.items![i] = it ? this.survival.items.copy(it) : null; });
         if (st.name !== undefined && (be.items || be.type === 'banner')) be.customName = st.name;
+        // DecoratedPotBlockEntity.applyImplicitComponents: the sherds on its sides
+        if (be.type === 'decorated_pot') be.sherds = [...this.archaeology.potSides(st)];
         // BannerBlockEntity.applyImplicitComponents: the patterns, the item name and rarity of the banner placed
         if (be.type === 'banner') { if (st.patterns) be.patterns = st.patterns.map((l) => ({ ...l })); if (st.itemName) be.itemName = st.itemName; if (st.rarity) be.rarity = st.rarity; }
         this.survival.blockEntities.changed(be);
@@ -1533,7 +1545,7 @@ export class Game {
       // CakeBlock and CandleCakeBlock.useItemOn and useWithoutItem: a candle onto a whole cake, a slice eaten, a candle blown out
       if (result === 0 && !sneaking) result = this.useCake(h, held, hand);
       // FlowerPotBlock, CampfireBlock and ChiseledBookShelfBlock.useItemOn and useWithoutItem (2: taken in, but no swing)
-      for (const use of [() => this.useFlowerPot(h, held, hand), () => this.useCampfire(h, held), () => this.useBookshelf(h, held, hand)]) {
+      for (const use of [() => this.useFlowerPot(h, held, hand), () => this.useCampfire(h, held), () => this.useBookshelf(h, held, hand), () => this.archaeology.usePot(h, held, hand)]) {
         if (result !== 0 || sneaking) break;
         const r = use(); if (r === 2) return true; result = r;
       }
@@ -1545,6 +1557,8 @@ export class Game {
       // an item that is cooling down)
       const usable = !!held && sv.mayBuild && !sv.isOnCooldown(held.id);
       if (result === 0 && usable && held && this.sim.rails.shape[h.state] >= 0) result = this.carts.place(held.id, h.x, h.y, h.z, h.state);
+      // BrushItem.useOn: brushing starts on whatever block is looked at (InteractionResult.CONSUME: no swing)
+      if (result === 0 && usable && held?.id === 'brush') { sv.startBrush(); this.hand.itemUsed(hand); return true; }
       if (result === 0 && usable) result = this.itemUse.useOn(h);
       if (result === 0 && usable && this.useItem(h)) result = 1;
       // ServerGamePacketListenerImpl.handleUseItemOn: a block (or bucket) that found no room on top of the highest layer says why
@@ -1963,6 +1977,7 @@ export class Game {
       // item frames with what they hold
       this.itemFrames.draw(frame.x, frame.y, frame.z);
       this.survival.blockEntities.drawCampfires(frame.x, frame.y, frame.z);
+      this.archaeology.drawBuried(frame.x, frame.y, frame.z);
       this.paintings.draw(frame.x, frame.y, frame.z);
       // shulker bullets
       if (hasModels) for (const u of this.projectiles.bullets) if (!u.dead) this.mobRenderer.drawBullet(u, this.special.batches, frame.x, frame.y, frame.z, pt, w.getLight(Math.floor(u.x), Math.floor(u.y), Math.floor(u.z)));

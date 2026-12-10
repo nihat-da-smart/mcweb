@@ -131,13 +131,19 @@ export class SpecialBlocks {
    * The model a special item shows (SpecialModelRenderer): the block in the pose its item definition asks for, as unlit quads
    * in block space grouped by texture. null when the item has no block entity model.
    */
+  /** a decorated pot at a position (DecoratedPotBlockEntity): its sides' textures and how far into a wobble it is */
+  potAt: ((x: number, y: number, z: number, partial: number) => { sides: string[]; wobble: number } | null) | null = null;
+  /** the side textures of a stack's pot_decorations (the item form of a decorated pot) */
+  potTex: ((st: { pot?: string[] } | null | undefined) => string[]) | null = null;
   /** the pattern layers of the banner at a position (BannerBlockEntity), with their texture and colour */
   bannerAt: ((x: number, y: number, z: number) => BannerTex[] | null) | null = null;
   /** a stack's patterns as textures and colours (the pattern's asset id, the dye's texture colour) */
   patternTex: ((layers: { pattern: string; color: string }[]) => BannerTex[]) | null = null;
-  itemParts(id: string, st?: { patterns?: { pattern: string; color: string }[]; baseColor?: string } | null): ItemPart[] | null {
+  itemParts(id: string, st?: { patterns?: { pattern: string; color: string }[]; baseColor?: string; pot?: string[] } | null): ItemPart[] | null {
     const patterned = !!st && (!!st.patterns?.length || !!st.baseColor) && (id === 'shield' || id.endsWith('_banner'));
-    const ck = patterned ? id + '#' + JSON.stringify([st!.baseColor ?? '', st!.patterns ?? []]) : id;
+    // DecoratedPotSpecialRenderer: the sides of the stack's pot_decorations
+    const potSides = id === 'decorated_pot' && this.potTex ? this.potTex(st) : null;
+    const ck = patterned ? id + '#' + JSON.stringify([st!.baseColor ?? '', st!.patterns ?? []]) : potSides ? id + '#' + potSides.join(',') : id;
     let r = this.itemCache.get(ck); if (r !== undefined) return r;
     r = null;
     const b = this.blocks, layers = patterned && st!.patterns && this.patternTex ? this.patternTex(st!.patterns).slice(0, 16) : [];
@@ -170,14 +176,16 @@ export class SpecialBlocks {
       if (w && b.hasProp(state, w[0])) {
         state = b.with(state, w[0], w[1]);
         this.captured = r = []; this.pose.reset();
-        this.itemLayers = kind === SP_BANNER ? layers : null;
-        try { this.one(state, 0, 0, 0, 0, 0, 0xf0); } finally { this.captured = null; this.sink.capture = null; this.itemLayers = null; }
+        this.itemLayers = kind === SP_BANNER ? layers : null; this.itemPot = potSides;
+        try { this.one(state, 0, 0, 0, 0, 0, 0xf0); } finally { this.captured = null; this.sink.capture = null; this.itemLayers = null; this.itemPot = null; }
       }
     }
     this.itemCache.set(ck, r); return r;
   }
   /** the layers of the banner item being drawn (BannerSpecialRenderer: from the stack, not a block entity) */
   private itemLayers: BannerTex[] | null = null;
+  /** the side textures of the decorated pot item being drawn */
+  private itemPot: string[] | null = null;
 
   // ---------------- drawing
   private lightAt(x: number, y: number, z: number) { return this.level.getLight(x, y, z); }
@@ -269,9 +277,16 @@ export class SpecialBlocks {
         break;
       }
       case SP_POT: {
+        // DecoratedPotRenderer.submit: turned to face its way, then the wobble: a turn back and forth that dies away (the
+        // rocking of a POSITIVE wobble is never chosen, as the render state is not told the style)
         P.rotateAround(1, 180 - YROT[i.facing], 0.5, 0.5, 0.5);
+        const pot = lightOverride !== -2 ? null : this.potAt?.(x, y, z, partial) ?? null;
+        if (pot && pot.wobble >= 0 && pot.wobble <= 1) { const turn = Math.sin(-pot.wobble * 3 * PI) * 0.125 * (1 - pot.wobble); P.rotateAround(1, (turn * 180) / PI, 0.5, 0, 0.5); }
         this.draw(M.get('decorated_pot_base#main'), 'decorated_pot/decorated_pot_base', CULL, light);
-        this.draw(M.get('decorated_pot_sides#main'), 'decorated_pot/decorated_pot_side', CULL, light);
+        const sides = lightOverride !== -2 ? this.itemPot : pot?.sides, root = M.get('decorated_pot_sides#main');
+        // (the sides in PotDecorations order: back, left, right, front)
+        if (!sides) this.draw(root, 'decorated_pot/decorated_pot_side', CULL, light);
+        else ['back', 'left', 'right', 'front'].forEach((n, k) => this.draw(root.child(n), sides[k] ?? 'decorated_pot/decorated_pot_side', CULL, light));
         break;
       }
       case SP_BELL: {

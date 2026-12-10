@@ -45,6 +45,13 @@ export interface BlockEntity {
    * from, and its comparator output
    */
   creaking?: string; heartAge?: number; ticker?: number; emitter?: number; emitterTarget?: number[]; signal?: number;
+  /**
+   * suspicious sand or gravel (BrushableBlockEntity): what is buried (once its loot is rolled), the face it is being brushed
+   * from, how many brushes so far, and the ticks when the count starts to fall back and when the next brush counts
+   */
+  item?: ItemStack | null; hitDir?: number; brushCount?: number; brushReset?: number; brushCooldown?: number;
+  /** decorated pot (DecoratedPotBlockEntity): the items on its sides (back, left, right, front; '' for none), its last wobble */
+  sherds?: string[]; wobbleAt?: number; wobbleStyle?: number;
 }
 /**
  * CampfireBlock.makeParticles: a puff of the campfire's smoke (higher and longer lived over a signal fire) somewhere over the
@@ -73,7 +80,7 @@ interface Brew { input: string; potions: string[] | null; reagent: string; out: 
 const short = (id: string) => (id.startsWith('minecraft:') ? id.slice(10) : id);
 const key = (x: number, y: number, z: number) => x + ',' + y + ',' + z;
 /** block class to block entity type and slot count */
-const KINDS: [string, string, number][] = [['AbstractBannerBlock', 'banner', 0], ['BeehiveBlock', 'beehive', 0], ['ShulkerBoxBlock', 'shulker_box', 27], ['SignBlock', 'sign', 0], ['BeaconBlock', 'beacon', 0], ['EndGatewayBlock', 'gateway', 0], ['BrewingStandBlock', 'brewing', 5], ['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3], ['DispenserBlock', 'dispenser', 9], ['HopperBlock', 'hopper', 5], ['DaylightDetectorBlock', 'daylight', 0], ['JukeboxBlock', 'jukebox', 1], ['SpawnerBlock', 'spawner', 0], ['CampfireBlock', 'campfire', 4], ['ChiseledBookShelfBlock', 'chiseled_bookshelf', 6], ['CreakingHeartBlock', 'creaking_heart', 0]];
+const KINDS: [string, string, number][] = [['AbstractBannerBlock', 'banner', 0], ['BeehiveBlock', 'beehive', 0], ['ShulkerBoxBlock', 'shulker_box', 27], ['SignBlock', 'sign', 0], ['BeaconBlock', 'beacon', 0], ['EndGatewayBlock', 'gateway', 0], ['BrewingStandBlock', 'brewing', 5], ['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3], ['DispenserBlock', 'dispenser', 9], ['HopperBlock', 'hopper', 5], ['DaylightDetectorBlock', 'daylight', 0], ['JukeboxBlock', 'jukebox', 1], ['SpawnerBlock', 'spawner', 0], ['CampfireBlock', 'campfire', 4], ['ChiseledBookShelfBlock', 'chiseled_bookshelf', 6], ['CreakingHeartBlock', 'creaking_heart', 0], ['BrushableBlock', 'brushable', 0], ['DecoratedPotBlock', 'decorated_pot', 1]];
 
 export class BlockEntities {
   private map = new Map<string, BlockEntity>();
@@ -91,7 +98,8 @@ export class BlockEntities {
     const kind = this.kindOf(this.game.world.getState(x, y, z));
     if (!kind) return null;
     if (!e || e.type !== kind[0]) { e = { type: kind[0], x, y, z, items: new Array(kind[1]).fill(null) }; this.map.set(k, e); }
-    if (e.lootTable) this.unpack(e);
+    // (a suspicious block rolls its loot when it is first brushed, with the brush and the player)
+    if (e.lootTable && e.type !== 'brushable') this.unpack(e);
     return e;
   }
   /** RandomizableContainer.unpackLootTable: the loot table rolls once, the first time anything looks at the items */
@@ -114,6 +122,8 @@ export class BlockEntities {
       if (kind[0] === 'spawner') { const id = nbt.SpawnData?.entity?.id; e.spawner = Spawners.create(typeof id === 'string' ? id.replace(/^minecraft:/, '') : null); }
       if (kind[0] === 'gateway' && Array.isArray(nbt.exit_portal)) { e.exit = nbt.exit_portal.slice(0, 3); e.exact = !!nbt.ExactTeleport; }
       // BannerBlockEntity.loadAdditional: the patterns of a template's banner (an end city's, a village's)
+      // DecoratedPotBlockEntity.loadAdditional: the sherds on its sides
+      if (kind[0] === 'decorated_pot' && nbt.sherds && typeof nbt.sherds === 'object') { const sd = (k: string) => { const v = nbt.sherds[k]; return short(String(typeof v === 'string' ? v : v?.id ?? '')); }; e.sherds = [sd('back'), sd('left'), sd('right'), sd('front')]; }
       if (kind[0] === 'banner' && Array.isArray(nbt.patterns)) e.patterns = nbt.patterns.filter((l: any) => l && typeof l.pattern === 'string').map((l: any) => ({ pattern: short(l.pattern), color: String(l.color ?? 'white') }));
       // BeehiveDecorator: the bees of a new nest
       if (kind[0] === 'beehive' && Array.isArray(nbt.bees)) e.bees = nbt.bees;
@@ -137,7 +147,7 @@ export class BlockEntities {
   /** BlockEntity.preRemoveSideEffects: the block is gone, its contents spill out (Containers.dropContents) */
   removed(x: number, y: number, z: number) {
     const k = key(x, y, z), e = this.map.get(k); if (!e) return;
-    if (e.lootTable) this.unpack(e);
+    if (e.lootTable && e.type !== 'brushable') this.unpack(e);
     this.map.delete(k);
     // BeaconBlockEntity.setRemoved
     if (e.type === 'beacon') this.game.sounds.play('block.beacon.deactivate', 1, 1, [x + 0.5, y + 0.5, z + 0.5]);
@@ -164,6 +174,7 @@ export class BlockEntities {
   *spawnerList(): Iterable<BlockEntity> { for (const e of this.map.values()) if (e.type === 'spawner') yield e; }
   *gateways(): Iterable<BlockEntity> { for (const e of this.map.values()) if (e.type === 'gateway') yield e; }
   *beacons(): Iterable<BlockEntity> { for (const e of this.map.values()) if (e.type === 'beacon') yield e; }
+  *brushables(): Iterable<BlockEntity> { for (const e of this.map.values()) if (e.type === 'brushable') yield e; }
   *signs(): Iterable<BlockEntity> { for (const e of this.map.values()) if (e.type === 'sign') yield e; }
   restore(list: unknown) {
     if (Array.isArray(list)) for (const e of list) if (e && typeof e.type === 'string') {

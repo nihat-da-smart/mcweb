@@ -114,7 +114,7 @@ export class Avatar {
     const armPose = (st: typeof main, hand: number) => !st ? 'empty' : !swinging && st.id === 'crossbow' && chargeLook(st) !== -1 ? 'crossbow_hold'
       : using === hand && kind === 'block' ? 'block' : using === hand && kind === 'bow' ? 'bow' : using === hand && kind === 'crossbow' ? 'crossbow_charge'
       : using === hand && kind === 'spear' ? 'spear' : using === hand && kind === 'spyglass' ? 'spyglass' : using === hand && kind === 'trident' ? 'trident'
-      : using === hand && kind === 'horn' ? 'toot_horn'
+      : using === hand && kind === 'horn' ? 'toot_horn' : using === hand && kind === 'brush' ? 'brush'
       : (stab && g.hand.swingHand === hand) || sv.items.inTag(st.id, 'spears') ? 'spear' : 'item';
     const TWO_HANDED = ['bow', 'crossbow_charge', 'crossbow_hold'];
     // ArmPose.affectsOffhandPose: these leave the other arm as it was
@@ -145,6 +145,9 @@ export class Avatar {
           // SpearAnimations.thirdPersonHandUse (with the charge of the hand that uses the spear)
           const st = right ? main : off, mine = using === (right ? 0 : 1);
           thirdPersonHandUse(arm, head, right, st ? g.itemData.get(st.id, 'kinetic_weapon') : null, mine ? usedTicks : 0, swim > 0);
+        } else if (pose === 'brush') {
+          // BRUSH: the arm held further forwards than for an item
+          arm.xRot = arm.xRot * 0.5 - Math.PI / 5; arm.yRot = 0;
         } else if (pose === 'trident') {
           // THROW_TRIDENT: the arm raised straight up behind the head
           arm.xRot = arm.xRot * 0.5 - Math.PI; arm.yRot = 0;

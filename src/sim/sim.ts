@@ -138,6 +138,8 @@ export class Sim {
   heartState: ((s: number, x: number, y: number, z: number) => number) | null = null;
   /** EyeblossomBlock.tryChangingState (and FlowerPotBlock.randomTick for one in a pot): `random` for a random tick */
   eyeblossom: ((s: number, x: number, y: number, z: number, random: boolean) => void) | null = null;
+  /** BrushableBlockEntity.checkReset, for the block's tick (the game keeps the block entity) */
+  brushReset: ((x: number, y: number, z: number) => void) | null = null;
   /** CreakingHeartBlock.getAnalogOutputSignal */
   heartSignal: ((s: number, x: number, y: number, z: number) => number) | null = null;
   /** what a comparator reads from the one item frame facing a direction in a block (-Infinity: none), set by the game */
@@ -880,6 +882,12 @@ export class Sim {
       // CreakingHeartBlock.tick (updateShape asks for it every time a neighbour changes): an uprooted heart that has its
       // logs again wakes
       CreakingHeartBlock: { tick: (s, x, y, z) => { const ns = this.heartState ? this.heartState(s, x, y, z) : s; if (ns !== s) this.setBlock(x, y, z, ns, 3); } },
+      // BrushableBlock.onPlace and tick (updateShape asks for one too): the brushing settles back, and with nothing under it
+      // the block falls (FallingBlockEntity.disableDrop: what it buried is lost with its block entity)
+      BrushableBlock: {
+        onPlace: (s, x, y, z) => this.scheduleBlockTick(x, y, z, sb[s], 2),
+        tick: (s, x, y, z) => { this.brushReset?.(x, y, z); this.startFalling(this.get(x, y, z), x, y, z); },
+      },
       // EyeblossomBlock.tick: one that a neighbour of its kind set going opens or closes too
       EyeblossomBlock: { tick: (s, x, y, z) => this.eyeblossom?.(s, x, y, z, false) },
       // ScaffoldingBlock.onPlace and tick (updateShape asks for the tick too): a tick later the distance is worked out again;

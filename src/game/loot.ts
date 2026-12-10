@@ -19,7 +19,7 @@ export interface LootCtx {
   /** the damage type that killed the mob (LootContextParams.DAMAGE_SOURCE) */
   damageType?: string;
   /** the block entity of the broken block, taken before the block went (LootContextParams.BLOCK_ENTITY) */
-  be?: { items?: (ItemStack | null)[]; customName?: string; patterns?: { pattern: string; color: string }[]; itemName?: string; rarity?: string; bees?: unknown[] } | null;
+  be?: { items?: (ItemStack | null)[]; customName?: string; patterns?: { pattern: string; color: string }[]; itemName?: string; rarity?: string; bees?: unknown[]; sherds?: string[] } | null;
 }
 const short = (id: string) => (id.startsWith('minecraft:') ? id.slice(10) : id);
 /** Util.shuffle */
@@ -32,7 +32,7 @@ export class Loot {
   ench: Enchantments | null = null;
   constructor(private data: GameData, private blocks: Blocks, private info: StateInfo, private items: Items, private rng: Rng, private blockAt: (x: number, y: number, z: number) => number, private blockTags: Record<string, string[]>) {}
   /** the block entity a block's loot reads (set by the game) */
-  blockEntityAt: ((x: number, y: number, z: number) => { items?: (ItemStack | null)[]; customName?: string; patterns?: { pattern: string; color: string }[]; itemName?: string; rarity?: string; bees?: unknown[] } | null) | null = null;
+  blockEntityAt: ((x: number, y: number, z: number) => { items?: (ItemStack | null)[]; customName?: string; patterns?: { pattern: string; color: string }[]; itemName?: string; rarity?: string; bees?: unknown[]; sherds?: string[] } | null) | null = null;
   /** the loot table a block uses: its own, the one of the block it drops like, or none */
   tableOf(block: string): any | null {
     const e = this.info.extras[block];
@@ -68,6 +68,12 @@ export class Loot {
       for (const s of result) { if (!slots.length) break; out[slots.pop()!] = s; }
       return out;
     } finally { this.rng = keep; }
+  }
+  /** LootTable.getRandomItems with a seed (0: any): the items of a table rolled by its own random (archaeology) */
+  seeded(id: string, seed: bigint, c: LootCtx): ItemStack[] {
+    const r = new LegacyRandom(seed !== 0n ? seed : BigInt(Math.floor(Math.random() * 281474976710656))), keep = this.rng;
+    this.rng = { nextFloat: () => r.nextFloat(), nextInt: (n: number) => r.nextIntB(n) };
+    try { return this.table(id, c); } finally { this.rng = keep; }
   }
   /** any loot table by its path (till/rooted_dirt, harvest/sweet_berry_bush, ...) */
   table(id: string, c: LootCtx): ItemStack[] { return this.roll_(this.data.loot[short(id)] ?? null, c); }
@@ -111,7 +117,12 @@ export class Loot {
     const list = (m: any): any[] => (m === undefined ? [] : Array.isArray(m) ? m : [m]);
     // a tag that is not expanded gives one of each of its items
     const names: string[] = short(pick.type) === 'tag' ? this.data.itemTags[short(String(pick.items ?? pick.name ?? '').replace(/^#/, ''))] ?? [] : short(pick.type) === 'item' ? [pick.name] : [];
-    // (dynamic contents such as shulker boxes and sherds need block entities and give nothing here)
+    // DecoratedPotBlock.getDrops: the dynamic drop "sherds" is what is on a pot's sides (left, back, front, right)
+    if (short(pick.type) === 'dynamic' && short(String(pick.name)) === 'sherds') {
+      const sh = (c.be ?? this.blockEntityAt?.(c.x, c.y, c.z))?.sherds;
+      if (sh) for (const k of [1, 0, 3, 2]) if (sh[k]) out.push({ id: sh[k], count: 1 });
+      return;
+    }
     for (const name of names) {
       let stack: ItemStack | null = { id: short(name), count: 1 };
       for (const f of [...list(pick.modifier), ...list(pool.modifier)]) { stack = this.apply(f, stack, c); }
@@ -200,6 +211,8 @@ export class Loot {
         if (inc.includes('rarity') && be.rarity) s.rarity = be.rarity;
         // BeehiveBlockEntity.collectImplicitComponents: the bees (an empty list too)
         if (inc.includes('bees') && 'bees' in be) s.bees = JSON.parse(JSON.stringify(be.bees ?? []));
+        // DecoratedPotBlockEntity.collectImplicitComponents: the pot's sides (none set: the plain pot of the item's default)
+        if (inc.includes('pot_decorations')) { const sh = be.sherds ?? ['', '', '', ''], d = this.items.data.get(s.id, 'pot_decorations') ?? {}, def = ['back', 'left', 'right', 'front'].map((k) => short(String(d[k]?.id ?? ''))); if (sh.join(',') !== def.join(',')) s.pot = [...sh] as [string, string, string, string]; }
         break;
       }
       // CopyBlockState: the block's properties go on the item (a hive's honey level)
