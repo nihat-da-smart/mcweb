@@ -11,6 +11,7 @@ import { Horse } from './equine';
 import { Cat, Ocelot } from './feline';
 import { Goat } from './goat';
 import { Armadillo } from './armadillo';
+import { Tadpole } from './frog';
 import { Parrot, imitateNearby, parrotAmbient, parrotPitch } from './parrot';
 import type { Game } from '../../engine/game';
 import { parseSeed } from '../../engine/game';
@@ -95,7 +96,7 @@ export class Mobs {
       get player() { return self.player; }, get mobs() { return self.list; }, itemData: g.itemData,
       sound: (name, x, y, z, volume, pitch) => { if (name) g.sounds.play(name, volume, pitch, [x, y, z]); },
       inTag: (item, tag) => !!item && sv().items.inTag(item, tag),
-      loot: (table, mob) => sv().loot.table(table, { state: 0, x: Math.floor(mob.x), y: Math.floor(mob.y), z: Math.floor(mob.z), tool: sv().inv.held, entity: true, byPlayer: mob.killedByPlayer, damageType: mob.recentDamage() ?? undefined, attacker: mob.killer?.isPlayer ? (id) => sv().ench.level(sv().inv.held, id) : undefined, killer: mob.killer ? (mob.killer.isPlayer ? 'player' : (mob.killer as Mob).def.type) : null, mob: { type: mob.def.type, onFire: mob.fireTicks > 0, baby: mob.baby, sheared: !!mob.data.sheared, size: mob.data.size, components: self.components(mob), captain: mob instanceof Raider && mob.isCaptain(), inRaid: mob instanceof Raider && !!mob.raid } }),
+      loot: (table, mob) => sv().loot.table(table, { state: 0, x: Math.floor(mob.x), y: Math.floor(mob.y), z: Math.floor(mob.z), tool: sv().inv.held, entity: true, byPlayer: mob.killedByPlayer, damageType: mob.recentDamage() ?? undefined, attacker: mob.killer?.isPlayer ? (id) => sv().ench.level(sv().inv.held, id) : undefined, killer: mob.killer ? (mob.killer.isPlayer ? 'player' : (mob.killer as Mob).def.type) : null, killerComponents: mob.killer && !mob.killer.isPlayer ? self.components(mob.killer as Mob) : undefined, mob: { type: mob.def.type, onFire: mob.fireTicks > 0, baby: mob.baby, sheared: !!mob.data.sheared, size: mob.data.size, components: self.components(mob), captain: mob instanceof Raider && mob.isCaptain(), inRaid: mob instanceof Raider && !!mob.raid } }),
       spawnItem: (x, y, z, stack, lasting) => { const e = sv().entities.spawn(x, y, z, stack); if (lasting) e.age = -6000; },
       witherSkull: (owner, x, y, z, dx, dy, dz, dangerous) => { g.projectiles.shootWitherSkull(owner, x, y, z, dx, dy, dz, dangerous); },
       globalSound: (name) => g.sounds.play(name, 1, 1),
@@ -1493,6 +1494,15 @@ export class Mobs {
       if (!sv.creative) sv.damageHeld(1);
       return true;
     }
+    // Tadpole.mobInteract: a slimeball makes it grow sooner (not while it is held young)
+    if (m instanceof Tadpole && held && sv.items.inTag(held.id, 'frog_food') && m.feed()) { if (!sv.creative) sv.consumeHeld(); return true; }
+    // AgeableMob.canUseGoldenDandelion and setAgeLocked: a golden dandelion holds a young one young, or lets it grow again
+    if (held?.id === 'golden_dandelion' && m.alive && m.canAgeLock() && (m instanceof Tadpole || m.baby)) {
+      m.toggleAgeLock();
+      if (!sv.creative) sv.consumeHeld();
+      g.sounds.play(m.data.ageLocked ? 'item.golden_dandelion.use' : 'item.golden_dandelion.unuse', 1, 1, [Math.floor(m.x) + 0.5, Math.floor(m.y) + 0.5, Math.floor(m.z) + 0.5]);
+      return true;
+    }
     // Armadillo.mobInteract: a brush takes a scute off a grown one (and wears down by 16); rolled up, it takes nothing
     if (m instanceof Armadillo) {
       if (held?.id === 'brush' && m.brushOffScute()) { if (!sv.creative) sv.damageHeld(16); return true; }
@@ -1510,8 +1520,9 @@ export class Mobs {
     // Bucketable.bucketMobPickup: a water bucket scoops up a fish, with its health and look (ItemUtils.createFilledResult)
     const bucket = held?.id === 'water_bucket' && m.alive ? Object.keys(FISH_BUCKETS).find((k) => FISH_BUCKETS[k] === m.def.type) : undefined;
     if (bucket) {
-      m.playSound('item.bucket.fill_fish', 1, 1);
-      const d = m.data, st: ItemStack = { id: bucket, count: 1, mob: { health: m.health, ...(d.variant ? { variant: d.variant } : {}), ...(d.pattern ? { pattern: d.pattern, base: d.base, patternColor: d.patternColor } : {}) } };
+      m.playSound(m instanceof Tadpole ? 'item.bucket.fill_tadpole' : 'item.bucket.fill_fish', 1, 1);
+      // (Tadpole.saveToBucketTag: how old it is and whether it is held young)
+      const d = m.data, st: ItemStack = { id: bucket, count: 1, mob: { health: m.health, ...(d.variant ? { variant: d.variant } : {}), ...(d.pattern ? { pattern: d.pattern, base: d.base, patternColor: d.patternColor } : {}), ...(m instanceof Tadpole ? { age: m.tadAge, ageLocked: m.ageLocked } : {}) } };
       if (sv.creative) { if (!sv.inv.items.some((s) => s && s.id === bucket)) sv.inv.add(st); }
       else { sv.consumeHeld(); if (!sv.inv.held) sv.inv.items[sv.inv.heldSlot] = st; else if (!sv.inv.add(st)) sv.throwItem(st); }
       m.removed = true;

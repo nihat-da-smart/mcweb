@@ -1126,8 +1126,9 @@ export class Mob implements PathMob, Target {
       } else this.jumpInLiquid(false);
     } else this.noJumpDelay = 0;
     this.travel();
-    // AgeableMob and Animal (growing up: ageBoundaryReached)
-    if (this.alive && !this.def.fixedAge) { if (this.age < 0) { if (++this.age === 0) { this.age = this.forcedAge; this.ageBoundaryReached(); } } else if (this.age > 0) this.age--; }
+    // AgeableMob and Animal (growing up: ageBoundaryReached; a young one a golden dandelion locked stays young)
+    if (this.alive && !this.def.fixedAge) { if (this.age < 0) { if (!this.data.ageLocked && ++this.age === 0) { this.age = this.forcedAge; this.ageBoundaryReached(); } } else if (this.age > 0) this.age--; }
+    this.ageLockTimer = this.ageLockParticles(this.ageLockTimer, this.data.ageLocked === true);
     if (this.age !== 0) this.inLove = 0;
     if (this.inLove > 0 && --this.inLove % 10 === 0) this.world.particle('heart', this.x + (Math.random() * 2 - 1) * this.width, this.y + Math.random() * this.height + 0.5, this.z + (Math.random() * 2 - 1) * this.width, this.rnd.gaussian() * 0.02, this.rnd.gaussian() * 0.02, this.rnd.gaussian() * 0.02);
     this.def.aiStep?.(this);
@@ -1172,6 +1173,18 @@ export class Mob implements PathMob, Target {
   }
   /** readAdditionalSaveData for the saved data of a structure's template (what a kind understands of it) */
   readNbt(_nbt: any) {}
+  /** AgeableMob.ageLockParticleTimer: the two seconds after a golden dandelion */
+  ageLockTimer = 0;
+  /** AgeableMob.makeAgeLockedParticle: the sign of the change over its head every other tick while the timer runs */
+  ageLockParticles(timer: number, locked: boolean): number {
+    if (timer <= 0) return timer;
+    if (timer % 2 === 0) this.world.particle(locked ? 'pause_mob_growth' : 'reset_mob_growth', this.x + (this.rnd.double() * 2 - 1) * this.width * 0.5, this.y + this.rnd.double() * this.height * 0.2 + this.height + (locked ? 0.2 : 0), this.z + (this.rnd.double() * 2 - 1) * this.width * 0.5, 0, 0, 0);
+    return timer - 1;
+  }
+  /** AgeableMob.canUseGoldenDandelion: a young one that may be held young (not villagers or undead horses), not just after the last */
+  canAgeLock(): boolean { return this.baby && this.ageLockTimer === 0 && this.def.ageable !== false && !this.def.fixedAge && !this.def.monster && !this.def.tags?.has('cannot_be_age_locked'); }
+  /** AgeableMob.setAgeLockedData: locked or let go, its youth starts over */
+  toggleAgeLock() { this.data.ageLocked = !this.data.ageLocked; this.age = -24000; this.ageLockTimer = 40; if (this.data.ageLocked) this.data.persistent = true; }
   /** Animal.canFallInLove: not while already in love */
   canFallInLove(): boolean { return this.inLove <= 0; }
   /** Animal.mobInteract: food makes an adult fall in love and a baby grow */

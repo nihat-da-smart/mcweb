@@ -138,6 +138,8 @@ export class Sim {
   daylightInput: ((x: number, y: number, z: number) => [number, number]) | null = null;
   /** ChestBlockEntity.getOpenCount: how many players have the chest at a position open (trapped chests) */
   openCount: ((x: number, y: number, z: number) => number) | null = null;
+  /** FrogspawnBlock.spawnTadpoles: a tadpole at a spot (persistent, turned by the angle) */
+  onTadpole: ((x: number, y: number, z: number, yRot: number) => void) | null = null;
   /** a block gives items from a loot table that is not its own (picked berries) */
   onLoot: ((table: string, state: number, x: number, y: number, z: number) => void) | null = null;
   private useH: (UseFn | null)[] = []; private removeH: (TickFn | null)[] = []; private insideH: (TickFn | null)[] = [];
@@ -867,6 +869,19 @@ export class Sim {
       FarmlandBlock: { tick: (s, x, y, z) => { if (!this.rules.canSurvive(s, x, y, z, this)) toDirt(s, x, y, z); } },
       PathBlock: { tick: toDirt },
       // SpongeBlock: soaks up the water around when it is placed and whenever something next to it changes
+      // FrogspawnBlock: it hatches three to ten minutes after it is laid, into two to five tadpoles; without water under it, it goes
+      FrogspawnBlock: {
+        onPlace: (s, x, y, z) => this.scheduleBlockTick(x, y, z, sb[s], 3600 + r.nextIntB(12000 - 3600)),
+        tick: (s, x, y, z) => {
+          const ok = this.rules.canSurvive(s, x, y, z, this);
+          this.destroyBlock(x, y, z, false);
+          if (!ok) return;
+          this.sound('block.frogspawn.hatch', x, y, z, 1, 1);
+          // (Mth.clamp(nextDouble, 0.2, 0.8) across the block, half a block down in the water)
+          const n = 2 + r.nextIntB(4), off = () => Math.min(Math.max(r.nextDouble(), 0.2), 0.8);
+          for (let i = 0; i < n; i++) { const tx = x + off(), tz = z + off(), yr = 1 + r.nextIntB(360); this.onTadpole?.(tx, y - 0.5, tz, yr); }
+        },
+      },
       SpongeBlock: { onPlace: (s, x, y, z, old) => { if (sb[old] !== sb[s]) this.absorbWater(x, y, z); }, neighbor: (_s, x, y, z) => this.absorbWater(x, y, z) },
       // WetSpongeBlock.onPlace: it dries at once where water evaporates
       WetSpongeBlock: {

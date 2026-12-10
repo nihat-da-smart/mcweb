@@ -77,6 +77,8 @@ export class Rules {
         return sturdy(n, up ? 1 : 0) || (sb[n] === sb[s] && b.get(n, 'vertical_direction') === dir);
       },
       BubbleColumnBlock: (s, x, y, z, L) => { const n = L.get(x, y - 1, z); return sb[n] === sb[s] || tag('enables_bubble_column_push_up')[n] === 1 || tag('enables_bubble_column_drag_down')[n] === 1; },
+      // FrogspawnBlock.mayPlaceOn: water (or a block that holds spawn) under it, and no fluid where it is
+      FrogspawnBlock: (s, x, y, z, L) => { const below = L.get(x, y - 1, z); return (this.fluidIn(fl[below], 'supports_frogspawn') || tag('supports_frogspawn')[below] === 1) && (fl[L.get(x, y, z)] & 3) === 0; },
       BambooSaplingBlock: (s, x, y, z, L) => tag('supports_bamboo')[L.get(x, y - 1, z)] === 1,
       BambooStalkBlock: (s, x, y, z, L) => tag('supports_bamboo')[L.get(x, y - 1, z)] === 1,
       BaseCoralPlantTypeBlock: (s, x, y, z, L) => sturdy(L.get(x, y - 1, z), 1),

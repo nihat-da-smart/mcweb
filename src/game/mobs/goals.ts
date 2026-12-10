@@ -324,10 +324,11 @@ export class BreedGoal extends Goal {
   protected breed(m: Mob, p: Mob) { spawnChildFromBreeding(m, p); }
 }
 /** Animal.spawnChildFromBreeding: a young one where the first parent is, both parents rest five minutes, and experience */
-export function spawnChildFromBreeding(m: Mob, p: Mob): Mob | null {
-  const child = m.world.spawn(m.def.childType ? m.def.childType(m, p) : m.def.type, m.x, m.y, m.z, true);
+export function spawnChildFromBreeding(m: Mob, p: Mob, noChild = false): Mob | null {
+  const child = noChild ? null : m.world.spawn(m.def.childType ? m.def.childType(m, p) : m.def.type, m.x, m.y, m.z, true);
   if (child && m.def.breed) m.def.breed(child, m, p, m.world.biomeAt(Math.floor(m.x), Math.floor(m.y), Math.floor(m.z)));
-  if (child) { m.age = 6000; p.age = 6000; m.inLove = 0; p.inLove = 0; m.world.giveXp(m.rnd.int(7) + 1, m.x, m.y, m.z, true); }
+  // finalizeSpawnChildFromBreeding (a frog has no young: it carries spawn instead)
+  if (child || noChild) { m.age = 6000; p.age = 6000; m.inLove = 0; p.inLove = 0; m.world.giveXp(m.rnd.int(7) + 1, m.x, m.y, m.z, true); }
   return child;
 }
 

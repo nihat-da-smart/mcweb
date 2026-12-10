@@ -148,6 +148,8 @@ export class MobRenderer {
     if (t === 'horse') return [baby ? 'horse_baby#main' : 'horse#main', `horse/horse_${m.data.coat ?? 'white'}${baby ? '_baby' : ''}`];
     if (t === 'donkey' || t === 'mule') return [baby ? t + '_baby#main' : t + '#main', `horse/${t}${baby ? '_baby' : ''}`];
     if (t === 'dolphin') return [baby ? 'dolphin_baby#main' : 'dolphin#main', baby ? 'dolphin/dolphin_baby' : 'dolphin/dolphin'];
+    if (t === 'frog') return ['frog#main', 'frog/frog_' + (m.data.variant ?? 'temperate')];
+    if (t === 'tadpole') return ['tadpole#main', 'tadpole/tadpole'];
     if (t === 'armadillo') return [baby ? 'armadillo_baby#main' : 'armadillo#main', baby ? 'armadillo/armadillo_baby' : 'armadillo/armadillo'];
     if (t === 'goat') return [baby ? 'goat_baby#main' : 'goat#main', baby ? 'goat/goat_baby' : 'goat/goat'];
     // CamelRenderer and CamelHuskRenderer (the husk on the grown camel's model)

@@ -351,6 +351,8 @@ export class ItemUse {
     const d = stack.mob ?? {};
     if (typeof d.health === 'number') m.health = Math.min(d.health, m.maxHealth);
     for (const k of ['variant', 'pattern', 'base', 'patternColor']) if (d[k] !== undefined) m.data[k] = d[k];
+    // Tadpole.loadFromBucketTag: its age, and whether it is held young
+    if (typeof d.age === 'number') m.data.tadAge = d.age; if (d.ageLocked) m.data.ageLocked = true;
     m.data.persistent = true; m.data.fromBucket = true;
     m.playSound(m.soundOf('ambient'));
   }

@@ -804,6 +804,8 @@ export class Game {
     sim.fire.burnout = (x, y, z) => this.worldgen.biomes[world.biomeNames[world.biomeQuart(x >> 2, y >> 2, z >> 2)]]?.attributes?.['minecraft:gameplay/increased_fire_burnout'] === true;
     // LevelReader.getEffectiveSkyBrightness and the angle of the sun, for daylight detectors
     sim.daylightInput = (x, y, z) => { const l = world.getLight(x, y, z); return [Math.max((l < 0 ? 15 : l >> 4) - this.skyDarken(), 0), this.env.get('visual/sun_angle', 1) as number]; };
+    // the tadpoles that hatch from frogspawn
+    sim.onTadpole = (x, y, z, yr) => { const t = this.mobs.spawn('tadpole', x, y, z, false, yr); if (t) t.data.persistent = true; };
     // TNT that a redstone signal reaches: nobody in particular lit it
     sim.onPrime = (x, y, z) => this.projectiles.prime(x, y, z, null);
     // FallingBlockEntity.causeFallDamage: living things in the box of the block, but no creative or spectator player

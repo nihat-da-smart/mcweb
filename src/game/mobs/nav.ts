@@ -49,10 +49,11 @@ export class GroundNavigation {
     this.finder = new PathFinder(this.evaluator, Math.floor(this.followRange * 16));
   }
   /** AmphibiousPathNavigation: walking nodes and swimming up and down (AmphibiousNodeEvaluator), followed in the water as well */
-  setAmphibious(prefersShallow = false) {
-    const w = this.mob.world;
+  setAmphibious(prefersShallow = false, make?: (info: StateInfo, types: Uint8Array, nc: (b: number[]) => boolean, prefersShallow: boolean, seaLevel: number) => AmphibiousNodeEvaluator) {
+    const w = this.mob.world, nc = (b: number[]) => noCollision(w, w.blocks, w.info, b);
     this.amphibious = true;
-    this.evaluator = new AmphibiousNodeEvaluator(w.info, w.types, (b) => noCollision(w, w.blocks, w.info, b), prefersShallow, w.seaLevel ?? 63); this.evaluator.canPassDoors = true;
+    // (a kind's own evaluator: a frog's lily pads)
+    this.evaluator = make ? make(w.info, w.types, nc, prefersShallow, w.seaLevel ?? 63) : new AmphibiousNodeEvaluator(w.info, w.types, nc, prefersShallow, w.seaLevel ?? 63); this.evaluator.canPassDoors = true;
     this.finder = new PathFinder(this.evaluator, Math.floor(this.followRange * 16));
   }
   /** WaterBoundPathNavigation.createPathFinder: swimming nodes, through the surface for a dolphin */

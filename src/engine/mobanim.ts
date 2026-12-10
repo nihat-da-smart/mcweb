@@ -111,6 +111,22 @@ export function fox(root: ModelPart, c: AnimCtx) {
   if (d.sleeping) { head.xRot = 0; head.yRot = (-Math.PI * 2) / 3; head.zRot = Math.cos(c.age * 0.027) / 22; }
 }
 /**
+ * FrogModel.setupAnim: leaping, croaking (the croaking body shows) and the tongue; swimming or walking; idling in the water
+ */
+export function frog(root: ModelPart, c: AnimCtx) {
+  const m = c.m as any, a = m.anim ?? {}, P = 'FrogAnimation.FROG_';
+  for (const [k, n] of [['jump', 'JUMP'], ['croak', 'CROAK'], ['tongue', 'TONGUE']] as const) { const t = since(a[k], c.age); if (t !== null) keyframes(root, P + n, t); }
+  // KeyframeAnimation.applyWalk(pos, speed, 1 or 1.5, 2.5)
+  if (c.m.inWater) keyframes(root, P + 'SWIM', Math.trunc(c.pos * 50 * 1), Math.min(c.speed * 2.5, 1));
+  else keyframes(root, P + 'WALK', Math.trunc(c.pos * 50 * 1.5), Math.min(c.speed * 2.5, 1));
+  const idle = since(a.swimIdle, c.age); if (idle !== null) keyframes(root, P + 'IDLE_WATER', idle);
+  const cb = find(root, 'croaking_body'); if (cb) cb.visible = a.croak !== undefined;
+}
+/** TadpoleModel.setupAnim: the tail swishes, wider out of the water */
+export function tadpole(root: ModelPart, c: AnimCtx) {
+  const tail = kid(root, 'tail'); if (tail) tail.yRot = -(c.m.inWater ? 1 : 1.5) * 0.25 * Math.sin(0.3 * c.age);
+}
+/**
  * ArmadilloModel.setupAnim (AdultArmadilloModel, BabyArmadilloModel): curled up, only the shell (the cube) shows; else the
  * head turns a little and it walks; then rolling up, unrolling and peeking out
  */

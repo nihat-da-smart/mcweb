@@ -10,8 +10,8 @@ export interface LootCtx {
   state: number; x: number; y: number; z: number; tool: ItemStack | null; /** a player or mob broke the block */ entity: boolean;
   /** entity loot tables: the mob the table is rolled for and whether a player killed it */
   mob?: { type?: string; onFire: boolean; baby: boolean; sheared?: boolean; size?: number; components: Record<string, string>; captain?: boolean; inRaid?: boolean }; byPlayer?: boolean;
-  /** what killed the mob: an entity type, 'player', or null when nothing did (fire, a fall) */
-  killer?: string | null;
+  /** what killed the mob: an entity type, 'player', or null when nothing did (fire, a fall); and the data components of a mob that did */
+  killer?: string | null; killerComponents?: Record<string, string>;
   /** set when an explosion broke the block: drops survive one time in `radius` */
   explosionRadius?: number;
   /** the level of an enchantment on the attacker's equipment (looting), when a living attacker is behind the kill */
@@ -280,8 +280,18 @@ export class Loot {
       case 'damage_source_properties': {
         const p = cond.predicate ?? {}; if (!c.damageType) return false;
         for (const k in p) {
-          if (k !== 'tags') return false;
-          for (const t of p.tags as { id: string; expected: boolean }[]) { const has = !!this.data.damageTags?.[short(t.id.replace(/^#/, ''))]?.includes(c.damageType); if (has !== t.expected) return false; }
+          if (k === 'tags') {
+            for (const t of p.tags as { id: string; expected: boolean }[]) { const has = !!this.data.damageTags?.[short(t.id.replace(/^#/, ''))]?.includes(c.damageType); if (has !== t.expected) return false; }
+          } else if (k === 'source_entity') {
+            // the entity behind the blow: its type and data components (a frog of a colour)
+            const e = p[k], killer = c.killer; if (!killer) return false;
+            for (const q in e) {
+              const n = short(q), v = e[q];
+              if (n === 'entity_type') { const ids = Array.isArray(v) ? v : [v]; if (!ids.some((id: string) => (String(id).startsWith('#') ? !!this.data.entityTags?.[short(String(id).slice(1))]?.includes(killer) : short(String(id)) === killer))) return false; }
+              else if (n === 'components') { for (const cc in v) if (c.killerComponents?.[short(cc)] !== short(String(v[cc]))) return false; }
+              else return false;
+            }
+          } else return false;
         }
         return true;
       }

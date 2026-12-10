@@ -238,6 +238,12 @@ Ported from the game code and data, checked with small test worlds and by eye:
   close makes it roll up into a ball, where blows hurt it far less; it peeks out now and then and unrolls once the
   danger has been gone for a few seconds. It sheds a scute every five to ten minutes, a brush takes one off (and
   wears down), and spider eyes tempt them and make them breed. Fire and the like make it flee instead
+- frogs in swamps and mangrove swamps, coloured by their climate (orange, white or green): they walk, swim, leap from
+  lily pad to lily pad, croak, and catch small slimes and magma cubes with their tongue; a magma cube becomes a
+  froglight of the frog's colour. Slimeballs tempt them and make two breed, and then one of them lays frogspawn on
+  the water by the shore. It hatches into tadpoles after three to ten minutes. Tadpoles swim about, grow into frogs
+  of the climate they grow up in (sooner for every slimeball), and can be scooped up in a bucket and let out again
+- golden dandelions: used on a young animal (or a tadpole) it stays young until another one lets it grow again
 - wolf armour: made from scutes, it goes on a grown tame wolf and takes every blow for it (magic, drowning and the
   like still get through), cracking as it wears down until it breaks. A scute mends it while the wolf sits, shears
   take it off, and dye shows on it. Dyed leather horse armour shows its colour too
@@ -617,7 +623,7 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 
 ## Not there yet
 
-- the other mobs: axolotls, pandas, frogs and the rest of the animals, the illusioner.
+- the other mobs: axolotls, pandas and the rest of the animals, the illusioner.
   Where the game would spawn one of those, nothing appears
 - woodland mansions. Strider jockeys and baby piglins on hoglins
 - crafters, sculk sensors, command block and spawner minecarts, the experimental minecart
