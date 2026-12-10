@@ -158,6 +158,10 @@ export interface MobWorld extends PathLevel {
   eject?(mob: Mob): void; riderFall?(dist: number): void;
   /** Entity.stopRiding: the player off what it rides, a mob off the mob it rides */
   dismountPlayer?(): void; dismount?(mob: Mob): void;
+  /** the player swims (Player.isSwimming) */
+  playerSwimming?(): boolean;
+  /** ServerLevel.findNearestMapStructure for a structure tag: the start nearest a spot, answered later (null: none) */
+  locateStructure?(tag: string, x: number, y: number, z: number): Promise<number[] | null>;
   /** LlamaSpit from a mob toward a point */
   spit?(owner: Mob, x: number, y: number, z: number): void;
   /** ServerPlayer.setEntityOnShoulder: the parrot leaves the world for a free shoulder */
@@ -237,6 +241,10 @@ export interface MobDef {
   seatBack?: number;
   /** Mob.chargeSpeedModifier: how much faster a rider's spear charge carries it (zombie horses) */
   chargeSpeed?: number;
+  /** LivingEntity.getMaxAirSupply (300 when unset), and increaseAirSupply filling it at once (dolphins) */
+  maxAir?: number; fullBreath?: boolean;
+  /** a young one attacks nothing (Dolphin.canAttack) */
+  babyHarmless?: boolean;
   /** Mob.sunProtectionSlot: what keeps the sun off (the head, or the body armour of a zombie horse) */
   sunSlot?: 'head' | 'body';
   /** AbstractSkeleton.rideTick: its body turns with the mob it rides and steers */
@@ -658,7 +666,7 @@ export class Mob implements PathMob, Target {
     const dmg = Math.floor(dist + 1.0e-6 - 3);
     if (dmg > 0) { this.playSound(dmg > 4 ? 'entity.generic.big_fall' : 'entity.generic.small_fall', 1, 1); this.hurt('fall', dmg); }
   }
-  protected moveRelative(speed: number, sx: number, sy: number, sz: number) {
+  moveRelative(speed: number, sx: number, sy: number, sz: number) {
     const l = sx * sx + sy * sy + sz * sz; if (l < 1.0e-7) return;
     if (l > 1) { const n = Math.sqrt(l); sx /= n; sy /= n; sz /= n; }
     sx *= speed; sy *= speed; sz *= speed;
@@ -963,7 +971,8 @@ export class Mob implements PathMob, Target {
     const preAir = this.airSupply;
     if (this.alive) {
       if (this.eyeInWater && !this.def.tags?.has('can_breathe_under_water') && !this.def.noDrown && !this.effects.has('water_breathing')) { this.airSupply--; if (this.airSupply <= -20) { this.airSupply = 0; this.hurt('drown', 2); } }
-      else if (this.airSupply < 300) this.airSupply = Math.min(this.airSupply + 4, 300);
+      // (LivingEntity.increaseAirSupply: four a tick; a dolphin fills its lungs at once)
+      else if (this.airSupply < (this.def.maxAir ?? 300)) this.airSupply = this.def.fullBreath ? this.def.maxAir! : Math.min(this.airSupply + 4, this.def.maxAir ?? 300);
       const es = w.getState(Math.floor(this.x), Math.floor(this.eyeY), Math.floor(this.z));
       if ((w.info.flags[es] & F.SUFFOCATING) && !noCollision(w, w.blocks, w.info, [this.x - this.width * 0.4, this.eyeY - 5.0e-7, this.z - this.width * 0.4, this.x + this.width * 0.4, this.eyeY + 5.0e-7, this.z + this.width * 0.4])) this.hurt('in_wall', 1);
     }

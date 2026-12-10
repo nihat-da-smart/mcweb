@@ -111,6 +111,12 @@ export class Mobs {
       canSurvive: (x, y, z, block) => g.sim.rules.canSurvive(b.id(block), x, y, z, g.sim),
       eject: (m) => { if (g.player.vehicle === m) g.mounts.dismount(); }, riderFall: (dist) => sv().riderFall(dist),
       dismountPlayer: () => { if (g.player.vehicle) g.mounts.dismount(); }, dismount: (m) => this.dismount(m),
+      playerSwimming: () => g.player.swimming,
+      locateStructure: async (tag, x, y, z) => {
+        const ids: string[] = g.worldgen.structureTags?.['minecraft:' + tag] ?? []; if (!ids.length) return null;
+        const res = await g.world.ask({ type: 'locateStructure', ids, x, y, z });
+        const pos = res?.pos as number[] | null | undefined; return pos ? [pos[0], pos[1], pos[2]] : null;
+      },
       blockTag: (state, tag) => !!(tagSets[tag] ??= b.stateSet(tags['minecraft:' + tag] ?? []))[state],
       chestOpen: (x, y, z) => g.special.openCount(x, y, z) > 0,
       // no structures yet (swamp huts would make black cats)
@@ -229,7 +235,7 @@ export class Mobs {
           }
           return out;
         },
-        throwItem: (x, y, z, stack, vx, vy, vz) => { sv().entities.spawn(x, y, z, stack, vx, vy, vz, 10); },
+        throwItem: (x, y, z, stack, vx, vy, vz, delay = 10) => { sv().entities.spawn(x, y, z, stack, vx, vy, vz, delay); },
         compost: (x, y, z, st, id) => g.composter.insert(x, y, z, st, id),
         extractCompost: (x, y, z, st) => g.composter.extract(x, y, z, st),
         compostEffects: (x, y, z, ok) => g.composter.fillEffects(x, y, z, ok),

@@ -396,6 +396,17 @@ export function camel(root: ModelPart, c: AnimCtx) {
   }
   const reins = kid(head, 'reins'); if (reins) reins.visible = c.m.isVehicle;
 }
+/** DolphinModel.setupAnim: the body takes the look; moving, it bobs, and the tail and its fin beat */
+export function dolphin(root: ModelPart, c: AnimCtx) {
+  const body = kid(root, 'body'); if (!body) return;
+  const tail = kid(body, 'tail'), fin = tail ? kid(tail, 'tail_fin') : undefined, m = c.m;
+  body.xRot = c.headPitch * RAD; body.yRot = c.headYaw * RAD;
+  if (m.vx * m.vx + m.vz * m.vz > 1.0e-7) {
+    body.xRot += -0.05 - 0.05 * Math.cos(c.age * 0.3);
+    if (tail) tail.xRot = -0.1 * Math.cos(c.age * 0.3);
+    if (fin) fin.xRot = -0.2 * Math.cos(c.age * 0.3);
+  }
+}
 /** BatModel.setupAnim: a resting bat turns its head; the flying and resting animations */
 export function bat(root: ModelPart, c: AnimCtx) {
   const head = kid(root, 'head');

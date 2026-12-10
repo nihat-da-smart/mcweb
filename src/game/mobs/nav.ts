@@ -11,7 +11,9 @@ export class GroundNavigation {
   path: Path | null = null; speedModifier = 1; evaluator: WalkNodeEvaluator;
   private finder: PathFinder; private tickN = 0; private lastStuckCheck = 0; private lastStuckPos = [0, 0, 0];
   private timeoutNode: number[] | null = null; private timeoutTimer = 0; private lastTimeoutCheck = 0; private timeoutLimit = 0;
-  private maxDist = 0.5; private target: number[] | null = null; private reachRange = 0; stuck = false;
+  private maxDist = 0.5; private targetPos: number[] | null = null; private reachRange = 0; stuck = false;
+  /** PathNavigation.getTargetPos: where the path it follows was made to go */
+  get target(): number[] | null { return this.targetPos; }
   private delayed = false; private lastRecompute = 0;
   /** FOLLOW_RANGE attribute (16 for these mobs) */
   followRange = 16;
@@ -94,10 +96,10 @@ export class GroundNavigation {
     if (!w.isLoaded(x, z)) return null;
     if (!this.water && !this.flying) y = this.surfacePos(x, y, z);
     if (m.y < w.minY || !this.canUpdatePath()) return null;
-    if (this.path && !this.path.isDone() && this.target && this.target[0] === x && this.target[1] === y && this.target[2] === z) return this.path;
+    if (this.path && !this.path.isDone() && this.targetPos && this.targetPos[0] === x && this.targetPos[1] === y && this.targetPos[2] === z) return this.path;
     const maxLen = Math.max(this.followRange, 16);
     const path = this.finder.findPath(w, m, x, y, z, maxLen, reachRange, this.visitedMult);
-    if (path) { this.target = path.target; this.reachRange = reachRange; this.resetTimeout(); }
+    if (path) { this.targetPos = path.target; this.reachRange = reachRange; this.resetTimeout(); }
     return path;
   }
   moveTo(x: number, y: number, z: number, speed: number, reachRange = 1): boolean { return this.moveToPath(this.createPath(x, y, z, reachRange), speed); }
@@ -147,7 +149,7 @@ export class GroundNavigation {
   private recompute() {
     const now = this.mob.world.gameTime();
     if (now - this.lastRecompute <= 20 || !this.canUpdatePath()) { this.delayed = true; return; }
-    if (this.target) { this.path = null; this.path = this.createPath(this.target[0], this.target[1], this.target[2], this.reachRange); this.lastRecompute = now; this.delayed = false; }
+    if (this.targetPos) { this.path = null; this.path = this.createPath(this.targetPos[0], this.targetPos[1], this.targetPos[2], this.reachRange); this.lastRecompute = now; this.delayed = false; }
   }
   /** PathNavigation.followThePath */
   private follow() {

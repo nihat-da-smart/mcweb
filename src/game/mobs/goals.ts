@@ -332,7 +332,7 @@ export function spawnChildFromBreeding(m: Mob, p: Mob): Mob | null {
 // ---------------- hostile goals
 /** LivingEntity.canAttack: alive, in the world, and not a player who takes no damage */
 // (TamableAnimal.canAttack: a tame animal never turns on its owner, the player)
-const canAttack = (mob: Mob, t: Target | null): t is Target => !!t && t !== mob && t.alive && !t.creative && !(t.isPlayer && mob.data.tame);
+const canAttack = (mob: Mob, t: Target | null): t is Target => !!t && t !== mob && t.alive && !t.creative && !(t.isPlayer && mob.data.tame) && !(mob.baby && mob.def.babyHarmless);
 /** TargetingConditions.forCombat: a living survival player within the follow range (sneaking shortens it), in sight if asked */
 function attackable(mob: Mob, mustSee: boolean): boolean {
   const p = mob.world.player;

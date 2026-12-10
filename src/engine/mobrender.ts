@@ -146,6 +146,7 @@ export class MobRenderer {
     if (t === 'fox') return [baby ? 'fox_baby#main' : 'fox#main', `fox/fox${m.data.variant === 'snow' ? '_snow' : ''}${m.data.sleeping ? '_sleep' : ''}${baby ? '_baby' : ''}`];
     if (t === 'horse') return [baby ? 'horse_baby#main' : 'horse#main', `horse/horse_${m.data.coat ?? 'white'}${baby ? '_baby' : ''}`];
     if (t === 'donkey' || t === 'mule') return [baby ? t + '_baby#main' : t + '#main', `horse/${t}${baby ? '_baby' : ''}`];
+    if (t === 'dolphin') return [baby ? 'dolphin_baby#main' : 'dolphin#main', baby ? 'dolphin/dolphin_baby' : 'dolphin/dolphin'];
     // CamelRenderer and CamelHuskRenderer (the husk on the grown camel's model)
     if (t === 'camel') return [baby ? 'camel_baby#main' : 'camel#main', baby ? 'camel/camel_baby' : 'camel/camel'];
     if (t === 'camel_husk') return ['camel#main', 'camel/camel_husk'];
@@ -412,6 +413,13 @@ export class MobRenderer {
     // WolfRenderer.getModelTint: a wet wolf is darker
     const wet = m.def.type === 'wolf' ? (m as any).wetShade(partial) as number : 1, wetTint = Math.round(wet * 255) * 0x10101;
     part(layer, tex, m.def.type === 'tropical_fish' ? DYE[m.data.base] ?? 0xffffff : m.def.type === 'wolf' ? wetTint : 0xffffff);
+    // DolphinCarryingItemLayer: what a dolphin carries sits before its nose, higher as it looks up or down
+    if (m.def.type === 'dolphin' && m.hand && this.ground) {
+      const xr = m.xRotO + (m.xRot - m.xRotO) * partial, a = Math.abs(xr) / 60;
+      P.push();
+      if (xr < 0) P.translate(0, 1 - a * 0.5, -1 + a * 0.5); else P.translate(0, 1 + a * 0.8, -1 + a * 0.2);
+      this.ground(P, m.hand, light, -1); P.pop();
+    }
     // FoxHeldItemLayer: what a fox carries sits in its mouth
     if (m.def.type === 'fox' && m.hand && this.ground) {
       const head = M.get(layer).children.get('head'), sl = !!m.data.sleeping, fx = m as any;

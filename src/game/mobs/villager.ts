@@ -47,7 +47,7 @@ export interface VillagerHooks {
   /** the items lying in a box that may be picked up (`all`: those that may not be picked up yet too) */
   items(box: number[], all?: boolean): GroundItem[];
   /** BehaviorUtils.throwItem: a stack thrown from a point with a speed */
-  throwItem(x: number, y: number, z: number, stack: ItemStack, vx: number, vy: number, vz: number): void;
+  throwItem(x: number, y: number, z: number, stack: ItemStack, vx: number, vy: number, vz: number, pickupDelay?: number): void;
   /** ComposterBlock: one item in (the new state), the bone meal out, the effects of a fill */
   compost(x: number, y: number, z: number, state: number, id: string): number;
   extractCompost(x: number, y: number, z: number, state: number): number;
