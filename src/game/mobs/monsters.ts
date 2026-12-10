@@ -5,7 +5,7 @@ import { RangedAttackGoal } from './witch';
 import { Mob as MobClass } from './entity';
 import { MoveControl } from './nav';
 import { PT } from './path';
-import { Goal, MOVE, ZombieAttackGoal, RandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, HurtByTargetGoal, PlayerTargetGoal, defaultRandomPosTowards } from './goals';
+import { Goal, MOVE, ZombieAttackGoal, RandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, HurtByTargetGoal, PlayerTargetGoal, NearestMobTargetGoal, defaultRandomPosTowards } from './goals';
 import { ZombieAttackTurtleEggGoal } from './turtle';
 
 const f = Math.fround;
@@ -199,6 +199,11 @@ export function monsters(base: Record<string, MobDef>): Record<string, MobDef> {
         m.goals.add(1, new DrownedGoToWaterGoal(m, 1)); m.goals.add(2, new DrownedTridentAttackGoal(d)); m.goals.add(2, new DrownedAttackGoal(m, 1, false)); m.goals.add(5, new DrownedGoToBeachGoal(d, 1));
         m.goals.add(6, new DrownedSwimUpGoal(d, 1)); m.goals.add(7, new RandomStrollGoal(m, 1)); m.goals.add(8, new LookAtPlayerGoal(m, 8)); m.goals.add(8, new RandomLookAroundGoal(m));
         m.targets.add(1, new HurtByTargetGoal(m, true)); m.targets.add(2, new PlayerTargetGoal(m, () => !m.world.brightOutside() || targetInWaterOf(m)));
+        // Drowned.addBehaviourGoals: villagers (sensed through walls), iron golems, axolotls (not one playing dead), young turtles on land
+        m.targets.add(3, new NearestMobTargetGoal(m, (o) => o.def.type === 'villager' || o.def.type === 'wandering_trader', false));
+        m.targets.add(3, new NearestMobTargetGoal(m, (o) => o.def.type === 'iron_golem', true));
+        m.targets.add(3, new NearestMobTargetGoal(m, (o) => o.def.type === 'axolotl' && !((o.data.playDead ?? 0) > 0), true));
+        m.targets.add(5, new NearestMobTargetGoal(m, (o) => o.def.type === 'turtle' && o.baby && !o.inWater, true));
       },
     },
     stray: {

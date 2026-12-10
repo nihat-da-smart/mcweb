@@ -1,7 +1,8 @@
 // Items used on blocks and in the air: the data driven block transformers of hoes, shovels and axes, bone meal, buckets.
 import { SteerableMob } from './mobs/steerable';
 import { THROWABLE } from './projectiles';
-import { FISH_BUCKETS } from './mobs/aquatic';
+import { FISH_BUCKETS, BUCKET_SOUNDS } from './mobs/aquatic';
+import { Axolotl } from './mobs/axolotl';
 import type { Game, Hit } from '../engine/game';
 import { F } from '../shared/stateinfo';
 import type { ItemStack } from './items';
@@ -347,12 +348,15 @@ export class ItemUse {
   /** MobBucketItem.spawn: the fish of a bucket keeps its health and look, never despawns, and says hello */
   releaseFish(stack: ItemStack, x: number, y: number, z: number) {
     const type = FISH_BUCKETS[stack.id]; if (!type) return;
-    const m = this.game.mobs.spawn(type, x + 0.5, y, z + 0.5); if (!m) return;
+    const m = this.game.mobs.spawn(type, x + 0.5, y, z + 0.5, false, undefined, undefined, 'bucket'); if (!m) return;
     const d = stack.mob ?? {};
     if (typeof d.health === 'number') m.health = Math.min(d.health, m.maxHealth);
     for (const k of ['variant', 'pattern', 'base', 'patternColor']) if (d[k] !== undefined) m.data[k] = d[k];
+    // Axolotl.loadFromBucketTag: its age, whether it is held young, what is left of its rest from hunting
+    if (m instanceof Axolotl) { if (typeof d.age === 'number') m.age = d.age; if (typeof d.hunt === 'number' && d.hunt > 0) m.data.huntUntil = this.game.mobs.world.gameTime() + d.hunt; }
     // Tadpole.loadFromBucketTag: its age, and whether it is held young
-    if (typeof d.age === 'number') m.data.tadAge = d.age; if (d.ageLocked) m.data.ageLocked = true;
+    else if (typeof d.age === 'number') m.data.tadAge = d.age;
+    if (d.ageLocked) m.data.ageLocked = true;
     m.data.persistent = true; m.data.fromBucket = true;
     m.playSound(m.soundOf('ambient'));
   }
@@ -453,7 +457,7 @@ export class ItemUse {
         if (replace && !air && !(info.flags[s] & F.LIQUID)) sim.destroyBlock(x, y, z, true);
         if (!sim.setBlock(x, y, z, b.id(fluid === 1 ? 'water' : 'lava'), 11) && (info.fluid[at(x, y, z)] & 4) === 0) return false;
       }
-      g.sounds.play(fish ? 'item.bucket.empty_fish' : fluid === 1 ? 'item.bucket.empty' : 'item.bucket.empty_lava', 1, 1, [x + 0.5, y + 0.5, z + 0.5]);
+      g.sounds.play(fish ? 'item.bucket.empty_' + (BUCKET_SOUNDS[fish] ?? 'fish') : fluid === 1 ? 'item.bucket.empty' : 'item.bucket.empty_lava', 1, 1, [x + 0.5, y + 0.5, z + 0.5]);
       pouredAt = [x, y, z];
       return true;
     };

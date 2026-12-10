@@ -206,7 +206,8 @@ class GuardianTargetGoal extends TargetGoal {
       if (m.distSq(p.x, p.y, p.z) <= range * range) { best = p; bd = (p.x - m.x) ** 2 + (p.y - m.eyeY) ** 2 + (p.z - m.z) ** 2; }
     }
     for (const o of m.world.mobs) {
-      const t = o.def.type; if (o === m || (t !== 'squid' && t !== 'glow_squid' && t !== 'axolotl') || !ok(o)) continue;
+      // (Axolotl.canBeSeenAsEnemy: not while it plays dead)
+      const t = o.def.type; if (o === m || (t !== 'squid' && t !== 'glow_squid' && t !== 'axolotl') || (t === 'axolotl' && (o.data.playDead ?? 0) > 0) || !ok(o)) continue;
       const d = (o.x - m.x) ** 2 + (o.y - m.eyeY) ** 2 + (o.z - m.z) ** 2; if (d < bd) { best = o; bd = d; }
     }
     this.found = best; return !!best;

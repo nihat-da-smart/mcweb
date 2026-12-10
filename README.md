@@ -250,6 +250,13 @@ Ported from the game code and data, checked with small test worlds and by eye:
   or (the young) grow. Two only breed with bamboo growing close by, else they grumble, and the young take a gene from
   each parent. The young roll about too and sneeze now and then (sometimes a slimeball), startling the grown ones.
   Leads do not hold them
+- axolotls in the water of lush caves, in pink, brown, gold and cyan (a blue one is born one time in 1200): they
+  hunt fish, squid and tadpoles in the water (then rest from hunting for two minutes), always go for drowned and
+  guardians, and give a player who finishes off what they fought regeneration (and take away mining fatigue).
+  Badly hurt in the water one may play dead for ten seconds, healing. On land they dry out after five minutes (rain
+  or a splash of water helps). Buckets of tropical fish tempt them and make two breed (the bucket comes back with
+  water), a water bucket scoops one up with its colour and age, and drowned hunt them
+- splash water potions put out burning mobs and players nearby and hurt the mobs water hurts
 - golden dandelions: used on a young animal (or a tadpole) it stays young until another one lets it grow again
 - wolf armour: made from scutes, it goes on a grown tame wolf and takes every blow for it (magic, drowning and the
   like still get through), cracking as it wears down until it breaks. A scute mends it while the wolf sits, shears

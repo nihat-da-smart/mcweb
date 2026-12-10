@@ -152,6 +152,7 @@ export class MobRenderer {
     if (t === 'tadpole') return ['tadpole#main', 'tadpole/tadpole'];
     if (t === 'armadillo') return [baby ? 'armadillo_baby#main' : 'armadillo#main', baby ? 'armadillo/armadillo_baby' : 'armadillo/armadillo'];
     if (t === 'goat') return [baby ? 'goat_baby#main' : 'goat#main', baby ? 'goat/goat_baby' : 'goat/goat'];
+    if (t === 'axolotl') return [baby ? 'axolotl_baby#main' : 'axolotl#main', `axolotl/axolotl_${m.data.variant ?? 'lucy'}${baby ? '_baby' : ''}`];
     // PandaRenderer.getTextureLocation: by the genes it shows
     if (t === 'panda') { const g = (m as any).variant as string; return [baby ? 'panda_baby#main' : 'panda#main', baby ? (g === 'normal' ? 'panda/panda_baby' : `panda/${g}_panda_baby`) : g === 'normal' ? 'panda/panda' : 'panda/panda_' + g]; }
     // CamelRenderer and CamelHuskRenderer (the husk on the grown camel's model)

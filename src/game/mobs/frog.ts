@@ -36,7 +36,7 @@ function swimmablePos(m: Mob, h: number, v: number): number[] | null {
   return p;
 }
 /** RandomStroll.getTargetSwimPos: a spot close by in the water, pushed out along the same way while it stays in the water */
-function targetSwimPos(m: Mob): number[] | null {
+export function targetSwimPos(m: Mob): number[] | null {
   let target: number[] | null = null;
   for (const [h, v] of SWIM_TIERS) {
     let temp: number[] | null;

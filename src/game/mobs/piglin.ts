@@ -60,7 +60,7 @@ function trackerPos(t: Tracker): number[] {
 function trackerBlock(t: Tracker): number[] { const e = t.e; return e ? [Math.floor(e.x), Math.floor(e.y), Math.floor(e.z)] : [t.x, t.y, t.z]; }
 
 /** the activities whose memory is erased when the brain leaves them (ActivityData.create with a memory) */
-const ACTIVITY_MEMORY: Record<string, string> = { admire: 'admiring_item', fight: 'attack_target', avoid: 'avoid_target', celebrate: 'celebrate_location' };
+const ACTIVITY_MEMORY: Record<string, string> = { admire: 'admiring_item', fight: 'attack_target', avoid: 'avoid_target', celebrate: 'celebrate_location', play_dead: 'play_dead_ticks' };
 
 /** the constructor of a kind of mob (abstract classes too), for Brained */
 type MobCtor = abstract new (...args: any[]) => Mob;
@@ -242,10 +242,10 @@ abstract class BrainMob extends Base {
     this.mem.set('attack_cooling_down', true, cooldown);
   }
   /** StopAttackingIfTargetInvalid: gone, a creative player, ten seconds out of reach, or no longer fit to attack */
-  protected keepTarget(stop: (t: Target) => boolean): Target | undefined {
+  protected keepTarget(stop: (t: Target) => boolean, onErase?: (t: Target) => void): Target | undefined {
     const M = this.mem, t = M.get<Target>('attack_target'); if (!t) return undefined;
     const since = M.get<number>('cant_reach_walk_target_since');
-    if (!t.alive || t.creative || (since !== undefined && this.world.gameTime() - since > 200) || stop(t)) { M.erase('attack_target'); return undefined; }
+    if (!t.alive || t.creative || (since !== undefined && this.world.gameTime() - since > 200) || stop(t)) { onErase?.(t); M.erase('attack_target'); return undefined; }
     return t;
   }
   /** StartAttacking */

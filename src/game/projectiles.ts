@@ -10,6 +10,7 @@ import { clipBox, clipLine, noCollision, type LineHit } from './mobs/physics';
 import { triangle } from './combat';
 import { EnderDragon, partBox, type DragonPart } from './mobs/dragon';
 import { collisionFaceFull } from './mobs/shulker';
+import { Axolotl } from './mobs/axolotl';
 import type { Crystal } from './endfight';
 import type { FireworkExplosion, ItemStack } from './items';
 
@@ -1387,6 +1388,17 @@ export class Projectiles {
     const near = (bb: number[]) => bb[3] > pb[0] - 4 && bb[0] < pb[3] + 4 && bb[4] > pb[1] - 2 && bb[1] < pb[4] + 2 && bb[5] > pb[2] - 4 && bb[2] < pb[5] + 4;
     if (!sv.dead && !sv.spectator && near(g.player.box())) apply(g.player.box(), sv.effects);
     for (const m of g.mobs.list) if (m.alive && near(m.box())) apply(m.box(), m.effects);
+    // AbstractThrownPotion.affectEntitiesAround: water puts out what burns within four blocks, hurts what water hurts, and
+    // wets every axolotl in reach
+    if (t.potion === 'water') {
+      const close = (x: number, y: number, z: number) => (x - t.x) ** 2 + (y - t.y) ** 2 + (z - t.z) ** 2 < 16;
+      for (const m of g.mobs.list) {
+        if (!m.alive || !near(m.box())) continue;
+        if (close(m.x, m.y, m.z)) { if (m.def.waterSensitive) m.hurt('indirect_magic', 1, src as HurtSource); if (m.fireTicks > 0 && m.alive) m.fireTicks = 0; }
+        if (m instanceof Axolotl) m.rehydrate();
+      }
+      const p = g.player; if (!sv.dead && sv.fireTicks > 0 && near(p.box()) && close(p.x, p.y, p.z)) sv.fireTicks = 0;
+    }
     // level event 2002 (2007 for a potion with an instant effect) at the bottom centre of its block, and 1053 for the sound
     const color = potionColor(effects), instant = effects.some((e) => e[0] === 'instant_health' || e[0] === 'instant_damage');
     const bx = Math.floor(t.x), by0 = Math.floor(t.y), bz = Math.floor(t.z), x = bx + 0.5, y = by0, z = bz + 0.5, R = Math.random;

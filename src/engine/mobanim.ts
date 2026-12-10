@@ -861,3 +861,74 @@ export function panda(root: ModelPart, c: AnimCtx) {
     rh.xRot = -0.5 * Math.sin(age * 0.5); lh.xRot = 0.5 * Math.sin(age * 0.5); rf.xRot = 0.5 * Math.sin(age * 0.5); lf.xRot = -0.5 * Math.sin(age * 0.5);
   }
 }
+/**
+ * AdultAxolotlModel.setupAnim: the body turns with the look; swimming, hovering in the water, crawling and lying still on
+ * the ground, and playing dead, each by its eased share; the right legs mirror the left ones unless it crawls.
+ * BabyAxolotlModel.setupAnim: its keyframe animations, one at a time (the land walk also plays the underwater one)
+ */
+export function axolotl(root: ModelPart, c: AnimCtx) {
+  const m = c.m as any;
+  if (c.m.baby) {
+    const a = m.babyAnim as { name: string; start: number } | null; if (!a) return;
+    const P = 'BabyAxolotlAnimation.', t = since(a.start, c.age) ?? 0;
+    // KeyframeAnimation.applyWalk(pos, speed, 15, 30)
+    if (a.name === 'walk') { keyframes(root, P + 'AXOLOTL_WALK_FLOOR', Math.trunc(c.pos * 50 * 15), Math.min(c.speed * 30, 1)); keyframes(root, P + 'WALK_FLOOR_UNDERWATER', t); }
+    const n = ({ swim: 'BABY_AXOLOTL_SWIM', idle_floor: 'BABY_AXOLOTL_IDLE_FLOOR', idle_water: 'IDLE_UNDERWATER', idle_floor_water: 'IDLE_FLOOR_UNDERWATER', play_dead: 'BABY_AXOLOTL_PLAY_DEAD' } as Record<string, string>)[a.name];
+    if (n) keyframes(root, P + n, t);
+    return;
+  }
+  const body = kid(root, 'body'); if (!body) return;
+  const head = kid(body, 'head'), tail = kid(body, 'tail'), lh = kid(body, 'left_hind_leg'), rh = kid(body, 'right_hind_leg'), lf = kid(body, 'left_front_leg'), rf = kid(body, 'right_front_leg');
+  const top = head ? kid(head, 'top_gills') : undefined, lg = head ? kid(head, 'left_gills') : undefined, rg = head ? kid(head, 'right_gills') : undefined;
+  if (!head || !tail || !lh || !rh || !lf || !rf || !top || !lg || !rg) return;
+  const age = c.age, dead = m.animDead.factor(c.partial), water = m.animWater.factor(c.partial), ground = m.animGround.factor(c.partial), moving = m.animMoving.factor(c.partial), still = 1 - moving;
+  body.yRot += c.headYaw * RAD;
+  // setupSwimmingAnimation
+  let f = Math.min(moving, water);
+  if (f > 1.0e-5) {
+    const s = Math.sin(age * 0.33), co = Math.cos(age * 0.33), sway = 0.13 * s;
+    body.xRot += (c.headPitch * RAD + sway) * f; head.xRot -= sway * 1.8 * f; body.y -= 0.45 * co * f;
+    top.xRot += (-0.5 * s - 0.8) * f; const gy = (0.3 * s + 0.9) * f; lg.yRot += gy; rg.yRot -= gy;
+    tail.yRot += 0.3 * Math.cos(age * 0.33 * 0.9) * f;
+    lh.xRot += 1.8849558 * f; lh.yRot += -0.4 * s * f; lh.zRot += (Math.PI / 2) * f;
+    lf.xRot += 1.8849558 * f; lf.yRot += (-0.2 * co - 0.1) * f; lf.zRot += (Math.PI / 2) * f;
+  }
+  // setupWaterHoveringAnimation
+  f = Math.min(still, water);
+  if (f > 1.0e-5) {
+    const co = Math.cos(age * 0.075), s = Math.sin(age * 0.075) * 0.15, bx = (-0.15 + 0.075 * co) * f;
+    body.xRot += bx; body.y -= s * f; head.xRot -= bx; top.xRot += 0.2 * co * f;
+    const gy = (-0.3 * co - 0.19) * f; lg.yRot += gy; rg.yRot -= gy;
+    lh.xRot += ((Math.PI * 3) / 4 - co * 0.11) * f; lh.yRot += 0.47123894 * f; lh.zRot += 1.7278761 * f;
+    lf.xRot += (Math.PI / 4 - co * 0.2) * f; lf.yRot += 2.042035 * f; tail.yRot += 0.5 * co * f;
+  }
+  // setupGroundCrawlingAnimation
+  f = Math.min(moving, ground);
+  if (f > 1.0e-5) {
+    const co = Math.cos(age * 0.11), hy = (co * co - 2 * co) / 5, fy = 0.7 * co, ht = 0.09 * co * f;
+    head.yRot += ht; tail.yRot += ht;
+    const ga = (0.6 - 0.08 * (co * co + 2 * Math.sin(age * 0.11))) * f; top.xRot += ga; lg.yRot -= ga; rg.yRot += ga;
+    const hx = 0.9424779 * f, fx = 1.0995574 * f;
+    lh.xRot += hx; lh.yRot += (1.5 - hy) * f; lh.zRot += -0.1 * f; lf.xRot += fx; lf.yRot += (Math.PI / 2 - fy) * f;
+    rh.xRot += hx; rh.yRot += (-1 - hy) * f; rf.xRot += fx; rf.yRot += (-Math.PI / 2 - fy) * f;
+  }
+  // setupLayStillOnGroundAnimation
+  f = Math.min(still, ground);
+  if (f > 1.0e-5) {
+    const s = Math.sin(age * 0.09), co = Math.cos(age * 0.09), mv = s * s - 2 * s, mv2 = co * co - 3 * s;
+    head.xRot += -0.09 * mv * f; head.zRot += -0.2 * f; tail.yRot += (-0.1 + 0.1 * mv) * f;
+    const ga = (0.6 + 0.05 * mv2) * f; top.xRot += ga; lg.yRot -= ga; rg.yRot += ga;
+    lh.xRot += 1.1 * f; lh.yRot += 1 * f; lf.xRot += 0.8 * f; lf.yRot += 2.3 * f; lf.zRot -= 0.5 * f;
+  }
+  // setupPlayDeadAnimation
+  if (dead > 1.0e-5) {
+    lh.xRot += 1.4137167 * dead; lh.yRot += 1.0995574 * dead; lh.zRot += (Math.PI / 4) * dead;
+    lf.xRot += (Math.PI / 4) * dead; lf.yRot += 2.042035 * dead; body.xRot += -0.15 * dead; body.zRot += 0.35 * dead;
+  }
+  // applyMirrorLegRotations
+  const mir = 1 - Math.min(ground, moving);
+  if (mir > 1.0e-5) {
+    rh.xRot += lh.xRot * mir; rh.yRot += -lh.yRot * mir; rh.zRot += -lh.zRot * mir;
+    rf.xRot += lf.xRot * mir; rf.yRot += -lf.yRot * mir; rf.zRot += -lf.zRot * mir;
+  }
+}

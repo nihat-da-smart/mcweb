@@ -340,5 +340,7 @@ export function aquatic(): Record<string, MobDef> {
   };
 }
 /** the fish of the buckets (MobBucketItem) */
-export const FISH_BUCKETS: Record<string, string> = { cod_bucket: 'cod', salmon_bucket: 'salmon', tropical_fish_bucket: 'tropical_fish', pufferfish_bucket: 'pufferfish', tadpole_bucket: 'tadpole' };
+export const FISH_BUCKETS: Record<string, string> = { cod_bucket: 'cod', salmon_bucket: 'salmon', tropical_fish_bucket: 'tropical_fish', pufferfish_bucket: 'pufferfish', tadpole_bucket: 'tadpole', axolotl_bucket: 'axolotl' };
+/** MobBucketItem's sounds: the bucket poured out and filled (fish unless the kind has its own) */
+export const BUCKET_SOUNDS: Record<string, string> = { tadpole: 'tadpole', axolotl: 'axolotl' };
 export type { Target };

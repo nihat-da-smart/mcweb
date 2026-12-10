@@ -5,13 +5,14 @@ import { Villager, startCure, type GroundItem } from './villager';
 import { IronGolem, SnowGolem } from './golem';
 import { Knot, canBeLeashed, elasticPull, type Holder, type HolderInfo } from './leash';
 import { WanderingTrader, traderSpawnTick, type TraderSpawnData } from './trader';
-import { FISH_BUCKETS } from './aquatic';
+import { FISH_BUCKETS, BUCKET_SOUNDS } from './aquatic';
 import { Wolf } from './wolf';
 import { Horse } from './equine';
 import { Cat, Ocelot } from './feline';
 import { Goat } from './goat';
 import { Armadillo } from './armadillo';
 import { Panda } from './panda';
+import { Axolotl } from './axolotl';
 import { Tadpole } from './frog';
 import { Parrot, imitateNearby, parrotAmbient, parrotPitch } from './parrot';
 import type { Game } from '../../engine/game';
@@ -159,6 +160,7 @@ export class Mobs {
       },
       playerHas: (id) => sv().effects.has(id), playerHealth: () => sv().health,
       playerEffect: (id) => { const e = sv().effects.list.get(id); return e ? { amp: e.amp, dur: e.dur } : null; },
+      removePlayerEffect: (id) => sv().effects.remove(id),
       loopSound: (name) => g.sounds.loop(name),
       stingPlayer: () => { sv().stingerCount++; },
       bees: {
@@ -1528,9 +1530,10 @@ export class Mobs {
     // Bucketable.bucketMobPickup: a water bucket scoops up a fish, with its health and look (ItemUtils.createFilledResult)
     const bucket = held?.id === 'water_bucket' && m.alive ? Object.keys(FISH_BUCKETS).find((k) => FISH_BUCKETS[k] === m.def.type) : undefined;
     if (bucket) {
-      m.playSound(m instanceof Tadpole ? 'item.bucket.fill_tadpole' : 'item.bucket.fill_fish', 1, 1);
-      // (Tadpole.saveToBucketTag: how old it is and whether it is held young)
-      const d = m.data, st: ItemStack = { id: bucket, count: 1, mob: { health: m.health, ...(d.variant ? { variant: d.variant } : {}), ...(d.pattern ? { pattern: d.pattern, base: d.base, patternColor: d.patternColor } : {}), ...(m instanceof Tadpole ? { age: m.tadAge, ageLocked: m.ageLocked } : {}) } };
+      m.playSound('item.bucket.fill_' + (BUCKET_SOUNDS[m.def.type] ?? 'fish'), 1, 1);
+      // (Tadpole.saveToBucketTag: how old it is and whether it is held young; Axolotl.saveToBucketTag: the same, and how long
+      // it still rests from hunting)
+      const d = m.data, now = this.world.gameTime(), st: ItemStack = { id: bucket, count: 1, mob: { health: m.health, ...(d.variant ? { variant: d.variant } : {}), ...(d.pattern ? { pattern: d.pattern, base: d.base, patternColor: d.patternColor } : {}), ...(m instanceof Tadpole ? { age: m.tadAge, ageLocked: m.ageLocked } : {}), ...(m instanceof Axolotl ? { age: m.age, ageLocked: !!d.ageLocked, ...((d.huntUntil ?? 0) > now ? { hunt: d.huntUntil - now } : {}) } : {}) } };
       if (sv.creative) { if (!sv.inv.items.some((s) => s && s.id === bucket)) sv.inv.add(st); }
       else { sv.consumeHeld(); if (!sv.inv.held) sv.inv.items[sv.inv.heldSlot] = st; else if (!sv.inv.add(st)) sv.throwItem(st); }
       m.removed = true;
@@ -1629,7 +1632,15 @@ export class Mobs {
       if (r === 'mount') return g.mounts.mount(m);
       return r === 'done';
     }
-    if (m.interact(held?.id ?? null)) { if (!sv.creative) sv.consumeHeld(); return true; }
+    if (m.interact(held?.id ?? null)) {
+      // Axolotl.usePlayerItem: a bucket of tropical fish comes back with the water (ItemUtils.createFilledResult)
+      if (m instanceof Axolotl && held?.id === 'tropical_fish_bucket') {
+        const wb: ItemStack = { id: 'water_bucket', count: 1 };
+        if (sv.creative) { if (!sv.inv.items.some((s) => s && s.id === 'water_bucket')) sv.inv.add(wb); }
+        else { sv.consumeHeld(); if (!sv.inv.held) sv.inv.items[sv.inv.heldSlot] = wb; else if (!sv.inv.add(wb)) sv.throwItem(wb); }
+      } else if (!sv.creative) sv.consumeHeld();
+      return true;
+    }
     return false;
   }
 

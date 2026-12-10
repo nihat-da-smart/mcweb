@@ -148,6 +148,8 @@ export interface MobWorld extends PathLevel {
   playerHas(id: string): boolean; playerHealth(): number;
   /** the amplifier and ticks left of an effect on the player (-1: for ever), or null */
   playerEffect?(id: string): { amp: number; dur: number } | null;
+  /** LivingEntity.removeEffect on the player */
+  removePlayerEffect?(id: string): void;
   /** a sound that loops while it is steered (AbstractTickableSoundInstance), heard everywhere unless given a place */
   loopSound?(name: string): import('./guardian').LoopSound | null;
   /** ClientboundGameEventPacket.GUARDIAN_ELDER_EFFECT: the elder guardian's ghost before the eyes, and its curse */
@@ -202,7 +204,7 @@ export interface MobWorld extends PathLevel {
   monstersBurn(): boolean;
 }
 /** EntitySpawnReason, where it matters: placed with a structure, in a patrol, by a raid, called up by a mob, a command (natural when unset) */
-export type SpawnReason = 'structure' | 'patrol' | 'event' | 'summoned' | 'command' | 'natural' | 'jockey' | 'triggered';
+export type SpawnReason = 'structure' | 'patrol' | 'event' | 'summoned' | 'command' | 'natural' | 'jockey' | 'triggered' | 'bucket';
 /** what a spawn rule (SpawnPlacements predicate) can look at: the spot, its surroundings and the default rules */
 export interface SpawnCheck {
   x: number; y: number; z: number; biome: string; seaLevel: number;
@@ -994,11 +996,7 @@ export class Mob implements PathMob, Target {
       const es = w.getState(Math.floor(this.x), Math.floor(this.eyeY), Math.floor(this.z));
       if ((w.info.flags[es] & F.SUFFOCATING) && !noCollision(w, w.blocks, w.info, [this.x - this.width * 0.4, this.eyeY - 5.0e-7, this.z - this.width * 0.4, this.x + this.width * 0.4, this.eyeY + 5.0e-7, this.z + this.width * 0.4])) this.hurt('in_wall', 1);
     }
-    // WaterAnimal.handleAirSupply: out of the water the air runs out, two hearts a second after that
-    if (this.def.waterAnimal) {
-      if (this.alive && !this.inWater) { this.airSupply = preAir - 1; if (this.airSupply <= -20) { this.airSupply = 0; this.hurt('drown', 2); } }
-      else this.airSupply = 300;
-    }
+    this.handleAirSupply(preAir);
     if (this.hurtTime > 0) this.hurtTime--;
     if (this.invulnerableTime > 0) this.invulnerableTime--;
     if (this.health <= 0) {
@@ -1084,6 +1082,12 @@ export class Mob implements PathMob, Target {
   /** Mob.removeWhenFarAway and persistence: animals stay, so does a mob that was named or picked something up */
   /** the mob is no longer ticked here (gone, or out of range): the sounds it keeps going stop */
   silence() {}
+  /** WaterAnimal.handleAirSupply: out of the water the air runs out, two hearts a second after that (an axolotl: its own) */
+  protected handleAirSupply(preAir: number) {
+    if (!this.def.waterAnimal) return;
+    if (this.alive && !this.inWater) { this.airSupply = preAir - 1; if (this.airSupply <= -20) { this.airSupply = 0; this.hurt('drown', 2); } }
+    else this.airSupply = 300;
+  }
   /** AgeableMob.ageBoundaryReached: a young one has grown up */
   protected ageBoundaryReached() {}
   despawns(): boolean { return (this.category !== 'creature' || !!this.data.jockey) && !this.data.persistent && !this.vehicle && !this.leash && this.data.leash === undefined && !(this.def.type === 'zombie_villager' && (this.data.convert !== undefined || this.data.cure !== undefined || (this.data.xp ?? 0) > 0)); }
