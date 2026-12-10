@@ -226,7 +226,7 @@ export interface MobWorld extends PathLevel {
   monstersBurn(): boolean;
 }
 /** EntitySpawnReason, where it matters: placed with a structure, in a patrol, by a raid, called up by a mob, a command (natural when unset) */
-export type SpawnReason = 'structure' | 'patrol' | 'event' | 'summoned' | 'command' | 'natural' | 'jockey' | 'triggered' | 'bucket' | 'reinforcement';
+export type SpawnReason = 'structure' | 'patrol' | 'event' | 'summoned' | 'command' | 'natural' | 'jockey' | 'triggered' | 'bucket' | 'reinforcement' | 'trial_spawner';
 /** what a spawn rule (SpawnPlacements predicate) can look at: the spot, its surroundings and the default rules */
 /** EntityType.Builder.notInPeaceful: the kinds that never spawn on Peaceful and vanish when it is set */
 export const NOT_IN_PEACEFUL = new Set(['blaze', 'bogged', 'breeze', 'cave_spider', 'creaking', 'creeper', 'drowned', 'elder_guardian', 'enderman', 'endermite', 'evoker', 'ghast', 'giant', 'guardian', 'hoglin', 'husk', 'illusioner', 'magma_cube', 'parched', 'phantom', 'piglin_brute', 'pillager', 'ravager', 'silverfish', 'skeleton', 'slime', 'spider', 'stray', 'vex', 'vindicator', 'warden', 'witch', 'wither', 'wither_skeleton', 'zoglin', 'zombie', 'zombie_villager', 'zombified_piglin']);
@@ -447,7 +447,7 @@ export class Mob implements PathMob, Target {
       canBeAffected: (id) => this.canBeAffected(id),
       hurt: (type, amount, src) => { this.hurt(type, amount, src ?? null); }, heal: (n) => { if (this.alive) this.health = Math.min(this.health + n, this.maxHealth); },
       get absorption() { return self.absorption; }, set absorption(v: number) { self.absorption = Math.max(0, v); },
-      particle: (_id, color, ambient) => this.world.particle('entity_effect', this.x + (Math.random() * 2 - 1) * this.width * 0.5, this.y + Math.random() * this.height, this.z + (Math.random() * 2 - 1) * this.width * 0.5, 1, 1, 1, [((color >> 16) & 255) / 255, ((color >> 8) & 255) / 255, (color & 255) / 255, ambient ? 0.15 : 1]),
+      particle: (id, color, ambient) => { const own = id === 'trial_omen' || id === 'raid_omen'; this.world.particle(own ? id : 'entity_effect', this.x + (Math.random() * 2 - 1) * this.width * 0.5, this.y + Math.random() * this.height, this.z + (Math.random() * 2 - 1) * this.width * 0.5, 1, 1, 1, own ? undefined : [((color >> 16) & 255) / 255, ((color >> 8) & 255) / 255, (color & 255) / 255, ambient ? 0.15 : 1]); },
     });
     this.nav = new GroundNavigation(this); this.moveCtl = new MoveControl(this); this.lookCtl = new LookControl(this); this.bodyCtl = new BodyRotationControl(this);
     def.goals(this);
@@ -964,8 +964,9 @@ export class Mob implements PathMob, Target {
       // amount; what it picked up itself always drops, as it was. The hand, then the armour from the feet up.
       const drops = this.data.gearDrop as boolean[] | undefined;
       const dropGear = (slot: number, st: ItemStack | null): boolean => {
-        const kept = !!drops?.[slot];
-        if (!st || !(this.killedByPlayer || kept) || !(this.rnd.float() < (kept ? 2 : 0.085))) return false;
+        // (a slot's own drop chance, set by the equipment of a trial spawner's mob)
+        const kept = !!drops?.[slot], own = (this.data.dropChances as number[] | undefined)?.[slot] ?? -1, chance = kept ? 2 : own >= 0 ? own : 0.085;
+        if (!st || !(this.killedByPlayer || kept) || !(this.rnd.float() < chance)) return false;
         const out: ItemStack = { ...st };
         if (!kept) { const max = w.itemData.get(st.id, 'max_damage') ?? 0; if (max > 0) { const d = max - this.rnd.int(1 + this.rnd.int(Math.max(max - 3, 1))); if (d > 0) out.damage = d; else delete out.damage; } }
         w.spawnItem(this.x, this.y, this.z, out); return true;

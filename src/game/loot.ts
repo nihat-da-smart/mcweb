@@ -113,8 +113,13 @@ export class Loot {
     let pick = valid[0];
     if (valid.length > 1) { let i = this.rng.nextInt(total); for (const e of valid) { i -= e.weight ?? 1; if (i < 0) { pick = e; break; } } }
     // a nested table (sheep drop their wool through one table per colour)
-    if (short(pick.type) === 'loot_table') { if (typeof pick.value === 'string') out.push(...this.roll_(this.data.loot[short(pick.value)] ?? null, c)); return; }
     const list = (m: any): any[] => (m === undefined ? [] : Array.isArray(m) ? m : [m]);
+    // (or one written out in the entry: the armour sets of a trial chamber's mobs); the entry's and the pool's functions apply to what it gives
+    if (short(pick.type) === 'loot_table') {
+      const v = pick.value, fns = [...list(pick.modifier), ...list(pool.modifier)];
+      for (let st of this.roll_(typeof v === 'string' ? this.data.loot[short(v)] ?? null : v && typeof v === 'object' ? v : null, c)) { for (const f of fns) st = this.apply(f, st, c); if (st.count > 0) out.push(st); }
+      return;
+    }
     // a tag that is not expanded gives one of each of its items
     const names: string[] = short(pick.type) === 'tag' ? this.data.itemTags[short(String(pick.items ?? pick.name ?? '').replace(/^#/, ''))] ?? [] : short(pick.type) === 'item' ? [pick.name] : [];
     // DecoratedPotBlock.getDrops: the dynamic drop "sherds" is what is on a pot's sides (left, back, front, right)
@@ -192,6 +197,44 @@ export class Loot {
       case 'explosion_decay': if (c.explosionRadius !== undefined) { let n = 0; for (let i = 0; i < s.count; i++) if (this.rng.nextFloat() <= 1 / c.explosionRadius) n++; s.count = n; } break;
       // CopyComponentsFunction from the block entity: the name given in an anvil, and what a shulker box holds
       case 'set_ominous_bottle_amplifier': { s.omen = Math.max(0, Math.min(4, this.int(f.amplifier))); break; }
+      // SetPotionFunction: the potion of a potion, a tipped arrow (or a plain arrow, which then flies as one)
+      case 'set_potion': s.potion = short(String(f.id)); break;
+      // SetItemDamageFunction: worn down to a share of its durability left (or by so much more)
+      case 'set_damage': {
+        const max = this.items.data.get(s.id, 'max_damage') ?? 0; if (max <= 0) break;
+        const base = f.add ? 1 - (s.damage ?? 0) / max : 0, frac = Math.min(Math.max(Math.fround(this.float(f.damage) + base), 0), 1), d = Math.floor(Math.fround(1 - frac) * max);
+        if (d > 0) s.damage = d; else delete s.damage;
+        break;
+      }
+      // SetNameFunction: the name the item goes by, or a custom name
+      case 'set_name': {
+        const n = f.name, key = typeof n === 'object' && n ? n.translate : undefined, text = typeof n === 'string' ? n : typeof n === 'object' && n ? n.text : undefined;
+        if (f.target === 'item_name') { if (key) s.itemName = key; } else if (text !== undefined) s.name = String(text); else if (key) s.name = key;
+        break;
+      }
+      // SetComponentsFunction: the components that this game keeps on a stack (the armour trims of a trial chamber's mobs)
+      case 'set_components': {
+        const c = f.components ?? {};
+        for (const k in c) {
+          const v = c[k], id = short(k);
+          if (id === 'trim' && v) s.trim = { material: short(String(v.material)), pattern: short(String(v.pattern)) };
+          else if (id === 'potion_contents') s.potion = short(String(typeof v === 'string' ? v : v?.potion ?? 'water'));
+          else if (id === 'item_name' && v?.translate) s.itemName = v.translate;
+          else if (id === 'rarity' && typeof v === 'string') s.rarity = v;
+          else if (id === 'dyed_color') s.color = typeof v === 'number' ? v : v?.rgb;
+          else if (id === 'damage' && typeof v === 'number') s.damage = v;
+        }
+        break;
+      }
+      // FilteredFunction: one modifier for items that match a predicate, another for the rest (no map here has an id: the
+      // explorer maps that come of nothing are thrown away)
+      case 'filtered': {
+        const pred = f.item_filter ?? {}, comps = pred.predicates ?? {}, ok = (!pred.items || [].concat(pred.items).some((i: string) => short(i) === s.id)) && !('minecraft:map_id' in comps);
+        const m = ok ? f.on_pass : f.on_fail;
+        if (m) for (const g of Array.isArray(m) ? m : [m]) { if (short(g.type ?? g.function ?? '') === 'discard') { s.count = 0; break; } s = this.apply(g, s, c); }
+        break;
+      }
+      case 'discard': s.count = 0; break;
       // SetInstrumentFunction: one of the instruments of a tag (or the one named), at random; the item's own is not kept
       case 'set_instrument': {
         const o = String(f.options ?? ''), list = o.startsWith('#') ? this.data.instrumentTags?.[short(o.slice(1))] ?? [] : [short(o)];

@@ -14,6 +14,8 @@ export class Slime extends Mob {
   get xpReward(): number { return this.size; }
   /** AbstractCubeMob.setSize: dimensions, health, speed and damage grow with the size */
   setSize(size: number, heal: boolean) { this.data.size = Math.min(Math.max(size, 1), 127); if (heal) this.health = this.maxHealth; }
+  /** Slime.readAdditionalSaveData: the size is kept one less than it is */
+  readNbt(nbt: any) { if (typeof nbt.Size === 'number') this.setSize(nbt.Size + 1, true); }
   get maxHealth(): number { return this.size * this.size; }
   get width(): number { return 0.52 * this.size; }
   get height(): number { return 0.52 * this.size; }

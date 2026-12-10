@@ -73,6 +73,7 @@ import { Raids } from '../game/raids';
 import { Beehives } from '../game/beehive';
 import { CreakingHearts } from '../game/hearts';
 import { Archaeology } from '../game/archaeology';
+import { Trials } from '../game/trials';
 import { TurtleEggs } from '../game/turtleeggs';
 import { trimTexture } from './armor';
 import { GuiEntity } from './guientity';
@@ -235,6 +236,7 @@ export class Game {
   beehives = new Beehives(this);
   hearts = new CreakingHearts(this);
   archaeology = new Archaeology(this);
+  trials = new Trials(this);
   turtleEggs = new TurtleEggs(this);
   /** Level.destroyBlockProgress by mobs (a vindicator at a door): the cracks of each */
   mobCracks = new Map<number, number[]>();
@@ -371,7 +373,7 @@ export class Game {
       if (pb >= 0) watch.fill(1, this.blocks.base[pb], this.blocks.base[pb] + this.blocks.count(pb));
       world.watch = watch; world.onWatch = (x, y, z, _old, s) => this.portals.changed(x, y, z, watch[s] === 1);
     }
-    this.portals.load(null); this.endFight.load(null, []); this.seed = seed;
+    this.portals.load(null); this.endFight.load(null, []); this.trials.load(null); this.seed = seed;
     while (world.ready < nW) await new Promise((r) => setTimeout(r, 30));
     this.store = store; this.world = world;
     this.player = new Player(world, this.blocks, this.info, this.worldgen.blockTags);
@@ -447,7 +449,7 @@ export class Game {
       if (saved.survival) this.survival.load(saved.survival); else { this.survival.inv.load(saved.hotbar); this.slot = saved.slot ?? 0; this.survival.setMode(this.survival.mode); }
       // what lives in the dimension: its mobs, arrows and tnt, dropped items and orbs (older saves kept the overworld's with the player)
       const here = dimSaved ?? (dim === (saved.dim ?? OVERWORLD) ? { mobs: saved.mobs, projectiles: saved.projectiles, items: saved.survival?.items, orbs: saved.survival?.orbs } : {});
-      this.raids.load(here.raids); this.mobs.load(here.mobs); this.projectiles.load(here.projectiles); this.itemFrames.load(here.frames); this.paintings.load(here.paintings);
+      this.raids.load(here.raids); this.mobs.load(here.mobs); this.projectiles.load(here.projectiles); this.itemFrames.load(here.frames); this.paintings.load(here.paintings); this.trials.load(here.ominousItems);
       this.survival.entities.load(here.items); this.survival.orbs.load(here.orbs);
       // (saves from before the crystals were entities hold their spawn data)
       this.portals.load(here.portals); this.endFight.load(here.fight, Array.isArray(here.crystals) ? here.crystals : []);
@@ -496,7 +498,7 @@ export class Game {
     if (!this.save_ || !this.spawned || !this.world || this.world.disposed) return;
     const p = this.player;
     // the things of the dimension under its own key; the player's own state with the dimension they are in
-    void this.store.setMeta('dim:' + this.dim, { raids: this.raids.save(), mobs: this.mobs.save(), projectiles: this.projectiles.save(), items: this.survival.entities.save(), orbs: this.survival.orbs.save(), portals: this.portals.save(), fight: this.endFight.save(), frames: this.itemFrames.save(), paintings: this.paintings.save() });
+    void this.store.setMeta('dim:' + this.dim, { raids: this.raids.save(), mobs: this.mobs.save(), projectiles: this.projectiles.save(), items: this.survival.entities.save(), orbs: this.survival.orbs.save(), portals: this.portals.save(), fight: this.endFight.save(), frames: this.itemFrames.save(), paintings: this.paintings.save(), ominousItems: this.trials.save() });
     void this.store.setMeta('player', { dim: this.dim, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, dayTime: this.dayTime, flying: p.flying, survival: this.survival.save(), spawn: this.worldSpawn, trader: this.mobs.traderData, sleep: this.sleep.save(), seenCredits: this.seenCredits || undefined, rules: this.rules, tickSpeed: this.randomTickSpeed, fireRadius: this.fireSpreadRadius, portalDelay: this.netherPortalDelay, portalCreativeDelay: this.netherPortalCreativeDelay, weather: this.weather.save() });
     void this.world.flush(64);
   }
@@ -695,7 +697,7 @@ export class Game {
     const rules = new Rules(this.blocks, this.info, this.worldgen.blockTags, this.worldgen.fluidTags ?? {}), shapes = new ShapeUpdater(this.blocks, this.info, rules);
     // blocks whose block entity does something every tick: it is made with the block
     const hopper = new Uint8Array(this.info.count);
-    for (let i = 0; i < hopper.length; i++) { const n = this.blocks.name(i); if (this.info.isA(n, 'HopperBlock') || this.info.isA(n, 'DaylightDetectorBlock') || this.info.isA(n, 'BeaconBlock') || this.info.isA(n, 'CampfireBlock') || this.info.isA(n, 'CreakingHeartBlock')) hopper[i] = 1; }
+    for (let i = 0; i < hopper.length; i++) { const n = this.blocks.name(i); if (this.info.isA(n, 'HopperBlock') || this.info.isA(n, 'DaylightDetectorBlock') || this.info.isA(n, 'BeaconBlock') || this.info.isA(n, 'CampfireBlock') || this.info.isA(n, 'CreakingHeartBlock') || this.info.isA(n, 'TrialSpawnerBlock') || this.info.isA(n, 'VaultBlock')) hopper[i] = 1; }
     const store: SimStore = {
       get: (x, y, z) => world.getState(x, y, z),
       // (a hopper works from the moment it stands, a daylight detector, a beacon and a campfire too)
@@ -1555,7 +1557,7 @@ export class Game {
       // CakeBlock and CandleCakeBlock.useItemOn and useWithoutItem: a candle onto a whole cake, a slice eaten, a candle blown out
       if (result === 0 && !sneaking) result = this.useCake(h, held, hand);
       // FlowerPotBlock, CampfireBlock and ChiseledBookShelfBlock.useItemOn and useWithoutItem (2: taken in, but no swing)
-      for (const use of [() => this.useFlowerPot(h, held, hand), () => this.useCampfire(h, held), () => this.useBookshelf(h, held, hand), () => this.archaeology.usePot(h, held, hand)]) {
+      for (const use of [() => this.useFlowerPot(h, held, hand), () => this.useCampfire(h, held), () => this.useBookshelf(h, held, hand), () => this.archaeology.usePot(h, held, hand), () => this.trials.useVault(h, held)]) {
         if (result !== 0 || sneaking) break;
         const r = use(); if (r === 2) return true; result = r;
       }
@@ -1714,6 +1716,7 @@ export class Game {
     this.checkMenu();
     this.checkTrading();
     this.projectiles.tick();
+    this.trials.tickItemSpawners();
     this.weather.tickBolts();
     // minecarts, with whoever rides in them
     this.carts.preTick(); this.carts.tick();
@@ -1926,7 +1929,7 @@ export class Game {
       // AbstractSignRenderer: the text of the signs
       if (hasModels) this.signs.draw(frame.x, frame.y, frame.z);
       // SpawnerRenderer: the mob spinning inside each spawner
-      if (hasModels) this.spawners.drawAll(frame.x, frame.y, frame.z, pt);
+      if (hasModels) { this.spawners.drawAll(frame.x, frame.y, frame.z, pt); this.trials.drawAll(frame.x, frame.y, frame.z, pt); }
       // LeashKnotRenderer, and LeashRenderer: the rope from the mob's leash point to its holder's hand
       if (hasModels) for (const k of this.mobs.knots) this.mobRenderer.drawKnot(this.special.batches, k.px - frame.x, k.py - frame.y, k.pz - frame.z, w.getLight(k.x, k.y, k.z));
       for (const m of this.mobs.list) {

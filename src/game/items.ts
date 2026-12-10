@@ -59,6 +59,8 @@ export interface GameData {
   damageTags?: Record<string, string[]>;
   /** instruments (goat horns): the sound, how far it carries, how long it sounds, the key of its name; and the instrument tags */
   instruments?: Record<string, { sound: string; range: number; duration: number; key: string }>; instrumentTags?: Record<string, string[]>;
+  /** the trial spawner configurations (trial_spawner registry) by their keys */
+  trialSpawners?: Record<string, any>;
 }
 
 export class Items {

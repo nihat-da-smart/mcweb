@@ -76,7 +76,8 @@ export class Survival {
     hurt: (type, amount, src) => { this.hurt(type, amount, src ?? null); }, heal: (n) => this.heal(n),
     exhaust: (n) => this.exhaust(n), feed: (food, sat) => this.eat(food, sat),
     get absorption() { return self().absorption; }, set absorption(v: number) { self().absorption = Math.max(0, Math.min(v, self().maxAbsorption)); },
-    particle: (_id, color, ambient) => { const g = this.game, p = g.player; g.effects.spawn('entity_effect', p.x + (Math.random() * 2 - 1) * 0.3, p.y + Math.random() * p.height, p.z + (Math.random() * 2 - 1) * 0.3, 1, 1, 1, [((color >> 16) & 255) / 255, ((color >> 8) & 255) / 255, (color & 255) / 255, ambient ? 0.15 : 1]); },
+    // (MobEffect.createParticleOptions: Trial Omen and Raid Omen have particles of their own, not tinted)
+    particle: (id, color, ambient) => { const g = this.game, p = g.player, own = id === 'trial_omen' || id === 'raid_omen'; g.effects.spawn(own ? id : 'entity_effect', p.x + (Math.random() * 2 - 1) * 0.3, p.y + Math.random() * p.height, p.z + (Math.random() * 2 - 1) * 0.3, 1, 1, 1, own ? undefined : [((color >> 16) & 255) / 255, ((color >> 8) & 255) / 255, (color & 255) / 255, ambient ? 0.15 : 1]); },
     added: (id) => { const s = OMEN_SOUNDS[id]; if (s) { const p = this.game.player; this.game.sounds.play(s, 1, 1, [p.x, p.y, p.z]); } },
     special: (id, amp) => this.omenTick(id, amp),
   });
@@ -625,7 +626,8 @@ export class Survival {
     for (const [id, c] of this.cooldowns) if (c[1] <= this.tickCount) this.cooldowns.delete(id);
     this.trackEquipment();
     if (this.takeXpDelay > 0) this.takeXpDelay--;
-    if (this.dead) { this.deathTime++; this.entities.tick(null, () => false); this.orbs.tick(null, null, () => false); return; }
+    // (the world goes on while the player is dead: its block entities too)
+    if (this.dead) { this.deathTime++; this.entities.tick(null, () => false); this.orbs.tick(null, null, () => false); this.blockEntities.tick(); return; }
     // LivingEntity.tick: an arrow falls out every (30 - count) seconds
     if (this.arrowCount > 0) {
       if (this.removeArrowTime <= 0) this.removeArrowTime = 20 * (30 - this.arrowCount);

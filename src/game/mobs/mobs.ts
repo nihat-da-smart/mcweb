@@ -692,17 +692,24 @@ export class Mobs {
     return this.coldBiomes.has(name) ? 'cold' : this.warmBiomes.has(name) ? 'warm' : 'temperate';
   }
   /** `reason`: EntitySpawnReason.STRUCTURE for the mobs of a structure's template (whose saved data comes first) */
-  spawn(type: string, x: number, y: number, z: number, baby = false, yRot = Math.random() * 360, group?: Record<string, any>, reason?: SpawnReason, nbt?: any): Mob | null {
+  spawn(type: string, x: number, y: number, z: number, baby = false, yRot = Math.random() * 360, group?: Record<string, any>, reason?: SpawnReason, nbt?: any, finalize = true): Mob | null {
     const def = this.defs[type]; if (!def) return null;
     const m = this.make(def); m.setPos(x, y, z); m.setRot(yRot);
     // (the kinds that are no AgeableMob, or that cannot be young like parrots, are always grown)
     if (baby && def.ageable !== false) m.age = def.babyAge ?? -24000;
-    if (nbt) { m.readNbt(nbt); this.fromNbt?.(m, nbt); }
-    // Mob.finalizeSpawn
-    def.equip?.(m, reason);
-    def.finalize?.(m, this.biomeAt(Math.floor(x), Math.floor(y), Math.floor(z)), group, reason);
-    // PatrollingMonster and Raider finalizeSpawn: leaders with the banner, patrols, who may join raids
-    if (m instanceof Raider) m.finalizeRaider(reason);
+    if (nbt) {
+      // Zombie and Piglin.readAdditionalSaveData: IsBaby; AgeableMob: Age
+      if (nbt.IsBaby && def.ageable !== false) m.age = def.babyAge ?? -24000;
+      if (typeof nbt.Age === 'number' && def.ageable !== false && !def.fixedAge) m.age = nbt.Age;
+      m.readNbt(nbt); this.fromNbt?.(m, nbt);
+    }
+    // Mob.finalizeSpawn (not for a mob whose data said more than what it is: a trial spawner's baby zombie or slime)
+    if (finalize) {
+      def.equip?.(m, reason);
+      def.finalize?.(m, this.biomeAt(Math.floor(x), Math.floor(y), Math.floor(z)), group, reason);
+      // PatrollingMonster and Raider finalizeSpawn: leaders with the banner, patrols, who may join raids
+      if (m instanceof Raider) m.finalizeRaider(reason);
+    }
     if (type !== 'pig' && type !== 'cow' && type !== 'chicken' && type !== 'sheep') { this.list.push(m); return m; }
     const climate = this.climate(Math.floor(x), Math.floor(y), Math.floor(z));
     if (type === 'sheep') {
@@ -1115,6 +1122,35 @@ export class Mobs {
   }
   /** a mob of a kind that is only drawn (the one inside a spawner): not in the world */
   display(type: string): Mob | null { const def = this.defs[type]; if (!def) return null; const m = this.make(def); m.setPos(0, 0, 0); return m; }
+  /**
+   * EquipmentUser.equip with an EquipmentTable: the items of a loot table each into the slot it is worn in (the main hand
+   * for the rest), the first of a slot only, with the drop chances given (one for every slot, or slot by slot)
+   */
+  equipFromTable(m: Mob, table: string, chances?: number | Record<string, number>) {
+    const g = this.game, items = g.survival.loot.table(table, { state: 0, x: Math.floor(m.x), y: Math.floor(m.y), z: Math.floor(m.z), tool: null, entity: true });
+    const SLOTS = ['head', 'chest', 'legs', 'feet', 'mainhand', 'offhand'], used = new Set<number>();
+    const drop = (m.data.dropChances ??= [-1, -1, -1, -1, -1, -1]) as number[];
+    for (const st of items) {
+      const es = g.itemData.get(st.id, 'equippable')?.slot as string | undefined;
+      let slot = es ? SLOTS.indexOf(es) : 4; if (slot < 0) continue;
+      if (used.has(slot)) continue;
+      used.add(slot);
+      const one: ItemStack = { ...st, count: slot < 4 ? 1 : st.count };
+      if (slot < 4) ((m.data.armor ??= [null, null, null, null]) as (ItemStack | null)[])[slot] = one;
+      else if (slot === 4) { m.hand = one.id; m.data.handStack = one; m.data.handEnch = one.ench ? { ...one.ench } : undefined; }
+      else { m.data.offhand = one.id; m.data.offStack = one; }
+      const c = typeof chances === 'number' ? chances : chances?.[SLOTS[slot]];
+      if (typeof c === 'number') drop[slot] = c;
+    }
+  }
+  /** Mob.dropPreservedEquipment: what it picked up itself (a drop chance over one) falls where it is */
+  dropPreserved(m: Mob) {
+    const g = this.game, kept = m.data.gearDrop as boolean[] | undefined; if (!kept) return;
+    const ar = m.data.armor as (ItemStack | null)[] | undefined;
+    for (let i = 0; i < 4; i++) if (kept[i] && ar?.[i]) { g.survival.entities.spawn(m.x, m.y, m.z, { ...ar[i]! }); ar[i] = null; }
+    if (kept[4] && m.hand) { g.survival.entities.spawn(m.x, m.y, m.z, (m.data.handStack as ItemStack | undefined) ?? { id: m.hand, count: 1 }); m.hand = null; m.data.handStack = undefined; }
+    if (kept[5] && m.data.offhand) { g.survival.entities.spawn(m.x, m.y, m.z, (m.data.offStack as ItemStack | undefined) ?? { id: m.data.offhand, count: 1 }); m.data.offhand = undefined; m.data.offStack = undefined; }
+  }
   /** SpawnPlacementTypes.ON_GROUND, IN_WATER and NO_RESTRICTIONS */
   private placementOk(md: MobDef, x: number, y: number, z: number): boolean {
     const w = this.game.world, info = this.game.info, pl = md.placement ?? 'ground';
@@ -1146,7 +1182,7 @@ export class Mobs {
     return sample >= raw;
   }
   /** the spawn rules of a kind at a spot: its own, or those of monsters (dark) and animals (grass and light) */
-  private spawnRuleOk(md: MobDef, x: number, y: number, z: number): boolean {
+  spawnRuleOk(md: MobDef, x: number, y: number, z: number): boolean {
     const g = this.game, w = g.world, info = g.info, b = g.blocks;
     // SpawnPlacements.checkSpawnRules: nothing that is not allowed on Peaceful
     if (!this.canSpawnType(md.type)) return false;

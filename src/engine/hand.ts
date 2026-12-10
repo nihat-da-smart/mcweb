@@ -307,9 +307,22 @@ export class Hand {
    * ticks including the partial tick, `copies` how many models the stack shows.
    */
   emitDropped(out: DynBatch, id: string, copies: number, x: number, y: number, z: number, age: number, bobOffs: number, light: number, entityOut: EntityBatches | null = null, st: TintStack | null = null) {
-    const P = this.pose, lw = lightWord(light), [minY, depth] = this.groundBounds(id), parts = this.parts(id, -2, -1, st), foil = this.foil(id, st);
+    const P = this.pose, [minY] = this.groundBounds(id);
     P.reset(); P.translate(x, y + Math.sin(age / 10 + bobOffs) * 0.1 + 0.1 - minY + 0.0625, z);
     P.rotate(1, ((age / 20 + bobOffs) * 180) / Math.PI);
+    this.cluster(out, id, copies, light, entityOut, st);
+  }
+  /**
+   * ItemEntityRenderer.renderMultipleFromCount into a pose of its own: a stack as many models as its count shows, in their
+   * ground transform (the item a vault has on show, an ominous item spawner's)
+   */
+  emitCluster(P0: Pose, out: DynBatch, st: TintStack & { id: string; count: number }, light: number, entityOut: EntityBatches | null = null) {
+    const keep = this.pose, n = st.count, copies = n <= 1 ? 1 : n <= 16 ? 2 : n <= 32 ? 3 : n <= 48 ? 4 : 5;
+    this.pose = P0;
+    try { this.cluster(out, st.id, copies, light, entityOut, st); } finally { this.pose = keep; }
+  }
+  private cluster(out: DynBatch, id: string, copies: number, light: number, entityOut: EntityBatches | null, st: TintStack | null) {
+    const P = this.pose, lw = lightWord(light), [, depth] = this.groundBounds(id), parts = this.parts(id, -2, -1, st), foil = this.foil(id, st);
     const draw = () => {
       for (const part of parts) {
         P.push(); this.applyDisplay(part.gnd); P.translate(-0.5, -0.5, -0.5); if (part.shift) P.translate(part.shift[0], part.shift[1], part.shift[2]);

@@ -250,10 +250,13 @@ export class ItemUse {
     // (SpawnEggItem.useOn: not a kind that may not be on Peaceful)
     if (egg && !g.mobs.canSpawnType(egg)) return 0;
     // SpawnEggItem.useOn: a spawner takes the egg's mob (when the game rule lets spawners work)
-    if (egg && g.blocks.name(g.world.getState(h.x, h.y, h.z)) === 'spawner') {
+    const eggOn = g.blocks.name(g.world.getState(h.x, h.y, h.z));
+    if (egg && (eggOn === 'spawner' || eggOn === 'trial_spawner')) {
       if (!g.rules.spawnerBlocksWork) { g.chatHud.add(g.uiAssets.tr('advMode.notEnabled.spawner')); return 0; }
       const be = g.survival.blockEntities.ensure(h.x, h.y, h.z); if (!be) return 0;
-      g.spawners.setEntityId(be, egg); g.survival.consumeHeld();
+      // (TrialSpawnerBlockEntity.setEntityId: both of its trials send that kind from now on)
+      if (eggOn === 'trial_spawner') g.trials.setEntityId(be, egg); else g.spawners.setEntityId(be, egg);
+      g.survival.consumeHeld();
       return 1;
     }
     if (egg) {

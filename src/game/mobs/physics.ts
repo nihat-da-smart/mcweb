@@ -155,7 +155,7 @@ export interface LineHit { /** the fraction of the segment at the hit, the point
  * BlockGetter.clip with collision shapes (ClipContext.Block.COLLIDER): the first point where a segment meets a block.
  * A segment that starts inside a shape hits it at once, on the side it came from.
  */
-export function clipLine(level: BlockReader, blocks: Blocks, info: StateInfo, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): LineHit | null {
+export function clipLine(level: BlockReader, blocks: Blocks, info: StateInfo, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, shapes: Uint16Array = info.collision): LineHit | null {
   const dx = x1 - x0, dy = y1 - y0, dz = z1 - z0;
   if (dx * dx + dy * dy + dz * dz < 1.0e-14) return null;
   let x = Math.floor(x0), y = Math.floor(y0), z = Math.floor(z0);
@@ -165,7 +165,7 @@ export function clipLine(level: BlockReader, blocks: Blocks, info: StateInfo, x0
   let tx = sx === 0 ? Infinity : tdx * (sx > 0 ? 1 - (x0 - x) : x0 - x), ty = sy === 0 ? Infinity : tdy * (sy > 0 ? 1 - (y0 - y) : y0 - y), tz = sz === 0 ? Infinity : tdz * (sz > 0 ? 1 - (z0 - z) : z0 - z);
   const face = [0];
   for (let guard = 0; guard < 512; guard++) {
-    const s = level.getState(x, y, z), sh = info.collision[s];
+    const s = level.getState(x, y, z), sh = shapes[s];
     if (sh !== 0) {
       const a = info.shapes[sh]; let best = Infinity, bf = -1, ox = 0, oz = 0;
       if (info.flags[s] & F.OFFSET) { const o = info.offset(blocks.name(s), x, z); ox = o[0]; oz = o[2]; }

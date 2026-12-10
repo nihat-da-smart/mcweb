@@ -2,6 +2,7 @@
 import type { Game } from '../engine/game';
 import type { ItemStack, BannerLayer } from './items';
 import { Spawners, type SpawnerData } from './spawner';
+import { Trials } from './trials';
 import { DYE } from '../engine/special';
 import { Pose } from '../engine/pose';
 
@@ -52,6 +53,10 @@ export interface BlockEntity {
   item?: ItemStack | null; hitDir?: number; brushCount?: number; brushReset?: number; brushCooldown?: number;
   /** decorated pot (DecoratedPotBlockEntity): the items on its sides (back, left, right, front; '' for none), its last wobble */
   sherds?: string[]; wobbleAt?: number; wobbleStyle?: number;
+  /** trial spawner (TrialSpawnerBlockEntity): its configurations and the state of its trial */
+  trial?: import('./trials').TrialData;
+  /** vault (VaultBlockEntity): its config and its server and shared data */
+  vault?: import('./trials').VaultData;
 }
 /**
  * CampfireBlock.makeParticles: a puff of the campfire's smoke (higher and longer lived over a signal fire) somewhere over the
@@ -80,7 +85,7 @@ interface Brew { input: string; potions: string[] | null; reagent: string; out: 
 const short = (id: string) => (id.startsWith('minecraft:') ? id.slice(10) : id);
 const key = (x: number, y: number, z: number) => x + ',' + y + ',' + z;
 /** block class to block entity type and slot count */
-const KINDS: [string, string, number][] = [['AbstractBannerBlock', 'banner', 0], ['BeehiveBlock', 'beehive', 0], ['ShulkerBoxBlock', 'shulker_box', 27], ['SignBlock', 'sign', 0], ['BeaconBlock', 'beacon', 0], ['EndGatewayBlock', 'gateway', 0], ['BrewingStandBlock', 'brewing', 5], ['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3], ['DispenserBlock', 'dispenser', 9], ['HopperBlock', 'hopper', 5], ['DaylightDetectorBlock', 'daylight', 0], ['JukeboxBlock', 'jukebox', 1], ['SpawnerBlock', 'spawner', 0], ['CampfireBlock', 'campfire', 4], ['ChiseledBookShelfBlock', 'chiseled_bookshelf', 6], ['CreakingHeartBlock', 'creaking_heart', 0], ['BrushableBlock', 'brushable', 0], ['DecoratedPotBlock', 'decorated_pot', 1]];
+const KINDS: [string, string, number][] = [['AbstractBannerBlock', 'banner', 0], ['BeehiveBlock', 'beehive', 0], ['ShulkerBoxBlock', 'shulker_box', 27], ['SignBlock', 'sign', 0], ['BeaconBlock', 'beacon', 0], ['EndGatewayBlock', 'gateway', 0], ['BrewingStandBlock', 'brewing', 5], ['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3], ['DispenserBlock', 'dispenser', 9], ['HopperBlock', 'hopper', 5], ['DaylightDetectorBlock', 'daylight', 0], ['JukeboxBlock', 'jukebox', 1], ['SpawnerBlock', 'spawner', 0], ['CampfireBlock', 'campfire', 4], ['ChiseledBookShelfBlock', 'chiseled_bookshelf', 6], ['CreakingHeartBlock', 'creaking_heart', 0], ['BrushableBlock', 'brushable', 0], ['DecoratedPotBlock', 'decorated_pot', 1], ['TrialSpawnerBlock', 'trial_spawner', 0], ['VaultBlock', 'vault', 0]];
 
 export class BlockEntities {
   private map = new Map<string, BlockEntity>();
@@ -121,6 +126,9 @@ export class BlockEntities {
       // SpawnerBlockEntity: the mob of its spawn data (BaseSpawner.setEntityId)
       if (kind[0] === 'spawner') { const id = nbt.SpawnData?.entity?.id; e.spawner = Spawners.create(typeof id === 'string' ? id.replace(/^minecraft:/, '') : null); }
       if (kind[0] === 'gateway' && Array.isArray(nbt.exit_portal)) { e.exit = nbt.exit_portal.slice(0, 3); e.exact = !!nbt.ExactTeleport; }
+      // TrialSpawnerBlockEntity and VaultBlockEntity.loadAdditional: their configurations
+      if (kind[0] === 'trial_spawner') e.trial = Trials.createTrial(nbt);
+      if (kind[0] === 'vault') e.vault = Trials.createVault(nbt);
       // BannerBlockEntity.loadAdditional: the patterns of a template's banner (an end city's, a village's)
       // DecoratedPotBlockEntity.loadAdditional: the sherds on its sides
       if (kind[0] === 'decorated_pot' && nbt.sherds && typeof nbt.sherds === 'object') { const sd = (k: string) => { const v = nbt.sherds[k]; return short(String(typeof v === 'string' ? v : v?.id ?? '')); }; e.sherds = [sd('back'), sd('left'), sd('right'), sd('front')]; }
@@ -175,6 +183,8 @@ export class BlockEntities {
   *gateways(): Iterable<BlockEntity> { for (const e of this.map.values()) if (e.type === 'gateway') yield e; }
   *beacons(): Iterable<BlockEntity> { for (const e of this.map.values()) if (e.type === 'beacon') yield e; }
   *brushables(): Iterable<BlockEntity> { for (const e of this.map.values()) if (e.type === 'brushable') yield e; }
+  /** the trial spawners and vaults (drawn with what turns inside them) */
+  *trialList(): Iterable<BlockEntity> { for (const e of this.map.values()) if (e.type === 'trial_spawner' || e.type === 'vault') yield e; }
   *signs(): Iterable<BlockEntity> { for (const e of this.map.values()) if (e.type === 'sign') yield e; }
   restore(list: unknown) {
     if (Array.isArray(list)) for (const e of list) if (e && typeof e.type === 'string') {
@@ -554,6 +564,8 @@ export class BlockEntities {
       else if (e.type === 'beehive') g.beehives.tick(e);
       else if (e.type === 'campfire') this.tickCampfire(e);
       else if (e.type === 'creaking_heart') this.game.hearts.tick(e);
+      else if (e.type === 'trial_spawner') this.game.trials.tickSpawner(e);
+      else if (e.type === 'vault') this.game.trials.tickVault(e);
       // TheEndGatewayBlockEntity.portalTick: it ages, its cooldown runs out, and every two minutes it flashes anyway
       else if (e.type === 'gateway') { const cool = (e.cooldown ?? 0) > 0; e.age = (e.age ?? 0) + 1; if (cool) e.cooldown!--; else if (e.age % 2400 === 0) e.cooldown = 40; }
       // DaylightDetectorBlock.tickEntity: a look at the sky once a second

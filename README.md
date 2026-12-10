@@ -690,6 +690,17 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   and fires wind charges whose gust throws you high into the air, leaps in high arcs to land behind you, and slides
   about you on its whirlwind when you are close. Arrows, snowballs, fireballs and the like bounce back off it; wind
   charges hit it, and nothing another breeze does can hurt it. It takes no fall damage
+- trial spawners and vaults (trial chambers): a trial spawner wakes when it sees a player within fourteen blocks (not
+  in creative) and sends its mobs a few at a time, its mob spinning inside. Once all of them are dead it ejects a
+  reward for each player who took part (a trial key or supplies) and cools down for half an hour. A vault opens for a
+  trial key once per player and ejects its loot one item at a time, showing what it holds while someone is near; a
+  second key from the same player is refused with a sound
+- ominous trials: an ominous bottle's Bad Omen turns into Trial Omen when a trial spawner sees you (fifteen minutes a
+  level). The spawner turns ominous: its mobs come in trimmed armour with better weapons, and every eight seconds an
+  ominous item spawner appears over a fighter and drops lingering potions, arrows, fire charges or wind charges. Its
+  rewards come from the ominous tables, and ominous vaults take ominous trial keys
+- loot tables now set potions, durability, names, armour trims and the other item functions chests and mobs use, and
+  nested tables written out in an entry
 
 ## Not there yet
 

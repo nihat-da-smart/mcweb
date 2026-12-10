@@ -371,7 +371,30 @@ export class Effects {
         p.tex = frames[Math.floor(R() * frames.length)];
         break;
       }
-      case 'entity_effect': case 'effect': case 'instant_effect': case 'witch': { // SpellParticle: drifts up and fades through its pictures
+      // TrialSpawnerDetectionParticle: a flame of the spawner's colour that rises and grows at once, lit by itself
+      case 'trial_spawner_detection': case 'trial_spawner_detection_ominous': {
+        scatter(0, 0, 0); p.vx = xa; p.vy = p.vy * 0.9 + ya; p.vz = za;
+        p.friction = 0.96; p.gravity = -0.1; p.speedUp = true; p.size *= 0.75 * 1.5;
+        p.life = Math.max(Math.trunc((8.0 / Math.fround(Math.fround(R()) * 0.5 + 0.5)) * 1.5), 1); p.grow = 1; p.lit = 2; byAge();
+        break;
+      }
+      // FlyTowardsPositionParticle.VaultConnectionProvider: from the offset given back towards where it was put, dipping at
+      // the end, fading in after a quarter of its life, at full light
+      case 'vault_connection': {
+        p.sx = x; p.sy = y; p.sz = z; p.vx = xa; p.vy = ya; p.vz = za; p.x = p.ox = x + xa; p.y = p.oy = y + ya; p.z = p.oz = z + za;
+        p.size = 0.1 * (R() * 0.5 + 0.2) * 1.5; const br = R() * 0.6 + 0.4; p.r = 0.9 * br; p.g = 0.9 * br; p.b = br;
+        p.physics = false; p.still = true; p.life = Math.trunc(R() * 10) + 30; p.lit = 2; p.a = 0; p.tex = frames[Math.floor(R() * frames.length)];
+        break;
+      }
+      // FlyStraightTowardsParticle.OminousSpawnProvider: straight from the offset in to where it was put, its colour going
+      // from blue to white, three to five times the size, at full light
+      case 'ominous_spawning': {
+        p.sx = x; p.sy = y; p.sz = z; p.vx = xa; p.vy = ya; p.vz = za; p.x = p.ox = x + xa; p.y = p.oy = y + ya; p.z = p.oz = z + za;
+        p.size = 0.1 * (R() * 0.5 + 0.2) * (3 + R() * 2); p.physics = false; p.still = true; p.life = Math.trunc(R() * 5) + 25; p.lit = 2;
+        p.r = 0x45 / 255; p.g = 0xae / 255; p.b = 0xfe / 255; p.tex = frames[Math.floor(R() * frames.length)];
+        break;
+      }
+      case 'entity_effect': case 'effect': case 'instant_effect': case 'witch': case 'trial_omen': case 'raid_omen': { // SpellParticle: drifts up and fades through its pictures
         scatter(0.5 - R(), ya, 0.5 - R()); p.vy *= 0.2;
         if (xa === 0 && za === 0) { p.vx *= 0.1; p.vz *= 0.1; }
         p.friction = 0.96; p.gravity = -0.1; p.speedUp = true; p.size *= 0.75; p.life = Math.trunc(8.0 / (R() * 0.8 + 0.2)); p.physics = false;
@@ -473,6 +496,23 @@ export class Effects {
       p.rotO = p.rot; p.rot = Math.atan2(dx, dz); p.tiltO = p.tilt; p.tilt = Math.atan2(dy, Math.sqrt(dx * dx + dz * dz));
       return true;
     }
+    // FlyTowardsPositionParticle.tick: back towards where it started, falling away at the end; its alpha (LifetimeAlpha from
+    // nothing to 0.6 over the last three quarters of its life); FlyStraightTowardsParticle.tick: straight in, blue to white
+    if (p.kind === 'vault_connection' || p.kind === 'ominous_spawning') {
+      const t = Math.fround(p.age / p.life), pos = 1 - t;
+      if (p.kind === 'vault_connection') {
+        let pp = 1 - pos; pp *= pp; pp *= pp;
+        p.x = p.sx! + p.vx * pos; p.y = p.sy! + p.vy * pos - pp * 1.2; p.z = p.sz! + p.vz * pos;
+        p.a = 0.6 * Math.min(Math.max((t - 0.25) / 0.75, 0), 1);
+      } else {
+        p.x = p.sx! + p.vx * pos; p.y = p.sy! + p.vy * pos; p.z = p.sz! + p.vz * pos;
+        // ARGB.srgbLerp from 0xff45aefe to white
+        const lin = (c: number) => { const v = c / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }, srgb = (v: number) => (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055);
+        const mix = (c: number) => srgb(lin(c) + (1 - lin(c)) * t);
+        p.r = mix(0x45); p.g = mix(0xae); p.b = mix(0xfe);
+      }
+      return true;
+    }
     // TrailParticle.tick: to its point by the share of the ticks left
     if (p.kind === 'trail') {
       const d = p.tgt!(), left = p.life - p.age; if (!d || left <= 0) return false;
@@ -552,7 +592,7 @@ export class Effects {
     }
     // SnowflakeParticle.tick: slower every tick, down more than across
     if (k === 'snowflake') { p.vx *= 0.95; p.vy *= 0.9; p.vz *= 0.95; }
-    if (k === 'snowflake' || k === 'poof' || k === 'spit' || k === 'smoke' || k === 'large_smoke' || k === 'ash' || k === 'white_ash' || k === 'cloud' || k === 'explosion' || k === 'gust' || k === 'small_gust' || k === 'dust' || k === 'sweep_attack' || k === 'entity_effect' || k === 'effect' || k === 'instant_effect' || k === 'witch' || k === 'squid_ink' || k === 'glow_squid_ink' || k === 'glow' || k === 'dragon_breath') p.tex = p.frames[Math.trunc((p.age * (p.frames.length - 1)) / p.life)] ?? p.frames[p.frames.length - 1];
+    if (k === 'snowflake' || k === 'poof' || k === 'spit' || k === 'smoke' || k === 'large_smoke' || k === 'ash' || k === 'white_ash' || k === 'cloud' || k === 'explosion' || k === 'gust' || k === 'small_gust' || k === 'dust' || k === 'sweep_attack' || k === 'entity_effect' || k === 'effect' || k === 'instant_effect' || k === 'witch' || k === 'trial_omen' || k === 'raid_omen' || k === 'trial_spawner_detection' || k === 'trial_spawner_detection_ominous' || k === 'squid_ink' || k === 'glow_squid_ink' || k === 'glow' || k === 'dragon_breath') p.tex = p.frames[Math.trunc((p.age * (p.frames.length - 1)) / p.life)] ?? p.frames[p.frames.length - 1];
     else if (k === 'crit' || k === 'enchanted_hit' || k === 'damage_indicator') { p.g *= 0.96; p.b *= 0.9; }
     else if (k === 'lava' && Math.random() > p.age / p.life) this.spawn('smoke', p.x, p.y, p.z, p.vx, p.vy, p.vz);
     return true;

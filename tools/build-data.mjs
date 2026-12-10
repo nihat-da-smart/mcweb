@@ -110,6 +110,9 @@ const bannerPatternTags = flatTags('tags/banner_pattern');
 const instruments = {};
 for (const n of files('instrument')) { const j = read(path.join(root, 'instrument', n + '.json')); instruments[n] = { sound: short(typeof j.sound_event === 'string' ? j.sound_event : j.sound_event?.sound_id ?? ''), range: j.range ?? 0, duration: j.use_duration ?? 0, key: j.description?.translate ?? '' }; }
 const instrumentTags = flatTags('tags/instrument');
-const out = { itemTags, entityTags, loot, predicates, recipes, transformers, numbers, jukeboxSongs, enchantments, enchantmentTags, damageTags, villagerTrades, tradeSets, tradeTags, trimMaterials, trimPatterns, paintings, paintingTags, bannerPatterns, bannerPatternTags, instruments, instrumentTags };
+// trial spawner configurations (what each trial sends, how many, and the rewards it ejects)
+const trialSpawners = {};
+for (const n of files('trial_spawner')) trialSpawners[n] = read(path.join(root, 'trial_spawner', n + '.json'));
+const out = { itemTags, entityTags, loot, predicates, recipes, transformers, numbers, jukeboxSongs, enchantments, enchantmentTags, damageTags, villagerTrades, tradeSets, tradeTags, trimMaterials, trimPatterns, paintings, paintingTags, bannerPatterns, bannerPatternTags, instruments, instrumentTags, trialSpawners };
 fs.writeFileSync(path.join(pub, 'gamedata.json'), JSON.stringify(out));
 console.log(`gamedata: ${Object.keys(itemTags).length} item tags, ${Object.keys(loot).length} loot tables, ${Object.keys(transformers).length} block transformers, ${Object.keys(predicates).length} predicates, ${Object.keys(recipes).length} recipes, ${(fs.statSync(path.join(pub, 'gamedata.json')).size / 1024).toFixed(0)} KB`);
