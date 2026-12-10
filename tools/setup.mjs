@@ -118,7 +118,15 @@ run('build-entities.mjs', clientDir);
   const assets = assetsArg || guesses.find((g) => fs.existsSync(path.join(g, 'indexes')));
   // remembered for the next run without arguments (after an update)
   try { fs.mkdirSync(cache, { recursive: true }); fs.writeFileSync(memoFile, JSON.stringify({ clientJar, serverJar, assets: assets ?? null })); } catch { /* not important */ }
-  if (assets) { console.log('copying sounds from ' + assets); try { run('build-sounds.mjs', assets); } catch (e) { console.warn('sounds were skipped: ' + e.message); } }
+  // the asset index of this version: the launcher keeps one per version, and the newest may hold a later version's panorama
+  let indexId = null;
+  try {
+    const vid = JSON.parse(new TextDecoder().decode(files['version.json'])).id;
+    const metas = [...launcherDirs, ...(assets ? [path.join(assets, '..')] : [])].map((d) => path.join(d, 'versions', vid, vid + '.json'));
+    const meta = metas.find((f) => fs.existsSync(f));
+    if (meta) indexId = JSON.parse(fs.readFileSync(meta, 'utf8')).assetIndex?.id ?? null;
+  } catch { /* the newest index then */ }
+  if (assets) { console.log('copying sounds from ' + assets); try { run('build-sounds.mjs', assets, ...(indexId ? [String(indexId)] : [])); } catch (e) { console.warn('sounds were skipped: ' + e.message); } }
   else console.log('no launcher assets folder found: the game will run without sound and with a live world behind the title screen.\n  (pass the assets folder or a zip of it as the third argument to add them)');
 }
 console.log('\nsetup complete. Start with: npm run dev');
