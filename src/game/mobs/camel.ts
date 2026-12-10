@@ -4,10 +4,9 @@
 // husk carries a husk with an iron spear and a parched behind it through the desert at night, and its charge is four
 // times as fast; it eats rabbit feet and can be ridden once the mobs on it are gone.
 import { Horse, type HorseInteraction } from './equine';
-import { Brained, trackEntity, trackBlock, type Tracker } from './piglin';
+import { Brained, type Tracker } from './piglin';
 import { Mob, type MobDef, type MobWorld, type HurtSource, type PlayerRef, type Target } from './entity';
 import { MoveControl, LookControl, BodyRotationControl } from './nav';
-import { landRandomPos, panicking, spawnChildFromBreeding } from './goals';
 import type { ItemStack } from '../items';
 
 const f = Math.fround, DEG = Math.PI / 180;
@@ -20,8 +19,6 @@ export class Camel extends Brained(Horse) {
   dashCooldown = 0; private idleTimeout = 0;
   /** the animation states the renderer plays, by the tick they started (Camel.setupAnimationStates, on the client) */
   anim: { idle?: number; sit?: number; sitPose?: number; sitUp?: number; dash?: number } = {};
-  // the behaviours that last (AnimalPanic, AnimalMakeLove, FollowTemptation) and the ticker of SetEntityLookTargetSometimes
-  private panicEnd = -1; private loveEnd = -1; private loveWith: Camel | null = null; private tempting = false; private lookTicker = 0;
   constructor(w: MobWorld, def: MobDef) {
     super(w, def);
     this.moveCtl = new CamelMoveControl(this); this.lookCtl = new CamelLookControl(this); this.bodyCtl = new CamelBodyControl(this);
@@ -186,23 +183,18 @@ export class Camel extends Brained(Horse) {
   protected walkAnim(dist: number): [number, number] { return [!this.sitting && this.anim.dash === undefined ? Math.min(dist * 6, 1) : 0, 0.2]; }
   // ---------------- the brain (CamelAi)
   /** the sensors: HURT_BY, FOOD_TEMPTATIONS (a player within ten blocks holding its food) and NEAREST_ADULT */
-  protected sense() {
-    const M = this.mem, p = this.world.player;
-    M.set('hurt_by', this.recentDamage() ?? undefined);
-    const holds = (id: string | null) => !!id && this.world.inTag(id, this.def.food);
-    M.set('tempting_player', p.alive && !p.spectator && this.distSq(p.x, p.y, p.z) <= 100 && (holds(p.held) || holds(p.offhand)) ? p : undefined);
-    M.set('nearest_visible_adult', this.visible.find((t) => t instanceof Camel && t.def === this.def && !t.baby));
-  }
+  protected sense() { this.senseAnimal(this.def.food); }
   protected think() {
     const M = this.mem, now = this.world.gameTime();
-    // the core: Swim, CamelPanic (the look and walk sinks run after this)
-    if (((this.inWater && this.waterHeight > this.fluidJumpThreshold()) || this.inLava) && this.rnd.float() < 0.8) this.jumpNext = true;
-    this.panicTick(now);
+    // the core: Swim, CamelPanic (not while a mob steers it; it gets up first), the look and walk sinks (after this)
+    this.swimUp(0.8);
+    this.animalPanic(now, 4, !this.mobControlled, () => this.standUpInstantly());
     // the idle activity, in order of priority
-    this.lookAtPlayerSometimes();
+    this.lookAtPlayerSometimes(6, 30, 60);
     this.makeLove(now);
-    if (!this.temptTick()) {
-      this.runOne('follow', [[1, () => this.startTempt()], [1, () => !this.refuseToMove() && this.followAdult()]]);
+    const close = this.baby ? 2.5 : 3.5;
+    if (!this.temptTick(2.5, close)) {
+      this.runOne('follow', [[1, () => this.startTempt(2.5, close)], [1, () => !this.refuseToMove() && this.followAdult(2.5)]]);
     }
     // RandomLookAround: a glance about now and then while it looks at nothing
     if (!M.has('look_target') && !M.has('gaze_cooldown')) {
@@ -217,72 +209,8 @@ export class Camel extends Brained(Horse) {
       ]);
     }
   }
-  /** SetEntityLookTargetSometimes(PLAYER, 6, 30 to 60 ticks) */
-  private lookAtPlayerSometimes() {
-    const M = this.mem, p = this.world.player;
-    if (M.has('look_target') || !this.visible.includes(p) || this.distSq(p.x, p.y, p.z) > 36) return;
-    if (this.lookTicker === 0) { this.lookTicker = uniform(this, 30, 60) - 1; return; }
-    if (--this.lookTicker !== 0) return;
-    this.setLook(trackEntity(p, true));
-  }
-  /** CamelPanic (AnimalPanic at four times its speed): after a blow, away to a random spot for five or six seconds, standing up first */
-  private panicTick(now: number) {
-    const M = this.mem;
-    if (this.panicEnd < 0) {
-      const hb = M.get<string>('hurt_by');
-      if (!((hb && panicking(this)) || M.has('is_panicking')) || this.mobControlled) return;
-      this.standUpInstantly();
-      this.panicEnd = now + uniform(this, 100, 120); M.set('is_panicking', true); this.data.panic = true; M.erase('walk_target'); this.nav.stop();
-    }
-    if (now > this.panicEnd) { this.panicEnd = -1; M.erase('is_panicking'); this.data.panic = false; return; }
-    if (this.nav.isDone()) { const p = landRandomPos(this, 5, 4); if (p) this.setWalk(trackBlock(p[0], p[1], p[2]), 4, 0); }
-  }
-  /** AnimalMakeLove: to a camel in love it sees, and a young one after one to five seconds within three blocks */
-  private makeLove(now: number) {
-    const M = this.mem;
-    if (this.loveEnd < 0) {
-      if (this.inLove <= 0) return;
-      const p = this.visible.find((t): t is Camel => t instanceof Camel && t.def === this.def && t !== this && this.canMate(t) && !t.isPanicking());
-      if (!p) return;
-      this.loveWith = p; M.set('breed_target', p); p.mem.set('breed_target', this);
-      this.walkAndLook(trackEntity(p, true), 1, 2);
-      this.loveEnd = now + 60 + this.rnd.int(50);
-    }
-    const p = this.loveWith;
-    if (!p || !p.alive || !this.canMate(p) || !this.visible.includes(p) || now > this.loveEnd || this.isPanicking()) {
-      M.erase('breed_target'); M.erase('walk_target'); M.erase('look_target'); this.loveEnd = -1; this.loveWith = null; return;
-    }
-    this.walkAndLook(trackEntity(p, true), 1, 2);
-    if (this.distSq(p.x, p.y, p.z) < 9 && now >= this.loveEnd) {
-      spawnChildFromBreeding(this, p);
-      M.erase('breed_target'); p.mem.erase('breed_target');
-    }
-  }
-  private canMate(o: Camel): boolean { return o !== this && !this.husk && !o.husk && this.canParent() && o.canParent(); }
-  /** FollowTemptation (2.5 times its speed, to two and a half or three and a half blocks): true while it follows */
-  private startTempt(): boolean {
-    const M = this.mem;
-    if (!M.has('tempting_player') || M.has('temptation_cooldown') || M.has('breed_target') || M.has('is_panicking')) return false;
-    this.tempting = true; this.data.tempted = true; this.temptTick(); return true;
-  }
-  private temptTick(): boolean {
-    if (!this.tempting) return false;
-    const M = this.mem, p = M.get<Target>('tempting_player');
-    if (!p || M.has('breed_target') || M.has('is_panicking')) {
-      this.tempting = false; this.data.tempted = false; M.set('temptation_cooldown', true, 100); M.erase('walk_target'); M.erase('look_target');
-      return false;
-    }
-    this.setLook(trackEntity(p, true));
-    const close = this.baby ? 2.5 : 3.5;
-    if (this.distSq(p.x, p.y, p.z) < close * close) M.erase('walk_target'); else this.setWalk(trackEntity(p, false), 2.5, 2);
-    return true;
-  }
-  /** BabyFollowAdult (five to sixteen blocks, 2.5 times its speed) */
-  private followAdult(): boolean {
-    const a = this.mem.get<Target>('nearest_visible_adult'); if (!this.baby || !a) return false;
-    const d = this.distSq(a.x, a.y, a.z); if (!(d < 17 * 17 && d >= 25)) return false;
-    this.setWalk(trackEntity(a, false), 2.5, 4); return true;
-  }
+  /** Camel.canMate: another camel, both fit to parent (never a camel husk) */
+  protected canMateWith(o: Mob): boolean { return o instanceof Camel && o !== this && !this.husk && !o.husk && this.canParent() && o.canParent(); }
   /** CamelAi.RandomSitting: after twenty seconds in a pose, on firm ground and nobody steering, it sits down or gets up */
   private randomSitting(): boolean {
     if (this.inWater || this.poseTime() < 400 || this.leash || !this.onGround || this.steered || !this.canChangePose()) return false;

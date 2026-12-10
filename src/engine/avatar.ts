@@ -114,6 +114,7 @@ export class Avatar {
     const armPose = (st: typeof main, hand: number) => !st ? 'empty' : !swinging && st.id === 'crossbow' && chargeLook(st) !== -1 ? 'crossbow_hold'
       : using === hand && kind === 'block' ? 'block' : using === hand && kind === 'bow' ? 'bow' : using === hand && kind === 'crossbow' ? 'crossbow_charge'
       : using === hand && kind === 'spear' ? 'spear' : using === hand && kind === 'spyglass' ? 'spyglass' : using === hand && kind === 'trident' ? 'trident'
+      : using === hand && kind === 'horn' ? 'toot_horn'
       : (stab && g.hand.swingHand === hand) || sv.items.inTag(st.id, 'spears') ? 'spear' : 'item';
     const TWO_HANDED = ['bow', 'crossbow_charge', 'crossbow_hold'];
     // ArmPose.affectsOffhandPose: these leave the other arm as it was
@@ -151,6 +152,10 @@ export class Avatar {
           // HumanoidModel.ArmPose.SPYGLASS: the arm up to the eye, following the head
           arm.xRot = Math.min(Math.max(head.xRot - 1.9198622 - (crouch ? 0.2617994 : 0), -2.4), 3.3);
           arm.yRot = head.yRot + (right ? -0.2617994 : 0.2617994);
+        } else if (pose === 'toot_horn') {
+          // TOOT_HORN: the horn to the mouth, following the head
+          arm.xRot = Math.min(Math.max(head.xRot, -1.2), 1.2) - 1.4835298;
+          arm.yRot = head.yRot + (right ? -Math.PI / 6 : Math.PI / 6);
         } else if (pose === 'crossbow_hold') {
           // AnimationUtils.animateCrossbowHold: the holding arm along the look, the other across to steady it
           const hold = right ? ra : la, other = right ? la : ra;

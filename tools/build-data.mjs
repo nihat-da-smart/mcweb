@@ -106,6 +106,10 @@ const paintingTags = flatTags('tags/painting_variant');
 const bannerPatterns = {};
 for (const n of files('banner_pattern')) { const j = read(path.join(root, 'banner_pattern', n + '.json')); bannerPatterns[n] = { asset: short(j.asset_id ?? n), key: j.translation_key ?? '' }; }
 const bannerPatternTags = flatTags('tags/banner_pattern');
-const out = { itemTags, entityTags, loot, predicates, recipes, transformers, numbers, jukeboxSongs, enchantments, enchantmentTags, damageTags, villagerTrades, tradeSets, tradeTags, trimMaterials, trimPatterns, paintings, paintingTags, bannerPatterns, bannerPatternTags };
+// instruments (goat horns: the sound, how far it carries, how long it sounds, the key of its name) and their tags
+const instruments = {};
+for (const n of files('instrument')) { const j = read(path.join(root, 'instrument', n + '.json')); instruments[n] = { sound: short(typeof j.sound_event === 'string' ? j.sound_event : j.sound_event?.sound_id ?? ''), range: j.range ?? 0, duration: j.use_duration ?? 0, key: j.description?.translate ?? '' }; }
+const instrumentTags = flatTags('tags/instrument');
+const out = { itemTags, entityTags, loot, predicates, recipes, transformers, numbers, jukeboxSongs, enchantments, enchantmentTags, damageTags, villagerTrades, tradeSets, tradeTags, trimMaterials, trimPatterns, paintings, paintingTags, bannerPatterns, bannerPatternTags, instruments, instrumentTags };
 fs.writeFileSync(path.join(pub, 'gamedata.json'), JSON.stringify(out));
 console.log(`gamedata: ${Object.keys(itemTags).length} item tags, ${Object.keys(loot).length} loot tables, ${Object.keys(transformers).length} block transformers, ${Object.keys(predicates).length} predicates, ${Object.keys(recipes).length} recipes, ${(fs.statSync(path.join(pub, 'gamedata.json')).size / 1024).toFixed(0)} KB`);

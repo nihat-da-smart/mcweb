@@ -237,6 +237,9 @@ export abstract class ContainerScreen extends Screen {
    */
   private componentLines(st: ItemStack, out: string[], indent: string) {
     const g = this.game, a = g.uiAssets, tr = a.tr.bind(a);
+    // InstrumentComponent.addToTooltip: the name of what a goat horn plays
+    const ins = st.instrument ?? g.itemData.get(st.id, 'instrument'), insDef = ins ? g.survival.gameData.instruments?.[ins] : undefined;
+    if (insDef) out.push(indent + '\u00a77' + tr(insDef.key));
     // Bees.addToTooltip: how many bees a hive holds
     const bees = st.bees ?? g.itemData.get(st.id, 'bees');
     if (Array.isArray(bees)) out.push(indent + '\u00a77' + tr('container.beehive.bees', bees.length, 3));
@@ -294,6 +297,9 @@ export abstract class ContainerScreen extends Screen {
     // OminousBottleAmplifier.addToTooltip: the Bad Omen it gives
     const omen = g.itemData.get(st.id, 'ominous_bottle_amplifier');
     if (typeof omen === 'number') effectLines([['bad_omen', 120000, st.omen ?? omen]], 1);
+    // JukeboxPlayable.addToTooltip: the song a disc plays
+    const song = g.itemData.get(st.id, 'jukebox_playable'), songDef = song ? g.survival.gameData.jukeboxSongs?.[String(song).replace(/^minecraft:/, '')] : undefined;
+    if (songDef?.name) out.push(indent + '\u00a77' + tr(songDef.name));
     // ArmorTrim.addToTooltip: the pattern and the material, in the material's colour
     const trim = st.trim, td = g.survival.gameData;
     if (trim && indent === '') {

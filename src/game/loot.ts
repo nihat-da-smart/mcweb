@@ -181,6 +181,14 @@ export class Loot {
       case 'explosion_decay': if (c.explosionRadius !== undefined) { let n = 0; for (let i = 0; i < s.count; i++) if (this.rng.nextFloat() <= 1 / c.explosionRadius) n++; s.count = n; } break;
       // CopyComponentsFunction from the block entity: the name given in an anvil, and what a shulker box holds
       case 'set_ominous_bottle_amplifier': { s.omen = Math.max(0, Math.min(4, this.int(f.amplifier))); break; }
+      // SetInstrumentFunction: one of the instruments of a tag (or the one named), at random; the item's own is not kept
+      case 'set_instrument': {
+        const o = String(f.options ?? ''), list = o.startsWith('#') ? this.data.instrumentTags?.[short(o.slice(1))] ?? [] : [short(o)];
+        if (!list.length) break;
+        const ins = list[this.rng.nextInt(list.length)];
+        if (ins === this.items.data.get(s.id, 'instrument')) delete s.instrument; else s.instrument = ins;
+        break;
+      }
       case 'copy_components': {
         if (short(f.source ?? '') !== 'block_entity') break;
         const be = c.be ?? this.blockEntityAt?.(c.x, c.y, c.z); if (!be) break;

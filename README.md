@@ -229,6 +229,13 @@ Ported from the game code and data, checked with small test worlds and by eye:
   dry out on land, where they flop about. They grab items they find in the water, toss them and swim after them,
   swim along with you while you swim and give you dolphin's grace, and once fed raw fish they sparkle and lead the
   way to the nearest shipwreck or ocean ruin. Hurt one and the pod fights back; they keep away from guardians
+- goats on the snowy slopes and peaks: now and then one leaps up to five blocks out and up onto a ledge it cannot
+  walk to, and every so often one lines up on something it sees (you, another mob, never a goat), lowers its head
+  and charges. What it hits is thrown far; a goat that charges into stone, packed ice, logs or some ores loses a
+  horn instead, which drops as a goat horn. Wheat makes them follow you and breed, a bucket milks them, they take ten
+  blocks less fall damage, and one in fifty is a screaming goat that is louder and charges far more often
+- goat horns: from goats and pillager outposts, eight of them in the creative inventory. Using one raises it to
+  your mouth and plays its call, heard 256 blocks away; then it rests for seven seconds. Music discs name their song
 - mobs ride mobs: one spider in a hundred comes with a skeleton on its back, a young zombie may ride a chicken
   (chicken jockeys go when you are far away), and the rider steers: its walk, its strafing and its charge move
   the mount. Riders reach from around their mount, are saved with it and stay on it after loading. Zombies,
@@ -601,7 +608,7 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 
 ## Not there yet
 
-- the other mobs: axolotls, goats, pandas, frogs and the rest of the animals, the illusioner.
+- the other mobs: axolotls, pandas, frogs and the rest of the animals, the illusioner.
   Where the game would spawn one of those, nothing appears
 - woodland mansions. Strider jockeys and baby piglins on hoglins
 - crafters, sculk sensors, command block and spawner minecarts, the experimental minecart

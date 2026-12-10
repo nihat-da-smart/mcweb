@@ -6,7 +6,7 @@
 // Nether.
 import { Mob, type MobDef, type MobWorld, type HurtSource, type Target } from './entity';
 import { PT, type Path } from './path';
-import { landRandomPos, landPosAway, landPosAwayRange, defaultRandomPosTowards, BreedGoal } from './goals';
+import { landRandomPos, landPosAway, landPosAwayRange, defaultRandomPosTowards, BreedGoal, panicking, spawnChildFromBreeding } from './goals';
 import { clipBox, clipLine } from './physics';
 import { attributeValue } from '../../shared/itemdata';
 import type { GroundItem } from './villager';
@@ -257,6 +257,86 @@ abstract class BrainMob extends Base {
     if (this.lookSometimesIn > 0) { this.lookSometimesIn--; return; }
     this.lookSometimesIn = uniform(this, lo, hi);
     this.setLook(trackEntity(t, true));
+  }
+  // ---------------- the animal behaviours the brains of animals share
+  private panicEnd = -1; private loveEnd = -1; private loveWith: Mob | null = null; private tempting = false; private lookTicker = 0;
+  /** HurtBySensor, TemptingSensor (FOOD_TEMPTATIONS: a player within ten blocks holding the food) and AdultSensor (NEAREST_VISIBLE_ADULT) */
+  protected senseAnimal(food: string) {
+    const M = this.mem, p = this.world.player;
+    M.set('hurt_by', this.recentDamage() ?? undefined);
+    const holds = (id: string | null) => !!id && this.world.inTag(id, food);
+    M.set('tempting_player', p.alive && !p.spectator && this.distSq(p.x, p.y, p.z) <= 100 && (holds(p.held) || holds(p.offhand)) ? p : undefined);
+    M.set('nearest_visible_adult', this.visible.find((t) => isMob(t) && t.def === this.def && !t.baby));
+  }
+  /** Swim: in water deeper than it can wade (or in lava), a jump now and then keeps it afloat */
+  protected swimUp(chance: number) { if (((this.inWater && this.waterHeight > this.fluidJumpThreshold()) || this.inLava) && this.rnd.float() < chance) this.jumpNext = true; }
+  /** AnimalPanic: after a blow that panics it (or while it panics), away to a random spot nearby, for five or six seconds */
+  protected animalPanic(now: number, speed: number, may = true, onStart?: () => void) {
+    const M = this.mem;
+    if (this.panicEnd < 0) {
+      if (!((M.has('hurt_by') && panicking(this)) || M.has('is_panicking')) || !may) return;
+      onStart?.();
+      this.panicEnd = now + uniform(this, 100, 120); M.set('is_panicking', true); this.data.panic = true; M.erase('walk_target'); this.nav.stop();
+    }
+    if (now > this.panicEnd) { this.panicEnd = -1; M.erase('is_panicking'); this.data.panic = false; return; }
+    if (this.nav.isDone()) { const p = landRandomPos(this, 5, 4); if (p) this.setWalk(trackBlock(p[0], p[1], p[2]), speed, 0); }
+  }
+  /** Animal.canMate: another of its kind, both in love (some kinds ask more) */
+  protected canMateWith(o: Mob): boolean { return o !== this && o.def === this.def && this.inLove > 0 && o.inLove > 0; }
+  /** AnimalMakeLove: to a partner it sees, and a young one after three to five and a half seconds within three blocks */
+  protected makeLove(now: number, speed = 1, close = 2) {
+    const M = this.mem;
+    if (this.loveEnd < 0) {
+      if (this.inLove <= 0) return;
+      const p = this.visible.find((t): t is Mob => isMob(t) && this.canMateWith(t) && !t.isPanicking());
+      if (!p) return;
+      this.loveWith = p; M.set('breed_target', p); (p as unknown as { mem?: Memories }).mem?.set('breed_target', this);
+      this.walkAndLook(trackEntity(p, true), speed, close);
+      this.loveEnd = now + 60 + this.rnd.int(50);
+    }
+    const p = this.loveWith;
+    if (!p || !p.alive || !this.canMateWith(p) || !this.visible.includes(p) || now > this.loveEnd || this.isPanicking()) {
+      M.erase('breed_target'); M.erase('walk_target'); M.erase('look_target'); this.loveEnd = -1; this.loveWith = null; return;
+    }
+    this.walkAndLook(trackEntity(p, true), speed, close);
+    if (this.distSq(p.x, p.y, p.z) < 9 && now >= this.loveEnd) {
+      this.bredWith(p);
+      M.erase('breed_target'); (p as unknown as { mem?: Memories }).mem?.erase('breed_target');
+    }
+  }
+  /** Animal.spawnChildFromBreeding (a frog lays spawn instead) */
+  protected bredWith(p: Mob) { spawnChildFromBreeding(this, p); }
+  /** FollowTemptation: starts while a player tempts it and it is not cooling down, breeding or panicking */
+  protected startTempt(speed: number, close: number): boolean {
+    const M = this.mem;
+    if (!M.has('tempting_player') || M.has('temptation_cooldown') || M.has('breed_target') || M.has('is_panicking')) return false;
+    this.tempting = true; this.data.tempted = true; this.temptTick(speed, close); return true;
+  }
+  /** FollowTemptation.tick: after the player to so close, looking at them; true while it follows */
+  protected temptTick(speed: number, close: number): boolean {
+    if (!this.tempting) return false;
+    const M = this.mem, p = M.get<Target>('tempting_player');
+    if (!p || M.has('breed_target') || M.has('is_panicking')) {
+      this.tempting = false; this.data.tempted = false; M.set('temptation_cooldown', true, 100); M.erase('walk_target'); M.erase('look_target');
+      return false;
+    }
+    this.setLook(trackEntity(p, true));
+    if (this.distSq(p.x, p.y, p.z) < close * close) M.erase('walk_target'); else this.setWalk(trackEntity(p, false), speed, 2);
+    return true;
+  }
+  /** BabyFollowAdult (from five to sixteen blocks off) */
+  protected followAdult(speed: number, min = 5, max = 16): boolean {
+    const a = this.mem.get<Target>('nearest_visible_adult'); if (!this.baby || !a || this.mem.has('walk_target')) return false;
+    const d = this.distSq(a.x, a.y, a.z); if (!(d < (max + 1) * (max + 1) && d >= min * min)) return false;
+    this.setLook(trackEntity(a, true)); this.setWalk(trackEntity(a, false), speed, min - 1); return true;
+  }
+  /** SetEntityLookTargetSometimes(PLAYER): now and then at a player it sees within so many blocks */
+  protected lookAtPlayerSometimes(dist: number, lo: number, hi: number) {
+    const M = this.mem, p = this.world.player;
+    if (M.has('look_target') || !this.visible.includes(p) || this.distSq(p.x, p.y, p.z) > dist * dist) return;
+    if (this.lookTicker === 0) { this.lookTicker = uniform(this, lo, hi) - 1; return; }
+    if (--this.lookTicker !== 0) return;
+    this.setLook(trackEntity(p, true));
   }
   /** the nearest block of a block tag within eight blocks sideways and four up and down, by Manhattan distance */
   protected findBlock(tag: string, lit = false): number[] | undefined {

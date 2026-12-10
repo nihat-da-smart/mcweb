@@ -110,6 +110,21 @@ export function fox(root: ModelPart, c: AnimCtx) {
   if (!d.sleeping && !d.faceplanted && !d.crouching) { head.xRot = c.headPitch * RAD; head.yRot = c.headYaw * RAD; }
   if (d.sleeping) { head.xRot = 0; head.yRot = (-Math.PI * 2) / 3; head.zRot = Math.cos(c.age * 0.027) / 22; }
 }
+/**
+ * GoatModel.setupAnim (a QuadrupedModel) and BabyGoatModel: the walk, the horns it still has, and the head lowered for a
+ * ram (a kid otherwise holds its head tipped down a little)
+ */
+export function goat(root: ModelPart, c: AnimCtx) {
+  const k = (n: string) => kid(root, n), head = k('head'), rh = k('right_hind_leg'), lh = k('left_hind_leg'), rf = k('right_front_leg'), lf = k('left_front_leg');
+  if (!head || !rh || !lh || !rf || !lf) return;
+  const g = c.m as any, sw = (o: number) => Math.cos(c.pos * 0.6662 + o) * 1.4 * c.speed;
+  head.xRot = c.headPitch * RAD; head.yRot = c.headYaw * RAD;
+  rh.xRot = sw(0); lh.xRot = sw(Math.PI); rf.xRot = sw(Math.PI); lf.xRot = sw(0);
+  const left = head.children.get('left_horn'), right = head.children.get('right_horn');
+  if (left) left.visible = g.hasLeftHorn; if (right) right.visible = g.hasRightHorn;
+  const ram = g.rammingXHeadRot();
+  if (ram !== 0) head.xRot = ram; else if (c.m.baby) head.xRot = Math.PI / 8;
+}
 /** PolarBearModel.setupAnim (a QuadrupedModel): the walk, and rearing up on the hind legs */
 export function polar_bear(root: ModelPart, c: AnimCtx) {
   const k = (n: string) => kid(root, n), head = k('head'), body = k('body'), rh = k('right_hind_leg'), lh = k('left_hind_leg'), rf = k('right_front_leg'), lf = k('left_front_leg');

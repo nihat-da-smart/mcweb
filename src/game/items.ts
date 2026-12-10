@@ -21,6 +21,8 @@ export interface ItemStack { id: string; count: number; /** the damage component
   intangible?: boolean;
   /** trim: the armour trim of a piece of armour (trim material and trim pattern ids) */
   trim?: { material: string; pattern: string };
+  /** instrument: what a goat horn plays (its default is the item's own) */
+  instrument?: string;
   /** painting/variant: the picture a painting item puts up */
   variant?: string;
   /** banner_patterns: the layers on a banner or a shield (pattern id and dye colour), base_color: a shield's banner colour */
@@ -53,6 +55,8 @@ export interface GameData {
   bannerPatterns?: Record<string, { asset: string; key: string }>; bannerPatternTags?: Record<string, string[]>;
   /** damage type tags (is_lightning...) */
   damageTags?: Record<string, string[]>;
+  /** instruments (goat horns): the sound, how far it carries, how long it sounds, the key of its name; and the instrument tags */
+  instruments?: Record<string, { sound: string; range: number; duration: number; key: string }>; instrumentTags?: Record<string, string[]>;
 }
 
 export class Items {
@@ -67,6 +71,7 @@ export class Items {
     && a.trim?.material === b.trim?.material && a.trim?.pattern === b.trim?.pattern && a.variant === b.variant && JSON.stringify(a.container ?? null) === JSON.stringify(b.container ?? null)
     && JSON.stringify(a.patterns ?? null) === JSON.stringify(b.patterns ?? null) && a.baseColor === b.baseColor && a.itemName === b.itemName && a.rarity === b.rarity
     && JSON.stringify(a.hidden ?? null) === JSON.stringify(b.hidden ?? null) && a.omen === b.omen
+    && (a.instrument ?? this.data.get(a.id, 'instrument')) === (b.instrument ?? this.data.get(b.id, 'instrument'))
     && JSON.stringify(a.bees ?? this.data.get(a.id, 'bees') ?? null) === JSON.stringify(b.bees ?? this.data.get(b.id, 'bees') ?? null)
     && JSON.stringify(a.blockState ?? this.data.get(a.id, 'block_state') ?? null) === JSON.stringify(b.blockState ?? this.data.get(b.id, 'block_state') ?? null); }
   copy(s: ItemStack, count = s.count): ItemStack { const c: ItemStack = { id: s.id, count }; if (s.damage) c.damage = s.damage; if (s.potion) c.potion = s.potion; if (s.mob) c.mob = { ...s.mob }; if (s.ench) c.ench = { ...s.ench }; if (s.stored) c.stored = { ...s.stored }; if (s.repairCost) c.repairCost = s.repairCost; if (s.name !== undefined) c.name = s.name; if (s.color !== undefined) c.color = s.color; if (s.variant) c.variant = s.variant;
@@ -74,7 +79,7 @@ export class Items {
     if (s.trim) c.trim = { ...s.trim };
     if (s.container) c.container = s.container.map((x) => (x ? this.copy(x) : null));
     if (s.patterns) c.patterns = s.patterns.map((l) => ({ ...l })); if (s.baseColor) c.baseColor = s.baseColor; if (s.itemName) c.itemName = s.itemName; if (s.rarity) c.rarity = s.rarity;
-    if (s.hidden) c.hidden = s.hidden.slice(); if (s.omen !== undefined) c.omen = s.omen;
+    if (s.hidden) c.hidden = s.hidden.slice(); if (s.omen !== undefined) c.omen = s.omen; if (s.instrument) c.instrument = s.instrument;
     if (s.bees) c.bees = JSON.parse(JSON.stringify(s.bees)); if (s.blockState) c.blockState = { ...s.blockState };
     return c; }
   inTag(id: string, tag: string): boolean {

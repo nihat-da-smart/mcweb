@@ -138,6 +138,8 @@ export interface MobWorld extends PathLevel {
   breakProgress?(id: number, x: number, y: number, z: number, stage: number): void;
   /** LivingEntity.knockback on the player */
   knockPlayer?(power: number, xd: number, zd: number): void;
+  /** LivingEntity.applyItemBlocking for the player: how much of a blow from a mob the item held up takes */
+  playerBlocks?(type: string, damage: number, src: HurtSource): number;
   /** LivingEntity.addEffect on a target (the player or a mob) */
   giveEffect(t: Target, e: Effect): void;
   /** the player has an effect; the player's health */
@@ -229,6 +231,8 @@ export interface MobDef {
   immuneTo?: string[];
   /** Animal.getWalkTargetValue: the block it likes best to stand on (grass when unset; mycelium for mooshrooms) */
   homeBlock?: string;
+  /** Animal.playEatingSound for the kinds that make one when fed (pigs, foxes, cats) */
+  eatSound?(mob: Mob): string;
   /** Animal.canMate: whether two in love may pair (tame wolves only) */
   canMate?(a: Mob, b: Mob): boolean;
   /** Animal.getBreedOffspring: what a young one takes from its parents (and the place it is born) */
@@ -663,9 +667,11 @@ export class Mob implements PathMob, Target {
     this.def.onFall?.(this, dist);
     // the fall_damage_immune entity tag (cats, ocelots, chickens, parrots...)
     if (this.def.fallImmune || this.def.tags?.has('fall_damage_immune')) return;
-    const dmg = Math.floor(dist + 1.0e-6 - 3);
+    const dmg = this.fallDamage(dist);
     if (dmg > 0) { this.playSound(dmg > 4 ? 'entity.generic.big_fall' : 'entity.generic.small_fall', 1, 1); this.hurt('fall', dmg); }
   }
+  /** LivingEntity.calculateFallDamage: a point for every block past the third */
+  protected fallDamage(dist: number): number { return Math.floor(dist + 1.0e-6 - 3); }
   moveRelative(speed: number, sx: number, sy: number, sz: number) {
     const l = sx * sx + sy * sy + sz * sz; if (l < 1.0e-7) return;
     if (l > 1) { const n = Math.sqrt(l); sx /= n; sy /= n; sz /= n; }
@@ -706,10 +712,14 @@ export class Mob implements PathMob, Target {
       else if (w.isLoaded(Math.floor(this.x), Math.floor(this.z))) { const slow = this.vy <= 0 && this.effects.has('slow_falling'); my -= slow ? Math.min(G, 0.01) : G; if (slow) this.fallDistance = 0; }
       else my = this.y > w.minY ? -0.1 : 0;
       const fr = f(bf * f(0.91));
-      // (a mob that moves the same way in every direction through the air slows down as much upwards: omnidirectionalAirMover)
-      this.vx *= fr; this.vy = my * (this.omniAir() ? f(0.91) : f(0.98)); this.vz *= fr;
+      // (a mob that moves the same way in every direction through the air slows down as much upwards: omnidirectionalAirMover;
+      // one that discards friction, a goat on a leap, keeps its speed)
+      if (this.discardFriction) this.vy = my;
+      else { this.vx *= fr; this.vy = my * (this.omniAir() ? f(0.91) : f(0.98)); this.vz *= fr; }
     }
   }
+  /** LivingEntity.discardFriction: no slowing down through the air or on the ground */
+  discardFriction = false;
   /** LivingEntity.getFlyingSpeed */
   protected flyingSpeed(): number { return f(0.02); }
   /** Entity.omnidirectionalAirMover (parrots) */
@@ -746,7 +756,8 @@ export class Mob implements PathMob, Target {
     } else { this.lastHurt = amount; this.invulnerableTime = 20; this.actuallyHurt(type, amount, src); this.hurtDuration = 10; this.hurtTime = 10; }
     // resolveMobResponsibleForDamage and resolvePlayerResponsibleForDamage
     const by = src?.by;
-    if (by && by !== this) { this.lastHurtByMob = by; this.lastHurtByMobStamp = this.tickCount; if (by.isPlayer) this.hurtByPlayerStamp = this.tickCount; }
+    // (the damage types of the no_anger tag, a goat's ram, make nobody the attacker to take revenge on)
+    if (by && by !== this && type !== 'mob_attack_no_aggro') { this.lastHurtByMob = by; this.lastHurtByMobStamp = this.tickCount; if (by.isPlayer) this.hurtByPlayerStamp = this.tickCount; }
     if (took) {
       // handleDamageEvent: the limbs flail
       this.walkSpeed = 1.5;
@@ -1160,9 +1171,11 @@ export class Mob implements PathMob, Target {
   interact(item: string | null): boolean {
     if (this.def.interact?.(this, item)) return true;
     if (!item || !this.world.inTag(item, this.def.food)) return false;
-    if (this.age === 0 && this.canFallInLove()) { this.inLove = 600; this.playSound('entity.generic.eat', 1, 1); for (let i = 0; i < 7; i++) this.world.particle('heart', this.x + (Math.random() * 2 - 1) * this.width, this.y + Math.random() * this.height + 0.5, this.z + (Math.random() * 2 - 1) * this.width, this.rnd.gaussian() * 0.02, this.rnd.gaussian() * 0.02, this.rnd.gaussian() * 0.02); return true; }
-    if (this.age < 0) { const secs = Math.trunc((-this.age / 20) * 0.1); this.age = Math.min(0, this.age + secs * 20); if (this.age === 0) this.ageBoundaryReached(); this.playSound('entity.generic.eat', 1, 1); return true; }
+    if (this.age === 0 && this.canFallInLove()) { this.inLove = 600; this.playEatingSound(); for (let i = 0; i < 7; i++) this.world.particle('heart', this.x + (Math.random() * 2 - 1) * this.width, this.y + Math.random() * this.height + 0.5, this.z + (Math.random() * 2 - 1) * this.width, this.rnd.gaussian() * 0.02, this.rnd.gaussian() * 0.02, this.rnd.gaussian() * 0.02); return true; }
+    if (this.age < 0) { const secs = Math.trunc((-this.age / 20) * 0.1); this.age = Math.min(0, this.age + secs * 20); if (this.age === 0) this.ageBoundaryReached(); this.playEatingSound(); return true; }
     return false;
   }
+  /** Animal.playEatingSound: most animals eat without a sound */
+  protected playEatingSound() { const s = this.def.eatSound?.(this); if (s) this.playSound(s, 1, 1); }
   save(): any { return { t: this.def.type, p: [this.x, this.y, this.z], r: this.yRot, h: this.health, a: this.age, d: this.data, i: this.hand ?? undefined, f: this.fireTicks > 0 ? this.fireTicks : undefined, e: this.effects.list.size ? this.effects.save() : undefined }; }
 }

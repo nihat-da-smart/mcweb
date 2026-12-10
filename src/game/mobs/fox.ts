@@ -148,7 +148,7 @@ class FoxPanicGoal extends PanicGoal {
 }
 export function fox(biomeHas: (biome: string, tag: string) => boolean): MobDef {
   return {
-    type: 'fox', width: 0.6, height: 0.7, eye: 0.4, babyWidth: 0.36, babyHeight: 0.42, babyEye: 0.24, maxHealth: 10, speed: 0.3, attackDamage: 2, followRange: 32, shadow: 0.4, food: 'fox_food',
+    type: 'fox', width: 0.6, height: 0.7, eye: 0.4, babyWidth: 0.36, babyHeight: 0.42, babyEye: 0.24, maxHealth: 10, speed: 0.3, attackDamage: 2, followRange: 32, shadow: 0.4, food: 'fox_food', eatSound: () => 'entity.fox.eat',
     sounds: { ambient: 'entity.fox.ambient', hurt: 'entity.fox.hurt', death: 'entity.fox.death', step: '' },
     create: (w, d) => new Fox(w, d),
     // Fox.checkFoxSpawnRules: on the ground of foxes and bright enough

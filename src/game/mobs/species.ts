@@ -15,6 +15,7 @@ import { rabbit } from './rabbit';
 import { wolf } from './wolf';
 import { equines } from './equine';
 import { camels } from './camel';
+import { goat } from './goat';
 import { dolphin } from './dolphin';
 import { felines } from './feline';
 import { parrot } from './parrot';
@@ -87,7 +88,7 @@ export interface SpeciesHooks {
 }
 export function species(h: SpeciesHooks): Record<string, MobDef> {
   const base = baseSpecies(h);
-  const all: Record<string, MobDef> = { ...base, ...villagers(), ...golems(), ...monsters(base), enderman: enderman(h.enderman), slime: slime(h.slime), bat: bat(), silverfish: silverfish(h.silverfish), phantom: phantom(), ender_dragon: enderDragon(), shulker: shulker(h.shulker), witch: witch(), wither: wither(), ...aquatic(), dolphin: dolphin(), ...equines(), ...camels(), ...felines(), rabbit: rabbit(), wolf: wolf(h.biomeHas), polar_bear: polarBear(), fox: fox(h.biomeHas), parrot: parrot() };
+  const all: Record<string, MobDef> = { ...base, ...villagers(), ...golems(), ...monsters(base), enderman: enderman(h.enderman), slime: slime(h.slime), bat: bat(), silverfish: silverfish(h.silverfish), phantom: phantom(), ender_dragon: enderDragon(), shulker: shulker(h.shulker), witch: witch(), wither: wither(), ...aquatic(), dolphin: dolphin(), ...equines(), ...camels(), goat: goat(), ...felines(), rabbit: rabbit(), wolf: wolf(h.biomeHas), polar_bear: polarBear(), fox: fox(h.biomeHas), parrot: parrot() };
   Object.assign(all, traders());
   Object.assign(all, netherMobs(base, all.slime, h.nether));
   Object.assign(all, piglinMobs(h.piglins));
@@ -110,7 +111,7 @@ export function species(h: SpeciesHooks): Record<string, MobDef> {
 function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
   return {
     pig: {
-      type: 'pig', shadow: 0.7, width: 0.9, height: 0.9, eye: 0.9 * 0.85, babyWidth: 0.45, babyHeight: 0.45, babyEye: 0.45 * 0.85, maxHealth: 10, speed: 0.25, sounds: sounds('pig'), food: 'pig_food',
+      type: 'pig', shadow: 0.7, width: 0.9, height: 0.9, eye: 0.9 * 0.85, babyWidth: 0.45, babyHeight: 0.45, babyEye: 0.45 * 0.85, maxHealth: 10, speed: 0.25, sounds: sounds('pig'), food: 'pig_food', eatSound: (m) => (m.baby ? 'entity.baby_pig.eat' : 'entity.pig.eat'),
       create: (w, d) => new Pig(w, d),
       goals: (m) => {
         m.goals.add(0, new FloatGoal(m)); m.goals.add(1, new PanicGoal(m, 1.25)); m.goals.add(3, new BreedGoal(m, 1.0));

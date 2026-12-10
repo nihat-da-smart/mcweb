@@ -241,7 +241,7 @@ export function felines(): Record<string, MobDef> {
   });
   return {
     cat: {
-      ...base('cat'), food: 'cat_food', ambientInterval: 120,
+      ...base('cat'), food: 'cat_food', ambientInterval: 120, eatSound: (m) => (m as Cat).sound('eat'),
       create: (w, d) => new Cat(w, d),
       // Cat.finalizeSpawn: the coat the place gives it (VariantUtils.selectVariantToSpawn), a classic or a royal voice
       finalize: (m) => {

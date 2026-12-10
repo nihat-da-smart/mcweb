@@ -90,14 +90,14 @@ export class GroundNavigation {
     return c;
   }
   /** PathNavigation.createPath for one block position */
-  createPath(x: number, y: number, z: number, reachRange: number): Path | null {
+  /** `maxLen`: PathNavigation.createPath with a path length (a goat's leap checks whether eight blocks of walking get there) */
+  createPath(x: number, y: number, z: number, reachRange: number, maxLen = Math.max(this.followRange, 16)): Path | null {
     const m = this.mob, w = m.world;
     x = Math.floor(x); y = Math.floor(y); z = Math.floor(z);
     if (!w.isLoaded(x, z)) return null;
     if (!this.water && !this.flying) y = this.surfacePos(x, y, z);
     if (m.y < w.minY || !this.canUpdatePath()) return null;
     if (this.path && !this.path.isDone() && this.targetPos && this.targetPos[0] === x && this.targetPos[1] === y && this.targetPos[2] === z) return this.path;
-    const maxLen = Math.max(this.followRange, 16);
     const path = this.finder.findPath(w, m, x, y, z, maxLen, reachRange, this.visitedMult);
     if (path) { this.targetPos = path.target; this.reachRange = reachRange; this.resetTimeout(); }
     return path;

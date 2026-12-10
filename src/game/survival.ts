@@ -25,7 +25,7 @@ const DAMAGE: Record<string, { sound: string; exhaustion: number; bypassInvulner
   fall: { sound: 'entity.player.hurt', exhaustion: 0 }, drown: { sound: 'entity.player.hurt_drown', exhaustion: 0 }, lava: { sound: 'entity.player.hurt_on_fire', exhaustion: 0.1 },
   in_fire: { sound: 'entity.player.hurt_on_fire', exhaustion: 0.1 }, on_fire: { sound: 'entity.player.hurt_on_fire', exhaustion: 0 }, hot_floor: { sound: 'entity.player.hurt_on_fire', exhaustion: 0.1 },
   cactus: { sound: 'entity.player.hurt', exhaustion: 0.1 }, sweet_berry_bush: { sound: 'entity.player.hurt_sweet_berry_bush', exhaustion: 0.1 }, starve: { sound: 'entity.player.hurt', exhaustion: 0 },
-  mob: { sound: 'entity.player.hurt', exhaustion: 0.1 }, explosion: { sound: 'entity.player.hurt', exhaustion: 0.1 }, player_explosion: { sound: 'entity.player.hurt', exhaustion: 0.1 },
+  mob: { sound: 'entity.player.hurt', exhaustion: 0.1 }, mob_attack_no_aggro: { sound: 'entity.player.hurt', exhaustion: 0.1 }, explosion: { sound: 'entity.player.hurt', exhaustion: 0.1 }, player_explosion: { sound: 'entity.player.hurt', exhaustion: 0.1 },
   arrow: { sound: 'entity.player.hurt', exhaustion: 0.1 }, spit: { sound: 'entity.player.hurt', exhaustion: 0.1 }, trident: { sound: 'entity.player.hurt', exhaustion: 0.1 }, mace_smash: { sound: 'entity.player.hurt', exhaustion: 0.1 }, wind_charge: { sound: 'entity.player.hurt', exhaustion: 0.1 }, wither_skull: { sound: 'entity.player.hurt', exhaustion: 0.1 },
   in_wall: { sound: 'entity.player.hurt', exhaustion: 0 }, out_of_world: { sound: 'entity.player.hurt', exhaustion: 0 }, generic: { sound: 'entity.player.hurt', exhaustion: 0 },
   falling_anvil: { sound: 'entity.player.hurt', exhaustion: 0.1 }, falling_block: { sound: 'entity.player.hurt', exhaustion: 0.1 },
@@ -36,7 +36,7 @@ const DAMAGE: Record<string, { sound: string; exhaustion: number; bypassInvulner
 /** the inventory slot of every equipment slot */
 const EQUIPMENT: Record<string, number> = { feet: 36, legs: 37, chest: 38, head: 39, offhand: 40 };
 /** ItemUseAnimation of the item in use */
-export type UseKind = '' | 'eat' | 'bow' | 'block' | 'crossbow' | 'spear' | 'spyglass' | 'trident';
+export type UseKind = '' | 'eat' | 'bow' | 'block' | 'crossbow' | 'spear' | 'spyglass' | 'trident' | 'horn';
 /** CrossbowItem.DEFAULT_SOUNDS: the charging sounds when no enchantment has its own */
 const XBOW_SOUNDS: { start?: string; mid?: string; end?: string } = { start: 'item.crossbow.loading_start', mid: 'item.crossbow.loading_middle', end: 'item.crossbow.loading_end' };
 const noNs = (id: string) => id.replace(/^minecraft:/, '');
@@ -44,7 +44,7 @@ const noNs = (id: string) => id.replace(/^minecraft:/, '');
 const DEATH: Record<string, string> = {
   falling_anvil: 'death.attack.anvil', falling_block: 'death.attack.fallingBlock', thrown: 'death.attack.thrown', ender_pearl: 'death.attack.fall',
   fall: 'death.attack.fall', drown: 'death.attack.drown', lava: 'death.attack.lava', in_fire: 'death.attack.inFire', on_fire: 'death.attack.onFire', hot_floor: 'death.attack.hotFloor',
-  freeze: 'death.attack.freeze', mob: 'death.attack.mob', fireball: 'death.attack.fireball', fireworks: 'death.attack.fireworks', explosion: 'death.attack.explosion', player_explosion: 'death.attack.explosion.player', arrow: 'death.attack.arrow', trident: 'death.attack.trident', mace_smash: 'death.attack.mace_smash', wind_charge: 'death.attack.mob', wither_skull: 'death.attack.witherSkull', wither: 'death.attack.wither', magic: 'death.attack.magic', indirect_magic: 'death.attack.indirectMagic', lightning_bolt: 'death.attack.lightningBolt', fly_into_wall: 'death.attack.flyIntoWall', mob_projectile: 'death.attack.mob', spit: 'death.attack.mob', cactus: 'death.attack.cactus', sweet_berry_bush: 'death.attack.sweetBerryBush', starve: 'death.attack.starve', in_wall: 'death.attack.inWall', out_of_world: 'death.attack.outOfWorld', generic: 'death.attack.generic', generic_kill: 'death.attack.genericKill',
+  freeze: 'death.attack.freeze', mob: 'death.attack.mob', mob_attack_no_aggro: 'death.attack.mob', fireball: 'death.attack.fireball', fireworks: 'death.attack.fireworks', explosion: 'death.attack.explosion', player_explosion: 'death.attack.explosion.player', arrow: 'death.attack.arrow', trident: 'death.attack.trident', mace_smash: 'death.attack.mace_smash', wind_charge: 'death.attack.mob', wither_skull: 'death.attack.witherSkull', wither: 'death.attack.wither', magic: 'death.attack.magic', indirect_magic: 'death.attack.indirectMagic', lightning_bolt: 'death.attack.lightningBolt', fly_into_wall: 'death.attack.flyIntoWall', mob_projectile: 'death.attack.mob', spit: 'death.attack.mob', cactus: 'death.attack.cactus', sweet_berry_bush: 'death.attack.sweetBerryBush', starve: 'death.attack.starve', in_wall: 'death.attack.inWall', out_of_world: 'death.attack.outOfWorld', generic: 'death.attack.generic', generic_kill: 'death.attack.genericKill',
 };
 
 let selfRef: Survival | null = null;
@@ -363,6 +363,7 @@ export class Survival {
     return this.ticksUsing >= Math.round((ba.block_delay_seconds ?? 0) * 20) ? this.useItem : null;
   }
   /** LivingEntity.applyItemBlocking: how much of a blow the item held up takes (BlocksAttacks.resolveBlockedDamage) */
+  applyItemBlocking(type: string, damage: number, src: HurtSource | null): number { return damage > 0 ? this.applyBlocking(type, damage, src) : 0; }
   private applyBlocking(type: string, damage: number, src: HurtSource | null): number {
     const st = this.blockingItem(); if (!st) return 0;
     const g = this.game, p = g.player, ba = g.itemData.get(st.id, 'blocks_attacks'), DEG = Math.PI / 180;
@@ -385,7 +386,7 @@ export class Survival {
     if (itemDamage > 0) this.damageSlot(this.useHand === 1 ? 40 : this.inv.selected, itemDamage);
     // blockUsingItem: a mob that struck the item itself
     const by = src?.by;
-    if (blocked > 0 && !IS_PROJECTILE.has(type) && by && !by.isPlayer && type === 'mob') {
+    if (blocked > 0 && !IS_PROJECTILE.has(type) && by && !by.isPlayer && (type === 'mob' || type === 'mob_attack_no_aggro')) {
       // LivingEntity.blockedByItem: what gets through a partial block tugs at the defender (a ravager is stunned or shoves instead)
       const own = (by as { blockedByItem?(): void }).blockedByItem;
       if (own) own.call(by); else if (!(blocked >= damage)) this.knockback(0.5, p.x - by.x, p.z - by.z);
@@ -429,7 +430,7 @@ export class Survival {
     // LivingEntity.hurtServer: a blow from above (a falling anvil or block) wears the helmet, which takes a quarter of it
     if (this.ench.damageIs(type, 'damages_helmet') && this.inv.items[39]) { this.hurtEquipment([39], amount); amount *= 0.75; }
     // LivingEntity.setLastHurtByMob: whoever is behind the blow
-    if (src?.by && !src.by.isPlayer) { this.lastHurtBy = src.by; this.lastHurtByStamp = g.gameTime; }
+    if (src?.by && !src.by.isPlayer && type !== 'mob_attack_no_aggro') { this.lastHurtBy = src.by; this.lastHurtByStamp = g.gameTime; }
     let full = true;
     if (this.invulnerableTime > 10) {
       if (amount <= this.lastHurt) return false;
@@ -538,7 +539,7 @@ export class Survival {
     this.dead = true; this.deathTime = 0; this.stopDestroy(); this.stopUse(); this.timeSinceRest = 0; g.mobs?.releaseShoulders?.();
     // DamageSource.getLocalizedDeathMessage: the victim, and whoever is behind the damage
     const by = src?.by, killer = by ? (by.isPlayer ? 'Player' : ((by as Mob).data?.customName as string | undefined) ?? g.uiAssets.tr('entity.minecraft.' + (by as Mob).def.type)) : '';
-    this.deathMessage = (type === 'mob' || type === 'arrow') && !killer ? g.uiAssets.tr('death.attack.generic', 'Player') : g.uiAssets.tr(DEATH[type] ?? DEATH.generic, 'Player', killer);
+    this.deathMessage = (type === 'mob' || type === 'mob_attack_no_aggro' || type === 'arrow') && !killer ? g.uiAssets.tr('death.attack.generic', 'Player') : g.uiAssets.tr(DEATH[type] ?? DEATH.generic, 'Player', killer);
     g.sounds.play('entity.player.death', 1, (Math.random() - Math.random()) * 0.2 + 1.0, [p.x, p.y, p.z]);
     // LivingEntity.createWitherRose: killed by a wither, a wither rose
     if ((by as Mob | null | undefined)?.def?.type === 'wither') g.mobs.witherRose(p.x, p.y, p.z);
@@ -1035,6 +1036,17 @@ export class Survival {
     if (s.id === 'trident') {
       if (this.nextDamageWillBreak(s) || (this.riptide(s) > 0 && !this.inWaterOrRain())) return 0;
       this.beginUse(s, 72000, 'trident'); return 2;
+    }
+    // InstrumentItem.use: the horn is raised and sounds as far as its range reaches (a sixteenth of it is the volume), and it
+    // cannot sound again until its time is up
+    const ins = s.instrument ?? d.get(s.id, 'instrument');
+    if (ins) {
+      const def = this.gameData.instruments?.[ins]; if (!def) return 0;
+      const p = g.player, ticks = Math.floor(def.duration * 20);
+      this.beginUse(s, ticks, 'horn');
+      g.sounds.play(def.sound, def.range / 16, 1, [p.x, p.y, p.z]);
+      if (ticks > 0) this.addCooldown(s.id, ticks);
+      return 2;
     }
     // SpyglassItem.use: up to the eye for a minute at the most
     if (s.id === 'spyglass') { const p = g.player; g.sounds.play('item.spyglass.use', 1, 1, [p.x, p.y, p.z]); this.beginUse(s, 1200, 'spyglass'); return 2; }

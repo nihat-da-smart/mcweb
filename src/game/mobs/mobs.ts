@@ -9,6 +9,7 @@ import { FISH_BUCKETS } from './aquatic';
 import { Wolf } from './wolf';
 import { Horse } from './equine';
 import { Cat, Ocelot } from './feline';
+import { Goat } from './goat';
 import { Parrot, imitateNearby, parrotAmbient, parrotPitch } from './parrot';
 import type { Game } from '../../engine/game';
 import { parseSeed } from '../../engine/game';
@@ -143,6 +144,7 @@ export class Mobs {
       fangs: (x, y, z, yRot, delay, owner) => { self.fangs.push(new EvokerFangs(x, y, z, yRot, delay, owner, self.world)); },
       breakProgress: (id, x, y, z, stage) => { if (stage < 0 || stage >= 10) g.mobCracks.delete(id); else g.mobCracks.set(id, [x, y, z, stage]); },
       knockPlayer: (power, xd, zd) => sv().knockback(power, xd, zd),
+      playerBlocks: (type, damage, src) => sv().applyItemBlocking(type, damage, src),
       raids: {
         raidAt: (x, y, z) => g.raids.raidAt(x, y, z),
         isVillage: (x, y, z) => g.raids.isVillage(x, y, z),
@@ -1486,9 +1488,13 @@ export class Mobs {
       if (!sv.creative) sv.damageHeld(1);
       return true;
     }
-    if ((m.def.type === 'cow' || m.def.type === 'mooshroom') && held?.id === 'bucket' && !m.baby) {
-      g.sounds.play('entity.cow.milk', 1, 1, [m.x, m.y, m.z]);
-      if (!sv.creative) { sv.consumeHeld(); const milk: ItemStack = { id: 'milk_bucket', count: 1 }; if (!sv.inv.held) sv.inv.items[sv.inv.heldSlot] = milk; else if (!sv.inv.add(milk)) sv.throwItem(milk); }
+    // Cow.mobInteract and Goat.mobInteract: a bucket fills with milk (the sound at the player); ItemUtils.createFilledResult
+    // keeps a creative player's bucket and gives them a milk bucket if they have none
+    if ((m.def.type === 'cow' || m.def.type === 'mooshroom' || m instanceof Goat) && held?.id === 'bucket' && !m.baby) {
+      g.sounds.play(m instanceof Goat ? m.milkingSound() : 'entity.cow.milk', 1, 1, [g.player.x, g.player.y, g.player.z]);
+      const milk: ItemStack = { id: 'milk_bucket', count: 1 };
+      if (sv.creative) { if (!sv.inv.items.some((s) => s && s.id === 'milk_bucket')) sv.inv.add(milk); }
+      else { sv.consumeHeld(); if (!sv.inv.held) sv.inv.items[sv.inv.heldSlot] = milk; else if (!sv.inv.add(milk)) sv.throwItem(milk); }
       return true;
     }
     // Bucketable.bucketMobPickup: a water bucket scoops up a fish, with its health and look (ItemUtils.createFilledResult)
