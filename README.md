@@ -620,8 +620,17 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   and the bee that stung dies within a minute. Silk touch (or creative) keeps the bees and honey in the item, shown in
   its tooltip. Bees breed with flowers; a wither rose withers them and an open eyeblossom poisons them. Their buzz rises
   with their speed
-- the regional difficulty, as the game reckons it on Normal: it rises with the age of the world, the time you spend near
-  a place (kept with each chunk) and the moon. By it, zombies, husks, zombie villagers, skeletons, strays, bogged and
+- the difficulty: Peaceful, Easy, Normal or Hard, chosen when you create a world and changed in World Options (in the
+  pause menu, where you can also lock it for good) or with `/difficulty`. On Peaceful the hostile mobs vanish and none
+  spawn, your health and food come back by themselves and you never get hungry; on Easy mobs (and explosions) hurt you
+  less, on Hard half as much again. Starving stops at five hearts on Easy and at half a heart on Normal, and goes on
+  to the end on Hard. Raids have three waves on Easy, five on Normal and seven on Hard. On Hard skeletons shoot twice
+  as fast, poison and wither last longer, guardians' beams hurt more, a hurt zombie may call others out of the dark
+  (each call makes the next less likely), some zombies break down wooden doors and some spiders carry an effect for
+  good; on Easy zombies never turn the villagers they kill. Arrows, crossbow bolts and tridents from mobs are more
+  precise and hurt more the harder it is. The F3 screen shows the local difficulty
+- the regional difficulty, as the game reckons it: it rises with the age of the world, the time you spend near
+  a place (kept with each chunk), the moon and the difficulty. By it, zombies, husks, zombie villagers, skeletons, strays, bogged and
   parched now and then spawn in armour (leather, copper, gold, chainmail, iron, now and then diamond), their gear may be
   enchanted, and many of them pick up what lies near them when it is better than what they have: armour, weapons (a
   skeleton prefers a bow), or anything for an empty hand. What a mob picked up always drops when it dies; its own gear
@@ -637,7 +646,8 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 
 ## Not there yet
 
-- the other mobs: axolotls, pandas and the rest of the animals, the illusioner.
+- the other mobs: the sniffer, the allay, the warden, the breeze, the creaking, the happy ghast, the copper golem,
+  the nautilus, the sulfur cube, the illusioner.
   Where the game would spawn one of those, nothing appears
 - woodland mansions. Strider jockeys and baby piglins on hoglins
 - crafters, sculk sensors, command block and spawner minecarts, the experimental minecart

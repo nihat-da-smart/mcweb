@@ -2,6 +2,7 @@
 // attributes, goals, sounds and what the renderer needs.
 import type { Mob, MobDef } from './entity';
 import { monsters } from './monsters';
+import { zombieAttributes, zombieOnHurt, zombieTick, zombieDoorGoal } from './zombie';
 import { enderman, EndermanHooks } from './enderman';
 import { slime, SlimeHooks } from './slime';
 import { bat } from './bat';
@@ -201,7 +202,7 @@ function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
         if (t.isPlayer) m.world.ignitePlayer(2 * Math.trunc(d)); else (t as Mob).fireTicks = Math.max((t as Mob).fireTicks, 2 * Math.trunc(d) * 20);
       },
       // Zombie.finalizeSpawn: whether it picks up loot, by the regional difficulty; then the armour (Mob.populateDefaultEquipmentSlots),
-      // one in a hundred carries a weapon (Normal difficulty), and the enchantments (populateDefaultEquipmentEnchantments)
+      // one in a hundred carries a weapon (one in twenty on Hard), and the enchantments (populateDefaultEquipmentEnchantments)
       equip: (m, reason) => {
         if (m.rnd.float() < 0.55 * m.specialMultiplier()) m.data.pickUpLoot = true;
         // Zombie.finalizeSpawn: a young one may ride a chicken near it (one in twenty), or else one that comes with it (one in twenty)
@@ -216,12 +217,14 @@ function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
           }
         }
         m.populateArmor();
-        if (m.rnd.float() < 0.01) { const r = m.rnd.int(6); m.hand = r === 0 ? 'iron_sword' : r === 1 ? 'iron_spear' : 'iron_shovel'; }
+        if (m.rnd.float() < (m.world.difficultyId() === 3 ? 0.05 : 0.01)) { const r = m.rnd.int(6); m.hand = r === 0 ? 'iron_sword' : r === 1 ? 'iron_spear' : 'iron_shovel'; }
         m.enchantEquipment();
+        zombieAttributes(m);
       },
+      onHurt: zombieOnHurt, tick: zombieTick,
       goals: (m) => {
-        // Zombie.registerGoals: turtle eggs to stamp on (every kind of zombie)
-        m.goals.add(4, new ZombieAttackTurtleEggGoal(m, 1.0, 3)); m.goals.add(8, new LookAtPlayerGoal(m, 8)); m.goals.add(8, new RandomLookAroundGoal(m));
+        // Zombie.registerGoals: turtle eggs to stamp on (every kind of zombie); doors to break for one that can, on Hard
+        m.goals.add(4, new ZombieAttackTurtleEggGoal(m, 1.0, 3)); zombieDoorGoal(m); m.goals.add(8, new LookAtPlayerGoal(m, 8)); m.goals.add(8, new RandomLookAroundGoal(m));
         // Zombie.addBehaviourGoals: a spear is charged with (SpearUseGoal), anything else swung
         m.goals.add(2, new SpearUseGoal(m, 1.0, 1.0, 10, 2)); m.goals.add(3, new ZombieAttackGoal(m, 1.0, false)); m.goals.add(7, new WaterAvoidingRandomStrollGoal(m, 1.0));
         // the other zombies around join a fight
@@ -243,7 +246,7 @@ function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
       goals: (m) => {
         m.goals.add(2, new RestrictSunGoal(m)); m.goals.add(3, new FleeSunGoal(m, 1.0)); m.goals.add(3, new AvoidEntityGoal(m, { mob: (o) => o.def.type === 'wolf' }, 6, 1.0, 1.2));
         // reassessWeaponGoal: the bow goal while it holds a bow (40 ticks between shots below Hard), fists otherwise
-        m.goals.add(4, new RangedBowAttackGoal(m, 1.0, m.def.attackInterval ?? 40, 15)); m.goals.add(4, new SkeletonMeleeGoal(m, 1.2, false));
+        m.goals.add(4, new RangedBowAttackGoal(m, 1.0, () => (m.world.difficultyId() === 3 ? (m.def.attackInterval ? 50 : 20) : m.def.attackInterval ?? 40), 15)); m.goals.add(4, new SkeletonMeleeGoal(m, 1.2, false));
         m.goals.add(5, new WaterAvoidingRandomStrollGoal(m, 1.0)); m.goals.add(6, new LookAtPlayerGoal(m, 8)); m.goals.add(6, new RandomLookAroundGoal(m));
         m.targets.add(1, new HurtByTargetGoal(m)); m.targets.add(2, new PlayerTargetGoal(m));
       },
@@ -280,6 +283,16 @@ function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
         if (m.rnd.int(100) !== 0) return;
         const s = m.world.spawn('skeleton', m.x, m.y, m.z, false, 'jockey');
         if (s) { s.setRot(m.yRot); m.world.ride?.(s, m); }
+      },
+      // Spider.SpiderEffectsGroupData: on Hard, where the regional difficulty is high, a group may share an effect for ever
+      // (speed, strength, regeneration or invisibility)
+      finalize: (m, _biome, group) => {
+        const g = group ?? {};
+        if (!('spiderEffect' in g)) {
+          g.spiderEffect = null;
+          if (m.world.difficultyId() === 3 && m.rnd.float() < 0.1 * m.specialMultiplier()) { const k = m.rnd.int(5); g.spiderEffect = k <= 1 ? 'speed' : k <= 2 ? 'strength' : k <= 3 ? 'regeneration' : 'invisibility'; }
+        }
+        if (g.spiderEffect) m.effects.add({ id: g.spiderEffect, dur: -1, amp: 0 });
       },
       goals: (m) => {
         m.goals.add(1, new FloatGoal(m)); m.goals.add(3, new LeapAtTargetGoal(m, 0.4)); m.goals.add(4, new SpiderAttackGoal(m)); m.goals.add(5, new WaterAvoidingRandomStrollGoal(m, 0.8));

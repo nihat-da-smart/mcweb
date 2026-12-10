@@ -15,8 +15,9 @@ const RAIDER_TYPES: [string, number[]][] = [
   ['vindicator', [0, 0, 2, 0, 1, 4, 2, 5]], ['evoker', [0, 0, 0, 0, 0, 1, 1, 2]], ['pillager', [0, 4, 3, 3, 4, 4, 4, 2]],
   ['witch', [0, 0, 0, 0, 3, 0, 0, 1]], ['ravager', [0, 0, 0, 1, 0, 1, 0, 2]],
 ];
-/** Raid.getNumGroups: the waves of a raid (Normal; Easy has three and Hard seven) */
+/** Raid.getNumGroups: the waves of a raid by the difficulty (none on Peaceful, three on Easy, five on Normal, seven on Hard) */
 const GROUPS = { easy: 3, normal: 5, hard: 7 };
+const groupsFor = (difficulty: number) => [0, 3, 5, 7][difficulty] ?? 5;
 /** Raid.getOminousBannerInstance (getBannerComponentPatch): the white banner of the illagers */
 export function ominousBanner(): ItemStack {
   return {
@@ -34,8 +35,9 @@ export class Raid implements RaidRef {
   /** the boss bar: its name and progress, and whether it shows */
   barName = 'event.minecraft.raid'; barArg: number | null = null; progress = 0; barVisible = true;
   private waveSpawnPos: number[] | null = null;
-  readonly numGroups = GROUPS.normal;
-  constructor(private raids: Raids, public center: number[]) {}
+  /** fixed when the raid starts, by the difficulty then */
+  numGroups: number;
+  constructor(private raids: Raids, public center: number[]) { this.numGroups = groupsFor(raids.game.difficulty); }
   get over() { return this.status === 'victory' || this.status === 'loss'; }
   get loss() { return this.status === 'loss'; }
   get victory() { return this.status === 'victory'; }
@@ -67,6 +69,8 @@ export class Raid implements RaidRef {
     if (this.stopped) return;
     if (this.status === 'ongoing') {
       this.active = g.world.isLoaded(this.center[0], this.center[2]);
+      // (no raid goes on on Peaceful)
+      if (g.difficulty === 0) { this.stop(); return; }
       if (!this.active) return;
       if (!this.raids.isVillage(this.center[0], this.center[1], this.center[2])) this.moveCenterToVillage();
       if (!this.raids.isVillage(this.center[0], this.center[1], this.center[2])) { if (this.groupsSpawned > 0) this.status = 'loss'; else { this.stop(); return; } }
@@ -167,13 +171,13 @@ export class Raid implements RaidRef {
   private joinNew(wave: number, r: Raider) { this.join(wave, r); r.applyRaidBuffs(wave); }
   /** Raid.joinRaid for a raider already about (one that wandered in) */
   join(wave: number, r: Raider) { this.addWaveMob(wave, r, true); r.raid = this; r.wave = wave; r.canJoinRaid = true; r.ticksOutsideRaid = 0; r.data.raidId = this.raids.idOf(this); }
-  /** Raid.getPotentialBonusSpawns on Normal */
+  /** Raid.getPotentialBonusSpawns: a few more of a kind by the difficulty */
   private bonusSpawns(type: string, wave: number, bonus: boolean): number {
-    const rnd = (n: number) => Math.floor(Math.random() * n);
+    const rnd = (n: number) => Math.floor(Math.random() * n), diff = this.game.difficulty, easy = diff === 1;
     let b: number;
-    if (type === 'vindicator' || type === 'pillager') b = 1;
-    else if (type === 'witch') { if (wave <= 2 || wave === 4) return 0; b = 1; }
-    else if (type === 'ravager') b = bonus ? 1 : 0;
+    if (type === 'vindicator' || type === 'pillager') b = easy ? rnd(2) : diff === 2 ? 1 : 2;
+    else if (type === 'witch') { if (easy || wave <= 2 || wave === 4) return 0; b = 1; }
+    else if (type === 'ravager') b = !easy && bonus ? 1 : 0;
     else return 0;
     return b > 0 ? rnd(b + 1) : 0;
   }
@@ -220,12 +224,13 @@ export class Raid implements RaidRef {
     for (const dy of [0, 1]) { const s = w.getState(x, y + dy, z); if (info.collision[s] !== 0 || (info.fluid[s] & 3) || info.flags[s] & F.LIQUID) return false; }
     return true;
   }
-  save(): unknown { return { s: this.started, a: this.active, t: this.ticksActive, o: this.omenLevel, g: this.groupsSpawned, cd: this.cooldown, pr: this.postRaidTicks, th: this.totalHealth, st: this.status, c: this.center, h: this.heroes, ct: this.celebrationTicks }; }
+  save(): unknown { return { s: this.started, a: this.active, t: this.ticksActive, o: this.omenLevel, g: this.groupsSpawned, ng: this.numGroups, cd: this.cooldown, pr: this.postRaidTicks, th: this.totalHealth, st: this.status, c: this.center, h: this.heroes, ct: this.celebrationTicks }; }
   static load(raids: Raids, o: any): Raid | null {
     if (!o || !Array.isArray(o.c)) return null;
     const r = new Raid(raids, o.c);
     r.started = !!o.s; r.active = o.a !== false; r.ticksActive = o.t ?? 0; r.omenLevel = o.o ?? 0; r.groupsSpawned = o.g ?? 0; r.cooldown = o.cd ?? 300;
     r.postRaidTicks = o.pr ?? 0; r.totalHealth = o.th ?? 0; r.status = o.st ?? 'ongoing'; r.heroes = !!o.h; r.celebrationTicks = o.ct ?? 0;
+    r.numGroups = typeof o.ng === 'number' ? o.ng : GROUPS.normal;
     return r;
   }
 }
@@ -334,7 +339,7 @@ export class Raids {
     if (!g.world.isLoaded(x - 10, z - 10) || !g.world.isLoaded(x + 10, z + 10)) return;
     // EnvironmentAttributes.CAN_PILLAGER_PATROL_SPAWN: not where the biome forbids it (mushroom fields)
     const biome = g.mobs.biomeAt(x, py, z); if (g.worldgen.biomes[biome]?.attributes?.['minecraft:gameplay/can_pillager_patrol_spawn'] === false) return;
-    const n = Math.ceil(g.mobs.world.difficulty()) + 1;
+    const n = Math.ceil(g.mobs.world.difficulty(x, z)) + 1;
     for (let i = 0; i < n; i++) {
       const y = g.mobs.heightNoLeavesAt(x, z);
       const ok = this.spawnPatrolMember(x, y, z, i === 0);

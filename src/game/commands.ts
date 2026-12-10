@@ -254,6 +254,16 @@ export class Commands {
       else if (kind === 'thunder') { g.weather.set(0, dur(THUNDER_DURATION), true, true); this.ok('commands.weather.set.thunder'); }
       else throw new Fail(this.tr('command.unknown.argument'), r.pos);
     },
+    /** DifficultyCommand: the difficulty of the world, or a new one (even where it is locked) */
+    difficulty(this: Commands, r: Reader) {
+      const g = this.game, names = ['peaceful', 'easy', 'normal', 'hard'], label = (d: number) => this.tr('options.difficulty.' + names[d]);
+      if (r.done) { this.ok('commands.difficulty.query', label(g.difficulty)); return; }
+      const at = r.pos, d = names.indexOf(this.need(r));
+      if (d < 0) throw new Fail(this.tr('command.unknown.argument'), at);
+      if (g.difficulty === d) throw new Fail(this.tr('commands.difficulty.failure', label(d)));
+      g.setDifficulty(d, true);
+      this.ok('commands.difficulty.success', label(d));
+    },
     /** EnchantCommand: an enchantment on the item in the player's main hand */
     enchant(this: Commands, r: Reader) {
       this.targets(r, true);
@@ -347,6 +357,7 @@ export class Commands {
       const [x, y, z] = r.done ? [g.player.x, g.player.y, g.player.z] : this.vec3(r);
       r.rest();
       if (Math.abs(x) > 3.0e7 || Math.abs(z) > 3.0e7 || y < -2.0e7 || y > 2.0e7) throw new Fail(this.tr('commands.summon.invalidPosition'));
+      if (!g.mobs.canSpawnType(type)) throw new Fail(this.tr('commands.summon.failed.peaceful'));
       if (!g.mobs.spawn(type, x, y, z, false, g.player.yaw)) throw new Fail(this.tr('commands.summon.failed'));
       this.ok('commands.summon.success', this.mobName(type));
     },

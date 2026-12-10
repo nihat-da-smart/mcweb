@@ -151,8 +151,8 @@ export class Weather {
         // the thunder is heard everywhere (volume 10000), the strike nearby
         g.sounds.play('entity.lightning_bolt.thunder', 10000, 0.8 + Math.random() * 0.2, [b.x, b.y, b.z]);
         g.sounds.play('entity.lightning_bolt.impact', 2, 0.5 + Math.random() * 0.2, [b.x, b.y, b.z]);
-        // Normal difficulty: four more fires around; a rod it hits gives a signal
-        this.spawnFire(b, 4);
+        // on Normal and Hard four more fires around; a rod it hits gives a signal
+        if (g.difficulty >= 2) this.spawnFire(b, 4);
         const sx = Math.floor(b.x), sy = Math.floor(b.y - 1.0e-6), sz = Math.floor(b.z);
         g.sim.redstone.rodStruck(sx, sy, sz);
       }

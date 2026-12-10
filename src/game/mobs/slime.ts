@@ -148,8 +148,8 @@ export function slime(h: SlimeHooks): MobDef {
     xp: 1, create: (w, d) => new Slime(w, d),
     sounds: { ambient: '', hurt: 'entity.slime.hurt', death: 'entity.slime.death', step: '' },
     sound: (m, kind) => (kind === 'ambient' ? undefined : `entity.slime.${kind}${(m as Slime).tiny ? '_small' : ''}`),
-    // AbstractCubeMob.setSpawnSize: 1, 2 or 4 (Normal difficulty adds no extra step)
-    equip: (m) => { const s = m as Slime; s.setSize(1 << m.rnd.int(3), true); },
+    // AbstractCubeMob.setSpawnSize: 1, 2 or 4, a step bigger now and then where the regional difficulty is high
+    equip: (m) => { const s = m as Slime; let k = m.rnd.int(3); if (k < 2 && m.rnd.float() < 0.5 * m.specialMultiplier()) k++; s.setSize(1 << k, true); },
     // Slime.checkSlimeSpawnRules
     spawnRule: (c: SpawnCheck) => {
       const valid = () => c.monsterGround();

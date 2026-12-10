@@ -516,15 +516,18 @@ export class SwellGoal extends Goal {
 }
 
 // ---------------- skeletons
-/** Skeleton arrows: Mob power to base damage (AbstractArrow.setBaseDamageFromMob on Normal) */
-const mobArrowDamage = (power: number) => power * 2 + triangle(2 * 0.11, 0.57425);
+/** Skeleton arrows: Mob power to base damage (AbstractArrow.setBaseDamageFromMob: a little more for every step of difficulty) */
+export const mobArrowDamage = (m: Mob, power: number) => power * 2 + triangle(m.world.difficultyId() * 0.11, 0.57425);
+/** RangedAttackMob.rangedAttackUncertainty: 14 less 4 for every step of difficulty */
+export const rangedUncertainty = (m: Mob) => 14 - m.world.difficultyId() * 4;
 /**
  * RangedBowAttackGoal: closes in until the target is within range and in view, then circles it (changing direction now and
  * then, backing off when it comes close) and draws the bow for a second before every shot.
  */
 export class RangedBowAttackGoal extends Goal {
   private attackTime = -1; private seeTime = 0; private clockwise = false; private backwards = false; private strafingTime = -1; private radiusSqr: number;
-  constructor(private mob: Mob, private speed: number, private interval: number, radius: number) { super(); this.radiusSqr = radius * radius; this.flags = MOVE | LOOK; }
+  /** `interval`: the ticks between shots, asked for at every shot (a skeleton's are shorter on Hard) */
+  constructor(private mob: Mob, private speed: number, private interval: () => number, radius: number) { super(); this.radiusSqr = radius * radius; this.flags = MOVE | LOOK; }
   private holdsBow() { return this.mob.hand === 'bow'; }
   canUse() { return this.mob.target !== null && this.holdsBow(); }
   canContinue() { return (this.canUse() || !this.mob.nav.isDone()) && this.holdsBow(); }
@@ -549,15 +552,14 @@ export class RangedBowAttackGoal extends Goal {
     } else m.lookCtl.setLookAt(t.x, t.eyeY, t.z, 30, 30);
     if (m.useTicks >= 0) {
       if (!sees && this.seeTime < -60) m.stopUsing();
-      else if (sees && m.useTicks >= 20) { const pull = m.useTicks; m.stopUsing(); performRangedAttack(m, t, bowPower(pull)); this.attackTime = this.interval; }
+      else if (sees && m.useTicks >= 20) { const pull = m.useTicks; m.stopUsing(); performRangedAttack(m, t, bowPower(pull)); this.attackTime = this.interval(); }
     } else if (--this.attackTime <= 0 && this.seeTime >= -60) m.startUsing();
   }
 }
 /** AbstractSkeleton.performRangedAttack: an arrow from just below the eyes, aimed a third of the way up the target and a little high for the distance */
 function performRangedAttack(m: Mob, t: Target, power: number) {
   const ay = m.eyeY - 0.1, xd = t.x - m.x, yd = t.y + t.height * 0.3333333432674408 - ay, zd = t.z - m.z, dist = Math.sqrt(xd * xd + zd * zd);
-  // RangedAttackMob.rangedAttackUncertainty: 14 - 4 * difficulty id, on Normal
-  m.world.shootArrow(m, m.x, ay, m.z, xd, yd + dist * 0.20000000298023224, zd, 1.6, 6, mobArrowDamage(power), m.def.arrowEffects?.map((e) => ({ ...e })));
+  m.world.shootArrow(m, m.x, ay, m.z, xd, yd + dist * 0.20000000298023224, zd, 1.6, rangedUncertainty(m), mobArrowDamage(m, power), m.def.arrowEffects?.map((e) => ({ ...e })));
   m.playSound('entity.skeleton.shoot', 1, 1 / (m.rnd.float() * 0.4 + 0.8));
 }
 /** RestrictSunGoal: while the sun is up the mob plans no path out of the shade (it has no helmet to hide under) */

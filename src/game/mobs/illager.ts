@@ -3,7 +3,7 @@
 // walls and wastes away), and the ravager (a charging beast that roars when a shield stuns it). The evoker's fangs are here
 // too. All of them but the vex are raiders.
 import { Mob, type MobDef, type MobWorld, type Target, type HurtSource } from './entity';
-import { Goal, MOVE, LOOK, TARGET, FloatGoal, RandomStrollGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, HurtByTargetGoal, PlayerTargetGoal, NearestMobTargetGoal, MeleeAttackGoal, AvoidEntityGoal } from './goals';
+import { Goal, MOVE, LOOK, TARGET, reduced, FloatGoal, RandomStrollGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, HurtByTargetGoal, PlayerTargetGoal, NearestMobTargetGoal, MeleeAttackGoal, AvoidEntityGoal } from './goals';
 import { Raider, isRaider, LongDistancePatrolGoal, HoldGroundAttackGoal, ObtainRaidLeaderBannerGoal, PathfindToRaidGoal, RaiderMoveThroughVillageGoal, RaiderCelebrationGoal } from './raider';
 import { F } from '../../shared/stateinfo';
 import { PT } from './path';
@@ -76,13 +76,19 @@ class RaiderOpenDoorGoal extends DoorInteractGoal {
   stop() { this.setOpen(false); }
   tick() { this.forget--; super.tick(); }
 }
-/** Vindicator.VindicatorBreakDoorGoal (BreakDoorGoal): in a raid a door in the way is hacked down in twelve seconds */
-class BreakDoorGoal extends DoorInteractGoal {
+/**
+ * BreakDoorGoal: a door in the way is hacked down in twelve seconds, on the difficulties that allow it. A vindicator
+ * (VindicatorBreakDoorGoal) does it in a raid on Normal and Hard; a zombie that can break doors, on Hard.
+ */
+export class BreakDoorGoal extends DoorInteractGoal {
   private breakTime = 0; private last = -1;
-  constructor(private raider: Raider) { super(raider); this.flags = MOVE; }
-  canUse() { return this.raider.hasActiveRaid() && this.mob.rnd.int(this.delay(10)) === 0 && super.canUse() && this.mob.world.mobGriefing() && !this.isOpen(); }
-  canContinue() { const m = this.mob, d = this.door; return this.raider.hasActiveRaid() && this.breakTime <= 240 && !this.isOpen() && (d[0] + 0.5 - m.x) ** 2 + (d[1] + 0.5 - m.y) ** 2 + (d[2] + 0.5 - m.z) ** 2 < 4; }
-  start() { super.start(); this.breakTime = 0; this.mob.noActionTime = 0; }
+  constructor(mob: Mob, private allowed: () => boolean, private raider: Raider | null = null) { super(mob); if (raider) this.flags = MOVE; }
+  canUse() {
+    if (this.raider && !(this.raider.hasActiveRaid() && this.mob.rnd.int(reduced(10)) === 0)) return false;
+    return super.canUse() && this.mob.world.mobGriefing() && this.allowed() && !this.isOpen();
+  }
+  canContinue() { const m = this.mob, d = this.door; return (!this.raider || this.raider.hasActiveRaid()) && this.breakTime <= 240 && !this.isOpen() && (d[0] + 0.5 - m.x) ** 2 + (d[1] + 0.5 - m.y) ** 2 + (d[2] + 0.5 - m.z) ** 2 < 4 && this.allowed(); }
+  start() { super.start(); this.breakTime = 0; if (this.raider) this.mob.noActionTime = 0; }
   stop() { this.mob.world.breakProgress?.(this.mob.id, this.door[0], this.door[1], this.door[2], -1); }
   tick() {
     super.tick();
@@ -92,7 +98,7 @@ class BreakDoorGoal extends DoorInteractGoal {
     this.breakTime++;
     const progress = Math.trunc(f(f(this.breakTime / 240) * 10));
     if (progress !== this.last) { w.breakProgress?.(m.id, x, y, z, progress); this.last = progress; }
-    if (this.breakTime === 240) {
+    if (this.breakTime === 240 && this.allowed()) {
       const s = w.getState(x, y, z);
       w.removeBlock?.(x, y, z);
       // level events 1021 and 2001
@@ -146,7 +152,7 @@ export class Pillager extends Raider {
   /** Pillager.performRangedAttack: the loaded bolts at 1.6 (three with multishot) */
   shoot(t: Target) {
     if (!this.data.charged) return;
-    this.world.crossbow?.(this, t, 14 - 2 * 4, (this.data.handEnch?.multishot ?? 0) > 0, this.data.handEnch?.piercing ?? 0);
+    this.world.crossbow?.(this, t, 14 - this.world.difficultyId() * 4, (this.data.handEnch?.multishot ?? 0) > 0, this.data.handEnch?.piercing ?? 0);
     this.data.charged = undefined; this.noActionTime = 0;
   }
   /** Pillager.applyRaidBuffs: by the raid's odds, a crossbow with quick charge after the third and fifth waves */
@@ -494,7 +500,7 @@ export function illagers(): Record<string, MobDef> {
       equip: (m, reason) => { if (reason !== 'event') m.hand = 'iron_axe'; },
       goals: (m) => {
         const v = m as Vindicator; raiderGoals(v);
-        m.goals.add(0, new FloatGoal(m)); m.goals.add(2, new BreakDoorGoal(v)); m.goals.add(3, new RaiderOpenDoorGoal(v));
+        m.goals.add(0, new FloatGoal(m)); m.goals.add(2, new BreakDoorGoal(m, () => m.world.difficultyId() >= 2, v)); m.goals.add(3, new RaiderOpenDoorGoal(v));
         m.goals.add(4, new HoldGroundAttackGoal(v, 10)); m.goals.add(5, new MeleeAttackGoal(m, 1, false));
         m.goals.add(8, new RandomStrollGoal(m, 0.6)); m.goals.add(9, new LookAtPlayerGoal(m, 3));
         illagerTargets(v, true);

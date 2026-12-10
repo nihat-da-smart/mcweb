@@ -7,6 +7,7 @@ import { MoveControl } from './nav';
 import { PT } from './path';
 import { Goal, MOVE, ZombieAttackGoal, RandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, HurtByTargetGoal, PlayerTargetGoal, NearestMobTargetGoal, defaultRandomPosTowards } from './goals';
 import { ZombieAttackTurtleEggGoal } from './turtle';
+import { zombieAttributes, zombieDoorGoal } from './zombie';
 
 const f = Math.fround;
 const sounds = (name: string) => ({ ambient: `entity.${name}.ambient`, hurt: `entity.${name}.hurt`, death: `entity.${name}.death`, step: `entity.${name}.step` });
@@ -186,7 +187,7 @@ export function monsters(base: Record<string, MobDef>): Record<string, MobDef> {
       sounds: sounds('drowned'), create: (w, d) => new Drowned(w, d),
       sound: (m, kind) => (m.inWater ? `entity.drowned.${kind === 'ambient' ? 'ambient_water' : kind + '_water'}` : `entity.drowned.${kind}`),
       // Drowned.populateDefaultEquipmentSlots: one in ten holds a trident or a fishing rod; a few carry a nautilus shell
-      equip: (m) => { if (m.rnd.float() > 0.9) m.hand = m.rnd.int(16) < 10 ? 'trident' : 'fishing_rod'; if (m.rnd.float() < 0.03) m.data.offhand = 'nautilus_shell'; },
+      equip: (m) => { if (m.rnd.float() > 0.9) m.hand = m.rnd.int(16) < 10 ? 'trident' : 'fishing_rod'; if (m.rnd.float() < 0.03) m.data.offhand = 'nautilus_shell'; zombieAttributes(m); },
       // Drowned.checkDrownedSpawnRules: in water over water, deep in the sea or (more often) in rivers
       spawnRule: (c) => {
         if (c.fluid(0, -1, 0) !== 1) return false;
@@ -195,7 +196,7 @@ export function monsters(base: Record<string, MobDef>): Record<string, MobDef> {
       },
       goals: (m) => {
         const d = m as Drowned;
-        m.goals.add(4, new ZombieAttackTurtleEggGoal(m, 1.0, 3));
+        m.goals.add(4, new ZombieAttackTurtleEggGoal(m, 1.0, 3)); zombieDoorGoal(m);
         m.goals.add(1, new DrownedGoToWaterGoal(m, 1)); m.goals.add(2, new DrownedTridentAttackGoal(d)); m.goals.add(2, new DrownedAttackGoal(m, 1, false)); m.goals.add(5, new DrownedGoToBeachGoal(d, 1));
         m.goals.add(6, new DrownedSwimUpGoal(d, 1)); m.goals.add(7, new RandomStrollGoal(m, 1)); m.goals.add(8, new LookAtPlayerGoal(m, 8)); m.goals.add(8, new RandomLookAroundGoal(m));
         m.targets.add(1, new HurtByTargetGoal(m, true)); m.targets.add(2, new PlayerTargetGoal(m, () => !m.world.brightOutside() || targetInWaterOf(m)));
@@ -216,8 +217,8 @@ export function monsters(base: Record<string, MobDef>): Record<string, MobDef> {
       // (shears take its mushrooms: Mobs.shear)
     },
     parched: { ...skeleton, freezesInto: undefined, type: 'parched', family: 'skeleton', immuneTo: ['weakness'], maxHealth: 16, sounds: sounds('parched'), attackInterval: 70, spawnRule: surface, arrowEffects: [{ id: 'weakness', dur: 600, amp: 0 }] },
-    // CaveSpider.doHurtTarget: seven seconds of poison on Normal
-    cave_spider: { ...spider, type: 'cave_spider', family: 'spider', seat: undefined, width: 0.7, height: 0.5, eye: 0.45, babyWidth: 0.7, babyHeight: 0.5, babyEye: 0.45, maxHealth: 12, shadow: 0.56, onHit: (m, t) => m.world.giveEffect(t, { id: 'poison', dur: 7 * 20, amp: 0 }) },
+    // CaveSpider.doHurtTarget: seven seconds of poison on Normal, fifteen on Hard
+    cave_spider: { ...spider, type: 'cave_spider', family: 'spider', seat: undefined, width: 0.7, height: 0.5, eye: 0.45, babyWidth: 0.7, babyHeight: 0.5, babyEye: 0.45, maxHealth: 12, shadow: 0.56, onHit: (m, t) => { const secs = [0, 0, 7, 15][m.world.difficultyId()]; if (secs > 0) m.world.giveEffect(t, { id: 'poison', dur: secs * 20, amp: 0 }); } },
   };
 }
 /** the player is in water (for the drowned's choice of targets) */

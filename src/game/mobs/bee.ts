@@ -91,7 +91,7 @@ export class Bee extends Mob {
     const want = this.hasNectar || this.isTiredOfLookingForNectar() || !!this.hooks?.stayInHive();
     return want && !this.hiveEntity()?.nearFire;
   }
-  /** Bee.doHurtTarget: a sting (two), a stinger left in the victim, poison for ten seconds; the bee is spent */
+  /** Bee.doHurtTarget: a sting (two), a stinger left in the victim, poison (ten seconds on Normal, eighteen on Hard); the bee is spent */
   attackTarget(t: Target): boolean {
     this.swingTime = 0;
     const w = this.world, src: HurtSource = { by: this, x: this.x, y: this.y, z: this.z }, dmg = Math.trunc(this.attackDamage());
@@ -99,7 +99,7 @@ export class Bee extends Mob {
     if (!hurt) return false;
     // LivingEntity.setStingerCount: the stinger stays in the victim (seen on a player)
     if (t.isPlayer) w.stingPlayer?.();
-    w.giveEffect(t, { id: 'poison', dur: 200, amp: 0 });
+    const secs = [0, 0, 10, 18][w.difficultyId()]; if (secs > 0) w.giveEffect(t, { id: 'poison', dur: secs * 20, amp: 0 });
     this.data.stung = true;
     this.stopBeingAngry();
     this.playSound('entity.bee.sting', 1, 1);

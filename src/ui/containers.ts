@@ -308,6 +308,9 @@ export abstract class ContainerScreen extends Screen {
       out.push(' ' + col + (pat ? tr(pat.key) : trim.pattern));
       out.push(' ' + col + (mat ? tr(mat.key) : trim.material));
     }
+    // TypedEntityData.addToTooltip: a spawn egg of a kind that may not be on Peaceful says so there
+    const egg = g.itemData.get(st.id, 'entity_data')?.id;
+    if (typeof egg === 'string' && g.save_ && !g.mobs.canSpawnType(egg.replace(/^minecraft:/, ''))) out.push(indent + '\u00a7c' + tr('item.spawn_egg.peaceful'));
   }
   /** FireworkExplosion.addAdditionalTooltip: the colours, what they fade to, a trail, a twinkle */
   private explosionLines(e: NonNullable<ItemStack['explosion']>, out: string[], indent: string) {

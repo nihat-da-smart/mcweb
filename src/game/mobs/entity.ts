@@ -79,6 +79,8 @@ export interface MobWorld extends PathLevel {
   thundering(): boolean;
   /** the game rule mob_griefing */
   mobGriefing(): boolean;
+  /** ServerLevel.isSpawningMonsters: the game rules spawn_mobs and spawn_monsters */
+  spawningMonsters(): boolean;
   /** Level.setBlock (with block updates); Level.destroyBlock (with its drops, the sound and the fragments); level event 2001 alone */
   /** the biome at a block, without the namespace */
   biomeAt(x: number, y: number, z: number): string;
@@ -150,6 +152,8 @@ export interface MobWorld extends PathLevel {
   playerEffect?(id: string): { amp: number; dur: number } | null;
   /** LivingEntity.removeEffect on the player */
   removePlayerEffect?(id: string): void;
+  /** Zombie.hurtServer: another of its kind turns up somewhere dark nearby, after the target */
+  reinforce?(m: Mob, target: Target): void;
   /** a sound that loops while it is steered (AbstractTickableSoundInstance), heard everywhere unless given a place */
   loopSound?(name: string): import('./guardian').LoopSound | null;
   /** ClientboundGameEventPacket.GUARDIAN_ELDER_EFFECT: the elder guardian's ghost before the eyes, and its curse */
@@ -179,10 +183,12 @@ export interface MobWorld extends PathLevel {
   /** Level.isBrightOutside: daytime without a thunderstorm */
   brightOutside(): boolean;
   /**
-   * DifficultyInstance.getEffectiveDifficulty on Normal: 1.5 in a new world, rising with its age and the moon, and at a
-   * position with the time players have spent in its chunk
+   * DifficultyInstance.getEffectiveDifficulty: on Normal 1.5 in a new world, rising with its age and the moon, and at a
+   * position with the time players have spent in its chunk (none on Peaceful, less on Easy, more on Hard)
    */
   difficulty(x?: number, z?: number): number;
+  /** Level.getDifficulty: 0 Peaceful, 1 Easy, 2 Normal, 3 Hard */
+  difficultyId(): number;
   /** EnchantmentProvider by_cost_with_difficulty (mob_spawn_equipment): enchantments on a stack a mob spawns with */
   enchantSpawn?(m: Mob, st: ItemStack, special: number): void;
   /** ItemStack.hurtAndBreak on what a mob wears runs out: the break sound and the bits of the item */
@@ -204,8 +210,10 @@ export interface MobWorld extends PathLevel {
   monstersBurn(): boolean;
 }
 /** EntitySpawnReason, where it matters: placed with a structure, in a patrol, by a raid, called up by a mob, a command (natural when unset) */
-export type SpawnReason = 'structure' | 'patrol' | 'event' | 'summoned' | 'command' | 'natural' | 'jockey' | 'triggered' | 'bucket';
+export type SpawnReason = 'structure' | 'patrol' | 'event' | 'summoned' | 'command' | 'natural' | 'jockey' | 'triggered' | 'bucket' | 'reinforcement';
 /** what a spawn rule (SpawnPlacements predicate) can look at: the spot, its surroundings and the default rules */
+/** EntityType.Builder.notInPeaceful: the kinds that never spawn on Peaceful and vanish when it is set */
+export const NOT_IN_PEACEFUL = new Set(['blaze', 'bogged', 'breeze', 'cave_spider', 'creaking', 'creeper', 'drowned', 'elder_guardian', 'enderman', 'endermite', 'evoker', 'ghast', 'giant', 'guardian', 'hoglin', 'husk', 'illusioner', 'magma_cube', 'parched', 'phantom', 'piglin_brute', 'pillager', 'ravager', 'silverfish', 'skeleton', 'slime', 'spider', 'stray', 'vex', 'vindicator', 'warden', 'witch', 'wither', 'wither_skeleton', 'zoglin', 'zombie', 'zombie_villager', 'zombified_piglin']);
 export interface SpawnCheck {
   x: number; y: number; z: number; biome: string; seaLevel: number;
   /** Monster.checkMonsterSpawnRules, Animal.checkAnimalSpawnRules and Monster.isDarkEnoughToSpawn at the spot */
@@ -273,10 +281,12 @@ export interface MobDef {
   notPushedByFluid?: boolean;
   /** what its arrows carry (Stray, Bogged, Parched getArrow) */
   arrowEffects?: Effect[];
-  /** ticks between a skeleton's shots below Hard difficulty (AbstractSkeleton.getAttackInterval) */
+  /** ticks between a skeleton's shots below Hard difficulty (AbstractSkeleton.getAttackInterval; 70 means 50 on Hard, else 20) */
   attackInterval?: number;
   /** work at the start of every tick (the creeper's fuse) */
   tick?(mob: Mob): void;
+  /** after it took a blow (Zombie.hurtServer calls for help) */
+  onHurt?(mob: Mob, type: string, amount: number, src: HurtSource | null): void;
   /** after a blow landed on its target; after a fall of some blocks; how far it is willing to drop while chasing */
   onHit?(mob: Mob, target: Target): void; onFall?(mob: Mob, dist: number): void; chaseFall?(mob: Mob): number;
   /** Mob.finalizeSpawn: what a newly spawned one carries (populateDefaultEquipmentSlots) */
@@ -434,14 +444,15 @@ export class Mob implements PathMob, Target {
   /** EntityRenderer.shadowRadius (halved for the young) */
   get shadowRadius(): number { return (this.def.shadow ?? 0) * (this.baby ? 0.5 : 1); }
   /** the max health attribute */
-  get maxHealth(): number { return this.def.maxHealth; }
+  get maxHealth(): number { return this.def.maxHealth * (this.data.healthMul ?? 1); }
   /** Mob.xpReward */
   get xpReward(): number | undefined { return this.data.jockey ? 10 : this.def.xp; }
   box(x = this.x, y = this.y, z = this.z): Box { const w = this.width / 2; return [x - w, y, z - w, x + w, y + this.height, z + w]; }
   maxUpStep(): number { return this.def.stepHeight ?? 0.6; }
-  /** Mob.getMaxFallDistance: while chasing it accepts falls that leave it a third of its health (difficulty Normal) */
-  maxFallDistance(): number { return !this.target ? 3 : this.def.chaseFall ? this.def.chaseFall(this) : Math.floor(Math.max(this.health - this.def.maxHealth * 0.33 - 4, 0) + 3); }
-  get followRange(): number { return this.def.followRange ?? 16; }
+  /** Mob.getMaxFallDistance: while chasing it accepts falls that leave it a third of its health (four less a step below Hard) */
+  maxFallDistance(): number { return !this.target ? 3 : this.def.chaseFall ? this.def.chaseFall(this) : Math.floor(Math.max(this.health - this.def.maxHealth * 0.33 - (3 - this.world.difficultyId()) * 4, 0) + 3); }
+  /** (a zombie may have a bonus on top: Zombie.handleAttributes) */
+  get followRange(): number { return (this.def.followRange ?? 16) * (this.data.followMul ?? 1); }
   /** the movement speed attribute (baby zombies carry a modifier of one half on top) */
   get speedAttr(): number { const v = this.baseSpeed * this.effects.speedFactor(); return this.sprinting ? v * 1.3 : v; }
   /** the FLYING_SPEED attribute */
@@ -780,6 +791,7 @@ export class Mob implements PathMob, Target {
     this.lastDamageType = type; this.lastDamageStamp = this.world.gameTime();
     if (this.health <= 0) { this.health = 0; this.killer = by && by !== this ? by : null; if (took) this.playSound(this.soundOf('death')); this.die(); }
     else if (took) this.playSound(this.soundOf('hurt'));
+    this.def.onHurt?.(this, type, amount, src);
     return true;
   }
   /** LivingEntity.actuallyHurt: what is left of a blow after the armour (CombatRules.getDamageAfterAbsorb) comes off the health */
@@ -1098,6 +1110,8 @@ export class Mob implements PathMob, Target {
    * by chance once it has been idle a while; within 32 blocks of the player any mob counts as busy (it keeps strolling about)
    */
   protected checkDespawn(): boolean {
+    // (on Peaceful the kinds that are not allowed there go at once)
+    if (this.world.difficultyId() === 0 && NOT_IN_PEACEFUL.has(this.def.type)) { this.removed = true; return true; }
     const p = this.world.player, d = this.distSq(p.x, p.y, p.z), far = this.despawnDistance(), may = this.despawns();
     if (may && (d > far * far || (this.noActionTime > 600 && this.rnd.int(800) === 0 && d > 32 * 32))) { this.removed = true; return true; }
     if (d < 32 * 32) this.noActionTime = 0;

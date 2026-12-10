@@ -821,7 +821,7 @@ export class Projectiles {
   }
   /**
    * WitherSkull.onHitEntity and onHit: eight damage from the wither (which heals five if it killed), or five of magic with no
-   * owner, and on Normal ten seconds of wither II; then a blast of 1 where it is (a blue one breaks even the toughest blocks
+   * owner, and ten seconds of wither II on Normal (forty on Hard); then a blast of 1 where it is (a blue one breaks even the toughest blocks
    * but what a wither cannot break)
    */
   private skullHit(b: Fireball, target: Target | null) {
@@ -833,7 +833,8 @@ export class Projectiles {
         hurt = isPlayer ? sv.hurt('wither_skull', 8, src) : (target as Mob).hurt('wither_skull', 8, src);
         if (hurt && !(isPlayer ? !sv.dead : (target as Mob).alive)) owner.heal?.(5);
       } else hurt = isPlayer ? sv.hurt('magic', 5, null) : (target as Mob).hurt('magic', 5, null);
-      if (hurt && (isPlayer ? !sv.dead : (target as Mob).alive)) (isPlayer ? sv.effects : (target as Mob).effects).add({ id: 'wither', dur: 200, amp: 1 });
+      const secs = [0, 0, 10, 40][g.difficulty];
+      if (hurt && secs > 0 && (isPlayer ? !sv.dead : (target as Mob).alive)) (isPlayer ? sv.effects : (target as Mob).effects).add({ id: 'wither', dur: secs * 20, amp: 1 });
     }
     g.mobs.explode({ x: b.x, y: b.y, z: b.z, radius: 1, kind: 'mob', source: null, owner: owner ?? null, maxResistance: b.skull!.dangerous ? 0.8 : undefined, witherSkull: true });
     b.dead = true;

@@ -179,8 +179,8 @@ class GuardianAttackGoal extends Goal {
     this.time++;
     if (this.time === 0) { g.setBeam(t); g.startBeamSound(); }
     else if (this.time >= g.attackDuration()) {
-      // the beam's magic (one on Normal, two more from an elder), then a blow of its attack damage
-      const magic = 1 + (g.elder ? 2 : 0), src: HurtSource = { by: g, x: g.x, y: g.y, z: g.z };
+      // the beam's magic (one, two more on Hard, two more from an elder), then a blow of its attack damage
+      const magic = 1 + (g.world.difficultyId() === 3 ? 2 : 0) + (g.elder ? 2 : 0), src: HurtSource = { by: g, x: g.x, y: g.y, z: g.z };
       if (t.isPlayer) g.world.hurtPlayer('indirect_magic', magic, src); else (t as Mob).hurt('indirect_magic', magic, src);
       g.attackTarget(t);
       g.target = null;

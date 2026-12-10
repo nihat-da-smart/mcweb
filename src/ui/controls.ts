@@ -246,3 +246,119 @@ export class KeyBindsScreen extends OptionsSubScreen {
     return super.keyDown(e);
   }
 }
+
+/** LockIconButton: a small square that shows a padlock, open or shut */
+class LockButton extends Button {
+  locked = false;
+  constructor(onPress: () => void) { super(0, 0, 20, 20, '', onPress); }
+  render(g: Gfx, mx: number, my: number) {
+    const over = mx >= this.x && my >= this.y && mx < this.x + this.w && my < this.y + this.h, hov = this.active && (over || this.focused), k = this.locked ? 'locked' : 'unlocked';
+    g.sprite(`widget/${k}_button${!this.active ? '_disabled' : hov ? '_highlighted' : ''}`, this.x, this.y, this.w, this.h);
+    if (over) g.requestCursor(this.active ? 'pointer' : 'not-allowed');
+  }
+}
+type Mode = 'survival' | 'creative' | 'adventure' | 'spectator';
+const MODES: Mode[] = ['survival', 'creative', 'adventure', 'spectator'];
+const DIFFICULTY_NAMES = ['peaceful', 'easy', 'normal', 'hard'];
+/**
+ * WorldOptionsScreen ("World Options..." in the pause menu), its General part: the world's default game mode and the
+ * player's own (both only while commands are allowed), whether commands are allowed, the difficulty with its lock, and
+ * the game rules and restrictions (screens the port does not have). Nothing changes before Apply Changes, and locking
+ * the difficulty asks first.
+ */
+export class WorldOptionsScreen extends OptionsSubScreen {
+  private init0 = { diff: 2, lock: false, cmd: true, mode: 'survival' as Mode, def: 'survival' as Mode };
+  private want = { ...this.init0 };
+  private apply: Button | null = null; private captured = false;
+  private modeButtons: [Button, string][] = [];
+  private refreshers: (() => void)[] = [];
+  protected itemHeight = 24;
+  addRows() {
+    const g = this.game, s = g.save_; this.title = this.tr('options.worldOptions.title');
+    if (!this.captured) {
+      this.captured = true;
+      this.init0 = { diff: g.difficulty, lock: g.difficultyLocked, cmd: g.cheats, mode: g.survival.mode as Mode, def: (s?.defaultMode ?? s?.mode ?? g.survival.mode) as Mode };
+      this.want = { ...this.init0 };
+    }
+    this.modeButtons = []; this.refreshers = [];
+    const header = '§l§n' + this.tr('options.worldOptions.general.title');
+    this.addRow({ height: 20, widgets: [], draw: (gf, y) => gf.formatted(header, Math.floor(this.width / 2 - gf.formattedWidth(header) / 2), y + 6, 0xffffff) });
+    // the two game modes (CycleButton over GameType.values() by their short names)
+    const modeButton = (key: string, tip: string, get: () => Mode, set: (m: Mode) => void) => {
+      const b = new Button(0, 0, 308, 20, '', () => { set(MODES[(MODES.indexOf(get()) + 1) % 4]); label(); this.changed(); });
+      const label = () => { b.label = this.tr(key) + ': ' + this.tr('selectWorld.gameMode.' + get()); };
+      label(); this.modeButtons.push([b, this.tr(tip)]); this.refreshers.push(label);
+      this.addRow({ height: 24, widgets: [{ w: b, dx: -154 }] });
+    };
+    modeButton('options.worldOptions.game_mode', 'options.worldOptions.game_mode.tooltip', () => this.want.def, (m) => { this.want.def = m; });
+    modeButton('options.worldOptions.personal_game_mode', 'options.worldOptions.personal_game_mode.tooltip', () => this.want.mode, (m) => { this.want.mode = m; });
+    // Allow Cheats, and the difficulty (130 wide) with its lock beside it
+    const cmd: Button = new Button(0, 0, 150, 20, '', () => { this.want.cmd = !this.want.cmd; cmdLabel(); this.changed(); });
+    const cmdLabel = () => { cmd.label = this.tr('selectWorld.allowCommands') + ': ' + this.tr(this.want.cmd ? 'options.on' : 'options.off'); };
+    cmdLabel(); cmd.tooltip = this.tr('options.worldOptions.allow_commands.tooltip');
+    const diff: Button = new Button(0, 0, 130, 20, '', () => { this.want.diff = (this.want.diff + 1) % 4; diffLabel(); this.changed(); });
+    const diffLabel = () => { diff.label = this.tr('options.difficulty') + ': ' + this.tr('options.difficulty.' + DIFFICULTY_NAMES[this.want.diff]); };
+    diffLabel();
+    const lock = new LockButton(() => { this.want.lock = !this.want.lock; lock.locked = this.want.lock; this.changed(); });
+    lock.locked = this.want.lock;
+    // DifficultyButtons.updateDifficultyButtonsState: a world whose difficulty is locked keeps it
+    if (g.difficultyLocked) { diff.active = false; lock.active = false; diff.tooltip = this.tr('options.worldOptions.difficulty.disabled.locked.tooltip'); }
+    this.addRow({ height: 24, widgets: [{ w: cmd, dx: -154 }, { w: diff, dx: 4 }, { w: lock, dx: 134 }] });
+    // Edit Game Rules... and Restrictions...: no such screens here
+    const rules = new Button(0, 0, 150, 20, this.tr('editGamerule.inGame.button'), () => {}); rules.active = false;
+    const restr = new Button(0, 0, 150, 20, this.tr('restrictions_screen.button'), () => {}); restr.active = false;
+    this.addRow({ height: 24, widgets: [{ w: rules, dx: -154 }, { w: restr, dx: 4 }] });
+    this.changed();
+  }
+  protected addFooter() {
+    const cx = Math.floor(this.width / 2), y = this.height - 27;
+    this.apply = this.add(new Button(cx - 154, y, 150, 20, this.tr('menu.multiplayerOptions.applyChanges'), () => this.applyPressed()));
+    this.add(new Button(cx + 4, y, 150, 20, this.tr('gui.cancel'), () => this.onEscape()));
+    this.changed();
+  }
+  /** updateApplyChangesActiveState, and the game mode buttons go with Allow Cheats (updatePermissionDependentButtons) */
+  private changed() {
+    const w = this.want, i = this.init0;
+    if (!w.cmd) { w.def = i.def; w.mode = i.def; }
+    for (const [b, tip] of this.modeButtons) { b.active = w.cmd; b.tooltip = w.cmd ? tip : this.tr('options.worldOptions.game_mode.disabled.operator.tooltip'); }
+    for (const r of this.refreshers) r();
+    if (this.apply) this.apply.active = w.diff !== i.diff || w.lock !== i.lock || w.cmd !== i.cmd || w.mode !== i.mode || w.def !== i.def;
+  }
+  private applyPressed() {
+    const g = this.game, w = this.want, i = this.init0;
+    const doApply = () => {
+      if (w.diff !== i.diff) g.setDifficulty(w.diff);
+      if (w.lock !== i.lock && w.lock) g.lockDifficulty();
+      if (g.save_) {
+        if (w.cmd !== i.cmd) g.save_.commands = w.cmd;
+        if (w.def !== i.def) g.save_.defaultMode = w.def;
+        g.saves.persist();
+      }
+      if (w.mode !== i.mode) g.setGameMode(w.mode, true);
+      this.ui.open(this.parent);
+    };
+    // locking asks first, with the difficulty it will be held at
+    if (w.lock !== i.lock) this.ui.open(new LockDifficultyScreen(g, this, this.tr('options.difficulty.' + DIFFICULTY_NAMES[w.diff]), doApply));
+    else doApply();
+  }
+  onEscape() { this.ui.open(this.parent); }
+}
+/** the PopupScreen of WorldOptionsScreen that asks before the difficulty is locked for ever */
+class LockDifficultyScreen extends Screen {
+  constructor(private game: Game, private parent: Screen, private diffName: string, private yes: () => void) { super(); this.backdrop = 'world'; }
+  private tr(key: string, ...a: (string | number)[]) { return this.game.uiAssets.tr(key, ...a); }
+  init() {
+    const cx = Math.floor(this.width / 2), y = Math.floor(this.height / 2) + 30;
+    this.add(new Button(cx - 154, y, 150, 20, this.tr('gui.yes'), () => this.yes()));
+    this.add(new Button(cx + 4, y, 150, 20, this.tr('gui.no'), () => this.ui.open(this.parent)));
+  }
+  render(g: Gfx, mx: number, my: number, now: number) {
+    this.renderBackground(g);
+    const cx = Math.floor(this.width / 2), lines = g.wrap(this.tr('difficulty.lock.question', this.diffName), 300);
+    let y = Math.floor(this.height / 2) - 20 - lines.length * 9;
+    g.centered(this.tr('difficulty.lock.title'), cx, y - 16, 0xffffff);
+    for (const l of lines) { g.centered(l, cx, y, 0xffffff); y += 9; }
+    for (const w of this.widgets) if (w.visible) w.render(g, mx, my, now);
+  }
+  onEscape() { this.ui.open(this.parent); }
+}

@@ -282,9 +282,10 @@ export class Villager extends Mob {
     // tellWitnessesThatIWasMurdered: the villagers that saw the player kill it talk about it
     if (this.killedByPlayer) for (const o of this.world.mobs) if (o !== this && o instanceof Villager && o.alive && o.distSq(this.x, this.y, this.z) < 16 * 16 && o.canSee(this.x, this.eyeY, this.z)) o.gossip('major_negative', 25);
     this.releaseAllPois();
-    // Zombie.killedEntity: on Normal half of the villagers a zombie kills rise again as zombie villagers, with all they were
-    const k = this.killer;
-    if (k && !k.isPlayer && ((k as Mob).def.type === 'zombie' || (k as Mob).def.family === 'zombie') && this.rnd.int(2) === 0) {
+    // Zombie.killedEntity: the villagers a zombie kills rise again as zombie villagers, with all they were: half of them on
+    // Normal, all on Hard, none on Easy
+    const k = this.killer, diff = this.world.difficultyId();
+    if (k && !k.isPlayer && ((k as Mob).def.type === 'zombie' || (k as Mob).def.family === 'zombie') && diff >= 2 && (diff === 3 || this.rnd.int(2) === 0)) {
       const z = this.world.convert(this, 'zombie_villager', 'entity.zombie.infect');
       if (z) { copyVillagerData(this, z); z.health = z.def.maxHealth; return; }
     }

@@ -20,7 +20,7 @@ import { parseSeed } from '../../engine/game';
 import { F } from '../../shared/stateinfo';
 import { LegacyRandom, WorldgenRandom } from '../../gen/random';
 import type { ItemStack } from '../items';
-import { Mob, MobDef, MobWorld, PlayerRef, HurtSource, Target, type SpawnReason } from './entity';
+import { Mob, MobDef, MobWorld, PlayerRef, HurtSource, Target, NOT_IN_PEACEFUL, type SpawnReason } from './entity';
 import { Raider } from './raider';
 import { EvokerFangs } from './illager';
 import { ominousBanner } from '../raids';
@@ -91,6 +91,7 @@ export class Mobs {
       skyDarken: () => Math.trunc(15 - (g.env.get('gameplay/sky_light_level', 1) as number)), gameTime: () => g.gameTime,
       thundering: () => g.weather.isThundering(),
       mobGriefing: () => g.rules.mobGriefing !== false,
+      spawningMonsters: () => g.rules.spawnMobs && g.rules.spawnMonsters,
       setBlock: (x, y, z, st) => { g.sim.setBlock(x, y, z, st, 3); }, destroyBlock: (x, y, z, drop) => { g.sim.destroyBlock(x, y, z, drop); },
       breakEffect: (x, y, z, st) => g.sim.event(2001, x, y, z, st), biomeAt: (x, y, z) => this.biomeAt(x, y, z),
       heightAt: (x, z) => g.weather.height(x, z),
@@ -132,8 +133,8 @@ export class Mobs {
       mixDyes: (a, c) => { const r = sv().recipes.craft([{ id: a + '_dye', count: 1 }, { id: c + '_dye', count: 1 }], 2, 1)?.result.id; return r?.endsWith('_dye') ? r.slice(0, -4) : Math.random() < 0.5 ? a : c; },
       explode: (source, x, y, z, radius) => this.explode({ x, y, z, radius, kind: 'mob', source, owner: source }),
       shootArrow: (owner, x, y, z, dx, dy, dz, power, uncertainty, baseDamage, effects) => { g.projectiles.shootFrom(owner, x, y, z, dx, dy, dz, power, uncertainty, baseDamage, effects); },
-      // (on Normal difficulty: 14 - 2 * 4 degrees of spread)
-      throwTrident: (owner, t) => g.projectiles.mobTrident(owner, t, 2),
+      // (14 less 4 degrees of spread a step of difficulty)
+      throwTrident: (owner, t) => g.projectiles.mobTrident(owner, t, g.difficulty),
       // CrossbowAttackMob.shootCrossbowProjectile: aimed a fifth of the distance high at a third of the target's height,
       // the side bolts of multishot ten degrees off
       crossbow: (owner, t, uncertainty, multishot = false, piercing = 0) => {
@@ -161,6 +162,7 @@ export class Mobs {
       playerHas: (id) => sv().effects.has(id), playerHealth: () => sv().health,
       playerEffect: (id) => { const e = sv().effects.list.get(id); return e ? { amp: e.amp, dur: e.dur } : null; },
       removePlayerEffect: (id) => sv().effects.remove(id),
+      reinforce: (m, t) => self.reinforce(m, t),
       loopSound: (name) => g.sounds.loop(name),
       stingPlayer: () => { sv().stingerCount++; },
       bees: {
@@ -183,12 +185,16 @@ export class Mobs {
       // Level.isBrightOutside: fifteen minus the darkening of the sky (night and weather) is at least eleven
       brightOutside: () => Math.trunc(15 - (g.env.get('gameplay/sky_light_level', 1) as number)) < 4,
       difficulty: (x, z) => {
-        // DifficultyInstance.calculateDifficulty for Normal: the age of the world, the time players have spent in the chunk, the moon
+        // DifficultyInstance.calculateDifficulty: the age of the world, the time players have spent in the chunk (more of it on
+        // Hard), the moon; halved on Easy, none on Peaceful
+        const base = g.difficulty; if (base === 0) return 0;
         const f = Math.fround, gs = f(Math.min(Math.max(f((g.gameTime - 72000) / 1440000), 0), 1) * 0.25), moon = MOON_BRIGHTNESS[Math.max(0, MOON_PHASES.indexOf(g.env.get('visual/moon_phase', 1)))];
         const c = x !== undefined && z !== undefined ? g.world.get(Math.floor(x) >> 4, Math.floor(z) >> 4) : null;
-        const local = f(f(Math.min(Math.max(f((c?.inhabited ?? 0) / 3600000), 0), 1) * 0.75) + Math.min(Math.max(f(moon * 0.25), 0), gs));
-        return f(2 * f(f(0.75 + gs) + local));
+        let local = f(f(Math.min(Math.max(f((c?.inhabited ?? 0) / 3600000), 0), 1) * (base === 3 ? 1 : 0.75)) + Math.min(Math.max(f(moon * 0.25), 0), gs));
+        if (base === 1) local = f(local * 0.5);
+        return f(base * f(f(0.75 + gs) + local));
       },
+      difficultyId: () => g.difficulty,
       // VanillaEnchantmentProviders.MOB_SPAWN_EQUIPMENT: by_cost_with_difficulty over #on_mob_spawn_equipment, a cost of 5 to 5 + 17 x the difficulty
       enchantSpawn: (m, st, special) => {
         const e = sv().ench, r = { nextInt: (n: number) => m.rnd.int(n), nextFloat: () => m.rnd.float() };
@@ -908,14 +914,14 @@ export class Mobs {
     if (g.skyDarken() < 5 || sv.dead || sv.spectator) return;
     const bx = Math.floor(p.x), by = Math.floor(p.y), bz = Math.floor(p.z);
     if (by < 63 || !this.world.canSeeSky(bx, by, bz)) return;
-    // DifficultyInstance.isHarderThan(random * 3)
-    if (!(this.world.difficulty() > Math.random() * 3)) return;
+    // DifficultyInstance.isHarderThan(random * 3) where the player is
+    if (!(this.world.difficulty(p.x, p.z) > Math.random() * 3)) return;
     const value = Math.max(sv.timeSinceRest, 1);
     if (Math.floor(Math.random() * value) < 72000) return;
     const sx = bx - 10 + Math.floor(Math.random() * 21), sy = by + 20 + Math.floor(Math.random() * 15), sz = bz - 10 + Math.floor(Math.random() * 21);
     if (!this.emptySpawnBlock(g.world.getState(sx, sy, sz))) return;
-    // Normal difficulty: one to three
-    const n = 1 + Math.floor(Math.random() * 3);
+    // one, and up to one more for every step of difficulty
+    const n = 1 + Math.floor(Math.random() * (g.difficulty + 1));
     for (let i = 0; i < n; i++) this.spawn('phantom', sx + 0.5, sy, sz + 0.5, false, 0);
   }
 
@@ -1043,11 +1049,34 @@ export class Mobs {
    * with a player within five blocks); the other kinds keep their own rules
    */
   spawnerRuleOk(md: MobDef, x: number, y: number, z: number): boolean {
-    if (!md.monster) return this.spawnRuleOk(md, x, y, z);
+    if (!md.monster || !this.canSpawnType(md.type)) return this.spawnRuleOk(md, x, y, z);
     if (md.type === 'silverfish') { const p = this.game.player; return this.game.survival.dead || (p.x - x - 0.5) ** 2 + (p.y - y - 0.5) ** 2 + (p.z - z - 0.5) ** 2 > 25; }
     if (md.type === 'blaze' || md.type === 'slime' || md.type === 'magma_cube' || md.type === 'endermite') return true;
     return this.darkEnough(x, y, z);
   }
+  /**
+   * Zombie.hurtServer on Hard: fifty tries at a spot seven to forty blocks off along each axis where one of its kind could
+   * spawn (in the dark), not within seven blocks of the player and with nothing in the way; the one that turns up goes after
+   * the target, and the chances of both to call again drop
+   */
+  reinforce(m: Mob, target: Target) {
+    const md = m.def, g = this.game, p = g.player, R = (a: number, b: number) => a + Math.floor(Math.random() * (b - a + 1));
+    const bx = Math.floor(m.x), by = Math.floor(m.y), bz = Math.floor(m.z);
+    for (let i = 0; i < 50; i++) {
+      const x = bx + R(7, 40) * R(-1, 1), y = by + R(7, 40) * R(-1, 1), z = bz + R(7, 40) * R(-1, 1);
+      if (!this.placementOk(md, x, y, z) || !this.spawnRuleOk(md, x, y, z)) continue;
+      if (!g.survival.dead && !g.survival.spectator && (p.x - x) ** 2 + (p.y - y) ** 2 + (p.z - z) ** 2 < 49) continue;
+      const hw = md.width / 2, box = [x - hw, y, z - hw, x + hw, y + md.height, z + hw];
+      if (this.obstructed(md, box) || !noCollision(g.world, g.blocks, g.info, box)) continue;
+      // (a ZombieGroupData of its own: young one time in twenty)
+      const r = this.spawn(md.type, x, y, z, Math.random() < 0.05, undefined, undefined, 'reinforcement'); if (!r) return;
+      r.target = target;
+      m.data.reinfCharge = (m.data.reinfCharge ?? 0) - 0.05; r.data.reinfCharge = (r.data.reinfCharge ?? 0) - 0.05;
+      return;
+    }
+  }
+  /** EntityType.canSpawn: on Peaceful not the kinds that are not allowed there */
+  canSpawnType(type: string): boolean { return this.game.difficulty !== 0 || !NOT_IN_PEACEFUL.has(type); }
   /** PiglinAi.angerNearbyPiglins: the idle piglins within sixteen blocks of the player (that see the player, when that matters) turn on the player */
   angerPiglins(onlyIfSeen: boolean) {
     const pb = this.game.player.box();
@@ -1093,6 +1122,8 @@ export class Mobs {
   /** the spawn rules of a kind at a spot: its own, or those of monsters (dark) and animals (grass and light) */
   private spawnRuleOk(md: MobDef, x: number, y: number, z: number): boolean {
     const g = this.game, w = g.world, info = g.info, b = g.blocks;
+    // SpawnPlacements.checkSpawnRules: nothing that is not allowed on Peaceful
+    if (!this.canSpawnType(md.type)) return false;
     const below = w.getState(x, y - 1, z);
     const monster = () => this.darkEnough(x, y, z) && (info.flags[below] & F.VALID_SPAWN) !== 0;
     const animal = () => { const l = w.getLight(x, y, z); return !!this.spawnable[below] && (l < 0 || Math.max(l >> 4, l & 15) > 8); };

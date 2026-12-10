@@ -20,6 +20,8 @@ export const IS_EXPLOSION = set('fireworks explosion player_explosion bad_respaw
 export const NO_IMPACT = set('drown');
 /** #minecraft:bypasses_invulnerability */
 export const BYPASSES_INVULNERABILITY = set('out_of_world generic_kill');
+/** the damage types whose scaling is "always": the difficulty changes them whoever is behind them (the rest only from a mob) */
+export const DIFFICULTY_ALWAYS = set('bad_respawn_point explosion player_explosion sonic_boom');
 
 /** the equipment slots in the order of the inventory's armour slots 36 to 39, and LivingEntity.hurtArmor's order */
 export const ARMOR_SLOTS = ['feet', 'legs', 'chest', 'head'] as const;

@@ -1024,8 +1024,8 @@ export class Piglin extends BrainMob {
       }
     } else if (cb.state === 2) { if (--cb.delay === 0) cb.state = 3; }
     else if (cb.state === 3) {
-      // Piglin.performRangedAttack: a bolt at 1.6 speed; RangedAttackMob.rangedAttackUncertainty on Normal (difficulty 2)
-      if (d.charged) this.h.crossbow(this, t!, 14 - 2 * 4);
+      // Piglin.performRangedAttack: a bolt at 1.6 speed (RangedAttackMob.rangedAttackUncertainty: 14 less 4 a step of difficulty)
+      if (d.charged) this.h.crossbow(this, t!, 14 - this.world.difficultyId() * 4);
       d.charged = undefined; this.noActionTime = 0; cb.state = 0;
     }
   }

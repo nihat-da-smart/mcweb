@@ -35,7 +35,8 @@ export class WitherBoss extends Mob {
   /** LivingEntity.canBeAffected: no effect takes (WitherBoss.addEffect) */
   canBeAffected(): boolean { return false; }
   /** Mob.checkDespawn: it never despawns and is never idle */
-  protected checkDespawn(): boolean { this.noActionTime = 0; return false; }
+  /** WitherBoss.checkDespawn: never, but on Peaceful */
+  protected checkDespawn(): boolean { if (this.world.difficultyId() === 0) { this.removed = true; return true; } this.noActionTime = 0; return false; }
   /** the positions of the heads (WitherBoss.getHeadX, getHeadY, getHeadZ): the middle one on top, the others to the sides */
   headPos(i: number): [number, number, number] {
     if (i <= 0) return [this.x, this.y + 3, this.z];
@@ -129,8 +130,8 @@ export class WitherBoss extends Mob {
     for (let i = 1; i < 3; i++) {
       if (this.tickCount < this.nextHeadUpdate[i - 1]) continue;
       this.nextHeadUpdate[i - 1] = this.tickCount + 10 + this.rnd.int(10);
-      // (on Normal difficulty) a head that has looked round for too long fires a blue skull somewhere near
-      if (this.idleHeadUpdates[i - 1]++ > 15) {
+      // (on Normal and Hard) a head that has looked round for too long fires a blue skull somewhere near
+      if (this.world.difficultyId() >= 2 && this.idleHeadUpdates[i - 1]++ > 15) {
         const xt = this.x - 10 + this.rnd.double() * 20, yt = this.y - 5 + this.rnd.double() * 10, zt = this.z - 10 + this.rnd.double() * 20;
         this.shootSkull(i + 1, xt, yt, zt, true); this.idleHeadUpdates[i - 1] = 0;
       }

@@ -11,6 +11,7 @@ import {
   Goal, MOVE, LOOK, ZombieAttackGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, HurtByTargetGoal, PlayerTargetGoal, NearestMobTargetGoal, SpearUseGoal,
 } from './goals';
 import { ZombieAttackTurtleEggGoal } from './turtle';
+import { zombieAttributes, zombieDoorGoal } from './zombie';
 
 const f = Math.fround, RAD = 180 / Math.PI;
 const sounds = (name: string) => ({ ambient: `entity.${name}.ambient`, hurt: `entity.${name}.hurt`, death: `entity.${name}.death`, step: `entity.${name}.step` });
@@ -286,13 +287,13 @@ export function netherMobs(base: Record<string, MobDef>, slimeDef: MobDef, h: Ne
       sound: (m, kind) => (kind === 'ambient' && (m as ZombifiedPiglin).angry ? 'entity.zombified_piglin.angry' : `entity.zombified_piglin.${kind}`),
       // Zombie.finalizeSpawn (whether it picks up loot), then ZombifiedPiglin.populateDefaultEquipmentSlots: a golden sword, one
       // time in twenty a golden spear, and no armour; its enchantments
-      equip: (m) => { if (m.rnd.float() < 0.55 * m.specialMultiplier()) m.data.pickUpLoot = true; m.hand = m.rnd.int(20) === 0 ? 'golden_spear' : 'golden_sword'; m.enchantEquipment(); },
+      equip: (m) => { if (m.rnd.float() < 0.55 * m.specialMultiplier()) m.data.pickUpLoot = true; m.hand = m.rnd.int(20) === 0 ? 'golden_spear' : 'golden_sword'; m.enchantEquipment(); zombieAttributes(m, false); },
       onHit: undefined,
       // checkZombifiedPiglinSpawnRules: not on nether wart blocks
       spawnRule: (c) => c.block(0, -1, 0) !== 'nether_wart_block',
       goals: (m) => {
         const z = m as ZombifiedPiglin;
-        m.goals.add(4, new ZombieAttackTurtleEggGoal(m, 1.0, 3));
+        m.goals.add(4, new ZombieAttackTurtleEggGoal(m, 1.0, 3)); zombieDoorGoal(m);
         m.goals.add(2, new ZombieAttackGoal(m, 1, false)); m.goals.add(7, new WaterAvoidingRandomStrollGoal(m, 1));
         m.goals.add(8, new LookAtPlayerGoal(m, 8)); m.goals.add(8, new RandomLookAroundGoal(m));
         // the whole crowd around takes up the fight of one that is hurt; the player only while it is angry at them

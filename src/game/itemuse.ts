@@ -247,6 +247,8 @@ export class ItemUse {
     }
     // SpawnEggItem.useOn: into the block that was clicked when nothing can stand in the way there, else next to its face
     const egg = this.eggType(held);
+    // (SpawnEggItem.useOn: not a kind that may not be on Peaceful)
+    if (egg && !g.mobs.canSpawnType(egg)) return 0;
     // SpawnEggItem.useOn: a spawner takes the egg's mob (when the game rule lets spawners work)
     if (egg && g.blocks.name(g.world.getState(h.x, h.y, h.z)) === 'spawner') {
       if (!g.rules.spawnerBlocksWork) { g.chatHud.add(g.uiAssets.tr('advMode.notEnabled.spawner')); return 0; }
@@ -425,7 +427,7 @@ export class ItemUse {
     const fluid = held.id === 'water_bucket' || fish ? 1 : held.id === 'lava_bucket' ? 2 : held.id === 'bucket' ? 0 : -1;
     // SpawnEggItem.use: aimed at the surface of a liquid, the mob appears in it
     const egg = fluid < 0 ? this.eggType(held) : null;
-    if (egg && sv.mayBuild) {
+    if (egg && sv.mayBuild && g.mobs.canSpawnType(egg)) {
       const p0 = g.player, e0 = p0.look(), fh = g.clip(p0.x, p0.y + p0.eyeHeight, p0.z, e0[0], e0[1], e0[2], g.reach, true);
       if (!fh || !(g.info.flags[g.world.getState(fh.x, fh.y, fh.z)] & F.LIQUID)) return 0;
       if (!g.mobs.spawnFromEgg(egg, fh.x, fh.y, fh.z, false, false)) return 0;

@@ -383,6 +383,8 @@ export class Hud {
       `Facing: ${FACING[Math.floor(p.yaw / 90 + 0.5) & 3]} (${yaw.toFixed(1)} / ${p.pitch.toFixed(1)})`,
       l < 0 ? 'Client Light: ?' : `Client Light: ${Math.max(l >> 4, l & 15)} (${l >> 4} sky, ${l & 15} block)`,
       `Biome: ${biome}`,
+      // DifficultyInstance: the effective difficulty here and the special multiplier
+      (() => { const e = game.mobs.world.difficulty(p.x, p.z); return `Local Difficulty: ${e.toFixed(2)} // ${(e < 2 ? 0 : e > 4 ? 1 : (e - 2) / 2).toFixed(2)} (Day ${day})`; })(),
       `Day: ${day}, time ${game.dayTime % 24000}`,
       `Seed: ${game.save_?.seed ?? ''}`,
     ];

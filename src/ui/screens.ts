@@ -5,7 +5,7 @@ import { Game, SaveInfo, randomSeed } from '../engine/game';
 import { LegacyRandom } from '../gen/random';
 import type { GameMode } from '../game/survival';
 import { keyName, mouseName } from '../engine/keys';
-import { ControlsScreen, VideoSettingsScreen, intRange } from './controls';
+import { ControlsScreen, VideoSettingsScreen, WorldOptionsScreen, intRange } from './controls';
 
 export class TitleScreen extends Screen {
   backdrop = 'panorama' as const; private splash: string;
@@ -97,7 +97,7 @@ export class SelectWorldScreen extends MenuScreen {
 }
 
 export class CreateWorldScreen extends MenuScreen {
-  private name!: TextField; private seed!: TextField; private nameV = ''; private seedV = ''; private modeV: 'survival' | 'creative' = 'survival';
+  private name!: TextField; private seed!: TextField; private nameV = ''; private seedV = ''; private modeV: 'survival' | 'creative' = 'survival'; private diffV = 2;
   /** WorldCreationUiState.allowCommands: until it is set by hand it follows the game mode (on in creative) */
   private commandsV: boolean | null = null;
   private get commands(): boolean { return this.commandsV ?? this.modeV === 'creative'; }
@@ -109,12 +109,16 @@ export class CreateWorldScreen extends MenuScreen {
     const label = () => a.tr('selectWorld.gameMode') + ': ' + a.tr('selectWorld.gameMode.' + this.modeV), cl = () => a.tr('selectWorld.allowCommands.new') + ': ' + a.tr(this.commands ? 'options.on' : 'options.off');
     const mode: Button = this.add(new Button(cx - 104, 136, 208, 20, label(), () => { this.modeV = this.modeV === 'survival' ? 'creative' : 'survival'; mode.label = label(); cmd.label = cl(); }));
     mode.tooltip = a.tr('selectWorld.gameMode.' + this.modeV + '.info');
-    const cmd: Button = this.add(new Button(cx - 104, 160, 208, 20, cl(), () => { this.commandsV = !this.commands; cmd.label = cl(); }));
+    // CycleButton over Difficulty.values(): Peaceful, Easy, Normal, Hard
+    const dl = () => a.tr('options.difficulty') + ': ' + a.tr('options.difficulty.' + DIFFICULTIES[this.diffV]);
+    const diff: Button = this.add(new Button(cx - 104, 160, 208, 20, dl(), () => { this.diffV = (this.diffV + 1) % 4; diff.label = dl(); diff.tooltip = a.tr('options.difficulty.' + DIFFICULTIES[this.diffV] + '.info'); }));
+    diff.tooltip = a.tr('options.difficulty.' + DIFFICULTIES[this.diffV] + '.info');
+    const cmd: Button = this.add(new Button(cx - 104, 184, 208, 20, cl(), () => { this.commandsV = !this.commands; cmd.label = cl(); }));
     cmd.tooltip = a.tr('selectWorld.allowCommands.info');
     this.add(new Button(cx - 154, this.height - 28, 150, 20, a.tr('selectWorld.create'), () => this.create()));
     this.add(new Button(cx + 4, this.height - 28, 150, 20, a.tr('gui.cancel'), () => this.onEscape()));
   }
-  private create() { const save = this.game.saves.create(this.nameV.trim() || 'New World', this.seedV.trim() || randomSeed(), false, this.modeV, this.commands); void this.game.play(save); }
+  private create() { const save = this.game.saves.create(this.nameV.trim() || 'New World', this.seedV.trim() || randomSeed(), false, this.modeV, this.commands, this.diffV); void this.game.play(save); }
   renderContent(g: Gfx, mx: number, my: number, now: number) {
     super.renderContent(g, mx, my, now); const a = g.a, cx = this.width / 2;
     g.text(a.tr('selectWorld.enterName'), cx - 104, 47, 0xa0a0a0);
@@ -197,7 +201,7 @@ export class PauseScreen extends MenuScreen {
     const icons: [string, string | null][] = [['pause_menu/bug', null], ['pause_menu/social_interactions', null], ['friends/friends', null], ['pause_menu/player_reporting', 'menu.playerReporting.no_players']];
     icons.forEach(([sprite, tip], i) => { const b = this.add(new IconButton(x + 60 + i * 24, y + 98, 20, 20, sprite, 15, 15, '', () => {})); b.active = false; if (tip) b.tooltip = a.tr(tip); });
     this.add(new Button(x + 4, y + 122, 98, 20, a.tr('menu.options'), () => this.ui.open(new OptionsScreen(this.game, this))));
-    off('options.worldOptions.button', 110, 122);
+    this.add(new Button(x + 110, y + 122, 98, 20, a.tr('options.worldOptions.button'), () => this.ui.open(new WorldOptionsScreen(this.game, this))));
     this.add(new Button(x + 4, y + 146, 204, 20, a.tr('menu.returnToMenu'), () => { void this.game.quitToTitle(); }));
   }
   renderBackground(g: Gfx) { if (this.showMenu) super.renderBackground(g); }
@@ -234,6 +238,8 @@ export class OptionsScreen extends MenuScreen {
  * GameModeSwitcherScreen (F3 + F4): the four game modes side by side. F4 walks them, the pointer picks one, and letting go
  * of F3 switches to the chosen mode.
  */
+/** Difficulty.values(), by id */
+const DIFFICULTIES = ['peaceful', 'easy', 'normal', 'hard'];
 const SWITCHER: [GameMode, string][] = [['creative', 'grass_block'], ['survival', 'iron_sword'], ['adventure', 'buried_treasure_map'], ['spectator', 'ender_eye']];
 export class GameModeSwitcherScreen extends Screen {
   pauses = false; backdrop = 'none' as const;

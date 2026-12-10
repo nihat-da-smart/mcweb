@@ -96,6 +96,10 @@ export interface Hit { x: number; y: number; z: number; face: number; px: number
 export interface SaveInfo {
   id: string; name: string; seed: string; created: number; lastPlayed: number; hidden?: boolean; /** worlds made before game modes existed are creative */ mode?: GameMode;
   /** "Allow Commands" of the world: commands and the game mode switcher need it (worlds from before the option have it) */ commands?: boolean;
+  /** LevelData.getDifficulty (0 Peaceful, 1 Easy, 2 Normal, 3 Hard; older worlds are Normal) and isDifficultyLocked */
+  difficulty?: number; difficultyLocked?: boolean;
+  /** WorldData.getGameType: the default game mode (the World Options screen sets it; one player has a mode of their own) */
+  defaultMode?: GameMode;
 }
 const $ = (id: string) => document.getElementById(id)!;
 async function loadImage(url: string): Promise<HTMLImageElement> { const i = new Image(); i.src = url; await i.decode(); return i; }
@@ -119,7 +123,7 @@ export class Saves {
   constructor() { try { this.list = JSON.parse(localStorage.getItem('mcweb.saves') ?? '[]'); } catch { this.list = []; } }
   persist() { localStorage.setItem('mcweb.saves', JSON.stringify(this.list)); }
   visible() { return this.list.filter((s) => !s.hidden).sort((a, b) => b.lastPlayed - a.lastPlayed); }
-  create(name: string, seed: string, hidden = false, mode: GameMode = 'creative', commands = true): SaveInfo { const s: SaveInfo = { id: 'w' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36), name, seed, created: Date.now(), lastPlayed: Date.now(), hidden, mode, commands }; this.list.push(s); this.persist(); return s; }
+  create(name: string, seed: string, hidden = false, mode: GameMode = 'creative', commands = true, difficulty = 2): SaveInfo { const s: SaveInfo = { id: 'w' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36), name, seed, created: Date.now(), lastPlayed: Date.now(), hidden, mode, commands, difficulty }; this.list.push(s); this.persist(); return s; }
   async remove(s: SaveInfo) { this.list = this.list.filter((x) => x.id !== s.id); this.persist(); await Store.destroy(s.id); }
 }
 
@@ -560,6 +564,12 @@ export class Game {
   openChat(initial: string) { if (!this.survival.dead) this.ui.open(new ChatScreen(this, initial)); }
   /** whether commands and the game mode switcher are allowed in this world */
   get cheats(): boolean { return this.save_?.commands ?? true; }
+  /** Level.getDifficulty: 0 Peaceful, 1 Easy, 2 Normal, 3 Hard */
+  get difficulty(): number { return this.save_?.difficulty ?? 2; }
+  get difficultyLocked(): boolean { return !!this.save_?.difficultyLocked; }
+  /** MinecraftServer.setDifficulty and setDifficultyLocked (a locked world keeps its difficulty) */
+  setDifficulty(d: number, force = false) { if (!this.save_ || (this.difficultyLocked && !force)) return; this.save_.difficulty = d; this.saves.persist(); }
+  lockDifficulty() { if (!this.save_) return; this.save_.difficultyLocked = true; this.saves.persist(); }
   /** CreativeModeInventoryScreen.handleHotbarLoadOrSave: the saved hotbars of creative mode */
   hotbarLoadOrSave(index: number, load: boolean, save: boolean) {
     const inv = this.survival.inv, keys = this.options.keys;
@@ -801,6 +811,8 @@ export class Game {
     // fire: it spreads within the radius of the game rule around a player who is not a spectator, slower in damp biomes
     sim.fire.canSpread = (x, y, z) => { const r = this.fireSpreadRadius, p = this.player; return r === -1 || (!this.survival.spectator && (p.x - x) ** 2 + (p.y - y) ** 2 + (p.z - z) ** 2 < r * r); };
     sim.fire.raining = () => this.weather.isRaining(); sim.fire.rainingAt = (x, y, z) => this.weather.rainingAt(x, y, z);
+    // (FireBlock.tick: the odds of catching rise with the difficulty)
+    sim.fire.difficulty = () => this.difficulty;
     sim.fire.burnout = (x, y, z) => this.worldgen.biomes[world.biomeNames[world.biomeQuart(x >> 2, y >> 2, z >> 2)]]?.attributes?.['minecraft:gameplay/increased_fire_burnout'] === true;
     // LevelReader.getEffectiveSkyBrightness and the angle of the sun, for daylight detectors
     sim.daylightInput = (x, y, z) => { const l = world.getLight(x, y, z); return [Math.max((l < 0 ? 15 : l >> 4) - this.skyDarken(), 0), this.env.get('visual/sun_angle', 1) as number]; };
@@ -1909,10 +1921,10 @@ export class Game {
     } catch (e) { this.chat(this.uiAssets.tr('screenshot.failure', String(e))); }
   }
   /** the game mode changes (GameModeCommand.setMode): by command, by the switcher (F3 + F4) or by F3 + N */
-  setGameMode(mode: GameMode) {
+  setGameMode(mode: GameMode, quiet = false) {
     const sv = this.survival; if (sv.mode === mode) return;
     sv.setMode(mode); this.cursor.stack = null; if (this.save_) { this.save_.mode = mode; this.saves.persist(); }
-    this.chat(this.uiAssets.tr('commands.gamemode.success.self', this.uiAssets.tr('gameMode.' + mode)));
+    if (!quiet) this.chat(this.uiAssets.tr('commands.gamemode.success.self', this.uiAssets.tr('gameMode.' + mode)));
   }
   /** a teleport by command */
   teleport(x: number, y: number, z: number, yaw: number, pitch: number) {

@@ -16,7 +16,7 @@ import type { MenuHost } from './menu';
 import type { HurtSource, Mob } from './mobs/entity';
 import { attributeValue, type AttributeModifier } from '../shared/itemdata';
 import { noCollision } from './mobs/physics';
-import { ARMOR_SLOTS, BYPASSES_ARMOR, BYPASSES_INVULNERABILITY, BYPASSES_SHIELD, IS_FIRE, IS_PROJECTILE, NO_KNOCKBACK, afterArmor, bowPower } from './combat';
+import { ARMOR_SLOTS, BYPASSES_ARMOR, BYPASSES_INVULNERABILITY, BYPASSES_SHIELD, DIFFICULTY_ALWAYS, IS_FIRE, IS_PROJECTILE, NO_KNOCKBACK, afterArmor, bowPower } from './combat';
 
 export type GameMode = 'survival' | 'creative' | 'adventure' | 'spectator';
 export const GAME_MODES: GameMode[] = ['survival', 'creative', 'adventure', 'spectator'];
@@ -274,9 +274,16 @@ export class Survival {
   heal(amount: number) { if (this.health > 0) this.health = Math.min(this.health + amount, this.maxHealth); }
   eat(nutrition: number, saturation: number) { this.food = Math.min(Math.max(nutrition + this.food, 0), 20); this.saturation = Math.min(Math.max(saturation + this.saturation, 0), this.food); }
   private tickFood() {
+    const diff = this.game.difficulty;
+    // ServerPlayer.tickRegeneration: on Peaceful health, saturation and food come back by themselves
+    if (diff === 0 && this.game.rules.naturalRegeneration) {
+      if (this.tickCount % 20 === 0) { if (this.health < this.maxHealth) this.heal(1); if (this.saturation < 20) this.saturation += 1; }
+      if (this.tickCount % 10 === 0 && this.food < 20) this.food++;
+    }
     if (this.exhaustion > 4) {
       this.exhaustion -= 4;
-      if (this.saturation > 0) this.saturation = Math.max(this.saturation - 1, 0); else this.food = Math.max(this.food - 1, 0);
+      // (no hunger on Peaceful)
+      if (this.saturation > 0) this.saturation = Math.max(this.saturation - 1, 0); else if (diff !== 0) this.food = Math.max(this.food - 1, 0);
     }
     // game rule natural_health_regeneration
     const hurt = this.health > 0 && this.health < 20 && this.game.rules.naturalRegeneration;
@@ -285,8 +292,8 @@ export class Survival {
     } else if (this.food >= 18 && hurt) {
       if (++this.foodTimer >= 80) { this.heal(1); this.exhaust(6); this.foodTimer = 0; }
     } else if (this.food <= 0) {
-      // normal difficulty: starving stops at half a heart
-      if (++this.foodTimer >= 80) { if (this.health > 1) this.hurt('starve', 1); this.foodTimer = 0; }
+      // starving stops at five hearts on Easy, at half a heart on Normal, never on Hard
+      if (++this.foodTimer >= 80) { if (this.health > 10 || diff === 3 || (this.health > 1 && diff === 2)) this.hurt('starve', 1); this.foodTimer = 0; }
     } else this.foodTimer = 0;
   }
   // ---------------- attributes and equipment
@@ -421,6 +428,12 @@ export class Survival {
     const immune = this.invulnerable && !BYPASSES_INVULNERABILITY.has(type);
     // Player.hurtServer: anything that may hurt sends the parrots off the shoulders (not in creative, not once dying)
     if (!immune && !this.dead && this.health > 0) g.mobs?.releaseShoulders?.();
+    // DamageSource.scalesWithDifficulty: a blow from a mob (and any explosion) is worth nothing on Peaceful, about half on
+    // Easy and half as much again on Hard
+    if (!immune && (DIFFICULTY_ALWAYS.has(type) || (src?.by && !src.by.isPlayer))) {
+      const diff = g.difficulty;
+      if (diff === 0) amount = 0; else if (diff === 1) amount = Math.min(amount / 2 + 1, amount); else if (diff === 3) amount = (amount * 3) / 2;
+    }
     if (IS_FIRE.has(type) && this.effects.has('fire_resistance')) return false;
     // whatever hurts a sleeper wakes them
     if (g.sleep.sleeping && amount > 0 && !immune) g.sleep.stop(true);
