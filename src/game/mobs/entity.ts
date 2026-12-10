@@ -45,7 +45,9 @@ export interface PlayerRef extends Target { eyeY: number; width: number; height:
   /** flying (creative), in water */
   flying: boolean; inWater: boolean;
   /** a spectator (EntitySelector.NO_SPECTATORS leaves it out); sprinting (on a camel it goes faster) */
-  spectator?: boolean; sprinting?: boolean; }
+  spectator?: boolean; sprinting?: boolean;
+  /** riding something (an armadillo fears that) */
+  passenger?: boolean; }
 /** DamageSource: who is behind a blow and where it came from */
 export interface HurtSource {
   /** the living cause (DamageSource.getEntity) */
@@ -338,6 +340,8 @@ export interface MobDef {
   zombieGroup?: boolean;
   /** the sound a mob makes while it swims, and its ambient, hurt and death sounds when they depend on its state */
   sound?(mob: Mob, kind: 'ambient' | 'hurt' | 'death'): string | undefined;
+  /** the step sound when it depends on the mob (its sound variant, its age) */
+  stepSound?(mob: Mob): string;
 }
 const rnd = { int: (n: number) => Math.floor(Math.random() * n), float: () => f(Math.random()), double: () => Math.random(), gaussian: () => { let u = 0, v = 0; while (u === 0) u = Math.random(); while (v === 0) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); } };
 export type Rnd = typeof rnd;
@@ -616,7 +620,8 @@ export class Mob implements PathMob, Target {
   /** Entity.playStepSound: the mob's own step sound, else the step sound of the block (creepers) */
   protected playStepSound(on: number) {
     const w = this.world;
-    if (this.def.sounds.step) this.playSound(this.def.sounds.step, 0.15, 1);
+    const step = this.def.stepSound?.(this) ?? this.def.sounds.step;
+    if (step) this.playSound(step, 0.15, 1);
     else { const t = w.info.soundTypes[w.info.blockData.get(w.blocks.name(on))?.sound ?? 0]; if (t) this.playSound(t[3], t[0] * 0.15, t[1]); }
   }
   /** Entity.ticksFrozen and isInPowderSnow */
@@ -720,6 +725,8 @@ export class Mob implements PathMob, Target {
   }
   /** LivingEntity.discardFriction: no slowing down through the air or on the ground */
   discardFriction = false;
+  /** the body control's turn (BodyRotationControl.clientTick; an armadillo rolled up keeps still) */
+  protected tickBodyControl() { this.bodyCtl.tick(); }
   /** LivingEntity.getFlyingSpeed */
   protected flyingSpeed(): number { return f(0.02); }
   /** Entity.omnidirectionalAirMover (parrots) */
@@ -1009,7 +1016,7 @@ export class Mob implements PathMob, Target {
     if (this.alive && this.rnd.int(1000) < this.ambientSoundTime++) { this.ambientSoundTime = -this.ambientInterval(); this.playSound(this.soundOf('ambient')); }
     this.aiStep();
     // LivingEntity.tick: the body follows the movement (Mob.tickHeadTurn)
-    this.bodyCtl.tick();
+    this.tickBodyControl();
     while (this.yRot - this.yRotO < -180) this.yRotO -= 360; while (this.yRot - this.yRotO >= 180) this.yRotO += 360;
     while (this.yBodyRot - this.yBodyRotO < -180) this.yBodyRotO -= 360; while (this.yBodyRot - this.yBodyRotO >= 180) this.yBodyRotO += 360;
     while (this.yHeadRot - this.yHeadRotO < -180) this.yHeadRotO -= 360; while (this.yHeadRot - this.yHeadRotO >= 180) this.yHeadRotO += 360;

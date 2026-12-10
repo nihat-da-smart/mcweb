@@ -10,6 +10,7 @@ import { Wolf } from './wolf';
 import { Horse } from './equine';
 import { Cat, Ocelot } from './feline';
 import { Goat } from './goat';
+import { Armadillo } from './armadillo';
 import { Parrot, imitateNearby, parrotAmbient, parrotPitch } from './parrot';
 import type { Game } from '../../engine/game';
 import { parseSeed } from '../../engine/game';
@@ -26,7 +27,7 @@ import type { PrimedTnt } from '../projectiles';
 import { MOON_PHASES } from '../../engine/env';
 // DimensionType.MOON_BRIGHTNESS_PER_PHASE
 const MOON_BRIGHTNESS = [1, 0.75, 0.5, 0.25, 0, 0.25, 0.5, 0.75];
-import { species, SHEEP_COLORS } from './species';
+import { species, SHEEP_COLORS, SOUND_VARIANTS } from './species';
 import { Piglin } from './piglin';
 import { EnderDragon, partBox, type DragonPart } from './dragon';
 import { Shulker } from './shulker';
@@ -688,7 +689,11 @@ export class Mobs {
       for (const [c, wgt] of list) { r -= wgt; if (r < 0) { color = c; break; } }
       if (color === list[list.length - 1][0] && Math.floor(Math.random() * 500) === 0) color = 'pink';
       m.data.color = color;
-    } else m.data.variant = climate;
+    } else {
+      m.data.variant = climate;
+      // Pig, Cow and Chicken.finalizeSpawn: a voice of their kind at random (the young of a pair keep the classic one)
+      const voices = Object.keys(SOUND_VARIANTS[type]); m.data.sound = voices[Math.floor(Math.random() * voices.length)];
+    }
     this.list.push(m);
     return m;
   }
@@ -829,7 +834,7 @@ export class Mobs {
   // ---------------- tick
   tick() {
     const g = this.game, p = g.player, sv = g.survival, pl = this.player;
-    pl.x = p.x; pl.y = p.y; pl.z = p.z; pl.eyeY = p.y + p.eyeHeight; pl.yaw = p.yaw; pl.pitch = p.pitch; pl.alive = !sv.dead; pl.creative = sv.invulnerable; pl.spectator = sv.spectator; pl.sprinting = p.sprinting;
+    pl.x = p.x; pl.y = p.y; pl.z = p.z; pl.eyeY = p.y + p.eyeHeight; pl.yaw = p.yaw; pl.pitch = p.pitch; pl.alive = !sv.dead; pl.creative = sv.invulnerable; pl.spectator = sv.spectator; pl.sprinting = p.sprinting; pl.passenger = !!p.vehicle;
     pl.lastHurtBy = sv.lastHurtBy && (sv.lastHurtBy as Mob).alive ? (sv.lastHurtBy as Mob) : null; pl.lastHurtByStamp = sv.lastHurtByStamp;
     pl.lastHurt = sv.lastHurtMob && (sv.lastHurtMob as Mob).alive ? (sv.lastHurtMob as Mob) : null; pl.lastHurtStamp = sv.lastHurtMobStamp;
     pl.held = sv.inv.held?.id ?? null; pl.offhand = sv.inv.items[40]?.id ?? null; pl.head = sv.inv.items[39]?.id ?? null; for (let i = 0; i < 4; i++) pl.armor[i] = sv.inv.items[36 + i]?.id ?? null; pl.motion[0] = p.x - p.ox; pl.motion[1] = p.y - p.oy; pl.motion[2] = p.z - p.oz; pl.sneaking = p.crouching; pl.height = p.height; pl.moveX = p.xxa; pl.moveZ = p.zza; pl.sleeping = g.sleep.sleeping; pl.sleepTimer = g.sleep.counter; pl.flying = p.flying; pl.inWater = p.inWater;
@@ -1488,6 +1493,11 @@ export class Mobs {
       if (!sv.creative) sv.damageHeld(1);
       return true;
     }
+    // Armadillo.mobInteract: a brush takes a scute off a grown one (and wears down by 16); rolled up, it takes nothing
+    if (m instanceof Armadillo) {
+      if (held?.id === 'brush' && m.brushOffScute()) { if (!sv.creative) sv.damageHeld(16); return true; }
+      if (m.scared) return false;
+    }
     // Cow.mobInteract and Goat.mobInteract: a bucket fills with milk (the sound at the player); ItemUtils.createFilledResult
     // keeps a creative player's bucket and gives them a milk bucket if they have none
     if ((m.def.type === 'cow' || m.def.type === 'mooshroom' || m instanceof Goat) && held?.id === 'bucket' && !m.baby) {
@@ -1532,7 +1542,12 @@ export class Mobs {
       if (held?.id === 'saddle' && m.canSaddle()) { m.putSaddle(held); if (!sv.creative) sv.consumeHeld(); return true; }
     }
     // Wolf.mobInteract: taming, feeding, collars, sitting down
-    if (m instanceof Wolf) { const r = m.interactWith(held?.id ?? null); if (r) { if (r === 'used' && !sv.creative) sv.consumeHeld(); return true; } }
+    // Mob.attemptToShearEquipment: shears take a tame wolf's armour off
+    if (m instanceof Wolf && held?.id === 'shears' && m.tame && !g.input.shift) {
+      const st = m.shearArmor();
+      if (st) { sv.entities.spawn(m.x, m.y + 0.81875, m.z, st); if (!sv.creative) sv.damageHeld(1); return true; }
+    }
+    if (m instanceof Wolf) { const r = m.interactWith(held?.id ?? null, held ?? null); if (r) { if (r === 'used' && !sv.creative) sv.consumeHeld(); return true; } }
     // SnowGolem.mobInteract: shears take its pumpkin off
     if (m instanceof SnowGolem && held?.id === 'shears') {
       if (!m.shear()) return false;

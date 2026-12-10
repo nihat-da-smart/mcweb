@@ -4,13 +4,12 @@
 // husk carries a husk with an iron spear and a parched behind it through the desert at night, and its charge is four
 // times as fast; it eats rabbit feet and can be ridden once the mobs on it are gone.
 import { Horse, type HorseInteraction } from './equine';
-import { Brained, type Tracker } from './piglin';
-import { Mob, type MobDef, type MobWorld, type HurtSource, type PlayerRef, type Target } from './entity';
+import { Brained } from './piglin';
+import { Mob, type MobDef, type MobWorld, type HurtSource, type PlayerRef } from './entity';
 import { MoveControl, LookControl, BodyRotationControl } from './nav';
 import type { ItemStack } from '../items';
 
 const f = Math.fround, DEG = Math.PI / 180;
-const uniform = (m: Mob, lo: number, hi: number) => lo + m.rnd.int(hi - lo + 1);
 const wrap = (a: number) => { a %= 360; if (a >= 180) a -= 360; if (a < -180) a += 360; return a; };
 /** Camel.SITTING_HEIGHT_DIFFERENCE */
 const SIT_DROP = f(1.43);
@@ -197,11 +196,7 @@ export class Camel extends Brained(Horse) {
       this.runOne('follow', [[1, () => this.startTempt(2.5, close)], [1, () => !this.refuseToMove() && this.followAdult(2.5)]]);
     }
     // RandomLookAround: a glance about now and then while it looks at nothing
-    if (!M.has('look_target') && !M.has('gaze_cooldown')) {
-      const pitch = 0, yaw = wrap(this.yRot + 2 * this.rnd.float() * 30 - 30), yr = yaw * DEG;
-      M.set('look_target', { x: Math.floor(this.x - Math.sin(yr)), y: Math.floor(this.eyeY - Math.sin(pitch * DEG)), z: Math.floor(this.z + Math.cos(yr)) } as Tracker);
-      M.set('gaze_cooldown', true, uniform(this, 150, 250));
-    }
+    this.randomLookAround(150, 250, 30, 0, 0);
     if (!M.has('walk_target')) {
       this.runOne('move', [
         [1, () => !this.refuseToMove() && this.stroll(2)], [1, () => !this.refuseToMove() && this.walkToLook(2, 3)],

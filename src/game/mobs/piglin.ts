@@ -6,8 +6,9 @@
 // Nether.
 import { Mob, type MobDef, type MobWorld, type HurtSource, type Target } from './entity';
 import { PT, type Path } from './path';
-import { landRandomPos, landPosAway, landPosAwayRange, defaultRandomPosTowards, BreedGoal, panicking, spawnChildFromBreeding } from './goals';
+import { landRandomPos, landPosAway, landPosAwayRange, defaultRandomPosTowards, BreedGoal, spawnChildFromBreeding, withinManhattan, PANIC_CAUSES } from './goals';
 import { clipBox, clipLine } from './physics';
+import { F } from '../../shared/stateinfo';
 import { attributeValue } from '../../shared/itemdata';
 import type { GroundItem } from './villager';
 import type { ItemStack } from '../items';
@@ -37,6 +38,8 @@ export class Memories {
     return e.v as T;
   }
   has(k: string): boolean { return this.get(k) !== undefined; }
+  /** Brain.getTimeUntilExpiry: the ticks a memory has left (0 when it is gone or lasts for ever) */
+  left(k: string): number { const e = this.m.get(k); if (!e || e.until === Infinity) return 0; return Math.max(0, e.until - this.now()); }
   set(k: string, v: any, ttl?: number) { if (v === undefined || v === null) this.m.delete(k); else this.m.set(k, { v, until: ttl === undefined ? Infinity : this.now() + ttl }); }
   erase(k: string) { this.m.delete(k); }
 }
@@ -141,12 +144,14 @@ abstract class BrainMob extends Base {
     if (p) { this.walkPath = this.nav.createPath(p[0], p[1], p[2], 0); return !!this.walkPath; }
     return false;
   }
+  /** MoveToTargetSink.checkExtraStartConditions: a kind that may not set off (an armadillo rolled up) */
+  protected mayWalk(): boolean { return true; }
   /** MoveToTargetSink (150 to 250 ticks at most): a path to the walk target, made again when the target moves more than two blocks */
   private walkSink() {
     const M = this.mem, now = this.world.gameTime();
     let wt = M.get<WalkTarget>('walk_target');
     if (this.walkEnd < 0) {
-      if (!wt) return;
+      if (!wt || !this.mayWalk()) return;
       if (this.walkCooldown > 0) { this.walkCooldown--; return; }
       const reached = this.reached(wt);
       if (reached || !this.computePath(wt)) { M.erase('walk_target'); if (reached) M.erase('cant_reach_walk_target_since'); return; }
@@ -270,16 +275,29 @@ abstract class BrainMob extends Base {
   }
   /** Swim: in water deeper than it can wade (or in lava), a jump now and then keeps it afloat */
   protected swimUp(chance: number) { if (((this.inWater && this.waterHeight > this.fluidJumpThreshold()) || this.inLava) && this.rnd.float() < chance) this.jumpNext = true; }
-  /** AnimalPanic: after a blow that panics it (or while it panics), away to a random spot nearby, for five or six seconds */
-  protected animalPanic(now: number, speed: number, may = true, onStart?: () => void) {
+  /**
+   * AnimalPanic: after a blow of a kind that panics it (or while it panics), away to a random spot nearby, for five or six
+   * seconds; one on fire makes for water close by
+   */
+  protected animalPanic(now: number, speed: number, may = true, onStart?: () => void, causes: Set<string> = PANIC_CAUSES) {
     const M = this.mem;
     if (this.panicEnd < 0) {
-      if (!((M.has('hurt_by') && panicking(this)) || M.has('is_panicking')) || !may) return;
+      const hurt = M.get<string>('hurt_by');
+      if (!((hurt !== undefined && causes.has(hurt)) || M.has('is_panicking')) || !may) return;
       onStart?.();
       this.panicEnd = now + uniform(this, 100, 120); M.set('is_panicking', true); this.data.panic = true; M.erase('walk_target'); this.nav.stop();
     }
     if (now > this.panicEnd) { this.panicEnd = -1; M.erase('is_panicking'); this.data.panic = false; return; }
-    if (this.nav.isDone()) { const p = landRandomPos(this, 5, 4); if (p) this.setWalk(trackBlock(p[0], p[1], p[2]), speed, 0); }
+    if (this.nav.isDone()) { const p = this.panicPos(); if (p) this.setWalk(trackBlock(p[0], p[1], p[2]), speed, 0); }
+  }
+  /** AnimalPanic.getPanicPos and lookForWater: water within five blocks (two by two of it for a wide mob) when burning */
+  private panicPos(): number[] | null {
+    const w = this.world, bx = Math.floor(this.x), by = Math.floor(this.y), bz = Math.floor(this.z);
+    if (this.fireTicks > 0 && !(w.info.flags[w.getState(bx, by, bz)] & F.SOLID)) {
+      const water = (x: number, y: number, z: number) => (w.info.fluid[w.getState(x, y, z)] & 3) === 1, wide = Math.ceil(this.width) === 2;
+      for (const [x, y, z] of withinManhattan(bx, by, bz, 5, 1, 5)) if (water(x, y, z) && (!wide || (water(x, y, z + 1) && water(x + 1, y, z) && water(x + 1, y, z + 1)))) return [x, y, z];
+    }
+    return landRandomPos(this, 5, 4);
   }
   /** Animal.canMate: another of its kind, both in love (some kinds ask more) */
   protected canMateWith(o: Mob): boolean { return o !== this && o.def === this.def && this.inLove > 0 && o.inLove > 0; }
@@ -337,6 +355,16 @@ abstract class BrainMob extends Base {
     if (this.lookTicker === 0) { this.lookTicker = uniform(this, lo, hi) - 1; return; }
     if (--this.lookTicker !== 0) return;
     this.setLook(trackEntity(p, true));
+  }
+  /** RandomLookAround: while it looks at nothing and has not glanced about lately, at a block a little to one side */
+  protected randomLookAround(lo: number, hi: number, maxYaw: number, minPitch: number, maxPitch: number) {
+    const M = this.mem; if (M.has('look_target') || M.has('gaze_cooldown')) return;
+    const DEG = Math.PI / 180, pitch = Math.min(Math.max(this.rnd.float() * (maxPitch - minPitch) + minPitch, -90), 90);
+    let yaw = (this.yRot + 2 * this.rnd.float() * maxYaw - maxYaw) % 360; if (yaw >= 180) yaw -= 360; if (yaw < -180) yaw += 360;
+    // Vec3.directionFromRotation from the eyes
+    const c = Math.cos(pitch * DEG), x = this.x - Math.sin(yaw * DEG) * c, y = this.eyeY - Math.sin(pitch * DEG), z = this.z + Math.cos(yaw * DEG) * c;
+    M.set('look_target', trackBlock(x, y, z));
+    M.set('gaze_cooldown', true, uniform(this, lo, hi));
   }
   /** the nearest block of a block tag within eight blocks sideways and four up and down, by Manhattan distance */
   protected findBlock(tag: string, lit = false): number[] | undefined {

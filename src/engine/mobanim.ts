@@ -111,6 +111,24 @@ export function fox(root: ModelPart, c: AnimCtx) {
   if (d.sleeping) { head.xRot = 0; head.yRot = (-Math.PI * 2) / 3; head.zRot = Math.cos(c.age * 0.027) / 22; }
 }
 /**
+ * ArmadilloModel.setupAnim (AdultArmadilloModel, BabyArmadilloModel): curled up, only the shell (the cube) shows; else the
+ * head turns a little and it walks; then rolling up, unrolling and peeking out
+ */
+export function armadillo(root: ModelPart, c: AnimCtx) {
+  const m = c.m as any, body = kid(root, 'body'), rh = kid(root, 'right_hind_leg'), lh = kid(root, 'left_hind_leg'), cube = kid(root, 'cube');
+  const head = body ? kid(body, 'head') : undefined, tail = body ? kid(body, 'tail') : undefined;
+  if (!body || !rh || !lh || !cube || !head || !tail) return;
+  const P = c.m.baby ? 'BabyArmadilloAnimation.ARMADILLO_BABY_' : 'ArmadilloAnimation.ARMADILLO_', hiding = m.hidingInShell();
+  body.skipDraw = hiding; lh.visible = rh.visible = tail.visible = !hiding; cube.visible = hiding;
+  if (!hiding) {
+    head.xRot = Math.min(Math.max(c.headPitch, -22.5), 25) * RAD; head.yRot = Math.min(Math.max(c.headYaw, -32.5), 32.5) * RAD;
+    // KeyframeAnimation.applyWalk(pos, speed, 16.5, 2.5)
+    keyframes(root, P + 'WALK', Math.trunc(c.pos * 50 * 16.5), Math.min(c.speed * 2.5, 1));
+  }
+  const a = m.anim ?? {};
+  for (const [k, n] of [['rollOut', 'ROLL_OUT'], ['rollUp', 'ROLL_UP'], ['peek', 'PEEK']] as const) { const t = since(a[k], c.age); if (t !== null) keyframes(root, P + n, t); }
+}
+/**
  * GoatModel.setupAnim (a QuadrupedModel) and BabyGoatModel: the walk, the horns it still has, and the head lowered for a
  * ram (a kid otherwise holds its head tipped down a little)
  */

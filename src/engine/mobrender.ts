@@ -3,6 +3,7 @@
 // drawn into the same per texture batches as the block entities.
 import { potionColor, potionEffects } from '../game/effects';
 import { TROPICAL_PATTERNS } from '../game/mobs/aquatic';
+import { wolfArmorCracks } from '../game/mobs/wolf';
 import type { Mob } from '../game/mobs/entity';
 import type { ItemStack } from '../game/items';
 import type { Arrow, Bullet } from '../game/projectiles';
@@ -147,6 +148,7 @@ export class MobRenderer {
     if (t === 'horse') return [baby ? 'horse_baby#main' : 'horse#main', `horse/horse_${m.data.coat ?? 'white'}${baby ? '_baby' : ''}`];
     if (t === 'donkey' || t === 'mule') return [baby ? t + '_baby#main' : t + '#main', `horse/${t}${baby ? '_baby' : ''}`];
     if (t === 'dolphin') return [baby ? 'dolphin_baby#main' : 'dolphin#main', baby ? 'dolphin/dolphin_baby' : 'dolphin/dolphin'];
+    if (t === 'armadillo') return [baby ? 'armadillo_baby#main' : 'armadillo#main', baby ? 'armadillo/armadillo_baby' : 'armadillo/armadillo'];
     if (t === 'goat') return [baby ? 'goat_baby#main' : 'goat#main', baby ? 'goat/goat_baby' : 'goat/goat'];
     // CamelRenderer and CamelHuskRenderer (the husk on the grown camel's model)
     if (t === 'camel') return [baby ? 'camel_baby#main' : 'camel#main', baby ? 'camel/camel_baby' : 'camel/camel'];
@@ -441,6 +443,13 @@ export class MobRenderer {
       one(() => { P.translate(0.2, -0.35, 0.5); P.rotate(1, 42); P.translate(0.1, 0, -0.6); P.rotate(1, -48); });
       if (head) one(() => { head.transform(P); P.translate(0, -0.7, -0.2); P.rotate(1, -78); });
     }
+    // WolfArmorLayer: a grown wolf's armour (WOLF_BODY, the overlay only when dyed), then its cracks as it wears down
+    const body = m.def.type === 'wolf' && !m.baby ? m.data.body as { id: string; color?: number; damage?: number } | undefined : undefined;
+    if (body && this.equipLayers) {
+      for (const l of this.equipLayers(body.id, 'wolf_body')) { const col = l.dyeable ? body.color ?? l.dye ?? 0 : 0xffffff; if (col) part('wolf_armor#main', 'equipment/wolf_body/' + l.texture, col); }
+      const max = m.world.itemData.get(body.id, 'max_damage') ?? 0, cracks = max > 0 ? wolfArmorCracks(body.damage ?? 0, max) : 0;
+      if (cracks) part('wolf_armor#main', 'wolf/wolf_armor_crackiness_' + ['', 'low', 'medium', 'high'][cracks], 0xffffff, false, true);
+    }
     // WolfCollarLayer: the collar of a tame wolf in its dye colour
     if (m.def.type === 'wolf' && m.data.tame) part(layer, m.baby ? 'wolf/wolf_collar_baby' : 'wolf/wolf_collar', DYE[m.data.collar ?? 'red'] ?? 0xffffff);
     // LlamaDecorLayer: the carpet it wears
@@ -462,7 +471,7 @@ export class MobRenderer {
     if (fam === 'equine') {
       const eq = m.data.equip as ({ id: string } | null)[] | undefined;
       if (m.def.type === 'horse' && m.data.markings && m.data.markings !== 'none') part(layer, `horse/horse_markings_${m.data.markings}${m.baby ? '_baby' : ''}`, 0xffffff, false, true);
-      if (eq?.[1] && !m.baby && this.equipLayers) for (const l of this.equipLayers(eq[1].id, 'horse_body')) if (!l.dyeable || l.dye) part('horse_armor#main', 'equipment/horse_body/' + l.texture, l.dyeable ? l.dye! : 0xffffff);
+      if (eq?.[1] && !m.baby && this.equipLayers) for (const l of this.equipLayers(eq[1].id, 'horse_body')) { const col = l.dyeable ? (eq[1] as { color?: number }).color ?? l.dye ?? 0 : 0xffffff; if (col) part('horse_armor#main', 'equipment/horse_body/' + l.texture, col); }
       const kind = m.def.type + '_saddle';
       if (eq?.[0] && !m.baby && this.equipLayers) for (const l of this.equipLayers(eq[0].id, kind)) part(m.def.type + '#saddle', `equipment/${kind}/${l.texture}`, 0xffffff);
     }

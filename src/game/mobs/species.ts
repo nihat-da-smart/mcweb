@@ -16,6 +16,7 @@ import { wolf } from './wolf';
 import { equines } from './equine';
 import { camels } from './camel';
 import { goat } from './goat';
+import { armadillo } from './armadillo';
 import { dolphin } from './dolphin';
 import { felines } from './feline';
 import { parrot } from './parrot';
@@ -71,6 +72,14 @@ class EatBlockGoal extends Goal {
 }
 
 const sounds = (name: string) => ({ ambient: `entity.${name}.ambient`, hurt: `entity.${name}.hurt`, death: `entity.${name}.death`, step: `entity.${name}.step` });
+/**
+ * the sound variants of pigs, cows and chickens (pig_sound_variant, cow_sound_variant, chicken_sound_variant): the prefix of
+ * each one's sound events. Every young pig and chicken sounds the same whatever its variant; a cow has no young voice.
+ */
+export const SOUND_VARIANTS: Record<string, Record<string, string>> = {
+  pig: { classic: 'pig', mini: 'pig_mini', big: 'pig_big' }, cow: { classic: 'cow', moody: 'cow_moody' }, chicken: { classic: 'chicken', picky: 'chicken_picky' },
+};
+const voiced = (m: Mob, kind: string) => (m.baby && kind !== 'cow' ? 'baby_' + kind : SOUND_VARIANTS[kind][m.data.sound ?? 'classic'] ?? kind);
 export interface SpeciesHooks {
   /** a biome tag holds a biome */
   biomeHas(biome: string, tag: string): boolean;
@@ -88,7 +97,7 @@ export interface SpeciesHooks {
 }
 export function species(h: SpeciesHooks): Record<string, MobDef> {
   const base = baseSpecies(h);
-  const all: Record<string, MobDef> = { ...base, ...villagers(), ...golems(), ...monsters(base), enderman: enderman(h.enderman), slime: slime(h.slime), bat: bat(), silverfish: silverfish(h.silverfish), phantom: phantom(), ender_dragon: enderDragon(), shulker: shulker(h.shulker), witch: witch(), wither: wither(), ...aquatic(), dolphin: dolphin(), ...equines(), ...camels(), goat: goat(), ...felines(), rabbit: rabbit(), wolf: wolf(h.biomeHas), polar_bear: polarBear(), fox: fox(h.biomeHas), parrot: parrot() };
+  const all: Record<string, MobDef> = { ...base, ...villagers(), ...golems(), ...monsters(base), enderman: enderman(h.enderman), slime: slime(h.slime), bat: bat(), silverfish: silverfish(h.silverfish), phantom: phantom(), ender_dragon: enderDragon(), shulker: shulker(h.shulker), witch: witch(), wither: wither(), ...aquatic(), dolphin: dolphin(), ...equines(), ...camels(), goat: goat(), armadillo: armadillo(), ...felines(), rabbit: rabbit(), wolf: wolf(h.biomeHas), polar_bear: polarBear(), fox: fox(h.biomeHas), parrot: parrot() };
   Object.assign(all, traders());
   Object.assign(all, netherMobs(base, all.slime, h.nether));
   Object.assign(all, piglinMobs(h.piglins));
@@ -111,7 +120,8 @@ export function species(h: SpeciesHooks): Record<string, MobDef> {
 function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
   return {
     pig: {
-      type: 'pig', shadow: 0.7, width: 0.9, height: 0.9, eye: 0.9 * 0.85, babyWidth: 0.45, babyHeight: 0.45, babyEye: 0.45 * 0.85, maxHealth: 10, speed: 0.25, sounds: sounds('pig'), food: 'pig_food', eatSound: (m) => (m.baby ? 'entity.baby_pig.eat' : 'entity.pig.eat'),
+      type: 'pig', shadow: 0.7, width: 0.9, height: 0.9, eye: 0.9 * 0.85, babyWidth: 0.45, babyHeight: 0.45, babyEye: 0.45 * 0.85, maxHealth: 10, speed: 0.25, sounds: sounds('pig'), food: 'pig_food',
+      sound: (m, kind) => `entity.${voiced(m, 'pig')}.${kind}`, eatSound: (m) => `entity.${voiced(m, 'pig')}.eat`, stepSound: (m) => (m.baby ? 'entity.baby_pig.step' : 'entity.pig.step'),
       create: (w, d) => new Pig(w, d),
       goals: (m) => {
         m.goals.add(0, new FloatGoal(m)); m.goals.add(1, new PanicGoal(m, 1.25)); m.goals.add(3, new BreedGoal(m, 1.0));
@@ -121,6 +131,7 @@ function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
     },
     cow: {
       type: 'cow', shadow: 0.7, width: 0.9, height: 1.4, eye: 1.3, babyWidth: 0.45, babyHeight: 0.7, babyEye: 0.665, maxHealth: 10, speed: 0.2, soundVolume: 0.4, sounds: sounds('cow'), food: 'cow_food',
+      sound: (m, kind) => `entity.${voiced(m, 'cow')}.${kind}`, stepSound: (m) => `entity.${voiced(m, 'cow')}.step`,
       goals: (m) => {
         m.goals.add(0, new FloatGoal(m)); m.goals.add(1, new PanicGoal(m, 2.0)); m.goals.add(2, new BreedGoal(m, 1.0)); m.goals.add(3, new TemptGoal(m, 1.25, 'cow_food'));
         m.goals.add(4, new FollowParentGoal(m, 1.25)); m.goals.add(5, new WaterAvoidingRandomStrollGoal(m, 1.0)); m.goals.add(6, new LookAtPlayerGoal(m, 6)); m.goals.add(7, new RandomLookAroundGoal(m));
@@ -152,6 +163,7 @@ function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
     chicken: {
       type: 'chicken', shadow: 0.3, width: 0.4, height: 0.7, eye: 0.644, babyWidth: 0.3, babyHeight: 0.4, babyEye: 0.4 * 0.85, maxHealth: 4, speed: 0.25, fallImmune: true, sounds: sounds('chicken'), food: 'chicken_food',
       seat: 0.7, seatBack: 0.1,
+      sound: (m, kind) => `entity.${voiced(m, 'chicken')}.${kind}`, stepSound: (m) => (m.baby ? 'entity.baby_chicken.step' : 'entity.chicken.step'),
       goals: (m) => {
         m.goals.add(0, new FloatGoal(m)); m.goals.add(1, new PanicGoal(m, 1.4)); m.goals.add(2, new BreedGoal(m, 1.0)); m.goals.add(3, new TemptGoal(m, 1.0, 'chicken_food'));
         m.goals.add(4, new FollowParentGoal(m, 1.1)); m.goals.add(5, new WaterAvoidingRandomStrollGoal(m, 1.0)); m.goals.add(6, new LookAtPlayerGoal(m, 6)); m.goals.add(7, new RandomLookAroundGoal(m));

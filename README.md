@@ -234,6 +234,15 @@ Ported from the game code and data, checked with small test worlds and by eye:
   and charges. What it hits is thrown far; a goat that charges into stone, packed ice, logs or some ores loses a
   horn instead, which drops as a goat horn. Wheat makes them follow you and breed, a bucket milks them, they take ten
   blocks less fall damage, and one in fifty is a screaming goat that is louder and charges far more often
+- armadillos in the savannas and badlands: the undead nearby, whatever hurt one, or a player who sprints or rides
+  close makes it roll up into a ball, where blows hurt it far less; it peeks out now and then and unrolls once the
+  danger has been gone for a few seconds. It sheds a scute every five to ten minutes, a brush takes one off (and
+  wears down), and spider eyes tempt them and make them breed. Fire and the like make it flee instead
+- wolf armour: made from scutes, it goes on a grown tame wolf and takes every blow for it (magic, drowning and the
+  like still get through), cracking as it wears down until it breaks. A scute mends it while the wolf sits, shears
+  take it off, and dye shows on it. Dyed leather horse armour shows its colour too
+- pigs, cows and chickens have voices of their own (classic, mini and big pigs, moody cows, picky chickens), and their
+  young sound younger; pigs, foxes, cats, goats and armadillos make a sound when they eat what you feed them
 - goat horns: from goats and pillager outposts, eight of them in the creative inventory. Using one raises it to
   your mouth and plays its call, heard 256 blocks away; then it rests for seven seconds. Music discs name their song
 - mobs ride mobs: one spider in a hundred comes with a skeleton on its back, a young zombie may ride a chicken

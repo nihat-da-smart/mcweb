@@ -1,7 +1,10 @@
 // Wolf (with TamableAnimal and NeutralMob): packs in the colours of their biome hunting sheep, rabbits, foxes and
 // skeletons; tamed with bones, they sit, follow their owner (teleporting when left behind), defend it, beg for food,
-// shake off water, wear a collar and grow angry at whoever hurts them.
+// shake off water, wear a collar and grow angry at whoever hurts them. Tame grown ones wear wolf armour, which takes
+// the blows for them until it breaks, cracking as it wears; armadillo scutes mend it while the wolf sits.
 import { Mob, MobDef, MobWorld, HurtSource, SpawnCheck, Target } from './entity';
+import { attributeValue } from '../../shared/itemdata';
+import type { ItemStack } from '../items';
 import {
   Goal, LOOK, FloatGoal, AvoidEntityGoal, PanicGoal, BreedGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, LeapAtTargetGoal, MeleeAttackGoal,
   HurtByTargetGoal, PlayerTargetGoal, NearestMobTargetGoal, SitWhenOrderedToGoal, FollowOwnerGoal, OwnerTargetGoal,
@@ -15,6 +18,10 @@ const BIOME_VARIANT: [string, string][] = [
   ['snowy_taiga', 'ashen'], ['old_growth_pine_taiga', 'black'], ['old_growth_spruce_taiga', 'chestnut'], ['#is_jungle', 'rusty'], ['grove', 'snowy'],
   ['#is_savanna', 'spotted'], ['#is_badlands', 'striped'], ['forest', 'woods'],
 ];
+/** DamageTypeTags.BYPASSES_WOLF_ARMOR, for the kinds of damage that exist here */
+const BYPASSES_WOLF_ARMOR = new Set(['generic_kill', 'out_of_world', 'cramming', 'drown', 'dry_out', 'freeze', 'in_wall', 'indirect_magic', 'magic', 'outside_border', 'starve', 'thorns', 'wither']);
+/** Crackiness.WOLF_ARMOR: how cracked armour looks by what is left of it (0 none, 1 low, 2 medium, 3 high) */
+export const wolfArmorCracks = (damage: number, max: number): number => { const fr = Math.fround((max - damage) / max); return fr < Math.fround(0.32) ? 3 : fr < Math.fround(0.69) ? 2 : fr < Math.fround(0.95) ? 1 : 0; };
 // DamageTypeTags.PANIC_ENVIRONMENTAL_CAUSES
 const ENV_PANIC = new Set(['cactus', 'freeze', 'hot_floor', 'in_fire', 'lava', 'lightning_bolt', 'on_fire']);
 
@@ -30,6 +37,7 @@ export class Wolf extends Mob {
   private sounds(): string { return this.baby ? 'baby_wolf' : WOLF_SOUNDS[this.data.sound ?? 0] ?? 'wolf'; }
   soundOf(kind: 'ambient' | 'hurt' | 'death'): string | undefined {
     const s = this.sounds();
+    if (kind === 'hurt' && this.absorbed) return 'item.wolf_armor.damage';
     if (kind !== 'ambient') return `entity.${s}.${kind}`;
     // Wolf.getAmbientSound: growls when angry; one time in three it pants (whines when tame and hurt)
     if (this.angry) return `entity.${s}.growl`;
@@ -43,6 +51,42 @@ export class Wolf extends Mob {
     return Math.PI / 5;
   }
   hurt(type: string, amount: number, src: HurtSource | null = null): boolean { this.data.sitting = false; return super.hurt(type, amount, src); }
+  // ---------------- wolf armour (the BODY slot)
+  get bodyArmor(): ItemStack | null { return (this.data.body as ItemStack | undefined) ?? null; }
+  /** the last blow went to the armour (Wolf.getHurtSound: the armour's sound then) */
+  private absorbed = false;
+  protected armorPoints(): number { const a = this.bodyArmor; return super.armorPoints() + (a ? attributeValue(0, this.world.itemData.modifiers(a.id, 'armor', 'body')) : 0); }
+  /** Wolf.canArmorAbsorb: wolf armour takes every blow but those that go through it */
+  armorAbsorbs(type: string): boolean { return this.bodyArmor?.id === 'wolf_armor' && !BYPASSES_WOLF_ARMOR.has(type); }
+  /** Wolf.actuallyHurt: the armour takes the blow instead, and cracks (with bits of scute) as it wears; it may break */
+  protected actuallyHurt(type: string, amount: number, src?: HurtSource | null) {
+    this.absorbed = this.armorAbsorbs(type);
+    if (!this.absorbed) { super.actuallyHurt(type, amount, src); return; }
+    const st = this.bodyArmor!, D = this.world.itemData, max = D.get(st.id, 'max_damage') ?? 0, before = st.damage ?? 0;
+    // ItemStack.hurtAndBreak (unbreaking spares a point of wear with a chance of 60 % / (level + 1))
+    let n = Math.ceil(amount); const ub = st.ench?.unbreaking ?? 0;
+    if (ub > 0) { let spared = 0; for (let k = 0; k < n; k++) if (this.rnd.float() < 0.6 / (ub + 1)) spared++; n -= spared; }
+    let after = before;
+    if (n > 0 && max > 0 && !D.has(st.id, 'unbreakable')) {
+      st.damage = after = before + n;
+      if (st.damage >= max) { this.data.body = null; this.world.itemBroke?.(this, st.id); }
+    }
+    const now = this.bodyArmor ? wolfArmorCracks(after, max) : 0;
+    if (wolfArmorCracks(before, max) !== now) {
+      this.playSound('item.wolf_armor.crack', 1, 1);
+      for (let i = 0; i < 20; i++) this.world.itemCrumb('armadillo_scute', this.x + this.rnd.gaussian() * 0.2, this.y + 1 + this.rnd.gaussian() * 0.1, this.z + this.rnd.gaussian() * 0.2);
+    }
+  }
+  /** the armour always drops when the wolf dies (setItemSlotAndDropWhenKilled) */
+  protected die() { const st = this.bodyArmor; super.die(); if (st) { this.world.spawnItem(this.x, this.y, this.z, st); this.data.body = null; } }
+  /** Mob.attemptToShearEquipment: shears take the armour off (for the owner) */
+  shearArmor(): ItemStack | null {
+    const st = this.bodyArmor; if (!st) return null;
+    const e = this.world.itemData.get(st.id, 'equippable') as { can_be_sheared?: boolean; shearing_sound?: string } | undefined;
+    if (!e?.can_be_sheared) return null;
+    this.data.body = null; this.playSound(e.shearing_sound?.replace('minecraft:', ''), 1, 1);
+    return st;
+  }
   tick() {
     super.tick();
     if (!this.alive) return;
@@ -86,8 +130,11 @@ export class Wolf extends Mob {
     if (m.def.type === 'wolf') return !m.data.tame;
     return !m.data.tame;
   }
-  /** Wolf.mobInteract: tame wolves eat to heal, take collar dyes, sit or stand; a bone tames a wild one one time in three */
-  interactWith(item: string | null): 'used' | 'kept' | null {
+  /**
+   * Wolf.mobInteract: tame wolves eat to heal, take collar dyes, put on wolf armour (grown ones), have it mended with a
+   * scute while they sit, sit or stand; a bone tames a wild one one time in three
+   */
+  interactWith(item: string | null, stack: ItemStack | null = null): 'used' | 'kept' | null {
     const w = this.world;
     if (this.tame) {
       if (item && w.inTag(item, 'wolf_food') && this.health < this.maxHealth) {
@@ -96,6 +143,18 @@ export class Wolf extends Mob {
       }
       const dye = item?.endsWith('_dye') ? item.slice(0, -4) : null;
       if (dye) { if (dye !== (this.data.collar ?? 'red')) { this.data.collar = dye; return 'used'; } return null; }
+      const eq = item ? w.itemData.get(item, 'equippable') as { slot?: string; allowed_entities?: string | string[]; equip_sound?: string } | undefined : undefined;
+      const allowed = eq?.allowed_entities === undefined || [eq.allowed_entities].flat().some((e) => String(e).replace('minecraft:', '') === 'wolf');
+      if (stack && eq?.slot === 'body' && allowed && !this.bodyArmor && !this.baby) {
+        this.data.body = { ...stack, count: 1 }; if (eq.equip_sound) this.playSound(eq.equip_sound.replace('minecraft:', ''), 1, 1);
+        return 'used';
+      }
+      const body = this.bodyArmor, rep = body ? w.itemData.get(body.id, 'repairable') as { items?: string } | undefined : undefined;
+      if (this.sittingPose && body && (body.damage ?? 0) > 0 && item && rep?.items && (rep.items.startsWith('#') ? w.inTag(item, rep.items.slice(1)) : rep.items.replace('minecraft:', '') === item)) {
+        this.playSound('item.wolf_armor.repair', 1, 1);
+        body.damage = Math.max(0, (body.damage ?? 0) - Math.trunc((w.itemData.get(body.id, 'max_damage') ?? 0) * 0.125));
+        return 'used';
+      }
       // Animal.mobInteract (breeding food) comes first
       if (item && w.inTag(item, 'wolf_food') && this.age === 0 && this.inLove <= 0) return null;
       this.data.sitting = !this.data.sitting; this.jumping = false; this.nav.stop(); this.target = null;
