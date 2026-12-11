@@ -5,6 +5,7 @@ import { FORMAT_COLORS } from '../ui/gfx';
 import { perform, playerSource, commandTree } from './cmd/engine';
 import './cmd/commands/index';
 import { hoverAtX, withHover } from '../ui/hover';
+import { clickAtX, type ClickAction } from '../ui/click';
 
 /** GuiMessageSource: what the client says itself, what the server says, what players say */
 export type ChatSource = 'client' | 'server' | 'player';
@@ -162,6 +163,13 @@ export class Chat {
     if (!this.focused) return null;
     const lx = mx / this.drawnScale - 4, ly = my / this.drawnScale;
     for (const l of this.drawn) if (ly >= l.top && ly < l.top + 9) return hoverAtX(g, l.text, lx);
+    return null;
+  }
+  /** the click event of the text under the pointer in the open chat (ChatScreen.mouseClicked), if it has one */
+  clickAt(g: Gfx, mx: number, my: number): ClickAction | null {
+    if (!this.focused) return null;
+    const lx = mx / this.drawnScale - 4, ly = my / this.drawnScale;
+    for (const l of this.drawn) if (ly >= l.top && ly < l.top + 9) return clickAtX(g, l.text, lx);
     return null;
   }
   /**

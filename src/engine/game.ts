@@ -1,4 +1,13 @@
 // Game bootstrap and main loop: assets, world lifecycle, player, input, interaction, rendering.
+import type { ClickAction } from '../ui/click';
+import { ConfirmLinkScreen } from '../ui/controls';
+import { YesNoScreen } from '../ui/screens';
+import { DialogScreen, WaitingForResponseScreen } from '../ui/dialogscreen';
+import { parseDialog, type Dialog, type DialogSource } from '../game/dialogs';
+import { perform, playerSource, checkCommand } from '../game/cmd/engine';
+import { stackOf } from '../game/cmd/itemnbt';
+import { fromPlain } from '../game/cmd/tag';
+import { ContainerScreen } from '../ui/containers';
 import type { WaypointCamera } from '../game/waypoints';
 import type { Ent } from '../game/cmd/ents';
 import { PostEffects } from './postchain';
@@ -233,6 +242,67 @@ export class Game {
   private snapToCamera() {
     const e = this.spectated!, p = this.player;
     p.ox = p.x; p.oy = p.y; p.oz = p.z; p.x = e.x; p.y = e.y; p.z = e.z; p.vx = p.vy = p.vz = 0; p.yaw = e.yaw; p.pitch = e.pitch;
+  }
+  // ---------------- click events and dialogs
+  /**
+   * Screen.defaultHandleGameClickEvent and defaultHandleClickEvent: what a click on text or a dialog button does, `next`
+   * being the screen to go on with (a link asks first if the options say so; a suggested command goes into the chat line)
+   */
+  handleClick(ev: ClickAction, next: Screen | null) {
+    switch (ev.action) {
+      case 'run_command': this.runClickCommand(ev.command ?? '', next); return;
+      case 'show_dialog': this.showDialog(ev.dialog, next); return;
+      case 'open_url': {
+        const url = ev.url ?? ''; if (!this.options.chatLinks || !/^https?:\/\//i.test(url)) return;
+        if (this.options.chatLinksPrompt) this.ui.open(new ConfirmLinkScreen(this, next, url)); else window.open(url, '_blank', 'noopener');
+        return;
+      }
+      case 'suggest_command': (next as { insertText?(t: string, replace: boolean): void } | null)?.insertText?.(ev.command ?? '', true); break;
+      case 'copy_to_clipboard': void navigator.clipboard?.writeText(ev.value ?? '').catch(() => {}); break;
+    }
+    if (this.ui.screen !== next) this.ui.open(next);
+  }
+  /**
+   * ClientPacketListener.sendUnattendedCommand: a command that reads whole and needs no more than the least rights runs at
+   * once; else a screen asks first (one that would speak in the player's name can only go to the chat line, or the clipboard)
+   */
+  runClickCommand(command: string, next: Screen | null) {
+    const cmd = command.startsWith('/') ? command.slice(1) : command, a = this.uiAssets, cur = this.ui.screen;
+    const run = () => { perform(playerSource(this), cmd); if (this.ui.screen !== next) this.ui.open(next); };
+    const check = checkCommand(this, cmd);
+    if (check === 'ok') { run(); return; }
+    const title = a.tr('multiplayer.confirm_command.title'), back = cur ? a.tr('gui.back') : a.tr('gui.cancel'), shown = '\u00a7e' + cmd + '\u00a7r';
+    if (check === 'signature') {
+      const toChat = next === null && !this.survival.dead;
+      this.ui.open(new YesNoScreen(this, title, a.tr('multiplayer.confirm_command.signature_required', shown), (yes) => {
+        if (!yes) { this.ui.open(cur); return; }
+        if (toChat) this.openChat('/' + cmd); else { void navigator.clipboard?.writeText('/' + cmd).catch(() => {}); this.ui.open(next); }
+      }, toChat ? a.tr('multiplayer.confirm_command.suggest_command') : a.tr('chat.copy'), back));
+      return;
+    }
+    this.ui.open(new YesNoScreen(this, title, a.tr(check === 'parse' ? 'multiplayer.confirm_command.parse_errors' : 'multiplayer.confirm_command.permissions_required', shown), (yes) => { if (yes) run(); else this.ui.open(cur); }, a.tr('multiplayer.confirm_command.run_command'), back));
+  }
+  /** a command run as the player would type it, without the chat line's length (what functions and command blocks allow) */
+  runAsPlayer(cmd: string): number { return perform(playerSource(this), cmd.startsWith('/') ? cmd.slice(1) : cmd); }
+  /** the dialogs of the game's data, and the tags that list them */
+  dialogSource(): DialogSource {
+    const gd = this.survival.gameData as { dialogs?: Record<string, unknown>; dialogTags?: Record<string, string[]> }, a = this.uiAssets;
+    return { byId: (id) => gd.dialogs?.[id.replace(/^minecraft:/, '')], tag: (id) => gd.dialogTags?.[id.replace(/^minecraft:/, '')] ?? [], tr: (k) => a.tr(k) };
+  }
+  /** ServerPlayer.openDialog and ClientPacketListener.showDialog: the dialog over `previous` (a dialog that does not read is left alone) */
+  showDialog(d: unknown, previous: Screen | null = this.ui.screen) {
+    let dialog: Dialog;
+    try { dialog = typeof d === 'object' && d && 'main' in (d as object) ? (d as Dialog) : parseDialog(d, this.dialogSource()); } catch (e) { console.warn('dialog', e); return; }
+    // (a dialog over a dialog goes back to what was under that one)
+    const under = previous instanceof DialogScreen || previous instanceof WaitingForResponseScreen ? previous.previous : previous;
+    this.ui.open(new DialogScreen(this, under, dialog));
+  }
+  /** ItemStackTemplate.create: a stack from an item's data written out */
+  stackFromNbt(o: unknown): ItemStack | null { return stackOf(fromPlain(o), (id) => !!this.assets.items?.[id]); }
+  /** Screen.getTooltipFromItem: the lines a container shows for a stack */
+  stackTooltip(st: ItemStack): string[] {
+    const p = ContainerScreen.prototype as unknown as { itemTooltip(st: ItemStack): string[] };
+    return p.itemTooltip.call(Object.assign(Object.create(ContainerScreen.prototype), { game: this }), st);
   }
   /** the camera of the last frame, for the locator bar */
   camView: WaypointCamera = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, fov: 70, aspect: 16 / 9 };

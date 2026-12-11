@@ -5,6 +5,7 @@ import type { Source } from './source';
 import { findEntities } from './selector';
 import { StringReader } from '../brigadier';
 import { withHover } from '../../ui/hover';
+import { withClick, parseClick, isClickMark } from '../../ui/click';
 import { keyDisplay } from '../../engine/keys';
 import type { Selector } from './selector';
 import type { Ent } from './ents';
@@ -39,11 +40,11 @@ export function compactCodes(s: string): string {
   while (i < s.length) {
     if (s[i] !== '\u00a7' || i + 1 >= s.length) { out += s[i++]; continue; }
     const raw = s.charCodeAt(i + 1);
-    if (raw >= 0xe000 && raw <= 0xefff) { out += s.slice(i, i + 2); i += 2; continue; }
+    if ((raw >= 0xe000 && raw <= 0xefff) || isClickMark(raw)) { out += s.slice(i, i + 2); i += 2; continue; }
     // a run of codes: the colour and styles it leaves
     let c = color, f = flags;
     while (i + 1 < s.length && s[i] === '\u00a7') {
-      const r2 = s.charCodeAt(i + 1); if (r2 >= 0xe000 && r2 <= 0xefff) break;
+      const r2 = s.charCodeAt(i + 1); if ((r2 >= 0xe000 && r2 <= 0xefff) || isClickMark(r2)) break;
       const k = s[i + 1].toLowerCase();
       if (k === '#') { c = '#' + s.slice(i + 2, i + 8); f = ''; i += 8; continue; }
       if (k === 'r') { c = ''; f = ''; } else if ('0123456789abcdef'.includes(k)) { c = k; f = ''; } else if ('klmno'.includes(k) && !f.includes(k)) f = [...f + k].sort().join('');
@@ -98,6 +99,9 @@ function render(v: unknown, ctx: TextContext, parent: Style = {}, depth = 0): st
     const h = hv as { value?: unknown; contents?: unknown }, tip = compactCodes(render(h.value ?? h.contents, ctx, {}, depth + 1));
     body = withHover('text:' + tip, tip, body);
   }
+  // ClickEvent: what clicking the text in the chat, a book or a dialog does
+  const ck = parseClick(o.click_event ?? o.clickEvent);
+  if (ck) body = withClick(ck, body);
   return body;
 }
 function parseSel(text: string, src: Source): Selector | null {

@@ -194,6 +194,25 @@ export function perform(src: Source, command: string): number {
     console.error(e); src.sendFailure(tr('command.failed')); return 0;
   }
 }
+/**
+ * ClientPacketListener.verifyCommand, for a command a click wants to run: it must read whole and run as the player may
+ * run it; one that sends a message in the player's name (a message argument) or needs more than the least rights asks first
+ */
+export type CommandCheck = 'ok' | 'parse' | 'signature' | 'permission';
+export function checkCommand(g: Game, command: string): CommandCheck {
+  const input = command.startsWith('/') ? command.slice(1) : command, tr = (k: string, ...a: (string | number)[]) => g.uiAssets.tr(k, ...a);
+  if (!tree) return 'parse';
+  const valid = (perm: number): ParseCtx[] | null => {
+    const p = tree!.parse(input, 0, parseSource(g, perm));
+    if (Dispatcher.parseException(p, tr) || p.reader.canRead()) return null;
+    const chain = stages(p.ctx), last = chain[chain.length - 1];
+    return last.exec && lastNode(last) ? chain : null;
+  };
+  const full = valid(g.cheats ? 4 : 0);
+  if (!full) return 'parse';
+  if (full.some((st) => st.nodes.some((n) => n.node.parser === 'minecraft:message'))) return 'signature';
+  return valid(0) ? 'ok' : 'permission';
+}
 /** BuildContexts.execute and ExecuteCommand: the modifiers stage by stage, then the command for every source left */
 function run(src: Source, chain: ParseCtx[], input: string): number {
   let sources = [src], forked = false;

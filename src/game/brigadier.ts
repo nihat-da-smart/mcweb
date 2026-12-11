@@ -1010,6 +1010,7 @@ export const TYPES: Record<string, ArgType> = {
   'minecraft:loot_table': resourceOrId('minecraft:loot_table'),
   'minecraft:loot_modifier': resourceOrId('minecraft:item_modifier'),
   'minecraft:feature': resourceOrId('minecraft:worldgen/feature'),
+  'minecraft:dialog': resourceOrId('minecraft:dialog'),
   // SlotSourceArgument: the name of a slot or of a group of slots (SlotRanges), else a slot source
   'minecraft:slot_source': {
     parse(r, n, src) {

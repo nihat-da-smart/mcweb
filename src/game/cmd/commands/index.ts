@@ -20,3 +20,4 @@ import './attribute';
 import './view';
 import './forceload';
 import './waypoint';
+import './dialog';

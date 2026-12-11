@@ -119,7 +119,11 @@ const gameEventTags = flatTags('tags/game_event');
 // sulfur cube archetypes (what a swallowed block makes of the cube: its attributes, bounce, buoyancy, explosion, heat, sounds)
 const sulfurCubeArchetypes = {};
 for (const n of files('sulfur_cube_archetype')) sulfurCubeArchetypes[n] = read(path.join(root, 'sulfur_cube_archetype', n + '.json'));
-const out = { itemTags, entityTags, loot, predicates, recipes, transformers, numbers, jukeboxSongs, enchantments, enchantmentTags, damageTags, villagerTrades, tradeSets, tradeTags, trimMaterials, trimPatterns, paintings, paintingTags, bannerPatterns, bannerPatternTags, instruments, instrumentTags, trialSpawners, gameEventTags, sulfurCubeArchetypes };
+// dialogs (Dialogs: the pause screen's custom options, quick actions and server links) and the tags that list them
+const dialogs = {};
+for (const n of files('dialog')) dialogs[n] = read(path.join(root, 'dialog', n + '.json'));
+const dialogTags = flatTags('tags/dialog');
+const out = { dialogs, dialogTags, itemTags, entityTags, loot, predicates, recipes, transformers, numbers, jukeboxSongs, enchantments, enchantmentTags, damageTags, villagerTrades, tradeSets, tradeTags, trimMaterials, trimPatterns, paintings, paintingTags, bannerPatterns, bannerPatternTags, instruments, instrumentTags, trialSpawners, gameEventTags, sulfurCubeArchetypes };
 fs.writeFileSync(path.join(pub, 'gamedata.json'), JSON.stringify(out));
 console.log(`gamedata: ${Object.keys(itemTags).length} item tags, ${Object.keys(loot).length} loot tables, ${Object.keys(transformers).length} block transformers, ${Object.keys(predicates).length} predicates, ${Object.keys(recipes).length} recipes, ${(fs.statSync(path.join(pub, 'gamedata.json')).size / 1024).toFixed(0)} KB`);
 // advancements (story/root, recipes/misc/bread, ...) into a file of their own, with the minecraft: namespace taken off every

@@ -97,7 +97,7 @@ Commands work in worlds with "Allow Commands" (on by default for creative worlds
 `/effect`, `/enchant`, `/xp`, `/tp`, `/kill`, `/summon`, `/setblock`, `/fill`, `/gamerule`, `/spawnpoint`,
 `/setworldspawn`, `/recipe`, `/advancement`, `/locate structure`, `/scoreboard`, `/trigger`, `/execute`, `/tellraw`,
 `/title`, `/tag`, `/team`, `/teammsg` (`/tm`), `/ride`, `/rotate`, `/damage`, `/random`, `/playsound`, `/stopsound`,
-`/particle`, `/swing`, `/version`, `/kick`, `/data`, `/clone`, `/fillbiome`, `/item`, `/loot`, `/place` (`feature`, `template`, `structure`, `jigsaw`), `/worldborder`, `/bossbar`, `/tick`, `/spreadplayers`, `/attribute`, `/spectate`, `/posteffect`, `/forceload`, `/waypoint`, `/stopwatch`, `/debug` (`start`, `stop`), `/jfr`, `/publish`, `/unpublish`, `/fetchprofile`, `/seed`, `/say`, `/me`, `/msg` (`/tell`, `/w`), `/list` and `/help`; without
+`/particle`, `/swing`, `/version`, `/kick`, `/data`, `/clone`, `/fillbiome`, `/item`, `/loot`, `/place` (`feature`, `template`, `structure`, `jigsaw`), `/worldborder`, `/bossbar`, `/tick`, `/spreadplayers`, `/attribute`, `/spectate`, `/posteffect`, `/forceload`, `/waypoint`, `/dialog`, `/stopwatch`, `/debug` (`start`, `stop`), `/jfr`, `/publish`, `/unpublish`, `/fetchprofile`, `/seed`, `/say`, `/me`, `/msg` (`/tell`, `/w`), `/list` and `/help`; without
 cheats the ones anyone may use.
 They run as the game runs them, from its own command tree: every command, `/execute` stage and redirect parsed the way
 Brigadier parses it, with the game's errors (the message, then the place in the command marked in red), the result each
@@ -830,6 +830,14 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   spider's) many-eyed and blurred at the edges, an enderman's inverted (F4 turns that off and on); F5 shows the mob
   from behind. The post effects run the game's own shaders (`post_effect` and `shaders/post`, read from your files by
   the setup), and `/posteffect` puts any of them over the player's view (kept with the player, gone after a death)
+- dialogs (`/dialog show`, one of the game's or one written out, and `/dialog clear`): notices, confirmations, lists of
+  actions and of other dialogs, with their title, the warning button beside it, messages (wrapped, with clickable text) and
+  items in a column that scrolls, and inputs: text boxes (one line or many), check boxes, cycling options and sliders. A
+  button runs a command (with the values of the inputs put into its template), opens a link, a dialog or the chat, or copies
+  to the clipboard; then the dialog closes, stays or waits. Commands a click wants to run ask first when they need more
+  than the least rights or would speak in the player's name, as in the game
+- click events in text: in the open chat (and in dialogs) text with a click event runs its command, suggests it into the
+  chat line, opens its link (asking first if the chat options say so), copies its text or shows its dialog
 - the locator bar: living things that transmit a waypoint (the waypoint transmit range attribute, set with `/attribute` or
   in their data) show as dots in the bar where the experience bar is, in their direction within sixty degrees of the
   view, tinted (their own colour, their team's, or one from their UUID), their sprite by distance, with an arrow when

@@ -61,8 +61,12 @@ export class ChatScreen extends Screen {
     if (this.suggestions.mouseClicked(mx, my)) return true;
     if (button === LEFT && over(chat.queueAt)) { if (chat.queueSize) chat.acceptNext(); return true; }
     if (button === LEFT && over(chat.restrictedAt)) { this.ui.open(new RestrictionsScreen(this.game, this)); return true; }
+    // ChatScreen.handleComponentClicked: the click event of the text clicked
+    if (button === LEFT) { const ev = chat.clickAt(this.ui.g, mx, my); if (ev) { this.game.handleClick(ev, this); this.initial = this.input.value; return true; } }
     return super.mouseDown(mx, my, button, dbl);
   }
+  /** ChatScreen.insertText: a suggested command takes the place of what was typed */
+  insertText(text: string, replace: boolean) { if (replace) this.input.setValue(text); else this.input.insertText(text); }
   /** ChatScreen.moveInHistory */
   private moveInHistory(dir: number) {
     const recent = this.game.chatHud.recent, max = recent.length, pos = Math.min(Math.max(this.historyPos + dir, 0), max);
