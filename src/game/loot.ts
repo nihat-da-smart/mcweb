@@ -177,7 +177,11 @@ export class Loot {
   }
   private apply(f: any, s: ItemStack, c: LootCtx): ItemStack {
     if (f.condition && !this.test(f.condition, c)) return s;
-    switch (short(f.type)) {
+    if (f.conditions && !this.test(f.conditions, c)) return s;
+    switch (short(f.type ?? f.function ?? '')) {
+      // FunctionReference: an item modifier of a data pack, by id; SequenceFunction: several in turn
+      case 'reference': { const m = (this.data as { itemModifiers?: Record<string, unknown> }).itemModifiers?.[short(String(f.name ?? ''))]; if (m) s = this.modify(m, s, c); break; }
+      case 'sequence': for (const x of f.functions ?? []) s = this.modify(x, s, c); break;
       case 'set_count': s.count = (f.add ? s.count : 0) + this.int(f.count); break;
       case 'limit_count': { const l = f.limit; if (typeof l === 'number') s.count = l; else { if (l.min !== undefined) s.count = Math.max(s.count, this.int(l.min)); if (l.max !== undefined) s.count = Math.min(s.count, this.int(l.max)); } break; }
       case 'apply_bonus': {

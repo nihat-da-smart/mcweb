@@ -1,4 +1,5 @@
 // Game bootstrap and main loop: assets, world lifecycle, player, input, interaction, rendering.
+import { applyPackData, resetPackData } from '../game/packdata';
 import { DataPacks, setDataFormat } from '../game/datapacks';
 import { FunctionLibrary, Schedule, runAsServer } from '../game/cmd/functions';
 import { commandTree } from '../game/cmd/engine';
@@ -23,7 +24,7 @@ import { Entities as CmdEntities } from '../game/cmd/ents';
 import { CommandStorage } from '../game/cmd/storage';
 import { inStyle } from '../game/cmd/source';
 import { entityData, loadEntityData, uuidOfTag } from '../game/cmd/entitydata';
-import { compareNbt, toJson, fromJson, type Compound } from '../game/cmd/tag';
+import { compareNbt, toJson, fromJson, NbtPath, isNumeric, doubleValue, type Compound } from '../game/cmd/tag';
 import { Displays, type Display } from '../game/displays';
 import { Cushions, type Cushion } from '../game/cushions';
 import { WorldBorder, borderCtx, STATUS_COLOR } from '../game/worldborder';
@@ -323,6 +324,8 @@ export class Game {
   /** ReloadableServerResources: the functions read again from the enabled packs (what does not read goes to the console) */
   async reloadData() {
     await commandTree();
+    // the tags, loot tables, predicates, item modifiers, recipes and advancements first: functions may name them
+    await applyPackData(this, this.datapacks.data());
     const lib = new FunctionLibrary(); lib.load(this, this.datapacks.functions());
     for (const e of lib.errors) console.warn(e);
     this.functionLib = lib; this.postReload = true;
@@ -599,6 +602,11 @@ export class Game {
     setNeedleLook((s) => (this.player ? this.needles.variant(s as import('../game/items').ItemStack, { x: this.player.x, y: this.player.y, z: this.player.z, yaw: this.player.yaw, local: true }) : -1));
     this.advancements.onToast = (n) => this.toasts.add(new AdvancementToast(this, n));
     this.recipeBook.onToast = (d) => RecipeToast.addOrUpdate(this, d);
+    // StoredNumberAccess: the one number at a path of a command storage
+    this.advancements.storageNumber = (id, p) => {
+      try { const tags = NbtPath.parse(p, 0).path.get(this.commandStorage.get(id.includes(':') ? id : 'minecraft:' + id)); return tags.length === 1 && isNumeric(tags[0]) ? doubleValue(tags[0]) : null; }
+      catch { return null; }
+    };
     this.recipeBook.onUpdate = () => (this.ui.screen as { recipesUpdated?(): void } | null)?.recipesUpdated?.();
     this.guiEntity = new GuiEntity(atlasImg);
     this.hand.special = this.icons.special = (id, st) => this.special.itemParts(id, st);
@@ -679,6 +687,8 @@ export class Game {
     this.rules = defaultRules(); this.fireSpreadRadius = 128; this.randomTickSpeed = 3; this.netherPortalDelay = 80; this.netherPortalCreativeDelay = 0;
     const store = new Store(save.id); await store.open();
     const saved = await store.getMeta<any>('player');
+    // another world: the data of the last one's packs goes (its own are read once it is there)
+    if (this.scoreboardId !== save.id) resetPackData(this);
     // PlayerAdvancements: kept across trips between the dimensions of a world, read again for another world
     if (this.advancements.saveId !== save.id) await this.advancements.load(store, save.id);
     // the scoreboard belongs to the world, whichever dimension the player is in

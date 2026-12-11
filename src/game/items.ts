@@ -42,11 +42,17 @@ export interface ItemStack { id: string; count: number; /** the damage component
   /** lodestone_tracker: the lodestone a compass points to (none once it is gone), and whether it is still followed */
   lodestone?: { dim: string; pos: [number, number, number] | null; tracked: boolean };
   /** bundle_contents: what a bundle holds (the newest first), and which of it is selected (scrolled to; not compared) */
-  bundle?: ItemStack[]; bundleSel?: number; }
+  bundle?: ItemStack[]; bundleSel?: number;
+  /** the components this port has nothing of its own for (custom_data, lore, ...), each kept as SNBT by its id */
+  extra?: Record<string, string>; }
 /** BannerPatternLayers.Layer: a pattern in a dye colour */
 export interface BannerLayer { pattern: string; color: string }
 /** FireworkExplosion: its shape, colours and the colours it fades to, a trail, a twinkle */
 export interface FireworkExplosion { shape: 'small_ball' | 'large_ball' | 'star' | 'creeper' | 'burst'; colors: number[]; fade: number[]; trail?: boolean; twinkle?: boolean }
+const sameExtra = (a?: Record<string, string>, b?: Record<string, string>) => {
+  const ka = a ? Object.keys(a) : [], kb = b ? Object.keys(b) : [];
+  return ka.length === kb.length && ka.every((k) => a![k] === b?.[k]);
+};
 const sameMap = (a?: Record<string, number>, b?: Record<string, number>) => {
   const ka = a ? Object.keys(a) : [], kb = b ? Object.keys(b) : [];
   return ka.length === kb.length && ka.every((k) => a![k] === b?.[k]);
@@ -90,7 +96,8 @@ export class Items {
     && (a.instrument ?? this.data.get(a.id, 'instrument')) === (b.instrument ?? this.data.get(b.id, 'instrument'))
     && JSON.stringify(a.bees ?? this.data.get(a.id, 'bees') ?? null) === JSON.stringify(b.bees ?? this.data.get(b.id, 'bees') ?? null)
     && JSON.stringify(a.blockState ?? this.data.get(a.id, 'block_state') ?? null) === JSON.stringify(b.blockState ?? this.data.get(b.id, 'block_state') ?? null)
-    && this.potKey(a) === this.potKey(b) && JSON.stringify(a.book ?? null) === JSON.stringify(b.book ?? null) && JSON.stringify(a.lodestone ?? null) === JSON.stringify(b.lodestone ?? null) && JSON.stringify(a.bundle ?? null) === JSON.stringify(b.bundle ?? null); }
+    && this.potKey(a) === this.potKey(b) && JSON.stringify(a.book ?? null) === JSON.stringify(b.book ?? null) && JSON.stringify(a.lodestone ?? null) === JSON.stringify(b.lodestone ?? null) && JSON.stringify(a.bundle ?? null) === JSON.stringify(b.bundle ?? null)
+    && sameExtra(a.extra, b.extra); }
   /** a stack's pot_decorations as text (its own, or the item's default: the four bricks of a plain pot) */
   private potKey(s: ItemStack): string {
     if (s.pot) return s.pot.join(',');
@@ -109,7 +116,10 @@ export class Items {
     if (s.book) c.book = { ...s.book, pages: s.book.pages.slice() };
     if (s.lodestone) c.lodestone = { ...s.lodestone, pos: s.lodestone.pos ? [...s.lodestone.pos] as [number, number, number] : null };
     if (s.bundle) c.bundle = s.bundle.map((x) => this.copy(x)); if (s.bundleSel !== undefined) setBundleSel(c, s.bundleSel);
+    if (s.extra) c.extra = { ...s.extra };
     return c; }
+  /** the tags were built again (a reload): what was looked up of them goes */
+  tagsChanged() { this.tagSets.clear(); }
   inTag(id: string, tag: string): boolean {
     tag = tag.replace(/^#/, '').replace(/^minecraft:/, '');
     let set = this.tagSets.get(tag);

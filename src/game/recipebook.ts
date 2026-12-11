@@ -416,6 +416,13 @@ export class RecipeBook {
     for (const id of ids) { this.addKnown(id); if (this.highlightRecipes.has(this.displays[id].recipe)) this.highlight.add(id); }
     this.rebuild();
   }
+  /** the recipes were read again (a reload): the displays built anew, then the player's known ones put back */
+  reload() {
+    const saved = this.save();
+    this.displays.length = 0; this.byRecipe.clear(); this.placements.clear(); this.notify.clear(); this.cache = new WeakMap();
+    this.collections.clear(); this.all = []; this.ready = false; this.version++;
+    this.load(saved);
+  }
   save(): Record<string, unknown> {
     const out: Record<string, unknown> = {};
     for (const t of BOOK_TYPES) { const [o, f] = SETTING_KEYS[t]; out[o] = this.settings[t].open; out[f] = this.settings[t].filtering; }

@@ -72,6 +72,13 @@ function accessor(c: Cmd, kind: 'entity' | 'block', arg: string, asTarget: boole
     modified: (t) => t.send(c, true, (_b, n) => c.tr('commands.item.block.modify.success', n, p[0], p[1], p[2]), () => '', () => c.fail('commands.item.target.failed')),
   } satisfies ItemAccessor<number[]>;
 }
+/** ExecuteCommand.countItems: the items in the source's slots that pass the test, counted */
+export function countItems(c: Cmd, kind: 'entity' | 'block', test: (s: ItemStack) => boolean): number {
+  const a = accessor(c, kind, 'source', false) as ItemAccessor<unknown>, arg = c.get<SlotSourceArg>('slots');
+  let n = 0;
+  a.each((_t, of) => { for (const s of slotsOf(c, arg, of)) { const v = s.get(); if (v && v.count > 0 && test(v)) n += v.count; } });
+  return n;
+}
 /** ItemProvider: the items in turn (replace), round and round (fill), or then nothing for the rest (override) */
 interface Provider { hasNext(): boolean; next(): ItemStack | null; restart(): void }
 function provider(c: Cmd, op: string, items: (ItemStack | null)[]): Provider {
@@ -91,7 +98,9 @@ function replaceSlots(slots: SlotAccess[], items: Provider, picked: { n: number 
 const commandCtx = (c: Cmd): LootCtx => ({ state: 0, x: Math.floor(c.src.pos[0]), y: Math.floor(c.src.pos[1]), z: Math.floor(c.src.pos[2]), tool: null, entity: !!c.src.entity });
 function modifierOf(c: Cmd, name: string): (s: ItemStack) => ItemStack {
   const m = c.get<ResourceOrId>(name), sv = c.g.survival;
-  return (s) => { const r = sv.loot.modify(m.inline, sv.items.copy(s), commandCtx(c)); const max = sv.items.maxStack(r.id); if (r.count > max) r.count = max; return r; };
+  // (a modifier by id is a data pack's)
+  const mod = m.id ? (sv.gameData as { itemModifiers?: Record<string, unknown> }).itemModifiers?.[m.id.replace(/^minecraft:/, '')] : m.inline;
+  return (s) => { const r = sv.loot.modify(mod, sv.items.copy(s), commandCtx(c)); const max = sv.items.maxStack(r.id); if (r.count > max) r.count = max; return r; };
 }
 function setItems(c: Cmd, kind: 'entity' | 'block', op: string, items: (ItemStack | null)[], known: ItemStack | null): number {
   const a = accessor(c, kind, 'target', true) as ItemAccessor<unknown>, arg = c.get<SlotSourceArg>('slots'), picked = { n: 0 }, t = new Tracker<unknown>(), prov = provider(c, op, items);

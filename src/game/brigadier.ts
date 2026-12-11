@@ -873,12 +873,11 @@ export const TYPES: Record<string, ArgType> = {
     // ItemPredicateArgument: an item or #tag (or * for anything), with component tests in brackets
     parse(r, _n, src) {
       const start = r.cursor;
-      if (r.canRead() && r.peek() === '*') { r.skip(); return { any: true }; }
+      if (r.canRead() && r.peek() === '*') { r.skip(); return { any: true, tests: itemTests(r) } satisfies ItemPredArg; }
       const tag = r.canRead() && r.peek() === '#'; if (tag) r.skip();
       const id = r.readId();
       if (tag ? !src.itemTags.includes(id) : !src.items.includes(id)) { r.cursor = start; throw r.err(tag ? 'arguments.item.tag.unknown' : 'argument.item.id.invalid', id); }
-      if (r.canRead() && r.peek() === '[') { let depth = 0; do { const c = r.read(); if (c === '[') depth++; else if (c === ']') depth--; } while (depth > 0 && r.canRead()); }
-      return { id, tag };
+      return { id, tag, tests: itemTests(r) } satisfies ItemPredArg;
     },
     suggest(b, _n, src) { suggestResource(src.itemTags, b, '#'); suggestResource(src.items, b); return b.result; },
   },
@@ -1019,6 +1018,7 @@ export const TYPES: Record<string, ArgType> = {
   // ResourceOrIdArgument: an id of the registry (which must hold it), or the thing itself written as SNBT
   'minecraft:loot_table': resourceOrId('minecraft:loot_table'),
   'minecraft:loot_modifier': resourceOrId('minecraft:item_modifier'),
+  'minecraft:loot_predicate': resourceOrId('minecraft:predicate'),
   'minecraft:feature': resourceOrId('minecraft:worldgen/feature'),
   'minecraft:dialog': resourceOrId('minecraft:dialog'),
   // FunctionArgument: a function, or # and a tag of them (whether they are there is asked when it runs)
@@ -1042,6 +1042,37 @@ export const TYPES: Record<string, ArgType> = {
 };
 /** what a slot source argument read: the slots of a name of SlotRanges, or a slot source written out */
 export interface SlotSourceArg { name: string | null; slots?: number[]; inline?: unknown }
+/** a test of an item predicate: a component there (or not), equal to a value, or a component predicate */
+export interface ItemTest { neg: boolean; name: string; op: '' | '=' | '~'; value: import('./cmd/tag').Tag | null }
+/** ItemPredicateArgument's result: an item, a #tag or anything, and the tests in brackets (each a list of alternatives) */
+export interface ItemPredArg { any?: boolean; id?: string; tag?: boolean; tests: ItemTest[][] }
+/** ComponentPredicateParser: [a, b=value, c~predicate, !d, e|f] after an item predicate */
+function itemTests(r: StringReader): ItemTest[][] {
+  const out: ItemTest[][] = [];
+  if (!r.canRead() || r.peek() !== '[') return out;
+  r.skip(); r.skipWhitespace();
+  while (r.canRead() && r.peek() !== ']') {
+    const alts: ItemTest[] = [];
+    for (;;) {
+      r.skipWhitespace();
+      const neg = r.canRead() && r.peek() === '!'; if (neg) r.skip();
+      const name = r.readId().replace(/^minecraft:/, ''); r.skipWhitespace();
+      let op: ItemTest['op'] = '', value: ItemTest['value'] = null;
+      if (r.canRead() && (r.peek() === '=' || r.peek() === '~')) {
+        op = r.read() as '=' | '~'; r.skipWhitespace();
+        try { const res = readTag(r.s, r.cursor); r.cursor = res.end; value = res.tag; } catch (e) { throw nbtError(r, e); }
+      }
+      alts.push({ neg, name, op, value }); r.skipWhitespace();
+      if (r.canRead() && r.peek() === '|') { r.skip(); continue; }
+      break;
+    }
+    out.push(alts); r.skipWhitespace();
+    if (r.canRead() && r.peek() === ',') { r.skip(); r.skipWhitespace(); continue; }
+    if (!r.canRead() || r.peek() !== ']') throw r.err('parsing.expected', ']');
+  }
+  r.expect(']');
+  return out;
+}
 /** FunctionArgument.Result: a function's id, or a tag's */
 export interface FunctionArg { tag: boolean; id: string }
 /** ResourceOrIdArgument: what it read, an id or the value itself (plain, and as it was typed) */

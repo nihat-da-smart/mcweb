@@ -1,0 +1,112 @@
+// What the data packs change besides functions, laid over the game's own data on every reload (ReloadableServerResources:
+// TagLoader, the loot tables, predicates and item modifiers of ReloadableServerRegistries, RecipeManager,
+// ServerAdvancementManager). A pack's file takes the place of the game's (or an earlier pack's) of the same id; a tag's
+// entries add to what came before unless it replaces them, and a tag that names what is not there (and not as optional)
+// is left out, as is any tag that names it.
+import type { Game } from '../engine/game';
+import type { PackData, TagFile, TagRegistry } from './datapacks';
+import { registryIds } from './cmd/engine';
+
+const short = (id: string) => (id.startsWith('minecraft:') ? id.slice(10) : id);
+/** what the game's own data was, before any pack (taken the first time packs are laid over it) */
+interface Base {
+  loot: Record<string, unknown>; predicates: Record<string, unknown>; recipes: Record<string, unknown>;
+  itemTags: Record<string, string[]>; entityTags: Record<string, string[]>; blockTags: Record<string, string[]>;
+}
+let base: Base | null = null;
+/** whether pack tags or advancements are laid over the game's (then the game's own come back when they go) */
+let tagsLaid = false, advLaid = false;
+/** the object's own keys replaced by those of `next` (those who hold the object see the change) */
+function replaceAll<T>(target: Record<string, T>, next: Record<string, T>) {
+  for (const k of Object.keys(target)) if (!(k in next)) delete target[k];
+  Object.assign(target, next);
+}
+const merged = <T>(b: Record<string, T>, over: Map<string, T>): Record<string, T> => { const out = { ...b }; for (const [k, v] of over) out[k] = v; return out; };
+
+/**
+ * TagLoader.build: each tag's entries, the game's own first and then each pack's (a replacing one drops what came before),
+ * references to other tags followed; an element that is not there, or a tag that cannot be built, fails the tag unless the
+ * entry is optional. Keys and values in the form the game's data keeps them (`key` and `value`).
+ */
+function buildTags(reg: TagRegistry, own: Record<string, unknown[]>, packs: Map<string, TagFile[]>, exists: (id: string) => boolean, key: (k: string) => string, value: (id: string) => string, errors: string[]): Record<string, string[]> {
+  const layers = new Map<string, TagFile[]>();
+  // (the game's own entries are taken as optional: what this port lacks of them is left out rather than the tag)
+  const ownEntry = (v: unknown) => { const id = typeof v === 'string' ? v : String((v as { id?: unknown }).id ?? ''), tag = id.startsWith('#'), raw = tag ? id.slice(1) : id; return { id: raw.includes(':') ? raw : 'minecraft:' + raw, tag, required: false }; };
+  for (const [k, vals] of Object.entries(own)) layers.set(short(k), [{ replace: false, values: (vals ?? []).map(ownEntry) }]);
+  for (const [k, files] of packs) layers.set(k, [...(layers.get(k) ?? []), ...files]);
+  const done = new Map<string, string[] | null>(), out: Record<string, string[]> = {};
+  const build = (k: string, seen: Set<string>): string[] | null => {
+    if (done.has(k)) return done.get(k)!;
+    const ls = layers.get(k); if (!ls) return null;
+    if (seen.has(k)) { errors.push(`Tag cycle in ${reg} tag ${k}`); return null; }
+    seen.add(k);
+    let ids: string[] = []; const missing: string[] = [];
+    for (const l of ls) {
+      if (l.replace) ids = [];
+      for (const e of l.values) {
+        const got = e.tag ? build(short(e.id), seen) : exists(e.id) ? [value(e.id)] : null;
+        if (!got) { if (e.required) missing.push((e.tag ? '#' : '') + e.id); continue; }
+        for (const x of got) if (!ids.includes(x)) ids.push(x);
+      }
+    }
+    seen.delete(k);
+    if (missing.length) { errors.push(`Couldn't load tag ${k.includes(':') ? k : 'minecraft:' + k} as it is missing following references: ${missing.join(', ')}`); done.set(k, null); return null; }
+    done.set(k, ids); return ids;
+  };
+  for (const k of layers.keys()) { const r = build(k, new Set()); if (r) out[key(k)] = r; }
+  return out;
+}
+
+/** the packs' data laid over the game's own (after a reload); what depends on it (recipes, advancements, tags) is built again */
+export async function applyPackData(g: Game, d: PackData) {
+  const sv = g.survival, data = sv.gameData as typeof sv.gameData & { itemModifiers?: Record<string, unknown>; tagSources?: Record<TagRegistry, Record<string, unknown[]>> };
+  const wg = g.worldgen as { blockTags?: Record<string, string[]> };
+  base ??= {
+    loot: { ...data.loot }, predicates: { ...data.predicates }, recipes: { ...data.recipes },
+    itemTags: { ...data.itemTags }, entityTags: { ...(data.entityTags ?? {}) }, blockTags: { ...(wg.blockTags ?? {}) },
+  };
+  const errors = d.errors;
+  // the tags first: what follows may name them (with no pack tag at all, the game's own as they were built)
+  const src = data.tagSources, anyTags = d.tags.item.size + d.tags.block.size + d.tags.entity_type.size > 0;
+  if (anyTags || tagsLaid) {
+    const items = new Set(Object.keys(g.assets.items ?? {})), blocks = g.blocks, entityTypes = new Set(registryIds('minecraft:entity_type').map(short));
+    const flat = (m: Record<string, string[]>, pre = '') => Object.fromEntries(Object.entries(m).map(([k, v]) => [short(k), v.map((x) => (x.includes(':') ? x : pre + x))]));
+    const itemTags = anyTags ? buildTags('item', src?.item ?? flat(base.itemTags, 'minecraft:'), d.tags.item, (id) => id.startsWith('minecraft:') && items.has(short(id)), (k) => k, short, errors) : base.itemTags;
+    const entityTags = anyTags ? buildTags('entity_type', src?.entity_type ?? flat(base.entityTags, 'minecraft:'), d.tags.entity_type, (id) => entityTypes.has(short(id)), (k) => k, short, errors) : base.entityTags;
+    const blockTags = anyTags ? buildTags('block', src?.block ?? flat(base.blockTags), d.tags.block, (id) => id.startsWith('minecraft:') && blocks.has(short(id)), (k) => (k.includes(':') ? k : 'minecraft:' + k), (id) => id, errors) : base.blockTags;
+    replaceAll(data.itemTags, itemTags);
+    if (data.entityTags) replaceAll(data.entityTags, entityTags);
+    if (wg.blockTags) replaceAll(wg.blockTags, blockTags);
+    sv.items.tagsChanged();
+    tagsLaid = anyTags;
+  }
+  // loot tables, predicates and item modifiers: by id, a pack's in place of the game's
+  replaceAll(data.loot, merged(base.loot, d.loot));
+  replaceAll(data.predicates, merged(base.predicates, d.predicates));
+  data.itemModifiers = Object.fromEntries(d.itemModifiers);
+  // the recipes, and what is built of them (the crafting, cooking and brewing lists, the recipe book)
+  const recipes = merged(base.recipes, d.recipes);
+  const sameRecipes = Object.keys(recipes).length === Object.keys(data.recipes).length && Object.keys(recipes).every((k) => recipes[k] === data.recipes[k]);
+  if (!sameRecipes) { replaceAll(data.recipes, recipes); sv.recipesChanged(); }
+  // the advancements, and the player's progress in them read again
+  if (d.advancements.size || advLaid) await g.advancements.reloadWith(d.advancements);
+  advLaid = d.advancements.size > 0;
+  for (const e of errors) console.warn(e);
+}
+
+/** the game's own data again, without any pack's (a world is left for another: its packs go with it) */
+export function resetPackData(g: Game) {
+  if (!base) return;
+  const sv = g.survival, data = sv.gameData as typeof sv.gameData & { itemModifiers?: Record<string, unknown> };
+  const wg = g.worldgen as { blockTags?: Record<string, string[]> };
+  if (tagsLaid) {
+    replaceAll(data.itemTags, base.itemTags);
+    if (data.entityTags) replaceAll(data.entityTags, base.entityTags);
+    if (wg.blockTags) replaceAll(wg.blockTags, base.blockTags);
+    sv.items.tagsChanged(); tagsLaid = false;
+  }
+  replaceAll(data.loot, base.loot); replaceAll(data.predicates, base.predicates); data.itemModifiers = {};
+  const same = Object.keys(base.recipes).length === Object.keys(data.recipes).length && Object.keys(base.recipes).every((k) => base!.recipes[k] === data.recipes[k]);
+  if (!same) { replaceAll(data.recipes, base.recipes); sv.recipesChanged(); }
+  if (advLaid) { g.advancements.resetTree(); advLaid = false; }
+}

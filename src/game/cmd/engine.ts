@@ -64,6 +64,8 @@ export function commandTree(): Promise<Dispatcher | null> {
   }).catch(() => null));
 }
 export const loadedTree = () => tree;
+/** the ids of a registry as the command data lists them */
+export const registryIds = (id: string): string[] => registries[id] ?? [];
 /** the redirects that change nothing (a command's other name, execute run) */
 const IDENTITY = new Set(['tp', 'xp', 'tell', 'w', 'tm', 'execute run']);
 /** what has no command here behind it goes (arguments the port cannot read, nodes that run nothing and lead nowhere) */
@@ -113,7 +115,8 @@ export function parseSource(g: Game, perm: number): ParseSource {
     'minecraft:worldgen/template_pool': () => g.world.structInfo?.pools ?? [],
     // StructureTemplateManager.listTemplates (not a registry: what /place template suggests)
     'minecraft:structure_template': () => Object.keys(g.world.structInfo?.templates ?? {}),
-    'minecraft:item_modifier': () => [], 'minecraft:slot_source': () => [],
+    'minecraft:item_modifier': () => Object.keys((g.survival.gameData as { itemModifiers?: Record<string, unknown> }).itemModifiers ?? {}).map(ns), 'minecraft:slot_source': () => [],
+    'minecraft:predicate': () => Object.keys(g.survival.gameData.predicates ?? {}).map(ns),
   };
   const tags: Record<string, () => string[]> = {
     'minecraft:worldgen/structure': () => Object.keys(g.worldgen.structureTags ?? {}).map(ns),

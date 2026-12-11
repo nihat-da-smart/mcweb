@@ -3,7 +3,7 @@
 import type { ItemStack, FireworkExplosion } from '../items';
 import {
   type Tag, type Compound, compound, put, str, int, byte, float, double, list, intArray, isNumeric, intValue, floatValue, doubleValue,
-  getString, getCompound, getList, getInt, getBool, getNum, getDouble, getFloat,
+  getString, getCompound, getList, getInt, getBool, getNum, getDouble, getFloat, readTag, snbt,
 } from './tag';
 
 const ns = (id: string) => (id.includes(':') ? id : 'minecraft:' + id);
@@ -93,6 +93,7 @@ export function componentsTag(st: ItemStack): Compound | null {
     if (typeof m.variant === 'string') put(d, 'variant', str(ns(m.variant)));
     p('bucket_entity_data', d);
   }
+  for (const [k, s] of Object.entries(st.extra ?? {})) { try { put(c, k, readTag(s, 0).tag); } catch { /* kept as it came */ } }
   return c.v.size ? c : null;
 }
 /** ItemStack.CODEC: the id, the count (always there) and the components that differ */
@@ -117,10 +118,11 @@ export function stackOf(t: Tag | undefined, items?: (id: string) => boolean): It
   if (!id || id === 'air' || (items && !items(id))) return null;
   const st: ItemStack = { id, count: Math.max(1, Math.min(99, getInt(t, 'count', 1))) };
   const c = getCompound(t, 'components');
-  if (c) for (const [k, v] of c.v) applyComponent(st, short(k), v, items);
+  if (c) for (const [k, v] of c.v) if (!applyComponent(st, short(k), v, items) && !k.startsWith('!')) (st.extra ??= {})[ns(k)] = snbt(v);
   return st;
 }
-function applyComponent(st: ItemStack, key: string, v: Tag, items?: (id: string) => boolean) {
+/** a component read into the stack; false for one this port has nothing of its own for */
+function applyComponent(st: ItemStack, key: string, v: Tag, items?: (id: string) => boolean): boolean {
   const levels = (x: Tag): Record<string, number> | undefined => {
     if (x.t !== 'compound') return undefined;
     const m = getCompound(x, 'levels') ?? x, out: Record<string, number> = {};
@@ -159,5 +161,7 @@ function applyComponent(st: ItemStack, key: string, v: Tag, items?: (id: string)
     case 'writable_book_content': if (v.t === 'compound') st.book = { pages: (getList(v, 'pages') ?? []).map((pg) => (pg.t === 'compound' ? textOf(pg.v.get('raw')) : textOf(pg))) }; break;
     case 'lodestone_tracker': if (v.t === 'compound') { const tg = getCompound(v, 'target'), pos = tg?.v.get('pos'); st.lodestone = { dim: short(getString(tg, 'dimension') ?? 'overworld'), pos: pos?.t === 'int_array' && pos.v.length === 3 ? [pos.v[0], pos.v[1], pos.v[2]] : null, tracked: getBool(v, 'tracked', true) }; } break;
     case 'bucket_entity_data': if (v.t === 'compound') { const m: Record<string, unknown> = {}; const h = getNum(v, 'Health'); if (h) m.health = floatValue(h); const a = getNum(v, 'Age'); if (a) m.age = intValue(a); if (getBool(v, 'AgeLocked', false)) m.ageLocked = true; const va = getString(v, 'variant'); if (va) m.variant = short(va); st.mob = m; } break;
+    default: return false;
   }
+  return true;
 }

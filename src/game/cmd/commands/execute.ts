@@ -5,7 +5,9 @@ import { command, modifier, type Cmd } from '../engine';
 import { blockPosOf, getOptionalEntities, posOf, rotOf, inRange, type Coords, type Range, type Rot, type Selector } from '../selector';
 import type { Source, Vec3 } from '../source';
 import type { Ent } from '../ents';
-import type { BlockArg } from '../../brigadier';
+import type { BlockArg, ResourceOrId, ItemPredArg } from '../../brigadier';
+import { countItems } from './items';
+import { itemPredicateTest } from '../itempred';
 import { blockTest } from './world';
 import { holderNames, holderName, objectiveOf } from './scoreboard';
 import { accessorFor, guard } from './data';
@@ -109,7 +111,25 @@ condition('biome pos biome', (c) => {
 });
 condition('loaded pos', (c) => { const p = blockPosOf(c.get<Coords>('pos'), c.src); return c.g.world.isLoaded(p[0], p[2]); });
 condition('dimension dimension', (c) => c.get<string>('dimension') === c.src.dim);
-condition('predicate predicate', () => false);
+// execute if|unless items: the items in the slots of entities or of a container that pass the predicate, counted
+for (const [word, expected] of [['if', true], ['unless', false]] as const) for (const kind of ['entity', 'block'] as const) {
+  const p = `execute ${word} items ${kind} source slots item_predicate`;
+  const count = (c: Cmd) => countItems(c, kind, (s) => itemPredicateTest(c.g, c.get<ItemPredArg>('item_predicate'), s));
+  modifier(p, (c) => ((count(c) > 0) === expected ? [c.src] : []), true);
+  // (createNumericConditionalHandler: the count when it passes, or how many there were when unless fails)
+  command(p, (c) => {
+    const n = count(c);
+    if (expected) { if (n <= 0) throw c.fail('commands.execute.conditional.fail'); c.ok('commands.execute.conditional.pass_count', false, n); return n; }
+    if (n !== 0) throw c.fail('commands.execute.conditional.fail_count', n);
+    c.ok('commands.execute.conditional.pass', false); return 1;
+  });
+}
+// ExecuteCommand.checkCustomPredicate: a predicate (by id, or written out) with the source's entity and position
+condition('predicate predicate', (c) => {
+  const arg = c.get<ResourceOrId>('predicate'), g = c.g, e = c.src.entity;
+  const p = arg.id ? g.survival.gameData.predicates[arg.id.replace(/^minecraft:/, '')] : arg.inline;
+  return g.advancements.testPredicate(p, e?.ref ?? null, [c.src.pos[0], c.src.pos[1], c.src.pos[2]], e ? g.scoreboard.holderOf(e, g.playerName) : null);
+});
 // score comparisons between two holders, or a holder's score in a range
 const score = (c: Cmd, holder: string, obj: string) => c.g.scoreboard.get(holderName(c, holder), objectiveOf(c, c.get<string>(obj)).name)?.value;
 for (const [op, f] of [['<', (a: number, b: number) => a < b], ['<=', (a: number, b: number) => a <= b], ['=', (a: number, b: number) => a === b], ['>', (a: number, b: number) => a > b], ['>=', (a: number, b: number) => a >= b]] as const) {

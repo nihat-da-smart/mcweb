@@ -175,6 +175,14 @@ export class Survival {
   get invulnerable() { return this.mode === 'creative' || this.mode === 'spectator'; }
   /** LivingEntity.isUsingItem */
   get usingItem() { return this.useRemaining > 0; }
+  /** RecipeManager after a reload: the recipes built again from the data, and what was built of them */
+  recipesChanged() {
+    const old = this.recipes;
+    this.recipes = new Recipes(this.gameData, this.items);
+    this.recipes.mapScale = old.mapScale; this.recipes.curse = old.curse;
+    this.blockEntities.recipesChanged();
+    this.game.recipeBook.reload();
+  }
   /** a world was opened: fresh entity list, loot tables bound to its blocks */
   attach() {
     const g = this.game;

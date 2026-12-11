@@ -12,6 +12,27 @@ export interface PackInfo { id: string; title: string; description: unknown; com
 export interface TagFile { replace: boolean; values: { id: string; tag: boolean; required: boolean }[] }
 /** what the enabled packs give the function library */
 export interface PackFunctions { functions: Map<string, string>; tags: Map<string, TagFile[]> }
+/** the tag registries a pack's tags are read for */
+export type TagRegistry = 'item' | 'block' | 'entity_type';
+/**
+ * what the enabled packs give besides (ReloadableServerResources): loot tables, predicates, item modifiers, recipes and
+ * advancements by id (the minecraft namespace left off), the layers of each tag, and what did not read
+ */
+export interface PackData {
+  loot: Map<string, unknown>; predicates: Map<string, unknown>; itemModifiers: Map<string, unknown>; recipes: Map<string, unknown>; advancements: Map<string, unknown>;
+  tags: Record<TagRegistry, Map<string, TagFile[]>>; errors: string[];
+}
+/** a tag file's entries: an id or a tag, required unless it says not */
+function readTagFile(text: string): TagFile {
+  const j = JSON.parse(text.replace(/^\uFEFF/, '')) as { replace?: boolean; values?: unknown[] };
+  const values = (j.values ?? []).map((v) => {
+    const o = typeof v === 'string' ? { id: v, required: true } : { id: String((v as { id?: unknown }).id ?? ''), required: (v as { required?: unknown }).required !== false };
+    const tag = o.id.startsWith('#'), id = tag ? o.id.slice(1) : o.id;
+    return { id: id.includes(':') ? id : 'minecraft:' + id, tag, required: o.required };
+  });
+  return { replace: !!j.replace, values };
+}
+const shortKey = (ns: string, path: string) => (ns === 'minecraft' ? path : ns + ':' + path);
 interface StoreLike { getMeta<T>(k: string): Promise<T | undefined>; setMeta(k: string, v: unknown): Promise<unknown> }
 
 // ---------------- PackFormat: a version of the format, as a major number and a minor one
@@ -201,19 +222,27 @@ export class DataPacks {
         let m = /^data\/([^/]+)\/function\/(.+)\.mcfunction$/.exec(path);
         if (m) { functions.set(m[1] + ':' + m[2], strFromU8(bytes)); continue; }
         m = /^data\/([^/]+)\/tags\/function\/(.+)\.json$/.exec(path);
-        if (m) {
-          try {
-            const j = JSON.parse(strFromU8(bytes).replace(/^﻿/, '')) as { replace?: boolean; values?: unknown[] };
-            const values = (j.values ?? []).map((v) => {
-              const o = typeof v === 'string' ? { id: v, required: true } : { id: String((v as { id?: unknown }).id ?? ''), required: (v as { required?: unknown }).required !== false };
-              const tag = o.id.startsWith('#'), id = tag ? o.id.slice(1) : o.id;
-              return { id: id.includes(':') ? id : 'minecraft:' + id, tag, required: o.required };
-            });
-            const key = m[1] + ':' + m[2]; tags.set(key, [...(tags.get(key) ?? []), { replace: !!j.replace, values }]);
-          } catch { /* a tag that does not read is left out */ }
-        }
+        if (m) { try { const key = m[1] + ':' + m[2]; tags.set(key, [...(tags.get(key) ?? []), readTagFile(strFromU8(bytes))]); } catch { /* a tag that does not read is left out */ } }
       }
     }
     return { functions, tags };
+  }
+  /** the rest of what the enabled packs hold, a later pack's file over an earlier one's (a tag's layers one over another) */
+  data(): PackData {
+    const out: PackData = { loot: new Map(), predicates: new Map(), itemModifiers: new Map(), recipes: new Map(), advancements: new Map(), tags: { item: new Map(), block: new Map(), entity_type: new Map() }, errors: [] };
+    const kinds: Record<string, Map<string, unknown>> = { loot_table: out.loot, predicate: out.predicates, item_modifier: out.itemModifiers, recipe: out.recipes, advancement: out.advancements };
+    for (const id of this.enabled) {
+      const p = this.pack(id); if (!p) continue;
+      for (const [path, bytes] of p.files) {
+        const m = /^data\/([^/]+)\/(loot_table|predicate|item_modifier|recipe|advancement|tags\/item|tags\/block|tags\/entity_type)\/(.+)\.json$/.exec(path);
+        if (!m) continue;
+        const key = shortKey(m[1], m[3]);
+        try {
+          if (m[2].startsWith('tags/')) { const reg = m[2].slice(5) as TagRegistry, map = out.tags[reg]; map.set(key, [...(map.get(key) ?? []), readTagFile(strFromU8(bytes))]); }
+          else kinds[m[2]].set(key, JSON.parse(strFromU8(bytes).replace(/^﻿/, '')));
+        } catch (e) { out.errors.push(`Couldn't parse data file ${m[1]}:${m[3]} from ${m[2]}: ${e instanceof Error ? e.message : e}`); }
+      }
+    }
+    return out;
   }
 }

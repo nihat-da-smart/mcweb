@@ -1,5 +1,7 @@
 // The commands that act on players and entities: /give, /clear, /effect, /enchant, /experience, /spawnpoint,
 // /setworldspawn, /recipe, /advancement, /kill and /teleport, as the game's command classes run them.
+import { itemPredicateTest } from '../itempred';
+import type { ItemPredArg } from '../../brigadier';
 import { compound, str, int, fromPlain } from '../tag';
 import { stackOf } from '../itemnbt';
 import { command, javaFloat, Tracker, type Cmd } from '../engine';
@@ -72,10 +74,10 @@ command(['give targets item', 'give targets item count'], (c) => {
 });
 
 // ---------------- ClearInventoryCommands: what matches, from the inventory, the crafting grid and the cursor (counted only for 0)
-type ItemPred = { any?: boolean; id?: string; tag?: boolean };
+type ItemPred = ItemPredArg;
 function clear(c: Cmd, players: Ent[], pred: ItemPred | null, max: number): number {
   const g = c.g, sv = g.survival, counting = max === 0;
-  const test = (s: ItemStack) => !pred || pred.any || (pred.tag ? !!sv.gameData.itemTags?.[short(pred.id!)]?.map(short).includes(s.id) : short(pred.id!) === s.id);
+  const test = (s: ItemStack) => !pred || itemPredicateTest(g, pred, s);
   const t = new Tracker<Ent>();
   for (const p of players) {
     let n = 0;

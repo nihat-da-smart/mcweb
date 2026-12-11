@@ -400,6 +400,8 @@ export class BlockEntities {
   }
   // ---------------- brewing stands (BrewingStandBlockEntity)
   private brews: Brew[] | null = null;
+  /** the recipes were read again: the cooking and brewing lists go */
+  recipesChanged() { this.cooking.clear(); this.brews = null; }
   /** the brewing recipes of the game data, in the order of their ids (RecipeManager) */
   private brewRecipes(): Brew[] {
     if (this.brews) return this.brews;

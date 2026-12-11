@@ -7,7 +7,16 @@ import { withHover } from '../ui/hover';
 import type { Game } from '../engine/game';
 import type { ItemStack } from './items';
 import { Mob } from './mobs/entity';
+import { runAsServer } from './cmd/functions';
+import { playerSource } from './cmd/engine';
 
+/** the minecraft namespace taken off every key and value, as the setup does to the game's own advancements */
+export function stripNs(o: unknown): any {
+  if (typeof o === 'string') return o.replace(/(^#?)minecraft:/, '$1');
+  if (Array.isArray(o)) return o.map(stripNs);
+  if (o && typeof o === 'object') { const r: Record<string, unknown> = {}; for (const k in o as Record<string, unknown>) r[k.startsWith('minecraft:') ? k.slice(10) : k] = stripNs((o as Record<string, unknown>)[k]); return r; }
+  return o;
+}
 const short = (s: string) => (s.startsWith('minecraft:') ? s.slice(10) : s);
 export type Frame = 'task' | 'challenge' | 'goal';
 /** AdvancementType.getChatColor: green for tasks and goals, dark purple for challenges */
@@ -62,7 +71,8 @@ export interface Ent {
 /** DamageSource: its type, the entity that dealt it (an arrow) and the one behind it (who shot) */
 export interface Dmg { type: string; direct?: Ent | null; source?: Ent | null }
 /** LootContext of an advancement: the entity (THIS_ENTITY), where from (ORIGIN), a block (BLOCK_STATE) and a tool (TOOL) */
-interface Ctx { ent?: Ent | null; origin?: [number, number, number]; state?: number; tool?: ItemStack | null }
+/** LootContext of an advancement or a command: the entity (THIS_ENTITY), where from (ORIGIN), a block (BLOCK_STATE), a tool (TOOL), and the score holder the entity is */
+interface Ctx { ent?: Ent | null; origin?: [number, number, number]; state?: number; tool?: ItemStack | null; holder?: string | null }
 interface Listener { node: AdvNode; crit: string; cond: any; keys: string[] | null }
 
 /** the date format of the saved progress (AdvancementProgress.OBTAINED_TIME_FORMAT: yyyy-MM-dd HH:mm:ss Z) */
@@ -198,9 +208,41 @@ export class Advancements {
   private tr(k: string, ...a: (string | number)[]) { return this.g.uiAssets.tr(k, ...a); }
 
   // ---------------- the tree
+  /** the game's own advancements as the setup wrote them (the minecraft namespace left off) */
+  private baseData: Record<string, any> | null = null;
+  /** whether a pack's advancements are in the tree */
+  private packsLaid = false;
+  /** the saved progress of advancements that are not there (kept, for when the pack that has them is read) */
+  private orphans: Record<string, unknown> = {};
   /** ServerAdvancementManager.apply: every advancement, each under its parent, then laid out root by root */
   async loadData() {
-    const data: Record<string, any> = (await fetch('advancements.json').then((r) => (r.ok ? r.json() : null)).catch(() => null)) ?? {};
+    this.baseData ??= (await fetch('advancements.json').then((r) => (r.ok ? r.json() : null)).catch(() => null)) ?? {};
+    this.build(this.baseData!);
+  }
+  /**
+   * ServerAdvancementManager after a reload: the game's advancements with those of the packs (a pack's in place of the
+   * game's of the same id), then the player's progress read again (PlayerAdvancements.reload)
+   */
+  async reloadWith(extra: Map<string, unknown>) {
+    if (!this.baseData) await this.loadData();
+    const saved = this.saveId ? this.save() : null;
+    const data: Record<string, any> = { ...this.baseData };
+    // (Advancement.CODEC's checks: criteria, a background on a shown root and on no other, requirements that match the criteria)
+    for (const [id, raw] of extra) {
+      const a = stripNs(raw) as Record<string, any>, crit = a?.criteria && typeof a.criteria === 'object' ? Object.keys(a.criteria) : [];
+      const bg = typeof a?.display?.background === 'string', root = typeof a?.parent !== 'string';
+      const req: unknown = a?.requirements, reqOk = req === undefined || (Array.isArray(req) && req.every((r) => Array.isArray(r) && r.length > 0) && new Set((req as string[][]).flat()).size === crit.length && (req as string[][]).flat().every((n) => crit.includes(n)));
+      const err = !crit.length ? 'Advancement criteria cannot be empty' : root && a.display && !bg ? 'Visible advancement roots must have background' : !root && bg ? 'Only advancement roots can have background' : !reqOk ? 'Advancement completion requirements did not exactly match specified criteria' : null;
+      if (err) { console.warn(`Parsing error loading custom advancement ${id}: ${err}`); continue; }
+      data[id] = a;
+    }
+    this.build(data); this.packsLaid = extra.size > 0;
+    if (saved) this.applySaved(saved as Record<string, any>);
+  }
+  /** the game's own tree again, without the packs' (a world is left for another) */
+  resetTree() { if (this.packsLaid && this.baseData) { this.build(this.baseData); this.packsLaid = false; } }
+  private build(data: Record<string, any>) {
+    this.nodes.clear(); this.roots = [];
     for (const [id, a] of Object.entries(data)) {
       const d = a.display;
       const node: AdvNode = {
@@ -215,6 +257,11 @@ export class Advancements {
       (node as AdvNode & { parentId?: string }).parentId = a.parent;
       this.nodes.set(id, node);
     }
+    // AdvancementTree.addAll: one whose parent is not there is left out (and so are those under it)
+    for (let dropped = true; dropped;) {
+      dropped = false;
+      for (const [id, n] of this.nodes) { const pid = (n as AdvNode & { parentId?: string }).parentId; if (pid && !this.nodes.has(pid)) { console.warn(`Couldn't load advancement ${id}: its parent ${pid} is missing`); this.nodes.delete(id); dropped = true; } }
+    }
     // AdvancementNode.children is a set without an order of its own; here the children go by their ids
     const ids = [...this.nodes.keys()].sort();
     for (const id of ids) {
@@ -227,6 +274,7 @@ export class Advancements {
     this.roots.sort((a, b) => ((order.indexOf(a.id) + 1 || 99) - (order.indexOf(b.id) + 1 || 99)) || (a.id < b.id ? -1 : 1));
     for (const r of this.roots) if (r.display) Pos.run(r);
     this.ready = true;
+    this.version++;
   }
   /** ItemStackTemplate of an icon: the item with the components the port knows (a banner's patterns, a pot's sherds) */
   private iconStack(icon: any): ItemStack {
@@ -268,9 +316,14 @@ export class Advancements {
   async load(store: { getMeta<T>(k: string): Promise<T | undefined> }, saveId: string) {
     if (!this.ready) await this.loadData();
     this.saveId = saveId;
+    this.applySaved(((await store.getMeta<any>('advancements')) ?? {}) as Record<string, any>);
+  }
+  /** PlayerAdvancements.load from what was saved: the progress, the known recipes, then the listeners */
+  private applySaved(saved: Record<string, any>) {
     this.progress.clear(); this.visible.clear(); this.listeners.clear(); this.keyed.clear(); this.rootsToUpdate.clear(); this.changed.clear(); this.recipes.clear();
     this.firstPacket = true; this.selectedTab = null; this.invSeen = []; this.pendingDimension = null; this.lastVehicle = null; this.fallStart = null; this.levitationStart = null; this.lavaStart = null; this.enteredNether = null;
-    const saved = ((await store.getMeta<any>('advancements')) ?? {}) as Record<string, any>;
+    this.orphans = {};
+    for (const [id, v] of Object.entries(saved.progress ?? {})) if (!this.nodes.has(id)) this.orphans[id] = v;
     // PlayerAdvancements.Data.forEach: in the order they were first made
     const entries = Object.entries(saved.progress ?? {}).filter(([id]) => this.nodes.has(id)).map(([id, v]) => {
       const p = new Progress(this.nodes.get(id)!.requirements);
@@ -292,7 +345,7 @@ export class Advancements {
   }
   /** PlayerAdvancements.save: the advancements with any progress, the dates in the vanilla format */
   save(): unknown {
-    const progress: Record<string, unknown> = {};
+    const progress: Record<string, unknown> = { ...this.orphans };
     for (const [id, p] of this.progress) {
       if (!p.hasProgress()) continue;
       const criteria: Record<string, string> = {};
@@ -329,11 +382,12 @@ export class Advancements {
    * and the description (both in that colour)
    */
   nameOf(n: AdvNode, after = '§r'): string {
-    if (!n.display) return '[minecraft:' + n.id + ']';
+    // (Advancement.name: one with nothing shown goes by its id)
+    if (!n.display) return n.id.includes(':') ? n.id : 'minecraft:' + n.id;
     const c = '§' + FRAME_COLOR[n.display.frame], title = this.text(n.display.title);
     return c + '[' + withHover('advancement:' + n.id, c + title + '\n' + c + this.text(n.display.description), title) + ']' + after;
   }
-  /** AdvancementRewards.grant: experience, loot, recipes (a function would run; the port has none) */
+  /** AdvancementRewards.grant: experience, loot, recipes, then the function (run as the player, silent, as a game master) */
   private grantRewards(n: AdvNode) {
     const r = n.rewards, sv = this.g.survival;
     if (r.experience) sv.giveXp(r.experience);
@@ -344,6 +398,10 @@ export class Advancements {
       }
     }
     if (r.recipes?.length) this.awardRecipes(r.recipes.map(short));
+    if (typeof r.function === 'string') {
+      const id = r.function.includes(':') ? r.function : 'minecraft:' + r.function, f = this.g.functionLib?.functions.get(id);
+      if (f) runAsServer(this.g, f, playerSource(this.g).withSuppressedOutput().withPermission(2));
+    }
   }
   /**
    * ServerPlayer.awardRecipes (ServerRecipeBook.addRecipes): the recipes become known, new in the recipe book and told of with
@@ -490,10 +548,99 @@ export class Advancements {
       // MatchBlock (BlockStatePropertyCondition): the block of the context
       case 'match_block': case 'block_state_property': return ctx.state !== undefined && this.blockMatches(c.blocks ?? c.block, c.state ?? c.properties, ctx.state);
       case 'match_tool': return ctx.tool !== undefined && (c.predicate === undefined || this.item(c.predicate, ctx.tool));
-      case 'random_chance': return Math.random() < (typeof c.chance === 'number' ? c.chance : c.chance?.value ?? 0);
-      case 'value_check': case 'time_check': case 'weather_check': return false;
+      case 'random_chance': return Math.random() < this.num(c.chance, ctx, false);
+      // (no enchantment, explosion or killer in these contexts)
+      case 'random_chance_with_enchanted_bonus': return Math.random() < this.num(c.unenchanted_chance ?? 0, ctx, false);
+      case 'survives_explosion': return true;
+      case 'table_bonus': return Math.random() < (Array.isArray(c.chances) ? c.chances[0] ?? 0 : 0);
+      // EntityHasScoreCondition: the entity's score in each objective, within its range
+      case 'entity_scores': {
+        if ((c.entity ?? 'this') !== 'this' || !ctx.holder) return false;
+        const sb = this.g.scoreboard;
+        for (const [obj, range] of Object.entries(c.scores ?? {})) {
+          if (!sb.objectives.has(obj)) return false;
+          const s = sb.get(ctx.holder, obj); if (!s || !this.intRange(range, s.value, ctx)) return false;
+        }
+        return true;
+      }
+      // WeatherCheck: rain and thunder as the overworld has them
+      case 'weather_check': {
+        const w = this.g.weather;
+        if (c.raining !== undefined && !!c.raining !== w.isRaining()) return false;
+        return c.thundering === undefined || !!c.thundering === w.isThundering();
+      }
+      // TimeCheck: the ticks of a clock (the overworld's day, the End's), over a period, within a range
+      case 'time_check': {
+        const clock = short(String(c.clock ?? 'overworld'));
+        let t = clock === 'the_end' ? this.g.endClock.total : this.g.dayTime;
+        if (typeof c.period === 'number' && c.period !== 0) t %= c.period;
+        return this.intRange(c.value, Math.trunc(t), ctx);
+      }
+      case 'int_value_check': return this.intRange(c.test, this.num(c.value, ctx, true), ctx);
+      case 'float_value_check': return this.floatRange(c.test, this.num(c.value, ctx, false), ctx);
     }
     return false;
+  }
+  /** IntRangePredicate: one number (a provider), or a lower and an upper bound (each a provider) */
+  private intRange(r: any, v: number, ctx: Ctx): boolean {
+    if (r === undefined || r === null) return true;
+    if (typeof r === 'object' && !Array.isArray(r) && r.type === undefined) return (r.min === undefined || v >= this.num(r.min, ctx, true)) && (r.max === undefined || v <= this.num(r.max, ctx, true));
+    return v === this.num(r, ctx, true);
+  }
+  private floatRange(r: any, v: number, ctx: Ctx): boolean {
+    if (r === undefined || r === null) return true;
+    if (typeof r === 'object' && !Array.isArray(r) && r.type === undefined) return (r.min === undefined || v >= this.num(r.min, ctx, false)) && (r.max === undefined || v <= this.num(r.max, ctx, false));
+    return v === this.num(r, ctx, false);
+  }
+  /**
+   * ContextIntProvider and ContextFloatProvider: a number, a named one, or one worked out (a random one, a score, a number
+   * in a storage, sums and products, a condition's choice)
+   */
+  num(p: any, ctx: Ctx, int: boolean, depth = 0): number {
+    const toInt = (v: number) => (int ? (v < 0 ? Math.ceil(v) : Math.floor(v)) | 0 : v);
+    if (depth > 64) return 0;
+    if (typeof p === 'number') return toInt(p);
+    if (typeof p === 'string') return this.num(this.g.survival.gameData.numbers?.[short(p)] ?? 0, ctx, int, depth + 1);
+    if (!p || typeof p !== 'object') return 0;
+    const n = (q: any) => this.num(q, ctx, int, depth + 1), all = (): number[] => (Array.isArray(p.inputs) ? p.inputs.map(n) : []);
+    switch (short(String(p.type ?? 'constant'))) {
+      case 'constant': return toInt(Number(p.value ?? 0));
+      case 'uniform': { const lo = n(p.min), hi = n(p.max); return int ? (lo >= hi ? lo : lo + Math.floor(Math.random() * (hi - lo + 1))) : lo >= hi ? lo : lo + Math.random() * (hi - lo); }
+      case 'binomial': { const k = this.num(p.n, ctx, true, depth + 1), pr = this.num(p.p, ctx, false, depth + 1); let c = 0; for (let i = 0; i < k; i++) if (Math.random() < pr) c++; return c; }
+      case 'add': return toInt(all().reduce((a, b) => a + b, 0));
+      case 'mul': return toInt(all().reduce((a, b) => a * b, 1));
+      case 'min': { const v = all(); return v.length ? Math.min(...v) : 0; }
+      case 'max': { const v = all(); return v.length ? Math.max(...v) : 0; }
+      case 'avg': { const v = all(); return v.length ? toInt(v.reduce((a, b) => a + b, 0) / v.length) : 0; }
+      case 'sub': return toInt(n(p.left) - n(p.right));
+      case 'div': { const r = n(p.right); return r === 0 ? 0 : toInt(n(p.left) / r); }
+      case 'mod': { const r = n(p.right); return r === 0 ? 0 : n(p.left) % r; }
+      case 'floor_div': { const r = n(p.right); return r === 0 ? 0 : Math.floor(n(p.left) / r); }
+      case 'floor_mod': { const r = n(p.right); return r === 0 ? 0 : ((n(p.left) % r) + r) % r; }
+      case 'abs': return Math.abs(n(p.input));
+      case 'negate': return -n(p.input);
+      case 'pow': return toInt(Math.pow(n(p.base), n(p.exponent)));
+      case 'from_float': return toInt(this.num(p.input ?? p.value, ctx, false, depth + 1));
+      case 'conditional': return this.cond(p.condition, ctx) ? n(p.on_true) : p.on_false === undefined ? 0 : n(p.on_false);
+      // ScoreboardValue: the score of the context's entity (or a name given), else the fallback
+      case 'score': {
+        const t = p.target, name = typeof t === 'object' && t && short(String(t.type ?? '')) === 'fixed' ? String(t.name ?? '') : (typeof t === 'string' ? t : t?.target ?? 'this') === 'this' ? ctx.holder ?? null : null;
+        const s = name !== null && this.g.scoreboard.objectives.has(String(p.score)) ? this.g.scoreboard.get(name, String(p.score)) : undefined;
+        return s ? s.value * (typeof p.scale === 'number' ? p.scale : 1) : p.fallback === undefined ? 0 : n(p.fallback);
+      }
+      // StorageValue: the number at a path of a storage, else the fallback
+      case 'storage': {
+        const v = this.storageNumber(String(p.storage ?? ''), String(p.path ?? ''));
+        return v !== null ? toInt(v) : p.fallback === undefined ? 0 : n(p.fallback);
+      }
+    }
+    return 0;
+  }
+  /** StoredNumberAccess: the one numeric tag at the path of a command storage */
+  storageNumber: (storage: string, path: string) => number | null = () => null;
+  /** ExecuteCommand.checkCustomPredicate: a predicate tested with the source's entity (THIS_ENTITY) and position (ORIGIN) */
+  testPredicate(p: unknown, ent: unknown, origin: [number, number, number], holder: string | null): boolean {
+    return this.cond(p, { ent: this.ent(ent), origin, holder });
   }
   /** BlockPredicate's blocks and StatePropertiesPredicate against a state */
   private blockMatches(blocks: unknown, state: any, s: number): boolean {
@@ -668,6 +815,8 @@ export class Advancements {
     }
     return false;
   }
+  /** a component predicate by its type, for the item predicates of commands */
+  componentTest(k: string, want: unknown, st: ItemStack): boolean { return this.componentPredicate(k, want, st); }
   /** the component predicates (DataComponentPredicates): enchantments, a jukebox song, damage, a potion */
   private componentPredicate(k: string, want: any, st: ItemStack): boolean {
     const sv = this.g.survival;
