@@ -21,6 +21,8 @@ import { biomeSteps, flatFeatures } from '../gen/presets';
 const DYNAMIC = new Set(['moving_piston', 'bamboo', 'scaffolding', 'powder_snow', 'pointed_dripstone', 'sulfur_spike']);
 
 let gen: TerrainGenerator, mesher: Mesher, zoom: BiomeZoom, deco: Decorator | null = null, structSys: StructureSystem | null = null;
+/** the block models and the biomes' colours of the meshes (the resource packs change them) */
+let meshModels: StateModels | null = null, meshTints: Tints | null = null;
 /** the structures, pools and templates for the /place command (there also when the world generates no structures) */
 let cmdSys: StructureSystem | null = null, cmdPlacer: StructurePlacer | null = null;
 const QMIN = MIN_Y >> 2;
@@ -65,7 +67,9 @@ self.onmessage = async (e: MessageEvent) => {
       // the face shading of the dimension (the Nether's sides are lit more evenly) is baked into the models
       setCardinalLighting(String(m.dimType?.cardinal_light ?? 'default'));
       const [worldgen, blocksJ, statesJ, assets, structsJ] = await Promise.all(['worldgen.json', 'blocks.json', 'states.json', 'assets.json', 'structures.json'].map((f) => fetch(m.base + f).then((r) => (r.ok ? r.json() : null)).catch(() => null)));
-      const blocks = new Blocks(blocksJ), info = new StateInfo(statesJ), models = new StateModels(blocks, assets);
+      // (the transparency of the sprites as the resource packs in use left them: the layer of each face follows it)
+      if (Array.isArray(m.alpha)) assets.atlas.alpha = m.alpha;
+      const blocks = new Blocks(blocksJ), info = new StateInfo(statesJ), models = (meshModels = new StateModels(blocks, assets));
       const seed = BigInt(m.seed);
       // the noise loops run as WebAssembly where the browser has it (the same results, about three times as fast)
       const fast = m.wasm !== false && initWasm();
@@ -78,7 +82,7 @@ self.onmessage = async (e: MessageEvent) => {
       const flat = over && preset === 'flat' ? (m.worldGen?.flat ?? null) : null, single = over && preset === 'single_biome_surface' ? String(m.worldGen?.biome ?? 'minecraft:plains') : null;
       gen = new TerrainGenerator(wg, blocks, seed, { flat, fixedBiome: single });
       zoom = new BiomeZoom(obfuscateSeed(seed));
-      const tints = new Tints(blocks, gen.biomeNames, worldgen.biomes, m.grass, m.foliage, m.dry);
+      const tints = (meshTints = new Tints(blocks, gen.biomeNames, worldgen.biomes, m.grass, m.foliage, m.dry));
       mesher = new Mesher(blocks, info, models, tints);
       mesher.hasSkyLight = wg.dimension?.has_skylight !== false;
       deco = new Decorator(wg, blocks, info, gen, seed);
@@ -106,6 +110,10 @@ self.onmessage = async (e: MessageEvent) => {
     } else if (m.type === 'deco') {
       const r = deco!.decorate(m.cx, m.cz, m.chunks, m.biomes, m.wsWG, m.ofWG);
       (self as any).postMessage({ type: 'deco', ms: ms(), cx: m.cx, cz: m.cz, chunks: m.chunks, changed: r.changed, post: r.post, ticks: r.ticks, bes: r.bes, ents: r.ents }, transferable(m.chunks.map((c: Uint16Array) => c.buffer)));
+    } else if (m.type === 'resources') {
+      // the resource packs changed: the sprites' transparency (the layer of the faces) and the colour maps of the biomes
+      if (meshModels && Array.isArray(m.alpha)) { meshModels.assets.atlas.alpha = m.alpha; meshModels.clearCache(); }
+      if (m.grass && m.foliage && m.dry) meshTints?.recolor(m.grass, m.foliage, m.dry);
     } else if (m.type === 'mesh') {
       const r = mesher.mesh(m.chunks, m.cx, m.cz, biomeGetter(m.cx, m.cz, m.biomes));
       (self as any).postMessage({ type: 'mesh', ms: ms(), cx: m.cx, cz: m.cz, rev: m.rev, solid: r.solid, solidCount: r.solidCount, trans: r.trans, transCount: r.transCount, light: r.sky, special: r.special }, [r.solid, r.trans, r.sky.buffer, r.special.buffer]);

@@ -1,4 +1,5 @@
 // Menu screens laid out like the game's: title, world selection and creation, loading, pause, options, the game mode switcher.
+import { res } from '../engine/resourcepacks';
 import { makeBackupAndShowToast } from '../engine/backup';
 import { renderText } from '../game/cmd/text';
 import { splitStyled } from './hover';
@@ -629,7 +630,7 @@ export class LoadingScreen extends Screen {
       // (drawn by the renderer behind the interface when the world is there to draw it)
       if (this.glPortal) return;
       g.fill(0, 0, this.width, this.height, 0xff050a0d);
-      if (!this.stars) { this.stars = new Image(); this.stars.src = 'entity/end_portal/end_portal.png'; }
+      if (!this.stars) { this.stars = new Image(); this.stars.src = res('entity/end_portal/end_portal.png'); }
       const im = this.stars;
       if (im.complete && im.width) { const c = g.ctx; c.save(); c.imageSmoothingEnabled = false; c.globalAlpha = 0.35; g.tiled(im, 0, 0, this.width, this.height, 128); c.restore(); }
     }
@@ -715,14 +716,29 @@ export class OptionsScreen extends MenuScreen {
       ['options.skinCustomisation', () => new SkinCustomizationScreen(g, this)], ['options.sounds', () => new SoundOptionsScreen(g, this)],
       ['options.video', () => new VideoSettingsScreen(g, this)], ['options.controls', () => new ControlsScreen(g, this)],
       ['options.language', () => new LanguageSelectScreen(g, this)], ['options.chat', () => new ChatOptionsScreen(g, this)],
-      ['options.resourcepack', null], ['options.accessibility', () => new AccessibilityOptionsScreen(g, this)],
+      ['options.resourcepack', () => resourcePackScreen(g, this)], ['options.accessibility', () => new AccessibilityOptionsScreen(g, this)],
       ['options.telemetry', null], ['options.credits_and_attribution', () => new CreditsAndAttributionScreen(g, this)],
     ];
-    rows.forEach(([key, open], i) => { const b = this.add(new Button(i % 2 === 0 ? cx - 154 : cx + 4, y0 + Math.floor(i / 2) * 24, 150, 20, a.tr(key), () => { if (open) this.ui.open(open()); })); b.active = !!open; });
+    rows.forEach(([key, open], i) => {
+      const b = this.add(new Button(i % 2 === 0 ? cx - 154 : cx + 4, y0 + Math.floor(i / 2) * 24, 150, 20, a.tr(key), () => { if (open) this.ui.open(open()); })); b.active = !!open;
+      // (Minecraft.allowsTelemetry: the port sends none)
+      if (key === 'options.telemetry') b.tooltip = a.tr('options.telemetry.disabled');
+    });
     this.add(new Button(cx - 100, this.height - 27, 200, 20, a.tr('gui.done'), () => this.onEscape()));
   }
   renderContent(g: Gfx) { g.centered(this.title, this.width / 2, 12, 0xffffff); }
   onEscape() { this.game.options.save(); this.ui.open(this.parent); }
+}
+
+/**
+ * The resource packs' PackSelectionScreen (OptionsScreen.applyPacks): the choice kept in the options, and the resources loaded
+ * again when it changed; the High Contrast option follows its pack.
+ */
+export function resourcePackScreen(g: Game, parent: Screen): PackSelectionScreen {
+  const rp = g.resourcePacks;
+  const s = new PackSelectionScreen(g, parent, rp, g.uiAssets.tr('resourcePack.title'), (sel) => { rp.select(sel); if (g.options.updateResourcePacks(rp)) void g.reloadResourcePacks(); });
+  s.toggled = (id) => { if (id === 'high_contrast') g.options.highContrast = !g.options.highContrast; };
+  return s;
 }
 
 /**
@@ -941,7 +957,7 @@ export class WinScreen extends Screen {
       // the stars of the end portal over the whole screen (by the renderer, unless it has not drawn them)
       if (this.glPortal) return;
       g.fill(0, 0, this.width, this.height, 0xff050a0d);
-      if (!this.stars) { this.stars = new Image(); this.stars.src = 'entity/end_portal/end_portal.png'; }
+      if (!this.stars) { this.stars = new Image(); this.stars.src = res('entity/end_portal/end_portal.png'); }
       const im = this.stars;
       if (im.complete && im.width) { const c = g.ctx; c.save(); c.imageSmoothingEnabled = false; c.globalAlpha = 0.35; g.tiled(im, 0, 0, this.width, this.height, 128); c.restore(); }
     } else if (f.menu_background) {

@@ -76,6 +76,8 @@ import { Needles } from '../game/needles';
 import { MOON_PHASES } from './env';
 import { ItemData } from '../shared/itemdata';
 import { Tints } from '../shared/tint';
+import { ResourcePacks, ResourceOverrides, useOverrides, res, overrides, setResourceFormat, type AtlasInfo } from './resourcepacks';
+import { clearBannerImages } from '../ui/bannerimg';
 import { viewRot } from './gl';
 import { rotX, rotY, rotZ, mul, translate, scale, rotAxis, Mat } from './gl';
 import { UiAssets } from '../ui/assets';
@@ -458,6 +460,14 @@ export class Game {
   options = new Options(); saves = new Saves(); sounds = new Sounds(); private spin = 0;
   /** LoadingOverlay: up while the game loads and while it fades away; screens take no input under it */
   loading: LoadingOverlay | null = null;
+  /** the resource packs (Minecraft.getResourcePackRepository) */
+  readonly resourcePacks = new ResourcePacks();
+  /** ui.json as the game read it, and the block atlas, its moving sprites and the sun and moon as the game has them (the resource packs go over these) */
+  private uiJson: any = null; private baseArt: { info: AtlasInfo; atlas: HTMLImageElement; anim: HTMLImageElement | null; celestial: HTMLImageElement | null } | null = null;
+  /** the biomes' colours of the particles (the resource packs' colour maps) */
+  private tints: Tints | null = null;
+  /** a reload of the resources under way */
+  private reloading: Promise<void> | null = null;
   get overlayUp() { return !!this.loading; }
   // per world
   freeze = false; freezeAt = 0; // debug: stop game ticks (now / at a game time) but keep rendering, like /tick freeze
@@ -626,6 +636,52 @@ export class Game {
   worldSpawn: [number, number, number] | null = null;
 
   static async boot(opt: BootOptions): Promise<Game> { const g = new Game(); await g.init(opt); return g; }
+  /** the block atlas, its moving sprites and the sun and moon with the resource packs' pictures in their places */
+  private async packArt(): Promise<{ info: AtlasInfo; atlas: HTMLImageElement; anim: HTMLImageElement | null; celestial: HTMLImageElement | null }> {
+    const b = this.baseArt!, ov = overrides();
+    if (!ov || ov.empty) return { info: { ...b.info }, atlas: b.atlas, anim: b.anim, celestial: b.celestial };
+    const p = await ov.patchAtlas(b.info, b.atlas, b.anim);
+    return { ...p, celestial: await ov.patchCelestial(b.celestial) };
+  }
+  /**
+   * Minecraft.reloadResourcePacks: the resource packs in use laid over the game's resources again (the block atlas, the
+   * pictures of the entities and of the interface, the strings, the colour maps), the loading overlay fading in over the
+   * screen meanwhile; the screen is laid out again as it fades away
+   */
+  reloadResourcePacks(): Promise<void> {
+    if (this.reloading) return this.reloading;
+    const overlay = new LoadingOverlay(this.ui.canvas, this.options, true); this.loading = overlay;
+    const run = async () => {
+      await overlay.prepare();
+      try { await this.applyResourcePacks((p) => overlay.setProgress(p)); } catch (e) { console.error('reloading the resources', e); }
+      overlay.finish(() => this.ui.relayout());
+    };
+    return (this.reloading = run().finally(() => { this.reloading = null; }));
+  }
+  private async applyResourcePacks(progress: (p: number) => void) {
+    useOverrides(new ResourceOverrides(this.resourcePacks.layers(), this.uiJson?.sources ?? {}));
+    progress(0.1);
+    // the block atlas (the layers of the faces follow its sprites' transparency), the sun and the moon
+    const art = await this.packArt(); progress(0.4);
+    Object.assign(this.assets.atlas, art.info); this.models.clearCache();
+    this.renderer.replaceAtlas(this.assets.atlas, art.atlas, art.anim); this.renderer.setCelestial(art.celestial);
+    this.hand.setAtlas(art.atlas); this.icons.reload(art.atlas); this.guiEntity?.reloadTextures(art.atlas);
+    // the pictures loaded as they are used (the entities', particles', paintings'...), the banners' patterns, the clouds, the skin, the colour maps
+    this.renderer.clearTextures(); clearBannerImages();
+    const [clouds, skin, grass, foliage, dry] = await Promise.all([tryImage(res('clouds.png')), tryImage(res('skin.png')), pixels(res('grass_colormap.png')), pixels(res('foliage_colormap.png')), pixels(res('dry_foliage_colormap.png'))]);
+    this.renderer.setClouds(clouds); this.renderer.setSkin(skin);
+    this.grass = grass; this.foliage = foliage; this.dry = dry;
+    progress(0.6);
+    // the interface: its sprites and pictures, the sheets of the font (for text in the world too), the strings, the splashes, the panorama
+    const ui = this.uiAssets; await ui.reload('ui/', this.uiJson);
+    ui.sheets.forEach((s, k) => this.renderer.provideTexture(fontSheet(k), s));
+    if (ui.panorama.length === 6 && ui.panorama.every((i) => !!i)) this.renderer.setPanorama(ui.panorama);
+    progress(0.9);
+    // the world's meshes made again (in the workers too)
+    this.tints?.recolor(grass, foliage, dry);
+    if (this.world && !this.world.disposed) this.world.updateResources(this.assets.atlas.alpha, grass, foliage, dry);
+    progress(1);
+  }
   private status(t: string | null) { const s = $('status'); if (t === null) s.style.display = 'none'; else { s.style.display = 'block'; s.textContent = t; } }
 
   async init(opt: BootOptions) {
@@ -633,18 +689,29 @@ export class Game {
     const overlay = opt.auto ? null : new LoadingOverlay($('ui') as HTMLCanvasElement, this.options);
     if (overlay) { this.loading = overlay; void overlay.start(); } else this.status('Loading assets...');
     // the bar: one step per file fetched below, and one for the world behind the title
-    let steps = 0; const STEPS = 20, step = <T>(p: Promise<T>): Promise<T> => p.then((v) => { overlay?.setProgress(++steps / STEPS); return v; });
+    let steps = 0; const STEPS = 21, step = <T>(p: Promise<T>): Promise<T> => p.then((v) => { overlay?.setProgress(++steps / STEPS); return v; });
     const j = (f: string) => step(fetch(f).then((r) => { if (!r.ok) throw new Error(`${f} is missing. Run "npm run setup" first.`); return r.json(); }));
+    // the resource packs: the game's built-in ones and the player's, those of the options put in use
+    // (Options.loadSelectedResourcePacks), their files over the game's from here on
+    const uiJson = (this.uiJson = await j('ui/ui.json').catch((e) => { this.loading = null; overlay?.finish(); throw e; }));
+    const pv = uiJson?.version?.pack_version; if (typeof pv?.resource_major === 'number') setResourceFormat(pv.resource_major, typeof pv.resource_minor === 'number' ? pv.resource_minor : 0);
+    this.resourcePacks.tr = (k) => (this.uiAssets ? this.uiAssets.tr(k) : k);
+    await this.resourcePacks.load().catch((e) => console.warn('resource packs', e));
+    this.options.loadSelectedResourcePacks(this.resourcePacks);
+    useOverrides(new ResourceOverrides(this.resourcePacks.layers(), uiJson?.sources ?? {}));
     const [blocksJ, statesJ, assets, worldgen, atlasImg, animImg, celestial, cloudsImg, grass, foliage, dry, uiAssets] = await Promise.all([
-      j('blocks.json'), j('states.json'), j('assets.json'), j('worldgen.json'), step(loadImage('atlas.png')), step(tryImage('anim.png')), step(tryImage('celestial.png')), step(tryImage('clouds.png')),
-      step(pixels('grass_colormap.png')), step(pixels('foliage_colormap.png')), step(pixels('dry_foliage_colormap.png')), step(UiAssets.load()),
+      j('blocks.json'), j('states.json'), j('assets.json'), j('worldgen.json'), step(loadImage('atlas.png')), step(tryImage('anim.png')), step(tryImage('celestial.png')), step(tryImage(res('clouds.png'))),
+      step(pixels(res('grass_colormap.png'))), step(pixels(res('foliage_colormap.png'))), step(pixels(res('dry_foliage_colormap.png'))), step(UiAssets.load('ui/', uiJson)),
     ]).catch((e) => { this.loading = null; overlay?.finish(); throw e; });
+    // (the block atlas with the packs' sprites in their cells, before anything is made of it)
+    this.baseArt = { info: { ...assets.atlas }, atlas: atlasImg, anim: animImg, celestial };
+    const art = await this.packArt(); Object.assign(assets.atlas, art.info);
     this.blocks = new Blocks(blocksJ); this.info = new StateInfo(statesJ); this.assets = assets; this.worldgen = worldgen;
     this.grass = grass; this.foliage = foliage; this.dry = dry; this.uiAssets = uiAssets;
     this.models = new StateModels(this.blocks, assets);
     this.motion = this.blocks.stateSet(worldgen.blockTags['minecraft:blocks_motion_in_heightmap'] ?? []);
     const canvas = (this.canvas = $('c') as HTMLCanvasElement);
-    this.renderer = new Renderer(canvas, assets.atlas, atlasImg, animImg, celestial);
+    this.renderer = new Renderer(canvas, assets.atlas, art.atlas, art.anim, art.celestial);
     // the sheets of the font, for text in the world
     uiAssets.sheets.forEach((s, k) => this.renderer.provideTexture(fontSheet(k), s));
     // (the pages of the unicode font become textures of the world's text as they arrive)
@@ -652,7 +719,7 @@ export class Game {
     // (the language of the options, over English)
     if (this.options.language !== 'en_us') await uiAssets.setLanguage(this.options.language);
     this.renderer.setClouds(cloudsImg);
-    this.renderer.setSkin(await step(tryImage('skin.png')));
+    this.renderer.setSkin(await step(tryImage(res('skin.png'))));
     const post = await step(fetch('post_effects.json').then((r) => (r.ok ? r.json() : null)).catch(() => null));
     if (post) this.renderer.post = new PostEffects(this.renderer.gl, post);
     this.itemData = new ItemData(await step(fetch('itemdata.json').then((r) => (r.ok ? r.json() : null)).catch(() => null)));
@@ -667,8 +734,8 @@ export class Game {
     this.special = new SpecialBlocks(this.blocks, this.info, this.entityModels, {
       getState: (x, y, z) => this.world.getState(x, y, z), getLight: (x, y, z) => this.world.getLight(x, y, z), special: (cx, cz) => this.world.get(cx, cz)?.special ?? null,
     });
-    this.hand = new Hand(assets, this.models, this.itemData, atlasImg);
-    this.icons = new Icons(assets, this.models, atlasImg);
+    this.hand = new Hand(assets, this.models, this.itemData, art.atlas);
+    this.icons = new Icons(assets, this.models, art.atlas);
     // the needles of compasses and clocks, as the player sees them (in hand, in the inventory)
     this.needles = new Needles(assets, () => ({
       gameTime: this.gameTime, dim: this.dim, spawn: this.worldSpawn, lastDeath: this.survival?.lastDeath ?? null,
@@ -683,7 +750,7 @@ export class Game {
       catch { return null; }
     };
     this.recipeBook.onUpdate = () => (this.ui.screen as { recipesUpdated?(): void } | null)?.recipesUpdated?.();
-    this.guiEntity = new GuiEntity(atlasImg);
+    this.guiEntity = new GuiEntity(art.atlas);
     this.hand.special = this.icons.special = (id, st) => this.special.itemParts(id, st);
     // banner patterns: Sheets.getBannerSprite (the pattern's asset id) in the dye's texture colour, worked out once per list
     const patternTexs = new WeakMap<object, BannerTex[]>();
@@ -790,7 +857,7 @@ export class Game {
     // one worker per processor core, less two: this thread needs one for itself to keep the frames even, and the
     // browser draws on another. (The workers no longer stand idle between jobs, so fewer of them do more than before.)
     const nW = Math.max(2, Math.min(8, (navigator.hardwareConcurrency || 4) - 2));
-    const world = new World(this.blocks, this.info, this.renderer, store, seed.toString(), { grass: this.grass, foliage: this.foliage, dry: this.dry, dim, dimType: this.dimType(dim), worldGen: save.worldGen }, nW);
+    const world = new World(this.blocks, this.info, this.renderer, store, seed.toString(), { grass: this.grass, foliage: this.foliage, dry: this.dry, alpha: this.assets.atlas.alpha, dim, dimType: this.dimType(dim), worldGen: save.worldGen }, nW);
     world.onError = (m) => console.error(m);
     world.renderDist = this.options.renderDistance;
     // nether portal blocks are counted as they come and go (PoiManager): the trips look for them
@@ -860,7 +927,7 @@ export class Game {
     this.placement.heartState = (s, x, y, z) => this.hearts.updateState(s, x, y, z);
     this.placement.powerState = (s, x, y, z) => this.sim.redstone.placementState(s, x, y, z);
     {
-      const tints = new Tints(this.blocks, world.biomeNames, this.worldgen.biomes, this.grass, this.foliage, this.dry);
+      const tints = (this.tints = new Tints(this.blocks, world.biomeNames, this.worldgen.biomes, this.grass, this.foliage, this.dry));
       this.effects = new Effects(this.blocks, this.info, this.models, tints, world, (x, y, z) => world.biomeQuart(x >> 2, y >> 2, z >> 2));
       this.effects.particleDefs = this.particleDefs;
       this.effects.onDrip = (x, y, z) => this.sounds.play('block.beehive.drip', 0.3 + Math.random() * 0.7, 1, [x, y, z]);

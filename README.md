@@ -895,6 +895,17 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   limit (a function that calls itself stops there, as in the game), the result of each function passed back up. Items
   keep every component they are given (`custom_data`, `lore` and the rest), in their data and when they stack, even
   those this port does nothing more with
+- resource packs: Options, Resource Packs... chooses them as the Data Packs screen does (drop pack zips or folders on the
+  window, or pick zips with Open Pack Folder). The game's own built-in packs come from the launcher's assets when the
+  setup finds them (Programmer Art and High Contrast; the High Contrast accessibility option puts that pack in use or
+  takes it out). Default can be moved up over the others, as in the game, and then its files win. The choice is kept in
+  the options, and on Done the resources load again under the Mojang Studios screen, which fades in over the menu. From
+  a pack: the pictures of blocks and items (their transparency decides the layer of their faces, and their
+  `.png.mcmeta` animation, mipmap strategy and alpha cutoff bias count), of entities, particles, paintings, maps,
+  the weather, the sun and moon, the clouds and the interface (its sprites, menus, containers, signs, the title logo and
+  panorama, the overlays and the font sheets), the biome colour maps, the language strings of every language and the
+  splashes; overlays for this version are laid over the pack. Models, block states, sounds, shaders and the widths of
+  the font's characters stay the game's
 - click events in text: in the open chat (and in dialogs) text with a click event runs its command, suggests it into the
   chat line, opens its link (asking first if the chat options say so), copies its text or shows its dialog
 - the locator bar: living things that transmit a waypoint (the waypoint transmit range attribute, set with `/attribute` or
@@ -1128,7 +1139,7 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 
 - the rest of what a data pack can change: world generation, dimensions, damage types, mob variants and chat types;
   block tags reach the world generator only as the game ships them
-- the resource pack screen and resource packs (the high contrast and programmer art ones among them)
+- what a resource pack does beyond pictures, strings and splashes: models, block states, sounds, shaders and fonts
 - multiplayer
 
 ## Layout

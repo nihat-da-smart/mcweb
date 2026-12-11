@@ -1,6 +1,7 @@
 // GUI assets extracted from the client jar by tools/build-ui.mjs: sprite atlas, bitmap font, language strings; and from the
 // launcher's assets the other languages and the unicode font.
 import { Unifont, type UniGlyph } from './unifont';
+import { res, overrides } from '../engine/resourcepacks';
 export interface SpriteRect { x: number; y: number; w: number; h: number; gw: number; gh: number; nine: number[] | null; }
 async function img(url: string): Promise<HTMLImageElement> { const i = new Image(); i.src = url; await i.decode(); return i; }
 export class UiAssets {
@@ -24,22 +25,36 @@ export class UiAssets {
   /** the waypoint styles of the locator bar (waypoint_style): sprites by distance */
   waypointStyles: Record<string, { near_distance?: number; far_distance?: number; sprites: string[] }> = {};
   private tinted = new Map<number, HTMLCanvasElement[]>();
-  static async load(base = 'ui/'): Promise<UiAssets> {
-    const a = new UiAssets();
-    const [ui, font, lang, splash] = await Promise.all([fetch(base + 'ui.json').then((r) => r.json()), fetch(base + 'font.json').then((r) => r.json()), fetch(base + 'lang.json').then((r) => r.json()), fetch(base + 'splashes.txt').then((r) => r.text())]);
-    a.sprites = ui.sprites; a.glyphs = font.glyphs; a.altGlyphs = font.alt ?? {}; a.space = font.space; a.lang = lang; a.english = lang; a.version = ui.version ?? null; a.waypointStyles = ui.waypointStyles ?? {};
-    // (what the launcher's assets add: absent when the setup had none)
-    const [langs, uni] = await Promise.all([fetch('lang/languages.json').then((r) => (r.ok ? r.json() : null)).catch(() => null), fetch('font/unifont.json').then((r) => (r.ok ? r.json() : null)).catch(() => null)]);
-    if (langs && typeof langs === 'object') a.languages = { ...a.languages, ...langs };
-    if (uni && typeof uni === 'object') a.unifont = new Unifont(uni);
-    a.splashes = splash.split('\n').map((s: string) => s.trim()).filter((s: string) => s.length > 0);
-    const jobs: Promise<void>[] = [img(base + 'ui.png').then((i) => { a.atlas = i; })];
-    for (const f of ui.files as string[]) jobs.push(img(base + f).then((i) => { a.files[f.replace('.png', '')] = i; }));
-    font.sheets.forEach((s: string, k: number) => jobs.push(img(base + s).then((i) => { a.sheets[k] = i; })));
-    ((ui.panorama ?? []) as number[]).forEach((k) => jobs.push(img(`${base}panorama_${k}.png`).then((i) => { a.panorama[k] = i; })));
-    if (ui.panoramaOverlay) jobs.push(img(base + 'panorama_overlay.png').then((i) => { a.files.panorama_overlay = i; }).catch(() => {}));
+  /** the interface's assets (`json`: ui.json when the game has read it already) */
+  static async load(base = 'ui/', json?: any): Promise<UiAssets> { const a = new UiAssets(); await a.fill(base, json); return a; }
+  /** Minecraft.reloadResourcePacks: what the resource packs in use change read again, in place (the language kept) */
+  async reload(base = 'ui/', json?: any) {
+    const code = this.language;
+    await this.fill(base, json); this.tinted.clear(); this.uniTinted.clear();
+    await this.setLanguage(code);
+  }
+  private launcherRead = false;
+  private async fill(base: string, json?: any) {
+    const a = this;
+    const [ui, font, lang, splash] = await Promise.all([json ? Promise.resolve(json) : fetch(base + 'ui.json').then((r) => r.json()), fetch(base + 'font.json').then((r) => r.json()), fetch(base + 'lang.json').then((r) => r.json()), fetch(base + 'splashes.txt').then((r) => r.text())]);
+    // (the resource packs in use: their files in place of those the interface was built from, their strings over the game's)
+    const ov = overrides(); ov?.setUiSources(ui.sources ?? {});
+    const english = ov ? { ...lang, ...ov.lang('en_us') } : lang;
+    a.sprites = ui.sprites; a.glyphs = font.glyphs; a.altGlyphs = font.alt ?? {}; a.space = font.space; a.lang = english; a.english = english; a.version = ui.version ?? null; a.waypointStyles = ui.waypointStyles ?? {};
+    // (what the launcher's assets add: absent when the setup had none; read once)
+    if (!a.launcherRead) {
+      a.launcherRead = true;
+      const [langs, uni] = await Promise.all([fetch('lang/languages.json').then((r) => (r.ok ? r.json() : null)).catch(() => null), fetch('font/unifont.json').then((r) => (r.ok ? r.json() : null)).catch(() => null)]);
+      if (langs && typeof langs === 'object') a.languages = { ...a.languages, ...langs };
+      if (uni && typeof uni === 'object') a.unifont = new Unifont(uni);
+    }
+    a.splashes = ov?.splashes() ?? splash.split('\n').map((s: string) => s.trim()).filter((s: string) => s.length > 0);
+    const jobs: Promise<void>[] = [img(base + 'ui.png').then(async (i) => { a.atlas = ov ? await ov.patchUiAtlas(a.sprites, i) : i; })];
+    for (const f of ui.files as string[]) jobs.push(img(res(base + f)).then((i) => { a.files[f.replace('.png', '')] = i; }));
+    font.sheets.forEach((s: string, k: number) => jobs.push(img(res(base + s)).then((i) => { a.sheets[k] = i; })));
+    ((ui.panorama ?? []) as number[]).forEach((k) => jobs.push(img(res(`${base}panorama_${k}.png`)).then((i) => { a.panorama[k] = i; })));
+    if (ui.panoramaOverlay) jobs.push(img(res(base + 'panorama_overlay.png')).then((i) => { a.files.panorama_overlay = i; }).catch(() => {}));
     await Promise.all(jobs);
-    return a;
   }
   /**
    * LanguageManager.onResourceManagerReload: English, with the language chosen over it (one with no strings to be had
@@ -50,7 +65,7 @@ export class UiAssets {
     try {
       const r = await fetch('lang/' + code + '.json'); if (!r.ok) throw new Error(String(r.status));
       const strings = await r.json() as Record<string, string>;
-      this.lang = { ...this.english, ...strings }; this.language = code; this.rtl = !!this.languages[code].bidirectional;
+      this.lang = { ...this.english, ...strings, ...(overrides()?.lang(code) ?? {}) }; this.language = code; this.rtl = !!this.languages[code].bidirectional;
       return true;
     } catch (e) { console.warn('language ' + code, e); this.lang = this.english; this.language = 'en_us'; this.rtl = false; return false; }
   }

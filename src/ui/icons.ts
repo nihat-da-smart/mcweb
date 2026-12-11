@@ -1,4 +1,5 @@
 // Item icons rendered from the real item/block models with the GUI display transform and GUI lighting.
+import { res } from '../engine/resourcepacks';
 import type { AssetsJson, DisplayTransform, StateModels } from '../shared/models';
 import { program } from '../engine/gl';
 import { stackTint, tintSig, patterned, type TintStack } from '../game/itemtint';
@@ -47,6 +48,15 @@ export class Icons {
     gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 36, 20);
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   }
+  /** the atlas taken anew and every icon drawn again (the resource packs changed) */
+  reload(atlasImg: HTMLImageElement) {
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, this.atlasTex); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlasImg);
+    for (const t of this.texs.values()) if (t) gl.deleteTexture(t);
+    this.texs.clear(); this.waiting.clear(); this.dirty.clear(); this.glintImg = null;
+    this.index.clear(); this.next = 0; this.g.clearRect(0, 0, this.sheet.width, this.sheet.height);
+  }
   /** icons are rendered at the exact on-screen size, like the game does */
   setScale(guiScale: number) {
     const size = 16 * guiScale; if (size === this.size && this.sheet.width > 0 && this.next >= 0 && this.glc.width === size) return;
@@ -75,7 +85,7 @@ export class Icons {
         for (const id of this.waiting.get(name) ?? []) this.dirty.add(id);
         this.waiting.delete(name);
       };
-      img.src = 'entity/' + name + '.png';
+      img.src = res('entity/' + name + '.png');
     }
     return null;
   }
@@ -183,7 +193,7 @@ export class Icons {
    * (RenderStateShard.setupGlintTexturing at the default glint speed), kept to the item's own pixels and added on top
    */
   drawGlint(ctx: CanvasRenderingContext2D, id: string, x: number, y: number, size = 16, variant = -1, st: TintStack | null = null) {
-    if (!this.glintImg) { this.glintImg = new Image(); this.glintImg.src = 'enchanted_glint_item.png'; }
+    if (!this.glintImg) { this.glintImg = new Image(); this.glintImg.src = res('enchanted_glint_item.png'); }
     const im = this.glintImg; if (!im.complete || !im.naturalWidth) return;
     const c = this.cell(id, variant, st), S = this.size, gc = (this.glintCanvas ??= document.createElement('canvas'));
     if (gc.width !== S) { gc.width = S; gc.height = S; }

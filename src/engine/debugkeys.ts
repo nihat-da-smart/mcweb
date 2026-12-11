@@ -40,7 +40,9 @@ export class DebugKeys {
       did = true;
     }
     // the debug options screen, texture dumps, resource pack reloads, the profiler and its charts have no counterpart here
-    for (const none of [k.debugDebugOptions, k.debugDumpDynamicTextures, k.debugReloadResourcePacks, k.debugProfiling, k.debugProfilingChart, k.debugFpsCharts, k.debugNetworkCharts, k.debugLightmapTexture, k.debugImprovedTransparency]) if (none.matches(key)) did = true;
+    // F3 + T: the resources loaded again (the packs read anew)
+    if (k.debugReloadResourcePacks.matches(key)) { this.say('debug.reload_resourcepacks.message'); void g.reloadResourcePacks(); did = true; }
+    for (const none of [k.debugDebugOptions, k.debugDumpDynamicTextures, k.debugProfiling, k.debugProfilingChart, k.debugFpsCharts, k.debugNetworkCharts, k.debugLightmapTexture, k.debugImprovedTransparency]) if (none.matches(key)) did = true;
     if (k.debugFocusPause.matches(key)) { o.pauseOnLostFocus = !o.pauseOnLostFocus; o.save(); this.say(o.pauseOnLostFocus ? 'debug.pause_focus.on' : 'debug.pause_focus.off'); did = true; }
     if (k.debugCopyLocation.matches(key)) {
       this.say('debug.copy_location.message');

@@ -170,7 +170,7 @@ export class World {
 
   /** the dimension and its build limits: the lowest y and the y above the highest (the block arrays always span -64 to 319) */
   dim = 'minecraft:overworld'; minY = MIN_Y; buildTop = MIN_Y + HEIGHT;
-  constructor(public blocks: Blocks, public info: StateInfo, private sink: MeshSink, private store: Store, seed: string, init: { grass: Uint8ClampedArray; foliage: Uint8ClampedArray; dry: Uint8ClampedArray; dim?: string; dimType?: { min_y: number; height: number }; worldGen?: WorldGenSettings }, nWorkers: number) {
+  constructor(public blocks: Blocks, public info: StateInfo, private sink: MeshSink, private store: Store, seed: string, init: { grass: Uint8ClampedArray; foliage: Uint8ClampedArray; dry: Uint8ClampedArray; alpha?: number[]; dim?: string; dimType?: { min_y: number; height: number }; worldGen?: WorldGenSettings }, nWorkers: number) {
     const base = new URL('.', location.href).href;
     if (init.dim) this.dim = init.dim;
     if (init.dimType) { this.minY = Math.max(MIN_Y, init.dimType.min_y); this.buildTop = Math.min(MIN_Y + HEIGHT, init.dimType.min_y + init.dimType.height); }
@@ -732,6 +732,11 @@ export class World {
   }
   pendingSaves(): number { let n = this.saveQueue.length; for (const c of this.chunks.values()) if (c.unsaved) n++; return n; }
   countMeshed(): number { let n = 0; for (const c of this.chunks.values()) if (c.hasMesh) n++; return n; }
+  /** the resource packs changed what the meshes are made of (the sprites' transparency, the colour maps): every worker is told, and every mesh is built again */
+  updateResources(alpha: number[], grass: Uint8ClampedArray, foliage: Uint8ClampedArray, dry: Uint8ClampedArray) {
+    for (const w of this.workers) w.postMessage({ type: 'resources', alpha, grass, foliage, dry });
+    this.reloadAll();
+  }
   /** LevelRenderer.allChanged (F3 + A): every chunk mesh is built again */
   reloadAll() { for (const c of this.chunks.values()) if (c.hasMesh) { c.rev++; c.soft = false; c.slow = false; this.stale.add(c); } }
 }

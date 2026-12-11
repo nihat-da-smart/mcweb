@@ -1,12 +1,15 @@
 // Banner pictures for screens: the front of BannerFlagModel's flag as GuiBannerResultRenderer draws it in the loom (the
 // base texture, the base colour, then every pattern in its dye's colour), and the pattern textures the loom's buttons use.
+import { res } from '../engine/resourcepacks';
 const imgs = new Map<string, HTMLImageElement>();
 /** an entity texture, or null until it has loaded */
 export function entityImage(name: string): HTMLImageElement | null {
   let im = imgs.get(name);
-  if (!im) { im = new Image(); im.src = 'entity/' + name + '.png'; imgs.set(name, im); }
+  if (!im) { im = new Image(); im.src = res('entity/' + name + '.png'); imgs.set(name, im); }
   return im.complete && im.naturalWidth > 0 ? im : null;
 }
+/** the pictures let go, to be loaded again (the resource packs changed) */
+export function clearBannerImages() { imgs.clear(); flags.clear(); }
 const flags = new Map<string, HTMLCanvasElement>();
 /**
  * the flag's front (the north face of its 20 x 40 x 1 box: pixels 1 to 21 and 1 to 41 of the 64 x 64 textures), with

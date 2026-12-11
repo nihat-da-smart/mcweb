@@ -49,12 +49,13 @@ export class LanguageSelectScreen extends Screen {
     list.replace(rows);
     const sel = rows.find((r) => r.code === keep); if (sel) list.setSelected(sel);
   }
-  /** onDone: another language is taken (and kept with the options), then back */
+  /** onDone: another language is taken (and kept with the options), the resources loaded again in it, and back */
   private async done() {
     const sel = this.list?.selected, g = this.game;
     if (sel && sel.code !== g.uiAssets.language) {
       g.options.language = sel.code; g.options.save();
-      await g.uiAssets.setLanguage(sel.code);
+      // (LanguageManager.setSelected, then Minecraft.reloadResourcePacks: the strings are read as the resources load)
+      g.uiAssets.language = sel.code; void g.reloadResourcePacks();
     }
     this.ui.open(this.parent);
   }

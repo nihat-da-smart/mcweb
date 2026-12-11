@@ -102,6 +102,8 @@ export class StateModels {
   private slotCache = new Map<number, Slot[]>();
   private texIndex = new Map<string, number>();
   constructor(public blocks: Blocks, public assets: AssetsJson) { assets.atlas.names.forEach((n, i) => this.texIndex.set(n, i)); }
+  /** the baked models let go (the resource packs changed the sprites: the layer of a face follows its sprite's transparency) */
+  clearCache() { this.bakedCache.clear(); this.slotCache.clear(); }
   tex(name: string): number { return this.texIndex.get(name) ?? -1; }
   /** uv rect (u0, v0, u1, v1) of a texture tile in atlas space */
   tileUV(index: number): [number, number, number, number] { const a = this.assets.atlas, x = a.x[index], y = a.y[index], s = a.size[index]; return [x / a.width, y / a.height, (x + s) / a.width, (y + s) / a.height]; }

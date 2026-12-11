@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { buildLanguages, buildUnifont } from './launcher-extras.mjs';
+import { buildLanguages, buildUnifont, buildResourcePacks } from './launcher-extras.mjs';
 
 const [src, wantIndex] = process.argv.slice(2);
 if (!src) { console.error('usage: build-sounds.mjs <assets folder or zip> [index id]'); process.exit(1); }
@@ -113,3 +113,6 @@ try {
   const nFont = buildUnifont(read, pub, clientRead);
   console.log(`languages: ${nLang} besides English, unicode font: ${nFont} pages`);
 } catch (e) { console.warn('languages and the unicode font were skipped: ' + e.message); }
+// ---- the built-in resource packs (Programmer Art, High Contrast)
+try { const packs = buildResourcePacks(read, list, pub); console.log(`resource packs: ${packs.join(', ') || 'none'}`); }
+catch (e) { console.warn('the built-in resource packs were skipped: ' + e.message); }

@@ -19,18 +19,28 @@ export class Tints {
   /** per block: tint kinds per tint index, and constants */
   private kinds = new Map<number, { kind: number; value: number }[]>();
   private grassBase: Int32Array; private foliage: Int32Array; private dry: Int32Array; water: Int32Array; private modifier: Uint8Array;
-  constructor(private blocks: Blocks, public biomeNames: string[], biomes: Record<string, any>, grassMap: Uint8ClampedArray, foliageMap: Uint8ClampedArray, dryMap: Uint8ClampedArray) {
+  constructor(private blocks: Blocks, public biomeNames: string[], private biomes: Record<string, any>, grassMap: Uint8ClampedArray, foliageMap: Uint8ClampedArray, dryMap: Uint8ClampedArray) {
     const n = biomeNames.length;
     this.grassBase = new Int32Array(n); this.foliage = new Int32Array(n); this.dry = new Int32Array(n); this.water = new Int32Array(n); this.modifier = new Uint8Array(n);
     biomeNames.forEach((name, i) => {
-      const b = biomes[name] ?? {}, e = b.effects ?? {};
+      const e = biomes[name]?.effects ?? {};
+      this.water[i] = hex(e.water_color) ?? 0x3f76e4;
+      this.modifier[i] = e.grass_color_modifier === 'dark_forest' ? 1 : e.grass_color_modifier === 'swamp' ? 2 : 0;
+    });
+    this.recolor(grassMap, foliageMap, dryMap);
+    this.registerKinds(blocks);
+  }
+  /** the biomes' colours from the colour maps (GrassColor, FoliageColor, DryFoliageColor), taken again when the resource packs change them */
+  recolor(grassMap: Uint8ClampedArray, foliageMap: Uint8ClampedArray, dryMap: Uint8ClampedArray) {
+    this.biomeNames.forEach((name, i) => {
+      const b = this.biomes[name] ?? {}, e = b.effects ?? {};
       const temp = clamp01(Math.fround(b.temperature ?? 0.5)), rain = clamp01(Math.fround(b.downfall ?? 0.5));
       this.grassBase[i] = hex(e.grass_color) ?? mapColor(grassMap, temp, rain, 0xff00ff);
       this.foliage[i] = hex(e.foliage_color) ?? mapColor(foliageMap, temp, rain, 0x48b518);
       this.dry[i] = hex(e.dry_foliage_color) ?? mapColor(dryMap, temp, rain, 0x5c3c32);
-      this.water[i] = hex(e.water_color) ?? 0x3f76e4;
-      this.modifier[i] = e.grass_color_modifier === 'dark_forest' ? 1 : e.grass_color_modifier === 'swamp' ? 2 : 0;
     });
+  }
+  private registerKinds(blocks: Blocks) {
     const reg = (layers: { kind: number; value: number }[], ...names: string[]) => { for (const nm of names) if (blocks.has(nm)) this.kinds.set(blocks.block(nm), layers); };
     const k = (kind: number, value = 0) => ({ kind, value });
     reg([k(TINT.TALL_GRASS)], 'large_fern', 'tall_grass');

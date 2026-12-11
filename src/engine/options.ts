@@ -1,5 +1,6 @@
 // The client options (Options) that the port honours, saved in the browser's local storage, and the key bindings.
 import { KeyBinds } from './keys';
+import type { ResourcePacks } from './resourcepacks';
 
 /** CameraType: first person, third person from behind, third person from the front */
 export type CameraType = 0 | 1 | 2;
@@ -38,6 +39,8 @@ export class Options {
   /** the shimmer of enchanted items: how fast it moves and how strong it is */
   glintSpeed = 0.5; glintStrength = 0.75;
   narratorHotkey = true; rotateWithMinecart = false;
+  /** the resource packs in use from the bottom up (the default one, always in use, left out), and those of them made for another version */
+  resourcePacks: string[] = []; incompatibleResourcePacks: string[] = [];
   /** Options.languageCode, forceUnicodeFont and japaneseGlyphVariants */
   language = 'en_us'; forceUnicodeFont = false; japaneseGlyphVariants = false;
   // skin customisation (SkinCustomizationScreen): PlayerModelPart, and the arm that holds the main hand's item
@@ -64,6 +67,28 @@ export class Options {
     for (const k of Object.keys(saved)) if (k in this && k !== 'keys' && k !== 'cameraType' && k !== 'smoothCamera' && k !== 'hideGui' && k !== 'fullscreen' && typeof saved[k] === typeof (this as Record<string, unknown>)[k]) (this as Record<string, unknown>)[k] = saved[k];
     this.keys = new KeyBinds(this);
     this.keys.load(saved.keys);
+  }
+  /** loadSelectedResourcePacks: the packs of the options put in use (those that went, or that no longer fit the game unless chosen as such, are let go) */
+  loadSelectedResourcePacks(repo: ResourcePacks) {
+    const selected: string[] = [], keep: string[] = [];
+    for (const id of this.resourcePacks) {
+      let real: string | null = repo.exists(id) ? id : null;
+      if (!real && !id.startsWith('file/') && repo.exists('file/' + id)) real = 'file/' + id;
+      if (!real) { console.warn(`Removed resource pack ${id} from options because it doesn't seem to exist anymore`); continue; }
+      const ok = repo.info(real).compat === 'compatible';
+      if (!ok && !this.incompatibleResourcePacks.includes(id)) { console.warn(`Removed resource pack ${id} from options because it is no longer compatible`); continue; }
+      if (ok && this.incompatibleResourcePacks.includes(id)) { this.incompatibleResourcePacks = this.incompatibleResourcePacks.filter((p) => p !== id); keep.push(id); continue; }
+      keep.push(id); if (!selected.includes(real)) selected.push(real);
+    }
+    this.resourcePacks = keep;
+    repo.select(selected);
+  }
+  /** updateResourcePacks: the packs in use kept in the options; whether they changed (the game then loads its resources again) */
+  updateResourcePacks(repo: ResourcePacks): boolean {
+    const old = this.resourcePacks.join('\n');
+    this.resourcePacks = repo.chosen; this.incompatibleResourcePacks = this.resourcePacks.filter((id) => repo.info(id).compat !== 'compatible');
+    this.save();
+    return this.resourcePacks.join('\n') !== old;
   }
   save() {
     const o: Record<string, unknown> = {};

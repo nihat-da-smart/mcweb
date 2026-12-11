@@ -63,11 +63,13 @@ const copies = {
   'vignette.png': 'textures/misc/vignette.png', 'nausea.png': 'textures/misc/nausea.png', 'pumpkinblur.png': 'textures/misc/pumpkinblur.png', 'spyglass_scope.png': 'textures/misc/spyglass_scope.png', 'powder_snow_outline.png': 'textures/misc/powder_snow_outline.png',
 };
 const files = [];
-for (const [dst, src] of Object.entries(copies)) { const p = path.join(mc, src); if (fs.existsSync(p)) { fs.copyFileSync(p, path.join(out, dst)); files.push(dst); } }
+// (where each file came from, under assets/minecraft: a resource pack's file of that name takes its place)
+const sources = {};
+for (const [dst, src] of Object.entries(copies)) { const p = path.join(mc, src); if (fs.existsSync(p)) { fs.copyFileSync(p, path.join(out, dst)); files.push(dst); if (!src.startsWith('../')) sources[dst] = src; } }
 // the pictures of the sign editing screens, one per wood, and the backgrounds of the advancement tabs
 for (const [dir, pre] of [['textures/gui/signs', 'sign_'], ['textures/gui/hanging_signs', 'hanging_sign_'], ['textures/gui/advancements/backgrounds', 'advancements_bg_']]) {
   const d = path.join(mc, dir); if (!fs.existsSync(d)) continue;
-  for (const f of fs.readdirSync(d)) if (f.endsWith('.png')) { fs.copyFileSync(path.join(d, f), path.join(out, pre + f)); files.push(pre + f); }
+  for (const f of fs.readdirSync(d)) if (f.endsWith('.png')) { fs.copyFileSync(path.join(d, f), path.join(out, pre + f)); files.push(pre + f); sources[pre + f] = dir + '/' + f; }
 }
 // title panorama (only useful when the jar ships real images)
 const pano = [];
@@ -77,7 +79,7 @@ for (let i = 0; i < 6; i++) {
   // the images build-sounds.mjs fetched from the launcher's assets stay in use when this script runs again on its own
   else if (fs.existsSync(have) && fs.statSync(have).size > 2000) pano.push(i);
 }
-for (let i = 0; i < 10; i++) { const p = path.join(mc, `textures/block/destroy_stage_${i}.png`); if (fs.existsSync(p)) fs.copyFileSync(p, path.join(out, `destroy_${i}.png`)); }
+for (let i = 0; i < 10; i++) { const p = path.join(mc, `textures/block/destroy_stage_${i}.png`); if (fs.existsSync(p)) { fs.copyFileSync(p, path.join(out, `destroy_${i}.png`)); sources[`destroy_${i}.png`] = `textures/block/destroy_stage_${i}.png`; } }
 
 // ---- font (bitmap providers of the default font)
 const glyphs = {}; const sheets = [], altGlyphs = {};
@@ -89,7 +91,7 @@ const bitmaps = (def, glyphs) => {
     const file = pr.file.replace('minecraft:', ''), png = readPng(path.join(mc, 'textures', file));
     const rows = pr.chars.map((r) => Array.from(r)), cw = png.width / rows[0].length, ch = png.height / rows.length;
     const height = pr.height ?? 8, scale = height / ch, sheet = sheets.length;
-    sheets.push(path.basename(file)); fs.copyFileSync(path.join(mc, 'textures', file), path.join(out, path.basename(file)));
+    sheets.push(path.basename(file)); fs.copyFileSync(path.join(mc, 'textures', file), path.join(out, path.basename(file))); sources[path.basename(file)] = 'textures/' + file;
     rows.forEach((row, gy) => row.forEach((c, gx) => {
       if (c === '\u0000' || c === ' ' || c in glyphs) return;
       let aw = 0;
@@ -123,5 +125,7 @@ let version = null; try { version = readJson(path.join(root, 'version.json')); }
 // the waypoint styles of the locator bar (waypoint_style/*.json)
 const waypointStyles = {}, ws = path.join(mc, 'waypoint_style');
 if (fs.existsSync(ws)) for (const f of fs.readdirSync(ws)) if (f.endsWith('.json')) waypointStyles['minecraft:' + f.slice(0, -5)] = readJson(path.join(ws, f));
-fs.writeFileSync(path.join(out, 'ui.json'), JSON.stringify({ width: AW, height: AH, sprites: rects, files, panorama: pano.length === 6 ? pano : [], panoramaOverlay: fs.existsSync(path.join(out, 'panorama_overlay.png')), version, waypointStyles }));
+for (let i = 0; i < 6; i++) sources[`panorama_${i}.png`] = `textures/gui/title/background/panorama_${i}.png`;
+sources['panorama_overlay.png'] = 'textures/gui/title/background/panorama_overlay.png';
+fs.writeFileSync(path.join(out, 'ui.json'), JSON.stringify({ width: AW, height: AH, sprites: rects, files, panorama: pano.length === 6 ? pano : [], panoramaOverlay: fs.existsSync(path.join(out, 'panorama_overlay.png')), version, waypointStyles, sources }));
 console.log(`ui: sprites=${sprites.length} atlas=${AW}x${AH} glyphs=${Object.keys(glyphs).length} lang=${Object.keys(lang).length} panorama=${pano.length}`);

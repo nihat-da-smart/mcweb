@@ -130,3 +130,20 @@ export function buildUnifont(read, pub, clientRead) {
   fs.writeFileSync(path.join(out, 'unifont.json'), JSON.stringify(meta));
   return pages;
 }
+
+/**
+ * The game's built-in resource packs (ClientPackSource: the "resourcepacks" folder of the assets, Programmer Art and High
+ * Contrast) into public/resourcepacks/<id>.zip, with index.json listing them.
+ */
+export function buildResourcePacks(read, list, pub) {
+  const out = path.join(pub, 'resourcepacks'), names = [];
+  fs.rmSync(out, { recursive: true, force: true });
+  for (const p of list()) {
+    const m = /^minecraft\/resourcepacks\/([a-z0-9_.-]+)\.zip$/.exec(p); if (!m) continue;
+    const data = read(p); if (!data) continue;
+    fs.mkdirSync(out, { recursive: true }); fs.writeFileSync(path.join(out, m[1] + '.zip'), data); names.push(m[1]);
+  }
+  names.sort();
+  if (names.length) fs.writeFileSync(path.join(out, 'index.json'), JSON.stringify(names));
+  return names;
+}

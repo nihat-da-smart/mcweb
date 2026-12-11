@@ -490,9 +490,13 @@ export class AccessibilityOptionsScreen extends OptionsSubScreen {
     this.small(narratorButton(g, (k) => this.tr(k), (c, v, p) => this.cycle(c, v, p)), controls);
     const list: Widget[] = [];
     list.push(this.onOff('options.showSubtitles', () => o.showSubtitles, (v) => { o.showSubtitles = v; }, 'options.showSubtitles.tooltip'));
-    // the High Contrast resource pack is not part of the port
-    const contrast = this.onOff('options.accessibility.high_contrast', () => o.highContrast, (v) => { o.highContrast = v; });
-    contrast.active = false; contrast.tooltip = this.tr('options.accessibility.high_contrast.error.tooltip'); list.push(contrast);
+    // the High Contrast resource pack put in use or taken out (the resources then loaded again); not there to choose without it
+    const contrast = this.onOff('options.accessibility.high_contrast', () => o.highContrast, (v) => {
+      o.highContrast = v; const rp = g.resourcePacks, on = rp.enabled.includes('high_contrast');
+      if ((!on && v && rp.addPack('high_contrast')) || (on && !v && rp.removePack('high_contrast'))) { if (o.updateResourcePacks(rp)) void g.reloadResourcePacks(); }
+    }, 'options.accessibility.high_contrast.tooltip');
+    if (!g.resourcePacks.ids().includes('high_contrast')) { contrast.active = false; contrast.tooltip = this.tr('options.accessibility.high_contrast.error.tooltip'); }
+    list.push(contrast);
     const blur = intRange(0, 10), blurCaption = this.tr('options.accessibility.menu_background_blurriness');
     const blurSlider = new Slider(0, 0, 150, 20, blur.to(o.menuBackgroundBlurriness), (v) => { const n = blur.from(v); return n === 0 ? L.off(blurCaption) : this.tr('options.generic_value', blurCaption, n); }, (v) => { o.menuBackgroundBlurriness = blur.from(v); save(); });
     blurSlider.tooltip = this.tr('options.accessibility.menu_background_blurriness.tooltip'); list.push(blurSlider);

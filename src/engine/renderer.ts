@@ -1,4 +1,5 @@
 // WebGL2 renderer: terrain (solid/cutout + translucent), sky (disc, sunrise, sun, moon, stars), fog, block outline.
+import { res } from './resourcepacks';
 import { PostEffects } from './postchain';
 import { aabbVisible, frustumPlanes, mul, perspective, program, rotX, rotY, rotZ, scale, translate, uniforms, viewRot, Mat, ident } from './gl';
 import { EntityBatch, CULL, DECAL, SHADOW, SWIRL, PARTICLE, END_PORTAL, END_GATEWAY, RAYS, SEE_THROUGH, NAME, GLINT, WATER_MASK, OV_HURT, OV_WHITE } from './geom';
@@ -218,7 +219,11 @@ export class Renderer implements MeshSink {
   /** textures/entity/<name>.png, loaded on first use (null until it has arrived) */
   /** images the game already holds, drawn under a name that starts with @ (the sheets of the font, for text in the world) */
   private provided = new Map<string, TexImageSource>();
-  provideTexture(name: string, img: TexImageSource) { this.provided.set(name, img); }
+  provideTexture(name: string, img: TexImageSource) {
+    this.provided.set(name, img);
+    // (a picture given anew, the fonts' after the resource packs changed: its texture is made again)
+    const t = this.entityTex.get(name); if (t) this.gl.deleteTexture(t); this.entityTex.delete(name);
+  }
   /** pictures the game draws itself and changes (maps): uploaded again when they changed, under a name that starts with $ */
   private dynamic = new Map<string, { tex: WebGLTexture | null; w: number; h: number; data: Uint8Array; dirty: boolean }>();
   dynamicTexture(name: string, w: number, h: number, data: Uint8Array) {
@@ -262,15 +267,24 @@ export class Renderer implements MeshSink {
       gl.bindTexture(gl.TEXTURE_2D, this.atlas.tex);
       this.entityTex.set(name, tex);
     };
-    img.src = 'entity/' + name + '.png';
+    img.src = res('entity/' + name + '.png');
     return null;
+  }
+  /** the entity and repeating textures let go, to be loaded again (the resource packs changed) */
+  clearTextures() {
+    const gl = this.gl;
+    for (const m of [this.entityTex, this.repeatTex]) { for (const [k, t] of m) if (t && k[0] !== '@') gl.deleteTexture(t); for (const k of [...m.keys()]) if (k[0] !== '@') m.delete(k); }
+  }
+  /** the block atlas built again (the resource packs changed its sprites) */
+  replaceAtlas(info: AssetsJson['atlas'], atlasImg: HTMLImageElement, animImg: HTMLImageElement | null) {
+    const old = this.atlas; this.atlas = new Atlas(this.gl, info, atlasImg, animImg); this.gl.deleteTexture(old.tex);
   }
   /** textures that repeat (the rain and snow of WeatherEffectRenderer scroll over theirs), loaded on first use */
   private repeatTex = new Map<string, WebGLTexture | null>();
   private repeatTexture(name: string): WebGLTexture | null {
     const t = this.repeatTex.get(name); if (t !== undefined) return t;
     // (a name that starts with % is an image of the game's own, beside the page: the glint)
-    const src = name[0] === '%' ? name.slice(1) + '.png' : 'entity/' + name + '.png';
+    const src = res(name[0] === '%' ? name.slice(1) + '.png' : 'entity/' + name + '.png');
     this.repeatTex.set(name, null);
     const img = new Image();
     img.onload = () => {
@@ -460,8 +474,8 @@ export class Renderer implements MeshSink {
   private line: WebGLProgram; private lu: Record<string, WebGLUniformLocation | null>;
   private lightTex: WebGLTexture; private lightData = new Uint8Array(16 * 16 * 4);
   private celestial: WebGLTexture | null = null;
-  private skyVao: WebGLVertexArrayObject; private skyBuf: WebGLBuffer; private skyRanges: Record<string, [number, number]> = {};
-  private lineVao: WebGLVertexArrayObject; private lineBuf: WebGLBuffer;
+  private skyVao!: WebGLVertexArrayObject; private skyBuf!: WebGLBuffer; private skyRanges: Record<string, [number, number]> = {};
+  private lineVao!: WebGLVertexArrayObject; private lineBuf!: WebGLBuffer;
   /** the block outline's lines of a width (LevelRenderer.submitHitOutline) */
   private thick: WebGLProgram | null = null; private thu: Record<string, WebGLUniformLocation | null> = {}; private thickVao: WebGLVertexArrayObject | null = null; private thickBuf: WebGLBuffer | null = null;
   /** Options.highContrastBlockOutline */
@@ -471,6 +485,8 @@ export class Renderer implements MeshSink {
   get hasPanorama() { return this.pano !== null; }
   /** title screen cube map: images are panorama_0..5; face order of CubeMapTexture is +X=_1, -X=_3, +Y=_5, -Y=_4, +Z=_0, -Z=_2 */
   setPanorama(images: HTMLImageElement[]) {
+    // (the resource packs changed it: the old one let go)
+    if (this.pano) { const o = this.pano; this.gl.deleteTexture(o.tex); this.gl.deleteProgram(o.prog); this.gl.deleteVertexArray(o.vao); this.pano = null; }
     const gl = this.gl, prog = program(gl, PANO_VS, PANO_FS), tex = gl.createTexture()!;
     gl.bindTexture(gl.TEXTURE_CUBE_MAP, tex);
     const order = [1, 3, 5, 4, 0, 2];
@@ -544,13 +560,23 @@ export class Renderer implements MeshSink {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 16, 16, 0, gl.RGBA, gl.UNSIGNED_BYTE, this.lightData);
     for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, p, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    this.setCelestial(celestialImg);
+    // sky geometry: pos3, color4, uv2 (floats)
+    this.buildSky();
+  }
+  /** the sun and the phases of the moon (a strip of them), taken anew when the resource packs change them */
+  setCelestial(celestialImg: HTMLImageElement | null) {
+    const gl = this.gl;
+    if (this.celestial) { gl.deleteTexture(this.celestial); this.celestial = null; }
     if (celestialImg) {
       this.celestial = gl.createTexture()!; gl.bindTexture(gl.TEXTURE_2D, this.celestial);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, celestialImg);
       for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, p, gl.NEAREST);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     }
-    // sky geometry: pos3, color4, uv2 (floats)
+  }
+  private buildSky() {
+    const gl = this.gl;
     const v: number[] = []; let n = 0;
     const range = (name: string, f: () => void) => { const s = n; f(); this.skyRanges[name] = [s, n - s]; };
     const vert = (x: number, y: number, z: number, r = 1, g = 1, b = 1, a = 1, u = 0, w = 0) => { v.push(x, y, z, r, g, b, a, u, w); n++; };

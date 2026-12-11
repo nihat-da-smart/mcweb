@@ -1,7 +1,7 @@
-// PackSelectionScreen with PackSelectionModel and TransferableSelectionList, for data packs: the packs there are on the
-// left, those in use on the right (the top one over those below), an arrow on a pack's picture to move it across or up
-// and down, a search box, and packs added by dropping them on the window (or, as there is no folder to open, by picking
-// them). Done (or Escape) keeps the choice.
+// PackSelectionScreen with PackSelectionModel and TransferableSelectionList, for data packs and resource packs: the packs
+// there are on the left, those in use on the right (the top one over those below), an arrow on a pack's picture to move it
+// across or up and down, a search box, and packs added by dropping them on the window (or, as there is no folder to open,
+// by picking them). Done (or Escape) keeps the choice.
 import { Screen, Button, TextField, LEFT } from './ui';
 import { SelectionList, type ListEntry } from './selectlist';
 import { YesNoScreen } from './screens';
@@ -9,17 +9,18 @@ import { splitStyled } from './hover';
 import { renderText } from '../game/cmd/text';
 import type { Gfx } from './gfx';
 import type { Game } from '../engine/game';
-import type { DataPacks, Compat } from '../game/datapacks';
+import type { Compat } from '../game/datapacks';
+import type { PackRepository } from '../engine/resourcepacks';
 
 /** PackSelectionModel: the packs in use from the top down, and the others */
 class PackModel {
   selected: string[] = []; unselected: string[] = [];
-  constructor(readonly packs: DataPacks) { this.selected = [...packs.enabled].reverse(); this.findNewPacks(); }
+  constructor(readonly packs: PackRepository) { this.selected = [...packs.enabled].reverse(); this.findNewPacks(); }
   /** findNewPacks: what is there now (what went is let go; what came is not in use) */
   findNewPacks() { const all = this.packs.ids(); this.selected = this.selected.filter((id) => all.includes(id)); this.unselected = all.filter((id) => !this.selected.includes(id)); }
-  /** the default pack is held at the bottom and always in use (Pack.isFixedPosition, isRequired) */
-  fixed(id: string) { return id === 'vanilla'; }
-  required(id: string) { return id === 'vanilla'; }
+  /** Pack.isFixedPosition and isRequired: the repository's say, else the default pack is held at the bottom and always in use */
+  fixed(id: string) { return this.packs.fixed ? this.packs.fixed(id) : id === 'vanilla'; }
+  required(id: string) { return this.packs.required ? this.packs.required(id) : id === 'vanilla'; }
   isSelected(id: string) { return this.selected.includes(id); }
   /** toggleSelection: to the top of the other list (Pack.Position.TOP, the list read the other way round) */
   toggle(id: string) {
@@ -140,8 +141,10 @@ export class PackSelectionScreen extends Screen {
   mx = 0; my = 0;
   private icons = new Map<string, ImageBitmap | null>();
   private loading = new Set<string>();
+  /** EntryBase.updateHighContrastOptionInstance: told of each pack moved across (the High Contrast option follows its pack) */
+  toggled: ((id: string) => void) | null = null;
   /** `done`: the choice kept (from the bottom up), when the screen is left */
-  constructor(readonly game: Game, private parent: Screen | null, packs: DataPacks, private title: string, private done: (selected: string[]) => void) {
+  constructor(readonly game: Game, private parent: Screen | null, packs: PackRepository, private title: string, private done: (selected: string[]) => void) {
     super(); this.model = new PackModel(packs); this.backdrop = game.mode === 'play' ? 'world' : 'panorama';
   }
   private tr(k: string, ...a: (string | number)[]) { return this.game.uiAssets.tr(k, ...a); }
@@ -181,8 +184,9 @@ export class PackSelectionScreen extends Screen {
   /** Entry.getExtendedDescription: the description and where the pack comes from, in grey */
   extendedDescription(id: string): string {
     const tr = (k: string, ...a: (string | number)[]) => this.tr(k, ...a);
-    const d = renderText(this.model.packs.info(id).description, { source: null, tr });
-    return '§7' + tr('pack.nameAndSource', d + '§7', tr('pack.source.' + this.model.packs.source(id)));
+    const d = renderText(this.model.packs.info(id).description, { source: null, tr }), src = this.model.packs.source(id);
+    // (PackSource.DEFAULT, the player's resource packs, says nothing of where they come from)
+    return '§7' + (src ? tr('pack.nameAndSource', d + '§7', tr('pack.source.' + src)) : d);
   }
   /** populateLists and filterEntries: each list's title and its packs (those the search text is in), the moved one focused */
   private populate(moved: string | null) {
@@ -209,7 +213,7 @@ export class PackSelectionScreen extends Screen {
     if (c === 'compatible') { this.transfer(id); return; }
     this.ui.open(new YesNoScreen(this.game, this.tr('pack.incompatible.confirm.title'), this.tr('pack.incompatible.confirm.' + c), (yes) => { this.ui.open(this); if (yes) this.transfer(id); }));
   }
-  transfer(id: string) { this.model.toggle(id); this.populate(id); }
+  transfer(id: string) { this.model.toggle(id); this.populate(id); this.toggled?.(id); }
   moveBy(id: string, d: number) { this.model.move(id, d); this.populate(id); }
   private keyboardSelection(id: string) {
     const m = this.model;

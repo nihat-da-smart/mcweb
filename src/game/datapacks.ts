@@ -102,13 +102,15 @@ function supportedFormats(p: Record<string, unknown>): [PF, PF] | null {
   return null;
 }
 /** PackCompatibility.forVersion */
-function compatOf(range: [PF, PF] | null): Compat {
+function compatOf(range: [PF, PF] | null, format: PF = FORMAT): Compat {
   if (!range || range[0][0] === MAXI) return 'unknown';
-  if (cmp(range[1], FORMAT) < 0) return 'old';
-  return cmp(FORMAT, range[0]) < 0 ? 'new' : 'compatible';
+  if (cmp(range[1], format) < 0) return 'old';
+  return cmp(format, range[0]) < 0 ? 'new' : 'compatible';
 }
+/** a pack's compatibility (from the "pack" section of its pack.mcmeta) with a version of the format: a resource pack's */
+export const packCompatibility = (pack: unknown, format: [number, number]): Compat => (pack && typeof pack === 'object' ? compatOf(supportedFormats(pack as Record<string, unknown>), format) : 'unknown');
 /** OverlayMetadataSection.overlaysForVersion: the directories of the overlays made for this version, in order */
-function overlaysFor(meta: Record<string, unknown>): string[] {
+export function overlaysFor(meta: Record<string, unknown>, format: PF = FORMAT): string[] {
   const entries = (meta.overlays as { entries?: unknown } | undefined)?.entries;
   if (!Array.isArray(entries)) return [];
   const out: string[] = [];
@@ -118,7 +120,7 @@ function overlaysFor(meta: Record<string, unknown>): string[] {
     let range: [PF, PF] | null = null;
     if (min && max) range = [min, max];
     else if (formats) range = [[formats[0], 0], [formats[1], MAXI]];
-    if (range && cmp(range[0], FORMAT) <= 0 && cmp(FORMAT, range[1]) <= 0) out.push(e.directory);
+    if (range && cmp(range[0], format) <= 0 && cmp(format, range[1]) <= 0) out.push(e.directory);
   }
   return out;
 }

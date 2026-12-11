@@ -351,6 +351,8 @@ export class UiManager {
   }
   close() { this.open(null); }
   private layout() { const s = this.screen; if (!s) return; s.width = this.g.width; s.height = this.g.height; s.widgets = []; s.init(); }
+  /** the screen laid out again (Screen.init after the resources were loaded again) */
+  relayout() { this.layout(); }
   keyDown(e: KeyboardEvent): boolean { return this.screen ? this.screen.keyDown(e) : false; }
   tick() { this.screen?.tick(); }
   /** Hud.deferredSubtitles: the closed captions, drawn after the background of a screen that is part of the game, or last */

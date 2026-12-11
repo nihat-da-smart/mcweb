@@ -2,6 +2,7 @@
 // in picture: an orthographic view of the size of the box at the GUI scale, the ENTITY_IN_UI lights, full brightness).
 // The models are emitted by the same code as in the world, into batches of their own, and drawn by a small WebGL
 // context; the GUI copies the picture into its place, under the slots and tooltips that come after it.
+import { res } from './resourcepacks';
 import { program } from './gl';
 import { EntityBatches, DECAL, NO_CULL, OV_NONE, OV_HURT, OV_WHITE, type EntityBatch, type ModelPart, type Sink } from './geom';
 import { DynBatch, lightWord } from './dynamic';
@@ -56,8 +57,15 @@ export class GuiEntity {
   private entityTex(name: string): WebGLTexture | null {
     const t = this.texs.get(name); if (t !== undefined) return t;
     this.texs.set(name, null);
-    const img = new Image(); img.onload = () => this.texs.set(name, this.texture(img)); img.src = 'entity/' + name + '.png';
+    const img = new Image(); img.onload = () => this.texs.set(name, this.texture(img)); img.src = res('entity/' + name + '.png');
     return null;
+  }
+  /** the textures let go and the atlas taken anew (the resource packs changed) */
+  reloadTextures(atlasImg: HTMLImageElement) {
+    const gl = this.gl;
+    if (gl) { for (const t of this.texs.values()) if (t) gl.deleteTexture(t); if (this.atlas) gl.deleteTexture(this.atlas); }
+    this.texs.clear(); this.atlasImg = atlasImg;
+    if (gl) this.atlas = this.texture(atlasImg);
   }
   /**
    * InventoryScreen.extractEntityInInventoryFollowsMouse: the picture of the box x0..x1, y0..y1 (GUI units) at `size` GUI
