@@ -126,6 +126,7 @@ export class TextField implements Widget {
   private setCursor(pos: number) { this.cursor = Math.min(Math.max(pos, 0), this.value.length); this.scrollTo(this.cursor); }
   private moveCursorTo(pos: number, extend: boolean) { this.setCursor(pos); if (!extend) this.highlight = this.cursor; }
   moveCursorToEnd(extend: boolean) { this.moveCursorTo(this.value.length, extend); }
+  moveCursorToStart(extend = false) { this.moveCursorTo(0, extend); }
   setHighlightPos(pos: number) { this.highlight = Math.min(Math.max(pos, 0), this.value.length); }
   private scrollTo(pos: number) {
     this.displayPos = Math.min(this.displayPos, this.value.length);

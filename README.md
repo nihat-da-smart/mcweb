@@ -120,7 +120,10 @@ the save folder), Survival, Hardcore or Creative, the difficulty and commands. W
 Generate Structures and Bonus Chest. More: the game rules the world starts with (Experiments and Data Packs are
 greyed out). The world types are the game's: Default, Superflat (the classic preset: bedrock, two dirt, grass, with
 villages and strongholds; the horizon and the void's darkness sit at the bottom of the world, as in the game), Large
-Biomes and Amplified (both checked block for block against the game's own generator) and Single Biome (plains). The
+Biomes and Amplified (both checked block for block against the game's own generator) and Single Biome (plains).
+Customize opens the game's editors: for Superflat the layers from the top down (Remove Layer, and Presets with the
+game's nine presets and the preset string to copy or type, read as the game reads it), for Single Biome every biome
+by name with a search box. The Void puts you on its stone platform, Water World in the sea. The
 bonus chest is the game's: a chest of the spawn bonus loot with torches around it on a free spot of the spawn chunk.
 Hardcore is the game's too: Hard and no commands for good, the hardcore hearts, the Game Over screen and a spectator
 after death, and the World Options and world list say so.

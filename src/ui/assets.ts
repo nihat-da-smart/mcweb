@@ -23,6 +23,8 @@ export class UiAssets {
     await Promise.all(jobs);
     return a;
   }
+  /** Language.has */
+  has(key: string): boolean { return key in this.lang; }
   tr(key: string, ...args: (string | number)[]): string {
     let s = this.lang[key] ?? key, i = 0;
     return s.replace(/%(\d+\$)?[sd]|%%/g, (m) => (m === '%%' ? '%' : String(args[i++] ?? '')));

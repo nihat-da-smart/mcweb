@@ -24,7 +24,7 @@ export function flatFeatures(wg: any, g: TerrainGenerator, flat: { layers: { blo
     const st = g.blocks.parse(l.block);
     if (g.motionOpaque(st)) continue;
     const id = 'mcweb:fill_layer/' + y;
-    wg.placed[id] = { feature: { type: 'minecraft:fill_layer', config: { height: y, state: l.block } }, placement: [] };
+    wg.placed[id] = { feature: { type: 'minecraft:fill_layer', height: y, state: l.block }, placement: [] };
     steps[TOP_LAYER].push(id);
   }
   return steps;

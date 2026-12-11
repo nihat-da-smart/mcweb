@@ -7,6 +7,8 @@ import type { GameMode } from '../game/survival';
 import { keyName, mouseName } from '../engine/keys';
 import { ControlsScreen, VideoSettingsScreen, SoundOptionsScreen, WorldOptionsScreen, ChatOptionsScreen, AccessibilityOptionsScreen, SkinCustomizationScreen, GameRulesScreen, intRange } from './controls';
 import { AVAILABLE_RULES, type RuleValue } from '../game/gamerules';
+import { CreateFlatWorldScreen, CreateBuffetWorldScreen } from './worldcustom';
+import type { FlatSettings } from '../gen/chunkgen';
 import { StatsScreen } from './stats';
 import { AdvancementsScreen } from './advancements';
 import { NowPlayingToast } from './toasts';
@@ -143,6 +145,13 @@ export class CreateWorldScreen extends MenuScreen {
   /** WorldCreationUiState.allowCommands: until it is set by hand it follows the game mode (on in creative) */
   private commandsV: boolean | null = null;
   private structuresV = true; private bonusV = false; private typeV = 0;
+  /**
+   * what the Customize screens chose (null: the world type's own). The Superflat type's own settings are one object
+   * for the life of the screen, as the game's registry value is: Remove Layer changes it even when Cancel follows
+   */
+  private flatV: FlatSettings | null = null; private biomeV: string | null = null; private presetFlat: FlatSettings | null = null;
+  private get flatSettings(): FlatSettings { return this.flatV ?? (this.presetFlat ??= structuredClone(this.presets.find((p) => p.id === 'minecraft:flat')?.overworld?.settings ?? { layers: [], biome: 'minecraft:plains' })); }
+  private get presetBiome(): string { return this.presets.find((p) => p.id === 'minecraft:single_biome_surface')?.overworld?.biome_source?.biome ?? 'minecraft:plains'; }
   private rulesV: Record<string, RuleValue> = Object.fromEntries(AVAILABLE_RULES.map((r) => [r.id, r.def]));
   private name: TextField | null = null; private seed: TextField | null = null;
   private get hardcore(): boolean { return this.modeV === 'hardcore'; }
@@ -174,8 +183,9 @@ export class CreateWorldScreen extends MenuScreen {
       refresh();
     } else if (this.tab === 1) {
       const [x0, y0] = this.origin(310, 117);
-      const type: Button = this.add(new Button(x0, y0, 150, 20, '', () => { this.typeV = cycle(this.presets.map((_p, i) => i), this.typeV); refresh(); }));
-      const custom = this.add(new Button(x0 + 160, y0, 150, 20, this.tr('selectWorld.customizeType'), () => {}));
+      // WorldCreationUiState.setWorldType: the type's own dimensions again (what was customized goes)
+      const type: Button = this.add(new Button(x0, y0, 150, 20, '', () => { this.typeV = cycle(this.presets.map((_p, i) => i), this.typeV); this.flatV = null; this.biomeV = null; refresh(); }));
+      const custom = this.add(new Button(x0 + 160, y0, 150, 20, this.tr('selectWorld.customizeType'), () => this.openPresetEditor()));
       this.seed = this.add(new TextField(x0, y0 + 41, 308, 20, (v) => { this.seedV = v; })); this.seed.maxLength = 32; this.seed.setValue(this.seedV);
       this.seed.hint = '\u00a77' + this.tr('selectWorld.seedInfo');
       // SwitchGrid: the switch of each row at the right
@@ -186,8 +196,8 @@ export class CreateWorldScreen extends MenuScreen {
         const id = this.presets[this.typeV].id;
         type.label = this.tr('selectWorld.mapType') + ': ' + this.tr('generator.' + id.replace(':', '.'));
         type.tooltip = id === 'minecraft:amplified' ? this.tr('generator.minecraft.amplified.info') : null;
-        // (the customisation of superflat worlds and single biomes comes later)
-        custom.active = false;
+        // (PresetEditor.EDITORS: Superflat and Single Biome have one)
+        custom.active = id === 'minecraft:flat' || id === 'minecraft:single_biome_surface';
         structures.label = onOff(this.structuresV);
         bonus.label = onOff(this.bonusV && !this.hardcore); bonus.active = !this.hardcore;
       };
@@ -204,6 +214,12 @@ export class CreateWorldScreen extends MenuScreen {
     this.add(new Button(cx - 154, this.height - 27, 150, 20, a.tr('selectWorld.create'), () => this.create()));
     this.add(new Button(cx + 4, this.height - 27, 150, 20, a.tr('gui.cancel'), () => this.onEscape()));
   }
+  /** WorldTab.openPresetEditor */
+  private openPresetEditor() {
+    const id = this.presets[this.typeV].id;
+    if (id === 'minecraft:flat') this.ui.open(new CreateFlatWorldScreen(this.game, this, (s) => { this.flatV = s; }, this.flatSettings));
+    else if (id === 'minecraft:single_biome_surface') this.ui.open(new CreateBuffetWorldScreen(this.game, this, this.biomeV ?? this.presetBiome, (b) => { this.biomeV = b; }));
+  }
   /** WorldCreationUiState.findResultFolder: the name, or the name with a number when a world has it already */
   private folder(): string {
     const base = this.nameV.trim() || this.tr('selectWorld.newWorld'), taken = new Set(this.game.saves.list.map((s) => s.name));
@@ -214,7 +230,7 @@ export class CreateWorldScreen extends MenuScreen {
     const p = this.presets[this.typeV], id = p.id.replace('minecraft:', '');
     const changed: Record<string, RuleValue> = {};
     for (const r of AVAILABLE_RULES) if (this.rulesV[r.id] !== r.def) changed[r.id] = this.rulesV[r.id];
-    const worldGen = { preset: id, structures: this.structuresV, flat: id === 'flat' ? p.overworld?.settings : undefined, biome: id === 'single_biome_surface' ? p.overworld?.biome_source?.biome ?? 'minecraft:plains' : undefined };
+    const worldGen = { preset: id, structures: this.structuresV, flat: id === 'flat' ? structuredClone(this.flatSettings) : undefined, biome: id === 'single_biome_surface' ? this.biomeV ?? this.presetBiome : undefined };
     const save = this.game.saves.create(this.nameV.trim() || 'New World', this.seedV.trim() || randomSeed(), false, this.modeV === 'creative' ? 'creative' : 'survival', this.commands, this.difficulty, {
       hardcore: this.hardcore || undefined, worldGen, initialRules: Object.keys(changed).length ? changed : undefined, bonusChest: this.bonusV && !this.hardcore ? true : undefined,
     });
