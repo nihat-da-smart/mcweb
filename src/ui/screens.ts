@@ -80,7 +80,7 @@ export class SelectWorldScreen extends MenuScreen {
       g.text(s.name, x + 3, y + 1, 0xffffff, false);
       g.text(`Seed ${s.seed} (${new Date(s.lastPlayed).toLocaleString()})`, x + 3, y + 12, 0x808080, false);
       // WorldSelectionList: the game mode, whether commands are allowed, the version
-      g.text(a.tr('gameMode.' + (s.mode ?? 'creative')) + ((s.commands ?? true) ? ', ' + a.tr('selectWorld.cheats') : '') + ', ' + a.tr('selectWorld.version') + ' 26.3', x + 3, y + 22, 0x808080, false);
+      g.text(a.tr('gameMode.' + (s.mode ?? 'creative')) + ((s.commands ?? true) ? ', ' + a.tr('selectWorld.commands') : '') + ', ' + a.tr('selectWorld.version') + ' 26.3', x + 3, y + 22, 0x808080, false);
       y += 36;
     }
     g.ctx.restore();
@@ -118,7 +118,7 @@ export class CreateWorldScreen extends MenuScreen {
     if (!this.nameV) this.nameV = a.tr('selectWorld.newWorld');
     this.name = this.add(new TextField(cx - 104, 60, 208, 20, (v) => { this.nameV = v; })); this.name.setValue(this.nameV); this.name.maxLength = 32; this.name.setFocused(true);
     this.seed = this.add(new TextField(cx - 104, 108, 208, 20, (v) => { this.seedV = v; })); this.seed.setValue(this.seedV); this.seed.hint = a.tr('selectWorld.seedInfo');
-    const label = () => a.tr('selectWorld.gameMode') + ': ' + a.tr('selectWorld.gameMode.' + this.modeV), cl = () => a.tr('selectWorld.allowCommands.new') + ': ' + a.tr(this.commands ? 'options.on' : 'options.off');
+    const label = () => a.tr('selectWorld.gameMode') + ': ' + a.tr('selectWorld.gameMode.' + this.modeV), cl = () => a.tr('selectWorld.allowCommands') + ': ' + a.tr(this.commands ? 'options.on' : 'options.off');
     const mode: Button = this.add(new Button(cx - 104, 136, 208, 20, label(), () => { this.modeV = this.modeV === 'survival' ? 'creative' : 'survival'; mode.label = label(); cmd.label = cl(); }));
     mode.tooltip = a.tr('selectWorld.gameMode.' + this.modeV + '.info');
     // CycleButton over Difficulty.values(): Peaceful, Easy, Normal, Hard
@@ -324,24 +324,68 @@ export class InBedScreen extends Screen {
 }
 
 /** DeathScreen: the world keeps running behind a red veil until the player respawns */
+/**
+ * ConfirmScreen: the title, the message (wrapped 50 short of the screen's width, centred) and Yes and No (or other words),
+ * all in one column in the middle of the screen; Escape answers No once the buttons work. `delay` ticks keep the buttons
+ * off at first (setDelay).
+ */
+export class YesNoScreen extends Screen {
+  private yes!: Button; private no!: Button; private lines: string[] = [];
+  constructor(private game: Game, private q: string, private message: string, private answer: (yes: boolean) => void, private yesLabel = game.uiAssets.tr('gui.yes'), private noLabel = game.uiAssets.tr('gui.no'), public delay = 0) { super(); }
+  narrationTitle() { return [this.q, this.message].filter((t) => t).join('. ').replace(/\u00a7./g, ''); }
+  init() {
+    const g = this.ui.g;
+    this.lines = this.message ? g.wrap(this.message, this.width - 50).slice(0, 15) : [];
+    // LinearLayout: the title, eight, the message, eight, then the buttons 16 lower, centred in the screen
+    const h = 9 + 8 + this.lines.length * 9 + 8 + 16 + 20, top = Math.trunc((this.height - h) / 2), by = top + h - 20, cx = Math.trunc(this.width / 2);
+    this.yes = this.add(new Button(cx - 152, by, 150, 20, this.yesLabel, () => this.answer(true)));
+    this.no = this.add(new Button(cx + 2, by, 150, 20, this.noLabel, () => this.answer(false)));
+    if (this.delay > 0) { this.yes.active = false; this.no.active = false; }
+  }
+  tick() { if (--this.delay === 0) { this.yes.active = true; this.no.active = true; } }
+  renderContent(g: Gfx) {
+    const h = 9 + 8 + this.lines.length * 9 + 8 + 16 + 20, top = Math.trunc((this.height - h) / 2), cx = Math.trunc(this.width / 2);
+    g.centered(this.q, cx, top, 0xffffff);
+    this.lines.forEach((l, i) => g.centered(l, cx, top + 17 + i * 9, 0xffffff));
+  }
+  keyDown(e: KeyboardEvent): boolean { if (this.delay <= 0 && e.code === 'Escape') { this.answer(false); return true; } return super.keyDown(e); }
+  onEscape() {}
+}
+
+/**
+ * DeathScreen: "You Died!" twice the size, the cause of death and the score (the experience gained since the last respawn);
+ * the buttons wake up after a second. Leaving for the title screen asks first (the player stays dead in the world, and comes
+ * back to this screen).
+ */
 export class DeathScreen extends Screen {
   pauses = false; allowedInPortal = true; private age = 0; private buttons: Button[] = [];
-  constructor(private game: Game) { super(); }
+  constructor(private game: Game, private cause: string | null) { super(); }
   init() {
     const a = this.game.uiAssets, cx = this.width / 2, y = Math.floor(this.height / 4);
+    this.age = 0;
     this.buttons = [
       this.add(new Button(cx - 100, y + 72, 200, 20, a.tr('deathScreen.respawn'), () => { this.game.survival.respawn(); this.ui.close(); })),
-      this.add(new Button(cx - 100, y + 96, 200, 20, a.tr('deathScreen.titleScreen'), () => { this.game.survival.respawn(); void this.game.quitToTitle(); })),
+      this.add(new Button(cx - 100, y + 96, 200, 20, a.tr('deathScreen.titleScreen'), () => this.exitToTitle())),
     ];
-    for (const b of this.buttons) b.active = this.age >= 20;
+    for (const b of this.buttons) b.active = false;
+  }
+  /** handleExitToTitleScreen: are you sure? Title Screen or Respawn, a second before either works */
+  private exitToTitle() {
+    const g = this.game, a = g.uiAssets;
+    const confirm = new YesNoScreen(g, a.tr('deathScreen.quit.confirm'), '', (yes) => {
+      if (yes) void g.quitToTitle();
+      else { g.survival.respawn(); this.ui.close(); }
+    }, a.tr('deathScreen.titleScreen'), a.tr('deathScreen.respawn'), 20);
+    confirm.pauses = false; confirm.allowedInPortal = true; confirm.renderBackground = (gf: Gfx) => gf.gradient(0, 0, confirm.width, confirm.height, 0x60500000, 0xa0803030);
+    this.ui.open(confirm);
   }
   tick() { this.age++; if (this.age === 20) for (const b of this.buttons) b.active = true; }
   renderBackground(g: Gfx) { g.gradient(0, 0, this.width, this.height, 0x60500000, 0xa0803030); }
   renderContent(g: Gfx) {
-    const a = this.game.uiAssets, c = g.ctx, cx = this.width / 2;
-    c.save(); c.scale(2, 2); g.centered(a.tr('deathScreen.title'), cx / 2, 30, 0xffffff); c.restore();
-    if (this.game.survival.deathMessage) g.centered(this.game.survival.deathMessage, cx, 85, 0xffffff);
-    g.centered(a.tr('deathScreen.score.value', '0').replace(/§./g, ''), cx, 100, 0xffffff);
+    const a = this.game.uiAssets, c = g.ctx, cx = Math.trunc(this.width / 2);
+    c.save(); c.scale(2, 2); g.centered(a.tr('deathScreen.title'), Math.trunc(cx / 2), 30, 0xffffff); c.restore();
+    if (this.cause) g.centered(this.cause, cx, 85, 0xffffff);
+    g.centeredFormatted(a.tr('deathScreen.score.value', '\u00a7e' + this.game.survival.score), cx, 100, 0xffffff);
   }
   onEscape() { /* death has to be acknowledged */ }
   keyDown(): boolean { return true; }

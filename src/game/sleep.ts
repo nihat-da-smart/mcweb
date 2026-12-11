@@ -124,6 +124,8 @@ export class Sleep {
     this.bed = [x, y, z]; this.facing = facing; this.counter = 0; sv.timeSinceRest = 0;
     sv.stats.custom(g.blocks.name(state) === 'straw_bed' ? 'sleep_in_straw_bed' : 'sleep_in_bed');
     g.advancements.plain('slept_in_bed');
+    // ServerPlayer.startSleepInBed: with the game rule players_sleeping_percentage over a hundred no night can be slept through
+    if (g.rules.playersSleepingPercentage > 100) g.overlayMessage(g.uiAssets.tr('sleep.not_possible'));
     g.ui.open(new InBedScreen(g));
     return null;
   }
@@ -152,10 +154,17 @@ export class Sleep {
     if (this.pending) this.resolveRespawn();
     const bed = this.bed;
     if (!bed) { if (this.counter > 0 && ++this.counter >= 110) this.counter = 0; return; }
-    // ServerLevel.tick: everybody has slept long enough, the clock jumps to the next morning (time marker wake_up_from_sleep)
-    // (and the rain stops: resetWeatherCycle)
-    if (this.counter >= 100) { g.dayTime = g.dayTime + 24000 - ((g.dayTime + 24000) % 24000); if (g.rules.advanceWeather && g.weather.isRaining()) g.weather.reset(); this.stop(false); return; }
-    this.counter++;
+    // ServerLevel.tick: enough of the players (SleepStatus: the game rule players_sleeping_percentage of the one there is, so
+    // one at most a hundred percent) have slept long enough: the clock jumps to the next morning when time advances (time
+    // marker wake_up_from_sleep), everybody wakes up and the rain stops (resetWeatherCycle)
+    const needed = Math.max(1, Math.ceil((1 * g.rules.playersSleepingPercentage) / 100));
+    if (this.counter >= 100 && needed <= 1) {
+      if (g.rules.advanceTime) g.dayTime = g.dayTime + 24000 - ((g.dayTime + 24000) % 24000);
+      if (g.rules.advanceWeather && g.weather.isRaining()) g.weather.reset();
+      this.stop(false); return;
+    }
+    // (Player.tick: the counter stops at a hundred while asleep)
+    if (this.counter < 100) this.counter++;
     // the bed was broken under the sleeper, or it is not dark any more
     if (!this.isBed(g.world.getState(bed[0], bed[1], bed[2])) || g.skyDarken() < 4) this.stop(false);
   }

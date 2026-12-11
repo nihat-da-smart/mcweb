@@ -103,6 +103,9 @@ export class Mobs {
       skyDarken: () => Math.trunc(15 - (g.env.get('gameplay/sky_light_level', 1) as number)), gameTime: () => g.gameTime,
       thundering: () => g.weather.isThundering(),
       mobGriefing: () => g.rules.mobGriefing !== false,
+      rule: (k) => g.rules[k],
+      playerPushable: () => !sv().dead && !sv().spectator && !g.player.onClimbable(),
+      playerRiding: () => !!g.player.vehicle,
       damageIs: (type, tag) => g.survival.ench.damageIs(type, tag),
       spawningMonsters: () => g.rules.spawnMobs && g.rules.spawnMonsters,
       setBlock: (x, y, z, st) => { g.sim.setBlock(x, y, z, st, 3); }, destroyBlock: (x, y, z, drop, by) => { const was = g.sim.actor; g.sim.actor = by ?? null; try { g.sim.destroyBlock(x, y, z, drop); } finally { g.sim.actor = was; } },
@@ -118,6 +121,8 @@ export class Mobs {
       stat: (type, id, n = 1) => sv().stats.award(type, id, n),
       get adv() { return g.advancements; },
       globalSound: (name, bx, by, bz) => {
+        // (ServerLevel.globalLevelEvent: without the game rule global_sound_events it is a plain level event, which plays nothing)
+        if (!g.rules.globalSoundEvents) return;
         // ClientLevel.globalLevelEvent: Vec3.atCenterOf(pos) seen from the camera, the sound two blocks along that way
         const c = g.sounds.listenerTransform(), ex = bx + 0.5 - c.x, ey = by + 0.5 - c.y, ez = bz + 0.5 - c.z, l = Math.hypot(ex, ey, ez);
         const k = l < 1.0e-5 ? 0 : 2 / l;
@@ -459,9 +464,14 @@ export class Mobs {
       this.world.particle('poof', m.x + (Math.random() * 2 - 1) * m.width - xa * 10, m.y + Math.random() * m.height - ya * 10, m.z + (Math.random() * 2 - 1) * m.width - za * 10, xa, ya, za);
     }
   }
-  /** InfestedBlock.spawnInfestation: a silverfish comes out of a broken infested block */
-  infestedBroken(x: number, y: number, z: number, state: number) {
-    if (!this.game.blocks.name(state).startsWith('infested_')) return;
+  /**
+   * InfestedBlock.spawnAfterBreak: a silverfish comes out of a broken infested block, unless the game rule block_drops is off
+   * or the tool has an enchantment that prevents it (silk touch)
+   */
+  infestedBroken(x: number, y: number, z: number, state: number, tool: ItemStack | null = null) {
+    if (!this.game.blocks.name(state).startsWith('infested_') || !this.game.rules.blockDrops) return;
+    const ench = this.game.survival.ench;
+    if (tool?.ench && Object.keys(tool.ench).some((e) => ench.inTag(e, 'prevents_infested_spawns'))) return;
     const m = this.spawn('silverfish', x + 0.5, y, z + 0.5, false, 0); if (m) this.poof(m);
   }
   /** a new mob of a kind (some kinds have a class of their own) */
@@ -550,9 +560,10 @@ export class Mobs {
       const o = this.holderFromSave(m.data.leash); if (o) this.setLeash(m, o);
       if (!m.leash) { if (m.tickCount > 100) { m.data.leash = undefined; this.world.spawnItem(m.x, m.y, m.z, { id: 'lead', count: 1 }); } return; }
     }
-    if (!m.alive) { this.dropLeash(m, true); return; }
+    // (canInteractWithLevel of the mob or its holder: the lead drops only with the game rule entity_drops)
+    if (!m.alive) { this.dropLeash(m, this.game.rules.entityDrops); return; }
     const h = this.holderInfo(m.leash);
-    if (h.gone) { this.dropLeash(m, true); return; }
+    if (h.gone) { this.dropLeash(m, this.game.rules.entityDrops); return; }
     const dist = this.leashDist(m, h);
     // HappyGhast.notifyLeashHolder: towing a mount by four ropes, a harnessed one shows them
     if (m.leash instanceof Mob && m.leash.def.type === 'happy_ghast' && QUAD_LEASH[m.def.type]) m.leash.data.ropes = 5;
@@ -1124,6 +1135,19 @@ export class Mobs {
     }
   }
 
+  /** LivingEntity.pushEntities for the player: squeezed among more mobs than the game rule max_entity_cramming allows */
+  private playerCramming() {
+    const g = this.game, sv = g.survival, max = g.rules.maxEntityCramming;
+    if (max <= 0 || sv.dead || sv.spectator) return;
+    const b = g.player.box(); let all = 0, free = 0;
+    for (const m of this.list) {
+      if (m.removed || !m.alive || !m.pushable()) continue;
+      const q = m.box(); if (!(b[0] < q[3] && b[3] > q[0] && b[1] < q[4] && b[4] > q[1] && b[2] < q[5] && b[5] > q[2])) continue;
+      all++; if (!m.vehicle) free++;
+    }
+    if (all > max - 1 && Math.floor(Math.random() * 4) === 0 && free > max - 1) sv.hurt('cramming', 6);
+  }
+
   // ---------------- tick
   tick() {
     const g = this.game, p = g.player, sv = g.survival, pl = this.player;
@@ -1133,6 +1157,7 @@ export class Mobs {
     pl.held = sv.inv.held?.id ?? null; pl.offhand = sv.inv.items[40]?.id ?? null; pl.head = sv.inv.items[39]?.id ?? null; for (let i = 0; i < 4; i++) pl.armor[i] = sv.inv.items[36 + i]?.id ?? null; pl.motion[0] = p.x - p.ox; pl.motion[1] = p.y - p.oy; pl.motion[2] = p.z - p.oz; pl.sneaking = p.crouching; pl.height = p.height; pl.moveX = p.xxa; pl.moveZ = p.zza; pl.jumping = !!p.keys?.jump; pl.vehicle = p.vehicle; pl.sleeping = g.sleep.sleeping; pl.sleepTimer = g.sleep.counter; pl.flying = p.flying; pl.inWater = p.inWater;
     // (a sleeping player's box is 0.2 by 0.2: LivingEntity.SLEEPING_DIMENSIONS, so a cat can lie on the bed with it)
     this.shoulderTick();
+    this.playerCramming();
     // the custom spawners of the overworld (WanderingTraderSpawner, PhantomSpawner) run only there
     if (g.dim === 'minecraft:overworld') traderSpawnTick(this.traderData, () => this.spawnTrader(), g.rules.spawnWanderingTraders !== false && !sv.dead);
     const range = g.simulationDistance * 16, pb = g.sleep.sleeping ? [p.x - 0.1, p.y, p.z - 0.1, p.x + 0.1, p.y + 0.2, p.z + 0.1] : p.box();

@@ -269,8 +269,8 @@ export abstract class ContainerScreen extends Screen {
     // ItemContainerContents.addToTooltip: the first five stacks a shulker box holds, and how many more
     if (st.container) {
       let lines = 0, count = 0;
-      for (const it of st.container) { if (!it) continue; count++; if (lines <= 4) { lines++; out.push(indent + tr('container.shulkerBox.itemCount', it.count, it.name ?? g.stackName(it))); } }
-      if (count - lines > 0) out.push(indent + '\u00a7o' + tr('container.shulkerBox.more', count - lines));
+      for (const it of st.container) { if (!it) continue; count++; if (lines <= 4) { lines++; out.push(indent + tr('item.container.item_count', it.count, it.name ?? g.stackName(it))); } }
+      if (count - lines > 0) out.push(indent + '\u00a7o' + tr('item.container.more_items', count - lines));
     }
     // BannerPatternLayers.addToTooltip: the first six layers, each the pattern's name in its colour
     if (st.patterns?.length && !st.hidden?.includes('banner_patterns')) {

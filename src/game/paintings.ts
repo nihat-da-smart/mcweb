@@ -76,13 +76,15 @@ export class Paintings {
   center(p: Painting): [number, number, number] { const b = this.box(p); return [(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2]; }
   /**
    * BlockAttachedEntity.hurtServer (GameEvent.ENTITY_DIE from whoever broke it; not for one that lost its wall, `died`
-   * false), then Painting.dropItem: the sound, and the painting (none for a creative player)
+   * false), then Painting.dropItem: the sound, and the painting (none for a creative player); without the game rule
+   * entity_drops neither
    */
   kill(p: Painting, by: 'player' | null, died = true) {
     if (p.removed) return;
     p.removed = true;
     const g = this.g, c = this.center(p);
     if (died) g.vibes.post('entity_die', c[0], c[1], c[2], by === 'player' ? g.mobs.player : null);
+    if (!g.rules.entityDrops) return;
     g.sounds.play('entity.painting.break', 1, 1, c);
     if (by === 'player' && g.survival.creative) return;
     g.survival.entities.spawn(c[0] + DX[p.dir] * 0.15, c[1], c[2] + DZ[p.dir] * 0.15, { id: 'painting', count: 1 });

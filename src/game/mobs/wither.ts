@@ -162,7 +162,7 @@ export class WitherBoss extends Mob {
   protected die() {
     super.die();
     // WitherBoss.dropCustomDeathLoot: a nether star that lasts (ItemEntity.setExtendedLifetime)
-    this.world.spawnItem(this.x, this.y, this.z, { id: 'nether_star', count: 1 }, true);
+    if (this.dropsLoot()) this.world.spawnItem(this.x, this.y, this.z, { id: 'nether_star', count: 1 }, true);
   }
   save(): any { return super.save(); }
 }

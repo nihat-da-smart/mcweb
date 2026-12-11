@@ -1,12 +1,14 @@
 // Options sub screens laid out like the game's (OptionsSubScreen with its OptionsList): Controls, Mouse Settings,
 // Key Binds and Video Settings. A header with the title, a scrolling list of rows, a footer with the Done button.
-import { Button, Screen, Slider, LEFT, uiSound, type Widget } from './ui';
+import { Button, Screen, Slider, TextField, LEFT, uiSound, type Widget } from './ui';
 import type { Gfx } from './gfx';
 import type { Game } from '../engine/game';
 import { UNKNOWN, ON_MAC, keyDisplay, keyName, mouseName, type KeyMapping } from '../engine/keys';
 import { SOUND_SOURCES } from '../engine/sound';
 import { NARRATOR_STATUS } from '../engine/narrator';
 import { chatHeight, chatWidth } from '../game/chat';
+import { AVAILABLE_RULES, RULE_CATEGORIES, parseRule, ruleValues, serializeRule, setRule, type GameRuleDef, type RuleValue } from '../game/gamerules';
+import { YesNoScreen } from './screens';
 
 /**
  * OptionInstance.IntRange as a slider: the handle moves freely, the value is the whole number under it; a stored value
@@ -17,13 +19,15 @@ export const intRange = (min: number, max: number) => ({
   from: (s: number) => Math.min(max, Math.floor(min + Math.min(s, 0.99999) * (max + 1 - min))),
 });
 
-interface Row { height: number; widgets: { w: Widget; dx: number; dy?: number }[]; draw?: (g: Gfx, y: number, mx: number, my: number) => void; }
+export interface Row { height: number; widgets: { w: Widget; dx: number; dy?: number }[]; draw?: (g: Gfx, y: number, mx: number, my: number) => void; }
 /** OptionsSubScreen: header and footer of 33 units, rows in between */
 export abstract class OptionsSubScreen extends Screen {
   title = ''; protected rows: Row[] = []; protected scroll = 0; private listed = new Set<Widget>(); private dragBar = false;
   protected itemHeight = 25;
   constructor(protected game: Game, protected parent: Screen | null) { super(); this.backdrop = game.mode === 'play' ? 'world' : 'panorama'; }
   protected get top() { return 33; }
+  /** where the title is (the header of 33 has it at 12) */
+  protected get titleY() { return 12; }
   protected get bottom() { return this.height - 33; }
   protected tr(key: string, ...a: (string | number)[]) { return this.game.uiAssets.tr(key, ...a); }
   /** the Done button of the footer (and what else a screen puts beside it) */
@@ -68,7 +72,7 @@ export abstract class OptionsSubScreen extends Screen {
   render(g: Gfx, mx: number, my: number, now: number) {
     this.renderBackground(g); this.place();
     const f = g.a.files, top = this.top, bottom = this.bottom;
-    g.centered(this.title, this.width / 2, 12, 0xffffff);
+    g.centered(this.title, this.width / 2, this.titleY, 0xffffff);
     g.fill(0, top, this.width, bottom - top, 0x70000000);
     if (f.header_separator) g.tiled(f.header_separator, 0, top - 2, this.width, 2, 32); if (f.footer_separator) g.tiled(f.footer_separator, 0, bottom, this.width, 2, 32);
     g.ctx.save(); g.ctx.beginPath(); g.ctx.rect(0, top, this.width, bottom - top); g.ctx.clip();
@@ -345,8 +349,16 @@ export class WorldOptionsScreen extends OptionsSubScreen {
     // DifficultyButtons.updateDifficultyButtonsState: a world whose difficulty is locked keeps it
     if (g.difficultyLocked) { diff.active = false; lock.active = false; diff.tooltip = this.tr('options.worldOptions.difficulty.disabled.locked.tooltip'); }
     this.addRow({ height: 24, widgets: [{ w: cmd, dx: -154 }, { w: diff, dx: 4 }, { w: lock, dx: 134 }] });
-    // Edit Game Rules... (no such screen here) and Restrictions...
-    const rules = new Button(0, 0, 150, 20, this.tr('editGamerule.inGame.button'), () => {}); rules.active = false;
+    // Edit Game Rules... (createGameRulesButton: with commands allowed as the screen opened) and Restrictions...
+    const rules = new Button(0, 0, 150, 20, this.tr('editGamerule.inGame.button'), () => {
+      const values = ruleValues(g), initial = { ...values };
+      this.ui.open(new GameRulesScreen(g, this, values, initial, (v) => {
+        // ServerGamePacketListenerImpl.handleSetGameRule: the rules that changed
+        if (v) { for (const k of Object.keys(initial)) if (v[k] !== initial[k]) setRule(g, k, v[k]); g.saveRules(); }
+        this.ui.open(this);
+      }));
+    });
+    rules.active = this.init0.cmd; if (!rules.active) rules.tooltip = this.tr('editGamerule.inGame.disabled.tooltip');
     const restr = new Button(0, 0, 150, 20, this.tr('restrictions_screen.button'), () => this.ui.open(new RestrictionsScreen(this.game, this)));
     this.addRow({ height: 24, widgets: [{ w: rules, dx: -154 }, { w: restr, dx: 4 }] });
     this.changed();
@@ -578,4 +590,120 @@ export class ConfirmLinkScreen extends Screen {
     g.wrap(this.url, this.width - 50).forEach((l, i) => g.centered(l, cx, this.top + 17 + i * 9, 0xffffff));
   }
   onEscape() { this.ui.open(this.parent); }
+}
+
+// ---------------- AbstractGameRulesScreen with InWorldGameRulesScreen and WorldCreationGameRulesScreen: the game rules by
+// category, each a switch or a number box, with a search box over them; hovering a rule shows its id, what it does and its
+// default.
+type RuleRow = Row & { tip?: string[] };
+export class GameRulesScreen extends OptionsSubScreen {
+  protected itemHeight = 24;
+  private search: TextField | null = null; private filter = ''; private rebuild = false; private done: Button | null = null;
+  /** what is typed in the number boxes that is no valid value (Done waits for them) */
+  private invalid = new Map<string, string>();
+  /**
+   * `values` are edited in place; `initial` (in a world) are the values the screen started from, to see what changed.
+   * `exit` gets the values on Done, or null when the changes are thrown away.
+   */
+  constructor(game: Game, parent: Screen | null, private values: Record<string, RuleValue>, private initial: Record<string, RuleValue> | null, private exit: (values: Record<string, RuleValue> | null) => void) {
+    super(game, parent);
+  }
+  /** HeaderAndFooterLayout(12 + 9 + 15, 33): the title and the search box above the list */
+  protected get top() { return 12 + 9 + 15; }
+  protected get titleY() { return 4; }
+  protected get rowWidth() { return 220; }
+  init() {
+    this.title = this.tr('editGamerule.title');
+    // (the search box is kept from one layout to the next, with its text and cursor)
+    if (!this.search) {
+      this.search = new TextField(0, 0, 200, 15, (v) => { if (v !== this.filter) { this.filter = v; this.scroll = 0; this.rebuild = true; } });
+      this.search.hint = '§7§o' + this.tr('gui.game_rule.search'); this.search.maxLength = 32; this.search.setFocused(true);
+    }
+    this.search.x = Math.floor(this.width / 2) - 100; this.search.y = 17;
+    super.init();
+    this.add(this.search);
+  }
+  render(g: Gfx, mx: number, my: number, now: number) {
+    // RuleList.populateChildren again after the search changed
+    if (this.rebuild) { this.rebuild = false; this.widgets = []; this.init(); }
+    super.render(g, mx, my, now);
+  }
+  addRows() {
+    const tr = this.tr.bind(this), f = this.filter.toLowerCase(), lang = this.game.uiAssets.lang;
+    // RuleList.populateChildren: the rules that match the search (in their id, name, category or description), by category
+    // and then by name
+    const byCat = new Map<string, GameRuleDef[]>();
+    for (const r of AVAILABLE_RULES) {
+      const desc = lang['gamerule.minecraft.' + r.id + '.description'];
+      const texts = [r.id, tr('gamerule.minecraft.' + r.id), tr('gamerule.category.minecraft.' + r.category)]; if (desc !== undefined) texts.push(desc);
+      if (!texts.some((t) => t.toLowerCase().includes(f))) continue;
+      if (!byCat.has(r.category)) byCat.set(r.category, []);
+      byCat.get(r.category)!.push(r);
+    }
+    for (const cat of RULE_CATEGORIES) {
+      const rules = byCat.get(cat); if (!rules) continue;
+      // CategoryRuleEntry: the category's name, bold, yellow and underlined, in the middle of the row
+      const label = '§e§l§n' + tr('gamerule.category.minecraft.' + cat);
+      this.addRow({ height: 24, widgets: [], draw: (gf, y) => { const w = gf.formattedWidth(label) + 8; gf.formatted(label, Math.floor(this.width / 2) - Math.trunc(w / 2) + 4, y + 8, 0xffffff); } });
+      rules.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+      for (const r of rules) this.addRule(r);
+    }
+  }
+  /** BooleanRuleEntry and IntegerRuleEntry: the name (in at most two lines of 170) and the switch or box at the right */
+  private addRule(r: GameRuleDef) {
+    const tr = this.tr.bind(this), g = this.ui.g, name = tr('gamerule.minecraft.' + r.id), lines = g.wrap(name, 170);
+    const desc = this.game.uiAssets.lang['gamerule.minecraft.' + r.id + '.description'];
+    const tip = ['§e' + r.id, ...(desc !== undefined ? g.wrap(desc, 150) : []), '§7' + tr('editGamerule.default', serializeRule(r.def))];
+    let w: Button | TextField;
+    if (typeof r.def === 'boolean') {
+      // CycleButton.onOffBuilder with only the value shown
+      const b: Button = new Button(0, 0, 44, 20, '', () => { this.values[r.id] = !this.values[r.id]; b.label = tr(this.values[r.id] ? 'options.on' : 'options.off'); });
+      b.label = tr(this.values[r.id] ? 'options.on' : 'options.off');
+      w = b;
+    } else {
+      // an EditBox: red while what is typed is no valid value
+      const t: TextField = new TextField(0, 0, 44, 20, (v) => {
+        const p = parseRule(r, v, tr);
+        if (p.value !== undefined) { t.textColor = 0xe0e0e0; this.invalid.delete(r.id); this.values[r.id] = p.value; }
+        else { t.textColor = 0xff0000; this.invalid.set(r.id, v); }
+        this.updateDone();
+      });
+      t.maxLength = 32; t.setValue(this.invalid.get(r.id) ?? serializeRule(this.values[r.id]));
+      w = t;
+    }
+    const row: RuleRow = {
+      height: 24, widgets: [{ w, dx: 63 }], tip,
+      draw: (gf, y) => {
+        const x = Math.floor(this.width / 2) - 108, cy = y + 2;
+        if (lines.length === 1) gf.text(lines[0], x, cy + 5, 0xffffff);
+        else { gf.text(lines[0], x, cy, 0xffffff); gf.text(lines[1], x, cy + 10, 0xffffff); }
+      },
+    };
+    this.addRow(row);
+  }
+  protected addFooter() {
+    const cx = Math.floor(this.width / 2), y = this.height - 27;
+    this.done = this.add(new Button(cx - 154, y, 150, 20, this.tr('gui.done'), () => this.onDone()));
+    this.add(new Button(cx + 4, y, 150, 20, this.tr('gui.cancel'), () => this.onEscape()));
+    this.updateDone();
+  }
+  private updateDone() { if (this.done) this.done.active = this.invalid.size === 0; }
+  /** RuleList: the tooltip of the rule whose row is under the pointer */
+  renderOver(g: Gfx, mx: number, my: number) {
+    if (my < this.top || my >= this.bottom) return;
+    const left = Math.floor(this.width / 2) - 110; if (mx < left || mx >= left + 220) return;
+    let y = this.top + 2 - Math.trunc(this.scroll);
+    for (const r of this.rows as RuleRow[]) {
+      if (r.tip && my >= y && my < y + r.height) { g.tooltip(r.tip, mx, my); return; }
+      y += r.height;
+    }
+  }
+  private changed(): boolean { const i = this.initial; return !!i && Object.keys(i).some((k) => i[k] !== this.values[k]); }
+  private onDone() { if (!this.invalid.size) this.exit(this.values); }
+  /** AbstractGameRulesScreen.onClose: in a world, changes made are only thrown away after asking */
+  onEscape() {
+    if (!this.changed()) { this.exit(null); return; }
+    this.ui.open(new YesNoScreen(this.game, this.tr('editGamerule.inGame.discardChanges.title'), this.tr('editGamerule.inGame.discardChanges.message'), (yes) => { if (yes) this.exit(null); else this.ui.open(this); }));
+  }
+  onClose() {}
 }

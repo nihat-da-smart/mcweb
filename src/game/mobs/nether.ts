@@ -54,16 +54,19 @@ export class Anger {
       if (fresh || stay) this.start();
     }
     if (at && !this.angry && (!t || !validPlayer(t) || !stay)) this.stop();
-    // a creative player, or (game rule forgive_dead_players) a dead one, is forgiven
-    else if (at && at.isPlayer && (at.creative || !at.alive)) this.stop();
+    // a creative player is forgiven (a dead one only by NeutralMob.playerDied)
+    else if (at && at.isPlayer && at.creative) this.stop();
   }
   /** NeutralMob.isAngryAt */
   angryAt(t: Target): boolean { return t.alive && !t.creative && this.at === t; }
+  /** the persistent anger target is the player */
+  angryAtPlayer(): boolean { return !!this.at?.isPlayer || !!this.m.data.angryAtPlayer; }
 }
 
 // ---------------- zombified piglins
 export class ZombifiedPiglin extends Mob {
   readonly anger = new Anger(this, () => uniform(this, 400, 780));
+  playerDied() { if (this.anger.angryAtPlayer()) this.anger.stop(); }
   private angerSoundIn = 0; private untilAlert = 0; private hadTarget = false;
   constructor(w: MobWorld, def: MobDef) { super(w, def); this.malusOverride.set(PT.LAVA, 8); }
   get angry(): boolean { return this.anger.angry; }

@@ -259,7 +259,8 @@ export class CreakingHearts {
   // ---------------- the heart broken
   /** the natural heart's experience (tryAwardExperience: not for a creative player) */
   private award(s: number, x: number, y: number, z: number) {
-    if (this.g.blocks.get(s, 'natural') !== 'true') return;
+    // (Block.popExperience: nothing without the game rule block_drops)
+    if (this.g.blocks.get(s, 'natural') !== 'true' || !this.g.rules.blockDrops) return;
     this.g.survival.orbs.award(x + 0.5, y + 0.5, z + 0.5, 20 + Math.floor(Math.random() * 5));
   }
   /** CreakingHeartBlock.playerWillDestroy: the creaking dies of the player's attack */

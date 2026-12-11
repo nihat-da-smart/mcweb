@@ -310,7 +310,8 @@ export class ItemUse {
         for (let dx = 0; dx < 3; dx++) for (let dz = 0; dz < 3; dz++) { g.sim.destroyBlock(px + dx, py, pz + dz, true); g.sim.setBlock(px + dx, py, pz + dz, g.blocks.id('end_portal'), 2); }
         // global level event 1038: heard from wherever the player is, two blocks off in the portal's direction
         const p = g.player, ex = px + 1.5 - p.x, ey = py + 0.5 - (p.y + p.eyeHeight), ez = pz + 1.5 - p.z, l = Math.hypot(ex, ey, ez) || 1;
-        g.sounds.play('block.end_portal.spawn', 1, 1, [p.x + (ex / l) * 2, p.y + p.eyeHeight + (ey / l) * 2, p.z + (ez / l) * 2]);
+        // (ServerLevel.globalLevelEvent: without the game rule global_sound_events it is a plain level event, which plays nothing)
+        if (g.rules.globalSoundEvents) g.sounds.play('block.end_portal.spawn', 1, 1, [p.x + (ex / l) * 2, p.y + p.eyeHeight + (ey / l) * 2, p.z + (ez / l) * 2]);
       }
       return 1;
     }

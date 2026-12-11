@@ -608,7 +608,7 @@ export class Hoglin extends BrainMob {
     if (!this.baby) { super.die(); return; }
     this.useTicks = -1;
     this.world.gameEvent?.('entity_die', this.x, this.y, this.z, this);
-    if (this.killedByPlayer && !this.data.xpConsumed) this.world.giveXp(3, this.x, this.y, this.z);
+    if (this.killedByPlayer && !this.data.xpConsumed && this.dropsLoot()) this.world.giveXp(3, this.x, this.y, this.z);
   }
   protected convertInto(into: string): Mob | null { const z = super.convertInto(into); if (z && this.data.persistent) z.data.persistent = true; return z; }
 }
@@ -898,8 +898,8 @@ export class Piglin extends BrainMob {
     if (this.brute && this.rnd.float() < 0.0125 && this.activity === 'fight') this.playSound('entity.piglin_brute.angry');
     this.tickConversion(this.h, 'zombified_piglin', this.brute ? 'entity.piglin_brute.converted_to_zombified' : 'entity.piglin.converted_to_zombified');
   }
-  /** StopBeingAngryIfTargetDead (dead players are forgiven) */
-  private stopBeingAngry() { const a = this.mem.get<Target>('angry_at'); if (a && !a.alive) this.mem.erase('angry_at'); }
+  /** StopBeingAngryIfTargetDead (a dead player only with the game rule forgive_dead_players) */
+  private stopBeingAngry() { const a = this.mem.get<Target>('angry_at'); if (a && !a.alive && (!a.isPlayer || this.world.rule('forgiveDeadPlayers'))) this.mem.erase('angry_at'); }
   private thinkBrute() {
     const M = this.mem;
     this.stopBeingAngry();
@@ -950,7 +950,8 @@ export class Piglin extends BrainMob {
     if (target && !target.alive && !M.has('celebrate_location')) {
       if (isMob(target) && target.def.type === 'hoglin' && danceChance(this.world.gameTime()) < 0.1) M.set('dancing', true, 300);
       M.set('celebrate_location', [Math.floor(target.x), Math.floor(target.y), Math.floor(target.z)], 300);
-      M.erase('attack_target'); M.erase('angry_at');
+      // (a dead player is let go only with the game rule forgive_dead_players)
+      if (!target.isPlayer || this.world.rule('forgiveDeadPlayers')) { M.erase('attack_target'); M.erase('angry_at'); }
     }
     this.stopBeingAngry();
     // ---- the activity
@@ -1213,11 +1214,11 @@ export class Piglin extends BrainMob {
     const w = this.world;
     this.useTicks = -1;
     w.gameEvent?.('entity_die', this.x, this.y, this.z, this);
-    for (const s of w.loot('entities/' + this.def.type, this)) w.spawnItem(this.x, this.y, this.z, s);
-    for (const s of this.inv) this.spawnItem(s);
-    this.data.inv = [];
+    // (the game rule mob_drops: no loot, inventory, gear or experience)
+    const loot = this.dropsLoot();
+    if (loot) { for (const s of w.loot('entities/' + this.def.type, this)) w.spawnItem(this.x, this.y, this.z, s); for (const s of this.inv) this.spawnItem(s); this.data.inv = []; }
     const drop = (s: ItemStack | null | undefined, guaranteed: boolean) => {
-      if (!s) return;
+      if (!s || !loot) return;
       if (guaranteed) { this.spawnItem(s); return; }
       if (!this.killedByPlayer || !(this.rnd.float() < 0.085)) return;
       const max = w.itemData.get(s.id, 'max_damage') ?? 0, st: ItemStack = { ...s };
@@ -1227,7 +1228,7 @@ export class Piglin extends BrainMob {
     if (this.hand) drop(this.data.handStack ?? { id: this.hand, count: 1 }, !!this.data.handDrop);
     if (this.data.offhand) drop(this.data.offStack ?? { id: this.data.offhand, count: 1 }, true);
     for (let i = 0; i < 4; i++) drop(this.armor[i], !!this.data.armorDrop?.[i]);
-    if (this.killedByPlayer && !this.data.xpConsumed) w.giveXp(this.experienceReward(), this.x, this.y, this.z);
+    if (loot && this.killedByPlayer && !this.data.xpConsumed) w.giveXp(this.experienceReward(), this.x, this.y, this.z);
     this.hand = null; this.data.offhand = undefined; this.data.armor = undefined;
   }
   /** Mob.getBaseExperienceReward: a piglin's five points (Piglin.getBaseExperienceReward), a brute's twenty and a little for gear that may drop */

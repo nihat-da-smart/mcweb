@@ -152,7 +152,7 @@ export class Projectiles {
   blockHit(owner: Owner, bx: number, by: number, bz: number, face: number, hitY: number, burning = false, fastTrident = false) {
     const g = this.game, was = g.sim.actor, by0 = this.target(owner);
     g.sim.actor = by0?.isPlayer ? by0 : null;
-    try { g.sim.projectileHit(bx, by, bz, face, hitY, burning, fastTrident, owner === null || owner === 'player' || g.rules.mobGriefing !== false); } finally { g.sim.actor = was; }
+    try { g.sim.projectileHit(bx, by, bz, face, hitY, burning, fastTrident, (owner === null || owner === 'player' || g.rules.mobGriefing !== false) && g.rules.projectilesCanBreakBlocks); } finally { g.sim.actor = was; }
   }
   private landEvent(p: { x: number; y: number; z: number; owner: Owner; dead: boolean }, block: { bx: number; by: number; bz: number; state: number } | null) {
     const src = { thing: 'projectile' as const, owner: this.target(p.owner), gone: () => p.dead };
@@ -556,10 +556,12 @@ export class Projectiles {
     if (g.blocks.name(state) === 'target') { const sig = g.sim.redstone.targetHit(bx, by, bz, hx, hy, hz, face, true); if (a.owner === 'player') { g.survival.stats.custom('target_hit'); g.advancements.targetHit(sig, { type: a.trident ? 'trident' : a.item === 'spectral_arrow' ? 'spectral_arrow' : 'arrow', x: a.x, y: a.y, z: a.z }); } }
     // TntBlock.onProjectileHit: a burning arrow lights it (a mob's arrow only where mobs may change the world)
     if (a.fireTicks > 0 && g.blocks.name(state) === 'tnt' && (a.owner === null || a.owner === 'player' || g.rules.mobGriefing) && this.prime(bx, by, bz, a.owner)) g.sim.setBlock(bx, by, bz, 0, 3);
-    // ChorusFlowerBlock.onProjectileHit: an arrow (an impact projectile) breaks a chorus flower (Projectile.mayInteract and mayBreak)
-    if (g.blocks.name(state) === 'chorus_flower' && (a.owner === null || a.owner === 'player' || g.rules.mobGriefing)) g.sim.destroyBlock(bx, by, bz, true);
+    // ChorusFlowerBlock.onProjectileHit: an arrow (an impact projectile) breaks a chorus flower (Projectile.mayInteract and
+    // mayBreak: the game rule projectiles_can_break_blocks)
+    const mayBreak = (a.owner === null || a.owner === 'player' || g.rules.mobGriefing) && g.rules.projectilesCanBreakBlocks;
+    if (g.blocks.name(state) === 'chorus_flower' && mayBreak) g.sim.destroyBlock(bx, by, bz, true);
     // DecoratedPotBlock.onProjectileHit: it cracks and breaks, scattering its sherds and what it held
-    if (g.info.isA(g.blocks.name(state), 'DecoratedPotBlock') && (a.owner === null || a.owner === 'player' || g.rules.mobGriefing)) { g.sim.setBlock(bx, by, bz, g.blocks.with(state, 'cracked', 'true'), 260); g.sim.destroyBlock(bx, by, bz, true); }
+    if (g.info.isA(g.blocks.name(state), 'DecoratedPotBlock') && mayBreak) { g.sim.setBlock(bx, by, bz, g.blocks.with(state, 'cracked', 'true'), 260); g.sim.destroyBlock(bx, by, bz, true); }
     // ThrownTrident.hitBlockEnchantmentEffects: channeling brings lightning down on a lightning rod under the open sky in a
     // thunderstorm, where the trident struck it
     if (a.trident && g.survival.ench.level(a.trident.stack, 'channeling') > 0 && g.weather.isThundering() && g.info.isA(g.blocks.name(state), 'LightningRodBlock') && g.weather.canSeeSky(bx, by, bz)) {
@@ -1458,6 +1460,8 @@ export class Projectiles {
   /** ThrowableProjectile.tick: gravity, then drag, then the move and whatever it hits on the way */
   private tickThrown(t: Thrown) {
     const g = this.game, w = g.world;
+    // ThrownEnderpearl.tick: the pearl of a player who died is gone (the game rule ender_pearls_vanish_on_death)
+    if (t.item === 'ender_pearl' && t.owner === 'player' && g.survival.dead && g.rules.enderPearlsVanishOnDeath) { t.dead = true; return; }
     this.shot(t);
     t.ox = t.x; t.oy = t.y; t.oz = t.z;
     t.vy -= THROWN_GRAVITY[t.item] ?? 0.03;

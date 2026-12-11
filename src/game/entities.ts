@@ -53,13 +53,16 @@ export class Entities {
     const e: ItemEntity = { id: this.nextId++, x, y, z, ox: x, oy: y, oz: z, vx, vy, vz, stack, age: 0, pickupDelay, onGround: false, bobOffs: this.rng.nextFloat() * Math.PI * 2, tickCount: 0, dead: false };
     this.items.push(e); return e;
   }
+  /** the game rule block_drops (Block.popResource drops nothing without it) */
+  blockDrops: () => boolean = () => true;
   /** Block.popResource */
   popResource(bx: number, by: number, bz: number, stack: ItemStack) {
-    if (stack.count <= 0) return;
+    if (stack.count <= 0 || !this.blockDrops()) return;
     this.spawn(bx + 0.5 + this.rd(-0.25, 0.25), by + 0.5 + this.rd(-0.25, 0.25) - H / 2, bz + 0.5 + this.rd(-0.25, 0.25), stack);
   }
   /** Block.popResourceFromFace */
   popResourceFromFace(bx: number, by: number, bz: number, face: number, stack: ItemStack) {
+    if (stack.count <= 0 || !this.blockDrops()) return;
     const sx = face === 4 ? -1 : face === 5 ? 1 : 0, sy = face === 0 ? -1 : face === 1 ? 1 : 0, sz = face === 2 ? -1 : face === 3 ? 1 : 0;
     const x = bx + 0.5 + (sx === 0 ? this.rd(-0.25, 0.25) : sx * (0.5 + W)), y = by + 0.5 + (sy === 0 ? this.rd(-0.25, 0.25) : sy * (0.5 + H / 2)) - H / 2, z = bz + 0.5 + (sz === 0 ? this.rd(-0.25, 0.25) : sz * (0.5 + W));
     this.spawn(x, y, z, stack, sx === 0 ? this.rd(-0.1, 0.1) : sx * 0.1, sy === 0 ? this.rd(0, 0.1) : sy * 0.1 + 0.1, sz === 0 ? this.rd(-0.1, 0.1) : sz * 0.1);

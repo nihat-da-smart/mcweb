@@ -178,6 +178,7 @@ export class Beehives {
    * (dropped at the block's corner)
    */
   creativeDrop(x: number, y: number, z: number, state: number, e: BlockEntity | null) {
+    if (!this.game.rules.blockDrops) return;
     const g = this.game, honey = +(g.blocks.get(state, 'honey_level') ?? 0), bees = e?.bees ?? [];
     if (!bees.length && honey <= 0) return;
     const st: ItemStack = { id: g.blocks.name(state), count: 1, bees: bees.map((o) => JSON.parse(JSON.stringify(o))), blockState: { honey_level: String(honey) } };

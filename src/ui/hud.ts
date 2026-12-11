@@ -411,7 +411,8 @@ export class Hud {
     const right: string[] = [`Display: ${g.ctx.canvas.width}x${g.ctx.canvas.height}`, `Workers: ${w.nWorkers}`, ''];
     // DebugScreenEntry.isAllowed: with reduced debug info only the version, the performance and the section-relative
     // position stay (nothing of where the player is or looks)
-    if (game.options.reducedDebugInfo) {
+    // Minecraft.showOnlyReducedInfo: the option, or the game rule reduced_debug_info
+    if (game.options.reducedDebugInfo || game.rules.reducedDebugInfo) {
       this.lines(g, [...left.slice(0, 4), `Section-relative: ${String(bx & 15).padStart(2, '0')} ${String(by & 15).padStart(2, '0')} ${String(bz & 15).padStart(2, '0')}`], false);
       this.lines(g, right, true);
       return;

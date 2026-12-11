@@ -10,37 +10,11 @@ import type { AdvNode } from './advancements';
 import { GAME_MODES, type GameMode } from './survival';
 import type { ItemStack } from './items';
 import { F } from '../shared/stateinfo';
+import { AVAILABLE_RULES, getRule, parseRule, setRule, serializeRule } from './gamerules';
 
 /** CommandSyntaxException: the message, and where in the input the reading stopped */
 class Fail extends Error { constructor(msg: string, public cursor = -1) { super(msg); } }
 const short = (id: string) => (id.startsWith('minecraft:') ? id.slice(10) : id);
-/** game rules the port honours: the command name, how it is stored and its default */
-const RULES: Record<string, { def: boolean | number; get(g: Game): boolean | number; set(g: Game, v: boolean | number): void }> = {
-  advance_time: { def: true, get: (g) => g.rules.advanceTime, set: (g, v) => { g.rules.advanceTime = !!v; } },
-  random_tick_speed: { def: 3, get: (g) => g.randomTickSpeed, set: (g, v) => { g.randomTickSpeed = +v; } },
-  spawn_mobs: { def: true, get: (g) => g.rules.spawnMobs, set: (g, v) => { g.rules.spawnMobs = !!v; } },
-  spawn_monsters: { def: true, get: (g) => g.rules.spawnMonsters, set: (g, v) => { g.rules.spawnMonsters = !!v; } },
-  keep_inventory: { def: false, get: (g) => g.rules.keepInventory, set: (g, v) => { g.rules.keepInventory = !!v; } },
-  fall_damage: { def: true, get: (g) => g.rules.fallDamage, set: (g, v) => { g.rules.fallDamage = !!v; } },
-  fire_damage: { def: true, get: (g) => g.rules.fireDamage, set: (g, v) => { g.rules.fireDamage = !!v; } },
-  drowning_damage: { def: true, get: (g) => g.rules.drowningDamage, set: (g, v) => { g.rules.drowningDamage = !!v; } },
-  spawn_phantoms: { def: true, get: (g) => g.rules.spawnPhantoms, set: (g, v) => { g.rules.spawnPhantoms = !!v; } },
-  spawn_wandering_traders: { def: true, get: (g) => g.rules.spawnWanderingTraders, set: (g, v) => { g.rules.spawnWanderingTraders = !!v; } },
-  spawner_blocks_work: { def: true, get: (g) => g.rules.spawnerBlocksWork, set: (g, v) => { g.rules.spawnerBlocksWork = !!v; } },
-  raids: { def: true, get: (g) => g.rules.raids, set: (g, v) => { g.rules.raids = !!v; } },
-  spawn_patrols: { def: true, get: (g) => g.rules.spawnPatrols, set: (g, v) => { g.rules.spawnPatrols = !!v; } },
-  spawn_wardens: { def: true, get: (g) => g.rules.spawnWardens, set: (g, v) => { g.rules.spawnWardens = !!v; } },
-  mob_griefing: { def: true, get: (g) => g.rules.mobGriefing, set: (g, v) => { g.rules.mobGriefing = !!v; } },
-  natural_health_regeneration: { def: true, get: (g) => g.rules.naturalRegeneration, set: (g, v) => { g.rules.naturalRegeneration = !!v; } },
-  players_nether_portal_default_delay: { def: 80, get: (g) => g.netherPortalDelay, set: (g, v) => { g.netherPortalDelay = Math.max(0, Math.trunc(+v)); } },
-  players_nether_portal_creative_delay: { def: 0, get: (g) => g.netherPortalCreativeDelay, set: (g, v) => { g.netherPortalCreativeDelay = Math.max(0, Math.trunc(+v)); } },
-  fire_spread_radius_around_player: { def: 128, get: (g) => g.fireSpreadRadius, set: (g, v) => { g.fireSpreadRadius = Math.max(-1, Math.trunc(+v)); } },
-  advance_weather: { def: true, get: (g) => g.rules.advanceWeather, set: (g, v) => { g.rules.advanceWeather = !!v; } },
-  tnt_explodes: { def: true, get: (g) => g.rules.tntExplodes, set: (g, v) => { g.rules.tntExplodes = !!v; } },
-  show_advancement_messages: { def: true, get: (g) => g.rules.showAdvancementMessages, set: (g, v) => { g.rules.showAdvancementMessages = !!v; } },
-  limited_crafting: { def: false, get: (g) => g.rules.limitedCrafting, set: (g, v) => { g.rules.limitedCrafting = !!v; } },
-  tnt_explosion_drop_decay: { def: false, get: (g) => g.rules.tntExplosionDropDecay, set: (g, v) => { g.rules.tntExplosionDropDecay = !!v; } },
-};
 const MARKERS: Record<string, number> = { day: 1000, noon: 6000, night: 13000, midnight: 18000 };
 
 /** a reader over the command text (StringReader) */
@@ -58,7 +32,8 @@ class Reader {
 export class Commands {
   constructor(private game: Game) {}
   private tr(key: string, ...a: (string | number)[]) { return this.game.uiAssets.tr(key, ...a); }
-  private ok(key: string, ...a: (string | number)[]) { this.game.chat(this.tr(key, ...a)); }
+  /** CommandSourceStack.sendSuccess for the player: shown unless the game rule send_command_feedback is off */
+  private ok(key: string, ...a: (string | number)[]) { if (this.game.rules.sendCommandFeedback) this.game.chat(this.tr(key, ...a)); }
   private get playerName() { return this.game.playerName; }
 
   /** the commands a player may use: all of them with cheats, a few without */
@@ -191,7 +166,7 @@ export class Commands {
   private table = {
     help(this: Commands, r: Reader) {
       r.rest();
-      for (const n of Object.keys(this.table).filter((k) => this.allowed(k)).sort()) this.game.chat('/' + n);
+      if (this.game.rules.sendCommandFeedback) for (const n of Object.keys(this.table).filter((k) => this.allowed(k)).sort()) this.game.chat('/' + n);
     },
     me(this: Commands, r: Reader) { const m = r.rest().trim(); if (!m) throw new Fail(this.tr('command.unknown.command'), r.pos); this.game.chatHud.add(this.tr('chat.type.emote', this.playerName, m), false); },
     say(this: Commands, r: Reader) { const m = r.rest().trim(); if (!m) throw new Fail(this.tr('command.unknown.command'), r.pos); this.game.chatHud.add(this.tr('chat.type.announcement', this.playerName, m), false); },
@@ -410,7 +385,9 @@ export class Commands {
       r.rest();
       const lo = [0, 1, 2].map((i) => Math.min(a[i], b[i])), hi = [0, 1, 2].map((i) => Math.max(a[i], b[i]));
       const volume = (hi[0] - lo[0] + 1) * (hi[1] - lo[1] + 1) * (hi[2] - lo[2] + 1);
-      if (volume > 32768) throw new Fail(this.tr('commands.fill.toobig', 32768, volume));
+      // (the game rule max_block_modifications)
+      const limit = g.rules.maxBlockModifications;
+      if (volume > limit) throw new Fail(this.tr('commands.fill.toobig', limit, volume));
       if (lo[1] < -64 || hi[1] >= 320) throw new Fail(this.tr('argument.pos.outofworld'));
       for (let cx = lo[0] >> 4; cx <= hi[0] >> 4; cx++) for (let cz = lo[2] >> 4; cz <= hi[2] >> 4; cz++) if (!g.world.isLoaded(cx * 16, cz * 16)) throw new Fail(this.tr('argument.pos.unloaded'));
       let n = 0;
@@ -492,16 +469,18 @@ export class Commands {
       if (!n) throw new Fail(this.tr(`commands.recipe.${action}.failed`));
       this.ok(`commands.recipe.${action}.success.single`, n, this.playerName);
     },
+    /** GameRuleCommand: a rule by its id (with or without the namespace), its value shown or set */
     gamerule(this: Commands, r: Reader) {
-      const at = r.pos, name = short(this.need(r)), rule = RULES[name], g = this.game;
+      const at = r.pos, word = this.need(r), g = this.game;
+      const rule = AVAILABLE_RULES.find((x) => x.id === word || 'minecraft:' + x.id === word);
       if (!rule) throw new Fail(this.tr('command.unknown.argument'), at);
-      if (r.done) { this.ok('commands.gamerule.query', name, String(rule.get(g))); return; }
-      const vat = r.pos, w = this.need(r);
-      let v: boolean | number;
-      if (typeof rule.def === 'boolean') { if (w !== 'true' && w !== 'false') throw new Fail(`Invalid boolean, expected 'true' or 'false' but found '${w}'`, vat); v = w === 'true'; }
-      else { if (!/^-?\d+$/.test(w)) throw new Fail(`Invalid integer '${w}'`, vat); v = parseInt(w, 10); }
-      rule.set(g, v); g.saveRules();
-      this.ok('commands.gamerule.set', name, String(v));
+      if (r.done) { this.ok('commands.gamerule.query', rule.id, serializeRule(getRule(g, rule.id))); return; }
+      const vat = r.pos, w = this.need(r), parsed = parseRule(rule, w, (k, ...a) => this.tr(k, ...a));
+      if (parsed.error !== undefined) throw new Fail(parsed.error, vat);
+      const v = parsed.value!;
+      if (getRule(g, rule.id) === v) throw new Fail(this.tr('commands.gamerule.not_set', rule.id, serializeRule(v)));
+      setRule(g, rule.id, v); g.saveRules();
+      this.ok('commands.gamerule.set', rule.id, serializeRule(v));
     },
     experience(this: Commands, r: Reader) {
       const sv = this.game.survival, sub = this.need(r);
@@ -521,12 +500,12 @@ export class Commands {
       if (!r.done) this.targets(r, true);
       const [x, y, z] = r.done ? [Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)] : this.blockPos(r);
       g.sleep.setRespawn(x, y, z, p.yaw);
-      this.ok('commands.spawnpoint.success.single.new', x, y, z, p.yaw.toFixed(1), '0.0', 'minecraft:overworld', this.playerName);
+      this.ok('commands.spawnpoint.success.single', x, y, z, p.yaw.toFixed(1), '0.0', 'minecraft:overworld', this.playerName);
     },
     setworldspawn(this: Commands, r: Reader) {
       const g = this.game, p = g.player, [x, y, z] = r.done ? [Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)] : this.blockPos(r);
       g.worldSpawn = [x, y, z];
-      this.ok('commands.setworldspawn.success.new', x, y, z, '0.0', '0.0', 'minecraft:overworld');
+      this.ok('commands.setworldspawn.success', x, y, z, '0.0', '0.0', 'minecraft:overworld');
     },
   };
 }

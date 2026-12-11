@@ -63,7 +63,7 @@ export class Turtle extends Mob {
   }
   /** Turtle.ageBoundaryReached: grown up, it drops a scute (gameplay/turtle_grow) */
   protected ageBoundaryReached() {
-    if (this.baby) return;
+    if (this.baby || !this.world.rule('mobDrops')) return;
     for (const s of this.world.loot('gameplay/turtle_grow', this)) this.world.spawnItem(this.x, this.y, this.z, s);
   }
   /** Turtle.playStepSound: a shamble (the young have their own) */
@@ -129,7 +129,7 @@ class TurtleBreedGoal extends BreedGoal {
     m.world.stat?.('custom', 'animals_bred');
     const adv = m.world.adv; adv?.bredAnimals(adv.mobEnt(m), adv.mobEnt(p), null);
     m.age = 6000; p.age = 6000; m.inLove = 0; p.inLove = 0;
-    m.world.giveXp(m.rnd.int(7) + 1, m.x, m.y, m.z, true);
+    if (m.world.rule('mobDrops')) m.world.giveXp(m.rnd.int(7) + 1, m.x, m.y, m.z, true);
   }
 }
 /** Turtle.TurtleGoHomeGoal: one with eggs heads home at once, any other now and then when it is far from home */

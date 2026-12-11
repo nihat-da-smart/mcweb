@@ -145,7 +145,7 @@ export class Panda extends Mob {
       const q = o.box(); if (!(q[3] > b[0] - 10 && q[0] < b[3] + 10 && q[4] > b[1] - 10 && q[1] < b[4] + 10 && q[5] > b[2] - 10 && q[2] < b[5] + 10)) continue;
       o.jumpFromGround();
     }
-    for (const s of w.loot('gameplay/panda_sneeze', this)) w.spawnItem(this.x, this.y, this.z, s);
+    if (w.rule('mobDrops')) for (const s of w.loot('gameplay/panda_sneeze', this)) w.spawnItem(this.x, this.y, this.z, s);
   }
   protected aiStep() {
     super.aiStep();

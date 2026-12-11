@@ -648,8 +648,9 @@ export class EnderDragon extends Mob {
       w.particle('explosion_emitter', this.x + xo, this.y + 2 + yo, this.z + zo, 0, 0, 0);
     }
     const xp = fight && !fight.previouslyKilled() ? 12000 : 500;
-    if (this.dragonDeathTime > 150 && this.dragonDeathTime % 5 === 0) w.giveXp(Math.floor(xp * f(0.08)), this.x, this.y, this.z);
-    if (this.dragonDeathTime === 1) {
+    if (this.dragonDeathTime > 150 && this.dragonDeathTime % 5 === 0 && w.rule('mobDrops')) w.giveXp(Math.floor(xp * f(0.08)), this.x, this.y, this.z);
+    // (ServerLevel.globalLevelEvent: without the game rule global_sound_events it is a plain level event, which plays nothing)
+    if (this.dragonDeathTime === 1 && w.rule('globalSoundEvents')) {
       // global level event 1028: the death cry, two blocks from the camera towards the dragon
       const p = w.player, c = norm(Math.floor(this.x) + 0.5 - p.x, Math.floor(this.y) + 0.5 - p.eyeY, Math.floor(this.z) + 0.5 - p.z);
       w.sound('entity.ender_dragon.death', p.x + c[0] * 2, p.eyeY + c[1] * 2, p.z + c[2] * 2, 5, 1);
@@ -657,7 +658,7 @@ export class EnderDragon extends Mob {
     this.y += f(0.1);
     for (const part of this.parts) part.y += f(0.1);
     if (this.dragonDeathTime >= 200) {
-      w.giveXp(Math.floor(xp * f(0.2)), this.x, this.y, this.z);
+      if (w.rule('mobDrops')) w.giveXp(Math.floor(xp * f(0.2)), this.x, this.y, this.z);
       fight?.setDragonKilled(this);
       this.removed = true;
       this.gameEvent('entity_die');

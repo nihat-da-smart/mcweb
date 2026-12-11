@@ -126,7 +126,7 @@ export abstract class Raider extends Mob {
     super.die();
     // Mob.dropCustomDeathLoot: the banner of a leader always drops (its chance is above one)
     const h = this.head;
-    if (h && (this.data.headDrop ?? 0) > 1) { this.world.spawnItem(this.x, this.y, this.z, h); this.data.head = undefined; }
+    if (h && (this.data.headDrop ?? 0) > 1 && this.dropsLoot()) { this.world.spawnItem(this.x, this.y, this.z, h); this.data.head = undefined; }
   }
   /** Raider.pickUpItem for the ominous banner: a raider in a raid whose wave has no leader takes it up and leads */
   pickUpBanner(it: { stack: ItemStack; take(n: number): void }) {

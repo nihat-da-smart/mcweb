@@ -159,6 +159,7 @@ export class ArmorStand extends Mob {
   }
   /** Block.popResource: in the block, a little off its middle */
   private pop(by: number, st: ItemStack) {
+    if (!this.world.rule('blockDrops')) return;
     const r = () => Math.random() * 0.5 - 0.25, bx = Math.floor(this.x), bz = Math.floor(this.z);
     this.world.spawnItem(bx + 0.5 + r(), by + 0.5 + r() - 0.125, bz + 0.5 + r(), st);
   }

@@ -12,6 +12,7 @@ export class Enderman extends Mob {
   creepy = false; staredAt = false; private lastStareSound = -1e9; targetChangeTime = 0; private lastTarget: Target | null = null;
   /** NeutralMob: angry at the player until this game time */
   angerEnd = 0;
+  playerDied() { if (this.angerEnd > this.world.gameTime()) { this.angerEnd = 0; this.target = null; this.lastHurtByMob = null; } }
   constructor(w: MobWorld, def: MobDef) { super(w, def); this.malusOverride.set(PT.WATER, -1); }
   get baseSpeed(): number { return this.def.speed + (this.target ? 0.15 : 0); }
   /** Enderman.getWalkTargetValue: anywhere will do */
@@ -98,7 +99,7 @@ export class Enderman extends Mob {
   protected die() {
     super.die();
     // Enderman.dropCustomDeathLoot: the carried block, as an axe would break it
-    if (this.carried) { const name = this.world.blocks.name(this.carried); this.world.spawnItem(this.x, this.y, this.z, { id: name, count: 1 }); this.carried = 0; }
+    if (this.carried && this.dropsLoot()) { const name = this.world.blocks.name(this.carried); this.world.spawnItem(this.x, this.y, this.z, { id: name, count: 1 }); this.carried = 0; }
   }
   despawns(): boolean { return super.despawns() && !this.carried; }
 }

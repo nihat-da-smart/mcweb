@@ -114,7 +114,8 @@ export class CartGame {
   private destroyed(c: Cart, drop: boolean) {
     const sv = this.g.survival;
     this.unpack(c);
-    if (drop) sv.entities.spawn(c.x, c.y, c.z, { id: c.type, count: 1 });
+    // (the game rule entity_drops keeps the cart from dropping; what it carried spills anyway, as the removal drops it)
+    if (drop && this.g.rules.entityDrops) sv.entities.spawn(c.x, c.y, c.z, { id: c.type, count: 1 });
     if (c.items) for (const st of c.items) if (st) sv.entities.spawn(c.x, c.y + 0.3, c.z, st, (Math.random() - 0.5) * 0.2, 0.2, (Math.random() - 0.5) * 0.2);
     if (c.items) c.items.fill(null);
   }

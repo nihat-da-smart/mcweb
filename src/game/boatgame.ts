@@ -187,10 +187,10 @@ export class BoatGame {
         while (s.count > 0) { const n = Math.min(s.count, Math.floor(R() * 21) + 10); s.count -= n; sv.entities.spawn(px, py, pz, { ...s, count: n }, tri(0, 0.11485000171139836), tri(0.2, 0.11485000171139836), tri(0, 0.11485000171139836)); }
       }
       b.items.fill(null);
-      // (ContainerEntity.chestVehicleDestroyed: piglins see their gold taken)
-      g.mobs.angerPiglins(true);
+      // (ContainerEntity.chestVehicleDestroyed: piglins see their gold taken, unless the game rule entity_drops is off)
+      if (g.rules.entityDrops) g.mobs.angerPiglins(true);
     }
-    if (drop) { const st: ItemStack = { id: b.item, count: 1 }; if (b.name) st.name = b.name; sv.entities.spawn(b.x, b.y, b.z, st); }
+    if (drop && g.rules.entityDrops) { const st: ItemStack = { id: b.item, count: 1 }; if (b.name) st.name = b.name; sv.entities.spawn(b.x, b.y, b.z, st); }
     if (this.menuBoat === b) { this.menuBoat = null; if (g.ui.screen) g.ui.close(); }
   }
 
@@ -386,7 +386,8 @@ export class BoatGame {
       else { if (b.age > 100) { b.leashSave = undefined; g.survival.entities.spawn(b.x, b.y, b.z, { id: 'lead', count: 1 }); } return; }
     }
     const holder = b.leash as Holder, h = mobs.holderInfo(holder);
-    if (h.gone) { this.dropLeash(b, true); return; }
+    // (canInteractWithLevel: the lead drops only with the game rule entity_drops)
+    if (h.gone) { this.dropLeash(b, g.rules.entityDrops); return; }
     // HappyGhast.notifyLeashHolder: a harnessed one towing shows its ropes
     if (holder instanceof Mob && holder.def.type === 'happy_ghast') holder.data.ropes = 5;
     const dist = this.leashDist(b, h);

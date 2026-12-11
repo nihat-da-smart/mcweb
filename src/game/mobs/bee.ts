@@ -170,6 +170,7 @@ export class Bee extends Mob {
   }
   /** Bee.startPersistentAngerTimer: 20 to 39 seconds */
   startAngerTimer() { this.data.angerEnd = this.world.gameTime() + 400 + this.rnd.int(381); }
+  playerDied() { if (this.data.angerAt === 'player') this.stopBeingAngry(); }
   stopBeingAngry() { this.lastHurtByMob = null; this.data.angerAt = undefined; this.angerMob = null; this.target = null; this.data.angerEnd = -1; }
   /** NeutralMob.isAngryAt (the player) */
   isAngryAtPlayer(): boolean { return !this.world.player.creative && this.data.angerAt === 'player'; }

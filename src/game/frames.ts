@@ -121,13 +121,17 @@ export class Frames {
     this.sound(f, 'break'); this.dropItem(f, by, true);
     this.changed(f, by === 'player');
   }
-  /** ItemFrame.dropItem: nothing for a creative player; the frame (when broken) and the item it held */
+  /**
+   * ItemFrame.dropItem: nothing for a creative player, nor without the game rule entity_drops; the frame (when broken) and
+   * the item it held
+   */
   private dropItem(f: Frame, by: 'player' | null, withFrame: boolean) {
     if (f.fixed) return;
     const g = this.g, item = f.item;
-    // ItemFrame.removeFramedMap: a map taken out of the frame loses its frame marker
-    if (item) g.maps?.removedFromFrame(item, f);
     f.item = null; this.outputChanged(f);
+    // ItemFrame.removeFramedMap: a map taken out of the frame loses its frame marker (with no drops only when no one broke it)
+    if (!g.rules.entityDrops) { if (item && by === null) g.maps?.removedFromFrame(item, f); return; }
+    if (item) g.maps?.removedFromFrame(item, f);
     if (by === 'player' && g.survival.creative) return;
     // HangingEntity.spawnAtLocation: a little out from the wall
     const [x, y, z] = this.center(f), sx = x + DX[f.dir] * 0.15, sz = z + DZ[f.dir] * 0.15;

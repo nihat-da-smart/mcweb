@@ -36,6 +36,7 @@ const DAMAGE: Record<string, { sound: string; exhaustion: number; bypassInvulner
   thrown: { sound: 'entity.player.hurt', exhaustion: 0.1 }, ender_pearl: { sound: 'entity.player.hurt', exhaustion: 0 },
   fireball: { sound: 'entity.player.hurt_on_fire', exhaustion: 0.1 }, fireworks: { sound: 'entity.player.hurt', exhaustion: 0.1 },
   freeze: { sound: 'entity.player.hurt_freeze', exhaustion: 0 },
+  cramming: { sound: 'entity.player.hurt', exhaustion: 0 },
 };
 /** the inventory slot of every equipment slot */
 const EQUIPMENT: Record<string, number> = { feet: 36, legs: 37, chest: 38, head: 39, offhand: 40 };
@@ -50,7 +51,7 @@ const HORSES = new Set(['horse', 'donkey', 'mule', 'llama', 'trader_llama', 'ske
 const DEATH: Record<string, string> = {
   falling_anvil: 'death.attack.anvil', falling_block: 'death.attack.fallingBlock', falling_stalactite: 'death.attack.fallingStalactite', stalagmite: 'death.attack.stalagmite', thrown: 'death.attack.thrown', ender_pearl: 'death.attack.fall',
   fall: 'death.attack.fall', drown: 'death.attack.drown', lava: 'death.attack.lava', in_fire: 'death.attack.inFire', on_fire: 'death.attack.onFire', hot_floor: 'death.attack.hotFloor', sulfur_cube_hot: 'death.attack.sulfurCubeHot',
-  freeze: 'death.attack.freeze', mob: 'death.attack.mob', mob_attack_no_aggro: 'death.attack.mob', fireball: 'death.attack.fireball', fireworks: 'death.attack.fireworks', explosion: 'death.attack.explosion', player_explosion: 'death.attack.explosion.player', arrow: 'death.attack.arrow', trident: 'death.attack.trident', mace_smash: 'death.attack.mace_smash', wind_charge: 'death.attack.mob', wither_skull: 'death.attack.witherSkull', wither: 'death.attack.wither', magic: 'death.attack.magic', indirect_magic: 'death.attack.indirectMagic', lightning_bolt: 'death.attack.lightningBolt', fly_into_wall: 'death.attack.flyIntoWall', mob_projectile: 'death.attack.mob', spit: 'death.attack.mob', cactus: 'death.attack.cactus', sweet_berry_bush: 'death.attack.sweetBerryBush', starve: 'death.attack.starve', in_wall: 'death.attack.inWall', out_of_world: 'death.attack.outOfWorld', generic: 'death.attack.generic', generic_kill: 'death.attack.genericKill',
+  cramming: 'death.attack.cramming', freeze: 'death.attack.freeze', mob: 'death.attack.mob', mob_attack_no_aggro: 'death.attack.mob', fireball: 'death.attack.fireball', fireworks: 'death.attack.fireworks', explosion: 'death.attack.explosion', player_explosion: 'death.attack.explosion.player', arrow: 'death.attack.arrow', trident: 'death.attack.trident', mace_smash: 'death.attack.mace_smash', wind_charge: 'death.attack.mob', wither_skull: 'death.attack.witherSkull', wither: 'death.attack.wither', magic: 'death.attack.magic', indirect_magic: 'death.attack.indirectMagic', lightning_bolt: 'death.attack.lightningBolt', fly_into_wall: 'death.attack.flyIntoWall', mob_projectile: 'death.attack.mob', spit: 'death.attack.mob', cactus: 'death.attack.cactus', sweet_berry_bush: 'death.attack.sweetBerryBush', starve: 'death.attack.starve', in_wall: 'death.attack.inWall', out_of_world: 'death.attack.outOfWorld', generic: 'death.attack.generic', generic_kill: 'death.attack.genericKill',
 };
 
 let selfRef: Survival | null = null;
@@ -181,6 +182,7 @@ export class Survival {
     this.loot.ench = this.ench;
     this.entities = new Entities(g.sim, this.items, this.rng, g.player);
     this.orbs = new Orbs(g.sim, this.rng, g.player); this.takeXpDelay = 0;
+    this.entities.blockDrops = this.orbs.blockDrops = () => g.rules.blockDrops;
     // ItemEntity.playerTouch: the sound, and the picked_up statistic of what went into the inventory
     this.entities.onPickup = (e, n) => {
       g.sounds.play('entity.item.pickup', 0.2, (Math.random() - Math.random()) * 1.4 + 2.0, [e.x, e.y, e.z]); if (n > 0) this.stats.award('picked_up', e.stack.id, n);
@@ -243,7 +245,7 @@ export class Survival {
   shoulder: [any, any] = [null, null]; shoulderSince = 0;
   save(): unknown {
     return { sh: this.shoulder[0] || this.shoulder[1] ? this.shoulder : undefined, eff: this.effects.save(), abs: this.absorption || undefined, rest: this.timeSinceRest, st: this.stats.toJSON(), mode: this.mode, prev: this.previousMode ?? undefined, inv: this.inv.toJSON(), sel: this.inv.selected, health: this.health, food: this.food, sat: this.saturation, exh: this.exhaustion, air: this.air, fire: this.fireTicks, frz: this.ticksFrozen || undefined,
-      xp: [this.xpLevel, this.xpProgress, this.xpTotal], wst: this.game.sculk.saveTracker(), items: this.entities.save(), orbs: this.orbs.save(), es: this.enchantSeed, dead: this.dead, ender: this.enderItems.some((i) => i) ? this.enderItems : undefined, rop: this.raidOmenPos ?? undefined };
+      xp: [this.xpLevel, this.xpProgress, this.xpTotal], score: this.score || undefined, wst: this.game.sculk.saveTracker(), items: this.entities.save(), orbs: this.orbs.save(), es: this.enchantSeed, dead: this.dead, ender: this.enderItems.some((i) => i) ? this.enderItems : undefined, rop: this.raidOmenPos ?? undefined };
   }
   load(o: any) {
     if (!o) return;
@@ -256,13 +258,15 @@ export class Survival {
     this.effects.load(o.eff); this.absorption = o.abs ?? 0;
     this.health = o.health ?? 20; this.food = o.food ?? 20; this.saturation = o.sat ?? 5; this.exhaustion = o.exh ?? 0; this.air = o.air ?? 300; this.fireTicks = o.fire ?? 0; this.ticksFrozen = o.frz ?? 0;
     if (Array.isArray(o.xp)) [this.xpLevel, this.xpProgress, this.xpTotal] = o.xp;
+    this.score = typeof o.score === 'number' ? o.score : 0;
     this.game.sculk.loadTracker(o.wst);
     this.entities.load(o.items);
     this.orbs.load(o.orbs);
     if (typeof o.es === 'number') this.enchantSeed = o.es;
     this.shoulder = Array.isArray(o.sh) ? [o.sh[0] ?? null, o.sh[1] ?? null] : [null, null];
     if (Array.isArray(o.ender)) for (let i = 0; i < 27; i++) this.enderItems[i] = o.ender[i] ?? null;
-    if (o.dead || this.health <= 0) { this.reset(); }
+    // a player who left the world dead is still dead (the death screen comes back)
+    if (o.dead || this.health <= 0) { this.dead = true; this.health = 0; this.deathTime = 20; this.deathMessage = ''; }
     this.applyMode();
   }
 
@@ -283,8 +287,11 @@ export class Survival {
     const g = this.game, p = g.player;
     if (n > 0 && this.xpLevel % 5 === 0) g.sounds.play('entity.player.levelup', Math.min(this.xpLevel > 30 ? 1 : this.xpLevel / 30, 1) * 0.75, 1, [p.x, p.y, p.z]);
   }
+  /** Player.score: the experience points gained since the last respawn (shown on the death screen) */
+  score = 0;
   /** Player.giveExperiencePoints without the pickup sound (the /experience command) */
   addPoints(n: number) {
+    this.score = (this.score + n) | 0;
     this.xpProgress += n / this.xpNeeded(); this.xpTotal = Math.min(Math.max(this.xpTotal + n, 0), 2147483647);
     while (this.xpProgress < 0) { const f = this.xpProgress * this.xpNeeded(); if (this.xpLevel > 0) { this.addLevels(-1); this.xpProgress = 1 + f / this.xpNeeded(); } else { this.addLevels(-1); this.xpProgress = 0; } }
     while (this.xpProgress >= 1) { this.xpProgress = (this.xpProgress - 1) * this.xpNeeded(); this.addLevels(1); this.xpProgress /= this.xpNeeded(); }
@@ -295,6 +302,7 @@ export class Survival {
   giveXp(amount: number) {
     if (amount <= 0) return;
     const g = this.game, p = g.player;
+    this.score = (this.score + amount) | 0;
     this.xpProgress += amount / this.xpNeeded(); this.xpTotal += amount;
     g.sounds.play('entity.experience_orb.pickup', 0.1, (Math.random() - Math.random()) * 0.35 + 0.9, [p.x, p.y, p.z]);
     while (this.xpProgress >= 1) {
@@ -581,10 +589,13 @@ export class Survival {
   lastHurtBy: unknown = null; lastHurtByStamp = 0; lastHurtMob: unknown = null; lastHurtMobStamp = 0;
   hurt(type: keyof typeof DAMAGE | string, amount: number, src: HurtSource | null = null): boolean {
     const d = DAMAGE[type] ?? DAMAGE.generic, g = this.game, rules = g.rules, p = g.player;
-    // Player.isInvulnerableTo: the game rules that switch off drowning, falling and fire damage
-    if ((type === 'drown' && !rules.drowningDamage) || (type === 'fall' && !rules.fallDamage) || (IS_FIRE.has(type) && !rules.fireDamage)) return false;
+    // Player.isInvulnerableTo: the game rules that switch off drowning, falling, fire and freezing damage (by the damage tags)
+    const is = (tag: string) => this.ench.damageIs(type, tag);
+    if ((!rules.drowningDamage && is('is_drowning')) || (!rules.fallDamage && is('is_fall')) || (!rules.fireDamage && (IS_FIRE.has(type) || is('is_fire'))) || (!rules.freezeDamage && is('is_freezing'))) return false;
     // EnchantmentHelper.isImmuneToDamage: what is worn may keep it off (frost walker on magma and campfires)
     if (this.ench.immune(this.equipped(), type, this.erand)) return false;
+    // ServerPlayer.hurtServer: damage a player is behind (the player's own arrows, fireworks and TNT) only with the game rule pvp
+    if (!rules.pvp && (src?.by as { isPlayer?: boolean } | null | undefined)?.isPlayer) return false;
     // LivingEntity.hurtServer: fire resistance
     const immune = this.invulnerable && !BYPASSES_INVULNERABILITY.has(type);
     // Player.hurtServer: anything that may hurt sends the parrots off the shoulders (not in creative, not once dying)
@@ -739,6 +750,14 @@ export class Survival {
     const by = src?.by, killer = by ? (by.isPlayer ? 'Player' : ((by as Mob).data?.customName as string | undefined) ?? g.uiAssets.tr('entity.minecraft.' + (by as Mob).def.type)) : '';
     // (a hot sulfur cube is behind its heat: the ".player" form of the message names it)
     this.deathMessage = (type === 'mob' || type === 'mob_attack_no_aggro' || type === 'arrow') && !killer ? g.uiAssets.tr('death.attack.generic', 'Player') : g.uiAssets.tr((DEATH[type] ?? DEATH.generic) + (type === 'sulfur_cube_hot' && killer ? '.player' : ''), 'Player', killer);
+    // ServerPlayer.die: the death message goes to the chat (the game rule show_death_messages; without it the death screen
+    // has no message either)
+    if (g.rules.showDeathMessages) g.chat(this.deathMessage); else this.deathMessage = '';
+    // tellNeutralMobsThatIDied: the neutral mobs within 32 blocks (10 up and down) of where the player died forgive them
+    if (g.rules.forgiveDeadPlayers) {
+      const bx = Math.floor(p.x), by = Math.floor(p.y), bz = Math.floor(p.z);
+      for (const m of g.mobs.list) if (!m.removed && m.x >= bx - 32 && m.x < bx + 33 && m.y >= by - 10 && m.y < by + 11 && m.z >= bz - 32 && m.z < bz + 33) m.playerDied();
+    }
     g.sounds.play('entity.player.death', 1, (Math.random() - Math.random()) * 0.2 + 1.0, [p.x, p.y, p.z]);
     // LivingEntity.createWitherRose: killed by a wither, a wither rose
     if ((by as Mob | null | undefined)?.def?.type === 'wither') g.mobs.witherRose(p.x, p.y, p.z);
@@ -759,6 +778,8 @@ export class Survival {
   respawn() {
     const g = this.game, p = g.player;
     this.reset(); this.xpConsumed = false;
+    // ServerPlayer.restoreFrom: the score stays only with the game rule keep_inventory (or for a spectator)
+    if (!g.rules.keepInventory && !this.spectator) this.score = 0;
     p.fallDistance = 0; p.flying = false; p.spinTicks = 0; this.spinDmg = 0; this.spinItem = null; this.resetImpulse(); this.arrowCount = 0; this.removeArrowTime = 0; this.stingerCount = 0; this.removeStingerTime = 0;
     // (a new player entity: no splash on its first tick, and the location effects start afresh)
     p.firstTick = true; this.locActive.clear(); this.locAttrs.clear(); this.locStacks = []; this.locPos = '';
@@ -773,7 +794,8 @@ export class Survival {
     // the bed the player last slept in, or else the world spawn
     if (!g.sleep.respawnAtBed()) this.toWorldSpawn();
   }
-  toWorldSpawn() { const g = this.game, s = g.worldSpawn; if (s) g.player.setPos(s[0] + 0.5, s[1], s[2] + 0.5); }
+  /** the world spawn, or a free spot near it (PlayerSpawnFinder) */
+  toWorldSpawn() { const g = this.game, s = g.worldSpawn; if (!s) return; const at = g.playerSpawnPos(s); g.player.setPos(at[0] + 0.5, at[1], at[2] + 0.5); }
   /** Entity.propagateFallToPassengers: a mount that took fall damage passes the fall on to its rider (LivingEntity.causeFallDamage) */
   riderFall(dist: number, mult = 1, type = 'fall') { this.causeFallDamage(dist, mult, type, 0); }
   /**
@@ -1103,8 +1125,10 @@ export class Survival {
       }
     }
     else if (type === 2011 || type === 2012) {
-      // Fallable.onBrokenAfterFall: an anvil that breaks after a fall makes its sound (level event 1029)
+      // Fallable.onBrokenAfterFall: an anvil that breaks after a fall makes its sound (level event 1029); a block that would
+      // drop its item does neither without the game rule entity_drops
       const g = this.game, name = g.blocks.name(data);
+      if (type === 2011 && !g.rules.entityDrops) return;
       if (g.info.isA(name, 'AnvilBlock')) g.sounds.play('block.anvil.destroy', 1, Math.random() * 0.1 + 0.9, [x + 0.5, y + 0.5, z + 0.5]);
       // SpeleothemBlock.onBrokenAfterFall: a stalactite that comes down breaks with its own sound (level events 1045 and 1052)
       else if (type === 2011 && g.info.isA(name, 'SpeleothemBlock')) g.sounds.play(name === 'sulfur_spike' ? 'block.sulfur_spike.land' : 'block.pointed_dripstone.land', 2, Math.random() * 0.1 + 0.9, [x + 0.5, y + 0.5, z + 0.5]);
@@ -1112,6 +1136,11 @@ export class Survival {
       // a drop no onBrokenAfterFall either)
       if (type === 2011 && g.info.isA(name, 'BrushableBlock')) return;
       const item = g.info.blockData.get(name)?.item; if (type === 2011 && item && item !== 'air') this.entities.spawn(x + 0.5, y, z + 0.5, { id: item, count: 1 });
+    }
+    // FallingBlockEntity.tick: falling for half a minute (or out of the world) it is gone, its item dropped (not a suspicious block's)
+    else if (type === 2013) {
+      const g = this.game, name = g.blocks.name(data), item = g.info.blockData.get(name)?.item;
+      if (g.rules.entityDrops && !g.info.isA(name, 'BrushableBlock') && item && item !== 'air') this.entities.spawn(x + 0.5, y, z + 0.5, { id: item, count: 1 });
     }
     // AnvilBlock.onLand (level event 1031)
     else if (type === 2010 && this.game.info.isA(this.game.blocks.name(data), 'AnvilBlock')) this.game.sounds.play('block.anvil.land', 0.3, Math.random() * 0.1 + 0.9, [x + 0.5, y + 0.5, z + 0.5]);
@@ -1249,7 +1278,7 @@ export class Survival {
     // Block.spawnAfterBreak: ores, spawners and sculk give experience
     this.orbs.forBlock(name, x, y, z, (n) => Math.trunc(this.ench.modify(tool, 'block_experience', n, { tool }, this.erand)));
     // InfestedBlock.spawnAfterBreak
-    g.mobs.infestedBroken(x, y, z, state);
+    g.mobs.infestedBroken(x, y, z, state, tool);
   }
   /** ItemStack.hurtAndBreak for the held item */
   damageHeld(amount: number, becomes?: string) { this.damageSlot(this.inv.heldSlot, amount, becomes); }

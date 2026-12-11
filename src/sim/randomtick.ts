@@ -70,10 +70,18 @@ export class RandomTicks {
       }
     }
     if (!this.env.raining()) return;
-    // Biome.shouldSnow(level, top), snow accumulation height 1
-    if (this.env.hasPrecipitation(x, top, z) && this.env.coldEnoughToSnow(x, top, z) && top >= -64 && top < 320 && this.blockLight(x, top, z) < 10) {
+    // Biome.shouldSnow(level, top): a new layer of snow, or one more on the snow there up to the game rule
+    // max_snow_accumulation_height (eight at most)
+    const maxH = sim.snowHeight();
+    if (maxH > 0 && this.env.hasPrecipitation(x, top, z) && this.env.coldEnoughToSnow(x, top, z) && top >= -64 && top < 320 && this.blockLight(x, top, z) < 10) {
       const s = sim.get(x, top, z), snow = b.id('snow');
-      if ((info.flags[s] & F.AIR || b.name(s) === 'snow') && sim.rules.canSurvive(snow, x, top, z, sim)) { if (b.name(s) !== 'snow') sim.setBlock(x, top, z, snow, 3); }
+      if ((info.flags[s] & F.AIR || b.name(s) === 'snow') && sim.rules.canSurvive(snow, x, top, z, sim)) {
+        if (b.name(s) !== 'snow') sim.setBlock(x, top, z, snow, 3);
+        else {
+          const layers = +(b.get(s, 'layers') ?? 1);
+          if (layers < Math.min(maxH, 8)) { const ns = b.with(s, 'layers', String(layers + 1)); sim.pushEntitiesUp?.(x, top, z, s, ns); sim.setBlock(x, top, z, ns, 3); }
+        }
+      }
     }
     // Block.handlePrecipitation for the block under the rain or snow: cauldrons fill (CauldronBlock, LayeredCauldronBlock)
     if (!this.env.hasPrecipitation(x, by, z)) return;
@@ -187,7 +195,8 @@ export class RandomTicks {
     const attach = (x: number, y: number, z: number, dir: number) => rules.multifaceAttach(get(x, y, z), dir);
     const vineDef = b.has('vine') ? b.id('vine') : 0;
     const vine: Fn = (s, x, y, z) => {
-      if (r.nextIntB(4) !== 0) return;
+      // (the game rule spread_vines, before any roll)
+      if (!sim.spreadVines() || r.nextIntB(4) !== 0) return;
       const d = r.nextIntB(6), block = b.stateBlock[s], has = (st: number, dir: number) => b.get(st, NAMES[dir]) === 'true';
       if (d >= 2 && !has(s, d)) {
         if (!fewNearby(block, x, y, z)) return;

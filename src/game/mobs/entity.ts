@@ -5,6 +5,7 @@ import { StateInfo, F } from '../../shared/stateinfo';
 import { sinT, cosT } from '../../gen/num';
 import type { FluidInfo } from '../entities';
 import type { ItemStack } from '../items';
+import type { Rules } from '../gamerules';
 import type { ItemData } from '../../shared/itemdata';
 import { attributeValue } from '../../shared/itemdata';
 import { BYPASSES_ARMOR, NO_KNOCKBACK, IS_FIRE, afterArmor } from '../combat';
@@ -104,6 +105,10 @@ export interface MobWorld extends PathLevel {
   thundering(): boolean;
   /** the game rule mob_griefing */
   mobGriefing(): boolean;
+  /** the value of a game rule */
+  rule<K extends keyof Rules>(k: K): Rules[K];
+  /** the player can be pushed (alive, not a spectator, not on a ladder), and whether it rides something */
+  playerPushable?(): boolean; playerRiding?(): boolean;
   /** whether a damage type is in a damage type tag (the armour stand's harms) */
   damageIs?(type: string, tag: string): boolean;
   /** ServerLevel.isSpawningMonsters: the game rules spawn_mobs and spawn_monsters */
@@ -1150,6 +1155,10 @@ export class Mob implements PathMob, Target {
   }
   /** the damage of the last 40 ticks (LivingEntity.getLastDamageSource) */
   recentDamage(): string | null { if (this.world.gameTime() - this.lastDamageStamp > 40) this.lastDamageType = null; return this.lastDamageType; }
+  /** NeutralMob.playerDied: a neutral mob near the player when they died forgives them (game rule forgive_dead_players) */
+  playerDied() {}
+  /** LivingEntity.shouldDropLoot: the game rule mob_drops (what it wears and carries as equipment drops regardless) */
+  protected dropsLoot(): boolean { return !!this.world.rule('mobDrops'); }
   /** LivingEntity.die: loot and experience (babies drop nothing) */
   protected die() {
     const w = this.world;
@@ -1158,11 +1167,13 @@ export class Mob implements PathMob, Target {
     // LivingEntity.die: GameEvent.ENTITY_DIE before the loot (the sculk catalyst near takes the experience)
     w.gameEvent?.('entity_die', this.x, this.y, this.z, this);
     if ((this.killer as Mob | null)?.def?.type === 'wither') w.witherRose?.(this.x, this.y, this.z);
-    // baby animals leave nothing behind, monsters always do (Monster.shouldDropLoot / shouldDropExperience)
+    // baby animals leave nothing behind, monsters always do (Monster.shouldDropLoot / shouldDropExperience); without the game
+    // rule mob_drops no loot and no experience (shouldDropLoot, dropExperience)
+    const loot = this.dropsLoot();
     if (!this.baby || this.def.monster) {
-      for (const s of w.loot('entities/' + this.def.type, this)) w.spawnItem(this.x, this.y, this.z, s);
+      if (loot) for (const s of w.loot('entities/' + this.def.type, this)) w.spawnItem(this.x, this.y, this.z, s);
       // a guaranteed drop in the other hand (the drowned's nautilus shell)
-      if (this.data.offhand) { w.spawnItem(this.x, this.y, this.z, (this.data.offStack as ItemStack | undefined) ?? { id: this.data.offhand, count: 1 }); this.data.offhand = undefined; this.data.offStack = undefined; }
+      if (loot && this.data.offhand) { w.spawnItem(this.x, this.y, this.z, (this.data.offStack as ItemStack | undefined) ?? { id: this.data.offhand, count: 1 }); this.data.offhand = undefined; this.data.offStack = undefined; }
       // Fox.dropAllDeathLoot: whatever is in a fox's mouth always drops
       if (this.def.type === 'fox' && this.hand) { w.spawnItem(this.x, this.y, this.z, { id: this.hand, count: 1 }); this.hand = null; }
       // Mob.dropCustomDeathLoot: what it carried drops 8.5 % of the time when a player is behind the kill, worn down by a random
@@ -1176,14 +1187,14 @@ export class Mob implements PathMob, Target {
         if (!kept) { const max = w.itemData.get(st.id, 'max_damage') ?? 0; if (max > 0) { const d = max - this.rnd.int(1 + this.rnd.int(Math.max(max - 3, 1))); if (d > 0) out.damage = d; else delete out.damage; } }
         w.spawnItem(this.x, this.y, this.z, out); return true;
       };
-      if (this.hand && !this.data.noHandDrop) {
+      if (loot && this.hand && !this.data.noHandDrop) {
         const st = this.gearAt(4)!; if (this.hand === 'potion' && this.data.potion) st.potion = this.data.potion as string;
         if (dropGear(4, st)) { this.hand = null; this.data.handStack = undefined; this.data.handEnch = undefined; }
       }
       const ar = this.data.armor as (ItemStack | null)[] | undefined;
-      if (ar) for (let i = 3; i >= 0; i--) if (dropGear(i, ar[i])) ar[i] = null;
+      if (loot && ar) for (let i = 3; i >= 0; i--) if (dropGear(i, ar[i])) ar[i] = null;
       // Mob.getBaseExperienceReward: a little more for every piece of equipment it keeps; Zombie: two and a half times as much for a baby
-      if (this.killedByPlayer && !this.data.xpConsumed) w.giveXp(this.experienceReward(), this.x, this.y, this.z);
+      if (loot && this.killedByPlayer && !this.data.xpConsumed) w.giveXp(this.experienceReward(), this.x, this.y, this.z);
     }
   }
   /** Mob.getBaseExperienceReward: a little more for every piece of equipment it keeps; Zombie: two and a half times as much for a baby */
@@ -1423,6 +1434,7 @@ export class Mob implements PathMob, Target {
   /** LivingEntity.pushEntities / Entity.push: overlapping mobs drift apart, and push against the player */
   protected pushEntities() {
     const b = this.box(), w = this.world;
+    this.cramming(b);
     for (const o of w.mobs) {
       if (o === this || o.removed || o.id < this.id) continue;
       const ob = o.box();
@@ -1434,6 +1446,20 @@ export class Mob implements PathMob, Target {
       // Entity.push: a mob something rides is not pushed, nor one that is not pushable
       if (!this.isVehicle && this.pushable()) { this.vx -= xa; this.vz -= za; } if (!o.isVehicle && o.pushable()) { o.vx += xa; o.vz += za; }
     }
+  }
+  /**
+   * LivingEntity.pushEntities: squeezed among more pushable things than the game rule max_entity_cramming allows (those that
+   * ride something not counted), one tick in four it takes six points of cramming damage
+   */
+  protected cramming(b: number[]) {
+    const w = this.world, max = w.rule('maxEntityCramming') as number;
+    if (max <= 0 || !this.alive) return;
+    let all = 0, free = 0;
+    const touch = (q: number[]) => b[0] < q[3] && b[3] > q[0] && b[1] < q[4] && b[4] > q[1] && b[2] < q[5] && b[5] > q[2];
+    for (const o of w.mobs) if (o !== this && !o.removed && o.alive && o.pushable() && touch(o.box())) { all++; if (!o.vehicle) free++; }
+    const p = w.player;
+    if (p && w.playerPushable?.() && touch([p.x - p.width / 2, p.y, p.z - p.width / 2, p.x + p.width / 2, p.y + p.height, p.z + p.width / 2])) { all++; if (!w.playerRiding?.()) free++; }
+    if (all > max - 1 && this.rnd.int(4) === 0 && free > max - 1) this.hurt('cramming', 6);
   }
   /** readAdditionalSaveData for the saved data of a structure's template (what a kind understands of it) */
   readNbt(_nbt: any) {}

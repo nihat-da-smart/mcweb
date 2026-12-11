@@ -31,7 +31,7 @@ export interface Store {
   /** arrows whose box touches the given box (wooden buttons) */
   arrowCount?(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): number;
 }
-/** events for the engine: 1501 lava fizz, 2001 block destroyed (data = old state), 2010 falling block landed, 2011 falling block broke and drops its item, 2012 falling block broke to nothing */
+/** events for the engine: 1501 lava fizz, 2001 block destroyed (data = old state), 2010 falling block landed, 2011 falling block broke and drops its item, 2012 falling block broke to nothing, 2013 falling block fell too long and drops its item */
 export type SimEvent = (type: number, x: number, y: number, z: number, data: number) => void;
 
 const DOWN = 0, UP = 1;
@@ -303,6 +303,12 @@ export class Sim {
   private AIR = 0; private VOID_AIR: number; private WATER_BLOCK: number; private LAVA_BLOCK: number; private bubble: number;
   private dragDown: Uint8Array; private pushUp: Uint8Array;
   stats = { blockTicks: 0, fluidTicks: 0, sets: 0 };
+  /** FlowingFluid.canConvertToSource: the game rules water_source_conversion and lava_source_conversion */
+  convertsToSource: (kind: number) => boolean = (kind) => CONVERTS[kind];
+  /** VineBlock.randomTick: the game rule spread_vines */
+  spreadVines: () => boolean = () => true;
+  /** ServerLevel.tickPrecipitation: the game rule max_snow_accumulation_height */
+  snowHeight: () => number = () => 1;
 
   constructor(public blocks: Blocks, public info: StateInfo, public rules: Rules, public shapes: ShapeUpdater, public store: Store, public random: RandomSource) {
     const b = blocks, n = info.count;
@@ -526,7 +532,8 @@ export class Sim {
     const px = Math.floor(e.x), py = Math.floor(e.y), pz = Math.floor(e.z);
     const concrete = this.info.isA(b.name(e.state), 'ConcretePowderBlock'), stuck = concrete && (this.fluid(px, py, pz) & 3) === WATER;
     if (!e.onGround && !stuck) {
-      if ((e.time > 100 && (py <= MIN_Y || py > TOP_Y - 1)) || e.time > 600) e.dead = true;
+      // (one that falls for too long, or out of the world, drops its item: event 2013)
+      if ((e.time > 100 && (py <= MIN_Y || py > TOP_Y - 1)) || e.time > 600) { e.dead = true; this.event(2013, px, py, pz, e.state); }
     } else {
       const cur = this.get(px, py, pz);
       e.vx *= 0.7; e.vy *= -0.5; e.vz *= 0.7;
@@ -750,7 +757,7 @@ export class Sim {
       const rs = this.get(x + DX[d], y, z + DZ[d]), rf = this.fl[rs];
       if ((rf & 3) === kind && this.canPassThroughWall(d, state, rs)) { if (rf & 4) sources++; highest = Math.max(highest, rf >> 4); }
     }
-    if (sources >= 2 && CONVERTS[kind]) {
+    if (sources >= 2 && this.convertsToSource(kind)) {
       const bs = this.get(x, y - 1, z), bf = this.fl[bs];
       if ((this.info.flags[bs] & F.SOLID) !== 0 || ((bf & 3) === kind && (bf & 4) !== 0)) return source(kind);
     }

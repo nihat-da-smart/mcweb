@@ -119,6 +119,7 @@ export class Wolf extends Mob {
     if (t) { d.angerAt = t.isPlayer ? 'player' : 'mob'; d.angerEnd = this.world.gameTime() + (20 + this.rnd.int(20)) * 20; }
     if (d.angerAt && !this.angry && (!t || !t.isPlayer)) this.calmDown();
   }
+  playerDied() { if (this.data.angerAt === 'player') this.calmDown(); }
   private calmDown() { const d = this.data; d.angerAt = undefined; d.angerEnd = -1; this.target = null; this.lastHurtByMob = null; }
   /** Wolf.isAngryAt: the player that made it angry */
   angryAtPlayer(): boolean { return this.angry && this.data.angerAt === 'player'; }

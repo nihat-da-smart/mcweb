@@ -172,6 +172,8 @@ export class Portals {
     const g = this.game, pl = g.player, here = g.dim;
     if (this.leaving || g.changingDim || (here !== OVERWORLD && here !== NETHER && here !== END)) return;
     const to = here === NETHER ? OVERWORLD : NETHER;
+    // Entity.teleportToPortalDestination: into the Nether only with the game rule allow_entering_nether_using_portals
+    if (to === NETHER && !g.rules.allowEnteringNetherUsingPortals) return;
     const scale = (g.dimType(here).coordinate_scale ?? 1) / (g.dimType(to).coordinate_scale ?? 1), lim = 29999984;
     const approx: [number, number, number] = [Math.floor(Math.min(Math.max(pl.x * scale, -lim), lim - 1e-5)), Math.floor(pl.y), Math.floor(Math.min(Math.max(pl.z * scale, -lim), lim - 1e-5))];
     // where the player stands in the portal it leaves, in its own frame (Entity.getRelativePortalPosition)

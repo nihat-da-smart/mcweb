@@ -52,6 +52,7 @@ import { AdvancementsScreen, AdvancementToast } from '../ui/advancements';
 import { RecipeBook } from '../game/recipebook';
 import { RecipeToast } from '../ui/recipebook';
 import { LoadingOverlay } from '../ui/loading';
+import { defaultRules } from '../game/gamerules';
 import { Narrator } from './narrator';
 import { Tutorial } from '../ui/tutorial';
 import { TitleScreen, PauseScreen, LoadingScreen, DeathScreen, WinScreen } from '../ui/screens';
@@ -433,7 +434,7 @@ export class Game {
     await this.closeWorld();
     const seed = parseSeed(save.seed);
     this.spawned = false; this.ready = false; this.hit = null; this.worldSpawn = null;
-    this.rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false, advanceWeather: true, spawnPhantoms: true, spawnWanderingTraders: true, spawnerBlocksWork: true, raids: true, spawnPatrols: true, spawnWardens: true, showAdvancementMessages: true, limitedCrafting: false }; this.fireSpreadRadius = 128; this.randomTickSpeed = 3;
+    this.rules = defaultRules(); this.fireSpreadRadius = 128; this.randomTickSpeed = 3; this.netherPortalDelay = 80; this.netherPortalCreativeDelay = 0;
     const store = new Store(save.id); await store.open();
     const saved = await store.getMeta<any>('player');
     // PlayerAdvancements: kept across trips between the dimensions of a world, read again for another world
@@ -558,7 +559,7 @@ export class Game {
       if (saved.trader) this.mobs.traderData = { delay: saved.trader.delay ?? 24000, chance: saved.trader.chance ?? 25, tick: saved.trader.tick ?? 1200 };
       this.sleep.load(saved.sleep); this.seenCredits = !!saved.seenCredits;
       this.worldSpawn = saved.spawn ?? null; this.spawned = true;
-      if (saved.rules && typeof saved.rules === 'object') for (const k of Object.keys(this.rules) as (keyof Game['rules'])[]) if (typeof saved.rules[k] === 'boolean') this.rules[k] = saved.rules[k];
+      if (saved.rules && typeof saved.rules === 'object') { const r = this.rules as Record<string, unknown>; for (const k of Object.keys(r)) if (typeof saved.rules[k] === typeof r[k]) r[k] = saved.rules[k]; }
       if (typeof saved.tickSpeed === 'number') this.randomTickSpeed = saved.tickSpeed;
       if (typeof saved.fireRadius === 'number') this.fireSpreadRadius = saved.fireRadius;
       if (typeof saved.portalDelay === 'number') this.netherPortalDelay = saved.portalDelay;
@@ -597,6 +598,8 @@ export class Game {
     // PlayerList.remove: the leave_game statistic, then the save
     if (this.save_ && this.spawned) this.survival.stats.custom('leave_game');
     this.saveNow(); this.mode = 'title'; this.controls.releaseMouse(); this.options.keys.releaseAll();
+    // Hud.onDisconnected: the chat and its history are cleared, the toasts too
+    this.chatHud.clear(true); this.toasts.clear();
     this.ui.open(new TitleScreen(this));
   }
   saveNow() {
@@ -629,6 +632,37 @@ export class Game {
     }
     return null;
   }
+  /** PlayerSpawnFinder.noCollisionNoLiquid: a player's box standing at the bottom middle of the block is free and dry */
+  private playerFits(x: number, y: number, z: number): boolean {
+    const w = this.world, b: [number, number, number, number, number, number] = [x + 0.2, y, z + 0.2, x + 0.8, y + 1.8, z + 0.8];
+    if (!noCollision(w, this.blocks, this.info, b)) return false;
+    for (let by = y; by < y + 2; by++) for (let bx = x; bx <= x; bx++) for (let bz = z; bz <= z; bz++) if (this.info.fluid[w.getState(bx, by, bz)] & 3) return false;
+    return true;
+  }
+  /** PlayerSpawnFinder.fixupSpawnHeight: up out of anything solid, then down onto the ground */
+  private fixupSpawnHeight(x: number, y: number, z: number): [number, number, number] {
+    while (!this.playerFits(x, y, z) && y < MIN_Y + HEIGHT - 1) y++;
+    y--;
+    while (this.playerFits(x, y, z) && y > MIN_Y) y--;
+    return [x, y + 1, z];
+  }
+  /**
+   * PlayerSpawnFinder.findSpawn: a player without a bed comes back to a free, dry column within the game rule respawn_radius
+   * of the world spawn (tried in a scrambled order: a random start, stepping by a number prime to the count), or else onto
+   * the spawn itself; in a world of adventure mode always the spawn. (Columns whose chunks are not loaded are passed over.)
+   */
+  playerSpawnPos(s: [number, number, number]): [number, number, number] {
+    if ((this.save_?.defaultMode ?? this.save_?.mode) === 'adventure' || !this.world) return this.world ? this.fixupSpawnHeight(s[0], s[1], s[2]) : s;
+    const radius = Math.max(0, this.rules.respawnRadius), side = radius * 2 + 1, count = Math.min(1024, side * side);
+    const coprime = count <= 16 ? count - 1 : 17, offset = Math.floor(Math.random() * count);
+    for (let i = 0; i < count; i++) {
+      const v = (offset + coprime * i) % count, x = s[0] + (v % side) - radius, z = s[2] + Math.floor(v / side) - radius;
+      if (!this.world.isLoaded(x, z)) continue;
+      const p = this.respawnPos(x, z);
+      if (p && this.playerFits(p[0], p[1], p[2])) return p;
+    }
+    return this.world.isLoaded(s[0], s[2]) ? this.fixupSpawnHeight(s[0], s[1], s[2]) : s;
+  }
   /** MinecraftServer.setInitialSpawn: noise spawn finder, then a spiral over 11x11 chunks for the first valid column */
   private async findWorldSpawn() {
     const w = this.world, p = this.player;
@@ -647,7 +681,9 @@ export class Game {
     }
     if (!found) found = [scx * 16 + 8, w.topY(scx * 16 + 8, scz * 16 + 8) + 1, scz * 16 + 8];
     this.worldSpawn = found;
-    p.setPos(found[0] + 0.5, found[1], found[2] + 0.5);
+    // (PrepareSpawnTask: the new player is placed by PlayerSpawnFinder too)
+    const at = this.playerSpawnPos(found);
+    p.setPos(at[0] + 0.5, at[1], at[2] + 0.5);
     this.spawned = true;
   }
 
@@ -842,6 +878,8 @@ export class Game {
     // portals: their frames end at the bottom of the dimension, and fire lights them only in the overworld and the Nether
     shapes.minY = world.minY;
     // the dimension's lava (the Nether's is fast)
+    sim.convertsToSource = (kind) => (kind === 1 ? this.rules.waterSourceConversion : kind === 2 ? this.rules.lavaSourceConversion : false);
+    sim.spreadVines = () => this.rules.spreadVines; sim.snowHeight = () => this.rules.maxSnowAccumulationHeight;
     sim.fastLava = !!this.dimAttr('gameplay/fast_lava'); shapes.lavaDelay = sim.fluidDelay(2); sim.waterEvaporates = !!this.dimAttr('gameplay/water_evaporates');
     sim.fire.emptyPortal = (x, y, z, axis) => (this.dim === OVERWORLD || this.dim === NETHER ? shapes.portals.findEmpty(sim, world.minY, x, y, z, axis) : null);
     const b = this.blocks, sb = b.stateBlock, brown = b.block('brown_mushroom'), red = b.block('red_mushroom');
@@ -1349,7 +1387,15 @@ export class Game {
     if (!m.valid(this.world.getState(m.x, m.y, m.z)) || dx * dx + dy * dy + dz * dz >= r * r) { this.menuAt = null; this.ui.close(); }
   }
   /** the player died: the death screen takes over */
-  onDeath() { this.ui.open(new DeathScreen(this)); }
+  /**
+   * ClientPacketListener.handlePlayerCombatKill: the death screen, or with the game rule immediate_respawn straight back to
+   * life (an open container closes then, as the respawn closes it)
+   */
+  onDeath() {
+    if (!this.rules.immediateRespawn) { this.ui.open(new DeathScreen(this, this.survival.deathMessage)); return; }
+    this.survival.respawn();
+    if ((this.ui.screen as { menu?: unknown } | null)?.menu) this.ui.close();
+  }
   /** block reach: 4.5 blocks, 5 in creative (the block_interaction_range attribute) */
   get reach(): number { return this.survival.creative ? 5.0 : 4.5; }
   /** remove a block the way a creative player does; neighbours react through the block update engine */
@@ -2127,6 +2173,11 @@ export class Game {
     this.acc += dt; let n = 0;
     while (this.acc >= 0.05 && n++ < 10) {
       this.acc -= 0.05; this.uiTicks++; this.ui.tick(); this.chatHud.tick();
+      // Gui.tick: a dead player with no screen open gets the death screen (without the cause: a world loaded with the player
+      // dead), or with the game rule immediate_respawn is back at once
+      if (this.ready && this.mode === 'play' && !this.ui.screen && this.survival.dead) {
+        if (this.rules.immediateRespawn) this.survival.respawn(); else this.ui.open(new DeathScreen(this, null));
+      }
       // Minecraft.tick: the tutorial learns what is looked at, every tick
       if (this.ready && this.hit && this.mode === 'play') this.tutorial.onLookAt(this.hit.state);
       // Screen.getBackgroundMusic (the credits) before the music of the place
@@ -2520,7 +2571,8 @@ export class Game {
   setGameMode(mode: GameMode, quiet = false) {
     const sv = this.survival; if (sv.mode === mode) return;
     sv.setMode(mode); this.cursor.stack = null; if (this.save_) { this.save_.mode = mode; this.saves.persist(); }
-    if (!quiet) this.chat(this.uiAssets.tr('commands.gamemode.success.self', this.uiAssets.tr('gameMode.' + mode)));
+    // (sendSuccess: the game rule send_command_feedback keeps it out of the chat)
+    if (!quiet && this.rules.sendCommandFeedback) this.chat(this.uiAssets.tr('commands.gamemode.success.self', this.uiAssets.tr('gameMode.' + mode)));
   }
   /** a teleport by command */
   /**
@@ -2569,7 +2621,7 @@ export class Game {
     const p = this.player; p.setPos(x, y, z); p.yaw = yaw; p.pitch = Math.max(-90, Math.min(90, pitch)); p.fallDistance = 0;
   }
   /** the game rules the port knows, saved with the world */
-  rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false, advanceWeather: true, spawnPhantoms: true, spawnWanderingTraders: true, spawnerBlocksWork: true, raids: true, spawnPatrols: true, spawnWardens: true, showAdvancementMessages: true, limitedCrafting: false };
+  rules = defaultRules();
   /** the game rule fire_spread_radius_around_player (-1: fire spreads everywhere) */
   fireSpreadRadius = 128;
   /** the game rules players_nether_portal_default_delay and players_nether_portal_creative_delay (ticks in a portal before the trip) */

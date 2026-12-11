@@ -17,6 +17,7 @@ export class PolarBear extends Mob {
   get height(): number { return super.height * (1 + this.stand / 6); }
   standScale(partial: number): number { return (this.standO + (this.stand - this.standO) * partial) / 6; }
   playWarning() { if (this.warningTicks <= 0) { this.playSound('entity.polar_bear.warning'); this.warningTicks = 40; } }
+  playerDied() { const d = this.data; if (d.angerAt === 'player') { d.angerAt = undefined; d.angerEnd = -1; this.target = null; this.lastHurtByMob = null; } }
   tick() {
     super.tick();
     this.standO = this.stand; this.stand = Math.min(Math.max(this.stand + (this.standing ? 1 : -1), 0), 6);

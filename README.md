@@ -101,6 +101,20 @@ Commands work in worlds with "Allow Commands" (on by default for creative worlds
 `DisabledSlots` and `Pose`. Summoned without data a mob gets its usual gear and faces south; with data it is only what
 the data says
 
+All 58 game rules of a world (the experimental minecart speed one aside) are there, with `/gamerule` (the id with or
+without `minecraft:`, the game's bounds and error messages) and with Game Menu > World Options > Edit Game Rules...: the
+rules by category, a switch or a number box each, a search box, the id, description and default of the rule under the
+pointer, and a question before changes are thrown away. Besides the rules the port had before, the game follows block_drops
+and entity_drops and mob_drops (item frames, paintings, boats and carts, leads, falling blocks, loot and experience),
+the explosion drop decays of blocks and mobs, immediate_respawn, show_death_messages (the death message goes to the chat
+too, as in the game), send_command_feedback, reduced_debug_info, freeze_damage, water_source_conversion and
+lava_source_conversion, spread_vines, max_entity_cramming (mobs and the player squeezed into one spot take cramming
+damage), max_snow_accumulation_height, players_sleeping_percentage, respawn_radius (a player without a bed comes back on
+a free spot near the world spawn, a new player starts on one), ender_pearls_vanish_on_death, projectiles_can_break_blocks,
+allow_entering_nether_using_portals, forgive_dead_players, global_sound_events, pvp (your own arrows, fireworks and TNT)
+and max_block_modifications (`/fill`). The rules for command blocks, functions, the server's movement checks, the
+locator bar, universal anger, admin command logs and spectators generating chunks are kept but change nothing here.
+
 ### What a browser does differently
 
 - The game captures the mouse with the browser's pointer lock, and Esc always releases it. That is the
@@ -448,7 +462,8 @@ Ported from the game code and data, checked with small test worlds and by eye:
 - GUI: the Mojang Studios loading screen with its progress bar (fading into the title screen), title, world list,
   world creation, loading, game menu, options with the controls, mouse settings and
   key binds screens, inventory, crafting table, chest, furnace, creative inventory (item tabs, search,
-  saved hotbars, survival inventory with the bin), game mode switcher, death screen, hotbar with off hand
+  saved hotbars, survival inventory with the bin), game mode switcher, death screen (the score is the experience
+  gained since the last respawn; Title Screen asks first, and a player who leaves dead finds the death screen again), hotbar with off hand
   slot, hearts, hunger, air and experience bars, messages above the hotbar, chat, F3
 - toasts at the top of the screen as in the game (sliding in and out with their sounds, five slots, the rest waiting),
   and the tutorial of a new player: after a while the hints to move and look around, then in survival to find a tree,
