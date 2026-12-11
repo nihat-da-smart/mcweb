@@ -725,6 +725,11 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   what strikes them then), and charge a beam for four seconds before it strikes, with the rising hum. Three elder
   guardians guard each monument, keep near their post and every minute curse the players within 50 blocks with Mining
   Fatigue III (the ghost before the eyes, and the sound)
+- woodland mansions in dark forests and pale gardens, as the game builds them: the grid of corridors and rooms laid out
+  at random from the entrance, three floors of rooms (with the secret rooms and the stairs up), outer walls, roofs,
+  carpets and inner doors from the game's mansion templates, cobblestone under it down to the ground; the evokers and
+  vindicators in their rooms, allays in their cell, the mansion's loot chest. Checked piece for piece and block for
+  block against the real server. Cartographers' woodland explorer maps now lead to one
 - `/locate structure <structure or #tag>` finds the nearest one, as the game searches
 - bees: nests on trees (with two or three bees inside) where the game puts them, and on trees grown from saplings near
   flowers; beehives to craft. Bees fly out to the flowers near their hive, gather nectar for twenty seconds or more,
@@ -845,7 +850,6 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 
 ## Not there yet
 
-- woodland mansions
 - command block and spawner minecarts, the experimental minecart
   movement. Boats cannot be tied to a lead
 - command suggestions while typing, the menu of a spectator, advancements, statistics, closed captions, the other

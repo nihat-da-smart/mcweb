@@ -10,6 +10,7 @@ import { BB, tx, tz, type Elem, type Piece, type Template, type TInfo } from './
 import type { Start, StructureSystem } from './starts';
 import { StructurePiece, type PieceCtx } from './piece';
 import { desertPyramidAfterPlace } from './scattered';
+import { mansionAfterPlace } from './mansion';
 
 /** a block as the processors pass it along */
 interface PInfo { x: number; y: number; z: number; s: number; nbt: any }
@@ -55,6 +56,7 @@ export class StructurePlacer {
       if (p instanceof StructurePiece) p.postProcess(ctx); else this.placeElem(p.elem, p, box, ref, random, out);
     }
     if (st.type === 'desert_pyramid') desertPyramidAfterPlace(ctx, st.pieces as StructurePiece[]);
+    if (st.type === 'woodland_mansion') mansionAfterPlace(ctx, st.box, st.pieces as StructurePiece[]);
   }
   /** StructurePoolElement.place */
   private placeElem(e: Elem, p: Piece, box: BB, ref: number[], random: RandomSource, out: GenOut): boolean {
