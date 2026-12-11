@@ -2,7 +2,8 @@
 import type { Game } from '../engine/game';
 import type { Gfx } from '../ui/gfx';
 import { FORMAT_COLORS } from '../ui/gfx';
-import { Commands } from './commands';
+import { perform, playerSource, commandTree } from './cmd/engine';
+import './cmd/commands/index';
 import { hoverAtX, withHover } from '../ui/hover';
 
 /** GuiMessageSource: what the client says itself, what the server says, what players say */
@@ -28,9 +29,9 @@ export class Chat {
   ticks = 0;
   /** true while the chat screen is open (ChatComponent.isChatFocused) */
   focused = false;
-  commands: Commands;
   constructor(private game: Game) {
-    this.commands = new Commands(game);
+    // the command tree, read once the game starts
+    void commandTree();
     // CommandHistory: the last commands survive a restart
     try { const h = JSON.parse(localStorage.getItem('mcweb.commandHistory') ?? '[]'); if (Array.isArray(h)) this.recent = h.filter((s) => typeof s === 'string').slice(-50); } catch { /* none */ }
   }
@@ -145,7 +146,7 @@ export class Chat {
     const msg = raw.trim().replace(/\s+/g, ' ').slice(0, 256);
     if (!msg) return;
     this.addRecent(msg);
-    if (msg.startsWith('/')) this.commands.run(msg.slice(1));
+    if (msg.startsWith('/')) perform(playerSource(this.game), msg.slice(1));
     else this.add(this.game.uiAssets.tr('chat.type.text', 'Player', msg), false, 'player');
   }
   /** ChatComponent.draft: an unsent line kept for the next time the chat opens (Save Unsent Chats) */

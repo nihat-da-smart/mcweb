@@ -92,9 +92,24 @@ Inside inventory screens the mouse and keys work as in the game: shift click mov
 or places one, dragging spreads a stack, double click collects, number keys and F swap with the hotbar and
 the off hand, Q throws, middle click clones in creative. In the creative inventory T jumps to the search.
 
-Commands work in worlds with "Allow Commands" (on by default for creative worlds): `/gamemode`, `/time`,
-`/give`, `/tp`, `/kill`, `/summon`, `/clear`, `/setblock`, `/fill`, `/gamerule`, `/xp`, `/spawnpoint`,
-`/setworldspawn`, `/seed`, `/locate structure`, `/say`, `/me`, `/help`. The up and down arrows walk through what you sent before.
+Commands work in worlds with "Allow Commands" (on by default for creative worlds): `/gamemode`, `/defaultgamemode`,
+`/difficulty`, `/time` (with the clocks of each dimension, `rate`, `pause` and `resume`), `/weather`, `/give`, `/clear`,
+`/effect`, `/enchant`, `/xp`, `/tp`, `/kill`, `/summon`, `/setblock`, `/fill`, `/gamerule`, `/spawnpoint`,
+`/setworldspawn`, `/recipe`, `/advancement`, `/locate structure`, `/scoreboard`, `/trigger`, `/execute`, `/tellraw`,
+`/title`, `/seed`, `/say`, `/me`, `/msg` (`/tell`, `/w`), `/list` and `/help`; without cheats the ones anyone may use.
+They run as the game runs them, from its own command tree: every command, `/execute` stage and redirect parsed the way
+Brigadier parses it, with the game's errors (the message, then the place in the command marked in red), the result each
+command gives back (for `execute store`) and the feedback for one target or many. `/execute` has `as`, `at`,
+`positioned` (a position, `as`, `over` a heightmap), `rotated`, `facing`, `align`, `anchored`, `in`, `summon`, `on`,
+`if`/`unless` (`block`, `blocks`, `entity`, `score`, `biome`, `loaded`, `dimension`), `store result`/`success score` and
+`run`, with the fork limit of the game rule max_command_forks. Selectors have every option (`name`, `distance`, `level`,
+`x`/`y`/`z`/`dx`/`dy`/`dz`, `x_rotation`, `y_rotation`, `limit`, `sort`, `gamemode`, `team`, `type` with tags,
+`tag`, `nbt`, `scores`, `advancements`) and run on every kind of entity. The scoreboard keeps objectives, scores
+(a player's under its name, a mob's under a uuid it keeps in its save) and display slots with the world; the sidebar
+shows the objective set for it with its 15 highest scores, number formats and display names, and a mob that dies takes
+its scores with it. Text components (`/tellraw`, `/title`, display names) have colours, styles, translations, scores,
+selectors, keybinds and hover text in the chat; `/title` shows the title and subtitle with their fade times and the
+action bar. The up and down arrows walk through what you sent before.
 While you type a command the chat does what the game's does, worked out from the game's own command tree (the setup
 copies it from your server jar): the arguments in their colours and what cannot be read in red, the usage of what may
 come next or the error at the cursor above the input, and the list of what fits (shown at once with the Command

@@ -4,6 +4,7 @@
 // dawn, when it strays more than 34 blocks or when a player is stuck inside it. A player's blow on its creaking makes it
 // call out (trails of orange and grey between them, a sound drawing nearer) and grow resin on the logs around it. Broken,
 // its creaking twitches and crumbles, and a natural heart gives experience. A comparator reads how near its creaking is.
+import { randomUuid } from './cmd/ents';
 import type { Game } from '../engine/game';
 import type { BlockEntity } from './blockentity';
 import type { HurtSource } from './mobs/entity';
@@ -63,7 +64,7 @@ export class CreakingHearts {
     return null;
   }
   private setGuard(e: BlockEntity, c: Creaking) {
-    c.data.uuid ??= Math.random().toString(36).slice(2) + Date.now().toString(36);
+    c.data.uuid ??= randomUuid();
     e.creaking = c.data.uuid as string; this.guards.set(e, c); this.g.world.markUnsaved(e.x, e.z);
   }
   private clear(e: BlockEntity) { delete e.creaking; this.guards.delete(e); this.g.world.markUnsaved(e.x, e.z); }

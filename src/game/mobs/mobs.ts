@@ -1,5 +1,6 @@
 // All mobs of the world: ticking, spawning at chunk generation (NaturalSpawner.spawnMobsForChunkGeneration), the player's
 // attacks and interactions, saving. Mobs in chunks that are not loaded stay in the list and simply wait.
+import { mobUuidIfAny, tagsOf } from '../cmd/ents';
 import { ArmorStand } from './armorstand';
 import { Trading } from '../trading';
 import type { Boat, BoatPeer } from '../boats';
@@ -484,6 +485,10 @@ export class Mobs {
     if (mob.data.persistent) n.data.persistent = true;
     // (ConversionType.SINGLE: the equipment and what may drop of it, whether it picks up loot, its name)
     for (const k of ['armor', 'gearDrop', 'handStack', 'handEnch', 'offhand', 'offStack', 'pickUpLoot', 'customName']) if (mob.data[k] !== undefined) n.data[k] = JSON.parse(JSON.stringify(mob.data[k]));
+    // (its tags, and its team: the new mob joins the team the old one leaves)
+    if (Array.isArray(mob.data.tags) || (mob as { cmdTags?: Set<string> }).cmdTags?.size) for (const t of tagsOf(mob)) tagsOf(n).add(t);
+    const was = mobUuidIfAny(mob), team = was ? this.game.scoreboard.teamOfHolder(was) : undefined;
+    if (team) { this.game.scoreboard.join(this.game.cmdEntities.mob(n).uuid, team.name); this.game.scoreboard.leave(was!); }
     mob.removed = true; this.list.push(n);
     if (sound) this.world.sound(sound, mob.x, mob.y, mob.z, 2, (Math.random() - Math.random()) * 0.2 + 1);
     return n;
@@ -1026,6 +1031,14 @@ export class Mobs {
     // AbstractSkeleton.rideTick: the body turns with the mount it steers
     if (r.def.bodyFollowsMount && r.controlledVehicle === v) r.yBodyRot = v.yBodyRot;
   }
+  /** Level.getHeight with a heightmap (by its name): one above the highest block it counts */
+  heightAt(type: string, x: number, z: number): number {
+    const w = this.game.world, info = this.game.info, b = this.game.blocks;
+    if (type === 'motion_blocking_no_leaves') return this.heightNoLeaves(x, z);
+    if (type === 'motion_blocking') return this.heightMotionBlocking(x, z);
+    if (type === 'ocean_floor') { for (let y = w.topY(x, z); y >= w.minY; y--) { const s = w.getState(x, y, z); if (this.noLeaves[s] || (s !== 0 && info.isA(b.name(s), 'LeavesBlock'))) return y + 1; } return w.minY; }
+    return Math.max(w.topY(x, z) + 1, w.minY);
+  }
   /** Heightmap MOTION_BLOCKING_NO_LEAVES for those outside (patrols) */
   heightNoLeavesAt(x: number, z: number): number { return this.heightNoLeaves(x, z); }
   private heightNoLeaves(x: number, z: number): number {
@@ -1192,7 +1205,14 @@ export class Mobs {
         }
       }
     }
-    if (removed) { for (const m of this.list) if (m.removed) { g.projectiles.forget(m); m.silence(); } this.list = this.list.filter((m) => !m.removed); }
+    if (removed) {
+      for (const m of this.list) if (m.removed) {
+        g.projectiles.forget(m); m.silence();
+        // ServerLevel.EntityCallbacks.onDestroyed: Scoreboard.entityRemoved
+        const id = mobUuidIfAny(m); if (id) g.scoreboard.entityRemoved(id);
+      }
+      this.list = this.list.filter((m) => !m.removed);
+    }
     this.knotTick();
     // EvokerFangs.tick: the bite, then gone
     if (this.fangs.length) { for (const fa of this.fangs) fa.tick((x, y, z) => g.sounds.play('entity.evoker_fangs.attack', 1, Math.random() * 0.2 + 0.85, [x, y, z])); this.fangs = this.fangs.filter((fa) => !fa.dead); }

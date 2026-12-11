@@ -1,4 +1,7 @@
 // Game bootstrap and main loop: assets, world lifecycle, player, input, interaction, rendering.
+import { Scoreboard } from '../game/scoreboard';
+import { Entities as CmdEntities } from '../game/cmd/ents';
+import { entityNbt, nbtMatches } from '../game/cmd/nbt';
 import { SpectatorGui } from '../ui/spectator';
 import { potionColor, potionEffects, POTIONS } from '../game/effects';
 import { Blocks } from '../shared/blocks';
@@ -178,8 +181,18 @@ export const CREDITS_MUSIC: Music = { sound: 'minecraft:music.credits', min_dela
 export class Game {
   blocks!: Blocks; info!: StateInfo; assets!: AssetsJson; worldgen: any; models!: StateModels;
   renderer!: Renderer; ui!: UiManager; uiAssets!: UiAssets; icons!: Icons; hud!: Hud; guiEntity: GuiEntity | null = null;
+  /** the overworld clock's fraction of a tick and rate (its ticks are dayTime, its pause the rule clockPaused), and the End's clock */
+  dayPartial = 0; dayRate = 1; endClock = { total: 0, partial: 0, rate: 1, paused: false };
   /** Hud.spectatorGui: the spectator's menu */
   spectatorGui = new SpectatorGui(this);
+  /** the world's scoreboard (objectives, scores, teams), and the world it was read for */
+  scoreboard = new Scoreboard(); private scoreboardId: string | null = null;
+  /** the entities as commands see them */
+  cmdEntities = new CmdEntities(this);
+  /** EntityType.is(tag): whether a type is in an entity type tag (namespaced) */
+  entityTypeInTag(type: string, tag: string): boolean { return !!this.survival.gameData.entityTags?.[tag.replace(/^minecraft:/, '')]?.includes(type); }
+  /** the nbt option of a selector: what the entity's data would hold, compared the way NbtUtils.compareNbt does */
+  cmdNbtMatches(e: import('../game/cmd/ents').Ent, want: Record<string, unknown>): boolean { return nbtMatches(want, entityNbt(this, e), true); }
   options = new Options(); saves = new Saves(); sounds = new Sounds(); private spin = 0;
   /** LoadingOverlay: up while the game loads and while it fades away; screens take no input under it */
   loading: LoadingOverlay | null = null;
@@ -277,6 +290,17 @@ export class Game {
   overlayAnimated = false;
   overlayMessage(text: string, animate = false, color = 0xffffff) { this.overlayText = text; this.overlayTime = 60; this.overlayAnimated = animate; this.overlayColor = color; }
   overlayColor = 0xffffff;
+  /** Gui.title and subtitle: the big text in the middle of the screen, how long it has left and its fade in, stay and fade out */
+  title: string | null = null; subtitle: string | null = null; titleTime = 0; titleFadeIn = 10; titleStay = 70; titleFadeOut = 20;
+  setTitle(t: string) { this.title = t; this.titleTime = this.titleFadeIn + this.titleStay + this.titleFadeOut; }
+  setSubtitle(t: string) { this.subtitle = t; }
+  /** Gui.setTimes: a negative time keeps what it was; a shown title starts over with the new times */
+  setTitleTimes(fadeIn: number, stay: number, fadeOut: number) {
+    if (fadeIn >= 0) this.titleFadeIn = fadeIn; if (stay >= 0) this.titleStay = stay; if (fadeOut >= 0) this.titleFadeOut = fadeOut;
+    if (this.titleTime > 0) this.titleTime = this.titleFadeIn + this.titleStay + this.titleFadeOut;
+  }
+  /** Gui.clearTitles, and with `reset` resetTitleTimes */
+  clearTitles(reset: boolean) { this.title = null; this.subtitle = null; this.titleTime = 0; if (reset) { this.titleFadeIn = 10; this.titleStay = 70; this.titleFadeOut = 20; } }
   /**
    * Level events 1010 and 1011 (LevelEventHandler.playJukeboxSong and stopJukeboxSong): the jukebox at a position starts a
    * song, or falls silent when `song` is null.
@@ -461,6 +485,8 @@ export class Game {
     const saved = await store.getMeta<any>('player');
     // PlayerAdvancements: kept across trips between the dimensions of a world, read again for another world
     if (this.advancements.saveId !== save.id) await this.advancements.load(store, save.id);
+    // the scoreboard belongs to the world, whichever dimension the player is in
+    if (this.scoreboardId !== save.id) { this.scoreboard.load(await store.getMeta<unknown>('scoreboard')); this.scoreboardId = save.id; }
     // the dimension the player was in, or the one a portal is taking them to; its chunks are kept under their own keys
     const travel = this.travel; this.travel = null;
     const dim = travel?.dim ?? (typeof saved?.dim === 'string' && (saved.dim === OVERWORLD || this.worldgen.dims?.[saved.dim]) ? saved.dim : OVERWORLD);
@@ -568,7 +594,7 @@ export class Game {
     this.env = new Env({ ...this.worldgen, dimension: this.dimType(dim) }, world.biomeNames);
     this.survival.attach(); this.survival.mode = save.mode ?? 'creative';
     if (saved) {
-      this.player.setPos(saved.x, saved.y, saved.z); this.player.yaw = saved.yaw; this.player.pitch = saved.pitch; this.dayTime = saved.dayTime ?? 1000; this.player.flying = !!saved.flying;
+      this.player.setPos(saved.x, saved.y, saved.z); this.player.yaw = saved.yaw; this.player.pitch = saved.pitch; this.dayTime = saved.dayTime ?? 1000; this.dayPartial = saved.dayPartial ?? 0; this.dayRate = saved.dayRate ?? 1; this.endClock = { total: 0, partial: 0, rate: 1, paused: false, ...(saved.endClock ?? {}) }; this.player.flying = !!saved.flying;
       // saves from before the inventory existed only have a hotbar
       if (saved.survival) this.survival.load(saved.survival); else { this.survival.inv.load(saved.hotbar); this.slot = saved.slot ?? 0; this.survival.setMode(this.survival.mode); }
       // what lives in the dimension: its mobs, arrows and tnt, dropped items and orbs (older saves kept the overworld's with the player)
@@ -595,7 +621,7 @@ export class Game {
         if (save.hardcore && travel.died) { this.survival.setMode('spectator'); save.mode = 'spectator'; this.saves.persist(); this.rules.spectatorsGenerateChunks = false; }
       }
     } else {
-      this.dayTime = 1000; this.slot = 0; this.survival.setMode(this.survival.mode);
+      this.dayTime = 1000; this.dayPartial = 0; this.dayRate = 1; this.endClock = { total: 0, partial: 0, rate: 1, paused: false }; this.slot = 0; this.survival.setMode(this.survival.mode);
       // the game rules the creation screen set (WorldCreationUiState.getGameRules)
       if (save.initialRules) for (const [k, v] of Object.entries(save.initialRules)) if (RULE_BY_ID.has(k) && typeof v === typeof RULE_BY_ID.get(k)!.def) setRule(this, k, v);
       this.player.setPos(8.5, 200, 8.5); void this.findWorldSpawn(save.bonusChest === true);
@@ -626,7 +652,7 @@ export class Game {
     if (this.save_ && this.spawned) this.survival.stats.custom('leave_game');
     this.saveNow(); this.mode = 'title'; this.controls.releaseMouse(); this.options.keys.releaseAll();
     // Hud.onDisconnected: the chat and its history are cleared, the toasts too
-    this.chatHud.clear(true); this.toasts.clear();
+    this.chatHud.clear(true); this.toasts.clear(); this.clearTitles(true); this.overlayTime = 0;
     this.ui.open(new TitleScreen(this));
   }
   saveNow() {
@@ -636,7 +662,8 @@ export class Game {
     void this.store.setMeta('dim:' + this.dim, { raids: this.raids.save(), mobs: this.mobs.save(), boats: this.boats.save(), projectiles: this.projectiles.save(), items: this.survival.entities.save(), orbs: this.survival.orbs.save(), portals: this.portals.save(), fight: this.endFight.save(), frames: this.itemFrames.save(), paintings: this.paintings.save(), ominousItems: this.trials.save() });
     if (this.maps?.needsSave()) void this.store.setMeta('maps', this.maps.save());
     void this.store.setMeta('advancements', this.advancements.save());
-    void this.store.setMeta('player', { dim: this.dim, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, dayTime: this.dayTime, flying: p.flying, survival: this.survival.save(), spawn: this.worldSpawn, trader: this.mobs.traderData, sleep: this.sleep.save(), seenCredits: this.seenCredits || undefined, rules: this.rules, tickSpeed: this.randomTickSpeed, fireRadius: this.fireSpreadRadius, portalDelay: this.netherPortalDelay, portalCreativeDelay: this.netherPortalCreativeDelay, weather: this.weather.save() });
+    void this.store.setMeta('scoreboard', this.scoreboard.save());
+    void this.store.setMeta('player', { dim: this.dim, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, dayTime: this.dayTime, dayPartial: this.dayPartial || undefined, dayRate: this.dayRate !== 1 ? this.dayRate : undefined, endClock: this.endClock, flying: p.flying, survival: this.survival.save(), spawn: this.worldSpawn, trader: this.mobs.traderData, sleep: this.sleep.save(), seenCredits: this.seenCredits || undefined, rules: this.rules, tickSpeed: this.randomTickSpeed, fireRadius: this.fireSpreadRadius, portalDelay: this.netherPortalDelay, portalCreativeDelay: this.netherPortalCreativeDelay, weather: this.weather.save() });
     void this.world.flush(64);
   }
 
@@ -2070,7 +2097,12 @@ export class Game {
     return (this.survival.creative && bg.creative) || bg.default || null;
   }
   private tick() {
-    this.gameTime++; if (this.rules.advanceTime && !this.rules.clockPaused) this.dayTime++;
+    this.gameTime++;
+    // ServerClockManager.tick: each clock goes on at its rate (a fraction of a tick kept) unless paused; the overworld's is the time of day
+    if (this.rules.advanceTime) {
+      if (!this.rules.clockPaused) { this.dayPartial = Math.fround(this.dayPartial + this.dayRate); const f = Math.floor(this.dayPartial); this.dayPartial = Math.fround(this.dayPartial - f); this.dayTime += f; }
+      const e = this.endClock; if (!e.paused) { e.partial = Math.fround(e.partial + e.rate); const f = Math.floor(e.partial); e.partial = Math.fround(e.partial - f); e.total += f; }
+    }
     const p = this.player;
     // LocalPlayer.aiStep: the tutorial sees the movement keys; Minecraft.tick: then its step (a level, not paused)
     { const k = this.options.keys; this.tutorial.onInput(k.up.isDown || k.down.isDown || k.left.isDown || k.right.isDown || k.jump.isDown); }
@@ -2173,6 +2205,7 @@ export class Game {
     this.player.hungry = !this.survival.creative && this.survival.food <= 6;
     this.sleep.tick();
     if (this.overlayTime > 0) this.overlayTime--;
+    if (this.titleTime > 0 && --this.titleTime <= 0) { this.title = null; this.subtitle = null; }
     this.hud.tickVignette();
     // GameRenderer.tick: a boss bar that darkens the screen brings the darkness on over a second, it lifts over four
     this.darkenO = this.darken;

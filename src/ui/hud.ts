@@ -1,4 +1,6 @@
 // In-game HUD: hotbar with item icons, selected item name, debug overlay.
+import { formatScore, teamName } from '../game/cmd/text';
+import type { Score } from '../game/scoreboard';
 import type { Gfx } from './gfx';
 import type { Game, ItemStack } from '../engine/game';
 import { LegacyRandom } from '../gen/random';
@@ -377,17 +379,65 @@ export class Hud {
       if (scr?.inGameUi) game.ui.deferred = (gg) => game.subtitles.render(gg);
       return;
     }
+    this.sidebar(g);
     // the overlay message (action bar): 60 ticks, fading over the last 20
     if (game.overlayTime > 0 && game.overlayText) {
       const t = game.overlayTime - _partial, alpha = Math.min(255, Math.trunc((t * 255) / 20));
       // animateOverlayMessageColor: Mth.hsvToArgb(t / 50, 0.7, 0.6)
-      if (alpha > 8) g.centered(game.overlayText, w / 2, h - 68 - 4, game.overlayAnimated ? hsv((t / 50) % 1, 0.7, 0.6) : game.overlayColor, true, alpha / 255);
+      if (alpha > 8) g.centeredFormatted(game.overlayText, w / 2, h - 68 - 4, game.overlayAnimated ? hsv((t / 50) % 1, 0.7, 0.6) : game.overlayColor, true, alpha / 255);
+    }
+    // Hud.extractTitle: the title four times as big in the middle, the subtitle twice as big under it, fading in and out
+    if (game.title !== null && game.titleTime > 0) {
+      const t = game.titleTime - _partial;
+      let alpha = 255;
+      if (game.titleTime > game.titleFadeOut + game.titleStay) alpha = Math.trunc(((game.titleFadeIn + game.titleStay + game.titleFadeOut - t) * 255) / game.titleFadeIn);
+      if (game.titleTime <= game.titleFadeOut) alpha = Math.trunc((t * 255) / game.titleFadeOut);
+      alpha = Math.max(0, Math.min(255, alpha));
+      if (alpha > 0) {
+        const c = g.ctx, a = alpha / 255;
+        c.save(); c.translate(Math.floor(w / 2), Math.floor(h / 2));
+        c.save(); c.scale(4, 4); g.formatted(game.title, -Math.trunc(g.formattedWidth(game.title) / 2), -10, 0xffffff, true, a); c.restore();
+        if (game.subtitle !== null) { c.save(); c.scale(2, 2); g.formatted(game.subtitle, -Math.trunc(g.formattedWidth(game.subtitle) / 2), 5, 0xffffff, true, a); c.restore(); }
+        c.restore();
+      }
     }
     // the chat (the chat screen draws it itself while it is open)
     if (!game.chatHud.focused) game.chatHud.render(g);
     // Hud.extractSubtitleOverlay: the closed captions, put off until after the background of a screen that is part of the
     // game (or until everything else is drawn), drawn here under any other screen
     if (!scr || scr.inGameUi) game.ui.deferred = (gg) => game.subtitles.render(gg); else game.subtitles.render(g);
+  }
+  /**
+   * Hud.displayScoreboardSidebar: the objective of the sidebar (or of the sidebar of the player's team colour) on the right,
+   * its 15 highest scores under its name, a name on the left and its score on the right of each line
+   */
+  private sidebar(g: Gfx) {
+    const game = this.game, sb = game.scoreboard, team = sb.teamOfHolder(game.playerName);
+    const obj = (team && team.color !== 'reset' ? sb.objectives.get(sb.slots.get('sidebar.team.' + team.color) ?? '') : undefined) ?? sb.objectives.get(sb.slots.get('sidebar') ?? '');
+    if (!obj) return;
+    const entries: { name: string; score: string; w: number }[] = [], list: { holder: string; s: Score }[] = [];
+    for (const [holder, m] of sb.scores) { const s = m.get(obj.name); if (s && !holder.startsWith('#')) list.push({ holder, s }); }
+    // SCORE_DISPLAY_ORDER: the highest first, then by the holder's name regardless of case
+    list.sort((a, b) => b.s.value - a.s.value || (a.holder.toLowerCase() < b.holder.toLowerCase() ? -1 : a.holder.toLowerCase() > b.holder.toLowerCase() ? 1 : 0));
+    for (const { holder, s } of list.slice(0, 15)) {
+      const name = teamName(sb.teamOfHolder(holder), s.display ?? holder), score = formatScore(s.value, s.format, obj.format, '\u00a7c');
+      entries.push({ name, score, w: g.formattedWidth(score) });
+    }
+    const titleW = g.formattedWidth(obj.display), spacer = g.formattedWidth(': ');
+    let width = titleW;
+    for (const e of entries) width = Math.max(width, g.formattedWidth(e.name) + (e.w > 0 ? spacer + e.w : 0));
+    const n = entries.length, height = n * 9, bottom = Math.trunc(g.height / 2) + Math.trunc(height / 3), left = g.width - width - 3, right = g.width - 3 + 2;
+    // Options.getBackgroundColor: the given opacity, or the text background opacity when the background is not for the chat only
+    const bg = (def: number) => (Math.floor((this.game.options.backgroundForChatOnly ? def : this.game.options.textBackgroundOpacity) * 255) << 24) >>> 0;
+    const headerY = bottom - n * 9;
+    g.fill(left - 2, headerY - 9 - 1, right - (left - 2), 9, bg(0.4));
+    g.fill(left - 2, headerY - 1, right - (left - 2), bottom - (headerY - 1), bg(0.3));
+    g.formatted(obj.display, left + Math.trunc(width / 2) - Math.trunc(titleW / 2), headerY - 9, 0xffffff, false);
+    entries.forEach((e, i) => {
+      const y = bottom - (n - i) * 9;
+      g.formatted(e.name, left, y, 0xffffff, false);
+      g.formatted(e.score, right - e.w, y, 0xffffff, false);
+    });
   }
   private lines(g: Gfx, list: string[], right: boolean) {
     list.forEach((s, i) => {

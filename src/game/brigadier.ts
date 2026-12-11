@@ -33,6 +33,12 @@ export interface Source {
   relevant(): [string, string, string] | null; absolute(): [string, string, string] | null;
   timeMarkers: string[]; timelines: string[];
   criteria(advancement: string): string[];
+  /** entity type tags, the blocks that keep data, the dimensions */
+  entityTypeTags: string[]; blockEntities: Set<string>; dimensions: string[];
+  /** the scoreboard's names (objectives, holders, teams), the criteria and display slots */
+  objectives(): string[]; scoreHolders(): string[]; teams(): string[]; criteriaNames(): string[]; displaySlots: string[];
+  /** SlotArgument: the names of slots */
+  slotNames(): string[];
 }
 
 // ---------------- the reader
@@ -58,6 +64,7 @@ export class StringReader {
     return kind === 'float' ? Math.fround(v) : v;
   }
   readInt() { return this.number('int'); }
+  readLong() { const start = this.cursor; while (this.canRead() && NUM.test(this.peek())) this.skip(); const n = this.s.slice(start, this.cursor); if (!n) throw this.err('parsing.long.expected'); if (!/^-?\d+$/.test(n)) { this.cursor = start; throw this.err('parsing.long.invalid', n); } return Number(n); }
   readFloat() { return this.number('float'); }
   readDouble() { return this.number('double'); }
   readUnquotedString() { const s = this.cursor; while (this.canRead() && UNQ.test(this.peek())) this.skip(); return this.s.slice(s, this.cursor); }
@@ -151,7 +158,7 @@ export interface CmdNode {
 interface Parsed { node: CmdNode; start: number; end: number }
 /** CommandContextBuilder: the nodes and arguments read, the range they cover, and the context of a redirect */
 export class Ctx {
-  nodes: Parsed[] = []; args = new Map<string, { start: number; end: number }>(); child: Ctx | null = null; start: number; end: number; exec = false;
+  nodes: Parsed[] = []; args = new Map<string, { start: number; end: number; value: unknown }>(); child: Ctx | null = null; start: number; end: number; exec = false;
   constructor(public root: CmdNode, at: number) { this.start = at; this.end = at; }
   copy(): Ctx { const c = new Ctx(this.root, this.start); c.end = this.end; c.nodes = this.nodes.slice(); c.args = new Map(this.args); c.child = this.child; c.exec = this.exec; return c; }
   withNode(node: CmdNode, start: number, end: number) { this.nodes.push({ node, start, end }); this.start = Math.min(this.start, start); this.end = Math.max(this.end, end); }
@@ -175,7 +182,8 @@ export interface ParseResults { ctx: Ctx; reader: StringReader; errors: Map<CmdN
 
 /** an argument type: how it reads, and what it suggests for the text from the builder's start */
 interface ArgType {
-  parse(r: StringReader, node: CmdNode, src: Source): void;
+  /** reads the argument, returning what it read */
+  parse(r: StringReader, node: CmdNode, src: Source): unknown;
   suggest?(b: SuggestionsBuilder, node: CmdNode, src: Source, ctx: Ctx): Suggestion[];
 }
 
@@ -196,6 +204,8 @@ export class Dispatcher {
     for (const n of all) {
       const p = (n as any).redirectPath as string[] | undefined;
       if (p) { let t: CmdNode | undefined = this.root; for (const k of p) t = t?.children.find((c) => c.name === k); n.redirect = t ?? null; }
+      // (the report leaves out a redirect to the root, the one of execute run: a node that runs nothing and leads nowhere has it)
+      else if (n !== this.root && !n.exec && !n.children.length) n.redirect = this.root;
     }
   }
   private canUse(n: CmdNode, src: Source, parent: CmdNode) { return parent !== this.root || src.canUse(n.name); }
@@ -256,8 +266,8 @@ export class Dispatcher {
     }
     const t = TYPES[n.parser ?? ''];
     if (!t) throw r.err('command.exception', 'unsupported argument ' + n.parser);
-    t.parse(r, n, src);
-    ctx.args.set(n.name, { start, end: r.cursor }); ctx.withNode(n, start, r.cursor);
+    const value = t.parse(r, n, src);
+    ctx.args.set(n.name, { start, end: r.cursor, value }); ctx.withNode(n, start, r.cursor);
   }
   /** CommandDispatcher.getCompletionSuggestions */
   completions(p: ParseResults, cursor: number, src: Source): Suggestions {
@@ -310,31 +320,48 @@ const range = (r: StringReader, start: number, v: number, min: number | undefine
 const fmtNum = (v: number, kind: 'integer' | 'float') => (kind === 'integer' ? String(v) : Number.isInteger(v) ? v.toFixed(1) : String(v));
 const num = (p: Record<string, unknown> | undefined, k: string) => (p && typeof p[k] === 'number' ? (p[k] as number) : undefined);
 
-/** a coordinate of WorldCoordinate.parseInt / parseDouble (~ and a number, or a number), the ^ of LocalCoordinates refused */
-function worldCoord(r: StringReader, int: boolean) {
+type WC = import('./cmd/selector').WC; type Coords = import('./cmd/selector').Coords;
+/** WorldCoordinate.parseInt / parseDouble: ~ and an offset, or a number (a whole number is the middle of its block where `center`) */
+function worldCoord(r: StringReader, int: boolean, center = false): WC {
   if (r.canRead() && r.peek() === '^') throw r.err('argument.pos.mixed');
   if (!r.canRead()) throw r.err(int ? 'argument.pos.missing.int' : 'argument.pos.missing.double');
   const rel = r.peek() === '~'; if (rel) r.skip();
-  if (r.canRead() && r.peek() !== ' ') { if (int && !rel) r.readInt(); else r.readDouble(); }
+  if (int) return { rel, v: r.canRead() && r.peek() !== ' ' ? (rel ? r.readDouble() : r.readInt()) : 0 };
+  const start = r.cursor; let v = r.canRead() && r.peek() !== ' ' ? r.readDouble() : 0;
+  const text = r.s.slice(start, r.cursor);
+  if (rel && !text) return { rel: true, v: 0 };
+  if (!text.includes('.') && !rel && center) v += 0.5;
+  return { rel, v };
 }
 /** LocalCoordinates.parse: three ^ coordinates */
-function localCoords(r: StringReader) {
+function localCoords(r: StringReader): Coords {
   const start = r.cursor;
   const one = () => {
     if (!r.canRead()) throw r.err('argument.pos.missing.double');
     if (r.peek() !== '^') { r.cursor = start; throw r.err('argument.pos.mixed'); }
-    r.skip(); if (r.canRead() && r.peek() !== ' ') r.readDouble();
+    r.skip(); return r.canRead() && r.peek() !== ' ' ? r.readDouble() : 0;
   };
-  one(); if (!r.canRead() || r.peek() !== ' ') { r.cursor = start; throw r.err('argument.pos3d.incomplete'); }
-  r.skip(); one(); if (!r.canRead() || r.peek() !== ' ') { r.cursor = start; throw r.err('argument.pos3d.incomplete'); }
-  r.skip(); one();
+  const left = one(); if (!r.canRead() || r.peek() !== ' ') { r.cursor = start; throw r.err('argument.pos3d.incomplete'); }
+  r.skip(); const up = one(); if (!r.canRead() || r.peek() !== ' ') { r.cursor = start; throw r.err('argument.pos3d.incomplete'); }
+  r.skip(); const fwd = one();
+  return { local: true, left, up, fwd };
 }
-function coords3(r: StringReader, int: boolean) {
-  if (r.canRead() && r.peek() === '^') { localCoords(r); return; }
+/** BlockPosArgument and Vec3Argument: local coordinates, or three world ones */
+function coords3(r: StringReader, int: boolean, center = !int): Coords {
+  if (r.canRead() && r.peek() === '^') return localCoords(r);
   const start = r.cursor;
-  worldCoord(r, int); if (!r.canRead() || r.peek() !== ' ') { r.cursor = start; throw r.err('argument.pos3d.incomplete'); }
-  r.skip(); worldCoord(r, int); if (!r.canRead() || r.peek() !== ' ') { r.cursor = start; throw r.err('argument.pos3d.incomplete'); }
-  r.skip(); worldCoord(r, int);
+  const x = worldCoord(r, int, center); if (!r.canRead() || r.peek() !== ' ') { r.cursor = start; throw r.err('argument.pos3d.incomplete'); }
+  r.skip(); const y = worldCoord(r, int, false); if (!r.canRead() || r.peek() !== ' ') { r.cursor = start; throw r.err('argument.pos3d.incomplete'); }
+  r.skip(); const z = worldCoord(r, int, center);
+  return { local: false, x, y, z };
+}
+/** Vec2Argument and ColumnPosArgument: x and z */
+function coords2(r: StringReader, int: boolean): [WC, WC] {
+  const start = r.cursor;
+  if (!r.canRead()) throw r.err(int ? 'argument.pos.missing.int' : 'argument.pos.missing.double');
+  const x = worldCoord(r, int, !int); if (!r.canRead() || r.peek() !== ' ') { r.cursor = start; throw r.err(int ? 'argument.pos2d.incomplete' : 'argument.pos2d.incomplete'); }
+  r.skip(); const z = worldCoord(r, int, !int);
+  return [x, z];
 }
 /** SharedSuggestionProvider.suggestCoordinates: the rest of x y z, kept to what reads as coordinates */
 function suggestCoords(b: SuggestionsBuilder, all: [string, string, string][], valid: (v: string) => boolean): Suggestion[] {
@@ -348,40 +375,132 @@ function suggestCoords(b: SuggestionsBuilder, all: [string, string, string][], v
   }
   return suggestStrings(out, b).result;
 }
-const validator = (parse: (r: StringReader) => void) => (v: string) => { try { parse(new StringReader(v)); return true; } catch { return false; } };
+const validator = (parse: (r: StringReader) => unknown) => (v: string) => { try { parse(new StringReader(v)); return true; } catch { return false; } };
 
-/** EntitySelectorParser for what the port's selectors take: a name, or @p @a @r @s @e @n with [type=...,limit=...] */
+/** MinMaxBounds.Bounds.fromReader: a number, or either end of a range with ".." */
+export function readRange(r: StringReader, int: boolean): { min?: number; max?: number } {
+  if (!r.canRead()) throw r.err('argument.range.empty');
+  const start = r.cursor;
+  const allowed = () => { const c = r.peek(); return (c >= '0' && c <= '9') || c === '-' || (c === '.' && !(r.canRead(2) && r.peek(1) === '.')); };
+  const num = (): number | undefined => {
+    const s = r.cursor; while (r.canRead() && allowed()) r.skip();
+    const t = r.s.slice(s, r.cursor); if (!t) return undefined;
+    const v = Number(t), ok = int ? /^-?\d+$/.test(t) && v >= -2147483648 && v <= 2147483647 : /^-?(\d+\.?\d*|\.\d+)$/.test(t);
+    if (!ok) { const e = r.err(int ? 'parsing.int.invalid' : 'parsing.double.invalid', t); e.cursor = start; r.cursor = start; throw e; }
+    return v;
+  };
+  try {
+    const min = num(); let max = min;
+    if (r.canRead(2) && r.peek() === '.' && r.peek(1) === '.') { r.skip(); r.skip(); max = num(); }
+    if (min === undefined && max === undefined) throw r.err('argument.range.empty');
+    if (min !== undefined && max !== undefined && min > max) { r.cursor = start; throw r.err('argument.range.swapped'); }
+    return { min, max };
+  } catch (e) { if (e instanceof CSE) { r.cursor = start; e.cursor = start; } throw e; }
+}
+/** InvertableSetOptionState: one positive value, or any number of negated ones (and tags, each once) */
+class SetState {
+  private state: 0 | 1 | 2 = 0; private tags = new Set<string>();
+  get positive() { return this.state === 0; } get negative() { return this.state !== 1; }
+  canTag(id: string) { return this.negative && !this.tags.has(id); }
+  canAny() { return this.state !== 1; }
+  can(inv: boolean) { return inv ? this.negative : this.positive; }
+  mark(inv: boolean) { this.state = inv ? 2 : 1; }
+  markTag(id: string) { this.state = 2; this.tags.add(id); }
+}
+/** what the selector options read (the game's checks are made when the selector is used) */
+type SelPred = import('./cmd/selector').Pred;
+const GAMEMODES = ['survival', 'creative', 'adventure', 'spectator'];
+const SEL_OPTIONS = ['name', 'distance', 'level', 'x', 'y', 'z', 'dx', 'dy', 'dz', 'x_rotation', 'y_rotation', 'limit', 'sort', 'gamemode', 'team', 'type', 'tag', 'nbt', 'scores', 'advancements', 'predicate'];
+/** EntitySelectorParser: a player's name (or an entity's uuid), or @p @a @r @s @e @n with options in brackets */
 class SelectorParser {
-  sug: (b: SuggestionsBuilder) => void; start = 0; max = 1; entities = false; self = false;
-  constructor(private r: StringReader, private src: Source) { this.sug = (b) => this.nameOrSelector(b); }
+  sug: (b: SuggestionsBuilder) => void; start = 0;
+  max = 1; entities = false; worldLimited = false; current = false; usesSelectors = false; type: string | null = null;
+  distance: { min?: number; max?: number } | null = null; level: { min?: number; max?: number } | null = null;
+  x?: number; y?: number; z?: number; dx?: number; dy?: number; dz?: number; rotX: { min?: number; max?: number } | null = null; rotY: { min?: number; max?: number } | null = null;
+  preds: SelPred[] = []; order: import('./cmd/selector').Order = 'arbitrary'; playerName: string | null = null; uuid: string | null = null;
+  private nameOpt = new SetState(); private limited = false; private sorted = false; private gamemodeOpt = new SetState(); private teamOpt = new SetState();
+  private typeOpt = new SetState(); private scored = false; private advanced = false;
+  constructor(private r: StringReader, private src: Source, private allowSelectors = true) { this.sug = (b) => this.nameOrSelector(b); }
   private selectors(b: SuggestionsBuilder) {
     const t = this.src.tr;
     b.suggest('@p', t('argument.entity.selector.nearestPlayer')); b.suggest('@a', t('argument.entity.selector.allPlayers'));
     b.suggest('@r', t('argument.entity.selector.randomPlayer')); b.suggest('@s', t('argument.entity.selector.self'));
     b.suggest('@e', t('argument.entity.selector.allEntities')); b.suggest('@n', t('argument.entity.selector.nearestEntity'));
   }
-  private nameOrSelector(b: SuggestionsBuilder) { suggestStrings([this.src.playerName], b); this.selectors(b); }
-  parse() {
+  private nameOrSelector(b: SuggestionsBuilder) { suggestStrings([this.src.playerName], b); if (this.allowSelectors) this.selectors(b); }
+  /** EntitySelectorParser.parse and getSelector */
+  parse(): import('./cmd/selector').Selector {
     const r = this.r; this.start = r.cursor;
-    if (r.canRead() && r.peek() === '@') { r.skip(); this.selector(); }
-    else {
-      if (r.canRead()) this.sug = (b) => { const s = b.createOffset(this.start); suggestStrings([this.src.playerName], s); b.add(s); };
-      const start = r.cursor, name = r.readString();
-      if (!name || name.length > 16) { r.cursor = start; throw r.err('argument.entity.invalid'); }
-      this.max = 1;
+    this.sug = (b) => this.nameOrSelector(b);
+    if (r.canRead() && r.peek() === '@') {
+      if (!this.allowSelectors) throw r.err('argument.entity.selector.not_allowed');
+      r.skip(); this.selector();
+    } else this.nameOrUuid();
+    // finalizePredicates
+    const rot = (range: { min?: number; max?: number }, get: (e: import('./cmd/ents').Ent) => number): SelPred => {
+      const min = wrap(range.min ?? 0), max = wrap(range.max ?? 359);
+      return (e) => { const v = wrap(get(e)); return min > max ? v >= min || v <= max : v >= min && v <= max; };
+    };
+    if (this.rotX) this.preds.push(rot(this.rotX, (e) => e.pitch));
+    if (this.rotY) this.preds.push(rot(this.rotY, (e) => e.yaw));
+    if (this.level) { const lv = this.level; this.preds.push((e, g) => e.isPlayer && (lv.min === undefined || g.survival.xpLevel >= lv.min) && (lv.max === undefined || g.survival.xpLevel <= lv.max)); }
+    let aabb: import('./cmd/ents').Box | null = null;
+    if (this.dx === undefined && this.dy === undefined && this.dz === undefined) {
+      if (this.distance && this.distance.max !== undefined) { const m = this.distance.max; aabb = [-m, -m, -m, m + 1, m + 1, m + 1]; }
+    } else {
+      const dx = this.dx ?? 0, dy = this.dy ?? 0, dz = this.dz ?? 0;
+      aabb = [Math.min(dx, 0), Math.min(dy, 0), Math.min(dz, 0), Math.max(dx, 0) + 1, Math.max(dy, 0) + 1, Math.max(dz, 0) + 1];
     }
+    return { max: this.max, includesEntities: this.entities, worldLimited: this.worldLimited, preds: this.preds, distance: this.distance, x: this.x, y: this.y, z: this.z, aabb, order: this.order, current: this.current, playerName: this.playerName, uuid: this.uuid, type: this.type, usesSelector: this.usesSelectors };
+  }
+  private nameOrUuid() {
+    const r = this.r;
+    if (r.canRead()) this.sug = (b) => { const s = b.createOffset(this.start); suggestStrings([this.src.playerName], s); b.add(s); };
+    const start = r.cursor, name = r.readString();
+    if (/^[0-9a-fA-F]{1,8}-[0-9a-fA-F]{1,4}-[0-9a-fA-F]{1,4}-[0-9a-fA-F]{1,4}-[0-9a-fA-F]{1,12}$/.test(name)) { this.uuid = name.toLowerCase(); this.entities = true; }
+    else {
+      if (!name || name.length > 16) { r.cursor = start; throw r.err('argument.entity.invalid'); }
+      this.entities = false; this.playerName = name;
+    }
+    this.max = 1;
   }
   private selector() {
-    const r = this.r;
+    const r = this.r; this.usesSelectors = true;
     this.sug = (b) => { const s = b.createOffset(b.start - 1); this.selectors(s); b.add(s); };
     if (!r.canRead()) throw r.err('argument.entity.selector.missing');
     const start = r.cursor, t = r.read();
-    if (!'aenprs'.includes(t)) { r.cursor = start; throw r.err('argument.entity.selector.unknown', '@' + t); }
-    this.max = t === 'a' || t === 'e' ? 2147483647 : 1; this.entities = t === 'e' || t === 'n' || t === 's'; this.self = t === 's';
+    let alive = false;
+    if (t === 'a') { this.max = 2147483647; this.entities = false; this.type = 'player'; }
+    else if (t === 'e') { this.max = 2147483647; this.entities = true; alive = true; }
+    else if (t === 'n') { this.max = 1; this.entities = true; this.order = 'nearest'; alive = true; }
+    else if (t === 'p') { this.max = 1; this.entities = false; this.order = 'nearest'; this.type = 'player'; }
+    else if (t === 'r') { this.max = 1; this.entities = false; this.order = 'random'; this.type = 'player'; }
+    else if (t === 's') { this.max = 1; this.entities = true; this.current = true; }
+    else { r.cursor = start; throw r.err('argument.entity.selector.unknown', '@' + t); }
+    if (alive) this.preds.push((e) => e.alive);
     this.sug = (b) => b.suggest('[');
     if (r.canRead() && r.peek() === '[') { r.skip(); this.sug = (b) => { b.suggest(']'); this.optionNames(b); }; this.options(); }
   }
-  private optionNames(b: SuggestionsBuilder) { for (const k of ['limit', 'type']) if (k.startsWith(b.remainingLower)) b.suggest(k + '=', this.src.tr('argument.entity.options.' + k + '.description')); }
+  /** Option.canUse */
+  private canUse(k: string): boolean {
+    switch (k) {
+      case 'name': return this.nameOpt.canAny(); case 'distance': return this.distance === null; case 'level': return this.level === null;
+      case 'x': return this.x === undefined; case 'y': return this.y === undefined; case 'z': return this.z === undefined;
+      case 'dx': return this.dx === undefined; case 'dy': return this.dy === undefined; case 'dz': return this.dz === undefined;
+      case 'x_rotation': return this.rotX === null; case 'y_rotation': return this.rotY === null;
+      case 'limit': return !this.current && !this.limited; case 'sort': return !this.current && !this.sorted;
+      case 'gamemode': return this.gamemodeOpt.canAny(); case 'team': return this.teamOpt.canAny(); case 'type': return this.typeOpt.canAny();
+      case 'scores': return !this.scored; case 'advancements': return !this.advanced;
+      default: return true;
+    }
+  }
+  private optionNames(b: SuggestionsBuilder) {
+    const p = b.remainingLower;
+    for (const k of SEL_OPTIONS) if (this.canUse(k) && k.startsWith(p)) b.suggest(k + '=', this.src.tr('argument.entity.options.' + k + '.description'));
+  }
+  private invert(): boolean { const r = this.r; r.skipWhitespace(); if (r.canRead() && r.peek() === '!') { r.skip(); r.skipWhitespace(); return true; } return false; }
+  private isTag(): boolean { const r = this.r; r.skipWhitespace(); if (r.canRead() && r.peek() === '#') { r.skip(); r.skipWhitespace(); return true; } return false; }
+  private fail(at: number, key: string, ...a: (string | number)[]): CSE { this.r.cursor = at; return this.r.err(key, ...a); }
   private options() {
     const r = this.r;
     this.sug = (b) => this.optionNames(b);
@@ -389,24 +508,13 @@ class SelectorParser {
     while (r.canRead() && r.peek() !== ']') {
       r.skipWhitespace();
       const start = r.cursor, key = r.readString();
-      if (key !== 'type' && key !== 'limit') { r.cursor = start; throw r.err('argument.entity.options.unknown', key); }
+      if (!SEL_OPTIONS.includes(key)) throw this.fail(start, 'argument.entity.options.unknown', key);
+      if (!this.canUse(key)) throw this.fail(start, 'argument.entity.options.inapplicable', key);
       r.skipWhitespace();
-      if (!r.canRead() || r.peek() !== '=') { r.cursor = start; throw r.err('argument.entity.options.valueless', key); }
+      if (!r.canRead() || r.peek() !== '=') throw this.fail(start, 'argument.entity.options.valueless', key);
       r.skip(); r.skipWhitespace();
       this.sug = () => {};
-      if (key === 'limit') {
-        const at = r.cursor, n = r.readInt();
-        if (n < 1) { r.cursor = at; throw r.err('argument.entity.options.limit.toosmall'); }
-        this.max = n;
-      } else {
-        // the type option: what may be negated, tags and ids
-        const types = this.src.entityTypes;
-        this.sug = (b) => { suggestResource(types, b, '!'); suggestResource(types, b); };
-        const at = r.cursor, not = r.canRead() && r.peek() === '!'; if (not) r.skip();
-        const id = r.readId();
-        if (!types.includes(id)) { r.cursor = at; throw r.err('argument.entity.options.type.invalid', id); }
-        if (!not && id !== 'minecraft:player') this.entities = true;
-      }
+      this.option(key);
       r.skipWhitespace();
       this.sug = (b) => { b.suggest(','); b.suggest(']'); };
       if (r.canRead()) {
@@ -416,15 +524,148 @@ class SelectorParser {
     }
     if (r.canRead()) { r.skip(); this.sug = () => {}; } else throw r.err('argument.entity.options.unterminated');
   }
+  /** EntitySelectorOptions: what each option reads */
+  private option(key: string) {
+    const r = this.r, src = this.src;
+    switch (key) {
+      case 'name': {
+        const start = r.cursor, inv = this.invert(), name = r.readString();
+        if (!this.nameOpt.can(inv)) throw this.fail(start, 'argument.entity.options.inapplicable', 'name');
+        this.nameOpt.mark(inv); this.preds.push((e) => (e.name() === name) !== inv); return;
+      }
+      case 'distance': {
+        const start = r.cursor, v = readRange(r, false);
+        if ((v.min !== undefined && v.min < 0) || (v.max !== undefined && v.max < 0)) throw this.fail(start, 'argument.entity.options.distance.negative');
+        this.distance = v; this.worldLimited = true; return;
+      }
+      case 'level': {
+        const start = r.cursor, v = readRange(r, true);
+        if ((v.min !== undefined && v.min < 0) || (v.max !== undefined && v.max < 0)) throw this.fail(start, 'argument.entity.options.level.negative');
+        this.level = v; this.entities = false; return;
+      }
+      case 'x': case 'y': case 'z': case 'dx': case 'dy': case 'dz': this.worldLimited = true; this[key] = r.readDouble(); return;
+      case 'x_rotation': this.rotX = readRange(r, false); return;
+      case 'y_rotation': this.rotY = readRange(r, false); return;
+      case 'limit': {
+        const start = r.cursor, n = r.readInt();
+        if (n < 1) throw this.fail(start, 'argument.entity.options.limit.toosmall');
+        this.max = n; this.limited = true; return;
+      }
+      case 'sort': {
+        const start = r.cursor, name = r.readUnquotedString();
+        this.sug = (b) => { suggestStrings(['nearest', 'furthest', 'random', 'arbitrary'], b); };
+        if (!['nearest', 'furthest', 'random', 'arbitrary'].includes(name)) throw this.fail(start, 'argument.entity.options.sort.irreversible', name);
+        this.order = name as import('./cmd/selector').Order; this.sorted = true; return;
+      }
+      case 'gamemode': {
+        const st = this.gamemodeOpt;
+        this.sug = (b) => {
+          let prefix = b.remainingLower, normal = st.positive, inverted = st.negative;
+          if (prefix) { if (prefix[0] === '!') { normal = false; prefix = prefix.slice(1); } else inverted = false; }
+          for (const m of GAMEMODES) if (m.startsWith(prefix)) { if (inverted) b.suggest('!' + m); if (normal) b.suggest(m); }
+        };
+        const start = r.cursor, inv = this.invert();
+        if (!st.can(inv)) throw this.fail(start, 'argument.entity.options.inapplicable', 'gamemode');
+        const name = r.readUnquotedString();
+        if (!GAMEMODES.includes(name)) throw this.fail(start, 'argument.entity.options.mode.invalid', name);
+        this.entities = false; this.preds.push((e, g) => e.isPlayer && (g.survival.mode === name) !== inv); st.mark(inv); return;
+      }
+      case 'team': {
+        const start = r.cursor, inv = this.invert(), name = r.readUnquotedString();
+        if (!this.teamOpt.can(inv)) throw this.fail(start, 'argument.entity.options.inapplicable', 'team');
+        this.preds.push((e, g) => ((g.scoreboard.teamOf(e, g.playerName) ?? '') === name) !== inv); this.teamOpt.mark(inv); return;
+      }
+      case 'type': {
+        const st = this.typeOpt, types = src.entityTypes;
+        this.sug = (b) => {
+          if (st.negative) suggestResource(types, b, '!');
+          if (st.positive) suggestResource(types, b);
+          const tags = src.entityTypeTags.filter((t) => st.canTag(t));
+          if (st.negative && tags.length) { suggestResource(tags, b, '#'); suggestResource(tags, b, '!#'); }
+        };
+        const start = r.cursor, inv = this.invert();
+        if (this.isTag()) {
+          if (!st.negative) throw this.fail(start, 'argument.entity.options.inapplicable', 'type');
+          const id = r.readId();
+          if (!st.canTag(id)) throw this.fail(start, 'argument.entity.options.inapplicable', 'type');
+          this.preds.push((e, g) => g.entityTypeInTag(e.type, id) !== inv); st.markTag(id);
+        } else {
+          if (!st.can(inv)) throw this.fail(start, 'argument.entity.options.inapplicable', 'type');
+          const id = r.readId();
+          if (!types.includes(id)) throw this.fail(start, 'argument.entity.options.type.invalid', id);
+          const t = id.slice(10);
+          if (t === 'player' && !inv) this.entities = false;
+          this.preds.push((e) => (e.type === t) !== inv);
+          if (!inv) this.type = t;
+          st.mark(inv);
+        }
+        return;
+      }
+      case 'tag': {
+        const inv = this.invert(), tag = r.readUnquotedString();
+        this.preds.push((e) => (tag === '' ? (e.tags.size === 0) !== inv : e.tags.has(tag) !== inv)); return;
+      }
+      case 'nbt': {
+        const inv = this.invert(), at = r.cursor; snbtValue(r, true);
+        const tag = new SnbtReader(r.s); tag.pos = at; const want = tag.compound();
+        this.preds.push((e, g) => g.cmdNbtMatches(e, want) !== inv); return;
+      }
+      case 'scores': {
+        const want = new Map<string, { min?: number; max?: number }>();
+        r.expect('{'); r.skipWhitespace();
+        while (r.canRead() && r.peek() !== '}') {
+          r.skipWhitespace(); const name = r.readUnquotedString(); r.skipWhitespace(); r.expect('='); r.skipWhitespace();
+          want.set(name, readRange(r, true)); r.skipWhitespace();
+          if (r.canRead() && r.peek() === ',') r.skip();
+        }
+        r.expect('}');
+        if (want.size) this.preds.push((e, g) => {
+          for (const [obj, range] of want) { const v = g.scoreboard.scoreOf(e, obj, g.playerName); if (v === undefined || !((range.min === undefined || v >= range.min) && (range.max === undefined || v <= range.max))) return false; }
+          return true;
+        });
+        this.scored = true; return;
+      }
+      case 'advancements': {
+        const want = new Map<string, boolean | Map<string, boolean>>();
+        r.expect('{'); r.skipWhitespace();
+        while (r.canRead() && r.peek() !== '}') {
+          r.skipWhitespace(); const id = r.readId(); r.skipWhitespace(); r.expect('='); r.skipWhitespace();
+          if (r.canRead() && r.peek() === '{') {
+            const crit = new Map<string, boolean>(); r.skipWhitespace(); r.expect('{'); r.skipWhitespace();
+            while (r.canRead() && r.peek() !== '}') {
+              r.skipWhitespace(); const c = r.readUnquotedString(); r.skipWhitespace(); r.expect('='); r.skipWhitespace();
+              crit.set(c, r.readBoolean()); r.skipWhitespace();
+              if (r.canRead() && r.peek() === ',') r.skip();
+            }
+            r.skipWhitespace(); r.expect('}'); r.skipWhitespace();
+            want.set(id, crit);
+          } else want.set(id, r.readBoolean());
+          r.skipWhitespace();
+          if (r.canRead() && r.peek() === ',') r.skip();
+        }
+        r.expect('}');
+        if (want.size) { this.preds.push((e, g) => e.isPlayer && g.advancements.matchesSelector(want)); this.entities = false; }
+        this.advanced = true; return;
+      }
+      case 'predicate': {
+        // (data packs bring the predicates; there are none here, so nothing passes one)
+        const inv = this.invert(); r.readId(); this.preds.push(() => inv); return;
+      }
+    }
+  }
 }
+/** an entity selector read on its own (a selector inside a text component) */
+export function readSelector(r: StringReader, src: Source) { return new SelectorParser(r, src).parse(); }
+const wrap = (v: number) => { let a = Math.fround(v % 360); if (a >= 180) a -= 360; if (a < -180) a += 360; return a; };
 
 /** BlockStateParser (no block entity data): an id and its properties, or with tags allowed a #tag */
+export interface BlockArg { id: string; tag: boolean; props: Record<string, string>; nbt: Record<string, unknown> | null }
 class BlockParser {
-  sug: (b: SuggestionsBuilder) => void; private props: [string, string[]][] = []; private used = new Set<string>(); private id = '';
+  sug: (b: SuggestionsBuilder) => void; private props: [string, string[]][] = []; private used = new Set<string>(); private id = ''; private values: Record<string, string> = {}; private nbt: Record<string, unknown> | null = null;
   constructor(private r: StringReader, private src: Source, private tags: boolean) {
     this.sug = tags ? (b) => { suggestResource(src.blockTags, b, '#'); suggestResource(src.blockNames, b); } : (b) => suggestResource(src.blockNames, b);
   }
-  parse() {
+  parse(): BlockArg {
     const r = this.r;
     if (r.canRead() && r.peek() === '#') {
       if (!this.tags) throw r.err('argument.block.tag.disallowed');
@@ -432,18 +673,35 @@ class BlockParser {
       const id = r.readId();
       if (!this.src.blockTags.includes(id)) { r.cursor = start; throw r.err('arguments.block.tag.unknown', id); }
       this.sug = () => {};
-      return;
+      // (a tag's members may be given properties too; they are checked on each block)
+      if (r.canRead() && r.peek() === '[') this.properties(true);
+      if (r.canRead() && r.peek() === '{') this.nbt = snbtValue(r, true) as Record<string, unknown>;
+      return { id, tag: true, props: this.values, nbt: this.nbt };
     }
     const start = r.cursor; this.id = r.readId();
     const props = this.src.blockProps(this.id);
     if (!props) { r.cursor = start; throw r.err('argument.block.id.invalid', this.id); }
     this.props = props;
-    this.sug = (b) => { if (!b.remaining && this.props.length) b.suggest('['); };
-    if (r.canRead() && r.peek() === '[') { this.properties(); this.sug = () => {}; }
+    this.sug = (b) => { if (!b.remaining && this.props.length) b.suggest('['); if (!b.remaining && this.src.blockEntities.has(this.id)) b.suggest('{'); };
+    if (r.canRead() && r.peek() === '[') { this.properties(); this.sug = (b) => { if (!b.remaining && this.src.blockEntities.has(this.id)) b.suggest('{'); }; }
+    if (r.canRead() && r.peek() === '{' && this.src.blockEntities.has(this.id)) { this.sug = () => {}; this.nbt = snbtValue(r, true) as Record<string, unknown>; }
+    return { id: this.id, tag: false, props: this.values, nbt: this.nbt };
   }
   private names(b: SuggestionsBuilder) { const p = b.remainingLower; for (const [k] of this.props) if (!this.used.has(k) && k.startsWith(p)) b.suggest(k + '='); }
-  private properties() {
+  private properties(free = false) {
     const r = this.r; r.skip();
+    if (free) {
+      // BlockStateParser.readVagueProperties: any name and value
+      r.skipWhitespace();
+      while (r.canRead() && r.peek() !== ']') {
+        r.skipWhitespace(); const k = r.readString(); r.skipWhitespace();
+        if (!r.canRead() || r.peek() !== '=') throw r.err('argument.block.property.novalue', k, this.id);
+        r.skip(); r.skipWhitespace(); this.values[k] = r.readString(); r.skipWhitespace();
+        if (r.canRead()) { if (r.peek() !== ',') { if (r.peek() !== ']') throw r.err('argument.block.property.unclosed'); break; } r.skip(); }
+      }
+      if (r.canRead()) r.skip(); else throw r.err('argument.block.property.unclosed');
+      return;
+    }
     this.sug = (b) => { if (!b.remaining) b.suggest(']'); this.names(b); };
     r.skipWhitespace();
     while (r.canRead() && r.peek() !== ']') {
@@ -459,7 +717,7 @@ class BlockParser {
       this.sug = (b) => { for (const v of prop[1]) { if (/^\d+$/.test(v)) b.suggestInt(+v); else b.suggest(v); } };
       const vs = r.cursor, v = r.readString();
       if (!prop[1].includes(v)) { r.cursor = vs; throw r.err('argument.block.property.invalid', this.id, v, key); }
-      this.used.add(key);
+      this.used.add(key); this.values[key] = v;
       this.sug = (b) => { if (!b.remaining) { b.suggest(']'); if (this.used.size < this.props.length) b.suggest(','); } };
       r.skipWhitespace();
       if (r.canRead()) {
@@ -474,14 +732,16 @@ class BlockParser {
 /** the components the port keeps on an item given by a command */
 const ITEM_COMPONENTS = ['minecraft:custom_name', 'minecraft:damage', 'minecraft:enchantments', 'minecraft:stored_enchantments'];
 /** ItemParser: an item id, then [component=value,...] */
+export interface ItemArg { id: string; comps: Record<string, unknown>; removed: string[] }
 class ItemParser {
-  sug: (b: SuggestionsBuilder) => void;
+  sug: (b: SuggestionsBuilder) => void; private comps: Record<string, unknown> = {}; private removed: string[] = [];
   constructor(private r: StringReader, private src: Source) { this.sug = (b) => suggestResource(src.items, b); }
-  parse() {
+  parse(): ItemArg {
     const r = this.r, start = r.cursor, id = r.readId();
     if (!this.src.items.includes(id)) { r.cursor = start; throw r.err('argument.item.id.invalid', id); }
     this.sug = (b) => { if (!b.remaining) b.suggest('['); };
     if (r.canRead() && r.peek() === '[') { this.sug = () => {}; this.components(); }
+    return { id, comps: this.comps, removed: this.removed };
   }
   private names(b: SuggestionsBuilder, suffix: string) { for (const s of suggestResource(ITEM_COMPONENTS, b.createOffset(b.start)).result) b.suggest(s.text + suffix); }
   private components() {
@@ -499,8 +759,8 @@ class ItemParser {
       if (!remove) {
         this.sug = (b) => { if (!b.remaining) b.suggest('='); };
         r.skipWhitespace(); r.expect('='); this.sug = () => {}; r.skipWhitespace();
-        snbtValue(r);
-      }
+        this.comps[id] = snbtValue(r);
+      } else this.removed.push(id);
       r.skipWhitespace();
       this.sug = (b) => { if (!b.remaining) { b.suggest(','); b.suggest(']'); } };
       if (!r.canRead() || r.peek() !== ',') break;
@@ -512,16 +772,16 @@ class ItemParser {
   }
 }
 /** one SNBT value from the reader (TagParser.parseAsArgument) */
-function snbtValue(r: StringReader, compound = false) {
-  const s = new SnbtReader(r.s); s.pos = r.cursor;
-  try { if (compound) s.compound(); else s.value(); } catch (e) { if (e instanceof SnbtError) { r.cursor = Math.min(e.pos, r.s.length); throw r.err('command.exception', e.message); } throw e; }
-  r.cursor = s.pos;
+function snbtValue(r: StringReader, compound = false): unknown {
+  const s = new SnbtReader(r.s); s.pos = r.cursor; let v: unknown;
+  try { v = compound ? s.compound() : s.value(); } catch (e) { if (e instanceof SnbtError) { r.cursor = Math.min(e.pos, r.s.length); throw r.err('command.exception', e.message); } throw e; }
+  r.cursor = s.pos; return v;
 }
 
 /** the parser of a stateful argument run for its suggestions (parse what is there, then suggest from where it stopped) */
-function stateful<P extends { sug: (b: SuggestionsBuilder) => void; parse(): void }>(make: (r: StringReader, src: Source) => P): ArgType {
+function stateful<P extends { sug: (b: SuggestionsBuilder) => void; parse(): unknown }>(make: (r: StringReader, src: Source) => P): ArgType {
   return {
-    parse(r, _n, src) { make(r, src).parse(); },
+    parse(r, _n, src) { return make(r, src).parse(); },
     suggest(b, _n, src) {
       const r = new StringReader(b.input, b.start, src.tr), p = make(r, src);
       try { p.parse(); } catch (e) { if (!(e instanceof CSE)) throw e; }
@@ -531,22 +791,46 @@ function stateful<P extends { sug: (b: SuggestionsBuilder) => void; parse(): voi
 }
 const registryIds = (src: Source, reg: string, r?: StringReader): string[] => { const l = src.registry(reg); if (!l && r) throw r.err('command.exception', 'unknown registry ' + reg); return l ?? []; };
 
+const numberArg = (kind: 'integer' | 'float' | 'double' | 'long'): ArgType => ({
+  parse(r, n) {
+    const s = r.cursor, v = kind === 'integer' ? r.readInt() : kind === 'long' ? r.readLong() : kind === 'float' ? r.readFloat() : r.readDouble();
+    range(r, s, v, num(n.props, 'min'), num(n.props, 'max'), kind === 'integer' || kind === 'long' ? 'integer' : 'float'); return v;
+  },
+});
+const ANCHORS = ['eyes', 'feet'], HEIGHTMAPS = ['world_surface', 'motion_blocking', 'motion_blocking_no_leaves', 'ocean_floor'];
+const COLORS = ['black', 'dark_blue', 'dark_green', 'dark_aqua', 'dark_red', 'dark_purple', 'gold', 'gray', 'dark_gray', 'blue', 'green', 'aqua', 'red', 'light_purple', 'yellow', 'white'];
+const OPERATIONS = ['=', '+=', '-=', '*=', '/=', '%=', '<', '>', '><'];
+/** a word of fixed choices (StringRepresentableArgument) */
+const choice = (values: string[], invalid: string): ArgType => ({
+  parse(r) { const s = r.cursor, w = r.readUnquotedString(); if (!values.includes(w)) { r.cursor = s; throw r.err(invalid, w); } return w; },
+  suggest(b) { return suggestStrings(values, b).result; },
+});
+/** ScoreHolderArgument: *, a selector, or a name (which need not be a player's) */
+const scoreHolder: ArgType = {
+  parse(r, n, src) {
+    if (r.canRead() && r.peek() === '@') return { selector: new SelectorParser(r, src).parse() };
+    const s = r.cursor; while (r.canRead() && r.peek() !== ' ') r.skip();
+    const name = r.s.slice(s, r.cursor);
+    if (name === '*') return { all: true };
+    void n; return { name };
+  },
+  suggest(b, _n, src) { const r = new StringReader(b.input, b.start, src.tr), p = new SelectorParser(r, src); try { p.parse(); } catch (e) { if (!(e instanceof CSE)) throw e; } const o = b.createOffset(r.cursor); p.sug(o); suggestStrings(src.scoreHolders(), o); return o.result; },
+};
 export const TYPES: Record<string, ArgType> = {
   'brigadier:bool': {
-    parse(r) { r.readBoolean(); },
+    parse(r) { return r.readBoolean(); },
     suggest(b) { if ('true'.startsWith(b.remainingLower)) b.suggest('true'); if ('false'.startsWith(b.remainingLower)) b.suggest('false'); return b.result; },
   },
-  'brigadier:integer': { parse(r, n) { const s = r.cursor, v = r.readInt(); range(r, s, v, num(n.props, 'min'), num(n.props, 'max'), 'integer'); } },
-  'brigadier:float': { parse(r, n) { const s = r.cursor, v = r.readFloat(); range(r, s, v, num(n.props, 'min'), num(n.props, 'max'), 'float'); } },
+  'brigadier:integer': numberArg('integer'), 'brigadier:float': numberArg('float'), 'brigadier:double': numberArg('double'), 'brigadier:long': numberArg('long'),
   'brigadier:string': {
-    parse(r, n) { const t = n.props?.type; if (t === 'greedy') r.cursor = r.s.length; else if (t === 'word') r.readUnquotedString(); else r.readString(); },
+    parse(r, n) { const t = n.props?.type; if (t === 'greedy') { const v = r.remaining; r.cursor = r.s.length; return v; } return t === 'word' ? r.readUnquotedString() : r.readString(); },
   },
   'minecraft:entity': {
     parse(r, n, src) {
-      const start = r.cursor, players = n.props?.type === 'players', single = n.props?.amount === 'single', p = new SelectorParser(r, src);
-      p.parse();
-      if (p.max > 1 && single) { r.cursor = start; throw r.err(players ? 'argument.player.toomany' : 'argument.entity.toomany'); }
-      if (p.entities && players && !p.self) { r.cursor = start; throw r.err('argument.player.entities'); }
+      const start = r.cursor, players = n.props?.type === 'players', single = n.props?.amount === 'single', sel = new SelectorParser(r, src).parse();
+      if (sel.max > 1 && single) { r.cursor = start; throw r.err(players ? 'argument.player.toomany' : 'argument.entity.toomany'); }
+      if (sel.includesEntities && players && !sel.current) { r.cursor = start; throw r.err('argument.player.entities'); }
+      return sel;
     },
     suggest(b, n, src) {
       const r = new StringReader(b.input, b.start, src.tr), p = new SelectorParser(r, src);
@@ -554,34 +838,49 @@ export const TYPES: Record<string, ArgType> = {
       const o = b.createOffset(r.cursor); p.sug(o); return o.result;
     },
   },
+  'minecraft:game_profile': {
+    parse(r, _n, src) { if (r.canRead() && r.peek() === '@') return { selector: new SelectorParser(r, src).parse() }; const s = r.cursor; while (r.canRead() && r.peek() !== ' ') r.skip(); return { name: r.s.slice(s, r.cursor) }; },
+    suggest(b, _n, src) { const r = new StringReader(b.input, b.start, src.tr), p = new SelectorParser(r, src); try { p.parse(); } catch (e) { if (!(e instanceof CSE)) throw e; } const o = b.createOffset(r.cursor); p.sug(o); return o.result; },
+  },
+  'minecraft:score_holder': scoreHolder,
   'minecraft:item_stack': stateful((r, src) => new ItemParser(r, src)),
   'minecraft:item_predicate': {
-    // ItemPredicateArgument: an item or #tag (the port's /clear reads no component tests)
+    // ItemPredicateArgument: an item or #tag (or * for anything), with component tests in brackets
     parse(r, _n, src) {
-      const start = r.cursor, tag = r.canRead() && r.peek() === '#'; if (tag) r.skip();
+      const start = r.cursor;
+      if (r.canRead() && r.peek() === '*') { r.skip(); return { any: true }; }
+      const tag = r.canRead() && r.peek() === '#'; if (tag) r.skip();
       const id = r.readId();
       if (tag ? !src.itemTags.includes(id) : !src.items.includes(id)) { r.cursor = start; throw r.err(tag ? 'arguments.item.tag.unknown' : 'argument.item.id.invalid', id); }
+      if (r.canRead() && r.peek() === '[') { let depth = 0; do { const c = r.read(); if (c === '[') depth++; else if (c === ']') depth--; } while (depth > 0 && r.canRead()); }
+      return { id, tag };
     },
     suggest(b, _n, src) { suggestResource(src.itemTags, b, '#'); suggestResource(src.items, b); return b.result; },
   },
   'minecraft:block_state': stateful((r, src) => new BlockParser(r, src, false)),
   'minecraft:block_predicate': stateful((r, src) => new BlockParser(r, src, true)),
   'minecraft:block_pos': {
-    parse(r) { coords3(r, true); },
+    parse(r) { return coords3(r, true); },
     suggest(b, _n, src) { const at = src.relevant(); return suggestCoords(b, b.remaining.startsWith('^') ? [['^', '^', '^']] : [at ?? ['~', '~', '~']], validator((r) => coords3(r, true))); },
   },
   'minecraft:vec3': {
-    parse(r) { coords3(r, false); },
+    parse(r, n) { return coords3(r, false, n.props?.center !== false); },
     suggest(b, _n, src) { const at = src.absolute(); return suggestCoords(b, b.remaining.startsWith('^') ? [['^', '^', '^']] : [at ?? ['~', '~', '~']], validator((r) => coords3(r, false))); },
   },
+  'minecraft:vec2': { parse(r) { return coords2(r, false); } },
+  'minecraft:column_pos': { parse(r) { return coords2(r, true); } },
   'minecraft:rotation': {
     parse(r) {
       const start = r.cursor;
       if (!r.canRead()) throw r.err('argument.rotation.incomplete');
-      worldCoord(r, false);
+      const yaw = worldCoord(r, false);
       if (!r.canRead() || r.peek() !== ' ') { r.cursor = start; throw r.err('argument.rotation.incomplete'); }
-      r.skip(); worldCoord(r, false);
+      r.skip(); const pitch = worldCoord(r, false);
+      return { yaw, pitch };
     },
+  },
+  'minecraft:angle': {
+    parse(r) { if (!r.canRead()) throw r.err('argument.angle.incomplete'); const rel = r.peek() === '~'; if (rel) r.skip(); const v = r.canRead() && r.peek() !== ' ' ? r.readFloat() : 0; if (!Number.isFinite(v)) throw r.err('argument.angle.invalid'); return { rel, v }; },
   },
   'minecraft:time': {
     parse(r, n) {
@@ -589,28 +888,103 @@ export const TYPES: Record<string, ArgType> = {
       if (!f) throw r.err('argument.time.invalid_unit');
       const ticks = Math.round(Math.fround(v * f)), min = num(n.props, 'min') ?? 0;
       if (ticks < min) throw r.err('argument.time.tick_count_too_low', min, ticks);
+      return ticks;
     },
     suggest(b) { const r = new StringReader(b.remaining); try { r.readFloat(); } catch { return []; } return suggestStrings(['d', 's', 't', ''], b.createOffset(b.start + r.cursor)).result; },
   },
-  'minecraft:gamemode': {
-    parse(r) { const w = r.readUnquotedString(); if (!['survival', 'creative', 'adventure', 'spectator'].includes(w)) throw r.err('argument.gamemode.invalid', w); },
-    suggest(b) { return suggestStrings(['survival', 'creative', 'adventure', 'spectator'], b).result; },
+  'minecraft:gamemode': choice(['survival', 'creative', 'adventure', 'spectator'], 'argument.gamemode.invalid'),
+  'minecraft:entity_anchor': choice(ANCHORS, 'argument.anchor.invalid'),
+  'minecraft:heightmap': choice(HEIGHTMAPS, 'argument.enum.invalid'),
+  'minecraft:team_color': choice([...COLORS, 'reset'], 'argument.color.invalid'),
+  'minecraft:operation': {
+    parse(r) { const s = r.cursor; while (r.canRead() && r.peek() !== ' ') r.skip(); const op = r.s.slice(s, r.cursor); if (!OPERATIONS.includes(op)) { r.cursor = s; throw r.err(op ? 'arguments.operation.invalid' : 'arguments.operation.invalid'); } return op; },
+    suggest(b) { return suggestStrings(OPERATIONS, b).result; },
+  },
+  'minecraft:swizzle': {
+    parse(r) {
+      const s = r.cursor, set = new Set<string>();
+      while (r.canRead() && r.peek() !== ' ') { const c = r.read(); if (!'xyz'.includes(c) || set.has(c)) { r.cursor = s; throw r.err('arguments.swizzle.invalid'); } set.add(c); }
+      return set;
+    },
+    suggest(b) { return suggestStrings(['xyz', 'x', 'y', 'z', 'xy', 'xz', 'yz'], b).result; },
+  },
+  'minecraft:int_range': { parse(r) { return readRange(r, true); } },
+  'minecraft:float_range': { parse(r) { return readRange(r, false); } },
+  'minecraft:dimension': {
+    parse(r, _n, src) { const s = r.cursor, id = r.readId(); if (!src.dimensions.includes(id)) { r.cursor = s; throw r.err('argument.dimension.invalid', id); } return id; },
+    suggest(b, _n, src) { return suggestResource(src.dimensions, b).result; },
+  },
+  'minecraft:objective': {
+    parse(r) { return r.readUnquotedString(); },
+    suggest(b, _n, src) { return suggestStrings(src.objectives(), b).result; },
+  },
+  'minecraft:objective_criteria': {
+    parse(r, _n, src) { const s = r.cursor; while (r.canRead() && r.peek() !== ' ') r.skip(); const c = r.s.slice(s, r.cursor); if (!src.criteriaNames().includes(c) && !/^minecraft\.[a-z_]+:minecraft\.[a-z0-9_./]+$/.test(c)) { r.cursor = s; throw r.err('argument.criteria.invalid', c); } return c; },
+    suggest(b, _n, src) { return suggestStrings(src.criteriaNames(), b).result; },
+  },
+  'minecraft:scoreboard_slot': {
+    parse(r, _n, src) { const s = r.cursor, w = r.readUnquotedString(); if (!src.displaySlots.includes(w)) { r.cursor = s; throw r.err('argument.scoreboardDisplaySlot.invalid', w); } return w; },
+    suggest(b, _n, src) { return suggestStrings(src.displaySlots, b).result; },
+  },
+  'minecraft:team': { parse(r) { return r.readUnquotedString(); }, suggest(b, _n, src) { return suggestStrings(src.teams(), b).result; } },
+  'minecraft:uuid': {
+    parse(r) { const s = r.cursor; while (r.canRead() && /[0-9a-fA-F-]/.test(r.peek())) r.skip(); const u = r.s.slice(s, r.cursor); if (!/^[0-9a-fA-F]{1,8}-[0-9a-fA-F]{1,4}-[0-9a-fA-F]{1,4}-[0-9a-fA-F]{1,4}-[0-9a-fA-F]{1,12}$/.test(u)) { r.cursor = s; throw r.err('argument.uuid.invalid'); } return u.toLowerCase(); },
+  },
+  'minecraft:hex_color': {
+    parse(r) { const s = r.cursor, w = r.readUnquotedString(); if (!/^[0-9a-fA-F]{6}$/.test(w)) { r.cursor = s; throw r.err('argument.hexcolor.invalid', w); } return parseInt(w, 16); },
   },
   'minecraft:resource': {
     parse(r, n, src) {
       const reg = String(n.props?.registry), id = r.readId();
       if (!registryIds(src, reg, r).includes(id)) throw r.err('argument.resource.not_found', id, reg);
+      return id;
     },
     suggest(b, n, src) { return suggestResource(registryIds(src, String(n.props?.registry)), b).result; },
   },
-  'minecraft:resource_key': { parse(r) { r.readId(); }, suggest(b, n, src) { return suggestResource(registryIds(src, String(n.props?.registry)), b).result; } },
+  'minecraft:resource_key': { parse(r) { return r.readId(); }, suggest(b, n, src) { return suggestResource(registryIds(src, String(n.props?.registry)), b).result; } },
   'minecraft:resource_or_tag_key': {
-    parse(r) { if (r.canRead() && r.peek() === '#') r.skip(); r.readId(); },
+    parse(r) { const tag = r.canRead() && r.peek() === '#'; if (tag) r.skip(); return { tag, id: r.readId() }; },
     suggest(b, n, src) { const reg = String(n.props?.registry); suggestResource(src.registryTags(reg), b, '#'); return suggestResource(registryIds(src, reg), b).result; },
   },
-  'minecraft:resource_location': { parse(r) { r.readId(); } },
-  'minecraft:message': { parse(r) { r.cursor = r.s.length; } },
-  'minecraft:nbt_compound_tag': { parse(r) { snbtValue(r, true); } },
+  'minecraft:resource_or_tag': {
+    parse(r, n, src) {
+      const reg = String(n.props?.registry), s = r.cursor, tag = r.canRead() && r.peek() === '#'; if (tag) r.skip();
+      const id = r.readId();
+      if (tag ? !src.registryTags(reg).includes(id) : !registryIds(src, reg, r).includes(id)) { r.cursor = s; throw r.err(tag ? 'argument.resource_tag.not_found' : 'argument.resource.not_found', id, reg); }
+      return { tag, id };
+    },
+    suggest(b, n, src) { const reg = String(n.props?.registry); suggestResource(src.registryTags(reg), b, '#'); return suggestResource(registryIds(src, reg), b).result; },
+  },
+  'minecraft:resource_location': { parse(r) { return r.readId(); } },
+  'minecraft:particle': {
+    parse(r, _n, src) { const s = r.cursor, id = r.readId(); if (!registryIds(src, 'minecraft:particle_type').includes(id)) { r.cursor = s; throw r.err('particle.notFound', id); } const opts = r.canRead() && r.peek() === '{' ? snbtValue(r, true) : null; return { id, opts }; },
+    suggest(b, _n, src) { return suggestResource(registryIds(src, 'minecraft:particle_type'), b).result; },
+  },
+  'minecraft:message': {
+    // MessageArgument: the text to the end, with the selectors in it (for those who may use selectors)
+    parse(r, _n, src) {
+      const text = r.remaining, base = r.cursor, parts: { start: number; end: number; sel: import('./cmd/selector').Selector }[] = [];
+      for (let i = 0; i < text.length; i++) {
+        if (text[i] !== '@' || !(i + 1 < text.length && 'aenprs'.includes(text[i + 1]))) continue;
+        const sr = new StringReader(r.s, base + i, r.tr);
+        try { const sel = new SelectorParser(sr, src).parse(); parts.push({ start: i, end: sr.cursor - base, sel }); i = sr.cursor - base - 1; } catch (e) { if (!(e instanceof CSE)) throw e; throw e; }
+      }
+      r.cursor = r.s.length; return { text, parts };
+    },
+  },
+  'minecraft:component': {
+    // ComponentArgument: a text component as SNBT (or JSON)
+    parse(r) { return snbtValue(r); },
+  },
+  'minecraft:style': { parse(r) { return snbtValue(r, true); } },
+  'minecraft:nbt_compound_tag': { parse(r) { return snbtValue(r, true); } },
+  'minecraft:nbt_tag': { parse(r) { return snbtValue(r); } },
+  'minecraft:item_slot': {
+    parse(r, _n, src) { const s = r.cursor, w = r.readUnquotedString(); if (src.slotNames().indexOf(w) < 0) { r.cursor = s; throw r.err('slot.unknown', w); } return w; },
+    suggest(b, _n, src) { return suggestStrings(src.slotNames(), b).result; },
+  },
+  'minecraft:template_mirror': choice(['none', 'front_back', 'left_right'], 'argument.enum.invalid'),
+  'minecraft:template_rotation': choice(['none', 'clockwise_90', '180', 'counterclockwise_90'], 'argument.enum.invalid'),
 };
 /** the suggestions of nodes with their own provider (ArgumentBuilder.suggests) */
 const CUSTOM: Record<string, (b: SuggestionsBuilder, n: CmdNode, src: Source, ctx: Ctx) => Suggestion[]> = {

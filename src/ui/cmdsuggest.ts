@@ -5,57 +5,17 @@ import { Dispatcher, SuggestionsBuilder, makeSuggestions, applySuggestion, sugge
 import type { TextField, Screen } from './ui';
 import type { Gfx } from './gfx';
 import type { Game } from '../engine/game';
-import { EFFECTS } from '../game/effects';
-import { BOAT_ITEMS } from '../game/boats';
+import { commandTree, parseSource, playerSource } from '../game/cmd/engine';
 
 /** ARGUMENT_STYLES: aqua, yellow, green, light purple, gold, round again; the rest grey (LITERAL_STYLE), the unread red */
 const ARG_STYLES = ['§b', '§e', '§a', '§d', '§6'];
 const LINE_LIMIT = 10, FILL = 0xd0000000;
 
-let tree: Dispatcher | null = null, loading: Promise<void> | null = null;
-/** the command tree (public/commands.json, made by the setup); without it there are no suggestions */
-function loadTree(): Promise<void> {
-  return (loading ??= fetch('commands.json').then((r) => (r.ok ? r.json() : null)).then((j) => { if (j) tree = new Dispatcher(j); }).catch(() => {}));
-}
-
-/** ClientSuggestionProvider over the game */
-function makeSource(g: Game): Source {
-  const ns = (id: string) => (id.includes(':') ? id : 'minecraft:' + id), short = (id: string) => id.replace(/^minecraft:/, '');
-  const tr = (k: string, ...a: (string | number)[]) => g.uiAssets.tr(k, ...a);
-  const items = Object.keys(g.assets.items ?? {}).filter((i) => i !== 'air').map(ns);
-  const itemTags = Object.keys(g.survival.gameData.itemTags ?? {}).map(ns);
-  const blockNames = g.blocks.names.map(ns), blockTags = Object.keys(g.worldgen.blockTags ?? {}).map(ns);
-  const mobs = g.mobs.types();
-  const entityTypes = ['player', 'item', ...mobs].map(ns);
-  const summonable = [...mobs, 'lightning_bolt', 'end_crystal', ...BOAT_ITEMS].map((id) => ({ id: ns(id), name: tr('entity.minecraft.' + id) }));
-  const registries: Record<string, () => string[]> = {
-    'minecraft:entity_type': () => [...new Set([...entityTypes, ...summonable.map((e) => e.id)])],
-    'minecraft:mob_effect': () => Object.keys(EFFECTS).map(ns),
-    'minecraft:enchantment': () => Object.keys(g.survival.ench.defs).map(ns),
-    'minecraft:timeline': () => Object.keys(g.worldgen.timelines ?? { day: 1 }).map(ns),
-    'minecraft:advancement': () => [...g.advancements.nodes.keys()].map(ns),
-    'minecraft:recipe': () => Object.keys(g.survival.gameData.recipes ?? {}).filter((id) => !g.survival.recipes.isSpecial(id)).map(ns),
-    'minecraft:worldgen/structure': () => Object.keys(g.worldgen.structures ?? {}).map(ns),
-  };
-  const cache = new Map<string, string[]>();
-  const hitText = (abs: boolean): [string, string, string] | null => {
-    const h = g.hit; if (!h) return null;
-    return abs ? [h.px.toFixed(2), h.py.toFixed(2), h.pz.toFixed(2)] : [String(h.x), String(h.y), String(h.z)];
-  };
-  return {
-    tr, playerName: g.playerName,
-    canUse: (c) => g.cheats || ['help', 'me', 'seed'].includes(c),
-    items, itemTags, blockNames, blockTags,
-    blockProps: (id) => { const n = short(id); if (!id.startsWith('minecraft:') || !g.blocks.has(n)) return null; return g.blocks.props[g.blocks.block(n)]; },
-    registry: (id) => { const f = registries[id]; if (!f) return null; let l = cache.get(id); if (!l) cache.set(id, (l = f())); return l; },
-    registryTags: (id) => (id === 'minecraft:worldgen/structure' ? Object.keys(g.worldgen.structureTags ?? {}).map(ns) : []),
-    entityTypes, summonable,
-    relevant: () => hitText(false), absolute: () => hitText(true),
-    timeMarkers: ['day', 'midnight', 'night', 'noon'].map(ns),
-    timelines: Object.keys(g.worldgen.timelines ?? { day: 1 }).map(ns),
-    criteria: (id) => Object.keys(g.advancements.nodes.get(short(id))?.criteria ?? {}),
-  };
-}
+let tree: Dispatcher | null = null;
+/** the command tree the game runs commands from (without it there are no suggestions) */
+const loadTree = () => commandTree().then((t) => { tree = t; });
+/** ClientSuggestionProvider over the game, with the player's rights */
+const makeSource = (g: Game): Source => parseSource(g, playerSource(g).perm);
 
 /** CommandSuggestions.getLastWordIndex: after the last run of whitespace */
 const lastWordIndex = (s: string) => { let r = 0; const re = /\s+/g; let m: RegExpExecArray | null; while ((m = re.exec(s))) r = m.index + m[0].length; return r; };

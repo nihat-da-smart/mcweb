@@ -1,0 +1,136 @@
+// The commands that change the world: /setblock, /fill, /summon and /locate, as the game's command classes run them.
+import { command, type Cmd } from '../engine';
+import { blockPosOf, posOf, type Coords } from '../selector';
+import type { Vec3 } from '../source';
+import type { BlockArg } from '../../brigadier';
+import { F } from '../../../shared/stateinfo';
+import { boatKind } from '../../boats';
+
+const short = (id: string) => id.replace(/^minecraft:/, '');
+/** BlockStateArgument: the state with the properties given (the rest the block's defaults) */
+export function stateOf(c: Cmd, b: BlockArg): number {
+  const bl = c.g.blocks; let s = bl.id(short(b.id));
+  for (const [k, v] of Object.entries(b.props)) if (bl.hasProp(s, k)) s = bl.with(s, k, v);
+  return s;
+}
+/** BlockPredicateArgument: a block (with the properties named) or any block of a tag, and its data (contained in what it has) */
+export function blockTest(c: Cmd, b: BlockArg): (x: number, y: number, z: number) => boolean {
+  const g = c.g, bl = g.blocks;
+  const blocks = b.tag ? new Set((g.worldgen.blockTags?.[b.id] as string[] | undefined ?? []).filter((n) => bl.has(short(n))).map((n) => bl.block(short(n)))) : new Set([bl.block(short(b.id))]);
+  const props = Object.entries(b.props);
+  return (x, y, z) => {
+    const s = g.world.getState(x, y, z);
+    return blocks.has(bl.stateBlock[s]) && props.every(([k, v]) => (b.tag ? !bl.hasProp(s, k) || bl.get(s, k) === v : bl.get(s, k) === v));
+  };
+}
+/** the world's height (Level.isOutsideBuildHeight) and its loaded chunks */
+function checkLoaded(c: Cmd, p: Vec3) {
+  if (p[1] < c.g.world.minY || p[1] >= c.g.world.buildTop) throw c.fail('argument.pos.outofworld');
+  if (!c.g.world.isLoaded(p[0], p[2])) throw c.fail('argument.pos.unloaded');
+}
+/**
+ * BlockInput.place: the state takes the shape its neighbours ask for (not when strict), the properties given win over that,
+ * the block entity takes the data given; set without its side effects, the neighbours told afterwards
+ * (Level.updateNeighboursOnBlockSet) unless strict
+ */
+export function placeBlock(c: Cmd, x: number, y: number, z: number, state: number, b: BlockArg, strict: boolean): boolean {
+  const g = c.g, sim = g.sim, bl = g.blocks;
+  let st = state;
+  if (!strict) {
+    st = sim.shapes.fromNeighbours(state, x, y, z, sim, sim, sim.random);
+    if (g.info.flags[st] & F.AIR) st = state;
+    for (const [k, v] of Object.entries(b.props)) if (bl.hasProp(st, k)) st = bl.with(st, k, v);
+  }
+  let affected = sim.setBlock(x, y, z, st, strict ? 2 | 16 : 2);
+  if (b.nbt && g.survival.blockEntities) { g.survival.blockEntities.removed(x, y, z); g.survival.blockEntities.fromStructure([{ x, y, z, nbt: b.nbt }]); affected = true; }
+  return affected;
+}
+
+// ---------------- SetBlockCommand
+for (const mode of ['', ' replace', ' keep', ' destroy', ' strict']) command('setblock pos block' + mode, (c) => {
+  const g = c.g, p = blockPosOf(c.get<Coords>('pos'), c.src), b = c.get<BlockArg>('block'), state = stateOf(c, b), strict = mode === ' strict';
+  checkLoaded(c, p);
+  // (keep: only where the block is air)
+  if (mode === ' keep' && !(g.info.flags[g.world.getState(p[0], p[1], p[2])] & F.AIR)) throw c.fail('commands.setblock.failed');
+  let needed = true;
+  if (mode === ' destroy') { g.sim.destroyBlock(p[0], p[1], p[2], true); needed = !(g.info.flags[state] & F.AIR) || !(g.info.flags[g.world.getState(p[0], p[1], p[2])] & F.AIR); }
+  const old = g.world.getState(p[0], p[1], p[2]);
+  if (needed && !placeBlock(c, p[0], p[1], p[2], state, b, strict)) throw c.fail('commands.setblock.failed');
+  if (!strict) g.sim.updateNeighborsAt(p[0], p[1], p[2], g.blocks.stateBlock[old]);
+  c.ok('commands.setblock.success', true, p[0], p[1], p[2]);
+  return 1;
+});
+
+// ---------------- FillCommand: every block of the box (a filter of what may be replaced), the neighbours told at the end
+function fill(c: Cmd, mode: string, filter: ((x: number, y: number, z: number) => boolean) | null) {
+  const g = c.g, a = blockPosOf(c.get<Coords>('from'), c.src), z2 = blockPosOf(c.get<Coords>('to'), c.src), b = c.get<BlockArg>('block'), state = stateOf(c, b), strict = mode === 'strict';
+  const lo = [0, 1, 2].map((i) => Math.min(a[i], z2[i])), hi = [0, 1, 2].map((i) => Math.max(a[i], z2[i]));
+  const area = (hi[0] - lo[0] + 1) * (hi[1] - lo[1] + 1) * (hi[2] - lo[2] + 1), limit = g.rules.maxBlockModifications;
+  if (area > limit) throw c.fail('commands.fill.toobig', limit, area);
+  // (BlockPosArgument.getLoadedBlockPos for both corners, and the chunks between)
+  checkLoaded(c, a); checkLoaded(c, z2);
+  for (let cx = lo[0] >> 4; cx <= hi[0] >> 4; cx++) for (let cz = lo[2] >> 4; cz <= hi[2] >> 4; cz++) if (!g.world.isLoaded(cx * 16, cz * 16)) throw c.fail('argument.pos.unloaded');
+  const air = { id: 'minecraft:air', tag: false, props: {}, nbt: null } as BlockArg, updates: [number, number, number, number][] = [];
+  let n = 0;
+  for (let z = lo[2]; z <= hi[2]; z++) for (let y = lo[1]; y <= hi[1]; y++) for (let x = lo[0]; x <= hi[0]; x++) {
+    if (filter && !filter(x, y, z)) continue;
+    const old = g.world.getState(x, y, z), edge = x === lo[0] || x === hi[0] || y === lo[1] || y === hi[1] || z === lo[2] || z === hi[2];
+    // Mode.affector (destroy breaks what is there first) and Mode.filter (outline leaves the inside, hollow empties it, keep only fills air)
+    let affected = false;
+    if (mode === 'destroy') affected = g.sim.destroyBlock(x, y, z, true);
+    let put: BlockArg | null = b, st = state;
+    if (mode === 'outline' && !edge) put = null;
+    if (mode === 'hollow' && !edge) { put = air; st = 0; }
+    if (mode === 'keep' && !(g.info.flags[old] & F.AIR)) put = null;
+    if (put === null || !placeBlock(c, x, y, z, st, put, strict)) { if (affected) n++; continue; }
+    if (!strict) updates.push([x, y, z, old]);
+    n++;
+  }
+  for (const [x, y, z, old] of updates) g.sim.updateNeighborsAt(x, y, z, g.blocks.stateBlock[old]);
+  if (!n) throw c.fail('commands.fill.failed');
+  c.ok('commands.fill.success', true, n);
+  return n;
+}
+for (const mode of ['', 'replace', 'destroy', 'keep', 'hollow', 'outline', 'strict']) command('fill from to block' + (mode ? ' ' + mode : ''), (c) => fill(c, mode || 'replace', null));
+for (const mode of ['', 'destroy', 'hollow', 'outline', 'strict']) command('fill from to block replace filter' + (mode ? ' ' + mode : ''), (c) => fill(c, mode || 'replace', blockTest(c, c.get<BlockArg>('filter'))));
+
+// ---------------- SummonCommand: a mob (its gear and kind only without data), a bolt, a crystal, a boat, a cart, an orb, primed TNT
+function summon(c: Cmd, pos: Vec3, nbt: Record<string, unknown> | null): number {
+  const g = c.g, type = short(c.get<string>('entity')), [x, y, z] = pos, name = () => c.tr('entity.minecraft.' + type);
+  if (y < -2.0e7 || y >= 2.0e7 || Math.abs(x) >= 3.0e7 || Math.abs(z) >= 3.0e7) throw c.fail('commands.summon.invalidPosition');
+  const done = (shown: string) => { c.ok('commands.summon.success', true, shown); return 1; };
+  if (type === 'lightning_bolt') { g.weather.strike(x, y, z); return done(name()); }
+  if (type === 'end_crystal') { g.endFight.add(x, y, z, true); return done(name()); }
+  if (boatKind(type)) { g.boats.boats.add(type, x, y, z); return done(name()); }
+  if (type === 'experience_orb') { g.survival.orbs.spawn(x, y, z, typeof nbt?.Value === 'number' ? nbt.Value : 0); return done(name()); }
+  if (type === 'tnt') { g.projectiles.prime(x - 0.5, y, z - 0.5, 'player', typeof nbt?.fuse === 'number' ? nbt.fuse : 80); return done(name()); }
+  if (['minecart', 'chest_minecart', 'furnace_minecart', 'hopper_minecart', 'tnt_minecart'].includes(type)) { g.carts.carts.add(type as never, x, y, z); return done(name()); }
+  if (!g.mobs.types().includes(type)) throw c.fail('commands.summon.failed');
+  if (!g.mobs.canSpawnType(type)) throw c.fail('commands.summon.failed.peaceful');
+  // SummonCommand.createEntity: facing south unless the data turns it; finalizeSpawn (its gear, its kind) only without data
+  const m = g.mobs.spawn(type, x, y, z, false, 0, undefined, 'command', nbt ?? undefined, !nbt);
+  if (!m) throw c.fail('commands.summon.failed');
+  return done(c.g.cmdEntities.mob(m).name());
+}
+command('summon entity', (c) => summon(c, c.src.pos, null));
+command('summon entity pos', (c) => summon(c, posOf(c.get<Coords>('pos'), c.src), null));
+command('summon entity pos nbt', (c) => summon(c, posOf(c.get<Coords>('pos'), c.src), c.get<Record<string, unknown>>('nbt')));
+
+// ---------------- LocateCommand: the nearest start of a structure (or of any in a #tag), searched by the generator
+command('locate structure structure', (c) => {
+  const g = c.g, arg = c.get<{ tag: boolean; id: string }>('structure'), printable = (arg.tag ? '#' : '') + arg.id;
+  const ids: string[] = arg.tag ? (g.worldgen.structureTags?.[arg.id] as string[] | undefined) ?? [] : [arg.id];
+  if (arg.tag && !g.worldgen.structureTags?.[arg.id]) throw c.fail('commands.locate.structure.invalid', printable);
+  const [bx, by, bz] = c.src.pos.map(Math.floor), w0 = g.world, src = c.src;
+  // (the generator answers later; the message comes then)
+  void g.world.ask({ type: 'locateStructure', ids, x: bx, y: by, z: bz }).then((res) => {
+    if (g.world !== w0) return;
+    if (res?.unknown) { src.sendFailure(c.tr('commands.locate.structure.invalid', printable)); return; }
+    const pos = res?.pos as [number, number, number, string] | null;
+    if (!pos) { src.sendFailure(c.tr('commands.locate.structure.not_found', printable)); return; }
+    const name = arg.tag ? `${printable} (${pos[3]})` : arg.id, f = Math.fround, dx = f(pos[0] - bx), dz = f(pos[2] - bz);
+    const dist = Math.floor(f(Math.sqrt(f(f(dx * dx) + f(dz * dz)))));
+    src.sendSuccess(() => c.tr('commands.locate.structure.success', name, '§a[' + c.tr('chat.coordinates', pos[0], '~', pos[2]) + ']§r', dist), false);
+  });
+  return 1;
+});

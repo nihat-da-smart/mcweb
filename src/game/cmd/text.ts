@@ -1,0 +1,100 @@
+// Text components (Component, ComponentUtils.updateForEntity) as the port writes text: a string, a list, or an object
+// with text, translate (and with), score, selector or keybind, a style (colour, bold, italic, underlined, struck through,
+// obfuscated, a hover text) and extra parts that take on its style. Read from SNBT or JSON; drawn as formatted text.
+import type { Source } from './source';
+import { findEntities } from './selector';
+import { StringReader } from '../brigadier';
+import { withHover } from '../../ui/hover';
+import { keyDisplay } from '../../engine/keys';
+import type { Selector } from './selector';
+import type { Ent } from './ents';
+
+const COLORS: Record<string, string> = { black: '0', dark_blue: '1', dark_green: '2', dark_aqua: '3', dark_red: '4', dark_purple: '5', gold: '6', gray: '7', dark_gray: '8', blue: '9', green: 'a', aqua: 'b', red: 'c', light_purple: 'd', yellow: 'e', white: 'f' };
+interface Style { color?: string; bold?: boolean; italic?: boolean; underlined?: boolean; strikethrough?: boolean; obfuscated?: boolean; hover?: string }
+/** the formatting codes for a style, from the plain default */
+function codes(s: Style): string {
+  let out = s.color ? (s.color.startsWith('#') ? '§#' + s.color.slice(1) : '§' + (COLORS[s.color] ?? 'f')) : '§r';
+  if (s.obfuscated) out += '§k'; if (s.bold) out += '§l'; if (s.strikethrough) out += '§m'; if (s.underlined) out += '§n'; if (s.italic) out += '§o';
+  return out;
+}
+/** Style codecs: what an object's own style changes */
+function styleOf(o: Record<string, unknown>, parent: Style): Style {
+  const s: Style = { ...parent }, b = (v: unknown) => v === true || v === 1 || v === 'true';
+  if (typeof o.color === 'string') { const c = o.color.toLowerCase(); if (c in COLORS || /^#[0-9a-f]{6}$/.test(c)) s.color = c; else if (c === 'reset') delete s.color; }
+  for (const k of ['bold', 'italic', 'underlined', 'strikethrough', 'obfuscated'] as const) if (k in o) s[k] = b(o[k]);
+  return s;
+}
+export interface TextContext {
+  source: Source | null; tr: (key: string, ...a: (string | number)[]) => string;
+  /** ResolutionContext.defaultScoreboardEntity: whose score * names (the source's entity unless overridden) */
+  scoreEntity?: Ent | null;
+}
+/** ComponentUtils.updateForEntity and the text it comes to: every part with its whole style in front */
+export function renderText(v: unknown, ctx: TextContext, parent: Style = {}, depth = 0): string {
+  if (depth > 32) return '';
+  if (v === null || v === undefined) return '';
+  if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return codes(parent) + String(v);
+  if (Array.isArray(v)) {
+    // a list: the first part's style is what the rest take on
+    if (!v.length) return '';
+    const first = v[0], st = first && typeof first === 'object' && !Array.isArray(first) ? styleOf(first as Record<string, unknown>, parent) : parent;
+    return renderText(first, ctx, parent, depth + 1) + v.slice(1).map((x) => renderText(x, ctx, st, depth + 1)).join('');
+  }
+  const o = v as Record<string, unknown>, st = styleOf(o, parent);
+  let body = '';
+  if ('text' in o) body = codes(st) + String(o.text ?? '');
+  else if (typeof o.translate === 'string') {
+    const args = (Array.isArray(o.with) ? o.with : []).map((a) => renderText(a, ctx, st, depth + 1) + codes(st));
+    let t = ctx.tr(o.translate, ...args);
+    if (t === o.translate && typeof o.fallback === 'string') t = o.fallback.replace(/%(\d+\$)?s/g, () => args.shift() ?? '');
+    body = codes(st) + t;
+  } else if (o.score && typeof o.score === 'object') {
+    // ScoreContents: the holder's score (* is whoever runs it), empty when there is none
+    const sc = o.score as { name?: string; objective?: string }, src = ctx.source;
+    let name = String(sc.name ?? '');
+    const who = ctx.scoreEntity !== undefined ? ctx.scoreEntity : src?.entity ?? null;
+    if (src && name === '*') name = who ? (who.isPlayer ? src.game.playerName : who.uuid) : '';
+    else if (src && name.startsWith('@')) { const sel = parseSel(name, src); const e = sel ? findEntities(sel, src)[0] : undefined; name = e ? (e.isPlayer ? src.game.playerName : e.uuid) : ''; }
+    const val = src ? src.game.scoreboard.get(name, String(sc.objective ?? ''))?.value : undefined;
+    body = codes(st) + (val !== undefined ? String(val) : '');
+  } else if (typeof o.selector === 'string') {
+    // SelectorContents: the names of what it finds, apart by the separator (", " in grey by default)
+    const src = ctx.source, sel = src ? parseSel(o.selector, src) : null, found = sel && src ? findEntities(sel, src) : [];
+    const sep = o.separator !== undefined ? renderText(o.separator, ctx, st, depth + 1) : '§7, ';
+    body = found.map((e) => codes(st) + e.name()).join(sep);
+  } else if (typeof o.keybind === 'string') body = codes(st) + keyDisplay(o.keybind, ctx.tr);
+  if (Array.isArray(o.extra)) body += o.extra.map((x) => renderText(x, ctx, st, depth + 1)).join('');
+  // HoverEvent.ShowText: the text shows its own text when pointed at in the chat
+  const hv = o.hover_event ?? o.hoverEvent;
+  if (hv && typeof hv === 'object' && (hv as { action?: string }).action === 'show_text') {
+    const h = hv as { value?: unknown; contents?: unknown }, tip = renderText(h.value ?? h.contents, ctx, {}, depth + 1);
+    body = withHover('text:' + tip, tip, body);
+  }
+  return body;
+}
+function parseSel(text: string, src: Source): Selector | null {
+  try { const { parseSelector } = selectorParser; return parseSelector(new StringReader(text, 0, src.game.uiAssets.tr.bind(src.game.uiAssets)), src); } catch { return null; }
+}
+/** set by the command engine: how a selector in a component is read */
+export const selectorParser: { parseSelector: (r: StringReader, src: Source) => Selector } = { parseSelector: () => { throw new Error('no selector parser'); } };
+/** a style (a style argument, a team colour) as the codes that start it */
+export function styleCodes(style: unknown): string { return style && typeof style === 'object' ? codes(styleOf(style as Record<string, unknown>, {})) : ''; }
+/**
+ * NumberFormat.format: a score as its objective or its own number format shows it (blank, a fixed text, or the number in a
+ * style), else in the default style of where it is shown (StyledFormat.SIDEBAR_DEFAULT red, PLAYER_LIST_DEFAULT yellow)
+ */
+export function formatScore(value: number, own: unknown, objective: unknown, fallback: string): string {
+  const f = (own ?? objective) as { type?: string; text?: string; style?: unknown } | undefined;
+  if (!f) return fallback + value;
+  if (f.type === 'blank') return '';
+  if (f.type === 'fixed') return f.text ?? '';
+  return styleCodes(f.style) + value;
+}
+/** PlayerTeam.formatNameForTeam: the team's prefix, the name and its suffix, in the team's colour */
+export function teamName(team: { color: string; prefix: string; suffix: string } | undefined, name: string): string {
+  if (!team) return name;
+  const body = team.prefix + name + team.suffix, c = COLORS[team.color];
+  return c ? '\u00a7' + c + body.replace(/\u00a7r/g, '\u00a7r\u00a7' + c) : body;
+}
+/** the text of a component without its formatting (a plain name) */
+export function plainOf(v: unknown, ctx: TextContext): string { return renderText(v, ctx).replace(/§#[0-9a-fA-F]{6}|§./g, ''); }

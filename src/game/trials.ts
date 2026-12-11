@@ -6,6 +6,7 @@
 // at a time. Once all are dead it opens its shutter and ejects a reward for every player who took part, then cools down
 // for half an hour. A vault takes a trial key (an ominous one for an ominous vault) once from each player and ejects its
 // loot one item at a time; it shows the kind of thing it holds while someone is near.
+import { randomUuid } from './cmd/ents';
 import type { Game } from '../engine/game';
 import type { BlockEntity } from './blockentity';
 import type { ItemStack } from './items';
@@ -279,7 +280,7 @@ export class Trials {
     const m = mobs.spawn(def.type, x, y, z, false, f(R()) * 360, undefined, 'trial_spawner', plain ? undefined : sd.entity, plain);
     if (!m) return null;
     m.data.persistent = true;
-    m.data.uuid ??= Math.random().toString(36).slice(2) + Date.now().toString(36);
+    m.data.uuid ??= randomUuid();
     if (sd.equipment) mobs.equipFromTable(m, sd.equipment.loot_table, sd.equipment.slot_drop_chances);
     this.event(3011, e.x, e.y, e.z, ominous ? 1 : 0);
     this.event(3012, bx, by, bz, ominous ? 1 : 0);

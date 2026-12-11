@@ -246,6 +246,16 @@ export class Advancements {
     if (o.translate !== undefined) { const s = this.tr(o.translate, ...(o.with ?? []).map((w) => this.text(w))); return s === o.translate && o.fallback ? o.fallback : s; }
     return o.text ?? '';
   }
+  /** the advancements option of a selector: each named advancement made (or not), or each named criterion of it done (or not) */
+  matchesSelector(want: Map<string, boolean | Map<string, boolean>>): boolean {
+    for (const [id, w] of want) {
+      const n = this.nodes.get(id.replace(/^minecraft:/, '')); if (!n) return false;
+      const p = this.progressOf(n);
+      if (typeof w === 'boolean') { if (p.isDone() !== w) return false; }
+      else for (const [c, v] of w) { if (!(c in n.criteria) || p.done(c) !== v) return false; }
+    }
+    return true;
+  }
   progressOf(n: AdvNode): Progress {
     let p = this.progress.get(n.id);
     if (!p) { p = new Progress(n.requirements); this.progress.set(n.id, p); }
