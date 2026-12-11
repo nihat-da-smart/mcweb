@@ -72,6 +72,13 @@ function accessor(c: Cmd, kind: 'entity' | 'block', arg: string, asTarget: boole
     modified: (t) => t.send(c, true, (_b, n) => c.tr('commands.item.block.modify.success', n, p[0], p[1], p[2]), () => '', () => c.fail('commands.item.target.failed')),
   } satisfies ItemAccessor<number[]>;
 }
+/** ExecuteCommand.countSlots: how many slots the source names (whatever they hold) */
+export function countSlots(c: Cmd, kind: 'entity' | 'block'): number {
+  const a = accessor(c, kind, 'source', false) as ItemAccessor<unknown>, arg = c.get<SlotSourceArg>('slots');
+  let n = 0;
+  a.each((_t, of) => { n += slotsOf(c, arg, of).length; });
+  return n;
+}
 /** ExecuteCommand.countItems: the items in the source's slots that pass the test, counted */
 export function countItems(c: Cmd, kind: 'entity' | 'block', test: (s: ItemStack) => boolean): number {
   const a = accessor(c, kind, 'source', false) as ItemAccessor<unknown>, arg = c.get<SlotSourceArg>('slots');

@@ -11,7 +11,9 @@ export const JOB_SITES: Record<string, string[]> = {
 };
 export const PROFESSIONS = Object.keys(JOB_SITES);
 export interface Poi { x: number; y: number; z: number; type: string; /** villagers holding a ticket */ owners: number[] }
-const MAX_TICKETS: Record<string, number> = { home: 1, meeting: 32 };
+const MAX_TICKETS: Record<string, number> = { home: 1, meeting: 32, beehive: 0, bee_nest: 0, nether_portal: 0, lodestone: 0, test_instance: 0, lightning_rod: 0 };
+/** PoiTypeTags.VILLAGE: the job sites, beds and bells */
+export const isVillagePoi = (t: string) => t === 'home' || t === 'meeting' || t in JOB_SITES;
 const key = (x: number, y: number, z: number) => x + ',' + y + ',' + z;
 const ckey = (cx: number, cz: number) => cx * 65536 + cz;
 
@@ -29,8 +31,11 @@ export class Pois {
       const n = blocks.name(s);
       if (job[n]) this.typeOf[s] = job[n];
       else if (n === 'bell') this.typeOf[s] = 'meeting';
-      // PoiTypes.BEEHIVE and BEE_NEST (the bee_home tag)
-      else if (n === 'beehive' || n === 'bee_nest') this.typeOf[s] = 'bee_home';
+      // PoiTypes.BEEHIVE and BEE_NEST (the bee_home tag), and those that hold no tickets: portals, lodestones, test
+      // instances and every lightning rod
+      else if (n === 'beehive' || n === 'bee_nest' || n === 'nether_portal' || n === 'lodestone') this.typeOf[s] = n;
+      else if (n === 'test_instance_block') this.typeOf[s] = 'test_instance';
+      else if (n.endsWith('lightning_rod')) this.typeOf[s] = 'lightning_rod';
       else if (info.isA(n, 'BedBlock') && blocks.get(s, 'part') === 'head') this.typeOf[s] = 'home';
     }
   }
@@ -73,6 +78,19 @@ export class Pois {
     const p = this.get(x, y, z);
     if (p) this.claim(p, owner);
     else { const k = key(x, y, z), l = this.pending.get(k) ?? []; if (!l.includes(owner)) l.push(owner); this.pending.set(k, l); }
+  }
+  /** PoiManager.findClosestWithType: the point of these types nearest a block within a distance (between blocks) */
+  closest(types: (t: string) => boolean, x: number, y: number, z: number, dist: number): Poi | null {
+    let best: Poi | null = null, bd = Infinity;
+    for (let cx = (x - dist) >> 4; cx <= (x + dist) >> 4; cx++) for (let cz = (z - dist) >> 4; cz <= (z + dist) >> 4; cz++) {
+      const m = this.byChunk.get(ckey(cx, cz)); if (!m) continue;
+      for (const p of m.values()) {
+        if (!types(p.type)) continue;
+        const d = (p.x - x) ** 2 + (p.y - y) ** 2 + (p.z - z) ** 2;
+        if (d <= dist * dist && d < bd) { bd = d; best = p; }
+      }
+    }
+    return best;
   }
   /** the points of some types within a distance, nearest first (PoiManager.findAllClosestFirstWithType) */
   near(types: (t: string) => boolean, x: number, y: number, z: number, dist: number, filter: (p: Poi) => boolean = () => true): Poi[] {

@@ -96,9 +96,9 @@ function stringify(t: Tag): string {
   return snbt(t);
 }
 /** what failed while a function was made ready (FunctionInstantiationException) */
-class InstantiationError extends Error {}
+export class InstantiationError extends Error {}
 /** MacroFunction.instantiate: each macro line with the values given, read now (a plain function is as it is) */
-function instantiate(g: Game, f: McFunction, args: Compound | null): Compiled[] {
+export function instantiate(g: Game, f: McFunction, args: Compound | null): Compiled[] {
   const tr = (k: string, ...a: (string | number)[]) => g.uiAssets.tr(k, ...a);
   if (!f.params) return f.entries.map((e) => (e as { c: Compiled }).c);
   if (!args) throw new InstantiationError(tr('commands.function.error.missing_arguments', f.id));
@@ -129,7 +129,7 @@ function instantiateAndQueue(g: Game, args: Compound | null, ctx: ExecContext, f
   let lines: Compiled[];
   try { lines = instantiate(g, f, args); }
   catch (e) { if (e instanceof InstantiationError) throw new CmdError(g.uiAssets.tr('commands.function.instantiationFailure', f.id, e.message)); throw e; }
-  ctx.next(frame, callFunction(lines, collector, returnParent, src));
+  ctx.next(frame, callFunction(lines, collector, returnParent, src, f.id));
 }
 /** FunctionCommand.decorateOutputIfNeeded: "Function x returned n" to a source that is not silent, then the callback */
 const decorate = (original: Source, f: McFunction, cb: ResultCallback | null): ResultCallback | null => (original.silent ? cb : (ok, v) => {
@@ -165,17 +165,17 @@ export function queueFunctions(fns: McFunction[], args: Compound | null, origina
 export function functionConditions(st: ChainState, ctx: ExecContext, frame: Frame, fns: McFunction[], test: (v: number) => boolean) {
   const g = st.original.game, filtered: Source[] = [];
   if (!fns.length) return;
-  const ready: Compiled[][] = [];
+  const ready: [Compiled[], string][] = [];
   try {
     for (const f of fns) {
-      try { ready.push(instantiate(g, f, null)); }
+      try { ready.push([instantiate(g, f, null), f.id]); }
       catch (e) { if (e instanceof InstantiationError) throw new CmdError(g.uiAssets.tr('commands.execute.function.instantiationFailure', f.id, e.message)); throw e; }
     }
   } catch (e) { if (!(e instanceof CmdError)) throw e; handleError(st.original, e.message, st.mods.forked); }
   for (const s of st.sources) {
     const fsrc = functionSource(s.withCallback(null));
     ctx.next(frame, isolatedCall((c, f) => {
-      for (const lines of ready) c.next(f, callFunction(lines, f.result, true, fsrc));
+      for (const [lines, id] of ready) c.next(f, callFunction(lines, f.result, true, fsrc, id));
       c.next(f, fallthrough);
     }, (_ok, v) => { if (test(v)) filtered.push(s); }));
   }
@@ -194,7 +194,7 @@ export function serverSource(g: Game): Source {
 export function runAsServer(g: Game, f: McFunction, src: Source = serverSource(g)) {
   let lines: Compiled[];
   try { lines = instantiate(g, f, null); } catch (e) { if (e instanceof InstantiationError) return; throw e; }
-  try { executeInContext(g, (ctx) => ctx.queueNext({ frame: ctx.topFrame(null), act: callFunction(lines, src.callback, false, src) })); }
+  try { executeInContext(g, (ctx) => ctx.queueNext({ frame: ctx.topFrame(null), act: callFunction(lines, src.callback, false, src, f.id) })); }
   catch (e) { console.warn('Failed to execute function ' + f.id, e); }
 }
 

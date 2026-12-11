@@ -3,6 +3,7 @@
 // village, then the next once they are all dead, five waves on Normal (and a bonus wave for a stronger omen). The red bar
 // shows how many are left. The village wins when the last wave falls (Hero of the Village for whoever killed raiders), and
 // is lost if it no longer is one. Patrols of pillagers turn up by day away from villages.
+import { isVillagePoi } from './poi';
 import type { Game } from '../engine/game';
 import type { Mob } from './mobs/entity';
 import { Raider, type RaidRef } from './mobs/raider';
@@ -303,7 +304,7 @@ export class Raids {
   /** PoiManager.sectionsToVillage up to `max` sections (Chebyshev distance between sections) */
   sectionsToVillage(x: number, y: number, z: number, max = 6): number {
     const g = this.game, sx = x >> 4, sy = y >> 4, sz = z >> 4; let best = max + 1;
-    for (const p of g.pois.near(() => true, x, y, z, (max + 1) * 16 + 16, (p) => p.owners.length > 0)) {
+    for (const p of g.pois.near(isVillagePoi, x, y, z, (max + 1) * 16 + 16, (p) => p.owners.length > 0)) {
       const d = Math.max(Math.abs((p.x >> 4) - sx), Math.abs((p.y >> 4) - sy), Math.abs((p.z >> 4) - sz));
       if (d < best) { best = d; if (d === 0) break; }
     }
@@ -313,7 +314,7 @@ export class Raids {
   createOrExtend(pos: number[]): Raid | null {
     const g = this.game;
     if (g.survival.spectator || !g.rules.raids || g.dimAttr('gameplay/can_start_raid') === false) return null;
-    const pois = g.pois.near(() => true, pos[0], pos[1], pos[2], 64, (p) => p.owners.length > 0);
+    const pois = g.pois.near(isVillagePoi, pos[0], pos[1], pos[2], 64, (p) => p.owners.length > 0);
     let c = pos;
     if (pois.length) { let sx = 0, sy = 0, sz = 0; for (const p of pois) { sx += p.x; sy += p.y; sz += p.z; } c = [Math.floor(sx / pois.length), Math.floor(sy / pois.length), Math.floor(sz / pois.length)]; }
     let raid = this.raidAt(c[0], c[1], c[2]);

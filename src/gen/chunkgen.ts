@@ -185,6 +185,8 @@ export class TerrainGenerator {
     const y = Math.min(Math.max(qy, MIN_Y >> 2), (MIN_Y >> 2) + QY - 1) - (MIN_Y >> 2);
     return b[y + ((qx & 3) + (qz & 3) * 4) * QY];
   }
+  /** BiomeSource.possibleBiomes: what the source can give (one for a fixed source) */
+  possibleBiomeNames(): string[] { return this.fixed >= 0 ? [this.biomeNames[this.fixed]] : this.end ? this.end.names : this.source.names; }
   uncachedBiome(qx: number, qy: number, qz: number): number {
     if (this.end) return this.end.find(qx, qy, qz);
     if (this.fixed >= 0) return this.fixed;

@@ -1,4 +1,7 @@
 // The commands that change the world: /setblock, /fill, /summon and /locate, as the game's command classes run them.
+import { withClick } from '../../../ui/click';
+import { withHover } from '../../../ui/hover';
+import { POI_TAGS } from '../engine';
 import { readCompound, compound } from '../tag';
 import { stackOf } from '../itemnbt';
 import { loadEntityData, loadMannequin } from '../entitydata';
@@ -207,7 +210,38 @@ command('locate structure structure', (c) => {
     if (!pos) { src.sendFailure(c.tr('commands.locate.structure.not_found', printable)); return; }
     const name = arg.tag ? `${printable} (${pos[3]})` : arg.id, f = Math.fround, dx = f(pos[0] - bx), dz = f(pos[2] - bz);
     const dist = Math.floor(f(Math.sqrt(f(f(dx * dx) + f(dz * dz)))));
-    src.sendSuccess(() => c.tr('commands.locate.structure.success', name, '§a[' + c.tr('chat.coordinates', pos[0], '~', pos[2]) + ']§r', dist), false);
+    src.sendSuccess(() => c.tr('commands.locate.structure.success', name, located(c, pos[0], '~', pos[2]), dist), false);
   });
   return 1;
+});
+/** LocateCommand.showLocateResult: the place in green brackets, a click puts a teleport there into the chat line */
+function located(c: Cmd, x: number, y: number | '~', z: number): string {
+  return '§a' + withHover('locate:' + x + ',' + y + ',' + z, c.tr('chat.coordinates.tooltip'), withClick({ action: 'suggest_command', command: `/tp @s ${x} ${y} ${z}` }, '[' + c.tr('chat.coordinates', x, y, z) + ']')) + '§r';
+}
+// the nearest of a biome (or of any in a #tag) in three dimensions, searched by the generator
+command('locate biome biome', (c) => {
+  const g = c.g, arg = c.get<{ tag: boolean; id: string }>('biome'), printable = (arg.tag ? '#' : '') + arg.id;
+  const ids: string[] = arg.tag ? ((g.worldgen.biomeTags?.[arg.id] as string[] | undefined) ?? []) : [arg.id];
+  const [bx, by, bz] = c.src.pos.map(Math.floor), w0 = g.world, src = c.src;
+  void g.world.ask({ type: 'locateBiome', biomes: ids, x: bx, y: by, z: bz, radius: 6400, hstep: 32, vstep: 64, minY: g.world.minY + 1, maxY: g.world.buildTop }).then((res) => {
+    if (g.world !== w0) return;
+    const pos = res?.pos as [number, number, number, string] | null;
+    if (!pos) { src.sendFailure(c.tr('commands.locate.biome.not_found', printable)); return; }
+    const name = arg.tag ? `${printable} (${pos[3]})` : arg.id, f = Math.fround;
+    const dist = Math.floor(f(Math.sqrt(f((pos[0] - bx) ** 2 + (pos[1] - by) ** 2 + (pos[2] - bz) ** 2))));
+    src.sendSuccess(() => c.tr('commands.locate.biome.success', name, located(c, pos[0], pos[1], pos[2]), dist), false);
+  });
+  return 1;
+});
+// PoiManager.findClosestWithType: the nearest point of interest of a type (or of any in a #tag) within 256 blocks
+command('locate poi poi', (c) => {
+  const g = c.g, arg = c.get<{ tag: boolean; id: string }>('poi'), printable = (arg.tag ? '#' : '') + arg.id, short = (s: string) => s.replace(/^minecraft:/, '');
+  const types = new Set(arg.tag ? POI_TAGS[short(arg.id)] ?? [] : [short(arg.id)]);
+  const [bx, by, bz] = c.src.pos.map(Math.floor);
+  const hit = g.pois.closest((t) => types.has(t), bx, by, bz, 256);
+  if (!hit) throw c.fail('commands.locate.poi.not_found', printable);
+  const name = arg.tag ? `${printable} (minecraft:${hit.type})` : arg.id, f = Math.fround;
+  const dist = Math.floor(f(Math.sqrt(f(f((hit.x - bx) ** 2) + f((hit.z - bz) ** 2)))));
+  c.src.sendSuccess(() => c.tr('commands.locate.poi.success', name, located(c, hit.x, '~', hit.z), dist), false);
+  return dist;
 });

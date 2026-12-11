@@ -2,6 +2,7 @@
 // fly up, turn on a player the villagers hate, crack as they are hurt and are mended with iron ingots, and now and then
 // hold out a poppy to a villager. Villagers that slept lately and panic or gossip together call one up when none is near;
 // players build them from iron blocks under a carved pumpkin.
+import { isVillagePoi } from '../poi';
 import { Mob, MobDef, MobWorld, HurtSource, Target } from './entity';
 import { Goal, MOVE, LOOK, MeleeAttackGoal, LookAtPlayerGoal, RandomLookAroundGoal, HurtByTargetGoal, NearestMobTargetGoal, WaterAvoidingRandomStrollGoal, landRandomPos, defaultRandomPosTowards } from './goals';
 import { RangedAttackGoal } from './witch';
@@ -74,7 +75,7 @@ class MoveTowardsTargetGoal extends Goal {
   stop() { this.m.target = null; }
 }
 /** the points of interest nearest a mob (the village it belongs to) */
-function poiNear(m: Mob, r: number) { return m.world.villagers?.pois.near(() => true, m.x, m.y, m.z, r) ?? []; }
+function poiNear(m: Mob, r: number) { return m.world.villagers?.pois.near(isVillagePoi, m.x, m.y, m.z, r) ?? []; }
 /** Level.isVillage: within a section of one with a point of interest */
 function inVillage(m: Mob): boolean {
   const sx = Math.floor(m.x) >> 4, sy = Math.floor(m.y) >> 4, sz = Math.floor(m.z) >> 4;

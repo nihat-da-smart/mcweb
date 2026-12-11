@@ -7,9 +7,10 @@ import { blockPosOf } from '../selector';
 import type { Ent } from '../ents';
 import {
   type Tag, type Compound, NbtPath, PathError, compound, copy, merge, equals, tooDeep, snbt, pretty, str, isNumeric, isCollection,
-  doubleValue, readCompound, readTag, javaInt,
+  doubleValue, readCompound, readTag, javaInt, int, float,
 } from '../tag';
 import { entityData, loadEntityData } from '../entitydata';
+import { CONTEXT_PATHS, computeValue } from './compute';
 import { blockEntityData, loadBlockEntityData } from '../bedata';
 
 /** DataAccessor: where the data comes from and goes back to, and how it is told */
@@ -153,6 +154,11 @@ for (const kind of KINDS) {
       command(`${base} string ${sk} source sourcePath start end`, (c) => manipulate(c, strings(c, at(c), (x) => substring(c, x, c.get<number>('start'), c.get<number>('end'), true))));
     }
     command(`${base} value value`, (c) => manipulate(c, [typed(c, 'value')]));
+    // compute: a number provider's value in a context, as a float or an int tag
+    for (const [ck, cp] of CONTEXT_PATHS) {
+      command(`${base} compute ${cp} float provider`, (c) => manipulate(c, [float(computeValue(c, ck, false))]));
+      command(`${base} compute ${cp} integer provider`, (c) => manipulate(c, [int(computeValue(c, ck, true))]));
+    }
   }
 }
 /** DataCommands.getAsText: a string as it is, a number as its SNBT; anything else is no value */

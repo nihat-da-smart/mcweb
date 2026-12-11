@@ -6,7 +6,7 @@ import { blockPosOf, getOptionalEntities, posOf, rotOf, inRange, type Coords, ty
 import type { Source, Vec3 } from '../source';
 import type { Ent } from '../ents';
 import type { BlockArg, ResourceOrId, ItemPredArg } from '../../brigadier';
-import { countItems } from './items';
+import { countItems, countSlots } from './items';
 import { itemPredicateTest } from '../itempred';
 import { blockTest } from './world';
 import { holderNames, holderName, objectiveOf } from './scoreboard';
@@ -124,6 +124,23 @@ for (const [word, expected] of [['if', true], ['unless', false]] as const) for (
     c.ok('commands.execute.conditional.pass', false); return 1;
   });
 }
+// execute if|unless slots: how many slots of entities or of a container the slot source names
+for (const [word, expected] of [['if', true], ['unless', false]] as const) for (const kind of ['entity', 'block'] as const) {
+  const p = `execute ${word} slots ${kind} source slots`;
+  modifier(p, (c) => ((countSlots(c, kind) > 0) === expected ? [c.src] : []), true);
+  command(p, (c) => {
+    const n = countSlots(c, kind);
+    if (expected) { if (n <= 0) throw c.fail('commands.execute.conditional.fail'); c.ok('commands.execute.conditional.pass_count', false, n); return n; }
+    if (n !== 0) throw c.fail('commands.execute.conditional.fail_count', n);
+    c.ok('commands.execute.conditional.pass', false); return 1;
+  });
+}
+// ExecuteCommand.checkStopwatch: the seconds a stopwatch has run, within a range
+condition('stopwatch id range', (c) => {
+  const id = c.get<string>('id'), s = c.g.stopwatches.map.get(id);
+  if (!s) throw c.fail('commands.stopwatch.does_not_exist', id);
+  return inRange(c.get<Range>('range'), c.g.stopwatches.elapsed(s) / 1000);
+});
 // ExecuteCommand.checkCustomPredicate: a predicate (by id, or written out) with the source's entity and position
 condition('predicate predicate', (c) => {
   const arg = c.get<ResourceOrId>('predicate'), g = c.g, e = c.src.entity;

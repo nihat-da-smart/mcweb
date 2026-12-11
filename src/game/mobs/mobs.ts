@@ -244,7 +244,7 @@ export class Mobs {
           const e = g.beehives.entity(x, y, z); return e ? { full: (e.bees?.length ?? 0) >= 3, nearFire: g.beehives.fireNear(x, y, z) } : null;
         },
         enterHive: (bee, x, y, z) => g.beehives.addOccupant(bee, x, y, z),
-        hivesNear: (x, y, z, r) => g.pois.near((t) => t === 'bee_home', x + 0.5, y + 0.5, z + 0.5, r).map((p) => [p.x, p.y, p.z]),
+        hivesNear: (x, y, z, r) => g.pois.near((t) => t === 'beehive' || t === 'bee_nest', x + 0.5, y + 0.5, z + 0.5, r).map((p) => [p.x, p.y, p.z]),
         growParticles: (x, y, z) => g.itemUse.growthParticles(x, y, z, 15),
       },
       elderCurse: () => g.elderCurse(),

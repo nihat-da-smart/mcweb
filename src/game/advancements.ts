@@ -17,6 +17,8 @@ export function stripNs(o: unknown): any {
   if (o && typeof o === 'object') { const r: Record<string, unknown> = {}; for (const k in o as Record<string, unknown>) r[k.startsWith('minecraft:') ? k.slice(10) : k] = stripNs((o as Record<string, unknown>)[k]); return r; }
   return o;
 }
+/** ArithmeticException: a number provider that cannot give an integer */
+export class ArithmeticError extends Error {}
 const short = (s: string) => (s.startsWith('minecraft:') ? s.slice(10) : s);
 export type Frame = 'task' | 'challenge' | 'goal';
 /** AdvancementType.getChatColor: green for tasks and goals, dark purple for challenges */
@@ -72,7 +74,7 @@ export interface Ent {
 export interface Dmg { type: string; direct?: Ent | null; source?: Ent | null }
 /** LootContext of an advancement: the entity (THIS_ENTITY), where from (ORIGIN), a block (BLOCK_STATE) and a tool (TOOL) */
 /** LootContext of an advancement or a command: the entity (THIS_ENTITY), where from (ORIGIN), a block (BLOCK_STATE), a tool (TOOL), and the score holder the entity is */
-interface Ctx { ent?: Ent | null; origin?: [number, number, number]; state?: number; tool?: ItemStack | null; holder?: string | null }
+interface Ctx { ent?: Ent | null; origin?: [number, number, number]; state?: number; tool?: ItemStack | null; holder?: string | null; targetHolder?: string | null }
 interface Listener { node: AdvNode; crit: string; cond: any; keys: string[] | null }
 
 /** the date format of the saved progress (AdvancementProgress.OBTAINED_TIME_FORMAT: yyyy-MM-dd HH:mm:ss Z) */
@@ -594,53 +596,90 @@ export class Advancements {
   }
   /**
    * ContextIntProvider and ContextFloatProvider: a number, a named one, or one worked out (a random one, a score, a number
-   * in a storage, sums and products, a condition's choice)
+   * in a storage, sums and products, a condition's choice). An integer that cannot be worked out (a division by zero, an
+   * overflow) is 0 here (getInt), and an error from `numUnsafe` (getIntUnsafe)
    */
-  num(p: any, ctx: Ctx, int: boolean, depth = 0): number {
-    const toInt = (v: number) => (int ? (v < 0 ? Math.ceil(v) : Math.floor(v)) | 0 : v);
+  num(p: any, ctx: Ctx, int: boolean): number {
+    if (!int) return this.numF(p, ctx, 0);
+    try { return this.numI(p, ctx, 0); } catch (e) { if (e instanceof ArithmeticError) return 0; throw e; }
+  }
+  numUnsafe(p: any, ctx: Ctx, int: boolean): number { return int ? this.numI(p, ctx, 0) : this.numF(p, ctx, 0); }
+  private numI(p: any, ctx: Ctx, depth: number): number {
     if (depth > 64) return 0;
-    if (typeof p === 'number') return toInt(p);
-    if (typeof p === 'string') return this.num(this.g.survival.gameData.numbers?.[short(p)] ?? 0, ctx, int, depth + 1);
+    if (typeof p === 'number') return p | 0;
+    if (typeof p === 'string') return this.numI(this.g.survival.gameData.numbers?.[short(p)] ?? 0, ctx, depth + 1);
     if (!p || typeof p !== 'object') return 0;
-    const n = (q: any) => this.num(q, ctx, int, depth + 1), all = (): number[] => (Array.isArray(p.inputs) ? p.inputs.map(n) : []);
+    const n = (q: any) => this.numI(q, ctx, depth + 1), all = (): number[] => (Array.isArray(p.inputs) ? p.inputs.map(n) : []);
+    const exact = (v: number) => { if (!Number.isFinite(v) || v !== (v | 0)) throw new ArithmeticError('integer overflow'); return v; };
     switch (short(String(p.type ?? 'constant'))) {
-      case 'constant': return toInt(Number(p.value ?? 0));
-      case 'uniform': { const lo = n(p.min), hi = n(p.max); return int ? (lo >= hi ? lo : lo + Math.floor(Math.random() * (hi - lo + 1))) : lo >= hi ? lo : lo + Math.random() * (hi - lo); }
-      case 'binomial': { const k = this.num(p.n, ctx, true, depth + 1), pr = this.num(p.p, ctx, false, depth + 1); let c = 0; for (let i = 0; i < k; i++) if (Math.random() < pr) c++; return c; }
-      case 'add': return toInt(all().reduce((a, b) => a + b, 0));
-      case 'mul': return toInt(all().reduce((a, b) => a * b, 1));
+      case 'constant': return Number(p.value ?? 0) | 0;
+      case 'uniform': { const lo = n(p.min), hi = n(p.max); return lo >= hi ? lo : lo + Math.floor(Math.random() * (hi - lo + 1)); }
+      case 'binomial': { const k = n(p.n), pr = this.numF(p.p, ctx, depth + 1); let c = 0; for (let i = 0; i < k; i++) if (Math.random() < pr) c++; return c; }
+      case 'add': return all().reduce((a, b) => (a + b) | 0, 0);
+      case 'mul': return all().reduce((a, b) => Math.imul(a, b), 1);
       case 'min': { const v = all(); return v.length ? Math.min(...v) : 0; }
       case 'max': { const v = all(); return v.length ? Math.max(...v) : 0; }
-      case 'avg': { const v = all(); return v.length ? toInt(v.reduce((a, b) => a + b, 0) / v.length) : 0; }
-      case 'sub': return toInt(n(p.left) - n(p.right));
-      case 'div': { const r = n(p.right); return r === 0 ? 0 : toInt(n(p.left) / r); }
-      case 'mod': { const r = n(p.right); return r === 0 ? 0 : n(p.left) % r; }
-      case 'floor_div': { const r = n(p.right); return r === 0 ? 0 : Math.floor(n(p.left) / r); }
-      case 'floor_mod': { const r = n(p.right); return r === 0 ? 0 : ((n(p.left) % r) + r) % r; }
-      case 'abs': return Math.abs(n(p.input));
-      case 'negate': return -n(p.input);
-      case 'pow': return toInt(Math.pow(n(p.base), n(p.exponent)));
-      case 'from_float': return toInt(this.num(p.input ?? p.value, ctx, false, depth + 1));
+      case 'avg': { const v = all(); if (!v.length) throw new ArithmeticError('/ by zero'); return Math.trunc(v.reduce((a, b) => a + b, 0) / v.length); }
+      case 'sub': return (n(p.left) - n(p.right)) | 0;
+      case 'div': { const l = n(p.left), r = n(p.right); if (r === 0) throw new ArithmeticError('/ by zero'); return Math.trunc(l / r) | 0; }
+      case 'mod': { const l = n(p.left), r = n(p.right); if (r === 0) throw new ArithmeticError('/ by zero'); return l % r; }
+      case 'floor_div': { const l = n(p.left), r = n(p.right); if (r === 0) throw new ArithmeticError('/ by zero'); return Math.floor(l / r); }
+      case 'floor_mod': { const l = n(p.left), r = n(p.right); if (r === 0) throw new ArithmeticError('/ by zero'); return ((l % r) + r) % r; }
+      case 'abs': return exact(Math.abs(n(p.input)));
+      case 'negate': return exact(-n(p.input));
+      case 'pow': return exact(Math.pow(n(p.base), n(p.exponent)));
+      case 'from_float': { const v = this.numF(p.input ?? p.value, ctx, depth + 1); if (!Number.isFinite(v)) throw new ArithmeticError('Value ' + v + " can't be safely converted to int"); return exact(Math.trunc(v)); }
       case 'conditional': return this.cond(p.condition, ctx) ? n(p.on_true) : p.on_false === undefined ? 0 : n(p.on_false);
-      // ScoreboardValue: the score of the context's entity (or a name given), else the fallback
-      case 'score': {
-        const t = p.target, name = typeof t === 'object' && t && short(String(t.type ?? '')) === 'fixed' ? String(t.name ?? '') : (typeof t === 'string' ? t : t?.target ?? 'this') === 'this' ? ctx.holder ?? null : null;
-        const s = name !== null && this.g.scoreboard.objectives.has(String(p.score)) ? this.g.scoreboard.get(name, String(p.score)) : undefined;
-        return s ? s.value * (typeof p.scale === 'number' ? p.scale : 1) : p.fallback === undefined ? 0 : n(p.fallback);
-      }
-      // StorageValue: the number at a path of a storage, else the fallback
-      case 'storage': {
-        const v = this.storageNumber(String(p.storage ?? ''), String(p.path ?? ''));
-        return v !== null ? toInt(v) : p.fallback === undefined ? 0 : n(p.fallback);
-      }
+      case 'score': { const v = this.scoreOf(p, ctx); return v !== null ? v : p.fallback === undefined ? 0 : n(p.fallback); }
+      case 'storage': { const v = this.storageNumber(String(p.storage ?? ''), String(p.path ?? '')); return v !== null ? Math.trunc(v) | 0 : p.fallback === undefined ? 0 : n(p.fallback); }
     }
     return 0;
+  }
+  private numF(p: any, ctx: Ctx, depth: number): number {
+    if (depth > 64) return 0;
+    const f = Math.fround;
+    if (typeof p === 'number') return f(p);
+    if (typeof p === 'string') return this.numF(this.g.survival.gameData.numbers?.[short(p)] ?? 0, ctx, depth + 1);
+    if (!p || typeof p !== 'object') return 0;
+    const n = (q: any) => this.numF(q, ctx, depth + 1), all = (): number[] => (Array.isArray(p.inputs) ? p.inputs.map(n) : []);
+    switch (short(String(p.type ?? 'constant'))) {
+      case 'constant': return f(Number(p.value ?? 0));
+      case 'uniform': { const lo = n(p.min), hi = n(p.max); return lo >= hi ? lo : f(lo + Math.random() * (hi - lo)); }
+      case 'add': return all().reduce((a, b) => f(a + b), 0);
+      case 'mul': return all().reduce((a, b) => f(a * b), 1);
+      case 'min': { const v = all(); return v.length ? Math.min(...v) : 0; }
+      case 'max': { const v = all(); return v.length ? Math.max(...v) : 0; }
+      case 'avg': { const v = all(); return v.length ? f(v.reduce((a, b) => a + b, 0) / v.length) : NaN; }
+      case 'sub': return f(n(p.left) - n(p.right));
+      case 'div': return f(n(p.left) / n(p.right));
+      case 'mod': return f(n(p.left) % n(p.right));
+      case 'abs': return Math.abs(n(p.input));
+      case 'negate': return -n(p.input);
+      case 'pow': return f(Math.pow(n(p.base), n(p.exponent)));
+      case 'from_int': case 'from_integer': return f(this.num(p.input ?? p.value, ctx, true));
+      case 'conditional': return this.cond(p.condition, ctx) ? n(p.on_true) : p.on_false === undefined ? 0 : n(p.on_false);
+      case 'score': { const v = this.scoreOf(p, ctx); return v !== null ? f(v * (typeof p.scale === 'number' ? p.scale : 1)) : p.fallback === undefined ? 0 : n(p.fallback); }
+      case 'storage': { const v = this.storageNumber(String(p.storage ?? ''), String(p.path ?? '')); return v !== null ? f(v) : p.fallback === undefined ? 0 : n(p.fallback); }
+    }
+    return 0;
+  }
+  /** ScoreboardValue: the score of the context's entity (or of a name given), or null when there is none */
+  private scoreOf(p: any, ctx: Ctx): number | null {
+    const t = p.target, type = typeof t === 'object' && t ? short(String(t.type ?? 'context')) : 'context';
+    const target = typeof t === 'string' ? t : t?.target ?? 'this';
+    const name = type === 'fixed' ? String(t.name ?? '') : target === 'this' ? ctx.holder ?? null : target === 'target_entity' ? ctx.targetHolder ?? null : null;
+    if (name === null || !this.g.scoreboard.objectives.has(String(p.score))) return null;
+    return this.g.scoreboard.get(name, String(p.score))?.value ?? null;
   }
   /** StoredNumberAccess: the one numeric tag at the path of a command storage */
   storageNumber: (storage: string, path: string) => number | null = () => null;
   /** ExecuteCommand.checkCustomPredicate: a predicate tested with the source's entity (THIS_ENTITY) and position (ORIGIN) */
   testPredicate(p: unknown, ent: unknown, origin: [number, number, number], holder: string | null): boolean {
     return this.cond(p, { ent: this.ent(ent), origin, holder });
+  }
+  /** ComputeCommand: a number provider worked out in a command's context (LootContextSources); an ArithmeticError when it cannot be */
+  compute(p: unknown, int: boolean, c: { ent: unknown; origin: [number, number, number]; holder: string | null; state?: number; targetHolder?: string | null }): number {
+    return this.numUnsafe(p, { ent: this.ent(c.ent), origin: c.origin, holder: c.holder, state: c.state, targetHolder: c.targetHolder }, int);
   }
   /** BlockPredicate's blocks and StatePropertiesPredicate against a state */
   private blockMatches(blocks: unknown, state: any, s: number): boolean {

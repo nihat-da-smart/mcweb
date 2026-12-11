@@ -9,7 +9,7 @@ import { Goal, MOVE, LOOK, JUMP, FloatGoal, LookAtPlayerGoal, RandomLookAroundGo
 import type { Offer, Trading } from '../trading';
 import type { Pois, Poi } from '../poi';
 import type { ItemStack } from '../items';
-import { JOB_SITES } from '../poi';
+import { JOB_SITES, isVillagePoi } from '../poi';
 import { villagerType } from './monsters';
 
 /** VillagerHostilesSensor: how close each kind may come before a villager panics */
@@ -535,10 +535,10 @@ export class Villager extends Mob {
   inVillage(): boolean {
     const h = this.hooks; if (!h) return false;
     const sx = Math.floor(this.x) >> 4, sy = Math.floor(this.y) >> 4, sz = Math.floor(this.z) >> 4;
-    return h.pois.near(() => true, this.x, this.y, this.z, 40).some((p) => Math.max(Math.abs((p.x >> 4) - sx), Math.abs((p.y >> 4) - sy), Math.abs((p.z >> 4) - sz)) <= 1);
+    return h.pois.near(isVillagePoi, this.x, this.y, this.z, 40).some((p) => Math.max(Math.abs((p.x >> 4) - sx), Math.abs((p.y >> 4) - sy), Math.abs((p.z >> 4) - sz)) <= 1);
   }
   /** the nearest point of interest, for a villager that strayed from its village */
-  nearestPoi(): Poi | null { return this.hooks?.pois.near(() => true, this.x, this.y, this.z, 48)[0] ?? null; }
+  nearestPoi(): Poi | null { return this.hooks?.pois.near(isVillagePoi, this.x, this.y, this.z, 48)[0] ?? null; }
 }
 
 /** what a villager and a zombie villager pass on when one becomes the other (ZombieVillager and Zombie.convertVillagerToZombieVillager) */

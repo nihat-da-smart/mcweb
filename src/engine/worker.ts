@@ -199,6 +199,34 @@ self.onmessage = async (e: MessageEvent) => {
       // the /locate command: the nearest start of these structures
       const known = !!structSys && m.ids.some((id: string) => !!(structSys!.data as any).structures?.[id]);
       (self as any).postMessage({ type: 'locateStructure', id: m.id, unknown: !known, pos: known ? structSys!.locate(m.ids, m.x, m.y, m.z) : null });
+    } else if (m.type === 'locateBiome') {
+      // BiomeSource.findClosestBiome3d: out from the source in a spiral of steps (BlockPos.spiralAround), each column at
+      // heights out from its own (Mth.outFromOrigin), the first biome wanted
+      const possible = new Set(gen.possibleBiomeNames()), want = new Set<number>();
+      for (const b of m.biomes as string[]) if (possible.has(b)) want.add(gen.biomeNames.indexOf(b));
+      let found: [number, number, number, string] | null = null;
+      if (want.size) {
+        const ys: number[] = [], o = Math.min(Math.max(m.y, m.minY), m.maxY);
+        for (let cur = o; ; ) {
+          ys.push(cur);
+          const d = Math.abs(o - cur), neg = cur <= o, canPos = o + d + m.vstep <= m.maxY;
+          let next = o + d + m.vstep;
+          if (!neg || !canPos) { const nn = o - d - (neg ? m.vstep : 0); if (nn >= m.minY) next = nn; }
+          const nd = Math.abs(o - next);
+          if (!(o - nd >= m.minY || o + nd <= m.maxY) || next === cur) break;
+          cur = next;
+        }
+        const legs = 4 * Math.floor(m.radius / m.hstep), dirs = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+        let cx = 0, cz = 1, leg = -1, legSize = 0, legIndex = 0;
+        outer: for (;;) {
+          const d = dirs[(leg + 4) % 4]; cx += d[0]; cz += d[1];
+          if (legIndex >= legSize) { if (leg >= legs) break; leg++; legIndex = 0; legSize = (leg >> 1) + 1; }
+          legIndex++;
+          const x = m.x + cx * m.hstep, z = m.z + cz * m.hstep;
+          for (const y of ys) { const b = gen.uncachedBiome(x >> 2, y >> 2, z >> 2); if (want.has(b)) { found = [x, y, z, gen.biomeNames[b]]; break outer; } }
+        }
+      }
+      (self as any).postMessage({ type: 'locateBiome', id: m.id, pos: found });
     } else if (m.type === 'locate') {
       // the eye of ender's search for the nearest stronghold
       (self as any).postMessage({ type: 'locate', id: m.id, pos: structSys?.locateRings(m.ids, m.x, m.y, m.z) ?? null });

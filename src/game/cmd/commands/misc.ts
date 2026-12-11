@@ -246,10 +246,10 @@ for (const mode of ['force', 'normal'] as const) {
 }
 
 // ---------------- /swing: the arm of each living target swings
-function swing(c: Cmd, targets: Ent[], hand: number) {
+function swing(c: Cmd, targets: Ent[], hand: number, type = 'whack', duration = 6) {
   const g = c.g, t = new Tracker<Ent>();
   for (const e of targets) {
-    if (e.isPlayer) { g.hand.swing(6, hand); t.track(e); continue; }
+    if (e.isPlayer) { g.hand.swing(duration, hand, type); t.track(e); continue; }
     const m = mobOf(e); if (!m) continue;
     // (LivingEntity.swing: the arm starts over)
     m.swingTime = 0; void hand; t.track(e);
@@ -260,6 +260,11 @@ command('swing', (c) => { const e = c.src.entity; if (!e) throw c.fail('permissi
 command('swing targets', (c) => swing(c, getEntities(c.get<Selector>('targets'), c.src), 0));
 command('swing targets mainhand', (c) => swing(c, getEntities(c.get<Selector>('targets'), c.src), 0));
 command('swing targets offhand', (c) => swing(c, getEntities(c.get<Selector>('targets'), c.src), 1));
+// (SwingAnimation: a kind of swing, six ticks long unless given)
+for (const [name, hand] of [['mainhand', 0], ['offhand', 1]] as const) {
+  command(`swing targets ${name} animation`, (c) => swing(c, getEntities(c.get<Selector>('targets'), c.src), hand, c.get<string>('animation')));
+  command(`swing targets ${name} animation duration`, (c) => swing(c, getEntities(c.get<Selector>('targets'), c.src), hand, c.get<string>('animation'), c.get<number>('duration')));
+}
 
 // ---------------- /kick: not in a world nobody else can join
 for (const p of ['kick targets', 'kick targets reason']) command(p, (c) => { getPlayers(c.get<Selector>('targets'), c.src); throw c.fail('commands.kick.singleplayer.failed'); });

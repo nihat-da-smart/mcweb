@@ -1,7 +1,10 @@
 // The server's own commands that a browser can run (or fail as a server without the feature would): /stopwatch
 // (StopwatchCommand), /debug start and stop (DebugCommand's tick profiler), /jfr (JfrCommand, with no flight recorder),
 // /publish (PublishCommand: no local game can be hosted from a page) and /fetchprofile (FetchProfileCommand: offline).
-import { command, javaDouble, javaFixed, type Cmd } from '../engine';
+import { command, customCommand, callFunction, handleError, javaDouble, javaFixed, Tracker, type Cmd, type Compiled, type Tracer } from '../engine';
+import { resolveFunctions, instantiate, InstantiationError } from '../functions';
+import { CmdError, type Output } from '../source';
+import { CSE, type FunctionArg } from '../../brigadier';
 import { getEntity, type Selector } from '../selector';
 import { now } from '../../stopwatches';
 
@@ -50,6 +53,64 @@ command('debug stop', (c) => {
   const seconds = (performance.now() - p.start) / 1000, ticks = g.serverTicks - p.ticks, tps = ticks / seconds;
   c.ok('commands.debug.stopped', true, javaFixed(seconds, 2), ticks, javaFixed(tps, 2));
   return Math.trunc(tps);
+});
+
+// ---------------- /debug function: the run of functions written down, line by line, to a file (DebugCommand.Tracer)
+class TraceFile implements Tracer {
+  private text = ''; private lastIndent = 0; private waiting = false;
+  constructor(readonly name: string) {}
+  raw(s: string) { this.text += s; }
+  private indentAndSave(v: number) { this.printIndent(v); this.lastIndent = v; }
+  private printIndent(v: number) { for (let i = 0; i < v + 1; i++) this.text += '    '; }
+  private newLine() { if (this.waiting) { this.text += '\n'; this.waiting = false; } }
+  onCommand(depth: number, command: string) { this.newLine(); this.indentAndSave(depth); this.text += '[C] ' + command; this.waiting = true; }
+  onReturn(depth: number, command: string, result: number) {
+    if (this.waiting) { this.text += ' -> ' + result + '\n'; this.waiting = false; }
+    else { this.indentAndSave(depth); this.text += '[R = ' + result + '] ' + command + '\n'; }
+  }
+  onCall(depth: number, id: string, size: number) { this.newLine(); this.indentAndSave(depth); this.text += '[F] ' + id + ' size=' + size + '\n'; }
+  // (as in the game, no line ends after an error: what comes next goes on the same line)
+  onError(message: string) { this.newLine(); this.indentAndSave(this.lastIndent + 1); this.text += '[E] ' + plain(message); }
+  message(m: string) { this.newLine(); this.printIndent(this.lastIndent + 1); this.text += '[M] ' + plain(m) + '\n'; }
+  /** the file is done: it is saved as a download (the game's debug folder) */
+  close() {
+    const url = URL.createObjectURL(new Blob([this.text], { type: 'text/plain' })), a = document.createElement('a');
+    a.href = url; a.download = this.name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+}
+const plain = (s: string) => s.replace(/\u00a7#[0-9a-fA-F]{6}|\u00a7./g, '');
+/** Util.getFilenameFormattedDateTime */
+function fileDateTime(): string {
+  const d = new Date(), z = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}_${z(d.getHours())}.${z(d.getMinutes())}.${z(d.getSeconds())}`;
+}
+/**
+ * DebugCommand.TraceCustomExecutor: not under /return run nor inside a trace; the functions made ready and each called
+ * from a source whose messages go to the trace (with no more than a game master's rights), then how many commands were
+ * traced to which file
+ */
+customCommand('debug function name', (c, ctx, frame) => {
+  try {
+    if (c.isReturn) throw c.fail('commands.debug.function.noReturnRun');
+    if (ctx.tracer) throw c.fail('commands.debug.function.noRecursion');
+    const fns = resolveFunctions(c.g, c.get<FunctionArg>('name')), name = 'debug-trace-' + fileDateTime() + '.txt', t = new TraceFile(name), tracker = new Tracker<string>();
+    ctx.tracer = t;
+    const out: Output = { acceptsSuccess: () => true, acceptsFailure: () => true, informAdmins: () => false, send: (m) => t.message(m) };
+    const fsrc = c.src.withOutput(out).withPermission(Math.min(c.src.perm, 2));
+    for (const f of fns) {
+      let lines: Compiled[];
+      try { lines = instantiate(c.g, f, null); } catch (e) { if (!(e instanceof InstantiationError)) throw e; c.src.sendFailure(e.message); continue; }
+      const call = callFunction(lines, null, false, fsrc, f.id);
+      ctx.next(frame, (cx, fr) => { t.raw(f.id + '\n'); call(cx, fr); });
+      tracker.track(f.id, lines.length);
+    }
+    const src = c.src;
+    ctx.next(frame, () => src.sendSuccess(() => tracker.dispatch(true, (id) => c.tr('commands.debug.function.success.single', tracker.total, id, name), (n) => c.tr('commands.debug.function.success.multiple', tracker.total, n, name)), true));
+  } catch (e) {
+    if (!(e instanceof CmdError || e instanceof CSE)) throw e;
+    handleError(c.src, e.message, c.forked);
+    c.src.callback?.(false, 0);
+  }
 });
 
 // ---------------- /jfr: there is no flight recorder (JvmProfiler.NoOpProfiler)

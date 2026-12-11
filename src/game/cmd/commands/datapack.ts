@@ -1,7 +1,7 @@
 // Functions and data packs: FunctionCommand, ReturnCommand, ScheduleCommand, ReloadCommand, DataPackCommand, and
 // ExecuteCommand's function conditions.
 import { renderText } from '../text';
-import { command, customCommand, customModifier, buildContexts, fallthrough, formatList, Cmd } from '../engine';
+import { command, customCommand, customModifier, buildContexts, fallthrough, formatList, handleError, Cmd } from '../engine';
 import { queueFunctions, resolveFunctions, functionConditions, functionSource, type McFunction } from '../functions';
 import { CmdError } from '../source';
 import { CSE } from '../../brigadier';
@@ -33,7 +33,7 @@ const runFunctions = (argsOf: (c: Cmd) => Compound | null) => (c: Cmd, ctx: Exec
     queueFunctions(fns, args, c.src, fsrc, ctx, frame, c.isReturn);
   } catch (e) {
     if (!(e instanceof CmdError || e instanceof CSE)) throw e;
-    if (!c.forked) c.src.sendFailure(e.message);
+    handleError(c.src, e.message, c.forked);
     c.src.callback?.(false, 0);
   }
 };
@@ -68,7 +68,7 @@ for (const [word, expected] of [['if', true], ['unless', false]] as const) {
   customModifier(`execute ${word} function name`, (st, ctx, frame) => {
     let fns: McFunction[];
     try { fns = resolveFunctions(st.original.game, new Cmd(st.original, st.chain[st.at].args, st.input).get<FunctionArg>('name')); }
-    catch (e) { if (!(e instanceof CmdError)) throw e; if (!st.mods.forked) st.original.sendFailure(e.message); return; }
+    catch (e) { if (!(e instanceof CmdError)) throw e; handleError(st.original, e.message, st.mods.forked); return; }
     functionConditions(st, ctx, frame, fns, (v) => (v !== 0) === expected);
   }, true);
 }

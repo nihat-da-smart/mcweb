@@ -37,6 +37,8 @@ export class Source {
   withDim(d: string): Source { return this.copy({ dim: d }); }
   withCallback(cb: ResultCallback | null): Source { return this.copy({ callback: cb }); }
   withSuppressedOutput(): Source { return this.copy({ silent: true }); }
+  /** withSource: the messages go elsewhere */
+  withOutput(out: Output): Source { return this.copy({ out }); }
   withPermission(perm: number): Source { return this.copy({ perm }); }
   /** EntityAnchorArgument.Anchor.apply(source): the position, at the eyes of the entity when anchored there */
   anchored(): Vec3 { const e = this.entity; return this.anchor === 'eyes' && e ? [this.pos[0], this.pos[1] + e.eyeHeight, this.pos[2]] : this.pos; }

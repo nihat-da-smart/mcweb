@@ -2,7 +2,7 @@
 import { applyPackData, resetPackData } from '../game/packdata';
 import { DataPacks, setDataFormat } from '../game/datapacks';
 import { FunctionLibrary, Schedule, runAsServer } from '../game/cmd/functions';
-import { commandTree } from '../game/cmd/engine';
+import { commandTree, loadedTree } from '../game/cmd/engine';
 import type { ClickAction } from '../ui/click';
 import { ConfirmLinkScreen } from '../ui/controls';
 import { YesNoScreen } from '../ui/screens';
@@ -319,6 +319,8 @@ export class Game {
   pendingPacks: { saveId: string; packs: DataPacks } | null = null;
   /** the scheduled functions of the world (WorldData.getScheduledEvents) */
   readonly schedule = new Schedule();
+  /** the command tree as it runs here (for checking what the game has that this port does not) */
+  get commands() { return loadedTree(); }
   /** MinecraftServer.reloadResources: these packs in use (from the bottom up), then the data read again */
   async reloadPacks(selected: string[]) { this.datapacks.select(selected); await this.reloadData(); }
   /** ReloadableServerResources: the functions read again from the enabled packs (what does not read goes to the console) */

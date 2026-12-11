@@ -117,11 +117,16 @@ export function parseSource(g: Game, perm: number): ParseSource {
     'minecraft:structure_template': () => Object.keys(g.world.structInfo?.templates ?? {}),
     'minecraft:item_modifier': () => Object.keys((g.survival.gameData as { itemModifiers?: Record<string, unknown> }).itemModifiers ?? {}).map(ns), 'minecraft:slot_source': () => [],
     'minecraft:predicate': () => Object.keys(g.survival.gameData.predicates ?? {}).map(ns),
+    // the named numbers (ContextIntProviders, ContextFloatProviders)
+    'minecraft:context_int_provider': () => Object.entries((g.survival.gameData as { numberKinds?: Record<string, string> }).numberKinds ?? {}).filter(([, k]) => k === 'int').map(([id]) => ns(id)),
+    'minecraft:context_float_provider': () => Object.entries((g.survival.gameData as { numberKinds?: Record<string, string> }).numberKinds ?? {}).filter(([, k]) => k === 'float').map(([id]) => ns(id)),
+    'minecraft:point_of_interest_type': () => POI_TYPES.map(ns),
   };
   const tags: Record<string, () => string[]> = {
     'minecraft:worldgen/structure': () => Object.keys(g.worldgen.structureTags ?? {}).map(ns),
     'minecraft:worldgen/biome': () => Object.keys(g.worldgen.biomeTags ?? {}).map(ns),
     'minecraft:entity_type': () => Object.keys(g.survival.gameData.entityTags ?? {}).map(ns),
+    'minecraft:point_of_interest_type': () => Object.keys(POI_TAGS).map(ns),
   };
   const cache = new Map<string, string[]>();
   const hitText = (abs: boolean): [string, string, string] | null => {
@@ -154,6 +159,13 @@ export function parseSource(g: Game, perm: number): ParseSource {
   };
 }
 
+/** PoiTypes, and the point of interest type tags */
+export const POI_TYPES = ['armorer', 'butcher', 'cartographer', 'cleric', 'farmer', 'fisherman', 'fletcher', 'leatherworker', 'librarian', 'mason', 'shepherd', 'toolsmith', 'weaponsmith', 'home', 'meeting', 'beehive', 'bee_nest', 'nether_portal', 'lodestone', 'test_instance', 'lightning_rod'];
+export const POI_TAGS: Record<string, string[]> = {
+  acquirable_job_site: ['armorer', 'butcher', 'cartographer', 'cleric', 'farmer', 'fisherman', 'fletcher', 'leatherworker', 'librarian', 'mason', 'shepherd', 'toolsmith', 'weaponsmith'],
+  village: ['armorer', 'butcher', 'cartographer', 'cleric', 'farmer', 'fisherman', 'fletcher', 'leatherworker', 'librarian', 'mason', 'shepherd', 'toolsmith', 'weaponsmith', 'home', 'meeting'],
+  bee_home: ['beehive', 'bee_nest'],
+};
 /** the blocks that keep data of their own (BlockEntityType.validBlocks), which a block state argument may give in braces */
 const BLOCK_ENTITY = /(^|_)(chest|barrel|furnace|smoker|sign|banner|bed|skull|head|shulker_box|hopper|dispenser|dropper|brewing_stand|beacon|command_block|structure_block|jigsaw|spawner|vault|enchanting_table|end_portal|end_gateway|lectern|campfire|beehive|bee_nest|conduit|bell|jukebox|chiseled_bookshelf|crafter|decorated_pot|sculk_sensor|sculk_shrieker|sculk_catalyst|comparator|daylight_detector|suspicious_sand|suspicious_gravel|creaking_heart|shelf|test_block|test_instance_block)$/;
 /** SlotRanges: the single slots a slot argument names */
@@ -202,6 +214,8 @@ export class Frame {
 }
 /** EntryAction: a task of the queue, run in the frame it was queued in */
 export type Action = (ctx: ExecContext, frame: Frame) => void;
+/** TraceCallbacks: what /debug function writes down of a run (each command with its depth, its result, calls, errors) */
+export interface Tracer { onCommand(depth: number, command: string): void; onReturn(depth: number, command: string, result: number): void; onCall(depth: number, id: string, size: number): void; onError(message: string): void; close?(): void }
 interface Entry { frame: Frame; act: Action }
 /**
  * ExecutionContext: the queue of a run of commands. What a task queues goes in front of what was there, in the order it
@@ -216,6 +230,8 @@ export class ExecContext {
   private overflow = false;
   /** the depth of the frame of the task running */
   depth = 0;
+  /** the tracer of /debug function, while it runs */
+  tracer: Tracer | null = null;
   constructor(readonly limit: number, readonly forkLimit: number) { this.quota = limit; }
   queueNext(e: Entry) {
     if (this.newTop.length + this.queue.length > 10000000) { this.overflow = true; this.newTop.length = 0; this.queue.length = 0; }
@@ -252,15 +268,16 @@ export function executeInContext(g: Game, config: (ctx: ExecContext) => void) {
   if (current) { config(current); return; }
   const ctx = new ExecContext(Math.max(1, g.rules.maxCommandSequenceLength), g.rules.maxCommandForks);
   current = ctx;
-  try { config(ctx); ctx.runQueue(); } finally { current = null; }
+  // (ExecutionContext.close: a tracer's file is done with the run)
+  try { config(ctx); ctx.runQueue(); } finally { current = null; ctx.tracer?.close?.(); }
 }
 /** CommandResultCallback.chain */
 export const chainCallbacks = (a: ResultCallback | null, b: ResultCallback | null): ResultCallback | null => (!a ? b : !b ? a : (ok, v) => { a(ok, v); b(ok, v); });
 /** ChainModifiers: after a fork (failures go untold), under /return run */
 export interface Mods { forked: boolean; isReturn: boolean }
 const DEFAULT_MODS: Mods = { forked: false, isReturn: false };
-/** ExecutionCommandSource.handleError: a failure is told unless after a fork */
-export function handleError(s: Source, message: string, forked: boolean) { if (!forked) s.sendFailure(message); }
+/** ExecutionCommandSource.handleError: a failure is told unless after a fork (and written down by a tracer) */
+export function handleError(s: Source, message: string, forked: boolean) { current?.tracer?.onError(message); if (!forked) s.sendFailure(message); }
 /** ContinuationTask.schedule: a task for each of the arguments in turn, each queued once the one before is done */
 export function scheduleEach<P>(ctx: ExecContext, frame: Frame, args: readonly P[], make: (p: P) => Action) {
   if (!args.length) return;
@@ -281,10 +298,12 @@ export interface Compiled { chain: ParseCtx[]; input: string }
  * CallFunction: the cost of the call, then the lines from the source in a frame of their own, whose result goes to
  * `result`; with `returnParent` the frame lets go of its caller's too when it ends
  */
-export const callFunction = (lines: readonly Compiled[], result: ResultCallback | null, returnParent: boolean, src: Source): Action => (ctx, frame) => {
+export const callFunction = (lines: readonly Compiled[], result: ResultCallback | null, returnParent: boolean, src: Source, id = ''): Action => (ctx, frame) => {
   ctx.incrementCost();
+  ctx.tracer?.onCall(frame.depth, id, lines.length);
   const d = frame.depth + 1, nf = new Frame(d, result, returnParent ? frame.discard : ctx.controlFor(d));
-  scheduleEach(ctx, nf, lines, (l) => (c, f) => buildContexts(l.input, l.chain, 0, src, [src], c, f, DEFAULT_MODS));
+  // (BuildContexts.Unbound: each line as it starts is written down by a tracer)
+  scheduleEach(ctx, nf, lines, (l) => (c, f) => { c.tracer?.onCommand(f.depth, l.input); buildContexts(l.input, l.chain, 0, src, [src], c, f, DEFAULT_MODS); });
 };
 /**
  * CommandFunction.parseCommand: a line read with the rights functions are read with (level two); a CSE when it does not
@@ -312,7 +331,7 @@ export function perform(src: Source, command: string): void {
   if (err) { failWithContext(src, err, input); return; }
   const chain = stages(p.ctx), final = chain[chain.length - 1];
   if (!final.exec || !lastNode(final)) { failWithContext(src, new CSE(tr('command.unknown.command'), input, p.reader.cursor), input); return; }
-  try { executeInContext(g, (ctx) => ctx.queueNext({ frame: ctx.topFrame(null), act: (c, f) => buildContexts(input, chain, 0, src, [src], c, f, DEFAULT_MODS) })); }
+  try { executeInContext(g, (ctx) => ctx.queueNext({ frame: ctx.topFrame(null), act: (c, f) => { c.tracer?.onCommand(f.depth, input); buildContexts(input, chain, 0, src, [src], c, f, DEFAULT_MODS); } })); }
   catch (e) { console.error(e); src.sendFailure(tr('command.failed')); }
 }
 /**
@@ -356,8 +375,8 @@ export function buildContexts(input: string, chain: ParseCtx[], at: number, orig
         next.push(...got);
       } catch (e) {
         if (!(e instanceof CmdError || e instanceof CSE)) throw e;
-        handleError(s, e.message, forked);
-        if (!forked) return;
+        // (ContextChain.runModifier: after a fork the failure gives no sources and goes no further)
+        if (!forked) { handleError(s, e.message, forked); return; }
       }
     }
     sources = next;
@@ -368,15 +387,19 @@ export function buildContexts(input: string, chain: ParseCtx[], at: number, orig
   if (m.isReturn) { const s = sources[0]; sources = [s.withCallback(chainCallbacks(s.callback, frame.result))]; }
   const ex = EXECS.get(path)! as Exec, forked = m.forked, isReturn = m.isReturn;
   // ExecuteCommand: the command for one source; what it gives back (or its failure) goes to the source's callback
-  scheduleEach(ctx, frame, sources, (s) => (c) => {
+  scheduleEach(ctx, frame, sources, (s) => (c, f) => {
     c.incrementCost();
     let r: number;
     try { r = ex(new Cmd(s, st.args, input, isReturn, forked)); }
     catch (e) {
       if (!(e instanceof CmdError || e instanceof CSE)) throw e;
-      s.callback?.(false, 0); handleError(s, e.message, forked); return;
+      s.callback?.(false, 0);
+      // (ContextChain.runExecutable: after a fork the failure is a result of zero)
+      if (forked) c.tracer?.onReturn(f.depth, input, 0); else handleError(s, e.message, forked);
+      return;
     }
     s.callback?.(true, r);
+    c.tracer?.onReturn(f.depth, input, forked ? 1 : r);
   });
 }
 

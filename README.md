@@ -95,9 +95,9 @@ the off hand, Q throws, middle click clones in creative. In the creative invento
 Commands work in worlds with "Allow Commands" (on by default for creative worlds): `/gamemode`, `/defaultgamemode`,
 `/difficulty`, `/time` (with the clocks of each dimension, `rate`, `pause` and `resume`), `/weather`, `/give`, `/clear`,
 `/effect`, `/enchant`, `/xp`, `/tp`, `/kill`, `/summon`, `/setblock`, `/fill`, `/gamerule`, `/spawnpoint`,
-`/setworldspawn`, `/recipe`, `/advancement`, `/locate structure`, `/scoreboard`, `/trigger`, `/execute`, `/tellraw`,
+`/setworldspawn`, `/recipe`, `/advancement`, `/locate` (`structure`, `biome`, `poi`), `/compute`, `/scoreboard`, `/trigger`, `/execute`, `/tellraw`,
 `/title`, `/tag`, `/team`, `/teammsg` (`/tm`), `/ride`, `/rotate`, `/damage`, `/random`, `/playsound`, `/stopsound`,
-`/particle`, `/swing`, `/version`, `/kick`, `/data`, `/clone`, `/fillbiome`, `/item`, `/loot`, `/place` (`feature`, `template`, `structure`, `jigsaw`), `/worldborder`, `/bossbar`, `/tick`, `/spreadplayers`, `/attribute`, `/spectate`, `/posteffect`, `/forceload`, `/waypoint`, `/dialog`, `/function`, `/return`, `/schedule`, `/reload`, `/datapack`, `/stopwatch`, `/debug` (`start`, `stop`), `/jfr`, `/publish`, `/unpublish`, `/fetchprofile`, `/seed`, `/say`, `/me`, `/msg` (`/tell`, `/w`), `/list` and `/help`; without
+`/particle`, `/swing`, `/version`, `/kick`, `/data`, `/clone`, `/fillbiome`, `/item`, `/loot`, `/place` (`feature`, `template`, `structure`, `jigsaw`), `/worldborder`, `/bossbar`, `/tick`, `/spreadplayers`, `/attribute`, `/spectate`, `/posteffect`, `/forceload`, `/waypoint`, `/dialog`, `/function`, `/return`, `/schedule`, `/reload`, `/datapack`, `/stopwatch`, `/debug` (`start`, `stop`, `function`), `/jfr`, `/publish`, `/unpublish`, `/fetchprofile`, `/seed`, `/say`, `/me`, `/msg` (`/tell`, `/w`), `/list` and `/help`; without
 cheats the ones anyone may use.
 They run as the game runs them, from its own command tree: every command, `/execute` stage and redirect parsed the way
 Brigadier parses it, with the game's errors (the message, then the place in the command marked in red), the result each
@@ -954,7 +954,16 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   carpets and inner doors from the game's mansion templates, cobblestone under it down to the ground; the evokers and
   vindicators in their rooms, allays in their cell, the mansion's loot chest. Checked piece for piece and block for
   block against the real server. Cartographers' woodland explorer maps now lead to one
-- `/locate structure <structure or #tag>` finds the nearest one, as the game searches
+- `/locate structure <structure or #tag>` finds the nearest one, as the game searches; `/locate biome` searches the
+  biome source in the game's spiral out to 6400 blocks (each column at heights out from yours), `/locate poi` the points
+  of interest within 256 blocks of the loaded world (beds, job sites, bells, hives and nests, portals, lodestones,
+  lightning rods). A click on the coordinates puts a teleport there into the chat line
+- `/compute` gives what a number provider (by name or written out) comes to for the world, a block or an entity, as an
+  integer or a float (scaled), and `/data modify ... compute` stores it; `/execute if slots` counts the slots a slot
+  range names and `if stopwatch` tests the seconds a stopwatch has run; `/swing` takes the kind of swing (`whack`,
+  `stab` or `none`) and its length
+- `/debug function <function or #tag>` runs the functions with every command, result, call, error and message written
+  down as the game writes its trace, and saves the trace as a download (`debug-trace-<date>.txt`)
 - bees: nests on trees (with two or three bees inside) where the game puts them, and on trees grown from saplings near
   flowers; beehives to craft. Bees fly out to the flowers near their hive, gather nectar for twenty seconds or more,
   drip it on the way back, help the crops below them grow and bring it home, where it becomes honey (a full hive drips).

@@ -22,3 +22,4 @@ import './forceload';
 import './waypoint';
 import './dialog';
 import './datapack';
+import './compute';

@@ -1019,6 +1019,10 @@ export const TYPES: Record<string, ArgType> = {
   'minecraft:loot_table': resourceOrId('minecraft:loot_table'),
   'minecraft:loot_modifier': resourceOrId('minecraft:item_modifier'),
   'minecraft:loot_predicate': resourceOrId('minecraft:predicate'),
+  'minecraft:context_int_provider': resourceOrId('minecraft:context_int_provider'),
+  'minecraft:context_float_provider': resourceOrId('minecraft:context_float_provider'),
+  // SwingAnimationArgument: the kind of swing
+  'minecraft:swing_animation': choice(['none', 'whack', 'stab'], 'argument.enum.invalid'),
   'minecraft:feature': resourceOrId('minecraft:worldgen/feature'),
   'minecraft:dialog': resourceOrId('minecraft:dialog'),
   // FunctionArgument: a function, or # and a tag of them (whether they are there is asked when it runs)
