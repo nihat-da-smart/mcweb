@@ -1,6 +1,7 @@
 // The block update engine: Level.setBlock with neighbour and shape updates, scheduled block and fluid ticks, flowing fluids
 // (FlowingFluid, WaterFluid, LavaFluid, LiquidBlock, BubbleColumnBlock) and chunk post-processing. It works on a plain block
 // store, so the same code runs in the browser and in the node tests that compare it with chunks saved by the real game.
+import { orientation, LEFT as O_LEFT } from './orientation';
 import { Copper } from './copper';
 import type { Blocks } from '../shared/blocks';
 import { StateInfo, F } from '../shared/stateinfo';
@@ -90,9 +91,11 @@ class ChunkTicks {
 const chunkKey = (cx: number, cz: number) => (cx + 2097152) * 4194304 + (cz + 2097152);
 
 /** a queued update of CollectingNeighborUpdater: kind 0 = the six neighbours of a position (except `skip`), 1 = a shape update, 2 and 3 = one position */
-interface Update { kind: number; x: number; y: number; z: number; dir: number; ns: number; flags: number; limit: number; block: number; idx: number; skip: number; }
+/** a queued update; `o`: the Orientation it carries (the experimental redstone's), -1 for none */
+interface Update { kind: number; x: number; y: number; z: number; dir: number; ns: number; flags: number; limit: number; block: number; idx: number; skip: number; o: number; }
 type OnPlace = (s: number, x: number, y: number, z: number, old: number) => void;
-type NeighborChanged = (s: number, x: number, y: number, z: number, block: number) => void;
+/** neighborChanged; `o`: the orientation of the update (-1 for none: always without the redstone experiment) */
+type NeighborChanged = (s: number, x: number, y: number, z: number, block: number, o: number) => void;
 type TickFn = (s: number, x: number, y: number, z: number) => void;
 /** BlockState.getSignal / getDirectSignal: dir points from the block that asks to this one */
 export type SignalFn = (s: number, x: number, y: number, z: number, dir: number) => number;
@@ -293,7 +296,7 @@ export class Sim {
   private blockTicks = new Map<number, ChunkTicks>(); private fluidTicks = new Map<number, ChunkTicks>();
   private fl: Uint8Array; private sb: Uint16Array;
   /** the fire block and the beehive blocks (BeehiveBlock.updateShape) */
-  private fireBlock: number; private hiveBlocks = new Set<number>();
+  private fireBlock: number; private hiveBlocks = new Set<number>(); private wireBlock: number;
   private container: Uint8Array; private washed: Uint8Array;
   private liquidBlock: Uint8Array;
   /** the copper blocks that weather and their stages (WeatheringCopper) */
@@ -317,7 +320,7 @@ export class Sim {
     const b = blocks, n = info.count;
     this.fl = info.fluid; this.sb = b.stateBlock;
     this.VOID_AIR = b.id('void_air'); this.WATER_BLOCK = b.block('water'); this.LAVA_BLOCK = b.block('lava'); this.bubble = b.block('bubble_column');
-    this.fireBlock = b.has('fire') ? b.block('fire') : -1;
+    this.fireBlock = b.has('fire') ? b.block('fire') : -1; this.wireBlock = b.has('redstone_wire') ? b.block('redstone_wire') : -1;
     for (let i = 0; i < b.names.length; i++) if (info.isA(b.names[i], 'BeehiveBlock')) this.hiveBlocks.add(i);
     this.washed = rules.tag('washed_away_by_fluids'); this.dragDown = rules.tag('enables_bubble_column_drag_down'); this.pushUp = rules.tag('enables_bubble_column_push_up');
     // LiquidBlockContainer: 1 = SimpleWaterloggedBlock that accepts water, 2 = container that never takes more liquid
@@ -613,22 +616,43 @@ export class Sim {
     }
     return true;
   }
-  /** Level.updateNeighborsAt: neighborChanged for the six blocks around a position */
-  updateNeighborsAt(x: number, y: number, z: number, block: number) { this.addAndRun({ kind: 0, x, y, z, dir: 0, ns: 0, flags: 0, limit: 0, block, idx: 0, skip: -1 }); }
-  updateNeighborsAtExceptFromFacing(x: number, y: number, z: number, block: number, skip: number) { this.addAndRun({ kind: 0, x, y, z, dir: 0, ns: 0, flags: 0, limit: 0, block, idx: NEIGHBOR_ORDER[0] === skip ? 1 : 0, skip }); }
+  /** FeatureFlags.REDSTONE_EXPERIMENTS: updates carry orientations and redstone wire takes the experimental evaluator */
+  redstoneExperiments = false;
+  /**
+   * ExperimentalRedstoneUtils.initialOrientation: a random orientation (from the level's random) leaning left, with the up
+   * and front given (-1: as it came); -1 without the experiment
+   */
+  initialOrientation(front = -1, up = -1): number {
+    if (!this.redstoneExperiments) return -1;
+    let o = orientation.withSideBias(orientation.random((n) => this.random.nextIntB(n)), O_LEFT);
+    if (up >= 0) o = orientation.withUp(o, up);
+    if (front >= 0) o = orientation.withFront(o, front);
+    return o;
+  }
+  /**
+   * Level.updateNeighborsAt: neighborChanged for the six blocks around a position. Without an orientation given, the
+   * experimental redstone makes one of its own (ServerLevel.updateNeighborsAt)
+   */
+  updateNeighborsAt(x: number, y: number, z: number, block: number, o?: number) { this.addAndRun({ kind: 0, x, y, z, dir: 0, ns: 0, flags: 0, limit: 0, block, idx: 0, skip: -1, o: o ?? this.initialOrientation() }); }
+  updateNeighborsAtExceptFromFacing(x: number, y: number, z: number, block: number, skip: number, o = -1) { this.addAndRun({ kind: 0, x, y, z, dir: 0, ns: 0, flags: 0, limit: 0, block, idx: NEIGHBOR_ORDER[0] === skip ? 1 : 0, skip, o }); }
+  /** LecternBlock.updateBelow: the block under a lectern hears of it (facing away from where the lectern faces) */
+  lecternBelow(s: number, x: number, y: number, z: number) {
+    const f = this.blocks.get(s, 'facing'), d = f ? DIRN.indexOf(f) : -1;
+    this.updateNeighborsAt(x, y - 1, z, this.sb[s], this.initialOrientation(d >= 0 ? OPP[d] : -1, UP));
+  }
   /** Level.neighborChanged for one position */
-  neighborChanged(x: number, y: number, z: number, block: number) { this.addAndRun({ kind: 2, x, y, z, dir: 0, ns: 0, flags: 0, limit: 0, block, idx: 0, skip: -1 }); }
+  neighborChanged(x: number, y: number, z: number, block: number, o = -1) { this.addAndRun({ kind: 2, x, y, z, dir: 0, ns: 0, flags: 0, limit: 0, block, idx: 0, skip: -1, o }); }
   /** Level.neighborChanged(state, pos, ...): one position, with the state the caller saw (FullNeighborUpdate) */
-  neighborChangedWith(s: number, x: number, y: number, z: number, block: number) { this.addAndRun({ kind: 3, x, y, z, dir: 0, ns: s, flags: 0, limit: 0, block, idx: 0, skip: -1 }); }
+  neighborChangedWith(s: number, x: number, y: number, z: number, block: number, o = -1) { this.addAndRun({ kind: 3, x, y, z, dir: 0, ns: s, flags: 0, limit: 0, block, idx: 0, skip: -1, o }); }
   /** LevelAccessor.neighborShapeChanged: the block at (x, y, z) hears that its neighbour in direction dir is now ns */
-  neighborShapeChanged(dir: number, x: number, y: number, z: number, ns: number, flags: number, limit: number) { this.addAndRun({ kind: 1, x, y, z, dir, ns, flags, limit, block: 0, idx: 0, skip: -1 }); }
+  neighborShapeChanged(dir: number, x: number, y: number, z: number, ns: number, flags: number, limit: number) { this.addAndRun({ kind: 1, x, y, z, dir, ns, flags, limit, block: 0, idx: 0, skip: -1, o: -1 }); }
   /** Level.updateNeighbourForOutputSignal: comparators next to a measurable block, also behind one solid block */
   updateNeighbourForOutputSignal(x: number, y: number, z: number, block: number) {
     const comparator = this.blocks.has('comparator') ? this.blocks.block('comparator') : -1;
     for (const d of HORIZONTAL) {
       let rx = x + DX[d], rz = z + DZ[d], st = this.get(rx, y, rz);
       if (this.sb[st] !== comparator) { if (!(this.info.flags[st] & F.CONDUCTOR)) continue; rx += DX[d]; rz += DZ[d]; st = this.get(rx, y, rz); if (this.sb[st] !== comparator) continue; }
-      this.addAndRun({ kind: 3, x: rx, y, z: rz, dir: 0, ns: st, flags: 0, limit: 0, block, idx: 0, skip: -1 });
+      this.addAndRun({ kind: 3, x: rx, y, z: rz, dir: 0, ns: st, flags: 0, limit: 0, block, idx: 0, skip: -1, o: -1 });
     }
   }
   /** ServerLevel.updateNeighboursOnBlockSet: what the setblock and fill commands do after they changed a block */
@@ -699,12 +723,14 @@ export class Sim {
   private runNext(u: Update): boolean {
     if (u.kind >= 2) {
       // one position; kind 3 keeps the state it saw when the update was queued (FullNeighborUpdate)
-      if (u.y >= MIN_Y && u.y < TOP_Y) { const s = u.kind === 3 ? u.ns : this.store.get(u.x, u.y, u.z), h = this.neighborH[this.sb[s]]; if (h) h(s, u.x, u.y, u.z, u.block); }
+      if (u.y >= MIN_Y && u.y < TOP_Y) { const s = u.kind === 3 ? u.ns : this.store.get(u.x, u.y, u.z), h = this.neighborH[this.sb[s]]; if (h) h(s, u.x, u.y, u.z, u.block, u.o); }
       return false;
     }
     if (u.kind === 1) {
       if (u.y < MIN_Y || u.y >= TOP_Y) return false;
       const cur = this.store.get(u.x, u.y, u.z);
+      // (UPDATE_SKIP_SHAPE_UPDATE_ON_WIRE: what the experimental wire sets leaves the shapes of other wires alone)
+      if ((u.flags & 128) !== 0 && this.sb[cur] === this.wireBlock) return false;
       // BeehiveBlock.updateShape: fire next to a hive drives its bees out
       if (this.sb[u.ns] === this.fireBlock && this.hiveBlocks.has(this.sb[cur])) this.event(EV_HIVE_FIRE, u.x, u.y, u.z, 0);
       const ns = this.shapes.update(cur, u.x, u.y, u.z, u.dir, u.ns, this, this, this.random);
@@ -715,7 +741,10 @@ export class Sim {
       return false;
     }
     const d = NEIGHBOR_ORDER[u.idx++], x = u.x + DX[d], y = u.y + DY[d], z = u.z + DZ[d];
-    if (y >= MIN_Y && y < TOP_Y) { const s = this.store.get(x, y, z), h = this.neighborH[this.sb[s]]; if (h) h(s, x, y, z, u.block); }
+    // (MultiNeighborUpdate: with the redstone experiment each neighbour hears the update facing it)
+    let o = -1;
+    if (this.redstoneExperiments) { if (u.o < 0) u.o = this.initialOrientation(u.skip >= 0 ? OPP[u.skip] : -1, -1); o = orientation.withFront(u.o, d); }
+    if (y >= MIN_Y && y < TOP_Y) { const s = this.store.get(x, y, z), h = this.neighborH[this.sb[s]]; if (h) h(s, x, y, z, u.block, o); }
     if (u.idx < 6 && NEIGHBOR_ORDER[u.idx] === u.skip) u.idx++;
     return u.idx < 6;
   }

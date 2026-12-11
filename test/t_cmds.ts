@@ -57,6 +57,8 @@ if (mode === 'gen') {
   let bes: BlockEntities | null = null;
   const store: Store = { get: (x, y, z) => world.get(key(x, y, z)) ?? 0, set: (x, y, z, s) => { world.set(key(x, y, z), s); if (hopperState[s] && bes) bes.ensure(x, y, z); return true; }, loaded: () => true, ticking: () => true };
   const sim = new Sim(blocks, info, rules, shapes, store, new LegacyRandom(1n));
+  // (REDSTONE_EXP=1: the redstone experiment's wiring, to see it run; the server's truth is without it)
+  if (process.env.REDSTONE_EXP) sim.redstoneExperiments = true;
   const gameData = JSON.parse(fs.readFileSync('public/gamedata.json', 'utf8')), itemData = new ItemData(JSON.parse(fs.readFileSync('public/itemdata.json', 'utf8')));
   const game: any = {
     blocks, info, sim, worldgen: data, itemData, mode: 'none', world: { getState: (x: number, y: number, z: number) => store.get(x, y, z), markUnsaved() {} },

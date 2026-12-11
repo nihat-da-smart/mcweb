@@ -199,7 +199,11 @@ round corners. Each rail counts once a tick: a slope adds speed, an unpowered po
 (and starts a cart at rest away from a block at its end); a cart all but stopped between two slopes rests at the bottom.
 It picks up a mob it runs into, pushes players, iron golems and other carts, passes through the block under its rail and
 the top block of a slope, and is put on its rails at once when placed (not where another cart already is). With Rotate
-With Minecart on, a rider turns with the cart. Make Backup on the Edit World screen saves any world the same way.
+With Minecart on, a rider turns with the cart. Redstone Experiments is the game's experimental wiring: every block update
+carries an orientation (which way it faces, which way is up, which side it leans to; a random one where the game picks
+one), and redstone dust works out all its changes first (what loses power goes dark, then what is still fed lights up
+again) and then tells only what it connects to, in the order its orientation gives, instead of everything around it.
+Make Backup on the Edit World screen saves any world the same way.
 
 ### What a browser does differently
 
@@ -1124,7 +1128,6 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 
 - the rest of what a data pack can change: world generation, dimensions, damage types, mob variants and chat types;
   block tags reach the world generator only as the game ships them
-- the wiring of Redstone Experiments (the pack turns on and its flag is kept, but dust still behaves as without it)
 - the resource pack screen and resource packs (the high contrast and programmer art ones among them)
 - multiplayer
 

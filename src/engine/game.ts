@@ -933,6 +933,7 @@ export class Game {
         await this.datapacks.open(store); await this.reloadData(true);
         // (LevelSummary.isExperimental: what the world list says of it)
         const exp = isExperimental(this.datapacks.features); if (!!save.experimental !== exp) { save.experimental = exp || undefined; this.saves.persist(); }
+        this.sim.redstoneExperiments = this.datapacks.features.includes('minecraft:redstone_experiments');
       } catch (e) { console.warn('data packs', e); }
     }
     this.mode = play ? 'play' : 'title';
@@ -2500,6 +2501,8 @@ export class Game {
   /** ServerLevel.tick before the entities: the world border, the weather, scheduled ticks, the chunks (lightning, ice and snow, random ticks), block events */
   private levelTick() {
     const p = this.player;
+    // (FeatureFlags.REDSTONE_EXPERIMENTS: the world's redstone)
+    this.sim.redstoneExperiments = this.datapacks.features.includes('minecraft:redstone_experiments');
     for (const b of this.borders.values()) b.tick();
     this.weather.tick();
     // ChestBlock.tick: the openers of an open chest are counted again

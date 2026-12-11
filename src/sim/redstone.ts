@@ -4,6 +4,7 @@
 import { EV_MENU, EV_BELL, EV_SPARKLE, type Sim, type Behaviour, type SignalFn, type UseFn } from './sim';
 import { cosT } from '../gen/num';
 import { F } from '../shared/stateinfo';
+import { orientation, LEFT as O_LEFT } from './orientation';
 
 const DOWN = 0, UP = 1;
 const DX = [0, 0, 0, 0, -1, 1], DY = [-1, 1, 0, 0, 0, 0], DZ = [0, 0, -1, 1, 0, 0], OPP = [1, 0, 3, 2, 5, 4];
@@ -55,7 +56,7 @@ export class Redstone {
   /** LightningRodBlock.updateNeighbours: the block the rod is fixed to */
   private rodNeighbours(s: number, x: number, y: number, z: number) {
     const sim = this.sim, d = OPP[DIR[sim.blocks.get(s, 'facing')!]];
-    sim.updateNeighborsAt(x + DX[d], y + DY[d], z + DZ[d], sim.blocks.stateBlock[s]);
+    sim.updateNeighborsAt(x + DX[d], y + DY[d], z + DZ[d], sim.blocks.stateBlock[s], sim.initialOrientation(d, -1));
   }
   /** LightningRodBlock.onLightningStrike: lightning came down on the block at a position */
   rodStruck(x: number, y: number, z: number) {
@@ -135,7 +136,10 @@ export class Redstone {
 
     // levers and buttons (FaceAttachedHorizontalDirectionalBlock)
     const connected = (s: number) => { const f = b.get(s, 'face'); return f === 'ceiling' ? DOWN : f === 'floor' ? UP : facing(s); };
-    const attachedNeighbours = (s: number, x: number, y: number, z: number) => { const front = OPP[connected(s)]; sim.updateNeighborsAt(x, y, z, sb[s]); sim.updateNeighborsAt(x + DX[front], y + DY[front], z + DZ[front], sb[s]); };
+    const attachedNeighbours = (s: number, x: number, y: number, z: number) => {
+      const front = OPP[connected(s)], o = sim.initialOrientation(front, front >= 2 ? UP : facing(s));
+      sim.updateNeighborsAt(x, y, z, sb[s], o); sim.updateNeighborsAt(x + DX[front], y + DY[front], z + DZ[front], sb[s], o);
+    };
     const powered15: SignalFn = (s) => (on(s, 'powered') ? 15 : 0);
     const attachedDirect: SignalFn = (s, _x, _y, _z, dir) => (on(s, 'powered') && connected(s) === dir ? 15 : 0);
     // (affectNeighborsAfterRemoval of the redstone parts: a block that a piston takes away tells nobody, the piston does that)
@@ -155,6 +159,11 @@ export class Redstone {
     };
 
     // redstone torches
+    /** RedstoneTorchBlock.notifyNeighbors: the six neighbours, under one orientation (a wall torch's faces off the wall) */
+    const torchNotify = (s: number, x: number, y: number, z: number) => {
+      const o = sim.initialOrientation(b.hasProp(s, 'facing') ? OPP[facing(s)] : -1, UP);
+      for (let d = 0; d < 6; d++) sim.updateNeighborsAt(x + DX[d], y + DY[d], z + DZ[d], sb[s], o >= 0 ? orientation.withFront(o, d) : -1);
+    };
     const torchInput = (s: number, x: number, y: number, z: number) => { if (!b.hasProp(s, 'facing')) return this.hasSignal(x, y - 1, z, DOWN); const o = OPP[facing(s)]; return this.hasSignal(x + DX[o], y, z + DZ[o], o); };
     const toggledTooOften = (x: number, y: number, z: number, add: boolean) => {
       if (add) this.toggles.push({ x, y, z, when: sim.gameTime });
@@ -220,7 +229,11 @@ export class Redstone {
     const delay = (s: number) => (comparator(s) ? 2 : +b.get(s, 'delay')! * 2);
     /** DiodeBlock.shouldPrioritize: the output runs into another diode that does not face back */
     const prioritize = (s: number, x: number, y: number, z: number) => { const d = OPP[facing(s)], o = sim.get(x + DX[d], y, z + DZ[d]); return info.isA(b.names[sb[o]], 'DiodeBlock') && facing(o) !== d; };
-    const inFront = (s: number, x: number, y: number, z: number) => { const d = facing(s), o = OPP[d], ox = x + DX[o], oy = y + DY[o], oz = z + DZ[o]; sim.neighborChanged(ox, oy, oz, sb[s]); sim.updateNeighborsAtExceptFromFacing(ox, oy, oz, sb[s], d); };
+    /** DiodeBlock.updateNeighborsInFront (and ObserverBlock's, whose orientation keeps the up it came with) */
+    const inFront = (s: number, x: number, y: number, z: number, up = UP) => {
+      const d = facing(s), o = OPP[d], ox = x + DX[o], oy = y + DY[o], oz = z + DZ[o], or = sim.initialOrientation(o, up);
+      sim.neighborChanged(ox, oy, oz, sb[s], or); sim.updateNeighborsAtExceptFromFacing(ox, oy, oz, sb[s], d, or);
+    };
     const refreshComparator = (s: number, x: number, y: number, z: number) => {
       const out = calcOutput(s, x, y, z), k = this.outKey(x, y, z), old = this.comparatorOutput(s, x, y, z, () => out);
       this.comparatorOut.set(k, out);
@@ -259,6 +272,94 @@ export class Redstone {
       const list: number[][] = [[x, y, z]]; for (let d = 0; d < 6; d++) list.push([x + DX[d], y + DY[d], z + DZ[d]]);
       const bucket = (p: number[]) => { const h = (Math.imul(p[1] + Math.imul(p[2], 31), 31) + p[0]) | 0; return (h ^ (h >>> 16)) & 15; };
       list.map((p, i) => [bucket(p), i, p] as [number, number, number[]]).sort((p, q) => p[0] - q[0] || p[1] - q[1]).forEach((e) => sim.updateNeighborsAt(e[2][0], e[2][1], e[2][2], this.wire));
+    };
+    /**
+     * ExperimentalRedstoneWireEvaluator.updatePowerStrength: the wires that change are worked out first (those that lose
+     * power all go dark, then those still fed light up again), each remembering the orientation it was reached with; then
+     * they are set, and each tells its neighbours in the order of its orientation
+     */
+    const updateWireExp = (x0: number, y0: number, z0: number, incoming: number, shapeUpdateAround: boolean) => {
+      const O = orientation;
+      const init = O.withSideBias(O.withUp(incoming >= 0 ? incoming : O.random((n) => sim.random.nextIntB(n)), UP), O_LEFT);
+      const key = (x: number, y: number, z: number) => x + ',' + y + ',' + z;
+      // (Object2IntLinkedOpenHashMap: in the order the wires were reached, each with its orientation and power packed)
+      const updated = new Map<string, { x: number; y: number; z: number; p: number }>();
+      const off: number[][] = [], lit: number[][] = [];
+      const queued = (q: number[][], x: number, y: number, z: number) => q.some((p) => p[0] === x && p[1] === y && p[2] === z);
+      const setPower = (x: number, y: number, z: number, power: number, o: number) => {
+        const e = updated.get(key(x, y, z));
+        if (e) e.p = (e.p & ~15) | power; else updated.set(key(x, y, z), { x, y, z, p: (o << 4) | power });
+      };
+      // (getWireSignal: what the evaluation has given a wire so far, else its power)
+      const wireSignal = (x: number, y: number, z: number, s: number) => { const e = updated.get(key(x, y, z)); return e ? e.p & 15 : wirePower(s); };
+      const blockSignal = (x: number, y: number, z: number) => { this.wireSignals = false; const v = this.getBestNeighborSignal(x, y, z); this.wireSignals = true; return v; };
+      const incomingWire = (x: number, y: number, z: number) => {
+        let wire = 0;
+        for (const d of HORIZONTAL) {
+          const nx = x + DX[d], nz = z + DZ[d], ns = sim.get(nx, y, nz);
+          wire = Math.max(wire, wireSignal(nx, y, nz, ns));
+          if (conductor(ns) && !conductor(sim.get(x, y + 1, z))) wire = Math.max(wire, wireSignal(nx, y + 1, nz, sim.get(nx, y + 1, nz)));
+          else if (!conductor(ns)) wire = Math.max(wire, wireSignal(nx, y - 1, nz, sim.get(nx, y - 1, nz)));
+        }
+        return Math.max(0, wire - 1);
+      };
+      const enqueue = (x: number, y: number, z: number, from: number, o: number, allowOff: boolean) => {
+        const s = sim.get(x, y, z); if (sb[s] !== this.wire) return;
+        const to = wireSignal(x, y, z, s);
+        if (to < from - 1 && !queued(lit, x, y, z)) { lit.push([x, y, z]); setPower(x, y, z, to, o); }
+        if (allowOff && to > from && !queued(off, x, y, z)) { off.push([x, y, z]); setPower(x, y, z, to, o); }
+      };
+      const propagate = (x: number, y: number, z: number, power: number, o: number, allowOff: boolean) => {
+        for (const h of O.horizontal(o)) enqueue(x + DX[h], y, z + DZ[h], power, O.withFront(o, h), allowOff);
+        for (const v of O.vertical(o)) {
+          const oy = y + DY[v], solid = conductor(sim.get(x, oy, z));
+          for (const h of O.horizontal(o)) {
+            if (v === UP && !solid) enqueue(x + DX[h], oy, z + DZ[h], power, O.withFront(o, h), allowOff);
+            else if (v === DOWN && !conductor(sim.get(x + DX[h], y, z + DZ[h]))) enqueue(x + DX[h], oy, z + DZ[h], power, O.withFront(o, h), allowOff);
+          }
+        }
+      };
+      // calculateCurrentChanges
+      const s0 = sim.get(x0, y0, z0);
+      if (sb[s0] === this.wire) { setPower(x0, y0, z0, wirePower(s0), init); off.push([x0, y0, z0]); }
+      else propagate(x0, y0, z0, 0, init, true);
+      while (off.length) {
+        const [x, y, z] = off.shift()!, e = updated.get(key(x, y, z))!, o = e.p >> 4, old = e.p & 15;
+        const block = blockSignal(x, y, z), wire = incomingWire(x, y, z), now = Math.max(block, wire);
+        let set: number;
+        if (now < old) { if (block > 0 && !queued(lit, x, y, z)) lit.push([x, y, z]); set = 0; } else set = now;
+        if (set !== old) setPower(x, y, z, set, o);
+        propagate(x, y, z, set, o, old > now);
+      }
+      while (lit.length) {
+        const [x, y, z] = lit.shift()!, e = updated.get(key(x, y, z))!, old = e.p & 15;
+        const now = Math.max(blockSignal(x, y, z), incomingWire(x, y, z)), o = e.p >> 4;
+        if (now > old) setPower(x, y, z, now, o);
+        propagate(x, y, z, now, o, false);
+      }
+      // the wires whose power changed are set (the first one may shape the wires around it), the rest let go
+      let first = true;
+      for (const [k, e] of updated) {
+        const s = sim.get(e.x, e.y, e.z), power = e.p & 15;
+        if (sb[s] === this.wire && wirePower(s) !== power) sim.setBlock(e.x, e.y, e.z, b.with(s, 'power', String(power)), !shapeUpdateAround || !first ? 2 | 128 : 2);
+        else updated.delete(k);
+        first = false;
+      }
+      // causeNeighborUpdates: each wire tells what it connects to (and what a solid block it feeds touches) in its order
+      for (const e of updated.values()) {
+        const o = e.p >> 4, s = sim.get(e.x, e.y, e.z);
+        for (const d of O.directions(o)) {
+          const side = d === UP || d === DOWN ? null : b.get(s, DIRN[d]);
+          if (!(d === DOWN || (side !== null && side !== undefined && side !== 'none'))) continue;
+          const nx = e.x + DX[d], ny = e.y + DY[d], nz = e.z + DZ[d], ns = sim.get(nx, ny, nz), no = O.withFrontPreserveUp(o, d);
+          sim.neighborChangedWith(ns, nx, ny, nz, this.wire, no);
+          if (conductor(ns)) for (const d2 of O.directions(no)) if (d2 !== OPP[d]) sim.neighborChanged(nx + DX[d2], ny + DY[d2], nz + DZ[d2], this.wire, O.withFrontPreserveUp(no, d2));
+        }
+      }
+    };
+    /** RedstoneWireBlock.updatePowerStrength: the experimental evaluator in a world with the redstone experiment */
+    const updatePower = (s: number, x: number, y: number, z: number, o: number, shapeUpdateAround: boolean) => {
+      if (sim.redstoneExperiments) updateWireExp(x, y, z, o, shapeUpdateAround); else updateWire(s, x, y, z);
     };
     const cornerChange = (x: number, y: number, z: number) => { if (sb[sim.get(x, y, z)] !== this.wire) return; sim.updateNeighborsAt(x, y, z, this.wire); around(x, y, z, this.wire); };
     const neighbouringWires = (x: number, y: number, z: number) => {
@@ -306,7 +407,7 @@ export class Redstone {
 
     // tripwire: hooks at both ends of a line of string (TripWireHookBlock.calculateState)
     const HOOK = b.has('tripwire_hook') ? b.block('tripwire_hook') : -1, STRING = b.has('tripwire') ? b.block('tripwire') : -1;
-    const hookNotify = (block: number, x: number, y: number, z: number, dir: number) => { const f = OPP[dir]; sim.updateNeighborsAt(x, y, z, block); sim.updateNeighborsAt(x + DX[f], y, z + DZ[f], block); };
+    const hookNotify = (block: number, x: number, y: number, z: number, dir: number) => { const f = OPP[dir], o = sim.initialOrientation(f, UP); sim.updateNeighborsAt(x, y, z, block, o); sim.updateNeighborsAt(x + DX[f], y, z + DZ[f], block, o); };
     const hookSound = (x: number, y: number, z: number, attached: boolean, powered: boolean, wasAttached: boolean, wasPowered: boolean) => {
       if (powered && !wasPowered) { sim.sound('block.tripwire.click_on', x, y, z, 0.4, 0.6); ge('block_activate', x, y, z, null); }
       else if (!powered && wasPowered) { sim.sound('block.tripwire.click_off', x, y, z, 0.4, 0.5); ge('block_deactivate', x, y, z, null); }
@@ -454,13 +555,13 @@ export class Redstone {
       // LecternBlock: a page turned powers it for two ticks, strongly into the block below (the block below hears of every
       // change); a comparator reads how far into its book it is open
       LecternBlock: {
-        tick: (s, x, y, z) => { sim.setBlock(x, y, z, b.with(s, 'powered', 'false'), 3); sim.updateNeighborsAt(x, y - 1, z, sb[s]); },
+        tick: (s, x, y, z) => { sim.setBlock(x, y, z, b.with(s, 'powered', 'false'), 3); sim.lecternBelow(s, x, y, z); },
         signal: powered15, direct: (s, _x, _y, _z, dir) => (dir === UP && on(s, 'powered') ? 15 : 0),
         analog: (s, x, y, z) => (on(s, 'has_book') && sim.lecternSignal ? sim.lecternSignal(x, y, z) : 0),
-        onRemove: (s, x, y, z) => { if (on(s, 'powered')) sim.updateNeighborsAt(x, y - 1, z, sb[s]); },
+        onRemove: (s, x, y, z) => { if (on(s, 'powered')) sim.lecternBelow(s, x, y, z); },
       },
       RedstoneTorchBlock: {
-        onPlace: (s, x, y, z) => around(x, y, z, sb[s]), onRemove: (s, x, y, z) => { if (!sim.movedByPiston) around(x, y, z, sb[s]); },
+        onPlace: (s, x, y, z) => torchNotify(s, x, y, z), onRemove: (s, x, y, z) => { if (!sim.movedByPiston) torchNotify(s, x, y, z); },
         tick: (s, x, y, z) => {
           const signal = torchInput(s, x, y, z);
           while (this.toggles.length && sim.gameTime - this.toggles[0].when > 60) this.toggles.shift();
@@ -672,7 +773,7 @@ export class Redstone {
           const isOn = on(s, 'powered');
           if (isOn !== shouldTurnOn(s, x, y, z) && !sim.willTickThisTick(x, y, z, sb[s])) sim.scheduleBlockTick(x, y, z, sb[s], delay(s), prioritize(s, x, y, z) ? EXTREMELY_HIGH : isOn ? VERY_HIGH : HIGH);
         },
-        onPlace: inFront,
+        onPlace: (s, x, y, z) => inFront(s, x, y, z),
         onRemove: (s, x, y, z) => { this.comparatorOut.delete(this.outKey(x, y, z)); if (!sim.movedByPiston) inFront(s, x, y, z); },
         signal: diodeSignal, direct: diodeSignal,
       },
@@ -689,26 +790,28 @@ export class Redstone {
         tick: (s, x, y, z) => {
           if (on(s, 'powered')) sim.setBlock(x, y, z, b.with(s, 'powered', 'false'), 2);
           else { sim.setBlock(x, y, z, b.with(s, 'powered', 'true'), 2); sim.scheduleBlockTick(x, y, z, sb[s], 2); }
-          inFront(s, x, y, z);
+          inFront(s, x, y, z, -1);
         },
         onPlace: (s, x, y, z, old) => {
           if (sb[old] === sb[s] || !on(s, 'powered') || sim.hasScheduledTick(x, y, z, sb[s])) return;
-          const ns = b.with(s, 'powered', 'false'); sim.setBlock(x, y, z, ns, 18); inFront(ns, x, y, z);
+          const ns = b.with(s, 'powered', 'false'); sim.setBlock(x, y, z, ns, 18); inFront(ns, x, y, z, -1);
         },
-        onRemove: (s, x, y, z) => { if (on(s, 'powered') && sim.hasScheduledTick(x, y, z, sb[s])) inFront(b.with(s, 'powered', 'false'), x, y, z); },
+        onRemove: (s, x, y, z) => { if (on(s, 'powered') && sim.hasScheduledTick(x, y, z, sb[s])) inFront(b.with(s, 'powered', 'false'), x, y, z, -1); },
         signal: (s, _x, _y, _z, dir) => (facing(s) === dir && on(s, 'powered') ? 15 : 0),
         direct: (s, _x, _y, _z, dir) => (facing(s) === dir && on(s, 'powered') ? 15 : 0),
       },
       RedstoneWireBlock: {
         onPlace: (s, x, y, z, old) => {
           if (sb[old] === sb[s]) return;
-          updateWire(s, x, y, z);
+          updatePower(s, x, y, z, -1, true);
           for (const d of VERTICAL) sim.updateNeighborsAt(x, y + DY[d], z, this.wire);
           neighbouringWires(x, y, z);
         },
-        onRemove: (s, x, y, z) => { if (sim.movedByPiston) return; around(x, y, z, this.wire); updateWire(s, x, y, z); neighbouringWires(x, y, z); },
-        neighbor: (s, x, y, z) => {
-          if (sim.rules.canSurvive(s, x, y, z, sim)) updateWire(s, x, y, z);
+        onRemove: (s, x, y, z) => { if (sim.movedByPiston) return; around(x, y, z, this.wire); updatePower(s, x, y, z, -1, false); neighbouringWires(x, y, z); },
+        neighbor: (s, x, y, z, block, o) => {
+          // (the experimental evaluator has already told the wires it changed: what one wire says to another is passed over)
+          if (block === this.wire && sim.redstoneExperiments) return;
+          if (sim.rules.canSurvive(s, x, y, z, sim)) updatePower(s, x, y, z, o, false);
           else { sim.dropResources(s, x, y, z); sim.setBlock(x, y, z, sim.legacyBlock(info.fluid[s]), 3); }
         },
         signal: (s, x, y, z, dir) => {
@@ -743,9 +846,11 @@ export class Redstone {
           const ns = shapes.wireState(b.with(cross ? b.id('redstone_wire') : shapes.wireCrossState, 'power', b.get(s, 'power')!), x, y, z, sim);
           if (ns === s) return 0;
           sim.setBlock(x, y, z, ns, 3);
+          // updatesOnShapeChange (with an orientation of its own under the redstone experiment)
+          const o = sim.initialOrientation(-1, UP);
           for (const d of HORIZONTAL) {
             const rx = x + DX[d], rz = z + DZ[d];
-            if ((b.get(s, DIRN[d]) !== 'none') !== (b.get(ns, DIRN[d]) !== 'none') && conductor(sim.get(rx, y, rz))) sim.updateNeighborsAtExceptFromFacing(rx, y, rz, this.wire, OPP[d]);
+            if ((b.get(s, DIRN[d]) !== 'none') !== (b.get(ns, DIRN[d]) !== 'none') && conductor(sim.get(rx, y, rz))) sim.updateNeighborsAtExceptFromFacing(rx, y, rz, this.wire, OPP[d], o >= 0 ? orientation.withFront(o, d) : -1);
           }
           return 1;
         },

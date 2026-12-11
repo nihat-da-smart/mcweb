@@ -93,7 +93,11 @@ export class ChestOpeners {
     const g = this.g;
     g.special.setOpen(c.x, c.y, c.z, c.n > 0);
     const s = g.world.getState(c.x, c.y, c.z);
-    if (prev !== c.n && g.blocks.name(s) === 'trapped_chest') { const blk = g.blocks.stateBlock[s]; g.sim.updateNeighborsAt(c.x, c.y, c.z, blk); g.sim.updateNeighborsAt(c.x, c.y - 1, c.z, blk); }
+    if (prev !== c.n && g.blocks.name(s) === 'trapped_chest') {
+      // (TrappedChestBlockEntity.signalOpenCount: one orientation, facing away from the chest's front, for both)
+      const blk = g.blocks.stateBlock[s], f = ['down', 'up', 'north', 'south', 'west', 'east'].indexOf(g.blocks.get(s, 'facing') ?? ''), o = g.sim.initialOrientation(f >= 0 ? [1, 0, 3, 2, 5, 4][f] : -1, 1);
+      g.sim.updateNeighborsAt(c.x, c.y, c.z, blk, o); g.sim.updateNeighborsAt(c.x, c.y - 1, c.z, blk, o);
+    }
   }
 }
 /** the open and close sounds of a chest (ChestBlock's, CopperChestBlock.getHingeSound by how weathered it is) */

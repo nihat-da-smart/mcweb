@@ -2,6 +2,7 @@
 // PistonStructureResolver, ported method by method. A piston that changes its mind queues a block event; the events run
 // after the scheduled ticks of a game tick (Sim.runBlockEvents) and start the move: every pushed block becomes a
 // moving_piston block with an entity that carries the real state for two ticks and puts it down on the third.
+import { orientation } from './orientation';
 import type { Sim, Behaviour } from './sim';
 import { F } from '../shared/stateinfo';
 import { blockWithin } from '../game/worldborder';
@@ -80,7 +81,7 @@ export class Pistons {
     if (!this.isMoving(sim.get(e.x, e.y, e.z))) return;
     const ns = e.source ? 0 : sim.shapes.fromNeighbours(e.state, e.x, e.y, e.z, sim, sim, sim.random);
     sim.setBlock(e.x, e.y, e.z, ns, 3);
-    sim.neighborChanged(e.x, e.y, e.z, sim.blocks.stateBlock[ns]);
+    sim.neighborChanged(e.x, e.y, e.z, sim.blocks.stateBlock[ns], sim.initialOrientation(e.extending ? e.dir : OPP[e.dir], -1));
   }
   /** PistonMovingBlockEntity.tick */
   tick(e: MovingPiston) {
@@ -97,7 +98,7 @@ export class Pistons {
       } else {
         if (b.hasProp(ns, 'waterlogged') && b.get(ns, 'waterlogged') === 'true') ns = b.with(ns, 'waterlogged', 'false');
         sim.setBlock(e.x, e.y, e.z, ns, 67);
-        sim.neighborChanged(e.x, e.y, e.z, b.stateBlock[ns]);
+        sim.neighborChanged(e.x, e.y, e.z, b.stateBlock[ns], sim.initialOrientation(e.extending ? e.dir : OPP[e.dir], -1));
       }
     } else {
       const np = e.progress + 0.5;
@@ -253,15 +254,17 @@ export class Pistons {
       sim.updateNeighbourShapes(0, x, y, z, 2);
       sim.updateIndirectNeighbourShapes(0, x, y, z, 2);
     }
+    // (one orientation, facing the way the blocks went, for all that follows: the redstone experiment's)
+    const o = sim.initialOrientation(pd, -1);
     let k = 0;
     for (let i = toDestroy.length - 1; i >= 0; i--) {
       const s = toUpdate[k++], p = toDestroy[i];
       sim.affectNeighborsAfterRemoval(s, p[0], p[1], p[2], false);
       sim.updateIndirectNeighbourShapes(s, p[0], p[1], p[2], 2);
-      sim.updateNeighborsAt(p[0], p[1], p[2], sb[s]);
+      sim.updateNeighborsAt(p[0], p[1], p[2], sb[s], o);
     }
-    for (let i = toPush.length - 1; i >= 0; i--) { const p = toPush[i]; sim.updateNeighborsAt(p[0], p[1], p[2], sb[toUpdate[k++]]); }
-    if (extending) sim.updateNeighborsAt(ax, ay, az, this.HEAD);
+    for (let i = toPush.length - 1; i >= 0; i--) { const p = toPush[i]; sim.updateNeighborsAt(p[0], p[1], p[2], sb[toUpdate[k++]], o); }
+    if (extending) sim.updateNeighborsAt(ax, ay, az, this.HEAD, o);
     return true;
   }
   /** PistonBaseBlock.checkIfExtend */
@@ -346,10 +349,10 @@ export class Pistons {
           if (this.fittingBase(s, sim.get(bx, by, bz))) sim.destroyBlock(bx, by, bz, true);
         },
         // what the head hears, the base hears
-        neighbor: (s, x, y, z, block) => {
+        neighbor: (s, x, y, z, block, or) => {
           if (!sim.rules.canSurvive(s, x, y, z, sim)) return;
           const o = OPP[DIR[b.get(s, 'facing')!]];
-          sim.neighborChanged(x + DX[o], y + DY[o], z + DZ[o], block);
+          sim.neighborChanged(x + DX[o], y + DY[o], z + DZ[o], block, or >= 0 ? orientation.withFront(or, o) : -1);
         },
       },
       MovingPistonBlock: {

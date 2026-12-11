@@ -96,7 +96,7 @@ export class Books {
     const g = this.game, b = g.blocks, ns = b.with(b.with(s, 'powered', 'false'), 'has_book', String(has));
     g.sim.setBlock(x, y, z, ns, 3);
     g.vibes.post('block_change', x + 0.5, y + 0.5, z + 0.5, g.mobs.player, ns);
-    g.sim.updateNeighborsAt(x, y - 1, z, b.stateBlock[s]);
+    g.sim.lecternBelow(s, x, y, z);
   }
   /** LecternBlockEntity.setPage: a new page sends a pulse (LecternBlock.signalPageChange) and rustles (level event 1043) */
   private setPage(be: BlockEntity, page: number) {
@@ -106,7 +106,7 @@ export class Books {
     const { x, y, z } = be, s = g.world.getState(x, y, z); if (!this.isLectern(s)) return;
     const b = g.blocks;
     g.sim.setBlock(x, y, z, b.with(s, 'powered', 'true'), 3);
-    g.sim.updateNeighborsAt(x, y - 1, z, b.stateBlock[s]);
+    g.sim.lecternBelow(s, x, y, z);
     g.sim.scheduleBlockTick(x, y, z, b.stateBlock[s], 2);
     g.sounds.play('item.book.page_turn', 1, Math.random() * 0.1 + 0.9, [x + 0.5, y + 0.5, z + 0.5]);
   }
