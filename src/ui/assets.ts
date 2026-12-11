@@ -1,4 +1,6 @@
-// GUI assets extracted from the client jar by tools/build-ui.mjs: sprite atlas, bitmap font, language strings.
+// GUI assets extracted from the client jar by tools/build-ui.mjs: sprite atlas, bitmap font, language strings; and from the
+// launcher's assets the other languages and the unicode font.
+import { Unifont, type UniGlyph } from './unifont';
 export interface SpriteRect { x: number; y: number; w: number; h: number; gw: number; gh: number; nine: number[] | null; }
 async function img(url: string): Promise<HTMLImageElement> { const i = new Image(); i.src = url; await i.decode(); return i; }
 export class UiAssets {
@@ -7,6 +9,16 @@ export class UiAssets {
   /** the minecraft:alt font (the enchanting table's standard galactic alphabet) */
   altGlyphs: Record<string, number[]> = {};
   lang: Record<string, string> = {}; splashes: string[] = []; panorama: HTMLImageElement[] = [];
+  /** the strings of the jar (English): every other language goes over them (ClientLanguage.loadFrom with en_us first) */
+  private english: Record<string, string> = {};
+  /** LanguageManager.getLanguages: the languages there are (from the launcher's assets), by code */
+  languages: Record<string, { name: string; region: string; bidirectional?: boolean }> = { en_us: { name: 'English', region: 'US', bidirectional: false } };
+  /** the language in use, and whether it reads right to left */
+  language = 'en_us'; rtl = false;
+  /** the unicode font (none without the launcher's assets) */
+  unifont: Unifont | null = null;
+  /** Options.forceUnicodeFont (every character from the unicode font) and japaneseGlyphVariants */
+  forceUnicode = false; jpVariants = false;
   /** version.json of the client jar (id, name, world_version, protocol_version, pack_version, build_time, ...) */
   version: Record<string, any> | null = null;
   /** the waypoint styles of the locator bar (waypoint_style): sprites by distance */
@@ -15,7 +27,11 @@ export class UiAssets {
   static async load(base = 'ui/'): Promise<UiAssets> {
     const a = new UiAssets();
     const [ui, font, lang, splash] = await Promise.all([fetch(base + 'ui.json').then((r) => r.json()), fetch(base + 'font.json').then((r) => r.json()), fetch(base + 'lang.json').then((r) => r.json()), fetch(base + 'splashes.txt').then((r) => r.text())]);
-    a.sprites = ui.sprites; a.glyphs = font.glyphs; a.altGlyphs = font.alt ?? {}; a.space = font.space; a.lang = lang; a.version = ui.version ?? null; a.waypointStyles = ui.waypointStyles ?? {};
+    a.sprites = ui.sprites; a.glyphs = font.glyphs; a.altGlyphs = font.alt ?? {}; a.space = font.space; a.lang = lang; a.english = lang; a.version = ui.version ?? null; a.waypointStyles = ui.waypointStyles ?? {};
+    // (what the launcher's assets add: absent when the setup had none)
+    const [langs, uni] = await Promise.all([fetch('lang/languages.json').then((r) => (r.ok ? r.json() : null)).catch(() => null), fetch('font/unifont.json').then((r) => (r.ok ? r.json() : null)).catch(() => null)]);
+    if (langs && typeof langs === 'object') a.languages = { ...a.languages, ...langs };
+    if (uni && typeof uni === 'object') a.unifont = new Unifont(uni);
     a.splashes = splash.split('\n').map((s: string) => s.trim()).filter((s: string) => s.length > 0);
     const jobs: Promise<void>[] = [img(base + 'ui.png').then((i) => { a.atlas = i; })];
     for (const f of ui.files as string[]) jobs.push(img(base + f).then((i) => { a.files[f.replace('.png', '')] = i; }));
@@ -24,6 +40,46 @@ export class UiAssets {
     if (ui.panoramaOverlay) jobs.push(img(base + 'panorama_overlay.png').then((i) => { a.files.panorama_overlay = i; }).catch(() => {}));
     await Promise.all(jobs);
     return a;
+  }
+  /**
+   * LanguageManager.onResourceManagerReload: English, with the language chosen over it (one with no strings to be had
+   * stays English); a right-to-left language turns its runs round when drawn
+   */
+  async setLanguage(code: string): Promise<boolean> {
+    if (code === 'en_us' || !this.languages[code]) { this.lang = this.english; this.language = 'en_us'; this.rtl = false; return code === 'en_us'; }
+    try {
+      const r = await fetch('lang/' + code + '.json'); if (!r.ok) throw new Error(String(r.status));
+      const strings = await r.json() as Record<string, string>;
+      this.lang = { ...this.english, ...strings }; this.language = code; this.rtl = !!this.languages[code].bidirectional;
+      return true;
+    } catch (e) { console.warn('language ' + code, e); this.lang = this.english; this.language = 'en_us'; this.rtl = false; return false; }
+  }
+  /** the glyph of a character: the bitmap font's (unless every character is to come from the unicode font), else unifont's */
+  glyph(ch: string): number[] | UniGlyph | null {
+    if (!this.forceUnicode) { const g = this.glyphs[ch]; if (g) return g; }
+    return this.unifont?.glyph(ch.codePointAt(0)!, this.jpVariants) ?? null;
+  }
+  /** how far a character moves the next (SpecialGlyphs.MISSING: 6 for one no font has) */
+  advance(ch: string): number {
+    if (ch === ' ') return this.space;
+    // (the space provider's zero width non-joiner)
+    if (ch === '\u200c') return 0;
+    const g = this.glyph(ch);
+    return !g ? 6 : Array.isArray(g) ? g[5] : Unifont.advance(g);
+  }
+  /** a unifont page in a colour (the last few kept) */
+  private uniTinted = new Map<string, HTMLCanvasElement>();
+  uniSheet(g: UniGlyph, rgb: number): HTMLCanvasElement | null {
+    const im = this.unifont?.image(g); if (!im) return null;
+    const key = Unifont.key(g) + ':' + rgb;
+    let c = this.uniTinted.get(key);
+    if (c) { this.uniTinted.delete(key); this.uniTinted.set(key, c); return c; }
+    c = document.createElement('canvas'); c.width = im.width; c.height = im.height;
+    const x = c.getContext('2d')!; x.drawImage(im, 0, 0); x.globalCompositeOperation = 'source-in';
+    x.fillStyle = `rgb(${(rgb >> 16) & 255},${(rgb >> 8) & 255},${rgb & 255})`; x.fillRect(0, 0, c.width, c.height);
+    this.uniTinted.set(key, c);
+    if (this.uniTinted.size > 64) this.uniTinted.delete(this.uniTinted.keys().next().value!);
+    return c;
   }
   /** Language.has */
   has(key: string): boolean { return key in this.lang; }
@@ -47,5 +103,10 @@ export class UiAssets {
     return t;
   }
   altWidth(s: string): number { let w = 0; for (const ch of s) { const g = this.altGlyphs[ch]; w += ch === ' ' ? this.space : g ? g[5] : 6; } return w; }
-  textWidth(s: string): number { let w = 0; for (const ch of s) { const g = this.glyphs[ch]; w += ch === ' ' ? this.space : g ? g[5] : 6; } return w; }
+  textWidth(s: string): number {
+    let w = 0;
+    if (!this.forceUnicode && !this.unifont) { for (const ch of s) { const g = this.glyphs[ch]; w += ch === ' ' ? this.space : g ? g[5] : 6; } return w; }
+    for (const ch of s) w += this.advance(ch);
+    return w;
+  }
 }

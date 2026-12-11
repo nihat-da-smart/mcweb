@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { PNG } from 'pngjs';
+import { keepLangKey, applyDeprecated } from './langkeys.mjs';
 
 const root = process.argv[2];
 if (!root) throw new Error('usage: build-ui.mjs <extracted-jar-dir>');
@@ -109,12 +110,8 @@ if (fs.existsSync(langPath)) {
   const all = readJson(langPath);
   // DeprecatedTranslationsInfo.applyToMap: keys taken away, and keys moved to their new names (the game's own loading does this)
   const depPath = path.join(mc, 'lang/deprecated.json');
-  if (fs.existsSync(depPath)) {
-    const dep = readJson(depPath);
-    for (const k of dep.removed ?? []) delete all[k];
-    for (const [from, to] of Object.entries(dep.renamed ?? {})) { const v = all[from]; delete all[from]; if (v === undefined) delete all[to]; else all[to] = v; }
-  }
-  for (const [k, v] of Object.entries(all)) if (/^(menu\.|gui\.|options\.|effect\.|potion\.|selectWorld\.|createWorld\.|itemGroup\.|container\.|title\.|key\.|gameMode\.|debug\.|narrator\.|narration\.|generator\.|flat_world_preset\.|chat_restriction\.|restrictions_screen\.|advMode\.|gamerule\.|editGamerule\.|biome\.minecraft\.|multiplayer\.downloadingTerrain|multiplayer\.confirm_command\.|pack\.|dataPack\.|death\.|deathScreen\.|entity\.minecraft\.|block\.minecraft\.bed\.|block\.minecraft\.beacon\.|sign\.edit|hanging_sign\.edit|block\.minecraft\.tnt\.disabled|attribute\.name\.|attribute\.modifier\.|item\.modifiers\.|block\.minecraft\.spawn\.|block\.minecraft\.set_spawn|sleep\.|multiplayer\.stopSleeping|controls\.|inventory\.|chat\.|chat_screen\.|commands\.|command\.|argument\.|arguments\.|parsing\.|clear\.failed|screenshot\.|multiplayer\.socialInteractions\.not_available|permissions\.requires|item\.durability|item\.unbreakable|record\.|jukebox_song\.|mount\.|enchantment\.|merchant\.|filled_map\.|book\.|upgrade\.|trim_pattern\.|trim_material\.|painting\.|instrument\.|item\.|block\.minecraft\.|event\.minecraft\.|color\.minecraft\.|difficulty\.lock\.|build\.tooHigh|lectern\.|soundCategory\.|subtitles\.|stat\.|stat_type\.|stats\.|music\.|tutorial\.|advancements\.|advancement\.advancementNotFound|recipe\.|spectatorMenu\.|team\.|snbt\.)/.test(k)) lang[k] = v;
+  if (fs.existsSync(depPath)) applyDeprecated(all, readJson(depPath));
+  for (const [k, v] of Object.entries(all)) if (keepLangKey(k)) lang[k] = v;
 }
 fs.writeFileSync(path.join(out, 'lang.json'), JSON.stringify(lang));
 const splash = path.join(mc, 'texts/splashes.txt');

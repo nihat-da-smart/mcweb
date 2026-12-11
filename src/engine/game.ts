@@ -628,6 +628,10 @@ export class Game {
     this.renderer = new Renderer(canvas, assets.atlas, atlasImg, animImg, celestial);
     // the sheets of the font, for text in the world
     uiAssets.sheets.forEach((s, k) => this.renderer.provideTexture(fontSheet(k), s));
+    // (the pages of the unicode font become textures of the world's text as they arrive)
+    if (uiAssets.unifont) uiAssets.unifont.onPage = (name, img) => this.renderer.provideTexture(name, img);
+    // (the language of the options, over English)
+    if (this.options.language !== 'en_us') await uiAssets.setLanguage(this.options.language);
     this.renderer.setClouds(cloudsImg);
     this.renderer.setSkin(await step(tryImage('skin.png')));
     const post = await step(fetch('post_effects.json').then((r) => (r.ok ? r.json() : null)).catch(() => null));
@@ -714,6 +718,7 @@ export class Game {
     const o = this.options;
     if (this.world) this.world.renderDist = o.renderDistance;
     this.renderer.renderDist = o.renderDistance; this.renderer.gamma = o.gamma; this.ui.guiScaleOption = o.guiScale; this.ui.allowCursorChanges = o.allowCursorChanges;
+    this.uiAssets.forceUnicode = o.forceUnicodeFont; this.uiAssets.jpVariants = o.japaneseGlyphVariants;
     this.sounds.volumes = o.soundVolumes; this.sounds.musicFrequency = o.musicFrequency === 'FREQUENT' || o.musicFrequency === 'CONSTANT' ? o.musicFrequency : 'DEFAULT'; this.sounds.refreshVolumes();
     this.sounds.directional = o.directionalAudio;
     glintSettings.speed = o.glintSpeed; glintSettings.strength = o.glintStrength; this.renderer.highContrastOutline = o.highContrastBlockOutline;

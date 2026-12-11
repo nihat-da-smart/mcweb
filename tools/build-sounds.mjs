@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { buildLanguages, buildUnifont } from './launcher-extras.mjs';
 
 const [src, wantIndex] = process.argv.slice(2);
 if (!src) { console.error('usage: build-sounds.mjs <assets folder or zip> [index id]'); process.exit(1); }
@@ -103,3 +104,12 @@ if (fs.existsSync(uiJson)) {
   const j = JSON.parse(fs.readFileSync(uiJson, 'utf8')); if (pano.length === 6) j.panorama = pano; j.panoramaOverlay = !!ov; fs.writeFileSync(uiJson, JSON.stringify(j));
 }
 console.log(`sounds: events=${Object.keys(compact).length} files=${n} (${Math.round(bytes / 1e6)} MB) panorama=${pano.length}`);
+
+// ---- the other languages and the unicode font (the jar has English and the bitmap fonts only)
+const clientAssets = path.resolve('.cache/client/assets');
+const clientRead = (p) => { const f = path.join(clientAssets, p); return fs.existsSync(f) ? fs.readFileSync(f) : null; };
+try {
+  const nLang = buildLanguages(read, list, pub, path.join(clientAssets, 'minecraft/lang/deprecated.json'));
+  const nFont = buildUnifont(read, pub, clientRead);
+  console.log(`languages: ${nLang} besides English, unicode font: ${nFont} pages`);
+} catch (e) { console.warn('languages and the unicode font were skipped: ' + e.message); }

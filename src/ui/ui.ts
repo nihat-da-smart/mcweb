@@ -34,8 +34,8 @@ export class Button implements Widget {
   render(g: Gfx, mx: number, my: number) {
     const over = inside(this, mx, my), hov = this.active && (over || this.focused);
     g.sprite(!this.active ? 'widget/button_disabled' : hov ? 'widget/button_highlighted' : 'widget/button', this.x, this.y, this.w, this.h);
-    // AbstractWidget.renderScrollingString: centred in whole pixels
-    g.centeredFormatted(this.label, this.x + this.w / 2, Math.floor((this.y + this.y + this.h - 9) / 2) + 1, this.active ? 0xffffff : 0xa0a0a0);
+    // AbstractWidget.extractScrollingStringOverContents: centred in whole pixels, or sliding to and fro when too wide
+    g.scrolling(this.label, this.x + 2, this.x + this.w - 2, this.y, this.y + this.h, this.active ? 0xffffff : 0xa0a0a0);
     // AbstractWidget.handleCursor
     if (over) g.requestCursor(this.active ? 'pointer' : 'not-allowed');
   }

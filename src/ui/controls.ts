@@ -577,6 +577,15 @@ export class RestrictionsScreen extends Screen {
   onEscape() { this.ui.open(this.parent); }
 }
 
+/** FontOptionsScreen: Force Unicode Font and Japanese Glyph Variants */
+export class FontOptionsScreen extends OptionsSubScreen {
+  addRows() {
+    const o = this.game.options; this.title = this.tr('options.font.title');
+    this.small(this.onOff('options.forceUnicodeFont', () => o.forceUnicodeFont, (v) => { o.forceUnicodeFont = v; }),
+      this.onOff('options.japaneseGlyphVariants', () => o.japaneseGlyphVariants, (v) => { o.japaneseGlyphVariants = v; }, 'options.japaneseGlyphVariants.tooltip'));
+  }
+}
+
 /** ConfirmLinkScreen for a trusted link: open it, copy it, or go back */
 export class ConfirmLinkScreen extends Screen {
   constructor(private game: Game, private parent: Screen | null, private url: string) { super(); this.backdrop = game.mode === 'play' ? 'world' : 'panorama'; }

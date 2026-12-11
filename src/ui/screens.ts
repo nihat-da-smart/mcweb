@@ -15,6 +15,7 @@ import { StatsScreen } from './stats';
 import { AdvancementsScreen } from './advancements';
 import { NowPlayingToast } from './toasts';
 import { PackSelectionScreen, AlertScreen } from './packscreen';
+import { LanguageSelectScreen, CreditsAndAttributionScreen } from './language';
 import { DataPacks } from '../game/datapacks';
 import { Store } from '../engine/storage';
 
@@ -29,7 +30,7 @@ export class TitleScreen extends Screen {
     // the friends, language and accessibility buttons in a row (getHorizontalPosition: three of 20 with 4 between)
     const icon = (i: number) => Math.floor(cx) - Math.trunc((3 * 20 + 2 * 4) / 2) + i * 24;
     this.add(new IconButton(icon(0), l + 72, 20, 20, 'friends/friends', 15, 15, a.tr('gui.friends.open'), () => {})).active = false;
-    this.add(new IconButton(icon(1), l + 72, 20, 20, 'icon/language', 15, 15, a.tr('options.language'), () => {})).active = false;
+    this.add(new IconButton(icon(1), l + 72, 20, 20, 'icon/language', 15, 15, a.tr('options.language'), () => this.ui.open(new LanguageSelectScreen(this.game, this))));
     const access = this.add(new IconButton(icon(2), l + 72, 20, 20, 'icon/accessibility', 15, 15, a.tr('options.accessibility'), () => this.ui.open(new AccessibilityOptionsScreen(this.game, this))));
     access.tooltip = a.tr('options.accessibility.tooltip');
     this.add(new Button(cx - 100, l + 96, 98, 20, a.tr('menu.options'), () => this.ui.open(new OptionsScreen(this.game, this))));
@@ -536,9 +537,9 @@ export class OptionsScreen extends MenuScreen {
     const rows: [string, (() => Screen) | null][] = [
       ['options.skinCustomisation', () => new SkinCustomizationScreen(g, this)], ['options.sounds', () => new SoundOptionsScreen(g, this)],
       ['options.video', () => new VideoSettingsScreen(g, this)], ['options.controls', () => new ControlsScreen(g, this)],
-      ['options.language', null], ['options.chat', () => new ChatOptionsScreen(g, this)],
+      ['options.language', () => new LanguageSelectScreen(g, this)], ['options.chat', () => new ChatOptionsScreen(g, this)],
       ['options.resourcepack', null], ['options.accessibility', () => new AccessibilityOptionsScreen(g, this)],
-      ['options.telemetry', null], ['options.credits_and_attribution', null],
+      ['options.telemetry', null], ['options.credits_and_attribution', () => new CreditsAndAttributionScreen(g, this)],
     ];
     rows.forEach(([key, open], i) => { const b = this.add(new Button(i % 2 === 0 ? cx - 154 : cx + 4, y0 + Math.floor(i / 2) * 24, 150, 20, a.tr(key), () => { if (open) this.ui.open(open()); })); b.active = !!open; });
     this.add(new Button(cx - 100, this.height - 27, 200, 20, a.tr('gui.done'), () => this.onEscape()));

@@ -1,4 +1,5 @@
 // 2D drawing helper in GUI units (GuiGraphics equivalent) on top of a canvas scaled by the GUI scale.
+import { Unifont, reorderRtl } from './unifont';
 import type { UiAssets } from './assets';
 
 /** ChatFormatting colours by their code */
@@ -74,12 +75,26 @@ export class Gfx {
   }
   /** text in the minecraft:alt font (no shadow), as the enchanting table writes its offers */
   textAlt(s: string, x: number, y: number, rgb: number) { this.run(s, x, y, rgb, this.a.altGlyphs); }
-  private run(s: string, x: number, y: number, rgb: number, glyphs = this.a.glyphs) {
-    const sheets = this.a.fontSheets(rgb), c = this.ctx;
+  private run(s: string, x: number, y: number, rgb: number, glyphs = this.a.glyphs, shadow = false) {
+    const sheets = this.a.fontSheets(rgb), c = this.ctx, main = glyphs === this.a.glyphs;
     [x, y] = this.snap(x, y);
+    if (main && this.a.rtl) s = reorderRtl(s);
     for (const ch of s) {
       if (ch === ' ') { x += this.a.space; continue; }
-      const g = glyphs[ch]; if (!g) { x += 6; continue; }
+      if (ch === '\u200c' && main) continue;
+      const g = main ? this.a.glyph(ch) : glyphs[ch] ?? null;
+      if (!g) {
+        // SpecialGlyphs.MISSING: a box five wide and eight high, six to the next
+        c.fillStyle = `rgb(${(rgb >> 16) & 255},${(rgb >> 8) & 255},${rgb & 255})`;
+        c.fillRect(x, y, 5, 1); c.fillRect(x, y + 7, 5, 1); c.fillRect(x, y + 1, 1, 6); c.fillRect(x + 4, y + 1, 1, 6);
+        x += 6; continue;
+      }
+      if (!Array.isArray(g)) {
+        // a unifont glyph: its columns at half size, eight high; its shadow and its bold are half a unit off
+        const sheet = this.a.uniSheet(g, rgb), cp = ch.codePointAt(0)!, [sx, sy] = Unifont.cellOf(g, cp), o = shadow ? -0.5 : 0;
+        if (sheet) c.drawImage(sheet, sx, sy, g.w, 16, x + o, y + o, g.w / 2, 8);
+        x += Unifont.advance(g); continue;
+      }
       // only the columns the glyph fills (its advance less the gap, and one spare): the rest of its cell is empty, and the
       // cell next to it on the sheet belongs to another character
       const sw = Math.min(g[3], Math.ceil((g[5] - 0.5) / g[7]));
@@ -90,7 +105,7 @@ export class Gfx {
   /** draws text; returns its width. color is 0xRRGGBB, alpha 0..1 */
   text(s: string, x: number, y: number, rgb = 0xffffff, shadow = true, alpha = 1): number {
     const c = this.ctx, old = c.globalAlpha; c.globalAlpha = old * alpha;
-    if (shadow) this.run(s, x + 1, y + 1, ((((rgb >> 16) & 255) >> 2) << 16) | ((((rgb >> 8) & 255) >> 2) << 8) | ((rgb & 255) >> 2));
+    if (shadow) this.run(s, x + 1, y + 1, ((((rgb >> 16) & 255) >> 2) << 16) | ((((rgb >> 8) & 255) >> 2) << 8) | ((rgb & 255) >> 2), this.a.glyphs, true);
     this.run(s, x, y, rgb); c.globalAlpha = old;
     return this.a.textWidth(s);
   }
@@ -98,6 +113,23 @@ export class Gfx {
   centered(s: string, cx: number, y: number, rgb = 0xffffff, shadow = true, alpha = 1) { this.text(s, Math.floor(cx) - Math.floor(this.a.textWidth(s) / 2), y, rgb, shadow, alpha); }
   /** the same for text with formatting codes */
   centeredFormatted(s: string, cx: number, y: number, rgb = 0xffffff, shadow = true, alpha = 1) { this.formatted(s, Math.floor(cx) - Math.floor(this.formattedWidth(s) / 2), y, rgb, shadow, alpha); }
+  /**
+   * ActiveTextCollector.acceptScrolling: text in the middle of a box between left and right (kept inside it); one too
+   * wide for it slides from its start to its end and back, eased, half a second for every unit it is over (three at the
+   * least), cut at the box
+   */
+  scrolling(s: string, left: number, right: number, top: number, bottom: number, rgb = 0xffffff) {
+    const w = this.formattedWidth(s), y = Math.trunc((top + bottom - 9) / 2) + 1, avail = right - left;
+    if (w > avail) {
+      const over = w - avail, t = performance.now() / 1000, period = Math.max(over * 0.5, 3);
+      const alpha = Math.sin((Math.PI / 2) * Math.cos((Math.PI * 2 * t) / period)) / 2 + 0.5, off = alpha * over;
+      const c = this.ctx; c.save(); c.beginPath(); c.rect(left, top, right - left, bottom - top); c.clip();
+      this.formatted(s, left - Math.trunc(off), y, rgb); c.restore();
+      return;
+    }
+    const cx = Math.min(Math.max(Math.trunc((left + right) / 2), left + Math.trunc(w / 2)), right - Math.trunc(w / 2));
+    this.formatted(s, cx - Math.trunc(w / 2), y, rgb);
+  }
   /** the text without its formatting codes */
   plain(s: string): string { return s.indexOf('\u00a7') < 0 ? s : s.replace(/\u00a7#[0-9a-fA-F]{6}|\u00a7./g, ''); }
   /** width of text with formatting codes (bold glyphs are one unit wider) */
@@ -128,7 +160,7 @@ export class Gfx {
       const w = this.a.textWidth(run) + (bold ? Array.from(run).length : 0);
       const draw = (dx: number, dy: number, col: number) => {
         if (italic) { c.save(); c.transform(1, 0, -0.25, 1, (y + dy + 7) * 0.25, 0); }
-        if (bold) this.runSpaced(run, x + dx, y + dy, col, true); else this.run(run, x + dx, y + dy, col);
+        if (bold) this.runSpaced(run, x + dx, y + dy, col, true, dx !== 0); else this.run(run, x + dx, y + dy, col, this.a.glyphs, dx !== 0);
         if (italic) c.restore();
         if (under) this.fill(x + dx - 1, y + dy + 8, w + 1, 1, 0xff000000 | col);
         if (strike) this.fill(x + dx - 1, y + dy + 3.5, w + 1, 1, 0xff000000 | col);
@@ -164,8 +196,13 @@ export class Gfx {
     return out;
   }
   /** bold text: every glyph twice, one unit apart, and one unit wider */
-  private runSpaced(s: string, x: number, y: number, rgb: number, bold: boolean) {
-    for (const ch of s) { this.run(ch, x, y, rgb); if (bold) this.run(ch, x + 1, y, rgb); x += this.a.textWidth(ch) + (bold ? 1 : 0); }
+  private runSpaced(s: string, x: number, y: number, rgb: number, bold: boolean, shadow = false) {
+    for (const ch of s) {
+      this.run(ch, x, y, rgb, this.a.glyphs, shadow);
+      // (GlyphInfo.getBoldOffset: one unit, half a unit for unifont)
+      if (bold) { const g = this.a.glyph(ch); this.run(ch, x + (g && !Array.isArray(g) ? 0.5 : 1), y, rgb, this.a.glyphs, shadow); }
+      x += this.a.textWidth(ch) + (bold ? 1 : 0);
+    }
   }
   right(s: string, rx: number, y: number, rgb = 0xffffff, shadow = true) { this.text(s, rx - this.a.textWidth(s), y, rgb, shadow); }
   /** Font.split for plain text: lines no wider than maxWidth, broken at spaces */

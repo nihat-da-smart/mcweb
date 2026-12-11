@@ -86,7 +86,14 @@ speed and strength, the high contrast block outline, hiding the sky flashes of l
 panorama speed, the monochrome Mojang Studios loading screen, notification time, and the Accessibility Guide link.
 Options > Skin Customization switches the parts of the skin's second layer (hat, jacket, sleeves, pant legs) and the
 main hand: left handed, the held item, the attack and the off hand slot change sides in first person, in third
-person and on the hotbar.
+person and on the hotbar. Options > Language (also the globe on the title screen) lists the game's languages with a
+search box; another one takes over the whole game (its strings over English, as the game loads them), and Font
+Settings has Force Unicode Font and Japanese Glyph Variants. The languages and the unicode font come from the
+launcher's assets, as the sounds do: the setup copies every language and cuts the unifont glyphs (the ones the
+bitmap fonts do not have: Chinese, Japanese, Korean, Thai and the rest) into pages that load when first drawn, in
+the interface and on signs alike. Right to left languages have their runs turned round (without the Arabic letter
+forms the game joins). Options > Credits & Attribution shows the credits and links to the attribution and licenses.
+A button whose label is too wide for it slides the label to and fro, as the game does.
 
 Inside inventory screens the mouse and keys work as in the game: shift click moves stacks, right click splits
 or places one, dragging spreads a stack, double click collects, number keys and F swap with the hotbar and
@@ -1094,7 +1101,7 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   patterns, painting and mob variants, jukebox songs, dialogs; block tags reach the world generator only as the game
   ships them
 - the experimental minecart movement, and the experiments of the Create World screen
-- the language and resource pack screens, the high contrast resource pack
+- the resource pack screen and resource packs (the high contrast and programmer art ones among them)
 - multiplayer
 
 ## Layout

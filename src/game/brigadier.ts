@@ -1022,7 +1022,11 @@ export const TYPES: Record<string, ArgType> = {
   'minecraft:context_int_provider': resourceOrId('minecraft:context_int_provider'),
   'minecraft:context_float_provider': resourceOrId('minecraft:context_float_provider'),
   // SwingAnimationArgument: the kind of swing
-  'minecraft:swing_animation': choice(['none', 'whack', 'stab'], 'argument.enum.invalid'),
+  // SwingAnimationArgument: the error where the word ends
+  'minecraft:swing_animation': {
+    parse(r) { const w = r.readUnquotedString(); if (!['none', 'whack', 'stab'].includes(w)) throw r.err('argument.swing_animation.invalid', w); return w; },
+    suggest(b) { return suggestStrings(['none', 'whack', 'stab'], b).result; },
+  },
   'minecraft:feature': resourceOrId('minecraft:worldgen/feature'),
   'minecraft:dialog': resourceOrId('minecraft:dialog'),
   // FunctionArgument: a function, or # and a tag of them (whether they are there is asked when it runs)

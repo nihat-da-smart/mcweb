@@ -1,6 +1,7 @@
 // Font.drawInBatch in the world: the glyphs of the bitmap font as quads in the units of the pose (a pixel of the font
 // each), coloured and lit like the rest of what is drawn there, with the depth bias of Font.DisplayMode.POLYGON_OFFSET so
 // that they lie on a surface without fighting it. Font.drawInBatch8xOutline draws the outline of glowing sign text.
+import { Unifont } from '../ui/unifont';
 import type { UiAssets } from '../ui/assets';
 import { EntityBatches, SHADOW, SEE_THROUGH, NAME } from './geom';
 import { lightWord } from './dynamic';
@@ -59,7 +60,20 @@ export class WorldText {
       }
       const cp = s.codePointAt(i)!; if (cp > 0xffff) { ch = String.fromCodePoint(cp); i++; }
       if (ch === ' ') { x += a.space; continue; }
-      const g = a.glyphs[ch], sheet = g ? a.sheets[g[0]] : null; if (!g || !sheet) { x += 6; continue; }
+      if (ch === '\u200c') continue;
+      const ug = a.glyph(ch);
+      if (ug && !Array.isArray(ug)) {
+        // a unifont glyph, from its page once that has come (half size, eight high, its shadow half a unit off)
+        const im = a.unifont?.image(ug);
+        if (im) {
+          const [sx, sy] = Unifont.cellOf(ug, ch.codePointAt(0)!), W = im.width, H = im.height, o = shade !== 1 ? -0.5 : 0;
+          const x0 = x + o, x1 = x0 + ug.w / 2, y0 = y + o, y1 = y0 + 8, u0 = sx / W, u1 = (sx + ug.w) / W, v0 = sy / H, v1 = (sy + 16) / H;
+          const b = out.get(Unifont.key(ug), mode), q = [[x0, y0, u0, v0], [x0, y1, u0, v1], [x1, y1, u1, v1], [x1, y0, u1, v0]];
+          for (const k of QUAD) { const [px, py, u, v] = q[k]; b.vert(m[0] * px + m[4] * py + m[8] * z + m[12], m[1] * px + m[5] * py + m[9] * z + m[13], m[2] * px + m[6] * py + m[10] * z + m[14], u, v, col, lw); }
+        }
+        x += Unifont.advance(ug); continue;
+      }
+      const g = ug, sheet = g ? a.sheets[g[0]] : null; if (!g || !sheet) { x += 6; continue; }
       // the columns the glyph fills (as the GUI draws it): the rest of its cell on the sheet is empty
       const sw = Math.min(g[3], Math.ceil((g[5] - 0.5) / g[7])), W = sheet.width, H = sheet.height;
       const x0 = x, x1 = x + sw * g[7], y0 = y + 7 - g[6], y1 = y0 + g[4] * g[7], u0 = g[1] / W, u1 = (g[1] + sw) / W, v0 = g[2] / H, v1 = (g[2] + g[4]) / H;

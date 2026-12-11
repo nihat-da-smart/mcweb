@@ -38,6 +38,8 @@ export class Options {
   /** the shimmer of enchanted items: how fast it moves and how strong it is */
   glintSpeed = 0.5; glintStrength = 0.75;
   narratorHotkey = true; rotateWithMinecart = false;
+  /** Options.languageCode, forceUnicodeFont and japaneseGlyphVariants */
+  language = 'en_us'; forceUnicodeFont = false; japaneseGlyphVariants = false;
   // skin customisation (SkinCustomizationScreen): PlayerModelPart, and the arm that holds the main hand's item
   modelParts: Record<string, boolean> = { cape: true, jacket: true, left_sleeve: true, right_sleeve: true, left_pants_leg: true, right_pants_leg: true, hat: true };
   mainHand = 'right';
