@@ -153,8 +153,15 @@ export class DataPacks {
    * MinecraftServer.configurePackRepository: the packs in use as saved (those still there), and any pack found since that
    * was never turned off, at the top
    */
-  async open(store: StoreLike | null) {
-    this.store = store; this.zips.clear(); this.cache.clear();
+  async open(store: StoreLike | null) { await this.read(store, store); }
+  /**
+   * CreateWorldScreen.createTempDataPackDirFromExistingWorld: the packs of another world and its choice of them, to make
+   * a world like it with (kept here only)
+   */
+  async copyFrom(store: StoreLike) { await this.read(store, null); }
+  private async read(from: StoreLike | null, keep: StoreLike | null) {
+    const store = from;
+    this.store = keep; this.zips.clear(); this.cache.clear();
     const d = store ? await store.getMeta<{ enabled?: string[]; disabled?: string[]; names?: string[] }>('datapacks') : undefined;
     if (store) for (const n of d?.names ?? []) { const z = await store.getMeta<Uint8Array>('pack:' + n); if (z instanceof Uint8Array) this.zips.set(n, z); }
     this.disabled = d?.disabled ?? [];

@@ -471,6 +471,8 @@ export class World {
   private lastPx = NaN; private lastPz = 0; private lastPosT = 0; private lastR = -1;
   /** everything around the player is built: the workers may prepare one more ring in the background */
   private settled = false;
+  /** LevelRenderer.hasRenderedAllSections: nothing around the player is waiting to be made or drawn */
+  get allMeshed(): boolean { return this.settled; }
   /** something changed since the last look for work (a job came back, the player moved on, chunks came or went) */
   private dirty = true; private ringDirty = true;
   private touch() { this.dirty = true; this.ringDirty = true; }

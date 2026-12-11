@@ -1,4 +1,5 @@
 // Game bootstrap and main loop: assets, world lifecycle, player, input, interaction, rendering.
+import { worldIcons } from './worldicons';
 import { applyPackData, resetPackData } from '../game/packdata';
 import { DataPacks, setDataFormat } from '../game/datapacks';
 import { FunctionLibrary, Schedule, runAsServer } from '../game/cmd/functions';
@@ -160,6 +161,8 @@ export type { ItemStack } from '../game/items';
 export interface BootOptions { seed: string | null; renderDist: number | null; auto: boolean; fresh: boolean; nolock?: boolean; }
 export interface Hit { x: number; y: number; z: number; face: number; px: number; py: number; pz: number; state: number; boxes: number[][]; }
 export interface SaveInfo {
+  /** the folder the game would keep the world in (FileUtil.findAvailableName from its name when it was made) */
+  folder?: string;
   id: string; name: string; seed: string; created: number; lastPlayed: number; hidden?: boolean; /** worlds made before game modes existed are creative */ mode?: GameMode;
   /** "Allow Commands" of the world: commands and the game mode switcher need it (worlds from before the option have it) */ commands?: boolean;
   /** LevelData.getDifficulty (0 Peaceful, 1 Easy, 2 Normal, 3 Hard; older worlds are Normal) and isDifficultyLocked */
@@ -191,14 +194,57 @@ export function parseSeed(s: string): bigint {
 export function randomSeed(): string { const a = new BigInt64Array(1); crypto.getRandomValues(a); return a[0].toString(); }
 
 export { Options } from './options';
+/**
+ * FileUtil.findAvailableName: a folder name from a world's name (the characters a file name cannot have as underscores),
+ * with " (n)" after it while a folder has it already (a name that ends in a number in brackets counts on from there)
+ */
+export function findAvailableName(name: string, taken: Iterable<string>): string {
+  const used = new Set([...taken].map((t) => t.toLowerCase()));
+  for (const c of '/\n\r\t\u0000\f`?*\\<>|":') name = name.split(c).join('_');
+  name = name.replace(/[./"]/g, '_');
+  if (/^(?:.*\.|(?:COM|CLOCK\$|CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?)$/is.test(name)) name = '_' + name + '_';
+  let count = 0;
+  const m = /^(.*) \((\d*)\)$/is.exec(name);
+  if (m) {
+    // (Integer.parseInt of nothing fails: the caller falls back)
+    if (!m[2] || Number(m[2]) > 2147483647) throw new Error('count');
+    name = m[1]; count = parseInt(m[2], 10);
+  }
+  if (name.length > 255) name = name.slice(0, 255);
+  for (;;) {
+    let test = name;
+    if (count !== 0) { const suffix = ' (' + count + ')'; if (test.length > 255 - suffix.length) test = test.slice(0, 255 - suffix.length); test += suffix; }
+    if (!used.has(test.toLowerCase())) return test;
+    count++;
+  }
+}
+/** WorldCreationUiState.findResultFolder: the folder of a world of this name ("World" when that cannot be) */
+export function resultFolder(name: string, saves: Saves, fallbackName: string): string {
+  const taken = saves.list.map((s) => s.folder ?? s.name), trimmed = name.trim();
+  try { return findAvailableName(trimmed || fallbackName, taken); } catch { return findAvailableName('World', taken); }
+}
+/** LevelSummary.getLevelName: a world with no name goes by its folder */
+export const levelName = (s: SaveInfo) => s.name || s.folder || s.name;
 export class Saves {
   list: SaveInfo[] = [];
-  constructor() { try { this.list = JSON.parse(localStorage.getItem('mcweb.saves') ?? '[]'); } catch { this.list = []; } }
+  constructor() {
+    try { this.list = JSON.parse(localStorage.getItem('mcweb.saves') ?? '[]'); } catch { this.list = []; }
+    // (worlds kept before folders were: each its folder, in the order they were made)
+    if (this.list.some((s) => !s.folder)) {
+      const taken: string[] = this.list.filter((s) => s.folder).map((s) => s.folder!);
+      for (const s of [...this.list].sort((a, b) => a.created - b.created)) if (!s.folder) { try { s.folder = findAvailableName(s.name.trim() || 'New World', taken); } catch { s.folder = findAvailableName('World', taken); } taken.push(s.folder); }
+      try { this.persist(); } catch { /* kept next time */ }
+    }
+  }
   persist() { localStorage.setItem('mcweb.saves', JSON.stringify(this.list)); }
   visible() { return this.list.filter((s) => !s.hidden).sort((a, b) => b.lastPlayed - a.lastPlayed); }
   /** a new world; `extra`: what the creation screen chose besides (hardcore, the world type, the first game rules, the bonus chest) */
-  create(name: string, seed: string, hidden = false, mode: GameMode = 'creative', commands = true, difficulty = 2, extra: Partial<SaveInfo> = {}): SaveInfo { const s: SaveInfo = { id: 'w' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36), name, seed, created: Date.now(), lastPlayed: Date.now(), hidden, mode, commands, difficulty, ...extra }; this.list.push(s); this.persist(); return s; }
-  async remove(s: SaveInfo) { this.list = this.list.filter((x) => x.id !== s.id); this.persist(); await Store.destroy(s.id); }
+  create(name: string, seed: string, hidden = false, mode: GameMode = 'creative', commands = true, difficulty = 2, extra: Partial<SaveInfo> = {}): SaveInfo {
+    const folder = extra.folder ?? resultFolder(name, this, 'New World');
+    const s: SaveInfo = { id: 'w' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36), name, seed, created: Date.now(), lastPlayed: Date.now(), hidden, mode, commands, difficulty, ...extra, folder };
+    this.list.push(s); this.persist(); return s;
+  }
+  async remove(s: SaveInfo) { this.list = this.list.filter((x) => x.id !== s.id); this.persist(); worldIcons.remove(s.id); await Store.destroy(s.id); }
 }
 
 /** Direction.fromYRot as a direction index (2 north, 3 south, 4 west, 5 east) */
@@ -479,6 +525,8 @@ export class Game {
   missTime = 0; private rightClickDelay = 0;
   /** F2 was pressed: the next frame is saved as a picture */
   private wantShot = false; private lastShot = '';
+  /** GameRenderer.hasWorldScreenshot and lastScreenshotAttempt */
+  private hasWorldIcon = false; private lastIconAttempt = 0;
   particleDefs: Record<string, string[]> = {};
   ambient!: Ambient; sleep!: Sleep; ambience!: Ambience;
   /** Gui.overlayMessageString: a line above the hotbar that fades after three seconds */
@@ -685,7 +733,7 @@ export class Game {
     if (this.save_ && this.save_.id === save.id) { if (play) { this.mode = 'play'; this.postReload = true; } return; }
     await this.closeWorld();
     const seed = parseSeed(save.seed);
-    this.spawned = false; this.ready = false; this.hit = null; this.worldSpawn = null;
+    this.spawned = false; this.ready = false; this.hit = null; this.worldSpawn = null; this.hasWorldIcon = false;
     this.rules = defaultRules(); this.fireSpreadRadius = 128; this.randomTickSpeed = 3; this.netherPortalDelay = 80; this.netherPortalCreativeDelay = 0;
     const store = new Store(save.id); await store.open();
     const saved = await store.getMeta<any>('player');
@@ -3050,6 +3098,7 @@ export class Game {
       frame.postEffects = se ? [...pe, se] : pe; frame.menuBlur = this.options.menuBackgroundBlurriness;
     }
     this.renderer.render(frame, this.env);
+    this.tryWorldIcon(now);
     if (scr0 && scr0.portalBackground) scr0.glPortal = true;
     {
       // Hud.extractCrosshair: first person only; a spectator sees it over what can be opened or entered
@@ -3069,6 +3118,29 @@ export class Game {
       if (h) { const d = Math.hypot(h.px - x, h.py - y, h.pz - z); if (d < max) max = d; }
     }
     return max;
+  }
+  /**
+   * GameRenderer.tryTakeScreenshotIfNeeded: a world with no picture gets one (once a second it looks), as soon as more than
+   * ten pieces of it are drawn and nothing is left to draw: a square from the middle of the view, without the interface,
+   * made 64 by 64. (Not while a screen is open: the view is blurred behind it here.)
+   */
+  private tryWorldIcon(now: number) {
+    const save = this.save_;
+    if (this.hasWorldIcon || this.mode !== 'play' || !this.ready || !save || this.ui.screen) return;
+    if (now - this.lastIconAttempt < 1000) return;
+    this.lastIconAttempt = now;
+    if (worldIcons.has(save.id)) { this.hasWorldIcon = true; return; }
+    if (this.world.countMeshed() <= 10 || !this.world.allMeshed) return;
+    const gl = this.canvas; let w = gl.width, h = gl.height, x = 0, y = 0;
+    if (w > h) { x = Math.trunc((w - h) / 2); w = h; } else { y = Math.trunc((h - w) / 2); h = w; }
+    try {
+      const c = document.createElement('canvas'); c.width = 64; c.height = 64;
+      const g = c.getContext('2d'); if (!g) return;
+      g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+      g.drawImage(gl, x, y, w, h, 0, 0, 64, 64);
+      worldIcons.set(save.id, c.toDataURL('image/png'));
+      this.hasWorldIcon = true;
+    } catch (e) { console.warn('world icon', e); }
   }
   /** Screenshot.grab: the frame as it is on screen (interface included) becomes a PNG named by date and time */
   private saveScreenshot() {

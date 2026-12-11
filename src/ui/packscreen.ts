@@ -117,7 +117,7 @@ async function readDropped(entries: FileSystemEntry[]): Promise<Dropped[]> {
 }
 
 /** AlertScreen: a title, a message under it, and a button that goes back */
-class AlertScreen extends Screen {
+export class AlertScreen extends Screen {
   private lines: string[] = [];
   constructor(private game: Game, private title: string, private message: string, private back: () => void) { super(); this.backdrop = game.mode === 'play' ? 'world' : 'panorama'; }
   init() {

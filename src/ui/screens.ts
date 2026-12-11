@@ -1,18 +1,20 @@
 // Menu screens laid out like the game's: title, world selection and creation, loading, pause, options, the game mode switcher.
 import { Button, IconButton, Screen, Slider, TextField, LEFT, uiSound } from './ui';
 import type { Gfx } from './gfx';
-import { Game, SaveInfo, randomSeed } from '../engine/game';
+import { Game, SaveInfo, randomSeed, levelName, resultFolder } from '../engine/game';
+import { SelectionList, type ListEntry } from './selectlist';
+import { worldIcons } from '../engine/worldicons';
 import { LegacyRandom } from '../gen/random';
 import type { GameMode } from '../game/survival';
 import { keyName, mouseName } from '../engine/keys';
 import { ControlsScreen, VideoSettingsScreen, SoundOptionsScreen, WorldOptionsScreen, ChatOptionsScreen, AccessibilityOptionsScreen, SkinCustomizationScreen, GameRulesScreen, intRange } from './controls';
-import { AVAILABLE_RULES, type RuleValue } from '../game/gamerules';
+import { AVAILABLE_RULES, savedRuleValues, type RuleValue } from '../game/gamerules';
 import { CreateFlatWorldScreen, CreateBuffetWorldScreen } from './worldcustom';
 import type { FlatSettings } from '../gen/chunkgen';
 import { StatsScreen } from './stats';
 import { AdvancementsScreen } from './advancements';
 import { NowPlayingToast } from './toasts';
-import { PackSelectionScreen } from './packscreen';
+import { PackSelectionScreen, AlertScreen } from './packscreen';
 import { DataPacks } from '../game/datapacks';
 import { Store } from '../engine/storage';
 
@@ -63,64 +65,134 @@ abstract class MenuScreen extends Screen {
   onEscape() { this.ui.open(this.parent); }
 }
 
+/** StringWidget with a width: the text cut short with an ellipsis */
+function clipText(g: Gfx, s: string, w: number): string {
+  if (g.formattedWidth(s) <= w) return s;
+  let out = s; while (out && g.formattedWidth(out + '...') > w) out = out.slice(0, -1);
+  return out + '...';
+}
+/** WorldSelectionList.DATE_FORMAT: the short date and time of where the game runs */
+const shortDate = (ms: number) => new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short' }).format(new Date(ms)).replace(/[  ]/g, ' ');
+/** WorldListEntry: the text is as wide as the row less the picture (getRowWidth - getTextX - 2, the entry still at 0) */
+const WORLD_TEXT_W = 270 - (2 + 32 + 3) - 2;
+/** WorldSelectionList.WorldListEntry: the world's picture, its name, its folder with when it was last played, and what it is */
+class WorldRow implements ListEntry {
+  constructor(readonly save: SaveInfo, private screen: SelectWorldScreen) {}
+  draw(g: Gfx, x: number, y: number, _w: number, _h: number, hovered: boolean) {
+    const s = this.save, scr = this.screen, a = g.a, tx = x + 32 + 3;
+    // (LevelSummary.createInfo: a hardcore world's mode in red, then commands and the version)
+    const mode = s.defaultMode ?? s.mode ?? 'creative';
+    const info = (s.hardcore ? '§#ff0000' + a.tr('gameMode.hardcore') + '§r' : a.tr('gameMode.' + mode)) + ((s.commands ?? true) ? ', ' + a.tr('selectWorld.commands') : '') + ', ' + a.tr('selectWorld.version') + ' 26.3';
+    const lines: [string, number][] = [[levelName(s), 0xffffff], [(s.folder ?? s.name) + (s.lastPlayed ? ' (' + shortDate(s.lastPlayed) + ')' : ''), 0x808080], [info, 0x808080]];
+    lines.forEach(([t, rgb], i) => {
+      const ty = y + [1, 12, 21][i], shown = clipText(g, t, WORLD_TEXT_W);
+      g.formatted(shown, tx, ty, rgb);
+      // (the whole text as the tooltip of one cut short)
+      if (shown !== t && scr.mx >= tx && scr.mx < tx + WORLD_TEXT_W && scr.my >= ty && scr.my < ty + 9) scr.tip = rgb === 0xffffff ? t : '§7' + t;
+    });
+    const icon = worldIcons.image(s.id) ?? a.files.unknown_server;
+    if (icon) g.image(icon, x, y, 32, 32, 0, 0, icon.width, icon.height);
+    if (hovered) {
+      g.fill(x, y, 32, 32, 0xa0909090);
+      const over = scr.mx - x >= 0 && scr.mx - x < 32 && scr.my - y >= 0 && scr.my - y < 32;
+      g.sprite(over ? 'world_list/join_highlighted' : 'world_list/join', x, y, 32, 32);
+      if (over) g.requestCursor('pointer');
+    }
+  }
+}
+/**
+ * SelectWorldScreen: the title and the search box above (HeaderAndFooterLayout, 49 high), the worlds that match (by
+ * name or folder) in the list, Play Selected World and Create New World, then Edit, Delete, Re-Create and Back below
+ * (60 high). No world is selected at first; a click on a world's picture, a double click or Enter plays it.
+ */
 export class SelectWorldScreen extends MenuScreen {
-  private selected: SaveInfo | null = null; private playB!: Button; private delB!: Button; private editB!: Button; private scroll = 0;
+  private list: SelectionList<WorldRow> | null = null; private search: TextField | null = null; private filter = '';
+  private playB: Button | null = null; private editB: Button | null = null; private delB: Button | null = null; private recB: Button | null = null;
+  mx = 0; my = 0; tip: string | null = null;
   init() {
-    const a = this.game.uiAssets, cx = this.width / 2; this.title = a.tr('selectWorld.title');
-    this.playB = this.add(new Button(cx - 154, this.height - 52, 150, 20, a.tr('selectWorld.select'), () => { if (this.selected) void this.game.play(this.selected); }));
-    this.add(new Button(cx + 4, this.height - 52, 150, 20, a.tr('selectWorld.create'), () => this.ui.open(new CreateWorldScreen(this.game, this))));
-    // (the second row: Edit, Delete, Re-Create and Back, 71 wide)
-    this.editB = this.add(new Button(cx - 154, this.height - 28, 71, 20, a.tr('selectWorld.edit'), () => { const s = this.selected; if (s) this.ui.open(new EditWorldScreen(this.game, this, s)); }));
-    this.delB = this.add(new Button(cx - 75, this.height - 28, 71, 20, a.tr('selectWorld.delete'), () => { const s = this.selected; if (s) this.ui.open(new ConfirmScreen(this.game, this, a.tr('selectWorld.deleteQuestion'), a.tr('selectWorld.deleteWarning', s.name), a.tr('selectWorld.deleteButton'), async () => { if (this.game.save_?.id === s.id) await this.game.closeWorld(); await this.game.saves.remove(s); this.selected = null; })); }));
-    this.add(new Button(cx + 4, this.height - 28, 71, 20, a.tr('selectWorld.recreate'), () => {})).active = false;
-    this.add(new Button(cx + 83, this.height - 28, 71, 20, a.tr('gui.back'), () => this.onEscape()));
-    const list = this.game.saves.visible(); if (!this.selected || !list.includes(this.selected)) this.selected = list[0] ?? null;
+    const a = this.game.uiAssets, W = this.width, H = this.height; this.title = a.tr('selectWorld.title');
+    // (WorldSelectionList.handleNewLevels: with no world at all a new one is made, and Cancel goes back to the title)
+    if (!this.game.saves.visible().length) { this.ui.open(new CreateWorldScreen(this.game, this.parent)); return; }
+    const search = (this.search = this.add(new TextField(Math.trunc((W - 200) / 2), 21, 200, 20, (v) => { if (v !== this.filter) { this.filter = v; this.fillRows(); } })));
+    search.hint = '§7§o' + a.tr('gui.selectWorld.search'); search.setValue(this.filter); search.setFocused(true);
+    const list = (this.list = this.add(new SelectionList<WorldRow>(0, 49, W, H - 49 - 60, 36)));
+    list.rowWidth = 270;
+    list.onSelect = () => this.updateButtons();
+    // WorldListEntry.mouseClicked: a double click, or a click on the picture, plays
+    list.onClick = (e, dbl) => { const y = list.entryY(e); if (y === null) return; const rx = this.mx - (list.rowLeft() + 2), ry = this.my - (y + 2); if (dbl || (rx >= 0 && rx < 32 && ry >= 0 && ry < 32)) { uiSound.click(); this.join(e.save); } };
+    list.onActivate = (e) => { uiSound.click(); this.join(e.save); };
+    // the footer's grid: four columns of 71, 8 apart, the first two buttons over two columns each
+    const x0 = Math.trunc((W - 308) / 2), fy = H - 52;
+    this.playB = this.add(new Button(x0, fy, 150, 20, a.tr('selectWorld.select'), () => { const e = list.selected; if (e) this.join(e.save); }));
+    this.add(new Button(x0 + 158, fy, 150, 20, a.tr('selectWorld.create'), () => this.ui.open(new CreateWorldScreen(this.game, this))));
+    this.editB = this.add(new Button(x0, fy + 24, 71, 20, a.tr('selectWorld.edit'), () => { const e = list.selected; if (e) this.ui.open(new EditWorldScreen(this.game, this, e.save)); }));
+    this.delB = this.add(new Button(x0 + 79, fy + 24, 71, 20, a.tr('selectWorld.delete'), () => {
+      const e = list.selected; if (!e) return;
+      const s = e.save;
+      this.ui.open(new ConfirmScreen(this.game, this, a.tr('selectWorld.deleteQuestion'), a.tr('selectWorld.deleteWarning', levelName(s)), a.tr('selectWorld.deleteButton'), async () => { if (this.game.save_?.id === s.id) await this.game.closeWorld(); await this.game.saves.remove(s); }));
+    }));
+    this.recB = this.add(new Button(x0 + 158, fy + 24, 71, 20, a.tr('selectWorld.recreate'), () => { const e = list.selected; if (e) void this.recreate(e.save); }));
+    this.add(new Button(x0 + 237, fy + 24, 71, 20, a.tr('gui.back'), () => this.onEscape()));
+    this.fillRows();
   }
-  private rows() { return this.game.saves.visible(); }
-  renderContent(g: Gfx, mx: number, my: number, now: number) {
-    super.renderContent(g, mx, my, now);
-    const top = 32, bottom = this.height - 64, f = g.a.files, a = g.a;
-    g.fill(0, top, this.width, bottom - top, 0x70000000);
-    if (f.header_separator) g.tiled(f.header_separator, 0, top - 2, this.width, 2, 32); if (f.footer_separator) g.tiled(f.footer_separator, 0, bottom, this.width, 2, 32);
-    const rows = this.rows(), x = this.width / 2 - 135; let y = top + 4 - this.scroll;
-    g.ctx.save(); g.ctx.beginPath(); g.ctx.rect(0, top, this.width, bottom - top); g.ctx.clip();
-    for (const s of rows) {
-      if (s === this.selected) { g.fill(x - 2, y - 2, 274, 36, 0xff808080); g.fill(x - 1, y - 1, 272, 34, 0xff000000); }
-      g.text(s.name, x + 3, y + 1, 0xffffff, false);
-      g.text(`Seed ${s.seed} (${new Date(s.lastPlayed).toLocaleString()})`, x + 3, y + 12, 0x808080, false);
-      // WorldSelectionList: the game mode, whether commands are allowed, the version
-      // LevelSummary.createInfo: a hardcore world's mode in red
-      g.formatted((s.hardcore ? '\u00a7#ff0000' + a.tr('gameMode.hardcore') + '\u00a7r' : a.tr('gameMode.' + (s.mode ?? 'creative'))) + ((s.commands ?? true) && !s.hardcore ? ', ' + a.tr('selectWorld.commands') : '') + ', ' + a.tr('selectWorld.version') + ' 26.3', x + 3, y + 22, 0x808080, false);
-      y += 36;
+  /** WorldSelectionList.fillLevels: the worlds whose name or folder has the filter in it, the one selected kept if it is among them */
+  private fillRows() {
+    const list = this.list; if (!list) return;
+    const f = this.filter.toLowerCase(), keep = list.selected?.save.id;
+    const rows = this.game.saves.visible().filter((s) => levelName(s).toLowerCase().includes(f) || (s.folder ?? s.name).toLowerCase().includes(f)).map((s) => new WorldRow(s, this));
+    list.replace(rows);
+    list.setSelected(rows.find((r) => r.save.id === keep) ?? null);
+  }
+  private updateButtons() {
+    const on = !!this.list?.selected;
+    for (const b of [this.playB, this.editB, this.delB, this.recB]) if (b) b.active = on;
+  }
+  /** WorldListEntry.joinWorld */
+  private join(s: SaveInfo) { void this.game.play(s); }
+  /**
+   * WorldListEntry.recreateWorld: the world's data read (its game rules and data packs), then the creation screen with
+   * what the world was made with; an error says so and goes back
+   */
+  private async recreate(s: SaveInfo) {
+    const a = this.game.uiAssets;
+    this.ui.open(new GenericMessageScreen(this.game, a.tr('selectWorld.data_read')));
+    try {
+      const store = new Store(s.id); await store.open();
+      const saved = await store.getMeta<{ rules?: Record<string, RuleValue>; tickSpeed?: number; fireRadius?: number; portalDelay?: number; portalCreativeDelay?: number }>('player');
+      const packs = new DataPacks(); await packs.copyFrom(store); store.close();
+      this.ui.open(CreateWorldScreen.fromExisting(this.game, this, s, saved ?? null, packs));
+    } catch (e) {
+      console.warn('recreate', e);
+      this.ui.open(new AlertScreen(this.game, a.tr('selectWorld.recreate.error.title'), a.tr('selectWorld.recreate.error.text'), () => this.ui.open(this)));
     }
-    g.ctx.restore();
-    this.playB.active = !!this.selected; this.delB.active = !!this.selected; this.editB.active = !!this.selected;
   }
-  mouseDown(mx: number, my: number, button: number, dbl = false): boolean {
-    if (super.mouseDown(mx, my, button, dbl)) return true;
-    const top = 32, bottom = this.height - 64, x = this.width / 2 - 135;
-    if (button === LEFT && my >= top && my < bottom && mx >= x - 2 && mx < x + 272) {
-      const i = Math.floor((my - top - 4 + this.scroll) / 36), rows = this.rows();
-      if (i >= 0 && i < rows.length) { if (this.selected === rows[i] && dbl) void this.game.play(rows[i]); this.selected = rows[i]; return true; }
-    }
-    return false;
+  renderContent(g: Gfx, mx: number, my: number) {
+    this.mx = mx; this.my = my; this.tip = null;
+    g.centered(this.title, this.width / 2, 8, 0xffffff);
   }
-  mouseScrolled(_mx: number, _my: number, _sx: number, sy: number): boolean {
-    const max = Math.max(0, this.rows().length * 36 + 8 - (this.height - 96));
-    this.scroll = Math.min(max, Math.max(0, this.scroll - sy * 18)); return true;
-  }
+  renderOver(g: Gfx, mx: number, my: number) { if (this.tip) g.tooltip(g.wrap(this.tip, 170), mx, my); }
+  mouseScrolled(_mx: number, _my: number, _sx: number, sy: number): boolean { this.list?.scrolled(sy); return true; }
   keyDown(e: KeyboardEvent): boolean {
-    // the arrow keys walk the list, Enter plays the selected world
-    const rows = this.rows(), i = this.selected ? rows.indexOf(this.selected) : -1;
-    if ((e.code === 'ArrowDown' || e.code === 'ArrowUp') && rows.length && !this.widgets.some((w) => w.focused)) { this.selected = rows[Math.min(rows.length - 1, Math.max(0, i + (e.code === 'ArrowDown' ? 1 : -1)))]; return true; }
-    if ((e.code === 'Enter' || e.code === 'NumpadEnter') && this.selected && !this.widgets.some((w) => w.focused)) { void this.game.play(this.selected); return true; }
+    const list = this.list, search = this.search;
+    // (the focus moves down from the search box to the list, which takes its first world, and up again past the first)
+    if (list && search?.focused && e.code === 'ArrowDown' && list.entries.length) { search.setFocused(false); list.focused = true; if (!list.selected) list.setSelected(list.entries[0]); list.scrollTo(list.selected!); return true; }
+    if (list?.focused && e.code === 'ArrowUp' && list.selected === list.entries[0]) { list.focused = false; list.setSelected(null); search?.setFocused(true); return true; }
     return super.keyDown(e);
   }
 }
 
+/** GenericMessageScreen: one line in the middle while something is done */
+export class GenericMessageScreen extends MenuScreen {
+  constructor(game: Game, private message: string) { super(game, null); }
+  init() {}
+  renderContent(g: Gfx) { g.centered(this.message, this.width / 2, Math.trunc(this.height / 2) - 4, 0xffffff); }
+  onEscape() {}
+}
+
 /**
  * EditWorldScreen: the world's name (Save keeps it, Enter too), and what can be done to the world. With no folder to open
- * here, its data packs are chosen in place of Open World Folder; resetting the icon, backups and optimizing are not here.
+ * here, its data packs are chosen in place of Open World Folder; Reset Icon lets its picture go. Backups and optimizing are
+ * not here.
  */
 export class EditWorldScreen extends MenuScreen {
   private nameV: string; private nameBox: TextField | null = null;
@@ -132,7 +204,9 @@ export class EditWorldScreen extends MenuScreen {
     let save: Button | null = null;
     const box = (this.nameBox = this.add(new TextField(x, top + 39, 200, 20, (v) => { this.nameV = v; if (save) save.active = this.nameV.trim() !== ''; })));
     box.maxLength = 32; box.setValue(this.nameV); box.setFocused(true);
-    this.add(new Button(x, top + 64, 200, 20, a.tr('selectWorld.edit.resetIcon'), () => {})).active = false;
+    // (the world's picture goes: a new one is taken the next time it is played)
+    const reset: Button = this.add(new Button(x, top + 64, 200, 20, a.tr('selectWorld.edit.resetIcon'), () => { worldIcons.remove(this.save.id); reset.active = false; }));
+    reset.active = worldIcons.has(this.save.id);
     this.add(new Button(x, top + 89, 200, 20, a.tr('selectWorld.dataPacks'), () => void this.openDataPacks()));
     this.add(new Button(x, top + 114, 200, 20, a.tr('selectWorld.edit.backup'), () => {})).active = false;
     this.add(new Button(x, top + 139, 200, 20, a.tr('selectWorld.edit.backupFolder'), () => {})).active = false;
@@ -212,7 +286,7 @@ export class CreateWorldScreen extends MenuScreen {
   private origin(w: number, h: number): [number, number] { const top = 24, area = this.height - 33 - top; return [Math.trunc((this.width - w) * 0.5), top + Math.trunc((area - h) / 6)]; }
   init() {
     const a = this.game.uiAssets, cx = Math.floor(this.width / 2); this.title = a.tr('selectWorld.create');
-    if (!this.nameV) this.nameV = a.tr('selectWorld.newWorld');
+    if (!this.nameV && !this.named) { this.nameV = a.tr('selectWorld.newWorld'); this.named = true; }
     const onOff = (v: boolean) => this.tr(v ? 'options.on' : 'options.off');
     // CycleButton: a click takes the next value, with shift the one before
     const cycle = <T>(values: T[], cur: T) => values[(values.indexOf(cur) + (this.ui.shift ? values.length - 1 : 1)) % values.length];
@@ -263,6 +337,27 @@ export class CreateWorldScreen extends MenuScreen {
     this.add(new Button(cx - 154, this.height - 27, 150, 20, a.tr('selectWorld.create'), () => this.create()));
     this.add(new Button(cx + 4, this.height - 27, 150, 20, a.tr('gui.cancel'), () => this.onEscape()));
   }
+  /**
+   * CreateWorldScreen.createFromExisting (Re-Create): a world's name and seed, its type with its own settings, structures
+   * and bonus chest, game mode (Hardcore, or Survival or Creative by the world's own mode), difficulty and commands, its
+   * game rules as the world has them now, and its data packs
+   */
+  static fromExisting(game: Game, parent: Screen, s: SaveInfo, saved: Parameters<typeof savedRuleValues>[0], packs: DataPacks): CreateWorldScreen {
+    const scr = new CreateWorldScreen(game, parent);
+    scr.nameV = s.name; scr.seedV = s.seed; scr.commandsV = s.commands ?? true; scr.diffV = s.difficulty ?? 2;
+    const mode = s.defaultMode ?? s.mode ?? 'creative';
+    scr.modeV = s.hardcore ? 'hardcore' : mode === 'creative' ? 'creative' : 'survival';
+    const wg = s.worldGen, type = scr.presets.findIndex((p) => p.id === 'minecraft:' + (wg?.preset ?? 'normal'));
+    scr.typeV = type >= 0 ? type : 0; scr.structuresV = wg?.structures ?? true; scr.bonusV = s.bonusChest === true;
+    if (wg?.flat) scr.flatV = structuredClone(wg.flat) as FlatSettings;
+    if (wg?.biome) scr.biomeV = wg.biome;
+    // (a world never opened has the rules it was made with)
+    scr.rulesV = saved ? savedRuleValues(saved) : { ...scr.rulesV, ...(s.initialRules ?? {}) };
+    scr.packs = packs; scr.named = true;
+    return scr;
+  }
+  /** the name was given (Re-Create): it is not replaced by the default */
+  private named = false;
   /** the packs of the world to be (in memory until it is made) */
   private packs: DataPacks | null = null;
   private async openDataPacks() {
@@ -276,19 +371,18 @@ export class CreateWorldScreen extends MenuScreen {
     if (id === 'minecraft:flat') this.ui.open(new CreateFlatWorldScreen(this.game, this, (s) => { this.flatV = s; }, this.flatSettings));
     else if (id === 'minecraft:single_biome_surface') this.ui.open(new CreateBuffetWorldScreen(this.game, this, this.biomeV ?? this.presetBiome, (b) => { this.biomeV = b; }));
   }
-  /** WorldCreationUiState.findResultFolder: the name, or the name with a number when a world has it already */
-  private folder(): string {
-    const base = this.nameV.trim() || this.tr('selectWorld.newWorld'), taken = new Set(this.game.saves.list.map((s) => s.name));
-    if (!taken.has(base)) return base;
-    for (let i = 1; ; i++) if (!taken.has(`${base} (${i})`)) return `${base} (${i})`;
-  }
+  /** WorldCreationUiState.findResultFolder: the folder of the world to be, free among the others */
+  private folder(): string { return resultFolder(this.nameV, this.game.saves, this.tr('selectWorld.newWorld')); }
   private create() {
     const p = this.presets[this.typeV], id = p.id.replace('minecraft:', '');
     const changed: Record<string, RuleValue> = {};
     for (const r of AVAILABLE_RULES) if (this.rulesV[r.id] !== r.def) changed[r.id] = this.rulesV[r.id];
     const worldGen = { preset: id, structures: this.structuresV, flat: id === 'flat' ? structuredClone(this.flatSettings) : undefined, biome: id === 'single_biome_surface' ? this.biomeV ?? this.presetBiome : undefined };
-    const save = this.game.saves.create(this.nameV.trim() || 'New World', this.seedV.trim() || randomSeed(), false, this.modeV === 'creative' ? 'creative' : 'survival', this.commands, this.difficulty, {
+    // (LevelSettings: the name as typed, less the spaces at either end; the world's own game mode)
+    const mode = this.modeV === 'creative' ? 'creative' : 'survival';
+    const save = this.game.saves.create(this.nameV.trim(), this.seedV.trim() || randomSeed(), false, mode, this.commands, this.difficulty, {
       hardcore: this.hardcore || undefined, worldGen, initialRules: Object.keys(changed).length ? changed : undefined, bonusChest: this.bonusV && !this.hardcore ? true : undefined,
+      folder: this.folder(), defaultMode: mode,
     });
     if (this.packs?.hasOwn) this.game.pendingPacks = { saveId: save.id, packs: this.packs };
     void this.game.play(save);

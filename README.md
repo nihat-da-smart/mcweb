@@ -173,7 +173,9 @@ game's nine presets and the preset string to copy or type, read as the game read
 by name with a search box. The Void puts you on its stone platform, Water World in the sea. The
 bonus chest is the game's: a chest of the spawn bonus loot with torches around it on a free spot of the spawn chunk.
 Hardcore is the game's too: Hard and no commands for good, the hardcore hearts, the Game Over screen and a spectator
-after death, and the World Options and world list say so.
+after death, and the World Options and world list say so. A world takes its picture for the list the first time enough
+of it has been drawn (a square from the middle of the view, 64 by 64, as the game takes it); Reset Icon on the Edit
+World screen lets it go, and the next visit takes a new one.
 
 ### What a browser does differently
 
@@ -521,8 +523,11 @@ Ported from the game code and data, checked with small test worlds and by eye:
 - the chat with its history, scrolling and fading lines, and commands with the game's syntax, feedback and
   error messages
 - third person views with the player model (walk cycle, arm swing, sneaking, swimming, held items)
-- GUI: the Mojang Studios loading screen with its progress bar (fading into the title screen), title, world list,
-  world creation, loading, game menu, options with the controls, mouse settings and
+- GUI: the Mojang Studios loading screen with its progress bar (fading into the title screen), title, world list
+  (as in 26.3: the search box over the worlds by name or folder, each world's picture, name, folder with when it was
+  last played, and mode; a click on the picture plays; Edit, Delete and Re-Create, which opens the creation screen with
+  the world's name, seed, type and its settings, options, game rules as they are and data packs; with no world at all,
+  Singleplayer goes straight to Create World), world creation, loading, game menu, options with the controls, mouse settings and
   key binds screens, inventory, crafting table, chest, furnace, creative inventory (item tabs, search,
   saved hotbars, survival inventory with the bin), game mode switcher, death screen (the score is the experience
   gained since the last respawn; Title Screen asks first, and a player who leaves dead finds the death screen again), hotbar with off hand
@@ -1089,7 +1094,6 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   patterns, painting and mob variants, jukebox songs, dialogs; block tags reach the world generator only as the game
   ships them
 - the experimental minecart movement, and the experiments of the Create World screen
-- Re-Create on the world list
 - the language and resource pack screens, the high contrast resource pack
 - multiplayer
 
