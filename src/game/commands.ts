@@ -38,6 +38,7 @@ const RULES: Record<string, { def: boolean | number; get(g: Game): boolean | num
   advance_weather: { def: true, get: (g) => g.rules.advanceWeather, set: (g, v) => { g.rules.advanceWeather = !!v; } },
   tnt_explodes: { def: true, get: (g) => g.rules.tntExplodes, set: (g, v) => { g.rules.tntExplodes = !!v; } },
   show_advancement_messages: { def: true, get: (g) => g.rules.showAdvancementMessages, set: (g, v) => { g.rules.showAdvancementMessages = !!v; } },
+  limited_crafting: { def: false, get: (g) => g.rules.limitedCrafting, set: (g, v) => { g.rules.limitedCrafting = !!v; } },
   tnt_explosion_drop_decay: { def: false, get: (g) => g.rules.tntExplosionDropDecay, set: (g, v) => { g.rules.tntExplosionDropDecay = !!v; } },
 };
 const MARKERS: Record<string, number> = { day: 1000, noon: 6000, night: 13000, midnight: 18000 };
@@ -473,6 +474,23 @@ export class Commands {
       const kids = (n: AdvNode) => { for (const c of n.children) { nodes.push(c); kids(c); } };
       if (mode === 'from' || mode === 'through') kids(node);
       perform(nodes, true);
+    },
+    /** RecipeCommand: give or take one recipe, or every recipe that can be learned (*); counts what the recipe book gained or lost */
+    recipe(this: Commands, r: Reader) {
+      const at = r.pos, action = this.need(r), g = this.game;
+      if (action !== 'give' && action !== 'take') throw new Fail(this.tr('command.unknown.argument'), at);
+      this.targets(r, true);
+      const at2 = r.pos, what = this.need(r), all = g.survival.gameData.recipes ?? {}, recipes = g.survival.recipes;
+      let ids: string[];
+      if (what === '*') ids = Object.keys(all).sort().filter((id) => !recipes.isSpecial(id));
+      else {
+        const id = short(what);
+        if (!all[id] || recipes.isSpecial(id)) throw new Fail(this.tr('recipe.notFound', what.includes(':') ? what : 'minecraft:' + what), at2);
+        ids = [id];
+      }
+      const n = action === 'give' ? g.advancements.awardRecipes(ids) : g.advancements.resetRecipes(ids);
+      if (!n) throw new Fail(this.tr(`commands.recipe.${action}.failed`));
+      this.ok(`commands.recipe.${action}.success.single`, n, this.playerName);
     },
     gamerule(this: Commands, r: Reader) {
       const at = r.pos, name = short(this.need(r)), rule = RULES[name], g = this.game;

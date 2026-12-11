@@ -1,9 +1,11 @@
 // Default data components of items (public/itemdata.json, built from the data generator's reports).
-export interface ItemDataJson { _default: Record<string, any>; items: Record<string, Record<string, any>>; }
+export interface ItemDataJson { _default: Record<string, any>; items: Record<string, Record<string, any>>; /** the item registry's order */ order?: string[]; }
 
 export class ItemData {
   constructor(private data: ItemDataJson | null) {}
   has(id: string, comp: string): boolean { const it = this.data?.items[id]; return !!it && comp in it; }
+  /** every item in the order of the item registry (alphabetical when the data has no order) */
+  ids(): string[] { return this.data ? this.data.order ?? Object.keys(this.data.items) : []; }
   /** component value of an item's default stack (shared defaults apply when the item does not override them) */
   get(id: string | null | undefined, comp: string): any {
     if (!this.data || !id) return undefined;

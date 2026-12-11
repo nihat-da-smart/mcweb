@@ -147,7 +147,7 @@ export class TextField implements Widget {
     let cursorX = drawX;
     if (!onScreen) cursorX = rel > 0 ? this.textX + this.w : this.textX; else if (insert) { cursorX--; drawX--; }
     if (shown && onScreen && rel < shown.length) g.formatted(fmt(shown.slice(rel)), drawX, ty, this.textColor, this.shadow);
-    if (this.hint && !shown && !this.focused) g.text(this.hint, drawX, ty, 0x707070, this.shadow);
+    if (this.hint && !shown && !this.focused) g.formatted(this.hint, drawX, ty, 0x707070, this.shadow);
     if (relHi !== rel) {
       // GuiGraphics.textHighlight: the selection in inverted colours (here: a blue veil)
       const hx = this.textX + this.width(shown.slice(0, relHi)), x0 = Math.min(cursorX, this.x + this.w), x1 = Math.min(hx - 1, this.x + this.w);

@@ -49,6 +49,8 @@ import { SubtitleOverlay } from '../ui/subtitles';
 import { ToastManager } from '../ui/toasts';
 import { Advancements } from '../game/advancements';
 import { AdvancementsScreen, AdvancementToast } from '../ui/advancements';
+import { RecipeBook } from '../game/recipebook';
+import { RecipeToast } from '../ui/recipebook';
 import { Tutorial } from '../ui/tutorial';
 import { TitleScreen, PauseScreen, LoadingScreen, DeathScreen, WinScreen } from '../ui/screens';
 import { CreativeScreen } from '../ui/creative';
@@ -173,6 +175,8 @@ export class Game {
   readonly toasts = new ToastManager(this); readonly tutorial = new Tutorial(this);
   /** the advancements of the player (and the recipes they unlocked) */
   readonly advancements = new Advancements(this);
+  /** the recipe book: what the player knows, what is new, and the book's settings in each menu */
+  readonly recipeBook = new RecipeBook(this);
   /** client ticks, paused or not (TextureManager.tick: the animated sprites of the interface) */
   uiTicks = 0;
   /** the movement keys as the player last read them (KeyboardInput.keyPresses) */
@@ -338,6 +342,8 @@ export class Game {
     this.hand = new Hand(assets, this.models, this.itemData, atlasImg);
     this.icons = new Icons(assets, this.models, atlasImg);
     this.advancements.onToast = (n) => this.toasts.add(new AdvancementToast(this, n));
+    this.recipeBook.onToast = (d) => RecipeToast.addOrUpdate(this, d);
+    this.recipeBook.onUpdate = () => (this.ui.screen as { recipesUpdated?(): void } | null)?.recipesUpdated?.();
     this.guiEntity = new GuiEntity(atlasImg);
     this.hand.special = this.icons.special = (id, st) => this.special.itemParts(id, st);
     // banner patterns: Sheets.getBannerSprite (the pattern's asset id) in the dye's texture colour, worked out once per list
@@ -403,7 +409,7 @@ export class Game {
     await this.closeWorld();
     const seed = parseSeed(save.seed);
     this.spawned = false; this.ready = false; this.hit = null; this.worldSpawn = null;
-    this.rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false, advanceWeather: true, spawnPhantoms: true, spawnWanderingTraders: true, spawnerBlocksWork: true, raids: true, spawnPatrols: true, spawnWardens: true, showAdvancementMessages: true }; this.fireSpreadRadius = 128; this.randomTickSpeed = 3;
+    this.rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false, advanceWeather: true, spawnPhantoms: true, spawnWanderingTraders: true, spawnerBlocksWork: true, raids: true, spawnPatrols: true, spawnWardens: true, showAdvancementMessages: true, limitedCrafting: false }; this.fireSpreadRadius = 128; this.randomTickSpeed = 3;
     const store = new Store(save.id); await store.open();
     const saved = await store.getMeta<any>('player');
     // PlayerAdvancements: kept across trips between the dimensions of a world, read again for another world
@@ -2532,7 +2538,7 @@ export class Game {
     const p = this.player; p.setPos(x, y, z); p.yaw = yaw; p.pitch = Math.max(-90, Math.min(90, pitch)); p.fallDistance = 0;
   }
   /** the game rules the port knows, saved with the world */
-  rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false, advanceWeather: true, spawnPhantoms: true, spawnWanderingTraders: true, spawnerBlocksWork: true, raids: true, spawnPatrols: true, spawnWardens: true, showAdvancementMessages: true };
+  rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false, advanceWeather: true, spawnPhantoms: true, spawnWanderingTraders: true, spawnerBlocksWork: true, raids: true, spawnPatrols: true, spawnWardens: true, showAdvancementMessages: true, limitedCrafting: false };
   /** the game rule fire_spread_radius_around_player (-1: fire spreads everywhere) */
   fireSpreadRadius = 128;
   /** the game rules players_nether_portal_default_delay and players_nether_portal_creative_delay (ticks in a portal before the trip) */

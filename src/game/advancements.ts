@@ -271,8 +271,12 @@ export class Advancements {
     if (Array.isArray(saved.recipes)) for (const r of saved.recipes) if (typeof r === 'string') this.recipes.add(r);
     if (Array.isArray(saved.enteredNether)) this.enteredNether = saved.enteredNether as [number, number, number];
     // checkForAutomaticTriggers: an advancement without criteria is made at once
+    this.loading = true;
     for (const n of this.nodes.values()) if (!Object.keys(n.criteria).length) { this.award(n, ''); this.grantRewards(n); }
+    this.loading = false;
     for (const n of this.nodes.values()) this.register(n);
+    // ServerRecipeBook: the book's settings and new recipes, then every known recipe to the book at once
+    this.g.recipeBook.load(saved);
     this.version++;
   }
   /** PlayerAdvancements.save: the advancements with any progress, the dates in the vanilla format */
@@ -284,7 +288,7 @@ export class Advancements {
       for (const [c, t] of p.crit) if (t != null) criteria[c] = formatTime(t);
       progress[id] = { criteria, done: p.isDone() };
     }
-    return { progress, recipes: [...this.recipes], enteredNether: this.enteredNether ?? undefined };
+    return { progress, recipes: [...this.recipes], ...this.g.recipeBook.save(), enteredNether: this.enteredNether ?? undefined };
   }
   /** PlayerAdvancements.award: a criterion is met; when that makes the advancement, its rewards and the chat announcement */
   award(n: AdvNode, crit: string): boolean {
@@ -322,19 +326,32 @@ export class Advancements {
     }
     if (r.recipes?.length) this.awardRecipes(r.recipes.map(short));
   }
-  /** ServerPlayer.awardRecipesByKey: the recipes become known (the recipe book shows them) */
+  /**
+   * ServerPlayer.awardRecipes (ServerRecipeBook.addRecipes): the recipes become known, new in the recipe book and told of with
+   * a toast; special recipes never are. Returns how many displays the book gained.
+   */
   awardRecipes(ids: string[]): number {
+    const added: string[] = [], rb = this.g.recipeBook;
     let n = 0;
     for (const id of ids) {
-      if (this.recipes.has(id) || !this.g.survival.gameData.recipes?.[id]) continue;
-      this.recipes.add(id); n++;
+      if (this.recipes.has(id) || !this.g.survival.gameData.recipes?.[id] || this.g.survival.recipes.isSpecial(id)) continue;
+      this.recipes.add(id); added.push(id); n += rb.displayCount(id);
       // RecipeUnlockedTrigger
       this.fire('recipe_unlocked', (c) => list(c.recipes).includes(id), [id]);
     }
-    if (n) this.version++;
+    if (added.length) { this.version++; rb.added(added, !this.loading); }
     return n;
   }
-  resetRecipes(ids: string[]): number { let n = 0; for (const id of ids) if (this.recipes.delete(id)) n++; return n; }
+  /** ServerPlayer.resetRecipes (ServerRecipeBook.removeRecipes): returns how many displays the book lost */
+  resetRecipes(ids: string[]): number {
+    const removed: string[] = [], rb = this.g.recipeBook;
+    let n = 0;
+    for (const id of ids) if (this.recipes.delete(id)) { removed.push(id); n += rb.displayCount(id); }
+    if (removed.length) { this.version++; rb.removed(removed); }
+    return n;
+  }
+  /** while the saved progress is read (what it unlocks is not told of) */
+  private loading = false;
 
   // ---------------- listeners (registerListeners and unregisterListeners)
   private register(n: AdvNode) {
@@ -915,8 +932,7 @@ export class Advancements {
   /** RecipeCraftingHolder.awardUsedRecipes: RECIPE_CRAFTED, then the recipe becomes known (not a special one, which is none of the book's) */
   usedRecipe(id: string, ingredients: (ItemStack | null)[]) {
     this.recipeCrafted('recipe_crafted', id, ingredients);
-    const t = short(String(this.g.survival.gameData.recipes?.[id]?.type ?? ''));
-    if (!t.startsWith('crafting_special_') && t !== 'crafting_decorated_pot') this.awardRecipes([id]);
+    if (!this.g.survival.recipes.isSpecial(id)) this.awardRecipes([id]);
   }
   /** UsingItemTrigger: each tick an item is in use */
   usingItem(st: ItemStack) { if (this.on('using_item')) this.itemOnly('using_item', st); }

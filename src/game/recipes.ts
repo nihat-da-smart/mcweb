@@ -24,6 +24,17 @@ const DYE_DIFFUSE: Record<string, number> = {
   light_gray: 10329495, cyan: 1481884, purple: 8991416, blue: 3949738, brown: 8606770, green: 6192150, red: 11546150, black: 1908001,
 };
 const FIREWORK_OF: Record<string, number> = Object.fromEntries(FIREWORK_DYES);
+/** DyedItemColor.applyDyes: the average of the colours there are (the item's own and the dyes'), brought up to their average brightness */
+export function applyDyes(base: number | undefined, dyes: string[]): number {
+  let rt = 0, gt = 0, bt = 0, it = 0, n = 0;
+  const add = (c: number) => { const r0 = (c >> 16) & 255, g0 = (c >> 8) & 255, b0 = c & 255; it += Math.max(r0, g0, b0); rt += r0; gt += g0; bt += b0; n++; };
+  if (base !== undefined) add(base);
+  for (const k of dyes) add(DYE_DIFFUSE[k] ?? DYE_DIFFUSE.white);
+  let rr = Math.trunc(rt / n), gg = Math.trunc(gt / n), bb = Math.trunc(bt / n);
+  const avg = Math.fround(it / n), max = Math.max(rr, gg, bb);
+  rr = Math.trunc(Math.fround((rr * avg) / max)); gg = Math.trunc(Math.fround((gg * avg) / max)); bb = Math.trunc(Math.fround((bb * avg) / max));
+  return (rr << 16) | (gg << 8) | bb;
+}
 const short = (id: string) => (id.startsWith('minecraft:') ? id.slice(10) : id);
 /** Item.getCraftingRemainder: what stays in the grid when the item is used in a recipe */
 const REMAINDER: Record<string, string> = { water_bucket: 'bucket', lava_bucket: 'bucket', milk_bucket: 'bucket', honey_bottle: 'glass_bottle', dragon_breath: 'glass_bottle' };
@@ -35,6 +46,8 @@ export interface Stonecutting { id: string; input: Ingredient; result: ItemStack
 
 export class Recipes {
   private crafting: Recipe[] = [];
+  /** the crafting recipes by id */
+  private byId = new Map<string, Recipe>();
   /** each crafting recipe's type, by id (what its ingredients leave behind can depend on it) */
   private types = new Map<string, string>();
   /** the smithing recipes and the stonecutter's, in the order of their ids */
@@ -77,6 +90,7 @@ export class Recipes {
         this.crafting.push({ kind: 2, id, input: this.ingredient(r.input), material: this.ingredient(r.material), result: result(), min: mc === undefined ? 1 : min, max: mc === undefined ? 1 : max, addCount: !!r.add_material_count_to_result, keep: false });
       }
     }
+    for (const r of this.crafting) this.byId.set(r.id, r);
   }
   private ingredient(i: any): Ingredient { return Array.isArray(i) ? i.map((x) => String(x)) : String(i); }
   /** RecipePropertySet.SMITHING_TEMPLATE, SMITHING_BASE and SMITHING_ADDITION (0, 1, 2): what may go into a smithing slot */
@@ -119,44 +133,58 @@ export class Recipes {
   }
   /** RecipeManager.getRecipeFor for a crafting grid: the first recipe that matches, with its assembled result */
   craft(grid: (ItemStack | null)[], gw: number, gh: number): { id: string; result: ItemStack } | null {
-    // CraftingInput.ofPositioned: the bounding box of the filled cells
+    const input = this.input(grid, gw, gh); if (!input) return null;
+    for (const r of this.crafting) { const out = this.assemble(r, input); if (out) return { id: r.id, result: out }; }
+    return null;
+  }
+  /** Recipe.matches for one crafting recipe (the recipe book asks whether the grid already holds the recipe it places) */
+  matches(id: string, grid: (ItemStack | null)[], gw: number, gh: number): boolean {
+    const input = this.input(grid, gw, gh), r = this.byId.get(id);
+    return !!input && !!r && !!this.assemble(r, input);
+  }
+  /** CraftingInput.ofPositioned: the bounding box of the filled cells */
+  private input(grid: (ItemStack | null)[], gw: number, gh: number) {
     let x0 = gw, y0 = gh, x1 = -1, y1 = -1; const filled: ItemStack[] = [];
     for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) { const s = grid[x + y * gw]; if (s) { filled.push(s); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); } }
     if (!filled.length) return null;
-    const w = x1 - x0 + 1, h = y1 - y0 + 1, at = (x: number, y: number) => grid[x0 + x + (y0 + y) * gw];
-    for (const r of this.crafting) {
-      if (r.kind === 0) {
-        if (filled.length !== r.count || w !== r.w || h !== r.h) continue;
-        const fits = (mirror: boolean) => { for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const want = r.cells[(mirror ? w - 1 - x : x) + y * w], have = at(x, y); if (want === null ? have !== null : !have || !this.test(want, have)) return false; } return true; };
-        if ((!r.symmetrical && fits(true)) || fits(false)) return { id: r.id, result: { ...r.result } };
-      } else if (r.kind === 1) {
-        if (filled.length !== r.ingredients.length) continue;
-        // every item has to find its own ingredient
-        const used = new Array(filled.length).fill(false);
-        const assign = (i: number): boolean => { if (i === r.ingredients.length) return true; for (let k = 0; k < filled.length; k++) if (!used[k] && this.test(r.ingredients[i], filled[k])) { used[k] = true; if (assign(i + 1)) return true; used[k] = false; } return false; };
-        if (assign(0)) return { id: r.id, result: { ...r.result } };
-      } else if (r.kind === 2) {
-        // TransmuteRecipe.matches: one input and between min and max of the material, nothing else
-        if (filled.length < r.min + 1 || filled.length > r.max + 1) continue;
-        let input: ItemStack | null = null, n = 0, bad = false;
-        for (const s of filled) {
-          if (this.test(r.input, s)) { if (input) { bad = true; break; } input = s; }
-          else if (this.test(r.material, s)) { if (++n > r.max) { bad = true; break; } }
-          else { bad = true; break; }
-        }
-        if (bad || !input || n < r.min) continue;
-        // TransmuteRecipe.assemble: the result keeps what the input carried (ItemStack.transmuteCopy), more of it by the material
-        const count = r.result.count + (r.addCount ? n : 0), id = r.keep ? input.id : r.result.id;
-        // (a single result that would be the input unchanged is no recipe)
-        if (count === 1 && id === input.id) continue;
-        return { id: r.id, result: { ...this.items.copy(input), id, count } };
-      } else {
-        const out = this.special(r, filled, w, h, at);
-        if (out) return { id: r.id, result: out };
-      }
-    }
-    return null;
+    return { filled, w: x1 - x0 + 1, h: y1 - y0 + 1, at: (x: number, y: number) => grid[x0 + x + (y0 + y) * gw] };
   }
+  /** matches and assemble of one recipe: the result, or null when the grid does not hold it */
+  private assemble(r: Recipe, { filled, w, h, at }: { filled: ItemStack[]; w: number; h: number; at: (x: number, y: number) => ItemStack | null }): ItemStack | null {
+    if (r.kind === 0) {
+      if (filled.length !== r.count || w !== r.w || h !== r.h) return null;
+      const fits = (mirror: boolean) => { for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const want = r.cells[(mirror ? w - 1 - x : x) + y * w], have = at(x, y); if (want === null ? have !== null : !have || !this.test(want, have)) return false; } return true; };
+      return (!r.symmetrical && fits(true)) || fits(false) ? { ...r.result } : null;
+    }
+    if (r.kind === 1) {
+      if (filled.length !== r.ingredients.length) return null;
+      // every item has to find its own ingredient
+      const used = new Array(filled.length).fill(false);
+      const assign = (i: number): boolean => { if (i === r.ingredients.length) return true; for (let k = 0; k < filled.length; k++) if (!used[k] && this.test(r.ingredients[i], filled[k])) { used[k] = true; if (assign(i + 1)) return true; used[k] = false; } return false; };
+      return assign(0) ? { ...r.result } : null;
+    }
+    if (r.kind === 2) {
+      // TransmuteRecipe.matches: one input and between min and max of the material, nothing else
+      if (filled.length < r.min + 1 || filled.length > r.max + 1) return null;
+      let input: ItemStack | null = null, n = 0;
+      for (const s of filled) {
+        if (this.test(r.input, s)) { if (input) return null; input = s; }
+        else if (this.test(r.material, s)) { if (++n > r.max) return null; }
+        else return null;
+      }
+      if (!input || n < r.min) return null;
+      // TransmuteRecipe.assemble: the result keeps what the input carried (ItemStack.transmuteCopy), more of it by the material
+      const count = r.result.count + (r.addCount ? n : 0), id = r.keep ? input.id : r.result.id;
+      // (a single result that would be the input unchanged is no recipe)
+      if (count === 1 && id === input.id) return null;
+      return { ...this.items.copy(input), id, count };
+    }
+    return this.special(r, filled, w, h, at);
+  }
+  /** a shaped recipe's pattern (ShapedRecipePattern after shrink): its size and the ingredient of every cell */
+  pattern(id: string): { w: number; h: number; cells: (Ingredient | null)[] } | null { const r = this.byId.get(id); return r && r.kind === 0 ? { w: r.w, h: r.h, cells: r.cells } : null; }
+  /** Recipe.isSpecial: the crafting recipes that build their result from what goes in (CustomRecipe), and the brewing ones */
+  isSpecial(id: string): boolean { const t = this.types.get(id) ?? ''; return t.startsWith('crafting_special_') || t === 'crafting_decorated_pot' || t === 'brewing'; }
   /** the dye an item is, if it has the dye component (dyes do) */
   private dyeOf(s: ItemStack): string | null { const d = this.items.data.get(s.id, 'dye'); return typeof d === 'string' ? short(d) : null; }
   /** MapExtendingRecipe: whether a map can be zoomed out (its data is there and below the last scale) */
@@ -236,14 +264,7 @@ export class Recipes {
           else { const k = this.dyeOf(s); if (!t(d.dye, s) || !k) return null; dyes.push(k); }
         }
         if (!target || !dyes.length) return null;
-        let rt = 0, gt = 0, bt = 0, it = 0, n = 0;
-        const add = (c: number) => { const r0 = (c >> 16) & 255, g0 = (c >> 8) & 255, b0 = c & 255; it += Math.max(r0, g0, b0); rt += r0; gt += g0; bt += b0; n++; };
-        if (target.color !== undefined) add(target.color);
-        for (const k of dyes) add(DYE_DIFFUSE[k] ?? DYE_DIFFUSE.white);
-        let rr = Math.trunc(rt / n), gg = Math.trunc(gt / n), bb = Math.trunc(bt / n);
-        const avg = Math.fround(it / n), max = Math.max(rr, gg, bb);
-        rr = Math.trunc(Math.fround((rr * avg) / max)); gg = Math.trunc(Math.fround((gg * avg) / max)); bb = Math.trunc(Math.fround((bb * avg) / max));
-        return { ...this.items.copy(target), id: r.result.id, count: r.result.count, color: (rr << 16) | (gg << 8) | bb };
+        return { ...this.items.copy(target), id: r.result.id, count: r.result.count, color: applyDyes(target.color, dyes) };
       }
       case 'crafting_special_repairitem': {
         // RepairItemRecipe: two worn items of the same kind make one with both their durability and a twentieth more; only

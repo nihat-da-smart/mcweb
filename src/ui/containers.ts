@@ -2,7 +2,9 @@
 import type { Gfx } from './gfx';
 import { Screen, LEFT, RIGHT, TextField, uiSound } from './ui';
 import type { Game, ItemStack } from '../engine/game';
-import { Menu, Slot, InventoryMenu, CraftingMenu, ChestMenu, FurnaceMenu, DispenserMenu, HopperMenu, HorseInventoryMenu, BrewingStandMenu, CrafterMenu, type ClickType } from '../game/menu';
+import { Menu, Slot, InventoryMenu, CraftingMenu, ChestMenu, FurnaceMenu, DispenserMenu, HopperMenu, HorseInventoryMenu, BrewingStandMenu, CrafterMenu, type ClickType, type CraftingBase } from '../game/menu';
+import { RecipeBookComponent, SpriteButton, type BookMenu } from './recipebook';
+import { placeInGrid, type BookType } from '../game/recipebook';
 import { keyName, mouseName } from '../engine/keys';
 import type { EnchantmentMenu } from '../game/enchantmenu';
 import type { Mob } from '../game/mobs/entity';
@@ -37,11 +39,16 @@ export abstract class ContainerScreen extends Screen {
   private skipNextRelease = true; private doubleclick = false; private lastClickSlot: Slot | null = null; private lastQuickMoved: ItemStack | null = null;
   protected hovered: Slot | null = null;
   constructor(protected game: Game, public menu: Menu) { super(); }
-  get left() { return Math.floor((this.width - this.imageWidth) / 2); }
+  /** leftPos when something else decides it (the recipe book moves the menu aside) */
+  protected leftPos: number | null = null;
+  get left() { return this.leftPos ?? Math.floor((this.width - this.imageWidth) / 2); }
   get top() { return Math.floor((this.height - this.imageHeight) / 2); }
   init() {}
   protected get keys() { return this.game.options.keys; }
+  /** the menu is not drawn and its slots cannot be pointed at (a recipe book over it on a narrow screen) */
+  protected contentsHidden(): boolean { return false; }
   protected slotAt(mx: number, my: number): Slot | null {
+    if (this.contentsHidden()) return null;
     const x = mx - this.left, y = my - this.top;
     for (const s of this.menu.slots) if (s.active() && x >= s.x - 1 && x < s.x + 17 && y >= s.y - 1 && y < s.y + 17) return s;
     return null;
@@ -156,29 +163,34 @@ export abstract class ContainerScreen extends Screen {
   render(g: Gfx, mx: number, my: number, now = 0) {
     const game = this.game, menu = this.menu, left = this.left, top = this.top, it = this.items();
     game.icons.setScale(g.scale);
-    this.renderBackground(g); this.renderBg(g, mx, my);
-    for (const w of this.widgets) if (w.visible) w.render(g, mx, my, now);
-    this.renderLabels(g);
+    this.renderBackground(g);
     const hovered = (this.hovered = this.slotAt(mx, my)), carried = menu.carried;
-    for (const s of menu.slots) {
-      if (!s.active()) continue;
-      const x = left + s.x, y = top + s.y; let st = s.get(), preview = false, text: string | null = null, yellow = false;
-      if (s === hovered) g.sprite('container/slot_highlight_back', x - 4, y - 4, 24, 24);
-      if (this.quickCrafting && this.quickSlots.includes(s) && carried) {
-        if (this.quickSlots.length === 1) continue;
-        if (Menu.canQuickReplace(s, carried, true, it) && menu.canDragTo(s)) {
-          preview = true;
-          const max = Math.min(it.maxStack(carried.id), s.maxStack(carried, it)), have = st ? st.count : 0;
-          let n = this.placeCount(carried) + have;
-          if (n > max) { n = max; text = String(max); yellow = true; }
-          st = { ...carried, count: n };
+    if (!this.contentsHidden()) {
+      this.renderBg(g, mx, my);
+      for (const w of this.widgets) if (w.visible) w.render(g, mx, my, now);
+      this.renderLabels(g);
+      for (const s of menu.slots) {
+        if (!s.active()) continue;
+        const x = left + s.x, y = top + s.y; let st = s.get(), preview = false, text: string | null = null, yellow = false;
+        if (s === hovered) g.sprite('container/slot_highlight_back', x - 4, y - 4, 24, 24);
+        if (this.quickCrafting && this.quickSlots.includes(s) && carried) {
+          if (this.quickSlots.length === 1) continue;
+          if (Menu.canQuickReplace(s, carried, true, it) && menu.canDragTo(s)) {
+            preview = true;
+            const max = Math.min(it.maxStack(carried.id), s.maxStack(carried, it)), have = st ? st.count : 0;
+            let n = this.placeCount(carried) + have;
+            if (n > max) { n = max; text = String(max); yellow = true; }
+            st = { ...carried, count: n };
+          }
         }
+        if (this.customSlot(g, s, x, y)) { /* drawn its own way */ }
+        else if (!st) { if (s.icon) g.sprite(s.icon, x, y, 16, 16); }
+        else { if (preview) g.fill(x, y, 16, 16, 0x80ffffff); this.drawStack(g, st, x, y, text, yellow); }
+        if (s === hovered) g.sprite('container/slot_highlight_front', x - 4, y - 4, 24, 24);
       }
-      if (this.customSlot(g, s, x, y)) { /* drawn its own way */ }
-      else if (!st) { if (s.icon) g.sprite(s.icon, x, y, 16, 16); }
-      else { if (preview) g.fill(x, y, 16, 16, 0x80ffffff); this.drawStack(g, st, x, y, text, yellow); }
-      if (s === hovered) g.sprite('container/slot_highlight_front', x - 4, y - 4, 24, 24);
+      this.renderAfterSlots(g);
     }
+    this.renderBeforeCarried(g, mx, my, now);
     if (carried) {
       let st = carried, text: string | null = null;
       if (this.quickCrafting && this.quickSlots.length > 1) { st = { ...carried, count: this.quickRemainder }; if (this.quickRemainder <= 0) text = '0'; }
@@ -186,6 +198,10 @@ export abstract class ContainerScreen extends Screen {
     } else if (hovered && hovered.get()) this.tooltip(g, this.itemTooltip(hovered.get()!, hovered), mx, my);
     this.renderOver(g, mx, my, now);
   }
+  /** extractSlots after the items: what a screen draws over its slots (the ghost of a recipe) */
+  protected renderAfterSlots(_g: Gfx) {}
+  /** what goes over the menu and under the carried stack (the recipe book) */
+  protected renderBeforeCarried(_g: Gfx, _mx: number, _my: number, _now: number) {}
   /** Screen.getTooltipFromItem: the name in the colour of its rarity; with F3 + H also the durability and the item's id */
   protected itemTooltip(st: ItemStack, _slot: Slot | null = null): string[] {
     const g = this.game, E = g.survival.ench, enchanted = !!(st.ench && Object.keys(st.ench).length);
@@ -339,12 +355,114 @@ export abstract class ContainerScreen extends Screen {
   }
 }
 
-/** InventoryScreen: the survival inventory with the 2 x 2 crafting grid */
-export class InventoryScreen extends ContainerScreen {
-  constructor(game: Game) {
-    super(game, new InventoryMenu(game.survival.host, game.survival.recipes));
-    this.texture = 'inventory'; this.title = game.uiAssets.tr('container.crafting'); this.titleX = 97;
+/** CraftingRecipeBookComponent's view of a crafting grid: its slots, what fits it, and how a recipe goes in */
+function craftingBook(game: Game, menu: CraftingBase): BookMenu {
+  const inputs = () => menu.slots.slice(1, 1 + menu.gridW * menu.gridH), book = game.recipeBook;
+  return {
+    type: 'crafting',
+    isCraftingSlot: (slot) => slot === menu.slots[0] || inputs().includes(slot),
+    canDisplay: (d) => (d.kind === 'shaped' ? menu.gridW >= d.width && menu.gridH >= d.height : d.kind === 'shapeless' ? menu.gridW * menu.gridH >= d.ingredients.length : false),
+    fillCraftSlots: (s) => { for (const st of menu.grid.items) if (book.usable(st)) s.accountStack(st, game.survival.items.maxStack(st.id)); },
+    fillGhost: (ghost, d) => {
+      const slots = inputs();
+      ghost.setResult(menu.slots[0], d.result);
+      if (d.kind === 'shaped') placeInGrid(menu.gridW, menu.gridH, d.width, d.height, d.ingredients, (ing, i) => { if (slots[i]) ghost.setInput(slots[i], ing); });
+      else if (d.kind === 'shapeless') for (let i = 0; i < Math.min(d.ingredients.length, slots.length); i++) ghost.setInput(slots[i], d.ingredients[i]);
+    },
+    access: () => ({
+      gridW: menu.gridW, gridH: menu.gridH, inputSlots: inputs(), slotsToClear: inputs(),
+      fillCraftSlots: (s) => { for (const st of menu.grid.items) if (book.usable(st)) s.accountStack(st, game.survival.items.maxStack(st.id)); },
+      clear: () => { menu.result.items[0] = null; menu.grid.items.fill(null); },
+      matches: (r) => game.survival.recipes.matches(r, menu.grid.items, menu.gridW, menu.gridH),
+      finish: () => menu.gridChanged(),
+    }),
+  };
+}
+/** FurnaceRecipeBookComponent's view of a furnace: the ingredient, the fuel and the result */
+function furnaceBook(game: Game, menu: FurnaceMenu, type: BookType): BookMenu {
+  const slot = (i: number) => menu.slots[i], items = game.survival.items;
+  return {
+    type,
+    isCraftingSlot: (s) => s.index >= 0 && s.index <= 2,
+    canDisplay: (d) => d.kind === 'furnace',
+    fillCraftSlots: (s) => { for (const st of menu.furnace.list.items) if (st) s.accountStack(st, items.maxStack(st.id)); },
+    fillGhost: (ghost, d) => {
+      ghost.setResult(slot(2), d.result);
+      if (d.kind !== 'furnace') return;
+      ghost.setInput(slot(0), d.ingredients[0]);
+      if (!slot(1).get()) ghost.setInput(slot(1), { t: 'fuel' });
+    },
+    access: () => ({
+      gridW: 1, gridH: 1, inputSlots: [slot(0)], slotsToClear: [slot(0), slot(2)],
+      fillCraftSlots: (s) => { for (const st of menu.furnace.list.items) if (st) s.accountStack(st, items.maxStack(st.id)); },
+      clear: () => { slot(0).set(null); slot(2).set(null); },
+      matches: (r) => { const st = slot(0).get(), ing = game.recipeBook.displaysOf(r)[0]?.needs?.[0]; return !!st && ing !== undefined && items.matches(st.id, ing); },
+    }),
+  };
+}
+/** AbstractRecipeBookScreen: a menu with the recipe book beside it, opened and closed by the book button */
+export abstract class RecipeBookScreen extends ContainerScreen {
+  protected book: RecipeBookComponent;
+  private widthTooNarrow = false;
+  constructor(game: Game, menu: Menu, bookMenu: BookMenu) { super(game, menu); this.book = new RecipeBookComponent(game, bookMenu, (st) => this.itemTooltip(st)); }
+  /** getRecipeBookButtonPosition */
+  protected abstract bookButtonPos(): [number, number];
+  /** onRecipeBookButtonClick */
+  protected onBookButton() {}
+  /** isBiggerResultSlot: the ghost of the result fills the big frame of the slot */
+  protected bigResult = true;
+  init() {
+    super.init();
+    this.widthTooNarrow = this.width < 379;
+    this.book.init(this.width, this.height, this.widthTooNarrow);
+    this.leftPos = this.book.updateScreenPosition(this.width, this.imageWidth);
+    const [x, y] = this.bookButtonPos();
+    const button = this.add(new SpriteButton(x, y, 20, 18, 'recipe_book/button', 'recipe_book/button_highlighted', () => {
+      this.book.toggleVisibility();
+      this.leftPos = this.book.updateScreenPosition(this.width, this.imageWidth);
+      [button.x, button.y] = this.bookButtonPos();
+      this.onBookButton();
+    }));
   }
+  /** RecipeUpdateListener.recipesUpdated */
+  recipesUpdated() { this.book.recipesUpdated(); }
+  protected contentsHidden() { return this.widthTooNarrow && this.book.isVisible(); }
+  protected renderAfterSlots(g: Gfx) { this.book.renderGhost(g, this.left, this.top, this.bigResult); }
+  protected renderBeforeCarried(g: Gfx, mx: number, my: number, now: number) { this.book.render(g, mx, my, now); }
+  renderOver(g: Gfx, mx: number, my: number, now: number) { super.renderOver(g, mx, my, now); this.book.renderTooltip(g, mx, my, this.hovered); }
+  charTyped(ch: string): boolean { return this.book.charTyped(ch) || super.charTyped(ch); }
+  keyDown(e: KeyboardEvent): boolean { return this.book.keyPressed(e) || super.keyDown(e); }
+  keyUp(e: KeyboardEvent): boolean { this.book.keyReleased(); return super.keyUp(e); }
+  inputCaptured(): boolean { return super.inputCaptured() || this.book.capturesInput(); }
+  paste(text: string): boolean { return this.book.paste(text) || super.paste(text); }
+  copy(): string | null { return this.book.copy() ?? super.copy(); }
+  cut(): string | null { return this.book.cut() ?? super.cut(); }
+  mouseDown(mx: number, my: number, button: number, dbl = false): boolean {
+    if (this.book.mouseClicked(mx, my, button, this.ui.shift)) return true;
+    return this.widthTooNarrow && this.book.isVisible() ? true : super.mouseDown(mx, my, button, dbl);
+  }
+  mouseMove(mx: number, my: number) { this.book.mouseDragged(mx, my); super.mouseMove(mx, my); }
+  mouseUp(mx: number, my: number, button = 0): boolean { this.book.mouseReleased(); return super.mouseUp(mx, my, button); }
+  protected hasClickedOutside(mx: number, my: number) {
+    const outside = mx < this.left || my < this.top || mx >= this.left + this.imageWidth || my >= this.top + this.imageHeight;
+    return this.book.hasClickedOutside(mx, my, this.left, this.top, this.imageWidth, this.imageHeight) && outside;
+  }
+  protected slotClicked(slot: Slot | null, slotId: number, button: number, type: ClickType) { super.slotClicked(slot, slotId, button, type); this.book.slotClicked(slot); }
+  tick() { super.tick(); if (this.ui.screen === this) this.book.tick(); }
+}
+
+/** InventoryScreen: the survival inventory with the 2 x 2 crafting grid */
+export class InventoryScreen extends RecipeBookScreen {
+  private buttonClicked = false;
+  constructor(game: Game) {
+    const menu = new InventoryMenu(game.survival.host, game.survival.recipes);
+    super(game, menu, craftingBook(game, menu));
+    this.texture = 'inventory'; this.title = game.uiAssets.tr('container.crafting'); this.titleX = 97; this.bigResult = false;
+  }
+  protected bookButtonPos(): [number, number] { return [this.left + 104, Math.floor(this.height / 2) - 22]; }
+  /** the release of the click on the book button is not a click on the slot that moved under the pointer */
+  protected onBookButton() { this.buttonClicked = true; }
+  mouseUp(mx: number, my: number, button = 0): boolean { if (this.buttonClicked) { this.buttonClicked = false; return true; } return super.mouseUp(mx, my, button); }
   /** containerTick: a player who became creative gets the creative inventory */
   tick() { super.tick(); if (this.ui.screen === this && this.game.survival.creative) this.game.openInventory(); }
   /** InventoryScreen.extractBackground: the player in the black box, turned toward the mouse */
@@ -359,11 +477,13 @@ export function entityInBox(g: Gfx, game: Game, x0: number, y0: number, x1: numb
   if (c) g.image(c, x0, y0, x1 - x0, y1 - y0, 0, 0, c.width, c.height);
 }
 /** CraftingScreen: the 3 x 3 grid of a crafting table */
-export class CraftingScreen extends ContainerScreen {
+export class CraftingScreen extends RecipeBookScreen {
   constructor(game: Game) {
-    super(game, new CraftingMenu(game.survival.host, game.survival.recipes));
+    const menu = new CraftingMenu(game.survival.host, game.survival.recipes);
+    super(game, menu, craftingBook(game, menu));
     this.texture = 'crafting_table'; this.title = game.uiAssets.tr('container.crafting'); this.titleX = 29; this.inventoryLabel = game.uiAssets.tr('container.inventory');
   }
+  protected bookButtonPos(): [number, number] { return [this.left + 5, Math.floor(this.height / 2) - 49]; }
 }
 
 /** ContainerScreen for chests and barrels: the top of generic_54.png for the rows, its bottom for the inventory */
@@ -455,11 +575,12 @@ export class HorseInventoryScreen extends ContainerScreen {
   }
 }
 /** AbstractFurnaceScreen: the flame shrinks with the fuel, the arrow fills with the cooking progress */
-export class FurnaceScreen extends ContainerScreen {
+export class FurnaceScreen extends RecipeBookScreen {
   constructor(game: Game, menu: FurnaceMenu, title: string, texture: string, private sprites: string) {
-    super(game, menu);
+    super(game, menu, furnaceBook(game, menu, texture === 'blast_furnace' || texture === 'smoker' ? texture : 'furnace'));
     this.texture = texture; this.title = title; this.titleX = Math.floor((176 - game.uiAssets.textWidth(title)) / 2); this.inventoryLabel = game.uiAssets.tr('container.inventory');
   }
+  protected bookButtonPos(): [number, number] { return [this.left + 20, Math.floor(this.height / 2) - 49]; }
   protected renderBg(g: Gfx) {
     super.renderBg(g);
     const f = (this.menu as FurnaceMenu).furnace, a = g.a, left = this.left, top = this.top;

@@ -156,7 +156,9 @@ export class Survival {
     this.recipes.curse = (id) => this.ench.inTag(id, 'curse');
     this.blockEntities = new BlockEntities(game);
     this.transfer = new Transfer(game);
-    this.host = { items: this.items, inventory: this.inv, give: (s) => this.inv.add(s), drop: (s, thrown) => { this.throwItem(s, false, thrown); }, creative: () => this.creative, crafted: (s) => game.maps?.postProcess(s), stat: (t, id, n) => this.stats.award(t, id, n), get adv() { return game.advancements; } };
+    this.host = { items: this.items, inventory: this.inv, give: (s) => this.inv.add(s), drop: (s, thrown) => { this.throwItem(s, false, thrown); }, creative: () => this.creative, crafted: (s) => game.maps?.postProcess(s), stat: (t, id, n) => this.stats.award(t, id, n), get adv() { return game.advancements; },
+      // ResultContainer.setRecipeUsed: with limited crafting only the recipes the player knows make anything
+      canUseRecipe: (id) => !game.rules.limitedCrafting || this.recipes.isSpecial(id) || game.advancements.recipes.has(id) };
   }
   get creative() { return this.mode === 'creative'; }
   get spectator() { return this.mode === 'spectator'; }

@@ -47,7 +47,8 @@ const recipes = {};
 for (const n of files('recipe')) {
   // (the brewing stand's recipes live in a folder of their own; nothing else does)
   if (n.includes('/') && !n.startsWith('brewing/')) continue;
-  const j = read(path.join(root, 'recipe', n + '.json')); delete j.show_notification; recipes[n] = j;
+  // (show_notification is kept only where it is off: the crafting table's recipe unlocks without a toast)
+  const j = read(path.join(root, 'recipe', n + '.json')); if (j.show_notification !== false) delete j.show_notification; recipes[n] = j;
 }
 // entity type tags (loot tables ask what killed a mob: a creeper only drops a music disc to #skeletons)
 const rawEntityTags = {};

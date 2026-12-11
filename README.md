@@ -448,8 +448,16 @@ Ported from the game code and data, checked with small test worlds and by eye:
   scrolled about and shows what the game would show (an advancement appears once its parent or grandparent is made,
   hidden ones once made), with the title, the progress and the description on hover. A made advancement brings its
   toast (the challenge sound for challenges), its message in the chat (game rule show_advancement_messages) and its
-  rewards (experience; the recipes it unlocks are kept for the recipe book). /advancement grant and revoke (everything,
-  only, from, through, until, one criterion) work as in the game. Progress is kept with the world
+  rewards (experience and the recipes it unlocks). /advancement grant and revoke (everything, only, from, through,
+  until, one criterion) work as in the game. Progress is kept with the world
+- the recipe book (the green book button of the inventory, the crafting table, the furnace, the blast furnace and the
+  smoker): the recipes the player has unlocked in the game's tabs and groups, red where the items are missing, with
+  the search box (item names, or an id after a colon), the filter for what can be made now, the pages and the box of
+  every recipe of a group on a right click. A click puts the recipe into the grid (shift for as many as can be made,
+  again for one more), or shows it faintly in the grid when the items are missing, cycling through what each slot
+  takes. New recipes come with the "New Recipe(s) Unlocked!" toast and bounce once in the book. On a narrow window the
+  book covers the menu, as in the game. Whether the book is open and filtered in each menu, and which recipes are still
+  new, is kept with the world. /recipe give and take, and the game rule limited_crafting (only unlocked recipes craft)
 - statistics (Game Menu > Statistics): the game's 76 general statistics (time played, distances by every way of
   moving and riding, jumps, damage dealt, taken, blocked and resisted, deaths, kills, the blocks and containers used,
   and the rest), and per item what was mined, broken, crafted, used, picked up and dropped, with the columns sorted by
@@ -878,7 +886,7 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 
 - command block and spawner minecarts, the experimental minecart
   movement
-- command suggestions while typing, the menu of a spectator, the recipe book, the other option screens (language,
+- command suggestions while typing, the menu of a spectator, the other option screens (language,
   resource packs and so on); the hover text of an advancement's name in the chat
 - multiplayer
 

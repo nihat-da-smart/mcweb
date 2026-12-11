@@ -32,6 +32,14 @@ for (const [k, m] of counts) {
   if (total === files.length) defaults[k] = JSON.parse(best);
 }
 for (const id of Object.keys(items)) { const o = items[id]; for (const k of Object.keys(defaults)) if (JSON.stringify(o[k]) === JSON.stringify(defaults[k])) delete o[k]; }
+// the item registry's order (its protocol ids): what lists every item with a component goes in this order (the fuels a furnace's
+// recipe book shows)
+let order;
+const regFile = path.join(reports, 'registries.json');
+if (fs.existsSync(regFile)) {
+  const entries = JSON.parse(fs.readFileSync(regFile, 'utf8'))['minecraft:item']?.entries ?? {};
+  order = Object.keys(entries).sort((a, b) => entries[a].protocol_id - entries[b].protocol_id).map(strip);
+}
 fs.mkdirSync(out, { recursive: true });
-fs.writeFileSync(path.join(out, 'itemdata.json'), JSON.stringify({ _default: defaults, items }));
+fs.writeFileSync(path.join(out, 'itemdata.json'), JSON.stringify({ _default: defaults, items, order }));
 console.log(`item components: ${files.length} items, ${Object.keys(defaults).length} shared defaults, ${(fs.statSync(path.join(out, 'itemdata.json')).size / 1024).toFixed(0)} KB`);

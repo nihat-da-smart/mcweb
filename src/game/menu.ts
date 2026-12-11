@@ -17,6 +17,8 @@ export interface MenuHost {
   stat?(type: 'crafted' | 'custom', id: string, count: number): void;
   /** the player's advancements (the triggers of crafting, enchanting, brewing, trading) */
   readonly adv?: import('./advancements').Advancements;
+  /** ResultContainer.setRecipeUsed: whether a recipe may make its result here (the limited crafting rule) */
+  canUseRecipe?(id: string): boolean;
 }
 export type ClickType = 'pickup' | 'quick_move' | 'swap' | 'clone' | 'throw' | 'quick_craft' | 'pickup_all';
 
@@ -229,7 +231,10 @@ export abstract class CraftingBase extends Menu {
   /** slotChangedCraftingGrid */
   /** the recipe the result comes from */
   recipe: string | null = null;
-  gridChanged() { const c = this.recipes.craft(this.grid.items, this.gridW, this.gridH); this.result.items[0] = c?.result ?? null; this.recipe = c?.id ?? null; }
+  gridChanged() {
+    const c = this.recipes.craft(this.grid.items, this.gridW, this.gridH), allowed = !c || (this.host.canUseRecipe?.(c.id) ?? true);
+    this.result.items[0] = allowed ? c?.result ?? null : null; this.recipe = allowed ? c?.id ?? null : null;
+  }
   /** ResultSlot.checkTakeAchievements: the taken result is crafted (ItemStack.onCraftedBySystem) */
   crafted(s: ItemStack) { this.host.crafted?.(s); }
   /** RecipeCraftingHolder.awardUsedRecipes: RECIPE_CRAFTED with what is in the grid, and the recipe is known from now on */
