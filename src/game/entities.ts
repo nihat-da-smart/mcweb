@@ -42,8 +42,17 @@ export class Entities {
     if (e.dead || (fire && this.it.data.has(e.stack.id, 'damage_resistant'))) return false;
     e.health = Math.trunc((e.health ?? 5) - amount);
     this.onHurt?.(e, by);
-    if (e.health <= 0) e.dead = true;
+    if (e.health <= 0) { this.destroyed(e); e.dead = true; }
     return true;
+  }
+  /**
+   * Item.onDestroyed: a bundle (BundleItem) or a shulker box (BlockItem) that is burnt or blown up lets out what it held, each
+   * stack where it was (ItemUtils.onContainerDestroyed)
+   */
+  private destroyed(e: ItemEntity) {
+    const st = e.stack, out = [...(st.bundle ?? []), ...(st.container ?? [])].filter((s): s is ItemStack => !!s && s.count > 0);
+    delete st.bundle; delete st.container;
+    for (const s of out) this.spawn(e.x, e.y, e.z, this.it.copy(s));
   }
   private noBounce: Uint8Array | null = null;
   constructor(private sim: Sim, private it: Items, private rng: Rng, private fluids: FluidInfo) {}
@@ -153,7 +162,7 @@ export class Entities {
     this.fluid(e, 1, 0.014) > 0 || this.fluid(e, 2, 0.0023333333333333335);
     // lava burns items, the void takes them, five minutes on the ground too
     const fireproof = this.it.data.has(e.stack.id, 'damage_resistant');
-    if (this.fluidDepth(e, 2) > 0 && !fireproof) e.dead = true;
+    if (this.fluidDepth(e, 2) > 0 && !fireproof) { this.destroyed(e); e.dead = true; }
     // BaseFireBlock.entityInside: fire (1 a tick) and soul fire (2) eat away the five points an item has, and set it alight;
     // a burning item loses a point a second until it lands in water. CactusBlock.entityInside: a point a tick
     if (!e.dead) {
@@ -194,7 +203,7 @@ export class Entities {
   }
   /** one game tick. `take` is the player's Inventory.add; box is the player's box grown by (1, 0.5, 1), or null when nothing can be picked up */
   tick(pickBox: number[] | null, take: (s: ItemStack) => boolean) {
-    for (const e of this.items) if (!e.dead) this.tickItem(e);
+    const list = this.items; for (let i = 0, n = list.length; i < n; i++) if (!list[i].dead) this.tickItem(list[i]);
     if (pickBox) for (const e of this.items) {
       if (e.dead || e.pickupDelay !== 0) continue;
       const b = this.box(e);

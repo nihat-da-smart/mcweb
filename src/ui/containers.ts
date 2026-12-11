@@ -1,5 +1,6 @@
 // Container screens (AbstractContainerScreen): slots, the carried stack, dragging, shift and number keys, tooltips.
-import type { Gfx } from './gfx';
+import type { Gfx, TooltipImage } from './gfx';
+import { bundleTooltip } from './bundletip';
 import { Screen, LEFT, RIGHT, TextField, uiSound } from './ui';
 import type { Game, ItemStack } from '../engine/game';
 import { Menu, Slot, InventoryMenu, CraftingMenu, ChestMenu, FurnaceMenu, DispenserMenu, HopperMenu, HorseInventoryMenu, BrewingStandMenu, CrafterMenu, type ClickType, type CraftingBase } from '../game/menu';
@@ -38,6 +39,8 @@ export abstract class ContainerScreen extends Screen {
   protected quickCrafting = false; private quickButton = 0; private quickType = 0; protected quickSlots: Slot[] = []; private quickRemainder = 0;
   private skipNextRelease = true; private doubleclick = false; private lastClickSlot: Slot | null = null; private lastQuickMoved: ItemStack | null = null;
   protected hovered: Slot | null = null;
+  /** the slot under the pointer when the screen was last drawn, and BundleMouseActions' ScrollWheelHandler */
+  private drawnHover: Slot | null = null; private wheelX = 0; private wheelY = 0;
   constructor(protected game: Game, public menu: Menu) { super(); }
   /** leftPos when something else decides it (the recipe book moves the menu aside) */
   protected leftPos: number | null = null;
@@ -68,7 +71,36 @@ export abstract class ContainerScreen extends Screen {
   /** every click on a slot goes through here (MultiPlayerGameMode.handleContainerInput); a spectator's clicks do nothing */
   protected slotClicked(slot: Slot | null, slotId: number, button: number, type: ClickType) {
     if (this.game.survival.spectator) return;
+    this.onMouseClickAction(slot, type);
     this.menu.click(slot ? slot.index : slotId, button, type);
+  }
+  /** BundleMouseActions.onSlotClicked: a bundle that is shift clicked or swapped lets go of its selection */
+  protected onMouseClickAction(slot: Slot | null, type: ClickType) {
+    const st = slot?.get(), b = this.game.survival.bundles;
+    if (st && b.is(st.id) && (type === 'quick_move' || type === 'swap')) b.toggleSelected(st, -1);
+  }
+  /** BundleMouseActions.onStopHovering: a bundle the pointer leaves lets go of its selection */
+  private stopHovering(slot: Slot) { const st = slot.get(), b = this.game.survival.bundles; if (st && b.is(st.id)) b.toggleSelected(st, -1); }
+  /**
+   * AbstractContainerScreen.mouseScrolled with BundleMouseActions: the wheel over a bundle walks its selection through the
+   * stacks its tooltip shows (ScrollWheelHandler: whole notches, the sideways wheel too)
+   */
+  mouseScrolled(_mx: number, _my: number, sx: number, sy: number): boolean {
+    const st = this.hovered?.get(), b = this.game.survival.bundles;
+    if (!st || !b.is(st.id)) return false;
+    const shown = b.shown(st); if (!shown) return false;
+    if (this.wheelX !== 0 && Math.sign(sx) !== Math.sign(this.wheelX)) this.wheelX = 0;
+    if (this.wheelY !== 0 && Math.sign(sy) !== Math.sign(this.wheelY)) this.wheelY = 0;
+    this.wheelX += sx; this.wheelY += sy;
+    const wx = Math.trunc(this.wheelX), wy = Math.trunc(this.wheelY); this.wheelX -= wx; this.wheelY -= wy;
+    const wheel = wy === 0 ? -wx : wy;
+    if (wheel !== 0) {
+      // ScrollWheelHandler.getNextScrollWheelSelection
+      const cur = st.bundleSel ?? -1; let next = Math.max(-1, cur - Math.sign(wheel));
+      while (next < 0) next += shown; while (next >= shown) next -= shown;
+      if (next !== cur) b.toggleSelected(st, next);
+    }
+    return true;
   }
   mouseDown(mx: number, my: number, button: number, dbl = false): boolean {
     if (super.mouseDown(mx, my, button, dbl)) return true;
@@ -149,7 +181,7 @@ export abstract class ContainerScreen extends Screen {
     return false;
   }
   tick() { if (this.game.survival.dead) this.ui.close(); }
-  onClose() { this.menu.removed(); }
+  onClose() { if (this.drawnHover) this.stopHovering(this.drawnHover); this.menu.removed(); }
   protected renderBg(g: Gfx, _mx = 0, _my = 0) { const im = g.a.files[this.texture]; if (im) g.image(im, this.left, this.top, this.imageWidth, this.imageHeight, 0, 0, this.imageWidth, this.imageHeight); }
   protected renderLabels(g: Gfx) {
     g.text(this.title, this.left + this.titleX, this.top + this.titleY, 0x404040, false);
@@ -190,12 +222,17 @@ export abstract class ContainerScreen extends Screen {
       }
       this.renderAfterSlots(g);
     }
+    if (this.drawnHover && this.drawnHover !== hovered) this.stopHovering(this.drawnHover);
+    this.drawnHover = hovered;
     this.renderBeforeCarried(g, mx, my, now);
     if (carried) {
       let st = carried, text: string | null = null;
       if (this.quickCrafting && this.quickSlots.length > 1) { st = { ...carried, count: this.quickRemainder }; if (this.quickRemainder <= 0) text = '0'; }
       this.drawStack(g, st, mx - 8, my - 8, text, true);
-    } else if (hovered && hovered.get()) this.tooltip(g, this.itemTooltip(hovered.get()!, hovered), mx, my);
+    }
+    // extractTooltip: with something on the cursor only a tooltip that asks for it is shown (a bundle's)
+    const hs = hovered?.get();
+    if (hs && (!carried || this.game.survival.bundles.is(hs.id))) g.tooltip(this.itemTooltip(hs, hovered), mx, my, this.tooltipImage(g, hs));
     this.renderOver(g, mx, my, now);
   }
   /** extractSlots after the items: what a screen draws over its slots (the ghost of a recipe) */
@@ -254,6 +291,8 @@ export abstract class ContainerScreen extends Screen {
     return lines;
   }
   protected tooltip(g: Gfx, lines: string | string[], mx: number, my: number) { g.tooltip(typeof lines === 'string' ? [lines] : lines, mx, my); }
+  /** Item.getTooltipImage: the picture in an item's tooltip (what a bundle holds) */
+  protected tooltipImage(g: Gfx, st: ItemStack): TooltipImage | null { return this.game.survival.bundles.is(st.id) ? bundleTooltip(this.game, g, st, (s) => this.itemTooltip(s)[0]) : null; }
   /**
    * The tooltip lines of a stack's components, each line after `indent` (a loaded crossbow's projectiles have theirs indented):
    * ChargedProjectiles, Fireworks, FireworkExplosion and PotionContents.addToTooltip
@@ -987,7 +1026,8 @@ export class StonecutterScreen extends ContainerScreen {
     super.mouseMove(mx, my);
   }
   mouseUp(mx: number, my: number, button = 0): boolean { this.scrolling = false; return super.mouseUp(mx, my, button); }
-  mouseScrolled(_mx: number, _my: number, _sx: number, sy: number): boolean {
+  mouseScrolled(mx: number, my: number, sx: number, sy: number): boolean {
+    if (super.mouseScrolled(mx, my, sx, sy)) return true;
     if (this.scrollBarActive()) {
       const rows = this.offscreenRows();
       this.scrollOffs = Math.min(Math.max(this.scrollOffs - Math.fround(sy / rows), 0), 1);
@@ -1084,7 +1124,8 @@ export class LoomScreen extends ContainerScreen {
     super.mouseMove(mx, my);
   }
   mouseUp(mx: number, my: number, button = 0): boolean { this.scrolling = false; return super.mouseUp(mx, my, button); }
-  mouseScrolled(_mx: number, _my: number, _sx: number, sy: number): boolean {
+  mouseScrolled(mx: number, my: number, sx: number, sy: number): boolean {
+    if (super.mouseScrolled(mx, my, sx, sy)) return true;
     const off = this.totalRowCount() - 4;
     if (this.displayPatterns && off > 0) {
       this.scrollOffs = Math.min(Math.max(this.scrollOffs - Math.fround(sy / off), 0), 1);
@@ -1205,7 +1246,8 @@ export class MerchantScreen extends ContainerScreen {
     super.mouseMove(mx, my);
   }
   mouseUp(mx: number, my: number, button = 0): boolean { this.dragging = false; return super.mouseUp(mx, my, button); }
-  mouseScrolled(_mx: number, _my: number, _sx: number, sy: number): boolean {
+  mouseScrolled(mx: number, my: number, sx: number, sy: number): boolean {
+    if (super.mouseScrolled(mx, my, sx, sy)) return true;
     const n = this.m.offers.length;
     if (this.canScroll(n)) this.scrollOff = Math.min(Math.max(Math.trunc(this.scrollOff - sy), 0), n - 7);
     return true;

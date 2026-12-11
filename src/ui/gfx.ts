@@ -7,6 +7,8 @@ export const FORMAT_COLORS: Record<string, number> = {
   '8': 0x555555, '9': 0x5555ff, a: 0x55ff55, b: 0x55ffff, c: 0xff5555, d: 0xff55ff, e: 0xffff55, f: 0xffffff,
 };
 
+/** a picture in a tooltip (the ClientTooltipComponent of a TooltipComponent: what a bundle holds) */
+export interface TooltipImage { width: number; height: number; draw(g: Gfx, x: number, y: number, w: number, h: number): void; }
 export class Gfx {
   scale = 2; width = 0; height = 0;
   /** the pointer shape asked for while drawing this frame (GuiGraphics.requestCursor), as a CSS cursor name */
@@ -58,8 +60,9 @@ export class Gfx {
     [x, y] = this.snap(x, y);
     const dw = w ?? r.gw, dh = h ?? r.gh, c = this.ctx, im = this.a.atlas;
     if (!r.nine) { c.drawImage(im, r.x, r.y, r.w, r.h, x, y, dw, dh); return; }
-    // nine-slice: corners fixed, edges and centre tiled (the game tiles, it does not stretch)
-    const [bl, bt, br, bb] = r.nine, kx = r.w / r.gw, ky = r.h / r.gh;
+    // nine-slice: corners fixed, edges and centre tiled (the game tiles, it does not stretch); a border is at most half of
+    // what is drawn (blitNineSlicedSprite)
+    const hw = Math.trunc(dw / 2), hh = Math.trunc(dh / 2), bl = Math.min(r.nine[0], hw), bt = Math.min(r.nine[1], hh), br = Math.min(r.nine[2], hw), bb = Math.min(r.nine[3], hh), kx = r.w / r.gw, ky = r.h / r.gh;
     const cols = [[0, bl, x, bl], [bl, r.gw - bl - br, x + bl, dw - bl - br], [r.gw - br, br, x + dw - br, br]], rows = [[0, bt, y, bt], [bt, r.gh - bt - bb, y + bt, dh - bt - bb], [r.gh - bb, bb, y + dh - bb, bb]];
     for (const [sy, sh, dy, dhh] of rows) for (const [sx, sw, dx, dww] of cols) {
       if (dww <= 0 || dhh <= 0 || sw <= 0 || sh <= 0) continue;
@@ -182,14 +185,19 @@ export class Gfx {
    * A tooltip beside the pointer (GuiGraphics.renderTooltip with the DefaultTooltipPositioner): twelve units to the right
    * and above, moved to the left of the pointer or up when it would leave the screen.
    */
-  tooltip(lines: string[], mx: number, my: number) {
-    if (!lines.length) return;
-    const w = Math.max(...lines.map((l) => this.formattedWidth(l))), h = lines.length === 1 ? 8 : lines.length * 10;
+  tooltip(lines: string[], mx: number, my: number, image: TooltipImage | null = null) {
+    // the picture of a tooltip (a bundle's contents) comes after the first line (setTooltipForNextFrame)
+    const rows: (string | TooltipImage)[] = [...lines]; if (image) rows.splice(lines.length ? 1 : 0, 0, image);
+    if (!rows.length) return;
+    const high = (r: string | TooltipImage) => (typeof r === 'string' ? 10 : r.height);
+    const w = Math.max(...rows.map((r) => (typeof r === 'string' ? this.formattedWidth(r) : r.width))), h = rows.reduce((t, r) => t + high(r), rows.length === 1 ? -2 : 0);
     let x = mx + 12, y = my - 12;
     if (x + w > this.width) x = Math.max(x - 24 - w, 4);
     if (y + h + 3 > this.height) y = this.height - h - 3;
     x = Math.floor(x); y = Math.floor(y);
     this.sprite('tooltip/background', x - 12, y - 12, w + 24, h + 24); this.sprite('tooltip/frame', x - 12, y - 12, w + 24, h + 24);
-    lines.forEach((l, i) => this.formatted(l, x, y + (i === 0 ? 0 : 2 + i * 10), 0xffffff));
+    // the text first, then the pictures, each row a little apart from the first
+    let ly = y; rows.forEach((r, i) => { if (typeof r === 'string') this.formatted(r, x, ly, 0xffffff); ly += high(r) + (i === 0 ? 2 : 0); });
+    ly = y; rows.forEach((r, i) => { if (typeof r !== 'string') r.draw(this, x, ly, w, h); ly += high(r) + (i === 0 ? 2 : 0); });
   }
 }

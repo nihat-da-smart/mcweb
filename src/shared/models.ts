@@ -18,6 +18,7 @@ export interface AssetsJson {
     /** trimmed armour's models by trim material (SelectItemModel on trim_material) */ trims?: Record<string, ItemPartJson[]>;
     /** a needle (compasses, the clock): every frame, and the tree that picks one (RangeSelectItemModel on compass and time) */
     frames?: ItemPartJson[][]; needle?: NeedleNode;
+    /** an open bundle in the GUI, its back and its front (the selected item goes between) */ bundleOpen?: { back: ItemPartJson[]; front: ItemPartJson[] };
   }>;
   /** EquipmentClientInfo: the texture layers of an equipment asset per layer type (humanoid, humanoid_leggings) */
   equipment?: Record<string, Record<string, { texture: string; dye?: number; dyeable?: boolean }[]>>;

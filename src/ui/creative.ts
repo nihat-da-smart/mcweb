@@ -167,6 +167,7 @@ export class CreativeScreen extends ContainerScreen {
     if (this.isCreativeSlot(slot)) { this.search.moveCursorToEnd(false); this.search.setHighlightPos(0); }
     const quick = type === 'quick_move';
     if (slotId === -999 && type === 'pickup') type = 'throw';
+    this.onMouseClickAction(slot, type);
     if (slot === null && this.tab.type !== 'inventory' && type !== 'quick_craft') {
       // a click outside the window throws what the cursor holds: all of it, or one item with the right button
       const c = menu.carried;
@@ -242,7 +243,8 @@ export class CreativeScreen extends ContainerScreen {
     this.scrollOffs = Math.min(Math.max(Math.fround((my - y0 - 7.5) / (112 - 15)), 0), 1);
     this.picker.scrollTo(this.scrollOffs);
   }
-  mouseScrolled(_mx: number, _my: number, _sx: number, sy: number): boolean {
+  mouseScrolled(mx: number, my: number, sx: number, sy: number): boolean {
+    if (super.mouseScrolled(mx, my, sx, sy)) return true;
     if (!this.canScroll()) return false;
     this.scrollOffs = this.picker.subtractInputFromScroll(this.scrollOffs, sy);
     this.picker.scrollTo(this.scrollOffs);

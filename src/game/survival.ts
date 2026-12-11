@@ -19,6 +19,7 @@ import { noCollision } from './mobs/physics';
 import { fallOn, fallDamage, landingDust, powderSnowSound, gaussian, splashEffect } from './falls';
 import type { GSource } from './vibrations';
 import { StatsCounter } from './stats';
+import { Bundles } from './bundles';
 import { ARMOR_SLOTS, BYPASSES_ARMOR, BYPASSES_INVULNERABILITY, BYPASSES_SHIELD, DIFFICULTY_ALWAYS, IS_FIRE, IS_PROJECTILE, NO_KNOCKBACK, afterArmor, bowPower } from './combat';
 
 export type GameMode = 'survival' | 'creative' | 'adventure' | 'spectator';
@@ -41,7 +42,7 @@ const DAMAGE: Record<string, { sound: string; exhaustion: number; bypassInvulner
 /** the inventory slot of every equipment slot */
 const EQUIPMENT: Record<string, number> = { feet: 36, legs: 37, chest: 38, head: 39, offhand: 40 };
 /** ItemUseAnimation of the item in use */
-export type UseKind = '' | 'eat' | 'bow' | 'block' | 'crossbow' | 'spear' | 'spyglass' | 'trident' | 'horn' | 'brush';
+export type UseKind = '' | 'eat' | 'bow' | 'block' | 'crossbow' | 'spear' | 'spyglass' | 'trident' | 'horn' | 'brush' | 'bundle';
 /** CrossbowItem.DEFAULT_SOUNDS: the charging sounds when no enchantment has its own */
 const XBOW_SOUNDS: { start?: string; mid?: string; end?: string } = { start: 'item.crossbow.loading_start', mid: 'item.crossbow.loading_middle', end: 'item.crossbow.loading_end' };
 const noNs = (id: string) => id.replace(/^minecraft:/, '');
@@ -64,7 +65,7 @@ export class Survival {
   mode: GameMode = 'survival'; /** MultiPlayerGameMode.previousLocalPlayerMode: what F3+N and the switcher go back to */ previousMode: GameMode | null = null; gameData: GameData;
   /** PlayerEnderChestContainer */
   enderItems: (ItemStack | null)[] = new Array(27).fill(null);
-  items: Items; inv: Inventory; loot!: Loot; entities!: Entities; orbs!: Orbs;
+  items: Items; inv: Inventory; loot!: Loot; entities!: Entities; orbs!: Orbs; bundles: Bundles;
   /** Player.takeXpDelay: an orb can be taken every other tick */
   takeXpDelay = 0;
   ench: Enchantments;
@@ -149,7 +150,7 @@ export class Survival {
     this.gameData = data;
     // ServerPlayer.onEffectAdded, onEffectUpdated, onEffectsRemoved: EFFECTS_CHANGED
     this.effects.onChange = (source) => game.advancements.effectsChanged(source);
-    this.items = new Items(game.itemData, data.itemTags);
+    this.items = new Items(game.itemData, data.itemTags); this.bundles = new Bundles(this.items);
     this.ench = new Enchantments(data as never, this.items);
     this.inv = new Inventory(this.items, () => this.creative);
     this.recipes = new Recipes(data, this.items);
@@ -159,7 +160,8 @@ export class Survival {
     this.transfer = new Transfer(game);
     this.host = { items: this.items, inventory: this.inv, give: (s) => this.inv.add(s), drop: (s, thrown) => { this.throwItem(s, false, thrown); }, creative: () => this.creative, crafted: (s) => game.maps?.postProcess(s), stat: (t, id, n) => this.stats.award(t, id, n), get adv() { return game.advancements; },
       // ResultContainer.setRecipeUsed: with limited crafting only the recipes the player knows make anything
-      canUseRecipe: (id) => !game.rules.limitedCrafting || this.recipes.isSpecial(id) || game.advancements.recipes.has(id) };
+      canUseRecipe: (id) => !game.rules.limitedCrafting || this.recipes.isSpecial(id) || game.advancements.recipes.has(id),
+      bundles: this.bundles, sound: (k, v, p) => { const pl = game.player; game.sounds.play(k, v, p, [pl.x, pl.y, pl.z]); } };
   }
   get creative() { return this.mode === 'creative'; }
   get spectator() { return this.mode === 'spectator'; }
@@ -1416,6 +1418,8 @@ export class Survival {
       if (ticks > 0) this.addCooldown(s.id, ticks);
       return 2;
     }
+    // BundleItem.use: held out for up to ten seconds while what it holds is let out
+    if (this.bundles.is(s.id)) { this.beginUse(s, 200, 'bundle'); return 1; }
     // SpyglassItem.use: up to the eye for a minute at the most
     if (s.id === 'spyglass') { const p = g.player; g.sounds.play('item.spyglass.use', 1, 1, [p.x, p.y, p.z]); this.stats.award('used', s.id); this.beginUse(s, 1200, 'spyglass'); return 2; }
     // CrossbowItem.use: a loaded crossbow shoots at once; an empty one is drawn when there is something to load
@@ -1607,6 +1611,10 @@ export class Survival {
         if (!g.archaeology.useTick(s, this.useRemaining)) { this.stopUse(); return; }
         this.useItem = inv.held;
         if (--this.useRemaining === 0) this.stopUse();
+      } else if (this.useKind === 'bundle') {
+        // BundleItem.onUseTick: a stack goes out at once, then one every other tick after the first half second
+        if (this.useRemaining === this.useTotal || (this.useRemaining < this.useTotal - 10 && this.useRemaining % 2 === 0)) this.dropBundleContent(s);
+        if (--this.useRemaining === 0) this.stopUse();
       } else if (this.useKind === 'spear') {
         // ItemStack.onUseTick: KineticWeapon.damageEntities
         g.spears.kineticTick(s, this.useTotal - this.useRemaining);
@@ -1617,6 +1625,15 @@ export class Survival {
         this.stopUse();
       }
     } finally { inv.hand = 0; }
+  }
+  /** BundleItem.dropContent: the selected stack (or the newest) is thrown out ahead, with the bundle's sounds */
+  private dropBundleContent(s: ItemStack) {
+    const g = this.game, p = g.player, r = this.bundles.removeOne(s);
+    if (!r) return;
+    g.sounds.play('item.bundle.remove_one', 0.8, 0.8 + Math.random() * 0.4, [p.x, p.y, p.z]);
+    this.throwItem(r, false, true);
+    g.sounds.play('item.bundle.drop_contents', 0.8, 0.8 + Math.random() * 0.4, [Math.floor(p.x) + 0.5, Math.floor(p.y) + 0.5, Math.floor(p.z) + 0.5]);
+    this.stats.award('used', s.id);
   }
   /** Consumable.onConsume and FoodProperties.onConsume */
   private finishUse(s: ItemStack) {

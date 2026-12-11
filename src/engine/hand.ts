@@ -613,7 +613,8 @@ export class Hand {
     // during a riptide spin whatever is held points ahead along the flight
     if (!use && this.spinning) { P.translate(m * -0.4, 0.8, 0.3); P.rotate(1, m * 65); P.rotate(2, m * -85); }
     else if (!use && swinging && this.swingType === 'stab') firstPersonAttack(P, attack, m);
-    else if (!use && swinging && this.swingType !== 'none') {
+    else if (use ? use.kind === 'bundle' : swinging && this.swingType !== 'none') {
+      // (ItemUseAnimation.BUNDLE: the arm swings as it would without the use)
       P.translate(m * -0.4 * Math.sin(sq * Math.PI), 0.2 * Math.sin(sq * Math.PI * 2), -0.2 * Math.sin(attack * Math.PI));
       P.rotate(1, m * (45 + Math.sin(attack * attack * Math.PI) * -20));
       const xz = Math.sin(sq * Math.PI);

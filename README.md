@@ -593,6 +593,13 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   in the inventory, in hand and in item frames (turned with the frame). A compass used on a lodestone becomes a
   lodestone compass (with the glint; one of a stack becomes a compass of its own) that points there until the
   lodestone is broken, and the recovery compass points to where you last died
+- bundles (all sixteen colours, dyed without losing what they hold): click a bundle on a stack to take in what fits,
+  or a stack on a bundle to put it in; right click to let the newest (or selected) stack out. They fill by weight
+  (a stack's worth in all, a bundle inside counts for a sixteenth plus its contents, shulker boxes never fit), with a
+  fullness bar that turns red when full. The tooltip shows the contents in rows of four with a count of the rest and
+  a bar marked Empty or Full; the scroll wheel picks a stack, which is named above and shown in the open bundle's
+  icon. Holding use throws the contents out one stack at a time, and a bundle or shulker box that burns or is blown
+  up as an item spills what it held
 - fishing: cast the rod and the bobber flies out on its line, floats on the water, and fish come near (their
   wake runs in, some only look and splash); rain hurries them, a roof slows them and lure shortens the wait.
   Reel in during the bite for a catch from the game's fishing table (fish, junk, and treasure only from open

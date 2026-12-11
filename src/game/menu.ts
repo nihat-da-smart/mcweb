@@ -19,6 +19,8 @@ export interface MenuHost {
   readonly adv?: import('./advancements').Advancements;
   /** ResultContainer.setRecipeUsed: whether a recipe may make its result here (the limited crafting rule) */
   canUseRecipe?(id: string): boolean;
+  /** what bundles hold, and a sound the player makes (Entity.playSound) */
+  bundles?: import('./bundles').Bundles; sound?(name: string, volume: number, pitch: number): void;
 }
 export type ClickType = 'pickup' | 'quick_move' | 'swap' | 'clone' | 'throw' | 'quick_craft' | 'pickup_all';
 
@@ -86,6 +88,37 @@ export abstract class Menu {
     if (!cur) { slot.set(this.host.items.copy(s, n)); s.count -= n; }
     else if (this.same(cur, s)) { s.count -= n; cur.count += n; slot.set(cur); }
     return s.count > 0 ? s : null;
+  }
+  /**
+   * BundleItem.overrideStackedOnOther (the bundle on the cursor: a click takes in what fits of the slot's stack, a right click
+   * on an empty slot lets one stack out) and overrideOtherStackedOnMe (the bundle in the slot: a click puts the cursor's
+   * stack in, a right click with nothing takes one out); true when the click was the bundle's
+   */
+  private bundleClick(slot: Slot, primary: boolean, clicked: ItemStack | null, carried: ItemStack | null): boolean {
+    const b = this.host.bundles; if (!b) return false;
+    const snd = (k: string, v: number, p: number) => this.host.sound?.(k, v, p), insert = () => snd('item.bundle.insert', 0.8, 0.8 + Math.random() * 0.4), fail = () => snd('item.bundle.insert_fail', 1, 1), out = () => snd('item.bundle.remove_one', 0.8, 0.8 + Math.random() * 0.4);
+    if (carried && b.is(carried.id)) {
+      if (primary && clicked) {
+        // Mutable.tryTransfer: what fits of the slot's stack, as far as the slot lets it go
+        const t = b.canHold(clicked) ? this.safeTake(slot, clicked.count, b.roomFor(carried, clicked)) : null;
+        if (t && b.tryInsert(carried, t) > 0) insert(); else fail();
+        return true;
+      }
+      if (!primary && !clicked) {
+        const r = b.removeOne(carried);
+        if (r) { const left = this.safeInsert(slot, r, r.count); if (left && left.count > 0) b.tryInsert(carried, left); else out(); }
+        return true;
+      }
+    }
+    if (clicked && b.is(clicked.id)) {
+      // Slot.allowModification
+      const may = slot.mayPickup() && slot.mayPlace(clicked);
+      if (primary && carried) { if (may && b.tryInsert(clicked, carried) > 0) insert(); else fail(); if (carried.count <= 0) this.carried = null; return true; }
+      if (!primary && !carried) { if (may) { const r = b.removeOne(clicked); if (r) { out(); this.carried = r; } } return true; }
+      b.toggleSelected(clicked, -1);
+      return false;
+    }
+    return false;
   }
   /** Slot.tryRemove */
   private tryRemove(slot: Slot, amount: number, maxAmount: number): ItemStack | null {
@@ -170,6 +203,8 @@ export abstract class Menu {
         return;
       }
       const clicked = slot.get(), carried = this.carried;
+      // tryItemClickBehaviourOverride: a bundle on the cursor or in the slot takes things in or gives them out
+      if (this.bundleClick(slot, button === 0, clicked, carried)) { slot.list.changed?.(); return; }
       if (!clicked) { if (carried) this.carried = this.safeInsert(slot, carried, button === 0 ? carried.count : 1); }
       else if (slot.mayPickup()) {
         if (!carried) { const t = this.tryRemove(slot, button === 0 ? clicked.count : (clicked.count + 1) >> 1, 2147483647); if (t) { this.carried = t; this.take(slot, t); } }

@@ -205,6 +205,22 @@ const items = {}; let tabs = [], itemOrder = [];
       const nd = needle(def.model, null);
       if (nd) { items[id].needle = nd; items[id].frames = frames; }
     }
+    // ConditionalItemModel on bundle/has_selected_item (in the GUI): the open bundle's back and front, with the selected
+    // item (BundleSelectedItemSpecialRenderer) drawn between them
+    {
+      const find = (node) => {
+        if (!node) return null;
+        if (strip(node.type) === 'condition' && strip(node.property) === 'bundle/has_selected_item') return node.on_true;
+        if (strip(node.type) === 'select') { for (const c of node.cases ?? []) { const r = find(c.model); if (r) return r; } return find(node.fallback); }
+        return null;
+      };
+      const open = find(def.model);
+      if (open && strip(open.type) === 'composite') {
+        const i = open.models.findIndex((m) => strip(m.type) === 'bundle/selected_item');
+        const back = open.models.slice(0, i < 0 ? open.models.length : i).flatMap((m) => pick(m, null, 'gui')), front = i < 0 ? [] : open.models.slice(i + 1).flatMap((m) => pick(m, null, 'gui'));
+        items[id].bundleOpen = { back, front }; for (const p of [...back, ...front]) modelNames.add(p.model);
+      }
+    }
     // ClientItem.Properties: first person swap animation settings
     if (def.hand_animation_on_swap === false) items[id].noSwap = true;
     if (typeof def.swap_animation_scale === 'number' && def.swap_animation_scale !== 1) items[id].swapScale = def.swap_animation_scale;

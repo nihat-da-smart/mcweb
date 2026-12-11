@@ -40,7 +40,9 @@ export interface ItemStack { id: string; count: number; /** the damage component
   /** writable_book_content (the pages of a book and quill) and written_book_content (pages, title, author, generation) */
   book?: import('./books').BookData;
   /** lodestone_tracker: the lodestone a compass points to (none once it is gone), and whether it is still followed */
-  lodestone?: { dim: string; pos: [number, number, number] | null; tracked: boolean }; }
+  lodestone?: { dim: string; pos: [number, number, number] | null; tracked: boolean };
+  /** bundle_contents: what a bundle holds (the newest first), and which of it is selected (scrolled to; not compared) */
+  bundle?: ItemStack[]; bundleSel?: number; }
 /** BannerPatternLayers.Layer: a pattern in a dye colour */
 export interface BannerLayer { pattern: string; color: string }
 /** FireworkExplosion: its shape, colours and the colours it fades to, a trail, a twinkle */
@@ -88,7 +90,7 @@ export class Items {
     && (a.instrument ?? this.data.get(a.id, 'instrument')) === (b.instrument ?? this.data.get(b.id, 'instrument'))
     && JSON.stringify(a.bees ?? this.data.get(a.id, 'bees') ?? null) === JSON.stringify(b.bees ?? this.data.get(b.id, 'bees') ?? null)
     && JSON.stringify(a.blockState ?? this.data.get(a.id, 'block_state') ?? null) === JSON.stringify(b.blockState ?? this.data.get(b.id, 'block_state') ?? null)
-    && this.potKey(a) === this.potKey(b) && JSON.stringify(a.book ?? null) === JSON.stringify(b.book ?? null) && JSON.stringify(a.lodestone ?? null) === JSON.stringify(b.lodestone ?? null); }
+    && this.potKey(a) === this.potKey(b) && JSON.stringify(a.book ?? null) === JSON.stringify(b.book ?? null) && JSON.stringify(a.lodestone ?? null) === JSON.stringify(b.lodestone ?? null) && JSON.stringify(a.bundle ?? null) === JSON.stringify(b.bundle ?? null); }
   /** a stack's pot_decorations as text (its own, or the item's default: the four bricks of a plain pot) */
   private potKey(s: ItemStack): string {
     if (s.pot) return s.pot.join(',');
@@ -106,6 +108,7 @@ export class Items {
     if (s.map !== undefined) c.map = s.map; if (s.mapDecorations) c.mapDecorations = JSON.parse(JSON.stringify(s.mapDecorations)); if (s.mapPost) c.mapPost = s.mapPost;
     if (s.book) c.book = { ...s.book, pages: s.book.pages.slice() };
     if (s.lodestone) c.lodestone = { ...s.lodestone, pos: s.lodestone.pos ? [...s.lodestone.pos] as [number, number, number] : null };
+    if (s.bundle) c.bundle = s.bundle.map((x) => this.copy(x)); if (s.bundleSel !== undefined) setBundleSel(c, s.bundleSel);
     return c; }
   inTag(id: string, tag: string): boolean {
     tag = tag.replace(/^#/, '').replace(/^minecraft:/, '');
@@ -122,6 +125,11 @@ export class Items {
 }
 
 /** Inventory: slots 0-8 hotbar, 9-35 main, 36-39 armour (feet, legs, chest, head), 40 off hand */
+/** BundleContents.selectedItem: kept on the stack but out of saves and copies by spreading (the codec writes only the items) */
+export function setBundleSel(st: ItemStack, v: number | undefined) {
+  if (v === undefined || v < 0) delete st.bundleSel;
+  else Object.defineProperty(st, 'bundleSel', { value: v, writable: true, configurable: true, enumerable: false });
+}
 export class Inventory {
   static readonly SIZE = 41;
   items: (ItemStack | null)[] = new Array(Inventory.SIZE).fill(null);

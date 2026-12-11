@@ -26,9 +26,18 @@ export class Hud {
     // a loaded crossbow shows what it holds, wherever it is
     if (variant === -1) variant = chargeLook(st);
     if (pop > 0) { const sq = 1 + pop / 5; c.save(); c.translate(x + 8, y + 12); c.scale(1 / sq, (sq + 1) / 2); c.translate(-(x + 8), -(y + 12)); }
-    game.icons.draw(c, st.id, x, y, 16, variant, st);
+    // a bundle with a stack selected shows itself open, that stack between its back and its front (bundle/has_selected_item)
+    const bundles = game.survival.bundles, isBundle = bundles.is(st.id), sel = isBundle && st.bundleSel !== undefined ? st.bundle?.[st.bundleSel] : undefined;
+    if (sel) {
+      game.icons.draw(c, st.id, x, y, 16, -6, st);
+      const sv = chargeLook(sel); game.icons.draw(c, sel.id, x, y, 16, sv, sel); if (game.survival.ench.glint(sel)) game.icons.drawGlint(c, sel.id, x, y, 16, sv, sel);
+      game.icons.draw(c, st.id, x, y, 16, -7, st);
+    } else game.icons.draw(c, st.id, x, y, 16, variant, st);
     if (game.survival.ench.glint(st)) game.icons.drawGlint(c, st.id, x, y, 16, variant, st);
     if (pop > 0) c.restore();
+    // BundleItem.isBarVisible, getBarWidth and getBarColor: how full it is, red once it is
+    const bb = isBundle ? bundles.bar(st) : null;
+    if (bb) { g.fill(x + 2, y + 13, 13, 2, 0xff000000); g.fill(x + 2, y + 13, bb.width, 1, 0xff000000 | bb.color); }
     const max = game.itemData.get(st.id, 'max_damage') ?? 0;
     if (st.damage && max > 0) {
       // ItemStack.getBarWidth and getBarColor: green to red by the share of durability left
