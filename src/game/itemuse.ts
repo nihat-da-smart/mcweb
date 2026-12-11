@@ -257,7 +257,7 @@ export class ItemUse {
     }
     return null;
   }
-  /** Item.useOn for items that are not blocks: 1 when the item did something */
+  /** Item.useOn for items that are not blocks: 1 when the item did something, 2 when it failed (and nothing else may be tried) */
   useOn(h: Hit): number {
     const g = this.game, held = g.survival.inv.held; if (!held) return 0;
     const tr = g.itemData.get(held.id, 'block_transformer');
@@ -290,6 +290,9 @@ export class ItemUse {
     if (held.id === 'flint_and_steel' || held.id === 'fire_charge') return this.ignite(h, held.id);
     // HangingEntityItem.useOn: a painting on the side of a block
     if (held.id === 'painting') return g.paintings.place(h, held);
+    // CushionItem.useOn: a cushion on top of a block
+    // (2: InteractionResult.FAIL, nothing else is tried)
+    if (held.id.endsWith('_cushion') && g.cushions.colorOf(held.id)) { const r = g.cushions.place(h, held); return r < 0 ? 2 : r; }
     // ItemFrameItem.useOn: a frame on the face that was clicked
     if (held.id === 'item_frame' || held.id === 'glow_item_frame') return g.itemFrames.place(h, held.id === 'glow_item_frame');
     // EndCrystalItem.useOn: on obsidian or bedrock with air above and nothing in the two blocks over it, a crystal without its

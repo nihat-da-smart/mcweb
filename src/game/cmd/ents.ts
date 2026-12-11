@@ -4,6 +4,7 @@ import { teamName } from './text';
 import type { Game } from '../../engine/game';
 import type { Mob } from '../mobs/entity';
 import type { Display } from '../displays';
+import type { Cushion } from '../cushions';
 
 export type Box = [number, number, number, number, number, number];
 /** an entity of the world as a command sees it */
@@ -141,6 +142,14 @@ export class Entities {
     // (a passenger is taken off its vehicle first)
     tp: (o, x, y, z, yaw, pitch) => { o.vehicle = null; o.moveTo(x, y, z, yaw, pitch); },
   };
+  cushion(c: Cushion): Ent { return this.view(c, this.cushionKind, 16); }
+  private cushionKind: Kind<Cushion> = {
+    type: () => 'cushion', pos: (o) => [o.x, o.y, o.z], rot: (o) => [o.yRot, 0], alive: (o) => !o.removed, half: () => [0.5, 0.25], eye: () => 0.2125,
+    name: (o) => o.name ?? this.tr('entity.minecraft.cushion'), id: (o) => o.id,
+    // (BlockAttachedEntity.kill: gone without dropping anything)
+    kill: (o) => { if (this.g.player.vehicle === o) this.g.cushions.dismount(false); o.removed = true; },
+    tp: (o, x, y, z, yaw) => { o.x = x; o.y = y; o.z = z; o.yRot = yaw; },
+  };
   /** everything there is (Level.getAllEntities) */
   all(): Ent[] {
     const g = this.g, out: Ent[] = [], sv = g.survival;
@@ -166,10 +175,33 @@ export class Entities {
       for (const t of pr.tnt) if (!t.dead) out.push(this.view(t, moving(() => 'tnt', [0.49, 0.98], 5), 5));
       const THROWN: Record<string, string> = { snowball: 'snowball', egg: 'egg', blue_egg: 'egg', brown_egg: 'egg', ender_pearl: 'ender_pearl', experience_bottle: 'experience_bottle', splash_potion: 'splash_potion', lingering_potion: 'lingering_potion', wind_charge: 'wind_charge' };
       for (const t of pr.thrown) if (!t.dead) out.push(this.view(t, moving((o) => THROWN[o.item] ?? o.item, [0.125, 0.25], 6), 6));
-      for (const f of pr.fireballs) if (!f.dead) out.push(this.view(f, moving((o) => ((o as { kind?: string }).kind === 'small' ? 'small_fireball' : 'fireball'), [0.5, 1], 7), 7));
+      // (the kinds of AbstractHurtingProjectile: a ghast's or a blaze's fireball, the dragon's, a wither skull, wind charges)
+      for (const f of pr.fireballs) if (!f.dead) out.push(this.view(f, moving((o) => (o.small ? 'small_fireball' : o.dragon ? 'dragon_fireball' : o.skull ? 'wither_skull' : o.wind ? (o.breeze ? 'breeze_wind_charge' : 'wind_charge') : 'fireball'), [0.5, 1], 7), 7));
       for (const r of pr.rockets) if (!r.dead) out.push(this.view(r, moving(() => 'firework_rocket', [0.125, 0.25], 8), 8));
       for (const b of pr.bullets) if (!b.dead) out.push(this.view(b, moving(() => 'shulker_bullet', [0.15625, 0.3125], 9), 9));
+      for (const t of pr.spits) if (!t.dead) out.push(this.view(t, moving(() => 'llama_spit', [0.125, 0.25], 17), 17));
+      // (an eye of ender flying, a cloud of a lingering potion or of the dragon's breath)
+      for (const e of pr.eyes) if (!e.dead) { e.id ??= pr.nextId++; out.push(this.view(e as typeof e & { id: number }, moving(() => 'eye_of_ender', [0.125, 0.25], 18), 18)); }
+      for (const c of pr.clouds) if (!c.dead) out.push(this.view(c, {
+        type: () => 'area_effect_cloud', pos: (o) => [o.x, o.y, o.z], alive: (o) => !o.dead, half: (o) => [o.radius, 0.5], eye: () => 0.425,
+        name: () => this.tr('entity.minecraft.area_effect_cloud'), id: (o) => o.id, kill: (o) => { o.dead = true; }, tp: (o, x, y, z) => { o.x = x; o.y = y; o.z = z; },
+      }, 19));
     }
+    // evoker fangs, falling blocks and ominous item spawners
+    for (const fg of g.mobs?.fangs ?? []) if (!fg.dead) out.push(this.view(fg, {
+      type: () => 'evoker_fangs', pos: (o) => [o.x, o.y, o.z], rot: (o) => [o.yRot, 0], alive: (o) => !o.dead, half: () => [0.25, 0.8], eye: () => 0.68,
+      name: () => this.tr('entity.minecraft.evoker_fangs'), id: (o) => { let n = this.knotIds.get(o); if (n === undefined) this.knotIds.set(o, (n = ++this.knotNo)); return n; }, kill: (o) => { o.dead = true; }, tp: (o, x, y, z) => { o.x = x; o.y = y; o.z = z; },
+    }, 20));
+    for (const fb of g.sim?.entities ?? []) if (!fb.dead) out.push(this.view(fb, {
+      type: () => 'falling_block', pos: (o) => [o.x, o.y, o.z], alive: (o) => !o.dead, half: () => [0.49, 0.98], eye: () => 0.833,
+      name: (o) => g.uiAssets.tr('entity.minecraft.falling_block_type', g.uiAssets.tr('block.minecraft.' + g.blocks.name(o.state))), id: (o) => { let n = this.knotIds.get(o); if (n === undefined) this.knotIds.set(o, (n = ++this.knotNo)); return n; },
+      kill: (o) => { o.dead = true; }, tp: (o, x, y, z) => { o.x = o.ox = x; o.y = o.oy = y; o.z = o.oz = z; },
+    }, 21));
+    for (const sp of g.trials?.itemSpawners ?? []) if (!sp.dead) out.push(this.view(sp, {
+      type: () => 'ominous_item_spawner', pos: (o) => [o.x, o.y, o.z], alive: (o) => !o.dead, half: () => [0.125, 0.25], eye: () => 0.2125,
+      name: () => this.tr('entity.minecraft.ominous_item_spawner'), id: (o) => { let n = this.knotIds.get(o); if (n === undefined) this.knotIds.set(o, (n = ++this.knotNo)); return n; },
+      kill: (o) => { o.dead = true; }, tp: (o, x, y, z) => { o.x = x; o.y = y; o.z = z; },
+    }, 22));
     for (const b of g.boats?.boats.list ?? []) if (!b.dead) out.push(this.view(b, {
       type: (o) => o.item, pos: (o) => [o.x, o.y, o.z], rot: (o) => [o.yRot, 0], alive: (o) => !o.dead, half: () => [0.6875, 0.5625],
       name: (o) => this.tr('entity.minecraft.' + o.item), id: (o) => o.id, kill: (o) => g.boats.boats.discard(o, false),
@@ -190,6 +222,7 @@ export class Entities {
       name: () => this.tr('entity.minecraft.painting'), id: (o) => o.id, kill: (o) => { o.removed = true; }, tp: () => {},
     }, 13));
     for (const d of g.displays?.list ?? []) if (!d.removed) out.push(this.display(d));
+    for (const c of g.cushions?.list ?? []) if (!c.removed) out.push(this.cushion(c));
     // the knots that hold leads on fences (LeashFenceKnotEntity)
     for (const k of g.mobs?.knots ?? []) if (!k.removed) out.push(this.view(k, {
       type: () => 'leash_knot', pos: (o) => [o.px, o.py, o.pz], alive: (o) => !o.removed, half: () => [0.1875, 0.5], eye: () => 0.0625,

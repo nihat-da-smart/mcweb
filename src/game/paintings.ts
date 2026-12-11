@@ -24,7 +24,7 @@ export interface Painting {
 type Variant = { asset: string; w: number; h: number };
 
 export class Paintings {
-  list: Painting[] = []; private nextId = 1; private pose = new Pose();
+  list: Painting[] = []; nextId = 1; private pose = new Pose();
   constructor(private g: Game) {}
   clear() { this.list = []; }
   private v(p: Painting): Variant { return this.g.survival.gameData.paintings?.[p.variant] ?? { asset: 'kebab', w: 1, h: 1 }; }

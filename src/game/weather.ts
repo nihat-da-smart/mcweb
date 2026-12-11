@@ -251,6 +251,8 @@ export class Weather {
     for (const c of g.carts.carts.list) if (!c.dead && hit(g.carts.carts.box(c))) g.carts.carts.hurt(c, 5, false);
     // Entity.thunderHit: a boat catches fire and takes the bolt's five points
     for (const b of g.boats.boats.list.slice()) if (!b.dead && hit(g.boats.boats.box(b))) { b.fire = b.fire > 0 ? b.fire + 1 : 160; g.boats.boats.hurt(b, 5, false, null); }
+    // Cushion.thunderHit: it breaks
+    for (const c of g.cushions.list.slice()) if (!c.removed && hit(g.cushions.box(c))) g.cushions.struck(c);
     for (const e of struck) b.hit.add(e);
     // CHANNELED_LIGHTNING for the player whose trident called it, with what it struck this time
     if (b.cause) g.advancements.channeledLightning(struck.map((e) => g.advancements.ent(e)).filter((e): e is NonNullable<typeof e> => !!e));

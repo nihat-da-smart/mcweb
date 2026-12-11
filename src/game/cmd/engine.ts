@@ -8,6 +8,7 @@ import { selectorParser, renderText } from './text';
 import { EFFECTS } from '../effects';
 import { BOAT_ITEMS } from '../boats';
 import { DISPLAY_TYPES } from '../displays';
+import { OTHER_SUMMONABLE } from './summon';
 import { DISPLAY_SLOTS } from '../scoreboard';
 import { CUSTOM_STATS } from '../stats';
 import { CmdError, Source, type Output } from './source';
@@ -79,7 +80,7 @@ export function parseSource(g: Game, perm: number): ParseSource {
   const blockNames = g.blocks.names.map(ns), blockTags = Object.keys(g.worldgen.blockTags ?? {}).map(ns);
   const mobs = g.mobs.types();
   const entityTypes = registries['minecraft:entity_type'] ?? ['player', 'item', ...mobs].map(ns);
-  const summonable = [...mobs, 'lightning_bolt', 'end_crystal', ...BOAT_ITEMS, ...DISPLAY_TYPES].map((id) => ({ id: ns(id), name: tr('entity.minecraft.' + id) }));
+  const summonable = [...mobs, 'lightning_bolt', 'end_crystal', ...BOAT_ITEMS, ...DISPLAY_TYPES, 'cushion', ...OTHER_SUMMONABLE].map((id) => ({ id: ns(id), name: tr('entity.minecraft.' + id) }));
   const regs: Record<string, () => string[]> = {
     'minecraft:entity_type': () => entityTypes,
     'minecraft:mob_effect': () => Object.keys(EFFECTS).map(ns),

@@ -80,7 +80,7 @@ function lerpRotation(rotO: number, rot: number): number {
 }
 
 /** EyeOfEnder: a thrown eye flying toward a stronghold, then breaking or dropping */
-export interface Eye { x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number; tx: number; ty: number; tz: number; life: number; survive: boolean; item: ItemStack; dead: boolean; tickCount: number }
+export interface Eye { id?: number; x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number; tx: number; ty: number; tz: number; life: number; survive: boolean; item: ItemStack; dead: boolean; tickCount: number }
 /** a thrown item (ThrowableItemProjectile): snowballs, eggs, ender pearls, bottles o' enchanting, splash and lingering potions */
 export interface Thrown { id: number; x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number; item: string; potion: string; owner: Owner; leftOwner: boolean; dead: boolean; tickCount: number; deflectedBy?: Target | null; }
 /**
@@ -135,7 +135,7 @@ export const THROWABLE: Record<string, [string, number, number]> = {
 };
 const EGG_VARIANT: Record<string, string> = { egg: 'temperate', blue_egg: 'cold', brown_egg: 'warm' };
 export class Projectiles {
-  arrows: Arrow[] = []; tnt: PrimedTnt[] = []; thrown: Thrown[] = []; spits: Thrown[] = []; clouds: Cloud[] = []; fireballs: Fireball[] = []; rockets: Rocket[] = []; eyes: Eye[] = []; bullets: Bullet[] = []; private nextId = 1;
+  arrows: Arrow[] = []; tnt: PrimedTnt[] = []; thrown: Thrown[] = []; spits: Thrown[] = []; clouds: Cloud[] = []; fireballs: Fireball[] = []; rockets: Rocket[] = []; eyes: Eye[] = []; bullets: Bullet[] = []; nextId = 1;
   /** the bursts of rockets that went off (client particles), and sounds that wait for the time sound takes to get here */
   private bursts: Burst[] = []; private delayed: { ticks: number; id: string; vol: number; pitch: number; at: [number, number, number] }[] = [];
   constructor(private game: Game) {}
@@ -162,7 +162,7 @@ export class Projectiles {
 
   // ---------------- arrows
   /** new Arrow(level, x, y, z): 0.5 wide and high, base damage 2 */
-  private newArrow(x: number, y: number, z: number, owner: Owner, item: string, pickup: number): Arrow {
+  newArrow(x: number, y: number, z: number, owner: Owner, item: string, pickup: number): Arrow {
     const a: Arrow = {
       id: this.nextId++, x, y, z, ox: x, oy: y, oz: z, vx: 0, vy: 0, vz: 0, yRot: 0, xRot: 0, yRotO: 0, xRotO: 0, tickCount: 0, dead: false,
       inGround: false, inGroundTime: 0, life: 0, shake: 0, baseDamage: 2, crit: false, pickup, owner, leftOwner: false, fireTicks: 0, item, lastState: 0,
@@ -206,7 +206,7 @@ export class Projectiles {
     return a;
   }
   /** ThrownTrident(level, owner, stack): from just below the eyes, carrying the trident's loyalty (its return acceleration) */
-  private newTrident(x: number, y: number, z: number, owner: Owner, stack: ItemStack, pickup: number): Arrow {
+  newTrident(x: number, y: number, z: number, owner: Owner, stack: ItemStack, pickup: number): Arrow {
     const sv = this.game.survival, a = this.newArrow(x, y, z, owner, 'trident', pickup);
     const loyalty = Math.min(Math.max(Math.trunc(sv.ench.modify(stack, 'trident_return_acceleration', 0, {}, sv.erand)), 0), 127);
     a.trident = { stack, loyalty, dealt: false, returning: false, ret: 0 };
@@ -653,7 +653,7 @@ export class Projectiles {
   // ---------------- eyes of ender
   /** EnderEyeItem.use: an eye leaves the player's middle toward the stronghold's corner (EyeOfEnder.signalTo) */
   throwEye(item: ItemStack, x: number, y: number, z: number, tx: number, ty: number, tz: number) {
-    const e: Eye = { x, y, z, ox: x, oy: y, oz: z, vx: 0, vy: 0, vz: 0, tx, ty, tz, life: 0, survive: Math.floor(Math.random() * 5) > 0, item: { ...item, count: 1 }, dead: false, tickCount: 0 };
+    const e: Eye = { id: this.nextId++, x, y, z, ox: x, oy: y, oz: z, vx: 0, vy: 0, vz: 0, tx, ty, tz, life: 0, survive: Math.floor(Math.random() * 5) > 0, item: { ...item, count: 1 }, dead: false, tickCount: 0 };
     // too far off: a point twelve blocks along the way and eight up
     const dx = tx - x, dz = tz - z, h = Math.sqrt(dx * dx + dz * dz);
     if (h > 12) { e.tx = x + (dx / h) * 12; e.ty = y + 8; e.tz = z + (dz / h) * 12; }
@@ -1212,7 +1212,7 @@ export class Projectiles {
   /** Fireworks.flightDuration of a rocket item (the item's own default when the stack does not say) */
   private flightOf(item: ItemStack): number { return item.fireworks ? item.fireworks.flight : this.game.itemData.get(item.id, 'fireworks')?.flight_duration ?? 0; }
   /** new FireworkRocketEntity(level, x, y, z, item): a little sideways drift and a slow start upwards; it lives ten ticks per flight level and more */
-  private newRocket(x: number, y: number, z: number, item: ItemStack, owner: Owner, angled = false): Rocket {
+  newRocket(x: number, y: number, z: number, item: ItemStack, owner: Owner, angled = false): Rocket {
     const R = Math.random, copy = this.game.survival.items.copy(item, 1);
     const r: Rocket = {
       id: this.nextId++, x, y, z, ox: x, oy: y, oz: z, vx: triangle(0, 0.002297), vy: 0.05, vz: triangle(0, 0.002297), yRot: 0, xRot: 0, yRotO: 0, xRotO: 0,

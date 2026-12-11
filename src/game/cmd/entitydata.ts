@@ -14,6 +14,7 @@ import { stackTag, stackOf, textOf } from './itemnbt';
 import { mobEquipment } from './slots';
 import { type Display, isDisplayType, BILLBOARDS, ITEM_CONTEXTS, ALIGNS, identity, decompose, axisAngle, normalizeQ, type Transform, type V3, type Q4, type PlayerAction } from '../displays';
 import { renderText } from './text';
+import type { Cushion } from '../cushions';
 import { type Mannequin, MODEL_PARTS, ALL_PARTS, MANNEQUIN_POSES } from '../mobs/mannequin';
 import { DEFAULT_POSE as DEFAULT_STAND_POSE } from '../mobs/armorstand';
 import { Source } from './source';
@@ -85,6 +86,12 @@ export function entityData(g: Game, e: Ent): Compound {
   const ref = e.ref as Record<string, any>;
   if ('def' in ref) return mobData(g, e, ref as unknown as Mob);
   if (isDisplayType(e.type)) return displayData(g, e, ref as unknown as Display);
+  if (e.type === 'cushion') {
+    // BlockAttachedEntity and Cushion.addAdditionalSaveData: the block it is in, its colour
+    const cu = ref as unknown as Cushion, c = base(e, { custom: cu.customData, name: cu.name });
+    put(c, 'block_pos', intArray([Math.floor(cu.x), Math.floor(cu.y), Math.floor(cu.z)])); put(c, 'color', str(cu.color));
+    return c;
+  }
   switch (e.type) {
     case 'item': {
       const c = base(e, { vx: ref.vx, vy: ref.vy, vz: ref.vz, fall: ref.fall, fire: ref.fireTicks, onGround: ref.onGround, custom: (ref as Custom).customData });
@@ -325,6 +332,15 @@ export function loadEntityData(g: Game, e: Ent, tag: Compound) {
     setFlag(d, 'leftHanded', getBool(tag, 'LeftHanded', false)); setFlag(d, 'noAi', getBool(tag, 'NoAI', false));
     const loot = getString(tag, 'DeathLootTable'); if (loot) d.loot = short_(loot); else delete d.loot;
     loadKind(m, tag);
+    return;
+  }
+  if (e.type === 'cushion') {
+    const cu = ref as unknown as Cushion;
+    cu.x = x; cu.y = y; cu.z = z; cu.yRot = yaw;
+    const name = tag.v.get('CustomName'); if (name) cu.name = textOf(name); else delete cu.name;
+    if (custom && custom.v.size) cu.customData = toJson(custom); else delete cu.customData;
+    setTags();
+    const col = getString(tag, 'color'); cu.color = col && DYES.includes(col) ? col : 'white';
     return;
   }
   if (isDisplayType(e.type)) {

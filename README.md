@@ -121,7 +121,7 @@ configured feature, any of the game's structure templates (turned, mirrored, wit
 structure in the chunk of the position whatever the biome (a village, a desert pyramid, a mineshaft...) or the pieces a
 jigsaw pool grows from a named jigsaw, into the live world with its block entities, entities and the neighbours' shapes
 updated the way the game's update flags say. Item stacks
-take every component the port keeps, in `/give` and the rest, and the Giant, the Mannequin, the display entities, interactions and markers can be summoned. The scoreboard keeps objectives, scores
+take every component the port keeps, in `/give` and the rest, and every entity there is can be summoned with its data: mobs, the Giant, the Mannequin, display entities, interactions, markers, cushions, vehicles, every projectile (arrows, tridents, thrown items and potions, fireballs, skulls, wind charges, rockets, shulker bullets, llama spit, eyes of ender), falling blocks, area effect clouds, evoker fangs, item frames, paintings, leash knots and ominous item spawners. The scoreboard keeps objectives, scores
 (a player's under its name, a mob's under a uuid it keeps in its save) and display slots with the world; the sidebar
 shows the objective set for it with its 15 highest scores, number formats and display names, and a mob that dies takes
 its scores with it. Text components (`/tellraw`, `/title`, display names) have colours, styles, translations, scores,
@@ -797,6 +797,10 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 - interactions (`/summon interaction`): an invisible box of a width and height that keeps the last player to hit it and
   to use it (with the time), for `execute on attacker` and `on target`; the arm swings only if it responds. Markers keep
   nothing but their data and tags
+- cushions (sixteen colours, crafted from wool): put on top of a block at the height clicked, turned the way you face, where
+  something holds them up from below and they are neither buried nor smothered, and not on another cushion (a cauldron,
+  hopper or composter by its collision shape). Use one to sit on it, sneak to get up; it breaks and drops itself (with its
+  name) when hit, in fire or lava, struck by lightning, in a blast, and when what holds it up goes. Middle click picks it
 - mannequins (`/summon mannequin`): a figure with a player's body in the first default skin (or a skin texture its
   profile names), standing, crouching, swimming, gliding or sleeping as its data says, with the layers of its skin it
   shows, the hand it favours, what it wears and holds, and a label under its name ("NPC", one of its own, or none). It

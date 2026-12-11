@@ -9,6 +9,7 @@ import { CommandStorage } from '../game/cmd/storage';
 import { entityData, loadEntityData, uuidOfTag } from '../game/cmd/entitydata';
 import { compareNbt, toJson, fromJson, type Compound } from '../game/cmd/tag';
 import { Displays, type Display } from '../game/displays';
+import { Cushions, type Cushion } from '../game/cushions';
 import { SpectatorGui } from '../ui/spectator';
 import { potionColor, potionEffects, POTIONS } from '../game/effects';
 import { Blocks } from '../shared/blocks';
@@ -287,7 +288,7 @@ export class Game {
   mobHitPart: DragonPart | null = null; crystalHit: Crystal | null = null;
   /** where on the mob under the crosshair the look meets it: its height (an armour stand gives what is there) */
   mobHitY = 0;
-  hit: Hit | null = null; mobHit: Mob | null = null; cartHit: Cart | null = null; knotHit: Knot | null = null; ballHit: import('../game/projectiles').Fireball | null = null; bulletHit: import('../game/projectiles').Bullet | null = null; frameHit: ItemFrame | null = null; itemFrames!: ItemFrames; displays!: Displays; interactionHit: Display | null = null; paintingHit: Painting | null = null; paintings!: Paintings; carts!: CartGame; boatHit: Boat | null = null; boats!: BoatGame; fishing!: Fishing; maps!: Maps; mounts!: Mounts; weather!: Weather; survival!: Survival;
+  hit: Hit | null = null; mobHit: Mob | null = null; cartHit: Cart | null = null; knotHit: Knot | null = null; ballHit: import('../game/projectiles').Fireball | null = null; bulletHit: import('../game/projectiles').Bullet | null = null; frameHit: ItemFrame | null = null; itemFrames!: ItemFrames; displays!: Displays; interactionHit: Display | null = null; cushions!: Cushions; cushionHit: Cushion | null = null; paintingHit: Painting | null = null; paintings!: Paintings; carts!: CartGame; boatHit: Boat | null = null; boats!: BoatGame; fishing!: Fishing; maps!: Maps; mounts!: Mounts; weather!: Weather; survival!: Survival;
   /** Biome.getPrecipitationAt: 0 none, 1 rain, 2 snow */
   precipitationAt: (x: number, y: number, z: number) => number = () => P_NONE;
   /** the stack on the cursor of the creative inventory: it stays there when the screen closes, as in the game */
@@ -531,7 +532,7 @@ export class Game {
     while (world.ready < nW) await new Promise((r) => setTimeout(r, 30));
     this.store = store; this.world = world;
     this.player = new Player(world, this.blocks, this.info, this.worldgen.blockTags);
-    this.mobs = new Mobs(this); this.sounds.hostile = new Set(Object.values(this.mobs.defs).filter((d) => d.monster).map((d) => d.type)); this.raids = new Raids(this); this.mobCracks.clear(); this.elderGhosts.length = 0; this.projectiles = new Projectiles(this); this.itemFrames = new ItemFrames(this); this.paintings = new Paintings(this); this.displays = new Displays(this);
+    this.mobs = new Mobs(this); this.sounds.hostile = new Set(Object.values(this.mobs.defs).filter((d) => d.monster).map((d) => d.type)); this.raids = new Raids(this); this.mobCracks.clear(); this.elderGhosts.length = 0; this.projectiles = new Projectiles(this); this.itemFrames = new ItemFrames(this); this.paintings = new Paintings(this); this.displays = new Displays(this); this.cushions = new Cushions(this);
     this.signs ??= new Signs(this);
     // Level.getEntityCollisions: the shulkers and the boats are solid to whatever moves (Shulker and AbstractBoat.canBeCollidedWith);
     // a happy ghast to some (HappyGhast.canBeCollidedWith: a player above it, everything while it keeps still)
@@ -622,7 +623,7 @@ export class Game {
       if (saved.survival) this.survival.load(saved.survival); else { this.survival.inv.load(saved.hotbar); this.slot = saved.slot ?? 0; this.survival.setMode(this.survival.mode); }
       // what lives in the dimension: its mobs, arrows and tnt, dropped items and orbs (older saves kept the overworld's with the player)
       const here = dimSaved ?? (dim === (saved.dim ?? OVERWORLD) ? { mobs: saved.mobs, projectiles: saved.projectiles, items: saved.survival?.items, orbs: saved.survival?.orbs } : {});
-      this.raids.load(here.raids); this.mobs.load(here.mobs); this.boats.load(here.boats); this.projectiles.load(here.projectiles); this.itemFrames.load(here.frames); this.paintings.load(here.paintings); this.displays.load(here.displays, (d, nbt) => { const t = fromJson(nbt); if (t?.t !== 'compound') return; const u = uuidOfTag(t.v.get('UUID')); if (u) d.data.uuid = u; loadEntityData(this, this.cmdEntities.display(d), t); }); this.trials.load(here.ominousItems);
+      this.raids.load(here.raids); this.mobs.load(here.mobs); this.boats.load(here.boats); this.projectiles.load(here.projectiles); this.itemFrames.load(here.frames); this.paintings.load(here.paintings); this.displays.load(here.displays, (d, nbt) => { const t = fromJson(nbt); if (t?.t !== 'compound') return; const u = uuidOfTag(t.v.get('UUID')); if (u) d.data.uuid = u; loadEntityData(this, this.cmdEntities.display(d), t); }); this.cushions.load(here.cushions, (c, nbt) => { const t = fromJson(nbt); if (t?.t !== 'compound') return; const u = uuidOfTag(t.v.get('UUID')); if (u) c.data.uuid = u; loadEntityData(this, this.cmdEntities.cushion(c), t); }); this.trials.load(here.ominousItems);
       this.survival.entities.load(here.items); this.survival.orbs.load(here.orbs);
       // (saves from before the crystals were entities hold their spawn data)
       this.portals.load(here.portals); this.endFight.load(here.fight, Array.isArray(here.crystals) ? here.crystals : []);
@@ -682,7 +683,7 @@ export class Game {
     if (!this.save_ || !this.spawned || !this.world || this.world.disposed) return;
     const p = this.player;
     // the things of the dimension under its own key; the player's own state with the dimension they are in
-    void this.store.setMeta('dim:' + this.dim, { raids: this.raids.save(), mobs: this.mobs.save(), boats: this.boats.save(), projectiles: this.projectiles.save(), items: this.survival.entities.save(), orbs: this.survival.orbs.save(), portals: this.portals.save(), fight: this.endFight.save(), frames: this.itemFrames.save(), paintings: this.paintings.save(), displays: this.displays.save((d) => toJson(entityData(this, this.cmdEntities.display(d)))), ominousItems: this.trials.save() });
+    void this.store.setMeta('dim:' + this.dim, { raids: this.raids.save(), mobs: this.mobs.save(), boats: this.boats.save(), projectiles: this.projectiles.save(), items: this.survival.entities.save(), orbs: this.survival.orbs.save(), portals: this.portals.save(), fight: this.endFight.save(), frames: this.itemFrames.save(), paintings: this.paintings.save(), displays: this.displays.save((d) => toJson(entityData(this, this.cmdEntities.display(d)))), cushions: this.cushions.save((c) => toJson(entityData(this, this.cmdEntities.cushion(c)))), ominousItems: this.trials.save() });
     if (this.maps?.needsSave()) void this.store.setMeta('maps', this.maps.save());
     void this.store.setMeta('advancements', this.advancements.save());
     void this.store.setMeta('scoreboard', this.scoreboard.save());
@@ -942,6 +943,8 @@ export class Game {
     if (this.boatHit) { const bid = this.boats.pickItem(this.boatHit); if (this.assets.items?.[bid]) this.pickItemId(bid); return; }
     // ArmorStand.getPickResult
     if (this.mobHit?.def.type === 'armor_stand') { this.pickItemId('armor_stand'); return; }
+    // Cushion.getPickResult: the cushion of its colour
+    if (this.cushionHit) { this.pickItemId(this.cushions.pickResult(this.cushionHit).id); return; }
     if (!this.hit) return;
     // (PistonHeadBlock.getCloneItemStack: the head of a piston stands for the piston)
     const hb = this.blocks.name(this.hit.state);
@@ -1747,6 +1750,12 @@ export class Game {
       this.swingAttack();
       return false;
     }
+    if (this.cushionHit) {
+      // Player.attack on a cushion: it breaks (BlockAttachedEntity.hurtServer)
+      this.cushions.attack(this.cushionHit); sv.resetAttackStrength();
+      this.swingAttack();
+      return false;
+    }
     if (this.interactionHit) {
       // Player.attack on an interaction: it keeps who hit it (Interaction.skipAttackInteraction) and takes no harm
       this.displays.attack(this.interactionHit); sv.resetAttackStrength();
@@ -2014,6 +2023,9 @@ export class Game {
     } else if (this.frameHit) {
       // ItemFrame.interact: the hand's item goes in, or the item turns
       if (this.itemFrames.interact(this.frameHit)) { swing(); return true; }
+    } else if (this.cushionHit) {
+      // Cushion.interact: sat on (PASS while sneaking or where someone sits: the item is used instead)
+      if (this.cushions.interact(this.cushionHit)) { swing(); return true; }
     } else if (this.interactionHit) {
       // Interaction.interact: it keeps who used it; the arm swings only if it responds, and nothing else is used
       if (this.displays.interact(this.interactionHit)) swing();
@@ -2065,7 +2077,7 @@ export class Game {
       if (result === 0 && usable && held && this.sim.rails.shape[h.state] >= 0) result = this.carts.place(held.id, h.x, h.y, h.z, h.state);
       // BrushItem.useOn: brushing starts on whatever block is looked at (InteractionResult.CONSUME: no swing)
       if (result === 0 && usable && held?.id === 'brush') { sv.stats.award('used', 'brush'); sv.startBrush(); this.hand.itemUsed(hand); return true; }
-      if (result === 0 && usable) result = this.itemUse.useOn(h);
+      if (result === 0 && usable) { result = this.itemUse.useOn(h); if (result === 2) return false; }
       if (result === 0 && usable && this.useItem(h)) result = 1;
       // ItemStack.useOn: an item that did something counts as used (a block placed, a field tilled, a rail laid)
       if (before === 0 && result === 1 && held) sv.stats.award('used', held.id);
@@ -2205,9 +2217,16 @@ export class Game {
       if (ih && ih[1] < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity) && (!this.mobHit || ih[1] < (mh?.dist ?? Infinity)) && (!this.cartHit || ih[1] < (ch?.dist ?? Infinity)) && (!this.boatHit || ih[1] < (oh?.dist ?? Infinity)) && (!this.knotHit || ih[1] < (kh?.dist ?? Infinity)) && (!this.ballHit || ih[1] < (bh?.dist ?? Infinity)) && (!this.bulletHit || ih[1] < (uh?.dist ?? Infinity)) && (!this.crystalHit || ih[1] < (xh?.dist ?? Infinity)) && (!this.frameHit || ih[1] < (fh?.dist ?? Infinity)) && (!this.paintingHit || ih[1] < (ph?.dist ?? Infinity))) {
         this.interactionHit = ih[0]; this.paintingHit = null; this.frameHit = null; this.bulletHit = null; this.ballHit = null; this.mobHit = null; this.cartHit = null; this.boatHit = null; this.knotHit = null; this.crystalHit = null; this.hit = null;
       }
+      // a cushion (BlockAttachedEntity.isPickable): nearer than whatever was found so far
+      this.cushionHit = null;
+      const qh = this.survival.spectator ? null : this.cushions.pick(p.x, ey, p.z, e[0], e[1], e[2], this.survival.creative ? 5 : 3);
+      if (qh) {
+        const sofar = this.interactionHit ? ih![1] : this.paintingHit ? ph!.dist : this.frameHit ? fh!.dist : this.crystalHit ? xh!.dist : this.bulletHit ? uh!.dist : this.ballHit ? bh!.dist : this.knotHit ? kh!.dist : this.boatHit ? oh!.dist : this.cartHit ? ch!.dist : this.mobHit ? mh!.dist : this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity;
+        if (qh.dist < sofar) { this.cushionHit = qh.cushion; this.interactionHit = null; this.paintingHit = null; this.frameHit = null; this.bulletHit = null; this.ballHit = null; this.mobHit = null; this.cartHit = null; this.boatHit = null; this.knotHit = null; this.crystalHit = null; this.hit = null; }
+      }
       this.handleKeybinds();
       if (this.missTime > 0) this.missTime--;
-    } else { this.hit = null; this.mobHit = null; this.cartHit = null; this.boatHit = null; this.knotHit = null; this.ballHit = null; this.bulletHit = null; this.frameHit = null; this.paintingHit = null; this.crystalHit = null; this.interactionHit = null; this.missTime = 10000; this.survival.stopDestroy(); }
+    } else { this.hit = null; this.mobHit = null; this.cartHit = null; this.boatHit = null; this.knotHit = null; this.ballHit = null; this.bulletHit = null; this.frameHit = null; this.paintingHit = null; this.crystalHit = null; this.interactionHit = null; this.cushionHit = null; this.missTime = 10000; this.survival.stopDestroy(); }
     // ServerLevel.tick: the weather, scheduled ticks, then the chunks (lightning, ice and snow, random block ticks), then block events (pistons)
     this.weather.tick();
     // ChestBlock.tick: the openers of an open chest are counted again
@@ -2231,7 +2250,7 @@ export class Game {
     this.raids.tick();
     for (let i = this.elderGhosts.length - 1; i >= 0; i--) if (++this.elderGhosts[i] >= 30) this.elderGhosts.splice(i, 1);
     this.mobs.tick();
-    this.itemFrames.tick(); this.paintings.tick(); this.displays.tick();
+    this.itemFrames.tick(); this.paintings.tick(); this.displays.tick(); this.cushions.tick();
     this.mounts.tick();
     this.checkMenu();
     this.checkTrading();
@@ -2246,6 +2265,8 @@ export class Game {
     this.carts.preTick(); this.carts.tick();
     // boats, with whoever rides in them
     this.boats.preTick(); this.boats.tick();
+    // cushions, with whoever sits on them
+    this.cushions.preTick();
     this.player.hungry = !this.survival.creative && this.survival.food <= 6;
     this.sleep.tick();
     if (this.overlayTime > 0) this.overlayTime--;
@@ -2597,6 +2618,7 @@ export class Game {
       this.shelves.draw(frame.x, frame.y, frame.z);
       this.paintings.draw(frame.x, frame.y, frame.z);
       this.displays.draw(frame.x, frame.y, frame.z, pt, frame.yaw, frame.pitch);
+      this.cushions.draw(frame.x, frame.y, frame.z);
       // shulker bullets
       if (hasModels) for (const u of this.projectiles.bullets) if (!u.dead) this.mobRenderer.drawBullet(u, this.special.batches, frame.x, frame.y, frame.z, pt, w.getLight(Math.floor(u.x), Math.floor(u.y), Math.floor(u.z)));
       // eyes of ender (ThrownItemRenderer at full brightness; not in the first two ticks while close to the camera)

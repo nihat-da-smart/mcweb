@@ -11,6 +11,7 @@ import { F } from '../../../shared/stateinfo';
 import { boatKind } from '../../boats';
 import { CART_TYPES, type Cart, type CartType } from '../../carts';
 import { isDisplayType } from '../../displays';
+import { summonOther, OTHER_SUMMONABLE } from '../summon';
 import { tagsOf } from '../ents';
 import { renderText } from '../text';
 
@@ -130,6 +131,12 @@ function summon(c: Cmd, pos: Vec3, nbt: Record<string, unknown> | null): number 
     return done(v.display());
   }
   if (type === 'tnt') { g.projectiles.prime(x - 0.5, y, z - 0.5, 'player', typeof nbt?.fuse === 'number' ? nbt.fuse : 80); return done(name()); }
+  if (type === 'cushion') {
+    // (BlockAttachedEntity: summoned where it is told; whether it is held up is looked at in five seconds)
+    const cu = g.cushions.add(x, y, z, 0, 'white'), v = g.cmdEntities.cushion(cu);
+    if (nbt) { loadEntityData(g, v, readCompound(c.raw('nbt'), 0).tag); cu.x = x; cu.y = y; cu.z = z; }
+    return done(v.display());
+  }
   if (isDisplayType(type)) {
     // (EntityType.loadEntityRecursive: the data first, then moved to the position)
     const d = g.displays.add(type, x, y, z), v = g.cmdEntities.display(d);
@@ -140,6 +147,12 @@ function summon(c: Cmd, pos: Vec3, nbt: Record<string, unknown> | null): number 
     const cart = g.carts.carts.add(type as CartType, x, y, z);
     if (nbt) cartNbt(c, cart, nbt);
     const v = g.cmdEntities.of(cart); if (v && nbt) entityTags(v.ref, nbt);
+    return done(v?.display() ?? name());
+  }
+  if (OTHER_SUMMONABLE.includes(type)) {
+    const o = summonOther(g, type, x, y, z, nbt ? readCompound(c.raw('nbt'), 0).tag : null);
+    if (!o) throw c.fail('commands.summon.failed');
+    const v = g.cmdEntities.of(o); if (v && nbt) entityTags(v.ref, nbt);
     return done(v?.display() ?? name());
   }
   if (!g.mobs.types().includes(type)) throw c.fail('commands.summon.failed');

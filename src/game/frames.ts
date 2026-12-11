@@ -37,7 +37,7 @@ export class Frames {
   }
   /** the entity's position: the middle of its block pushed back against the wall (HangingEntity.recalculateBoundingBox) */
   center(f: Frame): [number, number, number] { return [f.x + 0.5 - DX[f.dir] * 0.46875, f.y + 0.5 - DY[f.dir] * 0.46875, f.z + 0.5 - DZ[f.dir] * 0.46875]; }
-  private make(x: number, y: number, z: number, dir: number, glow: boolean): Frame {
+  make(x: number, y: number, z: number, dir: number, glow: boolean): Frame {
     return { id: this.nextId++, glow, x, y, z, dir, item: null, rotation: 0, dropChance: 1, fixed: false, invisible: false, check: 0, removed: false };
   }
   private sound(f: Frame, what: 'place' | 'break' | 'add_item' | 'remove_item' | 'rotate_item') {
