@@ -12,6 +12,12 @@ import {
 } from './tag';
 import { stackTag, stackOf, textOf } from './itemnbt';
 import { mobEquipment } from './slots';
+import { type Display, isDisplayType, BILLBOARDS, ITEM_CONTEXTS, ALIGNS, identity, decompose, axisAngle, normalizeQ, type Transform, type V3, type Q4, type PlayerAction } from '../displays';
+import { renderText } from './text';
+import { type Mannequin, MODEL_PARTS, ALL_PARTS, MANNEQUIN_POSES } from '../mobs/mannequin';
+import { DEFAULT_POSE as DEFAULT_STAND_POSE } from '../mobs/armorstand';
+import { Source } from './source';
+import { plain } from './tag';
 
 export const DYES = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray', 'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black'];
 const ns = (id: string) => (id.includes(':') ? id : 'minecraft:' + id);
@@ -78,6 +84,7 @@ export function entityData(g: Game, e: Ent): Compound {
   if (e.isPlayer) return playerData(g, e);
   const ref = e.ref as Record<string, any>;
   if ('def' in ref) return mobData(g, e, ref as unknown as Mob);
+  if (isDisplayType(e.type)) return displayData(g, e, ref as unknown as Display);
   switch (e.type) {
     case 'item': {
       const c = base(e, { vx: ref.vx, vy: ref.vy, vz: ref.vz, fall: ref.fall, fire: ref.fireTicks, onGround: ref.onGround, custom: (ref as Custom).customData });
@@ -172,6 +179,8 @@ function mobData(g: Game, e: Ent, m: Mob): Compound {
   put(c, 'Brain', compound({ memories: compound() }));
   const eq = equipmentOf(g, m);
   if (eq.v.size) put(c, 'equipment', eq);
+  // (an armour stand and a mannequin are living things but no Mobs)
+  if (m.def.type === 'armor_stand' || m.def.type === 'mannequin') { notMobData(g, m, c); return c; }
   // Mob
   put(c, 'CanPickUpLoot', byte(!!d.pickUpLoot)); put(c, 'PersistenceRequired', byte(!!d.persistent));
   if (d.leash === 'player' || d.leash === g.player) put(c, 'leash', intArray(uuidInts(PLAYER_UUID)!));
@@ -187,6 +196,26 @@ function mobData(g: Game, e: Ent, m: Mob): Compound {
   for (const r of riders) { const re = g.cmdEntities.of(r); if (re && !re.isPlayer) { const rc = compound({ id: str(ns(re.type)) }); for (const [k, v] of entityData(g, re).v) put(rc, k, v); pass.push(rc); } }
   if (pass.length) put(c, 'Passengers', list(pass));
   return c;
+}
+/** ArmorStand and Mannequin.addAdditionalSaveData */
+const STAND_POSE: [string, string][] = [['Head', 'head'], ['Body', 'body'], ['LeftArm', 'left_arm'], ['RightArm', 'right_arm'], ['LeftLeg', 'left_leg'], ['RightLeg', 'right_leg']];
+function notMobData(g: Game, m: Mob, c: Compound) {
+  const d = m.data;
+  if (m.def.type === 'armor_stand') {
+    put(c, 'Invisible', byte(!!d.invisible)); put(c, 'Small', byte(!!d.small)); put(c, 'ShowArms', byte(!!d.showArms));
+    put(c, 'DisabledSlots', int(d.disabledSlots ?? 0)); put(c, 'NoBasePlate', byte(!!d.noBasePlate));
+    if (d.marker) put(c, 'Marker', byte(1));
+    // (ArmorStandPose.CODEC: the parts that are not in their default pose)
+    const pose = compound(), own = (d.pose ?? {}) as Record<string, number[]>;
+    for (const [k, part] of STAND_POSE) { const v = own[part], dv = DEFAULT_STAND_POSE[part]; if (v && (v[0] !== dv[0] || v[1] !== dv[1] || v[2] !== dv[2])) put(pose, k, floats(v)); }
+    put(c, 'Pose', pose);
+    return;
+  }
+  const k = m as unknown as Mannequin;
+  put(c, 'profile', k.profile);
+  put(c, 'hidden_layers', list(MODEL_PARTS.flatMap((p, i) => ((k.parts & (1 << i)) === 0 ? [str(p)] : []))));
+  put(c, 'main_hand', str(k.leftMain ? 'left' : 'right')); put(c, 'pose', str(k.poseName)); put(c, 'immovable', byte(k.immovable));
+  if (k.description === null) put(c, 'hide_description', byte(1)); else if (k.description) put(c, 'description', k.description);
 }
 /** EntityEquipment: what is in each slot (only the full ones), in the order of EquipmentSlot */
 const EQUIPMENT_SLOTS = ['mainhand', 'offhand', 'feet', 'legs', 'chest', 'head', 'body', 'saddle'];
@@ -288,11 +317,25 @@ export function loadEntityData(g: Game, e: Ent, tag: Compound) {
     m.health = Math.max(0, Math.min(getFloat(tag, 'Health', m.maxHealth), m.maxHealth));
     m.hurtTime = getShort(tag, 'HurtTime', 0); m.deathTime = getShort(tag, 'DeathTime', 0);
     loadEquipment(g, m, getCompound(tag, 'equipment'));
+    if (m.def.type === 'mannequin') { loadMannequin(g, e, m as unknown as Mannequin, tag); return; }
+    // ArmorStand.readAdditionalSaveData (what is not there goes back to its default)
+    if (m.def.type === 'armor_stand') { for (const k of ['invisible', 'small', 'showArms', 'noBasePlate', 'marker', 'disabledSlots', 'pose']) delete d[k]; (m as unknown as { readNbt(n: unknown): void }).readNbt(plain(tag)); return; }
     // Mob
     setFlag(d, 'pickUpLoot', getBool(tag, 'CanPickUpLoot', false)); setFlag(d, 'persistent', getBool(tag, 'PersistenceRequired', false));
     setFlag(d, 'leftHanded', getBool(tag, 'LeftHanded', false)); setFlag(d, 'noAi', getBool(tag, 'NoAI', false));
     const loot = getString(tag, 'DeathLootTable'); if (loot) d.loot = short_(loot); else delete d.loot;
     loadKind(m, tag);
+    return;
+  }
+  if (isDisplayType(e.type)) {
+    const d = ref as unknown as Display;
+    d.moveTo(x, y, z, yaw, pitch);
+    const name = tag.v.get('CustomName'); if (name) d.name = textOf(name); else delete d.name;
+    d.nameVisible = getBool(tag, 'CustomNameVisible', false); d.silent = getBool(tag, 'Silent', false); d.noGravity = getBool(tag, 'NoGravity', false);
+    d.glowing = getBool(tag, 'Glowing', false); d.invulnerable = getBool(tag, 'Invulnerable', false);
+    if (custom && custom.v.size) d.customData = toJson(custom); else delete d.customData;
+    setTags();
+    loadDisplay(g, e, d, tag);
     return;
   }
   ref.vx = vx; ref.vy = vy; ref.vz = vz;
@@ -309,6 +352,135 @@ export function loadEntityData(g: Game, e: Ent, tag: Compound) {
   } else if (e.type === 'experience_orb') {
     ref.age = getShort(tag, 'Age', 0); ref.value = getShort(tag, 'Value', 0); ref.count = Math.max(1, getInt(tag, 'Count', 1));
   } else if (e.type === 'tnt') ref.fuse = getShort(tag, 'fuse', 80);
+}
+// ---------------- display entities, interactions and markers (Display, Interaction, Marker)
+const floats = (v: number[]) => list(v.map(float));
+/** BlockState.CODEC: the name, and the properties of a block that has any */
+function blockStateTag(g: Game, s: number): Compound {
+  const b = g.blocks, bi = b.stateBlock[s], c = compound({ Name: str(ns(b.names[bi])) }), props = b.props[bi] ?? [];
+  if (props.length) put(c, 'Properties', compound(props.map(([k]): [string, Tag] => [k, str(b.get(s, k) ?? '')])));
+  return c;
+}
+function blockStateOf(g: Game, t: Tag | undefined): number {
+  const b = g.blocks, name = t?.t === 'compound' ? getString(t, 'Name') : undefined;
+  if (!name || !b.has(name)) return 0;
+  let s = b.id(short_(name));
+  const props = getCompound(t as Compound, 'Properties');
+  if (props) for (const [k, v] of props.v) if (v.t === 'string') { const n = b.with(s, k, v.v); if (n >= 0) s = n; }
+  return s;
+}
+const playerAction = (a: PlayerAction) => compound({ player: intArray(uuidInts(a.player) ?? [0, 0, 0, 0]), timestamp: long(a.timestamp) });
+/** UUIDUtil.CODEC: a uuid from its four ints */
+export function uuidOfTag(p: Tag | undefined): string | null {
+  if (p?.t !== 'int_array' || p.v.length !== 4) return null;
+  const h = p.v.map((n) => (n >>> 0).toString(16).padStart(8, '0')).join('');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+function actionOf(t: Tag | undefined): PlayerAction | null {
+  if (t?.t !== 'compound') return null;
+  const player = uuidOfTag(t.v.get('player')), ts = getNum(t, 'timestamp');
+  if (!player || !ts) return null;
+  return { player, timestamp: ts.t === 'long' ? ts.v : BigInt(intValue(ts)) };
+}
+function displayData(g: Game, e: Ent, d: Display): Compound {
+  const c = base(e, { custom: d.customData, name: d.name, nameVisible: d.nameVisible, silent: d.silent, noGravity: d.noGravity, glowing: d.glowing, invulnerable: d.invulnerable });
+  if (d.type === 'marker') return c;
+  if (d.type === 'interaction') {
+    put(c, 'width', float(d.iw)); put(c, 'height', float(d.ih));
+    if (d.attack) put(c, 'attack', playerAction(d.attack));
+    if (d.interaction) put(c, 'interaction', playerAction(d.interaction));
+    put(c, 'response', byte(d.response));
+    return c;
+  }
+  put(c, 'transformation', compound([['translation', floats(d.tr.t)], ['left_rotation', floats(d.tr.l)], ['scale', floats(d.tr.s)], ['right_rotation', floats(d.tr.r)]]));
+  put(c, 'billboard', str(BILLBOARDS[d.billboard]));
+  put(c, 'interpolation_duration', int(d.interpDuration)); put(c, 'teleport_duration', int(d.teleportDuration));
+  put(c, 'view_range', float(d.viewRange)); put(c, 'shadow_radius', float(d.shadowRadius)); put(c, 'shadow_strength', float(d.shadowStrength));
+  put(c, 'width', float(d.width)); put(c, 'height', float(d.height)); put(c, 'glow_color_override', int(d.glow));
+  if (d.brightness !== -1) put(c, 'brightness', compound([['block', int((d.brightness >> 4) & 15)], ['sky', int((d.brightness >> 20) & 15)]]));
+  if (d.type === 'block_display') put(c, 'block_state', blockStateTag(g, d.state));
+  else if (d.type === 'item_display') { if (d.item) put(c, 'item', stackTag(d.item)); put(c, 'item_display', str(ITEM_CONTEXTS[d.itemDisplay])); }
+  else {
+    put(c, 'text', d.text); put(c, 'line_width', int(d.lineWidth)); put(c, 'background', int(d.background)); put(c, 'text_opacity', byte(d.textOpacity));
+    put(c, 'shadow', byte((d.flags & 1) !== 0)); put(c, 'see_through', byte((d.flags & 2) !== 0)); put(c, 'default_background', byte((d.flags & 4) !== 0));
+    put(c, 'alignment', str(ALIGNS[(d.flags & 8) !== 0 ? 1 : (d.flags & 16) !== 0 ? 2 : 0]));
+  }
+  return c;
+}
+/** ExtraCodecs.VECTOR3F and QUATERNIONF (four numbers, normalised, or an angle about an axis) */
+function vec3Of(t: Tag | undefined): V3 | null { return t?.t === 'list' && t.v.length === 3 && t.v.every(isNumeric) ? (t.v.map((n) => floatValue(n as never)) as V3) : null; }
+function quatOf(t: Tag | undefined): Q4 | null {
+  if (t?.t === 'list' && t.v.length === 4 && t.v.every(isNumeric)) return normalizeQ(t.v.map((n) => floatValue(n as never)) as Q4);
+  if (t?.t === 'compound') { const a = getNum(t, 'angle'), ax = vec3Of(t.v.get('axis')); if (a && ax) return axisAngle(floatValue(a), ax[0], ax[1], ax[2]); }
+  return null;
+}
+/** Transformation.EXTENDED_CODEC: its four parts, or sixteen numbers of a matrix row by row */
+function transformOf(t: Tag | undefined): Transform {
+  if (t?.t === 'compound') {
+    const tr = vec3Of(t.v.get('translation')), l = quatOf(t.v.get('left_rotation')), s = vec3Of(t.v.get('scale')), r = quatOf(t.v.get('right_rotation'));
+    if (tr && l && s && r) return { t: tr, l, s, r };
+  }
+  if (t?.t === 'list' && t.v.length === 16 && t.v.every(isNumeric)) return decompose(t.v.map((n) => floatValue(n as never)));
+  return identity();
+}
+/** Display, BlockDisplay, ItemDisplay, TextDisplay and Interaction.readAdditionalSaveData; what changes how it is drawn is told to the client */
+function loadDisplay(g: Game, e: Ent, d: Display, tag: Compound) {
+  if (d.type === 'marker') return;
+  if (d.type === 'interaction') {
+    d.iw = getFloat(tag, 'width', 1); d.ih = getFloat(tag, 'height', 1);
+    d.attack = actionOf(tag.v.get('attack')); d.interaction = actionOf(tag.v.get('interaction'));
+    d.response = getBool(tag, 'response', false);
+    return;
+  }
+  const look = () => JSON.stringify([d.tr, d.billboard, d.brightness, d.shadowRadius, d.shadowStrength, d.state, d.item, d.itemDisplay, d.shown, d.lineWidth, d.background, d.textOpacity, d.flags]);
+  const before = look(), duration = d.interpDuration;
+  d.tr = transformOf(tag.v.get('transformation'));
+  d.interpDuration = getInt(tag, 'interpolation_duration', 0); d.startInterp = getInt(tag, 'start_interpolation', 0);
+  d.teleportDuration = Math.max(0, Math.min(59, getInt(tag, 'teleport_duration', 0)));
+  const bb = BILLBOARDS.indexOf(getString(tag, 'billboard') ?? ''); d.billboard = bb < 0 ? 0 : bb;
+  d.viewRange = getFloat(tag, 'view_range', 1); d.shadowRadius = getFloat(tag, 'shadow_radius', 0); d.shadowStrength = getFloat(tag, 'shadow_strength', 1);
+  d.width = getFloat(tag, 'width', 0); d.height = getFloat(tag, 'height', 0); d.glow = getInt(tag, 'glow_color_override', -1);
+  // (Brightness.CODEC: both levels from 0 to 15, or none)
+  const br = getCompound(tag, 'brightness'), bl = getNum(br, 'block'), sk = getNum(br, 'sky');
+  d.brightness = bl && sk && intValue(bl) >= 0 && intValue(bl) <= 15 && intValue(sk) >= 0 && intValue(sk) <= 15 ? (intValue(bl) << 4) | (intValue(sk) << 20) : -1;
+  if (d.type === 'block_display') d.state = blockStateOf(g, tag.v.get('block_state'));
+  else if (d.type === 'item_display') {
+    d.item = stackOf(tag.v.get('item'), (id) => !!g.assets.items?.[id]);
+    const ctx = ITEM_CONTEXTS.indexOf(getString(tag, 'item_display') ?? ''); d.itemDisplay = ctx < 0 ? 0 : ctx;
+  } else {
+    d.lineWidth = getInt(tag, 'line_width', 200); d.textOpacity = (getNum(tag, 'text_opacity') ? byteValue(getNum(tag, 'text_opacity')!) : -1);
+    d.background = getInt(tag, 'background', 0x40000000);
+    let flags = (getBool(tag, 'shadow', false) ? 1 : 0) | (getBool(tag, 'see_through', false) ? 2 : 0) | (getBool(tag, 'default_background', false) ? 4 : 0);
+    const al = ALIGNS.indexOf(getString(tag, 'alignment') ?? ''); if (al === 1) flags |= 8; else if (al === 2) flags |= 16;
+    d.flags = flags;
+    // (the text is resolved as it is loaded, by a source at the entity with the game master's level)
+    const t = tag.v.get('text');
+    if (t) {
+      d.text = t;
+      const src = new Source(g, { send: () => {}, acceptsSuccess: () => false, acceptsFailure: () => false, informAdmins: () => false, isPlayer: false } as never, [d.x, d.y, d.z], [d.yRot, d.xRot], g.dim, 2, e.name(), e.display(), e);
+      d.shown = renderText(t.t === 'string' ? t.v : plain(t), { source: src, tr: (k, ...a) => g.uiAssets.tr(k, ...a) });
+    }
+  }
+  if (look() !== before) d.dirty |= 1;
+  if (d.interpDuration !== duration) d.dirty |= 4;
+  d.dirty |= 2;
+}
+/** Mannequin.readAdditionalSaveData: the profile when there is one, the rest to their defaults when not */
+export function loadMannequin(g: Game, e: Ent, k: Mannequin, tag: Compound) {
+  const p = tag.v.get('profile'); if (p && (p.t === 'string' || p.t === 'compound')) k.profile = p;
+  // (LAYERS_CODEC: the parts that do not show)
+  const hidden = getList(tag, 'hidden_layers');
+  let parts = ALL_PARTS;
+  if (hidden) for (const h of hidden) { const i = h.t === 'string' ? MODEL_PARTS.indexOf(h.v) : -1; if (i >= 0) parts &= ~(1 << i); }
+  k.parts = parts;
+  k.leftMain = getString(tag, 'main_hand') === 'left';
+  const pose = getString(tag, 'pose'); k.poseName = pose && MANNEQUIN_POSES.includes(pose) ? pose : 'standing';
+  k.immovable = getBool(tag, 'immovable', false);
+  const desc = tag.v.get('description');
+  k.description = getBool(tag, 'hide_description', false) ? null : desc ?? undefined;
+  const src = new Source(g, { send: () => {}, acceptsSuccess: () => false, acceptsFailure: () => false, informAdmins: () => false, isPlayer: false } as never, [e.x, e.y, e.z], [e.yaw, e.pitch], g.dim, 2, e.name(), e.display(), e);
+  const dt = k.description;
+  k.descriptionText = dt ? renderText(dt.t === 'string' ? dt.v : plain(dt), { source: src, tr: (key, ...a) => g.uiAssets.tr(key, ...a) }) : undefined;
 }
 const wrapYaw = (v: number) => { const r = v % 360; return r >= 180 ? r - 360 : r < -180 ? r + 360 : r; };
 const setFlag = (d: Record<string, any>, k: string, v: boolean) => { if (v) d[k] = true; else delete d[k]; };

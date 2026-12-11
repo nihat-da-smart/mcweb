@@ -121,7 +121,7 @@ configured feature, any of the game's structure templates (turned, mirrored, wit
 structure in the chunk of the position whatever the biome (a village, a desert pyramid, a mineshaft...) or the pieces a
 jigsaw pool grows from a named jigsaw, into the live world with its block entities, entities and the neighbours' shapes
 updated the way the game's update flags say. Item stacks
-take every component the port keeps, in `/give` and the rest, and the Giant can be summoned. The scoreboard keeps objectives, scores
+take every component the port keeps, in `/give` and the rest, and the Giant, the Mannequin, the display entities, interactions and markers can be summoned. The scoreboard keeps objectives, scores
 (a player's under its name, a mob's under a uuid it keeps in its save) and display slots with the world; the sidebar
 shows the objective set for it with its 15 highest scores, number formats and display names, and a mob that dies takes
 its scores with it. Text components (`/tellraw`, `/title`, display names) have colours, styles, translations, scores,
@@ -787,6 +787,20 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   (with its name) and all it held; creative breaks it at once, an arrow or a blast too, and fire burns it down. Nothing
   else harms it, no mob minds it, and middle click picks it. Small stands, poses, invisible ones and markers (no box,
   just a name floating in the air) come from `/summon`
+- display entities (`/summon block_display`, `item_display` and `text_display`): a block, an item in any display context
+  or a text (wrapped at its line width, aligned, with a background colour, opacity, shadow, see-through) drawn through its
+  transformation (translation, rotations as four numbers or an angle and axis, scale, or a matrix of sixteen numbers),
+  turned to its billboard (fixed, vertical, horizontal, center), at a brightness of its own if it has one, with a shadow
+  and a view range. A change to the transformation, shadow, opacity or background eases over its interpolation duration
+  from its start, and a move over its teleport duration. Displays can ride anything (`/ride`), and an item display's item
+  is its `contents` slot for `/item`
+- interactions (`/summon interaction`): an invisible box of a width and height that keeps the last player to hit it and
+  to use it (with the time), for `execute on attacker` and `on target`; the arm swings only if it responds. Markers keep
+  nothing but their data and tags
+- mannequins (`/summon mannequin`): a figure with a player's body in the first default skin (or a skin texture its
+  profile names), standing, crouching, swimming, gliding or sleeping as its data says, with the layers of its skin it
+  shows, the hand it favours, what it wears and holds, and a label under its name ("NPC", one of its own, or none). It
+  falls, is pushed and can be hurt like any living thing, unless it is immovable
 - invisible mobs (a potion of invisibility, a wandering trader at night) show only what they wear and hold, and their
   eyes: no body, no shadow, no name. A spectator sees them faintly. Mobs and stands wearing an elytra show its wings
 - signs and hanging signs: a sign put up opens for writing (four lines, as wide as the board allows, with the cursor,

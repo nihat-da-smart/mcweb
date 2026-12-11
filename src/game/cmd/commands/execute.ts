@@ -49,17 +49,22 @@ const mobOf = (e: Ent) => ('def' in e.ref ? (e.ref as import('../../mobs/entity'
 /** the entity behind one of the port's things (a mob, the player, a boat...), none when there is none */
 const one = (c: Cmd, o: unknown): Ent[] => { const e = c.g.cmdEntities.of(o); return e && e.alive ? [e] : []; };
 // Attackable.getLastAttacker (for 100 ticks), Targeting.getTarget
+/** an interaction's last hit or use: the player who did it, while that player is here (Level.getPlayerByUUID) */
+const actionPlayer = (c: Cmd, a: { player: string } | null): Ent[] => { const p = c.g.cmdEntities.player(); return a && a.player === p.uuid && p.alive ? [p] : []; };
 modifier('execute on attacker', (c) => related(c, (e) => {
   const m = mobOf(e);
   if (m) return one(c, m.lastHurtByMob);
+  if (e.type === 'interaction') return actionPlayer(c, (e.ref as import('../../displays').Display).attack);
   const sv = c.g.survival; return e.isPlayer && sv.lastHurtBy && c.g.gameTime - sv.lastHurtByStamp <= 100 ? one(c, sv.lastHurtBy) : [];
 }), true);
-modifier('execute on target', (c) => related(c, (e) => { const m = mobOf(e); return m ? one(c, m.target) : []; }), true);
+modifier('execute on target', (c) => related(c, (e) => { const m = mobOf(e); return m ? one(c, m.target) : e.type === 'interaction' ? actionPlayer(c, (e.ref as import('../../displays').Display).interaction) : []; }), true);
 // Entity.getVehicle, getPassengers and getControllingPassenger
 const riders = (c: Cmd, e: Ent): unknown[] => {
   const r = e.ref as { riders?: unknown[]; rider?: unknown }, p = c.g.player, out: unknown[] = [];
   if (Array.isArray(r.riders)) out.push(...r.riders); else if (r.rider) out.push(r.rider);
   if (p.vehicle === e.ref && !out.includes(p)) out.unshift(p);
+  // (display entities, interactions and markers riding it)
+  for (const d of c.g.displays.list) if (!d.removed && d.vehicle === e.ref) out.push(d);
   return out;
 };
 modifier('execute on vehicle', (c) => related(c, (e) => one(c, e.isPlayer ? c.g.player.vehicle : (e.ref as { vehicle?: unknown }).vehicle)), true);

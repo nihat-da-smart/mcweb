@@ -11,6 +11,7 @@ import { Horse } from '../../mobs/equine';
 import { Xoroshiro } from '../../../gen/random';
 import { md5 } from '../../../gen/num';
 import { wrapDegrees } from '../source';
+import { isDisplayType, type Display } from '../../displays';
 
 const short = (id: string) => id.replace(/^minecraft:/, '');
 const mobOf = (e: Ent) => ('def' in e.ref ? (e.ref as Mob) : null);
@@ -22,6 +23,7 @@ function vehicleOf(c: Cmd, e: Ent): Ent | null { return c.g.cmdEntities.of(e.isP
 function riders(c: Cmd, e: Ent): Ent[] {
   const r = e.ref as { riders?: unknown[]; rider?: unknown }, list: unknown[] = Array.isArray(r.riders) ? [...r.riders] : r.rider ? [r.rider] : [];
   if (c.g.player.vehicle === e.ref && !list.includes(c.g.player)) list.push(c.g.player);
+  for (const d of c.g.displays.list) if (!d.removed && d.vehicle === e.ref) list.push(d);
   const out: Ent[] = [];
   for (const o of list) { const v = c.g.cmdEntities.of(o); if (v) { out.push(v); out.push(...riders(c, v)); } }
   return out;
@@ -29,6 +31,8 @@ function riders(c: Cmd, e: Ent): Ent[] {
 /** Entity.startRiding with force: a boat, a minecart, or a mob (the player only on a mount it can steer) */
 function startRiding(c: Cmd, target: Ent, vehicle: Ent): boolean {
   const g = c.g, v = vehicle.ref, peer = target.isPlayer ? g.player : target.ref;
+  // a display, interaction or marker goes along on anything but a marker (Marker.canAddPassenger)
+  if (isDisplayType(target.type)) { if (vehicle.type === 'marker') return false; (target.ref as Display).vehicle = vehicle.ref; return true; }
   if (!target.isPlayer && !mobOf(target)) return false;
   if (g.boats.boats.list.includes(v as never)) return g.boats.boats.startRiding(v as never, peer as unknown as BoatPeer, true);
   if (g.carts.carts.list.includes(v as never)) {
@@ -45,6 +49,7 @@ function startRiding(c: Cmd, target: Ent, vehicle: Ent): boolean {
 /** Entity.stopRiding */
 function stopRiding(c: Cmd, target: Ent) {
   const g = c.g;
+  if (isDisplayType(target.type)) { (target.ref as Display).vehicle = null; return; }
   if (target.isPlayer) {
     const v = g.player.vehicle;
     if (g.boats.boats.list.includes(v as never)) g.boats.boats.stopRiding(v as never, g.player as unknown as BoatPeer);

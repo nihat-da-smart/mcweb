@@ -3,6 +3,7 @@
 import { teamName } from './text';
 import type { Game } from '../../engine/game';
 import type { Mob } from '../mobs/entity';
+import type { Display } from '../displays';
 
 export type Box = [number, number, number, number, number, number];
 /** an entity of the world as a command sees it */
@@ -131,6 +132,15 @@ export class Entities {
     kill: (m) => { if (m.alive) m.hurt('generic_kill', 3.4e38); },
     tp: (m, x, y, z, yaw, pitch) => { m.setPos(x, y, z); m.yRot = m.yRotO = m.yHeadRot = m.yHeadRotO = m.yBodyRot = yaw; m.xRot = m.xRotO = pitch; m.vx = m.vy = m.vz = 0; m.fallDistance = 0; },
   };
+  display(d: Display): Ent { return this.view(d, this.displayKind, 15); }
+  private displayKind: Kind<Display> = {
+    type: (o) => o.type, pos: (o) => [o.x, o.y, o.z], rot: (o) => [o.yRot, o.xRot], alive: (o) => !o.removed, half: (o) => o.half(),
+    // (displays and markers have no size; an interaction is its box)
+    eye: (o) => (o.type === 'interaction' ? o.ih * 0.85 : 0),
+    name: (o) => o.name ?? this.tr('entity.minecraft.' + o.type), id: (o) => o.id, kill: (o) => this.g.displays.remove(o),
+    // (a passenger is taken off its vehicle first)
+    tp: (o, x, y, z, yaw, pitch) => { o.vehicle = null; o.moveTo(x, y, z, yaw, pitch); },
+  };
   /** everything there is (Level.getAllEntities) */
   all(): Ent[] {
     const g = this.g, out: Ent[] = [], sv = g.survival;
@@ -179,6 +189,7 @@ export class Entities {
       type: () => 'painting', pos: (o) => [o.x + 0.5, o.y, o.z + 0.5], alive: (o) => !o.removed, half: () => [0.5, 1],
       name: () => this.tr('entity.minecraft.painting'), id: (o) => o.id, kill: (o) => { o.removed = true; }, tp: () => {},
     }, 13));
+    for (const d of g.displays?.list ?? []) if (!d.removed) out.push(this.display(d));
     // the knots that hold leads on fences (LeashFenceKnotEntity)
     for (const k of g.mobs?.knots ?? []) if (!k.removed) out.push(this.view(k, {
       type: () => 'leash_knot', pos: (o) => [o.px, o.py, o.pz], alive: (o) => !o.removed, half: () => [0.1875, 0.5], eye: () => 0.0625,

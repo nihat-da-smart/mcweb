@@ -34,6 +34,20 @@ export function humanoid(root: ModelPart, c: AnimCtx, ageScale = 1) {
   la.zRot -= Math.cos(c.age * 0.09) * 0.05 + 0.05; la.xRot -= Math.sin(c.age * 0.067) * 0.05;
 }
 
+/**
+ * PlayerModel.setupAnim for a mannequin (HumanoidModel): the walk, swing and idle bob, crouched when its pose says so, with
+ * the layers of its skin it shows (Avatar.isModelPartShown)
+ */
+export function mannequin(root: ModelPart, c: AnimCtx) {
+  humanoid(root, c);
+  const m = c.m as unknown as { poseName: string; parts: number };
+  const head = kid(root, 'head'), body = kid(root, 'body'), ra = kid(root, 'right_arm'), la = kid(root, 'left_arm'), rl = kid(root, 'right_leg'), ll = kid(root, 'left_leg');
+  if (!head || !body || !ra || !la || !rl || !ll) return;
+  if (m.poseName === 'crouching') { body.xRot = 0.5; ra.xRot += 0.4; la.xRot += 0.4; rl.z += 4; ll.z += 4; head.y += 4.2; body.y += 3.2; la.y += 3.2; ra.y += 3.2; }
+  const shown = (bit: number) => (m.parts & (1 << bit)) !== 0, set = (p: ModelPart, n: string, bit: number) => { const q = kid(p, n); if (q) q.visible = shown(bit); };
+  set(head, 'hat', 6); set(body, 'jacket', 1); set(la, 'left_sleeve', 2); set(ra, 'right_sleeve', 3); set(ll, 'left_pants', 4); set(rl, 'right_pants', 5);
+}
+
 /** WitchModel.setupAnim: the head, the legs at half a stride, the wobbling nose (pulled up to drink) */
 export function witch(root: ModelPart, c: AnimCtx) {
   const head = kid(root, 'head'), rl = kid(root, 'right_leg'), ll = kid(root, 'left_leg'), nose = head && kid(head, 'nose');

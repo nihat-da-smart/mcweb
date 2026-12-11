@@ -36,6 +36,7 @@ import { golems } from './golem';
 import { traders, DefendTraderGoal, traderLlamaTick } from './trader';
 import { silverfish, endermite, SilverfishHooks } from './silverfish';
 import { armorStand } from './armorstand';
+import { mannequin } from './mannequin';
 import { netherMobs, NetherHooks } from './nether';
 import { piglinMobs, type PiglinHooks } from './piglin';
 import { Pig, steerableMobs } from './steerable';
@@ -116,7 +117,7 @@ export interface SpeciesHooks {
 }
 export function species(h: SpeciesHooks): Record<string, MobDef> {
   const base = baseSpecies(h);
-  const all: Record<string, MobDef> = { ...base, ...villagers(), ...golems(), ...monsters(base), enderman: enderman(h.enderman), slime: slime(h.slime), bat: bat(), silverfish: silverfish(h.silverfish), endermite: endermite(), armor_stand: armorStand(), phantom: phantom(), ender_dragon: enderDragon(), shulker: shulker(h.shulker), witch: witch(), wither: wither(), ...aquatic(), dolphin: dolphin(), ...equines(), ...camels(), goat: goat(), armadillo: armadillo(), panda: panda(), axolotl: axolotl(), allay: allay(), creaking: creaking(), sniffer: sniffer(), breeze: breeze(h.breeze), warden: warden(h.warden), ...frogs(), ...felines(), rabbit: rabbit(), wolf: wolf(h.biomeHas), polar_bear: polarBear(), fox: fox(h.biomeHas), parrot: parrot() };
+  const all: Record<string, MobDef> = { ...base, ...villagers(), ...golems(), ...monsters(base), enderman: enderman(h.enderman), slime: slime(h.slime), bat: bat(), silverfish: silverfish(h.silverfish), endermite: endermite(), armor_stand: armorStand(), mannequin: mannequin(), phantom: phantom(), ender_dragon: enderDragon(), shulker: shulker(h.shulker), witch: witch(), wither: wither(), ...aquatic(), dolphin: dolphin(), ...equines(), ...camels(), goat: goat(), armadillo: armadillo(), panda: panda(), axolotl: axolotl(), allay: allay(), creaking: creaking(), sniffer: sniffer(), breeze: breeze(h.breeze), warden: warden(h.warden), ...frogs(), ...felines(), rabbit: rabbit(), wolf: wolf(h.biomeHas), polar_bear: polarBear(), fox: fox(h.biomeHas), parrot: parrot() };
   Object.assign(all, traders());
   Object.assign(all, netherMobs(base, all.slime, h.nether));
   Object.assign(all, piglinMobs(h.piglins));

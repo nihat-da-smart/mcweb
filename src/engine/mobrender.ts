@@ -105,6 +105,8 @@ export class MobRenderer {
     if (t === 'sheep') return baby ? ['sheep_baby#main', 'sheep/sheep_baby'] : ['sheep#main', 'sheep/sheep'];
     if (t === 'zombie') return baby ? ['zombie_baby#main', 'zombie/zombie_baby'] : ['zombie#main', 'zombie/zombie'];
     if (t === 'giant') return ['giant#main', 'zombie/zombie'];
+    // AvatarRenderer: the player's model (thin arms for a slim skin) in the mannequin's skin
+    if (t === 'mannequin') { const [skin, slim] = (m as unknown as { skin(): [string, boolean] }).skin(); return [slim ? 'player_slim#main' : 'player#main', skin]; }
     if (t === 'husk' || t === 'drowned') return baby ? [t + '_baby#main', `zombie/${t}_baby`] : [t + '#main', 'zombie/' + t];
     if (t === 'iron_golem') return ['iron_golem#main', 'iron_golem/iron_golem'];
     if (t === 'snow_golem') return ['snow_golem#main', 'snow_golem/snow_golem'];
@@ -373,6 +375,9 @@ export class MobRenderer {
     if (m.def.type === 'glow_squid') { const t = 1 - (m.data.dark ?? 0) / 10, g = Math.trunc(t < 0 ? 0 : t > 1 ? 15 : t * 15), l = light < 0 ? 240 : light; light = (l & 0xf0) | (g === 15 ? 15 : Math.max(g, l & 15)); }
     // PufferfishRenderer.setupRotations: it bobs up and down
     if (m.def.type === 'pufferfish') P.translate(0, Math.cos(age * 0.05) * 0.08, 0);
+    // AvatarRenderer.getRenderOffset: a crouching figure a little lower
+    const manPose = m.def.type === 'mannequin' ? (m as unknown as { poseName: string }).poseName : '';
+    if (manPose === 'crouching' && !gui) P.translate(0, -0.125 * 0.9375, 0);
     // EndermanRenderer.getRenderOffset: a screaming enderman trembles
     if (m.def.type === 'enderman' && (m as any).creepy) P.translate(gauss() * 0.02, 0, gauss() * 0.02);
     // LivingEntityRenderer.setupRotations: a mob frozen through shakes, and so does a zombie turning into something else and
@@ -384,8 +389,13 @@ export class MobRenderer {
     const bedFacing = !gui && m.data.bed ? (m.data.bedFacing as string | undefined) : undefined;
     if (bedFacing) { const st = BED_STEP[bedFacing] ?? [0, 0]; P.translate(-st[0] * 0.1, 0, -st[1] * 0.1); P.rotate(1, SLEEP_ROT[bedFacing] ?? br); P.rotate(2, 90); P.rotate(1, 270); }
     else if (squid) { P.translate(0, m.baby ? 0.25 : 0.5, 0); P.rotate(1, 180 - br); P.rotate(0, lerp(squid.xBodyRotO, squid.xBodyRot, partial)); P.rotate(1, lerp(squid.zBodyRotO, squid.zBodyRot, partial)); P.translate(0, m.baby ? -0.6 : -1.2, 0); }
+    // LivingEntityRenderer.setupRotations: a mannequin sleeping without a bed lies along its turn
+    else if (manPose === 'sleeping' && !gui) { P.rotate(1, br); P.rotate(2, 90); P.rotate(1, 270); }
     // ShulkerRenderer.setupRotations: turned with its body half way round
     else P.rotate(1, shulker ? -br : 180 - br);
+    // AvatarRenderer.setupRotations: swimming it lies face down, gliding it leans into the flight
+    if (manPose === 'swimming' && !gui) { P.rotate(0, -90); P.translate(0, -1, 0.3); }
+    if (manPose === 'fall_flying' && !gui) P.rotate(0, -90 - lerp(m.xRotO, m.xRot, partial));
     // ArmorStandRenderer.setupRotations: a stand that was hit wobbles for a quarter of a second
     if (m.def.type === 'armor_stand' && !gui) { const wig = m.world.gameTime() - (m as unknown as { lastHit: number }).lastHit + partial; if (wig < 5) P.rotate(1, Math.sin((wig / 1.5) * Math.PI) * 3); }
     // IronGolemRenderer.setupRotations: it sways from side to side as it walks
@@ -456,8 +466,9 @@ export class MobRenderer {
       const sc = (1 + g * 0.4) * wobble; P.scale(sc, (1 + g * 0.1) / wobble, sc);
       if (overlay === OV_NONE && Math.trunc(g0 * 10) % 2 !== 0) overlay = OV_WHITE + Math.trunc(Math.min(Math.max(g0, 0.5), 1) * 15);
     }
-    // GiantMobRenderer.scale: six times a zombie
+    // GiantMobRenderer.scale: six times a zombie; AvatarRenderer.scale: a figure at fifteen sixteenths
     if (m.def.type === 'giant') P.scale(6, 6, 6);
+    if (m.def.type === 'mannequin') P.scale(0.9375, 0.9375, 0.9375);
     // WitherBossRenderer.scale: twice the size, shrunk by up to a quarter while it swells
     if (m.def.type === 'wither') { const inv = (m.data.invul as number | undefined) ?? 0, sc = 2 - (inv > 0 ? ((inv - partial) / 220) * 0.5 : 0); P.scale(sc, sc, sc); }
     // PhantomRenderer.scale
@@ -634,24 +645,26 @@ export class MobRenderer {
         P.pop();
       }
     } else if (m.hand && m.def.humanoid && this.held && showsHand) {
-      const root = M.get(layer), arm = root.children.get('right_arm');
+      const leftMain = m.def.type === 'mannequin' && !!(m as unknown as { leftMain: boolean }).leftMain;
+      const root = M.get(layer), arm = root.children.get(leftMain ? 'left_arm' : 'right_arm');
       if (arm) {
         const thin = (m.def.family ?? m.def.type) === 'skeleton';
         P.push(); root.transform(P);
         if (thin) arm.x += 1;
         arm.transform(P);
         if (thin) arm.x -= 1;
-        P.rotate(0, -90); P.rotate(1, 180); P.translate(1 / 16, 2 / 16, -10 / 16);
+        P.rotate(0, -90); P.rotate(1, 180); P.translate((leftMain ? -1 : 1) / 16, 2 / 16, -10 / 16);
         // a crossbow being drawn shows its pull, a loaded one its bolt (an enchanted one its glint)
         const hst = (m.data.handStack as ItemStack | undefined) ?? (m.data.handEnch ? { id: m.hand, count: 1, ench: m.data.handEnch } : null);
-        this.held(P, m.hand, false, light, m.useTicks >= 0 ? this.usingVariant(m.hand, m.useTicks) : m.hand === 'crossbow' && m.data.charged ? -3 : -1, hst);
+        this.held(P, m.hand, leftMain, light, m.useTicks >= 0 ? this.usingVariant(m.hand, m.useTicks) : m.hand === 'crossbow' && m.data.charged ? -3 : -1, hst);
         P.pop();
       }
     }
     // ItemInHandLayer: the other hand (a piglin admiring its gold, the drowned's nautilus shell)
     if (typeof m.data.offhand === 'string' && m.def.humanoid && this.held) {
-      const root = M.get(layer), arm = root.children.get('left_arm');
-      if (arm) { P.push(); root.transform(P); arm.transform(P); P.rotate(0, -90); P.rotate(1, 180); P.translate(-1 / 16, 2 / 16, -10 / 16); this.held(P, m.data.offhand, true, light, -1); P.pop(); }
+      const leftOff = !(m.def.type === 'mannequin' && (m as unknown as { leftMain: boolean }).leftMain);
+      const root = M.get(layer), arm = root.children.get(leftOff ? 'left_arm' : 'right_arm');
+      if (arm) { P.push(); root.transform(P); arm.transform(P); P.rotate(0, -90); P.rotate(1, 180); P.translate((leftOff ? -1 : 1) / 16, 2 / 16, -10 / 16); this.held(P, m.data.offhand, leftOff, light, -1); P.pop(); }
     }
     // HumanoidArmorLayer: what a mob wears, each piece on the armour model of its slot (the young on theirs, with the young
     // textures); EquipmentLayerRenderer draws it without the red of a hurt mob

@@ -35,7 +35,7 @@ const DEG = Math.PI / 180;
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 
 interface GQuad { p: number[]; uv: number[]; n: number[]; rgb: number[]; }
-interface GPart { quads: GQuad[]; /** ItemDisplayContext.FIXED (an item frame), HEAD (worn) and ON_SHELF */ fixed?: DisplayTransform | null; head?: DisplayTransform | null; shelf?: DisplayTransform | null; fp: DisplayTransform | null; /** first person left hand, third person right and left hand */ fpl: DisplayTransform | null; tp: DisplayTransform | null; tpl: DisplayTransform | null; gnd: DisplayTransform | null; shift: number[] | null; /** entity texture and draw mode of a special model (the block atlas otherwise) */ tex?: string; mode?: number; }
+interface GPart { quads: GQuad[]; /** ItemDisplayContext.FIXED (an item frame), HEAD (worn), ON_SHELF and GUI */ fixed?: DisplayTransform | null; head?: DisplayTransform | null; shelf?: DisplayTransform | null; gui?: DisplayTransform | null; fp: DisplayTransform | null; /** first person left hand, third person right and left hand */ fpl: DisplayTransform | null; tp: DisplayTransform | null; tpl: DisplayTransform | null; gnd: DisplayTransform | null; shift: number[] | null; /** entity texture and draw mode of a special model (the block atlas otherwise) */ tex?: string; mode?: number; }
 const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 
 /** ModelPart.Cube: the six polygons of a box with the usual box unwrap, positions in model units (1/16 block) */
@@ -240,7 +240,7 @@ export class Hand {
       const gnd = model.gnd ?? (model.elements.length || (model.layers && model.layers.length) ? null : { r: [0, 0, 0], t: [0, 3, 0], s: [0.25, 0.25, 0.25] });
       // models drawn by special renderers (chests, banners, heads...): the block entity model with its own texture
       const sp = part.special && this.special ? this.special(id, tinted ? st : null) : null;
-      if (sp) { for (const grp of sp) g.push({ quads: grp.quads, fixed: model.fixed ?? null, head: model.head ?? null, shelf: model.shelf ?? null, fp, fpl, tp, tpl, gnd, shift: part.shift, tex: grp.tex, mode: grp.mode }); continue; }
+      if (sp) { for (const grp of sp) g.push({ quads: grp.quads, fixed: model.fixed ?? null, head: model.head ?? null, shelf: model.shelf ?? null, gui: model.gui ?? null, fp, fpl, tp, tpl, gnd, shift: part.shift, tex: grp.tex, mode: grp.mode }); continue; }
       if (!quads.length && model.particle) {
         // other special models (shields, tridents...): a plain cube of the particle texture stands in for them
         const ti = this.models.tex(model.particle);
@@ -253,7 +253,7 @@ export class Hand {
           for (const [P, n] of F) quads.push({ p: P.flat(), uv, n, rgb: [1, 1, 1] });
         }
       }
-      g.push({ quads, fixed: model.fixed ?? null, head: model.head ?? null, shelf: model.shelf ?? null, fp, fpl, tp, tpl, gnd, shift: part.shift });
+      g.push({ quads, fixed: model.fixed ?? null, head: model.head ?? null, shelf: model.shelf ?? null, gui: model.gui ?? null, fp, fpl, tp, tpl, gnd, shift: part.shift });
     }
     this.geo.set(key, g); return g;
   }
@@ -376,6 +376,22 @@ export class Hand {
     const lw = lightWord(light), foil = this.foil(id, st);
     for (const part of this.parts(id, variant, -1, st)) {
       P.push(); this.applyDisplay((head ? part.head : part.fixed) ?? null, false, P); P.translate(-0.5, -0.5, -0.5); if (part.shift) P.translate(part.shift[0], part.shift[1], part.shift[2]);
+      if (!part.tex) this.emit(out, part.quads, IDENTITY, lw); else if (entityOut) this.emit(entityOut.get(part.tex, part.mode ?? 0), part.quads, IDENTITY, lw);
+      if (foil && (!part.tex || entityOut)) this.glint(entityOut, part.quads, !!part.tex, IDENTITY, lw);
+      P.pop();
+    }
+    this.pose = keep;
+  }
+  /**
+   * An item drawn into a pose in an ItemDisplayContext (an item display): 0 none, 1 and 2 third person left and right hand,
+   * 3 and 4 first person, 5 head, 6 gui, 7 ground, 8 fixed, 9 on a shelf. The flat contexts take the item's flat model.
+   */
+  emitContext(P: Pose, out: DynBatch, entityOut: EntityBatches | null, id: string, ctx: number, light: number, st: TintStack | null = null) {
+    const keep = this.pose; this.pose = P;
+    const lw = lightWord(light), foil = this.foil(id, st), left = ctx === 1 || ctx === 3;
+    for (const part of this.parts(id, ctx === 6 || ctx === 7 || ctx === 8 ? -2 : -1, -1, st)) {
+      const tf = [null, part.tpl, part.tp, part.fpl, part.fp, part.head, part.gui, part.gnd, part.fixed, part.shelf][ctx] ?? null;
+      P.push(); this.applyDisplay(tf, left, P); P.translate(-0.5, -0.5, -0.5); if (part.shift) P.translate(part.shift[0], part.shift[1], part.shift[2]);
       if (!part.tex) this.emit(out, part.quads, IDENTITY, lw); else if (entityOut) this.emit(entityOut.get(part.tex, part.mode ?? 0), part.quads, IDENTITY, lw);
       if (foil && (!part.tex || entityOut)) this.glint(entityOut, part.quads, !!part.tex, IDENTITY, lw);
       P.pop();

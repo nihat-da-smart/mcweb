@@ -19,10 +19,12 @@ export class WorldText {
   fit(s: string, max: number): string { let w = 0, out = ''; for (const ch of s) { w += this.width(ch); if (w > max) break; out += ch; } return out; }
   /**
    * The text from x, y (the top of the line): argb as the game passes it, made opaque when it has no alpha (Font.adjustColor);
-   * `outline` (also argb) goes around the text a unit out in the eight directions first.
+   * `outline` (also argb) goes around the text a unit out in the eight directions first. With `dropShadow` a copy a unit down
+   * and to the right in a quarter of the colour goes behind it, and the text itself a little in front (PlainTextRenderable).
    */
-  draw(out: EntityBatches, P: Pose, s: string, x: number, y: number, argb: number, lw: number, outline = 0, mode = SHADOW) {
+  draw(out: EntityBatches, P: Pose, s: string, x: number, y: number, argb: number, lw: number, outline = 0, mode = SHADOW, dropShadow = false) {
     if (outline) for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) if (ox || oy) this.run(out, P, s, x + ox, y + oy, outline, lw, mode);
+    if (dropShadow) { this.run(out, P, s, x + 1, y + 1, argb, lw, mode, 0, 0.25); this.run(out, P, s, x, y, argb, lw, mode, 0.03); return; }
     this.run(out, P, s, x, y, argb, lw, mode);
   }
   /**
@@ -38,11 +40,12 @@ export class WorldText {
     this.run(out, P, name, x, 0, 0x7fffffff, lw, discrete ? NAME : SEE_THROUGH);
     if (!discrete) this.run(out, P, name, x, 0, 0xffffffff, lightWord((light & 0xf0) | Math.max(light & 15, 2)), NAME);
   }
-  private run(out: EntityBatches, P: Pose, s: string, x: number, y: number, argb: number, lw: number, mode = SHADOW) {
+  private run(out: EntityBatches, P: Pose, s: string, x: number, y: number, argb: number, lw: number, mode = SHADOW, z = 0, shade = 1) {
     const a = this.a, m = P.m;
     if (((argb >>> 24) & 0xfc) === 0) argb = (argb | 0xff000000) >>> 0;
-    // the vertex colour: alpha, blue, green, red from the top byte down
-    const word = (c: number) => ((((argb >>> 24) & 255) << 24) | ((c & 255) << 16) | (c & 0xff00) | ((c >>> 16) & 255)) >>> 0;
+    // the vertex colour: alpha, blue, green, red from the top byte down (ARGB.scaleRGB for a shadow)
+    const sc = (v: number) => (shade === 1 ? v & 255 : Math.min(255, Math.trunc((v & 255) * shade)));
+    const word = (c: number) => ((((argb >>> 24) & 255) << 24) | (sc(c) << 16) | (sc(c >>> 8) << 8) | sc(c >>> 16)) >>> 0;
     let col = word(argb);
     // (a colour code of the text gives its colour, with the alpha asked for; the other codes and marks draw nothing)
     for (let i = 0; i < s.length; i++) {
@@ -61,7 +64,7 @@ export class WorldText {
       const sw = Math.min(g[3], Math.ceil((g[5] - 0.5) / g[7])), W = sheet.width, H = sheet.height;
       const x0 = x, x1 = x + sw * g[7], y0 = y + 7 - g[6], y1 = y0 + g[4] * g[7], u0 = g[1] / W, u1 = (g[1] + sw) / W, v0 = g[2] / H, v1 = (g[2] + g[4]) / H;
       const b = out.get(fontSheet(g[0]), mode), q = [[x0, y0, u0, v0], [x0, y1, u0, v1], [x1, y1, u1, v1], [x1, y0, u1, v0]];
-      for (const k of QUAD) { const [px, py, u, v] = q[k]; b.vert(m[0] * px + m[4] * py + m[12], m[1] * px + m[5] * py + m[13], m[2] * px + m[6] * py + m[14], u, v, col, lw); }
+      for (const k of QUAD) { const [px, py, u, v] = q[k]; b.vert(m[0] * px + m[4] * py + m[8] * z + m[12], m[1] * px + m[5] * py + m[9] * z + m[13], m[2] * px + m[6] * py + m[10] * z + m[14], u, v, col, lw); }
       x += g[5];
     }
   }

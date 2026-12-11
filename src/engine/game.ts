@@ -6,8 +6,9 @@ import { CommandBlockEditScreen } from '../ui/commandblock';
 import { Scoreboard } from '../game/scoreboard';
 import { Entities as CmdEntities } from '../game/cmd/ents';
 import { CommandStorage } from '../game/cmd/storage';
-import { entityData } from '../game/cmd/entitydata';
-import { compareNbt, type Compound } from '../game/cmd/tag';
+import { entityData, loadEntityData, uuidOfTag } from '../game/cmd/entitydata';
+import { compareNbt, toJson, fromJson, type Compound } from '../game/cmd/tag';
+import { Displays, type Display } from '../game/displays';
 import { SpectatorGui } from '../ui/spectator';
 import { potionColor, potionEffects, POTIONS } from '../game/effects';
 import { Blocks } from '../shared/blocks';
@@ -286,7 +287,7 @@ export class Game {
   mobHitPart: DragonPart | null = null; crystalHit: Crystal | null = null;
   /** where on the mob under the crosshair the look meets it: its height (an armour stand gives what is there) */
   mobHitY = 0;
-  hit: Hit | null = null; mobHit: Mob | null = null; cartHit: Cart | null = null; knotHit: Knot | null = null; ballHit: import('../game/projectiles').Fireball | null = null; bulletHit: import('../game/projectiles').Bullet | null = null; frameHit: ItemFrame | null = null; itemFrames!: ItemFrames; paintingHit: Painting | null = null; paintings!: Paintings; carts!: CartGame; boatHit: Boat | null = null; boats!: BoatGame; fishing!: Fishing; maps!: Maps; mounts!: Mounts; weather!: Weather; survival!: Survival;
+  hit: Hit | null = null; mobHit: Mob | null = null; cartHit: Cart | null = null; knotHit: Knot | null = null; ballHit: import('../game/projectiles').Fireball | null = null; bulletHit: import('../game/projectiles').Bullet | null = null; frameHit: ItemFrame | null = null; itemFrames!: ItemFrames; displays!: Displays; interactionHit: Display | null = null; paintingHit: Painting | null = null; paintings!: Paintings; carts!: CartGame; boatHit: Boat | null = null; boats!: BoatGame; fishing!: Fishing; maps!: Maps; mounts!: Mounts; weather!: Weather; survival!: Survival;
   /** Biome.getPrecipitationAt: 0 none, 1 rain, 2 snow */
   precipitationAt: (x: number, y: number, z: number) => number = () => P_NONE;
   /** the stack on the cursor of the creative inventory: it stays there when the screen closes, as in the game */
@@ -530,7 +531,7 @@ export class Game {
     while (world.ready < nW) await new Promise((r) => setTimeout(r, 30));
     this.store = store; this.world = world;
     this.player = new Player(world, this.blocks, this.info, this.worldgen.blockTags);
-    this.mobs = new Mobs(this); this.sounds.hostile = new Set(Object.values(this.mobs.defs).filter((d) => d.monster).map((d) => d.type)); this.raids = new Raids(this); this.mobCracks.clear(); this.elderGhosts.length = 0; this.projectiles = new Projectiles(this); this.itemFrames = new ItemFrames(this); this.paintings = new Paintings(this);
+    this.mobs = new Mobs(this); this.sounds.hostile = new Set(Object.values(this.mobs.defs).filter((d) => d.monster).map((d) => d.type)); this.raids = new Raids(this); this.mobCracks.clear(); this.elderGhosts.length = 0; this.projectiles = new Projectiles(this); this.itemFrames = new ItemFrames(this); this.paintings = new Paintings(this); this.displays = new Displays(this);
     this.signs ??= new Signs(this);
     // Level.getEntityCollisions: the shulkers and the boats are solid to whatever moves (Shulker and AbstractBoat.canBeCollidedWith);
     // a happy ghast to some (HappyGhast.canBeCollidedWith: a player above it, everything while it keeps still)
@@ -621,7 +622,7 @@ export class Game {
       if (saved.survival) this.survival.load(saved.survival); else { this.survival.inv.load(saved.hotbar); this.slot = saved.slot ?? 0; this.survival.setMode(this.survival.mode); }
       // what lives in the dimension: its mobs, arrows and tnt, dropped items and orbs (older saves kept the overworld's with the player)
       const here = dimSaved ?? (dim === (saved.dim ?? OVERWORLD) ? { mobs: saved.mobs, projectiles: saved.projectiles, items: saved.survival?.items, orbs: saved.survival?.orbs } : {});
-      this.raids.load(here.raids); this.mobs.load(here.mobs); this.boats.load(here.boats); this.projectiles.load(here.projectiles); this.itemFrames.load(here.frames); this.paintings.load(here.paintings); this.trials.load(here.ominousItems);
+      this.raids.load(here.raids); this.mobs.load(here.mobs); this.boats.load(here.boats); this.projectiles.load(here.projectiles); this.itemFrames.load(here.frames); this.paintings.load(here.paintings); this.displays.load(here.displays, (d, nbt) => { const t = fromJson(nbt); if (t?.t !== 'compound') return; const u = uuidOfTag(t.v.get('UUID')); if (u) d.data.uuid = u; loadEntityData(this, this.cmdEntities.display(d), t); }); this.trials.load(here.ominousItems);
       this.survival.entities.load(here.items); this.survival.orbs.load(here.orbs);
       // (saves from before the crystals were entities hold their spawn data)
       this.portals.load(here.portals); this.endFight.load(here.fight, Array.isArray(here.crystals) ? here.crystals : []);
@@ -681,7 +682,7 @@ export class Game {
     if (!this.save_ || !this.spawned || !this.world || this.world.disposed) return;
     const p = this.player;
     // the things of the dimension under its own key; the player's own state with the dimension they are in
-    void this.store.setMeta('dim:' + this.dim, { raids: this.raids.save(), mobs: this.mobs.save(), boats: this.boats.save(), projectiles: this.projectiles.save(), items: this.survival.entities.save(), orbs: this.survival.orbs.save(), portals: this.portals.save(), fight: this.endFight.save(), frames: this.itemFrames.save(), paintings: this.paintings.save(), ominousItems: this.trials.save() });
+    void this.store.setMeta('dim:' + this.dim, { raids: this.raids.save(), mobs: this.mobs.save(), boats: this.boats.save(), projectiles: this.projectiles.save(), items: this.survival.entities.save(), orbs: this.survival.orbs.save(), portals: this.portals.save(), fight: this.endFight.save(), frames: this.itemFrames.save(), paintings: this.paintings.save(), displays: this.displays.save((d) => toJson(entityData(this, this.cmdEntities.display(d)))), ominousItems: this.trials.save() });
     if (this.maps?.needsSave()) void this.store.setMeta('maps', this.maps.save());
     void this.store.setMeta('advancements', this.advancements.save());
     void this.store.setMeta('scoreboard', this.scoreboard.save());
@@ -1746,6 +1747,12 @@ export class Game {
       this.swingAttack();
       return false;
     }
+    if (this.interactionHit) {
+      // Player.attack on an interaction: it keeps who hit it (Interaction.skipAttackInteraction) and takes no harm
+      this.displays.attack(this.interactionHit); sv.resetAttackStrength();
+      this.swingAttack();
+      return false;
+    }
     if (this.bulletHit) {
       // Player.attack on a shulker's bullet: any blow destroys it (ShulkerBullet.hurtServer)
       this.projectiles.hurtBullet(this.bulletHit); sv.resetAttackStrength();
@@ -2007,6 +2014,10 @@ export class Game {
     } else if (this.frameHit) {
       // ItemFrame.interact: the hand's item goes in, or the item turns
       if (this.itemFrames.interact(this.frameHit)) { swing(); return true; }
+    } else if (this.interactionHit) {
+      // Interaction.interact: it keeps who used it; the arm swings only if it responds, and nothing else is used
+      if (this.displays.interact(this.interactionHit)) swing();
+      return true;
     } else if (this.knotHit) {
       // LeashFenceKnotEntity.interact
       if (hand === 0 && this.mobs.knotInteract(this.knotHit)) { swing(); return true; }
@@ -2188,9 +2199,15 @@ export class Game {
       if (ph && ph.dist < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity) && (!this.mobHit || ph.dist < (mh?.dist ?? Infinity)) && (!this.cartHit || ph.dist < (ch?.dist ?? Infinity)) && (!this.boatHit || ph.dist < (oh?.dist ?? Infinity)) && (!this.knotHit || ph.dist < (kh?.dist ?? Infinity)) && (!this.ballHit || ph.dist < (bh?.dist ?? Infinity)) && (!this.bulletHit || ph.dist < (uh?.dist ?? Infinity)) && (!this.crystalHit || ph.dist < (xh?.dist ?? Infinity)) && (!this.frameHit || ph.dist < (fh?.dist ?? Infinity))) {
         this.paintingHit = ph.painting; this.frameHit = null; this.bulletHit = null; this.ballHit = null; this.mobHit = null; this.cartHit = null; this.boatHit = null; this.knotHit = null; this.crystalHit = null; this.hit = null;
       }
+      // an interaction (Interaction.isPickable)
+      this.interactionHit = null;
+      const ih = this.survival.spectator ? null : this.displays.pick(p.x, ey, p.z, e[0], e[1], e[2], this.survival.creative ? 5 : 3);
+      if (ih && ih[1] < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity) && (!this.mobHit || ih[1] < (mh?.dist ?? Infinity)) && (!this.cartHit || ih[1] < (ch?.dist ?? Infinity)) && (!this.boatHit || ih[1] < (oh?.dist ?? Infinity)) && (!this.knotHit || ih[1] < (kh?.dist ?? Infinity)) && (!this.ballHit || ih[1] < (bh?.dist ?? Infinity)) && (!this.bulletHit || ih[1] < (uh?.dist ?? Infinity)) && (!this.crystalHit || ih[1] < (xh?.dist ?? Infinity)) && (!this.frameHit || ih[1] < (fh?.dist ?? Infinity)) && (!this.paintingHit || ih[1] < (ph?.dist ?? Infinity))) {
+        this.interactionHit = ih[0]; this.paintingHit = null; this.frameHit = null; this.bulletHit = null; this.ballHit = null; this.mobHit = null; this.cartHit = null; this.boatHit = null; this.knotHit = null; this.crystalHit = null; this.hit = null;
+      }
       this.handleKeybinds();
       if (this.missTime > 0) this.missTime--;
-    } else { this.hit = null; this.mobHit = null; this.cartHit = null; this.boatHit = null; this.knotHit = null; this.ballHit = null; this.bulletHit = null; this.frameHit = null; this.paintingHit = null; this.crystalHit = null; this.missTime = 10000; this.survival.stopDestroy(); }
+    } else { this.hit = null; this.mobHit = null; this.cartHit = null; this.boatHit = null; this.knotHit = null; this.ballHit = null; this.bulletHit = null; this.frameHit = null; this.paintingHit = null; this.crystalHit = null; this.interactionHit = null; this.missTime = 10000; this.survival.stopDestroy(); }
     // ServerLevel.tick: the weather, scheduled ticks, then the chunks (lightning, ice and snow, random block ticks), then block events (pistons)
     this.weather.tick();
     // ChestBlock.tick: the openers of an open chest are counted again
@@ -2214,7 +2231,7 @@ export class Game {
     this.raids.tick();
     for (let i = this.elderGhosts.length - 1; i >= 0; i--) if (++this.elderGhosts[i] >= 30) this.elderGhosts.splice(i, 1);
     this.mobs.tick();
-    this.itemFrames.tick(); this.paintings.tick();
+    this.itemFrames.tick(); this.paintings.tick(); this.displays.tick();
     this.mounts.tick();
     this.checkMenu();
     this.checkTrading();
@@ -2449,7 +2466,9 @@ export class Game {
         // MobRenderer.shouldShowName: a named mob shows its name while the crosshair is on it, within 64 blocks (not while it is
         // invisible, unless to a spectator: LivingEntityRenderer); ArmorStandRenderer: a stand only when its name is set visible
         // (LivingEntityRenderer.shouldShowName: the name tag visibility of its team, against the player's team; the name with the team's colours)
-        const name = m.data.customName !== undefined ? this.cmdEntities.mob(m).display() : undefined;
+        // (a mannequin shows its name when it is set visible, named or not; AvatarRenderer.shouldShowName)
+        const man = m.def.type === 'mannequin' ? (m as unknown as { description: unknown; descriptionText?: string }) : null;
+        const name = m.data.customName !== undefined || (man && m.data.nameVisible) ? this.cmdEntities.mob(m).display() : undefined;
         const team = this.mobs.teamOf(m), mine = team ? this.mobs.teamOf(this.mobs.player) : undefined, seen = !this.mobs.invisibleToPlayer(m);
         const tagged = !team || team.nametagVisibility === 'always' ? seen : team.nametagVisibility === 'never' ? false : team.nametagVisibility === 'hideForOtherTeams' ? (!mine ? seen : team === mine && (team.seeFriendlyInvisibles || seen)) : (!mine ? seen : team !== mine && seen);
         const shows = m.def.type === 'armor_stand' ? !!m.data.nameVisible && tagged : (m === this.mobHit || !!m.data.nameVisible) && tagged;
@@ -2457,6 +2476,8 @@ export class Game {
           const nx = m.ox + (m.x - m.ox) * pt - frame.x, ny = m.oy + (m.y - m.oy) * pt + m.height + 0.5 - frame.y, nz = m.oz + (m.z - m.oz) * pt - frame.z;
           if (nx * nx + (ny - m.height - 0.5) ** 2 + nz * nz <= 4096) {
             const P = this.namePose; P.reset(); P.translate(nx, ny, nz); P.rotate(1, 180 - frame.yaw); P.rotate(0, -frame.pitch); P.scale(0.025, -0.025, 0.025);
+            // AvatarRenderer.submitNameDisplay: a mannequin's label (belowNameDisplay) where the name would be, the name above it
+            if (man && man.description !== null) { this.signs.text.nameTag(this.special.batches, P, man.descriptionText ?? this.uiAssets.tr('entity.minecraft.mannequin.label'), ml < 0 ? 0xf0 : ml); P.translate(0, -9 * 1.15, 0); }
             this.signs.text.nameTag(this.special.batches, P, name, ml < 0 ? 0xf0 : ml);
           }
         }
@@ -2575,6 +2596,7 @@ export class Game {
       this.archaeology.drawBuried(frame.x, frame.y, frame.z);
       this.shelves.draw(frame.x, frame.y, frame.z);
       this.paintings.draw(frame.x, frame.y, frame.z);
+      this.displays.draw(frame.x, frame.y, frame.z, pt, frame.yaw, frame.pitch);
       // shulker bullets
       if (hasModels) for (const u of this.projectiles.bullets) if (!u.dead) this.mobRenderer.drawBullet(u, this.special.batches, frame.x, frame.y, frame.z, pt, w.getLight(Math.floor(u.x), Math.floor(u.y), Math.floor(u.z)));
       // eyes of ender (ThrownItemRenderer at full brightness; not in the first two ticks while close to the camera)

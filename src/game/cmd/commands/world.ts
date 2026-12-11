@@ -1,7 +1,8 @@
 // The commands that change the world: /setblock, /fill, /summon and /locate, as the game's command classes run them.
 import { readCompound, compound } from '../tag';
 import { stackOf } from '../itemnbt';
-import { loadEntityData } from '../entitydata';
+import { loadEntityData, loadMannequin } from '../entitydata';
+import type { Mannequin } from '../../mobs/mannequin';
 import { command, type Cmd } from '../engine';
 import { blockPosOf, posOf, type Coords } from '../selector';
 import type { Vec3 } from '../source';
@@ -9,6 +10,7 @@ import type { BlockArg } from '../../brigadier';
 import { F } from '../../../shared/stateinfo';
 import { boatKind } from '../../boats';
 import { CART_TYPES, type Cart, type CartType } from '../../carts';
+import { isDisplayType } from '../../displays';
 import { tagsOf } from '../ents';
 import { renderText } from '../text';
 
@@ -128,6 +130,12 @@ function summon(c: Cmd, pos: Vec3, nbt: Record<string, unknown> | null): number 
     return done(v.display());
   }
   if (type === 'tnt') { g.projectiles.prime(x - 0.5, y, z - 0.5, 'player', typeof nbt?.fuse === 'number' ? nbt.fuse : 80); return done(name()); }
+  if (isDisplayType(type)) {
+    // (EntityType.loadEntityRecursive: the data first, then moved to the position)
+    const d = g.displays.add(type, x, y, z), v = g.cmdEntities.display(d);
+    if (nbt) { const tag = readCompound(c.raw('nbt'), 0).tag; loadEntityData(g, v, tag); d.moveTo(x, y, z, d.yRot, d.xRot); d.cxo = d.cx = x; d.cyo = d.cy = y; d.czo = d.cz = z; d.steps = 0; }
+    return done(v.display());
+  }
   if ((CART_TYPES as string[]).includes(type)) {
     const cart = g.carts.carts.add(type as CartType, x, y, z);
     if (nbt) cartNbt(c, cart, nbt);
@@ -140,6 +148,8 @@ function summon(c: Cmd, pos: Vec3, nbt: Record<string, unknown> | null): number 
   const m = g.mobs.spawn(type, x, y, z, false, 0, undefined, 'command', nbt ?? undefined, !nbt);
   if (!m) throw c.fail('commands.summon.failed');
   if (nbt) entityTags(m, nbt);
+  // (a mannequin's own data: its profile, pose, layers, hand and label)
+  if (nbt && type === 'mannequin') loadMannequin(g, g.cmdEntities.mob(m), m as unknown as Mannequin, readCompound(c.raw('nbt'), 0).tag);
   return done(c.g.cmdEntities.mob(m).display());
 }
 /** Entity.load: the tags of the data */

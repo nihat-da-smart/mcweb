@@ -100,6 +100,8 @@ export function entitySlot(g: Game, e: Ent, id: number): SlotAccess | null {
   }
   if (e.type === 'item' && id === 0) return { get: () => ref.stack, set: (s) => { if (s && s.count > 0) ref.stack = s; else ref.dead = true; return true; } };
   if ((e.type === 'item_frame' || e.type === 'glow_item_frame') && id === 0) return { get: () => ref.item ?? null, set: (s) => { ref.item = s; return true; } };
+  // ItemDisplay.getSlot: its item (the client draws it anew)
+  if (e.type === 'item_display' && id === 0) return { get: () => ref.item ?? null, set: (s) => { ref.item = s && s.count > 0 ? s : null; ref.dirty |= 1; return true; } };
   if (Array.isArray(ref.items) && id >= 0 && id < ref.items.length) return arraySlot(ref.items, id);
   return null;
 }
