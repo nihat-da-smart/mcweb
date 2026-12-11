@@ -438,6 +438,7 @@ export class Game {
       this.effects = new Effects(this.blocks, this.info, this.models, tints, world, (x, y, z) => world.biomeQuart(x >> 2, y >> 2, z >> 2));
       this.effects.particleDefs = this.particleDefs;
       this.effects.onDrip = (x, y, z) => this.sounds.play('block.beehive.drip', 0.3 + Math.random() * 0.7, 1, [x, y, z]);
+      this.effects.onDripstoneDrip = (x, y, z, lava) => this.sounds.play(lava ? 'block.pointed_dripstone.drip_lava' : 'block.pointed_dripstone.drip_water', 0.3 + Math.random() * 0.7, 1, [x, y, z]);
       this.hand.reset(); this.missTime = 0; this.rightClickDelay = 0; this.destroyDelay = 0; this.options.keys.releaseAll(); this.options.keys.resetToggleKeys();
       this.options.cameraType = 0; this.chatHud.clear(false); this.cursor.stack = null;
     }
@@ -896,6 +897,9 @@ export class Game {
       if (type === 2001) { this.playBlockSound(data, 2, x, y, z); this.effects.destroyBlock(x, y, z, data); }
       else if (type === 1501) this.sounds.play('block.lava.extinguish', 0.5, 2.6 + (Math.random() - Math.random()) * 0.8, [x + 0.5, y + 0.5, z + 0.5]);
       else if (type === 1502) this.sounds.play('block.redstone_torch.burnout', 0.5, 2.6 + (Math.random() - Math.random()) * 0.8, [x + 0.5, y + 0.5, z + 0.5]);
+      // level events 1046 and 1047: a drop of lava or water from pointed dripstone fell into a cauldron; 1504: a drop under the tip
+      else if (type === 1046 || type === 1047) this.sounds.play(type === 1046 ? 'block.pointed_dripstone.drip_lava_into_cauldron' : 'block.pointed_dripstone.drip_water_into_cauldron', 2, Math.random() * 0.1 + 0.9, [x + 0.5, y + 0.5, z + 0.5]);
+      else if (type === 1504) this.dripstoneDrip(x, y, z);
       // level event 3009 (SnifferEggBlock.onPlace on moss): three to six specks off every face (ParticleUtils.spawnParticlesOnBlockFaces)
       else if (type === 3009) {
         const R = () => Math.random() - 0.5;
@@ -2267,6 +2271,17 @@ export class Game {
     const at = (t: number) => [ox + xa * t, oy + ya * (t * t + t) * 0.5 + 0.25, oz + za * t];
     for (let i = 0; i < 16; i++) pts.push(...at(i / 16), ...at((i + 1) / 16));
     return { rgba: [0, 0, 0, 1], pts };
+  }
+  /**
+   * PointedDripstoneBlock.spawnDripParticle: a drop under the tip of a stalactite, of what is over the block it hangs from
+   * (the dimension's own drop where nothing is)
+   */
+  dripstoneDrip(x: number, y: number, z: number, s = this.world.getState(x, y, z), fa = this.sim.speleothems.fluidAbove(s, x, y, z)) {
+    if (!fa) return;
+    const info = this.info, o = info.flags[s] & F.OFFSET ? info.offset(this.blocks.name(s), x, z) : [0, 0, 0];
+    let kind = fa.fluid === 2 ? 'dripping_dripstone_lava' : fa.fluid === 1 ? 'dripping_dripstone_water' : '';
+    if (!kind) { const v = this.env.point('visual/default_dripstone_particle', this.world.biomeQuart(x >> 2, fa.y >> 2, z >> 2)); kind = String(v?.type ?? v ?? 'dripping_dripstone_water').replace('minecraft:', ''); }
+    this.effects.spawn(kind, x + 0.5 + o[0], y + 0.3125 - 0.0625, z + 0.5 + o[2]);
   }
   teleport(x: number, y: number, z: number, yaw: number, pitch: number) {
     // (a player in a boat gets out first)

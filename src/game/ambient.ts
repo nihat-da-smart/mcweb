@@ -4,7 +4,7 @@ import type { Game } from '../engine/game';
 import { F } from '../shared/stateinfo';
 
 const NONE = 0, TORCH = 1, WALL_TORCH = 2, REDSTONE_TORCH = 3, REDSTONE_WALL_TORCH = 4, FURNACE = 5, SMOKER = 6, BLAST_FURNACE = 7, FIRE = 8, CAMPFIRE = 9, LAVA = 10, LEAVES = 11, ROD = 12, PORTAL = 13, BREWING = 14,
-  END_PORTAL = 15, END_GATEWAY = 16, END_ROD = 17, ANCHOR = 18, HIVE = 19, CANDLE = 20, HEART = 21, EYEBLOSSOM = 22, SCULK = 23;
+  END_PORTAL = 15, END_GATEWAY = 16, END_ROD = 17, ANCHOR = 18, HIVE = 19, CANDLE = 20, HEART = 21, EYEBLOSSOM = 22, SCULK = 23, DRIPSTONE = 24;
 /** CandleBlock.PARTICLE_OFFSETS (by the number of candles) and CandleCakeBlock's: where the wicks burn, in sixteenths */
 const WICKS: number[][][] = [[], [[8, 8, 8]], [[6, 7, 8], [10, 8, 7]], [[8, 5, 10], [6, 7, 8], [9, 8, 7]], [[7, 5, 9], [10, 7, 9], [6, 7, 6], [9, 8, 6]]];
 /** AbstractCandleBlock.getParticleOffsets: the wicks of a candle block or a candle cake, as fractions of the block */
@@ -45,6 +45,8 @@ export class Ambient {
       else if (info.isA(name, 'CreakingHeartBlock') && b.get(s, 'creaking_heart_state') !== 'uprooted') kinds[s] = HEART;
       else if (name === 'open_eyeblossom') kinds[s] = EYEBLOSSOM;
       else if (info.isA(name, 'SculkSensorBlock') || name === 'sculk_shrieker' || name === 'sculk_catalyst') kinds[s] = SCULK;
+      // SpeleothemBlock.isFreeHangingStalactite (only pointed dripstone drips)
+      else if (name === 'pointed_dripstone' && b.get(s, 'vertical_direction') === 'down' && b.get(s, 'thickness') === 'tip' && b.get(s, 'waterlogged') === 'false') kinds[s] = DRIPSTONE;
       // TorchBlock.flameParticle
       if (kinds[s] === TORCH || kinds[s] === WALL_TORCH) this.flame[name] = name.startsWith('soul') ? 'soul_fire_flame' : name.startsWith('copper') ? 'copper_fire_flame' : 'flame';
     }
@@ -101,6 +103,14 @@ export class Ambient {
         break;
       // BeehiveBlock.animateTick: a full hive drips honey
       case HIVE: g.beehives.animate(x, y, z, s); break;
+      // PointedDripstoneBlock.animateTick: a free hanging stalactite drips now and then, more often with water or lava over
+      // the block it hangs from (and then a cauldron under it may fill)
+      case DRIPSTONE: {
+        const v = Math.fround(R()); if (v > 0.12) break;
+        const fa = g.sim.speleothems.fluidAbove(s, x, y, z);
+        if (fa && (v < 0.02 || fa.fluid === 1 || fa.fluid === 2)) g.dripstoneDrip(x, y, z, s, fa);
+        break;
+      }
       case ANCHOR: {
         // RespawnAnchorBlock.animateTick: now and then its hum, and a rising speck of the portal's purple over it
         if (Math.floor(R() * 100) === 0) g.sounds.play('block.respawn_anchor.ambient', 1, 1, [x + 0.5, y + 0.5, z + 0.5]);

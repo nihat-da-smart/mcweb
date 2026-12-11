@@ -281,8 +281,9 @@ export class Transfer {
   private click(kind: number, x: number, y: number, z: number) {
     const s = this.game.sounds, at: [number, number, number] = [x + 0.5, y + 0.5, z + 0.5];
     if (kind === 1000) s.play('block.dispenser.dispense', 1, 1, at); else if (kind === 1001) s.play('block.dispenser.fail', 1, 1.2, at); else if (kind === 1004) s.play('entity.firework_rocket.shoot', 1, 1.2, at);
-    // (level event 1051: a wind charge thrown)
+    // (level event 1051: a wind charge thrown; 1018: a fireball shot)
     else if (kind === 1051) s.play('entity.wind_charge.throw', 0.5, 0.4 / (Math.random() * 0.4 + 0.8), at);
+    else if (kind === 1018) s.play('entity.blaze.shoot', 2, (Math.random() - Math.random()) * 0.2 + 1, at);
     else s.play('block.dispenser.launch', 1, 1.2, at);
   }
   private smoke(x: number, y: number, z: number, dir: number) {
@@ -338,7 +339,7 @@ export class Transfer {
     } else {
       const done = this.behave(stack, x, y, z, dir, leave);
       if (done === null) throwOut();
-      else { this.click(done ? (done === 2 ? 1002 : done === 4 ? 1004 : done === 5 ? 1051 : 1000) : 1001, x, y, z); this.smoke(x, y, z, dir); }
+      else { this.click(done ? (done === 2 ? 1002 : done === 4 ? 1004 : done === 5 ? 1051 : done === 6 ? 1018 : 1000) : 1001, x, y, z); this.smoke(x, y, z, dir); }
     }
     list[slot] = replace ?? (stack.count > 0 ? stack : null);
     bes.changed(be);
@@ -385,6 +386,14 @@ export class Transfer {
     if (id === 'wind_charge') {
       g.projectiles.dispenseWindCharge(x + 0.5 + DX[dir], y + 0.5 + DY[dir], z + 0.5 + DZ[dir], DX[dir], DY[dir], DZ[dir]);
       stack.count--; return 5;
+    }
+    // ProjectileDispenseBehavior for fire charges (FireChargeItem): a small fireball a block out of the middle, shot along the
+    // facing at a block a tick and a little off (Projectile.shoot, spread 6.67), with the blaze's sound (level event 1018)
+    if (id === 'fire_charge') {
+      const r = g.sim.random, tri = (m: number, w: number) => m + w * (r.nextDouble() - r.nextDouble()), u = 0.0172275 * Math.fround(6.6666665);
+      const b = g.projectiles.shootFireball(null, x + 0.5 + DX[dir], y + 0.5 + DY[dir], z + 0.5 + DZ[dir], tri(DX[dir], 0.11485), tri(DY[dir], 0.11485), tri(DZ[dir], 0.11485), true);
+      b.vx = DX[dir] + tri(0, u); b.vy = DY[dir] + tri(0, u); b.vz = DZ[dir] + tri(0, u); b.leftOwner = true;
+      stack.count--; return 6;
     }
     // ProjectileDispenseBehavior for rockets (FireworkRocketItem.createDispenseConfig): from just outside the face, shot at an
     // angle at half speed, with the rocket's own launch sound (level event 1004)

@@ -31,6 +31,7 @@ const DAMAGE: Record<string, { sound: string; exhaustion: number; bypassInvulner
   arrow: { sound: 'entity.player.hurt', exhaustion: 0.1 }, spit: { sound: 'entity.player.hurt', exhaustion: 0.1 }, trident: { sound: 'entity.player.hurt', exhaustion: 0.1 }, mace_smash: { sound: 'entity.player.hurt', exhaustion: 0.1 }, wind_charge: { sound: 'entity.player.hurt', exhaustion: 0.1 }, wither_skull: { sound: 'entity.player.hurt', exhaustion: 0.1 },
   in_wall: { sound: 'entity.player.hurt', exhaustion: 0 }, out_of_world: { sound: 'entity.player.hurt', exhaustion: 0 }, generic: { sound: 'entity.player.hurt', exhaustion: 0 },
   falling_anvil: { sound: 'entity.player.hurt', exhaustion: 0.1 }, falling_block: { sound: 'entity.player.hurt', exhaustion: 0.1 },
+  falling_stalactite: { sound: 'entity.player.hurt', exhaustion: 0.1 }, stalagmite: { sound: 'entity.player.hurt', exhaustion: 0 },
   thrown: { sound: 'entity.player.hurt', exhaustion: 0.1 }, ender_pearl: { sound: 'entity.player.hurt', exhaustion: 0 },
   fireball: { sound: 'entity.player.hurt_on_fire', exhaustion: 0.1 }, fireworks: { sound: 'entity.player.hurt', exhaustion: 0.1 },
   freeze: { sound: 'entity.player.hurt_freeze', exhaustion: 0 },
@@ -44,7 +45,7 @@ const XBOW_SOUNDS: { start?: string; mid?: string; end?: string } = { start: 'it
 const noNs = (id: string) => id.replace(/^minecraft:/, '');
 /** death.attack.<type> messages need the language file; these are the English ones for the sources that exist so far */
 const DEATH: Record<string, string> = {
-  falling_anvil: 'death.attack.anvil', falling_block: 'death.attack.fallingBlock', thrown: 'death.attack.thrown', ender_pearl: 'death.attack.fall',
+  falling_anvil: 'death.attack.anvil', falling_block: 'death.attack.fallingBlock', falling_stalactite: 'death.attack.fallingStalactite', stalagmite: 'death.attack.stalagmite', thrown: 'death.attack.thrown', ender_pearl: 'death.attack.fall',
   fall: 'death.attack.fall', drown: 'death.attack.drown', lava: 'death.attack.lava', in_fire: 'death.attack.inFire', on_fire: 'death.attack.onFire', hot_floor: 'death.attack.hotFloor',
   freeze: 'death.attack.freeze', mob: 'death.attack.mob', mob_attack_no_aggro: 'death.attack.mob', fireball: 'death.attack.fireball', fireworks: 'death.attack.fireworks', explosion: 'death.attack.explosion', player_explosion: 'death.attack.explosion.player', arrow: 'death.attack.arrow', trident: 'death.attack.trident', mace_smash: 'death.attack.mace_smash', wind_charge: 'death.attack.mob', wither_skull: 'death.attack.witherSkull', wither: 'death.attack.wither', magic: 'death.attack.magic', indirect_magic: 'death.attack.indirectMagic', lightning_bolt: 'death.attack.lightningBolt', fly_into_wall: 'death.attack.flyIntoWall', mob_projectile: 'death.attack.mob', spit: 'death.attack.mob', cactus: 'death.attack.cactus', sweet_berry_bush: 'death.attack.sweetBerryBush', starve: 'death.attack.starve', in_wall: 'death.attack.inWall', out_of_world: 'death.attack.outOfWorld', generic: 'death.attack.generic', generic_kill: 'death.attack.genericKill',
 };
@@ -1017,6 +1018,8 @@ export class Survival {
       // Fallable.onBrokenAfterFall: an anvil that breaks after a fall makes its sound (level event 1029)
       const g = this.game, name = g.blocks.name(data);
       if (g.info.isA(name, 'AnvilBlock')) g.sounds.play('block.anvil.destroy', 1, Math.random() * 0.1 + 0.9, [x + 0.5, y + 0.5, z + 0.5]);
+      // SpeleothemBlock.onBrokenAfterFall: a stalactite that comes down breaks with its own sound (level events 1045 and 1052)
+      else if (type === 2011 && g.info.isA(name, 'SpeleothemBlock')) g.sounds.play(name === 'sulfur_spike' ? 'block.sulfur_spike.land' : 'block.pointed_dripstone.land', 2, Math.random() * 0.1 + 0.9, [x + 0.5, y + 0.5, z + 0.5]);
       // a suspicious block that finds nowhere to land is simply gone (FallingBlockEntity.disableDrop: no item, and without
       // a drop no onBrokenAfterFall either)
       if (type === 2011 && g.info.isA(name, 'BrushableBlock')) return;

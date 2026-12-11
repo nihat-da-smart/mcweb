@@ -376,6 +376,11 @@ Ported from the game code and data, checked with small test worlds and by eye:
   say. Bamboo starts as a shoot, pointed dripstone points away from where you look and merges with a tip from the
   other side, kelp and vines grow from a random age and turn the old tip to stem, concrete powder sets beside
   water, coral away from water dies a few seconds later. "The height limit for building is 319" at the top
+- pointed dripstone: a stalactite drips what is over the block it hangs from (water, lava, or in the Nether lava
+  when nothing is), fills a cauldron under it, dries mud above to clay, and under a dripstone block with water
+  over it slowly grows down or raises a stalagmite under it until the two meet (sulfur spikes grow under sulfur).
+  Take away what holds a stalactite and it falls, its tip hurting what it lands on; a stalagmite without its footing
+  breaks
 - cakes: a candle on a whole cake, slices that feed you (only when hungry), a candle blown out, the candle back when
   a candle cake is bitten. Lit candles flicker with flames and smoke
 - flower pots take any plant that has a potted form and give it back; campfires cook up to four pieces of food (lit
@@ -432,7 +437,7 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   quasi-connectivity, a sticky piston that lets go of its block on a short pulse. Moving blocks are drawn
   between ticks and push the player, mobs, items and primed TNT
 - hoppers, droppers and dispensers with their menus: hopper timing (8 ticks an item, locked by a signal),
-  items sucked in from above, droppers feeding containers. Dispensers shoot arrows, place and scoop water
+  items sucked in from above, droppers feeding containers. Dispensers shoot arrows and fire charges, place and scoop water
   and lava, light TNT, use bone meal and shears, put armour on the player and spawn mobs from eggs;
   anything else is thrown out
 - comparators read containers (chests, barrels, furnaces, hoppers, droppers, dispensers), composters,
@@ -766,8 +771,8 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   Where the game would spawn one of those, nothing appears
 - woodland mansions. Strider jockeys and baby piglins on hoglins
 - crafters, command block and spawner minecarts, the experimental minecart
-  movement. Dispensers do not shoot fire charges yet (they drop out instead). Boats cannot be tied to a lead
-- the cartography table, maps. Pointed dripstone does not drip, grow or fall. Armour stands, maps in item frames
+  movement. Boats cannot be tied to a lead
+- the cartography table, maps. Armour stands, maps in item frames
 - lecterns and books, shelves
 - command suggestions while typing, the menu of a spectator, advancements, statistics, the other option
   screens (sounds, language, resource packs and so on)

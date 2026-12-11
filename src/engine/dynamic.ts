@@ -68,6 +68,8 @@ export class Effects {
   particleDefs: Record<string, string[]> = {};
   /** HoneyFallAndLandParticle: a drop of honey landed (its drip sound), set by the game */
   onDrip: ((x: number, y: number, z: number) => void) | null = null;
+  /** a drop of pointed dripstone landed: its sound, set by the game */
+  onDripstoneDrip: ((x: number, y: number, z: number, lava: boolean) => void) | null = null;
   /** explosions of this tick waiting for their debris (ClientExplosionTracker) */
   private explosions: { x: number; y: number; z: number; radius: number; blocks: number }[] = [];
   private particleTex = new Map<number, number>();
@@ -459,13 +461,14 @@ export class Effects {
         break;
       // DripParticle: a drop hangs under a block (DripHangParticle), falls (FallAndLandParticle) and splashes or spreads
       // where it lands; the gravity of these is a step of velocity a tick (0.06), hanging a fiftieth of it
-      case 'dripping_water': case 'dripping_lava':
+      // (the drops of pointed dripstone are the same, but say so where they land: DripstoneFallAndLandParticle)
+      case 'dripping_water': case 'dripping_lava': case 'dripping_dripstone_water': case 'dripping_dripstone_lava':
         p.bw = 0.005; p.bh = 0.01; p.life = 40; p.gravity = 0.03; p.friction = 0.98 * 0.02;
-        if (kind === 'dripping_water') { p.r = 0.2; p.g = 0.3; p.b = 1; }
+        if (kind.endsWith('water')) { p.r = 0.2; p.g = 0.3; p.b = 1; }
         break;
-      case 'falling_water': case 'falling_lava': case 'landing_lava':
+      case 'falling_water': case 'falling_lava': case 'landing_lava': case 'falling_dripstone_water': case 'falling_dripstone_lava':
         p.bw = 0.005; p.bh = 0.01; p.gravity = 1.5; p.life = Math.trunc((kind === 'landing_lava' ? 16 : 64) / (R() * 0.8 + 0.2));
-        if (kind === 'falling_water') { p.r = 0.2; p.g = 0.3; p.b = 1; } else { p.r = 1; p.g = 0.2857143; p.b = 0.083333336; }
+        if (kind.endsWith('water')) { p.r = 0.2; p.g = 0.3; p.b = 1; } else { p.r = 1; p.g = 0.2857143; p.b = 0.083333336; }
         break;
       // DripParticle.HoneyHangProvider, HoneyFallProvider (HoneyFallAndLandParticle), HoneyLandProvider and NectarFallProvider
       case 'dripping_honey':
@@ -529,10 +532,11 @@ export class Effects {
     if (p.delay !== undefined && p.delay > 0) { p.delay--; return true; }
     p.ox = p.x; p.oy = p.y; p.oz = p.z;
     // CoolingDripHangParticle: hot lava cools from white to red while it hangs
-    if (p.kind === 'dripping_lava') { const left = p.life - p.age; p.r = 1; p.g = 16 / (40 - left + 16); p.b = 4 / (40 - left + 8); }
+    if (p.kind === 'dripping_lava' || p.kind === 'dripping_dripstone_lava') { const left = p.life - p.age; p.r = 1; p.g = 16 / (40 - left + 16); p.b = 4 / (40 - left + 8); }
     if (p.age++ >= p.life) {
       // a hanging drop lets go
       if (p.kind === 'dripping_water' || p.kind === 'dripping_lava') this.spawn(p.kind === 'dripping_water' ? 'falling_water' : 'falling_lava', p.x, p.y, p.z);
+      if (p.kind === 'dripping_dripstone_water' || p.kind === 'dripping_dripstone_lava') this.spawn(p.kind.replace('dripping', 'falling'), p.x, p.y, p.z);
       if (p.kind === 'dripping_honey') this.spawn('falling_honey', p.x, p.y, p.z);
       return false;
     }
@@ -613,9 +617,14 @@ export class Effects {
     // a falling drop of honey that lands spreads, with its drip; nectar is just gone
     if (k === 'falling_honey' && p.onGround) { this.spawn('landing_honey', p.x, p.y, p.z); this.onDrip?.(p.x, p.y, p.z); return false; }
     if (k === 'falling_nectar' && p.onGround) return false;
-    if (k === 'dripping_water' || k === 'dripping_lava' || k === 'falling_water' || k === 'falling_lava' || k === 'landing_lava') {
-      // a falling drop that lands splashes (water) or spreads (lava)
-      if ((k === 'falling_water' || k === 'falling_lava') && p.onGround) { this.spawn(k === 'falling_water' ? 'splash' : 'landing_lava', p.x, p.y, p.z); return false; }
+    if (k === 'dripping_water' || k === 'dripping_lava' || k === 'falling_water' || k === 'falling_lava' || k === 'landing_lava' || k === 'dripping_dripstone_water' || k === 'dripping_dripstone_lava' || k === 'falling_dripstone_water' || k === 'falling_dripstone_lava') {
+      // a falling drop that lands splashes (water) or spreads (lava); one of pointed dripstone is heard
+      // (DripstoneFallAndLandParticle.postMoveUpdate)
+      if ((k === 'falling_water' || k === 'falling_lava' || k === 'falling_dripstone_water' || k === 'falling_dripstone_lava') && p.onGround) {
+        const lava = k.endsWith('lava'); this.spawn(lava ? 'landing_lava' : 'splash', p.x, p.y, p.z);
+        if (k.includes('dripstone')) this.onDripstoneDrip?.(p.x, p.y, p.z, lava);
+        return false;
+      }
       // DripParticle.tick: gone in its own fluid
       const water = k.endsWith('water'), bx = Math.floor(p.x), by = Math.floor(p.y), bz = Math.floor(p.z);
       if (p.y < by + this.fluidHeight(bx, by, bz, water ? 1 : 2)) return false;

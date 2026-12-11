@@ -11,6 +11,7 @@ import { Redstone } from './redstone';
 import { Pistons } from './pistons';
 import { Rails } from './rails';
 import { Fire } from './fire';
+import { Speleothems } from './speleothem';
 
 export const MIN_Y = -64, TOP_Y = 320;
 export interface Store {
@@ -53,7 +54,7 @@ export interface UseCtx { /** horizontal direction the player faces (2 north, 3 
 /** InteractionResult of BlockState.useWithoutItem: 0 pass, 1 success (the hand swings), 2 consumed without a swing */
 export type UseFn = (s: number, x: number, y: number, z: number, ctx: UseCtx) => number;
 /** FallingBlockEntity: a block that left its place and falls until it can settle */
-export interface FallingEntity { fall?: number; cancelDrop?: boolean; x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number; state: number; time: number; onGround: boolean; dead: boolean; }
+export interface FallingEntity { fall?: number; cancelDrop?: boolean; /** FallingBlockEntity.setHurtsEntities: the damage a block of the fall, its most, and the damage type */ hurt?: { perBlock: number; max: number; type: string }; x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number; state: number; time: number; onGround: boolean; dead: boolean; }
 interface Tick { x: number; y: number; z: number; type: number; trigger: number; prio: number; sub: number; }
 const drainOrder = (a: Tick, b: Tick) => a.trigger - b.trigger || a.prio - b.prio || a.sub - b.sub;
 const intraOrder = (a: Tick, b: Tick) => a.prio - b.prio || a.sub - b.sub;
@@ -179,7 +180,7 @@ export class Sim {
   private useH: (UseFn | null)[] = []; private removeH: (TickFn | null)[] = []; private insideH: (TickFn | null)[] = [];
   private indirectH: (Behaviour['indirect'] | null)[] = [];
   signalH: (SignalFn | null)[] = []; directH: (SignalFn | null)[] = []; analogH: (((s: number, x: number, y: number, z: number) => number) | null)[] = [];
-  redstone!: Redstone; pistons!: Pistons; rails!: Rails; fire!: Fire;
+  redstone!: Redstone; pistons!: Pistons; rails!: Rails; fire!: Fire; speleothems!: Speleothems;
   private triggerH: (Behaviour['trigger'] | null)[] = [];
   /** ServerLevel.blockEvents: a linked set, so the same event is queued once; they run after the scheduled ticks of a game tick */
   private events: BlockEvent[] = []; private eventKeys = new Set<string>();
@@ -304,7 +305,7 @@ export class Sim {
         if (cls.includes('LiquidBlock')) this.liquidBlock[s] = 1;
       }
     }
-    this.redstone = new Redstone(this); this.pistons = new Pistons(this); this.rails = new Rails(this); this.fire = new Fire(this);
+    this.redstone = new Redstone(this); this.pistons = new Pistons(this); this.rails = new Rails(this); this.fire = new Fire(this); this.speleothems = new Speleothems(this);
     this.buildBehaviours();
   }
 
@@ -435,12 +436,15 @@ export class Sim {
     return false;
   }
   /** `force`: FallingBlockEntity.fall itself, whatever is below (a scaffold that lost its hold) */
-  private startFalling(s: number, x: number, y: number, z: number, force = false) {
-    if ((!force && !this.isFree(this.get(x, y - 1, z))) || y < MIN_Y) return;
+  private startFalling(s: number, x: number, y: number, z: number, force = false): FallingEntity | null {
+    if ((!force && !this.isFree(this.get(x, y - 1, z))) || y < MIN_Y) return null;
     const b = this.blocks, state = b.hasProp(s, 'waterlogged') ? b.with(s, 'waterlogged', 'false') : s;
     this.setBlock(x, y, z, this.legacyBlock(this.fl[s]), 3);
-    this.entities.push({ x: x + 0.5, y, z: z + 0.5, ox: x + 0.5, oy: y, oz: z + 0.5, vx: 0, vy: 0, vz: 0, state, time: 0, onGround: false, dead: false });
+    const e: FallingEntity = { x: x + 0.5, y, z: z + 0.5, ox: x + 0.5, oy: y, oz: z + 0.5, vx: 0, vy: 0, vz: 0, state, time: 0, onGround: false, dead: false };
+    this.entities.push(e); return e;
   }
+  /** FallingBlockEntity.fall: the block turns into a falling block where it is, whatever is under it */
+  fallingBlock(s: number, x: number, y: number, z: number): FallingEntity | null { return this.startFalling(s, x, y, z, true); }
   /** Entity.move for a box without step height: returns the movement that is possible */
   collideBox(box: number[], mx: number, my: number, mz: number): [number, number, number] {
     const info = this.info, boxes: number[] = [], E = 1.0e-7;
@@ -482,12 +486,13 @@ export class Sim {
       const fall = e.fall ?? 0, name = b.name(e.state);
       // Entity.checkFallDamage: GameEvent.HIT_GROUND with the block it came down on
       if (fall > 0) this.gameEvent?.('hit_ground', e.x, e.y, e.z, null, this.get(Math.floor(e.x), Math.floor(e.y - 1.0e-5), Math.floor(e.z)));
-      if (fall > 0 && (name === 'anvil' || name === 'chipped_anvil' || name === 'damaged_anvil')) {
+      const anvil = name === 'anvil' || name === 'chipped_anvil' || name === 'damaged_anvil';
+      if (fall > 0 && (anvil || e.hurt)) {
         const dist = Math.ceil(fall - 1);
         if (dist >= 0) {
-          const dmg = Math.min(Math.floor(dist * 2), 40);
-          this.onFallingHurt?.([e.x - W, e.y, e.z - W, e.x + W, e.y + 0.98, e.z + W], dmg, 'falling_anvil');
-          if (dmg > 0 && this.random.nextFloat() < 0.05 + dist * 0.05) {
+          const hurt = e.hurt ?? { perBlock: 2, max: 40, type: 'falling_anvil' }, dmg = Math.min(Math.floor(Math.fround(dist * hurt.perBlock)), hurt.max);
+          this.onFallingHurt?.([e.x - W, e.y, e.z - W, e.x + W, e.y + 0.98, e.z + W], dmg, hurt.type);
+          if (anvil && dmg > 0 && this.random.nextFloat() < 0.05 + dist * 0.05) {
             if (name === 'damaged_anvil') e.cancelDrop = true;
             else e.state = b.with(b.id(name === 'anvil' ? 'chipped_anvil' : 'damaged_anvil'), 'facing', b.get(e.state, 'facing')!);
           }
@@ -1075,7 +1080,7 @@ export class Sim {
         },
       },
     };
-    for (const more of [this.redstone.behaviours(), this.pistons.behaviours(), this.rails.behaviours(), this.fire.behaviours()]) for (const k in more) table[k] = { ...(table[k] ?? {}), ...more[k] };
+    for (const more of [this.redstone.behaviours(), this.pistons.behaviours(), this.rails.behaviours(), this.fire.behaviours(), this.speleothems.behaviours()]) for (const k in more) table[k] = { ...(table[k] ?? {}), ...more[k] };
     const pick = <K extends keyof Behaviour>(cls: string[], k: K): NonNullable<Behaviour[K]> | null => { for (const c of cls) { const h = table[c]?.[k]; if (h) return h as NonNullable<Behaviour[K]>; } return null; };
     for (let i = 0; i < b.names.length; i++) {
       const cls = info.blockData.get(b.names[i])?.cls ?? [];

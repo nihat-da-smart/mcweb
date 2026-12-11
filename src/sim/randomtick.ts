@@ -346,6 +346,8 @@ export class RandomTicks {
       SnowLayerBlock: (s, x, y, z) => { if (this.blockLight(x, y, z) > 11) { sim.setBlock(x, y, z, b.id('air'), 3); sim.gameEvent?.('block_destroy', x + 0.5, y + 0.5, z + 0.5, null, s); } },
       SweetBerryBushBlock: ageUp(3, 5, true, true), CocoaBlock: ageUp(2, 5, false), NetherWartBlock: ageUp(3, 10, false),
       BuddingAmethystBlock: budding,
+      // PointedDripstoneBlock and SpeleothemBlock.randomTick: seeping water or lava, and growth
+      SpeleothemBlock: (s, x, y, z) => sim.speleothems.randomTick(s, x, y, z),
       SaplingBlock: (s, x, y, z) => {
         if (this.maxLocalRaw(x, y + 1, z) >= 9 && r.nextIntB(7) === 0) { if (this.env.advanceTree) this.env.advanceTree(x, y, z, s); else if (b.get(s, 'stage') === '0') sim.setBlock(x, y, z, b.with(s, 'stage', '1'), 260); }
       },
