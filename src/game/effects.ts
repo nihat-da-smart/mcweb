@@ -16,6 +16,8 @@ export const EFFECTS: Record<string, { color: number; cat: number }> = {
   weaving: { color: 7891290, cat: -1 }, oozing: { color: 10092451, cat: -1 }, infested: { color: 9214860, cat: -1 }, breath_of_the_nautilus: { color: 65518, cat: 1 },
 };
 const INSTANT = new Set(['instant_health', 'instant_damage', 'saturation']);
+/** MobEffect.setBlendDuration: the effects that fade in and out, and over how many ticks (MobEffects.DARKNESS) */
+const BLEND: Record<string, number> = { darkness: 22 };
 /** Potions: the name the potion is known by, and its effects [effect, ticks, amplifier] */
 export const POTIONS: Record<string, [string, [string, number, number][]]> = {
   water: ['water', []], mundane: ['mundane', []], thick: ['thick', []], awkward: ['awkward', []],
@@ -63,6 +65,10 @@ export interface EffectHost {
 }
 export class EffectHolder {
   list = new Map<string, Effect>();
+  /** MobEffectInstance.BlendState of the effects that blend: the factor now and the tick before */
+  private blends = new Map<string, [number, number]>();
+  /** MobEffectInstance.getBlendFactor (0 without the effect) */
+  blendFactor(id: string, partial: number): number { const b = this.blends.get(id); if (!b || !this.list.has(id)) return 0; return b[1] + (b[0] - b[1]) * partial; }
   constructor(private host: EffectHost) {}
   amp(id: string): number { return this.list.get(id)?.amp ?? -1; }
   has(id: string): boolean { return this.list.has(id); }
@@ -81,7 +87,7 @@ export class EffectHolder {
   }
   /** MobEffect.onEffectStarted: absorption hearts */
   private added(e: Effect) { if (e.id === 'absorption') this.host.absorption = Math.max(this.host.absorption, 4 * (e.amp + 1)); }
-  remove(id: string) { const e = this.list.get(id); this.list.delete(id); if (e?.id === 'absorption') this.host.absorption = 0; }
+  remove(id: string) { const e = this.list.get(id); this.list.delete(id); this.blends.delete(id); if (e?.id === 'absorption') this.host.absorption = 0; }
   clear() { for (const id of [...this.list.keys()]) this.remove(id); }
   /** HealOrHarmMobEffect and SaturationMobEffect: at once, scaled by how close a splash was */
   instant(id: string, amp: number, scale: number, src: HurtSource | null = null) {
@@ -105,6 +111,13 @@ export class EffectHolder {
       // BadOmenMobEffect and RaidOmenMobEffect (every tick, and when one tick is left)
       else if ((id === 'bad_omen' || (id === 'raid_omen' && e.dur === 1)) && h.special && !h.special(id, amp, e.dur)) { this.remove(id); continue; }
       if (e.dur > 0) e.dur--;
+      // BlendState.tick: towards full while more than the blend time is left, a step of a blend time a tick
+      const bd = BLEND[id];
+      if (bd) {
+        let b = this.blends.get(id); if (!b) { b = [0, 0]; this.blends.set(id, b); }
+        b[1] = b[0]; const target = e.dur === -1 || e.dur > bd ? 1 : 0;
+        if (b[0] !== target) b[0] = Math.fround(b[0] + Math.min(Math.max(target - b[0], -1 / bd), 1 / bd));
+      }
       if (e.dur === 0) { this.remove(id); continue; }
     }
     // the particles: now and then one of a visible effect, rarer when they are all ambient or the holder is invisible

@@ -19,6 +19,8 @@ const EXTREMELY_HIGH = -3, VERY_HIGH = -2, HIGH = -1, NORMAL = 0;
 const HEAD_SOUNDS: Record<string, string> = { zombie: 'zombie', skeleton: 'skeleton', creeper: 'creeper', dragon: 'ender_dragon', wither_skeleton: 'wither_skeleton', piglin: 'piglin' };
 
 const AXIS: Record<string, number> = { east: 0, west: 0, up: 1, down: 1, north: 2, south: 2 };
+/** SculkSensorBlock.RESONANCE_PITCH_BEND: the note an amethyst block resonates with for each frequency */
+const RESONANCE_PITCH = [0, 0, 2, 4, 6, 7, 9, 10, 12, 14, 15, 18, 19, 21, 22, 24].map((n) => Math.fround(Math.pow(2.0, (n - 12) / 12.0)));
 export class Redstone {
   /** RedstoneWireBlock.shouldSignal: wires do not count as sources while a wire measures the power around it */
   private wireSignals = true;
@@ -63,6 +65,10 @@ export class Redstone {
     // level event 3002: sparks along the rod
     this.rodSparks(x, y, z, AXIS[b.get(s, 'facing')!] ?? 1);
   }
+  /** SculkSensorBlock.activate for the block at a position: power, frequency, the vibration's source (for its game events) */
+  sculkActivate: (x: number, y: number, z: number, power: number, freq: number, src: unknown) => void = () => {};
+  /** CalibratedSculkSensorBlockEntity.VibrationUser.getBackSignal */
+  sculkBackSignal: (x: number, y: number, z: number) => number = () => 0;
   /** the client shows sparks along a struck rod */
   rodSparks: (x: number, y: number, z: number, axis: number) => void = () => {};
 
@@ -113,6 +119,8 @@ export class Redstone {
     const conductor = (s: number) => (info.flags[s] & F.CONDUCTOR) !== 0;
     const openPitch = () => r.nextFloat() * 0.1 + 0.9;
     const around = (x: number, y: number, z: number, block: number) => { for (let d = 0; d < 6; d++) sim.updateNeighborsAt(x + DX[d], y + DY[d], z + DZ[d], block); };
+    /** Level.gameEvent(entity, event, pos): at the middle of the block, by whoever is using it (no one for redstone) */
+    const ge = (event: string, x: number, y: number, z: number, src: unknown = sim.actor, state = -1) => sim.gameEvent?.(event, x + 0.5, y + 0.5, z + 0.5, src, state);
 
     // levers and buttons (FaceAttachedHorizontalDirectionalBlock)
     const connected = (s: number) => { const f = b.get(s, 'face'); return f === 'ceiling' ? DOWN : f === 'floor' ? UP : facing(s); };
@@ -131,7 +139,7 @@ export class Redstone {
         pressed = sim.store.arrowCount(x + x0, y + y0, z + z0, x + x1, y + y1, z + z1) > 0;
       }
       const was = on(s, 'powered');
-      if (pressed !== was) { sim.setBlock(x, y, z, b.with(s, 'powered', bool(pressed)), 3); attachedNeighbours(s, x, y, z); sim.sound(pressed ? extra(s).buttonOn : extra(s).buttonOff, x, y, z); }
+      if (pressed !== was) { sim.setBlock(x, y, z, b.with(s, 'powered', bool(pressed)), 3); attachedNeighbours(s, x, y, z); sim.sound(pressed ? extra(s).buttonOn : extra(s).buttonOff, x, y, z); ge(pressed ? 'block_activate' : 'block_deactivate', x, y, z, null); }
       if (pressed) sim.scheduleBlockTick(x, y, z, sb[s], extra(s).ticks ?? 20);
     };
 
@@ -157,7 +165,8 @@ export class Redstone {
     const checkPlate = (s: number, x: number, y: number, z: number, old: number) => {
       const signal = plateStrength(s, x, y, z), was = old > 0, is = signal > 0;
       if (old !== signal) { sim.setBlock(x, y, z, b.hasProp(s, 'powered') ? b.with(s, 'powered', bool(signal > 0)) : b.with(s, 'power', String(signal)), 2); plateNeighbours(s, x, y, z); }
-      if (!is && was) sim.sound(extra(s).plateOff, x, y, z); else if (is && !was) sim.sound(extra(s).plateOn, x, y, z);
+      // (the game event comes from the entity that pressed it, if it was one: BasePressurePlateBlock.checkPressed)
+      if (!is && was) { sim.sound(extra(s).plateOff, x, y, z); ge('block_deactivate', x, y, z); } else if (is && !was) { sim.sound(extra(s).plateOn, x, y, z); ge('block_activate', x, y, z); }
       if (is) sim.scheduleBlockTick(x, y, z, sb[s], b.hasProp(s, 'powered') ? 20 : 10);
     };
 
@@ -252,6 +261,7 @@ export class Redstone {
       const ns = sim.cycle(s, 'open'); sim.setBlock(x, y, z, ns, prop === 'door' ? 10 : 2);
       if (prop === 'trapdoor' && on(ns, 'waterlogged')) sim.fluidTick(x, y, z, 5);
       sim.sound(on(ns, 'open') ? e[prop + 'Open'] : e[prop + 'Close'], x, y, z, 1, openPitch());
+      ge(on(ns, 'open') ? 'block_open' : 'block_close', x, y, z);
       return 1;
     };
     const playNote = (s: number, x: number, y: number, z: number) => {
@@ -259,7 +269,7 @@ export class Redstone {
       const ins = b.get(s, 'instrument')!, head = ins in HEAD_SOUNDS || ins === 'custom_head';
       if (!head && !(info.flags[sim.get(x, y + 1, z)] & F.AIR)) return;
       // (GameEvent.NOTE_BLOCK_PLAY, even when a custom head has no sound to make)
-      sim.gameEvent?.('note_block_play', x, y, z);
+      ge('note_block_play', x, y, z);
       if (ins === 'custom_head') return;
       if (head) sim.sound('block.note_block.imitate.' + HEAD_SOUNDS[ins], x, y, z, 3, 1);
       else { sim.sound('block.note_block.' + ins, x, y, z, 3, Math.pow(2.0, (+b.get(s, 'note')! - 12) / 12.0)); sim.event(2100, x, y, z, +b.get(s, 'note')!); }
@@ -287,10 +297,10 @@ export class Redstone {
     const HOOK = b.has('tripwire_hook') ? b.block('tripwire_hook') : -1, STRING = b.has('tripwire') ? b.block('tripwire') : -1;
     const hookNotify = (block: number, x: number, y: number, z: number, dir: number) => { const f = OPP[dir]; sim.updateNeighborsAt(x, y, z, block); sim.updateNeighborsAt(x + DX[f], y, z + DZ[f], block); };
     const hookSound = (x: number, y: number, z: number, attached: boolean, powered: boolean, wasAttached: boolean, wasPowered: boolean) => {
-      if (powered && !wasPowered) sim.sound('block.tripwire.click_on', x, y, z, 0.4, 0.6);
-      else if (!powered && wasPowered) sim.sound('block.tripwire.click_off', x, y, z, 0.4, 0.5);
-      else if (attached && !wasAttached) sim.sound('block.tripwire.attach', x, y, z, 0.4, 0.7);
-      else if (!attached && wasAttached) sim.sound('block.tripwire.detach', x, y, z, 0.4, 1.2 / (r.nextFloat() * 0.2 + 0.9));
+      if (powered && !wasPowered) { sim.sound('block.tripwire.click_on', x, y, z, 0.4, 0.6); ge('block_activate', x, y, z, null); }
+      else if (!powered && wasPowered) { sim.sound('block.tripwire.click_off', x, y, z, 0.4, 0.5); ge('block_deactivate', x, y, z, null); }
+      else if (attached && !wasAttached) { sim.sound('block.tripwire.attach', x, y, z, 0.4, 0.7); ge('block_attach', x, y, z, null); }
+      else if (!attached && wasAttached) { sim.sound('block.tripwire.detach', x, y, z, 0.4, 1.2 / (r.nextFloat() * 0.2 + 0.9)); ge('block_detach', x, y, z, null); }
     };
     const hookRemoved = (s: number, x: number, y: number, z: number) => {
       const attached = on(s, 'attached'), powered = on(s, 'powered');
@@ -360,20 +370,47 @@ export class Redstone {
       if (+b.get(s, 'power')! !== target) sim.setBlock(x, y, z, b.with(s, 'power', String(target)), 3);
     };
     this.daylight = daylight;
+    /** SculkSensorBlock.updateNeighbours: the block itself and the one below it hear of a change */
+    const sculkNeighbours = (s: number, x: number, y: number, z: number) => { sim.updateNeighborsAt(x, y, z, sb[s]); sim.updateNeighborsAt(x, y - 1, z, sb[s]); };
+    /** SculkSensorBlock.deactivate: the cooldown of ten ticks */
+    const sculkDeactivate = (s: number, x: number, y: number, z: number) => {
+      sim.setBlock(x, y, z, b.with(b.with(s, 'sculk_sensor_phase', 'cooldown'), 'power', '0'), 3);
+      sim.scheduleBlockTick(x, y, z, sb[s], 10); sculkNeighbours(s, x, y, z);
+    };
+    /**
+     * SculkSensorBlock.activate: active with the power of the vibration for thirty ticks (ten for a calibrated one), the
+     * neighbours told; the amethyst next to it resonates; the tendrils click (a game event of their own, and the sound)
+     */
+    this.sculkActivate = (x, y, z, power, freq, src) => {
+      const s = sim.get(x, y, z); if (!info.isA(b.names[sb[s]], 'SculkSensorBlock')) return;
+      sim.setBlock(x, y, z, b.with(b.with(s, 'sculk_sensor_phase', 'active'), 'power', String(power)), 3);
+      sim.scheduleBlockTick(x, y, z, sb[s], b.hasProp(s, 'facing') ? 10 : 30); sculkNeighbours(s, x, y, z);
+      // SculkSensorBlock.tryResonateVibration: amethyst on any side gives the vibration's frequency on, a note to match it
+      for (let d = 0; d < 6; d++) {
+        const rx = x + DX[d], ry = y + DY[d], rz = z + DZ[d], rs = sim.get(rx, ry, rz);
+        if (!sim.rules.tag('vibration_resonators')[rs]) continue;
+        ge('resonate_' + freq, rx, ry, rz, src, rs);
+        sim.sound('block.amethyst_block.resonate', rx, ry, rz, 1, RESONANCE_PITCH[freq]);
+      }
+      ge('sculk_sensor_tendrils_clicking', x, y, z, src);
+      if (!on(s, 'waterlogged')) sim.sound('block.sculk_sensor.clicking', x, y, z, 1, r.nextFloat() * 0.2 + 0.8);
+    };
+    /** SculkSensorBlock.getBackSignal (calibrated): the signal that comes in at its back */
+    this.sculkBackSignal = (x, y, z) => { const s = sim.get(x, y, z); if (!b.hasProp(s, 'facing')) return 0; const o = OPP[facing(s)]; return this.getSignal(x + DX[o], y, z + DZ[o], o); };
     /** RedStoneOreBlock.interact: the ore lights up when it is touched */
     const touchOre = (s: number, x: number, y: number, z: number) => { sim.event(EV_SPARKLE, x, y, z, s); if (!on(s, 'lit')) sim.setBlock(x, y, z, b.with(s, 'lit', 'true'), 3); };
     this.touchOre = (x, y, z) => { const s = sim.get(x, y, z); if (info.isA(b.names[sb[s]], 'RedStoneOreBlock')) touchOre(s, x, y, z); };
 
     return {
       LeverBlock: {
-        use: (s, x, y, z) => { const ns = sim.cycle(s, 'powered'); sim.setBlock(x, y, z, ns, 3); attachedNeighbours(ns, x, y, z); sim.sound('block.lever.click', x, y, z, 0.3, on(ns, 'powered') ? 0.6 : 0.5); return 1; },
+        use: (s, x, y, z) => { const ns = sim.cycle(s, 'powered'); sim.setBlock(x, y, z, ns, 3); attachedNeighbours(ns, x, y, z); sim.sound('block.lever.click', x, y, z, 0.3, on(ns, 'powered') ? 0.6 : 0.5); ge(on(ns, 'powered') ? 'block_activate' : 'block_deactivate', x, y, z); return 1; },
         onRemove: removedWhilePowered, signal: powered15, direct: attachedDirect,
       },
       ButtonBlock: {
         use: (s, x, y, z) => {
           if (on(s, 'powered')) return 2;
           sim.setBlock(x, y, z, b.with(s, 'powered', 'true'), 3); attachedNeighbours(s, x, y, z);
-          sim.scheduleBlockTick(x, y, z, sb[s], extra(s).ticks ?? 20); sim.sound(extra(s).buttonOn, x, y, z);
+          sim.scheduleBlockTick(x, y, z, sb[s], extra(s).ticks ?? 20); sim.sound(extra(s).buttonOn, x, y, z); ge('block_activate', x, y, z);
           return 1;
         },
         // the button pops back out, unless it is wooden and an arrow is stuck in it
@@ -426,6 +463,26 @@ export class Redstone {
       RespawnAnchorBlock: { analog: (s) => Math.floor(Math.fround(Math.fround(+b.get(s, 'charges')! / 4) * 15)) }, CopperGolemStatueBlock: { analog: (s) => propIndex(s, 'copper_golem_pose') + 1 },
       // and from containers
       ChestBlock: container, BarrelBlock: container, AbstractFurnaceBlock: container, BrewingStandBlock: container, ChiseledBookShelfBlock: container,
+      // SculkSensorBlock and CalibratedSculkSensorBlock: the power of the vibration it took in, while active (a calibrated
+      // one not out of its back); comparators read the vibration's frequency; the active time runs out into a cooldown
+      SculkSensorBlock: {
+        signal: (s, _x, _y, _z, dir) => (b.hasProp(s, 'facing') && facing(s) === dir ? 0 : +b.get(s, 'power')!),
+        direct: (s, _x, _y, _z, dir) => (dir === UP ? +b.get(s, 'power')! : 0),
+        analog: (s, x, y, z) => (b.get(s, 'sculk_sensor_phase') === 'active' && sim.sculkFrequency ? sim.sculkFrequency(x, y, z) : 0),
+        tick: (s, x, y, z) => {
+          const phase = b.get(s, 'sculk_sensor_phase');
+          if (phase === 'active') { sculkDeactivate(s, x, y, z); return; }
+          if (phase !== 'cooldown') return;
+          sim.setBlock(x, y, z, b.with(s, 'sculk_sensor_phase', 'inactive'), 3);
+          if (!on(s, 'waterlogged')) sim.sound('block.sculk_sensor.clicking_stop', x, y, z, 1, r.nextFloat() * 0.2 + 0.8);
+        },
+        onPlace: (s, x, y, z, old) => { if (sb[old] !== sb[s] && +b.get(s, 'power')! > 0 && !sim.hasScheduledTick(x, y, z, sb[s])) sim.setBlock(x, y, z, b.with(s, 'power', '0'), 18); },
+        onRemove: (s, x, y, z) => { if (b.get(s, 'sculk_sensor_phase') === 'active') sculkNeighbours(s, x, y, z); },
+      },
+      // SculkShriekerBlock.tick: the shriek is over, and the block entity may answer it
+      SculkShriekerBlock: { tick: (s, x, y, z) => { if (on(s, 'shrieking')) { sim.setBlock(x, y, z, b.with(s, 'shrieking', 'false'), 3); sim.shriekOver?.(x, y, z); } } },
+      // SculkCatalystBlock.tick: the bloom fades
+      SculkCatalystBlock: { tick: (s, x, y, z) => { if (on(s, 'bloom')) sim.setBlock(x, y, z, b.with(s, 'bloom', 'false'), 3); } },
       // CreakingHeartBlock: how near its creaking is (the block entity's own reading)
       CreakingHeartBlock: { analog: (s, x, y, z) => (sim.heartSignal ? sim.heartSignal(s, x, y, z) : 0), onRemove: outputGone },
       // DecoratedPotBlock (BlockContainerSingleItem): how full its one stack is
@@ -457,7 +514,7 @@ export class Redstone {
         neighbor: (s, x, y, z, block) => {
           const signal = this.hasNeighborSignal(x, y, z) || this.hasNeighborSignal(x, y + (b.get(s, 'half') === 'lower' ? 1 : -1), z);
           if (block === sb[s] || signal === on(s, 'powered')) return;
-          if (signal !== on(s, 'open')) { const e = extra(s); sim.sound(signal ? e.doorOpen : e.doorClose, x, y, z, 1, openPitch()); }
+          if (signal !== on(s, 'open')) { const e = extra(s); sim.sound(signal ? e.doorOpen : e.doorClose, x, y, z, 1, openPitch()); ge(signal ? 'block_open' : 'block_close', x, y, z, null); }
           sim.setBlock(x, y, z, b.with(b.with(s, 'powered', bool(signal)), 'open', bool(signal)), 2);
         },
       },
@@ -467,7 +524,7 @@ export class Redstone {
           const signal = this.hasNeighborSignal(x, y, z);
           if (signal === on(s, 'powered')) return;
           let ns = s;
-          if (on(s, 'open') !== signal) { ns = b.with(ns, 'open', bool(signal)); const e = extra(s); sim.sound(signal ? e.trapdoorOpen : e.trapdoorClose, x, y, z, 1, openPitch()); }
+          if (on(s, 'open') !== signal) { ns = b.with(ns, 'open', bool(signal)); const e = extra(s); sim.sound(signal ? e.trapdoorOpen : e.trapdoorClose, x, y, z, 1, openPitch()); ge(signal ? 'block_open' : 'block_close', x, y, z, null); }
           sim.setBlock(x, y, z, b.with(ns, 'powered', bool(signal)), 2);
           if (on(ns, 'waterlogged')) sim.fluidTick(x, y, z, 5);
         },
@@ -483,13 +540,14 @@ export class Redstone {
           }
           sim.setBlock(x, y, z, ns, 10);
           const e = extra(s); sim.sound(on(ns, 'open') ? e.gateOpen : e.gateClose, x, y, z, 1, openPitch());
+          ge(on(ns, 'open') ? 'block_open' : 'block_close', x, y, z);
           return 1;
         },
         neighbor: (s, x, y, z) => {
           const has = this.hasNeighborSignal(x, y, z);
           if (on(s, 'powered') === has) return;
           sim.setBlock(x, y, z, b.with(b.with(s, 'powered', bool(has)), 'open', bool(has)), 2);
-          if (on(s, 'open') !== has) { const e = extra(s); sim.sound(has ? e.gateOpen : e.gateClose, x, y, z, 1, openPitch()); }
+          if (on(s, 'open') !== has) { const e = extra(s); sim.sound(has ? e.gateOpen : e.gateClose, x, y, z, 1, openPitch()); ge(has ? 'block_open' : 'block_close', x, y, z, null); }
         },
       },
       // TntBlock: a redstone signal lights the fuse, when the block is put next to one and when one arrives
@@ -543,7 +601,7 @@ export class Redstone {
         neighbor: (s, x, y, z) => {
           const signal = this.hasNeighborSignal(x, y, z);
           if (signal === on(s, 'powered')) return;
-          if (signal) { sim.event(EV_BELL, x, y, z, facing(s)); sim.sound('block.bell.use', x, y, z, 2, 1); }
+          if (signal) { sim.event(EV_BELL, x, y, z, facing(s)); sim.sound('block.bell.use', x, y, z, 2, 1); ge('block_change', x, y, z, null); }
           sim.setBlock(x, y, z, b.with(s, 'powered', bool(signal)), 3);
         },
       },

@@ -701,6 +701,21 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   rewards come from the ominous tables, and ominous vaults take ominous trial keys
 - loot tables now set potions, durability, names, armour trims and the other item functions chests and mobs use, and
   nested tables written out in an entry
+- vibrations: what you do makes game events (steps, landings, splashes, eating and drinking, using items, doors and
+  trapdoors, buttons, levers and plates, chests and barrels, blocks placed and broken, buckets, arrows and snowballs
+  shot and landing, damage, deaths, explosions, lit fuses, armour put on, bells, lightning). A sculk sensor within eight
+  blocks takes the nearest one of a tick (at the same distance, the one with the higher frequency): a vibration travels
+  to it a block a tick, then it is active for a moment, giving a signal that is stronger the nearer it was and a
+  comparator output that says what kind of event it was. A calibrated sensor hears sixteen blocks and, with a signal at
+  its back, only that frequency. Wool on every line between them stops a vibration, wool, carpets and the like dampen
+  what happens on them, sneaking makes no sound for them, and standing on a sensor sets it off. Amethyst next to an
+  active sensor passes its frequency on
+- sculk shriekers: a player that sets off a sensor near a shrieker makes it shriek. Those of the deep dark warn you:
+  each warning (one every ten seconds at most, the count falling back one every ten minutes) brings an answer from
+  the dark and darkness over everything around; the darkness dims the light in slow pulses and closes the view in.
+  Blindness now closes in the view as well
+- sculk catalysts: a death within eight blocks makes one bloom, and the experience the dying would have dropped
+  spreads out as sculk instead: veins and sculk creep over the stone, with sensors and shriekers growing on it
 
 ## Not there yet
 
@@ -708,7 +723,7 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   the nautilus, the sulfur cube, the illusioner.
   Where the game would spawn one of those, nothing appears
 - woodland mansions. Strider jockeys and baby piglins on hoglins
-- crafters, sculk sensors, command block and spawner minecarts, the experimental minecart
+- crafters, command block and spawner minecarts, the experimental minecart
   movement. Dispensers do not shoot fire charges or place boats yet (those items drop out instead)
 - the cartography table, maps. Pointed dripstone does not drip, grow or fall. Armour stands, maps in item frames
 - lecterns and books, shelves

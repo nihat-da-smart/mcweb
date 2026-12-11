@@ -12,6 +12,8 @@ export interface ItemEntity {
   health?: number;
   /** Entity.remainingFireTicks: a burning item */
   fireTicks?: number;
+  /** Entity.fallDistance, and whether the player threw it (ItemEntity.getOwner: a sculk shrieker knows who it was) */
+  fall?: number; thrower?: boolean;
 }
 /** fluid queries shared with the player code: height of the fluid in a block (0 to 1) and FlowingFluid.getFlow */
 export interface FluidInfo { fluidHeightAt(x: number, y: number, z: number, kind: number): number; flow(x: number, y: number, z: number, kind: number): [number, number, number]; }
@@ -21,6 +23,8 @@ export class Entities {
   items: ItemEntity[] = []; private nextId = 1;
   /** called when the player took something: the entity, how many items */
   onPickup: ((e: ItemEntity, count: number) => void) | null = null;
+  /** Entity.checkFallDamage (GameEvent.HIT_GROUND) and Block.stepOn of the block under a stack on the ground */
+  onLand: ((e: ItemEntity) => void) | null = null; onStand: ((e: ItemEntity) => void) | null = null;
   constructor(private sim: Sim, private it: Items, private rng: Rng, private fluids: FluidInfo) {}
   private rd(lo: number, hi: number) { return lo + this.rng.nextFloat() * (hi - lo); }
   /** new ItemEntity(level, x, y, z, stack): a small random hop */
@@ -99,6 +103,9 @@ export class Entities {
       const hitX = Math.abs(m[0] - e.vx) > 1e-9, hitZ = Math.abs(m[2] - e.vz) > 1e-9, hitY = Math.abs(m[1] - e.vy) > 1e-9;
       e.onGround = hitY && e.vy < 0;
       e.x += m[0]; e.y += m[1]; e.z += m[2];
+      // Entity.checkFallDamage: the fall (out of water) ends on the ground with a game event; then Block.stepOn
+      if (!(water > 0) && m[1] < 0) e.fall = (e.fall ?? 0) - m[1];
+      if (e.onGround) { if ((e.fall ?? 0) > 0) this.onLand?.(e); e.fall = 0; this.onStand?.(e); }
       if (hitX) e.vx = 0; if (hitZ) e.vz = 0; if (hitY) e.vy = 0;
       let ground = 0.98;
       if (e.onGround) { const below = sim.get(Math.floor(e.x), Math.floor(e.y - 0.999999), Math.floor(e.z)); ground *= info.blockData.get(sim.blocks.name(below))?.friction ?? 0.6; }

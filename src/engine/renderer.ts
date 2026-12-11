@@ -148,6 +148,12 @@ export interface Frame {
   eyeFluid: number; waterVision: number; /** GameRenderer.getNightVisionScale (0 without night vision) and getDarkenWorldAmount (a boss that darkens the world) */ nightVision?: number; darken?: number; /** the camera is a spectator's */ spectator?: boolean; outline: number[][] | null; underHorizon: boolean; roll?: Mat | null;
   /** the lowest y of the dimension (the void darkens the view below it) */
   minY?: number;
+  /** BlindnessFogEnvironment: the ticks of blindness left (-1 for ever), when the camera's player is blind */
+  blind?: number | null;
+  /** DarknessFogEnvironment: the blend factor of the darkness effect (undefined without it) */
+  darkness?: number;
+  /** LightmapRenderStateExtractor.calculateDarknessScale: how much the darkness effect takes off every light level now */
+  darkScale?: number;
   /** game time in ticks (clouds drift with it) */
   time?: number;
   /** camera relative geometry of this frame in the terrain vertex format (particles, falling blocks) */
@@ -517,8 +523,22 @@ export class Renderer implements MeshSink {
       // BossHealthOverlay.shouldCreateWorldFog (the dragon's bar): the world closes in
       if (f.bossFog) { envStart = Math.min(envStart, 10); envEnd = Math.min(envEnd, 96); skyEnd = envEnd; }
     }
-    // void darkness
-    const voidRange = 32, dark = Math.min(Math.max((voidRange + (f.minY ?? -64) - f.y) / voidRange, 0), 1);
+    // MobEffectFogEnvironment (blindness, then darkness; after lava and powder snow, before water and the air): how far one
+    // sees; the fog gets as dark as the effect is strong
+    let dark = Math.min(Math.max((32 + (f.minY ?? -64) - f.y) / 32, 0), 1);
+    const blind = f.blind, darkness = f.darkness ?? 0;
+    if (f.eyeFluid !== 2 && f.eyeFluid !== 3) {
+      if (blind !== undefined && blind !== null) {
+        const d = blind === -1 ? 5 : rdBlocks + (5 - rdBlocks) * Math.min(1, blind / 20);
+        envStart = d * 0.25; envEnd = d; skyEnd = d * 0.8;
+      } else if (f.darkness !== undefined) {
+        const d = rdBlocks + (15 - rdBlocks) * darkness;
+        envStart = d * 0.75; envEnd = d; skyEnd = d;
+      }
+    }
+    // FogEnvironment.getModifiedDarkness of the first mob effect that applies
+    if (blind !== undefined && blind !== null) dark = blind !== -1 && blind <= 19 ? Math.max(blind / 20, dark) : 1;
+    else if (f.darkness !== undefined) dark = Math.max(f.darkness, dark);
     if (dark > 0 && f.eyeFluid !== 2 && f.eyeFluid !== 3) { const b = (1 - dark) * (1 - dark); fogCol = fogCol.map((c) => c * b); }
     // FogRenderer.computeFogColor: a boss that darkens the world tints the fog, then the fog is brightened towards its brightest
     // colour by the water vision (in water) or by night vision
@@ -577,7 +597,8 @@ export class Renderer implements MeshSink {
     }
 
     // ---- terrain
-    env.lightmap(this.lightData, pt, this.gamma, f.nightVision ?? 0, darken);
+    // LightmapRenderStateExtractor: the darkness effect takes brightness away and pulses the whole light map darker
+    env.lightmap(this.lightData, pt, Math.max(0, this.gamma - (f.darkness ?? 0)), f.nightVision ?? 0, darken, f.darkScale ?? 0);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.lightTex);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 16, 16, gl.RGBA, gl.UNSIGNED_BYTE, this.lightData);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.atlas.tex);

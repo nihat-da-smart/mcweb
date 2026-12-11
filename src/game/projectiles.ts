@@ -138,6 +138,17 @@ export class Projectiles {
   clear() { this.arrows = []; this.tnt = []; this.thrown = []; this.spits = []; this.clouds = []; this.fireballs = []; this.rockets = []; this.eyes = []; this.bullets = []; this.bursts = []; this.delayed = []; }
   /** the living thing behind an owner, as something that can be hurt or blamed */
   target(o: Owner): Target | null { return o === 'player' ? this.game.mobs.world.player : o; }
+  /** Projectile.tick: GameEvent.PROJECTILE_SHOOT on its first tick, from whoever shot it */
+  private shot(p: { x: number; y: number; z: number; tickCount: number; owner: Owner }) { if (p.tickCount === 0) this.game.vibes.post('projectile_shoot', p.x, p.y, p.z, this.target(p.owner)); }
+  /**
+   * Projectile.onHit: GameEvent.PROJECTILE_LAND, from the projectile (its owner known to the listeners): where it struck a
+   * living thing, or at the middle of the block it struck, with that block
+   */
+  private landEvent(p: { x: number; y: number; z: number; owner: Owner; dead: boolean }, block: { bx: number; by: number; bz: number; state: number } | null) {
+    const src = { thing: 'projectile' as const, owner: this.target(p.owner), gone: () => p.dead };
+    if (block) this.game.vibes.post('projectile_land', block.bx + 0.5, block.by + 0.5, block.bz + 0.5, src, block.state);
+    else this.game.vibes.post('projectile_land', p.x, p.y, p.z, src);
+  }
 
   // ---------------- arrows
   /** new Arrow(level, x, y, z): 0.5 wide and high, base damage 2 */
@@ -268,6 +279,7 @@ export class Projectiles {
   private tickArrow(a: Arrow) {
     const g = this.game, w = g.world, info = g.info, b = g.blocks;
     if (!w.isLoaded(Math.floor(a.x), Math.floor(a.z))) return;
+    this.shot(a);
     a.ox = a.x; a.oy = a.y; a.oz = a.z; a.yRotO = a.yRot; a.xRotO = a.xRot; a.tickCount++;
     if (a.trident && !this.tridentReturn(a)) return;
     // a returning trident has no physics: it goes straight through, turned the way it came from, with no gravity
@@ -317,9 +329,9 @@ export class Projectiles {
       if (hits.length) { a.x = hits[0].x; a.y = hits[0].y; a.z = hits[0].z; } else { a.x = tx; a.y = ty; a.z = tz; }
       // Entity.applyEffectsFromBlocks: fire and lava on the way set it alight
       this.ignite(a, x0, y0, z0);
-      if (!hits.length) { if (hit) this.onHitBlock(a, hit.bx, hit.by, hit.bz, hit.state, hit.x, hit.y, hit.z, hit.face); break; }
+      if (!hits.length) { if (hit) { this.onHitBlock(a, hit.bx, hit.by, hit.bz, hit.state, hit.x, hit.y, hit.z, hit.face); this.landEvent(a, hit); } break; }
       let deflected = false;
-      for (const h of hits) { deflected = this.onHitEntity(a, h.t); if (a.dead || deflected) break; }
+      for (const h of hits) { deflected = this.onHitEntity(a, h.t); this.landEvent(a, null); if (a.dead || deflected) break; }
       if (!(a.pierce && !deflected)) break;
     }
     if (a.dead) return;
@@ -559,7 +571,8 @@ export class Projectiles {
     const g = this.game; if (!g.rules.tntExplodes) return false;
     const rot = Math.random() * f(Math.PI * 2), x = bx + 0.5, z = bz + 0.5;
     this.tnt.push({ id: this.nextId++, x, y: by, z, ox: x, oy: by, oz: z, vx: -Math.sin(rot) * 0.02, vy: f(0.2), vz: -Math.cos(rot) * 0.02, fuse, owner, onGround: false, dead: false });
-    if (sound) g.sounds.play('entity.tnt.primed', 1, 1, [x, by, z]);
+    // TntBlock.prime: the sound, and GameEvent.PRIME_FUSE by whoever lit it (not for TNT set off by a blast)
+    if (sound) { g.sounds.play('entity.tnt.primed', 1, 1, [x, by, z]); g.vibes.post('prime_fuse', x, by + 0.5, z, this.target(owner)); }
     return true;
   }
   /** primed TNT as a piston sees it (Entity.move with MoverType.PISTON): this is what makes a TNT cannon aim */
@@ -924,6 +937,7 @@ export class Projectiles {
   /** AbstractHurtingProjectile.tick */
   private tickFireball(b: Fireball) {
     const g = this.game, w = g.world, info = g.info, sm = b.small || !!b.skull || !!b.wind, half = sm ? 0.15625 : 0.5, h = sm ? 0.3125 : 1;
+    this.shot(b);
     b.ox = b.x; b.oy = b.y; b.oz = b.z;
     // a fireball whose mob is gone, or that flies into unloaded land, is gone too
     if ((b.owner && b.owner !== 'player' && b.owner.removed) || !w.isLoaded(Math.floor(b.x), Math.floor(b.z))) { b.dead = true; return; }
@@ -976,7 +990,7 @@ export class Projectiles {
         b.accel *= 0.5; b.vx = rp.vx; b.vy = rp.vy; b.vz = rp.vz; b.deflectedBy = rp.deflectedBy;
         if (sk) { sk.yRot = rp.yRot!; sk.yRotO = rp.yRotO!; }
       }
-    } else if (best || hit) { if (b.dragon) this.dragonBurst(b); else if (b.wind) this.windHit(b, best, best ? null : hit); else if (b.skull) this.skullHit(b, best); else this.fireballHit(b, best, best ? null : hit); }
+    } else if (best || hit) { if (b.dragon) this.dragonBurst(b); else if (b.wind) this.windHit(b, best, best ? null : hit); else if (b.skull) this.skullHit(b, best); else this.fireballHit(b, best, best ? null : hit); this.landEvent(b, best ? null : hit); }
     // createParticleTrail (DragonFireball.getTrailParticle: dragon's breath; a wind charge leaves none)
     if (!b.dead && !b.wind) { if (b.dragon) g.effects.spawn('dragon_breath', b.x, b.y + 0.5, b.z, 0, 0, 0, undefined, 1); else g.effects.spawn('smoke', b.x, b.y + 0.5, b.z); }
     if (b.y < w.minY - 128) b.dead = true;
@@ -1064,6 +1078,7 @@ export class Projectiles {
   }
   /** ShulkerBullet.tick */
   private tickBullet(u: Bullet) {
+    this.shot(u);
     const g = this.game, w = g.world, info = g.info, t = u.target, half = 0.15625, h = 0.3125;
     u.ox = u.x; u.oy = u.y; u.oz = u.z; u.yRotO = u.yRot; u.xRotO = u.xRot;
     if (!w.isLoaded(Math.floor(u.x), Math.floor(u.z))) { u.dead = true; return; }
@@ -1165,6 +1180,7 @@ export class Projectiles {
   private tickRocket(r: Rocket) {
     const g = this.game, R = Math.random;
     if (!g.world.isLoaded(Math.floor(r.x), Math.floor(r.z))) return;
+    this.shot(r);
     r.ox = r.x; r.oy = r.y; r.oz = r.z; r.yRotO = r.yRot; r.xRotO = r.xRot;
     if (r.attached) { this.tickAttachedRocket(r); return; }
     // Projectile.checkLeftOwner
@@ -1347,6 +1363,7 @@ export class Projectiles {
   }
   /** LlamaSpit.tick: what it hits on the way takes one point of spit damage from the llama; it is gone in a block or in water */
   private tickSpit(t: Thrown) {
+    this.shot(t);
     const g = this.game, w = g.world, px = t.x, py = t.y, pz = t.z, margin = Math.max(0, Math.min(0.3, (t.tickCount - 2) / 20));
     t.ox = px; t.oy = py; t.oz = pz;
     const hit = clipLine(w, g.blocks, g.info, px, py, pz, px + t.vx, py + t.vy, pz + t.vz);
@@ -1378,6 +1395,7 @@ export class Projectiles {
   /** ThrowableProjectile.tick: gravity, then drag, then the move and whatever it hits on the way */
   private tickThrown(t: Thrown) {
     const g = this.game, w = g.world;
+    this.shot(t);
     t.ox = t.x; t.oy = t.y; t.oz = t.z;
     t.vy -= THROWN_GRAVITY[t.item] ?? 0.03;
     const water = (g.info.fluid[w.getState(Math.floor(t.x), Math.floor(t.y), Math.floor(t.z))] & 3) === 1, k = water ? 0.8 : 0.99;
@@ -1411,7 +1429,7 @@ export class Projectiles {
     }
     t.tickCount++;
     if (this.deflects(best)) this.deflectOff(t, best);
-    else if (best || hit) { this.landThrown(t, best, margin, t.ox, t.oy, t.oz); t.dead = true; return; }
+    else if (best || hit) { this.landThrown(t, best, margin, t.ox, t.oy, t.oz); this.landEvent(t, best ? null : hit); t.dead = true; return; }
     if (t.y < -128) t.dead = true;
   }
   /**

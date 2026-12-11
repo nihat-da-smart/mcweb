@@ -4,6 +4,7 @@ import { THROWABLE } from './projectiles';
 import { FISH_BUCKETS, BUCKET_SOUNDS } from './mobs/aquatic';
 import { Axolotl } from './mobs/axolotl';
 import type { Game, Hit } from '../engine/game';
+import type { GSource } from './vibrations';
 import { F } from '../shared/stateinfo';
 import type { ItemStack } from './items';
 import { END } from './portal';
@@ -134,6 +135,8 @@ export class ItemUse {
     else if (b.get(s, 'waterlogged') === 'true') { sim.setBlock(x, y, z, b.with(s, 'waterlogged', 'false'), 3); if (!sim.rules.canSurvive(g.world.getState(x, y, z), x, y, z, sim)) sim.destroyBlock(x, y, z, true); }
     else return null;
     g.sounds.play(lava ? 'item.bucket.fill_lava' : 'item.bucket.fill', 1, 1, at);
+    // BucketItem.use: GameEvent.FLUID_PICKUP by whoever took it
+    g.vibes.post('fluid_pickup', x + 0.5, y + 0.5, z + 0.5, (g.sim.actor ?? null) as GSource | null);
     return lava ? 'lava_bucket' : 'water_bucket';
   }
   /** BucketItem.emptyContents where water evaporates (the Nether): a hiss and a puff of smoke instead of water */
@@ -156,6 +159,7 @@ export class ItemUse {
       if (!sim.setBlock(x, y, z, b.id(fluid === 1 ? 'water' : 'lava'), 11) && (info.fluid[g.world.getState(x, y, z)] & 4) === 0) return false;
     }
     g.sounds.play(fluid === 1 ? 'item.bucket.empty' : 'item.bucket.empty_lava', 1, 1, [x + 0.5, y + 0.5, z + 0.5]);
+    g.vibes.post('fluid_place', x + 0.5, y + 0.5, z + 0.5, null);
     return true;
   }
   /**
@@ -463,6 +467,8 @@ export class ItemUse {
         if (!sim.setBlock(x, y, z, b.id(fluid === 1 ? 'water' : 'lava'), 11) && (info.fluid[at(x, y, z)] & 4) === 0) return false;
       }
       g.sounds.play(fish ? 'item.bucket.empty_' + (BUCKET_SOUNDS[fish] ?? 'fish') : fluid === 1 ? 'item.bucket.empty' : 'item.bucket.empty_lava', 1, 1, [x + 0.5, y + 0.5, z + 0.5]);
+      // BucketItem.emptyContents: GameEvent.FLUID_PLACE by the player
+      g.vibes.post('fluid_place', x + 0.5, y + 0.5, z + 0.5, g.mobs.player);
       pouredAt = [x, y, z];
       return true;
     };

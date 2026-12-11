@@ -57,6 +57,14 @@ export interface BlockEntity {
   trial?: import('./trials').TrialData;
   /** vault (VaultBlockEntity): its config and its server and shared data */
   vault?: import('./trials').VaultData;
+  /** sculk sensor and shrieker: the vibration listener's data (VibrationSystem.Data, the `listener` tag) */
+  listener?: import('./vibrations').VibData;
+  /** sculk sensor: the frequency of the last vibration it took in (last_vibration_frequency) */
+  freq?: number;
+  /** sculk shrieker: the warning level of its last shriek (warning_level) */
+  warning?: number;
+  /** sculk catalyst: the charge cursors of its spreader */
+  cursors?: import('./sculk').Cursor[];
 }
 /**
  * CampfireBlock.makeParticles: a puff of the campfire's smoke (higher and longer lived over a signal fire) somewhere over the
@@ -85,7 +93,7 @@ interface Brew { input: string; potions: string[] | null; reagent: string; out: 
 const short = (id: string) => (id.startsWith('minecraft:') ? id.slice(10) : id);
 const key = (x: number, y: number, z: number) => x + ',' + y + ',' + z;
 /** block class to block entity type and slot count */
-const KINDS: [string, string, number][] = [['AbstractBannerBlock', 'banner', 0], ['BeehiveBlock', 'beehive', 0], ['ShulkerBoxBlock', 'shulker_box', 27], ['SignBlock', 'sign', 0], ['BeaconBlock', 'beacon', 0], ['EndGatewayBlock', 'gateway', 0], ['BrewingStandBlock', 'brewing', 5], ['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3], ['DispenserBlock', 'dispenser', 9], ['HopperBlock', 'hopper', 5], ['DaylightDetectorBlock', 'daylight', 0], ['JukeboxBlock', 'jukebox', 1], ['SpawnerBlock', 'spawner', 0], ['CampfireBlock', 'campfire', 4], ['ChiseledBookShelfBlock', 'chiseled_bookshelf', 6], ['CreakingHeartBlock', 'creaking_heart', 0], ['BrushableBlock', 'brushable', 0], ['DecoratedPotBlock', 'decorated_pot', 1], ['TrialSpawnerBlock', 'trial_spawner', 0], ['VaultBlock', 'vault', 0]];
+const KINDS: [string, string, number][] = [['AbstractBannerBlock', 'banner', 0], ['BeehiveBlock', 'beehive', 0], ['ShulkerBoxBlock', 'shulker_box', 27], ['SignBlock', 'sign', 0], ['BeaconBlock', 'beacon', 0], ['EndGatewayBlock', 'gateway', 0], ['BrewingStandBlock', 'brewing', 5], ['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3], ['DispenserBlock', 'dispenser', 9], ['HopperBlock', 'hopper', 5], ['DaylightDetectorBlock', 'daylight', 0], ['JukeboxBlock', 'jukebox', 1], ['SpawnerBlock', 'spawner', 0], ['CampfireBlock', 'campfire', 4], ['ChiseledBookShelfBlock', 'chiseled_bookshelf', 6], ['CreakingHeartBlock', 'creaking_heart', 0], ['BrushableBlock', 'brushable', 0], ['DecoratedPotBlock', 'decorated_pot', 1], ['TrialSpawnerBlock', 'trial_spawner', 0], ['VaultBlock', 'vault', 0], ['SculkSensorBlock', 'sculk_sensor', 0], ['SculkShriekerBlock', 'sculk_shrieker', 0], ['SculkCatalystBlock', 'sculk_catalyst', 0]];
 
 export class BlockEntities {
   private map = new Map<string, BlockEntity>();
@@ -102,7 +110,7 @@ export class BlockEntities {
     const k = key(x, y, z); let e = this.map.get(k);
     const kind = this.kindOf(this.game.world.getState(x, y, z));
     if (!kind) return null;
-    if (!e || e.type !== kind[0]) { e = { type: kind[0], x, y, z, items: new Array(kind[1]).fill(null) }; this.map.set(k, e); }
+    if (!e || e.type !== kind[0]) { e = { type: kind[0], x, y, z, items: new Array(kind[1]).fill(null) }; this.map.set(k, e); this.added(e); }
     // (a suspicious block rolls its loot when it is first brushed, with the brush and the player)
     if (e.lootTable && e.type !== 'brushable') this.unpack(e);
     return e;
@@ -129,6 +137,9 @@ export class BlockEntities {
       // TrialSpawnerBlockEntity and VaultBlockEntity.loadAdditional: their configurations
       if (kind[0] === 'trial_spawner') e.trial = Trials.createTrial(nbt);
       if (kind[0] === 'vault') e.vault = Trials.createVault(nbt);
+      // SculkSensorBlockEntity and SculkShriekerBlockEntity.loadAdditional: the last frequency, the warning level
+      if (kind[0] === 'sculk_sensor' && typeof nbt.last_vibration_frequency === 'number') e.freq = nbt.last_vibration_frequency;
+      if (kind[0] === 'sculk_shrieker' && typeof nbt.warning_level === 'number') e.warning = nbt.warning_level;
       // BannerBlockEntity.loadAdditional: the patterns of a template's banner (an end city's, a village's)
       // DecoratedPotBlockEntity.loadAdditional: the sherds on its sides
       if (kind[0] === 'decorated_pot' && nbt.sherds && typeof nbt.sherds === 'object') { const sd = (k: string) => { const v = nbt.sherds[k]; return short(String(typeof v === 'string' ? v : v?.id ?? '')); }; e.sherds = [sd('back'), sd('left'), sd('right'), sd('front')]; }
@@ -142,9 +153,11 @@ export class BlockEntities {
         if (pc) st.potion = String(typeof pc === 'string' ? pc : pc.potion ?? 'water').replace(/^minecraft:/, '');
         e.items[slot] = st;
       }
-      this.map.set(key(be.x, be.y, be.z), e); this.game.world.markUnsaved(be.x, be.z);
+      this.map.set(key(be.x, be.y, be.z), e); this.added(e); this.game.world.markUnsaved(be.x, be.z);
     }
   }
+  /** BlockEntity.setLevel: the listeners of the sculk blocks are there as soon as their block entity is */
+  private added(e: BlockEntity) { if (e.type === 'sculk_sensor' || e.type === 'sculk_shrieker' || e.type === 'sculk_catalyst') this.game.sculk.attach(e); }
   /** BlockEntity.setChanged: the chunk has something to save, and comparators next to the block read it again */
   changed(e: BlockEntity) {
     const g = this.game; g.world.markUnsaved(e.x, e.z);
@@ -153,10 +166,13 @@ export class BlockEntities {
   /** something that no comparator sees changed (the fire of a furnace burning down) */
   private touch(e: BlockEntity) { this.game.world.markUnsaved(e.x, e.z); }
   /** BlockEntity.preRemoveSideEffects: the block is gone, its contents spill out (Containers.dropContents) */
-  removed(x: number, y: number, z: number) {
+  removed(x: number, y: number, z: number, old = -1) {
     const k = key(x, y, z), e = this.map.get(k); if (!e) return;
     if (e.lootTable && e.type !== 'brushable') this.unpack(e);
+    // SculkShriekerBlockEntity.preRemoveSideEffects: broken while it shrieks, it still answers
+    if (e.type === 'sculk_shrieker' && old >= 0) this.game.sculk.preRemove(e, old);
     this.map.delete(k);
+    if (e.type === 'sculk_sensor' || e.type === 'sculk_shrieker' || e.type === 'sculk_catalyst') { this.game.sculk.removed(e); this.changedAt(x, z); return; }
     // BeaconBlockEntity.setRemoved
     if (e.type === 'beacon') this.game.sounds.play('block.beacon.deactivate', 1, 1, [x + 0.5, y + 0.5, z + 0.5]);
     // JukeboxBlockEntity: the disc jumps out on top and the music stops (setRemoved)
@@ -190,11 +206,11 @@ export class BlockEntities {
     if (Array.isArray(list)) for (const e of list) if (e && typeof e.type === 'string') {
       // BeaconBlockEntity.loadAdditional: the powers only; the pyramid and the beam are measured again
       if (e.type === 'beacon') { e.levels = 0; delete e.beam; delete e.checking; delete e.lastCheckY; }
-      this.map.set(key(e.x, e.y, e.z), e as BlockEntity);
+      this.map.set(key(e.x, e.y, e.z), e as BlockEntity); this.added(e as BlockEntity);
     }
   }
-  dropChunk(cx: number, cz: number) { for (const [k, e] of this.map) if (e.x >> 4 === cx && e.z >> 4 === cz) { if (e.song) this.game.recordEvent(e.x, e.y, e.z, null); this.map.delete(k); } }
-  clear() { this.map.clear(); }
+  dropChunk(cx: number, cz: number) { for (const [k, e] of this.map) if (e.x >> 4 === cx && e.z >> 4 === cz) { if (e.song) this.game.recordEvent(e.x, e.y, e.z, null); this.game.sculk?.removed(e); this.map.delete(k); } }
+  clear() { this.map.clear(); this.game.sculk?.clear(); }
 
   // ---------------- jukeboxes (JukeboxBlockEntity and JukeboxSongPlayer)
   /** JukeboxSong.fromStack: the song of an item, if it can be played */
@@ -566,6 +582,7 @@ export class BlockEntities {
       else if (e.type === 'creaking_heart') this.game.hearts.tick(e);
       else if (e.type === 'trial_spawner') this.game.trials.tickSpawner(e);
       else if (e.type === 'vault') this.game.trials.tickVault(e);
+      else if (e.type === 'sculk_sensor' || e.type === 'sculk_shrieker' || e.type === 'sculk_catalyst') this.game.sculk.tick(e);
       // TheEndGatewayBlockEntity.portalTick: it ages, its cooldown runs out, and every two minutes it flashes anyway
       else if (e.type === 'gateway') { const cool = (e.cooldown ?? 0) > 0; e.age = (e.age ?? 0) + 1; if (cool) e.cooldown!--; else if (e.age % 2400 === 0) e.cooldown = 40; }
       // DaylightDetectorBlock.tickEntity: a look at the sky once a second

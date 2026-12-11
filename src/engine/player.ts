@@ -39,7 +39,8 @@ export class Player {
   fovMod = 1; fovModO = 1; bob = 0; bobO = 0; walkDist = 0; walkDistO = 0;
   private moveDist = 0; private nextStep = 1; private insideStep: Uint8Array;
   /** called with the block state whose step sound should play, or -1 for a swim sound */
-  onStep: ((state: number) => void) | null = null;
+  /** a step (the block that sounds, -1 for a stroke in water) and the block that holds the player up */
+  onStep: ((state: number, support: number) => void) | null = null;
   /** the player touched the ground after falling this far, onto this block state (Entity.checkFallDamage) */
   onLand: ((fallDistance: number, state: number) => void) | null = null;
   onJump: (() => void) | null = null;
@@ -65,6 +66,8 @@ export class Player {
   canGlideWith: () => boolean = () => false;
   /** LivingEntity.updateFallFlying: the elytra wears every second of gliding; handleFallFlyingCollisions: the damage of hitting a wall */
   onGlideWear: (() => void) | null = null; onFlyIntoWall: ((damage: number) => void) | null = null;
+  /** LivingEntity.updateFallFlying: GameEvent.ELYTRA_GLIDE every ten ticks of a glide */
+  onGlide: (() => void) | null = null;
   /** the vehicle check of LivingEntity.canGlide (the game knows what the player rides) */
   riding: () => boolean = () => false;
   private climbable: Uint8Array; private fences: Uint8Array; private boxes: number[] = [];
@@ -304,9 +307,9 @@ export class Player {
         if ((this.onGround || climbing) && !this.swimming) {
           const e = this.onPos(0.2); let st = this.level.getState(e[0], e[1], e[2]); const above = this.level.getState(e[0], e[1] + 1, e[2]);
           if (this.insideStep[above]) st = above;
-          if (st !== 0) this.onStep?.(st);
+          if (st !== 0) this.onStep?.(st, onState);
           this.nextStep = Math.trunc(this.moveDist) + 1;
-        } else if (this.inWater) { this.nextStep = Math.trunc(this.moveDist) + 1; this.onStep?.(-1); }
+        } else if (this.inWater) { this.nextStep = Math.trunc(this.moveDist) + 1; this.onStep?.(-1, onState); }
       }
     }
     // Player.getBlockSpeedFactor: nothing slows a flying or gliding player
@@ -524,7 +527,7 @@ export class Player {
     if (this.vy > -0.5 && this.fallDistance > 1) this.fallDistance = 1;
     if (!this.canGlide()) { this.fallFlying = false; return; }
     const n = this.fallFlyTicks + 1;
-    if (n % 10 === 0 && (n / 10) % 2 === 0) this.onGlideWear?.();
+    if (n % 10 === 0) { if ((n / 10) % 2 === 0) this.onGlideWear?.(); this.onGlide?.(); }
   }
   /** Entity.calculateViewVector with Mth's sine table, as the elytra uses it (getLookAngle) */
   private lookAngle(): [number, number, number] {

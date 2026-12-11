@@ -276,7 +276,7 @@ function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
         if (!m.alive) return;
         const d = m.data, dir = d.swellDir ?? -1;
         d.oldSwell = d.swell ?? 0;
-        if (dir > 0 && (d.swell ?? 0) === 0) m.playSound('entity.creeper.primed', 1, 0.5);
+        if (dir > 0 && (d.swell ?? 0) === 0) { m.playSound('entity.creeper.primed', 1, 0.5); m.world.gameEvent?.('prime_fuse', m.x, m.y, m.z, m); }
         d.swell = Math.max((d.swell ?? 0) + dir, 0);
         if (d.swell >= 30) { d.swell = 30; m.removed = true; m.world.explode(m, m.x, m.y, m.z, m.data.powered ? 6 : 3); }
       },

@@ -155,6 +155,8 @@ export class Weather {
         if (g.difficulty >= 2) this.spawnFire(b, 4);
         const sx = Math.floor(b.x), sy = Math.floor(b.y - 1.0e-6), sz = Math.floor(b.z);
         g.sim.redstone.rodStruck(sx, sy, sz);
+        // GameEvent.LIGHTNING_STRIKE
+        if (!b.visualOnly) g.vibes.post('lightning_strike', b.x, b.y, b.z, null);
       }
       b.life--;
       if (b.life < 0) {

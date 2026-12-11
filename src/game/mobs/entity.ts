@@ -166,6 +166,8 @@ export interface MobWorld extends PathLevel {
   vibration?(x: number, y: number, z: number, target: () => number[] | null, ticks: number): void;
   /** VibrationSystem.Listener.isOccluded: wool (occludes_vibration_signals) in the way along every side of the line */
   vibrationOccluded?(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): boolean;
+  /** Level.gameEvent: something happened at a point (a step, a landing, a death), set off by a mob, the player or nothing, at a block */
+  gameEvent?(event: string, x: number, y: number, z: number, src?: unknown, state?: number): void;
   /** a bit of a block (ParticleTypes.BLOCK) flying off from a point, tinted for the block at (bx, by, bz) */
   blockDust?(state: number, x: number, y: number, z: number, bx: number, by: number, bz: number): void;
   /** ParticleTypes.BLOCK_CRUMBLE of a block state (by name, with properties in brackets) */
@@ -630,9 +632,10 @@ export class Mob implements PathMob, Target {
     if (w.info.flags[on] & F.AIR) this.processFlapping();
     else if (this.moveDist > this.nextStep) {
       this.nextStep = this.nextStepAt(this.moveDist);
-      // Entity.waterSwimSound: swimming makes a sound of its own
-      if (!this.onGround && this.inWater && on !== 0 && !this.def.quiet) this.playSound(this.def.swimSound ?? 'entity.generic.swim', Math.min(1, Math.sqrt(this.vx * this.vx * 0.2 + this.vy * this.vy + this.vz * this.vz * 0.2) * 0.35), 1 + (this.rnd.float() - this.rnd.float()) * 0.4);
-      else if (this.onGround && !this.inWater && on !== 0 && !this.def.quiet) this.playStepSound(on);
+      // Entity.waterSwimSound: swimming makes a sound of its own; steps and strokes are game events (GameEvent.STEP and SWIM,
+      // the step with the block it stands on: wool and carpets dampen it)
+      if (!this.onGround && this.inWater && on !== 0) { if (!this.def.quiet) this.playSound(this.def.swimSound ?? 'entity.generic.swim', Math.min(1, Math.sqrt(this.vx * this.vx * 0.2 + this.vy * this.vy + this.vz * this.vz * 0.2) * 0.35), 1 + (this.rnd.float() - this.rnd.float()) * 0.4); w.gameEvent?.('swim', this.x, this.y, this.z, this); }
+      else if (this.onGround && !this.inWater && on !== 0) { if (!this.def.quiet) this.playStepSound(on); w.gameEvent?.('step', this.x, this.y, this.z, this, w.getState(Math.floor(this.x), Math.floor(this.y - 1.0e-5), Math.floor(this.z))); }
     }
     // blocks the mob is inside of (cobwebs, berry bushes, fire); then rain puts a fire out (Entity.move)
     const wasOnFire = this.fireTicks > 0;
@@ -703,6 +706,8 @@ export class Mob implements PathMob, Target {
   }
   /** LivingEntity.causeFallDamage */
   protected land(dist: number) {
+    // Entity.checkFallDamage: GameEvent.HIT_GROUND, with the block it came down on
+    const w = this.world; w.gameEvent?.('hit_ground', this.x, this.y, this.z, this, w.getState(Math.floor(this.x), Math.floor(this.y - 1.0e-5), Math.floor(this.z)));
     this.world.landedOn?.(this, Math.floor(this.x), Math.floor(this.y - 0.2), Math.floor(this.z));
     this.def.onFall?.(this, dist);
     // the fall_damage_immune entity tag (cats, ocelots, chickens, parrots...)
@@ -828,8 +833,11 @@ export class Mob implements PathMob, Target {
     if (armor > 0 && !BYPASSES_ARMOR.has(type)) amount = afterArmor(amount, armor, this.armorToughness(), src?.armorEffect ?? 0);
     amount = this.effects.resist(amount, type);
     const before = amount; amount = Math.max(amount - this.absorption, 0); this.absorption -= before - amount;
-    if (amount !== 0) this.health -= amount;
+    // (GameEvent.ENTITY_DAMAGE comes from the one hurt)
+    if (amount !== 0) { this.health -= amount; this.world.gameEvent?.('entity_damage', this.x, this.y, this.z, this); }
   }
+  /** Entity.dampensVibrations: a warden makes none */
+  dampensVibrations(): boolean { return false; }
   /** the ARMOR and ARMOR_TOUGHNESS attributes: its own and those of the armour it wears */
   protected armorPoints(): number { return this.wornAttribute('armor', this.def.armor ?? 0); }
   protected armorToughness(): number { return this.wornAttribute('armor_toughness', 0); }
@@ -952,6 +960,8 @@ export class Mob implements PathMob, Target {
   protected die() {
     const w = this.world;
     this.useTicks = -1;
+    // LivingEntity.die: GameEvent.ENTITY_DIE before the loot (the sculk catalyst near takes the experience)
+    w.gameEvent?.('entity_die', this.x, this.y, this.z, this);
     if ((this.killer as Mob | null)?.def?.type === 'wither') w.witherRose?.(this.x, this.y, this.z);
     // baby animals leave nothing behind, monsters always do (Monster.shouldDropLoot / shouldDropExperience)
     if (!this.baby || this.def.monster) {
@@ -978,12 +988,15 @@ export class Mob implements PathMob, Target {
       const ar = this.data.armor as (ItemStack | null)[] | undefined;
       if (ar) for (let i = 3; i >= 0; i--) if (dropGear(i, ar[i])) ar[i] = null;
       // Mob.getBaseExperienceReward: a little more for every piece of equipment it keeps; Zombie: two and a half times as much for a baby
-      if (this.killedByPlayer) {
-        let xp = this.xpReward !== undefined ? Math.trunc(this.xpReward * (this.baby ? 2.5 : 1)) + (this.hand ? 1 + this.rnd.int(3) : 0) : 1 + this.rnd.int(3);
-        if (this.xpReward !== undefined && ar) for (let i = 3; i >= 0; i--) if (ar[i] && !drops?.[i]) xp += 1 + this.rnd.int(3);
-        w.giveXp(xp, this.x, this.y, this.z);
-      }
+      if (this.killedByPlayer && !this.data.xpConsumed) w.giveXp(this.experienceReward(), this.x, this.y, this.z);
     }
+  }
+  /** Mob.getBaseExperienceReward: a little more for every piece of equipment it keeps; Zombie: two and a half times as much for a baby */
+  experienceReward(): number {
+    const ar = this.data.armor as (ItemStack | null)[] | undefined, drops = this.data.gearDrop as boolean[] | undefined;
+    let xp = this.xpReward !== undefined ? Math.trunc(this.xpReward * (this.baby ? 2.5 : 1)) + (this.hand ? 1 + this.rnd.int(3) : 0) : 1 + this.rnd.int(3);
+    if (this.xpReward !== undefined && ar) for (let i = 3; i >= 0; i--) if (ar[i] && !drops?.[i]) xp += 1 + this.rnd.int(3);
+    return xp;
   }
 
   // ---------------- tick

@@ -166,6 +166,10 @@ export class Survival {
     this.entities = new Entities(g.sim, this.items, this.rng, g.player);
     this.orbs = new Orbs(g.sim, this.rng, g.player); this.takeXpDelay = 0;
     this.entities.onPickup = (e) => { g.sounds.play('entity.item.pickup', 0.2, (Math.random() - Math.random()) * 1.4 + 2.0, [e.x, e.y, e.z]); };
+    // a stack that lands, or lies on a sculk sensor or shrieker (ItemEntity: wool dampens; the thrower is its owner)
+    const itemSrc = (e: ItemEntity) => ({ thing: 'item' as const, owner: e.thrower ? g.mobs.player : null, dampens: this.items.inTag(e.stack.id, 'dampens_vibrations'), gone: () => e.dead });
+    this.entities.onLand = (e) => g.vibes.post('hit_ground', e.x, e.y, e.z, itemSrc(e), g.world.getState(Math.floor(e.x), Math.floor(e.y - 1.0e-5), Math.floor(e.z)));
+    this.entities.onStand = (e) => g.sculk.stepOn(Math.floor(e.x), Math.floor(e.y - 0.2), Math.floor(e.z), itemSrc(e), e.x, e.y, e.z);
     g.sim.onLoot = (table, state, x, y, z) => { for (const s of this.loot.table(table, { state, x, y, z, tool: this.inv.held, entity: true })) this.entities.popResource(x, y, z, s); };
     this.blockEntities.clear(); this.enderItems.fill(null); g.special.clear();
     // saved with a chunk: its block entities, and the blocks that pistons were moving in it
@@ -213,7 +217,7 @@ export class Survival {
   shoulder: [any, any] = [null, null]; shoulderSince = 0;
   save(): unknown {
     return { sh: this.shoulder[0] || this.shoulder[1] ? this.shoulder : undefined, eff: this.effects.save(), abs: this.absorption || undefined, rest: this.timeSinceRest, mode: this.mode, prev: this.previousMode ?? undefined, inv: this.inv.toJSON(), sel: this.inv.selected, health: this.health, food: this.food, sat: this.saturation, exh: this.exhaustion, air: this.air, fire: this.fireTicks, frz: this.ticksFrozen || undefined,
-      xp: [this.xpLevel, this.xpProgress, this.xpTotal], items: this.entities.save(), orbs: this.orbs.save(), es: this.enchantSeed, dead: this.dead, ender: this.enderItems.some((i) => i) ? this.enderItems : undefined, rop: this.raidOmenPos ?? undefined };
+      xp: [this.xpLevel, this.xpProgress, this.xpTotal], wst: this.game.sculk.saveTracker(), items: this.entities.save(), orbs: this.orbs.save(), es: this.enchantSeed, dead: this.dead, ender: this.enderItems.some((i) => i) ? this.enderItems : undefined, rop: this.raidOmenPos ?? undefined };
   }
   load(o: any) {
     if (!o) return;
@@ -224,6 +228,7 @@ export class Survival {
     this.timeSinceRest = o.rest ?? 0; this.effects.load(o.eff); this.absorption = o.abs ?? 0;
     this.health = o.health ?? 20; this.food = o.food ?? 20; this.saturation = o.sat ?? 5; this.exhaustion = o.exh ?? 0; this.air = o.air ?? 300; this.fireTicks = o.fire ?? 0; this.ticksFrozen = o.frz ?? 0;
     if (Array.isArray(o.xp)) [this.xpLevel, this.xpProgress, this.xpTotal] = o.xp;
+    this.game.sculk.loadTracker(o.wst);
     this.entities.load(o.items);
     this.orbs.load(o.orbs);
     if (typeof o.es === 'number') this.enchantSeed = o.es;
@@ -356,6 +361,8 @@ export class Survival {
     for (let i = 0; i < 5; i++) {
       const cur = this.inv.items[36 + i], prev = this.worn[i]; if (cur === prev) continue;
       this.worn[i] = cur;
+      // LivingEntity.onEquipItem: a piece of armour put on or taken off is GameEvent.EQUIP or UNEQUIP (doesEmitEquipEvent)
+      if (i < 4 && this.wornKnown && !this.spectator && !(prev && cur && prev.id === cur.id && (prev.damage ?? 0) === (cur.damage ?? 0)) && (prev || cur) && g.mobs) g.vibes.post(cur && g.itemData.get(cur.id, 'equippable') ? 'equip' : 'unequip', p.x, p.y, p.z, g.mobs.player);
       if (!this.wornKnown || !cur || this.spectator || (prev && prev.id === cur.id && (prev.damage ?? 0) === (cur.damage ?? 0))) continue;
       const eq = g.itemData.get(cur.id, 'equippable');
       if (eq && eq.slot === names[i]) g.sounds.play(String(eq.equip_sound ?? 'item.armor.equip_generic').replace(/^minecraft:/, ''), 1, 1, [p.x, p.y, p.z]);
@@ -535,7 +542,11 @@ export class Survival {
       if (prot > 0) amount *= 1 - Math.min(Math.max(prot, 0), 20) / 25;
     }
     const before = amount; amount = Math.max(amount - this.absorption, 0); this.absorption -= before - amount;
-    if (amount !== 0) { this.exhaust(exhaustion); this.health = Math.max(this.health - amount, 0); }
+    if (amount !== 0) {
+      this.exhaust(exhaustion); this.health = Math.max(this.health - amount, 0);
+      // GameEvent.ENTITY_DAMAGE, from the one hurt
+      const g = this.game, p = g.player; if (g.mobs) g.vibes.post('entity_damage', p.x, p.y, p.z, g.mobs.player);
+    }
   }
   /** LivingEntity.doHurtEquipment: every piece loses a quarter of the blow in durability, at least one point */
   private hurtEquipment(slots: number[], amount: number, type = '') {
@@ -557,19 +568,23 @@ export class Survival {
     g.sounds.play('entity.player.death', 1, (Math.random() - Math.random()) * 0.2 + 1.0, [p.x, p.y, p.z]);
     // LivingEntity.createWitherRose: killed by a wither, a wither rose
     if ((by as Mob | null | undefined)?.def?.type === 'wither') g.mobs.witherRose(p.x, p.y, p.z);
+    // ServerPlayer.die: GameEvent.ENTITY_DIE before the loot (a sculk catalyst near takes the experience)
+    g.vibes.post('entity_die', p.x, p.y, p.z, g.mobs.player);
     // Inventory.dropAll: every stack is thrown in a random direction (with the game rule keep_inventory all of it stays)
     if (!g.rules.keepInventory) {
       for (let i = 0; i < this.inv.items.length; i++) { const s = this.inv.items[i]; if (!s) continue; this.inv.items[i] = null; this.throwItem(s, true); }
       // Player.getBaseExperienceReward: seven points a level, a hundred at most, as orbs where the player died
-      if (!this.spectator) this.orbs.award(p.x, p.y, p.z, Math.min(this.xpLevel * 7, 100));
+      if (!this.spectator && !this.xpConsumed) this.orbs.award(p.x, p.y, p.z, Math.min(this.xpLevel * 7, 100));
       this.xpLevel = 0; this.xpProgress = 0; this.xpTotal = 0;
     }
     g.onDeath();
   }
+  /** LivingEntity.skipDropExperience: a sculk catalyst took the experience of this death */
+  xpConsumed = false;
   /** the player pressed respawn */
   respawn() {
     const g = this.game, p = g.player;
-    this.reset();
+    this.reset(); this.xpConsumed = false;
     p.fallDistance = 0; p.flying = false; p.spinTicks = 0; this.spinDmg = 0; this.spinItem = null; this.resetImpulse(); this.arrowCount = 0; this.removeArrowTime = 0; this.stingerCount = 0; this.removeStingerTime = 0;
     // the respawn point is in the overworld (a bed) or where its anchor is: from another dimension the player is taken there
     // first, and placed on arrival
@@ -594,6 +609,8 @@ export class Survival {
   /** Block.fallOn for the block the player landed on, then LivingEntity.causeFallDamage */
   private landed(dist: number, state: number) {
     const g = this.game, b = g.blocks, name = b.name(state), info = g.info;
+    // Entity.checkFallDamage: GameEvent.HIT_GROUND, with the block that holds the player up
+    { const p = g.player; g.vibes.post('hit_ground', p.x, p.y, p.z, g.mobs.player, g.world.getState(Math.floor(p.x), Math.floor(p.y - 1.0e-5), Math.floor(p.z))); }
     let mod = 1;
     if (name === 'hay_block' || name === 'honey_block') mod = 0.2;
     else if (name === 'slime_block' || name === 'powder_snow' || (info.fluid[state] & 3) === 1) mod = 0;
@@ -626,6 +643,8 @@ export class Survival {
     for (const [id, c] of this.cooldowns) if (c[1] <= this.tickCount) this.cooldowns.delete(id);
     this.trackEquipment();
     if (this.takeXpDelay > 0) this.takeXpDelay--;
+    // ServerPlayer.tick: the warden spawn tracker (dead or alive)
+    this.game.sculk.tickTracker();
     // (the world goes on while the player is dead: its block entities too)
     if (this.dead) { this.deathTime++; this.entities.tick(null, () => false); this.orbs.tick(null, null, () => false); this.blockEntities.tick(); return; }
     // LivingEntity.tick: an arrow falls out every (30 - count) seconds
@@ -795,7 +814,10 @@ export class Survival {
       const sx = Math.sin(p.pitch * DEG), cx = Math.cos(p.pitch * DEG), sy = Math.sin(p.yaw * DEG), cy = Math.cos(p.yaw * DEG), dir = Math.random() * Math.PI * 2, pow = 0.02 * Math.random();
       vx = -sy * cx * 0.3 + Math.cos(dir) * pow; vy = -sx * 0.3 + 0.1 + (Math.random() - Math.random()) * 0.1; vz = cy * cx * 0.3 + Math.sin(dir) * pow;
     }
-    return this.entities.spawn(p.x, p.y + p.eyeHeight - 0.3, p.z, s, vx, vy, vz, 40);
+    const e = this.entities.spawn(p.x, p.y + p.eyeHeight - 0.3, p.z, s, vx, vy, vz, 40);
+    // Player.drop with retainOwnership (not what spills out at death): the stack knows who threw it
+    if (!randomly) e.thrower = true;
+    return e;
   }
   /** the drop key: one item of the held stack, or the whole stack */
   dropHeld(all: boolean) {
@@ -811,7 +833,7 @@ export class Survival {
   onSimEvent(type: number, x: number, y: number, z: number, data: number) {
     if (type === EV_DROPS) { for (const s of this.loot.blockDrops({ state: data, x, y, z, tool: null, entity: false })) this.entities.popResource(x, y, z, s); this.game.mobs.infestedBroken(x, y, z, data); }
     else if (type === EV_MENU) this.game.openMenu(x, y, z, data);
-    else if (type === EV_BE_REMOVED) this.blockEntities.removed(x, y, z);
+    else if (type === EV_BE_REMOVED) this.blockEntities.removed(x, y, z, data);
     else if (type === EV_BED) this.game.sleep.use(x, y, z, data);
     else if (type === EV_BELL) { this.game.special.ring(x, y, z, ['down', 'up', 'north', 'south', 'west', 'east'][data]); this.game.raids.bellRung(x, y, z); }
     else if (type === EV_HIVE_FIRE) this.game.beehives.fireNext(x, y, z);
@@ -924,8 +946,9 @@ export class Survival {
     // DecoratedPotBlock.playerWillDestroy: a tool that breaks pots cracks it first (it shatters, into its sherds)
     state = g.archaeology.playerWillDestroy(x, y, z, state);
     g.playBreak(state, x, y, z);
-    // Block.playerWillDestroy: breaking what piglins guard angers them, seen or not
+    // Block.playerWillDestroy: breaking what piglins guard angers them, seen or not; GameEvent.BLOCK_DESTROY by the player
     if (g.mobs.world.blockTag(state, 'guarded_by_piglins')) g.mobs.angerPiglins(false);
+    g.vibes.post('block_destroy', x + 0.5, y + 0.5, z + 0.5, g.mobs.player, state);
     // CreakingHeartBlock.playerWillDestroy: its creaking dies, and a natural heart gives experience
     if (g.hearts.isHeart(state)) g.hearts.playerWillDestroy(x, y, z, state, false);
     // TripWireBlock.playerWillDestroy: string cut with shears is disarmed first, so the hooks let go without a signal
@@ -971,6 +994,8 @@ export class Survival {
   private beginUse(s: ItemStack, ticks: number, kind: UseKind) {
     const g = this.game;
     this.useRemaining = this.useTotal = ticks; this.useItem = s; this.useHand = this.inv.hand; this.useKind = kind; g.player.usingItem = true;
+    // LivingEntity.startUsingItem: GameEvent.ITEM_INTERACT_START (ItemStack.causeUseVibration: not for spears)
+    this.useVibration(s, 'item_interact_start');
     // UseEffects: most items slow the player to a fifth and do not let a sprint start
     const fx = g.itemData.get(s.id, 'use_effects'); g.player.useCanSprint = !!fx?.can_sprint; g.player.useSpeed = fx?.speed_multiplier ?? 0.2;
   }
@@ -1111,7 +1136,17 @@ export class Survival {
     }
     return 0;
   }
-  stopUse() { this.useRemaining = 0; this.useItem = null; this.useKind = ''; if (this.game.player) this.game.player.usingItem = false; if (this.game.spears) this.game.spears.recent = null; }
+  stopUse() {
+    // LivingEntity.stopUsingItem: GameEvent.ITEM_INTERACT_FINISH when something was in use
+    if (this.useItem && this.useKind) this.useVibration(this.useItem, 'item_interact_finish');
+    this.useRemaining = 0; this.useItem = null; this.useKind = ''; if (this.game.player) this.game.player.usingItem = false; if (this.game.spears) this.game.spears.recent = null;
+  }
+  /** ItemStack.causeUseVibration: the use_effects of most items make the player's use of them a game event */
+  useVibration(s: ItemStack, event: string) {
+    const g = this.game, p = g.player;
+    if (g.itemData.get(s.id, 'use_effects')?.interact_vibrations === false || !g.mobs) return;
+    g.vibes.post(event, p.x, p.y, p.z, g.mobs.player);
+  }
   /** LivingEntity.releaseUsingItem: the use key was let go (a drawn bow shoots, BowItem.releaseUsing) */
   releaseUse() {
     const g = this.game, p = g.player, s = this.useItem, slot = this.useHand === 1 ? 40 : this.inv.selected;
@@ -1262,6 +1297,8 @@ export class Survival {
     const g = this.game, p = g.player, food = g.itemData.get(s.id, 'food'), rest = g.itemData.get(s.id, 'use_remainder');
     this.consumeEffects(s);
     this.applyConsumeEffects(s);
+    // Consumable.onConsume: GameEvent.DRINK or EAT
+    g.vibes.post(g.itemData.get(s.id, 'consumable')?.animation === 'drink' ? 'drink' : 'eat', p.x, p.y, p.z, g.mobs.player);
     if (food) { this.eat(food.nutrition ?? 0, food.saturation ?? 0); g.sounds.play('entity.player.burp', 0.5, 0.9 + Math.random() * 0.1, [p.x, p.y, p.z]); }
     // ItemStack.applyAfterUseComponentSideEffects: the use_cooldown component (a chorus fruit: a second before the next)
     const cd = g.itemData.get(s.id, 'use_cooldown');
@@ -1315,6 +1352,8 @@ export class Survival {
         g.effects.spawn('portal', ox + (xx - ox) * d + (Math.random() - 0.5) * 0.6 * 2, oy + (y - oy) * d + Math.random() * p.height, oz + (zz - oz) * d + (Math.random() - 0.5) * 0.6 * 2, xa, ya, za);
       }
       g.sounds.play('item.chorus_fruit.teleport', 1, 1, [xx, y, zz]);
+      // TeleportRandomlyConsumeEffect: GameEvent.TELEPORT where the player was
+      g.vibes.post('teleport', ox, oy, oz, g.mobs.player);
       p.fallDistance = 0;
       return;
     }

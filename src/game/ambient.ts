@@ -4,7 +4,7 @@ import type { Game } from '../engine/game';
 import { F } from '../shared/stateinfo';
 
 const NONE = 0, TORCH = 1, WALL_TORCH = 2, REDSTONE_TORCH = 3, REDSTONE_WALL_TORCH = 4, FURNACE = 5, SMOKER = 6, BLAST_FURNACE = 7, FIRE = 8, CAMPFIRE = 9, LAVA = 10, LEAVES = 11, ROD = 12, PORTAL = 13, BREWING = 14,
-  END_PORTAL = 15, END_GATEWAY = 16, END_ROD = 17, ANCHOR = 18, HIVE = 19, CANDLE = 20, HEART = 21, EYEBLOSSOM = 22;
+  END_PORTAL = 15, END_GATEWAY = 16, END_ROD = 17, ANCHOR = 18, HIVE = 19, CANDLE = 20, HEART = 21, EYEBLOSSOM = 22, SCULK = 23;
 /** CandleBlock.PARTICLE_OFFSETS (by the number of candles) and CandleCakeBlock's: where the wicks burn, in sixteenths */
 const WICKS: number[][][] = [[], [[8, 8, 8]], [[6, 7, 8], [10, 8, 7]], [[8, 5, 10], [6, 7, 8], [9, 8, 7]], [[7, 5, 9], [10, 7, 9], [6, 7, 6], [9, 8, 6]]];
 /** AbstractCandleBlock.getParticleOffsets: the wicks of a candle block or a candle cake, as fractions of the block */
@@ -44,6 +44,7 @@ export class Ambient {
       else if (info.isA(name, 'AbstractCandleBlock') && b.get(s, 'lit') === 'true') kinds[s] = CANDLE;
       else if (info.isA(name, 'CreakingHeartBlock') && b.get(s, 'creaking_heart_state') !== 'uprooted') kinds[s] = HEART;
       else if (name === 'open_eyeblossom') kinds[s] = EYEBLOSSOM;
+      else if (info.isA(name, 'SculkSensorBlock') || name === 'sculk_shrieker' || name === 'sculk_catalyst') kinds[s] = SCULK;
       // TorchBlock.flameParticle
       if (kinds[s] === TORCH || kinds[s] === WALL_TORCH) this.flame[name] = name.startsWith('soul') ? 'soul_fire_flame' : name.startsWith('copper') ? 'copper_fire_flame' : 'flame';
     }
@@ -79,6 +80,12 @@ export class Ambient {
       case HEART:
         g.survival.blockEntities.ensure(x, y, z);
         if (g.hearts.active() && Math.floor(R() * 16) === 0 && g.hearts.surrounded(x, y, z)) g.sounds.play('block.creaking_heart.idle', 1, 1, [x, y, z]);
+        break;
+      // SculkSensorBlock.animateTick: an active sensor gives off red dust (and the sculk blocks of a world made before their
+      // block entities ticked get theirs)
+      case SCULK:
+        g.survival.blockEntities.ensure(x, y, z);
+        if (b.name(s) !== 'sculk_shrieker' && b.name(s) !== 'sculk_catalyst') g.sculk.sensorDust(s, x, y, z);
         break;
       // EyeblossomBlock.animateTick: an open one on pale moss now and then makes its sound
       case EYEBLOSSOM:

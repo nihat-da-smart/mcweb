@@ -583,7 +583,8 @@ export class Hoglin extends BrainMob {
   protected die() {
     if (!this.baby) { super.die(); return; }
     this.useTicks = -1;
-    if (this.killedByPlayer) this.world.giveXp(3, this.x, this.y, this.z);
+    this.world.gameEvent?.('entity_die', this.x, this.y, this.z, this);
+    if (this.killedByPlayer && !this.data.xpConsumed) this.world.giveXp(3, this.x, this.y, this.z);
   }
   protected convertInto(into: string): Mob | null { const z = super.convertInto(into); if (z && this.data.persistent) z.data.persistent = true; return z; }
 }
@@ -1145,6 +1146,7 @@ export class Piglin extends BrainMob {
   protected die() {
     const w = this.world;
     this.useTicks = -1;
+    w.gameEvent?.('entity_die', this.x, this.y, this.z, this);
     for (const s of w.loot('entities/' + this.def.type, this)) w.spawnItem(this.x, this.y, this.z, s);
     for (const s of this.inv) this.spawnItem(s);
     this.data.inv = [];
@@ -1159,13 +1161,14 @@ export class Piglin extends BrainMob {
     if (this.hand) drop(this.data.handStack ?? { id: this.hand, count: 1 }, !!this.data.handDrop);
     if (this.data.offhand) drop(this.data.offStack ?? { id: this.data.offhand, count: 1 }, true);
     for (let i = 0; i < 4; i++) drop(this.armor[i], !!this.data.armorDrop?.[i]);
-    // Mob.getBaseExperienceReward: a piglin's five points (Piglin.getBaseExperienceReward), a brute's twenty and a little for gear that may drop
-    if (this.killedByPlayer) {
-      let xp = 5;
-      if (this.brute) { xp = 20; if (this.hand && !this.data.handDrop) xp += 1 + this.rnd.int(3); for (let i = 0; i < 4; i++) if (this.armor[i] && !this.data.armorDrop?.[i]) xp += 1 + this.rnd.int(3); }
-      w.giveXp(xp, this.x, this.y, this.z);
-    }
+    if (this.killedByPlayer && !this.data.xpConsumed) w.giveXp(this.experienceReward(), this.x, this.y, this.z);
     this.hand = null; this.data.offhand = undefined; this.data.armor = undefined;
+  }
+  /** Mob.getBaseExperienceReward: a piglin's five points (Piglin.getBaseExperienceReward), a brute's twenty and a little for gear that may drop */
+  experienceReward(): number {
+    let xp = 5;
+    if (this.brute) { xp = 20; if (this.hand && !this.data.handDrop) xp += 1 + this.rnd.int(3); for (let i = 0; i < 4; i++) if (this.armor[i] && !this.data.armorDrop?.[i]) xp += 1 + this.rnd.int(3); }
+    return xp;
   }
 }
 /** RandomSource.createThreadLocalInstance(gameTime).nextFloat(): the same draw for every piglin in a tick */

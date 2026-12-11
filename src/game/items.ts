@@ -61,6 +61,8 @@ export interface GameData {
   instruments?: Record<string, { sound: string; range: number; duration: number; key: string }>; instrumentTags?: Record<string, string[]>;
   /** the trial spawner configurations (trial_spawner registry) by their keys */
   trialSpawners?: Record<string, any>;
+  /** the game event tags (vibrations, warden_can_listen...) */
+  gameEventTags?: Record<string, string[]>;
 }
 
 export class Items {

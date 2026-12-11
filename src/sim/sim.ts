@@ -132,8 +132,6 @@ export class Sim {
   containerSignal: ((s: number, x: number, y: number, z: number) => number) | null = null;
   /** the jukebox at a position: 15 while a song plays, or (analog) the comparator output of the disc in it */
   jukeboxSignal: ((x: number, y: number, z: number, analog: boolean) => number) | null = null;
-  /** Level.gameEvent for the listeners there are (allays hearing note blocks) */
-  gameEvent: ((event: string, x: number, y: number, z: number) => void) | null = null;
   /** CreakingHeartBlock.updateState (set by the game, which knows the time of night) */
   heartState: ((s: number, x: number, y: number, z: number) => number) | null = null;
   /** EyeblossomBlock.tryChangingState (and FlowerPotBlock.randomTick for one in a pot): `random` for a random tick */
@@ -144,6 +142,14 @@ export class Sim {
   brushReset: ((x: number, y: number, z: number) => void) | null = null;
   /** CreakingHeartBlock.getAnalogOutputSignal */
   heartSignal: ((s: number, x: number, y: number, z: number) => number) | null = null;
+  /** SculkSensorBlockEntity.getLastVibrationFrequency: what a comparator reads from an active sensor */
+  sculkFrequency: ((x: number, y: number, z: number) => number) | null = null;
+  /** SculkShriekerBlock.tick: the shriek is over, the block entity may answer it (SculkShriekerBlockEntity.tryRespond) */
+  shriekOver: ((x: number, y: number, z: number) => void) | null = null;
+  /** Level.gameEvent for the blocks (the game's dispatcher): the event, where, who or what (opaque to the simulation), the block */
+  gameEvent: ((event: string, x: number, y: number, z: number, src?: unknown, state?: number) => void) | null = null;
+  /** the entity behind what the blocks do at the moment (the player using a block), for the game events they set off */
+  actor: unknown = null;
   /** what a comparator reads from the one item frame facing a direction in a block (-Infinity: none), set by the game */
   itemFrameSignal: ((x: number, y: number, z: number, dir: number) => number) | null = null;
   /** what a daylight detector measures at a position: the sky light there less the darkening of the sky, and the angle of the sun in degrees */
@@ -188,14 +194,14 @@ export class Sim {
     else if (isA('LeverBlock')) use();
     else if (isA('DoorBlock')) { if (b.get(s, 'half') === 'lower' && !on('powered')) use(); }
     else if (isA('TrapDoorBlock') || isA('FenceGateBlock')) { if (!on('powered')) use(); }
-    else if (isA('BellBlock')) { this.event(EV_BELL, x, y, z, facing); this.sound('block.bell.use', x, y, z, 2, 1); }
+    else if (isA('BellBlock')) { this.event(EV_BELL, x, y, z, facing); this.sound('block.bell.use', x, y, z, 2, 1); this.gameEvent?.('block_change', x + 0.5, y + 0.5, z + 0.5, this.actor); }
     else if (isA('AbstractCandleBlock') && on('lit')) { this.setBlock(x, y, z, b.with(s, 'lit', 'false'), 11); this.sound('block.candle.extinguish', x, y, z); }
   }
   /** BellBlock.attemptToRing without a direction (a villager before a raid): the bell swings along its facing */
   ringBell(x: number, y: number, z: number) {
     const s = this.get(x, y, z), b = this.blocks; if (!this.info.isA(b.name(s), 'BellBlock')) return;
     const DIR: Record<string, number> = { north: 2, south: 3, west: 4, east: 5 };
-    this.event(EV_BELL, x, y, z, DIR[b.get(s, 'facing') ?? 'north'] ?? 2); this.sound('block.bell.use', x, y, z, 2, 1);
+    this.event(EV_BELL, x, y, z, DIR[b.get(s, 'facing') ?? 'north'] ?? 2); this.sound('block.bell.use', x, y, z, 2, 1); this.gameEvent?.('block_change', x + 0.5, y + 0.5, z + 0.5, this.actor);
   }
   /** falling blocks in flight (rendered by the engine at their interpolated position) */
   entities: FallingEntity[] = [];
@@ -541,7 +547,10 @@ export class Sim {
     if (this.info.flags[s] & F.AIR) return false;
     this.event(2001, x, y, z, s);
     if (drop) this.dropResources(s, x, y, z);
-    return this.setBlock(x, y, z, this.legacyBlock(this.fl[s]), 3, limit);
+    const done = this.setBlock(x, y, z, this.legacyBlock(this.fl[s]), 3, limit);
+    // Level.destroyBlock: GameEvent.BLOCK_DESTROY, by whoever broke it
+    if (done) this.gameEvent?.('block_destroy', x + 0.5, y + 0.5, z + 0.5, this.actor, s);
+    return done;
   }
   // CollectingNeighborUpdater: updates caused while another update runs wait until that one has finished
   private addAndRun(u: Update) {
@@ -852,7 +861,7 @@ export class Sim {
         if (face < 2 || hy > 0.8124) return 0;
         const zAxis = (d: string) => d === 'north' || d === 'south', fz = zAxis(b.get(s, 'facing')!), cz = face === 2 || face === 3, at = b.get(s, 'attachment');
         if (!(at === 'floor' ? fz === cz : at === 'ceiling' ? true : fz !== cz)) return 0;
-        this.event(EV_BELL, x, y, z, face); this.sound('block.bell.use', x, y, z, 2, 1);
+        this.event(EV_BELL, x, y, z, face); this.sound('block.bell.use', x, y, z, 2, 1); this.gameEvent?.('block_change', x + 0.5, y + 0.5, z + 0.5, this.actor);
         return 1;
       } },
       // ChestBlock.isChestBlockedAt: a solid block on top keeps the lid shut

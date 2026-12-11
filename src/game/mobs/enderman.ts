@@ -59,6 +59,8 @@ export class Enderman extends Mob {
       w.particle('portal', px, py, pz, (this.rnd.float() - 0.5) * 0.2, (this.rnd.float() - 0.5) * 0.2, (this.rnd.float() - 0.5) * 0.2);
     }
     w.sound('entity.enderman.teleport', ox, oy, oz, 1, 1); this.playSound('entity.enderman.teleport', 1, 1);
+    // GameEvent.TELEPORT where it was
+    w.gameEvent?.('teleport', ox, oy, oz, this);
     return true;
   }
   hurt(type: string, amount: number, src: import('./entity').HurtSource | null = null): boolean {

@@ -29,6 +29,7 @@ import { ominousBanner } from '../raids';
 import { pathTypes } from './path';
 import { noCollision, clearLine, collectBoxes, clipLine } from './physics';
 import type { PrimedTnt } from '../projectiles';
+import type { GSource } from '../vibrations';
 import { MOON_PHASES } from '../../engine/env';
 // DimensionType.MOON_BRIGHTNESS_PER_PHASE
 const MOON_BRIGHTNESS = [1, 0.75, 0.5, 0.25, 0, 0.25, 0.5, 0.75];
@@ -71,6 +72,8 @@ export interface Blast {
 }
 export class Mobs {
   list: Mob[] = []; defs: Record<string, MobDef>; world: MobWorld;
+  /** SculkShriekerBlockEntity.trySummonWarden: a warden comes out of the ground near a shrieker (false when none could) */
+  summonWarden?: (x: number, y: number, z: number) => boolean;
   /** the evoker fangs about (EvokerFangs entities) */
   fangs: EvokerFangs[] = [];
   readonly player: PlayerRef = { x: 0, y: 0, z: 0, eyeY: 0, width: 0.6, height: 1.8, yaw: 0, pitch: 0, alive: true, creative: false, sneaking: false, held: null, offhand: null, isPlayer: true, head: null, armor: [null, null, null, null], motion: [0, 0, 0], lastHurtBy: null, lastHurtByStamp: 0, lastHurt: null, lastHurtStamp: 0, moveX: 0, moveZ: 0, sleeping: false, sleepTimer: 0, flying: false, inWater: false };
@@ -182,6 +185,7 @@ export class Mobs {
       sameStack: (a, b) => sv().items.same(a, b),
       vibration: (x, y, z, target, ticks) => g.effects.vibration(x, y, z, target, ticks),
       vibrationOccluded: (x0, y0, z0, x1, y1, z1) => self.vibrationOccluded(x0, y0, z0, x1, y1, z1),
+      gameEvent: (event, x, y, z, src, state) => g.vibes?.post(event, x, y, z, (src ?? null) as GSource | null, state ?? -1),
       visualClear: (x0, y0, z0, x1, y1, z1) => clearLine(g.world, g.info, x0, y0, z0, x1, y1, z1, self.visualShapes()),
       crumble: (x, y, z, state) => g.effects.crumble(x, y, z, b.parse(state)),
       blockDust: (state, x, y, z, bx, by, bz) => g.effects.blockDust(state, x, y, z, 0, 0, 0, bx, by, bz),
@@ -903,9 +907,9 @@ export class Mobs {
       if (p.vehicle === m && !m.removed) g.mounts.positionRider(m as Horse | SteerableMob);
       // Entity.applyEffectsFromBlocks: the blocks a mob stands in hear about it (pressure plates)
       if (!m.removed) {
-        g.touchBox(m.box());
+        g.touchBox(m.box(), m);
         // (and TurtleEggBlock.stepOn: a mob may crack a turtle egg it stands on)
-        if (m.onGround) { g.sim.redstone.touchOre(Math.floor(m.x), Math.floor(m.y - 0.2), Math.floor(m.z)); g.turtleEggs.tread(Math.floor(m.x), Math.floor(m.y - 0.2), Math.floor(m.z), m, 100); }
+        if (m.onGround) { g.sim.redstone.touchOre(Math.floor(m.x), Math.floor(m.y - 0.2), Math.floor(m.z)); g.turtleEggs.tread(Math.floor(m.x), Math.floor(m.y - 0.2), Math.floor(m.z), m, 100); g.sculk.stepOn(Math.floor(m.x), Math.floor(m.y - 0.2), Math.floor(m.z), m, m.x, m.y, m.z); }
       }
       // Entity.push between the player and a mob it touches
       // (the player and the mob it rides do not push each other, a ridden mob is not pushed, a riding player is not)
@@ -1217,6 +1221,8 @@ export class Mobs {
   // ---------------- explosions (ServerExplosion)
   explode(o: Blast) {
     const g = this.game, w = g.world, info = g.info, b = g.blocks, sv = g.survival, sim = g.sim, cx = o.x, cy = o.y, cz = o.z, radius = o.radius;
+    // ServerExplosion.explode: GameEvent.EXPLODE, from what went off (a mob; primed TNT is no one a warden could chase)
+    g.vibes.post('explode', cx, cy, cz, o.source ?? null);
     const barrier = b.has('barrier') ? b.id('barrier') : -1, bedrock = b.has('bedrock') ? b.id('bedrock') : -1, wind = o.wind;
     const immune = g.worldgen.blockTags['minecraft:wither_immune'] ?? [], witherImmune = (s: number) => immune.includes('minecraft:' + b.name(s));
     // calculateExplodedPositions: 1352 rays from the centre lose power in every block they cross
@@ -1560,7 +1566,13 @@ export class Mobs {
     return true;
   }
   /** right click on a mob; true when something happened */
+  /** Mob.interact: GameEvent.ENTITY_INTERACT by the player when the interaction did something */
   interact(m: Mob): boolean {
+    const done = this.interactWith(m);
+    if (done && !m.removed) this.game.vibes.post('entity_interact', m.x, m.y, m.z, this.player);
+    return done;
+  }
+  private interactWith(m: Mob): boolean {
     const g = this.game, sv = g.survival, held = sv.inv.held;
     // Mob.checkAndHandleImportantInteractions and NameTagItem.interactLivingEntity: a name tag with a name names the mob, which
     // then never despawns

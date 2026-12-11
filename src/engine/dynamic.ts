@@ -52,6 +52,12 @@ interface Sprite {
   fade?: number[] | null; trail?: boolean; twinkle?: boolean;
   /** VibrationSignalParticle: where it flies to (null: the listener is gone), and its turn and tilt towards it */
   tgt?: () => number[] | null; rot?: number; rotO?: number; tilt?: number; tiltO?: number;
+  /** SingleQuadParticle.roll: the quad turned in the plane of the screen (SculkChargeParticle) */
+  roll?: number;
+  /** DustColorTransitionParticle: the colour it goes from (r, g, b) to its own over its life */
+  from?: number[];
+  /** ShriekParticle: ticks before it shows and starts to rise */
+  delay?: number;
 }
 
 export class Effects {
@@ -469,6 +475,41 @@ export class Effects {
       case 'falling_nectar':
         p.bw = 0.005; p.bh = 0.01; p.gravity = 0.175; p.life = Math.trunc(16 / (R() * 0.8 + 0.2)); p.r = 0.92; p.g = 0.782; p.b = 0.72;
         break;
+      // SculkChargeParticle and SculkChargePopParticle: a speck of sculk's charge, moving exactly as sent, at full block
+      // light; the charge carries its roll (`power`)
+      case 'sculk_charge': case 'sculk_charge_pop': {
+        scatter(xa, ya, za); p.friction = 0.96; p.physics = false; p.lit = 2; p.a = 1; p.vx = xa; p.vy = ya; p.vz = za;
+        if (kind === 'sculk_charge') { p.size *= 1.5; p.roll = power; p.life = Math.floor(R() * 12) + 8; } else p.life = Math.floor(R() * 4) + 6;
+        byAge();
+        break;
+      }
+      // EmissiveRisingParticle (soul, and sculk_soul at full block light): rises from where it was put, a picture by age
+      case 'soul': case 'sculk_soul': {
+        scatter(xa, ya, za); p.friction = 0.96; p.vx = p.vx * 0.01 + xa; p.vy = p.vy * 0.01 + ya; p.vz = p.vz * 0.01 + za;
+        p.x += (Math.fround(R()) - Math.fround(R())) * 0.05; p.y += (Math.fround(R()) - Math.fround(R())) * 0.05; p.z += (Math.fround(R()) - Math.fround(R())) * 0.05; p.ox = p.x; p.oy = p.y; p.oz = p.z;
+        p.life = Math.trunc(8.0 / (Math.fround(R()) * 0.8 + 0.2)) + 4; p.size *= 1.5; p.a = 1; if (kind === 'sculk_soul') p.lit = 2; byAge();
+        break;
+      }
+      // DustColorTransitionParticle (DustParticleBase): dust that goes from one colour to another over its life; `rgb` is the
+      // two colours, then the scale
+      case 'dust_color_transition': {
+        const c = rgb ?? [1, 1, 1, 1, 1, 1], scale = rgb?.[6] ?? 1;
+        scatter(xa, ya, za); p.friction = 0.96; p.speedUp = true; p.vx *= 0.1; p.vy *= 0.1; p.vz *= 0.1; p.size *= 0.75 * scale;
+        p.life = Math.max(Math.trunc(Math.trunc(8.0 / (R() * 0.8 + 0.2)) * scale), 1); p.grow = 1; byAge();
+        const base = Math.fround(R()) * 0.4 + 0.6, ch = (v: number) => (Math.fround(R()) * 0.2 + 0.8) * v * base;
+        p.from = [ch(c[0]), ch(c[1]), ch(c[2])]; p.r = ch(c[3]); p.g = ch(c[4]); p.b = ch(c[5]);
+        break;
+      }
+      // ShriekParticle: a ring that rises from a shrieker after its delay (`power`), growing and fading, at full block light
+      case 'shriek': {
+        p.size = 0.85; p.delay = power; p.life = 30; p.gravity = 0; p.vx = 0; p.vy = 0.1; p.vz = 0; p.lit = 2; p.a = 1; p.tex = frames[Math.floor(R() * frames.length)];
+        break;
+      }
+      // SonicBoomParticle (HugeExplosionParticle): the rings of a warden's sonic boom, sixteen pictures over sixteen ticks
+      case 'sonic_boom': {
+        p.life = 16; p.r = p.g = p.b = Math.fround(R()) * 0.6 + 0.4; p.size = 1.5; p.lit = 1; p.still = true; byAge();
+        break;
+      }
       case 'lava': { // LavaParticle
         scatter(0, 0, 0); p.gravity = 0.75; p.friction = 0.999; p.vx *= 0.8; p.vz *= 0.8; p.vy = R() * 0.4 + 0.05; p.size *= R() * 2.0 + 0.2; p.life = Math.trunc(16.0 / (R() * 0.8 + 0.2)); p.grow = 3; p.lit = 2;
         break;
@@ -479,6 +520,8 @@ export class Effects {
   }
   /** Particle.tick with the extras of the individual particle classes; false when the particle is gone */
   private tickSprite(p: Sprite): boolean {
+    // ShriekParticle.tick: nothing at all until its delay is over
+    if (p.delay !== undefined && p.delay > 0) { p.delay--; return true; }
     p.ox = p.x; p.oy = p.y; p.oz = p.z;
     // CoolingDripHangParticle: hot lava cools from white to red while it hangs
     if (p.kind === 'dripping_lava') { const left = p.life - p.age; p.r = 1; p.g = 16 / (40 - left + 16); p.b = 4 / (40 - left + 8); }
@@ -592,7 +635,7 @@ export class Effects {
     }
     // SnowflakeParticle.tick: slower every tick, down more than across
     if (k === 'snowflake') { p.vx *= 0.95; p.vy *= 0.9; p.vz *= 0.95; }
-    if (k === 'snowflake' || k === 'poof' || k === 'spit' || k === 'smoke' || k === 'large_smoke' || k === 'ash' || k === 'white_ash' || k === 'cloud' || k === 'explosion' || k === 'gust' || k === 'small_gust' || k === 'dust' || k === 'sweep_attack' || k === 'entity_effect' || k === 'effect' || k === 'instant_effect' || k === 'witch' || k === 'trial_omen' || k === 'raid_omen' || k === 'trial_spawner_detection' || k === 'trial_spawner_detection_ominous' || k === 'squid_ink' || k === 'glow_squid_ink' || k === 'glow' || k === 'dragon_breath') p.tex = p.frames[Math.trunc((p.age * (p.frames.length - 1)) / p.life)] ?? p.frames[p.frames.length - 1];
+    if (k === 'snowflake' || k === 'poof' || k === 'spit' || k === 'smoke' || k === 'large_smoke' || k === 'ash' || k === 'white_ash' || k === 'cloud' || k === 'explosion' || k === 'gust' || k === 'small_gust' || k === 'dust' || k === 'sweep_attack' || k === 'entity_effect' || k === 'effect' || k === 'instant_effect' || k === 'witch' || k === 'trial_omen' || k === 'raid_omen' || k === 'trial_spawner_detection' || k === 'trial_spawner_detection_ominous' || k === 'squid_ink' || k === 'glow_squid_ink' || k === 'glow' || k === 'dragon_breath' || k === 'sculk_charge' || k === 'sculk_charge_pop' || k === 'soul' || k === 'sculk_soul' || k === 'dust_color_transition' || k === 'sonic_boom') p.tex = p.frames[Math.trunc((p.age * (p.frames.length - 1)) / p.life)] ?? p.frames[p.frames.length - 1];
     else if (k === 'crit' || k === 'enchanted_hit' || k === 'damage_indicator') { p.g *= 0.96; p.b *= 0.9; }
     else if (k === 'lava' && Math.random() > p.age / p.life) this.spawn('smoke', p.x, p.y, p.z, p.vx, p.vy, p.vz);
     return true;
@@ -873,15 +916,17 @@ export class Effects {
     if (!this.sprites.length) return;
     const rx = view[0], ry = view[4], rz = view[8], ux = view[1], uy = view[5], uz = view[9];
     for (const p of this.sprites) {
+      // (ShriekParticle.extract: nothing while its delay lasts)
+      if (p.delay !== undefined && p.delay > 0) continue;
       const x = p.ox + (p.x - p.ox) * partial - camX, y = p.oy + (p.y - p.oy) * partial - camY, z = p.oz + (p.z - p.oz) * partial - camZ, t = (p.age + partial) / p.life;
       // getQuadSize of the particle classes
       // SparkParticle.extract: a twinkling spark shows only every other third of a tick count in its last two thirds
       if (p.twinkle && !(p.age < Math.trunc(p.life / 3) || Math.trunc((p.age + p.life) / 3) % 2 === 0)) continue;
       // OverlayParticle: the flash swells and shrinks over its four ticks as it fades (a negative size is the same quad turned round)
       const flash = p.kind === 'flash', fa = (p.age + partial - 1) * 0.25;
-      const s = flash ? Math.abs(7.1 * Math.sin(fa * Math.PI)) : p.grow === 1 ? p.size * Math.min(Math.max(t * 32, 0), 1) : p.grow === 2 ? p.size * (1 - t * t * 0.5) : p.grow === 3 ? p.size * (1 - t * t) : p.grow === 4 ? p.size * (1 - (1 - t) * (1 - t)) : p.size;
+      const s = flash ? Math.abs(7.1 * Math.sin(fa * Math.PI)) : p.kind === 'shriek' ? p.size * Math.min(Math.max(t * 0.75, 0), 1) : p.grow === 1 ? p.size * Math.min(Math.max(t * 32, 0), 1) : p.grow === 2 ? p.size * (1 - t * t * 0.5) : p.grow === 3 ? p.size * (1 - t * t) : p.grow === 4 ? p.size * (1 - (1 - t) * (1 - t)) : p.size;
       if (s <= 0) continue;
-      const alpha = flash ? 0.6 - fa * 0.5 : p.a ?? 1;
+      const alpha = flash ? 0.6 - fa * 0.5 : p.kind === 'shriek' ? 1 - Math.min(Math.max(t, 0), 1) : p.a ?? 1;
       // getLightCoords: the light of the block it is in; explosions glow, lava and flames carry their own block light
       let lw = 240 | (240 << 8);
       if (p.lit !== 1) {
@@ -892,8 +937,29 @@ export class Effects {
         else if (p.lit === 4) sk = Math.min(sky + Math.trunc((p.age / p.life) ** 4 * 240), 240);
         lw = bl | (sk << 8);
       }
-      const b = out.get('_particle/' + p.tex, p.a !== undefined ? PARTICLE : NO_CULL), color = pack(p.r, p.g, p.b, Math.min(Math.max(alpha, 0), 1));
+      // DustColorTransitionParticle.lerpColors: from its first colour to its last over its life (and a tick)
+      let cr = p.r, cg = p.g, cb = p.b;
+      if (p.from) { const a = (p.age + partial) / (p.life + 1); cr = p.from[0] + (p.r - p.from[0]) * a; cg = p.from[1] + (p.g - p.from[1]) * a; cb = p.from[2] + (p.b - p.from[2]) * a; }
+      const b = out.get('_particle/' + p.tex, p.a !== undefined ? PARTICLE : NO_CULL), color = pack(cr, cg, cb, Math.min(Math.max(alpha, 0), 1));
       if (p.kind === 'vibration') { this.vibrationQuads(b, p, x, y, z, partial, color, lw); continue; }
+      // ShriekParticle.extract: the ring lies tilted sixty degrees back from upright, drawn from both sides (rotationX(-1.0472),
+      // and rotationYXZ(-PI, 1.0472, 0) for its back)
+      if (p.kind === 'shriek') {
+        const c = Math.cos(1.0472), sn = Math.sin(1.0472);
+        for (const back of [false, true]) for (const k of SPRITE_ORDER) {
+          const q = SPRITE_CORNERS[k], qx = q[0] * s, qy = q[1] * s;
+          // X(-a): (qx, qy*c, -qy*sn); its back: Y(-PI) X(a) = (-qx, qy*c, -qy*sn) ... turned round
+          const vx = back ? -qx : qx, vy = qy * c, vz = back ? qy * sn : -qy * sn;
+          b.vert(x + vx, y + vy, z + (back ? -vz : vz), q[2], q[3], color, lw);
+        }
+        continue;
+      }
+      // SingleQuadParticle.extract with a roll: the quad turned in the plane of the screen
+      if (p.roll) {
+        const c = Math.cos(p.roll), sn = Math.sin(p.roll);
+        for (const k of SPRITE_ORDER) { const q = SPRITE_CORNERS[k], a = q[0] * c - q[1] * sn, d = q[0] * sn + q[1] * c; b.vert(x + (rx * a + ux * d) * s, y + (ry * a + uy * d) * s, z + (rz * a + uz * d) * s, q[2], q[3], color, lw); }
+        continue;
+      }
       // the right edge of the sprite is on the right of the screen: (1,-1) (1,1) (-1,1) (-1,-1) with uv (1,1) (1,0) (0,0) (0,1)
       for (const k of SPRITE_ORDER) { const q = SPRITE_CORNERS[k]; b.vert(x + (rx * q[0] + ux * q[1]) * s, y + (ry * q[0] + uy * q[1]) * s, z + (rz * q[0] + uz * q[1]) * s, q[2], q[3], color, lw); }
     }

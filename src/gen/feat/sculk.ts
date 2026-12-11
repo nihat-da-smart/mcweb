@@ -68,7 +68,8 @@ class Spreader {
       if (r.nextIntB(GROWTH_SPAWN_COST) < charge) {
         let s = r.nextIntB(11) === 0 ? b.id('sculk_shrieker', { can_summon: 'true' }) : b.id('sculk_sensor');
         if (b.hasProp(s, 'waterlogged') && (L.fluid[L.get(c.x, c.y + 1, c.z)] & 3) !== 0) s = b.with(s, 'waterlogged', 'true');
-        L.set(c.x, c.y + 1, c.z, s);
+        // (with the block entity the growth needs: LevelChunk.createBlockEntity once the chunk is in the world)
+        if (L.set(c.x, c.y + 1, c.z, s)) D.bes?.push({ x: c.x, y: c.y + 1, z: c.z, nbt: {} });
       }
       return Math.max(0, charge - GROWTH_SPAWN_COST);
     }

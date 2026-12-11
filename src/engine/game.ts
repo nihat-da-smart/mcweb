@@ -74,6 +74,8 @@ import { Beehives } from '../game/beehive';
 import { CreakingHearts } from '../game/hearts';
 import { Archaeology } from '../game/archaeology';
 import { Trials } from '../game/trials';
+import { Vibrations, type GSource } from '../game/vibrations';
+import { Sculk } from '../game/sculk';
 import { TurtleEggs } from '../game/turtleeggs';
 import { trimTexture } from './armor';
 import { GuiEntity } from './guientity';
@@ -238,6 +240,10 @@ export class Game {
   archaeology = new Archaeology(this);
   trials = new Trials(this);
   turtleEggs = new TurtleEggs(this);
+  /** game events and the vibrations they make (GameEventDispatcher, VibrationSystem) */
+  vibes = new Vibrations(this);
+  /** sculk sensors, shriekers and catalysts, and the player's warden spawn tracker */
+  sculk = new Sculk(this);
   /** Level.destroyBlockProgress by mobs (a vindicator at a door): the cracks of each */
   mobCracks = new Map<number, number[]>();
   /** ElderGuardianParticle: the ages of the elder guardian ghosts on screen (thirty ticks each) */
@@ -353,7 +359,7 @@ export class Game {
     await this.closeWorld();
     const seed = parseSeed(save.seed);
     this.spawned = false; this.ready = false; this.hit = null; this.worldSpawn = null;
-    this.rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false, advanceWeather: true, spawnPhantoms: true, spawnWanderingTraders: true, spawnerBlocksWork: true, raids: true, spawnPatrols: true }; this.fireSpreadRadius = 128; this.randomTickSpeed = 3;
+    this.rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false, advanceWeather: true, spawnPhantoms: true, spawnWanderingTraders: true, spawnerBlocksWork: true, raids: true, spawnPatrols: true, spawnWardens: true }; this.fireSpreadRadius = 128; this.randomTickSpeed = 3;
     const store = new Store(save.id); await store.open();
     const saved = await store.getMeta<any>('player');
     // the dimension the player was in, or the one a portal is taking them to; its chunks are kept under their own keys
@@ -373,7 +379,7 @@ export class Game {
       if (pb >= 0) watch.fill(1, this.blocks.base[pb], this.blocks.base[pb] + this.blocks.count(pb));
       world.watch = watch; world.onWatch = (x, y, z, _old, s) => this.portals.changed(x, y, z, watch[s] === 1);
     }
-    this.portals.load(null); this.endFight.load(null, []); this.trials.load(null); this.seed = seed;
+    this.portals.load(null); this.endFight.load(null, []); this.trials.load(null); this.vibes.clear(); this.sculk.clear(); this.sculk.loadTracker(undefined); this.seed = seed;
     while (world.ready < nW) await new Promise((r) => setTimeout(r, 30));
     this.store = store; this.world = world;
     this.player = new Player(world, this.blocks, this.info, this.worldgen.blockTags);
@@ -396,6 +402,7 @@ export class Game {
       return !this.survival.items.damageable(st) || (st.damage ?? 0) < this.survival.items.maxDamage(st.id) - 1;
     };
     this.player.onGlideWear = () => this.survival.damageSlot(38, 1);
+    this.player.onGlide = () => { const p = this.player; this.vibes.post('elytra_glide', p.x, p.y, p.z, this.mobs.player); };
     this.player.leatherBoots = () => this.survival.inv.items[36]?.id === 'leather_boots';
     this.player.scoping = () => this.options.cameraType === 0 && this.survival.scoping;
     // LivingEntity.handleFallFlyingCollisions: the fall sound and fly_into_wall damage
@@ -403,10 +410,12 @@ export class Game {
     this.player.riding = () => !!this.player.vehicle;
     this.player.effectSpeed = () => this.survival.effects.speedFactor();
     this.player.attribute = (t, b) => this.survival.attribute(t, b);
-    this.player.onStep = (st) => {
+    this.player.onStep = (st, support) => {
       const p = this.player;
-      if (st < 0) { this.sounds.play('entity.player.swim', 0.35, 1 + (Math.random() - Math.random()) * 0.4, [p.x, p.y, p.z]); return; }
+      // (GameEvent.SWIM and STEP: the step with the block it is on, which wool and carpets dampen)
+      if (st < 0) { this.sounds.play('entity.player.swim', 0.35, 1 + (Math.random() - Math.random()) * 0.4, [p.x, p.y, p.z]); this.vibes.post('swim', p.x, p.y, p.z, this.mobs.player); return; }
       const t = this.info.soundTypes[this.info.blockData.get(this.blocks.name(st))?.sound ?? 0]; if (t) this.sounds.play(t[3], t[0] * 0.15, t[1], [p.x, p.y, p.z]);
+      this.vibes.post('step', p.x, p.y, p.z, this.mobs.player, support);
     };
     this.sim = this.createSim(world, seed);
     this.carts = new CartGame(this); this.mounts = new Mounts(this);
@@ -697,7 +706,7 @@ export class Game {
     const rules = new Rules(this.blocks, this.info, this.worldgen.blockTags, this.worldgen.fluidTags ?? {}), shapes = new ShapeUpdater(this.blocks, this.info, rules);
     // blocks whose block entity does something every tick: it is made with the block
     const hopper = new Uint8Array(this.info.count);
-    for (let i = 0; i < hopper.length; i++) { const n = this.blocks.name(i); if (this.info.isA(n, 'HopperBlock') || this.info.isA(n, 'DaylightDetectorBlock') || this.info.isA(n, 'BeaconBlock') || this.info.isA(n, 'CampfireBlock') || this.info.isA(n, 'CreakingHeartBlock') || this.info.isA(n, 'TrialSpawnerBlock') || this.info.isA(n, 'VaultBlock')) hopper[i] = 1; }
+    for (let i = 0; i < hopper.length; i++) { const n = this.blocks.name(i); if (this.info.isA(n, 'HopperBlock') || this.info.isA(n, 'DaylightDetectorBlock') || this.info.isA(n, 'BeaconBlock') || this.info.isA(n, 'CampfireBlock') || this.info.isA(n, 'CreakingHeartBlock') || this.info.isA(n, 'TrialSpawnerBlock') || this.info.isA(n, 'VaultBlock') || this.info.isA(n, 'SculkSensorBlock') || this.info.isA(n, 'SculkShriekerBlock') || this.info.isA(n, 'SculkCatalystBlock')) hopper[i] = 1; }
     const store: SimStore = {
       get: (x, y, z) => world.getState(x, y, z),
       // (a hopper works from the moment it stands, a daylight detector, a beacon and a campfire too)
@@ -826,7 +835,9 @@ export class Game {
     sim.openCount = (x, y, z) => this.special.openCount(x, y, z);
     { const unload = world.onUnload; world.onUnload = (c) => { unload(c); for (const [k, r] of sim.redstone.rods) if (r[0] >> 4 === c.cx && r[2] >> 4 === c.cz) sim.redstone.rods.delete(k); }; }
     sim.jukeboxSignal = (x, y, z, analog) => this.survival.blockEntities.jukeboxSignal(x, y, z, analog);
-    sim.gameEvent = (event, x, y, z) => this.mobs?.gameEvent(event, x, y, z);
+    sim.gameEvent = (event, x, y, z, src, state) => this.vibes.post(event, x, y, z, (src ?? null) as GSource | null, state ?? -1);
+    sim.sculkFrequency = (x, y, z) => this.sculk.frequencyAt(x, y, z);
+    sim.shriekOver = (x, y, z) => this.sculk.tryRespond(x, y, z);
     sim.heartState = (s, x, y, z) => this.hearts.updateState(s, x, y, z);
     sim.heartSignal = (s, x, y, z) => this.hearts.signal(s, x, y, z);
     sim.eyeblossom = (s, x, y, z, random) => this.hearts.eyeblossom(s, x, y, z, random);
@@ -865,6 +876,9 @@ export class Game {
           this.effects.spawn('egg_crack', x + 0.5 + (sx === 0 ? R() : sx * 0.55), y + 0.5 + (sy === 0 ? R() : sy * 0.55), z + 0.5 + (sz === 0 ? R() : sz * 0.55), sx === 0 ? vx : 0, sy === 0 ? vy : 0, sz === 0 ? vz : 0);
         }
       }
+      // level events 3006 (sculk charge) and 3007 (a shriek)
+      else if (type === 3006) this.sculk.chargeEffect(x, y, z, data);
+      else if (type === 3007) this.sculk.shriekEffect(x, y, z);
       // WetSpongeBlock.onPlace: the steam of a sponge that dries
       else if (type === 2009) { for (let i = 0; i < 8; i++) this.effects.spawn('cloud', x + Math.random(), y + 1.2, z + Math.random()); }
       // NoteBlock.triggerEvent: a note in the colour of its pitch
@@ -1012,6 +1026,8 @@ export class Game {
       const set = (open: boolean) => {
         if (quiet) return;
         this.sounds.play(snd + (open ? '.open' : '.close'), 0.5, Math.random() * 0.1 + 0.9, [sx, sy, sz]);
+        // ContainerOpenersCounter: GameEvent.CONTAINER_OPEN and CLOSE by the player, at each half
+        for (const h of halves) this.vibes.post(open ? 'container_open' : 'container_close', h[0] + 0.5, y + 0.5, h[1] + 0.5, this.mobs.player);
         if (barrel) { const cur = this.world.getState(x, y, z); if (b.name(cur) === name) this.sim.setBlock(x, y, z, b.with(cur, 'open', open ? 'true' : 'false'), 3); }
         else for (const h of halves) {
           this.special.setOpen(h[0], y, h[1], open);
@@ -1047,6 +1063,7 @@ export class Game {
       const set = (open: boolean) => {
         if (quiet) return;
         this.special.setOpen(x, y, z, open);
+        this.vibes.post(open ? 'container_open' : 'container_close', x + 0.5, y + 0.5, z + 0.5, this.mobs.player);
         this.sounds.play(open ? 'block.shulker_box.open' : 'block.shulker_box.close', 0.5, Math.random() * 0.1 + 0.9, [x + 0.5, y + 0.5, z + 0.5]);
       };
       set(true);
@@ -1147,6 +1164,8 @@ export class Game {
     if (this.mobs.world.blockTag(s, 'beehives')) this.beehives.creativeDrop(x, y, z, s, this.survival.blockEntities.get(x, y, z));
     // CreakingHeartBlock.playerWillDestroy: its creaking dies
     if (this.hearts.isHeart(s)) this.hearts.playerWillDestroy(x, y, z, s, true);
+    // Block.playerWillDestroy: GameEvent.BLOCK_DESTROY by the player
+    this.vibes.post('block_destroy', x + 0.5, y + 0.5, z + 0.5, this.mobs.player, s);
     // DecoratedPotBlock.playerWillDestroy: a tool that breaks pots cracks it (it shatters)
     const sp = this.archaeology.playerWillDestroy(x, y, z, s);
     if (sp !== s) { if (this.sim.setBlock(x, y, z, this.sim.legacyBlock(this.info.fluid[s]), 3)) this.playBreak(sp, x, y, z); return; }
@@ -1205,6 +1224,8 @@ export class Game {
     // CoralBlock.getStateForPlacement: a coral block put down away from water dies three to five seconds later
     if (info.isA(b.name(state), 'CoralBlock') && !this.sim.coralWet(state, px, py, pz, false)) this.sim.blockTick(px, py, pz, 60 + Math.floor(Math.random() * 40));
     this.playBlockSound(state, 4, px, py, pz);
+    // BlockItem.place: GameEvent.BLOCK_PLACE by the player, with the block put down
+    this.vibes.post('block_place', px + 0.5, py + 0.5, pz + 0.5, this.mobs.player, this.world.getState(px, py, pz));
     // BlockItem.updateCustomBlockEntityTag: what the item carries goes into the block entity (a shulker box's contents, the
     // name a container was given in an anvil)
     if (st.container || st.name !== undefined || st.patterns || st.itemName || st.bees || st.id === 'decorated_pot') {
@@ -1252,11 +1273,11 @@ export class Game {
     return null;
   }
   /** Entity.applyEffectsFromBlocks: every block cell the player's box reaches into hears about it (pressure plates) */
-  private touchBlocks() { const b = this.player.box(); this.touchBox(b); this.portals.touch(b); }
+  private touchBlocks() { const b = this.player.box(); this.touchBox(b, this.mobs.player); this.portals.touch(b); }
   /** the same for any entity box (mobs, dropped items, arrows) */
-  touchBox(b: number[]) {
-    const E = 1e-5;
-    for (let x = Math.floor(b[0] + E); x <= Math.floor(b[3] - E); x++) for (let y = Math.floor(b[1] + E); y <= Math.floor(b[4] - E); y++) for (let z = Math.floor(b[2] + E); z <= Math.floor(b[5] - E); z++) this.sim.entityInside(x, y, z);
+  touchBox(b: number[], who: unknown = null) {
+    const E = 1e-5, was = this.sim.actor; this.sim.actor = who;
+    try { for (let x = Math.floor(b[0] + E); x <= Math.floor(b[3] - E); x++) for (let y = Math.floor(b[1] + E); y <= Math.floor(b[4] - E); y++) for (let z = Math.floor(b[2] + E); z <= Math.floor(b[5] - E); z++) this.sim.entityInside(x, y, z); } finally { this.sim.actor = was; }
   }
   /** Minecraft.handleKeybinds (with Gui.handleKeybinds): what the key bindings do, once per tick while no screen is open */
   private handleKeybinds() {
@@ -1520,8 +1541,12 @@ export class Game {
     bes.jukeboxSet(e, disc);
     return 1;
   }
-  /** one hand's turn of startUseItem; true when the use ends here */
+  /** one hand's turn of startUseItem; true when the use ends here (the blocks it uses know who used them, for their game events) */
   private useHand(hand: number): boolean {
+    const was = this.sim.actor; this.sim.actor = this.mobs.player;
+    try { return this.useHandWith(hand); } finally { this.sim.actor = was; }
+  }
+  private useHandWith(hand: number): boolean {
     const sv = this.survival, inv = sv.inv, held = inv.held, h = this.hit;
     const swing = () => this.hand.swing(this.itemData.swingDuration(held?.id, 'interact_animation'), hand, this.itemData.swingType(held?.id, 'interact_animation'));
     if (this.mobHit) {
@@ -1744,6 +1769,8 @@ export class Game {
       this.survival.tickSpin(before);
       // Block.stepOn: redstone ore lights up under feet that do not sneak (Entity.getOnPosLegacy, a fifth of a block down)
       if (p.onGround && !p.crouching && !this.survival.spectator) this.sim.redstone.touchOre(Math.floor(p.x), Math.floor(p.y - 0.2), Math.floor(p.z));
+      // SculkSensorBlock and SculkShriekerBlock.stepOn (sneaking or not)
+      if (p.onGround && !this.survival.spectator) this.sculk.stepOn(Math.floor(p.x), Math.floor(p.y - 0.2), Math.floor(p.z), this.mobs.player, p.x, p.y, p.z);
     }
     this.survival.tick();
     // LocalPlayer.onSyncedDataUpdated: a glide that starts brings the wind (ElytraOnPlayerSoundInstance)
@@ -1855,7 +1882,10 @@ export class Game {
       // GameRenderer.getNightVisionScale: full, flickering in its last ten seconds (conduit power gives the water vision instead)
       const nv = this.survival.effects.list.get('night_vision');
       const nightVision = nv && !this.survival.effects.has('darkness') ? (nv.dur === -1 || nv.dur > 200 ? 1 : 0.7 + Math.sin((nv.dur - a) * Math.PI * 0.2) * 0.3) : this.survival.effects.has('conduit_power') ? p.waterVision() : 0;
-      frame = { x: cx, y: cy, z: cz, yaw, pitch, fov: this.options.fov * fm * fluidFov, partial: a, eyeFluid, spectator: this.survival.spectator, waterVision: p.waterVision(), outline, underHorizon: cy - 63 < 0 && eyeFluid === 0, roll: worldRoll, minY: w.minY, nightVision, darken: this.darkenO + (this.darken - this.darkenO) * a };
+      // the fog of blindness and darkness (MobEffectFogEnvironment), the pulse of darkness in the light map
+      const efx = this.survival.effects, blind = efx.list.get('blindness'), darkness = efx.has('darkness') ? efx.blendFactor('darkness', a) : undefined;
+      frame = { x: cx, y: cy, z: cz, yaw, pitch, fov: this.options.fov * fm * fluidFov, partial: a, eyeFluid, spectator: this.survival.spectator, waterVision: p.waterVision(), outline, underHorizon: cy - 63 < 0 && eyeFluid === 0, roll: worldRoll, minY: w.minY, nightVision, darken: this.darkenO + (this.darken - this.darkenO) * a,
+        blind: blind ? blind.dur : null, darkness, darkScale: darkness ? Math.max(0, Math.cos((this.gameTime - a) * Math.fround(Math.PI) * 0.025) * 0.45 * darkness) : 0 };
       // GameRenderer.renderItemInHand: only in first person, not while asleep, not for spectators, not with the interface hidden
       // (and ItemInHandRenderer: nothing in the hands shows while looking through a spyglass); the item activation of a
       // totem shows whenever the interface does (ScreenEffectRenderer)
@@ -2118,7 +2148,7 @@ export class Game {
     const p = this.player; p.setPos(x, y, z); p.yaw = yaw; p.pitch = Math.max(-90, Math.min(90, pitch)); p.fallDistance = 0;
   }
   /** the game rules the port knows, saved with the world */
-  rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false, advanceWeather: true, spawnPhantoms: true, spawnWanderingTraders: true, spawnerBlocksWork: true, raids: true, spawnPatrols: true };
+  rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false, advanceWeather: true, spawnPhantoms: true, spawnWanderingTraders: true, spawnerBlocksWork: true, raids: true, spawnPatrols: true, spawnWardens: true };
   /** the game rule fire_spread_radius_around_player (-1: fire spreads everywhere) */
   fireSpreadRadius = 128;
   /** the game rules players_nether_portal_default_delay and players_nether_portal_creative_delay (ticks in a portal before the trip) */
