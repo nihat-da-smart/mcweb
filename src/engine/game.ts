@@ -46,6 +46,8 @@ import { Sounds } from './sound';
 import { Icons } from '../ui/icons';
 import { Hud } from '../ui/hud';
 import { SubtitleOverlay } from '../ui/subtitles';
+import { ToastManager } from '../ui/toasts';
+import { Tutorial } from '../ui/tutorial';
 import { TitleScreen, PauseScreen, LoadingScreen, DeathScreen, WinScreen } from '../ui/screens';
 import { CreativeScreen } from '../ui/creative';
 import { ChatScreen } from '../ui/chatscreen';
@@ -165,6 +167,10 @@ export class Game {
   controls!: Controls; debugKeys!: DebugKeys; chatHud!: Chat;
   /** the closed captions (SubtitleOverlay) */
   readonly subtitles = new SubtitleOverlay(this);
+  /** the toasts at the top of the screen, and the tutorial that shows some of them */
+  readonly toasts = new ToastManager(this); readonly tutorial = new Tutorial(this);
+  /** client ticks, paused or not (TextureManager.tick: the animated sprites of the interface) */
+  uiTicks = 0;
   /** the movement keys as the player last read them (KeyboardInput.keyPresses) */
   get input(): Input { return this.player.keys; }
   /** the mouse is grabbed (the pointer is locked to the game) */
@@ -338,11 +344,16 @@ export class Game {
     this.ui = new UiManager($('ui') as HTMLCanvasElement, uiAssets);
     this.hud = new Hud(this);
     await this.sounds.load(); uiSound.click = () => this.sounds.play('ui.button.click', 0.25, 1);
+    // ToastManager.initializeMusicToast, and MusicManager telling it of the songs
+    this.toasts.setMusicToastState(this.options.musicToast);
+    this.sounds.onMusicToast = (show) => { if (show) this.toasts.showNowPlaying(); else this.toasts.hideNowPlaying(); };
     if (uiAssets.panorama.length === 6 && uiAssets.panorama.every((i) => !!i)) this.renderer.setPanorama(uiAssets.panorama);
     this.chatHud = new Chat(this);
     this.ui.hud = (g, partial) => { if (this.mode === 'play' && this.ready) this.hud.render(g, partial); };
     // DebugScreenOverlay: hidden with the rest of the interface unless a screen is open
     this.ui.overlay = (g) => { if (this.mode === 'play' && this.ready && this.showDebug && (!this.options.hideGui || this.ui.screen)) this.hud.debug(g); };
+    // Gui.extractRenderState: the toasts over everything
+    this.ui.top = (g) => this.toasts.render(g);
     this.controls = new Controls(this, canvas); this.controls.fakeLock = !!opt.nolock;
     this.debugKeys = new DebugKeys(this);
     // Gui.setScreen: a screen takes the mouse and lets go of every key; without one the game grabs the mouse again
@@ -527,6 +538,8 @@ export class Game {
     for (let i = 0; i < 40 && this.world.pendingSaves() > 0; i++) await this.world.flush(256);
     this.world.dispose(); this.store.close(); this.save_ = null; this.ready = false;
     this.sounds.stopAll(); this.ambience?.dispose(); this.carts?.clear(); this.boats?.clear(); this.fishing?.clear(); this.weather?.clear();
+    // Tutorial.tick without a level: the step stops
+    this.tutorial.stop();
   }
   /** enter a world from the menus */
   async play(save: SaveInfo) {
@@ -620,6 +633,7 @@ export class Game {
     const h = this.mounts.horse; if (h) { this.mounts.openInventory(h); return; }
     const n = this.mounts.steed; if (n instanceof AbstractNautilus) { this.mounts.openNautilus(n); return; }
     this.survival.stopDestroy();
+    this.tutorial.onOpenInventory();
     this.ui.open(this.survival.creative ? new CreativeScreen(this) : new InventoryScreen(this));
   }
   /** key.chat and key.command (Gui.openChatScreen) */
@@ -1881,6 +1895,9 @@ export class Game {
   private tick() {
     this.gameTime++; if (this.rules.advanceTime && !this.rules.clockPaused) this.dayTime++;
     const p = this.player;
+    // LocalPlayer.aiStep: the tutorial sees the movement keys; Minecraft.tick: then its step (a level, not paused)
+    { const k = this.options.keys; this.tutorial.onInput(k.up.isDown || k.down.isDown || k.left.isDown || k.right.isDown || k.jump.isDown); }
+    this.tutorial.tick();
     // Minecraft.tick: use delay, crosshair target, key bindings, then the world and the entities
     if (this.rightClickDelay > 0) this.rightClickDelay--;
     if (!this.ui.screen) {
@@ -2024,9 +2041,10 @@ export class Game {
     const noWorld = !this.save_ || !this.world || this.world.disposed || !this.env;
     if (noWorld || (this.mode === 'title' && this.renderer.hasPanorama)) {
       this.controls.frame(now);
-      this.acc += dt; while (this.acc >= 0.05) { this.acc -= 0.05; this.ui.tick(); this.sounds.tickMusic(MENU_MUSIC, 1, false); }
+      this.acc += dt; while (this.acc >= 0.05) { this.acc -= 0.05; this.uiTicks++; this.ui.tick(); this.sounds.tickMusic(MENU_MUSIC, 1, false); }
       if (this.renderer.hasPanorama) this.renderer.renderPanorama(this.spin);
       this.hud.showCrosshair(false);
+      this.toasts.update();
       this.ui.render(1, now); return;
     }
     const p = this.player, w = this.world;
@@ -2043,7 +2061,9 @@ export class Game {
     const paused = this.mode !== 'play' || (!!this.ui.screen && this.ui.screen.pauses);
     this.acc += dt; let n = 0;
     while (this.acc >= 0.05 && n++ < 10) {
-      this.acc -= 0.05; this.ui.tick(); this.chatHud.tick();
+      this.acc -= 0.05; this.uiTicks++; this.ui.tick(); this.chatHud.tick();
+      // Minecraft.tick: the tutorial learns what is looked at, every tick
+      if (this.ready && this.hit && this.mode === 'play') this.tutorial.onLookAt(this.hit.state);
       // Screen.getBackgroundMusic (the credits) before the music of the place
       const screenMusic = (this.ui.screen as { music?: Music } | null)?.music;
       this.sounds.tickMusic(screenMusic ?? (this.mode === 'title' ? MENU_MUSIC : this.situationalMusic()), screenMusic || this.mode === 'title' ? 1 : this.env.point('audio/music_volume', this.cameraBiome()), this.ui.screen instanceof LoadingScreen);
@@ -2396,6 +2416,7 @@ export class Game {
       this.hud.showCrosshair(this.mode === 'play' && this.ready && !this.options.hideGui && this.options.cameraType === 0 && (!scr || scr.keepsCrosshair)
         && (!sv.spectator || !!this.mobHit || (!!this.hit && this.hasMenu(this.hit.state, this.hit.x, this.hit.y, this.hit.z))));
     }
+    this.toasts.update();
     this.ui.render(a, now);
     if (this.wantShot) { this.wantShot = false; this.saveScreenshot(); }
   }

@@ -27,6 +27,18 @@ export class Gfx {
     g.addColorStop(0, col(top)); g.addColorStop(1, col(bottom)); c.fillStyle = g; c.fillRect(x, y, w, h);
   }
   image(im: CanvasImageSource, x: number, y: number, w: number, h: number, sx: number, sy: number, sw: number, sh: number) { this.ctx.drawImage(im, sx, sy, sw, sh, x, y, w, h); }
+  private tintCanvas: HTMLCanvasElement | null = null;
+  /** blitSprite with a colour: the picture multiplied by it (its transparency kept) */
+  tinted(im: CanvasImageSource, x: number, y: number, w: number, h: number, sx: number, sy: number, sw: number, sh: number, rgb: number) {
+    const cv = (this.tintCanvas ??= document.createElement('canvas')), pw = Math.max(1, Math.ceil(sw)), ph = Math.max(1, Math.ceil(sh));
+    if (cv.width !== pw || cv.height !== ph) { cv.width = pw; cv.height = ph; }
+    const t = cv.getContext('2d')!; t.imageSmoothingEnabled = false;
+    t.globalCompositeOperation = 'source-over'; t.clearRect(0, 0, pw, ph); t.drawImage(im, sx, sy, sw, sh, 0, 0, pw, ph);
+    t.globalCompositeOperation = 'multiply'; t.fillStyle = '#' + (rgb & 0xffffff).toString(16).padStart(6, '0'); t.fillRect(0, 0, pw, ph);
+    t.globalCompositeOperation = 'destination-in'; t.drawImage(im, sx, sy, sw, sh, 0, 0, pw, ph);
+    t.globalCompositeOperation = 'source-over';
+    this.ctx.drawImage(cv, 0, 0, pw, ph, x, y, w, h);
+  }
   /** tile a texture over an area (texture pixels map to tile x tile GUI units) */
   tiled(im: HTMLImageElement, x: number, y: number, w: number, h: number, tile = 32) {
     for (let yy = 0; yy < h; yy += tile) for (let xx = 0; xx < w; xx += tile) { const tw = Math.min(tile, w - xx), th = Math.min(tile, h - yy); this.ctx.drawImage(im, 0, 0, (im.width * tw) / tile, (im.height * th) / tile, x + xx, y + yy, tw, th); }

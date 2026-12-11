@@ -436,6 +436,11 @@ Ported from the game code and data, checked with small test worlds and by eye:
   key binds screens, inventory, crafting table, chest, furnace, creative inventory (item tabs, search,
   saved hotbars, survival inventory with the bin), game mode switcher, death screen, hotbar with off hand
   slot, hearts, hunger, air and experience bars, messages above the hotbar, chat, F3
+- toasts at the top of the screen as in the game (sliding in and out with their sounds, five slots, the rest waiting),
+  and the tutorial of a new player: after a while the hints to move and look around, then in survival to find a tree,
+  punch it, open the inventory and craft planks, each with a progress bar where the game has one, each gone as soon as
+  it is done (the step is kept with the options, so it runs once). Options > Music & Sounds > Music Toast shows the
+  song that starts (from the left, in changing colours) and the song playing on the game menu
 - statistics (Game Menu > Statistics): the game's 76 general statistics (time played, distances by every way of
   moving and riding, jumps, damage dealt, taken, blocked and resisted, deaths, kills, the blocks and containers used,
   and the rest), and per item what was mined, broken, crafted, used, picked up and dropped, with the columns sorted by
@@ -864,8 +869,8 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 
 - command block and spawner minecarts, the experimental minecart
   movement
-- command suggestions while typing, the menu of a spectator, advancements, the recipe book, the music toast, the
-  other option screens (language, resource packs and so on)
+- command suggestions while typing, the menu of a spectator, advancements, the recipe book, the other option
+  screens (language, resource packs and so on)
 - multiplayer
 
 ## Layout

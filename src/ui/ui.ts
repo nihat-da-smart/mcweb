@@ -287,6 +287,8 @@ export class UiManager {
   hud: ((g: Gfx, partial: number) => void) | null = null;
   /** drawn over everything (the debug overlay shows over screens too) */
   overlay: ((g: Gfx) => void) | null = null;
+  /** drawn last of all (the toasts) */
+  top: ((g: Gfx) => void) | null = null;
   onScreenChange: (s: Screen | null) => void = () => {};
   constructor(public canvas: HTMLCanvasElement, public a: UiAssets) { this.g = new Gfx(canvas.getContext('2d')!, a); }
   dpr() { return Math.min(window.devicePixelRatio || 1, 2); }
@@ -323,6 +325,7 @@ export class UiManager {
     this.screen?.render(g, this.mx, this.my, now);
     this.overlay?.(g);
     this.drawDeferred(g);
+    this.top?.(g);
     const want = this.screen && this.allowCursorChanges && g.cursor ? g.cursor : 'default';
     if (c.style.cursor !== want) c.style.cursor = want;
   }

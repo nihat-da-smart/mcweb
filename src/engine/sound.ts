@@ -44,7 +44,13 @@ export class Sounds {
   directional = false;
   /** the most recent events that were played (debugging and tests) */
   log: string[] = [];
-  private music: HTMLAudioElement | null = null; private musicEvent = ''; private nextSong = 100; private playingEvent = ''; private musicBase = 1; private musicGain = 1;
+  private music: HTMLAudioElement | null = null; private musicEvent = ''; private musicName = '';
+  /** MusicManager.toastShown: the now playing toast was shown for the song that plays */
+  private toastShown = false;
+  /** the toasts are told when a song starts (ToastManager.showNowPlayingToast) and stops (hideNowPlayingToast) */
+  onMusicToast: ((show: boolean) => void) | null = null;
+  /** MusicManager.getCurrentMusicTranslationKey: the file of the song that plays (music/game/x), or null */
+  get currentMusicKey(): string | null { return this.musicActive() ? this.musicName : null; } private nextSong = 100; private playingEvent = ''; private musicBase = 1; private musicGain = 1;
   async load(base = '') {
     try { const r = await fetch(base + 'sounds.json'); if (!r.ok) return; this.defs = await r.json(); this.available = true; } catch { this.available = false; }
     try { const r = await fetch(base + 'subtitles.json'); if (r.ok) this.captions = await r.json(); } catch { /* no captions */ }
@@ -204,7 +210,9 @@ export class Sounds {
   private startMusic(event: string, m: Music) {
     const s = this.pick(event); this.nextSong = Number.MAX_SAFE_INTEGER; this.musicEvent = event;
     if (!s) { this.nextSong = this.songDelay(m); return; }
-    const a = new Audio(`sounds/${s.name}.ogg`); this.musicBase = s.volume; a.volume = this.musicVol();
+    const a = new Audio(`sounds/${s.name}.ogg`); this.musicBase = s.volume; a.volume = this.musicVol(); this.musicName = s.name;
+    // SoundEngine.play: STARTED shows the now playing toast, STARTED_SILENTLY (no music volume) leaves it for later
+    this.toastShown = this.musicVol() > 0; if (this.toastShown) this.onMusicToast?.(true);
     a.onerror = () => { if (this.music === a) { this.music = null; this.nextSong = 200; } };
     // a browser may refuse to play before the page was used: try again shortly
     this.music = a; this.playingEvent = event; void a.play().catch(() => { if (this.music === a) { this.music = null; this.nextSong = 40; } });
@@ -219,8 +227,10 @@ export class Sounds {
     if (this.music) this.music.volume = this.musicVol();
     return true;
   }
-  /** MusicManager.stopPlaying: the next song comes after a delay */
-  stopMusic(m: Music | null = null) { this.music?.pause(); this.music = null; this.nextSong = this.songDelay(m) + 100; }
+  /** MusicManager.stopPlaying: the next song comes after a delay (and its toast goes) */
+  stopMusic(m: Music | null = null) { if (this.music) this.onMusicToast?.(false); this.music?.pause(); this.music = null; this.nextSong = this.songDelay(m) + 100; }
+  /** MusicManager.showNowPlayingToastIfNeeded: the music was turned up while a song played silently */
+  showNowPlayingIfNeeded() { if (this.music && !this.toastShown) { this.toastShown = true; this.onMusicToast?.(true); } }
   // ---------------- jukeboxes: streams that belong to a place and can be stopped (LevelEvent 1010 and 1011)
   private records = new Map<string, Rec>();
   /** where a record is heard from: SimpleSoundInstance.forJukeboxSong plays at volume 4, so it carries 64 blocks and fades evenly */

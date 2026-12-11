@@ -17,6 +17,10 @@ export class Options {
   showSubtitles = false;
   /** HRTF panning of the sounds in the world instead of Classic Stereo */
   directionalAudio = false;
+  /** MusicToastDisplayState: never, pause (the song on the pause screen) or pause_and_toast (and a toast when one starts) */
+  musicToast = 'never';
+  /** TutorialSteps: the step of the tutorial for a new player (movement at first, none once done) */
+  tutorialStep = 'movement';
   /** how long notifications (the captions among them) stay, as a multiple of their time (0.5 to 10) */
   notificationDisplayTime = 1;
   /** the opacity of the black behind text, and whether it is behind the chat only (else the captions and the rest take it too) */

@@ -1139,6 +1139,8 @@ export class Survival {
     const g = this.game, state = g.world.getState(h.x, h.y, h.z);
     if (this.destroying && this.sameTarget(h)) return false;
     const air = (g.info.flags[state] & F.AIR) !== 0;
+    // MultiPlayerGameMode.startDestroyBlock: the tutorial hears of the start
+    g.tutorial.onDestroyBlock(state, 0);
     if (!air && this.progressPerTick(state) >= 1) { this.destroyBlock(h.x, h.y, h.z); return true; }
     this.destroying = true; this.destroyX = h.x; this.destroyY = h.y; this.destroyZ = h.z; this.destroyFace = h.face;
     this.destroyingItem = this.inv.held ? this.items.copy(this.inv.held) : null; this.destroyProgress = 0; this.destroyTicks = 0; this.destroyStart = g.gameTime;
@@ -1158,10 +1160,15 @@ export class Survival {
     const state = g.world.getState(h.x, h.y, h.z);
     if (g.info.flags[state] & F.AIR) { this.destroying = false; return false; }
     this.destroyProgress += this.progressPerTick(state); this.destroyTicks++; this.destroyFace = h.face;
+    g.tutorial.onDestroyBlock(state, Math.min(Math.max(this.destroyProgress, 0), 1));
     if (this.destroyProgress >= 1) { this.destroying = false; this.destroyBlock(h.x, h.y, h.z); this.destroyProgress = 0; this.destroyTicks = 0; this.destroyDelay = 5; }
     return true;
   }
-  stopDestroy() { if (!this.destroying) return; this.destroying = false; this.destroyProgress = 0; this.resetAttackStrength(); }
+  stopDestroy() {
+    if (!this.destroying) return;
+    this.game.tutorial.onDestroyBlock(this.game.world.getState(this.destroyX, this.destroyY, this.destroyZ), -1);
+    this.destroying = false; this.destroyProgress = 0; this.resetAttackStrength();
+  }
   private hitSound(state: number, x: number, y: number, z: number) {
     const info = this.game.info, t = info.soundTypes[info.blockData.get(this.game.blocks.name(state))?.sound ?? 0];
     if (t) this.game.sounds.play(t[5], (t[0] + 1) / 8, t[1] * 0.5, [x + 0.5, y + 0.5, z + 0.5]);

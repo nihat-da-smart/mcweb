@@ -172,7 +172,7 @@ export class VideoSettingsScreen extends OptionsSubScreen {
 
 /**
  * SoundOptionsScreen: the master volume across the top, then a slider for each sound category, the audio device, closed
- * captions and directional audio, and how often music plays (the device and the music toast are not there yet)
+ * captions and directional audio, how often music plays and the music toast (the device is not there yet)
  */
 export class SoundOptionsScreen extends OptionsSubScreen {
   addRows() {
@@ -180,7 +180,11 @@ export class SoundOptionsScreen extends OptionsSubScreen {
     // Options.createSoundSliderOptionInstance: "Name: 75%", or "Name: OFF" at nothing
     const slider = (cat: string, w: number) => new Slider(0, 0, w, 20, o.soundVolumes[cat] ?? 1,
       (v) => { const c = this.tr('soundCategory.' + cat), p = Math.trunc(v * 100); return p === 0 ? c + ': ' + this.tr('options.off') : this.tr('options.percent_value', c, p); },
-      (v) => { o.soundVolumes = { ...o.soundVolumes, [cat]: v }; g.applyOptions(); });
+      (v) => {
+        o.soundVolumes = { ...o.soundVolumes, [cat]: v }; g.applyOptions();
+        // Options.createSoundSliderOptionInstance: music turned up shows the toast of a song that started silently
+        if ((cat === 'master' || cat === 'music') && g.sounds.musicVolume * g.sounds.masterVolume > 0) g.sounds.showNowPlayingIfNeeded();
+      });
     this.big(slider('master', 310));
     const rest = SOUND_SOURCES.filter((c) => c !== 'master');
     for (let i = 0; i < rest.length; i += 2) this.small(slider(rest[i], 150), rest[i + 1] ? slider(rest[i + 1], 150) : null);
@@ -192,7 +196,13 @@ export class SoundOptionsScreen extends OptionsSubScreen {
     this.small(this.onOff('options.showSubtitles', () => o.showSubtitles, (v) => { o.showSubtitles = v; }, 'options.showSubtitles.tooltip'), dir);
     const freqs = ['DEFAULT', 'FREQUENT', 'CONSTANT'], freq = this.cycle(this.tr('options.music_frequency'), () => this.tr('options.music_frequency.' + o.musicFrequency.toLowerCase()), () => { o.musicFrequency = freqs[(freqs.indexOf(o.musicFrequency) + 1) % 3]; g.applyOptions(); });
     freq.tooltip = this.tr('options.music_frequency.tooltip');
-    this.small(freq, off(this.cycle(this.tr('options.musicToast'), () => this.tr('options.musicToast.never'), () => {})));
+    // MusicToastDisplayState: never, the pause menu, the pause menu and a toast (each with its tooltip)
+    const states = ['never', 'pause', 'pause_and_toast'], keyOf = (v: string) => 'options.musicToast.' + (v === 'pause' ? 'pauseMenu' : v === 'pause_and_toast' ? 'pauseMenuAndToast' : 'never');
+    const toast = this.cycle(this.tr('options.musicToast'), () => this.tr(keyOf(o.musicToast)), () => {
+      o.musicToast = states[(states.indexOf(o.musicToast) + 1) % 3]; o.save(); g.toasts.setMusicToastState(o.musicToast); toast.tooltip = this.tr(keyOf(o.musicToast) + '.tooltip');
+    });
+    toast.tooltip = this.tr(keyOf(o.musicToast) + '.tooltip');
+    this.small(freq, toast);
   }
   /** OptionsList.addBig: one widget across the row */
   private big(w: Widget) { this.addRow({ height: this.itemHeight, widgets: [{ w, dx: -155 }] }); }

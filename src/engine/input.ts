@@ -181,7 +181,8 @@ export class Controls {
     // (through a spyglass the view turns at an eighth of the speed)
     else if (o.cameraType === 0 && g.survival.scoping) { this.smoothX.reset(); this.smoothY.reset(); xo = this.accDX * mod; yo = this.accDY * mod; }
     else { this.smoothX.reset(); this.smoothY.reset(); xo = this.accDX * sens; yo = this.accDY * sens; }
-    // Entity.turn
+    // Entity.turn (the tutorial is told of every turn)
+    g.tutorial.onMouse(xo, yo);
     const p = g.player;
     p.yaw += (o.invertMouseX ? -xo : xo) * 0.15;
     p.pitch = Math.max(-90, Math.min(90, p.pitch + (o.invertMouseY ? -yo : yo) * 0.15));

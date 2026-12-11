@@ -7,6 +7,7 @@ import type { GameMode } from '../game/survival';
 import { keyName, mouseName } from '../engine/keys';
 import { ControlsScreen, VideoSettingsScreen, SoundOptionsScreen, WorldOptionsScreen, intRange } from './controls';
 import { StatsScreen } from './stats';
+import { NowPlayingToast } from './toasts';
 
 export class TitleScreen extends Screen {
   backdrop = 'panorama' as const; private splash: string;
@@ -185,6 +186,8 @@ export class LoadingScreen extends Screen {
 
 /** PauseScreen: the game menu, or (opened with the debug key held) only the words "Game Paused" */
 export class PauseScreen extends MenuScreen {
+  /** the toasts leave the now playing toast to this screen */
+  readonly isPause = true;
   constructor(game: Game, parent: Screen | null, private showMenu = true) {
     super(game, parent); this.handlesGlobalInput = !showMenu;
     // without its menu the pause leaves the picture as it is: no dimming, no blur
@@ -207,7 +210,13 @@ export class PauseScreen extends MenuScreen {
     this.add(new Button(x + 4, y + 146, 204, 20, a.tr('menu.returnToMenu'), () => { void this.game.quitToTitle(); }));
   }
   renderBackground(g: Gfx) { if (this.showMenu) super.renderBackground(g); }
-  renderContent(g: Gfx) { g.centered(this.title, this.width / 2, this.showMenu ? 40 : 10, 0xffffff); }
+  renderContent(g: Gfx) {
+    g.centered(this.title, this.width / 2, this.showMenu ? 40 : 10, 0xffffff);
+    // PauseScreen.rendersNowPlayingToast: the song that plays, at the top left, while there is music to hear
+    if (this.rendersNowPlaying()) NowPlayingToast.draw(g, this.game);
+  }
+  private rendersNowPlaying(): boolean { const o = this.game.options, s = this.game.sounds; return o.musicToast !== 'never' && s.musicVolume * s.masterVolume > 0 && this.showMenu; }
+  tick() { if (this.rendersNowPlaying()) NowPlayingToast.tickNotes(this.game); }
   /** back to the game, once the browser has given the mouse back to it */
   private resume() { const c = this.game.controls; c.grabThen(() => { if (this.ui.screen === this) this.ui.close(); else if (this.ui.screen) c.releaseMouse(); else c.grabMouse(); }); }
   onEscape() { this.resume(); }
