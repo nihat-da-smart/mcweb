@@ -45,7 +45,7 @@ Esc unbinds). They are saved in the browser together with the other options.
 | Left mouse | attack, break blocks |
 | Right mouse | use, place blocks; the off hand gets its turn when the main hand does nothing |
 | Middle mouse | pick block |
-| 1-9, mouse wheel | hotbar slot (the wheel sets the flying speed of a spectator) |
+| 1-9, mouse wheel | hotbar slot (a spectator gets its menu; the wheel moves through it, or sets the flying speed) |
 | E | inventory |
 | F | swap the held item with the off hand |
 | Q | drop the held item, with Ctrl the whole stack |
@@ -476,7 +476,9 @@ Ported from the game code and data, checked with small test worlds and by eye:
   tall one over hay); chiseled bookshelves take books into the slot you click (two rows of three), give them back,
   show which slots are full, feed comparators the slot touched last and work with hoppers
 - the four game modes: survival, creative, adventure (no breaking or placing) and spectator (flies through
-  blocks, opens containers to look), with the game mode switcher and "Allow Commands" per world
+  blocks, opens containers to look), with the game mode switcher and "Allow Commands" per world. A spectator's
+  number keys and middle button bring up its menu in place of the hotbar (Teleport to Player and Teleport to
+  Team, greyed out with nobody else to visit; Close Menu), which fades away five seconds after the last key
 - the chat with its history, scrolling and fading lines, and commands with the game's syntax, feedback and
   error messages
 - third person views with the player model (walk cycle, arm swing, sneaking, swimming, held items)
@@ -497,7 +499,8 @@ Ported from the game code and data, checked with small test worlds and by eye:
   enchanting, fishing, effects, falls, lightning, the trips between the dimensions and so on). The screen is dragged or
   scrolled about and shows what the game would show (an advancement appears once its parent or grandparent is made,
   hidden ones once made), with the title, the progress and the description on hover. A made advancement brings its
-  toast (the challenge sound for challenges), its message in the chat (game rule show_advancement_messages) and its
+  toast (the challenge sound for challenges), its message in the chat (game rule show_advancement_messages; the
+  name shows the title and description when pointed at in the open chat) and its
   rewards (experience and the recipes it unlocks). /advancement grant and revoke (everything, only, from, through,
   until, one criterion) work as in the game. Progress is kept with the world
 - the recipe book (the green book button of the inventory, the crafting table, the furnace, the blast furnace and the
@@ -950,8 +953,7 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 
 - command block and spawner minecarts, the experimental minecart
   movement
-- the menu of a spectator, the language and resource pack screens, the high
-  contrast resource pack; the hover text of an advancement's name in the chat
+- the language and resource pack screens, the high contrast resource pack
 - multiplayer
 
 ## Layout

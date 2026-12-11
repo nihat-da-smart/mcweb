@@ -185,19 +185,21 @@ export class Gfx {
    * A tooltip beside the pointer (GuiGraphics.renderTooltip with the DefaultTooltipPositioner): twelve units to the right
    * and above, moved to the left of the pointer or up when it would leave the screen.
    */
-  tooltip(lines: string[], mx: number, my: number, image: TooltipImage | null = null) {
+  tooltip(lines: string[], mx: number, my: number, image: TooltipImage | null = null, firstGap = true) {
     // the picture of a tooltip (a bundle's contents) comes after the first line (setTooltipForNextFrame)
     const rows: (string | TooltipImage)[] = [...lines]; if (image) rows.splice(lines.length ? 1 : 0, 0, image);
     if (!rows.length) return;
     const high = (r: string | TooltipImage) => (typeof r === 'string' ? 10 : r.height);
-    const w = Math.max(...rows.map((r) => (typeof r === 'string' ? this.formattedWidth(r) : r.width))), h = rows.reduce((t, r) => t + high(r), rows.length === 1 ? -2 : 0);
+    // (an item's tooltip keeps its first line a little apart, extraSpaceAfterFirstLine; other tooltips do not)
+    const gap = (i: number) => (firstGap && i === 0 ? 2 : 0);
+    const w = Math.max(...rows.map((r) => (typeof r === 'string' ? this.formattedWidth(r) : r.width))), h = rows.reduce((t, r) => t + high(r), firstGap && rows.length !== 1 ? 0 : -2);
     let x = mx + 12, y = my - 12;
     if (x + w > this.width) x = Math.max(x - 24 - w, 4);
     if (y + h + 3 > this.height) y = this.height - h - 3;
     x = Math.floor(x); y = Math.floor(y);
     this.sprite('tooltip/background', x - 12, y - 12, w + 24, h + 24); this.sprite('tooltip/frame', x - 12, y - 12, w + 24, h + 24);
     // the text first, then the pictures, each row a little apart from the first
-    let ly = y; rows.forEach((r, i) => { if (typeof r === 'string') this.formatted(r, x, ly, 0xffffff); ly += high(r) + (i === 0 ? 2 : 0); });
-    ly = y; rows.forEach((r, i) => { if (typeof r !== 'string') r.draw(this, x, ly, w, h); ly += high(r) + (i === 0 ? 2 : 0); });
+    let ly = y; rows.forEach((r, i) => { if (typeof r === 'string') this.formatted(r, x, ly, 0xffffff); ly += high(r) + gap(i); });
+    ly = y; rows.forEach((r, i) => { if (typeof r !== 'string') r.draw(this, x, ly, w, h); ly += high(r) + gap(i); });
   }
 }

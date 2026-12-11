@@ -3,6 +3,7 @@ import type { Game } from '../engine/game';
 import type { Gfx } from '../ui/gfx';
 import { FORMAT_COLORS } from '../ui/gfx';
 import { Commands } from './commands';
+import { hoverAtX, withHover } from '../ui/hover';
 
 /** GuiMessageSource: what the client says itself, what the server says, what players say */
 export type ChatSource = 'client' | 'server' | 'player';
@@ -153,13 +154,22 @@ export class Chat {
   restrictedAt: { x0: number; y0: number; x1: number; y1: number } | null = null;
   /** where the pending lines are (a click there shows the next held back message) */
   queueAt: { x0: number; y0: number; x1: number; y1: number } | null = null;
+  /** the lines drawn last, where their text starts (in the chat's own units), and the scale (for what the pointer is on) */
+  private drawn: { text: string; top: number }[] = []; private drawnScale = 1;
+  /** the tooltip of the text under the pointer in the open chat (HoveredTextEffects.TOOLTIP_AND_CURSOR), if it has one */
+  hoverAt(g: Gfx, mx: number, my: number): string | null {
+    if (!this.focused) return null;
+    const lx = mx / this.drawnScale - 4, ly = my / this.drawnScale;
+    for (const l of this.drawn) if (ly >= l.top && ly < l.top + 9) return hoverAtX(g, l.text, lx);
+    return null;
+  }
   /**
    * ChatComponent.extractRenderState: the lines above the hotbar at the chat's size and scale, fading after ten seconds
    * unless the chat is open; while it is open the scroll bar, the pending lines of the chat delay and, when the chat is
    * restricted, the line that leads to the restrictions
    */
   render(g: Gfx, restrictedPrompt = false) {
-    this.restrictedAt = null; this.queueAt = null;
+    this.restrictedAt = null; this.queueAt = null; this.drawn = [];
     const total = this.lines.length, queued = this.queue.length;
     if (!total && !restrictedPrompt && !queued) return;
     const o = this.o, scale = o.chatScale;
@@ -168,7 +178,7 @@ export class Chat {
     const textOpacity = Math.fround(o.chatOpacity) * 0.9 + 0.1, bgOpacity = o.textBackgroundOpacity, spacing = o.chatLineSpacing;
     const entryHeight = Math.trunc(9 * (spacing + 1)), toText = Math.round(8 * (spacing + 1) - 4 * spacing);
     const black = (a: number) => (Math.max(0, Math.min(255, Math.floor(a * 255))) << 24) >>> 0;
-    const c = g.ctx; c.save(); c.scale(scale, scale); c.translate(4, 0);
+    const c = g.ctx; c.save(); c.scale(scale, scale); c.translate(4, 0); this.drawnScale = scale;
     const per = this.linesPerPage(), n = Math.min(total - this.scroll, per), shown: [Line, number, number][] = [];
     for (let i = n - 1; i >= 0; i--) {
       const line = this.lines[i + this.scroll];
@@ -184,6 +194,7 @@ export class Chat {
       const bottom = chatBottom - i * entryHeight, top = bottom - entryHeight, a = alpha * textOpacity;
       // GuiGraphics.drawString leaves out text that is nearly invisible
       if (a * 255 > 3) g.formatted(line.text, 0, bottom - toText, 0xffffff, true, a);
+      this.drawn.push({ text: line.text, top: bottom - toText });
       if (line.tag) g.fill(-4, top, 2, entryHeight, ((Math.round(a * 255) << 24) | 0xd0d0d0) >>> 0);
     }
     const tr = this.game.uiAssets.tr.bind(this.game.uiAssets);
@@ -194,9 +205,12 @@ export class Chat {
     }
     if (restrictedPrompt) {
       // (ComponentRenderUtils.clipText: what is too wide ends in an ellipsis)
-      let t = tr('chat_screen.restricted');
+      let t = tr('chat_screen.restricted'); const full = t;
       if (g.a.textWidth(t) > maxWidth) { while (t.length > 0 && g.a.textWidth(t) > maxWidth - g.a.textWidth('...')) t = t.slice(0, -1); t += '...'; }
-      g.formatted('\u00a7c\u00a7n' + t, 0, above + entryHeight - toText - 1, 0xffffff, true, textOpacity);
+      // (cut short, it shows the whole line when pointed at)
+      const shown = '\u00a7c\u00a7n' + (t !== full ? withHover('chat_screen.restricted', full, t) : t);
+      g.formatted(shown, 0, above + entryHeight - toText - 1, 0xffffff, true, textOpacity);
+      this.drawn.push({ text: shown, top: above + entryHeight - toText - 1 });
       this.restrictedAt = { x0: 4 * scale, y0: above * scale, x1: (4 + g.a.textWidth(t)) * scale, y1: (above + entryHeight) * scale };
     }
     if (total > 0 && this.focused) {

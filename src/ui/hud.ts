@@ -328,8 +328,9 @@ export class Hud {
     game.icons.setScale(g.scale); this.crosshair(g);
     if (!hidden) {
       const inv = sv.inv;
-      // extractItemHotbar (a spectator has none; its menu of players to visit would be empty here)
-      if (!sv.spectator) {
+      // extractItemHotbar, or a spectator's menu
+      if (sv.spectator) game.spectatorGui.renderHotbar(g);
+      else {
         const off = game.hotbar[40];
         g.sprite('hud/hotbar', cx - 91, h - 22, 182, 22);
         g.sprite('hud/hotbar_selection', cx - 91 - 1 + game.slot * 20, h - 22 - 1, 24, 23);
@@ -365,7 +366,7 @@ export class Hud {
       if (!sv.spectator && game.highlightTimer > 0 && sel && !game.ui.screen) {
         const alpha = Math.min(1, (game.highlightTimer * 256) / 10 / 255);
         g.centered(sel.name ?? game.stackName(sel), w / 2, h - 59 + (sv.invulnerable ? 14 : 0), RARITY[game.itemData.get(sel.id, 'rarity') ?? 'common'] ?? 0xffffff, true, alpha);
-      }
+      } else if (sv.spectator) game.spectatorGui.renderAction(g);
     }
     // Gui.renderSleepOverlay: the eyes close over five seconds and open again in half a second
     const veil = game.sleep.veil();

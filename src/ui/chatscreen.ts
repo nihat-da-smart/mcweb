@@ -1,6 +1,7 @@
 // ChatScreen: the input line at the bottom, the open chat above it, the history on the arrow keys. An unsent line can be
 // kept as a draft for the next time (Save Unsent Chats), and a chat restricted by the options says so and points to the
 // restrictions.
+import { splitStyled } from './hover';
 import { Screen, TextField, LEFT } from './ui';
 import type { Gfx } from './gfx';
 import type { Game } from '../engine/game';
@@ -52,6 +53,8 @@ export class ChatScreen extends Screen {
     const chat = this.game.chatHud, over = (r: { x0: number; y0: number; x1: number; y1: number } | null) => !!r && mx >= r.x0 && mx < r.x1 && my >= r.y0 && my < r.y1;
     if (over(chat.queueAt) || over(chat.restrictedAt)) g.requestCursor('pointer');
     if (over(chat.queueAt)) g.tooltip([this.game.uiAssets.tr('chat.queue.tooltip')], mx, my);
+    // HoverEvent.ShowText: the tooltip of the part of a message under the pointer, broken at half the screen (200 at least)
+    else { const tip = chat.hoverAt(g, mx, my); if (tip) g.tooltip(splitStyled(g, tip, Math.max(Math.trunc(this.width / 2), 200)), mx, my, null, false); }
   }
   mouseDown(mx: number, my: number, button: number, dbl = false): boolean {
     const chat = this.game.chatHud, over = (r: { x0: number; y0: number; x1: number; y1: number } | null) => !!r && mx >= r.x0 && mx < r.x1 && my >= r.y0 && my < r.y1;

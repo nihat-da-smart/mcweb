@@ -3,6 +3,7 @@
 // triggers that grant their criteria (CriteriaTriggers) and the predicates those test (EntityPredicate, ItemPredicate,
 // LocationPredicate, DamagePredicate and the loot conditions around them). One player: the client's side
 // (ClientAdvancements: the toasts) is folded in.
+import { withHover } from '../ui/hover';
 import type { Game } from '../engine/game';
 import type { ItemStack } from './items';
 import { Mob } from './mobs/entity';
@@ -313,7 +314,15 @@ export class Advancements {
     return result;
   }
   /** Advancement.name: the title in square brackets in the colour of its frame */
-  nameOf(n: AdvNode, after = '§r'): string { return n.display ? '§' + FRAME_COLOR[n.display.frame] + '[' + this.text(n.display.title) + ']' + after : '[minecraft:' + n.id + ']'; }
+  /**
+   * Advancement.decorateName: the title in brackets in the colour of its frame; pointed at in the chat it shows the title
+   * and the description (both in that colour)
+   */
+  nameOf(n: AdvNode, after = '§r'): string {
+    if (!n.display) return '[minecraft:' + n.id + ']';
+    const c = '§' + FRAME_COLOR[n.display.frame], title = this.text(n.display.title);
+    return c + '[' + withHover('advancement:' + n.id, c + title + '\n' + c + this.text(n.display.description), title) + ']' + after;
+  }
   /** AdvancementRewards.grant: experience, loot, recipes (a function would run; the port has none) */
   private grantRewards(n: AdvNode) {
     const r = n.rewards, sv = this.g.survival;

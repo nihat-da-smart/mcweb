@@ -1,4 +1,5 @@
 // Game bootstrap and main loop: assets, world lifecycle, player, input, interaction, rendering.
+import { SpectatorGui } from '../ui/spectator';
 import { potionColor, potionEffects, POTIONS } from '../game/effects';
 import { Blocks } from '../shared/blocks';
 import { StateInfo, F, DIRS, OPP } from '../shared/stateinfo';
@@ -177,6 +178,8 @@ export const CREDITS_MUSIC: Music = { sound: 'minecraft:music.credits', min_dela
 export class Game {
   blocks!: Blocks; info!: StateInfo; assets!: AssetsJson; worldgen: any; models!: StateModels;
   renderer!: Renderer; ui!: UiManager; uiAssets!: UiAssets; icons!: Icons; hud!: Hud; guiEntity: GuiEntity | null = null;
+  /** Hud.spectatorGui: the spectator's menu */
+  spectatorGui = new SpectatorGui(this);
   options = new Options(); saves = new Saves(); sounds = new Sounds(); private spin = 0;
   /** LoadingOverlay: up while the game loads and while it fades away; screens take no input under it */
   loading: LoadingOverlay | null = null;
@@ -758,7 +761,12 @@ export class Game {
   /** MouseHandler.onScroll in the world: the wheel walks the hotbar, or changes how fast a spectator flies */
   scrolled(wheel: number, wheelY: number) {
     if (this.survival.dead) return;
-    if (this.survival.spectator) { this.player.flySpeed = Math.min(Math.max(Math.fround(this.player.flySpeed + wheelY * 0.005), 0), 0.2); return; }
+    // a spectator's wheel moves through the open menu, or else changes the flying speed
+    if (this.survival.spectator) {
+      if (this.spectatorGui.active) this.spectatorGui.onMouseScrolled(-wheel);
+      else this.player.flySpeed = Math.min(Math.max(Math.fround(this.player.flySpeed + wheelY * 0.005), 0), 0.2);
+      return;
+    }
     // ScrollWheelHandler.getNextScrollWheelSelection
     let i = Math.max(-1, this.slot - Math.sign(wheel)); while (i < 0) i += 9; while (i >= 9) i -= 9;
     this.selectSlot(i);
@@ -1613,7 +1621,7 @@ export class Game {
     for (let i = 0; i < 9; i++) {
       const save = k.saveHotbar.isDown, load = k.loadHotbar.isDown;
       if (!k.hotbar[i].consumeClick()) continue;
-      if (sv.spectator) continue; // the spectator menu lists other players, and there are none
+      if (sv.spectator) { this.spectatorGui.onHotbarSelected(i); continue; }
       if (!sv.creative || this.ui.screen || (!load && !save)) this.selectSlot(i); else this.hotbarLoadOrSave(i, load, save);
     }
     while (k.inventory.consumeClick()) this.openInventory();
@@ -1629,7 +1637,8 @@ export class Game {
       while (k.attack.consumeClick()) if (this.startAttack()) instant = true;
       while (k.use.consumeClick()) this.startUseItem();
       while (k.pickItem.consumeClick()) this.pickBlock();
-      k.spectatorHotbar.drain();
+      if (sv.spectator) while (k.spectatorHotbar.consumeClick()) this.spectatorGui.onHotbarActionKeyPressed();
+      else k.spectatorHotbar.drain();
     }
     if (k.use.isDown && this.rightClickDelay === 0 && !sv.usingItem) this.startUseItem();
     this.continueAttack(!this.ui.screen && !instant && k.attack.isDown && this.controls.mouseGrabbed);
