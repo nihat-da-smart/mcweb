@@ -125,6 +125,7 @@ export class MobRenderer {
     if (t === 'allay') return ['allay#main', 'allay/allay'];
     if (t === 'creaking') return ['creaking#main', 'creaking/creaking'];
     if (t === 'breeze') return ['breeze#main', 'breeze/breeze'];
+    if (t === 'warden') return ['warden#main', 'warden/warden'];
     if (t === 'sniffer') return baby ? ['sniffer_baby#main', 'sniffer/snifflet'] : ['sniffer#main', 'sniffer/sniffer'];
     if (t === 'ravager') return ['ravager#main', 'illager/ravager'];
     if (t === 'guardian') return ['guardian#main', 'guardian/guardian'];
@@ -641,6 +642,22 @@ export class MobRenderer {
         s.batch = out.get('breeze/breeze_eyes', DECAL, OV_NONE); s.light = lightWord(255); s.r = s.g = s.b = s.a = 1; s.flat = false;
         root.render(P, s);
       }
+    }
+    // WardenRenderer's LivingEntityEmissiveLayers, see-through and at full brightness (RenderTypes.entityTranslucentEmissive): the
+    // glowing patches, two sets of spots that pulse in turn, the tendrils as they quiver and the heart as it beats
+    if (m.def.type === 'warden') {
+      const wd = m as unknown as { tendrilAt(p: number): number; heartAt(p: number): number }, age = m.tickCount + partial;
+      const glow = (lay: string, texture: string, alpha: number) => {
+        if (!(alpha > 1.0e-5) || !M.has(lay)) return;
+        const root = M.get(lay); this.anim(root, m, partial, headYaw, headPitch);
+        s.batch = out.get(texture, DECAL, overlay); s.light = lightWord(255); s.r = s.g = s.b = 1; s.a = Math.min(alpha, 1); s.flat = false;
+        root.render(P, s); s.a = 1;
+      };
+      glow('warden#bioluminescent', 'warden/warden_bioluminescent_layer', 1);
+      glow('warden#pulsating_spots', 'warden/warden_pulsating_spots_1', Math.max(0, Math.cos(age * 0.045) * 0.25));
+      glow('warden#pulsating_spots', 'warden/warden_pulsating_spots_2', Math.max(0, Math.cos(age * 0.045 + Math.PI) * 0.25));
+      glow('warden#tendrils', 'warden/warden', wd.tendrilAt(partial));
+      glow('warden#heart', 'warden/warden_heart', wd.heartAt(partial));
     }
     // CreakingRenderer's LivingEntityEmissiveLayer: the eyes glow while it is awake (and flicker as it crumbles)
     if (m.def.type === 'creaking' && (tearing ? (m as any).eyesGlowing : (m as any).active)) part('creaking#eyes', 'creaking/creaking_eyes', 0xffffff, true);

@@ -1080,6 +1080,8 @@ export class Mob implements PathMob, Target {
   fireImmune(): boolean { return !!this.def.fireImmune; }
   /** Entity.isPushable: other mobs and the player move it when they touch (a creaking stands fast while watched) */
   pushable(): boolean { return true; }
+  /** Entity.ignoreExplosion: no harm nor push from a blast (a warden while it digs or comes up) */
+  ignoresExplosion(): boolean { return false; }
   /** LivingEntity.updateWalkAnimation: how fast the walk animation goes for a distance moved, and how quickly it follows */
   protected walkAnim(dist: number): [number, number] { return [Math.min(dist * 4, 1), 0.4]; }
   /** Mob.updateControlFlags: a mob its rider steers leaves walking, jumping and looking to the rider (a ravager keeps them under a raider) */

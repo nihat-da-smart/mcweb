@@ -495,6 +495,8 @@ export class AmphibiousNodeEvaluator extends WalkNodeEvaluator {
 
 export class PathFinder {
   private neighbors: Node[] = new Array(32); private open = new BinaryHeap();
+  /** PathFinder.distance between neighbours counted across only (the warden's path finder) */
+  xzCost = false;
   constructor(public evaluator: NodeEvaluator, public maxVisitedNodes: number) {}
   /** PathFinder.findPath for a single target position */
   findPath(level: PathLevel, mob: PathMob, tx: number, ty: number, tz: number, maxPathLength: number, reachRange: number, visitedMultiplier: number): Path | null {
@@ -517,7 +519,7 @@ export class PathFinder {
       if (cur.distanceTo(from) >= maxPathLength) continue;
       const n = ev.getNeighbors(this.neighbors, cur);
       for (let i = 0; i < n; i++) {
-        const nb = this.neighbors[i], dist = cur.distanceTo(nb);
+        const nb = this.neighbors[i], dist = this.xzCost ? f32(Math.sqrt(f32((nb.x - cur.x) * (nb.x - cur.x) + (nb.z - cur.z) * (nb.z - cur.z)))) : cur.distanceTo(nb);
         nb.walkedDistance = f32(cur.walkedDistance + dist);
         const g = f32(cur.g + dist + nb.costMalus);
         if (nb.walkedDistance < maxPathLength && (nb.heapIdx < 0 || g < nb.g)) {

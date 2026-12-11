@@ -72,8 +72,6 @@ export interface Blast {
 }
 export class Mobs {
   list: Mob[] = []; defs: Record<string, MobDef>; world: MobWorld;
-  /** SculkShriekerBlockEntity.trySummonWarden: a warden comes out of the ground near a shrieker (false when none could) */
-  summonWarden?: (x: number, y: number, z: number) => boolean;
   /** the evoker fangs about (EvokerFangs entities) */
   fangs: EvokerFangs[] = [];
   readonly player: PlayerRef = { x: 0, y: 0, z: 0, eyeY: 0, width: 0.6, height: 1.8, yaw: 0, pitch: 0, alive: true, creative: false, sneaking: false, held: null, offhand: null, isPlayer: true, head: null, armor: [null, null, null, null], motion: [0, 0, 0], lastHurtBy: null, lastHurtByStamp: 0, lastHurt: null, lastHurtStamp: 0, moveX: 0, moveZ: 0, sleeping: false, sleepTimer: 0, flying: false, inWater: false };
@@ -331,6 +329,11 @@ export class Mobs {
       },
       breeze: {
         charge: (owner, x, y, z, dx, dy, dz, power, uncertainty) => { g.projectiles.shootBreezeCharge(owner, x, y, z, dx, dy, dz, power, uncertainty); },
+      },
+      warden: {
+        vibes: () => g.vibes ?? null,
+        darkness: (x, y, z, source, radius) => g.sculk.darknessAround(x, y, z, source, radius),
+        playerKnockbackResistance: () => sv().attribute('knockback_resistance', 0),
       },
       piglins: {
         // CrossbowItem.shootProjectile at a target: from just under the eyes, aimed at a third of its height and lifted by a fifth of the distance
@@ -729,6 +732,62 @@ export class Mobs {
     }
     this.list.push(m);
     return m;
+  }
+
+  /**
+   * SculkShriekerBlockEntity.trySummonWarden (SpawnUtil.trySpawnMob with ON_TOP_OF_COLLIDER): twenty tries at a spot within five
+   * blocks across and six up or down from the shrieker, on top of a block with a full top and nothing solid above it; the
+   * warden must have no liquid or other creature where it comes up and room to stand. False when none could come
+   */
+  summonWarden(x: number, y: number, z: number): boolean {
+    const g = this.game, w = g.world, info = g.info, ri = (lo: number, hi: number) => lo + Math.floor(Math.random() * (hi - lo + 1));
+    for (let i = 0; i < 20; i++) {
+      const sx = x + ri(-5, 5), sz = z + ri(-5, 5);
+      // moveToPossibleSpawnPosition: down from six above to the first top fit to come up on
+      let sy = y + 6, above = w.getState(sx, sy, sz), found = false;
+      for (let k = 6; k >= -6; k--) {
+        sy--;
+        const cur = w.getState(sx, sy, sz);
+        if (info.collision[above] === 0 && this.topFull(cur)) { sy++; found = true; break; }
+        above = cur;
+      }
+      if (!found) continue;
+      // EntityType.create (finalizeSpawn makes it come up, with a growl even if it then cannot stay)
+      const m = this.spawn('warden', sx + 0.5, sy, sz + 0.5, false, Math.random() * 360, undefined, 'triggered');
+      if (!m) continue;
+      if (this.wardenFits(m)) return true;
+      m.removed = true;
+    }
+    return false;
+  }
+  /** Block.isFaceFull of a block's collision shape on top: its boxes cover the whole top of the block */
+  private topFullCache = new Map<number, boolean>();
+  private topFull(s: number): boolean {
+    const info = this.game.info, sh = info.collision[s]; if (sh === 0) return false;
+    let full = this.topFullCache.get(sh);
+    if (full === undefined) {
+      const a = info.shapes[sh], rects: number[][] = [];
+      for (let i = 0; i < a.length; i += 6) if (a[i + 4] >= 1 - 1.0e-7) rects.push([a[i], a[i + 2], a[i + 3], a[i + 5]]);
+      const cuts = (k: number, l: number) => [...new Set([0, 1, ...rects.flatMap((r) => [r[k], r[l]])])].filter((v) => v >= 0 && v <= 1).sort((p, q) => p - q);
+      const xs = cuts(0, 2), zs = cuts(1, 3);
+      full = rects.length > 0;
+      for (let i = 0; full && i + 1 < xs.length; i++) for (let j = 0; j + 1 < zs.length; j++) {
+        const mx = (xs[i] + xs[i + 1]) / 2, mz = (zs[j] + zs[j + 1]) / 2;
+        if (!rects.some((r) => r[0] <= mx && mx <= r[2] && r[1] <= mz && mz <= r[3])) { full = false; break; }
+      }
+      this.topFullCache.set(sh, full);
+    }
+    return full;
+  }
+  /** Mob.checkSpawnObstruction for a warden coming up: no liquid in its box, no living thing in the way, room for its full height */
+  private wardenFits(m: Mob): boolean {
+    const g = this.game, w = g.world, info = g.info, b = m.box();
+    for (let x = Math.floor(b[0]); x < Math.ceil(b[3]); x++) for (let y = Math.floor(b[1]); y < Math.ceil(b[4]); y++) for (let z = Math.floor(b[2]); z < Math.ceil(b[5]); z++) if (info.fluid[w.getState(x, y, z)] & 3) return false;
+    const meets = (q: number[]) => b[0] < q[3] && b[3] > q[0] && b[1] < q[4] && b[4] > q[1] && b[2] < q[5] && b[5] > q[2];
+    for (const o of this.list) if (o !== m && !o.removed && meets(o.box())) return false;
+    const p = g.player;
+    if (!g.survival.spectator && meets(p.box())) return false;
+    return noCollision(w, g.blocks, info, [m.x - m.def.width / 2, m.y, m.z - m.def.width / 2, m.x + m.def.width / 2, m.y + m.def.height, m.z + m.def.width / 2]);
   }
 
   // ---------------- chunk generation spawns
@@ -1270,7 +1329,7 @@ export class Mobs {
       // a gust harms nothing: it only pushes (ServerExplosion.hurtEntities with shouldDamageEntity false)
       for (const e of sv.entities.items) { if (e.dead) continue; const h = hit(e.x, e.y, e.z, e.y + 0.2125, [e.x - 0.125, e.y, e.z - 0.125, e.x + 0.125, e.y + 0.25, e.z + 0.125]); if (h) { e.vx += h[1]; e.vy += h[2]; e.vz += h[3]; } }
       for (const m of this.list) {
-        if (m === o.source || m.removed || !m.alive) continue;
+        if (m === o.source || m.removed || !m.alive || m.ignoresExplosion()) continue;
         const h = hit(m.x, m.y, m.z, m.eyeY, m.box()); if (h) { m.vx += h[1]; m.vy += h[2]; m.vz += h[3]; }
       }
       for (const a of g.projectiles.arrows) { if (a.dead || a.inGround) continue; const h = hit(a.x, a.y, a.z, a.y + 0.13, [a.x - 0.25, a.y, a.z - 0.25, a.x + 0.25, a.y + 0.5, a.z + 0.25]); if (h) { a.vx += h[1]; a.vy += h[2]; a.vz += h[3]; } }
@@ -1306,7 +1365,7 @@ export class Mobs {
       e.health = Math.trunc((e.health ?? 5) - h[0]); if (e.health <= 0) e.dead = true; else { e.vx += h[1]; e.vy += h[2]; e.vz += h[3]; }
     }
     for (const m of this.list) {
-      if (m === o.source || m.removed) continue;
+      if (m === o.source || m.removed || m.ignoresExplosion()) continue;
       const h = hit(m.x, m.y, m.z, m.eyeY, m.box());
       // the dragon's parts are hit each on its own (Level.getEntities takes them in): the head and neck feel the full blast
       if (m instanceof EnderDragon) for (const part of m.parts) { const ph = hit(part.x, part.y, part.z, part.y + part.h * 0.85, partBox(part)); if (ph) { m.hitPart = part; m.hurt(type, ph[0], src); } }

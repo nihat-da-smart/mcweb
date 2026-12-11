@@ -17,6 +17,8 @@ export interface CartPeer {
   box(): number[]; readonly isPlayer: boolean; removed?: boolean; climbing?: boolean; alive?: boolean;
   /** the cart it sits in, and how far below the seat its feet are (EntityAttachment.VEHICLE: 0.6 for players, 0.7 for zombies and skeletons) */
   vehicle?: Cart | null; ridingOffset?: number;
+  /** Entity.canRide: false for the kinds that never get in (wardens) */
+  canRide?(): boolean;
   /** players: the direction they want to go (ServerPlayer.getLastClientMoveIntent) */
   moveIntent?(): [number, number];
 }
@@ -407,7 +409,7 @@ export class Carts {
       // a rideable cart at speed: mobs get scooped up, everything else is shoved
       for (const p of [...this.h.peers()]) {
         if (p.removed || p.alive === false || p.climbing || p.vehicle === c || !hits(p.box(), q)) continue;
-        if (!p.isPlayer && !c.rider && !p.vehicle && p.vehicle !== undefined) this.mount(c, p);
+        if (!p.isPlayer && !c.rider && !p.vehicle && p.vehicle !== undefined && p.canRide?.() !== false) this.mount(c, p);
         else this.peerPush(p, c);
       }
       for (const o of this.list) if (o !== c && !o.dead && hits(this.box(o), q)) this.push(o, c);

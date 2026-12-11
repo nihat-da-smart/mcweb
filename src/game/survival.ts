@@ -406,7 +406,9 @@ export class Survival {
       const own = (by as { blockedByItem?(): void }).blockedByItem;
       if (own) own.call(by); else if (!(blocked >= damage)) this.knockback(0.5, p.x - by.x, p.z - by.z);
       // Player.blockUsingItem: a weapon that disables blocking (an axe) knocks the item down for a while
-      const weapon = g.itemData.get((by as Mob).hand, 'weapon'), secs = (weapon?.disable_blocking_for_seconds ?? 0) * (ba.disable_cooldown_scale ?? 1);
+      // (LivingEntity.getSecondsToDisableBlocking: a warden's own five seconds)
+      const weapon = g.itemData.get((by as Mob).hand, 'weapon'), ownSecs = (by as { disableBlockingSeconds?(): number }).disableBlockingSeconds?.();
+      const secs = (ownSecs ?? weapon?.disable_blocking_for_seconds ?? 0) * (ba.disable_cooldown_scale ?? 1);
       if (secs > 0) {
         this.addCooldown(st.id, Math.round(secs * 20)); this.stopUse();
         if (ba.disabled_sound) g.sounds.play(String(ba.disabled_sound).replace(/^minecraft:/, ''), 0.8, 0.8 + Math.random() * 0.4, [p.x, p.y, p.z]);

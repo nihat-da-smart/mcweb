@@ -46,6 +46,8 @@ export interface GListener {
   /** GameEventListener.DeliveryMode.BY_DISTANCE: told after the others, the nearest first (a sculk catalyst) */
   readonly byDistance?: boolean;
   handle(event: string, src: GSource | null, state: number, x: number, y: number, z: number): boolean;
+  /** a mob's listener whose mob has left the world (DynamicGameEventListener.remove) */
+  gone?(): boolean;
 }
 /** VibrationInfo: the event, how far it has to travel, where it happened */
 export interface VibInfo { ev: string; d: number; x: number; y: number; z: number }
@@ -120,7 +122,7 @@ export class Vibrations {
         for (const l of [...set]) visit(l);
       }
     }
-    for (const l of [...this.mobListeners]) visit(l);
+    for (const l of [...this.mobListeners]) { if (l.gone?.()) this.mobListeners.delete(l); else visit(l); }
     if (byDistance.length) { byDistance.sort((a, b) => a[0] - b[0]); for (const [, l] of byDistance) l.handle(event, src, state, x, y, z); }
     // the allays' own listeners: note blocks they like, songs to dance to
     if (event === 'note_block_play' || event === 'jukebox_play' || event === 'jukebox_stop_play') g.mobs?.gameEvent(event, bx, by, bz);

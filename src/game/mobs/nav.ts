@@ -35,6 +35,8 @@ export class GroundNavigation {
     this.finder = new PathFinder(this.evaluator, Math.floor(this.followRange * 16));
   }
   set canFloat(v: boolean) { this.evaluator.canFloat = v; }
+  /** the warden's path finder: steps cost what they cover across */
+  set xzCost(v: boolean) { this.finder.xzCost = v; }
   /** PathNavigation.setRequiredPathLength: paths as long as this whatever the follow range, with as many more nodes searched */
   setRequiredPathLength(len: number) { this.followRange = Math.max(this.followRange, len); this.finder.maxVisitedNodes = Math.floor(this.followRange * 16); }
   /** GroundPathNavigation.setCanOpenDoors: closed wooden doors count as open ones on the way */

@@ -993,3 +993,27 @@ export function breeze(root: ModelPart, c: AnimCtx) {
   const m = c.m as unknown as { anim: Record<string, number | undefined> };
   for (const [k, n] of [['idle', 'IDLE'], ['shoot', 'SHOOT'], ['slide', 'SLIDE'], ['slideBack', 'SLIDE_BACK'], ['inhale', 'INHALE'], ['longJump', 'JUMP']] as const) { const t = since(m.anim[k], c.age); if (t !== null) keyframes(root, 'BreezeAnimation.' + n, t); }
 }
+/**
+ * WardenModel.setupAnim: the head follows the look, the walk swings its arms and sways its body, it breathes when idle and its
+ * tendrils quiver after it hears something; the blow, the sonic boom, digging, coming up, the roar and the sniff play over that
+ */
+export function warden(root: ModelPart, c: AnimCtx) {
+  const m = c.m as unknown as { anim: Record<string, number | undefined>; tendrilAt(p: number): number };
+  const head = find(root, 'head'), body = find(root, 'body'), ll = find(root, 'left_leg'), rl = find(root, 'right_leg'), la = find(root, 'left_arm'), ra = find(root, 'right_arm');
+  if (!head || !body || !ll || !rl || !la || !ra) return;
+  head.xRot = c.headPitch * RAD; head.yRot = c.headYaw * RAD;
+  // animateWalk
+  const sm = Math.min(0.5, 3 * c.speed), adj = c.pos * 0.8662, co = Math.cos(adj), si = Math.sin(adj), smm = Math.min(0.35, sm);
+  head.zRot += 0.3 * si * sm; head.xRot += 1.2 * Math.cos(adj + Math.PI / 2) * smm;
+  body.zRot = 0.1 * si * sm; body.xRot = co * smm;
+  ll.xRot = co * sm; rl.xRot = Math.cos(adj + Math.PI) * sm;
+  la.xRot = -(0.8 * co * sm); la.zRot = 0; ra.xRot = -(0.8 * si * sm); ra.zRot = 0;
+  la.yRot = 0; la.z = 1; la.x = 13; la.y = -13; ra.yRot = 0; ra.z = 1; ra.x = -13; ra.y = -13;
+  // animateIdlePose
+  const wc = Math.cos(c.age * 0.1), ws = Math.sin(c.age * 0.1);
+  head.zRot += 0.06 * wc; head.xRot += 0.06 * ws; body.zRot += 0.025 * ws; body.xRot += 0.025 * wc;
+  // animateTendrils
+  const tx = m.tendrilAt(c.partial) * Math.cos(c.age * 2.25) * Math.PI * Math.fround(0.1), lt = find(root, 'left_tendril'), rt = find(root, 'right_tendril');
+  if (lt) lt.xRot = tx; if (rt) rt.xRot = -tx;
+  for (const [k, n] of [['attack', 'ATTACK'], ['sonicBoom', 'SONIC_BOOM'], ['dig', 'DIG'], ['emerge', 'EMERGE'], ['roar', 'ROAR'], ['sniff', 'SNIFF']] as const) { const t = since(m.anim[k], c.age); if (t !== null) keyframes(root, 'WardenAnimation.WARDEN_' + n, t); }
+}

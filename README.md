@@ -716,10 +716,17 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   Blindness now closes in the view as well
 - sculk catalysts: a death within eight blocks makes one bloom, and the experience the dying would have dropped
   spreads out as sculk instead: veins and sculk creep over the stone, with sensors and shriekers growing on it
+- the warden: the fourth warning brings one up out of the ground near the shrieker (it cannot be hurt while it comes
+  up or digs). It is blind and goes by vibrations and smell: each sound or touch makes it angrier with whoever made
+  it, and it goes to see where the sound came from or sniffs out what is near. Arrows give the shooter away once
+  two land within five seconds. Angry enough, it roars and hunts that one down: a blow of thirty that knocks a
+  shield down for five seconds, and when it cannot reach, a sonic boom through any wall that throws you far.
+  Darkness pulses out from it, its heart beats faster the angrier it is, and after a minute with nothing to do it
+  digs back down (a named one stays). It drops a sculk catalyst
 
 ## Not there yet
 
-- the other mobs: the warden, the happy ghast, the copper golem,
+- the other mobs: the happy ghast, the copper golem,
   the nautilus, the sulfur cube, the illusioner.
   Where the game would spawn one of those, nothing appears
 - woodland mansions. Strider jockeys and baby piglins on hoglins

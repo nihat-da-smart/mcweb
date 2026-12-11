@@ -44,6 +44,17 @@ export class Memories {
   left(k: string): number { const e = this.m.get(k); if (!e || e.until === Infinity) return 0; return Math.max(0, e.until - this.now()); }
   set(k: string, v: any, ttl?: number) { if (v === undefined || v === null) this.m.delete(k); else this.m.set(k, { v, until: ttl === undefined ? Infinity : this.now() + ttl }); }
   erase(k: string) { this.m.delete(k); }
+  /** Brain.pack: the memories of these kinds that are there, with the ticks they have left (-1: for ever) */
+  pack(keys: readonly string[]): Record<string, [any, number]> {
+    const o: Record<string, [any, number]> = {};
+    for (const k of keys) { const v = this.get(k); if (v !== undefined) { const e = this.m.get(k)!; o[k] = [v, e.until === Infinity ? -1 : e.until - this.now()]; } }
+    return o;
+  }
+  /** the memories of a save back (a value with the ticks it has left, -1 for ever) */
+  unpack(o: unknown) {
+    if (!o || typeof o !== 'object') return;
+    for (const [k, e] of Object.entries(o as Record<string, unknown>)) if (Array.isArray(e) && e.length === 2 && typeof e[1] === 'number') this.set(k, e[0], e[1] < 0 ? undefined : e[1]);
+  }
 }
 /** PositionTracker: an entity (at its eyes or its feet), a dropped item, or a block */
 interface Tracker { e?: Target | GroundItem; eye?: boolean; x: number; y: number; z: number }
