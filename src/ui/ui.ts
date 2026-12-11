@@ -23,6 +23,8 @@ const isSelection = (e: KeyboardEvent) => e.code === 'Enter' || e.code === 'Spac
 /** the modifier of the edit shortcuts: Command on a Mac, Control elsewhere (InputQuirks) */
 const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 export const editModifier = (e: KeyboardEvent | MouseEvent) => (MAC ? e.metaKey : e.ctrlKey);
+/** KeyEvent.hasControlDownWithQuirk: the modifier that moves by words, Option on a Mac and Control elsewhere */
+export const wordModifier = (e: KeyboardEvent) => (MAC ? e.altKey : e.ctrlKey);
 
 /** set by the game: plays the UI click sound */
 export const uiSound = { click: () => {} };
@@ -77,6 +79,8 @@ export class Slider implements Widget {
 /** EditBox: a one line text input with a cursor, a selection, word jumps and the clipboard */
 export class TextField implements Widget {
   visible = true; active = true; focused = false; value = ''; maxLength = 32; hint = ''; bordered = true; textColor = 0xe0e0e0; shadow = true;
+  /** EditBox.setCentered: the text shown in the middle of the box */
+  centered = false;
   /** the chat input cannot lose its focus */
   canLoseFocus = true;
   private cursor = 0; private highlight = 0; private displayPos = 0; private focusT = 0; private a: UiAssets | null = null; private selecting = false;
@@ -84,7 +88,7 @@ export class TextField implements Widget {
   format: ((s: string) => string) | null = null;
   constructor(public x: number, public y: number, public w: number, public h: number, public onChange: (v: string) => void = () => {}) {}
   private get innerWidth() { return this.bordered ? this.w - 8 : this.w; }
-  private get textX() { return this.x + (this.bordered ? 4 : 0); }
+  private get textX() { return this.x + (this.centered ? Math.trunc((this.w - this.width(this.fit(this.value.slice(this.displayPos), this.innerWidth))) / 2) : this.bordered ? 4 : 0); }
   private get textY() { return this.bordered ? this.y + Math.floor((this.h - 8) / 2) : this.y; }
   private width(s: string) { return this.a ? this.a.textWidth(s) : s.length * 6; }
   /** Font.plainSubstrByWidth */
@@ -189,6 +193,8 @@ export abstract class Screen {
   widgets: Widget[] = []; width = 0; height = 0; ui!: UiManager;
   /** whether the game simulation pauses while this screen is open */
   pauses = true;
+  /** Screen.isInGameUi: drawn over the game with a plain dark veil, never a blurred world (books, containers, signs) */
+  inGameUi = false;
   /** Screen.isAllowedInPortal: stays open while the player stands in a nether portal (the chat, the death screen) */
   allowedInPortal = false;
   /** what is drawn behind: 'world' dims the game view, 'panorama' leaves the title backdrop visible, 'none' draws nothing */

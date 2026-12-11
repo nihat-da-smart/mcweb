@@ -419,6 +419,14 @@ export class Redstone {
         onRemove: removedWhilePowered, signal: powered15, direct: attachedDirect,
       },
       PoweredBlock: { signal: () => 15 },
+      // LecternBlock: a page turned powers it for two ticks, strongly into the block below (the block below hears of every
+      // change); a comparator reads how far into its book it is open
+      LecternBlock: {
+        tick: (s, x, y, z) => { sim.setBlock(x, y, z, b.with(s, 'powered', 'false'), 3); sim.updateNeighborsAt(x, y - 1, z, sb[s]); },
+        signal: powered15, direct: (s, _x, _y, _z, dir) => (dir === UP && on(s, 'powered') ? 15 : 0),
+        analog: (s, x, y, z) => (on(s, 'has_book') && sim.lecternSignal ? sim.lecternSignal(x, y, z) : 0),
+        onRemove: (s, x, y, z) => { if (on(s, 'powered')) sim.updateNeighborsAt(x, y - 1, z, sb[s]); },
+      },
       RedstoneTorchBlock: {
         onPlace: (s, x, y, z) => around(x, y, z, sb[s]), onRemove: (s, x, y, z) => { if (!sim.movedByPiston) around(x, y, z, sb[s]); },
         tick: (s, x, y, z) => {

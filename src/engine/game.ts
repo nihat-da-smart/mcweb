@@ -87,6 +87,7 @@ import { trimTexture } from './armor';
 import { GuiEntity } from './guientity';
 import { Pois } from '../game/poi';
 import { Composter } from '../game/composter';
+import { Books } from '../game/books';
 import { Knot } from '../game/mobs/leash';
 import { Spawners } from '../game/spawner';
 import { Spears } from '../game/spear';
@@ -336,7 +337,7 @@ export class Game {
     this.debugKeys = new DebugKeys(this);
     // Gui.setScreen: a screen takes the mouse and lets go of every key; without one the game grabs the mouse again
     this.ui.onScreenChange = (s) => {
-      canvas.style.filter = s && s.backdrop === 'world' && s.pauses ? 'blur(4px)' : '';
+      canvas.style.filter = s && s.backdrop === 'world' && s.pauses && !s.inGameUi ? 'blur(4px)' : '';
       if (s) { if (!s.holdsPointer) this.controls.releaseMouse(); this.options.keys.releaseAll(); }
       else if (this.mode === 'play') { this.options.keys.restoreToggleStatesOnScreenClosed(); this.controls.grabMouse(); }
     };
@@ -634,6 +635,8 @@ export class Game {
   itemName(id: string): string { return this.assets.items?.[id]?.name ?? id; }
   /** Item.getName for a stack: a potion, splash or lingering potion or tipped arrow is named after its potion (Potion.getName) */
   stackName(st: ItemStack): string {
+    // ItemStack.getCustomName: a written book goes by its title
+    if (st.book?.title !== undefined && st.book.title.trim() !== '') return st.book.title;
     // an item_name given to the stack (the ominous banner's)
     if (st.itemName) return this.uiAssets.tr(st.itemName);
     // ShieldItem.getName: a shield with a banner on it is named after the banner's colour
@@ -861,6 +864,7 @@ export class Game {
     sim.openCount = (x, y, z) => this.special.openCount(x, y, z);
     { const unload = world.onUnload; world.onUnload = (c) => { unload(c); for (const [k, r] of sim.redstone.rods) if (r[0] >> 4 === c.cx && r[2] >> 4 === c.cz) sim.redstone.rods.delete(k); }; }
     sim.jukeboxSignal = (x, y, z, analog) => this.survival.blockEntities.jukeboxSignal(x, y, z, analog);
+    sim.lecternSignal = (x, y, z) => this.books.signal(x, y, z);
     sim.gameEvent = (event, x, y, z, src, state) => this.vibes.post(event, x, y, z, (src ?? null) as GSource | null, state ?? -1);
     sim.sculkFrequency = (x, y, z) => this.sculk.frequencyAt(x, y, z);
     sim.shriekOver = (x, y, z) => this.sculk.tryRespond(x, y, z);
@@ -971,6 +975,8 @@ export class Game {
   hasMenu(state: number, x: number, y: number, z: number): boolean {
     const name = this.blocks.name(state), is = (c: string) => this.info.isA(name, c);
     if (is('CraftingTableBlock') || is('AbstractFurnaceBlock') || is('BarrelBlock') || is('DispenserBlock') || is('HopperBlock') || is('EnchantingTableBlock') || is('AnvilBlock') || is('GrindstoneBlock') || is('BrewingStandBlock') || is('StonecutterBlock') || is('CartographyTableBlock') || is('LoomBlock') || is('BeaconBlock') || is('ShulkerBoxBlock')) return true;
+    // LecternBlock.getMenuProvider: only with a book on it
+    if (is('LecternBlock')) return this.blocks.get(state, 'has_book') === 'true';
     return (is('ChestBlock') || is('EnderChestBlock')) && !(this.info.flags[this.world.getState(x, y + 1, z)] & F.CONDUCTOR);
   }
   /** a block with a menu was used. `quiet`: by a spectator, for whom no lid opens and nothing sounds. */
@@ -1141,6 +1147,11 @@ export class Game {
       });
       screen = new BrewingStandScreen(this, menu, be.customName ?? a.tr('container.brewing'));
     }
+    // LecternBlockEntity.createMenu: the book open on the lectern (LecternMenu: valid while the book is there)
+    else if (is('LecternBlock')) {
+      screen = this.books.screen(x, y, z);
+      valid = (s) => b.name(s) === name && b.get(s, 'has_book') === 'true';
+    }
     else if (is('DispenserBlock') || is('HopperBlock')) {
       const be = bes.ensure(x, y, z); if (!be) return;
       const list = { items: be.items!, changed: () => bes.changed(be) }, hopper = is('HopperBlock');
@@ -1161,6 +1172,10 @@ export class Game {
   readonly spears = new Spears(this);
   /** the text of signs: editing it, what dyes and ink do to it, and drawing it */
   signs!: Signs;
+  /** books written and read, and lecterns */
+  readonly books = new Books(this);
+  /** the player's name (what signs a book, and what commands call the player) */
+  readonly playerName = 'Player';
   private namePose = new Pose();
   /** the models of glowing mobs for the outline pass */
   private glowBatches = new EntityBatches();
@@ -1675,7 +1690,7 @@ export class Game {
       // CakeBlock and CandleCakeBlock.useItemOn and useWithoutItem: a candle onto a whole cake, a slice eaten, a candle blown out
       if (result === 0 && !sneaking) result = this.useCake(h, held, hand);
       // FlowerPotBlock, CampfireBlock and ChiseledBookShelfBlock.useItemOn and useWithoutItem (2: taken in, but no swing)
-      for (const use of [() => this.useFlowerPot(h, held, hand), () => this.useCampfire(h, held), () => this.useBookshelf(h, held, hand), () => this.archaeology.usePot(h, held, hand), () => this.trials.useVault(h, held)]) {
+      for (const use of [() => this.useFlowerPot(h, held, hand), () => this.useCampfire(h, held), () => this.useBookshelf(h, held, hand), () => this.archaeology.usePot(h, held, hand), () => this.trials.useVault(h, held), () => this.books.use(h, held, hand)]) {
         if (result !== 0 || sneaking) break;
         const r = use(); if (r === 2) return true; result = r;
       }

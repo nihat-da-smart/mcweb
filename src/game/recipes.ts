@@ -12,7 +12,7 @@ interface Transmute { kind: 2; id: string; input: Ingredient; material: Ingredie
 interface Special { kind: 3; id: string; type: string; def: any; result: ItemStack; }
 type Recipe = Shaped | Shapeless | Transmute | Special;
 /** the special recipe types there is something for */
-const SPECIAL = new Set(['crafting_special_mapextending', 'crafting_decorated_pot', 'crafting_special_firework_rocket', 'crafting_special_firework_star', 'crafting_special_firework_star_fade', 'crafting_dye', 'crafting_special_repairitem', 'crafting_imbue', 'crafting_special_bannerduplicate', 'crafting_special_shielddecoration']);
+const SPECIAL = new Set(['crafting_special_bookcloning', 'crafting_special_mapextending', 'crafting_decorated_pot', 'crafting_special_firework_rocket', 'crafting_special_firework_star', 'crafting_special_firework_star_fade', 'crafting_dye', 'crafting_special_repairitem', 'crafting_imbue', 'crafting_special_bannerduplicate', 'crafting_special_shielddecoration']);
 /** DyeColor: each dye's firework colour (FireworkExplosion colours) */
 export const FIREWORK_DYES: [string, number][] = [
   ['white', 15790320], ['orange', 15435844], ['magenta', 12801229], ['light_blue', 6719955], ['yellow', 14602026], ['lime', 4312372], ['pink', 14188952], ['gray', 4408131],
@@ -113,6 +113,8 @@ export class Recipes {
   remaining(recipe: string | null, s: ItemStack): ItemStack | null {
     const rest = this.remainder(s.id); if (rest) return { id: rest, count: 1 };
     if (recipe && this.types.get(recipe) === 'crafting_special_bannerduplicate' && s.patterns?.length) return this.items.copy(s, 1);
+    // BookCloningRecipe.getRemainingItems: the written book stays
+    if (recipe && this.types.get(recipe) === 'crafting_special_bookcloning' && s.id === 'written_book' && s.book) return this.items.copy(s, 1);
     return null;
   }
   /** RecipeManager.getRecipeFor for a crafting grid: the first recipe that matches, with its assembled result */
@@ -163,6 +165,21 @@ export class Recipes {
   private special(r: Special, filled: ItemStack[], w: number, h: number, at: (x: number, y: number) => ItemStack | null): ItemStack | null {
     const d = r.def, t = (ing: any, s: ItemStack) => ing !== undefined && this.test(this.ingredient(ing), s);
     switch (r.type) {
+      case 'crafting_special_bookcloning': {
+        // BookCloningRecipe: a written book that may still be copied (allowed_generations: an original or a copy of one) and
+        // anything of the material (book and quills); a copy for each, one generation on, with all the source carries
+        if (filled.length < 2) return null;
+        const gen = d.allowed_generations, lo = typeof gen === 'number' ? gen : gen?.min ?? 0, hi = typeof gen === 'number' ? gen : gen?.max ?? 1;
+        let src: ItemStack | null = null, n = 0;
+        for (const s of filled) {
+          if (t(d.source, s)) { const gn = s.book?.generation ?? 0; if (!s.book || gn < lo || gn > hi || src) return null; src = s; }
+          else { if (!t(d.material, s)) return null; n++; }
+        }
+        if (!src || !n) return null;
+        const out: ItemStack = { ...this.items.copy(src, n), id: r.result.id };
+        out.book = { ...src.book!, pages: src.book!.pages.slice(), generation: (src.book!.generation ?? 0) + 1 };
+        return out;
+      }
       case 'crafting_special_firework_rocket': {
         // FireworkRocketRecipe: one shell (paper), one to three fuel (gunpowder) for the flight, any stars
         if (filled.length < 2) return null;

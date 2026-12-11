@@ -263,6 +263,11 @@ export abstract class ContainerScreen extends Screen {
       const sides = g.archaeology.potSides(st);
       if (sides.some((s) => s)) { out.push(''); for (const k of [3, 1, 2, 0]) if (sides[k]) out.push(indent + '\u00a77' + g.stackName({ id: sides[k], count: 1 })); }
     }
+    // WrittenBookContent.addToTooltip: the author (when there is one) and the generation
+    if (st.id === 'written_book' && st.book) {
+      if (st.book.author?.trim()) out.push(indent + '\u00a77' + tr('book.byAuthor', st.book.author));
+      out.push(indent + '\u00a77' + tr('book.generation.' + (st.book.generation ?? 0)));
+    }
     if (st.charged?.length) {
       // runs of equal projectiles are counted together
       for (let i = 0; i < st.charged.length;) {

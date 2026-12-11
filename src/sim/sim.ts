@@ -133,6 +133,8 @@ export class Sim {
   containerSignal: ((s: number, x: number, y: number, z: number) => number) | null = null;
   /** the jukebox at a position: 15 while a song plays, or (analog) the comparator output of the disc in it */
   jukeboxSignal: ((x: number, y: number, z: number, analog: boolean) => number) | null = null;
+  /** LecternBlockEntity.getRedstoneSignal for the lectern at a position */
+  lecternSignal: ((x: number, y: number, z: number) => number) | null = null;
   /** CreakingHeartBlock.updateState (set by the game, which knows the time of night) */
   heartState: ((s: number, x: number, y: number, z: number) => number) | null = null;
   /** EyeblossomBlock.tryChangingState (and FlowerPotBlock.randomTick for one in a pot): `random` for a random tick */

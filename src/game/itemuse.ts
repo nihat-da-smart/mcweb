@@ -484,6 +484,8 @@ export class ItemUse {
     if (held.id === 'fishing_rod') return g.fishing.use();
     // EmptyMapItem.use: a map of where the player stands
     if (held.id === 'map') return g.maps.useEmpty();
+    // WritableBookItem and WrittenBookItem.use: the book opens (Player.openItemGui)
+    if (held.id === 'writable_book' || held.id === 'written_book') return g.books.open(held, sv.inv.hand);
     // FoodOnAStickItem.use: on the saddled pig (or strider) it steers, the stick gives a boost and wears down (into a fishing rod)
     const steers = held.id === 'carrot_on_a_stick' ? 'pig' : held.id === 'warped_fungus_on_a_stick' ? 'strider' : null;
     if (steers) {

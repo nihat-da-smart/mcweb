@@ -56,7 +56,7 @@ export class Commands {
   constructor(private game: Game) {}
   private tr(key: string, ...a: (string | number)[]) { return this.game.uiAssets.tr(key, ...a); }
   private ok(key: string, ...a: (string | number)[]) { this.game.chat(this.tr(key, ...a)); }
-  private get playerName() { return 'Player'; }
+  private get playerName() { return this.game.playerName; }
 
   /** the commands a player may use: all of them with cheats, a few without */
   private allowed(name: string): boolean { return this.game.cheats || ['help', 'me', 'seed', 'msg', 'tell', 'w'].includes(name); }

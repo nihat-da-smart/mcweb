@@ -579,6 +579,15 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   reads how far the item is turned
 - paintings: the largest picture that fits where you put one up, over solid blocks; they drop when hit, when a block
   behind them goes or in a blast
+- books: a book and quill opens to be written in, page by page (up to a hundred pages of fourteen lines; the arrows or
+  Page Up and Page Down turn them, and a new page comes after the last). Done keeps what is written, Escape throws it
+  away, Sign asks for a title of up to fifteen characters and turns it into a written book by you, which can only be
+  read. A written book (an original or a copy of one) and books and quills in a crafting grid make copies, one
+  generation on, and the original stays in the grid
+- lecterns: a book put on one lies open there; using the lectern opens it to read, turning its pages for everyone
+  (with a rustle and a redstone pulse of two ticks, strong into the block below), and Take Book takes it off. A
+  comparator reads how far into the book it is open (1 on the first page, 15 on the last), and the book drops when
+  the lectern is broken
 - armour stands: placed facing you (in steps of 45 degrees) where they fit. Armour, a pumpkin or a head goes on with
   a click, into the slot it belongs to, and comes off with an empty hand by where you click; one summoned with arms
   holds things in both hands. Hit once it wobbles, hit again within a quarter of a second it breaks and drops itself
@@ -792,7 +801,7 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 - woodland mansions. Strider jockeys and baby piglins on hoglins
 - crafters, command block and spawner minecarts, the experimental minecart
   movement. Boats cannot be tied to a lead
-- lecterns and books, shelves
+- shelves
 - command suggestions while typing, the menu of a spectator, advancements, statistics, the other option
   screens (sounds, language, resource packs and so on)
 - multiplayer
