@@ -145,6 +145,16 @@ export function fromJson(j: unknown): Tag | null {
     default: return null;
   }
 }
+/** plain values as tags (whole numbers as ints, others as doubles), for the parts of the port that read plain values */
+export function fromPlain(v: unknown): Tag {
+  if (typeof v === 'number') return Number.isInteger(v) && Math.abs(v) <= 2147483647 ? int(v) : double(v);
+  if (typeof v === 'boolean') return byte(v);
+  if (typeof v === 'string') return str(v);
+  if (typeof v === 'bigint') return long(v);
+  if (Array.isArray(v)) return list(v.map(fromPlain));
+  if (v && typeof v === 'object') return compound(Object.entries(v as Record<string, unknown>).map(([k, x]): [string, Tag] => [k, fromPlain(x)]));
+  return str(String(v));
+}
 /** the tag as the plain values older parts of the port read (objects, arrays, numbers, strings) */
 export function plain(t: Tag): unknown {
   switch (t.t) {

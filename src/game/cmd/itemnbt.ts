@@ -33,7 +33,8 @@ function explosionTag(e: FireworkExplosion): Compound {
 function explosionOf(t: Tag | undefined): FireworkExplosion | null {
   if (t?.t !== 'compound') return null;
   const shape = (getString(t, 'shape') ?? 'small_ball') as FireworkExplosion['shape'];
-  const ints = (k: string) => (getList(t, k) ?? []).filter(isNumeric).map((x) => intValue(x));
+  // (a list of ints, or an int array: the codec reads either)
+  const ints = (k: string) => { const v = t.v.get(k); return v?.t === 'int_array' || v?.t === 'byte_array' ? v.v.slice() : (getList(t, k) ?? []).filter(isNumeric).map((x) => intValue(x)); };
   const e: FireworkExplosion = { shape, colors: ints('colors'), fade: ints('fade_colors') };
   if (getBool(t, 'has_trail', false)) e.trail = true; if (getBool(t, 'has_twinkle', false)) e.twinkle = true;
   return e;

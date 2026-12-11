@@ -86,6 +86,20 @@ export class World {
   onLoad: (c: Chunk) => void = () => {};
   /** something outside the block array changed in the chunk at a block position */
   markUnsaved(x: number, z: number) { const c = this.get(x >> 4, z >> 4); if (c) c.unsaved = true; }
+  /** the biome of a quart (4 x 4 x 4 cell) of a loaded chunk set (FillBiomeCommand); false when the chunk is not there */
+  setBiomeQuart(qx: number, qy: number, qz: number, biome: number): boolean {
+    const c = this.chunks.get(key(qx >> 2, qz >> 2)); if (!c || !c.biomes) return false;
+    const y = Math.min(Math.max(qy, MIN_Y >> 2), (MIN_Y >> 2) + 95) - (MIN_Y >> 2);
+    c.biomes[y + ((qx & 3) + (qz & 3) * 4) * 96] = biome; c.unsaved = true; return true;
+  }
+  /** ChunkMap.resendBiomesForChunks: the chunks and those around them are drawn again (their colours blend) */
+  biomesChanged(chunks: [number, number][]) {
+    const seen = new Set<Chunk>();
+    for (const [cx, cz] of chunks) for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      const q = this.get(cx + dx, cz + dz); if (!q || seen.has(q)) continue; seen.add(q);
+      if (q.hasMesh) { q.rev++; q.soft = false; q.slow = false; this.stale.add(q); }
+    }
+  }
   /** chunks kept loaded whatever the distance (the chunk of an end gateway until the trip through it is over) */
   pinned = new Set<Chunk>();
   /**

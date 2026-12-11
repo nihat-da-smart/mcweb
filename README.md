@@ -97,7 +97,7 @@ Commands work in worlds with "Allow Commands" (on by default for creative worlds
 `/effect`, `/enchant`, `/xp`, `/tp`, `/kill`, `/summon`, `/setblock`, `/fill`, `/gamerule`, `/spawnpoint`,
 `/setworldspawn`, `/recipe`, `/advancement`, `/locate structure`, `/scoreboard`, `/trigger`, `/execute`, `/tellraw`,
 `/title`, `/tag`, `/team`, `/teammsg` (`/tm`), `/ride`, `/rotate`, `/damage`, `/random`, `/playsound`, `/stopsound`,
-`/particle`, `/swing`, `/version`, `/kick`, `/data`, `/seed`, `/say`, `/me`, `/msg` (`/tell`, `/w`), `/list` and `/help`; without
+`/particle`, `/swing`, `/version`, `/kick`, `/data`, `/clone`, `/fillbiome`, `/item`, `/loot`, `/place feature`, `/seed`, `/say`, `/me`, `/msg` (`/tell`, `/w`), `/list` and `/help`; without
 cheats the ones anyone may use.
 They run as the game runs them, from its own command tree: every command, `/execute` stage and redirect parsed the way
 Brigadier parses it, with the game's errors (the message, then the place in the command marked in red), the result each
@@ -111,7 +111,13 @@ types it (bytes, shorts, longs, floats, arrays, `bool()` and `uuid()`, the SNBT 
 of an entity as it saves it (the common fields, health and effects, equipment, and what each kind adds: variants, colours,
 sizes, villager data), of a block entity (items with their components, sign text, furnaces, command blocks, spawners and
 the rest) and of storage kept with the world, through NBT paths with every kind of node (keys, `[index]`, `[]`, `{...}`
-matches), printed in the game's colours and in the order its hash maps give. The scoreboard keeps objectives, scores
+matches), printed in the game's colours and in the order its hash maps give. `/clone` copies or moves a box (masked,
+filtered, forced, strict) with its block entities and waiting ticks; `/fillbiome` sets the biome of each 4 x 4 x 4 cell,
+any biome of any dimension, and the colours follow. `/item` replaces, fills or overrides slots named the game's way
+(`container.*`, `hotbar.3`, `armor.head`, `weapon.offhand`, `saddle`, `horse.*`, `enderchest.*`...) with an item or with
+what other slots hold, and changes them with item modifiers; `/loot` rolls a loot table, a fishing catch, a kill or a
+mined block (with the tool or the hand's item) and gives it, inserts it, drops it or sets it into slots. Item stacks
+take every component the port keeps, in `/give` and the rest, and the Giant can be summoned. The scoreboard keeps objectives, scores
 (a player's under its name, a mob's under a uuid it keeps in its save) and display slots with the world; the sidebar
 shows the objective set for it with its 15 highest scores, number formats and display names, and a mob that dies takes
 its scores with it. Text components (`/tellraw`, `/title`, display names) have colours, styles, translations, scores,

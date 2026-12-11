@@ -1,5 +1,7 @@
 // The commands that act on players and entities: /give, /clear, /effect, /enchant, /experience, /spawnpoint,
 // /setworldspawn, /recipe, /advancement, /kill and /teleport, as the game's command classes run them.
+import { compound, str, int, fromPlain } from '../tag';
+import { stackOf } from '../itemnbt';
 import { command, javaFloat, Tracker, type Cmd } from '../engine';
 import { CmdError, wrapDegrees, type Vec3 } from '../source';
 import { getEntities, getEntity, getPlayers, getPlayer, posOf, blockPosOf, rotOf, type Coords, type Rot, type Selector } from '../selector';
@@ -26,6 +28,9 @@ export function itemDisplay(c: Cmd, st: ItemStack): string {
 }
 /** ItemInput.createItemStack: the item with the components given (the ones the port keeps) */
 export function stackFromArg(arg: ItemArg, count: number): ItemStack {
+  // (the components through the stack codec: all those the port keeps)
+  const full = stackOf(compound({ id: str(arg.id), count: int(1), components: arg.tags ? compound(Object.entries(arg.tags)) : fromPlain(arg.comps) }));
+  if (full) { full.count = count; return full; }
   const st: ItemStack = { id: short(arg.id), count };
   const levels = (v: unknown): Record<string, number> | undefined => {
     if (!v || typeof v !== 'object') return undefined;

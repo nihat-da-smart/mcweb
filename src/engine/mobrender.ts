@@ -104,6 +104,7 @@ export class MobRenderer {
     if (t === 'skeleton') return ['skeleton#main', 'skeleton/skeleton'];
     if (t === 'sheep') return baby ? ['sheep_baby#main', 'sheep/sheep_baby'] : ['sheep#main', 'sheep/sheep'];
     if (t === 'zombie') return baby ? ['zombie_baby#main', 'zombie/zombie_baby'] : ['zombie#main', 'zombie/zombie'];
+    if (t === 'giant') return ['giant#main', 'zombie/zombie'];
     if (t === 'husk' || t === 'drowned') return baby ? [t + '_baby#main', `zombie/${t}_baby`] : [t + '#main', 'zombie/' + t];
     if (t === 'iron_golem') return ['iron_golem#main', 'iron_golem/iron_golem'];
     if (t === 'snow_golem') return ['snow_golem#main', 'snow_golem/snow_golem'];
@@ -455,6 +456,8 @@ export class MobRenderer {
       const sc = (1 + g * 0.4) * wobble; P.scale(sc, (1 + g * 0.1) / wobble, sc);
       if (overlay === OV_NONE && Math.trunc(g0 * 10) % 2 !== 0) overlay = OV_WHITE + Math.trunc(Math.min(Math.max(g0, 0.5), 1) * 15);
     }
+    // GiantMobRenderer.scale: six times a zombie
+    if (m.def.type === 'giant') P.scale(6, 6, 6);
     // WitherBossRenderer.scale: twice the size, shrunk by up to a quarter while it swells
     if (m.def.type === 'wither') { const inv = (m.data.invul as number | undefined) ?? 0, sc = 2 - (inv > 0 ? ((inv - partial) / 220) * 0.5 : 0); P.scale(sc, sc, sc); }
     // PhantomRenderer.scale

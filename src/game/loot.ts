@@ -81,6 +81,15 @@ export class Loot {
   }
   /** any loot table by its path (till/rooted_dirt, harvest/sweet_berry_bush, ...) */
   table(id: string, c: LootCtx): ItemStack[] { return this.roll_(this.data.loot[short(id)] ?? null, c); }
+  /** whether a loot table of this id is there */
+  has(id: string): boolean { return !!this.data.loot[short(id)]; }
+  /** LootTable.getRandomItems of a table given as it is written (a command's inline table) */
+  rollTable(table: unknown, c: LootCtx): ItemStack[] { return this.roll_(table ?? null, c); }
+  /** LootItemFunction.apply for a modifier given as it is written: one, or a list applied in turn */
+  modify(f: unknown, s: ItemStack, c: LootCtx): ItemStack {
+    if (Array.isArray(f)) { for (const x of f) s = this.modify(x, s, c); return s; }
+    return f && typeof f === 'object' ? this.apply(f, s, c) : s;
+  }
   private roll_(table: any, c: LootCtx): ItemStack[] {
     const out: ItemStack[] = [];
     if (!table) return out;

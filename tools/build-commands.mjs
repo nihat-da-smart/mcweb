@@ -31,7 +31,7 @@ const out = prune(tree, '');
 const regFile = path.join(reports, 'registries.json');
 if (fs.existsSync(regFile)) {
   const regs = JSON.parse(fs.readFileSync(regFile, 'utf8')); out.registries = {};
-  for (const k of ['minecraft:entity_type', 'minecraft:particle_type', 'minecraft:sound_event', 'minecraft:attribute', 'minecraft:mob_effect', 'minecraft:potion', 'minecraft:block', 'minecraft:item']) if (regs[k]) out.registries[k] = Object.keys(regs[k].entries);
+  for (const k of ['minecraft:entity_type', 'minecraft:particle_type', 'minecraft:sound_event', 'minecraft:attribute', 'minecraft:mob_effect', 'minecraft:potion', 'minecraft:block', 'minecraft:item', 'minecraft:data_component_type']) if (regs[k]) out.registries[k] = Object.keys(regs[k].entries);
 }
 // the registries a data pack fills (the client jar's data folder): damage types, world clocks, dialogs
 const clientDir = process.argv[3];

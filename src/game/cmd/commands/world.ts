@@ -30,9 +30,10 @@ export function blockTest(c: Cmd, b: BlockArg): (x: number, y: number, z: number
   };
 }
 /** the world's height (Level.isOutsideBuildHeight) and its loaded chunks */
+/** BlockPosArgument.getLoadedBlockPos: first whether its chunk is there, then whether it is inside the world */
 function checkLoaded(c: Cmd, p: Vec3) {
-  if (p[1] < c.g.world.minY || p[1] >= c.g.world.buildTop) throw c.fail('argument.pos.outofworld');
   if (!c.g.world.isLoaded(p[0], p[2])) throw c.fail('argument.pos.unloaded');
+  if (p[1] < c.g.world.minY || p[1] >= c.g.world.buildTop) throw c.fail('argument.pos.outofworld');
 }
 /**
  * BlockInput.place: the state takes the shape its neighbours ask for (not when strict), the properties given win over that,

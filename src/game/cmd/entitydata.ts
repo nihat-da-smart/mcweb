@@ -11,6 +11,7 @@ import {
   uuidInts, toJson, fromJson,
 } from './tag';
 import { stackTag, stackOf, textOf } from './itemnbt';
+import { mobEquipment } from './slots';
 
 export const DYES = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray', 'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black'];
 const ns = (id: string) => (id.includes(':') ? id : 'minecraft:' + id);
@@ -169,7 +170,7 @@ function mobData(g: Game, e: Ent, m: Mob): Compound {
   if (m.effects.list.size) put(c, 'active_effects', list([...m.effects.list.values()].map(effectTag)));
   put(c, 'FallFlying', byte(0));
   put(c, 'Brain', compound({ memories: compound() }));
-  const eq = equipmentOf(m);
+  const eq = equipmentOf(g, m);
   if (eq.v.size) put(c, 'equipment', eq);
   // Mob
   put(c, 'CanPickUpLoot', byte(!!d.pickUpLoot)); put(c, 'PersistenceRequired', byte(!!d.persistent));
@@ -187,17 +188,11 @@ function mobData(g: Game, e: Ent, m: Mob): Compound {
   if (pass.length) put(c, 'Passengers', list(pass));
   return c;
 }
-/** EntityEquipment: what is in each slot (only the full ones) */
-function equipmentOf(m: Mob): Compound {
-  const d = m.data, eq = compound();
-  const main: ItemStack | null = d.handStack ?? (m.hand ? { id: m.hand, count: 1 } : null);
-  const off: ItemStack | null = d.offStack ?? (d.offhand ? { id: d.offhand, count: 1 } : null);
-  const armor = (d.armor as (ItemStack | null)[] | undefined) ?? [];
-  if (main) put(eq, 'mainhand', stackTag(main));
-  if (off) put(eq, 'offhand', stackTag(off));
-  for (const [slot, i] of [['feet', 3], ['legs', 2], ['chest', 1], ['head', 0]] as const) { const s = armor[i] ?? (slot === 'head' ? d.head : null); if (s) put(eq, slot, stackTag(s)); }
-  if (d.body) put(eq, 'body', stackTag(d.body));
-  if (d.saddle) put(eq, 'saddle', stackTag(typeof d.saddle === 'object' ? d.saddle : { id: 'saddle', count: 1 }));
+/** EntityEquipment: what is in each slot (only the full ones), in the order of EquipmentSlot */
+const EQUIPMENT_SLOTS = ['mainhand', 'offhand', 'feet', 'legs', 'chest', 'head', 'body', 'saddle'];
+function equipmentOf(g: Game, m: Mob): Compound {
+  const eq = compound();
+  for (const slot of EQUIPMENT_SLOTS) { const s = mobEquipment(g, m, slot)?.get(); if (s && s.count > 0) put(eq, slot, stackTag(s)); }
   return eq;
 }
 const AXOLOTL = ['lucy', 'wild', 'gold', 'cyan', 'blue'], PARROT = ['red_blue', 'blue', 'green', 'yellow_blue', 'gray'], LLAMA = ['creamy', 'white', 'brown', 'gray'];
@@ -318,15 +313,8 @@ export function loadEntityData(g: Game, e: Ent, tag: Compound) {
 const wrapYaw = (v: number) => { const r = v % 360; return r >= 180 ? r - 360 : r < -180 ? r + 360 : r; };
 const setFlag = (d: Record<string, any>, k: string, v: boolean) => { if (v) d[k] = true; else delete d[k]; };
 function loadEquipment(g: Game, m: Mob, eq: Compound | undefined) {
-  const d = m.data, ok = (id: string) => !!g.assets.items?.[id], get = (k: string) => stackOf(eq?.v.get(k), ok);
-  const main = get('mainhand'), off = get('offhand');
-  m.hand = main?.id ?? null; if (main) d.handStack = main; else delete d.handStack;
-  if (off) { d.offhand = off.id; d.offStack = off; } else { delete d.offhand; delete d.offStack; }
-  const armor = [get('head'), get('chest'), get('legs'), get('feet')];
-  if (armor.some(Boolean) || d.armor) d.armor = armor;
-  const head = armor[0]; if (head && !g.itemData.get(head.id, 'equippable')?.asset_id) d.head = head; else delete d.head;
-  const body = get('body'); if (body) d.body = body; else delete d.body;
-  const saddle = get('saddle'); if (saddle) d.saddle = saddle; else if (eq) delete d.saddle;
+  const ok = (id: string) => !!g.assets.items?.[id];
+  for (const slot of EQUIPMENT_SLOTS) mobEquipment(g, m, slot)?.set(stackOf(eq?.v.get(slot), ok));
 }
 function loadKind(m: Mob, tag: Compound) {
   const d = m.data, t = m.def.type;

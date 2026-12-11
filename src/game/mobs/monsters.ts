@@ -177,6 +177,13 @@ export function monsters(base: Record<string, MobDef>): Record<string, MobDef> {
       },
     },
     zombie: { ...zombie, drownsInto: 'drowned' },
+    // Giant: a zombie six times the size with no goals at all (Mob.registerGoals adds none); only commands bring one
+    giant: {
+      ...zombie, type: 'giant', family: 'zombie', width: 3.6, height: 12, eye: 10.44, shadow: 3, maxHealth: 100, speed: 0.5, attackDamage: 50, followRange: 16, armor: 0,
+      sunSensitive: false, ageable: false, fixedAge: false, sounds: { ambient: '', hurt: 'entity.hostile.hurt', death: 'entity.hostile.death', step: '' },
+      onHit: undefined, onHurt: undefined, tick: undefined, equip: undefined, finalize: undefined, drownsInto: undefined, spawnRule: undefined,
+      goals: () => {},
+    },
     zombie_villager: {
       ...zombie, type: 'zombie_villager', family: 'zombie', sounds: sounds('zombie_villager'), drownsInto: 'drowned',
       // ZombieVillager.finalizeSpawn: the look of the biome and a random trade

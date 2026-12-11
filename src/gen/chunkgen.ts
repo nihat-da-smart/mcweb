@@ -116,6 +116,9 @@ export class TerrainGenerator {
       if (!this.biomeNames.includes(n)) this.biomeNames = [...this.biomeNames, n];
       this.fixed = this.biomeNames.indexOf(n);
     }
+    // (every other biome after those the source makes, so that a chunk can hold any biome: /fillbiome)
+    const extra = Object.keys(data.biomes ?? {}).filter((n) => !this.biomeNames.includes(n)).sort();
+    if (extra.length) this.biomeNames = [...this.biomeNames, ...extra];
     this.climates = this.biomeNames.map((n) => { const b = data.biomes[n] ?? {}; return { temperature: b.temperature ?? 0.5, frozen: b.temperature_modifier === 'frozen' }; });
     this.zoom = new BiomeZoom(obfuscateSeed(seed));
     // state tables

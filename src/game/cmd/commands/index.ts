@@ -8,3 +8,6 @@ import './text';
 import './teams';
 import './misc';
 import './data';
+import './blocks';
+import './items';
+import './place';

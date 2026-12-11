@@ -95,6 +95,10 @@ export function parseSource(g: Game, perm: number): ParseSource {
     'minecraft:world_clock': () => registries['minecraft:world_clock'] ?? ['minecraft:overworld', 'minecraft:the_end'],
     'minecraft:dialog': () => registries['minecraft:dialog'] ?? [],
     'minecraft:block': () => blockNames, 'minecraft:item': () => items,
+    'minecraft:loot_table': () => Object.keys(g.survival.gameData.loot ?? {}).map(ns),
+    'minecraft:worldgen/feature': () => Object.keys(g.worldgen.features ?? {}).map(ns),
+    'minecraft:worldgen/template_pool': () => Object.keys(g.worldgen.pools ?? {}).map(ns),
+    'minecraft:item_modifier': () => [], 'minecraft:slot_source': () => [],
   };
   const tags: Record<string, () => string[]> = {
     'minecraft:worldgen/structure': () => Object.keys(g.worldgen.structureTags ?? {}).map(ns),
@@ -112,7 +116,8 @@ export function parseSource(g: Game, perm: number): ParseSource {
     canUse: (c) => perm >= levelOf(c),
     items, itemTags, blockNames, blockTags,
     blockProps: (id) => { const n = short(id); if (!id.startsWith('minecraft:') || !g.blocks.has(n)) return null; return g.blocks.props[g.blocks.block(n)]; },
-    registry: (id) => { const f = regs[id]; if (!f) return null; let l = cache.get(id); if (!l) cache.set(id, (l = f())); return l; },
+    // (the registries the setup wrote and the port has no list of its own for come from the command data)
+    registry: (id) => { const f = regs[id] ?? (registries[id] ? () => registries[id] : null); if (!f) return null; let l = cache.get(id); if (!l) cache.set(id, (l = f())); return l; },
     registryTags: (id) => tags[id]?.() ?? [],
     entityTypes, summonable,
     relevant: () => hitText(false), absolute: () => hitText(true),

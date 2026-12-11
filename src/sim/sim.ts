@@ -363,6 +363,25 @@ export class Sim {
     c.schedule({ x, y, z, type, trigger: this.gameTime + delay, prio, sub: sub ?? this.subTick++ });
   }
   scheduleBlockTick(x: number, y: number, z: number, block: number, delay: number, prio = 0) { this.schedule(this.blockTicks, x, y, z, block, delay, prio); }
+  /** LevelTicks.copyAreaFrom: the block ticks waiting in a box, again at an offset, due when they were, in the same order */
+  copyBlockTicks(lo: number[], hi: number[], off: number[]) {
+    const found: Tick[] = [];
+    for (const c of this.blockTicks.values()) {
+      if ((c.cx << 4) > hi[0] || (c.cx << 4) + 15 < lo[0] || (c.cz << 4) > hi[2] || (c.cz << 4) + 15 < lo[2]) continue;
+      for (const t of c.heap) if (t.x >= lo[0] && t.x <= hi[0] && t.y >= lo[1] && t.y <= hi[1] && t.z >= lo[2] && t.z <= hi[2]) found.push(t);
+    }
+    if (!found.length) return;
+    let min = Infinity, max = -Infinity; for (const t of found) { min = Math.min(min, t.sub); max = Math.max(max, t.sub); }
+    const base = this.subTick;
+    for (const t of found) {
+      const x = t.x + off[0], y = t.y + off[1], z = t.z + off[2];
+      if (y < MIN_Y || y >= TOP_Y) continue;
+      const k = chunkKey(x >> 4, z >> 4); let c = this.blockTicks.get(k);
+      if (!c) { if (!this.store.loaded(x >> 4, z >> 4)) continue; c = new ChunkTicks(x >> 4, z >> 4); this.blockTicks.set(k, c); }
+      c.schedule({ x, y, z, type: t.type, trigger: t.trigger, prio: t.prio, sub: t.sub - min + base });
+    }
+    this.subTick = base + (max - min) + 1;
+  }
   /** whether a block entity stays through a change from one state to another (the same block, or shouldChangedStateKeepBlockEntity) */
   keepsBlockEntity(old: number, s: number): boolean { const sb = this.sb; return sb[old] === sb[s] || (this.keepBE[sb[s]] !== 0 && this.keepBE[sb[s]] === this.keepBE[sb[old]]); }
   /** LevelTicks.willTickThisTick: the tick was collected for this game tick and has not run yet */

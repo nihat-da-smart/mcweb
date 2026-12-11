@@ -1,6 +1,7 @@
 // Brigadier as the game's client runs it over the command tree: the reader, the parse with its ranges and errors, the
 // suggestions at a cursor and the usage of what may follow. The argument types read what the port's commands read.
 import { NbtPath, PathError, SnbtSyntax, readCompound, readTag, plain, type Compound } from './cmd/tag';
+import { SLOT_RANGES } from './cmd/slots';
 
 export type Tr = (key: string, ...a: (string | number)[]) => string;
 
@@ -734,20 +735,21 @@ class BlockParser {
 }
 
 /** the components the port keeps on an item given by a command */
-const ITEM_COMPONENTS = ['minecraft:custom_name', 'minecraft:damage', 'minecraft:enchantments', 'minecraft:stored_enchantments'];
+/** the component types (DataComponentType registry), or the few an older setup knew */
+const itemComponents = (src: Source) => src.registry('minecraft:data_component_type') ?? ['minecraft:custom_name', 'minecraft:damage', 'minecraft:enchantments', 'minecraft:stored_enchantments'];
 /** ItemParser: an item id, then [component=value,...] */
-export interface ItemArg { id: string; comps: Record<string, unknown>; removed: string[] }
+export interface ItemArg { id: string; comps: Record<string, unknown>; removed: string[]; /** the components as typed tags */ tags?: Record<string, import('./cmd/tag').Tag> }
 class ItemParser {
-  sug: (b: SuggestionsBuilder) => void; private comps: Record<string, unknown> = {}; private removed: string[] = [];
+  sug: (b: SuggestionsBuilder) => void; private comps: Record<string, unknown> = {}; private tags: Record<string, import('./cmd/tag').Tag> = {}; private removed: string[] = [];
   constructor(private r: StringReader, private src: Source) { this.sug = (b) => suggestResource(src.items, b); }
   parse(): ItemArg {
     const r = this.r, start = r.cursor, id = r.readId();
     if (!this.src.items.includes(id)) { r.cursor = start; throw r.err('argument.item.id.invalid', id); }
     this.sug = (b) => { if (!b.remaining) b.suggest('['); };
     if (r.canRead() && r.peek() === '[') { this.sug = () => {}; this.components(); }
-    return { id, comps: this.comps, removed: this.removed };
+    return { id, comps: this.comps, removed: this.removed, tags: this.tags };
   }
-  private names(b: SuggestionsBuilder, suffix: string) { for (const s of suggestResource(ITEM_COMPONENTS, b.createOffset(b.start)).result) b.suggest(s.text + suffix); }
+  private names(b: SuggestionsBuilder, suffix: string) { for (const s of suggestResource(itemComponents(this.src), b.createOffset(b.start)).result) b.suggest(s.text + suffix); }
   private components() {
     const r = this.r; r.expect('[');
     this.sug = (b) => { b.suggest('!'); this.names(b, '='); };
@@ -757,13 +759,13 @@ class ItemParser {
       const remove = r.canRead() && r.peek() === '!'; if (remove) { r.skip(); this.sug = (b) => this.names(b, ''); }
       if (!r.canRead()) throw r.err('argument.item.component.expected');
       const at = r.cursor, id = r.readId();
-      if (!ITEM_COMPONENTS.includes(id)) { r.cursor = at; throw r.err('arguments.item.component.unknown', id); }
+      if (!itemComponents(this.src).includes(id)) { r.cursor = at; throw r.err('arguments.item.component.unknown', id); }
       if (seen.has(id)) throw new CSE(this.src.tr('arguments.item.component.repeated', id));
       seen.add(id);
       if (!remove) {
         this.sug = (b) => { if (!b.remaining) b.suggest('='); };
         r.skipWhitespace(); r.expect('='); this.sug = () => {}; r.skipWhitespace();
-        this.comps[id] = snbtValue(r);
+        try { const res = readTag(r.s, r.cursor); r.cursor = res.end; this.tags[id] = res.tag; this.comps[id] = plain(res.tag); } catch (e) { throw nbtError(r, e); }
       } else this.removed.push(id);
       r.skipWhitespace();
       this.sug = (b) => { if (!b.remaining) { b.suggest(','); b.suggest(']'); } };
@@ -775,7 +777,6 @@ class ItemParser {
     r.expect(']'); this.sug = () => {};
   }
 }
-/** one SNBT value from the reader (TagParser.parseAsArgument) */
 /** an SNBT value read with the game's grammar (its errors), given as plain values to the parts that take those */
 function snbtValue(r: StringReader, compound = false): unknown {
   try { const res = compound ? readCompound(r.s, r.cursor) : readTag(r.s, r.cursor); r.cursor = res.end; return plain(res.tag); }
@@ -1000,9 +1001,43 @@ export const TYPES: Record<string, ArgType> = {
     parse(r, _n, src) { const s = r.cursor, w = r.readUnquotedString(); if (src.slotNames().indexOf(w) < 0) { r.cursor = s; throw r.err('slot.unknown', w); } return w; },
     suggest(b, _n, src) { return suggestStrings(src.slotNames(), b).result; },
   },
+  // ResourceOrIdArgument: an id of the registry (which must hold it), or the thing itself written as SNBT
+  'minecraft:loot_table': resourceOrId('minecraft:loot_table'),
+  'minecraft:loot_modifier': resourceOrId('minecraft:item_modifier'),
+  'minecraft:feature': resourceOrId('minecraft:worldgen/feature'),
+  // SlotSourceArgument: the name of a slot or of a group of slots (SlotRanges), else a slot source
+  'minecraft:slot_source': {
+    parse(r, n, src) {
+      let e = r.cursor; while (e < r.s.length && r.s[e] !== ' ') e++;
+      const name = r.s.slice(r.cursor, e), slots = SLOT_RANGES.get(name);
+      if (slots) { r.cursor = e; return { name, slots } satisfies SlotSourceArg; }
+      const res = resourceOrId('minecraft:slot_source').parse(r, n, src) as { id?: string; inline?: unknown };
+      return { name: res.id ?? null, inline: res.inline ?? null } satisfies SlotSourceArg;
+    },
+    suggest(b, _n, src) { const sub = suggestStrings([...SLOT_RANGES.keys()], b).result; return [...sub, ...suggestResource(src.registry('minecraft:slot_source') ?? [], b).result]; },
+  },
   'minecraft:template_mirror': choice(['none', 'front_back', 'left_right'], 'argument.enum.invalid'),
   'minecraft:template_rotation': choice(['none', 'clockwise_90', '180', 'counterclockwise_90'], 'argument.enum.invalid'),
 };
+/** what a slot source argument read: the slots of a name of SlotRanges, or a slot source written out */
+export interface SlotSourceArg { name: string | null; slots?: number[]; inline?: unknown }
+/** ResourceOrIdArgument: what it read, an id or the value itself (plain, and as it was typed) */
+export interface ResourceOrId { id?: string; inline?: unknown }
+function resourceOrId(registry: string): ArgType {
+  return {
+    parse(r, _n, src) {
+      const s = r.cursor; while (r.canRead() && /[a-z0-9_.\-:/]/.test(r.peek())) r.skip();
+      if (r.cursor > s) {
+        const raw = r.s.slice(s, r.cursor), id = raw.includes(':') ? (raw.startsWith(':') ? 'minecraft' + raw : raw) : 'minecraft:' + raw;
+        if (!(src.registry(registry) ?? []).includes(id)) throw r.err('argument.resource_or_id.no_such_element', id, registry);
+        return { id } satisfies ResourceOrId;
+      }
+      try { const res = readTag(r.s, s); r.cursor = res.end; return { inline: plain(res.tag) } satisfies ResourceOrId; }
+      catch (e) { throw nbtError(r, e); }
+    },
+    suggest(b, _n, src) { return suggestResource(src.registry(registry) ?? [], b).result; },
+  };
+}
 /** the suggestions of nodes with their own provider (ArgumentBuilder.suggests) */
 const CUSTOM: Record<string, (b: SuggestionsBuilder, n: CmdNode, src: Source, ctx: Ctx) => Suggestion[]> = {
   // SuggestionProviders.SUMMONABLE_ENTITIES, with the entity's name
