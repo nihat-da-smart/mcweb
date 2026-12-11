@@ -192,9 +192,14 @@ or I Know What I'm Doing!. Its flags stay for good: `/datapack` will not turn a 
 that asks for a flag the world lacks, and leaves such packs out of what it lists and suggests. A pack chosen on the Data
 Packs screen that asks for experiments shows the game's warning first, with Details listing the flags each pack needs.
 Villager Trade Rebalance changes the trades as the game's pack does (an armorer starts with coal and iron for
-emeralds, the librarian's books follow the biome). Minecart Improvements adds its game rule (`max_minecart_speed`),
-and the Rotate With Minecart option works in its worlds; Make Backup on the Edit World screen saves any world the same
-way.
+emeralds, the librarian's books follow the biome). Minecart Improvements is the game's new cart movement: a cart rides
+a tenth above its rails and spends its speed rail by rail within a tick, so it keeps to the track at any speed (the game
+rule `max_minecart_speed`, 8 blocks a second unless changed, up to 1000), slows less, tilts on slopes and turns smoothly
+round corners. Each rail counts once a tick: a slope adds speed, an unpowered powered rail brakes, a powered one boosts
+(and starts a cart at rest away from a block at its end); a cart all but stopped between two slopes rests at the bottom.
+It picks up a mob it runs into, pushes players, iron golems and other carts, passes through the block under its rail and
+the top block of a slope, and is put on its rails at once when placed (not where another cart already is). With Rotate
+With Minecart on, a rider turns with the cart. Make Backup on the Edit World screen saves any world the same way.
 
 ### What a browser does differently
 
@@ -1119,8 +1124,7 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 
 - the rest of what a data pack can change: world generation, dimensions, damage types, mob variants and chat types;
   block tags reach the world generator only as the game ships them
-- the movement of Minecart Improvements and the wiring of Redstone Experiments (the packs turn on, the game's flags are
-  kept, but carts and dust still behave as without them)
+- the wiring of Redstone Experiments (the pack turns on and its flag is kept, but dust still behaves as without it)
 - the resource pack screen and resource packs (the high contrast and programmer art ones among them)
 - multiplayer
 

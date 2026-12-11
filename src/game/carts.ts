@@ -1,6 +1,7 @@
-// Minecarts: AbstractMinecart with OldMinecartBehavior (how carts move unless the minecart_improvements experiment is on),
-// Minecart, MinecartChest, MinecartFurnace, MinecartTNT and MinecartHopper, ported method by method from the game. The
-// movement needs nothing but the blocks, so the same code runs in the node tests that compare it with the real server.
+// Minecarts: AbstractMinecart with OldMinecartBehavior (how carts move unless the minecart_improvements experiment is on)
+// and NewMinecartBehavior (how they move with it), Minecart, MinecartChest, MinecartFurnace, MinecartTNT and
+// MinecartHopper, ported method by method from the game. The movement needs nothing but the blocks, so the same code
+// runs in the node tests that compare it with the real server.
 import type { Blocks } from '../shared/blocks';
 import { StateInfo, F } from '../shared/stateinfo';
 import type { Rails } from '../sim/rails';
@@ -47,6 +48,10 @@ export interface Cart {
   spawner?: import('./spawner').SpawnerData;
   /** Entity.customName */
   name?: string;
+  /** Entity.firstTick (kept as HasTicked): the experimental movement sets a new cart on its rails the first time it ticks */
+  firstTick?: boolean;
+  /** Entity.verticalCollision of the last move */
+  vCollision?: boolean;
 }
 /** what carts need from the world around them */
 export interface CartHost {
@@ -85,6 +90,19 @@ export interface CartHost {
 /** EntityDimensions.makeBoundingBox for sized(0.98F, 0.7F) */
 export const CART_HALF = f(f(0.98) / 2), CART_HEIGHT = f(0.7);
 const RAD = f(Math.PI / 180);
+/** 1.0E-5F, the float the experimental movement measures small steps against */
+const E5 = f(1.0e-5);
+/** Mth.SQRT_OF_TWO */
+const SQRT2F = f(Math.SQRT2);
+/** Vec3.normalize: (0, 0, 0) when shorter than 1.0E-5F */
+const norm = (x: number, y: number, z: number): [number, number, number] => { const l = Math.sqrt(x * x + y * y + z * z); return l < E5 ? [0, 0, 0] : [x / l, y / l, z / l]; };
+/** Mth.rotLerp */
+const rotLerpF = (a: number, from: number, to: number) => f(from + f(a * wrapDegreesF(f(to - from))));
+function wrapDegreesF(v: number): number { let d = f(v % 360); if (d >= 180) d = f(d - 360); if (d < -180) d = f(d + 360); return d; }
+/** NewMinecartBehavior.isDecending: a movement that goes down the slope of a rail shape */
+const descending = (mx: number, mz: number, shape: number) => (shape === AE ? mx < 0 : shape === AW ? mx > 0 : shape === AN ? mz > 0 : shape === AS ? mz < 0 : false);
+/** NewMinecartBehavior.TrackIteration */
+interface TrackIteration { movementLeft: number; first: boolean; gainedSlope: boolean; halted: boolean; boosted: boolean }
 /** AbstractMinecart.EXITS: where the two ends of each rail shape lead (x, y, z) */
 const EXITS: number[][][] = [
   [[0, 0, -1], [0, 0, 1]], [[-1, 0, 0], [1, 0, 0]], [[-1, -1, 0], [1, 0, 0]], [[-1, 0, 0], [1, -1, 0]], [[0, 0, -1], [0, -1, 1]], [[0, -1, -1], [0, 0, 1]],
@@ -126,6 +144,10 @@ const scratch: number[] = [];
 export class Carts {
   list: Cart[] = [];
   private nextId = 1;
+  /** AbstractMinecart.useExperimentalMovement: the world has the minecart_improvements flag (NewMinecartBehavior) */
+  experimental = false;
+  /** GameRules.MAX_MINECART_SPEED: the top speed of the experimental movement, in blocks a second */
+  maxSpeedRule = 8;
   constructor(public h: CartHost) {}
   box(c: Cart): number[] { return [c.x - CART_HALF, c.y, c.z - CART_HALF, c.x + CART_HALF, c.y + CART_HEIGHT, c.z + CART_HALF]; }
   /** AbstractMinecart.createMinecart */
@@ -133,6 +155,7 @@ export class Carts {
     const c: Cart = {
       id: this.nextId++, type, x, y, z, xo: x, yo: y, zo: z, vx: 0, vy: 0, vz: 0, yRot: 0, xRot: 0, yRotO: 0, xRotO: 0,
       onGround: false, onRails: false, flipped: false, hCollision: false, inWater: false, fallDistance: 0, hurtTime: 0, hurtDir: 1, damage: 0, dead: false, age: 0, rider: null,
+      firstTick: true,
     };
     if (type === 'chest_minecart') c.items = new Array(27).fill(null);
     else if (type === 'hopper_minecart') { c.items = new Array(5).fill(null); c.enabled = true; c.cooldown = 0; }
@@ -162,9 +185,10 @@ export class Carts {
     if (c.hurtTime > 0) c.hurtTime--;
     if (c.damage > 0) c.damage = f(c.damage - 1);
     if (c.y < -128) { this.discard(c); return; }
-    this.behaviorTick(c);
+    if (this.experimental) this.behaviorTickNew(c); else this.behaviorTick(c);
     if (c.dead) return;
     this.updateFluids(c);
+    c.firstTick = false;
     // the rider goes along (Entity.positionRider, when the passenger is ticked after its vehicle)
     this.positionRider(c);
     switch (c.type) {
@@ -219,7 +243,8 @@ export class Carts {
     if (c.type === 'chest_minecart' || c.type === 'hopper_minecart') {
       // AbstractMinecartContainer: the fuller, the sooner it stops
       let keep = f(0.98);
-      keep = f(keep + f((15 - (this.h.containerSignal ? this.h.containerSignal(c.items!) : 0)) * f(0.001)));
+      // (a cart whose loot is not rolled yet counts as neither full nor empty)
+      if (!c.lootTable) keep = f(keep + f((15 - (this.h.containerSignal ? this.h.containerSignal(c.items!) : 0)) * f(0.001)));
       if (c.inWater) keep = f(keep * f(0.95));
       c.vx *= keep; c.vy = 0; c.vz *= keep;
       return;
@@ -340,6 +365,278 @@ export class Carts {
     else if (exit1[1] !== 0 && Math.floor(x) - xt === exit1[0] && Math.floor(z) - zt === exit1[2]) y += exit1[1];
     return this.getPos(x, y, z);
   }
+  // ---------------- NewMinecartBehavior (the minecart_improvements experiment)
+  /** Entity.xOld and the rest: where the cart was at the start of the tick, then at the start of each step along rails */
+  private oldX = 0; private oldY = 0; private oldZ = 0;
+  /** NewMinecartBehavior.tick (the server's): a cart's first tick sets it on its rails, then gravity and the track */
+  private behaviorTickNew(c: Cart) {
+    const R = this.h.rails;
+    this.oldX = c.x; this.oldY = c.y; this.oldZ = c.z;
+    const pos = this.railPosNew(c), state = this.state(pos[0], pos[1], pos[2]);
+    if (c.firstTick) { c.onRails = R.shape[state] >= 0; this.adjustToRails(c, pos, state); }
+    // Entity.applyGravity
+    c.vy -= c.inWater ? 0.005 : 0.04;
+    this.moveAlongTrackNew(c);
+  }
+  /** AbstractMinecart.getCurrentBlockPosOrRailBelow with the experiment: a rail a tenth under the wheels counts */
+  railPosNew(c: { x: number; y: number; z: number }): [number, number, number] {
+    const x = Math.floor(c.x), z = Math.floor(c.z), below = Math.floor(c.y - 0.1 - E5);
+    return [x, this.h.rails.shape[this.state(x, below, z)] >= 0 ? below : Math.floor(c.y), z];
+  }
+  /** AbstractMinecart.createMinecart: a cart put down with the experiment on sits on its rails at once */
+  placed(c: Cart) {
+    if (!this.experimental) return;
+    const pos = this.railPosNew(c);
+    this.adjustToRails(c, pos, this.state(pos[0], pos[1], pos[2]));
+  }
+  /**
+   * NewMinecartBehavior.adjustToRails: on to the line of the rail (along it, or across a corner), a tenth above it,
+   * up the slope of a hill, turned the way it goes
+   */
+  private adjustToRails(c: Cart, pos: [number, number, number], state: number) {
+    const shape = this.h.rails.shape[state]; if (shape < 0) return;
+    const e0 = EXITS[shape][0], e1 = EXITS[shape][1];
+    const x0 = e0[0] * 0.5, y0 = e0[1] * 0.5, z0 = e0[2] * 0.5, x1 = e1[0] * 0.5, y1 = e1[1] * 0.5, z1 = e1[2] * 0.5;
+    let ox = x0, oz = z0, ix = x1, iz = z1;
+    const len = Math.sqrt(c.vx * c.vx + c.vy * c.vy + c.vz * c.vz);
+    if ((len > E5 && c.vx * ox + c.vz * oz < c.vx * ix + c.vz * iz) || descending(ix, iz, shape)) { [ox, ix] = [ix, ox]; [oz, iz] = [iz, oz]; }
+    let yRot = f(180 - f((Math.atan2(oz, ox) * 180.0) / Math.PI));
+    yRot = f(yRot + (c.flipped ? 180 : 0));
+    const px = c.x, py = c.y, pz = c.z, bx = pos[0] + 0.5, by = pos[1], bz = pos[2] + 0.5;
+    let tx: number, ty: number, tz: number;
+    if (x0 !== x1 && z0 !== z1) {
+      // in a corner: the point of the line from one exit to the other nearest to the cart
+      const ax = x1 - x0, ay = y1 - y0, az = z1 - z0, qx = px - bx - x0, qy = py - by - y0, qz = pz - bz - z0;
+      const k = (ax * qx + ay * qy + az * qz) / (ax * ax + ay * ay + az * az), vx = ax * k, vy = ay * k, vz = az * k;
+      tx = bx + x0 + vx; ty = by + y0 + vy; tz = bz + z0 + vz;
+      yRot = f(180 - f((Math.atan2(vz, vx) * 180.0) / Math.PI));
+      yRot = f(yRot + (c.flipped ? 180 : 0));
+    } else {
+      const zSnap = x0 - x1 !== 0, xSnap = z0 - z1 !== 0;
+      tx = xSnap ? pos[0] + 0.5 : px; ty = pos[1]; tz = zSnap ? pos[2] + 0.5 : pz;
+    }
+    c.x = px + (tx - px); c.y = py + (ty - py); c.z = pz + (tz - pz);
+    let xRot = 0;
+    if (y0 !== y1) {
+      // up a hill: as high above the rail's block as the cart is from its way in, and tilted
+      const dx = bx + ix - c.x, dy = by - c.y, dz = bz + iz - c.z;
+      c.y += Math.sqrt(dx * dx + dy * dy + dz * dz) + 0.1;
+      xRot = c.flipped ? 45 : -45;
+    } else c.y += 0.1;
+    this.setRotation(c, yRot, xRot);
+  }
+  /** NewMinecartBehavior.setRotation: a turn of about half round flips the cart instead */
+  private setRotation(c: Cart, yRot: number, xRot: number) {
+    const diff = Math.abs(f(yRot - c.yRot));
+    if (diff >= 175.0 && diff <= 185.0) { c.flipped = !c.flipped; yRot = f(yRot - 180); xRot = f(xRot * -1); }
+    xRot = clamp(xRot, -45, 45);
+    c.xRot = f(xRot % 360); c.yRot = f(yRot % 360);
+  }
+  /**
+   * NewMinecartBehavior.moveAlongTrack: the speed of the tick is spent in steps, one rail at a time (each rail adds its
+   * slope, brake or boost once), turning the cart the way each step went
+   */
+  private moveAlongTrackNew(c: Cart) {
+    const R = this.h.rails;
+    const it: TrackIteration = { movementLeft: 0, first: true, gainedSlope: false, halted: false, boosted: false };
+    for (; (it.first || it.movementLeft > E5) && !c.dead; it.first = false) {
+      const ivx = c.vx, ivz = c.vz;
+      const pos = this.railPosNew(c), state = this.state(pos[0], pos[1], pos[2]), onRails = R.shape[state] >= 0;
+      if (c.onRails !== onRails) { c.onRails = onRails; this.adjustToRails(c, pos, state); }
+      if (onRails) {
+        c.fallDistance = 0;
+        this.oldX = c.x; this.oldY = c.y; this.oldZ = c.z;
+        if (R.kind[state] === ACTIVATOR_RAIL) this.activate(c, R.powered[state] === 1);
+        const shape = R.shape[state], v = this.trackSpeed(c, ivx, ivz, it, pos, state, shape), h = Math.sqrt(v[0] * v[0] + v[2] * v[2]);
+        if (it.first) it.movementLeft = h; else it.movementLeft += h - Math.sqrt(ivx * ivx + ivz * ivz);
+        c.vx = v[0]; c.vy = v[1]; c.vz = v[2];
+        it.movementLeft = this.stepAlongTrack(c, pos, shape, it.movementLeft);
+      } else { this.comeOffTrackNew(c); it.movementLeft = 0; }
+      const sx = c.x - this.oldX, sy = c.y - this.oldY, sz = c.z - this.oldZ, step = Math.sqrt(sx * sx + sy * sy + sz * sz);
+      if (step > E5) {
+        if (!(sx * sx + sz * sz > E5)) { if (!c.onRails) c.xRot = c.onGround ? 0 : rotLerpF(f(0.2), c.xRot, 0); }
+        else {
+          let yRot = f(180 - f((Math.atan2(sz, sx) * 180.0) / Math.PI));
+          let xRot = c.onGround && !c.onRails ? 0 : f(90 - f((Math.atan2(Math.sqrt(sx * sx + sz * sz), sy) * 180.0) / Math.PI));
+          yRot = f(yRot + (c.flipped ? 180 : 0)); xRot = f(xRot * (c.flipped ? -1 : 1));
+          this.setRotation(c, yRot, xRot);
+        }
+      }
+      // (applyEffectsFromBlocks, twice in the game: the second finds nothing new)
+      if ((step > E5 || it.first) && !c.dead) this.effects(c);
+    }
+  }
+  /** NewMinecartBehavior.calculateTrackSpeed: slope, the rider's push, a brake, slowdown and the top speed, a boost */
+  private trackSpeed(c: Cart, vx: number, vz: number, it: TrackIteration, pos: [number, number, number], state: number, shape: number): [number, number, number] {
+    const R = this.h.rails, hsq = (v: number[]) => v[0] * v[0] + v[2] * v[2];
+    let v: [number, number, number] = [vx, 0, vz];
+    if (!it.gainedSlope) {
+      // calculateSlopeSpeed
+      let slide = Math.max(0.0078125, Math.sqrt(hsq(v)) * 0.02); if (c.inWater) slide *= 0.2;
+      const s: [number, number, number] = shape === AE ? [v[0] - slide, 0, v[2]] : shape === AW ? [v[0] + slide, 0, v[2]] : shape === AN ? [v[0], 0, v[2] + slide] : shape === AS ? [v[0], 0, v[2] - slide] : v;
+      if (hsq(s) !== hsq(v)) { it.gainedSlope = true; v = s; }
+    }
+    if (it.first) {
+      // calculatePlayerInputSpeed: a player in a cart that has all but stopped gets it going their way
+      const rider = c.rider;
+      if (rider && rider.isPlayer && rider.moveIntent) {
+        const mi = rider.moveIntent(), n = norm(mi[0], 0, mi[1]);
+        if (n[0] * n[0] + n[2] * n[2] > 0 && hsq(v) < 0.01) {
+          const d = norm(n[0], 0, n[2]), p: [number, number, number] = [v[0] + d[0] * 0.001, v[1], v[2] + d[2] * 0.001];
+          if (hsq(p) !== hsq(v)) { it.halted = true; v = p; }
+        }
+      }
+    }
+    if (!it.halted && R.kind[state] === POWERED_RAIL && R.powered[state] !== 1) {
+      // calculateHaltTrackSpeed: an unpowered powered rail brakes
+      const l = Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]), hlt: [number, number, number] = l < 0.03 ? [0, 0, 0] : [v[0] * 0.5, v[1] * 0.5, v[2] * 0.5];
+      if (hsq(hlt) !== hsq(v)) { it.halted = true; v = hlt; }
+    }
+    if (it.first) {
+      v = this.naturalSlowdownNew(c, v);
+      const l = Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+      if (v[0] * v[0] + v[1] * v[1] + v[2] * v[2] > 0.0) { const speed = Math.min(l, this.maxSpeedNew(c)), n = norm(v[0], v[1], v[2]); v = [n[0] * speed, n[1] * speed, n[2] * speed]; }
+    }
+    if (!it.boosted && R.kind[state] === POWERED_RAIL && R.powered[state] === 1) {
+      // calculateBoostTrackSpeed: a powered rail speeds a moving cart up, and starts a resting one away from the block at its end
+      const l = Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+      let b: [number, number, number] = v;
+      if (l > 0.01) { const n = norm(v[0], v[1], v[2]); b = [n[0] * (l + 0.06), n[1] * (l + 0.06), n[2] * (l + 0.06)]; }
+      else { const d = this.redstoneDirection(pos, state); if (d[0] * d[0] + d[2] * d[2] > 0) b = [d[0] * (l + 0.2), 0, d[2] * (l + 0.2)]; }
+      if (hsq(b) !== hsq(v)) { it.boosted = true; v = b; }
+    }
+    return v;
+  }
+  /** AbstractMinecart.getRedstoneDirection: away from the solid block at an end of a straight powered rail */
+  private redstoneDirection(pos: [number, number, number], state: number): [number, number, number] {
+    const shape = this.h.rails.shape[state], [x, y, z] = pos;
+    if (shape === EW) { if (this.conductor(x - 1, y, z)) return [1, 0, 0]; if (this.conductor(x + 1, y, z)) return [-1, 0, 0]; }
+    else if (shape === NS) { if (this.conductor(x, y, z - 1)) return [0, 0, 1]; if (this.conductor(x, y, z + 1)) return [0, 0, -1]; }
+    return [0, 0, 0];
+  }
+  /** applyNaturalSlowdown of each kind of cart, with the experiment's slowdown factor */
+  private naturalSlowdownNew(c: Cart, v: [number, number, number]): [number, number, number] {
+    if (c.type === 'chest_minecart' || c.type === 'hopper_minecart') {
+      let keep = f(0.98);
+      if (!c.lootTable) keep = f(keep + f((15 - (this.h.containerSignal ? this.h.containerSignal(c.items!) : 0)) * f(0.001)));
+      if (c.inWater) keep = f(keep * f(0.95));
+      return [v[0] * keep, 0, v[2] * keep];
+    }
+    if (c.type === 'furnace_minecart') {
+      let px = c.pushX ?? 0, py = c.pushY ?? 0, pz = c.pushZ ?? 0;
+      if (px * px + py * py + pz * pz > 1.0e-7) {
+        // calculateNewPushAlong: the push turns with the track, at its old strength
+        if (px * px + pz * pz > 1.0e-4 && v[0] * v[0] + v[2] * v[2] > 0.001) {
+          const pl = Math.sqrt(px * px + py * py + pz * pz), k = (px * v[0] + py * v[1] + pz * v[2]) / (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+          const n = norm(v[0] * k, v[1] * k, v[2] * k); px = n[0] * pl; py = n[1] * pl; pz = n[2] * pl;
+          c.pushX = px; c.pushY = py; c.pushZ = pz;
+        }
+        v = [v[0] * 0.8 + px, v[1] * 0.0 + py, v[2] * 0.8 + pz];
+        if (c.inWater) v = [v[0] * 0.1, v[1] * 0.1, v[2] * 0.1];
+      } else v = [v[0] * 0.98, v[1] * 0.0, v[2] * 0.98];
+    }
+    const k = this.isVehicle(c) ? 0.997 : 0.975;
+    let out: [number, number, number] = [v[0] * k, v[1] * 0.0, v[2] * k];
+    if (c.inWater) { const w = f(0.95); out = [out[0] * w, out[1] * w, out[2] * w]; }
+    return out;
+  }
+  /** NewMinecartBehavior.getMaxSpeed: the game rule's speed (half in water), a furnace cart's at half or three quarters of it */
+  private maxSpeedNew(c: Cart): number {
+    const base = (this.maxSpeedRule * (c.inWater ? 0.5 : 1.0)) / 20.0;
+    return c.type === 'furnace_minecart' ? (c.inWater ? base * 0.75 : base * 0.5) : base;
+  }
+  /**
+   * NewMinecartBehavior.stepAlongTrack: towards the end of the rail it goes to (a tenth above it, up a block at the top of
+   * a hill it climbs), as far as is left to go; what is left over is for the next rail
+   */
+  private stepAlongTrack(c: Cart, pos: [number, number, number], shape: number, movementLeft: number): number {
+    if (movementLeft < E5) return 0;
+    const R = this.h.rails, ox = c.x, oy = c.y, oz = c.z, e0 = EXITS[shape][0], e1 = EXITS[shape][1];
+    let mx = c.vx, my = 0, mz = c.vz;
+    if (Math.sqrt(mx * mx + mz * mz) < E5) { c.vx = 0; c.vy = 0; c.vz = 0; return 0; }
+    const inHill = e0[1] !== e1[1];
+    const ix = e1[0] * 0.5, iz = e1[2] * 0.5;
+    let outx = e0[0] * 0.5, outz = e0[2] * 0.5;
+    if (mx * outx + mz * outz < mx * ix + mz * iz) { outx = ix; outz = iz; }
+    const on = norm(outx, 0, outz);
+    let tx = pos[0] + 0.5 + outx + on[0] * E5, ty = pos[1] + 0.1 + on[1] * E5, tz = pos[2] + 0.5 + outz + on[2] * E5;
+    if (inHill && !descending(mx, mz, shape)) ty += 1.0;
+    const tw = norm(tx - c.x, ty - c.y, tz - c.z), mlen = Math.sqrt(mx * mx + my * my + mz * mz), k = mlen / Math.sqrt(tw[0] * tw[0] + tw[2] * tw[2]);
+    mx = tw[0] * k; my = tw[1] * k; mz = tw[2] * k;
+    const mn = norm(mx, my, mz), dist = movementLeft * (inHill ? SQRT2F : 1.0);
+    let nx = ox + mn[0] * dist, ny = oy + mn[1] * dist, nz = oz + mn[2] * dist;
+    const d2 = (ax: number, ay: number, az: number) => (ax - ox) * (ax - ox) + (ay - oy) * (ay - oy) + (az - oz) * (az - oz);
+    if (d2(tx, ty, tz) <= d2(nx, ny, nz)) { movementLeft = Math.sqrt((tx - nx) * (tx - nx) + (tz - nz) * (tz - nz)); nx = tx; ny = ty; nz = tz; }
+    else movementLeft = 0.0;
+    this.moveNew(c, nx - ox, ny - oy, nz - oz);
+    const ns = this.state(Math.floor(nx), Math.floor(ny), Math.floor(nz));
+    if (inHill) {
+      if (R.shape[ns] >= 0 && this.restAtVShape(c, shape, R.shape[ns])) return 0;
+      const hd = Math.sqrt((tx - c.x) * (tx - c.x) + (tz - c.z) * (tz - c.z)), projectY = ty + (descending(mx, mz, shape) ? hd : -hd);
+      if (c.y < projectY) c.y = projectY;
+    }
+    const moved = Math.sqrt((c.x - ox) * (c.x - ox) + (c.y - oy) * (c.y - oy) + (c.z - oz) * (c.z - oz));
+    if (moved < E5 && Math.sqrt(d2(nx, ny, nz)) > E5) { c.vx = 0; c.vy = 0; c.vz = 0; return 0; }
+    c.vx = mx; c.vy = my; c.vz = mz;
+    return movementLeft;
+  }
+  /** NewMinecartBehavior.restAtVShape: a cart all but stopped between two slopes stays at the bottom */
+  private restAtVShape(c: Cart, cur: number, next: number): boolean {
+    if (c.vx * c.vx + c.vy * c.vy + c.vz * c.vz < 0.005 && next >= AE && next <= AS && descending(c.vx, c.vz, cur) && !descending(c.vx, c.vz, next)) { c.vx = 0; c.vy = 0; c.vz = 0; return true; }
+    return false;
+  }
+  /** AbstractMinecart.move with the experiment: after the move it picks up or pushes what it ran into, and may go on */
+  private moveNew(c: Cart, dx: number, dy: number, dz: number) {
+    const tx = c.x + dx, ty = c.y + dy, tz = c.z + dz;
+    this.moveRaw(c, dx, dy, dz);
+    if (c.dead) return;
+    if (this.pushAndPickupNew(c)) this.moveRaw(c, tx - c.x, ty - c.y, tz - c.z);
+  }
+  /**
+   * MinecartCollisionContext: with the experiment a cart on rails passes through the block under its rail, and on a slope
+   * through the block at the top end of it
+   */
+  private collisionLevel(c: Cart): BlockReader {
+    const lv = this.h.level, p = this.railPosNew(c), sh = this.h.rails.shape[this.state(p[0], p[1], p[2])];
+    if (sh < 0) return lv;
+    const [x, y, z] = p, sx = sh === AE ? x + 1 : sh === AW ? x - 1 : x, sz = sh === AN ? z - 1 : sh === AS ? z + 1 : z, slope = sh >= AE && sh <= AS;
+    return { getState: (bx, by, bz) => ((bx === x && by === y - 1 && bz === z) || (slope && bx === sx && by === y && bz === sz) ? 0 : lv.getState(bx, by, bz)) };
+  }
+  /** AbstractMinecart.comeOffTrack with the experiment's speed and move */
+  private comeOffTrackNew(c: Cart) {
+    const max = this.maxSpeedNew(c);
+    c.vx = clamp(c.vx, -max, max); c.vz = clamp(c.vz, -max, max);
+    if (c.onGround) { c.vx *= 0.5; c.vy *= 0.5; c.vz *= 0.5; }
+    this.moveNew(c, c.vx, c.vy, c.vz);
+    if (!c.dead && !c.onGround) { const drag = f(0.95); c.vx *= drag; c.vy *= drag; c.vz *= drag; }
+  }
+  /**
+   * NewMinecartBehavior.pushAndPickupEntities: a rideable cart picks up a mob it meets (not players, iron golems or
+   * carts); after a collision it pushes what it ran into, and goes on if it picked something up and pushed nothing
+   */
+  private pushAndPickupNew(c: Cart): boolean {
+    const b = this.box(c), q = [b[0] - 0.2, b[1], b[2] - 0.2, b[3] + 0.2, b[4], b[5] + 0.2];
+    const golem = (p: CartPeer) => (p as unknown as { def?: { type?: string } }).def?.type === 'iron_golem';
+    const pushable = (p: CartPeer) => !p.removed && p.alive !== false && !p.climbing && p.vehicle !== c;
+    let picked = false;
+    if (c.type === 'minecart' && !c.rider) {
+      for (const p of [...this.h.peers()]) {
+        if (!pushable(p) || !hits(p.box(), q)) continue;
+        if (!p.isPlayer && !golem(p) && !c.rider && !p.vehicle && p.canRide?.() !== false && this.mount(c, p)) { picked = true; break; }
+      }
+    }
+    if (!c.hCollision && !c.vCollision) return false;
+    const e = 1.0e-7, r = [b[0] - e, b[1] - e, b[2] - e, b[3] + e, b[4] + e, b[5] + e];
+    let pushed = false;
+    if (c.type === 'minecart') {
+      for (const p of [...this.h.peers()]) {
+        if (!pushable(p) || !hits(p.box(), r)) continue;
+        if (p.isPlayer || golem(p) || c.rider || p.vehicle) { this.peerPush(p, c); pushed = true; }
+      }
+    }
+    for (const o of this.list) if (o !== c && !o.dead && hits(this.box(o), r)) { this.push(o, c); pushed = true; }
+    return picked && !pushed;
+  }
   /** AbstractMinecart.comeOffTrack */
   private comeOffTrack(c: Cart) {
     const max = this.maxSpeed(c);
@@ -358,19 +655,21 @@ export class Carts {
     }
   }
   /** Entity.move(MoverType.SELF) for a cart (no stepping up, nothing it bounces off) followed by AbstractMinecart.move's look at the blocks it is in */
-  private move(c: Cart, dx: number, dy: number, dz: number) {
+  private move(c: Cart, dx: number, dy: number, dz: number) { this.moveRaw(c, dx, dy, dz); if (!c.dead) this.effects(c); }
+  /** Entity.move(MoverType.SELF) for a cart */
+  private moveRaw(c: Cart, dx: number, dy: number, dz: number) {
     const h = this.h, bb = this.box(c);
     let m: [number, number, number] = [dx, dy, dz];
     if (dx * dx + dy * dy + dz * dz !== 0) {
       const region = sweep(bb, dx, dy, dz);
-      collectBoxes(h.level, h.blocks, h.info, region, scratch);
+      collectBoxes(this.experimental ? this.collisionLevel(c) : h.level, h.blocks, h.info, region, scratch);
       this.entityBoxes(c, region, scratch); borderBoxes(bb, region, scratch);
       m = collideWithShapes(dx, dy, dz, bb, scratch);
     }
     const len = m[0] * m[0] + m[1] * m[1] + m[2] * m[2];
     if (len > 1.0e-7 || dx * dx + dy * dy + dz * dz - len < 1.0e-7) { c.x += m[0]; c.y += m[1]; c.z += m[2]; }
     const eq = f(1.0e-5), xc = !(Math.abs(m[0] - dx) < eq), zc = !(Math.abs(m[2] - dz) < eq), vc = dy !== m[1];
-    c.hCollision = xc || zc;
+    c.hCollision = xc || zc; c.vCollision = vc;
     c.onGround = vc && dy < 0.0;
     // Entity.checkFallDamage
     if (!c.inWater && m[1] < 0.0) c.fallDistance -= Math.fround(m[1]);
@@ -382,7 +681,6 @@ export class Carts {
     if (c.dead) return;
     if (xc) c.vx = 0; if (zc) c.vz = 0; if (vc) c.vy = 0;
     const sf = this.speedFactor(c); c.vx *= sf; c.vz *= sf;
-    this.effects(c);
   }
   /** AbstractMinecart.getBlockSpeedFactor: rails never slow a cart; soul sand and honey under it do */
   private speedFactor(c: Cart): number {
@@ -462,7 +760,8 @@ export class Carts {
     // the cart's own direction: both vectors are normalised the way Vec3.normalize does it
     let fx = cosT(f(c.yRot * RAD)), fz = sinT(f(c.yRot * RAD)); const fl = Math.sqrt(fx * fx + fz * fz);
     if (fl < f(1.0e-5)) { fx = 0; fz = 0; } else { fx /= fl; fz /= fl; }
-    if (Math.abs(dx * fx + dz * fz) < f(0.8)) return;
+    // (the experimental movement pushes whichever way the carts meet)
+    if (!this.experimental && Math.abs(dx * fx + dz * fz) < f(0.8)) return;
     const cf = c.type === 'furnace_minecart', of = o.type === 'furnace_minecart', mx = c.vx, mz = c.vz, ex = o.vx, ez = o.vz;
     if (of && !cf) { c.vx = mx * 0.2 + (ex - xa); c.vz = mz * 0.2 + (ez - za); o.vx = ex * 0.95; o.vz = ez * 0.95; }
     else if (!of && cf) { o.vx = ex * 0.2 + (mx + xa); o.vz = ez * 0.2 + (mz + za); c.vx = mx * 0.95; c.vz = mz * 0.95; }
@@ -545,7 +844,8 @@ export class Carts {
     for (const c of this.list) if (!c.dead && Math.floor(c.x) >> 4 === cx && Math.floor(c.z) >> 4 === cz) { const { rider, id, ...rest } = c; void rider; void id; out.push(rest); }
     return out;
   }
-  unpack(list: any[]) { for (const o of list ?? []) { const c = this.add(o.type, o.x, o.y, o.z); Object.assign(c, o, { id: c.id, rider: null }); } }
+  // (HasTicked: a cart saved without it has ticked)
+  unpack(list: any[]) { for (const o of list ?? []) { const c = this.add(o.type, o.x, o.y, o.z); Object.assign(c, o, { id: c.id, rider: null, firstTick: o.firstTick ?? false }); } }
   dropChunk(cx: number, cz: number) { for (const c of this.list) if (Math.floor(c.x) >> 4 === cx && Math.floor(c.z) >> 4 === cz) { if (c.rider) { c.rider.vehicle = null; c.rider = null; } c.dead = true; } this.list = this.list.filter((c) => !c.dead); }
   clear() { for (const c of this.list) if (c.rider) c.rider.vehicle = null; this.list.length = 0; }
 }

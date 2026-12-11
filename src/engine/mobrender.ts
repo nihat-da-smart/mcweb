@@ -884,15 +884,20 @@ export class MobRenderer {
     // a hair of offset per cart, so that two in the same place do not flicker
     const seed = (c.id * 493286711) | 0, o = (sh: number) => ((((seed >> sh) & 7) + 0.5) / 8 - 0.5) * 0.004;
     P.translate(o(16), o(20), o(24));
-    let rot = rotLerp(partial, c.yRotO, c.yRot), xRot = 0;
-    const pos = carts.getPos(x, y, z);
-    if (pos) {
-      const p0 = carts.getPosOffs(x, y, z, 0.3) ?? pos, p1 = carts.getPosOffs(x, y, z, -0.3) ?? pos;
-      P.translate(pos[0] - x, (p0[1] + p1[1]) / 2 - y, pos[2] - z);
-      let dx = p1[0] - p0[0], dy = p1[1] - p0[1], dz = p1[2] - p0[2]; const len = Math.hypot(dx, dy, dz);
-      if (len !== 0) { dx /= len; dy /= len; dz /= len; rot = (Math.atan2(dz, dx) * 180) / Math.PI; xRot = Math.atan(dy) * 73; }
+    if (carts.experimental) {
+      // newRender: the cart turned and tilted as it goes (the experimental movement keeps both)
+      P.rotate(1, rotLerp(partial, c.yRotO, c.yRot)); P.rotate(2, -rotLerp(partial, c.xRotO, c.xRot)); P.translate(0, 0.375, 0);
+    } else {
+      let rot = rotLerp(partial, c.yRotO, c.yRot), xRot = 0;
+      const pos = carts.getPos(x, y, z);
+      if (pos) {
+        const p0 = carts.getPosOffs(x, y, z, 0.3) ?? pos, p1 = carts.getPosOffs(x, y, z, -0.3) ?? pos;
+        P.translate(pos[0] - x, (p0[1] + p1[1]) / 2 - y, pos[2] - z);
+        let dx = p1[0] - p0[0], dy = p1[1] - p0[1], dz = p1[2] - p0[2]; const len = Math.hypot(dx, dy, dz);
+        if (len !== 0) { dx /= len; dy /= len; dz /= len; rot = (Math.atan2(dz, dx) * 180) / Math.PI; xRot = Math.atan(dy) * 73; }
+      }
+      P.translate(0, 0.375, 0); P.rotate(1, 180 - rot); P.rotate(2, -xRot);
     }
-    P.translate(0, 0.375, 0); P.rotate(1, 180 - rot); P.rotate(2, -xRot);
     const hurt = c.hurtTime - partial;
     if (hurt > 0) P.rotate(0, ((Math.sin(hurt) * hurt * Math.max(c.damage - partial, 0)) / 10) * c.hurtDir);
     if (contents) { P.push(); P.scale(0.75, 0.75, 0.75); P.translate(-0.5, (displayOffset - 8) / 16, 0.5); P.rotate(1, 90); contents(P); P.pop(); }

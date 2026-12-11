@@ -55,12 +55,32 @@ export class CartGame {
   // ---------------- every game tick
   /** before the carts move: a riding player remembers where it was (the camera glides between the two places) */
   preTick() { const v = this.riding(); if (v) this.g.player.rideTick(); }
+  /** Minecart.rotationOffset and playerRotationOffset of the cart the player rides (both start alike when they get in) */
+  private rot: { cart: Cart; off: number; pOff: number } | null = null;
+  /**
+   * Minecart.tick and positionRider with the experimental movement: the turns of a cart that moves add up, and with
+   * Rotate With Minecart on the player turns with them, half the way each tick
+   */
+  private rotateRider(c: Cart | null, lastYRot: number) {
+    const g = this.g, p = g.player;
+    if (!c || c.dead || !this.carts.experimental || this.riding() !== c) { this.rot = null; return; }
+    const r = this.rot && this.rot.cart === c ? this.rot : (this.rot = { cart: c, off: 0, pOff: 0 });
+    if (Math.hypot(c.x - c.xo, c.y - c.yo, c.z - c.zo) > 0.01) r.off = Math.fround(Math.fround(r.off + Math.fround((c.yRot - lastYRot) % 360.0)) % 360);
+    if (!g.options.rotateWithMinecart) return;
+    let d = (r.off - r.pOff) % 360; if (d >= 180) d -= 360; if (d < -180) d += 360;
+    const yRot = Math.fround(r.pOff + 0.5 * d);
+    p.yaw -= yRot - r.pOff; r.pOff = yRot;
+  }
   /** the cart the player sits in (not a mob it rides) */
   riding(): Cart | null { const v = this.g.player.vehicle as Cart | null; return v && this.carts.list.includes(v) ? v : null; }
   tick() {
     const g = this.g, p = g.player, carts = this.carts;
     const before = carts.list.map((c) => [c, c.x, c.z] as [Cart, number, number]);
+    // (AbstractMinecart.useExperimentalMovement and the top speed its game rule sets)
+    carts.experimental = g.datapacks.features.includes('minecraft:minecart_improvements'); carts.maxSpeedRule = g.rules.maxMinecartSpeed;
+    const ridden = this.riding(), lastYRot = ridden?.yRot ?? 0;
     carts.tick();
+    this.rotateRider(ridden, lastYRot);
     // a cart is saved with the chunk it is in: the chunks it moved in, left or vanished from have something new to save
     for (const [c, x, z] of before) if (c.dead || c.x !== x || c.z !== z) { g.world.markUnsaved(Math.floor(x), Math.floor(z)); if (!c.dead) g.world.markUnsaved(Math.floor(c.x), Math.floor(c.z)); }
     // LivingEntity.pushEntities: whoever walks into a cart shoves it (AbstractMinecart.push)
@@ -249,7 +269,13 @@ export class CartGame {
   place(id: string, x: number, y: number, z: number, state: number): number {
     const R = this.g.sim.rails, shape = R.shape[state];
     if (shape < 0 || !(CART_TYPES as string[]).includes(id)) return 0;
-    this.carts.add(id as CartType, x + 0.5, y + 0.0625 + (shape >= 2 && shape <= 5 ? 0.5 : 0), z + 0.5);
+    const carts = this.carts, c = carts.add(id as CartType, x + 0.5, y + 0.0625 + (shape >= 2 && shape <= 5 ? 0.5 : 0), z + 0.5);
+    if (carts.experimental) {
+      // (createMinecart sets it on its rails; with the experiment a cart is not put where another one already is)
+      carts.placed(c);
+      const b = carts.box(c);
+      for (const o of carts.inBox(b[0], b[1], b[2], b[3], b[4], b[5])) if (o !== c) { carts.list.splice(carts.list.indexOf(c), 1); return 0; }
+    }
     this.g.world.markUnsaved(x, z);
     this.g.survival.consumeHeld(1);
     // (MinecartItem.useOn: GameEvent.ENTITY_PLACE on the rail, with what is under it)

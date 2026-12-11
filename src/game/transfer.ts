@@ -383,7 +383,9 @@ export class Transfer {
         if (!(g.info.flags[target] & F.AIR) || R.shape[below] < 0) return null;
         off = dir !== 0 && slope(below) ? -0.4 : -0.9;
       }
-      g.carts.carts.add(id as CartType, x + 0.5 + DX[dir] * 1.125, Math.floor(y + 0.5) + DY[dir] + off, z + 0.5 + DZ[dir] * 1.125);
+      // (AbstractMinecart.createMinecart: on its rails at once with the experimental movement)
+      const cart = g.carts.carts.add(id as CartType, x + 0.5 + DX[dir] * 1.125, Math.floor(y + 0.5) + DY[dir] + off, z + 0.5 + DZ[dir] * 1.125);
+      g.carts.carts.placed(cart);
       g.world.markUnsaved(tx, tz);
       stack.count--; return 1;
     }

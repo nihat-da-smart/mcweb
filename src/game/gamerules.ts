@@ -83,7 +83,7 @@ export function setRule(g: Game, id: string, v: RuleValue) {
 export function savedRuleValues(saved: { rules?: Record<string, unknown>; tickSpeed?: unknown; fireRadius?: unknown; portalDelay?: unknown; portalCreativeDelay?: unknown } | null): Record<string, RuleValue> {
   const fields: Record<string, unknown> = { random_tick_speed: saved?.tickSpeed, fire_spread_radius_around_player: saved?.fireRadius, players_nether_portal_default_delay: saved?.portalDelay, players_nether_portal_creative_delay: saved?.portalCreativeDelay };
   const out: Record<string, RuleValue> = {};
-  for (const r of AVAILABLE_RULES) { const v = r.id in fields ? fields[r.id] : saved?.rules?.[camel(r.id)]; out[r.id] = typeof v === typeof r.def ? (v as RuleValue) : r.def; }
+  for (const r of GAME_RULES) { const v = r.id in fields ? fields[r.id] : saved?.rules?.[camel(r.id)]; out[r.id] = typeof v === typeof r.def ? (v as RuleValue) : r.def; }
   return out;
 }
 /** the values of the rules a world has, by id */
