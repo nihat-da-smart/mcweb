@@ -13,6 +13,7 @@ import { AmphibiousNodeEvaluator, PT, pathTypeAt, type Node } from './path';
 import { withinManhattan, defaultRandomPos, spawnChildFromBreeding } from './goals';
 import { LongJumpToRandomPos, LongJumpMidJump } from './longjump';
 import { F } from '../../shared/stateinfo';
+import { pickVariant, placeOf } from './variants';
 
 const f = Math.fround;
 /** FrogAi.TIME_BETWEEN_LONG_JUMPS */
@@ -372,8 +373,8 @@ export function frogs(): Record<string, MobDef> {
     spawnRule: (c) => c.tag(0, -1, 0, 'frogs_spawnable_on') && c.light(0, 0, 0) > 8,
     // Frog.finalizeSpawn: the colour of the climate (FrogVariant spawn conditions), the first leap some time off
     finalize: (m, biome) => {
-      const has = (tag: string) => m.world.biomeTag?.(biome, tag) ?? false;
-      m.data.variant = has('spawns_warm_variant_frogs') ? 'warm' : has('spawns_cold_variant_frogs') ? 'cold' : 'temperate';
+      // (VariantUtils.selectVariantToSpawn: the frog variants of the place)
+      m.data.variant = pickVariant('frog_variant', placeOf(m, biome), (n) => m.rnd.int(n)) ?? m.data.variant ?? 'temperate';
       m.data.jumpCd = JUMPS[0] + m.rnd.int(JUMPS[1] - JUMPS[0] + 1);
     },
     goals: () => {},

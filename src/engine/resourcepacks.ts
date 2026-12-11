@@ -205,6 +205,13 @@ export class ResourceOverrides {
   }
   /** a file of the packs by its whole path (assets/<namespace>/...), the top pack's */
   file(path: string): Uint8Array | undefined { return this.top.get(path); }
+  /** the address of a picture of the packs (namespace, path under textures/), or null */
+  textureUrl(ns: string, file: string): string | null {
+    const key = 'assets/' + ns + '/textures/' + file + '.png', d = this.top.get(key); if (!d) return null;
+    let u = this.urls.get('#' + key);
+    if (!u) { u = URL.createObjectURL(new Blob([d as BlobPart], { type: 'image/png' })); this.urls.set('#' + key, u); }
+    return u;
+  }
   /** SplashManager: the top pack's splashes */
   splashes(): string[] | null { const d = this.get('texts/splashes.txt'); return d ? strFromU8(d).split('\n').map((s) => s.trim()).filter((s) => s.length > 0) : null; }
   dispose() { for (const u of this.urls.values()) URL.revokeObjectURL(u); this.urls.clear(); }
@@ -350,6 +357,16 @@ export function useOverrides(ov: ResourceOverrides | null) { if (current && curr
 export const res = (pub: string): string => (current ? current.url(pub) : pub);
 /** the overrides in force */
 export const overrides = (): ResourceOverrides | null => current;
+/**
+ * the address of an entity's picture by the renderers' name for it: a path under the game's entity/ pictures (the packs'
+ * first), or a whole asset id (namespace:path under textures/) that only a resource pack has
+ */
+export function entityUrl(name: string): string {
+  const i = name.indexOf(':'); if (i < 0) return res('entity/' + name + '.png');
+  const ns = name.slice(0, i), p = name.slice(i + 1);
+  if (ns === 'minecraft' && p.startsWith('entity/')) return res(p + '.png');
+  return current?.textureUrl(ns, p) ?? '';
+}
 /** the address of a sound file (a name of sounds.json, with its namespace when not the game's): the packs' first */
 export function soundUrl(name: string): string {
   const i = name.indexOf(':'), ns = i < 0 ? 'minecraft' : name.slice(0, i), file = i < 0 ? name : name.slice(i + 1);

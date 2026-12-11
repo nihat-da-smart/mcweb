@@ -5,6 +5,7 @@
 // hit it, and now and then one charges a pufferfish. Zombie nautiluses (with corals in warm oceans) carry drowned with
 // tridents and burn in the sun; they can be tamed and ridden too.
 import { Mob, type MobDef, type MobWorld, type Target, type HurtSource } from './entity';
+import { pickVariant, placeOf } from './variants';
 import { BrainMob, trackBlock, trackEntity } from './piglin';
 import { SmoothSwimmingMoveControl, SmoothSwimmingLookControl } from './dolphin';
 import { targetSwimPos } from './frog';
@@ -346,8 +347,8 @@ export function nautiluses(biomeHas: (biome: string, tag: string) => boolean): R
       ...base, type: 'zombie_nautilus', speed: f(1.1), monster: true, sunSensitive: true, sunSlot: 'body', ageable: false, fixedAge: true, create: (w, d) => new ZombieNautilus(w, d),
       sounds: { ambient: 'entity.zombie_nautilus.ambient', hurt: 'entity.zombie_nautilus.hurt', death: 'entity.zombie_nautilus.death', step: '' }, sound: voice('zombie_nautilus'),
       spawnRule: () => false,
-      // ZombieNautilus.finalizeSpawn: the coral variant in warm oceans (SPAWNS_CORAL_VARIANT_ZOMBIE_NAUTILUS)
-      finalize: (m, biome) => { (m as AbstractNautilus).initMemories(); m.data.variant = biomeHas(biome, 'spawns_coral_variant_zombie_nautilus') ? 'warm' : 'temperate'; },
+      // ZombieNautilus.finalizeSpawn: the variant of the place (the coral one in warm oceans: SPAWNS_CORAL_VARIANT_ZOMBIE_NAUTILUS)
+      finalize: (m, biome) => { (m as AbstractNautilus).initMemories(); m.data.variant = pickVariant('zombie_nautilus_variant', placeOf(m, biome), (n) => m.rnd.int(n)) ?? m.data.variant ?? 'temperate'; },
     },
   };
 }

@@ -8,10 +8,9 @@ import {
   Goal, MOVE, LOOK, JUMP, FloatGoal, PanicGoal, TemptGoal, BreedGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, AvoidEntityGoal, MoveToBlockGoal,
   SitWhenOrderedToGoal, FollowOwnerGoal, NearestMobTargetGoal, LeapAtTargetGoal, teleportToOwner,
 } from './goals';
+import { pickVariant, randomVariant, variantSound, placeOf } from './variants';
 
 const f = Math.fround;
-/** CatVariants: the coats a cat can have; all black only in a swamp hut or under a full moon */
-export const CAT_VARIANTS = ['tabby', 'black', 'red', 'siamese', 'british_shorthair', 'calico', 'persian', 'ragdoll', 'white', 'jellie', 'all_black'];
 const BED_STEP: Record<string, [number, number]> = { north: [0, -1], south: [0, 1], west: [-1, 0], east: [1, 0] };
 
 /** what cats and ocelots share */
@@ -41,7 +40,7 @@ export class Cat extends Feline {
   get relaxing(): boolean { return !!this.data.relax; }
   get variant(): string { return this.data.variant ?? 'black'; }
   /** the sound set of its CatSoundVariant (classic or royal); kittens have their own */
-  sound(kind: string): string { return this.baby ? `entity.baby_cat.${kind}` : `entity.${this.data.voice === 'royal' ? 'cat_royal' : 'cat'}.${kind}`; }
+  sound(kind: string): string { return variantSound('cat_sound_variant', this.data.voice, kind, this.baby) ?? (this.baby ? `entity.baby_cat.${kind}` : `entity.cat.${kind}`); }
   soundOf(kind: 'ambient' | 'hurt' | 'death'): string | undefined {
     if (kind !== 'ambient') return this.sound(kind);
     if (!this.tamed) return this.sound('stray_ambient');
@@ -243,15 +242,16 @@ export function felines(): Record<string, MobDef> {
     cat: {
       ...base('cat'), food: 'cat_food', ambientInterval: 120, eatSound: (m) => (m as Cat).sound('eat'),
       create: (w, d) => new Cat(w, d),
-      // Cat.finalizeSpawn: the coat the place gives it (VariantUtils.selectVariantToSpawn), a classic or a royal voice
-      finalize: (m) => {
-        const black = m.world.inStructure?.(m.x, m.y, m.z, 'cats_spawn_as_black');
-        m.data.variant = black ? 'all_black' : CAT_VARIANTS[m.rnd.int((m.world.moonBrightness?.() ?? 0) >= 0.9 ? 11 : 10)];
-        m.data.voice = m.rnd.int(2) === 0 ? 'classic' : 'royal';
+      // Cat.finalizeSpawn: the coat the place gives it (VariantUtils.selectVariantToSpawn: all black in a swamp hut, or now
+      // and then under a full moon), a voice at random (CatSoundVariants.pickRandomSoundVariant)
+      finalize: (m, biome) => {
+        const r = (n: number) => m.rnd.int(n), v = pickVariant('cat_variant', placeOf(m, biome), r);
+        if (v) m.data.variant = v;
+        m.data.voice = randomVariant('cat_sound_variant', r) ?? 'classic';
       },
       breed: (child, a, b) => {
         // Cat.getBreedOffspring: a parent's coat; tame parents have a tame kitten with their collars' colours mixed
-        child.data.variant = a.rnd.int(2) === 0 ? a.data.variant : b.data.variant; child.data.voice = a.rnd.int(2) === 0 ? 'classic' : 'royal';
+        child.data.variant = a.rnd.int(2) === 0 ? a.data.variant : b.data.variant; child.data.voice = randomVariant('cat_sound_variant', (n) => a.rnd.int(n)) ?? 'classic';
         if (a.data.tame) { child.data.tame = true; child.data.collar = a.world.mixDyes?.(a.data.collar ?? 'red', b.data.collar ?? 'red') ?? a.data.collar ?? 'red'; }
       },
       canMate: (a, b) => !!a.data.tame && !!b.data.tame,

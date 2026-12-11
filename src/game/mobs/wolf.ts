@@ -9,15 +9,11 @@ import {
   Goal, LOOK, FloatGoal, AvoidEntityGoal, PanicGoal, BreedGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, LeapAtTargetGoal, MeleeAttackGoal,
   HurtByTargetGoal, PlayerTargetGoal, NearestMobTargetGoal, SitWhenOrderedToGoal, FollowOwnerGoal, OwnerTargetGoal,
 } from './goals';
+import { pickVariant, randomVariant, variantSound, placeOf } from './variants';
 
 const f = Math.fround;
-/** the sound sets of WolfSoundVariants: the prefix of their sound events */
-export const WOLF_SOUNDS = ['wolf', 'wolf_puglin', 'wolf_sad', 'wolf_angry', 'wolf_grumpy', 'wolf_big', 'wolf_cute'];
-/** WolfVariant spawn conditions (priority 1), pale everywhere else */
-const BIOME_VARIANT: [string, string][] = [
-  ['snowy_taiga', 'ashen'], ['old_growth_pine_taiga', 'black'], ['old_growth_spruce_taiga', 'chestnut'], ['#is_jungle', 'rusty'], ['grove', 'snowy'],
-  ['#is_savanna', 'spotted'], ['#is_badlands', 'striped'], ['forest', 'woods'],
-];
+/** the wolf sound variants by the number older saves kept for them */
+const LEGACY_SOUNDS = ['classic', 'puglin', 'sad', 'angry', 'grumpy', 'big', 'cute'];
 /** DamageTypeTags.BYPASSES_WOLF_ARMOR, for the kinds of damage that exist here */
 const BYPASSES_WOLF_ARMOR = new Set(['generic_kill', 'out_of_world', 'cramming', 'drown', 'dry_out', 'freeze', 'in_wall', 'indirect_magic', 'magic', 'outside_border', 'starve', 'thorns', 'wither']);
 /** Crackiness.WOLF_ARMOR: how cracked armour looks by what is left of it (0 none, 1 low, 2 medium, 3 high) */
@@ -35,15 +31,17 @@ export class Wolf extends Mob {
   /** Wolf.applyTamingSideEffects: a tame wolf has forty health */
   get kindHealth(): number { return this.tame ? 40 : 8; }
   maxHeadXRot(): number { return this.sittingPose ? 20 : super.maxHeadXRot(); }
-  private sounds(): string { return this.baby ? 'baby_wolf' : WOLF_SOUNDS[this.data.sound ?? 0] ?? 'wolf'; }
+  /** the wolf's sound variant (WolfSoundVariant): its id */
+  get soundVariant(): string { const s = this.data.sound; return typeof s === 'number' ? LEGACY_SOUNDS[s] ?? 'classic' : s ?? 'classic'; }
+  /** Wolf.getSoundSet: a sound of its sound variant, the young one's for a pup */
+  snd(kind: string): string { return variantSound('wolf_sound_variant', this.soundVariant, kind, this.baby) ?? `entity.${this.baby ? 'baby_wolf' : 'wolf'}.${kind}`; }
   soundOf(kind: 'ambient' | 'hurt' | 'death'): string | undefined {
-    const s = this.sounds();
     if (kind === 'hurt' && this.absorbed) return 'item.wolf_armor.damage';
-    if (kind !== 'ambient') return `entity.${s}.${kind}`;
+    if (kind !== 'ambient') return this.snd(kind);
     // Wolf.getAmbientSound: growls when angry; one time in three it pants (whines when tame and hurt)
-    if (this.angry) return `entity.${s}.growl`;
-    if (this.rnd.int(3) === 0) return this.tame && this.health < 20 ? `entity.${s}.whine` : `entity.${s}.pant`;
-    return `entity.${s}.ambient`;
+    if (this.angry) return this.snd('growl');
+    if (this.rnd.int(3) === 0) return this.tame && this.health < 20 ? this.snd('whine') : this.snd('pant');
+    return this.snd('ambient');
   }
   /** Wolf.getTailAngle: up when angry, lower the more a tame wolf is hurt */
   tailAngle(): number {
@@ -200,20 +198,25 @@ class WolfPanicGoal extends PanicGoal {
   constructor(private w: Wolf) { super(w, 1.5); }
   canUse() { const d = this.w.recentDamage(); return this.w.tame && !!d && ENV_PANIC.has(d) && super.canUse(); }
 }
-export function wolf(biomeHas: (biome: string, tag: string) => boolean): MobDef {
-  const variantFor = (biome: string) => { for (const [b, v] of BIOME_VARIANT) if (b.startsWith('#') ? biomeHas(biome, b.slice(1)) : b === biome) return v; return 'pale'; };
+export function wolf(_biomeHas: (biome: string, tag: string) => boolean): MobDef {
   return {
     type: 'wolf', width: 0.6, height: 0.85, eye: 0.68, babyWidth: 0.3, babyHeight: 0.425, babyEye: 0.34375, maxHealth: 8, speed: 0.3, attackDamage: 4, shadow: 0.5, food: 'wolf_food',
     soundVolume: 0.4, maxCluster: 8,
     sounds: { ambient: 'entity.wolf.ambient', hurt: 'entity.wolf.hurt', death: 'entity.wolf.death', step: 'entity.wolf.step' },
+    stepSound: (m) => (m as Wolf).snd('step'),
     create: (w, d) => new Wolf(w, d),
     // Wolf.checkWolfSpawnRules
     spawnRule: (c: SpawnCheck) => c.tag(0, -1, 0, 'wolves_spawnable_on') && c.light(0, 0, 0) > 8,
-    // Wolf.finalizeSpawn: the pack shares the colours of its biome; every wolf its own voice
-    finalize: (m, biome, group) => { const v = group?.wolf ?? variantFor(biome); if (group) group.wolf = v; m.data.variant = v; m.data.sound = m.rnd.int(WOLF_SOUNDS.length); },
+    // Wolf.finalizeSpawn: the pack shares the colours the place gives the first of it (VariantUtils.selectVariantToSpawn); every
+    // wolf its own voice (WolfSoundVariants.pickRandomSoundVariant)
+    finalize: (m, biome, group) => {
+      const r = (n: number) => m.rnd.int(n), v = group?.wolf ?? pickVariant('wolf_variant', placeOf(m, biome), r);
+      if (v) { if (group) group.wolf = v; m.data.variant = v; }
+      m.data.sound = randomVariant('wolf_sound_variant', r) ?? 'classic';
+    },
     // Wolf.getBreedOffspring: the colours of either parent, the owner and a mixed collar of tame parents
     breed: (child, parent, partner) => {
-      child.data.variant = parent.rnd.int(2) === 0 ? parent.data.variant : partner.data.variant; child.data.sound = parent.rnd.int(WOLF_SOUNDS.length);
+      child.data.variant = parent.rnd.int(2) === 0 ? parent.data.variant : partner.data.variant; child.data.sound = randomVariant('wolf_sound_variant', (n) => parent.rnd.int(n)) ?? 'classic';
       if (parent.data.tame) { child.data.tame = true; child.health = 40; child.data.collar = parent.data.collar ?? 'red'; }
     },
     // Wolf.canMate: only tame wolves, and not one sitting down

@@ -1,4 +1,5 @@
 // The chat (ChatComponent): the messages at the lower left, the history of what was sent, and the commands behind "/".
+import { decorateChat } from './chattypes';
 import type { Game } from '../engine/game';
 import type { Gfx } from '../ui/gfx';
 import { FORMAT_COLORS } from '../ui/gfx';
@@ -148,7 +149,7 @@ export class Chat {
     if (!msg) return;
     this.addRecent(msg);
     if (msg.startsWith('/')) perform(playerSource(this.game), msg.slice(1));
-    else this.add(this.game.uiAssets.tr('chat.type.text', this.game.cmdEntities.player().display(), msg), false, 'player');
+    else this.add(decorateChat(this.game, 'chat', this.game.cmdEntities.player().display(), msg), false, 'player');
   }
   /** ChatComponent.draft: an unsent line kept for the next time the chat opens (Save Unsent Chats) */
   draft: string | null = null;

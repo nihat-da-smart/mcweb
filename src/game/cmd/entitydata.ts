@@ -256,6 +256,7 @@ const AXOLOTL = ['lucy', 'wild', 'gold', 'cyan', 'blue'], PARROT = ['red_blue', 
 const RABBIT: Record<string, number> = { brown: 0, white: 1, black: 2, white_splotched: 3, gold: 4, salt: 5, evil: 99 };
 const HORSE_COLORS = ['white', 'creamy', 'chestnut', 'brown', 'black', 'gray', 'dark_brown'], HORSE_MARKINGS = ['none', 'white', 'white_field', 'white_dots', 'black_dots'];
 const VARIANT_TYPES = new Set(['pig', 'cow', 'chicken', 'cat', 'frog', 'wolf', 'zombie_nautilus']);
+const SOUND_VARIANT_TYPES = new Set(['pig', 'cow', 'chicken', 'cat', 'wolf']);
 /** what each kind of mob adds (AgeableMob, Animal, TamableAnimal and the kinds themselves) */
 function kindData(g: Game, m: Mob, c: Compound) {
   const d = m.data, t = m.def.type, owner = () => intArray(uuidInts(PLAYER_UUID)!);
@@ -266,9 +267,11 @@ function kindData(g: Game, m: Mob, c: Compound) {
   // TamableAnimal
   if (t === 'wolf' || t === 'cat' || t === 'parrot') { if (d.tame) put(c, 'Owner', owner()); put(c, 'Sitting', byte(!!d.sitting)); }
   if (VARIANT_TYPES.has(t) && d.variant) put(c, 'variant', str(ns(d.variant)));
+  // (the sound variant of wolves, cats, pigs, cows and chickens: older saves kept a wolf's as a number)
+  if (SOUND_VARIANT_TYPES.has(t)) { const s = t === 'wolf' ? (m as unknown as { soundVariant: string }).soundVariant : t === 'cat' ? d.voice : d.sound; if (typeof s === 'string') put(c, 'sound_variant', str(ns(s))); }
   switch (t) {
     case 'sheep': put(c, 'Sheared', byte(!!d.sheared)); put(c, 'Color', dye(d.color, 'white')); break;
-    case 'wolf': put(c, 'CollarColor', dye(d.collar, 'red')); if (d.sound) put(c, 'sound_variant', str(ns(d.sound))); break;
+    case 'wolf': put(c, 'CollarColor', dye(d.collar, 'red')); break;
     case 'cat': put(c, 'CollarColor', dye(d.collar, 'red')); break;
     case 'chicken': put(c, 'IsChickenJockey', byte(!!d.jockey)); put(c, 'EggLayTime', int(d.egg ?? 6000)); break;
     case 'mooshroom': put(c, 'Type', str(d.variant ?? 'red')); break;
@@ -532,6 +535,7 @@ export function loadKind(m: Mob, tag: Compound) {
   if (isAnimal(t)) m.inLove = getInt(tag, 'InLove', 0);
   if (t === 'wolf' || t === 'cat' || t === 'parrot') { setFlag(d, 'tame', !!tag.v.get('Owner')); setFlag(d, 'sitting', getBool(tag, 'Sitting', false)); }
   const variant = getString(tag, 'variant'); if (VARIANT_TYPES.has(t) && variant) d.variant = short_(variant);
+  const sound = getString(tag, 'sound_variant'); if (SOUND_VARIANT_TYPES.has(t) && sound) { if (t === 'cat') d.voice = short_(sound); else d.sound = short_(sound); }
   switch (t) {
     case 'sheep': setFlag(d, 'sheared', getBool(tag, 'Sheared', false)); d.color = dyeOf(tag.v.get('Color'), 'white'); break;
     case 'wolf': case 'cat': d.collar = dyeOf(tag.v.get('CollarColor'), 'red'); break;

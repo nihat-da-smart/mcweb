@@ -1,5 +1,6 @@
 // TagCommand (the tags kept on entities), TeamCommand (teams, who is on them and their options) and TeamMsgCommand (a
 // message to the team of whoever sends it).
+import { decorateChat } from '../../chattypes';
 import { command, Tracker, formatList, formatGreenList, messageText, type Cmd } from '../engine';
 import { getEntities, type Selector } from '../selector';
 import type { Ent } from '../ents';
@@ -146,6 +147,6 @@ command('teammsg message', (c) => {
   const toPlayer = e.isPlayer || sb.teamOfHolder(c.g.playerName) === t;
   if (!toPlayer) return 0;
   const shown = withHover('teammsg', c.tr('chat.type.team.hover'), teamShown(t)), text = messageText(c, 'message');
-  c.g.chat(c.tr(e.isPlayer ? 'chat.type.team.sent' : 'chat.type.team.text', shown, c.src.display, text));
+  c.g.chat(decorateChat(c.g, e.isPlayer ? 'team_msg_command_outgoing' : 'team_msg_command_incoming', c.src.display, text, shown));
   return 1;
 });

@@ -113,7 +113,15 @@ const REGISTRY_FIELDS: Record<string, [string, (j: any, n: string) => unknown]> 
   trade_set: ['tradeSets', (j) => j],
   trial_spawner: ['trialSpawners', (j) => j],
   sulfur_cube_archetype: ['sulfurCubeArchetypes', (j) => j],
+  damage_type: ['damageTypes', (j) => j],
+  chat_type: ['chatTypes', (j) => j],
+  ...Object.fromEntries(['wolf_variant', 'wolf_sound_variant', 'cat_variant', 'cat_sound_variant', 'pig_variant', 'pig_sound_variant', 'cow_variant', 'cow_sound_variant', 'chicken_variant', 'chicken_sound_variant', 'frog_variant', 'zombie_nautilus_variant'].map((r) => [r, ['variants.' + r, (j: any) => j] as [string, (j: any, n: string) => unknown]])),
 };
+/** the object a field of the game's data names (`variants.wolf_variant`: one inside another), made when it is not there */
+function slot(data: Record<string, any>, field: string): Record<string, unknown> {
+  const i = field.indexOf('.'); if (i < 0) return (data[field] ??= {});
+  const outer = (data[field.slice(0, i)] ??= {}); return (outer[field.slice(i + 1)] ??= {});
+}
 const TAG_FIELDS: Record<string, string> = { dialog: 'dialogTags', enchantment: 'enchantmentTags', painting_variant: 'paintingTags', banner_pattern: 'bannerPatternTags', instrument: 'instrumentTags', villager_trade: 'tradeTags', damage_type: 'damageTags' };
 /** the game's own entries of those registries and their tags (taken the first time a world's packs are laid over them) */
 let baseRegistries: Record<string, Record<string, unknown>> | null = null;
@@ -124,20 +132,19 @@ let baseRegistries: Record<string, Record<string, unknown>> | null = null;
 export function applyWorldRegistries(g: Game, d: PackData) {
   const data = g.survival.gameData as unknown as Record<string, Record<string, unknown> | undefined>;
   const fields = [...Object.values(REGISTRY_FIELDS).map((f) => f[0]), ...Object.values(TAG_FIELDS)];
-  if (!baseRegistries) { baseRegistries = {}; for (const f of fields) baseRegistries[f] = { ...(data[f] ?? {}) }; }
+  if (!baseRegistries) { baseRegistries = {}; for (const f of fields) baseRegistries[f] = { ...slot(data, f) }; }
   const entries: Record<string, Record<string, unknown>> = {};
   for (const [folder, [field, form]] of Object.entries(REGISTRY_FIELDS)) {
     const over = new Map<string, unknown>();
     for (const [k, j] of d.registries.get(folder) ?? []) { try { over.set(k, form(j, k.includes(':') ? k.slice(k.indexOf(':') + 1) : k)); } catch (e) { d.errors.push(`Couldn't read ${folder} ${k}: ${e}`); } }
     const next = merged(baseRegistries[field], over); entries[folder] = next;
-    replaceAll((data[field] ??= {}), next);
+    replaceAll(slot(data, field), next);
   }
   for (const [folder, field] of Object.entries(TAG_FIELDS)) {
     const files = d.registryTags.get(folder), own = baseRegistries[field] as Record<string, string[]>;
     const ownFull = Object.fromEntries(Object.entries(own).map(([k, v]) => [k, v.map((x) => (x.includes(':') ? x : 'minecraft:' + x))]));
-    // (damage types are not kept by the port: any the tags name are taken as there)
-    const exists = (id: string) => (entries[folder] ? short(id) in entries[folder] : true);
-    replaceAll((data[field] ??= {}), files?.size ? buildTags(folder as TagRegistry, ownFull, files, exists, (k) => k, short, d.errors) : own);
+    const exists = (id: string) => (entries[folder] ? short(id) in entries[folder] || id in entries[folder] : true);
+    replaceAll(slot(data, field), files?.size ? buildTags(folder as TagRegistry, ownFull, files, exists, (k) => k, short, d.errors) : own);
   }
 }
 /** the game's own data again, without any pack's (a world is left for another: its packs go with it) */
@@ -156,5 +163,5 @@ export function resetPackData(g: Game) {
   if (!same) { replaceAll(data.recipes, base.recipes); sv.recipesChanged(); }
   if (advLaid) { g.advancements.resetTree(); advLaid = false; }
   const gd = g.survival.gameData as unknown as Record<string, Record<string, unknown> | undefined>;
-  if (baseRegistries) for (const [f, own] of Object.entries(baseRegistries)) if (gd[f]) replaceAll(gd[f]!, own);
+  if (baseRegistries) for (const [f, own] of Object.entries(baseRegistries)) replaceAll(slot(gd, f), own);
 }

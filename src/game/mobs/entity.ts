@@ -22,6 +22,8 @@ import { fallOn, fallDamage, landingDust, powderSnowSound } from '../falls';
 
 const f = Math.fround, DEG = f(Math.PI / 180);
 /** LivingEntity.computeModifiedFriction: a friction scaled towards none (0) or towards stopping dead (above 1) */
+/** the kinds of TamableAnimal (a horse's taming is another thing) */
+const TAMABLE = new Set(['wolf', 'cat', 'parrot', 'nautilus', 'zombie_nautilus']);
 export const modifiedFriction = (friction: number, modifier: number) => Math.min(Math.max(f(1 - f(f(1 - friction) * f(modifier))), 0), 1);
 /** what is known of a blow for its knockback: who struck it, how hard, and whether it is the extra knockback of the weapon */
 export interface KnockCtx { by?: Target | null; damage?: number; effect?: boolean }
@@ -246,7 +248,9 @@ export interface MobWorld extends PathLevel {
   /** a block tag holds the block of a state; a chest at a spot is open (ChestBlockEntity.getOpenCount) */
   blockTag(state: number, tag: string): boolean; chestOpen?(x: number, y: number, z: number): boolean;
   /** a structure of a structure tag stands at a spot; the moon's brightness tonight (1 at full moon); DyeColor.getMixedColor */
-  inStructure?(x: number, y: number, z: number, tag: string): boolean; moonBrightness?(): number; mixDyes?(a: string, b: string): string;
+  inStructure?(x: number, y: number, z: number, tag: string, byId?: boolean): boolean;
+  /** TamableAnimal.die: a tame one's death message goes to its owner (the game rule show_death_messages) */
+  petDied?(m: Mob, type: string, killer: Target | null): void; moonBrightness?(): number; mixDyes?(a: string, b: string): string;
   /** Level.isBrightOutside: daytime without a thunderstorm */
   brightOutside(): boolean;
   /**
@@ -1233,6 +1237,8 @@ export class Mob implements PathMob, Target {
   protected die() {
     const w = this.world;
     this.useTicks = -1;
+    // (TamableAnimal: wolves, cats, parrots and nautiluses)
+    if (this.data.tame && TAMABLE.has(this.def.type)) w.petDied?.(this, this.lastDamageType ?? 'generic', this.killer);
     this.awardKill();
     // LivingEntity.die: GameEvent.ENTITY_DIE before the loot (the sculk catalyst near takes the experience)
     w.gameEvent?.('entity_die', this.x, this.y, this.z, this);

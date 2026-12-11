@@ -21,25 +21,16 @@ import { fallOn, fallDamage, landingDust, powderSnowSound, gaussian, splashEffec
 import type { GSource } from './vibrations';
 import { StatsCounter } from './stats';
 import { Bundles } from './bundles';
-import { ARMOR_SLOTS, BYPASSES_ARMOR, BYPASSES_INVULNERABILITY, BYPASSES_SHIELD, DIFFICULTY_ALWAYS, IS_FIRE, IS_PROJECTILE, NO_KNOCKBACK, afterArmor, bowPower } from './combat';
+import { ARMOR_SLOTS, BYPASSES_ARMOR, BYPASSES_INVULNERABILITY, BYPASSES_SHIELD, IS_FIRE, IS_PROJECTILE, NO_KNOCKBACK, afterArmor, bowPower } from './combat';
 
 export type GameMode = 'survival' | 'creative' | 'adventure' | 'spectator';
 export const GAME_MODES: GameMode[] = ['survival', 'creative', 'adventure', 'spectator'];
-/** DamageType: message id, sound and the exhaustion it causes */
-const DAMAGE: Record<string, { sound: string; exhaustion: number; bypassInvulnerable?: boolean }> = {
-  fall: { sound: 'entity.player.hurt', exhaustion: 0 }, drown: { sound: 'entity.player.hurt_drown', exhaustion: 0 }, lava: { sound: 'entity.player.hurt_on_fire', exhaustion: 0.1 },
-  in_fire: { sound: 'entity.player.hurt_on_fire', exhaustion: 0.1 }, on_fire: { sound: 'entity.player.hurt_on_fire', exhaustion: 0 }, hot_floor: { sound: 'entity.player.hurt_on_fire', exhaustion: 0.1 },
-  cactus: { sound: 'entity.player.hurt', exhaustion: 0.1 }, sweet_berry_bush: { sound: 'entity.player.hurt_sweet_berry_bush', exhaustion: 0.1 }, starve: { sound: 'entity.player.hurt', exhaustion: 0 },
-  mob: { sound: 'entity.player.hurt', exhaustion: 0.1 }, mob_attack_no_aggro: { sound: 'entity.player.hurt', exhaustion: 0.1 }, explosion: { sound: 'entity.player.hurt', exhaustion: 0.1 }, player_explosion: { sound: 'entity.player.hurt', exhaustion: 0.1 },
-  arrow: { sound: 'entity.player.hurt', exhaustion: 0.1 }, spit: { sound: 'entity.player.hurt', exhaustion: 0.1 }, trident: { sound: 'entity.player.hurt', exhaustion: 0.1 }, mace_smash: { sound: 'entity.player.hurt', exhaustion: 0.1 }, wind_charge: { sound: 'entity.player.hurt', exhaustion: 0.1 }, wither_skull: { sound: 'entity.player.hurt', exhaustion: 0.1 },
-  in_wall: { sound: 'entity.player.hurt', exhaustion: 0 }, out_of_world: { sound: 'entity.player.hurt', exhaustion: 0 }, generic: { sound: 'entity.player.hurt', exhaustion: 0 },
-  falling_anvil: { sound: 'entity.player.hurt', exhaustion: 0.1 }, falling_block: { sound: 'entity.player.hurt', exhaustion: 0.1 },
-  falling_stalactite: { sound: 'entity.player.hurt', exhaustion: 0.1 }, stalagmite: { sound: 'entity.player.hurt', exhaustion: 0 },
-  thrown: { sound: 'entity.player.hurt', exhaustion: 0.1 }, ender_pearl: { sound: 'entity.player.hurt', exhaustion: 0 },
-  fireball: { sound: 'entity.player.hurt_on_fire', exhaustion: 0.1 }, fireworks: { sound: 'entity.player.hurt', exhaustion: 0.1 },
-  freeze: { sound: 'entity.player.hurt_freeze', exhaustion: 0 },
-  cramming: { sound: 'entity.player.hurt', exhaustion: 0 },
-};
+/** the port's names for kinds of damage that the damage type registry knows by another id */
+const DAMAGE_IDS: Record<string, string> = { mob: 'mob_attack' };
+/** DamageEffects: the sound a player makes when a kind of damage hurts them */
+const EFFECT_SOUNDS: Record<string, string> = { hurt: 'entity.player.hurt', thorns: 'enchant.thorns.hit', drowning: 'entity.player.hurt_drown', burning: 'entity.player.hurt_on_fire', poking: 'entity.player.hurt_sweet_berry_bush', freezing: 'entity.player.hurt_freeze' };
+/** an entry of the damage type registry (DamageType: its message, exhaustion, scaling, effects and kind of death message) */
+export interface DamageTypeInfo { message_id?: string; exhaustion?: number; scaling?: string; effects?: string; death_message_type?: string }
 /** the inventory slot of every equipment slot */
 const EQUIPMENT: Record<string, number> = { feet: 36, legs: 37, chest: 38, head: 39, offhand: 40 };
 /** ItemUseAnimation of the item in use */
@@ -49,12 +40,20 @@ const XBOW_SOUNDS: { start?: string; mid?: string; end?: string } = { start: 'it
 const noNs = (id: string) => id.replace(/^minecraft:/, '');
 /** AbstractHorse: what counts as riding a horse (horse_one_cm) */
 const HORSES = new Set(['horse', 'donkey', 'mule', 'llama', 'trader_llama', 'skeleton_horse', 'zombie_horse', 'camel', 'camel_husk']);
-/** death.attack.<type> messages need the language file; these are the English ones for the sources that exist so far */
-const DEATH: Record<string, string> = {
-  falling_anvil: 'death.attack.anvil', falling_block: 'death.attack.fallingBlock', falling_stalactite: 'death.attack.fallingStalactite', stalagmite: 'death.attack.stalagmite', thrown: 'death.attack.thrown', ender_pearl: 'death.attack.fall',
-  fall: 'death.attack.fall', drown: 'death.attack.drown', lava: 'death.attack.lava', in_fire: 'death.attack.inFire', on_fire: 'death.attack.onFire', hot_floor: 'death.attack.hotFloor', sulfur_cube_hot: 'death.attack.sulfurCubeHot',
-  cramming: 'death.attack.cramming', freeze: 'death.attack.freeze', mob: 'death.attack.mob', mob_attack_no_aggro: 'death.attack.mob', fireball: 'death.attack.fireball', fireworks: 'death.attack.fireworks', explosion: 'death.attack.explosion', player_explosion: 'death.attack.explosion.player', arrow: 'death.attack.arrow', trident: 'death.attack.trident', mace_smash: 'death.attack.mace_smash', wind_charge: 'death.attack.mob', wither_skull: 'death.attack.witherSkull', wither: 'death.attack.wither', magic: 'death.attack.magic', indirect_magic: 'death.attack.indirectMagic', lightning_bolt: 'death.attack.lightningBolt', fly_into_wall: 'death.attack.flyIntoWall', mob_projectile: 'death.attack.mob', spit: 'death.attack.mob', cactus: 'death.attack.cactus', sweet_berry_bush: 'death.attack.sweetBerryBush', starve: 'death.attack.starve', in_wall: 'death.attack.inWall', outside_border: 'death.attack.outsideBorder', out_of_world: 'death.attack.outOfWorld', generic: 'death.attack.generic', generic_kill: 'death.attack.genericKill',
-};
+/**
+ * DamageSource.getLocalizedDeathMessage: "death.attack." and the damage type's message id, with the one behind it (killer:
+ * the one whose damage it was) or else the one with the credit for the kill (the ".player" form); the bad respawn point's
+ * message with its link. (A blow or arrow of a mob no longer known is the generic message.)
+ */
+export function deathMessageOf(g: { uiAssets: { tr(k: string, ...a: (string | number)[]): string } }, d: DamageTypeInfo, type: string, me: string, killer: string, credit: string): string {
+  const tr = (k: string, ...a: string[]) => g.uiAssets.tr(k, ...a), key = 'death.attack.' + (d.message_id ?? 'generic');
+  if (d.death_message_type === 'intentional_game_design') return tr('death.attack.badRespawnPoint.message', me, '[' + tr('death.attack.badRespawnPoint.link') + ']');
+  if ((type === 'mob' || type === 'mob_attack_no_aggro' || type === 'arrow') && !killer) return tr('death.attack.generic', me);
+  // (a hot sulfur cube is behind its heat: the ".player" form of the message names it)
+  if (type === 'sulfur_cube_hot' && killer) return tr(key + '.player', me, killer);
+  if (killer) return tr(key, me, killer);
+  return credit ? tr(key + '.player', me, credit) : tr(key, me);
+}
 
 let selfRef: Survival | null = null;
 const self = () => selfRef!;
@@ -622,8 +621,13 @@ export class Survival {
    */
   /** LivingEntity.lastHurtByMob and lastHurtMob with the game time they were set (for tame animals) */
   lastHurtBy: unknown = null; lastHurtByStamp = 0; lastHurtMob: unknown = null; lastHurtMobStamp = 0;
-  hurt(type: keyof typeof DAMAGE | string, amount: number, src: HurtSource | null = null): boolean {
-    const d = DAMAGE[type] ?? DAMAGE.generic, g = this.game, rules = g.rules, p = g.player;
+  /** a kind of damage's entry of the damage type registry (the game's, or a data pack's), generic's for one it does not have */
+  damageType(type: string): DamageTypeInfo {
+    const all = (this.gameData as { damageTypes?: Record<string, DamageTypeInfo> }).damageTypes ?? {}, id = DAMAGE_IDS[type] ?? type;
+    return all[id] ?? all[id.replace(/^minecraft:/, '')] ?? all.generic ?? { message_id: 'generic', exhaustion: 0, scaling: 'when_caused_by_living_non_player', effects: 'hurt' };
+  }
+  hurt(type: string, amount: number, src: HurtSource | null = null): boolean {
+    const d = this.damageType(type), g = this.game, rules = g.rules, p = g.player;
     // Player.isInvulnerableTo: the game rules that switch off drowning, falling, fire and freezing damage (by the damage tags)
     const is = (tag: string) => this.ench.damageIs(type, tag);
     if ((!rules.drowningDamage && is('is_drowning')) || (!rules.fallDamage && is('is_fall')) || (!rules.fireDamage && (IS_FIRE.has(type) || is('is_fire'))) || (!rules.freezeDamage && is('is_freezing'))) return false;
@@ -635,9 +639,10 @@ export class Survival {
     const immune = this.invulnerable && !BYPASSES_INVULNERABILITY.has(type);
     // Player.hurtServer: anything that may hurt sends the parrots off the shoulders (not in creative, not once dying)
     if (!immune && !this.dead && this.health > 0) g.mobs?.releaseShoulders?.();
-    // DamageSource.scalesWithDifficulty: a blow from a mob (and any explosion) is worth nothing on Peaceful, about half on
-    // Easy and half as much again on Hard
-    if (!immune && (DIFFICULTY_ALWAYS.has(type) || (src?.by && !src.by.isPlayer))) {
+    // DamageSource.scalesWithDifficulty (the damage type's scaling: always, never, or when a living thing that is no player is
+    // behind it): worth nothing on Peaceful, about half on Easy and half as much again on Hard
+    const scales = d.scaling === 'always' ? true : d.scaling === 'never' ? false : !!src?.by && !src.by.isPlayer;
+    if (!immune && scales) {
       const diff = g.difficulty;
       if (diff === 0) amount = 0; else if (diff === 1) amount = Math.min(amount / 2 + 1, amount); else if (diff === 3) amount = (amount * 3) / 2;
     }
@@ -654,9 +659,9 @@ export class Survival {
     let full = true;
     if (this.invulnerableTime > 10) {
       if (amount <= this.lastHurt) return false;
-      this.actuallyHurt(type, amount - this.lastHurt, d.exhaustion); this.lastHurt = amount; full = false;
+      this.actuallyHurt(type, amount - this.lastHurt, d.exhaustion ?? 0); this.lastHurt = amount; full = false;
     } else {
-      this.lastHurt = amount; this.invulnerableTime = 20; this.actuallyHurt(type, amount, d.exhaustion);
+      this.lastHurt = amount; this.invulnerableTime = 20; this.actuallyHurt(type, amount, d.exhaustion ?? 0);
       // a blow that an item stopped is no damage event: the view does not flinch
       if (!blocked) { this.hurtDuration = 10; this.hurtTime = 10; }
     }
@@ -676,7 +681,7 @@ export class Survival {
     if (src?.by && !src.by.isPlayer && !blocked) this.postAttackOnMe(type, src.by as Mob);
     // LivingEntity.hurtServer: a totem of undying in a hand stops the death
     if (this.health <= 0 && !this.checkTotemDeathProtection(type)) this.die(type, src);
-    else if (full && !blocked) g.sounds.play(d.sound, 1, (Math.random() - Math.random()) * 0.2 + 1.0, [p.x, p.y, p.z]);
+    else if (full && !blocked) g.sounds.play(EFFECT_SOUNDS[d.effects ?? 'hurt'] ?? EFFECT_SOUNDS.hurt, 1, (Math.random() - Math.random()) * 0.2 + 1.0, [p.x, p.y, p.z]);
     // LivingEntity.hurtServer: ENTITY_HURT_PLAYER, with the damage as it came and as it was after the shield
     g.advancements.entityHurtPlayer(g.advancements.dmgOf(type, src), original, amount, blocked);
     if (blockedAmount > 0 && blockedAmount < 3.4028235e37) this.stats.custom('damage_blocked_by_shield', Math.round(Math.fround(blockedAmount * 10)));
@@ -785,8 +790,8 @@ export class Survival {
     // (each by its display name: with the prefix, suffix and colour of its team)
     const me = g.cmdEntities.player().display();
     const by = src?.by, killer = by ? (by.isPlayer ? me : g.cmdEntities.mob(by as Mob).display()) : '';
-    // (a hot sulfur cube is behind its heat: the ".player" form of the message names it)
-    this.deathMessage = (type === 'mob' || type === 'mob_attack_no_aggro' || type === 'arrow') && !killer ? g.uiAssets.tr('death.attack.generic', me) : g.uiAssets.tr((DEATH[type] ?? DEATH.generic) + (type === 'sulfur_cube_hot' && killer ? '.player' : ''), me, killer);
+    const creditName = credit ? g.cmdEntities.mob(credit).display() : '';
+    this.deathMessage = deathMessageOf(g, this.damageType(type), type, me, killer, creditName);
     // ServerPlayer.die: the death message goes to the chat (the game rule show_death_messages; without it the death screen
     // has no message either), unless the player's team hides it from its own team or from everyone
     const vis = g.scoreboard.teamOfHolder(g.playerName)?.deathMessageVisibility ?? 'always';

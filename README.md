@@ -885,8 +885,12 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   runs as the player), its tags of items, blocks, entity types and functions (laid over the game's own, so what refers to
   a tag sees the change; a tag that names what is not there is left out), the registries of the world, read when it opens
   as the game reads them (dialogs, enchantments with their effects, jukebox songs, armour trims, paintings, banner
-  patterns, goat horn instruments, villager trades and trade sets, trial spawners, sulfur cube archetypes, and their tags
-  and those of damage types), and its functions: functions (lines read once,
+  patterns, goat horn instruments, villager trades and trade sets, trial spawners, sulfur cube archetypes, damage types
+  (their death message, exhaustion, difficulty scaling and hurt sound; `/damage` takes a pack's), chat types (how chat,
+  `/say`, `/me`, `/msg` and `/teammsg` put their messages), the mob variants of wolves, cats, pigs, cows, chickens,
+  frogs and zombie nautiluses with their sound variants (a spawning mob takes the variant whose spawn conditions of the
+  highest priority hold, by biome, moon brightness or structure; a pack's variant shows the picture its asset id names,
+  from a resource pack when the game has none), and their tags), and its functions: functions (lines read once,
   `#` comments, lines joined by a backslash, macros with `$` and `$(name)` filled in from
   `/function ... {...}` or `with` a block, entity or storage), `/function` (with "Function x returned n"), `/return`
   (`value`, `fail`, `run`), `execute if|unless function`, `/schedule`, `/reload` and `/datapack` (`list`, `enable` with
@@ -1142,8 +1146,8 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 
 ## Not there yet
 
-- the rest of what a data pack can change: world generation, dimensions, damage types, mob variants and chat types;
-  block tags reach the world generator only as the game ships them
+- the rest of what a data pack can change: world generation and dimensions; block tags reach the world generator only as
+  the game ships them
 - what a resource pack does with shaders, the equipment (armour) definitions, TrueType fonts and fonts other than the
   default one (text components' `font`)
 - multiplayer

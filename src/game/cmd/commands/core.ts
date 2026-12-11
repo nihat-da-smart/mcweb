@@ -1,5 +1,6 @@
 // The commands of talk, information and the world's settings: /help, /me, /say, /msg, /list, /seed, /difficulty,
 // /gamemode, /defaultgamemode, /gamerule, /weather and /time, as the game's command classes run them.
+import { decorateChat } from '../../chattypes';
 import { command, loadedTree, parseSource, messageText, javaFloat, Tracker, type Cmd } from '../engine';
 import { CmdError } from '../source';
 import { getPlayers, type Selector } from '../selector';
@@ -23,14 +24,14 @@ command('help command', (c) => {
 });
 
 // ---------------- EmoteCommands, SayCommand: a chat message from the source (the player's name, or @ for a command block)
-command('me action', (c) => { c.g.chatHud.add(c.tr('chat.type.emote', c.src.display, messageText(c, 'action')), false, 'player'); return 1; });
-command('say message', (c) => { c.g.chatHud.add(c.tr('chat.type.announcement', c.src.display, messageText(c, 'message')), false, 'player'); return 1; });
+command('me action', (c) => { c.g.chatHud.add(decorateChat(c.g, 'emote_command', c.src.display, messageText(c, 'action')), false, 'player'); return 1; });
+command('say message', (c) => { c.g.chatHud.add(decorateChat(c.g, 'say_command', c.src.display, messageText(c, 'message')), false, 'player'); return 1; });
 // MsgCommand: "You whisper to ..." for the sender, "... whispers to you" for each target (grey, in italics)
 command('msg targets message', (c) => {
   const players = getPlayers(c.get<Selector>('targets'), c.src), text = messageText(c, 'message');
   for (const p of players) {
-    c.src.sendSystem('§7§o' + c.tr('commands.message.display.outgoing', p.display(), text));
-    if (p.isPlayer) c.g.chatHud.add('§7§o' + c.tr('commands.message.display.incoming', c.src.display, text), false, 'player');
+    c.src.sendSystem(decorateChat(c.g, 'msg_command_outgoing', c.src.display, text, p.display()));
+    if (p.isPlayer) c.g.chatHud.add(decorateChat(c.g, 'msg_command_incoming', c.src.display, text, p.display()), false, 'player');
   }
   return players.length;
 });

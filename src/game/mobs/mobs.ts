@@ -38,7 +38,9 @@ import type { GSource } from '../vibrations';
 import { MOON_PHASES } from '../../engine/env';
 // DimensionType.MOON_BRIGHTNESS_PER_PHASE
 const MOON_BRIGHTNESS = [1, 0.75, 0.5, 0.25, 0, 0.25, 0.5, 0.75];
-import { species, SHEEP_COLORS, SOUND_VARIANTS } from './species';
+import { species, SHEEP_COLORS } from './species';
+import { pickVariant, randomVariant, placeOf, useBiomeTags } from './variants';
+import { deathMessageOf } from '../survival';
 import { Piglin } from './piglin';
 import { EnderDragon, partBox, type DragonPart } from './dragon';
 import { Shulker } from './shulker';
@@ -198,8 +200,14 @@ export class Mobs {
       })(),
       // no structures yet (swamp huts would make black cats)
       // StructureManager.getStructureWithPieceAt for a structure tag
-      inStructure: (x, y, z, tag) => (g.worldgen.structureTags?.['minecraft:' + tag] ?? []).some((id: string) => g.world.structureAt(Math.floor(x), Math.floor(y), Math.floor(z), id, true)),
+      inStructure: (x, y, z, tag, byId) => (byId ? [tag.includes(':') ? tag : 'minecraft:' + tag] : (g.worldgen.structureTags?.[tag.includes(':') ? tag : 'minecraft:' + tag] ?? [])).some((id: string) => g.world.structureAt(Math.floor(x), Math.floor(y), Math.floor(z), id, true)),
       moonBrightness: () => MOON_BRIGHTNESS[Math.max(0, MOON_PHASES.indexOf(g.env.get('visual/moon_phase', 1)))],
+      // TamableAnimal.die: the pet's death message to its owner (the one player)
+      petDied: (m, type, killer) => {
+        if (!g.rules.showDeathMessages) return;
+        const name = g.cmdEntities.mob(m).display(), by = killer ? ((killer as { isPlayer?: boolean }).isPlayer ? g.cmdEntities.player().display() : g.cmdEntities.mob(killer as Mob).display()) : '';
+        g.chat(deathMessageOf(g, sv().damageType(type), type, name, by, ''));
+      },
       // DyeColor.getMixedColor: the dye the two dyes craft into, else one of them
       mixDyes: (a, c) => { const r = sv().recipes.craft([{ id: a + '_dye', count: 1 }, { id: c + '_dye', count: 1 }], 2, 1)?.result.id; return r?.endsWith('_dye') ? r.slice(0, -4) : Math.random() < 0.5 ? a : c; },
       explode: (source, x, y, z, radius) => this.explode({ x, y, z, radius, kind: 'mob', source, owner: source }),
@@ -354,8 +362,10 @@ export class Mobs {
     };
     const holdable = new Set<string>((tags['minecraft:enderman_holdable'] ?? []).map((n: string) => n.replace('minecraft:', '')));
     const slimeBiomes = new Set<string>((g.worldgen.biomeTags?.['minecraft:allows_surface_slime_spawns'] ?? []).map((n: string) => n.replace('minecraft:', '')));
+    const biomeHas = (biome: string, tag: string) => (g.worldgen.biomeTags[tag.includes(':') ? tag : 'minecraft:' + tag] ?? []).includes(biome.includes(':') ? biome : 'minecraft:' + biome);
+    useBiomeTags(biomeHas);
     this.defs = species({
-      biomeHas: (biome, tag) => (g.worldgen.biomeTags['minecraft:' + tag] ?? []).includes('minecraft:' + biome),
+      biomeHas,
       silverfish: {
         // InfestedBlock: breaking one lets its silverfish out (mob griefing off: it just turns back into its host)
         open: (x, y, z) => {
@@ -944,17 +954,18 @@ export class Mobs {
       if (m instanceof Raider) m.finalizeRaider(reason);
     }
     if (type !== 'pig' && type !== 'cow' && type !== 'chicken' && type !== 'sheep') { this.list.push(m); return m; }
-    const climate = this.climate(Math.floor(x), Math.floor(y), Math.floor(z));
     if (type === 'sheep') {
+      const climate = this.climate(Math.floor(x), Math.floor(y), Math.floor(z));
       // SheepColorSpawnRules: the common colour of the climate, one in 500 of those is pink
       const list = SHEEP_COLORS[climate]; let r = Math.floor(Math.random() * 100), color = list[list.length - 1][0];
       for (const [c, wgt] of list) { r -= wgt; if (r < 0) { color = c; break; } }
       if (color === list[list.length - 1][0] && Math.floor(Math.random() * 500) === 0) color = 'pink';
       m.data.color = color;
-    } else {
-      m.data.variant = climate;
-      // Pig, Cow and Chicken.finalizeSpawn: a voice of their kind at random (the young of a pair keep the classic one)
-      const voices = Object.keys(SOUND_VARIANTS[type]); m.data.sound = voices[Math.floor(Math.random() * voices.length)];
+    } else if (finalize) {
+      // Pig, Cow and Chicken.finalizeSpawn: the variant of the place (VariantUtils.selectVariantToSpawn) and a voice of their kind at random
+      const r = (n: number) => Math.floor(Math.random() * n);
+      m.data.variant = pickVariant(type + '_variant', placeOf(m, this.biomeAt(Math.floor(x), Math.floor(y), Math.floor(z))), r) ?? m.data.variant ?? 'temperate';
+      m.data.sound = randomVariant(type + '_sound_variant', r) ?? 'classic';
     }
     this.list.push(m);
     return m;

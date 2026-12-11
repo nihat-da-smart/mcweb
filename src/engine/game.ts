@@ -78,6 +78,7 @@ import { ItemData } from '../shared/itemdata';
 import { Tints } from '../shared/tint';
 import { ResourcePacks, ResourceOverrides, useOverrides, res, overrides, setResourceFormat, type AtlasInfo } from './resourcepacks';
 import { packModels } from './packmodels';
+import { useVariants } from '../game/mobs/variants';
 import { clearBannerImages } from '../ui/bannerimg';
 import { viewRot } from './gl';
 import { rotX, rotY, rotZ, mul, translate, scale, rotAxis, Mat } from './gl';
@@ -760,6 +761,8 @@ export class Game {
     // (the game's feature packs, the experiments of new worlds)
     await loadFeaturePacks();
     this.survival = new Survival(this, (await step(fetch('gamedata.json').then((r) => (r.ok ? r.json() : null)).catch(() => null))) ?? { itemTags: {}, loot: {}, predicates: {}, recipes: {} });
+    // (the mob variant registries, the world's data packs' laid over the game's)
+    useVariants(() => ((this.survival.gameData as { variants?: Record<string, Record<string, any>> }).variants ??= {}));
     this.entityModels = new ModelSet((await step(fetch('models.json').then((r) => (r.ok ? r.json() : null)).catch(() => null))) ?? {});
     setAnimations(await step(fetch('animations.json').then((r) => (r.ok ? r.json() : null)).catch(() => null)));
     this.particleDefs = (await step(fetch('particles.json').then((r) => (r.ok ? r.json() : null)).catch(() => null))) ?? {};

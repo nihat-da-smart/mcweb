@@ -1,5 +1,5 @@
 // WebGL2 renderer: terrain (solid/cutout + translucent), sky (disc, sunrise, sun, moon, stars), fog, block outline.
-import { res } from './resourcepacks';
+import { res, entityUrl } from './resourcepacks';
 import { PostEffects } from './postchain';
 import { aabbVisible, frustumPlanes, mul, perspective, program, rotX, rotY, rotZ, scale, translate, uniforms, viewRot, Mat, ident } from './gl';
 import { EntityBatch, CULL, DECAL, SHADOW, SWIRL, PARTICLE, END_PORTAL, END_GATEWAY, RAYS, SEE_THROUGH, NAME, GLINT, WATER_MASK, OV_HURT, OV_WHITE } from './geom';
@@ -267,7 +267,7 @@ export class Renderer implements MeshSink {
       gl.bindTexture(gl.TEXTURE_2D, this.atlas.tex);
       this.entityTex.set(name, tex);
     };
-    img.src = res('entity/' + name + '.png');
+    img.src = entityUrl(name);
     return null;
   }
   /** the entity and repeating textures let go, to be loaded again (the resource packs changed) */

@@ -1,5 +1,5 @@
 // Item icons rendered from the real item/block models with the GUI display transform and GUI lighting.
-import { res } from '../engine/resourcepacks';
+import { res, entityUrl } from '../engine/resourcepacks';
 import type { AssetsJson, DisplayTransform, StateModels } from '../shared/models';
 import { program } from '../engine/gl';
 import { stackTint, tintSig, patterned, type TintStack } from '../game/itemtint';
@@ -85,7 +85,7 @@ export class Icons {
         for (const id of this.waiting.get(name) ?? []) this.dirty.add(id);
         this.waiting.delete(name);
       };
-      img.src = res('entity/' + name + '.png');
+      img.src = entityUrl(name);
     }
     return null;
   }

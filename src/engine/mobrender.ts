@@ -2,6 +2,7 @@
 // ChickenModel, SheepModel with its wool layers) and of the monsters (ZombieModel, CreeperModel, SpiderModel with its eyes),
 // drawn into the same per texture batches as the block entities.
 import { potionColor, potionEffects } from '../game/effects';
+import { variant, assetTexture } from '../game/mobs/variants';
 import { TROPICAL_PATTERNS } from '../game/mobs/aquatic';
 import { wolfArmorCracks } from '../game/mobs/wolf';
 import type { Mob } from '../game/mobs/entity';
@@ -101,6 +102,8 @@ export class MobRenderer {
   constructor(private models: ModelSet) {}
   private layer(m: Mob): [string, string] {
     const t = m.def.type, v = m.data.variant ?? 'temperate', baby = m.baby;
+    // (an entry of a variant registry: the mob's, else the default one)
+    const byVariant = (reg: string, def: string) => variant(reg, m.data.variant) ?? variant(reg, def);
     if (t === 'skeleton') return ['skeleton#main', 'skeleton/skeleton'];
     if (t === 'sheep') return baby ? ['sheep_baby#main', 'sheep/sheep_baby'] : ['sheep#main', 'sheep/sheep'];
     if (t === 'zombie') return baby ? ['zombie_baby#main', 'zombie/zombie_baby'] : ['zombie#main', 'zombie/zombie'];
@@ -127,7 +130,7 @@ export class MobRenderer {
     if (t === 'copper_golem') return ['copper_golem#main', 'copper_golem/copper_golem' + GOLEM_STAGE[(m as unknown as { weather: number }).weather ?? 0]];
     if (t === 'nautilus') return baby ? ['nautilus_baby#main', 'nautilus/nautilus_baby'] : ['nautilus#main', 'nautilus/nautilus'];
     // ZombieNautilusRenderer: the model and texture of its variant (corals in warm oceans)
-    if (t === 'zombie_nautilus') return m.data.variant === 'warm' ? ['zombie_nautilus_coral#main', 'nautilus/zombie_nautilus_coral'] : ['zombie_nautilus#main', 'nautilus/zombie_nautilus'];
+    if (t === 'zombie_nautilus') { const e = byVariant('zombie_nautilus_variant', 'temperate'); return [e?.model === 'warm' ? 'zombie_nautilus_coral#main' : 'zombie_nautilus#main', assetTexture(e?.asset_id) ?? 'nautilus/zombie_nautilus']; }
     if (t === 'blaze') return ['blaze#main', 'blaze/blaze'];
     if (t === 'wither_skeleton') return ['wither_skeleton#main', 'skeleton/wither_skeleton'];
     if (t === 'piglin') return baby ? ['piglin_baby#main', 'piglin/piglin_baby'] : ['piglin#main', 'piglin/piglin'];
@@ -159,7 +162,8 @@ export class MobRenderer {
     if (t === 'wither') { const inv = Math.floor((m.data.invul as number | undefined) ?? 0); return ['wither#main', inv > 0 && (inv > 80 || Math.floor(inv / 5) % 2 !== 1) ? 'wither/wither_invulnerable' : 'wither/wither']; }
     if (t === 'squid' || t === 'glow_squid') return baby ? [t + '_baby#main', `squid/${t}_baby`] : [t + '#main', 'squid/' + t];
     if (t === 'cod') return ['cod#main', 'fish/cod'];
-    if (t === 'wolf') { const v = m.data.variant ?? 'pale', st = m.data.tame ? '_tame' : (m as any).angry ? '_angry' : ''; return [baby ? 'wolf_baby#main' : 'wolf#main', `wolf/wolf${v === 'pale' ? '' : '_' + v}${st}${baby ? '_baby' : ''}`]; }
+    // WolfRenderer: the picture of its variant for a wild, tame or angry wolf (a pup's of its own)
+    if (t === 'wolf') { const e = byVariant('wolf_variant', 'pale'), set = (baby ? e?.baby_assets : null) ?? e?.assets ?? {}; return [baby ? 'wolf_baby#main' : 'wolf#main', assetTexture(set[m.data.tame ? 'tame' : (m as any).angry ? 'angry' : 'wild']) ?? 'wolf/wolf']; }
     // (RabbitRenderer: one named Toast has a look of its own)
     if (t === 'rabbit') return [baby ? 'rabbit_baby#main' : 'rabbit#main', `rabbit/rabbit_${m.data.customName === 'Toast' ? 'toast' : m.data.variant ?? 'brown'}${baby ? '_baby' : ''}`];
     if (t === 'salmon') { const s = m.data.variant; return [s === 'small' ? 'salmon_small#main' : s === 'large' ? 'salmon_large#main' : 'salmon#main', 'fish/salmon']; }
@@ -170,12 +174,14 @@ export class MobRenderer {
     if (t === 'shulker') return ['shulker#main', m.data.color ? 'shulker/shulker_' + m.data.color : 'shulker/shulker'];
     if (t === 'spider') return ['spider#main', 'spider/spider'];
     const tex = `${t}/${t}_${v}${baby ? '_baby' : ''}`;
-    if (t === 'pig') return [baby ? 'pig_baby#main' : v === 'cold' ? 'cold_pig#main' : 'pig#main', tex];
+    // the farm animals: the model and picture of their variant (PigRenderer, CowRenderer, ChickenRenderer)
+    const farm = t === 'pig' || t === 'cow' || t === 'chicken' ? byVariant(t + '_variant', 'temperate') : null, model = String(farm?.model ?? 'normal'), ftex = assetTexture(baby ? farm?.baby_asset_id ?? farm?.asset_id : farm?.asset_id) ?? tex;
+    if (t === 'pig') return [baby ? 'pig_baby#main' : model === 'cold' ? 'cold_pig#main' : 'pig#main', ftex];
     if (t === 'fox') return [baby ? 'fox_baby#main' : 'fox#main', `fox/fox${m.data.variant === 'snow' ? '_snow' : ''}${m.data.sleeping ? '_sleep' : ''}${baby ? '_baby' : ''}`];
     if (t === 'horse') return [baby ? 'horse_baby#main' : 'horse#main', `horse/horse_${m.data.coat ?? 'white'}${baby ? '_baby' : ''}`];
     if (t === 'donkey' || t === 'mule') return [baby ? t + '_baby#main' : t + '#main', `horse/${t}${baby ? '_baby' : ''}`];
     if (t === 'dolphin') return [baby ? 'dolphin_baby#main' : 'dolphin#main', baby ? 'dolphin/dolphin_baby' : 'dolphin/dolphin'];
-    if (t === 'frog') return ['frog#main', 'frog/frog_' + (m.data.variant ?? 'temperate')];
+    if (t === 'frog') return ['frog#main', assetTexture(byVariant('frog_variant', 'temperate')?.asset_id) ?? 'frog/frog_temperate'];
     if (t === 'tadpole') return ['tadpole#main', 'tadpole/tadpole'];
     if (t === 'armadillo') return [baby ? 'armadillo_baby#main' : 'armadillo#main', baby ? 'armadillo/armadillo_baby' : 'armadillo/armadillo'];
     if (t === 'goat') return [baby ? 'goat_baby#main' : 'goat#main', baby ? 'goat/goat_baby' : 'goat/goat'];
@@ -190,13 +196,13 @@ export class MobRenderer {
     if (t === 'wandering_trader') return ['wandering_trader#main', 'wandering_trader/wandering_trader'];
     if (t === 'trader_llama') return [baby ? 'llama_baby#main' : 'llama#main', `llama/llama_${m.data.coat ?? 'creamy'}${baby ? '_baby' : ''}`];
     if (t === 'llama') return [baby ? 'llama_baby#main' : 'llama#main', `llama/llama_${m.data.coat ?? 'creamy'}${baby ? '_baby' : ''}`];
-    if (t === 'cat') return [baby ? 'cat_baby#main' : 'cat#main', `cat/cat_${m.data.variant ?? 'black'}${baby ? '_baby' : ''}`];
+    if (t === 'cat') { const e = byVariant('cat_variant', 'black'); return [baby ? 'cat_baby#main' : 'cat#main', assetTexture(baby ? e?.baby_asset_id ?? e?.asset_id : e?.asset_id) ?? `cat/cat_black${baby ? '_baby' : ''}`]; }
     if (t === 'ocelot') return [baby ? 'ocelot_baby#main' : 'ocelot#main', baby ? 'cat/ocelot_baby' : 'cat/ocelot'];
     if (t === 'parrot') return ['parrot#main', anims.parrotTexture(m.data.variant)];
     if (t === 'polar_bear') return [baby ? 'polar_bear_baby#main' : 'polar_bear#main', baby ? 'bear/polarbear_baby' : 'bear/polarbear'];
     if (t === 'mooshroom') return [baby ? 'mooshroom_baby#main' : 'mooshroom#main', `cow/mooshroom_${m.data.variant ?? 'red'}${baby ? '_baby' : ''}`];
-    if (t === 'cow') return [(v === 'temperate' ? 'cow' : v + '_cow') + (baby ? '_baby' : '') + '#main', tex];
-    return [baby ? 'chicken_baby#main' : v === 'cold' ? 'cold_chicken#main' : 'chicken#main', tex];
+    if (t === 'cow') return [(model === 'normal' ? 'cow' : model + '_cow') + (baby ? '_baby' : '') + '#main', ftex];
+    return [baby ? 'chicken_baby#main' : model === 'cold' ? 'cold_chicken#main' : 'chicken#main', ftex];
   }
   /**
    * VillagerProfessionLayer: the biome look, then the trade and its level. A profession with a full hat hides the hat of the

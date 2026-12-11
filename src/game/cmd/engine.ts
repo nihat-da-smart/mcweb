@@ -106,7 +106,8 @@ export function parseSource(g: Game, perm: number): ParseSource {
     'minecraft:particle_type': () => registries['minecraft:particle_type'] ?? [],
     'minecraft:sound_event': () => registries['minecraft:sound_event'] ?? [],
     'minecraft:attribute': () => registries['minecraft:attribute'] ?? [],
-    'minecraft:damage_type': () => registries['minecraft:damage_type'] ?? [],
+    // (the damage types of the world: the game's and its data packs')
+    'minecraft:damage_type': () => { const d = (g.survival.gameData as { damageTypes?: Record<string, unknown> }).damageTypes; return d ? Object.keys(d).map(ns) : registries['minecraft:damage_type'] ?? []; },
     'minecraft:world_clock': () => registries['minecraft:world_clock'] ?? ['minecraft:overworld', 'minecraft:the_end'],
     'minecraft:dialog': () => registries['minecraft:dialog'] ?? [],
     'minecraft:block': () => blockNames, 'minecraft:item': () => items,
