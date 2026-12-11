@@ -18,6 +18,8 @@ import * as anims from './mobanim';
 import { thirdPersonHandUse } from './spearanim';
 
 const RAD = Math.PI / 180;
+/** CopperGolemOxidationLevels: the texture suffix of each stage of weathering */
+const GOLEM_STAGE = ['', '_exposed', '_weathered', '_oxidized'];
 const gauss = () => { let u = 0, v = 0; while (u === 0) u = Math.random(); while (v === 0) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
 /** the villager metadata of the type and profession textures (VillagerMetadataSection.Hat) */
 const VILLAGER_HATS: Record<string, string> = {
@@ -84,6 +86,8 @@ export class MobRenderer {
   ground: ((P: Pose, id: string, light: number, color: number) => void) | null = null;
   /** the state id of a block by name (the mooshroom's mushrooms), set by the game */
   blockId: ((name: string) => number) | null = null;
+  /** the block of a block item (BlockItem.getBlock), null for other items */
+  blockOf: ((item: string) => string | null) | null = null;
   /** the texture of a worn stack's armour trim on a layer type (null: none) */
   trimOf: ((st: ItemStack, layerType: string) => string | null) | null = null;
   /** the layers of an item's equipment asset for a layer type (EquipmentClientInfo: horse_body, horse_saddle...) */
@@ -114,6 +118,8 @@ export class MobRenderer {
     // GhastRenderer: the open eyes and mouth while it charges a shot
     if (t === 'ghast') return ['ghast#main', m.data.charging ? 'ghast/ghast_shooting' : 'ghast/ghast'];
     if (t === 'happy_ghast') return baby ? ['happy_ghast_baby#main', 'ghast/happy_ghast_baby'] : ['happy_ghast#main', 'ghast/happy_ghast'];
+    // CopperGolemRenderer.getTextureLocation: the texture of its stage of weathering (CopperGolemOxidationLevels)
+    if (t === 'copper_golem') return ['copper_golem#main', 'copper_golem/copper_golem' + GOLEM_STAGE[(m as unknown as { weather: number }).weather ?? 0]];
     if (t === 'nautilus') return baby ? ['nautilus_baby#main', 'nautilus/nautilus_baby'] : ['nautilus#main', 'nautilus/nautilus'];
     // ZombieNautilusRenderer: the model and texture of its variant (corals in warm oceans)
     if (t === 'zombie_nautilus') return m.data.variant === 'warm' ? ['zombie_nautilus_coral#main', 'nautilus/zombie_nautilus_coral'] : ['zombie_nautilus#main', 'nautilus/zombie_nautilus'];
@@ -577,6 +583,17 @@ export class MobRenderer {
         this.held(P, m.hand, false, light, -1, (m.data.handStack as ItemStack | undefined) ?? null);
         P.pop();
       }
+    } else if (m.hand && m.def.type === 'copper_golem' && this.held) {
+      // CopperGolemModel.translateToHand: through the root, the body and the arm; idle it holds the item turned a quarter round
+      // and a little out, at a chest at a little over half size
+      const root = M.get(layer), body = root.children.get('body'), arm = body?.children.get('right_arm');
+      if (body && arm) {
+        P.push(); root.transform(P); body.transform(P); arm.transform(P);
+        if ((m as unknown as { state: string }).state === 'idle') { P.rotate(1, -90); P.translate(0, 0, 0.125); } else { P.scale(0.55, 0.55, 0.55); P.translate(-0.125, 0.3125, -0.1875); }
+        P.rotate(0, -90); P.rotate(1, 180); P.translate(1 / 16, 2 / 16, -10 / 16);
+        this.held(P, m.hand, false, light, -1, (m.data.handStack as ItemStack | undefined) ?? null);
+        P.pop();
+      }
     } else if (m.hand && m.def.type === 'vex' && this.held) {
       // VexModel.translateToHand: through the inner root and the body, the item at a little over half size
       const root = M.get(layer), inner = root.children.get('root'), body = inner?.children.get('body'), arm = body?.children.get('right_arm');
@@ -681,6 +698,20 @@ export class MobRenderer {
         P.push(); M.get('iron_golem#main').transform(P); arm.transform(P);
         P.translate(-1.1875, 1.0625, -0.9375); P.translate(0.5, 0.5, 0.5); P.scale(0.5, 0.5, 0.5); P.rotate(0, -90); P.translate(-0.5, -0.5, -0.5);
         this.block(P, this.blockId('poppy'), light); P.pop();
+      }
+    }
+    if (m.def.type === 'copper_golem') {
+      const golem = m as unknown as { weather: number; antenna: ItemStack | null };
+      // LivingEntityEmissiveLayer: the eyes of its stage, at full brightness
+      part('copper_golem#main', 'copper_golem/copper_golem_eyes' + GOLEM_STAGE[golem.weather ?? 0], 0xffffff, true);
+      // BlockDecorationLayer: the block item on its antenna (the poppy an iron golem gave it), standing on top
+      // (CopperGolemModel.applyBlockOnAntennaTransform and UNIT_CUBE_BOTTOM_CENTER_TO_ANTENNA_CENTER)
+      const ant = golem.antenna, root = M.get(layer), body = root.children.get('body'), head = body?.children.get('head');
+      const antBlock = ant ? this.blockOf?.(ant.id) : null;
+      if (antBlock && head && body && this.block && this.blockId) {
+        P.push(); root.transform(P); body.transform(P); head.transform(P); P.translate(0, -1.75, 0);
+        P.translate(-0.5, 0, -0.5); P.translate(0.5, 0.5, 0.5); P.rotate(2, 180); P.translate(-0.5, -0.5, -0.5);
+        this.block(P, this.blockId(antBlock), light); P.pop();
       }
     }
     if (m.def.type === 'spider') part('spider#main', 'spider/spider_eyes', 0xffffff, true);

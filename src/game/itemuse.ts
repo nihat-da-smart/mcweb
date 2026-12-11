@@ -59,10 +59,14 @@ export class ItemUse {
       if (sv.items.maxStack(held.id) > 1) { if (t.consume_on_use) sv.consumeHeld(); } else sv.damageHeld(t.item_damage_per_use ?? 0);
       g.sim.setBlock(h.x, h.y, h.z, ns, 11);
       if (t.sound) g.sounds.play(short(t.sound), 1, 1, [h.x + 0.5, h.y + 0.5, h.z + 0.5]);
+      // BlockTransformer.TransformParticle.send: level event 3005 (scraped), 3003 (wax on) or 3004 (wax off) at the block
+      const pe = t.particle === 'scrape' ? 3005 : t.particle === 'wax_on' ? 3003 : t.particle === 'wax_off' ? 3004 : 0;
+      if (pe) g.sim.event(pe, h.x, h.y, h.z);
       g.vibes.atBlock('block_change', h.x, h.y, h.z, g.mobs.player, ns);
       // (a double copper chest: the other half changes with it)
       if (t.transform_type === 'copper_chest' && g.info.isA(g.blocks.name(old), 'CopperChestBlock') && g.blocks.get(old, 'type') !== 'single') {
-        const o = this.otherChestHalf(h.x, h.y, h.z, old); if (o) g.vibes.atBlock('block_change', o[0], o[1], o[2], g.mobs.player, g.world.getState(o[0], o[1], o[2]));
+        const o = this.otherChestHalf(h.x, h.y, h.z, old);
+        if (o) { g.vibes.atBlock('block_change', o[0], o[1], o[2], g.mobs.player, g.world.getState(o[0], o[1], o[2])); if (pe) g.sim.event(pe, o[0], o[1], o[2]); }
       }
       return true;
     }

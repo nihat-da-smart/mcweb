@@ -373,6 +373,38 @@ export class RandomTicks {
         else if (b.get(s, 'age') !== '4') sim.setBlock(x, y, z, sim.cycle(s, 'age'), 2);
       },
     };
+    // ChangeOverTimeBlock.changeOverTime (WeatheringCopper): about once a day a block of copper asks whether to age a stage;
+    // the copper that weathers within four blocks (Manhattan) has its say: one that is younger holds it back, the older ones
+    // make it likelier (new copper ages a quarter slower)
+    const cu = sim.copper, cuAge = cu.age, sbl = b.stateBlock;
+    const weathering: Fn = (s, x, y, z) => {
+      if (!(r.nextFloat() < Math.fround(0.05688889))) return;
+      const own = cuAge[sbl[s]]; let same = 0, older = 0;
+      for (let dx = -4; dx <= 4; dx++) {
+        const rx = 4 - Math.abs(dx);
+        for (let dy = -rx; dy <= rx; dy++) {
+          const rz = rx - Math.abs(dy);
+          for (let dz = -rz; dz <= rz; dz++) {
+            if (dx === 0 && dy === 0 && dz === 0) continue;
+            const a = cuAge[sbl[get(x + dx, y + dy, z + dz)]]; if (a < 0) continue;
+            if (a < own) return;
+            if (a > own) older++; else same++;
+          }
+        }
+      }
+      const chance = Math.fround((older + 1) / (older + same + 1)), actual = Math.fround(Math.fround(chance * chance) * (own === 0 ? 0.75 : 1));
+      if (r.nextFloat() < actual) { const ns = cu.nextState(s); if (ns >= 0) sim.setBlock(x, y, z, ns, 3); }
+    };
+    Object.assign(byClass, {
+      WeatheringCopperFullBlock: weathering, WeatheringCopperStairBlock: weathering, WeatheringCopperSlabBlock: weathering, WeatheringCopperTrapDoorBlock: weathering,
+      WeatheringCopperBarsBlock: weathering, WeatheringCopperChainBlock: weathering, WeatheringLanternBlock: weathering, WeatheringCopperGrateBlock: weathering,
+      WeatheringCopperBulbBlock: weathering, WeatheringLightningRodBlock: weathering, WeatheringCopperGolemStatueBlock: weathering,
+      // WeatheringCopperDoorBlock: the lower half ages, the upper half follows it (DoorBlock.updateShape)
+      WeatheringCopperDoorBlock: (s: number, x: number, y: number, z: number) => { if (b.get(s, 'half') === 'lower') weathering(s, x, y, z); },
+      // WeatheringCopperChestBlock: the left half or a single chest, while nobody has it open (the right half takes the change
+      // from its partner: CopperChestBlock.updateShape)
+      WeatheringCopperChestBlock: (s: number, x: number, y: number, z: number) => { if (b.get(s, 'type') !== 'right' && (sim.openCount?.(x, y, z) ?? 0) === 0) weathering(s, x, y, z); },
+    } as Record<string, Fn>);
     const byName: Record<string, Fn> = {
       melon_stem: stem('melon', 'attached_melon_stem', 'supports_melon_stem_fruit'),
       pumpkin_stem: stem('pumpkin', 'attached_pumpkin_stem', 'supports_pumpkin_stem_fruit'),

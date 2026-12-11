@@ -113,6 +113,10 @@ export interface MobWorld extends PathLevel {
   player: PlayerRef; mobs: Mob[]; itemData: ItemData;
   /** what villagers need: points of interest, trades, the time of day */
   villagers?: import('./villager').VillagerHooks;
+  /** what copper golems need: chests, who has them open, statues */
+  golems?: import('./coppergolem').CopperGolemHooks;
+  /** Level.levelEvent at a block (the particles of waxing and scraping) */
+  levelEvent?(type: number, x: number, y: number, z: number, data?: number): void;
   /** what raiders need: raids, villages, homes, the ominous banner */
   raids?: import('./raider').RaidHooks;
   sound(name: string | undefined, x: number, y: number, z: number, volume: number, pitch: number): void;

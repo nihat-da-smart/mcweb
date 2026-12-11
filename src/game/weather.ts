@@ -2,6 +2,7 @@
 // (ServerLevel.tickThunder, findLightningTargetAround, LightningBolt) and the client side of it: the rain and snow columns
 // (WeatherEffectRenderer), splashes and the sound of rain (ClientLevel.tickWeatherEffects), the bolt (LightningBoltRenderer)
 // and the flash of the sky.
+import { CopperGolem } from './mobs/coppergolem';
 import type { Game } from '../engine/game';
 import type { Chunk } from '../engine/world';
 import { DynBatch, lightWord } from '../engine/dynamic';
@@ -160,6 +161,7 @@ export class Weather {
         if (g.difficulty >= 2) this.spawnFire(b, 4);
         const sx = Math.floor(b.x), sy = Math.floor(b.y - 1.0e-6), sz = Math.floor(b.z);
         g.sim.redstone.rodStruck(sx, sy, sz);
+        this.clearCopper(sx, sy, sz);
         // GameEvent.LIGHTNING_STRIKE
         if (!b.visualOnly) g.vibes.post('lightning_strike', b.x, b.y, b.z, null);
       }
@@ -171,6 +173,32 @@ export class Weather {
       if (b.life >= 0) { this.skyFlash = 2; if (!b.visualOnly) this.hitEntities(b); }
     }
     if (this.bolts.some((b) => b.dead)) this.bolts = this.bolts.filter((b) => !b.dead);
+  }
+  /**
+   * LightningBolt.clearCopperOnLightningStrike: struck copper (or waxed copper) is made new again, and three to five walks of
+   * one to eight steps go out from it; each step finds copper among ten random blocks around and takes it back a stage, with
+   * sparks on its faces (level event 3002)
+   */
+  private clearCopper(x: number, y: number, z: number) {
+    const sim = this.g.sim, cu = sim.copper, r = sim.random, s = sim.get(x, y, z), weathering = cu.ageOf(s) >= 0;
+    if (!weathering && !cu.waxed(s)) return;
+    if (weathering) { const ns = cu.firstState(s); if (ns >= 0) sim.setBlock(x, y, z, ns, 3); }
+    // BlockPos.randomInCube: ten tries in the cube one block around
+    const step = (p: number[]): number[] | null => {
+      for (let i = 0; i < 10; i++) {
+        const cx = p[0] - 1 + r.nextIntB(3), cy = p[1] - 1 + r.nextIntB(3), cz = p[2] - 1 + r.nextIntB(3), st = sim.get(cx, cy, cz);
+        if (cu.ageOf(st) < 0) continue;
+        const prev = cu.prevState(st); if (prev >= 0) sim.setBlock(cx, cy, cz, prev, 3);
+        sim.event(3002, cx, cy, cz, -1);
+        return [cx, cy, cz];
+      }
+      return null;
+    };
+    const strikes = r.nextIntB(3) + 3;
+    for (let k = 0; k < strikes; k++) {
+      const steps = r.nextIntB(8) + 1; let p: number[] | null = [x, y, z];
+      for (let i = 0; i < steps && p; i++) p = step(p);
+    }
   }
   /** ParticleUtils.spawnParticlesAlongAxis: electric sparks along a lightning rod (axis 0 x, 1 y, 2 z) */
   sparks(x: number, y: number, z: number, axis: number, min: number, max: number) {
@@ -208,6 +236,8 @@ export class Weather {
       if (m.def.type === 'turtle') { m.hurt('lightning_bolt', 3.4e38, null); continue; }
       m.fireTicks++; m.hurt('lightning_bolt', 5, null);
       if (m.def.type === 'creeper') m.data.powered = true;
+      // CopperGolem.thunderHit: once for each bolt a stage of weathering comes off
+      if (m instanceof CopperGolem) m.thunderHit(b);
       // MushroomCow.thunderHit: once per bolt it changes colour
       if (m.def.type === 'mooshroom' && (m as any).lastBolt !== b) { (m as any).lastBolt = b; m.data.variant = m.data.variant === 'brown' ? 'red' : 'brown'; m.playSound('entity.mooshroom.convert', 2, 1); }
     }

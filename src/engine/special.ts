@@ -3,7 +3,7 @@
 // EnchantTableRenderer and LecternRenderer with their models (ChestModel, BannerFlagModel, SkullModel, BellModel, BookModel)
 // and the client side animation state (ChestLidController, EnchantingTableBlockEntity.bookAnimationTick, BellBlockEntity).
 import type { Blocks } from '../shared/blocks';
-import { SP_CHEST, SP_SHULKER, SP_BANNER, SP_SKULL, SP_POT, SP_BELL, SP_ENCHANT, SP_LECTERN, SP_END_PORTAL, SP_END_GATEWAY, specialKinds } from '../shared/special';
+import { SP_CHEST, SP_SHULKER, SP_BANNER, SP_SKULL, SP_POT, SP_BELL, SP_ENCHANT, SP_LECTERN, SP_END_PORTAL, SP_END_GATEWAY, SP_STATUE, specialKinds } from '../shared/special';
 import { F, type StateInfo } from '../shared/stateinfo';
 import { lightWord } from './dynamic';
 import { ModelSet, ModelPart, EntityBatches, CULL, NO_CULL, DECAL, END_PORTAL, END_GATEWAY, Sink, CapturedQuad } from './geom';
@@ -25,6 +25,10 @@ const SKULLS: Record<string, [string, string]> = {
   skeleton: ['skeleton_skull#main', 'skeleton/skeleton'], wither_skeleton: ['wither_skeleton_skull#main', 'skeleton/wither_skeleton'], player: ['player_head#main', 'player/wide/steve'],
   zombie: ['zombie_head#main', 'zombie/zombie'], creeper: ['creeper_head#main', 'creeper/creeper'], dragon: ['dragon_skull#main', 'enderdragon/dragon'], piglin: ['piglin_head#main', 'piglin/piglin'],
 };
+/** CopperGolemStatueSpecialRenderer.Unbaked.getModel: the model layer of a pose */
+const statueLayer = (pose: string) => (pose === 'standing' ? 'copper_golem#main' : `copper_golem_${pose}#main`);
+/** CopperGolemOxidationLevels: the golem texture of a statue's stage (waxed or not) */
+const statueTex = (name: string) => { const n = name.replace('waxed_', ''), st = n.startsWith('exposed') ? '_exposed' : n.startsWith('weathered') ? '_weathered' : n.startsWith('oxidized') ? '_oxidized' : ''; return 'copper_golem/copper_golem' + st; };
 const frac = (v: number) => v - Math.floor(v);
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const wrap = (a: number) => { while (a >= PI) a -= 2 * PI; while (a < -PI) a += 2 * PI; return a; };
@@ -73,6 +77,9 @@ export class SpecialBlocks {
       i.wall = name.endsWith('_wall_banner'); i.color = DYE[name.slice(0, name.length - (i.wall ? 12 : 7))] ?? 0xffffff;
     } else if (kind === SP_SKULL) {
       i.wall = name.includes('_wall_'); i.skull = name.replace('_wall', '').replace(/_(skull|head)$/, '');
+    } else if (kind === SP_STATUE) {
+      // CopperGolemStatueBlockRenderer: the golem model of its pose, the texture of its stage of weathering
+      i.tex = statueTex(name); i.layer = statueLayer(get('copper_golem_pose') ?? 'standing');
     }
     this.infos.set(state, i); return i;
   }
@@ -139,7 +146,7 @@ export class SpecialBlocks {
   bannerAt: ((x: number, y: number, z: number) => BannerTex[] | null) | null = null;
   /** a stack's patterns as textures and colours (the pattern's asset id, the dye's texture colour) */
   patternTex: ((layers: { pattern: string; color: string }[]) => BannerTex[]) | null = null;
-  itemParts(id: string, st?: { patterns?: { pattern: string; color: string }[]; baseColor?: string; pot?: string[] } | null): ItemPart[] | null {
+  itemParts(id: string, st?: { patterns?: { pattern: string; color: string }[]; baseColor?: string; pot?: string[]; blockState?: Record<string, string> } | null): ItemPart[] | null {
     const patterned = !!st && (!!st.patterns?.length || !!st.baseColor) && (id === 'shield' || id.endsWith('_banner'));
     // DecoratedPotSpecialRenderer: the sides of the stack's pot_decorations
     const potSides = id === 'decorated_pot' && this.potTex ? this.potTex(st) : null;
@@ -168,6 +175,15 @@ export class SpecialBlocks {
       try { this.draw(this.models.get('trident#main'), 'trident/trident', CULL, 0xf0); } finally { this.captured = null; this.sink.capture = null; }
       this.itemCache.set(id, r); return r;
     }
+    // CopperGolemStatueSpecialRenderer: the model of the stack's pose (its block_state) in the texture of the statue's stage,
+    // with the item definition's transformation (moved by 0.5, 1.5, 0.5, scaled by 1, -1, -1)
+    if (id.endsWith('copper_golem_statue') && this.models.has('copper_golem#main')) {
+      const pose = st?.blockState?.copper_golem_pose ?? 'standing', sk = id + '#' + pose;
+      let sr = this.itemCache.get(sk); if (sr !== undefined) return sr;
+      this.captured = sr = []; this.pose.reset(); this.pose.translate(0.5, 1.5, 0.5); this.pose.scale(1, -1, -1);
+      try { this.drawStatue(statueLayer(pose), statueTex(id), 0xf0); } finally { this.captured = null; this.sink.capture = null; }
+      this.itemCache.set(sk, sr); return sr;
+    }
     if (this.models.has('chest#main') && b.has(id)) {
       let state = b.id(id); const kind = this.kinds[state];
       // the transformation of each item definition equals one placement of the block
@@ -181,6 +197,14 @@ export class SpecialBlocks {
       }
     }
     this.itemCache.set(ck, r); return r;
+  }
+  private statues: Record<string, ModelPart> = {};
+  /** a statue's model (CopperGolemStatueModel: entityCutout) through the current pose */
+  private drawStatue(layer: string, tex: string, light: number) {
+    if (!this.models.has(layer)) return;
+    const root = (this.statues[layer] ??= this.models.bake(layer));
+    root.y = 0; root.zRot = PI;
+    this.draw(root, tex, CULL, light);
   }
   /** the layers of the banner item being drawn (BannerSpecialRenderer: from the stack, not a block entity) */
   private itemLayers: BannerTex[] | null = null;
@@ -305,6 +329,13 @@ export class SpecialBlocks {
         P.translate(0.5, 0.75, 0.5); P.translate(0, 0.1 + Math.sin(time * 0.1) * 0.01, 0);
         P.rotateRad(1, -(e.oRot + wrap(e.rot - e.oRot) * partial)); P.rotate(2, 80);
         this.drawBook(time, clamp01(frac(flip + 0.25) * 1.6 - 0.3), clamp01(frac(flip + 0.75) * 1.6 - 0.3), open, light);
+        break;
+      }
+      case SP_STATUE: {
+        // CopperGolemStatueBlockRenderer.submit: at the middle of the block's bottom, turned away from where it faces; the model
+        // upside down about z with its root at nought (CopperGolemStatueModel.setupAnim)
+        P.translate(0.5, 0, 0.5); P.rotate(1, -YROT[OPPOSITE[i.facing]]);
+        this.drawStatue(i.layer, i.tex, light);
         break;
       }
       case SP_LECTERN: {

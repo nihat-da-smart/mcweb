@@ -43,6 +43,7 @@ import { END } from '../portal';
 import { SteerableMob } from './steerable';
 import { HappyGhast } from './happyghast';
 import { AbstractNautilus } from './nautilus';
+import { CopperGolem, connectedChest } from './coppergolem';
 
 const MIN_Y = -64;
 /** the Zombie kinds (Zombie and its subclasses): one in twenty a baby, and spawn eggs make babies of them */
@@ -134,7 +135,32 @@ export class Mobs {
         const pos = res?.pos as number[] | null | undefined; return pos ? [pos[0], pos[1], pos[2]] : null;
       },
       blockTag: (state, tag) => !!(tagSets[tag] ??= b.stateSet(tags['minecraft:' + tag] ?? []))[state],
-      chestOpen: (x, y, z) => g.special.openCount(x, y, z) > 0,
+      chestOpen: (x, y, z) => g.chestOpeners.count(x, y, z) > 0,
+      levelEvent: (type, x, y, z, data) => g.sim.event(type, x, y, z, data ?? 0),
+      golems: {
+        chests: (x0, y0, z0, x1, y1, z1) => this.chestBlocks(x0, y0, z0, x1, y1, z1),
+        // (ChestBlock.getContainer: nothing for a chest that cannot open)
+        container: (x, y, z) => {
+          const c = sv().transfer.containerAt(x, y, z, false), s = g.world.getState(x, y, z); if (!c || !info.isA(b.name(s), 'ChestBlock')) return null;
+          const parts = [[x, y, z]], o = c.size > 27 ? connectedChest(self.world, s, x, y, z) : null;
+          if (o) { if (b.get(s, 'type') === 'right') parts.push(o); else parts.unshift(o); }
+          return { size: c.size, get: (i) => c.get(i), set: (i, st) => c.set(i, st), changed: () => c.changed(), parts };
+        },
+        blockEntity: (x, y, z) => sv().blockEntities.get(x, y, z),
+        blocked: (x, y, z) => sv().transfer.chestBlocked(x, y, z),
+        startOpen: (x, y, z, m) => g.chestOpeners.start(x, y, z, m), stopOpen: (x, y, z, m) => g.chestOpeners.stop(x, y, z, m),
+        users: (x, y, z) => g.chestOpeners.users(x, y, z),
+        clipBlock: (x0, y0, z0, x1, y1, z1) => { const h = clipLine(g.world, b, info, x0, y0, z0, x1, y1, z1); return h ? [h.bx, h.by, h.bz] : null; },
+        statue: (m, x, y, z, st) => {
+          // CopperGolemStatueBlockEntity.createStatue: the block entity takes the golem's name
+          g.sim.setBlock(x, y, z, st, 3);
+          const be = sv().blockEntities.ensure(x, y, z); if (!be) return false;
+          if (m.data.customName !== undefined) be.customName = m.data.customName;
+          sv().blockEntities.changed(be);
+          return true;
+        },
+        dropLeash: (m) => this.dropLeash(m, true),
+      },
       // no structures yet (swamp huts would make black cats)
       // StructureManager.getStructureWithPieceAt for a structure tag
       inStructure: (x, y, z, tag) => (g.worldgen.structureTags?.['minecraft:' + tag] ?? []).some((id: string) => g.world.structureAt(Math.floor(x), Math.floor(y), Math.floor(z), id, true)),
@@ -686,7 +712,47 @@ export class Mobs {
       for (const p of [head, ...iron]) g.sim.updateNeighborsAt(p[0], p[1], p[2], b.stateBlock[0]);
       return true;
     }
+    // the copper golem last: a block of copper (BlockTags.COPPER) under the pumpkin, or beside or over it (south, north, east,
+    // west, above, below: the order the pattern is looked for in)
+    const copper = g.worldgen.blockTags['minecraft:copper'] ?? [];
+    for (const d of [[0, 0, 1], [0, 0, -1], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0]]) {
+      const cp = add(head, d, 1), cs = w.getState(cp[0], cp[1], cp[2]), cn = b.name(cs);
+      if (!copper.includes('minecraft:' + cn)) continue;
+      if (!build) return true;
+      const pumpkin = w.getState(x, y, z);
+      for (const p of [head, cp]) { const st = w.getState(p[0], p[1], p[2]); g.sim.setBlock(p[0], p[1], p[2], 0, 2); g.sim.event(2001, p[0], p[1], p[2], st); }
+      const m = this.spawn('copper_golem', x + 0.5, y + 0.05, z + 0.5, false, 0, undefined, 'triggered', undefined, false);
+      for (const p of [head, cp]) g.sim.updateNeighborsAt(p[0], p[1], p[2], b.stateBlock[0]);
+      // CarvedPumpkinBlock.replaceCopperBlockWithChest: the copper becomes the copper chest of its stage, facing the way the
+      // pumpkin did, joined to a copper chest beside it that faces the same way
+      g.sim.setBlock(cp[0], cp[1], cp[2], this.copperChestFor(cn, b.get(pumpkin, 'facing') ?? 'north', cp[0], cp[1], cp[2]), 2);
+      // CopperGolem.spawn: the stage of the copper it was made of (waxed copper's own stage)
+      if (m instanceof CopperGolem) m.spawnWith(Math.max(0, g.sim.copper.ageOf(b.id(cn.replace(/^waxed_/, '')))));
+      return true;
+    }
     return false;
+  }
+  /**
+   * CopperChestBlock.getFromCopperBlock: the copper chest of a block of copper's stage and wax, its type from a single copper
+   * chest beside it that faces the same way (ChestBlock.getChestType), the pair taking the cleaner of the two
+   * (getLeastOxidizedChestOfConnectedBlocks: unwaxed unless both are waxed)
+   */
+  private copperChestFor(copper: string, facing: string, x: number, y: number, z: number): number {
+    const g = this.game, b = g.blocks, w = g.world, waxed = copper.startsWith('waxed_'), base = copper.replace(/^waxed_/, '');
+    const stage = base === 'copper_block' ? '' : base.slice(0, base.length - 6);
+    const name = (waxed ? 'waxed_' : '') + stage + 'copper_chest', isCopperChest = (n: string) => g.info.isA(n, 'CopperChestBlock');
+    const DIRS: Record<string, number[]> = { north: [0, -1], east: [1, 0], south: [0, 1], west: [-1, 0] }, CW: Record<string, string> = { north: 'east', east: 'south', south: 'west', west: 'north' }, CCW: Record<string, string> = { north: 'west', west: 'south', south: 'east', east: 'north' };
+    const partner = (dir: string) => { const d = DIRS[dir], st = w.getState(x + d[0], y, z + d[1]); return isCopperChest(b.name(st)) && b.get(st, 'type') === 'single' ? b.get(st, 'facing') : null; };
+    const type = facing === partner(CW[facing]) ? 'left' : facing === partner(CCW[facing]) ? 'right' : 'single';
+    let out = name;
+    if (type !== 'single') {
+      const d = DIRS[type === 'left' ? CW[facing] : CCW[facing]], other = b.name(w.getState(x + d[0], y, z + d[1]));
+      const stageOf = (n: string) => { const u = n.replace('waxed_', ''); return u.startsWith('exposed') ? 1 : u.startsWith('weathered') ? 2 : u.startsWith('oxidized') ? 3 : 0; };
+      let mine = name, theirs = other;
+      if (mine.startsWith('waxed_') !== theirs.startsWith('waxed_')) { mine = mine.replace('waxed_', ''); theirs = theirs.replace('waxed_', ''); }
+      out = stageOf(name) <= stageOf(other) ? mine : theirs;
+    }
+    return b.id(out, { facing, type, waterlogged: 'false' });
   }
   /**
    * LivingEntity.createWitherRose: where mobs may change the world, a wither rose takes the spot (if it is air and the rose
@@ -1497,6 +1563,26 @@ export class Mobs {
 
   // ---------------- the player's hand
   /** the mob the player looks at within reach (ProjectileUtil.getEntityHitResult): the nearest box the view ray enters */
+  /** the states that have a ChestBlockEntity (chests, trapped chests, copper chests) */
+  private chestStates: Uint8Array | null = null;
+  /**
+   * the chest blocks in a box of block positions (TransportItemsBetweenContainers.getTransportTarget goes through the block
+   * entities of the chunks that are loaded): the chunks' blocks are looked through
+   */
+  chestBlocks(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): number[][] {
+    const g = this.game, out: number[][] = [];
+    if (!this.chestStates) { const cs = this.chestStates = new Uint8Array(g.info.count); for (let st = 0; st < g.info.count; st++) if (g.info.isA(g.blocks.name(st), 'ChestBlock')) cs[st] = 1; }
+    const cs = this.chestStates, ylo = Math.max(y0, MIN_Y), yhi = Math.min(y1, MIN_Y + 383);
+    for (let cx = x0 >> 4; cx <= x1 >> 4; cx++) for (let cz = z0 >> 4; cz <= z1 >> 4; cz++) {
+      const c = g.world.at(cx << 4, cz << 4), bl = c?.blocks; if (!c || !bl || !c.live) continue;
+      const xa = Math.max(x0, cx << 4), xb = Math.min(x1, (cx << 4) + 15), za = Math.max(z0, cz << 4), zb = Math.min(z1, (cz << 4) + 15);
+      for (let y = ylo; y <= yhi; y++) for (let z = za; z <= zb; z++) {
+        const row = ((y - MIN_Y) * 16 + (z & 15)) * 16;
+        for (let x = xa; x <= xb; x++) if (cs[bl[row + (x & 15)]]) out.push([x, y, z]);
+      }
+    }
+    return out;
+  }
   /** ChestBlock.isCatSittingOnChest: a cat sits on the lid (and the chest will not open) */
   catSittingOn(x: number, y: number, z: number): boolean {
     for (const m of this.list) if (m instanceof Cat && m.alive && m.data.pose) { const b = m.box(); if (b[3] > x && b[0] < x + 1 && b[4] > y + 1 && b[1] < y + 2 && b[5] > z && b[2] < z + 1) return true; }
@@ -1735,6 +1821,15 @@ export class Mobs {
       const r = m.interactWith(held ?? null, sv.inv.hand === 0, (st) => { sv.inv.add(st); });
       if (r === 'consume' && !sv.creative) sv.consumeHeld();
       if (r) return true;
+    }
+    // CopperGolem.mobInteract: an empty hand takes what it carries; shears take its poppy; honeycomb waxes it, an axe takes the
+    // wax off or scrapes it back a stage
+    if (m instanceof CopperGolem && m.alive) {
+      const r = m.interactWith(held ?? null, !!held && sv.items.inTag(held.id, 'axes'), [g.player.x, g.player.y, g.player.z]);
+      if (r === 'shear') { g.vibes.post('shear', m.x, m.y, m.z, this.player); if (!sv.creative) sv.damageHeld(1); return true; }
+      if (r === 'wax') { if (!sv.creative) sv.consumeHeld(); return true; }
+      if (r === 'unwax' || r === 'scrape') { if (!sv.creative) sv.damageHeld(1); return true; }
+      if (r === 'take') return true;
     }
     if ((m.def.type === 'sheep' || m.def.type === 'bogged') && held?.id === 'shears') {
       if (!this.shear(m)) return false;

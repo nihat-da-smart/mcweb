@@ -469,6 +469,31 @@ export function camel(root: ModelPart, c: AnimCtx) {
   }
   const reins = kid(head, 'reins'); if (reins) reins.visible = c.m.isVehicle;
 }
+/**
+ * CopperGolemModel.setupAnim: the head takes the look; the walk (its own with an item in hand, the arms held up in front while
+ * it stands still); the idle head spin and the four chest interactions while they play
+ */
+export function copper_golem(root: ModelPart, c: AnimCtx) {
+  const body = kid(root, 'body'), head = body && kid(body, 'head'); if (!body || !head) return;
+  const m = c.m as unknown as { anim?: Record<string, number | undefined> }, P = 'CopperGolemAnimation.COPPER_GOLEM_';
+  head.xRot = c.headPitch * RAD; head.yRot = c.headYaw * RAD;
+  // KeyframeAnimation.applyWalk(pos, speed, 2, 2.5)
+  if (!c.m.hand) keyframes(root, P + 'WALK', Math.trunc(c.pos * 50 * 2), Math.min(c.speed * 2.5, 1));
+  else {
+    keyframes(root, P + 'WALK_ITEM', Math.trunc(c.pos * 50 * 2), Math.min(c.speed * 2.5, 1));
+    // poseHeldItemArmsIfStill
+    const ra = kid(body, 'right_arm'), la = kid(body, 'left_arm');
+    if (ra && la) {
+      ra.xRot = Math.min(ra.xRot, -0.87266463); la.xRot = Math.min(la.xRot, -0.87266463);
+      ra.yRot = Math.min(ra.yRot, -0.1134464); la.yRot = Math.max(la.yRot, 0.1134464);
+      ra.zRot = Math.min(ra.zRot, -0.064577185); la.zRot = Math.max(la.zRot, 0.064577185);
+    }
+  }
+  const a = m.anim ?? {};
+  for (const [k, n] of [['idle', 'IDLE'], ['getItem', 'CHEST_INTERACTION_NOITEM_GET'], ['getNoItem', 'CHEST_INTERACTION_NOITEM_NOGET'], ['dropItem', 'CHEST_INTERACTION_ITEM_DROP'], ['dropNoItem', 'CHEST_INTERACTION_ITEM_NODROP']] as const) {
+    const t = since(a[k], c.age); if (t !== null) keyframes(root, P + n, t);
+  }
+}
 /** DolphinModel.setupAnim: the body takes the look; moving, it bobs, and the tail and its fin beat */
 export function dolphin(root: ModelPart, c: AnimCtx) {
   const body = kid(root, 'body'); if (!body) return;

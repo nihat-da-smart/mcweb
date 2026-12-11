@@ -356,6 +356,19 @@ Ported from the game code and data, checked with small test worlds and by eye:
   mended with iron ingots; wandering traders with their trader llamas on leads; composters
 - snow golems: built from snow blocks and a carved pumpkin, they throw snowballs at monsters, leave snow
   behind them, melt in warm biomes and rain, and lose their pumpkin to shears
+- copper golems: a carved pumpkin on a block of copper (any stage, waxed or not) builds one, and the copper becomes a
+  copper chest of its stage. A golem carries items sixteen at a time out of copper chests into chests and trapped
+  chests within 32 blocks that are empty or already hold that item: it walks there, waits while someone else has the
+  chest open, and spends three seconds at it with the lid up (with its own animations and sounds). It weathers like
+  copper, a stage about every three weeks; honeycomb waxes it, an axe takes the wax off or scrapes a stage away, and
+  lightning cleans it. Fully oxidized, it may freeze into a statue (keeping its name); statues come in four poses
+  (using one turns it), weather too, give a comparator their pose, and an axe on a statue of new copper brings the
+  golem back. An iron golem may give one a poppy for its antenna (shears take it off), and an empty hand takes what a
+  golem carries
+- copper weathering: blocks of copper and everything made of it (stairs, slabs, doors, trapdoors, bars, chains,
+  grates, bulbs, lanterns, lightning rods, chests, statues) age by random ticks, held back by younger copper nearby
+  and hurried by older copper; lightning that strikes copper makes it new and cleans the copper around. Waxing and
+  scraping show their particles, and copper chests and statues keep what is in them when they change
 - thrown items: snowballs (knockback, and damage to blazes), eggs (a chick one time in eight, sometimes
   four), ender pearls (teleport, fall damage, now and then an endermite), bottles o' enchanting, splash and
   lingering potions with their clouds; dispensers throw them too
@@ -824,7 +837,7 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 
 ## Not there yet
 
-- the other mobs: the copper golem, the sulfur cube.
+- the other mobs: the sulfur cube.
   Where the game would spawn one of those, nothing appears
 - woodland mansions
 - command block and spawner minecarts, the experimental minecart

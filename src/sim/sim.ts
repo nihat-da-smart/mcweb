@@ -1,6 +1,7 @@
 // The block update engine: Level.setBlock with neighbour and shape updates, scheduled block and fluid ticks, flowing fluids
 // (FlowingFluid, WaterFluid, LavaFluid, LiquidBlock, BubbleColumnBlock) and chunk post-processing. It works on a plain block
 // store, so the same code runs in the browser and in the node tests that compare it with chunks saved by the real game.
+import { Copper } from './copper';
 import type { Blocks } from '../shared/blocks';
 import { StateInfo, F } from '../shared/stateinfo';
 import type { RandomSource } from '../gen/random';
@@ -288,6 +289,10 @@ export class Sim {
   private fireBlock: number; private hiveBlocks = new Set<number>();
   private container: Uint8Array; private washed: Uint8Array;
   private liquidBlock: Uint8Array;
+  /** the copper blocks that weather and their stages (WeatheringCopper) */
+  readonly copper: Copper;
+  /** Block.shouldChangedStateKeepBlockEntity, per block: 1 copper chests, 2 copper golem statues (a change between two of a kind keeps it) */
+  private keepBE: Uint8Array;
   private onPlaceH: (OnPlace | null)[] = []; private neighborH: (NeighborChanged | null)[] = []; private tickH: (TickFn | null)[] = [];
   private stack: Update[] = []; private added: Update[] = []; private count = 0;
   private occl = new Map<number, boolean>();
@@ -304,6 +309,9 @@ export class Sim {
     this.washed = rules.tag('washed_away_by_fluids'); this.dragDown = rules.tag('enables_bubble_column_drag_down'); this.pushUp = rules.tag('enables_bubble_column_push_up');
     // LiquidBlockContainer: 1 = SimpleWaterloggedBlock that accepts water, 2 = container that never takes more liquid
     this.container = new Uint8Array(n); this.liquidBlock = new Uint8Array(n);
+    this.copper = new Copper(b, info);
+    this.keepBE = new Uint8Array(b.names.length);
+    for (let bi = 0; bi < b.names.length; bi++) this.keepBE[bi] = info.isA(b.names[bi], 'CopperChestBlock') ? 1 : info.isA(b.names[bi], 'CopperGolemStatueBlock') ? 2 : 0;
     for (let bi = 0; bi < b.names.length; bi++) {
       const name = b.names[bi], base = b.base[bi], cnt = b.count(bi), cls = info.blockData.get(name)?.cls ?? [];
       const never = name === 'kelp' || name === 'kelp_plant' || name === 'seagrass' || name === 'tall_seagrass';
@@ -546,7 +554,8 @@ export class Sim {
     if (!this.store.set(x, y, z, s)) return false;
     this.stats.sets++;
     const sb = this.sb, changed = sb[old] !== sb[s];
-    if (changed && (this.info.flags[old] & F.BLOCK_ENTITY) !== 0) {
+    // (a copper chest or statue that weathers, is scraped or waxed stays the same block entity: shouldChangedStateKeepBlockEntity)
+    if (changed && (this.info.flags[old] & F.BLOCK_ENTITY) !== 0 && !(this.keepBE[sb[s]] !== 0 && this.keepBE[sb[s]] === this.keepBE[sb[old]])) {
       // a block that a piston was moving loses its entity; with side effects the entity ends its move first
       if (this.pistons.isMoving(old)) this.pistons.blockReplaced(x, y, z, (flags & 256) === 0);
       else if ((flags & 256) === 0) this.event(EV_BE_REMOVED, x, y, z, old);

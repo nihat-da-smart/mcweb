@@ -89,6 +89,8 @@ import { Pois } from '../game/poi';
 import { Composter } from '../game/composter';
 import { Books } from '../game/books';
 import { Shelves } from '../game/shelves';
+import type { CopperGolem } from '../game/mobs/coppergolem';
+import { ChestOpeners, chestSound } from '../game/chestopeners';
 import { Crafters } from '../game/crafter';
 import { Knot } from '../game/mobs/leash';
 import { HappyGhast } from '../game/mobs/happyghast';
@@ -845,6 +847,7 @@ export class Game {
     this.mobRenderer.headItem = (P, st, light) => this.hand.emitFixed(P, this.effects.solid, this.special.batches, st.id, light, st, true);
     this.mobRenderer.usingVariant = (id, ticks) => this.hand.usingVariant(id, ticks);
     this.mobRenderer.blockId = (n) => this.blocks.id(n);
+    this.mobRenderer.blockOf = (id) => { const bl = this.assets.items?.[id]?.block; return bl && this.blocks.has(bl) ? bl : null; };
     this.mobRenderer.trimOf = (st, type) => { const a = this.itemData.get(st.id, 'equippable')?.asset_id; return a ? trimTexture(this, st, String(a).replace(/^minecraft:/, ''), type) : null; };
     this.mobRenderer.equipLayers = (id, type) => { const a = this.itemData.get(id, 'equippable')?.asset_id; return a ? this.assets.equipment?.[String(a).replace(/^minecraft:/, '')]?.[type] ?? [] : []; };
     this.mobRenderer.ground = (P, id, light, color) => this.hand.emitGround(P, this.effects.solid, id, light, color);
@@ -875,7 +878,7 @@ export class Game {
     // containers keep their contents with the engine: what comparators read, what dispensers and droppers do
     sim.containerSignal = (s, x, y, z) => this.survival.transfer.signal(s, x, y, z);
     sim.onDispense = (s, x, y, z) => this.survival.transfer.dispense(s, x, y, z);
-    sim.openCount = (x, y, z) => this.special.openCount(x, y, z);
+    sim.openCount = (x, y, z) => this.chestOpeners.count(x, y, z);
     { const unload = world.onUnload; world.onUnload = (c) => { unload(c); for (const [k, r] of sim.redstone.rods) if (r[0] >> 4 === c.cx && r[2] >> 4 === c.cz) sim.redstone.rods.delete(k); }; }
     sim.jukeboxSignal = (x, y, z, analog) => this.survival.blockEntities.jukeboxSignal(x, y, z, analog);
     sim.lecternSignal = (x, y, z) => this.books.signal(x, y, z);
@@ -945,6 +948,10 @@ export class Game {
           this.effects.spawn('egg_crack', x + 0.5 + (sx === 0 ? R() : sx * 0.55), y + 0.5 + (sy === 0 ? R() : sy * 0.55), z + 0.5 + (sz === 0 ? R() : sz * 0.55), sx === 0 ? vx : 0, sy === 0 ? vy : 0, sz === 0 ? vz : 0);
         }
       }
+      // level events 3002 (sparks of electricity: along an axis, or off every face), 3003 (wax on), 3004 (wax off) and 3005
+      // (scraped copper): ParticleUtils.spawnParticlesAlongAxis and spawnParticlesOnBlockFaces, three to five a face
+      else if (type === 3002) { if (data >= 0 && data < 3) this.weather.sparks(x, y, z, data, 10, 19); else this.faceParticles('electric_spark', x, y, z); }
+      else if (type === 3003 || type === 3004 || type === 3005) this.faceParticles(type === 3003 ? 'wax_on' : type === 3004 ? 'wax_off' : 'scrape', x, y, z);
       // level events 3006 (sculk charge) and 3007 (a shriek)
       else if (type === 3006) this.sculk.chargeEffect(x, y, z, data);
       else if (type === 3007) this.sculk.shriekEffect(x, y, z);
@@ -971,6 +978,14 @@ export class Game {
     let vol = speed >= 1.0e-7 ? Math.min(Math.max(speed / 4, 0), 1) : 0;
     if (gl.time < 20) vol = 0; else if (gl.time < 40) vol *= (gl.time - 20) / 20;
     gl.h.set(vol, vol > 0.8 ? 1 + (vol - 0.8) : 1, p.x, p.y, p.z);
+  }
+  /** ParticleUtils.spawnParticlesOnBlockFaces: three to five particles off each face of a block, drifting along the face */
+  faceParticles(kind: string, x: number, y: number, z: number) {
+    const R = () => Math.random() - 0.5;
+    for (const [sx, sy, sz] of [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]]) for (let i = 3 + Math.floor(Math.random() * 3); i > 0; i--) {
+      const vx = R(), vy = R(), vz = R();
+      this.effects.spawn(kind, x + 0.5 + (sx === 0 ? R() : sx * 0.55), y + 0.5 + (sy === 0 ? R() : sy * 0.55), z + 0.5 + (sz === 0 ? R() : sz * 0.55), sx === 0 ? vx : 0, sy === 0 ? vy : 0, sz === 0 ? vz : 0);
+    }
   }
   /** LevelEventHandler.singleBlockTeleportationParticles (level events 2015 and 2016): portal particles from where it went to where it was */
   teleportTrail(x: number, y: number, z: number, tx: number, ty: number, tz: number) {
@@ -1103,18 +1118,17 @@ export class Game {
       // ChestBlockEntity.playSound: one sound, between the halves of a double chest; BarrelBlockEntity: at the face it opens on
       let sy = y + 0.5;
       if (barrel) { const d = DIRS[['down', 'up', 'north', 'south', 'west', 'east'].indexOf(b.get(state, 'facing')!)] ?? [0, 0, 0]; sx += d[0] / 2; sy += d[1] / 2; sz += d[2] / 2; }
-      const base = name.replace('waxed_', ''), snd = barrel ? 'block.barrel' : ender ? 'block.ender_chest' : base === 'weathered_copper_chest' ? 'block.copper_chest_weathered' : base === 'oxidized_copper_chest' ? 'block.copper_chest_oxidized' : base.endsWith('copper_chest') ? 'block.copper_chest' : 'block.chest';
+      const snd = barrel ? 'block.barrel' : ender ? 'block.ender_chest' : chestSound(name);
       const set = (open: boolean) => {
         if (quiet) return;
+        // ChestBlockEntity.startOpen and stopOpen: each half counts the player among its openers (ChestOpeners)
+        if (!barrel && !ender) { for (const h of halves) { if (open) this.chestOpeners.start(h[0], y, h[1], null); else this.chestOpeners.stop(h[0], y, h[1], null); } return; }
         this.sounds.play(snd + (open ? '.open' : '.close'), 0.5, Math.random() * 0.1 + 0.9, [sx, sy, sz]);
         // ContainerOpenersCounter: GameEvent.CONTAINER_OPEN and CLOSE by the player, at each half
         for (const h of halves) this.vibes.post(open ? 'container_open' : 'container_close', h[0] + 0.5, y + 0.5, h[1] + 0.5, this.mobs.player);
         if (barrel) { const cur = this.world.getState(x, y, z); if (b.name(cur) === name) this.sim.setBlock(x, y, z, b.with(cur, 'open', open ? 'true' : 'false'), 3); }
-        else for (const h of halves) {
-          this.special.setOpen(h[0], y, h[1], open);
-          // TrappedChestBlockEntity.signalOpenCount: the blocks around and below hear that the signal changed
-          if (name === 'trapped_chest') { const blk = this.blocks.stateBlock[state]; this.sim.updateNeighborsAt(h[0], y, h[1], blk); this.sim.updateNeighborsAt(h[0], y - 1, h[1], blk); }
-        }
+        // (the lid of an ender chest)
+        else this.special.setOpen(x, y, z, open);
       };
       set(true);
       // ChestBlock, BarrelBlock and EnderChestBlock.useWithoutItem: the piglins that see it take offence
@@ -1212,6 +1226,8 @@ export class Game {
   readonly shelves = new Shelves(this);
   /** crafters: crafting by redstone, their switched off slots */
   readonly crafters = new Crafters(this);
+  /** who has which chest open (the player, copper golems): lids, sounds, a trapped chest's signal */
+  readonly chestOpeners = new ChestOpeners(this);
   /** the player's name (what signs a book, and what commands call the player) */
   readonly playerName = 'Player';
   private namePose = new Pose();
@@ -1635,6 +1651,33 @@ export class Game {
     return 1;
   }
   /** CampfireBlock.useItemOn: food that cooks on a campfire goes onto it while it has room (else it is taken in for nothing) */
+  /**
+   * CopperGolemStatueBlock.useItemOn: anything but an axe turns a statue to its next pose (with the sound of a golem becoming a
+   * statue); on statues that still weather, honeycomb waxes instead, and an axe on one of new copper brings the golem back
+   * (WeatheringCopperGolemStatueBlock: CopperGolemStatueBlockEntity.removeStatue, with its name, facing the statue's way)
+   */
+  private useStatue(h: Hit, held: ItemStack | null): number {
+    const b = this.blocks, name = b.name(h.state);
+    if (!this.info.isA(name, 'CopperGolemStatueBlock')) return 0;
+    const axe = !!held && this.survival.items.inTag(held.id, 'axes'), weathering = this.sim.copper.ageOf(h.state) >= 0;
+    if (axe) {
+      if (!weathering || this.sim.copper.ageOf(h.state) !== 0) return 0;
+      const be = this.survival.blockEntities.get(h.x, h.y, h.z);
+      const yRot = ({ south: 0, west: 90, north: 180, east: 270 } as Record<string, number>)[b.get(h.state, 'facing') ?? 'north'] ?? 0;
+      const m = this.mobs.spawn('copper_golem', h.x + 0.5, h.y, h.z + 0.5, false, yRot, undefined, 'triggered', undefined, false);
+      if (!m) return 0;
+      if (be?.customName !== undefined) m.data.customName = be.customName;
+      (m as CopperGolem).playSpawnSound();
+      this.survival.damageHeld(1);
+      this.sim.removeBlock(h.x, h.y, h.z);
+      return 1;
+    }
+    if (weathering && held?.id === 'honeycomb') return 0;
+    this.sounds.play('entity.copper_golem_become_statue', 1, 1, [h.x + 0.5, h.y + 0.5, h.z + 0.5]);
+    this.sim.setBlock(h.x, h.y, h.z, this.sim.cycle(h.state, 'copper_golem_pose'), 3);
+    this.vibes.atBlock('block_change', h.x, h.y, h.z, this.mobs.player);
+    return 1;
+  }
   private useCampfire(h: Hit, held: ItemStack | null): number {
     if (!held || !this.info.isA(this.blocks.name(h.state), 'CampfireBlock')) return 0;
     const bes = this.survival.blockEntities;
@@ -1730,7 +1773,7 @@ export class Game {
       // CakeBlock and CandleCakeBlock.useItemOn and useWithoutItem: a candle onto a whole cake, a slice eaten, a candle blown out
       if (result === 0 && !sneaking) result = this.useCake(h, held, hand);
       // FlowerPotBlock, CampfireBlock and ChiseledBookShelfBlock.useItemOn and useWithoutItem (2: taken in, but no swing)
-      for (const use of [() => this.useFlowerPot(h, held, hand), () => this.useCampfire(h, held), () => this.useBookshelf(h, held, hand), () => this.archaeology.usePot(h, held, hand), () => this.trials.useVault(h, held), () => this.books.use(h, held, hand), () => this.shelves.use(h, held, hand)]) {
+      for (const use of [() => this.useStatue(h, held), () => this.useFlowerPot(h, held, hand), () => this.useCampfire(h, held), () => this.useBookshelf(h, held, hand), () => this.archaeology.usePot(h, held, hand), () => this.trials.useVault(h, held), () => this.books.use(h, held, hand), () => this.shelves.use(h, held, hand)]) {
         if (result !== 0 || sneaking) break;
         const r = use(); if (r === 2) return true; result = r;
       }
@@ -1869,6 +1912,8 @@ export class Game {
     } else { this.hit = null; this.mobHit = null; this.cartHit = null; this.boatHit = null; this.knotHit = null; this.ballHit = null; this.bulletHit = null; this.frameHit = null; this.paintingHit = null; this.crystalHit = null; this.missTime = 10000; this.survival.stopDestroy(); }
     // ServerLevel.tick: the weather, scheduled ticks, then the chunks (lightning, ice and snow, random block ticks), then block events (pistons)
     this.weather.tick();
+    // ChestBlock.tick: the openers of an open chest are counted again
+    this.chestOpeners.tick();
     this.sim.tick(() => {
       this.weather.tickThunder();
       if (this.randomTickSpeed <= 0) return;
@@ -2134,9 +2179,11 @@ export class Game {
       for (const m of this.mobs.list) {
         const hd = m.leash; if (!hd || m.removed || Math.abs(m.x - frame.x) > 96 || Math.abs(m.z - frame.z) > 96) continue;
         const lp = (a: number, b: number) => a + (b - a) * pt, br = (lp(m.yBodyRotO, m.yBodyRot) * Math.PI) / 180;
-        // Leashable.getLeashOffset: eye height, four tenths of the width forward, turned with the body
-        const ox = -Math.sin(br) * m.width * 0.4, oz = Math.cos(br) * m.width * 0.4;
-        const sx = lp(m.ox, m.x) + ox, sy = lp(m.oy, m.y) + m.eyeHeight, sz = lp(m.oz, m.z) + oz;
+        // Leashable.getLeashOffset: eye height, four tenths of the width forward, turned with the body (a kind's own: a copper
+        // golem's middle)
+        const lo = (m as unknown as { leashOffset?(): number[] }).leashOffset?.() ?? [0, m.eyeHeight, m.width * 0.4];
+        const ox = lo[0] * Math.cos(br) - lo[2] * Math.sin(br), oz = lo[0] * Math.sin(br) + lo[2] * Math.cos(br);
+        const sx = lp(m.ox, m.x) + ox, sy = lp(m.oy, m.y) + lo[1], sz = lp(m.oz, m.z) + oz;
         let ex: number, ey2: number, ez: number, el: number;
         if (hd === 'player') {
           // Player.getRopeHoldPosition: by the right hand

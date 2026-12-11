@@ -6,6 +6,7 @@ import { Mob, MobDef, MobWorld, HurtSource, Target } from './entity';
 import { Goal, MOVE, LOOK, MeleeAttackGoal, LookAtPlayerGoal, RandomLookAroundGoal, HurtByTargetGoal, NearestMobTargetGoal, WaterAvoidingRandomStrollGoal, landRandomPos, defaultRandomPosTowards } from './goals';
 import { RangedAttackGoal } from './witch';
 import { Villager } from './villager';
+import { CopperGolem } from './coppergolem';
 
 type P3 = [number, number, number];
 
@@ -102,18 +103,35 @@ class VillageStrollGoal extends Goal {
   canContinue() { return !this.m.nav.isDone(); }
   start() { this.m.nav.moveTo(this.pos[0], this.pos[1], this.pos[2], this.speed); }
 }
-/** OfferFlowerGoal: in the day, once in a long while, a poppy held out to a villager nearby for twenty seconds */
+/**
+ * OfferFlowerGoal: in the day, once in a long while, a poppy held out for twenty seconds to the nearest villager or copper
+ * golem (candidate_for_iron_golem_gift) within six blocks; a copper golem still close at the end takes it for its antenna
+ */
 class OfferFlowerGoal extends Goal {
   private v: Mob | null = null; private time = 0;
   constructor(private g: IronGolem) { super(); this.flags = MOVE | LOOK; }
+  /** getGolemBoundingBox: its box grown six blocks across and two up and down */
+  private near(o: Mob): boolean {
+    const g = this.g, a = g.box(), b = o.box();
+    return b[0] < a[3] + 6 && b[3] > a[0] - 6 && b[1] < a[4] + 2 && b[4] > a[1] - 2 && b[2] < a[5] + 6 && b[5] > a[2] - 6;
+  }
   canUse() {
     const g = this.g; if (!g.world.brightOutside() || g.rnd.int(8000) !== 0) return false;
-    this.v = g.world.mobs.find((o) => o instanceof Villager && o.alive && Math.abs(o.x - g.x) < 6 && Math.abs(o.y - g.y) < 2 && Math.abs(o.z - g.z) < 6) ?? null;
+    let best: Mob | null = null, bd = Infinity;
+    for (const o of g.world.mobs) {
+      if (!(o instanceof Villager || o instanceof CopperGolem) || !o.alive || !this.near(o)) continue;
+      const d = o.distSq(g.x, g.y, g.z); if (d <= 36 && d < bd) { bd = d; best = o; }
+    }
+    this.v = best;
     return !!this.v;
   }
   canContinue() { return this.time > 0; }
   start() { this.time = 400; this.g.flowerTick = 400; }
-  stop() { this.g.flowerTick = 0; this.v = null; }
+  stop() {
+    this.g.flowerTick = 0;
+    if (this.time === 0 && this.v instanceof CopperGolem && this.v.alive && !this.v.antenna && this.near(this.v)) this.v.takeFlower();
+    this.v = null;
+  }
   tick() { const v = this.v; if (v) this.g.lookCtl.setLookAt(v.x, v.eyeY, v.z, 30, 30); this.time--; }
 }
 /** DefendVillageTargetGoal: a player whom a villager nearby hates (reputation -100 or worse) */

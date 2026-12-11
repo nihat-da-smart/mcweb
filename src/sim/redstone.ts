@@ -480,7 +480,7 @@ export class Redstone {
         tick: (s, x, y, z) => { if (b.get(s, 'level') === '7') { sim.setBlock(x, y, z, b.with(s, 'level', '8'), 3); sim.sound('block.composter.ready', x, y, z, 1, 1); } },
       }, LayeredCauldronBlock: { analog: (s) => +b.get(s, 'level')! }, LavaCauldronBlock: { analog: () => 3 },
       BeehiveBlock: { analog: (s) => +b.get(s, 'honey_level')! }, EndPortalFrameBlock: { analog: (s) => (on(s, 'eye') ? 15 : 0) },
-      RespawnAnchorBlock: { analog: (s) => Math.floor(Math.fround(Math.fround(+b.get(s, 'charges')! / 4) * 15)) }, CopperGolemStatueBlock: { analog: (s) => propIndex(s, 'copper_golem_pose') + 1 },
+      RespawnAnchorBlock: { analog: (s) => Math.floor(Math.fround(Math.fround(+b.get(s, 'charges')! / 4) * 15)) }, CopperGolemStatueBlock: { analog: (s) => propIndex(s, 'copper_golem_pose') + 1, onRemove: outputGone },
       // and from containers
       ChestBlock: container, BarrelBlock: container, AbstractFurnaceBlock: container, BrewingStandBlock: container, ChiseledBookShelfBlock: container,
       // SculkSensorBlock and CalibratedSculkSensorBlock: the power of the vibration it took in, while active (a calibrated

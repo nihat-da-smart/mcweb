@@ -19,6 +19,8 @@ export class GroundNavigation {
   followRange = 16;
   /** GroundPathNavigation.setAvoidSun: paths stop where the sky opens up (RestrictSunGoal) */
   avoidSun = false;
+  /** GroundPathNavigation.setCanPathToTargetsBelowSurface: a target inside a block is not moved up out of it (a copper golem's chest) */
+  belowSurface = false;
   /** AmphibiousPathNavigation (the drowned): paths are followed in the water as well, at the height of the nodes, skipping nodes it can swim straight to */
   amphibious = false;
   /** WaterBoundPathNavigation (fish, squid, dolphins): paths through the water only, from the middle of the body */
@@ -103,7 +105,7 @@ export class GroundNavigation {
     const m = this.mob, w = m.world;
     x = Math.floor(x); y = Math.floor(y); z = Math.floor(z);
     if (!w.isLoaded(x, z)) return null;
-    if (!this.water && !this.flying) y = this.surfacePos(x, y, z);
+    if (!this.water && !this.flying && !this.belowSurface) y = this.surfacePos(x, y, z);
     if (m.y < w.minY || !this.canUpdatePath()) return null;
     if (this.path && !this.path.isDone() && this.targetPos && this.targetPos[0] === x && this.targetPos[1] === y && this.targetPos[2] === z) return this.path;
     const path = this.finder.findPath(w, m, x, y, z, maxLen, reachRange, this.visitedMult);
