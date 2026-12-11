@@ -752,12 +752,15 @@ export class Survival {
     this.stats.custom('deaths');
     this.stats.reset('custom', 'time_since_death'); this.stats.reset('custom', 'time_since_rest');
     // DamageSource.getLocalizedDeathMessage: the victim, and whoever is behind the damage
-    const by = src?.by, killer = by ? (by.isPlayer ? 'Player' : ((by as Mob).data?.customName as string | undefined) ?? g.uiAssets.tr('entity.minecraft.' + (by as Mob).def.type)) : '';
+    // (each by its display name: with the prefix, suffix and colour of its team)
+    const me = g.cmdEntities.player().display();
+    const by = src?.by, killer = by ? (by.isPlayer ? me : g.cmdEntities.mob(by as Mob).display()) : '';
     // (a hot sulfur cube is behind its heat: the ".player" form of the message names it)
-    this.deathMessage = (type === 'mob' || type === 'mob_attack_no_aggro' || type === 'arrow') && !killer ? g.uiAssets.tr('death.attack.generic', 'Player') : g.uiAssets.tr((DEATH[type] ?? DEATH.generic) + (type === 'sulfur_cube_hot' && killer ? '.player' : ''), 'Player', killer);
+    this.deathMessage = (type === 'mob' || type === 'mob_attack_no_aggro' || type === 'arrow') && !killer ? g.uiAssets.tr('death.attack.generic', me) : g.uiAssets.tr((DEATH[type] ?? DEATH.generic) + (type === 'sulfur_cube_hot' && killer ? '.player' : ''), me, killer);
     // ServerPlayer.die: the death message goes to the chat (the game rule show_death_messages; without it the death screen
-    // has no message either)
-    if (g.rules.showDeathMessages) g.chat(this.deathMessage); else this.deathMessage = '';
+    // has no message either), unless the player's team hides it from its own team or from everyone
+    const vis = g.scoreboard.teamOfHolder(g.playerName)?.deathMessageVisibility ?? 'always';
+    if (g.rules.showDeathMessages) { if (vis === 'always' || vis === 'hideForOtherTeams') g.chat(this.deathMessage); } else this.deathMessage = '';
     // tellNeutralMobsThatIDied: the neutral mobs within 32 blocks (10 up and down) of where the player died forgive them
     if (g.rules.forgiveDeadPlayers) {
       const bx = Math.floor(p.x), by = Math.floor(p.y), bz = Math.floor(p.z);

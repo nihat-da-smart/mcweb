@@ -5,3 +5,5 @@ import './world';
 import './scoreboard';
 import './execute';
 import './text';
+import './teams';
+import './misc';

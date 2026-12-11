@@ -105,6 +105,7 @@ export class Mobs {
       thundering: () => g.weather.isThundering(),
       mobGriefing: () => g.rules.mobGriefing !== false,
       rule: (k) => g.rules[k],
+      allied: (a, b) => this.allied(a, b), pushOk: (a, b) => this.pushOk(a, b),
       playerPushable: () => !sv().dead && !sv().spectator && !g.player.onClimbable(),
       playerRiding: () => !!g.player.vehicle,
       damageIs: (type, tag) => g.survival.ench.damageIs(type, tag),
@@ -474,6 +475,29 @@ export class Mobs {
     const ench = this.game.survival.ench;
     if (tool?.ench && Object.keys(tool.ench).some((e) => ench.inTag(e, 'prevents_infested_spawns'))) return;
     const m = this.spawn('silverfish', x + 0.5, y, z + 0.5, false, 0); if (m) this.poof(m);
+  }
+  /** the team of a mob (by the uuid its scores and team are kept under) or of the player */
+  teamOf(t: Target): import('../scoreboard').Team | undefined {
+    const sb = this.game.scoreboard; if (!sb.teams.size) return undefined;
+    if (t.isPlayer) return sb.teamOfHolder(this.game.playerName);
+    const id = t instanceof Mob ? mobUuidIfAny(t) : null; return id ? sb.teamOfHolder(id) : undefined;
+  }
+  /** Entity.isAlliedTo: on the same team */
+  allied(a: Target, b: Target): boolean { const ta = this.teamOf(a); return !!ta && ta === this.teamOf(b); }
+  /** EntitySelector.pushableBy: what the collision rules of their teams let push each other */
+  pushOk(a: Target, b: Target): boolean {
+    if (!this.game.scoreboard.teams.size) return true;
+    const ta = this.teamOf(a), tb = this.teamOf(b), ra = ta?.collisionRule ?? 'always', rb = tb?.collisionRule ?? 'always';
+    if (ra === 'never' || rb === 'never') return false;
+    const same = !!ta && ta === tb;
+    if ((ra === 'pushOwnTeam' || rb === 'pushOwnTeam') && same) return false;
+    return (ra !== 'pushOtherTeams' && rb !== 'pushOtherTeams') || same;
+  }
+  /** Entity.isInvisibleTo the player: invisible, unless the player is a spectator or on its team and the team sees friendly invisibles */
+  invisibleToPlayer(m: Mob): boolean {
+    if (!m.invisible) return false;
+    if (this.game.survival.spectator) return false;
+    const t = this.teamOf(m); return !(t && t.seeFriendlyInvisibles && t === this.teamOf(this.player));
   }
   /** a new mob of a kind (some kinds have a class of their own) */
   private make(def: MobDef): Mob { return def.create ? def.create(this.world, def) : new Mob(this.world, def); }
@@ -1154,7 +1178,7 @@ export class Mobs {
     if (max <= 0 || sv.dead || sv.spectator) return;
     const b = g.player.box(); let all = 0, free = 0;
     for (const m of this.list) {
-      if (m.removed || !m.alive || !m.pushable()) continue;
+      if (m.removed || !m.alive || !m.pushable() || !this.pushOk(this.player, m)) continue;
       const q = m.box(); if (!(b[0] < q[3] && b[3] > q[0] && b[1] < q[4] && b[4] > q[1] && b[2] < q[5] && b[5] > q[2])) continue;
       all++; if (!m.vehicle) free++;
     }
@@ -1197,7 +1221,7 @@ export class Mobs {
       }
       // Entity.push between the player and a mob it touches
       // (the player and the mob it rides do not push each other, a ridden mob is not pushed, a riding player is not)
-      if (m.alive && !sv.dead && p.vehicle !== m && !m.noPhysics) {
+      if (m.alive && !sv.dead && p.vehicle !== m && !m.noPhysics && this.pushOk(this.player, m)) {
         const b = m.box();
         if (pb[0] < b[3] && pb[3] > b[0] && pb[1] < b[4] && pb[4] > b[1] && pb[2] < b[5] && pb[5] > b[2]) {
           let xa = m.x - p.x, za = m.z - p.z, dd = Math.max(Math.abs(xa), Math.abs(za));

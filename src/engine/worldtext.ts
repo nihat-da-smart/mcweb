@@ -5,6 +5,7 @@ import type { UiAssets } from '../ui/assets';
 import { EntityBatches, SHADOW, SEE_THROUGH, NAME } from './geom';
 import { lightWord } from './dynamic';
 import type { Pose } from './pose';
+import { FORMAT_COLORS } from '../ui/gfx';
 
 const QUAD = [0, 1, 2, 0, 2, 3];
 /** the name the renderer knows a sheet of the font by */
@@ -12,8 +13,8 @@ export const fontSheet = (k: number) => '@font' + k;
 
 export class WorldText {
   constructor(private a: UiAssets) {}
-  /** Font.width */
-  width(s: string): number { return this.a.textWidth(s); }
+  /** Font.width (of what is drawn: not the formatting codes) */
+  width(s: string): number { return this.a.textWidth(s.indexOf('\u00a7') < 0 ? s : s.replace(/\u00a7#[0-9a-fA-F]{6}|\u00a7./g, '')); }
   /** the longest start of the text that fits the width (Font.split, first line, for a single word line) */
   fit(s: string, max: number): string { let w = 0, out = ''; for (const ch of s) { w += this.width(ch); if (w > max) break; out += ch; } return out; }
   /**
@@ -41,8 +42,19 @@ export class WorldText {
     const a = this.a, m = P.m;
     if (((argb >>> 24) & 0xfc) === 0) argb = (argb | 0xff000000) >>> 0;
     // the vertex colour: alpha, blue, green, red from the top byte down
-    const col = ((((argb >>> 24) & 255) << 24) | ((argb & 255) << 16) | (argb & 0xff00) | ((argb >>> 16) & 255)) >>> 0;
-    for (const ch of s) {
+    const word = (c: number) => ((((argb >>> 24) & 255) << 24) | ((c & 255) << 16) | (c & 0xff00) | ((c >>> 16) & 255)) >>> 0;
+    let col = word(argb);
+    // (a colour code of the text gives its colour, with the alpha asked for; the other codes and marks draw nothing)
+    for (let i = 0; i < s.length; i++) {
+      let ch = s[i];
+      if (ch === '\u00a7' && i + 1 < s.length) {
+        const k = s[i + 1].toLowerCase();
+        if (k === '#') { col = word(parseInt(s.slice(i + 2, i + 8), 16)); i += 7; }
+        else if (FORMAT_COLORS[k] !== undefined) col = word(FORMAT_COLORS[k]);
+        else if (k === 'r') col = word(argb);
+        i++; continue;
+      }
+      const cp = s.codePointAt(i)!; if (cp > 0xffff) { ch = String.fromCodePoint(cp); i++; }
       if (ch === ' ') { x += a.space; continue; }
       const g = a.glyphs[ch], sheet = g ? a.sheets[g[0]] : null; if (!g || !sheet) { x += 6; continue; }
       // the columns the glyph fills (as the GUI draws it): the rest of its cell on the sheet is empty

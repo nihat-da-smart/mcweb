@@ -865,7 +865,8 @@ export const TYPES: Record<string, ArgType> = {
     suggest(b, _n, src) { const at = src.relevant(); return suggestCoords(b, b.remaining.startsWith('^') ? [['^', '^', '^']] : [at ?? ['~', '~', '~']], validator((r) => coords3(r, true))); },
   },
   'minecraft:vec3': {
-    parse(r, n) { return coords3(r, false, n.props?.center !== false); },
+    // (Vec3Argument.vec3(false): the particle's spread takes whole numbers as they are)
+    parse(r, n) { return coords3(r, false, n.props?.center !== false && n.path !== 'particle name pos delta'); },
     suggest(b, _n, src) { const at = src.absolute(); return suggestCoords(b, b.remaining.startsWith('^') ? [['^', '^', '^']] : [at ?? ['~', '~', '~']], validator((r) => coords3(r, false))); },
   },
   'minecraft:vec2': { parse(r) { return coords2(r, false); } },

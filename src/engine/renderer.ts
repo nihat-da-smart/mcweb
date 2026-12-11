@@ -46,13 +46,13 @@ void main() {
 }`;
 /** rendertype_outline: the model's texture cut out, in one colour (white: no team) */
 const OUTLINE_VS = `#version 300 es
-layout(location=0) in vec3 aPos; layout(location=1) in vec2 aUV;
-uniform mat4 uProj; uniform mat4 uView; out vec2 vUV;
-void main() { gl_Position = uProj * uView * vec4(aPos, 1.0); vUV = aUV; }`;
+layout(location=0) in vec3 aPos; layout(location=1) in vec2 aUV; layout(location=2) in vec4 aColor;
+uniform mat4 uProj; uniform mat4 uView; out vec2 vUV; out vec3 vCol;
+void main() { gl_Position = uProj * uView * vec4(aPos, 1.0); vUV = aUV; vCol = aColor.rgb; }`;
 const OUTLINE_FS = `#version 300 es
 precision highp float;
-uniform sampler2D uTex; in vec2 vUV; out vec4 o;
-void main() { if (texture(uTex, vUV).a < 0.1) discard; o = vec4(1.0); }`;
+uniform sampler2D uTex; in vec2 vUV; in vec3 vCol; out vec4 o;
+void main() { if (texture(uTex, vUV).a < 0.1) discard; o = vec4(vCol, 1.0); }`;
 /** core/screenquad: a quad over the target, with the texture coordinates of the target */
 const SCREEN_VS = `#version 300 es
 layout(location=0) in vec3 aPos; out vec2 texCoord;

@@ -9,18 +9,19 @@ import { keyDisplay } from '../../engine/keys';
 import type { Selector } from './selector';
 import type { Ent } from './ents';
 
-const COLORS: Record<string, string> = { black: '0', dark_blue: '1', dark_green: '2', dark_aqua: '3', dark_red: '4', dark_purple: '5', gold: '6', gray: '7', dark_gray: '8', blue: '9', green: 'a', aqua: 'b', red: 'c', light_purple: 'd', yellow: 'e', white: 'f' };
+/** a team colour's (ChatFormatting's) code */
+export const TEAM_CODES: Record<string, string> = { black: '0', dark_blue: '1', dark_green: '2', dark_aqua: '3', dark_red: '4', dark_purple: '5', gold: '6', gray: '7', dark_gray: '8', blue: '9', green: 'a', aqua: 'b', red: 'c', light_purple: 'd', yellow: 'e', white: 'f' };
 interface Style { color?: string; bold?: boolean; italic?: boolean; underlined?: boolean; strikethrough?: boolean; obfuscated?: boolean; hover?: string }
 /** the formatting codes for a style, from the plain default */
 function codes(s: Style): string {
-  let out = s.color ? (s.color.startsWith('#') ? '§#' + s.color.slice(1) : '§' + (COLORS[s.color] ?? 'f')) : '§r';
+  let out = s.color ? (s.color.startsWith('#') ? '§#' + s.color.slice(1) : '§' + (TEAM_CODES[s.color] ?? 'f')) : '§r';
   if (s.obfuscated) out += '§k'; if (s.bold) out += '§l'; if (s.strikethrough) out += '§m'; if (s.underlined) out += '§n'; if (s.italic) out += '§o';
   return out;
 }
 /** Style codecs: what an object's own style changes */
 function styleOf(o: Record<string, unknown>, parent: Style): Style {
   const s: Style = { ...parent }, b = (v: unknown) => v === true || v === 1 || v === 'true';
-  if (typeof o.color === 'string') { const c = o.color.toLowerCase(); if (c in COLORS || /^#[0-9a-f]{6}$/.test(c)) s.color = c; else if (c === 'reset') delete s.color; }
+  if (typeof o.color === 'string') { const c = o.color.toLowerCase(); if (c in TEAM_CODES || /^#[0-9a-f]{6}$/.test(c)) s.color = c; else if (c === 'reset') delete s.color; }
   for (const k of ['bold', 'italic', 'underlined', 'strikethrough', 'obfuscated'] as const) if (k in o) s[k] = b(o[k]);
   return s;
 }
@@ -88,7 +89,7 @@ function render(v: unknown, ctx: TextContext, parent: Style = {}, depth = 0): st
     // SelectorContents: the names of what it finds, apart by the separator (", " in grey by default)
     const src = ctx.source, sel = src ? parseSel(o.selector, src) : null, found = sel && src ? findEntities(sel, src) : [];
     const sep = o.separator !== undefined ? render(o.separator, ctx, st, depth + 1) : '§7, ';
-    body = found.map((e) => codes(st) + e.name()).join(sep);
+    body = found.map((e) => codes(st) + e.display()).join(sep);
   } else if (typeof o.keybind === 'string') body = codes(st) + keyDisplay(o.keybind, ctx.tr);
   if (Array.isArray(o.extra)) body += o.extra.map((x) => render(x, ctx, st, depth + 1)).join('');
   // HoverEvent.ShowText: the text shows its own text when pointed at in the chat
@@ -117,11 +118,11 @@ export function formatScore(value: number, own: unknown, objective: unknown, fal
   if (f.type === 'fixed') return f.text ?? '';
   return styleCodes(f.style) + value;
 }
-/** PlayerTeam.formatNameForTeam: the team's prefix, the name and its suffix, in the team's colour */
+/** PlayerTeam.formatNameForTeam: the team's prefix, the name and its suffix, in the team's colour (each part keeps its own) */
 export function teamName(team: { color: string; prefix: string; suffix: string } | undefined, name: string): string {
   if (!team) return name;
-  const body = team.prefix + name + team.suffix, c = COLORS[team.color];
-  return c ? '\u00a7' + c + body.replace(/\u00a7r/g, '\u00a7r\u00a7' + c) : body;
+  const c = TEAM_CODES[team.color], col = c ? '\u00a7' + c : '\u00a7r', part = (s: string) => (c ? s.replace(/\u00a7r/g, '\u00a7r' + col) : s);
+  return compactCodes((c ? col : '') + part(team.prefix) + col + part(name) + col + part(team.suffix));
 }
 /** the text of a component without its formatting (a plain name) */
 export function plainOf(v: unknown, ctx: TextContext): string { return renderText(v, ctx).replace(/§#[0-9a-fA-F]{6}|§./g, ''); }

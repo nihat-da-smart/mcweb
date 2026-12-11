@@ -143,6 +143,8 @@ export class Sounds {
       const g = this.ctx.createGain(); g.gain.value = vol * this.catVolume(event, source);
       const p = this.panner(this.ctx); p.set(pan, dir);
       src.connect(g); g.connect(p.node); p.node.connect(this.master); src.start();
+      // (kept while it plays, for SoundManager.stop)
+      const playing = { event, cat: source ?? this.categoryOf(event), src }; this.playing.add(playing); src.onended = () => this.playing.delete(playing);
     });
   }
   /**
@@ -260,6 +262,14 @@ export class Sounds {
   stopRecords() { for (const r of this.records.values()) r.a.pause(); this.records.clear(); }
   /** SoundManager.stop on a new level: the records and the music stop (the music manager notices on its next tick) */
   stopAll() { this.music?.pause(); this.stopRecords(); }
+  /** the sounds that play now, with their event and category */
+  private playing = new Set<{ event: string; cat: string; src: AudioBufferSourceNode }>();
+  /** SoundManager.stop (ClientboundStopSoundPacket): the sounds of an event and/or a category, or all of them (music and records too) */
+  stop(event: string | null, category: string | null) {
+    for (const p of [...this.playing]) if ((event === null || p.event === event) && (category === null || p.cat === category)) { try { p.src.stop(); } catch { /* done */ } this.playing.delete(p); }
+    if ((category === null || category === 'music') && (event === null || event === this.playingEvent)) this.music?.pause();
+    if ((category === null || category === 'record') && event === null) this.stopRecords();
+  }
   /** the listener moved: jukeboxes fade with the distance */
   tickRecords() { for (const r of this.records.values()) this.placeRecord(r); }
   /** the places where a record plays (tests) */

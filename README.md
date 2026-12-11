@@ -96,7 +96,9 @@ Commands work in worlds with "Allow Commands" (on by default for creative worlds
 `/difficulty`, `/time` (with the clocks of each dimension, `rate`, `pause` and `resume`), `/weather`, `/give`, `/clear`,
 `/effect`, `/enchant`, `/xp`, `/tp`, `/kill`, `/summon`, `/setblock`, `/fill`, `/gamerule`, `/spawnpoint`,
 `/setworldspawn`, `/recipe`, `/advancement`, `/locate structure`, `/scoreboard`, `/trigger`, `/execute`, `/tellraw`,
-`/title`, `/seed`, `/say`, `/me`, `/msg` (`/tell`, `/w`), `/list` and `/help`; without cheats the ones anyone may use.
+`/title`, `/tag`, `/team`, `/teammsg` (`/tm`), `/ride`, `/rotate`, `/damage`, `/random`, `/playsound`, `/stopsound`,
+`/particle`, `/swing`, `/version`, `/kick`, `/seed`, `/say`, `/me`, `/msg` (`/tell`, `/w`), `/list` and `/help`; without
+cheats the ones anyone may use.
 They run as the game runs them, from its own command tree: every command, `/execute` stage and redirect parsed the way
 Brigadier parses it, with the game's errors (the message, then the place in the command marked in red), the result each
 command gives back (for `execute store`) and the feedback for one target or many. `/execute` has `as`, `at`,
@@ -109,7 +111,10 @@ command gives back (for `execute store`) and the feedback for one target or many
 shows the objective set for it with its 15 highest scores, number formats and display names, and a mob that dies takes
 its scores with it. Text components (`/tellraw`, `/title`, display names) have colours, styles, translations, scores,
 selectors, keybinds and hover text in the chat; `/title` shows the title and subtitle with their fade times and the
-action bar. The up and down arrows walk through what you sent before.
+action bar. Teams color their members' names (in the chat, the death message, name tags and the glowing outline) with
+their prefix and suffix; mobs leave their teammates alone, the collision rule decides who pushes whom, a team may see
+its invisible members, hide name tags or death messages. Mobs keep their tags and team in their save. The up and down
+arrows walk through what you sent before.
 While you type a command the chat does what the game's does, worked out from the game's own command tree (the setup
 copies it from your server jar): the arguments in their colours and what cannot be read in red, the usage of what may
 come next or the error at the cursor above the input, and the list of what fits (shown at once with the Command

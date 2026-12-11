@@ -30,7 +30,7 @@ export class Source {
       o.entity !== undefined ? o.entity : this.entity, o.silent ?? this.silent, o.callback !== undefined ? o.callback : this.callback, o.anchor ?? this.anchor);
   }
   /** withEntity: @s and the name become the entity's */
-  withEntity(e: Ent): Source { return this.copy({ entity: e, name: e.name(), display: e.name() }); }
+  withEntity(e: Ent): Source { return this.copy({ entity: e, name: e.name().replace(/\u00a7#[0-9a-fA-F]{6}|\u00a7./g, ''), display: e.display() }); }
   withPosition(p: Vec3): Source { return this.copy({ pos: p }); }
   withRotation(r: [number, number]): Source { return this.copy({ rot: r }); }
   withAnchor(a: Anchor): Source { return this.copy({ anchor: a }); }

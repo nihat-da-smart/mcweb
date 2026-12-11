@@ -120,7 +120,7 @@ function summon(c: Cmd, pos: Vec3, nbt: Record<string, unknown> | null): number 
     const cart = g.carts.carts.add(type as CartType, x, y, z);
     if (nbt) cartNbt(c, cart, nbt);
     const v = g.cmdEntities.of(cart); if (v && nbt) entityTags(v.ref, nbt);
-    return done(v?.name() ?? name());
+    return done(v?.display() ?? name());
   }
   if (!g.mobs.types().includes(type)) throw c.fail('commands.summon.failed');
   if (!g.mobs.canSpawnType(type)) throw c.fail('commands.summon.failed.peaceful');
@@ -128,7 +128,7 @@ function summon(c: Cmd, pos: Vec3, nbt: Record<string, unknown> | null): number 
   const m = g.mobs.spawn(type, x, y, z, false, 0, undefined, 'command', nbt ?? undefined, !nbt);
   if (!m) throw c.fail('commands.summon.failed');
   if (nbt) entityTags(m, nbt);
-  return done(c.g.cmdEntities.mob(m).name());
+  return done(c.g.cmdEntities.mob(m).display());
 }
 /** Entity.load: the tags of the data */
 function entityTags(ref: object, nbt: Record<string, unknown>) { if (Array.isArray(nbt.Tags)) for (const t of nbt.Tags) if (typeof t === 'string') tagsOf(ref).add(t); }

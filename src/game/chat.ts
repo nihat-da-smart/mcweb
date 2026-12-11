@@ -147,7 +147,7 @@ export class Chat {
     if (!msg) return;
     this.addRecent(msg);
     if (msg.startsWith('/')) perform(playerSource(this.game), msg.slice(1));
-    else this.add(this.game.uiAssets.tr('chat.type.text', 'Player', msg), false, 'player');
+    else this.add(this.game.uiAssets.tr('chat.type.text', this.game.cmdEntities.player().display(), msg), false, 'player');
   }
   /** ChatComponent.draft: an unsent line kept for the next time the chat opens (Save Unsent Chats) */
   draft: string | null = null;

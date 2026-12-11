@@ -107,6 +107,10 @@ export interface MobWorld extends PathLevel {
   mobGriefing(): boolean;
   /** the value of a game rule */
   rule<K extends keyof Rules>(k: K): Rules[K];
+  /** Entity.isAlliedTo by teams: both on the same team */
+  allied?(a: Target, b: Target): boolean;
+  /** EntitySelector.pushableBy by the collision rules of their teams */
+  pushOk?(a: Target, b: Target): boolean;
   /** the player can be pushed (alive, not a spectator, not on a ladder), and whether it rides something */
   playerPushable?(): boolean; playerRiding?(): boolean;
   /** whether a damage type is in a damage type tag (the armour stand's harms) */
@@ -1436,7 +1440,7 @@ export class Mob implements PathMob, Target {
     const b = this.box(), w = this.world;
     this.cramming(b);
     for (const o of w.mobs) {
-      if (o === this || o.removed || o.id < this.id) continue;
+      if (o === this || o.removed || o.id < this.id || (w.pushOk && !w.pushOk(this, o))) continue;
       const ob = o.box();
       if (!(b[0] < ob[3] && b[3] > ob[0] && b[1] < ob[4] && b[4] > ob[1] && b[2] < ob[5] && b[5] > ob[2])) continue;
       let xa = o.x - this.x, za = o.z - this.z, dd = Math.max(Math.abs(xa), Math.abs(za));
@@ -1456,9 +1460,9 @@ export class Mob implements PathMob, Target {
     if (max <= 0 || !this.alive) return;
     let all = 0, free = 0;
     const touch = (q: number[]) => b[0] < q[3] && b[3] > q[0] && b[1] < q[4] && b[4] > q[1] && b[2] < q[5] && b[5] > q[2];
-    for (const o of w.mobs) if (o !== this && !o.removed && o.alive && o.pushable() && touch(o.box())) { all++; if (!o.vehicle) free++; }
+    for (const o of w.mobs) if (o !== this && !o.removed && o.alive && o.pushable() && touch(o.box()) && (!w.pushOk || w.pushOk(this, o))) { all++; if (!o.vehicle) free++; }
     const p = w.player;
-    if (p && w.playerPushable?.() && touch([p.x - p.width / 2, p.y, p.z - p.width / 2, p.x + p.width / 2, p.y + p.height, p.z + p.width / 2])) { all++; if (!w.playerRiding?.()) free++; }
+    if (p && w.playerPushable?.() && (!w.pushOk || w.pushOk(this, p)) && touch([p.x - p.width / 2, p.y, p.z - p.width / 2, p.x + p.width / 2, p.y + p.height, p.z + p.width / 2])) { all++; if (!w.playerRiding?.()) free++; }
     if (all > max - 1 && this.rnd.int(4) === 0 && free > max - 1) this.hurt('cramming', 6);
   }
   /** readAdditionalSaveData for the saved data of a structure's template (what a kind understands of it) */

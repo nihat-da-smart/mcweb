@@ -24,7 +24,7 @@ function javaUuid(text: string): string | null {
  */
 export function holdersOf(c: Cmd, arg: string, wildcard: boolean): Holder[] {
   const h = c.get<HolderArg>(arg), sb = c.g.scoreboard, g = c.g;
-  const ent = (e: Ent): Holder => ({ id: sb.holderOf(e, g.playerName), name: e.name() });
+  const ent = (e: Ent): Holder => ({ id: sb.holderOf(e, g.playerName), name: e.display() });
   if (h.all) { const all = wildcard ? sb.holders() : []; if (!all.length) throw c.fail('argument.scoreHolder.empty'); return all.map((id) => ({ id, name: id })); }
   if (h.selector) {
     const found = findEntities(h.selector, c.src);

@@ -344,11 +344,12 @@ export function spawnChildFromBreeding(m: Mob, p: Mob, noChild = false): Mob | n
 // ---------------- hostile goals
 /** LivingEntity.canAttack: alive, in the world, and not a player who takes no damage */
 // (TamableAnimal.canAttack: a tame animal never turns on its owner, the player)
-const canAttack = (mob: Mob, t: Target | null): t is Target => !!t && t !== mob && t.alive && !t.creative && !(t.isPlayer && mob.data.tame) && !(mob.baby && mob.def.babyHarmless);
+// (TargetingConditions.test: never one on its own team, Entity.isAlliedTo)
+const canAttack = (mob: Mob, t: Target | null): t is Target => !!t && t !== mob && t.alive && !t.creative && !(t.isPlayer && mob.data.tame) && !(mob.baby && mob.def.babyHarmless) && !mob.world.allied?.(mob, t);
 /** TargetingConditions.forCombat: a living survival player within the follow range (sneaking shortens it), in sight if asked */
 function attackable(mob: Mob, mustSee: boolean): boolean {
   const p = mob.world.player;
-  if (!p.alive || p.creative) return false;
+  if (!p.alive || p.creative || mob.world.allied?.(mob, p)) return false;
   const range = Math.max(mob.followRange * (p.sneaking ? 0.8 : 1), 2);
   if (mob.distSq(p.x, p.y, p.z) > range * range) return false;
   return !mustSee || mob.canSee(p.x, p.eyeY, p.z);

@@ -29,7 +29,7 @@ command('say message', (c) => { c.g.chatHud.add(c.tr('chat.type.announcement', c
 command('msg targets message', (c) => {
   const players = getPlayers(c.get<Selector>('targets'), c.src), text = messageText(c, 'message');
   for (const p of players) {
-    c.src.sendSystem('§7§o' + c.tr('commands.message.display.outgoing', p.name(), text));
+    c.src.sendSystem('§7§o' + c.tr('commands.message.display.outgoing', p.display(), text));
     if (p.isPlayer) c.g.chatHud.add('§7§o' + c.tr('commands.message.display.incoming', c.src.display, text), false, 'player');
   }
   return players.length;
@@ -62,7 +62,7 @@ function setModes(c: Cmd, players: Ent[], mode: GameMode): number {
     g.setGameMode(mode, true); n++;
     const name = c.tr('gameMode.' + mode);
     if (c.src.entity === p) c.ok('commands.gamemode.success.self', true, name);
-    else { if (g.rules.sendCommandFeedback) g.chat(c.tr('gameMode.changed', name)); c.ok('commands.gamemode.success.other', true, p.name(), name); }
+    else { if (g.rules.sendCommandFeedback) g.chat(c.tr('gameMode.changed', name)); c.ok('commands.gamemode.success.other', true, p.display(), name); }
   }
   return n;
 }

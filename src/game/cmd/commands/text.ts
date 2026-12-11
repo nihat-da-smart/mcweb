@@ -13,7 +13,7 @@ command('tellraw targets message', (c) => {
 function titles(c: Cmd, key: string, act: (p: Ent) => void) {
   const t = new Tracker<Ent>();
   for (const p of getPlayers(c.get<Selector>('targets'), c.src)) { act(p); t.track(p); }
-  return t.send(c, true, (p) => c.tr(`commands.title.${key}.single`, p.name()), (n) => c.tr(`commands.title.${key}.multiple`, n));
+  return t.send(c, true, (p) => c.tr(`commands.title.${key}.single`, p.display()), (n) => c.tr(`commands.title.${key}.multiple`, n));
 }
 command('title targets clear', (c) => titles(c, 'cleared', () => c.g.clearTitles(false)));
 command('title targets reset', (c) => titles(c, 'reset', () => c.g.clearTitles(true)));

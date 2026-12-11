@@ -33,6 +33,13 @@ if (fs.existsSync(regFile)) {
   const regs = JSON.parse(fs.readFileSync(regFile, 'utf8')); out.registries = {};
   for (const k of ['minecraft:entity_type', 'minecraft:particle_type', 'minecraft:sound_event', 'minecraft:attribute', 'minecraft:mob_effect', 'minecraft:potion', 'minecraft:block', 'minecraft:item']) if (regs[k]) out.registries[k] = Object.keys(regs[k].entries);
 }
+// the registries a data pack fills (the client jar's data folder): damage types, world clocks, dialogs
+const clientDir = process.argv[3];
+if (clientDir) for (const k of ['damage_type', 'world_clock', 'dialog']) {
+  const dir = path.join(clientDir, 'data/minecraft', k); if (!fs.existsSync(dir)) continue;
+  out.registries ??= {};
+  out.registries['minecraft:' + k] = fs.readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => 'minecraft:' + f.slice(0, -5)).sort();
+}
 fs.mkdirSync('public', { recursive: true });
 fs.writeFileSync('public/commands.json', JSON.stringify(out));
 console.log(`commands: ${Object.keys(out.children ?? {}).length} commands, ${fs.statSync('public/commands.json').size >> 10} KB`);

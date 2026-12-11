@@ -1,4 +1,6 @@
 // Game bootstrap and main loop: assets, world lifecycle, player, input, interaction, rendering.
+import { FORMAT_COLORS } from '../ui/gfx';
+import { TEAM_CODES } from '../game/cmd/text';
 import { CommandBlocks, GAME_MASTER_BLOCKS } from '../game/commandblocks';
 import { CommandBlockEditScreen } from '../ui/commandblock';
 import { Scoreboard } from '../game/scoreboard';
@@ -2414,7 +2416,8 @@ export class Game {
         }
         // EntityRenderer.getBlockLightLevel: blazes and magma cubes glow at full block light
         const ml = w.getLight(Math.floor(m.x), Math.floor(m.y + m.eyeHeight), Math.floor(m.z));
-        this.mobRenderer.seesInvisible = sv.spectator;
+        // (Entity.isInvisibleTo: a spectator, or a team that sees its invisible members, sees it at 15%)
+        this.mobRenderer.seesInvisible = m.invisible && !this.mobs.invisibleToPlayer(m);
         const mlight = m.def.fullBright ? (ml < 0 ? 0xff : (ml & 0xf0) | 15) : ml;
         // IllusionerRenderer.submit: an invisible illusioner is four of itself about where it is, each wavering a little
         if (m instanceof Illusioner && m.invisible) {
@@ -2422,14 +2425,25 @@ export class Game {
           m.illusionOffsets(pt).forEach((o, i) => this.mobRenderer.draw(m, this.special.batches, frame.x - o[0] - Math.cos(i + age * 0.5) * 0.025, frame.y - o[1] - Math.cos(i + age * 0.75) * 0.0125, frame.z - o[2] - Math.cos(i + age * 0.7) * 0.025, pt, mlight));
         } else this.mobRenderer.draw(m, this.special.batches, frame.x, frame.y, frame.z, pt, mlight);
         // Minecraft.shouldEntityAppearGlowing: a mob with the glowing effect (or made to glow) is drawn again for its outline
-        if (m.effects.has('glowing') || m.data.glowing) { this.mobRenderer.outlinePass = true; this.mobRenderer.draw(m, this.glowBatches, frame.x, frame.y, frame.z, pt, 0xff); this.mobRenderer.outlinePass = false; }
+        if (m.effects.has('glowing') || m.data.glowing) {
+          // (Entity.getTeamColor: the outline in the colour of its team, white without one)
+          const marks = new Map(this.glowBatches.list.map((b) => [b, b.batch.n] as [unknown, number]));
+          this.mobRenderer.outlinePass = true; this.mobRenderer.draw(m, this.glowBatches, frame.x, frame.y, frame.z, pt, 0xff); this.mobRenderer.outlinePass = false;
+          const team = this.mobs.teamOf(m), rgb = team && team.color !== 'reset' ? FORMAT_COLORS[TEAM_CODES[team.color] ?? 'f'] ?? 0xffffff : 0xffffff;
+          // (OutlineBufferSource: one colour for the whole silhouette, whatever its parts are tinted)
+          const word = (0xff000000 | ((rgb & 0xff) << 16) | (rgb & 0xff00) | ((rgb >> 16) & 0xff)) >>> 0;
+          for (const b of this.glowBatches.list) for (let o = marks.get(b) ?? 0; o < b.batch.n; o += 7) b.batch.u[o + 5] = word;
+        }
         if (m.showsFire() && m.alive) this.effects.flame(m.ox + (m.x - m.ox) * pt - frame.x, m.oy + (m.y - m.oy) * pt - frame.y, m.oz + (m.z - m.oz) * pt - frame.z, m.width, m.height, frame.yaw, w.getLight(Math.floor(m.x), Math.floor(m.y + m.eyeHeight), Math.floor(m.z)));
         // MobRenderer.getShadowRadius: half the size under a baby
         drawShadow(this.special.batches, w, this.info, m.ox + (m.x - m.ox) * pt, m.oy + (m.y - m.oy) * pt, m.oz + (m.z - m.oz) * pt, m.shadowRadius, 1, frame.x, frame.y, frame.z, darken);
         // MobRenderer.shouldShowName: a named mob shows its name while the crosshair is on it, within 64 blocks (not while it is
         // invisible, unless to a spectator: LivingEntityRenderer); ArmorStandRenderer: a stand only when its name is set visible
-        const name = m.data.customName as string | undefined;
-        const shows = m.def.type === 'armor_stand' ? !!m.data.nameVisible : (m === this.mobHit || !!m.data.nameVisible) && (!m.invisible || sv.spectator);
+        // (LivingEntityRenderer.shouldShowName: the name tag visibility of its team, against the player's team; the name with the team's colours)
+        const name = m.data.customName !== undefined ? this.cmdEntities.mob(m).display() : undefined;
+        const team = this.mobs.teamOf(m), mine = team ? this.mobs.teamOf(this.mobs.player) : undefined, seen = !this.mobs.invisibleToPlayer(m);
+        const tagged = !team || team.nametagVisibility === 'always' ? seen : team.nametagVisibility === 'never' ? false : team.nametagVisibility === 'hideForOtherTeams' ? (!mine ? seen : team === mine && (team.seeFriendlyInvisibles || seen)) : (!mine ? seen : team !== mine && seen);
+        const shows = m.def.type === 'armor_stand' ? !!m.data.nameVisible && tagged : (m === this.mobHit || !!m.data.nameVisible) && tagged;
         if (name && !this.options.hideGui && shows) {
           const nx = m.ox + (m.x - m.ox) * pt - frame.x, ny = m.oy + (m.y - m.oy) * pt + m.height + 0.5 - frame.y, nz = m.oz + (m.z - m.oz) * pt - frame.z;
           if (nx * nx + (ny - m.height - 0.5) ** 2 + nz * nz <= 4096) {

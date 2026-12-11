@@ -1,5 +1,6 @@
 // The entities as commands see them (Entity for selectors, /kill, /tp, /tag and /execute): one view over the port's own
 // kinds of entity, the player, mobs, dropped items, experience orbs, projectiles, vehicles and what hangs on walls.
+import { teamName } from './text';
 import type { Game } from '../../engine/game';
 import type { Mob } from '../mobs/entity';
 
@@ -21,6 +22,8 @@ export interface Ent {
   box(): Box;
   /** Entity.getPlainTextName: the custom name, or the name of its type (an item's is the item's) */
   name(): string;
+  /** Entity.getDisplayName: the name with its team's prefix, suffix and colour */
+  display(): string;
   /** Entity.entityTags (the /tag command) */
   readonly tags: Set<string>;
   /** Entity.kill: a living thing takes the kill damage, anything else is simply gone */
@@ -80,6 +83,8 @@ function persistentUuid(o: object, kind: number, id: number): string {
 /** a mob's uuid if it has been given one (what its scores are kept under) */
 export function mobUuidIfAny(m: { data: Record<string, unknown> }): string | null { return typeof m.data.uuid === 'string' && m.data.uuid ? persistentUuid(m, 1, 0) : null; }
 
+/** set by the game: how an entity's name shows with its team (PlayerTeam.formatNameForTeam) */
+let displayHook: ((e: Ent) => string) | null = null;
 class View<T extends object> implements Ent {
   readonly uuid: string;
   constructor(readonly ref: T, private k: Kind<T>, kindNo: number, readonly isPlayer = false) { this.uuid = isPlayer ? '00000000-0000-4000-8000-000000000001' : persistentUuid(ref, kindNo, k.id(ref)); }
@@ -90,6 +95,7 @@ class View<T extends object> implements Ent {
   get alive() { return this.k.alive(this.ref); }
   box(): Box { const [x, y, z] = this.k.pos(this.ref), [w, h] = this.k.half(this.ref); return [x - w, y, z - w, x + w, y + h, z + w]; }
   name() { return this.k.name(this.ref); }
+  display() { return displayHook ? displayHook(this) : this.name(); }
   get tags() { return tagsOf(this.ref); }
   kill() { this.k.kill(this.ref); }
   teleport(x: number, y: number, z: number, yaw: number, pitch: number) { this.k.tp(this.ref, x, y, z, yaw, pitch); }
@@ -98,7 +104,12 @@ class View<T extends object> implements Ent {
 /** every entity of the level the player is in, the player first, each kind in the order it was made */
 export class Entities {
   private views = new WeakMap<object, Ent>();
-  constructor(private g: Game) {}
+  constructor(private g: Game) {
+    displayHook = (e) => {
+      const sb = g.scoreboard, team = sb?.teamOfHolder(sb.holderOf(e, g.playerName));
+      return team ? teamName(team, e.name()) + '\u00a7r' : e.name();
+    };
+  }
   private view<T extends object>(o: T, k: Kind<T>, n: number, player = false): Ent {
     let v = this.views.get(o); if (!v) { v = new View(o, k, n, player); this.views.set(o, v); } return v;
   }

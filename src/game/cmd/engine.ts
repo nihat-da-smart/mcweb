@@ -89,6 +89,9 @@ export function parseSource(g: Game, perm: number): ParseSource {
     'minecraft:particle_type': () => registries['minecraft:particle_type'] ?? [],
     'minecraft:sound_event': () => registries['minecraft:sound_event'] ?? [],
     'minecraft:attribute': () => registries['minecraft:attribute'] ?? [],
+    'minecraft:damage_type': () => registries['minecraft:damage_type'] ?? [],
+    'minecraft:world_clock': () => registries['minecraft:world_clock'] ?? ['minecraft:overworld', 'minecraft:the_end'],
+    'minecraft:dialog': () => registries['minecraft:dialog'] ?? [],
     'minecraft:block': () => blockNames, 'minecraft:item': () => items,
   };
   const tags: Record<string, () => string[]> = {
@@ -213,7 +216,8 @@ function run(src: Source, chain: ParseCtx[], input: string): number {
 /** the player's own source (ServerPlayer.createCommandSourceStack): its place, its rights, the chat for its messages */
 export function playerSource(g: Game): Source {
   const p = g.player, out: Output = { acceptsSuccess: () => g.rules.sendCommandFeedback, acceptsFailure: () => true, informAdmins: () => true, send: (m) => g.chat(m), isPlayer: true };
-  return new Source(g, out, [p.x, p.y, p.z], [p.yaw, p.pitch], g.dim, g.cheats ? 4 : 0, g.playerName, g.playerName, g.cmdEntities.player());
+  const me = g.cmdEntities.player();
+  return new Source(g, out, [p.x, p.y, p.z], [p.yaw, p.pitch], g.dim, g.cheats ? 4 : 0, g.playerName, me.display(), me);
 }
 /** ComponentUtils.formatList: the parts apart by a grey comma */
 export const formatList = (parts: string[]) => parts.join('\u00a77, \u00a7r');
@@ -224,7 +228,7 @@ export function messageText(c: Cmd, name: string): string {
   const m = c.get<{ text: string; parts: { start: number; end: number; sel: Selector }[] }>(name);
   if (!m.parts.length || !c.src.has(2)) return m.text;
   let out = '', at = 0;
-  for (const p of m.parts) { out += m.text.slice(at, p.start) + formatList(findEntities(p.sel, c.src).map((e) => e.name())); at = p.end; }
+  for (const p of m.parts) { out += m.text.slice(at, p.start) + formatList(findEntities(p.sel, c.src).map((e) => e.display())); at = p.end; }
   return out + m.text.slice(at);
 }
 
