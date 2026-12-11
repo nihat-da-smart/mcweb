@@ -493,6 +493,8 @@ export class EnderDragon extends Mob {
   knockback(power: number, xd: number, zd: number) { if (!this.phase.sitting) super.knockback(power, xd, zd); }
   /** LivingEntity.die and handleKillingBlow: in the air it lives on with a point of health and flies off to die; on the podium it dies there */
   protected die() {
+    // (LivingEntity.die has run by then: the kill counts for the player)
+    this.awardKill();
     if (!this.phase.sitting) { this.health = 1; this.setPhase(DYING); }
   }
 

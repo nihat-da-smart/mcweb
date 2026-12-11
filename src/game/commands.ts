@@ -6,6 +6,7 @@ import { boatKind } from './boats';
 import { EFFECTS } from './effects';
 const INSTANT_EFFECTS = new Set(['instant_health', 'instant_damage', 'saturation']);
 import type { Game } from '../engine/game';
+import type { AdvNode } from './advancements';
 import { GAME_MODES, type GameMode } from './survival';
 import type { ItemStack } from './items';
 import { F } from '../shared/stateinfo';
@@ -36,6 +37,7 @@ const RULES: Record<string, { def: boolean | number; get(g: Game): boolean | num
   fire_spread_radius_around_player: { def: 128, get: (g) => g.fireSpreadRadius, set: (g, v) => { g.fireSpreadRadius = Math.max(-1, Math.trunc(+v)); } },
   advance_weather: { def: true, get: (g) => g.rules.advanceWeather, set: (g, v) => { g.rules.advanceWeather = !!v; } },
   tnt_explodes: { def: true, get: (g) => g.rules.tntExplodes, set: (g, v) => { g.rules.tntExplodes = !!v; } },
+  show_advancement_messages: { def: true, get: (g) => g.rules.showAdvancementMessages, set: (g, v) => { g.rules.showAdvancementMessages = !!v; } },
   tnt_explosion_drop_decay: { def: false, get: (g) => g.rules.tntExplosionDropDecay, set: (g, v) => { g.rules.tntExplosionDropDecay = !!v; } },
 };
 const MARKERS: Record<string, number> = { day: 1000, noon: 6000, night: 13000, midnight: 18000 };
@@ -422,6 +424,55 @@ export class Commands {
       }
       if (n === 0) throw new Fail(this.tr('commands.fill.failed'));
       this.ok('commands.fill.success', n);
+    },
+    /**
+     * AdvancementCommands: grant or revoke every advancement (no toasts then), one (or one criterion of it), or one with the
+     * advancements after it (from), before it (until) or both (through)
+     */
+    advancement(this: Commands, r: Reader) {
+      const at = r.pos, action = this.need(r), adv = this.game.advancements;
+      if (action !== 'grant' && action !== 'revoke') throw new Fail(this.tr('command.unknown.argument'), at);
+      this.targets(r, true);
+      const at2 = r.pos, mode = this.need(r), grant = action === 'grant', who = this.playerName;
+      const one = (n: AdvNode): boolean => {
+        const p = adv.progressOf(n);
+        if (grant) { if (p.isDone()) return false; for (const c of [...p.crit.keys()]) if (!p.done(c)) adv.award(n, c); return true; }
+        if (!p.hasProgress()) return false;
+        for (const c of [...p.crit.keys()]) if (p.done(c)) adv.revoke(n, c);
+        return true;
+      };
+      const perform = (nodes: AdvNode[], show: boolean) => {
+        // Action.perform: without the toasts, what was already due shows first and what this did shows without them
+        if (!show) adv.flush(true);
+        let count = 0; for (const n of nodes) if (one(n)) count++;
+        if (!show) adv.flush(false);
+        if (nodes.length === 1) {
+          if (!count) throw new Fail(this.tr(`commands.advancement.${action}.one.to.one.failure`, adv.nameOf(nodes[0], '\u00a7r\u00a7c'), who));
+          this.ok(`commands.advancement.${action}.one.to.one.success`, adv.nameOf(nodes[0]), who);
+        } else {
+          if (!count) throw new Fail(this.tr(`commands.advancement.${action}.many.to.one.failure`, nodes.length, who));
+          this.ok(`commands.advancement.${action}.many.to.one.success`, nodes.length, who);
+        }
+      };
+      if (mode === 'everything') { perform([...adv.nodes.values()], !grant); return; }
+      if (!['only', 'from', 'through', 'until'].includes(mode)) throw new Fail(this.tr('command.unknown.argument'), at2);
+      const at3 = r.pos, id = short(this.need(r)), node = adv.nodes.get(id);
+      if (!node) throw new Fail(this.tr('advancement.advancementNotFound', id.includes(':') ? id : 'minecraft:' + id), at3);
+      if (mode === 'only' && !r.done) {
+        // performCriterion: one criterion of the advancement
+        const crit = short(r.rest().trim());
+        if (!(crit in node.criteria)) throw new Fail(this.tr('commands.advancement.criterionNotFound', adv.nameOf(node, '\u00a7r\u00a7c'), crit));
+        if (!(grant ? adv.award(node, crit) : adv.revoke(node, crit))) throw new Fail(this.tr(`commands.advancement.${action}.criterion.to.one.failure`, crit, adv.nameOf(node, '\u00a7r\u00a7c'), who));
+        this.ok(`commands.advancement.${action}.criterion.to.one.success`, crit, adv.nameOf(node), who);
+        return;
+      }
+      // getAdvancements: the parents up to the root, the advancement, then all after it
+      const nodes: AdvNode[] = [];
+      if (mode === 'through' || mode === 'until') for (let p = node.parent; p; p = p.parent) nodes.push(p);
+      nodes.push(node);
+      const kids = (n: AdvNode) => { for (const c of n.children) { nodes.push(c); kids(c); } };
+      if (mode === 'from' || mode === 'through') kids(node);
+      perform(nodes, true);
     },
     gamerule(this: Commands, r: Reader) {
       const at = r.pos, name = short(this.need(r)), rule = RULES[name], g = this.game;

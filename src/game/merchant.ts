@@ -72,6 +72,8 @@ export class MerchantMenu extends Menu {
     if (take(l[0], l[1]) || take(l[1], l[0])) {
       this.villager.notifyTrade(o);
       this.host.stat?.('custom', 'traded_with_villager', 1);
+      // AbstractVillager.notifyTrade: TRADE with what was bought
+      const adv = this.host.adv; if (adv) adv.villagerTrade(adv.mobEnt(this.villager), o.result);
       if (l[0] && l[0].count <= 0) l[0] = null;
       if (l[1] && l[1].count <= 0) l[1] = null;
     }

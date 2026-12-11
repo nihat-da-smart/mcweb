@@ -76,7 +76,7 @@ export class Parrot extends Mob {
     const w = this.world;
     if (!this.tamed && item && w.inTag(item, 'parrot_food')) {
       this.playSound('entity.parrot.eat', 1, 1 + (this.rnd.float() - this.rnd.float()) * 0.2);
-      if (this.rnd.int(10) === 0) { this.data.tame = true; this.data.sitting = false; this.particles(true); } else this.particles(false);
+      if (this.rnd.int(10) === 0) { this.data.tame = true; this.data.sitting = false; this.particles(true); { const adv = this.world.adv; adv?.entityOnly('tame_animal', adv.mobEnt(this)); } } else this.particles(false);
       return 'used';
     }
     if (item && w.inTag(item, 'parrot_poisonous_food')) {

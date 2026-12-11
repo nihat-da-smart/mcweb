@@ -112,7 +112,12 @@ export class Allay extends BrainMob {
       if (now > this.giveEnd || !target) this.giveEnd = -1;
       else {
         const p = trackerPos(target);
-        if (Math.hypot(p[0] - this.x, p[1] - this.eyeY, p[2] - this.z) < 3) { this.throwOne(p); M.set('item_pickup_cooldown_ticks', 60, 60); }
+        if (Math.hypot(p[0] - this.x, p[1] - this.eyeY, p[2] - this.z) < 3) {
+          const thrown = this.throwOne(p); M.set('item_pickup_cooldown_ticks', 60, 60);
+          // GoAndGiveItemsToTarget.triggerDropItemOnBlock: to a note block, for the player who gave it the item
+          const nb = this.data.noteblock as number[] | undefined, adv = this.world.adv;
+          if (thrown && nb && this.data.liked && adv && !target.e) adv.usedOnLocation('allay_drop_item_on_block', nb[0], nb[1], nb[2], thrown);
+        }
       }
     }
     // StayCloseToTarget: back within sixteen blocks of whom it serves, unless it is after something
@@ -125,14 +130,15 @@ export class Allay extends BrainMob {
     this.runOne('idle', [[2, () => this.flyStroll(1)], [2, () => this.walkToLook(1, 3)], [1, [30, 60]]]);
   }
   /** AllayAi.throwItem: one item from its store tossed towards a block over the target, with a chime now and then */
-  private throwOne(at: number[]) {
-    const s = this.inv, w = this.world; if (!s) return;
+  private throwOne(at: number[]): ItemStack | null {
+    const s = this.inv, w = this.world; if (!s) return null;
     const one: ItemStack = { ...s, count: 1 }; s.count--; this.inv = s;
     // BehaviorUtils.throwItem: from a little under the eyes, along the line from its feet, at 0.2 sideways and 0.3 up
     let dx = at[0] - this.x, dy = at[1] + 1 - this.y, dz = at[2] - this.z; const l = Math.hypot(dx, dy, dz) || 1;
     dx = (dx / l) * f(0.2); dy = (dy / l) * f(0.3); dz = (dz / l) * f(0.2);
-    w.villagers?.throwItem(this.x, this.eyeY - f(0.2), this.z, one, dx, dy, dz);
+    w.villagers?.throwItem(this.x, this.eyeY - f(0.2), this.z, one, dx, dy, dz, undefined, this);
     if (w.gameTime() % 7 === 0 && this.rnd.double() < 0.9) w.sound('entity.allay.item_thrown', this.x, this.y, this.z, 1, THROW_PITCHES[this.rnd.int(THROW_PITCHES.length)]);
+    return one;
   }
 
   // ---------------- every tick

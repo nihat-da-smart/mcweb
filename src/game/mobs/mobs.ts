@@ -112,10 +112,11 @@ export class Mobs {
       get player() { return self.player; }, get mobs() { return self.list; }, itemData: g.itemData,
       sound: (name, x, y, z, volume, pitch) => { if (name) g.sounds.play(name, volume, pitch, [x, y, z]); },
       inTag: (item, tag) => !!item && sv().items.inTag(item, tag),
-      loot: (table, mob) => sv().loot.table(table, { state: 0, x: Math.floor(mob.x), y: Math.floor(mob.y), z: Math.floor(mob.z), tool: sv().inv.held, entity: true, byPlayer: mob.killedByPlayer, damageType: mob.recentDamage() ?? undefined, attacker: mob.killer?.isPlayer ? (id) => sv().ench.level(sv().inv.held, id) : undefined, killer: mob.killer ? (mob.killer.isPlayer ? 'player' : (mob.killer as Mob).def.type) : null, killerComponents: mob.killer && !mob.killer.isPlayer ? self.components(mob.killer as Mob) : undefined, mob: { type: mob.def.type, onFire: mob.fireTicks > 0, baby: mob.baby, sheared: !!mob.data.sheared, size: mob.data.size, components: self.components(mob), captain: mob instanceof Raider && mob.isCaptain(), inRaid: mob instanceof Raider && !!mob.raid } }),
+      loot: (table, mob) => sv().loot.table(table, { state: 0, x: Math.floor(mob.x), y: Math.floor(mob.y), z: Math.floor(mob.z), tool: sv().inv.held, entity: true, byPlayer: mob.killedByPlayer, damageType: mob.recentDamage() ?? undefined, attacker: mob.killer?.isPlayer ? (id) => sv().ench.level(sv().inv.held, id) : undefined, killer: mob.killer ? (mob.killer.isPlayer ? 'player' : (mob.killer as Mob).def.type) : null, killerComponents: mob.killer && !mob.killer.isPlayer ? self.componentsOf(mob.killer as Mob) : undefined, mob: { type: mob.def.type, onFire: mob.fireTicks > 0, baby: mob.baby, sheared: !!mob.data.sheared, size: mob.data.size, components: self.componentsOf(mob), captain: mob instanceof Raider && mob.isCaptain(), inRaid: mob instanceof Raider && !!mob.raid } }),
       spawnItem: (x, y, z, stack, lasting) => { const e = sv().entities.spawn(x, y, z, stack); if (lasting) e.age = -6000; },
       witherSkull: (owner, x, y, z, dx, dy, dz, dangerous) => { g.projectiles.shootWitherSkull(owner, x, y, z, dx, dy, dz, dangerous); },
       stat: (type, id, n = 1) => sv().stats.award(type, id, n),
+      get adv() { return g.advancements; },
       globalSound: (name, bx, by, bz) => {
         // ClientLevel.globalLevelEvent: Vec3.atCenterOf(pos) seen from the camera, the sound two blocks along that way
         const c = g.sounds.listenerTransform(), ex = bx + 0.5 - c.x, ey = by + 0.5 - c.y, ez = bz + 0.5 - c.z, l = Math.hypot(ex, ey, ez);
@@ -252,7 +253,7 @@ export class Mobs {
       throwPotion: (owner, potion, dx, dy, dz, power, uncertainty) => g.projectiles.throwPotion(owner, potion, dx, dy, dz, power, uncertainty),
       spit: (owner, x, y, z) => g.projectiles.spit(owner, x, y, z),
       sitOnShoulder: (m) => self.sitOnShoulder(m),
-      giveEffect: (t, e) => { if (t.isPlayer) { if (!sv().invulnerable) sv().effects.add(e); } else (t as Mob).effects.add(e); },
+      giveEffect: (t, e, source) => { if (t.isPlayer) { if (!sv().invulnerable) sv().effects.add(e, source); } else (t as Mob).effects.add(e); },
       inRain: (x, y, z, top) => g.weather.inRain(x, y, z, top),
       playerHasEffect: (id) => sv().effects.has(id),
       // Entity.isInClouds (clouds of some colour, the box within their four blocks of height) or Level.precipitationAt
@@ -324,13 +325,13 @@ export class Mobs {
             if (e.dead || (!all && e.pickupDelay !== 0) || e.stack.count <= 0) continue;
             if (e.x + 0.125 <= box[0] || e.x - 0.125 >= box[3] || e.y + 0.25 <= box[1] || e.y >= box[4] || e.z + 0.125 <= box[2] || e.z - 0.125 >= box[5]) continue;
             out.push({
-              stack: e.stack, get x() { return e.x; }, get y() { return e.y; }, get z() { return e.z; }, get gone() { return e.dead || e.stack.count <= 0; }, delayed: e.pickupDelay !== 0,
+              stack: e.stack, get x() { return e.x; }, get y() { return e.y; }, get z() { return e.z; }, get gone() { return e.dead || e.stack.count <= 0; }, delayed: e.pickupDelay !== 0, thrown: !!e.thrower,
               take: (n) => { if (n <= 0) return; e.stack.count -= n; if (e.stack.count <= 0) e.dead = true; g.sounds.play('entity.item.pickup', 0.2, (Math.random() - Math.random()) * 1.4 + 2.0, [e.x, e.y, e.z]); },
             });
           }
           return out;
         },
-        throwItem: (x, y, z, stack, vx, vy, vz, delay = 10) => { sv().entities.spawn(x, y, z, stack, vx, vy, vz, delay); },
+        throwItem: (x, y, z, stack, vx, vy, vz, delay = 10, owner) => { const e = sv().entities.spawn(x, y, z, stack, vx, vy, vz, delay); if (owner) e.owner = owner; },
         compost: (x, y, z, st, id, by) => g.composter.insert(x, y, z, st, id, by),
         extractCompost: (x, y, z, st, by) => g.composter.extract(x, y, z, st, by),
         compostEffects: (x, y, z, ok) => g.composter.fillEffects(x, y, z, ok),
@@ -424,7 +425,7 @@ export class Mobs {
     for (const def of Object.values(this.defs)) { def.tags = new Set(); for (const t in etags) if (etags[t].includes(def.type)) def.tags.add(t); }
   }
   /** data components that loot tables test (variant, wool colour) */
-  private components(m: Mob): Record<string, string> {
+  componentsOf(m: Mob): Record<string, string> {
     const c: Record<string, string> = {};
     if (m.data.variant) c[m.def.type + '/variant'] = m.data.variant;
     if (m.data.color) c['sheep/color'] = m.data.color;
@@ -747,6 +748,7 @@ export class Mobs {
       for (const p of [head, body, foot]) { const st = w.getState(p[0], p[1], p[2]); g.sim.setBlock(p[0], p[1], p[2], 0, 2); g.sim.event(2001, p[0], p[1], p[2], st); }
       const m = this.spawn('snow_golem', foot[0] + 0.5, foot[1] + 0.05, foot[2] + 0.5, false, 0);
       if (m) m.data.persistent = true;
+      this.summoned(m, 5);
       for (const p of [head, body, foot]) g.sim.updateNeighborsAt(p[0], p[1], p[2], b.stateBlock[0]);
       return true;
     }
@@ -760,6 +762,7 @@ export class Mobs {
       for (const p of [head, ...iron]) { const st = w.getState(p[0], p[1], p[2]); g.sim.setBlock(p[0], p[1], p[2], 0, 2); g.sim.event(2001, p[0], p[1], p[2], st); }
       const m = this.spawn('iron_golem', foot[0] + 0.5, foot[1] + 0.05, foot[2] + 0.5, false, 0);
       if (m) { m.data.playerCreated = true; m.data.persistent = true; }
+      this.summoned(m, 5);
       // updatePatternBlocks: the neighbours learn of the change
       for (const p of [head, ...iron]) g.sim.updateNeighborsAt(p[0], p[1], p[2], b.stateBlock[0]);
       return true;
@@ -774,6 +777,7 @@ export class Mobs {
       const pumpkin = w.getState(x, y, z);
       for (const p of [head, cp]) { const st = w.getState(p[0], p[1], p[2]); g.sim.setBlock(p[0], p[1], p[2], 0, 2); g.sim.event(2001, p[0], p[1], p[2], st); }
       const m = this.spawn('copper_golem', x + 0.5, y + 0.05, z + 0.5, false, 0, undefined, 'triggered', undefined, false);
+      this.summoned(m, 5);
       for (const p of [head, cp]) g.sim.updateNeighborsAt(p[0], p[1], p[2], b.stateBlock[0]);
       // CarvedPumpkinBlock.replaceCopperBlockWithChest: the copper becomes the copper chest of its stage, facing the way the
       // pumpkin did, joined to a copper chest beside it that faces the same way
@@ -855,11 +859,18 @@ export class Mobs {
         const fwd = [up[1] * right[2] - up[2] * right[1], up[2] * right[0] - up[0] * right[2], up[0] * right[1] - up[1] * right[0]], yaw = fwd[0] !== 0 ? 0 : 90;
         const m = this.spawn('wither', foot[0] + 0.5, foot[1] + 0.55, foot[2] + 0.5, false, yaw) as (Mob & { makeInvulnerable(): void }) | null;
         if (m) { m.yBodyRot = m.yBodyRotO = yaw; m.makeInvulnerable(); }
+        this.summoned(m, 50);
         for (const p of [...skulls, ...blocks]) g.sim.updateNeighborsAt(p[0], p[1], p[2], b.stateBlock[0]);
         return true;
       }
     }
     return false;
+  }
+  /** CarvedPumpkinBlock.spawnGolemInWorld and WitherSkullBlock.checkSpawn: SUMMONED_ENTITY for a player within reach of the new mob's box */
+  summoned(m: Mob | null, inflate: number) {
+    const p = this.game.player; if (!m) return;
+    const b = m.box();
+    if (p.x >= b[0] - inflate && p.x <= b[3] + inflate && p.y >= b[1] - inflate && p.y <= b[4] + inflate && p.z >= b[2] - inflate && p.z <= b[5] + inflate) this.game.advancements.entityOnly('summoned_entity', this.game.advancements.mobEnt(m));
   }
   /** the kinds of mob that exist here (what /summon and entity selectors accept) */
   types(): string[] { return Object.keys(this.defs); }
@@ -1516,8 +1527,10 @@ export class Mobs {
         const h = hit(p.x, p.y, p.z, p.y + p.eyeHeight, p.box());
         if (h) {
           if (!(sv.creative && p.flying)) { p.vx += h[1]; p.vy += h[2]; p.vz += h[3]; }
-          // ServerPlayer.onExplosionHit: a wind charge's push spares the fall from above where it struck
+          // ServerPlayer.onExplosionHit: a wind charge's push spares the fall from above where it struck; a fall that starts
+          // above where the push came counts for FALL_AFTER_EXPLOSION (from the charge)
           sv.ignoreFallFromImpulse(!!wind.windCharge, p.y);
+          g.advancements.explosionKnock(p.x, p.y, p.z, { type: wind.windCharge ? 'wind_charge' : 'breeze_wind_charge', x: o.x, y: o.y, z: o.z });
         }
       }
       // ServerExplosion.interactWithBlocks in random order: BlockBehaviour.onExplosionHit with TRIGGER_BLOCK
@@ -1576,7 +1589,7 @@ export class Mobs {
     const p = g.player;
     if (!sv.dead && !sv.spectator) {
       const h = hit(p.x, p.y, p.z, p.y + p.eyeHeight, p.box());
-      if (h) { sv.hurt(type, h[0], src); if (!(sv.creative && p.flying)) { p.vx += h[1]; p.vy += h[2]; p.vz += h[3]; } sv.ignoreFallFromImpulse(false, p.y); }
+      if (h) { sv.hurt(type, h[0], src); if (!(sv.creative && p.flying)) { p.vx += h[1]; p.vy += h[2]; p.vz += h[3]; } sv.ignoreFallFromImpulse(false, p.y); g.advancements.explosionKnock(p.x, p.y, p.z, o.source ? g.advancements.mobEnt(o.source) : o.tnt ? { type: 'tnt', x: o.x, y: o.y, z: o.z } : null); }
     }
     // interactWithBlocks: in random order every block drops its loot and turns to air. A mob's explosion leaves the blocks
     // alone without the game rule mob_griefing and thins the drops out (mob_explosion_drop_decay); TNT keeps them all
@@ -1900,7 +1913,9 @@ export class Mobs {
         // Bucketable.bucketMobPickup (ItemUtils.createFilledResult without the creative limit: a creative player keeps the
         // bucket and gets the full one too)
         m.playSound('item.bucket.fill_sulfur_cube', 1, 1);
-        g.itemUse.fillResult({ id: 'sulfur_cube_bucket', count: 1, mob: m.bucketData() }, false);
+        const full: ItemStack = { id: 'sulfur_cube_bucket', count: 1, mob: m.bucketData() };
+        g.advancements.itemOnly('filled_bucket', full);
+        g.itemUse.fillResult(full, false);
         m.removed = true;
         return true;
       }
@@ -1961,6 +1976,8 @@ export class Mobs {
       // (Tadpole.saveToBucketTag: how old it is and whether it is held young; Axolotl.saveToBucketTag: the same, and how long
       // it still rests from hunting)
       const d = m.data, now = this.world.gameTime(), st: ItemStack = { id: bucket, count: 1, mob: { health: m.health, ...(d.variant ? { variant: d.variant } : {}), ...(d.pattern ? { pattern: d.pattern, base: d.base, patternColor: d.patternColor } : {}), ...(m instanceof Tadpole ? { age: m.tadAge, ageLocked: m.ageLocked } : {}), ...(m instanceof Axolotl ? { age: m.age, ageLocked: !!d.ageLocked, ...((d.huntUntil ?? 0) > now ? { hunt: d.huntUntil - now } : {}) } : {}) } };
+      // Bucketable.bucketMobPickup: FILLED_BUCKET with the bucket of the mob
+      g.advancements.itemOnly('filled_bucket', st);
       if (sv.creative) { if (!sv.inv.items.some((s) => s && s.id === bucket)) sv.inv.add(st); }
       else { sv.consumeHeld(); if (!sv.inv.held) sv.inv.items[sv.inv.heldSlot] = st; else if (!sv.inv.add(st)) sv.throwItem(st); }
       m.removed = true;
@@ -1970,11 +1987,12 @@ export class Mobs {
     if (m instanceof Horse && held?.id === 'shears' && !g.input.shift) {
       const st = m.shearEquipment();
       // (Mob.shearItem: GameEvent.SHEAR)
-      if (st) { sv.entities.spawn(m.x, m.y + (m.def.seat ?? 0), m.z, st); g.vibes.post('shear', m.x, m.y, m.z, this.player); this.interactQuiet = true; if (!sv.creative) sv.damageHeld(1); return true; }
+      if (st) { g.advancements.itemEntity('player_sheared_equipment', st, g.advancements.mobEnt(m)); sv.entities.spawn(m.x, m.y + (m.def.seat ?? 0), m.z, st); g.vibes.post('shear', m.x, m.y, m.z, this.player); this.interactQuiet = true; if (!sv.creative) sv.damageHeld(1); return true; }
     }
     // Mob.attemptToShearEquipment: shears take a pig's or strider's saddle off
     if (m instanceof SteerableMob && held?.id === 'shears' && m.saddled && !g.input.shift) {
       const st = m.data.saddle; m.data.saddle = undefined;
+      g.advancements.itemEntity('player_sheared_equipment', st, g.advancements.mobEnt(m));
       sv.entities.spawn(m.x, m.y + 1, m.z, st); m.playSound('item.saddle.unequip', 1, 1);
       g.vibes.post('shear', m.x, m.y, m.z, this.player); this.interactQuiet = true;
       if (!sv.creative) sv.damageHeld(1);
@@ -2032,7 +2050,7 @@ export class Mobs {
     // Mob.attemptToShearEquipment: shears take a tame wolf's armour off
     if (m instanceof Wolf && held?.id === 'shears' && m.tame && !g.input.shift) {
       const st = m.shearArmor();
-      if (st) { sv.entities.spawn(m.x, m.y + 0.81875, m.z, st); g.vibes.post('shear', m.x, m.y, m.z, this.player); this.interactQuiet = true; if (!sv.creative) sv.damageHeld(1); return true; }
+      if (st) { g.advancements.itemEntity('player_sheared_equipment', st, g.advancements.mobEnt(m)); sv.entities.spawn(m.x, m.y + 0.81875, m.z, st); g.vibes.post('shear', m.x, m.y, m.z, this.player); this.interactQuiet = true; if (!sv.creative) sv.damageHeld(1); return true; }
     }
     if (m instanceof Wolf) { const r = m.interactWith(held?.id ?? null, held ?? null); if (r) { if (r === 'used' && !sv.creative) sv.consumeHeld(); return true; } }
     // SnowGolem.mobInteract: shears take its pumpkin off

@@ -294,10 +294,15 @@ export class Fishing {
     let dmg = 0;
     if (h.hooked) {
       this.pull(h, h.hooked);
+      // FISHING_ROD_HOOKED with what was on the hook (an item on it counts as caught)
+      const k = h.hooked, adv = g.advancements;
+      const ent = k.kind === 'mob' ? adv.mobEnt(k.m) : k.kind === 'player' ? adv.ent(p) : k.kind === 'boat' ? adv.ent(k.b) : k.kind === 'cart' ? adv.ent(k.c) : { type: 'item', x: k.e.x, y: k.e.y, z: k.e.z };
+      adv.fishingRodHooked(rod, ent, k.kind === 'item' ? [k.e.stack] : []);
       dmg = h.hooked.kind === 'item' ? 3 : 5;
     } else if (h.nibble > 0) {
       const luck = h.luck + Math.trunc(sv.attribute('luck', 0));
       const items = sv.loot.table('gameplay/fishing', { state: 0, x: h.x, y: h.y, z: h.z, tool: rod, entity: true, luck, hook: { openWater: h.openWater } });
+      g.advancements.fishingRodHooked(rod, { type: 'fishing_bobber', x: h.x, y: h.y, z: h.z }, items);
       for (const st of items) {
         const xa = p.x - h.x, ya = p.y - h.y, za = p.z - h.z;
         sv.entities.spawn(h.x, h.y, h.z, st, xa * 0.1, ya * 0.1 + Math.sqrt(Math.sqrt(xa * xa + ya * ya + za * za)) * 0.08, za * 0.1, 0);

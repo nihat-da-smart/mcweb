@@ -218,7 +218,12 @@ export class EndFight implements DragonFightRef {
   /** setRespawnStage: the next stage (from its first tick); at the end a new dragon */
   private setRespawnStage(st: Stage) {
     this.respawnTime = 0;
-    if (st === 'end') { this.respawnStage = null; this.dragonKilled = false; this.createNewDragon(); }
+    if (st === 'end') {
+      this.respawnStage = null; this.dragonKilled = false; this.createNewDragon();
+      // SUMMONED_ENTITY for the players of the fight (within 192 blocks of the middle)
+      const g = this.game, p = g.player, d = g.mobs.list.find((m) => m.id === this.dragonId);
+      if (d && p.x * p.x + p.z * p.z <= 192 * 192) g.advancements.entityOnly('summoned_entity', g.advancements.mobEnt(d));
+    }
     else this.respawnStage = st;
   }
   /** abortRespawnSequence: a crystal of the respawn is gone; the portal opens again */

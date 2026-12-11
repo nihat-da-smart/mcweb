@@ -766,6 +766,8 @@ export class Piglin extends BrainMob {
   /** PiglinAi.pickUpItem: gold nuggets all at once, anything else one at a time */
   private pickUp(it: GroundItem) {
     this.stopWalking();
+    // Mob.onItemPickup: THROWN_ITEM_PICKED_UP_BY_ENTITY for the player who threw it
+    const adv = this.world.adv; if (it.thrown && adv) adv.itemEntity('thrown_item_picked_up_by_entity', { ...it.stack }, adv.mobEnt(this));
     let taken: ItemStack;
     if (it.stack.id === 'gold_nugget') { taken = { ...it.stack }; it.take(it.stack.count); }
     else { taken = { ...it.stack, count: 1 }; it.take(1); }

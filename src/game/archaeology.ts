@@ -77,6 +77,8 @@ export class Archaeology {
     if (!e.lootTable) return;
     const sv = this.g.survival, table = e.lootTable.replace(/^minecraft:/, ''), seed = BigInt(e.lootSeed ?? '0');
     const items = sv.loot.seeded(table, seed, { state: this.g.world.getState(e.x, e.y, e.z), x: e.x, y: e.y, z: e.z, tool: brush, entity: true });
+    // BrushableBlockEntity.unpackLootTable by the player: GENERATE_LOOT
+    this.g.advancements.containerLoot(table);
     e.item = items[0] ?? null;
     delete e.lootTable; delete e.lootSeed;
   }

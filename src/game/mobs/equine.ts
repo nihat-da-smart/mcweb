@@ -336,7 +336,7 @@ class RunAroundLikeCrazyGoal extends Goal {
   tick() {
     const h = this.h;
     if (h.tamed || h.rnd.int(this.delay(50)) !== 0 || !h.ridden) return;
-    if (h.rnd.int(h.maxTemper) < h.temper) { h.data.tame = true; h.tamingParticles(true); return; }
+    if (h.rnd.int(h.maxTemper) < h.temper) { h.data.tame = true; h.tamingParticles(true); { const adv = h.world.adv; adv?.entityOnly('tame_animal', adv.mobEnt(h)); } return; }
     h.data.temper = Math.min(h.maxTemper, h.temper + 5);
     h.world.eject?.(h); h.makeMad(); h.tamingParticles(false);
   }

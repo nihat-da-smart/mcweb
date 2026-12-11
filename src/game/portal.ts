@@ -89,6 +89,8 @@ export class Portals {
    */
   private endTrip(e: { x: number; y: number; z: number; gateway: boolean }) {
     const g = this.game, pl = g.player;
+    // ServerPlayer.onInsideBlock: ENTER_BLOCK for the portal or gateway the trip starts in
+    g.advancements.enterBlock(g.world.getState(e.x, e.y, e.z));
     if (e.gateway) {
       const be = g.survival.blockEntities.get(e.x, e.y, e.z), ex = be?.exit;
       if (!ex) {

@@ -53,6 +53,8 @@ export class ItemUse {
       let ns = this.provide(t.block_state_provider, h.x, h.y, h.z); if (ns < 0) continue;
       const old = g.world.getState(h.x, h.y, h.z);
       if (t.update_from_neighbors !== false) { const u = g.sim.shapes.fromNeighbours(ns, h.x, h.y, h.z, g.sim, g.sim, g.sim.random); ns = u; }
+      // ITEM_USED_ON_BLOCK while the block is still what it was (the axe on lit copper, wax taken off)
+      g.advancements.usedOnLocation('item_used_on_block', h.x, h.y, h.z, sv.inv.held);
       if (t.loot) for (const s of sv.loot.table(t.loot, { state: old, x: h.x, y: h.y, z: h.z, tool: sv.inv.held, entity: true })) {
         if (t.drop_strategy === 'clicked_face') sv.entities.popResourceFromFace(h.x, h.y, h.z, h.face, s); else sv.entities.popResource(h.x, h.y, h.z, s);
       }
@@ -81,6 +83,8 @@ export class ItemUse {
     const g = this.game, b = g.blocks, sv = g.survival, name = b.name(h.state), to = 'waxed_' + name;
     if (name.startsWith('waxed_') || !b.has(to)) return false;
     const ns = b.withPropertiesOf(b.id(to), h.state), at: [number, number, number] = [h.x + 0.5, h.y + 0.5, h.z + 0.5];
+    // HoneycombItem.useOn: ITEM_USED_ON_BLOCK on the copper before it is waxed
+    g.advancements.usedOnLocation('item_used_on_block', h.x, h.y, h.z, sv.inv.held);
     // (ItemStack.shrink: taken even from a creative player)
     const held = sv.inv.held!; if (--held.count <= 0) sv.inv.items[sv.inv.heldSlot] = null;
     g.sim.setBlock(h.x, h.y, h.z, ns, 11);
@@ -614,6 +618,8 @@ export class ItemUse {
       // BucketPickup.pickupBlock: full fluid blocks and the water inside waterlogged blocks
       const got = this.scoopAt(h.x, h.y, h.z, [p.x, p.y, p.z]);
       if (!got) return 0;
+      // BucketItem.use: FILLED_BUCKET with the bucket filled
+      g.advancements.itemOnly('filled_bucket', { id: got, count: 1 });
       this.swapBucket(got);
       return 1;
     }

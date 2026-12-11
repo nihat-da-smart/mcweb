@@ -103,7 +103,7 @@ export class Raid implements RaidRef {
         else {
           this.status = 'victory';
           // Hero of the Village for forty minutes, stronger with the omen; a hero counts the raid won
-          if (this.heroes && !g.survival.dead && !g.survival.spectator) { g.survival.effects.add({ id: 'hero_of_the_village', dur: 48000, amp: this.omenLevel - 1, ambient: false, particles: false, icon: true }); g.survival.stats.custom('raid_win'); }
+          if (this.heroes && !g.survival.dead && !g.survival.spectator) { g.survival.effects.add({ id: 'hero_of_the_village', dur: 48000, amp: this.omenLevel - 1, ambient: false, particles: false, icon: true }); g.survival.stats.custom('raid_win'); g.advancements.plain('hero_of_the_village'); }
         }
       }
     } else if (this.over) {

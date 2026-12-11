@@ -441,6 +441,15 @@ Ported from the game code and data, checked with small test worlds and by eye:
   punch it, open the inventory and craft planks, each with a progress bar where the game has one, each gone as soon as
   it is done (the step is kept with the options, so it runs once). Options > Music & Sounds > Music Toast shows the
   song that starts (from the left, in changing colours) and the song playing on the game menu
+- advancements (L, or Game Menu > Advancements): all of the game's advancements in their five tabs, each made the way
+  the game makes it (every criterion trigger the game's advancements use: what is in the inventory, what was killed and
+  how, the biomes and structures visited, blocks placed and items used on blocks, breeding, taming, trading, brewing,
+  enchanting, fishing, effects, falls, lightning, the trips between the dimensions and so on). The screen is dragged or
+  scrolled about and shows what the game would show (an advancement appears once its parent or grandparent is made,
+  hidden ones once made), with the title, the progress and the description on hover. A made advancement brings its
+  toast (the challenge sound for challenges), its message in the chat (game rule show_advancement_messages) and its
+  rewards (experience; the recipes it unlocks are kept for the recipe book). /advancement grant and revoke (everything,
+  only, from, through, until, one criterion) work as in the game. Progress is kept with the world
 - statistics (Game Menu > Statistics): the game's 76 general statistics (time played, distances by every way of
   moving and riding, jumps, damage dealt, taken, blocked and resisted, deaths, kills, the blocks and containers used,
   and the rest), and per item what was mined, broken, crafted, used, picked up and dropped, with the columns sorted by
@@ -869,8 +878,8 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 
 - command block and spawner minecarts, the experimental minecart
   movement
-- command suggestions while typing, the menu of a spectator, advancements, the recipe book, the other option
-  screens (language, resource packs and so on)
+- command suggestions while typing, the menu of a spectator, the recipe book, the other option screens (language,
+  resource packs and so on); the hover text of an advancement's name in the chat
 - multiplayer
 
 ## Layout

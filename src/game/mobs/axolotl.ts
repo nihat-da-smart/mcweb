@@ -163,7 +163,7 @@ export class Axolotl extends BrainMob {
   /** Axolotl.applySupportingEffects: regeneration added onto what is left of it, two minutes at most; mining fatigue goes */
   applySupportingEffects() {
     const w = this.world, cur = w.playerEffect?.('regeneration');
-    if (!cur || (cur.dur >= 0 && cur.dur <= 2399)) w.giveEffect(w.player, { id: 'regeneration', dur: Math.min(2400, 100 + (cur?.dur ?? 0)), amp: 0 });
+    if (!cur || (cur.dur >= 0 && cur.dur <= 2399)) w.giveEffect(w.player, { id: 'regeneration', dur: Math.min(2400, 100 + (cur?.dur ?? 0)), amp: 0 }, this);
     w.removePlayerEffect?.('mining_fatigue');
   }
   /** TryFindLiquid(6, 0.15): out of the water, to water close by, open to the air above if it can (looked for every two seconds) */

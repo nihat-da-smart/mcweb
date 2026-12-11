@@ -28,7 +28,7 @@ const COMPOSTABLE = ['wheat_seeds', 'beetroot_seeds'];
 const SEED_CROPS: Record<string, string> = { wheat_seeds: 'wheat', potato: 'potatoes', carrot: 'carrots', beetroot_seeds: 'beetroots', torchflower_seeds: 'torchflower_crop', pitcher_pod: 'pitcher_crop' };
 
 /** an item lying in the world, as a villager may take it */
-export interface GroundItem { stack: ItemStack; readonly x: number; readonly y: number; readonly z: number; take(n: number): void; /** picked up or gone */ readonly gone?: boolean; /** it may not be picked up yet */ delayed?: boolean }
+export interface GroundItem { stack: ItemStack; readonly x: number; readonly y: number; readonly z: number; take(n: number): void; /** picked up or gone */ readonly gone?: boolean; /** it may not be picked up yet */ delayed?: boolean; /** the player threw it */ readonly thrown?: boolean }
 /** what villagers need from the game */
 export interface VillagerHooks {
   pois: Pois; trading: Trading;
@@ -47,7 +47,7 @@ export interface VillagerHooks {
   /** the items lying in a box that may be picked up (`all`: those that may not be picked up yet too) */
   items(box: number[], all?: boolean): GroundItem[];
   /** BehaviorUtils.throwItem: a stack thrown from a point with a speed */
-  throwItem(x: number, y: number, z: number, stack: ItemStack, vx: number, vy: number, vz: number, pickupDelay?: number): void;
+  throwItem(x: number, y: number, z: number, stack: ItemStack, vx: number, vy: number, vz: number, pickupDelay?: number, owner?: Mob): void;
   /** ComposterBlock: one item in (the new state), the bone meal out, the effects of a fill */
   compost(x: number, y: number, z: number, state: number, id: string, by: Mob): number;
   extractCompost(x: number, y: number, z: number, state: number, by: Mob): number;
@@ -576,7 +576,7 @@ export function cureTick(m: Mob) {
   if (!v) return;
   copyVillagerData(m, v);
   v.effects.add({ id: 'nausea', dur: 200, amp: 0 });
-  if (m.data.cureByPlayer) { v.gossip('major_positive', 20); v.gossip('minor_positive', 25); }
+  if (m.data.cureByPlayer) { v.gossip('major_positive', 20); v.gossip('minor_positive', 25); const adv = m.world.adv; adv?.curedZombieVillager(adv.mobEnt(m), adv.mobEnt(v)); }
 }
 
 // ---------------------------------------------------------------- the activities

@@ -186,7 +186,7 @@ export abstract class AbstractNautilus extends BrainMob {
   /** tryToTame: one try in three; hearts or smoke, and the eating sound */
   private tryToTame() {
     const ok = this.rnd.int(3) === 0;
-    if (ok) { this.data.tame = true; this.data.persistent = true; this.nav.stop(); }
+    if (ok) { this.data.tame = true; this.data.persistent = true; this.nav.stop(); { const adv = this.world.adv; adv?.entityOnly('tame_animal', adv.mobEnt(this)); } }
     for (let i = 0; i < 7; i++) this.world.particle(ok ? 'heart' : 'smoke', this.x + (2 * this.rnd.double() - 1) * this.width, this.y + this.rnd.double() * this.height + 0.5, this.z + (2 * this.rnd.double() - 1) * this.width, this.rnd.gaussian() * 0.02, this.rnd.gaussian() * 0.02, this.rnd.gaussian() * 0.02);
     this.playEatingSound();
   }

@@ -123,6 +123,7 @@ export class Sleep {
     // last rest starts over
     this.bed = [x, y, z]; this.facing = facing; this.counter = 0; sv.timeSinceRest = 0;
     sv.stats.custom(g.blocks.name(state) === 'straw_bed' ? 'sleep_in_straw_bed' : 'sleep_in_bed');
+    g.advancements.plain('slept_in_bed');
     g.ui.open(new InBedScreen(g));
     return null;
   }

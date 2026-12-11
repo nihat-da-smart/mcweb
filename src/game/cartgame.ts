@@ -196,6 +196,8 @@ export class CartGame {
         { const key = g.keyLabel(g.options.keys.shift), msg = a.tr('mount.onboard', key); g.overlayMessage(msg === 'mount.onboard' ? `Press ${key} to Dismount` : msg); }
         return true;
       case 'chest_minecart': case 'hopper_minecart': {
+        // unpackChestVehicleLootTable for the player: GENERATE_LOOT
+        if (c.lootTable) g.advancements.containerLoot(c.lootTable);
         this.unpack(c);
         const list = { items: c.items!, changed: () => {} }, title = a.tr('entity.minecraft.' + c.type);
         sv.stopDestroy(); this.menuCart = c;

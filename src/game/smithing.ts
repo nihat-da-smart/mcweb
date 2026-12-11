@@ -24,14 +24,18 @@ export class SmithingMenu extends CombinerMenu {
     this.slots[3].crafts = true;
   }
   /** SmithingMenu.createResult, then slotsChanged: the error when all three are in and there is no result */
+  /** the recipe of the result */
+  private recipe: string | null = null;
   createResult() {
     const [t, b, a] = this.inputs.items, r = this.smith.recipes.smith(t, b, a, (id) => this.smith.materialOf(id));
-    this.result.items[0] = r?.result ?? null;
+    this.result.items[0] = r?.result ?? null; this.recipe = r?.result ? r.id : null;
     this.hasRecipeError = !!t && !!b && !!a && !this.result.items[0];
   }
   /** SmithingMenu.onTake: one of each input is used up, and the table rings */
   protected onTake() {
     const l = this.inputs.items;
+    // ResultContainer.awardUsedRecipes: the template, the base and the addition
+    if (this.recipe) this.host.adv?.usedRecipe(this.recipe, l);
     for (let i = 0; i < 3; i++) { const s = l[i]; if (s) { s.count--; if (s.count <= 0) l[i] = null; } }
     this.smith.used();
     this.inputsChanged();
@@ -96,6 +100,9 @@ export class StonecutterMenu extends Menu {
   /** the result slot's onTake: one input item is used, the result made anew while there is input left, the sound */
   takeResult() {
     const s = this.input.items[0];
+    // ResultContainer.awardUsedRecipes: the recipe chosen, with the item it was cut from
+    const r = this.selected >= 0 ? this.recipesForInput[this.selected] : null;
+    if (r && s) this.host.adv?.usedRecipe(r.id, [s]);
     if (s) {
       s.count--; this.input.items[0] = s.count > 0 ? s : null; this.input.changed!();
       this.setupResultSlot(this.selected);

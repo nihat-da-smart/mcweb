@@ -20,7 +20,11 @@ export const NONE = 0, RAIN = 1, SNOW = 2;
 const RADIUS = 10;
 const randomLong = () => BigInt.asIntN(64, (BigInt(Math.floor(Math.random() * 0x100000000)) << 32n) | BigInt(Math.floor(Math.random() * 0x100000000)));
 
-interface Bolt { x: number; y: number; z: number; life: number; seed: bigint; flashes: number; visualOnly: boolean; dead: boolean; }
+interface Bolt {
+  x: number; y: number; z: number; life: number; seed: bigint; flashes: number; visualOnly: boolean; dead: boolean;
+  /** LightningBolt.blocksSetOnFire, hitEntities and cause (the player whose channeling called it down) */
+  fires: number; hit: Set<unknown>; cause: boolean;
+}
 
 export class Weather {
   // WeatherData
@@ -146,8 +150,8 @@ export class Weather {
     return [x, cy, z];
   }
   /** a lightning bolt comes down at a position (LightningBolt; also the summon command) */
-  strike(x: number, y: number, z: number, visualOnly = false) {
-    this.bolts.push({ x, y, z, life: 2, seed: randomLong(), flashes: Math.floor(Math.random() * 3) + 1, visualOnly, dead: false });
+  strike(x: number, y: number, z: number, visualOnly = false, cause = false) {
+    this.bolts.push({ x, y, z, life: 2, seed: randomLong(), flashes: Math.floor(Math.random() * 3) + 1, visualOnly, dead: false, fires: 0, hit: new Set(), cause });
   }
   /** LightningBolt.tick, for the bolts in the world (ticked with the entities) */
   tickBolts() {
@@ -167,7 +171,7 @@ export class Weather {
       }
       b.life--;
       if (b.life < 0) {
-        if (b.flashes === 0) { b.dead = true; continue; }
+        if (b.flashes === 0) { this.struck(b); b.dead = true; continue; }
         if (b.life < -Math.floor(Math.random() * 10)) { b.flashes--; b.life = 1; b.seed = randomLong(); this.spawnFire(b, 0); }
       }
       if (b.life >= 0) { this.skyFlash = 2; if (!b.visualOnly) this.hitEntities(b); }
@@ -214,7 +218,7 @@ export class Weather {
     if (b.visualOnly || !sim.fire.canSpread(x, y, z)) return;
     const light = (tx: number, ty: number, tz: number) => {
       const st = sim.fire.stateAt(tx, ty, tz);
-      if ((sim.info.flags[sim.get(tx, ty, tz)] & F.AIR) && sim.rules.canSurvive(st, tx, ty, tz, sim)) sim.setBlock(tx, ty, tz, st, 3);
+      if ((sim.info.flags[sim.get(tx, ty, tz)] & F.AIR) && sim.rules.canSurvive(st, tx, ty, tz, sim)) { sim.setBlock(tx, ty, tz, st, 3); b.fires++; }
     };
     light(x, y, z);
     for (let i = 0; i < extra; i++) { const dx = Math.floor(Math.random() * 3) - 1, dy = Math.floor(Math.random() * 3) - 1, dz = Math.floor(Math.random() * 3) - 1; light(x + dx, y + dy, z + dz); }
@@ -225,9 +229,11 @@ export class Weather {
     const hit = (bb: number[]) => bb[0] < q[3] && bb[3] > q[0] && bb[1] < q[4] && bb[4] > q[1] && bb[2] < q[5] && bb[5] > q[2];
     // one tick more of fire (whoever does not burn already is not set alight by this: Entity.getFireImmuneTicks is 0, a
     // player's 20 keeps the count below zero; the fires the bolt lights do that) and five points of damage
-    if (!sv.dead && !sv.spectator && hit(p.box())) { if (sv.fireTicks > 0) sv.fireTicks++; sv.hurt('lightning_bolt', 5, null); }
+    const struck: unknown[] = [];
+    if (!sv.dead && !sv.spectator && hit(p.box())) { if (sv.fireTicks > 0) sv.fireTicks++; sv.hurt('lightning_bolt', 5, null); struck.push(p); }
     for (const m of [...g.mobs.list]) {
       if (!m.alive || m.removed || !hit(m.box())) continue;
+      struck.push(m);
       // Villager.thunderHit: a villager struck by lightning becomes a witch
       if (m.def.type === 'villager') { (m as any).releaseAllPois?.(); const w = g.mobs.convert(m, 'witch'); if (w) { w.data.persistent = true; continue; } }
       // Pig.thunderHit: a pig becomes a zombified piglin, with a golden sword if its hand was empty, that never despawns
@@ -245,6 +251,18 @@ export class Weather {
     for (const c of g.carts.carts.list) if (!c.dead && hit(g.carts.carts.box(c))) g.carts.carts.hurt(c, 5, false);
     // Entity.thunderHit: a boat catches fire and takes the bolt's five points
     for (const b of g.boats.boats.list.slice()) if (!b.dead && hit(g.boats.boats.box(b))) { b.fire = b.fire > 0 ? b.fire + 1 : 160; g.boats.boats.hurt(b, 5, false, null); }
+    for (const e of struck) b.hit.add(e);
+    // CHANNELED_LIGHTNING for the player whose trident called it, with what it struck this time
+    if (b.cause) g.advancements.channeledLightning(struck.map((e) => g.advancements.ent(e)).filter((e): e is NonNullable<typeof e> => !!e));
+  }
+  /** LightningBolt.tick when it is over: LIGHTNING_STRIKE for a player within 256 blocks, with the living things around it that it missed */
+  private struck(b: Bolt) {
+    const g = this.g, p = g.player, adv = g.advancements;
+    if (b.visualOnly || (p.x - b.x) ** 2 + (p.y - b.y) ** 2 + (p.z - b.z) ** 2 >= 256 * 256) return;
+    const q = [b.x - 15, b.y - 15, b.z - 15, b.x + 15, b.y + 21, b.z + 15], near = (bb: number[]) => bb[0] < q[3] && bb[3] > q[0] && bb[1] < q[4] && bb[4] > q[1] && bb[2] < q[5] && bb[5] > q[2];
+    const bystanders = g.mobs.list.filter((m) => m.alive && !b.hit.has(m) && near(m.box())).map((m) => adv.mobEnt(m));
+    const hits = [...b.hit].map((e) => adv.ent(e)).filter((e): e is NonNullable<typeof e> => !!e);
+    adv.lightningStrike({ type: 'lightning_bolt', x: b.x, y: b.y, z: b.z, lightning: { fires: b.fires, hit: hits } }, bystanders);
   }
 
   // ---------------- the client side

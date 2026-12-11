@@ -15,6 +15,8 @@ export interface MenuHost {
   crafted?(s: ItemStack): void;
   /** Player.awardStat (the crafted statistic of what is taken out of a result slot) */
   stat?(type: 'crafted' | 'custom', id: string, count: number): void;
+  /** the player's advancements (the triggers of crafting, enchanting, brewing, trading) */
+  readonly adv?: import('./advancements').Advancements;
 }
 export type ClickType = 'pickup' | 'quick_move' | 'swap' | 'clone' | 'throw' | 'quick_craft' | 'pickup_all';
 
@@ -45,7 +47,7 @@ class ResultSlot extends Slot {
   crafts = true;
   constructor(list: StackList, x: number, y: number, private menu: CraftingBase) { super(list, 0, x, y); }
   mayPlace(): boolean { return false; }
-  onTake(t: ItemStack) { this.menu.crafted(t); this.menu.takeResult(); }
+  onTake(t: ItemStack) { this.menu.crafted(t); this.menu.awardUsedRecipes(); this.menu.takeResult(); }
 }
 
 export abstract class Menu {
@@ -230,6 +232,8 @@ export abstract class CraftingBase extends Menu {
   gridChanged() { const c = this.recipes.craft(this.grid.items, this.gridW, this.gridH); this.result.items[0] = c?.result ?? null; this.recipe = c?.id ?? null; }
   /** ResultSlot.checkTakeAchievements: the taken result is crafted (ItemStack.onCraftedBySystem) */
   crafted(s: ItemStack) { this.host.crafted?.(s); }
+  /** RecipeCraftingHolder.awardUsedRecipes: RECIPE_CRAFTED with what is in the grid, and the recipe is known from now on */
+  awardUsedRecipes() { if (this.recipe) this.host.adv?.usedRecipe(this.recipe, this.grid.items); }
   /** ResultSlot.onTake: one of every ingredient is used up; buckets and bottles stay behind (and a copied banner's pattern) */
   takeResult() {
     const g = this.grid.items, it = this.host.items;
@@ -480,9 +484,11 @@ export interface BrewingAccess {
 }
 /** BrewingStandMenu.PotionSlot: one bottle at a time */
 class PotionSlot extends Slot {
-  constructor(list: StackList, slot: number, x: number, y: number, private b: BrewingAccess) { super(list, slot, x, y); this.icon = 'container/slot/potion'; }
+  constructor(list: StackList, slot: number, x: number, y: number, private b: BrewingAccess, private host: MenuHost) { super(list, slot, x, y); this.icon = 'container/slot/potion'; }
   mayPlace(s: ItemStack): boolean { return this.b.isPotionInput(s.id); }
   maxStack(): number { return 1; }
+  /** BREWED_POTION: whatever potion is taken out */
+  onTake(t: ItemStack) { if (t.potion) this.host.adv?.brewedPotion(t.potion); }
 }
 class ReagentSlot extends Slot {
   constructor(list: StackList, private b: BrewingAccess) { super(list, 3, 79, 17); }
@@ -497,7 +503,7 @@ export class BrewingStandMenu extends Menu {
   constructor(host: MenuHost, public stand: BrewingAccess) {
     super(host);
     const l = stand.list;
-    this.add(new PotionSlot(l, 0, 56, 51, stand)); this.add(new PotionSlot(l, 1, 79, 58, stand)); this.add(new PotionSlot(l, 2, 102, 51, stand));
+    this.add(new PotionSlot(l, 0, 56, 51, stand, host)); this.add(new PotionSlot(l, 1, 79, 58, stand, host)); this.add(new PotionSlot(l, 2, 102, 51, stand, host));
     this.add(new ReagentSlot(l, stand)); this.add(new BrewingFuelSlot(l, stand));
     this.addInventory(8, 84);
   }

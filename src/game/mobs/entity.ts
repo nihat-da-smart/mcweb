@@ -81,6 +81,8 @@ export interface HurtSource {
   bullet?: boolean;
   /** EnchantmentHelper.modifyArmorEffectiveness of the weapon: what it adds to the share the armour takes (breach) */
   armorEffect?: number;
+  /** DamageSource.getDirectEntity when it is not `by` nor told by the damage type: its entity type */
+  direct?: string;
 }
 export interface MobWorld extends PathLevel {
   /** Entity.getFluidInteractionBox of a passenger: what its vehicle makes of its box (null: it feels no fluid) */
@@ -137,6 +139,8 @@ export interface MobWorld extends PathLevel {
   globalSound?(name: string, bx: number, by: number, bz: number): void;
   /** ServerPlayer.awardStat: a statistic of the player goes up */
   stat?(type: 'custom' | 'killed' | 'used', id: string, count?: number): void;
+  /** the player's advancements, whose triggers hear of what mobs go through */
+  readonly adv?: import('../advancements').Advancements;
   /** LivingEntity.createWitherRose: what a wither kills leaves a wither rose where it died (placed, or dropped) */
   witherRose?(x: number, y: number, z: number): void;
   /** experience orbs at a spot (ExperienceOrb.award), or one orb of that value (breeding) */
@@ -178,7 +182,7 @@ export interface MobWorld extends PathLevel {
   /** LivingEntity.applyItemBlocking for the player: how much of a blow from a mob the item held up takes */
   playerBlocks?(type: string, damage: number, src: HurtSource): number;
   /** LivingEntity.addEffect on a target (the player or a mob) */
-  giveEffect(t: Target, e: Effect): void;
+  giveEffect(t: Target, e: Effect, source?: Mob): void;
   /** the player has an effect; the player's health */
   playerHas(id: string): boolean; playerHealth(): number;
   /** the amplifier and ticks left of an effect on the player (-1: for ever), or null */
@@ -430,6 +434,8 @@ export class Mob implements PathMob, Target {
   health: number; deathTime = 0; hurtTime = 0; hurtDuration = 0; invulnerableTime = 0; lastHurt = 0; lastDamageType: string | null = null; lastDamageStamp = 0;
   /** DamageSource.getEntity of the last blow (getLastDamageSource) */
   lastDamageBy: Target | null = null;
+  /** the source of the last blow (what dealt it), for the kill's advancement triggers */
+  lastSource: HurtSource | null = null;
   /** LivingEntity.speed (set through setSpeed) and the travel input */
   speed = 0; xxa = 0; yya = 0; zza = 0; jumping = false; noJumpDelay = 0; noActionTime = 0;
   walkSpeed = 0; walkSpeedO = 0; walkPos = 0;
@@ -986,10 +992,13 @@ export class Mob implements PathMob, Target {
         this.knockback(0.4, xd, zd, { by: by ?? null, damage: amount });
       }
     }
-    this.lastDamageType = type; this.lastDamageBy = by ?? null; this.lastDamageStamp = this.world.gameTime();
+    this.lastDamageType = type; this.lastDamageBy = by ?? null; this.lastDamageStamp = this.world.gameTime(); this.lastSource = src;
     if (this.health <= 0) { this.health = 0; this.killer = by && by !== this ? by : null; if (took) this.playSound(this.soundOf('death')); this.die(); }
     else if (took) this.playSound(this.soundOf('hurt'));
     this.def.onHurt?.(this, type, amount, src);
+    // LivingEntity.hurtServer: PLAYER_HURT_ENTITY for a blow the player is behind
+    const adv = this.world.adv;
+    if (adv && by?.isPlayer) adv.playerHurtEntity(adv.mobEnt(this), adv.dmgOf(type, src), amount, amount, false);
     return true;
   }
   /** LivingEntity.actuallyHurt: what is left of a blow after the armour (CombatRules.getDamageAfterAbsorb) comes off the health */
@@ -1126,16 +1135,26 @@ export class Mob implements PathMob, Target {
     const l = Math.hypot(xd, zd), kx = (xd / l) * power, kz = (zd / l) * power;
     this.vx = this.vx / 2 - kx; this.vy = this.onGround ? Math.min(0.4, this.vy / 2 + power) : this.vy; this.vz = this.vz / 2 - kz;
   }
+  /**
+   * LivingEntity.die: the player with the kill credit (one who hurt it in the last five seconds) counts a mob kill
+   * (awardKillScore, with PLAYER_KILLED_ENTITY for the blow that killed it), and the player who dealt the blow the kill of
+   * its kind (killedEntity)
+   */
+  protected awardKill() {
+    const w = this.world;
+    if (this.killedByPlayer) {
+      w.stat?.('custom', 'mob_kills');
+      if (w.adv) w.adv.killed('player_killed_entity', w.adv.mobEnt(this), w.adv.dmgOf(this.lastDamageType ?? 'generic', this.lastSource ?? null));
+    }
+    if (this.killer?.isPlayer) w.stat?.('killed', this.def.type);
+  }
   /** the damage of the last 40 ticks (LivingEntity.getLastDamageSource) */
   recentDamage(): string | null { if (this.world.gameTime() - this.lastDamageStamp > 40) this.lastDamageType = null; return this.lastDamageType; }
   /** LivingEntity.die: loot and experience (babies drop nothing) */
   protected die() {
     const w = this.world;
     this.useTicks = -1;
-    // LivingEntity.die: the player with the kill credit (one who hurt it in the last five seconds) counts a mob kill
-    // (awardKillScore), and the player who dealt the blow the kill of its kind (killedEntity)
-    if (this.killedByPlayer) w.stat?.('custom', 'mob_kills');
-    if (this.killer?.isPlayer) w.stat?.('killed', this.def.type);
+    this.awardKill();
     // LivingEntity.die: GameEvent.ENTITY_DIE before the loot (the sculk catalyst near takes the experience)
     w.gameEvent?.('entity_die', this.x, this.y, this.z, this);
     if ((this.killer as Mob | null)?.def?.type === 'wither') w.witherRose?.(this.x, this.y, this.z);

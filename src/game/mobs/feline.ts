@@ -87,7 +87,7 @@ export class Cat extends Feline {
     if (item && w.inTag(item, 'cat_food')) {
       this.data.persistent = true; this.playSound(this.sound('eat'), 1, 1);
       // tryToTame
-      if (this.rnd.int(3) === 0) { this.data.tame = true; this.data.sitting = true; this.nav.stop(); this.target = null; this.heartsOrSmoke(true); }
+      if (this.rnd.int(3) === 0) { this.data.tame = true; this.data.sitting = true; this.nav.stop(); this.target = null; this.heartsOrSmoke(true); { const adv = this.world.adv; adv?.entityOnly('tame_animal', adv.mobEnt(this)); } }
       else this.heartsOrSmoke(false);
       return 'used';
     }

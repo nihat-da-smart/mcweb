@@ -7,6 +7,7 @@ import type { GameMode } from '../game/survival';
 import { keyName, mouseName } from '../engine/keys';
 import { ControlsScreen, VideoSettingsScreen, SoundOptionsScreen, WorldOptionsScreen, intRange } from './controls';
 import { StatsScreen } from './stats';
+import { AdvancementsScreen } from './advancements';
 import { NowPlayingToast } from './toasts';
 
 export class TitleScreen extends Screen {
@@ -198,9 +199,9 @@ export class PauseScreen extends MenuScreen {
     if (!this.showMenu) return;
     // a grid of two columns, every cell four units of padding left, right and above, fifty above the first button;
     // the whole a quarter down the free height
-    const x = Math.trunc((this.width - 212) * 0.5), y = Math.trunc((this.height - 166) * 0.25), off = (label: string, bx: number, by: number) => { const b = this.add(new Button(x + bx, y + by, 98, 20, a.tr(label), () => {})); b.active = false; return b; };
+    const x = Math.trunc((this.width - 212) * 0.5), y = Math.trunc((this.height - 166) * 0.25);
     this.add(new Button(x + 4, y + 50, 204, 20, a.tr('menu.returnToGame'), () => this.resume()));
-    off('gui.advancements', 4, 74);
+    this.add(new Button(x + 4, y + 74, 98, 20, a.tr('gui.advancements'), () => this.ui.open(new AdvancementsScreen(this.game, this))));
     this.add(new Button(x + 110, y + 74, 98, 20, a.tr('gui.stats'), () => this.ui.open(new StatsScreen(this.game, this))));
     // the row of small buttons: bug reports, feedback, friends, player reporting (none of them has a counterpart here)
     const icons: [string, string | null][] = [['pause_menu/bug', null], ['pause_menu/social_interactions', null], ['friends/friends', null], ['pause_menu/player_reporting', 'menu.playerReporting.no_players']];

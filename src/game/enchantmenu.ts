@@ -84,6 +84,8 @@ export class EnchantmentMenu extends Menu {
       if (res.id === 'enchanted_book') res.stored![e] = Math.max(res.stored![e] ?? 0, l); else this.table.ench.enchant(res, e, l);
     }
     if (!inf && lapis) { lapis.count -= need; if (lapis.count <= 0) this.slotsList.items[1] = null; }
+    // ENCHANTED_ITEM with the levels it cost
+    this.host.adv?.enchantedItem(res, need);
     this.last = null; this.slotsChanged();
     this.table.sound();
     return true;

@@ -164,6 +164,8 @@ export class Spears {
       // the base of the player's attack damage (one), and the speed of the charge
       affected = this.stabAttack(m, held, 1 + Math.floor(rel * (kw.damage_multiplier ?? 1)), dmg, kb, dis, true) || affected;
     }
+    // SPEAR_MOBS with how many living things the use has stabbed
+    if (affected) g.advancements.spearMobs(this.recent?.size ?? 0);
     // entity event 2 (LivingEntity.onKineticHit): the spear jolts and its hit sound plays, at most every ten ticks
     if (affected && now - this.lastFeedback > 10) {
       this.lastFeedback = now;

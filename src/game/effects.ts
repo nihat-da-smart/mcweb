@@ -69,25 +69,27 @@ export class EffectHolder {
   private blends = new Map<string, [number, number]>();
   /** MobEffectInstance.getBlendFactor (0 without the effect) */
   blendFactor(id: string, partial: number): number { const b = this.blends.get(id); if (!b || !this.list.has(id)) return 0; return b[1] + (b[0] - b[1]) * partial; }
+  /** LivingEntity.onEffectAdded, onEffectUpdated and onEffectsRemoved: what is told of a change (with who caused it) */
+  onChange: ((source: unknown) => void) | null = null;
   constructor(private host: EffectHost) {}
   amp(id: string): number { return this.list.get(id)?.amp ?? -1; }
   has(id: string): boolean { return this.list.has(id); }
   /** LivingEntity.addEffect and MobEffectInstance.update: a stronger level replaces, the same level lasts longer */
-  add(e: Effect): boolean {
+  add(e: Effect, source?: unknown): boolean {
     if (this.host.canBeAffected && !this.host.canBeAffected(e.id)) return false;
     if (INSTANT.has(e.id)) { this.instant(e.id, e.amp, 1); return true; }
     const old = this.list.get(e.id);
-    if (!old) { this.list.set(e.id, { ...e }); this.added(e); this.host.added?.(e.id, e.amp); return true; }
+    if (!old) { this.list.set(e.id, { ...e }); this.added(e); this.host.added?.(e.id, e.amp); this.onChange?.(source ?? null); return true; }
     let changed = false;
     if (e.amp > old.amp) { old.amp = e.amp; old.dur = e.dur; changed = true; }
     else if (e.amp === old.amp && (old.dur !== -1 && (e.dur === -1 || e.dur > old.dur))) { old.dur = e.dur; changed = true; }
     if (!e.ambient && old.ambient || changed) { old.ambient = e.ambient; old.particles = e.particles; old.icon = e.icon; changed = true; }
-    if (changed) this.added(old);
+    if (changed) { this.added(old); this.onChange?.(source ?? null); }
     return changed;
   }
   /** MobEffect.onEffectStarted: absorption hearts */
   private added(e: Effect) { if (e.id === 'absorption') this.host.absorption = Math.max(this.host.absorption, 4 * (e.amp + 1)); }
-  remove(id: string) { const e = this.list.get(id); this.list.delete(id); this.blends.delete(id); if (e?.id === 'absorption') this.host.absorption = 0; }
+  remove(id: string) { const e = this.list.get(id); this.list.delete(id); this.blends.delete(id); if (e?.id === 'absorption') this.host.absorption = 0; if (e) this.onChange?.(null); }
   clear() { for (const id of [...this.list.keys()]) this.remove(id); }
   /** HealOrHarmMobEffect and SaturationMobEffect: at once, scaled by how close a splash was */
   instant(id: string, amp: number, scale: number, src: HurtSource | null = null) {

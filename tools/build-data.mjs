@@ -121,3 +121,15 @@ for (const n of files('sulfur_cube_archetype')) sulfurCubeArchetypes[n] = read(p
 const out = { itemTags, entityTags, loot, predicates, recipes, transformers, numbers, jukeboxSongs, enchantments, enchantmentTags, damageTags, villagerTrades, tradeSets, tradeTags, trimMaterials, trimPatterns, paintings, paintingTags, bannerPatterns, bannerPatternTags, instruments, instrumentTags, trialSpawners, gameEventTags, sulfurCubeArchetypes };
 fs.writeFileSync(path.join(pub, 'gamedata.json'), JSON.stringify(out));
 console.log(`gamedata: ${Object.keys(itemTags).length} item tags, ${Object.keys(loot).length} loot tables, ${Object.keys(transformers).length} block transformers, ${Object.keys(predicates).length} predicates, ${Object.keys(recipes).length} recipes, ${(fs.statSync(path.join(pub, 'gamedata.json')).size / 1024).toFixed(0)} KB`);
+// advancements (story/root, recipes/misc/bread, ...) into a file of their own, with the minecraft: namespace taken off every
+// key and value (the game reads ids without it)
+const strip = (o) => {
+  if (typeof o === 'string') return o.replace(/(^#?)minecraft:/, '$1');
+  if (Array.isArray(o)) return o.map(strip);
+  if (o && typeof o === 'object') { const r = {}; for (const k in o) r[short(k)] = strip(o[k]); return r; }
+  return o;
+};
+const advancements = {};
+for (const n of files('advancement')) advancements[n] = strip(read(path.join(root, 'advancement', n + '.json')));
+fs.writeFileSync(path.join(pub, 'advancements.json'), JSON.stringify(advancements));
+console.log(`advancements: ${Object.keys(advancements).length}, ${(fs.statSync(path.join(pub, 'advancements.json')).size / 1024).toFixed(0)} KB`);

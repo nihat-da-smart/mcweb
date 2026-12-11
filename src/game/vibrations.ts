@@ -64,6 +64,8 @@ export interface VibUser {
   pos(): number[] | null;
   /** getListenableEvents: the game event tag */
   readonly listens: string;
+  /** canTriggerAvoidVibration: a sneaking player it does not hear makes AVOID_VIBRATION (sensors and wardens) */
+  readonly avoidable?: boolean;
   canReceive(bx: number, by: number, bz: number, event: string, src: GSource | null, state: number): boolean;
   onReceive(bx: number, by: number, bz: number, event: string, src: GSource | null, owner: Target | null, dist: number): void;
   /** calculateTravelTimeInTicks (a tick a block) */
@@ -143,7 +145,7 @@ export class Vibrations {
         const pr = src as Target & { spectator?: boolean };
         if (pr.isPlayer && pr.spectator) return false;
         // Entity.isSteppingCarefully: a sneaking player (and a crouching cat)
-        if (src.sneaking && this.inTag(event, 'ignore_vibrations_sneaking')) return false;
+        if (src.sneaking && this.inTag(event, 'ignore_vibrations_sneaking')) { if (user.avoidable && src.isPlayer) this.g.advancements.plain('avoid_vibration'); return false; }
         if (src instanceof Mob && src.dampensVibrations()) return false;
       } else if (src.dampens) return false;
     }

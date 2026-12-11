@@ -168,9 +168,10 @@ export class Beehives {
   }
   /** BeehiveBlock.playerDestroy: broken without silk touch, the bees burst out and the ones around turn on the player */
   playerDestroy(x: number, y: number, z: number, state: number, e: BlockEntity | null, tool: ItemStack | null) {
-    if (!e || tool?.ench?.silk_touch) return;
-    this.releaseAll(e, state, 'emergency', true);
-    this.angerNearby(x, y, z);
+    if (!e) return;
+    if (!tool?.ench?.silk_touch) { this.releaseAll(e, state, 'emergency', true); this.angerNearby(x, y, z); }
+    // BEE_NEST_DESTROYED with the bees still inside
+    this.game.advancements.beeNestDestroyed(state, tool, e.bees?.length ?? 0);
   }
   /**
    * BeehiveBlock.playerWillDestroy: a creative player breaking a hive with bees or honey still gets it, bees, honey and all

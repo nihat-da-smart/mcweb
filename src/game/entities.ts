@@ -13,6 +13,8 @@ export interface ItemEntity {
   health?: number;
   /** Entity.remainingFireTicks: a burning item */
   fireTicks?: number;
+  /** ItemEntity.getOwner when a mob threw it (BehaviorUtils.throwItem: an allay, a villager) */
+  owner?: unknown;
   /** Entity.fallDistance, and whether the player threw it (ItemEntity.getOwner: a sculk shrieker knows who it was) */
   fall?: number; thrower?: boolean;
   /** Entity.wasTouchingWater */

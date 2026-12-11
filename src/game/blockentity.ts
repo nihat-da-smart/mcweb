@@ -12,6 +12,8 @@ export interface BlockEntity {
   /** container slots (chest 27, furnace 3: ingredient, fuel, result) */ items?: (ItemStack | null)[];
   /** furnace: ticks of fire left and of the fuel item in total, cooking progress and length, the fuel's speed factor, experience waiting in the result */
   lit?: number; litTotal?: number; cook?: number; cookTotal?: number; speed?: number; xp?: number;
+  /** AbstractFurnaceBlockEntity.recipesUsed: the recipes smelted since the result was last taken, and how often */
+  used?: Record<string, number>;
   /** hopper: ticks until it moves the next item (TransferCooldown), and the game tick it last had its turn in */
   cooldown?: number; ticked?: number;
   /** jukebox: the song that plays (JukeboxSongPlayer) and for how many ticks it has */
@@ -104,7 +106,7 @@ const KINDS: [string, string, number][] = [['AbstractBannerBlock', 'banner', 0],
 
 export class BlockEntities {
   private map = new Map<string, BlockEntity>();
-  private cooking = new Map<string, Map<string, { result: ItemStack; time: number; xp: number } | null>>();
+  private cooking = new Map<string, Map<string, { id: string; result: ItemStack; time: number; xp: number } | null>>();
   constructor(private game: Game) {}
   kindOf(state: number): [string, number] | null {
     const g = this.game, name = g.blocks.name(state);
@@ -123,8 +125,12 @@ export class BlockEntities {
     return e;
   }
   /** RandomizableContainer.unpackLootTable: the loot table rolls once, the first time anything looks at the items */
+  /** a player opens what is looked at (RandomizableContainer.unpackLootTable is told who) */
+  byPlayer = false;
   private unpack(e: BlockEntity) {
     const t = e.lootTable!, seed = BigInt(e.lootSeed ?? '0'); delete e.lootTable; delete e.lootSeed;
+    // GENERATE_LOOT for the player who opened it
+    if (this.byPlayer) this.game.advancements.containerLoot(t);
     const loot = this.game.survival.loot, n = e.items?.length ?? 27;
     const items = loot.fill(short(t), seed, n, { state: this.game.world.getState(e.x, e.y, e.z), x: e.x, y: e.y, z: e.z, tool: null, entity: false });
     e.items = e.items ?? new Array(n).fill(null);
@@ -280,15 +286,15 @@ export class BlockEntities {
   // ---------------- furnaces (AbstractFurnaceBlockEntity)
   private recipeType(block: string): string { return block === 'blast_furnace' ? 'blasting' : block === 'smoker' ? 'smoking' : block.endsWith('campfire') ? 'campfire_cooking' : 'smelting'; }
   /** the cooking recipe of a furnace kind for an item (RecipeManager.CachedCheck) */
-  cookingRecipe(block: string, id: string): { result: ItemStack; time: number; xp: number } | null {
+  cookingRecipe(block: string, id: string): { id: string; result: ItemStack; time: number; xp: number } | null {
     const type = this.recipeType(block); let m = this.cooking.get(type);
     if (!m) { m = new Map(); this.cooking.set(type, m); }
     if (m.has(id)) return m.get(id)!;
-    const sv = this.game.survival, recipes = sv.gameData.recipes; let found: { result: ItemStack; time: number; xp: number } | null = null;
+    const sv = this.game.survival, recipes = sv.gameData.recipes; let found: { id: string; result: ItemStack; time: number; xp: number } | null = null;
     for (const rid of Object.keys(recipes).sort()) {
       const r = recipes[rid]; if (short(r.type) !== type) continue;
       if (!sv.items.matches(id, r.ingredient)) continue;
-      found = { result: { id: short(typeof r.result === 'string' ? r.result : r.result.id), count: (typeof r.result === 'string' ? 1 : r.result.count) ?? 1 }, time: r.cookingtime ?? 200, xp: r.experience ?? 0 };
+      found = { id: rid, result: { id: short(typeof r.result === 'string' ? r.result : r.result.id), count: (typeof r.result === 'string' ? 1 : r.result.count) ?? 1 }, time: r.cookingtime ?? 200, xp: r.experience ?? 0 };
       break;
     }
     m.set(id, found); return found;
@@ -354,6 +360,8 @@ export class BlockEntities {
                 if (--ing.count <= 0) items[0] = null;
                 e.cookTotal = this.totalCookTime(e, block);
                 e.xp = (e.xp ?? 0) + recipe.xp; changed = true;
+                // AbstractFurnaceBlockEntity.setRecipeUsed: the recipes smelted, for whoever takes the result
+                (e.used ??= {})[recipe.id] = (e.used[recipe.id] ?? 0) + 1;
               }
             } else e.cook = 0;
           } else e.cook = 0;
@@ -467,7 +475,12 @@ export class BlockEntities {
       e.lastCheckY = w.minY - 1;
       e.beam = ch.slice(); e.checking = [];
       const now = (e.levels ?? 0) > 0;
-      if (before <= 0 && now) g.sounds.play('block.beacon.activate', 1, 1, [x + 0.5, y + 0.5, z + 0.5]);
+      if (before <= 0 && now) {
+        g.sounds.play('block.beacon.activate', 1, 1, [x + 0.5, y + 0.5, z + 0.5]);
+        // CONSTRUCT_BEACON for a player within ten blocks around, five above and nine below
+        const p = g.player, pb = p.box();
+        if (pb[3] > x - 10 && pb[0] < x + 10 && pb[4] > y - 9 && pb[1] < y + 5 && pb[5] > z - 10 && pb[2] < z + 10) g.advancements.constructBeacon(e.levels ?? 0);
+      }
       else if (before > 0 && !now) g.sounds.play('block.beacon.deactivate', 1, 1, [x + 0.5, y + 0.5, z + 0.5]);
     }
   }

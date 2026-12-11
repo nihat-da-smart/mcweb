@@ -60,6 +60,8 @@ export class Crafters {
     g.sim.setBlock(x, y, z, g.blocks.with(s, 'crafting', 'true'), 2);
     // ItemStack.onCraftedBySystem: a map zoomed out or locked becomes its new map
     const result = sv.items.copy(c.result); g.maps?.postProcess(result);
+    // CRAFTER_RECIPE_CRAFTED for a player in the 17-block cube around it
+    const p = g.player; if (Math.abs(p.x - at[0]) < 8.5 + 0.3 && Math.abs(p.z - at[2]) < 8.5 + 0.3 && p.y + 1.8 > at[1] - 8.5 && p.y < at[1] + 8.5) g.advancements.recipeCrafted('crafter_recipe_crafted', c.id, e.items);
     const dir = FRONT[(g.blocks.get(s, 'orientation') ?? 'north_up').split('_')[0]] ?? 2;
     this.dispense(e, x, y, z, result, dir);
     // Recipe.getRemainingItems: what the ingredients leave (buckets, bottles), out the same way

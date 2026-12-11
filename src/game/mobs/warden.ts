@@ -121,7 +121,7 @@ export class Warden extends BrainMob {
     // VibrationUser: it hears from its eyes (as high as they are when it stands) out to sixteen blocks
     const eye = def.eye;
     this.user = {
-      radius: 16, listens: 'warden_can_listen',
+      radius: 16, listens: 'warden_can_listen', avoidable: true,
       pos: () => (this.removed ? null : [this.x, this.y + eye, this.z]),
       canReceive: (_x, _y, _z, _ev, src) => this.alive && !this.mem.has('vibration_cooldown') && !this.diggingOrEmerging() && !(isLiving(src) && !this.canTargetEntity(src)),
       onReceive: (x, y, z, _ev, src, owner) => this.onVibration(x, y, z, src, owner),

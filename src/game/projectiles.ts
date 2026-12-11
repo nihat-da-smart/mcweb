@@ -35,6 +35,8 @@ export interface Arrow {
   potion?: string;
   /** AbstractArrow.pierceLevel: how many more it may go through (a crossbow's piercing), and those it went through already */
   pierce?: number; pierced?: Set<unknown>;
+  /** AbstractArrow.piercedAndKilledEntities: what a piercing arrow killed so far */
+  killed?: Mob[];
   /** ThrownTrident: the trident it is (picked up as it was), its loyalty, whether it struck, and its flight back */
   trident?: { stack: ItemStack; loyalty: number; dealt: boolean; returning: boolean; ret: number };
   /** Projectile.lastDeflectedBy: what turned it back last (it turns it no more) */
@@ -444,7 +446,7 @@ export class Projectiles {
           // EnchantmentHelper.doPostAttackEffects with the trident: channeling calls down lightning on a target under the open
           // sky while it thunders
           if (sv.ench.level(tr.stack, 'channeling') > 0 && g.weather.isThundering() && g.weather.canSeeSky(Math.floor(t.x), Math.floor(t.y), Math.floor(t.z))) {
-            g.weather.strike(t.x, t.y, t.z);
+            g.weather.strike(t.x, t.y, t.z, false, a.owner === 'player');
             g.sounds.play('item.trident.thunder', 5, 1, [t.x, t.y, t.z]);
           }
           // AbstractArrow.doKnockback with the trident's own knockback enchantments
@@ -525,6 +527,12 @@ export class Projectiles {
         const kb = sv.ench.modify(a.weapon, 'knockback', 0, ectx, sv.erand), h = Math.hypot(a.vx, a.vz);
         if (kb > 0 && h > 0) { const k = (kb * 0.6) / h; mob.vx += a.vx * k; mob.vy += 0.1; mob.vz += a.vz * k; }
       }
+      // KILLED_BY_ARROW for the player who shot it: a piercing arrow's kills so far, or what it killed now
+      if (mob && a.owner === 'player') {
+        const adv = g.advancements;
+        if (a.pierce) { if (!mob.alive) (a.killed ??= []).push(mob); adv.killedByArrow(a.killed?.map((m) => adv.mobEnt(m)) ?? [], a.weapon ?? null); }
+        else if (!mob.alive) adv.killedByArrow([adv.mobEnt(mob)], a.weapon ?? null);
+      }
       g.sounds.play(a.hitSound ?? 'entity.arrow.hit', 1, 1.2 / (Math.random() * 0.2 + 0.9), [a.x, a.y, a.z]);
       if (!a.pierce) a.dead = true;
       return false;
@@ -545,7 +553,7 @@ export class Projectiles {
     this.blockHit(a.owner, bx, by, bz, face, hy - by, a.fireTicks > 0, !!a.trident && Math.hypot(a.vx, a.vy, a.vz) > 0.6);
     // TargetBlock.onProjectileHit: a signal that says how close to the middle the arrow landed (the target_hit statistic of
     // the player who shot it)
-    if (g.blocks.name(state) === 'target') { g.sim.redstone.targetHit(bx, by, bz, hx, hy, hz, face, true); if (a.owner === 'player') g.survival.stats.custom('target_hit'); }
+    if (g.blocks.name(state) === 'target') { const sig = g.sim.redstone.targetHit(bx, by, bz, hx, hy, hz, face, true); if (a.owner === 'player') { g.survival.stats.custom('target_hit'); g.advancements.targetHit(sig, { type: a.trident ? 'trident' : a.item === 'spectral_arrow' ? 'spectral_arrow' : 'arrow', x: a.x, y: a.y, z: a.z }); } }
     // TntBlock.onProjectileHit: a burning arrow lights it (a mob's arrow only where mobs may change the world)
     if (a.fireTicks > 0 && g.blocks.name(state) === 'tnt' && (a.owner === null || a.owner === 'player' || g.rules.mobGriefing) && this.prime(bx, by, bz, a.owner)) g.sim.setBlock(bx, by, bz, 0, 3);
     // ChorusFlowerBlock.onProjectileHit: an arrow (an impact projectile) breaks a chorus flower (Projectile.mayInteract and mayBreak)
@@ -556,7 +564,7 @@ export class Projectiles {
     // thunderstorm, where the trident struck it
     if (a.trident && g.survival.ench.level(a.trident.stack, 'channeling') > 0 && g.weather.isThundering() && g.info.isA(g.blocks.name(state), 'LightningRodBlock') && g.weather.canSeeSky(bx, by, bz)) {
       const e = 1.0e-5, cx = Math.min(Math.max(hx, bx + e), bx + 1 - e), cy = Math.min(Math.max(hy, by + e), by + 1 - e), cz = Math.min(Math.max(hz, bz + e), bz + 1 - e);
-      g.weather.strike(cx, cy, cz);
+      g.weather.strike(cx, cy, cz, false, a.owner === 'player');
       g.sounds.play('item.trident.thunder', 5, 1, [cx, cy, cz]);
     }
     const back = f(0.05);
@@ -1268,7 +1276,7 @@ export class Projectiles {
     if (this.deflects(target)) this.deflectOff(r, target);
     else if (target) { this.explodeRocket(r); return; }
     else if (hit) {
-      if (g.blocks.name(hit.state) === 'target') { g.sim.redstone.targetHit(hit.bx, hit.by, hit.bz, hit.x, hit.y, hit.z, hit.face, true); if (r.owner === 'player') g.survival.stats.custom('target_hit'); }
+      if (g.blocks.name(hit.state) === 'target') { const sig = g.sim.redstone.targetHit(hit.bx, hit.by, hit.bz, hit.x, hit.y, hit.z, hit.face, true); if (r.owner === 'player') { g.survival.stats.custom('target_hit'); g.advancements.targetHit(sig, { type: 'firework_rocket', x: r.x, y: r.y, z: r.z }); } }
       if (r.item.fireworks?.explosions.length) { this.explodeRocket(r); return; }
     }
     // Projectile.updateRotation
@@ -1488,7 +1496,7 @@ export class Projectiles {
       if (!best && hit) {
         this.blockHit(t.owner, hit.bx, hit.by, hit.bz, hit.face, hit.y - hit.by);
         // TargetBlock.onProjectileHit: a snowball, an egg or a potion gives a short signal
-        if (g.blocks.name(hit.state) === 'target') { g.sim.redstone.targetHit(hit.bx, hit.by, hit.bz, hit.x, hit.y, hit.z, hit.face, false); if (t.owner === 'player') g.survival.stats.custom('target_hit'); }
+        if (g.blocks.name(hit.state) === 'target') { const sig = g.sim.redstone.targetHit(hit.bx, hit.by, hit.bz, hit.x, hit.y, hit.z, hit.face, false); if (t.owner === 'player') { g.survival.stats.custom('target_hit'); g.advancements.targetHit(sig, { type: t.item, x: t.x, y: t.y, z: t.z }); } }
         // AbstractThrownPotion.onHitBlock: water puts out fire around the face it hit
         if ((t.item === 'splash_potion' || t.item === 'lingering_potion') && t.potion === 'water') this.douseAround(t, hit.bx, hit.by, hit.bz, hit.face);
       }

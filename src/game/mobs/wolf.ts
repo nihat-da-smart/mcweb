@@ -164,6 +164,7 @@ export class Wolf extends Mob {
       if (this.rnd.int(3) === 0) {
         this.data.tame = true; this.health = 40; this.nav.stop(); this.target = null; this.data.sitting = true;
         this.tamingParticles(true);
+        { const adv = this.world.adv; adv?.entityOnly('tame_animal', adv.mobEnt(this)); }
       } else this.tamingParticles(false);
       return 'used';
     }

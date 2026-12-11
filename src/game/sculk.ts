@@ -77,7 +77,7 @@ export class Sculk {
     const user: VibUser = {
       get radius() { return calibrated() ? 16 : 8; },
       pos: () => [e.x + 0.5, e.y + 0.5, e.z + 0.5],
-      listens: 'vibrations', adjacent: true,
+      listens: 'vibrations', adjacent: true, avoidable: true,
       canReceive(bx, by, bz, event) {
         // CalibratedSculkSensorBlockEntity: a signal at its back lets only that frequency through
         if (calibrated()) { const want = g.sim.redstone.sculkBackSignal(e.x, e.y, e.z); if (want !== 0 && frequency(event) !== want) return false; }
@@ -225,7 +225,11 @@ export class Sculk {
     const g = this.g;
     if (!this.xpConsumed(src)) {
       const xp = this.xpReward(src);
-      if (xp > 0) { this.addCursors(e, Math.floor(x), Math.floor(y + 0.5), Math.floor(z), xp); this.changed(e); }
+      if (xp > 0) {
+        this.addCursors(e, Math.floor(x), Math.floor(y + 0.5), Math.floor(z), xp); this.changed(e);
+        // tryAwardItSpreadsAdvancement: the player who last hurt it, with the blow that killed it
+        if (src instanceof Mob && src.lastHurtByMob?.isPlayer) g.advancements.killed('kill_mob_near_sculk_catalyst', g.advancements.mobEnt(src), g.advancements.dmgOf(src.lastDamageType ?? 'player_attack', src.lastSource ?? { by: g.mobs.player }));
+      }
       this.consumeXp(src);
       this.bloom(e);
     }

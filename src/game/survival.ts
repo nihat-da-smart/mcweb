@@ -146,6 +146,8 @@ export class Survival {
   constructor(private game: Game, private data: GameData) {
     selfRef = this;
     this.gameData = data;
+    // ServerPlayer.onEffectAdded, onEffectUpdated, onEffectsRemoved: EFFECTS_CHANGED
+    this.effects.onChange = (source) => game.advancements.effectsChanged(source);
     this.items = new Items(game.itemData, data.itemTags);
     this.ench = new Enchantments(data as never, this.items);
     this.inv = new Inventory(this.items, () => this.creative);
@@ -154,7 +156,7 @@ export class Survival {
     this.recipes.curse = (id) => this.ench.inTag(id, 'curse');
     this.blockEntities = new BlockEntities(game);
     this.transfer = new Transfer(game);
-    this.host = { items: this.items, inventory: this.inv, give: (s) => this.inv.add(s), drop: (s, thrown) => { this.throwItem(s, false, thrown); }, creative: () => this.creative, crafted: (s) => game.maps?.postProcess(s), stat: (t, id, n) => this.stats.award(t, id, n) };
+    this.host = { items: this.items, inventory: this.inv, give: (s) => this.inv.add(s), drop: (s, thrown) => { this.throwItem(s, false, thrown); }, creative: () => this.creative, crafted: (s) => game.maps?.postProcess(s), stat: (t, id, n) => this.stats.award(t, id, n), get adv() { return game.advancements; } };
   }
   get creative() { return this.mode === 'creative'; }
   get spectator() { return this.mode === 'spectator'; }
@@ -178,7 +180,11 @@ export class Survival {
     this.entities = new Entities(g.sim, this.items, this.rng, g.player);
     this.orbs = new Orbs(g.sim, this.rng, g.player); this.takeXpDelay = 0;
     // ItemEntity.playerTouch: the sound, and the picked_up statistic of what went into the inventory
-    this.entities.onPickup = (e, n) => { g.sounds.play('entity.item.pickup', 0.2, (Math.random() - Math.random()) * 1.4 + 2.0, [e.x, e.y, e.z]); if (n > 0) this.stats.award('picked_up', e.stack.id, n); };
+    this.entities.onPickup = (e, n) => {
+      g.sounds.play('entity.item.pickup', 0.2, (Math.random() - Math.random()) * 1.4 + 2.0, [e.x, e.y, e.z]); if (n > 0) this.stats.award('picked_up', e.stack.id, n);
+      // ServerPlayer.onItemPickup: THROWN_ITEM_PICKED_UP_BY_PLAYER with whoever threw it
+      const by = e.thrower ? g.player : e.owner; if (by) g.advancements.itemEntity('thrown_item_picked_up_by_player', { ...e.stack, count: Math.max(n, 1) }, g.advancements.ent(by));
+    };
     // a stack that lands, or lies on a sculk sensor or shrieker (ItemEntity: wool dampens; the thrower is its owner)
     const itemSrc = (e: ItemEntity) => ({ thing: 'item' as const, owner: e.thrower ? g.mobs.player : null, dampens: this.items.inTag(e.stack.id, 'dampens_vibrations'), gone: () => e.dead });
     this.entities.onLand = (e) => g.vibes.post('hit_ground', e.x, e.y, e.z, itemSrc(e), g.world.getState(Math.floor(e.x), Math.floor(e.y - 1.0e-5), Math.floor(e.z)));
@@ -470,6 +476,8 @@ export class Survival {
     const s = this.inv.items[slot]; if (!s || this.creative || amount <= 0 || !this.items.damageable(s)) return;
     // EnchantmentHelper.processDurabilityChange: unbreaking lets some of the wear pass
     amount = Math.trunc(this.ench.modify(s, 'item_damage', amount, { tool: s }, this.erand)); if (amount <= 0) return;
+    // ItemStack.applyDamage: ITEM_DURABILITY_CHANGED with the damage it is about to have
+    this.game.advancements.itemDurabilityChanged(s, (s.damage ?? 0) + amount);
     s.damage = (s.damage ?? 0) + amount;
     if (s.damage >= this.items.maxDamage(s.id)) {
       // LivingEntity.breakItem: the sound and a few splinters of the item (ServerPlayer.onEquippedItemBroken: the broken statistic)
@@ -589,7 +597,7 @@ export class Survival {
     // whatever hurts a sleeper wakes them
     if (g.sleep.sleeping && amount > 0 && !immune) g.sleep.stop(true);
     if (immune || this.dead || this.health <= 0 || !(amount > 0)) return false;
-    const blockedAmount = this.applyBlocking(type, amount, src), blocked = blockedAmount > 0;
+    const original = amount, blockedAmount = this.applyBlocking(type, amount, src), blocked = blockedAmount > 0;
     amount -= blockedAmount;
     // LivingEntity.hurtServer: a blow from above (a falling anvil or block) wears the helmet, which takes a quarter of it
     if (this.ench.damageIs(type, 'damages_helmet') && this.inv.items[39]) { this.hurtEquipment([39], amount); amount *= 0.75; }
@@ -621,6 +629,8 @@ export class Survival {
     // LivingEntity.hurtServer: a totem of undying in a hand stops the death
     if (this.health <= 0 && !this.checkTotemDeathProtection(type)) this.die(type, src);
     else if (full && !blocked) g.sounds.play(d.sound, 1, (Math.random() - Math.random()) * 0.2 + 1.0, [p.x, p.y, p.z]);
+    // LivingEntity.hurtServer: ENTITY_HURT_PLAYER, with the damage as it came and as it was after the shield
+    g.advancements.entityHurtPlayer(g.advancements.dmgOf(type, src), original, amount, blocked);
     if (blockedAmount > 0 && blockedAmount < 3.4028235e37) this.stats.custom('damage_blocked_by_shield', Math.round(Math.fround(blockedAmount * 10)));
     return !blocked || amount > 0;
   }
@@ -636,6 +646,7 @@ export class Survival {
       const it = this.inv.items[slot], dp = it ? g.itemData.get(it.id, 'death_protection') : null; if (!it || !dp) continue;
       const used = this.items.copy(it); this.inv.shrink(slot, 1);
       this.stats.award('used', used.id);
+      g.advancements.itemOnly('used_totem', used);
       this.health = 1;
       for (const e of dp.death_effects ?? []) {
         const t = String(e.type).replace(/^minecraft:/, '');
@@ -718,6 +729,8 @@ export class Survival {
     // counted, and the times since the last death and rest start over
     const last = this.lastHurtBy as Mob | null, credit = src?.by && !src.by.isPlayer ? (src.by as Mob) : last && last.alive && g.gameTime - this.lastHurtByStamp <= 100 ? last : null;
     if (credit?.def?.type) this.stats.award('killed_by', credit.def.type);
+    // LivingEntity.awardKillScore of the mob with the credit: ENTITY_KILLED_PLAYER
+    if (credit) g.advancements.killed('entity_killed_player', g.advancements.mobEnt(credit), g.advancements.dmgOf(type, src));
     this.stats.custom('deaths');
     this.stats.reset('custom', 'time_since_death'); this.stats.reset('custom', 'time_since_rest');
     // DamageSource.getLocalizedDeathMessage: the victim, and whoever is behind the damage
@@ -797,6 +810,8 @@ export class Survival {
     const old = p.vy / f(0.98) + 0.08; if (old >= -0.08) return;
     const reach = 0.4375 + f(0.6 / 2);
     if (!(Math.abs(x + 0.5 - p.x) + 1.0e-7 > reach || Math.abs(z + 0.5 - p.z) + 1.0e-7 > reach)) return;
+    // maybeDoSlideAchievement: HONEY_BLOCK_SLIDE once a second
+    if (g.gameTime % 20 === 0) g.advancements.slideDownBlock(g.world.getState(x, y, z));
     if (old < -0.13) { const h = -0.05 / old; p.vx *= h; p.vz *= h; }
     p.vy = (-0.05 - 0.08) * f(0.98);
     p.fallDistance = 0;
@@ -942,7 +957,9 @@ export class Survival {
     const b = p.box(), E = 1e-5, feet = blocks.name(g.world.getState(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)));
     let snow = false; const melt: number[][] = [];
     for (let x = Math.floor(b[0] + E); x <= Math.floor(b[3] - E); x++) for (let y = Math.floor(b[1] + E); y <= Math.floor(b[4] - E); y++) for (let z = Math.floor(b[2] + E); z <= Math.floor(b[5] - E); z++) {
-      const name = blocks.name(g.world.getState(x, y, z));
+      const st = g.world.getState(x, y, z), name = blocks.name(st);
+      // ServerPlayer.onInsideBlock: ENTER_BLOCK for every block the player is in
+      g.advancements.enterBlock(st);
       // CobwebBlock.entityInside (weaving lets one through faster)
       if (name === 'cobweb') { if (this.effects.has('weaving')) p.makeStuck(0.5, 0.25, 0.5); else p.makeStuck(0.25, 0.05000000074505806, 0.25); }
       else if (name === 'sweet_berry_bush') p.makeStuck(0.800000011920929, 0.75, 0.800000011920929);
@@ -1310,6 +1327,7 @@ export class Survival {
     this.inv.items[slot] = weapon;
     // CrossbowItem.use: a shot counts the crossbow as used
     this.stats.award('used', weapon.id);
+    g.advancements.itemOnly('shot_crossbow', weapon);
     const power = loaded.some((x) => x.id === 'firework_rocket') ? 1.6 : 3.15;
     // ProjectileWeaponItem.shoot: the bolts are spread evenly over twice the spread angle, alternately to each side
     const max = Math.fround(Math.max(0, this.ench.modify(weapon, 'projectile_spread', 0, { tool: weapon }, this.erand)));
@@ -1530,6 +1548,8 @@ export class Survival {
       const s = inv.held;
       if (!s || !this.useItem || s.id !== this.useItem.id) { this.stopUse(); return; }
       this.useItem = s;
+      // ServerPlayer.updateUsingItem: USING_ITEM every tick of the use
+      g.advancements.usingItem(s);
       if (this.useKind === 'eat') {
         // Consumable.shouldEmitParticlesAndSounds: every fourth tick after the first fifth of the meal
         if (this.useTotal - this.useRemaining > Math.trunc(this.useTotal * 0.21875) && this.useRemaining % 4 === 0) this.consumeEffects(s);
@@ -1556,8 +1576,9 @@ export class Survival {
   /** Consumable.onConsume and FoodProperties.onConsume */
   private finishUse(s: ItemStack) {
     const g = this.game, p = g.player, food = g.itemData.get(s.id, 'food'), rest = g.itemData.get(s.id, 'use_remainder');
-    // Consumable.onConsume: the used statistic
+    // Consumable.onConsume: the used statistic and CONSUME_ITEM
     this.stats.award('used', s.id);
+    g.advancements.itemOnly('consume_item', s);
     this.consumeEffects(s);
     this.applyConsumeEffects(s);
     // Consumable.onConsume: GameEvent.DRINK or EAT

@@ -47,6 +47,8 @@ import { Icons } from '../ui/icons';
 import { Hud } from '../ui/hud';
 import { SubtitleOverlay } from '../ui/subtitles';
 import { ToastManager } from '../ui/toasts';
+import { Advancements } from '../game/advancements';
+import { AdvancementsScreen, AdvancementToast } from '../ui/advancements';
 import { Tutorial } from '../ui/tutorial';
 import { TitleScreen, PauseScreen, LoadingScreen, DeathScreen, WinScreen } from '../ui/screens';
 import { CreativeScreen } from '../ui/creative';
@@ -169,6 +171,8 @@ export class Game {
   readonly subtitles = new SubtitleOverlay(this);
   /** the toasts at the top of the screen, and the tutorial that shows some of them */
   readonly toasts = new ToastManager(this); readonly tutorial = new Tutorial(this);
+  /** the advancements of the player (and the recipes they unlocked) */
+  readonly advancements = new Advancements(this);
   /** client ticks, paused or not (TextureManager.tick: the animated sprites of the interface) */
   uiTicks = 0;
   /** the movement keys as the player last read them (KeyboardInput.keyPresses) */
@@ -196,6 +200,11 @@ export class Game {
   async changeDimension(t: Travel, reason: 'nether_portal' | 'end_portal' | 'other' = 'other') {
     const save = this.save_; if (!save || this.changingDim) return;
     this.changingDim = true;
+    // ServerPlayer.teleport: where the player left the overworld for the nether (NETHER_TRAVEL measures from it), and
+    // CHANGED_DIMENSION once the player is there (not for a respawn after death)
+    const from = this.dim, pl = this.player;
+    if (from === OVERWORLD && t.dim === NETHER) this.advancements.enteredNether = [pl.x, pl.y, pl.z];
+    if (reason !== 'other') this.advancements.pendingDimension = { from, to: t.dim };
     try {
       this.ui.open(new LoadingScreen(this, reason));
       this.travel = t;
@@ -328,6 +337,7 @@ export class Game {
     });
     this.hand = new Hand(assets, this.models, this.itemData, atlasImg);
     this.icons = new Icons(assets, this.models, atlasImg);
+    this.advancements.onToast = (n) => this.toasts.add(new AdvancementToast(this, n));
     this.guiEntity = new GuiEntity(atlasImg);
     this.hand.special = this.icons.special = (id, st) => this.special.itemParts(id, st);
     // banner patterns: Sheets.getBannerSprite (the pattern's asset id) in the dye's texture colour, worked out once per list
@@ -393,9 +403,11 @@ export class Game {
     await this.closeWorld();
     const seed = parseSeed(save.seed);
     this.spawned = false; this.ready = false; this.hit = null; this.worldSpawn = null;
-    this.rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false, advanceWeather: true, spawnPhantoms: true, spawnWanderingTraders: true, spawnerBlocksWork: true, raids: true, spawnPatrols: true, spawnWardens: true }; this.fireSpreadRadius = 128; this.randomTickSpeed = 3;
+    this.rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false, advanceWeather: true, spawnPhantoms: true, spawnWanderingTraders: true, spawnerBlocksWork: true, raids: true, spawnPatrols: true, spawnWardens: true, showAdvancementMessages: true }; this.fireSpreadRadius = 128; this.randomTickSpeed = 3;
     const store = new Store(save.id); await store.open();
     const saved = await store.getMeta<any>('player');
+    // PlayerAdvancements: kept across trips between the dimensions of a world, read again for another world
+    if (this.advancements.saveId !== save.id) await this.advancements.load(store, save.id);
     // the dimension the player was in, or the one a portal is taking them to; its chunks are kept under their own keys
     const travel = this.travel; this.travel = null;
     const dim = travel?.dim ?? (typeof saved?.dim === 'string' && (saved.dim === OVERWORLD || this.worldgen.dims?.[saved.dim]) ? saved.dim : OVERWORLD);
@@ -562,6 +574,7 @@ export class Game {
     // the things of the dimension under its own key; the player's own state with the dimension they are in
     void this.store.setMeta('dim:' + this.dim, { raids: this.raids.save(), mobs: this.mobs.save(), boats: this.boats.save(), projectiles: this.projectiles.save(), items: this.survival.entities.save(), orbs: this.survival.orbs.save(), portals: this.portals.save(), fight: this.endFight.save(), frames: this.itemFrames.save(), paintings: this.paintings.save(), ominousItems: this.trials.save() });
     if (this.maps?.needsSave()) void this.store.setMeta('maps', this.maps.save());
+    void this.store.setMeta('advancements', this.advancements.save());
     void this.store.setMeta('player', { dim: this.dim, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, dayTime: this.dayTime, flying: p.flying, survival: this.survival.save(), spawn: this.worldSpawn, trader: this.mobs.traderData, sleep: this.sleep.save(), seenCredits: this.seenCredits || undefined, rules: this.rules, tickSpeed: this.randomTickSpeed, fireRadius: this.fireSpreadRadius, portalDelay: this.netherPortalDelay, portalCreativeDelay: this.netherPortalCreativeDelay, weather: this.weather.save() });
     void this.world.flush(64);
   }
@@ -1038,6 +1051,11 @@ export class Game {
   }
   /** a block with a menu was used. `quiet`: by a spectator, for whom no lid opens and nothing sounds. */
   openMenu(x: number, y: number, z: number, state: number, quiet = false) {
+    // (a loot table the player's look at the contents rolls counts as theirs)
+    this.survival.blockEntities.byPlayer = true;
+    try { this.openMenuFor(x, y, z, state, quiet); } finally { this.survival.blockEntities.byPlayer = false; }
+  }
+  private openMenuFor(x: number, y: number, z: number, state: number, quiet: boolean) {
     const sv = this.survival, bes = sv.blockEntities, b = this.blocks, name = b.name(state), a = this.uiAssets, is = (c: string) => this.info.isA(name, c);
     let screen: Screen | null = null;
     // the block the menu belongs to: the same kind of block must stay in its place
@@ -1160,7 +1178,12 @@ export class Game {
       const list = { items: be.items!, changed: () => { const id = be.items![0]?.id ?? null; if (id !== last) { last = id; bes.ingredientChanged(be); } else bes.changed(be); } };
       const menu = new FurnaceMenu(sv.host, {
         list, canSmelt: (id) => !!bes.cookingRecipe(name, id), isFuel: (id) => bes.isFuel(id),
-        takeXp: () => { const v = be.xp ?? 0; let n = Math.floor(v); if (v - n > 0 && Math.random() < v - n) n++; be.xp = 0; sv.orbs.award(this.player.x, this.player.y, this.player.z, n); },
+        takeXp: () => {
+          const v = be.xp ?? 0; let n = Math.floor(v); if (v - n > 0 && Math.random() < v - n) n++; be.xp = 0; sv.orbs.award(this.player.x, this.player.y, this.player.z, n);
+          // awardUsedRecipesAndPopExperience: the recipes smelted become known, each with RECIPE_CRAFTED
+          const used = Object.keys(be.used ?? {}); be.used = undefined;
+          if (used.length) { this.advancements.awardRecipes(used); for (const r of used) this.advancements.recipeCrafted('recipe_crafted', r, be.items ?? []); }
+        },
         litProgress: () => Math.min(Math.max((be.lit ?? 0) / ((be.litTotal ?? 0) === 0 ? 200 : be.litTotal!), 0), 1),
         burnProgress: () => ((be.cookTotal ?? 0) !== 0 && (be.cook ?? 0) !== 0 ? Math.min(Math.max(be.cook! / be.cookTotal!, 0), 1) : 0), lit: () => (be.lit ?? 0) > 0,
       });
@@ -1395,6 +1418,8 @@ export class Game {
         this.survival.blockEntities.changed(be);
       }
     }
+    // BlockItem.place: PLACED_BLOCK where it went, with the stack it came from
+    this.advancements.usedOnLocation('placed_block', px, py, pz, st);
     this.survival.consumeHeld();
     // SignBlock.setPlacedBy: a new sign opens for writing
     this.signs.placed(state, px, py, pz);
@@ -1441,8 +1466,8 @@ export class Game {
     while (k.togglePerspective.consumeClick()) o.cameraType = ((o.cameraType + 1) % 3) as 0 | 1 | 2;
     while (k.smoothCamera.consumeClick()) o.smoothCamera = !o.smoothCamera;
     while (k.toggleGui.consumeClick()) o.hideGui = !o.hideGui;
-    // there are no advancements to show
-    k.advancements.drain();
+    // Minecraft.handleKeybinds: the advancements screen
+    while (k.advancements.consumeClick()) this.ui.open(new AdvancementsScreen(this, null));
     while (k.socialInteractions.consumeClick()) this.overlayMessage(this.uiAssets.tr('multiplayer.socialInteractions.not_available'));
     while (k.chat.consumeClick()) this.openChat('');
     if (!this.ui.screen && k.command.consumeClick()) this.openChat('/');
@@ -1771,11 +1796,13 @@ export class Game {
     try { return this.useHandWith(hand); } finally { this.sim.actor = was; }
   }
   private useHandWith(hand: number): boolean {
-    const sv = this.survival, inv = sv.inv, held = inv.held, h = this.hit;
+    const sv = this.survival, inv = sv.inv, held = inv.held, h = this.hit, heldBefore = held ? sv.items.copy(held) : null;
     const swing = () => this.hand.swing(this.itemData.swingDuration(held?.id, 'interact_animation'), hand, this.itemData.swingType(held?.id, 'interact_animation'));
     if (this.mobHit) {
-      // an entity under the crosshair is used first (shears, buckets, food)
-      if (this.mobs.interact(this.mobHit)) { swing(); return true; }
+      // an entity under the crosshair is used first (shears, buckets, food); ServerGamePacketListenerImpl.performInteraction:
+      // PLAYER_INTERACTED_WITH_ENTITY with the item as it was
+      const target = this.mobHit;
+      if (this.mobs.interact(target)) { swing(); this.advancements.itemEntity('player_interacted_with_entity', heldBefore, this.advancements.mobEnt(target)); return true; }
     } else if (this.frameHit) {
       // ItemFrame.interact: the hand's item goes in, or the item turns
       if (this.itemFrames.interact(this.frameHit)) { swing(); return true; }
@@ -1791,10 +1818,11 @@ export class Game {
     } else if (h) {
       // MultiPlayerGameMode.performUseItemOn: the block reacts first, unless the player sneaks with something in a hand
       const count = held ? held.count : 0, sneaking = this.input.shift && (!!inv.items[inv.selected] || !!inv.items[40]);
-      let result = 0;
+      // (withoutItem: the block was used without the item, BlockBehaviour.useWithoutItem: no ITEM_USED_ON_BLOCK then)
+      let result = 0, withoutItem = false;
       // TntBlock.useItemOn: flint and steel or a fire charge lights the fuse
       if (!sneaking && held && (held.id === 'flint_and_steel' || held.id === 'fire_charge') && this.blocks.name(h.state) === 'tnt') result = this.igniteTnt(h, held.id);
-      if (result === 0 && !sneaking && this.info.isA(this.blocks.name(h.state), 'JukeboxBlock')) result = this.useJukebox(h.x, h.y, h.z, h.state, hand);
+      if (result === 0 && !sneaking && this.info.isA(this.blocks.name(h.state), 'JukeboxBlock')) { const had = this.blocks.get(h.state, 'has_record') === 'true'; result = this.useJukebox(h.x, h.y, h.z, h.state, hand); withoutItem = had; }
       if (result === 0 && !sneaking && this.blocks.name(h.state) === 'composter') result = this.composter.use(h.x, h.y, h.z, h.state, hand);
       // BeehiveBlock.useItemOn: shears or a bottle on a hive full of honey
       if (result === 0 && !sneaking && held && this.mobs.world.blockTag(h.state, 'beehives')) result = this.beehives.useItemOn(h.x, h.y, h.z, h.state, held);
@@ -1803,7 +1831,7 @@ export class Game {
       // AbstractCauldronBlock.useItemOn (CauldronInteractions); a refused lava bucket under water still ends the use
       if (result === 0 && !sneaking) { const c = this.itemUse.cauldron(h); if (c === 2) return true; result = c; }
       // FenceBlock.useWithoutItem and LeadItem.useOn: the player's mobs on leads are tied to the fence
-      if (result === 0 && hand === 0 && (!sneaking || held?.id === 'lead') && (this.worldgen.blockTags['minecraft:fences'] ?? []).includes('minecraft:' + this.blocks.name(h.state)) && this.mobs.bindPlayerMobs(h.x, h.y, h.z)) result = 1;
+      if (result === 0 && hand === 0 && (!sneaking || held?.id === 'lead') && (this.worldgen.blockTags['minecraft:fences'] ?? []).includes('minecraft:' + this.blocks.name(h.state)) && this.mobs.bindPlayerMobs(h.x, h.y, h.z)) { result = 1; withoutItem = true; }
       // SignBlock.useItemOn and useWithoutItem: dyes and ink on the text, or the text opens for editing
       if (result === 0 && !sneaking) result = this.signs.use(h, held, hand);
       // RespawnAnchorBlock.useItemOn and useWithoutItem
@@ -1816,7 +1844,7 @@ export class Game {
         const r = use(); if (r === 2) return true; result = r;
       }
       const litCandle = this.info.isA(this.blocks.name(h.state), 'CandleBlock') && this.blocks.get(h.state, 'lit') === 'true';
-      if (result === 0 && !sneaking) result = this.sim.useBlock(h.x, h.y, h.z, { facing: horizontalFacing(this.player.yaw), emptyHand: !held, face: h.face, hitY: h.py - h.y, offhand: hand === 1, holdsBlock: !!held && !!this.assets.items?.[held.id]?.block });
+      if (result === 0 && !sneaking) { result = this.sim.useBlock(h.x, h.y, h.z, { facing: horizontalFacing(this.player.yaw), emptyHand: !held, face: h.face, hitY: h.py - h.y, offhand: hand === 1, holdsBlock: !!held && !!this.assets.items?.[held.id]?.block }); withoutItem = true; }
       // AbstractCandleBlock.extinguish: a wisp of smoke off every wick
       if (result === 1 && litCandle && this.blocks.get(this.world.getState(h.x, h.y, h.z), 'lit') === 'false') this.candleSmoke(h.x, h.y, h.z, h.state);
       // ItemStack.useOn: tools that change the block, bone meal, then block items (not for those who may not build, nor with
@@ -1829,6 +1857,8 @@ export class Game {
       if (result === 0 && usable && this.useItem(h)) result = 1;
       // ItemStack.useOn: an item that did something counts as used (a block placed, a field tilled, a rail laid)
       if (before === 0 && result === 1 && held) sv.stats.award('used', held.id);
+      // ServerPlayerGameMode.useItemOn: ITEM_USED_ON_BLOCK when the block took what was in hand, or the item did its work on it
+      if (result === 1 && heldBefore && (before === 0 || !withoutItem)) this.advancements.usedOnLocation('item_used_on_block', h.x, h.y, h.z, heldBefore);
       // ServerGamePacketListenerImpl.handleUseItemOn: a block (or bucket) that found no room on top of the highest layer says why
       const top = MIN_Y + HEIGHT - 1;
       if (result === 0 && h.face === 1 && h.y >= top && held && !sv.isOnCooldown(held.id) && (!!this.assets.items?.[held.id]?.block || held.id.endsWith('bucket'))) this.overlayMessage(this.uiAssets.tr('build.tooHigh', String(top)), false, 0xff5555);
@@ -2020,6 +2050,8 @@ export class Game {
       if (p.onGround && !this.survival.spectator) this.sculk.stepOn(Math.floor(p.x), Math.floor(p.y - 0.2), Math.floor(p.z), this.mobs.player, p.x, p.y, p.z);
     }
     this.survival.tick();
+    // ServerPlayer.tick: the triggers that watch the player, then what changed goes to the advancements screen and the toasts
+    this.advancements.tick();
     // LocalPlayer.onSyncedDataUpdated: a glide that starts brings the wind (ElytraOnPlayerSoundInstance)
     this.elytraSound();
     // LocalPlayer's ambient sound handlers: under water, bubble columns, the biome's loop, additions and mood
@@ -2500,7 +2532,7 @@ export class Game {
     const p = this.player; p.setPos(x, y, z); p.yaw = yaw; p.pitch = Math.max(-90, Math.min(90, pitch)); p.fallDistance = 0;
   }
   /** the game rules the port knows, saved with the world */
-  rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false, advanceWeather: true, spawnPhantoms: true, spawnWanderingTraders: true, spawnerBlocksWork: true, raids: true, spawnPatrols: true, spawnWardens: true };
+  rules = { advanceTime: true, clockPaused: false, spawnMobs: true, spawnMonsters: true, keepInventory: false, fallDamage: true, fireDamage: true, drowningDamage: true, mobGriefing: true, naturalRegeneration: true, tntExplodes: true, tntExplosionDropDecay: false, advanceWeather: true, spawnPhantoms: true, spawnWanderingTraders: true, spawnerBlocksWork: true, raids: true, spawnPatrols: true, spawnWardens: true, showAdvancementMessages: true };
   /** the game rule fire_spread_radius_around_player (-1: fire spreads everywhere) */
   fireSpreadRadius = 128;
   /** the game rules players_nether_portal_default_delay and players_nether_portal_creative_delay (ticks in a portal before the trip) */
