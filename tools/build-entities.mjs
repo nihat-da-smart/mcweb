@@ -24,6 +24,8 @@ let np = 0;
 if (fs.existsSync(path.join(tex, 'particle'))) { const before = n; walk(path.join(tex, 'particle'), path.join(dst, '_particle')); np = n - before; }
 // the paintings and their back (the paintings atlas)
 if (fs.existsSync(path.join(tex, 'painting'))) walk(path.join(tex, 'painting'), path.join(dst, '_painting'));
+// the map's paper and the marks drawn on maps (MapRenderer, the map decorations atlas)
+if (fs.existsSync(path.join(tex, 'map'))) walk(path.join(tex, 'map'), path.join(dst, '_map'));
 // rain and snow (WeatherEffectRenderer)
 for (const n of ['rain', 'snow', 'end_sky']) if (fs.existsSync(path.join(tex, 'environment', n + '.png'))) { fs.mkdirSync(path.join(dst, '_env'), { recursive: true }); fs.copyFileSync(path.join(tex, 'environment', n + '.png'), path.join(dst, '_env', n + '.png')); }
 // armour trims (PalettedTextureManager): each pattern of each armour layer in the colours of each trim palette, as

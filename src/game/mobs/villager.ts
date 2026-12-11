@@ -112,6 +112,7 @@ export class Villager extends Mob {
   updateTrades() {
     const h = this.hooks; if (!h || this.profession === 'none' || this.profession === 'nitwit') return;
     const r = { nextInt: (n: number) => Math.floor(Math.random() * n), nextFloat: () => Math.fround(Math.random()) };
+    h.trading.origin = [this.x, this.y, this.z];
     h.trading.addFromSet(this.data.offers ?? (this.data.offers = []), `${this.profession}/level_${this.level}`, this.vtype, r);
     if (this.trading) this.updateSpecialPrices();
   }

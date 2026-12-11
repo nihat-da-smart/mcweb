@@ -34,7 +34,9 @@ export interface ItemStack { id: string; count: number; /** the damage component
   /** bees: the bees a hive item carries (BeehiveBlockEntity.Occupant); block_state: properties the placed block takes */
   bees?: import('./beehive').BeeOccupant[]; blockState?: Record<string, string>;
   /** pot_decorations: the items on a decorated pot's sides (back, left, right, front; '' for none), when not the item's default */
-  pot?: [string, string, string, string]; }
+  pot?: [string, string, string, string];
+  /** map_id: the map a filled map shows; map_decorations: the marks an explorer map carries (its target); map_post_processing */
+  map?: number; mapDecorations?: Record<string, { type: string; x: number; z: number; rotation: number }>; mapPost?: 'scale' | 'lock'; }
 /** BannerPatternLayers.Layer: a pattern in a dye colour */
 export interface BannerLayer { pattern: string; color: string }
 /** FireworkExplosion: its shape, colours and the colours it fades to, a trail, a twinkle */
@@ -76,7 +78,7 @@ export class Items {
     && JSON.stringify(a.charged) === JSON.stringify(b.charged) && JSON.stringify(a.fireworks) === JSON.stringify(b.fireworks) && JSON.stringify(a.explosion) === JSON.stringify(b.explosion) && !a.intangible === !b.intangible
     && a.trim?.material === b.trim?.material && a.trim?.pattern === b.trim?.pattern && a.variant === b.variant && JSON.stringify(a.container ?? null) === JSON.stringify(b.container ?? null)
     && JSON.stringify(a.patterns ?? null) === JSON.stringify(b.patterns ?? null) && a.baseColor === b.baseColor && a.itemName === b.itemName && a.rarity === b.rarity
-    && JSON.stringify(a.hidden ?? null) === JSON.stringify(b.hidden ?? null) && a.omen === b.omen
+    && JSON.stringify(a.hidden ?? null) === JSON.stringify(b.hidden ?? null) && a.omen === b.omen && a.map === b.map && a.mapPost === b.mapPost && JSON.stringify(a.mapDecorations ?? null) === JSON.stringify(b.mapDecorations ?? null)
     && (a.instrument ?? this.data.get(a.id, 'instrument')) === (b.instrument ?? this.data.get(b.id, 'instrument'))
     && JSON.stringify(a.bees ?? this.data.get(a.id, 'bees') ?? null) === JSON.stringify(b.bees ?? this.data.get(b.id, 'bees') ?? null)
     && JSON.stringify(a.blockState ?? this.data.get(a.id, 'block_state') ?? null) === JSON.stringify(b.blockState ?? this.data.get(b.id, 'block_state') ?? null)
@@ -95,6 +97,7 @@ export class Items {
     if (s.hidden) c.hidden = s.hidden.slice(); if (s.omen !== undefined) c.omen = s.omen; if (s.instrument) c.instrument = s.instrument;
     if (s.bees) c.bees = JSON.parse(JSON.stringify(s.bees)); if (s.blockState) c.blockState = { ...s.blockState };
     if (s.pot) c.pot = [...s.pot];
+    if (s.map !== undefined) c.map = s.map; if (s.mapDecorations) c.mapDecorations = JSON.parse(JSON.stringify(s.mapDecorations)); if (s.mapPost) c.mapPost = s.mapPost;
     return c; }
   inTag(id: string, tag: string): boolean {
     tag = tag.replace(/^#/, '').replace(/^minecraft:/, '');

@@ -252,6 +252,8 @@ export class ItemUse {
     const tr = g.itemData.get(held.id, 'block_transformer');
     if (tr && this.transform(String(tr), h)) return 1;
     if (held.id === 'honeycomb' && this.wax(h)) return 1;
+    // MapItem.useOn a banner: its mark goes on the map, or comes off
+    if (held.map !== undefined && g.info.isA(g.blocks.name(h.state), 'AbstractBannerBlock')) return g.maps.toggleBanner(held, h.x, h.y, h.z) ? 1 : 2;
     // ShearsItem.useOn: the tip of a growing plant (kelp, vines) is cut back so it grows no further
     if (held.id === 'shears' && g.info.isA(g.blocks.name(h.state), 'GrowingPlantHeadBlock') && g.blocks.get(h.state, 'age') !== '25') {
       g.sounds.play('block.growing_plant.crop', 1, 1, [h.x + 0.5, h.y + 0.5, h.z + 0.5]);
@@ -454,6 +456,8 @@ export class ItemUse {
     if (boatKind(held.id)) return g.boats.place(held);
     // FishingRodItem.use: the line goes out, or comes in
     if (held.id === 'fishing_rod') return g.fishing.use();
+    // EmptyMapItem.use: a map of where the player stands
+    if (held.id === 'map') return g.maps.useEmpty();
     // FoodOnAStickItem.use: on the saddled pig (or strider) it steers, the stick gives a boost and wears down (into a fishing rod)
     const steers = held.id === 'carrot_on_a_stick' ? 'pig' : held.id === 'warped_fungus_on_a_stick' ? 'strider' : null;
     if (steers) {

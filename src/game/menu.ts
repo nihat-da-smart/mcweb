@@ -11,6 +11,8 @@ export interface MenuHost {
   /** Player.drop */ drop(s: ItemStack): void;
   creative(): boolean;
   /** the player's 41 inventory slots */ inventory: StackList;
+  /** ItemStack.onCraftedBySystem: what a crafted item does once it is taken (a map zoomed out or locked gets its new map) */
+  crafted?(s: ItemStack): void;
 }
 export type ClickType = 'pickup' | 'quick_move' | 'swap' | 'clone' | 'throw' | 'quick_craft' | 'pickup_all';
 
@@ -38,7 +40,7 @@ class ArmorSlot extends Slot {
 class ResultSlot extends Slot {
   constructor(list: StackList, x: number, y: number, private menu: CraftingBase) { super(list, 0, x, y); }
   mayPlace(): boolean { return false; }
-  onTake() { this.menu.takeResult(); }
+  onTake(t: ItemStack) { this.menu.crafted(t); this.menu.takeResult(); }
 }
 
 export abstract class Menu {
@@ -217,6 +219,8 @@ export abstract class CraftingBase extends Menu {
   /** the recipe the result comes from */
   recipe: string | null = null;
   gridChanged() { const c = this.recipes.craft(this.grid.items, this.gridW, this.gridH); this.result.items[0] = c?.result ?? null; this.recipe = c?.id ?? null; }
+  /** ResultSlot.checkTakeAchievements: the taken result is crafted (ItemStack.onCraftedBySystem) */
+  crafted(s: ItemStack) { this.host.crafted?.(s); }
   /** ResultSlot.onTake: one of every ingredient is used up; buckets and bottles stay behind (and a copied banner's pattern) */
   takeResult() {
     const g = this.grid.items, it = this.host.items;
@@ -249,7 +253,7 @@ export class InventoryMenu extends CraftingBase {
     const it = this.host.items, clicked = it.copy(stack), kind: string | undefined = it.data.get(stack.id, 'equippable')?.slot;
     const armor = kind === 'head' ? 5 : kind === 'chest' ? 6 : kind === 'legs' ? 7 : kind === 'feet' ? 8 : -1;
     let ok: boolean;
-    if (index === 0) ok = this.moveTo(stack, 9, 45, true);
+    if (index === 0) { this.crafted(stack); ok = this.moveTo(stack, 9, 45, true); }
     else if (index >= 1 && index < 9) ok = this.moveTo(stack, 9, 45, false);
     else if (armor >= 0 && !this.slots[armor].get()) ok = this.moveTo(stack, armor, armor + 1, false);
     else if (kind === 'offhand' && !this.slots[45].get()) ok = this.moveTo(stack, 45, 46, false);
@@ -277,7 +281,7 @@ export class CraftingMenu extends CraftingBase {
     const slot = this.slots[index], stack = slot.get(); if (!stack) return null;
     const clicked = this.host.items.copy(stack);
     let ok: boolean;
-    if (index === 0) ok = this.moveTo(stack, 10, 46, true);
+    if (index === 0) { this.crafted(stack); ok = this.moveTo(stack, 10, 46, true); }
     else if (index >= 10 && index < 46) ok = this.moveTo(stack, 1, 10, false) || (index < 37 ? this.moveTo(stack, 37, 46, false) : this.moveTo(stack, 10, 37, false));
     else ok = this.moveTo(stack, 10, 46, false);
     if (!ok) return null;

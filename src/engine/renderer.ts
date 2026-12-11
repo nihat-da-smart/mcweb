@@ -190,9 +190,26 @@ export class Renderer implements MeshSink {
   /** images the game already holds, drawn under a name that starts with @ (the sheets of the font, for text in the world) */
   private provided = new Map<string, TexImageSource>();
   provideTexture(name: string, img: TexImageSource) { this.provided.set(name, img); }
+  /** pictures the game draws itself and changes (maps): uploaded again when they changed, under a name that starts with $ */
+  private dynamic = new Map<string, { tex: WebGLTexture | null; w: number; h: number; data: Uint8Array; dirty: boolean }>();
+  dynamicTexture(name: string, w: number, h: number, data: Uint8Array) {
+    const d = this.dynamic.get(name);
+    if (d) { d.w = w; d.h = h; d.data = data; d.dirty = true; } else this.dynamic.set(name, { tex: null, w, h, data, dirty: true });
+  }
   private entityTexture(name: string): WebGLTexture | null {
     // block models drawn as entities (primed TNT) use the block atlas
     if (name === '#atlas') return this.atlas.tex;
+    if (name[0] === '$') {
+      const d = this.dynamic.get(name); if (!d) return null;
+      if (d.tex && !d.dirty) return d.tex;
+      const gl = this.gl; if (!d.tex) d.tex = gl.createTexture()!;
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, d.tex); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, d.w, d.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, d.data);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      d.dirty = false;
+      return d.tex;
+    }
     if (name === '#white') return this.whiteTexture();
     const t = this.entityTex.get(name); if (t !== undefined) return t;
     this.entityTex.set(name, null);

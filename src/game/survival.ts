@@ -144,10 +144,11 @@ export class Survival {
     this.ench = new Enchantments(data as never, this.items);
     this.inv = new Inventory(this.items, () => this.creative);
     this.recipes = new Recipes(data, this.items);
+    this.recipes.mapScale = (st) => game.maps?.of(st)?.scale ?? -1;
     this.recipes.curse = (id) => this.ench.inTag(id, 'curse');
     this.blockEntities = new BlockEntities(game);
     this.transfer = new Transfer(game);
-    this.host = { items: this.items, inventory: this.inv, give: (s) => this.inv.add(s), drop: (s) => { this.throwItem(s); }, creative: () => this.creative };
+    this.host = { items: this.items, inventory: this.inv, give: (s) => this.inv.add(s), drop: (s) => { this.throwItem(s); }, creative: () => this.creative, crafted: (s) => game.maps?.postProcess(s) };
   }
   get creative() { return this.mode === 'creative'; }
   get spectator() { return this.mode === 'spectator'; }
@@ -161,6 +162,8 @@ export class Survival {
   attach() {
     const g = this.game;
     this.loot = new Loot(this.data, g.blocks, g.info, this.items, this.rng, (x, y, z) => g.world.getState(x, y, z), g.worldgen.blockTags);
+    // explorer maps in chests (the world's maps make them)
+    this.loot.explore = (st, d, dec, z, r, x, y, zz) => g.maps.explore(st, d, dec, z, r, x, y, zz);
     // furnace_smelt in loot tables: animals that die burning drop cooked meat
     this.loot.smelt = (id) => this.blockEntities.cookingRecipe('furnace', id)?.result.id ?? null;
     // copy_components from the block entity (a shulker box's contents, a container's name)

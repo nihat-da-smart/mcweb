@@ -9,6 +9,8 @@ import type { Mob } from '../game/mobs/entity';
 import type { AnvilMenu, GrindstoneMenu } from '../game/anvilmenu';
 import type { SmithingMenu, StonecutterMenu } from '../game/smithing';
 import type { LoomMenu } from '../game/loommenu';
+import type { CartographyMenu } from '../game/cartography';
+import type { MapData } from '../game/maps';
 import { bannerFlag, entityImage } from './bannerimg';
 import { DYE } from '../engine/special';
 import type { MerchantMenu } from '../game/merchant';
@@ -193,6 +195,8 @@ export abstract class ContainerScreen extends Screen {
       const tr = g.uiAssets.tr.bind(g.uiAssets), k = 'item.minecraft.smithing_template.' + (st.id === 'netherite_upgrade_smithing_template' ? 'netherite_upgrade' : 'armor_trim');
       lines.push('\u00a77' + tr('item.minecraft.smithing_template'), '', '\u00a77' + tr('item.minecraft.smithing_template.applies_to'), ' \u00a79' + tr(k + '.applies_to'), '\u00a77' + tr('item.minecraft.smithing_template.ingredients'), ' \u00a79' + tr(k + '.ingredients'));
     }
+    // MapId.addToTooltip: the map's number, locked, and (advanced) its scale
+    if (st.map !== undefined && g.maps) lines.push(...g.maps.tooltip(st, !!g.options.advancedItemTooltips));
     // ItemStack.addDetailsToTooltip: what a crossbow holds, a rocket's flight and stars, a star's burst, a potion's effects
     this.componentLines(st, lines, '');
     // ItemEnchantments.addToTooltip: the stored enchantments of a book, then the item's own, in the tooltip order of the tag
@@ -643,6 +647,49 @@ export class AnvilScreen extends ContainerScreen {
   }
 }
 /** GrindstoneScreen: the cross when the two items cannot be ground together */
+/** the canvases of the maps the cartography table shows, made again when the map changed */
+const mapCanvases = new WeakMap<MapData, { canvas: HTMLCanvasElement; version: number }>();
+/** CartographyTableScreen: the map as the result will be (zoomed out, two copies, locked), and an error where it cannot be */
+export class CartographyScreen extends ContainerScreen {
+  constructor(game: Game, menu: CartographyMenu, title: string) {
+    super(game, menu);
+    this.texture = 'cartography_table'; this.title = title; this.titleY = 4; this.inventoryLabel = game.uiAssets.tr('container.inventory');
+  }
+  protected renderBg(g: Gfx, mx = 0, my = 0) {
+    super.renderBg(g, mx, my);
+    const m = this.menu as CartographyMenu, map = m.inputs.items[0], add = m.inputs.items[1], G = this.game, x0 = this.left, y0 = this.top;
+    const dup = add?.id === 'map', scaling = add?.id === 'paper', locking = add?.id === 'glass_pane';
+    const d = map ? G.maps.of(map) : null; let locked = false;
+    if (d && map) {
+      if (d.locked) { locked = true; if (scaling || locking) g.sprite('container/cartography_table/error', x0 + 35, y0 + 31, 28, 21); }
+      if (scaling && (!G.survival.items.inTag(map.id, 'extendable_maps') || d.scale >= 4)) { locked = true; g.sprite('container/cartography_table/error', x0 + 35, y0 + 31, 28, 21); }
+    }
+    if (scaling && !locked) { g.sprite('container/cartography_table/scaled_map', x0 + 67, y0 + 13, 66, 66); this.drawMap(g, d, x0 + 85, y0 + 31, 0.226); }
+    else if (dup) {
+      g.sprite('container/cartography_table/duplicated_map', x0 + 83, y0 + 13, 50, 66); this.drawMap(g, d, x0 + 86, y0 + 16, 0.34);
+      g.sprite('container/cartography_table/duplicated_map', x0 + 67, y0 + 29, 50, 66); this.drawMap(g, d, x0 + 70, y0 + 32, 0.34);
+    } else if (locking) {
+      g.sprite('container/cartography_table/map', x0 + 67, y0 + 13, 66, 66); this.drawMap(g, d, x0 + 71, y0 + 17, 0.45);
+      g.sprite('container/cartography_table/locked', x0 + 118, y0 + 60, 10, 14);
+    } else { g.sprite('container/cartography_table/map', x0 + 67, y0 + 13, 66, 66); this.drawMap(g, d, x0 + 71, y0 + 17, 0.45); }
+  }
+  /** GuiGraphics.map: the picture, and the marks that show on a frame (their sprites upside down, as the game draws them) */
+  private drawMap(g: Gfx, d: MapData | null, x: number, y: number, scale: number) {
+    if (!d) return;
+    let c = mapCanvases.get(d);
+    if (!c) { const canvas = document.createElement('canvas'); canvas.width = canvas.height = 128; c = { canvas, version: -1 }; mapCanvases.set(d, c); }
+    if (c.version !== d.version) { const cx = c.canvas.getContext('2d')!, img = cx.createImageData(128, 128); img.data.set(this.game.maps.pixels(d)); cx.putImageData(img, 0, 0); c.version = d.version; }
+    const ctx = g.ctx; ctx.save(); ctx.translate(x, y); ctx.scale(scale, scale); ctx.drawImage(c.canvas, 0, 0, 128, 128);
+    const look = this.game.maps.look(d.id);
+    for (const e of look?.decorations ?? []) {
+      if (!e.frame) continue;
+      const im = entityImage(e.sprite); if (!im) continue;
+      ctx.save(); ctx.translate(e.x / 2 + 64, e.y / 2 + 64); ctx.rotate((e.rot * 22.5 * Math.PI) / 180); ctx.scale(4, 4); ctx.translate(-0.125, 0.125); ctx.scale(1, -1);
+      ctx.drawImage(im, -1, -1, 2, 2); ctx.restore();
+    }
+    ctx.restore();
+  }
+}
 export class GrindstoneScreen extends ContainerScreen {
   constructor(game: Game, menu: GrindstoneMenu, title: string) {
     super(game, menu);

@@ -26,6 +26,9 @@ export function satisfiedBy(o: Offer, a: ItemStack | null, b: ItemStack | null, 
 
 export class Trading {
   constructor(private data: TradeData, private items: Items, private ench: Enchantments) {}
+  /** ExplorationMapFunction for a cartographer's maps (the game's maps do it), and where the merchant stands (the loot origin) */
+  explore: ((s: ItemStack, destination: string, decoration: string, zoom: number, radius: number, x: number, y: number, z: number) => ItemStack) | null = null;
+  origin: [number, number, number] = [0, 0, 0];
   /** ContextIntProvider (numbers, uniform, binomial, sums) */
   private int(p: any, r: Rnd): number {
     if (p === undefined || p === null) return 0;
@@ -126,6 +129,7 @@ export class Trading {
         return { ...s, color: mixDyes(picked) };
       }
       case 'set_potion': return { ...s, potion: short(f.id) };
+      case 'exploration_map': return this.explore ? this.explore({ ...s }, String(f.destination ?? '#minecraft:on_treasure_maps'), short(String(f.decoration ?? 'mansion')), f.zoom ?? 2, f.search_radius ?? 50, this.origin[0], this.origin[1], this.origin[2]) : s;
       case 'set_random_potion': { const opts = this.idsOf(f.options, this.data.itemTags); return opts.length ? { ...s, potion: opts[r.nextInt(opts.length)] } : s; }
       default: return s;
     }

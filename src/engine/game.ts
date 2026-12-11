@@ -24,6 +24,8 @@ import { BiomeZoom } from '../gen/climate';
 import { CartGame } from '../game/cartgame';
 import { BoatGame } from '../game/boatgame';
 import { Fishing } from '../game/fishing';
+import { Maps } from '../game/maps';
+import { WorldText } from './worldtext';
 import type { Boat } from '../game/boats';
 import { Mounts } from '../game/mountgame';
 import { setAnimations } from './mobanim';
@@ -46,7 +48,8 @@ import { Hud } from '../ui/hud';
 import { TitleScreen, PauseScreen, LoadingScreen, DeathScreen, WinScreen } from '../ui/screens';
 import { CreativeScreen } from '../ui/creative';
 import { ChatScreen } from '../ui/chatscreen';
-import { InventoryScreen, CraftingScreen, ChestScreen, FurnaceScreen, DispenserScreen, HopperScreen, EnchantmentScreen, AnvilScreen, MerchantScreen, GrindstoneScreen, BrewingStandScreen, SmithingScreen, StonecutterScreen, BeaconScreen, ShulkerBoxScreen, LoomScreen } from '../ui/containers';
+import { InventoryScreen, CraftingScreen, ChestScreen, FurnaceScreen, DispenserScreen, HopperScreen, EnchantmentScreen, AnvilScreen, MerchantScreen, GrindstoneScreen, BrewingStandScreen, SmithingScreen, StonecutterScreen, BeaconScreen, ShulkerBoxScreen, LoomScreen, CartographyScreen } from '../ui/containers';
+import { CartographyMenu } from '../game/cartography';
 import { BeaconMenu } from '../game/beaconmenu';
 import { Signs } from '../game/signs';
 import { progressBox } from '../game/mobs/shulker';
@@ -190,7 +193,7 @@ export class Game {
   dimType(dim = this.dim): any { return dim === OVERWORLD ? this.worldgen.dimension : this.worldgen.dims?.[dim]?.dimension ?? this.worldgen.dimension; }
   /** the dragon part the crosshair is on; the end crystal it is on */
   mobHitPart: DragonPart | null = null; crystalHit: Crystal | null = null;
-  hit: Hit | null = null; mobHit: Mob | null = null; cartHit: Cart | null = null; knotHit: Knot | null = null; ballHit: import('../game/projectiles').Fireball | null = null; bulletHit: import('../game/projectiles').Bullet | null = null; frameHit: ItemFrame | null = null; itemFrames!: ItemFrames; paintingHit: Painting | null = null; paintings!: Paintings; carts!: CartGame; boatHit: Boat | null = null; boats!: BoatGame; fishing!: Fishing; mounts!: Mounts; weather!: Weather; survival!: Survival;
+  hit: Hit | null = null; mobHit: Mob | null = null; cartHit: Cart | null = null; knotHit: Knot | null = null; ballHit: import('../game/projectiles').Fireball | null = null; bulletHit: import('../game/projectiles').Bullet | null = null; frameHit: ItemFrame | null = null; itemFrames!: ItemFrames; paintingHit: Painting | null = null; paintings!: Paintings; carts!: CartGame; boatHit: Boat | null = null; boats!: BoatGame; fishing!: Fishing; maps!: Maps; mounts!: Mounts; weather!: Weather; survival!: Survival;
   /** Biome.getPrecipitationAt: 0 none, 1 rain, 2 snow */
   precipitationAt: (x: number, y: number, z: number) => number = () => P_NONE;
   /** the stack on the cursor of the creative inventory: it stays there when the screen closes, as in the game */
@@ -428,6 +431,9 @@ export class Game {
     this.sim = this.createSim(world, seed);
     this.carts = new CartGame(this); this.mounts = new Mounts(this); this.boats = new BoatGame(this); this.fishing = new Fishing(this);
     this.hand.castIn = (h) => this.fishing.castIn(h);
+    // the maps of the world (kept apart from the dimensions); explorer maps from chests and cartographers
+    this.maps = new Maps(this); this.maps.load(await store.getMeta<any>('maps'));
+    this.hand.mapLook = (id) => this.maps.look(id); this.hand.mapText ??= new WorldText(this.uiAssets);
     this.weather = new Weather(this);
     this.sim.redstone.rodSparks = (x, y, z, axis) => this.weather.sparks(x, y, z, axis, 10, 19);
     this.placement = new Placement(this.blocks, this.info, { getState: (x, y, z) => world.getState(x, y, z), setState: (x, y, z, st) => world.setState(x, y, z, st), rawLight: (x, y, z) => { const l = world.getLight(x, y, z); return l < 0 ? 15 : Math.max(l >> 4, l & 15); } }, this.worldgen.blockTags, this.sim.rules, this.sim.shapes);
@@ -518,6 +524,7 @@ export class Game {
     const p = this.player;
     // the things of the dimension under its own key; the player's own state with the dimension they are in
     void this.store.setMeta('dim:' + this.dim, { raids: this.raids.save(), mobs: this.mobs.save(), boats: this.boats.save(), projectiles: this.projectiles.save(), items: this.survival.entities.save(), orbs: this.survival.orbs.save(), portals: this.portals.save(), fight: this.endFight.save(), frames: this.itemFrames.save(), paintings: this.paintings.save(), ominousItems: this.trials.save() });
+    if (this.maps?.needsSave()) void this.store.setMeta('maps', this.maps.save());
     void this.store.setMeta('player', { dim: this.dim, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, dayTime: this.dayTime, flying: p.flying, survival: this.survival.save(), spawn: this.worldSpawn, trader: this.mobs.traderData, sleep: this.sleep.save(), seenCredits: this.seenCredits || undefined, rules: this.rules, tickSpeed: this.randomTickSpeed, fireRadius: this.fireSpreadRadius, portalDelay: this.netherPortalDelay, portalCreativeDelay: this.netherPortalCreativeDelay, weather: this.weather.save() });
     void this.world.flush(64);
   }
@@ -959,7 +966,7 @@ export class Game {
   /** BlockState.getMenuProvider: whether using the block opens a menu (a chest under a solid block stays shut) */
   hasMenu(state: number, x: number, y: number, z: number): boolean {
     const name = this.blocks.name(state), is = (c: string) => this.info.isA(name, c);
-    if (is('CraftingTableBlock') || is('AbstractFurnaceBlock') || is('BarrelBlock') || is('DispenserBlock') || is('HopperBlock') || is('EnchantingTableBlock') || is('AnvilBlock') || is('GrindstoneBlock') || is('BrewingStandBlock') || is('StonecutterBlock') || is('LoomBlock') || is('BeaconBlock') || is('ShulkerBoxBlock')) return true;
+    if (is('CraftingTableBlock') || is('AbstractFurnaceBlock') || is('BarrelBlock') || is('DispenserBlock') || is('HopperBlock') || is('EnchantingTableBlock') || is('AnvilBlock') || is('GrindstoneBlock') || is('BrewingStandBlock') || is('StonecutterBlock') || is('CartographyTableBlock') || is('LoomBlock') || is('BeaconBlock') || is('ShulkerBoxBlock')) return true;
     return (is('ChestBlock') || is('EnderChestBlock')) && !(this.info.flags[this.world.getState(x, y + 1, z)] & F.CONDUCTOR);
   }
   /** a block with a menu was used. `quiet`: by a spectator, for whom no lid opens and nothing sounds. */
@@ -977,6 +984,16 @@ export class Game {
         used: () => this.sounds.play('block.smithing_table.use', 1, Math.random() * 0.1 + 0.9, [x + 0.5, y + 0.5, z + 0.5]),
       });
       screen = new SmithingScreen(this, menu, a.tr('container.upgrade'));
+    }
+    else if (is('CartographyTableBlock')) {
+      // CartographyTableMenu: the sound at the table, once a game tick
+      let last = -1;
+      const menu = new CartographyMenu(sv.host, {
+        mapData: (st) => { const d = this.maps.of(st); return d ? { scale: d.scale, locked: d.locked } : null; },
+        extendable: (st) => sv.items.inTag(st.id, 'extendable_maps'),
+        taken: () => { if (last === this.gameTime) return; last = this.gameTime; this.sounds.play('ui.cartography_table.take_result', 1, 1, [x + 0.5, y + 0.5, z + 0.5]); },
+      });
+      screen = new CartographyScreen(this, menu, a.tr('container.cartography_table'));
     }
     else if (is('StonecutterBlock')) {
       // StonecutterMenu's result slot: the sound at the block, once a game tick however much is taken
@@ -1817,8 +1834,9 @@ export class Game {
     this.checkMenu();
     this.checkTrading();
     this.projectiles.tick();
-    // the fishing bobber of the player's line
+    // the fishing bobber of the player's line, and the maps the player carries (and those in frames)
     this.fishing.tick();
+    this.maps.tick();
     this.trials.tickItemSpawners();
     this.weather.tickBolts();
     // minecarts, with whoever rides in them

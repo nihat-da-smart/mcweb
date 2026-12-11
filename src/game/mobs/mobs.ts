@@ -237,7 +237,10 @@ export class Mobs {
       monstersBurn: () => !!g.env.get('gameplay/monsters_burn', 1),
       villagers: {
         get pois() { return g.pois; },
-        get trading() { return (self.trading ??= new Trading(sv().gameData as any, sv().items, sv().ench)); },
+        get trading() {
+          if (!self.trading) { const t = (self.trading = new Trading(sv().gameData as any, sv().items, sv().ench)); t.explore = (st, d, dec, z, r, x, y, zz) => g.maps.explore(st, d, dec, z, r, x, y, zz); }
+          return self.trading;
+        },
         dayTime: () => g.dayTime, day: () => Math.floor(g.dayTime / 24000),
         hero: () => sv().effects.amp('hero_of_the_village'),
         // BedBlock: both halves show the sleeper

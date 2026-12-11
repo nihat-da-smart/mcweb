@@ -463,6 +463,13 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   the hands are busy while rowing. Hit a boat five times to break it, open a chest boat by sneaking or with the
   inventory key while sitting in it; hoppers fill and empty chest boats, dispensers put boats on the water,
   boats run lily pads down. Boats and their passengers are saved with the world
+- maps: an empty map becomes a map of the 128 by 128 blocks around you (on the game's grid) and fills in while you
+  hold it, with the game's colours and shading (water by depth, ground by how it rises), your pointer on it (at the
+  edge when you are off it, spinning in the Nether). Held in one hand or in both (tipping up as you look down), in
+  item frames (green markers where they hang), banners marked on it by clicking them with the map (with their names).
+  Copy maps by crafting them with empty maps, zoom out with eight paper (up to 1:16), and at the cartography table
+  copy, zoom out or lock them. Explorer maps from shipwrecks, ruins and cartographers point at their structure over
+  the sketch of the coast. Maps are kept with the world
 - fishing: cast the rod and the bobber flies out on its line, floats on the water, and fish come near (their
   wake runs in, some only look and splash); rain hurries them, a roof slows them and lure shortens the wait.
   Reel in during the bite for a catch from the game's fishing table (fish, junk, and treasure only from open
@@ -772,7 +779,7 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 - woodland mansions. Strider jockeys and baby piglins on hoglins
 - crafters, command block and spawner minecarts, the experimental minecart
   movement. Boats cannot be tied to a lead
-- the cartography table, maps. Armour stands, maps in item frames
+- armour stands
 - lecterns and books, shelves
 - command suggestions while typing, the menu of a spectator, advancements, statistics, the other option
   screens (sounds, language, resource packs and so on)

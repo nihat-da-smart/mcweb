@@ -33,6 +33,8 @@ export class Loot {
   /** the enchantments, for fortune, silk touch, looting and enchanted loot */
   ench: Enchantments | null = null;
   constructor(private data: GameData, private blocks: Blocks, private info: StateInfo, private items: Items, private rng: Rng, private blockAt: (x: number, y: number, z: number) => number, private blockTags: Record<string, string[]>) {}
+  /** ExplorationMapFunction: the map of the nearest structure of a kind (the game's maps do it) */
+  explore: ((s: ItemStack, destination: string, decoration: string, zoom: number, radius: number, x: number, y: number, z: number) => ItemStack) | null = null;
   /** the block entity a block's loot reads (set by the game) */
   blockEntityAt: ((x: number, y: number, z: number) => { items?: (ItemStack | null)[]; customName?: string; patterns?: { pattern: string; color: string }[]; itemName?: string; rarity?: string; bees?: unknown[]; sherds?: string[] } | null) | null = null;
   /** the loot table a block uses: its own, the one of the block it drops like, or none */
@@ -232,8 +234,10 @@ export class Loot {
       }
       // FilteredFunction: one modifier for items that match a predicate, another for the rest (no map here has an id: the
       // explorer maps that come of nothing are thrown away)
+      // ExplorationMapFunction: a map of the nearest of the structures (zoom 2, fifty cells out, a mansion's mark by default)
+      case 'exploration_map': if (this.explore) s = this.explore(s, String(f.destination ?? '#minecraft:on_treasure_maps'), short(String(f.decoration ?? 'mansion')), f.zoom ?? 2, f.search_radius ?? 50, c.x, c.y, c.z); break;
       case 'filtered': {
-        const pred = f.item_filter ?? {}, comps = pred.predicates ?? {}, ok = (!pred.items || [].concat(pred.items).some((i: string) => short(i) === s.id)) && !('minecraft:map_id' in comps);
+        const pred = f.item_filter ?? {}, comps = pred.predicates ?? {}, ok = (!pred.items || [].concat(pred.items).some((i: string) => short(i) === s.id)) && (!('minecraft:map_id' in comps) || s.map !== undefined);
         const m = ok ? f.on_pass : f.on_fail;
         if (m) for (const g of Array.isArray(m) ? m : [m]) { if (short(g.type ?? g.function ?? '') === 'discard') { s.count = 0; break; } s = this.apply(g, s, c); }
         break;

@@ -7,6 +7,8 @@ import type { ItemStack } from './items';
 import { F } from '../shared/stateinfo';
 import { collectBoxes, intersectsAny } from './mobs/physics';
 import { Pose } from '../engine/pose';
+import { drawMapSurface } from '../engine/maprender';
+import { lightWord } from '../engine/dynamic';
 
 /** Direction: down, up, north, south, west, east */
 const DX = [0, 0, 0, 0, -1, 1], DY = [-1, 1, 0, 0, 0, 0], DZ = [0, 0, -1, 1, 0, 0];
@@ -123,6 +125,8 @@ export class Frames {
   private dropItem(f: Frame, by: 'player' | null, withFrame: boolean) {
     if (f.fixed) return;
     const g = this.g, item = f.item;
+    // ItemFrame.removeFramedMap: a map taken out of the frame loses its frame marker
+    if (item) g.maps?.removedFromFrame(item, f);
     f.item = null; this.outputChanged(f);
     if (by === 'player' && g.survival.creative) return;
     // HangingEntity.spawnAtLocation: a little out from the wall
@@ -184,9 +188,16 @@ export class Frames {
       const l = g.world.getLight(f.x, f.y, f.z), light = l < 0 ? 0xf0 : f.glow ? (l & 0xf0) | Math.max(5, l & 15) : l;
       P.reset(); P.translate(x, y, z);
       if (f.dir >= 2) P.rotate(1, 180 - D2[f.dir] * 90); else { P.rotate(0, f.dir === 1 ? -90 : 90); P.rotate(1, 180); }
-      if (!f.invisible) { P.push(); P.translate(-0.5, -0.5, -0.5); g.hand.emitModel(P, out, f.glow ? 'block/glow_item_frame' : 'block/item_frame', light); P.pop(); }
+      // ItemFrameRenderer: a map (with its data) fills the frame, which takes its map model; turned by quarters
+      const look = f.item?.map !== undefined ? g.maps.look(f.item.map) : null;
+      if (!f.invisible) { P.push(); P.translate(-0.5, -0.5, -0.5); g.hand.emitModel(P, out, (f.glow ? 'block/glow_item_frame' : 'block/item_frame') + (look ? '_map' : ''), light); P.pop(); }
       P.translate(0, 0, f.invisible ? 0.5 : 0.4375);
-      if (f.item) {
+      if (look) {
+        P.rotate(2, ((f.rotation % 4) * 2 * 360) / 8); P.rotate(2, 180);
+        P.scale(0.0078125, 0.0078125, 0.0078125); P.translate(-64, -64, 0); P.translate(0, 0, -1);
+        // (a glow frame's map at block light 13 under full sky)
+        drawMapSurface(P, g.special.batches, look, true, lightWord(f.glow ? 0xfd : light), -0.2, g.hand.mapText);
+      } else if (f.item) {
         P.rotate(2, (f.rotation * 360) / 8); P.scale(0.5, 0.5, 0.5);
         g.hand.emitFixed(P, out, g.special.batches, f.item.id, f.glow ? 0xff : light, f.item);
       }

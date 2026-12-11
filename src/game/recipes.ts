@@ -5,12 +5,14 @@ import type { FireworkExplosion, GameData, Items, ItemStack } from './items';
 type Ingredient = string | string[];
 interface Shaped { kind: 0; id: string; w: number; h: number; cells: (Ingredient | null)[]; count: number; symmetrical: boolean; result: ItemStack; }
 interface Shapeless { kind: 1; id: string; ingredients: Ingredient[]; result: ItemStack; }
-interface Transmute { kind: 2; id: string; input: Ingredient; material: Ingredient; result: ItemStack; }
+/** TransmuteRecipe: the input with one to eight of the material (as the recipe says), into the result (or the input kept, more of it
+ * by the material count when the recipe adds it: map cloning) */
+interface Transmute { kind: 2; id: string; input: Ingredient; material: Ingredient; result: ItemStack; min: number; max: number; addCount: boolean; keep: boolean; }
 /** a recipe whose result depends on its ingredients: its type and its definition */
 interface Special { kind: 3; id: string; type: string; def: any; result: ItemStack; }
 type Recipe = Shaped | Shapeless | Transmute | Special;
 /** the special recipe types there is something for */
-const SPECIAL = new Set(['crafting_decorated_pot', 'crafting_special_firework_rocket', 'crafting_special_firework_star', 'crafting_special_firework_star_fade', 'crafting_dye', 'crafting_special_repairitem', 'crafting_imbue', 'crafting_special_bannerduplicate', 'crafting_special_shielddecoration']);
+const SPECIAL = new Set(['crafting_special_mapextending', 'crafting_decorated_pot', 'crafting_special_firework_rocket', 'crafting_special_firework_star', 'crafting_special_firework_star_fade', 'crafting_dye', 'crafting_special_repairitem', 'crafting_imbue', 'crafting_special_bannerduplicate', 'crafting_special_shielddecoration']);
 /** DyeColor: each dye's firework colour (FireworkExplosion colours) */
 export const FIREWORK_DYES: [string, number][] = [
   ['white', 15790320], ['orange', 15435844], ['magenta', 12801229], ['light_blue', 6719955], ['yellow', 14602026], ['lime', 4312372], ['pink', 14188952], ['gray', 4408131],
@@ -44,6 +46,13 @@ export class Recipes {
       // (the repair recipe has no result of its own: it is whatever is repaired)
       if (type === 'crafting_special_repairitem') { this.crafting.push({ kind: 3, id, type, def: r, result: { id: '', count: 1 } }); continue; }
       if (type === 'smithing_trim') { this.smithing.push({ id, trim: true, template: this.ingredient(r.template), base: this.ingredient(r.base), addition: this.ingredient(r.addition), result: null, pattern: short(String(r.pattern)) }); continue; }
+      // (a transmute recipe whose result names no item keeps the input's: map cloning)
+      if (type === 'crafting_transmute' && r.result && typeof r.result === 'object' && r.result.id === undefined) {
+        const mc = r.material_count, min = typeof mc === 'number' ? mc : mc?.min ?? 1, max = typeof mc === 'number' ? mc : mc?.max ?? 8;
+        this.crafting.push({ kind: 2, id, input: this.ingredient(r.input), material: this.ingredient(r.material), result: { id: '', count: r.result.count ?? 1 }, min, max, addCount: !!r.add_material_count_to_result, keep: true });
+        continue;
+      }
+      if (type === 'crafting_special_mapextending') { this.crafting.push({ kind: 3, id, type, def: r, result: { id: '', count: 1 } }); continue; }
       if (!r.result || (typeof r.result !== 'string' && typeof r.result.id !== 'string')) continue;
       const result = (): ItemStack => (typeof r.result === 'string' ? { id: short(r.result), count: 1 } : { id: short(r.result.id), count: r.result.count ?? 1 });
       if (type === 'smithing_transform') { this.smithing.push({ id, trim: false, template: r.template === undefined ? null : this.ingredient(r.template), base: this.ingredient(r.base), addition: r.addition === undefined ? null : this.ingredient(r.addition), result: result(), pattern: '' }); continue; }
@@ -62,7 +71,11 @@ export class Recipes {
         let sym = true; for (let y = 0; y < h && sym; y++) for (let x = 0; x < w >> 1; x++) if (JSON.stringify(cells[x + y * w]) !== JSON.stringify(cells[w - 1 - x + y * w])) { sym = false; break; }
         this.crafting.push({ kind: 0, id, w, h, cells, count: cells.filter((c) => c !== null).length, symmetrical: sym, result: result() });
       } else if (type === 'crafting_shapeless') this.crafting.push({ kind: 1, id, ingredients: (r.ingredients as any[]).map((i) => this.ingredient(i)), result: result() });
-      else if (type === 'crafting_transmute') this.crafting.push({ kind: 2, id, input: this.ingredient(r.input), material: this.ingredient(r.material), result: result() });
+      else if (type === 'crafting_transmute') {
+        const mc = r.material_count, min = typeof mc === 'number' ? mc : mc?.min ?? 1, max = typeof mc === 'number' ? mc : mc?.max ?? 8;
+        // (DEFAULT_MATERIAL_COUNT: exactly one)
+        this.crafting.push({ kind: 2, id, input: this.ingredient(r.input), material: this.ingredient(r.material), result: result(), min: mc === undefined ? 1 : min, max: mc === undefined ? 1 : max, addCount: !!r.add_material_count_to_result, keep: false });
+      }
     }
   }
   private ingredient(i: any): Ingredient { return Array.isArray(i) ? i.map((x) => String(x)) : String(i); }
@@ -121,10 +134,20 @@ export class Recipes {
         const assign = (i: number): boolean => { if (i === r.ingredients.length) return true; for (let k = 0; k < filled.length; k++) if (!used[k] && this.test(r.ingredients[i], filled[k])) { used[k] = true; if (assign(i + 1)) return true; used[k] = false; } return false; };
         if (assign(0)) return { id: r.id, result: { ...r.result } };
       } else if (r.kind === 2) {
-        if (filled.length !== 2) continue;
-        const [a, b] = filled, input = this.test(r.input, a) && this.test(r.material, b) ? a : this.test(r.input, b) && this.test(r.material, a) ? b : null;
-        // TransmuteRecipe.assemble: the result keeps what the input carried (ItemStack.transmuteCopy)
-        if (input && input.id !== r.result.id) return { id: r.id, result: { ...this.items.copy(input), id: r.result.id, count: r.result.count } };
+        // TransmuteRecipe.matches: one input and between min and max of the material, nothing else
+        if (filled.length < r.min + 1 || filled.length > r.max + 1) continue;
+        let input: ItemStack | null = null, n = 0, bad = false;
+        for (const s of filled) {
+          if (this.test(r.input, s)) { if (input) { bad = true; break; } input = s; }
+          else if (this.test(r.material, s)) { if (++n > r.max) { bad = true; break; } }
+          else { bad = true; break; }
+        }
+        if (bad || !input || n < r.min) continue;
+        // TransmuteRecipe.assemble: the result keeps what the input carried (ItemStack.transmuteCopy), more of it by the material
+        const count = r.result.count + (r.addCount ? n : 0), id = r.keep ? input.id : r.result.id;
+        // (a single result that would be the input unchanged is no recipe)
+        if (count === 1 && id === input.id) continue;
+        return { id: r.id, result: { ...this.items.copy(input), id, count } };
       } else {
         const out = this.special(r, filled, w, h, at);
         if (out) return { id: r.id, result: out };
@@ -134,6 +157,8 @@ export class Recipes {
   }
   /** the dye an item is, if it has the dye component (dyes do) */
   private dyeOf(s: ItemStack): string | null { const d = this.items.data.get(s.id, 'dye'); return typeof d === 'string' ? short(d) : null; }
+  /** MapExtendingRecipe: whether a map can be zoomed out (its data is there and below the last scale) */
+  mapScale: (s: ItemStack) => number = () => -1;
   /** a special recipe's matches and assemble at once: the result, or null when the grid does not fit it */
   private special(r: Special, filled: ItemStack[], w: number, h: number, at: (x: number, y: number) => ItemStack | null): ItemStack | null {
     const d = r.def, t = (ing: any, s: ItemStack) => ing !== undefined && this.test(this.ingredient(ing), s);
@@ -215,6 +240,15 @@ export class Recipes {
         const curses: Record<string, number> = {};
         for (const m of [a.ench, b.ench]) if (m) for (const [id, l] of Object.entries(m)) if (this.curse(id)) curses[id] = Math.max(curses[id] ?? 0, l);
         if (Object.keys(curses).length) out.ench = curses;
+        return out;
+      }
+      // MapExtendingRecipe: eight paper around a map (###, #x#, ###) that can still be zoomed out; it is, once taken
+      case 'crafting_special_mapextending': {
+        if (w !== 3 || h !== 3 || filled.length !== 9) return null;
+        const map = at(1, 1)!; if (!this.test(this.ingredient(r.def.map ?? '#minecraft:extendable_maps'), map)) return null;
+        for (let y = 0; y < 3; y++) for (let x = 0; x < 3; x++) if ((x !== 1 || y !== 1) && !this.test(this.ingredient(r.def.material ?? 'minecraft:paper'), at(x, y)!)) return null;
+        const sc = map.map === undefined ? -1 : this.mapScale(map); if (sc < 0 || sc >= 4) return null;
+        const out = this.items.copy(map, 1); out.mapPost = 'scale';
         return out;
       }
       case 'crafting_special_bannerduplicate': {

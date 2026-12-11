@@ -156,6 +156,8 @@ export class TerrainGenerator {
   /** BiomeManager.getBiome over stored chunk biomes */
   biomeAt = (x: number, y: number, z: number): number => { const zm = this.zoom; zm.locate(x, y, z); return this.storedBiome(zm.qx, zm.qy, zm.qz); };
   private biomeAtUncached = (x: number, y: number, z: number): number => { const zm = this.zoom; zm.locate(x, y, z); return this.uncachedBiome(zm.qx, zm.qy, zm.qz); };
+  /** Level.getBiome at a block from the biome source, wherever it is (the sketch on an explorer map) */
+  biomeAtBlock(x: number, y: number, z: number): number { return this.biomeAtUncached(x, y, z); }
 
   private carversFor(sx: number, sz: number): Carver[] {
     const k = this.ckey(sx, sz); let l = this.carverCache.get(k);

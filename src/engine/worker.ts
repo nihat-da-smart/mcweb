@@ -144,6 +144,11 @@ self.onmessage = async (e: MessageEvent) => {
       for (let n = 16; !empty(ox, oz) && n-- > 0; ) { ox -= dx * 16; oz -= dz * 16; }
       for (let n = 16; empty(ox, oz) && n-- > 0; ) { ox += dx * 16; oz += dz * 16; }
       (self as any).postMessage({ type: 'gatewayExit', id: m.id, x: ox, z: oz });
+    } else if (m.type === 'mapBiomes') {
+      // MapItem.renderBiomePreviewMap: the biome at sea level under each pixel of a map
+      const out: number[] = new Array(16384);
+      for (let row = 0; row < 128; row++) for (let col = 0; col < 128; col++) out[row * 128 + col] = gen.biomeAtBlock(m.x0 + col * m.step, m.y, m.z0 + row * m.step);
+      (self as any).postMessage({ type: 'mapBiomes', id: m.id, biomes: out });
     } else if (m.type === 'biome') {
       // spawn search helper: uncached biome at quart position
       (self as any).postMessage({ type: 'biome', id: m.id, biome: gen.uncachedBiome(m.qx, m.qy, m.qz) });
