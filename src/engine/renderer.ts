@@ -164,7 +164,7 @@ export interface Frame {
   /** 0 air, 1 water, 2 lava */
   eyeFluid: number; waterVision: number; /** GameRenderer.getNightVisionScale (0 without night vision) and getDarkenWorldAmount (a boss that darkens the world) */ nightVision?: number; darken?: number; /** the camera is a spectator's */ spectator?: boolean; outline: number[][] | null; underHorizon: boolean; roll?: Mat | null;
   /** the lowest y of the dimension (the void darkens the view below it) */
-  minY?: number;
+  minY?: number; /** ClientLevelData.isFlat: the horizon at the bottom of the world and the void's darkness only in its last block */ flat?: boolean;
   /** BlindnessFogEnvironment: the ticks of blindness left (-1 for ever), when the camera's player is blind */
   blind?: number | null;
   /** DarknessFogEnvironment: the blend factor of the darkness effect (undefined without it) */
@@ -606,7 +606,8 @@ export class Renderer implements MeshSink {
     }
     // MobEffectFogEnvironment (blindness, then darkness; after lava and powder snow, before water and the air): how far one
     // sees; the fog gets as dark as the effect is strong
-    let dark = Math.min(Math.max((32 + (f.minY ?? -64) - f.y) / 32, 0), 1);
+    const onset = f.flat ? 1 : 32;
+    let dark = Math.min(Math.max((onset + (f.minY ?? -64) - f.y) / onset, 0), 1);
     const blind = f.blind, darkness = f.darkness ?? 0;
     if (f.eyeFluid !== 2 && f.eyeFluid !== 3) {
       if (blind !== undefined && blind !== null) {

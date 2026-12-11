@@ -16,8 +16,8 @@ export interface Travel {
   dim: string; x: number; y: number; z: number; yaw: number; pitch: number; vx: number; vy: number; vz: number;
   /** through a nether portal: the way out is found (or built) once the chunks are there */
   portal?: { approx: [number, number, number]; found: [number, number, number] | null; axis: Axis; offset: [number, number, number] };
-  /** a respawn: the bed or the world spawn is worked out on arrival */
-  respawn?: boolean;
+  /** a respawn: the bed or the world spawn is worked out on arrival (`died`: after a death, not the trip home from the End) */
+  respawn?: boolean; died?: boolean;
   /** through an end portal into the End: the platform is made once the chunks are there (EndPlatformFeature.createEndPlatform) */
   end?: boolean;
   /** through a new gateway out to the islands: where the search came out, the gateway gone through, the island being made */

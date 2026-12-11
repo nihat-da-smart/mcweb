@@ -788,11 +788,20 @@ export class Survival {
     const target = g.sleep.respawnDim;
     if (g.dim !== target) {
       const r = g.sleep.respawn, s = g.worldSpawn, at = r ? [r.x + 0.5, r.y + 0.6, r.z + 0.5] : s ? [s[0] + 0.5, s[1], s[2] + 0.5] : [0.5, 100, 0.5];
-      void g.changeDimension({ dim: target, x: at[0], y: at[1], z: at[2], yaw: r?.yaw ?? p.yaw, pitch: 0, vx: 0, vy: 0, vz: 0, respawn: true });
+      void g.changeDimension({ dim: target, x: at[0], y: at[1], z: at[2], yaw: r?.yaw ?? p.yaw, pitch: 0, vx: 0, vy: 0, vz: 0, respawn: true, died: true });
       return;
     }
     // the bed the player last slept in, or else the world spawn
     if (!g.sleep.respawnAtBed()) this.toWorldSpawn();
+    this.hardcoreRespawn();
+  }
+  /**
+   * ServerGamePacketListenerImpl.handleClientCommand(PERFORM_RESPAWN) in a hardcore world: the player comes back as a
+   * spectator, and spectators stop generating terrain (the game rule spectators_generate_chunks)
+   */
+  hardcoreRespawn() {
+    const g = this.game; if (!g.save_?.hardcore) return;
+    g.setGameMode('spectator', true); g.rules.spectatorsGenerateChunks = false;
   }
   /** the world spawn, or a free spot near it (PlayerSpawnFinder) */
   toWorldSpawn() { const g = this.game, s = g.worldSpawn; if (!s) return; const at = g.playerSpawnPos(s); g.player.setPos(at[0] + 0.5, at[1], at[2] + 0.5); }

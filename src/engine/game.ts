@@ -4,7 +4,7 @@ import { Blocks } from '../shared/blocks';
 import { StateInfo, F, DIRS, OPP } from '../shared/stateinfo';
 import { AssetsJson, StateModels } from '../shared/models';
 import { Renderer, Frame } from './renderer';
-import { World, MIN_Y, HEIGHT } from './world';
+import { World, MIN_Y, HEIGHT, type WorldGenSettings } from './world';
 import { Player, Input } from './player';
 import { Options } from './options';
 import { Controls } from './input';
@@ -52,7 +52,7 @@ import { AdvancementsScreen, AdvancementToast } from '../ui/advancements';
 import { RecipeBook } from '../game/recipebook';
 import { RecipeToast } from '../ui/recipebook';
 import { LoadingOverlay } from '../ui/loading';
-import { defaultRules } from '../game/gamerules';
+import { defaultRules, RULE_BY_ID, setRule } from '../game/gamerules';
 import { Narrator } from './narrator';
 import { Tutorial } from '../ui/tutorial';
 import { TitleScreen, PauseScreen, LoadingScreen, DeathScreen, WinScreen } from '../ui/screens';
@@ -130,6 +130,13 @@ export interface SaveInfo {
   difficulty?: number; difficultyLocked?: boolean;
   /** WorldData.getGameType: the default game mode (the World Options screen sets it; one player has a mode of their own) */
   defaultMode?: GameMode;
+  /** LevelSettings.hardcore: one life (the difficulty stays Hard, commands are off, death leaves the player a spectator) */
+  hardcore?: boolean;
+  /** the world type (WorldPreset: normal, flat, large_biomes, amplified, single_biome_surface), a superflat world's settings,
+   * the one biome of a Single Biome world, and WorldOptions.generateStructures */
+  worldGen?: WorldGenSettings;
+  /** what the world is made with the first time it opens: the game rules set on the creation screen and the bonus chest */
+  initialRules?: Record<string, boolean | number>; bonusChest?: boolean;
 }
 const $ = (id: string) => document.getElementById(id)!;
 async function loadImage(url: string): Promise<HTMLImageElement> { const i = new Image(); i.src = url; await i.decode(); return i; }
@@ -153,7 +160,8 @@ export class Saves {
   constructor() { try { this.list = JSON.parse(localStorage.getItem('mcweb.saves') ?? '[]'); } catch { this.list = []; } }
   persist() { localStorage.setItem('mcweb.saves', JSON.stringify(this.list)); }
   visible() { return this.list.filter((s) => !s.hidden).sort((a, b) => b.lastPlayed - a.lastPlayed); }
-  create(name: string, seed: string, hidden = false, mode: GameMode = 'creative', commands = true, difficulty = 2): SaveInfo { const s: SaveInfo = { id: 'w' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36), name, seed, created: Date.now(), lastPlayed: Date.now(), hidden, mode, commands, difficulty }; this.list.push(s); this.persist(); return s; }
+  /** a new world; `extra`: what the creation screen chose besides (hardcore, the world type, the first game rules, the bonus chest) */
+  create(name: string, seed: string, hidden = false, mode: GameMode = 'creative', commands = true, difficulty = 2, extra: Partial<SaveInfo> = {}): SaveInfo { const s: SaveInfo = { id: 'w' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36), name, seed, created: Date.now(), lastPlayed: Date.now(), hidden, mode, commands, difficulty, ...extra }; this.list.push(s); this.persist(); return s; }
   async remove(s: SaveInfo) { this.list = this.list.filter((x) => x.id !== s.id); this.persist(); await Store.destroy(s.id); }
 }
 
@@ -173,6 +181,8 @@ export class Game {
   get overlayUp() { return !!this.loading; }
   // per world
   freeze = false; freezeAt = 0; // debug: stop game ticks (now / at a game time) but keep rendering, like /tick freeze
+  /** PrimaryLevelData.isFlatWorld: a superflat world */
+  get flatWorld(): boolean { return this.save_?.worldGen?.preset === 'flat'; }
   save_: SaveInfo | null = null; world!: World; player!: Player; env!: Env; store!: Store; placement!: Placement; sim!: Sim; effects!: Effects;
   controls!: Controls; debugKeys!: DebugKeys; chatHud!: Chat;
   /** the closed captions (SubtitleOverlay) */
@@ -447,7 +457,7 @@ export class Game {
     // one worker per processor core, less two: this thread needs one for itself to keep the frames even, and the
     // browser draws on another. (The workers no longer stand idle between jobs, so fewer of them do more than before.)
     const nW = Math.max(2, Math.min(8, (navigator.hardwareConcurrency || 4) - 2));
-    const world = new World(this.blocks, this.info, this.renderer, store, seed.toString(), { grass: this.grass, foliage: this.foliage, dry: this.dry, dim, dimType: this.dimType(dim) }, nW);
+    const world = new World(this.blocks, this.info, this.renderer, store, seed.toString(), { grass: this.grass, foliage: this.foliage, dry: this.dry, dim, dimType: this.dimType(dim), worldGen: save.worldGen }, nW);
     world.onError = (m) => console.error(m);
     world.renderDist = this.options.renderDistance;
     // nether portal blocks are counted as they come and go (PoiManager): the trips look for them
@@ -567,11 +577,16 @@ export class Game {
       this.weather.load(saved.weather);
       // a portal still has to find or build the way out on the other side: the player waits until the chunks there are in
       if (travel?.portal || travel?.end) { this.spawned = false; this.portals.arrive(travel); }
-      else if (travel?.respawn) { if (!this.sleep.respawnAtBed()) this.survival.toWorldSpawn(); }
+      else if (travel?.respawn) {
+        if (!this.sleep.respawnAtBed()) this.survival.toWorldSpawn();
+        // (a hardcore world's respawn makes a spectator: handleClientCommand(PERFORM_RESPAWN))
+        if (save.hardcore && travel.died) { this.survival.setMode('spectator'); save.mode = 'spectator'; this.saves.persist(); this.rules.spectatorsGenerateChunks = false; }
+      }
     } else {
       this.dayTime = 1000; this.slot = 0; this.survival.setMode(this.survival.mode);
-      if (this.survival.creative) ['grass_block', 'dirt', 'stone', 'cobblestone', 'oak_planks', 'oak_log', 'glass', 'torch', 'oak_stairs'].forEach((id, i) => { if (this.assets.items?.[id]) this.hotbar[i] = { id, count: 1 }; });
-      this.player.setPos(8.5, 200, 8.5); void this.findWorldSpawn();
+      // the game rules the creation screen set (WorldCreationUiState.getGameRules)
+      if (save.initialRules) for (const [k, v] of Object.entries(save.initialRules)) if (RULE_BY_ID.has(k) && typeof v === typeof RULE_BY_ID.get(k)!.def) setRule(this, k, v);
+      this.player.setPos(8.5, 200, 8.5); void this.findWorldSpawn(save.bonusChest === true);
     }
     this.save_ = save;
     this.mode = play ? 'play' : 'title';
@@ -664,7 +679,28 @@ export class Game {
     return this.world.isLoaded(s[0], s[2]) ? this.fixupSpawnHeight(s[0], s[1], s[2]) : s;
   }
   /** MinecraftServer.setInitialSpawn: noise spawn finder, then a spiral over 11x11 chunks for the first valid column */
-  private async findWorldSpawn() {
+  /**
+   * BonusChestFeature at the world spawn (MinecraftServer.setInitialSpawn with the bonus chest on): in the spawn's chunk, in a
+   * shuffled order of columns, the first top (MOTION_BLOCKING_NO_LEAVES) that is free gets a chest with the bonus loot, and
+   * a torch on each side where one can stand
+   */
+  private placeBonusChest(s: [number, number, number]) {
+    const w = this.world, b = this.blocks, info = this.info, cx = s[0] >> 4, cz = s[2] >> 4;
+    const shuffled = (lo: number) => { const a = Array.from({ length: 16 }, (_v, i) => lo + i); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+    const noLeaves = b.stateSet(this.worldgen.blockTags['minecraft:blocks_motion_in_heightmap_no_leaves'] ?? []);
+    const top = (x: number, z: number) => { for (let y = MIN_Y + HEIGHT - 1; y >= MIN_Y; y--) { const st = w.getState(x, y, z); if (noLeaves[st] || info.fluid[st] & 3) return y + 1; } return MIN_Y; };
+    const torch = b.id('torch');
+    for (const x of shuffled(cx << 4)) for (const z of shuffled(cz << 4)) {
+      const y = top(x, z), st = w.getState(x, y, z), shape = info.shapes[info.collision[st]];
+      if (!(info.flags[st] & F.AIR) && shape && shape.length) continue;
+      this.sim.setBlock(x, y, z, b.id('chest'), 2);
+      const e = this.survival.blockEntities.ensureRaw(x, y, z);
+      if (e) { e.lootTable = 'minecraft:chests/spawn_bonus_chest'; e.lootSeed = String(BigInt.asIntN(64, BigInt(Math.floor(Math.random() * 2 ** 32)) * 4294967296n + BigInt(Math.floor(Math.random() * 2 ** 32)))); }
+      for (const [dx, dz] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) if (this.sim.rules.canSurvive(torch, x + dx, y, z + dz, this.sim)) this.sim.setBlock(x + dx, y, z + dz, torch, 2);
+      return;
+    }
+  }
+  private async findWorldSpawn(bonusChest = false) {
     const w = this.world, p = this.player;
     const r = await w.ask({ type: 'spawn' }), scx = r.x >> 4, scz = r.z >> 4;
     if (w.disposed) return;
@@ -681,6 +717,7 @@ export class Game {
     }
     if (!found) found = [scx * 16 + 8, w.topY(scx * 16 + 8, scz * 16 + 8) + 1, scz * 16 + 8];
     this.worldSpawn = found;
+    if (bonusChest) { this.placeBonusChest(found); if (this.save_) { delete this.save_.bonusChest; this.saves.persist(); } }
     // (PrepareSpawnTask: the new player is placed by PlayerSpawnFinder too)
     const at = this.playerSpawnPos(found);
     p.setPos(at[0] + 0.5, at[1], at[2] + 0.5);
@@ -2256,7 +2293,7 @@ export class Game {
       // the fog of blindness and darkness (MobEffectFogEnvironment), the pulse of darkness in the light map
       // (Options.darknessEffectScale takes the darkness effect's dimming and pulse down)
       const efx = this.survival.effects, blind = efx.list.get('blindness'), darkness = efx.has('darkness') ? efx.blendFactor('darkness', a) : undefined, dScale = o.darknessEffectScale;
-      frame = { x: cx, y: cy, z: cz, yaw, pitch, fov: this.options.fov * fm * fluidFov, partial: a, eyeFluid, spectator: this.survival.spectator, waterVision: p.waterVision(), outline, underHorizon: cy - 63 < 0 && eyeFluid === 0, roll: worldRoll, minY: w.minY, nightVision, darken: this.darkenO + (this.darken - this.darkenO) * a,
+      frame = { x: cx, y: cy, z: cz, yaw, pitch, fov: this.options.fov * fm * fluidFov, partial: a, eyeFluid, spectator: this.survival.spectator, waterVision: p.waterVision(), outline, underHorizon: cy - (this.flatWorld ? w.minY : 63) < 0 && eyeFluid === 0, roll: worldRoll, minY: w.minY, flat: this.flatWorld, nightVision, darken: this.darkenO + (this.darken - this.darkenO) * a,
         blind: blind ? blind.dur : null, darkness, darknessDim: darkness ? darkness * dScale : 0, darkScale: darkness ? Math.max(0, Math.cos((this.gameTime - a) * Math.fround(Math.PI) * 0.025) * 0.45 * darkness * dScale) * dScale : 0 };
       // GameRenderer.renderItemInHand: only in first person, not while asleep, not for spectators, not with the interface hidden
       // (and ItemInHandRenderer: nothing in the hands shows while looking through a spyglass); the item activation of a

@@ -9,6 +9,8 @@ const stages = +stagesS, max = +(maxS ?? 1000);
 const data0 = JSON.parse(fs.readFileSync('public/worldgen.json', 'utf8'));
 // DIM=the_nether / the_end: that dimension's settings over the shared data (as the worker builds it)
 const dimArg = process.env.DIM, dd = dimArg ? data0.dims['minecraft:' + dimArg] : null;
+// SETTINGS=large_biomes / amplified: that world type's noise settings (as the worker picks them)
+if (process.env.SETTINGS) data0.settings = data0.settingsVariants[process.env.SETTINGS];
 const data = dd ? { ...data0, settings: dd.settings, dimension: dd.dimension, biomeParams: dd.biomeParams, featureOrder: dd.featureOrder ?? data0.featureOrder, dimId: 'minecraft:' + dimArg } : data0;
 const dimMinQ = dd ? (dd.dimension.min_y - MIN_Y) >> 2 : 0, dimMaxQ = dd ? dimMinQ + (dd.dimension.height >> 2) : 96;
 const blocks = new Blocks(JSON.parse(fs.readFileSync('public/blocks.json', 'utf8')));

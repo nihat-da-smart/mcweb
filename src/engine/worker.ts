@@ -13,6 +13,7 @@ import { setShared, transferable } from '../shared/shared';
 import { initWasm } from '../gen/wasm/host';
 import { StructureSystem } from '../gen/struct/starts';
 import { StructurePlacer } from '../gen/struct/place';
+import { biomeSteps, flatFeatures } from '../gen/presets';
 /** Block.hasDynamicShape */
 const DYNAMIC = new Set(['moving_piston', 'bamboo', 'scaffolding', 'powder_snow', 'pointed_dripstone', 'sulfur_spike']);
 
@@ -65,15 +66,21 @@ self.onmessage = async (e: MessageEvent) => {
       const fast = m.wasm !== false && initWasm();
       // another dimension: its noise settings, biome source, dimension type and feature order over the shared data
       const dim = String(m.dim ?? 'minecraft:overworld'), dd = worldgen.dims?.[dim];
-      const wg = dd ? { ...worldgen, settings: dd.settings, dimension: dd.dimension, biomeParams: dd.biomeParams, featureOrder: dd.featureOrder ?? worldgen.featureOrder, dimId: dim } : worldgen;
-      gen = new TerrainGenerator(wg, blocks, seed);
+      let wg = dd ? { ...worldgen, settings: dd.settings, dimension: dd.dimension, biomeParams: dd.biomeParams, featureOrder: dd.featureOrder ?? worldgen.featureOrder, dimId: dim } : worldgen;
+      // the world type's overworld: other noise settings (Large Biomes, Amplified), one biome (Single Biome), or superflat
+      const preset = String(m.worldGen?.preset ?? 'normal'), over = !dd;
+      if (over && worldgen.settingsVariants?.[preset]) wg = { ...worldgen, settings: worldgen.settingsVariants[preset] };
+      const flat = over && preset === 'flat' ? (m.worldGen?.flat ?? null) : null, single = over && preset === 'single_biome_surface' ? String(m.worldGen?.biome ?? 'minecraft:plains') : null;
+      gen = new TerrainGenerator(wg, blocks, seed, { flat, fixedBiome: single });
       zoom = new BiomeZoom(obfuscateSeed(seed));
       const tints = new Tints(blocks, gen.biomeNames, worldgen.biomes, m.grass, m.foliage, m.dry);
       mesher = new Mesher(blocks, info, models, tints);
       mesher.hasSkyLight = wg.dimension?.has_skylight !== false;
       deco = new Decorator(wg, blocks, info, gen, seed);
+      if (gen.fixed >= 0) deco.useSingleBiome(gen.fixed, flat ? flatFeatures(wg, gen, flat) : biomeSteps(wg, gen.biomeNames[gen.fixed]));
       // structures (data built by an older setup has none): their starts shape the terrain and their pieces are placed with the features
-      if (structsJ && m.structures !== false) {
+      // (WorldOptions.generateStructures: none at all when the world was made without them)
+      if (structsJ && m.structures !== false && m.worldGen?.structures !== false) {
         const dynamic = new Uint8Array(blocks.stateBlock.length);
         for (let s = 0; s < dynamic.length; s++) { const n = blocks.names[blocks.stateBlock[s]]; if (n.endsWith('shulker_box') || DYNAMIC.has(n)) dynamic[s] = 1; }
         const sys = new StructureSystem(structsJ, wg.biomeTags, gen, blocks, info, seed, dynamic);

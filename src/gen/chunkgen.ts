@@ -69,6 +69,16 @@ class EndBiomeSource {
   }
 }
 
+/** FlatLevelGeneratorSettings: the layers from the bottom up, the one biome, its features and lakes, the structure sets */
+export interface FlatSettings {
+  layers: { block: string; height: number }[]; biome: string; features?: boolean; lakes?: boolean;
+  structure_overrides?: string | string[];
+}
+/** the world type's overworld: a superflat world, or the normal noise with a single biome */
+export interface GenOptions { flat?: FlatSettings | null; fixedBiome?: string | null }
+/** the opaque test of MOTION_BLOCKING (blocks motion, or holds a fluid) */
+export type OpaqueTest = (state: number) => boolean;
+
 export class TerrainGenerator {
   rs: RandomState; blocks: Blocks; st: StateTables; source: BiomeSource; zoom: BiomeZoom; material: MaterialSystem;
   /** the End's biome source, when this is the End */
@@ -83,15 +93,29 @@ export class TerrainGenerator {
   dimMinY = MIN_Y; dimHeight = HEIGHT; private lava: number; private water: number; readonly defaultBlock: number;
   private grass: number; private mycelium: number; private dirt: number;
 
-  constructor(public data: WorldgenBundle, blocks: Blocks, public seed: bigint) {
+  /** FixedBiomeSource: every quart has this biome (a superflat world, the Single Biome world type), or -1 */
+  readonly fixed: number = -1;
+  /** FlatLevelSource: the state of every layer from the bottom up (0 where a feature places it: FILL_LAYER), or null */
+  readonly flatLayers: Uint16Array | null = null;
+  readonly flat: FlatSettings | null;
+  constructor(public data: WorldgenBundle, blocks: Blocks, public seed: bigint, opts: GenOptions = {}) {
     this.blocks = blocks; this.rs = new RandomState(data, seed);
     const s = data.settings, r = s.noise_router, rs = this.rs;
+    this.flat = opts.flat ?? null;
     this.gen = { minY: s.noise.min_y, height: s.noise.height, seaLevel: s.sea_level };
+    // (FlatLevelSource.getMinY, getGenDepth and getSeaLevel)
+    if (this.flat) this.gen = { minY: 0, height: 384, seaLevel: -63 };
     if (data.dimension) { this.dimMinY = data.dimension.min_y; this.dimHeight = data.dimension.height; }
     if (data.dimId === 'minecraft:the_end') this.end = new EndBiomeSource(rs.sampler(r.erosion));
     else if (!data.biomeParams) throw new Error('biome parameter table missing (run setup with the server jar)');
     this.source = new BiomeSource(data.biomeParams ?? []);
     this.biomeNames = this.end ? this.end.names : this.source.names;
+    const fixedName = this.flat ? this.flat.biome : opts.fixedBiome ?? null;
+    if (fixedName && !this.end) {
+      const n = nsId(fixedName);
+      if (!this.biomeNames.includes(n)) this.biomeNames = [...this.biomeNames, n];
+      this.fixed = this.biomeNames.indexOf(n);
+    }
     this.climates = this.biomeNames.map((n) => { const b = data.biomes[n] ?? {}; return { temperature: b.temperature ?? 0.5, frozen: b.temperature_modifier === 'frozen' }; });
     this.zoom = new BiomeZoom(obfuscateSeed(seed));
     // state tables
@@ -112,17 +136,27 @@ export class TerrainGenerator {
     this.picker = (y) => (y < cut ? lavaStatus : seaStatus);
     this.material = new MaterialSystem(rs, blocks, this.st, sea, this.biomeNames, this.climates);
     this.finalDensity = rs.sampler(r.final_density);
+    if (this.flat) {
+      // FlatLevelGeneratorSettings.getLayers: the layers stacked from the bottom, at most the build height; adjustGenerationSettings
+      // leaves out the layers MOTION_BLOCKING does not count (a feature fills them in later)
+      const states: number[] = [];
+      for (const l of this.flat.layers) { const st = blocks.parse(l.block); for (let i = 0; i < l.height && states.length < this.dimHeight; i++) states.push(st); }
+      (this as { flatLayers: Uint16Array }).flatLayers = Uint16Array.from(states.map((st) => (this.motionOpaque(st) ? st : 0)));
+    }
     this.climateS = [r.temperature, r.vegetation, r.continents, r.erosion, r.depth, r.ridges].map((d) => rs.sampler(d));
     const a = s.aquifers;
     this.aqFns = a ? { barrier: rs.sampler(a.barrier), floodedness: rs.sampler(a.fluid_level_floodedness), spread: rs.sampler(a.fluid_level_spread), lava: rs.sampler(a.lava), exclusion: rs.sampler(a.exclusion), surfaceLevel: rs.sampler(a.surface_level) } : {};
   }
 
+  /** Heightmap.Types.MOTION_BLOCKING.isOpaque */
+  motionOpaque(state: number): boolean { return this.motion[state] === 1 || this.st.fluid[state] === 1; }
   // ---------------- biomes
   private ckey(cx: number, cz: number) { return (cx + 2097152) * 4194304 + (cz + 2097152); }
   /** stored chunk biomes: index iy + (ix + iz * 4) * 96 (quart coords local to the chunk) */
   chunkBiomes(cx: number, cz: number): Uint8Array {
     const k = this.ckey(cx, cz); let b = this.biomeCache.get(k);
     if (b) return b;
+    if (this.fixed >= 0) { b = new Uint8Array(4 * QY * 4).fill(this.fixed); this.biomeCache.set(k, b); return b; }
     if (this.end) {
       // TheEndBiomeSource asks for each quart on its own
       b = new Uint8Array(4 * QY * 4);
@@ -150,6 +184,7 @@ export class TerrainGenerator {
   }
   uncachedBiome(qx: number, qy: number, qz: number): number {
     if (this.end) return this.end.find(qx, qy, qz);
+    if (this.fixed >= 0) return this.fixed;
     const x = qx << 2, y = qy << 2, z = qz << 2, s = this.climateS, c = EMPTY_UNCACHED;
     return this.source.find(s[0].sampleValue(c, x, y, z), s[1].sampleValue(c, x, y, z), s[2].sampleValue(c, x, y, z), s[3].sampleValue(c, x, y, z), s[4].sampleValue(c, x, y, z), s[5].sampleValue(c, x, y, z));
   }
@@ -173,6 +208,8 @@ export class TerrainGenerator {
 
   // ---------------- world spawn (NoiseSpawnFinder)
   findSpawn(): [number, number] {
+    // (a superflat world's noise settings have no spawn targets: Climate.Sampler.findSpawnPosition gives the origin)
+    if (this.flat) return [0, 0];
     const targets: { s: Sampler; min: bigint; max: bigint }[][] = (this.data.settings.spawn_target ?? []).map((pt: Record<string, number | number[]>) =>
       Object.entries(pt).map(([k, v]) => { const a = Array.isArray(v) ? v : [v, v]; return { s: this.rs.sampler(k), min: BigInt(Math.trunc(Math.fround(Math.fround(a[0]) * 10000))), max: BigInt(Math.trunc(Math.fround(Math.fround(a[1]) * 10000))) }; }));
     const fit = (bx: number, bz: number): bigint => {
@@ -204,6 +241,9 @@ export class TerrainGenerator {
    * block that is not air (`motion` false: WORLD_SURFACE_WG) or that blocks motion (OCEAN_FLOOR_WG); MIN_Y if none.
    */
   baseHeight(x: number, z: number, motion = false): number {
+    // FlatLevelSource.getBaseHeight: above the highest layer the heightmap counts
+    const fl = this.flatLayers;
+    if (fl) { for (let i = fl.length - 1; i >= 0; i--) { const s = fl[i]; if (s && (motion ? this.motion[s] === 1 : !this.st.air[s])) return this.dimMinY + i + 1; } return this.dimMinY; }
     const rs = this.rs, ctx = new SamplerContext(true), vol = new Volume(1, this.gen.height, 1, x, this.gen.minY, z);
     const bound = (sm: Sampler) => new Bound(sm, ctx), q = this.aqFns;
     const aquifer = this.aquifer(ctx, vol);
@@ -220,6 +260,8 @@ export class TerrainGenerator {
 
   /** NoiseBasedChunkGenerator.getBaseColumn: the states of a column from the noise and aquifers alone, from the bottom up */
   baseColumn(x: number, z: number): Uint16Array {
+    // FlatLevelSource.getBaseColumn: the layers from the bottom of the world (the noise range is the same 384 blocks)
+    if (this.flatLayers) { const out = new Uint16Array(this.gen.height); out.set(this.flatLayers.subarray(0, out.length)); return out; }
     const rs = this.rs, ctx = new SamplerContext(true), vol = new Volume(1, this.gen.height, 1, x, this.gen.minY, z);
     const bound = (sm: Sampler) => new Bound(sm, ctx), q = this.aqFns;
     const aquifer = this.aquifer(ctx, vol);
@@ -243,6 +285,7 @@ export class TerrainGenerator {
   generate(cx: number, cz: number, stages = 3): TerrainResult {
     const rs = this.rs, st = this.st;
     const biomes = this.chunkBiomes(cx, cz);
+    if (this.flatLayers) return this.generateFlat(cx, cz, biomes);
     const possible = new Set<number>();
     for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) { const b = this.chunkBiomes(cx + dx, cz + dz); for (let i = 0; i < b.length; i++) possible.add(b[i]); }
     const chunk = new ProtoChunk(cx, cz, st, this.motion, this.dimMinY);
@@ -272,6 +315,17 @@ export class TerrainGenerator {
     ctx.dispose();
     void blocks;
     return { blocks: chunk.blocks, biomes, post: Int32Array.from(chunk.post), wsWG: chunk.wsWG, ofWG: chunk.ofWG, heightmaps: this.primeHeightmaps(chunk.blocks) };
+  }
+
+  /** FlatLevelSource.buildTerrain: every layer that has a state, across the chunk (no surface, no carvers) */
+  private generateFlat(cx: number, cz: number, biomes: Uint8Array): TerrainResult {
+    const chunk = new ProtoChunk(cx, cz, this.st, this.motion, this.dimMinY), fl = this.flatLayers!;
+    for (let i = 0; i < Math.min(this.dimHeight, fl.length); i++) {
+      const s = fl[i]; if (!s) continue;
+      const y = this.dimMinY + i;
+      for (let x = 0; x < 16; x++) for (let z = 0; z < 16; z++) chunk.set(x, y, z, s);
+    }
+    return { blocks: chunk.blocks, biomes, post: new Int32Array(0), wsWG: chunk.wsWG, ofWG: chunk.ofWG, heightmaps: this.primeHeightmaps(chunk.blocks) };
   }
 
   private carve(chunk: ProtoChunk, aquifer: AquiferLike, samplers: (fn: DF) => Bound, cx: number, cz: number) {

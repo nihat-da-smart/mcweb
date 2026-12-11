@@ -9,6 +9,7 @@ import { Blocks } from '../src/shared/blocks';
 import { StateInfo } from '../src/shared/stateinfo';
 import { StructureSystem } from '../src/gen/struct/starts';
 import { StructurePlacer } from '../src/gen/struct/place';
+import { biomeSteps, flatFeatures } from '../src/gen/presets';
 const [dir, x0s, x1s, z0s, z1s, ...rest] = process.argv.slice(2);
 const x0 = +x0s, x1 = +x1s, z0 = +z0s, z1 = +z1s;
 const opt: Record<string, string> = {}; for (const a of rest) { const [k, v] = a.split('='); opt[k] = v ?? '1'; }
@@ -20,8 +21,14 @@ const data = dd ? { ...data0, settings: dd.settings, dimension: dd.dimension, bi
 if (opt.norarity && opt.only) for (const n of opt.only.split(',')) { const p = data.placed['minecraft:' + n.replace('minecraft:', '')]; if (p) p.placement = p.placement.filter((m: any) => m.type !== 'minecraft:rarity_filter'); }
 const blocks = new Blocks(JSON.parse(fs.readFileSync('public/blocks.json', 'utf8')));
 const info = new StateInfo(JSON.parse(fs.readFileSync('public/states.json', 'utf8')));
-const gen = new TerrainGenerator(data, blocks, 12345n);
+// single=<biome>: the Single Biome world type (one biome everywhere, decorated with that biome's features alone)
+const single = opt.single ? 'minecraft:' + opt.single.replace('minecraft:', '') : null;
+// flat=<preset>: a superflat world of that preset (default: the Superflat world type's own settings, as a server makes it)
+const flat = !opt.flat ? null : opt.flat === 'default' ? data.worldPresets.find((p: any) => p.id === 'minecraft:flat').overworld.settings : data.flatPresets.find((p: any) => p.id === 'minecraft:' + opt.flat).settings;
+const gen = new TerrainGenerator(data, blocks, 12345n, single ? { fixedBiome: single } : flat ? { flat } : {});
 const deco = new Decorator(data, blocks, info, gen, 12345n);
+if (single && !process.env.NOSB) deco.useSingleBiome(gen.fixed, biomeSteps(data, single));
+if (flat) deco.useSingleBiome(gen.fixed, flatFeatures(data, gen, flat));
 // structs=1: structures shape the terrain and are placed with the features (structures.json)
 if (process.argv.includes('structs=1')) {
   const sj = JSON.parse(fs.readFileSync('public/structures.json', 'utf8')), dyn = new Uint8Array(blocks.stateBlock.length);
@@ -35,7 +42,7 @@ if (opt.ld) (globalThis as any).__ld = true;
 if (opt.iso || opt.isopos) deco.rules.genLight = +(opt.light ?? 15);
 const trace = opt.trace ? new Map<string, string>() : null; deco.L.trace = trace;
 if (opt.only) deco.only = new Set(opt.only.split(',').map((s) => (s.includes(':') ? s : 'minecraft:' + s)));
-const cache = (process.argv.includes('structs=1') ? '/tmp/tcache_s' : '/tmp/tcache') + (dimArg ? '_' + dimArg : ''); fs.mkdirSync(cache, { recursive: true });
+const cache = (process.argv.includes('structs=1') ? '/tmp/tcache_s' : '/tmp/tcache') + (dimArg ? '_' + dimArg : '') + (single ? '_' + single.slice(10) : '') + (flat ? '_flat_' + opt.flat : ''); fs.mkdirSync(cache, { recursive: true });
 interface C { blocks: Uint16Array; biomes: Uint8Array; wsWG: Int16Array; ofWG: Int16Array; }
 const chunks = new Map<string, C>();
 const t0 = Date.now();

@@ -34,6 +34,15 @@ export class Decorator extends Core {
       return this.order.map((_l, step) => Int32Array.from(([steps[step] ?? []].flat() as string[]).map((k) => this.indexOf[step].get(nsId(k)) ?? -1).filter((i) => i >= 0)));
     });
   }
+  /**
+   * FeatureSorter over the one biome of a FixedBiomeSource (or a superflat world's adjusted biome settings): its features
+   * in its own order, step by step
+   */
+  useSingleBiome(biome: number, steps: string[][]) {
+    this.order = steps.map((l) => l.map(nsId));
+    this.indexOf = this.order.map((l) => new Map(l.map((n, i) => [n, i] as [string, number])));
+    this.stepsOfBiome = this.gen.biomeNames.map((_n, b) => this.order.map((l) => (b === biome ? Int32Array.from(l.map((_x, i) => i)) : new Int32Array(0))));
+  }
   /** chunks/biomes/heightmaps: 9 entries, index (dz+1)*3+(dx+1). Returns a bitmask of modified chunks. */
   decorate(cx: number, cz: number, chunks: Uint16Array[], biomes: Uint8Array[], wsWG: Int16Array[], ofWG: Int16Array[]): DecoResult {
     const L = this.L; L.begin(cx, cz, chunks, biomes, wsWG, ofWG);

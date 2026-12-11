@@ -43,10 +43,13 @@ export class StructureSystem implements JigsawWorld {
   /** the structures of every generation step, in registry order (ChunkGenerator.applyBiomeDecoration) */
   readonly byStep: string[][];
   constructor(readonly data: StructuresJson, private biomeTags: Record<string, string[]>, private gen: TerrainGenerator, private blocks: Blocks, private info: StateInfo, private seed: bigint, private dynamic: Uint8Array) {
-    this.minY = gen.dimMinY; this.maxY = this.minY + gen.dimHeight - 1;
+    this.minY = gen.dimMinY; this.maxY = this.minY + gen.dimHeight - 1; this.ringSeed = seed;
     // ChunkGeneratorStructureState.createForNormal: the sets with a structure that can find its biome in this dimension
+    // (createForFlat: only the superflat settings' structure sets, the rings placed by seed 0; a fixed biome is the only one)
+    const flat = gen.flat, only = flat ? new Set([flat.structure_overrides ?? []].flat().map(ns)) : null;
+    if (flat) this.ringSeed = 0n;
     this.sets = Object.entries(data.sets).map(([id, s]) => ({ id, p: s.placement, structures: (s.structures as any[]).map((e) => ({ id: ns(e.structure), weight: e.weight ?? 1 })) }))
-      .filter((s) => s.structures.some((e) => this.biomesOf(e.id).some((v) => v)));
+      .filter((s) => (!only || only.has(s.id)) && s.structures.some((e) => { const b = this.biomesOf(e.id); return gen.fixed >= 0 ? !!b[gen.fixed] : b.some((v) => v); }));
     for (const s of this.sets) this.setById.set(s.id, s);
     this.byStep = STEPS.map((st) => Object.keys(data.structures).filter((k) => String(data.structures[k].step) === st));
   }
@@ -104,6 +107,8 @@ export class StructureSystem implements JigsawWorld {
   // ---------------- placement
   // ---------------- concentric rings (strongholds)
   private rings = new Map<string, { initial: number[][]; forks: LegacyRandom[]; resolved: (number[] | null)[]; ok: Uint8Array }>();
+  /** ChunkGeneratorStructureState.concentricRingsSeed: the world's seed, nought in a superflat world */
+  private ringSeed: bigint;
   /**
    * ChunkGeneratorStructureState.generateRingPositions: where the rings put their structures before the biome search
    * (the search of each position is done when a chunk near it asks, see ringPosition)
@@ -112,7 +117,7 @@ export class StructureSystem implements JigsawWorld {
     let rg = this.rings.get(s.id); if (rg) return rg;
     const p = s.p, distance = p.distance, count = p.count;
     let spread = p.spread;
-    const r = new LegacyRandom(this.seed), initial: number[][] = [], forks: LegacyRandom[] = [];
+    const r = new LegacyRandom(this.ringSeed), initial: number[][] = [], forks: LegacyRandom[] = [];
     let angle = r.nextDouble() * Math.PI * 2, inCircle = 0, circle = 0;
     for (let i = 0; i < count; i++) {
       const dist = 4 * distance + distance * circle * 6 + (r.nextDouble() - 0.5) * (distance * 2.5);

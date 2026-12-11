@@ -115,6 +115,16 @@ allow_entering_nether_using_portals, forgive_dead_players, global_sound_events, 
 and max_block_modifications (`/fill`). The rules for command blocks, functions, the server's movement checks, the
 locator bar, universal anger, admin command logs and spectators generating chunks are kept but change nothing here.
 
+Create New World has the game's three tabs (Ctrl+Tab and Ctrl+1 to 3 switch them). Game: the name (the tooltip shows
+the save folder), Survival, Hardcore or Creative, the difficulty and commands. World: the world type, the seed,
+Generate Structures and Bonus Chest. More: the game rules the world starts with (Experiments and Data Packs are
+greyed out). The world types are the game's: Default, Superflat (the classic preset: bedrock, two dirt, grass, with
+villages and strongholds; the horizon and the void's darkness sit at the bottom of the world, as in the game), Large
+Biomes and Amplified (both checked block for block against the game's own generator) and Single Biome (plains). The
+bonus chest is the game's: a chest of the spawn bonus loot with torches around it on a free spot of the spawn chunk.
+Hardcore is the game's too: Hard and no commands for good, the hardcore hearts, the Game Over screen and a spectator
+after death, and the World Options and world list say so.
+
 ### What a browser does differently
 
 - The game captures the mouse with the browser's pointer lock, and Esc always releases it. That is the

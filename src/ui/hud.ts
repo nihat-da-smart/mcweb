@@ -81,15 +81,17 @@ export class Hud {
     // extractArmor: ten shirts above the hearts, two armour points each
     const armor = sv.armorValue, yArmor = yBase - (rows - 1) * rowHeight - 10;
     if (armor > 0) for (let i = 0; i < 10; i++) g.sprite(i * 2 + 1 < armor ? 'hud/armor_full' : i * 2 + 1 === armor ? 'hud/armor_half' : 'hud/armor_empty', xLeft + i * 8, yArmor);
-    // Gui.renderHearts with HeartType.forPlayer: poisoned, withered or plain, and the yellow hearts of absorption
-    const type = sv.effects.has('poison') ? 'poisoned_' : sv.effects.has('wither') ? 'withered_' : '';
+    // Gui.renderHearts with HeartType.forPlayer: poisoned, withered, frozen (Player.isFullyFrozen) or plain, and the yellow
+    // hearts of absorption; a hardcore world has hearts of its own (HeartType.getSprite)
+    const type = sv.effects.has('poison') ? 'poisoned_' : sv.effects.has('wither') ? 'withered_' : sv.ticksFrozen >= 140 ? 'frozen_' : '';
+    const hardcore = game.save_?.hardcore ? 'hardcore_' : '';
     const hearts = Math.ceil(maxHealth / 2), extra = Math.ceil(absorption / 2), cap = hearts * 2;
-    const heart = (kind: string, x: number, y: number, blinking: boolean, half: boolean) => g.sprite(`hud/heart/${kind}${half ? 'half' : 'full'}${blinking ? '_blinking' : ''}`, x, y);
+    const heart = (kind: string, x: number, y: number, blinking: boolean, half: boolean) => g.sprite(`hud/heart/${kind}${hardcore}${half ? 'half' : 'full'}${blinking ? '_blinking' : ''}`, x, y);
     for (let l = hearts + extra - 1; l >= 0; l--) {
       const xo = xLeft + (l % 10) * 8; let yo = yBase - Math.trunc(l / 10) * rowHeight;
       if (health + absorption <= 4) yo += r.nextIntB(2);
       if (l < hearts && l === regen) yo -= 2;
-      g.sprite(blink ? 'hud/heart/container_blinking' : 'hud/heart/container', xo, yo);
+      g.sprite(`hud/heart/container${hardcore ? '_hardcore' : ''}${blink ? '_blinking' : ''}`, xo, yo);
       const q = l * 2;
       if (l >= hearts) { const rr = q - cap; if (rr < absorption) heart(type === 'withered_' ? type : 'absorbing_', xo, yo, false, rr + 1 === absorption); }
       if (blink && q < old) heart(type, xo, yo, true, q + 1 === old);

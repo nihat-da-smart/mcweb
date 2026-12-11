@@ -29,6 +29,17 @@ const bundle = {
   density: registry(path.join(wg, 'density_function')),
   noise: registry(path.join(wg, 'noise')),
   settings: readJson(path.join(wg, 'noise_settings/overworld.json')),
+  // the overworld's other noise settings (the Large Biomes and Amplified world types)
+  settingsVariants: Object.fromEntries(['large_biomes', 'amplified'].map((k) => [k, readJson(path.join(wg, 'noise_settings', k + '.json'))])),
+  // the world types (WorldPresetTags.NORMAL) and their overworld generators; the superflat presets (FlatLevelGeneratorPreset)
+  worldPresets: (() => {
+    const tag = path.join(data, 'tags/worldgen/world_preset/normal.json'), ids = fs.existsSync(tag) ? readJson(tag).values : ['minecraft:normal'];
+    return ids.map((id) => ({ id, overworld: readJson(path.join(wg, 'world_preset', id.replace('minecraft:', '') + '.json')).dimensions['minecraft:overworld'].generator }));
+  })(),
+  flatPresets: (() => {
+    const tag = path.join(data, 'tags/worldgen/flat_level_generator_preset/visible.json'), ids = fs.existsSync(tag) ? readJson(tag).values : [];
+    return ids.map((id) => ({ id, ...readJson(path.join(wg, 'flat_level_generator_preset', id.replace('minecraft:', '') + '.json')) }));
+  })(),
   materialRules: registry(path.join(wg, 'material_rule')),
   materialConditions: registry(path.join(wg, 'material_condition')),
   carvers: registry(path.join(wg, 'carver')),

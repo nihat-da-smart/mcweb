@@ -8,6 +8,21 @@ import { MIN_Y, DX, DY, DZ, DIR_ID, HORIZONTAL, OPPOSITE, OCEAN_FLOOR_WG, MOTION
 
 const PI_F = f(Math.PI);
 FEATURES.no_op = () => true;
+/** LayerConfiguration (FILL_LAYER, a superflat layer MOTION_BLOCKING does not count): the layer's state wherever it is air */
+FEATURES.fill_layer = (D, c, _r, ox, _oy, oz) => {
+  const L = D.L, y = L.minY + c.height, s = D.state(c.state);
+  for (let dx = 0; dx < 16; dx++) for (let dz = 0; dz < 16; dz++) if (L.isAir(L.get(ox + dx, y, oz + dz))) L.set(ox + dx, y, oz + dz, s);
+  return true;
+};
+/** VoidStartPlatformFeature: a stone square with a cobblestone middle three above the bottom, near the origin only */
+FEATURES.void_start_platform = (D, _c, _r, ox, oy, oz) => {
+  const L = D.L, cx = ox >> 4, cz = oz >> 4, py = oy + 3, stone = D.state('minecraft:stone'), cobble = D.state('minecraft:cobblestone');
+  if (Math.max(Math.abs(cx), Math.abs(cz)) > 1) return true;
+  for (let z = cz << 4; z <= (cz << 4) + 15; z++) for (let x = cx << 4; x <= (cx << 4) + 15; x++) {
+    if (Math.max(Math.abs(8 - x), Math.abs(8 - z)) <= 16) L.set(x, py, z, x === 8 && z === 8 ? cobble : stone);
+  }
+  return true;
+};
 
 // ---------------- ores
 function canPlaceOre(D: Core, c: any, target: any, s: number, r: RandomSource, x: number, y: number, z: number): boolean {

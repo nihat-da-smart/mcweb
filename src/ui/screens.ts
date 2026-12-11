@@ -1,11 +1,12 @@
 // Menu screens laid out like the game's: title, world selection and creation, loading, pause, options, the game mode switcher.
-import { Button, IconButton, Screen, Slider, TextField, LEFT } from './ui';
+import { Button, IconButton, Screen, Slider, TextField, LEFT, uiSound } from './ui';
 import type { Gfx } from './gfx';
 import { Game, SaveInfo, randomSeed } from '../engine/game';
 import { LegacyRandom } from '../gen/random';
 import type { GameMode } from '../game/survival';
 import { keyName, mouseName } from '../engine/keys';
-import { ControlsScreen, VideoSettingsScreen, SoundOptionsScreen, WorldOptionsScreen, ChatOptionsScreen, AccessibilityOptionsScreen, SkinCustomizationScreen, intRange } from './controls';
+import { ControlsScreen, VideoSettingsScreen, SoundOptionsScreen, WorldOptionsScreen, ChatOptionsScreen, AccessibilityOptionsScreen, SkinCustomizationScreen, GameRulesScreen, intRange } from './controls';
+import { AVAILABLE_RULES, type RuleValue } from '../game/gamerules';
 import { StatsScreen } from './stats';
 import { AdvancementsScreen } from './advancements';
 import { NowPlayingToast } from './toasts';
@@ -80,7 +81,8 @@ export class SelectWorldScreen extends MenuScreen {
       g.text(s.name, x + 3, y + 1, 0xffffff, false);
       g.text(`Seed ${s.seed} (${new Date(s.lastPlayed).toLocaleString()})`, x + 3, y + 12, 0x808080, false);
       // WorldSelectionList: the game mode, whether commands are allowed, the version
-      g.text(a.tr('gameMode.' + (s.mode ?? 'creative')) + ((s.commands ?? true) ? ', ' + a.tr('selectWorld.commands') : '') + ', ' + a.tr('selectWorld.version') + ' 26.3', x + 3, y + 22, 0x808080, false);
+      // LevelSummary.createInfo: a hardcore world's mode in red
+      g.formatted((s.hardcore ? '\u00a7#ff0000' + a.tr('gameMode.hardcore') + '\u00a7r' : a.tr('gameMode.' + (s.mode ?? 'creative'))) + ((s.commands ?? true) && !s.hardcore ? ', ' + a.tr('selectWorld.commands') : '') + ', ' + a.tr('selectWorld.version') + ' 26.3', x + 3, y + 22, 0x808080, false);
       y += 36;
     }
     g.ctx.restore();
@@ -108,35 +110,158 @@ export class SelectWorldScreen extends MenuScreen {
   }
 }
 
+/** MenuTabBar: the tabs share at most 400 units less the margins, in steps of two (MenuTabBar.arrangeElements) */
+export function menuTabs(width: number, labels: string[]): { x: number; w: number; label: string }[] {
+  const roundToward = (v: number, m: number) => Math.trunc(v / m) * m;
+  const tabsWidth = Math.min(400, width) - 28, w = roundToward(Math.trunc(tabsWidth / labels.length), 2), x0 = roundToward(Math.trunc((width - tabsWidth) / 2), 2);
+  return labels.map((label, i) => ({ x: x0 + i * w, w, label }));
+}
+/** MenuTabBar and MenuTabButton: the separator either side, the tabs, the menu background inside the selected one and its underline */
+export function drawMenuTabs(g: Gfx, width: number, tabs: { x: number; w: number; label: string }[], selected: number, mx: number, my: number) {
+  const f = g.a.files, H = 24;
+  if (f.header_separator) { g.tiled(f.header_separator, 0, H - 2, tabs[0].x, 2, 32); const end = tabs[tabs.length - 1].x + tabs[tabs.length - 1].w; g.tiled(f.header_separator, end, H - 2, width - end, 2, 32); }
+  tabs.forEach((t, i) => {
+    const sel = i === selected, over = mx >= t.x && my >= 0 && mx < t.x + t.w && my < H;
+    g.sprite(sel ? (over ? 'widget/tab_selected_highlighted' : 'widget/tab_selected') : over ? 'widget/tab_highlighted' : 'widget/tab', t.x, 0, t.w, H);
+    if (sel) {
+      if (f.menu_background) g.tiled(f.menu_background, t.x + 2, 2, t.w - 4, H - 2, 32);
+      const uw = Math.min(g.a.textWidth(t.label), t.w - 4), ul = t.x + Math.trunc((t.w - uw) / 2);
+      g.fill(ul, H - 2, uw, 1, 0xffffffff);
+    }
+    g.centered(t.label, t.x + t.w / 2, Math.trunc(((sel ? 0 : 3) + H - 9) / 2) + 1, 0xffffff);
+    if (over) g.requestCursor('pointer');
+  });
+}
+
+type CreateMode = 'survival' | 'hardcore' | 'creative';
+/**
+ * CreateWorldScreen with WorldCreationUiState: the Game tab (name, game mode with Hardcore, difficulty, commands), the
+ * World tab (world type, seed, structures, bonus chest) and the More tab (game rules); Create New World and Cancel below.
+ */
 export class CreateWorldScreen extends MenuScreen {
-  private name!: TextField; private seed!: TextField; private nameV = ''; private seedV = ''; private modeV: 'survival' | 'creative' = 'survival'; private diffV = 2;
+  private tab = 0; private nameV = ''; private seedV = ''; private modeV: CreateMode = 'survival'; private diffV = 2;
   /** WorldCreationUiState.allowCommands: until it is set by hand it follows the game mode (on in creative) */
   private commandsV: boolean | null = null;
-  private get commands(): boolean { return this.commandsV ?? this.modeV === 'creative'; }
+  private structuresV = true; private bonusV = false; private typeV = 0;
+  private rulesV: Record<string, RuleValue> = Object.fromEntries(AVAILABLE_RULES.map((r) => [r.id, r.def]));
+  private name: TextField | null = null; private seed: TextField | null = null;
+  private get hardcore(): boolean { return this.modeV === 'hardcore'; }
+  private get commands(): boolean { return this.hardcore ? false : this.commandsV ?? this.modeV === 'creative'; }
+  private get difficulty(): number { return this.hardcore ? 3 : this.diffV; }
+  private get presets(): { id: string; overworld: any }[] { return this.game.worldgen.worldPresets ?? [{ id: 'minecraft:normal', overworld: {} }]; }
+  private tr(key: string, ...a: (string | number)[]) { return this.game.uiAssets.tr(key, ...a); }
+  private tabs() { return menuTabs(this.width, ['createWorld.tab.game.title', 'createWorld.tab.world.title', 'createWorld.tab.more.title'].map((k) => this.tr(k))); }
+  /** GridLayoutTab.doLayout: the tab's grid in the middle, a sixth of the free height down */
+  private origin(w: number, h: number): [number, number] { const top = 24, area = this.height - 33 - top; return [Math.trunc((this.width - w) * 0.5), top + Math.trunc((area - h) / 6)]; }
   init() {
-    const a = this.game.uiAssets, cx = this.width / 2; this.title = a.tr('selectWorld.create');
+    const a = this.game.uiAssets, cx = Math.floor(this.width / 2); this.title = a.tr('selectWorld.create');
     if (!this.nameV) this.nameV = a.tr('selectWorld.newWorld');
-    this.name = this.add(new TextField(cx - 104, 60, 208, 20, (v) => { this.nameV = v; })); this.name.setValue(this.nameV); this.name.maxLength = 32; this.name.setFocused(true);
-    this.seed = this.add(new TextField(cx - 104, 108, 208, 20, (v) => { this.seedV = v; })); this.seed.setValue(this.seedV); this.seed.hint = a.tr('selectWorld.seedInfo');
-    const label = () => a.tr('selectWorld.gameMode') + ': ' + a.tr('selectWorld.gameMode.' + this.modeV), cl = () => a.tr('selectWorld.allowCommands') + ': ' + a.tr(this.commands ? 'options.on' : 'options.off');
-    const mode: Button = this.add(new Button(cx - 104, 136, 208, 20, label(), () => { this.modeV = this.modeV === 'survival' ? 'creative' : 'survival'; mode.label = label(); cmd.label = cl(); }));
-    mode.tooltip = a.tr('selectWorld.gameMode.' + this.modeV + '.info');
-    // CycleButton over Difficulty.values(): Peaceful, Easy, Normal, Hard
-    const dl = () => a.tr('options.difficulty') + ': ' + a.tr('options.difficulty.' + DIFFICULTIES[this.diffV]);
-    const diff: Button = this.add(new Button(cx - 104, 160, 208, 20, dl(), () => { this.diffV = (this.diffV + 1) % 4; diff.label = dl(); diff.tooltip = a.tr('options.difficulty.' + DIFFICULTIES[this.diffV] + '.info'); }));
-    diff.tooltip = a.tr('options.difficulty.' + DIFFICULTIES[this.diffV] + '.info');
-    const cmd: Button = this.add(new Button(cx - 104, 184, 208, 20, cl(), () => { this.commandsV = !this.commands; cmd.label = cl(); }));
-    cmd.tooltip = a.tr('selectWorld.allowCommands.info');
-    this.add(new Button(cx - 154, this.height - 28, 150, 20, a.tr('selectWorld.create'), () => this.create()));
-    this.add(new Button(cx + 4, this.height - 28, 150, 20, a.tr('gui.cancel'), () => this.onEscape()));
+    const onOff = (v: boolean) => this.tr(v ? 'options.on' : 'options.off');
+    // CycleButton: a click takes the next value, with shift the one before
+    const cycle = <T>(values: T[], cur: T) => values[(values.indexOf(cur) + (this.ui.shift ? values.length - 1 : 1)) % values.length];
+    this.name = null; this.seed = null;
+    if (this.tab === 0) {
+      const [x0, y0] = this.origin(210, 117);
+      this.name = this.add(new TextField(x0 + 1, y0 + 13, 208, 20, (v) => { this.nameV = v; })); this.name.maxLength = 32; this.name.setValue(this.nameV); this.name.setFocused(true);
+      const mode: Button = this.add(new Button(x0, y0 + 41, 210, 20, '', () => { this.modeV = cycle<CreateMode>(['survival', 'hardcore', 'creative'], this.modeV); refresh(); }));
+      const diff: Button = this.add(new Button(x0, y0 + 69, 210, 20, '', () => { this.diffV = cycle([0, 1, 2, 3], this.diffV); refresh(); }));
+      const cmd: Button = this.add(new Button(x0, y0 + 97, 210, 20, '', () => { this.commandsV = !this.commands; refresh(); }));
+      const refresh = () => {
+        mode.label = this.tr('selectWorld.gameMode') + ': ' + this.tr('selectWorld.gameMode.' + this.modeV); mode.tooltip = this.tr('selectWorld.gameMode.' + this.modeV + '.info');
+        diff.label = this.tr('options.difficulty') + ': ' + this.tr('options.difficulty.' + DIFFICULTIES[this.difficulty]); diff.tooltip = this.tr('options.difficulty.' + DIFFICULTIES[this.difficulty] + '.info'); diff.active = !this.hardcore;
+        cmd.label = this.tr('selectWorld.allowCommands') + ': ' + onOff(this.commands); cmd.tooltip = this.tr('selectWorld.allowCommands.info'); cmd.active = !this.hardcore;
+      };
+      refresh();
+    } else if (this.tab === 1) {
+      const [x0, y0] = this.origin(310, 117);
+      const type: Button = this.add(new Button(x0, y0, 150, 20, '', () => { this.typeV = cycle(this.presets.map((_p, i) => i), this.typeV); refresh(); }));
+      const custom = this.add(new Button(x0 + 160, y0, 150, 20, this.tr('selectWorld.customizeType'), () => {}));
+      this.seed = this.add(new TextField(x0, y0 + 41, 308, 20, (v) => { this.seedV = v; })); this.seed.maxLength = 32; this.seed.setValue(this.seedV);
+      this.seed.hint = '\u00a77' + this.tr('selectWorld.seedInfo');
+      // SwitchGrid: the switch of each row at the right
+      const structures: Button = this.add(new Button(x0 + 266, y0 + 73, 44, 20, '', () => { this.structuresV = !this.structuresV; refresh(); }));
+      const bonus: Button = this.add(new Button(x0 + 266, y0 + 97, 44, 20, '', () => { this.bonusV = !this.bonusV; refresh(); }));
+      structures.tooltip = this.tr('selectWorld.mapFeatures.info');
+      const refresh = () => {
+        const id = this.presets[this.typeV].id;
+        type.label = this.tr('selectWorld.mapType') + ': ' + this.tr('generator.' + id.replace(':', '.'));
+        type.tooltip = id === 'minecraft:amplified' ? this.tr('generator.minecraft.amplified.info') : null;
+        // (the customisation of superflat worlds and single biomes comes later)
+        custom.active = false;
+        structures.label = onOff(this.structuresV);
+        bonus.label = onOff(this.bonusV && !this.hardcore); bonus.active = !this.hardcore;
+      };
+      refresh();
+    } else {
+      const [x0, y0] = this.origin(210, 76);
+      this.add(new Button(x0, y0, 210, 20, this.tr('selectWorld.gameRules'), () => {
+        // WorldCreationGameRulesScreen: on a copy of the rules, kept on Done
+        this.ui.open(new GameRulesScreen(this.game, this, { ...this.rulesV }, null, (v) => { if (v) this.rulesV = v; this.ui.open(this); }));
+      }));
+      this.add(new Button(x0, y0 + 28, 210, 20, this.tr('selectWorld.experiments'), () => {})).active = false;
+      this.add(new Button(x0, y0 + 56, 210, 20, this.tr('selectWorld.dataPacks'), () => {})).active = false;
+    }
+    this.add(new Button(cx - 154, this.height - 27, 150, 20, a.tr('selectWorld.create'), () => this.create()));
+    this.add(new Button(cx + 4, this.height - 27, 150, 20, a.tr('gui.cancel'), () => this.onEscape()));
   }
-  private create() { const save = this.game.saves.create(this.nameV.trim() || 'New World', this.seedV.trim() || randomSeed(), false, this.modeV, this.commands, this.diffV); void this.game.play(save); }
-  renderContent(g: Gfx, mx: number, my: number, now: number) {
-    super.renderContent(g, mx, my, now); const a = g.a, cx = this.width / 2;
-    g.text(a.tr('selectWorld.enterName'), cx - 104, 47, 0xa0a0a0);
-    g.text(a.tr('selectWorld.enterSeed'), cx - 104, 95, 0xa0a0a0);
+  /** WorldCreationUiState.findResultFolder: the name, or the name with a number when a world has it already */
+  private folder(): string {
+    const base = this.nameV.trim() || this.tr('selectWorld.newWorld'), taken = new Set(this.game.saves.list.map((s) => s.name));
+    if (!taken.has(base)) return base;
+    for (let i = 1; ; i++) if (!taken.has(`${base} (${i})`)) return `${base} (${i})`;
   }
-  keyDown(e: KeyboardEvent): boolean { if ((e.key === 'Enter' || e.code === 'NumpadEnter') && !this.widgets.some((w) => w.focused && w instanceof Button)) { this.create(); return true; } return super.keyDown(e); }
+  private create() {
+    const p = this.presets[this.typeV], id = p.id.replace('minecraft:', '');
+    const changed: Record<string, RuleValue> = {};
+    for (const r of AVAILABLE_RULES) if (this.rulesV[r.id] !== r.def) changed[r.id] = this.rulesV[r.id];
+    const worldGen = { preset: id, structures: this.structuresV, flat: id === 'flat' ? p.overworld?.settings : undefined, biome: id === 'single_biome_surface' ? p.overworld?.biome_source?.biome ?? 'minecraft:plains' : undefined };
+    const save = this.game.saves.create(this.nameV.trim() || 'New World', this.seedV.trim() || randomSeed(), false, this.modeV === 'creative' ? 'creative' : 'survival', this.commands, this.difficulty, {
+      hardcore: this.hardcore || undefined, worldGen, initialRules: Object.keys(changed).length ? changed : undefined, bonusChest: this.bonusV && !this.hardcore ? true : undefined,
+    });
+    void this.game.play(save);
+  }
+  renderBackground(g: Gfx) {
+    if (this.backdrop === 'world') { super.renderBackground(g); return; }
+    // CreateWorldScreen.extractMenuBackground: the tab header's background behind the tabs, the menu's below them
+    const f = g.a.files, ov = f.panorama_overlay;
+    if (ov && g.a.panorama.length === 6) g.image(ov, 0, 0, this.width, this.height, 0, 0, ov.width, ov.height);
+    if (f.tab_header_background) g.tiled(f.tab_header_background, 0, 0, this.width, 24, 16);
+    g.fill(0, 24, this.width, this.height - 24, 0x70000000);
+  }
+  renderContent(g: Gfx, mx: number, my: number) {
+    const f = g.a.files;
+    drawMenuTabs(g, this.width, this.tabs(), this.tab, mx, my);
+    if (f.footer_separator) g.tiled(f.footer_separator, 0, this.height - 33 - 2, this.width, 2, 32);
+    if (this.tab === 0) { const [x0, y0] = this.origin(210, 117); g.text(this.tr('selectWorld.enterName'), x0 + 1, y0, 0xffffff); }
+    else if (this.tab === 1) {
+      const [x0, y0] = this.origin(310, 117);
+      g.text(this.tr('selectWorld.enterSeed'), x0, y0 + 28, 0xffffff);
+      g.text(this.tr('selectWorld.mapFeatures'), x0, y0 + 78, 0xffffff);
+      g.text(this.tr('selectWorld.bonusItems'), x0, y0 + 102, 0xffffff);
+    }
+  }
+  renderOver(g: Gfx, mx: number, my: number) {
+    // the name box's tooltip: where the world would be kept
+    const n = this.name;
+    if (n && mx >= n.x && my >= n.y && mx < n.x + n.w && my < n.y + n.h) g.tooltip(g.wrap(this.tr('selectWorld.targetFolder', '\u00a7o' + this.folder()), 170), mx, my);
+  }
+  mouseDown(mx: number, my: number, button: number, dbl = false): boolean {
+    if (button === LEFT && my >= 0 && my < 24) {
+      const i = this.tabs().findIndex((t) => mx >= t.x && mx < t.x + t.w);
+      if (i >= 0) { if (i !== this.tab) { uiSound.click(); this.tab = i; this.ui.open(this); } return true; }
+    }
+    return super.mouseDown(mx, my, button, dbl);
+  }
+  keyDown(e: KeyboardEvent): boolean {
+    // TabNavigationBar.keyPressed: Control with Tab (Shift: back) or a number picks a tab
+    if (e.ctrlKey || e.metaKey) {
+      const n = e.code.startsWith('Digit') ? +e.code.slice(5) - 1 : e.code === 'Tab' ? (this.tab + (e.shiftKey ? 2 : 1)) % 3 : -1;
+      if (n >= 0 && n < 3) { if (n !== this.tab) { uiSound.click(); this.tab = n; this.ui.open(this); } return true; }
+    }
+    if (super.keyDown(e)) return true;
+    if ((e.key === 'Enter' || e.code === 'NumpadEnter') && !this.widgets.some((w) => w.focused && w instanceof Button)) { this.create(); return true; }
+    return false;
+  }
 }
 
 export class ConfirmScreen extends MenuScreen {
@@ -363,8 +488,10 @@ export class DeathScreen extends Screen {
   init() {
     const a = this.game.uiAssets, cx = this.width / 2, y = Math.floor(this.height / 4);
     this.age = 0;
+    // (in a hardcore world the way back is as a spectator)
+    const hardcore = !!this.game.save_?.hardcore;
     this.buttons = [
-      this.add(new Button(cx - 100, y + 72, 200, 20, a.tr('deathScreen.respawn'), () => { this.game.survival.respawn(); this.ui.close(); })),
+      this.add(new Button(cx - 100, y + 72, 200, 20, a.tr(hardcore ? 'deathScreen.spectate' : 'deathScreen.respawn'), () => { this.game.survival.respawn(); this.ui.close(); })),
       this.add(new Button(cx - 100, y + 96, 200, 20, a.tr('deathScreen.titleScreen'), () => this.exitToTitle())),
     ];
     for (const b of this.buttons) b.active = false;
@@ -372,6 +499,7 @@ export class DeathScreen extends Screen {
   /** handleExitToTitleScreen: are you sure? Title Screen or Respawn, a second before either works */
   private exitToTitle() {
     const g = this.game, a = g.uiAssets;
+    if (g.save_?.hardcore) { void g.quitToTitle(); return; }
     const confirm = new YesNoScreen(g, a.tr('deathScreen.quit.confirm'), '', (yes) => {
       if (yes) void g.quitToTitle();
       else { g.survival.respawn(); this.ui.close(); }
@@ -383,7 +511,7 @@ export class DeathScreen extends Screen {
   renderBackground(g: Gfx) { g.gradient(0, 0, this.width, this.height, 0x60500000, 0xa0803030); }
   renderContent(g: Gfx) {
     const a = this.game.uiAssets, c = g.ctx, cx = Math.trunc(this.width / 2);
-    c.save(); c.scale(2, 2); g.centered(a.tr('deathScreen.title'), Math.trunc(cx / 2), 30, 0xffffff); c.restore();
+    c.save(); c.scale(2, 2); g.centered(a.tr(this.game.save_?.hardcore ? 'deathScreen.title.hardcore' : 'deathScreen.title'), Math.trunc(cx / 2), 30, 0xffffff); c.restore();
     if (this.cause) g.centered(this.cause, cx, 85, 0xffffff);
     g.centeredFormatted(a.tr('deathScreen.score.value', '\u00a7e' + this.game.survival.score), cx, 100, 0xffffff);
   }

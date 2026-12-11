@@ -316,6 +316,7 @@ export class WorldOptionsScreen extends OptionsSubScreen {
   private want = { ...this.init0 };
   private apply: Button | null = null; private captured = false;
   private modeButtons: [Button, string][] = [];
+  private get hardcore(): boolean { return !!this.game.save_?.hardcore; }
   private refreshers: (() => void)[] = [];
   protected itemHeight = 24;
   addRows() {
@@ -345,9 +346,12 @@ export class WorldOptionsScreen extends OptionsSubScreen {
     const diffLabel = () => { diff.label = this.tr('options.difficulty') + ': ' + this.tr('options.difficulty.' + DIFFICULTY_NAMES[this.want.diff]); };
     diffLabel();
     const lock = new LockButton(() => { this.want.lock = !this.want.lock; lock.locked = this.want.lock; this.changed(); });
-    lock.locked = this.want.lock;
-    // DifficultyButtons.updateDifficultyButtonsState: a world whose difficulty is locked keeps it
+    lock.locked = this.want.lock || this.hardcore;
+    // DifficultyButtons.updateDifficultyButtonsState: a world whose difficulty is locked keeps it, a hardcore world too
     if (g.difficultyLocked) { diff.active = false; lock.active = false; diff.tooltip = this.tr('options.worldOptions.difficulty.disabled.locked.tooltip'); }
+    else if (this.hardcore) { diff.active = false; lock.active = false; diff.tooltip = this.tr('options.worldOptions.difficulty.disabled.hardcore.tooltip'); }
+    // (createAllowCommandsButton: not in a hardcore world)
+    if (this.hardcore) { cmd.active = false; cmd.tooltip = this.tr('options.worldOptions.allow_commands.disabled.tooltip'); }
     this.addRow({ height: 24, widgets: [{ w: cmd, dx: -154 }, { w: diff, dx: 4 }, { w: lock, dx: 134 }] });
     // Edit Game Rules... (createGameRulesButton: with commands allowed as the screen opened) and Restrictions...
     const rules = new Button(0, 0, 150, 20, this.tr('editGamerule.inGame.button'), () => {
@@ -358,7 +362,9 @@ export class WorldOptionsScreen extends OptionsSubScreen {
         this.ui.open(this);
       }));
     });
-    rules.active = this.init0.cmd; if (!rules.active) rules.tooltip = this.tr('editGamerule.inGame.disabled.tooltip');
+    // (updateButton: never in a hardcore world)
+    rules.active = this.init0.cmd && !this.hardcore;
+    if (this.hardcore) rules.tooltip = this.tr('editGamerule.inGame.disabled.hardcore.tooltip'); else if (!rules.active) rules.tooltip = this.tr('editGamerule.inGame.disabled.tooltip');
     const restr = new Button(0, 0, 150, 20, this.tr('restrictions_screen.button'), () => this.ui.open(new RestrictionsScreen(this.game, this)));
     this.addRow({ height: 24, widgets: [{ w: rules, dx: -154 }, { w: restr, dx: 4 }] });
     this.changed();
@@ -373,7 +379,8 @@ export class WorldOptionsScreen extends OptionsSubScreen {
   private changed() {
     const w = this.want, i = this.init0;
     if (!w.cmd) { w.def = i.def; w.mode = i.def; }
-    for (const [b, tip] of this.modeButtons) { b.active = w.cmd; b.tooltip = w.cmd ? tip : this.tr('options.worldOptions.game_mode.disabled.operator.tooltip'); }
+    // (updateButton: a hardcore world's game modes stay as they are)
+    for (const [b, tip] of this.modeButtons) { b.active = w.cmd && !this.hardcore; b.tooltip = this.hardcore ? this.tr('options.worldOptions.game_mode.disabled.tooltip') : w.cmd ? tip : this.tr('options.worldOptions.game_mode.disabled.operator.tooltip'); }
     for (const r of this.refreshers) r();
     if (this.apply) this.apply.active = w.diff !== i.diff || w.lock !== i.lock || w.cmd !== i.cmd || w.mode !== i.mode || w.def !== i.def;
   }

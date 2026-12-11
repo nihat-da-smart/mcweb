@@ -124,6 +124,13 @@ export class BlockEntities {
     if (e.lootTable && e.type !== 'brushable') this.unpack(e);
     return e;
   }
+  /** the block entity of the block at a position (made empty when it should have one), its loot table not rolled */
+  ensureRaw(x: number, y: number, z: number): BlockEntity | null {
+    const k = key(x, y, z); let e = this.map.get(k);
+    const kind = this.kindOf(this.game.world.getState(x, y, z)); if (!kind) return null;
+    if (!e || e.type !== kind[0]) { e = { type: kind[0], x, y, z, items: new Array(kind[1]).fill(null) }; this.map.set(k, e); this.added(e); }
+    return e;
+  }
   /** RandomizableContainer.unpackLootTable: the loot table rolls once, the first time anything looks at the items */
   /** a player opens what is looked at (RandomizableContainer.unpackLootTable is told who) */
   byPlayer = false;
