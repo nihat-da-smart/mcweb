@@ -3,7 +3,7 @@
 import type { ItemStack, FireworkExplosion } from '../items';
 import {
   type Tag, type Compound, compound, put, str, int, byte, float, double, list, intArray, isNumeric, intValue, floatValue, doubleValue,
-  getString, getCompound, getList, getInt, getBool, getNum, getDouble, getFloat, readTag, snbt,
+  getString, getCompound, getList, getInt, getBool, getNum, getDouble, getFloat, readTag, snbt, toJson, fromJson,
 } from './tag';
 
 const ns = (id: string) => (id.includes(':') ? id : 'minecraft:' + id);
@@ -73,7 +73,7 @@ export function componentsTag(st: ItemStack): Compound | null {
     if (st.id === 'written_book') {
       const b = compound({ title: compound({ raw: str(st.book.title ?? '') }), author: str(st.book.author ?? '') });
       if (st.book.generation) put(b, 'generation', int(st.book.generation));
-      if (st.book.pages.length) put(b, 'pages', list(st.book.pages.map((pg) => compound({ raw: textTag(pg) }))));
+      if (st.book.pages.length) put(b, 'pages', list(st.book.pages.map((pg, i) => { const r = st.book!.raw?.[i]; return compound({ raw: (r !== undefined ? fromJson(r) : null) ?? textTag(pg) }); })));
       p('written_book_content', b);
     } else if (st.book.pages.length) p('writable_book_content', compound({ pages: list(st.book.pages.map((pg) => compound({ raw: str(pg) }))) }));
     else p('writable_book_content', compound());
@@ -157,7 +157,11 @@ function applyComponent(st: ItemStack, key: string, v: Tag, items?: (id: string)
     case 'pot_decorations': if (v.t === 'compound') { const side = (k: string) => { const x = v.v.get(k); return x ? short((x.t === 'string' ? x.v : getString(x as Compound, 'id')) ?? '') : ''; }; st.pot = [side('back'), side('left'), side('right'), side('front')]; } break;
     case 'map_id': if (isNumeric(v)) st.map = intValue(v); break;
     case 'map_decorations': if (v.t === 'compound') st.mapDecorations = Object.fromEntries([...v.v].flatMap(([k, d]) => (d.t === 'compound' ? [[k, { type: short(getString(d, 'type') ?? ''), x: getDouble(d, 'x', 0), z: getDouble(d, 'z', 0), rotation: getFloat(d, 'rotation', 0) }]] : []))); break;
-    case 'written_book_content': if (v.t === 'compound') { const title = getCompound(v, 'title'); st.book = { title: title ? textOf(title.v.get('raw')) : getString(v, 'title') ?? '', author: getString(v, 'author') ?? '', generation: getInt(v, 'generation', 0), pages: (getList(v, 'pages') ?? []).map((pg) => (pg.t === 'compound' && pg.v.has('raw') ? textOf(pg.v.get('raw')) : textOf(pg))) }; } break;
+    case 'written_book_content': if (v.t === 'compound') {
+      // (Filterable: a page is a component, or one under raw; the components are kept for the reader)
+      const title = getCompound(v, 'title'), pages = (getList(v, 'pages') ?? []).map((pg) => (pg.t === 'compound' && pg.v.has('raw') ? pg.v.get('raw')! : pg));
+      st.book = { title: title ? textOf(title.v.get('raw')) : getString(v, 'title') ?? '', author: getString(v, 'author') ?? '', generation: getInt(v, 'generation', 0), pages: pages.map(textOf), raw: pages.map(toJson) };
+    } break;
     case 'writable_book_content': if (v.t === 'compound') st.book = { pages: (getList(v, 'pages') ?? []).map((pg) => (pg.t === 'compound' ? textOf(pg.v.get('raw')) : textOf(pg))) }; break;
     case 'lodestone_tracker': if (v.t === 'compound') { const tg = getCompound(v, 'target'), pos = tg?.v.get('pos'); st.lodestone = { dim: short(getString(tg, 'dimension') ?? 'overworld'), pos: pos?.t === 'int_array' && pos.v.length === 3 ? [pos.v[0], pos.v[1], pos.v[2]] : null, tracked: getBool(v, 'tracked', true) }; } break;
     case 'bucket_entity_data': if (v.t === 'compound') { const m: Record<string, unknown> = {}; const h = getNum(v, 'Health'); if (h) m.health = floatValue(h); const a = getNum(v, 'Age'); if (a) m.age = intValue(a); if (getBool(v, 'AgeLocked', false)) m.ageLocked = true; const va = getString(v, 'variant'); if (va) m.variant = short(va); st.mob = m; } break;

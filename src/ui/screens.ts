@@ -1,4 +1,5 @@
 // Menu screens laid out like the game's: title, world selection and creation, loading, pause, options, the game mode switcher.
+import { splitStyled } from './hover';
 import { Button, IconButton, Screen, Slider, TextField, LEFT, uiSound } from './ui';
 import type { Gfx } from './gfx';
 import { Game, SaveInfo, randomSeed, levelName, resultFolder } from '../engine/game';
@@ -501,16 +502,23 @@ export class PauseScreen extends MenuScreen {
     if (!this.showMenu) return;
     // a grid of two columns, every cell four units of padding left, right and above, fifty above the first button;
     // the whole a quarter down the free height
-    const x = Math.trunc((this.width - 212) * 0.5), y = Math.trunc((this.height - 166) * 0.25);
+    const extra = this.game.dialogOfTag('pause_screen_additions', 'custom_options');
+    const x = Math.trunc((this.width - 212) * 0.5), y = Math.trunc((this.height - (extra ? 190 : 166)) * 0.25);
     this.add(new Button(x + 4, y + 50, 204, 20, a.tr('menu.returnToGame'), () => this.resume()));
     this.add(new Button(x + 4, y + 74, 98, 20, a.tr('gui.advancements'), () => this.ui.open(new AdvancementsScreen(this.game, this))));
     this.add(new Button(x + 110, y + 74, 98, 20, a.tr('gui.stats'), () => this.ui.open(new StatsScreen(this.game, this))));
     // the row of small buttons: bug reports, feedback, friends, player reporting (none of them has a counterpart here)
     const icons: [string, string | null][] = [['pause_menu/bug', null], ['pause_menu/social_interactions', null], ['friends/friends', null], ['pause_menu/player_reporting', 'menu.playerReporting.no_players']];
     icons.forEach(([sprite, tip], i) => { const b = this.add(new IconButton(x + 60 + i * 24, y + 98, 20, 20, sprite, 15, 15, '', () => {})); b.active = false; if (tip) b.tooltip = a.tr(tip); });
-    this.add(new Button(x + 4, y + 122, 98, 20, a.tr('menu.options'), () => this.ui.open(new OptionsScreen(this.game, this))));
-    this.add(new Button(x + 110, y + 122, 98, 20, a.tr('options.worldOptions.button'), () => this.ui.open(new WorldOptionsScreen(this.game, this))));
-    this.add(new Button(x + 4, y + 146, 204, 20, a.tr('menu.returnToMenu'), () => { void this.game.quitToTitle(); }));
+    // (getCustomAdditions: the dialog the packs add to this screen, or the list of them, a row of its own)
+    let row = y + 122;
+    if (extra) {
+      const b = this.add(new Button(x + 4, row, 204, 20, this.game.dialogTitle(extra), () => this.game.showDialog(extra, this)));
+      b.tooltip = a.tr('menu.custom_options.tooltip'); row += 24;
+    }
+    this.add(new Button(x + 4, row, 98, 20, a.tr('menu.options'), () => this.ui.open(new OptionsScreen(this.game, this))));
+    this.add(new Button(x + 110, row, 98, 20, a.tr('options.worldOptions.button'), () => this.ui.open(new WorldOptionsScreen(this.game, this))));
+    this.add(new Button(x + 4, row + 24, 204, 20, a.tr('menu.returnToMenu'), () => { void this.game.quitToTitle(); }));
   }
   renderBackground(g: Gfx) { if (this.showMenu) super.renderBackground(g); }
   renderContent(g: Gfx) {
@@ -628,7 +636,7 @@ export class YesNoScreen extends Screen {
   narrationTitle() { return [this.q, this.message].filter((t) => t).join('. ').replace(/\u00a7./g, ''); }
   init() {
     const g = this.ui.g;
-    this.lines = this.message ? g.wrap(this.message, this.width - 50).slice(0, 15) : [];
+    this.lines = this.message ? splitStyled(g, this.message, this.width - 50).slice(0, 15) : [];
     // LinearLayout: the title, eight, the message, eight, then the buttons 16 lower, centred in the screen
     const h = 9 + 8 + this.lines.length * 9 + 8 + 16 + 20, top = Math.trunc((this.height - h) / 2), by = top + h - 20, cx = Math.trunc(this.width / 2);
     this.yes = this.add(new Button(cx - 152, by, 150, 20, this.yesLabel, () => this.answer(true)));
@@ -638,8 +646,8 @@ export class YesNoScreen extends Screen {
   tick() { if (--this.delay === 0) { this.yes.active = true; this.no.active = true; } }
   renderContent(g: Gfx) {
     const h = 9 + 8 + this.lines.length * 9 + 8 + 16 + 20, top = Math.trunc((this.height - h) / 2), cx = Math.trunc(this.width / 2);
-    g.centered(this.q, cx, top, 0xffffff);
-    this.lines.forEach((l, i) => g.centered(l, cx, top + 17 + i * 9, 0xffffff));
+    g.centeredFormatted(this.q, cx, top, 0xffffff);
+    this.lines.forEach((l, i) => g.centeredFormatted(l, cx, top + 17 + i * 9, 0xffffff));
   }
   keyDown(e: KeyboardEvent): boolean { if (this.delay <= 0 && e.code === 'Escape') { this.answer(false); return true; } return super.keyDown(e); }
   onEscape() {}

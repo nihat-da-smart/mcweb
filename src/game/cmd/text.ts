@@ -64,10 +64,14 @@ function render(v: unknown, ctx: TextContext, parent: Style = {}, depth = 0): st
   if (v === null || v === undefined) return '';
   if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return codes(parent) + String(v);
   if (Array.isArray(v)) {
-    // a list: the first part's style is what the rest take on
+    // (ComponentSerialization: a list is its first part with the rest after its own siblings, so they take on its style,
+    // its click and its hover)
     if (!v.length) return '';
-    const first = v[0], st = first && typeof first === 'object' && !Array.isArray(first) ? styleOf(first as Record<string, unknown>, parent) : parent;
-    return render(first, ctx, parent, depth + 1) + v.slice(1).map((x) => render(x, ctx, st, depth + 1)).join('');
+    const [first, ...rest] = v;
+    if (!rest.length) return render(first, ctx, parent, depth + 1);
+    const head = first && typeof first === 'object' && !Array.isArray(first) ? (first as Record<string, unknown>) : { text: Array.isArray(first) ? '' : String(first ?? '') };
+    if (Array.isArray(first)) return render({ text: '', extra: [first, ...rest] }, ctx, parent, depth + 1);
+    return render({ ...head, extra: [...(Array.isArray(head.extra) ? head.extra : []), ...rest] }, ctx, parent, depth + 1);
   }
   const o = v as Record<string, unknown>, st = styleOf(o, parent);
   let body = '';

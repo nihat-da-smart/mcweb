@@ -1,6 +1,7 @@
 // Game bootstrap and main loop: assets, world lifecycle, player, input, interaction, rendering.
+import { renderText } from '../game/cmd/text';
 import { worldIcons } from './worldicons';
-import { applyPackData, resetPackData } from '../game/packdata';
+import { applyPackData, resetPackData, applyWorldRegistries } from '../game/packdata';
 import { DataPacks, setDataFormat } from '../game/datapacks';
 import { FunctionLibrary, Schedule, runAsServer } from '../game/cmd/functions';
 import { commandTree, loadedTree } from '../game/cmd/engine';
@@ -340,6 +341,19 @@ export class Game {
     return { byId: (id) => gd.dialogs?.[id.replace(/^minecraft:/, '')], tag: (id) => gd.dialogTags?.[id.replace(/^minecraft:/, '')] ?? [], tr: (k) => a.tr(k) };
   }
   /** ServerPlayer.openDialog and ClientPacketListener.showDialog: the dialog over `previous` (a dialog that does not read is left alone) */
+  /**
+   * PauseScreen.getCustomAdditions and Minecraft.getQuickActionsDialog: the one dialog of a tag, the list of them (the
+   * dialog `list` of the game, which names the tag) when there are more, none when the tag is empty
+   */
+  dialogOfTag(tag: string, list: string): string | null {
+    const ids = (this.survival.gameData as { dialogTags?: Record<string, string[]> }).dialogTags?.[tag] ?? [];
+    return ids.length === 0 ? null : ids.length === 1 ? ids[0] : list;
+  }
+  /** Dialog.common().computeExternalTitle: its external title, else its title */
+  dialogTitle(id: string): string {
+    const d = this.dialogSource().byId(id.includes(':') ? id : 'minecraft:' + id) as { external_title?: unknown; title?: unknown } | undefined;
+    return renderText(d?.external_title ?? d?.title ?? '', { source: null, tr: (k, ...a) => this.uiAssets.tr(k, ...a) });
+  }
   showDialog(d: unknown, previous: Screen | null = this.ui.screen) {
     let dialog: Dialog;
     try { dialog = typeof d === 'object' && d && 'main' in (d as object) ? (d as Dialog) : parseDialog(d, this.dialogSource()); } catch (e) { console.warn('dialog', e); return; }
@@ -370,10 +384,13 @@ export class Game {
   /** MinecraftServer.reloadResources: these packs in use (from the bottom up), then the data read again */
   async reloadPacks(selected: string[]) { this.datapacks.select(selected); await this.reloadData(); }
   /** ReloadableServerResources: the functions read again from the enabled packs (what does not read goes to the console) */
-  async reloadData() {
+  async reloadData(worldOpen = false) {
     await commandTree();
     // the tags, loot tables, predicates, item modifiers, recipes and advancements first: functions may name them
-    await applyPackData(this, this.datapacks.data());
+    const d = this.datapacks.data();
+    // (the world's own registries, the dialogs among them, only as it opens)
+    if (worldOpen) applyWorldRegistries(this, d);
+    await applyPackData(this, d);
     const lib = new FunctionLibrary(); lib.load(this, this.datapacks.functions());
     for (const e of lib.errors) console.warn(e);
     this.functionLib = lib; this.postReload = true;
@@ -909,7 +926,7 @@ export class Game {
       const pending = this.pendingPacks; this.pendingPacks = null;
       try {
         if (pending?.saveId === save.id) await pending.packs.copyTo(store);
-        await this.datapacks.open(store); await this.reloadData();
+        await this.datapacks.open(store); await this.reloadData(true);
       } catch (e) { console.warn('data packs', e); }
     }
     this.mode = play ? 'play' : 'title';
@@ -1968,7 +1985,9 @@ export class Game {
       if (!sv.creative || this.ui.screen || (!load && !save)) this.selectSlot(i); else this.hotbarLoadOrSave(i, load, save);
     }
     while (k.inventory.consumeClick()) this.openInventory();
-    k.quickActions.drain(); k.playerList.drain(); k.friends.drain();
+    // (Minecraft.handleKeybinds: the quick actions dialog of the packs, over what is on screen)
+    while (k.quickActions.consumeClick()) { const q = this.dialogOfTag('quick_actions', 'quick_actions'); if (q) this.showDialog(q, this.ui.screen); }
+    k.playerList.drain(); k.friends.drain();
     while (k.swapOffhand.consumeClick()) if (!sv.spectator) sv.swapOffhand();
     while (k.drop.consumeClick()) if (!sv.spectator) sv.dropHeld(this.controls.controlDown);
     let instant = false;

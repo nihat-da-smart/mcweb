@@ -94,6 +94,52 @@ export async function applyPackData(g: Game, d: PackData) {
   for (const e of errors) console.warn(e);
 }
 
+const shortOf = (v: unknown) => short(String(v ?? ''));
+const tr = (v: unknown) => (v && typeof v === 'object' ? String((v as { translate?: unknown }).translate ?? '') : '');
+/**
+ * the world's registries a pack can add to: the folder, the field of the game's data that holds it, and the form that
+ * field keeps an entry in (as tools/build-data.mjs makes it from the game's own)
+ */
+const REGISTRY_FIELDS: Record<string, [string, (j: any, n: string) => unknown]> = {
+  dialog: ['dialogs', (j) => j],
+  enchantment: ['enchantments', (j) => j],
+  jukebox_song: ['jukeboxSongs', (j) => ({ sound: shortOf(typeof j.sound_event === 'string' ? j.sound_event : j.sound_event?.sound_id), length: j.length_in_seconds ?? 0, comparator: j.comparator_output ?? 0, name: tr(j.description) })],
+  trim_material: ['trimMaterials', (j, n) => ({ palette: shortOf(j.palette_id ?? j.asset_name ?? n), color: j.description?.color ?? null, key: tr(j.description) })],
+  trim_pattern: ['trimPatterns', (j, n) => ({ asset: shortOf(j.asset_id ?? n), decal: !!j.decal, key: tr(j.description) })],
+  painting_variant: ['paintings', (j, n) => ({ asset: shortOf(j.asset_id ?? n), w: j.width ?? 1, h: j.height ?? 1, title: tr(j.title), author: tr(j.author) })],
+  banner_pattern: ['bannerPatterns', (j, n) => ({ asset: shortOf(j.asset_id ?? n), key: j.translation_key ?? '' })],
+  instrument: ['instruments', (j) => ({ sound: shortOf(typeof j.sound_event === 'string' ? j.sound_event : j.sound_event?.sound_id), range: j.range ?? 0, duration: j.use_duration ?? 0, key: tr(j.description) })],
+  villager_trade: ['villagerTrades', (j) => j],
+  trade_set: ['tradeSets', (j) => j],
+  trial_spawner: ['trialSpawners', (j) => j],
+  sulfur_cube_archetype: ['sulfurCubeArchetypes', (j) => j],
+};
+const TAG_FIELDS: Record<string, string> = { dialog: 'dialogTags', enchantment: 'enchantmentTags', painting_variant: 'paintingTags', banner_pattern: 'bannerPatternTags', instrument: 'instrumentTags', villager_trade: 'tradeTags', damage_type: 'damageTags' };
+/** the game's own entries of those registries and their tags (taken the first time a world's packs are laid over them) */
+let baseRegistries: Record<string, Record<string, unknown>> | null = null;
+/**
+ * the registries of the world that packs can add to (RegistryDataLoader: read when the world opens, not again with
+ * /reload), a pack's entry in place of the game's of the same id, and their tags built over the game's own
+ */
+export function applyWorldRegistries(g: Game, d: PackData) {
+  const data = g.survival.gameData as unknown as Record<string, Record<string, unknown> | undefined>;
+  const fields = [...Object.values(REGISTRY_FIELDS).map((f) => f[0]), ...Object.values(TAG_FIELDS)];
+  if (!baseRegistries) { baseRegistries = {}; for (const f of fields) baseRegistries[f] = { ...(data[f] ?? {}) }; }
+  const entries: Record<string, Record<string, unknown>> = {};
+  for (const [folder, [field, form]] of Object.entries(REGISTRY_FIELDS)) {
+    const over = new Map<string, unknown>();
+    for (const [k, j] of d.registries.get(folder) ?? []) { try { over.set(k, form(j, k.includes(':') ? k.slice(k.indexOf(':') + 1) : k)); } catch (e) { d.errors.push(`Couldn't read ${folder} ${k}: ${e}`); } }
+    const next = merged(baseRegistries[field], over); entries[folder] = next;
+    replaceAll((data[field] ??= {}), next);
+  }
+  for (const [folder, field] of Object.entries(TAG_FIELDS)) {
+    const files = d.registryTags.get(folder), own = baseRegistries[field] as Record<string, string[]>;
+    const ownFull = Object.fromEntries(Object.entries(own).map(([k, v]) => [k, v.map((x) => (x.includes(':') ? x : 'minecraft:' + x))]));
+    // (damage types are not kept by the port: any the tags name are taken as there)
+    const exists = (id: string) => (entries[folder] ? short(id) in entries[folder] : true);
+    replaceAll((data[field] ??= {}), files?.size ? buildTags(folder as TagRegistry, ownFull, files, exists, (k) => k, short, d.errors) : own);
+  }
+}
 /** the game's own data again, without any pack's (a world is left for another: its packs go with it) */
 export function resetPackData(g: Game) {
   if (!base) return;
@@ -109,4 +155,6 @@ export function resetPackData(g: Game) {
   const same = Object.keys(base.recipes).length === Object.keys(data.recipes).length && Object.keys(base.recipes).every((k) => base!.recipes[k] === data.recipes[k]);
   if (!same) { replaceAll(data.recipes, base.recipes); sv.recipesChanged(); }
   if (advLaid) { g.advancements.resetTree(); advLaid = false; }
+  const gd = g.survival.gameData as unknown as Record<string, Record<string, unknown> | undefined>;
+  if (baseRegistries) for (const [f, own] of Object.entries(baseRegistries)) if (gd[f]) replaceAll(gd[f]!, own);
 }

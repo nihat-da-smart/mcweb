@@ -2,8 +2,10 @@
 // (its title, before it is signed into a written book), BookViewScreen (a written book read) and LecternScreen (a book on a
 // lectern, its pages turned for everyone, with the button that takes it).
 import { Screen, Button, TextField, LEFT, editModifier, wordModifier, type Widget } from './ui';
-import type { Gfx } from './gfx';
+import { FORMAT_COLORS, type Gfx } from './gfx';
 import type { UiAssets } from './assets';
+import { clickAtX, isClickMark, type ClickAction } from './click';
+import { hoverAtX, splitStyled } from './hover';
 
 /** StringUtil.isAllowedChatCharacter */
 const allowed = (c: number) => c !== 167 && c >= 32 && c !== 127;
@@ -212,6 +214,12 @@ export interface BookHost {
   /** the item.book.page_turn sound, for the interface */
   pageTurn(): void;
   playerName: string;
+  /** a page's text component as formatted text (with the marks of its click and hover events) */
+  render(c: unknown): string;
+  /** Screen.defaultHandleGameClickEvent */
+  click(ev: ClickAction, screen: Screen | null): void;
+  /** Screen.clickCommandAction (the book closes) */
+  runCommand(cmd: string): void;
 }
 
 const BOOK = 'book';
@@ -303,12 +311,16 @@ export class BookSignScreen extends Screen {
   }
 }
 
-/** BookViewScreen: a book read page by page (up to fourteen lines of each), with Done under it */
+/**
+ * BookViewScreen: a book read page by page (up to fourteen lines of each), with Done under it. A written book's pages are
+ * text components: their styles show, their hover text shows by the pointer, and a click on a part with a click event
+ * turns to its page, runs its command (closing the book), or does what a click does elsewhere
+ */
 export class BookViewScreen extends Screen {
   inGameUi = true;
   protected page = 0; protected pages: string[];
   private back!: PageButton; private fwd!: PageButton; private cached = -1; private lines: string[] = [];
-  constructor(protected host: BookHost, pages: string[], private turnSound = true) { super(); this.pages = pages; }
+  constructor(protected host: BookHost, pages: string[], private turnSound = true, protected raw?: unknown[]) { super(); this.pages = pages; }
   protected get left() { return Math.trunc((this.width - 192) / 2); }
   protected menuTop() { return 2 + 192 + 2; }
   init() { this.createMenuControls(); this.createPageButtons(); }
@@ -320,7 +332,7 @@ export class BookViewScreen extends Screen {
     this.updateButtons();
   }
   /** setBookAccess: the pages change (the lectern's book was swapped) */
-  setPages(p: string[]) { this.pages = p; this.page = Math.min(Math.max(this.page, 0), p.length); this.updateButtons(); this.cached = -1; }
+  setPages(p: string[], raw?: unknown[]) { this.pages = p; this.raw = raw; this.page = Math.min(Math.max(this.page, 0), p.length); this.updateButtons(); this.cached = -1; }
   setPage(p: number): boolean {
     const c = Math.min(Math.max(p, 0), this.pages.length - 1);
     if (c !== this.page) { this.page = c; this.updateButtons(); this.cached = -1; return true; }
@@ -336,19 +348,77 @@ export class BookViewScreen extends Screen {
     return false;
   }
   renderBackground(g: Gfx) { super.renderBackground(g); drawBook(g, this.host.a, this.width); }
-  renderOver(g: Gfx) {
-    const a = this.host.a, left = this.left, top = 2;
-    if (this.cached !== this.page) { const t = this.pages[this.page] ?? ''; this.lines = pageLines(t, 114, (c) => a.textWidth(c)); this.cached = this.page; }
-    g.right(a.tr('book.pageIndicator', this.page + 1, Math.max(this.pages.length, 1)), left + 148, top + 16, 0, false);
-    const n = Math.min(Math.trunc(128 / 9), this.lines.length);
-    for (let i = 0; i < n; i++) g.text(this.lines[i], left + 36, top + 30 + i * 9, 0, false);
+  /** the lines of the page in view (Font.split at 114 units; a component's styles and events carried from line to line) */
+  private pageText(g: Gfx): string[] {
+    if (this.cached !== this.page) {
+      const raw = this.raw?.[this.page];
+      this.lines = raw !== undefined ? splitMarked(g, this.host.render(raw), 114) : pageLines(this.pages[this.page] ?? '', 114, (c) => this.host.a.textWidth(c));
+      this.cached = this.page;
+    }
+    return this.lines;
   }
+  renderOver(g: Gfx, mx: number, my: number) {
+    const a = this.host.a, left = this.left, top = 2, lines = this.pageText(g);
+    g.right(a.tr('book.pageIndicator', this.page + 1, Math.max(this.pages.length, 1)), left + 148, top + 16, 0, false);
+    const n = Math.min(Math.trunc(128 / 9), lines.length);
+    for (let i = 0; i < n; i++) { if (this.raw) g.formatted(lines[i], left + 36, top + 30 + i * 9, 0, false); else g.text(lines[i], left + 36, top + 30 + i * 9, 0, false); }
+    // (HoveredTextEffects.TOOLTIP_AND_CURSOR: the hover text, and the hand over what can be clicked)
+    const at = this.lineAt(mx, my);
+    if (at) {
+      if (clickAtX(g, at[0], at[1])) g.requestCursor('pointer');
+      // (GuiGraphics.renderComponentHoverEffect: the text split at half the screen, 200 at the least)
+      const tip = hoverAtX(g, at[0], at[1]); if (tip) g.tooltip(splitStyled(g, tip, Math.max(Math.trunc(this.width / 2), 200)), mx, my, null, false);
+    }
+  }
+  /** the line under the pointer and how far into it */
+  private lineAt(mx: number, my: number): [string, number] | null {
+    if (!this.raw) return null;
+    const i = Math.floor((my - (2 + 30)) / 9), lines = this.lines;
+    if (my < 2 + 30 || i < 0 || i >= Math.min(Math.trunc(128 / 9), lines.length)) return null;
+    return [lines[i], mx - (this.left + 36)];
+  }
+  /** BookViewScreen.forcePage: a page of the book (held within it) */
+  protected forcePage(p: number): boolean { return this.setPage(p); }
+  /** the screen of the lectern first lets the lectern go */
+  protected closeContainerOnServer() {}
+  mouseDown(mx: number, my: number, button: number, dbl = false): boolean {
+    if (button === LEFT) {
+      const at = this.lineAt(mx, my), ev = at ? clickAtX(this.ui.g, at[0], at[1]) : null;
+      if (ev) {
+        // BookViewScreen.handleClickEvent
+        if (ev.action === 'change_page') { this.forcePage((ev.page ?? 1) - 1); return true; }
+        if (ev.action === 'run_command') { this.closeContainerOnServer(); this.host.runCommand(ev.command ?? ''); return true; }
+        this.host.click(ev, this); return true;
+      }
+    }
+    return super.mouseDown(mx, my, button, dbl);
+  }
+}
+/** Font.split of formatted text: the colour, styles and the open click and hover marks of a line go on in the next */
+function splitMarked(g: Gfx, text: string, width: number): string[] {
+  const out: string[] = []; let carry = '';
+  for (const part of text.split('\n')) for (const line of g.wrap(part, width)) {
+    const full = carry + line; out.push(full);
+    // (the formatting in force at the end of the line, and a click or hover part still open)
+    let style = '', click = '', hover = '';
+    for (let i = 0; i < full.length; i++) {
+      if (full[i] !== '\u00a7' || i + 1 >= full.length) continue;
+      const raw = full.charCodeAt(i + 1), c = full[i + 1].toLowerCase();
+      if (isClickMark(raw)) { click = raw === 0xf000 ? '' : full.slice(i, i + 2); i++; continue; }
+      if (raw >= 0xe000 && raw < 0xf000) { hover = raw === 0xe000 ? '' : full.slice(i, i + 2); i++; continue; }
+      if (c === '#') { style = full.slice(i, i + 8); i += 7; continue; }
+      if (FORMAT_COLORS[c] !== undefined) style = full.slice(i, i + 2); else if (c === 'r') style = ''; else if ('lonmk'.includes(c)) style += full.slice(i, i + 2);
+      i++;
+    }
+    carry = style + hover + click;
+  }
+  return out;
 }
 
 /** what a lectern's screen asks of its lectern (LecternMenu) */
 export interface LecternHost {
   /** the book's pages, and the page it is open at (null: no book any more) */
-  book(): { pages: string[]; page: number } | null;
+  book(): { pages: string[]; page: number; raw?: unknown[] } | null;
   /** LecternMenu.clickMenuButton: 1 back, 2 forward, 3 take the book, 100 and up a page */
   button(id: number): void;
   /** Player.mayBuild: who may take the book */
@@ -360,7 +430,11 @@ export interface LecternHost {
 export class LecternScreen extends BookViewScreen {
   /** LecternScreen.isPauseScreen: the world goes on while the lectern's book is read */
   pauses = false;
-  constructor(host: BookHost, private lec: LecternHost) { super(host, lec.book()?.pages ?? [], false); this.page = lec.book()?.page ?? 0; }
+  constructor(host: BookHost, private lec: LecternHost) { super(host, lec.book()?.pages ?? [], false, lec.book()?.raw); this.page = lec.book()?.page ?? 0; }
+  /** LecternScreen.forcePage: the lectern turns to the page */
+  protected forcePage(p: number): boolean { this.lec.button(100 + p); this.tick(); return true; }
+  /** LecternScreen.closeContainerOnServer */
+  protected closeContainerOnServer() { this.lec.closed(); }
   protected createMenuControls() {
     if (!this.lec.mayBuild()) { super.createMenuControls(); return; }
     const y = this.menuTop(), mid = Math.trunc(this.width / 2);
@@ -373,7 +447,7 @@ export class LecternScreen extends BookViewScreen {
   tick() {
     const b = this.lec.book();
     if (!b) return;
-    if (b.pages !== this.pages) this.setPages(b.pages);
+    if (b.pages !== this.pages) this.setPages(b.pages, b.raw);
     this.setPage(b.page);
   }
   onClose() { this.lec.closed(); }

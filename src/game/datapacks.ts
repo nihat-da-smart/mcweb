@@ -21,7 +21,19 @@ export type TagRegistry = 'item' | 'block' | 'entity_type';
 export interface PackData {
   loot: Map<string, unknown>; predicates: Map<string, unknown>; itemModifiers: Map<string, unknown>; recipes: Map<string, unknown>; advancements: Map<string, unknown>;
   tags: Record<TagRegistry, Map<string, TagFile[]>>; errors: string[];
+  /**
+   * the registries of the world (RegistryDataLoader: read when the world opens, not with /reload) by folder, and the tags
+   * of those registries: dialogs, enchantments, jukebox songs, trims, paintings, banner patterns, instruments, villager
+   * trades and trade sets, trial spawners, sulfur cube archetypes
+   */
+  registries: Map<string, Map<string, unknown>>; registryTags: Map<string, Map<string, TagFile[]>>;
 }
+/** the folders of the world's registries a pack can add to, and those of their tags */
+export const WORLD_REGISTRIES = ['dialog', 'enchantment', 'jukebox_song', 'trim_material', 'trim_pattern', 'painting_variant', 'banner_pattern', 'instrument', 'villager_trade', 'trade_set', 'trial_spawner', 'sulfur_cube_archetype'];
+export const WORLD_TAGS = ['dialog', 'enchantment', 'painting_variant', 'banner_pattern', 'instrument', 'villager_trade', 'damage_type'];
+const WORLD_PATTERN = [...WORLD_REGISTRIES, ...WORLD_TAGS.map((t) => 'tags\\/' + t)].join('|');
+/** the data files of a pack this port reads besides functions */
+const DATA_FILE = new RegExp('^data\\/([^/]+)\\/(loot_table|predicate|item_modifier|recipe|advancement|tags\\/item|tags\\/block|tags\\/entity_type|' + WORLD_PATTERN + ')\\/(.+)\\.json$');
 /** a tag file's entries: an id or a tag, required unless it says not */
 function readTagFile(text: string): TagFile {
   const j = JSON.parse(text.replace(/^\uFEFF/, '')) as { replace?: boolean; values?: unknown[] };
@@ -236,16 +248,20 @@ export class DataPacks {
   }
   /** the rest of what the enabled packs hold, a later pack's file over an earlier one's (a tag's layers one over another) */
   data(): PackData {
-    const out: PackData = { loot: new Map(), predicates: new Map(), itemModifiers: new Map(), recipes: new Map(), advancements: new Map(), tags: { item: new Map(), block: new Map(), entity_type: new Map() }, errors: [] };
+    const out: PackData = { loot: new Map(), predicates: new Map(), itemModifiers: new Map(), recipes: new Map(), advancements: new Map(), tags: { item: new Map(), block: new Map(), entity_type: new Map() }, errors: [], registries: new Map(), registryTags: new Map() };
     const kinds: Record<string, Map<string, unknown>> = { loot_table: out.loot, predicate: out.predicates, item_modifier: out.itemModifiers, recipe: out.recipes, advancement: out.advancements };
+    for (const r of WORLD_REGISTRIES) out.registries.set(r, (kinds[r] = new Map()));
+    for (const r of WORLD_TAGS) out.registryTags.set(r, new Map());
     for (const id of this.enabled) {
       const p = this.pack(id); if (!p) continue;
       for (const [path, bytes] of p.files) {
-        const m = /^data\/([^/]+)\/(loot_table|predicate|item_modifier|recipe|advancement|tags\/item|tags\/block|tags\/entity_type)\/(.+)\.json$/.exec(path);
+        const m = DATA_FILE.exec(path);
         if (!m) continue;
         const key = shortKey(m[1], m[3]);
         try {
-          if (m[2].startsWith('tags/')) { const reg = m[2].slice(5) as TagRegistry, map = out.tags[reg]; map.set(key, [...(map.get(key) ?? []), readTagFile(strFromU8(bytes))]); }
+          const wt = m[2].startsWith('tags/') ? out.registryTags.get(m[2].slice(5)) : undefined;
+          if (wt) wt.set(key, [...(wt.get(key) ?? []), readTagFile(strFromU8(bytes))]);
+          else if (m[2].startsWith('tags/')) { const reg = m[2].slice(5) as TagRegistry, map = out.tags[reg]; map.set(key, [...(map.get(key) ?? []), readTagFile(strFromU8(bytes))]); }
           else kinds[m[2]].set(key, JSON.parse(strFromU8(bytes).replace(/^﻿/, '')));
         } catch (e) { out.errors.push(`Couldn't parse data file ${m[1]}:${m[3]} from ${m[2]}: ${e instanceof Error ? e.message : e}`); }
       }

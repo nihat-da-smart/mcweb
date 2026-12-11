@@ -2,13 +2,19 @@
 // (ServerGamePacketListenerImpl.signBook), which is read (WrittenBookItem: BookViewScreen) and copied (BookCloningRecipe). A
 // lectern holds either open (LecternBlock, LecternBlockEntity, LecternMenu): its pages turn for whoever reads, each turn a
 // redstone pulse of two ticks (strong into the block below), and a comparator reads how far into the book it is open.
+import { renderText } from './cmd/text';
+import { plain, fromJson, str } from './cmd/tag';
+import { playerSource } from './cmd/engine';
 import type { Game, Hit } from '../engine/game';
 import type { ItemStack } from './items';
 import type { BlockEntity } from './blockentity';
 import { BookEditScreen, BookViewScreen, LecternScreen, type BookHost } from '../ui/book';
 
-/** WritableBookContent and WrittenBookContent: the pages, and of a written book its title, author and generation */
-export interface BookData { pages: string[]; title?: string; author?: string; generation?: number }
+/**
+ * WritableBookContent and WrittenBookContent: the pages, and of a written book its title, author and generation; a written
+ * book's pages may be text components (`raw`, as JSON: styles, click and hover events), the plain text beside them
+ */
+export interface BookData { pages: string[]; title?: string; author?: string; generation?: number; raw?: unknown[] }
 
 /** the pages of a stack as a lectern or a screen shows them (WrittenBookContent first, then WritableBookContent) */
 export function bookPages(st: ItemStack | null): string[] | null {
@@ -23,7 +29,13 @@ export class Books {
   /** what the book screens use of the game */
   get host(): BookHost {
     const g = this.game;
-    return { a: g.uiAssets, playerName: g.playerName, pageTurn: () => g.sounds.play('item.book.page_turn', 0.25, 1) };
+    return {
+      a: g.uiAssets, playerName: g.playerName, pageTurn: () => g.sounds.play('item.book.page_turn', 0.25, 1),
+      // (WrittenBookContent.resolveForItem: the components read for the player who opens the book)
+      render: (c) => renderText(plain(fromJson(c) ?? str('')), { source: playerSource(g), tr: (k, ...a) => g.uiAssets.tr(k, ...a) }),
+      click: (ev, screen) => g.handleClick(ev, screen),
+      runCommand: (cmd) => g.runClickCommand(cmd, null),
+    };
   }
   /** Player.openItemGui for the book in a hand: the editor for a book and quill, the reader for a written book */
   open(st: ItemStack, hand: number): number {
@@ -32,7 +44,7 @@ export class Books {
       g.ui.open(new BookEditScreen(this.host, (st.book?.pages ?? []).slice(), (pages, title) => this.edited(slot, pages, title)));
       return 1;
     }
-    if (st.id === 'written_book' && st.book) { g.ui.open(new BookViewScreen(this.host, st.book.pages.slice())); return 1; }
+    if (st.id === 'written_book' && st.book) { g.ui.open(new BookViewScreen(this.host, st.book.pages.slice(), true, st.book.raw)); return 1; }
     return 0;
   }
   /** ServerGamePacketListenerImpl.updateBookContents and signBook: the book in the slot takes the pages, or is signed */
@@ -118,7 +130,7 @@ export class Books {
     let cache: { st: ItemStack | null; pages: string[] } = { st: null, pages: [] };
     const pagesOf = () => { const st = be.item ?? null; if (cache.st !== st) cache = { st, pages: (bookPages(st) ?? []).slice() }; return cache.pages; };
     return new LecternScreen(this.host, {
-      book: () => (bookPages(be.item ?? null) ? { pages: pagesOf(), page: be.page ?? 0 } : null),
+      book: () => (bookPages(be.item ?? null) ? { pages: pagesOf(), page: be.page ?? 0, raw: be.item?.id === 'written_book' ? be.item.book?.raw : undefined } : null),
       mayBuild: () => sv.mayBuild,
       button: (id) => {
         if (id >= 100) { this.setPage(be, id - 100); return; }

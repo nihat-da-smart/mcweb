@@ -850,14 +850,22 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   items in a column that scrolls, and inputs: text boxes (one line or many), check boxes, cycling options and sliders. A
   button runs a command (with the values of the inputs put into its template), opens a link, a dialog or the chat, or copies
   to the clipboard; then the dialog closes, stays or waits. Commands a click wants to run ask first when they need more
-  than the least rights or would speak in the player's name, as in the game
+  than the least rights or would speak in the player's name, as in the game. A data pack's dialogs in the tag
+  `pause_screen_additions` get a button on the game menu (the dialog's own, or Custom Options with the list of them), and
+  those in `quick_actions` open with the Quick Actions key (G)
+- written books show their pages as the text components they are: colours and styles, hover text by the pointer, and
+  clicks that turn to a page, run a command (the book closes; a command that needs more rights or speaks in the
+  player's name asks first), open a link, copy or show a dialog. A lectern's book turns its page for everyone
 - data packs: a world's packs are chosen on the Data Packs screen (Create World, More; or Edit on the world list, where
   it takes the place of Open World Folder, as there is no folder here). Drop pack zips or pack folders on the window, or
   pick zips with Open Pack Folder, then move them across and up and down with the arrows on their pictures, as in the
   game (a pack made for another version is red, and asks first). From a pack: its loot tables, predicates, item
   modifiers, recipes and advancements (a pack's in place of the game's of the same id; an advancement's function reward
   runs as the player), its tags of items, blocks, entity types and functions (laid over the game's own, so what refers to
-  a tag sees the change; a tag that names what is not there is left out), and its functions: functions (lines read once,
+  a tag sees the change; a tag that names what is not there is left out), the registries of the world, read when it opens
+  as the game reads them (dialogs, enchantments with their effects, jukebox songs, armour trims, paintings, banner
+  patterns, goat horn instruments, villager trades and trade sets, trial spawners, sulfur cube archetypes, and their tags
+  and those of damage types), and its functions: functions (lines read once,
   `#` comments, lines joined by a backslash, macros with `$` and `$(name)` filled in from
   `/function ... {...}` or `with` a block, entity or storage), `/function` (with "Function x returned n"), `/return`
   (`value`, `fail`, `run`), `execute if|unless function`, `/schedule`, `/reload` and `/datapack` (`list`, `enable` with
@@ -1097,9 +1105,8 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 
 ## Not there yet
 
-- the rest of what a data pack can change: world generation, dimensions, enchantments, damage types, trims, banner
-  patterns, painting and mob variants, jukebox songs, dialogs; block tags reach the world generator only as the game
-  ships them
+- the rest of what a data pack can change: world generation, dimensions, damage types, mob variants and chat types;
+  block tags reach the world generator only as the game ships them
 - the experimental minecart movement, and the experiments of the Create World screen
 - the resource pack screen and resource packs (the high contrast and programmer art ones among them)
 - multiplayer
