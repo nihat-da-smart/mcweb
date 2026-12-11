@@ -839,11 +839,16 @@ export class Survival {
       // LivingEntity.baseTick: suffocation, drowning
       const ex = Math.floor(p.x), ey = Math.floor(p.y + p.eyeHeight), ez = Math.floor(p.z), eyeState = g.world.getState(ex, ey, ez);
       if ((info.flags[eyeState] & F.SUFFOCATING) !== 0 && this.inWall()) this.hurt('in_wall', 1);
-      if (p.eyeInWater && g.blocks.name(eyeState) !== 'bubble_column' && !this.effects.has('water_breathing')) {
-        // LivingEntity.decreaseAirSupply: the oxygen bonus (respiration) saves breath now and then
-        const ob = this.attribute('oxygen_bonus', 0);
-        if (!(ob > 0 && Math.random() >= 1 / (ob + 1))) this.air -= 1;
-        if (this.air <= -20) { this.air = 0; this.hurt('drown', 2); }
+      // (MobEffectUtil.hasWaterBreathing: water breathing, conduit power or a nautilus's breath; shouldEffectsRefillAirsupply:
+      // under water the breath alone keeps the air as it is)
+      const fx = this.effects, breathes = fx.has('water_breathing') || fx.has('conduit_power') || fx.has('breath_of_the_nautilus');
+      if (p.eyeInWater && g.blocks.name(eyeState) !== 'bubble_column') {
+        if (!breathes) {
+          // LivingEntity.decreaseAirSupply: the oxygen bonus (respiration) saves breath now and then
+          const ob = this.attribute('oxygen_bonus', 0);
+          if (!(ob > 0 && Math.random() >= 1 / (ob + 1))) this.air -= 1;
+          if (this.air <= -20) { this.air = 0; this.hurt('drown', 2); }
+        } else if (this.air < 300 && (!fx.has('breath_of_the_nautilus') || fx.has('water_breathing') || fx.has('conduit_power'))) this.air = Math.min(this.air + 4, 300);
       } else if (this.air < 300) this.air = Math.min(this.air + 4, 300);
       // Entity.baseTick: lava and fire
       if (p.inLava) { this.fireTicks = Math.max(this.fireTicks, 300); if (this.hurt('lava', 4)) g.sounds.play('entity.generic.burn', 0.4, 2.0 + Math.random() * 0.4, [p.x, p.y, p.z]); }

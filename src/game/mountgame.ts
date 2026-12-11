@@ -5,6 +5,8 @@ import type { Game } from '../engine/game';
 import { Horse } from './mobs/equine';
 import { SteerableMob } from './mobs/steerable';
 import { HappyGhast } from './mobs/happyghast';
+import type { Mob } from './mobs/entity';
+import { AbstractNautilus } from './mobs/nautilus';
 import { HorseInventoryMenu, type StackList } from './menu';
 import { HorseInventoryScreen } from '../ui/containers';
 import { collectBoxes, intersectsAny } from './mobs/physics';
@@ -14,22 +16,22 @@ const f = Math.fround, DEG = f(Math.PI / 180), scratch: number[] = [];
 /** Player.getDismountPoses, with the heights of their boxes */
 const POSES: ['stand' | 'crouch' | 'swim', number][] = [['stand', 1.8], ['crouch', 1.5], ['swim', 0.6]];
 /** the mobs a player rides */
-export type Steed = Horse | SteerableMob | HappyGhast;
+export type Steed = Horse | SteerableMob | HappyGhast | AbstractNautilus;
 
 export class Mounts {
   /** LocalPlayer.jumpRidingTicks and jumpRidingScale: holding the jump key charges the jump bar */
   jumpTicks = 0; jumpScale = 0;
   /** the mount whose inventory the open menu shows */
-  private menuHorse: Horse | null = null;
+  private menuHorse: Mob | null = null;
   constructor(private g: Game) {}
   /** the mob the player rides */
   get horse(): Horse | null { const v = this.g.player.vehicle; return v instanceof Horse ? v : null; }
-  /** the horse, pig, strider or happy ghast the player rides */
-  get steed(): Steed | null { const v = this.g.player.vehicle; return v instanceof Horse || v instanceof SteerableMob || v instanceof HappyGhast ? v : null; }
-  /** RidingEntitySoundInstance: the flight of the happy ghast the player rides */
-  private flight: ReturnType<Game['sounds']['loop']> = null;
-  /** LocalPlayer.jumpableVehicle: a mount the player steers, that can jump */
-  jumpable(): Horse | null { const h = this.horse; return h && h.controlled && h.canJump() ? h : null; }
+  /** the horse, pig, strider, happy ghast or nautilus the player rides */
+  get steed(): Steed | null { const v = this.g.player.vehicle; return v instanceof Horse || v instanceof SteerableMob || v instanceof HappyGhast || v instanceof AbstractNautilus ? v : null; }
+  /** RidingEntitySoundInstance: the flight of the happy ghast the player rides, the swim of a nautilus */
+  private flight: ReturnType<Game['sounds']['loop']> = null; private flightOf: string | null = null;
+  /** LocalPlayer.jumpableVehicle: a mount the player steers, that can jump (a nautilus dashes) */
+  jumpable(): Horse | AbstractNautilus | null { const h = this.steed; return (h instanceof Horse || h instanceof AbstractNautilus) && h.controlled && h.canJump() ? h : null; }
 
   /** Entity.startRiding with AbstractHorse.doPlayerRide: the player turns the way the horse looks */
   mount(h: Horse): boolean {
@@ -48,8 +50,8 @@ export class Mounts {
     g.overlayMessage(msg === 'mount.onboard' ? `Press ${key} to Dismount` : msg);
     return true;
   }
-  /** Entity.startRiding for a saddled pig or strider, or a harnessed happy ghast (Pig, Strider and HappyGhast.mobInteract) */
-  ride(m: SteerableMob | HappyGhast): boolean {
+  /** Entity.startRiding for a saddled pig or strider, a harnessed happy ghast or a tame nautilus (their mobInteract) */
+  ride(m: SteerableMob | HappyGhast | AbstractNautilus): boolean {
     const g = this.g, p = g.player;
     if (m.ridden || !m.alive || (p.vehicle && !this.steed)) return false;
     if (this.steed) this.dismount();
@@ -73,7 +75,7 @@ export class Mounts {
     g.vibes.post('entity_dismount', h.x, h.y, h.z, g.mobs.player);
     // a mount that is gone leaves the rider where it is; otherwise beside it (AbstractHorse.getDismountLocationForPassenger),
     // or on top of a happy ghast
-    const to = h.removed ? [p.x, Math.max(p.y, h.y), p.z] as const : h instanceof HappyGhast ? h.dismountAt() : this.dismountSpot(h);
+    const to = h.removed ? [p.x, Math.max(p.y, h.y), p.z] as const : h instanceof HappyGhast ? h.dismountAt() : h instanceof AbstractNautilus ? [h.x, h.box()[4], h.z] as const : this.dismountSpot(h);
     p.x = to[0]; p.y = to[1]; p.z = to[2]; p.ox = p.x; p.oy = p.y; p.oz = p.z; p.vx = 0; p.vy = 0; p.vz = 0; p.fallDistance = 0;
     if (to[3]) p.pose = to[3];
   }
@@ -128,13 +130,17 @@ export class Mounts {
     const dx = Math.max(b[0] - ex, 0, ex - b[3]), dy = Math.max(b[1] - ey, 0, ey - b[4]), dz = Math.max(b[2] - ez, 0, ez - b[5]), range = (g.survival.creative ? 5 : 3) + 4;
     if (!h.alive || dx * dx + dy * dy + dz * dz >= range * range) { this.menuHorse = null; g.ui.close(); }
   }
-  /** RidingEntitySoundInstance (LocalPlayer.startRiding): heard everywhere, louder the faster the ghast goes, none under water */
+  /**
+   * RidingEntitySoundInstance (LocalPlayer.startRiding): heard everywhere, louder the faster the mount goes; a happy ghast's
+   * only out of the water, a nautilus's only under it
+   */
   private flightSound() {
-    const g = this.g, v = g.player.vehicle;
-    if (!(v instanceof HappyGhast) || v.removed) { if (this.flight) { this.flight.stop(); this.flight = null; } return; }
-    this.flight ??= g.sounds.loop('entity.happy_ghast.riding');
-    const sp = Math.fround(Math.hypot(v.vx, v.vy, v.vz));
-    this.flight?.set(v.data.silent || v.eyeInWater || sp < 0.01 ? 0 : 5 * Math.min(sp, 1), 1);
+    const g = this.g, v = g.player.vehicle, ev = v instanceof HappyGhast ? 'entity.happy_ghast.riding' : v instanceof AbstractNautilus ? 'entity.nautilus.riding' : null;
+    if (this.flight && (ev !== this.flightOf || !v || (v as { removed: boolean }).removed)) { this.flight.stop(); this.flight = null; this.flightOf = null; }
+    if (!ev || !(v instanceof HappyGhast || v instanceof AbstractNautilus) || v.removed) return;
+    if (!this.flight) { this.flight = g.sounds.loop(ev); this.flightOf = ev; }
+    const sp = Math.fround(Math.hypot(v.vx, v.vy, v.vz)), under = v.eyeInWater === v instanceof AbstractNautilus;
+    this.flight?.set(v.data.silent || !under || sp < 0.01 ? 0 : 5 * Math.min(sp, 1), 1);
   }
   /**
    * LocalPlayer.aiStep for a passenger: the movement keys as the mount reads them (KeyboardInput and modifyInput: a unit
@@ -157,6 +163,25 @@ export class Mounts {
     if (wasJumping && !jump) { this.jumpTicks = -10; h.onPlayerJump(Math.floor(f(this.jumpScale * 100))); }
     else if (!wasJumping && jump) { this.jumpTicks = 0; this.jumpScale = 0; }
     else if (wasJumping) { this.jumpTicks++; this.jumpScale = this.jumpTicks < 10 ? f(this.jumpTicks * f(0.1)) : f(f(0.8) + f(f(2 / (this.jumpTicks - 9)) * f(0.1))); }
+  }
+  /** AbstractNautilus.openCustomInventoryScreen: a tame one's saddle and armour, to its own rider when it has one */
+  openNautilus(n: AbstractNautilus) {
+    const g = this.g, sv = g.survival;
+    if (!n.tame || (n.isVehicle && g.player.vehicle !== n)) return;
+    sv.stopDestroy(); this.menuHorse = n;
+    let last = [n.equip[0]?.id, n.equip[1]?.id];
+    const equip: StackList = {
+      items: n.equip, changed: () => {
+        for (let i = 0; i < 2; i++) { const st = n.equip[i]; if (st && st.id !== last[i]) n.playSound(n.equipSound(i as 0 | 1, st.id), 1, 1); }
+        last = [n.equip[0]?.id, n.equip[1]?.id];
+      },
+    };
+    const menu = new HorseInventoryMenu(sv.host, {
+      equip, chest: null, columns: 0, armorIcon: 'container/slot/nautilus_armor_inventory',
+      saddleOk: (id) => n.canWear() && n.canEquip(id, 'saddle'), armorOk: (id) => n.canWear() && n.canEquip(id, 'body'),
+      saddleActive: () => n.canWear(), armorActive: () => n.canWear(),
+    });
+    g.ui.open(new HorseInventoryScreen(g, menu, g.uiAssets.tr('entity.minecraft.' + n.def.type), n, 'nautilus'));
   }
   /** AbstractHorse.openCustomInventoryScreen: only a tamed mount, and only to its own rider when it has one */
   openInventory(h: Horse) {

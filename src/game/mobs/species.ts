@@ -40,6 +40,7 @@ import { netherMobs, NetherHooks } from './nether';
 import { piglinMobs, type PiglinHooks } from './piglin';
 import { Pig, steerableMobs } from './steerable';
 import { happyGhast } from './happyghast';
+import { nautiluses } from './nautilus';
 import { illagers } from './illager';
 import { guardians } from './guardian';
 import { bee } from './bee';
@@ -121,6 +122,7 @@ export function species(h: SpeciesHooks): Record<string, MobDef> {
   Object.assign(all, illagers());
   Object.assign(all, guardians());
   all.happy_ghast = happyGhast();
+  Object.assign(all, nautiluses(h.biomeHas));
   all.bee = bee();
   all.turtle = turtle();
   // TraderLlama: a llama that follows its trader and leaves with it

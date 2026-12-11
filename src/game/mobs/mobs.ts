@@ -42,6 +42,7 @@ import { Shulker } from './shulker';
 import { END } from '../portal';
 import { SteerableMob } from './steerable';
 import { HappyGhast } from './happyghast';
+import { AbstractNautilus } from './nautilus';
 
 const MIN_Y = -64;
 /** the Zombie kinds (Zombie and its subclasses): one in twenty a baby, and spawn eggs make babies of them */
@@ -201,6 +202,7 @@ export class Mobs {
       sitOnShoulder: (m) => self.sitOnShoulder(m),
       giveEffect: (t, e) => { if (t.isPlayer) { if (!sv().invulnerable) sv().effects.add(e); } else (t as Mob).effects.add(e); },
       inRain: (x, y, z, top) => g.weather.inRain(x, y, z, top),
+      playerHasEffect: (id) => sv().effects.has(id),
       // Entity.isInClouds (clouds of some colour, the box within their four blocks of height) or Level.precipitationAt
       fastHealing: (x, y, z, top) => {
         const b = g.world.biomeQuart(Math.floor(x) >> 2, Math.floor(y) >> 2, Math.floor(z) >> 2), col = g.env.point('visual/cloud_color', b) as number[], ch = g.env.point('visual/cloud_height', b) as number;
@@ -1712,6 +1714,8 @@ export class Mobs {
   private interactQuiet = false;
   private interactWith(m: Mob): boolean {
     const g = this.game, sv = g.survival, held = sv.inv.held;
+    // AbstractNautilus.interact: whatever is done to it, it stays
+    if (m instanceof AbstractNautilus) m.data.persistent = true;
     // Mob.checkAndHandleImportantInteractions and NameTagItem.interactLivingEntity: a name tag with a name names the mob, which
     // then never despawns
     if (held?.id === 'name_tag' && held.name !== undefined && m.alive) {
@@ -1814,6 +1818,26 @@ export class Mobs {
       g.vibes.post('shear', m.x, m.y, m.z, this.player); this.interactQuiet = true;
       if (!sv.creative) sv.damageHeld(1);
       return true;
+    }
+    // Mob.attemptToShearEquipment: shears take a nautilus's armour off, then its saddle (not while it carries someone)
+    if (m instanceof AbstractNautilus && held?.id === 'shears' && !m.isVehicle && !g.input.shift && (m.equip[0] || m.equip[1])) {
+      const slot = m.equip[1] ? 1 : 0, st = m.equip[slot]!; m.equip[slot] = null;
+      sv.entities.spawn(m.x, m.y + (m.baby ? 0.5 : 1.1375), m.z, st);
+      m.playSound(String((g.itemData.get(st.id, 'equippable') as { shearing_sound?: string } | undefined)?.shearing_sound ?? 'item.saddle.unequip').replace('minecraft:', ''), 1, 1);
+      g.vibes.post('shear', m.x, m.y, m.z, this.player); this.interactQuiet = true;
+      if (!sv.creative) sv.damageHeld(1);
+      return true;
+    }
+    // AbstractNautilus.mobInteract (a fish bucket fed to it leaves a water bucket: usePlayerItem, ItemUtils.createFilledResult)
+    if (m instanceof AbstractNautilus) {
+      const r = m.interactWith(held ?? null, g.input.shift, () => g.mounts.openNautilus(m), () => { if (!m.isVehicle) g.mounts.ride(m); });
+      if (r === 'consume' && !sv.creative) sv.consumeHeld();
+      if (r === 'bucket') {
+        const water: ItemStack = { id: 'water_bucket', count: 1 };
+        if (sv.creative) { if (!sv.inv.items.some((q) => q && q.id === 'water_bucket')) sv.inv.add(water); }
+        else { sv.consumeHeld(); if (!sv.inv.held) sv.inv.items[sv.inv.heldSlot] = water; else if (!sv.inv.add(water)) sv.throwItem(water); }
+      }
+      if (r !== 'pass') return true;
     }
     // HappyGhast.mobInteract: a harness goes onto a grown one without one; a harnessed one is ridden unless the player sneaks;
     // a snowball makes a ghastling grow (Animal.mobInteract), and a grown one takes it without anything happening

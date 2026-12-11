@@ -439,9 +439,10 @@ export class HopperScreen extends ContainerScreen {
  * carries one. (The mount itself is not drawn in its box yet.)
  */
 export class HorseInventoryScreen extends ContainerScreen {
-  constructor(game: Game, menu: HorseInventoryMenu, title: string, private mount: Mob | null = null) {
+  /** `texture`: the background (NautilusInventoryScreen's own) */
+  constructor(game: Game, menu: HorseInventoryMenu, title: string, private mount: Mob | null = null, texture = 'horse') {
     super(game, menu);
-    this.texture = 'horse'; this.title = title; this.inventoryLabel = game.uiAssets.tr('container.inventory');
+    this.texture = texture; this.title = title; this.inventoryLabel = game.uiAssets.tr('container.inventory');
   }
   protected renderBg(g: Gfx, mx = 0, my = 0) {
     const im = g.a.files[this.texture], m = this.menu as HorseInventoryMenu, left = this.left, top = this.top;

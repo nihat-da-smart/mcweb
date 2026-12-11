@@ -36,6 +36,8 @@ export function elasticPull(m: Mob, h: HolderInfo, mom: { v: number }): boolean 
 }
 /** Mob.canBeLeashed and its overrides (no monsters, villagers, bats or fish; an angry wolf neither) */
 export function canBeLeashed(m: Mob): boolean {
+  // (a kind's own rule: Nautilus and ZombieNautilus.canBeLeashed)
+  const own = (m as unknown as { canLeash?(): boolean }).canLeash; if (own) return own.call(m);
   const t = m.def.type, cat = m.category;
   // (Panda.canBeLeashed: never)
   if (t === 'villager' || t === 'wandering_trader' || t === 'bat' || t === 'panda' || cat === 'water_creature' && t !== 'squid' && t !== 'glow_squid') return false;

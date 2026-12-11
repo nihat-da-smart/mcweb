@@ -114,6 +114,9 @@ export class MobRenderer {
     // GhastRenderer: the open eyes and mouth while it charges a shot
     if (t === 'ghast') return ['ghast#main', m.data.charging ? 'ghast/ghast_shooting' : 'ghast/ghast'];
     if (t === 'happy_ghast') return baby ? ['happy_ghast_baby#main', 'ghast/happy_ghast_baby'] : ['happy_ghast#main', 'ghast/happy_ghast'];
+    if (t === 'nautilus') return baby ? ['nautilus_baby#main', 'nautilus/nautilus_baby'] : ['nautilus#main', 'nautilus/nautilus'];
+    // ZombieNautilusRenderer: the model and texture of its variant (corals in warm oceans)
+    if (t === 'zombie_nautilus') return m.data.variant === 'warm' ? ['zombie_nautilus_coral#main', 'nautilus/zombie_nautilus_coral'] : ['zombie_nautilus#main', 'nautilus/zombie_nautilus'];
     if (t === 'blaze') return ['blaze#main', 'blaze/blaze'];
     if (t === 'wither_skeleton') return ['wither_skeleton#main', 'skeleton/wither_skeleton'];
     if (t === 'piglin') return baby ? ['piglin_baby#main', 'piglin/piglin_baby'] : ['piglin#main', 'piglin/piglin'];
@@ -127,7 +130,7 @@ export class MobRenderer {
     if (t === 'armor_stand') return [m.data.small ? 'armor_stand_small#main' : 'armor_stand#main', 'armorstand/armorstand'];
     if (t === 'phantom') return ['phantom#main', 'phantom/phantom'];
     if (t === 'witch') return ['witch#main', 'witch/witch'];
-    if (t === 'pillager' || t === 'vindicator' || t === 'evoker') return [t + '#main', 'illager/' + t];
+    if (t === 'pillager' || t === 'vindicator' || t === 'evoker' || t === 'illusioner') return [t + '#main', 'illager/' + t];
     // VexRenderer.getTextureLocation: the angry look while it charges
     if (t === 'vex') return ['vex#main', m.data.charging ? 'illager/vex_charging' : 'illager/vex'];
     if (t === 'allay') return ['allay#main', 'allay/allay'];
@@ -457,7 +460,8 @@ export class MobRenderer {
     // LivingEntityRenderer.getRenderType and RenderLayer.coloredCutoutModelCopyLayerRender: an invisible mob shows no body and
     // none of the layers drawn from its texture (its eyes, and what it wears or carries, it keeps), unless it is seen through
     // by a spectator (the body alone, at 15%) or drawn for its outline
-    const hidden = m.invisible && !this.outlinePass;
+    // (IllusionerRenderer.isBodyVisible: an illusioner always shows: invisible it is drawn four times over)
+    const hidden = m.invisible && !this.outlinePass && m.def.type !== 'illusioner';
     const part = (lay: string, texture: string, color: number, eyes = false, translucent = false, gear = false) => {
       if (!M.has(lay)) return;
       let ghost = false;
@@ -527,6 +531,12 @@ export class MobRenderer {
     }
     // CatCollarLayer: a tame cat's collar on its own, slightly larger model
     if (m.def.type === 'cat' && m.data.tame) part(m.baby ? 'cat_baby#collar' : 'cat#collar', m.baby ? 'cat/cat_collar_baby' : 'cat/cat_collar', DYE[m.data.collar ?? 'red'] ?? 0xffffff);
+    // SimpleEquipmentLayer: a nautilus's armour (NAUTILUS_BODY) and saddle (NAUTILUS_SADDLE), on a grown one
+    if ((m.def.type === 'nautilus' || m.def.type === 'zombie_nautilus') && !m.baby && this.equipLayers) {
+      const eq = m.data.equip as ({ id: string; color?: number } | null)[] | undefined;
+      if (eq?.[1]) for (const l of this.equipLayers(eq[1].id, 'nautilus_body')) gearPart('nautilus_armor#main', 'equipment/nautilus_body/' + l.texture, l.dyeable ? eq[1].color ?? l.dye ?? 0xffffff : 0xffffff);
+      if (eq?.[0]) for (const l of this.equipLayers(eq[0].id, 'nautilus_saddle')) gearPart('nautilus#saddle', 'equipment/nautilus_saddle/' + l.texture, 0xffffff);
+    }
     // SimpleEquipmentLayer: a happy ghast's harness (HAPPY_GHAST_BODY), with its goggles
     if (m.def.type === 'happy_ghast' && m.data.body && this.equipLayers) {
       for (const l of this.equipLayers(m.data.body.id, 'happy_ghast_body')) gearPart(m.baby ? 'happy_ghast_baby_harness#main' : 'happy_ghast_harness#main', 'equipment/happy_ghast_body/' + l.texture, 0xffffff);
@@ -555,7 +565,8 @@ export class MobRenderer {
     // ItemInHandLayer: what a humanoid mob carries, in the pose of its right arm (HumanoidModel.translateToHand; the thin
     // arm of a skeleton holds it a pixel further out)
     // (VindicatorRenderer shows its axe only when it attacks, EvokerRenderer what it holds only while casting)
-    const showsHand = m.def.type === 'vindicator' ? m.aggressive : m.def.type === 'evoker' ? !!(m as unknown as { casting: boolean }).casting : m.def.type === 'armor_stand' ? !!m.data.showArms : true;
+    // (IllusionerRenderer its bow while it casts or fights)
+    const showsHand = m.def.type === 'vindicator' ? m.aggressive : m.def.type === 'evoker' ? !!(m as unknown as { casting: boolean }).casting : m.def.type === 'illusioner' ? !!(m as unknown as { casting: boolean }).casting || m.aggressive : m.def.type === 'armor_stand' ? !!m.data.showArms : true;
     // AllayModel.translateToHand: through the root and the body, before the arms, turned with them, at seven tenths
     if (m.hand && m.def.type === 'allay' && this.held) {
       const root = M.get(layer), inner = root.children.get('root'), body = inner?.children.get('body'), arm = body?.children.get('right_arm');

@@ -3,7 +3,7 @@
 // walls and wastes away), and the ravager (a charging beast that roars when a shield stuns it). The evoker's fangs are here
 // too. All of them but the vex are raiders.
 import { Mob, type MobDef, type MobWorld, type Target, type HurtSource } from './entity';
-import { Goal, MOVE, LOOK, TARGET, reduced, FloatGoal, RandomStrollGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, HurtByTargetGoal, PlayerTargetGoal, NearestMobTargetGoal, MeleeAttackGoal, AvoidEntityGoal } from './goals';
+import { Goal, MOVE, LOOK, TARGET, reduced, FloatGoal, RandomStrollGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, HurtByTargetGoal, PlayerTargetGoal, NearestMobTargetGoal, MeleeAttackGoal, AvoidEntityGoal, RangedBowAttackGoal } from './goals';
 import { Raider, isRaider, LongDistancePatrolGoal, HoldGroundAttackGoal, ObtainRaidLeaderBannerGoal, PathfindToRaidGoal, RaiderMoveThroughVillageGoal, RaiderCelebrationGoal } from './raider';
 import { F } from '../../shared/stateinfo';
 import { PT } from './path';
@@ -178,18 +178,21 @@ export class Vindicator extends Raider {
   }
 }
 
-// ---------------- the evoker and its spells (SpellcasterIllager)
+// ---------------- the spellcasters (SpellcasterIllager): the evoker and the illusioner
 /** SpellcasterIllager.IllagerSpell: the colours of the swirls at the hands */
-const SPELLS: Record<string, number[]> = { summon_vex: [0.7, 0.7, 0.8], fangs: [0.4, 0.3, 0.35], wololo: [0.7, 0.5, 0.2] };
-export class Evoker extends Raider {
-  /** spellCastingTickCount: ticks of the spell being cast; the sheep to turn red */
-  castTicks = 0; wololoTarget: Mob | null = null;
+const SPELLS: Record<string, number[]> = { summon_vex: [0.7, 0.7, 0.8], fangs: [0.4, 0.3, 0.35], wololo: [0.7, 0.5, 0.2], disappear: [0.3, 0.3, 0.8], blindness: [0.1, 0.1, 0.2] };
+export abstract class Spellcaster extends Raider {
+  /** spellCastingTickCount: ticks of the spell being cast */
+  castTicks = 0;
   constructor(w: MobWorld, def: MobDef) { super(w, def); }
   get casting(): boolean { return this.castTicks > 0; }
   get spell(): string { return this.data.spell ?? 'none'; }
   set spell(v: string) { this.data.spell = v === 'none' ? undefined : v; }
   armPose(): string { return this.casting ? 'spellcasting' : this.celebrating ? 'celebrating' : 'crossed'; }
-  celebrateSound() { return 'entity.evoker.celebrate'; }
+  /** getCastingSoundEvent: the sound of a spell going off */
+  abstract castSound(): string;
+  /** what it looks at while casting (SpellcasterCastingSpellGoal: its target) */
+  castLookTarget(): Target | null { return this.target; }
   protected customServerAiStep() { super.customServerAiStep(); if (this.castTicks > 0) this.castTicks--; }
   /** SpellcasterIllager.tick: the swirls of the spell's colour at both hands */
   tick() {
@@ -201,18 +204,60 @@ export class Evoker extends Raider {
     }
   }
 }
-/** SpellcasterIllager.SpellcasterCastingSpellGoal (Evoker's): stand still and face the target (or the sheep) while casting */
+export class Evoker extends Spellcaster {
+  /** the sheep to turn red */
+  wololoTarget: Mob | null = null;
+  celebrateSound() { return 'entity.evoker.celebrate'; }
+  castSound() { return 'entity.evoker.cast_spell'; }
+  /** EvokerCastingSpellGoal: its target, or the sheep */
+  castLookTarget(): Target | null { return this.target ?? this.wololoTarget; }
+}
+/**
+ * Illusioner: a bow, a spell that makes it invisible and shows it as four of itself about where it is (they scatter when
+ * it is hit, and every minute), and on harder ground a spell of blindness on each new target
+ */
+export class Illusioner extends Spellcaster {
+  // clientSideIllusionTicks and clientSideIllusionOffsets (where the four were, and where they are going)
+  private illusionTicks = 0; private offsets: number[][][] = [[0, 1, 2, 3].map(() => [0, 0, 0]), [0, 1, 2, 3].map(() => [0, 0, 0])];
+  armPose(): string { return this.casting ? 'spellcasting' : this.aggressive ? 'bow_and_arrow' : 'crossed'; }
+  celebrateSound() { return 'entity.illusioner.ambient'; }
+  castSound() { return 'entity.illusioner.cast_spell'; }
+  /** Illusioner.aiStep (the client's part): while invisible the four scatter when a blow is over and every minute, with a puff and a sound; they gather when a blow lands */
+  aiStep() {
+    super.aiStep();
+    if (!this.invisible) return;
+    if (--this.illusionTicks < 0) this.illusionTicks = 0;
+    const [o0, o1] = this.offsets;
+    if (this.hurtTime === 1 || this.tickCount % 1200 === 0) {
+      this.illusionTicks = 3;
+      for (let i = 0; i < 4; i++) { o0[i] = o1[i]; o1[i] = [(-6 + this.rnd.int(13)) * 0.5, Math.max(0, this.rnd.int(6) - 4), (-6 + this.rnd.int(13)) * 0.5]; }
+      for (let i = 0; i < 16; i++) this.world.particle('cloud', this.x + (this.rnd.double() * 2 - 1) * this.width * 0.5, this.y + this.rnd.double() * this.height, this.z + this.width * 0.5, 0, 0, 0);
+      this.playSound('entity.illusioner.mirror_move', 1, 1);
+    } else if (this.hurtTime === this.hurtDuration - 1) {
+      this.illusionTicks = 3;
+      for (let i = 0; i < 4; i++) { o0[i] = o1[i]; o1[i] = [0, 0, 0]; }
+    }
+  }
+  /** getIllusionOffsets: where the four are drawn, gliding from the old places to the new over three ticks */
+  illusionOffsets(a: number): number[][] {
+    const [o0, o1] = this.offsets;
+    if (this.illusionTicks <= 0) return o1;
+    const k = Math.pow((this.illusionTicks - a) / 3, 0.25);
+    return o1.map((p, i) => [p[0] * (1 - k) + o0[i][0] * k, p[1] * (1 - k) + o0[i][1] * k, p[2] * (1 - k) + o0[i][2] * k]);
+  }
+}
+/** SpellcasterIllager.SpellcasterCastingSpellGoal: stand still and face the target (an evoker's sheep) while casting */
 class CastingSpellGoal extends Goal {
-  constructor(private m: Evoker) { super(); this.flags = MOVE | LOOK; }
+  constructor(private m: Spellcaster) { super(); this.flags = MOVE | LOOK; }
   canUse() { return this.m.castTicks > 0; }
   start() { this.m.nav.stop(); }
   stop() { this.m.spell = 'none'; }
-  tick() { const m = this.m, t = m.target ?? m.wololoTarget; if (t) m.lookCtl.setLookAt(t.x, t.eyeY, t.z, 75, 40); }
+  tick() { const m = this.m, t = m.castLookTarget(); if (t) m.lookCtl.setLookAt(t.x, t.eyeY, t.z, 75, 40); }
 }
 /** SpellcasterIllager.SpellcasterUseSpellGoal: after a warm-up the spell goes off, then a pause before it may be cast again */
-abstract class UseSpellGoal extends Goal {
+abstract class UseSpellGoal<M extends Spellcaster = Evoker> extends Goal {
   protected warmup = 0; protected nextAttack = 0;
-  constructor(protected m: Evoker) { super(); }
+  constructor(protected m: M) { super(); }
   canUse() { const t = this.m.target; return !!t && t.alive && !this.m.casting && this.m.tickCount >= this.nextAttack; }
   canContinue() { const t = this.m.target; return !!t && t.alive && this.warmup > 0; }
   start() {
@@ -221,7 +266,7 @@ abstract class UseSpellGoal extends Goal {
     const s = this.prepareSound(); if (s) m.playSound(s, 1, 1);
     m.spell = this.spell();
   }
-  tick() { if (--this.warmup === 0) { this.perform(); this.m.playSound('entity.evoker.cast_spell', 1, 1); } }
+  tick() { if (--this.warmup === 0) { this.perform(); this.m.playSound(this.m.castSound(), 1, 1); } }
   protected warmupTime() { return 20; }
   protected abstract castingTime(): number; protected abstract interval(): number;
   protected abstract prepareSound(): string; protected abstract spell(): string; protected abstract perform(): void;
@@ -288,6 +333,27 @@ class WololoSpellGoal extends UseSpellGoal {
   protected castingTime() { return 60; } protected interval() { return 140; }
   protected prepareSound() { return 'entity.evoker.prepare_wololo'; } protected spell() { return 'wololo'; }
   protected perform() { const s = this.m.wololoTarget; if (s && s.alive) s.data.color = 'red'; }
+}
+
+/** Illusioner.IllusionerMirrorSpellGoal: a minute of invisibility, when it has none */
+class MirrorSpellGoal extends UseSpellGoal<Illusioner> {
+  canUse() { return super.canUse() && !this.m.effects.has('invisibility'); }
+  protected castingTime() { return 20; } protected interval() { return 340; }
+  protected prepareSound() { return 'entity.illusioner.prepare_mirror'; } protected spell() { return 'disappear'; }
+  protected perform() { this.m.effects.add({ id: 'invisibility', dur: 1200, amp: 0 }); }
+}
+/** Illusioner.IllusionerBlindnessSpellGoal: twenty seconds of blindness on a target it has not blinded yet, where the local difficulty is above 2 */
+class BlindnessSpellGoal extends UseSpellGoal<Illusioner> {
+  private lastTarget: Target | null = null;
+  canUse() {
+    const m = this.m;
+    if (!super.canUse() || !m.target || m.target === this.lastTarget) return false;
+    return m.world.difficulty(m.x, m.z) > 2;
+  }
+  start() { super.start(); this.lastTarget = this.m.target; }
+  protected castingTime() { return 20; } protected interval() { return 180; }
+  protected prepareSound() { return 'entity.illusioner.prepare_blindness'; } protected spell() { return 'blindness'; }
+  protected perform() { const m = this.m, t = m.target; if (!t) return; if (t.isPlayer) m.world.giveEffect(t, { id: 'blindness', dur: 400, amp: 0 }); else (t as Mob).effects.add({ id: 'blindness', dur: 400, amp: 0 }); }
 }
 
 // ---------------- the vex
@@ -518,6 +584,19 @@ export function illagers(): Record<string, MobDef> {
         m.goals.add(0, new FloatGoal(m)); m.goals.add(1, new CastingSpellGoal(e)); m.goals.add(2, new AvoidEntityGoal(m, { player: true }, 8, 0.6, 1));
         m.goals.add(4, new SummonSpellGoal(e)); m.goals.add(5, new AttackSpellGoal(e)); m.goals.add(6, new WololoSpellGoal(e));
         m.goals.add(8, new RandomStrollGoal(m, 0.6)); m.goals.add(9, new LookAtPlayerGoal(m, 3));
+        illagerTargets(e, false, false, 300);
+      },
+    },
+    illusioner: {
+      ...illagerSize, type: 'illusioner', maxHealth: 32, speed: 0.5, followRange: 18, xp: 5, sounds: sounds('illusioner'),
+      create: (w, d) => new Illusioner(w, d),
+      // Illusioner.finalizeSpawn: a bow
+      equip: (m) => { m.hand = 'bow'; },
+      goals: (m) => {
+        const e = m as Illusioner; raiderGoals(e);
+        m.goals.add(0, new FloatGoal(m)); m.goals.add(1, new CastingSpellGoal(e)); m.goals.add(3, new AvoidEntityGoal(m, { mob: (o) => o.def.type === 'creaking' }, 8, 1, 1.2));
+        m.goals.add(4, new MirrorSpellGoal(e)); m.goals.add(5, new BlindnessSpellGoal(e)); m.goals.add(6, new RangedBowAttackGoal(m, 0.5, () => 20, 15));
+        m.goals.add(8, new RandomStrollGoal(m, 0.6)); m.goals.add(9, new LookAtPlayerGoal(m, 3, 1));
         illagerTargets(e, false, false, 300);
       },
     },

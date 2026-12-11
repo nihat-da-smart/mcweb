@@ -87,6 +87,8 @@ export interface MobWorld extends PathLevel {
   isLoaded(x: number, z: number): boolean;
   /** Entity.isInRain for a box from y to top at (x, z) */
   inRain(x: number, y: number, z: number, top: number): boolean;
+  /** the player has a status effect (a nautilus renews its breath on its rider only when it is gone, or every two seconds) */
+  playerHasEffect?(id: string): boolean;
   /** HappyGhast.continuousHeal: a box from y to top at (x, z) is in the clouds (Entity.isInClouds), or rain or snow falls there (Level.precipitationAt) */
   fastHealing?(x: number, y: number, z: number, top: number): boolean;
   /** packed light (sky << 4 | block) or -1 */
@@ -572,6 +574,8 @@ export class Mob implements PathMob, Target {
   distSq(x: number, y: number, z: number): number { const dx = this.x - x, dy = this.y - y, dz = this.z - z; return dx * dx + dy * dy + dz * dz; }
   /** Mob.setSpeed: the wanted speed is also the forward input */
   setSpeed(s: number) { this.speed = s; this.zza = s; }
+  /** Entity.getSwimSound (a kind's own, which may change with its age) */
+  swimSoundName(): string { return this.def.swimSound ?? (MONSTERS.has(this.def.type) ? 'entity.hostile.swim' : 'entity.generic.swim'); }
   /** LivingEntity.canBreatheUnderwater of a kind (beyond the tag) */
   breathesUnderwater(): boolean { return !!this.def.noDrown; }
   /** Leashable.leashElasticDistance and leashSnapDistance (6 and 12 blocks); PathfinderMob.shouldStayCloseToLeashHolder */
@@ -724,7 +728,7 @@ export class Mob implements PathMob, Target {
       this.nextStep = this.nextStepAt(this.moveDist);
       // Entity.waterSwimSound: swimming makes a sound of its own; steps and strokes are game events (GameEvent.STEP and SWIM,
       // the step with the block it stands on: wool and carpets dampen it)
-      if (!this.onGround && this.inWater && on !== 0) { if (!this.def.quiet) this.playSound(this.def.swimSound ?? (MONSTERS.has(this.def.type) ? 'entity.hostile.swim' : 'entity.generic.swim'), Math.min(1, Math.sqrt(this.vx * this.vx * 0.2 + this.vy * this.vy + this.vz * this.vz * 0.2) * 0.35), 1 + (this.rnd.float() - this.rnd.float()) * 0.4); w.gameEvent?.('swim', this.x, this.y, this.z, this); }
+      if (!this.onGround && this.inWater && on !== 0) { if (!this.def.quiet) this.playSound(this.swimSoundName(), Math.min(1, Math.sqrt(this.vx * this.vx * 0.2 + this.vy * this.vy + this.vz * this.vz * 0.2) * 0.35), 1 + (this.rnd.float() - this.rnd.float()) * 0.4); w.gameEvent?.('swim', this.x, this.y, this.z, this); }
       else if (this.onGround && !this.inWater && on !== 0) { if (!this.def.quiet) this.playStepSound(on); w.gameEvent?.('step', this.x, this.y, this.z, this, w.getState(Math.floor(this.x), Math.floor(this.y - 1.0e-5), Math.floor(this.z))); }
     }
     // blocks the mob is inside of (cobwebs, berry bushes, fire); then rain puts a fire out (Entity.move)

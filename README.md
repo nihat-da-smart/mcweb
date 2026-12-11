@@ -237,6 +237,13 @@ Ported from the game code and data, checked with small test worlds and by eye:
   dry out on land, where they flop about. They grab items they find in the water, toss them and swim after them,
   swim along with you while you swim and give you dolphin's grace, and once fed raw fish they sparkle and lead the
   way to the nearest shipwreck or ocean ruin. Hurt one and the pod fights back; they keep away from guardians
+- nautiluses in the oceans, under the surface: they swim about and dry out on land. A pufferfish (or a bucket of
+  one) may tame one, one try in three; fish heal a tame one, which breeds a tame young one. Saddle it and ride it
+  through the water where you look: its breath keeps your air from running out, and the jump key charges a dash.
+  It wears nautilus armour (copper, iron, gold, diamond, netherite), sneaking opens its saddle and armour slots, and
+  shears take them off. Hit one and it charges you; now and then one charges a pufferfish. Zombie nautiluses (with
+  corals in warm oceans) carry drowned with tridents, burn in the sun unless armoured, and can be tamed and ridden
+  too
 - goats on the snowy slopes and peaks: now and then one leaps up to five blocks out and up onto a ledge it cannot
   walk to, and every so often one lines up on something it sees (you, another mob, never a goat), lowers its head
   and charges. What it hits is thrown far; a goat that charges into stone, packed ice, logs or some ores loses a
@@ -679,8 +686,9 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   hanging signs), in the direction you look; heads turn their face to you
 - illagers: pillagers (they charge and fire their crossbows, and spawn around pillager outposts), vindicators (an axe;
   one named Johnny goes after everything), evokers (lines and rings of fangs from the ground, vexes that fly through
-  walls, and the wololo that turns blue sheep red) and ravagers (they charge through leaves, and a shield block stuns
-  them before they roar and fling everything near away). Witches drink potions and heal other raiders. Captains wear
+  walls, and the wololo that turns blue sheep red), ravagers (they charge through leaves, and a shield block stuns
+  them before they roar and fling everything near away) and the illusioner, summoned with a command: a bow, a spell
+  that turns it invisible as four of itself that scatter when it is hit, and blindness on harder ground. Witches drink potions and heal other raiders. Captains wear
   the ominous banner on their heads and drop an ominous bottle
 - raids: drinking an ominous bottle gives Bad Omen (level I to V), which in a village becomes Raid Omen and after
   thirty seconds a raid, announced by a horn: waves of pillagers, vindicators, evokers, witches and ravagers (a pillager
@@ -816,8 +824,7 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 
 ## Not there yet
 
-- the other mobs: the copper golem,
-  the nautilus, the sulfur cube, the illusioner.
+- the other mobs: the copper golem, the sulfur cube.
   Where the game would spawn one of those, nothing appears
 - woodland mansions
 - command block and spawner minecarts, the experimental minecart

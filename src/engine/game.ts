@@ -92,6 +92,8 @@ import { Shelves } from '../game/shelves';
 import { Crafters } from '../game/crafter';
 import { Knot } from '../game/mobs/leash';
 import { HappyGhast } from '../game/mobs/happyghast';
+import { Illusioner } from '../game/mobs/illager';
+import { AbstractNautilus } from '../game/mobs/nautilus';
 import { Spawners } from '../game/spawner';
 import { Spears } from '../game/spear';
 import { MerchantMenu, type Merchant } from '../game/merchant';
@@ -608,6 +610,7 @@ export class Game {
     // MultiPlayerGameMode.isServerControlledInventory: on a horse the key asks the horse for its inventory, in a chest boat it opens the chest
     if (this.boats.openInventory()) return;
     const h = this.mounts.horse; if (h) { this.mounts.openInventory(h); return; }
+    const n = this.mounts.steed; if (n instanceof AbstractNautilus) { this.mounts.openNautilus(n); return; }
     this.survival.stopDestroy();
     this.ui.open(this.survival.creative ? new CreativeScreen(this) : new InventoryScreen(this));
   }
@@ -2081,7 +2084,12 @@ export class Game {
         // EntityRenderer.getBlockLightLevel: blazes and magma cubes glow at full block light
         const ml = w.getLight(Math.floor(m.x), Math.floor(m.y + m.eyeHeight), Math.floor(m.z));
         this.mobRenderer.seesInvisible = sv.spectator;
-        this.mobRenderer.draw(m, this.special.batches, frame.x, frame.y, frame.z, pt, m.def.fullBright ? (ml < 0 ? 0xff : (ml & 0xf0) | 15) : ml);
+        const mlight = m.def.fullBright ? (ml < 0 ? 0xff : (ml & 0xf0) | 15) : ml;
+        // IllusionerRenderer.submit: an invisible illusioner is four of itself about where it is, each wavering a little
+        if (m instanceof Illusioner && m.invisible) {
+          const age = m.tickCount + pt;
+          m.illusionOffsets(pt).forEach((o, i) => this.mobRenderer.draw(m, this.special.batches, frame.x - o[0] - Math.cos(i + age * 0.5) * 0.025, frame.y - o[1] - Math.cos(i + age * 0.75) * 0.0125, frame.z - o[2] - Math.cos(i + age * 0.7) * 0.025, pt, mlight));
+        } else this.mobRenderer.draw(m, this.special.batches, frame.x, frame.y, frame.z, pt, mlight);
         // Minecraft.shouldEntityAppearGlowing: a mob with the glowing effect (or made to glow) is drawn again for its outline
         if (m.effects.has('glowing') || m.data.glowing) { this.mobRenderer.outlinePass = true; this.mobRenderer.draw(m, this.glowBatches, frame.x, frame.y, frame.z, pt, 0xff); this.mobRenderer.outlinePass = false; }
         if (m.showsFire() && m.alive) this.effects.flame(m.ox + (m.x - m.ox) * pt - frame.x, m.oy + (m.y - m.oy) * pt - frame.y, m.oz + (m.z - m.oz) * pt - frame.z, m.width, m.height, frame.yaw, w.getLight(Math.floor(m.x), Math.floor(m.y + m.eyeHeight), Math.floor(m.z)));

@@ -188,6 +188,13 @@ export function monsters(base: Record<string, MobDef>): Record<string, MobDef> {
       sound: (m, kind) => (m.inWater ? `entity.drowned.${kind === 'ambient' ? 'ambient_water' : kind + '_water'}` : `entity.drowned.${kind}`),
       // Drowned.populateDefaultEquipmentSlots: one in ten holds a trident or a fishing rod; a few carry a nautilus shell
       equip: (m) => { if (m.rnd.float() > 0.9) m.hand = m.rnd.int(16) < 10 ? 'trident' : 'fishing_rod'; if (m.rnd.float() < 0.03) m.data.offhand = 'nautilus_shell'; zombieAttributes(m); },
+      // Drowned.finalizeSpawn: a grown one with a trident, spawned in the sea or with a structure, rides a zombie nautilus one
+      // time in two (not in rivers: MORE_FREQUENT_DROWNED_SPAWNS)
+      finalize: (m, biome, _g, reason) => {
+        if (!(reason === 'natural' || reason === 'structure') || m.hand !== 'trident' || !(m.rnd.float() < 0.5) || m.baby || biome === 'river' || biome === 'frozen_river') return;
+        const z = m.world.spawn('zombie_nautilus', m.x, m.y, m.z, false, reason);
+        if (z) { z.setRot(m.yRot); if (reason === 'structure') z.data.persistent = true; m.world.ride?.(m, z); }
+      },
       // Drowned.checkDrownedSpawnRules: in water over water, deep in the sea or (more often) in rivers
       spawnRule: (c) => {
         if (c.fluid(0, -1, 0) !== 1) return false;

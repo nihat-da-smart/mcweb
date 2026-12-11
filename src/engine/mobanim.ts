@@ -373,6 +373,17 @@ export function ghast(root: ModelPart, c: AnimCtx) {
   for (let i = 0; i < 9; i++) { const t = kid(root, 'tentacle' + i); if (t) t.xRot = 0.2 * Math.sin(c.age * 0.3 + i) + 0.4; }
 }
 /**
+ * NautilusModel.setupAnim: the body turns a little with the head (ten degrees either way at most) and it swims on its
+ * keyframes, all the time and faster as it goes; ZombieNautilusCoralModel: the corals only show without armour
+ */
+export function nautilus(root: ModelPart, c: AnimCtx) {
+  const inner = kid(root, 'root'), body = inner && kid(inner, 'body');
+  if (body) { body.yRot = Math.min(Math.max(c.headYaw, -10), 10) * RAD; body.xRot = Math.min(Math.max(c.headPitch, -10), 10) * RAD; }
+  // KeyframeAnimation.applyWalk(pos + age / 5, speed + 0.2, 2, 3)
+  keyframes(root, 'NautilusAnimation.SWIMMING', Math.trunc((c.pos + c.age / 5) * 50 * 2), Math.min((c.speed + 0.2) * 3, 1));
+  const corals = find(root, 'corals'); if (corals) corals.visible = !(c.m.data.equip as unknown[] | undefined)?.[1];
+}
+/**
  * HappyGhastModel.setupAnim: a little smaller in a harness, the tentacles as a ghast's; HappyGhastHarnessModel.setupAnim: the
  * goggles down over its eyes while it carries someone, pushed up otherwise
  */
@@ -689,7 +700,8 @@ export function illager(root: ModelPart, c: AnimCtx) {
   const head = kid(root, 'head'), hat = head && kid(head, 'hat'), arms = kid(root, 'arms'), ra = kid(root, 'right_arm'), la = kid(root, 'left_arm'), rl = kid(root, 'right_leg'), ll = kid(root, 'left_leg');
   if (!head || !arms || !ra || !la || !rl || !ll) return;
   const { m, pos, speed, age, partial } = c, pose = (m as unknown as { armPose(): string }).armPose?.() ?? 'crossed';
-  if (hat) hat.visible = false;
+  // (the hat shows on an illusioner only: IllusionerRenderer)
+  if (hat) hat.visible = m.def.type === 'illusioner';
   head.yRot = c.headYaw * RAD; head.xRot = c.headPitch * RAD;
   if (m.vehicle) {
     ra.xRot = -Math.PI / 5; ra.yRot = 0; ra.zRot = 0; la.xRot = -Math.PI / 5; la.yRot = 0; la.zRot = 0;
@@ -712,6 +724,8 @@ export function illager(root: ModelPart, c: AnimCtx) {
     ra.z = 0; ra.x = -5; la.z = 0; la.x = 5;
     ra.xRot = Math.cos(age * 0.6662) * 0.25; la.xRot = Math.cos(age * 0.6662) * 0.25;
     ra.zRot = (Math.PI * 3) / 4; la.zRot = (-Math.PI * 3) / 4; ra.yRot = 0; la.yRot = 0;
+  } else if (pose === 'bow_and_arrow') {
+    ra.yRot = -0.1 + head.yRot; ra.xRot = -Math.PI / 2 + head.xRot; la.xRot = -0.9424779 + head.xRot; la.yRot = head.yRot - 0.4; la.zRot = Math.PI / 2;
   } else if (pose === 'crossbow_hold') { ra.yRot = -0.3 + head.yRot; la.yRot = 0.6 + head.yRot; ra.xRot = -Math.PI / 2 + head.xRot + 0.1; la.xRot = -1.5 + head.xRot; }
   else if (pose === 'crossbow_charge') {
     const max = (m as unknown as { chargeDuration?(): number }).chargeDuration?.() ?? 25;
