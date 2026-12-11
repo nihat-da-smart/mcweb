@@ -107,28 +107,54 @@ export class World {
    * out to r + 2 and decoration to r + 1 for that), the inner ones simulated
    */
   ticket: { cx: number; cz: number; r: number } | null = null;
-  /** a chunk inside the ticket's loaded square */
-  ticketed(cx: number, cz: number): boolean { const t = this.ticket; return !!t && Math.abs(cx - t.cx) <= t.r && Math.abs(cz - t.cz) <= t.r; }
-  /** terrain and decoration for the ticket, when a worker is free (the player's surroundings come first) */
+  /**
+   * ForcedChunksSavedData (/forceload): chunks kept loaded and ticking whatever the player's distance. A forced chunk is
+   * entity ticking, the ring around it block ticking (TicketType.FORCED at level 31); the ring beyond is loaded to hold it.
+   */
+  readonly forced = new Set<string>(); private forcedRing = new Set<string>(); private forcedKeep = new Set<string>();
+  /** ServerLevel.setChunkForced: whether that changed anything */
+  setForced(cx: number, cz: number, on: boolean): boolean {
+    const k = cx + ',' + cz; if (this.forced.has(k) === on) return false;
+    if (on) this.forced.add(k); else this.forced.delete(k);
+    this.forcedRing.clear(); this.forcedKeep.clear();
+    for (const f of this.forced) {
+      const [x, z] = f.split(',').map(Number);
+      for (let dz = -3; dz <= 3; dz++) for (let dx = -3; dx <= 3; dx++) { const q = x + dx + ',' + (z + dz); this.forcedKeep.add(q); if (Math.abs(dx) <= 1 && Math.abs(dz) <= 1) this.forcedRing.add(q); }
+    }
+    return true;
+  }
+  /** a chunk inside the ticket's loaded square, or a forced one: its entities tick */
+  ticketed(cx: number, cz: number): boolean { const t = this.ticket; return (!!t && Math.abs(cx - t.cx) <= t.r && Math.abs(cz - t.cz) <= t.r) || (this.forced.size > 0 && this.forced.has(cx + ',' + cz)); }
+  /** a chunk whose blocks tick whatever the player's distance (next to a forced chunk) */
+  forcedTicking(cx: number, cz: number): boolean { return this.forcedRing.size > 0 && this.forcedRing.has(cx + ',' + cz); }
+  /** terrain and decoration for the tickets, when a worker is free (the player's surroundings come first) */
   private pumpTicket() {
-    const t = this.ticket; if (!t || this.disposed) return;
+    if (this.ticket) this.pumpOne(this.ticket);
+    for (const f of this.forced) { const [cx, cz] = f.split(',').map(Number); if (!this.pumpOne({ cx, cz, r: 1 })) return; }
+  }
+  /** (false: no worker is free) */
+  private pumpOne(t: { cx: number; cz: number; r: number }): boolean {
+    if (this.disposed) return false;
     const G = t.r + 2, D = t.r + 1;
     for (let d = 0; d <= G; d++) for (let dz = -d; dz <= d; dz++) for (let dx = -d; dx <= d; dx++) {
       if (Math.max(Math.abs(dx), Math.abs(dz)) !== d) continue;
-      if (this.pick(false) < 0) return;
       const c = this.chunk(t.cx + dx, t.cz + dz);
+      if (c.stage === 2 || (c.stage === 1 && d > D) || c.busy) continue;
       if (c.stage === 0) {
-        if (c.busy) continue;
+        // (the jobs may wait behind a worker's: nothing a ticket decorates is next to a live chunk, whose blocks it would take)
         if (this.store.has(c.cx, c.cz)) { void this.load(c); continue; }
-        c.busy = true; this.send({ type: 'gen', cx: c.cx, cz: c.cz, msg: { type: 'gen', cx: c.cx, cz: c.cz } });
+        if (!this.send({ type: 'gen', cx: c.cx, cz: c.cz, msg: { type: 'gen', cx: c.cx, cz: c.cz } }, true)) return false;
+        c.busy = true;
       } else if (c.stage === 1 && d <= D) {
-        if (c.busy || !this.canDecorate(c)) continue;
+        if (!this.canDecorate(c)) continue;
+        if (this.pick(true) < 0) return false;
         const chunks = this.region(c, (q) => q.blocks!), biomes = this.region(c, (q) => q.biomes!), wsWG = this.region(c, (q) => q.wsWG!), ofWG = this.region(c, (q) => q.ofWG!);
         this.region(c, (q) => { q.busy = true; q.blocks = null; });
         this.cacheKey = -1;
-        this.send({ type: 'deco', cx: c.cx, cz: c.cz, msg: { type: 'deco', cx: c.cx, cz: c.cz, chunks, biomes, wsWG, ofWG }, transfer: transferable(chunks.map((q) => q.buffer)) });
+        this.send({ type: 'deco', cx: c.cx, cz: c.cz, msg: { type: 'deco', cx: c.cx, cz: c.cz, chunks, biomes, wsWG, ofWG }, transfer: transferable(chunks.map((q) => q.buffer)) }, true);
       }
     }
+    return true;
   }
   private goLive: Chunk[] = []; private remeshing = 0;
   /** set while the player edits blocks: those remeshes jump the queue even far away */
@@ -209,7 +235,7 @@ export class World {
   randomTicks(pcx: number, pcz: number, dist: number, speed: number, onChunk: (c: Chunk) => void, onBlock: (s: number, x: number, y: number, z: number) => void) {
     const flag = this.rtFlag;
     for (const c of this.chunks.values()) {
-      if (!c.live || c.stableN !== 9 || !c.blocks || Math.abs(c.cx - pcx) > dist || Math.abs(c.cz - pcz) > dist) continue;
+      if (!c.live || c.stableN !== 9 || !c.blocks || ((Math.abs(c.cx - pcx) > dist || Math.abs(c.cz - pcz) > dist) && !this.forcedTicking(c.cx, c.cz))) continue;
       onChunk(c);
       let rt = c.rt;
       if (!rt) { rt = c.rt = new Uint16Array(HEIGHT >> 4); const bl = c.blocks; for (let i = 0; i < VOL; i++) if (flag[bl[i]]) rt[i >> 12]++; }
@@ -540,7 +566,7 @@ export class World {
     this.pump(2.5);
     this.remesh(now);
     if (this.settled && this.ringDirty && this.leadX === 0 && this.leadZ === 0) this.ringDirty = this.pumpRing();
-    if (this.ticket && this.settled) this.pumpTicket();
+    if ((this.ticket || this.forced.size) && this.settled) this.pumpTicket();
     // chunks whose surroundings are complete go through post-processing before they are meshed: a few per frame, and no
     // more than fit into a couple of milliseconds, so that walking into new terrain does not cost frames
     const t0 = performance.now(), most = this.loading ? 12 : 2;
@@ -676,9 +702,9 @@ export class World {
     for (const [k, c] of this.chunks) {
       const d = Math.max(Math.abs(c.cx - ccx), Math.abs(c.cz - ccz));
       if (d > this.renderDist + 1 && c.hasMesh) { this.sink.drop(c); c.hasMesh = false; c.meshRev = 0; c.light = null; c.special = null; }
-      // (nor what a ticket keeps, with the ring that holds it complete)
+      // (nor what a ticket keeps, with the ring that holds it complete, nor what a forced chunk keeps)
       const t = this.ticket;
-      if (d <= lim || this.pinned.has(c) || (t && Math.abs(c.cx - t.cx) <= t.r + 3 && Math.abs(c.cz - t.cz) <= t.r + 3)) continue;
+      if (d <= lim || this.pinned.has(c) || (t && Math.abs(c.cx - t.cx) <= t.r + 3 && Math.abs(c.cz - t.cz) <= t.r + 3) || (this.forcedKeep.size && this.forcedKeep.has(c.cx + ',' + c.cz))) continue;
       if (c.busy || c.meshing || c.unsaved) continue;
       if (c.live) { const t = this.packTicks(c); if (t && t.length) { c.unsaved = true; continue; } }
       this.onUnload(c);

@@ -1,4 +1,5 @@
 // WebGL2 renderer: terrain (solid/cutout + translucent), sky (disc, sunrise, sun, moon, stars), fog, block outline.
+import { PostEffects } from './postchain';
 import { aabbVisible, frustumPlanes, mul, perspective, program, rotX, rotY, rotZ, scale, translate, uniforms, viewRot, Mat, ident } from './gl';
 import { EntityBatch, CULL, DECAL, SHADOW, SWIRL, PARTICLE, END_PORTAL, END_GATEWAY, RAYS, SEE_THROUGH, NAME, GLINT, WATER_MASK, OV_HURT, OV_WHITE } from './geom';
 import type { Chunk, MeshSink } from './world';
@@ -181,6 +182,8 @@ export interface Frame {
   dynEntity?: EntityBatch[] | null;
   /** the models of what glows (the glowing effect), drawn again for their outline (OutlineBufferSource) */
   glowing?: EntityBatch[] | null;
+  /** the post effects over the world, in order (and the menu blur option they may read) */
+  postEffects?: string[] | null; menuBlur?: number;
   /** first person arm (player skin) and held item (block atlas) in view space, drawn on top with their own projection */
   handItems?: DynBatch | null; handSkin?: DynBatch | null; handEntity?: EntityBatch[] | null; handFov?: number;
   /** rain, snow and lightning (camera relative), how hard it rains and thunders, and how far the rain lets one see (AtmosphericFogEnvironment) */
@@ -196,6 +199,8 @@ export interface Frame {
 
 export class Renderer implements MeshSink {
   gl: WebGL2RenderingContext; atlas: Atlas; clouds: Clouds | null = null;
+  /** the post effects (post_effects.json from the setup; none without it) */
+  post: PostEffects | null = null;
   setClouds(img: HTMLImageElement | null) { this.clouds = new Clouds(this.gl, img); }
   private skinTex: WebGLTexture | null = null;
   /** player skin for the first person arm (entity textures are not mipmapped) */
@@ -830,6 +835,11 @@ export class Renderer implements MeshSink {
     }
     // LevelRenderer.doEntityOutline: the outlines of what glows, over everything, the hand included
     if (f.glowing && f.glowing.some((b) => b.batch.count > 0)) this.drawOutline(f.glowing, proj, view, w, h);
+    // GameRenderer.applyPostEffects: the player's own (/posteffect), then the view of a mob being spectated
+    if (this.post && f.postEffects && f.postEffects.length) {
+      this.post.apply(f.postEffects, w, h, { gameTime: f.portalTime ?? 0, menuBlurRadius: f.menuBlur ?? 5, glintAlpha: 1, camera: [f.x, f.y, f.z] });
+      gl.useProgram(this.terrain); gl.bindTexture(gl.TEXTURE_2D, this.atlas.tex);
+    }
     if (f.portalScreen) this.drawPortalScreen(f.portalTime ?? 0);
   }
   /**

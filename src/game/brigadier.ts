@@ -38,6 +38,8 @@ export interface Source {
   storageIds(): string[];
   /** CustomBossEvents.getIds: the custom boss bars; Stopwatches.ids */
   bossbarIds(): string[]; stopwatchIds(): string[];
+  /** ShaderManager: the post effects there are */
+  postEffectIds(): string[];
   criteria(advancement: string): string[];
   /** entity type tags, the blocks that keep data, the dimensions */
   entityTypeTags: string[]; blockEntities: Set<string>; dimensions: string[];
@@ -1057,6 +1059,9 @@ const CUSTOM: Record<string, (b: SuggestionsBuilder, n: CmdNode, src: Source, ct
   'stopwatch query id': (b, _n, src) => suggestResource(src.stopwatchIds(), b).result,
   'stopwatch restart id': (b, _n, src) => suggestResource(src.stopwatchIds(), b).result,
   'stopwatch remove id': (b, _n, src) => suggestResource(src.stopwatchIds(), b).result,
+  // SuggestionProviders.POST_EFFECTS: the post effects the client knows
+  'posteffect add targets posteffect': (b, _n, src) => suggestResource(src.postEffectIds(), b).result,
+  'posteffect remove targets posteffect': (b, _n, src) => suggestResource(src.postEffectIds(), b).result,
 };
 for (const a of ['grant', 'revoke']) {
   // the criteria of the advancement named before

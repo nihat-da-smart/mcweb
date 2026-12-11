@@ -232,7 +232,11 @@ export class Survival {
     this.hurtTime = 0; this.invulnerableTime = 0; this.lastHurt = 0; this.dead = false; this.deathTime = 0; this.fireTicks = 0; this.ticksFrozen = 0;
     this.attackTicker = 0; this.cooldowns.clear(); this.hurtDir = 0; this.wornKnown = false;
   }
-  setMode(m: GameMode) { if (m !== this.mode) this.previousMode = this.mode; this.mode = m; this.applyMode(); if (m === 'spectator') this.game.mobs?.releaseShoulders?.(); }
+  setMode(m: GameMode) {
+    if (m !== this.mode) this.previousMode = this.mode; this.mode = m; this.applyMode();
+    // (ServerPlayer.setGameMode: a spectator lets go of the parrots; anyone else sees through their own eyes again)
+    if (m === 'spectator') this.game.mobs?.releaseShoulders?.(); else this.game.setCamera?.(null);
+  }
   /** GameType.updatePlayerAbilities */
   private applyMode() {
     const p = this.game.player; if (!p) return;
@@ -247,16 +251,19 @@ export class Survival {
     const it = this.inv.items, sel = this.inv.selected, off = it[40];
     it[40] = it[sel]; it[sel] = off; this.stopUse();
   }
+  /** ServerPlayer.postEffects: the post effects /posteffect put over the player's view, in the order added */
+  postEffects: string[] = [];
   /** ServerPlayer.shoulderEntityLeft and shoulderEntityRight: the saved parrots on the shoulders, and when the last one sat down */
   shoulder: [any, any] = [null, null]; shoulderSince = 0;
   save(): unknown {
     return { sh: this.shoulder[0] || this.shoulder[1] ? this.shoulder : undefined, eff: this.effects.save(), abs: this.absorption || undefined, rest: this.timeSinceRest, st: this.stats.toJSON(), mode: this.mode, prev: this.previousMode ?? undefined, inv: this.inv.toJSON(), sel: this.inv.selected, health: this.health, food: this.food, sat: this.saturation, exh: this.exhaustion, air: this.air, fire: this.fireTicks, frz: this.ticksFrozen || undefined,
-      xp: [this.xpLevel, this.xpProgress, this.xpTotal], score: this.score || undefined, ld: this.lastDeath ?? undefined, wst: this.game.sculk.saveTracker(), items: this.entities.save(), orbs: this.orbs.save(), es: this.enchantSeed, dead: this.dead, ender: this.enderItems.some((i) => i) ? this.enderItems : undefined, rop: this.raidOmenPos ?? undefined, at: this.attrs.empty ? undefined : this.attrs.save() };
+      xp: [this.xpLevel, this.xpProgress, this.xpTotal], score: this.score || undefined, ld: this.lastDeath ?? undefined, wst: this.game.sculk.saveTracker(), items: this.entities.save(), orbs: this.orbs.save(), es: this.enchantSeed, dead: this.dead, ender: this.enderItems.some((i) => i) ? this.enderItems : undefined, rop: this.raidOmenPos ?? undefined, at: this.attrs.empty ? undefined : this.attrs.save(), pe: this.postEffects.length ? this.postEffects : undefined };
   }
   load(o: any) {
     if (!o) return;
     this.raidOmenPos = Array.isArray(o.rop) ? o.rop : null;
     this.attrs.load(o.at);
+    this.postEffects = Array.isArray(o.pe) ? o.pe.filter((s: unknown) => typeof s === 'string') : [];
     if (GAME_MODES.includes(o.mode)) this.mode = o.mode;
     this.previousMode = GAME_MODES.includes(o.prev) ? o.prev : null;
     this.inv.load(o.inv); this.inv.selected = o.sel ?? 0;
@@ -800,6 +807,8 @@ export class Survival {
   respawn() {
     const g = this.game, p = g.player;
     this.reset(); this.xpConsumed = false;
+    // ServerPlayer.restoreFrom after a death: the base values of the attributes stay, their modifiers and the post effects go
+    this.attrs.mods.clear(); this.postEffects = [];
     // ServerPlayer.restoreFrom: the score stays only with the game rule keep_inventory (or for a spectator)
     if (!g.rules.keepInventory && !this.spectator) this.score = 0;
     p.fallDistance = 0; p.flying = false; p.spinTicks = 0; this.spinDmg = 0; this.spinItem = null; this.resetImpulse(); this.arrowCount = 0; this.removeArrowTime = 0; this.stingerCount = 0; this.removeStingerTime = 0;

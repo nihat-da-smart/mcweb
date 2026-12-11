@@ -58,6 +58,8 @@ command('jfr stop', (c) => { throw c.fail('commands.jfr.dump.failed', "Attempted
 
 // ---------------- /publish: a page cannot open a port to the local network (MinecraftServer.publishServer fails)
 command(['publish', 'publish allowCommands', 'publish allowCommands port'], (c) => { throw c.fail('commands.publish.failed'); });
+// /unpublish (UnpublishCommand): nothing was ever published
+command('unpublish', (c) => { throw c.fail('commands.unpublish.notPublished'); });
 
 // ---------------- /fetchprofile: no profile service can be reached; the player and mannequins have their own profiles
 command('fetchprofile name name', (c) => {

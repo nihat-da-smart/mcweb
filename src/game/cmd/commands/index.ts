@@ -17,3 +17,5 @@ import './server';
 import './tick';
 import './spread';
 import './attribute';
+import './view';
+import './forceload';

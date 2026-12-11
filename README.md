@@ -97,7 +97,7 @@ Commands work in worlds with "Allow Commands" (on by default for creative worlds
 `/effect`, `/enchant`, `/xp`, `/tp`, `/kill`, `/summon`, `/setblock`, `/fill`, `/gamerule`, `/spawnpoint`,
 `/setworldspawn`, `/recipe`, `/advancement`, `/locate structure`, `/scoreboard`, `/trigger`, `/execute`, `/tellraw`,
 `/title`, `/tag`, `/team`, `/teammsg` (`/tm`), `/ride`, `/rotate`, `/damage`, `/random`, `/playsound`, `/stopsound`,
-`/particle`, `/swing`, `/version`, `/kick`, `/data`, `/clone`, `/fillbiome`, `/item`, `/loot`, `/place` (`feature`, `template`, `structure`, `jigsaw`), `/worldborder`, `/bossbar`, `/tick`, `/spreadplayers`, `/attribute`, `/stopwatch`, `/debug` (`start`, `stop`), `/jfr`, `/publish`, `/fetchprofile`, `/seed`, `/say`, `/me`, `/msg` (`/tell`, `/w`), `/list` and `/help`; without
+`/particle`, `/swing`, `/version`, `/kick`, `/data`, `/clone`, `/fillbiome`, `/item`, `/loot`, `/place` (`feature`, `template`, `structure`, `jigsaw`), `/worldborder`, `/bossbar`, `/tick`, `/spreadplayers`, `/attribute`, `/spectate`, `/posteffect`, `/forceload`, `/stopwatch`, `/debug` (`start`, `stop`), `/jfr`, `/publish`, `/unpublish`, `/fetchprofile`, `/seed`, `/say`, `/me`, `/msg` (`/tell`, `/w`), `/list` and `/help`; without
 cheats the ones anyone may use.
 They run as the game runs them, from its own command tree: every command, `/execute` stage and redirect parsed the way
 Brigadier parses it, with the game's errors (the message, then the place in the command marked in red), the result each
@@ -825,6 +825,13 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   in the game
 - `/spreadplayers`: spreads entities (or teams of them) at random within a square on safe ground, keeping them apart,
   under a height as well if given; far places are looked at without loading the world there first
+- spectating: a spectator who clicks a mob (or uses `/spectate`) sees through its eyes, turning as its head turns, until
+  the mob is gone or sneak is pressed. In first person a creeper's sight is green and coarse, a spider's (and a cave
+  spider's) many-eyed and blurred at the edges, an enderman's inverted (F4 turns that off and on); F5 shows the mob
+  from behind. The post effects run the game's own shaders (`post_effect` and `shaders/post`, read from your files by
+  the setup), and `/posteffect` puts any of them over the player's view (kept with the player, gone after a death)
+- `/forceload`: chunks kept loaded and ticking however far away the player is (their mobs, blocks, random ticks and the
+  ring of chunks around them), up to 256 at a time, kept with the dimension. Only the dimension the player is in runs
 - mannequins (`/summon mannequin`): a figure with a player's body in the first default skin (or a skin texture its
   profile names), standing, crouching, swimming, gliding or sleeping as its data says, with the layers of its skin it
   shows, the hand it favours, what it wears and holds, and a label under its name ("NPC", one of its own, or none). It

@@ -174,7 +174,7 @@ function playerData(g: Game, e: Ent): Compound {
   put(c, 'Dimension', str(ns(g.dim)));
   put(c, 'spawn_extra_particles_on_fall', byte(0));
   if (sv.raidOmenPos) put(c, 'raid_omen_position', intArray(sv.raidOmenPos.map(Math.floor)));
-  put(c, 'post_effects', list([]));
+  put(c, 'post_effects', list(g.survival.postEffects.map((s) => str(s))));
   const held = inv.items[inv.selected];
   if (held) put(c, 'SelectedItem', stackTag(held));
   return c;

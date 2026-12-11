@@ -1736,7 +1736,7 @@ export class Mobs {
     for (const m of this.list) if (m instanceof Cat && m.alive && m.data.pose) { const b = m.box(); if (b[3] > x && b[0] < x + 1 && b[4] > y + 1 && b[1] < y + 2 && b[5] > z && b[2] < z + 1) return true; }
     return false;
   }
-  pick(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, reach: number): { mob: Mob; dist: number; part?: DragonPart } | null {
+  pick(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, reach: number, except: Mob | null = null): { mob: Mob; dist: number; part?: DragonPart } | null {
     let best: Mob | null = null, bd = reach, bestPart: DragonPart | undefined; const riding = this.game.player.vehicle;
     const o = [ox, oy, oz], d = [dx, dy, dz];
     const clip = (b: number[]): number => {
@@ -1749,7 +1749,7 @@ export class Mobs {
       return t0;
     };
     for (const m of this.list) {
-      if (!m.alive || m === riding || !m.pickable()) continue;
+      if (!m.alive || m === riding || m === except || !m.pickable()) continue;
       // the dragon is not picked itself: its parts are (EnderDragon.isPickable, EnderDragonPart.isPickable)
       if (m instanceof EnderDragon) {
         for (const part of m.parts) { const t = clip(partBox(part)); if (t >= 0 && t < bd) { bd = t; best = m; bestPart = part; } }

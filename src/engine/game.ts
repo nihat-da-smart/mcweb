@@ -1,4 +1,6 @@
 // Game bootstrap and main loop: assets, world lifecycle, player, input, interaction, rendering.
+import type { Ent } from '../game/cmd/ents';
+import { PostEffects } from './postchain';
 import { FORMAT_COLORS } from '../ui/gfx';
 import { TEAM_CODES } from '../game/cmd/text';
 import { CommandBlocks, GAME_MASTER_BLOCKS } from '../game/commandblocks';
@@ -197,6 +199,40 @@ export class Game {
   renderer!: Renderer; ui!: UiManager; uiAssets!: UiAssets; icons!: Icons; hud!: Hud; guiEntity: GuiEntity | null = null;
   /** the overworld clock's fraction of a tick and rate (its ticks are dayTime, its pause the rule clockPaused), and the End's clock */
   dayPartial = 0; dayRate = 1; endClock = { total: 0, partial: 0, rate: 1, paused: false };
+  /**
+   * ServerPlayer.camera and Minecraft.cameraEntity: what a spectator sees through (a mob clicked on, or /spectate); its eyes
+   * come half way nearer each tick (Camera.eyeHeight). null: the player's own
+   */
+  spectated: Ent | null = null; private camEye = 0; private camEyeO = 0;
+  /** GameRenderer.spectatedEntityPostEffect and spectatedEntityEffectActive (the F4 key turns it off and on) */
+  private spectatedEffect: string | null = null; private spectatedEffectOn = false;
+  /** ServerPlayer.setCamera: see through another entity (null, or the player: one's own eyes again), put there at once */
+  setCamera(e: Ent | null) {
+    if (e && e.isPlayer) e = null;
+    if ((e?.ref ?? null) === (this.spectated?.ref ?? null)) return;
+    this.spectated = e;
+    if (e) { this.camEye = this.camEyeO = this.player.eyeHeight; this.snapToCamera(); }
+    this.checkEntityPostEffect();
+  }
+  /** Entity.getViewYRot and getViewXRot: a living thing looks where its head turns */
+  viewOf(e: Ent, a: number): { yaw: number; pitch: number; look: [number, number, number] } {
+    const m = e.ref instanceof Mob ? e.ref : null;
+    const lerpDeg = (o: number, n: number) => { let d = (n - o) % 360; if (d >= 180) d -= 360; if (d < -180) d += 360; return o + d * a; };
+    const yaw = m ? lerpDeg(m.yHeadRotO, m.yHeadRot) : e.yaw, pitch = m ? m.xRotO + (m.xRot - m.xRotO) * a : e.pitch;
+    const yr = (yaw * Math.PI) / 180, pr = (pitch * Math.PI) / 180, c = Math.cos(pr);
+    return { yaw, pitch, look: [-Math.sin(yr) * c, -Math.sin(pr), Math.cos(yr) * c] };
+  }
+  /** GameRenderer.checkEntityPostEffect: in first person, a creeper's sight, a spider's (or a cave spider's), an enderman's */
+  private checkEntityPostEffect() {
+    const t = this.options.cameraType === 0 ? this.spectated?.type : undefined;
+    this.spectatedEffect = t === 'creeper' ? 'minecraft:creeper' : t === 'spider' || t === 'cave_spider' ? 'minecraft:spider' : t === 'enderman' ? 'minecraft:invert' : null;
+    this.spectatedEffectOn = !!this.spectatedEffect;
+  }
+  /** ServerPlayer.tick: a spectator seeing through another entity is put where it is, turned as it is (absSnapTo) */
+  private snapToCamera() {
+    const e = this.spectated!, p = this.player;
+    p.ox = p.x; p.oy = p.y; p.oz = p.z; p.x = e.x; p.y = e.y; p.z = e.z; p.vx = p.vy = p.vz = 0; p.yaw = e.yaw; p.pitch = e.pitch;
+  }
   /** Hud.spectatorGui: the spectator's menu */
   spectatorGui = new SpectatorGui(this);
   /** the world's scoreboard (objectives, scores, teams), and the world it was read for */
@@ -431,6 +467,8 @@ export class Game {
     uiAssets.sheets.forEach((s, k) => this.renderer.provideTexture(fontSheet(k), s));
     this.renderer.setClouds(cloudsImg);
     this.renderer.setSkin(await step(tryImage('skin.png')));
+    const post = await step(fetch('post_effects.json').then((r) => (r.ok ? r.json() : null)).catch(() => null));
+    if (post) this.renderer.post = new PostEffects(this.renderer.gl, post);
     this.itemData = new ItemData(await step(fetch('itemdata.json').then((r) => (r.ok ? r.json() : null)).catch(() => null)));
     this.itemUse = new ItemUse(this);
     await loadAttributes();
@@ -656,6 +694,8 @@ export class Game {
       this.survival.entities.load(here.items); this.survival.orbs.load(here.orbs);
       // (saves from before the crystals were entities hold their spawn data)
       this.portals.load(here.portals); this.endFight.load(here.fight, Array.isArray(here.crystals) ? here.crystals : []);
+      // ForcedChunksSavedData: the chunks /forceload keeps in this dimension
+      if (Array.isArray(here.forced)) for (const k of here.forced) if (typeof k === 'string') { const [cx, cz] = k.split(',').map(Number); if (Number.isInteger(cx) && Number.isInteger(cz)) world.setForced(cx, cz, true); }
       if (travel) { this.player.setPos(travel.x, travel.y, travel.z); this.player.yaw = travel.yaw; this.player.pitch = travel.pitch; this.player.vx = travel.vx; this.player.vy = travel.vy; this.player.vz = travel.vz; }
       if (saved.trader) this.mobs.traderData = { delay: saved.trader.delay ?? 24000, chance: saved.trader.chance ?? 25, tick: saved.trader.tick ?? 1200 };
       this.sleep.load(saved.sleep); this.seenCredits = !!saved.seenCredits;
@@ -716,7 +756,7 @@ export class Game {
     if (!this.save_ || !this.spawned || !this.world || this.world.disposed) return;
     const p = this.player;
     // the things of the dimension under its own key; the player's own state with the dimension they are in
-    void this.store.setMeta('dim:' + this.dim, { raids: this.raids.save(), mobs: this.mobs.save(), boats: this.boats.save(), projectiles: this.projectiles.save(), items: this.survival.entities.save(), orbs: this.survival.orbs.save(), portals: this.portals.save(), fight: this.endFight.save(), frames: this.itemFrames.save(), paintings: this.paintings.save(), displays: this.displays.save((d) => toJson(entityData(this, this.cmdEntities.display(d)))), cushions: this.cushions.save((c) => toJson(entityData(this, this.cmdEntities.cushion(c)))), ominousItems: this.trials.save() });
+    void this.store.setMeta('dim:' + this.dim, { raids: this.raids.save(), mobs: this.mobs.save(), boats: this.boats.save(), projectiles: this.projectiles.save(), items: this.survival.entities.save(), orbs: this.survival.orbs.save(), portals: this.portals.save(), fight: this.endFight.save(), frames: this.itemFrames.save(), paintings: this.paintings.save(), displays: this.displays.save((d) => toJson(entityData(this, this.cmdEntities.display(d)))), cushions: this.cushions.save((c) => toJson(entityData(this, this.cmdEntities.cushion(c)))), ominousItems: this.trials.save(), forced: this.world.forced.size ? [...this.world.forced] : undefined });
     if (this.maps?.needsSave()) void this.store.setMeta('maps', this.maps.save());
     void this.store.setMeta('advancements', this.advancements.save());
     void this.store.setMeta('scoreboard', this.scoreboard.save());
@@ -1716,7 +1756,10 @@ export class Game {
   private handleKeybinds() {
     const k = this.options.keys, o = this.options, sv = this.survival;
     this.world.urgentEdits = true;
-    while (k.togglePerspective.consumeClick()) o.cameraType = ((o.cameraType + 1) % 3) as 0 | 1 | 2;
+    while (k.togglePerspective.consumeClick()) {
+      const first = o.cameraType === 0; o.cameraType = ((o.cameraType + 1) % 3) as 0 | 1 | 2;
+      if (first !== (o.cameraType === 0)) this.checkEntityPostEffect();
+    }
     while (k.smoothCamera.consumeClick()) o.smoothCamera = !o.smoothCamera;
     while (k.toggleGui.consumeClick()) o.hideGui = !o.hideGui;
     // Minecraft.handleKeybinds: the advancements screen
@@ -1724,7 +1767,7 @@ export class Game {
     while (k.socialInteractions.consumeClick()) this.overlayMessage(this.uiAssets.tr('multiplayer.socialInteractions.not_available'));
     while (k.chat.consumeClick()) this.openChat('');
     if (!this.ui.screen && k.command.consumeClick()) this.openChat('/');
-    k.toggleSpectatorShaderEffects.drain();
+    while (k.toggleSpectatorShaderEffects.consumeClick()) this.spectatedEffectOn = !this.spectatedEffectOn;
     for (let i = 0; i < 9; i++) {
       const save = k.saveHotbar.isDown, load = k.loadHotbar.isDown;
       if (!k.hotbar[i].consumeClick()) continue;
@@ -1767,8 +1810,8 @@ export class Game {
     // LocalPlayer.isHandsBusy: the hands are on the paddles
     if (this.boats.handsBusy()) return false;
     const sv = this.survival;
-    // a spectator's click does nothing here (it would enter the view of a mob)
-    if (sv.spectator) return true;
+    // ServerPlayer.attack for a spectator: the camera goes into what was clicked
+    if (sv.spectator) { if (this.mobHit) this.setCamera(this.cmdEntities.mob(this.mobHit)); return true; }
     // Player.cannotAttackWithItem: a spear does nothing until its swing has recharged
     const held = this.hotbar[this.slot];
     if (this.spears.cannotAttack(held, 0)) return false;
@@ -2275,68 +2318,69 @@ export class Game {
     // Minecraft.tick: use delay, crosshair target, key bindings, then the world and the entities
     if (this.rightClickDelay > 0) this.rightClickDelay--;
     if (!this.ui.screen) {
-      const e = p.look(), ey = p.y + p.eyeHeight;
-      this.hit = this.clip(p.x, ey, p.z, e[0], e[1], e[2], this.reach);
+      // (GameRenderer.pick: from the eyes of the camera entity, along its view: a spectator's, of what it sees through)
+      const sp = this.spectated, e = sp ? this.viewOf(sp, 1).look : p.look(), ey = sp ? sp.y + sp.eyeHeight : p.y + p.eyeHeight, vx = sp ? sp.x : p.x, vz = sp ? sp.z : p.z;
+      this.hit = this.clip(vx, ey, vz, e[0], e[1], e[2], this.reach);
       // GameRenderer.pick: a mob in front of the block is the target (entity reach 3, 5 in creative)
       this.mobHit = null;
-      const mh = this.mobs.pick(p.x, ey, p.z, e[0], e[1], e[2], this.entityReach);
+      const mh = this.mobs.pick(vx, ey, vz, e[0], e[1], e[2], this.entityReach, sp?.ref instanceof Mob ? sp.ref : null);
       this.mobHitPart = null;
-      if (mh && mh.dist < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity)) { this.mobHit = mh.mob; this.mobHitPart = mh.part ?? null; this.mobHitY = ey + e[1] * mh.dist; this.hit = null; }
+      if (mh && mh.dist < (this.hit ? Math.hypot(this.hit.px - vx, this.hit.py - ey, this.hit.pz - vz) : Infinity)) { this.mobHit = mh.mob; this.mobHitPart = mh.part ?? null; this.mobHitY = ey + e[1] * mh.dist; this.hit = null; }
       // an end crystal counts like a mob (EndCrystal.isPickable)
       this.crystalHit = null;
-      const xh = this.survival.spectator ? null : this.endFight.pick(p.x, ey, p.z, e[0], e[1], e[2], this.entityReach);
-      if (xh && xh.dist < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity) && (!this.mobHit || xh.dist < (mh?.dist ?? Infinity))) {
+      const xh = this.survival.spectator ? null : this.endFight.pick(vx, ey, vz, e[0], e[1], e[2], this.entityReach);
+      if (xh && xh.dist < (this.hit ? Math.hypot(this.hit.px - vx, this.hit.py - ey, this.hit.pz - vz) : Infinity) && (!this.mobHit || xh.dist < (mh?.dist ?? Infinity))) {
         this.crystalHit = xh.crystal; this.mobHit = null; this.hit = null;
       }
       // a minecart counts like a mob (a spectator's ray goes through it)
       this.cartHit = null;
-      const ch = this.survival.spectator ? null : this.carts.pick(p.x, ey, p.z, e[0], e[1], e[2], this.entityReach);
-      if (ch && ch.dist < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity) && (!mh || !this.mobHit || ch.dist < mh.dist)) { this.cartHit = ch.cart; this.mobHit = null; this.hit = null; }
+      const ch = this.survival.spectator ? null : this.carts.pick(vx, ey, vz, e[0], e[1], e[2], this.entityReach);
+      if (ch && ch.dist < (this.hit ? Math.hypot(this.hit.px - vx, this.hit.py - ey, this.hit.pz - vz) : Infinity) && (!mh || !this.mobHit || ch.dist < mh.dist)) { this.cartHit = ch.cart; this.mobHit = null; this.hit = null; }
       // and so does a boat (AbstractBoat.isPickable), not the one the player sits in
       this.boatHit = null;
-      const oh = this.survival.spectator ? null : this.boats.pick(p.x, ey, p.z, e[0], e[1], e[2], this.entityReach);
-      if (oh && oh.dist < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity) && (!this.mobHit || oh.dist < (mh?.dist ?? Infinity)) && (!this.cartHit || oh.dist < (ch?.dist ?? Infinity))) { this.boatHit = oh.boat; this.mobHit = null; this.cartHit = null; this.hit = null; }
+      const oh = this.survival.spectator ? null : this.boats.pick(vx, ey, vz, e[0], e[1], e[2], this.entityReach);
+      if (oh && oh.dist < (this.hit ? Math.hypot(this.hit.px - vx, this.hit.py - ey, this.hit.pz - vz) : Infinity) && (!this.mobHit || oh.dist < (mh?.dist ?? Infinity)) && (!this.cartHit || oh.dist < (ch?.dist ?? Infinity))) { this.boatHit = oh.boat; this.mobHit = null; this.cartHit = null; this.hit = null; }
       // a knot on a fence counts like a mob
       this.knotHit = null;
-      const kh = this.survival.spectator ? null : this.mobs.pickKnot(p.x, ey, p.z, e[0], e[1], e[2], this.entityReach);
-      if (kh && kh.dist < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity) && (!this.mobHit || kh.dist < (mh?.dist ?? Infinity)) && (!this.cartHit || kh.dist < (ch?.dist ?? Infinity)) && (!this.boatHit || kh.dist < (oh?.dist ?? Infinity))) {
+      const kh = this.survival.spectator ? null : this.mobs.pickKnot(vx, ey, vz, e[0], e[1], e[2], this.entityReach);
+      if (kh && kh.dist < (this.hit ? Math.hypot(this.hit.px - vx, this.hit.py - ey, this.hit.pz - vz) : Infinity) && (!this.mobHit || kh.dist < (mh?.dist ?? Infinity)) && (!this.cartHit || kh.dist < (ch?.dist ?? Infinity)) && (!this.boatHit || kh.dist < (oh?.dist ?? Infinity))) {
         this.knotHit = kh.knot; this.mobHit = null; this.cartHit = null; this.boatHit = null; this.hit = null;
       }
       // a ghast's fireball is a target too (Projectile.isPickable, a block of pick radius): a blow sends it back
       this.ballHit = null;
-      const bh = this.survival.spectator ? null : this.projectiles.pickFireball(p.x, ey, p.z, e[0], e[1], e[2], this.entityReach);
-      if (bh && bh.dist < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity) && (!this.mobHit || bh.dist < (mh?.dist ?? Infinity)) && (!this.cartHit || bh.dist < (ch?.dist ?? Infinity)) && (!this.boatHit || bh.dist < (oh?.dist ?? Infinity)) && (!this.knotHit || bh.dist < (kh?.dist ?? Infinity))) {
+      const bh = this.survival.spectator ? null : this.projectiles.pickFireball(vx, ey, vz, e[0], e[1], e[2], this.entityReach);
+      if (bh && bh.dist < (this.hit ? Math.hypot(this.hit.px - vx, this.hit.py - ey, this.hit.pz - vz) : Infinity) && (!this.mobHit || bh.dist < (mh?.dist ?? Infinity)) && (!this.cartHit || bh.dist < (ch?.dist ?? Infinity)) && (!this.boatHit || bh.dist < (oh?.dist ?? Infinity)) && (!this.knotHit || bh.dist < (kh?.dist ?? Infinity))) {
         this.ballHit = bh.ball; this.mobHit = null; this.cartHit = null; this.boatHit = null; this.knotHit = null; this.hit = null;
       }
       // and so is a shulker's bullet (ShulkerBullet.isPickable)
       this.bulletHit = null;
-      const uh = this.survival.spectator ? null : this.projectiles.pickBullet(p.x, ey, p.z, e[0], e[1], e[2], this.entityReach);
-      if (uh && uh.dist < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity) && (!this.mobHit || uh.dist < (mh?.dist ?? Infinity)) && (!this.cartHit || uh.dist < (ch?.dist ?? Infinity)) && (!this.boatHit || uh.dist < (oh?.dist ?? Infinity)) && (!this.knotHit || uh.dist < (kh?.dist ?? Infinity)) && (!this.ballHit || uh.dist < (bh?.dist ?? Infinity))) {
+      const uh = this.survival.spectator ? null : this.projectiles.pickBullet(vx, ey, vz, e[0], e[1], e[2], this.entityReach);
+      if (uh && uh.dist < (this.hit ? Math.hypot(this.hit.px - vx, this.hit.py - ey, this.hit.pz - vz) : Infinity) && (!this.mobHit || uh.dist < (mh?.dist ?? Infinity)) && (!this.cartHit || uh.dist < (ch?.dist ?? Infinity)) && (!this.boatHit || uh.dist < (oh?.dist ?? Infinity)) && (!this.knotHit || uh.dist < (kh?.dist ?? Infinity)) && (!this.ballHit || uh.dist < (bh?.dist ?? Infinity))) {
         this.bulletHit = uh.bullet; this.ballHit = null; this.mobHit = null; this.cartHit = null; this.boatHit = null; this.knotHit = null; this.hit = null;
       }
       // an item frame on a wall (BlockAttachedEntity.isPickable)
       this.frameHit = null;
-      const fh = this.survival.spectator ? null : this.itemFrames.pick(p.x, ey, p.z, e[0], e[1], e[2], this.entityReach);
-      if (fh && fh.dist < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity) && (!this.mobHit || fh.dist < (mh?.dist ?? Infinity)) && (!this.cartHit || fh.dist < (ch?.dist ?? Infinity)) && (!this.boatHit || fh.dist < (oh?.dist ?? Infinity)) && (!this.knotHit || fh.dist < (kh?.dist ?? Infinity)) && (!this.ballHit || fh.dist < (bh?.dist ?? Infinity)) && (!this.bulletHit || fh.dist < (uh?.dist ?? Infinity)) && (!this.crystalHit || fh.dist < (xh?.dist ?? Infinity))) {
+      const fh = this.survival.spectator ? null : this.itemFrames.pick(vx, ey, vz, e[0], e[1], e[2], this.entityReach);
+      if (fh && fh.dist < (this.hit ? Math.hypot(this.hit.px - vx, this.hit.py - ey, this.hit.pz - vz) : Infinity) && (!this.mobHit || fh.dist < (mh?.dist ?? Infinity)) && (!this.cartHit || fh.dist < (ch?.dist ?? Infinity)) && (!this.boatHit || fh.dist < (oh?.dist ?? Infinity)) && (!this.knotHit || fh.dist < (kh?.dist ?? Infinity)) && (!this.ballHit || fh.dist < (bh?.dist ?? Infinity)) && (!this.bulletHit || fh.dist < (uh?.dist ?? Infinity)) && (!this.crystalHit || fh.dist < (xh?.dist ?? Infinity))) {
         this.frameHit = fh.frame; this.bulletHit = null; this.ballHit = null; this.mobHit = null; this.cartHit = null; this.boatHit = null; this.knotHit = null; this.crystalHit = null; this.hit = null;
       }
       // a painting too
       this.paintingHit = null;
-      const ph = this.survival.spectator ? null : this.paintings.pick(p.x, ey, p.z, e[0], e[1], e[2], this.entityReach);
-      if (ph && ph.dist < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity) && (!this.mobHit || ph.dist < (mh?.dist ?? Infinity)) && (!this.cartHit || ph.dist < (ch?.dist ?? Infinity)) && (!this.boatHit || ph.dist < (oh?.dist ?? Infinity)) && (!this.knotHit || ph.dist < (kh?.dist ?? Infinity)) && (!this.ballHit || ph.dist < (bh?.dist ?? Infinity)) && (!this.bulletHit || ph.dist < (uh?.dist ?? Infinity)) && (!this.crystalHit || ph.dist < (xh?.dist ?? Infinity)) && (!this.frameHit || ph.dist < (fh?.dist ?? Infinity))) {
+      const ph = this.survival.spectator ? null : this.paintings.pick(vx, ey, vz, e[0], e[1], e[2], this.entityReach);
+      if (ph && ph.dist < (this.hit ? Math.hypot(this.hit.px - vx, this.hit.py - ey, this.hit.pz - vz) : Infinity) && (!this.mobHit || ph.dist < (mh?.dist ?? Infinity)) && (!this.cartHit || ph.dist < (ch?.dist ?? Infinity)) && (!this.boatHit || ph.dist < (oh?.dist ?? Infinity)) && (!this.knotHit || ph.dist < (kh?.dist ?? Infinity)) && (!this.ballHit || ph.dist < (bh?.dist ?? Infinity)) && (!this.bulletHit || ph.dist < (uh?.dist ?? Infinity)) && (!this.crystalHit || ph.dist < (xh?.dist ?? Infinity)) && (!this.frameHit || ph.dist < (fh?.dist ?? Infinity))) {
         this.paintingHit = ph.painting; this.frameHit = null; this.bulletHit = null; this.ballHit = null; this.mobHit = null; this.cartHit = null; this.boatHit = null; this.knotHit = null; this.crystalHit = null; this.hit = null;
       }
       // an interaction (Interaction.isPickable)
       this.interactionHit = null;
-      const ih = this.survival.spectator ? null : this.displays.pick(p.x, ey, p.z, e[0], e[1], e[2], this.entityReach);
-      if (ih && ih[1] < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity) && (!this.mobHit || ih[1] < (mh?.dist ?? Infinity)) && (!this.cartHit || ih[1] < (ch?.dist ?? Infinity)) && (!this.boatHit || ih[1] < (oh?.dist ?? Infinity)) && (!this.knotHit || ih[1] < (kh?.dist ?? Infinity)) && (!this.ballHit || ih[1] < (bh?.dist ?? Infinity)) && (!this.bulletHit || ih[1] < (uh?.dist ?? Infinity)) && (!this.crystalHit || ih[1] < (xh?.dist ?? Infinity)) && (!this.frameHit || ih[1] < (fh?.dist ?? Infinity)) && (!this.paintingHit || ih[1] < (ph?.dist ?? Infinity))) {
+      const ih = this.survival.spectator ? null : this.displays.pick(vx, ey, vz, e[0], e[1], e[2], this.entityReach);
+      if (ih && ih[1] < (this.hit ? Math.hypot(this.hit.px - vx, this.hit.py - ey, this.hit.pz - vz) : Infinity) && (!this.mobHit || ih[1] < (mh?.dist ?? Infinity)) && (!this.cartHit || ih[1] < (ch?.dist ?? Infinity)) && (!this.boatHit || ih[1] < (oh?.dist ?? Infinity)) && (!this.knotHit || ih[1] < (kh?.dist ?? Infinity)) && (!this.ballHit || ih[1] < (bh?.dist ?? Infinity)) && (!this.bulletHit || ih[1] < (uh?.dist ?? Infinity)) && (!this.crystalHit || ih[1] < (xh?.dist ?? Infinity)) && (!this.frameHit || ih[1] < (fh?.dist ?? Infinity)) && (!this.paintingHit || ih[1] < (ph?.dist ?? Infinity))) {
         this.interactionHit = ih[0]; this.paintingHit = null; this.frameHit = null; this.bulletHit = null; this.ballHit = null; this.mobHit = null; this.cartHit = null; this.boatHit = null; this.knotHit = null; this.crystalHit = null; this.hit = null;
       }
       // a cushion (BlockAttachedEntity.isPickable): nearer than whatever was found so far
       this.cushionHit = null;
-      const qh = this.survival.spectator ? null : this.cushions.pick(p.x, ey, p.z, e[0], e[1], e[2], this.entityReach);
+      const qh = this.survival.spectator ? null : this.cushions.pick(vx, ey, vz, e[0], e[1], e[2], this.entityReach);
       if (qh) {
-        const sofar = this.interactionHit ? ih![1] : this.paintingHit ? ph!.dist : this.frameHit ? fh!.dist : this.crystalHit ? xh!.dist : this.bulletHit ? uh!.dist : this.ballHit ? bh!.dist : this.knotHit ? kh!.dist : this.boatHit ? oh!.dist : this.cartHit ? ch!.dist : this.mobHit ? mh!.dist : this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity;
+        const sofar = this.interactionHit ? ih![1] : this.paintingHit ? ph!.dist : this.frameHit ? fh!.dist : this.crystalHit ? xh!.dist : this.bulletHit ? uh!.dist : this.ballHit ? bh!.dist : this.knotHit ? kh!.dist : this.boatHit ? oh!.dist : this.cartHit ? ch!.dist : this.mobHit ? mh!.dist : this.hit ? Math.hypot(this.hit.px - vx, this.hit.py - ey, this.hit.pz - vz) : Infinity;
         if (qh.dist < sofar) { this.cushionHit = qh.cushion; this.interactionHit = null; this.paintingHit = null; this.frameHit = null; this.bulletHit = null; this.ballHit = null; this.mobHit = null; this.cartHit = null; this.boatHit = null; this.knotHit = null; this.crystalHit = null; this.hit = null; }
       }
       this.handleKeybinds();
@@ -2381,8 +2425,12 @@ export class Game {
     if (this.bossBars().some((b) => b.darken)) this.darken = Math.min(this.darken + 0.05, 1); else if (this.darken > 0) this.darken = Math.max(this.darken - 0.0125, 0);
     // LocalPlayer.handlePortalTransitionEffect and Entity.handlePortal: the swirl, and the trip once it has been long enough
     this.portals.tick();
-    // the dead and the sleeping do not move
-    if (this.survival.dead || this.sleep.sleeping) { p.ox = p.x; p.oy = p.y; p.oz = p.z; p.vx = p.vy = p.vz = 0; } else {
+    // ServerPlayer.tick: a spectator seeing through another entity goes with it, until it is gone or the sneak key is down
+    // (Camera.tick: the eyes come half way to its eye height)
+    if (this.spectated) { const e = this.spectated; if (!this.survival.spectator || !e.alive || this.options.keys.shift.isDown) this.setCamera(null); else this.snapToCamera(); }
+    this.camEyeO = this.camEye; if (this.spectated) this.camEye += (this.spectated.eyeHeight - this.camEye) * 0.5;
+    // the dead and the sleeping do not move, nor does one who sees through something else
+    if (this.spectated) { /* moved with it */ } else if (this.survival.dead || this.sleep.sleeping) { p.ox = p.x; p.oy = p.y; p.oz = p.z; p.vx = p.vy = p.vz = 0; } else {
       // KeyboardInput.tick: the movement keys as they are now
       const k = this.options.keys;
       this.player.sprintWindow = this.options.sprintWindow; this.player.autoJump = this.options.autoJump;
@@ -2487,15 +2535,19 @@ export class Game {
     } else {
       const asleep = this.sleep.sleeping, o = this.options, sv = this.survival, third = o.cameraType !== 0;
       // Camera.setup for a sleeper: the eyes of the lying pose (0.2) and 0.3 more, looking along the bed
-      const ex = p.ox + (p.x - p.ox) * a, ey = asleep ? p.y + 0.2 + (third ? 0 : 0.3) : p.eyeY(a), ez = p.oz + (p.z - p.oz) * a;
+      // (Camera.setup with another camera entity: where it is between ticks, at the height its eyes have come to, along its view)
+      const sp = this.spectated, spm = sp?.ref instanceof Mob ? sp.ref : null, spv = sp ? this.viewOf(sp, a) : null, eyeH = this.camEyeO + (this.camEye - this.camEyeO) * a;
+      const ex = spm ? spm.ox + (spm.x - spm.ox) * a : sp ? sp.x : p.ox + (p.x - p.ox) * a;
+      const ey = spm ? spm.oy + (spm.y - spm.oy) * a + eyeH : sp ? sp.y + eyeH : asleep ? p.y + 0.2 + (third ? 0 : 0.3) : p.eyeY(a);
+      const ez = spm ? spm.oz + (spm.z - spm.oz) * a : sp ? sp.z : p.oz + (p.z - p.oz) * a;
       // a detached camera (F5) looks at the player from four blocks away, from behind or (mirrored) from the front
       // (the turn a boat gave the player this tick is spread over the frames: Entity.getViewYRot between yRotO and yRot)
-      let cx = ex, cy = ey, cz = ez, yaw = asleep && !third ? this.sleep.viewYaw() : p.yaw - p.turnO * (1 - a), pitch = asleep && !third ? 0 : p.pitch;
+      let cx = ex, cy = ey, cz = ez, yaw = spv ? spv.yaw : asleep && !third ? this.sleep.viewYaw() : p.yaw - p.turnO * (1 - a), pitch = spv ? spv.pitch : asleep && !third ? 0 : p.pitch;
       if (third) {
         if (o.cameraType === 2) { yaw += 180; pitch = -pitch; }
         // (Camera.setup: as far as the player's camera_distance attribute or the mount's, whichever is further (a happy ghast's
         // eight), each by its scale)
-        const own = Math.fround(p.scale * Math.fround(this.survival.attribute('camera_distance', 4))), v = p.vehicle;
+        const own = sp ? (spm ? Math.fround(spm.scale * Math.fround(spm.attrValue('camera_distance'))) : 4) : Math.fround(p.scale * Math.fround(this.survival.attribute('camera_distance', 4))), v = sp ? spm?.vehicle : p.vehicle;
         const camDist = v instanceof Mob ? Math.max(own, Math.fround(v.scale * Math.fround(v.attrValue('camera_distance')))) : own;
         const yr = (yaw * Math.PI) / 180, pr = (pitch * Math.PI) / 180, f = [-Math.sin(yr) * Math.cos(pr), -Math.sin(pr), Math.cos(yr) * Math.cos(pr)], dist = this.maxZoom(ex, ey, ez, f, camDist);
         cx -= f[0] * dist; cy -= f[1] * dist; cz -= f[2] * dist;
@@ -2506,7 +2558,8 @@ export class Game {
       // Camera.getFluidInCamera: FogType.POWDER_SNOW with the camera in powder snow (3 here)
       if (!eyeFluid && this.blocks.name(w.getState(Math.floor(cx), Math.floor(cy), Math.floor(cz))) === 'powder_snow') eyeFluid = 3;
       let roll: Mat | null = null;
-      if (this.options.viewBobbing) {
+      // (GameRenderer.bobView: only when the camera is the player)
+      if (this.options.viewBobbing && !sp) {
         const wd = -(p.walkDistO + (p.walkDist - p.walkDistO) * a), b = p.bobO + (p.bob - p.bobO) * a;
         roll = mul(translate(Math.sin(wd * Math.PI) * b * 0.5, -Math.abs(Math.cos(wd * Math.PI) * b), 0), mul(rotZ((Math.sin(wd * Math.PI) * b * 3 * Math.PI) / 180), rotX((Math.abs(Math.cos(wd * Math.PI - 0.2) * b) * 5 * Math.PI) / 180)));
       }
@@ -2577,6 +2630,8 @@ export class Game {
         // (the dragon is seen from as far as it is tracked, ten chunks)
         const far = m instanceof EnderDragon ? 160 : 96;
         if (m.removed || Math.abs(m.x - frame.x) > far || Math.abs(m.z - frame.z) > far || !w.isLoaded(Math.floor(m.x), Math.floor(m.z))) continue;
+        // (LevelRenderer: what the camera sees through is not drawn in first person)
+        if (this.options.cameraType === 0 && this.spectated?.ref === m) continue;
         if (m instanceof EnderDragon) {
           this.dragonRenderer.drawDragon(m, this.special.batches, frame.x, frame.y, frame.z, pt, w.getLight(Math.floor(m.x), Math.floor(m.y), Math.floor(m.z)), m.podium());
           continue;
@@ -2843,6 +2898,11 @@ export class Game {
     // a screen with the end portal's stars behind it (the credits, a trip to or from the End) gets them from the renderer
     const scr0 = this.ui.screen as { portalBackground?: boolean; glPortal?: boolean } | null;
     frame.portalScreen = !!scr0?.portalBackground; frame.portalTime ??= ((this.gameTime % 24000) + frame.partial) / 24000;
+    // GameRenderer.update: the player's post effects (/posteffect), then the sight of what a spectator sees through
+    if (this.mode === 'play') {
+      const pe = this.survival.postEffects, se = this.spectatedEffect && this.spectatedEffectOn ? this.spectatedEffect : null;
+      frame.postEffects = se ? [...pe, se] : pe; frame.menuBlur = this.options.menuBackgroundBlurriness;
+    }
     this.renderer.render(frame, this.env);
     if (scr0 && scr0.portalBackground) scr0.glPortal = true;
     {
