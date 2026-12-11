@@ -380,9 +380,10 @@ Ported from the game code and data, checked with small test worlds and by eye:
 - thrown items: snowballs (knockback, and damage to blazes), eggs (a chick one time in eight, sometimes
   four), ender pearls (teleport, fall damage, now and then an endermite), bottles o' enchanting, splash and
   lingering potions with their clouds; dispensers throw them too
-- leads: on animals and golems, the rope with its sag, tied to fences with a knot (a click on the fence
-  ties every mob you hold), pulled along with the game's elastic pull, snapping past twelve blocks, kept in
-  the save
+- leads: on animals, golems and boats, the rope with its sag, tied to fences with a knot (a click on the fence
+  ties every mob and boat you hold), pulled along with the game's elastic pull, snapping past twelve blocks, kept in
+  the save. Sneaking, a click on a mob or a boat ties what you hold to it, so a boat can tow animals and a happy ghast
+  can tow boats, horses, llamas, camels and sniffers by four ropes from its harness
 - the player in the inventory screen and the creative inventory, the mount in its inventory screen
 - block entity models from the game's own model definitions: chests, shulker boxes, banners, heads and
   skulls, decorated pots, bells (they swing when rung), the books on enchanting tables and lecterns; the same
@@ -851,7 +852,7 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 ## Not there yet
 
 - command block and spawner minecarts, the experimental minecart
-  movement. Boats cannot be tied to a lead
+  movement
 - command suggestions while typing, the menu of a spectator, advancements, statistics, closed captions, the other
   option screens (language, resource packs and so on)
 - multiplayer

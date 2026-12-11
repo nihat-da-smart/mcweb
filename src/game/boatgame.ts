@@ -7,6 +7,7 @@ import { ChestMenu } from './menu';
 import { ChestScreen } from '../ui/containers';
 import { collectBoxes } from './mobs/physics';
 import { Mob } from './mobs/entity';
+import { Knot, elasticPull, type Holder, type HolderInfo } from './mobs/leash';
 import type { GSource, GThing } from './vibrations';
 import { splashEffect } from './falls';
 import { sinT, cosT } from '../gen/num';
@@ -62,6 +63,7 @@ export class BoatGame {
       pushable: (p) => (p.isPlayer ? !sv.spectator && !sv.dead && !g.player.onClimbable() : (p as unknown as Mob).pushable() && !(p as unknown as Mob).noPhysics),
       turnsFreely: (p) => !p.isPlayer && (p as unknown as Mob).def.type === 'breeze',
       isVehicle: (p) => !p.isPlayer && (p as unknown as Mob).isVehicle,
+      leashTick: (b) => this.leashTick(b),
     });
     g.player.fluidBox = (q) => this.fluidBox(g.player.vehicle, q) as typeof q | null;
   }
@@ -175,6 +177,8 @@ export class BoatGame {
    */
   private destroyed(b: Boat, drop: boolean) {
     const g = this.g, sv = g.survival, R = Math.random, tri = (mode: number, dev: number) => mode + dev * (R() - R());
+    // AbstractBoat.remove: its own lead drops
+    if (b.leash) this.dropLeash(b, true);
     if (b.items) {
       const x = Math.floor(b.x), y = Math.floor(b.y), z = Math.floor(b.z);
       for (const s of b.items) {
@@ -223,6 +227,8 @@ export class BoatGame {
    */
   interact(b: Boat): boolean {
     const g = this.g, p = g.player, sneaking = g.input.shift, peer = p as unknown as BoatPeer;
+    // (Entity.interact first: the leads)
+    const lr = this.leashInteract(b); if (lr !== null) return lr;
     if (!sneaking && b.outOfControl < 60 && !p.vehicle && this.boats.startRiding(b, peer)) {
       p.rideStart();
       // Gui.setOverlayMessage("mount.onboard"): how to get out again
@@ -319,6 +325,8 @@ export class BoatGame {
       if (b.items && b.items.some((s) => s)) o.items = b.items;
       if (b.name) o.n = b.name;
       if (b.fire > 0) o.fire = b.fire;
+      if (b.uuid) o.u = b.uuid;
+      if (b.leashSave !== undefined) o.leash = b.leashSave;
       const ps: any[] = [];
       for (const r of b.riders) { if (r === (p as unknown as BoatPeer)) ps.push('player'); else if (r instanceof Mob && r.alive) ps.push(this.g.mobs.saveOne(r)); }
       if (ps.length) o.ps = ps;
@@ -333,6 +341,8 @@ export class BoatGame {
       const b = this.boats.add(String(o.i), o.p[0], o.p[1], o.p[2], o.r ?? 0); if (!b) continue;
       if (Array.isArray(o.m)) { b.vx = o.m[0]; b.vy = o.m[1]; b.vz = o.m[2]; }
       b.fallDistance = o.f ?? 0; if (o.n) b.name = o.n; if (o.fire) b.fire = o.fire;
+      if (o.u) b.uuid = o.u;
+      if (o.leash !== undefined) { b.leashSave = o.leash; b.leashMom = { v: 0 }; }
       if (b.items && Array.isArray(o.items)) for (let i = 0; i < 27; i++) b.items[i] = o.items[i] ?? null;
       for (const r of Array.isArray(o.ps) ? o.ps : []) {
         if (r === 'player') { this.boats.startRiding(b, this.g.player as unknown as BoatPeer, true); this.g.player.rideStart(); continue; }
@@ -340,6 +350,92 @@ export class BoatGame {
       }
       this.boats.positionRiders(b);
     }
+  }
+  // ---------------- leads (AbstractBoat is Leashable: the player, a mob, another boat or a knot may hold one)
+  /** the boats on the lead of a holder within the 32 blocks around (Leashable.leashableLeashedTo) */
+  leashedTo(h: Holder, x: number, y: number, z: number): Boat[] { return this.boats.list.filter((b) => b.leash === h && !b.dead && Math.abs(b.x - x) <= 16 && Math.abs(b.y + BOAT_HEIGHT / 2 - y) <= 16 && Math.abs(b.z - z) <= 16); }
+  /** Leashable.leashDistanceTo: from the middle of the boat's box to the middle of the holder's */
+  private leashDist(b: Boat, h: HolderInfo): number { return Math.hypot(b.x - h.x, b.y + BOAT_HEIGHT / 2 - (h.y + h.h / 2), b.z - h.z); }
+  /** Leashable.canHaveALeashAttachedTo (a boat may always be leashed) */
+  canAttach(b: Boat, h: Holder): boolean { return (h as unknown) !== b && this.leashDist(b, this.g.mobs.holderInfo(h)) <= 12; }
+  /** Leashable.setLeashedTo: the holder, and how it is saved (the player, a fence position, a mob's or a boat's uuid) */
+  setLeash(b: Boat, h: Holder) {
+    const old = b.leash as Holder | undefined;
+    b.leash = h; b.leashMom ??= { v: 0 };
+    b.leashSave = this.g.mobs.holderSave(h);
+    if (old instanceof Knot && old !== h) this.g.mobs.knotLeft(old);
+  }
+  /** Leashable.dropLeash (with a lead item) or removeLeash */
+  dropLeash(b: Boat, drop: boolean) {
+    const h = b.leash as Holder | undefined; if (!h) return;
+    b.leash = undefined; b.leashSave = undefined; if (b.leashMom) b.leashMom.v = 0;
+    if (drop) this.g.survival.entities.spawn(b.x, b.y, b.z, { id: 'lead', count: 1 });
+    if (h instanceof Knot) this.g.mobs.knotLeft(h);
+  }
+  /**
+   * Leashable.tickLeash for a boat: the saved holder found again (the lead drops after five seconds without it); a holder that
+   * is gone drops it; past twelve blocks it snaps, past six it pulls (by the four corners when a happy ghast tows), and it turns
+   * with what the lead gives it, slowing down like a turn on the water
+   */
+  private leashTick(b: Boat) {
+    const g = this.g, mobs = g.mobs;
+    if (!b.leash) {
+      if (b.leashSave === undefined) return;
+      const h = mobs.holderFromSave(b.leashSave);
+      if (h) this.setLeash(b, h);
+      else { if (b.age > 100) { b.leashSave = undefined; g.survival.entities.spawn(b.x, b.y, b.z, { id: 'lead', count: 1 }); } return; }
+    }
+    const holder = b.leash as Holder, h = mobs.holderInfo(holder);
+    if (h.gone) { this.dropLeash(b, true); return; }
+    // HappyGhast.notifyLeashHolder: a harnessed one towing shows its ropes
+    if (holder instanceof Mob && holder.def.type === 'happy_ghast') holder.data.ropes = 5;
+    const dist = this.leashDist(b, h);
+    if (dist > 12) { g.sounds.play('item.lead.break', 1, 1, [h.x, h.y, h.z]); this.dropLeash(b, true); return; }
+    if (dist > 6 - h.w - BOAT_WIDTH) {
+      const body = { x: b.x, y: b.y, z: b.z, yRot: b.yRot, width: BOAT_WIDTH, height: BOAT_HEIGHT, vx: b.vx, vy: b.vy, vz: b.vz };
+      if (elasticPull(body, h, b.leashMom!, 6, !!h.quad)) {
+        b.vx = body.vx; b.vy = body.vy; b.vz = body.vz;
+        // Entity.checkFallDistanceAccumulation
+        if (b.vy > -0.5 && b.fallDistance > 1) b.fallDistance = 1;
+      }
+    }
+    b.yRot = f(b.yRot - b.leashMom!.v);
+    // Leashable.angularFriction
+    const w = g.world, below = w.getState(Math.floor(b.x), Math.floor(b.y - 0.500001), Math.floor(b.z));
+    b.leashMom!.v *= b.onGround ? (g.info.blockData.get(g.blocks.name(below))?.friction ?? 0.6) * f(0.91) : b.inWater || b.inLava ? f(0.8) : f(0.91);
+  }
+  /**
+   * Entity.interact for leads, before the boat's own use: sneaking with things on a lead ties them to the boat; shears cut every
+   * lead it has; the player's own lead is taken off again; a lead in the hand puts it on (from whatever held it before)
+   */
+  private leashInteract(b: Boat): boolean | null {
+    const g = this.g, sv = g.survival, held = sv.inv.held, mobs = g.mobs, cy = b.y + BOAT_HEIGHT / 2;
+    if (g.input.shift) {
+      let any = false;
+      for (const o of mobs.leashablesOf('player', b.x, cy, b.z)) if (mobs.canAttachAny(o, b)) { mobs.setLeashAny(o, b); any = true; }
+      if (any) { g.vibes.atBlock('entity_action', Math.floor(b.x), Math.floor(b.y), Math.floor(b.z), mobs.player); g.sounds.play('item.lead.tied', 1, 1, [b.x, b.y, b.z]); return true; }
+    }
+    if (held?.id === 'shears') {
+      // Entity.shearOffAllLeashConnections
+      const on = mobs.leashablesOf(b, b.x, cy, b.z);
+      if (b.leash || on.length) {
+        if (b.leash) this.dropLeash(b, true);
+        for (const o of on) mobs.dropLeashAny(o, true);
+        g.vibes.post('shear', b.x, b.y, b.z, mobs.player);
+        g.sounds.play('item.shears.snip', 1, 1, [b.x, b.y, b.z]);
+        if (!sv.creative) sv.damageHeld(1);
+        return true;
+      }
+    }
+    if (b.leash === 'player') { this.dropLeash(b, !sv.creative); g.vibes.post('entity_interact', b.x, b.y, b.z, mobs.player); g.sounds.play('item.lead.untied', 1, 1, [b.x, b.y, b.z]); return true; }
+    if (held?.id === 'lead' && this.canAttach(b, 'player')) {
+      if (b.leash) this.dropLeash(b, true);
+      this.setLeash(b, 'player');
+      g.sounds.play('item.lead.tied', 1, 1, [b.x, b.y, b.z]);
+      if (!sv.creative) sv.consumeHeld(1);
+      return true;
+    }
+    return null;
   }
   /** a passenger mob is saved with its boat, not with the other mobs */
   carries(m: Mob): boolean { const v = m.vehicle as Boat | null; return !!v && this.boats.list.includes(v) && !v.dead; }

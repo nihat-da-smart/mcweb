@@ -26,7 +26,7 @@ import { BoatGame } from '../game/boatgame';
 import { Fishing } from '../game/fishing';
 import { Maps } from '../game/maps';
 import { WorldText } from './worldtext';
-import type { Boat } from '../game/boats';
+import { BOAT_WIDTH, BOAT_HEIGHT, type Boat } from '../game/boats';
 import { Mounts } from '../game/mountgame';
 import { setAnimations } from './mobanim';
 import { Weather, NONE as P_NONE, RAIN as P_RAIN, SNOW as P_SNOW } from '../game/weather';
@@ -66,7 +66,7 @@ import { Sleep } from '../game/sleep';
 import { Trees } from '../game/trees';
 import { Mobs } from '../game/mobs/mobs';
 import { Projectiles } from '../game/projectiles';
-import type { Mob } from '../game/mobs/entity';
+import { Mob } from '../game/mobs/entity';
 import { MobRenderer, drawShadow } from './mobrender';
 import { Avatar } from './avatar';
 import { Survival, type GameMode } from '../game/survival';
@@ -92,7 +92,7 @@ import { Shelves } from '../game/shelves';
 import type { CopperGolem } from '../game/mobs/coppergolem';
 import { ChestOpeners, chestSound } from '../game/chestopeners';
 import { Crafters } from '../game/crafter';
-import { Knot } from '../game/mobs/leash';
+import { Knot, QUAD_LEASH, GHAST_HOLDER, quadOffsets } from '../game/mobs/leash';
 import { HappyGhast } from '../game/mobs/happyghast';
 import { Illusioner } from '../game/mobs/illager';
 import { AbstractNautilus } from '../game/mobs/nautilus';
@@ -2176,23 +2176,50 @@ export class Game {
       if (hasModels) { this.spawners.drawAll(frame.x, frame.y, frame.z, pt); this.trials.drawAll(frame.x, frame.y, frame.z, pt); }
       // LeashKnotRenderer, and LeashRenderer: the rope from the mob's leash point to its holder's hand
       if (hasModels) for (const k of this.mobs.knots) this.mobRenderer.drawKnot(this.special.batches, k.px - frame.x, k.py - frame.y, k.pz - frame.z, w.getLight(k.x, k.y, k.z));
-      for (const m of this.mobs.list) {
-        const hd = m.leash; if (!hd || m.removed || Math.abs(m.x - frame.x) > 96 || Math.abs(m.z - frame.z) > 96) continue;
-        const lp = (a: number, b: number) => a + (b - a) * pt, br = (lp(m.yBodyRotO, m.yBodyRot) * Math.PI) / 180;
-        // Leashable.getLeashOffset: eye height, four tenths of the width forward, turned with the body (a kind's own: a copper
-        // golem's middle)
-        const lo = (m as unknown as { leashOffset?(): number[] }).leashOffset?.() ?? [0, m.eyeHeight, m.width * 0.4];
-        const ox = lo[0] * Math.cos(br) - lo[2] * Math.sin(br), oz = lo[0] * Math.sin(br) + lo[2] * Math.cos(br);
-        const sx = lp(m.ox, m.x) + ox, sy = lp(m.oy, m.y) + lo[1], sz = lp(m.oz, m.z) + oz;
-        let ex: number, ey2: number, ez: number, el: number;
-        if (hd === 'player') {
-          // Player.getRopeHoldPosition: by the right hand
-          const pb = (this.avatar.bodyYaw(pt) * Math.PI) / 180, xo = -0.22, zo = p.crouching ? -0.2 : 0.07;
-          ex = lp(p.ox, p.x) + xo * Math.cos(pb) - zo * Math.sin(pb); ey2 = lp(p.oy, p.y) + p.height - 1; ez = lp(p.oz, p.z) + xo * Math.sin(pb) + zo * Math.cos(pb);
-          el = w.getLight(Math.floor(p.x), Math.floor(p.y + p.eyeHeight), Math.floor(p.z));
-        } else if (hd instanceof Knot) { ex = hd.px; ey2 = hd.py + 0.2; ez = hd.pz; el = w.getLight(hd.x, hd.y, hd.z); }
-        else { ex = lp(hd.ox, hd.x); ey2 = lp(hd.oy, hd.y) + hd.eyeHeight * 0.7; ez = lp(hd.oz, hd.z); el = w.getLight(Math.floor(hd.x), Math.floor(hd.y + hd.eyeHeight), Math.floor(hd.z)); }
-        this.effects.rope(sx - frame.x, sy - frame.y, sz - frame.z, ex - frame.x, ey2 - frame.y, ez - frame.z, w.getLight(Math.floor(m.x), Math.floor(m.y + m.eyeHeight), Math.floor(m.z)), el);
+      {
+        const lp = (a: number, b: number) => a + (b - a) * pt;
+        // Entity.getRopeHoldPosition of the holder: the player's right hand, the knot, seven tenths of a mob's or a boat's eyes
+        const holderEnd = (hd: unknown): [number, number, number, number] => {
+          if (hd === 'player') {
+            const pb = (this.avatar.bodyYaw(pt) * Math.PI) / 180, xo = -0.22, zo = p.crouching ? -0.2 : 0.07;
+            return [lp(p.ox, p.x) + xo * Math.cos(pb) - zo * Math.sin(pb), lp(p.oy, p.y) + p.height - 1, lp(p.oz, p.z) + xo * Math.sin(pb) + zo * Math.cos(pb), w.getLight(Math.floor(p.x), Math.floor(p.y + p.eyeHeight), Math.floor(p.z))];
+          }
+          if (hd instanceof Knot) return [hd.px, hd.py + 0.2, hd.pz, w.getLight(hd.x, hd.y, hd.z)];
+          if (hd instanceof Mob) return [lp(hd.ox, hd.x), lp(hd.oy, hd.y) + hd.eyeHeight * 0.7, lp(hd.oz, hd.z), w.getLight(Math.floor(hd.x), Math.floor(hd.y + hd.eyeHeight), Math.floor(hd.z))];
+          const b = hd as Boat;
+          return [lp(b.xo, b.x), lp(b.yo, b.y) + BOAT_HEIGHT * 0.7, lp(b.zo, b.z), w.getLight(Math.floor(b.x), Math.floor(b.y + BOAT_HEIGHT), Math.floor(b.z))];
+        };
+        // EntityRenderer.extractRenderState: towed by a happy ghast, what supports it hangs by four ropes from the corners of
+        // both (Leashable.getQuadLeashOffsets and HappyGhast.getQuadLeashHolderOffsets, turned with each)
+        const quad = (hd: unknown, quadOf: number[] | undefined, x: number, y: number, z: number, yr: number, width: number, height: number, light: number): boolean => {
+          if (!quadOf || !(hd instanceof Mob) || hd.def.type !== 'happy_ghast') return false;
+          const a = quadOffsets(quadOf, width, height), h = quadOffsets(GHAST_HOLDER, hd.width, hd.height), er = (yr * Math.PI) / 180, gr = (lp(hd.yBodyRotO, hd.yBodyRot) * Math.PI) / 180;
+          const gx = lp(hd.ox, hd.x), gy = lp(hd.oy, hd.y), gz = lp(hd.oz, hd.z), gl = w.getLight(Math.floor(hd.x), Math.floor(hd.y + hd.eyeHeight), Math.floor(hd.z));
+          for (let i = 0; i < 4; i++) {
+            const sx = x + a[i][0] * Math.cos(er) - a[i][2] * Math.sin(er), sz = z + a[i][0] * Math.sin(er) + a[i][2] * Math.cos(er);
+            const ex = gx + h[i][0] * Math.cos(gr) - h[i][2] * Math.sin(gr), ez = gz + h[i][0] * Math.sin(gr) + h[i][2] * Math.cos(gr);
+            this.effects.rope(sx - frame.x, y + a[i][1] - frame.y, sz - frame.z, ex - frame.x, gy + h[i][1] - frame.y, ez - frame.z, light, gl);
+          }
+          return true;
+        };
+        for (const m of this.mobs.list) {
+          const hd = m.leash; if (!hd || m.removed || Math.abs(m.x - frame.x) > 96 || Math.abs(m.z - frame.z) > 96) continue;
+          const br = lp(m.yBodyRotO, m.yBodyRot), mx = lp(m.ox, m.x), my = lp(m.oy, m.y), mz = lp(m.oz, m.z), ml = w.getLight(Math.floor(m.x), Math.floor(m.y + m.eyeHeight), Math.floor(m.z));
+          if (quad(hd, QUAD_LEASH[m.def.type], mx, my, mz, br, m.width, m.height, ml)) continue;
+          // Leashable.getLeashOffset: eye height, four tenths of the width forward, turned with the body (a kind's own: a copper
+          // golem's middle)
+          const lo = (m as unknown as { leashOffset?(): number[] }).leashOffset?.() ?? [0, m.eyeHeight, m.width * 0.4], r = (br * Math.PI) / 180;
+          const ox = lo[0] * Math.cos(r) - lo[2] * Math.sin(r), oz = lo[0] * Math.sin(r) + lo[2] * Math.cos(r), e = holderEnd(hd);
+          this.effects.rope(mx + ox - frame.x, my + lo[1] - frame.y, mz + oz - frame.z, e[0] - frame.x, e[1] - frame.y, e[2] - frame.z, ml, e[3]);
+        }
+        // AbstractBoat.getLeashOffset: at the bow, 0.88 of its height up
+        if (this.boats) for (const b of this.boats.boats.list) {
+          const hd = b.leash; if (!hd || b.dead || Math.abs(b.x - frame.x) > 96 || Math.abs(b.z - frame.z) > 96) continue;
+          const yr = lp(b.yRotO, b.yRot), bx = lp(b.xo, b.x), by = lp(b.yo, b.y), bz = lp(b.zo, b.z), bl = w.getLight(Math.floor(b.x), Math.floor(b.y + BOAT_HEIGHT), Math.floor(b.z));
+          if (quad(hd, QUAD_LEASH.boat, bx, by, bz, yr, BOAT_WIDTH, BOAT_HEIGHT, bl)) continue;
+          const r = (yr * Math.PI) / 180, fwd = 0.64 * BOAT_WIDTH, e = holderEnd(hd);
+          this.effects.rope(bx - fwd * Math.sin(r) - frame.x, by + 0.88 * BOAT_HEIGHT - frame.y, bz + fwd * Math.cos(r) - frame.z, e[0] - frame.x, e[1] - frame.y, e[2] - frame.z, bl, e[3]);
+        }
       }
       // dropped items, and the cracks on the block that is being dug
       for (const e of sv.entities.items) {

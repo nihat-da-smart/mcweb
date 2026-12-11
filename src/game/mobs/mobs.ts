@@ -5,7 +5,8 @@ import { Trading } from '../trading';
 import type { Boat, BoatPeer } from '../boats';
 import { Villager, startCure, type GroundItem } from './villager';
 import { IronGolem, SnowGolem } from './golem';
-import { Knot, canBeLeashed, elasticPull, type Holder, type HolderInfo } from './leash';
+import { Knot, canBeLeashed, elasticPull, QUAD_LEASH, type Holder, type HolderInfo } from './leash';
+import { BOAT_WIDTH, BOAT_HEIGHT } from '../boats';
 import { WanderingTrader, traderSpawnTick, type TraderSpawnData } from './trader';
 import { FISH_BUCKETS, BUCKET_SOUNDS } from './aquatic';
 import { Wolf } from './wolf';
@@ -47,6 +48,8 @@ import { CopperGolem, connectedChest } from './coppergolem';
 import { SulfurCube, cubeArchetype, type CubeArchetype } from './sulfurcube';
 
 const MIN_Y = -64;
+/** a new uuid for what something is tied to */
+const newUuid = () => Math.random().toString(36).slice(2) + Date.now().toString(36);
 /** the Zombie kinds (Zombie and its subclasses): one in twenty a baby, and spawn eggs make babies of them */
 const zombieKind = (d: MobDef) => d.type === 'zombie' || d.family === 'zombie' || !!d.zombieGroup;
 /** Level.explode: where, how strong, and whose doing */
@@ -473,19 +476,40 @@ export class Mobs {
   /** where a holder of a lead is, its size and how it moves (Entity.getKnownMovement) */
   holderInfo(h: Holder): HolderInfo {
     const g = this.game, sv = g.survival;
-    if (h === 'player') { const p = g.player; return { x: p.x, y: p.y, z: p.z, w: 0.6, h: p.height, vx: p.x - p.ox, vy: p.y - p.oy, vz: p.z - p.oz, gone: sv.dead || sv.spectator }; }
-    if (h instanceof Knot) return { x: h.px, y: h.py, z: h.pz, w: 0.375, h: 0.5, vx: 0, vy: 0, vz: 0, gone: h.removed };
-    return { x: h.x, y: h.y, z: h.z, w: h.width, h: h.height, vx: h.vx, vy: h.vy, vz: h.vz, gone: !h.alive || h.removed };
+    if (h === 'player') { const p = g.player; return { x: p.x, y: p.y, z: p.z, w: 0.6, h: p.height, vx: p.x - p.ox, vy: p.y - p.oy, vz: p.z - p.oz, yRot: p.yaw, gone: sv.dead || sv.spectator }; }
+    if (h instanceof Knot) return { x: h.px, y: h.py, z: h.pz, w: 0.375, h: 0.5, vx: 0, vy: 0, vz: 0, yRot: 0, gone: h.removed };
+    if (!(h instanceof Mob)) return { x: h.x, y: h.y, z: h.z, w: BOAT_WIDTH, h: BOAT_HEIGHT, vx: h.vx, vy: h.vy, vz: h.vz, yRot: h.yRot, gone: h.dead };
+    // (Entity.getKnownMovement: nothing for a mob without AI; HappyGhast.supportQuadLeashAsHolder)
+    const still = !!h.data.noAi;
+    return { x: h.x, y: h.y, z: h.z, w: h.width, h: h.height, vx: still ? 0 : h.vx, vy: still ? 0 : h.vy, vz: still ? 0 : h.vz, yRot: h.yRot, gone: !h.alive || h.removed, quad: h.def.type === 'happy_ghast' };
   }
+  /** how a lead's holder is saved: the player, a fence position, a mob's or a boat's uuid */
+  holderSave(h: Holder): unknown {
+    if (h === 'player') return 'p';
+    if (h instanceof Knot) return [h.x, h.y, h.z];
+    if (h instanceof Mob) { h.data.uuid ??= newUuid(); return 'u:' + h.data.uuid; }
+    const b = h as Boat; b.uuid ??= newUuid(); return 'b:' + b.uuid;
+  }
+  /** Leashable.restoreLeashFromSave: the holder a saved lead names, if it is there */
+  holderFromSave(d: unknown): Holder | null {
+    if (d === 'p') return 'player';
+    if (Array.isArray(d)) return this.getOrCreateKnot(d[0], d[1], d[2]);
+    if (typeof d === 'string' && d.startsWith('u:')) return this.list.find((q) => q.data.uuid === d.slice(2) && q.alive) ?? null;
+    if (typeof d === 'string' && d.startsWith('b:')) return this.game.boats?.boats.list.find((b) => b.uuid === d.slice(2) && !b.dead) ?? null;
+    return null;
+  }
+  /** everything on the lead of a holder within the 32 blocks around (Leashable.leashableLeashedTo): the mobs, then the boats */
+  leashablesOf(h: Holder, x: number, y: number, z: number): (Mob | Boat)[] { return [...this.leashedTo(h, x, y, z), ...(this.game.boats?.leashedTo(h, x, y, z) ?? [])]; }
+  canAttachAny(l: Mob | Boat, h: Holder): boolean { return l instanceof Mob ? this.canAttach(l, h) : this.game.boats!.canAttach(l, h); }
+  setLeashAny(l: Mob | Boat, h: Holder) { if (l instanceof Mob) this.setLeash(l, h); else this.game.boats!.setLeash(l, h); }
+  dropLeashAny(l: Mob | Boat, drop: boolean) { if (l instanceof Mob) this.dropLeash(l, drop); else this.game.boats!.dropLeash(l, drop); }
   /** Leashable.leashDistanceTo: from the middle of one box to the middle of the other */
   private leashDist(m: Mob, h: HolderInfo): number { return Math.hypot(m.x - h.x, m.y + m.height / 2 - (h.y + h.h / 2), m.z - h.z); }
   /** Leashable.setLeashedTo (and the saved form of the holder: p, a fence position, or a mob's uuid) */
   setLeash(m: Mob, h: Holder) {
     const old = m.leash;
     m.leash = h;
-    if (h === 'player') m.data.leash = 'p';
-    else if (h instanceof Knot) m.data.leash = [h.x, h.y, h.z];
-    else { h.data.uuid ??= Math.random().toString(36).slice(2) + Date.now().toString(36); m.data.leash = 'u:' + h.data.uuid; }
+    m.data.leash = this.holderSave(h);
     if (old instanceof Knot && old !== h) this.knotLeft(old);
     if (this.game.player.vehicle === m) this.game.mounts.dismount();
   }
@@ -500,7 +524,7 @@ export class Mobs {
     if (h instanceof Knot) this.knotLeft(h);
   }
   /** LeashFenceKnotEntity.notifyLeasheeRemoved: a knot with nothing on it goes */
-  private knotLeft(k: Knot) { if (!this.list.some((o) => o.leash === k)) k.removed = true; }
+  knotLeft(k: Knot) { if (!this.list.some((o) => o.leash === k) && !this.game.boats?.boats.list.some((b) => b.leash === k && !b.dead)) k.removed = true; }
   getOrCreateKnot(x: number, y: number, z: number): Knot {
     let k = this.knots.find((q) => !q.removed && q.x === x && q.y === y && q.z === z);
     if (!k) { k = new Knot(x, y, z); this.knots.push(k); }
@@ -514,17 +538,17 @@ export class Mobs {
   private leashTick(m: Mob) {
     const g = this.game;
     if (!m.leash) {
-      // restoreLeashFromSave: the player, a knot on its fence, or a mob by its uuid; after five seconds without it the lead drops
-      const d = m.data.leash;
-      if (d === 'p') { this.setLeash(m, 'player'); }
-      else if (Array.isArray(d)) { this.setLeash(m, this.getOrCreateKnot(d[0], d[1], d[2])); }
-      else if (typeof d === 'string' && d.startsWith('u:')) { const o = this.list.find((q) => q.data.uuid === d.slice(2) && q.alive); if (o) this.setLeash(m, o); }
+      // restoreLeashFromSave: the player, a knot on its fence, or a mob or a boat by its uuid; after five seconds without it
+      // the lead drops
+      const o = this.holderFromSave(m.data.leash); if (o) this.setLeash(m, o);
       if (!m.leash) { if (m.tickCount > 100) { m.data.leash = undefined; this.world.spawnItem(m.x, m.y, m.z, { id: 'lead', count: 1 }); } return; }
     }
     if (!m.alive) { this.dropLeash(m, true); return; }
     const h = this.holderInfo(m.leash);
     if (h.gone) { this.dropLeash(m, true); return; }
     const dist = this.leashDist(m, h);
+    // HappyGhast.notifyLeashHolder: towing a mount by four ropes, a harnessed one shows them
+    if (m.leash instanceof Mob && m.leash.def.type === 'happy_ghast' && QUAD_LEASH[m.def.type]) m.leash.data.ropes = 5;
     // PathfinderMob.whenLeashedTo: its home is where the holder is, as far as the lead stretches before it pulls
     m.data.homeR = [Math.floor(h.x), Math.floor(h.y), Math.floor(h.z), Math.trunc(m.leashElastic()) - 1];
     if (dist > m.leashSnap()) {
@@ -533,7 +557,7 @@ export class Mobs {
       this.dropLeash(m, true); m.goals.disabled |= 1;
       return;
     }
-    if (dist > m.leashElastic() - h.w - m.width && elasticPull(m, h, m.leashMom)) {
+    if (dist > m.leashElastic() - h.w - m.width && elasticPull(m, h, m.leashMom, m.leashElastic(), !!h.quad && !!QUAD_LEASH[m.def.type])) {
       // onElasticLeashPull: the fall so far counts again from here, and it may not walk while it is pulled
       m.fallDistance = 0; m.goals.disabled |= 1; m.elasticPulled();
     } else if (m.staysNearLeashHolder()) {
@@ -569,18 +593,18 @@ export class Mobs {
   leashInteract(m: Mob): boolean | null {
     const g = this.game, sv = g.survival, held = sv.inv.held, p = g.player;
     if (g.input.shift && canBeLeashed(m) && m.alive && !m.baby) {
-      const mine = this.leashedTo('player', m.x, m.y + m.height / 2, m.z);
+      const mine = this.leashablesOf('player', m.x, m.y + m.height / 2, m.z);
       let any = false;
-      for (const o of mine) if (this.canAttach(o, m)) { this.setLeash(o, m); any = true; }
+      for (const o of mine) if (this.canAttachAny(o, m)) { this.setLeashAny(o, m); any = true; }
       // (GameEvent.ENTITY_ACTION at the middle of its block)
       if (any) { this.interactQuiet = true; g.vibes.atBlock('entity_action', Math.floor(m.x), Math.floor(m.y), Math.floor(m.z), this.player); m.playSound('item.lead.tied', 1, 1); return true; }
     }
     if (held?.id === 'shears') {
       // Entity.shearOffAllLeashConnections
-      const on = this.leashedTo(m, m.x, m.y, m.z);
+      const on = this.leashablesOf(m, m.x, m.y, m.z);
       if (m.leash || on.length) {
         if (m.leash) this.dropLeash(m, true);
-        for (const o of on) this.dropLeash(o, true);
+        for (const o of on) this.dropLeashAny(o, true);
         // (Entity.dropAllLeashConnections: GameEvent.SHEAR)
         this.interactQuiet = true; g.vibes.post('shear', m.x, m.y, m.z, this.player);
         g.sounds.play('item.shears.snip', 1, 1, [m.x, m.y, m.z]);
@@ -602,24 +626,29 @@ export class Mobs {
   /** Entity.shearOffAllLeashConnections by a dispenser's shears: every lead on a mob or a knot in the block cut (GameEvent.SHEAR) */
   cutLeashesIn(box: number[]): boolean {
     const g = this.game, meets = (q: number[]) => box[0] < q[3] && box[3] > q[0] && box[1] < q[4] && box[4] > q[1] && box[2] < q[5] && box[5] > q[2];
-    const cut = (x: number, y: number, z: number, list: Mob[]) => { for (const o of list) this.dropLeash(o, true); g.vibes.post('shear', x, y, z, null); g.sounds.play('item.shears.snip', 1, 1, [x, y, z]); return true; };
+    const cut = (x: number, y: number, z: number, list: (Mob | Boat)[]) => { for (const o of list) this.dropLeashAny(o, true); g.vibes.post('shear', x, y, z, null); g.sounds.play('item.shears.snip', 1, 1, [x, y, z]); return true; };
     for (const m of this.list) {
       if (m.removed || !meets(m.box())) continue;
-      const on = this.leashedTo(m, m.x, m.y, m.z);
+      const on = this.leashablesOf(m, m.x, m.y, m.z);
       if (m.leash || on.length) { if (m.leash) this.dropLeash(m, true); return cut(m.x, m.y, m.z, on); }
+    }
+    if (g.boats) for (const b of g.boats.boats.list) {
+      if (b.dead || !meets(g.boats.boats.box(b))) continue;
+      const on = this.leashablesOf(b, b.x, b.y, b.z);
+      if (b.leash || on.length) { if (b.leash) g.boats.dropLeash(b, true); return cut(b.x, b.y, b.z, on); }
     }
     for (const k of this.knots) {
       if (k.removed || !meets(k.box())) continue;
-      const on = this.leashedTo(k, k.px, k.py, k.pz); if (on.length) return cut(k.px, k.py, k.pz, on);
+      const on = this.leashablesOf(k, k.px, k.py, k.pz); if (on.length) return cut(k.px, k.py, k.pz, on);
     }
     return false;
   }
   /** LeadItem.bindPlayerMobs: the player's mobs within the 32 blocks around are tied to a knot on the fence */
   bindPlayerMobs(x: number, y: number, z: number): boolean {
-    const mine = this.leashedTo('player', x + 0.5, y + 0.5, z + 0.5); if (!mine.length) return false;
+    const mine = this.leashablesOf('player', x + 0.5, y + 0.5, z + 0.5); if (!mine.length) return false;
     const had = this.knots.find((q) => !q.removed && q.x === x && q.y === y && q.z === z), k = had ?? this.getOrCreateKnot(x, y, z);
     let any = false;
-    for (const m of mine) if (this.canAttach(m, k)) { this.setLeash(m, k); any = true; }
+    for (const m of mine) if (this.canAttachAny(m, k)) { this.setLeashAny(m, k); any = true; }
     if (any) { this.game.sounds.play('item.lead.tied', 1, 1, [k.px, k.py, k.pz]); this.game.vibes.atBlock('block_attach', x, y, z, this.player); return true; }
     if (!had) k.removed = true;
     return false;
@@ -628,13 +657,13 @@ export class Mobs {
   knotInteract(k: Knot): boolean {
     const g = this.game, sv = g.survival, held = sv.inv.held;
     if (held?.id === 'shears') {
-      const on = this.leashedTo(k, k.px, k.py, k.pz);
-      if (on.length) { for (const o of on) this.dropLeash(o, true); g.vibes.post('shear', k.px, k.py, k.pz, this.player); g.sounds.play('item.shears.snip', 1, 1, [k.px, k.py, k.pz]); if (!sv.creative) sv.damageHeld(1); return true; }
+      const on = this.leashablesOf(k, k.px, k.py, k.pz);
+      if (on.length) { for (const o of on) this.dropLeashAny(o, true); g.vibes.post('shear', k.px, k.py, k.pz, this.player); g.sounds.play('item.shears.snip', 1, 1, [k.px, k.py, k.pz]); if (!sv.creative) sv.damageHeld(1); return true; }
     }
     let attached = false;
-    for (const m of this.leashedTo('player', k.px, k.py, k.pz)) if (this.canAttach(m, k)) { this.setLeash(m, k); attached = true; }
+    for (const m of this.leashablesOf('player', k.px, k.py, k.pz)) if (this.canAttachAny(m, k)) { this.setLeashAny(m, k); attached = true; }
     let back = false;
-    if (!attached && !g.input.shift) for (const m of this.leashedTo(k, k.px, k.py, k.pz)) if (this.canAttach(m, 'player')) { this.setLeash(m, 'player'); back = true; }
+    if (!attached && !g.input.shift) for (const m of this.leashablesOf(k, k.px, k.py, k.pz)) if (this.canAttachAny(m, 'player')) { this.setLeashAny(m, 'player'); back = true; }
     if (!attached && !back) return false;
     g.vibes.post('block_attach', k.px, k.py, k.pz, this.player);
     g.sounds.play('item.lead.tied', 1, 1, [k.px, k.py, k.pz]);

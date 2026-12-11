@@ -36,6 +36,8 @@ export interface BoatPeer {
   boardingCooldown?: number;
 }
 export interface Boat {
+  /** (what tells a boat from a mob where either may hold or be on a lead) */
+  readonly isBoat: true;
   id: number; item: string; wood: string; chest: boolean; raft: boolean;
   x: number; y: number; z: number; xo: number; yo: number; zo: number; vx: number; vy: number; vz: number; yRot: number; yRotO: number;
   onGround: boolean; hCollision: boolean; vCollision: boolean; fallDistance: number;
@@ -56,6 +58,10 @@ export interface Boat {
   moveDist: number; nextStep: number; stuck: number[] | null; support: number[] | null; noBlockSupport: boolean;
   /** custom_name of the item it was placed from */
   name?: string;
+  /** Leashable.LeashData of the game: what holds its lead, the saved form of that until it is found again, the turn the lead gives */
+  leash?: unknown; leashSave?: unknown; leashMom?: { v: number };
+  /** its UUID once something has been tied to it */
+  uuid?: string;
 }
 /** what boats need from the world around them */
 export interface BoatHost {
@@ -94,6 +100,8 @@ export interface BoatHost {
   onTurn?(rider: BoatPeer, by: number): void;
   /** the boat leans its passengers: their bodies face where it says */
   onBody?(rider: BoatPeer, bodyYRot: number): void;
+  /** Leashable.tickLeash, at the end of Entity.baseTick */
+  leashTick?(b: Boat): void;
   /** the kinds that never get into a boat by being pushed (cannot_be_pushed_onto_boats) and those that cannot ride at all */
   pushedIn?(p: BoatPeer): boolean;
   /** Animal: the passengers that sit a little further back and sideways */
@@ -124,7 +132,7 @@ export class Boats {
   add(item: string, x: number, y: number, z: number, yRot = 0): Boat | null {
     const k = boatKind(item); if (!k) return null;
     const b: Boat = {
-      id: this.nextId++, item, wood: k.wood, chest: k.chest, raft: k.raft, x, y, z, xo: x, yo: y, zo: z, vx: 0, vy: 0, vz: 0, yRot: f(yRot), yRotO: f(yRot),
+      isBoat: true, id: this.nextId++, item, wood: k.wood, chest: k.chest, raft: k.raft, x, y, z, xo: x, yo: y, zo: z, vx: 0, vy: 0, vz: 0, yRot: f(yRot), yRotO: f(yRot),
       onGround: false, hCollision: false, vCollision: false, fallDistance: 0, hurtTime: 0, hurtDir: 1, damage: 0, dead: false, age: 0,
       status: -1, oldStatus: -1, waterLevel: 0, landFriction: 0, lastYd: 0, outOfControl: 0,
       deltaRotation: 0, input: [false, false, false, false], paddle: [false, false], paddlePos: [0, 0],
@@ -216,6 +224,7 @@ export class Boats {
     if (b.inLava) b.fallDistance *= 0.5;
     if (b.y < (this.h.minY ?? -64) - 64) { this.discard(b, false); return; }
     b.firstTick = false;
+    this.h.leashTick?.(b);
   }
   /** Entity.updateFluidInteraction for a boat (EntityFluidInteraction.update; a boat is carried along by the current) */
   private updateFluids(b: Boat) {

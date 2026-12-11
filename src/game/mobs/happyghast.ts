@@ -129,6 +129,8 @@ export class HappyGhast extends BrainMob {
     this.setup();
     super.tick();
     if (this.removed) return;
+    // HappyGhast.leashHolderTime: what it tows by four ropes keeps it marked as a leash holder for five ticks
+    if ((this.data.ropes ?? 0) > 0) this.data.ropes--;
     // (the first three seconds after it is loaded the still time does not run down)
     if (this.stillTimeout > 0 && this.tickCount > 60) this.stillTimeout--;
     if (this.playerAbove()) this.stillTimeout = 10;

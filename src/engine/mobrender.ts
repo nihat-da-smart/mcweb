@@ -571,6 +571,8 @@ export class MobRenderer {
     // SimpleEquipmentLayer: a happy ghast's harness (HAPPY_GHAST_BODY), with its goggles
     if (m.def.type === 'happy_ghast' && m.data.body && this.equipLayers) {
       for (const l of this.equipLayers(m.data.body.id, 'happy_ghast_body')) gearPart(m.baby ? 'happy_ghast_baby_harness#main' : 'happy_ghast_harness#main', 'equipment/happy_ghast_body/' + l.texture, 0xffffff);
+      // RopesLayer: the harness's ropes while it tows a boat or a mount by four leads (HappyGhast.isLeashHolder)
+      if ((m.data.ropes ?? 0) > 0) gearPart(m.baby ? 'happy_ghast_baby_ropes#main' : 'happy_ghast_ropes#main', 'ghast/happy_ghast_ropes', 0xffffff);
     }
     // SimpleEquipmentLayer: the saddle of a pig or a strider (PIG_SADDLE, STRIDER_SADDLE)
     if ((m.def.type === 'pig' || m.def.type === 'strider') && m.data.saddle && !m.baby && this.equipLayers) {
