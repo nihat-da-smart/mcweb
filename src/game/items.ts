@@ -67,6 +67,8 @@ export interface GameData {
   trialSpawners?: Record<string, any>;
   /** the game event tags (vibrations, warden_can_listen...) */
   gameEventTags?: Record<string, string[]>;
+  /** the sulfur cube archetypes (sulfur_cube_archetype registry) by their keys */
+  sulfurCubeArchetypes?: Record<string, any>;
 }
 
 export class Items {

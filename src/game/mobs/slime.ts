@@ -27,7 +27,8 @@ export class Slime extends Mob {
   maxHeadXRot(): number { return 0; }
   soundVolume(): number { return 0.4 * this.size; }
   soundPitch(): number { return ((this.rnd.float() - this.rnd.float()) * 0.2 + 1) * (this.tiny ? 1.4 : 0.8); }
-  playSound(name: string | undefined, volume = this.soundVolume(), pitch = this.soundPitch()) { super.playSound(name, volume, pitch); }
+  /** LivingEntity.makeSound and playHurtSound: at its own volume and the voice pitch (the jump has its own pitch) */
+  playSound(name: string | undefined, volume = this.soundVolume(), pitch = this.voicePitch()) { super.playSound(name, volume, pitch); }
   /** AbstractCubeMob.jumpFromGround: straight up at the jump power, keeping the way it moves */
   protected jumpFromGround() { this.vy = f(0.42); }
   /** AbstractCubeMob.getJumpDelay, getJumpSound and getSquishSound (MagmaCube has its own) */
@@ -70,16 +71,20 @@ export class Slime extends Mob {
     super.die();
     // AbstractCubeMob.remove: two to four of half the size where it was
     if (this.size > 1) {
-      const half = this.size >> 1, off = this.width / 2, n = 2 + this.rnd.int(3);
+      const half = this.size >> 1, off = this.width / 2, n = this.splitCount();
       for (let i = 0; i < n; i++) {
         const c = this.world.spawn(this.def.type, this.x + ((i % 2) - 0.5) * off, this.y + 0.5, this.z + (Math.trunc(i / 2) - 0.5) * off, false) as Slime | null;
-        if (c) { c.setSize(half, true); c.setRot(this.rnd.float() * 360); }
+        if (c) this.setUpSplit(c, half);
       }
     }
   }
+  /** AbstractCubeMob.getSplitCount */
+  protected splitCount(): number { return 2 + this.rnd.int(3); }
+  /** AbstractCubeMob.setUpSplitCube */
+  protected setUpSplit(c: Slime, half: number) { c.setSize(half, true); c.setRot(this.rnd.float() * 360); }
 }
 /** AbstractCubeMob.CubeMobMoveControl: turns towards a heading and hops that way after a random delay (a third of it when angry) */
-class CubeMoveControl extends MoveControl {
+export class CubeMoveControl extends MoveControl {
   heading = 0; private jumpDelay = 0; private aggressive = false; private wantedSpeed = 0; private move = false;
   constructor(private s: Slime) { super(s); this.heading = s.yRot; }
   setDirection(yRot: number, aggressive: boolean) { this.heading = yRot; this.aggressive = aggressive; }
@@ -94,13 +99,13 @@ class CubeMoveControl extends MoveControl {
       if (this.jumpDelay-- <= 0) {
         this.jumpDelay = s.jumpDelay(); if (this.aggressive) this.jumpDelay = Math.trunc(this.jumpDelay / 3);
         s.jumpNext = true;
-        s.playSound(s.jumpSound());
+        s.playSound(s.jumpSound(), s.soundVolume(), s.soundPitch());
       } else { s.xxa = 0; s.zza = 0; s.setSpeed(0); }
     } else s.setSpeed(f(this.wantedSpeed * s.speedAttr));
   }
 }
 const ctl = (m: Mob) => m.moveCtl as CubeMoveControl;
-class CubeFloatGoal extends Goal {
+export class CubeFloatGoal extends Goal {
   constructor(private m: Mob) { super(); this.flags = JUMP | MOVE; m.nav.canFloat = true; }
   canUse() { return this.m.inWater || this.m.inLava; }
   everyTick() { return true; }
@@ -116,13 +121,13 @@ class CubeAttackGoal extends Goal {
   everyTick() { return true; }
   tick() { const m = this.m, t = m.target; if (t) m.lookAt(t, 10, 10); ctl(m).setDirection(m.yRot, !m.tiny); }
 }
-class CubeRandomDirectionGoal extends Goal {
+export class CubeRandomDirectionGoal extends Goal {
   private deg = 0; private next = 0;
   constructor(private m: Mob) { super(); this.flags = LOOK; }
   canUse() { const m = this.m; return !m.target && (m.onGround || m.inWater || m.inLava); }
   tick() { const m = this.m; if (--this.next <= 0) { this.next = Math.ceil((40 + m.rnd.int(60)) / 2); this.deg = m.rnd.int(360); } ctl(m).setDirection(this.deg, false); }
 }
-class CubeKeepOnJumpingGoal extends Goal {
+export class CubeKeepOnJumpingGoal extends Goal {
   constructor(private m: Mob) { super(); this.flags = JUMP | MOVE; }
   canUse() { return !this.m.vehicle; }
   tick() { ctl(this.m).setWantedMovement(1); }

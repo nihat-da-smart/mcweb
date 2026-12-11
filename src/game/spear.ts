@@ -78,7 +78,7 @@ export class Spears {
       // causeExtraKnockback: half a block's worth, then the weapon's own knockback; it takes the sprint out of the player
       const yr = p.yaw * DEG, sin = Math.sin(yr), cos = Math.cos(yr);
       const extra = sv.ench.modify(held, 'knockback', sv.attribute('attack_knockback', 0), ectx, sv.erand) / 2;
-      for (const k of [0.4, extra]) if (k > 0) { m.knockback(k, sin, -cos); p.vx *= 0.6; p.vz *= 0.6; p.sprinting = false; }
+      for (const [i, k] of [0.4, extra].entries()) if (k > 0) { m.knockback(k, sin, -cos, { by: mobs.world.player, damage: total, effect: i === 1 }); p.vx *= 0.6; p.vz *= 0.6; p.sprinting = false; }
     }
     // a mob riding a minecart is thrown out of it
     let dismounted = false;

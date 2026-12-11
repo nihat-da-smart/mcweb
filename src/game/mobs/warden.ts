@@ -447,7 +447,7 @@ export class Warden extends BrainMob {
     const src: HurtSource = { by: this, x: this.x, y: this.y, z: this.z };
     if (!(t.isPlayer ? this.world.hurtPlayer('sonic_boom', 10, src) : (t as Mob).hurt('sonic_boom', 10, src))) return;
     // Entity.push along the blast, less what its knockback resistance takes
-    const kr = t.isPlayer ? this.h.playerKnockbackResistance() : (t as Mob).def.knockbackResistance ?? 0, v = 0.5 * (1 - kr), hz = 2.5 * (1 - kr);
+    const kr = t.isPlayer ? this.h.playerKnockbackResistance() : (t as Mob).kbResist(), v = 0.5 * (1 - kr), hz = 2.5 * (1 - kr);
     if (t.isPlayer) this.world.launchPlayer?.(ny * v, nx * hz, nz * hz);
     else { const m = t as Mob; m.vx += nx * hz; m.vy += ny * v; m.vz += nz * hz; }
   }

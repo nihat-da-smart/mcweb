@@ -2,6 +2,7 @@
 // (DispenserBlock.dispenseFrom with the dispense behaviours), and what a comparator reads from a container
 // (AbstractContainerMenu.getRedstoneSignalFromContainer).
 import { FISH_BUCKETS } from './mobs/aquatic';
+import { SulfurCube } from './mobs/sulfurcube';
 import { HappyGhast } from './mobs/happyghast';
 import type { Game } from '../engine/game';
 import type { BlockEntity } from './blockentity';
@@ -351,6 +352,15 @@ export class Transfer {
     list[slot] = replace ?? (stack.count > 0 ? stack : null);
     bes.changed(be);
   }
+  /** SulfurCubeBlockDispenseItemBehavior.dispenseBlock: the first sulfur cube in the block in front that takes the block in */
+  private feedCube(stack: ItemStack, x: number, y: number, z: number): boolean {
+    for (const m of this.game.mobs.list) {
+      if (!(m instanceof SulfurCube) || m.removed) continue;
+      const b = m.box(); if (!(b[0] < x + 1 && b[3] > x && b[1] < y + 1 && b[4] > y && b[2] < z + 1 && b[5] > z)) continue;
+      if (m.equipItem(stack)) { stack.count--; return true; }
+    }
+    return false;
+  }
   /**
    * The dispense behaviours (DispenseItemBehavior.bootStrap) for the things this world has. Returns null when the item is
    * simply thrown out, otherwise 1 (it worked), 2 (it worked and something was launched), 4 (a rocket went off) or 0 (it
@@ -424,6 +434,8 @@ export class Transfer {
       leave('glass_bottle'); return 1;
     }
     if (id === 'tnt') {
+      // (a sulfur cube in front swallows it instead: SulfurCubeBlockDispenseItemBehavior.dispenseBlock)
+      if (g.rules.tntExplodes && this.feedCube(stack, tx, ty, tz)) return 1;
       if (!g.projectiles.prime(tx, ty, tz, null)) return 0;
       g.vibes.atBlock('entity_place', tx, ty, tz);
       stack.count--; return 1;
@@ -432,6 +444,12 @@ export class Transfer {
       if (!g.itemUse.pourAt(id === 'lava_bucket' ? 2 : 1, tx, ty, tz)) return null;
       // MobBucketItem.checkExtraContent: the fish swims out into the water
       if (FISH_BUCKETS[id]) g.itemUse.releaseFish(stack, tx, ty, tz);
+      leave('bucket'); return 1;
+    }
+    // MobBucketItem.emptyContents with no fluid: the sulfur cube comes out in front, with the bucket's sound
+    if (id === 'sulfur_cube_bucket') {
+      g.sounds.play('item.bucket.empty_sulfur_cube', 1, 1, [tx + 0.5, ty + 0.5, tz + 0.5]);
+      g.itemUse.releaseCube(stack, tx, ty, tz);
       leave('bucket'); return 1;
     }
     if (id === 'powder_snow_bucket') {
@@ -481,6 +499,9 @@ export class Transfer {
     if (egg) { if (g.mobs.spawnFromEgg(egg, tx, ty, tz, dir !== UP, false)) { stack.count--; g.vibes.atBlock('entity_place', x, y, z); } return 1; }
     // EquipmentDispenseItemBehavior: armour and shields go onto the player standing in front, if that slot is free
     const eq = g.itemData.get(id, 'equippable');
+    // SulfurCubeBlockDispenseItemBehavior (DispenserBlock.getDefaultDispenseMethod): a swallowable block without a behaviour of
+    // its own goes into a sulfur cube in front, or is thrown out
+    if (!eq && id !== 'glowstone' && id !== 'carved_pumpkin' && sv.items.inTag(id, 'sulfur_cube_swallowable')) return this.feedCube(stack, tx, ty, tz) ? 1 : null;
     const equip = (): boolean => {
       if (!(g.mode === 'play' && !sv.dead && !sv.spectator && hit(g.player.box()) && !sv.inv.items[EQUIPMENT[eq.slot]])) return false;
       sv.inv.items[EQUIPMENT[eq.slot]] = sv.items.copy(stack, 1); stack.count--;

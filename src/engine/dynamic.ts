@@ -58,6 +58,8 @@ interface Sprite {
   from?: number[];
   /** ShriekParticle: ticks before it shows and starts to rise */
   delay?: number;
+  /** BreakingItemParticle: the corner of the quarter of the sprite it shows (uo, vo from 0 to 3) */
+  sub?: number[];
 }
 
 export class Effects {
@@ -263,6 +265,10 @@ export class Effects {
     };
     const byAge = () => { p.tex = frames[Math.trunc((p.age * (frames.length - 1)) / p.life)] ?? frames[frames.length - 1]; };
     switch (kind) {
+      case 'sulfur_cube_goo': { // BreakingItemParticle.SulfurCubeProvider: a falling crumb, a random quarter of the goo sprite
+        scatter(0, 0, 0); p.gravity = 1; p.size /= 2; p.sub = [R() * 3, R() * 3];
+        break;
+      }
       case 'poof': case 'spit': { // ExplodeParticle (SpitParticle: falls)
         p.gravity = kind === 'spit' ? 0.5 : -0.1; p.friction = 0.9;
         p.vx = xa + (R() * 2 - 1) * 0.05; p.vy = ya + (R() * 2 - 1) * 0.05; p.vz = za + (R() * 2 - 1) * 0.05;
@@ -978,7 +984,9 @@ export class Effects {
         continue;
       }
       // the right edge of the sprite is on the right of the screen: (1,-1) (1,1) (-1,1) (-1,-1) with uv (1,1) (1,0) (0,0) (0,1)
-      for (const k of SPRITE_ORDER) { const q = SPRITE_CORNERS[k]; b.vert(x + (rx * q[0] + ux * q[1]) * s, y + (ry * q[0] + uy * q[1]) * s, z + (rz * q[0] + uz * q[1]) * s, q[2], q[3], color, lw); }
+      // (BreakingItemParticle: a quarter of the sprite, mirrored: getU0 is (uo + 1) / 4, getU1 uo / 4)
+      const sub = p.sub;
+      for (const k of SPRITE_ORDER) { const q = SPRITE_CORNERS[k]; b.vert(x + (rx * q[0] + ux * q[1]) * s, y + (ry * q[0] + uy * q[1]) * s, z + (rz * q[0] + uz * q[1]) * s, sub ? (sub[0] + 1 - q[2]) / 4 : q[2], sub ? (sub[1] + q[3]) / 4 : q[3], color, lw); }
     }
   }
 }

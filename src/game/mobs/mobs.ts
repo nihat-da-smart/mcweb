@@ -44,6 +44,7 @@ import { SteerableMob } from './steerable';
 import { HappyGhast } from './happyghast';
 import { AbstractNautilus } from './nautilus';
 import { CopperGolem, connectedChest } from './coppergolem';
+import { SulfurCube, cubeArchetype, type CubeArchetype } from './sulfurcube';
 
 const MIN_Y = -64;
 /** the Zombie kinds (Zombie and its subclasses): one in twenty a baby, and spawn eggs make babies of them */
@@ -161,6 +162,22 @@ export class Mobs {
         },
         dropLeash: (m) => this.dropLeash(m, true),
       },
+      cubes: (() => {
+        // SulfurCube.matchingArchetypes: the archetypes whose items hold the item (each swallowable item is in one; the last decides)
+        const arch = new Map<string, CubeArchetype>(), data = g.survival.gameData.sulfurCubeArchetypes ?? {}, tags = g.survival.gameData.itemTags;
+        for (const k of Object.keys(data).sort()) {
+          const a = cubeArchetype(data[k]), items = data[k].items, ids: string[] = Array.isArray(items) ? items : typeof items === 'string' && items.startsWith('#') ? tags[items.slice(1).replace('minecraft:', '')] ?? [] : [String(items)];
+          for (const id of ids) arch.set(id.replace('minecraft:', ''), a);
+        }
+        return {
+          archetype: (id) => arch.get(id) ?? null,
+          tntExplodes: () => g.rules.tntExplodes,
+          // (ExplosionInteraction.TNT, or NONE without mob griefing)
+          explode: (m, x, y, z, power, fire) => this.explode({ x, y, z, radius: power, kind: g.rules.mobGriefing ? 'tnt' : 'none', source: m, owner: m, fire }),
+          signal: (x, y, z) => g.sim.redstone.getBestOwnOrNeighbourSignal(x, y, z),
+          dropLeash: (m) => this.dropLeash(m, true),
+        };
+      })(),
       // no structures yet (swamp huts would make black cats)
       // StructureManager.getStructureWithPieceAt for a structure tag
       inStructure: (x, y, z, tag) => (g.worldgen.structureTags?.['minecraft:' + tag] ?? []).some((id: string) => g.world.structureAt(Math.floor(x), Math.floor(y), Math.floor(z), id, true)),
@@ -1170,7 +1187,7 @@ export class Mobs {
     // NaturalSpawner.createState: every mob in a loaded chunk counts against the cap of its category
     for (const k in Mobs.CAPS) counts[k] = 0;
     // (not the persistent ones, nor riders and mobs on a lead: Mob.requiresCustomPersistence)
-    for (const m of this.list) if (m.alive && !m.data.persistent && !m.vehicle && !m.leash && w.isLoaded(Math.floor(m.x), Math.floor(m.z))) counts[m.category]++;
+    for (const m of this.list) if (m.alive && !m.data.persistent && !m.customPersistence() && !m.vehicle && !m.leash && w.isLoaded(Math.floor(m.x), Math.floor(m.z))) counts[m.category]++;
     // the persistent categories (animals) only get a turn every 400 ticks
     const cats: string[] = [];
     for (const k in Mobs.CAPS) {
@@ -1497,7 +1514,9 @@ export class Mobs {
       // the dragon's parts are hit each on its own (Level.getEntities takes them in): the head and neck feel the full blast
       if (m instanceof EnderDragon) for (const part of m.parts) { const ph = hit(part.x, part.y, part.z, part.y + part.h * 0.85, partBox(part)); if (ph) { m.hitPart = part; m.hurt(type, ph[0], src); } }
       if (!h) continue;
-      m.hurt(type, h[0], src); m.vx += h[1]; m.vy += h[2]; m.vz += h[3];
+      // (the explosion_knockback_resistance attribute takes its share of the push)
+      const kr = 1 - Math.min(Math.max(m.explosionKbResist(), 0), 1);
+      m.hurt(type, h[0], src); m.vx += h[1] * kr; m.vy += h[2] * kr; m.vz += h[3] * kr;
     }
     // end crystals go up in the blast (without another explosion of their own)
     g.endFight.blast(hit, o.owner ? (o.owner.isPlayer ? 'player' : (o.owner as Mob)) : null);
@@ -1640,7 +1659,7 @@ export class Mobs {
       if (o === m || !o.alive || o.removed) continue;
       const ob = o.box(); if (!(q[0] < ob[3] && q[3] > ob[0] && q[1] < ob[4] && q[4] > ob[1] && q[2] < ob[5] && q[5] > ob[2])) continue;
       const dx = o.x - m.x, dy = o.y - m.y, dz = o.z - m.z, len = Math.hypot(dx, dy, dz); if (len * len > 3.5 * 3.5) continue;
-      const power = (3.5 - len) * Math.fround(0.7) * (heavy ? 2 : 1) * (1 - (o.def.knockbackResistance ?? 0));
+      const power = (3.5 - len) * Math.fround(0.7) * (heavy ? 2 : 1) * (1 - o.kbResist());
       if (power > 0 && len > 0) { o.vx += (dx / len) * power; o.vy += Math.fround(0.7); o.vz += (dz / len) * power; }
     }
   }
@@ -1700,7 +1719,7 @@ export class Mobs {
     // causeExtraKnockback: the knockback of the weapon (attribute and enchantment, halved) and half a block for a sprinting hit
     // throw the victim where the player faces, and take the sprint out of the player
     const kb = sv.ench.modify(held, 'knockback', sv.attribute('attack_knockback', 0), ectx(m), sv.erand) / 2 + (sprintHit ? 0.5 : 0);
-    if (kb > 0) { m.knockback(kb, sin, -cos); p.vx *= 0.6; p.vz *= 0.6; p.sprinting = false; }
+    if (kb > 0) { m.knockback(kb, sin, -cos, { by: this.player, damage: dmg + magic, effect: true }); p.vx *= 0.6; p.vz *= 0.6; p.sprinting = false; }
     if (sweep) {
       // doSweepAttack: everything alive within a block of the victim and three blocks of the player takes a point of damage
       g.sounds.play('entity.player.attack.sweep', 1, 1, at);
@@ -1710,7 +1729,7 @@ export class Mobs {
         const ob = o.box(); if (!(q[0] < ob[3] && q[3] > ob[0] && q[1] < ob[4] && q[4] > ob[1] && q[2] < ob[5] && q[5] > ob[2])) continue;
         if (o.distSq(p.x, p.y, p.z) >= 9) continue;
         const sweepDmg = sv.ench.modify(held, 'damage', sweepBase, ectx(o), sv.erand) * scale;
-        if (o.hurt('player', sweepDmg, src)) { o.knockback(0.4, sin, -cos); this.postAttack(held, o); }
+        if (o.hurt('player', sweepDmg, src)) { o.knockback(0.4, sin, -cos, { by: this.player, damage: sweepDmg }); this.postAttack(held, o); }
       }
       this.world.particle('sweep_attack', p.x - sin, p.y + p.height * 0.5, p.z + cos, 0, 0, 0);
     }
@@ -1830,6 +1849,24 @@ export class Mobs {
       if (r === 'wax') { if (!sv.creative) sv.consumeHeld(); return true; }
       if (r === 'unwax' || r === 'scrape') { if (!sv.creative) sv.damageHeld(1); return true; }
       if (r === 'take') return true;
+    }
+    // SulfurCube.mobInteract: slime balls grow a young one; a grown one that is lit pays no heed; flint and steel or a fire
+    // charge light the TNT in it, shears take its block out, a swallowable block goes in, an empty bucket takes it along
+    if (m instanceof SulfurCube && m.alive) {
+      const r = m.interactWith(held ?? null);
+      if (r === 'feed' || r === 'swallow') { if (!sv.creative) sv.consumeHeld(); return true; }
+      if (r === 'light') { if (!sv.creative) { if (held!.id === 'flint_and_steel') sv.damageHeld(1); else sv.consumeHeld(); } return true; }
+      if (r === 'disabled') { g.overlayMessage(g.uiAssets.tr('block.minecraft.tnt.disabled')); return false; }
+      if (r === 'shear') { g.vibes.post('shear', m.x, m.y, m.z, this.player); if (!sv.creative) sv.damageHeld(1); return true; }
+      if (r === 'bucket') {
+        // Bucketable.bucketMobPickup (ItemUtils.createFilledResult without the creative limit: a creative player keeps the
+        // bucket and gets the full one too)
+        m.playSound('item.bucket.fill_sulfur_cube', 1, 1);
+        g.itemUse.fillResult({ id: 'sulfur_cube_bucket', count: 1, mob: m.bucketData() }, false);
+        m.removed = true;
+        return true;
+      }
+      if (r === 'pass') return false;
     }
     if ((m.def.type === 'sheep' || m.def.type === 'bogged') && held?.id === 'shears') {
       if (!this.shear(m)) return false;

@@ -4,6 +4,7 @@ import { boatKind } from './boats';
 import { THROWABLE } from './projectiles';
 import { FISH_BUCKETS, BUCKET_SOUNDS } from './mobs/aquatic';
 import { Axolotl } from './mobs/axolotl';
+import { SulfurCube } from './mobs/sulfurcube';
 import type { Game, Hit } from '../engine/game';
 import type { GSource } from './vibrations';
 import type { Mob } from './mobs/entity';
@@ -457,6 +458,16 @@ export class ItemUse {
     m.data.persistent = true; m.data.fromBucket = true;
     m.playSound(m.soundOf('ambient'));
   }
+  /**
+   * MobBucketItem.spawn for a sulfur cube bucket: the cube (a grown one) with its health, name, block and age back, from a
+   * bucket and so never despawning; GameEvent.ENTITY_PLACE
+   */
+  releaseCube(stack: ItemStack, x: number, y: number, z: number, by: GSource | null = null) {
+    const m = this.game.mobs.spawn('sulfur_cube', x + 0.5, y, z + 0.5, false, undefined, undefined, 'bucket');
+    if (!(m instanceof SulfurCube)) return;
+    m.loadBucket(stack.mob ?? {});
+    this.game.vibes.atBlock('entity_place', x, y, z, by);
+  }
   /** BucketItem.use: scoop up a source block, or pour the bucket out. 1 when something happened. */
   /** ArmorStandItem.useOn: not under a block; where its box is free of blocks and of everything else */
   private placeArmorStand(h: Hit, held: ItemStack): number {
@@ -558,6 +569,18 @@ export class ItemUse {
       const cd = g.itemData.get(held.id, 'use_cooldown');
       if (cd) sv.addCooldown(held.id, Math.round((cd.seconds ?? 0) * 20));
       if (!sv.creative) sv.consumeHeld(1);
+      return 1;
+    }
+    // MobBucketItem with no fluid (a sulfur cube bucket): aimed at a block (fluids are looked through), the cube comes out on
+    // the face that was clicked, with the bucket's sound; an empty bucket is left (a creative player keeps the full one)
+    if (held.id === 'sulfur_cube_bucket') {
+      if (!sv.mayBuild) return 0;
+      const p = g.player, e = p.look(), h = g.clip(p.x, p.y + p.eyeHeight, p.z, e[0], e[1], e[2], g.reach, false);
+      if (!h) return 0;
+      const x = h.x + DX[h.face], y = h.y + DY[h.face], z = h.z + DZ[h.face];
+      g.sounds.play('item.bucket.empty_sulfur_cube', 1, 1, [x + 0.5, y + 0.5, z + 0.5]);
+      this.releaseCube(held, x, y, z, g.mobs.player);
+      if (!sv.creative) this.swapBucket('bucket');
       return 1;
     }
     // MobBucketItem: a bucket of fish pours its water and lets the fish out into it

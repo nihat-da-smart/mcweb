@@ -13,7 +13,7 @@ export const NO_KNOCKBACK = set('explosion player_explosion bad_respawn_point in
 /** #minecraft:is_projectile */
 export const IS_PROJECTILE = set('arrow trident mob_projectile unattributed_fireball fireball wither_skull thrown wind_charge');
 /** #minecraft:is_fire */
-export const IS_FIRE = set('in_fire campfire on_fire lava hot_floor unattributed_fireball fireball');
+export const IS_FIRE = set('in_fire campfire on_fire lava hot_floor sulfur_cube_hot unattributed_fireball fireball');
 /** #minecraft:is_explosion */
 export const IS_EXPLOSION = set('fireworks explosion player_explosion bad_respawn_point');
 /** #minecraft:no_impact */

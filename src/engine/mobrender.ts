@@ -81,7 +81,7 @@ export class MobRenderer {
   /** an item stack in its HEAD transform (CustomHeadLayer) */
   headItem: ((P: Pose, st: ItemStack, light: number) => void) | null = null;
   /** draws a block model into a pose (the enderman's carried block), set by the game */
-  block: ((P: Pose, state: number, light: number) => void) | null = null;
+  block: ((P: Pose, state: number, light: number, overlay?: number) => void) | null = null;
   /** draws an item the way it lies on the ground into a pose (CrossedArmsItemLayer), set by the game; `color` tints a potion */
   ground: ((P: Pose, id: string, light: number, color: number) => void) | null = null;
   /** the state id of a block by name (the mooshroom's mushrooms), set by the game */
@@ -114,6 +114,8 @@ export class MobRenderer {
     if (t === 'enderman') return ['enderman#main', 'enderman/enderman'];
     if (t === 'slime') return ['slime#main', 'slime/slime'];
     if (t === 'magma_cube') return ['magma_cube#main', 'slime/magmacube'];
+    // SulfurCubeRenderer: the small model and texture for a young one
+    if (t === 'sulfur_cube') return baby ? ['sulfur_cube_small#main', 'sulfur_cube/sulfur_cube_outer_small'] : ['sulfur_cube#main', 'sulfur_cube/sulfur_cube_outer'];
     if (t === 'zombified_piglin') return baby ? ['zombified_piglin_baby#main', 'piglin/zombified_piglin_baby'] : ['zombified_piglin#main', 'piglin/zombified_piglin'];
     // GhastRenderer: the open eyes and mouth while it charges a shot
     if (t === 'ghast') return ['ghast#main', m.data.charging ? 'ghast/ghast_shooting' : 'ghast/ghast'];
@@ -462,13 +464,23 @@ export class MobRenderer {
       const sl = m as any, size = sl.size as number, ss = lerp(sl.oSquish, sl.squish, partial) / (size * 0.5 + 1), w = 1 / (ss + 1);
       P.scale(0.999, 0.999, 0.999); P.translate(0, 0.001, 0); P.scale(w * size, (1 / w) * size, w * size);
     }
+    // SulfurCubeRenderer.scale: no squish with a block in it; swelling like TNT in the last half second of a fuse; the big
+    // model at half size, then up to stand on the ground (a pixel lower when it is invisible)
+    const cube = m.def.type === 'sulfur_cube' ? (m as unknown as { size: number; squish: number; oSquish: number; bodyItem: ItemStack | null; fuse: number }) : null;
+    const cubeFuse = cube && cube.fuse >= 0 ? cube.fuse - partial + 1 : 0;
+    if (cube) {
+      const size = cube.size, ss = cube.bodyItem ? 0 : lerp(cube.oSquish, cube.squish, partial) / (size * 0.5 + 1), w = 1 / (ss + 1);
+      P.scale(0.999, 0.999, 0.999); P.translate(0, 0.001, 0); P.scale(w * size, (1 / w) * size, w * size);
+      if (cubeFuse < 10 && cubeFuse > 0) { let k = Math.min(Math.max(1 - cubeFuse / 10, 0), 1); k *= k; k *= k; const sw = 1 + k * 0.3; P.scale(sw, sw, sw); }
+      const ex = m.baby ? 1 : 0.5; P.scale(ex, ex, ex); P.translate(0, (m.baby ? 1.24 : 0.98) - (m.invisible ? 0 : 1) / 16, 0);
+    }
     P.translate(0, -1.501, 0);
     // LivingEntityRenderer.getRenderType and RenderLayer.coloredCutoutModelCopyLayerRender: an invisible mob shows no body and
     // none of the layers drawn from its texture (its eyes, and what it wears or carries, it keeps), unless it is seen through
     // by a spectator (the body alone, at 15%) or drawn for its outline
     // (IllusionerRenderer.isBodyVisible: an illusioner always shows: invisible it is drawn four times over)
     const hidden = m.invisible && !this.outlinePass && m.def.type !== 'illusioner';
-    const part = (lay: string, texture: string, color: number, eyes = false, translucent = false, gear = false) => {
+    const part = (lay: string, texture: string, color: number, eyes = false, translucent = false, gear = false, order = 0) => {
       if (!M.has(lay)) return;
       let ghost = false;
       if (hidden && !eyes && !gear) { if (!(this.seesInvisible && lay === layer && texture === tex)) return; ghost = true; }
@@ -477,7 +489,7 @@ export class MobRenderer {
       // (a shulker's shell is culled: RenderTypes.entityCutoutZOffset)
       // (RenderTypes.entityTranslucent for the whole model of an allay, a vex or a breeze: blended, and it hides what is behind it)
       const glassy = lay === layer && (m.def.type === 'allay' || m.def.type === 'vex' || m.def.type === 'breeze');
-      s.batch = eyes ? out.get(texture, DECAL) : translucent ? out.get(texture, DECAL, overlay) : glassy || ghost ? out.get(texture, PARTICLE, overlay) : out.get(texture, shulker ? CULL : NO_CULL, overlay); s.light = eyes ? lightWord(255) : lightWord(light); s.a = ghost ? 0.15 : 1; s.flat = eyes;
+      s.batch = eyes ? out.get(texture, DECAL) : translucent ? out.get(texture, DECAL, overlay, order) : glassy || ghost ? out.get(texture, PARTICLE, overlay) : out.get(texture, shulker ? CULL : NO_CULL, overlay); s.light = eyes ? lightWord(255) : lightWord(light); s.a = ghost ? 0.15 : 1; s.flat = eyes;
       s.r = ((color >> 16) & 255) / 255; s.g = ((color >> 8) & 255) / 255; s.b = (color & 255) / 255;
       root.render(P, s); s.flat = false;
     };
@@ -485,7 +497,20 @@ export class MobRenderer {
     const gearPart = (lay: string, texture: string, color: number, eyes = false, translucent = false) => part(lay, texture, color, eyes, translucent, true);
     // WolfRenderer.getModelTint: a wet wolf is darker
     const wet = m.def.type === 'wolf' ? (m as any).wetShade(partial) as number : 1, wetTint = Math.round(wet * 255) * 0x10101;
-    part(layer, tex, m.def.type === 'tropical_fish' ? DYE[m.data.base] ?? 0xffffff : m.def.type === 'wolf' ? wetTint : 0xffffff);
+    if (cube) {
+      // SulfurCubeInnerLayer, drawn first (order -1): the block it holds (on an invisible cube too) turned over into the
+      // jelly, or the see-through core; flashing white like TNT while it is lit
+      const lit = cubeFuse > 0 && Math.trunc(cubeFuse / 5) % 2 === 0, keep = overlay;
+      if (lit) overlay = OV_WHITE + 15;
+      const bn = cube.bodyItem ? this.blockOf?.(cube.bodyItem.id) : null;
+      if (bn && this.block && this.blockId) {
+        P.push(); P.rotate(0, 180); if (m.baby) P.scale(0.5, 0.5, 0.5); P.translate(-0.5, -0.518, -0.5);
+        this.block(P, this.blockId(bn), light, overlay); P.pop();
+      } else if (!cube.bodyItem && !m.invisible) part(m.baby ? 'sulfur_cube_small#inner' : 'sulfur_cube#inner', m.baby ? 'sulfur_cube/sulfur_cube_inner_small' : 'sulfur_cube/sulfur_cube_inner', 0xffffff, false, true, false, -1);
+      overlay = keep;
+      // the outer jelly, see-through (SulfurCubeModel: RenderTypes.entityTranslucent)
+      part(layer, tex, 0xffffff, false, true);
+    } else part(layer, tex, m.def.type === 'tropical_fish' ? DYE[m.data.base] ?? 0xffffff : m.def.type === 'wolf' ? wetTint : 0xffffff);
     // DolphinCarryingItemLayer: what a dolphin carries sits before its nose, higher as it looks up or down
     if (m.def.type === 'dolphin' && m.hand && this.ground) {
       const xr = m.xRotO + (m.xRot - m.xRotO) * partial, a = Math.abs(xr) / 60;

@@ -134,7 +134,7 @@ export class ModelSet {
 }
 
 /** per frame batches keyed by texture and draw mode */
-export interface EntityBatch { tex: string; mode: number; overlay: number; batch: DynBatch; }
+export interface EntityBatch { tex: string; mode: number; overlay: number; batch: DynBatch; /** SubmitNodeCollector.order: drawn before (lower) or after the rest of its mode */ order: number; }
 /** draw modes: cutout with back face culling, cutout without, blended decal drawn over what is already there */
 export const CULL = 0, NO_CULL = 1, DECAL = 2;
 /** the blob shadows under entities: blended like a decal and pulled towards the camera so they do not fight with the ground */
@@ -176,9 +176,9 @@ export const OV_NONE = 0, OV_HURT = 1, OV_WHITE = 2;
 export class EntityBatches {
   private map = new Map<string, EntityBatch>(); list: EntityBatch[] = [];
   reset() { for (const b of this.list) b.batch.reset(); }
-  get(tex: string, mode: number, overlay = 0): DynBatch {
-    const key = mode + ':' + overlay + tex; let b = this.map.get(key);
-    if (!b) { b = { tex, mode, overlay, batch: new DynBatch() }; this.map.set(key, b); this.list.push(b); this.list.sort((p, q) => p.mode - q.mode); }
+  get(tex: string, mode: number, overlay = 0, order = 0): DynBatch {
+    const key = mode + ':' + overlay + ':' + order + tex; let b = this.map.get(key);
+    if (!b) { b = { tex, mode, overlay, batch: new DynBatch(), order }; this.map.set(key, b); this.list.push(b); this.list.sort((p, q) => p.mode - q.mode || p.order - q.order); }
     return b.batch;
   }
 }

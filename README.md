@@ -369,6 +369,14 @@ Ported from the game code and data, checked with small test worlds and by eye:
   grates, bulbs, lanterns, lightning rods, chests, statues) age by random ticks, held back by younger copper nearby
   and hurried by older copper; lightning that strikes copper makes it new and cleans the copper around. Waxing and
   scraping show their particles, and copper chests and statues keep what is in them when they change
+- sulfur cubes: harmless cubes of jelly that hop about the sulfur caves, two to four at a time. A grown one hops after a
+  block lying nearby (or a player holding one) and swallows it; then it lies still as a cube of that block, and the
+  block decides what kind of ball it is: wood and wool bounce and float, ice slides far, honeycomb sticks, soul sand
+  hardly moves, magma burns whoever touches it, TNT can be lit (flint and steel, fire, a blast, redstone) and blows up.
+  Hits and arrows only throw it about, along the way you aim and harder the harder the blow, and walking into it
+  shoves it along. Shears take the block back out, an empty bucket takes a grown cube along (block, name and all),
+  dispensers feed blocks into one in front, and only a cube with a block in it can be put on a lead. Killed, a grown
+  cube splits into two young ones; slime balls make a young one grow up
 - thrown items: snowballs (knockback, and damage to blazes), eggs (a chick one time in eight, sometimes
   four), ender pearls (teleport, fall damage, now and then an endermite), bottles o' enchanting, splash and
   lingering potions with their clouds; dispensers throw them too
@@ -837,8 +845,6 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 
 ## Not there yet
 
-- the other mobs: the sulfur cube.
-  Where the game would spawn one of those, nothing appears
 - woodland mansions
 - command block and spawner minecarts, the experimental minecart
   movement. Boats cannot be tied to a lead

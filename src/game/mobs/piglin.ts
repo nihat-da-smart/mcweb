@@ -481,7 +481,7 @@ function hoglinHit(m: Mob, t: Target): boolean {
 }
 /** HoglinBase.throwTarget: the attack knockback less the target's resistance, sideways and up (the turn is read in radians) */
 function throwTarget(m: Mob, t: Target) {
-  const kb = 1 - (isMob(t) ? t.def.knockbackResistance ?? 0 : 0); if (kb <= 0) return;
+  const kb = 1 - (isMob(t) ? t.kbResist() : 0); if (kb <= 0) return;
   const xd = t.x - m.x, zd = t.z - m.z, l = Math.hypot(xd, zd);
   const turn = m.rnd.int(21) - 10, hs = kb * (m.rnd.float() * 0.5 + 0.2);
   const nx = l > 1.0e-4 ? (xd / l) * hs : 0, nz = l > 1.0e-4 ? (zd / l) * hs : 0;

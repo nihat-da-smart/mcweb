@@ -851,7 +851,7 @@ export class Game {
     this.mobRenderer.trimOf = (st, type) => { const a = this.itemData.get(st.id, 'equippable')?.asset_id; return a ? trimTexture(this, st, String(a).replace(/^minecraft:/, ''), type) : null; };
     this.mobRenderer.equipLayers = (id, type) => { const a = this.itemData.get(id, 'equippable')?.asset_id; return a ? this.assets.equipment?.[String(a).replace(/^minecraft:/, '')]?.[type] ?? [] : []; };
     this.mobRenderer.ground = (P, id, light, color) => this.hand.emitGround(P, this.effects.solid, id, light, color);
-    this.mobRenderer.block = (P, st, light) => this.effects.blockPosed(st, P.m, light, this.special.batches.get('#atlas', CULL, 0));
+    this.mobRenderer.block = (P, st, light, overlay = 0) => this.effects.blockPosed(st, P.m, light, this.special.batches.get('#atlas', CULL, overlay));
     world.packTicks = (c) => sim.packTicks(c.cx, c.cz);
     world.onUnload = (c) => { sim.dropChunk(c.cx, c.cz); pois.dropChunk(c.cx, c.cz); };
     // lightning rods in saved chunks (the weather looks for them; new ones register themselves when placed)

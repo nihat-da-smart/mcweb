@@ -32,7 +32,7 @@ export class IronGolem extends Mob {
     const hit = t.isPlayer ? this.world.hurtPlayer('mob', dmg, src) : (t as Mob).hurt('mob', dmg, src);
     if (hit) {
       if (t.isPlayer) this.world.launchPlayer?.(0.4);
-      else { const m = t as Mob; m.vy += 0.4 * Math.max(0, 1 - (m.def.knockbackResistance ?? 0)); }
+      else { const m = t as Mob; m.vy += 0.4 * Math.max(0, 1 - m.kbResist()); }
     }
     this.playSound('entity.iron_golem.attack', 1, 1);
     return hit;

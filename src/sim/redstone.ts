@@ -93,6 +93,15 @@ export class Redstone {
     for (let d = 0; d < 6; d++) { const v = this.getSignal(x + DX[d], y + DY[d], z + DZ[d], d); if (v >= 15) return 15; if (v > best) best = v; }
     return best;
   }
+  /**
+   * SignalGetter.getBestOwnOrNeighbourSignal: the best of what comes in from the sides and what the block there puts out itself
+   * (BlockBehaviour.ownSignal: a pressure plate's weight, a wire's power, a pressed button or lever, a powered diode's output)
+   */
+  getBestOwnOrNeighbourSignal(x: number, y: number, z: number): number {
+    const sim = this.sim, s = sim.get(x, y, z), h = sim.signalH[sim.blocks.stateBlock[s]];
+    let own = 0; if (h) for (let d = 0; d < 6; d++) own = Math.max(own, h(s, x, y, z, d));
+    return Math.max(this.getBestNeighborSignal(x, y, z), own);
+  }
   /** SignalGetter.getControlInputSignal: what a repeater or comparator reads at its side */
   private controlInput(x: number, y: number, z: number, dir: number, onlyDiodes: boolean): number {
     const sim = this.sim, b = sim.blocks, s = sim.get(x, y, z), name = b.names[b.stateBlock[s]];

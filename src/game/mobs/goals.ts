@@ -26,6 +26,8 @@ export class GoalSelector {
   /** GoalSelector.disabledFlags: the controls no goal may hold (a mob pulled on its lead may not walk) */
   disabled = 0;
   add(priority: number, goal: Goal) { goal.priority = priority; this.goals.push(goal); }
+  /** GoalSelector.removeAllGoals: every goal stopped and gone */
+  clear() { for (const g of this.goals) this.stopGoal(g); this.goals = []; this.locked.clear(); }
   private stopGoal(g: Goal) { if (g.running) { g.running = false; g.stop(); } }
   tick() {
     for (const g of this.goals) if (g.running && ((g.flags & this.disabled) !== 0 || !g.canContinue())) this.stopGoal(g);

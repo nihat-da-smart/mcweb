@@ -46,7 +46,7 @@ const noNs = (id: string) => id.replace(/^minecraft:/, '');
 /** death.attack.<type> messages need the language file; these are the English ones for the sources that exist so far */
 const DEATH: Record<string, string> = {
   falling_anvil: 'death.attack.anvil', falling_block: 'death.attack.fallingBlock', falling_stalactite: 'death.attack.fallingStalactite', stalagmite: 'death.attack.stalagmite', thrown: 'death.attack.thrown', ender_pearl: 'death.attack.fall',
-  fall: 'death.attack.fall', drown: 'death.attack.drown', lava: 'death.attack.lava', in_fire: 'death.attack.inFire', on_fire: 'death.attack.onFire', hot_floor: 'death.attack.hotFloor',
+  fall: 'death.attack.fall', drown: 'death.attack.drown', lava: 'death.attack.lava', in_fire: 'death.attack.inFire', on_fire: 'death.attack.onFire', hot_floor: 'death.attack.hotFloor', sulfur_cube_hot: 'death.attack.sulfurCubeHot',
   freeze: 'death.attack.freeze', mob: 'death.attack.mob', mob_attack_no_aggro: 'death.attack.mob', fireball: 'death.attack.fireball', fireworks: 'death.attack.fireworks', explosion: 'death.attack.explosion', player_explosion: 'death.attack.explosion.player', arrow: 'death.attack.arrow', trident: 'death.attack.trident', mace_smash: 'death.attack.mace_smash', wind_charge: 'death.attack.mob', wither_skull: 'death.attack.witherSkull', wither: 'death.attack.wither', magic: 'death.attack.magic', indirect_magic: 'death.attack.indirectMagic', lightning_bolt: 'death.attack.lightningBolt', fly_into_wall: 'death.attack.flyIntoWall', mob_projectile: 'death.attack.mob', spit: 'death.attack.mob', cactus: 'death.attack.cactus', sweet_berry_bush: 'death.attack.sweetBerryBush', starve: 'death.attack.starve', in_wall: 'death.attack.inWall', out_of_world: 'death.attack.outOfWorld', generic: 'death.attack.generic', generic_kill: 'death.attack.genericKill',
 };
 
@@ -695,7 +695,8 @@ export class Survival {
     this.dead = true; this.deathTime = 0; this.stopDestroy(); this.stopUse(); this.timeSinceRest = 0; g.mobs?.releaseShoulders?.();
     // DamageSource.getLocalizedDeathMessage: the victim, and whoever is behind the damage
     const by = src?.by, killer = by ? (by.isPlayer ? 'Player' : ((by as Mob).data?.customName as string | undefined) ?? g.uiAssets.tr('entity.minecraft.' + (by as Mob).def.type)) : '';
-    this.deathMessage = (type === 'mob' || type === 'mob_attack_no_aggro' || type === 'arrow') && !killer ? g.uiAssets.tr('death.attack.generic', 'Player') : g.uiAssets.tr(DEATH[type] ?? DEATH.generic, 'Player', killer);
+    // (a hot sulfur cube is behind its heat: the ".player" form of the message names it)
+    this.deathMessage = (type === 'mob' || type === 'mob_attack_no_aggro' || type === 'arrow') && !killer ? g.uiAssets.tr('death.attack.generic', 'Player') : g.uiAssets.tr((DEATH[type] ?? DEATH.generic) + (type === 'sulfur_cube_hot' && killer ? '.player' : ''), 'Player', killer);
     g.sounds.play('entity.player.death', 1, (Math.random() - Math.random()) * 0.2 + 1.0, [p.x, p.y, p.z]);
     // LivingEntity.createWitherRose: killed by a wither, a wither rose
     if ((by as Mob | null | undefined)?.def?.type === 'wither') g.mobs.witherRose(p.x, p.y, p.z);

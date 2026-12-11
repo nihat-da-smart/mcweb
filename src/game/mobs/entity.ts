@@ -16,9 +16,13 @@ import type { GroundItem } from './villager';
 import { EffectHolder, type Effect } from '../effects';
 import { plainText, stackFromNbt } from '../snbt';
 import { GroundNavigation, MoveControl, LookControl, BodyRotationControl } from './nav';
-import { fallOn, fallDamage, landingDust, powderSnowSound, bounceSpeed } from '../falls';
+import { fallOn, fallDamage, landingDust, powderSnowSound } from '../falls';
 
 const f = Math.fround, DEG = f(Math.PI / 180);
+/** LivingEntity.computeModifiedFriction: a friction scaled towards none (0) or towards stopping dead (above 1) */
+export const modifiedFriction = (friction: number, modifier: number) => Math.min(Math.max(f(1 - f(f(1 - friction) * f(modifier))), 0), 1);
+/** what is known of a blow for its knockback: who struck it, how hard, and whether it is the extra knockback of the weapon */
+export interface KnockCtx { by?: Target | null; damage?: number; effect?: boolean }
 /** the armour slots of data.armor, and Mob.getEquipmentForSlot: leather, copper, golden, chainmail, iron and diamond */
 const ARMOR_SLOTS = ['head', 'chest', 'legs', 'feet'], ARMOR_PIECES = ['helmet', 'chestplate', 'leggings', 'boots'];
 const ARMOR_KINDS = ['leather', 'copper', 'golden', 'chainmail', 'iron', 'diamond'];
@@ -115,6 +119,8 @@ export interface MobWorld extends PathLevel {
   villagers?: import('./villager').VillagerHooks;
   /** what copper golems need: chests, who has them open, statues */
   golems?: import('./coppergolem').CopperGolemHooks;
+  /** sulfur cubes: the archetypes of what they swallow, their explosions */
+  cubes?: import('./sulfurcube').SulfurCubeHooks;
   /** Level.levelEvent at a block (the particles of waxing and scraping) */
   levelEvent?(type: number, x: number, y: number, z: number, data?: number): void;
   /** what raiders need: raids, villages, homes, the ominous banner */
@@ -710,19 +716,24 @@ export class Mob implements PathMob, Target {
     if (!this.inWater && m[1] < 0) this.fallDistance -= Math.fround(m[1]);
     if (this.onGround) { if (this.fallDistance > 0) this.land(this.fallDistance); this.fallDistance = 0; }
     else if (this.inWater) this.fallDistance = 0;
-    if (xc) this.vx = 0; if (zc) this.vz = 0;
+    // Entity.restituteMovementAfterCollisions: what runs into a wall stops, or bounces back by its own bounciness (a sulfur
+    // cube's); a slime block, a bed or a shelf mushroom throws a fall back up by its restitution (not off honey, not a fall
+    // slower than a tick's gravity), allowing for the rest of the tick; a bouncy mob bounces off a ceiling too
+    const ownRest = this.bounciness();
+    if (xc) this.vx = -this.vx * ownRest; if (zc) this.vz = -this.vz * ownRest;
+    let bounced = ownRest > 0 && (xc || zc);
+    const effect = w.getState(Math.floor(this.x), Math.floor(this.y - 0.2), Math.floor(this.z)), effectName = w.blocks.name(effect);
     if (this.verticalCollision) {
-      // Entity.restituteMovementAfterCollisions: a slime block, a bed or a shelf mushroom throws a fall back up by its
-      // restitution (not off honey, not a fall slower than a tick's gravity), allowing for the rest of the tick
-      const st = w.getState(Math.floor(this.x), Math.floor(this.y - 0.2), Math.floor(this.z)), name = w.blocks.name(st);
       const G = this.noGravity ? 0 : 0.08, grav = this.vy <= 0 && this.effects.has('slow_falling') ? Math.min(G, 0.01) : G;
-      const nv = this.onGround && !w.blockTag(st, 'suppresses_bounce') ? bounceSpeed(this.vy, m[1], w.info.bounceRestitution(name), grav, this.omniAir() ? f(0.91) : f(0.98)) : null;
-      if (nv !== null) {
-        this.vy = nv;
-        // ShelfMushroomBlock.bounceOn, at the block under it; GameEvent.BOUNCE
-        if (name === 'shelf_mushroom') w.sound('block.shelf_mushroom.bounce', Math.floor(this.x) + 0.5, Math.floor(this.y - 0.500001) + 0.5, Math.floor(this.z) + 0.5, 1, 1);
-        this.gameEvent('bounce');
-      } else this.vy = 0;
+      let rest = ownRest;
+      if (this.onGround) rest = -this.vy > grav && !w.blockTag(effect, 'suppresses_bounce') ? Math.max(ownRest, w.info.bounceRestitution(effectName)) : 0;
+      if (rest > 0 && this.vy !== 0) { const part = m[1] / this.vy; this.vy = (part * grav - this.vy) * (1 + part * (this.airDrag() - 1)) * rest; bounced = true; }
+      else this.vy = 0;
+    }
+    if (bounced) {
+      // ShelfMushroomBlock.bounceOn, at the block under it; GameEvent.BOUNCE
+      if (effectName === 'shelf_mushroom') w.sound('block.shelf_mushroom.bounce', Math.floor(this.x) + 0.5, Math.floor(this.y - 0.500001) + 0.5, Math.floor(this.z) + 0.5, 1, 1);
+      this.gameEvent('bounce');
     }
     // step sounds (Entity.applyMovementEmissionAndPlaySound): a step on something, a wing beat over nothing
     this.moveDist += Math.hypot(m[0], m[2]) * 0.6; this.flyDist += Math.hypot(m[0], m[1], m[2]) * 0.6;
@@ -878,10 +889,12 @@ export class Mob implements PathMob, Target {
       }
       // jumpOutOfFluid
       if (this.horizontalCollision) { const b = this.box(this.x + this.vx, this.y + this.vy + f(0.6) - this.y + oldY, this.z + this.vz); if (noCollision(w, w.blocks, w.info, b) && !this.containsLiquid(b)) this.vy = f(0.3); }
+      this.afterFluidTravel();
     } else {
       // travelInAir
       const bx = Math.floor(this.x), by = Math.floor(this.y - 0.500001), bz = Math.floor(this.z);
-      const bf = this.onGround ? this.blockDataAt(bx, by, bz).friction : 1;
+      // (computeModifiedFriction: a sulfur cube's archetype changes how its ground and the air slow it)
+      const bf = this.onGround ? modifiedFriction(this.blockDataAt(bx, by, bz).friction, this.frictionMod()) : 1;
       const sp = this.onGround ? (bf > 0.6 ? this.speed * f(f(0.21600002) / (bf * bf * bf)) : this.speed) : this.flyingSpeed();
       this.moveRelative(f(sp), this.xxa, this.yya, this.zza);
       // handleOnClimbable (spiders on walls)
@@ -893,11 +906,11 @@ export class Mob implements PathMob, Target {
       if (lev >= 0) { my += (0.05 * (lev + 1) - my) * 0.2; this.fallDistance = 0; }
       else if (w.isLoaded(Math.floor(this.x), Math.floor(this.z))) { const slow = this.vy <= 0 && this.effects.has('slow_falling'); my -= slow ? Math.min(G, 0.01) : G; if (slow) this.fallDistance = 0; }
       else my = this.y > w.minY ? -0.1 : 0;
-      const fr = f(bf * f(0.91));
+      const drag = modifiedFriction(f(0.91), this.airDragMod()), fr = f(bf * drag);
       // (a mob that moves the same way in every direction through the air slows down as much upwards: omnidirectionalAirMover;
       // one that discards friction, a goat on a leap, keeps its speed)
       if (this.discardFriction) this.vy = my;
-      else { this.vx *= fr; this.vy = my * (this.omniAir() ? f(0.91) : f(0.98)); this.vz *= fr; }
+      else { this.vx *= fr; this.vy = my * (this.omniAir() ? drag : modifiedFriction(f(0.98), this.airDragMod())); this.vz *= fr; }
     }
   }
   /** LivingEntity.discardFriction: no slowing down through the air or on the ground */
@@ -906,8 +919,21 @@ export class Mob implements PathMob, Target {
   protected tickBodyControl() { this.bodyCtl.tick(); }
   /** LivingEntity.getFlyingSpeed */
   protected flyingSpeed(): number { return f(0.02); }
+  /** what a kind adds to LivingEntity.travelInFluid (a sulfur cube that floats bobs up) */
+  protected afterFluidTravel() {}
+  /** Mob.requiresCustomPersistence of a kind: it neither despawns nor counts against the mob cap (a sulfur cube with a block) */
+  customPersistence(): boolean { return false; }
   /** Entity.omnidirectionalAirMover (parrots) */
   protected omniAir(): boolean { return false; }
+  /** LivingEntity.getAirDrag: what the air leaves of its fall in a tick */
+  protected airDrag(): number { return modifiedFriction(this.omniAir() ? f(0.91) : f(0.98), this.airDragMod()); }
+  /** the knockback_resistance attribute (-2 to 1: below nothing a blow throws it further) */
+  kbResist(): number { return this.def.knockbackResistance ?? 0; }
+  /** the explosion_knockback_resistance, bounciness, friction_modifier and air_drag_modifier attributes (a sulfur cube's archetype) */
+  explosionKbResist(): number { return 0; }
+  bounciness(): number { return 0; }
+  frictionMod(): number { return 1; }
+  airDragMod(): number { return 1; }
   /** Entity.isNoGravity: a flying move control turns gravity off while it flies */
   noGravity = false;
   protected fluidFall(g: number, falling: boolean) { if (falling && Math.abs(this.vy - 0.005) >= 0.003 && Math.abs(this.vy - g / 16) < 0.003) this.vy = -0.003; else this.vy -= g / 16; }
@@ -955,7 +981,7 @@ export class Mob implements PathMob, Target {
         // dealDefaultKnockback: along a projectile's flight, or away from where the blow came from
         let xd = 0, zd = 0;
         if (src && src.mx !== undefined && src.mz !== undefined) { xd = -src.mx; zd = -src.mz; } else if (src && src.x !== undefined && src.z !== undefined) { xd = src.x - this.x; zd = src.z - this.z; }
-        this.knockback(0.4, xd, zd);
+        this.knockback(0.4, xd, zd, { by: by ?? null, damage: amount });
       }
     }
     this.lastDamageType = type; this.lastDamageBy = by ?? null; this.lastDamageStamp = this.world.gameTime();
@@ -1086,8 +1112,8 @@ export class Mob implements PathMob, Target {
     if (st.damage >= max) { ar![slot] = null; this.world.itemBroke?.(this, st.id); }
   }
   /** LivingEntity.knockback: half of the old motion is kept, the push comes on top, and a mob on the ground hops */
-  knockback(power: number, xd: number, zd: number) {
-    power *= 1 - (this.def.knockbackResistance ?? 0);
+  knockback(power: number, xd: number, zd: number, _ctx?: KnockCtx) {
+    power *= 1 - this.kbResist();
     if (power <= 0) return;
     while (xd * xd + zd * zd < 1.0e-5) { xd = (Math.random() - Math.random()) * 0.01; zd = (Math.random() - Math.random()) * 0.01; }
     const l = Math.hypot(xd, zd), kx = (xd / l) * power, kz = (zd / l) * power;
@@ -1292,7 +1318,7 @@ export class Mob implements PathMob, Target {
   }
   /** AgeableMob.ageBoundaryReached: a young one has grown up */
   protected ageBoundaryReached() {}
-  despawns(): boolean { return (this.category !== 'creature' || !!this.data.jockey) && !this.data.persistent && !this.vehicle && !this.leash && this.data.leash === undefined && !(this.def.type === 'zombie_villager' && (this.data.convert !== undefined || this.data.cure !== undefined || (this.data.xp ?? 0) > 0)); }
+  despawns(): boolean { return (this.category !== 'creature' || !!this.data.jockey) && !this.data.persistent && !this.customPersistence() && !this.vehicle && !this.leash && this.data.leash === undefined && !(this.def.type === 'zombie_villager' && (this.data.convert !== undefined || this.data.cure !== undefined || (this.data.xp ?? 0) > 0)); }
   /** MobCategory.getDespawnDistance */
   despawnDistance(): number { return this.category === 'water_ambient' ? 64 : 128; }
   /**
