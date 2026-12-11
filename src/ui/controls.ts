@@ -172,8 +172,7 @@ export class VideoSettingsScreen extends OptionsSubScreen {
 
 /**
  * SoundOptionsScreen: the master volume across the top, then a slider for each sound category, the audio device, closed
- * captions and directional audio, and how often music plays (the device, the captions, directional audio and the music
- * toast are not there yet)
+ * captions and directional audio, and how often music plays (the device and the music toast are not there yet)
  */
 export class SoundOptionsScreen extends OptionsSubScreen {
   addRows() {
@@ -187,7 +186,10 @@ export class SoundOptionsScreen extends OptionsSubScreen {
     for (let i = 0; i < rest.length; i += 2) this.small(slider(rest[i], 150), rest[i + 1] ? slider(rest[i + 1], 150) : null);
     const off = (b: Button) => { b.active = false; return b; };
     this.big(off(new Button(0, 0, 310, 20, this.tr('options.audioDevice') + ': ' + this.tr('options.audioDevice.default'), () => {})));
-    this.small(off(this.cycle(this.tr('options.showSubtitles'), () => this.tr('options.off'), () => {})), off(this.cycle(this.tr('options.directionalAudio'), () => this.tr('options.off'), () => {})));
+    // Options.directionalAudio: its tooltip says what the current value does
+    const dir = this.onOff('options.directionalAudio', () => o.directionalAudio, (v) => { o.directionalAudio = v; dir.tooltip = this.tr(v ? 'options.directionalAudio.on.tooltip' : 'options.directionalAudio.off.tooltip'); g.applyOptions(); });
+    dir.tooltip = this.tr(o.directionalAudio ? 'options.directionalAudio.on.tooltip' : 'options.directionalAudio.off.tooltip');
+    this.small(this.onOff('options.showSubtitles', () => o.showSubtitles, (v) => { o.showSubtitles = v; }, 'options.showSubtitles.tooltip'), dir);
     const freqs = ['DEFAULT', 'FREQUENT', 'CONSTANT'], freq = this.cycle(this.tr('options.music_frequency'), () => this.tr('options.music_frequency.' + o.musicFrequency.toLowerCase()), () => { o.musicFrequency = freqs[(freqs.indexOf(o.musicFrequency) + 1) % 3]; g.applyOptions(); });
     freq.tooltip = this.tr('options.music_frequency.tooltip');
     this.small(freq, off(this.cycle(this.tr('options.musicToast'), () => this.tr('options.musicToast.never'), () => {})));

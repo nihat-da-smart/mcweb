@@ -114,7 +114,8 @@ export class Hud {
         if (b <= full) g.sprite('hud/air', x, yAir);
         else if (full !== popping && b === popping && under) {
           g.sprite('hud/air_bursting', x, yAir);
-          if (this.lastBubblePop !== b) { game.sounds.play('ui.hud.bubble_pop', 0.5 + 0.1 * Math.max(0, empty - 3 + 1), 1 + 0.1 * Math.max(0, empty - 5 + 1)); this.lastBubblePop = b; }
+          // Player.playSound: at the player's feet, among the player's sounds
+          if (this.lastBubblePop !== b) { const p = game.player; game.sounds.play('ui.hud.bubble_pop', 0.5 + 0.1 * Math.max(0, empty - 3 + 1), 1 + 0.1 * Math.max(0, empty - 5 + 1), [p.x, p.y, p.z], 'player'); this.lastBubblePop = b; }
         } else if (b > 10 - empty) g.sprite('hud/air_empty', x, yAir + (empty === 10 && tick % 2 === 0 ? r.nextIntB(2) : 0));
       }
     }
@@ -347,7 +348,12 @@ export class Hud {
     // Gui.renderSleepOverlay: the eyes close over five seconds and open again in half a second
     const veil = game.sleep.veil();
     if (veil > 0) g.fill(0, 0, w, h, ((Math.trunc(220 * veil) << 24) | 0x101020) >>> 0);
-    if (hidden) return;
+    const scr = game.ui.screen;
+    if (hidden) {
+      // the closed captions still show over a screen that is part of the game with the interface hidden
+      if (scr?.inGameUi) game.ui.deferred = (gg) => game.subtitles.render(gg);
+      return;
+    }
     // the overlay message (action bar): 60 ticks, fading over the last 20
     if (game.overlayTime > 0 && game.overlayText) {
       const t = game.overlayTime - _partial, alpha = Math.min(255, Math.trunc((t * 255) / 20));
@@ -356,6 +362,9 @@ export class Hud {
     }
     // the chat (the chat screen draws it itself while it is open)
     if (!game.chatHud.focused) game.chatHud.render(g);
+    // Hud.extractSubtitleOverlay: the closed captions, put off until after the background of a screen that is part of the
+    // game (or until everything else is drawn), drawn here under any other screen
+    if (!scr || scr.inGameUi) game.ui.deferred = (gg) => game.subtitles.render(gg); else game.subtitles.render(g);
   }
   private lines(g: Gfx, list: string[], right: boolean) {
     list.forEach((s, i) => {

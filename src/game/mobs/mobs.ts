@@ -115,7 +115,12 @@ export class Mobs {
       loot: (table, mob) => sv().loot.table(table, { state: 0, x: Math.floor(mob.x), y: Math.floor(mob.y), z: Math.floor(mob.z), tool: sv().inv.held, entity: true, byPlayer: mob.killedByPlayer, damageType: mob.recentDamage() ?? undefined, attacker: mob.killer?.isPlayer ? (id) => sv().ench.level(sv().inv.held, id) : undefined, killer: mob.killer ? (mob.killer.isPlayer ? 'player' : (mob.killer as Mob).def.type) : null, killerComponents: mob.killer && !mob.killer.isPlayer ? self.components(mob.killer as Mob) : undefined, mob: { type: mob.def.type, onFire: mob.fireTicks > 0, baby: mob.baby, sheared: !!mob.data.sheared, size: mob.data.size, components: self.components(mob), captain: mob instanceof Raider && mob.isCaptain(), inRaid: mob instanceof Raider && !!mob.raid } }),
       spawnItem: (x, y, z, stack, lasting) => { const e = sv().entities.spawn(x, y, z, stack); if (lasting) e.age = -6000; },
       witherSkull: (owner, x, y, z, dx, dy, dz, dangerous) => { g.projectiles.shootWitherSkull(owner, x, y, z, dx, dy, dz, dangerous); },
-      globalSound: (name) => g.sounds.play(name, 1, 1),
+      globalSound: (name, bx, by, bz) => {
+        // ClientLevel.globalLevelEvent: Vec3.atCenterOf(pos) seen from the camera, the sound two blocks along that way
+        const c = g.sounds.listenerTransform(), ex = bx + 0.5 - c.x, ey = by + 0.5 - c.y, ez = bz + 0.5 - c.z, l = Math.hypot(ex, ey, ez);
+        const k = l < 1.0e-5 ? 0 : 2 / l;
+        g.sounds.play(name, 1, 1, [c.x + ex * k, c.y + ey * k, c.z + ez * k]);
+      },
       witherRose: (x, y, z) => this.witherRose(x, y, z),
       giveXp: (n, x, y, z, single) => { if (single) sv().orbs.spawn(x, y, z, n); else sv().orbs.award(x, y, z, n); },
       particle: (kind, x, y, z, vx, vy, vz, rgb, power) => g.effects.spawn(kind, x, y, z, vx, vy, vz, rgb, power),

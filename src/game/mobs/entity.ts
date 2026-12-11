@@ -134,7 +134,8 @@ export interface MobWorld extends PathLevel {
   /** WitherSkull: from a point towards a direction; a blue one is dangerous */
   witherSkull?(owner: Mob, x: number, y: number, z: number, dx: number, dy: number, dz: number, dangerous: boolean): void;
   /** a sound heard everywhere at full volume (Level.globalLevelEvent) */
-  globalSound?(name: string): void;
+  /** Level.globalLevelEvent: a sound heard from anywhere, two blocks from the camera in the direction of the block it comes from */
+  globalSound?(name: string, bx: number, by: number, bz: number): void;
   /** LivingEntity.createWitherRose: what a wither kills leaves a wither rose where it died (placed, or dropped) */
   witherRose?(x: number, y: number, z: number): void;
   /** experience orbs at a spot (ExperienceOrb.award), or one orb of that value (breeding) */

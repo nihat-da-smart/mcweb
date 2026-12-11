@@ -216,6 +216,8 @@ export abstract class Screen {
   renderBackground(g: Gfx) {
     if (this.backdrop === 'world') g.gradient(0, 0, this.width, this.height, 0xc0101010, 0xd0101010);
     else if (this.backdrop === 'panorama') g.fill(0, 0, this.width, this.height, 0x40000000);
+    // Screen.extractBackground: the closed captions the HUD left for later go over the background, under the rest
+    this.ui?.drawDeferred(g);
   }
   render(g: Gfx, mx: number, my: number, now: number) { this.renderBackground(g); this.renderContent(g, mx, my, now); for (const w of this.widgets) if (w.visible) w.render(g, mx, my, now); this.renderOver(g, mx, my, now); this.renderTooltips(g, mx, my); }
   /** the tooltip of the button under the pointer (Tooltip, wrapped at 170 units) */
@@ -304,7 +306,12 @@ export class UiManager {
   private layout() { const s = this.screen; if (!s) return; s.width = this.g.width; s.height = this.g.height; s.widgets = []; s.init(); }
   keyDown(e: KeyboardEvent): boolean { return this.screen ? this.screen.keyDown(e) : false; }
   tick() { this.screen?.tick(); }
+  /** Hud.deferredSubtitles: the closed captions, drawn after the background of a screen that is part of the game, or last */
+  deferred: ((g: Gfx) => void) | null = null;
+  /** Hud.extractDeferredSubtitles */
+  drawDeferred(g: Gfx) { const d = this.deferred; this.deferred = null; d?.(g); }
   render(partial: number, now: number) {
+    this.deferred = null;
     const c = this.canvas, dpr = this.dpr(), w = Math.floor(c.clientWidth * dpr), h = Math.floor(c.clientHeight * dpr);
     if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
     const sc = this.calcScale(w, h), g = this.g, ow = g.width, oh = g.height, os = this.scale;
@@ -315,6 +322,7 @@ export class UiManager {
     g.cursor = '';
     this.screen?.render(g, this.mx, this.my, now);
     this.overlay?.(g);
+    this.drawDeferred(g);
     const want = this.screen && this.allowCursorChanges && g.cursor ? g.cursor : 'default';
     if (c.style.cursor !== want) c.style.cursor = want;
   }

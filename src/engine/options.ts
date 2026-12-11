@@ -13,6 +13,14 @@ export class Options {
   soundVolumes: Record<string, number> = {};
   /** MusicFrequency: DEFAULT, FREQUENT or CONSTANT */
   musicFrequency = 'DEFAULT';
+  /** closed captions of the sounds (the SubtitleOverlay) */
+  showSubtitles = false;
+  /** HRTF panning of the sounds in the world instead of Classic Stereo */
+  directionalAudio = false;
+  /** how long notifications (the captions among them) stay, as a multiple of their time (0.5 to 10) */
+  notificationDisplayTime = 1;
+  /** the opacity of the black behind text, and whether it is behind the chat only (else the captions and the rest take it too) */
+  textBackgroundOpacity = 0.5; backgroundForChatOnly = true;
   // mouse settings
   sensitivity = 0.5; mouseWheelSensitivity = 1; discreteMouseScroll = false; invertMouseX = false; invertMouseY = false;
   // controls

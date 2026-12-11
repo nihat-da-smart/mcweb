@@ -16,7 +16,7 @@ export interface SignEditHost {
 const allowed = (c: number) => c !== 167 && c >= 32 && c !== 127;
 
 export class SignEditScreen extends Screen {
-  pauses = false;
+  pauses = false; inGameUi = true;
   private line = 0; private cursor = 0; private sel = 0; private blinkStart = performance.now();
   constructor(private a: UiAssets, private h: SignEditHost) { super(); this.toEnd(false); }
   init() {

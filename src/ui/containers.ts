@@ -31,7 +31,7 @@ const SLOT_GROUPS = ['any', 'mainhand', 'offhand', 'hand', 'feet', 'legs', 'ches
 const RARITY: Record<string, string> = { common: '\u00a7f', uncommon: '\u00a7e', rare: '\u00a7b', epic: '\u00a7d' };
 
 export abstract class ContainerScreen extends Screen {
-  pauses = false; imageWidth = 176; imageHeight = 166; protected texture = 'inventory'; protected title = '';
+  pauses = false; inGameUi = true; imageWidth = 176; imageHeight = 166; protected texture = 'inventory'; protected title = '';
   protected titleX = 8; protected titleY = 6; protected inventoryLabel: string | null = null; protected inventoryLabelY = 72;
   protected quickCrafting = false; private quickButton = 0; private quickType = 0; protected quickSlots: Slot[] = []; private quickRemainder = 0;
   private skipNextRelease = true; private doubleclick = false; private lastClickSlot: Slot | null = null; private lastQuickMoved: ItemStack | null = null;

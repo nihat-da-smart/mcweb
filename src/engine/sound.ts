@@ -31,13 +31,23 @@ export class Sounds {
     return 'master';
   }
   /** the volume of an event's category under the master volume (SoundEngine.calculateVolume) */
-  private catVolume(event: string): number { const c = this.categoryOf(event); return this.masterVolume * (c === 'master' ? 1 : this.volumes[c] ?? 1); }
-  private listener = { x: 0, y: 0, z: 0, yaw: 0 };
+  private catVolume(event: string, source?: string): number { const c = source ?? this.categoryOf(event); return this.masterVolume * (c === 'master' ? 1 : this.volumes[c] ?? 1); }
+  private listener = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0 };
+  /** SoundEventRegistration.subtitle: the closed caption of each event (subtitles.json) */
+  private captions: Record<string, string> = {};
+  /**
+   * SoundEventListener (the SubtitleOverlay, while closed captions are on): told of each sound with a caption that starts,
+   * with how far away it is heard (endless for one heard everywhere, which is at 0, 0, 0) and whether it loops
+   */
+  captionListener: ((key: string, range: number, x: number, y: number, z: number, looping: boolean) => void) | null = null;
+  /** Options.directionalAudio: HRTF panning of the sounds in the world (Classic Stereo when off) */
+  directional = false;
   /** the most recent events that were played (debugging and tests) */
   log: string[] = [];
   private music: HTMLAudioElement | null = null; private musicEvent = ''; private nextSong = 100; private playingEvent = ''; private musicBase = 1; private musicGain = 1;
   async load(base = '') {
     try { const r = await fetch(base + 'sounds.json'); if (!r.ok) return; this.defs = await r.json(); this.available = true; } catch { this.available = false; }
+    try { const r = await fetch(base + 'subtitles.json'); if (r.ok) this.captions = await r.json(); } catch { /* no captions */ }
     const resume = () => { this.ensure(); void this.ctx?.resume(); };
     addEventListener('mousedown', resume); addEventListener('keydown', resume);
   }
@@ -45,7 +55,46 @@ export class Sounds {
     if (this.ctx || !this.available) return;
     try { this.ctx = new AudioContext(); this.master = this.ctx.createGain(); this.master.connect(this.ctx.destination); } catch { this.available = false; }
   }
-  setListener(x: number, y: number, z: number, yaw: number) { this.listener.x = x; this.listener.y = y; this.listener.z = z; this.listener.yaw = yaw; }
+  setListener(x: number, y: number, z: number, yaw: number, pitch = 0) { const l = this.listener; l.x = x; l.y = y; l.z = z; l.yaw = yaw; l.pitch = pitch; }
+  /** SoundManager.getListenerTransform: where the camera is, the way it looks and its right hand (forward cross up) */
+  listenerTransform(): { x: number; y: number; z: number; fx: number; fy: number; fz: number; rx: number; ry: number; rz: number } {
+    const l = this.listener, y = (l.yaw * Math.PI) / 180, p = (l.pitch * Math.PI) / 180;
+    return { x: l.x, y: l.y, z: l.z, fx: -Math.sin(y) * Math.cos(p), fy: -Math.sin(p), fz: Math.cos(y) * Math.cos(p), rx: -Math.cos(y), ry: 0, rz: -Math.sin(y) };
+  }
+  /**
+   * SoundEngine.notifyListeners: a sound with a caption has started. Its range is its attenuation distance for the volume it
+   * plays at (Sound.getAttenuationDistance), endless for a sound heard everywhere (relative, at 0, 0, 0).
+   */
+  private caption(event: string, att: number, volume: number, looping: boolean, x?: number, y?: number, z?: number) {
+    const key = this.captions[event], hear = this.captionListener; if (!key || !hear) return;
+    if (x === undefined || y === undefined || z === undefined) hear(key, Infinity, 0, 0, 0, looping);
+    else hear(key, att * Math.max(volume, 1), x, y, z, looping);
+  }
+  /**
+   * The gain and the panning of a sound in the world: linear attenuation to its range (OpenAL AL_LINEAR_DISTANCE with no
+   * reference distance), and the side it is on; with directional audio the way to it for an HRTF panner instead
+   */
+  private place(x: number, y: number, z: number, max: number): { vol: number; pan: number; dir: [number, number, number] | null } {
+    const l = this.listener, dx = x - l.x, dy = y - l.y, dz = z - l.z, d = Math.hypot(dx, dy, dz);
+    const vol = d >= max ? 0 : 1 - d / max;
+    if (d <= 0.3) return { vol, pan: 0, dir: null };
+    const t = this.listenerTransform();
+    if (this.directional) {
+      // the direction in the listener's own frame: x to the right, y up, z behind (the Web Audio listener's default frame)
+      const ux = t.fy * t.rz - t.fz * t.ry, uy = t.fz * t.rx - t.fx * t.rz, uz = t.fx * t.ry - t.fy * t.rx;
+      return { vol, pan: 0, dir: [(dx * t.rx + dy * t.ry + dz * t.rz) / d, -(dx * ux + dy * uy + dz * uz) / d, -(dx * t.fx + dy * t.fy + dz * t.fz) / d] };
+    }
+    return { vol, pan: Math.max(-1, Math.min(1, (dx * t.rx + dz * t.rz) / d)), dir: null };
+  }
+  /** the node a sound goes through to the speakers: a stereo panner, or an HRTF panner for directional audio */
+  private panner(ctx: AudioContext): { node: AudioNode; set(pan: number, dir: [number, number, number] | null): void } {
+    if (this.directional) {
+      const p = ctx.createPanner(); p.panningModel = 'HRTF'; p.distanceModel = 'inverse'; p.refDistance = 1; p.rolloffFactor = 0;
+      return { node: p, set: (_pan, dir) => { const v = dir ?? [0, 0, -1]; p.positionX.value = v[0]; p.positionY.value = v[1]; p.positionZ.value = v[2]; } };
+    }
+    const p = ctx.createStereoPanner();
+    return { node: p, set: (pan) => { p.pan.value = pan; } };
+  }
   /** resolve an event to a concrete sound file with its volume and pitch multipliers */
   private pick(event: string, depth = 0): { name: string; volume: number; pitch: number; stream: boolean; att: number } | null {
     const list = this.defs[event]; if (!list || !list.length || depth > 4) return null;
@@ -63,24 +112,31 @@ export class Sounds {
     }
     return p;
   }
-  /** play a sound event. pos = world position for attenuation and panning; omit for UI sounds */
-  play(event: string, volume = 1, pitch = 1, pos?: [number, number, number]) {
-    if (!this.available) return; this.ensure(); const ctx = this.ctx; if (!ctx || ctx.state !== 'running') return;
+  /**
+   * play a sound event. pos = world position for attenuation and panning; omit for UI sounds. source: the SoundSource when
+   * it is not the one the event's name gives
+   */
+  play(event: string, volume = 1, pitch = 1, pos?: [number, number, number], source?: string) {
+    if (!this.available) return;
     const s = this.pick(event); if (!s) return;
+    // AbstractSoundInstance.getVolume: the volume asked for times the variant's; the range grows with it past 1
+    const iv = volume * s.volume, max = s.att * Math.max(iv, 1);
+    // the captions are told before the volume is looked at, so a sound that is too quiet or far still has its caption
+    if (pos) this.caption(event, s.att, iv, false, pos[0], pos[1], pos[2]); else this.caption(event, s.att, iv, false);
+    this.ensure(); const ctx = this.ctx; if (!ctx || ctx.state !== 'running') return;
     this.log.push(event); if (this.log.length > 32) this.log.shift();
-    let vol = Math.min(Math.max(volume * s.volume, 0), 1), pan = 0;
+    let vol = Math.min(Math.max(iv, 0), 1), pan = 0, dir: [number, number, number] | null = null;
     if (pos) {
-      const dx = pos[0] - this.listener.x, dy = pos[1] - this.listener.y, dz = pos[2] - this.listener.z, d = Math.hypot(dx, dy, dz), max = s.att * Math.max(volume, 1);
-      if (d >= max) return; vol *= 1 - d / max;
-      if (d > 0.3) { const yr = (this.listener.yaw * Math.PI) / 180, rx = -Math.cos(yr), rz = -Math.sin(yr); pan = Math.max(-1, Math.min(1, (dx * rx + dz * rz) / d)); }
+      const at = this.place(pos[0], pos[1], pos[2], max);
+      if (at.vol <= 0) return; vol *= at.vol; pan = at.pan; dir = at.dir;
     }
     const rate = Math.min(Math.max(pitch * s.pitch, 0.5), 2);
     void this.buffer(s.name).then((buf) => {
       if (!buf || !this.ctx) return;
       const src = this.ctx.createBufferSource(); src.buffer = buf; src.playbackRate.value = rate;
-      const g = this.ctx.createGain(); g.gain.value = vol * this.catVolume(event);
-      const p = this.ctx.createStereoPanner(); p.pan.value = pan;
-      src.connect(g); g.connect(p); p.connect(this.master); src.start();
+      const g = this.ctx.createGain(); g.gain.value = vol * this.catVolume(event, source);
+      const p = this.panner(this.ctx); p.set(pan, dir);
+      src.connect(g); g.connect(p.node); p.node.connect(this.master); src.start();
     });
   }
   /**
@@ -91,8 +147,8 @@ export class Sounds {
   loop(event: string, repeat = true): { set(volume: number, pitch: number, x?: number, y?: number, z?: number): void; stop(): void; readonly done: boolean } | null {
     if (!this.available) return null; this.ensure(); const ctx = this.ctx; if (!ctx) return null;
     const s = this.pick(event); if (!s) return null;
-    const g = ctx.createGain(), p = ctx.createStereoPanner(); g.gain.value = 0; g.connect(p); p.connect(this.master);
-    let src: AudioBufferSourceNode | null = null, stopped = false, rate = 1, ended = false;
+    const g = ctx.createGain(), p = this.panner(ctx); g.gain.value = 0; g.connect(p.node); p.node.connect(this.master);
+    let src: AudioBufferSourceNode | null = null, stopped = false, rate = 1, ended = false, told = false;
     void this.buffer(s.name).then((buf) => {
       if (!buf || stopped || !this.ctx) { ended = true; return; }
       src = this.ctx.createBufferSource(); src.buffer = buf; src.loop = repeat; src.playbackRate.value = rate; src.connect(g); src.start();
@@ -101,14 +157,13 @@ export class Sounds {
     return {
       get done() { return ended || stopped; },
       set: (volume, pitch, x, y, z) => {
-        let vol = Math.min(Math.max(volume * s.volume, 0), 1), pan = 0;
-        if (x !== undefined && y !== undefined && z !== undefined) {
-          const dx = x - this.listener.x, dy = y - this.listener.y, dz = z - this.listener.z, d = Math.hypot(dx, dy, dz), max = s.att * Math.max(volume, 1);
-          vol = d >= max ? 0 : vol * (1 - d / max);
-          if (d > 0.3) { const yr = (this.listener.yaw * Math.PI) / 180, rx = -Math.cos(yr), rz = -Math.sin(yr); pan = Math.max(-1, Math.min(1, (dx * rx + dz * rz) / d)); }
-        }
+        const iv = volume * s.volume; let vol = Math.min(Math.max(iv, 0), 1), pan = 0, dir: [number, number, number] | null = null;
+        const placed = x !== undefined && y !== undefined && z !== undefined;
+        // a sound that is steered has its caption when it starts, where it first is
+        if (!told) { told = true; if (placed) this.caption(event, s.att, iv, repeat, x, y, z); else this.caption(event, s.att, iv, repeat); }
+        if (placed) { const at = this.place(x, y, z, s.att * Math.max(iv, 1)); vol *= at.vol; pan = at.pan; dir = at.dir; }
         rate = Math.min(Math.max(pitch * s.pitch, 0.5), 2);
-        g.gain.value = vol * this.catVolume(event); p.pan.value = pan; if (src) src.playbackRate.value = rate;
+        g.gain.value = vol * this.catVolume(event); p.set(pan, dir); if (src) src.playbackRate.value = rate;
       },
       stop: () => { stopped = true; try { src?.stop(); } catch { /* not started */ } g.disconnect(); },
     };

@@ -121,7 +121,7 @@ export class WitherBoss extends Mob {
     if (this.invul > 0) {
       // the swelling: it heals, and as it ends it blows up with a roar heard everywhere (global level event 1023)
       const n = this.invul - 1;
-      if (n <= 0) { w.explode(this, this.x, this.eyeY, this.z, 7); w.globalSound?.('entity.wither.spawn'); }
+      if (n <= 0) { w.explode(this, this.x, this.eyeY, this.z, 7); w.globalSound?.('entity.wither.spawn', Math.floor(this.x), Math.floor(this.y), Math.floor(this.z)); }
       this.invul = n;
       if (this.tickCount % 10 === 0) this.heal(10);
       return;

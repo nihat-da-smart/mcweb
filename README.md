@@ -70,7 +70,10 @@ Options > Controls holds the game's switches: hold or toggle for sneak, sprint, 
 the sprint window, the operator items tab. Mouse Settings holds sensitivity, scroll sensitivity, discrete
 scrolling, the two inverts and the cursor shapes. Options > Music & Sound sets the master volume and the volume of
 each kind of sound (music, jukeboxes and note blocks, weather, blocks, hostile and friendly mobs, players, ambience,
-the interface), and how often music plays.
+the interface), how often music plays, closed captions and directional audio. Closed captions name each sound you
+hear in the bottom right corner, fading over three seconds, with an arrow towards a sound you are not facing; they
+show over containers, books and signs, even with the interface hidden. Directional audio pans the sounds of the
+world with the browser's HRTF instead of plain stereo.
 
 Inside inventory screens the mouse and keys work as in the game: shift click moves stacks, right click splits
 or places one, dragging spreads a stack, double click collects, number keys and F swap with the hotbar and
@@ -853,7 +856,7 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 
 - command block and spawner minecarts, the experimental minecart
   movement
-- command suggestions while typing, the menu of a spectator, advancements, statistics, closed captions, the other
+- command suggestions while typing, the menu of a spectator, advancements, statistics, the music toast, the other
   option screens (language, resource packs and so on)
 - multiplayer
 

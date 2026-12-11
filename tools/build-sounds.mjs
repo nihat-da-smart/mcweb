@@ -90,6 +90,10 @@ for (const p of list()) {
 const compact = {};
 for (const [ev, d] of Object.entries(defs)) compact[ev] = (d.sounds ?? []).map((s) => (typeof s === 'string' ? [s.replace('minecraft:', ''), 1, 1, 1, 0, 0, 16] : [String(s.name).replace('minecraft:', ''), s.volume ?? 1, s.pitch ?? 1, s.weight ?? 1, s.stream ? 1 : 0, s.type === 'event' ? 1 : 0, s.attenuation_distance ?? 16]));
 fs.writeFileSync(path.join(pub, 'sounds.json'), JSON.stringify(compact));
+// the closed caption of each event (SoundEventRegistration.subtitle, shown by the SubtitleOverlay)
+const captions = {};
+for (const [ev, d] of Object.entries(defs)) if (d.subtitle) captions[ev] = String(d.subtitle);
+fs.writeFileSync(path.join(pub, 'subtitles.json'), JSON.stringify(captions));
 
 // ---- title panorama
 const ui = path.join(pub, 'ui'), uiJson = path.join(ui, 'ui.json'); const pano = [];

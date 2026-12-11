@@ -45,6 +45,7 @@ import { UiManager, uiSound } from '../ui/ui';
 import { Sounds } from './sound';
 import { Icons } from '../ui/icons';
 import { Hud } from '../ui/hud';
+import { SubtitleOverlay } from '../ui/subtitles';
 import { TitleScreen, PauseScreen, LoadingScreen, DeathScreen, WinScreen } from '../ui/screens';
 import { CreativeScreen } from '../ui/creative';
 import { ChatScreen } from '../ui/chatscreen';
@@ -162,6 +163,8 @@ export class Game {
   freeze = false; freezeAt = 0; // debug: stop game ticks (now / at a game time) but keep rendering, like /tick freeze
   save_: SaveInfo | null = null; world!: World; player!: Player; env!: Env; store!: Store; placement!: Placement; sim!: Sim; effects!: Effects;
   controls!: Controls; debugKeys!: DebugKeys; chatHud!: Chat;
+  /** the closed captions (SubtitleOverlay) */
+  readonly subtitles = new SubtitleOverlay(this);
   /** the movement keys as the player last read them (KeyboardInput.keyPresses) */
   get input(): Input { return this.player.keys; }
   /** the mouse is grabbed (the pointer is locked to the game) */
@@ -369,6 +372,7 @@ export class Game {
     if (this.world) this.world.renderDist = o.renderDistance;
     this.renderer.renderDist = o.renderDistance; this.renderer.gamma = o.gamma; this.ui.guiScaleOption = o.guiScale; this.ui.allowCursorChanges = o.allowCursorChanges;
     this.sounds.volumes = o.soundVolumes; this.sounds.musicFrequency = o.musicFrequency === 'FREQUENT' || o.musicFrequency === 'CONSTANT' ? o.musicFrequency : 'DEFAULT'; this.sounds.refreshVolumes();
+    this.sounds.directional = o.directionalAudio;
     o.save();
   }
 
@@ -2355,7 +2359,7 @@ export class Game {
       frame.lines = this.debugKeys.lines(frame.x, frame.y, frame.z, pt, this.options.cameraType !== 0 && !sv.spectator);
       if (fishingLine) (frame.lines ??= []).push(fishingLine);
     }
-    this.sounds.setListener(frame.x, frame.y, frame.z, frame.yaw);
+    this.sounds.setListener(frame.x, frame.y, frame.z, frame.yaw, frame.pitch);
     this.sounds.tickRecords();
     // a screen with the end portal's stars behind it (the credits, a trip to or from the End) gets them from the renderer
     const scr0 = this.ui.screen as { portalBackground?: boolean; glPortal?: boolean } | null;
