@@ -75,7 +75,7 @@ function render(v: unknown, ctx: TextContext, parent: Style = {}, depth = 0): st
   else if (typeof o.translate === 'string') {
     const args = (Array.isArray(o.with) ? o.with : []).map((a) => render(a, ctx, st, depth + 1) + codes(st));
     let t = ctx.tr(o.translate, ...args);
-    if (t === o.translate && typeof o.fallback === 'string') t = o.fallback.replace(/%(\d+\$)?s/g, () => args.shift() ?? '');
+    if (t === o.translate && typeof o.fallback === 'string') { let i = 0; t = o.fallback.replace(/%(?:(\d+)\$)?([s%])/g, (_m, pos: string | undefined, k: string) => (k === '%' ? '%' : args[pos ? Number(pos) - 1 : i++] ?? '')); }
     body = codes(st) + t;
   } else if (o.score && typeof o.score === 'object') {
     // ScoreContents: the holder's score (* is whoever runs it), empty when there is none

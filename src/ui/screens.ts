@@ -12,6 +12,9 @@ import type { FlatSettings } from '../gen/chunkgen';
 import { StatsScreen } from './stats';
 import { AdvancementsScreen } from './advancements';
 import { NowPlayingToast } from './toasts';
+import { PackSelectionScreen } from './packscreen';
+import { DataPacks } from '../game/datapacks';
+import { Store } from '../engine/storage';
 
 export class TitleScreen extends Screen {
   backdrop = 'panorama' as const; private splash: string;
@@ -61,13 +64,16 @@ abstract class MenuScreen extends Screen {
 }
 
 export class SelectWorldScreen extends MenuScreen {
-  private selected: SaveInfo | null = null; private playB!: Button; private delB!: Button; private scroll = 0;
+  private selected: SaveInfo | null = null; private playB!: Button; private delB!: Button; private editB!: Button; private scroll = 0;
   init() {
     const a = this.game.uiAssets, cx = this.width / 2; this.title = a.tr('selectWorld.title');
     this.playB = this.add(new Button(cx - 154, this.height - 52, 150, 20, a.tr('selectWorld.select'), () => { if (this.selected) void this.game.play(this.selected); }));
     this.add(new Button(cx + 4, this.height - 52, 150, 20, a.tr('selectWorld.create'), () => this.ui.open(new CreateWorldScreen(this.game, this))));
-    this.delB = this.add(new Button(cx - 154, this.height - 28, 150, 20, a.tr('selectWorld.delete'), () => { const s = this.selected; if (s) this.ui.open(new ConfirmScreen(this.game, this, a.tr('selectWorld.deleteQuestion'), a.tr('selectWorld.deleteWarning', s.name), a.tr('selectWorld.deleteButton'), async () => { if (this.game.save_?.id === s.id) await this.game.closeWorld(); await this.game.saves.remove(s); this.selected = null; })); }));
-    this.add(new Button(cx + 4, this.height - 28, 150, 20, a.tr('gui.cancel'), () => this.onEscape()));
+    // (the second row: Edit, Delete, Re-Create and Back, 71 wide)
+    this.editB = this.add(new Button(cx - 154, this.height - 28, 71, 20, a.tr('selectWorld.edit'), () => { const s = this.selected; if (s) this.ui.open(new EditWorldScreen(this.game, this, s)); }));
+    this.delB = this.add(new Button(cx - 75, this.height - 28, 71, 20, a.tr('selectWorld.delete'), () => { const s = this.selected; if (s) this.ui.open(new ConfirmScreen(this.game, this, a.tr('selectWorld.deleteQuestion'), a.tr('selectWorld.deleteWarning', s.name), a.tr('selectWorld.deleteButton'), async () => { if (this.game.save_?.id === s.id) await this.game.closeWorld(); await this.game.saves.remove(s); this.selected = null; })); }));
+    this.add(new Button(cx + 4, this.height - 28, 71, 20, a.tr('selectWorld.recreate'), () => {})).active = false;
+    this.add(new Button(cx + 83, this.height - 28, 71, 20, a.tr('gui.back'), () => this.onEscape()));
     const list = this.game.saves.visible(); if (!this.selected || !list.includes(this.selected)) this.selected = list[0] ?? null;
   }
   private rows() { return this.game.saves.visible(); }
@@ -88,7 +94,7 @@ export class SelectWorldScreen extends MenuScreen {
       y += 36;
     }
     g.ctx.restore();
-    this.playB.active = !!this.selected; this.delB.active = !!this.selected;
+    this.playB.active = !!this.selected; this.delB.active = !!this.selected; this.editB.active = !!this.selected;
   }
   mouseDown(mx: number, my: number, button: number, dbl = false): boolean {
     if (super.mouseDown(mx, my, button, dbl)) return true;
@@ -108,6 +114,48 @@ export class SelectWorldScreen extends MenuScreen {
     const rows = this.rows(), i = this.selected ? rows.indexOf(this.selected) : -1;
     if ((e.code === 'ArrowDown' || e.code === 'ArrowUp') && rows.length && !this.widgets.some((w) => w.focused)) { this.selected = rows[Math.min(rows.length - 1, Math.max(0, i + (e.code === 'ArrowDown' ? 1 : -1)))]; return true; }
     if ((e.code === 'Enter' || e.code === 'NumpadEnter') && this.selected && !this.widgets.some((w) => w.focused)) { void this.game.play(this.selected); return true; }
+    return super.keyDown(e);
+  }
+}
+
+/**
+ * EditWorldScreen: the world's name (Save keeps it, Enter too), and what can be done to the world. With no folder to open
+ * here, its data packs are chosen in place of Open World Folder; resetting the icon, backups and optimizing are not here.
+ */
+export class EditWorldScreen extends MenuScreen {
+  private nameV: string; private nameBox: TextField | null = null;
+  constructor(game: Game, parent: Screen, private save: SaveInfo) { super(game, parent); this.nameV = save.name; }
+  init() {
+    const a = this.game.uiAssets, cx = Math.trunc(this.width / 2), x = cx - 100;
+    // LinearLayout(5 apart), in the middle of the screen: a gap, the label and the box, five buttons, a gap, Save and Cancel
+    const top = Math.trunc((this.height - 234) / 2);
+    let save: Button | null = null;
+    const box = (this.nameBox = this.add(new TextField(x, top + 39, 200, 20, (v) => { this.nameV = v; if (save) save.active = this.nameV.trim() !== ''; })));
+    box.maxLength = 32; box.setValue(this.nameV); box.setFocused(true);
+    this.add(new Button(x, top + 64, 200, 20, a.tr('selectWorld.edit.resetIcon'), () => {})).active = false;
+    this.add(new Button(x, top + 89, 200, 20, a.tr('selectWorld.dataPacks'), () => void this.openDataPacks()));
+    this.add(new Button(x, top + 114, 200, 20, a.tr('selectWorld.edit.backup'), () => {})).active = false;
+    this.add(new Button(x, top + 139, 200, 20, a.tr('selectWorld.edit.backupFolder'), () => {})).active = false;
+    this.add(new Button(x, top + 164, 200, 20, a.tr('selectWorld.edit.optimize'), () => {})).active = false;
+    save = this.add(new Button(x, top + 214, 98, 20, a.tr('selectWorld.edit.save'), () => this.rename()));
+    this.add(new Button(x + 102, top + 214, 98, 20, a.tr('gui.cancel'), () => this.onEscape()));
+    save.active = this.nameV.trim() !== '';
+  }
+  /** onRename: the new name kept, back to the list */
+  private rename() { this.save.name = this.nameV; this.game.saves.persist(); this.onEscape(); }
+  /** the world's packs: those of the world in play (read again when chosen), or those kept in its store */
+  private async openDataPacks() {
+    const g = this.game, loaded = g.save_?.id === this.save.id;
+    let packs = g.datapacks, store: Store | null = null;
+    if (!loaded) { store = new Store(this.save.id); await store.open(); packs = new DataPacks(); await packs.open(store); }
+    this.ui.open(new PackSelectionScreen(g, this, packs, g.uiAssets.tr('dataPack.title'), (sel) => {
+      if (loaded) void g.reloadPacks(sel);
+      else { packs.select(sel); void packs.flush().then(() => store?.close()); }
+    }));
+  }
+  renderContent(g: Gfx) { const top = Math.trunc((this.height - 234) / 2); g.text(this.game.uiAssets.tr('selectWorld.enterName'), Math.trunc(this.width / 2) - 100, top + 25, 0xaaaaaa); }
+  keyDown(e: KeyboardEvent): boolean {
+    if ((e.code === 'Enter' || e.code === 'NumpadEnter') && this.nameBox?.focused) { if (this.nameV.trim()) this.rename(); else this.onEscape(); return true; }
     return super.keyDown(e);
   }
 }
@@ -209,10 +257,18 @@ export class CreateWorldScreen extends MenuScreen {
         this.ui.open(new GameRulesScreen(this.game, this, { ...this.rulesV }, null, (v) => { if (v) this.rulesV = v; this.ui.open(this); }));
       }));
       this.add(new Button(x0, y0 + 28, 210, 20, this.tr('selectWorld.experiments'), () => {})).active = false;
-      this.add(new Button(x0, y0 + 56, 210, 20, this.tr('selectWorld.dataPacks'), () => {})).active = false;
+      // MoreTab.openDataPackSelectionScreen: the packs of the world to be, chosen before it is made
+      this.add(new Button(x0, y0 + 56, 210, 20, this.tr('selectWorld.dataPacks'), () => void this.openDataPacks()));
     }
     this.add(new Button(cx - 154, this.height - 27, 150, 20, a.tr('selectWorld.create'), () => this.create()));
     this.add(new Button(cx + 4, this.height - 27, 150, 20, a.tr('gui.cancel'), () => this.onEscape()));
+  }
+  /** the packs of the world to be (in memory until it is made) */
+  private packs: DataPacks | null = null;
+  private async openDataPacks() {
+    if (!this.packs) { this.packs = new DataPacks(); await this.packs.open(null); }
+    const packs = this.packs;
+    this.ui.open(new PackSelectionScreen(this.game, this, packs, this.tr('dataPack.title'), (sel) => packs.select(sel)));
   }
   /** WorldTab.openPresetEditor */
   private openPresetEditor() {
@@ -234,6 +290,7 @@ export class CreateWorldScreen extends MenuScreen {
     const save = this.game.saves.create(this.nameV.trim() || 'New World', this.seedV.trim() || randomSeed(), false, this.modeV === 'creative' ? 'creative' : 'survival', this.commands, this.difficulty, {
       hardcore: this.hardcore || undefined, worldGen, initialRules: Object.keys(changed).length ? changed : undefined, bonusChest: this.bonusV && !this.hardcore ? true : undefined,
     });
+    if (this.packs?.hasOwn) this.game.pendingPacks = { saveId: save.id, packs: this.packs };
     void this.game.play(save);
   }
   renderBackground(g: Gfx) {

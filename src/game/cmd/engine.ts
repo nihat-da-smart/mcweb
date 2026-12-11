@@ -11,14 +11,15 @@ import { DISPLAY_TYPES } from '../displays';
 import { OTHER_SUMMONABLE } from './summon';
 import { DISPLAY_SLOTS } from '../scoreboard';
 import { CUSTOM_STATS } from '../stats';
-import { CmdError, Source, type Output } from './source';
+import { CmdError, Source, type Output, type ResultCallback } from './source';
 import type { Selector } from './selector';
 import type { Ent } from './ents';
 import { findEntities } from './selector';
 
 /** CommandContext: the source, and what each argument read */
 export class Cmd {
-  constructor(readonly src: Source, private args: Map<string, { value: unknown }>, readonly input: string) {}
+  /** `isReturn`: run under /return run (ChainModifiers.isReturn): what it gives back ends the frame; `forked`: after a fork (its failures go untold) */
+  constructor(readonly src: Source, private args: Map<string, { value: unknown }>, readonly input: string, readonly isReturn = false, readonly forked = false) {}
   get g(): Game { return this.src.game; }
   has(name: string) { return this.args.has(name); }
   get<T>(name: string): T { const a = this.args.get(name); if (!a) throw new Error('no argument ' + name); return a.value as T; }
@@ -33,14 +34,23 @@ export class Cmd {
   /** a CommandSyntaxException of a translated message */
   fail(key: string, ...a: (string | number)[]): CmdError { return new CmdError(this.tr(key, ...a)); }
 }
+/** a command's result */
 type Exec = (c: Cmd) => number;
+/** CustomCommandExecutor: a command that works with the queue itself (/function, /return); it costs nothing of its own */
+export type CustomExec = (c: Cmd, ctx: ExecContext, frame: Frame) => void;
+/** CustomModifierExecutor: a stage that takes over the rest of the chain (return run, execute if function) */
+export interface ChainState { input: string; chain: ParseCtx[]; at: number; original: Source; sources: Source[]; mods: Mods }
+export type CustomMod = (s: ChainState, ctx: ExecContext, frame: Frame) => void;
 selectorParser.parseSelector = (r, src) => readSelector(r, parseSource(src.game, src.perm));
 type Modifier = (c: Cmd) => Source[];
-const EXECS = new Map<string, Exec>(), MODS = new Map<string, { fn: Modifier; fork: boolean }>();
+const EXECS = new Map<string, Exec | CustomExec>(), CUSTOM_EXECS = new Map<string, CustomExec>();
+const MODS = new Map<string, { fn?: Modifier; custom?: CustomMod; fork: boolean }>();
 /** Command for the nodes at these paths (the names from the root, as the report has them) */
 export function command(paths: string | string[], fn: Exec) { for (const p of ([] as string[]).concat(paths)) EXECS.set(p, fn); }
+export function customCommand(paths: string | string[], fn: CustomExec) { for (const p of ([] as string[]).concat(paths)) { EXECS.set(p, fn); CUSTOM_EXECS.set(p, fn); } }
 /** RedirectModifier (or a fork) for the nodes at these paths */
 export function modifier(paths: string | string[], fn: Modifier, fork = false) { for (const p of ([] as string[]).concat(paths)) MODS.set(p, { fn, fork }); }
+export function customModifier(paths: string | string[], fn: CustomMod, fork = false) { for (const p of ([] as string[]).concat(paths)) MODS.set(p, { custom: fn, fork }); }
 /** the level each command asks for (Commands.hasPermission); 2 for those not named */
 const LEVEL: Record<string, number> = { help: 0, list: 0, me: 0, msg: 0, tell: 0, w: 0, teammsg: 0, tm: 0, trigger: 0, random: 0, seed: 0, version: 0, debug: 3, publish: 4, unpublish: 4, jfr: 4, kick: 3 };
 export const levelOf = (command: string) => LEVEL[command] ?? 2;
@@ -128,7 +138,8 @@ export function parseSource(g: Game, perm: number): ParseSource {
     relevant: () => hitText(false), absolute: () => hitText(true),
     timeMarkers: ['day', 'midnight', 'night', 'noon'].map(ns),
     storageIds: () => g.commandStorage.keys(),
-    bossbarIds: () => g.customBars.ids(), stopwatchIds: () => [...g.stopwatches.map.keys()], postEffectIds: () => g.renderer?.post?.ids() ?? [],
+    bossbarIds: () => g.customBars.ids(), stopwatchIds: () => [...g.stopwatches.map.keys()], postEffectIds: () => g.renderer?.post?.ids() ?? [], functionIds: () => [...(g.functionLib?.functions.keys() ?? [])], functionTags: () => [...(g.functionLib?.tags.keys() ?? [])],
+    scheduleIds: () => [...new Set(g.schedule.events.map((e) => e.name))], packsEnabled: () => g.datapacks.enabled, packsAvailable: () => g.datapacks.ids().filter((p) => !g.datapacks.enabled.includes(p)),
     timelines: Object.keys(g.worldgen.timelines ?? { day: 1 }).map(ns),
     criteria: (id) => Object.keys(g.advancements.nodes.get(short(id))?.criteria ?? {}),
     entityTypeTags: Object.keys(g.survival.gameData.entityTags ?? {}).map(ns),
@@ -175,24 +186,131 @@ function failWithContext(src: Source, e: CSE, input: string) {
 }
 /** the game rule max_command_forks */
 const forkLimit = (g: Game) => g.rules.maxCommandForks;
+
+// ---------------- execution (ExecutionContext, Frame and the tasks of the command queue)
 /**
- * Commands.performPrefixedCommand: parse (a failure is shown with where it went wrong), then run the chain from the
- * source. Returns what the command returned (in a fork, how many runs went through).
+ * Frame: a function being run (or a command run on its own) at its depth in the queue: what it returns goes to `result`,
+ * and `discard` lets go of what is left of it (FrameControl)
  */
-export function perform(src: Source, command: string): number {
+export class Frame {
+  constructor(readonly depth: number, readonly result: ResultCallback | null, readonly discard: () => void) {}
+  returnSuccess(v: number) { this.result?.(true, v); }
+  returnFailure() { this.result?.(false, 0); }
+}
+/** EntryAction: a task of the queue, run in the frame it was queued in */
+export type Action = (ctx: ExecContext, frame: Frame) => void;
+interface Entry { frame: Frame; act: Action }
+/**
+ * ExecutionContext: the queue of a run of commands. What a task queues goes in front of what was there, in the order it
+ * was queued (so the run goes depth first); each command and function call costs one of max_command_sequence_length,
+ * and the run stops where it is when none is left.
+ */
+export class ExecContext {
+  quota: number;
+  /** the queue, its front at the end */
+  private queue: Entry[] = [];
+  private newTop: Entry[] = [];
+  private overflow = false;
+  /** the depth of the frame of the task running */
+  depth = 0;
+  constructor(readonly limit: number, readonly forkLimit: number) { this.quota = limit; }
+  queueNext(e: Entry) {
+    if (this.newTop.length + this.queue.length > 10000000) { this.overflow = true; this.newTop.length = 0; this.queue.length = 0; }
+    if (!this.overflow) this.newTop.push(e);
+  }
+  /** ExecutionControl.queueNext: a task in this frame */
+  next(frame: Frame, act: Action) { this.queueNext({ frame, act }); }
+  discardAtDepthOrHigher(depth: number) { const q = this.queue; while (q.length && q[q.length - 1].frame.depth >= depth) q.pop(); }
+  controlFor(depth: number): () => void { return () => this.discardAtDepthOrHigher(depth); }
+  incrementCost() { this.quota--; }
+  /** createTopFrame: the frame of a run that begins here (inside another's task: a frame below it) */
+  topFrame(result: ResultCallback | null): Frame {
+    if (this.depth === 0) return new Frame(0, result, () => { this.queue.length = 0; });
+    const d = this.depth + 1; return new Frame(d, result, this.controlFor(d));
+  }
+  runQueue() {
+    this.pushNew();
+    for (;;) {
+      // ("Command execution stopped due to limit")
+      if (this.quota <= 0) break;
+      const e = this.queue.pop(); if (!e) return;
+      this.depth = e.frame.depth;
+      e.act(this, e.frame);
+      if (this.overflow) { console.warn('Command execution stopped due to command queue overflow (max 10000000)'); break; }
+      this.pushNew();
+    }
+    this.depth = 0;
+  }
+  private pushNew() { const t = this.newTop; for (let i = t.length - 1; i >= 0; i--) this.queue.push(t[i]); t.length = 0; }
+}
+let current: ExecContext | null = null;
+/** Commands.executeCommandInContext: queued in the run going on, or a run of its own (its own budget of commands) */
+export function executeInContext(g: Game, config: (ctx: ExecContext) => void) {
+  if (current) { config(current); return; }
+  const ctx = new ExecContext(Math.max(1, g.rules.maxCommandSequenceLength), g.rules.maxCommandForks);
+  current = ctx;
+  try { config(ctx); ctx.runQueue(); } finally { current = null; }
+}
+/** CommandResultCallback.chain */
+export const chainCallbacks = (a: ResultCallback | null, b: ResultCallback | null): ResultCallback | null => (!a ? b : !b ? a : (ok, v) => { a(ok, v); b(ok, v); });
+/** ChainModifiers: after a fork (failures go untold), under /return run */
+export interface Mods { forked: boolean; isReturn: boolean }
+const DEFAULT_MODS: Mods = { forked: false, isReturn: false };
+/** ExecutionCommandSource.handleError: a failure is told unless after a fork */
+export function handleError(s: Source, message: string, forked: boolean) { if (!forked) s.sendFailure(message); }
+/** ContinuationTask.schedule: a task for each of the arguments in turn, each queued once the one before is done */
+export function scheduleEach<P>(ctx: ExecContext, frame: Frame, args: readonly P[], make: (p: P) => Action) {
+  if (!args.length) return;
+  if (args.length <= 2) { for (const a of args) ctx.next(frame, make(a)); return; }
+  let index = 0;
+  const self: Action = (c, f) => { c.next(f, make(args[index])); if (++index < args.length) c.next(f, self); };
+  ctx.next(frame, self);
+}
+/** FallthroughTask: the frame ends in failure */
+export const fallthrough: Action = (_c, f) => { f.returnFailure(); f.discard(); };
+/** IsolatedCall: what `producer` queues runs in a frame of its own, whose result goes to `output` */
+export const isolatedCall = (producer: (ctx: ExecContext, frame: Frame) => void, output: ResultCallback | null): Action => (ctx, frame) => {
+  const d = frame.depth + 1; producer(ctx, new Frame(d, output, ctx.controlFor(d)));
+};
+/** a command read in advance (a line of a function): the stages of its chain, and its text */
+export interface Compiled { chain: ParseCtx[]; input: string }
+/**
+ * CallFunction: the cost of the call, then the lines from the source in a frame of their own, whose result goes to
+ * `result`; with `returnParent` the frame lets go of its caller's too when it ends
+ */
+export const callFunction = (lines: readonly Compiled[], result: ResultCallback | null, returnParent: boolean, src: Source): Action => (ctx, frame) => {
+  ctx.incrementCost();
+  const d = frame.depth + 1, nf = new Frame(d, result, returnParent ? frame.discard : ctx.controlFor(d));
+  scheduleEach(ctx, nf, lines, (l) => (c, f) => buildContexts(l.input, l.chain, 0, src, [src], c, f, DEFAULT_MODS));
+};
+/**
+ * CommandFunction.parseCommand: a line read with the rights functions are read with (level two); a CSE when it does not
+ * read whole or leads to nothing that runs
+ */
+export function compileCommand(g: Game, input: string, perm = 2, ps?: ParseSource): Compiled {
+  const tr = (k: string, ...a: (string | number)[]) => g.uiAssets.tr(k, ...a);
+  if (!tree) throw new CSE(tr('command.unknown.command'), input, 0);
+  const p = tree.parse(input, 0, ps ?? parseSource(g, perm));
+  const err = Dispatcher.parseException(p, tr); if (err) throw err;
+  const chain = stages(p.ctx), last = chain[chain.length - 1];
+  if (!last.exec || !lastNode(last)) throw new CSE(tr('command.unknown.command'), input, p.reader.cursor);
+  return { chain, input };
+}
+/**
+ * Commands.performPrefixedCommand: parse (a failure is shown with where it went wrong), then the command as the first
+ * task of a run (ExecutionContext.queueInitialCommandExecution with BuildContexts.TopLevel)
+ */
+export function perform(src: Source, command: string): void {
   const g = src.game, tr = (k: string, ...a: (string | number)[]) => g.uiAssets.tr(k, ...a);
   const input = command.startsWith('/') ? command.slice(1) : command;
-  if (!tree) { src.sendFailure(tr('command.unknown.command')); return 0; }
+  if (!tree) { src.sendFailure(tr('command.unknown.command')); return; }
   const p = tree.parse(input, 0, parseSource(g, src.perm));
   const err = Dispatcher.parseException(p, tr);
-  if (err) { failWithContext(src, err, input); return 0; }
+  if (err) { failWithContext(src, err, input); return; }
   const chain = stages(p.ctx), final = chain[chain.length - 1];
-  if (!final.exec || !lastNode(final)) { failWithContext(src, new CSE(tr('command.unknown.command'), input, p.reader.cursor), input); return 0; }
-  try { return run(src, chain, input); }
-  catch (e) {
-    if (e instanceof CmdError || e instanceof CSE) { src.sendFailure(e.message); return 0; }
-    console.error(e); src.sendFailure(tr('command.failed')); return 0;
-  }
+  if (!final.exec || !lastNode(final)) { failWithContext(src, new CSE(tr('command.unknown.command'), input, p.reader.cursor), input); return; }
+  try { executeInContext(g, (ctx) => ctx.queueNext({ frame: ctx.topFrame(null), act: (c, f) => buildContexts(input, chain, 0, src, [src], c, f, DEFAULT_MODS) })); }
+  catch (e) { console.error(e); src.sendFailure(tr('command.failed')); }
 }
 /**
  * ClientPacketListener.verifyCommand, for a command a click wants to run: it must read whole and run as the player may
@@ -213,37 +331,50 @@ export function checkCommand(g: Game, command: string): CommandCheck {
   if (full.some((st) => st.nodes.some((n) => n.node.parser === 'minecraft:message'))) return 'signature';
   return valid(0) ? 'ok' : 'permission';
 }
-/** BuildContexts.execute and ExecuteCommand: the modifiers stage by stage, then the command for every source left */
-function run(src: Source, chain: ParseCtx[], input: string): number {
-  let sources = [src], forked = false;
-  for (let i = 0; i < chain.length - 1; i++) {
-    const st = chain[i], node = lastNode(st)!, m = MODS.get(node.path);
-    if (!m) continue;
-    if (m.fork) forked = true;
-    const next: Source[] = [];
+/**
+ * BuildContexts.execute: from stage `at`, the modifiers stage by stage (a custom one takes over from there), then the
+ * command for every source left, each a task of its own. Under /return run an ordinary command runs for the first source
+ * only, and what it gives back goes to the frame too; with no source left by then the frame ends in failure.
+ */
+export function buildContexts(input: string, chain: ParseCtx[], at: number, original: Source, initial: Source[], ctx: ExecContext, frame: Frame, mods: Mods) {
+  let sources = initial, m = mods;
+  const last = chain.length - 1, tr = (k: string, ...a: (string | number)[]) => original.game.uiAssets.tr(k, ...a);
+  for (let i = at; i < last; i++) {
+    const st = chain[i], mod = MODS.get(lastNode(st)!.path);
+    if (!mod) continue;
+    if (mod.fork && !m.forked) m = { ...m, forked: true };
+    if (mod.custom) { mod.custom({ input, chain, at: i, original, sources, mods: m }, ctx, frame); return; }
+    ctx.incrementCost();
+    const forked = m.forked, next: Source[] = [];
     for (const s of sources) {
       try {
-        const got = m.fn(new Cmd(s, st.args, input));
-        if (next.length + got.length >= forkLimit(src.game)) { src.sendFailure(src.game.uiAssets.tr('command.forkLimit', forkLimit(src.game))); return 0; }
+        const got = mod.fn!(new Cmd(s, st.args, input, m.isReturn, forked));
+        if (next.length + got.length >= ctx.forkLimit) { handleError(original, tr('command.forkLimit', ctx.forkLimit), forked); return; }
         next.push(...got);
       } catch (e) {
         if (!(e instanceof CmdError || e instanceof CSE)) throw e;
-        if (!forked) { s.sendFailure(e.message); return 0; }
+        handleError(s, e.message, forked);
+        if (!forked) return;
       }
     }
     sources = next;
   }
-  const st = chain[chain.length - 1], ex = EXECS.get(lastNode(st)!.path)!;
-  let total = 0;
-  for (const s of sources) {
-    try { const r = ex(new Cmd(s, st.args, input)); s.callback?.(true, r); total += forked ? 1 : r; }
+  if (!sources.length) { if (m.isReturn) ctx.next(frame, fallthrough); return; }
+  const st = chain[last], path = lastNode(st)!.path, custom = CUSTOM_EXECS.get(path);
+  if (custom) { for (const s of sources) custom(new Cmd(s, st.args, input, m.isReturn, m.forked), ctx, frame); return; }
+  if (m.isReturn) { const s = sources[0]; sources = [s.withCallback(chainCallbacks(s.callback, frame.result))]; }
+  const ex = EXECS.get(path)! as Exec, forked = m.forked, isReturn = m.isReturn;
+  // ExecuteCommand: the command for one source; what it gives back (or its failure) goes to the source's callback
+  scheduleEach(ctx, frame, sources, (s) => (c) => {
+    c.incrementCost();
+    let r: number;
+    try { r = ex(new Cmd(s, st.args, input, isReturn, forked)); }
     catch (e) {
       if (!(e instanceof CmdError || e instanceof CSE)) throw e;
-      s.callback?.(false, 0);
-      if (!forked) throw e;
+      s.callback?.(false, 0); handleError(s, e.message, forked); return;
     }
-  }
-  return total;
+    s.callback?.(true, r);
+  });
 }
 
 /** the player's own source (ServerPlayer.createCommandSourceStack): its place, its rights, the chat for its messages */

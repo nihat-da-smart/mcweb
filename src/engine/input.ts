@@ -1,6 +1,7 @@
 // Keyboard and mouse: port of KeyboardHandler and MouseHandler on top of the browser's events.
 // Keys go to the open screen first; what the screen leaves alone sets and clicks the key bindings, which the game reads
 // once per tick (Minecraft.handleKeybinds). The pointer lock stands in for the grabbed mouse.
+import { droppedEntries } from '../ui/packscreen';
 import type { Game } from './game';
 import type { Screen } from '../ui/ui';
 import { editModifier } from '../ui/ui';
@@ -54,6 +55,9 @@ export class Controls {
     document.addEventListener('mousemove', (e) => this.onMove(e));
     addEventListener('wheel', (e) => this.onScroll(e), { passive: false });
     addEventListener('contextmenu', (e) => e.preventDefault());
+    // files dropped on the window go to the screen that takes them (their entries are read while the drop lasts)
+    addEventListener('dragover', (e) => { if (this.game.ui.screen?.filesDropped) { e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'; } });
+    addEventListener('drop', (e) => { const s = this.game.ui.screen; if (!s?.filesDropped || !e.dataTransfer) return; e.preventDefault(); s.filesDropped(droppedEntries(e.dataTransfer)); });
     // the extra mouse buttons would take the browser back and forward in its history; in a world they are keys like any other
     addEventListener('auxclick', (e) => { if (this.game.mode === 'play') e.preventDefault(); });
     addEventListener('blur', () => this.onBlur());

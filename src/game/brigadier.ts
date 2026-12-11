@@ -15,6 +15,8 @@ export class CSE extends Error {
     const c = Math.min(this.input.length, this.cursor);
     return (c > 10 ? '...' : '') + this.input.slice(Math.max(0, c - 10), c) + '<--[HERE]';
   }
+  /** CommandSyntaxException.getMessage: the message, and where it went wrong */
+  full(): string { const c = this.context(); return c === null ? this.message : this.message + ' at position ' + this.cursor + ': ' + c; }
 }
 
 /** what the suggestions and the argument checks need to know of the game (ClientSuggestionProvider) */
@@ -40,6 +42,12 @@ export interface Source {
   bossbarIds(): string[]; stopwatchIds(): string[];
   /** ShaderManager: the post effects there are */
   postEffectIds(): string[];
+  /** ServerFunctionManager.getFunctionNames and getTagNames */
+  functionIds(): string[]; functionTags(): string[];
+  /** TimerQueue.getEventsIds */
+  scheduleIds(): string[];
+  /** PackRepository: the packs in use, and those that are not */
+  packsEnabled(): string[]; packsAvailable(): string[];
   criteria(advancement: string): string[];
   /** entity type tags, the blocks that keep data, the dimensions */
   entityTypeTags: string[]; blockEntities: Set<string>; dimensions: string[];
@@ -139,6 +147,8 @@ export function matchesSubStr(pattern: string, input: string): boolean {
   while (!input.startsWith(pattern, i)) { const n = input.slice(i).search(/[._/]/); if (n < 0) return false; i += n + 1; }
   return true;
 }
+/** StringArgumentType.escapeIfRequired: in double quotes (with \\ and " escaped) when not every character may stand unquoted */
+export const escapeIfRequired = (s: string) => (/^[0-9A-Za-z_\-.+]*$/.test(s) ? s : '"' + s.replace(/[\\"]/g, (c) => '\\' + c) + '"');
 /** SharedSuggestionProvider.suggest */
 export function suggestStrings(values: Iterable<string>, b: SuggestionsBuilder, tooltip?: (v: string) => string | undefined) {
   for (const v of values) if (matchesSubStr(b.remainingLower, v.toLowerCase())) b.suggest(v, tooltip?.(v));
@@ -1011,6 +1021,11 @@ export const TYPES: Record<string, ArgType> = {
   'minecraft:loot_modifier': resourceOrId('minecraft:item_modifier'),
   'minecraft:feature': resourceOrId('minecraft:worldgen/feature'),
   'minecraft:dialog': resourceOrId('minecraft:dialog'),
+  // FunctionArgument: a function, or # and a tag of them (whether they are there is asked when it runs)
+  'minecraft:function': {
+    parse(r) { const tag = r.canRead() && r.peek() === '#'; if (tag) r.skip(); const id = r.readId(); return { tag, id } satisfies FunctionArg; },
+    suggest(b, _n, src) { suggestResource(src.functionTags(), b, '#'); return suggestResource(src.functionIds(), b).result; },
+  },
   // SlotSourceArgument: the name of a slot or of a group of slots (SlotRanges), else a slot source
   'minecraft:slot_source': {
     parse(r, n, src) {
@@ -1027,6 +1042,8 @@ export const TYPES: Record<string, ArgType> = {
 };
 /** what a slot source argument read: the slots of a name of SlotRanges, or a slot source written out */
 export interface SlotSourceArg { name: string | null; slots?: number[]; inline?: unknown }
+/** FunctionArgument.Result: a function's id, or a tag's */
+export interface FunctionArg { tag: boolean; id: string }
 /** ResourceOrIdArgument: what it read, an id or the value itself (plain, and as it was typed) */
 export interface ResourceOrId { id?: string; inline?: unknown }
 function resourceOrId(registry: string): ArgType {
@@ -1063,6 +1080,13 @@ const CUSTOM: Record<string, (b: SuggestionsBuilder, n: CmdNode, src: Source, ct
   // SuggestionProviders.POST_EFFECTS: the post effects the client knows
   'posteffect add targets posteffect': (b, _n, src) => suggestResource(src.postEffectIds(), b).result,
   'posteffect remove targets posteffect': (b, _n, src) => suggestResource(src.postEffectIds(), b).result,
+  // ScheduleCommand.SUGGEST_SCHEDULE: the ids of what is scheduled, read as ids (a tag's cannot be: then there are none)
+  'schedule clear function': (b, _n, src) => { const ids = src.scheduleIds(); return ids.some((i) => i.startsWith('#')) ? [] : suggestResource(ids, b).result; },
+  // DataPackCommand.SELECTED_PACKS and UNSELECTED_PACKS (quoted when they need to be)
+  'datapack enable name': (b, _n, src) => suggestStrings(src.packsAvailable().map(escapeIfRequired), b).result,
+  'datapack enable name after existing': (b, _n, src) => suggestStrings(src.packsEnabled().map(escapeIfRequired), b).result,
+  'datapack enable name before existing': (b, _n, src) => suggestStrings(src.packsEnabled().map(escapeIfRequired), b).result,
+  'datapack disable name': (b, _n, src) => suggestStrings(src.packsEnabled().map(escapeIfRequired), b).result,
 };
 for (const a of ['grant', 'revoke']) {
   // the criteria of the advancement named before

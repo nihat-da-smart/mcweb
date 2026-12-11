@@ -29,7 +29,8 @@ export class UiAssets {
   has(key: string): boolean { return key in this.lang; }
   tr(key: string, ...args: (string | number)[]): string {
     let s = this.lang[key] ?? key, i = 0;
-    return s.replace(/%(\d+\$)?[sd]|%%/g, (m) => (m === '%%' ? '%' : String(args[i++] ?? '')));
+    // (TranslatableContents.decomposeTemplate: %n$s is the n-th argument, and leaves the count of the others where it was)
+    return s.replace(/%(?:(\d+)\$)?([sd%])/g, (_m, pos: string | undefined, t: string) => (t === '%' ? '%' : String(args[pos ? Number(pos) - 1 : i++] ?? '')));
   }
   /** font sheets tinted with a solid color (glyph pixels are white) */
   fontSheets(rgb: number): HTMLCanvasElement[] {

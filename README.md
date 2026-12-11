@@ -97,7 +97,7 @@ Commands work in worlds with "Allow Commands" (on by default for creative worlds
 `/effect`, `/enchant`, `/xp`, `/tp`, `/kill`, `/summon`, `/setblock`, `/fill`, `/gamerule`, `/spawnpoint`,
 `/setworldspawn`, `/recipe`, `/advancement`, `/locate structure`, `/scoreboard`, `/trigger`, `/execute`, `/tellraw`,
 `/title`, `/tag`, `/team`, `/teammsg` (`/tm`), `/ride`, `/rotate`, `/damage`, `/random`, `/playsound`, `/stopsound`,
-`/particle`, `/swing`, `/version`, `/kick`, `/data`, `/clone`, `/fillbiome`, `/item`, `/loot`, `/place` (`feature`, `template`, `structure`, `jigsaw`), `/worldborder`, `/bossbar`, `/tick`, `/spreadplayers`, `/attribute`, `/spectate`, `/posteffect`, `/forceload`, `/waypoint`, `/dialog`, `/stopwatch`, `/debug` (`start`, `stop`), `/jfr`, `/publish`, `/unpublish`, `/fetchprofile`, `/seed`, `/say`, `/me`, `/msg` (`/tell`, `/w`), `/list` and `/help`; without
+`/particle`, `/swing`, `/version`, `/kick`, `/data`, `/clone`, `/fillbiome`, `/item`, `/loot`, `/place` (`feature`, `template`, `structure`, `jigsaw`), `/worldborder`, `/bossbar`, `/tick`, `/spreadplayers`, `/attribute`, `/spectate`, `/posteffect`, `/forceload`, `/waypoint`, `/dialog`, `/function`, `/return`, `/schedule`, `/reload`, `/datapack`, `/stopwatch`, `/debug` (`start`, `stop`), `/jfr`, `/publish`, `/unpublish`, `/fetchprofile`, `/seed`, `/say`, `/me`, `/msg` (`/tell`, `/w`), `/list` and `/help`; without
 cheats the ones anyone may use.
 They run as the game runs them, from its own command tree: every command, `/execute` stage and redirect parsed the way
 Brigadier parses it, with the game's errors (the message, then the place in the command marked in red), the result each
@@ -836,6 +836,16 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   button runs a command (with the values of the inputs put into its template), opens a link, a dialog or the chat, or copies
   to the clipboard; then the dialog closes, stays or waits. Commands a click wants to run ask first when they need more
   than the least rights or would speak in the player's name, as in the game
+- data packs: a world's packs are chosen on the Data Packs screen (Create World, More; or Edit on the world list, where
+  it takes the place of Open World Folder, as there is no folder here). Drop pack zips or pack folders on the window, or
+  pick zips with Open Pack Folder, then move them across and up and down with the arrows on their pictures, as in the
+  game (a pack made for another version is red, and asks first). From a pack, for now, its functions and function tags:
+  functions (lines read once, `#` comments, lines joined by a backslash, macros with `$` and `$(name)` filled in from
+  `/function ... {...}` or `with` a block, entity or storage), `/function` (with "Function x returned n"), `/return`
+  (`value`, `fail`, `run`), `execute if|unless function`, `/schedule`, `/reload` and `/datapack` (`list`, `enable` with
+  `first`, `last`, `before`, `after`, `disable`, `create`), the `#minecraft:load` tag after each reload and
+  `#minecraft:tick` every tick. Commands run in the game's queue: depth first, with `max_command_sequence_length` as the
+  limit (a function that calls itself stops there, as in the game), the result of each function passed back up
 - click events in text: in the open chat (and in dialogs) text with a click event runs its command, suggests it into the
   chat line, opens its link (asking first if the chat options say so), copies its text or shows its dialog
 - the locator bar: living things that transmit a waypoint (the waypoint transmit range attribute, set with `/attribute` or
@@ -1058,7 +1068,10 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 
 ## Not there yet
 
-- the experimental minecart movement
+- the rest of what a data pack can change: recipes, loot tables, advancements, predicates (so `execute if predicate`),
+  item modifiers, tags of blocks, items and entities, and world generation
+- the experimental minecart movement, and the experiments of the Create World screen
+- Re-Create on the world list
 - the language and resource pack screens, the high contrast resource pack
 - multiplayer
 

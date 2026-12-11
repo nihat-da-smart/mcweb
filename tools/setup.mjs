@@ -72,7 +72,7 @@ const java = findJava();
 // ---- 1. client jar
 console.log('extracting client jar...');
 fs.rmSync(clientDir, { recursive: true, force: true });
-const files = unzipSync(new Uint8Array(fs.readFileSync(clientJar)), { filter: (f) => (/^(assets|data)\//.test(f.name) || f.name === 'version.json') && !f.name.endsWith('/') });
+const files = unzipSync(new Uint8Array(fs.readFileSync(clientJar)), { filter: (f) => (/^(assets|data)\//.test(f.name) || f.name === 'version.json' || f.name === 'pack.png') && !f.name.endsWith('/') });
 for (const [name, data] of Object.entries(files)) { const p = path.join(clientDir, name); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, data); }
 console.log('  ' + Object.keys(files).length + ' files');
 

@@ -21,3 +21,4 @@ import './view';
 import './forceload';
 import './waypoint';
 import './dialog';
+import './datapack';

@@ -1,4 +1,7 @@
 // Game bootstrap and main loop: assets, world lifecycle, player, input, interaction, rendering.
+import { DataPacks, setDataFormat } from '../game/datapacks';
+import { FunctionLibrary, Schedule, runAsServer } from '../game/cmd/functions';
+import { commandTree } from '../game/cmd/engine';
 import type { ClickAction } from '../ui/click';
 import { ConfirmLinkScreen } from '../ui/controls';
 import { YesNoScreen } from '../ui/screens';
@@ -283,7 +286,7 @@ export class Game {
     this.ui.open(new YesNoScreen(this, title, a.tr(check === 'parse' ? 'multiplayer.confirm_command.parse_errors' : 'multiplayer.confirm_command.permissions_required', shown), (yes) => { if (yes) run(); else this.ui.open(cur); }, a.tr('multiplayer.confirm_command.run_command'), back));
   }
   /** a command run as the player would type it, without the chat line's length (what functions and command blocks allow) */
-  runAsPlayer(cmd: string): number { return perform(playerSource(this), cmd.startsWith('/') ? cmd.slice(1) : cmd); }
+  runAsPlayer(cmd: string) { perform(playerSource(this), cmd.startsWith('/') ? cmd.slice(1) : cmd); }
   /** the dialogs of the game's data, and the tags that list them */
   dialogSource(): DialogSource {
     const gd = this.survival.gameData as { dialogs?: Record<string, unknown>; dialogTags?: Record<string, string[]> }, a = this.uiAssets;
@@ -303,6 +306,40 @@ export class Game {
   stackTooltip(st: ItemStack): string[] {
     const p = ContainerScreen.prototype as unknown as { itemTooltip(st: ItemStack): string[] };
     return p.itemTooltip.call(Object.assign(Object.create(ContainerScreen.prototype), { game: this }), st);
+  }
+  // ---------------- data packs and functions
+  /** the world's data packs */
+  readonly datapacks = new DataPacks();
+  /** the functions and their tags of the enabled packs (ServerFunctionLibrary); null until they are read */
+  functionLib: FunctionLibrary | null = null;
+  /** ServerFunctionManager.postReload: the load tag runs at the next tick */
+  private postReload = false;
+  /** the data packs chosen for a world being made, put in its store when it first opens */
+  pendingPacks: { saveId: string; packs: DataPacks } | null = null;
+  /** the scheduled functions of the world (WorldData.getScheduledEvents) */
+  readonly schedule = new Schedule();
+  /** MinecraftServer.reloadResources: these packs in use (from the bottom up), then the data read again */
+  async reloadPacks(selected: string[]) { this.datapacks.select(selected); await this.reloadData(); }
+  /** ReloadableServerResources: the functions read again from the enabled packs (what does not read goes to the console) */
+  async reloadData() {
+    await commandTree();
+    const lib = new FunctionLibrary(); lib.load(this, this.datapacks.functions());
+    for (const e of lib.errors) console.warn(e);
+    this.functionLib = lib; this.postReload = true;
+  }
+  private functionsTick() {
+    const lib = this.functionLib; if (!lib || this.mode !== 'play') return;
+    if (this.postReload) { this.postReload = false; for (const f of lib.tags.get('minecraft:load') ?? []) runAsServer(this, f); }
+    for (const f of lib.tags.get('minecraft:tick') ?? []) runAsServer(this, f);
+  }
+  /** FunctionCallback and FunctionTagCallback: what is due, by the server */
+  private runScheduled() {
+    const lib = this.functionLib;
+    for (const e of this.schedule.due(this.gameTime)) {
+      if (!lib) continue;
+      const fns = e.name.startsWith('#') ? lib.tags.get(e.name.slice(1)) ?? [] : lib.functions.has(e.name) ? [lib.functions.get(e.name)!] : [];
+      for (const f of fns) runAsServer(this, f);
+    }
   }
   /** the camera of the last frame, for the locator bar */
   camView: WaypointCamera = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, fov: 70, aspect: 16 / 9 };
@@ -634,7 +671,8 @@ export class Game {
 
   // ---------------- world lifecycle
   async openWorld(save: SaveInfo, play: boolean) {
-    if (this.save_ && this.save_.id === save.id) { if (play) this.mode = 'play'; return; }
+    // (the world kept loaded since it was left: as the server starting again, the load tag runs at the first tick)
+    if (this.save_ && this.save_.id === save.id) { if (play) { this.mode = 'play'; this.postReload = true; } return; }
     await this.closeWorld();
     const seed = parseSeed(save.seed);
     this.spawned = false; this.ready = false; this.hit = null; this.worldSpawn = null;
@@ -644,7 +682,14 @@ export class Game {
     // PlayerAdvancements: kept across trips between the dimensions of a world, read again for another world
     if (this.advancements.saveId !== save.id) await this.advancements.load(store, save.id);
     // the scoreboard belongs to the world, whichever dimension the player is in
-    if (this.scoreboardId !== save.id) { this.scoreboard.load(await store.getMeta<unknown>('scoreboard')); this.commandStorage.load(await store.getMeta<unknown>('storage')); this.customBars.load(await store.getMeta<unknown>('bossbars')); this.stopwatches.load(await store.getMeta<unknown>('stopwatches')); this.scoreboardId = save.id; }
+    const newServer = this.scoreboardId !== save.id;
+    if (newServer) {
+      this.scoreboard.load(await store.getMeta<unknown>('scoreboard')); this.commandStorage.load(await store.getMeta<unknown>('storage')); this.customBars.load(await store.getMeta<unknown>('bossbars')); this.stopwatches.load(await store.getMeta<unknown>('stopwatches'));
+      // the scheduled functions (the world's data packs are read once the world is there)
+      this.schedule.load(await store.getMeta<unknown>('schedule'));
+      this.functionLib = null;
+      this.scoreboardId = save.id;
+    }
     // the world borders, one for each dimension
     if (this.bordersId !== save.id) {
       this.borders.clear(); const saved = await store.getMeta<Record<string, unknown>>('borders');
@@ -793,6 +838,15 @@ export class Game {
       this.player.setPos(8.5, 200, 8.5); void this.findWorldSpawn(save.bonusChest === true);
     }
     this.save_ = save;
+    // the world's data packs and their functions (the load tag runs at the first tick)
+    if (newServer) {
+      const pv = this.uiAssets.version?.pack_version; if (typeof pv?.data_major === 'number') setDataFormat(pv.data_major, typeof pv.data_minor === 'number' ? pv.data_minor : 0);
+      const pending = this.pendingPacks; this.pendingPacks = null;
+      try {
+        if (pending?.saveId === save.id) await pending.packs.copyTo(store);
+        await this.datapacks.open(store); await this.reloadData();
+      } catch (e) { console.warn('data packs', e); }
+    }
     this.mode = play ? 'play' : 'title';
   }
   async closeWorld() {
@@ -836,6 +890,7 @@ export class Game {
     void this.store.setMeta('storage', this.commandStorage.save());
     if (this.customBars.dirty) { void this.store.setMeta('bossbars', this.customBars.save()); this.customBars.dirty = false; }
     void this.store.setMeta('stopwatches', this.stopwatches.save());
+    void this.store.setMeta('schedule', this.schedule.save());
     if ([...this.borders.values()].some((b) => b.dirty)) { void this.store.setMeta('borders', Object.fromEntries([...this.borders].map(([k, b]) => [k, b.save()]))); for (const b of this.borders.values()) b.dirty = false; }
     void this.store.setMeta('player', { dim: this.dim, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, dayTime: this.dayTime, dayPartial: this.dayPartial || undefined, dayRate: this.dayRate !== 1 ? this.dayRate : undefined, endClock: this.endClock, flying: p.flying, survival: this.survival.save(), spawn: this.worldSpawn, trader: this.mobs.traderData, sleep: this.sleep.save(), seenCredits: this.seenCredits || undefined, rules: this.rules, tickSpeed: this.randomTickSpeed, fireRadius: this.fireSpreadRadius, portalDelay: this.netherPortalDelay, portalCreativeDelay: this.netherPortalCreativeDelay, weather: this.weather.save() });
     void this.world.flush(64);
@@ -2340,7 +2395,11 @@ export class Game {
     this.serverTicks++;
     const tr = this.tickRate, runs = tr.tick(), sprint = tr.isSprinting() && tr.sprintTick();
     if (!runs) return [false, false];
+    // ServerFunctionManager.tick: after a reload the load tag, then the tick tag, before the levels
+    this.functionsTick();
     this.gameTime++;
+    // ServerLevel.tickTime: the scheduled functions that are due (TimerQueue)
+    if (this.schedule.events.length) this.runScheduled();
     // ServerClockManager.tick: each clock goes on at its rate (a fraction of a tick kept) unless paused; the overworld's is the time of day
     if (this.rules.advanceTime) {
       if (!this.rules.clockPaused) { this.dayPartial = Math.fround(this.dayPartial + this.dayRate); const f = Math.floor(this.dayPartial); this.dayPartial = Math.fround(this.dayPartial - f); this.dayTime += f; }

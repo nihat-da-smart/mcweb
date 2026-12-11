@@ -68,9 +68,9 @@ export function guard<T>(c: Cmd, f: () => T): T {
 }
 /** the typed tag of an SNBT argument (read again from its text: the argument itself keeps plain values) */
 const typed = (c: Cmd, name: string): Tag => readTag(c.raw(name), 0).tag;
-const typedCompound = (c: Cmd, name: string): Compound => readCompound(c.raw(name), 0).tag;
+export const typedCompound = (c: Cmd, name: string): Compound => readCompound(c.raw(name), 0).tag;
 /** DataCommands.getSingleTag */
-function singleTag(c: Cmd, path: NbtPath, a: DataAccessor): Tag {
+export function singleTag(c: Cmd, path: NbtPath, a: DataAccessor): Tag {
   const tags = guard(c, () => path.get(a.get()));
   if (tags.length > 1) throw c.fail('commands.data.get.multiple');
   return tags[0];

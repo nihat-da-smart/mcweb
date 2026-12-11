@@ -292,6 +292,8 @@ export abstract class Screen {
   onEscape() { this.ui.close(); }
   onClose() {}
   tick() {}
+  /** Screen.onFilesDrop: files and folders dropped on the window (screens without it take none) */
+  filesDropped?(entries: FileSystemEntry[]): void;
 }
 
 export class UiManager {

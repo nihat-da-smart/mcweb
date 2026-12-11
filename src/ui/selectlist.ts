@@ -12,6 +12,8 @@ export class SelectionList<E extends ListEntry> implements Widget {
   visible = true; active = true; focused = false; focusable = false;
   /** AbstractSelectionList.getRowWidth */
   rowWidth = 220;
+  /** the scroll bar at the list's right edge rather than past the rows (TransferableSelectionList.scrollBarX) */
+  barAtEdge = false;
   rows: { e: E; h: number }[] = []; selected: E | null = null; scroll = 0;
   private dragBar = false;
   /** setSelected: what the screen does when the selection changes */
@@ -34,7 +36,7 @@ export class SelectionList<E extends ListEntry> implements Widget {
   maxScroll() { return Math.max(0, this.contentHeight() - this.h); }
   clampScroll() { this.scroll = Math.min(Math.max(this.scroll, 0), this.maxScroll()); }
   /** AbstractSelectionList.scrollBarX: past the right of the rows */
-  private barX() { return this.rowLeft() + this.rowWidth + 6 + 2; }
+  private barX() { return this.barAtEdge ? this.x + this.w - 6 : this.rowLeft() + this.rowWidth + 6 + 2; }
   private scrollerHeight() { const h = this.h; return Math.min(Math.max(Math.trunc((h * h) / this.contentHeight()), 32), h - 8); }
   /** where each row is now */
   private placed(): { e: E; y: number; h: number }[] {
@@ -42,6 +44,8 @@ export class SelectionList<E extends ListEntry> implements Widget {
     for (const r of this.rows) { out.push({ e: r.e, y, h: r.h }); y += r.h; }
     return out;
   }
+  /** the top of a row as it is now */
+  entryY(e: E): number | null { return this.placed().find((q) => q.e === e)?.y ?? null; }
   /** getEntryAtPosition */
   entryAt(mx: number, my: number): E | null {
     if (mx < this.x || mx >= this.x + this.w || my < this.y || my >= this.bottom) return null;
