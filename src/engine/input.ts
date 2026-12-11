@@ -89,6 +89,8 @@ export class Controls {
     const g = this.game, ui = g.ui, keys = g.options.keys, key = keyName(e.code), playing = g.mode === 'play';
     ui.shift = e.shiftKey; ui.ctrl = e.ctrlKey;
     if (action === 0) this.held.delete(key); else this.held.add(key);
+    // (no screen takes keys while the loading overlay is up)
+    if (g.overlayUp) return;
     // macOS sends no key release for what is let go while Command is down: when Command comes up, no other key counts as held
     if (ON_MAC && action === 0 && (e.code === 'MetaLeft' || e.code === 'MetaRight' || e.code === 'OSLeft' || e.code === 'OSRight')) {
       for (const k of [...this.held]) if (k.startsWith('key.keyboard.') && !/\.(shift|control|alt|win)$/.test(k)) { this.held.delete(k); keys.set(k, false); }
@@ -99,6 +101,8 @@ export class Controls {
     const modSame = keys.debugModifier.key === keys.debugOverlay.key, modDown = keys.debugModifier.isDown;
     let screen = ui.screen;
     if (action === 1 && !(screen && performance.now() - screen.rebindTime < 20) && this.handleGlobalKeyPress(key)) { e.preventDefault(); return; }
+    // KeyboardHandler: Control (Command on a Mac) and B step through the narrator's statuses, unless a text field has the keys
+    if (action === 1 && e.code === 'KeyB' && editModifier(e) && !(screen && screen.inputCaptured()) && g.narrator.active && g.options.narratorHotkey) { g.narrator.cycle(); e.preventDefault(); }
     if (screen) {
       if (action !== 0) {
         const handled = screen.keyDown(e);
@@ -148,6 +152,7 @@ export class Controls {
     const e = { button, shiftKey: ev.shiftKey, ctrlKey: ev.ctrlKey, clientX: ev.clientX, clientY: ev.clientY, preventDefault: () => ev.preventDefault() }, key = mouseName(button);
     ui.shift = e.shiftKey; ui.ctrl = e.ctrlKey;
     if (pressed) this.held.add(key); else this.held.delete(key);
+    if (g.overlayUp) return;
     if (pressed && this.handleGlobalKeyPress(key)) return;
     const screen = ui.screen;
     if (!screen) { if (playing && pressed && !this.mouseGrabbed) this.grabMouse(); }
@@ -169,7 +174,7 @@ export class Controls {
     const g = this.game;
     if (this.grabbed && !this.fakeLock) { if (g.mode === 'play') { this.accDX += e.movementX; this.accDY += e.movementY; } return; }
     g.ui.setMouse(e.clientX, e.clientY);
-    g.ui.screen?.mouseMove(g.ui.mx, g.ui.my);
+    if (!g.overlayUp) g.ui.screen?.mouseMove(g.ui.mx, g.ui.my);
   }
   /** test hook: turn the view as a mouse movement of this many counts would */
   moveMouse(dx: number, dy: number) { this.accDX += dx; this.accDY += dy; }
@@ -201,6 +206,7 @@ export class Controls {
   private onScroll(e: WheelEvent) {
     const g = this.game, ui = g.ui, o = g.options, playing = g.mode === 'play';
     if (playing || ui.screen) e.preventDefault();
+    if (g.overlayUp) return;
     const dx = wheelUnits(e.deltaX, e), dy = wheelUnits(e.deltaY, e);
     const sx = (o.discreteMouseScroll ? Math.sign(dx) : dx) * o.mouseWheelSensitivity, sy = (o.discreteMouseScroll ? Math.sign(dy) : dy) * o.mouseWheelSensitivity;
     if (ui.screen) { ui.setMouse(e.clientX, e.clientY); ui.screen.mouseScrolled(ui.mx, ui.my, sx, sy); return; }

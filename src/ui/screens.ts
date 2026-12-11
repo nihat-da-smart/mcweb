@@ -5,7 +5,7 @@ import { Game, SaveInfo, randomSeed } from '../engine/game';
 import { LegacyRandom } from '../gen/random';
 import type { GameMode } from '../game/survival';
 import { keyName, mouseName } from '../engine/keys';
-import { ControlsScreen, VideoSettingsScreen, SoundOptionsScreen, WorldOptionsScreen, intRange } from './controls';
+import { ControlsScreen, VideoSettingsScreen, SoundOptionsScreen, WorldOptionsScreen, ChatOptionsScreen, AccessibilityOptionsScreen, SkinCustomizationScreen, intRange } from './controls';
 import { StatsScreen } from './stats';
 import { AdvancementsScreen } from './advancements';
 import { NowPlayingToast } from './toasts';
@@ -17,15 +17,24 @@ export class TitleScreen extends Screen {
     const a = this.game.uiAssets, l = Math.floor(this.height / 4) + 48, cx = this.width / 2;
     this.add(new Button(cx - 100, l, 200, 20, a.tr('menu.singleplayer'), () => this.ui.open(new SelectWorldScreen(this.game, this))));
     this.add(new Button(cx - 100, l + 24, 200, 20, a.tr('menu.multiplayer'), () => {})).active = false;
-    this.add(new Button(cx - 100, l + 72 + 12, 98, 20, a.tr('menu.options'), () => this.ui.open(new OptionsScreen(this.game, this))));
-    this.add(new Button(cx + 2, l + 72 + 12, 98, 20, a.tr('menu.quit'), () => { window.close(); }));
+    this.add(new Button(cx - 100, l + 48, 200, 20, a.tr('menu.online'), () => {})).active = false;
+    // the friends, language and accessibility buttons in a row (getHorizontalPosition: three of 20 with 4 between)
+    const icon = (i: number) => Math.floor(cx) - Math.trunc((3 * 20 + 2 * 4) / 2) + i * 24;
+    this.add(new IconButton(icon(0), l + 72, 20, 20, 'friends/friends', 15, 15, a.tr('gui.friends.open'), () => {})).active = false;
+    this.add(new IconButton(icon(1), l + 72, 20, 20, 'icon/language', 15, 15, a.tr('options.language'), () => {})).active = false;
+    const access = this.add(new IconButton(icon(2), l + 72, 20, 20, 'icon/accessibility', 15, 15, a.tr('options.accessibility'), () => this.ui.open(new AccessibilityOptionsScreen(this.game, this))));
+    access.tooltip = a.tr('options.accessibility.tooltip');
+    this.add(new Button(cx - 100, l + 96, 98, 20, a.tr('menu.options'), () => this.ui.open(new OptionsScreen(this.game, this))));
+    this.add(new Button(cx + 2, l + 96, 98, 20, a.tr('menu.quit'), () => { window.close(); }));
   }
   renderBackground(g: Gfx) { const ov = g.a.files.panorama_overlay; if (ov && g.a.panorama.length === 6) g.image(ov, 0, 0, this.width, this.height, 0, 0, ov.width, ov.height); }
+  narrationTitle() { return this.game.uiAssets.tr('narrator.screen.title'); }
   renderContent(g: Gfx, _mx: number, _my: number, now: number) {
     const f = g.a.files, cx = this.width / 2;
     if (f.logo) g.image(f.logo, cx - 128, 30, 256, 44, 0, 0, f.logo.width, (f.logo.height * 44) / 64);
     if (f.edition) g.image(f.edition, cx - 64, 30 + 44 - 7, 128, 14, 0, 0, f.edition.width, (f.edition.height * 14) / 16);
-    if (this.splash) {
+    // (Options.hideSplashTexts)
+    if (this.splash && !this.game.options.hideSplashTexts) {
       const c = g.ctx; c.save(); c.translate(cx + 123, 69); c.rotate((-20 * Math.PI) / 180);
       let s = 1.8 - Math.abs(Math.sin(((now % 1000) / 1000) * Math.PI * 2) * 0.1); s = (s * 100) / (g.a.textWidth(this.splash) + 32);
       c.scale(s, s); g.centered(this.splash, 0, -8, 0xffff00); c.restore();
@@ -233,10 +242,10 @@ export class OptionsScreen extends MenuScreen {
     // HeaderAndFooterLayout: the header is 61 high, the contents start 30 below it unless the screen is too low for that
     const y0 = Math.min(61 + 30, this.height - 33 - 120);
     const rows: [string, (() => Screen) | null][] = [
-      ['options.skinCustomisation', null], ['options.sounds', () => new SoundOptionsScreen(g, this)],
+      ['options.skinCustomisation', () => new SkinCustomizationScreen(g, this)], ['options.sounds', () => new SoundOptionsScreen(g, this)],
       ['options.video', () => new VideoSettingsScreen(g, this)], ['options.controls', () => new ControlsScreen(g, this)],
-      ['options.language', null], ['options.chat', null],
-      ['options.resourcepack', null], ['options.accessibility', null],
+      ['options.language', null], ['options.chat', () => new ChatOptionsScreen(g, this)],
+      ['options.resourcepack', null], ['options.accessibility', () => new AccessibilityOptionsScreen(g, this)],
       ['options.telemetry', null], ['options.credits_and_attribution', null],
     ];
     rows.forEach(([key, open], i) => { const b = this.add(new Button(i % 2 === 0 ? cx - 154 : cx + 4, y0 + Math.floor(i / 2) * 24, 150, 20, a.tr(key), () => { if (open) this.ui.open(open()); })); b.active = !!open; });

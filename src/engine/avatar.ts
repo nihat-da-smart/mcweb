@@ -3,7 +3,7 @@
 import { trimTexture } from './armor';
 import type { Game } from './game';
 import { lightWord, type DynBatch } from './dynamic';
-import { CULL, EntityBatches, NO_CULL, OV_HURT, OV_NONE, GLINT, GLINT_ARMOR, GLINT_STRENGTH, glintMatrix, type ModelPart, type Sink } from './geom';
+import { CULL, EntityBatches, NO_CULL, OV_HURT, OV_NONE, GLINT, GLINT_ARMOR, glintSettings, glintMatrix, type ModelPart, type Sink } from './geom';
 import { Pose } from './pose';
 import { LegacyRandom } from '../gen/random';
 import { parrotPose, parrotTexture } from './mobanim';
@@ -106,7 +106,10 @@ export class Avatar {
 
     // HumanoidModel.setupAnim, for the body and again for every piece of armour (they are models of their own)
     const alive = !sv.dead, pos = alive ? this.walkPos - this.walkSpeed * (1 - partial) : 0, speed = alive ? Math.min(lerp(partial, this.walkSpeedO, this.walkSpeed), 1) : 0;
-    const main = sv.inv.items[sv.inv.selected], off = sv.inv.items[40], sw = g.hand.swingProgress(partial), left = g.hand.swingHand === 1, age = this.ticks + partial;
+    // (Player.getMainArm: the main hand option puts the main hand's item in the right or the left arm; the arm that
+    // attacks is the arm of the hand that swings)
+    const mainRight = g.options.mainHand !== 'left';
+    const main = sv.inv.items[sv.inv.selected], off = sv.inv.items[40], sw = g.hand.swingProgress(partial), left = (g.hand.swingHand === 0) !== mainRight, age = this.ticks + partial;
     // AvatarRenderer.getArmPose: an arm that holds something is raised a little; the one that uses an item shows it
     // (a bow takes both arms, and then the other one just carries)
     // (a loaded crossbow is held up to aim unless the player swings; one being charged is drawn with both hands)
@@ -121,8 +124,8 @@ export class Avatar {
     const TWO_HANDED = ['bow', 'crossbow_charge', 'crossbow_hold'];
     // ArmPose.affectsOffhandPose: these leave the other arm as it was
     const AFFECTS_OFF = [...TWO_HANDED, 'trident'];
-    const rightPose = armPose(main, 0);
-    const leftPose = TWO_HANDED.includes(rightPose) ? (off ? 'item' : 'empty') : armPose(off, 1);
+    const mainPose = armPose(main, 0), offPose = TWO_HANDED.includes(mainPose) ? (off ? 'item' : 'empty') : armPose(off, 1);
+    const rightPose = mainRight ? mainPose : offPose, leftPose = mainRight ? offPose : mainPose;
     const charge = sv.chargeDuration(using === 1 ? off : main), usedTicks = sv.ticksUsing + (sv.usingItem ? partial : 0);
     const animate = (root: ModelPart) => {
       root.resetAll();
@@ -178,7 +181,8 @@ export class Avatar {
         }
       };
       // the arm that uses an item goes first; else the main arm when the off hand's pose takes both hands, else the off hand's
-      const first = using >= 0 ? using === 0 : TWO_HANDED.includes(leftPose);
+      // (true: the right arm)
+      const first = using >= 0 ? (using === 0) === mainRight : TWO_HANDED.includes(mainRight ? leftPose : rightPose) ? mainRight : !mainRight;
       // HumanoidModel.setupAnim for a passenger: seated, the legs out in front
       if (p.vehicle) { ra.xRot += -Math.PI / 5; la.xRot += -Math.PI / 5; rl.xRot = -1.4137167; rl.yRot = Math.PI / 10; rl.zRot = 0.07853982; ll.xRot = -1.4137167; ll.yRot = -Math.PI / 10; ll.zRot = -0.07853982; }
       poseArm(first); if (!AFFECTS_OFF.includes(first ? rightPose : leftPose)) poseArm(!first);
@@ -201,6 +205,11 @@ export class Avatar {
     };
     const root = M.get('player#main');
     animate(root);
+    // PlayerModel.setupAnim: the parts of the outer layer the skin customisation shows
+    const parts = g.options.modelParts, shown = (k: string) => parts[k] !== false;
+    root.child('head').child('hat').visible = shown('hat'); root.child('body').child('jacket').visible = shown('jacket');
+    root.child('right_arm').child('right_sleeve').visible = shown('right_sleeve'); root.child('left_arm').child('left_sleeve').visible = shown('left_sleeve');
+    root.child('right_leg').child('right_pants').visible = shown('right_pants_leg'); root.child('left_leg').child('left_pants').visible = shown('left_pants_leg');
     const s = this.sink, lw = lightWord(light);
     s.batch = out.get('player/wide/steve', NO_CULL, sv.hurtTime > 0 || sv.dead ? OV_HURT : OV_NONE); s.light = lw; s.r = s.g = s.b = s.a = 1;
     root.render(P, s);
@@ -257,8 +266,8 @@ export class Avatar {
       g.hand.emitHeld(P, items, out, id, leftArm, light, look !== -1 ? look : using === hand ? g.hand.usingVariant(id, id === 'crossbow' ? (sv.ticksUsing * 25) / (charge || 1e-9) : sv.ticksUsing) : cast, st);
       P.pop();
     };
-    if (main) held(root.child('right_arm'), main.id, false, 0);
-    if (off) held(root.child('left_arm'), off.id, true, 1);
+    if (main) held(root.child(mainRight ? 'right_arm' : 'left_arm'), main.id, !mainRight, 0);
+    if (off) held(root.child(mainRight ? 'left_arm' : 'right_arm'), off.id, mainRight, 1);
     // ArrowLayer (StuckInBodyLayer, IN_CUBE): the arrows stuck in the player, each in a random cube of a random body part,
     // pointing out from where it went in (the same places every frame: the random is seeded with the player)
     if (sv.arrowCount > 0 && M.has('arrow#main')) {
@@ -310,7 +319,7 @@ export class Avatar {
   /** RenderTypes.armorEntityGlint: the shimmer of enchanted armour over its model (ARMOR_ENTITY_GLINT_TEXTURING, scale 0.16) */
   private armorGlint(model: ModelPart, P: Pose, s: Sink, out: EntityBatches, lw: number) {
     const flat = s.flat;
-    s.batch = out.get(GLINT_ARMOR, GLINT); s.light = lw; s.r = s.g = s.b = GLINT_STRENGTH; s.a = 1; s.flat = true; s.uvm = glintMatrix(0.16, performance.now());
+    s.batch = out.get(GLINT_ARMOR, GLINT); s.light = lw; s.r = s.g = s.b = glintSettings.strength; s.a = 1; s.flat = true; s.uvm = glintMatrix(0.16, performance.now());
     model.render(P, s);
     s.uvm = null; s.flat = flat;
   }

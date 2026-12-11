@@ -125,6 +125,41 @@ export class ToastManager {
   hideNowPlaying() { if (this.nowPlaying) this.nowPlaying.toast.wantedVisibility = 'hide'; }
 }
 
+/**
+ * SystemToast: a yellow title and a white message (each broken at 200 units) on the system background, at least 160
+ * units of text wide; it goes after its time (five seconds by default) since it was last changed. Toasts of one id are one.
+ */
+export class SystemToast implements Toast {
+  private titleLines: string[] = []; private messageLines: string[] = []; private w = 190;
+  private lastChanged = 0; private changed = false; private forceHidden = false; private visibility: Visibility = 'hide';
+  constructor(private game: Game, readonly token: string, title: string, message: string | null, private displayTime = 5000) { this.set(title, message); }
+  private set(title: string, message: string | null) {
+    const g = this.game.ui.g;
+    this.titleLines = g.wrap(title, 200); this.messageLines = message === null ? [] : g.wrap(message, 200);
+    // recalculateWidth: the widest line, at least 160, and 30 more
+    this.w = Math.max(160, ...[...this.titleLines, ...this.messageLines].map((l) => g.formattedWidth(l))) + 30;
+  }
+  /** SystemToast.addOrUpdate: the toast of the id on screen takes the new text, else a new one comes */
+  static addOrUpdate(game: Game, id: string, title: string, message: string | null) {
+    const t = game.toasts.get(SystemToast, id);
+    if (t) { t.set(title, message); t.changed = true; } else game.toasts.add(new SystemToast(game, id, title, message));
+  }
+  forceHide() { this.forceHidden = true; }
+  wanted() { return this.visibility; }
+  update(m: ToastManager, visibleFor: number) {
+    if (this.changed) { this.lastChanged = visibleFor; this.changed = false; }
+    this.visibility = !this.forceHidden && visibleFor - this.lastChanged < this.displayTime * m.displayTime ? 'show' : 'hide';
+  }
+  width() { return this.w; }
+  height() { return 20 + (this.titleLines.length - 1) * 12 + Math.max(this.messageLines.length, 1) * 12; }
+  render(g: Gfx) {
+    g.sprite('toast/system', 0, 0, this.width(), this.height());
+    const lines = (list: string[], y: number, color: number) => list.forEach((l, i) => g.formatted(l, 18, y + i * 12, color, false));
+    if (!this.messageLines.length) lines(this.titleLines, 12, 0xffff00);
+    else { lines(this.titleLines, 7, 0xffff00); lines(this.messageLines, 7 + this.titleLines.length * 12, 0xffffff); }
+  }
+}
+
 /** TutorialToast.Icons */
 export type TutorialIcon = 'movement_keys' | 'mouse' | 'tree' | 'recipe_book' | 'wooden_planks' | 'social_interactions' | 'right_click';
 /** TutorialToast: an icon, a purple title and a black message, and a progress bar that catches up smoothly */

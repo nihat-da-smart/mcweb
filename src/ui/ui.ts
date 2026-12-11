@@ -209,6 +209,8 @@ export abstract class Screen {
   keepsCrosshair = false;
   /** the pointer may stay locked under this screen (the loading screen: the game takes it over without a new click) */
   holdsPointer = false;
+  /** Screen.getNarrationMessage: the screen's title, said as it opens */
+  narrationTitle(): string { const t = (this as { title?: unknown }).title; return typeof t === 'string' ? t.replace(/\u00a7#[0-9a-fA-F]{6}|\u00a7./g, '') : ''; }
   /** Screen.isInputCaptured: a focused text field takes the keys */
   inputCaptured(): boolean { return this.widgets.some((w) => w instanceof TextField && w.focused && w.active && w.visible); }
   abstract init(): void;
@@ -290,6 +292,10 @@ export class UiManager {
   /** drawn last of all (the toasts) */
   top: ((g: Gfx) => void) | null = null;
   onScreenChange: (s: Screen | null) => void = () => {};
+  /** the narrator: what a screen says as it opens (now) and what the widget under the pointer or the focus says (queued) */
+  narrate: ((text: string, now: boolean) => void) | null = null;
+  /** Screen.handleDelayedNarration: the widget last narrated, the one waiting, and when it will be */
+  private narrated: Widget | null = null; private narrationPending: Widget | null = null; private narrateAt = 0;
   constructor(public canvas: HTMLCanvasElement, public a: UiAssets) { this.g = new Gfx(canvas.getContext('2d')!, a); }
   dpr() { return Math.min(window.devicePixelRatio || 1, 2); }
   /** the pointer in GUI units */
@@ -303,6 +309,31 @@ export class UiManager {
     this.screen = s;
     if (s) { s.ui = this; this.layout(); }
     this.onScreenChange(s);
+    // Screen.triggerImmediateNarration: the new screen's title, and how to get about it
+    this.narrated = null; this.narrationPending = null;
+    if (s && this.narrate) {
+      const t = s.narrationTitle(), parts = t ? [t] : [];
+      if (s.widgets.some((w) => w instanceof Button || w instanceof Slider || w instanceof TextField)) parts.push(this.a.tr('narrator.screen.usage'));
+      if (parts.length) this.narrate(parts.join('. '), true);
+    }
+  }
+  /** the narration of a widget (AbstractButton, AbstractSliderButton and EditBox updateWidgetNarration) */
+  private widgetNarration(w: Widget): string {
+    const tr = this.a.tr.bind(this.a), plain = (t: string) => t.replace(/\u00a7#[0-9a-fA-F]{6}|\u00a7./g, '');
+    if (w instanceof Button) { const t = tr('gui.narrate.button', plain(w.label)); return w.active ? t + '. ' + tr(w.focused ? 'narration.button.usage.focused' : 'narration.button.usage.hovered') : t; }
+    if (w instanceof Slider) return tr('gui.narrate.slider', plain(w.text(w.value))) + '. ' + tr(w.focused ? 'narration.slider.usage.focused' : 'narration.slider.usage.hovered');
+    if (w instanceof TextField) return tr('gui.narrate.editBox', plain(w.hint), w.value);
+    return '';
+  }
+  /** what the pointer rests on (three quarters of a second) or the keyboard moved to (a fifth) is narrated once */
+  private updateNarration(now: number) {
+    const s = this.screen; if (!s || !this.narrate) return;
+    const inside = (w: Widget) => this.mx >= w.x && this.my >= w.y && this.mx < w.x + w.w && this.my < w.y + w.h;
+    const focused = s.widgets.find((w) => w.visible && w.focused && (w instanceof Button || w instanceof Slider || w instanceof TextField)) ?? null;
+    const hovered = [...s.widgets].reverse().find((w) => w.visible && inside(w) && (w instanceof Button || w instanceof Slider || w instanceof TextField)) ?? null;
+    const target = hovered ?? focused;
+    if (target !== this.narrationPending) { this.narrationPending = target; this.narrateAt = now + (target === focused && target !== hovered ? 200 : 750); }
+    if (target && target !== this.narrated && now >= this.narrateAt) { this.narrated = target; const t = this.widgetNarration(target); if (t) this.narrate(t, false); }
   }
   close() { this.open(null); }
   private layout() { const s = this.screen; if (!s) return; s.width = this.g.width; s.height = this.g.height; s.widgets = []; s.init(); }
@@ -323,6 +354,7 @@ export class UiManager {
     if (this.hud && (!sc0 || (sc0.showsHud ?? (!sc0.pauses || sc0.backdrop === 'world')))) this.hud(g, partial);
     g.cursor = '';
     this.screen?.render(g, this.mx, this.my, now);
+    this.updateNarration(now);
     this.overlay?.(g);
     this.drawDeferred(g);
     this.top?.(g);

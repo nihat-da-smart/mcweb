@@ -75,6 +75,19 @@ hear in the bottom right corner, fading over three seconds, with an arrow toward
 show over containers, books and signs, even with the interface hidden. Directional audio pans the sounds of the
 world with the browser's HRTF instead of plain stereo.
 
+Options > Chat Settings holds the chat's visibility (Shown, Commands Only, Hidden: what is hidden stays out of the
+chat, and what may not be sent is said under the input), its text opacity, background opacity, text size, line
+spacing, width and the two heights, the delay between player messages (the waiting ones show as pending lines that a
+click lets through), the narrator, reduced debug info and Save Unsent Chats (a chat closed with Esc keeps its text,
+shown faintly in italics until you type). Options > Accessibility Settings has the narrator (the browser's speech
+voice reads the screens, the buttons under the pointer and the chat; Ctrl+B, Cmd+B on a Mac, steps through its modes
+with a toast), the menu background blur, the distortion, FOV, darkness pulsing and damage tilt strengths, the glint
+speed and strength, the high contrast block outline, hiding the sky flashes of lightning and the splash texts, the
+panorama speed, the monochrome Mojang Studios loading screen, notification time, and the Accessibility Guide link.
+Options > Skin Customization switches the parts of the skin's second layer (hat, jacket, sleeves, pant legs) and the
+main hand: left handed, the held item, the attack and the off hand slot change sides in first person, in third
+person and on the hotbar.
+
 Inside inventory screens the mouse and keys work as in the game: shift click moves stacks, right click splits
 or places one, dragging spreads a stack, double click collects, number keys and F swap with the hotbar and
 the off hand, Q throws, middle click clones in creative. In the creative inventory T jumps to the search.
@@ -432,7 +445,8 @@ Ported from the game code and data, checked with small test worlds and by eye:
 - the chat with its history, scrolling and fading lines, and commands with the game's syntax, feedback and
   error messages
 - third person views with the player model (walk cycle, arm swing, sneaking, swimming, held items)
-- GUI: title, world list, world creation, loading, game menu, options with the controls, mouse settings and
+- GUI: the Mojang Studios loading screen with its progress bar (fading into the title screen), title, world list,
+  world creation, loading, game menu, options with the controls, mouse settings and
   key binds screens, inventory, crafting table, chest, furnace, creative inventory (item tabs, search,
   saved hotbars, survival inventory with the bin), game mode switcher, death screen, hotbar with off hand
   slot, hearts, hunger, air and experience bars, messages above the hotbar, chat, F3
@@ -886,8 +900,8 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 
 - command block and spawner minecarts, the experimental minecart
   movement
-- command suggestions while typing, the menu of a spectator, the other option screens (language,
-  resource packs and so on); the hover text of an advancement's name in the chat
+- command suggestions while typing, the menu of a spectator, the language and resource pack screens, the high
+  contrast resource pack; the hover text of an advancement's name in the chat
 - multiplayer
 
 ## Layout

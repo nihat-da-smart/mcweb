@@ -48,7 +48,7 @@ export class DebugKeys {
       did = true;
     }
     if (k.debugDumpVersion.matches(key)) {
-      const v = g.uiAssets.version, tr = (key2: string, ...a: (string | number)[]) => g.chat(g.uiAssets.tr(key2, ...a));
+      const v = g.uiAssets.version, tr = (key2: string, ...a: (string | number)[]) => g.chat(g.uiAssets.tr(key2, ...a), 'client');
       this.say('debug.version.header');
       if (v) {
         tr('commands.version.id', v.id); tr('commands.version.name', v.name); tr('commands.version.data', v.world_version); tr('commands.version.series', v.series_id);

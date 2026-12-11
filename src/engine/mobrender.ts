@@ -10,7 +10,7 @@ import type { Arrow, Bullet } from '../game/projectiles';
 import type { Cart, Carts } from '../game/carts';
 import type { Boat, Boats } from '../game/boats';
 import { lightWord } from './dynamic';
-import { ModelSet, ModelPart, EntityBatches, CULL, NO_CULL, DECAL, SHADOW, SWIRL, PARTICLE, WATER_MASK, OV_NONE, OV_HURT, OV_WHITE, Sink, GLINT, GLINT_ARMOR, GLINT_STRENGTH, glintMatrix } from './geom';
+import { ModelSet, ModelPart, EntityBatches, CULL, NO_CULL, DECAL, SHADOW, SWIRL, PARTICLE, WATER_MASK, OV_NONE, OV_HURT, OV_WHITE, Sink, GLINT, GLINT_ARMOR, glintSettings, glintMatrix } from './geom';
 import { F, StateInfo } from '../shared/stateinfo';
 import { Pose, diffuse } from './pose';
 import { DYE } from './special';
@@ -669,7 +669,7 @@ export class MobRenderer {
         if (tt) { s.batch = out.get(tt, NO_CULL, OV_NONE); s.light = lightWord(light); s.a = 1; s.flat = false; s.r = s.g = s.b = 1; root.render(P, s); }
         // and the shimmer of enchanted armour (RenderTypes.armorEntityGlint)
         if (this.foil?.(st as ItemStack)) {
-          s.batch = out.get(GLINT_ARMOR, GLINT); s.light = lightWord(light); s.a = 1; s.flat = true; s.r = s.g = s.b = GLINT_STRENGTH; s.uvm = glintMatrix(0.16, performance.now());
+          s.batch = out.get(GLINT_ARMOR, GLINT); s.light = lightWord(light); s.a = 1; s.flat = true; s.r = s.g = s.b = glintSettings.strength; s.uvm = glintMatrix(0.16, performance.now());
           root.render(P, s); s.uvm = null; s.flat = false;
         }
       }
@@ -689,7 +689,7 @@ export class MobRenderer {
         s.r = ((c >> 16) & 255) / 255; s.g = ((c >> 8) & 255) / 255; s.b = (c & 255) / 255;
         wr.render(P, s);
       }
-      if (this.foil?.(wing)) { s.batch = out.get(GLINT_ARMOR, GLINT); s.light = lightWord(light); s.a = 1; s.flat = true; s.r = s.g = s.b = GLINT_STRENGTH; s.uvm = glintMatrix(0.16, performance.now()); wr.render(P, s); s.uvm = null; s.flat = false; }
+      if (this.foil?.(wing)) { s.batch = out.get(GLINT_ARMOR, GLINT); s.light = lightWord(light); s.a = 1; s.flat = true; s.r = s.g = s.b = glintSettings.strength; s.uvm = glintMatrix(0.16, performance.now()); wr.render(P, s); s.uvm = null; s.flat = false; }
       P.pop();
     }
     // WitchItemLayer: a potion she drinks is held at her nose, anything else lies on her crossed arms

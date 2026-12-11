@@ -135,6 +135,23 @@ const LINE_VS = `#version 300 es
 layout(location=0) in vec3 aPos; uniform mat4 uMVP; void main() { gl_Position = uMVP * vec4(aPos, 1.0); gl_Position.z -= 0.0005 * gl_Position.w; }`;
 const LINE_FS = `#version 300 es
 precision highp float; uniform vec4 uColor; out vec4 o; void main() { o = uColor; }`;
+/**
+ * rendertype_lines.vsh: a line of some width in pixels: both ends projected, the quad widened across the line's direction on
+ * the screen (the same side at both ends), the line pulled a 256th towards the eye (VIEW_SHRINK)
+ */
+const THICK_VS = `#version 300 es
+layout(location=0) in vec3 aPos; layout(location=1) in vec3 aOther; layout(location=2) in float aSide;
+uniform mat4 uMVP; uniform vec2 uScreen; uniform float uWidth;
+void main() {
+  const float SHRINK = 1.0 - 1.0 / 256.0;
+  vec4 a = uMVP * vec4(aPos * SHRINK, 1.0), b = uMVP * vec4(aOther * SHRINK, 1.0);
+  vec3 na = a.xyz / a.w, nb = b.xyz / b.w;
+  vec2 dir = normalize((nb.xy - na.xy) * uScreen);
+  vec2 off = vec2(-dir.y, dir.x) * uWidth / uScreen;
+  if (off.x < 0.0) off *= -1.0;
+  gl_Position = vec4((na + vec3(off * aSide, 0.0)) * a.w, a.w);
+  gl_Position.z -= 0.0005 * gl_Position.w;
+}`;
 
 export interface Frame {
   x: number; y: number; z: number; yaw: number; pitch: number; fov: number; partial: number;
@@ -154,6 +171,8 @@ export interface Frame {
   darkness?: number;
   /** LightmapRenderStateExtractor.calculateDarknessScale: how much the darkness effect takes off every light level now */
   darkScale?: number;
+  /** what the darkness effect takes off the brightness (its blend factor times the darkness pulsing option) */
+  darknessDim?: number;
   /** game time in ticks (clouds drift with it) */
   time?: number;
   /** camera relative geometry of this frame in the terrain vertex format (particles, falling blocks) */
@@ -389,6 +408,10 @@ export class Renderer implements MeshSink {
   private celestial: WebGLTexture | null = null;
   private skyVao: WebGLVertexArrayObject; private skyBuf: WebGLBuffer; private skyRanges: Record<string, [number, number]> = {};
   private lineVao: WebGLVertexArrayObject; private lineBuf: WebGLBuffer;
+  /** the block outline's lines of a width (LevelRenderer.submitHitOutline) */
+  private thick: WebGLProgram | null = null; private thu: Record<string, WebGLUniformLocation | null> = {}; private thickVao: WebGLVertexArrayObject | null = null; private thickBuf: WebGLBuffer | null = null;
+  /** Options.highContrastBlockOutline */
+  highContrastOutline = false;
   renderDist = 8; tris = 0; drawn = 0;
   private pano: { prog: WebGLProgram; mvp: WebGLUniformLocation | null; tex: WebGLTexture; vao: WebGLVertexArrayObject } | null = null;
   get hasPanorama() { return this.pano !== null; }
@@ -409,6 +432,36 @@ export class Renderer implements MeshSink {
     const vao = gl.createVertexArray()!, buf = gl.createBuffer()!; gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0); gl.bindVertexArray(null);
     this.pano = { prog, mvp: gl.getUniformLocation(prog, 'uMVP'), tex, vao };
+  }
+  /** lines of a width in pixels: each segment a quad turned to the screen, cut at the near plane */
+  private thickLines(pts: number[], pv: Mat, w: number, h: number, width: number, c: number[]) {
+    const gl = this.gl;
+    if (!this.thick) {
+      this.thick = program(gl, THICK_VS, LINE_FS); this.thu = uniforms(gl, this.thick, ['uMVP', 'uColor', 'uScreen', 'uWidth']);
+      this.thickVao = gl.createVertexArray()!; this.thickBuf = gl.createBuffer()!;
+      gl.bindVertexArray(this.thickVao); gl.bindBuffer(gl.ARRAY_BUFFER, this.thickBuf);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0);
+      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 28, 12);
+      gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 28, 24);
+    }
+    const data: number[] = [], wOf = (x: number, y: number, z: number) => pv[3] * x + pv[7] * y + pv[11] * z + pv[15], EPS = 0.01;
+    for (let i = 0; i + 5 < pts.length; i += 6) {
+      let ax = pts[i], ay = pts[i + 1], az = pts[i + 2], bx = pts[i + 3], by = pts[i + 4], bz = pts[i + 5];
+      const wa = wOf(ax, ay, az), wb = wOf(bx, by, bz);
+      if (wa < EPS && wb < EPS) continue;
+      // (an end behind the eye is moved along the line to just in front of it)
+      if (wa < EPS) { const t = (EPS - wa) / (wb - wa); ax += (bx - ax) * t; ay += (by - ay) * t; az += (bz - az) * t; }
+      else if (wb < EPS) { const t = (EPS - wb) / (wa - wb); bx += (ax - bx) * t; by += (ay - by) * t; bz += (az - bz) * t; }
+      const v = (px: number, py: number, pz: number, ox: number, oy: number, oz: number, side: number) => data.push(px, py, pz, ox, oy, oz, side);
+      v(ax, ay, az, bx, by, bz, 1); v(ax, ay, az, bx, by, bz, -1); v(bx, by, bz, ax, ay, az, 1);
+      v(bx, by, bz, ax, ay, az, 1); v(ax, ay, az, bx, by, bz, -1); v(bx, by, bz, ax, ay, az, -1);
+    }
+    if (!data.length) return;
+    gl.useProgram(this.thick); gl.bindVertexArray(this.thickVao); gl.bindBuffer(gl.ARRAY_BUFFER, this.thickBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.DYNAMIC_DRAW);
+    gl.uniformMatrix4fv(this.thu.uMVP, false, pv); gl.uniform4f(this.thu.uColor, c[0], c[1], c[2], c[3]); gl.uniform2f(this.thu.uScreen, w, h); gl.uniform1f(this.thu.uWidth, width);
+    gl.disable(gl.CULL_FACE); gl.drawArrays(gl.TRIANGLES, 0, data.length / 7); gl.enable(gl.CULL_FACE);
+    gl.bindVertexArray(this.lineVao);
   }
   /** CubeMap.render(10, -spin) */
   renderPanorama(spinDeg: number) {
@@ -626,7 +679,7 @@ export class Renderer implements MeshSink {
 
     // ---- terrain
     // LightmapRenderStateExtractor: the darkness effect takes brightness away and pulses the whole light map darker
-    env.lightmap(this.lightData, pt, Math.max(0, this.gamma - (f.darkness ?? 0)), f.nightVision ?? 0, darken, f.darkScale ?? 0);
+    env.lightmap(this.lightData, pt, Math.max(0, this.gamma - (f.darknessDim ?? f.darkness ?? 0)), f.nightVision ?? 0, darken, f.darkScale ?? 0);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.lightTex);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 16, 16, gl.RGBA, gl.UNSIGNED_BYTE, this.lightData);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.atlas.tex);
@@ -668,6 +721,7 @@ export class Renderer implements MeshSink {
         gl.uniform4f(this.lu.uColor, c[0], c[1], c[2], c[3]);
         for (let o = 0; o < pts.length; o += 4096 * 3) { const part = pts.slice(o, o + 4096 * 3); gl.bufferSubData(gl.ARRAY_BUFFER, 0, new Float32Array(part)); gl.drawArrays(gl.LINES, 0, part.length / 3); }
       };
+      for (const l of f.lines ?? []) if (l.pts.length) draw(l.pts, l.rgba);
       if (f.outline) {
         const pts: number[] = [];
         for (const b of f.outline) {
@@ -675,9 +729,12 @@ export class Renderer implements MeshSink {
           const e = [[x0, y0, z0, x1, y0, z0], [x0, y0, z1, x1, y0, z1], [x0, y1, z0, x1, y1, z0], [x0, y1, z1, x1, y1, z1], [x0, y0, z0, x0, y1, z0], [x1, y0, z0, x1, y1, z0], [x0, y0, z1, x0, y1, z1], [x1, y0, z1, x1, y1, z1], [x0, y0, z0, x0, y0, z1], [x1, y0, z0, x1, y0, z1], [x0, y1, z0, x0, y1, z1], [x1, y1, z0, x1, y1, z1]];
           for (const l of e) pts.push(...l);
         }
-        draw(pts, [0, 0, 0, 0.4]);
+        // LevelRenderer.submitBlockOutline: black at two fifths, as wide as the window allows (2.5 pixels at 1920 and below);
+        // in high contrast a wide black outline first, then a bright one over it
+        const width = Math.max(2.5, (w / 1920) * 2.5);
+        if (this.highContrastOutline) { this.thickLines(pts, pv, w, h, 7, [0, 0, 0, 1]); this.thickLines(pts, pv, w, h, width, [0x57 / 255, 1, 0xe1 / 255, 1]); }
+        else this.thickLines(pts, pv, w, h, width, [0, 0, 0, 0.4]);
       }
-      for (const l of f.lines ?? []) if (l.pts.length) draw(l.pts, l.rgba);
       gl.useProgram(this.terrain);
     }
     // ---- translucent, back to front

@@ -45,7 +45,7 @@ fs.writeFileSync(path.join(out, 'ui.png'), PNG.sync.write(atlas));
 
 // ---- large textures copied as they are
 const copies = {
-  'logo.png': 'textures/gui/title/minecraft.png', 'edition.png': 'textures/gui/title/edition.png',
+  'logo.png': 'textures/gui/title/minecraft.png', 'edition.png': 'textures/gui/title/edition.png', 'mojangstudios.png': 'textures/gui/title/mojangstudios.png',
   'menu_background.png': 'textures/gui/menu_background.png', 'inworld_menu_background.png': 'textures/gui/inworld_menu_background.png',
   'tab_header_background.png': 'textures/gui/tab_header_background.png', 'recipe_book.png': 'textures/gui/recipe_book.png',
   'advancements_window.png': 'textures/gui/advancements/window.png',
@@ -58,7 +58,7 @@ const copies = {
   'smoker.png': 'textures/gui/container/smoker.png', 'generic_54.png': 'textures/gui/container/generic_54.png', 'dispenser.png': 'textures/gui/container/dispenser.png',
   'hopper.png': 'textures/gui/container/hopper.png', 'horse.png': 'textures/gui/container/horse.png', 'nautilus.png': 'textures/gui/container/nautilus.png', 'enchanting_table.png': 'textures/gui/container/enchanting_table.png', 'anvil.png': 'textures/gui/container/anvil.png', 'grindstone.png': 'textures/gui/container/grindstone.png', 'smithing.png': 'textures/gui/container/smithing.png', 'shulker_box.png': 'textures/gui/container/shulker_box.png', 'villager.png': 'textures/gui/container/villager.png', 'stonecutter.png': 'textures/gui/container/stonecutter.png', 'loom.png': 'textures/gui/container/loom.png', 'cartography_table.png': 'textures/gui/container/cartography_table.png', 'brewing_stand.png': 'textures/gui/container/brewing_stand.png', 'beacon.png': 'textures/gui/container/beacon.png', 'crafter.png': 'textures/gui/container/crafter.png',
   'gamemode_switcher.png': 'textures/gui/container/gamemode_switcher.png', 'book.png': 'textures/gui/book.png', 'credits_vignette.png': 'textures/misc/credits_vignette.png',
-  'vignette.png': 'textures/misc/vignette.png', 'pumpkinblur.png': 'textures/misc/pumpkinblur.png', 'spyglass_scope.png': 'textures/misc/spyglass_scope.png', 'powder_snow_outline.png': 'textures/misc/powder_snow_outline.png',
+  'vignette.png': 'textures/misc/vignette.png', 'nausea.png': 'textures/misc/nausea.png', 'pumpkinblur.png': 'textures/misc/pumpkinblur.png', 'spyglass_scope.png': 'textures/misc/spyglass_scope.png', 'powder_snow_outline.png': 'textures/misc/powder_snow_outline.png',
 };
 const files = [];
 for (const [dst, src] of Object.entries(copies)) { const p = path.join(mc, src); if (fs.existsSync(p)) { fs.copyFileSync(p, path.join(out, dst)); files.push(dst); } }

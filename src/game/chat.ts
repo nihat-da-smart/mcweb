@@ -4,12 +4,22 @@ import type { Gfx } from '../ui/gfx';
 import { FORMAT_COLORS } from '../ui/gfx';
 import { Commands } from './commands';
 
-interface Line { text: string; time: number; /** the grey bar of a system message */ tag: boolean; }
-const MAX = 100, WIDTH = 320;
+/** GuiMessageSource: what the client says itself, what the server says, what players say */
+export type ChatSource = 'client' | 'server' | 'player';
+interface Message { text: string; time: number; /** the grey bar of a system message */ tag: boolean; source: ChatSource }
+interface Line { text: string; time: number; tag: boolean; }
+const MAX = 100;
+/** ChatComponent.getWidth and getHeight: the chat's size from the shares the options keep */
+export const chatWidth = (pct: number) => Math.floor(pct * 280 + 40);
+export const chatHeight = (pct: number) => Math.floor(pct * 160 + 20);
+/** ChatAbilities: what the chat visibility option leaves the player (ChatRestriction.CHAT_DISABLED_BY_OPTIONS and CHAT_AND_COMMANDS_DISABLED_BY_OPTIONS) */
+export interface ChatAbilities { restricted: boolean; sendMessages: boolean; sendCommands: boolean; receivePlayer: boolean; receiveSystem: boolean; restriction: string | null }
 
 export class Chat {
-  /** wrapped lines, the newest first */
-  private lines: Line[] = []; private messages: { text: string; time: number; tag: boolean }[] = [];
+  /** wrapped lines, the newest first (trimmedMessages), and every message kept (allMessages) */
+  private lines: Line[] = []; private messages: Message[] = [];
+  /** ChatListener: player messages held back by the chat delay, and when the last one was shown */
+  private queue: Message[] = []; private previousMessageTime = 0;
   /** what the player sent, the oldest first (ChatComponent.recentChat) */
   recent: string[] = [];
   private scroll = 0; private newSinceScroll = false;
@@ -23,21 +33,62 @@ export class Chat {
     // CommandHistory: the last commands survive a restart
     try { const h = JSON.parse(localStorage.getItem('mcweb.commandHistory') ?? '[]'); if (Array.isArray(h)) this.recent = h.filter((s) => typeof s === 'string').slice(-50); } catch { /* none */ }
   }
-  tick() { this.ticks++; }
-  /** a message arrives; system messages carry the grey tag */
-  add(text: string, tag = true) {
+  private get o() { return this.game.options; }
+  /** Minecraft.computeChatAbilities: the chat visibility option takes away player chat (commands only) or everything (hidden) */
+  abilities(): ChatAbilities {
+    const v = this.o.chatVisibility;
+    return { restricted: v !== 'full', sendMessages: v === 'full', sendCommands: v !== 'hidden', receivePlayer: v === 'full', receiveSystem: v !== 'hidden', restriction: v === 'hidden' ? 'chat_restriction.chat_and_commands_disabled_by_options' : v === 'system' ? 'chat_restriction.chat_disabled_by_options' : null };
+  }
+  /** ChatAbilities.visibleMessagesFilter: what the client says itself always shows */
+  private visible(m: Message): boolean { const a = this.abilities(); return m.source === 'client' || (m.source === 'player' ? a.receivePlayer : a.receiveSystem); }
+  /** ChatListener.tick: a held back message shows once the delay has passed since the last one (the delay stops while paused) */
+  tick() {
+    this.ticks++;
+    const delay = Math.trunc(this.o.chatDelay * 1000);
+    if (this.game.paused) { if (delay > 0) this.previousMessageTime += 50; return; }
+    if (!this.queue.length) return;
+    if (delay === 0) { this.flushQueue(); return; }
+    // (one message a tick: those that no longer show are passed over)
+    if (performance.now() >= this.previousMessageTime + delay) { let m; do m = this.queue.shift(); while (m && !this.accept(m)); }
+  }
+  /** ChatListener.flushQueue */
+  flushQueue() { const q = this.queue; this.queue = []; for (const m of q) this.accept(m); this.previousMessageTime = 0; }
+  /** ChatListener.acceptNextDelayedMessage */
+  acceptNext() { const m = this.queue.shift(); if (m) this.accept(m); }
+  get queueSize() { return this.queue.length; }
+  /**
+   * A message arrives: system messages (from the server, or the client's own) carry the grey tag; player messages wait out
+   * the chat delay (ChatListener.handleMessage). What the chat visibility hides is dropped.
+   */
+  add(text: string, tag = true, source: ChatSource = tag ? 'server' : 'player') {
     for (const part of text.split('\n')) {
-      const msg = { text: part, time: this.ticks, tag };
-      this.messages.unshift(msg); if (this.messages.length > MAX) this.messages.length = MAX;
-      this.push(msg);
+      const msg: Message = { text: part, time: this.ticks, tag, source };
+      if (source === 'player' && this.o.chatDelay > 0) this.queue.push(msg); else this.accept(msg);
     }
   }
-  private push(msg: { text: string; time: number; tag: boolean }) {
-    for (const line of this.wrap(msg.text, WIDTH)) {
+  private accept(m: Message): boolean {
+    m.time = this.ticks;
+    if (!this.visible(m)) return false;
+    // GameNarrator: player chat when narrating chat, system messages when narrating anything
+    if (m.source === 'player') this.game.narrator.sayChat(m.text); else this.game.narrator.saySystemChat(m.text);
+    this.push(m);
+    this.messages.unshift(m); if (this.messages.length > MAX) this.messages.length = MAX;
+    if (m.source === 'player') this.previousMessageTime = performance.now();
+    return true;
+  }
+  /** the width lines are broken at: the chat's width at its scale */
+  private get wrapWidth() { return Math.floor(chatWidth(this.o.chatWidth) / this.o.chatScale); }
+  private push(msg: Message) {
+    for (const line of this.wrap(msg.text, this.wrapWidth)) {
       if (this.focused && this.scroll > 0) { this.newSinceScroll = true; this.scrollBy(1); }
       this.lines.unshift({ text: line, time: msg.time, tag: msg.tag });
     }
     if (this.lines.length > MAX) this.lines.length = MAX;
+  }
+  /** ChatComponent.rescaleChat: the lines broken again (the size changed) and filtered again (the visibility changed) */
+  rescale() {
+    this.resetScroll(); this.lines = [];
+    for (let i = this.messages.length - 1; i >= 0; i--) { const m = this.messages[i]; if (this.visible(m)) this.push(m); }
   }
   /**
    * ComponentRenderUtils.wrapComponents: breaks at spaces (inside a word when it has to), the formatting carries over and
@@ -73,13 +124,14 @@ export class Chat {
     return out;
   }
   /** F3 + D, and a new world */
-  clear(history: boolean) { this.lines = []; this.messages = []; this.scroll = 0; this.newSinceScroll = false; if (history) this.recent = []; }
+  clear(history: boolean) { this.flushQueue(); this.lines = []; this.messages = []; this.scroll = 0; this.newSinceScroll = false; if (history) this.recent = []; }
   addRecent(msg: string) {
     if (msg !== this.recent[this.recent.length - 1]) { if (this.recent.length >= MAX) this.recent.shift(); this.recent.push(msg); }
     if (msg.startsWith('/')) { try { localStorage.setItem('mcweb.commandHistory', JSON.stringify(this.recent.filter((s) => s.startsWith('/')).slice(-50))); } catch { /* storage blocked */ } }
   }
-  /** ChatComponent.getLinesPerPage: 180 units of height while typing, 90 otherwise, nine a line */
-  linesPerPage(): number { return this.focused ? 20 : 10; }
+  /** ChatComponent.getLinesPerPage: the focused or unfocused height over the height of a line */
+  linesPerPage(): number { return Math.trunc(chatHeight(this.focused ? this.o.chatHeightFocused : this.o.chatHeightUnfocused) / this.lineHeight()); }
+  private lineHeight(): number { return Math.trunc(9 * (this.o.chatLineSpacing + 1)); }
   resetScroll() { this.scroll = 0; this.newSinceScroll = false; }
   scrollBy(dir: number) {
     this.scroll += dir;
@@ -93,33 +145,69 @@ export class Chat {
     if (!msg) return;
     this.addRecent(msg);
     if (msg.startsWith('/')) this.commands.run(msg.slice(1));
-    else this.add(this.game.uiAssets.tr('chat.type.text', 'Player', msg), false);
+    else this.add(this.game.uiAssets.tr('chat.type.text', 'Player', msg), false, 'player');
   }
-  /** ChatComponent.extractRenderState: the lines above the hotbar, fading after ten seconds unless the chat is open */
-  render(g: Gfx) {
-    const total = this.lines.length; if (!total) return;
-    const bottom = Math.floor(g.height - 40), per = this.linesPerPage(), n = Math.min(total - this.scroll, per);
-    let count = 0;
+  /** ChatComponent.draft: an unsent line kept for the next time the chat opens (Save Unsent Chats) */
+  draft: string | null = null;
+  /** where the restricted prompt is (the line to click above the messages of the open chat), when it is drawn */
+  restrictedAt: { x0: number; y0: number; x1: number; y1: number } | null = null;
+  /** where the pending lines are (a click there shows the next held back message) */
+  queueAt: { x0: number; y0: number; x1: number; y1: number } | null = null;
+  /**
+   * ChatComponent.extractRenderState: the lines above the hotbar at the chat's size and scale, fading after ten seconds
+   * unless the chat is open; while it is open the scroll bar, the pending lines of the chat delay and, when the chat is
+   * restricted, the line that leads to the restrictions
+   */
+  render(g: Gfx, restrictedPrompt = false) {
+    this.restrictedAt = null; this.queueAt = null;
+    const total = this.lines.length, queued = this.queue.length;
+    if (!total && !restrictedPrompt && !queued) return;
+    const o = this.o, scale = o.chatScale;
+    if (scale <= 0) return;
+    const maxWidth = Math.ceil(chatWidth(o.chatWidth) / scale), chatBottom = Math.floor((g.height - 40) / scale);
+    const textOpacity = Math.fround(o.chatOpacity) * 0.9 + 0.1, bgOpacity = o.textBackgroundOpacity, spacing = o.chatLineSpacing;
+    const entryHeight = Math.trunc(9 * (spacing + 1)), toText = Math.round(8 * (spacing + 1) - 4 * spacing);
+    const black = (a: number) => (Math.max(0, Math.min(255, Math.floor(a * 255))) << 24) >>> 0;
+    const c = g.ctx; c.save(); c.scale(scale, scale); c.translate(4, 0);
+    const per = this.linesPerPage(), n = Math.min(total - this.scroll, per), shown: [Line, number, number][] = [];
     for (let i = n - 1; i >= 0; i--) {
       const line = this.lines[i + this.scroll];
       let alpha = 1;
       if (!this.focused) { let t = (1 - (this.ticks - line.time) / 200) * 10; t = Math.min(Math.max(t, 0), 1); alpha = t * t; }
-      if (alpha <= 1.0e-5) continue;
-      count++;
-      const entryBottom = bottom - i * 9, top = entryBottom - 9;
-      g.fill(0, top, WIDTH + 12, 9, (Math.round(alpha * 0.5 * 255) << 24) >>> 0);
-      if (line.tag) g.fill(0, top, 2, 9, ((Math.round(alpha * 255) << 24) | 0xd0d0d0) >>> 0);
-      // GuiGraphics.drawString leaves out text that is nearly invisible
-      if (alpha * 255 > 3) g.formatted(line.text, 4, entryBottom - 8, 0xffffff, true, alpha);
+      if (alpha > 1.0e-5) shown.push([line, i, alpha]);
     }
-    if (this.focused) {
+    for (const [, i, alpha] of shown) { const bottom = chatBottom - i * entryHeight; g.fill(-4, bottom - entryHeight, maxWidth + 12, entryHeight, black(alpha * bgOpacity)); }
+    const above = chatBottom - (shown.length + 1) * entryHeight;
+    if (queued > 0) g.fill(-2, chatBottom, maxWidth + 6, 9, black(bgOpacity));
+    if (restrictedPrompt) g.fill(-2, above, maxWidth + 10, entryHeight, black(bgOpacity));
+    for (const [line, i, alpha] of shown) {
+      const bottom = chatBottom - i * entryHeight, top = bottom - entryHeight, a = alpha * textOpacity;
+      // GuiGraphics.drawString leaves out text that is nearly invisible
+      if (a * 255 > 3) g.formatted(line.text, 0, bottom - toText, 0xffffff, true, a);
+      if (line.tag) g.fill(-4, top, 2, entryHeight, ((Math.round(a * 255) << 24) | 0xd0d0d0) >>> 0);
+    }
+    const tr = this.game.uiAssets.tr.bind(this.game.uiAssets);
+    if (queued > 0) {
+      const t = tr('chat.queue', queued);
+      g.formatted(t, 0, chatBottom + 9 - 8, 0xffffff, true, 0.5 * textOpacity);
+      this.queueAt = { x0: 4 * scale, y0: chatBottom * scale, x1: (4 + g.formattedWidth(t)) * scale, y1: (chatBottom + 9) * scale };
+    }
+    if (restrictedPrompt) {
+      // (ComponentRenderUtils.clipText: what is too wide ends in an ellipsis)
+      let t = tr('chat_screen.restricted');
+      if (g.a.textWidth(t) > maxWidth) { while (t.length > 0 && g.a.textWidth(t) > maxWidth - g.a.textWidth('...')) t = t.slice(0, -1); t += '...'; }
+      g.formatted('\u00a7c\u00a7n' + t, 0, above + entryHeight - toText - 1, 0xffffff, true, textOpacity);
+      this.restrictedAt = { x0: 4 * scale, y0: above * scale, x1: (4 + g.a.textWidth(t)) * scale, y1: (above + entryHeight) * scale };
+    }
+    if (total > 0 && this.focused) {
       // the scroll bar beside the lines
-      const chatHeight = count * 9, virtual = total * 9;
-      if (virtual !== chatHeight && chatHeight > 0) {
-        const y = Math.trunc((this.scroll * chatHeight) / total) - bottom, h = Math.trunc((chatHeight * chatHeight) / virtual), x = WIDTH + 4 + 4;
-        g.fill(x, -y - h, 2, h, (((y > -bottom ? 170 : 96) << 24) | (this.newSinceScroll ? 0xcc3333 : 0x3333aa)) >>> 0);
-        g.fill(x + 1, -y - h, 1, h, (((y > -bottom ? 170 : 96) << 24) | 0xcccccc) >>> 0);
+      const chatH = shown.length * entryHeight, virtual = total * entryHeight;
+      const y = Math.trunc((this.scroll * chatH) / total) - chatBottom, h = Math.trunc((chatH * chatH) / virtual), x = maxWidth + 4;
+      if (virtual !== chatH) {
+        g.fill(x, -y - h, 2, h, (((y > 0 ? 170 : 96) << 24) | (this.newSinceScroll ? 0xcc3333 : 0x3333aa)) >>> 0);
+        g.fill(x + 1, -y - h, 1, h, (((y > 0 ? 170 : 96) << 24) | 0xcccccc) >>> 0);
       }
     }
+    c.restore();
   }
 }

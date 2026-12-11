@@ -25,6 +25,22 @@ export class Options {
   notificationDisplayTime = 1;
   /** the opacity of the black behind text, and whether it is behind the chat only (else the captions and the rest take it too) */
   textBackgroundOpacity = 0.5; backgroundForChatOnly = true;
+  // chat settings (ChatOptionsScreen): ChatVisiblity full, system (commands only) or hidden; the chat's text opacity, size,
+  // line spacing, delay of player messages (seconds), width and heights (shares of their ranges)
+  chatVisibility = 'full'; chatColors = true; chatLinks = true; chatLinksPrompt = true;
+  chatOpacity = 1; chatScale = 1; chatLineSpacing = 0; chatDelay = 0; chatWidth = 1; chatHeightFocused = 1; chatHeightUnfocused = 70 / 160;
+  /** NarratorStatus: off, all, chat or system */
+  narrator = 'off'; autoSuggestions = true; hideMatchedNames = true; reducedDebugInfo = false; onlyShowSecureChat = false; saveChatDrafts = false;
+  // accessibility settings (AccessibilityOptionsScreen)
+  highContrast = false; highContrastBlockOutline = false; menuBackgroundBlurriness = 5; panoramaSpeed = 1; hideSplashTexts = false; hideLightningFlash = false; darkMojangStudiosBackground = false;
+  /** the strength of the swirl of portals and nausea, of the changes of the field of view, of the pulse of darkness and of the tilt when hurt */
+  screenEffectScale = 1; fovEffectScale = 1; darknessEffectScale = 1; damageTiltStrength = 1;
+  /** the shimmer of enchanted items: how fast it moves and how strong it is */
+  glintSpeed = 0.5; glintStrength = 0.75;
+  narratorHotkey = true; rotateWithMinecart = false;
+  // skin customisation (SkinCustomizationScreen): PlayerModelPart, and the arm that holds the main hand's item
+  modelParts: Record<string, boolean> = { cape: true, jacket: true, left_sleeve: true, right_sleeve: true, left_pants_leg: true, right_pants_leg: true, hat: true };
+  mainHand = 'right';
   // mouse settings
   sensitivity = 0.5; mouseWheelSensitivity = 1; discreteMouseScroll = false; invertMouseX = false; invertMouseY = false;
   // controls

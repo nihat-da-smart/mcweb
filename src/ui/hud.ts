@@ -304,6 +304,15 @@ export class Hud {
       let al = Math.fround(pe); if (al < 1) { al = Math.fround(al * al); al = Math.fround(al * al); al = Math.fround(al * 0.8 + 0.2); }
       const img = game.renderer.atlas.spriteImage('block/nether_portal');
       if (img) { const c = g.ctx; c.save(); c.globalAlpha = al; c.imageSmoothingEnabled = false; g.image(img, 0, 0, w, h, 0, 0, img.width, img.height); c.restore(); }
+    } else if (sv.effects.has('nausea') && game.options.screenEffectScale < 1) {
+      // extractConfusionOverlay: with the distortion turned down, nausea shows as a green glow, larger the weaker it is
+      const strength = 1 - game.options.screenEffectScale, im = g.a.files['nausea'];
+      if (im) {
+        const c = g.ctx, size = 2 + (1 - 2) * strength, col = (Math.round(0.2 * strength * 255) << 16) | (Math.round(0.4 * strength * 255) << 8) | Math.round(0.2 * strength * 255);
+        c.save(); c.translate(w / 2, h / 2); c.scale(size, size); c.translate(-w / 2, -h / 2); c.globalCompositeOperation = 'lighter';
+        g.tinted(im, 0, 0, w, h, 0, 0, im.width, im.height, col);
+        c.restore();
+      }
     }
     game.icons.setScale(g.scale); this.crosshair(g);
     if (!hidden) {
@@ -313,8 +322,9 @@ export class Hud {
         const off = game.hotbar[40];
         g.sprite('hud/hotbar', cx - 91, h - 22, 182, 22);
         g.sprite('hud/hotbar_selection', cx - 91 - 1 + game.slot * 20, h - 22 - 1, 24, 23);
-        // the off hand of a right-handed player is the left one: its slot sits left of the hotbar
-        if (off) g.sprite('hud/hotbar_offhand_left', cx - 91 - 29, h - 23, 29, 24);
+        // the off hand's slot sits on the side of its arm: left of the hotbar for a right-handed player, right for a left-handed one
+        const offLeft = game.options.mainHand !== 'left';
+        if (off) { if (offLeft) g.sprite('hud/hotbar_offhand_left', cx - 91 - 29, h - 23, 29, 24); else g.sprite('hud/hotbar_offhand_right', cx + 91, h - 23, 29, 24); }
         // an item in use shows it (a bow bends as it is drawn)
         // (CrossbowPull: a crossbow's ticks of use over its charge time, against the thresholds of a 25 tick charge)
         const using = sv.usingItem ? sv.useHand : -1, look = (st: ItemStack) => (chargeLook(st) !== -1 ? -1 : game.hand.usingVariant(st.id, st.id === 'crossbow' ? (sv.ticksUsing * 25) / Math.max(sv.chargeDuration(st), 1e-9) : sv.ticksUsing));
@@ -322,12 +332,13 @@ export class Hud {
           const st = game.hotbar[i]; if (!st) continue;
           this.stack(g, st, cx - 90 + i * 20 + 2, h - 16 - 3, inv.popTime[i] > 0 ? inv.popTime[i] - _partial : 0, using === 0 && i === game.slot ? look(st) : -1);
         }
-        if (off) this.stack(g, off, cx - 91 - 26, h - 16 - 3, inv.popTime[40] > 0 ? inv.popTime[40] - _partial : 0, using === 1 ? look(off) : -1);
+        if (off) this.stack(g, off, offLeft ? cx - 91 - 26 : cx + 91 + 10, h - 16 - 3, inv.popTime[40] > 0 ? inv.popTime[40] - _partial : 0, using === 1 ? look(off) : -1);
         // the attack indicator next to the hotbar: a sword that fills from the bottom
         if (game.options.attackIndicator === 2) {
           const scale = sv.attackStrengthScale(0);
           if (scale < 1) {
-            const x = cx + 91 + 6, y = h - 20, prog = Math.trunc(scale * 19), sp = g.a.sprites['hud/hotbar_attack_indicator_progress'];
+            // (on the side away from the off hand's slot)
+            const x = offLeft ? cx + 91 + 6 : cx - 91 - 22, y = h - 20, prog = Math.trunc(scale * 19), sp = g.a.sprites['hud/hotbar_attack_indicator_progress'];
             g.sprite('hud/hotbar_attack_indicator_background', x, y, 18, 18);
             if (sp && prog > 0) g.image(g.a.atlas, x, y + 18 - prog, 18, prog, sp.x, sp.y + ((18 - prog) * sp.h) / 18, sp.w, (prog * sp.h) / 18);
           }
@@ -398,6 +409,13 @@ export class Hud {
       `Seed: ${game.save_?.seed ?? ''}`,
     ];
     const right: string[] = [`Display: ${g.ctx.canvas.width}x${g.ctx.canvas.height}`, `Workers: ${w.nWorkers}`, ''];
+    // DebugScreenEntry.isAllowed: with reduced debug info only the version, the performance and the section-relative
+    // position stay (nothing of where the player is or looks)
+    if (game.options.reducedDebugInfo) {
+      this.lines(g, [...left.slice(0, 4), `Section-relative: ${String(bx & 15).padStart(2, '0')} ${String(by & 15).padStart(2, '0')} ${String(bz & 15).padStart(2, '0')}`], false);
+      this.lines(g, right, true);
+      return;
+    }
     if (game.hit) {
       const h = game.hit, name = game.blocks.name(h.state);
       right.push(`Targeted Block: ${h.x}, ${h.y}, ${h.z}`, 'minecraft:' + name);

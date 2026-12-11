@@ -10,7 +10,7 @@ import { DIRS } from '../shared/stateinfo';
 import type { ItemData } from '../shared/itemdata';
 import type { Mat } from './gl';
 import { Pose, L0, L1 } from './pose';
-import { EntityBatches, GLINT, GLINT_ITEM, GLINT_STRENGTH, glintMatrix, NO_CULL } from './geom';
+import { EntityBatches, GLINT, GLINT_ITEM, glintSettings, glintMatrix, NO_CULL } from './geom';
 import { drawMapSurface, poseQuad } from './maprender';
 import type { MapLook } from '../game/maps';
 import type { WorldText } from './worldtext';
@@ -47,9 +47,9 @@ function cube(texU: number, texV: number, x: number, y: number, z: number, w: nu
   ];
 }
 // PlayerModel (wide arms): right_arm texOffs(40, 16) box(-3, -2, -2, 4, 12, 4) at offset(-5, 2, 0), right_sleeve texOffs(40, 32) grown by 0.25
-const ARM = [...cube(40, 16, -3, -2, -2, 4, 12, 4, 0, 64, 64), ...cube(40, 32, -3, -2, -2, 4, 12, 4, 0.25, 64, 64)];
+const ARM = cube(40, 16, -3, -2, -2, 4, 12, 4, 0, 64, 64), SLEEVE = cube(40, 32, -3, -2, -2, 4, 12, 4, 0.25, 64, 64);
 // left_arm texOffs(32, 48) box(-1, -2, -2, 4, 12, 4) at offset(5, 2, 0), left_sleeve texOffs(48, 48) grown by 0.25
-const ARM_LEFT = [...cube(32, 48, -1, -2, -2, 4, 12, 4, 0, 64, 64), ...cube(48, 48, -1, -2, -2, 4, 12, 4, 0.25, 64, 64)];
+const ARM_LEFT = cube(32, 48, -1, -2, -2, 4, 12, 4, 0, 64, 64), SLEEVE_LEFT = cube(48, 48, -1, -2, -2, 4, 12, 4, 0.25, 64, 64);
 /** FirstPersonHandsAndItemsRenderer.calculateMapTilt: how far a map held in both hands tips up as the player looks down */
 const mapTilt = (xRot: number) => { const t = clamp(1 - xRot / 45 + 0.1, 0, 1); return -Math.cos(t * Math.PI) * 0.5 + 0.5; };
 
@@ -58,6 +58,12 @@ export class Hand {
   items = new DynBatch(); skin = new DynBatch(); /** held special models (entity textures) */ entity = new EntityBatches();
   /** the player is in a riptide spin (AvatarRenderState.isAutoSpinAttack) */
   spinning = false;
+  /** whether the right and the left sleeve show (PlayerModelPart, set by the game) */
+  sleeves: [boolean, boolean] = [true, true];
+  /** Player.getMainArm: the main hand is the right arm (the main hand option, set by the game) */
+  mainRight = true;
+  /** the arm of a hand (0 main, 1 off): 0 the right arm, 1 the left */
+  private side(hand: number): number { return (hand === 0) === this.mainRight ? 0 : 1; }
   /** the block entity model of an item with a special renderer, if there is one */
   special: ((id: string, st?: TintStack | null) => { tex: string; mode: number; quads: GQuad[] }[] | null) | null = null;
   // FirstPersonHandsAndItems: the visible item of the main hand and of the off hand, and how far each is raised
@@ -262,7 +268,7 @@ export class Hand {
     const m = this.pose.m;
     // the shimmer: no shading, just its strength (the glint shader's GlintAlpha)
     if (uvm) {
-      const c = Math.round(GLINT_STRENGTH * 255), color = ((255 << 24) | (c << 16) | (c << 8) | c) >>> 0;
+      const c = Math.round(glintSettings.strength * 255), color = ((255 << 24) | (c << 16) | (c << 8) | c) >>> 0;
       for (const q of quads) for (const k of [0, 1, 2, 0, 2, 3]) {
         const x = q.p[k * 3], y = q.p[k * 3 + 1], z = q.p[k * 3 + 2], u = q.uv[k * 2], v = q.uv[k * 2 + 1];
         out.vert(m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14], uvm[0] * u + uvm[1] * v + uvm[2], uvm[3] * u + uvm[4] * v + uvm[5], color, light);
@@ -482,7 +488,7 @@ export class Hand {
       P.pop();
     }
   }
-  /** renderPlayerArm: the bare arm of a hand, swinging with the attack */
+  /** renderPlayerArm: the bare arm (0 right, 1 left), swinging with the attack */
   private playerArm(hand: number, attack: number, inv: number, view: Mat, lw: number) {
     const P = this.pose, m = hand === 0 ? 1 : -1, sq = Math.sqrt(attack);
     P.translate(m * (-0.3 * Math.sin(sq * Math.PI) + 0.64000005), 0.4 * Math.sin(sq * Math.PI * 2) + -0.6 + inv * -0.6, -0.4 * Math.sin(attack * Math.PI) + -0.71999997);
@@ -497,12 +503,13 @@ export class Hand {
   /** AvatarRenderer.renderRightHand and renderLeftHand: the arm part at its default pose (zRot 0.1, the left one -0.1) */
   private handModel(hand: number, view: Mat, lw: number) {
     const P = this.pose;
-    if (hand === 0) { P.translate(-5 / 16, 2 / 16, 0); P.rotate(2, 0.1 / DEG); this.emit(this.skin, ARM, view, lw); }
-    else { P.translate(5 / 16, 2 / 16, 0); P.rotate(2, -0.1 / DEG); this.emit(this.skin, ARM_LEFT, view, lw); }
+    // (the sleeve as the skin customisation has it)
+    if (hand === 0) { P.translate(-5 / 16, 2 / 16, 0); P.rotate(2, 0.1 / DEG); this.emit(this.skin, this.sleeves[0] ? [...ARM, ...SLEEVE] : ARM, view, lw); }
+    else { P.translate(5 / 16, 2 / 16, 0); P.rotate(2, -0.1 / DEG); this.emit(this.skin, this.sleeves[1] ? [...ARM_LEFT, ...SLEEVE_LEFT] : ARM_LEFT, view, lw); }
   }
   /** renderTwoHandedMap and renderOneHandedMap */
   private mapInHand(hand: number, st: Stack, attack: number, inv: number, view: Mat, lw: number) {
-    const P = this.pose, m = hand === 0 ? 1 : -1, sq = Math.sqrt(attack);
+    const P = this.pose, side = this.side(hand), m = side === 0 ? 1 : -1, sq = Math.sqrt(attack);
     if (hand === 0 && !this.shownOff) {
       // in front of the player between both hands, tipped up as they look down
       P.translate(0, (0.2 * Math.sin(attack * Math.PI)) / 2, -0.4 * Math.sin(sq * Math.PI));
@@ -520,7 +527,7 @@ export class Hand {
     }
     // in one hand, to its side, with the bare arm under it
     P.translate(m * 0.125, -0.125, 0);
-    P.push(); P.rotate(2, m * 10); this.playerArm(hand, attack, inv, view, lw); P.pop();
+    P.push(); P.rotate(2, m * 10); this.playerArm(side, attack, inv, view, lw); P.pop();
     P.push();
     P.translate(m * 0.51, -0.08 + inv * -1.2, -0.75);
     const xs = Math.sin(sq * Math.PI);
@@ -536,12 +543,15 @@ export class Hand {
     poseQuad(P, this.entity, look ? '_map/map_background_checkerboard' : '_map/map_background', NO_CULL, lw, [[-7, 135, 0, 0, 1], [135, 135, 0, 1, 1], [135, -7, 0, 1, 0], [-7, -7, 0, 0, 0]]);
     if (look) drawMapSurface(P, this.entity, look, false, lw, -0.02, this.mapText);
   }
-  /** submitArmWithItem: hand 0 is the right arm, hand 1 the left one (everything sideways is mirrored for it) */
+  /**
+   * submitArmWithItem: hand 0 is the main hand, 1 the off hand; the arm of each follows the main hand option (and
+   * everything sideways is mirrored for the left arm)
+   */
   private arm(hand: number, st: Stack | null, attack: number, swinging: boolean, inv: number, use: UseState | null, partial: number, view: Mat, lw: number) {
-    const P = this.pose, m = hand === 0 ? 1 : -1, sq = Math.sqrt(attack);
+    const P = this.pose, side = this.side(hand), m = side === 0 ? 1 : -1, sq = Math.sqrt(attack);
     if (!st) {
       if (hand !== 0) return;
-      this.playerArm(0, attack, inv, view, lw);
+      this.playerArm(side, attack, inv, view, lw);
       return;
     }
     // a map (MAP_ID): held in both hands when it is in the main hand and the other is empty, else in one
@@ -602,14 +612,14 @@ export class Hand {
       const xz = Math.sin(sq * Math.PI);
       P.rotate(2, m * xz * -20); P.rotate(0, xz * -80); P.rotate(1, m * -45);
     }
-    this.emitArmItem(hand, st.id, variant, view, lw, st as TintStack);
+    this.emitArmItem(side, st.id, variant, view, lw, st as TintStack);
   }
   /**
    * FirstPersonHandsAndItemsRenderer.submitArmWithItem for a crossbow: always held out in front, drawn back towards the face
    * while it charges, and once loaded raised to aim along the middle of the view (the main hand only, not while swinging)
    */
   private crossbow(hand: number, st: Stack, attack: number, use: UseState | null, partial: number, inv: number, view: Mat, lw: number) {
-    const P = this.pose, m = hand === 0 ? 1 : -1, sq = Math.sqrt(attack), look = chargeLook(st);
+    const P = this.pose, side = this.side(hand), m = side === 0 ? 1 : -1, sq = Math.sqrt(attack), look = chargeLook(st);
     P.translate(m * 0.56, -0.52 + inv * -0.6, -0.72);
     let variant = look;
     if (use && use.left > 0 && look === -1) {
@@ -631,9 +641,9 @@ export class Hand {
       P.rotate(2, m * xz * -20); P.rotate(0, xz * -80); P.rotate(1, m * -45);
       if (look !== -1 && attack < 0.001 && hand === 0) { P.translate(m * -0.641864, 0, 0); P.rotate(1, m * 10); }
     }
-    this.emitArmItem(hand, st.id, variant, view, lw, st as TintStack);
+    this.emitArmItem(side, st.id, variant, view, lw, st as TintStack);
   }
-  /** the item of an arm in its display transform for the hand that holds it */
+  /** the item of an arm (0 right, 1 left) in its display transform for that hand */
   private emitArmItem(hand: number, id: string, variant: number, view: Mat, lw: number, st: TintStack | null = null) {
     const P = this.pose, foil = this.foil(id, st);
     for (const part of this.parts(id, variant, -1, st)) {

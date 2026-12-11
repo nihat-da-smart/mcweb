@@ -5,6 +5,8 @@ import type { Gfx } from './gfx';
 import type { Game } from '../engine/game';
 import { UNKNOWN, ON_MAC, keyDisplay, keyName, mouseName, type KeyMapping } from '../engine/keys';
 import { SOUND_SOURCES } from '../engine/sound';
+import { NARRATOR_STATUS } from '../engine/narrator';
+import { chatHeight, chatWidth } from '../game/chat';
 
 /**
  * OptionInstance.IntRange as a slider: the handle moves freely, the value is the whole number under it; a stored value
@@ -42,7 +44,7 @@ export abstract class OptionsSubScreen extends Screen {
     return b;
   }
   protected onOff(captionKey: string, get: () => boolean, set: (v: boolean) => void, tooltipKey: string | null = null): Button {
-    const b = this.cycle(this.tr(captionKey), () => this.tr(get() ? 'options.on' : 'options.off'), () => { set(!get()); this.game.options.save(); });
+    const b = this.cycle(this.tr(captionKey), () => this.tr(get() ? 'options.on' : 'options.off'), () => { set(!get()); this.game.applyOptions(); });
     if (tooltipKey) b.tooltip = this.tr(tooltipKey);
     return b;
   }
@@ -343,9 +345,9 @@ export class WorldOptionsScreen extends OptionsSubScreen {
     // DifficultyButtons.updateDifficultyButtonsState: a world whose difficulty is locked keeps it
     if (g.difficultyLocked) { diff.active = false; lock.active = false; diff.tooltip = this.tr('options.worldOptions.difficulty.disabled.locked.tooltip'); }
     this.addRow({ height: 24, widgets: [{ w: cmd, dx: -154 }, { w: diff, dx: 4 }, { w: lock, dx: 134 }] });
-    // Edit Game Rules... and Restrictions...: no such screens here
+    // Edit Game Rules... (no such screen here) and Restrictions...
     const rules = new Button(0, 0, 150, 20, this.tr('editGamerule.inGame.button'), () => {}); rules.active = false;
-    const restr = new Button(0, 0, 150, 20, this.tr('restrictions_screen.button'), () => {}); restr.active = false;
+    const restr = new Button(0, 0, 150, 20, this.tr('restrictions_screen.button'), () => this.ui.open(new RestrictionsScreen(this.game, this)));
     this.addRow({ height: 24, widgets: [{ w: rules, dx: -154 }, { w: restr, dx: 4 }] });
     this.changed();
   }
@@ -398,6 +400,182 @@ class LockDifficultyScreen extends Screen {
     g.centered(this.tr('difficulty.lock.title'), cx, y - 16, 0xffffff);
     for (const l of lines) { g.centered(l, cx, y, 0xffffff); y += 9; }
     for (const w of this.widgets) if (w.visible) w.render(g, mx, my, now);
+  }
+  onEscape() { this.ui.open(this.parent); }
+}
+
+/** OptionsSubScreen helpers shared by the chat and accessibility settings: Options.percentValueLabel and its kin */
+function labels(s: OptionsSubScreen & { tr(key: string, ...a: (string | number)[]): string }) {
+  const percent = (caption: string, v: number) => s.tr('options.percent_value', caption, Math.trunc(v * 100));
+  const off = (caption: string) => s.tr('options.generic_value', caption, s.tr('options.off'));
+  return { percent, off, percentOrOff: (caption: string, v: number) => (v === 0 ? off(caption) : percent(caption, v)), pixels: (caption: string, v: number) => s.tr('options.pixel_value', caption, v) };
+}
+/** the narrator option's button: the status, or that there is no narrator; a change is said and shown in a toast */
+function narratorButton(game: Game, tr: (key: string) => string, cycle: (caption: string, value: () => string, press: () => void) => Button): Button {
+  const o = game.options, b = cycle(tr('options.narrator'), () => tr(game.narrator.active ? 'options.narrator.' + o.narrator : 'options.narrator.notavailable'), () => { o.narrator = NARRATOR_STATUS[(NARRATOR_STATUS.indexOf(o.narrator) + 1) % 4]; o.save(); game.narrator.updateStatus(); });
+  // OptionsSubScreen.addContents: no narrator, no button
+  b.active = game.narrator.active;
+  return b;
+}
+
+/**
+ * ChatOptionsScreen: who may be heard (Shown, Commands Only, Hidden), the chat's colours and links, its text opacity,
+ * background, size, line spacing, delay, width and heights, the narrator, command suggestions and the rest
+ */
+export class ChatOptionsScreen extends OptionsSubScreen {
+  tr(key: string, ...a: (string | number)[]) { return super.tr(key, ...a); }
+  addRows() {
+    const g = this.game, o = g.options, L = labels(this); this.title = this.tr('options.chat.title');
+    const rescale = () => { g.chatHud.rescale(); o.save(); };
+    const unit = (caption: string, get: () => number, set: (v: number) => void, text: (v: number) => string) => new Slider(0, 0, 150, 20, get(), text, (v) => { set(v); rescale(); });
+    const vis = ['full', 'system', 'hidden'];
+    const visibility = this.cycle(this.tr('options.chat.visibility'), () => this.tr('options.chat.visibility.' + o.chatVisibility), () => { o.chatVisibility = vis[(vis.indexOf(o.chatVisibility) + 1) % 3]; rescale(); });
+    this.small(visibility, this.onOff('options.chat.color', () => o.chatColors, (v) => { o.chatColors = v; }));
+    this.small(this.onOff('options.chat.links', () => o.chatLinks, (v) => { o.chatLinks = v; }), this.onOff('options.chat.links.prompt', () => o.chatLinksPrompt, (v) => { o.chatLinksPrompt = v; }));
+    const opacity = this.tr('options.chat.opacity'), bg = this.tr('options.accessibility.text_background_opacity');
+    this.small(unit(opacity, () => o.chatOpacity, (v) => { o.chatOpacity = v; }, (v) => L.percent(opacity, v * 0.9 + 0.1)), unit(bg, () => o.textBackgroundOpacity, (v) => { o.textBackgroundOpacity = v; }, (v) => L.percent(bg, v)));
+    const size = this.tr('options.chat.scale'), spacing = this.tr('options.chat.line_spacing');
+    this.small(unit(size, () => o.chatScale, (v) => { o.chatScale = v; }, (v) => L.percentOrOff(size, v)), unit(spacing, () => o.chatLineSpacing, (v) => { o.chatLineSpacing = v; }, (v) => L.percent(spacing, v)));
+    // the delay in tenths of a second (IntRange 0..60)
+    const tenths = intRange(0, 60), delayText = (v: number) => { const d = tenths.from(v) / 10; return d <= 0 ? this.tr('options.chat.delay_none') : this.tr('options.chat.delay', d.toFixed(1)); };
+    const delay = new Slider(0, 0, 150, 20, tenths.to(Math.round(o.chatDelay * 10)), delayText, (v) => { const d = tenths.from(v) / 10; if (d === 0 && o.chatDelay > 0) g.chatHud.flushQueue(); o.chatDelay = d; o.save(); });
+    const width = this.tr('options.chat.width');
+    this.small(delay, unit(width, () => o.chatWidth, (v) => { o.chatWidth = v; }, (v) => L.pixels(width, chatWidth(v))));
+    const focused = this.tr('options.chat.height.focused'), unfocused = this.tr('options.chat.height.unfocused');
+    this.small(unit(focused, () => o.chatHeightFocused, (v) => { o.chatHeightFocused = v; }, (v) => L.pixels(focused, chatHeight(v))), unit(unfocused, () => o.chatHeightUnfocused, (v) => { o.chatHeightUnfocused = v; }, (v) => L.pixels(unfocused, chatHeight(v))));
+    this.small(narratorButton(g, (k) => this.tr(k), (c, v, p) => this.cycle(c, v, p)), this.onOff('options.autoSuggestCommands', () => o.autoSuggestions, (v) => { o.autoSuggestions = v; }));
+    this.small(this.onOff('options.hideMatchedNames', () => o.hideMatchedNames, (v) => { o.hideMatchedNames = v; }, 'options.hideMatchedNames.tooltip'), this.onOff('options.reducedDebugInfo', () => o.reducedDebugInfo, (v) => { o.reducedDebugInfo = v; }));
+    this.small(this.onOff('options.onlyShowSecureChat', () => o.onlyShowSecureChat, (v) => { o.onlyShowSecureChat = v; }, 'options.onlyShowSecureChat.tooltip'), this.onOff('options.chat.drafts', () => o.saveChatDrafts, (v) => { o.saveChatDrafts = v; }, 'options.chat.drafts.tooltip'));
+  }
+}
+
+/**
+ * AccessibilityOptionsScreen: the narrator beside a way to the controls, then closed captions, high contrast (there is no
+ * such resource pack here), the blur behind menus, the text background and the chat's look, how long notifications stay,
+ * view bobbing, the strength of distortion, field of view effects, darkness and the tilt when hurt, the glint, sky
+ * flashes, the monochrome logo, the panorama's speed, splash texts, the narrator hotkey, minecart rotation (only with the
+ * experiment the port does not have) and high contrast block outlines. Its footer has the Accessibility Guide.
+ */
+export class AccessibilityOptionsScreen extends OptionsSubScreen {
+  tr(key: string, ...a: (string | number)[]) { return super.tr(key, ...a); }
+  addRows() {
+    const g = this.game, o = g.options, L = labels(this); this.title = this.tr('options.accessibility.title');
+    const save = () => { o.save(); g.applyOptions(); };
+    const unit = (key: string, get: () => number, set: (v: number) => void, text: (caption: string, v: number) => string, tip: string | null = null, square = false) => {
+      // UnitDouble, or its square (the field of view and darkness effects grow with the square of the handle's place)
+      const caption = this.tr(key), s = new Slider(0, 0, 150, 20, square ? Math.sqrt(get()) : get(), (v) => text(caption, square ? v * v : v), (v) => { set(square ? v * v : v); save(); });
+      if (tip) s.tooltip = this.tr(tip);
+      return s;
+    };
+    const controls = new Button(0, 0, 150, 20, this.tr('options.controls'), () => this.ui.open(new ControlsScreen(g, this)));
+    this.small(narratorButton(g, (k) => this.tr(k), (c, v, p) => this.cycle(c, v, p)), controls);
+    const list: Widget[] = [];
+    list.push(this.onOff('options.showSubtitles', () => o.showSubtitles, (v) => { o.showSubtitles = v; }, 'options.showSubtitles.tooltip'));
+    // the High Contrast resource pack is not part of the port
+    const contrast = this.onOff('options.accessibility.high_contrast', () => o.highContrast, (v) => { o.highContrast = v; });
+    contrast.active = false; contrast.tooltip = this.tr('options.accessibility.high_contrast.error.tooltip'); list.push(contrast);
+    const blur = intRange(0, 10), blurCaption = this.tr('options.accessibility.menu_background_blurriness');
+    const blurSlider = new Slider(0, 0, 150, 20, blur.to(o.menuBackgroundBlurriness), (v) => { const n = blur.from(v); return n === 0 ? L.off(blurCaption) : this.tr('options.generic_value', blurCaption, n); }, (v) => { o.menuBackgroundBlurriness = blur.from(v); save(); });
+    blurSlider.tooltip = this.tr('options.accessibility.menu_background_blurriness.tooltip'); list.push(blurSlider);
+    list.push(unit('options.accessibility.text_background_opacity', () => o.textBackgroundOpacity, (v) => { o.textBackgroundOpacity = v; g.chatHud.rescale(); }, L.percent));
+    list.push(this.cycle(this.tr('options.accessibility.text_background'), () => this.tr(o.backgroundForChatOnly ? 'options.accessibility.text_background.chat' : 'options.accessibility.text_background.everywhere'), () => { o.backgroundForChatOnly = !o.backgroundForChatOnly; o.save(); }));
+    list.push(unit('options.chat.opacity', () => o.chatOpacity, (v) => { o.chatOpacity = v; g.chatHud.rescale(); }, (c, v) => L.percent(c, v * 0.9 + 0.1)));
+    list.push(unit('options.chat.line_spacing', () => o.chatLineSpacing, (v) => { o.chatLineSpacing = v; g.chatHud.rescale(); }, L.percent));
+    const tenths = intRange(0, 60), delayText = (v: number) => { const d = tenths.from(v) / 10; return d <= 0 ? this.tr('options.chat.delay_none') : this.tr('options.chat.delay', d.toFixed(1)); };
+    list.push(new Slider(0, 0, 150, 20, tenths.to(Math.round(o.chatDelay * 10)), delayText, (v) => { const d = tenths.from(v) / 10; if (d === 0 && o.chatDelay > 0) g.chatHud.flushQueue(); o.chatDelay = d; o.save(); }));
+    // the notification time in tenths (IntRange 5..100), as a multiplier
+    const times = intRange(5, 100), timeCaption = this.tr('options.notifications.display_time');
+    const time = new Slider(0, 0, 150, 20, times.to(Math.round(o.notificationDisplayTime * 10)), (v) => this.tr('options.generic_value', timeCaption, this.tr('options.multiplier', String(times.from(v) / 10))), (v) => { o.notificationDisplayTime = times.from(v) / 10; o.save(); });
+    time.tooltip = this.tr('options.notifications.display_time.tooltip'); list.push(time);
+    list.push(this.onOff('options.viewBobbing', () => o.viewBobbing, (v) => { o.viewBobbing = v; }));
+    list.push(unit('options.screenEffectScale', () => o.screenEffectScale, (v) => { o.screenEffectScale = v; }, L.percentOrOff, 'options.screenEffectScale.tooltip'));
+    list.push(unit('options.fovEffectScale', () => o.fovEffectScale, (v) => { o.fovEffectScale = v; }, L.percentOrOff, 'options.fovEffectScale.tooltip', true));
+    list.push(unit('options.darknessEffectScale', () => o.darknessEffectScale, (v) => { o.darknessEffectScale = v; }, L.percentOrOff, 'options.darknessEffectScale.tooltip', true));
+    list.push(unit('options.damageTiltStrength', () => o.damageTiltStrength, (v) => { o.damageTiltStrength = v; }, L.percentOrOff, 'options.damageTiltStrength.tooltip'));
+    list.push(unit('options.glintSpeed', () => o.glintSpeed, (v) => { o.glintSpeed = v; }, L.percentOrOff, 'options.glintSpeed.tooltip'));
+    list.push(unit('options.glintStrength', () => o.glintStrength, (v) => { o.glintStrength = v; }, L.percentOrOff, 'options.glintStrength.tooltip'));
+    list.push(this.onOff('options.hideLightningFlashes', () => o.hideLightningFlash, (v) => { o.hideLightningFlash = v; }, 'options.hideLightningFlashes.tooltip'));
+    list.push(this.onOff('options.darkMojangStudiosBackgroundColor', () => o.darkMojangStudiosBackground, (v) => { o.darkMojangStudiosBackground = v; }, 'options.darkMojangStudiosBackgroundColor.tooltip'));
+    list.push(unit('options.accessibility.panorama_speed', () => o.panoramaSpeed, (v) => { o.panoramaSpeed = v; }, L.percent));
+    list.push(this.onOff('options.hideSplashTexts', () => o.hideSplashTexts, (v) => { o.hideSplashTexts = v; }, 'options.hideSplashTexts.tooltip'));
+    list.push(this.onOff('options.accessibility.narrator_hotkey', () => o.narratorHotkey, (v) => { o.narratorHotkey = v; }, ON_MAC ? 'options.accessibility.narrator_hotkey.mac.tooltip' : 'options.accessibility.narrator_hotkey.tooltip'));
+    // (only in worlds with the Minecart Improvements experiment)
+    const cart = this.onOff('options.rotateWithMinecart', () => o.rotateWithMinecart, (v) => { o.rotateWithMinecart = v; }, 'options.rotateWithMinecart.tooltip'); cart.active = false; list.push(cart);
+    list.push(this.onOff('options.accessibility.high_contrast_block_outline', () => o.highContrastBlockOutline, (v) => { o.highContrastBlockOutline = v; }, 'options.accessibility.high_contrast_block_outline.tooltip'));
+    for (let i = 0; i < list.length; i += 2) this.small(list[i], list[i + 1] ?? null);
+  }
+  /** the Accessibility Guide (a link, asked about first) beside Done */
+  protected addFooter() {
+    const cx = Math.floor(this.width / 2), y = this.height - 27;
+    this.add(new Button(cx - 154, y, 150, 20, this.tr('options.accessibility.link'), () => this.ui.open(new ConfirmLinkScreen(this.game, this, 'https://aka.ms/MinecraftJavaAccessibility'))));
+    this.add(new Button(cx + 4, y, 150, 20, this.tr('gui.done'), () => this.onEscape()));
+  }
+}
+
+/** SkinCustomizationScreen: each part of the skin's outer layer (and the cape) on or off, and the main hand */
+export class SkinCustomizationScreen extends OptionsSubScreen {
+  addRows() {
+    const o = this.game.options; this.title = this.tr('options.skinCustomisation.title');
+    const parts = ['cape', 'jacket', 'left_sleeve', 'right_sleeve', 'left_pants_leg', 'right_pants_leg', 'hat'];
+    const list: Widget[] = parts.map((p) => this.onOff('options.modelPart.' + p, () => o.modelParts[p] !== false, (v) => { o.modelParts = { ...o.modelParts, [p]: v }; }));
+    list.push(this.cycle(this.tr('options.mainHand'), () => this.tr('options.mainHand.' + o.mainHand), () => { o.mainHand = o.mainHand === 'right' ? 'left' : 'right'; o.save(); }));
+    for (let i = 0; i < list.length; i += 2) this.small(list[i], list[i + 1] ?? null);
+  }
+}
+
+/** RestrictionsScreen: what the chat may not do and why, with the way to the settings that change it */
+export class RestrictionsScreen extends Screen {
+  constructor(private game: Game, private parent: Screen | null) { super(); this.backdrop = game.mode === 'play' ? 'world' : 'panorama'; }
+  private tr(key: string, ...a: (string | number)[]) { return this.game.uiAssets.tr(key, ...a); }
+  private blocks: { lines: string[]; y: number }[] = [];
+  init() {
+    const a = this.game.chatHud.abilities(), g = this.ui.g, cx = Math.floor(this.width / 2);
+    const items: ({ text: string[] } | { button: Button })[] = [];
+    if (a.restriction) {
+      items.push({ text: g.wrap('§c§l' + this.tr(a.restriction), 250 - 8) });
+      items.push({ button: new Button(0, 0, 200, 20, this.tr('chat_restriction.chat_disabled_by_options.action'), () => this.ui.open(new ChatOptionsScreen(this.game, this.parent))) });
+    }
+    const perm = (ok: boolean, id: string) => (ok ? '§a' : '§c') + this.tr('restrictions_screen.permission.' + id + (ok ? '.allowed' : '.denied'));
+    const perms = [perm(a.sendMessages, 'send_messages'), perm(a.sendCommands, 'send_commands'), perm(a.receiveSystem, 'receive_system_messages'), perm(a.receivePlayer, 'receive_player_messages')];
+    // (a spacer of ten between the restrictions and what is allowed)
+    const lines = perms.flatMap((p) => g.wrap(p, 250 - 8));
+    items.push({ text: lines });
+    // the body (text blocks with a padding of four) centred in the contents between header and footer
+    const height = items.reduce((h, it) => h + ('text' in it ? it.text.length * 9 + 8 : 20), 0) + (a.restriction ? 10 : 0);
+    let y = 33 + Math.max(0, Math.floor((this.height - 66 - height) / 2));
+    this.blocks = [];
+    items.forEach((it, i) => {
+      if ('text' in it) { this.blocks.push({ lines: it.text, y: y + 4 }); y += it.text.length * 9 + 8; }
+      else { it.button.x = cx - 100; it.button.y = y; this.add(it.button); y += 20; }
+      if (a.restriction && i === 1) y += 10;
+    });
+    this.add(new Button(cx - 100, this.height - 27, 200, 20, this.tr('gui.done'), () => this.onEscape()));
+  }
+  renderContent(g: Gfx) {
+    g.centered(this.tr('restrictions_screen.title'), this.width / 2, 12, 0xffffff);
+    for (const b of this.blocks) b.lines.forEach((l, i) => g.centeredFormatted(l, this.width / 2, b.y + i * 9, 0xffffff));
+  }
+  onEscape() { this.ui.open(this.parent); }
+}
+
+/** ConfirmLinkScreen for a trusted link: open it, copy it, or go back */
+export class ConfirmLinkScreen extends Screen {
+  constructor(private game: Game, private parent: Screen | null, private url: string) { super(); this.backdrop = game.mode === 'play' ? 'world' : 'panorama'; }
+  private tr(key: string) { return this.game.uiAssets.tr(key); }
+  private top = 0;
+  init() {
+    // the title, the link (centred lines), then the three buttons 16 lower, all centred on the screen
+    const lines = this.ui.g.wrap(this.url, this.width - 50).length, height = 9 + 8 + lines * 9 + 8 + 16 + 20;
+    this.top = Math.floor((this.height - height) / 2);
+    const y = this.top + 9 + 8 + lines * 9 + 8 + 16, cx = Math.floor(this.width / 2);
+    this.add(new Button(cx - 152, y, 100, 20, this.tr('chat.link.open'), () => { window.open(this.url, '_blank', 'noopener'); this.ui.open(this.parent); }));
+    this.add(new Button(cx - 50, y, 100, 20, this.tr('chat.copy'), () => { void navigator.clipboard?.writeText(this.url).catch(() => {}); this.ui.open(this.parent); }));
+    this.add(new Button(cx + 52, y, 100, 20, this.tr('gui.cancel'), () => this.ui.open(this.parent)));
+  }
+  renderContent(g: Gfx) {
+    const cx = this.width / 2;
+    g.centered(this.tr('chat.link.confirmTrusted'), cx, this.top, 0xffffff);
+    g.wrap(this.url, this.width - 50).forEach((l, i) => g.centered(l, cx, this.top + 17 + i * 9, 0xffffff));
   }
   onEscape() { this.ui.open(this.parent); }
 }

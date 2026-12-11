@@ -66,6 +66,8 @@ export class Player {
   bowTicks = -1;
   /** Player.isScoping in the first person view (set by the game) */
   scoping: () => boolean = () => false;
+  /** Options.fovEffectScale (set by the game) */
+  fovEffectScale: () => number = () => 1;
   /** LivingEntity.isFallFlying (gliding on an elytra) and fallFlyTicks */
   fallFlying = false; fallFlyTicks = 0;
   /** LivingEntity.autoSpinAttackTicks: a riptide spin in progress (Pose.SPIN_ATTACK) */
@@ -555,9 +557,10 @@ export class Player {
     // fov and view bobbing state
     let fm = 1; if (this.flying) fm *= 1.1; fm *= (this.speed() / 0.1 + 1) / 2;
     if (this.bowTicks >= 0) { const sc = Math.min(this.bowTicks / 20, 1); fm *= 1 - sc * sc * 0.15; }
-    // (a spyglass at the eye narrows the view to a tenth, SpyglassItem.ZOOM_FOV_MODIFIER)
-    else if (this.scoping()) fm = 0.1;
-    this.fovMod += (fm - this.fovMod) * 0.5; this.fovMod = Math.min(Math.max(this.fovMod, 0.1), 1.5);
+    // (a spyglass at the eye narrows the view to a tenth, SpyglassItem.ZOOM_FOV_MODIFIER, whatever the FOV effects option says;
+    // the rest is scaled by it: Mth.lerp(effectScale, 1, modifier))
+    const fovTarget = this.bowTicks < 0 && this.scoping() ? 0.1 : 1 + (fm - 1) * this.fovEffectScale();
+    this.fovMod += (fovTarget - this.fovMod) * 0.5; this.fovMod = Math.min(Math.max(this.fovMod, 0.1), 1.5);
     const hd = Math.hypot(this.x - this.ox, this.z - this.oz);
     this.walkDist += Math.min(hd * 0.6, 1);
     const tb = this.onGround && !this.swimming ? Math.min(0.1, Math.hypot(this.vx, this.vz)) : 0;

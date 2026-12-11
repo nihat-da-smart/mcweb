@@ -2,6 +2,7 @@
 import type { AssetsJson, DisplayTransform, StateModels } from '../shared/models';
 import { program } from '../engine/gl';
 import { stackTint, tintSig, patterned, type TintStack } from '../game/itemtint';
+import { glintSettings } from '../engine/geom';
 
 const COLS = 48;
 type M3 = number[];
@@ -184,7 +185,7 @@ export class Icons {
     const im = this.glintImg; if (!im.complete || !im.naturalWidth) return;
     const c = this.cell(id, variant, st), S = this.size, gc = (this.glintCanvas ??= document.createElement('canvas'));
     if (gc.width !== S) { gc.width = S; gc.height = S; }
-    const g = gc.getContext('2d')!, ms = performance.now() * 0.5 * 8, u = (ms % 110000) / 110000, v = (ms % 30000) / 30000;
+    const g = gc.getContext('2d')!, ms = Math.floor(performance.now() * glintSettings.speed * 8), u = (ms % 110000) / 110000, v = (ms % 30000) / 30000;
     g.globalCompositeOperation = 'source-over'; g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, S, S);
     // the texture twice as wide as the item, tiled, moved by the two scroll offsets and turned
     const T = S * 2;
@@ -193,7 +194,8 @@ export class Icons {
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.globalCompositeOperation = 'destination-in'; g.drawImage(this.sheet, c[0], c[1], S, S, 0, 0, S, S);
     const op = ctx.globalCompositeOperation, a = ctx.globalAlpha;
-    ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = a * 0.6; ctx.drawImage(gc, 0, 0, S, S, x, y, size, size);
+    // (the glint strength option: at its default three quarters this is 0.6)
+    ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = a * 0.8 * glintSettings.strength; ctx.drawImage(gc, 0, 0, S, S, x, y, size, size);
     ctx.globalCompositeOperation = op; ctx.globalAlpha = a;
   }
 }

@@ -51,6 +51,8 @@ import { Advancements } from '../game/advancements';
 import { AdvancementsScreen, AdvancementToast } from '../ui/advancements';
 import { RecipeBook } from '../game/recipebook';
 import { RecipeToast } from '../ui/recipebook';
+import { LoadingOverlay } from '../ui/loading';
+import { Narrator } from './narrator';
 import { Tutorial } from '../ui/tutorial';
 import { TitleScreen, PauseScreen, LoadingScreen, DeathScreen, WinScreen } from '../ui/screens';
 import { CreativeScreen } from '../ui/creative';
@@ -64,7 +66,7 @@ import { noCollision } from '../game/mobs/physics';
 import { fontSheet } from './worldtext';
 import { ChestMenu, FurnaceMenu, DispenserMenu, HopperMenu, BrewingStandMenu, ShulkerBoxMenu, CrafterMenu } from '../game/menu';
 import type { Screen } from '../ui/ui';
-import { ModelSet, CULL, OV_WHITE, EntityBatches } from './geom';
+import { ModelSet, CULL, OV_WHITE, EntityBatches, glintSettings } from './geom';
 import { SpecialBlocks, DYE, type BannerTex } from './special';
 import { Ambient, candleWicks } from '../game/ambient';
 import { Ambience } from '../game/ambience';
@@ -165,6 +167,9 @@ export class Game {
   blocks!: Blocks; info!: StateInfo; assets!: AssetsJson; worldgen: any; models!: StateModels;
   renderer!: Renderer; ui!: UiManager; uiAssets!: UiAssets; icons!: Icons; hud!: Hud; guiEntity: GuiEntity | null = null;
   options = new Options(); saves = new Saves(); sounds = new Sounds(); private spin = 0;
+  /** LoadingOverlay: up while the game loads and while it fades away; screens take no input under it */
+  loading: LoadingOverlay | null = null;
+  get overlayUp() { return !!this.loading; }
   // per world
   freeze = false; freezeAt = 0; // debug: stop game ticks (now / at a game time) but keep rendering, like /tick freeze
   save_: SaveInfo | null = null; world!: World; player!: Player; env!: Env; store!: Store; placement!: Placement; sim!: Sim; effects!: Effects;
@@ -177,6 +182,10 @@ export class Game {
   readonly advancements = new Advancements(this);
   /** the recipe book: what the player knows, what is new, and the book's settings in each menu */
   readonly recipeBook = new RecipeBook(this);
+  /** GameNarrator: reads the chat and the interface aloud */
+  readonly narrator = new Narrator(this);
+  /** Minecraft.isPaused: no world in play, or a screen that pauses it */
+  get paused(): boolean { return this.mode !== 'play' || (!!this.ui.screen && this.ui.screen.pauses); }
   /** client ticks, paused or not (TextureManager.tick: the animated sprites of the interface) */
   uiTicks = 0;
   /** the movement keys as the player last read them (KeyboardInput.keyPresses) */
@@ -294,9 +303,10 @@ export class Game {
   /** where the camera was in the last frame (what sounds and bursts measure their distance from) */
   camera: { x: number; y: number; z: number } | null = null;
   /** a system message in the chat (ChatComponent.addClientSystemMessage) */
-  chat(text: string) { this.chatHud.add(text); }
+  /** a system message in the chat: the server's (command feedback and the like), or the client's own */
+  chat(text: string, source: 'server' | 'client' = 'server') { this.chatHud.add(text, true, source); }
   /** KeyboardHandler.debugFeedback: a chat line behind the yellow debug prefix */
-  debugChat(text: string, warn = false) { this.chatHud.add((warn ? '\u00a7c' : '\u00a7e') + '\u00a7l' + this.uiAssets.tr('debug.prefix') + '\u00a7r ' + text); }
+  debugChat(text: string, warn = false) { this.chatHud.add((warn ? '\u00a7c' : '\u00a7e') + '\u00a7l' + this.uiAssets.tr('debug.prefix') + '\u00a7r ' + text, true, 'client'); }
   /** the translated name of the key a binding is on */
   keyLabel(k: { key: string }): string { return keyDisplay(k.key, (key, ...a) => this.uiAssets.tr(key, ...a)); }
   /** Level.skyDarken: how much darker than full daylight the sky is; four and more counts as night */
@@ -314,12 +324,16 @@ export class Game {
   private status(t: string | null) { const s = $('status'); if (t === null) s.style.display = 'none'; else { s.style.display = 'block'; s.textContent = t; } }
 
   async init(opt: BootOptions) {
-    this.status('Loading assets...');
-    const j = (f: string) => fetch(f).then((r) => { if (!r.ok) throw new Error(`${f} is missing. Run "npm run setup" first.`); return r.json(); });
+    // LoadingOverlay: the Mojang Studios screen while everything loads (a test start that goes straight into a world skips it)
+    const overlay = opt.auto ? null : new LoadingOverlay($('ui') as HTMLCanvasElement, this.options);
+    if (overlay) { this.loading = overlay; void overlay.start(); } else this.status('Loading assets...');
+    // the bar: one step per file fetched below, and one for the world behind the title
+    let steps = 0; const STEPS = 20, step = <T>(p: Promise<T>): Promise<T> => p.then((v) => { overlay?.setProgress(++steps / STEPS); return v; });
+    const j = (f: string) => step(fetch(f).then((r) => { if (!r.ok) throw new Error(`${f} is missing. Run "npm run setup" first.`); return r.json(); }));
     const [blocksJ, statesJ, assets, worldgen, atlasImg, animImg, celestial, cloudsImg, grass, foliage, dry, uiAssets] = await Promise.all([
-      j('blocks.json'), j('states.json'), j('assets.json'), j('worldgen.json'), loadImage('atlas.png'), tryImage('anim.png'), tryImage('celestial.png'), tryImage('clouds.png'),
-      pixels('grass_colormap.png'), pixels('foliage_colormap.png'), pixels('dry_foliage_colormap.png'), UiAssets.load(),
-    ]);
+      j('blocks.json'), j('states.json'), j('assets.json'), j('worldgen.json'), step(loadImage('atlas.png')), step(tryImage('anim.png')), step(tryImage('celestial.png')), step(tryImage('clouds.png')),
+      step(pixels('grass_colormap.png')), step(pixels('foliage_colormap.png')), step(pixels('dry_foliage_colormap.png')), step(UiAssets.load()),
+    ]).catch((e) => { this.loading = null; overlay?.finish(); throw e; });
     this.blocks = new Blocks(blocksJ); this.info = new StateInfo(statesJ); this.assets = assets; this.worldgen = worldgen;
     this.grass = grass; this.foliage = foliage; this.dry = dry; this.uiAssets = uiAssets;
     this.models = new StateModels(this.blocks, assets);
@@ -329,13 +343,13 @@ export class Game {
     // the sheets of the font, for text in the world
     uiAssets.sheets.forEach((s, k) => this.renderer.provideTexture(fontSheet(k), s));
     this.renderer.setClouds(cloudsImg);
-    this.renderer.setSkin(await tryImage('skin.png'));
-    this.itemData = new ItemData(await fetch('itemdata.json').then((r) => (r.ok ? r.json() : null)).catch(() => null));
+    this.renderer.setSkin(await step(tryImage('skin.png')));
+    this.itemData = new ItemData(await step(fetch('itemdata.json').then((r) => (r.ok ? r.json() : null)).catch(() => null)));
     this.itemUse = new ItemUse(this);
-    this.survival = new Survival(this, (await fetch('gamedata.json').then((r) => (r.ok ? r.json() : null)).catch(() => null)) ?? { itemTags: {}, loot: {}, predicates: {}, recipes: {} });
-    this.entityModels = new ModelSet((await fetch('models.json').then((r) => (r.ok ? r.json() : null)).catch(() => null)) ?? {});
-    setAnimations(await fetch('animations.json').then((r) => (r.ok ? r.json() : null)).catch(() => null));
-    this.particleDefs = (await fetch('particles.json').then((r) => (r.ok ? r.json() : null)).catch(() => null)) ?? {};
+    this.survival = new Survival(this, (await step(fetch('gamedata.json').then((r) => (r.ok ? r.json() : null)).catch(() => null))) ?? { itemTags: {}, loot: {}, predicates: {}, recipes: {} });
+    this.entityModels = new ModelSet((await step(fetch('models.json').then((r) => (r.ok ? r.json() : null)).catch(() => null))) ?? {});
+    setAnimations(await step(fetch('animations.json').then((r) => (r.ok ? r.json() : null)).catch(() => null)));
+    this.particleDefs = (await step(fetch('particles.json').then((r) => (r.ok ? r.json() : null)).catch(() => null))) ?? {};
     this.special = new SpecialBlocks(this.blocks, this.info, this.entityModels, {
       getState: (x, y, z) => this.world.getState(x, y, z), getLight: (x, y, z) => this.world.getLight(x, y, z), special: (cx, cz) => this.world.get(cx, cz)?.special ?? null,
     });
@@ -358,8 +372,9 @@ export class Game {
     this.special.potAt = (x, y, z, partial) => this.archaeology.potAt(x, y, z, partial);
     this.special.potTex = (st) => this.archaeology.potSides(st as ItemStack | null).map((i) => this.archaeology.sideTexture(i));
     this.ui = new UiManager($('ui') as HTMLCanvasElement, uiAssets);
+    this.ui.narrate = (t, now) => { if (now) this.narrator.saySystemNow(t); else this.narrator.saySystem(t); };
     this.hud = new Hud(this);
-    await this.sounds.load(); uiSound.click = () => this.sounds.play('ui.button.click', 0.25, 1);
+    await step(this.sounds.load()); uiSound.click = () => this.sounds.play('ui.button.click', 0.25, 1);
     // ToastManager.initializeMusicToast, and MusicManager telling it of the songs
     this.toasts.setMusicToastState(this.options.musicToast);
     this.sounds.onMusicToast = (show) => { if (show) this.toasts.showNowPlaying(); else this.toasts.hideNowPlaying(); };
@@ -368,13 +383,13 @@ export class Game {
     this.ui.hud = (g, partial) => { if (this.mode === 'play' && this.ready) this.hud.render(g, partial); };
     // DebugScreenOverlay: hidden with the rest of the interface unless a screen is open
     this.ui.overlay = (g) => { if (this.mode === 'play' && this.ready && this.showDebug && (!this.options.hideGui || this.ui.screen)) this.hud.debug(g); };
-    // Gui.extractRenderState: the toasts over everything
-    this.ui.top = (g) => this.toasts.render(g);
+    // Gui.extractRenderState: the toasts over everything, then the loading overlay while it fades
+    this.ui.top = (g) => { this.toasts.render(g); const l = this.loading; if (l) { l.draw(g.ctx, g.width, g.height); if (l.done) this.loading = null; } };
     this.controls = new Controls(this, canvas); this.controls.fakeLock = !!opt.nolock;
     this.debugKeys = new DebugKeys(this);
     // Gui.setScreen: a screen takes the mouse and lets go of every key; without one the game grabs the mouse again
     this.ui.onScreenChange = (s) => {
-      canvas.style.filter = s && s.backdrop === 'world' && s.pauses && !s.inGameUi ? 'blur(4px)' : '';
+      this.applyBlur();
       if (s) { if (!s.holdsPointer) this.controls.releaseMouse(); this.options.keys.releaseAll(); }
       else if (this.mode === 'play') { this.options.keys.restoreToggleStatesOnScreenClosed(); this.controls.grabMouse(); }
     };
@@ -389,6 +404,7 @@ export class Game {
     else if (!this.renderer.hasPanorama) bg = this.saves.visible()[0] ?? this.saves.list.find((s) => s.hidden) ?? this.saves.create('Title', '12345', true);
     if (bg && opt.fresh) await Store.destroy(bg.id);
     if (bg && (!this.renderer.hasPanorama || opt.auto)) await this.openWorld(bg, false);
+    overlay?.finish();
     this.ui.open(new TitleScreen(this));
     if (bg && opt.auto) void this.play(bg);
     this.last = performance.now(); this.fpsT = this.last;
@@ -400,7 +416,15 @@ export class Game {
     this.renderer.renderDist = o.renderDistance; this.renderer.gamma = o.gamma; this.ui.guiScaleOption = o.guiScale; this.ui.allowCursorChanges = o.allowCursorChanges;
     this.sounds.volumes = o.soundVolumes; this.sounds.musicFrequency = o.musicFrequency === 'FREQUENT' || o.musicFrequency === 'CONSTANT' ? o.musicFrequency : 'DEFAULT'; this.sounds.refreshVolumes();
     this.sounds.directional = o.directionalAudio;
+    glintSettings.speed = o.glintSpeed; glintSettings.strength = o.glintStrength; this.renderer.highContrastOutline = o.highContrastBlockOutline;
+    this.applyBlur();
     o.save();
+  }
+  /** GameRenderer.processBlurEffect: the world behind a menu that pauses it is blurred as much as the blur option says */
+  private applyBlur() {
+    if (!this.canvas) return;
+    const s = this.ui?.screen, blur = this.options.menuBackgroundBlurriness;
+    this.canvas.style.filter = s && s.backdrop === 'world' && s.pauses && !s.inGameUi && blur > 0 ? `blur(${blur * 0.8}px)` : '';
   }
 
   // ---------------- world lifecycle
@@ -467,6 +491,7 @@ export class Game {
     this.player.onBounce = (effect, x, y, z) => { const p = this.player; bounceOn(this, effect, x, y, z, true); this.vibes.post('bounce', p.x, p.y, p.z, this.mobs.player); };
     this.player.leatherBoots = () => this.survival.inv.items[36]?.id === 'leather_boots';
     this.player.scoping = () => this.options.cameraType === 0 && this.survival.scoping;
+    this.player.fovEffectScale = () => this.options.fovEffectScale;
     // LivingEntity.handleFallFlyingCollisions: the fall sound and fly_into_wall damage
     this.player.onFlyIntoWall = (dmg) => { const p = this.player; this.sounds.play(Math.trunc(dmg) > 4 ? 'entity.player.big_fall' : 'entity.player.small_fall', 1, 1, [p.x, p.y, p.z]); this.survival.hurt('fly_into_wall', dmg); };
     this.player.riding = () => !!this.player.vehicle;
@@ -656,7 +681,8 @@ export class Game {
     this.ui.open(this.survival.creative ? new CreativeScreen(this) : new InventoryScreen(this));
   }
   /** key.chat and key.command (Gui.openChatScreen) */
-  openChat(initial: string) { if (!this.survival.dead) this.ui.open(new ChatScreen(this, initial)); }
+  /** Gui.openChatScreen: the chat (or a command, with "/"), with the kept draft when there is one */
+  openChat(initial: string) { if (!this.survival.dead) this.ui.open(ChatScreen.open(this, initial)); }
   /** whether commands and the game mode switcher are allowed in this world */
   get cheats(): boolean { return this.save_?.commands ?? true; }
   /** Level.getDifficulty: 0 Peaceful, 1 Easy, 2 Normal, 3 Hard */
@@ -2067,7 +2093,7 @@ export class Game {
     this.hand.tick(this.hotbar[this.slot], p.pitch, p.yaw, this.hotbar[40]);
     this.avatar.tick(this);
     if (this.highlightTimer > 0) this.highlightTimer--;
-    this.env.tick(this.dayTime, p.x, p.y + p.eyeHeight, p.z, this.world.biomeQuart, this.rand, { rain: this.weather.rain(1), thunder: this.weather.thunder(1), flash: this.weather.skyFlash > 0 });
+    this.env.tick(this.dayTime, p.x, p.y + p.eyeHeight, p.z, this.world.biomeQuart, this.rand, { rain: this.weather.rain(1), thunder: this.weather.thunder(1), flash: this.weather.skyFlash > 0 && !this.options.hideLightningFlash });
     this.renderer.tick();
   }
   private frame(now: number) {
@@ -2075,7 +2101,8 @@ export class Game {
     const dt = Math.min(0.25, (now - this.last) / 1000); this.last = now;
     this.frameTicks = dt * 20;
     this.frames++; if (now - this.fpsT > 500) { this.fps = Math.round((this.frames * 1000) / (now - this.fpsT)); this.frames = 0; this.fpsT = now; }
-    if (this.mode === 'title') { this.spin = (this.spin + dt * 20 * 0.1) % 360; }
+    // Panorama: a tenth of a degree a tick, times the panorama speed option
+    if (this.mode === 'title') { this.spin = (this.spin + dt * 20 * this.options.panoramaSpeed * 0.1) % 360; }
     const noWorld = !this.save_ || !this.world || this.world.disposed || !this.env;
     if (noWorld || (this.mode === 'title' && this.renderer.hasPanorama)) {
       this.controls.frame(now);
@@ -2149,11 +2176,12 @@ export class Game {
         const D = Math.PI / 180, id = () => translate(0, 0, 0);
         if (sv.dead) roll = mul(rotZ((40 - 8000 / (Math.min(sv.deathTime + a, 20) + 200)) * D), roll ?? id());
         // the tilt leans away from where the blow came from (Player.hurtDir)
-        if (sv.hurtTime > 0 && sv.hurtDuration > 0) { let h = (sv.hurtTime - a) / sv.hurtDuration; if (h >= 0) { h = Math.sin(h * h * h * h * Math.PI); roll = mul(rotY(-sv.hurtDir * D), mul(rotZ(-h * 14 * D), mul(rotY(sv.hurtDir * D), roll ?? id()))); } }
+        // (Options.damageTiltStrength scales the tilt)
+        if (sv.hurtTime > 0 && sv.hurtDuration > 0) { let h = (sv.hurtTime - a) / sv.hurtDuration; if (h >= 0) { h = Math.sin(h * h * h * h * Math.PI); roll = mul(rotY(-sv.hurtDir * D), mul(rotZ(-h * 14 * o.damageTiltStrength * D), mul(rotY(sv.hurtDir * D), roll ?? id()))); } }
       }
       const fm = p.fovModO + (p.fovMod - p.fovModO) * a;
-      // Camera.modifyFovBasedOnDeathOrFluid: the view narrows inside water and lava (fov effect scale 1)
-      const fluidFov = eyeFluid === 1 || eyeFluid === 2 ? 0.85714287 : 1;
+      // Camera.modifyFovBasedOnDeathOrFluid: the view narrows inside water and lava (as much as the FOV effects option lets it)
+      const fluidFov = eyeFluid === 1 || eyeFluid === 2 ? 1 + (0.85714287 - 1) * o.fovEffectScale : 1;
       // the crosshair target is picked again for every frame (GameRenderer.pick with the partial tick); those who may not
       // build see no outline, and F1 hides it with the rest of the interface
       let outline: number[][] | null = null;
@@ -2161,7 +2189,8 @@ export class Game {
       // GameRenderer.renderLevel: standing in a portal (or with nausea) the view swirls, squeezed about a turning tilted axis
       let worldRoll = roll;
       {
-        const pi = this.portals.oEffect + (this.portals.effect - this.portals.oEffect) * a, ni = sv.effects.has('nausea') ? 1 : 0, spin = Math.max(pi, ni);
+        // (the distortion effects option scales it by its square)
+        const pi = this.portals.oEffect + (this.portals.effect - this.portals.oEffect) * a, ni = sv.effects.has('nausea') ? 1 : 0, spin = Math.max(pi, ni) * o.screenEffectScale * o.screenEffectScale;
         if (spin > 0) {
           let skew = 5 / (spin * spin + 5) - spin * 0.04; skew *= skew;
           const ang = ((this.portals.spinTime + a * this.portals.spinSpeed) * Math.PI) / 180, h = Math.SQRT2 / 2;
@@ -2174,16 +2203,17 @@ export class Game {
       const nv = this.survival.effects.list.get('night_vision');
       const nightVision = nv && !this.survival.effects.has('darkness') ? (nv.dur === -1 || nv.dur > 200 ? 1 : 0.7 + Math.sin((nv.dur - a) * Math.PI * 0.2) * 0.3) : this.survival.effects.has('conduit_power') ? p.waterVision() : 0;
       // the fog of blindness and darkness (MobEffectFogEnvironment), the pulse of darkness in the light map
-      const efx = this.survival.effects, blind = efx.list.get('blindness'), darkness = efx.has('darkness') ? efx.blendFactor('darkness', a) : undefined;
+      // (Options.darknessEffectScale takes the darkness effect's dimming and pulse down)
+      const efx = this.survival.effects, blind = efx.list.get('blindness'), darkness = efx.has('darkness') ? efx.blendFactor('darkness', a) : undefined, dScale = o.darknessEffectScale;
       frame = { x: cx, y: cy, z: cz, yaw, pitch, fov: this.options.fov * fm * fluidFov, partial: a, eyeFluid, spectator: this.survival.spectator, waterVision: p.waterVision(), outline, underHorizon: cy - 63 < 0 && eyeFluid === 0, roll: worldRoll, minY: w.minY, nightVision, darken: this.darkenO + (this.darken - this.darkenO) * a,
-        blind: blind ? blind.dur : null, darkness, darkScale: darkness ? Math.max(0, Math.cos((this.gameTime - a) * Math.fround(Math.PI) * 0.025) * 0.45 * darkness) : 0 };
+        blind: blind ? blind.dur : null, darkness, darknessDim: darkness ? darkness * dScale : 0, darkScale: darkness ? Math.max(0, Math.cos((this.gameTime - a) * Math.fround(Math.PI) * 0.025) * 0.45 * darkness * dScale) * dScale : 0 };
       // GameRenderer.renderItemInHand: only in first person, not while asleep, not for spectators, not with the interface hidden
       // (and ItemInHandRenderer: nothing in the hands shows while looking through a spyglass); the item activation of a
       // totem shows whenever the interface does (ScreenEffectRenderer)
       this.hand.aspect = this.canvas.clientWidth / Math.max(1, this.canvas.clientHeight);
       const arms = !third && !asleep && !o.hideGui && !sv.spectator && !sv.scoping;
       if (arms || (!o.hideGui && this.hand.activating)) {
-        this.hand.spinning = p.spinTicks > 0;
+        this.hand.spinning = p.spinTicks > 0; this.hand.sleeves = [o.modelParts.right_sleeve !== false, o.modelParts.left_sleeve !== false]; this.hand.mainRight = o.mainHand !== 'left';
         this.hand.build(a, viewRot(p.yaw, p.pitch), roll, p.pitch, p.yaw, w.getLight(Math.floor(ex), Math.floor(ey), Math.floor(ez)), sv.usingItem ? { left: sv.useRemaining, total: sv.useTotal, hand: sv.useHand, kind: sv.useKind, id: sv.usedItemId ?? '', charge: sv.chargeDuration(sv.inv.items[sv.useHand === 1 ? 40 : sv.inv.selected]), feedback: this.spears.ticksSinceFeedback(a) } : null, arms);
         frame.handItems = this.hand.items; frame.handSkin = this.hand.skin; frame.handEntity = this.hand.entity.list; frame.handFov = 70 * fluidFov;
       }
@@ -2479,12 +2509,12 @@ export class Game {
       if (this.lastShot.startsWith(name)) { const n = this.lastShot === name ? 2 : +this.lastShot.slice(name.length + 1) + 1; name += '_' + n; }
       this.lastShot = name;
       c.toBlob((blob) => {
-        if (!blob) { this.chat(this.uiAssets.tr('screenshot.failure', 'no image')); return; }
+        if (!blob) { this.chat(this.uiAssets.tr('screenshot.failure', 'no image'), 'client'); return; }
         const url = URL.createObjectURL(blob), link = document.createElement('a'); link.href = url; link.download = name + '.png';
         document.body.appendChild(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 10000);
-        if (this.mode === 'play') this.chat(this.uiAssets.tr('screenshot.success', '\u00a7n' + name + '.png\u00a7r'));
+        if (this.mode === 'play') this.chat(this.uiAssets.tr('screenshot.success', '\u00a7n' + name + '.png\u00a7r'), 'client');
       }, 'image/png');
-    } catch (e) { this.chat(this.uiAssets.tr('screenshot.failure', String(e))); }
+    } catch (e) { this.chat(this.uiAssets.tr('screenshot.failure', String(e)), 'client'); }
   }
   /** the game mode changes (GameModeCommand.setMode): by command, by the switcher (F3 + F4) or by F3 + N */
   setGameMode(mode: GameMode, quiet = false) {
@@ -2498,7 +2528,8 @@ export class Game {
    * tip (in the first person a point fixed on the view, to the side of the rod's hand; otherwise by the body), black
    */
   private fishingLine(hx: number, hy: number, hz: number, pt: number, frame: Frame): { rgba: number[]; pts: number[] } {
-    const p = this.player, m = this.fishing.castIn(0) ? 1 : -1, ex = p.ox + (p.x - p.ox) * pt, ey = p.eyeY(pt), ez = p.oz + (p.z - p.oz) * pt;
+    // (FishingHookRenderer.getHoldingArm: the arm of the hand that holds the rod)
+    const p = this.player, m = this.fishing.castIn(0) === (this.options.mainHand !== 'left') ? 1 : -1, ex = p.ox + (p.x - p.ox) * pt, ey = p.eyeY(pt), ez = p.oz + (p.z - p.oz) * pt;
     const swing = Math.sin(Math.sqrt(this.hand.swingProgress(pt)) * Math.PI);
     let tx: number, ty: number, tz: number;
     if (this.options.cameraType === 0) {

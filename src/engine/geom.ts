@@ -159,14 +159,14 @@ export const GLINT = 11;
 export const WATER_MASK = 12;
 /** the textures of the shimmer (textures/misc), for items and for what is worn */
 export const GLINT_ITEM = '%enchanted_glint_item', GLINT_ARMOR = '%enchanted_glint_armor';
-/** Options.glintStrength and glintSpeed at their defaults */
-export const GLINT_STRENGTH = 0.75, GLINT_SPEED = 0.5;
+/** Options.glintStrength and glintSpeed (set by the options) */
+export const glintSettings = { strength: 0.75, speed: 0.5 };
 /**
  * TextureTransform.setupGlintTexturing: the texture matrix of the shimmer at a scale (8 for items, 0.5 for entity models,
  * 0.16 for armour) at a time in milliseconds, as [m0..m5] with u' = m0 u + m1 v + m2, v' = m3 u + m4 v + m5
  */
 export function glintMatrix(scale: number, ms: number): number[] {
-  const t = Math.floor(ms * GLINT_SPEED * 8), o0 = Math.fround((t % 110000) / 110000), o1 = Math.fround((t % 30000) / 30000);
+  const t = Math.floor(ms * glintSettings.speed * 8), o0 = Math.fround((t % 110000) / 110000), o1 = Math.fround((t % 30000) / 30000);
   const c = Math.cos(Math.PI / 18), sn = Math.sin(Math.PI / 18);
   // translation(-o0, o1) then rotateZ(10 degrees) then scale
   return [c * scale, -sn * scale, -o0, sn * scale, c * scale, o1];
