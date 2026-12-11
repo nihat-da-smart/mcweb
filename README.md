@@ -95,6 +95,14 @@ the off hand, Q throws, middle click clones in creative. In the creative invento
 Commands work in worlds with "Allow Commands" (on by default for creative worlds): `/gamemode`, `/time`,
 `/give`, `/tp`, `/kill`, `/summon`, `/clear`, `/setblock`, `/fill`, `/gamerule`, `/xp`, `/spawnpoint`,
 `/setworldspawn`, `/seed`, `/locate structure`, `/say`, `/me`, `/help`. The up and down arrows walk through what you sent before.
+While you type a command the chat does what the game's does, worked out from the game's own command tree (the setup
+copies it from your server jar): the arguments in their colours and what cannot be read in red, the usage of what may
+come next or the error at the cursor above the input, and the list of what fits (shown at once with the Command
+Suggestions option, otherwise on Tab; Tab takes one and cycles, the arrows walk the list). It knows block states and
+their properties, items and their components, selectors with `type` and `limit`, coordinates (the block you look at
+first), times with their units and the game's registries. `/fill` takes `replace <filter>` (a block or a #tag),
+`/clear` an item #tag, `/spawnpoint` and `/setworldspawn` a rotation, and `/time query` the day, moon, villager schedule
+and early game timelines (with `repetition`).
 `/summon` takes the entity's data in SNBT after the position, as in the game: `CustomName`, `CustomNameVisible`,
 `NoAI`, `Silent`, `NoGravity`, `Invulnerable`, `Glowing`, `PersistenceRequired`, `Rotation`, `Motion`, `Fire`, `Health`,
 `active_effects`, `equipment` and, for armour stands, `ShowArms`, `Small`, `NoBasePlate`, `Invisible`, `Marker`,
@@ -928,7 +936,7 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 
 - command block and spawner minecarts, the experimental minecart
   movement
-- command suggestions while typing, the menu of a spectator, the language and resource pack screens, the high
+- the menu of a spectator, the language and resource pack screens, the high
   contrast resource pack; the hover text of an advancement's name in the chat
 - multiplayer
 

@@ -84,10 +84,15 @@ export class TextField implements Widget {
   /** the chat input cannot lose its focus */
   canLoseFocus = true;
   private cursor = 0; private highlight = 0; private displayPos = 0; private focusT = 0; private a: UiAssets | null = null; private selecting = false;
-  /** grey italic text of a draft (ChatScreen.formatChat) */
-  format: ((s: string) => string) | null = null;
+  /** EditBox.addFormatter: the text from `offset` with its colours (a draft's grey, a command's arguments), or null */
+  format: ((s: string, offset: number) => string | null) | null = null;
+  /** EditBox.setSuggestion: grey text after the cursor at the end (what a command suggestion would add) */
+  suggestion: string | null = null;
   constructor(public x: number, public y: number, public w: number, public h: number, public onChange: (v: string) => void = () => {}) {}
-  private get innerWidth() { return this.bordered ? this.w - 8 : this.w; }
+  get innerWidth() { return this.bordered ? this.w - 8 : this.w; }
+  get cursorPos() { return this.cursor; }
+  /** EditBox.getScreenX: where a character of the text is (from the start, however it is scrolled) */
+  screenX(i: number) { return i > this.value.length ? this.x : this.x + this.width(this.value.slice(0, i)); }
   private get textX() { return this.x + (this.centered ? Math.trunc((this.w - this.width(this.fit(this.value.slice(this.displayPos), this.innerWidth))) / 2) : this.bordered ? 4 : 0); }
   private get textY() { return this.bordered ? this.y + Math.floor((this.h - 8) / 2) : this.y; }
   private width(s: string) { return this.a ? this.a.textWidth(s) : s.length * 6; }
@@ -127,6 +132,7 @@ export class TextField implements Widget {
   private moveCursorTo(pos: number, extend: boolean) { this.setCursor(pos); if (!extend) this.highlight = this.cursor; }
   moveCursorToEnd(extend: boolean) { this.moveCursorTo(this.value.length, extend); }
   moveCursorToStart(extend = false) { this.moveCursorTo(0, extend); }
+  setCursorPosition(pos: number) { this.setCursor(pos); }
   setHighlightPos(pos: number) { this.highlight = Math.min(Math.max(pos, 0), this.value.length); }
   private scrollTo(pos: number) {
     this.displayPos = Math.min(this.displayPos, this.value.length);
@@ -141,14 +147,15 @@ export class TextField implements Widget {
     if (inside(this, mx, my)) g.requestCursor(this.active ? 'text' : 'not-allowed');
     if (this.bordered) g.sprite(this.focused ? 'widget/text_field_highlighted' : 'widget/text_field', this.x, this.y, this.w, this.h);
     const rel = this.cursor - this.displayPos, shown = this.fit(this.value.slice(this.displayPos), this.innerWidth), onScreen = rel >= 0 && rel <= shown.length;
-    const showCursor = this.focused && Math.floor((now - this.focusT) / 300) % 2 === 0 && onScreen, ty = this.textY, fmt = (s: string) => (this.format ? this.format(s) : s);
+    const showCursor = this.focused && Math.floor((now - this.focusT) / 300) % 2 === 0 && onScreen, ty = this.textY, fmt = (s: string, at: number) => (this.format ? this.format(s, at) ?? s : s);
     let drawX = this.textX; const relHi = Math.min(Math.max(this.highlight - this.displayPos, 0), shown.length);
-    if (shown) { const half = onScreen ? shown.slice(0, rel) : shown; g.formatted(fmt(half), drawX, ty, this.textColor, this.shadow); drawX += this.width(half) + 1; }
+    if (shown) { const half = onScreen ? shown.slice(0, rel) : shown; g.formatted(fmt(half, this.displayPos), drawX, ty, this.textColor, this.shadow); drawX += this.width(half) + 1; }
     const insert = this.cursor < this.value.length || this.value.length >= this.maxLength;
     let cursorX = drawX;
     if (!onScreen) cursorX = rel > 0 ? this.textX + this.w : this.textX; else if (insert) { cursorX--; drawX--; }
-    if (shown && onScreen && rel < shown.length) g.formatted(fmt(shown.slice(rel)), drawX, ty, this.textColor, this.shadow);
+    if (shown && onScreen && rel < shown.length) g.formatted(fmt(shown.slice(rel), this.cursor), drawX, ty, this.textColor, this.shadow);
     if (this.hint && !shown && !this.focused) g.formatted(this.hint, drawX, ty, 0x707070, this.shadow);
+    if (!insert && this.suggestion !== null) g.text(this.suggestion, cursorX - 1, ty, 0x808080, this.shadow);
     if (relHi !== rel) {
       // GuiGraphics.textHighlight: the selection in inverted colours (here: a blue veil)
       const hx = this.textX + this.width(shown.slice(0, relHi)), x0 = Math.min(cursorX, this.x + this.w), x1 = Math.min(hx - 1, this.x + this.w);

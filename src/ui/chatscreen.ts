@@ -5,6 +5,7 @@ import { Screen, TextField, LEFT } from './ui';
 import type { Gfx } from './gfx';
 import type { Game } from '../engine/game';
 import { RestrictionsScreen } from './controls';
+import { CommandSuggestions } from './cmdsuggest';
 
 /** ChatScreen.ExitReason: closed on purpose (Escape), sent, or taken away by something else */
 type ExitReason = 'intentional' | 'done' | 'interrupted';
@@ -13,6 +14,7 @@ export class ChatScreen extends Screen {
   private exitReason: ExitReason = 'interrupted';
   /** a restricted chat shows the line that leads to the restrictions (DisplayMode.FOREGROUND_RESTRICTED) */
   private restricted = false;
+  private suggestions!: CommandSuggestions;
   constructor(private game: Game, private initial: string, private isDraft = false) { super(); }
   /** ChatComponent.createScreen: a kept draft comes back (a command draft only for the command key), else the prefix */
   static open(game: Game, prefix: string): ChatScreen {
@@ -27,39 +29,25 @@ export class ChatScreen extends Screen {
     this.input = this.add(new TextField(4, this.height - 12, this.width - 4, 12));
     this.input.maxLength = 256; this.input.bordered = false; this.input.canLoseFocus = false; this.input.setFocused(true);
     this.input.setValue(this.initial);
-    // formatChat: a draft is grey and in italics until it is edited
-    this.input.format = (s) => (this.isDraft ? '§7§o' + s : s);
-    this.input.onChange = (v) => { this.initial = v; this.isDraft = false; };
-    this.restricted = chat.abilities().restricted;
+    // formatChat: a draft is grey and in italics until it is edited; otherwise a command's colours
+    this.input.format = (s, at) => (this.isDraft ? '§7§o' + s : this.suggestions.format(s, at));
+    // onEdited
+    this.input.onChange = (v) => { this.initial = v; this.isDraft = false; this.suggestions.setAllowSuggestions(true); this.suggestions.updateCommandInfo(); };
+    const a = chat.abilities();
+    this.restricted = a.restricted;
+    this.suggestions = new CommandSuggestions(this.game, this, this.input);
+    this.suggestions.allowHiding = false; this.suggestions.setAllowSuggestions(false);
+    this.suggestions.messagesAllowed = a.sendMessages; this.suggestions.commandsAllowed = a.sendCommands;
+    this.suggestions.updateCommandInfo();
   }
   renderBackground() { /* the world stays as it is */ }
-  /**
-   * CommandSuggestions.renderUsage for what the restrictions allow: a chat line or a command the options forbid says so
-   * above the input, in red
-   */
-  private usage(): string | null {
-    const a = this.game.chatHud.abilities(), v = this.input.value;
-    if (!v.trim()) return null;
-    if (v.startsWith('/')) {
-      const name = v.slice(1).split(' ')[0];
-      // (the commands with a message argument send a message too: CommandSuggestions.hasMessageArguments)
-      if (!a.sendCommands) return this.game.uiAssets.tr('chat_screen.commands_not_allowed');
-      if (['me', 'say', 'msg', 'tell', 'w', 'teammsg', 'tm'].includes(name) && v.includes(' ') && !a.sendMessages) return this.game.uiAssets.tr('chat_screen.messages_not_allowed');
-      return null;
-    }
-    return a.sendMessages ? null : this.game.uiAssets.tr('chat_screen.messages_not_allowed');
-  }
   render(g: Gfx, mx: number, my: number, now: number) {
     // Options.getBackgroundColor: half black, or the text background opacity when the background is everywhere
     const o = this.game.options;
     g.fill(2, this.height - 14, this.width - 4, 12, o.backgroundForChatOnly ? 0x80000000 : (Math.round(o.textBackgroundOpacity * 255) << 24) >>> 0);
     this.game.chatHud.render(g, this.restricted);
     super.render(g, mx, my, now);
-    const u = this.usage();
-    if (u) {
-      const y = this.height - 14 - 13, w = g.a.textWidth(u), x = 4;
-      g.fill(x - 1, y, w + 2, 12, 0xd0000000); g.text(u, x, y + 2, 0xff5555);
-    }
+    this.suggestions.render(g, mx, my);
     // the pending lines and the restriction line answer a click (with a pointer over them)
     const chat = this.game.chatHud, over = (r: { x0: number; y0: number; x1: number; y1: number } | null) => !!r && mx >= r.x0 && mx < r.x1 && my >= r.y0 && my < r.y1;
     if (over(chat.queueAt) || over(chat.restrictedAt)) g.requestCursor('pointer');
@@ -67,6 +55,7 @@ export class ChatScreen extends Screen {
   }
   mouseDown(mx: number, my: number, button: number, dbl = false): boolean {
     const chat = this.game.chatHud, over = (r: { x0: number; y0: number; x1: number; y1: number } | null) => !!r && mx >= r.x0 && mx < r.x1 && my >= r.y0 && my < r.y1;
+    if (this.suggestions.mouseClicked(mx, my)) return true;
     if (button === LEFT && over(chat.queueAt)) { if (chat.queueSize) chat.acceptNext(); return true; }
     if (button === LEFT && over(chat.restrictedAt)) { this.ui.open(new RestrictionsScreen(this.game, this)); return true; }
     return super.mouseDown(mx, my, button, dbl);
@@ -77,17 +66,19 @@ export class ChatScreen extends Screen {
     if (pos === this.historyPos) return;
     if (pos === max) { this.historyPos = max; this.input.setValue(this.historyBuffer); return; }
     if (this.historyPos === max) this.historyBuffer = this.input.value;
-    this.input.setValue(recent[pos]); this.historyPos = pos;
+    this.input.setValue(recent[pos]); this.suggestions.setAllowSuggestions(false); this.historyPos = pos;
   }
   keyDown(e: KeyboardEvent): boolean {
     const chat = this.game.chatHud;
+    // the suggestions' keys first (the list's arrows, Tab, and Escape to hide it)
+    if (this.suggestions.keyPressed(e)) return true;
     if (e.code === 'Escape') { this.exitReason = 'intentional'; this.ui.close(); return true; }
     // Backspace on a draft clears it at once
     if (this.isDraft && e.code === 'Backspace') { this.input.setValue(''); this.isDraft = false; return true; }
     if (this.input.keyDown(e)) return true;
     if (e.code === 'Enter' || e.code === 'NumpadEnter') {
       // CommandSuggestions.hasAllowedInput: what the restrictions forbid is not sent
-      if (this.usage()) return true;
+      if (!this.suggestions.hasAllowedInput()) return true;
       const v = this.input.value; this.exitReason = 'done'; this.ui.close(); chat.send(v); return true;
     }
     switch (e.key) {
@@ -100,6 +91,7 @@ export class ChatScreen extends Screen {
   }
   mouseScrolled(_mx: number, _my: number, _sx: number, scrollY: number): boolean {
     let y = Math.min(Math.max(scrollY, -1), 1);
+    if (this.suggestions.mouseScrolled(y)) return true;
     if (!this.ui.shift) y *= 7;
     this.game.chatHud.scrollBy(Math.trunc(y));
     return true;

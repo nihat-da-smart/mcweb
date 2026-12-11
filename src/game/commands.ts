@@ -147,6 +147,28 @@ export class Commands {
     }
     return s;
   }
+  /** BlockPredicateArgument: a block with the properties it must have, or a #tag of blocks */
+  private blockPredicate(r: Reader): (s: number) => boolean {
+    const at = r.pos, w = this.need(r), b = this.game.blocks, m = /^(#?)([a-z0-9_.:\/-]+)(?:\[(.*)\])?$/.exec(w);
+    if (!m) throw new Fail(this.tr('argument.block.id.invalid', w), at);
+    const id = m[2].includes(':') ? m[2] : 'minecraft:' + m[2], props = (m[3] ?? '').split(',').map((x) => x.split('=').map((y) => y.trim())).filter((p) => p[0]);
+    let blocks: Set<number>;
+    if (m[1]) {
+      const tag = this.game.worldgen.blockTags?.[id] as string[] | undefined;
+      if (!tag) throw new Fail(this.tr('arguments.block.tag.unknown', id), at);
+      blocks = new Set(tag.filter((n) => b.has(short(n))).map((n) => b.block(short(n))));
+    } else {
+      if (!id.startsWith('minecraft:') || !b.has(short(id))) throw new Fail(this.tr('argument.block.id.invalid', id), at);
+      const blk = b.block(short(id)), names = b.props[blk];
+      for (const [k, v] of props) {
+        const p = names.find((q) => q[0] === k);
+        if (!p) throw new Fail(this.tr('argument.block.property.unknown', id, k), at);
+        if (!p[1].includes(v)) throw new Fail(this.tr('argument.block.property.invalid', id, v, k), at);
+      }
+      blocks = new Set([blk]);
+    }
+    return (s) => blocks.has(b.stateBlock[s]) && props.every(([k, v]) => !b.hasProp(s, k) || b.get(s, k) === v);
+  }
   /**
    * BlockInput.place for /setblock and /fill: the state takes the shape its neighbours ask for (unless strict), is set
    * without block updates, and the neighbours hear of it afterwards (Level.updateNeighboursOnBlockSet)
@@ -219,8 +241,14 @@ export class Commands {
         const what = this.need(r);
         if (what === 'gametime') this.ok('commands.time.query.gametime', g.gameTime);
         else if (what === 'time') this.ok('commands.time.query.absolute', clock, g.dayTime);
-        else if (short(what) === 'day') this.ok('commands.time.query.timeline', 'minecraft:day', ((g.dayTime % 24000) + 24000) % 24000);
-        else throw new Fail(this.tr('command.unknown.argument'), r.pos - what.length);
+        else {
+          // queryTimelineTicks / queryTimelineRepetitions: where the clock is in the timeline's period, or how many have gone
+          const id = what.includes(':') ? what : 'minecraft:' + what, tl = g.worldgen.timelines?.[id] as { period_ticks?: number } | undefined;
+          if (!tl) throw new Fail(this.tr('argument.resource.not_found', id, 'minecraft:timeline'), r.pos - what.length);
+          const p = tl.period_ticks ?? 0;
+          if (r.done) this.ok('commands.time.query.timeline', id, p ? ((g.dayTime % p) + p) % p : g.dayTime);
+          else { const at2 = r.pos; if (this.need(r) !== 'repetition') throw new Fail(this.tr('command.unknown.argument'), at2); this.ok('commands.time.query.timeline.repetitions', id, p ? Math.floor(g.dayTime / p) : 0); }
+        }
       } else if (sub === 'pause' || sub === 'resume') {
         const pause = sub === 'pause';
         if (g.rules.clockPaused === pause) throw new Fail(this.tr(pause ? 'commands.time.pause.already_paused' : 'commands.time.pause.already_running', clock));
@@ -358,10 +386,17 @@ export class Commands {
     clear(this: Commands, r: Reader) {
       const g = this.game, sv = g.survival;
       if (!r.done) this.targets(r, true);
-      const id = r.done ? null : this.item(r), max = r.done ? -1 : this.int(r, 0);
+      // (an item, or a #tag of items: ItemPredicateArgument)
+      let ids: Set<string> | null = null;
+      if (!r.done && r.text[r.pos] === '#') {
+        const at = r.pos, w = this.need(r), tag = short(w.slice(1)), list = sv.gameData.itemTags?.[tag] as string[] | undefined;
+        if (!list) throw new Fail(this.tr('arguments.item.tag.unknown', w.slice(1).includes(':') ? w.slice(1) : 'minecraft:' + w.slice(1)), at);
+        ids = new Set(list.map(short));
+      } else if (!r.done) ids = new Set([this.item(r)]);
+      const max = r.done ? -1 : this.int(r, 0);
       let n = 0;
       for (let i = 0; i < sv.inv.items.length; i++) {
-        const s = sv.inv.items[i]; if (!s || (id && s.id !== id)) continue;
+        const s = sv.inv.items[i]; if (!s || (ids && !ids.has(s.id))) continue;
         if (max === 0) { n += s.count; continue; }
         const take = max < 0 ? s.count : Math.min(s.count, max - n); n += take; s.count -= take; if (s.count <= 0) sv.inv.items[i] = null;
         if (max > 0 && n >= max) break;
@@ -380,9 +415,14 @@ export class Commands {
       this.ok('commands.setblock.success', x, y, z);
     },
     fill(this: Commands, r: Reader) {
-      const g = this.game, a = this.blockPos(r), b = this.blockPos(r), state = this.block(r), mode = r.done ? 'replace' : this.need(r);
+      const g = this.game, a = this.blockPos(r), b = this.blockPos(r), state = this.block(r);
+      let mode = r.done ? 'replace' : this.need(r), filter: ((s: number) => boolean) | null = null;
       if (!['replace', 'destroy', 'keep', 'hollow', 'outline', 'strict'].includes(mode)) throw new Fail(this.tr('command.unknown.argument'), r.pos - mode.length);
-      r.rest();
+      // replace <filter> [destroy|hollow|outline|strict]: only the blocks the filter takes
+      if (mode === 'replace' && !r.done) {
+        filter = this.blockPredicate(r);
+        if (!r.done) { const at = r.pos; mode = this.need(r); if (!['destroy', 'hollow', 'outline', 'strict'].includes(mode)) throw new Fail(this.tr('command.unknown.argument'), at); }
+      }
       const lo = [0, 1, 2].map((i) => Math.min(a[i], b[i])), hi = [0, 1, 2].map((i) => Math.max(a[i], b[i]));
       const volume = (hi[0] - lo[0] + 1) * (hi[1] - lo[1] + 1) * (hi[2] - lo[2] + 1);
       // (the game rule max_block_modifications)
@@ -394,6 +434,7 @@ export class Commands {
       for (let z = lo[2]; z <= hi[2]; z++) for (let y = lo[1]; y <= hi[1]; y++) for (let x = lo[0]; x <= hi[0]; x++) {
         const edge = x === lo[0] || x === hi[0] || y === lo[1] || y === hi[1] || z === lo[2] || z === hi[2];
         let st = state;
+        if (filter && !filter(g.world.getState(x, y, z))) continue;
         if (mode === 'outline' && !edge) continue;
         if (mode === 'hollow' && !edge) st = 0;
         if (mode === 'keep' && !(g.info.flags[g.world.getState(x, y, z)] & F.AIR)) continue;
@@ -499,13 +540,16 @@ export class Commands {
       const g = this.game, p = g.player;
       if (!r.done) this.targets(r, true);
       const [x, y, z] = r.done ? [Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)] : this.blockPos(r);
-      g.sleep.setRespawn(x, y, z, p.yaw);
-      this.ok('commands.spawnpoint.success.single', x, y, z, p.yaw.toFixed(1), '0.0', 'minecraft:overworld', this.playerName);
+      // (a rotation after the position: the yaw and pitch, ~ from the player's)
+      const [yaw, pitch] = r.done ? [p.yaw, p.pitch] : [this.coord(r, p.yaw, false), this.coord(r, p.pitch, false)];
+      g.sleep.setRespawn(x, y, z, yaw);
+      this.ok('commands.spawnpoint.success.single', x, y, z, yaw.toFixed(1), pitch.toFixed(1), 'minecraft:overworld', this.playerName);
     },
     setworldspawn(this: Commands, r: Reader) {
       const g = this.game, p = g.player, [x, y, z] = r.done ? [Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)] : this.blockPos(r);
+      const [yaw, pitch] = r.done ? [0, 0] : [this.coord(r, p.yaw, false), this.coord(r, p.pitch, false)];
       g.worldSpawn = [x, y, z];
-      this.ok('commands.setworldspawn.success', x, y, z, '0.0', '0.0', 'minecraft:overworld');
+      this.ok('commands.setworldspawn.success', x, y, z, yaw.toFixed(1), pitch.toFixed(1), 'minecraft:overworld');
     },
   };
 }

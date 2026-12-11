@@ -104,6 +104,7 @@ try {
 const run = (script, ...args) => execFileSync(process.execPath, [path.join(root, 'tools', script), ...args], { cwd: root, stdio: 'inherit' });
 run('build-blocks.mjs', reports);
 run('build-items.mjs', reports);
+run('build-commands.mjs', reports);
 run('build-data.mjs', clientDir);
 run('build-worldgen.mjs', clientDir, reports);
 run('build-structures.mjs', clientDir);
