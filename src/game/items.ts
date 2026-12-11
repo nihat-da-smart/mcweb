@@ -38,7 +38,9 @@ export interface ItemStack { id: string; count: number; /** the damage component
   /** map_id: the map a filled map shows; map_decorations: the marks an explorer map carries (its target); map_post_processing */
   map?: number; mapDecorations?: Record<string, { type: string; x: number; z: number; rotation: number }>; mapPost?: 'scale' | 'lock';
   /** writable_book_content (the pages of a book and quill) and written_book_content (pages, title, author, generation) */
-  book?: import('./books').BookData; }
+  book?: import('./books').BookData;
+  /** lodestone_tracker: the lodestone a compass points to (none once it is gone), and whether it is still followed */
+  lodestone?: { dim: string; pos: [number, number, number] | null; tracked: boolean }; }
 /** BannerPatternLayers.Layer: a pattern in a dye colour */
 export interface BannerLayer { pattern: string; color: string }
 /** FireworkExplosion: its shape, colours and the colours it fades to, a trail, a twinkle */
@@ -86,7 +88,7 @@ export class Items {
     && (a.instrument ?? this.data.get(a.id, 'instrument')) === (b.instrument ?? this.data.get(b.id, 'instrument'))
     && JSON.stringify(a.bees ?? this.data.get(a.id, 'bees') ?? null) === JSON.stringify(b.bees ?? this.data.get(b.id, 'bees') ?? null)
     && JSON.stringify(a.blockState ?? this.data.get(a.id, 'block_state') ?? null) === JSON.stringify(b.blockState ?? this.data.get(b.id, 'block_state') ?? null)
-    && this.potKey(a) === this.potKey(b) && JSON.stringify(a.book ?? null) === JSON.stringify(b.book ?? null); }
+    && this.potKey(a) === this.potKey(b) && JSON.stringify(a.book ?? null) === JSON.stringify(b.book ?? null) && JSON.stringify(a.lodestone ?? null) === JSON.stringify(b.lodestone ?? null); }
   /** a stack's pot_decorations as text (its own, or the item's default: the four bricks of a plain pot) */
   private potKey(s: ItemStack): string {
     if (s.pot) return s.pot.join(',');
@@ -103,6 +105,7 @@ export class Items {
     if (s.pot) c.pot = [...s.pot];
     if (s.map !== undefined) c.map = s.map; if (s.mapDecorations) c.mapDecorations = JSON.parse(JSON.stringify(s.mapDecorations)); if (s.mapPost) c.mapPost = s.mapPost;
     if (s.book) c.book = { ...s.book, pages: s.book.pages.slice() };
+    if (s.lodestone) c.lodestone = { ...s.lodestone, pos: s.lodestone.pos ? [...s.lodestone.pos] as [number, number, number] : null };
     return c; }
   inTag(id: string, tag: string): boolean {
     tag = tag.replace(/^#/, '').replace(/^minecraft:/, '');

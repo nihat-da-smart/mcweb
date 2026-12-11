@@ -39,6 +39,8 @@ export class Enchantments {
     if (!s) return false;
     const o = this.items.data.get(s.id, 'enchantment_glint_override');
     if (o !== undefined) return !!o;
+    // CompassItem.isFoil: a compass bound to a lodestone
+    if (s.lodestone) return true;
     return !!s.ench && Object.keys(s.ench).length > 0;
   }
   /** ItemStack.enchant: a higher level replaces a lower one */

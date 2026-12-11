@@ -14,6 +14,8 @@ import { lightWord } from '../engine/dynamic';
 const DX = [0, 0, 0, 0, -1, 1], DY = [-1, 1, 0, 0, 0, 0], DZ = [0, 0, -1, 1, 0, 0];
 /** Direction.get2DDataValue of the horizontal directions (south 0, west 1, north 2, east 3) */
 const D2 = [-1, -1, 2, 0, 1, 3];
+/** Direction steps: down, up, north, south, west, east */
+const STEP = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]];
 
 export interface Frame {
   id: number; glow: boolean;
@@ -203,7 +205,10 @@ export class Frames {
         drawMapSurface(P, g.special.batches, look, true, lightWord(f.glow ? 0xfd : light), -0.2, g.hand.mapText);
       } else if (f.item) {
         P.rotate(2, (f.rotation * 360) / 8); P.scale(0.5, 0.5, 0.5);
-        g.hand.emitFixed(P, out, g.special.batches, f.item.id, f.glow ? 0xff : light, f.item);
+        // (a compass or clock in a frame turns with the frame: ItemFrame.getVisualRotationYInDegrees, the frame's own seed)
+        const st = STEP[f.dir], yaw = 180 + D2[f.dir] * 90 + f.rotation * 45 + (f.dir === 0 ? -90 : f.dir === 1 ? 90 : 0);
+        const v = g.needles.variant(f.item, { x: f.x + 0.5 - st[0] * 0.46875, y: f.y + 0.5 - st[1] * 0.46875, z: f.z + 0.5 - st[2] * 0.46875, yaw, local: false }, f.id);
+        g.hand.emitFixed(P, out, g.special.batches, f.item.id, f.glow ? 0xff : light, f.item, false, v === -1 ? -2 : v);
       }
     }
   }

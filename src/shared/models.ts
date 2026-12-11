@@ -16,6 +16,8 @@ export interface AssetsJson {
     /** a loaded crossbow's models by what it holds (ChargeType: arrow, rocket) */ charged?: Record<string, ItemPartJson[]>;
     /** a fishing rod with its line out (FishingRodCast) */ cast?: ItemPartJson[];
     /** trimmed armour's models by trim material (SelectItemModel on trim_material) */ trims?: Record<string, ItemPartJson[]>;
+    /** a needle (compasses, the clock): every frame, and the tree that picks one (RangeSelectItemModel on compass and time) */
+    frames?: ItemPartJson[][]; needle?: NeedleNode;
   }>;
   /** EquipmentClientInfo: the texture layers of an equipment asset per layer type (humanoid, humanoid_leggings) */
   equipment?: Record<string, Record<string, { texture: string; dye?: number; dyeable?: boolean }[]>>;
@@ -26,6 +28,14 @@ export interface AssetsJson {
   order?: string[];
   blockstates: Record<string, { variants?: [string, VariantDef[]][]; multipart?: { when: any; apply: VariantDef[] }[] }>;
 }
+/**
+ * the item model tree of a needle: a fixed frame, a RangeSelectItemModel on compass or time (its thresholds and frames), a
+ * ConditionalItemModel on has_component, or a SelectItemModel on context_dimension
+ */
+export type NeedleNode = { frame: number }
+  | { range: 'compass' | 'time'; target?: string; source?: string; wobble: boolean; scale: number; thresholds: number[]; frames: number[]; fallback: number }
+  | { component: string; on_true: NeedleNode; on_false: NeedleNode }
+  | { dimension: Record<string, NeedleNode>; fallback: NeedleNode };
 export interface ItemPartJson { model: string; tints: number[]; shift: number[] | null; special?: string; /** ItemTintSource kinds that depend on the stack ('potion', 'dye', 'firework'; '' for the others) */ kinds?: string[]; }
 export interface VariantDef { model: string; x: number; y: number; uvlock: boolean; weight: number; }
 export interface DisplayTransform { r: number[]; t: number[]; s: number[]; }

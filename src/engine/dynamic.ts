@@ -246,8 +246,11 @@ export class Effects {
     p.vx = p.vy = p.vz = 0; p.life = Math.floor(Math.random() * 10) + 1;
   }
   /** ClientLevel.addParticle for the sprite particles (the providers of ParticleResources) */
+  /** the spore blossom specks there are (ParticleLimit.SPORE_BLOSSOM: a thousand at most) */
+  private spores = 0;
   spawn(kind: string, x: number, y: number, z: number, xa = 0, ya = 0, za = 0, rgb?: number[], power = 1) {
     if (kind === 'explosion_emitter') { this.emitters.push({ x, y, z, age: 0 }); return; }
+    if (kind === 'spore_blossom_air') { if (this.spores >= 1000) return; this.spores++; }
     // GustSeedParticle.Provider: the large gust of three blocks for seven ticks, the small one of a block every third tick
     if (kind === 'gust_emitter_large' || kind === 'gust_emitter_small') { this.emitters.push({ x, y, z, age: 0, gust: kind === 'gust_emitter_large' ? [3, 7, 0] : [1, 3, 2] }); return; }
     const frames = this.particleDefs[kind]; if (!frames || !frames.length || this.sprites.length > 8192) return;
@@ -487,6 +490,15 @@ export class Effects {
       case 'landing_honey':
         p.bw = 0.005; p.bh = 0.01; p.gravity = 1.5; p.life = Math.trunc(128 / (R() * 0.8 + 0.2)); p.r = 0.522; p.g = 0.408; p.b = 0.082;
         break;
+      // DripParticle.SporeBlossomFallProvider: a green speck that sinks slowly and is gone where it lands
+      case 'falling_spore_blossom':
+        p.bw = 0.005; p.bh = 0.01; p.gravity = 0.125; p.life = Math.trunc(64 / (Math.fround(R()) * 0.8 + 0.1)); p.r = 0.32; p.g = 0.5; p.b = 0.22;
+        break;
+      // SuspendedParticle.SporeBlossomAirProvider: a speck that hangs in the air for half a minute or so, drifting
+      case 'spore_blossom_air':
+        scatter(0, -0.8, 0); p.y -= 0.125; p.oy = p.y; p.size *= R() * 0.6 + 0.6; p.life = 500 + Math.floor(R() * 501);
+        p.physics = false; p.friction = 1; p.gravity = 0.01; p.r = 0.32; p.g = 0.5; p.b = 0.22; p.tex = frames[Math.floor(R() * frames.length)];
+        break;
       case 'falling_nectar':
         p.bw = 0.005; p.bh = 0.01; p.gravity = 0.175; p.life = Math.trunc(16 / (R() * 0.8 + 0.2)); p.r = 0.92; p.g = 0.782; p.b = 0.72;
         break;
@@ -623,7 +635,7 @@ export class Effects {
     }
     // a falling drop of honey that lands spreads, with its drip; nectar is just gone
     if (k === 'falling_honey' && p.onGround) { this.spawn('landing_honey', p.x, p.y, p.z); this.onDrip?.(p.x, p.y, p.z); return false; }
-    if (k === 'falling_nectar' && p.onGround) return false;
+    if ((k === 'falling_nectar' || k === 'falling_spore_blossom') && p.onGround) return false;
     if (k === 'dripping_water' || k === 'dripping_lava' || k === 'falling_water' || k === 'falling_lava' || k === 'landing_lava' || k === 'dripping_dripstone_water' || k === 'dripping_dripstone_lava' || k === 'falling_dripstone_water' || k === 'falling_dripstone_lava') {
       // a falling drop that lands splashes (water) or spreads (lava); one of pointed dripstone is heard
       // (DripstoneFallAndLandParticle.postMoveUpdate)
@@ -768,6 +780,8 @@ export class Effects {
     // the ones born during this loop (the smoke of lava drops) start ticking on the next tick
     for (let i = len; i < sp.length; i++) sp[n++] = sp[i];
     sp.length = n;
+    let spores = 0; for (let i = 0; i < n; i++) if (sp[i].kind === 'spore_blossom_air') spores++;
+    this.spores = spores;
   }
   get particleCount() { return this.particles.length + this.sprites.length; }
 

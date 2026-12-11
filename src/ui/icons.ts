@@ -91,7 +91,7 @@ export class Icons {
     const loaded = variant === -3 ? item.charged?.arrow : variant === -4 ? item.charged?.rocket : undefined;
     // (trimmed armour shows its trim: SelectItemModel on trim_material)
     const trimmed = st?.trim ? item.trims?.[st.trim.material] : undefined;
-    for (const part of (variant >= 0 && item.using?.[variant] ? item.using[variant].parts : loaded ?? trimmed ?? (ctx === 'gui' ? item.gui ?? item.parts : item.parts))) {
+    for (const part of (variant <= -100 ? item.frames?.[-100 - variant] ?? [] : variant >= 0 && item.using?.[variant] ? item.using[variant].parts : loaded ?? trimmed ?? (ctx === 'gui' ? item.gui ?? item.parts : item.parts))) {
       const model = this.assets.models[part.model]; if (!model) continue;
       const d: DisplayTransform = (ctx === 'gui' ? model.gui : model.fp) ?? { r: [0, 0, 0], t: [0, 0, 0], s: [1, 1, 1] };
       const R = mm(rx((d.r[0] * Math.PI) / 180), mm(ry((d.r[1] * Math.PI) / 180), rz((d.r[2] * Math.PI) / 180)));

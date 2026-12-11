@@ -179,6 +179,32 @@ const items = {}; let tabs = [], itemOrder = [];
       for (const c of def.model.cases) for (const w of Array.isArray(c.when) ? c.when : [c.when]) { charged[w] = pick(c.model, null); for (const p of charged[w]) modelNames.add(p.model); }
       items[id].charged = charged;
     }
+    // RangeSelectItemModel on compass and time (compasses, the clock): each frame's models and the tree that picks the frame
+    {
+      const frames = [], keys = new Map();
+      const frame = (parts) => { const k = JSON.stringify(parts); let i = keys.get(k); if (i === undefined) { i = frames.length; frames.push(parts); keys.set(k, i); for (const p of parts) modelNames.add(p.model); } return i; };
+      const needle = (node, shift) => {
+        if (!node) return null;
+        const tr = node.transformation && node.transformation.translation ? node.transformation.translation : shift, t = strip(node.type);
+        if (t === 'range_dispatch' && ['compass', 'time'].includes(strip(node.property))) {
+          const e = [...node.entries].sort((a, b) => a.threshold - b.threshold);
+          return { range: strip(node.property), target: node.target, source: node.source, wobble: node.wobble ?? true, scale: node.scale ?? 1, thresholds: e.map((x) => x.threshold), frames: e.map((x) => frame(pick(x.model, tr))), fallback: frame(pick(node.fallback, tr)) };
+        }
+        if (t === 'condition' && strip(node.property) === 'has_component') {
+          const a = needle(node.on_true, tr), b = needle(node.on_false, tr);
+          return a || b ? { component: strip(node.component), on_true: a ?? { frame: frame(pick(node.on_true, tr)) }, on_false: b ?? { frame: frame(pick(node.on_false, tr)) } } : null;
+        }
+        if (t === 'select' && strip(node.property) === 'context_dimension') {
+          const cases = {}; let any = false;
+          for (const c of node.cases) { const n = needle(c.model, tr); any = any || !!n; for (const w of [c.when].flat()) cases[w] = n ?? { frame: frame(pick(c.model, tr)) }; }
+          const fb = needle(node.fallback, tr); any = any || !!fb;
+          return any ? { dimension: cases, fallback: fb ?? { frame: frame(pick(node.fallback, tr)) } } : null;
+        }
+        return null;
+      };
+      const nd = needle(def.model, null);
+      if (nd) { items[id].needle = nd; items[id].frames = frames; }
+    }
     // ClientItem.Properties: first person swap animation settings
     if (def.hand_animation_on_swap === false) items[id].noSwap = true;
     if (typeof def.swap_animation_scale === 'number' && def.swap_animation_scale !== 1) items[id].swapScale = def.swap_animation_scale;

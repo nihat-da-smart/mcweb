@@ -275,6 +275,18 @@ export class ItemUse {
       g.survival.damageHeld(1); return 1;
     }
     if (held.id === 'bone_meal' && this.boneMeal(h)) return 1;
+    // CompassItem.useOn a lodestone: the compass follows it (one of a stack becomes a lodestone compass of its own)
+    if (held.id === 'compass' && g.blocks.name(h.state) === 'lodestone') {
+      g.sounds.play('item.lodestone_compass.lock', 1, 1, [h.x + 0.5, h.y + 0.5, h.z + 0.5]);
+      const tracker = { dim: g.dim, pos: [h.x, h.y, h.z] as [number, number, number], tracked: true }, sv = g.survival;
+      if (!sv.creative && held.count === 1) held.lodestone = tracker;
+      else {
+        const c = sv.items.copy(held, 1); c.lodestone = tracker;
+        if (!sv.creative) sv.consumeHeld();
+        sv.inv.add(c); if (c.count > 0) sv.throwItem(c, false);
+      }
+      return 1;
+    }
     if (held.id === 'flint_and_steel' || held.id === 'fire_charge') return this.ignite(h, held.id);
     // HangingEntityItem.useOn: a painting on the side of a block
     if (held.id === 'painting') return g.paintings.place(h, held);

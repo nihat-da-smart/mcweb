@@ -588,6 +588,11 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   Copy maps by crafting them with empty maps, zoom out with eight paper (up to 1:16), and at the cartography table
   copy, zoom out or lock them. Explorer maps from shipwrecks, ruins and cartographers point at their structure over
   the sketch of the coast. Maps are kept with the world
+- compasses and clocks: the needle points to the world spawn as you turn (swinging past and settling, as in the
+  game), spins in the Nether and the End, and the clock shows the sun's place in the sky (spinning off the overworld);
+  in the inventory, in hand and in item frames (turned with the frame). A compass used on a lodestone becomes a
+  lodestone compass (with the glint; one of a stack becomes a compass of its own) that points there until the
+  lodestone is broken, and the recovery compass points to where you last died
 - fishing: cast the rod and the bobber flies out on its line, floats on the water, and fish come near (their
   wake runs in, some only look and splash); rain hurries them, a roof slows them and lure shortens the wait.
   Reel in during the bite for a catch from the game's fishing table (fish, junk, and treasure only from open
@@ -861,6 +866,8 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   heart, the creaking sinks away. A comparator reads how near the creaking is. One from a spawn egg dies at a blow
 - eyeblossoms open at night and close at dawn, each one setting off the others around it, with a little trail of light;
   potted ones too
+- spore blossoms shed green specks that sink from the flower, and fill the air below and around them with more that
+  drift for half a minute or so (a thousand at most, as in the game)
 - archaeology: hold use with a brush on suspicious sand or gravel (desert pyramids and wells, trail ruins, ocean
   ruins) and it is brushed every half second, dust flying off the face; what is buried shows more and more as it comes
   out of that face, and the tenth brush frees it and leaves plain sand or gravel. Stop for two seconds and the dust settles

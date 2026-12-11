@@ -4,7 +4,7 @@ import type { Game } from '../engine/game';
 import { F } from '../shared/stateinfo';
 
 const NONE = 0, TORCH = 1, WALL_TORCH = 2, REDSTONE_TORCH = 3, REDSTONE_WALL_TORCH = 4, FURNACE = 5, SMOKER = 6, BLAST_FURNACE = 7, FIRE = 8, CAMPFIRE = 9, LAVA = 10, LEAVES = 11, ROD = 12, PORTAL = 13, BREWING = 14,
-  END_PORTAL = 15, END_GATEWAY = 16, END_ROD = 17, ANCHOR = 18, HIVE = 19, CANDLE = 20, HEART = 21, EYEBLOSSOM = 22, SCULK = 23, DRIPSTONE = 24, DRIED_GHAST = 25;
+  END_PORTAL = 15, END_GATEWAY = 16, END_ROD = 17, ANCHOR = 18, HIVE = 19, CANDLE = 20, HEART = 21, EYEBLOSSOM = 22, SCULK = 23, DRIPSTONE = 24, DRIED_GHAST = 25, SPORE = 26;
 /** CandleBlock.PARTICLE_OFFSETS (by the number of candles) and CandleCakeBlock's: where the wicks burn, in sixteenths */
 const WICKS: number[][][] = [[], [[8, 8, 8]], [[6, 7, 8], [10, 8, 7]], [[8, 5, 10], [6, 7, 8], [9, 8, 7]], [[7, 5, 9], [10, 7, 9], [6, 7, 6], [9, 8, 6]]];
 /** AbstractCandleBlock.getParticleOffsets: the wicks of a candle block or a candle cake, as fractions of the block */
@@ -48,6 +48,7 @@ export class Ambient {
       // SpeleothemBlock.isFreeHangingStalactite (only pointed dripstone drips)
       else if (name === 'pointed_dripstone' && b.get(s, 'vertical_direction') === 'down' && b.get(s, 'thickness') === 'tip' && b.get(s, 'waterlogged') === 'false') kinds[s] = DRIPSTONE;
       else if (name === 'dried_ghast') kinds[s] = DRIED_GHAST;
+      else if (name === 'spore_blossom') kinds[s] = SPORE;
       // TorchBlock.flameParticle
       if (kinds[s] === TORCH || kinds[s] === WALL_TORCH) this.flame[name] = name.startsWith('soul') ? 'soul_fire_flame' : name.startsWith('copper') ? 'copper_fire_flame' : 'flame';
     }
@@ -112,6 +113,17 @@ export class Ambient {
         } else {
           if (Math.floor(R() * 40) === 0) g.sounds.play('block.dried_ghast.ambient_water', 1, 1, [cx, cy, cz]);
           if (Math.floor(R() * 6) === 0) fx.spawn('happy_villager', cx + f(f(f(R()) * 2 - 1) / 3), cy + 0.4, cz + f(f(f(R()) * 2 - 1) / 3), 0, f(R()), 0);
+        }
+        break;
+      }
+      // SporeBlossomBlock.animateTick: a speck falls from the flower, and fourteen tries for a speck in the air below and
+      // around it (in what is not a full block)
+      case SPORE: {
+        fx.spawn('falling_spore_blossom', x + R(), y + 0.7, z + R());
+        const w = g.world, flags = g.info.flags;
+        for (let i = 0; i < 14; i++) {
+          const px = x - 10 + Math.floor(R() * 21), py = y - Math.floor(R() * 10), pz = z - 10 + Math.floor(R() * 21);
+          if (!(flags[w.getState(px, py, pz)] & F.FULL_COLLISION)) fx.spawn('spore_blossom_air', px + R(), py + R(), pz + R());
         }
         break;
       }

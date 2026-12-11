@@ -245,7 +245,7 @@ export class Survival {
   shoulder: [any, any] = [null, null]; shoulderSince = 0;
   save(): unknown {
     return { sh: this.shoulder[0] || this.shoulder[1] ? this.shoulder : undefined, eff: this.effects.save(), abs: this.absorption || undefined, rest: this.timeSinceRest, st: this.stats.toJSON(), mode: this.mode, prev: this.previousMode ?? undefined, inv: this.inv.toJSON(), sel: this.inv.selected, health: this.health, food: this.food, sat: this.saturation, exh: this.exhaustion, air: this.air, fire: this.fireTicks, frz: this.ticksFrozen || undefined,
-      xp: [this.xpLevel, this.xpProgress, this.xpTotal], score: this.score || undefined, wst: this.game.sculk.saveTracker(), items: this.entities.save(), orbs: this.orbs.save(), es: this.enchantSeed, dead: this.dead, ender: this.enderItems.some((i) => i) ? this.enderItems : undefined, rop: this.raidOmenPos ?? undefined };
+      xp: [this.xpLevel, this.xpProgress, this.xpTotal], score: this.score || undefined, ld: this.lastDeath ?? undefined, wst: this.game.sculk.saveTracker(), items: this.entities.save(), orbs: this.orbs.save(), es: this.enchantSeed, dead: this.dead, ender: this.enderItems.some((i) => i) ? this.enderItems : undefined, rop: this.raidOmenPos ?? undefined };
   }
   load(o: any) {
     if (!o) return;
@@ -259,6 +259,7 @@ export class Survival {
     this.health = o.health ?? 20; this.food = o.food ?? 20; this.saturation = o.sat ?? 5; this.exhaustion = o.exh ?? 0; this.air = o.air ?? 300; this.fireTicks = o.fire ?? 0; this.ticksFrozen = o.frz ?? 0;
     if (Array.isArray(o.xp)) [this.xpLevel, this.xpProgress, this.xpTotal] = o.xp;
     this.score = typeof o.score === 'number' ? o.score : 0;
+    this.lastDeath = o.ld && typeof o.ld.dim === 'string' && Array.isArray(o.ld.pos) ? { dim: o.ld.dim, pos: [o.ld.pos[0], o.ld.pos[1], o.ld.pos[2]] } : null;
     this.game.sculk.loadTracker(o.wst);
     this.entities.load(o.items);
     this.orbs.load(o.orbs);
@@ -289,6 +290,8 @@ export class Survival {
   }
   /** Player.score: the experience points gained since the last respawn (shown on the death screen) */
   score = 0;
+  /** Player.getLastDeathLocation: where the player last died (the recovery compass points there) */
+  lastDeath: { dim: string; pos: [number, number, number] } | null = null;
   /** Player.giveExperiencePoints without the pickup sound (the /experience command) */
   addPoints(n: number) {
     this.score = (this.score + n) | 0;
@@ -770,6 +773,8 @@ export class Survival {
       if (!this.spectator && !this.xpConsumed) this.orbs.award(p.x, p.y, p.z, Math.min(this.xpLevel * 7, 100));
       this.xpLevel = 0; this.xpProgress = 0; this.xpTotal = 0;
     }
+    // ServerPlayer.die: setLastDeathLocation
+    this.lastDeath = { dim: g.dim, pos: [Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)] };
     g.onDeath();
   }
   /** LivingEntity.skipDropExperience: a sculk catalyst took the experience of this death */

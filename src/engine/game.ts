@@ -35,7 +35,9 @@ import type { Cart } from '../game/carts';
 import { PistonPush, Pushed } from '../game/pistonpush';
 import { coldEnoughToSnow } from '../gen/biomeinfo';
 import { obfuscateSeed } from '../gen/num';
-import { Hand } from './hand';
+import { Hand, setNeedleLook } from './hand';
+import { Needles } from '../game/needles';
+import { MOON_PHASES } from './env';
 import { ItemData } from '../shared/itemdata';
 import { Tints } from '../shared/tint';
 import { viewRot } from './gl';
@@ -183,6 +185,7 @@ export class Game {
   freeze = false; freezeAt = 0; // debug: stop game ticks (now / at a game time) but keep rendering, like /tick freeze
   /** PrimaryLevelData.isFlatWorld: a superflat world */
   get flatWorld(): boolean { return this.save_?.worldGen?.preset === 'flat'; }
+  needles!: Needles;
   save_: SaveInfo | null = null; world!: World; player!: Player; env!: Env; store!: Store; placement!: Placement; sim!: Sim; effects!: Effects;
   controls!: Controls; debugKeys!: DebugKeys; chatHud!: Chat;
   /** the closed captions (SubtitleOverlay) */
@@ -366,6 +369,12 @@ export class Game {
     });
     this.hand = new Hand(assets, this.models, this.itemData, atlasImg);
     this.icons = new Icons(assets, this.models, atlasImg);
+    // the needles of compasses and clocks, as the player sees them (in hand, in the inventory)
+    this.needles = new Needles(assets, () => ({
+      gameTime: this.gameTime, dim: this.dim, spawn: this.worldSpawn, lastDeath: this.survival?.lastDeath ?? null,
+      sunAngle: () => (this.env ? (this.env.get('visual/sun_angle', 1) as number) : 0), moonPhase: () => (this.env ? Math.max(0, MOON_PHASES.indexOf(this.env.get('visual/moon_phase', 1))) : 0),
+    }));
+    setNeedleLook((s) => (this.player ? this.needles.variant(s as import('../game/items').ItemStack, { x: this.player.x, y: this.player.y, z: this.player.z, yaw: this.player.yaw, local: true }) : -1));
     this.advancements.onToast = (n) => this.toasts.add(new AdvancementToast(this, n));
     this.recipeBook.onToast = (d) => RecipeToast.addOrUpdate(this, d);
     this.recipeBook.onUpdate = () => (this.ui.screen as { recipesUpdated?(): void } | null)?.recipesUpdated?.();
@@ -732,6 +741,18 @@ export class Game {
     this.survival.stopDestroy();
   }
   toggleDebugOverlay() { this.showDebug = !this.showDebug; }
+  /**
+   * CompassItem.inventoryTick with LodestoneTracker.tick: a compass that follows a lodestone in this dimension loses its
+   * target once the lodestone is not there (out of the world, or the block gone where the port can see it)
+   */
+  private tickLodestones() {
+    for (const st of this.survival.inv.items) {
+      const t = st?.lodestone; if (!t || !t.tracked || !t.pos || t.dim !== this.dim) continue;
+      const [x, y, z] = t.pos, h = this.dimType();
+      const outside = y < (h?.min_y ?? -64) || y >= (h?.min_y ?? -64) + (h?.height ?? 384) || Math.abs(x) > 30000000 || Math.abs(z) > 30000000;
+      if (outside || (this.world.isLoaded(x, z) && this.blocks.name(this.world.getState(x, y, z)) !== 'lodestone')) t.pos = null;
+    }
+  }
   /** key.screenshot: the next frame is saved (Screenshot.grab) */
   screenshot() { this.wantShot = true; }
   /** MouseHandler.onScroll in the world: the wheel walks the hotbar, or changes how fast a spectator flies */
@@ -791,6 +812,8 @@ export class Game {
   stackName(st: ItemStack): string {
     // ItemStack.getCustomName: a written book goes by its title
     if (st.book?.title !== undefined && st.book.title.trim() !== '') return st.book.title;
+    // CompassItem.getName: a compass with a lodestone tracker
+    if (st.id === 'compass' && st.lodestone) return this.uiAssets.tr('item.minecraft.lodestone_compass');
     // an item_name given to the stack (the ominous banner's)
     if (st.itemName) return this.uiAssets.tr(st.itemName);
     // ShieldItem.getName: a shield with a banner on it is named after the banner's colour
@@ -2131,6 +2154,7 @@ export class Game {
     // the fishing bobber of the player's line, and the maps the player carries (and those in frames)
     this.fishing.tick();
     this.maps.tick();
+    this.tickLodestones();
     this.trials.tickItemSpawners();
     this.weather.tickBolts();
     // minecarts, with whoever rides in them

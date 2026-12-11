@@ -24,7 +24,13 @@ export interface Stack { id: string; count: number; /** what a loaded crossbow h
  */
 export interface UseState { left: number; total: number; hand: number; kind: string; id: string; charge?: number; /** ticks since a charging spear last struck (LivingEntity.getTicksSinceLastKineticHitFeedback) */ feedback?: number; }
 /** CrossbowItem.ChargeType of a stack as the models show it: -3 an arrow, -4 a rocket, -1 not loaded */
-export const chargeLook = (s: Stack | null | undefined): number => (!s?.charged?.length ? -1 : s.charged.some((x) => x.id === 'firework_rocket') ? -4 : -3);
+/** ChargeType: a loaded crossbow's look (an arrow or a rocket), or -1 */
+export const chargedLook = (s: Stack | null | undefined): number => (!s?.charged?.length ? -1 : s.charged.some((x) => x.id === 'firework_rocket') ? -4 : -3);
+let needleLook: ((s: Stack) => number) | null = null;
+/** the game's needles (compasses, the clock), as the player sees them */
+export function setNeedleLook(f: ((s: Stack) => number) | null) { needleLook = f; }
+/** the look of a stack wherever it is: a compass's or a clock's needle, a loaded crossbow's charge, or -1 */
+export const chargeLook = (s: Stack | null | undefined): number => { if (s && needleLook) { const v = needleLook(s); if (v !== -1) return v; } return chargedLook(s); };
 const DEG = Math.PI / 180;
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 
@@ -211,7 +217,8 @@ export class Hand {
     const loaded = variant === -3 ? item?.charged?.arrow : variant === -4 ? item?.charged?.rocket : variant === -5 ? item?.cast : undefined;
     // (trimmed armour shows its trim: SelectItemModel on trim_material)
     const trimmed = st?.trim ? item?.trims?.[st.trim.material] : undefined;
-    for (const part of (variant >= 0 ? item?.using?.[variant]?.parts : variant === -2 ? trimmed ?? item?.gui ?? item?.parts : loaded ?? trimmed ?? item?.parts) ?? []) {
+    // (a needle's frame: variants from -100 down)
+    for (const part of (variant <= -100 ? item?.frames?.[-100 - variant] : variant >= 0 ? item?.using?.[variant]?.parts : variant === -2 ? trimmed ?? item?.gui ?? item?.parts : loaded ?? trimmed ?? item?.parts) ?? []) {
       const model = this.assets.models[part.model]; if (!model) continue;
       const quads: GQuad[] = [];
       // `color` stands in for the first tint (the potion colour of a thrown potion); the tints that come from the stack follow it
@@ -364,10 +371,10 @@ export class Hand {
     }
   }
   /** ItemFrameRenderer: an item in its FIXED transform drawn into a pose (`head`: the HEAD transform, CustomHeadLayer) */
-  emitFixed(P: Pose, out: DynBatch, entityOut: EntityBatches | null, id: string, light: number, st: TintStack | null = null, head = false) {
+  emitFixed(P: Pose, out: DynBatch, entityOut: EntityBatches | null, id: string, light: number, st: TintStack | null = null, head = false, variant = -2) {
     const keep = this.pose; this.pose = P;
     const lw = lightWord(light), foil = this.foil(id, st);
-    for (const part of this.parts(id, -2, -1, st)) {
+    for (const part of this.parts(id, variant, -1, st)) {
       P.push(); this.applyDisplay((head ? part.head : part.fixed) ?? null, false, P); P.translate(-0.5, -0.5, -0.5); if (part.shift) P.translate(part.shift[0], part.shift[1], part.shift[2]);
       if (!part.tex) this.emit(out, part.quads, IDENTITY, lw); else if (entityOut) this.emit(entityOut.get(part.tex, part.mode ?? 0), part.quads, IDENTITY, lw);
       if (foil && (!part.tex || entityOut)) this.glint(entityOut, part.quads, !!part.tex, IDENTITY, lw);
@@ -571,7 +578,7 @@ export class Hand {
     const spear = !!use && use.kind === 'spear';
     P.translate(m * 0.56, -0.52 + (spear ? 0 : inv * -0.6), -0.72);
     if (spear) firstPersonUse(P, this.data.get(st.id, 'kinetic_weapon') ?? {}, use!.total - (use!.left - partial + 1), use!.feedback ?? 0, m);
-    let variant = -1;
+    let variant = chargeLook(st);
     if (use) variant = this.usingVariant(st.id, use.total - use.left);
     else if (st.id === 'fishing_rod' && this.castIn(hand)) variant = Hand.CAST;
     if (use && use.kind === 'bow') {
@@ -659,4 +666,4 @@ export class Hand {
   }
 }
 // a stack shows anew (the hand drops and comes back up) when it is another item or a loaded crossbow is no longer, or newly, loaded
-function same(a: Stack | null, b: Stack | null): boolean { return a === b || (a !== null && b !== null && a.id === b.id && a.count === b.count && chargeLook(a) === chargeLook(b)); }
+function same(a: Stack | null, b: Stack | null): boolean { return a === b || (a !== null && b !== null && a.id === b.id && a.count === b.count && chargedLook(a) === chargedLook(b)); }
