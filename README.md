@@ -97,16 +97,21 @@ Commands work in worlds with "Allow Commands" (on by default for creative worlds
 `/effect`, `/enchant`, `/xp`, `/tp`, `/kill`, `/summon`, `/setblock`, `/fill`, `/gamerule`, `/spawnpoint`,
 `/setworldspawn`, `/recipe`, `/advancement`, `/locate structure`, `/scoreboard`, `/trigger`, `/execute`, `/tellraw`,
 `/title`, `/tag`, `/team`, `/teammsg` (`/tm`), `/ride`, `/rotate`, `/damage`, `/random`, `/playsound`, `/stopsound`,
-`/particle`, `/swing`, `/version`, `/kick`, `/seed`, `/say`, `/me`, `/msg` (`/tell`, `/w`), `/list` and `/help`; without
+`/particle`, `/swing`, `/version`, `/kick`, `/data`, `/seed`, `/say`, `/me`, `/msg` (`/tell`, `/w`), `/list` and `/help`; without
 cheats the ones anyone may use.
 They run as the game runs them, from its own command tree: every command, `/execute` stage and redirect parsed the way
 Brigadier parses it, with the game's errors (the message, then the place in the command marked in red), the result each
 command gives back (for `execute store`) and the feedback for one target or many. `/execute` has `as`, `at`,
 `positioned` (a position, `as`, `over` a heightmap), `rotated`, `facing`, `align`, `anchored`, `in`, `summon`, `on`,
-`if`/`unless` (`block`, `blocks`, `entity`, `score`, `biome`, `loaded`, `dimension`), `store result`/`success score` and
-`run`, with the fork limit of the game rule max_command_forks. Selectors have every option (`name`, `distance`, `level`,
+`if`/`unless` (`block`, `blocks`, `entity`, `score`, `biome`, `loaded`, `dimension`, `data`), `store result`/`success`
+(into a score, or as a number of any kind into the data of a block, an entity or a storage) and `run`, with the fork limit of the game rule max_command_forks. Selectors have every option (`name`, `distance`, `level`,
 `x`/`y`/`z`/`dx`/`dy`/`dz`, `x_rotation`, `y_rotation`, `limit`, `sort`, `gamemode`, `team`, `type` with tags,
-`tag`, `nbt`, `scores`, `advancements`) and run on every kind of entity. The scoreboard keeps objectives, scores
+`tag`, `nbt`, `scores`, `advancements`) and run on every kind of entity. `/data` reads and changes NBT as the game
+types it (bytes, shorts, longs, floats, arrays, `bool()` and `uuid()`, the SNBT grammar's numbers and escapes): the data
+of an entity as it saves it (the common fields, health and effects, equipment, and what each kind adds: variants, colours,
+sizes, villager data), of a block entity (items with their components, sign text, furnaces, command blocks, spawners and
+the rest) and of storage kept with the world, through NBT paths with every kind of node (keys, `[index]`, `[]`, `{...}`
+matches), printed in the game's colours and in the order its hash maps give. The scoreboard keeps objectives, scores
 (a player's under its name, a mob's under a uuid it keeps in its save) and display slots with the world; the sidebar
 shows the objective set for it with its 15 highest scores, number formats and display names, and a mob that dies takes
 its scores with it. Text components (`/tellraw`, `/title`, display names) have colours, styles, translations, scores,

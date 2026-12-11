@@ -1,6 +1,6 @@
 // Brigadier as the game's client runs it over the command tree: the reader, the parse with its ranges and errors, the
 // suggestions at a cursor and the usage of what may follow. The argument types read what the port's commands read.
-import { SnbtReader, SnbtError } from './snbt';
+import { NbtPath, PathError, SnbtSyntax, readCompound, readTag, plain, type Compound } from './cmd/tag';
 
 export type Tr = (key: string, ...a: (string | number)[]) => string;
 
@@ -32,6 +32,8 @@ export interface Source {
   /** getRelevantCoordinates and getAbsoluteCoordinates: the block looked at, or nothing */
   relevant(): [string, string, string] | null; absolute(): [string, string, string] | null;
   timeMarkers: string[]; timelines: string[];
+  /** CommandStorage.keys: the ids storage is kept under */
+  storageIds(): string[];
   criteria(advancement: string): string[];
   /** entity type tags, the blocks that keep data, the dimensions */
   entityTypeTags: string[]; blockEntities: Set<string>; dimensions: string[];
@@ -277,7 +279,7 @@ export class Dispatcher {
       const b = new SuggestionsBuilder(input, start);
       try {
         if (n.kind === 'literal') { if (n.name.toLowerCase().startsWith(b.remainingLower)) b.suggest(n.name); all.push(...b.result); }
-        else all.push(...(CUSTOM[n.path]?.(b, n, src, p.ctx) ?? TYPES[n.parser ?? '']?.suggest?.(b, n, src, p.ctx) ?? []));
+        else all.push(...(CUSTOM[n.path]?.(b, n, src, p.ctx) ?? (n.parser === 'minecraft:resource_location' && / storage [A-Za-z]+$/.test(n.path) ? suggestResource(src.storageIds(), b).result : undefined) ?? TYPES[n.parser ?? '']?.suggest?.(b, n, src, p.ctx) ?? []));
       } catch (e) { if (!(e instanceof CSE)) throw e; }
     }
     return makeSuggestions(p.reader.s, all);
@@ -607,8 +609,9 @@ class SelectorParser {
         this.preds.push((e) => (tag === '' ? (e.tags.size === 0) !== inv : e.tags.has(tag) !== inv)); return;
       }
       case 'nbt': {
-        const inv = this.invert(), at = r.cursor; snbtValue(r, true);
-        const tag = new SnbtReader(r.s); tag.pos = at; const want = tag.compound();
+        // (TagParser.parseCompoundAsArgument: typed, so 1b is not 1)
+        const inv = this.invert(); let want: Compound;
+        try { const res = readCompound(r.s, r.cursor); r.cursor = res.end; want = res.tag; } catch (e) { throw nbtError(r, e); }
         this.preds.push((e, g) => g.cmdNbtMatches(e, want) !== inv); return;
       }
       case 'scores': {
@@ -773,10 +776,15 @@ class ItemParser {
   }
 }
 /** one SNBT value from the reader (TagParser.parseAsArgument) */
+/** an SNBT value read with the game's grammar (its errors), given as plain values to the parts that take those */
 function snbtValue(r: StringReader, compound = false): unknown {
-  const s = new SnbtReader(r.s); s.pos = r.cursor; let v: unknown;
-  try { v = compound ? s.compound() : s.value(); } catch (e) { if (e instanceof SnbtError) { r.cursor = Math.min(e.pos, r.s.length); throw r.err('command.exception', e.message); } throw e; }
-  r.cursor = s.pos; return v;
+  try { const res = compound ? readCompound(r.s, r.cursor) : readTag(r.s, r.cursor); r.cursor = res.end; return plain(res.tag); }
+  catch (e) { throw nbtError(r, e); }
+}
+/** a syntax error of SNBT or of a path, as a command syntax error at its place */
+function nbtError(r: StringReader, e: unknown): unknown {
+  if (e instanceof PathError || e instanceof SnbtSyntax) { if (e.at >= 0) r.cursor = Math.min(e.at, r.s.length); return r.err(e.key, ...e.args); }
+  return e;
 }
 
 /** the parser of a stateful argument run for its suggestions (parse what is there, then suggest from where it stopped) */
@@ -980,6 +988,13 @@ export const TYPES: Record<string, ArgType> = {
   },
   'minecraft:style': { parse(r) { return snbtValue(r, true); } },
   'minecraft:nbt_compound_tag': { parse(r) { return snbtValue(r, true); } },
+  // NbtPathArgument: the path, and where its parts end (for the error of a path that finds nothing)
+  'minecraft:nbt_path': {
+    parse(r) {
+      try { const { path, end } = NbtPath.parse(r.s, r.cursor); r.cursor = end; return path; }
+      catch (e) { throw nbtError(r, e); }
+    },
+  },
   'minecraft:nbt_tag': { parse(r) { return snbtValue(r); } },
   'minecraft:item_slot': {
     parse(r, _n, src) { const s = r.cursor, w = r.readUnquotedString(); if (src.slotNames().indexOf(w) < 0) { r.cursor = s; throw r.err('slot.unknown', w); } return w; },

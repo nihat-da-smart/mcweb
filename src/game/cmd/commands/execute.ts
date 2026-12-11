@@ -8,6 +8,9 @@ import type { Ent } from '../ents';
 import type { BlockArg } from '../../brigadier';
 import { blockTest } from './world';
 import { holderNames, holderName, objectiveOf } from './scoreboard';
+import { accessorFor, guard } from './data';
+import { type NbtPath, type Tag, PathError, int, short, long, float, double, byte, javaInt, javaLong } from '../tag';
+import { CmdError } from '../source';
 
 // ---------------- what the sources become
 modifier('execute as targets', (c) => getOptionalEntities(c.get<Selector>('targets'), c.src).map((e) => c.src.withEntity(e)), true);
@@ -155,4 +158,30 @@ for (const [kind, result] of [['result', true], ['success', false]] as const) mo
     prev?.(ok, r);
   })];
 });
+// ---------------- store into data: the value (or whether it went through) as the kind given, scaled, at the path
+const STORE_TYPES: Record<string, (v: number) => Tag> = {
+  int: (v) => int(javaInt(v)), float: (v) => float(v), short: (v) => short(javaInt(v)), long: (v) => long(javaLong(v)), double: (v) => double(v), byte: (v) => byte(javaInt(v)),
+};
+for (const [kind, result] of [['result', true], ['success', false]] as const) for (const target of ['block', 'entity', 'storage'] as const) for (const type of Object.keys(STORE_TYPES)) {
+  modifier(`execute store ${kind} ${target} target path ${type} scale`, (c) => {
+    const a = accessorFor(c, target, 'target'), path = c.get<NbtPath>('path'), scale = c.get<number>('scale'), make = STORE_TYPES[type], prev = c.src.callback;
+    return [c.src.withCallback((ok, r) => {
+      // (ExecuteCommand.storeData: a value that cannot go there is let go)
+      try { const d = a.get(); path.set(d, make((result ? r : ok ? 1 : 0) * scale)); a.set(d); }
+      catch (e) { if (!(e instanceof PathError || e instanceof CmdError)) throw e; }
+      prev?.(ok, r);
+    })];
+  });
+}
+// ---------------- data: whether anything is at the path, and how many things
+for (const [word, expected] of [['if', true], ['unless', false]] as const) for (const kind of ['block', 'entity', 'storage'] as const) {
+  const p = `execute ${word} data ${kind} source path`, count = (c: Cmd) => { const a = accessorFor(c, kind, 'source'); return guard(c, () => c.get<NbtPath>('path').count(a.get())); };
+  modifier(p, (c) => ((count(c) > 0) === expected ? [c.src] : []), true);
+  command(p, (c) => {
+    const n = count(c);
+    if (expected) { if (n > 0) { c.ok('commands.execute.conditional.pass_count', false, n); return n; } throw c.fail('commands.execute.conditional.fail'); }
+    if (n === 0) { c.ok('commands.execute.conditional.pass', false); return 1; }
+    throw c.fail('commands.execute.conditional.fail_count', n);
+  });
+}
 void ({} as Source);

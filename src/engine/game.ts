@@ -5,7 +5,9 @@ import { CommandBlocks, GAME_MASTER_BLOCKS } from '../game/commandblocks';
 import { CommandBlockEditScreen } from '../ui/commandblock';
 import { Scoreboard } from '../game/scoreboard';
 import { Entities as CmdEntities } from '../game/cmd/ents';
-import { entityNbt, nbtMatches } from '../game/cmd/nbt';
+import { CommandStorage } from '../game/cmd/storage';
+import { entityData } from '../game/cmd/entitydata';
+import { compareNbt, type Compound } from '../game/cmd/tag';
 import { SpectatorGui } from '../ui/spectator';
 import { potionColor, potionEffects, POTIONS } from '../game/effects';
 import { Blocks } from '../shared/blocks';
@@ -191,12 +193,15 @@ export class Game {
   spectatorGui = new SpectatorGui(this);
   /** the world's scoreboard (objectives, scores, teams), and the world it was read for */
   scoreboard = new Scoreboard(); private scoreboardId: string | null = null;
+  /** MinecraftServer.getCommandStorage: what /data keeps in storage, for the world */
+  commandStorage = new CommandStorage();
   /** the entities as commands see them */
   cmdEntities = new CmdEntities(this);
   /** EntityType.is(tag): whether a type is in an entity type tag (namespaced) */
   entityTypeInTag(type: string, tag: string): boolean { return !!this.survival.gameData.entityTags?.[tag.replace(/^minecraft:/, '')]?.includes(type); }
   /** the nbt option of a selector: what the entity's data would hold, compared the way NbtUtils.compareNbt does */
-  cmdNbtMatches(e: import('../game/cmd/ents').Ent, want: Record<string, unknown>): boolean { return nbtMatches(want, entityNbt(this, e), true); }
+  /** NbtPredicate.matches: the selector's nbt against what the entity saves */
+  cmdNbtMatches(e: import('../game/cmd/ents').Ent, want: Compound): boolean { return compareNbt(want, entityData(this, e), true); }
   options = new Options(); saves = new Saves(); sounds = new Sounds(); private spin = 0;
   /** LoadingOverlay: up while the game loads and while it fades away; screens take no input under it */
   loading: LoadingOverlay | null = null;
@@ -490,7 +495,7 @@ export class Game {
     // PlayerAdvancements: kept across trips between the dimensions of a world, read again for another world
     if (this.advancements.saveId !== save.id) await this.advancements.load(store, save.id);
     // the scoreboard belongs to the world, whichever dimension the player is in
-    if (this.scoreboardId !== save.id) { this.scoreboard.load(await store.getMeta<unknown>('scoreboard')); this.scoreboardId = save.id; }
+    if (this.scoreboardId !== save.id) { this.scoreboard.load(await store.getMeta<unknown>('scoreboard')); this.commandStorage.load(await store.getMeta<unknown>('storage')); this.scoreboardId = save.id; }
     // the dimension the player was in, or the one a portal is taking them to; its chunks are kept under their own keys
     const travel = this.travel; this.travel = null;
     const dim = travel?.dim ?? (typeof saved?.dim === 'string' && (saved.dim === OVERWORLD || this.worldgen.dims?.[saved.dim]) ? saved.dim : OVERWORLD);
@@ -667,6 +672,7 @@ export class Game {
     if (this.maps?.needsSave()) void this.store.setMeta('maps', this.maps.save());
     void this.store.setMeta('advancements', this.advancements.save());
     void this.store.setMeta('scoreboard', this.scoreboard.save());
+    void this.store.setMeta('storage', this.commandStorage.save());
     void this.store.setMeta('player', { dim: this.dim, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, dayTime: this.dayTime, dayPartial: this.dayPartial || undefined, dayRate: this.dayRate !== 1 ? this.dayRate : undefined, endClock: this.endClock, flying: p.flying, survival: this.survival.save(), spawn: this.worldSpawn, trader: this.mobs.traderData, sleep: this.sleep.save(), seenCredits: this.seenCredits || undefined, rules: this.rules, tickSpeed: this.randomTickSpeed, fireRadius: this.fireSpreadRadius, portalDelay: this.netherPortalDelay, portalCreativeDelay: this.netherPortalCreativeDelay, weather: this.weather.save() });
     void this.world.flush(64);
   }

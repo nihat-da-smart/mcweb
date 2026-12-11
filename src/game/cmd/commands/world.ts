@@ -1,4 +1,7 @@
 // The commands that change the world: /setblock, /fill, /summon and /locate, as the game's command classes run them.
+import { readCompound, compound } from '../tag';
+import { stackOf } from '../itemnbt';
+import { loadEntityData } from '../entitydata';
 import { command, type Cmd } from '../engine';
 import { blockPosOf, posOf, type Coords } from '../selector';
 import type { Vec3 } from '../source';
@@ -115,6 +118,14 @@ function summon(c: Cmd, pos: Vec3, nbt: Record<string, unknown> | null): number 
   if (type === 'end_crystal') { g.endFight.add(x, y, z, true); return done(name()); }
   if (boatKind(type)) { g.boats.boats.add(type, x, y, z); return done(name()); }
   if (type === 'experience_orb') { g.survival.orbs.spawn(x, y, z, typeof nbt?.Value === 'number' ? nbt.Value : 0); return done(name()); }
+  if (type === 'item') {
+    // (an item entity made from the data: without an item it is air, and gone at once)
+    const tag = nbt ? readCompound(c.raw('nbt'), 0).tag : compound(), st = stackOf(tag.v.get('Item'), (id) => !!g.assets.items?.[id]);
+    if (!st) return done(c.tr('block.minecraft.air'));
+    const it = g.survival.entities.spawn(x, y, z, st, 0, 0, 0, 0), v = g.cmdEntities.of(it)!;
+    loadEntityData(g, v, tag); it.x = it.ox = x; it.y = it.oy = y; it.z = it.oz = z;
+    return done(v.display());
+  }
   if (type === 'tnt') { g.projectiles.prime(x - 0.5, y, z - 0.5, 'player', typeof nbt?.fuse === 'number' ? nbt.fuse : 80); return done(name()); }
   if ((CART_TYPES as string[]).includes(type)) {
     const cart = g.carts.carts.add(type as CartType, x, y, z);

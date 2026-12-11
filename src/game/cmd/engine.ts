@@ -24,6 +24,8 @@ export class Cmd {
   tr(key: string, ...a: (string | number)[]) { return this.g.uiAssets.tr(key, ...a); }
   /** sendSuccess of a translated message */
   ok(key: string, broadcast: boolean, ...a: (string | number)[]) { this.src.sendSuccess(() => this.tr(key, ...a), broadcast); }
+  /** the text an argument was read from */
+  raw(name: string): string { const a = this.args.get(name) as { start?: number; end?: number } | undefined; return a && a.start !== undefined ? this.input.slice(a.start, a.end) : ''; }
   /** a text component argument as formatted text, for this source */
   text(name: string, scoreEntity?: Ent | null): string { return renderText(this.get(name), { source: this.src, tr: (k, ...a) => this.tr(k, ...a), scoreEntity }); }
   /** a CommandSyntaxException of a translated message */
@@ -115,6 +117,7 @@ export function parseSource(g: Game, perm: number): ParseSource {
     entityTypes, summonable,
     relevant: () => hitText(false), absolute: () => hitText(true),
     timeMarkers: ['day', 'midnight', 'night', 'noon'].map(ns),
+    storageIds: () => g.commandStorage.keys(),
     timelines: Object.keys(g.worldgen.timelines ?? { day: 1 }).map(ns),
     criteria: (id) => Object.keys(g.advancements.nodes.get(short(id))?.criteria ?? {}),
     entityTypeTags: Object.keys(g.survival.gameData.entityTags ?? {}).map(ns),

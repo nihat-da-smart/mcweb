@@ -1,0 +1,362 @@
+// The data of an entity as the game saves it (Entity.saveWithoutId and what each kind adds, NbtPredicate.getEntityTagToCompare),
+// and Entity.load: data written back into the entity (what /data merge and modify, and execute store, change).
+import type { Game } from '../../engine/game';
+import type { Ent } from './ents';
+import type { Mob } from '../mobs/entity';
+import type { ItemStack } from '../items';
+import type { Effect } from '../effects';
+import {
+  type Tag, type Compound, compound, put, str, int, byte, short, float, double, long, list, intArray, isNumeric,
+  getNum, getBool, getInt, getShort, getFloat, getDouble, getString, getCompound, getList, intValue, doubleValue, floatValue, byteValue,
+  uuidInts, toJson, fromJson,
+} from './tag';
+import { stackTag, stackOf, textOf } from './itemnbt';
+
+export const DYES = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray', 'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black'];
+const ns = (id: string) => (id.includes(':') ? id : 'minecraft:' + id);
+const short_ = (id: string) => id.replace(/^minecraft:/, '');
+const vec = (a: number, b: number, c: number) => list([double(a), double(b), double(c)]);
+const dye = (name: string | undefined, d: string) => byte(Math.max(0, DYES.indexOf(name ?? d)));
+const dyeOf = (t: Tag | undefined, d: string) => (isNumeric(t) ? DYES[intValue(t) & 15] ?? d : t?.t === 'string' ? short_(t.v) : d);
+const MODES = ['survival', 'creative', 'adventure', 'spectator'];
+const PLAYER_UUID = '00000000-0000-4000-8000-000000000001';
+/** the item an entity of this port carries: its own data's custom compound (Entity.customData), kept typed */
+type Custom = { customData?: unknown };
+
+/** a list of the stacks of a container with their slots (ItemStackWithSlot: Slot first) */
+function slotted(items: (ItemStack | null)[], from = 0, n = items.length): Tag {
+  const out: Tag[] = [];
+  for (let i = from; i < from + n; i++) { const s = items[i]; if (s && s.count > 0) { const c = compound({ Slot: byte(i - from) }); for (const [k, v] of stackTag(s).v) put(c, k, v); out.push(c); } }
+  return list(out);
+}
+/** MobEffectInstance.CODEC */
+function effectTag(e: Effect): Compound {
+  const c = compound({ id: str(ns(e.id)) });
+  if (e.amp) put(c, 'amplifier', byte(e.amp));
+  if (e.dur) put(c, 'duration', int(e.dur));
+  if (e.ambient) put(c, 'ambient', byte(1));
+  if (e.particles === false) put(c, 'show_particles', byte(0));
+  put(c, 'show_icon', byte(e.icon === false ? 0 : 1));
+  return c;
+}
+function effectOf(t: Tag): Effect | null {
+  if (t.t !== 'compound') return null;
+  const id = getString(t, 'id'); if (!id) return null;
+  const e: Effect = { id: short_(id), amp: getInt(t, 'amplifier', 0) & 255, dur: getInt(t, 'duration', 0) };
+  if (getBool(t, 'ambient', false)) e.ambient = true;
+  if (!getBool(t, 'show_particles', true)) e.particles = false;
+  if (!getBool(t, 'show_icon', true)) e.icon = false;
+  return e;
+}
+/** AttributeInstance.Packed: the attributes a living thing has looked at, with their base values */
+function attributesTag(list_: [string, number][]): Tag { return list(list_.map(([id, base]) => compound({ id: str(ns(id)), base: double(base) }))); }
+/** the base fields every entity saves (Entity.saveWithoutId up to addAdditionalSaveData) */
+function base(e: Ent, o: { fireImmune?: number; vx?: number; vy?: number; vz?: number; fall?: number; fire?: number; air?: number; onGround?: boolean; invulnerable?: boolean; invulTime?: number; name?: string; nameVisible?: boolean; silent?: boolean; noGravity?: boolean; glowing?: boolean; frozen?: number; custom?: unknown }): Compound {
+  const c = compound({
+    Pos: vec(e.x, e.y, e.z), Motion: vec(o.vx ?? 0, o.vy ?? 0, o.vz ?? 0), Rotation: list([float(e.yaw), float(e.pitch)]),
+    // (Entity.remainingFireTicks starts at minus the ticks it shrugs fire off for: -1, a player's -20)
+    fall_distance: double(o.fall ?? 0), Fire: short(o.fire && o.fire > 0 ? o.fire : o.fireImmune ?? -1), Air: short(o.air ?? 300), OnGround: byte(!!o.onGround),
+    Invulnerable: byte(!!o.invulnerable), PortalCooldown: int(0),
+  });
+  if (o.invulTime && o.invulTime > 0) put(c, 'invulnerable_time', int(o.invulTime));
+  put(c, 'UUID', intArray(uuidInts(e.uuid) ?? [0, 0, 0, 0]));
+  if (o.name !== undefined) put(c, 'CustomName', str(o.name));
+  if (o.nameVisible) put(c, 'CustomNameVisible', byte(1));
+  if (o.silent) put(c, 'Silent', byte(1));
+  if (o.noGravity) put(c, 'NoGravity', byte(1));
+  if (o.glowing) put(c, 'Glowing', byte(1));
+  if (o.frozen && o.frozen > 0) put(c, 'TicksFrozen', int(o.frozen));
+  if (e.tags.size) put(c, 'Tags', list([...e.tags].map(str)));
+  const custom = o.custom ? fromJson(o.custom) : null;
+  if (custom && custom.t === 'compound' && custom.v.size) put(c, 'data', custom);
+  return c;
+}
+
+/** NbtPredicate.getEntityTagToCompare: what an entity saves, and a player's selected item */
+export function entityData(g: Game, e: Ent): Compound {
+  if (e.isPlayer) return playerData(g, e);
+  const ref = e.ref as Record<string, any>;
+  if ('def' in ref) return mobData(g, e, ref as unknown as Mob);
+  switch (e.type) {
+    case 'item': {
+      const c = base(e, { vx: ref.vx, vy: ref.vy, vz: ref.vz, fall: ref.fall, fire: ref.fireTicks, onGround: ref.onGround, custom: (ref as Custom).customData });
+      put(c, 'Health', short(ref.health ?? 5)); put(c, 'Age', short(ref.age)); put(c, 'PickupDelay', short(ref.pickupDelay));
+      if (ref.thrower) put(c, 'Thrower', intArray(uuidInts(PLAYER_UUID)!));
+      put(c, 'Item', stackTag(ref.stack));
+      return c;
+    }
+    case 'experience_orb': {
+      const c = base(e, { vx: ref.vx, vy: ref.vy, vz: ref.vz, custom: (ref as Custom).customData });
+      put(c, 'Health', short(5)); put(c, 'Age', short(ref.age)); put(c, 'Value', short(ref.value)); put(c, 'Count', int(ref.count ?? 1));
+      return c;
+    }
+    case 'tnt': {
+      const c = base(e, { vx: ref.vx, vy: ref.vy, vz: ref.vz, custom: (ref as Custom).customData });
+      put(c, 'fuse', short(ref.fuse ?? 80)); put(c, 'block_state', compound({ Name: str('minecraft:tnt'), Properties: compound({ unstable: str('false') }) }));
+      return c;
+    }
+    case 'arrow': case 'spectral_arrow': case 'trident': {
+      const c = base(e, { vx: ref.vx, vy: ref.vy, vz: ref.vz, custom: (ref as Custom).customData });
+      if (ref.owner === 'player') put(c, 'Owner', intArray(uuidInts(PLAYER_UUID)!));
+      put(c, 'HasBeenShot', byte(1));
+      put(c, 'life', short(ref.life ?? 0)); put(c, 'shake', byte(ref.shake ?? 0)); put(c, 'inGround', byte(!!ref.inGround));
+      put(c, 'pickup', byte(ref.pickup ?? 1)); put(c, 'damage', double(ref.damage ?? 2)); put(c, 'crit', byte(!!ref.crit)); put(c, 'PierceLevel', byte(ref.pierce ?? 0));
+      put(c, 'SoundEvent', str(e.type === 'trident' ? 'minecraft:item.trident.hit_ground' : 'minecraft:entity.arrow.hit'));
+      put(c, 'item', stackTag(ref.stack ?? { id: e.type === 'trident' ? 'trident' : e.type, count: 1 }));
+      return c;
+    }
+    default: break;
+  }
+  const c = base(e, { vx: ref.vx, vy: ref.vy, vz: ref.vz, custom: (ref as Custom).customData, name: typeof ref.name === 'string' ? ref.name : undefined });
+  if (e.type === 'painting') { put(c, 'block_pos', intArray([Math.floor(ref.x), Math.floor(ref.y), Math.floor(ref.z)])); if (ref.facing !== undefined) put(c, 'facing', byte(ref.facing)); if (ref.variant) put(c, 'variant', str(ns(ref.variant))); }
+  if (e.type === 'item_frame' || e.type === 'glow_item_frame') {
+    put(c, 'block_pos', intArray([ref.x, ref.y, ref.z]));
+    if (ref.item) put(c, 'Item', stackTag(ref.item));
+    put(c, 'ItemRotation', byte(ref.rotation ?? 0)); put(c, 'ItemDropChance', float(1)); put(c, 'Facing', byte(ref.face ?? 0)); put(c, 'Invisible', byte(!!ref.invisible)); put(c, 'Fixed', byte(!!ref.fixed));
+  }
+  if (e.type.endsWith('minecart')) { put(c, 'FlippedRotation', byte(!!ref.flipped)); put(c, 'HasTicked', byte(1)); }
+  return c;
+}
+
+function playerData(g: Game, e: Ent): Compound {
+  const sv = g.survival, p = g.player, inv = sv.inv;
+  const c = base(e, { fireImmune: -20, vx: p.vx, vy: p.vy, vz: p.vz, fall: p.fallDistance, fire: sv.fireTicks, air: sv.air, onGround: p.onGround, frozen: sv.ticksFrozen });
+  put(c, 'Health', float(sv.health)); put(c, 'HurtTime', short(sv.hurtTime)); put(c, 'DeathTime', short(sv.deathTime));
+  put(c, 'AbsorptionAmount', float(sv.absorption)); put(c, 'current_impulse_context_reset_grace_time', int(0));
+  put(c, 'attributes', attributesTag([['max_health', 20], ['movement_speed', 0.1], ['attack_damage', 1], ['attack_speed', 4], ['luck', 0], ['block_interaction_range', 4.5], ['entity_interaction_range', 3], ['step_height', 0.6], ['gravity', 0.08], ['scale', 1], ['safe_fall_distance', 3], ['fall_damage_multiplier', 1], ['jump_strength', 0.42], ['movement_efficiency', 0], ['water_movement_efficiency', 0], ['oxygen_bonus', 0], ['burning_time', 1], ['sneaking_speed', 0.3], ['mining_efficiency', 0], ['submerged_mining_speed', 0.2], ['block_break_speed', 1], ['camera_distance', 4], ['waypoint_transmit_range', 60000000], ['waypoint_receive_range', 60000000]]));
+  if (sv.effects.list.size) put(c, 'active_effects', list([...sv.effects.list.values()].map(effectTag)));
+  put(c, 'FallFlying', byte(!!(p as { fallFlying?: boolean }).fallFlying));
+  put(c, 'Brain', compound({ memories: compound() }));
+  const eq = compound();
+  if (inv.items[40]) put(eq, 'offhand', stackTag(inv.items[40]!));
+  for (const [slot, i] of [['feet', 36], ['legs', 37], ['chest', 38], ['head', 39]] as const) if (inv.items[i]) put(eq, slot, stackTag(inv.items[i]!));
+  if (eq.v.size) put(c, 'equipment', eq);
+  put(c, 'DataVersion', int(5023));
+  put(c, 'Inventory', slotted(inv.items, 0, 36));
+  put(c, 'SelectedItemSlot', int(inv.selected)); put(c, 'SleepTimer', short(0));
+  put(c, 'XpP', float(sv.xpProgress)); put(c, 'XpLevel', int(sv.xpLevel)); put(c, 'XpTotal', int(sv.xpTotal)); put(c, 'XpSeed', int(sv.enchantSeed)); put(c, 'Score', int(sv.xpTotal));
+  put(c, 'foodLevel', int(sv.food)); put(c, 'foodTickTimer', int(0)); put(c, 'foodSaturationLevel', float(sv.saturation)); put(c, 'foodExhaustionLevel', float(sv.exhaustion));
+  const creative = sv.mode === 'creative', spect = sv.mode === 'spectator';
+  put(c, 'abilities', compound({ invulnerable: byte(creative || spect), flying: byte(p.flying), mayfly: byte(creative || spect), instabuild: byte(creative), mayBuild: byte(sv.mode !== 'adventure' && !spect), flySpeed: float(0.05), walkSpeed: float(0.1) }));
+  put(c, 'EnderItems', slotted(sv.enderItems));
+  put(c, 'warden_spawn_tracker', compound({ ticks_since_last_warning: int(0), warning_level: int(0), cooldown_ticks: int(0) }));
+  put(c, 'playerGameType', int(MODES.indexOf(sv.mode)));
+  if (sv.previousMode) put(c, 'previousPlayerGameType', int(MODES.indexOf(sv.previousMode)));
+  put(c, 'seenCredits', byte(0));
+  put(c, 'recipeBook', compound({ recipes: list([]), toBeDisplayed: list([]) }));
+  put(c, 'Dimension', str(ns(g.dim)));
+  put(c, 'spawn_extra_particles_on_fall', byte(0));
+  if (sv.raidOmenPos) put(c, 'raid_omen_position', intArray(sv.raidOmenPos.map(Math.floor)));
+  put(c, 'post_effects', list([]));
+  const held = inv.items[inv.selected];
+  if (held) put(c, 'SelectedItem', stackTag(held));
+  return c;
+}
+
+/** a mob: Entity, LivingEntity and Mob, then what its kind adds */
+function mobData(g: Game, e: Ent, m: Mob): Compound {
+  const d = m.data;
+  const c = base(e, { vx: m.vx, vy: m.vy, vz: m.vz, fall: m.fallDistance, fire: m.fireTicks, air: m.airSupply, onGround: m.onGround, invulnerable: !!d.invulnerable, name: typeof d.customName === 'string' ? d.customName : undefined, nameVisible: !!d.nameVisible, silent: !!d.silent, noGravity: !!d.noGravity, glowing: !!d.glowing, frozen: (m as { ticksFrozen?: number }).ticksFrozen, custom: d.customData, invulTime: m.invulnerableTime });
+  // LivingEntity
+  put(c, 'Health', float(m.health)); put(c, 'HurtTime', short(m.hurtTime)); put(c, 'DeathTime', short(m.deathTime));
+  put(c, 'AbsorptionAmount', float(m.absorption)); put(c, 'current_impulse_context_reset_grace_time', int(0));
+  const def = m.def, attrs: [string, number][] = [['max_health', m.maxHealth], ['movement_speed', def.speed], ['step_height', def.stepHeight ?? 0.6], ['gravity', 0.08], ['scale', 1], ['safe_fall_distance', 3], ['fall_damage_multiplier', 1], ['jump_strength', 0.42], ['movement_efficiency', 0], ['water_movement_efficiency', 0]];
+  if (def.followRange !== undefined) attrs.push(['follow_range', def.followRange]);
+  if (def.attackDamage !== undefined) attrs.push(['attack_damage', def.attackDamage]);
+  if (def.armor) attrs.push(['armor', def.armor]);
+  if (def.flyingSpeed !== undefined) attrs.push(['flying_speed', def.flyingSpeed]);
+  put(c, 'attributes', attributesTag(attrs));
+  if (m.effects.list.size) put(c, 'active_effects', list([...m.effects.list.values()].map(effectTag)));
+  put(c, 'FallFlying', byte(0));
+  put(c, 'Brain', compound({ memories: compound() }));
+  const eq = equipmentOf(m);
+  if (eq.v.size) put(c, 'equipment', eq);
+  // Mob
+  put(c, 'CanPickUpLoot', byte(!!d.pickUpLoot)); put(c, 'PersistenceRequired', byte(!!d.persistent));
+  if (d.leash === 'player' || d.leash === g.player) put(c, 'leash', intArray(uuidInts(PLAYER_UUID)!));
+  else if (d.leash && typeof d.leash === 'object' && 'px' in d.leash) put(c, 'leash', intArray([Math.floor(d.leash.px), Math.floor(d.leash.py), Math.floor(d.leash.pz)]));
+  if (Array.isArray(d.home) && d.home.length === 3) { put(c, 'home_radius', int(d.homeR ?? 16)); put(c, 'home_pos', intArray(d.home)); }
+  put(c, 'LeftHanded', byte(!!d.leftHanded));
+  if (typeof d.loot === 'string') put(c, 'DeathLootTable', str(ns(d.loot)));
+  if (d.noAi) put(c, 'NoAI', byte(1));
+  kindData(g, m, c);
+  // Passengers (Entity.saveAsPassenger: with the id of each)
+  const riders = (m as { riders?: unknown[] }).riders ?? [];
+  const pass: Tag[] = [];
+  for (const r of riders) { const re = g.cmdEntities.of(r); if (re && !re.isPlayer) { const rc = compound({ id: str(ns(re.type)) }); for (const [k, v] of entityData(g, re).v) put(rc, k, v); pass.push(rc); } }
+  if (pass.length) put(c, 'Passengers', list(pass));
+  return c;
+}
+/** EntityEquipment: what is in each slot (only the full ones) */
+function equipmentOf(m: Mob): Compound {
+  const d = m.data, eq = compound();
+  const main: ItemStack | null = d.handStack ?? (m.hand ? { id: m.hand, count: 1 } : null);
+  const off: ItemStack | null = d.offStack ?? (d.offhand ? { id: d.offhand, count: 1 } : null);
+  const armor = (d.armor as (ItemStack | null)[] | undefined) ?? [];
+  if (main) put(eq, 'mainhand', stackTag(main));
+  if (off) put(eq, 'offhand', stackTag(off));
+  for (const [slot, i] of [['feet', 3], ['legs', 2], ['chest', 1], ['head', 0]] as const) { const s = armor[i] ?? (slot === 'head' ? d.head : null); if (s) put(eq, slot, stackTag(s)); }
+  if (d.body) put(eq, 'body', stackTag(d.body));
+  if (d.saddle) put(eq, 'saddle', stackTag(typeof d.saddle === 'object' ? d.saddle : { id: 'saddle', count: 1 }));
+  return eq;
+}
+const AXOLOTL = ['lucy', 'wild', 'gold', 'cyan', 'blue'], PARROT = ['red_blue', 'blue', 'green', 'yellow_blue', 'gray'], LLAMA = ['creamy', 'white', 'brown', 'gray'];
+const RABBIT: Record<string, number> = { brown: 0, white: 1, black: 2, white_splotched: 3, gold: 4, salt: 5, evil: 99 };
+const HORSE_COLORS = ['white', 'creamy', 'chestnut', 'brown', 'black', 'gray', 'dark_brown'], HORSE_MARKINGS = ['none', 'white', 'white_field', 'white_dots', 'black_dots'];
+const VARIANT_TYPES = new Set(['pig', 'cow', 'chicken', 'cat', 'frog', 'wolf', 'zombie_nautilus']);
+/** what each kind of mob adds (AgeableMob, Animal, TamableAnimal and the kinds themselves) */
+function kindData(g: Game, m: Mob, c: Compound) {
+  const d = m.data, t = m.def.type, owner = () => intArray(uuidInts(PLAYER_UUID)!);
+  // AgeableMob
+  if (m.def.ageable !== false && !m.def.fixedAge && isAgeable(t)) { put(c, 'Age', int(m.age)); put(c, 'ForcedAge', int(m.forcedAge)); put(c, 'AgeLocked', byte(!!d.ageLocked)); }
+  // Animal
+  if (isAnimal(t)) { put(c, 'InLove', int(m.inLove)); }
+  // TamableAnimal
+  if (t === 'wolf' || t === 'cat' || t === 'parrot') { if (d.tame) put(c, 'Owner', owner()); put(c, 'Sitting', byte(!!d.sitting)); }
+  if (VARIANT_TYPES.has(t) && d.variant) put(c, 'variant', str(ns(d.variant)));
+  switch (t) {
+    case 'sheep': put(c, 'Sheared', byte(!!d.sheared)); put(c, 'Color', dye(d.color, 'white')); break;
+    case 'wolf': put(c, 'CollarColor', dye(d.collar, 'red')); if (d.sound) put(c, 'sound_variant', str(ns(d.sound))); break;
+    case 'cat': put(c, 'CollarColor', dye(d.collar, 'red')); break;
+    case 'chicken': put(c, 'IsChickenJockey', byte(!!d.jockey)); put(c, 'EggLayTime', int(d.egg ?? 6000)); break;
+    case 'mooshroom': put(c, 'Type', str(d.variant ?? 'red')); break;
+    case 'axolotl': put(c, 'Variant', int(Math.max(0, AXOLOTL.indexOf(d.variant ?? 'lucy')))); put(c, 'FromBucket', byte(!!d.fromBucket)); break;
+    case 'parrot': put(c, 'Variant', int(Math.max(0, PARROT.indexOf(d.variant ?? 'red_blue')))); break;
+    case 'rabbit': put(c, 'RabbitType', int(RABBIT[d.variant ?? 'brown'] ?? 0)); put(c, 'MoreCarrotTicks', int(d.carrots ?? 0)); break;
+    case 'llama': case 'trader_llama': put(c, 'Variant', int(Math.max(0, LLAMA.indexOf(d.coat ?? 'creamy')))); put(c, 'Strength', int(d.strength ?? 1)); break;
+    case 'horse': put(c, 'Variant', int(Math.max(0, HORSE_COLORS.indexOf(d.coat ?? 'white')) | (Math.max(0, HORSE_MARKINGS.indexOf(d.markings ?? 'none')) << 8))); break;
+    case 'fox': put(c, 'Sleeping', byte(!!d.sleeping)); put(c, 'Type', str(d.variant ?? 'red')); put(c, 'Sitting', byte(!!d.sitting)); put(c, 'Crouching', byte(!!d.crouching)); break;
+    case 'panda': put(c, 'MainGene', str(d.mainGene ?? 'normal')); put(c, 'HiddenGene', str(d.hiddenGene ?? 'normal')); break;
+    case 'goat': put(c, 'IsScreamingGoat', byte(!!d.screaming)); put(c, 'HasLeftHorn', byte(d.leftHorn !== false)); put(c, 'HasRightHorn', byte(d.rightHorn !== false)); break;
+    case 'salmon': put(c, 'type', str(d.variant ?? 'medium')); break;
+    case 'pufferfish': put(c, 'PuffState', int(d.puff ?? 0)); break;
+    case 'dolphin': put(c, 'GotFish', byte(!!d.gotFish)); put(c, 'Moistness', int(d.moist ?? 2400)); break;
+    case 'iron_golem': put(c, 'PlayerCreated', byte(!!d.playerCreated)); break;
+    case 'snow_golem': put(c, 'Pumpkin', byte(d.pumpkin !== false)); break;
+    case 'creeper': put(c, 'powered', byte(!!d.powered)); put(c, 'Fuse', short(30)); put(c, 'ExplosionRadius', byte(3)); put(c, 'ignited', byte(!!d.ignited)); break;
+    case 'slime': case 'magma_cube': put(c, 'Size', int((d.size ?? 1) - 1)); put(c, 'wasOnGround', byte(m.onGround)); break;
+    case 'phantom': put(c, 'size', int(d.size ?? 0)); break;
+    case 'endermite': put(c, 'Lifetime', int(d.life ?? 0)); break;
+    case 'enderman': if (d.carried) put(c, 'carriedBlockState', compound({ Name: str(ns(d.carried)) })); break;
+    case 'zombie': case 'husk': case 'drowned': case 'zombie_villager': put(c, 'IsBaby', byte(m.baby)); put(c, 'CanBreakDoors', byte(!!d.breakDoors)); break;
+    case 'piglin': put(c, 'IsBaby', byte(m.baby)); put(c, 'CannotHunt', byte(!!d.cannotHunt)); break;
+    case 'zoglin': put(c, 'IsBaby', byte(m.baby)); break;
+    case 'hoglin': put(c, 'IsImmuneToZombification', byte(!!d.immune)); put(c, 'TimeInOverworld', int(d.overworld ?? 0)); put(c, 'CannotBeHunted', byte(!!d.cannotBeHunted)); break;
+    case 'bee': put(c, 'HasNectar', byte(!!d.nectar)); put(c, 'HasStung', byte(!!d.stung)); break;
+    case 'turtle': if (Array.isArray(d.home)) put(c, 'home_pos', intArray(d.home)); put(c, 'has_egg', byte(!!d.egg)); break;
+    case 'villager': {
+      put(c, 'VillagerData', compound({ type: str(ns(d.vtype ?? 'plains')), profession: str(ns(d.prof ?? 'none')), level: int(d.vlevel ?? 1) }));
+      put(c, 'FoodLevel', byte(d.food ?? 0)); put(c, 'Xp', int(d.xp ?? 0));
+      put(c, 'Inventory', list(((d.inv ?? []) as (ItemStack | null)[]).filter((s): s is ItemStack => !!s).map(stackTag)));
+      break;
+    }
+    case 'bogged': put(c, 'sheared', byte(!!d.sheared)); break;
+    case 'wither': put(c, 'Invul', int(d.invul ?? 0)); break;
+    case 'shulker': put(c, 'AttachFace', byte(d.face ?? 0)); put(c, 'Peek', byte(d.peek ?? 0)); put(c, 'Color', byte(d.color ? DYES.indexOf(d.color) : 16)); break;
+    case 'armadillo': put(c, 'state', str(d.state ?? 'idle')); put(c, 'scute_time', int(d.scuteTime ?? 0)); break;
+  }
+  void g;
+}
+const AGEABLE = new Set(['pig', 'cow', 'sheep', 'chicken', 'wolf', 'cat', 'ocelot', 'horse', 'donkey', 'mule', 'llama', 'trader_llama', 'rabbit', 'fox', 'panda', 'polar_bear', 'turtle', 'bee', 'goat', 'axolotl', 'frog', 'camel', 'sniffer', 'armadillo', 'mooshroom', 'hoglin', 'strider', 'villager', 'wandering_trader', 'dolphin', 'squid', 'glow_squid', 'parrot', 'skeleton_horse', 'zombie_horse', 'happy_ghast', 'nautilus', 'zombie_nautilus', 'camel_husk']);
+const isAgeable = (t: string) => AGEABLE.has(t);
+const isAnimal = (t: string) => AGEABLE.has(t) && !['villager', 'wandering_trader', 'dolphin', 'squid', 'glow_squid'].includes(t);
+
+// ---------------- Entity.load: the data written back into the entity
+/** EntityDataAccessor.setData: players are refused (the caller says so); the uuid stays what it was */
+export function loadEntityData(g: Game, e: Ent, tag: Compound) {
+  const ref = e.ref as Record<string, any>;
+  const pos = getList(tag, 'Pos'), mo = getList(tag, 'Motion'), ro = getList(tag, 'Rotation');
+  const num = (l: Tag[] | undefined, i: number, dflt: number) => { const x = l?.[i]; return isNumeric(x) ? doubleValue(x) : dflt; };
+  const vx = Math.abs(num(mo, 0, 0)) > 10 ? 0 : num(mo, 0, 0), vy = Math.abs(num(mo, 1, 0)) > 10 ? 0 : num(mo, 1, 0), vz = Math.abs(num(mo, 2, 0)) > 10 ? 0 : num(mo, 2, 0);
+  const x = Math.max(-3.0000512e7, Math.min(3.0000512e7, num(pos, 0, 0))), y = Math.max(-2e7, Math.min(2e7, num(pos, 1, 0))), z = Math.max(-3.0000512e7, Math.min(3.0000512e7, num(pos, 2, 0)));
+  // (Entity.setYRot and setXRot: the yaw kept within a turn, the pitch within straight up and down)
+  const yaw = wrapYaw(Math.fround(num(ro, 0, 0))), pitch = Math.max(-90, Math.min(90, Math.fround(num(ro, 1, 0)) % 360));
+  const custom = getCompound(tag, 'data');
+  const tags = (getList(tag, 'Tags') ?? []).flatMap((t) => (t.t === 'string' ? [t.v] : []));
+  const setTags = () => { (e.tags as Set<string>).clear(); for (const t of tags) (e.tags as Set<string>).add(t); };
+  if ('def' in ref) {
+    const m = ref as unknown as Mob, d = m.data;
+    m.vx = vx; m.vy = vy; m.vz = vz; m.setPos(x, y, z); m.setRot(yaw); m.xRot = m.xRotO = pitch;
+    m.fallDistance = getDouble(tag, 'fall_distance', 0); m.fireTicks = getShort(tag, 'Fire', 0); m.airSupply = getInt(tag, 'Air', 300);
+    m.onGround = getBool(tag, 'OnGround', false);
+    setFlag(d, 'invulnerable', getBool(tag, 'Invulnerable', false)); m.invulnerableTime = getInt(tag, 'invulnerable_time', 0);
+    const name = tag.v.get('CustomName'); if (name) d.customName = textOf(name); else delete d.customName;
+    setFlag(d, 'nameVisible', getBool(tag, 'CustomNameVisible', false)); setFlag(d, 'silent', getBool(tag, 'Silent', false));
+    setFlag(d, 'noGravity', getBool(tag, 'NoGravity', false)); setFlag(d, 'glowing', getBool(tag, 'Glowing', false));
+    (m as { ticksFrozen?: number }).ticksFrozen = getInt(tag, 'TicksFrozen', 0);
+    if (custom && custom.v.size) d.customData = toJson(custom); else delete d.customData;
+    setTags();
+    // LivingEntity
+    m.absorption = Math.max(0, getFloat(tag, 'AbsorptionAmount', 0));
+    const effects = (getList(tag, 'active_effects') ?? []).map(effectOf).filter((x): x is Effect => !!x);
+    m.effects.list.clear(); for (const ef of effects) m.effects.list.set(ef.id, ef);
+    m.health = Math.max(0, Math.min(getFloat(tag, 'Health', m.maxHealth), m.maxHealth));
+    m.hurtTime = getShort(tag, 'HurtTime', 0); m.deathTime = getShort(tag, 'DeathTime', 0);
+    loadEquipment(g, m, getCompound(tag, 'equipment'));
+    // Mob
+    setFlag(d, 'pickUpLoot', getBool(tag, 'CanPickUpLoot', false)); setFlag(d, 'persistent', getBool(tag, 'PersistenceRequired', false));
+    setFlag(d, 'leftHanded', getBool(tag, 'LeftHanded', false)); setFlag(d, 'noAi', getBool(tag, 'NoAI', false));
+    const loot = getString(tag, 'DeathLootTable'); if (loot) d.loot = short_(loot); else delete d.loot;
+    loadKind(m, tag);
+    return;
+  }
+  ref.vx = vx; ref.vy = vy; ref.vz = vz;
+  if ('ox' in ref) { ref.x = ref.ox = x; ref.y = ref.oy = y; ref.z = ref.oz = z; }
+  else if ('xo' in ref) { ref.x = ref.xo = x; ref.y = ref.yo = y; ref.z = ref.zo = z; }
+  if ('yRot' in ref) ref.yRot = yaw; if ('xRot' in ref) ref.xRot = pitch;
+  if (custom && custom.v.size) (ref as Custom).customData = toJson(custom); else delete (ref as Custom).customData;
+  setTags();
+  if (e.type === 'item') {
+    const st = stackOf(tag.v.get('Item'), (id) => !!g.assets.items?.[id]);
+    if (st) ref.stack = st; else ref.dead = true;
+    ref.health = getShort(tag, 'Health', 5); ref.age = getShort(tag, 'Age', 0); ref.pickupDelay = getShort(tag, 'PickupDelay', 0);
+    ref.fireTicks = getShort(tag, 'Fire', 0); ref.fall = getDouble(tag, 'fall_distance', 0);
+  } else if (e.type === 'experience_orb') {
+    ref.age = getShort(tag, 'Age', 0); ref.value = getShort(tag, 'Value', 0); ref.count = Math.max(1, getInt(tag, 'Count', 1));
+  } else if (e.type === 'tnt') ref.fuse = getShort(tag, 'fuse', 80);
+}
+const wrapYaw = (v: number) => { const r = v % 360; return r >= 180 ? r - 360 : r < -180 ? r + 360 : r; };
+const setFlag = (d: Record<string, any>, k: string, v: boolean) => { if (v) d[k] = true; else delete d[k]; };
+function loadEquipment(g: Game, m: Mob, eq: Compound | undefined) {
+  const d = m.data, ok = (id: string) => !!g.assets.items?.[id], get = (k: string) => stackOf(eq?.v.get(k), ok);
+  const main = get('mainhand'), off = get('offhand');
+  m.hand = main?.id ?? null; if (main) d.handStack = main; else delete d.handStack;
+  if (off) { d.offhand = off.id; d.offStack = off; } else { delete d.offhand; delete d.offStack; }
+  const armor = [get('head'), get('chest'), get('legs'), get('feet')];
+  if (armor.some(Boolean) || d.armor) d.armor = armor;
+  const head = armor[0]; if (head && !g.itemData.get(head.id, 'equippable')?.asset_id) d.head = head; else delete d.head;
+  const body = get('body'); if (body) d.body = body; else delete d.body;
+  const saddle = get('saddle'); if (saddle) d.saddle = saddle; else if (eq) delete d.saddle;
+}
+function loadKind(m: Mob, tag: Compound) {
+  const d = m.data, t = m.def.type;
+  if (isAgeable(t) && m.def.ageable !== false && !m.def.fixedAge) { m.age = getInt(tag, 'Age', 0); m.forcedAge = getInt(tag, 'ForcedAge', 0); setFlag(d, 'ageLocked', getBool(tag, 'AgeLocked', false)); }
+  if (isAnimal(t)) m.inLove = getInt(tag, 'InLove', 0);
+  if (t === 'wolf' || t === 'cat' || t === 'parrot') { setFlag(d, 'tame', !!tag.v.get('Owner')); setFlag(d, 'sitting', getBool(tag, 'Sitting', false)); }
+  const variant = getString(tag, 'variant'); if (VARIANT_TYPES.has(t) && variant) d.variant = short_(variant);
+  switch (t) {
+    case 'sheep': setFlag(d, 'sheared', getBool(tag, 'Sheared', false)); d.color = dyeOf(tag.v.get('Color'), 'white'); break;
+    case 'wolf': case 'cat': d.collar = dyeOf(tag.v.get('CollarColor'), 'red'); break;
+    case 'mooshroom': d.variant = getString(tag, 'Type') ?? 'red'; break;
+    case 'axolotl': d.variant = AXOLOTL[getInt(tag, 'Variant', 0)] ?? 'lucy'; setFlag(d, 'fromBucket', getBool(tag, 'FromBucket', false)); break;
+    case 'parrot': d.variant = PARROT[getInt(tag, 'Variant', 0)] ?? 'red_blue'; break;
+    case 'rabbit': { const n = getInt(tag, 'RabbitType', 0); d.variant = Object.keys(RABBIT).find((k) => RABBIT[k] === n) ?? 'brown'; break; }
+    case 'llama': case 'trader_llama': d.coat = LLAMA[getInt(tag, 'Variant', 0)] ?? 'creamy'; d.strength = Math.max(1, Math.min(5, getInt(tag, 'Strength', 1))); break;
+    case 'horse': { const v = getInt(tag, 'Variant', 0); d.coat = HORSE_COLORS[(v & 255) % 7]; d.markings = HORSE_MARKINGS[((v & 65280) >> 8) % 5]; break; }
+    case 'fox': d.variant = getString(tag, 'Type') === 'snow' ? 'snow' : 'red'; setFlag(d, 'sleeping', getBool(tag, 'Sleeping', false)); setFlag(d, 'sitting', getBool(tag, 'Sitting', false)); setFlag(d, 'crouching', getBool(tag, 'Crouching', false)); break;
+    case 'panda': d.mainGene = getString(tag, 'MainGene') ?? 'normal'; d.hiddenGene = getString(tag, 'HiddenGene') ?? 'normal'; break;
+    case 'goat': setFlag(d, 'screaming', getBool(tag, 'IsScreamingGoat', false)); d.leftHorn = getBool(tag, 'HasLeftHorn', true); d.rightHorn = getBool(tag, 'HasRightHorn', true); break;
+    case 'salmon': d.variant = getString(tag, 'type') ?? 'medium'; break;
+    case 'iron_golem': setFlag(d, 'playerCreated', getBool(tag, 'PlayerCreated', false)); break;
+    case 'snow_golem': d.pumpkin = getBool(tag, 'Pumpkin', true); break;
+    case 'creeper': setFlag(d, 'powered', getBool(tag, 'powered', false)); setFlag(d, 'ignited', getBool(tag, 'ignited', false)); break;
+    case 'slime': case 'magma_cube': { const s = Math.max(1, Math.min(127, getInt(tag, 'Size', 0) + 1)); (m as unknown as { setSize?: (n: number, heal: boolean) => void }).setSize?.(s, false); d.size = s; break; }
+    case 'phantom': d.size = Math.max(0, Math.min(64, getInt(tag, 'size', 0))); break;
+    case 'endermite': d.life = getInt(tag, 'Lifetime', 0); break;
+    case 'zombie': case 'husk': case 'drowned': case 'zombie_villager': case 'piglin': case 'zoglin': if (tag.v.has('IsBaby')) m.age = getBool(tag, 'IsBaby', false) ? -24000 : 0; setFlag(d, 'breakDoors', getBool(tag, 'CanBreakDoors', false)); break;
+    case 'villager': { const vd = getCompound(tag, 'VillagerData'); if (vd) { d.vtype = short_(getString(vd, 'type') ?? 'plains'); const p = short_(getString(vd, 'profession') ?? 'none'); const v = m as unknown as { setProfession?: (p: string) => void }; if (v.setProfession) v.setProfession(p); else d.prof = p; d.vlevel = Math.max(1, Math.min(5, getInt(vd, 'level', 1))); } d.xp = getInt(tag, 'Xp', 0); break; }
+    case 'bogged': setFlag(d, 'sheared', getBool(tag, 'sheared', false)); break;
+    case 'bee': setFlag(d, 'nectar', getBool(tag, 'HasNectar', false)); setFlag(d, 'stung', getBool(tag, 'HasStung', false)); break;
+  }
+  void float; void long; void byteValue; void floatValue; void getNum;
+}

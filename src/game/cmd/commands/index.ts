@@ -7,3 +7,4 @@ import './execute';
 import './text';
 import './teams';
 import './misc';
+import './data';
