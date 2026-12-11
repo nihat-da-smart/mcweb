@@ -4,9 +4,34 @@ type Entry = [string, number, number, number, number, number, number]; // name, 
 /** Music: a sound event with the shortest and longest wait before it, and whether it replaces other music */
 export interface Music { sound: string; min_delay: number; max_delay: number; replace_current_music?: boolean; }
 interface Rec { a: HTMLAudioElement; x: number; y: number; z: number; volume: number; gain: GainNode | null; pan: StereoPannerNode | null; }
+/** SoundSource: the categories the volumes are set for, in the order of the options screen */
+export const SOUND_SOURCES = ['master', 'music', 'record', 'weather', 'block', 'hostile', 'neutral', 'player', 'ambient', 'voice', 'ui'];
 export class Sounds {
   private ctx: AudioContext | null = null; private defs: Record<string, Entry[]> = {}; private buffers = new Map<string, Promise<AudioBuffer | null>>();
-  private master!: GainNode; available = false; masterVolume = 1; musicVolume = 1;
+  private master!: GainNode; available = false;
+  /** Options.getSoundSourceVolume: each category's volume (0 to 1), all under the master volume */
+  volumes: Record<string, number> = {};
+  get masterVolume(): number { return this.volumes.master ?? 1; }
+  get musicVolume(): number { return this.volumes.music ?? 1; }
+  /** the kinds of mob that are monsters (Monster.getSoundSource: HOSTILE), set by the game */
+  hostile = new Set<string>();
+  /**
+   * The SoundSource an event is played in, by its name: music, records and note blocks, weather, ambience, the interface,
+   * blocks (and blasts), the player's own sounds and items, monsters and the other mobs
+   */
+  categoryOf(event: string): string {
+    if (event.startsWith('music.')) return 'music';
+    if (event.startsWith('music_disc.') || event.startsWith('block.note_block.')) return 'record';
+    if (event.startsWith('weather.') || event.startsWith('entity.lightning_bolt.')) return 'weather';
+    if (event.startsWith('ambient.')) return 'ambient';
+    if (event.startsWith('ui.')) return 'ui';
+    if (event.startsWith('block.') || event === 'entity.generic.explode' || event.startsWith('entity.tnt.')) return 'block';
+    if (event.startsWith('entity.player.') || event.startsWith('item.') || event.startsWith('entity.experience_orb.') || event === 'entity.item.pickup' || event.startsWith('entity.generic.')) return 'player';
+    if (event.startsWith('entity.')) return this.hostile.has(event.split('.')[1]) ? 'hostile' : 'neutral';
+    return 'master';
+  }
+  /** the volume of an event's category under the master volume (SoundEngine.calculateVolume) */
+  private catVolume(event: string): number { const c = this.categoryOf(event); return this.masterVolume * (c === 'master' ? 1 : this.volumes[c] ?? 1); }
   private listener = { x: 0, y: 0, z: 0, yaw: 0 };
   /** the most recent events that were played (debugging and tests) */
   log: string[] = [];
@@ -53,7 +78,7 @@ export class Sounds {
     void this.buffer(s.name).then((buf) => {
       if (!buf || !this.ctx) return;
       const src = this.ctx.createBufferSource(); src.buffer = buf; src.playbackRate.value = rate;
-      const g = this.ctx.createGain(); g.gain.value = vol * this.masterVolume;
+      const g = this.ctx.createGain(); g.gain.value = vol * this.catVolume(event);
       const p = this.ctx.createStereoPanner(); p.pan.value = pan;
       src.connect(g); g.connect(p); p.connect(this.master); src.start();
     });
@@ -83,7 +108,7 @@ export class Sounds {
           if (d > 0.3) { const yr = (this.listener.yaw * Math.PI) / 180, rx = -Math.cos(yr), rz = -Math.sin(yr); pan = Math.max(-1, Math.min(1, (dx * rx + dz * rz) / d)); }
         }
         rate = Math.min(Math.max(pitch * s.pitch, 0.5), 2);
-        g.gain.value = vol * this.masterVolume; p.pan.value = pan; if (src) src.playbackRate.value = rate;
+        g.gain.value = vol * this.catVolume(event); p.pan.value = pan; if (src) src.playbackRate.value = rate;
       },
       stop: () => { stopped = true; try { src?.stop(); } catch { /* not started */ } g.disconnect(); },
     };
@@ -99,6 +124,8 @@ export class Sounds {
     return lo >= hi ? lo : lo + Math.floor(Math.random() * (hi - lo + 1));
   }
   private musicVol(): number { return Math.min(1, this.musicBase * this.musicVolume * this.masterVolume * this.musicGain); }
+  /** SoundManager.updateSourceVolume: the volumes changed (the music and the records follow at once) */
+  refreshVolumes() { if (this.music) this.music.volume = this.musicVol(); this.tickRecords(); }
   /** SoundManager.isActive for the music: started and neither over nor stopped */
   private musicActive(): boolean { const a = this.music; return !!a && !a.ended && !a.paused && !a.error; }
   /**
@@ -144,7 +171,7 @@ export class Sounds {
   /** where a record is heard from: SimpleSoundInstance.forJukeboxSong plays at volume 4, so it carries 64 blocks and fades evenly */
   private placeRecord(r: Rec) {
     const dx = r.x - this.listener.x, dy = r.y - this.listener.y, dz = r.z - this.listener.z, d = Math.hypot(dx, dy, dz);
-    const vol = Math.min(1, r.volume * 4) * Math.max(0, 1 - d / 64) * this.masterVolume;
+    const vol = Math.min(1, r.volume * 4) * Math.max(0, 1 - d / 64) * this.masterVolume * (this.volumes.record ?? 1);
     let pan = 0;
     if (d > 0.3) { const yr = (this.listener.yaw * Math.PI) / 180, rx = -Math.cos(yr), rz = -Math.sin(yr); pan = Math.max(-1, Math.min(1, (dx * rx + dz * rz) / d)); }
     if (r.gain && r.pan) { r.gain.gain.value = vol; r.pan.pan.value = pan; } else r.a.volume = Math.min(1, vol);

@@ -29,7 +29,7 @@ const DEG = Math.PI / 180;
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 
 interface GQuad { p: number[]; uv: number[]; n: number[]; rgb: number[]; }
-interface GPart { quads: GQuad[]; /** ItemDisplayContext.FIXED (an item frame) and HEAD (worn) */ fixed?: DisplayTransform | null; head?: DisplayTransform | null; fp: DisplayTransform | null; /** first person left hand, third person right and left hand */ fpl: DisplayTransform | null; tp: DisplayTransform | null; tpl: DisplayTransform | null; gnd: DisplayTransform | null; shift: number[] | null; /** entity texture and draw mode of a special model (the block atlas otherwise) */ tex?: string; mode?: number; }
+interface GPart { quads: GQuad[]; /** ItemDisplayContext.FIXED (an item frame), HEAD (worn) and ON_SHELF */ fixed?: DisplayTransform | null; head?: DisplayTransform | null; shelf?: DisplayTransform | null; fp: DisplayTransform | null; /** first person left hand, third person right and left hand */ fpl: DisplayTransform | null; tp: DisplayTransform | null; tpl: DisplayTransform | null; gnd: DisplayTransform | null; shift: number[] | null; /** entity texture and draw mode of a special model (the block atlas otherwise) */ tex?: string; mode?: number; }
 const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 
 /** ModelPart.Cube: the six polygons of a box with the usual box unwrap, positions in model units (1/16 block) */
@@ -227,7 +227,7 @@ export class Hand {
       const gnd = model.gnd ?? (model.elements.length || (model.layers && model.layers.length) ? null : { r: [0, 0, 0], t: [0, 3, 0], s: [0.25, 0.25, 0.25] });
       // models drawn by special renderers (chests, banners, heads...): the block entity model with its own texture
       const sp = part.special && this.special ? this.special(id, tinted ? st : null) : null;
-      if (sp) { for (const grp of sp) g.push({ quads: grp.quads, fixed: model.fixed ?? null, head: model.head ?? null, fp, fpl, tp, tpl, gnd, shift: part.shift, tex: grp.tex, mode: grp.mode }); continue; }
+      if (sp) { for (const grp of sp) g.push({ quads: grp.quads, fixed: model.fixed ?? null, head: model.head ?? null, shelf: model.shelf ?? null, fp, fpl, tp, tpl, gnd, shift: part.shift, tex: grp.tex, mode: grp.mode }); continue; }
       if (!quads.length && model.particle) {
         // other special models (shields, tridents...): a plain cube of the particle texture stands in for them
         const ti = this.models.tex(model.particle);
@@ -240,7 +240,7 @@ export class Hand {
           for (const [P, n] of F) quads.push({ p: P.flat(), uv, n, rgb: [1, 1, 1] });
         }
       }
-      g.push({ quads, fixed: model.fixed ?? null, head: model.head ?? null, fp, fpl, tp, tpl, gnd, shift: part.shift });
+      g.push({ quads, fixed: model.fixed ?? null, head: model.head ?? null, shelf: model.shelf ?? null, fp, fpl, tp, tpl, gnd, shift: part.shift });
     }
     this.geo.set(key, g); return g;
   }
@@ -363,6 +363,31 @@ export class Hand {
     const lw = lightWord(light), foil = this.foil(id, st);
     for (const part of this.parts(id, -2, -1, st)) {
       P.push(); this.applyDisplay((head ? part.head : part.fixed) ?? null, false, P); P.translate(-0.5, -0.5, -0.5); if (part.shift) P.translate(part.shift[0], part.shift[1], part.shift[2]);
+      if (!part.tex) this.emit(out, part.quads, IDENTITY, lw); else if (entityOut) this.emit(entityOut.get(part.tex, part.mode ?? 0), part.quads, IDENTITY, lw);
+      if (foil && (!part.tex || entityOut)) this.glint(entityOut, part.quads, !!part.tex, IDENTITY, lw);
+      P.pop();
+    }
+    this.pose = keep;
+  }
+  private shelfPose = new Pose();
+  /**
+   * ShelfRenderer.submitItem: an item in its ON_SHELF transform, moved up or down by its extent in that transform
+   * (ItemStackRenderState.getModelBoundingBox) so that its middle (or with `bottom` its foot) is at the pose's origin
+   */
+  emitShelf(P: Pose, out: DynBatch, entityOut: EntityBatches | null, id: string, light: number, st: TintStack | null, bottom: boolean) {
+    const parts = this.parts(id, -2, -1, st), T = this.shelfPose;
+    let lo = Infinity, hi = -Infinity;
+    for (const part of parts) {
+      T.reset(); this.applyDisplay(part.shelf ?? null, false, T); T.translate(-0.5, -0.5, -0.5); if (part.shift) T.translate(part.shift[0], part.shift[1], part.shift[2]);
+      const m = T.m;
+      for (const q of part.quads) for (let i = 0; i < q.p.length; i += 3) { const y = m[1] * q.p[i] + m[5] * q.p[i + 1] + m[9] * q.p[i + 2] + m[13]; if (y < lo) lo = y; if (y > hi) hi = y; }
+    }
+    if (lo === Infinity) { lo = 0; hi = 0; }
+    P.translate(0, -lo + (bottom ? 0 : -(hi - lo) / 2), 0);
+    const keep = this.pose; this.pose = P;
+    const lw = lightWord(light), foil = this.foil(id, st);
+    for (const part of parts) {
+      P.push(); this.applyDisplay(part.shelf ?? null, false, P); P.translate(-0.5, -0.5, -0.5); if (part.shift) P.translate(part.shift[0], part.shift[1], part.shift[2]);
       if (!part.tex) this.emit(out, part.quads, IDENTITY, lw); else if (entityOut) this.emit(entityOut.get(part.tex, part.mode ?? 0), part.quads, IDENTITY, lw);
       if (foil && (!part.tex || entityOut)) this.glint(entityOut, part.quads, !!part.tex, IDENTITY, lw);
       P.pop();

@@ -347,6 +347,50 @@ export class DispenserMenu extends Menu {
     return clicked;
   }
 }
+/** what a crafter's menu works with (CrafterBlockEntity) */
+export interface CrafterAccess {
+  list: StackList;
+  disabled(i: number): boolean;
+  setSlotState(i: number, enabled: boolean): void;
+  /** whether it is triggered (the redstone arrow lights up) */
+  powered(): boolean;
+  /** what the grid would craft */
+  preview(): ItemStack | null;
+}
+/** CrafterSlot: nothing goes into a slot switched off, and a change shows a new result */
+class CrafterSlot extends Slot {
+  constructor(list: StackList, slot: number, x: number, y: number, private menu: CrafterMenu) { super(list, slot, x, y); }
+  mayPlace(s: ItemStack): boolean { return !this.menu.isSlotDisabled(this.slot) && super.mayPlace(s); }
+  set(s: ItemStack | null) { super.set(s); this.menu.refresh(); }
+}
+/** NonInteractiveResultSlot: shows what the crafter would make; nothing goes in or comes out */
+class PreviewSlot extends Slot {
+  mayPlace(): boolean { return false; }
+  mayPickup(): boolean { return false; }
+}
+/** CrafterMenu: the crafter's nine slots, the inventory, and the result the grid would craft */
+export class CrafterMenu extends Menu {
+  readonly result: StackList = { items: [null] };
+  constructor(host: MenuHost, readonly crafter: CrafterAccess) {
+    super(host);
+    for (let y = 0; y < 3; y++) for (let x = 0; x < 3; x++) this.add(new CrafterSlot(crafter.list, x + y * 3, 26 + x * 18, 17 + y * 18, this));
+    this.addInventory(8, 84);
+    this.add(new PreviewSlot(this.result, 0, 134, 35));
+    this.refresh();
+  }
+  isSlotDisabled(i: number): boolean { return i >= 0 && i < 9 && this.crafter.disabled(i); }
+  setSlotState(i: number, enabled: boolean) { this.crafter.setSlotState(i, enabled); this.refresh(); }
+  get powered(): boolean { return this.crafter.powered(); }
+  /** refreshRecipeResult */
+  refresh() { this.result.items[0] = this.crafter.preview(); }
+  quickMove(index: number): ItemStack | null {
+    const slot = this.slots[index], stack = slot.get(); if (!stack || index === 45) return null;
+    const clicked = this.host.items.copy(stack);
+    if (!(index < 9 ? this.moveTo(stack, 9, 45, true) : this.moveTo(stack, 0, 9, false))) return null;
+    slot.set(stack.count > 0 ? stack : null);
+    return clicked;
+  }
+}
 /** HopperMenu: five slots in a row */
 export class HopperMenu extends Menu {
   constructor(host: MenuHost, list: StackList) {

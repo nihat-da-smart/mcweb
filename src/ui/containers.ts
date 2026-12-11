@@ -2,7 +2,7 @@
 import type { Gfx } from './gfx';
 import { Screen, LEFT, RIGHT, TextField, uiSound } from './ui';
 import type { Game, ItemStack } from '../engine/game';
-import { Menu, Slot, InventoryMenu, CraftingMenu, ChestMenu, FurnaceMenu, DispenserMenu, HopperMenu, HorseInventoryMenu, BrewingStandMenu, type ClickType } from '../game/menu';
+import { Menu, Slot, InventoryMenu, CraftingMenu, ChestMenu, FurnaceMenu, DispenserMenu, HopperMenu, HorseInventoryMenu, BrewingStandMenu, CrafterMenu, type ClickType } from '../game/menu';
 import { keyName, mouseName } from '../engine/keys';
 import type { EnchantmentMenu } from '../game/enchantmenu';
 import type { Mob } from '../game/mobs/entity';
@@ -46,6 +46,8 @@ export abstract class ContainerScreen extends Screen {
     for (const s of this.menu.slots) if (s.active() && x >= s.x - 1 && x < s.x + 17 && y >= s.y - 1 && y < s.y + 17) return s;
     return null;
   }
+  /** AbstractContainerScreen.extractSlot for a slot drawn another way (a crafter's switched off slot): true when drawn */
+  protected customSlot(_g: Gfx, _s: Slot, _x: number, _y: number): boolean { return false; }
   protected hasClickedOutside(mx: number, my: number) { return mx < this.left || my < this.top || mx >= this.left + this.imageWidth || my >= this.top + this.imageHeight; }
   private items() { return this.game.survival.items; }
   private placeCount(carried: ItemStack): number { return this.quickType === 0 ? Math.floor(carried.count / this.quickSlots.length) : this.quickType === 1 ? 1 : this.items().maxStack(carried.id); }
@@ -172,7 +174,8 @@ export abstract class ContainerScreen extends Screen {
           st = { ...carried, count: n };
         }
       }
-      if (!st) { if (s.icon) g.sprite(s.icon, x, y, 16, 16); }
+      if (this.customSlot(g, s, x, y)) { /* drawn its own way */ }
+      else if (!st) { if (s.icon) g.sprite(s.icon, x, y, 16, 16); }
       else { if (preview) g.fill(x, y, 16, 16, 0x80ffffff); this.drawStack(g, st, x, y, text, yellow); }
       if (s === hovered) g.sprite('container/slot_highlight_front', x - 4, y - 4, 24, 24);
     }
@@ -387,6 +390,41 @@ export class DispenserScreen extends ContainerScreen {
   constructor(game: Game, menu: DispenserMenu, title: string) {
     super(game, menu);
     this.texture = 'dispenser'; this.title = title; this.titleX = Math.floor((176 - game.uiAssets.textWidth(title)) / 2); this.inventoryLabel = game.uiAssets.tr('container.inventory');
+  }
+}
+/**
+ * CrafterScreen: the crafter's grid, where a click on an empty slot switches it off (or on again), the redstone arrow that
+ * lights up while it is triggered, and the result it would craft
+ */
+export class CrafterScreen extends ContainerScreen {
+  constructor(game: Game, menu: CrafterMenu, title: string) {
+    super(game, menu);
+    this.texture = 'crafter'; this.title = title; this.titleX = Math.trunc((176 - game.uiAssets.textWidth(title)) / 2); this.inventoryLabel = game.uiAssets.tr('container.inventory');
+  }
+  private get crafter() { return this.menu as CrafterMenu; }
+  /** slotClicked: an empty grid slot is switched on or off by a click, or switched on by a number key with something there */
+  protected slotClicked(slot: Slot | null, slotId: number, button: number, type: ClickType) {
+    const sv = this.game.survival, m = this.crafter;
+    if (slot && slot.index < 9 && !slot.get() && !sv.spectator) {
+      if (type === 'pickup') { if (m.isSlotDisabled(slot.index)) this.toggle(slot.index, true); else if (!m.carried) this.toggle(slot.index, false); }
+      else if (type === 'swap') { const it = sv.inv.items[button]; if (m.isSlotDisabled(slot.index) && it) this.toggle(slot.index, true); }
+    }
+    super.slotClicked(slot, slotId, button, type);
+  }
+  /** (the grid may change under the menu: hoppers) */
+  tick() { this.crafter.refresh(); }
+  /** updateSlotState: with a click a little higher when on */
+  private toggle(i: number, enabled: boolean) { this.crafter.setSlotState(i, enabled); this.game.sounds.play('ui.button.click', 0.4, enabled ? 1 : 0.75); }
+  protected customSlot(g: Gfx, s: Slot, x: number, y: number): boolean {
+    if (s.index >= 9 || !this.crafter.isSlotDisabled(s.index)) return false;
+    g.sprite('container/crafter/disabled_slot', x - 1, y - 1, 18, 18);
+    return true;
+  }
+  renderOver(g: Gfx, mx: number, my: number) {
+    g.sprite(this.crafter.powered ? 'container/crafter/powered_redstone' : 'container/crafter/unpowered_redstone', Math.trunc(this.width / 2) + 9, Math.trunc(this.height / 2) - 48, 16, 16);
+    const h = this.hovered;
+    if (h && h.index < 9 && !this.crafter.isSlotDisabled(h.index) && !this.crafter.carried && !h.get() && !this.game.survival.spectator) this.tooltip(g, this.game.uiAssets.tr('gui.togglable_slot'), mx, my);
+    const sl = this.hovered; if (sl && sl.index < 9) g.requestCursor('pointer');
   }
 }
 /** HopperScreen: a shorter window (133 high) */

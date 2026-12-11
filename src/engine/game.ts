@@ -48,14 +48,14 @@ import { Hud } from '../ui/hud';
 import { TitleScreen, PauseScreen, LoadingScreen, DeathScreen, WinScreen } from '../ui/screens';
 import { CreativeScreen } from '../ui/creative';
 import { ChatScreen } from '../ui/chatscreen';
-import { InventoryScreen, CraftingScreen, ChestScreen, FurnaceScreen, DispenserScreen, HopperScreen, EnchantmentScreen, AnvilScreen, MerchantScreen, GrindstoneScreen, BrewingStandScreen, SmithingScreen, StonecutterScreen, BeaconScreen, ShulkerBoxScreen, LoomScreen, CartographyScreen } from '../ui/containers';
+import { InventoryScreen, CraftingScreen, ChestScreen, FurnaceScreen, DispenserScreen, HopperScreen, EnchantmentScreen, AnvilScreen, MerchantScreen, GrindstoneScreen, BrewingStandScreen, SmithingScreen, StonecutterScreen, BeaconScreen, ShulkerBoxScreen, LoomScreen, CartographyScreen, CrafterScreen } from '../ui/containers';
 import { CartographyMenu } from '../game/cartography';
 import { BeaconMenu } from '../game/beaconmenu';
 import { Signs } from '../game/signs';
 import { progressBox } from '../game/mobs/shulker';
 import { noCollision } from '../game/mobs/physics';
 import { fontSheet } from './worldtext';
-import { ChestMenu, FurnaceMenu, DispenserMenu, HopperMenu, BrewingStandMenu, ShulkerBoxMenu } from '../game/menu';
+import { ChestMenu, FurnaceMenu, DispenserMenu, HopperMenu, BrewingStandMenu, ShulkerBoxMenu, CrafterMenu } from '../game/menu';
 import type { Screen } from '../ui/ui';
 import { ModelSet, CULL, OV_WHITE, EntityBatches } from './geom';
 import { SpecialBlocks, DYE, type BannerTex } from './special';
@@ -88,6 +88,8 @@ import { GuiEntity } from './guientity';
 import { Pois } from '../game/poi';
 import { Composter } from '../game/composter';
 import { Books } from '../game/books';
+import { Shelves } from '../game/shelves';
+import { Crafters } from '../game/crafter';
 import { Knot } from '../game/mobs/leash';
 import { Spawners } from '../game/spawner';
 import { Spears } from '../game/spear';
@@ -360,7 +362,9 @@ export class Game {
   applyOptions() {
     const o = this.options;
     if (this.world) this.world.renderDist = o.renderDistance;
-    this.renderer.renderDist = o.renderDistance; this.renderer.gamma = o.gamma; this.ui.guiScaleOption = o.guiScale; this.ui.allowCursorChanges = o.allowCursorChanges; o.save();
+    this.renderer.renderDist = o.renderDistance; this.renderer.gamma = o.gamma; this.ui.guiScaleOption = o.guiScale; this.ui.allowCursorChanges = o.allowCursorChanges;
+    this.sounds.volumes = o.soundVolumes; this.sounds.musicFrequency = o.musicFrequency === 'FREQUENT' || o.musicFrequency === 'CONSTANT' ? o.musicFrequency : 'DEFAULT'; this.sounds.refreshVolumes();
+    o.save();
   }
 
   // ---------------- world lifecycle
@@ -393,7 +397,7 @@ export class Game {
     while (world.ready < nW) await new Promise((r) => setTimeout(r, 30));
     this.store = store; this.world = world;
     this.player = new Player(world, this.blocks, this.info, this.worldgen.blockTags);
-    this.mobs = new Mobs(this); this.raids = new Raids(this); this.mobCracks.clear(); this.elderGhosts.length = 0; this.projectiles = new Projectiles(this); this.itemFrames = new ItemFrames(this); this.paintings = new Paintings(this);
+    this.mobs = new Mobs(this); this.sounds.hostile = new Set(Object.values(this.mobs.defs).filter((d) => d.monster).map((d) => d.type)); this.raids = new Raids(this); this.mobCracks.clear(); this.elderGhosts.length = 0; this.projectiles = new Projectiles(this); this.itemFrames = new ItemFrames(this); this.paintings = new Paintings(this);
     this.signs ??= new Signs(this);
     // Level.getEntityCollisions: the shulkers and the boats are solid to whatever moves (Shulker and AbstractBoat.canBeCollidedWith)
     this.info.entityBoxes = (r, out) => {
@@ -865,6 +869,9 @@ export class Game {
     { const unload = world.onUnload; world.onUnload = (c) => { unload(c); for (const [k, r] of sim.redstone.rods) if (r[0] >> 4 === c.cx && r[2] >> 4 === c.cz) sim.redstone.rods.delete(k); }; }
     sim.jukeboxSignal = (x, y, z, analog) => this.survival.blockEntities.jukeboxSignal(x, y, z, analog);
     sim.lecternSignal = (x, y, z) => this.books.signal(x, y, z);
+    sim.shelfSignal = (x, y, z) => this.shelves.signal(x, y, z);
+    sim.crafterCraft = (s, x, y, z) => this.crafters.craft(s, x, y, z);
+    sim.crafterSignal = (x, y, z) => this.crafters.signal(x, y, z);
     sim.gameEvent = (event, x, y, z, src, state) => this.vibes.post(event, x, y, z, (src ?? null) as GSource | null, state ?? -1);
     sim.sculkFrequency = (x, y, z) => this.sculk.frequencyAt(x, y, z);
     sim.shriekOver = (x, y, z) => this.sculk.tryRespond(x, y, z);
@@ -974,7 +981,7 @@ export class Game {
   /** BlockState.getMenuProvider: whether using the block opens a menu (a chest under a solid block stays shut) */
   hasMenu(state: number, x: number, y: number, z: number): boolean {
     const name = this.blocks.name(state), is = (c: string) => this.info.isA(name, c);
-    if (is('CraftingTableBlock') || is('AbstractFurnaceBlock') || is('BarrelBlock') || is('DispenserBlock') || is('HopperBlock') || is('EnchantingTableBlock') || is('AnvilBlock') || is('GrindstoneBlock') || is('BrewingStandBlock') || is('StonecutterBlock') || is('CartographyTableBlock') || is('LoomBlock') || is('BeaconBlock') || is('ShulkerBoxBlock')) return true;
+    if (is('CrafterBlock') || is('CraftingTableBlock') || is('AbstractFurnaceBlock') || is('BarrelBlock') || is('DispenserBlock') || is('HopperBlock') || is('EnchantingTableBlock') || is('AnvilBlock') || is('GrindstoneBlock') || is('BrewingStandBlock') || is('StonecutterBlock') || is('CartographyTableBlock') || is('LoomBlock') || is('BeaconBlock') || is('ShulkerBoxBlock')) return true;
     // LecternBlock.getMenuProvider: only with a book on it
     if (is('LecternBlock')) return this.blocks.get(state, 'has_book') === 'true';
     return (is('ChestBlock') || is('EnderChestBlock')) && !(this.info.flags[this.world.getState(x, y + 1, z)] & F.CONDUCTOR);
@@ -1147,6 +1154,18 @@ export class Game {
       });
       screen = new BrewingStandScreen(this, menu, be.customName ?? a.tr('container.brewing'));
     }
+    // CrafterBlockEntity.createMenu
+    else if (is('CrafterBlock')) {
+      const be = bes.ensure(x, y, z); if (!be) return;
+      const menu = new CrafterMenu(sv.host, {
+        list: { items: be.items!, changed: () => bes.changed(be) },
+        disabled: (i) => this.crafters.disabled(be, i),
+        setSlotState: (i, en) => this.crafters.setSlotState(be, i, en),
+        powered: () => b.get(this.world.getState(x, y, z), 'triggered') === 'true',
+        preview: () => this.crafters.preview(be),
+      });
+      screen = new CrafterScreen(this, menu, be.customName ?? a.tr('container.crafter'));
+    }
     // LecternBlockEntity.createMenu: the book open on the lectern (LecternMenu: valid while the book is there)
     else if (is('LecternBlock')) {
       screen = this.books.screen(x, y, z);
@@ -1174,6 +1193,10 @@ export class Game {
   signs!: Signs;
   /** books written and read, and lecterns */
   readonly books = new Books(this);
+  /** wooden shelves: swapping with them and what they show */
+  readonly shelves = new Shelves(this);
+  /** crafters: crafting by redstone, their switched off slots */
+  readonly crafters = new Crafters(this);
   /** the player's name (what signs a book, and what commands call the player) */
   readonly playerName = 'Player';
   private namePose = new Pose();
@@ -1690,7 +1713,7 @@ export class Game {
       // CakeBlock and CandleCakeBlock.useItemOn and useWithoutItem: a candle onto a whole cake, a slice eaten, a candle blown out
       if (result === 0 && !sneaking) result = this.useCake(h, held, hand);
       // FlowerPotBlock, CampfireBlock and ChiseledBookShelfBlock.useItemOn and useWithoutItem (2: taken in, but no swing)
-      for (const use of [() => this.useFlowerPot(h, held, hand), () => this.useCampfire(h, held), () => this.useBookshelf(h, held, hand), () => this.archaeology.usePot(h, held, hand), () => this.trials.useVault(h, held), () => this.books.use(h, held, hand)]) {
+      for (const use of [() => this.useFlowerPot(h, held, hand), () => this.useCampfire(h, held), () => this.useBookshelf(h, held, hand), () => this.archaeology.usePot(h, held, hand), () => this.trials.useVault(h, held), () => this.books.use(h, held, hand), () => this.shelves.use(h, held, hand)]) {
         if (result !== 0 || sneaking) break;
         const r = use(); if (r === 2) return true; result = r;
       }
@@ -2143,6 +2166,7 @@ export class Game {
       this.itemFrames.draw(frame.x, frame.y, frame.z);
       this.survival.blockEntities.drawCampfires(frame.x, frame.y, frame.z);
       this.archaeology.drawBuried(frame.x, frame.y, frame.z);
+      this.shelves.draw(frame.x, frame.y, frame.z);
       this.paintings.draw(frame.x, frame.y, frame.z);
       // shulker bullets
       if (hasModels) for (const u of this.projectiles.bullets) if (!u.dead) this.mobRenderer.drawBullet(u, this.special.batches, frame.x, frame.y, frame.z, pt, w.getLight(Math.floor(u.x), Math.floor(u.y), Math.floor(u.z)));

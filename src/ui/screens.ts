@@ -5,7 +5,7 @@ import { Game, SaveInfo, randomSeed } from '../engine/game';
 import { LegacyRandom } from '../gen/random';
 import type { GameMode } from '../game/survival';
 import { keyName, mouseName } from '../engine/keys';
-import { ControlsScreen, VideoSettingsScreen, WorldOptionsScreen, intRange } from './controls';
+import { ControlsScreen, VideoSettingsScreen, SoundOptionsScreen, WorldOptionsScreen, intRange } from './controls';
 
 export class TitleScreen extends Screen {
   backdrop = 'panorama' as const; private splash: string;
@@ -221,7 +221,7 @@ export class OptionsScreen extends MenuScreen {
     // HeaderAndFooterLayout: the header is 61 high, the contents start 30 below it unless the screen is too low for that
     const y0 = Math.min(61 + 30, this.height - 33 - 120);
     const rows: [string, (() => Screen) | null][] = [
-      ['options.skinCustomisation', null], ['options.sounds', null],
+      ['options.skinCustomisation', null], ['options.sounds', () => new SoundOptionsScreen(g, this)],
       ['options.video', () => new VideoSettingsScreen(g, this)], ['options.controls', () => new ControlsScreen(g, this)],
       ['options.language', null], ['options.chat', null],
       ['options.resourcepack', null], ['options.accessibility', null],

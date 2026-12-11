@@ -179,11 +179,11 @@ export class Redstone {
       if (!comparator(s)) return input;
       // ComparatorBlock.getInputSignal: containers and other measurable blocks behind the comparator, also through one solid block
       let ts = sim.get(tx, y, tz), ah = sim.analogH[sb[ts]];
-      if (ah) return ah(ts, tx, y, tz);
+      if (ah) return ah(ts, tx, y, tz, OPP[d]);
       if (input < 15 && conductor(ts)) {
         // (or the item frame facing its way on the far side of that block: ComparatorBlock.getItemFrame)
         const ux = tx + DX[d], uz = tz + DZ[d]; ts = sim.get(ux, y, uz); ah = sim.analogH[sb[ts]];
-        const v = Math.max(sim.itemFrameSignal ? sim.itemFrameSignal(ux, y, uz, d) : -Infinity, ah ? ah(ts, ux, y, uz) : -Infinity);
+        const v = Math.max(sim.itemFrameSignal ? sim.itemFrameSignal(ux, y, uz, d) : -Infinity, ah ? ah(ts, ux, y, uz, OPP[d]) : -Infinity);
         if (v !== -Infinity) return v;
       }
       return input;
@@ -419,6 +419,18 @@ export class Redstone {
         onRemove: removedWhilePowered, signal: powered15, direct: attachedDirect,
       },
       PoweredBlock: { signal: () => 15 },
+      // CrafterBlock: a rising signal crafts four ticks later; a falling one lets go of the trigger (and of the crafting look)
+      CrafterBlock: {
+        use: menu,
+        neighbor: (s, x, y, z) => {
+          const want = this.hasNeighborSignal(x, y, z), is = on(s, 'triggered');
+          if (want && !is) { sim.scheduleBlockTick(x, y, z, sb[s], 4); sim.setBlock(x, y, z, b.with(s, 'triggered', 'true'), 2); }
+          else if (!want && is) sim.setBlock(x, y, z, b.with(b.with(s, 'triggered', 'false'), 'crafting', 'false'), 2);
+        },
+        tick: (s, x, y, z) => sim.crafterCraft?.(s, x, y, z),
+        analog: (_s, x, y, z) => (sim.crafterSignal ? sim.crafterSignal(x, y, z) : 0),
+        onRemove: outputGone,
+      },
       // LecternBlock: a page turned powers it for two ticks, strongly into the block below (the block below hears of every
       // change); a comparator reads how far into its book it is open
       LecternBlock: {
@@ -729,12 +741,18 @@ export class Redstone {
     if (is('RepeaterBlock')) return b.with(s, 'locked', bool(sim.shapes.repeaterLocked(s, x, y, z, sim)));
     // AbstractSkullBlock.getStateForPlacement: a head placed by power works its mouth
     if (is('AbstractSkullBlock')) return b.with(s, 'powered', bool(this.hasNeighborSignal(x, y, z)));
+    // ShelfBlock.getStateForPlacement: powered when it is placed by power
+    if (is('ShelfBlock')) return sim.shelves.placement(s, x, y, z);
+    // CrafterBlock.getStateForPlacement: triggered when it is placed by power
+    if (is('CrafterBlock')) return b.with(s, 'triggered', bool(this.hasNeighborSignal(x, y, z)));
     return s;
   }
   /** Block.setPlacedBy for diodes: a repeater or comparator placed next to power turns on one tick later */
   placed(s: number, x: number, y: number, z: number) {
     const sim = this.sim, b = sim.blocks, blk = b.stateBlock[s];
     if (sim.info.isA(b.names[blk], 'DiodeBlock') && this.diodeShouldTurnOn(s, x, y, z)) sim.scheduleBlockTick(x, y, z, blk, 1);
+    // CrafterBlock.setPlacedBy: placed by power, it crafts four ticks later
+    if (sim.info.isA(b.names[blk], 'CrafterBlock') && b.get(s, 'triggered') === 'true') sim.scheduleBlockTick(x, y, z, blk, 4);
     // TripWireHookBlock.setPlacedBy: the hook looks for string and a partner
     if (sim.info.isA(b.names[blk], 'TripWireHookBlock')) this.hookPlaced(s, x, y, z);
   }

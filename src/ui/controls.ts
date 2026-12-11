@@ -4,6 +4,7 @@ import { Button, Screen, Slider, LEFT, uiSound, type Widget } from './ui';
 import type { Gfx } from './gfx';
 import type { Game } from '../engine/game';
 import { UNKNOWN, ON_MAC, keyDisplay, keyName, mouseName, type KeyMapping } from '../engine/keys';
+import { SOUND_SOURCES } from '../engine/sound';
 
 /**
  * OptionInstance.IntRange as a slider: the handle moves freely, the value is the whole number under it; a stored value
@@ -167,6 +168,32 @@ export class VideoSettingsScreen extends OptionsSubScreen {
     this.small(this.cycle(a.tr('options.fullscreen'), () => a.tr(o.fullscreen ? 'options.on' : 'options.off'), () => { o.fullscreen = !o.fullscreen; g.controls.toggleFullscreen(); }),
       this.cycle(a.tr('options.attackIndicator'), () => a.tr(['options.off', 'options.attack.crosshair', 'options.attack.hotbar'][o.attackIndicator] ?? 'options.off'), () => { o.attackIndicator = (o.attackIndicator + 1) % 3; o.save(); }));
   }
+}
+
+/**
+ * SoundOptionsScreen: the master volume across the top, then a slider for each sound category, the audio device, closed
+ * captions and directional audio, and how often music plays (the device, the captions, directional audio and the music
+ * toast are not there yet)
+ */
+export class SoundOptionsScreen extends OptionsSubScreen {
+  addRows() {
+    const g = this.game, o = g.options; this.title = this.tr('options.sounds.title');
+    // Options.createSoundSliderOptionInstance: "Name: 75%", or "Name: OFF" at nothing
+    const slider = (cat: string, w: number) => new Slider(0, 0, w, 20, o.soundVolumes[cat] ?? 1,
+      (v) => { const c = this.tr('soundCategory.' + cat), p = Math.trunc(v * 100); return p === 0 ? c + ': ' + this.tr('options.off') : this.tr('options.percent_value', c, p); },
+      (v) => { o.soundVolumes = { ...o.soundVolumes, [cat]: v }; g.applyOptions(); });
+    this.big(slider('master', 310));
+    const rest = SOUND_SOURCES.filter((c) => c !== 'master');
+    for (let i = 0; i < rest.length; i += 2) this.small(slider(rest[i], 150), rest[i + 1] ? slider(rest[i + 1], 150) : null);
+    const off = (b: Button) => { b.active = false; return b; };
+    this.big(off(new Button(0, 0, 310, 20, this.tr('options.audioDevice') + ': ' + this.tr('options.audioDevice.default'), () => {})));
+    this.small(off(this.cycle(this.tr('options.showSubtitles'), () => this.tr('options.off'), () => {})), off(this.cycle(this.tr('options.directionalAudio'), () => this.tr('options.off'), () => {})));
+    const freqs = ['DEFAULT', 'FREQUENT', 'CONSTANT'], freq = this.cycle(this.tr('options.music_frequency'), () => this.tr('options.music_frequency.' + o.musicFrequency.toLowerCase()), () => { o.musicFrequency = freqs[(freqs.indexOf(o.musicFrequency) + 1) % 3]; g.applyOptions(); });
+    freq.tooltip = this.tr('options.music_frequency.tooltip');
+    this.small(freq, off(this.cycle(this.tr('options.musicToast'), () => this.tr('options.musicToast.never'), () => {})));
+  }
+  /** OptionsList.addBig: one widget across the row */
+  private big(w: Widget) { this.addRow({ height: this.itemHeight, widgets: [{ w, dx: -155 }] }); }
 }
 
 /** KeyBindsScreen with its KeyBindsList: every binding with the key it is on, a click to change it, a button to reset it */

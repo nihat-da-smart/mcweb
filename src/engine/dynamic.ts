@@ -311,10 +311,11 @@ export class Effects {
         p.life = 6 + Math.floor(R() * 4); p.r = p.g = p.b = R() * 0.6 + 0.4; p.size = 2.0 * (1.0 - xa * 0.5); p.lit = 1; p.still = true; byAge();
         break;
       }
-      case 'smoke': case 'large_smoke': { // SmokeParticle / LargeSmokeParticle (BaseAshSmokeParticle)
+      case 'smoke': case 'large_smoke': case 'white_smoke': { // SmokeParticle / LargeSmokeParticle / WhiteSmokeParticle (BaseAshSmokeParticle)
         const scale = kind === 'large_smoke' ? 2.5 : 1;
         scatter(0, 0, 0); p.friction = 0.96; p.gravity = -0.1; p.speedUp = true; p.vx = p.vx * 0.1 + xa; p.vy = p.vy * 0.1 + ya; p.vz = p.vz * 0.1 + za;
         p.r = p.g = p.b = R() * 0.3; p.size *= 0.75 * scale; p.life = Math.max(Math.trunc((8 / (R() * 0.8 + 0.2)) * scale), 1); p.grow = 1; byAge();
+        if (kind === 'white_smoke') { p.r = 0.7294118; p.g = 0.69411767; p.b = 0.7607843; }
         break;
       }
       case 'campfire_cosy_smoke': case 'campfire_signal_smoke': { // CampfireSmokeParticle: a big slow puff, a picture picked at random
@@ -651,7 +652,7 @@ export class Effects {
     if (k === 'fishing') { const lv = 59 - (p.life - p.age); p.tex = p.frames[Math.trunc(((lv % 4) * (p.frames.length - 1)) / 4)] ?? p.tex; }
     // SnowflakeParticle.tick: slower every tick, down more than across
     if (k === 'snowflake') { p.vx *= 0.95; p.vy *= 0.9; p.vz *= 0.95; }
-    if (k === 'snowflake' || k === 'poof' || k === 'spit' || k === 'smoke' || k === 'large_smoke' || k === 'ash' || k === 'white_ash' || k === 'cloud' || k === 'explosion' || k === 'gust' || k === 'small_gust' || k === 'dust' || k === 'sweep_attack' || k === 'entity_effect' || k === 'effect' || k === 'instant_effect' || k === 'witch' || k === 'trial_omen' || k === 'raid_omen' || k === 'trial_spawner_detection' || k === 'trial_spawner_detection_ominous' || k === 'squid_ink' || k === 'glow_squid_ink' || k === 'glow' || k === 'dragon_breath' || k === 'sculk_charge' || k === 'sculk_charge_pop' || k === 'soul' || k === 'sculk_soul' || k === 'dust_color_transition' || k === 'sonic_boom') p.tex = p.frames[Math.trunc((p.age * (p.frames.length - 1)) / p.life)] ?? p.frames[p.frames.length - 1];
+    if (k === 'snowflake' || k === 'poof' || k === 'spit' || k === 'smoke' || k === 'large_smoke' || k === 'white_smoke' || k === 'ash' || k === 'white_ash' || k === 'cloud' || k === 'explosion' || k === 'gust' || k === 'small_gust' || k === 'dust' || k === 'sweep_attack' || k === 'entity_effect' || k === 'effect' || k === 'instant_effect' || k === 'witch' || k === 'trial_omen' || k === 'raid_omen' || k === 'trial_spawner_detection' || k === 'trial_spawner_detection_ominous' || k === 'squid_ink' || k === 'glow_squid_ink' || k === 'glow' || k === 'dragon_breath' || k === 'sculk_charge' || k === 'sculk_charge_pop' || k === 'soul' || k === 'sculk_soul' || k === 'dust_color_transition' || k === 'sonic_boom') p.tex = p.frames[Math.trunc((p.age * (p.frames.length - 1)) / p.life)] ?? p.frames[p.frames.length - 1];
     else if (k === 'crit' || k === 'enchanted_hit' || k === 'damage_indicator') { p.g *= 0.96; p.b *= 0.9; }
     else if (k === 'lava' && Math.random() > p.age / p.life) this.spawn('smoke', p.x, p.y, p.z, p.vx, p.vy, p.vz);
     return true;

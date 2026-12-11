@@ -105,6 +105,8 @@ export class Transfer {
         if (brewing) return i === 4 ? bes.isBrewingFuel(st.id) : i === 3 ? bes.isReagent(st.id) : bes.isPotionInput(st.id) && !first.items![i];
         // ShulkerBoxBlockEntity.canPlaceItemThroughFace: no shulker box goes into one
         if (kind[0] === 'shulker_box') return !/shulker_box$/.test(st.id);
+        // CrafterBlockEntity.canPlaceItem: not into a slot switched off, and evenly over the slots
+        if (kind[0] === 'crafter') return g.crafters.canPlace(first, i, st);
         if (!furnace) return true;
         if (i === 2) return false;
         if (i === 1) return bes.isFuel(st.id) || (st.id === 'bucket' && first.items![1]?.id !== 'bucket');
@@ -286,14 +288,18 @@ export class Transfer {
     else if (kind === 1018) s.play('entity.blaze.shoot', 2, (Math.random() - Math.random()) * 0.2 + 1, at);
     else s.play('block.dispenser.launch', 1, 1.2, at);
   }
-  private smoke(x: number, y: number, z: number, dir: number) {
+  private smoke(x: number, y: number, z: number, dir: number, kind = 'smoke') {
     const fx = this.game.effects, R = Math.random, dx = DX[dir], dy = DY[dir], dz = DZ[dir], gauss = () => (R() + R() + R() + R() - 2) * 0.866;
     for (let i = 0; i < 10; i++) {
       const pow = R() * 0.2 + 0.01;
-      fx.spawn('smoke', x + dx * 0.6 + 0.5 + dx * 0.01 + (R() - 0.5) * dz * 0.5, y + dy * 0.6 + 0.5 + dy * 0.01 + (R() - 0.5) * dy * 0.5, z + dz * 0.6 + 0.5 + dz * 0.01 + (R() - 0.5) * dx * 0.5,
+      fx.spawn(kind, x + dx * 0.6 + 0.5 + dx * 0.01 + (R() - 0.5) * dz * 0.5, y + dy * 0.6 + 0.5 + dy * 0.01 + (R() - 0.5) * dy * 0.5, z + dz * 0.6 + 0.5 + dz * 0.01 + (R() - 0.5) * dx * 0.5,
         dx * pow + gauss() * 0.01, dy * pow + gauss() * 0.01, dz * pow + gauss() * 0.01);
     }
   }
+  /** DefaultDispenseItemBehavior.spawnItem for a crafter's result (the whole stack) */
+  spawnItem(x: number, y: number, z: number, dir: number, stack: ItemStack) { this.spit(x, y, z, dir, stack); }
+  /** LevelEventHandler.shootParticles (level events 2000 and 2010): a puff out of a face */
+  shoot(x: number, y: number, z: number, dir: number, kind: string) { this.smoke(x, y, z, dir, kind); }
   /** DefaultDispenseItemBehavior.spawnItem: one item thrown out of the mouth; it can be picked up at once */
   private spit(x: number, y: number, z: number, dir: number, stack: ItemStack) {
     const g = this.game, r = g.sim.random, tri = (mode: number, dev: number) => mode + dev * (r.nextDouble() - r.nextDouble());

@@ -9,6 +9,10 @@ export class Options {
   vignette = true;
   /** AttackIndicatorStatus: 0 off, 1 under the crosshair, 2 next to the hotbar */
   attackIndicator = 1;
+  /** the volume of each SoundSource (0 to 1) */
+  soundVolumes: Record<string, number> = {};
+  /** MusicFrequency: DEFAULT, FREQUENT or CONSTANT */
+  musicFrequency = 'DEFAULT';
   // mouse settings
   sensitivity = 0.5; mouseWheelSensitivity = 1; discreteMouseScroll = false; invertMouseX = false; invertMouseY = false;
   // controls

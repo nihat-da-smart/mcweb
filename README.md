@@ -68,7 +68,9 @@ Esc unbinds). They are saved in the browser together with the other options.
 
 Options > Controls holds the game's switches: hold or toggle for sneak, sprint, attack and use, auto-jump,
 the sprint window, the operator items tab. Mouse Settings holds sensitivity, scroll sensitivity, discrete
-scrolling, the two inverts and the cursor shapes.
+scrolling, the two inverts and the cursor shapes. Options > Music & Sound sets the master volume and the volume of
+each kind of sound (music, jukeboxes and note blocks, weather, blocks, hostile and friendly mobs, players, ambience,
+the interface), and how often music plays.
 
 Inside inventory screens the mouse and keys work as in the game: shift click moves stacks, right click splits
 or places one, dragging spreads a stack, double click collects, number keys and F swap with the hotbar and
@@ -588,6 +590,15 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   (with a rustle and a redstone pulse of two ticks, strong into the block below), and Take Book takes it off. A
   comparator reads how far into the book it is open (1 on the first page, 15 on the last), and the book drops when
   the lectern is broken
+- shelves: three places on the front, each holding a whole stack, which show on it. Using a place swaps it with the
+  stack in your hand (an empty hand takes it). Powered by redstone, shelves side by side that face the same way join
+  into a row of up to three, and using any of them swaps the whole row with your hotbar (a shorter row with its right
+  end). A comparator behind a shelf reads which places are filled (1, 2 and 4); hoppers fill and empty them
+- crafters: nine slots that a click on an empty one switches off (and on again). A rising redstone signal crafts four
+  ticks later what the grid makes, one of each ingredient used up; the result (and the buckets or bottles that
+  ingredients leave) goes into the container in front, or is thrown out of its face with a puff of white smoke. The
+  screen shows the result it would craft and whether it is powered. Hoppers fill the slots evenly and skip the switched
+  off ones, and a comparator counts the slots that are filled or switched off
 - armour stands: placed facing you (in steps of 45 degrees) where they fit. Armour, a pumpkin or a head goes on with
   a click, into the slot it belongs to, and comes off with an empty hand by where you click; one summoned with arms
   holds things in both hands. Hit once it wobbles, hit again within a quarter of a second it breaks and drops itself
@@ -799,11 +810,10 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   the nautilus, the sulfur cube, the illusioner.
   Where the game would spawn one of those, nothing appears
 - woodland mansions. Strider jockeys and baby piglins on hoglins
-- crafters, command block and spawner minecarts, the experimental minecart
+- command block and spawner minecarts, the experimental minecart
   movement. Boats cannot be tied to a lead
-- shelves
-- command suggestions while typing, the menu of a spectator, advancements, statistics, the other option
-  screens (sounds, language, resource packs and so on)
+- command suggestions while typing, the menu of a spectator, advancements, statistics, closed captions, the other
+  option screens (language, resource packs and so on)
 - multiplayer
 
 ## Layout

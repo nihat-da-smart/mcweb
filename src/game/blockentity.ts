@@ -68,6 +68,10 @@ export interface BlockEntity {
   cursors?: import('./sculk').Cursor[];
   /** lectern (LecternBlockEntity): the page its book (in `item`) is open at */
   page?: number;
+  /** shelf (ShelfBlockEntity.align_items_to_bottom): the items stand on its bottom instead of floating in its middle */
+  alignBottom?: boolean;
+  /** crafter (CrafterBlockEntity): the slots switched off (a bit each), and the ticks it still shows that it crafts */
+  disabled?: number; craftTicks?: number;
 }
 /**
  * CampfireBlock.makeParticles: a puff of the campfire's smoke (higher and longer lived over a signal fire) somewhere over the
@@ -96,7 +100,7 @@ interface Brew { input: string; potions: string[] | null; reagent: string; out: 
 const short = (id: string) => (id.startsWith('minecraft:') ? id.slice(10) : id);
 const key = (x: number, y: number, z: number) => x + ',' + y + ',' + z;
 /** block class to block entity type and slot count */
-const KINDS: [string, string, number][] = [['AbstractBannerBlock', 'banner', 0], ['BeehiveBlock', 'beehive', 0], ['ShulkerBoxBlock', 'shulker_box', 27], ['SignBlock', 'sign', 0], ['BeaconBlock', 'beacon', 0], ['EndGatewayBlock', 'gateway', 0], ['BrewingStandBlock', 'brewing', 5], ['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3], ['DispenserBlock', 'dispenser', 9], ['HopperBlock', 'hopper', 5], ['DaylightDetectorBlock', 'daylight', 0], ['JukeboxBlock', 'jukebox', 1], ['SpawnerBlock', 'spawner', 0], ['CampfireBlock', 'campfire', 4], ['ChiseledBookShelfBlock', 'chiseled_bookshelf', 6], ['CreakingHeartBlock', 'creaking_heart', 0], ['BrushableBlock', 'brushable', 0], ['DecoratedPotBlock', 'decorated_pot', 1], ['TrialSpawnerBlock', 'trial_spawner', 0], ['VaultBlock', 'vault', 0], ['SculkSensorBlock', 'sculk_sensor', 0], ['SculkShriekerBlock', 'sculk_shrieker', 0], ['SculkCatalystBlock', 'sculk_catalyst', 0], ['LecternBlock', 'lectern', 0]];
+const KINDS: [string, string, number][] = [['AbstractBannerBlock', 'banner', 0], ['BeehiveBlock', 'beehive', 0], ['ShulkerBoxBlock', 'shulker_box', 27], ['SignBlock', 'sign', 0], ['BeaconBlock', 'beacon', 0], ['EndGatewayBlock', 'gateway', 0], ['BrewingStandBlock', 'brewing', 5], ['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3], ['DispenserBlock', 'dispenser', 9], ['HopperBlock', 'hopper', 5], ['DaylightDetectorBlock', 'daylight', 0], ['JukeboxBlock', 'jukebox', 1], ['SpawnerBlock', 'spawner', 0], ['CampfireBlock', 'campfire', 4], ['ChiseledBookShelfBlock', 'chiseled_bookshelf', 6], ['CreakingHeartBlock', 'creaking_heart', 0], ['BrushableBlock', 'brushable', 0], ['DecoratedPotBlock', 'decorated_pot', 1], ['TrialSpawnerBlock', 'trial_spawner', 0], ['VaultBlock', 'vault', 0], ['SculkSensorBlock', 'sculk_sensor', 0], ['SculkShriekerBlock', 'sculk_shrieker', 0], ['SculkCatalystBlock', 'sculk_catalyst', 0], ['LecternBlock', 'lectern', 0], ['ShelfBlock', 'shelf', 3], ['CrafterBlock', 'crafter', 9]];
 
 export class BlockEntities {
   private map = new Map<string, BlockEntity>();
@@ -149,6 +153,8 @@ export class BlockEntities {
       if (kind[0] === 'banner' && Array.isArray(nbt.patterns)) e.patterns = nbt.patterns.filter((l: any) => l && typeof l.pattern === 'string').map((l: any) => ({ pattern: short(l.pattern), color: String(l.color ?? 'white') }));
       // BeehiveDecorator: the bees of a new nest
       if (kind[0] === 'beehive' && Array.isArray(nbt.bees)) e.bees = nbt.bees;
+      // ShelfBlockEntity.loadAdditional: items standing on the shelf's bottom
+      if (kind[0] === 'shelf' && nbt.align_items_to_bottom) e.alignBottom = true;
       // what the template's container holds (the potions in an end ship's brewing stand)
       if (Array.isArray(nbt.Items) && e.items) for (const it of nbt.Items) {
         const slot = it?.Slot ?? -1; if (typeof it?.id !== 'string' || slot < 0 || slot >= e.items.length) continue;
@@ -204,6 +210,7 @@ export class BlockEntities {
   *gateways(): Iterable<BlockEntity> { for (const e of this.map.values()) if (e.type === 'gateway') yield e; }
   *beacons(): Iterable<BlockEntity> { for (const e of this.map.values()) if (e.type === 'beacon') yield e; }
   *brushables(): Iterable<BlockEntity> { for (const e of this.map.values()) if (e.type === 'brushable') yield e; }
+  *shelves(): Iterable<BlockEntity> { for (const e of this.map.values()) if (e.type === 'shelf') yield e; }
   /** the trial spawners and vaults (drawn with what turns inside them) */
   *trialList(): Iterable<BlockEntity> { for (const e of this.map.values()) if (e.type === 'trial_spawner' || e.type === 'vault') yield e; }
   *signs(): Iterable<BlockEntity> { for (const e of this.map.values()) if (e.type === 'sign') yield e; }
@@ -583,6 +590,7 @@ export class BlockEntities {
       if (e.type === 'brewing') this.tickBrewing(e);
       else if (e.type === 'furnace') { if ((e.lit ?? 0) > 0 || (e.cook ?? 0) > 0 || (e.items![0] && e.items![1])) this.tickFurnace(e); }
       else if (e.type === 'hopper') transfer.tickHopper(e);
+      else if (e.type === 'crafter') { if (e.craftTicks) g.crafters.tick(e); }
       else if (e.type === 'jukebox') { if (e.song) this.tickJukebox(e); }
       else if (e.type === 'spawner') this.game.spawners.tick(e);
       else if (e.type === 'beacon') this.tickBeacon(e);

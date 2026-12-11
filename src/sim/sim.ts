@@ -12,6 +12,7 @@ import { Pistons } from './pistons';
 import { Rails } from './rails';
 import { Fire } from './fire';
 import { Speleothems } from './speleothem';
+import { Shelves } from './shelf';
 
 export const MIN_Y = -64, TOP_Y = 320;
 export interface Store {
@@ -98,7 +99,7 @@ export interface Behaviour {
   onPlace?: OnPlace; /** affectNeighborsAfterRemoval: the block (not just its state) went away */ onRemove?: TickFn; neighbor?: NeighborChanged; tick?: TickFn; use?: UseFn;
   signal?: SignalFn; direct?: SignalFn; /** entityInside for an entity that pushes plates */ inside?: TickFn;
   /** updateIndirectNeighbourShapes */ indirect?: (s: number, x: number, y: number, z: number, flags: number, limit: number) => void;
-  /** getAnalogOutputSignal for comparators */ analog?: (s: number, x: number, y: number, z: number) => number;
+  /** getAnalogOutputSignal for comparators (dir: from this block towards the comparator) */ analog?: (s: number, x: number, y: number, z: number, dir?: number) => number;
   /** triggerEvent: a block event queued with Sim.blockEvent arrives */ trigger?: (s: number, x: number, y: number, z: number, a: number, b: number) => boolean;
 }
 /** BlockEventData */
@@ -135,6 +136,11 @@ export class Sim {
   jukeboxSignal: ((x: number, y: number, z: number, analog: boolean) => number) | null = null;
   /** LecternBlockEntity.getRedstoneSignal for the lectern at a position */
   lecternSignal: ((x: number, y: number, z: number) => number) | null = null;
+  /** ShelfBlock.getAnalogOutputSignal: which of the shelf's three places hold something (a bit each) */
+  shelfSignal: ((x: number, y: number, z: number) => number) | null = null;
+  /** CrafterBlock.dispenseFrom for the crafter at a position, and its comparator output */
+  crafterCraft: ((s: number, x: number, y: number, z: number) => void) | null = null;
+  crafterSignal: ((x: number, y: number, z: number) => number) | null = null;
   /** CreakingHeartBlock.updateState (set by the game, which knows the time of night) */
   heartState: ((s: number, x: number, y: number, z: number) => number) | null = null;
   /** EyeblossomBlock.tryChangingState (and FlowerPotBlock.randomTick for one in a pot): `random` for a random tick */
@@ -181,8 +187,8 @@ export class Sim {
   onLoot: ((table: string, state: number, x: number, y: number, z: number) => void) | null = null;
   private useH: (UseFn | null)[] = []; private removeH: (TickFn | null)[] = []; private insideH: (TickFn | null)[] = [];
   private indirectH: (Behaviour['indirect'] | null)[] = [];
-  signalH: (SignalFn | null)[] = []; directH: (SignalFn | null)[] = []; analogH: (((s: number, x: number, y: number, z: number) => number) | null)[] = [];
-  redstone!: Redstone; pistons!: Pistons; rails!: Rails; fire!: Fire; speleothems!: Speleothems;
+  signalH: (SignalFn | null)[] = []; directH: (SignalFn | null)[] = []; analogH: (((s: number, x: number, y: number, z: number, dir?: number) => number) | null)[] = [];
+  redstone!: Redstone; pistons!: Pistons; rails!: Rails; fire!: Fire; speleothems!: Speleothems; shelves!: Shelves;
   private triggerH: (Behaviour['trigger'] | null)[] = [];
   /** ServerLevel.blockEvents: a linked set, so the same event is queued once; they run after the scheduled ticks of a game tick */
   private events: BlockEvent[] = []; private eventKeys = new Set<string>();
@@ -307,7 +313,7 @@ export class Sim {
         if (cls.includes('LiquidBlock')) this.liquidBlock[s] = 1;
       }
     }
-    this.redstone = new Redstone(this); this.pistons = new Pistons(this); this.rails = new Rails(this); this.fire = new Fire(this); this.speleothems = new Speleothems(this);
+    this.redstone = new Redstone(this); this.pistons = new Pistons(this); this.rails = new Rails(this); this.fire = new Fire(this); this.speleothems = new Speleothems(this); this.shelves = new Shelves(this);
     this.buildBehaviours();
   }
 
@@ -1082,7 +1088,7 @@ export class Sim {
         },
       },
     };
-    for (const more of [this.redstone.behaviours(), this.pistons.behaviours(), this.rails.behaviours(), this.fire.behaviours(), this.speleothems.behaviours()]) for (const k in more) table[k] = { ...(table[k] ?? {}), ...more[k] };
+    for (const more of [this.redstone.behaviours(), this.pistons.behaviours(), this.rails.behaviours(), this.fire.behaviours(), this.speleothems.behaviours(), this.shelves.behaviours()]) for (const k in more) table[k] = { ...(table[k] ?? {}), ...more[k] };
     const pick = <K extends keyof Behaviour>(cls: string[], k: K): NonNullable<Behaviour[K]> | null => { for (const c of cls) { const h = table[c]?.[k]; if (h) return h as NonNullable<Behaviour[K]>; } return null; };
     for (let i = 0; i < b.names.length; i++) {
       const cls = info.blockData.get(b.names[i])?.cls ?? [];
