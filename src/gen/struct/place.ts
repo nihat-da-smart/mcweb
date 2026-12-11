@@ -16,7 +16,8 @@ import { mansionAfterPlace } from './mansion';
 interface PInfo { x: number; y: number; z: number; s: number; nbt: any }
 /** StructureProcessor.processBlock: the processed block, or null to leave it out */
 type Proc = (p: PInfo, original: TInfo, ref: number[]) => PInfo | null;
-export interface GenOut { bes: any[]; ents: any[] }
+/** what was placed besides the blocks; `placed`: with a structure placed in the live world, the blocks whose neighbours are told (Level.updateNeighborsAt) */
+export interface GenOut { bes: any[]; ents: any[]; placed?: number[] }
 
 /** block entities that take a loot table seed when they are placed (RandomizableContainer) */
 const RANDOMIZABLE = new Set(['chest', 'trapped_chest', 'barrel', 'dispenser', 'dropper', 'hopper', 'decorated_pot', 'crafter']);
@@ -46,17 +47,28 @@ export class StructurePlacer {
       index++;
     }
   }
+  /** StructureStart.placeInChunk into the live world (the /place structure command), one chunk of the start's box at a time */
+  placeInChunkLive(st: Start, box: BB, random: RandomSource, out: GenOut, cx: number, cz: number) { this.placeInChunk(st, box, random, out, cx, cz); }
+  /** JigsawPlacement.generateJigsaw: every piece placed whole, about the position the command gave */
+  placeJigsawLive(pieces: Piece[], ref: number[], random: RandomSource, out: GenOut) {
+    const L = this.D.L, all = new BB(-2147483648, -2147483648, -2147483648, 2147483647, 2147483647, 2147483647);
+    for (const p of pieces) { L.wmode = 0; this.placeElem(p.elem, p, all, ref, random, out); }
+  }
   /** StructureStart.placeInChunk */
   private placeInChunk(st: Start, box: BB, random: RandomSource, out: GenOut, cx: number, cz: number) {
-    const center = st.pieces[0].box, c = center.center(), ref = [c[0], center.y0, c[2]];
+    const center = st.pieces[0].box, c = center.center(), ref = [c[0], center.y0, c[2]], L = this.D.L;
     // ChunkGenerator.getWritableArea is made anew for every start (a ruined portal grows it to hold the whole portal)
     const ctx: PieceCtx = { D: this.D, random, box: box.copy(), cx, cz, ref, out };
+    // (in the live world the pieces' own blocks go with update flags 2, so that the neighbours' shapes follow; the jigsaw
+    // pieces' templates with 18, which leaves them as they are)
     for (const p of st.pieces) {
       if (!p.box.intersects(ctx.box)) continue;
-      if (p instanceof StructurePiece) p.postProcess(ctx); else this.placeElem(p.elem, p, box, ref, random, out);
+      if (p instanceof StructurePiece) { L.wmode = 1; p.postProcess(ctx); } else { L.wmode = 0; this.placeElem(p.elem, p, box, ref, random, out); }
     }
+    L.wmode = 1;
     if (st.type === 'desert_pyramid') desertPyramidAfterPlace(ctx, st.pieces as StructurePiece[]);
     if (st.type === 'woodland_mansion') mansionAfterPlace(ctx, st.box, st.pieces as StructurePiece[]);
+    L.wmode = 0;
   }
   /** StructurePoolElement.place */
   private placeElem(e: Elem, p: Piece, box: BB, ref: number[], random: RandomSource, out: GenOut): boolean {
@@ -66,8 +78,8 @@ export class StructurePlacer {
         return this.placeTemplate(t, p.x, p.y, p.z, p.rot, this.settings(e), box, ref, (e.liquid ?? p.liquid) !== 'ignore_waterlogging', random, out);
       }
       case 'feature': {
-        const D = this.D, keep = D.topName; D.topName = null;
-        try { return D.place(D.placed(e.feature), random, p.x, p.y, p.z); } finally { D.topName = keep; }
+        const D = this.D, keep = D.topName, mode = D.L.wmode; D.topName = null; D.L.wmode = 1;
+        try { return D.place(D.placed(e.feature), random, p.x, p.y, p.z); } finally { D.topName = keep; D.L.wmode = mode; }
       }
       case 'list': for (const c of e.elements!) if (!this.placeElem(c, p, box, ref, random, out)) return false; return true;
       default: return true;

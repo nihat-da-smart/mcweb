@@ -1,4 +1,5 @@
-// The 3x3 chunk region that feature decoration reads and writes (WorldGenRegion with write radius 1).
+// The 3x3 chunk region that feature decoration reads and writes (WorldGenRegion with write radius 1), or a larger box of
+// chunks for what a command places in the live world (a structure, a template).
 import type { Blocks } from '../../shared/blocks';
 import { StateInfo, F } from '../../shared/stateinfo';
 import type { TerrainGenerator } from '../chunkgen';
@@ -20,6 +21,8 @@ export const CLOCKWISE = [0, 1, EAST, WEST, NORTH, SOUTH], COUNTER_CLOCKWISE = [
 
 export class Level {
   cx = 0; cz = 0; ox = 0; oz = 0;
+  /** the region in chunks (3 x 3 when decorating) and in blocks, and its first chunk */
+  w = 3; h = 3; wx = 48; wz = 48; cx0 = 0; cz0 = 0;
   chunks: Uint16Array[] = []; biomes: Uint8Array[] = []; wsWG: Int16Array[] = []; ofWG: Int16Array[] = [];
   /** live final heightmaps per chunk: WORLD_SURFACE, OCEAN_FLOOR, MOTION_BLOCKING, MOTION_BLOCKING_NO_LEAVES (first available y) */
   hm: Int16Array[][] = []; private nonAir: Int32Array[] = [];
@@ -32,6 +35,11 @@ export class Level {
   trace: Map<string, string> | null = null; writer = '';
   /** debugging: when set, every write is logged as (chunk index, block index, previous state) */
   rec: number[] | null = null;
+  /**
+   * with `rec`, the kind of write each one is (what a structure placed in the live world does with it): 0 none beyond
+   * the block (update flags 18), 1 the shapes of the neighbours follow (flags 2)
+   */
+  recMode: number[] | null = null; wmode = 0;
   /** WorldGenRegion.getRandom(): seeded from the centre chunk */
   private rand: RandomSource | null = null;
   /** the dimension's build limits: lowest y and the y above the highest (LevelHeightAccessor) */
@@ -53,17 +61,29 @@ export class Level {
       const bi = blocks.block(name); this.postKind.fill(kind, blocks.base[bi], blocks.base[bi] + blocks.count(bi));
     }
   }
-  begin(cx: number, cz: number, chunks: Uint16Array[], biomes: Uint8Array[], wsWG: Int16Array[], ofWG: Int16Array[]) {
-    this.cx = cx; this.cz = cz; this.ox = (cx - 1) << 4; this.oz = (cz - 1) << 4;
+  begin(cx: number, cz: number, chunks: Uint16Array[], biomes: Uint8Array[], wsWG: Int16Array[], ofWG: Int16Array[], rect?: { cx0: number; cz0: number; w: number; h: number }) {
+    this.cx = cx; this.cz = cz;
+    this.cx0 = rect ? rect.cx0 : cx - 1; this.cz0 = rect ? rect.cz0 : cz - 1; this.w = rect ? rect.w : 3; this.h = rect ? rect.h : 3;
+    this.wx = this.w << 4; this.wz = this.h << 4; this.ox = this.cx0 << 4; this.oz = this.cz0 << 4;
     this.chunks = chunks; this.biomes = biomes; this.wsWG = wsWG; this.ofWG = ofWG; this.changed = 0; this.post = []; this.ticks = []; this.rand = null;
     this.hm = []; this.nonAir = [];
     const air = this.air;
-    for (let c = 0; c < 9; c++) {
+    for (let c = 0; c < this.w * this.h; c++) {
       this.hm.push(this.prime(chunks[c]));
       const na = new Int32Array(24), b = chunks[c];
       for (let sec = 0; sec < 24; sec++) { let n = 0; const o = sec * 4096; for (let i = 0; i < 4096; i++) if (!air[b[o + i]]) n++; na[sec] = n; }
       this.nonAir.push(na);
     }
+  }
+  /**
+   * A region of the live world (what a command places): the worldgen heightmaps of a chunk that is no longer generating
+   * are made anew from its blocks when asked for (ChunkAccess.getOrCreateHeightmapUnprimed), and chunks that are not
+   * there (null) read as air (what is written to them is left out when the result is applied).
+   */
+  beginLive(rect: { cx0: number; cz0: number; w: number; h: number }, chunks: (Uint16Array | null)[], biomes: (Uint8Array | null)[]) {
+    const full = chunks.map((c) => c ?? new Uint16Array(98304));
+    this.begin(rect.cx0 + (rect.w >> 1), rect.cz0 + (rect.h >> 1), full, biomes as Uint8Array[], [], [], rect);
+    this.wsWG = this.hm.map((h) => h[0].slice()); this.ofWG = this.hm.map((h) => h[1].slice());
   }
   private prime(b: Uint16Array): Int16Array[] {
     const lo = this.minY, ws = new Int16Array(256).fill(lo), of = new Int16Array(256).fill(lo), mb = new Int16Array(256).fill(lo), nl = new Int16Array(256).fill(lo);
@@ -82,20 +102,20 @@ export class Level {
     return [ws, of, mb, nl];
   }
   get random(): RandomSource { return (this.rand ??= this.gen.rs.factory('minecraft:worldgen_region_random').at(this.cx << 4, 0, this.cz << 4)); }
-  inRegion(x: number, z: number): boolean { const lx = x - this.ox, lz = z - this.oz; return lx >= 0 && lx < 48 && lz >= 0 && lz < 48; }
+  inRegion(x: number, z: number): boolean { const lx = x - this.ox, lz = z - this.oz; return lx >= 0 && lx < this.wx && lz >= 0 && lz < this.wz; }
   outsideBuildHeight(y: number): boolean { return y < this.minY || y >= this.topY; }
   get(x: number, y: number, z: number): number {
     if (y < this.minY || y >= this.topY) return this.VOID_AIR;
     const lx = x - this.ox, lz = z - this.oz;
-    if (lx < 0 || lx >= 48 || lz < 0 || lz >= 48) return 0;
-    return this.chunks[(lz >> 4) * 3 + (lx >> 4)][((y - MIN_Y) * 16 + (lz & 15)) * 16 + (lx & 15)];
+    if (lx < 0 || lx >= this.wx || lz < 0 || lz >= this.wz) return 0;
+    return this.chunks[(lz >> 4) * this.w + (lx >> 4)][((y - MIN_Y) * 16 + (lz & 15)) * 16 + (lx & 15)];
   }
   /** WorldGenRegion.setBlock: false only when the position is outside the writable 3x3 chunks */
   set(x: number, y: number, z: number, s: number, heightmaps = true): boolean {
     const lx = x - this.ox, lz = z - this.oz;
-    if (lx < 0 || lx >= 48 || lz < 0 || lz >= 48) return false;
+    if (lx < 0 || lx >= this.wx || lz < 0 || lz >= this.wz) return false;
     if (y < this.minY || y >= this.topY) return true;
-    const ci = (lz >> 4) * 3 + (lx >> 4), c = this.chunks[ci], col = (lz & 15) * 16 + (lx & 15), i = (y - MIN_Y) * 256 + col;
+    const ci = (lz >> 4) * this.w + (lx >> 4), c = this.chunks[ci], col = (lz & 15) * 16 + (lx & 15), i = (y - MIN_Y) * 256 + col;
     const sec = (y - MIN_Y) >> 4, na = this.nonAir[ci];
     // BlockState.getPostProcessPos: small mushrooms mark themselves, soul sand and magma the block above
     const pk = this.postKind[s]; if (pk) this.markPost(x, y + pk - 1, z);
@@ -105,7 +125,7 @@ export class Level {
     c[i] = s; na[sec] += this.air[old] - this.air[s];
     this.changed |= 1 << ci;
     if (this.trace) this.trace.set(x + ',' + y + ',' + z, this.writer);
-    if (this.rec) this.rec.push(ci, i, old);
+    if (this.rec) { this.rec.push(ci, i, old); this.recMode?.push(this.wmode); }
     if (heightmaps) {
       const h = this.hm[ci];
       this.upd(h[0], this.tWS, c, col, y, s); this.upd(h[1], this.tOF, c, col, y, s); this.upd(h[2], this.tMB, c, col, y, s); this.upd(h[3], this.tNL, c, col, y, s);
@@ -125,8 +145,8 @@ export class Level {
   /** WorldGenLevel.getHeight: first free y of the column (chunk height + 1) */
   height(type: number, x: number, z: number): number {
     const lx = x - this.ox, lz = z - this.oz;
-    if (lx < 0 || lx >= 48 || lz < 0 || lz >= 48) return this.minY;
-    const ci = (lz >> 4) * 3 + (lx >> 4), col = (lz & 15) * 16 + (lx & 15);
+    if (lx < 0 || lx >= this.wx || lz < 0 || lz >= this.wz) return this.minY;
+    const ci = (lz >> 4) * this.w + (lx >> 4), col = (lz & 15) * 16 + (lx & 15);
     switch (type) {
       case WORLD_SURFACE_WG: return this.wsWG[ci][col];
       case OCEAN_FLOOR_WG: return this.ofWG[ci][col];
@@ -139,10 +159,11 @@ export class Level {
   /** BiomeManager.getBiome over the stored biomes of the region */
   biome(x: number, y: number, z: number): number {
     const zm = this.gen.zoom; zm.locate(x, y, z);
-    const qx = zm.qx, qy = zm.qy, qz = zm.qz, lcx = (qx >> 2) - (this.cx - 1), lcz = (qz >> 2) - (this.cz - 1);
-    if (lcx < 0 || lcx > 2 || lcz < 0 || lcz > 2) return this.gen.storedBiome(qx, qy, qz);
+    const qx = zm.qx, qy = zm.qy, qz = zm.qz, lcx = (qx >> 2) - this.cx0, lcz = (qz >> 2) - this.cz0;
+    const arr = lcx < 0 || lcx >= this.w || lcz < 0 || lcz >= this.h ? null : this.biomes[lcz * this.w + lcx];
+    if (!arr) return this.gen.storedBiome(qx, qy, qz);
     const yy = Math.min(Math.max(qy, -16), 79) + 16;
-    return this.biomes[lcz * 3 + lcx][yy + ((qx & 3) + (qz & 3) * 4) * 96];
+    return arr[yy + ((qx & 3) + (qz & 3) * 4) * 96];
   }
   markPost(x: number, y: number, z: number) { if (this.inRegion(x, z) && y >= this.minY && y < this.topY) this.post.push(x, y, z); }
   /** Feature.markAboveForPostProcessing */

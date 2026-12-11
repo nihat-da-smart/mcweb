@@ -12,12 +12,17 @@ import { WorldgenRandom, Xoroshiro } from '../gen/random';
 import { setShared, transferable } from '../shared/shared';
 import { initWasm } from '../gen/wasm/host';
 import { StructureSystem } from '../gen/struct/starts';
-import { StructurePlacer } from '../gen/struct/place';
+import { StructurePlacer, type GenOut } from '../gen/struct/place';
+import { BB } from '../gen/struct/jigsaw';
+import { placeInWorld, settings as placeSettings, rotProc } from '../gen/struct/tplace';
+import { LegacyRandom } from '../gen/random';
 import { biomeSteps, flatFeatures } from '../gen/presets';
 /** Block.hasDynamicShape */
 const DYNAMIC = new Set(['moving_piston', 'bamboo', 'scaffolding', 'powder_snow', 'pointed_dripstone', 'sulfur_spike']);
 
 let gen: TerrainGenerator, mesher: Mesher, zoom: BiomeZoom, deco: Decorator | null = null, structSys: StructureSystem | null = null;
+/** the structures, pools and templates for the /place command (there also when the world generates no structures) */
+let cmdSys: StructureSystem | null = null, cmdPlacer: StructurePlacer | null = null;
 const QMIN = MIN_Y >> 2;
 
 // biomes at block positions around the chunk being meshed (two blocks beyond it on each side), -1: not looked up yet
@@ -80,15 +85,21 @@ self.onmessage = async (e: MessageEvent) => {
       if (gen.fixed >= 0) deco.useSingleBiome(gen.fixed, flat ? flatFeatures(wg, gen, flat) : biomeSteps(wg, gen.biomeNames[gen.fixed]));
       // structures (data built by an older setup has none): their starts shape the terrain and their pieces are placed with the features
       // (WorldOptions.generateStructures: none at all when the world was made without them)
-      if (structsJ && m.structures !== false && m.worldGen?.structures !== false) {
+      let structInfo: { structures: string[]; pools: string[]; templates: Record<string, number[]> } | null = null;
+      if (structsJ) {
         const dynamic = new Uint8Array(blocks.stateBlock.length);
         for (let s = 0; s < dynamic.length; s++) { const n = blocks.names[blocks.stateBlock[s]]; if (n.endsWith('shulker_box') || DYNAMIC.has(n)) dynamic[s] = 1; }
-        const sys = new StructureSystem(structsJ, wg.biomeTags, gen, blocks, info, seed, dynamic);
-        gen.beardifier = (cx, cz) => sys.beardifier(cx, cz);
-        structSys = sys;
-        deco.structures = new StructurePlacer(deco, sys);
+        const sys = new StructureSystem(structsJ, wg.biomeTags, gen, blocks, info, seed, dynamic), placer = new StructurePlacer(deco, sys);
+        cmdSys = sys; cmdPlacer = placer;
+        if (m.structures !== false && m.worldGen?.structures !== false) {
+          gen.beardifier = (cx, cz) => sys.beardifier(cx, cz);
+          structSys = sys;
+          deco.structures = placer;
+        }
+        // (what the commands may name: the structures, the template pools and the templates with their sizes)
+        if (m.structInfo) structInfo = { structures: Object.keys(structsJ.structures), pools: Object.keys(structsJ.pools), templates: Object.fromEntries(Object.entries(structsJ.templates as Record<string, any>).map(([k, v]) => [k, v.size])) };
       }
-      (self as any).postMessage({ type: 'ready', biomeNames: gen.biomeNames, wasm: fast, ms: ms() });
+      (self as any).postMessage({ type: 'ready', biomeNames: gen.biomeNames, wasm: fast, ms: ms(), structInfo });
     } else if (m.type === 'gen') {
       const r = gen.generate(m.cx, m.cz);
       (self as any).postMessage({ type: 'gen', ms: ms(), cx: m.cx, cz: m.cz, blocks: r.blocks, biomes: r.biomes, post: r.post, wsWG: r.wsWG, ofWG: r.ofWG }, transferable([r.blocks.buffer, r.post.buffer, r.wsWG.buffer, r.ofWG.buffer]));
@@ -118,6 +129,59 @@ self.onmessage = async (e: MessageEvent) => {
         writes.push(((cx - 1 + (ci % 3)) << 4) + (i & 15), (i >> 8) + MIN_Y, ((cz - 1 + Math.floor(ci / 3)) << 4) + ((i >> 4) & 15), st);
       }
       (self as any).postMessage({ type: 'feature', id: m.id, ok, writes: Int32Array.from(writes), bes: ok ? bes : [] });
+    } else if (m.type === 'placeInfo') {
+      // the /place command first asks what a structure or a jigsaw would cover (both are worked out again for the placing)
+      let box: number[] | null = null;
+      try {
+        if (cmdSys && m.kind === 'structure') { const st = cmdSys.generate(m.structure, m.cx, m.cz, true); if (st) box = [st.box.x0, st.box.y0, st.box.z0, st.box.x1, st.box.y1, st.box.z1]; }
+        else if (cmdSys && m.kind === 'jigsaw') {
+          const pieces = cmdSys.jigsawPieces(m.pool, m.target, m.depth, m.x, m.y, m.z);
+          if (pieces) { const b = pieces[0].box.copy(); for (const p of pieces) b.encapsulateBox(p.box); box = [b.x0, b.y0, b.z0, b.x1, b.y1, b.z1]; }
+        }
+      } catch (err: any) { (self as any).postMessage({ type: 'placeInfo', id: m.id, box: null, error: String(err?.stack ?? err) }); return; }
+      (self as any).postMessage({ type: 'placeInfo', id: m.id, box });
+    } else if (m.type === 'place') {
+      // PlaceCommand: a template, a structure or a jigsaw placed in the live world, on copies of the chunks it covers (the ones
+      // not loaded are left null), reporting what it wrote and how (see Level.recMode), and what was placed besides
+      const L = deco!.L, out: GenOut = { bes: [], ents: [], placed: [] };
+      let ok = false, error: string | null = null;
+      L.beginLive(m.rect, m.chunks, m.biomes);
+      L.rec = []; L.recMode = []; L.wmode = 0;
+      try {
+        // (the level's random for the pieces; a template's own seed, the time when it is 0: StructureBlockEntity.createRandom)
+        const random = new LegacyRandom(BigInt(m.seed));
+        if (m.kind === 'template') {
+          const t = cmdSys?.template(m.template), seed = BigInt(m.tseed === 0 ? Date.now() : m.tseed);
+          const st = placeSettings({ rot: m.rot, mirror: m.mirror, knownShape: m.strict, live: true, procs: m.integrity < 1 ? [rotProc(m.integrity, null)] : [], random: m.integrity < 1 ? new LegacyRandom(seed) : null });
+          L.wmode = m.strict ? 0 : 1;
+          ok = !!t && placeInWorld(deco!, t, m.pos, m.pos, st, new LegacyRandom(seed), out);
+        } else if (m.kind === 'structure') {
+          const st = cmdSys?.generate(m.structure, m.cx, m.cz, true);
+          if (st) {
+            ok = true;
+            const c0x = st.box.x0 >> 4, c0z = st.box.z0 >> 4, c1x = st.box.x1 >> 4, c1z = st.box.z1 >> 4;
+            // ChunkPos.rangeClosed: along x, then the next row
+            for (let cz = c0z; cz <= c1z; cz++) for (let cx = c0x; cx <= c1x; cx++) cmdPlacer!.placeInChunkLive(st, new BB(cx << 4, L.minY, cz << 4, (cx << 4) + 15, L.topY, (cz << 4) + 15), random, out, cx, cz);
+          }
+        } else if (m.kind === 'jigsaw') {
+          const pieces = cmdSys?.jigsawPieces(m.pool, m.target, m.depth, m.pos[0], m.pos[1], m.pos[2]);
+          if (pieces) { ok = true; cmdPlacer!.placeJigsawLive(pieces, m.pos, random, out); }
+        }
+      } catch (err: any) { error = String(err?.stack ?? err); ok = false; }
+      const rec = L.rec!, modes = L.recMode!; L.rec = null; L.recMode = null; L.wmode = 0;
+      // each block written once: where it was first written (the order), its last kind of write and its final state
+      const order: number[] = [], seen = new Map<number, number>();
+      for (let k = 0, j = 0; k < rec.length; k += 3, j++) {
+        const key = rec[k] * 98304 + rec[k + 1], at = seen.get(key);
+        if (at === undefined) { seen.set(key, order.length); order.push(rec[k], rec[k + 1], rec[k + 2], modes[j]); } else order[at + 3] = modes[j];
+      }
+      const writes: number[] = [], w = m.rect.w;
+      if (ok) for (let k = 0; k < order.length; k += 4) {
+        const ci = order[k], i = order[k + 1], c = m.chunks[ci]; if (!c) continue;
+        const s = L.chunks[ci][i]; if (s === order[k + 2]) continue;
+        writes.push(((m.rect.cx0 + (ci % w)) << 4) + (i & 15), (i >> 8) + MIN_Y, ((m.rect.cz0 + Math.floor(ci / w)) << 4) + ((i >> 4) & 15), s, order[k + 3]);
+      }
+      (self as any).postMessage({ type: 'place', id: m.id, ok, error, writes: Int32Array.from(writes), bes: ok ? out.bes : [], ents: ok ? out.ents : [], placed: Int32Array.from(ok ? out.placed! : []), ticks: Int32Array.from(ok ? L.ticks : []) });
     } else if (m.type === 'spawn') {
       const p = gen.findSpawn();
       (self as any).postMessage({ type: 'spawn', id: m.id, x: p[0], z: p[1] });

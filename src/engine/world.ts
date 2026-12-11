@@ -155,7 +155,7 @@ export class World {
       w.onmessage = (e) => this.onMsg(i, e.data);
       w.onerror = (e) => { this.stats.errors++; this.onError('worker: ' + e.message); };
       w.onmessageerror = () => { this.stats.errors++; this.onError('worker: a message could not be read'); };
-      w.postMessage({ type: 'init', seed, base, shared: isShared(), wasm: !/[?&]nowasm\b/.test(location.search), ...init });
+      w.postMessage({ type: 'init', seed, base, shared: isShared(), wasm: !/[?&]nowasm\b/.test(location.search), structInfo: i === 0, ...init });
       this.workers.push(w); this.jobs.push(DEPTH);
     }
   }
@@ -296,6 +296,22 @@ export class World {
    * with what it wrote: x, y, z, state per block. `clear` (x, y, z, state...) is applied to the copies first.
    * null when a chunk of the region is not loaded.
    */
+  /** the structures, template pools and templates (with their sizes) the generator has, for the /place command */
+  structInfo: { structures: string[]; pools: string[]; templates: Record<string, number[]> } | null = null;
+  /**
+   * PlaceCommand: a template, structure or jigsaw placed on a worker over copies of the chunks from (cx0, cz0) to (cx1, cz1)
+   * (a chunk that is not loaded goes as null, and nothing is placed in it). Resolves with what was written: x, y, z, state
+   * and kind of write per block (see Level.recMode), the block entities, the entities, the blocks whose neighbours are told
+   * (x, y, z) and the scheduled ticks.
+   */
+  placeLive(msg: Record<string, unknown>, cx0: number, cz0: number, cx1: number, cz1: number): Promise<{ ok: boolean; error?: string; writes: Int32Array; bes: any[]; ents: any[]; placed: Int32Array; ticks: Int32Array }> {
+    const w = cx1 - cx0 + 1, h = cz1 - cz0 + 1, chunks: (Uint16Array | null)[] = [], biomes: (Uint8Array | null)[] = [];
+    for (let cz = cz0; cz <= cz1; cz++) for (let cx = cx0; cx <= cx1; cx++) {
+      const c = this.get(cx, cz), live = !!c && !!c.blocks && !!c.biomes && this.isLoaded(cx << 4, cz << 4);
+      chunks.push(live ? c!.blocks!.slice() : null); biomes.push(live ? c!.biomes : null);
+    }
+    return this.ask({ ...msg, type: 'place', rect: { cx0, cz0, w, h }, chunks, biomes, seed: Math.floor(Math.random() * 2 ** 48) }, transferable(chunks.filter((c): c is Uint16Array => !!c).map((c) => c.buffer)));
+  }
   placeFeature(feature: string, x: number, y: number, z: number, clear: number[]): Promise<{ ok: boolean; writes: Int32Array; bes: { x: number; y: number; z: number; nbt: any }[] }> | null {
     const cx = x >> 4, cz = z >> 4, chunks: Uint16Array[] = [], biomes: Uint8Array[] = [], ws: Int16Array[] = [], of: Int16Array[] = [];
     for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
@@ -339,8 +355,8 @@ export class World {
   private onMsg(wi: number, m: any) {
     if (this.disposed) return;
     this.touch();
-    if (m.type === 'ready') { this.ready++; this.jobs[wi] = 0; this.biomeNames = m.biomeNames; this.wasm = !!m.wasm; this.stats.initMs = Math.max(this.stats.initMs, m.ms ?? 0); return; }
-    if (m.type === 'biome' || m.type === 'spawn' || m.type === 'feature' || m.type === 'structs' || m.type === 'locate' || m.type === 'locateStructure' || m.type === 'gatewayExit' || m.type === 'mapBiomes') { const f = this.pendingAsk.get(m.id); this.pendingAsk.delete(m.id); f?.(m); return; }
+    if (m.type === 'ready') { this.ready++; this.jobs[wi] = 0; this.biomeNames = m.biomeNames; this.wasm = !!m.wasm; this.stats.initMs = Math.max(this.stats.initMs, m.ms ?? 0); if (m.structInfo) this.structInfo = m.structInfo; return; }
+    if (m.type === 'biome' || m.type === 'spawn' || m.type === 'feature' || m.type === 'structs' || m.type === 'locate' || m.type === 'locateStructure' || m.type === 'gatewayExit' || m.type === 'mapBiomes' || m.type === 'placeInfo' || m.type === 'place') { const f = this.pendingAsk.get(m.id); this.pendingAsk.delete(m.id); f?.(m); return; }
     this.jobs[wi]--;
     if (m.type === 'error') {
       this.stats.errors++; this.onError(`${m.job} ${m.cx},${m.cz}: ${m.message}`);

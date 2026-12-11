@@ -201,6 +201,19 @@ export class Game {
   entityTypeInTag(type: string, tag: string): boolean { return !!this.survival.gameData.entityTags?.[tag.replace(/^minecraft:/, '')]?.includes(type); }
   /** the nbt option of a selector: what the entity's data would hold, compared the way NbtUtils.compareNbt does */
   /** NbtPredicate.matches: the selector's nbt against what the entity saves */
+  /** the entities a structure placed: chest minecarts of mineshafts (with their loot table), and the mobs of villages, huts and the rest */
+  structureEntities(list: any[]) {
+    const ents: any[] = [];
+    for (const e of list) {
+      if (String(e.nbt?.id) === 'minecraft:chest_minecart' && this.carts) { const cart = this.carts.carts.add('chest_minecart', e.x, e.y, e.z); cart.lootTable = e.nbt.LootTable; cart.lootSeed = e.nbt.LootTableSeed; }
+      // the End's crystals on their spikes (kept with the dimension until the crystals themselves are there)
+      else if (String(e.nbt?.id) === 'minecraft:end_crystal') this.endFight.addFromGen(e);
+      // the elytra in its frame on an end ship
+      else if (String(e.nbt?.id) === 'minecraft:item_frame' || String(e.nbt?.id) === 'minecraft:glow_item_frame') this.itemFrames.fromStructure(e);
+      else ents.push(e);
+    }
+    this.mobs?.fromStructure(ents);
+  }
   cmdNbtMatches(e: import('../game/cmd/ents').Ent, want: Compound): boolean { return compareNbt(want, entityData(this, e), true); }
   options = new Options(); saves = new Saves(); sounds = new Sounds(); private spin = 0;
   /** LoadingOverlay: up while the game loads and while it fades away; screens take no input under it */
@@ -1001,17 +1014,7 @@ export class Game {
       // what structures placed: chests with their loot tables, the villagers and animals of a village
       if (c.gen) {
         this.survival.blockEntities.fromStructure(c.gen.bes);
-        // chest minecarts of mineshafts (with their loot table), and the mobs of villages, huts and the rest
-        const ents: any[] = [];
-        for (const e of c.gen.ents) {
-          if (String(e.nbt?.id) === 'minecraft:chest_minecart' && this.carts) { const cart = this.carts.carts.add('chest_minecart', e.x, e.y, e.z); cart.lootTable = e.nbt.LootTable; cart.lootSeed = e.nbt.LootTableSeed; }
-          // the End's crystals on their spikes (kept with the dimension until the crystals themselves are there)
-          else if (String(e.nbt?.id) === 'minecraft:end_crystal') this.endFight.addFromGen(e);
-          // the elytra in its frame on an end ship
-          else if (String(e.nbt?.id) === 'minecraft:item_frame' || String(e.nbt?.id) === 'minecraft:glow_item_frame') this.itemFrames.fromStructure(e);
-          else ents.push(e);
-        }
-        this.mobs?.fromStructure(ents);
+        this.structureEntities(c.gen.ents);
       }
       // ChunkStatus.SPAWN: the animals a new chunk starts with
       this.mobs?.spawnForChunk(c.cx, c.cz, seed);

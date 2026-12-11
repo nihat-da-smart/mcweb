@@ -1087,19 +1087,21 @@ export class Mobs {
   }
   /** runs once for every newly generated chunk, with the game's own random sequence for that chunk */
   /** StructureTemplate.placeEntities: the mobs a structure brought (Mob.finalizeSpawn with the STRUCTURE reason) */
-  fromStructure(list: { x: number; y: number; z: number; yaw: number; nbt: any }[]) {
+  fromStructure(list: { x: number; y: number; z: number; yaw: number; nbt: any; finalize?: boolean }[]) {
     for (const e of list) {
       const type = String(e.nbt?.id ?? '').replace('minecraft:', '');
       if (!this.defs[type]) { this.pendingStructure.push(e); continue; }
-      // StructureTemplate.addEntitiesToWorld: the saved data, then Mob.finalizeSpawn with EntitySpawnReason.STRUCTURE
-      const m = this.spawn(type, e.x, e.y, e.z, (e.nbt.Age ?? 0) < 0, e.yaw, undefined, 'structure', e.nbt);
+      // StructureTemplate.addEntitiesToWorld: the saved data, then Mob.finalizeSpawn with EntitySpawnReason.STRUCTURE (unless
+      // the placement settings say not to: an igloo's, a template placed by command)
+      const fin = e.finalize !== false;
+      const m = this.spawn(type, e.x, e.y, e.z, (e.nbt.Age ?? 0) < 0, e.yaw, undefined, 'structure', e.nbt, fin);
       if (m) {
         if (e.nbt.PersistenceRequired) m.data.persistent = true;
         // the variant a structure gives it (the black cat of a swamp hut)
         if (typeof e.nbt.variant === 'string') m.data.variant = e.nbt.variant.replace('minecraft:', '');
         // Villager.readAdditionalSaveData: the profession and level of the template (the type comes from the biome in finalizeSpawn)
         const vd = e.nbt.VillagerData;
-        if (m instanceof Villager && vd) { const p = String(vd.profession ?? 'minecraft:none').replace('minecraft:', ''); m.setProfession(p); m.data.vlevel = vd.level ?? 1; }
+        if (m instanceof Villager && vd) { const p = String(vd.profession ?? 'minecraft:none').replace('minecraft:', ''); m.setProfession(p); m.data.vlevel = vd.level ?? 1; if (!fin && typeof vd.type === 'string') m.data.vtype = vd.type.replace('minecraft:', ''); }
       }
     }
   }

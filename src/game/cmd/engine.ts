@@ -86,7 +86,8 @@ export function parseSource(g: Game, perm: number): ParseSource {
     'minecraft:timeline': () => Object.keys(g.worldgen.timelines ?? { day: 1 }).map(ns),
     'minecraft:advancement': () => [...g.advancements.nodes.keys()].map(ns),
     'minecraft:recipe': () => Object.keys(g.survival.gameData.recipes ?? {}).filter((id) => !g.survival.recipes.isSpecial(id)).map(ns),
-    'minecraft:worldgen/structure': () => Object.keys(g.worldgen.structures ?? {}).map(ns),
+    // (the structures, template pools and templates are the generator's: its workers tell what they have)
+    'minecraft:worldgen/structure': () => g.world.structInfo?.structures ?? [],
     'minecraft:worldgen/biome': () => Object.keys(g.worldgen.biomes ?? {}).map(ns),
     'minecraft:particle_type': () => registries['minecraft:particle_type'] ?? [],
     'minecraft:sound_event': () => registries['minecraft:sound_event'] ?? [],
@@ -97,7 +98,9 @@ export function parseSource(g: Game, perm: number): ParseSource {
     'minecraft:block': () => blockNames, 'minecraft:item': () => items,
     'minecraft:loot_table': () => Object.keys(g.survival.gameData.loot ?? {}).map(ns),
     'minecraft:worldgen/feature': () => Object.keys(g.worldgen.features ?? {}).map(ns),
-    'minecraft:worldgen/template_pool': () => Object.keys(g.worldgen.pools ?? {}).map(ns),
+    'minecraft:worldgen/template_pool': () => g.world.structInfo?.pools ?? [],
+    // StructureTemplateManager.listTemplates (not a registry: what /place template suggests)
+    'minecraft:structure_template': () => Object.keys(g.world.structInfo?.templates ?? {}),
     'minecraft:item_modifier': () => [], 'minecraft:slot_source': () => [],
   };
   const tags: Record<string, () => string[]> = {

@@ -22,6 +22,8 @@ export interface TSettings {
   waterlog: boolean; knownShape: boolean; ignoreEntities: boolean; finalizeEntities: boolean;
   /** the settings' own random (palette choice and the processors' rolls), or positional ones when null */
   random: RandomSource | null;
+  /** placed in the live world (a command): a block that is already there is not placed again (Level.setBlock is false) */
+  live?: boolean;
 }
 export const settings = (o: Partial<TSettings> = {}): TSettings => ({ rot: 0, mirror: 0, pivot: [0, 0, 0], box: null, procs: [], waterlog: true, knownShape: false, ignoreEntities: false, finalizeEntities: false, random: null, ...o });
 /** StructurePlaceSettings.getRandom */
@@ -105,7 +107,10 @@ export function placeInWorld(D: Core, t: Template, pos: number[], ref: number[],
     let s = p.s;
     if (st.mirror) { const m = D.info.mirrored(s, st.mirror); if (m >= 0) s = m; }
     if (st.rot) { const r = D.info.rotated(s, st.rot); if (r >= 0) s = r; }
+    // (with data the block is first made a barrier, so that it always changes and its old block entity goes)
+    if (st.live && !p.nbt && L.get(p.x, p.y, p.z) === s) continue;
     if (!L.set(p.x, p.y, p.z, s)) continue;
+    if (out.placed && !st.knownShape) out.placed.push(p.x, p.y, p.z);
     if (p.x < x0) x0 = p.x; if (p.y < y0) y0 = p.y; if (p.z < z0) z0 = p.z; if (p.x > x1) x1 = p.x; if (p.y > y1) y1 = p.y; if (p.z > z1) z1 = p.z;
     placed.push(p.x, p.y, p.z);
     if (p.nbt && (D.info.flags[s] & 256) !== 0) {

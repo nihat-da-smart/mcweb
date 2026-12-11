@@ -97,7 +97,7 @@ Commands work in worlds with "Allow Commands" (on by default for creative worlds
 `/effect`, `/enchant`, `/xp`, `/tp`, `/kill`, `/summon`, `/setblock`, `/fill`, `/gamerule`, `/spawnpoint`,
 `/setworldspawn`, `/recipe`, `/advancement`, `/locate structure`, `/scoreboard`, `/trigger`, `/execute`, `/tellraw`,
 `/title`, `/tag`, `/team`, `/teammsg` (`/tm`), `/ride`, `/rotate`, `/damage`, `/random`, `/playsound`, `/stopsound`,
-`/particle`, `/swing`, `/version`, `/kick`, `/data`, `/clone`, `/fillbiome`, `/item`, `/loot`, `/place feature`, `/seed`, `/say`, `/me`, `/msg` (`/tell`, `/w`), `/list` and `/help`; without
+`/particle`, `/swing`, `/version`, `/kick`, `/data`, `/clone`, `/fillbiome`, `/item`, `/loot`, `/place` (`feature`, `template`, `structure`, `jigsaw`), `/seed`, `/say`, `/me`, `/msg` (`/tell`, `/w`), `/list` and `/help`; without
 cheats the ones anyone may use.
 They run as the game runs them, from its own command tree: every command, `/execute` stage and redirect parsed the way
 Brigadier parses it, with the game's errors (the message, then the place in the command marked in red), the result each
@@ -116,7 +116,11 @@ filtered, forced, strict) with its block entities and waiting ticks; `/fillbiome
 any biome of any dimension, and the colours follow. `/item` replaces, fills or overrides slots named the game's way
 (`container.*`, `hotbar.3`, `armor.head`, `weapon.offhand`, `saddle`, `horse.*`, `enderchest.*`...) with an item or with
 what other slots hold, and changes them with item modifiers; `/loot` rolls a loot table, a fishing catch, a kill or a
-mined block (with the tool or the hand's item) and gives it, inserts it, drops it or sets it into slots. Item stacks
+mined block (with the tool or the hand's item) and gives it, inserts it, drops it or sets it into slots. `/place` puts a
+configured feature, any of the game's structure templates (turned, mirrored, with an integrity and seed, strict), a whole
+structure in the chunk of the position whatever the biome (a village, a desert pyramid, a mineshaft...) or the pieces a
+jigsaw pool grows from a named jigsaw, into the live world with its block entities, entities and the neighbours' shapes
+updated the way the game's update flags say. Item stacks
 take every component the port keeps, in `/give` and the rest, and the Giant can be summoned. The scoreboard keeps objectives, scores
 (a player's under its name, a mob's under a uuid it keeps in its save) and display slots with the world; the sidebar
 shows the objective set for it with its 15 highest scores, number formats and display names, and a mob that dies takes

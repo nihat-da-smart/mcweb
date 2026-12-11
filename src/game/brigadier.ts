@@ -1043,6 +1043,8 @@ const CUSTOM: Record<string, (b: SuggestionsBuilder, n: CmdNode, src: Source, ct
   // SuggestionProviders.SUMMONABLE_ENTITIES, with the entity's name
   'summon entity': (b, _n, src) => { const names = new Map(src.summonable.map((e) => [e.id, e.name])); return suggestResource(names.keys(), b, '', (id) => names.get(id)).result; },
   'time set timemarker': (b, _n, src) => suggestResource(src.timeMarkers, b).result,
+  // PlaceCommand.SUGGEST_TEMPLATES
+  'place template template': (b, _n, src) => suggestResource(src.registry('minecraft:structure_template') ?? [], b).result,
   'time query timeline': (b, _n, src) => suggestResource(src.timelines, b).result,
 };
 for (const a of ['grant', 'revoke']) {

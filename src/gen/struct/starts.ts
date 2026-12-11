@@ -272,10 +272,13 @@ export class StructureSystem implements JigsawWorld {
     this.startCache.set(k, l);
     return l;
   }
-  /** Structure.generate for the structure types there are: the start, or null */
-  private generate(id: string, cx: number, cz: number): Start | null {
+  /**
+   * Structure.generate for the structure types there are: the start, or null. `anyBiome`: every biome will do (the /place
+   * structure command's predicate)
+   */
+  generate(id: string, cx: number, cz: number, anyBiome = false): Start | null {
     const def = this.data.structures[id]; if (!def) return null;
-    const type = String(def.type).replace('minecraft:', ''), ok = this.biomesOf(id);
+    const type = String(def.type).replace('minecraft:', ''), ok = anyBiome ? new Uint8Array(this.gen.biomeNames.length).fill(1) : this.biomesOf(id);
     const biome = (x: number, y: number, z: number) => ok[this.gen.uncachedBiome(x >> 2, y >> 2, z >> 2)] === 1;
     let pieces: (Piece | StructurePiece)[] | null = null;
     const random = () => { const r = new WorldgenRandom(new LegacyRandom(0n)); r.setLargeFeatureSeed(this.seed, cx, cz); return r; };
@@ -388,6 +391,17 @@ export class StructureSystem implements JigsawWorld {
     const adaptation = String(def.terrain_adaptation ?? 'none');
     // Structure.adjustBoundingBox
     return { id, type, adaptation, pieces, box: adaptation !== 'none' ? box.inflated(12) : box, cx, cz };
+  }
+  /**
+   * JigsawPlacement.generateJigsaw (the /place jigsaw command): the pieces grown from a pool's start element, anchored at the
+   * position by its jigsaw of the target name, no further than 128 blocks out; the pieces are laid out by the chunk's large
+   * feature seed. null when the start is empty or has no such jigsaw.
+   */
+  jigsawPieces(pool: string, target: string, maxDepth: number, x: number, y: number, z: number): Piece[] | null {
+    const r = new WorldgenRandom(new LegacyRandom(0n)); r.setLargeFeatureSeed(this.seed, x >> 4, z >> 4);
+    const c: JigsawConfig = { startPool: pool, startJigsaw: target, maxDepth, expansionHack: false, heightmap: null, maxH: 128, maxV: 128, padBottom: 0, padTop: 0, liquid: 'apply_waterlogging', couldExist: () => true };
+    const stub = addPieces(this, r, c, x, y, z);
+    return stub ? stub.build() : null;
   }
   /** RuinedPortalStructure.findGenerationPoint: a setup, a portal, its turn and mirror, and a height that fits the placement */
   private ruinedPortal(def: any, r: WorldgenRandom, cx: number, cz: number, biome: (x: number, y: number, z: number) => boolean): RuinedPortalPiece | null {
