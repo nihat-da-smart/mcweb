@@ -554,7 +554,8 @@ export class ItemUse {
         return 1;
       }
       const e = p.look(), h = g.clip(p.x, p.y + p.eyeHeight, p.z, e[0], e[1], e[2], g.reach, true);
-      if (!h || (g.info.fluid[g.world.getState(h.x, h.y, h.z)] & 3) !== 1) return 0;
+      // (Level.mayInteract: not outside the world border)
+      if (!h || !g.border.within(h.x, h.z) || (g.info.fluid[g.world.getState(h.x, h.y, h.z)] & 3) !== 1) return 0;
       g.sounds.play('item.bottle.fill', 1, 1, [p.x, p.y, p.z]);
       g.vibes.atBlock('fluid_pickup', h.x, h.y, h.z, g.mobs.player);
       this.fillResult({ id: 'potion', count: 1, potion: 'water' });
@@ -618,7 +619,7 @@ export class ItemUse {
     const egg = fluid < 0 ? this.eggType(held) : null;
     if (egg && sv.mayBuild && g.mobs.canSpawnType(egg)) {
       const p0 = g.player, e0 = p0.look(), fh = g.clip(p0.x, p0.y + p0.eyeHeight, p0.z, e0[0], e0[1], e0[2], g.reach, true);
-      if (!fh || !(g.info.flags[g.world.getState(fh.x, fh.y, fh.z)] & F.LIQUID)) return 0;
+      if (!fh || !g.border.within(fh.x, fh.z) || !(g.info.flags[g.world.getState(fh.x, fh.y, fh.z)] & F.LIQUID)) return 0;
       if (!g.mobs.spawnFromEgg(egg, fh.x, fh.y, fh.z, false, false)) return 0;
       sv.consumeHeld();
       g.vibes.atBlock('entity_place', fh.x, fh.y, fh.z, g.mobs.player);
@@ -628,7 +629,8 @@ export class ItemUse {
     if (fluid < 0 || !sv.mayBuild) return 0;
     const p = g.player, e = p.look(), info = g.info, b = g.blocks, sim = g.sim;
     const h = g.clip(p.x, p.y + p.eyeHeight, p.z, e[0], e[1], e[2], g.reach, fluid === 0);
-    if (!h) return 0;
+    // (Level.mayInteract: not at a block outside the world border)
+    if (!h || !g.border.within(h.x, h.z)) return 0;
     const at = (x: number, y: number, z: number) => g.world.getState(x, y, z);
     if (fluid === 0) {
       // BucketPickup.pickupBlock: full fluid blocks and the water inside waterlogged blocks

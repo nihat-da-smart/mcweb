@@ -160,7 +160,8 @@ export class BoatGame {
           // DismountHelper.canDismountTo: the blocks only
           const hook = info.entityBoxes; info.entityBoxes = null;
           try { collectBoxes(w, g.blocks, info, box, scratch); } finally { info.entityBoxes = hook; }
-          let free = true;
+          // (and inside the world border)
+          let free = g.border.withinBox(box);
           for (let i = 0; i < scratch.length && free; i += 6) free = !(box[0] < scratch[i + 3] && box[3] > scratch[i] && box[1] < scratch[i + 4] && box[4] > scratch[i + 1] && box[2] < scratch[i + 5] && box[5] > scratch[i + 2]);
           if (free) { to = t; pose = ps; break outer; }
         }

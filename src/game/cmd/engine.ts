@@ -268,20 +268,4 @@ export class Tracker<E> {
   dispatch<R>(any: boolean, single: (e: E) => R, multiple: (count: number) => R): R { const f = any ? this.only : this.onlyNz; return f !== null ? single(f) : multiple(any ? this.count : this.nz); }
 }
 
-/** Float.toString: the fewest digits that read back as the same float, with a point (1.0, 0.1, 1.0E-5) */
-export function javaFloat(v: number): string {
-  const f = Math.fround(v); if (!Number.isFinite(f)) return f > 0 ? 'Infinity' : f < 0 ? '-Infinity' : 'NaN';
-  if (f === 0) return Object.is(f, -0) ? '-0.0' : '0.0';
-  let s = ''; for (let p = 1; p <= 9; p++) { s = f.toPrecision(p); if (Math.fround(parseFloat(s)) === f) break; }
-  const n = parseFloat(s), a = Math.abs(n);
-  if (a >= 1e-3 && a < 1e7) { const t = String(n); return t.includes('.') ? t : t + '.0'; }
-  const [m, e] = n.toExponential().split('e'); return (m.includes('.') ? m : m + '.0') + 'E' + (e.startsWith('+') ? e.slice(1) : e);
-}
-/** Double.toString, the same for doubles */
-export function javaDouble(v: number): string {
-  if (!Number.isFinite(v)) return v > 0 ? 'Infinity' : v < 0 ? '-Infinity' : 'NaN';
-  if (v === 0) return Object.is(v, -0) ? '-0.0' : '0.0';
-  const a = Math.abs(v);
-  if (a >= 1e-3 && a < 1e7) { const t = String(v); return t.includes('.') ? t : t + '.0'; }
-  const [m, e] = v.toExponential().split('e'); return (m.includes('.') ? m : m + '.0') + 'E' + (e.startsWith('+') ? e.slice(1) : e);
-}
+export { javaFloat, javaFixed, javaDouble } from './javanum';

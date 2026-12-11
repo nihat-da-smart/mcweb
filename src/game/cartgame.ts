@@ -169,7 +169,8 @@ export class CartGame {
       if (!(floor > -Infinity) || !(floor < 1.0)) continue;
       const px = tx + 0.5, py = ty + floor, pz = tz + 0.5, box = [px - half, py, pz - half, px + half, py + height, pz + half];
       collectBoxes(w, b, info, box, scratch);
-      if (intersectsAny(box, scratch)) continue;
+      // (DismountHelper.canDismountTo: inside the world border too)
+      if (intersectsAny(box, scratch) || !this.g.border.withinBox(box)) continue;
       to = [px, py, pz]; break outer;
     }
     if (!to) to = [c.x, c.y + CART_HEIGHT, c.z];

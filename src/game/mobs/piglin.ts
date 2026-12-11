@@ -5,6 +5,7 @@
 // shunning soul fire and zombified kin, crossbows and spears, dancing over a kill, and turning into zombies outside the
 // Nether.
 import { Mob, type MobDef, type MobWorld, type HurtSource, type Target } from './entity';
+import { blockWithin } from '../worldborder';
 import { PT, type Path } from './path';
 import { landRandomPos, airAndWaterRandomPos, landPosAway, landPosAwayRange, defaultRandomPosTowards, BreedGoal, spawnChildFromBreeding, withinManhattan, PANIC_CAUSES } from './goals';
 import { clipBox, clipLine } from './physics';
@@ -959,7 +960,7 @@ export class Piglin extends BrainMob {
       case 'admire': {
         // GoToWantedItem (not while it holds what it loves), StopAdmiringIfItemTooFarAway, StopAdmiringIfTiredOfTryingToReachItem
         let it = M.get<GroundItem>('nearest_visible_wanted_item'); if (it?.gone) { M.erase('nearest_visible_wanted_item'); it = undefined; }
-        if (it && !M.has('item_pickup_cooldown_ticks') && !this.loved(this.data.offhand) && this.distSq(it.x, it.y, it.z) < 81) { this.setLook(trackEntity(it, true)); this.setWalk(trackEntity(it, false), 1, 0); }
+        if (it && !M.has('item_pickup_cooldown_ticks') && !this.loved(this.data.offhand) && this.distSq(it.x, it.y, it.z) < 81 && blockWithin(Math.floor(it.x), Math.floor(it.z))) { this.setLook(trackEntity(it, true)); this.setWalk(trackEntity(it, false), 1, 0); }
         if (!this.data.offhand) {
           if (!it || this.distSq(it.x, it.y, it.z) >= 81) M.erase('admiring_item');
           else {

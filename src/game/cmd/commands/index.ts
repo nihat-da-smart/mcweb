@@ -11,3 +11,4 @@ import './data';
 import './blocks';
 import './items';
 import './place';
+import './border';

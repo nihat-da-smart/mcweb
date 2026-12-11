@@ -97,7 +97,7 @@ Commands work in worlds with "Allow Commands" (on by default for creative worlds
 `/effect`, `/enchant`, `/xp`, `/tp`, `/kill`, `/summon`, `/setblock`, `/fill`, `/gamerule`, `/spawnpoint`,
 `/setworldspawn`, `/recipe`, `/advancement`, `/locate structure`, `/scoreboard`, `/trigger`, `/execute`, `/tellraw`,
 `/title`, `/tag`, `/team`, `/teammsg` (`/tm`), `/ride`, `/rotate`, `/damage`, `/random`, `/playsound`, `/stopsound`,
-`/particle`, `/swing`, `/version`, `/kick`, `/data`, `/clone`, `/fillbiome`, `/item`, `/loot`, `/place` (`feature`, `template`, `structure`, `jigsaw`), `/seed`, `/say`, `/me`, `/msg` (`/tell`, `/w`), `/list` and `/help`; without
+`/particle`, `/swing`, `/version`, `/kick`, `/data`, `/clone`, `/fillbiome`, `/item`, `/loot`, `/place` (`feature`, `template`, `structure`, `jigsaw`), `/worldborder`, `/seed`, `/say`, `/me`, `/msg` (`/tell`, `/w`), `/list` and `/help`; without
 cheats the ones anyone may use.
 They run as the game runs them, from its own command tree: every command, `/execute` stage and redirect parsed the way
 Brigadier parses it, with the game's errors (the message, then the place in the command marked in red), the result each
@@ -801,6 +801,13 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   something holds them up from below and they are neither buried nor smothered, and not on another cushion (a cauldron,
   hopper or composter by its collision shape). Use one to sit on it, sneak to get up; it breaks and drops itself (with its
   name) when hit, in fire or lava, struck by lightning, in a blast, and when what holds it up goes. Middle click picks it
+- the world border (`/worldborder`), one for each dimension: a wall nothing that moves near it passes from inside (players,
+  mobs, vehicles, dropped items), shown as the forcefield on the sides within the render distance (blue while it keeps
+  still, green while it grows, red while it shrinks), and a red vignette within its warning distance (or within what a
+  moving border covers in its warning time). Outside it, beyond its damage buffer, a player takes its damage per block;
+  blocks and entities out there cannot be dug, used or hit, arrows and tridents bounce back off it, other projectiles stop
+  there (an ender pearl brings its thrower to it), pistons do not push there, nothing ticks or spawns there, and portals,
+  respawning, beds, chorus fruit, endermen, shulkers and dismounting keep inside it
 - mannequins (`/summon mannequin`): a figure with a player's body in the first default skin (or a skin texture its
   profile names), standing, crouching, swimming, gliding or sleeping as its data says, with the layers of its skin it
   shows, the hand it favours, what it wears and holds, and a label under its name ("NPC", one of its own, or none). It

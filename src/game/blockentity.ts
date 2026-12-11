@@ -625,8 +625,10 @@ export class BlockEntities {
   }
 
   tick() {
-    const g = this.game, transfer = g.survival.transfer;
+    const g = this.game, transfer = g.survival.transfer, wb = g.border;
     for (const e of this.map.values()) {
+      // (LevelChunk.isTicking: nothing ticks outside the world border)
+      if (!wb.within(e.x, e.z)) continue;
       if (e.type === 'brewing') this.tickBrewing(e);
       else if (e.type === 'furnace') { if ((e.lit ?? 0) > 0 || (e.cook ?? 0) > 0 || (e.items![0] && e.items![1])) this.tickFurnace(e); }
       else if (e.type === 'hopper') transfer.tickHopper(e);

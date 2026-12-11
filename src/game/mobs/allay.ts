@@ -4,6 +4,7 @@
 // dancing one makes another (both then wait five minutes). They heal themselves, the player they like cannot hurt them, and
 // they never despawn.
 import type { MobDef, MobWorld, HurtSource, Target } from './entity';
+import { blockWithin } from '../worldborder';
 import { BrainMob, trackEntity, trackBlock, trackerPos, type Tracker } from './piglin';
 import { FlyingMoveControl } from './nav';
 import type { ItemStack } from '../items';
@@ -103,7 +104,7 @@ export class Allay extends BrainMob {
     // ---- idle
     // GoToWantedItem: off after what it wants, unless it gave something away a moment ago
     let item = M.get<GroundItem>('nearest_visible_wanted_item'); if (item?.gone) { M.erase('nearest_visible_wanted_item'); item = undefined; }
-    if (item && this.canPickUp && this.distSq(item.x, item.y, item.z) < 32 * 32) { this.setWalk(trackEntity(item, false), f(1.75), 0); this.setLook(trackEntity(item, true)); }
+    if (item && this.canPickUp && this.distSq(item.x, item.y, item.z) < 32 * 32 && blockWithin(Math.floor(item.x), Math.floor(item.z))) { this.setWalk(trackEntity(item, false), f(1.75), 0); this.setLook(trackEntity(item, true)); }
     // GoAndGiveItemsToTarget (twenty ticks at a time): to the deposit target, and within three blocks of it the items go out
     // one a tick (and for three seconds after the last nothing is picked up)
     const target = this.inv ? this.depositTarget() : null;

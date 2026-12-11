@@ -52,7 +52,7 @@ const HORSES = new Set(['horse', 'donkey', 'mule', 'llama', 'trader_llama', 'ske
 const DEATH: Record<string, string> = {
   falling_anvil: 'death.attack.anvil', falling_block: 'death.attack.fallingBlock', falling_stalactite: 'death.attack.fallingStalactite', stalagmite: 'death.attack.stalagmite', thrown: 'death.attack.thrown', ender_pearl: 'death.attack.fall',
   fall: 'death.attack.fall', drown: 'death.attack.drown', lava: 'death.attack.lava', in_fire: 'death.attack.inFire', on_fire: 'death.attack.onFire', hot_floor: 'death.attack.hotFloor', sulfur_cube_hot: 'death.attack.sulfurCubeHot',
-  cramming: 'death.attack.cramming', freeze: 'death.attack.freeze', mob: 'death.attack.mob', mob_attack_no_aggro: 'death.attack.mob', fireball: 'death.attack.fireball', fireworks: 'death.attack.fireworks', explosion: 'death.attack.explosion', player_explosion: 'death.attack.explosion.player', arrow: 'death.attack.arrow', trident: 'death.attack.trident', mace_smash: 'death.attack.mace_smash', wind_charge: 'death.attack.mob', wither_skull: 'death.attack.witherSkull', wither: 'death.attack.wither', magic: 'death.attack.magic', indirect_magic: 'death.attack.indirectMagic', lightning_bolt: 'death.attack.lightningBolt', fly_into_wall: 'death.attack.flyIntoWall', mob_projectile: 'death.attack.mob', spit: 'death.attack.mob', cactus: 'death.attack.cactus', sweet_berry_bush: 'death.attack.sweetBerryBush', starve: 'death.attack.starve', in_wall: 'death.attack.inWall', out_of_world: 'death.attack.outOfWorld', generic: 'death.attack.generic', generic_kill: 'death.attack.genericKill',
+  cramming: 'death.attack.cramming', freeze: 'death.attack.freeze', mob: 'death.attack.mob', mob_attack_no_aggro: 'death.attack.mob', fireball: 'death.attack.fireball', fireworks: 'death.attack.fireworks', explosion: 'death.attack.explosion', player_explosion: 'death.attack.explosion.player', arrow: 'death.attack.arrow', trident: 'death.attack.trident', mace_smash: 'death.attack.mace_smash', wind_charge: 'death.attack.mob', wither_skull: 'death.attack.witherSkull', wither: 'death.attack.wither', magic: 'death.attack.magic', indirect_magic: 'death.attack.indirectMagic', lightning_bolt: 'death.attack.lightningBolt', fly_into_wall: 'death.attack.flyIntoWall', mob_projectile: 'death.attack.mob', spit: 'death.attack.mob', cactus: 'death.attack.cactus', sweet_berry_bush: 'death.attack.sweetBerryBush', starve: 'death.attack.starve', in_wall: 'death.attack.inWall', outside_border: 'death.attack.outsideBorder', out_of_world: 'death.attack.outOfWorld', generic: 'death.attack.generic', generic_kill: 'death.attack.genericKill',
 };
 
 let selfRef: Survival | null = null;
@@ -932,6 +932,11 @@ export class Survival {
       // LivingEntity.baseTick: suffocation, drowning
       const ex = Math.floor(p.x), ey = Math.floor(p.y + p.eyeHeight), ez = Math.floor(p.z), eyeState = g.world.getState(ex, ey, ez);
       if ((info.flags[eyeState] & F.SUFFOCATING) !== 0 && this.inWall()) this.hurt('in_wall', 1);
+      else {
+        // outside the world border: the blocks beyond its safe zone, times its damage per block
+        const wb = g.border;
+        if (!wb.withinBox(p.box())) { const dist = wb.distance(p.x, p.z) + wb.safeZone; if (dist < 0 && wb.damagePerBlock > 0) this.hurt('outside_border', Math.max(1, Math.floor(-dist * wb.damagePerBlock))); }
+      }
       // (MobEffectUtil.hasWaterBreathing: water breathing, conduit power or a nautilus's breath; shouldEffectsRefillAirsupply:
       // under water the breath alone keeps the air as it is)
       const fx = this.effects, breathes = fx.has('water_breathing') || fx.has('conduit_power') || fx.has('breath_of_the_nautilus');
@@ -1680,8 +1685,10 @@ export class Survival {
   private teleportRandomly(diameter: number) {
     const g = this.game, p = g.player, w = g.world, info = g.info, minY = g.dimType().min_y ?? -64, logical = g.dimType().logical_height ?? 384;
     for (let i = 0; i < 16; i++) {
-      const xx = p.x + (Math.random() - 0.5) * diameter, zz = p.z + (Math.random() - 0.5) * diameter;
+      let xx = p.x + (Math.random() - 0.5) * diameter, zz = p.z + (Math.random() - 0.5) * diameter;
       let y = Math.min(Math.max(p.y + (Math.random() - 0.5) * diameter, minY), minY + logical - 1);
+      // (LivingEntity.randomTeleport: held inside the world border)
+      [xx, zz] = g.border.clamp(xx, zz);
       if (p.vehicle) g.mounts?.dismount();
       const bx = Math.floor(xx), bz = Math.floor(zz); let by = Math.floor(y);
       if (!w.isLoaded(bx, bz)) continue;

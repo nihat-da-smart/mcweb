@@ -1,6 +1,7 @@
 // Block placement states (Block.getStateForPlacement) and neighbour shape updates for the common block classes.
 import type { Blocks } from '../shared/blocks';
 import { StateInfo, F, DIRS, OPP } from '../shared/stateinfo';
+import { blockWithin } from '../game/worldborder';
 import type { Rules, Reader } from '../gen/feat/rules';
 import type { ShapeUpdater } from '../gen/feat/shape';
 
@@ -191,8 +192,9 @@ export class Placement {
       s = this.power(b.with(b.with(b.with(s, 'facing', hfacing), 'hinge', this.doorHinge(c, hfacing, block)), 'half', 'lower'), c);
       extra.push({ x: c.x, y: c.y + 1, z: c.z, state: b.with(s, 'half', 'upper') });
     } else if (this.is(block, 'AbstractBedBlock')) {
+      // (AbstractBedBlock.getStateForPlacement: the head's block is free and inside the world border)
       const d = DIRS[H2D[hfacing]], hx = c.x + d[0], hz = c.z + d[2];
-      if (!takes(hx, c.y, hz)) return -1;
+      if (!takes(hx, c.y, hz) || !blockWithin(hx, hz)) return -1;
       s = b.with(b.with(s, 'facing', hfacing), 'part', 'foot');
       extra.push({ x: hx, y: c.y, z: hz, state: b.with(s, 'part', 'head') });
     } else if (this.is(block, 'DoublePlantBlock')) {

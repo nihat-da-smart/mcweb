@@ -174,8 +174,9 @@ export class Portals {
     const to = here === NETHER ? OVERWORLD : NETHER;
     // Entity.teleportToPortalDestination: into the Nether only with the game rule allow_entering_nether_using_portals
     if (to === NETHER && !g.rules.allowEnteringNetherUsingPortals) return;
-    const scale = (g.dimType(here).coordinate_scale ?? 1) / (g.dimType(to).coordinate_scale ?? 1), lim = 29999984;
-    const approx: [number, number, number] = [Math.floor(Math.min(Math.max(pl.x * scale, -lim), lim - 1e-5)), Math.floor(pl.y), Math.floor(Math.min(Math.max(pl.z * scale, -lim), lim - 1e-5))];
+    // (the scaled position held inside the other dimension's world border: WorldBorder.clampToBounds)
+    const scale = (g.dimType(here).coordinate_scale ?? 1) / (g.dimType(to).coordinate_scale ?? 1), wb = g.borderOf(to), [ax, az] = wb.clamp(pl.x * scale, pl.z * scale);
+    const approx: [number, number, number] = [Math.floor(ax), Math.floor(pl.y), Math.floor(az)];
     // where the player stands in the portal it leaves, in its own frame (Entity.getRelativePortalPosition)
     const s = g.world.getState(ex, ey, ez), sh = g.sim.shapes.portals;
     let axis: Axis = 'x', offset: [number, number, number] = [0.5, 0, 0];
@@ -184,7 +185,7 @@ export class Portals {
     // PortalForcer.findClosestPortalPosition: the portals of the other side, as its save lists them
     const there = await g.store.getMeta<any>('dim:' + to);
     if (g.dim !== here || g.changingDim) { this.leaving = false; return; }
-    const found = closest(Array.isArray(there?.portals) ? there.portals : [], approx, to === NETHER ? 16 : 128);
+    const found = closest(Array.isArray(there?.portals) ? there.portals : [], approx, to === NETHER ? 16 : 128, (x, z) => wb.within(x, z));
     if (!found && g.survival.spectator) { this.leaving = false; return; }
     const at = found ?? approx;
     await g.changeDimension({ dim: to, x: at[0] + 0.5, y: at[1], z: at[2] + 0.5, yaw: pl.yaw, pitch: pl.pitch, vx: pl.vx, vy: pl.vy, vz: pl.vz, portal: { approx, found, axis, offset } }, 'nether_portal');
@@ -341,6 +342,8 @@ export class Portals {
     const logical = g.dimType().logical_height ?? w.buildTop - w.minY, maxY = Math.min(w.buildTop - 1, w.minY + logical - 1);
     let fullD = -1, full: number[] | null = null, partD = -1, part: number[] | null = null;
     for (const [cx, cz] of spiral(ox, oz, 16, EAST, SOUTH)) {
+      // (the column and the next one along the portal inside the world border)
+      if (!g.border.within(cx, cz) || !g.border.within(cx + DX[dir], cz + DZ[dir])) continue;
       const height = Math.min(maxY, this.motionHeight(cx, cz));
       for (let y = height; y >= w.minY; y--) {
         if (!this.replaceable(w.getState(cx, y, cz))) continue;
@@ -362,6 +365,7 @@ export class Portals {
       const lo = Math.max(w.minY + 1, 70), hi = maxY - 9;
       if (hi < lo) return null;
       full = [ox - DX[dir], Math.min(Math.max(oy, lo), hi), oz - DZ[dir]];
+      { const [fx, fz] = g.border.clamp(full[0], full[2]); full = [Math.floor(fx), full[1], Math.floor(fz)]; }
       const cw = CLOCKWISE[dir];
       for (let box = -1; box < 2; box++) for (let width = 0; width < 2; width++) for (let height = -1; height < 3; height++)
         sim.setBlock(full[0] + width * DX[dir] + box * DX[cw], full[1] + height, full[2] + width * DZ[dir] + box * DZ[cw], height < 0 ? obsidian : 0, 3);
@@ -375,11 +379,11 @@ export class Portals {
 }
 
 /** PortalForcer.findClosestPortalPosition over the saved portal blocks: nearest within the square, then the lowest */
-function closest(list: string[], at: [number, number, number], radius: number): [number, number, number] | null {
+function closest(list: string[], at: [number, number, number], radius: number, inside: (x: number, z: number) => boolean): [number, number, number] | null {
   let best: [number, number, number] | null = null, bd = Infinity;
   for (const k of list) {
     const [x, y, z] = k.split(',').map(Number);
-    if (Math.abs(x - at[0]) > radius || Math.abs(z - at[2]) > radius) continue;
+    if (Math.abs(x - at[0]) > radius || Math.abs(z - at[2]) > radius || !inside(x, z)) continue;
     const d = (x - at[0]) ** 2 + (y - at[1]) ** 2 + (z - at[2]) ** 2;
     if (d < bd || (d === bd && best && y < best[1])) { bd = d; best = [x, y, z]; }
   }

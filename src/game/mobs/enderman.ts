@@ -4,6 +4,7 @@ import { Mob, MobDef, MobWorld, Target } from './entity';
 import { Goal, MOVE, JUMP, FloatGoal, MeleeAttackGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, HurtByTargetGoal, NearestMobTargetGoal } from './goals';
 import { PT } from './path';
 import { clearLine, noCollision } from './physics';
+import { clampToBorder } from '../worldborder';
 
 export class Enderman extends Mob {
   /** the block it carries (a state id, 0 for none), kept by name in its data */
@@ -39,6 +40,8 @@ export class Enderman extends Mob {
   }
   /** LivingEntity.randomTeleport: down to the ground, where it fits and is dry, then the particles and sounds */
   teleportTo(x: number, y: number, z: number): boolean {
+    // (held inside the world border: WorldBorder.clampVec3ToBound)
+    [x, z] = clampToBorder(x, z);
     const w = this.world, info = w.info, bx = Math.floor(x), bz = Math.floor(z);
     if (!w.isLoaded(bx, bz)) return false;
     let by = Math.floor(y), found = false;

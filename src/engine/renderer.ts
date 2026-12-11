@@ -185,6 +185,11 @@ export interface Frame {
   handItems?: DynBatch | null; handSkin?: DynBatch | null; handEntity?: EntityBatch[] | null; handFov?: number;
   /** rain, snow and lightning (camera relative), how hard it rains and thunders, and how far the rain lets one see (AtmosphericFogEnvironment) */
   weather?: { rain: DynBatch; snow: DynBatch; bolt: DynBatch; level: number; thunder: number; fog: number } | null;
+  /**
+   * the world border (WorldBorderRenderState): its box part way through the tick, how strongly its wall shows, its colour
+   * (BorderStatus) and how far the sides are drawn from the camera (the render distance in blocks)
+   */
+  border?: { minX: number; maxX: number; minZ: number; maxZ: number; alpha: number; tint: number; rd: number } | null;
   /** debug lines (hit boxes, chunk borders): camera relative end points, two per line, one colour per batch */
   lines?: { rgba: number[]; pts: number[] }[] | null;
 }
@@ -269,11 +274,55 @@ export class Renderer implements MeshSink {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+      // (the forcefield is a MipmappedTexture: smoothed as it gets smaller)
+      if (name === '_env/forcefield') { gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); }
       gl.bindTexture(gl.TEXTURE_2D, this.atlas.tex);
       this.repeatTex.set(name, tex);
     };
     img.src = src;
     return null;
+  }
+  /**
+   * WorldBorderRenderer: the sides of the border nearer than the render distance, the nearest first, as walls from the depth's
+   * far distance below to as far above, around the camera's stretch of each side; the forcefield texture (two blocks to its
+   * width, scrolling on both axes every three seconds) in the border's colour at its strength, added to what is behind
+   * (BlendFunction.OVERLAY), pulled a little towards the camera, with no fog
+   */
+  private borderBatch = new DynBatch();
+  private drawBorder(s: NonNullable<Frame['border']>, f: Frame, far: number, fogCol: number[]) {
+    const tex = this.repeatTexture('_env/forcefield'); if (!tex) return;
+    const gl = this.gl, b = this.borderBatch, rd = s.rd, cx = f.x, cy = f.y, cz = f.z; b.reset();
+    const bMinX = s.minX + 0.01, bMaxX = s.maxX - 0.01, bMinZ = s.minZ + 0.01, bMaxZ = s.maxZ - 0.01;
+    const minZ = Math.max(Math.floor(cz - rd), bMinZ), maxZ = Math.min(Math.ceil(cz + rd), bMaxZ), u0z = (Math.floor(minZ) & 1) * 0.5, u1z = Math.fround((maxZ - minZ) / 2);
+    const minX = Math.max(Math.floor(cx - rd), bMinX), maxX = Math.min(Math.ceil(cx + rd), bMaxX), u0x = (Math.floor(minX) & 1) * 0.5, u1x = Math.fround((maxX - minX) / 2);
+    const H = far, v0 = -(cy * 0.5 - Math.floor(cy * 0.5)), v1 = v0 + H, off = (performance.now() % 3000) / 3000;
+    const r = (s.tint >> 16) & 255, gr = (s.tint >> 8) & 255, bl = s.tint & 255, a = Math.min(255, Math.max(0, Math.round(s.alpha * 255)));
+    const col = ((a << 24) | (bl << 16) | (gr << 8) | r) >>> 0, ox = minX - cx, oz = minZ - cz;
+    // the corners of a side (x z of the two ends, relative to minX minZ) and the u of its ends
+    const quad = (xa: number, za: number, xb: number, zb: number, ua: number, ub: number) => {
+      const p = [[xa, -H - cy, za, ua, v1], [xb, -H - cy, zb, ub, v1], [xb, H - cy, zb, ub, v0], [xa, H - cy, za, ua, v0]];
+      for (const i of [0, 1, 2, 0, 2, 3]) { const q = p[i]; b.vert(q[0] + ox, q[1], q[2] + oz, q[3] + off, q[4] + off, col, 0); }
+    };
+    const sides: [number, number][] = [[2, cz - s.minZ], [0, s.maxZ - cz], [1, cx - s.minX], [3, s.maxX - cx]];
+    sides.sort((p, q) => p[1] - q[1]);
+    for (const [side, dist] of sides) {
+      if (!(dist < rd)) continue;
+      if (side === 0) quad(0, bMaxZ - minZ, maxX - minX, bMaxZ - minZ, u0x, u1x + u0x);
+      else if (side === 1) quad(0, 0, 0, maxZ - minZ, u0z, u1z + u0z);
+      else if (side === 2) quad(maxX - minX, 0, 0, 0, u0x, u1x + u0x);
+      else quad(bMaxX - minX, maxZ - minZ, bMaxX - minX, 0, u0z, u1z + u0z);
+    }
+    if (!b.count) return;
+    gl.useProgram(this.terrain); gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ONE, gl.ZERO);
+    gl.depthMask(true); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-3, -3);
+    gl.uniform1f(this.tu.uCutout, 0.0001); gl.uniform3f(this.tu.uOffset, 0, 0, 0); gl.uniform4f(this.tu.uOverlay, 0, 0, 0, 0);
+    gl.uniform4f(this.tu.uFogColor, fogCol[0], fogCol[1], fogCol[2], 0);
+    const white = this.whiteTexture();
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, white); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex);
+    this.drawDyn(b);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.lightTex); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.atlas.tex);
+    gl.uniform4f(this.tu.uFogColor, fogCol[0], fogCol[1], fogCol[2], 1);
+    gl.disable(gl.POLYGON_OFFSET_FILL); gl.disable(gl.BLEND); gl.uniform1f(this.tu.uCutout, 0.5); gl.bindVertexArray(null);
   }
   /** one white texel, for geometry that has only colour (lightning) */
   private white: WebGLTexture | null = null;
@@ -763,6 +812,8 @@ export class Renderer implements MeshSink {
       }
       gl.bindTexture(gl.TEXTURE_2D, this.atlas.tex); gl.depthMask(true); gl.disable(gl.BLEND); gl.uniform1f(this.tu.uCutout, 0.5); gl.bindVertexArray(null);
     }
+    // ---- the world border's forcefield (WorldBorderRenderer), with the weather
+    if (f.border && f.border.alpha > 0) this.drawBorder(f.border, f, Math.max(rdBlocks * 4, 1024), fogCol);
     // ---- first person hand (GameRenderer.render3dHud): fresh depth buffer, fixed field of view, geometry already in view space
     const handEntity = !!f.handEntity && f.handEntity.some((b) => b.batch.count > 0);
     if ((f.handItems && f.handItems.count) || (f.handSkin && f.handSkin.count) || handEntity) {

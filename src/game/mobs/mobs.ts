@@ -405,7 +405,7 @@ export class Mobs {
           for (const m of this.list) if (m !== self && m.alive && !m.noPhysics && !(m instanceof Shulker) && hit(m.box())) m.move(dx, dy, dz);
         },
         trail: (fx, fy, fz, tx, ty, tz) => g.teleportTrail(fx, fy, fz, tx, ty, tz),
-        inBorder: () => true,
+        inBorder: (x: number, z: number) => g.border.within(x, z),
       },
       breeze: {
         charge: (owner, x, y, z, dx, dy, dz, power, uncertainty) => { g.projectiles.shootBreezeCharge(owner, x, y, z, dx, dy, dz, power, uncertainty); },
@@ -1149,8 +1149,9 @@ export class Mobs {
             do y--; while ((info.flags[w.getState(x, y, z)] & F.AIR) && y > w.minY);
           }
           let ok: boolean;
-          // SpawnPlacementTypes.IN_LAVA (striders), else ON_GROUND with its adjustSpawnPosition
-          if (md?.placement === 'lava') ok = (info.fluid[w.getState(x, y, z)] & 3) === 2;
+          // SpawnPlacementTypes.IN_LAVA (striders), else ON_GROUND with its adjustSpawnPosition (both inside the world border)
+          if (!g.border.within(x, z)) ok = false;
+          else if (md?.placement === 'lava') ok = (info.fluid[w.getState(x, y, z)] & 3) === 2;
           else {
             if (info.flags[w.getState(x, y - 1, z)] & F.PATH_LAND) y--;
             const below = w.getState(x, y - 1, z);
@@ -1324,7 +1325,8 @@ export class Mobs {
       chunks[i * 2] = chunks[j * 2]; chunks[i * 2 + 1] = chunks[j * 2 + 1]; chunks[j * 2] = tx; chunks[j * 2 + 1] = tz;
     }
     // the cap is checked again for every chunk (LocalMobCapCalculator), so one tick never overshoots it
-    for (let i = 0; i < chunks.length; i += 2) for (const cat of cats) if (counts[cat] < Mobs.CAPS[cat]) this.spawnCategoryForChunk(cat, chunks[i], chunks[i + 1]);
+    // (ServerLevel.canSpawnEntitiesInChunk: only chunks wholly inside the world border)
+    for (let i = 0; i < chunks.length; i += 2) if (g.border.withinChunk(chunks[i], chunks[i + 1])) for (const cat of cats) if (counts[cat] < Mobs.CAPS[cat]) this.spawnCategoryForChunk(cat, chunks[i], chunks[i + 1]);
   }
   private spawnCategoryForChunk(cat: string, cx: number, cz: number) {
     const g = this.game, w = g.world, info = g.info, p = g.player, ri = (n: number) => Math.floor(Math.random() * n);
@@ -1476,6 +1478,8 @@ export class Mobs {
   private placementOk(md: MobDef, x: number, y: number, z: number): boolean {
     const w = this.game.world, info = this.game.info, pl = md.placement ?? 'ground';
     if (pl === 'any') return true;
+    // (every kind but NO_RESTRICTIONS: inside the world border)
+    if (!this.game.border.within(x, z)) return false;
     // SpawnPlacementTypes.IN_LAVA
     if (pl === 'lava') return (info.fluid[w.getState(x, y, z)] & 3) === 2;
     if (pl === 'water') return (info.fluid[w.getState(x, y, z)] & 3) === 1 && !(info.flags[w.getState(x, y + 1, z)] & F.CONDUCTOR);

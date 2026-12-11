@@ -1,6 +1,7 @@
 // Brigadier as the game's client runs it over the command tree: the reader, the parse with its ranges and errors, the
 // suggestions at a cursor and the usage of what may follow. The argument types read what the port's commands read.
 import { NbtPath, PathError, SnbtSyntax, readCompound, readTag, plain, type Compound } from './cmd/tag';
+import { javaFloat, javaDouble } from './cmd/javanum';
 import { SLOT_RANGES } from './cmd/slots';
 
 export type Tr = (key: string, ...a: (string | number)[]) => string;
@@ -315,12 +316,12 @@ export class Dispatcher {
 }
 
 // ---------------- argument types
-const range = (r: StringReader, start: number, v: number, min: number | undefined, max: number | undefined, kind: 'integer' | 'float') => {
+const range = (r: StringReader, start: number, v: number, min: number | undefined, max: number | undefined, kind: 'integer' | 'long' | 'float' | 'double') => {
   if (min !== undefined && v < min) { r.cursor = start; throw r.err(`argument.${kind}.low`, fmtNum(min, kind), fmtNum(v, kind)); }
   if (max !== undefined && v > max) { r.cursor = start; throw r.err(`argument.${kind}.big`, fmtNum(max, kind), fmtNum(v, kind)); }
 };
-/** how Java prints the bound and the value (a float always with its point) */
-const fmtNum = (v: number, kind: 'integer' | 'float') => (kind === 'integer' ? String(v) : Number.isInteger(v) ? v.toFixed(1) : String(v));
+/** how Java prints the bound and the value (BrigadierExceptions: Float.toString and Double.toString, with their exponents) */
+const fmtNum = (v: number, kind: 'integer' | 'long' | 'float' | 'double') => (kind === 'float' ? javaFloat(v) : kind === 'double' ? javaDouble(v) : String(v));
 const num = (p: Record<string, unknown> | undefined, k: string) => (p && typeof p[k] === 'number' ? (p[k] as number) : undefined);
 
 type WC = import('./cmd/selector').WC; type Coords = import('./cmd/selector').Coords;
@@ -804,7 +805,7 @@ const registryIds = (src: Source, reg: string, r?: StringReader): string[] => { 
 const numberArg = (kind: 'integer' | 'float' | 'double' | 'long'): ArgType => ({
   parse(r, n) {
     const s = r.cursor, v = kind === 'integer' ? r.readInt() : kind === 'long' ? r.readLong() : kind === 'float' ? r.readFloat() : r.readDouble();
-    range(r, s, v, num(n.props, 'min'), num(n.props, 'max'), kind === 'integer' || kind === 'long' ? 'integer' : 'float'); return v;
+    range(r, s, v, num(n.props, 'min'), num(n.props, 'max'), kind); return v;
   },
 });
 const ANCHORS = ['eyes', 'feet'], HEIGHTMAPS = ['world_surface', 'motion_blocking', 'motion_blocking_no_leaves', 'ocean_floor'];

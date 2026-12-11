@@ -4,6 +4,7 @@
 import type { Blocks } from '../shared/blocks';
 import { type StateInfo, F } from '../shared/stateinfo';
 import { collectBoxes, collideWithShapes, type BlockReader } from './mobs/physics';
+import { borderBoxes } from './worldborder';
 import { f, sinT, cosT } from '../gen/num';
 import type { ItemStack } from './items';
 
@@ -416,7 +417,7 @@ export class Boats {
     if (dx * dx + dy * dy + dz * dz !== 0) {
       const region = sweep(bb, dx, dy, dz);
       const was = this.mover; this.mover = b;
-      try { collectBoxes(h.level, h.blocks, h.info, region, scratch); h.entityBoxes?.(b, region, scratch); } finally { this.mover = was; }
+      try { collectBoxes(h.level, h.blocks, h.info, region, scratch); h.entityBoxes?.(b, region, scratch); borderBoxes(bb, region, scratch); } finally { this.mover = was; }
       m = collideWithShapes(dx, dy, dz, bb, scratch);
     }
     const len = m[0] * m[0] + m[1] * m[1] + m[2] * m[2];

@@ -105,7 +105,8 @@ export class Mounts {
         if (fl > -Infinity && fl < 1 && !(h instanceof SteerableMob && (info.fluid[w.getState(bx, by, bz)] & 3) === 2)) {
           const y = by + fl, box = [tx - 0.3, y, tz - 0.3, tx + 0.3, y + height, tz + 0.3];
           collectBoxes(w, b, info, box, scratch);
-          if (!intersectsAny(box, scratch)) return [tx, y, tz, pose];
+          // (DismountHelper.canDismountTo: inside the world border too)
+          if (!intersectsAny(box, scratch) && g.border.withinBox(box)) return [tx, y, tz, pose];
         }
         by++;
       } while (by < limit);

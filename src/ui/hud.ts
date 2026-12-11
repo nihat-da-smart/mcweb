@@ -251,6 +251,14 @@ export class Hud {
   }
   /** Hud.vignetteBrightness: eases (a hundredth a tick) towards how dark it is where the camera is */
   private vignetteBrightness = 1; private vignetteMask: HTMLCanvasElement | null = null;
+  /**
+   * the vignette's strength at each texel of a small copy, and that copy coloured for the world border's warning: a layer of
+   * its own between the view and the interface that multiplies what is under it, a channel at a time (the interface's own
+   * canvas cannot: it is laid over the view, not drawn on it)
+   */
+  private vignetteT: Float32Array | null = null; warnLayer: HTMLCanvasElement | null = null;
+  /** a new frame: the warning layer shows only if this frame draws it */
+  frameStart() { if (this.warnLayer && this.warnLayer.style.display !== 'none') this.warnLayer.style.display = 'none'; }
   /** Hud.scopeScale: the spyglass's circle opens up as it comes to the eye */
   private scopeScale = 0.5; private lastFrame = 0;
   /** Hud.updateVignetteBrightness, once a tick */
@@ -285,7 +293,35 @@ export class Hud {
         x.putImageData(d, 0, 0); this.vignetteMask = cv;
       }
       const b = Math.min(Math.max(this.vignetteBrightness, 0), 1);
-      if (this.vignetteMask && b > 0) { c.save(); c.globalAlpha = b; c.imageSmoothingEnabled = true; c.drawImage(this.vignetteMask, 0, 0, w, h); c.restore(); }
+      // Hud.extractVignette: within the world border's warning distance (or the blocks a moving border covers in its warning
+      // time) the vignette turns red, the more the nearer
+      const wb = game.border, p = game.player;
+      let warn = 0;
+      if (p) {
+        const dist = Math.fround(wb.distance(p.x, p.z)), moving = Math.min(wb.getLerpSpeed() * wb.warningTime, Math.abs(wb.getLerpTarget() - wb.getSize())), at = Math.max(wb.warningBlocks, moving);
+        if (dist < at) warn = Math.fround(1 - Math.fround(dist / at));
+      }
+      if (warn > 0 && vim && vim.width) {
+        warn = Math.min(Math.max(warn, 0), 1);
+        const red = b * (1 - warn), gb = b + (1 - b) * warn, N = 64;
+        if (!this.vignetteT) {
+          const cv = document.createElement('canvas'); cv.width = N; cv.height = N;
+          const x = cv.getContext('2d')!; x.imageSmoothingEnabled = true; x.drawImage(vim, 0, 0, N, N);
+          const px = x.getImageData(0, 0, N, N).data, t = new Float32Array(N * N);
+          for (let i = 0; i < t.length; i++) t[i] = (px[i * 4] / 255) * (px[i * 4 + 3] / 255);
+          this.vignetteT = t;
+        }
+        // (RenderPipelines.VIGNETTE: what is under it times one less the texture times the colour, a channel at a time)
+        let cv = this.warnLayer;
+        if (!cv) {
+          cv = this.warnLayer = document.createElement('canvas'); cv.width = N; cv.height = N; cv.id = 'vignette';
+          cv.style.mixBlendMode = 'multiply'; cv.style.pointerEvents = 'none';
+          const ui = g.ctx.canvas as HTMLCanvasElement; ui.parentNode?.insertBefore(cv, ui);
+        }
+        const x = cv.getContext('2d')!, d = x.createImageData(N, N), t = this.vignetteT;
+        for (let i = 0; i < t.length; i++) { d.data[i * 4] = 255 * (1 - t[i] * red); d.data[i * 4 + 1] = d.data[i * 4 + 2] = 255 * (1 - t[i] * gb); d.data[i * 4 + 3] = 255; }
+        x.putImageData(d, 0, 0); cv.style.display = 'block';
+      } else if (this.vignetteMask && b > 0) { c.save(); c.globalAlpha = b; c.imageSmoothingEnabled = true; c.drawImage(this.vignetteMask, 0, 0, w, h); c.restore(); }
     }
     this.scopeScale += (1.125 - this.scopeScale) * Math.min(0.5 * dt, 1);
     if (game.options.cameraType === 0) {

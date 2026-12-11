@@ -5,6 +5,7 @@ import { sinT, cosT } from '../gen/num';
 
 import { limitPistonMovement } from '../game/pistonpush';
 import { meetsSweep } from '../game/mobs/physics';
+import { borderBoxes } from '../game/worldborder';
 export interface Level { getState(x: number, y: number, z: number): number; isLoaded(x: number, z: number): boolean; }
 export interface Input { forward: boolean; backward: boolean; left: boolean; right: boolean; jump: boolean; shift: boolean; sprint: boolean; }
 const f = Math.fround;
@@ -191,13 +192,14 @@ export class Player {
     const aabb = this.box();
     const sweep = (b: Box, dx: number, dy: number, dz: number): Box => [Math.min(b[0], b[0] + dx), Math.min(b[1], b[1] + dy), Math.min(b[2], b[2] + dz), Math.max(b[3], b[3] + dx), Math.max(b[4], b[4] + dy), Math.max(b[5], b[5] + dz)];
     let step: [number, number, number] = [mx, my, mz];
-    if (mx * mx + my * my + mz * mz !== 0) { this.collect(sweep(aabb, mx, my, mz)); step = Player.collideWithShapes(mx, my, mz, aabb, this.boxes); }
+    // (Entity.collectCollidersIgnoringWorldBorder: the world border's wall too, when it is near)
+    if (mx * mx + my * my + mz * mz !== 0) { const region = sweep(aabb, mx, my, mz); this.collect(region); borderBoxes(aabb, region, this.boxes); step = Player.collideWithShapes(mx, my, mz, aabb, this.boxes); }
     const xc = mx !== step[0], yc = my !== step[1], zc = mz !== step[2], groundAfter = yc && my < 0;
     if (STEP > 0 && (groundAfter || this.onGround) && (xc || zc)) {
       const g: Box = groundAfter ? [aabb[0], aabb[1] + step[1], aabb[2], aabb[3], aabb[4] + step[1], aabb[5]] : aabb;
       let sb = sweep(g, mx, STEP, mz);
       if (!groundAfter) sb = sweep(sb, 0, -f(1.0e-5), 0);
-      this.collect(sb);
+      this.collect(sb); borderBoxes(aabb, sb, this.boxes);
       const boxes = this.boxes.slice();
       // candidate step heights: distinct collider y coordinates above the box bottom
       const skip = f(step[1]), cands = new Set<number>();

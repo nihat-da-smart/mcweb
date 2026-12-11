@@ -6,6 +6,7 @@ import { StateInfo, F } from '../shared/stateinfo';
 import type { Rails } from '../sim/rails';
 import { AE, AW, AN, AS, EW, NS, POWERED_RAIL, ACTIVATOR_RAIL } from '../sim/rails';
 import { collectBoxes, collideWithShapes, type BlockReader } from './mobs/physics';
+import { borderBoxes } from './worldborder';
 import { f, sinT, cosT } from '../gen/num';
 import type { ItemStack } from './items';
 
@@ -363,7 +364,7 @@ export class Carts {
     if (dx * dx + dy * dy + dz * dz !== 0) {
       const region = sweep(bb, dx, dy, dz);
       collectBoxes(h.level, h.blocks, h.info, region, scratch);
-      this.entityBoxes(c, region, scratch);
+      this.entityBoxes(c, region, scratch); borderBoxes(bb, region, scratch);
       m = collideWithShapes(dx, dy, dz, bb, scratch);
     }
     const len = m[0] * m[0] + m[1] * m[1] + m[2] * m[2];

@@ -154,6 +154,21 @@ export class Projectiles {
     g.sim.actor = by0?.isPlayer ? by0 : null;
     try { g.sim.projectileHit(bx, by, bz, face, hitY, burning, fastTrident, (owner === null || owner === 'player' || g.rules.mobGriefing !== false) && g.rules.projectilesCanBreakBlocks); } finally { g.sim.actor = was; }
   }
+  /**
+   * CollisionGetter.clipIncludingBorder: the first block on the way; but a flight from inside the world border that would end
+   * outside it stops at the border, the point pulled back inside (BlockHitResult.isWorldBorderHit, facing the way it flew)
+   */
+  private clip(px: number, py: number, pz: number, ex: number, ey: number, ez: number): (LineHit & { border?: true }) | null {
+    const g = this.game, hit = clipLine(g.world, g.blocks, g.info, px, py, pz, ex, ey, ez);
+    const hx = hit ? hit.x : ex, hy = hit ? hit.y : ey, hz = hit ? hit.z : ez, at = g.border.clipLine(px, pz, hx, hz);
+    if (!at) return hit;
+    // Direction.getApproximateNearest of the move (north when it is nothing)
+    const d = [hx - px, hy - py, hz - pz], N = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]];
+    let face = 2, top = Math.fround(1.4e-45);
+    for (let i = 0; i < 6; i++) { const dot = Math.fround(N[i][0] * d[0] + N[i][1] * d[1] + N[i][2] * d[2]); if (dot > top) { top = dot; face = i; } }
+    const len = Math.hypot(ex - px, ey - py, ez - pz), bx = Math.floor(at[0]), by = Math.floor(hy), bz = Math.floor(at[1]);
+    return { t: len > 0 ? Math.min(1, Math.hypot(at[0] - px, hy - py, at[1] - pz) / len) : 0, x: at[0], y: hy, z: at[1], bx, by, bz, state: g.world.getState(bx, by, bz), face, border: true };
+  }
   private landEvent(p: { x: number; y: number; z: number; owner: Owner; dead: boolean }, block: { bx: number; by: number; bz: number; state: number } | null) {
     const src = { thing: 'projectile' as const, owner: this.target(p.owner), gone: () => p.dead };
     if (block) this.game.vibes.post('projectile_land', block.bx + 0.5, block.by + 0.5, block.bz + 0.5, src, block.state);
@@ -333,13 +348,18 @@ export class Projectiles {
     this.checkLeftOwner(a);
     // AbstractArrow.stepMoveAndHit: up to the first block in the way, or whatever living thing comes before it
     // (an arrow that pierces goes on through what it hit, towards the block, and may hit more on the way)
-    const hit = clipLine(w, b, info, px, py, pz, px + a.vx, py + a.vy, pz + a.vz), tx = hit ? hit.x : px + a.vx, ty = hit ? hit.y : py + a.vy, tz = hit ? hit.z : pz + a.vz;
+    const hit = this.clip(px, py, pz, px + a.vx, py + a.vy, pz + a.vz), tx = hit ? hit.x : px + a.vx, ty = hit ? hit.y : py + a.vy, tz = hit ? hit.z : pz + a.vz;
     for (let step = 0; step < 16 && !a.dead; step++) {
       const x0 = a.x, y0 = a.y, z0 = a.z, hits = this.findHitEntities(a, x0, y0, z0, tx, ty, tz);
       if (hits.length) { a.x = hits[0].x; a.y = hits[0].y; a.z = hits[0].z; } else { a.x = tx; a.y = ty; a.z = tz; }
       // Entity.applyEffectsFromBlocks: fire and lava on the way set it alight
       this.ignite(a, x0, y0, z0);
-      if (!hits.length) { if (hit) { this.onHitBlock(a, hit.bx, hit.by, hit.bz, hit.state, hit.x, hit.y, hit.z, hit.face); this.landEvent(a, hit); } break; }
+      if (!hits.length) {
+        // (Projectile.hitTargetOrDeflectSelf: an arrow bounces back off the world border, ProjectileDeflection.REVERSE at a fifth)
+        if (hit?.border) { const rot = 170 + Math.random() * 20; a.vx *= -0.1; a.vy *= -0.1; a.vz *= -0.1; a.yRot = f(a.yRot + rot); a.yRotO += rot; }
+        else if (hit) { this.onHitBlock(a, hit.bx, hit.by, hit.bz, hit.state, hit.x, hit.y, hit.z, hit.face); this.landEvent(a, hit); }
+        break;
+      }
       let deflected = false;
       for (const h of hits) { deflected = this.onHitEntity(a, h.t); this.landEvent(a, null); if (a.dead || deflected) break; }
       if (!(a.pierce && !deflected)) break;
@@ -1012,7 +1032,7 @@ export class Projectiles {
     b.vx = (b.vx + b.vx * n * b.accel) * k; b.vy = (b.vy + b.vy * n * b.accel) * k; b.vz = (b.vz + b.vz * n * b.accel) * k;
     // ProjectileUtil.getHitResultOnMoveVector: the blocks in the way, then whatever living thing is nearer
     const px = b.x, py = b.y, pz = b.z, margin = Math.max(0, Math.min(0.3, (b.tickCount - 2) / 20));
-    const hit = clipLine(w, g.blocks, info, px, py, pz, px + b.vx, py + b.vy, pz + b.vz);
+    const hit = this.clip(px, py, pz, px + b.vx, py + b.vy, pz + b.vz);
     let ex = hit ? hit.x : px + b.vx, ey = hit ? hit.y : py + b.vy, ez = hit ? hit.z : pz + b.vz;
     const area = [Math.min(px - half, px - half + b.vx) - 1, Math.min(py, py + b.vy) - 1, Math.min(pz - half, pz - half + b.vz) - 1, Math.max(px + half, px + half + b.vx) + 1, Math.max(py + h, py + h + b.vy) + 1, Math.max(pz + half, pz + half + b.vz) + 1];
     let best: Target | null = null, bestK = Infinity;
@@ -1159,7 +1179,7 @@ export class Projectiles {
     }
     // ProjectileUtil.getHitResultOnMoveVector: a block in the way, then whatever is nearer along the move
     const px = u.x, py = u.y, pz = u.z, margin = Math.max(0, Math.min(0.3, (u.tickCount - 2) / 20));
-    const hit = clipLine(w, g.blocks, info, px, py, pz, px + u.vx, py + u.vy, pz + u.vz);
+    const hit = this.clip(px, py, pz, px + u.vx, py + u.vy, pz + u.vz);
     const ex = hit ? hit.x : px + u.vx, ey = hit ? hit.y : py + u.vy, ez = hit ? hit.z : pz + u.vz;
     const area = [Math.min(px - half, px - half + u.vx) - 1, Math.min(py, py + u.vy) - 1, Math.min(pz - half, pz - half + u.vz) - 1, Math.max(px + half, px + half + u.vx) + 1, Math.max(py + h, py + h + u.vy) + 1, Math.max(pz + half, pz + half + u.vz) + 1];
     let best: Target | null = null, bestK = Infinity;
@@ -1257,7 +1277,7 @@ export class Projectiles {
     const mx = r.vx, my = r.vy, mz = r.vz;
     // ProjectileUtil.getHitResultOnMoveVector: the first block on the way, or a living thing before it
     const px = r.x, py = r.y, pz = r.z, margin = Math.max(0, Math.min(0.3, (r.tickCount - 2) / 20));
-    const hit = clipLine(g.world, g.blocks, g.info, px, py, pz, px + mx, py + my, pz + mz);
+    const hit = this.clip(px, py, pz, px + mx, py + my, pz + mz);
     const ex = hit ? hit.x : px + mx, ey = hit ? hit.y : py + my, ez = hit ? hit.z : pz + mz;
     const area = [Math.min(px, px + mx) - 1.125, Math.min(py, py + my) - 1, Math.min(pz, pz + mz) - 1.125, Math.max(px, px + mx) + 1.125, Math.max(py, py + my) + 1.25, Math.max(pz, pz + mz) + 1.125];
     let best: Target | null = null, bestK = Infinity;
@@ -1431,7 +1451,7 @@ export class Projectiles {
     this.shot(t);
     const g = this.game, w = g.world, px = t.x, py = t.y, pz = t.z, margin = Math.max(0, Math.min(0.3, (t.tickCount - 2) / 20));
     t.ox = px; t.oy = py; t.oz = pz;
-    const hit = clipLine(w, g.blocks, g.info, px, py, pz, px + t.vx, py + t.vy, pz + t.vz);
+    const hit = this.clip(px, py, pz, px + t.vx, py + t.vy, pz + t.vz);
     const ex = hit ? hit.x : px + t.vx, ey = hit ? hit.y : py + t.vy, ez = hit ? hit.z : pz + t.vz;
     let best: Target | null = null, bestK = Infinity;
     const test = (tg: Target, bb: number[]) => {
@@ -1471,7 +1491,7 @@ export class Projectiles {
     // ProjectileUtil.getHitResultOnMoveVector: blocks first, then the nearest living thing before that point (the thrower
     // only once the potion has got away from it), with a margin that grows over the first ticks
     const px = t.x, py = t.y, pz = t.z, margin = Math.max(0, Math.min(0.3, (t.tickCount - 2) / 20));
-    const hit = clipLine(w, g.blocks, g.info, px, py, pz, px + t.vx, py + t.vy, pz + t.vz);
+    const hit = this.clip(px, py, pz, px + t.vx, py + t.vy, pz + t.vz);
     let ex = hit ? hit.x : px + t.vx, ey = hit ? hit.y : py + t.vy, ez = hit ? hit.z : pz + t.vz;
     const area = [Math.min(px, px + t.vx) - 1.125, Math.min(py, py + t.vy) - 1, Math.min(pz, pz + t.vz) - 1.125, Math.max(px, px + t.vx) + 1.125, Math.max(py, py + t.vy) + 1.25, Math.max(pz, pz + t.vz) + 1.125];
     let best: Target | null = null, bestK = Infinity;

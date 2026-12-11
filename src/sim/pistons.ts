@@ -4,6 +4,7 @@
 // moving_piston block with an entity that carries the real state for two ticks and puts it down on the third.
 import type { Sim, Behaviour } from './sim';
 import { F } from '../shared/stateinfo';
+import { blockWithin } from '../game/worldborder';
 import { UPDATE_SHAPE_ORDER } from '../gen/feat/shape';
 
 const DOWN = 0, UP = 1;
@@ -127,7 +128,7 @@ export class Pistons {
   /** PistonBaseBlock.isPushable */
   isPushable(s: number, x: number, y: number, z: number, dir: number, allowDestroyable: boolean, connection: number): boolean {
     const sim = this.sim, info = sim.info, sb = sim.blocks.stateBlock;
-    if (y < sim.minY || y > sim.maxY) return false;
+    if (y < sim.minY || y > sim.maxY || !blockWithin(x, z)) return false;
     if (info.flags[s] & F.AIR) return true;
     if (dir === DOWN && y === sim.minY) return false;
     if (dir === UP && y === sim.maxY) return false;

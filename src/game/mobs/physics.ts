@@ -2,6 +2,7 @@
 // The same algorithm the player uses (src/engine/player.ts), for any box size and step height.
 import type { Blocks } from '../../shared/blocks';
 import { StateInfo, F } from '../../shared/stateinfo';
+import { borderBoxes } from '../worldborder';
 
 export type Box = number[];
 export interface BlockReader { getState(x: number, y: number, z: number): number; }
@@ -82,13 +83,14 @@ const scratch: number[] = [];
 /** Entity.collide: the allowed part of a movement, stepping up onto ledges no higher than `step` when on the ground */
 export function collide(level: BlockReader, blocks: Blocks, info: StateInfo, aabb: Box, mx: number, my: number, mz: number, onGround: boolean, step: number, lavaFeet = NaN): [number, number, number] {
   let res: [number, number, number] = [mx, my, mz];
-  if (mx * mx + my * my + mz * mz !== 0) { collectBoxes(level, blocks, info, sweep(aabb, mx, my, mz), scratch, lavaFeet); res = collideWithShapes(mx, my, mz, aabb, scratch); }
+  // (Entity.collectCollidersIgnoringWorldBorder: the world border's wall too, when it is near)
+  if (mx * mx + my * my + mz * mz !== 0) { const region = sweep(aabb, mx, my, mz); collectBoxes(level, blocks, info, region, scratch, lavaFeet); borderBoxes(aabb, region, scratch); res = collideWithShapes(mx, my, mz, aabb, scratch); }
   const xc = mx !== res[0], yc = my !== res[1], zc = mz !== res[2], groundAfter = yc && my < 0;
   if (step > 0 && (groundAfter || onGround) && (xc || zc)) {
     const g: Box = groundAfter ? [aabb[0], aabb[1] + res[1], aabb[2], aabb[3], aabb[4] + res[1], aabb[5]] : aabb;
     let sb = sweep(g, mx, step, mz);
     if (!groundAfter) sb = sweep(sb, 0, -f(1.0e-5), 0);
-    collectBoxes(level, blocks, info, sb, scratch, lavaFeet);
+    collectBoxes(level, blocks, info, sb, scratch, lavaFeet); borderBoxes(aabb, sb, scratch);
     const boxes = scratch.slice();
     // candidate step heights: the collider edges above the box bottom, lowest first
     const skip = f(res[1]), cands = new Set<number>();

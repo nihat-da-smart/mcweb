@@ -10,6 +10,7 @@ import { entityData, loadEntityData, uuidOfTag } from '../game/cmd/entitydata';
 import { compareNbt, toJson, fromJson, type Compound } from '../game/cmd/tag';
 import { Displays, type Display } from '../game/displays';
 import { Cushions, type Cushion } from '../game/cushions';
+import { WorldBorder, borderCtx, STATUS_COLOR } from '../game/worldborder';
 import { SpectatorGui } from '../ui/spectator';
 import { potionColor, potionEffects, POTIONS } from '../game/effects';
 import { Blocks } from '../shared/blocks';
@@ -195,6 +196,12 @@ export class Game {
   spectatorGui = new SpectatorGui(this);
   /** the world's scoreboard (objectives, scores, teams), and the world it was read for */
   scoreboard = new Scoreboard(); private scoreboardId: string | null = null;
+  /** the world borders of the dimensions (ServerLevel.getWorldBorder: each dimension's saved data), and the world they were read for */
+  borders = new Map<string, WorldBorder>(); private bordersId: string | null = null;
+  /** the world border of a dimension (made as the saved data would be, the first time it is asked for) */
+  borderOf(dim: string = this.dim): WorldBorder { let b = this.borders.get(dim); if (!b) { b = new WorldBorder(); this.borders.set(dim, b); } return b; }
+  /** the world border of the dimension the player is in */
+  get border(): WorldBorder { return this.borderOf(this.dim); }
   /** MinecraftServer.getCommandStorage: what /data keeps in storage, for the world */
   commandStorage = new CommandStorage();
   /** the entities as commands see them */
@@ -511,10 +518,16 @@ export class Game {
     if (this.advancements.saveId !== save.id) await this.advancements.load(store, save.id);
     // the scoreboard belongs to the world, whichever dimension the player is in
     if (this.scoreboardId !== save.id) { this.scoreboard.load(await store.getMeta<unknown>('scoreboard')); this.commandStorage.load(await store.getMeta<unknown>('storage')); this.scoreboardId = save.id; }
+    // the world borders, one for each dimension
+    if (this.bordersId !== save.id) {
+      this.borders.clear(); const saved = await store.getMeta<Record<string, unknown>>('borders');
+      if (saved && typeof saved === 'object') for (const [k, v] of Object.entries(saved)) if (v && typeof v === 'object') this.borders.set(k, new WorldBorder(v as never));
+      this.bordersId = save.id;
+    }
     // the dimension the player was in, or the one a portal is taking them to; its chunks are kept under their own keys
     const travel = this.travel; this.travel = null;
     const dim = travel?.dim ?? (typeof saved?.dim === 'string' && (saved.dim === OVERWORLD || this.worldgen.dims?.[saved.dim]) ? saved.dim : OVERWORLD);
-    this.dim = dim; store.prefix = DIM_PREFIX[dim] ?? '';
+    this.dim = dim; store.prefix = DIM_PREFIX[dim] ?? ''; borderCtx.wb = this.borderOf(dim);
     const dimSaved = await store.getMeta<any>('dim:' + dim);
     // one worker per processor core, less two: this thread needs one for itself to keep the frames even, and the
     // browser draws on another. (The workers no longer stand idle between jobs, so fewer of them do more than before.)
@@ -688,6 +701,7 @@ export class Game {
     void this.store.setMeta('advancements', this.advancements.save());
     void this.store.setMeta('scoreboard', this.scoreboard.save());
     void this.store.setMeta('storage', this.commandStorage.save());
+    if ([...this.borders.values()].some((b) => b.dirty)) { void this.store.setMeta('borders', Object.fromEntries([...this.borders].map(([k, b]) => [k, b.save()]))); for (const b of this.borders.values()) b.dirty = false; }
     void this.store.setMeta('player', { dim: this.dim, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, dayTime: this.dayTime, dayPartial: this.dayPartial || undefined, dayRate: this.dayRate !== 1 ? this.dayRate : undefined, endClock: this.endClock, flying: p.flying, survival: this.survival.save(), spawn: this.worldSpawn, trader: this.mobs.traderData, sleep: this.sleep.save(), seenCredits: this.seenCredits || undefined, rules: this.rules, tickSpeed: this.randomTickSpeed, fireRadius: this.fireSpreadRadius, portalDelay: this.netherPortalDelay, portalCreativeDelay: this.netherPortalCreativeDelay, weather: this.weather.save() });
     void this.world.flush(64);
   }
@@ -731,8 +745,21 @@ export class Game {
    * the spawn itself; in a world of adventure mode always the spawn. (Columns whose chunks are not loaded are passed over.)
    */
   playerSpawnPos(s: [number, number, number]): [number, number, number] {
+    // (MinecraftServer.updateEffectiveRespawnData, Level.getWorldBorderAdjustedRespawnData: a spawn outside the world border
+    // is at the border's centre instead, on top of what stands there)
+    if (this.world && !this.border.within(s[0], s[2])) {
+      const x = Math.floor(this.border.centerX), z = Math.floor(this.border.centerZ), w = this.world; let y = MIN_Y;
+      if (w.isLoaded(x, z)) for (let yy = MIN_Y + HEIGHT - 1; yy >= MIN_Y; yy--) { const st = w.getState(x, yy, z); if (this.motion[st] || this.info.fluid[st] & 3) { y = yy + 1; break; } }
+      else y = s[1];
+      s = [x, y, z];
+    }
     if ((this.save_?.defaultMode ?? this.save_?.mode) === 'adventure' || !this.world) return this.world ? this.fixupSpawnHeight(s[0], s[1], s[2]) : s;
-    const radius = Math.max(0, this.rules.respawnRadius), side = radius * 2 + 1, count = Math.min(1024, side * side);
+    // (no further out than the world border, and at least one block)
+    let radius = Math.max(0, this.rules.respawnRadius);
+    const toBorder = Math.floor(this.border.distance(s[0], s[2]));
+    if (toBorder < radius) radius = toBorder;
+    if (toBorder <= 1) radius = 1;
+    const side = radius * 2 + 1, count = Math.min(1024, side * side);
     const coprime = count <= 16 ? count - 1 : 17, offset = Math.floor(Math.random() * count);
     for (let i = 0; i < count; i++) {
       const v = (offset + coprime * i) % count, x = s[0] + (v % side) - radius, z = s[2] + Math.floor(v / side) - radius;
@@ -1723,6 +1750,9 @@ export class Game {
     if (this.spears.cannotAttack(held, 0)) return false;
     // MultiPlayerGameMode.piercingAttack: a spear stabs along its reach, whatever the crosshair is on (and digs nothing)
     if (held && this.itemData.get(held.id, 'piercing_weapon')) { this.spears.stab(held); this.swingAttack(); return true; }
+    // ServerGamePacketListenerImpl.handleAttack: an entity outside the world border takes no blow (the arm swings all the same)
+    const te = this.targetEntityAt();
+    if (te && !this.border.within(te[0], te[1])) { sv.resetAttackStrength(); this.swingAttack(); return false; }
     if (this.crystalHit) {
       // Player.attack on an end crystal: it goes up (a creative player breaks even an invulnerable one)
       this.endFight.hurt(this.crystalHit, 'player', false, sv.creative); sv.resetAttackStrength();
@@ -1794,8 +1824,9 @@ export class Game {
     }
     const h = this.targetBlock(); let end = false;
     if (h) {
-      // startDestroyBlock: at once with instabuild, else digging begins; an adventure player may not dig (Player.blockActionRestricted)
-      if (!sv.mayBuild) { /* only the arm swings */ } else if (sv.creative) { this.creativeDestroy(h); this.destroyDelay = 5; } else sv.startDestroy(h);
+      // startDestroyBlock: at once with instabuild, else digging begins; an adventure player may not dig (Player.blockActionRestricted),
+      // nor anyone a block outside the world border
+      if (!sv.mayBuild || !this.border.within(h.x, h.z)) { /* only the arm swings */ } else if (sv.creative) { this.creativeDestroy(h); this.destroyDelay = 5; } else sv.startDestroy(h);
       if (this.info.flags[this.world.getState(h.x, h.y, h.z)] & F.AIR) end = true;
     } else { if (!sv.creative) this.missTime = 10; sv.resetAttackStrength(); } // a miss; creative has no miss time
     this.swingAttack();
@@ -1808,6 +1839,8 @@ export class Game {
     if (this.itemData.get(this.hotbar[this.slot]?.id, 'piercing_weapon')) return;
     const sv = this.survival, h = down ? this.hit : null;
     if (!h || !sv.mayBuild) { sv.stopDestroy(); return; }
+    // (continueDestroyBlock: a block outside the world border is not started on)
+    if (!this.border.within(h.x, h.z) && !(sv.destroying && sv.destroyX === h.x && sv.destroyY === h.y && sv.destroyZ === h.z)) return;
     if (this.info.flags[this.world.getState(h.x, h.y, h.z)] & F.AIR) return;
     if (sv.creative) {
       // continueDestroyBlock (instabuild): one block every six ticks while the key is held
@@ -1825,7 +1858,7 @@ export class Game {
     if (this.boats.handsBusy()) return;
     if (sv.spectator) {
       // ServerPlayerGameMode.useItemOn: a spectator opens what has a menu (to look, not to touch), nothing else
-      const h = this.hit; if (h && !this.mobHit && this.hasMenu(h.state, h.x, h.y, h.z)) this.openMenu(h.x, h.y, h.z, h.state, true);
+      const h = this.hit; if (h && !this.mobHit && this.border.within(h.x, h.z) && this.hasMenu(h.state, h.x, h.y, h.z)) this.openMenu(h.x, h.y, h.z, h.state, true);
       return;
     }
     for (let hand = 0; hand < 2; hand++) {
@@ -2008,6 +2041,11 @@ export class Game {
     return 1;
   }
   /** one hand's turn of startUseItem; true when the use ends here (the blocks it uses know who used them, for their game events) */
+  /** the block column of the entity under the crosshair (ServerGamePacketListenerImpl: Entity.blockPosition), or null */
+  private targetEntityAt(): [number, number] | null {
+    const e = (this.mobHit ?? this.crystalHit ?? this.cartHit ?? this.boatHit ?? this.knotHit ?? this.ballHit ?? this.bulletHit ?? this.frameHit ?? this.paintingHit ?? this.interactionHit ?? this.cushionHit) as { x: number; z: number } | null;
+    return e ? [Math.floor(e.x), Math.floor(e.z)] : null;
+  }
   private useHand(hand: number): boolean {
     const was = this.sim.actor; this.sim.actor = this.mobs.player;
     try { return this.useHandWith(hand); } finally { this.sim.actor = was; }
@@ -2015,6 +2053,11 @@ export class Game {
   private useHandWith(hand: number): boolean {
     const sv = this.survival, inv = sv.inv, held = inv.held, h = this.hit, heldBefore = held ? sv.items.copy(held) : null;
     const swing = () => this.hand.swing(this.itemData.swingDuration(held?.id, 'interact_animation'), hand, this.itemData.swingType(held?.id, 'interact_animation'));
+    // Minecraft.startUseItem: an entity outside the world border is not used, nor anything else then; a block there fails
+    // (MultiPlayerGameMode.useItemOn), which ends the use too
+    const te = this.targetEntityAt();
+    if (te && !this.border.within(te[0], te[1])) return true;
+    if (!te && h && !this.border.within(h.x, h.z)) return true;
     if (this.mobHit) {
       // an entity under the crosshair is used first (shears, buckets, food); ServerGamePacketListenerImpl.performInteraction:
       // PLAYER_INTERACTED_WITH_ENTITY with the item as it was
@@ -2227,7 +2270,9 @@ export class Game {
       this.handleKeybinds();
       if (this.missTime > 0) this.missTime--;
     } else { this.hit = null; this.mobHit = null; this.cartHit = null; this.boatHit = null; this.knotHit = null; this.ballHit = null; this.bulletHit = null; this.frameHit = null; this.paintingHit = null; this.crystalHit = null; this.interactionHit = null; this.cushionHit = null; this.missTime = 10000; this.survival.stopDestroy(); }
-    // ServerLevel.tick: the weather, scheduled ticks, then the chunks (lightning, ice and snow, random block ticks), then block events (pistons)
+    // ServerLevel.tick: the world border, the weather, scheduled ticks, then the chunks (lightning, ice and snow, random block
+    // ticks), then block events (pistons). (Every dimension's border goes on, as each level ticks its own)
+    for (const b of this.borders.values()) b.tick();
     this.weather.tick();
     // ChestBlock.tick: the openers of an open chest are counted again
     this.chestOpeners.tick();
@@ -2324,7 +2369,7 @@ export class Game {
       if (this.renderer.hasPanorama) this.renderer.renderPanorama(this.spin);
       this.hud.showCrosshair(false);
       this.toasts.update();
-      this.ui.render(1, now); return;
+      this.hud.frameStart(); this.ui.render(1, now); return;
     }
     const p = this.player, w = this.world;
     this.controls.frame(now);
@@ -2404,7 +2449,7 @@ export class Game {
       // the crosshair target is picked again for every frame (GameRenderer.pick with the partial tick); those who may not
       // build see no outline, and F1 hides it with the rest of the interface
       let outline: number[][] | null = null;
-      if (!this.ui.screen && !o.hideGui && sv.mayBuild && !sv.dead) { const e = p.look(), fh = this.clip(ex, ey, ez, e[0], e[1], e[2], this.reach); if (fh && !this.mobHit && !this.cartHit) outline = fh.boxes; }
+      if (!this.ui.screen && !o.hideGui && sv.mayBuild && !sv.dead) { const e = p.look(), fh = this.clip(ex, ey, ez, e[0], e[1], e[2], this.reach); if (fh && !this.mobHit && !this.cartHit && this.border.within(fh.x, fh.z)) outline = fh.boxes; }
       // GameRenderer.renderLevel: standing in a portal (or with nausea) the view swirls, squeezed about a turning tilted axis
       let worldRoll = roll;
       {
@@ -2707,6 +2752,14 @@ export class Game {
       // rain and snow around the camera, lightning, and how far the rain lets one see
       const wx = this.weather; wx.build(frame.x, frame.y, frame.z, pt); wx.updateFog(frame.x, frame.y, frame.z, this.frameTicks, pt);
       frame.weather = { rain: wx.rainBatch, snow: wx.snowBatch, bolt: wx.boltBatch, level: wx.rain(pt), thunder: wx.thunder(pt), fog: wx.rainFog };
+      // WorldBorderRenderer.extract: within the render distance of a side (or outside), the wall shows, the stronger the nearer
+      {
+        const wb = this.border, rd = this.options.renderDistance * 16, cx = frame.x, cz = frame.z;
+        const x0 = wb.getMinX(pt), x1 = wb.getMaxX(pt), z0 = wb.getMinZ(pt), z1 = wb.getMaxZ(pt);
+        const near = !(cx < x1 - rd && cx > x0 + rd && cz < z1 - rd && cz > z0 + rd) && !(cx < x0 - rd) && !(cx > x1 + rd) && !(cz < z0 - rd) && !(cz > z1 + rd);
+        const alpha = near ? Math.min(Math.max(Math.pow(1 - wb.distance(cx, cz) / rd, 4), 0), 1) : 0;
+        frame.border = alpha > 0 ? { minX: x0, maxX: x1, minZ: z0, maxZ: z1, alpha, tint: STATUS_COLOR[wb.getStatus()], rd } : null;
+      }
       frame.lines = this.debugKeys.lines(frame.x, frame.y, frame.z, pt, this.options.cameraType !== 0 && !sv.spectator);
       if (fishingLine) (frame.lines ??= []).push(fishingLine);
     }
@@ -2724,7 +2777,7 @@ export class Game {
         && (!sv.spectator || !!this.mobHit || (!!this.hit && this.hasMenu(this.hit.state, this.hit.x, this.hit.y, this.hit.z))));
     }
     this.toasts.update();
-    this.ui.render(a, now);
+    this.hud.frameStart(); this.ui.render(a, now);
     if (this.wantShot) { this.wantShot = false; this.saveScreenshot(); }
   }
   /** Camera.getMaxZoom: how far behind the eyes the detached camera can go before a block is in the way */
@@ -2741,7 +2794,10 @@ export class Game {
     const gl = this.canvas, ui = this.ui.canvas, c = document.createElement('canvas'); c.width = gl.width; c.height = gl.height;
     const g = c.getContext('2d'); if (!g) return;
     try {
-      g.drawImage(gl, 0, 0); g.drawImage(ui, 0, 0, c.width, c.height);
+      g.drawImage(gl, 0, 0);
+      // (the world border's warning vignette, multiplied into the view as it is on screen)
+      const vig = this.hud.warnLayer; if (vig && vig.style.display !== 'none') { g.save(); g.globalCompositeOperation = 'multiply'; g.imageSmoothingEnabled = true; g.drawImage(vig, 0, 0, c.width, c.height); g.restore(); }
+      g.drawImage(ui, 0, 0, c.width, c.height);
       const d = new Date(), z = (n: number) => String(n).padStart(2, '0');
       let name = `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}_${z(d.getHours())}.${z(d.getMinutes())}.${z(d.getSeconds())}`;
       // a second picture within the same second gets a number

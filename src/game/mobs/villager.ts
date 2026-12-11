@@ -4,6 +4,7 @@
 // enough and a bed is free, panic when monsters come near, and the player's reputation among them (gossip).
 // The game drives them with its Brain; here the activities are goals and the core behaviours run every tick.
 import { Mob, MobDef, MobWorld, HurtSource } from './entity';
+import { blockWithin } from '../worldborder';
 import { Goal, MOVE, LOOK, JUMP, FloatGoal, LookAtPlayerGoal, RandomLookAroundGoal, landRandomPos, defaultPosAway, defaultRandomPosTowards } from './goals';
 import type { Offer, Trading } from '../trading';
 import type { Pois, Poi } from '../poi';
@@ -749,7 +750,7 @@ abstract class ActivityGoal extends Goal {
   /** GoToWantedItem: the nearest wanted item in sight within four blocks */
   private wanted(): boolean {
     const v = this.v, h = v.hooks; if (!h || !v.world.mobGriefing()) return false;
-    const b = v.box(), list = h.items([b[0] - 4, b[1] - 4, b[2] - 4, b[3] + 4, b[4] + 4, b[5] + 4]).filter((i) => v.wantsToPickUp(i.stack) && v.distSq(i.x, i.y, i.z) < 16 && v.canSee(i.x, i.y + 0.125, i.z));
+    const b = v.box(), list = h.items([b[0] - 4, b[1] - 4, b[2] - 4, b[3] + 4, b[4] + 4, b[5] + 4]).filter((i) => v.wantsToPickUp(i.stack) && v.distSq(i.x, i.y, i.z) < 16 && blockWithin(Math.floor(i.x), Math.floor(i.z)) && v.canSee(i.x, i.y + 0.125, i.z));
     if (!list.length) return false;
     list.sort((a, c) => v.distSq(a.x, a.y, a.z) - v.distSq(c.x, c.y, c.z));
     const it = list[0];

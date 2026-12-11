@@ -5,6 +5,7 @@
 // roars and hunts that one down, with a blow that does thirty points of harm and, when it cannot reach, a sonic boom
 // through any wall. Darkness spreads from it every six seconds. A warden that is left alone for a minute digs back down.
 import { Mob, type MobDef, type MobWorld, type HurtSource, type Target, type PlayerRef } from './entity';
+import { standsWithin } from '../worldborder';
 import { BrainMob, trackBlock, trackEntity } from './piglin';
 import { PT } from './path';
 import { BYPASSES_INVULNERABILITY, IS_PROJECTILE } from '../combat';
@@ -206,6 +207,8 @@ export class Warden extends BrainMob {
   /** canTargetEntity: something living here, not in creative or spectating, not an armour stand or another warden */
   canTargetEntity(e: Target | null | undefined): e is Target {
     if (!e || !e.alive) return false;
+    // (inside the world border)
+    if (!standsWithin(e)) return false;
     if (e.isPlayer) return !e.creative && !(e as PlayerRef).spectator;
     return !(e instanceof Warden) && typeOf(e) !== 'armor_stand' && !(e as Mob).removed;
   }

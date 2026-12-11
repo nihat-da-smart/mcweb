@@ -5,6 +5,7 @@
 // a goat horn. Wheat tempts them and makes them breed, a bucket milks them, and one in fifty is a screaming goat that is
 // louder and rams far more often.
 import { Mob, type MobDef, type MobWorld, type HurtSource, type Target } from './entity';
+import { standsWithin } from '../worldborder';
 import { BrainMob, trackEntity, trackBlock } from './piglin';
 import { PT, pathTypeAt } from './path';
 import { LongJumpToRandomPos, LongJumpMidJump } from './longjump';
@@ -122,7 +123,7 @@ export class Goat extends BrainMob {
     else if (d.ramCd !== undefined && d.jumpCd !== undefined) this.activity = 'idle';
   }
   /** GoatAi.RAM_TARGET_CONDITIONS: anything it may fight that it sees, but no goat */
-  private rammable(t: Target): boolean { return (t.isPlayer || (t as Mob).def.type !== 'goat') && this.attackable(t); }
+  private rammable(t: Target): boolean { return (t.isPlayer || (t as Mob).def.type !== 'goat') && this.attackable(t) && standsWithin(t); }
   // ---------------- PrepareRamNearestTarget (160 ticks at most)
   private prepareRam(now: number) {
     const M = this.mem, P = this.prep;

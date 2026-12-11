@@ -14,6 +14,7 @@ import { Rails } from './rails';
 import { Fire } from './fire';
 import { Speleothems } from './speleothem';
 import { Shelves } from './shelf';
+import { borderBoxes, blockWithin } from '../game/worldborder';
 
 export const MIN_Y = -64, TOP_Y = 320;
 export interface Store {
@@ -507,6 +508,7 @@ export class Sim {
       const a = info.shapes[sh];
       for (let i = 0; i < a.length; i += 6) boxes.push(x + a[i], y + a[i + 1], z + a[i + 2], x + a[i + 3], y + a[i + 4], z + a[i + 5]);
     }
+    borderBoxes(box, [Math.min(box[0], box[0] + mx), Math.min(box[1], box[1] + my), Math.min(box[2], box[2] + mz), Math.max(box[3], box[3] + mx), Math.max(box[4], box[4] + my), Math.max(box[5], box[5] + mz)], boxes);
     const bb = box.slice(), res: [number, number, number] = [0, 0, 0], mv = [mx, my, mz];
     for (const ax of Math.abs(mx) < Math.abs(mz) ? [1, 2, 0] : [1, 0, 2]) {
       let d = mv[ax]; if (Math.abs(d) < E) continue;
@@ -657,6 +659,8 @@ export class Sim {
       const tx = x + r.nextIntB(16) - r.nextIntB(16), ty = y + r.nextIntB(8) - r.nextIntB(8), tz = z + r.nextIntB(16) - r.nextIntB(16);
       if (ty < MIN_Y || ty >= TOP_Y) continue;
       if (!(this.info.flags[this.get(tx, ty, tz)] & F.AIR) || this.info.flags[this.get(tx, ty - 1, tz)] & F.AIR) continue;
+      // (inside the world border)
+      if (!blockWithin(tx, tz)) continue;
       this.event(2015, x, y, z, ((tx - x + 16) << 10) | ((ty - y + 8) << 5) | (tz - z + 16));
       this.setBlock(tx, ty, tz, s, 2); this.removeBlock(x, y, z);
       return;
