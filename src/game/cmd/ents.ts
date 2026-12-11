@@ -156,7 +156,7 @@ export class Entities {
     }, 10));
     for (const c of g.carts?.carts.list ?? []) if (!c.dead) out.push(this.view(c, {
       type: (o) => o.type, pos: (o) => [o.x, o.y, o.z], rot: (o) => [o.yRot, o.xRot], alive: (o) => !o.dead, half: () => [0.49, 0.7],
-      name: (o) => this.tr('entity.minecraft.' + o.type), id: (o) => o.id, kill: (o) => g.carts.carts.discard(o),
+      name: (o) => o.name ?? this.tr('entity.minecraft.' + o.type), id: (o) => o.id, kill: (o) => g.carts.carts.discard(o),
       tp: (o, x, y, z, yaw, pitch) => { o.x = o.xo = x; o.y = o.yo = y; o.z = o.zo = z; o.yRot = o.yRotO = yaw; o.xRot = o.xRotO = pitch; o.vx = o.vy = o.vz = 0; },
     }, 11));
     // (what hangs on a wall is gone without dropping anything: BlockAttachedEntity.kill)

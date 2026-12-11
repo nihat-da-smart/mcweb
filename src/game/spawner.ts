@@ -135,6 +135,14 @@ export class Spawners {
   private pose = new Pose();
   /** the spawner's mob kind for a tooltip or a debug screen */
   idOf(e: BlockEntity): string | null { return this.data(e).id; }
+  /** MinecartSpawner.tick: the cart's spawner works as one at the block the cart is in (its own client state kept with the cart) */
+  private carts = new WeakMap<object, BlockEntity>();
+  cartTick(c: { x: number; y: number; z: number; spawner?: SpawnerData }) {
+    if (!c.spawner) return;
+    let e = this.carts.get(c); if (!e) this.carts.set(c, (e = { type: 'spawner', x: 0, y: 0, z: 0 }));
+    e.x = Math.floor(c.x); e.y = Math.floor(c.y); e.z = Math.floor(c.z); e.spawner = c.spawner;
+    this.tick(e);
+  }
   /** a block's state is a spawner (SpawnerBlock) */
   isSpawner(state: number): boolean { return (this.game.info.flags[state] & F.AIR) === 0 && this.game.blocks.name(state) === 'spawner'; }
 }

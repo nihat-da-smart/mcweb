@@ -531,7 +531,8 @@ class SelectorParser {
       case 'name': {
         const start = r.cursor, inv = this.invert(), name = r.readString();
         if (!this.nameOpt.can(inv)) throw this.fail(start, 'argument.entity.options.inapplicable', 'name');
-        this.nameOpt.mark(inv); this.preds.push((e) => (e.name() === name) !== inv); return;
+        // (Entity.getName().getString(): the name without its formatting)
+        this.nameOpt.mark(inv); this.preds.push((e) => (e.name().replace(/\u00a7#[0-9a-fA-F]{6}|\u00a7./g, '') === name) !== inv); return;
       }
       case 'distance': {
         const start = r.cursor, v = readRange(r, false);

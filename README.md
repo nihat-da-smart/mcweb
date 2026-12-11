@@ -135,8 +135,9 @@ lava_source_conversion, spread_vines, max_entity_cramming (mobs and the player s
 damage), max_snow_accumulation_height, players_sleeping_percentage, respawn_radius (a player without a bed comes back on
 a free spot near the world spawn, a new player starts on one), ender_pearls_vanish_on_death, projectiles_can_break_blocks,
 allow_entering_nether_using_portals, forgive_dead_players, global_sound_events, pvp (your own arrows, fireworks and TNT)
-and max_block_modifications (`/fill`). The rules for command blocks, functions, the server's movement checks, the
-locator bar, universal anger, admin command logs and spectators generating chunks are kept but change nothing here.
+max_block_modifications (`/fill`), command_blocks_work, command_block_output and max_command_sequence_length. The
+rules for functions, the server's movement checks, the locator bar, universal anger, admin command logs and spectators
+generating chunks are kept but change nothing here.
 
 Create New World has the game's three tabs (Ctrl+Tab and Ctrl+1 to 3 switch them). Game: the name (the tooltip shows
 the save folder), Survival, Hardcore or Creative, the difficulty and commands. World: the world type, the seed,
@@ -589,7 +590,16 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   movement keys get a cart going, sneak to get out), push them, break them. Chest and hopper carts work
   with hoppers above and below the track, furnace carts run on coal, TNT carts go off on activator rails,
   when shot with a burning arrow or after a long fall (and spare the rails), a fast cart scoops up a mob.
-  Dispensers put carts on rails
+  Dispensers put carts on rails. A command block minecart runs its command (as itself) on a powered activator rail, at
+  most every four ticks, and a game master opens its screen; a spawner minecart (`/summon` with `SpawnData`) spawns
+  its mob around it as a spawner does
+- command blocks: impulse ones run once when powered, repeating ones every tick while powered or always active, chain
+  ones after the block that points into them, conditional ones only when the block behind them succeeded. The screen
+  (a creative player with cheats on) has the game's command suggestions, the last output with its time and the track
+  output button, and the mode, conditional and always active buttons. A comparator reads how many commands
+  succeeded, and what a command block says goes to your chat as `[@: ...]` while command_block_output is on. Only a
+  game master places, breaks or uses command blocks. `/setblock` and `/summon` take their data (`Command`, `auto`,
+  `TrackOutput`, `CustomName`)
 - boats and rafts of every wood, with and without a chest: placed on water or land facing the way you look,
   they float as in the game, to the last digit (25 boats dropped into water, sinking, sliding on ice, slime and
   soul sand, carried by currents and over waterfalls, over bubble columns and running into each other were
@@ -966,8 +976,7 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 
 ## Not there yet
 
-- command block and spawner minecarts, the experimental minecart
-  movement
+- the experimental minecart movement
 - the language and resource pack screens, the high contrast resource pack
 - multiplayer
 

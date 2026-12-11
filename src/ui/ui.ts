@@ -83,6 +83,8 @@ export class TextField implements Widget {
   centered = false;
   /** the chat input cannot lose its focus */
   canLoseFocus = true;
+  /** EditBox.setEditable: false for text that may be read and selected but not changed (grey: textColorUneditable) */
+  editable = true;
   private cursor = 0; private highlight = 0; private displayPos = 0; private focusT = 0; private a: UiAssets | null = null; private selecting = false;
   /** EditBox.addFormatter: the text from `offset` with its colours (a draft's grey, a command's arguments), or null */
   format: ((s: string, offset: number) => string | null) | null = null;
@@ -109,6 +111,7 @@ export class TextField implements Widget {
   /** StringUtil.filterText: no control characters, no section signs */
   private static filter(s: string): string { let o = ''; for (const ch of s) { const c = ch.codePointAt(0)!; if (c !== 167 && c >= 32 && c !== 127) o += ch; } return o; }
   insertText(input: string) {
+    if (!this.editable) return;
     const start = Math.min(this.cursor, this.highlight), end = Math.max(this.cursor, this.highlight);
     const room = this.maxLength - this.value.length - (start - end);
     if (room <= 0) return;
@@ -123,7 +126,7 @@ export class TextField implements Widget {
     return r;
   }
   private deleteTo(pos: number) {
-    if (!this.value) return;
+    if (!this.value || !this.editable) return;
     if (this.highlight !== this.cursor) { this.insertText(''); return; }
     const start = Math.min(pos, this.cursor), end = Math.max(pos, this.cursor);
     if (start !== end) { this.value = this.value.slice(0, start) + this.value.slice(end); this.setCursor(start); this.highlight = this.cursor; this.onChange(this.value); }
@@ -148,12 +151,13 @@ export class TextField implements Widget {
     if (this.bordered) g.sprite(this.focused ? 'widget/text_field_highlighted' : 'widget/text_field', this.x, this.y, this.w, this.h);
     const rel = this.cursor - this.displayPos, shown = this.fit(this.value.slice(this.displayPos), this.innerWidth), onScreen = rel >= 0 && rel <= shown.length;
     const showCursor = this.focused && Math.floor((now - this.focusT) / 300) % 2 === 0 && onScreen, ty = this.textY, fmt = (s: string, at: number) => (this.format ? this.format(s, at) ?? s : s);
+    const color = this.editable ? this.textColor : 0x707070;
     let drawX = this.textX; const relHi = Math.min(Math.max(this.highlight - this.displayPos, 0), shown.length);
-    if (shown) { const half = onScreen ? shown.slice(0, rel) : shown; g.formatted(fmt(half, this.displayPos), drawX, ty, this.textColor, this.shadow); drawX += this.width(half) + 1; }
+    if (shown) { const half = onScreen ? shown.slice(0, rel) : shown; g.formatted(fmt(half, this.displayPos), drawX, ty, color, this.shadow); drawX += this.width(half) + 1; }
     const insert = this.cursor < this.value.length || this.value.length >= this.maxLength;
     let cursorX = drawX;
     if (!onScreen) cursorX = rel > 0 ? this.textX + this.w : this.textX; else if (insert) { cursorX--; drawX--; }
-    if (shown && onScreen && rel < shown.length) g.formatted(fmt(shown.slice(rel), this.cursor), drawX, ty, this.textColor, this.shadow);
+    if (shown && onScreen && rel < shown.length) g.formatted(fmt(shown.slice(rel), this.cursor), drawX, ty, color, this.shadow);
     if (this.hint && !shown && !this.focused) g.formatted(this.hint, drawX, ty, 0x707070, this.shadow);
     if (!insert && this.suggestion !== null) g.text(this.suggestion, cursorX - 1, ty, 0x808080, this.shadow);
     if (relHi !== rel) {
@@ -161,7 +165,7 @@ export class TextField implements Widget {
       const hx = this.textX + this.width(shown.slice(0, relHi)), x0 = Math.min(cursorX, this.x + this.w), x1 = Math.min(hx - 1, this.x + this.w);
       g.fill(Math.min(x0, x1), ty - 1, Math.abs(x1 - x0), 11, 0x800000ff);
     }
-    if (showCursor) { if (insert) g.fill(cursorX, ty - 1, 1, 11, 0xff000000 | this.textColor); else g.text('_', cursorX, ty, this.textColor, this.shadow); }
+    if (showCursor) { if (insert) g.fill(cursorX, ty - 1, 1, 11, 0xff000000 | color); else g.text('_', cursorX, ty, color, this.shadow); }
   }
   mouseDown(mx: number, my: number, button: number, dbl = false, shift = false) {
     const f = button === LEFT && this.visible && inside(this, mx, my);

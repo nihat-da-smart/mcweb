@@ -74,6 +74,8 @@ export interface BlockEntity {
   alignBottom?: boolean;
   /** crafter (CrafterBlockEntity): the slots switched off (a bit each), and the ticks it still shows that it crafts */
   disabled?: number; craftTicks?: number;
+  /** command block (CommandBlockEntity) */
+  cb?: import('./commandblocks').CommandBlockData;
 }
 /**
  * CampfireBlock.makeParticles: a puff of the campfire's smoke (higher and longer lived over a signal fire) somewhere over the
@@ -102,7 +104,7 @@ interface Brew { input: string; potions: string[] | null; reagent: string; out: 
 const short = (id: string) => (id.startsWith('minecraft:') ? id.slice(10) : id);
 const key = (x: number, y: number, z: number) => x + ',' + y + ',' + z;
 /** block class to block entity type and slot count */
-const KINDS: [string, string, number][] = [['AbstractBannerBlock', 'banner', 0], ['BeehiveBlock', 'beehive', 0], ['ShulkerBoxBlock', 'shulker_box', 27], ['SignBlock', 'sign', 0], ['BeaconBlock', 'beacon', 0], ['EndGatewayBlock', 'gateway', 0], ['BrewingStandBlock', 'brewing', 5], ['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3], ['DispenserBlock', 'dispenser', 9], ['HopperBlock', 'hopper', 5], ['DaylightDetectorBlock', 'daylight', 0], ['JukeboxBlock', 'jukebox', 1], ['SpawnerBlock', 'spawner', 0], ['CampfireBlock', 'campfire', 4], ['ChiseledBookShelfBlock', 'chiseled_bookshelf', 6], ['CreakingHeartBlock', 'creaking_heart', 0], ['BrushableBlock', 'brushable', 0], ['DecoratedPotBlock', 'decorated_pot', 1], ['TrialSpawnerBlock', 'trial_spawner', 0], ['VaultBlock', 'vault', 0], ['SculkSensorBlock', 'sculk_sensor', 0], ['SculkShriekerBlock', 'sculk_shrieker', 0], ['SculkCatalystBlock', 'sculk_catalyst', 0], ['LecternBlock', 'lectern', 0], ['ShelfBlock', 'shelf', 3], ['CrafterBlock', 'crafter', 9], ['CopperGolemStatueBlock', 'copper_golem_statue', 0]];
+const KINDS: [string, string, number][] = [['AbstractBannerBlock', 'banner', 0], ['BeehiveBlock', 'beehive', 0], ['ShulkerBoxBlock', 'shulker_box', 27], ['SignBlock', 'sign', 0], ['BeaconBlock', 'beacon', 0], ['EndGatewayBlock', 'gateway', 0], ['BrewingStandBlock', 'brewing', 5], ['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3], ['DispenserBlock', 'dispenser', 9], ['HopperBlock', 'hopper', 5], ['DaylightDetectorBlock', 'daylight', 0], ['JukeboxBlock', 'jukebox', 1], ['SpawnerBlock', 'spawner', 0], ['CampfireBlock', 'campfire', 4], ['ChiseledBookShelfBlock', 'chiseled_bookshelf', 6], ['CreakingHeartBlock', 'creaking_heart', 0], ['BrushableBlock', 'brushable', 0], ['DecoratedPotBlock', 'decorated_pot', 1], ['TrialSpawnerBlock', 'trial_spawner', 0], ['VaultBlock', 'vault', 0], ['SculkSensorBlock', 'sculk_sensor', 0], ['SculkShriekerBlock', 'sculk_shrieker', 0], ['SculkCatalystBlock', 'sculk_catalyst', 0], ['LecternBlock', 'lectern', 0], ['ShelfBlock', 'shelf', 3], ['CrafterBlock', 'crafter', 9], ['CopperGolemStatueBlock', 'copper_golem_statue', 0], ['CommandBlock', 'command_block', 0]];
 
 export class BlockEntities {
   private map = new Map<string, BlockEntity>();
@@ -145,7 +147,7 @@ export class BlockEntities {
     this.game.world.markUnsaved(e.x, e.z);
   }
   /** the block entities a structure placed with a new chunk: containers keep their loot table for later */
-  fromStructure(list: { x: number; y: number; z: number; nbt: any }[]) {
+  fromStructure(list: { x: number; y: number; z: number; nbt: any; prev?: BlockEntity }[]) {
     for (const be of list) {
       const kind = this.kindOf(this.game.world.getState(be.x, be.y, be.z)); if (!kind) continue;
       const e: BlockEntity = { type: kind[0], x: be.x, y: be.y, z: be.z, items: new Array(kind[1]).fill(null) };
@@ -168,6 +170,8 @@ export class BlockEntities {
       if (kind[0] === 'beehive' && Array.isArray(nbt.bees)) e.bees = nbt.bees;
       // ShelfBlockEntity.loadAdditional: items standing on the shelf's bottom
       if (kind[0] === 'shelf' && nbt.align_items_to_bottom) e.alignBottom = true;
+      // CommandBlockEntity.loadAdditional: the command, its output and whether it is powered and always active
+      if (kind[0] === 'command_block') this.game.commandBlocks.load(e, nbt, be.prev?.cb);
       // what the template's container holds (the potions in an end ship's brewing stand)
       if (Array.isArray(nbt.Items) && e.items) for (const it of nbt.Items) {
         const slot = it?.Slot ?? -1; if (typeof it?.id !== 'string' || slot < 0 || slot >= e.items.length) continue;
@@ -178,6 +182,22 @@ export class BlockEntities {
       this.map.set(key(be.x, be.y, be.z), e); this.added(e); this.game.world.markUnsaved(be.x, be.z);
     }
   }
+  /** the entity of a block that went without its side effects (UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS): gone, nothing spilled */
+  discard(x: number, y: number, z: number) {
+    const k = key(x, y, z), e = this.map.get(k); if (!e) return;
+    this.map.delete(k);
+    if (e.type === 'sculk_sensor' || e.type === 'sculk_shrieker' || e.type === 'sculk_catalyst') this.game.sculk.removed(e);
+    if (e.song) this.game.recordEvent(e.x, e.y, e.z, null);
+    this.changedAt(x, z);
+  }
+  /** BlockInput.place: data given to the block's own entity (BlockEntity.loadWithComponents): it takes the data's place, nothing spills */
+  loadNbt(x: number, y: number, z: number, nbt: any) {
+    const k = key(x, y, z), old = this.map.get(k);
+    if (old) { if (old.type === 'sculk_sensor' || old.type === 'sculk_shrieker' || old.type === 'sculk_catalyst') this.game.sculk.removed(old); this.map.delete(k); }
+    this.fromStructure([{ x, y, z, nbt, prev: old }]);
+  }
+  /** a block entity kept through a change of block (a command block switched to another kind) */
+  put(e: BlockEntity) { this.map.set(key(e.x, e.y, e.z), e); this.added(e); }
   /** BlockEntity.setLevel: the listeners of the sculk blocks are there as soon as their block entity is */
   private added(e: BlockEntity) { if (e.type === 'sculk_sensor' || e.type === 'sculk_shrieker' || e.type === 'sculk_catalyst') this.game.sculk.attach(e); }
   /** BlockEntity.setChanged: the chunk has something to save, and comparators next to the block read it again */

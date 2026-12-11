@@ -9,7 +9,15 @@ import { commandTree, parseSource, playerSource } from '../game/cmd/engine';
 
 /** ARGUMENT_STYLES: aqua, yellow, green, light purple, gold, round again; the rest grey (LITERAL_STYLE), the unread red */
 const ARG_STYLES = ['§b', '§e', '§a', '§d', '§6'];
-const LINE_LIMIT = 10, FILL = 0xd0000000;
+/**
+ * How a CommandSuggestions is set up: commands only (no slash needed: a command block), the list only past the parse start,
+ * the line the list scrolls back to, how many lines it shows, below the input or above it, and the colour behind it
+ */
+export interface SuggestOptions { commandsOnly: boolean; onlyPastError: boolean; lineStart: number; lineLimit: number; anchorBottom: boolean; fill: number }
+/** ChatScreen's: ten lines above the input at the bottom */
+export const CHAT_SUGGEST: SuggestOptions = { commandsOnly: false, onlyPastError: false, lineStart: 1, lineLimit: 10, anchorBottom: true, fill: 0xd0000000 };
+/** AbstractCommandBlockEditScreen's: commands without a slash, seven lines under the input */
+export const COMMAND_BLOCK_SUGGEST: SuggestOptions = { commandsOnly: true, onlyPastError: true, lineStart: 0, lineLimit: 7, anchorBottom: false, fill: 0x80000000 };
 
 let tree: Dispatcher | null = null;
 /** the command tree the game runs commands from (without it there are no suggestions) */
@@ -29,7 +37,7 @@ export class CommandSuggestions {
   private isCommand = false; private isMessage = false;
   keep = false; allowSuggestions = false; allowHiding = true; messagesAllowed = true; commandsAllowed = true;
   private src: Source | null = null;
-  constructor(readonly game: Game, readonly screen: Screen, readonly input: TextField) {
+  constructor(readonly game: Game, readonly screen: Screen, readonly input: TextField, readonly opts: SuggestOptions = CHAT_SUGGEST) {
     if (!tree) void loadTree().then(() => { if (this.screen.ui?.screen === this.screen) this.updateCommandInfo(); });
   }
   private get source(): Source { return (this.src ??= makeSource(this.game)); }
@@ -43,11 +51,12 @@ export class CommandSuggestions {
     if (this.parsed && this.parsedText !== text) { this.parsed = null; this.isCommand = false; this.isMessage = false; }
     if (!this.keep) { this.input.suggestion = null; this.list = null; }
     this.usage = [];
-    const slash = text.startsWith('/');
-    if (slash && tree) {
-      if (!this.parsed) { this.parsed = tree.parse(text, 1, this.source); this.parsedText = text; this.isCommand = true; this.isMessage = this.hasMessageArgument(this.parsed); }
-      if (cursor >= 1 && (!this.list || !this.keep)) { this.pending = tree.completions(this.parsed, cursor, this.source); this.updateUsageInfo(this.parsed, this.pending); }
-    } else if (slash) {
+    const slash = text.startsWith('/'), isCmd = this.opts.commandsOnly || slash;
+    if (isCmd && tree) {
+      if (!this.parsed) { this.parsed = tree.parse(text, slash ? 1 : 0, this.source); this.parsedText = text; this.isCommand = true; this.isMessage = this.hasMessageArgument(this.parsed); }
+      const parseStart = this.opts.onlyPastError ? (slash ? 1 : 0) : 1;
+      if (cursor >= parseStart && (!this.list || !this.keep)) { this.pending = tree.completions(this.parsed, cursor, this.source); this.updateUsageInfo(this.parsed, this.pending); }
+    } else if (isCmd) {
       this.isCommand = true; this.pending = null;
       if (!this.commandsAllowed) this.usage.push('§c' + this.tr('chat_screen.commands_not_allowed'));
       this.recomputeWidth(); this.usageX = 0;
@@ -98,7 +107,7 @@ export class CommandSuggestions {
     const s = this.pending; if (!s || !s.list.length) return;
     let w = 0; for (const x of s.list) w = Math.max(w, this.game.uiAssets.textWidth(x.text));
     const x = Math.min(Math.max(this.input.screenX(s.start), 0), this.input.screenX(0) + this.input.innerWidth - w);
-    this.list = new SuggestionsList(this, x, this.screen.height - 12, w, this.sorted(s), immediate);
+    this.list = new SuggestionsList(this, x, this.opts.anchorBottom ? this.screen.height - 12 : 72, w, this.sorted(s), immediate);
   }
   /** keyPressed: the list's keys first; Tab with no list shows it */
   keyPressed(e: KeyboardEvent): boolean {
@@ -130,10 +139,10 @@ export class CommandSuggestions {
   }
   render(g: Gfx, mx: number, my: number) {
     if (this.list) { this.list.render(g, mx, my); return; }
-    // renderUsage: the lines up from just above the input
+    // renderUsage: the lines up from just above the input (or down from under it)
     this.usage.forEach((l, i) => {
-      const y = this.screen.height - 27 - 12 * i;
-      g.fill(this.usageX - 1, y, this.usageW + 2, 12, FILL); g.formatted(l, this.usageX, y + 2, 0xffffff);
+      const y = this.opts.anchorBottom ? this.screen.height - 27 - 12 * i : 72 + 12 * i;
+      g.fill(this.usageX - 1, y, this.usageW + 2, 12, this.opts.fill); g.formatted(l, this.usageX, y + 2, 0xffffff);
     });
   }
   narrate(text: string) { this.game.ui?.narrate?.(text, true); }
@@ -144,14 +153,14 @@ class SuggestionsList {
   private rect: { x: number; y: number; w: number; h: number }; private original: string; private offset = 0; private current = 0;
   private lastMouse: [number, number] = [0, 0]; tabCycles = false; private lastNarrated: number;
   constructor(private o: CommandSuggestions, x: number, y: number, width: number, private list: Suggestion[], immediate: boolean) {
-    const n = Math.min(list.length, LINE_LIMIT), input = o.input;
-    this.rect = { x: x - (input.bordered ? 0 : 1), y: y - 3 - n * 12, w: width + 1, h: n * 12 };
+    const n = Math.min(list.length, o.opts.lineLimit), input = o.input;
+    this.rect = { x: x - (input.bordered ? 0 : 1), y: o.opts.anchorBottom ? y - 3 - n * 12 : y - (input.bordered ? 1 : 0), w: width + 1, h: n * 12 };
     this.original = input.value; this.lastNarrated = immediate ? -1 : 0;
     this.select(0);
   }
   private contains(x: number, y: number) { const r = this.rect; return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h; }
   render(g: Gfx, mx: number, my: number) {
-    const r = this.rect, limit = Math.min(this.list.length, LINE_LIMIT), prev = this.offset > 0, next = this.list.length > this.offset + limit;
+    const r = this.rect, limit = Math.min(this.list.length, this.o.opts.lineLimit), prev = this.offset > 0, next = this.list.length > this.offset + limit, FILL = this.o.opts.fill;
     const moved = this.lastMouse[0] !== mx || this.lastMouse[1] !== my; if (moved) this.lastMouse = [mx, my];
     if (prev || next) {
       g.fill(r.x, r.y - 1, r.w, 1, FILL); g.fill(r.x, r.y + r.h, r.w, 1, FILL);
@@ -177,7 +186,7 @@ class SuggestionsList {
   mouseScrolled(scroll: number): boolean {
     const m = this.o.screen.ui;
     if (!this.contains(m.mx, m.my)) return false;
-    this.offset = Math.min(Math.max(Math.trunc(this.offset - scroll), 0), Math.max(this.list.length - LINE_LIMIT, 0));
+    this.offset = Math.min(Math.max(Math.trunc(this.offset - scroll), 0), Math.max(this.list.length - this.o.opts.lineLimit, 0));
     return true;
   }
   keyPressed(e: KeyboardEvent): boolean {
@@ -189,9 +198,9 @@ class SuggestionsList {
   }
   private cycle(dir: number) {
     this.select(this.current + dir);
-    const first = this.offset, last = this.offset + LINE_LIMIT - 1, max = Math.max(this.list.length - LINE_LIMIT, 0);
+    const L = this.o.opts.lineLimit, first = this.offset, last = this.offset + L - 1, max = Math.max(this.list.length - L, 0);
     if (this.current < first) this.offset = Math.min(Math.max(this.current, 0), max);
-    else if (this.current > last) this.offset = Math.min(Math.max(this.current + 1 - LINE_LIMIT, 0), max);
+    else if (this.current > last) this.offset = Math.min(Math.max(this.current + this.o.opts.lineStart - L, 0), max);
   }
   private select(i: number) {
     const n = this.list.length; this.current = ((i % n) + n) % n;

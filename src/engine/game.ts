@@ -1,4 +1,6 @@
 // Game bootstrap and main loop: assets, world lifecycle, player, input, interaction, rendering.
+import { CommandBlocks, GAME_MASTER_BLOCKS } from '../game/commandblocks';
+import { CommandBlockEditScreen } from '../ui/commandblock';
 import { Scoreboard } from '../game/scoreboard';
 import { Entities as CmdEntities } from '../game/cmd/ents';
 import { entityNbt, nbtMatches } from '../game/cmd/nbt';
@@ -1083,6 +1085,12 @@ export class Game {
     sim.shelfSignal = (x, y, z) => this.shelves.signal(x, y, z);
     sim.crafterCraft = (s, x, y, z) => this.crafters.craft(s, x, y, z);
     sim.crafterSignal = (x, y, z) => this.crafters.signal(x, y, z);
+    sim.commandBlock = {
+      neighbor: (x, y, z, powered) => this.commandBlocks.neighbor(x, y, z, powered), tick: (s, x, y, z) => this.commandBlocks.tick(s, x, y, z),
+      signal: (x, y, z) => this.commandBlocks.signal(x, y, z),
+      // CommandBlock.useWithoutItem: a game master opens its screen (Player.openCommandBlock), anyone else passes
+      use: (x, y, z) => { if (!this.commandBlocks.canUse() || !this.commandBlocks.data(x, y, z)) return 0; this.ui.open(new CommandBlockEditScreen(this, { x, y, z })); return 1; },
+    };
     sim.gameEvent = (event, x, y, z, src, state) => this.vibes.post(event, x, y, z, (src ?? null) as GSource | null, state ?? -1);
     sim.sculkFrequency = (x, y, z) => this.sculk.frequencyAt(x, y, z);
     sim.shriekOver = (x, y, z) => this.sculk.tryRespond(x, y, z);
@@ -1444,6 +1452,8 @@ export class Game {
   readonly shelves = new Shelves(this);
   /** crafters: crafting by redstone, their switched off slots */
   readonly crafters = new Crafters(this);
+  /** command blocks: their data, running them, their screen */
+  readonly commandBlocks = new CommandBlocks(this);
   /** who has which chest open (the player, copper golems): lids, sounds, a trapped chest's signal */
   readonly chestOpeners = new ChestOpeners(this);
   /** the player's name (what signs a book, and what commands call the player) */
@@ -1525,6 +1535,8 @@ export class Game {
     const item = this.assets.items?.[st.id]; if (!item) return false;
     const block = item.block;
     if (!block) return false;
+    // GameMasterBlockItem.getPlacementState: only a game master places a command block, structure block or jigsaw
+    if (GAME_MASTER_BLOCKS.has(block) && !this.commandBlocks.canUse()) return false;
     const info = this.info, w = this.world, b = this.blocks, d = DIRS[h.face], sneaking = this.input.shift;
     // BlockPlaceContext: into the clicked block when that may be replaced by this one (BlockState.canBeReplaced: a replaceable
     // block by anything but its own item, one more of a sea pickle, candle, egg, petal or leaf litter, the missing half of a
@@ -1596,6 +1608,8 @@ export class Game {
     this.survival.consumeHeld();
     // SignBlock.setPlacedBy: a new sign opens for writing
     this.signs.placed(state, px, py, pz);
+    // CommandBlock.setPlacedBy: output tracked as the feedback rule says, a chain block always active, then its power
+    if (this.commandBlocks.isCommandBlock(state)) this.commandBlocks.placed(px, py, pz);
     // WitherSkullBlock.setPlacedBy: the last skull of a wither's pattern builds it
     const placedName = this.blocks.name(state);
     if (placedName === 'wither_skeleton_skull' || placedName === 'wither_skeleton_wall_skull') this.mobs.witherSkullPlaced(px, py, pz);
@@ -1678,6 +1692,8 @@ export class Game {
   private creativeDestroy(h: Hit) {
     const tool = this.itemData.get(this.hotbar[this.slot]?.id, 'tool');
     if (tool && tool.can_destroy_blocks_in_creative === false) return;
+    // (a game master block only for one who may use it)
+    if (GAME_MASTER_BLOCKS.has(this.blocks.name(h.state)) && !this.commandBlocks.canUse()) return;
     this.breakBlock(h.x, h.y, h.z);
   }
   private startAttack(): boolean {
@@ -2569,6 +2585,8 @@ export class Game {
           if (c.type === 'chest_minecart') { off = 8; contents = (P) => this.special.posed(b.id('chest', { facing: 'north' }), P.m, light); }
           else if (c.type === 'furnace_minecart') contents = (P) => this.effects.blockPosed(b.id('furnace', { facing: 'north', lit: c.fuel! > 0 ? 'true' : 'false' }), P.m, light, this.special.batches.get('#atlas', CULL, 0));
           else if (c.type === 'hopper_minecart') { off = 1; contents = (P) => this.effects.blockPosed(b.id('hopper'), P.m, light, this.special.batches.get('#atlas', CULL, 0)); }
+          // (getDefaultDisplayBlockState: a command block facing north, a spawner's cage)
+          else if (c.type === 'command_block_minecart' || c.type === 'spawner_minecart') { const shown = b.id(c.type === 'spawner_minecart' ? 'spawner' : 'command_block'); contents = (P) => this.effects.blockPosed(shown, P.m, light, this.special.batches.get('#atlas', CULL, 0)); }
           else if (c.type === 'tnt_minecart') contents = (P) => {
             const fuse = c.fuse! > -1 ? c.fuse! - pt + 1 : -1;
             if (fuse > -1 && fuse < 10) { let k = Math.min(Math.max(1 - fuse / 10, 0), 1); k *= k; k *= k; const swell = k * 0.3; P.translate(-swell * 0.5, 0, -swell * 0.5); P.scale(1 + swell, 1 + swell, 1 + swell); }

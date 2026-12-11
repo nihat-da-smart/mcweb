@@ -5,6 +5,9 @@ import type { Vec3 } from '../source';
 import type { BlockArg } from '../../brigadier';
 import { F } from '../../../shared/stateinfo';
 import { boatKind } from '../../boats';
+import { CART_TYPES, type Cart, type CartType } from '../../carts';
+import { tagsOf } from '../ents';
+import { renderText } from '../text';
 
 const short = (id: string) => id.replace(/^minecraft:/, '');
 /** BlockStateArgument: the state with the properties given (the rest the block's defaults) */
@@ -41,8 +44,17 @@ export function placeBlock(c: Cmd, x: number, y: number, z: number, state: numbe
     if (g.info.flags[st] & F.AIR) st = state;
     for (const [k, v] of Object.entries(b.props)) if (bl.hasProp(st, k)) st = bl.with(st, k, v);
   }
-  let affected = sim.setBlock(x, y, z, st, strict ? 2 | 16 : 2);
-  if (b.nbt && g.survival.blockEntities) { g.survival.blockEntities.removed(x, y, z); g.survival.blockEntities.fromStructure([{ x, y, z, nbt: b.nbt }]); affected = true; }
+  // (2 | 256: no neighbours told and no block entity side effects, a container's contents gone with it; strict also skips
+  // the shape updates, the drops and onPlace)
+  const was = g.world.getState(x, y, z);
+  let affected = sim.setBlock(x, y, z, st, strict ? 2 | 816 : 2 | 256);
+  if (!sim.keepsBlockEntity(was, st)) g.survival.blockEntities?.discard(x, y, z);
+  // (the block's own entity takes the data; the block counts as changed when its saved data did)
+  if (b.nbt && g.survival.blockEntities) {
+    const bes = g.survival.blockEntities, before = JSON.stringify(bes.get(x, y, z) ?? null);
+    bes.loadNbt(x, y, z, b.nbt);
+    if (JSON.stringify(bes.get(x, y, z) ?? null) !== before) affected = true;
+  }
   return affected;
 }
 
@@ -104,13 +116,43 @@ function summon(c: Cmd, pos: Vec3, nbt: Record<string, unknown> | null): number 
   if (boatKind(type)) { g.boats.boats.add(type, x, y, z); return done(name()); }
   if (type === 'experience_orb') { g.survival.orbs.spawn(x, y, z, typeof nbt?.Value === 'number' ? nbt.Value : 0); return done(name()); }
   if (type === 'tnt') { g.projectiles.prime(x - 0.5, y, z - 0.5, 'player', typeof nbt?.fuse === 'number' ? nbt.fuse : 80); return done(name()); }
-  if (['minecart', 'chest_minecart', 'furnace_minecart', 'hopper_minecart', 'tnt_minecart'].includes(type)) { g.carts.carts.add(type as never, x, y, z); return done(name()); }
+  if ((CART_TYPES as string[]).includes(type)) {
+    const cart = g.carts.carts.add(type as CartType, x, y, z);
+    if (nbt) cartNbt(c, cart, nbt);
+    const v = g.cmdEntities.of(cart); if (v && nbt) entityTags(v.ref, nbt);
+    return done(v?.name() ?? name());
+  }
   if (!g.mobs.types().includes(type)) throw c.fail('commands.summon.failed');
   if (!g.mobs.canSpawnType(type)) throw c.fail('commands.summon.failed.peaceful');
   // SummonCommand.createEntity: facing south unless the data turns it; finalizeSpawn (its gear, its kind) only without data
   const m = g.mobs.spawn(type, x, y, z, false, 0, undefined, 'command', nbt ?? undefined, !nbt);
   if (!m) throw c.fail('commands.summon.failed');
+  if (nbt) entityTags(m, nbt);
   return done(c.g.cmdEntities.mob(m).name());
+}
+/** Entity.load: the tags of the data */
+function entityTags(ref: object, nbt: Record<string, unknown>) { if (Array.isArray(nbt.Tags)) for (const t of nbt.Tags) if (typeof t === 'string') tagsOf(ref).add(t); }
+/** Entity.load for a cart: its name, motion and rotation; BaseCommandBlock.load and BaseSpawner.load for the kinds that have them */
+function cartNbt(c: Cmd, cart: Cart, nbt: Record<string, any>) {
+  const ctx = { source: null, tr: (k: string, ...a: (string | number)[]) => c.tr(k, ...a) }, b = (v: unknown) => v === true || v === 1;
+  if (nbt.CustomName !== undefined) cart.name = renderText(nbt.CustomName, ctx);
+  if (Array.isArray(nbt.Motion) && nbt.Motion.length === 3) { cart.vx = +nbt.Motion[0] || 0; cart.vy = +nbt.Motion[1] || 0; cart.vz = +nbt.Motion[2] || 0; }
+  if (Array.isArray(nbt.Rotation) && nbt.Rotation.length === 2) { cart.yRot = cart.yRotO = +nbt.Rotation[0] || 0; cart.xRot = cart.xRotO = +nbt.Rotation[1] || 0; }
+  const d = cart.cb;
+  if (d) {
+    d.command = typeof nbt.Command === 'string' ? nbt.Command : ''; d.success = typeof nbt.SuccessCount === 'number' ? nbt.SuccessCount | 0 : 0;
+    d.track = nbt.TrackOutput === undefined ? true : b(nbt.TrackOutput);
+    d.output = d.track && nbt.LastOutput !== undefined ? renderText(nbt.LastOutput, ctx) : null;
+    d.updateLast = nbt.UpdateLastExecution === undefined ? true : b(nbt.UpdateLastExecution);
+    d.lastExec = d.updateLast && typeof nbt.LastExecution === 'number' ? nbt.LastExecution : -1;
+  }
+  const s = cart.spawner;
+  if (s) {
+    // BaseSpawner.load: the mob of its spawn data and its timings
+    const id = nbt.SpawnData?.entity?.id; if (typeof id === 'string') s.id = short(id);
+    const num = (k: string, f: keyof typeof s) => { if (typeof nbt[k] === 'number') (s as any)[f] = nbt[k] | 0; };
+    num('Delay', 'delay'); num('MinSpawnDelay', 'min'); num('MaxSpawnDelay', 'max'); num('SpawnCount', 'count'); num('MaxNearbyEntities', 'maxNear'); num('RequiredPlayerRange', 'range'); num('SpawnRange', 'spawnRange');
+  }
 }
 command('summon entity', (c) => summon(c, c.src.pos, null));
 command('summon entity pos', (c) => summon(c, posOf(c.get<Coords>('pos'), c.src), null));

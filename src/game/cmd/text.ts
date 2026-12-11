@@ -29,8 +29,35 @@ export interface TextContext {
   /** ResolutionContext.defaultScoreboardEntity: whose score * names (the source's entity unless overridden) */
   scoreEntity?: Ent | null;
 }
-/** ComponentUtils.updateForEntity and the text it comes to: every part with its whole style in front */
-export function renderText(v: unknown, ctx: TextContext, parent: Style = {}, depth = 0): string {
+/**
+ * the codes of formatted text down to what changes the style: a run of codes that leaves the style as it was goes, and one
+ * that only adds styles keeps just those (so plain text stays plain); the marks of hover text stay where they are
+ */
+export function compactCodes(s: string): string {
+  let out = '', color = '', flags = '', i = 0;
+  while (i < s.length) {
+    if (s[i] !== '\u00a7' || i + 1 >= s.length) { out += s[i++]; continue; }
+    const raw = s.charCodeAt(i + 1);
+    if (raw >= 0xe000 && raw <= 0xefff) { out += s.slice(i, i + 2); i += 2; continue; }
+    // a run of codes: the colour and styles it leaves
+    let c = color, f = flags;
+    while (i + 1 < s.length && s[i] === '\u00a7') {
+      const r2 = s.charCodeAt(i + 1); if (r2 >= 0xe000 && r2 <= 0xefff) break;
+      const k = s[i + 1].toLowerCase();
+      if (k === '#') { c = '#' + s.slice(i + 2, i + 8); f = ''; i += 8; continue; }
+      if (k === 'r') { c = ''; f = ''; } else if ('0123456789abcdef'.includes(k)) { c = k; f = ''; } else if ('klmno'.includes(k) && !f.includes(k)) f = [...f + k].sort().join('');
+      i += 2;
+    }
+    if (c === color && f === flags) continue;
+    if (c === color && [...flags].every((x) => f.includes(x))) out += [...f].filter((x) => !flags.includes(x)).map((x) => '\u00a7' + x).join('');
+    else out += (c ? '\u00a7' + c : '\u00a7r') + [...f].map((x) => '\u00a7' + x).join('');
+    color = c; flags = f;
+  }
+  return out;
+}
+/** ComponentUtils.updateForEntity and the text it comes to, each part in its style */
+export function renderText(v: unknown, ctx: TextContext): string { return compactCodes(render(v, ctx)); }
+function render(v: unknown, ctx: TextContext, parent: Style = {}, depth = 0): string {
   if (depth > 32) return '';
   if (v === null || v === undefined) return '';
   if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return codes(parent) + String(v);
@@ -38,13 +65,13 @@ export function renderText(v: unknown, ctx: TextContext, parent: Style = {}, dep
     // a list: the first part's style is what the rest take on
     if (!v.length) return '';
     const first = v[0], st = first && typeof first === 'object' && !Array.isArray(first) ? styleOf(first as Record<string, unknown>, parent) : parent;
-    return renderText(first, ctx, parent, depth + 1) + v.slice(1).map((x) => renderText(x, ctx, st, depth + 1)).join('');
+    return render(first, ctx, parent, depth + 1) + v.slice(1).map((x) => render(x, ctx, st, depth + 1)).join('');
   }
   const o = v as Record<string, unknown>, st = styleOf(o, parent);
   let body = '';
   if ('text' in o) body = codes(st) + String(o.text ?? '');
   else if (typeof o.translate === 'string') {
-    const args = (Array.isArray(o.with) ? o.with : []).map((a) => renderText(a, ctx, st, depth + 1) + codes(st));
+    const args = (Array.isArray(o.with) ? o.with : []).map((a) => render(a, ctx, st, depth + 1) + codes(st));
     let t = ctx.tr(o.translate, ...args);
     if (t === o.translate && typeof o.fallback === 'string') t = o.fallback.replace(/%(\d+\$)?s/g, () => args.shift() ?? '');
     body = codes(st) + t;
@@ -60,14 +87,14 @@ export function renderText(v: unknown, ctx: TextContext, parent: Style = {}, dep
   } else if (typeof o.selector === 'string') {
     // SelectorContents: the names of what it finds, apart by the separator (", " in grey by default)
     const src = ctx.source, sel = src ? parseSel(o.selector, src) : null, found = sel && src ? findEntities(sel, src) : [];
-    const sep = o.separator !== undefined ? renderText(o.separator, ctx, st, depth + 1) : '§7, ';
+    const sep = o.separator !== undefined ? render(o.separator, ctx, st, depth + 1) : '§7, ';
     body = found.map((e) => codes(st) + e.name()).join(sep);
   } else if (typeof o.keybind === 'string') body = codes(st) + keyDisplay(o.keybind, ctx.tr);
-  if (Array.isArray(o.extra)) body += o.extra.map((x) => renderText(x, ctx, st, depth + 1)).join('');
+  if (Array.isArray(o.extra)) body += o.extra.map((x) => render(x, ctx, st, depth + 1)).join('');
   // HoverEvent.ShowText: the text shows its own text when pointed at in the chat
   const hv = o.hover_event ?? o.hoverEvent;
   if (hv && typeof hv === 'object' && (hv as { action?: string }).action === 'show_text') {
-    const h = hv as { value?: unknown; contents?: unknown }, tip = renderText(h.value ?? h.contents, ctx, {}, depth + 1);
+    const h = hv as { value?: unknown; contents?: unknown }, tip = compactCodes(render(h.value ?? h.contents, ctx, {}, depth + 1));
     body = withHover('text:' + tip, tip, body);
   }
   return body;

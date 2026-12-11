@@ -362,7 +362,7 @@ export class Placement {
       const h = this.horizontal(c.yaw); s = b.with(s, 'shape', h === 'east' || h === 'west' ? 'east_west' : 'north_south');
     } else if (this.is(block, 'ObserverBlock')) {
       s = b.with(s, 'facing', DIRN[this.nearest(c.yaw, c.pitch)[0]]);
-    } else if (this.is(block, 'DirectionalBlock') || block === 'barrel' || block === 'dispenser' || block === 'dropper') {
+    } else if (this.is(block, 'DirectionalBlock') || this.is(block, 'CommandBlock') || block === 'barrel' || block === 'dispenser' || block === 'dropper') {
       s = this.setIf(s, 'facing', DIRN[OPP[this.nearest(c.yaw, c.pitch)[0]]]);
     } else if (this.is(block, 'LeavesBlock')) {
       // LeavesBlock.getStateForPlacement: kept for good, and as far from a log as its neighbours say (updateDistance)

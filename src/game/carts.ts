@@ -9,8 +9,8 @@ import { collectBoxes, collideWithShapes, type BlockReader } from './mobs/physic
 import { f, sinT, cosT } from '../gen/num';
 import type { ItemStack } from './items';
 
-export type CartType = 'minecart' | 'chest_minecart' | 'furnace_minecart' | 'tnt_minecart' | 'hopper_minecart';
-export const CART_TYPES: CartType[] = ['minecart', 'chest_minecart', 'furnace_minecart', 'tnt_minecart', 'hopper_minecart'];
+export type CartType = 'minecart' | 'chest_minecart' | 'furnace_minecart' | 'tnt_minecart' | 'hopper_minecart' | 'command_block_minecart' | 'spawner_minecart';
+export const CART_TYPES: CartType[] = ['minecart', 'chest_minecart', 'furnace_minecart', 'tnt_minecart', 'hopper_minecart', 'command_block_minecart', 'spawner_minecart'];
 /** a living thing a cart meets: it is in the way of a moving cart, gets pushed by one and can ride in one */
 export interface CartPeer {
   x: number; y: number; z: number; vx: number; vy: number; vz: number; yRot: number;
@@ -40,6 +40,12 @@ export interface Cart {
   fuse?: number;
   /** hopper cart: switched off by an activator rail; took an item this tick; ticks until the next item (as a hopper block entity) */
   enabled?: boolean; consumed?: boolean; cooldown?: number;
+  /** command block cart: its BaseCommandBlock, and the tick it last ran (MinecartCommandBlock.lastActivated) */
+  cb?: import('./commandblocks').CommandBlockData; lastActivated?: number;
+  /** spawner cart: its BaseSpawner */
+  spawner?: import('./spawner').SpawnerData;
+  /** Entity.customName */
+  name?: string;
 }
 /** what carts need from the world around them */
 export interface CartHost {
@@ -69,6 +75,10 @@ export interface CartHost {
   onMount?(c: Cart, rider: CartPeer, on: boolean): void;
   /** a block of TNT under the wheels and other things the cart lands on: Block.fallOn */
   rulesTnt?(): boolean;
+  /** MinecartCommandBlock.activateMinecart: a powered activator rail runs its command (once in four ticks) */
+  onCommandRail?(c: Cart): void;
+  /** MinecartSpawner.tick: its spawner's turn where the cart is */
+  onSpawnerTick?(c: Cart): void;
 }
 
 /** EntityDimensions.makeBoundingBox for sized(0.98F, 0.7F) */
@@ -127,6 +137,8 @@ export class Carts {
     else if (type === 'hopper_minecart') { c.items = new Array(5).fill(null); c.enabled = true; c.cooldown = 0; }
     else if (type === 'furnace_minecart') { c.fuel = 0; c.pushX = 0; c.pushY = 0; c.pushZ = 0; }
     else if (type === 'tnt_minecart') c.fuse = -1;
+    else if (type === 'command_block_minecart') { c.cb = { command: '', success: 0, track: true, output: null, lastExec: -1, updateLast: true, powered: false, auto: false, condMet: false }; c.lastActivated = 0; }
+    else if (type === 'spawner_minecart') c.spawner = { delay: 20, id: null, min: 200, max: 800, count: 4, maxNear: 6, range: 16, spawnRange: 4 };
     this.list.push(c);
     return c;
   }
@@ -166,6 +178,7 @@ export class Carts {
         if (!c.dead && c.hCollision) { const sq = c.vx * c.vx + c.vz * c.vz; if (sq >= f(0.01)) this.explode(c, sq); }
         break;
       case 'hopper_minecart': this.tryConsume(c); break;
+      case 'spawner_minecart': this.h.onSpawnerTick?.(c); break;
     }
   }
   /** OldMinecartBehavior.tick */
@@ -486,6 +499,7 @@ export class Carts {
       if (c.hurtTime === 0) { c.hurtDir = -c.hurtDir; c.hurtTime = 10; c.damage = 50; }
     } else if (c.type === 'tnt_minecart') { if (on && c.fuse! < 0) this.prime(c); }
     else if (c.type === 'hopper_minecart') c.enabled = !on;
+    else if (c.type === 'command_block_minecart') { if (on && c.age - (c.lastActivated ?? 0) >= 4) { this.h.onCommandRail?.(c); c.lastActivated = c.age; } }
   }
   /** MinecartTNT.primeFuse */
   prime(c: Cart) {

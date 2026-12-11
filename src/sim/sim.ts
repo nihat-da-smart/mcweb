@@ -139,6 +139,8 @@ export class Sim {
   lecternSignal: ((x: number, y: number, z: number) => number) | null = null;
   /** ShelfBlock.getAnalogOutputSignal: which of the shelf's three places hold something (a bit each) */
   shelfSignal: ((x: number, y: number, z: number) => number) | null = null;
+  /** CommandBlock: neighborChanged with the signal it gets, tick, getAnalogOutputSignal and useWithoutItem (1 when opened) */
+  commandBlock: { neighbor(x: number, y: number, z: number, powered: boolean): void; tick(s: number, x: number, y: number, z: number): void; signal(x: number, y: number, z: number): number; use(x: number, y: number, z: number): number } | null = null;
   /** CrafterBlock.dispenseFrom for the crafter at a position, and its comparator output */
   crafterCraft: ((s: number, x: number, y: number, z: number) => void) | null = null;
   crafterSignal: ((x: number, y: number, z: number) => number) | null = null;
@@ -361,6 +363,8 @@ export class Sim {
     c.schedule({ x, y, z, type, trigger: this.gameTime + delay, prio, sub: sub ?? this.subTick++ });
   }
   scheduleBlockTick(x: number, y: number, z: number, block: number, delay: number, prio = 0) { this.schedule(this.blockTicks, x, y, z, block, delay, prio); }
+  /** whether a block entity stays through a change from one state to another (the same block, or shouldChangedStateKeepBlockEntity) */
+  keepsBlockEntity(old: number, s: number): boolean { const sb = this.sb; return sb[old] === sb[s] || (this.keepBE[sb[s]] !== 0 && this.keepBE[sb[s]] === this.keepBE[sb[old]]); }
   /** LevelTicks.willTickThisTick: the tick was collected for this game tick and has not run yet */
   willTickThisTick(x: number, y: number, z: number, block: number): boolean {
     for (let i = this.runIdx; i < this.running.length; i++) { const t = this.running[i]; if (t.x === x && t.y === y && t.z === z && t.type === block) return true; }

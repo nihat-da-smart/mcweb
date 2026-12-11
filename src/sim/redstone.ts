@@ -443,6 +443,14 @@ export class Redstone {
         analog: (_s, x, y, z) => (sim.crafterSignal ? sim.crafterSignal(x, y, z) : 0),
         onRemove: outputGone,
       },
+      // CommandBlock: a change of power runs it (or starts it) a tick later, a comparator reads its success count, and a game
+      // master who uses it opens its screen
+      CommandBlock: {
+        use: (_s, x, y, z) => (sim.commandBlock ? sim.commandBlock.use(x, y, z) : 0),
+        neighbor: (_s, x, y, z) => sim.commandBlock?.neighbor(x, y, z, this.hasNeighborSignal(x, y, z)),
+        tick: (s, x, y, z) => sim.commandBlock?.tick(s, x, y, z),
+        analog: (_s, x, y, z) => (sim.commandBlock ? sim.commandBlock.signal(x, y, z) : 0),
+      },
       // LecternBlock: a page turned powers it for two ticks, strongly into the block below (the block below hears of every
       // change); a comparator reads how far into its book it is open
       LecternBlock: {

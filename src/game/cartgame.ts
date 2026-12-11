@@ -7,6 +7,8 @@ import { ChestScreen, HopperScreen } from '../ui/containers';
 import { collectBoxes, intersectsAny } from './mobs/physics';
 import type { Mob } from './mobs/entity';
 import type { GSource } from './vibrations';
+import { Source } from './cmd/source';
+import { CommandBlockEditScreen } from '../ui/commandblock';
 
 type Loop = { set(volume: number, pitch: number, x?: number, y?: number, z?: number): void; stop(): void };
 const scratch: number[] = [];
@@ -36,6 +38,8 @@ export class CartGame {
       onEject: (c, rider) => this.dismount(c, rider),
       onMount: (c, rider, on) => g.vibes.post(on ? 'entity_mount' : 'entity_dismount', c.x, c.y, c.z, rider.isPlayer ? g.mobs.player : (rider as unknown as Mob)),
       rulesTnt: () => g.rules.tntExplodes,
+      onCommandRail: (c) => this.runCommand(c),
+      onSpawnerTick: (c) => g.spawners.cartTick(c),
     });
     const R = g.sim.rails;
     R.cartCount = (x0, y0, z0, x1, y1, z1) => { let n = 0; for (const c of this.carts.inBox(x0, y0, z0, x1, y1, z1)) { void c; n++; } return n; };
@@ -102,6 +106,21 @@ export class CartGame {
     } else if (this.inside) { this.inside.stop(); this.inside = null; }
   }
 
+  // ---------------- command block carts
+  /** MinecartCommandBlock.MinecartCommandBase: the cart runs its command as itself, from where it is, facing its way */
+  private runCommand(c: Cart) {
+    const g = this.g, d = c.cb, v = g.cmdEntities.of(c); if (!d || !v) return;
+    g.commandBlocks.run(d, (out, cb) => new Source(g, out, [c.x, c.y, c.z], [c.yRot, c.xRot], g.dim, 2, v.name(), v.name(), v, false, cb));
+  }
+  /** ServerGamePacketListenerImpl.handleSetCommandMinecart: what its edit screen sends back */
+  applyCommand(c: Cart, command: string, track: boolean) {
+    const g = this.g, d = c.cb; if (!d) return;
+    if (!g.commandBlocks.canUse()) { g.chat(g.uiAssets.tr('advMode.notAllowed')); return; }
+    d.command = command; d.success = 0; d.track = track; if (!track) d.output = null;
+    g.world.markUnsaved(Math.floor(c.x), Math.floor(c.z));
+    if (command) g.chat(g.uiAssets.tr(g.rules.commandBlocksWork ? 'advMode.setCommand.success' : 'advMode.setCommand.disabled', command));
+  }
+
   // ---------------- what a cart leaves behind
   /** VehicleEntity.destroy and AbstractMinecartContainer.remove: the cart as an item (unless a creative player broke it) and whatever it carried */
   /** ContainerEntity.unpackChestVehicleLootTable: the loot table rolls the first time anything looks at the items */
@@ -115,7 +134,8 @@ export class CartGame {
     const sv = this.g.survival;
     this.unpack(c);
     // (the game rule entity_drops keeps the cart from dropping; what it carried spills anyway, as the removal drops it)
-    if (drop && this.g.rules.entityDrops) sv.entities.spawn(c.x, c.y, c.z, { id: c.type, count: 1 });
+    // (getDropItem: a command block or spawner cart leaves a plain minecart)
+    if (drop && this.g.rules.entityDrops) sv.entities.spawn(c.x, c.y, c.z, { id: c.type === 'command_block_minecart' || c.type === 'spawner_minecart' ? 'minecart' : c.type, count: 1 });
     if (c.items) for (const st of c.items) if (st) sv.entities.spawn(c.x, c.y + 0.3, c.z, st, (Math.random() - 0.5) * 0.2, 0.2, (Math.random() - 0.5) * 0.2);
     if (c.items) c.items.fill(null);
   }
@@ -216,6 +236,11 @@ export class CartGame {
         }
         return true;
       }
+      // MinecartCommandBlock.interact: a game master opens its screen
+      case 'command_block_minecart':
+        if (!g.commandBlocks.canUse()) return false;
+        g.ui.open(new CommandBlockEditScreen(g, { cart: c }));
+        return true;
       default: return false;
     }
   }
@@ -231,7 +256,7 @@ export class CartGame {
     return 1;
   }
   /** Entity.getPickResult */
-  pickItem(c: Cart): string { return c.type; }
+  pickItem(c: Cart): string { return c.type === 'spawner_minecart' ? 'minecart' : c.type; }
   /** a blast reaches the carts: they break (TNT carts go off), and what stays is thrown about */
   blast(hit: (x: number, y: number, z: number, eyeY: number, bb: number[]) => [number, number, number, number] | null, source: Cart | null) {
     for (const c of this.carts.list.slice()) {

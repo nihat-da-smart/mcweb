@@ -152,7 +152,7 @@ function failWithContext(src: Source, e: CSE, input: string) {
   src.sendFailure(e.message);
   if (e.input !== null && e.cursor >= 0) {
     const c = Math.min(e.input.length, e.cursor);
-    src.sendSystem('§7' + (c > 10 ? '...' : '') + e.input.slice(Math.max(0, c - 10), c) + (c < e.input.length ? '§c§n' + e.input.slice(c) : '') + '§r§c§o' + src.game.uiAssets.tr('command.context.here'));
+    src.sendFailure('§7' + (c > 10 ? '...' : '') + e.input.slice(Math.max(0, c - 10), c) + (c < e.input.length ? '§c§n' + e.input.slice(c) : '') + '§r§c§o' + src.game.uiAssets.tr('command.context.here'));
   }
   void input;
 }
