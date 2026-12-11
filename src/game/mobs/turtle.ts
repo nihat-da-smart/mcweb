@@ -126,6 +126,7 @@ class TurtleBreedGoal extends BreedGoal {
   canUse() { return super.canUse() && !this.t.hasEgg; }
   protected breed(m: Mob, p: Mob) {
     this.t.hasEgg = true;
+    m.world.stat?.('custom', 'animals_bred');
     m.age = 6000; p.age = 6000; m.inLove = 0; p.inLove = 0;
     m.world.giveXp(m.rnd.int(7) + 1, m.x, m.y, m.z, true);
   }

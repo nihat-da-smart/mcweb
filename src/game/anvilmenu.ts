@@ -63,6 +63,8 @@ export abstract class CombinerMenu extends Menu {
     else if (index >= inv1 && index < use1 && !this.moveTo(stack, inv0, inv1, false)) return null;
     slot.set(stack.count > 0 ? stack : null);
     if (stack.count === clicked.count) return null;
+    // (SmithingMenu.onTake counts what it is given as crafted: on a shift click that is what was left in the slot)
+    this.craftStat(slot, clicked.id, stack.count);
     slot.onTake(clicked);
     return clicked;
   }

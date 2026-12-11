@@ -91,9 +91,11 @@ export class Spears {
     // itemAttackInteraction: the weapon wears, its post attack effects
     if (hurt) mobs.afterPlayerHit(held, m);
     const weapon = g.itemData.get(held.id, 'weapon');
+    if (weapon) sv.stats.award('used', held.id);
     if (weapon && !sv.creative) sv.damageSlot(sv.inv.selected, weapon.item_damage_per_attack ?? 1);
     // damageStatsAndHearts
     const dealt = before - Math.max(m.health, 0);
+    sv.stats.custom('damage_dealt', Math.round(Math.fround(dealt * 10)));
     if (dealt > 2) for (let i = Math.trunc(dealt * 0.5); i > 0; i--) mobs.world.particle('damage_indicator', m.x + m.rnd.gaussian() * 0.1, m.y + m.height * 0.5, m.z + m.rnd.gaussian() * 0.1, m.rnd.gaussian() * 0.2, m.rnd.gaussian() * 0.2, m.rnd.gaussian() * 0.2);
     sv.exhaust(0.1);
     return true;

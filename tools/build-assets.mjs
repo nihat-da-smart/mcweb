@@ -84,10 +84,12 @@ for (const f of fs.readdirSync(path.join(mc, 'blockstates'))) {
 }
 const models = {}; const texNames = new Set();
 // ---- items: model references, tints and creative tab data (from the Java dump, when present)
-const items = {}; let tabs = [];
+const items = {}; let tabs = [], itemOrder = [];
 {
   const dumpPath = path.join(out, 'items_dump.json'), dump = fs.existsSync(dumpPath) ? readJson(dumpPath) : { tabs: [], items: {} };
   tabs = dump.tabs;
+  // the items in the order of their registry (Item.getId: the statistics screen sorts by it)
+  itemOrder = Object.keys(dump.items).filter((id) => id !== 'air');
   const grassPng = (() => { const p = path.join(mc, 'textures/colormap/grass.png'); return fs.existsSync(p) ? PNG.sync.read(fs.readFileSync(p)) : null; })();
   const tintColor = (t) => {
     const type = strip(t.type);
@@ -276,7 +278,7 @@ const equipment = {}, equipmentTrims = {};
     if (Object.keys(e).length) equipment[f.slice(0, -5)] = e;
   }
 }
-fs.writeFileSync(path.join(out, 'assets.json'), JSON.stringify({ atlas: { width: atlas.width, height: atlas.height, names: list, x: sx, y: sy, size: sizes, alpha, avg, mip, bias, anims }, models, blockstates, items, tabs, equipment, equipmentTrims }));
+fs.writeFileSync(path.join(out, 'assets.json'), JSON.stringify({ atlas: { width: atlas.width, height: atlas.height, names: list, x: sx, y: sy, size: sizes, alpha, avg, mip, bias, anims }, models, blockstates, items, order: itemOrder, tabs, equipment, equipmentTrims }));
 for (const n of ['grass', 'foliage', 'dry_foliage']) { const p = path.join(mc, 'textures/colormap', n + '.png'); if (fs.existsSync(p)) fs.copyFileSync(p, path.join(out, n + '_colormap.png')); }
 // celestial textures: sun + 8 moon phases in one strip
 {

@@ -76,6 +76,8 @@ export class EnchantmentMenu extends Menu {
     const list = this.list(it, id, this.costs[id]);
     if (!list.length) return false;
     this.table.paid(need);
+    // the enchant_item statistic
+    this.host.stat?.('custom', 'enchant_item', 1);
     let res = it;
     if (it.id === 'book') { res = { id: 'enchanted_book', count: it.count, stored: {} }; this.slotsList.items[0] = res; }
     for (const [e, l] of list) {

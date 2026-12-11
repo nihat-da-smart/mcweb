@@ -412,33 +412,41 @@ export class ItemUse {
     const set = (id: string, level?: number) => sim.setBlock(x, y, z, level === undefined ? b.id(id) : b.with(b.id(id), 'level', String(level)), 3);
     // (GameEvent.FLUID_PICKUP or FLUID_PLACE at the cauldron, from no one)
     const ev = (e: 'fluid_pickup' | 'fluid_place') => g.vibes.atBlock(e, x, y, z);
+    // the statistics of the interactions: fill_cauldron for what is poured in, use_cauldron for what is taken out or added
+    // a bottle at a time, and the item counts as used
+    const st = sv.stats, used = (stat: string) => { st.custom(stat); st.award('used', held.id); };
     // the buckets, the same for every kind of cauldron
-    if (held.id === 'water_bucket') { this.fillResult({ id: 'bucket', count: 1 }); set('water_cauldron', 3); g.sounds.play('item.bucket.empty', 1, 1, at); ev('fluid_place'); return 1; }
-    if (held.id === 'lava_bucket') { if (underWater()) return 2; this.fillResult({ id: 'bucket', count: 1 }); set('lava_cauldron'); g.sounds.play('item.bucket.empty_lava', 1, 1, at); ev('fluid_place'); return 1; }
-    if (held.id === 'powder_snow_bucket') { if (underWater()) return 2; this.fillResult({ id: 'bucket', count: 1 }); set('powder_snow_cauldron', 3); g.sounds.play('item.bucket.empty_powder_snow', 1, 1, at); ev('fluid_place'); return 1; }
+    if (held.id === 'water_bucket') { used('fill_cauldron'); this.fillResult({ id: 'bucket', count: 1 }); set('water_cauldron', 3); g.sounds.play('item.bucket.empty', 1, 1, at); ev('fluid_place'); return 1; }
+    if (held.id === 'lava_bucket') { if (underWater()) return 2; used('fill_cauldron'); this.fillResult({ id: 'bucket', count: 1 }); set('lava_cauldron'); g.sounds.play('item.bucket.empty_lava', 1, 1, at); ev('fluid_place'); return 1; }
+    if (held.id === 'powder_snow_bucket') { if (underWater()) return 2; used('fill_cauldron'); this.fillResult({ id: 'bucket', count: 1 }); set('powder_snow_cauldron', 3); g.sounds.play('item.bucket.empty_powder_snow', 1, 1, at); ev('fluid_place'); return 1; }
     const water = held.id === 'potion' && held.potion === 'water';
     /** LayeredCauldronBlock.lowerFillLevel (GameEvent.BLOCK_CHANGE) */
     const lower = () => { if (lvl - 1 <= 0) set('cauldron'); else set(name, lvl - 1); g.vibes.atBlock('block_change', x, y, z, null, g.world.getState(x, y, z)); };
     if (name === 'cauldron') {
-      if (water) { this.fillResult({ id: 'glass_bottle', count: 1 }); set('water_cauldron', 1); g.sounds.play('item.bottle.empty', 1, 1, at); ev('fluid_place'); return 1; }
+      if (water) { used('use_cauldron'); this.fillResult({ id: 'glass_bottle', count: 1 }); set('water_cauldron', 1); g.sounds.play('item.bottle.empty', 1, 1, at); ev('fluid_place'); return 1; }
       return 0;
     }
     if (name === 'water_cauldron') {
-      if (held.id === 'bucket') { if (lvl !== 3) return 0; this.fillResult({ id: 'water_bucket', count: 1 }); set('cauldron'); g.sounds.play('item.bucket.fill', 1, 1, at); ev('fluid_pickup'); return 1; }
-      if (held.id === 'glass_bottle') { this.fillResult({ id: 'potion', count: 1, potion: 'water' }); lower(); g.sounds.play('item.bottle.fill', 1, 1, at); ev('fluid_pickup'); return 1; }
-      if (water) { if (lvl === 3) return 0; this.fillResult({ id: 'glass_bottle', count: 1 }); set(name, lvl + 1); g.sounds.play('item.bottle.empty', 1, 1, at); ev('fluid_place'); return 1; }
+      if (held.id === 'bucket') { if (lvl !== 3) return 0; used('use_cauldron'); this.fillResult({ id: 'water_bucket', count: 1 }); set('cauldron'); g.sounds.play('item.bucket.fill', 1, 1, at); ev('fluid_pickup'); return 1; }
+      if (held.id === 'glass_bottle') { used('use_cauldron'); this.fillResult({ id: 'potion', count: 1, potion: 'water' }); lower(); g.sounds.play('item.bottle.fill', 1, 1, at); ev('fluid_pickup'); return 1; }
+      if (water) { if (lvl === 3) return 0; used('use_cauldron'); this.fillResult({ id: 'glass_bottle', count: 1 }); set(name, lvl + 1); g.sounds.play('item.bottle.empty', 1, 1, at); ev('fluid_place'); return 1; }
       // dyedItemIteration: the colour washes out of leather, a level of water with it
-      if (sv.items.inTag(held.id, 'cauldron_can_remove_dye')) { if (held.color === undefined) return 0; delete held.color; lower(); return 1; }
+      if (sv.items.inTag(held.id, 'cauldron_can_remove_dye')) { if (held.color === undefined) return 0; delete held.color; st.custom('clean_armor'); lower(); return 1; }
       // bannerInteraction: the last pattern of a banner washes off (into a banner of its own)
       if (sv.items.inTag(held.id, 'banners')) {
         if (!held.patterns?.length) return 0;
         const cleaned = sv.items.copy(held, 1); cleaned.patterns = held.patterns.slice(0, -1); if (!cleaned.patterns.length) delete cleaned.patterns;
-        this.fillResult(cleaned, false); lower(); return 1;
+        this.fillResult(cleaned, false); st.custom('clean_banner'); lower(); return 1;
+      }
+      // shulkerBoxInteraction: a dyed shulker box comes out a plain one, with what it holds
+      if (held.id.endsWith('_shulker_box') && g.info.isA(g.assets.items?.[held.id]?.block ?? '', 'ShulkerBoxBlock')) {
+        const cleaned: ItemStack = { ...sv.items.copy(held, 1), id: 'shulker_box' };
+        this.fillResult(cleaned, false); st.custom('clean_shulker_box'); lower(); return 1;
       }
       return 0;
     }
-    if (name === 'lava_cauldron' && held.id === 'bucket') { this.fillResult({ id: 'lava_bucket', count: 1 }); set('cauldron'); g.sounds.play('item.bucket.fill_lava', 1, 1, at); ev('fluid_pickup'); return 1; }
-    if (name === 'powder_snow_cauldron' && held.id === 'bucket') { if (lvl !== 3) return 0; this.fillResult({ id: 'powder_snow_bucket', count: 1 }); set('cauldron'); g.sounds.play('item.bucket.fill_powder_snow', 1, 1, at); ev('fluid_pickup'); return 1; }
+    if (name === 'lava_cauldron' && held.id === 'bucket') { used('use_cauldron'); this.fillResult({ id: 'lava_bucket', count: 1 }); set('cauldron'); g.sounds.play('item.bucket.fill_lava', 1, 1, at); ev('fluid_pickup'); return 1; }
+    if (name === 'powder_snow_cauldron' && held.id === 'bucket') { if (lvl !== 3) return 0; used('use_cauldron'); this.fillResult({ id: 'powder_snow_bucket', count: 1 }); set('cauldron'); g.sounds.play('item.bucket.fill_powder_snow', 1, 1, at); ev('fluid_pickup'); return 1; }
     return 0;
   }
   /** MobBucketItem.spawn: the fish of a bucket keeps its health and look, never despawns, and says hello */

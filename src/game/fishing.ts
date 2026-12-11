@@ -303,6 +303,7 @@ export class Fishing {
         sv.entities.spawn(h.x, h.y, h.z, st, xa * 0.1, ya * 0.1 + Math.sqrt(Math.sqrt(xa * xa + ya * ya + za * za)) * 0.08, za * 0.1, 0);
         // (one orb of all of it, not split into the usual sizes)
         sv.orbs.spawn(p.x, p.y + 0.5, p.z + 0.5, 1 + Math.floor(Math.random() * 6));
+        if (sv.items.inTag(st.id, 'fishes')) sv.stats.custom('fish_caught');
       }
       dmg = 1;
     }

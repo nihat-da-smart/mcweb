@@ -171,8 +171,8 @@ export class CreativeScreen extends ContainerScreen {
       // a click outside the window throws what the cursor holds: all of it, or one item with the right button
       const c = menu.carried;
       if (c && this.clickedOutside) {
-        if (button === 0) { sv.throwItem(c); menu.carried = null; }
-        if (button === 1) { const one = it.copy(c, 1); if (--c.count <= 0) menu.carried = null; sv.throwItem(one); }
+        if (button === 0) { sv.throwItem(c, false, true); menu.carried = null; }
+        if (button === 1) { const one = it.copy(c, 1); if (--c.count <= 0) menu.carried = null; sv.throwItem(one, false, true); }
       }
       return;
     }
@@ -184,14 +184,14 @@ export class CreativeScreen extends ContainerScreen {
       if (slot && slot === this.destroySlot) menu.carried = null;
       else if (type === 'throw' && slot && slot.get()) {
         const s = slot.get()!, n = Math.min(button === 0 ? 1 : it.maxStack(s.id), s.count), drop = it.copy(s, n);
-        s.count -= n; slot.set(s.count > 0 ? s : null); sv.throwItem(drop);
-      } else if (type === 'throw' && slotId === -999 && menu.carried) { sv.throwItem(menu.carried); menu.carried = null; }
+        s.count -= n; slot.set(s.count > 0 ? s : null); sv.throwItem(drop, false, true);
+      } else if (type === 'throw' && slotId === -999 && menu.carried) { sv.throwItem(menu.carried, false, true); menu.carried = null; }
       else this.inventoryMenu.click(slot ? (slot as SlotWrapper).target.index : slotId, button, type);
     } else if (type !== 'quick_craft' && this.isCreativeSlot(slot)) {
       const carried = menu.carried, clicked = slot.get();
       if (type === 'swap') { if (clicked) inv.items[button] = it.copy(clicked, it.maxStack(clicked.id)); return; }
       if (type === 'clone') { if (!menu.carried && clicked) menu.carried = it.copy(clicked, it.maxStack(clicked.id)); return; }
-      if (type === 'throw') { if (clicked) sv.throwItem(it.copy(clicked, button === 0 ? 1 : it.maxStack(clicked.id))); return; }
+      if (type === 'throw') { if (clicked) sv.throwItem(it.copy(clicked, button === 0 ? 1 : it.maxStack(clicked.id)), false, true); return; }
       if (carried && clicked && it.same(carried, clicked)) {
         if (button === 0) { if (quick) carried.count = it.maxStack(carried.id); else if (carried.count < it.maxStack(carried.id)) carried.count++; }
         else if (--carried.count <= 0) menu.carried = null;
@@ -205,7 +205,7 @@ export class CreativeScreen extends ContainerScreen {
       if (slot && slot.list === inv && slot.slot < 9 && type === 'throw' && old && menu.carried) {
         const n = button === 0 ? 1 : old.count, drop = it.copy(old, n);
         old.count -= n; if (old.count <= 0) slot.set(null);
-        sv.throwItem(drop);
+        sv.throwItem(drop, false, true);
       }
     }
   }

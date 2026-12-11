@@ -133,9 +133,10 @@ export interface MobWorld extends PathLevel {
   spawnItem(x: number, y: number, z: number, stack: ItemStack, lasting?: boolean): void;
   /** WitherSkull: from a point towards a direction; a blue one is dangerous */
   witherSkull?(owner: Mob, x: number, y: number, z: number, dx: number, dy: number, dz: number, dangerous: boolean): void;
-  /** a sound heard everywhere at full volume (Level.globalLevelEvent) */
   /** Level.globalLevelEvent: a sound heard from anywhere, two blocks from the camera in the direction of the block it comes from */
   globalSound?(name: string, bx: number, by: number, bz: number): void;
+  /** ServerPlayer.awardStat: a statistic of the player goes up */
+  stat?(type: 'custom' | 'killed' | 'used', id: string, count?: number): void;
   /** LivingEntity.createWitherRose: what a wither kills leaves a wither rose where it died (placed, or dropped) */
   witherRose?(x: number, y: number, z: number): void;
   /** experience orbs at a spot (ExperienceOrb.award), or one orb of that value (breeding) */
@@ -997,8 +998,13 @@ export class Mob implements PathMob, Target {
     if (!BYPASSES_ARMOR.has(type)) this.hurtArmor(amount);
     const armor = this.armorPoints();
     if (armor > 0 && !BYPASSES_ARMOR.has(type)) amount = afterArmor(amount, armor, this.armorToughness(), src?.armorEffect ?? 0);
-    amount = this.effects.resist(amount, type);
+    const unresisted = amount; amount = this.effects.resist(amount, type);
+    // getDamageAfterMagicAbsorb and actuallyHurt: what resistance and absorption took off a player's blow is counted for them
+    const byPlayer = !!src?.by?.isPlayer, resisted = unresisted - amount;
+    if (byPlayer && resisted > 0 && resisted < 3.4028235e37) this.world.stat?.('custom', 'damage_dealt_resisted', Math.round(Math.fround(resisted * 10)));
     const before = amount; amount = Math.max(amount - this.absorption, 0); this.absorption -= before - amount;
+    const absorbed = before - amount;
+    if (byPlayer && absorbed > 0 && absorbed < 3.4028235e37) this.world.stat?.('custom', 'damage_dealt_absorbed', Math.round(Math.fround(absorbed * 10)));
     // (GameEvent.ENTITY_DAMAGE comes from the one hurt)
     if (amount !== 0) { this.health -= amount; this.world.gameEvent?.('entity_damage', this.x, this.y, this.z, this); }
   }
@@ -1126,6 +1132,10 @@ export class Mob implements PathMob, Target {
   protected die() {
     const w = this.world;
     this.useTicks = -1;
+    // LivingEntity.die: the player with the kill credit (one who hurt it in the last five seconds) counts a mob kill
+    // (awardKillScore), and the player who dealt the blow the kill of its kind (killedEntity)
+    if (this.killedByPlayer) w.stat?.('custom', 'mob_kills');
+    if (this.killer?.isPlayer) w.stat?.('killed', this.def.type);
     // LivingEntity.die: GameEvent.ENTITY_DIE before the loot (the sculk catalyst near takes the experience)
     w.gameEvent?.('entity_die', this.x, this.y, this.z, this);
     if ((this.killer as Mob | null)?.def?.type === 'wither') w.witherRose?.(this.x, this.y, this.z);

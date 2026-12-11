@@ -50,6 +50,8 @@ export class Raid implements RaidRef {
   absorbOmen(): boolean {
     const amp = this.game.survival.effects.amp('raid_omen'); if (amp < 0) return false;
     this.omenLevel = Math.min(Math.max(this.omenLevel + amp + 1, 0), this.maxOmen);
+    // the raid_trigger statistic of the player whose omen started it (before its first wave)
+    if (this.groupsSpawned === 0) this.game.survival.stats.custom('raid_trigger');
     return true;
   }
   private get totalAlive() { let n = 0; for (const s of this.groups.values()) n += s.size; return n; }
@@ -100,8 +102,8 @@ export class Raid implements RaidRef {
         if (this.postRaidTicks < 40) this.postRaidTicks++;
         else {
           this.status = 'victory';
-          // Hero of the Village for forty minutes, stronger with the omen
-          if (this.heroes && !g.survival.dead && !g.survival.spectator) g.survival.effects.add({ id: 'hero_of_the_village', dur: 48000, amp: this.omenLevel - 1, ambient: false, particles: false, icon: true });
+          // Hero of the Village for forty minutes, stronger with the omen; a hero counts the raid won
+          if (this.heroes && !g.survival.dead && !g.survival.spectator) { g.survival.effects.add({ id: 'hero_of_the_village', dur: 48000, amp: this.omenLevel - 1, ambient: false, particles: false, icon: true }); g.survival.stats.custom('raid_win'); }
         }
       }
     } else if (this.over) {

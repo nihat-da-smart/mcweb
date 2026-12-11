@@ -336,7 +336,8 @@ export function spawnChildFromBreeding(m: Mob, p: Mob, noChild = false): Mob | n
   const child = noChild ? null : m.world.spawn(m.def.childType ? m.def.childType(m, p) : m.def.type, m.x, m.y, m.z, true);
   if (child && m.def.breed) m.def.breed(child, m, p, m.world.biomeAt(Math.floor(m.x), Math.floor(m.y), Math.floor(m.z)));
   // finalizeSpawnChildFromBreeding (a frog has no young: it carries spawn instead)
-  if (child || noChild) { m.age = 6000; p.age = 6000; m.inLove = 0; p.inLove = 0; m.world.giveXp(m.rnd.int(7) + 1, m.x, m.y, m.z, true); }
+  // (the player who fed them, the love cause, counts the animals bred)
+  if (child || noChild) { m.world.stat?.('custom', 'animals_bred'); m.age = 6000; p.age = 6000; m.inLove = 0; p.inLove = 0; m.world.giveXp(m.rnd.int(7) + 1, m.x, m.y, m.z, true); }
   return child;
 }
 

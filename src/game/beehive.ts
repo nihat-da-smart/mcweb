@@ -129,6 +129,7 @@ export class Beehives {
   useItemOn(x: number, y: number, z: number, state: number, held: ItemStack): number {
     const g = this.game, sv = g.survival, p = g.player, b = g.blocks;
     if (+(b.get(state, 'honey_level') ?? 0) < 5 || (held.id !== 'shears' && held.id !== 'glass_bottle')) return 0;
+    sv.stats.award('used', held.id);
     if (held.id === 'shears') {
       for (const s of sv.loot.table('harvest/beehive', { state, x, y, z, tool: held, entity: true })) sv.entities.popResource(x, y, z, s);
       g.sounds.play('block.beehive.shear', 1, 1, [p.x, p.y, p.z]);

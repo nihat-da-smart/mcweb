@@ -6,6 +6,7 @@ import { LegacyRandom } from '../gen/random';
 import type { GameMode } from '../game/survival';
 import { keyName, mouseName } from '../engine/keys';
 import { ControlsScreen, VideoSettingsScreen, SoundOptionsScreen, WorldOptionsScreen, intRange } from './controls';
+import { StatsScreen } from './stats';
 
 export class TitleScreen extends Screen {
   backdrop = 'panorama' as const; private splash: string;
@@ -196,7 +197,8 @@ export class PauseScreen extends MenuScreen {
     // the whole a quarter down the free height
     const x = Math.trunc((this.width - 212) * 0.5), y = Math.trunc((this.height - 166) * 0.25), off = (label: string, bx: number, by: number) => { const b = this.add(new Button(x + bx, y + by, 98, 20, a.tr(label), () => {})); b.active = false; return b; };
     this.add(new Button(x + 4, y + 50, 204, 20, a.tr('menu.returnToGame'), () => this.resume()));
-    off('gui.advancements', 4, 74); off('gui.stats', 110, 74);
+    off('gui.advancements', 4, 74);
+    this.add(new Button(x + 110, y + 74, 98, 20, a.tr('gui.stats'), () => this.ui.open(new StatsScreen(this.game, this))));
     // the row of small buttons: bug reports, feedback, friends, player reporting (none of them has a counterpart here)
     const icons: [string, string | null][] = [['pause_menu/bug', null], ['pause_menu/social_interactions', null], ['friends/friends', null], ['pause_menu/player_reporting', 'menu.playerReporting.no_players']];
     icons.forEach(([sprite, tip], i) => { const b = this.add(new IconButton(x + 60 + i * 24, y + 98, 20, 20, sprite, 15, 15, '', () => {})); b.active = false; if (tip) b.tooltip = a.tr(tip); });

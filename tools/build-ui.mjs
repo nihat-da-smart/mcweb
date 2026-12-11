@@ -14,7 +14,7 @@ const readJson = (p) => JSON.parse(fs.readFileSync(p, 'utf8'));
 const readPng = (p) => PNG.sync.read(fs.readFileSync(p));
 
 // ---- sprite atlas
-const spriteDirs = ['hud', 'hud/heart', 'boss_bar', 'widget', 'tooltip', 'container', 'container/creative_inventory', 'container/furnace', 'container/blast_furnace', 'container/smoker', 'container/slot', 'container/inventory', 'container/horse', 'container/enchanting_table', 'container/anvil', 'container/grindstone', 'container/smithing', 'container/villager', 'container/stonecutter', 'container/loom', 'container/cartography_table', 'container/brewing_stand', 'container/beacon', 'container/crafter', 'container/bundle', 'icon', 'gamemode_switcher', 'pause_menu', 'friends'];
+const spriteDirs = ['hud', 'hud/heart', 'boss_bar', 'widget', 'tooltip', 'container', 'container/creative_inventory', 'container/furnace', 'container/blast_furnace', 'container/smoker', 'container/slot', 'container/inventory', 'container/horse', 'container/enchanting_table', 'container/anvil', 'container/grindstone', 'container/smithing', 'container/villager', 'container/stonecutter', 'container/loom', 'container/cartography_table', 'container/brewing_stand', 'container/beacon', 'container/crafter', 'container/bundle', 'icon', 'gamemode_switcher', 'pause_menu', 'friends', 'statistics', 'toast', 'advancements', 'recipe_book'];
 const sprites = [];
 for (const d of [...spriteDirs, '../../mob_effect']) {
   const dir = path.join(mc, 'textures/gui/sprites', d);
@@ -47,6 +47,8 @@ fs.writeFileSync(path.join(out, 'ui.png'), PNG.sync.write(atlas));
 const copies = {
   'logo.png': 'textures/gui/title/minecraft.png', 'edition.png': 'textures/gui/title/edition.png',
   'menu_background.png': 'textures/gui/menu_background.png', 'inworld_menu_background.png': 'textures/gui/inworld_menu_background.png',
+  'tab_header_background.png': 'textures/gui/tab_header_background.png', 'recipe_book.png': 'textures/gui/recipe_book.png',
+  'advancements_window.png': 'textures/gui/advancements/window.png',
   'header_separator.png': 'textures/gui/header_separator.png', 'footer_separator.png': 'textures/gui/footer_separator.png',
   'menu_list_background.png': 'textures/gui/menu_list_background.png', 'inworld_menu_list_background.png': 'textures/gui/inworld_menu_list_background.png',
   'creative_items.png': 'textures/gui/container/creative_inventory/tab_items.png', 'creative_search.png': 'textures/gui/container/creative_inventory/tab_item_search.png',
@@ -60,8 +62,8 @@ const copies = {
 };
 const files = [];
 for (const [dst, src] of Object.entries(copies)) { const p = path.join(mc, src); if (fs.existsSync(p)) { fs.copyFileSync(p, path.join(out, dst)); files.push(dst); } }
-// the pictures of the sign editing screens, one per wood
-for (const [dir, pre] of [['textures/gui/signs', 'sign_'], ['textures/gui/hanging_signs', 'hanging_sign_']]) {
+// the pictures of the sign editing screens, one per wood, and the backgrounds of the advancement tabs
+for (const [dir, pre] of [['textures/gui/signs', 'sign_'], ['textures/gui/hanging_signs', 'hanging_sign_'], ['textures/gui/advancements/backgrounds', 'advancements_bg_']]) {
   const d = path.join(mc, dir); if (!fs.existsSync(d)) continue;
   for (const f of fs.readdirSync(d)) if (f.endsWith('.png')) { fs.copyFileSync(path.join(d, f), path.join(out, pre + f)); files.push(pre + f); }
 }
@@ -104,7 +106,7 @@ fs.writeFileSync(path.join(out, 'font.json'), JSON.stringify({ sheets, glyphs, s
 const langPath = path.join(mc, 'lang/en_us.json'); let lang = {};
 if (fs.existsSync(langPath)) {
   const all = readJson(langPath);
-  for (const [k, v] of Object.entries(all)) if (/^(menu\.|gui\.|options\.|effect\.minecraft\.|potion\.|selectWorld\.|createWorld\.|itemGroup\.|container\.|title\.|key\.|gameMode\.|debug\.|narrator\.button\.|biome\.minecraft\.|multiplayer\.downloadingTerrain|death\.|deathScreen\.|entity\.minecraft\.|block\.minecraft\.bed\.|block\.minecraft\.beacon\.|sign\.edit|hanging_sign\.edit|block\.minecraft\.tnt\.disabled|attribute\.name\.|attribute\.modifier\.|item\.modifiers\.|block\.minecraft\.spawn\.|block\.minecraft\.set_spawn|sleep\.|multiplayer\.stopSleeping|controls\.|inventory\.|chat\.|chat_screen\.|commands\.|command\.|argument\.|parsing\.|clear\.failed|screenshot\.|multiplayer\.socialInteractions\.not_available|permissions\.requires|item\.durability|item\.unbreakable|record\.|jukebox_song\.|mount\.|enchantment\.|merchant\.|filled_map\.|book\.|upgrade\.|trim_pattern\.|trim_material\.|painting\.|instrument\.|item\.|block\.minecraft\.|event\.minecraft\.|color\.minecraft\.|difficulty\.lock\.|editGamerule\.inGame\.button|restrictions_screen\.button|build\.tooHigh|lectern\.|soundCategory\.|subtitles\.)/.test(k)) lang[k] = v;
+  for (const [k, v] of Object.entries(all)) if (/^(menu\.|gui\.|options\.|effect\.minecraft\.|potion\.|selectWorld\.|createWorld\.|itemGroup\.|container\.|title\.|key\.|gameMode\.|debug\.|narrator\.button\.|biome\.minecraft\.|multiplayer\.downloadingTerrain|death\.|deathScreen\.|entity\.minecraft\.|block\.minecraft\.bed\.|block\.minecraft\.beacon\.|sign\.edit|hanging_sign\.edit|block\.minecraft\.tnt\.disabled|attribute\.name\.|attribute\.modifier\.|item\.modifiers\.|block\.minecraft\.spawn\.|block\.minecraft\.set_spawn|sleep\.|multiplayer\.stopSleeping|controls\.|inventory\.|chat\.|chat_screen\.|commands\.|command\.|argument\.|parsing\.|clear\.failed|screenshot\.|multiplayer\.socialInteractions\.not_available|permissions\.requires|item\.durability|item\.unbreakable|record\.|jukebox_song\.|mount\.|enchantment\.|merchant\.|filled_map\.|book\.|upgrade\.|trim_pattern\.|trim_material\.|painting\.|instrument\.|item\.|block\.minecraft\.|event\.minecraft\.|color\.minecraft\.|difficulty\.lock\.|editGamerule\.inGame\.button|restrictions_screen\.button|build\.tooHigh|lectern\.|soundCategory\.|subtitles\.|stat\.|stat_type\.|stats\.|music\.|tutorial\.|advancements\.|recipe\.)/.test(k)) lang[k] = v;
 }
 fs.writeFileSync(path.join(out, 'lang.json'), JSON.stringify(lang));
 const splash = path.join(mc, 'texts/splashes.txt');

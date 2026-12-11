@@ -543,8 +543,9 @@ export class Projectiles {
     const g = this.game;
     a.lastState = state;
     this.blockHit(a.owner, bx, by, bz, face, hy - by, a.fireTicks > 0, !!a.trident && Math.hypot(a.vx, a.vy, a.vz) > 0.6);
-    // TargetBlock.onProjectileHit: a signal that says how close to the middle the arrow landed
-    if (g.blocks.name(state) === 'target') g.sim.redstone.targetHit(bx, by, bz, hx, hy, hz, face, true);
+    // TargetBlock.onProjectileHit: a signal that says how close to the middle the arrow landed (the target_hit statistic of
+    // the player who shot it)
+    if (g.blocks.name(state) === 'target') { g.sim.redstone.targetHit(bx, by, bz, hx, hy, hz, face, true); if (a.owner === 'player') g.survival.stats.custom('target_hit'); }
     // TntBlock.onProjectileHit: a burning arrow lights it (a mob's arrow only where mobs may change the world)
     if (a.fireTicks > 0 && g.blocks.name(state) === 'tnt' && (a.owner === null || a.owner === 'player' || g.rules.mobGriefing) && this.prime(bx, by, bz, a.owner)) g.sim.setBlock(bx, by, bz, 0, 3);
     // ChorusFlowerBlock.onProjectileHit: an arrow (an impact projectile) breaks a chorus flower (Projectile.mayInteract and mayBreak)
@@ -1267,7 +1268,7 @@ export class Projectiles {
     if (this.deflects(target)) this.deflectOff(r, target);
     else if (target) { this.explodeRocket(r); return; }
     else if (hit) {
-      if (g.blocks.name(hit.state) === 'target') g.sim.redstone.targetHit(hit.bx, hit.by, hit.bz, hit.x, hit.y, hit.z, hit.face, true);
+      if (g.blocks.name(hit.state) === 'target') { g.sim.redstone.targetHit(hit.bx, hit.by, hit.bz, hit.x, hit.y, hit.z, hit.face, true); if (r.owner === 'player') g.survival.stats.custom('target_hit'); }
       if (r.item.fireworks?.explosions.length) { this.explodeRocket(r); return; }
     }
     // Projectile.updateRotation
@@ -1486,6 +1487,8 @@ export class Projectiles {
     else if (best || hit) {
       if (!best && hit) {
         this.blockHit(t.owner, hit.bx, hit.by, hit.bz, hit.face, hit.y - hit.by);
+        // TargetBlock.onProjectileHit: a snowball, an egg or a potion gives a short signal
+        if (g.blocks.name(hit.state) === 'target') { g.sim.redstone.targetHit(hit.bx, hit.by, hit.bz, hit.x, hit.y, hit.z, hit.face, false); if (t.owner === 'player') g.survival.stats.custom('target_hit'); }
         // AbstractThrownPotion.onHitBlock: water puts out fire around the face it hit
         if ((t.item === 'splash_potion' || t.item === 'lingering_potion') && t.potion === 'water') this.douseAround(t, hit.bx, hit.by, hit.bz, hit.face);
       }

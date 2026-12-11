@@ -20,6 +20,8 @@ export class SmithingMenu extends CombinerMenu {
   hasRecipeError = false;
   constructor(host: MenuHost, readonly smith: SmithingAccess) {
     super(host, [8, 48, 26, 48, 44, 48, 98, 48], [0, 1, 2].map((i) => (s: ItemStack) => smith.recipes.smithingAccepts(i, s)));
+    // SmithingMenu.onTake: the result counts as crafted
+    this.slots[3].crafts = true;
   }
   /** SmithingMenu.createResult, then slotsChanged: the error when all three are in and there is no result */
   createResult() {
@@ -50,6 +52,7 @@ export interface StonecutterAccess {
 }
 /** the stonecutter's result slot: nothing goes in, taking it uses one input item */
 class CutResultSlot extends Slot {
+  crafts = true;
   constructor(list: StackList, x: number, y: number, private menu: StonecutterMenu) { super(list, 0, x, y); }
   mayPlace(): boolean { return false; }
   onTake() { this.menu.takeResult(); }
@@ -110,6 +113,8 @@ export class StonecutterMenu extends Menu {
     else if (index >= 29 && index < 38 && !this.moveTo(stack, 2, 29, false)) return null;
     if (index === 1) this.result.items[0] = stack.count > 0 ? stack : null; else slot.set(stack.count > 0 ? stack : null);
     if (stack.count === clicked.count) return null;
+    // (the result slot's onTake counts what it is given as crafted: on a shift click that is what is left over, dropped below)
+    this.craftStat(slot, clicked.id, stack.count);
     slot.onTake(clicked);
     if (index === 1 && stack.count > 0) this.host.drop(stack);
     return clicked;

@@ -538,6 +538,8 @@ export class Game {
     this.wantLock = true;
   }
   async quitToTitle() {
+    // PlayerList.remove: the leave_game statistic, then the save
+    if (this.save_ && this.spawned) this.survival.stats.custom('leave_game');
     this.saveNow(); this.mode = 'title'; this.controls.releaseMouse(); this.options.keys.releaseAll();
     this.ui.open(new TitleScreen(this));
   }
@@ -1210,6 +1212,16 @@ export class Game {
       screen = hopper ? new HopperScreen(this, new HopperMenu(sv.host, list), be.customName ?? a.tr('container.hopper')) : new DispenserScreen(this, new DispenserMenu(sv.host, list), be.customName ?? a.tr(name === 'dropper' ? 'container.dropper' : 'container.dispenser'));
     }
     if (!screen) return;
+    // the block's useWithoutItem counts the interaction (a spectator only looks: ServerPlayerGameMode opens the menu itself)
+    if (!quiet) {
+      const stat = is('SmithingTableBlock') ? 'interact_with_smithing_table' : is('CartographyTableBlock') ? 'interact_with_cartography_table' : is('StonecutterBlock') ? 'interact_with_stonecutter'
+        : is('LoomBlock') ? 'interact_with_loom' : is('CraftingTableBlock') ? 'interact_with_crafting_table' : is('AnvilBlock') ? 'interact_with_anvil' : is('GrindstoneBlock') ? 'interact_with_grindstone'
+        : is('TrappedChestBlock') ? 'trigger_trapped_chest' : is('ChestBlock') ? 'open_chest' : is('BarrelBlock') ? 'open_barrel' : is('EnderChestBlock') ? 'open_enderchest'
+        : name === 'blast_furnace' ? 'interact_with_blast_furnace' : name === 'smoker' ? 'interact_with_smoker' : is('AbstractFurnaceBlock') ? 'interact_with_furnace'
+        : is('ShulkerBoxBlock') ? 'open_shulker_box' : is('BeaconBlock') ? 'interact_with_beacon' : is('BrewingStandBlock') ? 'interact_with_brewingstand' : is('LecternBlock') ? 'interact_with_lectern'
+        : is('DropperBlock') ? 'inspect_dropper' : is('DispenserBlock') ? 'inspect_dispenser' : is('HopperBlock') ? 'inspect_hopper' : null;
+      if (stat) sv.stats.custom(stat);
+    }
     sv.stopDestroy(); this.ui.open(screen);
     // AbstractContainerMenu.stillValid: the menu lasts while its block is there and within reach (plus 4 blocks)
     this.menuAt = { screen, x, y, z, valid };
@@ -1582,6 +1594,7 @@ export class Game {
       if (held && sv.items.inTag(held.id, 'candles') && b.get(h.state, 'bites') === '0' && this.info.isA(this.assets.items?.[held.id]?.block ?? '', 'CandleBlock')) {
         const cake = held.id === 'candle' ? 'candle_cake' : held.id + '_cake';
         if (!b.has(cake)) return 0;
+        sv.stats.award('used', held.id);
         if (!sv.creative) sv.consumeHeld();
         this.sounds.play('block.cake.add_candle', 1, 1, at);
         this.sim.setBlock(h.x, h.y, h.z, b.id(cake), 3);
@@ -1599,6 +1612,7 @@ export class Game {
     }
     // (InteractionResult.TRY_WITH_EMPTY_HAND: useWithoutItem is asked for the main hand only)
     if (hand !== 0 || !(sv.invulnerable || sv.food < 20)) return 0;
+    sv.stats.custom('eat_cake_slice');
     sv.eat(2, Math.fround(2 * Math.fround(0.1) * 2));
     const cake = candleCake ? b.id('cake') : h.state, bites = +b.get(cake, 'bites')!;
     // (CakeBlock.eat: GameEvent.EAT, and BLOCK_DESTROY with the last slice)
@@ -1621,6 +1635,7 @@ export class Game {
     }
     this.sounds.play('block.pumpkin.carve', 1, 1, [x + 0.5, y + 0.5, z + 0.5]);
     this.sim.setBlock(x, y, z, b.id('carved_pumpkin', { facing: ['down', 'up', 'north', 'south', 'west', 'east'][face] }), 11);
+    sv.stats.award('used', 'shears');
     sv.damageHeld(1);
     this.vibes.atBlock('shear', x, y, z, this.mobs.player);
     return 1;
@@ -1643,6 +1658,7 @@ export class Game {
       if (!empty) return 2;
       this.sim.setBlock(h.x, h.y, h.z, b.id(potted), 3);
       this.vibes.atBlock('block_change', h.x, h.y, h.z, this.mobs.player);
+      sv.stats.custom('pot_flower');
       if (!sv.creative) sv.consumeHeld();
       return 1;
     }
@@ -1650,6 +1666,7 @@ export class Game {
     if (empty) return 2;
     const content = name.slice('potted_'.length), block = b.has(content) ? content : content.replace(/_bush$/, ''), st: ItemStack = { id: this.info.blockData.get(block)?.item || block, count: 1 };
     if (!sv.inv.add(st)) sv.throwItem(st);
+    sv.stats.custom('pot_flower');
     this.sim.setBlock(h.x, h.y, h.z, b.id('flower_pot'), 3);
     this.vibes.atBlock('block_change', h.x, h.y, h.z, this.mobs.player);
     return 1;
@@ -1689,6 +1706,7 @@ export class Game {
     const e = bes.ensure(h.x, h.y, h.z); if (!e) return 0;
     if (!bes.placeFood(e, held, this.survival.creative, this.mobs.player)) return 2;
     if (held.count <= 0) this.survival.inv.items[this.survival.inv.heldSlot] = null;
+    this.survival.stats.custom('interact_with_campfire');
     return 1;
   }
   /**
@@ -1708,7 +1726,7 @@ export class Game {
     const book = !!held && sv.items.inTag(held.id, 'bookshelf_books');
     if (book && !e.items![slot]) {
       this.sounds.play(held!.id === 'enchanted_book' ? 'block.chiseled_bookshelf.insert.enchanted' : 'block.chiseled_bookshelf.insert', 1, 1, at);
-      const one = { ...held!, count: 1 }; if (!sv.creative) sv.consumeHeld();
+      const one = { ...held!, count: 1 }; sv.stats.award('used', held!.id); if (!sv.creative) sv.consumeHeld();
       sv.blockEntities.bookshelfSet(e, slot, one);
       return 1;
     }
@@ -1728,6 +1746,8 @@ export class Game {
     const disc = sv.items.copy(held, 1);
     sv.consumeHeld(1);
     bes.jukeboxSet(e, disc);
+    // JukeboxPlayable.tryInsertIntoJukebox: the play_record statistic
+    sv.stats.custom('play_record');
     this.vibes.atBlock('block_change', x, y, z, this.mobs.player, this.world.getState(x, y, z));
     return 1;
   }
@@ -1787,12 +1807,14 @@ export class Game {
       if (result === 1 && litCandle && this.blocks.get(this.world.getState(h.x, h.y, h.z), 'lit') === 'false') this.candleSmoke(h.x, h.y, h.z, h.state);
       // ItemStack.useOn: tools that change the block, bone meal, then block items (not for those who may not build, nor with
       // an item that is cooling down)
-      const usable = !!held && sv.mayBuild && !sv.isOnCooldown(held.id);
+      const usable = !!held && sv.mayBuild && !sv.isOnCooldown(held.id), before = result;
       if (result === 0 && usable && held && this.sim.rails.shape[h.state] >= 0) result = this.carts.place(held.id, h.x, h.y, h.z, h.state);
       // BrushItem.useOn: brushing starts on whatever block is looked at (InteractionResult.CONSUME: no swing)
-      if (result === 0 && usable && held?.id === 'brush') { sv.startBrush(); this.hand.itemUsed(hand); return true; }
+      if (result === 0 && usable && held?.id === 'brush') { sv.stats.award('used', 'brush'); sv.startBrush(); this.hand.itemUsed(hand); return true; }
       if (result === 0 && usable) result = this.itemUse.useOn(h);
       if (result === 0 && usable && this.useItem(h)) result = 1;
+      // ItemStack.useOn: an item that did something counts as used (a block placed, a field tilled, a rail laid)
+      if (before === 0 && result === 1 && held) sv.stats.award('used', held.id);
       // ServerGamePacketListenerImpl.handleUseItemOn: a block (or bucket) that found no room on top of the highest layer says why
       const top = MIN_Y + HEIGHT - 1;
       if (result === 0 && h.face === 1 && h.y >= top && held && !sv.isOnCooldown(held.id) && (!!this.assets.items?.[held.id]?.block || held.id.endsWith('bucket'))) this.overlayMessage(this.uiAssets.tr('build.tooHigh', String(top)), false, 0xff5555);
@@ -1806,7 +1828,8 @@ export class Game {
     }
     if (!held) return false;
     // Item.use: buckets and spawn eggs, then what is eaten, worn, drawn or held up
-    if (this.itemUse.use() === 1) { swing(); this.hand.itemUsed(hand); return true; }
+    // (each of these items counts as used when it did something: BucketItem, SpawnEggItem, ProjectileItem and the rest)
+    if (this.itemUse.use() === 1) { sv.stats.award('used', held.id); swing(); this.hand.itemUsed(hand); return true; }
     const used = sv.startUse();
     if (used) { if (used === 1) swing(); this.hand.itemUsed(hand); return true; }
     return false;
@@ -1818,6 +1841,7 @@ export class Game {
     // an adventure player lights nothing
     if (sv.mode === 'adventure' || !this.projectiles.prime(h.x, h.y, h.z, 'player')) return 1;
     this.sim.setBlock(h.x, h.y, h.z, 0, 11);
+    sv.stats.award('used', item);
     if (item === 'flint_and_steel') sv.damageHeld(1); else sv.consumeHeld();
     return 1;
   }

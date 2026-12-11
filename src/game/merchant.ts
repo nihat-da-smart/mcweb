@@ -16,6 +16,7 @@ export interface Merchant extends Mob {
 }
 
 class ResultSlot extends Slot {
+  crafts = true;
   constructor(list: StackList, x: number, y: number, private menu: MerchantMenu) { super(list, 2, x, y); }
   mayPlace(): boolean { return false; }
   onTake() { this.menu.takeResult(); }
@@ -70,6 +71,7 @@ export class MerchantMenu extends Menu {
     };
     if (take(l[0], l[1]) || take(l[1], l[0])) {
       this.villager.notifyTrade(o);
+      this.host.stat?.('custom', 'traded_with_villager', 1);
       if (l[0] && l[0].count <= 0) l[0] = null;
       if (l[1] && l[1].count <= 0) l[1] = null;
     }
@@ -81,6 +83,7 @@ export class MerchantMenu extends Menu {
     const clicked = this.items().copy(stack);
     if (index === 2) {
       if (!this.moveTo(stack, 3, 39, true)) return null;
+      this.craftStat(slot, clicked.id, clicked.count - stack.count);
       slot.set(null); slot.onTake(clicked); this.villager.playSound(this.villager.tradeSound(), 1, 1);
       return clicked;
     } else if (index !== 0 && index !== 1) {

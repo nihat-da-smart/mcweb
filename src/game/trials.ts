@@ -502,6 +502,7 @@ export class Trials {
     if (v.rewarded.includes(PLAYER)) { fail('block.vault.reject_rewarded_player'); return 1; }
     const items = g.survival.loot.table(v.lootTable, { state: h.state, x: h.x, y: h.y, z: h.z, tool: held, entity: true });
     if (!items.length) return 1;
+    g.survival.stats.award('used', held.id);
     g.survival.consumeHeld(v.key.count);
     // unlock: the items wait to come out, the last of them on show
     v.toEject = items; v.ejections = items.length;

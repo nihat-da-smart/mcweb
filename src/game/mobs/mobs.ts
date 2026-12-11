@@ -115,6 +115,7 @@ export class Mobs {
       loot: (table, mob) => sv().loot.table(table, { state: 0, x: Math.floor(mob.x), y: Math.floor(mob.y), z: Math.floor(mob.z), tool: sv().inv.held, entity: true, byPlayer: mob.killedByPlayer, damageType: mob.recentDamage() ?? undefined, attacker: mob.killer?.isPlayer ? (id) => sv().ench.level(sv().inv.held, id) : undefined, killer: mob.killer ? (mob.killer.isPlayer ? 'player' : (mob.killer as Mob).def.type) : null, killerComponents: mob.killer && !mob.killer.isPlayer ? self.components(mob.killer as Mob) : undefined, mob: { type: mob.def.type, onFire: mob.fireTicks > 0, baby: mob.baby, sheared: !!mob.data.sheared, size: mob.data.size, components: self.components(mob), captain: mob instanceof Raider && mob.isCaptain(), inRaid: mob instanceof Raider && !!mob.raid } }),
       spawnItem: (x, y, z, stack, lasting) => { const e = sv().entities.spawn(x, y, z, stack); if (lasting) e.age = -6000; },
       witherSkull: (owner, x, y, z, dx, dy, dz, dangerous) => { g.projectiles.shootWitherSkull(owner, x, y, z, dx, dy, dz, dangerous); },
+      stat: (type, id, n = 1) => sv().stats.award(type, id, n),
       globalSound: (name, bx, by, bz) => {
         // ClientLevel.globalLevelEvent: Vec3.atCenterOf(pos) seen from the camera, the sound two blocks along that way
         const c = g.sounds.listenerTransform(), ex = bx + 0.5 - c.x, ey = by + 0.5 - c.y, ez = bz + 0.5 - c.z, l = Math.hypot(ex, ey, ez);
@@ -1778,11 +1779,14 @@ export class Mobs {
     this.postAttack(held, m, dtype);
     // MaceItem.postHurtEnemy: the fall so far is forgotten
     if (smash) p.fallDistance = 0;
-    // weapons wear (ItemStack.postHurtEnemy)
+    // weapons wear (ItemStack.postHurtEnemy), and count as used (ItemStack.hurtEnemy)
     const weapon = held ? g.itemData.get(held.id, 'weapon') : null, wslot = spin ? sv.inv.items.indexOf(held) : sv.inv.selected;
+    if (weapon && held) sv.stats.award('used', held.id);
     if (weapon && !sv.creative && wslot >= 0) sv.damageSlot(wslot, weapon.item_damage_per_attack ?? 1);
-    // the dark hearts of a hit that took more than a heart (ServerLevel.sendParticles with DAMAGE_INDICATOR)
+    // the dark hearts of a hit that took more than a heart (ServerLevel.sendParticles with DAMAGE_INDICATOR), and the
+    // damage_dealt statistic (Player.damageStatsAndHearts)
     const dealt = before - Math.max(m.health, 0);
+    sv.stats.custom('damage_dealt', Math.round(Math.fround(dealt * 10)));
     if (dealt > 2) for (let i = Math.trunc(dealt * 0.5); i > 0; i--) this.world.particle('damage_indicator', m.x + m.rnd.gaussian() * 0.1, m.y + m.height * 0.5, m.z + m.rnd.gaussian() * 0.1, m.rnd.gaussian() * 0.2, m.rnd.gaussian() * 0.2, m.rnd.gaussian() * 0.2);
     sv.exhaust(0.1);
   }
@@ -2051,6 +2055,7 @@ export class Mobs {
     }
     // WanderingTrader.mobInteract
     if (m instanceof WanderingTrader && held?.id !== 'villager_spawn_egg' && m.alive && !m.trading) {
+      sv.stats.custom('talked_to_villager');
       if (m.offers.length) g.openTrading(m);
       return true;
     }
@@ -2058,6 +2063,7 @@ export class Mobs {
     if (m instanceof Villager && held?.id !== 'villager_spawn_egg' && m.alive && !m.trading && !m.sleeping) {
       if (m.baby) { m.setUnhappy(); return true; }
       const none = m.offers.length === 0;
+      sv.stats.custom('talked_to_villager');
       if (none) { m.setUnhappy(); return true; }
       g.openTrading(m);
       return true;

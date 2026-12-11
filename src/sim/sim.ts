@@ -162,6 +162,10 @@ export class Sim {
   gameEvent: ((event: string, x: number, y: number, z: number, src?: unknown, state?: number) => void) | null = null;
   /** the entity behind what the blocks do at the moment (the player using a block), for the game events they set off */
   actor: unknown = null;
+  /** Player.awardStat for what the player did to a block */
+  playerStat: ((id: string) => void) | null = null;
+  /** a custom statistic for the player, when the one who acts is the player */
+  statBy(actor: unknown, id: string) { if ((actor as { isPlayer?: boolean } | null)?.isPlayer) this.playerStat?.(id); }
   /** Entity.onGround and the height of the feet of the entity whose box is being checked against the blocks (entityInside) */
   standing = false; standingY = 0;
   /** what a comparator reads from the one item frame facing a direction in a block (-Infinity: none), set by the game */
@@ -958,6 +962,8 @@ export class Sim {
         const zAxis = (d: string) => d === 'north' || d === 'south', fz = zAxis(b.get(s, 'facing')!), cz = face === 2 || face === 3, at = b.get(s, 'attachment');
         if (!(at === 'floor' ? fz === cz : at === 'ceiling' ? true : fz !== cz)) return 0;
         this.event(EV_BELL, x, y, z, face); this.sound('block.bell.use', x, y, z, 2, 1); this.gameEvent?.('block_change', x + 0.5, y + 0.5, z + 0.5, this.actor);
+        // BellBlock.onHit: the player who rang it counts a bell_ring
+        this.statBy(this.actor, 'bell_ring');
         return 1;
       } },
       // FrostedIceBlock (frost walker's ice): a few seconds after it is made it starts to melt, an age at a time (sooner with

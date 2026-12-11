@@ -22,6 +22,8 @@ export interface AssetsJson {
   /** EquipmentClientInfo.trimOverrides: the palette (or texture) a trim of a material or pattern takes on this equipment */
   equipmentTrims?: Record<string, { material: string | null; pattern: string | null; palette: string | null; texture: string | null }[]>;
   tabs?: { id: string; title: string; row: string; column: number; icon: string; items: string[] }[];
+  /** the item ids in registry order */
+  order?: string[];
   blockstates: Record<string, { variants?: [string, VariantDef[]][]; multipart?: { when: any; apply: VariantDef[] }[] }>;
 }
 export interface ItemPartJson { model: string; tints: number[]; shift: number[] | null; special?: string; /** ItemTintSource kinds that depend on the stack ('potion', 'dye', 'firework'; '' for the others) */ kinds?: string[]; }

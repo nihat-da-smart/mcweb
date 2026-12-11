@@ -153,7 +153,8 @@ Ported from the game code and data, checked with small test worlds and by eye:
   and basalt, bubble columns, sponges that soak up the water around them
 - falling blocks (sand, gravel, concrete powder, anvils) with the game's entity physics
 - redstone: wire, torches (with burnout), repeaters, comparators, observers, levers, buttons, pressure plates,
-  lamps, copper bulbs, note blocks, and doors, trapdoors and fence gates opened by hand or by power
+  lamps, copper bulbs, note blocks (a hit plays the note, a use tunes it), and doors, trapdoors and fence gates opened
+  by hand or by power
 - random ticks: leaf decay, grass and mycelium spread, crops, cane, cactus, bamboo, kelp and vines, farmland,
   ice and snow
 - survival mode: health, hunger with saturation and exhaustion, air, fall, drowning, lava and fire damage,
@@ -435,6 +436,11 @@ Ported from the game code and data, checked with small test worlds and by eye:
   key binds screens, inventory, crafting table, chest, furnace, creative inventory (item tabs, search,
   saved hotbars, survival inventory with the bin), game mode switcher, death screen, hotbar with off hand
   slot, hearts, hunger, air and experience bars, messages above the hotbar, chat, F3
+- statistics (Game Menu > Statistics): the game's 76 general statistics (time played, distances by every way of
+  moving and riding, jumps, damage dealt, taken, blocked and resisted, deaths, kills, the blocks and containers used,
+  and the rest), and per item what was mined, broken, crafted, used, picked up and dropped, with the columns sorted by
+  a click on their headers, and per mob how often you killed it and it killed you. They count as in the game (mined only
+  with the right tool, crafted for what leaves a result slot, used for what an item did) and are kept with the world
 - sounds: block step, break and place sounds and UI clicks, played from the game's sound events. Music as the game picks
   it (MusicManager): the background music of the biome you are in, creative and underwater music, the menu music, the
   pale garden's silence, the waits between songs. The biome's ambience: Nether loops and their additions, the cave
@@ -481,7 +487,8 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   anything else is thrown out
 - comparators read containers (chests, barrels, furnaces, hoppers, droppers, dispensers), composters,
   cauldrons, beehives, end portal frames, respawn anchors and jukeboxes
-- daylight detectors (both modes), target blocks, tripwire with hooks (shears cut it quietly), trapped
+- daylight detectors (both modes), target blocks (struck by arrows, fireworks, snowballs, eggs and potions),
+  tripwire with hooks (shears cut it quietly), trapped
   chests, wooden buttons and pressure plates that feel arrows, items and mobs, bells rung by a signal,
   redstone ore that lights up when touched
 - rails: they find each other and bend as they are laid, junctions switch with a signal, powered and
@@ -584,7 +591,8 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   take the potions out below, and a comparator reads them
 - glass bottles fill from water (by hand or from a dispenser), and a water bottle poured on dirt makes mud
 - cauldrons: buckets of water, lava and powder snow fill them and empty them again, bottles take the water out a
-  level at a time or pour it back, and the water washes the dye out of leather armour. Water in a cauldron puts
+  level at a time or pour it back, and the water washes the dye out of leather armour, the last pattern off a banner
+  and the colour off a shulker box (it keeps what it holds). Water in a cauldron puts
   out what burns in it (a level of it goes), lava sets it alight and burns
 - smithing tables: the netherite upgrade (the new piece keeps its enchantments, damage and name) and armour trims in
   every pattern and material, drawn on worn armour (in a darker shade on armour of the same material) and on the
@@ -856,8 +864,8 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 
 - command block and spawner minecarts, the experimental minecart
   movement
-- command suggestions while typing, the menu of a spectator, advancements, statistics, the music toast, the other
-  option screens (language, resource packs and so on)
+- command suggestions while typing, the menu of a spectator, advancements, the recipe book, the music toast, the
+  other option screens (language, resource packs and so on)
 - multiplayer
 
 ## Layout

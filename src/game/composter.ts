@@ -84,6 +84,7 @@ export class Composter {
       if (lv < 7) {
         const ns = this.addLayer(x, y, z, state, held.id, g.mobs.player);
         this.fillEffects(x, y, z, ns !== state);
+        sv.stats.award('used', held.id);
         if (!sv.creative) sv.consumeHeld(1);
       }
       return 1;

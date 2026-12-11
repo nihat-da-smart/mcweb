@@ -172,6 +172,7 @@ export class Archaeology {
       this.wobble(e, 0);
       let fill: number;
       if (!pot) { e.items[0] = sv.items.copy(held, 1); fill = 1 / sv.items.maxStack(held.id); } else { pot.count++; fill = pot.count / sv.items.maxStack(pot.id); }
+      sv.stats.award('used', held.id);
       if (!sv.creative) sv.consumeHeld();
       g.sounds.play('block.decorated_pot.insert', 1, 0.7 + 0.5 * fill, at);
       for (let i = 0; i < 7; i++) g.effects.spawn('dust_plume', h.x + 0.5, h.y + 1.2, h.z + 0.5);

@@ -86,6 +86,7 @@ export class Signs {
     const app = held ? this.applicator(held) : null;
     if (app && sv.mayBuild && !e.waxed && app.can(text) && app.apply(e, front, text)) {
       g.sounds.play(app.sound, 1, 1, at);
+      sv.stats.award('used', held!.id);
       sv.consumeHeld();
       // (SignBlock.useItemOn: GameEvent.BLOCK_CHANGE by the player)
       g.vibes.atBlock('block_change', h.x, h.y, h.z, g.mobs.player, h.state);

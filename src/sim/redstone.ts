@@ -35,6 +35,8 @@ export class Redstone {
   daylight: (s: number, x: number, y: number, z: number) => void = () => {};
   /** RedStoneOreBlock.attack and stepOn: the ore at a position was hit or walked on */
   touchOre: (x: number, y: number, z: number) => void = () => {};
+  /** NoteBlock.attack: a note block that is hit plays its note; false when the block is no note block */
+  noteAttack: (x: number, y: number, z: number) => boolean = () => false;
   /**
    * TargetBlock.onProjectileHit: something that was shot or thrown hit the block at (hx, hy, hz) on a face. The closer to
    * the middle of the face, the stronger the signal (1 to 15). Returns it.
@@ -409,6 +411,7 @@ export class Redstone {
     /** RedStoneOreBlock.interact: the ore lights up when it is touched */
     const touchOre = (s: number, x: number, y: number, z: number) => { sim.event(EV_SPARKLE, x, y, z, s); if (!on(s, 'lit')) sim.setBlock(x, y, z, b.with(s, 'lit', 'true'), 3); };
     this.touchOre = (x, y, z) => { const s = sim.get(x, y, z); if (info.isA(b.names[sb[s]], 'RedStoneOreBlock')) touchOre(s, x, y, z); };
+    this.noteAttack = (x, y, z) => { const s = sim.get(x, y, z); if (!info.isA(b.names[sb[s]], 'NoteBlock')) return false; playNote(s, x, y, z); return true; };
 
     return {
       LeverBlock: {
@@ -585,7 +588,8 @@ export class Redstone {
         neighbor: (_s, x, y, z) => { if (this.hasNeighborSignal(x, y, z) && sim.onPrime?.(x, y, z)) sim.setBlock(x, y, z, 0, 3); },
       },
       NoteBlock: {
-        use: (s, x, y, z) => { const ns = sim.cycle(s, 'note'); sim.setBlock(x, y, z, ns, 3); playNote(ns, x, y, z); return 1; },
+        // NoteBlock.useWithoutItem: the note goes up a step and plays (the tune_noteblock statistic)
+        use: (s, x, y, z) => { const ns = sim.cycle(s, 'note'); sim.setBlock(x, y, z, ns, 3); playNote(ns, x, y, z); sim.statBy(sim.actor, 'tune_noteblock'); return 1; },
         neighbor: (s, x, y, z) => {
           const signal = this.hasNeighborSignal(x, y, z);
           if (signal === on(s, 'powered')) return;

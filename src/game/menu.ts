@@ -8,11 +8,13 @@ export interface StackList { items: (ItemStack | null)[]; changed?(): void; }
 export interface MenuHost {
   items: Items;
   /** Inventory.add */ give(s: ItemStack): boolean;
-  /** Player.drop */ drop(s: ItemStack): void;
+  /** Player.drop; `thrown`: thrown out by the player (thrownFromHand: counted as dropped) */ drop(s: ItemStack, thrown?: boolean): void;
   creative(): boolean;
   /** the player's 41 inventory slots */ inventory: StackList;
   /** ItemStack.onCraftedBySystem: what a crafted item does once it is taken (a map zoomed out or locked gets its new map) */
   crafted?(s: ItemStack): void;
+  /** Player.awardStat (the crafted statistic of what is taken out of a result slot) */
+  stat?(type: 'crafted' | 'custom', id: string, count: number): void;
 }
 export type ClickType = 'pickup' | 'quick_move' | 'swap' | 'clone' | 'throw' | 'quick_craft' | 'pickup_all';
 
@@ -29,6 +31,8 @@ export class Slot {
   icon: string | null = null;
   /** Slot.isActive: a slot that is not shown and cannot be clicked */
   active(): boolean { return true; }
+  /** a result slot whose taken items count as crafted (ItemStack.onCraftedBy in checkTakeAchievements) */
+  crafts = false;
 }
 /** ArmorSlot: one piece of the right kind */
 class ArmorSlot extends Slot {
@@ -38,6 +42,7 @@ class ArmorSlot extends Slot {
 }
 /** ResultSlot: nothing goes in; taking the result uses up one of every ingredient */
 class ResultSlot extends Slot {
+  crafts = true;
   constructor(list: StackList, x: number, y: number, private menu: CraftingBase) { super(list, 0, x, y); }
   mayPlace(): boolean { return false; }
   onTake(t: ItemStack) { this.menu.crafted(t); this.menu.takeResult(); }
@@ -52,6 +57,10 @@ export abstract class Menu {
   private dragStatus = 0; private dragType = 0; private dragSlots: Slot[] = [];
   constructor(protected host: MenuHost) {}
   add(s: Slot): Slot { s.index = this.slots.length; this.slots.push(s); return s; }
+  /** ResultSlot.checkTakeAchievements: items taken out of a result slot count as crafted (ItemStack.onCraftedBy) */
+  protected craftStat(slot: Slot, id: string, count: number) { if (slot.crafts && count > 0) this.host.stat?.('crafted', id, count); }
+  /** Slot.onTake after a stack was taken out of it by a click */
+  protected take(slot: Slot, t: ItemStack) { this.craftStat(slot, t.id, t.count); slot.onTake(t); }
   /** addStandardInventorySlots: three rows of the main inventory, then the hotbar */
   protected addInventory(left: number, top: number) {
     const inv = this.host.inventory;
@@ -84,7 +93,7 @@ export abstract class Menu {
     cur.count -= amount; slot.set(cur.count > 0 ? cur : null);
     return out;
   }
-  private safeTake(slot: Slot, amount: number, maxAmount: number): ItemStack | null { const t = this.tryRemove(slot, amount, maxAmount); if (t) slot.onTake(t); return t; }
+  private safeTake(slot: Slot, amount: number, maxAmount: number): ItemStack | null { const t = this.tryRemove(slot, amount, maxAmount); if (t) this.take(slot, t); return t; }
   /** AbstractContainerMenu.canItemQuickReplace */
   static canQuickReplace(slot: Slot | null, s: ItemStack, ignoreSize: boolean, items: Items): boolean {
     const cur = slot ? slot.get() : null;
@@ -145,7 +154,7 @@ export abstract class Menu {
     if (this.dragStatus !== 0) { this.resetDrag(); return; }
     if ((type === 'pickup' || type === 'quick_move') && (button === 0 || button === 1)) {
       if (index === -999) {
-        if (this.carried) { if (button === 0) { this.host.drop(this.carried); this.carried = null; } else { this.host.drop(it.copy(this.carried, 1)); if (--this.carried.count <= 0) this.carried = null; } }
+        if (this.carried) { if (button === 0) { this.host.drop(this.carried, true); this.carried = null; } else { this.host.drop(it.copy(this.carried, 1), true); if (--this.carried.count <= 0) this.carried = null; } }
         return;
       }
       if (index < 0) return;
@@ -159,11 +168,11 @@ export abstract class Menu {
       const clicked = slot.get(), carried = this.carried;
       if (!clicked) { if (carried) this.carried = this.safeInsert(slot, carried, button === 0 ? carried.count : 1); }
       else if (slot.mayPickup()) {
-        if (!carried) { const t = this.tryRemove(slot, button === 0 ? clicked.count : (clicked.count + 1) >> 1, 2147483647); if (t) { this.carried = t; slot.onTake(t); } }
+        if (!carried) { const t = this.tryRemove(slot, button === 0 ? clicked.count : (clicked.count + 1) >> 1, 2147483647); if (t) { this.carried = t; this.take(slot, t); } }
         else if (slot.mayPlace(carried)) {
           if (this.same(clicked, carried)) this.carried = this.safeInsert(slot, carried, button === 0 ? carried.count : 1);
           else if (carried.count <= slot.maxStack(carried, it)) { this.carried = clicked; slot.set(carried); }
-        } else if (this.same(clicked, carried)) { const t = this.tryRemove(slot, clicked.count, this.max(carried) - carried.count); if (t) { carried.count += t.count; slot.onTake(t); } }
+        } else if (this.same(clicked, carried)) { const t = this.tryRemove(slot, clicked.count, this.max(carried) - carried.count); if (t) { carried.count += t.count; this.take(slot, t); } }
       }
       return;
     }
@@ -171,13 +180,13 @@ export abstract class Menu {
       const target = this.slots[index]; if (!target) return;
       const source = inv.items[button], t = target.get();
       if (!source && !t) return;
-      if (!source) { if (target.mayPickup()) { inv.items[button] = t; target.set(null); target.onTake(t!); } }
+      if (!source) { if (target.mayPickup()) { inv.items[button] = t; target.set(null); this.take(target, t!); } }
       else if (!t) {
         if (target.mayPlace(source)) { const max = target.maxStack(source, it); if (source.count > max) { target.set(it.copy(source, max)); source.count -= max; } else { inv.items[button] = null; target.set(source); } }
       } else if (target.mayPickup() && target.mayPlace(source)) {
         const max = target.maxStack(source, it);
-        if (source.count > max) { target.set(it.copy(source, max)); source.count -= max; target.onTake(t); if (!this.host.give(t) || t.count > 0) this.host.drop(t); }
-        else { inv.items[button] = t; target.set(source); target.onTake(t); }
+        if (source.count > max) { target.set(it.copy(source, max)); source.count -= max; this.take(target, t); if (!this.host.give(t) || t.count > 0) this.host.drop(t, true); }
+        else { inv.items[button] = t; target.set(source); this.take(target, t); }
       }
       return;
     }
@@ -185,8 +194,8 @@ export abstract class Menu {
     if (type === 'throw' && !this.carried && index >= 0) {
       const slot = this.slots[index]; if (!slot) return;
       const amount = button === 0 ? 1 : slot.get()?.count ?? 0;
-      let t = this.safeTake(slot, amount, 2147483647); if (t) this.host.drop(t);
-      if (button === 1) while (t && slot.get() && slot.get()!.id === t.id) { t = this.safeTake(slot, amount, 2147483647); if (t) this.host.drop(t); }
+      let t = this.safeTake(slot, amount, 2147483647); if (t) this.host.drop(t, true);
+      if (button === 1) while (t && slot.get() && slot.get()!.id === t.id) { t = this.safeTake(slot, amount, 2147483647); if (t) this.host.drop(t, true); }
       return;
     }
     if (type === 'pickup_all' && index >= 0) {
@@ -263,6 +272,7 @@ export class InventoryMenu extends CraftingBase {
     if (!ok) return null;
     slot.set(stack.count > 0 ? stack : null);
     if (stack.count === clicked.count) return null;
+    this.craftStat(slot, clicked.id, clicked.count - stack.count);
     slot.onTake(stack);
     if (index === 0 && stack.count > 0) this.host.drop(stack);
     return clicked;
@@ -287,6 +297,7 @@ export class CraftingMenu extends CraftingBase {
     if (!ok) return null;
     slot.set(stack.count > 0 ? stack : null);
     if (stack.count === clicked.count) return null;
+    this.craftStat(slot, clicked.id, clicked.count - stack.count);
     slot.onTake(stack);
     if (index === 0 && stack.count > 0) this.host.drop(stack);
     return clicked;
@@ -457,6 +468,7 @@ class FuelSlot extends Slot {
   maxStack(s: ItemStack, items: Items): number { return s.id === 'bucket' ? 1 : items.maxStack(s.id); }
 }
 class FurnaceResultSlot extends Slot {
+  crafts = true;
   constructor(list: StackList, x: number, y: number, private f: FurnaceAccess) { super(list, 2, x, y); }
   mayPlace(): boolean { return false; }
   onTake() { this.f.takeXp(); }
@@ -533,6 +545,7 @@ export class FurnaceMenu extends Menu {
     if (!ok) return null;
     slot.set(stack.count > 0 ? stack : null);
     if (stack.count === clicked.count) return null;
+    this.craftStat(slot, clicked.id, clicked.count - stack.count);
     slot.onTake(stack);
     return clicked;
   }
