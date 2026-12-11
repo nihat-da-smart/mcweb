@@ -96,7 +96,7 @@ export class Wolf extends Mob {
       this.isWet = true;
       if (this.isShaking) this.cancelShake();
     } else if ((this.isWet || this.isShaking) && this.isShaking) {
-      if (this.shakeAnim === 0) this.playSound('entity.wolf.shake', 0.4, (this.rnd.float() - this.rnd.float()) * 0.2 + 1);
+      if (this.shakeAnim === 0) { this.playSound('entity.wolf.shake', 0.4, (this.rnd.float() - this.rnd.float()) * 0.2 + 1); this.gameEvent('entity_action'); }
       this.shakeAnimO = this.shakeAnim; this.shakeAnim = f(this.shakeAnim + 0.05);
       if (this.shakeAnimO >= 2) { this.isWet = false; this.isShaking = false; this.shakeAnimO = 0; this.shakeAnim = 0; }
       if (this.shakeAnim > 0.4) {

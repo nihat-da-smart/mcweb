@@ -135,7 +135,7 @@ class LookForPlayer extends Goal {
 }
 /** EndermanTakeBlockGoal: now and then it lifts a block it can reach (the enderman_holdable tag) */
 class TakeBlock extends Goal {
-  constructor(private m: Enderman, private holdable: Set<string>, private take: (x: number, y: number, z: number) => void) { super(); }
+  constructor(private m: Enderman, private holdable: Set<string>, private take: (x: number, y: number, z: number, by: Mob) => void) { super(); }
   canUse() { return !this.m.carried && this.m.world.mobGriefing() && this.m.rnd.int(10) === 0; }
   tick() {
     const m = this.m, w = m.world, x = Math.floor(m.x - 2 + m.rnd.double() * 4), y = Math.floor(m.y + m.rnd.double() * 3), z = Math.floor(m.z - 2 + m.rnd.double() * 4);
@@ -143,23 +143,23 @@ class TakeBlock extends Goal {
     if (!this.holdable.has(name)) return;
     // reachable: the outline clip from the middle of its own block at that height ends at the block
     if (!w.clipReaches(Math.floor(m.x) + 0.5, y + 0.5, Math.floor(m.z) + 0.5, x, y, z)) return;
-    this.take(x, y, z); m.carried = w.blocks.id(name);
+    this.take(x, y, z, m); m.carried = w.blocks.id(name);
   }
 }
 /** EndermanLeaveBlockGoal: and sets it down again somewhere around its feet */
 class LeaveBlock extends Goal {
-  constructor(private m: Enderman, private place: (x: number, y: number, z: number, state: number) => boolean) { super(); }
+  constructor(private m: Enderman, private place: (x: number, y: number, z: number, state: number, by: Mob) => boolean) { super(); }
   canUse() { return !!this.m.carried && this.m.world.mobGriefing() && this.m.rnd.int(1000) === 0; }
   tick() {
     const m = this.m, w = m.world, info = w.info, x = Math.floor(m.x - 1 + m.rnd.double() * 2), y = Math.floor(m.y + m.rnd.double() * 2), z = Math.floor(m.z - 1 + m.rnd.double() * 2);
     const here = w.getState(x, y, z), below = w.getState(x, y - 1, z);
     if (!(here === 0 || (info.flags[here] & 1)) || below === 0 || (info.flags[below] & 1) || w.blocks.name(below) === 'bedrock' || !(info.flags[below] & 8192)) return;
     for (const o of w.mobs) { if (o !== m && o.alive) { const b = o.box(); if (b[0] < x + 1 && b[3] > x && b[1] < y + 1 && b[4] > y && b[2] < z + 1 && b[5] > z) return; } }
-    if (this.place(x, y, z, m.carried)) m.carried = 0;
+    if (this.place(x, y, z, m.carried, m)) m.carried = 0;
   }
 }
 
-export interface EndermanHooks { take(x: number, y: number, z: number): void; place(x: number, y: number, z: number, state: number): boolean; holdable: Set<string>; }
+export interface EndermanHooks { take(x: number, y: number, z: number, by: Mob): void; place(x: number, y: number, z: number, state: number, by: Mob): boolean; holdable: Set<string>; }
 export function enderman(h: EndermanHooks): MobDef {
   return {
     type: 'enderman', width: 0.6, height: 2.9, eye: 2.55, babyWidth: 0.6, babyHeight: 2.9, babyEye: 2.55, maxHealth: 40, speed: 0.3, stepHeight: 1, monster: true, attackDamage: 7, followRange: 64,

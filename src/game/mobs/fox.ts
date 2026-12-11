@@ -47,13 +47,30 @@ export class Fox extends Mob {
       this.eaten++;
       const food = this.hand && this.world.itemData.get(this.hand, 'food') && this.world.itemData.get(this.hand, 'consumable');
       if (food && !this.target && this.onGround && !this.sleeping) {
-        if (this.eaten > 600) { this.hand = null; this.eaten = 0; }
+        if (this.eaten > 600) { this.finishEating(); this.eaten = 0; }
         else if (this.eaten > 560 && this.rnd.float() < 0.1) { this.playSound('entity.fox.eat', 1, 1); for (let i = 0; i < 8; i++) this.world.itemCrumb(this.hand!, this.x, this.y + 0.3, this.z); }
       }
       if (!this.target || !this.target.alive) { this.data.crouching = false; this.data.interested = false; }
     }
     if (this.sleeping) { this.jumping = false; this.xxa = 0; this.zza = 0; }
     super.aiStep();
+  }
+  /**
+   * Item.finishUsingItem with Consumable.onConsume: crumbs and the eating sound, the food's effects on the fox, GameEvent.EAT,
+   * and what the food leaves (a bowl) stays in its mouth
+   */
+  private finishEating() {
+    const id = this.hand!, w = this.world, c = w.itemData.get(id, 'consumable') ?? {}, drink = c.animation === 'drink';
+    for (let i = 0; i < 16; i++) w.itemCrumb(id, this.x, this.eyeY, this.z);
+    const snd = String((typeof c.sound === 'string' ? c.sound : c.sound?.sound_id) ?? (drink ? 'entity.generic.drink' : 'entity.generic.eat')).replace(/^minecraft:/, '');
+    this.playSound(snd, drink ? 0.5 : this.rnd.int(2) === 0 ? 0.5 : 1, drink ? 0.9 + this.rnd.float() * 0.1 : 1 + 0.2 * (this.rnd.float() - this.rnd.float()));
+    for (const e of c.on_consume_effects ?? []) {
+      if (String(e.type).replace(/^minecraft:/, '') !== 'apply_effects' || (e.probability !== undefined && this.rnd.float() >= e.probability)) continue;
+      for (const x of e.effects ?? []) this.effects.add({ id: String(x.id).replace(/^minecraft:/, ''), dur: x.duration ?? 0, amp: x.amplifier ?? 0 });
+    }
+    this.gameEvent(drink ? 'drink' : 'eat');
+    const rest = w.itemData.get(id, 'use_remainder');
+    this.hand = rest ? String(rest.id ?? rest).replace(/^minecraft:/, '') : null;
   }
   /** FoxBehaviorGoal.alertable: something that keeps it awake within twelve blocks (six up and down) */
   alertable(): boolean {
@@ -114,7 +131,11 @@ class EatBerriesGoal extends MoveToBlockGoal {
   protected acceptedDistance() { return 2; }
   canUse() { return !this.fox.sleeping && super.canUse(); }
   start() { this.waited = 0; this.fox.data.sitting = false; super.start(); }
-  protected valid(x: number, y: number, z: number): boolean { const w = this.fox.world, s = w.getState(x, y, z); return w.blocks.name(s) === 'sweet_berry_bush' && +(w.blocks.get(s, 'age') ?? 0) >= 2; }
+  /** isValidTarget: a sweet berry bush with berries, or cave vines with glow berries */
+  protected valid(x: number, y: number, z: number): boolean {
+    const w = this.fox.world, s = w.getState(x, y, z), n = w.blocks.name(s);
+    return (n === 'sweet_berry_bush' && +(w.blocks.get(s, 'age') ?? 0) >= 2) || ((n === 'cave_vines' || n === 'cave_vines_plant') && w.blocks.get(s, 'berries') === 'true');
+  }
   tick() {
     const f = this.fox, w = f.world;
     if (this.isReached()) { if (this.waited >= 40) this.pick(); else this.waited++; }
@@ -123,12 +144,16 @@ class EatBerriesGoal extends MoveToBlockGoal {
   }
   private pick() {
     const f = this.fox, w = f.world, p = this.pos; if (!w.mobGriefing()) return;
-    const s = w.getState(p[0], p[1], p[2]); if (w.blocks.name(s) !== 'sweet_berry_bush') return;
+    const s = w.getState(p[0], p[1], p[2]), kind = w.blocks.name(s);
+    // pickGlowBerry: CaveVines.use, by the fox
+    if (kind === 'cave_vines' || kind === 'cave_vines_plant') { w.useBlockBy?.(p[0], p[1], p[2], f); return; }
+    if (kind !== 'sweet_berry_bush') return;
     const age = +(w.blocks.get(s, 'age') ?? 0); let n = 1 + f.rnd.int(2) + (age === 3 ? 1 : 0);
     if (!f.hand) { f.hand = 'sweet_berries'; n--; }
     if (n > 0) w.spawnItem(p[0] + 0.5, p[1] + 0.5, p[2] + 0.5, { id: 'sweet_berries', count: n });
     f.playSound('block.sweet_berry_bush.pick_berries', 1, 1);
     w.setBlock(p[0], p[1], p[2], w.blocks.with(s, 'age', '1'));
+    w.gameEvent?.('block_change', p[0] + 0.5, p[1] + 0.5, p[2] + 0.5, f);
   }
 }
 /** Fox.PerchAndSearchGoal: now and then it sits down and looks about a few times */
@@ -149,6 +174,8 @@ class FoxPanicGoal extends PanicGoal {
 export function fox(biomeHas: (biome: string, tag: string) => boolean): MobDef {
   return {
     type: 'fox', width: 0.6, height: 0.7, eye: 0.4, babyWidth: 0.36, babyHeight: 0.42, babyEye: 0.24, maxHealth: 10, speed: 0.3, attackDamage: 2, followRange: 32, shadow: 0.4, food: 'fox_food', eatSound: () => 'entity.fox.eat',
+    // (Fox.createAttributes: five blocks fall safely)
+    safeFall: 5,
     sounds: { ambient: 'entity.fox.ambient', hurt: 'entity.fox.hurt', death: 'entity.fox.death', step: '' },
     create: (w, d) => new Fox(w, d),
     // Fox.checkFoxSpawnRules: on the ground of foxes and bright enough

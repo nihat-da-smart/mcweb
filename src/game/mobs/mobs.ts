@@ -95,7 +95,7 @@ export class Mobs {
       thundering: () => g.weather.isThundering(),
       mobGriefing: () => g.rules.mobGriefing !== false,
       spawningMonsters: () => g.rules.spawnMobs && g.rules.spawnMonsters,
-      setBlock: (x, y, z, st) => { g.sim.setBlock(x, y, z, st, 3); }, destroyBlock: (x, y, z, drop) => { g.sim.destroyBlock(x, y, z, drop); },
+      setBlock: (x, y, z, st) => { g.sim.setBlock(x, y, z, st, 3); }, destroyBlock: (x, y, z, drop, by) => { const was = g.sim.actor; g.sim.actor = by ?? null; try { g.sim.destroyBlock(x, y, z, drop); } finally { g.sim.actor = was; } },
       breakEffect: (x, y, z, st) => g.sim.event(2001, x, y, z, st), biomeAt: (x, y, z) => this.biomeAt(x, y, z),
       heightAt: (x, z) => g.weather.height(x, z),
       clipReaches: (x, y, z, bx, by, bz) => { const h = clipLine(g.world, b, info, x, y, z, bx + 0.5, by + 0.5, bz + 0.5); return !h || (h.bx === bx && h.by === by && h.bz === bz); },
@@ -118,7 +118,7 @@ export class Mobs {
       throwProjectile: (owner, item, x, y, z, dx, dy, dz, pow, unc) => g.projectiles.throwFromMob(owner, item, x, y, z, dx, dy, dz, pow, unc),
       biomeTag: (biome, tag) => (g.worldgen.biomeTags['minecraft:' + tag] ?? []).includes('minecraft:' + biome),
       canSurvive: (x, y, z, block) => g.sim.rules.canSurvive(b.id(block), x, y, z, g.sim),
-      eject: (m) => { if (g.player.vehicle === m) g.mounts.dismount(); }, riderFall: (dist) => sv().riderFall(dist),
+      eject: (m) => { if (g.player.vehicle === m) g.mounts.dismount(); }, riderFall: (dist, mult, type) => sv().riderFall(dist, mult, type),
       dismountPlayer: () => { if (g.player.vehicle) g.mounts.dismount(); }, dismount: (m) => this.dismount(m),
       playerSwimming: () => g.player.swimming,
       locateStructure: async (tag, x, y, z) => {
@@ -186,7 +186,9 @@ export class Mobs {
       gameEvent: (event, x, y, z, src, state) => g.vibes?.post(event, x, y, z, (src ?? null) as GSource | null, state ?? -1),
       visualClear: (x0, y0, z0, x1, y1, z1) => clearLine(g.world, g.info, x0, y0, z0, x1, y1, z1, self.visualShapes()),
       crumble: (x, y, z, state) => g.effects.crumble(x, y, z, b.parse(state)),
-      blockDust: (state, x, y, z, bx, by, bz) => g.effects.blockDust(state, x, y, z, 0, 0, 0, bx, by, bz),
+      blockDust: (state, x, y, z, bx, by, bz, xa = 0, ya = 0, za = 0) => g.effects.blockDust(state, x, y, z, xa, ya, za, bx, by, bz),
+      turnToBase: (state, x, y, z, src) => g.sim.turnToBase(state, x, y, z, src),
+      useBlockBy: (x, y, z, by) => { const was = g.sim.actor; g.sim.actor = by; try { g.sim.useBlock(x, y, z, { facing: 2, emptyHand: true }); } finally { g.sim.actor = was; } },
       hearts: { protects: (x, y, z, m) => m instanceof Creaking && g.hearts.protects(x, y, z, m), hurt: (x, y, z) => g.hearts.creakingHurt(x, y, z) },
       throwPotion: (owner, potion, dx, dy, dz, power, uncertainty) => g.projectiles.throwPotion(owner, potion, dx, dy, dz, power, uncertainty),
       spit: (owner, x, y, z) => g.projectiles.spit(owner, x, y, z),
@@ -260,8 +262,8 @@ export class Mobs {
           return out;
         },
         throwItem: (x, y, z, stack, vx, vy, vz, delay = 10) => { sv().entities.spawn(x, y, z, stack, vx, vy, vz, delay); },
-        compost: (x, y, z, st, id) => g.composter.insert(x, y, z, st, id),
-        extractCompost: (x, y, z, st) => g.composter.extract(x, y, z, st),
+        compost: (x, y, z, st, id, by) => g.composter.insert(x, y, z, st, id, by),
+        extractCompost: (x, y, z, st, by) => g.composter.extract(x, y, z, st, by),
         compostEffects: (x, y, z, ok) => g.composter.fillEffects(x, y, z, ok),
         // DoorBlock.setOpen: the door's own sound (BlockSetType)
         setDoorOpen: (x, y, z, open) => {
@@ -298,11 +300,12 @@ export class Mobs {
       },
       enderman: {
         holdable,
-        take: (x, y, z) => { g.sim.setBlock(x, y, z, 0, 3); },
-        place: (x, y, z, st) => {
+        // (EndermanTakeBlockGoal and EndermanLeaveBlockGoal: GameEvent.BLOCK_DESTROY and BLOCK_PLACE, by the enderman)
+        take: (x, y, z, by) => { const s = g.world.getState(x, y, z); g.sim.setBlock(x, y, z, 0, 3); g.vibes.atBlock('block_destroy', x, y, z, by, s); },
+        place: (x, y, z, st, by) => {
           const sim = g.sim, s2 = sim.shapes.fromNeighbours(st, x, y, z, sim, sim, sim.random);
           if (!sim.rules.canSurvive(s2, x, y, z, sim)) return false;
-          sim.setBlock(x, y, z, s2, 3); return true;
+          sim.setBlock(x, y, z, s2, 3); g.vibes.atBlock('block_place', x, y, z, by, s2); return true;
         },
       },
       eatBlock: (x, y, z, grassBlock) => {
@@ -498,7 +501,8 @@ export class Mobs {
       const mine = this.leashedTo('player', m.x, m.y + m.height / 2, m.z);
       let any = false;
       for (const o of mine) if (this.canAttach(o, m)) { this.setLeash(o, m); any = true; }
-      if (any) { m.playSound('item.lead.tied', 1, 1); return true; }
+      // (GameEvent.ENTITY_ACTION at the middle of its block)
+      if (any) { this.interactQuiet = true; g.vibes.atBlock('entity_action', Math.floor(m.x), Math.floor(m.y), Math.floor(m.z), this.player); m.playSound('item.lead.tied', 1, 1); return true; }
     }
     if (held?.id === 'shears') {
       // Entity.shearOffAllLeashConnections
@@ -506,6 +510,8 @@ export class Mobs {
       if (m.leash || on.length) {
         if (m.leash) this.dropLeash(m, true);
         for (const o of on) this.dropLeash(o, true);
+        // (Entity.dropAllLeashConnections: GameEvent.SHEAR)
+        this.interactQuiet = true; g.vibes.post('shear', m.x, m.y, m.z, this.player);
         g.sounds.play('item.shears.snip', 1, 1, [m.x, m.y, m.z]);
         if (!sv.creative) sv.damageHeld(1);
         return true;
@@ -515,12 +521,27 @@ export class Mobs {
     if (m.leash === 'player') { this.dropLeash(m, !sv.creative); m.playSound('item.lead.untied', 1, 1); return true; }
     if (held?.id === 'lead' && this.canAttach(m, 'player')) {
       if (m.leash) this.dropLeash(m, true);
-      this.setLeash(m, 'player');
+      this.setLeash(m, 'player'); this.interactQuiet = true;
       m.playSound('item.lead.tied', 1, 1);
       if (!sv.creative) sv.consumeHeld(1);
       void p; return true;
     }
     return null;
+  }
+  /** Entity.shearOffAllLeashConnections by a dispenser's shears: every lead on a mob or a knot in the block cut (GameEvent.SHEAR) */
+  cutLeashesIn(box: number[]): boolean {
+    const g = this.game, meets = (q: number[]) => box[0] < q[3] && box[3] > q[0] && box[1] < q[4] && box[4] > q[1] && box[2] < q[5] && box[5] > q[2];
+    const cut = (x: number, y: number, z: number, list: Mob[]) => { for (const o of list) this.dropLeash(o, true); g.vibes.post('shear', x, y, z, null); g.sounds.play('item.shears.snip', 1, 1, [x, y, z]); return true; };
+    for (const m of this.list) {
+      if (m.removed || !meets(m.box())) continue;
+      const on = this.leashedTo(m, m.x, m.y, m.z);
+      if (m.leash || on.length) { if (m.leash) this.dropLeash(m, true); return cut(m.x, m.y, m.z, on); }
+    }
+    for (const k of this.knots) {
+      if (k.removed || !meets(k.box())) continue;
+      const on = this.leashedTo(k, k.px, k.py, k.pz); if (on.length) return cut(k.px, k.py, k.pz, on);
+    }
+    return false;
   }
   /** LeadItem.bindPlayerMobs: the player's mobs within the 32 blocks around are tied to a knot on the fence */
   bindPlayerMobs(x: number, y: number, z: number): boolean {
@@ -528,7 +549,7 @@ export class Mobs {
     const had = this.knots.find((q) => !q.removed && q.x === x && q.y === y && q.z === z), k = had ?? this.getOrCreateKnot(x, y, z);
     let any = false;
     for (const m of mine) if (this.canAttach(m, k)) { this.setLeash(m, k); any = true; }
-    if (any) { this.game.sounds.play('item.lead.tied', 1, 1, [k.px, k.py, k.pz]); return true; }
+    if (any) { this.game.sounds.play('item.lead.tied', 1, 1, [k.px, k.py, k.pz]); this.game.vibes.atBlock('block_attach', x, y, z, this.player); return true; }
     if (!had) k.removed = true;
     return false;
   }
@@ -537,13 +558,14 @@ export class Mobs {
     const g = this.game, sv = g.survival, held = sv.inv.held;
     if (held?.id === 'shears') {
       const on = this.leashedTo(k, k.px, k.py, k.pz);
-      if (on.length) { for (const o of on) this.dropLeash(o, true); g.sounds.play('item.shears.snip', 1, 1, [k.px, k.py, k.pz]); if (!sv.creative) sv.damageHeld(1); return true; }
+      if (on.length) { for (const o of on) this.dropLeash(o, true); g.vibes.post('shear', k.px, k.py, k.pz, this.player); g.sounds.play('item.shears.snip', 1, 1, [k.px, k.py, k.pz]); if (!sv.creative) sv.damageHeld(1); return true; }
     }
     let attached = false;
     for (const m of this.leashedTo('player', k.px, k.py, k.pz)) if (this.canAttach(m, k)) { this.setLeash(m, k); attached = true; }
     let back = false;
     if (!attached && !g.input.shift) for (const m of this.leashedTo(k, k.px, k.py, k.pz)) if (this.canAttach(m, 'player')) { this.setLeash(m, 'player'); back = true; }
     if (!attached && !back) return false;
+    g.vibes.post('block_attach', k.px, k.py, k.pz, this.player);
     g.sounds.play('item.lead.tied', 1, 1, [k.px, k.py, k.pz]);
     return true;
   }
@@ -605,34 +627,38 @@ export class Mobs {
    * CarvedPumpkinBlock.trySpawnGolem: a T of iron blocks under the pumpkin (air beside the head and the foot), standing or lying
    * in any direction, becomes an iron golem built by a player; the blocks break away
    */
-  pumpkinPlaced(x: number, y: number, z: number) {
+  pumpkinPlaced(x: number, y: number, z: number, build = true): boolean {
     const g = this.game, w = g.world, b = g.blocks, D: [number, number, number][] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
     const name = (p: number[]) => b.name(w.getState(p[0], p[1], p[2]));
     const add = (p: number[], d: number[], k: number) => [p[0] + d[0] * k, p[1] + d[1] * k, p[2] + d[2] * k];
-    const head = [x, y, z]; if (name(head) !== 'carved_pumpkin' && name(head) !== 'jack_o_lantern') return;
+    // (CarvedPumpkinBlock.canSpawnGolem, `build` false: only whether the body of one stands there, under no head yet)
+    const head = [x, y, z]; if (build && name(head) !== 'carved_pumpkin' && name(head) !== 'jack_o_lantern') return false;
     // the snow golem first: two snow blocks under the pumpkin, in any direction
     for (const up of D) {
       const body = add(head, up, -1), foot = add(head, up, -2);
       if (name(body) !== 'snow_block' || name(foot) !== 'snow_block') continue;
+      if (!build) return true;
       for (const p of [head, body, foot]) { const st = w.getState(p[0], p[1], p[2]); g.sim.setBlock(p[0], p[1], p[2], 0, 2); g.sim.event(2001, p[0], p[1], p[2], st); }
       const m = this.spawn('snow_golem', foot[0] + 0.5, foot[1] + 0.05, foot[2] + 0.5, false, 0);
       if (m) m.data.persistent = true;
       for (const p of [head, body, foot]) g.sim.updateNeighborsAt(p[0], p[1], p[2], b.stateBlock[0]);
-      return;
+      return true;
     }
     for (const up of D) for (const right of D) {
       if (right[0] * up[0] + right[1] * up[1] + right[2] * up[2] !== 0) continue;
       const body = add(head, up, -1), foot = add(head, up, -2);
       const iron = [body, add(body, right, -1), add(body, right, 1), foot], air = [add(head, right, -1), add(head, right, 1), add(foot, right, -1), add(foot, right, 1)];
       if (!iron.every((p) => name(p) === 'iron_block') || !air.every((p) => b.name(w.getState(p[0], p[1], p[2])) === 'air' || name(p) === 'cave_air' || name(p) === 'void_air')) continue;
+      if (!build) return true;
       // clearPatternBlocks: each block breaks with its particles
       for (const p of [head, ...iron]) { const st = w.getState(p[0], p[1], p[2]); g.sim.setBlock(p[0], p[1], p[2], 0, 2); g.sim.event(2001, p[0], p[1], p[2], st); }
       const m = this.spawn('iron_golem', foot[0] + 0.5, foot[1] + 0.05, foot[2] + 0.5, false, 0);
       if (m) { m.data.playerCreated = true; m.data.persistent = true; }
       // updatePatternBlocks: the neighbours learn of the change
       for (const p of [head, ...iron]) g.sim.updateNeighborsAt(p[0], p[1], p[2], b.stateBlock[0]);
-      return;
+      return true;
     }
+    return false;
   }
   /**
    * LivingEntity.createWitherRose: where mobs may change the world, a wither rose takes the spot (if it is air and the rose
@@ -792,10 +818,11 @@ export class Mobs {
 
   // ---------------- chunk generation spawns
   /** Heightmap MOTION_BLOCKING_NO_LEAVES: the first free y above the highest block that stops movement and is not leaves */
-  /** Entity.startRiding for a mob on a mob (a raider on a ravager) */
-  ride(rider: Mob, vehicle: Mob) {
+  /** Entity.startRiding for a mob on a mob (a raider on a ravager): GameEvent.ENTITY_MOUNT where the mount is (not when a save is loaded) */
+  ride(rider: Mob, vehicle: Mob, events = true) {
     if (rider.vehicle instanceof Mob) rider.vehicle.riders = rider.vehicle.riders.filter((r) => r !== rider);
     rider.vehicle = vehicle; vehicle.riders.push(rider);
+    if (events) this.game.vibes.post('entity_mount', vehicle.x, vehicle.y, vehicle.z, rider);
     this.positionRider(vehicle, rider); rider.ox = rider.x; rider.oy = rider.y; rider.oz = rider.z;
   }
   /** a mob that was just spawned taken back, with whoever rides it */
@@ -804,17 +831,20 @@ export class Mobs {
     for (const q of gone) q.removed = true;
     this.list = this.list.filter((q) => !gone.has(q));
   }
-  /** Entity.stopRiding for a mob on a mob: it gets off where it is */
+  /** Entity.stopRiding for a mob on a mob: it gets off where it is (GameEvent.ENTITY_DISMOUNT where the mount is) */
   dismount(r: Mob) {
     const v = r.vehicle; if (!(v instanceof Mob)) return;
     v.riders = v.riders.filter((q) => q !== r); r.vehicle = null;
+    this.game.vibes.post('entity_dismount', v.x, v.y, v.z, r);
   }
   /** Entity.rideTick for the passengers of a mob: each ticks after it, then goes where it sits (positionRider); the dead get off */
   private tickRiders(v: Mob) {
+    // (Entity.removeVehicle: a rider that is gone, or whose mount is, gets off with GameEvent.ENTITY_DISMOUNT)
+    const off = (r: Mob) => { r.vehicle = null; v.riders = v.riders.filter((q) => q !== r); this.game.vibes.post('entity_dismount', v.x, v.y, v.z, r); };
     for (const r of v.riders.slice()) {
-      if (r.removed || v.removed) { r.vehicle = null; v.riders = v.riders.filter((q) => q !== r); continue; }
+      if (r.removed || v.removed) { off(r); continue; }
       r.vx = r.vy = r.vz = 0; r.tick();
-      if (r.removed) { r.vehicle = null; v.riders = v.riders.filter((q) => q !== r); continue; }
+      if (r.removed) { off(r); continue; }
       this.positionRider(v, r);
     }
   }
@@ -966,7 +996,7 @@ export class Mobs {
       if (p.vehicle === m && !m.removed) g.mounts.positionRider(m as Horse | SteerableMob);
       // Entity.applyEffectsFromBlocks: the blocks a mob stands in hear about it (pressure plates)
       if (!m.removed) {
-        g.touchBox(m.box(), m);
+        g.touchBox(m.box(), m, m.onGround);
         // (and TurtleEggBlock.stepOn: a mob may crack a turtle egg it stands on)
         if (m.onGround) { g.sim.redstone.touchOre(Math.floor(m.x), Math.floor(m.y - 0.2), Math.floor(m.z)); g.turtleEggs.tread(Math.floor(m.x), Math.floor(m.y - 0.2), Math.floor(m.z), m, 100); g.sculk.stepOn(Math.floor(m.x), Math.floor(m.y - 0.2), Math.floor(m.z), m, m.x, m.y, m.z); }
       }
@@ -1359,10 +1389,13 @@ export class Mobs {
     }
     // ItemEntity.hurtServer: five points of damage destroy a dropped stack (the ones lying there before the blast: what its
     // victims drop comes after)
+    // (no harm from a mob's blast without mob griefing)
+    const mobBlast = (o.owner ?? o.source) instanceof Mob && g.rules.mobGriefing === false;
     for (const e of sv.entities.items) {
       if (e.dead) continue;
       const h = hit(e.x, e.y, e.z, e.y + 0.2125, [e.x - 0.125, e.y, e.z - 0.125, e.x + 0.125, e.y + 0.25, e.z + 0.125]); if (!h) continue;
-      e.health = Math.trunc((e.health ?? 5) - h[0]); if (e.health <= 0) e.dead = true; else { e.vx += h[1]; e.vy += h[2]; e.vz += h[3]; }
+      if (!mobBlast) sv.entities.hurt(e, h[0], false, o.owner ?? o.source ?? null);
+      if (!e.dead) { e.vx += h[1]; e.vy += h[2]; e.vz += h[3]; }
     }
     for (const m of this.list) {
       if (m === o.source || m.removed || m.ignoresExplosion()) continue;
@@ -1609,9 +1642,23 @@ export class Mobs {
     if (m) m.playSound(m.def.sounds.ambient);
     return m;
   }
-  /** Shearable.shear for a mob that is ready (Sheep.readyForShearing): one to three blocks of wool hop away */
+  /**
+   * Shearable.shear for a mob that is ready (readyForShearing): a sheep's wool hops away, a bogged loses its mushrooms, a
+   * mooshroom its mushrooms (and becomes a cow), a snow golem its pumpkin
+   */
   shear(m: Mob): boolean {
     const g = this.game;
+    if (!m.alive) return false;
+    if (m.def.type === 'mooshroom' && !m.baby) {
+      m.playSound('entity.mooshroom.shear', 1, 1);
+      const drops = this.world.loot('shearing/mooshroom/' + (m.data.variant ?? 'red'), m), cow = this.convert(m, 'cow');
+      if (cow) {
+        g.effects.spawn('explosion', m.x, m.y + m.height * 0.5, m.z);
+        for (const s of drops) for (let i = 0; i < s.count; i++) g.survival.entities.spawn(m.x, m.y + m.height, m.z, { id: s.id, count: 1 });
+      }
+      return true;
+    }
+    if (m instanceof SnowGolem) return m.shear();
     // Bogged.shear: its mushrooms
     if (m.def.type === 'bogged' && !m.data.sheared) {
       g.sounds.play('entity.bogged.shear', 1, 1, [m.x, m.y, m.z]); m.data.sheared = true;
@@ -1625,12 +1672,17 @@ export class Mobs {
     return true;
   }
   /** right click on a mob; true when something happened */
-  /** Mob.interact: GameEvent.ENTITY_INTERACT by the player when the interaction did something */
+  /**
+   * Mob.interact: GameEvent.ENTITY_INTERACT by the player when the interaction did something (the leads and the shearing of
+   * what a mob wears are Entity.interact, with events of their own or none)
+   */
   interact(m: Mob): boolean {
+    this.interactQuiet = false;
     const done = this.interactWith(m);
-    if (done && !m.removed) this.game.vibes.post('entity_interact', m.x, m.y, m.z, this.player);
+    if (done && !this.interactQuiet) this.game.vibes.post('entity_interact', m.x, m.y, m.z, this.player);
     return done;
   }
+  private interactQuiet = false;
   private interactWith(m: Mob): boolean {
     const g = this.game, sv = g.survival, held = sv.inv.held;
     // Mob.checkAndHandleImportantInteractions and NameTagItem.interactLivingEntity: a name tag with a name names the mob, which
@@ -1649,6 +1701,7 @@ export class Mobs {
     }
     if ((m.def.type === 'sheep' || m.def.type === 'bogged') && held?.id === 'shears') {
       if (!this.shear(m)) return false;
+      g.vibes.post('shear', m.x, m.y, m.z, this.player);
       if (!sv.creative) sv.damageHeld(1);
       return true;
     }
@@ -1660,12 +1713,7 @@ export class Mobs {
       return true;
     }
     if (m.def.type === 'mooshroom' && !m.baby && held?.id === 'shears') {
-      m.playSound('entity.mooshroom.shear', 1, 1);
-      const drops = this.world.loot('shearing/mooshroom/' + (m.data.variant ?? 'red'), m), cow = this.convert(m, 'cow');
-      if (cow) {
-        g.effects.spawn('explosion', m.x, m.y + m.height * 0.5, m.z);
-        for (const s of drops) for (let i = 0; i < s.count; i++) g.survival.entities.spawn(m.x, m.y + m.height, m.z, { id: s.id, count: 1 });
-      }
+      this.shear(m); g.vibes.post('shear', m.x, m.y, m.z, this.player);
       if (!sv.creative) sv.damageHeld(1);
       return true;
     }
@@ -1714,12 +1762,14 @@ export class Mobs {
     // Entity.interact: shears take off a mount's armour, then its saddle (Mob.attemptToShearEquipment)
     if (m instanceof Horse && held?.id === 'shears' && !g.input.shift) {
       const st = m.shearEquipment();
-      if (st) { sv.entities.spawn(m.x, m.y + (m.def.seat ?? 0), m.z, st); if (!sv.creative) sv.damageHeld(1); return true; }
+      // (Mob.shearItem: GameEvent.SHEAR)
+      if (st) { sv.entities.spawn(m.x, m.y + (m.def.seat ?? 0), m.z, st); g.vibes.post('shear', m.x, m.y, m.z, this.player); this.interactQuiet = true; if (!sv.creative) sv.damageHeld(1); return true; }
     }
     // Mob.attemptToShearEquipment: shears take a pig's or strider's saddle off
     if (m instanceof SteerableMob && held?.id === 'shears' && m.saddled && !g.input.shift) {
       const st = m.data.saddle; m.data.saddle = undefined;
       sv.entities.spawn(m.x, m.y + 1, m.z, st); m.playSound('item.saddle.unequip', 1, 1);
+      g.vibes.post('shear', m.x, m.y, m.z, this.player); this.interactQuiet = true;
       if (!sv.creative) sv.damageHeld(1);
       return true;
     }
@@ -1739,12 +1789,13 @@ export class Mobs {
     // Mob.attemptToShearEquipment: shears take a tame wolf's armour off
     if (m instanceof Wolf && held?.id === 'shears' && m.tame && !g.input.shift) {
       const st = m.shearArmor();
-      if (st) { sv.entities.spawn(m.x, m.y + 0.81875, m.z, st); if (!sv.creative) sv.damageHeld(1); return true; }
+      if (st) { sv.entities.spawn(m.x, m.y + 0.81875, m.z, st); g.vibes.post('shear', m.x, m.y, m.z, this.player); this.interactQuiet = true; if (!sv.creative) sv.damageHeld(1); return true; }
     }
     if (m instanceof Wolf) { const r = m.interactWith(held?.id ?? null, held ?? null); if (r) { if (r === 'used' && !sv.creative) sv.consumeHeld(); return true; } }
     // SnowGolem.mobInteract: shears take its pumpkin off
     if (m instanceof SnowGolem && held?.id === 'shears') {
-      if (!m.shear()) return false;
+      if (!this.shear(m)) return false;
+      g.vibes.post('shear', m.x, m.y, m.z, this.player);
       if (!sv.creative) sv.damageHeld(1);
       return true;
     }
@@ -1831,7 +1882,7 @@ export class Mobs {
   private restoreWithRiders(o: any): Mob | null {
     const m = this.restore(o); if (!m) return null;
     this.list.push(m);
-    for (const p of Array.isArray(o.ps) ? o.ps : []) { const r = this.restoreWithRiders(p); if (r) this.ride(r, m); }
+    for (const p of Array.isArray(o.ps) ? o.ps : []) { const r = this.restoreWithRiders(p); if (r) this.ride(r, m, false); }
     return m;
   }
   /** a saved mob back in the world (a bee out of its hive) */

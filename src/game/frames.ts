@@ -64,6 +64,7 @@ export class Frames {
     this.sound(f, 'place');
     this.list.push(f);
     g.survival.consumeHeld();
+    { const c = this.center(f); g.vibes.post('entity_place', c[0], c[1], c[2], g.mobs.player); }
     return 1;
   }
   /** a frame a structure put there (the elytra of an end ship) */
@@ -87,23 +88,37 @@ export class Frames {
     if (!f.item) {
       if (!held) return false;
       this.setItem(f, held);
+      this.changed(f, true);
       sv.consumeHeld();
       return true;
     }
     this.sound(f, 'rotate_item');
     f.rotation = (f.rotation + 1) % 8;
     this.outputChanged(f);
+    this.changed(f, true);
     return true;
   }
+  /** GameEvent.BLOCK_CHANGE at the frame, from the player or no one */
+  private changed(f: Frame, player: boolean) { const c = this.center(f); this.g.vibes.post('block_change', c[0], c[1], c[2], player ? this.g.mobs.player : null); }
   /** ItemFrame.hurtServer from the player's blow: the item comes out first, then the frame itself */
   attack(f: Frame) {
     const creative = this.g.survival.creative;
     if (f.fixed) { if (creative) this.kill(f, 'player'); return; }
-    if (f.item) { this.dropItem(f, 'player', false); this.sound(f, 'remove_item'); return; }
+    if (f.item) { this.dropItem(f, 'player', false); this.changed(f, true); this.sound(f, 'remove_item'); return; }
     this.kill(f, 'player');
   }
-  /** BlockAttachedEntity.hurtServer: gone, with the break sound and what it drops */
-  kill(f: Frame, by: 'player' | null) { if (f.removed) return; f.removed = true; this.sound(f, 'break'); this.dropItem(f, by, true); }
+  /**
+   * BlockAttachedEntity.hurtServer (GameEvent.ENTITY_DIE from whoever broke it), or a frame that lost its wall (`died`
+   * false): gone, with the break sound and what it drops (ItemFrame.dropItem, GameEvent.BLOCK_CHANGE)
+   */
+  kill(f: Frame, by: 'player' | null, died = true) {
+    if (f.removed) return;
+    f.removed = true;
+    const c = this.center(f);
+    if (died) this.g.vibes.post('entity_die', c[0], c[1], c[2], by === 'player' ? this.g.mobs.player : null);
+    this.sound(f, 'break'); this.dropItem(f, by, true);
+    this.changed(f, by === 'player');
+  }
   /** ItemFrame.dropItem: nothing for a creative player; the frame (when broken) and the item it held */
   private dropItem(f: Frame, by: 'player' | null, withFrame: boolean) {
     if (f.fixed) return;
@@ -129,7 +144,7 @@ export class Frames {
     for (const f of this.list) {
       if (f.removed || !w.isLoaded(f.x, f.z)) continue;
       if (f.y < w.minY - 64) { f.removed = true; continue; }
-      if (f.check++ >= 100) { f.check = 0; if (!this.survives(f)) this.kill(f, null); }
+      if (f.check++ >= 100) { f.check = 0; if (!this.survives(f)) this.kill(f, null, false); }
     }
     if (this.list.some((f) => f.removed)) this.list = this.list.filter((f) => !f.removed);
   }

@@ -5,6 +5,8 @@ import { FISH_BUCKETS, BUCKET_SOUNDS } from './mobs/aquatic';
 import { Axolotl } from './mobs/axolotl';
 import type { Game, Hit } from '../engine/game';
 import type { GSource } from './vibrations';
+import type { Mob } from './mobs/entity';
+import { campfireSmoke } from './blockentity';
 import { F } from '../shared/stateinfo';
 import type { ItemStack } from './items';
 import { END } from './portal';
@@ -56,14 +58,49 @@ export class ItemUse {
       if (sv.items.maxStack(held.id) > 1) { if (t.consume_on_use) sv.consumeHeld(); } else sv.damageHeld(t.item_damage_per_use ?? 0);
       g.sim.setBlock(h.x, h.y, h.z, ns, 11);
       if (t.sound) g.sounds.play(short(t.sound), 1, 1, [h.x + 0.5, h.y + 0.5, h.z + 0.5]);
+      g.vibes.atBlock('block_change', h.x, h.y, h.z, g.mobs.player, ns);
+      // (a double copper chest: the other half changes with it)
+      if (t.transform_type === 'copper_chest' && g.info.isA(g.blocks.name(old), 'CopperChestBlock') && g.blocks.get(old, 'type') !== 'single') {
+        const o = this.otherChestHalf(h.x, h.y, h.z, old); if (o) g.vibes.atBlock('block_change', o[0], o[1], o[2], g.mobs.player, g.world.getState(o[0], o[1], o[2]));
+      }
       return true;
     }
     return false;
   }
+  /**
+   * HoneycombItem.useOn: copper of any age, and what is made of it, takes its waxed form (then it weathers no more); the wax
+   * shines off it. A double copper chest takes the wax on both halves
+   */
+  private wax(h: Hit): boolean {
+    const g = this.game, b = g.blocks, sv = g.survival, name = b.name(h.state), to = 'waxed_' + name;
+    if (name.startsWith('waxed_') || !b.has(to)) return false;
+    const ns = b.withPropertiesOf(b.id(to), h.state), at: [number, number, number] = [h.x + 0.5, h.y + 0.5, h.z + 0.5];
+    // (ItemStack.shrink: taken even from a creative player)
+    const held = sv.inv.held!; if (--held.count <= 0) sv.inv.items[sv.inv.heldSlot] = null;
+    g.sim.setBlock(h.x, h.y, h.z, ns, 11);
+    g.vibes.atBlock('block_change', h.x, h.y, h.z, g.mobs.player, ns);
+    g.signs.waxParticles(h.x, h.y, h.z);
+    g.sounds.play('item.honeycomb.wax_on', 1, 1, at);
+    if (g.info.isA(name, 'ChestBlock') && b.get(h.state, 'type') !== 'single') {
+      const o = this.otherChestHalf(h.x, h.y, h.z, h.state);
+      if (o) { g.vibes.atBlock('block_change', o[0], o[1], o[2], g.mobs.player, g.world.getState(o[0], o[1], o[2])); g.signs.waxParticles(o[0], o[1], o[2]); g.sounds.play('item.honeycomb.wax_on', 1, 1, at); }
+    }
+    return true;
+  }
+  /** ChestBlock.getConnectedBlockPos: the other half of a double chest */
+  private otherChestHalf(x: number, y: number, z: number, s: number): number[] | null {
+    const b = this.game.blocks, type = b.get(s, 'type'), f = ['north', 'east', 'south', 'west'].indexOf(b.get(s, 'facing') ?? 'north');
+    if (!type || type === 'single' || f < 0) return null;
+    const d = [[0, -1], [1, 0], [0, 1], [-1, 0]][(f + (type === 'left' ? 1 : 3)) & 3];
+    return [x + d[0], y, z + d[1]];
+  }
   /** BoneMealItem.useOn: the bone meal in the hand on a block */
   private boneMeal(h: Hit): boolean {
     if (!this.growAt(h.x, h.y, h.z)) return false;
-    this.game.survival.consumeHeld();
+    const sv = this.game.survival, st = sv.inv.held!;
+    sv.consumeHeld();
+    // (ItemStack.causeUseVibration on what is left of the stack: none once the last one is used)
+    if (st.count > 0) sv.useVibration(st, 'item_interact_finish');
     return true;
   }
   /** BoneMealItem.growCrop for the plants that can grow here so far (also what a dispenser does with bone meal) */
@@ -129,6 +166,13 @@ export class ItemUse {
   /** BucketPickup.pickupBlock at a position: a source block, or the water inside a waterlogged block. Returns the filled bucket or null */
   scoopAt(x: number, y: number, z: number, at: [number, number, number] = [x + 0.5, y + 0.5, z + 0.5]): string | null {
     const g = this.game, info = g.info, b = g.blocks, sim = g.sim, s = g.world.getState(x, y, z), fl = info.fluid[s];
+    if (b.name(s) === 'powder_snow') {
+      // PowderSnowBlock.pickupBlock: the snow comes up whole, with the dust of a broken block
+      sim.setBlock(x, y, z, 0, 11); sim.event(2001, x, y, z, s);
+      g.sounds.play('item.bucket.fill_powder_snow', 1, 1, at);
+      g.vibes.post('fluid_pickup', x + 0.5, y + 0.5, z + 0.5, (g.sim.actor ?? null) as GSource | null);
+      return 'powder_snow_bucket';
+    }
     if ((fl & 4) === 0) return null;
     const lava = (fl & 3) === 2;
     if (info.flags[s] & F.LIQUID) sim.setBlock(x, y, z, 0, 11);
@@ -153,7 +197,7 @@ export class ItemUse {
     const container = fluid === 1 && b.hasProp(s, 'waterlogged') && b.get(s, 'waterlogged') === 'false' && !(info.isA(b.name(s), 'SlabBlock') && b.get(s, 'type') === 'double');
     if (!(air || replace || container)) return false;
     if (fluid === 1 && this.evaporate(x, y, z)) return true;
-    if (container) { sim.setBlock(x, y, z, b.with(s, 'waterlogged', 'true'), 3); sim.fluidTick(x, y, z, 5); }
+    if (container) this.waterlog(x, y, z, s);
     else {
       if (replace && !air && !(info.flags[s] & F.LIQUID)) sim.destroyBlock(x, y, z, true);
       if (!sim.setBlock(x, y, z, b.id(fluid === 1 ? 'water' : 'lava'), 11) && (info.fluid[g.world.getState(x, y, z)] & 4) === 0) return false;
@@ -161,6 +205,21 @@ export class ItemUse {
     g.sounds.play(fluid === 1 ? 'item.bucket.empty' : 'item.bucket.empty_lava', 1, 1, [x + 0.5, y + 0.5, z + 0.5]);
     g.vibes.post('fluid_place', x + 0.5, y + 0.5, z + 0.5, null);
     return true;
+  }
+  /**
+   * SimpleWaterloggedBlock.placeLiquid: water into a block that holds it. CampfireBlock.placeLiquid: a lit campfire goes out
+   * with a hiss and a cloud of smoke (CampfireBlock.douse, GameEvent.BLOCK_CHANGE)
+   */
+  waterlog(x: number, y: number, z: number, s: number) {
+    const g = this.game, b = g.blocks, sim = g.sim;
+    let ns = b.with(s, 'waterlogged', 'true');
+    if (g.info.isA(b.name(s), 'CampfireBlock') && b.get(s, 'lit') === 'true') {
+      g.sounds.play('entity.generic.extinguish_fire', 1, 1, [x + 0.5, y + 0.5, z + 0.5]);
+      for (let i = 0; i < 20; i++) campfireSmoke(g.effects, x, y, z, b.get(s, 'signal_fire') === 'true', true);
+      g.vibes.atBlock('block_change', x, y, z);
+      ns = b.with(ns, 'lit', 'false');
+    }
+    sim.setBlock(x, y, z, ns, 3); sim.fluidTick(x, y, z, 5);
   }
   /**
    * EndPortalFrameBlock.getOrCreatePortalShape().find: BlockPattern.find of the ring of twelve frames with eyes, facing in,
@@ -191,6 +250,14 @@ export class ItemUse {
     const g = this.game, held = g.survival.inv.held; if (!held) return 0;
     const tr = g.itemData.get(held.id, 'block_transformer');
     if (tr && this.transform(String(tr), h)) return 1;
+    if (held.id === 'honeycomb' && this.wax(h)) return 1;
+    // ShearsItem.useOn: the tip of a growing plant (kelp, vines) is cut back so it grows no further
+    if (held.id === 'shears' && g.info.isA(g.blocks.name(h.state), 'GrowingPlantHeadBlock') && g.blocks.get(h.state, 'age') !== '25') {
+      g.sounds.play('block.growing_plant.crop', 1, 1, [h.x + 0.5, h.y + 0.5, h.z + 0.5]);
+      const ns = g.blocks.with(h.state, 'age', '25'); g.sim.setBlock(h.x, h.y, h.z, ns, 3);
+      g.vibes.atBlock('block_change', h.x, h.y, h.z, g.mobs.player, ns);
+      g.survival.damageHeld(1); return 1;
+    }
     if (held.id === 'bone_meal' && this.boneMeal(h)) return 1;
     if (held.id === 'flint_and_steel' || held.id === 'fire_charge') return this.ignite(h, held.id);
     // HangingEntityItem.useOn: a painting on the side of a block
@@ -206,6 +273,7 @@ export class ItemUse {
       if ((!g.survival.dead && !g.survival.spectator && meets(g.player.box())) || g.mobs.list.some((m) => !m.removed && meets(m.box())) ||
         g.endFight.list.some((c) => !c.dead && meets(g.endFight.box(c))) || g.survival.entities.items.some((e) => !e.dead && meets([e.x - 0.125, e.y, e.z - 0.125, e.x + 0.125, e.y + 0.25, e.z + 0.125]))) return 0;
       g.endFight.add(x + 0.5, y, z + 0.5, false);
+      g.vibes.atBlock('entity_place', x, y, z, g.mobs.player);
       if (g.dim === END) g.endFight.tryRespawn();
       g.survival.consumeHeld();
       return 1;
@@ -260,6 +328,7 @@ export class ItemUse {
       const be = g.survival.blockEntities.ensure(h.x, h.y, h.z); if (!be) return 0;
       // (TrialSpawnerBlockEntity.setEntityId: both of its trials send that kind from now on)
       if (eggOn === 'trial_spawner') g.trials.setEntityId(be, egg); else g.spawners.setEntityId(be, egg);
+      g.vibes.atBlock('block_change', h.x, h.y, h.z, g.mobs.player);
       g.survival.consumeHeld();
       return 1;
     }
@@ -268,6 +337,8 @@ export class ItemUse {
       const x = into ? h.x : h.x + DX[h.face], y = into ? h.y : h.y + DY[h.face], z = into ? h.z : h.z + DZ[h.face];
       if (!g2.mobs.spawnFromEgg(egg, x, y, z, true, !into && h.face === 1)) return 0;
       g2.survival.consumeHeld();
+      // (SpawnEggItem.spawnMob: GameEvent.ENTITY_PLACE by the player where it appeared)
+      g2.vibes.atBlock('entity_place', x, y, z, g2.mobs.player);
       return 1;
     }
     return 0;
@@ -287,6 +358,7 @@ export class ItemUse {
     // CampfireBlock.canLight, CandleBlock.canLight and CandleCakeBlock.canLight
     if ((g.info.isA(name, 'CampfireBlock') || g.info.isA(name, 'AbstractCandleBlock')) && b.get(h.state, 'lit') === 'false' && b.get(h.state, 'waterlogged') !== 'true') {
       sound(h.x, h.y, h.z); sim.setBlock(h.x, h.y, h.z, b.with(h.state, 'lit', 'true'), 11);
+      g.vibes.atBlock('block_change', h.x, h.y, h.z, g.mobs.player);
       return used();
     }
     const x = h.x + DX[h.face], y = h.y + DY[h.face], z = h.z + DZ[h.face];
@@ -294,6 +366,7 @@ export class ItemUse {
     const facing = [3, 4, 2, 5][Math.floor(g.player.yaw / 90 + 0.5) & 3];
     if (!sim.fire.canBePlacedAt(x, y, z, facing)) return 0;
     sound(x, y, z); sim.fire.place(x, y, z, steel ? 11 : 3);
+    g.vibes.atBlock('block_place', x, y, z, g.mobs.player);
     return used();
   }
   /** SpawnEggItem.getType: the mob a spawn egg holds (the id of its entity_data component) */
@@ -325,21 +398,23 @@ export class ItemUse {
     if (!['cauldron', 'water_cauldron', 'lava_cauldron', 'powder_snow_cauldron'].includes(name)) return 0;
     const underWater = () => (g.info.fluid[g.world.getState(x, y + 1, z)] & 3) === 1;
     const set = (id: string, level?: number) => sim.setBlock(x, y, z, level === undefined ? b.id(id) : b.with(b.id(id), 'level', String(level)), 3);
+    // (GameEvent.FLUID_PICKUP or FLUID_PLACE at the cauldron, from no one)
+    const ev = (e: 'fluid_pickup' | 'fluid_place') => g.vibes.atBlock(e, x, y, z);
     // the buckets, the same for every kind of cauldron
-    if (held.id === 'water_bucket') { this.fillResult({ id: 'bucket', count: 1 }); set('water_cauldron', 3); g.sounds.play('item.bucket.empty', 1, 1, at); return 1; }
-    if (held.id === 'lava_bucket') { if (underWater()) return 2; this.fillResult({ id: 'bucket', count: 1 }); set('lava_cauldron'); g.sounds.play('item.bucket.empty_lava', 1, 1, at); return 1; }
-    if (held.id === 'powder_snow_bucket') { if (underWater()) return 2; this.fillResult({ id: 'bucket', count: 1 }); set('powder_snow_cauldron', 3); g.sounds.play('item.bucket.empty_powder_snow', 1, 1, at); return 1; }
+    if (held.id === 'water_bucket') { this.fillResult({ id: 'bucket', count: 1 }); set('water_cauldron', 3); g.sounds.play('item.bucket.empty', 1, 1, at); ev('fluid_place'); return 1; }
+    if (held.id === 'lava_bucket') { if (underWater()) return 2; this.fillResult({ id: 'bucket', count: 1 }); set('lava_cauldron'); g.sounds.play('item.bucket.empty_lava', 1, 1, at); ev('fluid_place'); return 1; }
+    if (held.id === 'powder_snow_bucket') { if (underWater()) return 2; this.fillResult({ id: 'bucket', count: 1 }); set('powder_snow_cauldron', 3); g.sounds.play('item.bucket.empty_powder_snow', 1, 1, at); ev('fluid_place'); return 1; }
     const water = held.id === 'potion' && held.potion === 'water';
-    /** LayeredCauldronBlock.lowerFillLevel */
-    const lower = () => (lvl - 1 <= 0 ? set('cauldron') : set(name, lvl - 1));
+    /** LayeredCauldronBlock.lowerFillLevel (GameEvent.BLOCK_CHANGE) */
+    const lower = () => { if (lvl - 1 <= 0) set('cauldron'); else set(name, lvl - 1); g.vibes.atBlock('block_change', x, y, z, null, g.world.getState(x, y, z)); };
     if (name === 'cauldron') {
-      if (water) { this.fillResult({ id: 'glass_bottle', count: 1 }); set('water_cauldron', 1); g.sounds.play('item.bottle.empty', 1, 1, at); return 1; }
+      if (water) { this.fillResult({ id: 'glass_bottle', count: 1 }); set('water_cauldron', 1); g.sounds.play('item.bottle.empty', 1, 1, at); ev('fluid_place'); return 1; }
       return 0;
     }
     if (name === 'water_cauldron') {
-      if (held.id === 'bucket') { if (lvl !== 3) return 0; this.fillResult({ id: 'water_bucket', count: 1 }); set('cauldron'); g.sounds.play('item.bucket.fill', 1, 1, at); return 1; }
-      if (held.id === 'glass_bottle') { this.fillResult({ id: 'potion', count: 1, potion: 'water' }); lower(); g.sounds.play('item.bottle.fill', 1, 1, at); return 1; }
-      if (water) { if (lvl === 3) return 0; this.fillResult({ id: 'glass_bottle', count: 1 }); set(name, lvl + 1); g.sounds.play('item.bottle.empty', 1, 1, at); return 1; }
+      if (held.id === 'bucket') { if (lvl !== 3) return 0; this.fillResult({ id: 'water_bucket', count: 1 }); set('cauldron'); g.sounds.play('item.bucket.fill', 1, 1, at); ev('fluid_pickup'); return 1; }
+      if (held.id === 'glass_bottle') { this.fillResult({ id: 'potion', count: 1, potion: 'water' }); lower(); g.sounds.play('item.bottle.fill', 1, 1, at); ev('fluid_pickup'); return 1; }
+      if (water) { if (lvl === 3) return 0; this.fillResult({ id: 'glass_bottle', count: 1 }); set(name, lvl + 1); g.sounds.play('item.bottle.empty', 1, 1, at); ev('fluid_place'); return 1; }
       // dyedItemIteration: the colour washes out of leather, a level of water with it
       if (sv.items.inTag(held.id, 'cauldron_can_remove_dye')) { if (held.color === undefined) return 0; delete held.color; lower(); return 1; }
       // bannerInteraction: the last pattern of a banner washes off (into a banner of its own)
@@ -350,14 +425,16 @@ export class ItemUse {
       }
       return 0;
     }
-    if (name === 'lava_cauldron' && held.id === 'bucket') { this.fillResult({ id: 'lava_bucket', count: 1 }); set('cauldron'); g.sounds.play('item.bucket.fill_lava', 1, 1, at); return 1; }
-    if (name === 'powder_snow_cauldron' && held.id === 'bucket') { if (lvl !== 3) return 0; this.fillResult({ id: 'powder_snow_bucket', count: 1 }); set('cauldron'); g.sounds.play('item.bucket.fill_powder_snow', 1, 1, at); return 1; }
+    if (name === 'lava_cauldron' && held.id === 'bucket') { this.fillResult({ id: 'lava_bucket', count: 1 }); set('cauldron'); g.sounds.play('item.bucket.fill_lava', 1, 1, at); ev('fluid_pickup'); return 1; }
+    if (name === 'powder_snow_cauldron' && held.id === 'bucket') { if (lvl !== 3) return 0; this.fillResult({ id: 'powder_snow_bucket', count: 1 }); set('cauldron'); g.sounds.play('item.bucket.fill_powder_snow', 1, 1, at); ev('fluid_pickup'); return 1; }
     return 0;
   }
   /** MobBucketItem.spawn: the fish of a bucket keeps its health and look, never despawns, and says hello */
-  releaseFish(stack: ItemStack, x: number, y: number, z: number) {
+  releaseFish(stack: ItemStack, x: number, y: number, z: number, by: GSource | null = null) {
     const type = FISH_BUCKETS[stack.id]; if (!type) return;
     const m = this.game.mobs.spawn(type, x + 0.5, y, z + 0.5, false, undefined, undefined, 'bucket'); if (!m) return;
+    // (MobBucketItem.checkExtraContent: GameEvent.ENTITY_PLACE)
+    this.game.vibes.atBlock('entity_place', x, y, z, by);
     const d = stack.mob ?? {};
     if (typeof d.health === 'number') m.health = Math.min(d.health, m.maxHealth);
     for (const k of ['variant', 'pattern', 'base', 'patternColor']) if (d[k] !== undefined) m.data[k] = d[k];
@@ -384,9 +461,20 @@ export class ItemUse {
     if (held.id === 'firework_rocket' && g.player.fallFlying) { g.projectiles.boostRocket(held); sv.consumeHeld(); return 1; }
     // BottleItem.use: a glass bottle aimed at water (a source, or a block that holds water) fills
     if (held.id === 'glass_bottle') {
-      const p = g.player, e = p.look(), h = g.clip(p.x, p.y + p.eyeHeight, p.z, e[0], e[1], e[2], g.reach, true);
+      // first the dragon's breath: a cloud of the dragon's within two blocks of the player gives up half a block of radius
+      const p = g.player, pb = p.box();
+      const cloud = g.projectiles.clouds.find((c) => !c.dead && (c.owner as Mob | null)?.def?.type === 'ender_dragon' && c.x + c.radius > pb[0] - 2 && c.x - c.radius < pb[3] + 2 && c.y + 0.5 > pb[1] - 2 && c.y < pb[4] + 2 && c.z + c.radius > pb[2] - 2 && c.z - c.radius < pb[5] + 2);
+      if (cloud) {
+        cloud.radius = Math.fround(cloud.radius - 0.5);
+        g.sounds.play('item.bottle.fill_dragonbreath', 1, 1, [p.x, p.y, p.z]);
+        g.vibes.post('fluid_pickup', p.x, p.y, p.z, g.mobs.player);
+        this.fillResult({ id: 'dragon_breath', count: 1 });
+        return 1;
+      }
+      const e = p.look(), h = g.clip(p.x, p.y + p.eyeHeight, p.z, e[0], e[1], e[2], g.reach, true);
       if (!h || (g.info.fluid[g.world.getState(h.x, h.y, h.z)] & 3) !== 1) return 0;
       g.sounds.play('item.bottle.fill', 1, 1, [p.x, p.y, p.z]);
+      g.vibes.atBlock('fluid_pickup', h.x, h.y, h.z, g.mobs.player);
       this.fillResult({ id: 'potion', count: 1, potion: 'water' });
       return 1;
     }
@@ -439,6 +527,7 @@ export class ItemUse {
       if (!fh || !(g.info.flags[g.world.getState(fh.x, fh.y, fh.z)] & F.LIQUID)) return 0;
       if (!g.mobs.spawnFromEgg(egg, fh.x, fh.y, fh.z, false, false)) return 0;
       sv.consumeHeld();
+      g.vibes.atBlock('entity_place', fh.x, fh.y, fh.z, g.mobs.player);
       return 1;
     }
     // Player.mayUseItemAt: adventure players pour and scoop nothing
@@ -461,7 +550,7 @@ export class ItemUse {
       const container = fluid === 1 && b.hasProp(s, 'waterlogged') && b.get(s, 'waterlogged') === 'false' && !(info.isA(b.name(s), 'SlabBlock') && b.get(s, 'type') === 'double');
       if (!(air || ((replace || container) && (!g.input.shift || !direct)))) return direct ? pour(h.x + DX[h.face], h.y + DY[h.face], h.z + DZ[h.face], false) : false;
       if (fluid === 1 && this.evaporate(x, y, z)) { pouredAt = [x, y, z]; return true; }
-      if (container) { sim.setBlock(x, y, z, b.with(s, 'waterlogged', 'true'), 3); sim.fluidTick(x, y, z, 5); }
+      if (container) this.waterlog(x, y, z, s);
       else {
         if (replace && !air && !(info.flags[s] & F.LIQUID)) sim.destroyBlock(x, y, z, true);
         if (!sim.setBlock(x, y, z, b.id(fluid === 1 ? 'water' : 'lava'), 11) && (info.fluid[at(x, y, z)] & 4) === 0) return false;
@@ -475,7 +564,7 @@ export class ItemUse {
     const clicked = at(h.x, h.y, h.z), inClicked = fluid === 1 && b.hasProp(clicked, 'waterlogged');
     const ok = inClicked ? pour(h.x, h.y, h.z, true) : pour(h.x + DX[h.face], h.y + DY[h.face], h.z + DZ[h.face], true);
     if (!ok) return 0;
-    if (fish && pouredAt) { const at = pouredAt as number[]; this.releaseFish(held, at[0], at[1], at[2]); }
+    if (fish && pouredAt) { const at = pouredAt as number[]; this.releaseFish(held, at[0], at[1], at[2], g.mobs.player); }
     // BucketItem.getEmptySuccessItem: an empty bucket back, except in creative where the full one stays
     if (!sv.creative) this.swapBucket('bucket');
     return 1;

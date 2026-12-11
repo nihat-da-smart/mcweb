@@ -1,6 +1,7 @@
 // The composter (ComposterBlock): compostable items add a layer by the chance their compostable component gives (the
 // first layer always takes), the seventh layer ripens into bone meal a second later, and a full composter gives it out.
 import type { Game } from '../engine/game';
+import type { GSource } from './vibrations';
 
 const short = (s: string) => String(s).replace(/^minecraft:/, '');
 
@@ -40,10 +41,11 @@ export class Composter {
   }
   private level(state: number): number { return +(this.g.blocks.get(state, 'level') ?? 0); }
   /** ComposterBlock.addLayer: the new state (unchanged when the chance did not take) */
-  private addLayer(x: number, y: number, z: number, state: number, id: string): number {
+  private addLayer(x: number, y: number, z: number, state: number, id: string, src: GSource | null): number {
     const add = this.layers(id, state); if (add <= 0) return state;
     const lv = Math.min(Math.max(this.level(state) + add, 0), 7), ns = this.g.blocks.with(state, 'level', String(lv));
     this.g.sim.setBlock(x, y, z, ns, 3);
+    this.g.vibes.atBlock('block_change', x, y, z, src, ns);
     if (lv === 7) this.g.sim.blockTick(x, y, z, 20);
     return ns;
   }
@@ -59,12 +61,20 @@ export class Composter {
     }
   }
   /** ComposterBlock.extractProduce: the bone meal pops out on top and the composter is empty again */
-  extract(x: number, y: number, z: number, state: number): number {
+  extract(x: number, y: number, z: number, state: number, src: GSource | null = null): number {
     const g = this.g;
     g.survival.entities.spawn(x + 0.5 + (Math.random() - 0.5) * 0.7, y + 1.01, z + 0.5 + (Math.random() - 0.5) * 0.7, { id: 'bone_meal', count: 1 });
     const ns = g.blocks.with(state, 'level', '0');
     g.sim.setBlock(x, y, z, ns, 3);
+    g.vibes.atBlock('block_change', x, y, z, src, ns);
     g.sounds.play('block.composter.empty', 1, 1, [x + 0.5, y + 0.5, z + 0.5]);
+    return ns;
+  }
+  /** ComposterBlock.empty (a hopper took the bone meal): back to nothing, without a sound */
+  empty(x: number, y: number, z: number, state: number, src: GSource | null): number {
+    const ns = this.g.blocks.with(state, 'level', '0');
+    this.g.sim.setBlock(x, y, z, ns, 3);
+    this.g.vibes.atBlock('block_change', x, y, z, src, ns);
     return ns;
   }
   /** ComposterBlock.useItemOn and useWithoutItem for the player: 1 when it did something */
@@ -72,19 +82,19 @@ export class Composter {
     const g = this.g, sv = g.survival, held = sv.inv.held, lv = this.level(state);
     if (held && lv < 8 && this.layers(held.id, state) >= 0) {
       if (lv < 7) {
-        const ns = this.addLayer(x, y, z, state, held.id);
+        const ns = this.addLayer(x, y, z, state, held.id, g.mobs.player);
         this.fillEffects(x, y, z, ns !== state);
         if (!sv.creative) sv.consumeHeld(1);
       }
       return 1;
     }
     // useWithoutItem: only the main hand's turn
-    if (lv === 8 && hand === 0) { this.extract(x, y, z, state); return 1; }
+    if (lv === 8 && hand === 0) { this.extract(x, y, z, state, g.mobs.player); return 1; }
     return 0;
   }
   /** ComposterBlock.insertItem (a villager at work): one item in, the new state */
-  insert(x: number, y: number, z: number, state: number, id: string): number {
+  insert(x: number, y: number, z: number, state: number, id: string, src: GSource | null = null): number {
     if (this.level(state) >= 7 || this.layers(id, state) < 0) return state;
-    return this.addLayer(x, y, z, state, id);
+    return this.addLayer(x, y, z, state, id, src);
   }
 }

@@ -217,6 +217,7 @@ export class Creaking extends BrainMob {
     const player = src?.by?.isPlayer ? src.by : null;
     if (!src?.by && !IS_PROJECTILE.has(type) && !player) return false;
     this.invulnAnim = 8;
+    this.gameEvent('entity_action');
     const hearts = this.world.hearts;
     if (hearts?.protects(h[0], h[1], h[2], this)) { if (player) hearts.hurt(h[0], h[1], h[2]); this.playSound(this.soundOf('hurt')); }
     return true;

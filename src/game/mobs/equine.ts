@@ -123,6 +123,7 @@ export class Horse extends Mob {
       // eating: the mouth opens, with the eating sound
       this.mouthCounter = 1; this.data.mouth = true;
       this.playSound(this.eatSound(), 1, 1 + (this.rnd.float() - this.rnd.float()) * 0.2);
+      this.gameEvent('eat');
     }
     return used;
   }
@@ -266,16 +267,15 @@ export class Horse extends Mob {
     this.speed = this.riddenSpeed(p); this.xxa = sx; this.yya = 0; this.zza = fz;
     super.travel();
   }
-  /** AbstractHorse.causeFallDamage: six blocks are safe and the damage is halved; the rider falls too */
-  protected land(dist: number) {
+  /** AbstractHorse.causeFallDamage: a thud from a block up (not a llama's), no fall sound of its own; the rider falls too */
+  protected causeFallDamage(dist: number, mult: number, type: string): boolean {
     if (dist > 1 && !this.llama) this.playSound(this.baby ? 'entity.baby_horse.land' : 'entity.horse.land', 0.4, 1);
-    const dmg = Math.floor((dist + 1.0e-6 - 6) * 0.5);
-    if (dmg <= 0) return;
+    const dmg = this.fallDamage(dist, mult);
+    if (dmg <= 0) return false;
     // Llama.causeFallDamage: hurt only from six blocks up
-    if (!this.llama || dist >= 6) { this.hurt('fall', dmg); if (this.ridden) this.world.riderFall?.(dist); }
-    // LivingEntity.playBlockFallSound
-    const w = this.world, s = w.getState(Math.floor(this.x), Math.floor(this.y - 0.2), Math.floor(this.z)), t = w.info.soundTypes[w.info.blockData.get(w.blocks.name(s))?.sound ?? 0];
-    if (t && s !== 0) this.playSound(t[6], t[0] * 0.5, t[1] * 0.75);
+    if (!this.llama || dist >= 6) { this.hurt(type, dmg); if (this.ridden) this.world.riderFall?.(dist, mult, type); }
+    this.blockFallSound(this.world.getState(Math.floor(this.x), Math.floor(this.y - 0.2), Math.floor(this.z)));
+    return true;
   }
   /** AbstractHorse.playStepSound: hooves on wood, a gallop under a rider (with now and then a breath), plain steps otherwise */
   protected playStepSound(on: number) {
@@ -440,6 +440,8 @@ export function equines(): Record<string, MobDef> {
     type, family: 'equine', width: 1.3964844, height: h, eye, babyWidth: f(1.3964844 * babyScale), babyHeight: f(h * babyScale), babyEye: f(eye * babyScale),
     maxHealth: 53, speed, shadow: 0.75, food: 'horse_food', seat, stepHeight: 1, soundVolume: 0.8, ambientInterval: 400, maxCluster: 6,
     babyChance: type === 'horse' ? 0.05 : 0.2, breedFamily: 'equine',
+    // AbstractHorse.createBaseHorseAttributes: six blocks are safe and the fall hurts at half
+    safeFall: 6, fallMult: 0.5,
     sounds: { ambient: `entity.${type}.ambient`, hurt: `entity.${type}.hurt`, death: `entity.${type}.death` },
     create: (w, d) => new Horse(w, d),
     finalize: (m, _biome, group) => {

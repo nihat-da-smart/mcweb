@@ -250,7 +250,7 @@ class AttackSpellGoal extends UseSpellGoal {
       }
       y--;
     } while (y >= Math.floor(minY) - 1);
-    if (ok) w.fangs?.(x, y + top, z, ang / DEG, delay, this.m);
+    if (ok) { w.fangs?.(x, y + top, z, ang / DEG, delay, this.m); w.gameEvent?.('entity_place', x, y + top, z, this.m); }
   }
 }
 /** Evoker.EvokerSummonSpellGoal: three vexes, unless there are already plenty about */
@@ -269,6 +269,7 @@ class SummonSpellGoal extends UseSpellGoal {
       const x = Math.floor(m.x) - 2 + m.rnd.int(5), y = Math.floor(m.y) + 1, z = Math.floor(m.z) - 2 + m.rnd.int(5);
       const v = m.world.spawn('vex', x, y, z, false) as Vex | null; if (!v) continue;
       v.setPos(x, y, z); v.setRot(0); v.owner = m; v.boundOrigin = [x, y, z]; v.data.life = 20 * (30 + m.rnd.int(90));
+      m.world.gameEvent?.('entity_place', x + 0.5, y + 0.5, z + 0.5, m);
     }
   }
 }
@@ -385,7 +386,7 @@ export class Ravager extends Raider {
     if (this.horizontalCollision && this.world.mobGriefing()) {
       let broke = false; const b = this.box(), w = this.world;
       for (let x = Math.floor(b[0] - 0.2); x <= Math.floor(b[3] + 0.2); x++) for (let y = Math.floor(b[1] - 0.2); y <= Math.floor(b[4] + 0.2); y++) for (let z = Math.floor(b[2] - 0.2); z <= Math.floor(b[5] + 0.2); z++) {
-        if (w.info.isA(w.blocks.name(w.getState(x, y, z)), 'LeavesBlock')) { w.destroyBlock(x, y, z, true); broke = true; }
+        if (w.info.isA(w.blocks.name(w.getState(x, y, z)), 'LeavesBlock')) { w.destroyBlock(x, y, z, true, this); broke = true; }
       }
       if (!broke && this.onGround) this.jumpFromGround();
     }
@@ -411,6 +412,7 @@ export class Ravager extends Raider {
     }
     const p = w.player, pw = p.width / 2;
     if (p.alive && !p.creative && inside([p.x - pw, p.y, p.z - pw, p.x + pw, p.y + p.height, p.z + pw])) { w.hurtPlayer('mob', 6, { by: this, x: this.x, y: this.y, z: this.z }); this.strongKnockback(p); }
+    this.gameEvent('entity_action');
     const cx = (b[0] + b[3]) / 2, cy = (b[1] + b[4]) / 2, cz = (b[2] + b[5]) / 2;
     for (let i = 0; i < 40; i++) w.particle('poof', cx, cy, cz, this.rnd.gaussian() * 0.2, this.rnd.gaussian() * 0.2, this.rnd.gaussian() * 0.2);
   }

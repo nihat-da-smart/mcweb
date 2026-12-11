@@ -150,6 +150,8 @@ export class Sim {
   gameEvent: ((event: string, x: number, y: number, z: number, src?: unknown, state?: number) => void) | null = null;
   /** the entity behind what the blocks do at the moment (the player using a block), for the game events they set off */
   actor: unknown = null;
+  /** Entity.onGround and the height of the feet of the entity whose box is being checked against the blocks (entityInside) */
+  standing = false; standingY = 0;
   /** what a comparator reads from the one item frame facing a direction in a block (-Infinity: none), set by the game */
   itemFrameSignal: ((x: number, y: number, z: number, dir: number) => number) | null = null;
   /** what a daylight detector measures at a position: the sky light there less the darkening of the sky, and the angle of the sun in degrees */
@@ -158,6 +160,20 @@ export class Sim {
   openCount: ((x: number, y: number, z: number) => number) | null = null;
   /** FrogspawnBlock.spawnTadpoles: a tadpole at a spot (persistent, turned by the angle) */
   onTadpole: ((x: number, y: number, z: number, yRot: number) => void) | null = null;
+  /**
+   * Level.getMaxLocalRawBrightness (block light, or sky light less the darkening of the sky), or in the End the block light
+   * alone: what melts frosted ice. Set by the game
+   */
+  meltLight: ((x: number, y: number, z: number) => number) | null = null;
+  /** Block.pushEntitiesUp: the entities in what a block grows into (farmland turning to dirt) are lifted onto it, set by the game */
+  pushEntitiesUp: ((x: number, y: number, z: number, from: number, to: number) => void) | null = null;
+  /** FarmlandBlock and PathBlock.turnToBaseBlock: back to dirt, lifting what stands on it, with GameEvent.BLOCK_CHANGE */
+  turnToBase(s: number, x: number, y: number, z: number, src: unknown = null) {
+    const dirt = this.blocks.id('dirt');
+    this.pushEntitiesUp?.(x, y, z, s, dirt);
+    this.setBlock(x, y, z, dirt, 3);
+    this.gameEvent?.('block_change', x + 0.5, y + 0.5, z + 0.5, src, dirt);
+  }
   /** a block gives items from a loot table that is not its own (picked berries) */
   onLoot: ((table: string, state: number, x: number, y: number, z: number) => void) | null = null;
   private useH: (UseFn | null)[] = []; private removeH: (TickFn | null)[] = []; private insideH: (TickFn | null)[] = [];
@@ -195,7 +211,56 @@ export class Sim {
     else if (isA('DoorBlock')) { if (b.get(s, 'half') === 'lower' && !on('powered')) use(); }
     else if (isA('TrapDoorBlock') || isA('FenceGateBlock')) { if (!on('powered')) use(); }
     else if (isA('BellBlock')) { this.event(EV_BELL, x, y, z, facing); this.sound('block.bell.use', x, y, z, 2, 1); this.gameEvent?.('block_change', x + 0.5, y + 0.5, z + 0.5, this.actor); }
-    else if (isA('AbstractCandleBlock') && on('lit')) { this.setBlock(x, y, z, b.with(s, 'lit', 'false'), 11); this.sound('block.candle.extinguish', x, y, z); }
+    else if (isA('AbstractCandleBlock') && on('lit')) { this.setBlock(x, y, z, b.with(s, 'lit', 'false'), 11); this.sound('block.candle.extinguish', x, y, z); this.gameEvent?.('block_change', x + 0.5, y + 0.5, z + 0.5, null); }
+  }
+  /**
+   * BlockBehaviour.onProjectileHit for the blocks that answer any projectile: a bell rings (hit on a proper side), a big
+   * dripleaf tips fully at once, amethyst chimes, a burning projectile lights a campfire or candles, and a trident that flies
+   * fast enough breaks a pointed dripstone (where it may break blocks)
+   */
+  projectileHit(x: number, y: number, z: number, face: number, hitY: number, burning: boolean, fastTrident: boolean, mayBreak: boolean) {
+    const s = this.get(x, y, z), b = this.blocks, name = b.name(s), isA = (c: string) => this.info.isA(name, c), on = (p: string) => b.get(s, p) === 'true';
+    if (isA('BellBlock')) { const h = this.useH[this.sb[s]]; if (h) h(s, x, y, z, { facing: 2, face, hitY, emptyHand: true }); }
+    else if (isA('BigDripleafBlock')) this.setTilt(s, x, y, z, 'full', 'block.big_dripleaf.tilt_down');
+    else if (isA('AmethystBlock')) this.sound('block.amethyst_block.chime', x, y, z, 1, 0.5 + this.random.nextFloat() * 1.2);
+    else if (isA('CampfireBlock')) { if (burning && !on('lit') && !on('waterlogged')) this.setBlock(x, y, z, b.with(s, 'lit', 'true'), 11); }
+    else if (isA('AbstractCandleBlock')) { if (burning && !on('lit') && !on('waterlogged')) { this.setBlock(x, y, z, b.with(s, 'lit', 'true'), 11); this.gameEvent?.('block_change', x + 0.5, y + 0.5, z + 0.5, null); } }
+    else if (isA('SpeleothemBlock')) { if (fastTrident && mayBreak) this.destroyBlock(x, y, z, true); }
+  }
+  /** FrostedIceBlock.fewerNeigboursThan: fewer than `limit` of the six around are frosted ice */
+  private fewerFrosted(s: number, x: number, y: number, z: number, limit: number): boolean {
+    let n = 0; for (let d = 0; d < 6; d++) if (this.sb[this.get(x + DX[d], y + DY[d], z + DZ[d])] === this.sb[s] && ++n >= limit) return false;
+    return true;
+  }
+  /** FrostedIceBlock.slightlyMelt: an age older, or at the last age it melts (true) */
+  private slightlyMelt(s: number, x: number, y: number, z: number): boolean {
+    const age = +(this.blocks.get(s, 'age') ?? 0);
+    if (age < 3) { this.setBlock(x, y, z, this.blocks.with(s, 'age', String(age + 1)), 2); return false; }
+    this.meltIce(s, x, y, z); return true;
+  }
+  /** IceBlock.melt: into water (nothing where water evaporates), with GameEvent.BLOCK_DESTROY */
+  meltIce(s: number, x: number, y: number, z: number) {
+    if (this.waterEvaporates) { this.removeBlock(x, y, z); return; }
+    const water = this.blocks.id('water');
+    this.setBlock(x, y, z, water, 3);
+    this.neighborChanged(x, y, z, this.sb[water]);
+    this.gameEvent?.('block_destroy', x + 0.5, y + 0.5, z + 0.5, null, s);
+  }
+  /** BigDripleafBlock.setTiltAndScheduleTick: the leaf tips (a sound if given), and moves on after a while */
+  private setTilt(s: number, x: number, y: number, z: number, tilt: string, sound: string | null) {
+    const prev = this.blocks.get(s, 'tilt');
+    this.setBlock(x, y, z, this.blocks.with(s, 'tilt', tilt), 2);
+    // (Tilt.causesVibration: all but the first wobble)
+    if (tilt !== 'unstable' && tilt !== prev) this.gameEvent?.('block_change', x + 0.5, y + 0.5, z + 0.5, null);
+    if (sound) this.sound(sound, x, y, z, 1, 0.8 + this.random.nextFloat() * 0.4);
+    const delay = tilt === 'unstable' || tilt === 'partial' ? 10 : tilt === 'full' ? 100 : -1;
+    if (delay > 0) this.scheduleBlockTick(x, y, z, this.sb[s], delay);
+  }
+  /** BigDripleafBlock.resetTilt: level again, with the sound of it coming up if it was down */
+  private resetTilt(s: number, x: number, y: number, z: number) {
+    const was = this.blocks.get(s, 'tilt');
+    this.setBlock(x, y, z, this.blocks.with(s, 'tilt', 'none'), 2);
+    if (was !== 'none') { this.gameEvent?.('block_change', x + 0.5, y + 0.5, z + 0.5, null); this.sound('block.big_dripleaf.tilt_up', x, y, z, 1, 0.8 + this.random.nextFloat() * 0.4); }
   }
   /** BellBlock.attemptToRing without a direction (a villager before a raid): the bell swings along its facing */
   ringBell(x: number, y: number, z: number) {
@@ -415,6 +480,8 @@ export class Sim {
     if (m[1] < 0) e.fall = (e.fall ?? 0) - Math.fround(m[1]);
     if (e.onGround) {
       const fall = e.fall ?? 0, name = b.name(e.state);
+      // Entity.checkFallDamage: GameEvent.HIT_GROUND with the block it came down on
+      if (fall > 0) this.gameEvent?.('hit_ground', e.x, e.y, e.z, null, this.get(Math.floor(e.x), Math.floor(e.y - 1.0e-5), Math.floor(e.z)));
       if (fall > 0 && (name === 'anvil' || name === 'chipped_anvil' || name === 'damaged_anvil')) {
         const dist = Math.ceil(fall - 1);
         if (dist >= 0) {
@@ -834,13 +901,16 @@ export class Sim {
         this.setBlock(x, y, z, d, 2);
       },
     };
-    const toDirt: TickFn = (_s, x, y, z) => { this.setBlock(x, y, z, b.id('dirt'), 3); };
+    const toDirt: TickFn = (s, x, y, z) => { this.turnToBase(s, x, y, z); };
     const r = this.random, on = (s: number, p: string) => b.get(s, p) === 'true', extra = (s: number) => info.extras[b.names[sb[s]]] ?? {};
     const pickBerries = (sound: string, lo: number, span: number): UseFn => (s, x, y, z) => {
       if (!on(s, 'berries')) return 0;
       this.onLoot?.('harvest/cave_vine', s, x, y, z);
       this.sound(sound, x, y, z, 1, lo + r.nextFloat() * span);
-      this.setBlock(x, y, z, b.with(s, 'berries', 'false'), 2);
+      const ns = b.with(s, 'berries', 'false');
+      this.setBlock(x, y, z, ns, 2);
+      // (CaveVines.use: GameEvent.BLOCK_CHANGE by whoever picked them)
+      this.gameEvent?.('block_change', x + 0.5, y + 0.5, z + 0.5, this.actor, ns);
       return 1;
     };
     const table: Record<string, Behaviour> = {
@@ -864,6 +934,42 @@ export class Sim {
         this.event(EV_BELL, x, y, z, face); this.sound('block.bell.use', x, y, z, 2, 1); this.gameEvent?.('block_change', x + 0.5, y + 0.5, z + 0.5, this.actor);
         return 1;
       } },
+      // FrostedIceBlock (frost walker's ice): a few seconds after it is made it starts to melt, an age at a time (sooner with
+      // fewer than four of its kind around, and only where it is bright enough), and melting brings its neighbours along;
+      // one left with fewer than two neighbours of its kind melts at once
+      FrostedIceBlock: {
+        onPlace: (s, x, y, z) => this.scheduleBlockTick(x, y, z, sb[s], 60 + this.random.nextIntB(61)),
+        tick: (s, x, y, z) => {
+          if (this.random.nextIntB(3) === 0 || this.fewerFrosted(s, x, y, z, 4)) {
+            const light = this.meltLight?.(x, y, z) ?? 15;
+            if (light > 11 - +(b.get(s, 'age') ?? 0) - info.opacity[s] && this.slightlyMelt(s, x, y, z)) {
+              for (let d = 0; d < 6; d++) {
+                const nx = x + DX[d], ny = y + DY[d], nz = z + DZ[d], ns = this.get(nx, ny, nz);
+                if (sb[ns] === sb[s] && !this.slightlyMelt(ns, nx, ny, nz)) this.scheduleBlockTick(nx, ny, nz, sb[s], 20 + this.random.nextIntB(21));
+              }
+              return;
+            }
+          }
+          this.scheduleBlockTick(x, y, z, sb[s], 20 + this.random.nextIntB(21));
+        },
+        neighbor: (s, x, y, z, block) => { if (block === sb[s] && this.fewerFrosted(s, x, y, z, 2)) this.meltIce(s, x, y, z); },
+      },
+      // BigDripleafBlock: something standing on the leaf sets it wobbling; then it tips partly and fully (ten ticks each) and
+      // comes back up five seconds later. A redstone signal holds it level
+      BigDripleafBlock: {
+        inside: (s, x, y, z) => {
+          if (b.get(s, 'tilt') !== 'none' || !this.standing || !(this.standingY > y + Math.fround(0.6875)) || this.redstone.hasNeighborSignal(x, y, z)) return;
+          this.setTilt(s, x, y, z, 'unstable', null);
+        },
+        tick: (s, x, y, z) => {
+          if (this.redstone.hasNeighborSignal(x, y, z)) { this.resetTilt(s, x, y, z); return; }
+          const t = b.get(s, 'tilt');
+          if (t === 'unstable') this.setTilt(s, x, y, z, 'partial', 'block.big_dripleaf.tilt_down');
+          else if (t === 'partial') this.setTilt(s, x, y, z, 'full', 'block.big_dripleaf.tilt_down');
+          else if (t === 'full') this.resetTilt(s, x, y, z);
+        },
+        neighbor: (s, x, y, z) => { if (this.redstone.hasNeighborSignal(x, y, z)) this.resetTilt(s, x, y, z); },
+      },
       // ChestBlock.isChestBlockedAt: a solid block on top keeps the lid shut
       ChestBlock: { use: (s, x, y, z) => { if (!(info.flags[this.get(x, y + 1, z)] & F.CONDUCTOR)) this.event(EV_MENU, x, y, z, s); return 1; } },
       SweetBerryBushBlock: {
@@ -871,13 +977,15 @@ export class Sim {
           if (+b.get(s, 'age')! <= 1) return 0;
           this.onLoot?.('harvest/sweet_berry_bush', s, x, y, z);
           this.sound('block.sweet_berry_bush.pick_berries', x, y, z, 1, 0.8 + r.nextFloat() * 0.4);
-          this.setBlock(x, y, z, b.with(s, 'age', '1'), 2);
+          const ns = b.with(s, 'age', '1');
+          this.setBlock(x, y, z, ns, 2);
+          this.gameEvent?.('block_change', x + 0.5, y + 0.5, z + 0.5, this.actor, ns);
           return 1;
         },
       },
       CaveVinesBlock: { use: pickBerries('block.cave_vines.pick_berries', 0.8, 0.4) }, CaveVinesPlantBlock: { use: pickBerries('block.cave_vines.pick_berries', 0.8, 0.4) },
       CandleBlock: {
-        use: (s, x, y, z, ctx) => { if (!ctx.emptyHand || !on(s, 'lit')) return 0; this.setBlock(x, y, z, b.with(s, 'lit', 'false'), 11); this.sound('block.candle.extinguish', x, y, z); return 1; },
+        use: (s, x, y, z, ctx) => { if (!ctx.emptyHand || !on(s, 'lit')) return 0; this.setBlock(x, y, z, b.with(s, 'lit', 'false'), 11); this.sound('block.candle.extinguish', x, y, z); this.gameEvent?.('block_change', x + 0.5, y + 0.5, z + 0.5, this.actor); return 1; },
       },
       LiquidBlock: {
         onPlace: (s, x, y, z) => this.liquidChanged(s, x, y, z),
@@ -905,6 +1013,7 @@ export class Sim {
         onPlace: (s, x, y, z) => {
           const boosted = this.rules.tag('sniffer_egg_hatch_boost')[this.get(x, y - 1, z)] === 1;
           if (boosted) this.event(3009, x, y, z, 0);
+          this.gameEvent?.('block_place', x + 0.5, y + 0.5, z + 0.5, null, s);
           this.scheduleBlockTick(x, y, z, sb[s], (boosted ? 12000 : 24000) / 3 + this.random.nextIntB(300));
         },
         tick: (s, x, y, z) => {

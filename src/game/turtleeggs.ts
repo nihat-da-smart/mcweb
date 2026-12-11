@@ -19,6 +19,6 @@ export class TurtleEggs {
     const g = this.game, b = g.blocks, n = +(b.get(s, 'eggs') ?? 1);
     g.sounds.play('entity.turtle.egg_break', 0.7, 0.9 + g.sim.random.nextFloat() * 0.2, [x + 0.5, y + 0.5, z + 0.5]);
     if (n <= 1) g.sim.destroyBlock(x, y, z, false);
-    else { g.sim.setBlock(x, y, z, b.with(s, 'eggs', String(n - 1)), 2); g.sim.event(2001, x, y, z, s); }
+    else { g.sim.setBlock(x, y, z, b.with(s, 'eggs', String(n - 1)), 2); g.vibes.atBlock('block_destroy', x, y, z, null, s); g.sim.event(2001, x, y, z, s); }
   }
 }

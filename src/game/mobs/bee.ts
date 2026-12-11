@@ -447,6 +447,8 @@ export function bee(): MobDef {
     shadow: 0.4, food: 'bee_food', soundVolume: 0.4,
     sounds: { ambient: undefined as any, hurt: 'entity.bee.hurt', death: 'entity.bee.death', step: '' },
     create: (w, d) => new Bee(w, d),
+    // (Bee.isFlapping: flying, every second tick)
+    flaps: (m) => !m.onGround && m.tickCount % 2 === 0,
     interact: (m, item) => Bee.interact(m, item),
     goals: (m) => {
       const b = m as Bee;

@@ -94,6 +94,7 @@ import { Paintings, type Painting } from '../game/paintings';
 import { EnderDragon, type DragonPart } from '../game/mobs/dragon';
 import { DragonRenderer } from './dragonrender';
 import type { ItemStack } from '../game/items';
+import { splashEffect, bounceOn } from '../game/falls';
 export type { ItemStack } from '../game/items';
 
 export interface BootOptions { seed: string | null; renderDist: number | null; auto: boolean; fresh: boolean; nolock?: boolean; }
@@ -403,6 +404,9 @@ export class Game {
     };
     this.player.onGlideWear = () => this.survival.damageSlot(38, 1);
     this.player.onGlide = () => { const p = this.player; this.vibes.post('elytra_glide', p.x, p.y, p.z, this.mobs.player); };
+    // Entity.doWaterSplashEffect (Player: its own splash sounds), and the bounce off a block (ShelfMushroomBlock.bounceOn)
+    this.player.onSplash = () => { const p = this.player; splashEffect(this, p.x, p.y, p.z, p.vx, p.vy, p.vz, 0.6, 0.2, 'entity.player.splash', 'entity.player.splash.high_speed', this.mobs.player); };
+    this.player.onBounce = (effect, x, y, z) => { const p = this.player; bounceOn(this, effect, x, y, z, true); this.vibes.post('bounce', p.x, p.y, p.z, this.mobs.player); };
     this.player.leatherBoots = () => this.survival.inv.items[36]?.id === 'leather_boots';
     this.player.scoping = () => this.options.cameraType === 0 && this.survival.scoping;
     // LivingEntity.handleFallFlyingCollisions: the fall sound and fly_into_wall damage
@@ -853,6 +857,20 @@ export class Game {
     sim.fire.burnout = (x, y, z) => this.worldgen.biomes[world.biomeNames[world.biomeQuart(x >> 2, y >> 2, z >> 2)]]?.attributes?.['minecraft:gameplay/increased_fire_burnout'] === true;
     // LevelReader.getEffectiveSkyBrightness and the angle of the sun, for daylight detectors
     sim.daylightInput = (x, y, z) => { const l = world.getLight(x, y, z); return [Math.max((l < 0 ? 15 : l >> 4) - this.skyDarken(), 0), this.env.get('visual/sun_angle', 1) as number]; };
+    // FrostedIceBlock.tick: what light melts frost walker's ice (in the End the block light alone)
+    sim.meltLight = (x, y, z) => {
+      const l = world.getLight(x, y, z), p = l < 0 ? 0xf0 : l;
+      return this.dim === END ? p & 15 : Math.max(p & 15, (p >> 4) - Math.trunc(15 - (this.env.get('gameplay/sky_light_level', 1) as number)));
+    };
+    // Block.pushEntitiesUp: what stands in the part of a block it grows into is lifted onto its top
+    sim.pushEntitiesUp = (x, y, z, from, to) => {
+      const top = (s: number) => { const a = this.info.shapes[this.info.collision[s]]; let t = 0; for (let i = 4; i < a.length; i += 6) t = Math.max(t, a[i]); return t; };
+      const lo = y + top(from), hi = y + top(to); if (hi <= lo) return;
+      const meets = (b: number[]) => b[0] < x + 1 && b[3] > x && b[1] < hi && b[4] > lo && b[2] < z + 1 && b[5] > z;
+      const p = this.player; if (meets(p.box())) { p.oy += hi - p.y; p.y = hi; }
+      for (const m of this.mobs.list) if (!m.vehicle && meets(m.box())) { m.oy += hi - m.y; m.y = hi; }
+      for (const e of this.survival.entities.items) { const w = 0.125; if (meets([e.x - w, e.y, e.z - w, e.x + w, e.y + 0.25, e.z + w])) { e.oy += hi - e.y; e.y = hi; } }
+    };
     // the tadpoles that hatch from frogspawn
     sim.onTadpole = (x, y, z, yr) => { const t = this.mobs.spawn('tadpole', x, y, z, false, yr); if (t) t.data.persistent = true; };
     // TNT that a redstone signal reaches: nobody in particular lit it
@@ -1273,11 +1291,11 @@ export class Game {
     return null;
   }
   /** Entity.applyEffectsFromBlocks: every block cell the player's box reaches into hears about it (pressure plates) */
-  private touchBlocks() { const b = this.player.box(); this.touchBox(b, this.mobs.player); this.portals.touch(b); }
-  /** the same for any entity box (mobs, dropped items, arrows) */
-  touchBox(b: number[], who: unknown = null) {
-    const E = 1e-5, was = this.sim.actor; this.sim.actor = who;
-    try { for (let x = Math.floor(b[0] + E); x <= Math.floor(b[3] - E); x++) for (let y = Math.floor(b[1] + E); y <= Math.floor(b[4] - E); y++) for (let z = Math.floor(b[2] + E); z <= Math.floor(b[5] - E); z++) this.sim.entityInside(x, y, z); } finally { this.sim.actor = was; }
+  private touchBlocks() { const b = this.player.box(); this.touchBox(b, this.mobs.player, this.player.onGround); this.portals.touch(b); }
+  /** the same for any entity box (mobs, dropped items, arrows), with whether the entity stands on the ground (the box's bottom is its feet) */
+  touchBox(b: number[], who: unknown = null, ground = false) {
+    const E = 1e-5, was = this.sim.actor; this.sim.actor = who; this.sim.standing = ground; this.sim.standingY = b[1];
+    try { for (let x = Math.floor(b[0] + E); x <= Math.floor(b[3] - E); x++) for (let y = Math.floor(b[1] + E); y <= Math.floor(b[4] - E); y++) for (let z = Math.floor(b[2] + E); z <= Math.floor(b[5] - E); z++) this.sim.entityInside(x, y, z); } finally { this.sim.actor = was; this.sim.standing = false; }
   }
   /** Minecraft.handleKeybinds (with Gui.handleKeybinds): what the key bindings do, once per tick while no screen is open */
   private handleKeybinds() {
@@ -1446,6 +1464,7 @@ export class Game {
         if (!sv.creative) sv.consumeHeld();
         this.sounds.play('block.cake.add_candle', 1, 1, at);
         this.sim.setBlock(h.x, h.y, h.z, b.id(cake), 3);
+        this.vibes.atBlock('block_change', h.x, h.y, h.z, this.mobs.player);
         return 1;
       }
     } else {
@@ -1453,6 +1472,7 @@ export class Game {
       if (h.py - h.y > 0.5 && !held && b.get(h.state, 'lit') === 'true') {
         this.sim.setBlock(h.x, h.y, h.z, b.with(h.state, 'lit', 'false'), 11); this.candleSmoke(h.x, h.y, h.z, h.state);
         this.sounds.play('block.candle.extinguish', 1, 1, at);
+        this.vibes.atBlock('block_change', h.x, h.y, h.z, this.mobs.player);
         return 1;
       }
     }
@@ -1460,10 +1480,28 @@ export class Game {
     if (hand !== 0 || !(sv.invulnerable || sv.food < 20)) return 0;
     sv.eat(2, Math.fround(2 * Math.fround(0.1) * 2));
     const cake = candleCake ? b.id('cake') : h.state, bites = +b.get(cake, 'bites')!;
+    // (CakeBlock.eat: GameEvent.EAT, and BLOCK_DESTROY with the last slice)
+    this.vibes.atBlock('eat', h.x, h.y, h.z, this.mobs.player);
     if (bites < 6) this.sim.setBlock(h.x, h.y, h.z, b.with(cake, 'bites', String(bites + 1)), 3);
-    else this.sim.setBlock(h.x, h.y, h.z, this.sim.legacyBlock(this.info.fluid[h.state]), 3);
+    else { this.sim.setBlock(h.x, h.y, h.z, this.sim.legacyBlock(this.info.fluid[h.state]), 3); this.vibes.atBlock('block_destroy', h.x, h.y, h.z, this.mobs.player); }
     // (Block.dropResources of the candle cake: its candle)
     if (candleCake) this.sim.dropResources(h.state, h.x, h.y, h.z);
+    return 1;
+  }
+  /**
+   * PumpkinBlock.useItemOn with shears: the face clicked is carved (from above or below, the side the player looks from), and
+   * the seeds (the carve/pumpkin loot table) fall out of it towards the player
+   */
+  private carvePumpkin(h: Hit): number {
+    const sv = this.survival, b = this.blocks, x = h.x, y = h.y, z = h.z;
+    const face = h.face <= 1 ? OPP[horizontalFacing(this.player.yaw)] : h.face, d = DIRS[face], R = Math.random;
+    for (const st of sv.loot.table('carve/pumpkin', { state: h.state, x, y, z, tool: sv.inv.held, entity: true })) {
+      sv.entities.spawn(x + 0.5 + d[0] * 0.65, y + 0.1, z + 0.5 + d[2] * 0.65, st, 0.05 * d[0] + R() * 0.02, 0.05, 0.05 * d[2] + R() * 0.02);
+    }
+    this.sounds.play('block.pumpkin.carve', 1, 1, [x + 0.5, y + 0.5, z + 0.5]);
+    this.sim.setBlock(x, y, z, b.id('carved_pumpkin', { facing: ['down', 'up', 'north', 'south', 'west', 'east'][face] }), 11);
+    sv.damageHeld(1);
+    this.vibes.atBlock('shear', x, y, z, this.mobs.player);
     return 1;
   }
   /** the smoke of a candle (or candle cake) that was blown out, one wisp from each wick */
@@ -1483,6 +1521,7 @@ export class Game {
     if (potted) {
       if (!empty) return 2;
       this.sim.setBlock(h.x, h.y, h.z, b.id(potted), 3);
+      this.vibes.atBlock('block_change', h.x, h.y, h.z, this.mobs.player);
       if (!sv.creative) sv.consumeHeld();
       return 1;
     }
@@ -1491,6 +1530,7 @@ export class Game {
     const content = name.slice('potted_'.length), block = b.has(content) ? content : content.replace(/_bush$/, ''), st: ItemStack = { id: this.info.blockData.get(block)?.item || block, count: 1 };
     if (!sv.inv.add(st)) sv.throwItem(st);
     this.sim.setBlock(h.x, h.y, h.z, b.id('flower_pot'), 3);
+    this.vibes.atBlock('block_change', h.x, h.y, h.z, this.mobs.player);
     return 1;
   }
   /** CampfireBlock.useItemOn: food that cooks on a campfire goes onto it while it has room (else it is taken in for nothing) */
@@ -1499,7 +1539,7 @@ export class Game {
     const bes = this.survival.blockEntities;
     if (!bes.cookingRecipe('campfire', held.id)) return 0;
     const e = bes.ensure(h.x, h.y, h.z); if (!e) return 0;
-    if (!bes.placeFood(e, held, this.survival.creative)) return 2;
+    if (!bes.placeFood(e, held, this.survival.creative, this.mobs.player)) return 2;
     if (held.count <= 0) this.survival.inv.items[this.survival.inv.heldSlot] = null;
     return 1;
   }
@@ -1529,6 +1569,7 @@ export class Game {
     sv.blockEntities.bookshelfSet(e, slot, null);
     this.sounds.play(st.id === 'enchanted_book' ? 'block.chiseled_bookshelf.pickup.enchanted' : 'block.chiseled_bookshelf.pickup', 1, 1, at);
     if (!sv.inv.add(st)) sv.throwItem(st);
+    this.vibes.atBlock('block_change', h.x, h.y, h.z, this.mobs.player);
     return 1;
   }
   private useJukebox(x: number, y: number, z: number, state: number, hand: number): number {
@@ -1539,6 +1580,7 @@ export class Game {
     const disc = sv.items.copy(held, 1);
     sv.consumeHeld(1);
     bes.jukeboxSet(e, disc);
+    this.vibes.atBlock('block_change', x, y, z, this.mobs.player, this.world.getState(x, y, z));
     return 1;
   }
   /** one hand's turn of startUseItem; true when the use ends here (the blocks it uses know who used them, for their game events) */
@@ -1571,6 +1613,8 @@ export class Game {
       if (result === 0 && !sneaking && this.blocks.name(h.state) === 'composter') result = this.composter.use(h.x, h.y, h.z, h.state, hand);
       // BeehiveBlock.useItemOn: shears or a bottle on a hive full of honey
       if (result === 0 && !sneaking && held && this.mobs.world.blockTag(h.state, 'beehives')) result = this.beehives.useItemOn(h.x, h.y, h.z, h.state, held);
+      // PumpkinBlock.useItemOn: shears carve a pumpkin
+      if (result === 0 && !sneaking && held?.id === 'shears' && this.blocks.name(h.state) === 'pumpkin') result = this.carvePumpkin(h);
       // AbstractCauldronBlock.useItemOn (CauldronInteractions); a refused lava bucket under water still ends the use
       if (result === 0 && !sneaking) { const c = this.itemUse.cauldron(h); if (c === 2) return true; result = c; }
       // FenceBlock.useWithoutItem and LeadItem.useOn: the player's mobs on leads are tied to the fence

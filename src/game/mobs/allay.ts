@@ -281,6 +281,8 @@ export function allay(): MobDef {
     sounds: { hurt: 'entity.allay.hurt', death: 'entity.allay.death', step: '' },
     sound: (m, kind) => (kind === 'ambient' ? (m.hand ? 'entity.allay.ambient_with_item' : 'entity.allay.ambient_without_item') : `entity.allay.${kind}`),
     create: (w, d) => new Allay(w, d),
+    // (Allay.isFlapping: whenever it is off the ground)
+    flaps: (m) => !m.onGround,
     goals: () => {},
   };
 }

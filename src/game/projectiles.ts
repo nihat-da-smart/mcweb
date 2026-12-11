@@ -13,6 +13,7 @@ import { collisionFaceFull } from './mobs/shulker';
 import { Axolotl } from './mobs/axolotl';
 import type { Crystal } from './endfight';
 import type { FireworkExplosion, ItemStack } from './items';
+import { campfireSmoke } from './blockentity';
 
 /** who shot an arrow or lit a fuse: a mob, the player, or nobody */
 export type Owner = Mob | 'player' | null;
@@ -144,6 +145,12 @@ export class Projectiles {
    * Projectile.onHit: GameEvent.PROJECTILE_LAND, from the projectile (its owner known to the listeners): where it struck a
    * living thing, or at the middle of the block it struck, with that block
    */
+  /** Projectile.onHitBlock: what the block makes of being hit (Sim.projectileHit), with the owner behind it */
+  blockHit(owner: Owner, bx: number, by: number, bz: number, face: number, hitY: number, burning = false, fastTrident = false) {
+    const g = this.game, was = g.sim.actor, by0 = this.target(owner);
+    g.sim.actor = by0?.isPlayer ? by0 : null;
+    try { g.sim.projectileHit(bx, by, bz, face, hitY, burning, fastTrident, owner === null || owner === 'player' || g.rules.mobGriefing !== false); } finally { g.sim.actor = was; }
+  }
   private landEvent(p: { x: number; y: number; z: number; owner: Owner; dead: boolean }, block: { bx: number; by: number; bz: number; state: number } | null) {
     const src = { thing: 'projectile' as const, owner: this.target(p.owner), gone: () => p.dead };
     if (block) this.game.vibes.post('projectile_land', block.bx + 0.5, block.by + 0.5, block.bz + 0.5, src, block.state);
@@ -423,7 +430,7 @@ export class Projectiles {
       const tType = t.isPlayer ? 'player' : (t as Mob).def?.type, ectx = { damage: 'trident', direct: false, entity: tType, attacker: a.owner === 'player' ? 'player' : undefined, directAttacker: 'trident', tool: tr.stack };
       const dmg = sv.ench.modify(tr.stack, 'damage', 8, ectx, sv.erand);
       tr.dealt = true;
-      if (cart) g.carts.carts.hurt(cart, dmg, a.owner === 'player' && sv.creative);
+      if (cart) g.carts.carts.hurt(cart, dmg, a.owner === 'player' && sv.creative, false, this.target(a.owner));
       else {
         const src: HurtSource = { by: this.target(a.owner), x: a.x, y: a.y, z: a.z, mx: a.vx, mz: a.vz, arrow: a };
         const mob = t.isPlayer ? null : (t as Mob), hurt = mob ? mob.hurt('trident', dmg, src) : sv.hurt('trident', dmg, src);
@@ -479,7 +486,7 @@ export class Projectiles {
     if (cart) {
       // VehicleEntity.hurtServer; MinecartTNT.hurtServer: a burning arrow sets it off at once, the harder the faster the arrow
       if (a.fireTicks > 0 && cart.type === 'tnt_minecart') g.carts.carts.explode(cart, pow * pow);
-      else g.carts.carts.hurt(cart, damage, a.owner === 'player' && sv.creative);
+      else g.carts.carts.hurt(cart, damage, a.owner === 'player' && sv.creative, false, this.target(a.owner));
       g.sounds.play(a.hitSound ?? 'entity.arrow.hit', 1, 1.2 / (Math.random() * 0.2 + 0.9), [a.x, a.y, a.z]);
       if (!a.pierce) a.dead = true;
       return false;
@@ -522,6 +529,7 @@ export class Projectiles {
   private onHitBlock(a: Arrow, bx: number, by: number, bz: number, state: number, hx = a.x, hy = a.y, hz = a.z, face = 1) {
     const g = this.game;
     a.lastState = state;
+    this.blockHit(a.owner, bx, by, bz, face, hy - by, a.fireTicks > 0, !!a.trident && Math.hypot(a.vx, a.vy, a.vz) > 0.6);
     // TargetBlock.onProjectileHit: a signal that says how close to the middle the arrow landed
     if (g.blocks.name(state) === 'target') g.sim.redstone.targetHit(bx, by, bz, hx, hy, hz, face, true);
     // TntBlock.onProjectileHit: a burning arrow lights it (a mob's arrow only where mobs may change the world)
@@ -625,6 +633,8 @@ export class Projectiles {
     // too far off: a point twelve blocks along the way and eight up
     const dx = tx - x, dz = tz - z, h = Math.sqrt(dx * dx + dz * dz);
     if (h > 12) { e.tx = x + (dx / h) * 12; e.ty = y + 8; e.tz = z + (dz / h) * 12; }
+    // GameEvent.PROJECTILE_SHOOT where the eye sets off, from the player
+    this.game.vibes.post('projectile_shoot', x, y, z, this.game.mobs.player);
     this.eyes.push(e);
   }
   /** EyeOfEnder.tick: it steers for its point, trailing portal particles (bubbles under water); after 80 ticks it breaks or drops */
@@ -761,6 +771,32 @@ export class Projectiles {
     g.sounds.play('entity.splash_potion.break', 1, R() * 0.1 + 0.9, [bx + 0.5, by0 + 0.5, bz + 0.5]);
   }
   /** ThrownLingeringPotion.onHitAsPotion: a cloud of radius 3 that waits half a second and shrinks away over thirty seconds */
+  /** AbstractThrownPotion.douseFire in front of the face that was hit, the block behind that, and around the front one */
+  private douseAround(t: Thrown, bx: number, by: number, bz: number, face: number) {
+    const DX = [0, 0, 0, 0, -1, 1], DY = [-1, 1, 0, 0, 0, 0], DZ = [0, 0, -1, 1, 0, 0];
+    const fx = bx + DX[face], fy = by + DY[face], fz = bz + DZ[face];
+    this.douseFire(t, fx, fy, fz); this.douseFire(t, bx, by, bz);
+    for (const d of [2, 3, 4, 5]) this.douseFire(t, fx + DX[d], fy, fz + DZ[d]);
+  }
+  /** AbstractThrownPotion.douseFire: fire is put out, lit candles and campfires go out */
+  private douseFire(t: Thrown, x: number, y: number, z: number) {
+    const g = this.game, b = g.blocks, sim = g.sim, s = g.world.getState(x, y, z), name = b.name(s), at: [number, number, number] = [x + 0.5, y + 0.5, z + 0.5];
+    if (name === 'fire' || name === 'soul_fire') {
+      const was = sim.actor; sim.actor = { thing: 'projectile', owner: this.target(t.owner), gone: () => t.dead };
+      try { sim.destroyBlock(x, y, z, false); } finally { sim.actor = was; }
+    } else if (g.info.isA(name, 'AbstractCandleBlock') && b.get(s, 'lit') === 'true') {
+      // AbstractCandleBlock.extinguish
+      sim.setBlock(x, y, z, b.with(s, 'lit', 'false'), 11);
+      g.sounds.play('block.candle.extinguish', 1, 1, at);
+      g.vibes.atBlock('block_change', x, y, z);
+    } else if (g.info.isA(name, 'CampfireBlock') && b.get(s, 'lit') === 'true') {
+      // level event 1009 (the hiss), CampfireBlock.douse (smoke, GameEvent.BLOCK_CHANGE from the thrower), and out
+      g.sounds.play('block.fire.extinguish', 0.5, 2.6 + (Math.random() - Math.random()) * 0.8, at);
+      for (let i = 0; i < 20; i++) campfireSmoke(g.effects, x, y, z, b.get(s, 'signal_fire') === 'true', true);
+      g.vibes.atBlock('block_change', x, y, z, this.target(t.owner));
+      sim.setBlock(x, y, z, b.with(s, 'lit', 'false'), 3);
+    }
+  }
   private linger(t: Thrown) {
     const effects = potionEffects(t.potion), color = potionColor(effects);
     this.burst(t, color, effects.some((e) => e[0] === 'instant_health' || e[0] === 'instant_damage'));
@@ -990,7 +1026,7 @@ export class Projectiles {
         b.accel *= 0.5; b.vx = rp.vx; b.vy = rp.vy; b.vz = rp.vz; b.deflectedBy = rp.deflectedBy;
         if (sk) { sk.yRot = rp.yRot!; sk.yRotO = rp.yRotO!; }
       }
-    } else if (best || hit) { if (b.dragon) this.dragonBurst(b); else if (b.wind) this.windHit(b, best, best ? null : hit); else if (b.skull) this.skullHit(b, best); else this.fireballHit(b, best, best ? null : hit); this.landEvent(b, best ? null : hit); }
+    } else if (best || hit) { if (!best && hit) this.blockHit(b.owner, hit.bx, hit.by, hit.bz, hit.face, hit.y - hit.by); if (b.dragon) this.dragonBurst(b); else if (b.wind) this.windHit(b, best, best ? null : hit); else if (b.skull) this.skullHit(b, best); else this.fireballHit(b, best, best ? null : hit); this.landEvent(b, best ? null : hit); }
     // createParticleTrail (DragonFireball.getTrailParticle: dragon's breath; a wind charge leaves none)
     if (!b.dead && !b.wind) { if (b.dragon) g.effects.spawn('dragon_breath', b.x, b.y + 0.5, b.z, 0, 0, 0, undefined, 1); else g.effects.spawn('smoke', b.x, b.y + 0.5, b.z); }
     if (b.y < w.minY - 128) b.dead = true;
@@ -1074,8 +1110,10 @@ export class Projectiles {
     const g = this.game;
     g.sounds.play('entity.shulker_bullet.hurt', 1, 1, [u.x, u.y, u.z]);
     for (let i = 0; i < 15; i++) g.effects.spawn('crit', u.x + gaussian() * 0.2, u.y + gaussian() * 0.2, u.z + gaussian() * 0.2, 0, 0, 0);
-    u.dead = true;
+    this.destroyBullet(u);
   }
+  /** ShulkerBullet.destroy: gone, with GameEvent.ENTITY_DAMAGE from itself */
+  private destroyBullet(u: Bullet) { u.dead = true; this.game.vibes.post('entity_damage', u.x, u.y, u.z, { thing: 'projectile', owner: u.owner ?? null, gone: () => true }); }
   /** ShulkerBullet.tick */
   private tickBullet(u: Bullet) {
     this.shot(u);
@@ -1117,12 +1155,13 @@ export class Projectiles {
       const src: HurtSource = { by: u.owner ?? undefined, x: u.x, y: u.y, z: u.z, mx: u.vx, mz: u.vz, bullet: true };
       const isPlayer = target === g.mobs.world.player;
       if (isPlayer ? g.survival.hurt('mob_projectile', 4, src) : (target as Mob).hurt('mob_projectile', 4, src)) g.mobs.world.giveEffect(target, { id: 'levitation', amp: 0, dur: 200 });
-      u.dead = true; return;
+      this.destroyBullet(u); return;
     } else if (hit) {
+      this.blockHit(u.owner ?? null, hit.bx, hit.by, hit.bz, hit.face, hit.y - hit.by);
       // onHitBlock: two puffs of an explosion and the sound
       for (let i = 0; i < 2; i++) g.effects.spawn('explosion', u.x + gaussian() * 0.2, u.y + gaussian() * 0.2, u.z + gaussian() * 0.2, 0, 0, 0);
       g.sounds.play('entity.shulker_bullet.hit', 1, 1, [u.x, u.y, u.z]);
-      u.dead = true; return;
+      this.destroyBullet(u); return;
     }
     // ProjectileUtil.rotateTowardsMovement(0.5)
     if (u.vx * u.vx + u.vy * u.vy + u.vz * u.vz !== 0) {
@@ -1264,6 +1303,8 @@ export class Projectiles {
     const g = this.game, sv = g.survival, stars = r.item.fireworks?.explosions ?? [];
     r.dead = true;
     this.fireworks(r.x, r.y, r.z, r.vx, r.vy, r.vz, stars);
+    // GameEvent.EXPLODE, from whoever sent it up
+    g.vibes.post('explode', r.x, r.y, r.z, this.target(r.owner));
     if (!stars.length) return;
     const amount = 5 + stars.length * 2, src: HurtSource = { by: this.target(r.owner), x: r.x, y: r.y, z: r.z };
     const sees = (x: number, y: number, z: number, h: number) => { for (let i = 0; i < 2; i++) if (!clipLine(g.world, g.blocks, g.info, r.x, r.y, r.z, x, y + h * 0.5 * i, z)) return true; return false; };
@@ -1384,7 +1425,7 @@ export class Projectiles {
       const src: HurtSource = { by: t.owner as Mob, x: t.x, y: t.y, z: t.z };
       if (target === g.mobs.world.player) g.survival.hurt('spit', 1, src); else (target as Mob).hurt('spit', 1, src);
       t.dead = true; return;
-    } else if (hit) { t.dead = true; return; }
+    } else if (hit) { this.blockHit(t.owner, hit.bx, hit.by, hit.bz, hit.face, hit.y - hit.by); t.dead = true; return; }
     // a block other than air in its box, or water: gone; else drag 0.99 and gravity 0.06
     const bx = Math.floor(ex), by = Math.floor(ey), bz = Math.floor(ez), st = w.getState(bx, by, bz);
     if ((st !== 0 && !(g.info.flags[st] & F.AIR)) || (g.info.fluid[st] & 3) === 1) { t.dead = true; return; }
@@ -1429,7 +1470,14 @@ export class Projectiles {
     }
     t.tickCount++;
     if (this.deflects(best)) this.deflectOff(t, best);
-    else if (best || hit) { this.landThrown(t, best, margin, t.ox, t.oy, t.oz); this.landEvent(t, best ? null : hit); t.dead = true; return; }
+    else if (best || hit) {
+      if (!best && hit) {
+        this.blockHit(t.owner, hit.bx, hit.by, hit.bz, hit.face, hit.y - hit.by);
+        // AbstractThrownPotion.onHitBlock: water puts out fire around the face it hit
+        if ((t.item === 'splash_potion' || t.item === 'lingering_potion') && t.potion === 'water') this.douseAround(t, hit.bx, hit.by, hit.bz, hit.face);
+      }
+      this.landThrown(t, best, margin, t.ox, t.oy, t.oz); this.landEvent(t, best ? null : hit); t.dead = true; return;
+    }
     if (t.y < -128) t.dead = true;
   }
   /**

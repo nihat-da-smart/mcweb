@@ -158,6 +158,8 @@ export class Shulker extends Mob {
       this.face = d;
       this.playSound('entity.shulker.teleport', 1, 1);
       this.setPos(tx + 0.5, ty, tz + 0.5);
+      // (GameEvent.TELEPORT at the block it left)
+      w.gameEvent?.('teleport', ox + 0.5, oy + 0.5, oz + 0.5, this);
       this.h.trail(ox, oy, oz, tx, ty, tz);
       this.data.peek = 0;
       this.target = null;
@@ -169,6 +171,7 @@ export class Shulker extends Mob {
   /** Shulker.setRawPeekAmount: twenty points of armour while closed; the sounds of the lid */
   setRawPeek(amount: number) {
     this.playSound(amount === 0 ? 'entity.shulker.close' : 'entity.shulker.open', 1, 1);
+    this.gameEvent(amount === 0 ? 'container_close' : 'container_open');
     this.data.peek = amount;
   }
   protected armorPoints(): number { return (this.def.armor ?? 0) + (this.closed ? 20 : 0); }

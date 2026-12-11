@@ -128,6 +128,9 @@ export class Vibrations {
     if (event === 'note_block_play' || event === 'jukebox_play' || event === 'jukebox_stop_play') g.mobs?.gameEvent(event, bx, by, bz);
   }
 
+  /** Level.gameEvent at a block position (at its middle) */
+  atBlock(event: string, x: number, y: number, z: number, src: GSource | null = null, state = -1) { this.post(event, x + 0.5, y + 0.5, z + 0.5, src, state); }
+
   // ---------------- VibrationSystem
   /** User.isValidVibration: an event it listens for, not from a spectator, a sneaking step or a dampened source */
   private valid(user: VibUser, event: string, src: GSource | null, state: number): boolean {

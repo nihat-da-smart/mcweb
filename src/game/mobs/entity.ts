@@ -15,11 +15,19 @@ import { GoalSelector, MOVE, JUMP, LOOK } from './goals';
 import type { GroundItem } from './villager';
 import { EffectHolder, type Effect } from '../effects';
 import { GroundNavigation, MoveControl, LookControl, BodyRotationControl } from './nav';
+import { fallOn, fallDamage, landingDust, powderSnowSound, bounceSpeed } from '../falls';
 
 const f = Math.fround, DEG = f(Math.PI / 180);
 /** the armour slots of data.armor, and Mob.getEquipmentForSlot: leather, copper, golden, chainmail, iron and diamond */
 const ARMOR_SLOTS = ['head', 'chest', 'legs', 'feet'], ARMOR_PIECES = ['helmet', 'chestplate', 'leggings', 'boots'];
 const ARMOR_KINDS = ['leather', 'copper', 'golden', 'chainmail', 'iron', 'diamond'];
+/**
+ * the kinds that are a Monster (EntityTypes, by class): the hostile swim, splash and fall sounds (Monster.getSwimSound,
+ * getSwimSplashSound, getFallSounds)
+ */
+export const MONSTERS = new Set(('blaze bogged breeze cave_spider creaking creeper drowned elder_guardian enderman endermite evoker giant guardian husk ' +
+  'illusioner parched piglin piglin_brute pillager ravager silverfish skeleton spider stray vex vindicator warden witch wither wither_skeleton zoglin ' +
+  'zombie zombie_villager zombified_piglin').split(' '));
 export const wrapDegrees = (a: number) => { a %= 360; if (a >= 180) a -= 360; if (a < -180) a += 360; return a; };
 /** Mth.rotateIfNecessary */
 export const rotateIfNecessary = (base: number, target: number, max: number) => target - Math.min(Math.max(wrapDegrees(target - base), -max), max);
@@ -86,7 +94,7 @@ export interface MobWorld extends PathLevel {
   /** Level.setBlock (with block updates); Level.destroyBlock (with its drops, the sound and the fragments); level event 2001 alone */
   /** the biome at a block, without the namespace */
   biomeAt(x: number, y: number, z: number): string;
-  setBlock(x: number, y: number, z: number, state: number): void; destroyBlock(x: number, y: number, z: number, drop: boolean): void; breakEffect(x: number, y: number, z: number, state: number): void;
+  setBlock(x: number, y: number, z: number, state: number): void; destroyBlock(x: number, y: number, z: number, drop: boolean, by?: unknown): void; breakEffect(x: number, y: number, z: number, state: number): void;
   /** Heightmap MOTION_BLOCKING at a column: the first free y */
   heightAt(x: number, z: number): number;
   /** a straight line from a point to the middle of a block meets nothing before that block */
@@ -169,7 +177,11 @@ export interface MobWorld extends PathLevel {
   /** Level.gameEvent: something happened at a point (a step, a landing, a death), set off by a mob, the player or nothing, at a block */
   gameEvent?(event: string, x: number, y: number, z: number, src?: unknown, state?: number): void;
   /** a bit of a block (ParticleTypes.BLOCK) flying off from a point, tinted for the block at (bx, by, bz) */
-  blockDust?(state: number, x: number, y: number, z: number, bx: number, by: number, bz: number): void;
+  blockDust?(state: number, x: number, y: number, z: number, bx: number, by: number, bz: number, xa?: number, ya?: number, za?: number): void;
+  /** BlockState.useWithoutItem with a mob behind it (a fox picking glow berries) */
+  useBlockBy?(x: number, y: number, z: number, by: Mob): void;
+  /** FarmlandBlock.turnToBaseBlock: trampled back to dirt */
+  turnToBase?(state: number, x: number, y: number, z: number, src: unknown): void;
   /** ParticleTypes.BLOCK_CRUMBLE of a block state (by name, with properties in brackets) */
   crumble?(x: number, y: number, z: number, state: string): void;
   /** Entity.hasLineOfSight with ClipContext.Block.VISUAL: nothing in the way but glass, panes, bars and powder snow */
@@ -183,7 +195,7 @@ export interface MobWorld extends PathLevel {
   /** a thrown splash potion (ThrownSplashPotion) from a mob towards a direction */
   throwPotion(owner: Mob, potion: string, dx: number, dy: number, dz: number, power: number, uncertainty: number): void;
   /** Entity.ejectPassengers: the player gets off this mob; the player on a mob that fell takes its own fall damage (propagateFallToPassengers) */
-  eject?(mob: Mob): void; riderFall?(dist: number): void;
+  eject?(mob: Mob): void; riderFall?(dist: number, mult: number, type: string): void;
   /** Entity.stopRiding: the player off what it rides, a mob off the mob it rides */
   dismountPlayer?(): void; dismount?(mob: Mob): void;
   /** the player swims (Player.isSwimming) */
@@ -352,6 +364,12 @@ export interface MobDef {
   groupReached?(mob: Mob, count: number): boolean;
   /** Entity.getSwimSound (entity.generic.swim when unset); quiet: MovementEmission.EVENTS, no step or swim sounds */
   swimSound?: string; quiet?: boolean;
+  /** Entity.getSwimSplashSound (entity.generic.splash when unset) */
+  splashSound?: string;
+  /** Entity.isFlapping, with what onFlap does: a wing beat now, over nothing (GameEvent.FLAP) */
+  flaps?(mob: Mob): boolean;
+  /** the safe_fall_distance and fall_damage_multiplier attributes (3 and 1 when unset; a fox's five blocks, a horse's six at half) */
+  safeFall?: number; fallMult?: number;
   /** the kind whose model code and look it shares in the renderer (husks and drowned are zombies) */
   family?: string;
   /** Zombie.convertsInWater: after half a minute with its eyes under water it shakes, and fifteen seconds later becomes this */
@@ -560,8 +578,10 @@ export class Mob implements PathMob, Target {
   soundOf(kind: 'ambient' | 'hurt' | 'death'): string | undefined { return this.def.sound ? this.def.sound(this, kind) : this.def.sounds[kind]; }
   voicePitch(): number { return (this.rnd.float() - this.rnd.float()) * 0.2 + (this.baby ? 1.5 : 1.0); }
 
-  // ---------------- fluids (Entity.updateInWaterStateAndDoFluidPushing)
-  protected updateFluids() {
+  // ---------------- fluids (Entity.updateFluidInteraction, and with `eyes` updateFluidOnEyes)
+  /** Entity.firstTick and wasTouchingWater: no splash on the tick it comes into the world */
+  firstTick = true; protected wasTouchingWater = false;
+  protected updateFluids(eyes = true) {
     const w = this.world, info = w.info, b = this.box(), q = [b[0] + 0.001, b[1] + 0.001, b[2] + 0.001, b[3] - 0.001, b[4] - 0.001, b[5] - 0.001];
     const x0 = Math.floor(q[0]), y0 = Math.floor(q[1]), z0 = Math.floor(q[2]), x1 = Math.ceil(q[3]) - 1, y1 = Math.ceil(q[4]) - 1, z1 = Math.ceil(q[5]) - 1;
     let wh = 0, lh = 0, eyeW = false, fx = 0, fy = 0, fz = 0, count = 0;
@@ -576,8 +596,9 @@ export class Mob implements PathMob, Target {
         const fl = w.fluids.flow(x, y, z, kind), sc = wh < 0.4 ? wh : 1; fx += fl[0] * sc; fy += fl[1] * sc; fz += fl[2] * sc; count++;
       } else lh = Math.max(top - b[1], lh);
     }
-    this.waterHeight = wh; this.lavaHeight = lh; this.inWater = wh > 0; this.inLava = lh > 0; this.eyeInWater = eyeW;
-    if (this.inWater) { this.fallDistance = 0; this.fireTicks = 0; }
+    this.waterHeight = wh; this.lavaHeight = lh; this.inWater = wh > 0; this.inLava = lh > 0; if (eyes) this.eyeInWater = eyeW;
+    if (this.inWater) { this.fallDistance = 0; this.fireTicks = 0; if (!this.wasTouchingWater && !this.firstTick) this.waterSplash(); }
+    this.wasTouchingWater = this.inWater;
     if (count && fx * fx + fy * fy + fz * fz >= 1.0e-5 && !this.def.waterAnimal && !this.def.notPushedByFluid) {
       let ix = (fx / count) * 0.014, iy = (fy / count) * 0.014, iz = (fz / count) * 0.014; const l = Math.hypot(ix, iy, iz);
       if (Math.abs(this.vx) < 0.003 && Math.abs(this.vz) < 0.003 && l < 0.0045) { ix = (ix / l) * 0.0045; iy = (iy / l) * 0.0045; iz = (iz / l) * 0.0045; }
@@ -585,6 +606,33 @@ export class Mob implements PathMob, Target {
     }
   }
   protected blockDataAt(x: number, y: number, z: number) { const w = this.world; return w.info.blockData.get(w.blocks.name(w.getState(x, y, z)))!; }
+  /** HoneyBlock.entityInside: against the side of honey a fall slows to a slide, which ends it; now and then a sound and drips */
+  protected honeySlide(x: number, y: number, z: number) {
+    if (this.onGround || this.y > y + 0.9375 - 1.0e-7) return;
+    const old = this.vy / f(0.98) + 0.08; if (old >= -0.08) return;
+    const reach = 0.4375 + f(this.width / 2);
+    if (!(Math.abs(x + 0.5 - this.x) + 1.0e-7 > reach || Math.abs(z + 0.5 - this.z) + 1.0e-7 > reach)) return;
+    if (old < -0.13) { const h = -0.05 / old; this.vx *= h; this.vz *= h; }
+    this.vy = (-0.05 - 0.08) * f(0.98);
+    this.fallDistance = 0;
+    const w = this.world;
+    if (this.rnd.int(5) === 0) this.playSound('block.honey_block.slide', 1, 1);
+    if (this.rnd.int(5) === 0) { const honey = w.blocks.id('honey_block'); for (let i = 0; i < 5; i++) w.blockDust?.(honey, this.x, this.y, this.z, Math.floor(this.x), Math.floor(this.y), Math.floor(this.z)); }
+  }
+  /**
+   * Entity.doWaterSplashEffect: the sound of going into water (the high-speed splash from a quarter volume on), bubbles and
+   * drops around, and GameEvent.SPLASH. With a rider that steers it the speed is the rider's own, which is none.
+   */
+  protected waterSplash() {
+    const w = this.world, steered = this.riders.length > 0 || (this as { ridden?: boolean }).ridden === true;
+    const vx = steered ? 0 : this.vx, vy = steered ? 0 : this.vy, vz = steered ? 0 : this.vz, F2 = f(0.2);
+    const sp = Math.min(1, f(f(Math.sqrt(vx * vx * F2 + vy * vy + vz * vz * F2)) * (steered ? f(0.9) : F2)));
+    if (sp > 0) this.playSound(sp < 0.25 ? this.def.splashSound ?? (MONSTERS.has(this.def.type) ? 'entity.hostile.splash' : 'entity.generic.splash') : 'entity.generic.splash', sp, 1 + (this.rnd.float() - this.rnd.float()) * 0.4);
+    const yt = Math.floor(this.y), wd = this.width, n = f(1 + f(f(wd) * 20));
+    for (let i = 0; i < n; i++) w.particle('bubble', this.x + (Math.random() * 2 - 1) * wd, yt + 1, this.z + (Math.random() * 2 - 1) * wd, vx, vy - Math.random() * F2, vz);
+    for (let i = 0; i < n; i++) w.particle('splash', this.x + (Math.random() * 2 - 1) * wd, yt + 1, this.z + (Math.random() * 2 - 1) * wd, vx, vy, vz);
+    this.gameEvent('splash');
+  }
 
   /** the minecart this mob sits in (Entity.getVehicle), and how far its feet hang below the seat */
   vehicle: unknown | null = null;
@@ -613,18 +661,25 @@ export class Mob implements PathMob, Target {
     const xc = Math.abs(dx - m[0]) >= 1.0e-5, zc = Math.abs(dz - m[2]) >= 1.0e-5;
     this.horizontalCollision = xc || zc; this.verticalCollision = dy !== m[1];
     this.onGround = this.verticalCollision && dy < 0;
-    // checkFallDamage
+    // LivingEntity.checkFallDamage: whether it is in water now, which ends a fall, comes first
+    if (!this.inWater) this.updateFluids(false);
     // (the fall of this tick counts before the landing, as a float: Entity.checkFallDamage)
     if (!this.inWater && m[1] < 0) this.fallDistance -= Math.fround(m[1]);
     if (this.onGround) { if (this.fallDistance > 0) this.land(this.fallDistance); this.fallDistance = 0; }
     else if (this.inWater) this.fallDistance = 0;
     if (xc) this.vx = 0; if (zc) this.vz = 0;
     if (this.verticalCollision) {
-      const name = w.blocks.name(w.getState(Math.floor(this.x), Math.floor(this.y - 0.2), Math.floor(this.z)));
-      // Block.updateEntityMovementAfterFallOn: slime blocks and beds bounce
-      if (this.onGround && name === 'slime_block' && this.vy < 0) this.vy = -this.vy;
-      else if (this.onGround && name.endsWith('_bed') && this.vy < 0) this.vy = -this.vy * 0.66;
-      else this.vy = 0;
+      // Entity.restituteMovementAfterCollisions: a slime block, a bed or a shelf mushroom throws a fall back up by its
+      // restitution (not off honey, not a fall slower than a tick's gravity), allowing for the rest of the tick
+      const st = w.getState(Math.floor(this.x), Math.floor(this.y - 0.2), Math.floor(this.z)), name = w.blocks.name(st);
+      const G = this.noGravity ? 0 : 0.08, grav = this.vy <= 0 && this.effects.has('slow_falling') ? Math.min(G, 0.01) : G;
+      const nv = this.onGround && !w.blockTag(st, 'suppresses_bounce') ? bounceSpeed(this.vy, m[1], w.info.bounceRestitution(name), grav, this.omniAir() ? f(0.91) : f(0.98)) : null;
+      if (nv !== null) {
+        this.vy = nv;
+        // ShelfMushroomBlock.bounceOn, at the block under it; GameEvent.BOUNCE
+        if (name === 'shelf_mushroom') w.sound('block.shelf_mushroom.bounce', Math.floor(this.x) + 0.5, Math.floor(this.y - 0.500001) + 0.5, Math.floor(this.z) + 0.5, 1, 1);
+        this.gameEvent('bounce');
+      } else this.vy = 0;
     }
     // step sounds (Entity.applyMovementEmissionAndPlaySound): a step on something, a wing beat over nothing
     this.moveDist += Math.hypot(m[0], m[2]) * 0.6; this.flyDist += Math.hypot(m[0], m[1], m[2]) * 0.6;
@@ -634,7 +689,7 @@ export class Mob implements PathMob, Target {
       this.nextStep = this.nextStepAt(this.moveDist);
       // Entity.waterSwimSound: swimming makes a sound of its own; steps and strokes are game events (GameEvent.STEP and SWIM,
       // the step with the block it stands on: wool and carpets dampen it)
-      if (!this.onGround && this.inWater && on !== 0) { if (!this.def.quiet) this.playSound(this.def.swimSound ?? 'entity.generic.swim', Math.min(1, Math.sqrt(this.vx * this.vx * 0.2 + this.vy * this.vy + this.vz * this.vz * 0.2) * 0.35), 1 + (this.rnd.float() - this.rnd.float()) * 0.4); w.gameEvent?.('swim', this.x, this.y, this.z, this); }
+      if (!this.onGround && this.inWater && on !== 0) { if (!this.def.quiet) this.playSound(this.def.swimSound ?? (MONSTERS.has(this.def.type) ? 'entity.hostile.swim' : 'entity.generic.swim'), Math.min(1, Math.sqrt(this.vx * this.vx * 0.2 + this.vy * this.vy + this.vz * this.vz * 0.2) * 0.35), 1 + (this.rnd.float() - this.rnd.float()) * 0.4); w.gameEvent?.('swim', this.x, this.y, this.z, this); }
       else if (this.onGround && !this.inWater && on !== 0) { if (!this.def.quiet) this.playStepSound(on); w.gameEvent?.('step', this.x, this.y, this.z, this, w.getState(Math.floor(this.x), Math.floor(this.y - 1.0e-5), Math.floor(this.z))); }
     }
     // blocks the mob is inside of (cobwebs, berry bushes, fire); then rain puts a fire out (Entity.move)
@@ -649,8 +704,15 @@ export class Mob implements PathMob, Target {
     const here = this.blockDataAt(Math.floor(this.x), Math.floor(this.y), Math.floor(this.z)).speed, sf = here === 1 ? this.blockDataAt(Math.floor(this.x), Math.floor(this.y - 0.500001), Math.floor(this.z)).speed : here;
     this.vx *= sf; this.vz *= sf;
   }
-  /** Entity.processFlappingMovement: the wing beats of the mobs that flap (parrots) */
-  protected processFlapping() {}
+  /** Entity.processFlappingMovement: a wing beat of a mob that flaps, with GameEvent.FLAP */
+  protected processFlapping() { if (this.def.flaps?.(this)) this.gameEvent('flap'); }
+  /** Chicken and Parrot.isFlapping and onFlap: a beat every so far of flight, sooner the faster the wings go */
+  flapByDistance(flapSpeed: number): boolean {
+    const next = this.data.nextFlap ?? 1;
+    if (!(this.flyDist > next)) return false;
+    this.data.nextFlap = f(this.flyDist + flapSpeed / 2);
+    return true;
+  }
   /** Entity.nextStep: the distance walked at which the next step sounds */
   protected nextStepAt(dist: number): number { return Math.trunc(dist) + 1; }
   /** Entity.canStandOnFluid: lava for a strider */
@@ -676,6 +738,7 @@ export class Mob implements PathMob, Target {
       if (name === 'cobweb') { this.stuck = [0.25, 0.05, 0.25]; this.fallDistance = 0; }
       else if (name === 'sweet_berry_bush') { this.stuck = [0.8, 0.75, 0.8]; this.fallDistance = 0; if (+(w.blocks.get(s, 'age') ?? 0) > 0 && (Math.abs(this.x - this.ox) >= 0.003 || Math.abs(this.z - this.oz) >= 0.003)) this.hurt('sweet_berry_bush', 1); }
       else if (name === 'cactus') this.hurt('cactus', 1);
+      else if (name === 'honey_block') this.honeySlide(x, y, z);
       // WitherRoseBlock.entityInside: withers; EyeblossomBlock: an open one poisons a bee that is not poisoned yet
       else if (name === 'wither_rose') this.effects.add({ id: 'wither', dur: 40, amp: 0 });
       else if (name === 'open_eyeblossom' && this.def.type === 'bee' && !this.effects.has('poison')) this.effects.add({ id: 'poison', dur: 25, amp: 0 });
@@ -689,8 +752,8 @@ export class Mob implements PathMob, Target {
         else if (this.fireTicks > 0) {
           // a burning mob puts itself out, and a level of the water goes (powder snow melts into water as it does)
           this.fireTicks = 0;
-          const lv = +(w.blocks.get(s, 'level') ?? 1) - 1, kind = name === 'powder_snow_cauldron' ? 'water_cauldron' : name;
-          w.setBlock(x, y, z, lv <= 0 ? w.blocks.id('cauldron') : w.blocks.with(w.blocks.id(kind), 'level', String(lv)));
+          const lv = +(w.blocks.get(s, 'level') ?? 1) - 1, kind = name === 'powder_snow_cauldron' ? 'water_cauldron' : name, ns = lv <= 0 ? w.blocks.id('cauldron') : w.blocks.with(w.blocks.id(kind), 'level', String(lv));
+          w.setBlock(x, y, z, ns); w.gameEvent?.('block_change', x + 0.5, y + 0.5, z + 0.5, null, ns);
         }
       }
     }
@@ -704,19 +767,50 @@ export class Mob implements PathMob, Target {
       this.fireTicks = Math.min(0, this.fireTicks);
     }
   }
-  /** LivingEntity.causeFallDamage */
+  /**
+   * LivingEntity.checkFallDamage: the dust of a hard landing, then Block.fallOn for the block landed on (which calls
+   * causeFallDamage as that block sees fit), then GameEvent.HIT_GROUND with the block it came down on
+   */
   protected land(dist: number) {
-    // Entity.checkFallDamage: GameEvent.HIT_GROUND, with the block it came down on
-    const w = this.world; w.gameEvent?.('hit_ground', this.x, this.y, this.z, this, w.getState(Math.floor(this.x), Math.floor(this.y - 1.0e-5), Math.floor(this.z)));
-    this.world.landedOn?.(this, Math.floor(this.x), Math.floor(this.y - 0.2), Math.floor(this.z));
+    const w = this.world, bx = Math.floor(this.x), by = Math.floor(this.y - 0.2), bz = Math.floor(this.z), on = w.getState(bx, by, bz), name = w.blocks.name(on);
+    if (!(w.info.flags[on] & F.AIR)) landingDust(this.x, this.y, this.z, dist, this.safeFall(), bx, bz, (x, y, z, xa, ya, za) => w.blockDust?.(on, x, y, z, Math.floor(x), Math.floor(y), Math.floor(z), xa, ya, za), () => this.rnd.gaussian());
+    // FarmlandBlock.fallOn: with mob griefing, one big enough tramples it now and then; TurtleEggBlock.fallOn
+    if (name === 'farmland' && this.rnd.float() < dist - 0.5 && w.mobGriefing() && f(f(this.width * this.width) * this.height) > 0.512) w.turnToBase?.(on, bx, by, bz, this);
+    w.landedOn?.(this, bx, by, bz);
+    const fo = fallOn(w.blocks, w.info, on, dist, false);
+    if (name === 'powder_snow') { const s = powderSnowSound(dist, ...this.fallSounds()); if (s) this.playSound(s, 1, 1); }
+    if (fo?.honey) {
+      // HoneyBlock.fallOn: the slide sound and its particles (entity event 54)
+      this.playSound('block.honey_block.slide', 1, 1);
+      const honey = w.blocks.id('honey_block'); for (let i = 0; i < 10; i++) w.blockDust?.(honey, this.x, this.y, this.z, Math.floor(this.x), Math.floor(this.y), Math.floor(this.z));
+    }
+    if (fo && this.causeFallDamage(fo.dist, fo.mult, fo.type) && fo.honey) this.blockFallSound(on);
+    w.gameEvent?.('hit_ground', this.x, this.y, this.z, this, w.getState(Math.floor(this.x), Math.floor(this.y - 1.0e-5), Math.floor(this.z)));
+  }
+  /** LivingEntity.causeFallDamage: true when the fall hurt */
+  protected causeFallDamage(dist: number, mult: number, type: string): boolean {
     this.def.onFall?.(this, dist);
     // the fall_damage_immune entity tag (cats, ocelots, chickens, parrots...)
-    if (this.def.fallImmune || this.def.tags?.has('fall_damage_immune')) return;
-    const dmg = this.fallDamage(dist);
-    if (dmg > 0) { this.playSound(dmg > 4 ? 'entity.generic.big_fall' : 'entity.generic.small_fall', 1, 1); this.hurt('fall', dmg); }
+    if (this.def.fallImmune || this.def.tags?.has('fall_damage_immune')) return false;
+    const dmg = this.fallDamage(dist, mult);
+    if (dmg <= 0) return false;
+    const [small, big] = this.fallSounds();
+    this.playSound(dmg > 4 ? big : small, 1, 1);
+    this.blockFallSound(this.world.getState(Math.floor(this.x), Math.floor(this.y - 0.2), Math.floor(this.z)));
+    this.hurt(type, dmg);
+    return true;
   }
-  /** LivingEntity.calculateFallDamage: a point for every block past the third */
-  protected fallDamage(dist: number): number { return Math.floor(dist + 1.0e-6 - 3); }
+  /** LivingEntity.getFallSounds (Monster: the hostile ones) */
+  protected fallSounds(): [string, string] { return MONSTERS.has(this.def.type) ? ['entity.hostile.small_fall', 'entity.hostile.big_fall'] : ['entity.generic.small_fall', 'entity.generic.big_fall']; }
+  /** LivingEntity.playBlockFallSound: the fall sound of the block under it */
+  protected blockFallSound(s: number) {
+    const w = this.world, t = w.info.soundTypes[w.info.blockData.get(w.blocks.name(s))?.sound ?? 0];
+    if (t && !(w.info.flags[s] & F.AIR)) this.playSound(t[6], t[0] * 0.5, t[1] * 0.75);
+  }
+  /** the safe_fall_distance attribute: three blocks (and what the def says), and a block more for each level of jump boost */
+  safeFall(): number { return (this.def.safeFall ?? 3) + this.effects.amp('jump_boost') + 1; }
+  /** LivingEntity.calculateFallDamage: a point for every block past the safe distance, scaled */
+  protected fallDamage(dist: number, mult = 1): number { return fallDamage(dist, mult, this.safeFall(), this.def.fallMult ?? 1); }
   moveRelative(speed: number, sx: number, sy: number, sz: number) {
     const l = sx * sx + sy * sy + sz * sz; if (l < 1.0e-7) return;
     if (l > 1) { const n = Math.sqrt(l); sx /= n; sy /= n; sz /= n; }
@@ -1032,6 +1126,7 @@ export class Mob implements PathMob, Target {
     this.climbing = !!this.def.climbs && this.horizontalCollision;
     // Entity.baseTick
     this.updateFluids();
+    this.firstTick = false;
     if (this.fireImmune()) { this.fireTicks = 0; }
     else {
       if (this.inLava) { if (this.hurt('lava', 4)) this.playSound('entity.generic.burn', 0.4, 2 + Math.random() * 0.4); this.fireTicks = Math.max(this.fireTicks, 300); }
@@ -1080,6 +1175,8 @@ export class Mob implements PathMob, Target {
   fireImmune(): boolean { return !!this.def.fireImmune; }
   /** Entity.isPushable: other mobs and the player move it when they touch (a creaking stands fast while watched) */
   pushable(): boolean { return true; }
+  /** Entity.gameEvent: a game event where the mob is, set off by it (or by someone else) */
+  gameEvent(event: string, src: unknown = this) { this.world.gameEvent?.(event, this.x, this.y, this.z, src); }
   /** Entity.ignoreExplosion: no harm nor push from a blast (a warden while it digs or comes up) */
   ignoresExplosion(): boolean { return false; }
   /** LivingEntity.updateWalkAnimation: how fast the walk animation goes for a distance moved, and how quickly it follows */

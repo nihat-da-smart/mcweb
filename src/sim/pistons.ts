@@ -228,6 +228,7 @@ export class Pistons {
       // (the game shows the block breaking on the client side of the move: everything but fire)
       if (!this.fire[s]) sim.event(2001, p[0], p[1], p[2], s);
       sim.setBlock(p[0], p[1], p[2], 0, 18);
+      sim.gameEvent?.('block_destroy', p[0] + 0.5, p[1] + 0.5, p[2] + 0.5, null, s);
       toUpdate.push(s);
     }
     for (let i = toPush.length - 1; i >= 0; i--) {
@@ -290,6 +291,7 @@ export class Pistons {
       if (!this.moveBlocks(x, y, z, dir, true, sticky)) return false;
       sim.setBlock(x, y, z, ext, 67);
       sim.sound('block.piston.extend', x, y, z, 0.5, r.nextFloat() * 0.25 + 0.6);
+      sim.gameEvent?.('block_activate', x + 0.5, y + 0.5, z + 0.5, null, ext);
     } else if (b0 === 1 || b0 === 2) {
       const hx = x + DX[dir], hy = y + DY[dir], hz = z + DZ[dir], he = this.at(hx, hy, hz);
       if (he) this.finalTick(he);
@@ -309,6 +311,7 @@ export class Pistons {
         }
       } else sim.removeBlock(hx, hy, hz);
       sim.sound('block.piston.contract', x, y, z, 0.5, r.nextFloat() * 0.15 + 0.6);
+      sim.gameEvent?.('block_deactivate', x + 0.5, y + 0.5, z + 0.5, null, ms);
     }
     return true;
   }

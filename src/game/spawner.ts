@@ -80,8 +80,10 @@ export class Spawners {
       if (!m) { this.delay(e, d); return; }
       // PathfinderMob.checkSpawnRules: how it likes the spot (monsters the dark)
       if (m.walkTargetValue(bx, by, bz) < 0) { const i = mobs.list.indexOf(m); if (i >= 0) mobs.list.splice(i, 1); continue; }
-      // levelEvent 2004: smoke and flames all around the spawner; Mob.spawnAnim: the puff around the mob
+      // levelEvent 2004: smoke and flames all around the spawner; GameEvent.ENTITY_PLACE where the mob is, by it; Mob.spawnAnim:
+      // the puff around the mob
       this.burst(e);
+      g.vibes.atBlock('entity_place', bx, by, bz, m);
       mobs.poof(m);
       delayed = true;
     }

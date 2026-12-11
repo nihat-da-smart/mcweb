@@ -41,8 +41,15 @@ export class Player {
   /** called with the block state whose step sound should play, or -1 for a swim sound */
   /** a step (the block that sounds, -1 for a stroke in water) and the block that holds the player up */
   onStep: ((state: number, support: number) => void) | null = null;
-  /** the player touched the ground after falling this far, onto this block state (Entity.checkFallDamage) */
-  onLand: ((fallDistance: number, state: number) => void) | null = null;
+  /** the player touched the ground after falling this far, onto this block state (Entity.checkFallDamage), with the shift key down or not */
+  onLand: ((fallDistance: number, state: number, shift: boolean) => void) | null = null;
+  /** Entity.doWaterSplashEffect: the player went into water (not on its first tick) */
+  onSplash: (() => void) | null = null;
+  /** Entity.restituteMovementAfterCollisions: a bounce off the block (effect) with the block under the player at (x, y, z) */
+  onBounce: ((effect: number, x: number, y: number, z: number) => void) | null = null;
+  /** Entity.firstTick: no splash on the tick the player comes into the world */
+  firstTick = true; private wasTouchingWater = false;
+  private noBounce: Uint8Array;
   onJump: (() => void) | null = null;
   /** the movement keys as they were read in the last tick (KeyboardInput.keyPresses) */
   keys: Input = { forward: false, backward: false, left: false, right: false, jump: false, shift: false, sprint: false };
@@ -78,6 +85,7 @@ export class Player {
     const fence = blocks.stateSet([...(tags['minecraft:fences'] ?? []), ...(tags['minecraft:walls'] ?? []), ...(tags['minecraft:fence_gates'] ?? [])]);
     this.fences = fence;
     this.insideStep = blocks.stateSet(tags['minecraft:inside_step_sound_blocks'] ?? []);
+    this.noBounce = blocks.stateSet(tags['minecraft:suppresses_bounce'] ?? []);
     this.waterId = blocks.block('water'); this.bubble = blocks.has('bubble_column') ? blocks.block('bubble_column') : -1;
     this.powderSnow = blocks.has('powder_snow') ? blocks.id('powder_snow') : -1;
   }
@@ -106,6 +114,7 @@ export class Player {
     if (mountSprints && this.keys.forward && !this.keys.backward && (wasSprinting || this.keys.sprint)) this.sprinting = true;
     this.fovMod += ((this.scoping() ? 0.1 : 1) - this.fovMod) * 0.5;
     this.updateFluids();
+    this.firstTick = false;
   }
   setPos(x: number, y: number, z: number) { this.x = this.ox = x; this.y = this.oy = y; this.z = this.oz = z; this.vx = this.vy = this.vz = 0; }
   get height() { return POSE[this.pose].h; }
@@ -256,11 +265,13 @@ export class Player {
     return [Math.floor(this.x), Math.floor(this.y - offset), Math.floor(this.z)];
   }
   private blockData(x: number, y: number, z: number) { return this.info.blockData.get(this.blocks.name(this.level.getState(x, y, z)))!; }
+  /** LivingEntity.getBlockSpeedFactor: the block's slowing, which movement efficiency (soul speed on soul sand) takes away */
   private speedFactor(): number {
-    const s = this.level.getState(Math.floor(this.x), Math.floor(this.y), Math.floor(this.z)), b = this.blocks.stateBlock[s], here = this.info.blockData.get(this.blocks.names[b])!.speed;
-    if (b === this.waterId || b === this.bubble) return here;
-    if (here === 1) { const p = this.onPos(0.500001); return this.blockData(p[0], p[1], p[2]).speed; }
-    return here;
+    const s = this.level.getState(Math.floor(this.x), Math.floor(this.y), Math.floor(this.z)), b = this.blocks.stateBlock[s];
+    let here = this.info.blockData.get(this.blocks.names[b])!.speed;
+    if (here === 1 && !(b === this.waterId || b === this.bubble)) { const p = this.onPos(0.500001); here = this.blockData(p[0], p[1], p[2]).speed; }
+    const eff = f(this.attribute('movement_efficiency', 0));
+    return eff === 0 ? here : f(here + eff * (1 - here));
   }
   private jumpFactor(): number {
     const here = this.blockData(Math.floor(this.x), Math.floor(this.y), Math.floor(this.z)).jump;
@@ -287,17 +298,25 @@ export class Player {
       const yr = this.yaw * DEG, s = sinT(yr), c = cosT(yr), gx = this.xxa * c - this.zza * s, gz = this.zza * c + this.xxa * s, al = gx * gx + gz * gz, ml = m[0] * m[0] + m[2] * m[2];
       this.minorCollision = !(al < 1.0e-5 || ml < 1.0e-5) && Math.acos((gx * m[0] + gz * m[2]) / Math.sqrt(al * ml)) < 0.13962634;
     } else this.minorCollision = false;
-    // fall distance (checkFallDamage)
+    // fall distance (LivingEntity.checkFallDamage: whether it is in water now, which ends a fall, comes first)
+    if (!this.inWater) this.updateFluids(false);
     // (the fall of this tick counts before the landing, as a float: Entity.checkFallDamage)
     if (!this.inWater && m[1] < 0) this.fallDistance -= Math.fround(m[1]);
-    if (this.onGround) { if (this.fallDistance > 0 && this.onLand) this.onLand(this.fallDistance, this.level.getState(Math.floor(this.x), Math.floor(this.y - 0.2), Math.floor(this.z))); this.fallDistance = 0; }
+    if (this.onGround) { if (this.fallDistance > 0 && this.onLand) this.onLand(this.fallDistance, this.level.getState(Math.floor(this.x), Math.floor(this.y - 0.2), Math.floor(this.z)), shift); this.fallDistance = 0; }
     else if (this.inWater) this.fallDistance = 0;
     if (xc) this.vx = 0; if (zc) this.vz = 0;
     if (this.verticalCollision) {
-      const p = this.onPos(0.2), name = this.blocks.name(this.level.getState(p[0], p[1], p[2]));
-      if (below && name === 'slime_block' && !shift && this.vy < -GRAVITY) this.vy = -this.vy; // Entity bounciness of slime blocks
-      else if (below && name.endsWith('_bed') && !shift && this.vy < -GRAVITY) this.vy = -this.vy * 0.66;
-      else this.vy = 0;
+      // Entity.restituteMovementAfterCollisions: a slime block, a bed or a shelf mushroom throws a fall back up by its
+      // restitution, allowing for the gravity and drag of the part of the tick left after the landing; not with the shift key
+      // down, not off honey, and not a fall slower than a tick's gravity
+      const p = this.onPos(0.2), st = this.level.getState(p[0], p[1], p[2]);
+      const grav = this.vy <= 0 && this.effect('slow_falling') >= 0 ? Math.min(GRAVITY, 0.01) : GRAVITY;
+      const rest = below && -this.vy > grav && !shift && !this.noBounce[st] ? this.info.bounceRestitution(this.blocks.name(st)) : 0;
+      if (rest > 0) {
+        const part = m[1] / this.vy, q = this.onPos(0.500001);
+        this.vy = (part * grav - this.vy) * (1 + part * (f(0.98) - 1)) * rest;
+        this.onBounce?.(st, q[0], q[1], q[2]);
+      } else this.vy = 0;
     }
     // Entity.applyMovementEmissionAndPlaySound (flying and sneaking players are silent)
     if (!this.flying && !(this.onGround && shift)) {
@@ -372,7 +391,8 @@ export class Player {
     const above = this.info.fluid[this.level.getState(x, y + 1, z)];
     return (above & 3) === kind ? 1 : (fl >> 4) / 9;
   }
-  private updateFluids() {
+  /** Entity.updateFluidInteraction (and, with `eyes`, updateFluidOnEyes) */
+  private updateFluids(eyes = true) {
     const b = this.box(), q: Box = [b[0] + 0.001, b[1] + 0.001, b[2] + 0.001, b[3] - 0.001, b[4] - 0.001, b[5] - 0.001];
     const x0 = Math.floor(q[0]), y0 = Math.floor(q[1]), z0 = Math.floor(q[2]), x1 = Math.ceil(q[3]) - 1, y1 = Math.ceil(q[4]) - 1, z1 = Math.ceil(q[5]) - 1;
     let wh = 0, lh = 0, eyeW = false, fx = 0, fz = 0, fy = 0, count = 0, ch = 0;
@@ -388,8 +408,10 @@ export class Player {
         const sc = ch < 0.4 ? ch : 1; fx += fl2[0] * sc; fy += fl2[1] * sc; fz += fl2[2] * sc; count++;
       } else lh = Math.max(top - b[1], lh);
     }
-    this.waterHeight = wh; this.lavaHeight = lh; this.inWater = wh > 0; this.inLava = lh > 0; this.wasEyeInWater = this.eyeInWater; this.eyeInWater = eyeW;
-    if (this.inWater) this.fallDistance = 0;
+    this.waterHeight = wh; this.lavaHeight = lh; this.inWater = wh > 0; this.inLava = lh > 0;
+    if (eyes) { this.wasEyeInWater = this.eyeInWater; this.eyeInWater = eyeW; }
+    if (this.inWater) { this.fallDistance = 0; if (!this.wasTouchingWater && !this.firstTick) this.onSplash?.(); }
+    this.wasTouchingWater = this.inWater;
     if (count && fx * fx + fy * fy + fz * fz >= 1.0e-5 && !this.flying) {
       let ix = (fx / count) * 0.014, iy = (fy / count) * 0.014, iz = (fz / count) * 0.014;
       const l = Math.hypot(ix, iy, iz);
@@ -519,6 +541,7 @@ export class Player {
     this.walkDist += Math.min(hd * 0.6, 1);
     const tb = this.onGround && !this.swimming ? Math.min(0.1, Math.hypot(this.vx, this.vz)) : 0;
     this.bob += (tb - this.bob) * 0.4;
+    this.firstTick = false;
   }
   /** LivingEntity.canGlide (Player: not while flying): in the air, riding nothing, not levitating, with a glider on */
   canGlide(): boolean { return !this.flying && !this.onGround && !this.riding() && this.effect('levitation') < 0 && this.canGlideWith(); }
@@ -553,7 +576,8 @@ export class Player {
     if (this.sprinting) { const a = f(this.yaw * DEG); this.vx += -sinT(a) * 0.2; this.vz += cosT(a) * 0.2; }
   }
   /** the movement speed attribute: walking, sprinting (ADD_MULTIPLIED_TOTAL 0.3) and the speed and slowness effects */
-  private speed(): number { const base = this.frost ? f(WALK + this.frost) : WALK; return f((this.sprinting ? base * 1.3 : base) * this.effectSpeed()); }
+  /** the movement_speed attribute: walking speed with what is added to it (the cold of powder snow, soul speed), sprinting and the effects */
+  private speed(): number { const base = f(this.attribute('movement_speed', this.frost ? f(WALK + this.frost) : WALK)); return f((this.sprinting ? base * 1.3 : base) * this.effectSpeed()); }
   /** the level of an effect on the player (-1: none) and the movement factor of the effects, set by the game */
   effect: (id: string) => number = () => -1;
   effectSpeed: () => number = () => 1;

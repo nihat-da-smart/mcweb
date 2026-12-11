@@ -5,6 +5,8 @@ import { Carts, CART_TYPES, CART_HEIGHT, type Cart, type CartPeer, type CartType
 import { ChestMenu, HopperMenu } from './menu';
 import { ChestScreen, HopperScreen } from '../ui/containers';
 import { collectBoxes, intersectsAny } from './mobs/physics';
+import type { Mob } from './mobs/entity';
+import type { GSource } from './vibrations';
 
 type Loop = { set(volume: number, pitch: number, x?: number, y?: number, z?: number): void; stop(): void };
 const scratch: number[] = [];
@@ -26,11 +28,13 @@ export class CartGame {
       random: Math.random,
       containerSignal: (items) => sv.transfer.signalOf(items),
       onDestroy: (c, drop) => this.destroyed(c, drop),
+      onHurt: (c, by) => g.vibes.post('entity_damage', c.x, c.y, c.z, (by as GSource | null) ?? null),
       onExplode: (c, power) => g.mobs.explode({ x: c.x, y: c.y, z: c.z, radius: power, kind: 'tnt', owner: null, keepRails: true }),
       onSound: (name, x, y, z, volume, pitch) => g.sounds.play(name, volume, pitch, [x, y, z]),
       onParticle: (name, x, y, z) => g.effects.spawn(name, x, y, z, 0, 0, 0),
       onSuck: (c) => sv.transfer.suckCart(c),
       onEject: (c, rider) => this.dismount(c, rider),
+      onMount: (c, rider, on) => g.vibes.post(on ? 'entity_mount' : 'entity_dismount', c.x, c.y, c.z, rider.isPlayer ? g.mobs.player : (rider as unknown as Mob)),
       rulesTnt: () => g.rules.tntExplodes,
     });
     const R = g.sim.rails;
@@ -176,7 +180,7 @@ export class CartGame {
     if (!(dmg > 0)) return;
     const full = scale > 0.9, crit = full && p.fallDistance > 0 && !p.onGround && !p.inWater && !p.sprinting && !p.flying;
     if (crit) dmg *= 1.5;
-    this.carts.hurt(c, dmg, sv.creative);
+    this.carts.hurt(c, dmg, sv.creative, false, g.mobs.player);
     g.sounds.play(crit ? 'entity.player.attack.crit' : full ? 'entity.player.attack.strong' : 'entity.player.attack.weak', 1, 1, [p.x, p.y, p.z]);
   }
   /** Entity.interact of each kind of cart; true when the click was used */
@@ -195,9 +199,9 @@ export class CartGame {
         this.unpack(c);
         const list = { items: c.items!, changed: () => {} }, title = a.tr('entity.minecraft.' + c.type);
         sv.stopDestroy(); this.menuCart = c;
-        // MinecartChest.interact: piglins that see it mind
-        if (c.type === 'chest_minecart') g.mobs.angerPiglins(true);
-        g.ui.open(c.type === 'chest_minecart' ? new ChestScreen(g, new ChestMenu(sv.host, [list]), title) : new HopperScreen(g, new HopperMenu(sv.host, list), title));
+        // MinecartChest.interact: piglins that see it mind; GameEvent.CONTAINER_OPEN, and CONTAINER_CLOSE where it is then (stopOpen)
+        if (c.type === 'chest_minecart') { g.mobs.angerPiglins(true); g.vibes.post('container_open', c.x, c.y, c.z, g.mobs.player); }
+        g.ui.open(c.type === 'chest_minecart' ? new ChestScreen(g, new ChestMenu(sv.host, [list], () => g.vibes.post('container_close', c.x, c.y, c.z, g.mobs.player)), title) : new HopperScreen(g, new HopperMenu(sv.host, list), title));
         return true;
       }
       case 'furnace_minecart': {
@@ -219,6 +223,8 @@ export class CartGame {
     this.carts.add(id as CartType, x + 0.5, y + 0.0625 + (shape >= 2 && shape <= 5 ? 0.5 : 0), z + 0.5);
     this.g.world.markUnsaved(x, z);
     this.g.survival.consumeHeld(1);
+    // (MinecartItem.useOn: GameEvent.ENTITY_PLACE on the rail, with what is under it)
+    this.g.vibes.atBlock('entity_place', x, y, z, this.g.mobs.player, this.g.world.getState(x, y - 1, z));
     return 1;
   }
   /** Entity.getPickResult */

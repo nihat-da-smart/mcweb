@@ -16,6 +16,8 @@ import type { MenuHost } from './menu';
 import type { HurtSource, Mob } from './mobs/entity';
 import { attributeValue, type AttributeModifier } from '../shared/itemdata';
 import { noCollision } from './mobs/physics';
+import { fallOn, fallDamage, landingDust, powderSnowSound, gaussian, splashEffect } from './falls';
+import type { GSource } from './vibrations';
 import { ARMOR_SLOTS, BYPASSES_ARMOR, BYPASSES_INVULNERABILITY, BYPASSES_SHIELD, DIFFICULTY_ALWAYS, IS_FIRE, IS_PROJECTILE, NO_KNOCKBACK, afterArmor, bowPower } from './combat';
 
 export type GameMode = 'survival' | 'creative' | 'adventure' | 'spectator';
@@ -169,6 +171,9 @@ export class Survival {
     // a stack that lands, or lies on a sculk sensor or shrieker (ItemEntity: wool dampens; the thrower is its owner)
     const itemSrc = (e: ItemEntity) => ({ thing: 'item' as const, owner: e.thrower ? g.mobs.player : null, dampens: this.items.inTag(e.stack.id, 'dampens_vibrations'), gone: () => e.dead });
     this.entities.onLand = (e) => g.vibes.post('hit_ground', e.x, e.y, e.z, itemSrc(e), g.world.getState(Math.floor(e.x), Math.floor(e.y - 1.0e-5), Math.floor(e.z)));
+    this.entities.onSplash = (e) => splashEffect(g, e.x, e.y, e.z, e.vx, e.vy, e.vz, 0.25, 0.2, 'entity.generic.splash', 'entity.generic.splash', itemSrc(e));
+    this.entities.onBounce = (e) => g.vibes.post('bounce', e.x, e.y, e.z, itemSrc(e));
+    this.entities.onHurt = (e, by) => g.vibes.post('entity_damage', e.x, e.y, e.z, (by as GSource | null) ?? null);
     this.entities.onStand = (e) => g.sculk.stepOn(Math.floor(e.x), Math.floor(e.y - 0.2), Math.floor(e.z), itemSrc(e), e.x, e.y, e.z);
     g.sim.onLoot = (table, state, x, y, z) => { for (const s of this.loot.table(table, { state, x, y, z, tool: this.inv.held, entity: true })) this.entities.popResource(x, y, z, s); };
     this.blockEntities.clear(); this.enderItems.fill(null); g.special.clear();
@@ -189,7 +194,7 @@ export class Survival {
     const unload = g.world.onUnload; g.world.onUnload = (c) => { unload(c); this.blockEntities.dropChunk(c.cx, c.cz); g.carts?.carts.dropChunk(c.cx, c.cz); };
     this.reset(); this.inv.clear(); this.inv.selected = 0;
     this.destroying = false; this.destroyDelay = 0;
-    g.player.onLand = (dist, state) => this.landed(dist, state);
+    g.player.onLand = (dist, state, shift) => this.landed(dist, state, shift);
     g.player.onJump = () => this.exhaust(g.player.sprinting ? 0.2 : 0.05);
     this.applyMode();
   }
@@ -313,8 +318,124 @@ export class Survival {
     const e = this.effects, lv = (id: string) => e.amp(id) + 1;
     if (type === 'attack_damage') { if (lv('strength')) mods.push({ type, amount: 3 * lv('strength'), operation: 'add_value' }); if (lv('weakness')) mods.push({ type, amount: -4 * lv('weakness'), operation: 'add_value' }); }
     else if (type === 'attack_speed') { if (lv('haste')) mods.push({ type, amount: 0.1 * lv('haste'), operation: 'add_multiplied_total' }); if (lv('mining_fatigue')) mods.push({ type, amount: -0.1 * lv('mining_fatigue'), operation: 'add_multiplied_total' }); }
+    else if (type === 'safe_fall_distance') { if (lv('jump_boost')) mods.push({ type, amount: lv('jump_boost'), operation: 'add_value' }); }
+    // (and what the location effects of enchantments have on: soul speed)
+    for (const list of this.locAttrs.values()) for (const m of list) if (m.type === type) mods.push(m);
     return attributeValue(base, mods);
   }
+  // ---------------- enchantments that follow the player about (Enchantment.runLocationChangedEffects, Enchantment.tick)
+  /** the location_changed entries that are on, by slot and enchantment */
+  private locActive = new Map<string, Set<number>>();
+  /** the attribute modifiers those effects added (EnchantmentAttributeEffect), by slot, enchantment and entry */
+  private locAttrs = new Map<string, { type: string; amount: number; operation: string }[]>();
+  /** the block position and the stacks the location effects last ran for */
+  private locPos = ''; private locStacks: (ItemStack | null)[] = []; private locTags = false;
+  /** the player as the location and tick effects see it */
+  private selfCtx() {
+    const g = this.game, p = g.player;
+    return { onGround: p.onGround, vehicle: !!p.vehicle, flying: p.flying || p.fallFlying, movedBy: g.blocks.name(g.world.getState(Math.floor(p.x), Math.floor(p.y - 0.500001), Math.floor(p.z))), hSpeed: Math.hypot(p.x - p.ox, p.z - p.oz), tick: this.tickCount };
+  }
+  /** a new block position, or a change in what is worn (which stops the effects of what came off): the location effects run */
+  private locationEffects(force = false) {
+    const g = this.game, p = g.player, eq = this.equipped(), pos = Math.floor(p.x) + ',' + Math.floor(p.y) + ',' + Math.floor(p.z);
+    // (the block tags movement_affected_by looks in)
+    if (!this.locTags) { this.locTags = true; this.ench.blockTags = Object.fromEntries(Object.entries(g.worldgen.blockTags as Record<string, string[]>).map(([k, v]) => [k.replace(/^minecraft:/, ''), v])); }
+    let changed = force || pos !== this.locPos;
+    for (let i = 0; i < eq.length; i++) if (eq[i][0] !== this.locStacks[i]) { this.stopLocationEffects(eq[i][1]); this.locStacks[i] = eq[i][0]; changed = true; }
+    if (!changed) return;
+    this.locPos = pos;
+    const self = this.selfCtx();
+    for (const [s, slot] of eq) for (const [id, l, list] of this.ench.slotEffects(s, slot, 'location_changed')) {
+      const key = slot + '/' + id; let on = this.locActive.get(key);
+      list.forEach((e, i) => {
+        const was = !!on?.has(i);
+        if (this.ench.cond(e.requirements, l, { self, active: was }, this.erand)) {
+          if (!was) { on ??= new Set(); on.add(i); this.locActive.set(key, on); }
+          this.locationEffect(e.effect, l, key + '/' + i, slot, !was);
+        } else if (was) { on!.delete(i); this.locAttrs.delete(key + '/' + i); }
+      });
+      if (on && !on.size) this.locActive.delete(key);
+    }
+  }
+  /** EnchantmentHelper.stopLocationBasedEffects: what came off a slot ends its location effects */
+  private stopLocationEffects(slot: string) {
+    for (const k of [...this.locActive.keys()]) if (k.startsWith(slot + '/')) this.locActive.delete(k);
+    for (const k of [...this.locAttrs.keys()]) if (k.startsWith(slot + '/')) this.locAttrs.delete(k);
+  }
+  /** EnchantmentLocationBasedEffect.onChangedBlock: attributes come on, the item wears, a disk of blocks is replaced */
+  private locationEffect(e: any, l: number, key: string, slot: string, became: boolean) {
+    const t = String(e?.type ?? '').replace(/^minecraft:/, '');
+    if (t === 'all_of') { for (const q of e.effects ?? []) this.locationEffect(q, l, key, slot, became); return; }
+    if (t === 'attribute') { if (became) { const list = this.locAttrs.get(key) ?? []; list.push({ type: String(e.attribute).replace(/^minecraft:/, ''), amount: this.ench.value(e.amount, l), operation: e.operation }); this.locAttrs.set(key, list); } return; }
+    if (t === 'change_item_damage') { const idx = { feet: 36, legs: 37, chest: 38, head: 39, offhand: 40 }[slot] ?? this.inv.selected; this.damageSlot(idx, Math.trunc(this.ench.value(e.amount, l))); return; }
+    if (t === 'replace_disk') this.replaceDisk(e, l);
+  }
+  /**
+   * ReplaceDisk.apply: the blocks within the radius around (and offset from) the player's block that pass the predicate
+   * become the given block, each with its game event (frost walker's ice)
+   */
+  private replaceDisk(e: any, l: number) {
+    const g = this.game, p = g.player, b = g.blocks, dist = Math.trunc(this.ench.value(e.radius, l)), height = Math.trunc(this.ench.value(e.height, l)), o = e.offset ?? [0, 0, 0];
+    const bs = e.block_state?.state ?? e.block_state ?? {}, name = String(bs.Name ?? bs.id ?? '').replace(/^minecraft:/, '');
+    if (!b.has(name)) return;
+    let st = b.id(name); for (const [k, v] of Object.entries(bs.Properties ?? bs.properties ?? {})) st = b.with(st, k, String(v));
+    const cx = Math.floor(p.x) + o[0], cy = Math.floor(p.y) + o[1], cz = Math.floor(p.z) + o[2], ev = e.trigger_game_event ? String(e.trigger_game_event).replace(/^minecraft:/, '') : null;
+    for (let z = cz - dist; z <= cz + dist; z++) for (let y = cy; y <= cy + Math.min(height - 1, 0); y++) for (let x = cx - dist; x <= cx + dist; x++) {
+      const dx = x + 0.5 - p.x, dz = z + 0.5 - p.z;
+      if (!(dx * dx + dz * dz < dist * dist) || (e.predicate && !this.blockPred(e.predicate, x, y, z)) || g.world.getState(x, y, z) === st) continue;
+      if (g.sim.setBlock(x, y, z, st, 3) && ev) g.vibes.atBlock(ev, x, y, z, g.mobs.player);
+    }
+  }
+  /** BlockPredicate for the enchantment effects (the ones frost walker uses, and the plain combinations) */
+  private blockPred(q: any, x: number, y: number, z: number): boolean {
+    const g = this.game, o = q.offset ?? [0, 0, 0], s = g.world.getState(x + o[0], y + o[1], z + o[2]), name = g.blocks.name(s), short = (v: string) => String(v).replace(/^minecraft:/, '');
+    const inList = (v: unknown, n: string) => typeof v === 'string' && v.startsWith('#') ? (g.worldgen.blockTags[short(v.slice(1)).replace(/^/, 'minecraft:')] ?? []).map(short).includes(n) : ([] as unknown[]).concat(v).map((w) => short(String(w))).includes(n);
+    switch (short(q.type)) {
+      case 'all_of': return (q.predicates ?? []).every((r: any) => this.blockPred(r, x, y, z));
+      case 'any_of': return (q.predicates ?? []).some((r: any) => this.blockPred(r, x, y, z));
+      case 'not': return !this.blockPred(q.predicate, x, y, z);
+      case 'true': return true;
+      case 'matching_block_tag': return (g.worldgen.blockTags['minecraft:' + short(q.tag)] ?? []).map(short).includes(name);
+      case 'matching_blocks': return inList(q.blocks, name);
+      case 'matching_fluids': {
+        const fl = g.info.fluid[s], kind = fl & 3, src = (fl & 4) !== 0;
+        return kind !== 0 && inList(q.fluids, (src ? '' : 'flowing_') + (kind === 1 ? 'water' : 'lava'));
+      }
+      case 'unobstructed': {
+        // (nothing that blocks building in the block: the player, the mobs)
+        const bx = x + o[0], by = y + o[1], bz = z + o[2], meets = (bb: number[]) => bb[0] < bx + 1 && bb[3] > bx && bb[1] < by + 1 && bb[4] > by && bb[2] < bz + 1 && bb[5] > bz;
+        if (!this.dead && !this.spectator && meets(g.player.box())) return false;
+        return !g.mobs.list.some((m) => m.alive && meets(m.box()));
+      }
+      default: return false;
+    }
+  }
+  /** Enchantment.tick: the tick effects of what is worn (soul speed's souls and their sound) */
+  private enchantTicks() {
+    let self: ReturnType<Survival['selfCtx']> | null = null;
+    for (const [s, slot] of this.equipped()) for (const [, l, list] of this.ench.slotEffects(s, slot, 'tick')) for (const e of list) {
+      self ??= this.selfCtx();
+      if (this.ench.cond(e.requirements, l, { self }, this.erand)) this.tickEffect(e.effect, l);
+    }
+  }
+  private tickEffect(e: any, l: number) {
+    const g = this.game, p = g.player, t = String(e?.type ?? '').replace(/^minecraft:/, ''), R = Math.random;
+    if (t === 'all_of') { for (const q of e.effects ?? []) this.tickEffect(q, l); return; }
+    const num = (v: any): number => (typeof v === 'number' ? v : v && String(v.type).endsWith('uniform') ? v.min_inclusive + R() * (v.max_exclusive - v.min_inclusive) : this.ench.value(v, l));
+    if (t === 'spawn_particles') {
+      // SpawnParticlesEffect: one particle (sendParticles with no count), placed by the position sources, moving by the velocity ones
+      const pos = (src: any, at: number, center: number, span: number) => (String(src?.type ?? '').endsWith('in_bounding_box') ? center + (R() - 0.5) * span * (src.scale ?? 1) : at) + (src?.offset ?? 0);
+      const vel = (src: any, mv: number) => mv * (src?.movement_scale ?? 0) + num(src?.base ?? 0);
+      const w = 0.6, h = p.height, sp = num(e.speed ?? 1), mx = p.x - p.ox, my = p.y - p.oy, mz = p.z - p.oz;
+      g.effects.spawn(String(e.particle?.type ?? e.particle).replace(/^minecraft:/, ''), pos(e.horizontal_position, p.x, p.x, w), pos(e.vertical_position, p.y, p.y + h / 2, h), pos(e.horizontal_position, p.z, p.z, w),
+        vel(e.horizontal_velocity, mx) * sp, vel(e.vertical_velocity, my) * sp, vel(e.horizontal_velocity, mz) * sp);
+    } else if (t === 'play_sound') {
+      const snd = String((typeof e.sound === 'string' ? e.sound : e.sound?.sound_id) ?? '').replace(/^minecraft:/, '');
+      if (snd) g.sounds.play(snd, num(e.volume ?? 1), num(e.pitch ?? 1), [p.x, p.y, p.z]);
+    }
+  }
+  /** the items the player has on, each with its slot (EquipmentSlot.VALUES order: hands, then feet to head) */
+  equipped(): [ItemStack | null, string][] { const it = this.inv.items; return [[it[this.inv.selected], 'mainhand'], [it[40], 'offhand'], [it[36], 'feet'], [it[37], 'legs'], [it[38], 'chest'], [it[39], 'head']]; }
   /** LivingEntity.getArmorValue: the armour points the HUD shows */
   get armorValue(): number { return Math.floor(this.attribute('armor', 0)); }
   /** Player.getCurrentItemAttackStrengthDelay: ticks until a swing is fully charged again */
@@ -434,6 +555,8 @@ export class Survival {
     const d = DAMAGE[type] ?? DAMAGE.generic, g = this.game, rules = g.rules, p = g.player;
     // Player.isInvulnerableTo: the game rules that switch off drowning, falling and fire damage
     if ((type === 'drown' && !rules.drowningDamage) || (type === 'fall' && !rules.fallDamage) || (IS_FIRE.has(type) && !rules.fireDamage)) return false;
+    // EnchantmentHelper.isImmuneToDamage: what is worn may keep it off (frost walker on magma and campfires)
+    if (this.ench.immune(this.equipped(), type, this.erand)) return false;
     // LivingEntity.hurtServer: fire resistance
     const immune = this.invulnerable && !BYPASSES_INVULNERABILITY.has(type);
     // Player.hurtServer: anything that may hurt sends the parrots off the shoulders (not in creative, not once dying)
@@ -501,6 +624,7 @@ export class Survival {
         else if (t === 'remove_effects') for (const id of [].concat(e.effects ?? [])) this.effects.remove(String(id).replace(/^minecraft:/, ''));
       }
       g.sounds.play('item.totem.use', 1, 1, [p.x, p.y, p.z]);
+      this.useVibration(used, 'item_interact_finish');
       g.effects.trackingEmitter('totem_of_undying', p, 30);
       g.hand.activate(used);
       return true;
@@ -540,7 +664,7 @@ export class Survival {
     // getDamageAfterMagicAbsorb: resistance, then the protection of the enchantments worn (a point is 4 %, 80 % at most)
     amount = this.effects.resist(amount, type);
     if (amount > 0 && !this.ench.damageIs(type, 'bypasses_enchantments')) {
-      const it = this.inv.items, prot = this.ench.protection([[it[this.inv.selected], 'mainhand'], [it[40], 'offhand'], [it[36], 'feet'], [it[37], 'legs'], [it[38], 'chest'], [it[39], 'head']], type, 'player', this.erand);
+      const prot = this.ench.protection(this.equipped(), type, 'player', this.erand);
       if (prot > 0) amount *= 1 - Math.min(Math.max(prot, 0), 20) / 25;
     }
     const before = amount; amount = Math.max(amount - this.absorption, 0); this.absorption -= before - amount;
@@ -588,6 +712,8 @@ export class Survival {
     const g = this.game, p = g.player;
     this.reset(); this.xpConsumed = false;
     p.fallDistance = 0; p.flying = false; p.spinTicks = 0; this.spinDmg = 0; this.spinItem = null; this.resetImpulse(); this.arrowCount = 0; this.removeArrowTime = 0; this.stingerCount = 0; this.removeStingerTime = 0;
+    // (a new player entity: no splash on its first tick, and the location effects start afresh)
+    p.firstTick = true; this.locActive.clear(); this.locAttrs.clear(); this.locStacks = []; this.locPos = '';
     // the respawn point is in the overworld (a bed) or where its anchor is: from another dimension the player is taken there
     // first, and placed on arrival
     const target = g.sleep.respawnDim;
@@ -601,37 +727,72 @@ export class Survival {
   }
   toWorldSpawn() { const g = this.game, s = g.worldSpawn; if (s) g.player.setPos(s[0] + 0.5, s[1], s[2] + 0.5); }
   /** Entity.propagateFallToPassengers: a mount that took fall damage passes the fall on to its rider (LivingEntity.causeFallDamage) */
-  riderFall(dist: number) {
-    const dmg = Math.floor(dist + 1.0e-6 - 3);
-    if (dmg <= 0 || this.invulnerable) return;
-    const p = this.game.player;
-    this.game.sounds.play(dmg > 4 ? 'entity.player.big_fall' : 'entity.player.small_fall', 1, 1, [p.x, p.y, p.z]);
-    this.hurt('fall', dmg);
-  }
-  /** Block.fallOn for the block the player landed on, then LivingEntity.causeFallDamage */
-  private landed(dist: number, state: number) {
-    const g = this.game, b = g.blocks, name = b.name(state), info = g.info;
-    // Entity.checkFallDamage: GameEvent.HIT_GROUND, with the block that holds the player up
-    { const p = g.player; g.vibes.post('hit_ground', p.x, p.y, p.z, g.mobs.player, g.world.getState(Math.floor(p.x), Math.floor(p.y - 1.0e-5), Math.floor(p.z))); }
-    let mod = 1;
-    if (name === 'hay_block' || name === 'honey_block') mod = 0.2;
-    else if (name === 'slime_block' || name === 'powder_snow' || (info.fluid[state] & 3) === 1) mod = 0;
-    else if (info.isA(name, 'BedBlock')) mod = 0.5;
-    if (name === 'farmland' && dist > 0.5 && Math.random() < dist - 0.5) g.sim.setBlock(Math.floor(g.player.x), Math.floor(g.player.y - 0.2), Math.floor(g.player.z), b.id('dirt'), 3);
+  riderFall(dist: number, mult = 1, type = 'fall') { this.causeFallDamage(dist, mult, type, 0); }
+  /**
+   * LivingEntity.checkFallDamage for the player: the dust of a hard landing, then Block.fallOn for the block landed on (with
+   * LivingEntity.causeFallDamage), then GameEvent.HIT_GROUND with the block that holds the player up
+   */
+  private landed(dist: number, state: number, shift: boolean) {
+    const g = this.game, b = g.blocks, name = b.name(state), info = g.info, p = g.player, at: [number, number, number] = [p.x, p.y, p.z];
+    const bx = Math.floor(p.x), by = Math.floor(p.y - 0.2), bz = Math.floor(p.z), safe = this.attribute('safe_fall_distance', 3);
+    // (LivingEntity.onChangedBlock: a landing runs the location effects of what is worn again)
+    if (!this.dead && !this.spectator) this.locationEffects(true);
+    if (!(info.flags[state] & F.AIR)) landingDust(p.x, p.y, p.z, dist, safe, bx, bz, (x, y, z, xa, ya, za) => g.effects.blockDust(state, x, y, z, xa, ya, za, Math.floor(x), Math.floor(y), Math.floor(z)), gaussian);
+    // FarmlandBlock.fallOn: a fall of more than half a block may trample it (one big enough: a crawling player is not)
+    if (name === 'farmland' && Math.random() < dist - 0.5 && Math.fround(0.6 * 0.6 * p.height) > 0.512) g.sim.turnToBase(state, bx, by, bz, g.mobs.player);
     // TurtleEggBlock.fallOn: landing on eggs cracks one a third of the time
-    if (name === 'turtle_egg') g.turtleEggs.tread(Math.floor(g.player.x), Math.floor(g.player.y - 0.2), Math.floor(g.player.z), 'player', 3);
-    // LivingEntity.causeFallDamage: after a mace smash only what fell below where it struck counts
+    if (name === 'turtle_egg') g.turtleEggs.tread(bx, by, bz, 'player', 3);
+    const fo = fallOn(b, info, state, dist, shift);
+    if (name === 'powder_snow') { const s = powderSnowSound(dist, 'entity.player.small_fall', 'entity.player.big_fall'); if (s) g.sounds.play(s, 1, 1, at); }
+    if (fo?.honey) {
+      // HoneyBlock.fallOn: the slide sound and its particles (entity event 54)
+      g.sounds.play('block.honey_block.slide', 1, 1, at);
+      this.honeyParticles(10);
+    }
+    if (fo && this.causeFallDamage(fo.dist, fo.mult, fo.type, state) && fo.honey) {
+      const t = info.soundTypes[info.blockData.get(name)?.sound ?? 0]; if (t) g.sounds.play(t[6], t[0] * 0.5, t[1] * 0.75, at);
+    }
+    g.vibes.post('hit_ground', p.x, p.y, p.z, g.mobs.player, g.world.getState(Math.floor(p.x), Math.floor(p.y - 1.0e-5), Math.floor(p.z)));
+  }
+  /**
+   * HoneyBlock.entityInside: falling against the side of a honey block slows to a slide (the horizontal speed cut down with
+   * the fall), which ends the fall; now and then its sound and a few drips
+   */
+  private honeySlide(x: number, y: number, z: number) {
+    const g = this.game, p = g.player, f = Math.fround;
+    if (p.onGround || p.y > y + 0.9375 - 1.0e-7) return;
+    const old = p.vy / f(0.98) + 0.08; if (old >= -0.08) return;
+    const reach = 0.4375 + f(0.6 / 2);
+    if (!(Math.abs(x + 0.5 - p.x) + 1.0e-7 > reach || Math.abs(z + 0.5 - p.z) + 1.0e-7 > reach)) return;
+    if (old < -0.13) { const h = -0.05 / old; p.vx *= h; p.vz *= h; }
+    p.vy = (-0.05 - 0.08) * f(0.98);
+    p.fallDistance = 0;
+    if (Math.floor(Math.random() * 5) === 0) g.sounds.play('block.honey_block.slide', 1, 1, [p.x, p.y, p.z]);
+    // (entity event 53: HoneyBlock.showSlideParticles)
+    if (Math.floor(Math.random() * 5) === 0) this.honeyParticles(5);
+  }
+  /** HoneyBlock.showParticles: bits of honey where the player is */
+  private honeyParticles(n: number) {
+    const g = this.game, p = g.player, honey = g.blocks.id('honey_block');
+    for (let i = 0; i < n; i++) g.effects.blockDust(honey, p.x, p.y, p.z, 0, 0, 0, Math.floor(p.x), Math.floor(p.y), Math.floor(p.z));
+  }
+  /** LivingEntity.causeFallDamage: true when the fall hurt. After a mace smash only what fell below where it struck counts */
+  private causeFallDamage(dist: number, mult: number, type: string, state: number): boolean {
+    const g = this.game, info = g.info, p = g.player;
+    // Player.causeFallDamage: one who may fly (creative, spectator) takes none
+    if (this.invulnerable) return false;
     let fd = dist;
-    if (this.impulseY !== null) { fd = Math.min(dist, this.impulseY - g.player.y); if (fd <= 0) this.resetImpulse(); else this.tryResetImpulse(); }
-    const dmg = Math.floor((fd + 1.0e-6 - 3) * mod);
-    if (dmg <= 0 || this.invulnerable) return;
+    if (this.impulseY !== null) { fd = Math.min(dist, this.impulseY - p.y); if (fd <= 0) this.resetImpulse(); else this.tryResetImpulse(); }
+    const dmg = fallDamage(fd, mult, this.attribute('safe_fall_distance', 3), this.attribute('fall_damage_multiplier', 1));
+    if (dmg <= 0) return false;
     this.resetImpulse();
-    const p = g.player;
     g.sounds.play(dmg > 4 ? 'entity.player.big_fall' : 'entity.player.small_fall', 1, 1, [p.x, p.y, p.z]);
-    // LivingEntity.playBlockFallSound
-    const t = info.soundTypes[info.blockData.get(name)?.sound ?? 0];
-    if (t && !(info.flags[state] & F.AIR)) g.sounds.play(t[6], t[0] * 0.5, t[1] * 0.75, [p.x, p.y, p.z]);
-    this.hurt('fall', dmg);
+    // LivingEntity.playBlockFallSound: the fall sound of the block under the feet
+    const under = g.world.getState(Math.floor(p.x), Math.floor(p.y - 0.2), Math.floor(p.z)), t = info.soundTypes[info.blockData.get(g.blocks.name(under))?.sound ?? 0];
+    if (t && !(info.flags[under] & F.AIR)) g.sounds.play(t[6], t[0] * 0.5, t[1] * 0.75, [p.x, p.y, p.z]);
+    void state;
+    this.hurt(type, dmg);
+    return true;
   }
 
   // ---------------- per tick
@@ -644,6 +805,9 @@ export class Survival {
     { const main = this.inv.items[this.inv.selected]; if (main !== this.lastMain || (main?.id ?? null) !== this.lastMainId) { if ((main?.id ?? null) !== this.lastMainId) this.attackTicker = 0; this.lastMain = main; this.lastMainId = main?.id ?? null; } }
     for (const [id, c] of this.cooldowns) if (c[1] <= this.tickCount) this.cooldowns.delete(id);
     this.trackEquipment();
+    // LivingEntity.baseTick: a new block position (or something else worn) runs the location effects of what is worn;
+    // EnchantmentHelper.tickEffects
+    if (!this.dead && !this.spectator) { this.locationEffects(); this.enchantTicks(); }
     if (this.takeXpDelay > 0) this.takeXpDelay--;
     // ServerPlayer.tick: the warden spawn tracker (dead or alive)
     this.game.sculk.tickTracker();
@@ -737,6 +901,7 @@ export class Survival {
       // CobwebBlock.entityInside (weaving lets one through faster)
       if (name === 'cobweb') { if (this.effects.has('weaving')) p.makeStuck(0.5, 0.25, 0.5); else p.makeStuck(0.25, 0.05000000074505806, 0.25); }
       else if (name === 'sweet_berry_bush') p.makeStuck(0.800000011920929, 0.75, 0.800000011920929);
+      else if (name === 'honey_block') this.honeySlide(x, y, z);
       else if (name === 'powder_snow') {
         snow = true;
         if (feet === 'powder_snow') {
@@ -782,8 +947,8 @@ export class Survival {
         else if (this.fireTicks > 0) {
           this.fireTicks = 0; g.sounds.play('entity.generic.extinguish_fire', 0.7, 1.6 + (Math.random() - Math.random()) * 0.4, [p.x, p.y, p.z]);
           // LayeredCauldronBlock.handleEntityOnFireInside (powder snow melts into water as it does)
-          const lv = +blocks.get(st, 'level')! - 1, kind = name === 'powder_snow_cauldron' ? 'water_cauldron' : name;
-          g.sim.setBlock(x, y, z, lv <= 0 ? blocks.id('cauldron') : blocks.with(blocks.id(kind), 'level', String(lv)), 3);
+          const lv = +blocks.get(st, 'level')! - 1, kind = name === 'powder_snow_cauldron' ? 'water_cauldron' : name, ns = lv <= 0 ? blocks.id('cauldron') : blocks.with(blocks.id(kind), 'level', String(lv));
+          g.sim.setBlock(x, y, z, ns, 3); g.vibes.atBlock('block_change', x, y, z, null, ns);
         }
       }
     }
@@ -1096,6 +1261,7 @@ export class Survival {
       const p = g.player, ticks = Math.floor(def.duration * 20);
       this.beginUse(s, ticks, 'horn');
       g.sounds.play(def.sound, def.range / 16, 1, [p.x, p.y, p.z]);
+      g.vibes.post('instrument_play', p.x, p.y, p.z, g.mobs.player);
       if (ticks > 0) this.addCooldown(s.id, ticks);
       return 2;
     }

@@ -658,6 +658,7 @@ export class EnderDragon extends Mob {
       w.giveXp(Math.floor(xp * f(0.2)), this.x, this.y, this.z);
       fight?.setDragonKilled(this);
       this.removed = true;
+      this.gameEvent('entity_die');
     }
   }
 }

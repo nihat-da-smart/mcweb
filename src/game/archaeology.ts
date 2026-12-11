@@ -176,11 +176,13 @@ export class Archaeology {
       g.sounds.play('block.decorated_pot.insert', 1, 0.7 + 0.5 * fill, at);
       for (let i = 0; i < 7; i++) g.effects.spawn('dust_plume', h.x + 0.5, h.y + 1.2, h.z + 0.5);
       sv.blockEntities.changed(e);
+      g.vibes.atBlock('block_change', h.x, h.y, h.z, g.mobs.player);
       return 1;
     }
     if (hand !== 0) return 0;
     g.sounds.play('block.decorated_pot.insert_fail', 1, 1, at);
     this.wobble(e, 1);
+    g.vibes.atBlock('block_change', h.x, h.y, h.z, g.mobs.player);
     return 1;
   }
   /**

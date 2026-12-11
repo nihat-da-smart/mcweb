@@ -5,6 +5,7 @@ import { Spawners, type SpawnerData } from './spawner';
 import { Trials } from './trials';
 import { DYE } from '../engine/special';
 import { Pose } from '../engine/pose';
+import type { GSource } from './vibrations';
 
 export interface BlockEntity {
   type: string; x: number; y: number; z: number;
@@ -228,7 +229,7 @@ export class BlockEntities {
     const g = this.game, b = g.blocks; e.items![0] = st;
     // notifyItemChangedInJukebox (not when the block itself is already gone)
     const state = g.world.getState(e.x, e.y, e.z);
-    if (g.info.isA(b.name(state), 'JukeboxBlock')) g.sim.setBlock(e.x, e.y, e.z, b.with(state, 'has_record', st ? 'true' : 'false'), 2);
+    if (g.info.isA(b.name(state), 'JukeboxBlock')) { const ns = b.with(state, 'has_record', st ? 'true' : 'false'); g.sim.setBlock(e.x, e.y, e.z, ns, 2); g.vibes.atBlock('block_change', e.x, e.y, e.z, null, ns); }
     const song = this.songOf(st);
     if (song && this.songData(song)) {
       // JukeboxSongPlayer.play
@@ -484,7 +485,7 @@ export class BlockEntities {
    * CampfireBlockEntity.placeFood: food that cooks on a campfire goes into its first free place (lit or not), with the time
    * its recipe takes; false when there is no room
    */
-  placeFood(e: BlockEntity, st: ItemStack, creative: boolean): boolean {
+  placeFood(e: BlockEntity, st: ItemStack, creative: boolean, src: GSource | null = null): boolean {
     const items = e.items!;
     for (let i = 0; i < items.length; i++) {
       if (items[i]) continue;
@@ -492,6 +493,7 @@ export class BlockEntities {
       (e.cookTotals ??= [0, 0, 0, 0])[i] = r.time; (e.cookTimes ??= [0, 0, 0, 0])[i] = 0;
       items[i] = { ...st, count: 1 }; if (!creative) st.count--;
       this.changed(e);
+      this.game.vibes.atBlock('block_change', e.x, e.y, e.z, src, this.game.world.getState(e.x, e.y, e.z));
       return true;
     }
     return false;
@@ -516,6 +518,7 @@ export class BlockEntities {
           const tri = (mode: number, dev: number) => mode + dev * (R() - R());
           g.survival.entities.spawn(e.x + R() * 0.75 + 0.125, e.y + R() * 0.75, e.z + R() * 0.75 + 0.125, out, tri(0, 0.11485000171139836), tri(0.2, 0.11485000171139836), tri(0, 0.11485000171139836));
           items[i] = null;
+          g.vibes.atBlock('block_change', e.x, e.y, e.z, null, st);
         }
       }
     } else for (let i = 0; i < items.length; i++) if (times[i] > 0) { changed = true; times[i] = Math.min(Math.max(times[i] - 2, 0), totals[i]); }
@@ -565,6 +568,8 @@ export class BlockEntities {
     if (!g.info.isA(b.name(s), 'ChiseledBookShelfBlock')) return;
     for (let i = 0; i < 6; i++) s = b.with(s, `slot_${i}_occupied`, String(!!e.items![i]));
     g.sim.setBlock(e.x, e.y, e.z, s, 3);
+    // (updateState: GameEvent.BLOCK_CHANGE with the new state)
+    g.vibes.atBlock('block_change', e.x, e.y, e.z, null, s);
     this.changed(e);
   }
 

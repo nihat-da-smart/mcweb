@@ -12,7 +12,14 @@ export interface EnchDef {
 /** a random source with the calls the enchantment rolls use */
 export interface ERandom { nextInt(n: number): number; nextFloat(): number }
 /** what a condition may ask about: the damage, the entity it is about, the attacker and the item */
-export interface ECtx { damage?: string; direct?: boolean; entity?: string; attacker?: string; directAttacker?: string; tool?: ItemStack | null; onFire?: boolean; /** the attacker's fall so far and whether it flies or glides (EntityFlagsPredicate.isFlying) */ attackerFall?: number; attackerFlying?: boolean }
+export interface ECtx { damage?: string; direct?: boolean; entity?: string; attacker?: string; directAttacker?: string; tool?: ItemStack | null; onFire?: boolean; /** the attacker's fall so far and whether it flies or glides (EntityFlagsPredicate.isFlying) */ attackerFall?: number; attackerFlying?: boolean;
+  /**
+   * the wearer itself (entity 'this') where the location and tick effects look at it: on the ground, riding, flying, the
+   * block that holds its movement (movement_affected_by), its horizontal speed and its age (periodic_tick)
+   */
+  self?: { onGround: boolean; vehicle: boolean; flying: boolean; movedBy: string; hSpeed: number; tick: number };
+  /** EnchantmentActiveCheck: whether the location effect being tested is on */
+  active?: boolean }
 /** our damage type names where they differ from the game's ids */
 const DAMAGE_ID: Record<string, string> = { player: 'player_attack', mob: 'mob_attack' };
 const short = (s: string) => (s.startsWith('minecraft:') ? s.slice(10) : s);
@@ -96,6 +103,7 @@ export class Enchantments {
       case 'any_of': return (c.terms ?? []).some((q: any) => this.cond(q, l, ctx, rnd));
       case 'all_of': return (c.terms ?? []).every((q: any) => this.cond(q, l, ctx, rnd));
       case 'random_chance': { const ch = typeof c.chance === 'number' ? c.chance : short(c.chance?.type ?? '') === 'enchantment_level' ? this.value(c.chance.amount, l) : this.value(c.chance, l); return rnd.nextFloat() < ch; }
+      case 'enchantment_active_check': return !!ctx.active === !!c.active;
       case 'damage_source_properties': {
         const p = c.predicate ?? {}, t = ctx.damage;
         if (!t) return false;
@@ -110,6 +118,7 @@ export class Enchantments {
         return true;
       }
       case 'entity_properties': {
+        if (c.entity === 'this' && ctx.self) return this.selfIs(c.predicate ?? {}, ctx.self);
         const who = c.entity === 'direct_attacker' ? ctx.directAttacker ?? ctx.attacker : c.entity === 'attacker' ? ctx.attacker : ctx.entity, p = c.predicate ?? {};
         if (!who) return false;
         const type = p['minecraft:entity_type'] ?? p.type;
@@ -130,6 +139,33 @@ export class Enchantments {
       }
       default: return false;
     }
+  }
+  /** EntityPredicate for the wearer of the location and tick effects: flags, vehicle, movement_affected_by, movement, periodic_tick */
+  private selfIs(p: any, s: NonNullable<ECtx['self']>): boolean {
+    const fl = p['minecraft:flags'] ?? p.flags;
+    if (fl) {
+      if (fl.is_on_ground !== undefined && s.onGround !== fl.is_on_ground) return false;
+      if (fl.is_flying !== undefined && s.flying !== fl.is_flying) return false;
+    }
+    if ((p['minecraft:vehicle'] ?? p.vehicle) !== undefined && !s.vehicle) return false;
+    const by = p['minecraft:movement_affected_by'] ?? p.movement_affected_by;
+    if (by?.block?.blocks !== undefined) { const list = by.block.blocks; if (!(typeof list === 'string' && list.startsWith('#') ? (this.blockTags[short(list.slice(1))] ?? []).map(short).includes(s.movedBy) : [].concat(list).map(short).includes(s.movedBy))) return false; }
+    const mv = p['minecraft:movement'] ?? p.movement;
+    if (mv?.horizontal_speed?.min !== undefined && !(s.hSpeed >= mv.horizontal_speed.min)) return false;
+    const per = p['minecraft:periodic_tick'] ?? p.periodic_tick;
+    if (per !== undefined && s.tick % per !== 0) return false;
+    return true;
+  }
+  /** blocks tags for movement_affected_by, set by the game */
+  blockTags: Record<string, string[]> = {};
+  /** the location_changed or tick effects of a stack's enchantments that count in a slot: [enchantment, level, effects] */
+  *slotEffects(s: ItemStack | null | undefined, slot: string, comp: string): Iterable<[string, number, any[]]> {
+    for (const [id, l, list] of this.effects(s, comp)) if (this.defs[id].slots.some((g) => slotInGroup(slot, g))) yield [id, l, list];
+  }
+  /** Enchantment.DAMAGE_IMMUNITY over the worn items: true when one of them keeps this damage off (frost walker on magma) */
+  immune(worn: [ItemStack | null, string][], damage: string, rnd: ERandom): boolean {
+    for (const [s, slot] of worn) for (const [, l, list] of this.slotEffects(s, slot, 'damage_immunity')) for (const e of list) if (this.cond(e.requirements, l, { damage }, rnd)) return true;
+    return false;
   }
   // ---------------- effects over the items in use
   /** every [enchantment, level, effects] of a component on a stack (Enchantment.getEffects) */

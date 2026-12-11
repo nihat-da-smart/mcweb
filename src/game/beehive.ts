@@ -54,6 +54,7 @@ export class Beehives {
     e.bees!.push({ data: { t: o.t, h: o.h, a: o.a, d, i: o.i, e: o.e }, ticks: 0, min: bee.hasNectar ? 2400 : 600 });
     if (bee.flower && (!e.flowerPos || Math.random() < 0.5)) e.flowerPos = bee.flower.slice();
     g.sounds.play('block.beehive.enter', 1, 1, [x, y, z]);
+    g.vibes.atBlock('block_change', x, y, z, bee, g.world.getState(x, y, z));
     bee.removed = true;
     g.survival.blockEntities.changed(e);
   }
@@ -84,6 +85,7 @@ export class Beehives {
     const delta = blocked ? 0 : 0.55 + m.width / 2;
     m.setPos(x + 0.5 + delta * fx, y + 0.5 - m.height / 2, z + 0.5 + delta * fz);
     g.sounds.play('block.beehive.exit', 1, 1, [x + 0.5, y + 0.5, z + 0.5]);
+    g.vibes.atBlock('block_change', x, y, z, m, w.getState(x, y, z));
     return m;
   }
   /** BeehiveBlockEntity.releaseAllOccupants; with a player near (emptyAllLivingFromHive) the bees within four blocks go for them */
@@ -131,6 +133,7 @@ export class Beehives {
       for (const s of sv.loot.table('harvest/beehive', { state, x, y, z, tool: held, entity: true })) sv.entities.popResource(x, y, z, s);
       g.sounds.play('block.beehive.shear', 1, 1, [p.x, p.y, p.z]);
       sv.damageHeld(1);
+      g.vibes.atBlock('shear', x, y, z, g.mobs.player);
     } else {
       // (the bottle is used up even in creative: the block takes the stack itself)
       held.count--;
@@ -138,6 +141,7 @@ export class Beehives {
       const honey: ItemStack = { id: 'honey_bottle', count: 1 };
       if (held.count <= 0) sv.inv.items[sv.inv.heldSlot] = honey;
       else { sv.inv.add(honey); if (honey.count > 0) sv.throwItem(honey); }
+      g.vibes.atBlock('fluid_pickup', x, y, z, g.mobs.player);
     }
     const e = this.entity(x, y, z);
     if (!this.sedated(x, y, z)) {
@@ -146,6 +150,20 @@ export class Beehives {
       if (e) this.releaseAll(e, state, 'emergency', true);
     } else g.sim.setBlock(x, y, z, b.with(state, 'honey_level', '0'), 3);
     return 1;
+  }
+  /**
+   * ShearsDispenseItemBehavior.tryShearBeehive: a dispenser's shears take the honeycomb of a hive full of honey, and the bees
+   * come out (not angry)
+   */
+  dispenserShear(x: number, y: number, z: number, state: number): boolean {
+    const g = this.game, sv = g.survival, b = g.blocks;
+    if (!g.mobs.world.blockTag(state, 'beehives') || +(b.get(state, 'honey_level') ?? 0) < 5) return false;
+    g.sounds.play('block.beehive.shear', 1, 1, [x + 0.5, y + 0.5, z + 0.5]);
+    for (const s of sv.loot.table('harvest/beehive', { state, x, y, z, tool: { id: 'shears', count: 1 }, entity: false })) sv.entities.popResource(x, y, z, s);
+    const e = this.entity(x, y, z);
+    g.sim.setBlock(x, y, z, b.with(state, 'honey_level', '0'), 3);
+    if (e) this.releaseAll(e, state, 'released', false);
+    return true;
   }
   /** BeehiveBlock.playerDestroy: broken without silk touch, the bees burst out and the ones around turn on the player */
   playerDestroy(x: number, y: number, z: number, state: number, e: BlockEntity | null, tool: ItemStack | null) {

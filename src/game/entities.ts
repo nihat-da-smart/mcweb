@@ -4,6 +4,7 @@ import { F } from '../shared/stateinfo';
 import type { Items, ItemStack } from './items';
 import type { Rng } from './loot';
 import { limitPistonMovement, Pushed } from './pistonpush';
+import { bounceSpeed } from './falls';
 
 export interface ItemEntity {
   id: number; x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number;
@@ -14,6 +15,8 @@ export interface ItemEntity {
   fireTicks?: number;
   /** Entity.fallDistance, and whether the player threw it (ItemEntity.getOwner: a sculk shrieker knows who it was) */
   fall?: number; thrower?: boolean;
+  /** Entity.wasTouchingWater */
+  wasInWater?: boolean;
 }
 /** fluid queries shared with the player code: height of the fluid in a block (0 to 1) and FlowingFluid.getFlow */
 export interface FluidInfo { fluidHeightAt(x: number, y: number, z: number, kind: number): number; flow(x: number, y: number, z: number, kind: number): [number, number, number]; }
@@ -25,6 +28,22 @@ export class Entities {
   onPickup: ((e: ItemEntity, count: number) => void) | null = null;
   /** Entity.checkFallDamage (GameEvent.HIT_GROUND) and Block.stepOn of the block under a stack on the ground */
   onLand: ((e: ItemEntity) => void) | null = null; onStand: ((e: ItemEntity) => void) | null = null;
+  /** Entity.doWaterSplashEffect (a stack that falls into water) and the bounce off a block (GameEvent.BOUNCE) */
+  onSplash: ((e: ItemEntity) => void) | null = null; onBounce: ((e: ItemEntity) => void) | null = null;
+  /** a stack took damage (GameEvent.ENTITY_DAMAGE, from whoever did it) */
+  onHurt: ((e: ItemEntity, by: unknown) => void) | null = null;
+  /**
+   * ItemEntity.hurtServer: the stack loses points of its five (whole ones), and at none it is gone. A fireproof item takes no
+   * harm from fire (DataComponents.DAMAGE_RESISTANT). True when it was hurt
+   */
+  hurt(e: ItemEntity, amount: number, fire = false, by: unknown = null): boolean {
+    if (e.dead || (fire && this.it.data.has(e.stack.id, 'damage_resistant'))) return false;
+    e.health = Math.trunc((e.health ?? 5) - amount);
+    this.onHurt?.(e, by);
+    if (e.health <= 0) e.dead = true;
+    return true;
+  }
+  private noBounce: Uint8Array | null = null;
   constructor(private sim: Sim, private it: Items, private rng: Rng, private fluids: FluidInfo) {}
   private rd(lo: number, hi: number) { return lo + this.rng.nextFloat() * (hi - lo); }
   /** new ItemEntity(level, x, y, z, stack): a small random hop */
@@ -93,6 +112,9 @@ export class Entities {
     e.ox = e.x; e.oy = e.y; e.oz = e.z;
     // the fluid state from the end of the previous tick decides between floating and falling
     const water = this.fluidDepth(e, 1), lava = water > 0 ? 0 : this.fluidDepth(e, 2);
+    // Entity.updateFluidInteraction: a stack that falls into water splashes (not on its first tick)
+    if (water > 0 && !e.wasInWater && e.tickCount > 1) this.onSplash?.(e);
+    e.wasInWater = water > 0;
     if (water > 0.1) { e.vx *= 0.99; e.vy += e.vy < 0.06 ? 5.0e-4 : 0; e.vz *= 0.99; }
     else if (lava > 0.1) { e.vx *= 0.95; e.vy += e.vy < 0.06 ? 5.0e-4 : 0; e.vz *= 0.95; }
     else e.vy -= 0.04;
@@ -106,14 +128,20 @@ export class Entities {
       // Entity.checkFallDamage: the fall (out of water) ends on the ground with a game event; then Block.stepOn
       if (!(water > 0) && m[1] < 0) e.fall = (e.fall ?? 0) - m[1];
       if (e.onGround) { if ((e.fall ?? 0) > 0) this.onLand?.(e); e.fall = 0; this.onStand?.(e); }
-      if (hitX) e.vx = 0; if (hitZ) e.vz = 0; if (hitY) e.vy = 0;
+      if (hitX) e.vx = 0; if (hitZ) e.vz = 0;
+      if (hitY) {
+        // Entity.restituteMovementAfterCollisions: four fifths of a block's bounce for what is not alive (not off honey)
+        const st = sim.get(Math.floor(e.x), Math.floor(e.y - 0.2), Math.floor(e.z)), nb = (this.noBounce ??= sim.rules.tag('suppresses_bounce'));
+        const nv = e.onGround && !nb[st] ? bounceSpeed(e.vy, m[1], Math.fround(Math.fround(info.bounceRestitution(sim.blocks.name(st))) * Math.fround(0.8)), 0.04, Math.fround(0.98)) : null;
+        if (nv !== null) { e.vy = nv; this.onBounce?.(e); } else e.vy = 0;
+      }
       let ground = 0.98;
       if (e.onGround) { const below = sim.get(Math.floor(e.x), Math.floor(e.y - 0.999999), Math.floor(e.z)); ground *= info.blockData.get(sim.blocks.name(below))?.friction ?? 0.6; }
       e.vx *= ground; e.vy *= 0.98; e.vz *= ground;
       if (e.onGround && e.vy < 0) e.vy *= -0.5;
     }
     // Entity.applyEffectsFromBlocks: the blocks the stack lies in hear about it (a wooden pressure plate goes down)
-    { const q = this.box(e), E = 1e-5; for (let x = Math.floor(q[0] + E); x <= Math.floor(q[3] - E); x++) for (let y = Math.floor(q[1] + E); y <= Math.floor(q[4] - E); y++) for (let z = Math.floor(q[2] + E); z <= Math.floor(q[5] - E); z++) sim.entityInside(x, y, z); }
+    { const q = this.box(e), E = 1e-5; sim.standing = e.onGround; sim.standingY = e.y; for (let x = Math.floor(q[0] + E); x <= Math.floor(q[3] - E); x++) for (let y = Math.floor(q[1] + E); y <= Math.floor(q[4] - E); y++) for (let z = Math.floor(q[2] + E); z <= Math.floor(q[5] - E); z++) sim.entityInside(x, y, z); sim.standing = false; }
     const moved = Math.floor(e.ox) !== Math.floor(e.x) || Math.floor(e.oy) !== Math.floor(e.y) || Math.floor(e.oz) !== Math.floor(e.z);
     if (e.tickCount % (moved ? 2 : 40) === 0 && this.mergable(e)) this.mergeNear(e);
     e.age++;
@@ -122,15 +150,17 @@ export class Entities {
     const fireproof = this.it.data.has(e.stack.id, 'damage_resistant');
     if (this.fluidDepth(e, 2) > 0 && !fireproof) e.dead = true;
     // BaseFireBlock.entityInside: fire (1 a tick) and soul fire (2) eat away the five points an item has, and set it alight;
-    // a burning item loses a point a second until it lands in water
-    if (!fireproof && !e.dead) {
-      const b = this.box(e), E = 1.0e-5; let burn = 0;
+    // a burning item loses a point a second until it lands in water. CactusBlock.entityInside: a point a tick
+    if (!e.dead) {
+      const b = this.box(e), E = 1.0e-5; let burn = 0, cactus = false;
       for (let x = Math.floor(b[0] + E); x <= Math.floor(b[3] - E); x++) for (let y = Math.floor(b[1] + E); y <= Math.floor(b[4] - E); y++) for (let z = Math.floor(b[2] + E); z <= Math.floor(b[5] - E); z++) {
-        const n = this.sim.blocks.name(this.sim.get(x, y, z)); if (n === 'fire') burn = Math.max(burn, 1); else if (n === 'soul_fire') burn = 2;
+        const n = this.sim.blocks.name(this.sim.get(x, y, z)); if (n === 'fire') burn = Math.max(burn, 1); else if (n === 'soul_fire') burn = 2; else if (n === 'cactus') cactus = true;
       }
-      if (burn) { e.fireTicks = Math.max(e.fireTicks ?? 0, 160); e.health = (e.health ?? 5) - burn; }
-      else if ((e.fireTicks ?? 0) > 0) { if (this.fluidDepth(e, 1) > 0) e.fireTicks = 0; else { if (e.fireTicks! % 20 === 0) e.health = (e.health ?? 5) - 1; e.fireTicks!--; } }
-      if ((e.health ?? 5) <= 0) e.dead = true;
+      if (cactus) this.hurt(e, 1);
+      if (!fireproof && !e.dead) {
+        if (burn) { e.fireTicks = Math.max(e.fireTicks ?? 0, 160); this.hurt(e, burn, true); }
+        else if ((e.fireTicks ?? 0) > 0) { if (this.fluidDepth(e, 1) > 0) e.fireTicks = 0; else { if (e.fireTicks! % 20 === 0) this.hurt(e, 1, true); e.fireTicks!--; } }
+      }
     }
     if (e.age >= 6000 || e.y < -128) e.dead = true;
   }

@@ -103,7 +103,7 @@ export class Frog extends BrainMob {
   headRotSpeed(): number { return 35; }
   maxHeadYRot(): number { return 5; }
   /** Frog.calculateFallDamage: five points less */
-  protected fallDamage(dist: number): number { return super.fallDamage(dist) - 5; }
+  protected fallDamage(dist: number, mult = 1): number { return super.fallDamage(dist, mult) - 5; }
   /** Frog.updateWalkAnimation: no walk while it leaps, quick to start otherwise */
   protected walkAnim(dist: number): [number, number] { return [this.anim.jump !== undefined ? 0 : Math.min(dist * 25, 1), 0.4]; }
   /** Frog.travelInWater: its own speed through the water and a tenth of drag, no sinking */
@@ -248,7 +248,9 @@ export class Frog extends BrainMob {
       const x = bx + dx, z = bz + dz, s = w.getState(x, by, z);
       if (this.faceUp(s) || !(isWater(w, x, by, z) || w.blockTag(s, 'supports_frogspawn'))) continue;
       if (!(w.info.flags[w.getState(x, by + 1, z)] & F.AIR)) continue;
-      w.setBlock(x, by + 1, z, w.blocks.id('frogspawn'));
+      const spawn = w.blocks.id('frogspawn');
+      w.setBlock(x, by + 1, z, spawn);
+      w.gameEvent?.('block_place', x + 0.5, by + 1.5, z + 0.5, this, spawn);
       this.playSound('entity.frog.lay_spawn', 1, 1);
       M.erase('is_pregnant');
       return;

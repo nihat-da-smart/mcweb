@@ -54,7 +54,7 @@ export class Goat extends BrainMob {
   get eyeHeight(): number { return (this.baby ? 0.59375 : 1.105) * (this.longJumping ? f(0.7) : 1); }
   maxHeadYRot(): number { return 15; }
   /** Goat.calculateFallDamage: ten points less than anything else */
-  protected fallDamage(dist: number): number { return super.fallDamage(dist) - 10; }
+  protected fallDamage(dist: number, mult = 1): number { return super.fallDamage(dist, mult) - 10; }
   /** Goat.getRammingXHeadRot: how far down the head is, in radians (a baby's goes further) */
   rammingXHeadRot(): number { return (this.lowerHeadTick / 20) * (this.baby ? 52.5 : 30) * (Math.PI / 180); }
   protected aiStep() {

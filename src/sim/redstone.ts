@@ -565,7 +565,7 @@ export class Redstone {
         },
       },
       DaylightDetectorBlock: {
-        use: (s, x, y, z) => { const ns = sim.cycle(s, 'inverted'); sim.setBlock(x, y, z, ns, 2); daylight(ns, x, y, z); return 1; },
+        use: (s, x, y, z) => { const ns = sim.cycle(s, 'inverted'); sim.setBlock(x, y, z, ns, 2); ge('block_change', x, y, z, sim.actor, ns); daylight(ns, x, y, z); return 1; },
         signal: (s) => +b.get(s, 'power')!,
       },
       // TargetBlock: the signal of a hit lasts 20 ticks for arrows and 8 for anything else that is thrown

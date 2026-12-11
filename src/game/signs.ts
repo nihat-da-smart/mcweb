@@ -87,6 +87,8 @@ export class Signs {
     if (app && sv.mayBuild && !e.waxed && app.can(text) && app.apply(e, front, text)) {
       g.sounds.play(app.sound, 1, 1, at);
       sv.consumeHeld();
+      // (SignBlock.useItemOn: GameEvent.BLOCK_CHANGE by the player)
+      g.vibes.atBlock('block_change', h.x, h.y, h.z, g.mobs.player, h.state);
       return 1;
     }
     // useWithoutItem (TRY_WITH_EMPTY_HAND: the main hand only)
@@ -110,7 +112,7 @@ export class Signs {
     return null;
   }
   /** ParticleUtils.spawnParticlesOnBlockFaces with wax_on, three to five on each face */
-  private waxParticles(x: number, y: number, z: number) {
+  waxParticles(x: number, y: number, z: number) {
     const fx = this.g.effects, R = () => Math.random() - 0.5;
     for (const [sx, sy, sz] of [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]]) {
       const n = 3 + Math.floor(Math.random() * 3);

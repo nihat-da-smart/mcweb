@@ -119,7 +119,7 @@ class RaidGardenGoal extends MoveToBlockGoal {
         const age = +(w.blocks.get(s, 'age') ?? 0);
         // (the youngest carrot goes: Level.setBlock to air, then destroyBlock finds nothing left to drop)
         if (age === 0) w.setBlock(p[0], p[1] + 1, p[2], 0);
-        else { w.setBlock(p[0], p[1] + 1, p[2], w.blocks.with(s, 'age', String(age - 1))); w.breakEffect(p[0], p[1] + 1, p[2], s); }
+        else { w.setBlock(p[0], p[1] + 1, p[2], w.blocks.with(s, 'age', String(age - 1))); w.gameEvent?.('block_change', p[0] + 0.5, p[1] + 1.5, p[2] + 0.5, r); w.breakEffect(p[0], p[1] + 1, p[2], s); }
         r.data.carrots = 40;
       }
       this.canRaid = false; this.nextStart = 10;

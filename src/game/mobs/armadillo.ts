@@ -57,12 +57,14 @@ export class Armadillo extends BrainMob {
     if (this.scared) return;
     this.nav.stop(); this.xxa = 0; this.yya = 0; this.zza = 0; this.speed = 0; this.vx = 0; this.vz = 0;
     this.inLove = 0;
+    this.gameEvent('entity_action');
     this.playSound('entity.armadillo.roll', 1, this.voicePitch());
     this.switchToState('rolling');
   }
   /** Armadillo.rollOut */
   rollOut() {
     if (!this.scared) return;
+    this.gameEvent('entity_action');
     this.playSound('entity.armadillo.unroll_finish', 1, this.voicePitch());
     this.switchToState('idle');
   }
@@ -85,6 +87,7 @@ export class Armadillo extends BrainMob {
     if (this.baby) return false;
     for (const s of this.world.loot('brush/armadillo', this)) this.world.spawnItem(this.x, this.y + 0.5, this.z, s);
     this.playSound('entity.armadillo.brush', 1, 1);
+    this.gameEvent('entity_interact');
     return true;
   }
   protected playEatingSound() { this.playSound('entity.armadillo.eat', 1, this.voicePitch()); }
@@ -123,6 +126,7 @@ export class Armadillo extends BrainMob {
       if (drops.length) {
         for (const s of drops) this.world.spawnItem(this.x, this.y, this.z, s);
         this.playSound('entity.armadillo.scute_drop', 1, (this.rnd.float() - this.rnd.float()) * 0.2 + 1);
+        this.gameEvent('entity_place');
       }
       this.data.scuteTime = this.pickScuteTime();
     }

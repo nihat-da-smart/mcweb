@@ -129,6 +129,8 @@ export class Sniffer extends BrainMob {
         if (this.tickCount % 10 === 0) { const t = w.info.soundTypes[w.info.blockData.get(w.blocks.name(below))?.sound ?? 0]; if (t) this.playSound(t[5], 0.5, 0.5); }
       }
     }
+    // GameEvent.ENTITY_ACTION at the block under its nose, every half second of the dig
+    if (this.tickCount % 10 === 0) { const h = this.headBlock(); w.gameEvent?.('entity_action', h[0] + 0.5, h[1] + 0.5, h[2] + 0.5, this); }
   }
   /** dropSeed: the gift of gameplay/sniffer_digging at the block under its nose, at that tick */
   private dropSeed() {

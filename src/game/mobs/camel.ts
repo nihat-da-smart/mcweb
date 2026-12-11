@@ -39,9 +39,9 @@ export class Camel extends Brained(Horse) {
   /** isCamelVisuallySitting, isVisuallySittingDown */
   visuallySitting(): boolean { return (this.poseTime() < 0) !== this.sitting; }
   private visuallySittingDown(): boolean { const t = this.poseTime(); return this.sitting && t < 40 && t >= 0; }
-  sitDown() { if (this.sitting) return; this.playSound(this.husk ? 'entity.camel_husk.sit' : 'entity.camel.sit'); this.data.poseTick = -this.world.gameTime(); }
-  standUp() { if (!this.sitting) return; this.playSound(this.husk ? 'entity.camel_husk.stand' : 'entity.camel.stand'); this.data.poseTick = this.world.gameTime(); }
-  standUpInstantly() { this.data.poseTick = Math.max(0, this.world.gameTime() - 53); }
+  sitDown() { if (this.sitting) return; this.playSound(this.husk ? 'entity.camel_husk.sit' : 'entity.camel.sit'); this.gameEvent('entity_action'); this.data.poseTick = -this.world.gameTime(); }
+  standUp() { if (!this.sitting) return; this.playSound(this.husk ? 'entity.camel_husk.stand' : 'entity.camel.stand'); this.gameEvent('entity_action'); this.data.poseTick = this.world.gameTime(); }
+  standUpInstantly() { this.gameEvent('entity_action'); this.data.poseTick = Math.max(0, this.world.gameTime() - 53); }
   /** Camel.canCamelChangePose: room for the other pose (Entity.wouldNotSuffocateAtTargetPose) */
   canChangePose(): boolean {
     const h = this.poseHeight(!this.sitting), w = this.width / 2;
@@ -88,7 +88,7 @@ export class Camel extends Brained(Horse) {
     if (!this.saddled || this.dashCooldown > 0 || !this.onGround) return;
     if (amount < 0) amount = 0;
     this.jumpPending = amount >= 90 ? 1 : f(f(0.4) + f(f(f(0.4) * amount) / 90));
-    if (amount > 0) { this.playSound(this.husk ? 'entity.camel_husk.dash' : 'entity.camel.dash'); this.data.dashing = true; }
+    if (amount > 0) { this.playSound(this.husk ? 'entity.camel_husk.dash' : 'entity.camel.dash'); this.gameEvent('entity_action'); this.data.dashing = true; }
   }
   protected riddenInput(p: PlayerRef): [number, number] { return this.refuseToMove() ? [0, 0] : super.riddenInput(p); }
   protected riddenRotation(p: PlayerRef): [number, number] { return this.refuseToMove() ? [this.yRot, this.xRot] : super.riddenRotation(p); }
@@ -142,6 +142,7 @@ export class Camel extends Brained(Horse) {
     }
     if (!heal && !love && !grow) return false;
     this.playSound(this.husk ? 'entity.camel_husk.eat' : 'entity.camel.eat', 1, 1 + (this.rnd.float() - this.rnd.float()) * 0.2);
+    this.gameEvent('eat');
     return true;
   }
   /** CamelHusk.canFallInLove: never */
@@ -241,6 +242,8 @@ export function camels(): Record<string, MobDef> {
   const camel: MobDef = {
     type: 'camel', family: 'camel', width: 1.7, height: 2.375, eye: 2.275, babyWidth: 0.95, babyHeight: 1.4, babyEye: 1.38,
     maxHealth: 32, speed: 0.09, stepHeight: 1.5, shadow: 0.7, food: 'camel_food', seat: 1.5, maxCluster: 4, soundVolume: 1, ambientInterval: 120,
+    // (Camel.createAttributes, from AbstractHorse.createBaseHorseAttributes: six safe blocks, half the damage)
+    safeFall: 6, fallMult: 0.5,
     sounds: { ambient: 'entity.camel.ambient', hurt: 'entity.camel.hurt', death: 'entity.camel.death' },
     create: (w, d) => new Camel(w, d),
     // Camel.checkCamelSpawnRules: on sand, in the light

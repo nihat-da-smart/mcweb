@@ -53,6 +53,8 @@ export interface SilverfishHooks { open(x: number, y: number, z: number): boolea
 export function silverfish(h: SilverfishHooks): MobDef {
   return {
     type: 'silverfish', width: 0.4, height: 0.3, eye: 0.13, babyWidth: 0.4, babyHeight: 0.3, babyEye: 0.13, maxHealth: 8, speed: 0.25, monster: true, attackDamage: 1, xp: 5, shadow: 0.3, food: '',
+    // (Silverfish.getMovementEmission: events only, so its step sound never plays)
+    quiet: true,
     create: (w, d) => new Silverfish(w, d),
     sounds: { ambient: 'entity.silverfish.ambient', hurt: 'entity.silverfish.hurt', death: 'entity.silverfish.death', step: 'entity.silverfish.step' },
     // Silverfish.checkSilverfishSpawnRules: any light, and no player within five blocks

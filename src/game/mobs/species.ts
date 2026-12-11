@@ -74,7 +74,8 @@ class EatBlockGoal extends Goal {
     if (this.edible(x, y, z)) this.eat(x, y, z, false);
     else if (w.blocks.name(w.getState(x, y - 1, z)) === 'grass_block') this.eat(x, y - 1, z, true);
     else return;
-    // Sheep.ate: the wool is back, lambs grow a minute older
+    // Mob.ate: GameEvent.EAT; Sheep.ate: the wool is back, lambs grow a minute older
+    m.gameEvent('eat');
     m.data.sheared = false;
     if (m.age < 0) m.age = Math.min(0, m.age + 60 * 20);
   }
@@ -177,6 +178,7 @@ function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
       type: 'chicken', shadow: 0.3, width: 0.4, height: 0.7, eye: 0.644, babyWidth: 0.3, babyHeight: 0.4, babyEye: 0.4 * 0.85, maxHealth: 4, speed: 0.25, fallImmune: true, sounds: sounds('chicken'), food: 'chicken_food',
       seat: 0.7, seatBack: 0.1,
       sound: (m, kind) => `entity.${voiced(m, 'chicken')}.${kind}`, stepSound: (m) => (m.baby ? 'entity.baby_chicken.step' : 'entity.chicken.step'),
+      flaps: (m) => m.flapByDistance(m.data.flapSpeed ?? 0),
       goals: (m) => {
         m.goals.add(0, new FloatGoal(m)); m.goals.add(1, new PanicGoal(m, 1.4)); m.goals.add(2, new BreedGoal(m, 1.0)); m.goals.add(3, new TemptGoal(m, 1.0, 'chicken_food'));
         m.goals.add(4, new FollowParentGoal(m, 1.1)); m.goals.add(5, new WaterAvoidingRandomStrollGoal(m, 1.0)); m.goals.add(6, new LookAtPlayerGoal(m, 6)); m.goals.add(7, new RandomLookAroundGoal(m));
@@ -196,6 +198,7 @@ function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
           if (--d.eggTime <= 0) {
             for (const s of m.world.loot('gameplay/chicken_lay', m)) m.world.spawnItem(m.x, m.y, m.z, s);
             m.playSound('entity.chicken.egg', 1, (m.rnd.float() - m.rnd.float()) * 0.2 + 1);
+            m.gameEvent('entity_place');
             d.eggTime = m.rnd.int(6000) + 6000;
           }
         }

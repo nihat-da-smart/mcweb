@@ -88,6 +88,10 @@ export class StateInfo {
   mirrored(s: number, mirror: number): number { return mirror === 0 ? s : this.turns ? this.turns[3 + mirror][s] : -1; }
   /** whether the block's class or one of its superclasses has the given simple name */
   isA(block: string, cls: string): boolean { const d = this.blockData.get(block); return !!d && d.cls.includes(cls); }
+  /** Block.getBounceRestitution (Blocks: a slime block sends a fall all the way back up, a bed or a shelf mushroom three quarters of it) */
+  bounceRestitution(block: string): number { return block === 'slime_block' ? 1 : block === 'shelf_mushroom' || this.isA(block, 'BedBlock') ? 0.75 : 0; }
+  /** Block.getFallDistanceReduction (Blocks: beds and shelf mushrooms take half of a fall off) */
+  fallReduction(block: string): number { return block === 'shelf_mushroom' || this.isA(block, 'BedBlock') ? 0.5 : 0; }
   private off: [number, number, number] = [0, 0, 0];
   /** BlockBehaviour offset function (random model/shape offset of plants); the returned array is reused */
   offset(block: string, x: number, z: number): [number, number, number] {

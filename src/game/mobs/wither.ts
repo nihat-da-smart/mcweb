@@ -152,7 +152,7 @@ export class WitherBoss extends Mob {
       let destroyed = false;
       for (let y = by; y <= by + h; y++) for (let z = bz - wd; z <= bz + wd; z++) for (let x = bx - wd; x <= bx + wd; x++) {
         const s = w.getState(x, y, z);
-        if (s !== 0 && !(w.info.flags[s] & 1) && !w.blockTag(s, 'wither_immune')) { w.destroyBlock(x, y, z, true); destroyed = true; }
+        if (s !== 0 && !(w.info.flags[s] & 1) && !w.blockTag(s, 'wither_immune')) { w.destroyBlock(x, y, z, true, this); destroyed = true; }
       }
       // level event 1022
       if (destroyed) this.playSound('entity.wither.break_block', 2, (this.rnd.float() - this.rnd.float()) * 0.2 + 1);

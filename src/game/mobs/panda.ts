@@ -111,7 +111,7 @@ export class Panda extends Mob {
     }
     if (this.eatCounter > 80 && this.rnd.int(20) === 1) {
       // bamboo and cake are eaten up; anything else is put down when it gets up
-      if (this.eatCounter > 100 && this.hand && this.world.inTag(this.hand, 'panda_eats_from_ground')) { this.setHeld(null); this.sit(false); }
+      if (this.eatCounter > 100 && this.hand && this.world.inTag(this.hand, 'panda_eats_from_ground')) { this.setHeld(null); this.gameEvent('eat'); this.sit(false); }
       this.eat(false);
       return;
     }

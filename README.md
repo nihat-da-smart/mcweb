@@ -703,7 +703,10 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   nested tables written out in an entry
 - vibrations: what you do makes game events (steps, landings, splashes, eating and drinking, using items, doors and
   trapdoors, buttons, levers and plates, chests and barrels, blocks placed and broken, buckets, arrows and snowballs
-  shot and landing, damage, deaths, explosions, lit fuses, armour put on, bells, lightning). A sculk sensor within eight
+  shot and landing, damage, deaths, explosions, lit fuses, armour put on, bells, lightning, and now all the others the
+  game has: mounting and dismounting, leads tied and cut, shearing, flapping wings, bounces, mobs eating, drinking and
+  rolling up, endermen taking and leaving blocks, cauldrons filling and emptying, crops and berries growing and picked,
+  pistons and dispensers working, things placed by spawners, evokers, turtles and frogs, ice and snow melting). A sculk sensor within eight
   blocks takes the nearest one of a tick (at the same distance, the one with the higher frequency): a vibration travels
   to it a block a tick, then it is active for a moment, giving a signal that is stronger the nearer it was and a
   comparator output that says what kind of event it was. A calibrated sensor hears sixteen blocks and, with a signal at
@@ -716,6 +719,23 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   Blindness now closes in the view as well
 - sculk catalysts: a death within eight blocks makes one bloom, and the experience the dying would have dropped
   spreads out as sculk instead: veins and sculk creep over the stone, with sensors and shriekers growing on it
+- falls and bounces as in 26.3: slime blocks, beds and the shelf mushroom throw a fall back up by their own bounce
+  (sneaking or honey stops it), and a bounce allows for the part of the tick left after the landing, so a slime block
+  returns almost all of a fall. Beds and shelf mushrooms take half the fall off, hay and honey four fifths of the
+  damage, powder snow all of it (with a thud from four blocks), a stalagmite's tip two and a half blocks more at twice
+  the damage. Mobs land the same way (a fox falls five blocks safely, a horse six, at half the damage), with the
+  hostile fall sounds for monsters, and a fall of more than three blocks throws up dust of the block landed on. Jump
+  boost adds a safe block per level. Dropped items bounce on slime too. Falling into water splashes (louder and
+  bigger the faster), and a fast fall into a thin layer of water ends safely. Against the side of a honey block a
+  fall slows to a slide. Farmland that is trampled lifts what stands on it onto the dirt
+- big dripleaves tip under whatever stands on them (and at once when shot) and come back up five seconds later; a
+  redstone signal holds them level. Projectiles ring bells, chime amethyst, and when burning light campfires and
+  candles; a fast trident breaks pointed dripstone. A water splash potion puts out fire, candles and campfires
+  where it lands, and water poured on a lit campfire puts it out
+- frost walker freezes the water around your feet into frosted ice that melts away again (from its edges, and only
+  where it is light) and keeps magma and campfires from burning you; soul speed makes you fast on soul sand and soul
+  soil (no slowing there), with its souls and sounds, and wears the boots now and then. Cactus destroys dropped
+  items; a glass bottle takes the dragon's breath; buckets scoop up powder snow (dispensers set it down again)
 - the warden: the fourth warning brings one up out of the ground near the shrieker (it cannot be hurt while it comes
   up or digs). It is blind and goes by vibrations and smell: each sound or touch makes it angrier with whoever made
   it, and it goes to see where the sound came from or sniffs out what is near. Arrows give the shooter away once

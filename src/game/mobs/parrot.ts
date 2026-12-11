@@ -56,7 +56,7 @@ export class Parrot extends Mob {
   tick() { this.rideCooldown++; super.tick(); }
   /** isFlapping and onFlap: in the air, a wing beat with a sound every so far of flight */
   protected processFlapping() {
-    if (this.flyDist > this.nextFlap) { this.playSound('entity.parrot.fly', 0.15, 1); this.nextFlap = f(this.flyDist + this.flapSpeed / 2); }
+    if (this.flyDist > this.nextFlap) { this.playSound('entity.parrot.fly', 0.15, 1); this.nextFlap = f(this.flyDist + this.flapSpeed / 2); this.gameEvent('flap'); }
   }
   protected aiStep() {
     const j = this.jukebox, w = this.world;

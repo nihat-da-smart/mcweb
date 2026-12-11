@@ -49,8 +49,8 @@ export interface VillagerHooks {
   /** BehaviorUtils.throwItem: a stack thrown from a point with a speed */
   throwItem(x: number, y: number, z: number, stack: ItemStack, vx: number, vy: number, vz: number, pickupDelay?: number): void;
   /** ComposterBlock: one item in (the new state), the bone meal out, the effects of a fill */
-  compost(x: number, y: number, z: number, state: number, id: string): number;
-  extractCompost(x: number, y: number, z: number, state: number): number;
+  compost(x: number, y: number, z: number, state: number, id: string, by: Mob): number;
+  extractCompost(x: number, y: number, z: number, state: number, by: Mob): number;
   compostEffects(x: number, y: number, z: number, success: boolean): void;
 }
 type Activity = 'idle' | 'work' | 'meet' | 'rest' | 'play' | 'raid' | 'pre_raid' | 'hide';
@@ -805,7 +805,7 @@ class WorkGoal extends ActivityGoal {
       const make = Math.min(3, Math.floor(v.countItem('wheat') / 3));
       if (make > 0) { v.removeItem('wheat', make * 3); const left = v.addItem({ id: 'bread', count: make }); if (left > 0) w.spawnItem(v.x, v.y + 0.5, v.z, { id: 'bread', count: left }); }
     }
-    if (w.blocks.get(st, 'level') === '8') st = h.extractCompost(p[0], p[1], p[2], st);
+    if (w.blocks.get(st, 'level') === '8') st = h.extractCompost(p[0], p[1], p[2], st, v);
     const before = st, seen = [0, 0], inv = v.inv; let budget = 20;
     for (let i = inv.length - 1; i >= 0 && budget > 0; i--) {
       const s = inv[i]; const k = s ? COMPOSTABLE.indexOf(s.id) : -1; if (!s || k < 0) continue;
@@ -814,7 +814,7 @@ class WorkGoal extends ActivityGoal {
       budget -= use;
       for (let j = 0; j < use; j++) {
         if (+(w.blocks.get(st, 'level') ?? 0) >= 7) break;
-        st = h.compost(p[0], p[1], p[2], st, s.id); s.count--;
+        st = h.compost(p[0], p[1], p[2], st, s.id, v); s.count--;
         if (+(w.blocks.get(st, 'level') ?? 0) === 7) { if (s.count <= 0) inv[i] = null; h.compostEffects(p[0], p[1], p[2], st !== before); return; }
       }
       if (s.count <= 0) inv[i] = null;
@@ -854,13 +854,14 @@ class WorkGoal extends ActivityGoal {
         v.lookCtl.setLookAt(p[0] + 0.5, p[1] + 0.5, p[2] + 0.5);
         if (!near(v, p, 1)) { if (v.nav.isDone()) v.nav.moveTo(p[0] + 0.5, p[1], p[2] + 0.5, 0.5, 1); return ++worked < 200; }
         if (now > nextOk) {
-          if (ripe(w.getState(p[0], p[1], p[2]))) w.destroyBlock(p[0], p[1], p[2], true);
+          if (ripe(w.getState(p[0], p[1], p[2]))) w.destroyBlock(p[0], p[1], p[2], true, v);
           if (bare(p[0], p[1], p[2]) && v.hasFarmSeeds()) {
             const inv = v.inv;
             for (let i = 0; i < inv.length; i++) {
               const s = inv[i]; if (!s || !w.inTag(s.id, 'villager_plantable_seeds')) continue;
               const crop = SEED_CROPS[s.id]; if (!crop || !b.has(crop)) continue;
               w.setBlock(p[0], p[1], p[2], b.id(crop));
+              w.gameEvent?.('block_place', p[0] + 0.5, p[1] + 0.5, p[2] + 0.5, v, b.id(crop));
               w.sound('item.crop.plant', p[0] + 0.5, p[1] + 0.5, p[2] + 0.5, 1, 1);
               s.count--; if (s.count <= 0) inv[i] = null;
               break;

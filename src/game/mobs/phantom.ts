@@ -145,6 +145,8 @@ export function phantom(): MobDef {
   return {
     type: 'phantom', width: 0.9, height: 0.5, eye: 0.175, babyWidth: 0.9, babyHeight: 0.5, babyEye: 0.175, maxHealth: 20, speed: 0.1, monster: true, attackDamage: 6, xp: 5, fallImmune: true,
     sunSensitive: true, shadow: 0.75, food: '', create: (w, d) => new Phantom(w, d),
+    // (Phantom.isFlapping: every 25 ticks, at its own offset)
+    flaps: (m) => ((m as Phantom).flapOffset() + m.tickCount) % 25 === 0,
     sounds: { ambient: 'entity.phantom.ambient', hurt: 'entity.phantom.hurt', death: 'entity.phantom.death', step: '' },
     finalize: (m) => { const p = m as Phantom; p.anchor = [Math.floor(m.x), Math.floor(m.y) + 5, Math.floor(m.z)]; p.data.size = 0; },
     spawnRule: () => false,

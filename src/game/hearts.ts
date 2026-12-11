@@ -167,6 +167,8 @@ export class CreakingHearts {
       if (!(m instanceof Creaking)) { if (m) m.removed = true; continue; }
       m.playSound(m.soundOf('ambient'));
       m.poof(); m.setTransient([e.x, e.y, e.z]);
+      // (GameEvent.ENTITY_PLACE where it stands, by it)
+      m.gameEvent('entity_place');
       return m;
     }
     return null;
@@ -182,7 +184,7 @@ export class CreakingHearts {
     this.trails(e, 20, false);
     if (g.blocks.get(g.world.getState(x, y, z), 'creaking_heart_state') === 'awake') {
       const n = 2 + Math.floor(Math.random() * 2);
-      for (let i = 0; i < n; i++) { const p = this.spreadResin(e); if (p) g.sounds.play('block.resin.place', 1, 1, [p[0] + 0.5, p[1] + 0.5, p[2] + 0.5]); }
+      for (let i = 0; i < n; i++) { const p = this.spreadResin(e); if (p) { g.sounds.play('block.resin.place', 1, 1, [p[0] + 0.5, p[1] + 0.5, p[2] + 0.5]); g.vibes.atBlock('block_place', p[0], p[1], p[2], null, g.world.getState(x, y, z)); } }
     }
     e.emitter = 100; e.emitterTarget = this.centre(c);
   }
@@ -238,6 +240,8 @@ export class CreakingHearts {
     const open = name.endsWith('open_eyeblossom'), v = g.env.get('gameplay/eyeblossom_open', 1), should = v === true ? true : v === false ? false : open;
     if (should === open) return;
     g.sim.setBlock(x, y, z, b.id((potted ? 'potted_' : '') + (open ? 'closed_eyeblossom' : 'open_eyeblossom')), 3);
+    // (EyeblossomBlock.tryChangingState: GameEvent.BLOCK_CHANGE with the state it had)
+    if (!potted) g.vibes.atBlock('block_change', x, y, z, null, s);
     // Type.spawnTransformParticle of the new kind
     const R = Math.random, life = 0.5 + R(), vx = R() - 0.5, vy = R() + 1, vz = R() - 0.5;
     g.effects.trail(x + 0.5, y + 0.5, z + 0.5, x + 0.5 + vx * life, y + 0.5 + vy * life, z + 0.5 + vz * life, open ? 0x5f5f5f : 0xfc7812, Math.trunc(20 * life));

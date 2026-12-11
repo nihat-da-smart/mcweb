@@ -45,7 +45,9 @@ export class Transfer {
    * as one (the right half first). `ignoreBlocked` false is what comparators use: a chest that cannot open reads as nothing.
    */
   containerAt(x: number, y: number, z: number, ignoreBlocked = true): Cont | null {
-    const g = this.game, b = g.blocks, bes = this.bes, s = g.world.getState(x, y, z), kind = bes.kindOf(s); if (!kind) return null;
+    const g = this.game, b = g.blocks, bes = this.bes, s = g.world.getState(x, y, z);
+    if (b.name(s) === 'composter') return this.composterCont(x, y, z, s);
+    const kind = bes.kindOf(s); if (!kind) return null;
     const name = b.name(s), first = bes.ensure(x, y, z); if (!first) return null;
     if (kind[0] === 'daylight' || kind[0] === 'gateway' || kind[0] === 'campfire') return null;
     if (kind[0] === 'chiseled_bookshelf') {
@@ -113,6 +115,22 @@ export class Transfer {
       hopper: kind[0] === 'hopper' ? first : null,
     };
     return cont;
+  }
+  /**
+   * ComposterBlock.getContainer (a WorldlyContainerHolder): below seven layers one compostable item at a time comes in from
+   * above (InputContainer: it is composted at once, with the fill effects); full, the bone meal goes out below
+   * (OutputContainer: the composter is emptied); with seven layers nothing (EmptyContainer)
+   */
+  private composterCont(x: number, y: number, z: number, s: number): Cont {
+    const g = this.game, comp = g.composter, lv = +(g.blocks.get(s, 'level') ?? 0);
+    let st: ItemStack | null = lv === 8 ? { id: 'bone_meal', count: 1 } : null, done = false;
+    const base = { size: 1, get: () => st, set: (_i: number, v: ItemStack | null) => { st = v; }, hopper: null };
+    if (lv === 8) return { ...base, slots: (face) => (face === DOWN ? [0] : []), canPlace: () => false, canTake: (_i, it, face) => !done && face === DOWN && it.id === 'bone_meal', changed: () => { if (!done && !st) { done = true; comp.empty(x, y, z, s, null); } } };
+    if (lv < 7) return {
+      ...base, slots: (face) => (face === UP ? [0] : []), canPlace: (_i, it) => !done && comp.layers(it.id, s) >= 0, canTake: () => false,
+      changed: () => { if (done || !st) return; done = true; const ns = comp.insert(x, y, z, s, st.id); comp.fillEffects(x, y, z, ns !== s); st = null; },
+    };
+    return { ...base, slots: () => [], canPlace: () => false, canTake: () => false, changed: () => {} };
   }
   /** AbstractContainerMenu.getRedstoneSignalFromContainer: how full the container is, 0 to 15 */
   signal(_s: number, x: number, y: number, z: number): number {
@@ -297,7 +315,8 @@ export class Transfer {
     const dir = DIR[b.get(s, 'facing')!], list = be.items!, r = g.sim.random, items = g.survival.items;
     let slot = -1, odds = 1;
     for (let i = 0; i < list.length; i++) if (list[i] && r.nextIntB(odds++) === 0) slot = i;
-    if (slot < 0) { this.click(1001, x, y, z); return; }
+    // (an empty dispenser only clicks: GameEvent.BLOCK_ACTIVATE)
+    if (slot < 0) { this.click(1001, x, y, z); if (b.name(s) !== 'dropper') g.vibes.atBlock('block_activate', x, y, z, null, s); return; }
     const stack = list[slot]!, fx = x + DX[dir], fy = y + DY[dir], fz = z + DZ[dir];
     /** DefaultDispenseItemBehavior: throw one out, click, smoke */
     const throwOut = () => { this.spit(x, y, z, dir, items.copy(stack, 1)); stack.count--; this.click(1000, x, y, z); this.smoke(x, y, z, dir); };
@@ -372,24 +391,34 @@ export class Transfer {
     // (OptionalDispenseItemBehavior falling back on DefaultDispenseItemBehavior.execute)
     if (id === 'glass_bottle') {
       if ((g.info.fluid[target] & 3) !== 1) { this.spit(x, y, z, dir, sv.items.copy(stack, 1)); stack.count--; return 0; }
-      leave('potion', 'water'); return 1;
+      g.vibes.atBlock('fluid_pickup', x, y, z); leave('potion', 'water'); return 1;
     }
     // a water bottle turns the dirt in front to mud, splashing over the dispenser (any other potion is thrown out)
     if (id === 'potion' && stack.potion === 'water' && (g.worldgen.blockTags['minecraft:convertible_to_mud'] ?? []).includes('minecraft:' + b.name(target))) {
       const gs = () => { let u = 0, v = 0; while (u === 0) u = Math.random(); while (v === 0) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
       for (let i = 0; i < 5; i++) g.effects.spawn('splash', x + Math.random(), y + 1, z + Math.random(), gs(), gs(), gs());
       g.sounds.play('item.bottle.empty', 1, 1, [x + 0.5, y + 0.5, z + 0.5]);
+      g.vibes.atBlock('fluid_place', x, y, z);
       g.sim.setBlock(tx, ty, tz, b.id('mud'), 3);
       leave('glass_bottle'); return 1;
     }
     if (id === 'tnt') {
       if (!g.projectiles.prime(tx, ty, tz, null)) return 0;
+      g.vibes.atBlock('entity_place', tx, ty, tz);
       stack.count--; return 1;
     }
     if (id === 'water_bucket' || id === 'lava_bucket' || FISH_BUCKETS[id]) {
       if (!g.itemUse.pourAt(id === 'lava_bucket' ? 2 : 1, tx, ty, tz)) return null;
       // MobBucketItem.checkExtraContent: the fish swims out into the water
       if (FISH_BUCKETS[id]) g.itemUse.releaseFish(stack, tx, ty, tz);
+      leave('bucket'); return 1;
+    }
+    if (id === 'powder_snow_bucket') {
+      // SolidBucketItem.emptyContents: powder snow into an empty block in front (else the bucket drops out)
+      if (!(g.info.flags[target] & F.AIR) || ty < g.world.minY || ty > g.sim.maxY) return null;
+      g.sim.setBlock(tx, ty, tz, b.id('powder_snow'), 3);
+      g.vibes.atBlock('fluid_place', tx, ty, tz);
+      g.sounds.play('item.bucket.empty_powder_snow', 1, 1, [tx + 0.5, ty + 0.5, tz + 0.5]);
       leave('bucket'); return 1;
     }
     if (id === 'bucket') {
@@ -400,8 +429,8 @@ export class Transfer {
       // the flint and steel behaviour of DispenseItemBehavior.bootStrap: fire in front where it can burn, else campfires and
       // candles are lit and TNT goes off; with nothing to light the dispenser only clicks
       const tn = b.name(target), unlit = b.hasProp(target, 'lit') && b.get(target, 'lit') === 'false' && b.get(target, 'waterlogged') !== 'true';
-      if (g.sim.fire.canBePlacedAt(tx, ty, tz)) g.sim.fire.place(tx, ty, tz);
-      else if (unlit && (g.info.isA(tn, 'CampfireBlock') || g.info.isA(tn, 'AbstractCandleBlock'))) g.sim.setBlock(tx, ty, tz, b.with(target, 'lit', 'true'), 3);
+      if (g.sim.fire.canBePlacedAt(tx, ty, tz)) { g.sim.fire.place(tx, ty, tz); g.vibes.atBlock('block_place', tx, ty, tz); }
+      else if (unlit && (g.info.isA(tn, 'CampfireBlock') || g.info.isA(tn, 'AbstractCandleBlock'))) { g.sim.setBlock(tx, ty, tz, b.with(target, 'lit', 'true'), 3); g.vibes.atBlock('block_change', tx, ty, tz); }
       else if (tn === 'tnt') { if (!g.projectiles.prime(tx, ty, tz, null)) return 0; g.sim.removeBlock(tx, ty, tz); }
       else return 0;
       wear(); return 1;
@@ -413,17 +442,22 @@ export class Transfer {
     // the glowstone behaviour: a respawn anchor in front is charged (a full one only clicks); otherwise it is thrown out
     if (id === 'glowstone' && b.name(target) === 'respawn_anchor') {
       const ch = +(b.get(target, 'charges') ?? 0); if (ch >= 4) return 0;
-      g.sim.setBlock(tx, ty, tz, b.with(target, 'charges', String(ch + 1)), 3);
+      const ns = b.with(target, 'charges', String(ch + 1));
+      g.sim.setBlock(tx, ty, tz, ns, 3); g.vibes.atBlock('block_change', tx, ty, tz, null, ns);
       g.sounds.play('block.respawn_anchor.charge', 1, 1, [tx + 0.5, ty + 0.5, tz + 0.5]);
       stack.count--; return 1;
     }
+    // ShearsDispenseItemBehavior: a hive full of honey in front, else leads to cut there, else a mob ready for shearing
+    // (GameEvent.SHEAR where the shears reach)
     if (id === 'shears') {
-      for (const m of g.mobs.list) if (!m.removed && m.alive && hit(m.box()) && g.mobs.shear(m)) { wear(); return 1; }
+      if (g.beehives.dispenserShear(tx, ty, tz, target)) { g.vibes.atBlock('shear', tx, ty, tz); wear(); return 1; }
+      if (g.mobs.cutLeashesIn([tx, ty, tz, tx + 1, ty + 1, tz + 1])) { wear(); return 1; }
+      for (const m of g.mobs.list) if (!m.removed && m.alive && hit(m.box()) && g.mobs.shear(m)) { g.vibes.atBlock('shear', tx, ty, tz); wear(); return 1; }
       return 0;
     }
     // SpawnEggItemBehavior
     const egg = g.itemUse.eggType(stack);
-    if (egg) { if (g.mobs.spawnFromEgg(egg, tx, ty, tz, dir !== UP, false)) stack.count--; return 1; }
+    if (egg) { if (g.mobs.spawnFromEgg(egg, tx, ty, tz, dir !== UP, false)) { stack.count--; g.vibes.atBlock('entity_place', x, y, z); } return 1; }
     // EquipmentDispenseItemBehavior: armour and shields go onto the player standing in front, if that slot is free
     const eq = g.itemData.get(id, 'equippable');
     const equip = (): boolean => {
@@ -438,7 +472,17 @@ export class Transfer {
       if (g.info.flags[target] & F.AIR && ty >= g.world.minY + 2 && g.mobs.witherBase(tx, ty, tz)) {
         const seg = dir === 2 ? 8 : dir === 3 ? 0 : dir === 4 ? 4 : dir === 5 ? 12 : 12;
         g.sim.setBlock(tx, ty, tz, b.id('wither_skeleton_skull', { rotation: String(seg) }), 3);
+        g.vibes.atBlock('block_place', tx, ty, tz);
         g.mobs.witherSkullPlaced(tx, ty, tz); stack.count--; return 1;
+      }
+      return eq && equip() ? 1 : 0;
+    }
+    // the carved pumpkin's behaviour: on the body of a golem in front it is set in place and the golem comes alive; else it is
+    // put on, or nothing happens
+    if (id === 'carved_pumpkin') {
+      if (g.info.flags[target] & F.AIR && g.mobs.pumpkinPlaced(tx, ty, tz, false)) {
+        g.sim.setBlock(tx, ty, tz, b.id('carved_pumpkin'), 3); g.vibes.atBlock('block_place', tx, ty, tz);
+        stack.count--; return 1;
       }
       return eq && equip() ? 1 : 0;
     }

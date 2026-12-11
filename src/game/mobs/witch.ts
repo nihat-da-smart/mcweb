@@ -36,6 +36,7 @@ export class Witch extends Raider {
         if (this.usingTime-- <= 0) {
           const p = this.data.potion as string | undefined; this.hand = null; this.data.potion = undefined; this.data.drinking = undefined;
           if (p) for (const [id, dur, amp] of potionEffects(p)) this.effects.add({ id, dur, amp });
+          this.gameEvent('drink');
         }
       } else {
         let potion: string | null = null;

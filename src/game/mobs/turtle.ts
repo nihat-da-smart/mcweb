@@ -50,7 +50,7 @@ export class Turtle extends Mob {
     super.aiStep();
     if (this.alive && this.layingEgg && this.layEggCounter >= 1 && this.layEggCounter % 5 === 0) {
       const x = Math.floor(this.x), y = Math.floor(this.y), z = Math.floor(this.z);
-      if (this.isSand(x, y - 1, z)) this.world.breakEffect(x, y, z, this.world.getState(x, y - 1, z));
+      if (this.isSand(x, y - 1, z)) { this.world.breakEffect(x, y, z, this.world.getState(x, y - 1, z)); this.gameEvent('entity_action'); }
     }
   }
   /** Turtle.travelInWater: a stronger stroke than other swimmers, and it sinks slowly unless it is after something or nearly home */
@@ -180,7 +180,9 @@ class TurtleLayEggGoal extends MoveToBlockGoal {
       const w = m.world, x = Math.floor(m.x), y = Math.floor(m.y), z = Math.floor(m.z);
       w.sound('entity.turtle.lay_egg', x + 0.5, y + 0.5, z + 0.5, 0.3, 0.9 + Math.random() * 0.2);
       const ex = this.pos[0], ey = this.pos[1] + 1, ez = this.pos[2];
-      w.setBlock(ex, ey, ez, w.blocks.with(w.blocks.id('turtle_egg'), 'eggs', String(m.rnd.int(4) + 1)));
+      const egg = w.blocks.with(w.blocks.id('turtle_egg'), 'eggs', String(m.rnd.int(4) + 1));
+      w.setBlock(ex, ey, ez, egg);
+      w.gameEvent?.('block_place', ex + 0.5, ey + 0.5, ez + 0.5, m, egg);
       m.hasEgg = false; m.setLayingEgg(false); m.inLove = 600;
     }
     if (m.layingEgg) m.layEggCounter++;

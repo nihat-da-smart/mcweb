@@ -79,8 +79,11 @@ export class RandomTicks {
     if (!this.env.hasPrecipitation(x, by, z)) return;
     const prec = this.env.coldEnoughToSnow(x, by, z) ? 2 : 1, cs = sim.get(x, by, z), cn = b.name(cs);
     const handle = () => sim.random.nextFloat() < (prec === 1 ? 0.05 : 0.1);
-    if (cn === 'cauldron') { if (handle()) sim.setBlock(x, by, z, b.id(prec === 1 ? 'water_cauldron' : 'powder_snow_cauldron'), 3); }
-    else if (cn === 'water_cauldron' || cn === 'powder_snow_cauldron') { if (handle() && b.get(cs, 'level') !== '3' && prec === (cn === 'water_cauldron' ? 1 : 2)) sim.setBlock(x, by, z, b.with(cs, 'level', String(+b.get(cs, 'level')! + 1)), 3); }
+    // (GameEvent.BLOCK_CHANGE either way)
+    if (cn === 'cauldron') { if (handle()) { sim.setBlock(x, by, z, b.id(prec === 1 ? 'water_cauldron' : 'powder_snow_cauldron'), 3); sim.gameEvent?.('block_change', x + 0.5, by + 0.5, z + 0.5, null); } }
+    else if (cn === 'water_cauldron' || cn === 'powder_snow_cauldron') {
+      if (handle() && b.get(cs, 'level') !== '3' && prec === (cn === 'water_cauldron' ? 1 : 2)) { const ns = b.with(cs, 'level', String(+b.get(cs, 'level')! + 1)); sim.setBlock(x, by, z, ns, 3); sim.gameEvent?.('block_change', x + 0.5, by + 0.5, z + 0.5, null, ns); }
+    }
   }
 
   // ---------------- block classes
@@ -142,9 +145,13 @@ export class RandomTicks {
         sim.setBlock(x, y, z, b.id(attached, { facing: NAMES[d] }), 3);
       }
     };
-    const ageUp = (max: number, chance: number, needsLight: boolean): Fn => (s, x, y, z) => {
+    const ageUp = (max: number, chance: number, needsLight: boolean, event = false): Fn => (s, x, y, z) => {
       const age = prop(s, 'age');
-      if (age < max && r.nextIntB(chance) === 0 && (!needsLight || this.raw(x, y + 1, z, 0) >= 9)) sim.setBlock(x, y, z, b.with(s, 'age', String(age + 1)), 2);
+      if (!(age < max && r.nextIntB(chance) === 0 && (!needsLight || this.raw(x, y + 1, z, 0) >= 9))) return;
+      const ns = b.with(s, 'age', String(age + 1));
+      sim.setBlock(x, y, z, ns, 2);
+      // (SweetBerryBushBlock.randomTick: GameEvent.BLOCK_CHANGE)
+      if (event) sim.gameEvent?.('block_change', x + 0.5, y + 0.5, z + 0.5, null, ns);
     };
     // BambooStalkBlock.growBamboo
     const growBamboo = (s: number, x: number, y: number, z: number, height: number) => {
@@ -233,7 +240,7 @@ export class RandomTicks {
       for (let dx = -4; dx <= 4 && !near; dx++) for (let dy = 0; dy <= 1 && !near; dy++) for (let dz = -4; dz <= 4; dz++) if (this.isWater(x + dx, y + dy, z + dz)) { near = true; break; }
       if (!near && !this.rainingAt(x, y + 1, z)) {
         if (moisture > 0) sim.setBlock(x, y, z, b.with(s, 'moisture', String(moisture - 1)), 2);
-        else if (!maintains[get(x, y + 1, z)]) sim.setBlock(x, y, z, dirt, 3);
+        else if (!maintains[get(x, y + 1, z)]) sim.turnToBase(s, x, y, z);
       } else if (moisture < 7) sim.setBlock(x, y, z, b.with(s, 'moisture', '7'), 2);
     };
     const amethystStages = ['small_amethyst_bud', 'medium_amethyst_bud', 'large_amethyst_bud', 'amethyst_cluster'];
@@ -330,9 +337,14 @@ export class RandomTicks {
       WeepingVinesBlock: head(0, 0.1, isAir), TwistingVinesBlock: head(1, 0.1, isAir),
       VineBlock: vine, MushroomBlock: mushroom, FarmlandBlock: farmland,
       // IceBlock.melt: into water, or into nothing where water evaporates
-      IceBlock: (s, x, y, z) => { if (this.blockLight(x, y, z) > 11 - info.opacity[s]) sim.setBlock(x, y, z, sim.waterEvaporates ? b.id('air') : b.id('water'), 3); },
-      SnowLayerBlock: (_s, x, y, z) => { if (this.blockLight(x, y, z) > 11) sim.setBlock(x, y, z, b.id('air'), 3); },
-      SweetBerryBushBlock: ageUp(3, 5, true), CocoaBlock: ageUp(2, 5, false), NetherWartBlock: ageUp(3, 10, false),
+      IceBlock: (s, x, y, z) => {
+        if (this.blockLight(x, y, z) <= 11 - info.opacity[s]) return;
+        if (sim.waterEvaporates) { sim.setBlock(x, y, z, b.id('air'), 3); return; }
+        sim.setBlock(x, y, z, b.id('water'), 3); sim.gameEvent?.('block_destroy', x + 0.5, y + 0.5, z + 0.5, null, s);
+      },
+      // SnowLayerBlock.randomTick: in block light above 11 it melts away (GameEvent.BLOCK_DESTROY)
+      SnowLayerBlock: (s, x, y, z) => { if (this.blockLight(x, y, z) > 11) { sim.setBlock(x, y, z, b.id('air'), 3); sim.gameEvent?.('block_destroy', x + 0.5, y + 0.5, z + 0.5, null, s); } },
+      SweetBerryBushBlock: ageUp(3, 5, true, true), CocoaBlock: ageUp(2, 5, false), NetherWartBlock: ageUp(3, 10, false),
       BuddingAmethystBlock: budding,
       SaplingBlock: (s, x, y, z) => {
         if (this.maxLocalRaw(x, y + 1, z) >= 9 && r.nextIntB(7) === 0) { if (this.env.advanceTree) this.env.advanceTree(x, y, z, s); else if (b.get(s, 'stage') === '0') sim.setBlock(x, y, z, b.with(s, 'stage', '1'), 260); }
@@ -342,9 +354,11 @@ export class RandomTicks {
         const chance = this.env.turtleHatchChance?.() ?? 0;
         if (!(chance > 0 && r.nextFloat() < chance) || !sandTag[get(x, y - 1, z)]) return;
         const hatch = prop(s, 'hatch');
-        if (hatch < 2) { sim.sound('entity.turtle.egg_crack', x, y, z, 0.7, 0.9 + r.nextFloat() * 0.2); sim.setBlock(x, y, z, b.with(s, 'hatch', String(hatch + 1)), 2); return; }
+        // (GameEvent.BLOCK_CHANGE for a crack, BLOCK_DESTROY for the hatching)
+        if (hatch < 2) { sim.sound('entity.turtle.egg_crack', x, y, z, 0.7, 0.9 + r.nextFloat() * 0.2); sim.setBlock(x, y, z, b.with(s, 'hatch', String(hatch + 1)), 2); sim.gameEvent?.('block_change', x + 0.5, y + 0.5, z + 0.5, null, s); return; }
         sim.sound('entity.turtle.egg_hatch', x, y, z, 0.7, 0.9 + r.nextFloat() * 0.2);
         sim.removeBlock(x, y, z);
+        sim.gameEvent?.('block_destroy', x + 0.5, y + 0.5, z + 0.5, null, s);
         for (let i = 0; i < prop(s, 'eggs'); i++) { sim.event(2001, x, y, z, s); this.env.hatchTurtle?.(x, y, z, i); }
       },
       // MangrovePropaguleBlock: hanging ones ripen, planted ones grow like saplings (without the light check)

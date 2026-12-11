@@ -70,14 +70,19 @@ export class Paintings {
     g.sounds.play('entity.painting.place', 1, 1, this.center(p));
     this.list.push(p);
     g.survival.consumeHeld();
+    { const c = this.center(p); g.vibes.post('entity_place', c[0], c[1], c[2], g.mobs.player); }
     return 1;
   }
   center(p: Painting): [number, number, number] { const b = this.box(p); return [(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2]; }
-  /** Painting.dropItem: the sound, and the painting (none for a creative player) */
-  kill(p: Painting, by: 'player' | null) {
+  /**
+   * BlockAttachedEntity.hurtServer (GameEvent.ENTITY_DIE from whoever broke it; not for one that lost its wall, `died`
+   * false), then Painting.dropItem: the sound, and the painting (none for a creative player)
+   */
+  kill(p: Painting, by: 'player' | null, died = true) {
     if (p.removed) return;
     p.removed = true;
     const g = this.g, c = this.center(p);
+    if (died) g.vibes.post('entity_die', c[0], c[1], c[2], by === 'player' ? g.mobs.player : null);
     g.sounds.play('entity.painting.break', 1, 1, c);
     if (by === 'player' && g.survival.creative) return;
     g.survival.entities.spawn(c[0] + DX[p.dir] * 0.15, c[1], c[2] + DZ[p.dir] * 0.15, { id: 'painting', count: 1 });
@@ -89,7 +94,7 @@ export class Paintings {
     const w = this.g.world;
     for (const p of this.list) {
       if (p.removed || !w.isLoaded(p.x, p.z)) continue;
-      if (p.check++ >= 100) { p.check = 0; if (!this.survives(p)) this.kill(p, null); }
+      if (p.check++ >= 100) { p.check = 0; if (!this.survives(p)) this.kill(p, null, false); }
     }
     if (this.list.some((p) => p.removed)) this.list = this.list.filter((p) => !p.removed);
   }

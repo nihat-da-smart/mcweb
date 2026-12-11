@@ -35,6 +35,7 @@ export class Mounts {
     h.data.eating = false; h.clearStanding();
     p.yaw = h.yRot; p.pitch = h.xRot;
     p.vehicle = h; h.ridden = true; p.rideStart();
+    g.vibes.post('entity_mount', h.x, h.y, h.z, g.mobs.player);
     this.jumpTicks = 0; this.jumpScale = 0; p.xxa = 0; p.zza = 0;
     this.positionRider(h); p.ox = p.x; p.oy = p.y; p.oz = p.z;
     // ClientPacketListener.handleSetEntityPassengersPacket: how to get off again
@@ -48,6 +49,7 @@ export class Mounts {
     if (m.ridden || !m.alive || (p.vehicle && !this.steed)) return false;
     if (this.steed) this.dismount();
     p.vehicle = m; m.ridden = true; p.rideStart();
+    g.vibes.post('entity_mount', m.x, m.y, m.z, g.mobs.player);
     this.jumpTicks = 0; this.jumpScale = 0; p.xxa = 0; p.zza = 0;
     this.positionRider(m); p.ox = p.x; p.oy = p.y; p.oz = p.z;
     const key = g.keyLabel(g.options.keys.shift), msg = g.uiAssets.tr('mount.onboard', key);
@@ -63,6 +65,7 @@ export class Mounts {
   dismount() {
     const g = this.g, p = g.player, h = this.steed; if (!h) return;
     p.vehicle = null; h.ridden = false; this.jumpTicks = 0; this.jumpScale = 0; if (h instanceof Horse) h.jumpPending = 0;
+    g.vibes.post('entity_dismount', h.x, h.y, h.z, g.mobs.player);
     // a mount that is gone leaves the rider where it is; otherwise beside it (AbstractHorse.getDismountLocationForPassenger)
     const to = h.removed ? [p.x, Math.max(p.y, h.y), p.z] as const : this.dismountSpot(h);
     p.x = to[0]; p.y = to[1]; p.z = to[2]; p.ox = p.x; p.oy = p.y; p.oz = p.z; p.vx = 0; p.vy = 0; p.vz = 0; p.fallDistance = 0;

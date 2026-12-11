@@ -41,7 +41,9 @@ export class Sleep {
     state = g.world.getState(x, y, z); if (b.name(state) !== 'respawn_anchor') return 0;
     const charges = +(b.get(state, 'charges') ?? 0), at: [number, number, number] = [x + 0.5, y + 0.5, z + 0.5];
     if (held?.id === 'glowstone' && charges < 4) {
-      g.sim.setBlock(x, y, z, b.with(state, 'charges', String(charges + 1)), 3);
+      // RespawnAnchorBlock.charge: GameEvent.BLOCK_CHANGE with the new state
+      const ns = b.with(state, 'charges', String(charges + 1));
+      g.sim.setBlock(x, y, z, ns, 3); g.vibes.atBlock('block_change', x, y, z, g.mobs.player, ns);
       g.sounds.play('block.respawn_anchor.charge', 1, 1, at);
       sv.consumeHeld();
       return 1;

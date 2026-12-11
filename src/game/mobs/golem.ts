@@ -153,7 +153,7 @@ export class SnowGolem extends Mob {
     // snow on the four corners of its feet, where snow can lie
     for (let i = 0; i < 4; i++) {
       const x = Math.floor(this.x + ((i % 2) * 2 - 1) * 0.25), z = Math.floor(this.z + ((Math.floor(i / 2) % 2) * 2 - 1) * 0.25);
-      if (w.blocks.name(w.getState(x, by, z)) === 'air' && w.canSurvive?.(x, by, z, 'snow')) w.setBlock(x, by, z, w.blocks.id('snow'));
+      if (w.blocks.name(w.getState(x, by, z)) === 'air' && w.canSurvive?.(x, by, z, 'snow')) { const snow = w.blocks.id('snow'); w.setBlock(x, by, z, snow); w.gameEvent?.('block_place', x + 0.5, by + 0.5, z + 0.5, this, snow); }
     }
   }
   /** SnowGolem.shear: the pumpkin comes off */

@@ -283,6 +283,7 @@ export class Trials {
     if (sd.equipment) mobs.equipFromTable(m, sd.equipment.loot_table, sd.equipment.slot_drop_chances);
     this.event(3011, e.x, e.y, e.z, ominous ? 1 : 0);
     this.event(3012, bx, by, bz, ominous ? 1 : 0);
+    this.g.vibes.atBlock('entity_place', bx, by, bz, m);
     return m;
   }
   /** TrialSpawner.ejectReward: the reward table's items thrown up out of the top */
@@ -369,6 +370,8 @@ export class Trials {
       g.sounds.play('entity.wind_charge.throw', 0.5, 0.4 / (Math.random() * 0.4 + 0.8), [bx + 0.5, by + 0.5, bz + 0.5]);
     } else g.survival.entities.spawn(s.x, s.y, s.z, { ...it }, Math.random() * 0.2 - 0.1, 0.2, Math.random() * 0.2 - 0.1, 0);
     this.event(3021, bx, by, bz, 1);
+    // (GameEvent.ENTITY_PLACE where the spawner hung, by what came out: no one a warden could follow)
+    g.vibes.post('entity_place', s.x, s.y, s.z, null);
     s.item = null;
   }
   // ---- the client side of a trial spawner

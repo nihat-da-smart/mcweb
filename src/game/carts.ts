@@ -55,6 +55,8 @@ export interface CartHost {
   containerSignal?(items: (ItemStack | null)[]): number;
   /** a cart was destroyed: it drops itself (and what it carried) */
   onDestroy?(c: Cart, drop: boolean): void;
+  /** VehicleEntity.hurtServer: GameEvent.ENTITY_DAMAGE, from whoever hit it */
+  onHurt?(c: Cart, by: unknown): void;
   /** MinecartTNT.explode */
   onExplode?(c: Cart, power: number): void;
   onSound?(name: string, x: number, y: number, z: number, volume: number, pitch: number): void;
@@ -63,6 +65,8 @@ export interface CartHost {
   onSuck?(c: Cart): boolean;
   /** a rider has to leave (activator rail, the cart broke) */
   onEject?(c: Cart, rider: CartPeer): void;
+  /** someone got in or out (GameEvent.ENTITY_MOUNT and ENTITY_DISMOUNT) */
+  onMount?(c: Cart, rider: CartPeer, on: boolean): void;
   /** a block of TNT under the wheels and other things the cart lands on: Block.fallOn */
   rulesTnt?(): boolean;
 }
@@ -460,17 +464,18 @@ export class Carts {
   mount(c: Cart, p: CartPeer): boolean {
     if (c.dead || c.rider || p.vehicle || c.type !== 'minecart') return false;
     c.rider = p; p.vehicle = c;
+    this.h.onMount?.(c, p, true);
     this.positionRider(c);
     return true;
   }
   /** Entity.positionRider: the rider sits at the cart's attachment point (0.1875 above its floor) */
   positionRider(c: Cart) {
     const p = c.rider; if (!p) return;
-    if (p.removed || p.alive === false) { c.rider = null; p.vehicle = null; return; }
+    if (p.removed || p.alive === false) { c.rider = null; p.vehicle = null; this.h.onMount?.(c, p, false); return; }
     p.x = c.x; p.y = c.y + f(0.1875) - (p.ridingOffset ?? (p.isPlayer ? 0.6 : 0)); p.z = c.z; p.vx = 0; p.vy = 0; p.vz = 0;
   }
   /** Entity.ejectPassengers */
-  eject(c: Cart) { const p = c.rider; if (!p) return; c.rider = null; p.vehicle = null; this.h.onEject?.(c, p); }
+  eject(c: Cart) { const p = c.rider; if (!p) return; c.rider = null; p.vehicle = null; this.h.onMount?.(c, p, false); this.h.onEject?.(c, p); }
 
   // ---------------- what the kinds of cart do
   /** activateMinecart: a cart rolls over an activator rail */
@@ -505,9 +510,10 @@ export class Carts {
    * VehicleEntity.hurtServer: hits add up until the cart breaks and drops as an item (a creative player breaks it at once
    * and gets nothing). `fire`: the damage burns or blasts, which sets a TNT cart off instead.
    */
-  hurt(c: Cart, damage: number, creative: boolean, fire = false): boolean {
+  hurt(c: Cart, damage: number, creative: boolean, fire = false, by: unknown = null): boolean {
     if (c.dead) return true;
     c.hurtDir = -c.hurtDir; c.hurtTime = 10; c.damage = f(c.damage + f(damage * 10));
+    this.h.onHurt?.(c, by);
     if ((creative || !(c.damage > 40)) && !(fire && c.type === 'tnt_minecart')) { if (creative) { this.discard(c); this.h.onDestroy?.(c, false); } return true; }
     // destroy: a TNT cart that is moving, burning or blasted goes off instead of dropping
     if (c.type === 'tnt_minecart' && (fire || c.vx * c.vx + c.vz * c.vz >= f(0.01))) {

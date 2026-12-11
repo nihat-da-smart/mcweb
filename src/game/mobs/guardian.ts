@@ -249,6 +249,8 @@ export function guardians(): Record<string, MobDef> {
   const def = (type: string, w: number, eye: number, hp: number, speed: number, dmg: number, shadow: number): MobDef => ({
     type, width: w, height: w, eye, babyWidth: w, babyHeight: w, babyEye: eye, maxHealth: hp, speed, attackDamage: dmg, shadow, food: '', family: 'guardian',
     monster: true, placement: 'water', xp: 10, ambientInterval: 160, ageable: false, fixedAge: true, noDrown: true, ridingOffset: type === 'guardian' ? 0.975 - w : 2.350625 - w,
+    // (Guardian.getMovementEmission: events, no sounds)
+    quiet: true,
     sounds: { ambient: `entity.${type}.ambient`, hurt: `entity.${type}.hurt`, death: `entity.${type}.death`, step: '' },
     create: (wd, d) => new Guardian(wd, d), spawnRule: guardianSpawn,
     goals: (m) => {
