@@ -57,6 +57,8 @@ function effectOf(t: Tag): Effect | null {
   if (!getBool(t, 'show_icon', true)) e.icon = false;
   return e;
 }
+/** Waypoint.Icon.CODEC: the style (minecraft:default unless set) and the colour if one was set */
+function iconTag(i: { style?: string; color?: number }): Tag { const t = compound({ style: str(i.style ?? 'minecraft:default') }); if (i.color !== undefined) put(t, 'color', int(i.color)); return t; }
 /**
  * AttributeInstance.Packed: the attributes a living thing has looked at, with their base values (its own where it has one)
  * and the modifiers added to them (with any others it has a part of its own in)
@@ -151,6 +153,7 @@ function playerData(g: Game, e: Ent): Compound {
   put(c, 'Health', float(sv.health)); put(c, 'HurtTime', short(sv.hurtTime)); put(c, 'DeathTime', short(sv.deathTime));
   put(c, 'AbsorptionAmount', float(sv.absorption)); put(c, 'current_impulse_context_reset_grace_time', int(0));
   put(c, 'attributes', attributesTag(([['max_health', 20], ['movement_speed', 0.1], ['attack_damage', 1], ['attack_speed', 4], ['luck', 0], ['block_interaction_range', 4.5], ['entity_interaction_range', 3], ['step_height', 0.6], ['gravity', 0.08], ['scale', 1], ['safe_fall_distance', 3], ['fall_damage_multiplier', 1], ['jump_strength', 0.42], ['movement_efficiency', 0], ['water_movement_efficiency', 0], ['oxygen_bonus', 0], ['burning_time', 1], ['sneaking_speed', 0.3], ['mining_efficiency', 0], ['submerged_mining_speed', 0.2], ['block_break_speed', 1], ['camera_distance', 4], ['waypoint_transmit_range', 60000000], ['waypoint_receive_range', 60000000]] as [string, number][]).map(([id, b]) => [id, kindBase('player', id) ?? b] as [string, number]), g.survival.attrs, 'player'));
+  { const wi = g.survival.waypointIcon; if (wi.style !== undefined || wi.color !== undefined) put(c, 'locator_bar_icon', iconTag(wi)); }
   if (sv.effects.list.size) put(c, 'active_effects', list([...sv.effects.list.values()].map(effectTag)));
   put(c, 'FallFlying', byte(!!(p as { fallFlying?: boolean }).fallFlying));
   put(c, 'Brain', compound({ memories: compound() }));
@@ -197,6 +200,8 @@ function mobData(g: Game, e: Ent, m: Mob): Compound {
   const attrs: [string, number][] = [];
   for (const id of ids) { const b = knowsAttributes() ? m.attrBase(id) : fallback[id]; if (b !== undefined) attrs.push([id, b]); }
   put(c, 'attributes', attributesTag(attrs, m.attrs, m.def.type));
+  const wi = m.data.waypoint as { style?: string; color?: number } | undefined;
+  if (wi && (wi.style !== undefined || wi.color !== undefined)) put(c, 'locator_bar_icon', iconTag(wi));
   if (m.effects.list.size) put(c, 'active_effects', list([...m.effects.list.values()].map(effectTag)));
   put(c, 'FallFlying', byte(0));
   put(c, 'Brain', compound({ memories: compound() }));

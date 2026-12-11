@@ -97,7 +97,7 @@ Commands work in worlds with "Allow Commands" (on by default for creative worlds
 `/effect`, `/enchant`, `/xp`, `/tp`, `/kill`, `/summon`, `/setblock`, `/fill`, `/gamerule`, `/spawnpoint`,
 `/setworldspawn`, `/recipe`, `/advancement`, `/locate structure`, `/scoreboard`, `/trigger`, `/execute`, `/tellraw`,
 `/title`, `/tag`, `/team`, `/teammsg` (`/tm`), `/ride`, `/rotate`, `/damage`, `/random`, `/playsound`, `/stopsound`,
-`/particle`, `/swing`, `/version`, `/kick`, `/data`, `/clone`, `/fillbiome`, `/item`, `/loot`, `/place` (`feature`, `template`, `structure`, `jigsaw`), `/worldborder`, `/bossbar`, `/tick`, `/spreadplayers`, `/attribute`, `/spectate`, `/posteffect`, `/forceload`, `/stopwatch`, `/debug` (`start`, `stop`), `/jfr`, `/publish`, `/unpublish`, `/fetchprofile`, `/seed`, `/say`, `/me`, `/msg` (`/tell`, `/w`), `/list` and `/help`; without
+`/particle`, `/swing`, `/version`, `/kick`, `/data`, `/clone`, `/fillbiome`, `/item`, `/loot`, `/place` (`feature`, `template`, `structure`, `jigsaw`), `/worldborder`, `/bossbar`, `/tick`, `/spreadplayers`, `/attribute`, `/spectate`, `/posteffect`, `/forceload`, `/waypoint`, `/stopwatch`, `/debug` (`start`, `stop`), `/jfr`, `/publish`, `/unpublish`, `/fetchprofile`, `/seed`, `/say`, `/me`, `/msg` (`/tell`, `/w`), `/list` and `/help`; without
 cheats the ones anyone may use.
 They run as the game runs them, from its own command tree: every command, `/execute` stage and redirect parsed the way
 Brigadier parses it, with the game's errors (the message, then the place in the command marked in red), the result each
@@ -830,6 +830,11 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   spider's) many-eyed and blurred at the edges, an enderman's inverted (F4 turns that off and on); F5 shows the mob
   from behind. The post effects run the game's own shaders (`post_effect` and `shaders/post`, read from your files by
   the setup), and `/posteffect` puts any of them over the player's view (kept with the player, gone after a death)
+- the locator bar: living things that transmit a waypoint (the waypoint transmit range attribute, set with `/attribute` or
+  in their data) show as dots in the bar where the experience bar is, in their direction within sixty degrees of the
+  view, tinted (their own colour, their team's, or one from their UUID), their sprite by distance, with an arrow when
+  above or below the view; a carved pumpkin or a head hides the wearer. `/waypoint` lists them and sets their colour and
+  style. The experience bar comes back for five seconds when the experience changes, the jump bar while a jump charges
 - `/forceload`: chunks kept loaded and ticking however far away the player is (their mobs, blocks, random ticks and the
   ring of chunks around them), up to 256 at a time, kept with the dimension. Only the dimension the player is in runs
 - mannequins (`/summon mannequin`): a figure with a player's body in the first default skin (or a skin texture its

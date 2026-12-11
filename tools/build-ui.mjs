@@ -14,7 +14,7 @@ const readJson = (p) => JSON.parse(fs.readFileSync(p, 'utf8'));
 const readPng = (p) => PNG.sync.read(fs.readFileSync(p));
 
 // ---- sprite atlas
-const spriteDirs = ['hud', 'hud/heart', 'boss_bar', 'widget', 'tooltip', 'container', 'container/creative_inventory', 'container/furnace', 'container/blast_furnace', 'container/smoker', 'container/slot', 'container/inventory', 'container/horse', 'container/enchanting_table', 'container/anvil', 'container/grindstone', 'container/smithing', 'container/villager', 'container/stonecutter', 'container/loom', 'container/cartography_table', 'container/brewing_stand', 'container/beacon', 'container/crafter', 'container/bundle', 'icon', 'gamemode_switcher', 'pause_menu', 'friends', 'statistics', 'toast', 'advancements', 'recipe_book', 'spectator'];
+const spriteDirs = ['hud', 'hud/heart', 'hud/locator_bar_dot', 'boss_bar', 'widget', 'tooltip', 'container', 'container/creative_inventory', 'container/furnace', 'container/blast_furnace', 'container/smoker', 'container/slot', 'container/inventory', 'container/horse', 'container/enchanting_table', 'container/anvil', 'container/grindstone', 'container/smithing', 'container/villager', 'container/stonecutter', 'container/loom', 'container/cartography_table', 'container/brewing_stand', 'container/beacon', 'container/crafter', 'container/bundle', 'icon', 'gamemode_switcher', 'pause_menu', 'friends', 'statistics', 'toast', 'advancements', 'recipe_book', 'spectator'];
 const sprites = [];
 for (const d of [...spriteDirs, '../../mob_effect']) {
   const dir = path.join(mc, 'textures/gui/sprites', d);
@@ -122,5 +122,8 @@ fs.writeFileSync(path.join(out, 'splashes.txt'), fs.existsSync(splash) ? fs.read
 for (const t of ['end.txt', 'credits.json', 'postcredits.txt']) { const p = path.join(mc, 'texts', t); if (fs.existsSync(p)) fs.copyFileSync(p, path.join(out, t)); }
 // version.json of the client jar (F3 + V prints it)
 let version = null; try { version = readJson(path.join(root, 'version.json')); } catch { /* an older extraction without it */ }
-fs.writeFileSync(path.join(out, 'ui.json'), JSON.stringify({ width: AW, height: AH, sprites: rects, files, panorama: pano.length === 6 ? pano : [], panoramaOverlay: fs.existsSync(path.join(out, 'panorama_overlay.png')), version }));
+// the waypoint styles of the locator bar (waypoint_style/*.json)
+const waypointStyles = {}, ws = path.join(mc, 'waypoint_style');
+if (fs.existsSync(ws)) for (const f of fs.readdirSync(ws)) if (f.endsWith('.json')) waypointStyles['minecraft:' + f.slice(0, -5)] = readJson(path.join(ws, f));
+fs.writeFileSync(path.join(out, 'ui.json'), JSON.stringify({ width: AW, height: AH, sprites: rects, files, panorama: pano.length === 6 ? pano : [], panoramaOverlay: fs.existsSync(path.join(out, 'panorama_overlay.png')), version, waypointStyles }));
 console.log(`ui: sprites=${sprites.length} atlas=${AW}x${AH} glyphs=${Object.keys(glyphs).length} lang=${Object.keys(lang).length} panorama=${pano.length}`);

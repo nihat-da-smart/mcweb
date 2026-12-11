@@ -9,11 +9,13 @@ export class UiAssets {
   lang: Record<string, string> = {}; splashes: string[] = []; panorama: HTMLImageElement[] = [];
   /** version.json of the client jar (id, name, world_version, protocol_version, pack_version, build_time, ...) */
   version: Record<string, any> | null = null;
+  /** the waypoint styles of the locator bar (waypoint_style): sprites by distance */
+  waypointStyles: Record<string, { near_distance?: number; far_distance?: number; sprites: string[] }> = {};
   private tinted = new Map<number, HTMLCanvasElement[]>();
   static async load(base = 'ui/'): Promise<UiAssets> {
     const a = new UiAssets();
     const [ui, font, lang, splash] = await Promise.all([fetch(base + 'ui.json').then((r) => r.json()), fetch(base + 'font.json').then((r) => r.json()), fetch(base + 'lang.json').then((r) => r.json()), fetch(base + 'splashes.txt').then((r) => r.text())]);
-    a.sprites = ui.sprites; a.glyphs = font.glyphs; a.altGlyphs = font.alt ?? {}; a.space = font.space; a.lang = lang; a.version = ui.version ?? null;
+    a.sprites = ui.sprites; a.glyphs = font.glyphs; a.altGlyphs = font.alt ?? {}; a.space = font.space; a.lang = lang; a.version = ui.version ?? null; a.waypointStyles = ui.waypointStyles ?? {};
     a.splashes = splash.split('\n').map((s: string) => s.trim()).filter((s: string) => s.length > 0);
     const jobs: Promise<void>[] = [img(base + 'ui.png').then((i) => { a.atlas = i; })];
     for (const f of ui.files as string[]) jobs.push(img(base + f).then((i) => { a.files[f.replace('.png', '')] = i; }));

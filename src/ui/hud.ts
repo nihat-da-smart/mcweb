@@ -1,4 +1,5 @@
 // In-game HUD: hotbar with item icons, selected item name, debug overlay.
+import { trackedWaypoints, waypointSprite } from '../game/waypoints';
 import { formatScore, teamName } from '../game/cmd/text';
 import type { Score } from '../game/scoreboard';
 import type { Gfx } from './gfx';
@@ -149,14 +150,35 @@ export class Hud {
       }
     }
   }
+  /** LocalPlayer.experienceDisplayStartTick: when the experience last changed (its bar then shows over the locator bar for five seconds) */
+  private xpSeen = -1; private xpShownAt = -1e9;
   /**
-   * the contextual bar (Hud.nextContextualInfoState): the jump bar of a mount the player steers (JumpableVehicleBar, filled by
-   * how far the jump is charged), else the experience bar where there is experience; the level over either
+   * the contextual bar (Hud.nextContextualInfoState): with waypoints to show, the locator bar, unless a jump is being charged
+   * or the experience has just changed; else the jump bar of a mount the player steers (JumpableVehicleBar, filled by how far
+   * the jump is charged), else the experience bar where there is experience; the level over any of them
    */
-  private contextual(g: Gfx) {
+  private contextual(g: Gfx, partial: number) {
     const game = this.game, sv = game.survival, w = g.width, h = g.height, xLeft = Math.floor((w - 182) / 2), hasXp = !sv.invulnerable;
-    const jumper = game.mounts.jumpable();
-    if (jumper) {
+    const jumper = game.mounts.jumpable(), now = performance.now();
+    if (sv.xpProgress !== this.xpSeen) { this.xpSeen = sv.xpProgress; this.xpShownAt = now; }
+    const wps = game.mode === 'play' ? trackedWaypoints(game, partial, game.camView) : [];
+    const jumpFirst = !!jumper && (game.mounts.jumpScale > 0 || jumper.jumpCooldown > 0), xpFirst = this.xpShownAt + 5000 > now;
+    const state = wps.length ? (jumper && jumpFirst ? 'jump' : hasXp && xpFirst ? 'xp' : 'locator') : jumper ? 'jump' : hasXp ? 'xp' : 'empty';
+    if (state === 'locator') {
+      // LocatorBar: the dots within sixty degrees of the view, tinted, their sprite by distance; an arrow over or under
+      // one that is above or below the view
+      g.sprite('hud/locator_bar_background', xLeft, h - 29, 182, 5);
+      if (hasXp && sv.xpLevel > 0) this.xpLevel(g);
+      const top = h - 29, mid = Math.ceil((w - 9) / 2);
+      for (const wp of wps) {
+        if (wp.angle <= -60 || wp.angle > 60) continue;
+        const dot = Math.floor((wp.angle * 173) / 2 / 60), sprite = waypointSprite(game.uiAssets.waypointStyles[wp.style], wp.dist);
+        const sp = g.a.sprites[sprite]; if (sp) g.tinted(g.a.atlas, mid + dot, top - 2, 9, 9, sp.x, sp.y, sp.w, sp.h, wp.color);
+        if (wp.pitch !== 0) g.sprite(wp.pitch < 0 ? 'hud/locator_bar_arrow_down' : 'hud/locator_bar_arrow_up', mid + dot + 1, top + (wp.pitch < 0 ? 6 : -6), 7, 5);
+      }
+      return;
+    }
+    if (state === 'jump' && jumper) {
       g.sprite('hud/jump_bar_background', xLeft, h - 29, 182, 5);
       // (JumpableVehicleBar: a camel cooling down from its dash shows the cooldown bar)
       if (jumper.jumpCooldown > 0) g.sprite('hud/jump_bar_cooldown', xLeft, h - 29, 182, 5);
@@ -164,15 +186,17 @@ export class Hud {
         const scale = game.mounts.jumpScale, prog = Math.floor(scale * 181) + (scale > 0 ? 1 : 0), sp = g.a.sprites['hud/jump_bar_progress'];
         if (prog > 0 && sp) g.image(g.a.atlas, xLeft, h - 29, prog, 5, sp.x, sp.y, (prog * sp.w) / sp.gw, sp.h);
       }
-    } else if (hasXp) {
+    } else if (state === 'xp') {
       g.sprite('hud/experience_bar_background', xLeft, h - 29);
       const prog = Math.trunc(sv.xpProgress * 183);
       if (prog > 0) { const sp = g.a.sprites['hud/experience_bar_progress']; if (sp) g.image(g.a.atlas, xLeft, h - 29, prog, 5, sp.x, sp.y, (prog * sp.w) / sp.gw, sp.h); }
     }
-    if (hasXp && sv.xpLevel > 0) {
-      const str = String(sv.xpLevel), x = (w - g.a.textWidth(str)) / 2, y = h - 24 - 9 - 2;
-      g.text(str, x + 1, y, 0, false); g.text(str, x - 1, y, 0, false); g.text(str, x, y + 1, 0, false); g.text(str, x, y - 1, 0, false); g.text(str, x, y, 0x80ff20, false);
-    }
+    if (hasXp && sv.xpLevel > 0) this.xpLevel(g);
+  }
+  /** ContextualBar.extractExperienceLevel: the level in green with a black outline */
+  private xpLevel(g: Gfx) {
+    const sv = this.game.survival, str = String(sv.xpLevel), x = (g.width - g.a.textWidth(str)) / 2, y = g.height - 24 - 9 - 2;
+    g.text(str, x + 1, y, 0, false); g.text(str, x - 1, y, 0, false); g.text(str, x, y + 1, 0, false); g.text(str, x, y - 1, 0, false); g.text(str, x, y, 0x80ff20, false);
   }
   // the attack indicator under the crosshair: two elements with the crosshair's blend mode, the bar and what fills it
   private indicator: HTMLCanvasElement[] = []; private indicatorState = -2; private indicatorScale = 0;
@@ -400,7 +424,7 @@ export class Hud {
       }
       // MultiPlayerGameMode.canHurtPlayer: hearts, food, air and experience in survival and adventure only
       if (!sv.invulnerable) this.bars(g);
-      this.vehicleHealth(g); this.contextual(g);
+      this.vehicleHealth(g); this.contextual(g, _partial);
       // the effect icons, unless a screen shows them itself
       if (!game.ui.screen) this.effectIcons(g);
       this.bossBar(g);

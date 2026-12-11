@@ -19,3 +19,4 @@ import './spread';
 import './attribute';
 import './view';
 import './forceload';
+import './waypoint';

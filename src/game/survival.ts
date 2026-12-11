@@ -253,17 +253,20 @@ export class Survival {
   }
   /** ServerPlayer.postEffects: the post effects /posteffect put over the player's view, in the order added */
   postEffects: string[] = [];
+  /** LivingEntity.locatorBarIcon: how the player shows on the locator bar of others (kept through death) */
+  waypointIcon: { style?: string; color?: number } = {};
   /** ServerPlayer.shoulderEntityLeft and shoulderEntityRight: the saved parrots on the shoulders, and when the last one sat down */
   shoulder: [any, any] = [null, null]; shoulderSince = 0;
   save(): unknown {
     return { sh: this.shoulder[0] || this.shoulder[1] ? this.shoulder : undefined, eff: this.effects.save(), abs: this.absorption || undefined, rest: this.timeSinceRest, st: this.stats.toJSON(), mode: this.mode, prev: this.previousMode ?? undefined, inv: this.inv.toJSON(), sel: this.inv.selected, health: this.health, food: this.food, sat: this.saturation, exh: this.exhaustion, air: this.air, fire: this.fireTicks, frz: this.ticksFrozen || undefined,
-      xp: [this.xpLevel, this.xpProgress, this.xpTotal], score: this.score || undefined, ld: this.lastDeath ?? undefined, wst: this.game.sculk.saveTracker(), items: this.entities.save(), orbs: this.orbs.save(), es: this.enchantSeed, dead: this.dead, ender: this.enderItems.some((i) => i) ? this.enderItems : undefined, rop: this.raidOmenPos ?? undefined, at: this.attrs.empty ? undefined : this.attrs.save(), pe: this.postEffects.length ? this.postEffects : undefined };
+      xp: [this.xpLevel, this.xpProgress, this.xpTotal], score: this.score || undefined, ld: this.lastDeath ?? undefined, wst: this.game.sculk.saveTracker(), items: this.entities.save(), orbs: this.orbs.save(), es: this.enchantSeed, dead: this.dead, ender: this.enderItems.some((i) => i) ? this.enderItems : undefined, rop: this.raidOmenPos ?? undefined, at: this.attrs.empty ? undefined : this.attrs.save(), pe: this.postEffects.length ? this.postEffects : undefined, wi: this.waypointIcon.style !== undefined || this.waypointIcon.color !== undefined ? this.waypointIcon : undefined };
   }
   load(o: any) {
     if (!o) return;
     this.raidOmenPos = Array.isArray(o.rop) ? o.rop : null;
     this.attrs.load(o.at);
     this.postEffects = Array.isArray(o.pe) ? o.pe.filter((s: unknown) => typeof s === 'string') : [];
+    this.waypointIcon = o.wi && typeof o.wi === 'object' ? { style: typeof o.wi.style === 'string' ? o.wi.style : undefined, color: typeof o.wi.color === 'number' ? o.wi.color : undefined } : {};
     if (GAME_MODES.includes(o.mode)) this.mode = o.mode;
     this.previousMode = GAME_MODES.includes(o.prev) ? o.prev : null;
     this.inv.load(o.inv); this.inv.selected = o.sel ?? 0;

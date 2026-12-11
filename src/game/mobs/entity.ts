@@ -557,6 +557,8 @@ export class Mob implements PathMob, Target {
   get kindArmor(): number { return this.def.armor ?? 0; }
   /** a base value of its own set by /attribute or with its data */
   ownBase(id: string): number | undefined { return this.attrCache || this.data.attrs !== undefined ? this.attrs.base.get(id) : undefined; }
+  /** whether it has any part of its own in its attributes */
+  get hasOwnAttrs(): boolean { return this.attrCache ? !this.attrCache.empty : this.data.attrs !== undefined; }
   /** AttributeInstance.getBaseValue as /attribute and its data show it (undefined: its kind has no such attribute) */
   attrBase(id: string): number | undefined {
     if (kindBase(this.def.type, id) === undefined && knowsAttributes()) return undefined;
@@ -583,6 +585,8 @@ export class Mob implements PathMob, Target {
       case 'attack_damage': return this.attackDamageAttr();
       case 'armor': return this.armorPoints();
       case 'armor_toughness': return this.armorToughness();
+      // (Waypoint.addHideAttribute: a carved pumpkin or a head on it hides it from the locator bar)
+      case 'waypoint_transmit_range': return this.wornAttribute(id, this.attrBase(id) ?? 0);
     }
     return this.attr(id, this.attrBase(id) ?? attributeInfo(id)?.default ?? 0);
   }
@@ -1561,6 +1565,12 @@ export class Mob implements PathMob, Target {
       this.saveAttrs();
     }
     if (num(nbt.Health) !== undefined) this.health = Math.max(0, Math.min(nbt.Health, this.maxHealth));
+    // (Waypoint.Icon: the style and colour it shows on the locator bar)
+    const lb = nbt.locator_bar_icon;
+    if (lb && typeof lb === 'object') {
+      const style = typeof lb.style === 'string' ? (lb.style.includes(':') ? lb.style : 'minecraft:' + lb.style) : undefined, color = num(lb.color);
+      if ((style && style !== 'minecraft:default') || color !== undefined) this.data.waypoint = { style: style === 'minecraft:default' ? undefined : style, color: color !== undefined ? color & 0xffffff : undefined };
+    }
     if (nbt.PersistenceRequired) this.data.persistent = true;
     if (nbt.NoAI) this.data.noAi = true;
     if (nbt.CanPickUpLoot !== undefined) this.data.pickUpLoot = !!nbt.CanPickUpLoot;

@@ -1,4 +1,5 @@
 // Game bootstrap and main loop: assets, world lifecycle, player, input, interaction, rendering.
+import type { WaypointCamera } from '../game/waypoints';
 import type { Ent } from '../game/cmd/ents';
 import { PostEffects } from './postchain';
 import { FORMAT_COLORS } from '../ui/gfx';
@@ -233,6 +234,8 @@ export class Game {
     const e = this.spectated!, p = this.player;
     p.ox = p.x; p.oy = p.y; p.oz = p.z; p.x = e.x; p.y = e.y; p.z = e.z; p.vx = p.vy = p.vz = 0; p.yaw = e.yaw; p.pitch = e.pitch;
   }
+  /** the camera of the last frame, for the locator bar */
+  camView: WaypointCamera = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, fov: 70, aspect: 16 / 9 };
   /** Hud.spectatorGui: the spectator's menu */
   spectatorGui = new SpectatorGui(this);
   /** the world's scoreboard (objectives, scores, teams), and the world it was read for */
@@ -2599,6 +2602,8 @@ export class Game {
       const efx = this.survival.effects, blind = efx.list.get('blindness'), darkness = efx.has('darkness') ? efx.blendFactor('darkness', a) : undefined, dScale = o.darknessEffectScale;
       frame = { x: cx, y: cy, z: cz, yaw, pitch, fov: this.options.fov * fm * fluidFov, partial: a, eyeFluid, spectator: this.survival.spectator, waterVision: p.waterVision(), outline, underHorizon: cy - (this.flatWorld ? w.minY : 63) < 0 && eyeFluid === 0, roll: worldRoll, minY: w.minY, flat: this.flatWorld, nightVision, darken: this.darkenO + (this.darken - this.darkenO) * a,
         blind: blind ? blind.dur : null, darkness, darknessDim: darkness ? darkness * dScale : 0, darkScale: darkness ? Math.max(0, Math.cos((this.gameTime - a) * Math.fround(Math.PI) * 0.025) * 0.45 * darkness * dScale) * dScale : 0 };
+      // (what the locator bar measures its angles from)
+      this.camView = { x: cx, y: cy, z: cz, yaw: frame.yaw, pitch: frame.pitch, fov: frame.fov, aspect: (this.canvas?.width || 16) / (this.canvas?.height || 9) };
       // GameRenderer.renderItemInHand: only in first person, not while asleep, not for spectators, not with the interface hidden
       // (and ItemInHandRenderer: nothing in the hands shows while looking through a spyglass); the item activation of a
       // totem shows whenever the interface does (ScreenEffectRenderer)
