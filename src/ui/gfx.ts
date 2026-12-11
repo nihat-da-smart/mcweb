@@ -95,6 +95,8 @@ export class Gfx {
         if (sheet) c.drawImage(sheet, sx, sy, g.w, 16, x + o, y + o, g.w / 2, 8);
         x += Unifont.advance(g); continue;
       }
+      // (a space of a resource pack's font: only its advance)
+      if (g[0] < 0) { x += g[5]; continue; }
       // only the columns the glyph fills (its advance less the gap, and one spare): the rest of its cell is empty, and the
       // cell next to it on the sheet belongs to another character
       const sw = Math.min(g[3], Math.ceil((g[5] - 0.5) / g[7]));

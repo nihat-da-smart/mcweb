@@ -27,8 +27,13 @@ export interface AssetsJson {
   tabs?: { id: string; title: string; row: string; column: number; icon: string; items: string[] }[];
   /** the item ids in registry order */
   order?: string[];
-  blockstates: Record<string, { variants?: [string, VariantDef[]][]; multipart?: { when: any; apply: VariantDef[] }[] }>;
+  blockstates: Record<string, BlockstateDef>;
 }
+/**
+ * a block state definition: its variants or its multipart; `under` is the definition of a resource pack below (or the game's)
+ * that gives the states a pack's variants leave out their models (BlockStateModelLoader.loadBlockStateDefinitionStack)
+ */
+export interface BlockstateDef { variants?: [string, VariantDef[]][]; multipart?: { when: any; apply: VariantDef[] }[]; under?: BlockstateDef }
 /**
  * the item model tree of a needle: a fixed frame, a RangeSelectItemModel on compass or time (its thresholds and frames), a
  * ConditionalItemModel on has_component, or a SelectItemModel on context_dimension
@@ -104,33 +109,46 @@ export class StateModels {
   constructor(public blocks: Blocks, public assets: AssetsJson) { assets.atlas.names.forEach((n, i) => this.texIndex.set(n, i)); }
   /** the baked models let go (the resource packs changed the sprites: the layer of a face follows its sprite's transparency) */
   clearCache() { this.bakedCache.clear(); this.slotCache.clear(); }
+  /** the resource packs changed the models, block states or sprites: everything is baked again from what the assets say now */
+  reset() { this.clearCache(); this.texIndex.clear(); this.assets.atlas.names.forEach((n, i) => this.texIndex.set(n, i)); }
   tex(name: string): number { return this.texIndex.get(name) ?? -1; }
+  /** a sprite a model names (one the atlas does not have: the missing texture, where a resource pack's model needed it) */
+  modelTex(name: string): number { return this.texIndex.get(name) ?? this.texIndex.get('missingno') ?? -1; }
+  /**
+   * the definition that gives a state its model, and how far down the stack of resource packs it is: the top one, unless its
+   * variants leave the state out
+   */
+  private defFor(state: number, name: string, props: Record<string, string>): [BlockstateDef, number] | null {
+    let def: BlockstateDef | undefined = this.assets.blockstates[name], depth = 0;
+    while (def) {
+      if (!def.variants || def.variants.some(([key]) => keyMatches(key, props))) return [def, depth];
+      def = def.under; depth++;
+    }
+    return null;
+  }
   /** uv rect (u0, v0, u1, v1) of a texture tile in atlas space */
   tileUV(index: number): [number, number, number, number] { const a = this.assets.atlas, x = a.x[index], y = a.y[index], s = a.size[index]; return [x / a.width, y / a.height, (x + s) / a.width, (y + s) / a.height]; }
 
   /** identifies what a state looks like: states with equal keys render the same (leaf distances, powered flags without a model, ...) */
   renderKey(state: number): string {
-    const b = this.blocks, name = b.name(state), def = this.assets.blockstates[name];
-    if (!def) return name;
-    const props = b.propsOf(state);
-    if (def.variants) { for (const [key] of def.variants) { let ok = true; if (key !== '') for (const kv of key.split(',')) { const i = kv.indexOf('='); if (props[kv.slice(0, i)] !== kv.slice(i + 1)) { ok = false; break; } } if (ok) return name + '|' + key; } return name; }
-    let k = name; (def.multipart ?? []).forEach((part, i) => { if (matches(part.when, props)) k += '|' + i; });
+    const b = this.blocks, name = b.name(state);
+    if (!this.assets.blockstates[name]) return name;
+    const props = b.propsOf(state), found = this.defFor(state, name, props);
+    if (!found) return name;
+    const [def, depth] = found, pre = depth ? name + '#' + depth : name;
+    if (def.variants) { for (const [key] of def.variants) if (keyMatches(key, props)) return pre + '|' + key; return pre; }
+    let k = pre; (def.multipart ?? []).forEach((part, i) => { if (matches(part.when, props)) k += '|' + i; });
     return k;
   }
   slots(state: number): Slot[] {
     let s = this.slotCache.get(state);
     if (s) return s;
     s = [];
-    const b = this.blocks, name = b.name(state), def = this.assets.blockstates[name];
-    if (def) {
-      const props = b.propsOf(state);
+    const b = this.blocks, name = b.name(state), props = this.assets.blockstates[name] ? b.propsOf(state) : null, def = props ? this.defFor(state, name, props)?.[0] : undefined;
+    if (def && props) {
       const mk = (vs: VariantDef[]): Slot => ({ alts: vs.map((v) => this.bake(v)), weights: vs.map((v) => v.weight), total: vs.reduce((t, v) => t + v.weight, 0) });
       if (def.variants) {
-        for (const [key, vs] of def.variants) {
-          let ok = true;
-          if (key !== '') for (const kv of key.split(',')) { const i = kv.indexOf('='); if (props[kv.slice(0, i)] !== kv.slice(i + 1)) { ok = false; break; } }
-          if (ok) { s.push(mk(vs)); break; }
-        }
+        for (const [key, vs] of def.variants) if (keyMatches(key, props)) { s.push(mk(vs)); break; }
       } else if (def.multipart) {
         for (const part of def.multipart) if (matches(part.when, props)) s.push(mk(part.apply));
       }
@@ -168,7 +186,7 @@ export class StateModels {
       for (let d = 0; d < 6; d++) {
         const face = el.faces[FACE_NAMES[d]];
         if (!face || !face.tex) continue;
-        const ti = this.texIndex.get(face.tex); if (ti === undefined) continue;
+        const ti = this.modelTex(face.tex); if (ti < 0) continue;
         const uvr: number[] = face.uv ?? defaultUV(d, f, t);
         const steps = (((face.rot || 0) / 90) | 0) & 3;
         const pos: number[][] = [], uvs: number[][] = [], orig: number[][] = [];
@@ -233,6 +251,12 @@ export class StateModels {
   }
 }
 
+/** VariantSelector.predicate: a variant's key ("" for every state, else property=value pairs split by commas) holds for the state */
+function keyMatches(key: string, props: Record<string, string>): boolean {
+  if (key === '') return true;
+  for (const kv of key.split(',')) { const i = kv.indexOf('='); if (props[kv.slice(0, i)] !== kv.slice(i + 1)) return false; }
+  return true;
+}
 function matches(when: any, props: Record<string, string>): boolean {
   if (!when) return true;
   if (when.OR) return (when.OR as any[]).some((w) => matches(w, props));

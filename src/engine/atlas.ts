@@ -119,7 +119,9 @@ export class Atlas {
       for (const a of this.anims) { x0 = Math.min(x0, a.x); y0 = Math.min(y0, a.y); x1 = Math.max(x1, a.x + a.size); y1 = Math.max(y1, a.y + a.size); area += a.size * a.size; }
       this.block = this.anims.length > 1 && (x1 - x0) * (y1 - y0) <= area * 2;
     }
-    for (let l = 0; l <= MIPS; l++) this.scratch.push(new Uint8Array((64 >> l) * (64 >> l) * 4));
+    // (room for the largest moving sprite: a resource pack's may be larger than the game's)
+    const most = Math.max(64, ...info.anims.map((a) => a.size));
+    for (let l = 0; l <= MIPS; l++) this.scratch.push(new Uint8Array((most >> l) * (most >> l) * 4));
   }
   private put(a: Anim, chain: Img[]) {
     const gl = this.gl;

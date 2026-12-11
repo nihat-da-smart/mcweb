@@ -73,7 +73,8 @@ export class WorldText {
         }
         x += Unifont.advance(ug); continue;
       }
-      const g = ug, sheet = g ? a.sheets[g[0]] : null; if (!g || !sheet) { x += 6; continue; }
+      const g = ug; if (g && g[0] < 0) { x += g[5]; continue; }
+      const sheet = g ? a.sheets[g[0]] : null; if (!g || !sheet) { x += 6; continue; }
       // the columns the glyph fills (as the GUI draws it): the rest of its cell on the sheet is empty
       const sw = Math.min(g[3], Math.ceil((g[5] - 0.5) / g[7])), W = sheet.width, H = sheet.height;
       const x0 = x, x1 = x + sw * g[7], y0 = y + 7 - g[6], y1 = y0 + g[4] * g[7], u0 = g[1] / W, u1 = (g[1] + sw) / W, v0 = g[2] / H, v1 = (g[2] + g[4]) / H;

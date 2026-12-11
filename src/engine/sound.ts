@@ -1,5 +1,6 @@
 // Sound playback with the game's sound events (sounds.json): weighted variants, event references,
-// distance attenuation and music scheduling (MusicManager).
+// distance attenuation and music scheduling (MusicManager). The resource packs' sounds.json and sound files go over the game's.
+import { overrides, soundUrl } from './resourcepacks';
 type Entry = [string, number, number, number, number, number, number]; // name, volume, pitch, weight, stream, isEvent, attenuation
 /** Music: a sound event with the shortest and longest wait before it, and whether it replaces other music */
 export interface Music { sound: string; min_delay: number; max_delay: number; replace_current_music?: boolean; }
@@ -51,11 +52,32 @@ export class Sounds {
   onMusicToast: ((show: boolean) => void) | null = null;
   /** MusicManager.getCurrentMusicTranslationKey: the file of the song that plays (music/game/x), or null */
   get currentMusicKey(): string | null { return this.musicActive() ? this.musicName : null; } private nextSong = 100; private playingEvent = ''; private musicBase = 1; private musicGain = 1;
+  /** the game's own events and captions as the setup wrote them (the resource packs' go over these) */
+  private baseDefs: Record<string, Entry[]> = {}; private baseCaptions: Record<string, string> = {};
   async load(base = '') {
-    try { const r = await fetch(base + 'sounds.json'); if (!r.ok) return; this.defs = await r.json(); this.available = true; } catch { this.available = false; }
-    try { const r = await fetch(base + 'subtitles.json'); if (r.ok) this.captions = await r.json(); } catch { /* no captions */ }
+    try { const r = await fetch(base + 'sounds.json'); if (!r.ok) return; this.baseDefs = await r.json(); this.available = true; } catch { this.available = false; }
+    try { const r = await fetch(base + 'subtitles.json'); if (r.ok) this.baseCaptions = await r.json(); } catch { /* no captions */ }
+    this.applyPacks();
     const resume = () => { this.ensure(); void this.ctx?.resume(); };
     addEventListener('mousedown', resume); addEventListener('keydown', resume);
+  }
+  /**
+   * SoundManager.prepare: the packs' sounds.json over the game's, from the bottom up. An event a pack has for the first time,
+   * or marks to replace, starts again with that pack's sounds and caption; otherwise the pack's sounds join those before.
+   */
+  applyPacks() {
+    const defs: Record<string, Entry[]> = { ...this.baseDefs }, caps: Record<string, string> = { ...this.baseCaptions };
+    for (const [ns, file] of overrides()?.soundDefs() ?? []) for (const [ev, d] of Object.entries(file)) {
+      if (!d || typeof d !== 'object') continue;
+      const key = ns === 'minecraft' ? ev : ns + ':' + ev, fresh = !defs[key] || d.replace === true;
+      if (fresh) { if (typeof d.subtitle === 'string') caps[key] = d.subtitle; else delete caps[key]; }
+      const add: Entry[] = (Array.isArray(d.sounds) ? d.sounds : []).map((s: any): Entry => {
+        const name = (v: unknown) => { const n = String(v); return n.startsWith('minecraft:') ? n.slice(10) : n; };
+        return typeof s === 'string' ? [name(s), 1, 1, 1, 0, 0, 16] : [name(s?.name), s?.volume ?? 1, s?.pitch ?? 1, s?.weight ?? 1, s?.stream ? 1 : 0, s?.type === 'event' ? 1 : 0, s?.attenuation_distance ?? 16];
+      });
+      defs[key] = fresh ? add : [...defs[key], ...add];
+    }
+    this.defs = defs; this.captions = caps; this.buffers.clear();
   }
   private ensure() {
     if (this.ctx || !this.available) return;
@@ -113,7 +135,8 @@ export class Sounds {
   private buffer(name: string): Promise<AudioBuffer | null> {
     let p = this.buffers.get(name);
     if (!p) {
-      p = fetch(`sounds/${name}.ogg`).then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => (b && this.ctx ? this.ctx.decodeAudioData(b) : null)).catch(() => null);
+      const url = soundUrl(name);
+      p = (url ? fetch(url).then((r) => (r.ok ? r.arrayBuffer() : null)) : Promise.resolve(null)).then((b) => (b && this.ctx ? this.ctx.decodeAudioData(b) : null)).catch(() => null);
       this.buffers.set(name, p);
     }
     return p;
@@ -212,7 +235,7 @@ export class Sounds {
   private startMusic(event: string, m: Music) {
     const s = this.pick(event); this.nextSong = Number.MAX_SAFE_INTEGER; this.musicEvent = event;
     if (!s) { this.nextSong = this.songDelay(m); return; }
-    const a = new Audio(`sounds/${s.name}.ogg`); this.musicBase = s.volume; a.volume = this.musicVol(); this.musicName = s.name;
+    const a = new Audio(soundUrl(s.name)); this.musicBase = s.volume; a.volume = this.musicVol(); this.musicName = s.name;
     // SoundEngine.play: STARTED shows the now playing toast, STARTED_SILENTLY (no music volume) leaves it for later
     this.toastShown = this.musicVol() > 0; if (this.toastShown) this.onMusicToast?.(true);
     a.onerror = () => { if (this.music === a) { this.music = null; this.nextSong = 200; } };
@@ -248,7 +271,7 @@ export class Sounds {
     if (!this.available) return; this.ensure();
     const s = this.pick(event); if (!s) return;
     this.log.push(event); if (this.log.length > 32) this.log.shift();
-    const a = new Audio(`sounds/${s.name}.ogg`), r: Rec = { a, x: pos[0], y: pos[1], z: pos[2], volume: s.volume, gain: null, pan: null };
+    const a = new Audio(soundUrl(s.name)), r: Rec = { a, x: pos[0], y: pos[1], z: pos[2], volume: s.volume, gain: null, pan: null };
     // through the audio graph when there is one, so the record is heard from its side
     const ctx = this.ctx;
     if (ctx && ctx.state === 'running') {

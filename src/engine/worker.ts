@@ -67,8 +67,9 @@ self.onmessage = async (e: MessageEvent) => {
       // the face shading of the dimension (the Nether's sides are lit more evenly) is baked into the models
       setCardinalLighting(String(m.dimType?.cardinal_light ?? 'default'));
       const [worldgen, blocksJ, statesJ, assets, structsJ] = await Promise.all(['worldgen.json', 'blocks.json', 'states.json', 'assets.json', 'structures.json'].map((f) => fetch(m.base + f).then((r) => (r.ok ? r.json() : null)).catch(() => null)));
-      // (the transparency of the sprites as the resource packs in use left them: the layer of each face follows it)
-      if (Array.isArray(m.alpha)) assets.atlas.alpha = m.alpha;
+      // (the atlas, models and block states as the resource packs in use left them, or the transparency of the sprites: the
+      // layer of each face follows it)
+      if (m.assets) Object.assign(assets, m.assets); else if (Array.isArray(m.alpha)) assets.atlas.alpha = m.alpha;
       const blocks = new Blocks(blocksJ), info = new StateInfo(statesJ), models = (meshModels = new StateModels(blocks, assets));
       const seed = BigInt(m.seed);
       // the noise loops run as WebAssembly where the browser has it (the same results, about three times as fast)
@@ -112,7 +113,7 @@ self.onmessage = async (e: MessageEvent) => {
       (self as any).postMessage({ type: 'deco', ms: ms(), cx: m.cx, cz: m.cz, chunks: m.chunks, changed: r.changed, post: r.post, ticks: r.ticks, bes: r.bes, ents: r.ents }, transferable(m.chunks.map((c: Uint16Array) => c.buffer)));
     } else if (m.type === 'resources') {
       // the resource packs changed: the sprites' transparency (the layer of the faces) and the colour maps of the biomes
-      if (meshModels && Array.isArray(m.alpha)) { meshModels.assets.atlas.alpha = m.alpha; meshModels.clearCache(); }
+      if (meshModels && m.assets) { Object.assign(meshModels.assets, m.assets); meshModels.reset(); }
       if (m.grass && m.foliage && m.dry) meshTints?.recolor(m.grass, m.foliage, m.dry);
     } else if (m.type === 'mesh') {
       const r = mesher.mesh(m.chunks, m.cx, m.cz, biomeGetter(m.cx, m.cz, m.biomes));

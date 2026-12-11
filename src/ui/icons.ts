@@ -128,7 +128,7 @@ export class Icons {
       }
       if (model.layers && model.layers.length) {
         model.layers.forEach((layer, li) => {
-          const ti = this.models.tex(layer); if (ti < 0) return;
+          const ti = this.models.modelTex(layer); if (ti < 0) return;
           const u0 = atlas.x[ti] / atlas.width, v0 = atlas.y[ti] / atlas.height, u1 = (atlas.x[ti] + atlas.size[ti]) / atlas.width, v1 = (atlas.y[ti] + atlas.size[ti]) / atlas.height, z = 0.5 + li * 0.001;
           emit([[0, 1, z], [0, 0, z], [1, 0, z], [1, 1, z]], [[u0, v0], [u0, v1], [u1, v1], [u1, v0]], [0, 0, 1], tintOf(li));
         });

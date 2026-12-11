@@ -127,6 +127,13 @@ async function toImage(c: HTMLCanvasElement): Promise<HTMLImageElement> {
   const blob = await new Promise<Blob | null>((res) => c.toBlob(res, 'image/png'));
   const img = new Image(); img.src = URL.createObjectURL(blob!); await img.decode(); return img;
 }
+async function loadImg(url: string): Promise<HTMLImageElement | null> { try { const i = new Image(); i.src = url; await i.decode(); return i; } catch { return null; } }
+/** MissingTextureAtlasSprite: magenta and black in quarters, black at the top left */
+function missingTexture(): HTMLCanvasElement {
+  const c = document.createElement('canvas'); c.width = c.height = 16; const g = c.getContext('2d')!;
+  g.fillStyle = '#000000'; g.fillRect(0, 0, 16, 16); g.fillStyle = '#f800f8'; g.fillRect(8, 0, 8, 8); g.fillRect(0, 8, 8, 8);
+  return c;
+}
 const json = (b: Uint8Array | undefined): any => { if (!b) return null; try { return JSON.parse(strFromU8(b).replace(/^﻿/, '')); } catch { return null; } };
 
 /**
@@ -177,49 +184,122 @@ export class ResourceOverrides {
     for (const l of this.packLayers) for (const [k, v] of l) if (re.test(k)) { const j = json(v); if (j && typeof j === 'object') for (const [key, s] of Object.entries(j)) if (typeof s === 'string') out[key] = s; }
     return out;
   }
+  /** SoundManager.prepare: every pack's sounds.json of every namespace, from the bottom up */
+  soundDefs(): [string, Record<string, any>][] {
+    const out: [string, Record<string, any>][] = [];
+    for (const l of this.packLayers) for (const [k, v] of l) { const m = /^assets\/([^/]+)\/sounds\.json$/.exec(k); if (!m) continue; const j = json(v); if (j && typeof j === 'object') out.push([m[1], j]); }
+    return out;
+  }
+  /** the address of a sound file (sounds/<path>.ogg of a namespace) that the packs have, or null */
+  soundUrl(ns: string, file: string): string | null {
+    const key = 'assets/' + ns + '/sounds/' + file + '.ogg', d = this.top.get(key); if (!d) return null;
+    let u = this.urls.get('#' + key);
+    if (!u) { u = URL.createObjectURL(new Blob([d as BlobPart], { type: 'audio/ogg' })); this.urls.set('#' + key, u); }
+    return u;
+  }
+  /** FontManager's stack of a font's definition files: every pack's that has one, the top pack's first */
+  fontDefs(id: string): any[] {
+    const i = id.indexOf(':'), key = 'assets/' + (i < 0 ? 'minecraft' : id.slice(0, i)) + '/font/' + (i < 0 ? id : id.slice(i + 1)) + '.json', out: any[] = [];
+    for (let k = this.packLayers.length - 1; k >= 0; k--) { const d = this.packLayers[k].get(key); const j = d ? json(d) : null; if (j && Array.isArray(j.providers)) out.push(j); }
+    return out;
+  }
+  /** a file of the packs by its whole path (assets/<namespace>/...), the top pack's */
+  file(path: string): Uint8Array | undefined { return this.top.get(path); }
   /** SplashManager: the top pack's splashes */
   splashes(): string[] | null { const d = this.get('texts/splashes.txt'); return d ? strFromU8(d).split('\n').map((s) => s.trim()).filter((s) => s.length > 0) : null; }
   dispose() { for (const u of this.urls.values()) URL.revokeObjectURL(u); this.urls.clear(); }
 
+  /** a sprite's picture in the packs and its .mcmeta (a path under textures/, with its namespace when not the game's) */
+  private sprite(name: string): [Uint8Array, any] | null {
+    const i = name.indexOf(':'), ns = i < 0 ? 'minecraft' : name.slice(0, i), p = 'assets/' + ns + '/textures/' + (i < 0 ? name : name.slice(i + 1)) + '.png';
+    const d = this.top.get(p); return d ? [d, json(this.top.get(p + '.mcmeta'))] : null;
+  }
+  /** the files that change the block and item models: the top pack's models and item definitions, every pack's block states from the bottom up */
+  modelFiles(): { models: Map<string, any>; blockstates: [string, any][]; items: Map<string, any> } {
+    const models = new Map<string, any>(), items = new Map<string, any>(), blockstates: [string, any][] = [];
+    for (const [k, v] of this.top) {
+      let m = /^assets\/([^/]+)\/models\/(.+)\.json$/.exec(k);
+      if (m) { const j = json(v); if (j && typeof j === 'object') models.set(m[1] === 'minecraft' ? m[2] : m[1] + ':' + m[2], j); continue; }
+      m = /^assets\/minecraft\/items\/([^/]+)\.json$/.exec(k);
+      if (m) { const j = json(v); if (j && typeof j === 'object') items.set(m[1], j); }
+    }
+    for (const l of this.packLayers) for (const [k, v] of l) { const m = /^assets\/minecraft\/blockstates\/([^/]+)\.json$/.exec(k); if (m) { const j = json(v); if (j && typeof j === 'object') blockstates.push([m[1], j]); } }
+    return { models, blockstates, items };
+  }
+
   /**
-   * The block atlas with the packs' sprites in the cells of the game's (each scaled to its cell), the moving ones on a
-   * sheet of their own: a pack's picture of a sprite that moves is taken with its frames, one that the pack made still
-   * stops moving, and one the pack made move starts.
+   * The block atlas with the packs' sprites (SpriteLoader and the stitcher): a pack's picture at its own size (in powers of
+   * two from 16 to 256), the game's sprites where no pack has one, and the sprites the packs' models name that the game's
+   * atlas does not have (an entity's picture of the game's when no pack has it, else the missing texture). Moving sprites
+   * come with their frames on a sheet of their own: a pack's picture of a sprite that moves takes its frames, one that the
+   * pack made still stops moving, and one the pack made move starts. When every sprite keeps its size and none is new, each
+   * stays in its cell.
    */
-  async patchAtlas(info: AtlasInfo, atlasImg: HTMLImageElement, animImg: HTMLImageElement | null): Promise<{ atlas: HTMLImageElement; anim: HTMLImageElement | null; info: AtlasInfo }> {
-    const hits: [number, ImageBitmap, any][] = [];
-    await Promise.all(info.names.map(async (n, i) => { const d = this.get('textures/' + n + '.png'); if (!d) return; const b = await decode(d); if (b) hits.push([i, b, json(this.get('textures/' + n + '.png.mcmeta'))]); }));
-    if (!hits.length) return { atlas: atlasImg, anim: animImg, info };
-    const c = document.createElement('canvas'); c.width = info.width; c.height = info.height;
-    const g = c.getContext('2d')!; g.imageSmoothingEnabled = false; g.drawImage(atlasImg, 0, 0);
-    const mip = info.mip.slice(), bias = info.bias.slice(), alpha = info.alpha.slice(), avg = info.avg.slice(), changed = new Map<number, [ImageBitmap, any]>();
-    for (const [i, b, meta] of hits) {
-      const S = info.size[i], w = b.width, frames = Math.max(1, Math.floor(b.height / Math.max(1, w)));
-      g.clearRect(info.x[i], info.y[i], S, S);
-      g.drawImage(b, 0, 0, w, frames > 1 && meta?.animation ? w : b.height, info.x[i], info.y[i], S, S);
+  async patchAtlas(info: AtlasInfo, atlasImg: HTMLImageElement, animImg: HTMLImageElement | null, extra: string[] = []): Promise<{ atlas: HTMLImageElement; anim: HTMLImageElement | null; info: AtlasInfo }> {
+    type Pic = [ImageBitmap | HTMLImageElement | HTMLCanvasElement, any];
+    const names = [...info.names], base = names.length, pics = new Map<number, Pic>();
+    await Promise.all(names.map(async (n, i) => { const s = this.sprite(n), b = s ? await decode(s[0]) : null; if (b) pics.set(i, [b, s![1]]); }));
+    let missing = false;
+    for (const n of extra) {
+      if (names.includes(n)) continue;
+      const s = this.sprite(n); let b: ImageBitmap | HTMLImageElement | null = s ? await decode(s[0]) : null;
+      if (!b && n.startsWith('entity/')) b = await loadImg(res(n + '.png'));
+      if (b) { pics.set(names.length, [b, s?.[1] ?? null]); names.push(n); } else missing = true;
+    }
+    if (missing && !names.includes('missingno')) { pics.set(names.length, [missingTexture(), null]); names.push('missingno'); }
+    if (!pics.size) return { atlas: atlasImg, anim: animImg, info };
+    const frames = (p: Pic) => Math.max(1, Math.floor(p[0].height / Math.max(1, p[0].width)));
+    const moves = (i: number) => { const p = pics.get(i); return p ? !!p[1]?.animation && frames(p) > 1 : info.anims.some((a) => a.sprite === i); };
+    const size = names.map((_, i) => { const p = pics.get(i); if (!p) return info.size[i]; let s = 16; while (s < p[0].width && s < 256) s *= 2; return s; });
+    let W = info.width, H = info.height; const X = info.x.slice(), Y = info.y.slice();
+    if (names.length > base || size.some((s, i) => s !== info.size[i])) {
+      // laid out again as the setup lays out the game's: the moving sprites first (together), then the largest first, each on a grid of its own size
+      const cells = size.reduce((a, s) => a + (s / 16) ** 2, 0);
+      let cols = 8; while (cols * cols < cells * 1.02) cols += 4; cols = Math.ceil(cols / 4) * 4;
+      const used = new Set<number>(); let rows = 0;
+      const order = names.map((_, i) => i).sort((a, b) => (moves(b) ? 1 : 0) - (moves(a) ? 1 : 0) || size[b] - size[a] || a - b);
+      for (const i of order) {
+        const n = size[i] / 16; let placed = false;
+        for (let y = 0; !placed; y += n) for (let x = 0; x + n <= cols && !placed; x += n) {
+          let free = true;
+          for (let dy = 0; dy < n && free; dy++) for (let dx = 0; dx < n; dx++) if (used.has((y + dy) * cols + x + dx)) { free = false; break; }
+          if (!free) continue;
+          for (let dy = 0; dy < n; dy++) for (let dx = 0; dx < n; dx++) used.add((y + dy) * cols + x + dx);
+          X[i] = x * 16; Y[i] = y * 16; rows = Math.max(rows, y + n); placed = true;
+        }
+      }
+      W = cols * 16; H = Math.ceil(rows / 4) * 4 * 16;
+    }
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const g = c.getContext('2d', { willReadFrequently: true })!; g.imageSmoothingEnabled = false;
+    const mip = names.map((_, i) => info.mip[i] ?? 'auto'), bias = names.map((_, i) => info.bias[i] ?? 0), alpha = names.map((_, i) => info.alpha[i] ?? 0), avg = names.map((_, i) => info.avg[i] ?? 0);
+    for (let i = 0; i < names.length; i++) {
+      const p = pics.get(i), S = size[i];
+      if (!p) { g.drawImage(atlasImg, info.x[i], info.y[i], info.size[i], info.size[i], X[i], Y[i], S, S); continue; }
+      const [b, meta] = p, w = b.width;
+      g.drawImage(b, 0, 0, w, moves(i) ? w : b.height, X[i], Y[i], S, S);
       const tm = meta?.texture; if (tm?.mipmap_strategy) mip[i] = tm.mipmap_strategy; if (typeof tm?.alpha_cutoff_bias === 'number') bias[i] = tm.alpha_cutoff_bias;
       // (the sprite's transparency, which decides the layer its faces are drawn in, and its average colour, as the setup works them out)
-      const px = g.getImageData(info.x[i], info.y[i], S, S).data;
+      const px = g.getImageData(X[i], Y[i], S, S).data;
       let zero = false, partial = false, r = 0, gg = 0, bb = 0, n = 0;
       for (let k = 0; k < px.length; k += 4) { const a = px[k + 3]; if (a === 0) zero = true; else { if (a < 255) partial = true; r += px[k]; gg += px[k + 1]; bb += px[k + 2]; n++; } }
       alpha[i] = partial ? 2 : zero ? 1 : 0;
       avg[i] = n ? (Math.round(r / n) << 16) | (Math.round(gg / n) << 8) | Math.round(bb / n) : 0;
-      changed.set(i, [b, meta]);
     }
     // the moving sprites: the game's (where no pack changed them) and the packs'
-    const anims: Anim[] = [], rows: ([ImageBitmap | HTMLImageElement, number, number, number] | null)[] = [];
+    const anims: Anim[] = [], rows: ([CanvasImageSource, number, number, number] | null)[] = [];
     let y = 0, w = 0;
     for (const a of info.anims) {
-      if (changed.has(a.sprite)) continue;
+      if (pics.has(a.sprite)) continue;
       anims.push({ ...a, y }); rows.push(animImg ? [animImg, 0, a.y, a.count * a.size] : null); y += a.size; w = Math.max(w, a.count * a.size);
     }
-    for (const [i, [b, meta]] of changed) {
-      const am = meta?.animation, fw = b.width, count = Math.floor(b.height / Math.max(1, fw));
+    for (const [i, p] of pics) {
+      const am = p[1]?.animation, fw = p[0].width, count = frames(p);
       if (!am || count < 2) continue;
-      const S = info.size[i];
-      const frames = (Array.isArray(am.frames) ? am.frames : Array.from({ length: count }, (_, k) => k)).map((f: any) => (typeof f === 'number' ? { index: f, time: am.frametime || 1 } : { index: f.index, time: f.time || am.frametime || 1 })).filter((f: { index: number }) => f.index >= 0 && f.index < count);
-      if (!frames.length) continue;
-      anims.push({ sprite: i, size: S, count, interpolate: !!am.interpolate, frames, y }); rows.push([b, -1, fw, count]); y += S; w = Math.max(w, count * S);
+      const S = size[i];
+      const fr = (Array.isArray(am.frames) ? am.frames : Array.from({ length: count }, (_, k) => k)).map((f: any) => (typeof f === 'number' ? { index: f, time: am.frametime || 1 } : { index: f.index, time: f.time || am.frametime || 1 })).filter((f: { index: number }) => f.index >= 0 && f.index < count);
+      if (!fr.length) continue;
+      anims.push({ sprite: i, size: S, count, interpolate: !!am.interpolate, frames: fr, y }); rows.push([p[0], -1, fw, count]); y += S; w = Math.max(w, count * S);
     }
     let anim: HTMLImageElement | null = null;
     if (anims.length) {
@@ -227,13 +307,13 @@ export class ResourceOverrides {
       const sg = s.getContext('2d')!; sg.imageSmoothingEnabled = false;
       anims.forEach((a, k) => {
         const r = rows[k]; if (!r) return;
-        // (the game's rows as they were; a pack's picture cut into its frames, each to the cell's size)
+        // (the game's rows as they were; a pack's picture cut into its frames, each to the sprite's size)
         if (r[1] === 0) sg.drawImage(r[0], 0, r[2], r[3], a.size, 0, a.y, r[3], a.size);
         else for (let f = 0; f < a.count; f++) sg.drawImage(r[0], 0, f * r[2], r[2], r[2], f * a.size, a.y, a.size, a.size);
       });
       anim = await toImage(s);
     }
-    return { atlas: await toImage(c), anim, info: { ...info, mip, bias, alpha, avg, anims } };
+    return { atlas: await toImage(c), anim, info: { width: W, height: H, names, x: X, y: Y, size, alpha, avg, mip, bias, anims } };
   }
   /** the sun and the phases of the moon in one strip, as the setup makes it, with the packs' pictures in their places */
   async patchCelestial(strip: HTMLImageElement | null): Promise<HTMLImageElement | null> {
@@ -270,3 +350,8 @@ export function useOverrides(ov: ResourceOverrides | null) { if (current && curr
 export const res = (pub: string): string => (current ? current.url(pub) : pub);
 /** the overrides in force */
 export const overrides = (): ResourceOverrides | null => current;
+/** the address of a sound file (a name of sounds.json, with its namespace when not the game's): the packs' first */
+export function soundUrl(name: string): string {
+  const i = name.indexOf(':'), ns = i < 0 ? 'minecraft' : name.slice(0, i), file = i < 0 ? name : name.slice(i + 1);
+  return current?.soundUrl(ns, file) ?? (ns === 'minecraft' ? `sounds/${file}.ogg` : '');
+}

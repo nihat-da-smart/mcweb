@@ -899,13 +899,18 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   window, or pick zips with Open Pack Folder). The game's own built-in packs come from the launcher's assets when the
   setup finds them (Programmer Art and High Contrast; the High Contrast accessibility option puts that pack in use or
   takes it out). Default can be moved up over the others, as in the game, and then its files win. The choice is kept in
-  the options, and on Done the resources load again under the Mojang Studios screen, which fades in over the menu. From
-  a pack: the pictures of blocks and items (their transparency decides the layer of their faces, and their
-  `.png.mcmeta` animation, mipmap strategy and alpha cutoff bias count), of entities, particles, paintings, maps,
-  the weather, the sun and moon, the clouds and the interface (its sprites, menus, containers, signs, the title logo and
-  panorama, the overlays and the font sheets), the biome colour maps, the language strings of every language and the
-  splashes; overlays for this version are laid over the pack. Models, block states, sounds, shaders and the widths of
-  the font's characters stay the game's
+  the options, and on Done the resources load again under the Mojang Studios screen, which fades in over the menu (F3 + T
+  and a change of language load them again too). From a pack: the pictures of blocks and items at the pack's own size
+  (16 to 256 pixels; their transparency decides the layer of their faces, and their `.png.mcmeta` animation, mipmap
+  strategy and alpha cutoff bias count), block and item models (a pack's parent model changes every model that inherits
+  from it; a sprite no pack or atlas has shows the missing texture), block state definitions (stacked: the states a
+  pack's variants leave out keep the models from below), item model definitions, the pictures of entities, particles,
+  paintings, maps, the weather, the sun and moon, the clouds and the interface (its sprites, menus, containers, signs,
+  the title logo and panorama, the overlays and the font sheets, whose characters are measured again on a pack's
+  sheet), the default font's definition (bitmap glyphs in their own colours, spaces of any advance, references to the
+  pack's other font files, the top pack's first), the biome colour maps, sounds.json and the sound files (an event marked
+  `replace` starts again), the language strings of every language and the splashes; overlays for this version are laid
+  over the pack. Shaders, the equipment definitions and fonts other than the default one stay the game's
 - click events in text: in the open chat (and in dialogs) text with a click event runs its command, suggests it into the
   chat line, opens its link (asking first if the chat options say so), copies its text or shows its dialog
 - the locator bar: living things that transmit a waypoint (the waypoint transmit range attribute, set with `/attribute` or
@@ -1139,7 +1144,8 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 
 - the rest of what a data pack can change: world generation, dimensions, damage types, mob variants and chat types;
   block tags reach the world generator only as the game ships them
-- what a resource pack does beyond pictures, strings and splashes: models, block states, sounds, shaders and fonts
+- what a resource pack does with shaders, the equipment (armour) definitions, TrueType fonts and fonts other than the
+  default one (text components' `font`)
 - multiplayer
 
 ## Layout

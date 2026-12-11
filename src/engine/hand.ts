@@ -226,7 +226,7 @@ export class Hand {
       const own = (i: number) => (tinted ? stackTint(part.kinds?.[i], st) : -1);
       const tint = (i: number) => { const c = i >= 0 && i < part.tints.length ? (i === 0 && color >= 0 ? color : own(i) >= 0 ? own(i) : part.tints[i]) : -1; return c < 0 ? [1, 1, 1] : [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255]; };
       if (model.layers && model.layers.length) {
-        model.layers.forEach((layer, li) => { const ti = this.models.tex(layer); if (ti >= 0) this.extrude(ti, tint(li), quads); });
+        model.layers.forEach((layer, li) => { const ti = this.models.modelTex(layer); if (ti >= 0) this.extrude(ti, tint(li), quads); });
       } else if (model.elements.length) {
         const baked = this.models.bake({ model: part.model, x: 0, y: 0, uvlock: false, weight: 1 });
         for (const q of baked.quads) quads.push({ p: Array.from(q.p), uv: Array.from(q.uv), n: [DIRS[q.dir][0], DIRS[q.dir][1], DIRS[q.dir][2]], rgb: tint(q.tint) });

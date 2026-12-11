@@ -77,6 +77,7 @@ import { MOON_PHASES } from './env';
 import { ItemData } from '../shared/itemdata';
 import { Tints } from '../shared/tint';
 import { ResourcePacks, ResourceOverrides, useOverrides, res, overrides, setResourceFormat, type AtlasInfo } from './resourcepacks';
+import { packModels } from './packmodels';
 import { clearBannerImages } from '../ui/bannerimg';
 import { viewRot } from './gl';
 import { rotX, rotY, rotZ, mul, translate, scale, rotAxis, Mat } from './gl';
@@ -464,6 +465,10 @@ export class Game {
   readonly resourcePacks = new ResourcePacks();
   /** ui.json as the game read it, and the block atlas, its moving sprites and the sun and moon as the game has them (the resource packs go over these) */
   private uiJson: any = null; private baseArt: { info: AtlasInfo; atlas: HTMLImageElement; anim: HTMLImageElement | null; celestial: HTMLImageElement | null } | null = null;
+  /** the game's own models, block states and item definitions (the resource packs' go over these), and whether the packs changed them or the atlas's layout (the workers are then given them) */
+  private baseModels: Pick<AssetsJson, 'models' | 'blockstates' | 'items'> | null = null; private packedAssets = false;
+  /** LevelRenderer's cache of what each block state looks like, let go when the models change */
+  private resetLooks: (() => void) | null = null;
   /** the biomes' colours of the particles (the resource packs' colour maps) */
   private tints: Tints | null = null;
   /** a reload of the resources under way */
@@ -636,12 +641,35 @@ export class Game {
   worldSpawn: [number, number, number] | null = null;
 
   static async boot(opt: BootOptions): Promise<Game> { const g = new Game(); await g.init(opt); return g; }
-  /** the block atlas, its moving sprites and the sun and moon with the resource packs' pictures in their places */
-  private async packArt(): Promise<{ info: AtlasInfo; atlas: HTMLImageElement; anim: HTMLImageElement | null; celestial: HTMLImageElement | null }> {
+  /**
+   * the block atlas, its moving sprites and the sun and moon with the resource packs' pictures in their places, and the
+   * models, block states and items with the packs' (null when no pack changes them)
+   */
+  private async packArt(): Promise<{ info: AtlasInfo; atlas: HTMLImageElement; anim: HTMLImageElement | null; celestial: HTMLImageElement | null; models: Awaited<ReturnType<typeof packModels>> }> {
     const b = this.baseArt!, ov = overrides();
-    if (!ov || ov.empty) return { info: { ...b.info }, atlas: b.atlas, anim: b.anim, celestial: b.celestial };
-    const p = await ov.patchAtlas(b.info, b.atlas, b.anim);
-    return { ...p, celestial: await ov.patchCelestial(b.celestial) };
+    if (!ov || ov.empty) return { info: { ...b.info }, atlas: b.atlas, anim: b.anim, celestial: b.celestial, models: null };
+    const models = await packModels({ ...this.baseModels!, atlas: b.info }, ov.modelFiles(), (t) => this.itemTint(t));
+    const p = await ov.patchAtlas(b.info, b.atlas, b.anim, models?.sprites ?? []);
+    return { ...p, celestial: await ov.patchCelestial(b.celestial), models };
+  }
+  /** what packArt made put in the assets (in place: everything that holds them sees the change) */
+  private useArt(assets: AssetsJson, art: Awaited<ReturnType<Game['packArt']>>) {
+    const bm = this.baseModels!, m = art.models;
+    Object.assign(assets.atlas, art.info);
+    assets.models = m?.models ?? bm.models; assets.blockstates = m?.blockstates ?? bm.blockstates; assets.items = m?.items ?? bm.items;
+    this.packedAssets = !!m || art.info.names.length !== this.baseArt!.info.names.length || art.info.width !== this.baseArt!.info.width || art.info.height !== this.baseArt!.info.height;
+  }
+  /** what the workers' meshes are made of: the atlas, the models and the block states as the packs left them */
+  private meshAssets() { return { atlas: this.assets.atlas, models: this.assets.models, blockstates: this.assets.blockstates }; }
+  /** ItemTintSource of a resource pack's item definition: a constant colour (or the grass colour of a temperature and downfall), else its default */
+  private itemTint(t: any): number {
+    const type = String(t?.type ?? '').replace(/^minecraft:/, ''), rgb = (v: any): number => (Array.isArray(v) ? ((Math.round(v[0] * 255) & 255) << 16) | ((Math.round(v[1] * 255) & 255) << 8) | (Math.round(v[2] * 255) & 255) : Number(v) & 0xffffff);
+    if (type === 'constant') return rgb(t.value);
+    if (type === 'grass' && this.grass) {
+      const temp = Math.min(Math.max(t.temperature ?? 0.5, 0), 1), rain = Math.min(Math.max(t.downfall ?? 1, 0), 1) * temp;
+      const i = (Math.trunc((1 - rain) * 255) * 256 + Math.trunc((1 - temp) * 255)) * 4, g = this.grass; return (g[i] << 16) | (g[i + 1] << 8) | g[i + 2];
+    }
+    return t?.default !== undefined ? rgb(t.default) : -1;
   }
   /**
    * Minecraft.reloadResourcePacks: the resource packs in use laid over the game's resources again (the block atlas, the
@@ -663,7 +691,7 @@ export class Game {
     progress(0.1);
     // the block atlas (the layers of the faces follow its sprites' transparency), the sun and the moon
     const art = await this.packArt(); progress(0.4);
-    Object.assign(this.assets.atlas, art.info); this.models.clearCache();
+    this.useArt(this.assets, art); this.models.reset(); this.resetLooks?.();
     this.renderer.replaceAtlas(this.assets.atlas, art.atlas, art.anim); this.renderer.setCelestial(art.celestial);
     this.hand.setAtlas(art.atlas); this.icons.reload(art.atlas); this.guiEntity?.reloadTextures(art.atlas);
     // the pictures loaded as they are used (the entities', particles', paintings'...), the banners' patterns, the clouds, the skin, the colour maps
@@ -677,9 +705,11 @@ export class Game {
     ui.sheets.forEach((s, k) => this.renderer.provideTexture(fontSheet(k), s));
     if (ui.panorama.length === 6 && ui.panorama.every((i) => !!i)) this.renderer.setPanorama(ui.panorama);
     progress(0.9);
+    // the sound events and their files (SoundManager)
+    this.sounds.applyPacks();
     // the world's meshes made again (in the workers too)
     this.tints?.recolor(grass, foliage, dry);
-    if (this.world && !this.world.disposed) this.world.updateResources(this.assets.atlas.alpha, grass, foliage, dry);
+    if (this.world && !this.world.disposed) this.world.updateResources(this.meshAssets(), grass, foliage, dry);
     progress(1);
   }
   private status(t: string | null) { const s = $('status'); if (t === null) s.style.display = 'none'; else { s.style.display = 'block'; s.textContent = t; } }
@@ -705,7 +735,9 @@ export class Game {
     ]).catch((e) => { this.loading = null; overlay?.finish(); throw e; });
     // (the block atlas with the packs' sprites in their cells, before anything is made of it)
     this.baseArt = { info: { ...assets.atlas }, atlas: atlasImg, anim: animImg, celestial };
-    const art = await this.packArt(); Object.assign(assets.atlas, art.info);
+    this.baseModels = { models: assets.models, blockstates: assets.blockstates, items: assets.items };
+    this.grass = grass;
+    const art = await this.packArt(); this.useArt(assets, art);
     this.blocks = new Blocks(blocksJ); this.info = new StateInfo(statesJ); this.assets = assets; this.worldgen = worldgen;
     this.grass = grass; this.foliage = foliage; this.dry = dry; this.uiAssets = uiAssets;
     this.models = new StateModels(this.blocks, assets);
@@ -857,7 +889,7 @@ export class Game {
     // one worker per processor core, less two: this thread needs one for itself to keep the frames even, and the
     // browser draws on another. (The workers no longer stand idle between jobs, so fewer of them do more than before.)
     const nW = Math.max(2, Math.min(8, (navigator.hardwareConcurrency || 4) - 2));
-    const world = new World(this.blocks, this.info, this.renderer, store, seed.toString(), { grass: this.grass, foliage: this.foliage, dry: this.dry, alpha: this.assets.atlas.alpha, dim, dimType: this.dimType(dim), worldGen: save.worldGen }, nW);
+    const world = new World(this.blocks, this.info, this.renderer, store, seed.toString(), { grass: this.grass, foliage: this.foliage, dry: this.dry, assets: this.packedAssets ? this.meshAssets() : undefined, alpha: this.assets.atlas.alpha, dim, dimType: this.dimType(dim), worldGen: save.worldGen }, nW);
     world.onError = (m) => console.error(m);
     world.renderDist = this.options.renderDistance;
     // nether portal blocks are counted as they come and go (PoiManager): the trips look for them
@@ -938,6 +970,7 @@ export class Game {
     {
       // render and light classes of block states, filled in on demand
       const info = this.info, models = this.models, look = new Int32Array(info.count), light = new Int32Array(info.count), keys = new Map<string, number>();
+      this.resetLooks = () => { look.fill(0); keys.clear(); };
       world.lookOf = (s) => {
         let k = look[s];
         if (k === 0) {
