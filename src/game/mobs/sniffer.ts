@@ -28,9 +28,9 @@ export class Sniffer extends BrainMob {
   }
   get state(): SnifferState { return (this.data.state as SnifferState | undefined) ?? 'idling'; }
   // ---------------- dimensions: lower while it digs (DIGGING_DIMENSIONS), half the size when young
-  private get scale(): number { return this.baby ? 0.5 : 1; }
-  get height(): number { return (this.state === 'digging' ? f(1.75 - 0.4) : 1.75) * this.scale; }
-  get eyeHeight(): number { return (this.state === 'digging' ? 0.81 : 1.05) * this.scale; }
+  private get ageScale(): number { return this.baby ? 0.5 : 1; }
+  get height(): number { return (this.state === 'digging' ? f(1.75 - 0.4) : 1.75) * this.ageScale * this.scale; }
+  get eyeHeight(): number { return (this.state === 'digging' ? 0.81 : 1.05) * this.ageScale * this.scale; }
   maxHeadYRot(): number { return 50; }
   get searching(): boolean { return this.state === 'searching'; }
   get tempted(): boolean { return this.mem.has('tempting_player'); }

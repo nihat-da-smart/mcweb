@@ -90,6 +90,9 @@ collect(path.join(serverDir, 'versions')); collect(path.join(serverDir, 'librari
 fs.mkdirSync(pub, { recursive: true });
 console.log('dumping block state data...');
 execFileSync(java, ['-cp', [path.join(root, 'tools/java'), ...jars].join(path.delimiter), 'McwebDump', path.join(pub, 'states.json'), path.join(pub, 'feature_order.json'), path.join(pub, 'items_dump.json')], { cwd: serverDir, stdio: ['ignore', 'ignore', 'inherit'] });
+// the attributes, and which living things have them at what base value
+console.log('dumping attributes...');
+execFileSync(java, ['-cp', [path.join(root, 'tools/java'), ...jars].join(path.delimiter), 'AttrDump', path.join(pub, 'attributes.json')], { cwd: serverDir, stdio: ['ignore', 'ignore', 'inherit'] });
 
 // entity and block entity models come from the client's own layer definitions
 console.log('dumping entity models...');

@@ -94,7 +94,7 @@ export class Shulker extends Mob {
   // ---------------- shape
   box(x = this.x, y = this.y, z = this.z): Box { return progressBox(OPP6[this.face], -1, physicalPeek(this.peek), x, y, z); }
   /** getDefaultDimensions: on the floor, it is taller while it peeks */
-  get eyeHeight(): number { return this.face === DOWN && this.peek > 0 ? f(0.5 * (1 + this.peek)) : 0.5; }
+  get eyeHeight(): number { return (this.face === DOWN && this.peek > 0 ? f(0.5 * (1 + this.peek)) : 0.5) * this.scale; }
   /** AbstractGolem: never despawns */
   despawns(): boolean { return false; }
   maxHeadXRot(): number { return 180; }
@@ -174,7 +174,8 @@ export class Shulker extends Mob {
     this.gameEvent(amount === 0 ? 'container_close' : 'container_open');
     this.data.peek = amount;
   }
-  protected armorPoints(): number { return (this.def.armor ?? 0) + (this.closed ? 20 : 0); }
+  /** Shulker.COVERED_ARMOR_MODIFIER: twenty more while it is shut */
+  protected armorPoints(): number { return this.wornAttribute('armor', this.kindArmor, this.closed ? [{ amount: 20, operation: 'add_value' }] : []); }
   /** updatePeekAmount: five hundredths a tick towards the raw amount */
   private updatePeek(): boolean {
     this.peekO = this.peek;
@@ -281,7 +282,7 @@ class ShulkerPeekGoal extends Goal {
 
 export function shulker(h: ShulkerHooks): MobDef {
   return {
-    type: 'shulker', width: 1, height: 1, eye: 0.5, babyWidth: 1, babyHeight: 1, babyEye: 0.5, maxHealth: 30, speed: 0.25, food: '', xp: 5,
+    type: 'shulker', speedApart: true, width: 1, height: 1, eye: 0.5, babyWidth: 1, babyHeight: 1, babyEye: 0.5, maxHealth: 30, speed: 0.25, food: '', xp: 5,
     category: 'monster', ageable: false, fallImmune: true, shadow: 0, ambientInterval: 120,
     sounds: { ambient: 'entity.shulker.ambient', hurt: 'entity.shulker.hurt', death: 'entity.shulker.death', step: '' },
     // a closed one sounds different when hit, and keeps quiet

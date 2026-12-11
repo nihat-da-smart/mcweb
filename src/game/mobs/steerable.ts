@@ -1,5 +1,6 @@
 // Pigs and striders: the mobs a player rides on a saddle and steers with food on a stick (ItemSteerable, ItemBasedSteering),
 // and the strider's own life on lava (Strider): walking on it, finding its way back to it, shivering when away from it.
+import type { Mod } from '../attributes';
 import { Mob, type MobDef, type MobWorld } from './entity';
 import { PT } from './path';
 import { F } from '../../shared/stateinfo';
@@ -92,7 +93,7 @@ export class Strider extends SteerableMob {
   protected seatHeight(): number { const sp = Math.min(0.25, this.walkSpeed); return this.height + f(0.12) * Math.cos(this.walkPos * 1.5) * 2 * sp; }
   /** isSuffocating: away from lava it is cold, slower by a third, grey and shaking */
   get cold(): boolean { return !!this.data.cold; }
-  get baseSpeed(): number { return this.def.speed * (this.cold ? 1 - 0.34 : 1); }
+  speedMods(): Mod[] { return this.cold ? [{ amount: -0.34, operation: 'add_multiplied_base' }] : []; }
   /** Strider.canStandOnFluid: lava */
   standsOnLava(): boolean { return true; }
   /** Strider.getWalkTargetValue: lava is best; on land nothing will do while it stands in lava */

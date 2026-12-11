@@ -274,7 +274,7 @@ function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
       },
     },
     creeper: {
-      type: 'creeper', shadow: 0.5, width: 0.6, height: 1.7, eye: 1.7 * 0.85, babyWidth: 0.6, babyHeight: 1.7, babyEye: 1.445, maxHealth: 20, speed: 0.25, monster: true, attackDamage: 0, xp: 5, ambientInterval: 80,
+      type: 'creeper', shadow: 0.5, width: 0.6, height: 1.7, eye: 1.7 * 0.85, babyWidth: 0.6, babyHeight: 1.7, babyEye: 1.445, maxHealth: 20, speed: 0.25, monster: true, xp: 5, ambientInterval: 80,
       sounds: { ambient: '', hurt: 'entity.creeper.hurt', death: 'entity.creeper.death', step: '' }, food: '',
       // Creeper.causeFallDamage shortens the fuse; Creeper.getMaxFallDistance
       onFall: (m, dist) => { m.data.swell = Math.min((m.data.swell ?? 0) + Math.trunc(dist * 1.5), 25); },

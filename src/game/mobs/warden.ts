@@ -131,8 +131,8 @@ export class Warden extends BrainMob {
   }
   // ---------------- the body
   /** getDefaultDimensions: a block high while it digs or comes up */
-  get height(): number { return this.diggingOrEmerging() ? 1 : this.def.height; }
-  get eyeHeight(): number { return this.diggingOrEmerging() ? f(0.85) : this.def.eye; }
+  get height(): number { return (this.diggingOrEmerging() ? 1 : this.def.height) * this.scale; }
+  get eyeHeight(): number { return (this.diggingOrEmerging() ? f(0.85) : this.def.eye) * this.scale; }
   diggingOrEmerging(): boolean { return this.pose === 'digging' || this.pose === 'emerging'; }
   setPose(p: WardenPose) {
     if (p === this.pose) return;

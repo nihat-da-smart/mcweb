@@ -19,6 +19,7 @@ import { type Mannequin, MODEL_PARTS, ALL_PARTS, MANNEQUIN_POSES } from '../mobs
 import { DEFAULT_POSE as DEFAULT_STAND_POSE } from '../mobs/armorstand';
 import { Source } from './source';
 import { plain } from './tag';
+import { attributeInfo, kindBase, knowsAttributes, type Attrs } from '../attributes';
 
 export const DYES = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray', 'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black'];
 const ns = (id: string) => (id.includes(':') ? id : 'minecraft:' + id);
@@ -56,8 +57,19 @@ function effectOf(t: Tag): Effect | null {
   if (!getBool(t, 'show_icon', true)) e.icon = false;
   return e;
 }
-/** AttributeInstance.Packed: the attributes a living thing has looked at, with their base values */
-function attributesTag(list_: [string, number][]): Tag { return list(list_.map(([id, base]) => compound({ id: str(ns(id)), base: double(base) }))); }
+/**
+ * AttributeInstance.Packed: the attributes a living thing has looked at, with their base values (its own where it has one)
+ * and the modifiers added to them (with any others it has a part of its own in)
+ */
+function attributesTag(list_: [string, number][], own?: Attrs, kind?: string): Tag {
+  const all: [string, number][] = list_.map(([id, b]) => [id, own?.base.get(id) ?? b]);
+  if (own) for (const id of new Set([...own.base.keys(), ...own.mods.keys()])) if (!list_.some(([k]) => k === id)) all.push([id, own.base.get(id) ?? kindBase(kind ?? '', id) ?? attributeInfo(id)?.default ?? 0]);
+  return list(all.map(([id, base]) => {
+    const t = compound({ id: str(ns(id)), base: double(base) }), mods = own?.mods.get(id);
+    if (mods?.size) put(t, 'modifiers', list([...mods].map(([k, m]) => compound({ id: str(k), amount: double(m.amount), operation: str(m.operation ?? 'add_value') }))));
+    return t;
+  }));
+}
 /** the base fields every entity saves (Entity.saveWithoutId up to addAdditionalSaveData) */
 function base(e: Ent, o: { fireImmune?: number; vx?: number; vy?: number; vz?: number; fall?: number; fire?: number; air?: number; onGround?: boolean; invulnerable?: boolean; invulTime?: number; name?: string; nameVisible?: boolean; silent?: boolean; noGravity?: boolean; glowing?: boolean; frozen?: number; custom?: unknown }): Compound {
   const c = compound({
@@ -138,7 +150,7 @@ function playerData(g: Game, e: Ent): Compound {
   const c = base(e, { fireImmune: -20, vx: p.vx, vy: p.vy, vz: p.vz, fall: p.fallDistance, fire: sv.fireTicks, air: sv.air, onGround: p.onGround, frozen: sv.ticksFrozen });
   put(c, 'Health', float(sv.health)); put(c, 'HurtTime', short(sv.hurtTime)); put(c, 'DeathTime', short(sv.deathTime));
   put(c, 'AbsorptionAmount', float(sv.absorption)); put(c, 'current_impulse_context_reset_grace_time', int(0));
-  put(c, 'attributes', attributesTag([['max_health', 20], ['movement_speed', 0.1], ['attack_damage', 1], ['attack_speed', 4], ['luck', 0], ['block_interaction_range', 4.5], ['entity_interaction_range', 3], ['step_height', 0.6], ['gravity', 0.08], ['scale', 1], ['safe_fall_distance', 3], ['fall_damage_multiplier', 1], ['jump_strength', 0.42], ['movement_efficiency', 0], ['water_movement_efficiency', 0], ['oxygen_bonus', 0], ['burning_time', 1], ['sneaking_speed', 0.3], ['mining_efficiency', 0], ['submerged_mining_speed', 0.2], ['block_break_speed', 1], ['camera_distance', 4], ['waypoint_transmit_range', 60000000], ['waypoint_receive_range', 60000000]]));
+  put(c, 'attributes', attributesTag(([['max_health', 20], ['movement_speed', 0.1], ['attack_damage', 1], ['attack_speed', 4], ['luck', 0], ['block_interaction_range', 4.5], ['entity_interaction_range', 3], ['step_height', 0.6], ['gravity', 0.08], ['scale', 1], ['safe_fall_distance', 3], ['fall_damage_multiplier', 1], ['jump_strength', 0.42], ['movement_efficiency', 0], ['water_movement_efficiency', 0], ['oxygen_bonus', 0], ['burning_time', 1], ['sneaking_speed', 0.3], ['mining_efficiency', 0], ['submerged_mining_speed', 0.2], ['block_break_speed', 1], ['camera_distance', 4], ['waypoint_transmit_range', 60000000], ['waypoint_receive_range', 60000000]] as [string, number][]).map(([id, b]) => [id, kindBase('player', id) ?? b] as [string, number]), g.survival.attrs, 'player'));
   if (sv.effects.list.size) put(c, 'active_effects', list([...sv.effects.list.values()].map(effectTag)));
   put(c, 'FallFlying', byte(!!(p as { fallFlying?: boolean }).fallFlying));
   put(c, 'Brain', compound({ memories: compound() }));
@@ -175,12 +187,16 @@ function mobData(g: Game, e: Ent, m: Mob): Compound {
   // LivingEntity
   put(c, 'Health', float(m.health)); put(c, 'HurtTime', short(m.hurtTime)); put(c, 'DeathTime', short(m.deathTime));
   put(c, 'AbsorptionAmount', float(m.absorption)); put(c, 'current_impulse_context_reset_grace_time', int(0));
-  const def = m.def, attrs: [string, number][] = [['max_health', m.maxHealth], ['movement_speed', def.speed], ['step_height', def.stepHeight ?? 0.6], ['gravity', 0.08], ['scale', 1], ['safe_fall_distance', 3], ['fall_damage_multiplier', 1], ['jump_strength', 0.42], ['movement_efficiency', 0], ['water_movement_efficiency', 0]];
-  if (def.followRange !== undefined) attrs.push(['follow_range', def.followRange]);
-  if (def.attackDamage !== undefined) attrs.push(['attack_damage', def.attackDamage]);
-  if (def.armor) attrs.push(['armor', def.armor]);
-  if (def.flyingSpeed !== undefined) attrs.push(['flying_speed', def.flyingSpeed]);
-  put(c, 'attributes', attributesTag(attrs));
+  // (the base values: its kind's, or those the game set for it, a slime's by its size)
+  const def = m.def, ids = ['max_health', 'movement_speed', 'step_height', 'gravity', 'scale', 'safe_fall_distance', 'fall_damage_multiplier', 'jump_strength', 'movement_efficiency', 'water_movement_efficiency'];
+  if (def.followRange !== undefined) ids.push('follow_range');
+  if (def.attackDamage !== undefined) ids.push('attack_damage');
+  if (def.armor) ids.push('armor');
+  if (def.flyingSpeed !== undefined) ids.push('flying_speed');
+  const fallback: Record<string, number> = { max_health: m.kindHealth, movement_speed: def.speed, step_height: def.stepHeight ?? 0.6, gravity: 0.08, scale: 1, safe_fall_distance: 3, fall_damage_multiplier: 1, jump_strength: 0.42, movement_efficiency: 0, water_movement_efficiency: 0, follow_range: def.followRange ?? 16, attack_damage: def.attackDamage ?? 2, armor: def.armor ?? 0, flying_speed: def.flyingSpeed ?? 0.4 };
+  const attrs: [string, number][] = [];
+  for (const id of ids) { const b = knowsAttributes() ? m.attrBase(id) : fallback[id]; if (b !== undefined) attrs.push([id, b]); }
+  put(c, 'attributes', attributesTag(attrs, m.attrs, m.def.type));
   if (m.effects.list.size) put(c, 'active_effects', list([...m.effects.list.values()].map(effectTag)));
   put(c, 'FallFlying', byte(0));
   put(c, 'Brain', compound({ memories: compound() }));

@@ -4,6 +4,7 @@
 // anger at players who wear none or who touch what piglins guard, hunting hoglins and fleeing them when outnumbered,
 // shunning soul fire and zombified kin, crossbows and spears, dancing over a kill, and turning into zombies outside the
 // Nether.
+import type { Mod } from '../attributes';
 import { Mob, type MobDef, type MobWorld, type HurtSource, type Target } from './entity';
 import { blockWithin } from '../worldborder';
 import { PT, type Path } from './path';
@@ -661,7 +662,7 @@ export class Piglin extends BrainMob {
   get brute(): boolean { return this.def.type === 'piglin_brute'; }
   get adult(): boolean { return !this.baby; }
   /** Piglin.SPEED_MODIFIER_BABY: a fifth on top of the base speed */
-  get baseSpeed(): number { return this.def.speed * (this.baby && !this.brute ? 1.2 : 1); }
+  speedMods(): Mod[] { return this.baby && !this.brute ? [{ amount: 0.2, operation: 'add_multiplied_base' }] : []; }
   get canHunt(): boolean { return !this.brute && !this.data.cannotHunt; }
   get xpReward(): number { return this.brute ? 20 : 5; }
   readNbt(nbt: any) {
@@ -806,9 +807,9 @@ export class Piglin extends BrainMob {
   }
   /** the ARMOR attribute of what it wears */
   protected armorPoints(): number {
-    let a = this.def.armor ?? 0;
-    for (let i = 0; i < 4; i++) { const s = this.armor[i]; if (s) a += attributeValue(0, this.world.itemData.modifiers(s.id, 'armor', ARMOR_SLOTS[i])); }
-    return a;
+    const mods: Mod[] = [];
+    for (let i = 0; i < 4; i++) { const s = this.armor[i]; if (s) mods.push(...this.world.itemData.modifiers(s.id, 'armor', ARMOR_SLOTS[i])); }
+    return this.attr('armor', this.kindArmor, mods);
   }
   // ---------------- the senses
   /** PiglinSpecificSensor (PiglinBruteSpecificSensor for a brute) and NearestItemSensor */

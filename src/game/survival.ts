@@ -15,6 +15,7 @@ import { EffectHolder, potionEffects, type Effect } from './effects';
 import type { MenuHost } from './menu';
 import type { HurtSource, Mob } from './mobs/entity';
 import { attributeValue, type AttributeModifier } from '../shared/itemdata';
+import { Attrs, sanitize } from './attributes';
 import { noCollision } from './mobs/physics';
 import { fallOn, fallDamage, landingDust, powderSnowSound, gaussian, splashEffect } from './falls';
 import type { GSource } from './vibrations';
@@ -111,7 +112,10 @@ export class Survival {
     return true;
   }
   /** the max health attribute: twenty, four more per level of health boost */
-  get maxHealth(): number { const b = this.effects.amp('health_boost'); return 20 + (b >= 0 ? 4 * (b + 1) : 0); }
+  /** the max_health attribute (health boost adds four a level: MobEffect.addAttributeModifier) */
+  get maxHealth(): number { return this.attribute('max_health', 20); }
+  /** the player's own part of its attributes: base values set by /attribute and the modifiers added (AttributeMap) */
+  attrs = new Attrs();
   /** the max absorption attribute */
   get maxAbsorption(): number { const a = this.effects.amp('absorption'); return a >= 0 ? 4 * (a + 1) : 0; }
   hurtTime = 0; hurtDuration = 0; private invulnerableTime = 0; private lastHurt = 0; dead = false; deathTime = 0; deathMessage = '';
@@ -247,11 +251,12 @@ export class Survival {
   shoulder: [any, any] = [null, null]; shoulderSince = 0;
   save(): unknown {
     return { sh: this.shoulder[0] || this.shoulder[1] ? this.shoulder : undefined, eff: this.effects.save(), abs: this.absorption || undefined, rest: this.timeSinceRest, st: this.stats.toJSON(), mode: this.mode, prev: this.previousMode ?? undefined, inv: this.inv.toJSON(), sel: this.inv.selected, health: this.health, food: this.food, sat: this.saturation, exh: this.exhaustion, air: this.air, fire: this.fireTicks, frz: this.ticksFrozen || undefined,
-      xp: [this.xpLevel, this.xpProgress, this.xpTotal], score: this.score || undefined, ld: this.lastDeath ?? undefined, wst: this.game.sculk.saveTracker(), items: this.entities.save(), orbs: this.orbs.save(), es: this.enchantSeed, dead: this.dead, ender: this.enderItems.some((i) => i) ? this.enderItems : undefined, rop: this.raidOmenPos ?? undefined };
+      xp: [this.xpLevel, this.xpProgress, this.xpTotal], score: this.score || undefined, ld: this.lastDeath ?? undefined, wst: this.game.sculk.saveTracker(), items: this.entities.save(), orbs: this.orbs.save(), es: this.enchantSeed, dead: this.dead, ender: this.enderItems.some((i) => i) ? this.enderItems : undefined, rop: this.raidOmenPos ?? undefined, at: this.attrs.empty ? undefined : this.attrs.save() };
   }
   load(o: any) {
     if (!o) return;
     this.raidOmenPos = Array.isArray(o.rop) ? o.rop : null;
+    this.attrs.load(o.at);
     if (GAME_MODES.includes(o.mode)) this.mode = o.mode;
     this.previousMode = GAME_MODES.includes(o.prev) ? o.prev : null;
     this.inv.load(o.inv); this.inv.selected = o.sel ?? 0;
@@ -352,13 +357,20 @@ export class Survival {
     for (let i = 0; i < 4; i++) add(ARMOR_SLOTS[i], it[36 + i]);
     // the modifiers of the status effects (MobEffect.addAttributeModifier)
     const e = this.effects, lv = (id: string) => e.amp(id) + 1;
-    if (type === 'attack_damage') { if (lv('strength')) mods.push({ type, amount: 3 * lv('strength'), operation: 'add_value' }); if (lv('weakness')) mods.push({ type, amount: -4 * lv('weakness'), operation: 'add_value' }); }
+    if (type === 'max_health') { if (lv('health_boost')) mods.push({ type, amount: 4 * lv('health_boost'), operation: 'add_value' }); }
+    // (ServerPlayer.updatePlayerAttributes: creative players reach half a block further, and two blocks further for entities)
+    else if (type === 'block_interaction_range') { if (this.creative) mods.push({ type, amount: 0.5, operation: 'add_value' }); }
+    else if (type === 'entity_interaction_range') { if (this.creative) mods.push({ type, amount: 2, operation: 'add_value' }); }
+    else if (type === 'attack_damage') { if (lv('strength')) mods.push({ type, amount: 3 * lv('strength'), operation: 'add_value' }); if (lv('weakness')) mods.push({ type, amount: -4 * lv('weakness'), operation: 'add_value' }); }
     else if (type === 'attack_speed') { if (lv('haste')) mods.push({ type, amount: 0.1 * lv('haste'), operation: 'add_multiplied_total' }); if (lv('mining_fatigue')) mods.push({ type, amount: -0.1 * lv('mining_fatigue'), operation: 'add_multiplied_total' }); }
     else if (type === 'safe_fall_distance') { if (lv('jump_boost')) mods.push({ type, amount: lv('jump_boost'), operation: 'add_value' }); }
     else if (type === 'luck') { if (lv('luck')) mods.push({ type, amount: lv('luck'), operation: 'add_value' }); if (lv('unluck')) mods.push({ type, amount: -lv('unluck'), operation: 'add_value' }); }
     // (and what the location effects of enchantments have on: soul speed)
     for (const list of this.locAttrs.values()) for (const m of list) if (m.type === type) mods.push(m);
-    return attributeValue(base, mods);
+    // (the player's own: a base set apart, the modifiers added by /attribute; then RangedAttribute.sanitizeValue)
+    const own = this.attrs.base.get(type);
+    for (const m of this.attrs.modsOf(type)) mods.push({ type, amount: m.amount, operation: m.operation });
+    return sanitize(type, attributeValue(own ?? base, mods));
   }
   // ---------------- enchantments that follow the player about (Enchantment.runLocationChangedEffects, Enchantment.tick)
   /** the location_changed entries that are on, by slot and enchantment */
@@ -1203,6 +1215,8 @@ export class Survival {
     if (haste >= 0) speed *= 1 + (haste + 1) * 0.2;
     const fat = this.effects.amp('mining_fatigue');
     if (fat >= 0) speed *= fat === 0 ? 0.3 : fat === 1 ? 0.09 : fat === 2 ? 0.0027 : 8.1e-4;
+    // the block_break_speed attribute
+    speed *= Math.fround(this.attribute('block_break_speed', 1));
     if (p.eyeInWater) speed *= this.attribute('submerged_mining_speed', 0.2);
     if (!p.onGround) speed /= 5;
     return Math.fround(speed);

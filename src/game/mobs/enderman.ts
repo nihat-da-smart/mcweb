@@ -1,5 +1,6 @@
 // Enderman: neutral until stared at, then screams, comes on fast and teleports about; carries blocks off and puts them
 // down elsewhere, hates water and rain, dodges projectiles, leaves bright daylight.
+import type { Mod } from '../attributes';
 import { Mob, MobDef, MobWorld, Target } from './entity';
 import { Goal, MOVE, JUMP, FloatGoal, MeleeAttackGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, HurtByTargetGoal, NearestMobTargetGoal } from './goals';
 import { PT } from './path';
@@ -15,7 +16,8 @@ export class Enderman extends Mob {
   angerEnd = 0;
   playerDied() { if (this.angerEnd > this.world.gameTime()) { this.angerEnd = 0; this.target = null; this.lastHurtByMob = null; } }
   constructor(w: MobWorld, def: MobDef) { super(w, def); this.malusOverride.set(PT.WATER, -1); }
-  get baseSpeed(): number { return this.def.speed + (this.target ? 0.15 : 0); }
+  /** Enderman.SPEED_MODIFIER_ATTACKING */
+  speedMods(): Mod[] { return this.target ? [{ amount: 0.15, operation: 'add_value' }] : []; }
   /** Enderman.getWalkTargetValue: anywhere will do */
   walkTargetValue(): number { return 0; }
   /** Enderman.isBeingStaredBy: the player looks right at its eyes (the cone narrows with the distance), without a pumpkin on */

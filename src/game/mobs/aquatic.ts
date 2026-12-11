@@ -199,14 +199,14 @@ export class Fish extends Mob {
   /** PufferfishRenderer.getShadowRadius: it grows with the puff */
   get shadowRadius(): number { return this.def.type === 'pufferfish' ? 0.1 + 0.1 * (this.data.puff ?? 0) : super.shadowRadius; }
   /** Pufferfish.getDefaultDimensions and Salmon's: the size the state or variant gives */
-  private get scale(): number {
+  private get dimScale(): number {
     if (this.def.type === 'pufferfish') { const s = this.data.puff ?? 0; return s === 0 ? 0.5 : s === 1 ? 0.7 : 1; }
     if (this.def.type === 'salmon') { const v = this.data.variant; return v === 'small' ? 0.5 : v === 'large' ? 1.5 : 1; }
     return 1;
   }
-  get width(): number { return f(this.def.width * this.scale); }
-  get height(): number { return f(this.def.height * this.scale); }
-  get eyeHeight(): number { return f(this.def.eye * this.scale); }
+  get width(): number { return f(this.def.width * this.dimScale) * this.scale; }
+  get height(): number { return f(this.def.height * this.dimScale) * this.scale; }
+  get eyeHeight(): number { return f(this.def.eye * this.dimScale) * this.scale; }
 }
 /** AbstractFish.FishMoveControl: buoyancy under water, an eased speed, steering straight at the waypoint */
 class FishMoveControl extends MoveControl {

@@ -45,9 +45,9 @@ export class Panda extends Mob {
   get playful(): boolean { return this.variant === 'playful'; }
   get weak(): boolean { return this.variant === 'weak'; }
   get aggressiveGene(): boolean { return this.variant === 'aggressive'; }
-  get maxHealth(): number { return this.weak ? 10 : 20; }
-  /** Panda.setAttributes: a lazy panda walks at half the pace */
-  get baseSpeed(): number { return this.lazy ? f(0.07) : this.def.speed; }
+  /** Panda.setAttributes: a weak panda has half the health, a lazy one walks at half the pace */
+  get kindHealth(): number { return this.weak ? 10 : 20; }
+  get kindSpeed(): number { return this.lazy ? f(0.07) : this.def.speed; }
   // the synched flags and counters (not saved: only the genes are)
   private flags = 0; eatCounter = 0; sneezeCounter = 0; unhappy = 0;
   private flag(bit: number, v: boolean) { this.flags = v ? this.flags | bit : this.flags & ~bit; }

@@ -15,3 +15,5 @@ import './border';
 import './bossbar';
 import './server';
 import './tick';
+import './spread';
+import './attribute';

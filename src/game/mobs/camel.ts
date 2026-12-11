@@ -49,9 +49,9 @@ export class Camel extends Brained(Horse) {
   }
   // ---------------- dimensions by pose and age (Camel.getDefaultDimensions)
   private poseHeight(sit: boolean): number { return this.baby ? (sit ? 0.425 : 1.4) : sit ? f(2.375 - SIT_DROP) : 2.375; }
-  get width(): number { return this.baby ? 0.95 : 1.7; }
-  get height(): number { return this.poseHeight(this.sitting); }
-  get eyeHeight(): number { return this.baby ? (this.sitting ? 0.41 : 1.38) : this.sitting ? 0.845 : 2.275; }
+  get width(): number { return (this.baby ? 0.95 : 1.7) * this.scale; }
+  get height(): number { return (this.poseHeight(this.sitting)) * this.scale; }
+  get eyeHeight(): number { return (this.baby ? (this.sitting ? 0.41 : 1.38) : this.sitting ? 0.845 : 2.275) * this.scale; }
   maxHeadYRot(): number { return 30; }
   /** Camel.getAgeScale */
   get ageScale(): number { return this.baby ? 0.6 : 1; }

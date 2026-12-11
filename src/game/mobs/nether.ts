@@ -1,6 +1,7 @@
 // The Nether's own mobs: zombified piglins (neutral, until one of them is hurt and the crowd joins in), magma cubes,
 // ghasts floating about and shooting fireballs, blazes with their volleys of small ones, and the wither skeletons of the
 // fortresses.
+import type { Mod } from '../attributes';
 import { Mob, MobDef, MobWorld, HurtSource, Target } from './entity';
 import { Slime } from './slime';
 import { MoveControl } from './nav';
@@ -71,7 +72,7 @@ export class ZombifiedPiglin extends Mob {
   constructor(w: MobWorld, def: MobDef) { super(w, def); this.malusOverride.set(PT.LAVA, 8); }
   get angry(): boolean { return this.anger.angry; }
   /** SPEED_MODIFIER_ATTACKING: an angry grown one is a little faster */
-  get baseSpeed(): number { const s = super.baseSpeed; return this.angry && !this.baby ? s + 0.05 : s; }
+  speedMods(): Mod[] { const m = super.speedMods(); return this.angry && !this.baby ? [...m, { amount: 0.05, operation: 'add_value' }] : m; }
   protected customServerAiStep() {
     // ZombifiedPiglin.setTarget: a new target sets the time to the first angry sound and to the next alert
     if (this.target && !this.hadTarget) { this.angerSoundIn = uniform(this, 0, 20); this.untilAlert = uniform(this, 80, 120); }
@@ -100,8 +101,8 @@ export class ZombifiedPiglin extends Mob {
 /** MagmaCube: a slime of the Nether that hops four times as rarely but higher, leaves flames where it lands and burns nothing */
 export class MagmaCube extends Slime {
   /** MagmaCube.setSize: the attack damage is the size, two more where it lands a blow; three armour per size */
-  attackDamage(): number { return this.size + 2; }
-  protected armorPoints(): number { return this.size * 3; }
+  attackDamage(): number { return super.attackDamage() + 2; }
+  get kindArmor(): number { return this.size * 3; }
   jumpDelay(): number { return super.jumpDelay() * 4; }
   jumpSound(): string { return 'entity.magma_cube.jump'; }
   protected squishSound(): string { return this.tiny ? 'entity.magma_cube.squish_small' : 'entity.magma_cube.squish'; }

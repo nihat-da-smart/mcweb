@@ -35,9 +35,9 @@ export class Mannequin extends Mob {
   get descriptionText(): string | undefined { return typeof this.data.descriptionText === 'string' ? this.data.descriptionText : undefined; }
   set descriptionText(v: string | undefined) { if (v === undefined) delete this.data.descriptionText; else this.data.descriptionText = v; }
   // Avatar.POSES: crouching is lower, swimming and gliding are low and the eyes come down with them
-  get height(): number { return this.poseName === 'crouching' ? 1.5 : this.poseName === 'swimming' || this.poseName === 'fall_flying' ? 0.6 : this.poseName === 'sleeping' ? 0.2 : this.def.height; }
-  get width(): number { return this.poseName === 'sleeping' ? 0.2 : this.def.width; }
-  get eyeHeight(): number { return this.poseName === 'crouching' ? 1.27 : this.poseName === 'swimming' || this.poseName === 'fall_flying' ? 0.4 : this.poseName === 'sleeping' ? 0.2 : this.def.eye; }
+  get height(): number { return (this.poseName === 'crouching' ? 1.5 : this.poseName === 'swimming' || this.poseName === 'fall_flying' ? 0.6 : this.poseName === 'sleeping' ? 0.2 : this.def.height) * this.scale; }
+  get width(): number { return (this.poseName === 'sleeping' ? 0.2 : this.def.width) * this.scale; }
+  get eyeHeight(): number { return (this.poseName === 'crouching' ? 1.27 : this.poseName === 'swimming' || this.poseName === 'fall_flying' ? 0.4 : this.poseName === 'sleeping' ? 0.2 : this.def.eye) * this.scale; }
   /** the skin it is drawn in (PlayerSkinPatch's texture, else DefaultPlayerSkin for its profile) and whether its arms are thin */
   skin(): [string, boolean] {
     const p = this.profile, c = p.t === 'compound' ? p : null, tex = c?.v.get('texture'), model = c?.v.get('model');
@@ -56,7 +56,7 @@ export class Mannequin extends Mob {
 
 export function mannequin(): MobDef {
   return {
-    type: 'mannequin', width: 0.6, height: 1.8, eye: 1.62, babyWidth: 0.6, babyHeight: 1.8, babyEye: 1.62, maxHealth: 20, speed: 0.1, stepHeight: 0.6,
+    type: 'mannequin', speedApart: true, width: 0.6, height: 1.8, eye: 1.62, babyWidth: 0.6, babyHeight: 1.8, babyEye: 1.62, maxHealth: 20, speed: 0.1, stepHeight: 0.6,
     // (MISC: no spawn cap; not an AgeableMob; the hand items and armour show as on a player)
     shadow: 0.5, category: 'misc', food: '', fixedAge: true, ageable: false, humanoid: true,
     create: (w, d) => new Mannequin(w, d),

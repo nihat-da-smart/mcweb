@@ -96,11 +96,23 @@ export class Player {
   // ---------------- riding (a minecart)
   readonly isPlayer = true;
   /** the cart the player sits in (Entity.getVehicle); the feet hang 0.6 below the seat (Player.DEFAULT_VEHICLE_ATTACHMENT) */
-  vehicle: unknown | null = null; readonly ridingOffset = 0.6;
+  vehicle: unknown | null = null;
+  /** (the attachment grows with the scale: EntityAttachments.scale) */
+  get ridingOffset(): number { return this.scale === 1 ? 0.6 : 0.6 * this.scale; }
   get yRot(): number { return this.yaw; }
   set yRot(v: number) { this.yaw = v; }
-  /** EntityDimensions.width */
-  get width(): number { return 0.6; }
+  /**
+   * LivingEntity.getScale: the scale attribute, read at the start of each tick (refreshDimensions); the box, the eyes and
+   * the model grow with it (EntityDimensions.scale)
+   */
+  scale = 1;
+  refreshScale() { this.scale = f(this.attribute('scale', 1)); }
+  /** EntityDimensions.scale of a pose: its height and eyes */
+  poseHeight(p: keyof typeof POSE): number { return this.scale === 1 ? POSE[p].h : f(POSE[p].h * this.scale); }
+  poseEye(p: keyof typeof POSE): number { return this.scale === 1 ? POSE[p].eye : f(POSE[p].eye * this.scale); }
+  /** EntityDimensions.width, and the half of it the box spreads to each side */
+  get width(): number { return this.scale === 1 ? f(0.6) : f(f(0.6) * this.scale); }
+  private get halfW(): number { return this.scale === 1 ? W : f(this.width / 2); }
   /** Entity.boardingCooldown: just off a vehicle, three seconds before getting into another */
   boardingCooldown = 0;
   /** the part of the last tick's turn of the vehicle that the view has yet to make (the camera spreads it over the tick) */
@@ -119,7 +131,7 @@ export class Player {
     if (this.boardingCooldown > 0) this.boardingCooldown--;
     this.ox = this.x; this.oy = this.y; this.oz = this.z; this.eyeHeightO = this.eyeHeight; this.fovModO = this.fovMod; this.bobO = this.bob; this.walkDistO = this.walkDist;
     if (inp) this.keys = { ...inp };
-    this.pose = 'stand'; this.eyeHeight += (POSE.stand.eye - this.eyeHeight) * 0.5;
+    this.refreshScale(); this.pose = 'stand'; this.eyeHeight += (this.poseEye('stand') - this.eyeHeight) * 0.5;
     const wasSprinting = this.sprinting;
     this.onGround = false; this.fallDistance = 0; this.sprinting = false; this.crouching = false; this.swimming = false;
     // LocalPlayer.aiStep: on a mount that can sprint (a camel) the sprint key starts a sprint that lasts while going forwards
@@ -129,8 +141,8 @@ export class Player {
     this.firstTick = false;
   }
   setPos(x: number, y: number, z: number) { this.x = this.ox = x; this.y = this.oy = y; this.z = this.oz = z; this.vx = this.vy = this.vz = 0; }
-  get height() { return POSE[this.pose].h; }
-  box(x = this.x, y = this.y, z = this.z, h: number = this.height): Box { return [x - W, y, z - W, x + W, y + h, z + W]; }
+  get height() { return this.poseHeight(this.pose); }
+  box(x = this.x, y = this.y, z = this.z, h: number = this.height): Box { const w = this.halfW; return [x - w, y, z - w, x + w, y + h, z + w]; }
   eyeY(partial: number) { return this.oy + (this.y - this.oy) * partial + this.eyeHeightO + (this.eyeHeight - this.eyeHeightO) * partial; }
   look(): [number, number, number] { const yr = this.yaw * DEG, pr = this.pitch * DEG, c = Math.cos(pr); return [-Math.sin(yr) * c, -Math.sin(pr), Math.cos(yr) * c]; }
 
@@ -194,7 +206,7 @@ export class Player {
     let step: [number, number, number] = [mx, my, mz];
     // (Entity.collectCollidersIgnoringWorldBorder: the world border's wall too, when it is near)
     if (mx * mx + my * my + mz * mz !== 0) { const region = sweep(aabb, mx, my, mz); this.collect(region); borderBoxes(aabb, region, this.boxes); step = Player.collideWithShapes(mx, my, mz, aabb, this.boxes); }
-    const xc = mx !== step[0], yc = my !== step[1], zc = mz !== step[2], groundAfter = yc && my < 0;
+    const xc = mx !== step[0], yc = my !== step[1], zc = mz !== step[2], groundAfter = yc && my < 0, STEP = this.stepHeight();
     if (STEP > 0 && (groundAfter || this.onGround) && (xc || zc)) {
       const g: Box = groundAfter ? [aabb[0], aabb[1] + step[1], aabb[2], aabb[3], aabb[4] + step[1], aabb[5]] : aabb;
       let sb = sweep(g, mx, STEP, mz);
@@ -244,6 +256,7 @@ export class Player {
   }
   private backOffFromEdge(dx: number, dy: number, dz: number, shift: boolean): [number, number, number] {
     if (this.flying || dy > 0 || !shift) return [dx, dy, dz];
+    const STEP = this.stepHeight();
     const above = this.onGround || (this.fallDistance < STEP && !this.canFallAtLeast(0, 0, STEP - this.fallDistance));
     if (!above) return [dx, dy, dz];
     const sx = Math.sign(dx) * 0.05, sz = Math.sign(dz) * 0.05;
@@ -323,7 +336,7 @@ export class Player {
       // restitution, allowing for the gravity and drag of the part of the tick left after the landing; not with the shift key
       // down, not off honey, and not a fall slower than a tick's gravity
       const p = this.onPos(0.2), st = this.level.getState(p[0], p[1], p[2]);
-      const grav = this.vy <= 0 && this.effect('slow_falling') >= 0 ? Math.min(GRAVITY, 0.01) : GRAVITY;
+      const grav = this.vy <= 0 && this.effect('slow_falling') >= 0 ? Math.min(this.gravity(), 0.01) : this.gravity();
       const rest = below && -this.vy > grav && !shift && !this.noBounce[st] ? this.info.bounceRestitution(this.blocks.name(st)) : 0;
       if (rest > 0) {
         const part = m[1] / this.vy, q = this.onPos(0.500001);
@@ -366,7 +379,7 @@ export class Player {
     if (!empty(cx, cy, cz)) return; cy++;
     if (!empty(cx, cy, cz)) return;
     const jumpHeight = f(1.2), ahead = Math.max(f(speed * 7), f(1 / inv));
-    const ex = this.x + xa + dx * ahead, ez = this.z + za + dz * ahead, w = W * 2, h = this.height;
+    const ex = this.x + xa + dx * ahead, ez = this.z + za + dz * ahead, w = this.halfW * 2, h = this.height;
     const test: Box = [Math.min(this.x, ex) - w, this.y, Math.min(this.z, ez) - w, Math.max(this.x, ex) + w, this.y + h, Math.max(this.z, ez) + w];
     const by = this.y + f(0.51), rx = -dz * (w * 0.5), rz = dx * (w * 0.5);
     // the two feelers: lines at knee height along the move, half a width to each side
@@ -472,6 +485,7 @@ export class Player {
     this.ox = this.x; this.oy = this.y; this.oz = this.z; this.eyeHeightO = this.eyeHeight; this.fovModO = this.fovMod; this.bobO = this.bob; this.walkDistO = this.walkDist;
     const px = Math.floor(this.x), pz = Math.floor(this.z);
     if (!this.level.isLoaded(px, pz)) return;
+    this.refreshScale();
     // baseTick: fluids, swimming
     this.updateFluids();
     const underWater = this.wasEyeInWater && this.inWater;
@@ -482,17 +496,17 @@ export class Player {
     const old = this.keys;
     this.noClip = this.spectator;
     const fits = (h: number) => { const b = this.box(this.x, this.y, this.z, h); return this.noCollision([b[0] + EPS, b[1] + EPS, b[2] + EPS, b[3] - EPS, b[4] - EPS, b[5] - EPS]); };
-    if (fits(POSE.swim.h)) {
+    if (fits(this.poseHeight('swim'))) {
       const want: keyof typeof POSE = this.swimming ? 'swim' : this.fallFlying ? 'fly' : this.spinTicks > 0 ? 'spin' : old.shift && !this.flying ? 'crouch' : 'stand';
-      this.pose = this.spectator || fits(POSE[want].h) ? want : fits(POSE.crouch.h) ? 'crouch' : 'swim';
+      this.pose = this.spectator || fits(this.poseHeight(want)) ? want : fits(this.poseHeight('crouch')) ? 'crouch' : 'swim';
     }
-    const target = POSE[this.pose].eye; this.eyeHeight += (target - this.eyeHeight) * 0.5;
+    const target = this.poseEye(this.pose); this.eyeHeight += (target - this.eyeHeight) * 0.5;
 
     // LocalPlayer.aiStep
     if (this.sprintTrigger > 0) this.sprintTrigger--;
     if (this.jumpTrigger > 0) this.jumpTrigger--;
     const wasJump = old.jump, wasShift = old.shift, hadForward = old.forward && !old.backward;
-    this.crouching = !this.flying && !this.swimming && fits(POSE.crouch.h) && (old.shift || !fits(POSE.stand.h));
+    this.crouching = !this.flying && !this.swimming && fits(this.poseHeight('crouch')) && (old.shift || !fits(this.poseHeight('stand')));
     // ClientInput.tick: the keys are read now
     inp = { ...inp }; this.keys = inp;
     let wasAutoJump = false;
@@ -586,7 +600,7 @@ export class Player {
   /** LivingEntity.updateFallFlyingMovement: lift from the pitch, speed traded for height and back, the way bent towards the look */
   private fallFlyingMovement() {
     const look = this.lookAngle(), lean = f(this.pitch * DEG), lookH = Math.sqrt(look[0] * look[0] + look[2] * look[2]), moveH = Math.sqrt(this.vx * this.vx + this.vz * this.vz);
-    const gravity = this.vy <= 0 && this.effect('slow_falling') >= 0 ? Math.min(GRAVITY, 0.01) : GRAVITY, c = Math.cos(lean), lift = c * c;
+    const gravity = this.vy <= 0 && this.effect('slow_falling') >= 0 ? Math.min(this.gravity(), 0.01) : this.gravity(), c = Math.cos(lean), lift = c * c;
     let mx = this.vx, my = this.vy + gravity * (-1 + lift * 0.75), mz = this.vz;
     if (my < 0 && lookH > 0) { const k = my * -0.1 * lift; mx += (look[0] * k) / lookH; my += k; mz += (look[2] * k) / lookH; }
     if (lean < 0 && lookH > 0) { const k = moveH * -sinT(lean) * 0.04; mx += (-look[0] * k) / lookH; my += k * 3.2; mz += (-look[2] * k) / lookH; }
@@ -595,7 +609,7 @@ export class Player {
   }
   private jumpFromGround() {
     // LivingEntity.getJumpPower: the jump strength, the block's jump factor, and a tenth more per level of jump boost
-    const jb = this.effect('jump_boost'), jp = f(JUMP * this.jumpFactor() + (jb >= 0 ? f(0.1 * (jb + 1)) : 0));
+    const jb = this.effect('jump_boost'), jp = f(f(this.attribute('jump_strength', JUMP)) * this.jumpFactor() + (jb >= 0 ? f(0.1 * (jb + 1)) : 0));
     if (jp <= 1.0e-5) return;
     this.vy = Math.max(jp, this.vy);
     this.onJump?.();
@@ -609,6 +623,10 @@ export class Player {
   effectSpeed: () => number = () => 1;
   /** an attribute of the player with its modifiers (enchantments such as depth strider and swift sneak), set by the game */
   attribute: (type: string, base: number) => number = (_t, b) => b;
+  /** Entity.getGravity: the gravity attribute */
+  gravity(): number { return this.attribute('gravity', GRAVITY); }
+  /** LivingEntity.maxUpStep: the step_height attribute */
+  stepHeight(): number { return f(this.attribute('step_height', STEP)); }
   private travel(inp: Input) {
     const shift = inp.shift;
     if (this.swimming) {
@@ -628,13 +646,13 @@ export class Player {
         this.move(this.vx, this.vy, this.vz, shift);
         if (this.horizontalCollision && this.onClimbable()) this.vy = 0.2;
         this.vx *= slow; this.vy *= f(0.8); this.vz *= slow;
-        this.fluidFall(GRAVITY, falling);
+        this.fluidFall(this.gravity(), falling);
       } else {
         this.moveRelative(f(0.02), this.xxa, 0, this.zza);
         this.move(this.vx, this.vy, this.vz, shift);
-        if (this.lavaHeight <= (this.eyeHeight < 0.4 ? 0 : 0.4)) { this.vx *= 0.5; this.vy *= f(0.8); this.vz *= 0.5; this.fluidFall(GRAVITY, falling); }
+        if (this.lavaHeight <= (this.eyeHeight < 0.4 ? 0 : 0.4)) { this.vx *= 0.5; this.vy *= f(0.8); this.vz *= 0.5; this.fluidFall(this.gravity(), falling); }
         else { this.vx *= 0.5; this.vy *= 0.5; this.vz *= 0.5; }
-        this.vy -= GRAVITY / 4;
+        this.vy -= this.gravity() / 4;
       }
       // jumpOutOfFluid
       if (this.horizontalCollision) { const b = this.box(this.x + this.vx, this.y + this.vy + f(0.6) - this.y + oldY, this.z + this.vz); if (this.noCollision(b) && !this.containsLiquid(b)) this.vy = f(0.3); }
@@ -669,7 +687,7 @@ export class Player {
       // LivingEntity.travelInAir: levitation lifts, slow falling falls at a hundredth a tick
       const lev = this.effect('levitation');
       if (lev >= 0) { my += (0.05 * (lev + 1) - my) * 0.2; this.fallDistance = 0; }
-      else if (this.level.isLoaded(Math.floor(this.x), Math.floor(this.z))) { my -= this.vy <= 0 && this.effect('slow_falling') >= 0 ? Math.min(GRAVITY, 0.01) : GRAVITY; if (this.vy <= 0 && this.effect('slow_falling') >= 0) this.fallDistance = 0; }
+      else if (this.level.isLoaded(Math.floor(this.x), Math.floor(this.z))) { my -= this.vy <= 0 && this.effect('slow_falling') >= 0 ? Math.min(this.gravity(), 0.01) : this.gravity(); if (this.vy <= 0 && this.effect('slow_falling') >= 0) this.fallDistance = 0; }
       else my = this.y > -64 ? -0.1 : 0;
       const fr = f(bf * f(0.91));
       this.vx *= fr; this.vy = my * f(0.98); this.vz *= fr;

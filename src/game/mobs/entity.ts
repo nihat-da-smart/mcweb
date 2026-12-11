@@ -8,6 +8,7 @@ import type { ItemStack } from '../items';
 import type { Rules } from '../gamerules';
 import type { ItemData } from '../../shared/itemdata';
 import { attributeValue } from '../../shared/itemdata';
+import { Attrs, attrsOf, sanitize, kindBase, knowsAttributes, attributeInfo, type Mod } from '../attributes';
 import { BYPASSES_ARMOR, NO_KNOCKBACK, IS_FIRE, afterArmor } from '../combat';
 import { PathLevel, PathMob, PT_MALUS } from './path';
 import { snowCtx, moverCtx, collide, noCollision, clearLine, clipLine, clipBox, Box } from './physics';
@@ -336,7 +337,9 @@ export interface MobDef {
   /** AgeableMob.getBabyStartAge: how young a new young one is (-24000 unless the kind says otherwise) */
   babyAge?: number;
   type: string; width: number; height: number; eye: number; babyWidth: number; babyHeight: number; babyEye: number;
-  maxHealth: number; speed: number; stepHeight?: number; soundVolume?: number; fallImmune?: boolean; ambientInterval?: number;
+  maxHealth: number; speed: number; stepHeight?: number;
+  /** it moves by rules of its own: its movement speed attribute is its kind's and goes unused (a bat, a shulker) */
+  speedApart?: boolean; soundVolume?: number; fallImmune?: boolean; ambientInterval?: number;
   /** MobCategory: monsters despawn and count against their own cap */
   /** the radius of the blob shadow (the renderer's shadowRadius) */
   shadow?: number;
@@ -512,9 +515,11 @@ export class Mob implements PathMob, Target {
   }
   // ---------------- shape
   get baby(): boolean { return this.age < 0; }
-  get width(): number { return this.baby ? this.def.babyWidth : this.def.width; }
-  get height(): number { return this.baby ? this.def.babyHeight : this.def.height; }
-  get eyeHeight(): number { return this.baby ? this.def.babyEye : this.def.eye; }
+  /** LivingEntity.getScale: the scale attribute (its box, eyes, model and shadow grow with it) */
+  get scale(): number { return this.attrCache || this.data.attrs !== undefined ? Math.fround(this.attr('scale', 1)) : 1; }
+  get width(): number { return (this.baby ? this.def.babyWidth : this.def.width) * this.scale; }
+  get height(): number { return (this.baby ? this.def.babyHeight : this.def.height) * this.scale; }
+  get eyeHeight(): number { return (this.baby ? this.def.babyEye : this.def.eye) * this.scale; }
   get eyeY(): number { return this.y + this.eyeHeight; }
   get alive(): boolean { return !this.removed && this.health > 0; }
   /** Entity.noPhysics: no collisions, and nothing pushes it or is pushed by it (the ender dragon) */
@@ -527,24 +532,79 @@ export class Mob implements PathMob, Target {
   pickable(): boolean { return true; }
   /** Mob.isNoAi: a mob summoned without a mind neither thinks nor moves (Mob.isEffectiveAi) */
   get noAi(): boolean { return !!this.data.noAi; }
-  /** the max health attribute */
-  get maxHealth(): number { return this.def.maxHealth * (this.data.healthMul ?? 1); }
+  /**
+   * The mob's own part of its attributes (AttributeMap): base values set apart from its kind's and the modifiers added, by
+   * /attribute or with its data (kept in its data as they change: saveAttrs)
+   */
+  private attrCache: Attrs | null = null;
+  get attrs(): Attrs { return (this.attrCache ??= attrsOf(this.data.attrs)); }
+  saveAttrs() { const a = this.attrs; if (a.empty) delete this.data.attrs; else this.data.attrs = a.save(); }
+  /** LivingEntity.getAttributeValue: the base (its own, or the one given) with the modifiers given and its own, in range */
+  attr(id: string, base: number, mods: Mod[] = []): number {
+    if (!this.attrCache && this.data.attrs === undefined) return mods.length ? sanitize(id, attributeValue(base, mods)) : base;
+    const a = this.attrs, own = a.modsOf(id);
+    return sanitize(id, attributeValue(a.base.get(id) ?? base, own.length ? [...mods, ...own] : mods));
+  }
+  /** the max health attribute (a spawn bonus multiplies it: data.healthMul) */
+  get maxHealth(): number { const m = this.data.healthMul ?? 1; return this.attr('max_health', this.kindHealth, m !== 1 ? [{ amount: m - 1, operation: 'add_multiplied_total' }] : []); }
+  /**
+   * The base values of its attributes as the game sets them for this mob (AttributeInstance.setBaseValue): its kind's, or
+   * its own (a slime's by its size, a horse's at random, a tame wolf's); a base set by /attribute takes their place
+   */
+  get kindHealth(): number { return this.def.maxHealth; }
+  get kindSpeed(): number { return this.def.speed; }
+  get kindDamage(): number { return this.def.attackDamage ?? 2; }
+  get kindArmor(): number { return this.def.armor ?? 0; }
+  /** a base value of its own set by /attribute or with its data */
+  ownBase(id: string): number | undefined { return this.attrCache || this.data.attrs !== undefined ? this.attrs.base.get(id) : undefined; }
+  /** AttributeInstance.getBaseValue as /attribute and its data show it (undefined: its kind has no such attribute) */
+  attrBase(id: string): number | undefined {
+    if (kindBase(this.def.type, id) === undefined && knowsAttributes()) return undefined;
+    const own = this.ownBase(id); if (own !== undefined) return own;
+    switch (id) {
+      case 'max_health': return this.kindHealth;
+      case 'movement_speed': return this.def.speedApart ? kindBase(this.def.type, id) : this.kindSpeed;
+      case 'attack_damage': return this.kindDamage;
+      case 'armor': return this.kindArmor;
+      case 'follow_range': return this.def.followRange ?? kindBase(this.def.type, id) ?? 16;
+      case 'knockback_resistance': return this.def.knockbackResistance ?? kindBase(this.def.type, id) ?? 0;
+      case 'step_height': return this.def.stepHeight ?? kindBase(this.def.type, id) ?? 0.6;
+    }
+    return kindBase(this.def.type, id);
+  }
+  /** AttributeInstance.getValue as the game works it out for this mob: its base with every modifier it has */
+  attrValue(id: string): number {
+    switch (id) {
+      case 'max_health': return this.maxHealth;
+      case 'movement_speed': return this.def.speedApart ? this.attr(id, kindBase(this.def.type, id) ?? 0.7) * this.effects.speedFactor() * (this.sprinting ? 1.3 : 1) : this.speedAttr;
+      case 'follow_range': return this.followRange;
+      case 'knockback_resistance': return this.kbResist();
+      case 'step_height': return this.maxUpStep();
+      case 'attack_damage': return this.attackDamageAttr();
+      case 'armor': return this.armorPoints();
+      case 'armor_toughness': return this.armorToughness();
+    }
+    return this.attr(id, this.attrBase(id) ?? attributeInfo(id)?.default ?? 0);
+  }
   /** Mob.xpReward */
   get xpReward(): number | undefined { return this.data.jockey ? 10 : this.def.xp; }
   box(x = this.x, y = this.y, z = this.z): Box { const w = this.width / 2; return [x - w, y, z - w, x + w, y + this.height, z + w]; }
-  maxUpStep(): number { return this.def.stepHeight ?? 0.6; }
+  maxUpStep(): number { return this.attr('step_height', this.def.stepHeight ?? 0.6); }
   /** Mob.getMaxFallDistance: while chasing it accepts falls that leave it a third of its health (four less a step below Hard) */
   maxFallDistance(): number { return !this.target ? 3 : this.def.chaseFall ? this.def.chaseFall(this) : Math.floor(Math.max(this.health - this.def.maxHealth * 0.33 - (3 - this.world.difficultyId()) * 4, 0) + 3); }
   /** (a zombie may have a bonus on top: Zombie.handleAttributes) */
-  get followRange(): number { return (this.def.followRange ?? 16) * (this.data.followMul ?? 1); }
-  /** the movement speed attribute (baby zombies carry a modifier of one half on top) */
-  get speedAttr(): number { const v = this.baseSpeed * this.effects.speedFactor(); return this.sprinting ? v * 1.3 : v; }
+  get followRange(): number { const m = this.data.followMul ?? 1; return this.attr('follow_range', this.def.followRange ?? 16, m !== 1 ? [{ amount: m - 1, operation: 'add_multiplied_total' }] : []); }
+  /** the movement speed attribute: its base, what its state adds (speedMods), the effects and sprinting */
+  get speedAttr(): number {
+    const v = this.attr('movement_speed', this.kindSpeed, this.speedMods()) * this.effects.speedFactor();
+    return this.sprinting ? v * 1.3 : v;
+  }
+  /** the movement speed modifiers its state gives it (a baby zombie's half again on its base) */
+  speedMods(): Mod[] { return this.baby && this.def.babySpeed ? [{ amount: this.def.babySpeed - 1, operation: 'add_multiplied_base' }] : []; }
   /** the FLYING_SPEED attribute */
   get flyingSpeedAttr(): number { return this.def.flyingSpeed ?? f(0.4); }
   /** LivingEntity.setSprinting: thirty percent faster (SPEED_MODIFIER_SPRINTING) */
   sprinting = false;
-  /** the base of the movement speed attribute */
-  get baseSpeed(): number { return this.def.speed * (this.baby && this.def.babySpeed ? this.def.babySpeed : 1); }
   /** LivingEntity.lastHurtByPlayerMemoryTime: a player hurt it within the last hundred ticks (with a weapon, an arrow or TNT) */
   get killedByPlayer(): boolean { return this.hurtByPlayerStamp >= 0 && this.tickCount - this.hurtByPlayerStamp < 100; }
   /** who dealt the last blow (the loot table's "attacker"): nobody when fire or a fall finished the mob */
@@ -568,12 +628,14 @@ export class Mob implements PathMob, Target {
     const touch = (r: number) => x0 - r < t.x + w && x1 + r > t.x - w && b[1] < t.y + t.height && b[4] > t.y && z0 - r < t.z + w && z1 + r > t.z - w;
     return touch(max) && (min <= 0 || !touch(min));
   }
-  /** the attack damage attribute with what the weapon in the hand adds */
+  /** the damage of its blows: the attack damage attribute and what sharpness on its weapon adds */
   attackDamage(): number {
     // (EnchantmentHelper.modifyDamage: sharpness on what it holds adds half a point a level and half a point more)
     const sh = (this.data.handEnch as Record<string, number> | undefined)?.sharpness ?? 0;
-    return attributeValue(this.def.attackDamage ?? 2, this.world.itemData.modifiers(this.hand, 'attack_damage', 'mainhand')) + this.effects.attackBonus() + (sh > 0 ? 0.5 * sh + 0.5 : 0);
+    return this.attackDamageAttr() + (sh > 0 ? 0.5 * sh + 0.5 : 0);
   }
+  /** the attack damage attribute: its base with what the weapon in the hand and the effects add */
+  attackDamageAttr(): number { return this.attr('attack_damage', this.kindDamage, this.world.itemData.modifiers(this.hand, 'attack_damage', 'mainhand')) + this.effects.attackBonus(); }
   /** Mob.doHurtTarget */
   attackTarget(t: Target): boolean {
     this.swingTime = 0;
@@ -945,7 +1007,7 @@ export class Mob implements PathMob, Target {
   /** LivingEntity.getAirDrag: what the air leaves of its fall in a tick */
   protected airDrag(): number { return modifiedFriction(this.omniAir() ? f(0.91) : f(0.98), this.airDragMod()); }
   /** the knockback_resistance attribute (-2 to 1: below nothing a blow throws it further) */
-  kbResist(): number { return this.def.knockbackResistance ?? 0; }
+  kbResist(): number { return this.attr('knockback_resistance', this.def.knockbackResistance ?? 0); }
   /** the explosion_knockback_resistance, bounciness, friction_modifier and air_drag_modifier attributes (a sulfur cube's archetype) */
   explosionKbResist(): number { return 0; }
   bounciness(): number { return 0; }
@@ -1029,12 +1091,12 @@ export class Mob implements PathMob, Target {
   /** Entity.dampensVibrations: a warden makes none */
   dampensVibrations(): boolean { return false; }
   /** the ARMOR and ARMOR_TOUGHNESS attributes: its own and those of the armour it wears */
-  protected armorPoints(): number { return this.wornAttribute('armor', this.def.armor ?? 0); }
+  protected armorPoints(): number { return this.wornAttribute('armor', this.kindArmor); }
   protected armorToughness(): number { return this.wornAttribute('armor_toughness', 0); }
-  private wornAttribute(attr: string, base: number): number {
-    const ar = this.data.armor as (ItemStack | null)[] | undefined; if (!ar) return base;
-    let a = base; for (let i = 0; i < 4; i++) { const st = ar[i]; if (st) a += attributeValue(0, this.world.itemData.modifiers(st.id, attr, ARMOR_SLOTS[i])); }
-    return a;
+  protected wornAttribute(attr: string, base: number, mods: Mod[] = []): number {
+    const ar = this.data.armor as (ItemStack | null)[] | undefined;
+    if (ar) for (let i = 0; i < 4; i++) { const st = ar[i]; if (st) for (const m of this.world.itemData.modifiers(st.id, attr, ARMOR_SLOTS[i])) mods.push({ amount: m.amount, operation: m.operation ?? 'add_value' }); }
+    return this.attr(attr, base, mods);
   }
   // ---------------- what it wears (Mob.getItemBySlot for HEAD, CHEST, LEGS and FEET: data.armor, in that order)
   /** DifficultyInstance.getSpecialMultiplier where it stands: nothing below an effective difficulty of 2, all of it at 4 */
@@ -1484,6 +1546,20 @@ export class Mob implements PathMob, Target {
     if (nbt.Glowing) this.data.glowing = true;
     if (nbt.CustomName !== undefined) { const n = plainText(nbt.CustomName); if (n) this.data.customName = n; }
     if (nbt.CustomNameVisible) this.data.nameVisible = true;
+    // LivingEntity.readAdditionalSaveData: the attributes first (AttributeMap.load: what its kind does not have is passed over),
+    // then the health, held to the max health they give
+    if (Array.isArray(nbt.attributes)) {
+      const a = this.attrs;
+      for (const e of nbt.attributes) {
+        if (!e || typeof e.id !== 'string') continue;
+        const id = e.id.replace(/^minecraft:/, '');
+        if (kindBase(this.def.type, id) === undefined) continue;
+        if (num(e.base) !== undefined) a.base.set(id, e.base);
+        a.mods.delete(id);
+        if (Array.isArray(e.modifiers)) for (const md of e.modifiers) if (md && typeof md.id === 'string' && num(md.amount) !== undefined) a.add(id, md.id.includes(':') ? md.id : 'minecraft:' + md.id, { amount: md.amount, operation: typeof md.operation === 'string' ? md.operation : 'add_value' });
+      }
+      this.saveAttrs();
+    }
     if (num(nbt.Health) !== undefined) this.health = Math.max(0, Math.min(nbt.Health, this.maxHealth));
     if (nbt.PersistenceRequired) this.data.persistent = true;
     if (nbt.NoAI) this.data.noAi = true;

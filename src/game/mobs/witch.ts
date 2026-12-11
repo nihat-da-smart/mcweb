@@ -1,5 +1,6 @@
 // Witch: throws splash potions (slowness from afar, poison at full health, now and then weakness up close, harming otherwise)
 // and drinks her own: water breathing under water, fire resistance when burning, healing when hurt, swiftness to catch up.
+import type { Mod } from '../attributes';
 import { Mob, MobDef, MobWorld, HurtSource, Target } from './entity';
 import { Goal, MOVE, LOOK, FloatGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, HurtByTargetGoal, PlayerTargetGoal, NearestMobTargetGoal } from './goals';
 import { Raider, isRaider, LongDistancePatrolGoal, ObtainRaidLeaderBannerGoal, PathfindToRaidGoal, RaiderMoveThroughVillageGoal, RaiderCelebrationGoal } from './raider';
@@ -21,7 +22,7 @@ export class Witch extends Raider {
   /** DATA_USING_ITEM */
   get drinking(): boolean { return !!this.data.drinking; }
   /** the drinking modifier takes 0.25 off her speed: she stands still to drink */
-  get baseSpeed(): number { return this.def.speed - (this.drinking ? 0.25 : 0); }
+  speedMods(): Mod[] { return this.drinking ? [{ amount: -0.25, operation: 'add_value' }] : []; }
   hurt(type: string, amount: number, src: HurtSource | null = null): boolean { this.src = src; try { return super.hurt(type, amount, src); } finally { this.src = null; } }
   protected actuallyHurt(type: string, amount: number, src?: HurtSource | null) {
     // Witch.getDamageAfterMagicAbsorb: nothing from her own potions, and magic does only 15 % of its harm

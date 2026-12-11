@@ -25,9 +25,9 @@ export class ArmorStand extends Mob {
   /** ArmorStand.updateInvisibilityStatus: a stand is as invisible as its data says, whatever potions it gets */
   get invisible(): boolean { return !!this.data.invisible; }
   // ArmorStand.getDefaultDimensions: half the size when small, none at all for a marker
-  get width(): number { return this.marker ? 0 : this.small ? this.def.babyWidth : this.def.width; }
-  get height(): number { return this.marker ? 0 : this.small ? this.def.babyHeight : this.def.height; }
-  get eyeHeight(): number { return this.marker ? 0 : this.small ? this.def.babyEye : this.def.eye; }
+  get width(): number { return (this.marker ? 0 : this.small ? this.def.babyWidth : this.def.width) * this.scale; }
+  get height(): number { return (this.marker ? 0 : this.small ? this.def.babyHeight : this.def.height) * this.scale; }
+  get eyeHeight(): number { return (this.marker ? 0 : this.small ? this.def.babyEye : this.def.eye) * this.scale; }
   /** ArmorStand.isPickable: not a marker */
   pickable(): boolean { return !this.marker; }
   /** ArmorStand.hasPhysics: a marker or a stand without gravity stays where it is */
@@ -186,7 +186,7 @@ export class ArmorStand extends Mob {
 
 export function armorStand(): MobDef {
   return {
-    type: 'armor_stand', width: 0.5, height: 1.975, eye: 1.7775, babyWidth: 0.25, babyHeight: 0.9875, babyEye: 0.9875, maxHealth: 20, speed: 0, stepHeight: 0,
+    type: 'armor_stand', speedApart: true, width: 0.5, height: 1.975, eye: 1.7775, babyWidth: 0.25, babyHeight: 0.9875, babyEye: 0.9875, maxHealth: 20, speed: 0, stepHeight: 0,
     // (ArmorStandRenderer: no shadow; MISC: it counts for no spawning cap, and it falls without hurt)
     shadow: 0, category: 'misc', fallImmune: true, food: '', quiet: true, fixedAge: true, humanoid: true,
     create: (w, d) => new ArmorStand(w, d),

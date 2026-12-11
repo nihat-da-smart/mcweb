@@ -85,11 +85,11 @@ export class SulfurCube extends Slime {
   canExplode(): boolean { return !!this.archetype?.explosion && this.alive && !this.primed; }
 
   // ---------------- size, health, sounds
-  get width(): number { return 0.49 * this.size; }
-  get height(): number { return 0.49 * this.size; }
-  get eyeHeight(): number { return 0.175 * this.size; }
+  get width(): number { return (0.49 * this.size) * this.scale; }
+  get height(): number { return (0.49 * this.size) * this.scale; }
+  get eyeHeight(): number { return (0.175 * this.size) * this.scale; }
   /** SulfurCube.setCubeMobHealth */
-  get maxHealth(): number { return 4 * this.size; }
+  get kindHealth(): number { return 4 * this.size; }
   /** SulfurCube.setSize: the smallest size is a young one */
   setSize(size: number, heal: boolean) { super.setSize(size, heal); if (heal && this.size === 1 && !this.baby) this.age = -24000; }
   /** SulfurCube.ageBoundaryReached: grown up, it is full size */

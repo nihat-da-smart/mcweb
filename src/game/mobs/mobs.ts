@@ -1,5 +1,6 @@
 // All mobs of the world: ticking, spawning at chunk generation (NaturalSpawner.spawnMobsForChunkGeneration), the player's
 // attacks and interactions, saving. Mobs in chunks that are not loaded stay in the list and simply wait.
+import { exactBases } from '../attributes';
 import { mobUuidIfAny, tagsOf } from '../cmd/ents';
 import { ArmorStand } from './armorstand';
 import { Trading } from '../trading';
@@ -430,6 +431,8 @@ export class Mobs {
     // the entity type tags of every kind (can_breathe_under_water, undead, ...)
     const etags: Record<string, string[]> = g.survival.gameData.entityTags ?? {};
     for (const def of Object.values(this.defs)) { def.tags = new Set(); for (const t in etags) if (etags[t].includes(def.type)) def.tags.add(t); }
+    // (the base values as the game has them: a float's value as a double, 0.23000000417232513 for the 0.23F of a zombie)
+    for (const def of Object.values(this.defs)) exactBases(def);
   }
   /** data components that loot tables test (variant, wool colour) */
   componentsOf(m: Mob): Record<string, string> {
@@ -1195,7 +1198,7 @@ export class Mobs {
     pl.x = p.x; pl.y = p.y; pl.z = p.z; pl.eyeY = p.y + p.eyeHeight; pl.yaw = p.yaw; pl.pitch = p.pitch; pl.alive = !sv.dead; pl.creative = sv.invulnerable; pl.spectator = sv.spectator; pl.adventure = sv.mode === 'adventure'; pl.sprinting = p.sprinting; pl.passenger = !!p.vehicle;
     pl.lastHurtBy = sv.lastHurtBy && (sv.lastHurtBy as Mob).alive ? (sv.lastHurtBy as Mob) : null; pl.lastHurtByStamp = sv.lastHurtByStamp;
     pl.lastHurt = sv.lastHurtMob && (sv.lastHurtMob as Mob).alive ? (sv.lastHurtMob as Mob) : null; pl.lastHurtStamp = sv.lastHurtMobStamp;
-    pl.held = sv.inv.held?.id ?? null; pl.offhand = sv.inv.items[40]?.id ?? null; pl.head = sv.inv.items[39]?.id ?? null; for (let i = 0; i < 4; i++) pl.armor[i] = sv.inv.items[36 + i]?.id ?? null; pl.motion[0] = p.x - p.ox; pl.motion[1] = p.y - p.oy; pl.motion[2] = p.z - p.oz; pl.sneaking = p.crouching; pl.height = p.height; pl.moveX = p.xxa; pl.moveZ = p.zza; pl.jumping = !!p.keys?.jump; pl.vehicle = p.vehicle; pl.sleeping = g.sleep.sleeping; pl.sleepTimer = g.sleep.counter; pl.flying = p.flying; pl.inWater = p.inWater;
+    pl.held = sv.inv.held?.id ?? null; pl.offhand = sv.inv.items[40]?.id ?? null; pl.head = sv.inv.items[39]?.id ?? null; for (let i = 0; i < 4; i++) pl.armor[i] = sv.inv.items[36 + i]?.id ?? null; pl.motion[0] = p.x - p.ox; pl.motion[1] = p.y - p.oy; pl.motion[2] = p.z - p.oz; pl.sneaking = p.crouching; pl.height = p.height; pl.width = p.width; pl.moveX = p.xxa; pl.moveZ = p.zza; pl.jumping = !!p.keys?.jump; pl.vehicle = p.vehicle; pl.sleeping = g.sleep.sleeping; pl.sleepTimer = g.sleep.counter; pl.flying = p.flying; pl.inWater = p.inWater;
     // (a sleeping player's box is 0.2 by 0.2: LivingEntity.SLEEPING_DIMENSIONS, so a cat can lie on the bed with it)
     this.shoulderTick();
     if (!frozen) this.playerCramming();

@@ -670,7 +670,7 @@ const ALWAYS_HURTS = new Set(['fireworks', 'explosion', 'player_explosion', 'bad
 
 export function enderDragon(): MobDef {
   return {
-    type: 'ender_dragon', width: 16, height: 8, eye: 6.8, babyWidth: 16, babyHeight: 8, babyEye: 6.8, maxHealth: 200, speed: 0, monster: true, xp: 0, fireImmune: true, fallImmune: true,
+    type: 'ender_dragon', speedApart: true, width: 16, height: 8, eye: 6.8, babyWidth: 16, babyHeight: 8, babyEye: 6.8, maxHealth: 200, speed: 0, monster: true, xp: 0, fireImmune: true, fallImmune: true,
     soundVolume: 5, shadow: 0.5, food: '', ageable: false, noDrown: true, knockbackResistance: 0, create: (w, d) => new EnderDragon(w, d),
     sounds: { ambient: 'entity.ender_dragon.ambient', hurt: 'entity.ender_dragon.hurt', death: 'entity.generic.death', step: '' },
     spawnRule: () => false, goals: () => {},

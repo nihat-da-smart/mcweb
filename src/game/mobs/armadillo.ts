@@ -36,9 +36,9 @@ export class Armadillo extends BrainMob {
   hidingInShell(): boolean { const s = this.state, t = this.inStateTicks; return s === 'rolling' ? t > 5 : s === 'scared' ? true : s === 'unrolling' ? t < 26 : false; }
   private shouldSwitchToScared(): boolean { return this.state === 'rolling' && this.inStateTicks > DURATION.rolling; }
   // ---------------- dimensions (a baby is six tenths the size)
-  get width(): number { return this.baby ? Math.fround(0.7 * 0.6) : 0.7; }
-  get height(): number { return this.baby ? Math.fround(0.65 * 0.6) : 0.65; }
-  get eyeHeight(): number { return this.baby ? 0.21875 : 0.26; }
+  get width(): number { return (this.baby ? Math.fround(0.7 * 0.6) : 0.7) * this.scale; }
+  get height(): number { return (this.baby ? Math.fround(0.65 * 0.6) : 0.65) * this.scale; }
+  get eyeHeight(): number { return (this.baby ? 0.21875 : 0.26) * this.scale; }
   maxHeadYRot(): number { return this.scared ? 0 : 32; }
   /** Armadillo.canStayRolledUp */
   canStayRolledUp(): boolean { return !this.isPanicking() && !this.inWater && !this.inLava && !this.leash && !this.vehicle && !this.isVehicle; }

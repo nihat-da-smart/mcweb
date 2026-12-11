@@ -380,6 +380,8 @@ export class MobRenderer {
     if (manPose === 'crouching' && !gui) P.translate(0, -0.125 * 0.9375, 0);
     // EndermanRenderer.getRenderOffset: a screaming enderman trembles
     if (m.def.type === 'enderman' && (m as any).creepy) P.translate(gauss() * 0.02, 0, gauss() * 0.02);
+    // LivingEntityRenderer.submit: the scale attribute, before the turns (LivingEntity.getScale)
+    { const sc = m.scale; if (sc !== 1) P.scale(sc, sc, sc); }
     // LivingEntityRenderer.setupRotations: a mob frozen through shakes, and so does a zombie turning into something else and
     // a skeleton turning into a stray (and a cold strider: StriderRenderer.isShaking)
     let br = gui ? gui.bodyRot : bodyRot; if (m.data.convert !== undefined || m.data.cure !== undefined || m.data.cold || m.data.freezeConvert !== undefined || m.ticksFrozen >= 140) br += Math.cos(Math.floor(m.tickCount + partial) * 3.25) * Math.PI * 0.4;

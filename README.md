@@ -97,7 +97,7 @@ Commands work in worlds with "Allow Commands" (on by default for creative worlds
 `/effect`, `/enchant`, `/xp`, `/tp`, `/kill`, `/summon`, `/setblock`, `/fill`, `/gamerule`, `/spawnpoint`,
 `/setworldspawn`, `/recipe`, `/advancement`, `/locate structure`, `/scoreboard`, `/trigger`, `/execute`, `/tellraw`,
 `/title`, `/tag`, `/team`, `/teammsg` (`/tm`), `/ride`, `/rotate`, `/damage`, `/random`, `/playsound`, `/stopsound`,
-`/particle`, `/swing`, `/version`, `/kick`, `/data`, `/clone`, `/fillbiome`, `/item`, `/loot`, `/place` (`feature`, `template`, `structure`, `jigsaw`), `/worldborder`, `/bossbar`, `/tick`, `/stopwatch`, `/debug` (`start`, `stop`), `/jfr`, `/publish`, `/fetchprofile`, `/seed`, `/say`, `/me`, `/msg` (`/tell`, `/w`), `/list` and `/help`; without
+`/particle`, `/swing`, `/version`, `/kick`, `/data`, `/clone`, `/fillbiome`, `/item`, `/loot`, `/place` (`feature`, `template`, `structure`, `jigsaw`), `/worldborder`, `/bossbar`, `/tick`, `/spreadplayers`, `/attribute`, `/stopwatch`, `/debug` (`start`, `stop`), `/jfr`, `/publish`, `/fetchprofile`, `/seed`, `/say`, `/me`, `/msg` (`/tell`, `/w`), `/list` and `/help`; without
 cheats the ones anyone may use.
 They run as the game runs them, from its own command tree: every command, `/execute` stage and redirect parsed the way
 Brigadier parses it, with the game's errors (the message, then the place in the command marked in red), the result each
@@ -817,6 +817,14 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   gives the times the last hundred ticks took. `/debug start` and `stop` time the ticks, `/stopwatch` keeps real time with
   the world (standing still while it is closed). With no flight recorder and no network, `/jfr`, `/publish` and
   `/fetchprofile name` and `id` fail as they would on a server without them
+- attributes (`/attribute`, and the `attributes` of a mob's data): every attribute of the game with the base values its
+  kinds have (read from your own game files by the setup), the bases the game sets for a mob itself (a slime's by its
+  size, a horse's at random, a tame wolf's), and bases and modifiers of your own on the player or any mob. Scale grows or
+  shrinks the box, eyes, model, shadow and camera distance (the player's as well); gravity, jump strength, step height,
+  speed, max health, armour, attack damage, reach, mining speed, safe fall distance and the rest take effect as they do
+  in the game
+- `/spreadplayers`: spreads entities (or teams of them) at random within a square on safe ground, keeping them apart,
+  under a height as well if given; far places are looked at without loading the world there first
 - mannequins (`/summon mannequin`): a figure with a player's body in the first default skin (or a skin texture its
   profile names), standing, crouching, swimming, gliding or sleeping as its data says, with the layers of its skin it
   shows, the hand it favours, what it wears and holds, and a label under its name ("NPC", one of its own, or none). It

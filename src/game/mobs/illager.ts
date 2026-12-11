@@ -438,7 +438,7 @@ export class Ravager extends Raider {
   /** the MOVEMENT_SPEED base value, lerped towards 0.35 with a target (0 while it cannot move) */
   private speedBase = 0.3;
   constructor(w: MobWorld, def: MobDef) { super(w, def); this.malusOverride.set(PT.LEAVES, 0); }
-  get baseSpeed(): number { return this.speedBase; }
+  get kindSpeed(): number { return this.speedBase; }
   canBeLeader(): boolean { return false; }
   celebrateSound() { return 'entity.ravager.celebrate'; }
   /** Ravager.isImmobile: not while it strikes, is stunned or roars */

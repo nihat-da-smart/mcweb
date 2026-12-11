@@ -4,11 +4,11 @@
 // a chest, a horse and a donkey have a mule. Zombie horses come out at night with a zombie on them who charges with an
 // iron spear, burn in the sun unless they wear armour, eat red mushrooms and can be tamed; skeleton horses come with
 // lightning as a trap that turns into four skeleton horsemen when a player comes near.
+import { kindBase } from '../attributes';
 import { Mob, MobDef, MobWorld, HurtSource, Target, type PlayerRef } from './entity';
 import { RangedAttackGoal } from './witch';
 import type { ItemStack } from '../items';
 import { sinT, cosT } from '../../gen/num';
-import { attributeValue } from '../../shared/itemdata';
 import { Goal, MOVE, FloatGoal, PanicGoal, BreedGoal, TemptGoal, FollowParentGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, HurtByTargetGoal, NearestMobTargetGoal, defaultRandomPos } from './goals';
 import { triangle } from '../combat';
 
@@ -63,9 +63,12 @@ export class Horse extends Mob {
   /** getControllingPassenger: a saddled horse goes where the player on it steers */
   get controlled(): boolean { return this.ridden && this.saddled; }
   /** the attributes randomizeAttributes gave it */
-  get maxHealth(): number { return this.data.hp ?? 15; }
-  get baseSpeed(): number { return this.data.speed ?? this.def.speed; }
-  get jumpStrength(): number { return this.data.jump ?? (this.chested ? 0.5 : 0.7); }
+  // (without randomizeAttributes, a horse summoned with data has its kind's: 53 health, a jump of 0.7)
+  get kindHealth(): number { return this.data.hp ?? kindBase(this.def.type, 'max_health') ?? 15; }
+  get kindSpeed(): number { return this.data.speed ?? this.def.speed; }
+  get kindJump(): number { return this.data.jump ?? kindBase(this.def.type, 'jump_strength') ?? (this.chested ? 0.5 : 0.7); }
+  get jumpStrength(): number { return this.attr('jump_strength', this.kindJump); }
+  attrBase(id: string): number | undefined { return id === 'jump_strength' && this.ownBase(id) === undefined ? this.kindJump : super.attrBase(id); }
   /** isImmobile: busy grazing or rearing */
   immobile(): boolean { return this.eating || (!this.llama && this.standing); }
   /** the sounds of a foal (Horse) */
@@ -91,8 +94,8 @@ export class Horse extends Mob {
   /** Mob.burnUndead with the body slot (ZombieHorse.sunProtectionSlot): horse armour keeps the sun off (it does not wear) */
   protected sunShield(_wear: number): boolean { return !!this.equip[1]; }
   // ---------------- armour
-  protected armorPoints(): number { const a = this.equip[1]; return a ? attributeValue(0, this.world.itemData.modifiers(a.id, 'armor', 'body')) : 0; }
-  protected armorToughness(): number { const a = this.equip[1]; return a ? attributeValue(0, this.world.itemData.modifiers(a.id, 'armor_toughness', 'body')) : 0; }
+  protected armorPoints(): number { const a = this.equip[1]; return this.attr('armor', this.kindArmor, a ? this.world.itemData.modifiers(a.id, 'armor', 'body') : []); }
+  protected armorToughness(): number { const a = this.equip[1]; return this.attr('armor_toughness', 0, a ? this.world.itemData.modifiers(a.id, 'armor_toughness', 'body') : []); }
   // ---------------- rearing, grazing, the mouth and the tail
   standIfPossible() { if (!this.rears) return; this.data.eating = false; this.data.standing = true; this.standCounter = 20; }
   clearStanding() { this.data.standing = false; this.standCounter = 0; }
@@ -431,9 +434,11 @@ function offspring(child: Mob, a: number, b: number, min: number, max: number): 
   return v > max ? max - (v - max) : v < min ? min + (min - v) : v;
 }
 function inherit(child: Mob, a: Horse, b: Horse) {
-  child.data.hp = offspring(child, a.maxHealth, b.maxHealth, 15, 30); child.health = child.data.hp;
-  child.data.jump = offspring(child, a.jumpStrength, b.jumpStrength, f(0.4), 1);
-  child.data.speed = offspring(child, a.baseSpeed, b.baseSpeed, f(0.1125), f(0.3375));
+  // (AbstractHorse.setOffspringAttribute: from the parents' base values)
+  const base = (h: Horse, id: string, kind: number) => h.attrBase(id) ?? kind;
+  child.data.hp = offspring(child, base(a, 'max_health', a.kindHealth), base(b, 'max_health', b.kindHealth), 15, 30); child.health = child.data.hp;
+  child.data.jump = offspring(child, base(a, 'jump_strength', a.kindJump), base(b, 'jump_strength', b.kindJump), f(0.4), 1);
+  child.data.speed = offspring(child, base(a, 'movement_speed', a.kindSpeed), base(b, 'movement_speed', b.kindSpeed), f(0.1125), f(0.3375));
 }
 export function equines(): Record<string, MobDef> {
   const base = (type: string, h: number, eye: number, seat: number, babyScale: number, speed: number): MobDef => ({
@@ -464,7 +469,7 @@ export function equines(): Record<string, MobDef> {
   });
   /** ZombieHorse and SkeletonHorse: no breeding nor growing up; one burns in the sun, the other walks under water (getWaterSlowDown) */
   const zombieHorse: MobDef = {
-    ...base('zombie_horse', 1.6, 1.52, 1.31875, 0.7, 0.2), maxHealth: 25, category: 'monster', sunSensitive: true, sunSlot: 'body', chargeSpeed: 1.4, food: 'zombie_horse_food',
+    ...base('zombie_horse', 1.6, 1.52, 1.31875, 0.7, f(0.225)), maxHealth: 25, category: 'monster', sunSensitive: true, sunSlot: 'body', chargeSpeed: 1.4, food: 'zombie_horse_food',
     babyChance: 0, maxCluster: 4, canMate: () => false,
     // Monster.checkMonsterSpawnRules: in the dark
     spawnRule: (c) => c.monster(),

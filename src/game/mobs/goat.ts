@@ -50,9 +50,9 @@ export class Goat extends BrainMob {
   get hasLeftHorn(): boolean { return this.data.leftHorn !== false; }
   get hasRightHorn(): boolean { return this.data.rightHorn !== false; }
   // ---------------- dimensions (Goat.getDefaultDimensions: smaller while it leaps)
-  get width(): number { return (this.baby ? 0.45 : 0.9) * (this.longJumping ? f(0.7) : 1); }
-  get height(): number { return (this.baby ? 0.65 : 1.3) * (this.longJumping ? f(0.7) : 1); }
-  get eyeHeight(): number { return (this.baby ? 0.59375 : 1.105) * (this.longJumping ? f(0.7) : 1); }
+  get width(): number { return ((this.baby ? 0.45 : 0.9) * (this.longJumping ? f(0.7) : 1)) * this.scale; }
+  get height(): number { return ((this.baby ? 0.65 : 1.3) * (this.longJumping ? f(0.7) : 1)) * this.scale; }
+  get eyeHeight(): number { return ((this.baby ? 0.59375 : 1.105) * (this.longJumping ? f(0.7) : 1)) * this.scale; }
   maxHeadYRot(): number { return 15; }
   /** Goat.calculateFallDamage: ten points less than anything else */
   protected fallDamage(dist: number, mult = 1): number { return super.fallDamage(dist, mult) - 10; }

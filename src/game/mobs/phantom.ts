@@ -14,10 +14,11 @@ export class Phantom extends Mob {
     this.data.size ??= 0;
   }
   get size(): number { return this.data.size ?? 0; }
-  get width(): number { return 0.9 * (1 + 0.15 * this.size); }
-  get height(): number { return 0.5 * (1 + 0.15 * this.size); }
-  get eyeHeight(): number { return 0.175 * (1 + 0.15 * this.size); }
-  attackDamage(): number { return 6 + this.size; }
+  get width(): number { return (0.9 * (1 + 0.15 * this.size)) * this.scale; }
+  get height(): number { return (0.5 * (1 + 0.15 * this.size)) * this.scale; }
+  get eyeHeight(): number { return (0.175 * (1 + 0.15 * this.size)) * this.scale; }
+  /** Phantom.updatePhantomSizeInfo: six and its size */
+  get kindDamage(): number { return 6 + this.size; }
   get shadowRadius(): number { return 0.75; }
   flapOffset(): number { return this.id * 3; }
   /** Mob.travelFlying(input, 0.2): no gravity, slowed by the air */
@@ -143,7 +144,7 @@ class CircleAroundAnchor extends Goal {
 }
 export function phantom(): MobDef {
   return {
-    type: 'phantom', width: 0.9, height: 0.5, eye: 0.175, babyWidth: 0.9, babyHeight: 0.5, babyEye: 0.175, maxHealth: 20, speed: 0.1, monster: true, attackDamage: 6, xp: 5, fallImmune: true,
+    type: 'phantom', speedApart: true, width: 0.9, height: 0.5, eye: 0.175, babyWidth: 0.9, babyHeight: 0.5, babyEye: 0.175, maxHealth: 20, speed: 0.1, monster: true, attackDamage: 6, xp: 5, fallImmune: true,
     sunSensitive: true, shadow: 0.75, food: '', create: (w, d) => new Phantom(w, d),
     // (Phantom.isFlapping: every 25 ticks, at its own offset)
     flaps: (m) => ((m as Phantom).flapOffset() + m.tickCount) % 25 === 0,

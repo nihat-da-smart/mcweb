@@ -215,6 +215,14 @@ self.onmessage = async (e: MessageEvent) => {
       for (let n = 16; !empty(ox, oz) && n-- > 0; ) { ox -= dx * 16; oz -= dz * 16; }
       for (let n = 16; empty(ox, oz) && n-- > 0; ) { ox += dx * 16; oz += dz * 16; }
       (self as any).postMessage({ type: 'gatewayExit', id: m.id, x: ox, z: oz });
+    } else if (m.type === 'surface') {
+      // a chunk that is not loaded, for a look at its ground (World.peekChunk): the terrain of it and of those around it, then
+      // its own features
+      const chunks: Uint16Array[] = [], biomes: any[] = [], ws: any[] = [], of: any[] = [];
+      for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) { const r = gen.generate(m.cx + dx, m.cz + dz); chunks.push(r.blocks); biomes.push(r.biomes); ws.push(r.wsWG); of.push(r.ofWG); }
+      if (deco) deco.decorate(m.cx, m.cz, chunks, biomes, ws, of);
+      const b = chunks[4];
+      (self as any).postMessage({ type: 'surface', id: m.id, blocks: b }, transferable([b.buffer]));
     } else if (m.type === 'mapBiomes') {
       // MapItem.renderBiomePreviewMap: the biome at sea level under each pixel of a map
       const out: number[] = new Array(16384);

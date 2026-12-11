@@ -175,6 +175,17 @@ export class World {
     const c = this.at(x, z);
     return c && c.blocks ? c.blocks[((y - MIN_Y) * 16 + (z & 15)) * 16 + (x & 15)] : 0;
   }
+  /**
+   * The blocks of a chunk as they are or will be, for a look that cannot wait for it to load (SpreadPlayersCommand looking
+   * for ground): a loaded chunk's own, else what was saved of it, else its terrain made now with its own features
+   */
+  async peekChunk(cx: number, cz: number): Promise<Uint16Array | null> {
+    const c = this.get(cx, cz); if (c && c.blocks && (c.live || c.stage === 2)) return c.blocks;
+    if (this.store.has(cx, cz)) { const s = await this.store.loadChunk(cx, cz); if (s && (s.live || s.stage === 2)) return rleDecode(s.rle, VOL); }
+    if (this.disposed) return null;
+    const r = await this.ask({ type: 'surface', cx, cz });
+    return (r?.blocks as Uint16Array | undefined) ?? null;
+  }
   isLoaded(x: number, z: number): boolean { const c = this.at(x, z); return !!c && !!c.blocks && c.decoN === 9; }
   /** packed light (sky << 4 | block) from the last mesh pass, or -1 */
   getLight(x: number, y: number, z: number): number {
@@ -356,7 +367,7 @@ export class World {
     if (this.disposed) return;
     this.touch();
     if (m.type === 'ready') { this.ready++; this.jobs[wi] = 0; this.biomeNames = m.biomeNames; this.wasm = !!m.wasm; this.stats.initMs = Math.max(this.stats.initMs, m.ms ?? 0); if (m.structInfo) this.structInfo = m.structInfo; return; }
-    if (m.type === 'biome' || m.type === 'spawn' || m.type === 'feature' || m.type === 'structs' || m.type === 'locate' || m.type === 'locateStructure' || m.type === 'gatewayExit' || m.type === 'mapBiomes' || m.type === 'placeInfo' || m.type === 'place') { const f = this.pendingAsk.get(m.id); this.pendingAsk.delete(m.id); f?.(m); return; }
+    if (m.type === 'biome' || m.type === 'spawn' || m.type === 'feature' || m.type === 'structs' || m.type === 'locate' || m.type === 'locateStructure' || m.type === 'gatewayExit' || m.type === 'mapBiomes' || m.type === 'placeInfo' || m.type === 'place' || m.type === 'surface') { const f = this.pendingAsk.get(m.id); this.pendingAsk.delete(m.id); f?.(m); return; }
     this.jobs[wi]--;
     if (m.type === 'error') {
       this.stats.errors++; this.onError(`${m.job} ${m.cx},${m.cz}: ${m.message}`);

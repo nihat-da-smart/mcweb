@@ -32,7 +32,8 @@ export class Wolf extends Mob {
   get sittingPose(): boolean { return !!this.data.pose; }
   /** NeutralMob.isAngry: the anger timer has not run out */
   get angry(): boolean { return (this.data.angerEnd ?? -1) > this.world.gameTime(); }
-  get maxHealth(): number { return this.tame ? 40 : 8; }
+  /** Wolf.applyTamingSideEffects: a tame wolf has forty health */
+  get kindHealth(): number { return this.tame ? 40 : 8; }
   maxHeadXRot(): number { return this.sittingPose ? 20 : super.maxHeadXRot(); }
   private sounds(): string { return this.baby ? 'baby_wolf' : WOLF_SOUNDS[this.data.sound ?? 0] ?? 'wolf'; }
   soundOf(kind: 'ambient' | 'hurt' | 'death'): string | undefined {

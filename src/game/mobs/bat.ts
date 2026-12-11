@@ -47,7 +47,7 @@ export class Bat extends Mob {
 
 export function bat(): MobDef {
   return {
-    type: 'bat', width: 0.5, height: 0.9, eye: 0.45, babyWidth: 0.5, babyHeight: 0.9, babyEye: 0.45, maxHealth: 6, speed: 0.1, category: 'ambient', fallImmune: true, soundVolume: 0.1,
+    type: 'bat', speedApart: true, width: 0.5, height: 0.9, eye: 0.45, babyWidth: 0.5, babyHeight: 0.9, babyEye: 0.45, maxHealth: 6, speed: 0.1, category: 'ambient', fallImmune: true, soundVolume: 0.1,
     shadow: 0.25, food: '', xp: 0, create: (w, d) => new Bat(w, d), quiet: true,
     // (Bat.isFlapping: not hanging, every tenth tick)
     flaps: (m) => !(m as Bat).resting && m.tickCount % 10 === 0,

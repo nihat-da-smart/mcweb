@@ -16,12 +16,12 @@ export class Slime extends Mob {
   setSize(size: number, heal: boolean) { this.data.size = Math.min(Math.max(size, 1), 127); if (heal) this.health = this.maxHealth; }
   /** Slime.readAdditionalSaveData: the size is kept one less than it is */
   readNbt(nbt: any) { if (typeof nbt.Size === 'number') this.setSize(nbt.Size + 1, true); }
-  get maxHealth(): number { return this.size * this.size; }
-  get width(): number { return 0.52 * this.size; }
-  get height(): number { return 0.52 * this.size; }
-  get eyeHeight(): number { return 0.325 * this.size; }
-  get baseSpeed(): number { return 0.2 + 0.1 * this.size; }
-  attackDamage(): number { return this.size; }
+  get kindHealth(): number { return this.size * this.size; }
+  get width(): number { return (0.52 * this.size) * this.scale; }
+  get height(): number { return (0.52 * this.size) * this.scale; }
+  get eyeHeight(): number { return (0.325 * this.size) * this.scale; }
+  get kindSpeed(): number { return f(f(0.2) + f(f(0.1) * this.size)); }
+  get kindDamage(): number { return this.size; }
   get tiny(): boolean { return this.size <= 1; }
   get shadowRadius(): number { return 0.25 * this.size; }
   maxHeadXRot(): number { return 0; }

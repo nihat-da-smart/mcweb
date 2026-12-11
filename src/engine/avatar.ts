@@ -83,9 +83,11 @@ export class Avatar {
     const x = p.ox + (p.x - p.ox) * partial, y = p.oy + (p.y - p.oy) * partial, z = p.oz + (p.z - p.oz) * partial;
     const bodyRot = gui ? gui.bodyRot : lerp(partial, this.bodyRotO, this.bodyRot), headYaw = gui ? gui.headYaw : wrap(p.yaw - bodyRot), xRot = gui ? gui.xRot : p.pitch, swim = lerp(partial, this.swimO, this.swim);
     P.reset(); if (gui) P.m = gui.m.slice(); else P.translate(x - cx, y - cy, z - cz);
-    // AvatarRenderer.getRenderOffset, then LivingEntityRenderer.submit
-    if (crouch) P.translate(0, -2 / 16, 0);
+    // AvatarRenderer.getRenderOffset, then LivingEntityRenderer.submit (all of it the player's scale: getScale)
+    const sc = p.scale;
+    if (crouch) P.translate(0, (sc * -2) / 16, 0);
     if (asleep) { const st = STEP[g.sleep.facing] ?? [0, 0]; P.translate(-st[0] * 0.1, 0, -st[1] * 0.1); }
+    if (sc !== 1 && !gui) P.scale(sc, sc, sc);
     if (!asleep) P.rotate(1, 180 - bodyRot);
     // (LivingEntityRenderer.setupRotations: a riptide spin turns the body to lie along the look and whirls it about that line)
     const spin = p.spinTicks > 0 && !gui;
