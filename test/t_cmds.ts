@@ -13,6 +13,7 @@ import { ItemData } from '../src/shared/itemdata';
 import { Items } from '../src/game/items';
 import { BlockEntities } from '../src/game/blockentity';
 import { Transfer } from '../src/game/transfer';
+import { WorldBorder } from '../src/game/worldborder';
 import { scenes as allScenes } from './scenes';
 
 // SCENES=piston_,wire_ keeps the scenes whose names start with one of the prefixes (the same value for gen and check)
@@ -61,6 +62,8 @@ if (mode === 'gen') {
     blocks, info, sim, worldgen: data, itemData, mode: 'none', world: { getState: (x: number, y: number, z: number) => store.get(x, y, z), markUnsaved() {} },
     sounds: { play() {} }, recordEvent() {}, effects: { spawn() {} }, vibes: { atBlock() {}, post() {} }, projectiles: { prime: () => true, dispenseArrow() {} }, mobs: { list: [], catSittingOn: () => false, gameEvent() {} }, itemUse: { pourAt: () => false, scoopAt: () => null, growAt: () => false, eggType: () => null },
     survival: { items: new Items(itemData, gameData.itemTags), entities: { items: [], spawn() {} }, gameData, giveXp() {} },
+    // (the world border of a new world: everything ticks inside it)
+    border: new WorldBorder(),
   };
   bes = game.survival.blockEntities = new BlockEntities(game); const transfer: Transfer = (game.survival.transfer = new Transfer(game));
   sim.containerSignal = (s, x, y, z) => transfer.signal(s, x, y, z);
@@ -112,6 +115,7 @@ if (mode === 'gen') {
     return c ? c[((y + 64) * 16 + (z & 15)) * 16 + (x & 15)] : -1;
   };
   let bad = 0, n = 0, missing = 0, badCells = 0; const only = process.argv[5], show = +(process.argv[6] ?? 6);
+  const RANDOM_AGE = new Set(['weeping_vines', 'twisting_vines', 'kelp', 'cave_vines']);
   const describe = (s: number) => { const p = blocks.propsOf(s), k = Object.keys(p); return blocks.name(s) + (k.length ? '[' + k.map((q) => q + '=' + p[q]).join(',') + ']' : ''); };
   for (const { sc, d, ox, oz } of cells) {
     if (only && sc.name !== only) continue;
@@ -119,7 +123,8 @@ if (mode === 'gen') {
     for (let y = -2; y < 20; y++) for (let z = -2; z < CELL - 2; z++) for (let x = -2; x < CELL - 2; x++) {
       const t = truth(ox + x, Y0 + y, oz + z), m = sim.get(ox + x, Y0 + y, oz + z);
       if (t < 0) { missing++; continue; }
-      if (t !== m) { diff++; if (lines.length < show) lines.push(`    (${x},${y},${z}) game ${describe(t)}  ours ${describe(m)}`); }
+      // (a vine head made from a body takes a random age from the level's random, which the server's run cannot share)
+      if (t !== m && !(blocks.name(t) === blocks.name(m) && RANDOM_AGE.has(blocks.name(t)) && blocks.with(t, 'age', '0') === blocks.with(m, 'age', '0'))) { diff++; if (lines.length < show) lines.push(`    (${x},${y},${z}) game ${describe(t)}  ours ${describe(m)}`); }
     }
     if (diff) { bad += diff; badCells++; console.log(`FAIL ${sc.name} after ${d} ticks: ${diff} blocks differ`); for (const l of lines) console.log(l); }
   }

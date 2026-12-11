@@ -4,7 +4,7 @@ import { withHover } from '../../../ui/hover';
 import { POI_TAGS } from '../engine';
 import { readCompound, compound } from '../tag';
 import { stackOf } from '../itemnbt';
-import { loadEntityData, loadMannequin } from '../entitydata';
+import { loadEntityData, loadMannequin, loadKind } from '../entitydata';
 import type { Mannequin } from '../../mobs/mannequin';
 import { command, type Cmd } from '../engine';
 import { blockPosOf, posOf, type Coords } from '../selector';
@@ -163,7 +163,8 @@ function summon(c: Cmd, pos: Vec3, nbt: Record<string, unknown> | null): number 
   // SummonCommand.createEntity: facing south unless the data turns it; finalizeSpawn (its gear, its kind) only without data
   const m = g.mobs.spawn(type, x, y, z, false, 0, undefined, 'command', nbt ?? undefined, !nbt);
   if (!m) throw c.fail('commands.summon.failed');
-  if (nbt) entityTags(m, nbt);
+  // (EntityType.loadEntityRecursive: the data of its kind as well, a villager's profession and type among them)
+  if (nbt) { entityTags(m, nbt); if (type !== 'mannequin' && type !== 'armor_stand') loadKind(m, readCompound(c.raw('nbt'), 0).tag); }
   // (a mannequin's own data: its profile, pose, layers, hand and label)
   if (nbt && type === 'mannequin') loadMannequin(g, g.cmdEntities.mob(m), m as unknown as Mannequin, readCompound(c.raw('nbt'), 0).tag);
   return done(c.g.cmdEntities.mob(m).display());

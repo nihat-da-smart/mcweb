@@ -8,11 +8,11 @@ export const RULE_CATEGORIES = ['chat', 'drops', 'misc', 'mobs', 'player', 'spaw
 export type RuleCategory = (typeof RULE_CATEGORIES)[number];
 export interface GameRuleDef {
   id: string; category: RuleCategory; def: RuleValue; min?: number; max?: number;
-  /** behind a feature flag the port never enables (max_minecart_speed needs the experimental minecart movement) */
-  experimental?: boolean;
+  /** the feature flag the rule needs (max_minecart_speed: the experimental minecart movement) */
+  feature?: string;
 }
 const B = (id: string, category: RuleCategory, def: boolean): GameRuleDef => ({ id, category, def });
-const I = (id: string, category: RuleCategory, def: number, min: number, max = 2147483647, experimental = false): GameRuleDef => ({ id, category, def, min, max, experimental });
+const I = (id: string, category: RuleCategory, def: number, min: number, max = 2147483647, feature?: string): GameRuleDef => ({ id, category, def, min, max, feature });
 
 /** BuiltInRegistries.GAME_RULE in registration order */
 export const GAME_RULES: GameRuleDef[] = [
@@ -25,7 +25,7 @@ export const GAME_RULES: GameRuleDef[] = [
   B('keep_inventory', 'player', false), B('lava_source_conversion', 'updates', false), B('limited_crafting', 'player', false),
   B('locator_bar', 'player', true), B('log_admin_commands', 'chat', true), I('max_block_modifications', 'misc', 32768, 1),
   I('max_command_forks', 'misc', 65536, 0), I('max_command_sequence_length', 'misc', 65536, 0), I('max_entity_cramming', 'mobs', 24, 0),
-  I('max_minecart_speed', 'misc', 8, 1, 1000, true), I('max_snow_accumulation_height', 'updates', 1, 0, 8), B('mob_drops', 'drops', true),
+  I('max_minecart_speed', 'misc', 8, 1, 1000, 'minecraft:minecart_improvements'), I('max_snow_accumulation_height', 'updates', 1, 0, 8), B('mob_drops', 'drops', true),
   B('mob_explosion_drop_decay', 'drops', true), B('mob_griefing', 'mobs', true), B('natural_health_regeneration', 'player', true),
   B('player_movement_check', 'player', true), I('players_nether_portal_creative_delay', 'player', 0, 0), I('players_nether_portal_default_delay', 'player', 80, 0),
   I('players_sleeping_percentage', 'player', 100, 0), B('projectiles_can_break_blocks', 'drops', true), B('pvp', 'player', true),
@@ -37,8 +37,10 @@ export const GAME_RULES: GameRuleDef[] = [
   B('spread_vines', 'updates', true), B('tnt_explodes', 'misc', true), B('tnt_explosion_drop_decay', 'drops', false),
   B('universal_anger', 'mobs', false), B('water_source_conversion', 'updates', true),
 ];
-/** the rules a world has (GameRules(enabledFeatures): none behind a feature flag) */
-export const AVAILABLE_RULES = GAME_RULES.filter((r) => !r.experimental);
+/** the rules a world without experiments has (GameRules(enabledFeatures): none behind a feature flag) */
+export const AVAILABLE_RULES = GAME_RULES.filter((r) => !r.feature);
+/** GameRules(enabledFeatures): the rules of a world with these feature flags */
+export const rulesFor = (features: readonly string[]) => GAME_RULES.filter((r) => !r.feature || features.includes(r.feature));
 export const RULE_BY_ID = new Map(GAME_RULES.map((r) => [r.id, r]));
 
 /** the game rules as the world keeps them, under their old names (the numbers the port had before are fields of the game) */
@@ -85,7 +87,7 @@ export function savedRuleValues(saved: { rules?: Record<string, unknown>; tickSp
   return out;
 }
 /** the values of the rules a world has, by id */
-export function ruleValues(g: Game): Record<string, RuleValue> { const o: Record<string, RuleValue> = {}; for (const r of AVAILABLE_RULES) o[r.id] = getRule(g, r.id); return o; }
+export function ruleValues(g: Game): Record<string, RuleValue> { const o: Record<string, RuleValue> = {}; for (const r of rulesFor(g.datapacks.features)) o[r.id] = getRule(g, r.id); return o; }
 /** GameRule.serialize */
 export const serializeRule = (v: RuleValue) => String(v);
 /**

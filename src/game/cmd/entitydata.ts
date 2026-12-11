@@ -525,7 +525,8 @@ function loadEquipment(g: Game, m: Mob, eq: Compound | undefined) {
   const ok = (id: string) => !!g.assets.items?.[id];
   for (const slot of EQUIPMENT_SLOTS) mobEquipment(g, m, slot)?.set(stackOf(eq?.v.get(slot), ok));
 }
-function loadKind(m: Mob, tag: Compound) {
+/** the data of a mob's own kind (readAdditionalSaveData past Mob's): its variant, age, profession and the rest */
+export function loadKind(m: Mob, tag: Compound) {
   const d = m.data, t = m.def.type;
   if (isAgeable(t) && m.def.ageable !== false && !m.def.fixedAge) { m.age = getInt(tag, 'Age', 0); m.forcedAge = getInt(tag, 'ForcedAge', 0); setFlag(d, 'ageLocked', getBool(tag, 'AgeLocked', false)); }
   if (isAnimal(t)) m.inLove = getInt(tag, 'InLove', 0);

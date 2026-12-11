@@ -5,7 +5,7 @@ import { CmdError } from '../source';
 import { getPlayers, type Selector } from '../selector';
 import type { Ent } from '../ents';
 import { sample, RAIN_DELAY, RAIN_DURATION, THUNDER_DURATION } from '../../weather';
-import { AVAILABLE_RULES, getRule, setRule, serializeRule } from '../../gamerules';
+import { GAME_RULES, getRule, setRule, serializeRule } from '../../gamerules';
 import type { GameMode } from '../../survival';
 
 // ---------------- HelpCommand: the usage of every command, or of one
@@ -76,7 +76,8 @@ command('defaultgamemode gamemode', (c) => {
 
 // ---------------- GameRuleCommand: each rule by its id, with or without the namespace
 const ruleResult = (v: boolean | number) => (typeof v === 'boolean' ? (v ? 1 : 0) : v);
-for (const rule of AVAILABLE_RULES) for (const name of [rule.id, 'minecraft:' + rule.id]) {
+// (a rule behind a feature flag is in the command tree only for a world with the flag: CmdNode.feature)
+for (const rule of GAME_RULES) for (const name of [rule.id, 'minecraft:' + rule.id]) {
   command('gamerule ' + name, (c) => { const v = getRule(c.g, rule.id); c.ok('commands.gamerule.query', false, rule.id, serializeRule(v)); return ruleResult(v); });
   command('gamerule ' + name + ' value', (c) => {
     const v = c.get<boolean | number>('value'), s = serializeRule(v);

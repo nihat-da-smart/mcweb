@@ -7,7 +7,7 @@ import { UNKNOWN, ON_MAC, keyDisplay, keyName, mouseName, type KeyMapping } from
 import { SOUND_SOURCES } from '../engine/sound';
 import { NARRATOR_STATUS } from '../engine/narrator';
 import { chatHeight, chatWidth } from '../game/chat';
-import { AVAILABLE_RULES, RULE_CATEGORIES, parseRule, ruleValues, serializeRule, setRule, type GameRuleDef, type RuleValue } from '../game/gamerules';
+import { GAME_RULES, RULE_CATEGORIES, parseRule, ruleValues, serializeRule, setRule, type GameRuleDef, type RuleValue } from '../game/gamerules';
 import { YesNoScreen } from './screens';
 
 /**
@@ -519,7 +519,8 @@ export class AccessibilityOptionsScreen extends OptionsSubScreen {
     list.push(this.onOff('options.hideSplashTexts', () => o.hideSplashTexts, (v) => { o.hideSplashTexts = v; }, 'options.hideSplashTexts.tooltip'));
     list.push(this.onOff('options.accessibility.narrator_hotkey', () => o.narratorHotkey, (v) => { o.narratorHotkey = v; }, ON_MAC ? 'options.accessibility.narrator_hotkey.mac.tooltip' : 'options.accessibility.narrator_hotkey.tooltip'));
     // (only in worlds with the Minecart Improvements experiment)
-    const cart = this.onOff('options.rotateWithMinecart', () => o.rotateWithMinecart, (v) => { o.rotateWithMinecart = v; }, 'options.rotateWithMinecart.tooltip'); cart.active = false; list.push(cart);
+    // (isMinecartOptionEnabled: in a world with the minecart improvements)
+    const cart = this.onOff('options.rotateWithMinecart', () => o.rotateWithMinecart, (v) => { o.rotateWithMinecart = v; }, 'options.rotateWithMinecart.tooltip'); cart.active = this.game.mode === 'play' && this.game.datapacks.features.includes('minecraft:minecart_improvements'); list.push(cart);
     list.push(this.onOff('options.accessibility.high_contrast_block_outline', () => o.highContrastBlockOutline, (v) => { o.highContrastBlockOutline = v; }, 'options.accessibility.high_contrast_block_outline.tooltip'));
     for (let i = 0; i < list.length; i += 2) this.small(list[i], list[i + 1] ?? null);
   }
@@ -649,7 +650,8 @@ export class GameRulesScreen extends OptionsSubScreen {
     // RuleList.populateChildren: the rules that match the search (in their id, name, category or description), by category
     // and then by name
     const byCat = new Map<string, GameRuleDef[]>();
-    for (const r of AVAILABLE_RULES) {
+    // (the rules of the world: those its feature flags allow, as the values given hold them)
+    for (const r of GAME_RULES.filter((q) => q.id in this.values)) {
       const desc = lang['gamerule.minecraft.' + r.id + '.description'];
       const texts = [r.id, tr('gamerule.minecraft.' + r.id), tr('gamerule.category.minecraft.' + r.category)]; if (desc !== undefined) texts.push(desc);
       if (!texts.some((t) => t.toLowerCase().includes(f))) continue;

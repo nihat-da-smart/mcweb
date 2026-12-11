@@ -104,7 +104,7 @@ command('schedule clear function', (c) => {
 /** Pack.getChatLink: the pack's name and where it comes from in brackets, green when enabled, its title and description on hover */
 function chatLink(g: Game, id: string, enabled: boolean): string {
   const tr = (k: string, ...a: (string | number)[]) => g.uiAssets.tr(k, ...a), info = g.datapacks.info(id);
-  const name = tr('pack.nameAndSource', id, tr(id === 'vanilla' ? 'pack.source.builtin' : 'pack.source.world'));
+  const name = tr('pack.nameAndSource', id, tr('pack.source.' + g.datapacks.source(id)));
   const title = id === 'vanilla' ? tr('dataPack.vanilla.name') : info.title, desc = renderText(info.description, { source: null, tr });
   return withHover('pack:' + id, title + '\n' + desc, (enabled ? '§a' : '§c') + '[' + name + ']§r');
 }
@@ -122,6 +122,10 @@ function getPack(c: Cmd, name: string, enabling: boolean): string {
   const on = dp.enabled.includes(id);
   if (enabling && on) throw c.fail('commands.datapack.enable.failed', id);
   if (!enabling && !on) throw c.fail('commands.datapack.disable.failed', id);
+  // (a feature pack stays while its flag is on; a pack that asks for flags the world lacks cannot be turned on)
+  const requested = dp.requestedFeatures(id), missing = dp.missingFlags(id);
+  if (!enabling && requested.length && dp.source(id) === 'feature') throw c.fail('commands.datapack.disable.failed.feature', id);
+  if (missing.length) throw c.fail('commands.datapack.enable.failed.no_flags', id, missing.join(', '));
   return id;
 }
 const enable = (insert: (c: Cmd, l: string[], p: string) => void) => (c: Cmd) => {
@@ -150,7 +154,8 @@ function listEnabled(c: Cmd): number {
   return l.length;
 }
 function listAvailable(c: Cmd): number {
-  const dp = c.g.datapacks, l = dp.ids().filter((p) => !dp.enabled.includes(p));
+  // (those that ask for no flag the world lacks)
+  const dp = c.g.datapacks, l = dp.ids().filter((p) => !dp.enabled.includes(p) && !dp.missingFlags(p).length);
   if (!l.length) c.ok('commands.datapack.list.available.none', false);
   else c.src.sendSuccess(() => c.tr('commands.datapack.list.available.success', l.length, formatList(l.map((p) => chatLink(c.g, p, false)))), false);
   return l.length;

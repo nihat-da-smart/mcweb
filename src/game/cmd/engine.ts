@@ -136,7 +136,7 @@ export function parseSource(g: Game, perm: number): ParseSource {
   const sb = g.scoreboard;
   return {
     tr, playerName: g.playerName,
-    canUse: (c) => perm >= levelOf(c),
+    canUse: (c) => perm >= levelOf(c), features: g.datapacks.features,
     items, itemTags, blockNames, blockTags,
     blockProps: (id) => { const n = short(id); if (!id.startsWith('minecraft:') || !g.blocks.has(n)) return null; return g.blocks.props[g.blocks.block(n)]; },
     // (the registries the setup wrote and the port has no list of its own for come from the command data)
@@ -147,7 +147,7 @@ export function parseSource(g: Game, perm: number): ParseSource {
     timeMarkers: ['day', 'midnight', 'night', 'noon'].map(ns),
     storageIds: () => g.commandStorage.keys(),
     bossbarIds: () => g.customBars.ids(), stopwatchIds: () => [...g.stopwatches.map.keys()], postEffectIds: () => g.renderer?.post?.ids() ?? [], functionIds: () => [...(g.functionLib?.functions.keys() ?? [])], functionTags: () => [...(g.functionLib?.tags.keys() ?? [])],
-    scheduleIds: () => [...new Set(g.schedule.events.map((e) => e.name))], packsEnabled: () => g.datapacks.enabled, packsAvailable: () => g.datapacks.ids().filter((p) => !g.datapacks.enabled.includes(p)),
+    scheduleIds: () => [...new Set(g.schedule.events.map((e) => e.name))], packsEnabled: () => g.datapacks.enabled, packsAvailable: () => g.datapacks.ids().filter((p) => !g.datapacks.enabled.includes(p) && !g.datapacks.missingFlags(p).length),
     timelines: Object.keys(g.worldgen.timelines ?? { day: 1 }).map(ns),
     criteria: (id) => Object.keys(g.advancements.nodes.get(short(id))?.criteria ?? {}),
     entityTypeTags: Object.keys(g.survival.gameData.entityTags ?? {}).map(ns),

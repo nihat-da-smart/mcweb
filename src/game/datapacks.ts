@@ -143,11 +143,28 @@ function readPack(zip: Uint8Array): Pack {
   return { files, meta, icon: raw['pack.png'] ?? null };
 }
 
+/** the game's feature packs (ServerPacksSource: data/minecraft/datapacks/<id>, the experiments), by id, read with the game */
+export const featurePacks = new Map<string, Uint8Array>();
+export async function loadFeaturePacks() {
+  try {
+    const names = await fetch('datapacks/index.json').then((r) => (r.ok ? r.json() : [])) as string[];
+    await Promise.all(names.map(async (n) => { const r = await fetch('datapacks/' + n + '.zip'); if (r.ok) featurePacks.set(n, new Uint8Array(await r.arrayBuffer())); }));
+  } catch { /* the setup made none */ }
+}
+/** FeatureFlags: the flags that are experiments (every flag a pack can ask for here) */
+export const isExperimental = (features: readonly string[]) => features.length > 0;
+/** where a pack comes from (PackSource): the game, its features, or the world */
+export type PackSourceKind = 'builtin' | 'feature' | 'world';
 /**
  * The packs of a world (in its store), or of a world being made (in memory until it is). The packs in use go from the
  * bottom up; the ones there were at the last reload that were left out are remembered as turned off.
  */
 export class DataPacks {
+  /**
+   * WorldDataConfiguration.enabledFeatures: the feature flags of the world, set when it is made by the packs it is made
+   * with (a pack that asks for a flag the world does not have cannot be used in it)
+   */
+  features: string[] = [];
   /** the world's own packs: their zip, by name (the pack is "file/" and the name) */
   private zips = new Map<string, Uint8Array>();
   private cache = new Map<string, Pack>();
@@ -174,45 +191,66 @@ export class DataPacks {
   private async read(from: StoreLike | null, keep: StoreLike | null) {
     const store = from;
     this.store = keep; this.zips.clear(); this.cache.clear();
-    const d = store ? await store.getMeta<{ enabled?: string[]; disabled?: string[]; names?: string[] }>('datapacks') : undefined;
+    const d = store ? await store.getMeta<{ enabled?: string[]; disabled?: string[]; names?: string[]; features?: string[] }>('datapacks') : undefined;
+    this.features = Array.isArray(d?.features) ? d!.features.filter((f): f is string => typeof f === 'string') : [];
+    // (a world being made may have any flag: those of the packs chosen for it)
+    this.creating = !keep;
     if (store) for (const n of d?.names ?? []) { const z = await store.getMeta<Uint8Array>('pack:' + n); if (z instanceof Uint8Array) this.zips.set(n, z); }
     this.disabled = d?.disabled ?? [];
+    // MinecraftServer.configurePackRepository: the packs in use that are still there, the new ones that come in by
+    // themselves (not the features), none that asks for a flag the world lacks
     const sel = [...new Set((d?.enabled ?? ['vanilla']).filter((id) => this.exists(id)))];
-    for (const id of this.ids()) if (!this.disabled.includes(id) && !sel.includes(id)) sel.push(id);
-    this.select(sel.length ? sel : ['vanilla']);
+    for (const id of this.ids()) if (!this.disabled.includes(id) && !sel.includes(id) && this.source(id) !== 'feature') sel.push(id);
+    this.select((sel.length ? sel : ['vanilla']).filter((id) => this.creating || this.missingFlags(id).length === 0));
   }
+  /** a world being made (its flags follow its packs) */
+  private creating = false;
+  /** the flags a pack asks for (FeatureFlagsMetadataSection) */
+  requestedFeatures(id: string): string[] {
+    const f = (this.pack(id)?.meta?.features as { enabled?: unknown } | undefined)?.enabled;
+    return Array.isArray(f) ? f.map(String).map((x) => (x.includes(':') ? x : 'minecraft:' + x)) : [];
+  }
+  /** FeatureFlags.printMissingFlags: those it asks for that the world does not have, in order */
+  missingFlags(id: string): string[] { return this.requestedFeatures(id).filter((f) => !this.features.includes(f)).sort(); }
+  /** the flags of the packs in use (WorldDataConfiguration of a world being made) */
+  selectedFeatures(): string[] { return [...new Set(this.enabled.flatMap((id) => this.requestedFeatures(id)))].sort(); }
+  source(id: string): PackSourceKind { return id === 'vanilla' ? 'builtin' : featurePacks.has(id) ? 'feature' : 'world'; }
   /** the packs of a world being made, put in the world's store (as they are kept for it) */
   async copyTo(store: StoreLike) {
     for (const [n, z] of this.zips) await store.setMeta('pack:' + n, z);
-    await store.setMeta('datapacks', { enabled: this.enabled, disabled: this.disabled, names: [...this.zips.keys()] });
+    // (the world is made with the flags of the packs it is made with)
+    this.features = this.selectedFeatures();
+    await store.setMeta('datapacks', { enabled: this.enabled, disabled: this.disabled, names: [...this.zips.keys()], features: this.features });
   }
   /** ReloadCommand.discoverNewPacks: those in use, and those found since that were never turned off */
-  discover(): string[] { const sel = [...this.enabled]; for (const id of this.ids()) if (!this.disabled.includes(id) && !sel.includes(id)) sel.push(id); return sel; }
+  discover(): string[] { const sel = [...this.enabled]; for (const id of this.ids()) if (!this.disabled.includes(id) && !sel.includes(id) && this.source(id) !== 'feature' && !this.missingFlags(id).length) sel.push(id); return sel; }
   /** PackRepository.setSelected (rebuildSelected: what is there, the default pack at the bottom when left out); kept as the world's */
   select(list: string[]) {
-    const sel = [...new Set(list.filter((id) => this.exists(id)))];
+    // (configurePackRepository: a pack that asks for a flag the world lacks is left out)
+    const sel = [...new Set(list.filter((id) => this.exists(id) && (this.creating || !this.missingFlags(id).length)))];
     if (!sel.includes('vanilla')) sel.unshift('vanilla');
     this.enabled = sel; this.disabled = this.ids().filter((id) => !sel.includes(id));
     void this.persist();
   }
   private persist(): Promise<unknown> {
-    const s = this.store, d = { enabled: this.enabled, disabled: this.disabled, names: [...this.zips.keys()] };
+    const s = this.store, d = { enabled: this.enabled, disabled: this.disabled, names: [...this.zips.keys()], features: this.features };
     return (this.saving = this.saving.then(() => s?.setMeta('datapacks', d)).catch((e) => console.warn('data packs', e)));
   }
-  exists(id: string): boolean { return id === 'vanilla' || (id.startsWith('file/') && this.zips.has(id.slice(5)) && !!this.pack(id)?.meta?.pack); }
+  exists(id: string): boolean { return id === 'vanilla' || ((featurePacks.has(id) || (id.startsWith('file/') && this.zips.has(id.slice(5)))) && !!this.pack(id)?.meta?.pack); }
   /** PackRepository.getAvailableIds: every pack there is, by id (one without its pack.mcmeta is not a pack) */
-  ids(): string[] { return ['vanilla', ...[...this.zips.keys()].map((n) => 'file/' + n)].filter((id) => this.exists(id)).sort(); }
+  ids(): string[] { return ['vanilla', ...featurePacks.keys(), ...[...this.zips.keys()].map((n) => 'file/' + n)].filter((id) => this.exists(id)).sort(); }
   private pack(id: string): Pack | null {
-    if (!id.startsWith('file/')) return null;
+    if (!id.startsWith('file/') && !featurePacks.has(id)) return null;
     let p = this.cache.get(id); if (p) return p;
-    const z = this.zips.get(id.slice(5)); if (!z) return null;
+    const z = featurePacks.get(id) ?? this.zips.get(id.slice(5)); if (!z) return null;
     p = readPack(z); this.cache.set(id, p); return p;
   }
   /** the pack's title (its name), its description (a text component) and whether it was made for this version */
   info(id: string): PackInfo {
     if (id === 'vanilla') return { id, title: 'Default', description: { translate: 'dataPack.vanilla.description' }, compat: 'compatible' };
     const pk = this.pack(id)?.meta?.pack as Record<string, unknown> | undefined;
-    return { id, title: id.slice(5), description: pk?.description ?? '', compat: pk && typeof pk === 'object' ? compatOf(supportedFormats(pk)) : 'unknown' };
+    // (a feature pack's title is its id: ServerPacksSource.getPackTitle)
+    return { id, title: id.startsWith('file/') ? id.slice(5) : id, description: pk?.description ?? '', compat: pk && typeof pk === 'object' ? compatOf(supportedFormats(pk)) : 'unknown' };
   }
   /** the pack's pack.png, if it has one */
   icon(id: string): Uint8Array | null { return this.pack(id)?.icon ?? null; }

@@ -171,8 +171,8 @@ generating chunks are kept but change nothing here.
 
 Create New World has the game's three tabs (Ctrl+Tab and Ctrl+1 to 3 switch them). Game: the name (the tooltip shows
 the save folder), Survival, Hardcore or Creative, the difficulty and commands. World: the world type, the seed,
-Generate Structures and Bonus Chest. More: the game rules the world starts with (Experiments and Data Packs are
-greyed out). The world types are the game's: Default, Superflat (the classic preset: bedrock, two dirt, grass, with
+Generate Structures and Bonus Chest. More: the game rules the world starts with, Experiments and Data Packs. The world
+types are the game's: Default, Superflat (the classic preset: bedrock, two dirt, grass, with
 villages and strongholds; the horizon and the void's darkness sit at the bottom of the world, as in the game), Large
 Biomes and Amplified (both checked block for block against the game's own generator) and Single Biome (plains).
 Customize opens the game's editors: for Superflat the layers from the top down (Remove Layer, and Presets with the
@@ -183,6 +183,18 @@ Hardcore is the game's too: Hard and no commands for good, the hardcore hearts, 
 after death, and the World Options and world list say so. A world takes its picture for the list the first time enough
 of it has been drawn (a square from the middle of the view, 64 by 64, as the game takes it); Reset Icon on the Edit
 World screen lets it go, and the next visit takes a new one.
+
+Experiments (Create World, More) are the game's three feature packs: Minecart Improvements, Redstone Experiments and
+Villager Trade Rebalance, each with its switch and description. A world made with any of them asks first ("These
+settings are experimental"), is Experimental on the world list in yellow, and asks again each time it opens, with
+Create Backup and Load (the backup comes down as a zip, named by the date and the world's folder, and a toast says so)
+or I Know What I'm Doing!. Its flags stay for good: `/datapack` will not turn a feature pack off, will not turn on a pack
+that asks for a flag the world lacks, and leaves such packs out of what it lists and suggests. A pack chosen on the Data
+Packs screen that asks for experiments shows the game's warning first, with Details listing the flags each pack needs.
+Villager Trade Rebalance changes the trades as the game's pack does (an armorer starts with coal and iron for
+emeralds, the librarian's books follow the biome). Minecart Improvements adds its game rule (`max_minecart_speed`),
+and the Rotate With Minecart option works in its worlds; Make Backup on the Edit World screen saves any world the same
+way.
 
 ### What a browser does differently
 
@@ -1107,7 +1119,8 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 
 - the rest of what a data pack can change: world generation, dimensions, damage types, mob variants and chat types;
   block tags reach the world generator only as the game ships them
-- the experimental minecart movement, and the experiments of the Create World screen
+- the movement of Minecart Improvements and the wiring of Redstone Experiments (the packs turn on, the game's flags are
+  kept, but carts and dust still behave as without them)
 - the resource pack screen and resource packs (the high contrast and programmer art ones among them)
 - multiplayer
 

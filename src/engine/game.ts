@@ -2,7 +2,7 @@
 import { renderText } from '../game/cmd/text';
 import { worldIcons } from './worldicons';
 import { applyPackData, resetPackData, applyWorldRegistries } from '../game/packdata';
-import { DataPacks, setDataFormat } from '../game/datapacks';
+import { DataPacks, setDataFormat, loadFeaturePacks, isExperimental } from '../game/datapacks';
 import { FunctionLibrary, Schedule, runAsServer } from '../game/cmd/functions';
 import { commandTree, loadedTree } from '../game/cmd/engine';
 import type { ClickAction } from '../ui/click';
@@ -164,6 +164,8 @@ export interface Hit { x: number; y: number; z: number; face: number; px: number
 export interface SaveInfo {
   /** the folder the game would keep the world in (FileUtil.findAvailableName from its name when it was made) */
   folder?: string;
+  /** LevelSummary.isExperimental: the world was made with experiments (its feature flags) */
+  experimental?: boolean;
   id: string; name: string; seed: string; created: number; lastPlayed: number; hidden?: boolean; /** worlds made before game modes existed are creative */ mode?: GameMode;
   /** "Allow Commands" of the world: commands and the game mode switcher need it (worlds from before the option have it) */ commands?: boolean;
   /** LevelData.getDifficulty (0 Peaceful, 1 Easy, 2 Normal, 3 Hard; older worlds are Normal) and isDifficultyLocked */
@@ -656,6 +658,8 @@ export class Game {
     this.itemData = new ItemData(await step(fetch('itemdata.json').then((r) => (r.ok ? r.json() : null)).catch(() => null)));
     this.itemUse = new ItemUse(this);
     await loadAttributes();
+    // (the game's feature packs, the experiments of new worlds)
+    await loadFeaturePacks();
     this.survival = new Survival(this, (await step(fetch('gamedata.json').then((r) => (r.ok ? r.json() : null)).catch(() => null))) ?? { itemTags: {}, loot: {}, predicates: {}, recipes: {} });
     this.entityModels = new ModelSet((await step(fetch('models.json').then((r) => (r.ok ? r.json() : null)).catch(() => null))) ?? {});
     setAnimations(await step(fetch('animations.json').then((r) => (r.ok ? r.json() : null)).catch(() => null)));
@@ -927,6 +931,8 @@ export class Game {
       try {
         if (pending?.saveId === save.id) await pending.packs.copyTo(store);
         await this.datapacks.open(store); await this.reloadData(true);
+        // (LevelSummary.isExperimental: what the world list says of it)
+        const exp = isExperimental(this.datapacks.features); if (!!save.experimental !== exp) { save.experimental = exp || undefined; this.saves.persist(); }
       } catch (e) { console.warn('data packs', e); }
     }
     this.mode = play ? 'play' : 'title';

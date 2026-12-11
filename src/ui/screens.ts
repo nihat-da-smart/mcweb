@@ -1,4 +1,6 @@
 // Menu screens laid out like the game's: title, world selection and creation, loading, pause, options, the game mode switcher.
+import { makeBackupAndShowToast } from '../engine/backup';
+import { renderText } from '../game/cmd/text';
 import { splitStyled } from './hover';
 import { Button, IconButton, Screen, Slider, TextField, LEFT, uiSound } from './ui';
 import type { Gfx } from './gfx';
@@ -9,7 +11,7 @@ import { LegacyRandom } from '../gen/random';
 import type { GameMode } from '../game/survival';
 import { keyName, mouseName } from '../engine/keys';
 import { ControlsScreen, VideoSettingsScreen, SoundOptionsScreen, WorldOptionsScreen, ChatOptionsScreen, AccessibilityOptionsScreen, SkinCustomizationScreen, GameRulesScreen, intRange } from './controls';
-import { AVAILABLE_RULES, savedRuleValues, type RuleValue } from '../game/gamerules';
+import { AVAILABLE_RULES, rulesFor, savedRuleValues, type RuleValue } from '../game/gamerules';
 import { CreateFlatWorldScreen, CreateBuffetWorldScreen } from './worldcustom';
 import type { FlatSettings } from '../gen/chunkgen';
 import { StatsScreen } from './stats';
@@ -17,7 +19,7 @@ import { AdvancementsScreen } from './advancements';
 import { NowPlayingToast } from './toasts';
 import { PackSelectionScreen, AlertScreen } from './packscreen';
 import { LanguageSelectScreen, CreditsAndAttributionScreen } from './language';
-import { DataPacks } from '../game/datapacks';
+import { DataPacks, isExperimental } from '../game/datapacks';
 import { Store } from '../engine/storage';
 
 export class TitleScreen extends Screen {
@@ -84,7 +86,7 @@ class WorldRow implements ListEntry {
     const s = this.save, scr = this.screen, a = g.a, tx = x + 32 + 3;
     // (LevelSummary.createInfo: a hardcore world's mode in red, then commands and the version)
     const mode = s.defaultMode ?? s.mode ?? 'creative';
-    const info = (s.hardcore ? '§#ff0000' + a.tr('gameMode.hardcore') + '§r' : a.tr('gameMode.' + mode)) + ((s.commands ?? true) ? ', ' + a.tr('selectWorld.commands') : '') + ', ' + a.tr('selectWorld.version') + ' 26.3';
+    const info = (s.hardcore ? '§#ff0000' + a.tr('gameMode.hardcore') + '§r' : a.tr('gameMode.' + mode)) + ((s.commands ?? true) ? ', ' + a.tr('selectWorld.commands') : '') + (s.experimental ? ', §e' + a.tr('selectWorld.experimental') + '§r' : '') + ', ' + a.tr('selectWorld.version') + ' 26.3';
     const lines: [string, number][] = [[levelName(s), 0xffffff], [(s.folder ?? s.name) + (s.lastPlayed ? ' (' + shortDate(s.lastPlayed) + ')' : ''), 0x808080], [info, 0x808080]];
     lines.forEach(([t, rgb], i) => {
       const ty = y + [1, 12, 21][i], shown = clipText(g, t, WORLD_TEXT_W);
@@ -149,8 +151,17 @@ export class SelectWorldScreen extends MenuScreen {
     const on = !!this.list?.selected;
     for (const b of [this.playB, this.editB, this.delB, this.recB]) if (b) b.active = on;
   }
-  /** WorldListEntry.joinWorld */
-  private join(s: SaveInfo) { void this.game.play(s); }
+  /**
+   * WorldListEntry.joinWorld (WorldOpenFlows.openWorldCheckWorldStemCompatibility): a world with experiments asks first,
+   * with a backup on offer
+   */
+  private join(s: SaveInfo) {
+    if (!s.experimental) { void this.game.play(s); return; }
+    const a = this.game.uiAssets;
+    this.ui.open(new BackupConfirmScreen(this.game, a.tr('selectWorld.backupQuestion.experimental'), a.tr('selectWorld.backupWarning.experimental'), () => this.ui.open(this), (backup) => {
+      void (backup ? makeBackupAndShowToast(this.game, s) : Promise.resolve(true)).then(() => this.game.play(s));
+    }));
+  }
   /**
    * WorldListEntry.recreateWorld: the world's data read (its game rules and data packs), then the creation screen with
    * what the world was made with; an error says so and goes back
@@ -210,7 +221,8 @@ export class EditWorldScreen extends MenuScreen {
     const reset: Button = this.add(new Button(x, top + 64, 200, 20, a.tr('selectWorld.edit.resetIcon'), () => { worldIcons.remove(this.save.id); reset.active = false; }));
     reset.active = worldIcons.has(this.save.id);
     this.add(new Button(x, top + 89, 200, 20, a.tr('selectWorld.dataPacks'), () => void this.openDataPacks()));
-    this.add(new Button(x, top + 114, 200, 20, a.tr('selectWorld.edit.backup'), () => {})).active = false;
+    // (the backup is offered as a download: the browser keeps it where it keeps downloads)
+    this.add(new Button(x, top + 114, 200, 20, a.tr('selectWorld.edit.backup'), () => { void makeBackupAndShowToast(this.game, this.save).then(() => this.onEscape()); }));
     this.add(new Button(x, top + 139, 200, 20, a.tr('selectWorld.edit.backupFolder'), () => {})).active = false;
     this.add(new Button(x, top + 164, 200, 20, a.tr('selectWorld.edit.optimize'), () => {})).active = false;
     save = this.add(new Button(x, top + 214, 98, 20, a.tr('selectWorld.edit.save'), () => this.rename()));
@@ -329,10 +341,11 @@ export class CreateWorldScreen extends MenuScreen {
     } else {
       const [x0, y0] = this.origin(210, 76);
       this.add(new Button(x0, y0, 210, 20, this.tr('selectWorld.gameRules'), () => {
-        // WorldCreationGameRulesScreen: on a copy of the rules, kept on Done
-        this.ui.open(new GameRulesScreen(this.game, this, { ...this.rulesV }, null, (v) => { if (v) this.rulesV = v; this.ui.open(this); }));
+        // WorldCreationGameRulesScreen: on a copy of the rules (those of the feature flags chosen), kept on Done
+        const vals = Object.fromEntries(rulesFor(this.features()).map((r) => [r.id, this.rulesV[r.id] ?? r.def]));
+        this.ui.open(new GameRulesScreen(this.game, this, vals, null, (v) => { if (v) this.rulesV = { ...this.rulesV, ...v }; this.ui.open(this); }));
       }));
-      this.add(new Button(x0, y0 + 28, 210, 20, this.tr('selectWorld.experiments'), () => {})).active = false;
+      this.add(new Button(x0, y0 + 28, 210, 20, this.tr('selectWorld.experiments'), () => void this.openExperiments()));
       // MoreTab.openDataPackSelectionScreen: the packs of the world to be, chosen before it is made
       this.add(new Button(x0, y0 + 56, 210, 20, this.tr('selectWorld.dataPacks'), () => void this.openDataPacks()));
     }
@@ -365,7 +378,27 @@ export class CreateWorldScreen extends MenuScreen {
   private async openDataPacks() {
     if (!this.packs) { this.packs = new DataPacks(); await this.packs.open(null); }
     const packs = this.packs;
-    this.ui.open(new PackSelectionScreen(this.game, this, packs, this.tr('dataPack.title'), (sel) => packs.select(sel)));
+    this.ui.open(new PackSelectionScreen(this.game, this, packs, this.tr('dataPack.title'), (sel) => this.applyPacks(packs, sel)));
+  }
+  /**
+   * tryApplyNewDataPacks (from the data pack screen): the same packs change nothing; packs that ask for experiments ask
+   * first, Proceed takes them and Back goes back to the packs as they were
+   */
+  private applyPacks(packs: DataPacks, sel: string[]) {
+    const next = [...new Set(sel.filter((id) => packs.exists(id)))];
+    if (!next.includes('vanilla')) next.unshift('vanilla');
+    if (next.join('\n') === packs.enabled.join('\n')) return;
+    if (!isExperimental([...new Set(next.flatMap((id) => packs.requestedFeatures(id)))])) { packs.select(sel); return; }
+    this.ui.open(new ConfirmExperimentalFeaturesScreen(this.game, packs, next, (ok) => {
+      if (ok) { packs.select(sel); this.ui.open(this); } else void this.openDataPacks();
+    }));
+  }
+  /** the feature flags of the packs chosen for the world (WorldCreationContext.dataConfiguration().enabledFeatures()) */
+  private features(): string[] { return this.packs?.selectedFeatures() ?? []; }
+  /** MoreTab.openExperimentsScreen: the feature packs turned on and off */
+  private async openExperiments() {
+    if (!this.packs) { this.packs = new DataPacks(); await this.packs.open(null); }
+    this.ui.open(new ExperimentsScreen(this.game, this, this.packs));
   }
   /** WorldTab.openPresetEditor */
   private openPresetEditor() {
@@ -375,18 +408,25 @@ export class CreateWorldScreen extends MenuScreen {
   }
   /** WorldCreationUiState.findResultFolder: the folder of the world to be, free among the others */
   private folder(): string { return resultFolder(this.nameV, this.game.saves, this.tr('selectWorld.newWorld')); }
+  /**
+   * onCreate: with experiments, WorldOpenFlows.confirmWorldCreation asks first (Yes makes the world, No comes back here)
+   */
   private create() {
+    if (!isExperimental(this.features())) { this.createNow(); return; }
+    this.ui.open(new YesNoScreen(this.game, this.tr('selectWorld.warning.experimental.title'), this.tr('selectWorld.warning.experimental.question'), (yes) => { if (yes) this.createNow(); else this.ui.open(this); }));
+  }
+  private createNow() {
     const p = this.presets[this.typeV], id = p.id.replace('minecraft:', '');
     const changed: Record<string, RuleValue> = {};
-    for (const r of AVAILABLE_RULES) if (this.rulesV[r.id] !== r.def) changed[r.id] = this.rulesV[r.id];
+    for (const r of rulesFor(this.features())) if (this.rulesV[r.id] !== undefined && this.rulesV[r.id] !== r.def) changed[r.id] = this.rulesV[r.id];
     const worldGen = { preset: id, structures: this.structuresV, flat: id === 'flat' ? structuredClone(this.flatSettings) : undefined, biome: id === 'single_biome_surface' ? this.biomeV ?? this.presetBiome : undefined };
     // (LevelSettings: the name as typed, less the spaces at either end; the world's own game mode)
     const mode = this.modeV === 'creative' ? 'creative' : 'survival';
     const save = this.game.saves.create(this.nameV.trim(), this.seedV.trim() || randomSeed(), false, mode, this.commands, this.difficulty, {
       hardcore: this.hardcore || undefined, worldGen, initialRules: Object.keys(changed).length ? changed : undefined, bonusChest: this.bonusV && !this.hardcore ? true : undefined,
-      folder: this.folder(), defaultMode: mode,
+      folder: this.folder(), defaultMode: mode, experimental: isExperimental(this.features()) || undefined,
     });
-    if (this.packs?.hasOwn) this.game.pendingPacks = { saveId: save.id, packs: this.packs };
+    if (this.packs && (this.packs.hasOwn || this.features().length)) this.game.pendingPacks = { saveId: save.id, packs: this.packs };
     void this.game.play(save);
   }
   renderBackground(g: Gfx) {
@@ -431,6 +471,135 @@ export class CreateWorldScreen extends MenuScreen {
     if ((e.key === 'Enter' || e.code === 'NumpadEnter') && !this.widgets.some((w) => w.focused && w instanceof Button)) { this.create(); return true; }
     return false;
   }
+}
+
+/**
+ * BackupConfirmScreen: the question and the warning, Create Backup and Load and I Know What I'm Doing! side by side,
+ * Cancel under them
+ */
+export class BackupConfirmScreen extends Screen {
+  private lines: string[] = [];
+  constructor(private game: Game, private q: string, private warn: string, private cancel: () => void, private proceed: (backup: boolean) => void) { super(); this.backdrop = game.mode === 'play' ? 'world' : 'panorama'; }
+  init() {
+    const a = this.game.uiAssets, cx = Math.trunc(this.width / 2);
+    this.lines = this.ui.g.wrap(this.warn, this.width - 50);
+    const text = (this.lines.length + 1) * 9;
+    this.add(new Button(cx - 155, 100 + text, 150, 20, a.tr('selectWorld.backupJoinConfirmButton'), () => this.proceed(true)));
+    this.add(new Button(cx - 155 + 160, 100 + text, 150, 20, a.tr('selectWorld.backupJoinSkipButton'), () => this.proceed(false)));
+    this.add(new Button(cx - 155 + 80, 124 + text, 150, 20, a.tr('gui.cancel'), () => this.cancel()));
+  }
+  renderBackground(g: Gfx) { super.renderBackground(g); if (this.backdrop === 'panorama') g.fill(0, 0, this.width, this.height, 0x70000000); }
+  renderContent(g: Gfx) {
+    g.centered(this.q, this.width / 2, 50, 0xffffff);
+    this.lines.forEach((l, i) => g.centered(l, this.width / 2, 70 + i * 9, 0xffffff));
+  }
+  onEscape() { this.cancel(); }
+}
+
+/**
+ * ExperimentsScreen: the warning in red, then each feature pack with its switch and its description under it
+ * (SwitchGrid, 299 wide), Done and Cancel below. Done puts the ones turned on at the top of the world's packs.
+ */
+export class ExperimentsScreen extends MenuScreen {
+  private on = new Map<string, boolean>(); private info: string[] = [];
+  constructor(game: Game, parent: Screen, private packs: DataPacks) {
+    super(game, parent);
+    for (const id of packs.ids()) if (packs.source(id) === 'feature') this.on.set(id, packs.enabled.includes(id));
+  }
+  private tr(k: string, ...a: (string | number)[]) { return this.game.uiAssets.tr(k, ...a); }
+  /** where the grid starts (the warning, fifteen, then the grid, all in the middle of what is between header and footer) */
+  private top = 0; private x0 = 0;
+  init() {
+    const a = this.game.uiAssets, W = this.width, H = this.height; this.title = a.tr('selectWorld.experiments');
+    this.info = this.ui.g.wrap(this.tr('selectWorld.experiments.info'), 310);
+    // (SwitchGrid: a row of 20 and the description under it, 42 to a pack; the scroll area at most 130 high)
+    const gridH = this.on.size * 42, contentH = this.info.length * 9 + 15 + Math.min(gridH, 130);
+    this.top = 33 + Math.trunc((H - 66 - contentH) / 2); this.x0 = Math.trunc((W - 310) / 2);
+    const gy = this.top + this.info.length * 9 + 15;
+    [...this.on.keys()].forEach((id, i) => {
+      const b: Button = this.add(new Button(this.x0 + 255, gy + 4 + i * 42, 44, 20, '', () => { this.on.set(id, !this.on.get(id)); b.label = this.tr(this.on.get(id) ? 'options.on' : 'options.off'); }));
+      b.label = this.tr(this.on.get(id) ? 'options.on' : 'options.off');
+    });
+    const fx = Math.trunc((W - 308) / 2);
+    this.add(new Button(fx, H - 27, 150, 20, a.tr('gui.done'), () => this.done()));
+    this.add(new Button(fx + 158, H - 27, 150, 20, a.tr('gui.cancel'), () => this.onEscape()));
+  }
+  /** getHumanReadableTitle: the pack's name in the language, else its title */
+  private titleOf(id: string): string { const k = 'dataPack.' + id + '.name'; return this.game.uiAssets.has(k) ? this.tr(k) : this.packs.info(id).title; }
+  renderContent(g: Gfx) {
+    g.centered(this.title, this.width / 2, 12, 0xffffff);
+    // (the warning at the left of the column, which is the scroll area's ten units of room for its bar wider on each side)
+    this.info.forEach((l, i) => g.text(l, this.x0 - 10, this.top + i * 9, 0xff5555));
+    const gy = this.top + this.info.length * 9 + 15, tr = (k: string, ...a: (string | number)[]) => this.tr(k, ...a);
+    [...this.on.keys()].forEach((id, i) => {
+      const y = gy + 4 + i * 42;
+      g.text(this.titleOf(id), this.x0, y + 5, 0xffffff);
+      // (the description under it in grey, at most two lines of 255)
+      const desc = renderText(this.packs.info(id).description, { source: null, tr });
+      splitStyled(g, desc, 255).slice(0, 2).forEach((l, k) => g.formatted(l, this.x0, y + 20 + k * 9, 0xaaaaaa));
+    });
+  }
+  /** onDone: the feature packs out of the choice, the ones turned on back in at the top (in reverse) */
+  private done() {
+    const sel = this.packs.enabled.filter((id) => !this.on.has(id)), turned = [...this.on].filter(([, v]) => v).map(([id]) => id);
+    this.packs.select([...sel, ...turned.reverse()]);
+    this.onEscape();
+  }
+}
+
+/**
+ * ConfirmExperimentalFeaturesScreen: the warning in the middle of the screen (title, message 310 wide, Details, then
+ * Proceed and Back), a grid with 20 between its rows and 10 between its columns
+ */
+export class ConfirmExperimentalFeaturesScreen extends Screen {
+  private lines: string[] = []; private y0 = 0;
+  constructor(private game: Game, readonly packs: DataPacks, readonly ids: string[], readonly callback: (ok: boolean) => void) { super(); this.backdrop = game.mode === 'play' ? 'world' : 'panorama'; }
+  private tr(k: string, ...a: (string | number)[]) { return this.game.uiAssets.tr(k, ...a); }
+  init() {
+    const W = this.width, H = this.height;
+    this.lines = this.ui.g.wrap(this.tr('selectWorld.experimental.message'), 310);
+    // (title 9, message, Details 20, the two buttons 20: three gaps of 20)
+    const h = 9 + this.lines.length * 9 + 20 + 20 + 60, x0 = Math.trunc((W - 310) / 2);
+    this.y0 = Math.trunc((H - h) / 2);
+    const dy = this.y0 + 29 + this.lines.length * 9 + 20;
+    this.add(new Button(x0 + 105, dy, 100, 20, this.tr('selectWorld.experimental.details'), () => this.ui.open(new ExperimentalDetailsScreen(this.game, this))));
+    this.add(new Button(x0, dy + 40, 150, 20, this.tr('gui.proceed'), () => this.callback(true)));
+    this.add(new Button(x0 + 160, dy + 40, 150, 20, this.tr('gui.back'), () => this.callback(false)));
+  }
+  renderBackground(g: Gfx) { super.renderBackground(g); if (this.backdrop === 'panorama') g.fill(0, 0, this.width, this.height, 0x70000000); }
+  renderContent(g: Gfx) {
+    g.centered(this.tr('selectWorld.experimental.title'), this.width / 2, this.y0, 0xffffff);
+    this.lines.forEach((l, i) => g.centered(l, this.width / 2, this.y0 + 29 + i * 9, 0xffffff));
+  }
+  onEscape() { this.callback(false); }
+}
+
+/** a pack of the details: its title in bold, the flags it asks for under it */
+class ExperimentalPackRow implements ListEntry {
+  constructor(private title: string, private lines: string[]) {}
+  draw(g: Gfx, x: number, y: number) {
+    g.formatted('§l' + this.title, x, y, 0xffffff);
+    this.lines.forEach((l, i) => g.text(l, x, y + 12 + i * 9, 0xffffff));
+  }
+}
+/** ConfirmExperimentalFeaturesScreen.DetailsScreen: each pack that asks for experiments, in a list (rows of 33, 3/4 wide) */
+class ExperimentalDetailsScreen extends Screen {
+  constructor(private game: Game, private parent: ConfirmExperimentalFeaturesScreen) { super(); this.backdrop = game.mode === 'play' ? 'world' : 'panorama'; }
+  private tr(k: string, ...a: (string | number)[]) { return this.game.uiAssets.tr(k, ...a); }
+  init() {
+    const W = this.width, H = this.height, p = this.parent;
+    const list = this.add(new SelectionList<ExperimentalPackRow>(0, 33, W, H - 66, 33));
+    list.rowWidth = Math.trunc((W * 3) / 4);
+    for (const id of p.ids) {
+      // (FeatureFlags.printMissingFlags against the vanilla flags)
+      const flags = p.packs.requestedFeatures(id).filter((f) => f !== 'minecraft:vanilla');
+      if (!flags.length) continue;
+      list.add(new ExperimentalPackRow(p.packs.info(id).title, this.ui.g.wrap(this.tr('selectWorld.experimental.details.entry', flags.join(', ')), list.rowWidth)));
+    }
+    this.add(new Button(Math.trunc((W - 150) / 2), H - 27, 150, 20, this.tr('gui.back'), () => this.onEscape()));
+  }
+  renderContent(g: Gfx) { g.centered(this.tr('selectWorld.experimental.details.title'), this.width / 2, 12, 0xffffff); }
+  onEscape() { this.ui.open(this.parent); }
 }
 
 export class ConfirmScreen extends MenuScreen {

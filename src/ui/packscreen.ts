@@ -182,7 +182,7 @@ export class PackSelectionScreen extends Screen {
   extendedDescription(id: string): string {
     const tr = (k: string, ...a: (string | number)[]) => this.tr(k, ...a);
     const d = renderText(this.model.packs.info(id).description, { source: null, tr });
-    return '§7' + tr('pack.nameAndSource', d + '§7', tr(id === 'vanilla' ? 'pack.source.builtin' : 'pack.source.world'));
+    return '§7' + tr('pack.nameAndSource', d + '§7', tr('pack.source.' + this.model.packs.source(id)));
   }
   /** populateLists and filterEntries: each list's title and its packs (those the search text is in), the moved one focused */
   private populate(moved: string | null) {
@@ -282,5 +282,6 @@ export class PackSelectionScreen extends Screen {
     return super.keyDown(e);
   }
   /** onClose: the choice is kept */
-  onEscape() { this.done(this.model.commit()); this.ui.open(this.parent); }
+  // (the parent first: what is done with the choice may open a screen of its own over it)
+  onEscape() { const sel = this.model.commit(); this.ui.open(this.parent); this.done(sel); }
 }

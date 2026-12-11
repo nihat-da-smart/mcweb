@@ -25,6 +25,8 @@ export interface Source {
   playerName: string;
   /** a command of the root the player may use */
   canUse(command: string): boolean;
+  /** the feature flags of the world */
+  features?: readonly string[];
   items: string[]; itemTags: string[];
   blockNames: string[]; blockTags: string[];
   blockProps(name: string): [string, string[]][] | null;
@@ -172,7 +174,11 @@ export interface CmdNode {
   redirect: CmdNode | null; children: CmdNode[]; literals: Map<string, CmdNode>; args: CmdNode[];
   /** the names along the way from the root (the custom suggestions go by it) */
   path: string;
+  /** a feature flag the world must have for the node to be there (GameRuleCommand: a rule behind a flag) */
+  feature?: string;
 }
+/** the nodes that are there only with a feature flag of the world */
+const FEATURE_NODES: Record<string, string> = { 'gamerule max_minecart_speed': 'minecraft:minecart_improvements', 'gamerule minecraft:max_minecart_speed': 'minecraft:minecart_improvements' };
 interface Parsed { node: CmdNode; start: number; end: number }
 /** CommandContextBuilder: the nodes and arguments read, the range they cover, and the context of a redirect */
 export class Ctx {
@@ -210,7 +216,7 @@ export class Dispatcher {
   constructor(json: any) {
     const all: CmdNode[] = [];
     const build = (j: any, name: string, path: string): CmdNode => {
-      const n: CmdNode = { kind: j.type, name, parser: j.parser, props: j.properties, exec: !!j.executable, redirect: null, children: [], literals: new Map(), args: [], path };
+      const n: CmdNode = { kind: j.type, name, parser: j.parser, props: j.properties, exec: !!j.executable, redirect: null, children: [], literals: new Map(), args: [], path, feature: FEATURE_NODES[path] };
       (n as any).redirectPath = j.redirect; all.push(n);
       for (const [k, c] of Object.entries(j.children ?? {})) {
         const ch = build(c, k, path ? path + ' ' + k : k); n.children.push(ch);
@@ -226,7 +232,7 @@ export class Dispatcher {
       else if (n !== this.root && !n.exec && !n.children.length) n.redirect = this.root;
     }
   }
-  private canUse(n: CmdNode, src: Source, parent: CmdNode) { return parent !== this.root || src.canUse(n.name); }
+  private canUse(n: CmdNode, src: Source, parent: CmdNode) { return (!n.feature || !!src.features?.includes(n.feature)) && (parent !== this.root || src.canUse(n.name)); }
   /** CommandNode.getRelevantNodes: the literal the next word names, else the arguments */
   private relevant(n: CmdNode, r: StringReader): CmdNode[] {
     if (!n.literals.size) return n.args;

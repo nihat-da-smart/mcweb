@@ -143,3 +143,23 @@ const advancements = {};
 for (const n of files('advancement')) advancements[n] = strip(read(path.join(root, 'advancement', n + '.json')));
 fs.writeFileSync(path.join(pub, 'advancements.json'), JSON.stringify(advancements));
 console.log(`advancements: ${Object.keys(advancements).length}, ${(fs.statSync(path.join(pub, 'advancements.json')).size / 1024).toFixed(0)} KB`);
+// the game's feature packs (BuiltInPackSource: data/minecraft/datapacks/<name>, the experiments of the Create World screen),
+// each as a zip of its own for the data packs of a world
+{
+  const { zipSync } = await import('fflate');
+  const dir = path.join(root, 'datapacks'), out = path.join(pub, 'datapacks'), names = [];
+  fs.rmSync(out, { recursive: true, force: true });
+  if (fs.existsSync(dir)) {
+    fs.mkdirSync(out, { recursive: true });
+    for (const name of fs.readdirSync(dir).sort()) {
+      const base = path.join(dir, name); if (!fs.statSync(base).isDirectory()) continue;
+      const entries = {}, walk = (d, rel) => { for (const e of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) { const p = path.join(d, e.name), r = rel ? rel + '/' + e.name : e.name; if (e.isDirectory()) walk(p, r); else entries[r] = new Uint8Array(fs.readFileSync(p)); } };
+      walk(base, '');
+      // (a fixed time on every entry: the same zip on every setup)
+      fs.writeFileSync(path.join(out, name + '.zip'), zipSync(entries, { mtime: new Date(2000, 0, 1) }));
+      names.push(name);
+    }
+    fs.writeFileSync(path.join(out, 'index.json'), JSON.stringify(names));
+  }
+  console.log(`feature packs: ${names.join(', ') || 'none'}`);
+}

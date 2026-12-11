@@ -66,6 +66,15 @@ export class Store {
     });
   }
   getMeta<T>(k: string) { return this.req<T>('meta', 'readonly', (s) => s.get(k)); }
+  /** everything a store holds, by key (for a backup) */
+  async dump(): Promise<{ chunks: [string, unknown][]; meta: [string, unknown][] }> {
+    const read = async (store: string): Promise<[string, unknown][]> => {
+      const ks = (await this.req<IDBValidKey[]>(store, 'readonly', (s) => s.getAllKeys())) ?? [], vs = (await this.req<unknown[]>(store, 'readonly', (s) => s.getAll())) ?? [];
+      return ks.map((k, i) => [String(k), vs[i]]);
+    };
+    if (!this.db) return { chunks: [...this.mem].map(([k, v]) => [k, v]), meta: [] };
+    return { chunks: await read('chunks'), meta: await read('meta') };
+  }
   setMeta(k: string, v: unknown) { return this.req('meta', 'readwrite', (s) => s.put(v, k)); }
   close() { this.db?.close(); this.db = null; }
   static destroy(name: string): Promise<void> { return new Promise((res) => { try { const r = indexedDB.deleteDatabase('mcweb2-' + name); r.onsuccess = () => res(); r.onerror = () => res(); r.onblocked = () => res(); } catch { res(); } }); }
