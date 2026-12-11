@@ -185,6 +185,8 @@ export class Controls {
     const p = g.player;
     p.yaw += (o.invertMouseX ? -xo : xo) * 0.15;
     p.pitch = Math.max(-90, Math.min(90, p.pitch + (o.invertMouseY ? -yo : yo) * 0.15));
+    // (Entity.turn: a vehicle has its say, AbstractBoat.onPassengerTurned)
+    if (p.vehicle) g.boats?.passengerTurned();
   }
   /** once per frame: the view follows the mouse, and a game without focus pauses (Minecraft.pauseIfInactive) */
   frame(now: number) {

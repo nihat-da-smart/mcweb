@@ -44,6 +44,15 @@ export function intersectsAny(b: Box, boxes: number[]): boolean {
   for (let i = 0; i < boxes.length; i += 6) if (b[0] < boxes[i + 3] && b[3] > boxes[i] && b[1] < boxes[i + 4] && b[4] > boxes[i + 1] && b[2] < boxes[i + 5] && b[5] > boxes[i + 2]) return true;
   return false;
 }
+/**
+ * BlockCollisions and EntityGetter.getEntityCollisions only give the shapes that meet the box swept along the movement; with
+ * none of them Entity.collideWithShapes leaves the movement whole (Shapes.collide would cut a tiny one to nothing)
+ */
+export function meetsSweep(b: Box, mx: number, my: number, mz: number, boxes: number[]): boolean {
+  const x0 = Math.min(b[0], b[0] + mx), y0 = Math.min(b[1], b[1] + my), z0 = Math.min(b[2], b[2] + mz), x1 = Math.max(b[3], b[3] + mx), y1 = Math.max(b[4], b[4] + my), z1 = Math.max(b[5], b[5] + mz);
+  for (let i = 0; i < boxes.length; i += 6) if (x0 < boxes[i + 3] && x1 > boxes[i] && y0 < boxes[i + 4] && y1 > boxes[i + 1] && z0 < boxes[i + 5] && z1 > boxes[i + 2]) return true;
+  return false;
+}
 function axisCollide(axis: number, b: Box, boxes: number[], d: number): number {
   if (Math.abs(d) < EPS) return 0;
   const a1 = (axis + 1) % 3, a2 = (axis + 2) % 3;
@@ -56,7 +65,7 @@ function axisCollide(axis: number, b: Box, boxes: number[], d: number): number {
   return Math.abs(d) < EPS ? 0 : d;
 }
 export function collideWithShapes(mx: number, my: number, mz: number, b: Box, boxes: number[]): [number, number, number] {
-  if (!boxes.length) return [mx, my, mz];
+  if (!boxes.length || !meetsSweep(b, mx, my, mz, boxes)) return [mx, my, mz];
   const bb = [b[0], b[1], b[2], b[3], b[4], b[5]], res: [number, number, number] = [0, 0, 0], mv = [mx, my, mz];
   const order = Math.abs(mx) < Math.abs(mz) ? [1, 2, 0] : [1, 0, 2];
   for (const ax of order) {

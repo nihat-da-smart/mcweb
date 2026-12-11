@@ -8,8 +8,9 @@ import type { Mob } from '../game/mobs/entity';
 import type { ItemStack } from '../game/items';
 import type { Arrow, Bullet } from '../game/projectiles';
 import type { Cart, Carts } from '../game/carts';
+import type { Boat, Boats } from '../game/boats';
 import { lightWord } from './dynamic';
-import { ModelSet, ModelPart, EntityBatches, CULL, NO_CULL, DECAL, SHADOW, SWIRL, PARTICLE, OV_NONE, OV_HURT, OV_WHITE, Sink, GLINT, GLINT_ARMOR, GLINT_STRENGTH, glintMatrix } from './geom';
+import { ModelSet, ModelPart, EntityBatches, CULL, NO_CULL, DECAL, SHADOW, SWIRL, PARTICLE, WATER_MASK, OV_NONE, OV_HURT, OV_WHITE, Sink, GLINT, GLINT_ARMOR, GLINT_STRENGTH, glintMatrix } from './geom';
 import { F, StateInfo } from '../shared/stateinfo';
 import { Pose, diffuse } from './pose';
 import { DYE } from './special';
@@ -765,6 +766,44 @@ export class MobRenderer {
     const root = M.get('minecart#main'); root.resetAll();
     s.batch = out.get('minecart/minecart', CULL, OV_NONE); s.light = lightWord(light); s.r = s.g = s.b = s.a = 1; s.flat = false;
     root.render(P, s);
+  }
+  /**
+   * AbstractBoatRenderer.submit with BoatModel or RaftModel: turned the way it faces, rocking after a hit and over a bubble
+   * column, the paddles in their stroke (AbstractBoatModel.animatePaddle); BoatRenderer adds the water patch that keeps
+   * the water out of a boat that floats (RenderTypes.waterMask).
+   */
+  drawBoat(b: Boat, boats: Boats, out: EntityBatches, cx: number, cy: number, cz: number, partial: number, light: number) {
+    const M = this.models, tex = (b.chest ? 'chest_boat/' : 'boat/') + b.wood, layer = tex + '#main'; if (!M.has(layer)) return;
+    const P = this.pose, s = this.sink, x = lerp(b.xo, b.x, partial), y = lerp(b.yo, b.y, partial), z = lerp(b.zo, b.z, partial);
+    P.reset(); P.translate(x - cx, y - cy, z - cz);
+    P.translate(0, 0.375, 0); P.rotate(1, 180 - rotLerp(partial, b.yRotO, b.yRot));
+    const hurt = b.hurtTime - partial;
+    if (hurt > 0) P.rotate(0, ((Math.sin(hurt) * hurt * Math.max(b.damage - partial, 0)) / 10) * b.hurtDir);
+    const under = boats.isUnderWater(b), bubble = lerp(b.bubbleAngleO, b.bubbleAngle, partial);
+    if (!under && Math.abs(bubble) >= 1.0e-5) {
+      // Quaternionf.setAngleAxis about (1, 0, 1), which is not of unit length, as Matrix4f.rotate takes it
+      const h = (bubble * Math.PI) / 360, sn = Math.sin(h), c = Math.cos(h), qx = sn, qz = sn, qw = c;
+      const w2 = qw * qw, x2 = qx * qx, z2 = qz * qz, dzw = 2 * qz * qw, dxz = 2 * qx * qz, dxw = 2 * qx * qw;
+      P.mul([w2 + x2 - z2, dzw, dxz, 0, -dzw, -z2 + w2 - x2, dxw, 0, dxz, -dxw, z2 - x2 + w2, 0, 0, 0, 0, 1]);
+    }
+    P.scale(-1, -1, 1); P.rotate(1, 90);
+    const root = M.get(layer); root.resetAll();
+    // AbstractBoatModel.animatePaddle (Mth.clampedLerp of the factor first)
+    const paddle = (time: number, side: number, part: ModelPart | undefined) => {
+      if (!part) return;
+      const cl = (t: number, a: number, bb: number) => (t < 0 ? a : t > 1 ? bb : a + t * (bb - a));
+      part.xRot = cl((Math.sin(-time) + 1) / 2, -Math.PI / 3, -Math.PI / 12);
+      part.yRot = cl((Math.sin(-time + 1) + 1) / 2, -Math.PI / 4, Math.PI / 4);
+      if (side === 1) part.yRot = Math.PI - part.yRot;
+    };
+    paddle(boats.rowingTime(b, 0, partial), 0, root.children.get('left_paddle'));
+    paddle(boats.rowingTime(b, 1, partial), 1, root.children.get('right_paddle'));
+    s.batch = out.get(tex, NO_CULL, OV_NONE); s.light = lightWord(light); s.r = s.g = s.b = s.a = 1; s.flat = false;
+    root.render(P, s);
+    if (!b.raft && !under && M.has('boat#water_patch')) {
+      const patch = M.get('boat#water_patch'); patch.resetAll();
+      s.batch = out.get('#white', WATER_MASK, OV_NONE); patch.render(P, s);
+    }
   }
   /** ArrowRenderer: the arrow model turned along its flight, quivering for a moment after it struck */
   /** ShulkerBulletRenderer: the spark spinning on three axes, and a larger see-through copy around it, at full brightness */

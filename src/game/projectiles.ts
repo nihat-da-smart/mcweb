@@ -1,6 +1,7 @@
 // The entities of the world that are neither mobs nor dropped items: arrows (AbstractArrow with Projectile) and primed
 // TNT (PrimedTnt). They move, hit and go off here; who gets hurt and how is the business of the mobs and the player.
 import type { Cart } from './carts';
+import type { Boat } from './boats';
 import type { Game } from '../engine/game';
 import { limitPistonMovement, type Pushed } from './pistonpush';
 import { F } from '../shared/stateinfo';
@@ -411,6 +412,9 @@ export class Projectiles {
     if (!sv.dead && !sv.spectator && !(a.owner === 'player' && !a.leftOwner) && !done?.has(g.mobs.world.player)) test(g.mobs.world.player, g.player.box());
     // minecarts can be shot
     if (g.carts) for (const c of g.carts.carts.list) if (!c.dead && !done?.has(c) && Math.abs(c.x - x0) < 8 && Math.abs(c.z - z0) < 8) test({ x: c.x, y: c.y, z: c.z, isPlayer: false, cart: c } as unknown as Target, g.carts.carts.box(c));
+    // and boats, though not the shooter's own until the arrow has left it (Projectile.canHitEntity, isPassengerOfSameVehicle)
+    const rides = a.owner === 'player' ? g.player.vehicle : (a.owner as Mob | null)?.vehicle;
+    if (g.boats) for (const b of g.boats.boats.list) if (!b.dead && !done?.has(b) && !(rides === b && !a.leftOwner) && Math.abs(b.x - x0) < 8 && Math.abs(b.z - z0) < 8) test({ x: b.x, y: b.y, z: b.z, isPlayer: false, boat: b } as unknown as Target, g.boats.boats.box(b));
     out.sort((p, q) => p.d - q.d);
     return out;
   }
@@ -426,11 +430,12 @@ export class Projectiles {
     if (crystal) { g.endFight.hurt(crystal, a.owner === 'player' ? 'player' : (a.owner as Mob | null)); tr.dealt = true; }
     else {
       const part = (t as PartTarget).dragonPart; if (part) { t = part.dragon; part.dragon.hitPart = part; }
-      const cart = (t as unknown as { cart?: Cart }).cart;
+      const cart = (t as unknown as { cart?: Cart }).cart, boat = (t as unknown as { boat?: Boat }).boat;
       const tType = t.isPlayer ? 'player' : (t as Mob).def?.type, ectx = { damage: 'trident', direct: false, entity: tType, attacker: a.owner === 'player' ? 'player' : undefined, directAttacker: 'trident', tool: tr.stack };
       const dmg = sv.ench.modify(tr.stack, 'damage', 8, ectx, sv.erand);
       tr.dealt = true;
       if (cart) g.carts.carts.hurt(cart, dmg, a.owner === 'player' && sv.creative, false, this.target(a.owner));
+      else if (boat) g.boats.boats.hurt(boat, dmg, a.owner === 'player' && sv.creative, this.target(a.owner));
       else {
         const src: HurtSource = { by: this.target(a.owner), x: a.x, y: a.y, z: a.z, mx: a.vx, mz: a.vz, arrow: a };
         const mob = t.isPlayer ? null : (t as Mob), hurt = mob ? mob.hurt('trident', dmg, src) : sv.hurt('trident', dmg, src);
@@ -474,12 +479,12 @@ export class Projectiles {
     const tType = t.isPlayer ? 'player' : (t as Mob).def?.type, ectx = { damage: 'arrow', direct: false, entity: tType, attacker: a.owner === 'player' ? 'player' : undefined, directAttacker: a.item === 'spectral_arrow' ? 'spectral_arrow' : 'arrow', tool: a.weapon ?? null };
     const base = a.weapon ? sv.ench.modify(a.weapon, 'damage', a.baseDamage, ectx, sv.erand) : a.baseDamage;
     let damage = Math.ceil(Math.min(Math.max(pow * base, 0), 2147483647));
-    const cart = (t as unknown as { cart?: Cart }).cart;
+    const cart = (t as unknown as { cart?: Cart }).cart, boat = (t as unknown as { boat?: Boat }).boat;
     // an arrow that pierces counts what it went through; past its level it is gone
     if (a.pierce) {
       a.pierced ??= new Set();
       if (a.pierced.size >= a.pierce + 1) { a.dead = true; return false; }
-      a.pierced.add(cart ?? t);
+      a.pierced.add(cart ?? boat ?? t);
     }
     // a critical arrow adds up to half as much again, and two
     if (a.crit) damage = Math.min(Math.floor(Math.random() * (Math.trunc(damage / 2) + 2)) + damage, 2147483647);
@@ -487,6 +492,14 @@ export class Projectiles {
       // VehicleEntity.hurtServer; MinecartTNT.hurtServer: a burning arrow sets it off at once, the harder the faster the arrow
       if (a.fireTicks > 0 && cart.type === 'tnt_minecart') g.carts.carts.explode(cart, pow * pow);
       else g.carts.carts.hurt(cart, damage, a.owner === 'player' && sv.creative, false, this.target(a.owner));
+      g.sounds.play(a.hitSound ?? 'entity.arrow.hit', 1, 1.2 / (Math.random() * 0.2 + 0.9), [a.x, a.y, a.z]);
+      if (!a.pierce) a.dead = true;
+      return false;
+    }
+    if (boat) {
+      // VehicleEntity.hurtServer (a burning arrow sets the boat alight for five seconds first)
+      if (a.fireTicks > 0) boat.fire = Math.max(boat.fire, 100);
+      g.boats.boats.hurt(boat, damage, a.owner === 'player' && sv.creative, this.target(a.owner));
       g.sounds.play(a.hitSound ?? 'entity.arrow.hit', 1, 1.2 / (Math.random() * 0.2 + 0.9), [a.x, a.y, a.z]);
       if (!a.pierce) a.dead = true;
       return false;

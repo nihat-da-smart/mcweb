@@ -31,8 +31,11 @@ const DEFAULT_TAGS: Record<string, string[]> = {
   allay_can_listen: ['note_block_play'],
 };
 
-/** a projectile (Projectile.getOwner) or a dropped item (ItemEntity.getOwner; wool dampens) that set an event off */
-export interface GThing { thing: 'projectile' | 'item'; owner: Target | null; dampens?: boolean; gone?: () => boolean }
+/**
+ * a source that is not alive: a projectile (Projectile.getOwner), a dropped item (ItemEntity.getOwner; wool dampens) or a
+ * vehicle (getControllingPassenger) that set an event off
+ */
+export interface GThing { thing: 'projectile' | 'item' | 'vehicle'; owner: Target | null; dampens?: boolean; gone?: () => boolean }
 /** GameEvent.Context.sourceEntity: a living thing (a mob or the player), or a projectile or dropped item with its owner */
 export type GSource = Target | GThing;
 export const isLiving = (s: GSource | null | undefined): s is Target => !!s && 'isPlayer' in s;

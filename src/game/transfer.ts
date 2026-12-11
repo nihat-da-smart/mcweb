@@ -5,6 +5,7 @@ import { FISH_BUCKETS } from './mobs/aquatic';
 import type { Game } from '../engine/game';
 import type { BlockEntity } from './blockentity';
 import { CART_TYPES, CART_HALF, CART_HEIGHT, type Cart, type CartType } from './carts';
+import { boatKind } from './boats';
 import type { ItemStack } from './items';
 import { F } from '../shared/stateinfo';
 
@@ -165,20 +166,21 @@ export class Transfer {
     return true;
   }
   private self(h: BlockEntity): Cont { return this.containerAt(h.x, h.y, h.z)!; }
-  /** a cart with items as a container (AbstractMinecartContainer): any slot from any side, and nobody is told when it changes */
-  cartCont(c: Cart): Cont {
+  /** a cart or chest boat with items as a container (ContainerEntity): any slot from any side, and nobody is told when it changes */
+  cartCont(c: { items?: (ItemStack | null)[] }): Cont {
     const list = c.items!;
     return { size: list.length, get: (i) => list[i], set: (i, st) => { list[i] = st; }, slots: () => this.flatSlots(list.length), canPlace: () => true, canTake: () => true, changed: () => {}, hopper: null };
   }
   /**
-   * HopperBlockEntity.getContainerAt: the container block at a position, or else one of the carts with items whose box
-   * reaches into that block (getEntityContainer picks at random when there are several).
+   * HopperBlockEntity.getContainerAt: the container block at a position, or else one of the carts and chest boats with items
+   * whose box reaches into that block (getEntityContainer picks at random when there are several).
    */
   anyContainerAt(x: number, y: number, z: number): Cont | null {
     const c = this.containerAt(x, y, z); if (c) return c;
-    const carts = this.game.carts; if (!carts) return null;
-    const found: Cart[] = [];
-    for (const k of carts.carts.inBox(x, y, z, x + 1, y + 1, z + 1)) if (k.items) found.push(k);
+    const carts = this.game.carts, boats = this.game.boats;
+    const found: { items?: (ItemStack | null)[] }[] = [];
+    if (carts) for (const k of carts.carts.inBox(x, y, z, x + 1, y + 1, z + 1)) if (k.items) found.push(k);
+    if (boats) for (const k of boats.boats.inBox(x, y, z, x + 1, y + 1, z + 1)) if (k.items) found.push(k);
     return found.length ? this.cartCont(found[Math.floor(Math.random() * found.length)]) : null;
   }
   /** ejectItems: one item into the container the spout points at */
@@ -206,10 +208,11 @@ export class Transfer {
   private suckInto(self: Cont, lx: number, ly: number, lz: number, aligned: boolean): boolean {
     const g = this.game, items = g.survival.items, ax = Math.floor(lx), ay = Math.floor(ly + 1.0), az = Math.floor(lz);
     let from = this.containerAt(ax, ay, az);
-    if (!from && g.carts) {
-      // getEntityContainer: a cart with items around the point one block up
-      const found: Cart[] = [];
-      for (const k of g.carts.carts.inBox(lx - 0.5, ly + 0.5, lz - 0.5, lx + 0.5, ly + 1.5, lz + 0.5)) if (k.items && k.items !== (self as any).list) found.push(k);
+    if (!from && (g.carts || g.boats)) {
+      // getEntityContainer: a cart or chest boat with items around the point one block up
+      const found: { items?: (ItemStack | null)[] }[] = [];
+      if (g.carts) for (const k of g.carts.carts.inBox(lx - 0.5, ly + 0.5, lz - 0.5, lx + 0.5, ly + 1.5, lz + 0.5)) if (k.items && k.items !== (self as any).list) found.push(k);
+      if (g.boats) for (const k of g.boats.boats.inBox(lx - 0.5, ly + 0.5, lz - 0.5, lx + 0.5, ly + 1.5, lz + 0.5)) if (k.items) found.push(k);
       if (found.length) from = this.cartCont(found[Math.floor(Math.random() * found.length)]);
     }
     if (from) {
@@ -350,6 +353,8 @@ export class Transfer {
     const target = g.world.getState(tx, ty, tz), hit = (bx: number[]) => bx[0] < tx + 1 && bx[3] > tx && bx[1] < ty + 1 && bx[4] > ty && bx[2] < tz + 1 && bx[5] > tz;
     /** ItemStack.hurtAndBreak: the tool wears, and is gone when it is worn out */
     const wear = () => { if (!sv.items.damageable(stack)) return; stack.damage = (stack.damage ?? 0) + 1; if (stack.damage >= sv.items.maxDamage(id)) stack.count = 0; };
+    // BoatDispenseItemBehavior: a boat on the water in front, else the item is thrown out
+    if (g.boats && boatKind(id)) return g.boats.dispense(stack, x, y, z, DX[dir], DY[dir], DZ[dir]);
     // MinecartDispenseItemBehavior: a cart goes onto the rail in front (or the one a block lower), else the item is thrown out
     if (g.carts && (CART_TYPES as string[]).includes(id)) {
       const R = g.sim.rails, slope = (st: number) => R.shape[st] >= 2 && R.shape[st] <= 5;

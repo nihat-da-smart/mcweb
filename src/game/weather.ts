@@ -208,6 +208,8 @@ export class Weather {
     }
     for (const e of sv.entities.items) if (!e.dead && hit([e.x - 0.125, e.y, e.z - 0.125, e.x + 0.125, e.y + 0.25, e.z + 0.125])) sv.entities.hurt(e, 5);
     for (const c of g.carts.carts.list) if (!c.dead && hit(g.carts.carts.box(c))) g.carts.carts.hurt(c, 5, false);
+    // Entity.thunderHit: a boat catches fire and takes the bolt's five points
+    for (const b of g.boats.boats.list.slice()) if (!b.dead && hit(g.boats.boats.box(b))) { b.fire = b.fire > 0 ? b.fire + 1 : 160; g.boats.boats.hurt(b, 5, false, null); }
   }
 
   // ---------------- the client side

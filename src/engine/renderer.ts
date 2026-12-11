@@ -1,6 +1,6 @@
 // WebGL2 renderer: terrain (solid/cutout + translucent), sky (disc, sunrise, sun, moon, stars), fog, block outline.
 import { aabbVisible, frustumPlanes, mul, perspective, program, rotX, rotY, rotZ, scale, translate, uniforms, viewRot, Mat, ident } from './gl';
-import { EntityBatch, CULL, DECAL, SHADOW, SWIRL, PARTICLE, END_PORTAL, END_GATEWAY, RAYS, SEE_THROUGH, NAME, GLINT, OV_HURT, OV_WHITE } from './geom';
+import { EntityBatch, CULL, DECAL, SHADOW, SWIRL, PARTICLE, END_PORTAL, END_GATEWAY, RAYS, SEE_THROUGH, NAME, GLINT, WATER_MASK, OV_HURT, OV_WHITE } from './geom';
 import type { Chunk, MeshSink } from './world';
 import { Atlas } from './atlas';
 import type { AssetsJson } from '../shared/models';
@@ -260,6 +260,17 @@ export class Renderer implements MeshSink {
       const tex = b.mode === RAYS ? this.whiteTexture() : b.mode === SWIRL || b.mode === GLINT || name[0] === '~' ? this.repeatTexture(name.replace('~', '')) : this.entityTexture(name); if (!tex) continue;
       const mask = bar >= 0 ? this.entityTexture(b.tex.slice(bar + 1)) : null; if (bar >= 0 && !mask) continue;
       if (!any) { any = true; gl.uniform1f(this.tu.uCutout, 0.1); gl.uniform3f(this.tu.uOffset, 0, 0, 0); gl.activeTexture(gl.TEXTURE0); }
+      if (b.mode === WATER_MASK) {
+        // RenderTypes.waterMask (RenderPipelines.WATER_MASK): only the depth, so that the water drawn later stays out of the boats
+        if (noDepth) { noDepth = false; gl.enable(gl.DEPTH_TEST); }
+        if (shadow) { gl.disable(gl.POLYGON_OFFSET_FILL); shadow = false; }
+        gl.depthFunc(gl.LEQUAL); gl.disable(gl.BLEND); gl.depthMask(true); gl.colorMask(false, false, false, false);
+        gl.bindTexture(gl.TEXTURE_2D, this.whiteTexture());
+        this.drawDyn(b.batch, true);
+        gl.colorMask(true, true, true, true);
+        if (decal) { gl.enable(gl.BLEND); gl.depthMask(false); }
+        continue;
+      }
       if (b.mode >= DECAL && !decal) { decal = true; gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); }
       // RenderType.entityShadow: no alpha test to speak of, and a depth bias like the crumbling overlay
       // RenderTypes.energySwirl: added on top (ADDITIVE_TRANSPARENCY)

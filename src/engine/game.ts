@@ -22,6 +22,8 @@ import { Effects } from './dynamic';
 import { RandomTicks } from '../sim/randomtick';
 import { BiomeZoom } from '../gen/climate';
 import { CartGame } from '../game/cartgame';
+import { BoatGame } from '../game/boatgame';
+import type { Boat } from '../game/boats';
 import { Mounts } from '../game/mountgame';
 import { setAnimations } from './mobanim';
 import { Weather, NONE as P_NONE, RAIN as P_RAIN, SNOW as P_SNOW } from '../game/weather';
@@ -187,7 +189,7 @@ export class Game {
   dimType(dim = this.dim): any { return dim === OVERWORLD ? this.worldgen.dimension : this.worldgen.dims?.[dim]?.dimension ?? this.worldgen.dimension; }
   /** the dragon part the crosshair is on; the end crystal it is on */
   mobHitPart: DragonPart | null = null; crystalHit: Crystal | null = null;
-  hit: Hit | null = null; mobHit: Mob | null = null; cartHit: Cart | null = null; knotHit: Knot | null = null; ballHit: import('../game/projectiles').Fireball | null = null; bulletHit: import('../game/projectiles').Bullet | null = null; frameHit: ItemFrame | null = null; itemFrames!: ItemFrames; paintingHit: Painting | null = null; paintings!: Paintings; carts!: CartGame; mounts!: Mounts; weather!: Weather; survival!: Survival;
+  hit: Hit | null = null; mobHit: Mob | null = null; cartHit: Cart | null = null; knotHit: Knot | null = null; ballHit: import('../game/projectiles').Fireball | null = null; bulletHit: import('../game/projectiles').Bullet | null = null; frameHit: ItemFrame | null = null; itemFrames!: ItemFrames; paintingHit: Painting | null = null; paintings!: Paintings; carts!: CartGame; boatHit: Boat | null = null; boats!: BoatGame; mounts!: Mounts; weather!: Weather; survival!: Survival;
   /** Biome.getPrecipitationAt: 0 none, 1 rain, 2 snow */
   precipitationAt: (x: number, y: number, z: number) => number = () => P_NONE;
   /** the stack on the cursor of the creative inventory: it stays there when the screen closes, as in the game */
@@ -386,13 +388,14 @@ export class Game {
     this.player = new Player(world, this.blocks, this.info, this.worldgen.blockTags);
     this.mobs = new Mobs(this); this.raids = new Raids(this); this.mobCracks.clear(); this.elderGhosts.length = 0; this.projectiles = new Projectiles(this); this.itemFrames = new ItemFrames(this); this.paintings = new Paintings(this);
     this.signs ??= new Signs(this);
-    // Level.getEntityCollisions: the shulkers are solid to whatever moves (Shulker.canBeCollidedWith)
+    // Level.getEntityCollisions: the shulkers and the boats are solid to whatever moves (Shulker and AbstractBoat.canBeCollidedWith)
     this.info.entityBoxes = (r, out) => {
       for (const sh of this.mobs.shulkers()) {
         if (!sh.alive) continue;
         const q = sh.box();
         if (r[0] - 1e-7 < q[3] && r[3] + 1e-7 > q[0] && r[1] - 1e-7 < q[4] && r[4] + 1e-7 > q[1] && r[2] - 1e-7 < q[5] && r[5] + 1e-7 > q[2]) out.push(q[0], q[1], q[2], q[3], q[4], q[5]);
       }
+      this.boats?.boats.collisionBoxes(r, out);
     };
     this.sleep = new Sleep(this);
     this.player.effect = (id) => this.survival.effects.amp(id);
@@ -422,7 +425,7 @@ export class Game {
       this.vibes.post('step', p.x, p.y, p.z, this.mobs.player, support);
     };
     this.sim = this.createSim(world, seed);
-    this.carts = new CartGame(this); this.mounts = new Mounts(this);
+    this.carts = new CartGame(this); this.mounts = new Mounts(this); this.boats = new BoatGame(this);
     this.weather = new Weather(this);
     this.sim.redstone.rodSparks = (x, y, z, axis) => this.weather.sparks(x, y, z, axis, 10, 19);
     this.placement = new Placement(this.blocks, this.info, { getState: (x, y, z) => world.getState(x, y, z), setState: (x, y, z, st) => world.setState(x, y, z, st), rawLight: (x, y, z) => { const l = world.getLight(x, y, z); return l < 0 ? 15 : Math.max(l >> 4, l & 15); } }, this.worldgen.blockTags, this.sim.rules, this.sim.shapes);
@@ -462,7 +465,7 @@ export class Game {
       if (saved.survival) this.survival.load(saved.survival); else { this.survival.inv.load(saved.hotbar); this.slot = saved.slot ?? 0; this.survival.setMode(this.survival.mode); }
       // what lives in the dimension: its mobs, arrows and tnt, dropped items and orbs (older saves kept the overworld's with the player)
       const here = dimSaved ?? (dim === (saved.dim ?? OVERWORLD) ? { mobs: saved.mobs, projectiles: saved.projectiles, items: saved.survival?.items, orbs: saved.survival?.orbs } : {});
-      this.raids.load(here.raids); this.mobs.load(here.mobs); this.projectiles.load(here.projectiles); this.itemFrames.load(here.frames); this.paintings.load(here.paintings); this.trials.load(here.ominousItems);
+      this.raids.load(here.raids); this.mobs.load(here.mobs); this.boats.load(here.boats); this.projectiles.load(here.projectiles); this.itemFrames.load(here.frames); this.paintings.load(here.paintings); this.trials.load(here.ominousItems);
       this.survival.entities.load(here.items); this.survival.orbs.load(here.orbs);
       // (saves from before the crystals were entities hold their spawn data)
       this.portals.load(here.portals); this.endFight.load(here.fight, Array.isArray(here.crystals) ? here.crystals : []);
@@ -492,7 +495,7 @@ export class Game {
     this.saveNow();
     for (let i = 0; i < 40 && this.world.pendingSaves() > 0; i++) await this.world.flush(256);
     this.world.dispose(); this.store.close(); this.save_ = null; this.ready = false;
-    this.sounds.stopAll(); this.ambience?.dispose(); this.carts?.clear(); this.weather?.clear();
+    this.sounds.stopAll(); this.ambience?.dispose(); this.carts?.clear(); this.boats?.clear(); this.weather?.clear();
   }
   /** enter a world from the menus */
   async play(save: SaveInfo) {
@@ -511,7 +514,7 @@ export class Game {
     if (!this.save_ || !this.spawned || !this.world || this.world.disposed) return;
     const p = this.player;
     // the things of the dimension under its own key; the player's own state with the dimension they are in
-    void this.store.setMeta('dim:' + this.dim, { raids: this.raids.save(), mobs: this.mobs.save(), projectiles: this.projectiles.save(), items: this.survival.entities.save(), orbs: this.survival.orbs.save(), portals: this.portals.save(), fight: this.endFight.save(), frames: this.itemFrames.save(), paintings: this.paintings.save(), ominousItems: this.trials.save() });
+    void this.store.setMeta('dim:' + this.dim, { raids: this.raids.save(), mobs: this.mobs.save(), boats: this.boats.save(), projectiles: this.projectiles.save(), items: this.survival.entities.save(), orbs: this.survival.orbs.save(), portals: this.portals.save(), fight: this.endFight.save(), frames: this.itemFrames.save(), paintings: this.paintings.save(), ominousItems: this.trials.save() });
     void this.store.setMeta('player', { dim: this.dim, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, dayTime: this.dayTime, flying: p.flying, survival: this.survival.save(), spawn: this.worldSpawn, trader: this.mobs.traderData, sleep: this.sleep.save(), seenCredits: this.seenCredits || undefined, rules: this.rules, tickSpeed: this.randomTickSpeed, fireRadius: this.fireSpreadRadius, portalDelay: this.netherPortalDelay, portalCreativeDelay: this.netherPortalCreativeDelay, weather: this.weather.save() });
     void this.world.flush(64);
   }
@@ -578,7 +581,8 @@ export class Game {
   /** key.inventory */
   openInventory() {
     if (this.survival.dead) return;
-    // MultiPlayerGameMode.isServerControlledInventory: on a horse the key asks the horse for its inventory
+    // MultiPlayerGameMode.isServerControlledInventory: on a horse the key asks the horse for its inventory, in a chest boat it opens the chest
+    if (this.boats.openInventory()) return;
     const h = this.mounts.horse; if (h) { this.mounts.openInventory(h); return; }
     this.survival.stopDestroy();
     this.ui.open(this.survival.creative ? new CreativeScreen(this) : new InventoryScreen(this));
@@ -637,7 +641,7 @@ export class Game {
     const n = this.blocks.name(s); if (n !== 'scaffolding' && n !== 'light') return false;
     return this.survival?.inv.items[this.survival.inv.selected]?.id === n;
   }
-  clip(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, reach: number, sources = false, visual = false): Hit | null {
+  clip(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, reach: number, sources: boolean | 'any' = false, visual = false): Hit | null {
     const w = this.world, info = this.info;
     let x = Math.floor(ox), y = Math.floor(oy), z = Math.floor(oz);
     const sx = Math.sign(dx), sy = Math.sign(dy), sz = Math.sign(dz);
@@ -648,14 +652,15 @@ export class Game {
       if (s !== 0) {
         // the camera collides with what the player collides with, except glass (ClipContext.Block.VISUAL)
         let sh = visual ? (info.isA(this.blocks.name(s), 'TransparentBlock') ? 0 : info.collision[s]) : info.outline[s];
-        const src = sources && (info.fluid[s] & 4) !== 0;
+        // (ClipContext.Fluid.ANY, for boats: every fluid, flowing or not)
+        const src = sources === 'any' ? (info.fluid[s] & 3) !== 0 : sources && (info.fluid[s] & 4) !== 0;
         // ScaffoldingBlock.getShape and LightBlock.getShape: to a player with one of them in the main hand, a whole block
         // (EntityCollisionContext.isHoldingItem)
         if (!visual && this.holdsOwnOutline(s)) sh = 1;
         if (sh !== 0 || src) {
           // ClipContext.Fluid.SOURCE_ONLY (buckets): a source block counts with the box of its surface
           let a = info.shapes[sh];
-          if (src) { const h = (info.fluid[w.getState(x, y + 1, z)] & 3) === (info.fluid[s] & 3) ? 1 : 8 / 9, fa = new Float32Array((sh !== 0 ? a.length : 0) + 6); if (sh !== 0) fa.set(a); fa.set([0, 0, 0, 1, h, 1], fa.length - 6); a = fa; } let best = reach, face = -1; const o = info.flags[s] & F.OFFSET ? info.offset(this.blocks.name(s), x, z) : [0, 0, 0];
+          if (src) { const h = (info.fluid[w.getState(x, y + 1, z)] & 3) === (info.fluid[s] & 3) ? 1 : Math.fround((info.fluid[s] >> 4) / 9), fa = new Float32Array((sh !== 0 ? a.length : 0) + 6); if (sh !== 0) fa.set(a); fa.set([0, 0, 0, 1, h, 1], fa.length - 6); a = fa; } let best = reach, face = -1; const o = info.flags[s] & F.OFFSET ? info.offset(this.blocks.name(s), x, z) : [0, 0, 0];
           const lo = [0, 0, 0], hi = [0, 0, 0], org = [ox, oy, oz], dir = [dx, dy, dz];
           for (let k = 0; k < a.length; k += 6) {
             lo[0] = x + a[k] + o[0]; lo[1] = y + a[k + 1] + o[1]; lo[2] = z + a[k + 2] + o[2]; hi[0] = x + a[k + 3] + o[0]; hi[1] = y + a[k + 4] + o[1]; hi[2] = z + a[k + 5] + o[2];
@@ -683,6 +688,7 @@ export class Game {
   /** ServerGamePacketListenerImpl.tryPickItem: select the block's item, fetch it from the inventory, or (creative) conjure it */
   private pickBlock() {
     if (this.cartHit) { const cid = this.carts.pickItem(this.cartHit); if (this.assets.items?.[cid]) this.pickItemId(cid); return; }
+    if (this.boatHit) { const bid = this.boats.pickItem(this.boatHit); if (this.assets.items?.[bid]) this.pickItemId(bid); return; }
     if (!this.hit) return;
     // (PistonHeadBlock.getCloneItemStack: the head of a piston stands for the piston)
     const hb = this.blocks.name(this.hit.state);
@@ -728,6 +734,7 @@ export class Game {
           if (this.survival.entities) for (const e of this.survival.entities.items) if (!e.dead && hit([e.x - 0.125, e.y, e.z - 0.125, e.x + 0.125, e.y + 0.25, e.z + 0.125])) n++;
           for (const a of this.projectiles.arrows) if (!a.dead && hit([a.x - 0.25, a.y, a.z - 0.25, a.x + 0.25, a.y + 0.5, a.z + 0.25])) n++;
           if (this.carts) for (const c of this.carts.carts.inBox(x0, y0, z0, x1, y1, z1)) { void c; n++; }
+          if (this.boats) for (const b of this.boats.boats.inBox(x0, y0, z0, x1, y1, z1)) { void b; n++; }
         }
         return n;
       },
@@ -831,6 +838,7 @@ export class Game {
       if (game.survival.entities) yield* game.survival.entities.pushed();
       yield* game.projectiles.pushed();
       if (game.carts) yield* game.carts.pushed();
+      if (game.boats) yield* game.boats.pushed();
     }, () => sim.gameTime);
     sim.pistons.onMove = (e, np) => { if (this.ready) push.onMove(e, np); };
     // containers keep their contents with the engine: what comparators read, what dispensers and droppers do
@@ -1233,6 +1241,7 @@ export class Game {
         const q = [p.x + sh[k], p.y + sh[k + 1], p.z + sh[k + 2], p.x + sh[k + 3], p.y + sh[k + 4], p.z + sh[k + 5]];
         for (const m of this.mobs.list) if (m.alive && Math.abs(m.x - p.x) < 4 && Math.abs(m.z - p.z) < 4 && hitsBox(q, m.box())) return false;
         for (const c of this.carts.carts.list) if (!c.dead && hitsBox(q, this.carts.carts.box(c))) return false;
+        for (const b of this.boats.boats.list) if (!b.dead && hitsBox(q, this.boats.boats.box(b))) return false;
       }
     }
     // BlockItem.place sets the block with flags 11, setPlacedBy adds the second half of double blocks with flags 3
@@ -1346,6 +1355,8 @@ export class Game {
   }
   private startAttack(): boolean {
     if (this.missTime > 0) return false;
+    // LocalPlayer.isHandsBusy: the hands are on the paddles
+    if (this.boats.handsBusy()) return false;
     const sv = this.survival;
     // a spectator's click does nothing here (it would enter the view of a mob)
     if (sv.spectator) return true;
@@ -1405,6 +1416,12 @@ export class Game {
       this.swingAttack();
       return false;
     }
+    if (this.boatHit) {
+      this.boats.attack(this.boatHit); sv.resetAttackStrength();
+      if (sv.creative) this.destroyDelay = 5;
+      this.swingAttack();
+      return false;
+    }
     const h = this.targetBlock(); let end = false;
     if (h) {
       // startDestroyBlock: at once with instabuild, else digging begins; an adventure player may not dig (Player.blockActionRestricted)
@@ -1434,6 +1451,8 @@ export class Game {
     // nothing can be used while a block is being dug
     if (sv.destroying) return;
     this.rightClickDelay = 4;
+    // LocalPlayer.isHandsBusy: rowing
+    if (this.boats.handsBusy()) return;
     if (sv.spectator) {
       // ServerPlayerGameMode.useItemOn: a spectator opens what has a menu (to look, not to touch), nothing else
       const h = this.hit; if (h && !this.mobHit && this.hasMenu(h.state, h.x, h.y, h.z)) this.openMenu(h.x, h.y, h.z, h.state, true);
@@ -1603,6 +1622,9 @@ export class Game {
     } else if (this.cartHit) {
       // Entity.interact: only the main hand's turn counts for carts (the furnace cart looks at what that hand holds)
       if (hand === 0 && this.carts.interact(this.cartHit)) { swing(); return true; }
+    } else if (this.boatHit) {
+      // AbstractBoat.interact: getting in, or a chest boat's chest (the same for either hand, so the main hand's turn)
+      if (hand === 0 && this.boats.interact(this.boatHit)) { swing(); return true; }
     } else if (h) {
       // MultiPlayerGameMode.performUseItemOn: the block reacts first, unless the player sneaks with something in a hand
       const count = held ? held.count : 0, sneaking = this.input.shift && (!!inv.items[inv.selected] || !!inv.items[40]);
@@ -1726,39 +1748,43 @@ export class Game {
       this.cartHit = null;
       const ch = this.survival.spectator ? null : this.carts.pick(p.x, ey, p.z, e[0], e[1], e[2], this.survival.creative ? 5 : 3);
       if (ch && ch.dist < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity) && (!mh || !this.mobHit || ch.dist < mh.dist)) { this.cartHit = ch.cart; this.mobHit = null; this.hit = null; }
+      // and so does a boat (AbstractBoat.isPickable), not the one the player sits in
+      this.boatHit = null;
+      const oh = this.survival.spectator ? null : this.boats.pick(p.x, ey, p.z, e[0], e[1], e[2], this.survival.creative ? 5 : 3);
+      if (oh && oh.dist < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity) && (!this.mobHit || oh.dist < (mh?.dist ?? Infinity)) && (!this.cartHit || oh.dist < (ch?.dist ?? Infinity))) { this.boatHit = oh.boat; this.mobHit = null; this.cartHit = null; this.hit = null; }
       // a knot on a fence counts like a mob
       this.knotHit = null;
       const kh = this.survival.spectator ? null : this.mobs.pickKnot(p.x, ey, p.z, e[0], e[1], e[2], this.survival.creative ? 5 : 3);
-      if (kh && kh.dist < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity) && (!this.mobHit || kh.dist < (mh?.dist ?? Infinity)) && (!this.cartHit || kh.dist < (ch?.dist ?? Infinity))) {
-        this.knotHit = kh.knot; this.mobHit = null; this.cartHit = null; this.hit = null;
+      if (kh && kh.dist < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity) && (!this.mobHit || kh.dist < (mh?.dist ?? Infinity)) && (!this.cartHit || kh.dist < (ch?.dist ?? Infinity)) && (!this.boatHit || kh.dist < (oh?.dist ?? Infinity))) {
+        this.knotHit = kh.knot; this.mobHit = null; this.cartHit = null; this.boatHit = null; this.hit = null;
       }
       // a ghast's fireball is a target too (Projectile.isPickable, a block of pick radius): a blow sends it back
       this.ballHit = null;
       const bh = this.survival.spectator ? null : this.projectiles.pickFireball(p.x, ey, p.z, e[0], e[1], e[2], this.survival.creative ? 5 : 3);
-      if (bh && bh.dist < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity) && (!this.mobHit || bh.dist < (mh?.dist ?? Infinity)) && (!this.cartHit || bh.dist < (ch?.dist ?? Infinity)) && (!this.knotHit || bh.dist < (kh?.dist ?? Infinity))) {
-        this.ballHit = bh.ball; this.mobHit = null; this.cartHit = null; this.knotHit = null; this.hit = null;
+      if (bh && bh.dist < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity) && (!this.mobHit || bh.dist < (mh?.dist ?? Infinity)) && (!this.cartHit || bh.dist < (ch?.dist ?? Infinity)) && (!this.boatHit || bh.dist < (oh?.dist ?? Infinity)) && (!this.knotHit || bh.dist < (kh?.dist ?? Infinity))) {
+        this.ballHit = bh.ball; this.mobHit = null; this.cartHit = null; this.boatHit = null; this.knotHit = null; this.hit = null;
       }
       // and so is a shulker's bullet (ShulkerBullet.isPickable)
       this.bulletHit = null;
       const uh = this.survival.spectator ? null : this.projectiles.pickBullet(p.x, ey, p.z, e[0], e[1], e[2], this.survival.creative ? 5 : 3);
-      if (uh && uh.dist < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity) && (!this.mobHit || uh.dist < (mh?.dist ?? Infinity)) && (!this.cartHit || uh.dist < (ch?.dist ?? Infinity)) && (!this.knotHit || uh.dist < (kh?.dist ?? Infinity)) && (!this.ballHit || uh.dist < (bh?.dist ?? Infinity))) {
-        this.bulletHit = uh.bullet; this.ballHit = null; this.mobHit = null; this.cartHit = null; this.knotHit = null; this.hit = null;
+      if (uh && uh.dist < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity) && (!this.mobHit || uh.dist < (mh?.dist ?? Infinity)) && (!this.cartHit || uh.dist < (ch?.dist ?? Infinity)) && (!this.boatHit || uh.dist < (oh?.dist ?? Infinity)) && (!this.knotHit || uh.dist < (kh?.dist ?? Infinity)) && (!this.ballHit || uh.dist < (bh?.dist ?? Infinity))) {
+        this.bulletHit = uh.bullet; this.ballHit = null; this.mobHit = null; this.cartHit = null; this.boatHit = null; this.knotHit = null; this.hit = null;
       }
       // an item frame on a wall (BlockAttachedEntity.isPickable)
       this.frameHit = null;
       const fh = this.survival.spectator ? null : this.itemFrames.pick(p.x, ey, p.z, e[0], e[1], e[2], this.survival.creative ? 5 : 3);
-      if (fh && fh.dist < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity) && (!this.mobHit || fh.dist < (mh?.dist ?? Infinity)) && (!this.cartHit || fh.dist < (ch?.dist ?? Infinity)) && (!this.knotHit || fh.dist < (kh?.dist ?? Infinity)) && (!this.ballHit || fh.dist < (bh?.dist ?? Infinity)) && (!this.bulletHit || fh.dist < (uh?.dist ?? Infinity)) && (!this.crystalHit || fh.dist < (xh?.dist ?? Infinity))) {
-        this.frameHit = fh.frame; this.bulletHit = null; this.ballHit = null; this.mobHit = null; this.cartHit = null; this.knotHit = null; this.crystalHit = null; this.hit = null;
+      if (fh && fh.dist < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity) && (!this.mobHit || fh.dist < (mh?.dist ?? Infinity)) && (!this.cartHit || fh.dist < (ch?.dist ?? Infinity)) && (!this.boatHit || fh.dist < (oh?.dist ?? Infinity)) && (!this.knotHit || fh.dist < (kh?.dist ?? Infinity)) && (!this.ballHit || fh.dist < (bh?.dist ?? Infinity)) && (!this.bulletHit || fh.dist < (uh?.dist ?? Infinity)) && (!this.crystalHit || fh.dist < (xh?.dist ?? Infinity))) {
+        this.frameHit = fh.frame; this.bulletHit = null; this.ballHit = null; this.mobHit = null; this.cartHit = null; this.boatHit = null; this.knotHit = null; this.crystalHit = null; this.hit = null;
       }
       // a painting too
       this.paintingHit = null;
       const ph = this.survival.spectator ? null : this.paintings.pick(p.x, ey, p.z, e[0], e[1], e[2], this.survival.creative ? 5 : 3);
-      if (ph && ph.dist < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity) && (!this.mobHit || ph.dist < (mh?.dist ?? Infinity)) && (!this.cartHit || ph.dist < (ch?.dist ?? Infinity)) && (!this.knotHit || ph.dist < (kh?.dist ?? Infinity)) && (!this.ballHit || ph.dist < (bh?.dist ?? Infinity)) && (!this.bulletHit || ph.dist < (uh?.dist ?? Infinity)) && (!this.crystalHit || ph.dist < (xh?.dist ?? Infinity)) && (!this.frameHit || ph.dist < (fh?.dist ?? Infinity))) {
-        this.paintingHit = ph.painting; this.frameHit = null; this.bulletHit = null; this.ballHit = null; this.mobHit = null; this.cartHit = null; this.knotHit = null; this.crystalHit = null; this.hit = null;
+      if (ph && ph.dist < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity) && (!this.mobHit || ph.dist < (mh?.dist ?? Infinity)) && (!this.cartHit || ph.dist < (ch?.dist ?? Infinity)) && (!this.boatHit || ph.dist < (oh?.dist ?? Infinity)) && (!this.knotHit || ph.dist < (kh?.dist ?? Infinity)) && (!this.ballHit || ph.dist < (bh?.dist ?? Infinity)) && (!this.bulletHit || ph.dist < (uh?.dist ?? Infinity)) && (!this.crystalHit || ph.dist < (xh?.dist ?? Infinity)) && (!this.frameHit || ph.dist < (fh?.dist ?? Infinity))) {
+        this.paintingHit = ph.painting; this.frameHit = null; this.bulletHit = null; this.ballHit = null; this.mobHit = null; this.cartHit = null; this.boatHit = null; this.knotHit = null; this.crystalHit = null; this.hit = null;
       }
       this.handleKeybinds();
       if (this.missTime > 0) this.missTime--;
-    } else { this.hit = null; this.mobHit = null; this.cartHit = null; this.knotHit = null; this.ballHit = null; this.bulletHit = null; this.frameHit = null; this.paintingHit = null; this.crystalHit = null; this.missTime = 10000; this.survival.stopDestroy(); }
+    } else { this.hit = null; this.mobHit = null; this.cartHit = null; this.boatHit = null; this.knotHit = null; this.ballHit = null; this.bulletHit = null; this.frameHit = null; this.paintingHit = null; this.crystalHit = null; this.missTime = 10000; this.survival.stopDestroy(); }
     // ServerLevel.tick: the weather, scheduled ticks, then the chunks (lightning, ice and snow, random block ticks), then block events (pistons)
     this.weather.tick();
     this.sim.tick(() => {
@@ -1789,6 +1815,8 @@ export class Game {
     this.weather.tickBolts();
     // minecarts, with whoever rides in them
     this.carts.preTick(); this.carts.tick();
+    // boats, with whoever rides in them
+    this.boats.preTick(); this.boats.tick();
     this.player.hungry = !this.survival.creative && this.survival.food <= 6;
     this.sleep.tick();
     if (this.overlayTime > 0) this.overlayTime--;
@@ -1808,7 +1836,7 @@ export class Game {
       const inp = { forward: k.up.isDown, backward: k.down.isDown, left: k.left.isDown, right: k.right.isDown, jump: k.jump.isDown, shift: k.shift.isDown, sprint: k.sprint.isDown };
       // a passenger does not walk: the cart has already moved it, the keys only say where it would like to go
       const before = p.box();
-      if (p.vehicle) { const was = !!p.keys?.jump; p.keys = inp; this.mounts.rideInput(was); } else this.player.tick(inp);
+      if (p.vehicle) { const was = !!p.keys?.jump; p.keys = inp; this.mounts.rideInput(was); this.boats.input(inp); } else this.player.tick(inp);
       if (!this.survival.spectator) this.touchBlocks();
       this.survival.tickSpin(before);
       // Block.stepOn: redstone ore lights up under feet that do not sneak (Entity.getOnPosLegacy, a fifth of a block down)
@@ -1881,7 +1909,8 @@ export class Game {
       // Camera.setup for a sleeper: the eyes of the lying pose (0.2) and 0.3 more, looking along the bed
       const ex = p.ox + (p.x - p.ox) * a, ey = asleep ? p.y + 0.2 + (third ? 0 : 0.3) : p.eyeY(a), ez = p.oz + (p.z - p.oz) * a;
       // a detached camera (F5) looks at the player from four blocks away, from behind or (mirrored) from the front
-      let cx = ex, cy = ey, cz = ez, yaw = asleep && !third ? this.sleep.viewYaw() : p.yaw, pitch = asleep && !third ? 0 : p.pitch;
+      // (the turn a boat gave the player this tick is spread over the frames: Entity.getViewYRot between yRotO and yRot)
+      let cx = ex, cy = ey, cz = ez, yaw = asleep && !third ? this.sleep.viewYaw() : p.yaw - p.turnO * (1 - a), pitch = asleep && !third ? 0 : p.pitch;
       if (third) {
         if (o.cameraType === 2) { yaw += 180; pitch = -pitch; }
         const yr = (yaw * Math.PI) / 180, pr = (pitch * Math.PI) / 180, f = [-Math.sin(yr) * Math.cos(pr), -Math.sin(pr), Math.cos(yr) * Math.cos(pr)], dist = this.maxZoom(ex, ey, ez, f, 4);
@@ -2109,6 +2138,16 @@ export class Game {
           drawShadow(this.special.batches, w, this.info, c.xo + (c.x - c.xo) * pt, c.yo + (c.y - c.yo) * pt, c.zo + (c.z - c.zo) * pt, 0.7, 1, frame.x, frame.y, frame.z, darken);
         }
       }
+      // boats and rafts (lit where their eyes are, Entity.getLightProbePosition)
+      if (hasModels && this.boats.boats.list.length) {
+        const BG = this.boats.boats;
+        for (const bt of BG.list) {
+          if (bt.dead || Math.abs(bt.x - frame.x) > 96 || Math.abs(bt.z - frame.z) > 96) continue;
+          const light = w.getLight(Math.floor(bt.x), Math.floor(bt.y + 0.5625), Math.floor(bt.z));
+          this.mobRenderer.drawBoat(bt, BG, this.special.batches, frame.x, frame.y, frame.z, pt, light);
+          drawShadow(this.special.batches, w, this.info, bt.xo + (bt.x - bt.xo) * pt, bt.yo + (bt.y - bt.yo) * pt, bt.zo + (bt.z - bt.zo) * pt, 0.8, 1, frame.x, frame.y, frame.z, darken);
+        }
+      }
       if (this.projectiles.tnt.length) {
         const tntState = this.blocks.id('tnt');
         for (const t of this.projectiles.tnt) {
@@ -2189,6 +2228,8 @@ export class Game {
   }
   /** a teleport by command */
   teleport(x: number, y: number, z: number, yaw: number, pitch: number) {
+    // (a player in a boat gets out first)
+    const bt = this.boats?.riding(); if (bt) this.boats.boats.stopRiding(bt, this.player as unknown as import('../game/boats').BoatPeer);
     const p = this.player; p.setPos(x, y, z); p.yaw = yaw; p.pitch = Math.max(-90, Math.min(90, pitch)); p.fallDistance = 0;
   }
   /** the game rules the port knows, saved with the world */

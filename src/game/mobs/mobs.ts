@@ -1,6 +1,7 @@
 // All mobs of the world: ticking, spawning at chunk generation (NaturalSpawner.spawnMobsForChunkGeneration), the player's
 // attacks and interactions, saving. Mobs in chunks that are not loaded stay in the list and simply wait.
 import { Trading } from '../trading';
+import type { Boat, BoatPeer } from '../boats';
 import { Villager, startCure, type GroundItem } from './villager';
 import { IronGolem, SnowGolem } from './golem';
 import { Knot, canBeLeashed, elasticPull, type Holder, type HolderInfo } from './leash';
@@ -119,7 +120,9 @@ export class Mobs {
       biomeTag: (biome, tag) => (g.worldgen.biomeTags['minecraft:' + tag] ?? []).includes('minecraft:' + biome),
       canSurvive: (x, y, z, block) => g.sim.rules.canSurvive(b.id(block), x, y, z, g.sim),
       eject: (m) => { if (g.player.vehicle === m) g.mounts.dismount(); }, riderFall: (dist, mult, type) => sv().riderFall(dist, mult, type),
-      dismountPlayer: () => { if (g.player.vehicle) g.mounts.dismount(); }, dismount: (m) => this.dismount(m),
+      dismountPlayer: () => { const bt = g.boats?.riding(); if (bt) g.boats.boats.stopRiding(bt, g.player as unknown as BoatPeer); else if (g.player.vehicle) g.mounts.dismount(); },
+      dismount: (m) => { if (g.boats?.carries(m)) g.boats.boats.stopRiding(m.vehicle as Boat, m as unknown as BoatPeer); else this.dismount(m); },
+      fluidBox: (v, q) => (g.boats ? g.boats.fluidBox(v, q) : q),
       playerSwimming: () => g.player.swimming,
       locateStructure: async (tag, x, y, z) => {
         const ids: string[] = g.worldgen.structureTags?.['minecraft:' + tag] ?? []; if (!ids.length) return null;
@@ -1416,8 +1419,9 @@ export class Mobs {
       if (t.dead || t === o.tnt) continue;
       const h = hit(t.x, t.y, t.z, t.y, [t.x - 0.49, t.y, t.z - 0.49, t.x + 0.49, t.y + 0.98, t.z + 0.49]); if (h) { t.vx += h[1]; t.vy += h[2]; t.vz += h[3]; }
     }
-    // minecarts break (a TNT cart goes off in its turn)
+    // minecarts break (a TNT cart goes off in its turn), and boats (not in a mob's blast without mob griefing)
     g.carts?.blast(hit, null);
+    g.boats?.blast(hit, (o.owner ?? o.source) instanceof Mob);
     // item frames break with what they hold (BlockAttachedEntity.ignoreExplosion: not in a blast that leaves the blocks be)
     if (!(o.kind === 'none' || (o.kind === 'mob' && !g.rules.mobGriefing))) { g.itemFrames?.blast(hit, o.owner?.isPlayer ? 'player' : null); g.paintings?.blast(hit, o.owner?.isPlayer ? 'player' : null); }
     for (const e of sim.entities) {
@@ -1870,8 +1874,13 @@ export class Mobs {
   /** Entity.saveWithoutId and Passengers: a mob's riders are saved inside it, and get back on when it is loaded */
   save(): unknown[] {
     const keep = (m: Mob) => m.alive || (m.def.type === 'ender_dragon' && !m.removed);
-    const one = (m: Mob): any => { const o = m.save(), ps = m.riders.filter(keep); if (ps.length) o.ps = ps.map(one); return o; };
-    return this.list.filter((m) => keep(m) && !(m.vehicle instanceof Mob && keep(m.vehicle))).map(one);
+    // (a mob in a boat is saved with the boat)
+    return this.list.filter((m) => keep(m) && !(m.vehicle instanceof Mob && keep(m.vehicle)) && !this.game.boats?.carries(m)).map((m) => this.saveOne(m));
+  }
+  /** one mob as it is saved, with its riders inside it */
+  saveOne(m: Mob): any {
+    const keep = (q: Mob) => q.alive || (q.def.type === 'ender_dragon' && !q.removed);
+    const o = m.save(), ps = m.riders.filter(keep); if (ps.length) o.ps = ps.map((r) => this.saveOne(r)); return o;
   }
   load(list: unknown) {
     for (const m of this.list) m.silence();
@@ -1887,6 +1896,8 @@ export class Mobs {
   }
   /** a saved mob back in the world (a bee out of its hive) */
   fromSaved(o: any): Mob | null { const m = this.restore(o); if (m) this.list.push(m); return m; }
+  /** a saved mob with its riders back in the world (the passenger of a boat) */
+  restoreSaved(o: any): Mob | null { return this.restoreWithRiders(o); }
   /** a mob as it was saved (EntityType.create from its tag) */
   private restore(o: any): Mob | null {
     const def = this.defs[o?.t]; if (!def || !Array.isArray(o.p)) return null;

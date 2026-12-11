@@ -28,7 +28,7 @@ export class Archaeology {
    */
   useTick(st: ItemStack, remaining: number): boolean {
     const g = this.g, h = g.hit;
-    if (remaining < 0 || !h || g.mobHit || g.cartHit || g.frameHit || g.knotHit) return false;
+    if (remaining < 0 || !h || g.mobHit || g.cartHit || g.boatHit || g.frameHit || g.knotHit) return false;
     const elapsed = 200 - remaining + 1;
     if (elapsed % 10 !== 5) return true;
     const s = g.world.getState(h.x, h.y, h.z), name = g.blocks.name(s), brushable = this.isBrushable(s);

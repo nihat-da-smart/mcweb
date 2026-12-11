@@ -76,6 +76,8 @@ export interface HurtSource {
   armorEffect?: number;
 }
 export interface MobWorld extends PathLevel {
+  /** Entity.getFluidInteractionBox of a passenger: what its vehicle makes of its box (null: it feels no fluid) */
+  fluidBox?(vehicle: unknown, q: number[]): number[] | null;
   blocks: Blocks; info: StateInfo; fluids: FluidInfo; types: Uint8Array;
   /** the sea level of the dimension (63 in the overworld) */
   seaLevel?: number;
@@ -582,7 +584,10 @@ export class Mob implements PathMob, Target {
   /** Entity.firstTick and wasTouchingWater: no splash on the tick it comes into the world */
   firstTick = true; protected wasTouchingWater = false;
   protected updateFluids(eyes = true) {
-    const w = this.world, info = w.info, b = this.box(), q = [b[0] + 0.001, b[1] + 0.001, b[2] + 0.001, b[3] - 0.001, b[4] - 0.001, b[5] - 0.001];
+    const w = this.world, info = w.info, b = this.box(), q0 = [b[0] + 0.001, b[1] + 0.001, b[2] + 0.001, b[3] - 0.001, b[4] - 0.001, b[5] - 0.001];
+    // Entity.getFluidInteractionBox: a passenger feels what its vehicle lets through (in a boat only the water over its top)
+    const q = this.vehicle && w.fluidBox ? w.fluidBox(this.vehicle, q0) : q0;
+    if (!q) { this.waterHeight = 0; this.lavaHeight = 0; this.inWater = false; this.inLava = false; if (eyes) this.eyeInWater = false; this.wasTouchingWater = false; return; }
     const x0 = Math.floor(q[0]), y0 = Math.floor(q[1]), z0 = Math.floor(q[2]), x1 = Math.ceil(q[3]) - 1, y1 = Math.ceil(q[4]) - 1, z1 = Math.ceil(q[5]) - 1;
     let wh = 0, lh = 0, eyeW = false, fx = 0, fy = 0, fz = 0, count = 0;
     const eyeYv = this.eyeY, ex = Math.floor(this.x), ez = Math.floor(this.z);
@@ -634,8 +639,10 @@ export class Mob implements PathMob, Target {
     this.gameEvent('splash');
   }
 
-  /** the minecart this mob sits in (Entity.getVehicle), and how far its feet hang below the seat */
+  /** the minecart or boat this mob sits in (Entity.getVehicle), and how far its feet hang below the seat */
   vehicle: unknown | null = null;
+  /** Entity.boardingCooldown: just out of a boat, three seconds before it is pushed into one again */
+  boardingCooldown = 0;
   get ridingOffset(): number { return (this.def.ridingOffset ?? 0) * (this.baby ? this.def.babyHeight / this.def.height : 1); }
   /** Entity.isVehicle: something rides it (it is not pushed then) */
   get isVehicle(): boolean { return this.riders.length > 0; }
@@ -1101,6 +1108,7 @@ export class Mob implements PathMob, Target {
     this.ox = this.x; this.oy = this.y; this.oz = this.z; this.yRotO = this.yRot; this.xRotO = this.xRot; this.yBodyRotO = this.yBodyRot; this.yHeadRotO = this.yHeadRot;
     this.walkSpeedO = this.walkSpeed;
     if (!w.isLoaded(Math.floor(this.x), Math.floor(this.z))) return;
+    if (this.boardingCooldown > 0) this.boardingCooldown--;
     this.def.tick?.(this);
     if (this.removed) return;
     if (this.def.drownsInto && this.alive) {
@@ -1222,7 +1230,7 @@ export class Mob implements PathMob, Target {
       if (dmg) { if (o.isPlayer) w.hurtPlayer('mob', amount, src); else (o as Mob).hurt('mob', amount, src); }
       if (kb) { const k = 0.4, px = lx * k, pz = lz * k; if (o.isPlayer) w.launchPlayer?.(0.1, px, pz); else { const m = o as Mob; m.vx += px; m.vy += 0.1; m.vz += pz; } }
       // a rider struck hard enough falls off what it rides
-      if (off) { if (o.isPlayer) w.dismountPlayer?.(); else if ((o as Mob).vehicle instanceof Mob) w.dismount?.(o as Mob); }
+      if (off) { if (o.isPlayer) w.dismountPlayer?.(); else if ((o as Mob).vehicle) w.dismount?.(o as Mob); }
       hit = true;
     }
     if (hit && kw.hit_sound) this.playSound(String(kw.hit_sound).replace('minecraft:', ''), 1, 1);

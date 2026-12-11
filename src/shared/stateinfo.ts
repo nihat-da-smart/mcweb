@@ -70,7 +70,8 @@ export class StateInfo {
     this.push = Uint8Array.from(j.push ?? new Array(n).fill(0));
     this.moving = new Uint8Array(n);
     this.shapes = j.shapes.map((boxes) => { const a = new Float32Array(boxes.length * 6); boxes.forEach((b, k) => { for (let q = 0; q < 6; q++) a[k * 6 + q] = b[q] / 16; }); return a; });
-    for (const b of j.blocks) this.blockData.set(b[0], { resistance: b[1], friction: b[2], speed: b[3], jump: b[4], offsetType: b[5], maxH: b[6], maxV: b[7], item: b[8], cls: (b[9] ?? '').split('/'), sound: b[10] ?? 0 });
+    // (Block.getFriction, getSpeedFactor and getJumpFactor are floats: 0.4 is 0.4000000059604645)
+    for (const b of j.blocks) this.blockData.set(b[0], { resistance: b[1], friction: Math.fround(b[2]), speed: Math.fround(b[3]), jump: Math.fround(b[4]), offsetType: b[5], maxH: b[6], maxV: b[7], item: b[8], cls: (b[9] ?? '').split('/'), sound: b[10] ?? 0 });
     this.soundTypes = j.soundTypes ?? [];
     this.faceFull = new Uint8Array(n * 6); this.lightFaceFull = new Uint8Array(n * 6);
     const fullCache = new Map<number, boolean>();

@@ -50,6 +50,8 @@ export class Avatar {
     // AbstractHorse.positionRider: a rider's body turns with the horse
     const mount = p.vehicle as { yBodyRot?: number } | null;
     if (mount && typeof mount.yBodyRot === 'number') this.bodyRot = mount.yBodyRot;
+    // AbstractBoat.clampRotation: in a boat the body faces the bow
+    const boat = g.boats?.riding(); if (boat) this.bodyRot = boat.yRot;
     while (this.bodyRot - this.bodyRotO < -180) this.bodyRotO -= 360;
     while (this.bodyRot - this.bodyRotO >= 180) this.bodyRotO += 360;
     // WalkAnimationState.update

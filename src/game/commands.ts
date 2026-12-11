@@ -1,6 +1,7 @@
 // Commands typed into the chat: a small part of the game's command set with the game's syntax and feedback messages.
 // What the port has no notion of (teams, scoreboards, data packs, ...) is reported as an unknown command.
 import { sample, RAIN_DELAY, RAIN_DURATION, THUNDER_DURATION } from './weather';
+import { boatKind } from './boats';
 import { EFFECTS } from './effects';
 const INSTANT_EFFECTS = new Set(['instant_health', 'instant_damage', 'saturation']);
 import type { Game } from '../engine/game';
@@ -353,6 +354,12 @@ export class Commands {
       if (type === 'end_crystal') {
         const [x, y, z] = r.done ? [g.player.x, g.player.y, g.player.z] : this.vec3(r); r.rest();
         g.endFight.add(x, y, z, true); this.ok('commands.summon.success', this.mobName(type)); return;
+      }
+      // boats and rafts (the turn they are summoned with is none)
+      if (boatKind(type)) {
+        const [x, y, z] = r.done ? [g.player.x, g.player.y, g.player.z] : this.vec3(r); r.rest();
+        if (Math.abs(x) > 3.0e7 || Math.abs(z) > 3.0e7 || y < -2.0e7 || y > 2.0e7) throw new Fail(this.tr('commands.summon.invalidPosition'));
+        g.boats.boats.add(type, x, y, z); this.ok('commands.summon.success', this.mobName(type)); return;
       }
       if (!g.mobs.types().includes(type)) throw new Fail(/^[a-z0-9_.:\/-]+$/.test(type) ? this.tr('commands.summon.failed') : this.tr('argument.id.invalid'), at);
       const [x, y, z] = r.done ? [g.player.x, g.player.y, g.player.z] : this.vec3(r);

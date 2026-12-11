@@ -4,6 +4,7 @@ import { StateInfo, F } from '../shared/stateinfo';
 import { sinT, cosT } from '../gen/num';
 
 import { limitPistonMovement } from '../game/pistonpush';
+import { meetsSweep } from '../game/mobs/physics';
 export interface Level { getState(x: number, y: number, z: number): number; isLoaded(x: number, z: number): boolean; }
 export interface Input { forward: boolean; backward: boolean; left: boolean; right: boolean; jump: boolean; shift: boolean; sprint: boolean; }
 const f = Math.fround;
@@ -94,6 +95,13 @@ export class Player {
   /** the cart the player sits in (Entity.getVehicle); the feet hang 0.6 below the seat (Player.DEFAULT_VEHICLE_ATTACHMENT) */
   vehicle: unknown | null = null; readonly ridingOffset = 0.6;
   get yRot(): number { return this.yaw; }
+  set yRot(v: number) { this.yaw = v; }
+  /** EntityDimensions.width */
+  get width(): number { return 0.6; }
+  /** Entity.boardingCooldown: just off a vehicle, three seconds before getting into another */
+  boardingCooldown = 0;
+  /** the part of the last tick's turn of the vehicle that the view has yet to make (the camera spreads it over the tick) */
+  turnO = 0;
   /** ServerPlayer.getLastClientMoveIntent: where the keys point, turned by the view */
   moveIntent(): [number, number] {
     const k = this.keys, left = k.left === k.right ? 0 : k.left ? 1 : -1, forward = k.forward === k.backward ? 0 : k.forward ? 1 : -1;
@@ -105,6 +113,7 @@ export class Player {
   rideStart() { this.sprinting = false; this.crouching = false; this.swimming = false; this.flying = false; this.pose = 'stand'; this.fallDistance = 0; this.vx = this.vy = this.vz = 0; }
   /** the tick of a passenger: the vehicle moves it (Entity.rideTick); what the camera interpolates is kept in step */
   rideTick(inp?: Input, mountSprints = false) {
+    if (this.boardingCooldown > 0) this.boardingCooldown--;
     this.ox = this.x; this.oy = this.y; this.oz = this.z; this.eyeHeightO = this.eyeHeight; this.fovModO = this.fovMod; this.bobO = this.bob; this.walkDistO = this.walkDist;
     if (inp) this.keys = { ...inp };
     this.pose = 'stand'; this.eyeHeight += (POSE.stand.eye - this.eyeHeight) * 0.5;
@@ -160,7 +169,7 @@ export class Player {
     return Math.abs(d) < EPS ? 0 : d;
   }
   private static collideWithShapes(mx: number, my: number, mz: number, b: Box, boxes: number[]): [number, number, number] {
-    if (!boxes.length) return [mx, my, mz];
+    if (!boxes.length || !meetsSweep(b, mx, my, mz, boxes)) return [mx, my, mz];
     const bb: Box = [b[0], b[1], b[2], b[3], b[4], b[5]], res: [number, number, number] = [0, 0, 0], mv = [mx, my, mz];
     const order = Math.abs(mx) < Math.abs(mz) ? [1, 2, 0] : [1, 0, 2];
     for (const ax of order) {
@@ -242,7 +251,7 @@ export class Player {
     }
     return [dx, dy, dz];
   }
-  /** Level.findSupportingBlock: closest colliding block under the box */
+  /** Level.findSupportingBlock: closest colliding block under the box (of equally close ones the greatest, BlockPos.compareTo) */
   private findSupport() {
     const b = this.box(), q: Box = [b[0], b[1] - 1.0e-6, b[2], b[3], b[1], b[5]];
     const info = this.info; let best = Infinity; this.hasSupport = false;
@@ -252,7 +261,7 @@ export class Player {
       for (let i = 0; i < a.length && !hit; i += 6) hit = q[0] < x + a[i + 3] && q[3] > x + a[i] && q[1] < y + a[i + 4] && q[4] > y + a[i + 1] && q[2] < z + a[i + 5] && q[5] > z + a[i + 2];
       if (!hit) continue;
       const dx = x + 0.5 - this.x, dy = y + 0.5 - this.y, dz = z + 0.5 - this.z, d = dx * dx + dy * dy + dz * dz;
-      if (d < best || (d === best && (y < this.supportY || (y === this.supportY && (z < this.supportZ || (z === this.supportZ && x < this.supportX)))))) { best = d; this.supportX = x; this.supportY = y; this.supportZ = z; this.hasSupport = true; }
+      if (d < best || (d === best && (y > this.supportY || (y === this.supportY && (z > this.supportZ || (z === this.supportZ && x > this.supportX)))))) { best = d; this.supportX = x; this.supportY = y; this.supportZ = z; this.hasSupport = true; }
     }
   }
   private onPos(offset: number): [number, number, number] {
@@ -392,8 +401,19 @@ export class Player {
     return (above & 3) === kind ? 1 : (fl >> 4) / 9;
   }
   /** Entity.updateFluidInteraction (and, with `eyes`, updateFluidOnEyes) */
+  /** Entity.getFluidInteractionBox of a passenger: the vehicle cuts it (a boat: only what is above it is in the water), or null */
+  fluidBox: ((q: Box) => Box | null) | null = null;
   private updateFluids(eyes = true) {
-    const b = this.box(), q: Box = [b[0] + 0.001, b[1] + 0.001, b[2] + 0.001, b[3] - 0.001, b[4] - 0.001, b[5] - 0.001];
+    const b = this.box();
+    let q: Box | null = [b[0] + 0.001, b[1] + 0.001, b[2] + 0.001, b[3] - 0.001, b[4] - 0.001, b[5] - 0.001];
+    if (this.vehicle && this.fluidBox) q = this.fluidBox(q);
+    if (!q) {
+      // (no fluid touches it at all)
+      this.waterHeight = 0; this.lavaHeight = 0; this.inWater = false; this.inLava = false;
+      if (eyes) { this.wasEyeInWater = this.eyeInWater; this.eyeInWater = false; }
+      this.wasTouchingWater = false;
+      return;
+    }
     const x0 = Math.floor(q[0]), y0 = Math.floor(q[1]), z0 = Math.floor(q[2]), x1 = Math.ceil(q[3]) - 1, y1 = Math.ceil(q[4]) - 1, z1 = Math.ceil(q[5]) - 1;
     let wh = 0, lh = 0, eyeW = false, fx = 0, fz = 0, fy = 0, count = 0, ch = 0;
     const eyeYv = this.y + this.eyeHeight, ex = Math.floor(this.x), ez = Math.floor(this.z);
@@ -444,6 +464,7 @@ export class Player {
 
   // ---------------- tick
   tick(inp: Input) {
+    if (this.boardingCooldown > 0) this.boardingCooldown--;
     this.ox = this.x; this.oy = this.y; this.oz = this.z; this.eyeHeightO = this.eyeHeight; this.fovModO = this.fovMod; this.bobO = this.bob; this.walkDistO = this.walkDist;
     const px = Math.floor(this.x), pz = Math.floor(this.z);
     if (!this.level.isLoaded(px, pz)) return;

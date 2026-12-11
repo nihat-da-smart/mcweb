@@ -448,6 +448,15 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   with hoppers above and below the track, furnace carts run on coal, TNT carts go off on activator rails,
   when shot with a burning arrow or after a long fall (and spare the rails), a fast cart scoops up a mob.
   Dispensers put carts on rails
+- boats and rafts of every wood, with and without a chest: placed on water or land facing the way you look,
+  they float as in the game, to the last digit (25 boats dropped into water, sinking, sliding on ice, slime and
+  soul sand, carried by currents and over waterfalls, over bubble columns and running into each other were
+  compared with the real server after every tick, `test/t_boats.ts`). Row with
+  the movement keys (the paddles splash in time, the view stays within 105 degrees of the bow), sneak to get
+  out. Two seats (one in a chest boat), mobs that bump into an empty boat climb in (a villager stays in), and
+  the hands are busy while rowing. Hit a boat five times to break it, open a chest boat by sneaking or with the
+  inventory key while sitting in it; hoppers fill and empty chest boats, dispensers put boats on the water,
+  boats run lily pads down. Boats and their passengers are saved with the world
 - jukeboxes: discs play (also when a hopper or dropper puts them in) with the title on screen and notes
   rising, give full power while the song runs and tell comparators which disc it is. Note blocks show
   their note
@@ -751,7 +760,7 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   Where the game would spawn one of those, nothing appears
 - woodland mansions. Strider jockeys and baby piglins on hoglins
 - crafters, command block and spawner minecarts, the experimental minecart
-  movement. Dispensers do not shoot fire charges or place boats yet (those items drop out instead)
+  movement. Dispensers do not shoot fire charges yet (they drop out instead). Boats cannot be tied to a lead
 - the cartography table, maps. Pointed dripstone does not drip, grow or fall. Armour stands, maps in item frames
 - lecterns and books, shelves
 - command suggestions while typing, the menu of a spectator, advancements, statistics, the other option

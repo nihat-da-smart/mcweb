@@ -155,6 +155,8 @@ export const SEE_THROUGH = 9, NAME = 10;
  * (GLINT_TRANSPARENCY: the colour times itself, added; no light map; the same depth as the item)
  */
 export const GLINT = 11;
+/** RenderTypes.waterMask: depth and no colour (a boat's water patch keeps the water out of the boat), after everything else */
+export const WATER_MASK = 12;
 /** the textures of the shimmer (textures/misc), for items and for what is worn */
 export const GLINT_ITEM = '%enchanted_glint_item', GLINT_ARMOR = '%enchanted_glint_armor';
 /** Options.glintStrength and glintSpeed at their defaults */
