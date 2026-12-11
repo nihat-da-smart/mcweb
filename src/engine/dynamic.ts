@@ -364,6 +364,11 @@ export class Effects {
         const TAU = Math.PI * 2; p.r = Math.max(0, Math.sin(xa * TAU) * 0.65 + 0.35); p.g = Math.max(0, Math.sin((xa + 1 / 3) * TAU) * 0.65 + 0.35); p.b = Math.max(0, Math.sin((xa + 2 / 3) * TAU) * 0.65 + 0.35);
         break;
       }
+      case 'fishing': { // WakeParticle: the wake of a fish on its way to the bobber, drifting as sent and cycling its four pictures
+        R(); R(); p.vx = xa; p.vy = ya; p.vz = za; p.gravity = 0; p.friction = 0.98; p.bw = 0.005; p.bh = 0.01;
+        p.life = Math.trunc(8.0 / (R() * 0.8 + 0.2)); p.tex = frames[0];
+        break;
+      }
       case 'rain': case 'splash': { // WaterDropParticle: a splash that hops up and falls back, one of four pictures at random
         scatter(0, 0, 0); p.vx *= 0.3; p.vy = R() * 0.2 + 0.1; p.vz *= 0.3; p.gravity = 1.5; p.life = Math.trunc(8.0 / (R() * 0.8 + 0.2)); p.tex = frames[Math.floor(R() * frames.length)];
         p.bw = 0.005; p.bh = 0.01;
@@ -633,6 +638,8 @@ export class Effects {
       }
       return true;
     }
+    // WakeParticle.tick: the picture of (60 less the ticks it has left) modulo four
+    if (k === 'fishing') { const lv = 59 - (p.life - p.age); p.tex = p.frames[Math.trunc(((lv % 4) * (p.frames.length - 1)) / 4)] ?? p.tex; }
     // SnowflakeParticle.tick: slower every tick, down more than across
     if (k === 'snowflake') { p.vx *= 0.95; p.vy *= 0.9; p.vz *= 0.95; }
     if (k === 'snowflake' || k === 'poof' || k === 'spit' || k === 'smoke' || k === 'large_smoke' || k === 'ash' || k === 'white_ash' || k === 'cloud' || k === 'explosion' || k === 'gust' || k === 'small_gust' || k === 'dust' || k === 'sweep_attack' || k === 'entity_effect' || k === 'effect' || k === 'instant_effect' || k === 'witch' || k === 'trial_omen' || k === 'raid_omen' || k === 'trial_spawner_detection' || k === 'trial_spawner_detection_ominous' || k === 'squid_ink' || k === 'glow_squid_ink' || k === 'glow' || k === 'dragon_breath' || k === 'sculk_charge' || k === 'sculk_charge_pop' || k === 'soul' || k === 'sculk_soul' || k === 'dust_color_transition' || k === 'sonic_boom') p.tex = p.frames[Math.trunc((p.age * (p.frames.length - 1)) / p.life)] ?? p.frames[p.frames.length - 1];

@@ -118,6 +118,7 @@ export class MobRenderer {
     if (t === 'strider') return [baby ? 'strider_baby#main' : 'strider#main', `strider/strider${m.data.cold ? '_cold' : ''}${baby ? '_baby' : ''}`];
     if (t === 'bat') return ['bat#main', 'bat/bat'];
     if (t === 'silverfish') return ['silverfish#main', 'silverfish/silverfish'];
+    if (t === 'endermite') return ['endermite#main', 'endermite/endermite'];
     if (t === 'phantom') return ['phantom#main', 'phantom/phantom'];
     if (t === 'witch') return ['witch#main', 'witch/witch'];
     if (t === 'pillager' || t === 'vindicator' || t === 'evoker') return [t + '#main', 'illager/' + t];
@@ -315,6 +316,14 @@ export class MobRenderer {
     const cy = y + 0.1, c = [[-0.5, -0.25, u0, v1], [0.5, -0.25, u1, v1], [0.5, 0.75, u1, v0], [-0.5, 0.75, u0, v0]];
     for (const i of [0, 1, 2, 0, 2, 3]) { const [a, d, u, v] = c[i]; b.vert(x + rx * a + ux * d, cy + uy * d, z + rz * a + uz * d, u, v, col, lw); }
   }
+  /** FishingHookRenderer: the bobber, half a block across, facing the camera */
+  drawBobber(out: EntityBatches, x: number, y: number, z: number, light: number, yaw: number, pitch: number) {
+    const b = out.get('fishing/fishing_hook', NO_CULL, OV_NONE), lw = lightWord(light), col = 0xffffffff >>> 0;
+    const yr = (yaw * Math.PI) / 180, pr = (pitch * Math.PI) / 180, k = 0.5;
+    const rx = -Math.cos(yr) * k, rz = -Math.sin(yr) * k, ux = -Math.sin(yr) * Math.sin(pr) * k, uy = Math.cos(pr) * k, uz = Math.cos(yr) * Math.sin(pr) * k;
+    const c = [[-0.5, -0.5, 0, 1], [0.5, -0.5, 1, 1], [0.5, 0.5, 1, 0], [-0.5, 0.5, 0, 0]];
+    for (const i of [0, 1, 2, 0, 2, 3]) { const [a, d, u, v] = c[i]; b.vert(x + rx * a + ux * d, y + uy * d, z + rz * a + uz * d, u, v, col, lw); }
+  }
   /** LeashKnotRenderer: the knot on its fence post */
   drawKnot(out: EntityBatches, x: number, y: number, z: number, light: number) {
     const P = this.pose, s = this.sink, M = this.models, lay = 'leash_knot#main'; if (!M.has(lay)) return;
@@ -370,7 +379,7 @@ export class MobRenderer {
     // the dying mob tips over (a spider onto its back: getFlipDegrees); a creaking torn down with its heart stays upright
     // and shows no red (CreakingRenderer.extractRenderState)
     const tearing = m.def.type === 'creaking' && !!m.data.tearingDown;
-    if (m.deathTime > 0 && !squid && !tearing) { const f = Math.min(Math.sqrt(Math.max(((m.deathTime + partial - 1) / 20) * 1.6, 0)), 1); P.rotate(2, f * ((m.def.family ?? m.def.type) === 'spider' || m.def.type === 'silverfish' ? 180 : 90)); }
+    if (m.deathTime > 0 && !squid && !tearing) { const f = Math.min(Math.sqrt(Math.max(((m.deathTime + partial - 1) / 20) * 1.6, 0)), 1); P.rotate(2, f * ((m.def.family ?? m.def.type) === 'spider' || m.def.type === 'silverfish' || m.def.type === 'endermite' ? 180 : 90)); }
     // LivingEntityRenderer.isUpsideDown: Dinnerbone and Grumm stand on their heads
     else if (!squid && (m.data.customName === 'Dinnerbone' || m.data.customName === 'Grumm')) { P.translate(0, m.height + 0.1, 0); P.rotate(2, 180); }
     // PhantomRenderer.setupRotations: it pitches with its flight

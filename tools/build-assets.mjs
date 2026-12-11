@@ -165,6 +165,10 @@ const items = {}; let tabs = [];
       for (const c of def.model.cases) for (const w of Array.isArray(c.when) ? c.when : [c.when]) { trims[strip(w)] = pick(c.model, null); for (const p of trims[strip(w)]) modelNames.add(p.model); }
       items[id].trims = trims;
     }
+    // ConditionalItemModel on minecraft:fishing_rod/cast: the rod whose line is out
+    if (strip(def.model.type) === 'condition' && strip(def.model.property) === 'fishing_rod/cast') {
+      items[id].cast = pick(def.model.on_true, null); for (const p of items[id].cast) modelNames.add(p.model);
+    }
     // SelectItemModel on minecraft:charge_type: a loaded crossbow shows its arrow or rocket
     if (strip(def.model.type) === 'select' && strip(def.model.property) === 'charge_type') {
       const charged = {};

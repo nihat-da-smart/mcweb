@@ -319,6 +319,7 @@ export class Survival {
     if (type === 'attack_damage') { if (lv('strength')) mods.push({ type, amount: 3 * lv('strength'), operation: 'add_value' }); if (lv('weakness')) mods.push({ type, amount: -4 * lv('weakness'), operation: 'add_value' }); }
     else if (type === 'attack_speed') { if (lv('haste')) mods.push({ type, amount: 0.1 * lv('haste'), operation: 'add_multiplied_total' }); if (lv('mining_fatigue')) mods.push({ type, amount: -0.1 * lv('mining_fatigue'), operation: 'add_multiplied_total' }); }
     else if (type === 'safe_fall_distance') { if (lv('jump_boost')) mods.push({ type, amount: lv('jump_boost'), operation: 'add_value' }); }
+    else if (type === 'luck') { if (lv('luck')) mods.push({ type, amount: lv('luck'), operation: 'add_value' }); if (lv('unluck')) mods.push({ type, amount: -lv('unluck'), operation: 'add_value' }); }
     // (and what the location effects of enchantments have on: soul speed)
     for (const list of this.locAttrs.values()) for (const m of list) if (m.type === type) mods.push(m);
     return attributeValue(base, mods);

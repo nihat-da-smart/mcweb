@@ -477,6 +477,14 @@ export function silverfish(root: ModelPart, c: AnimCtx) {
   }
   layers[0].yRot = parts[2].yRot; layers[1].yRot = parts[4].yRot; layers[1].x = parts[4].x; layers[2].yRot = parts[1].yRot; layers[2].x = parts[1].x;
 }
+/** EndermiteModel.setupAnim: the four segments wriggle */
+export function endermite(root: ModelPart, c: AnimCtx) {
+  for (let i = 0; i < 4; i++) {
+    const p = kid(root, 'segment' + i); if (!p) continue;
+    p.yRot = Math.cos(c.age * 0.9 + i * 0.15 * Math.PI) * Math.PI * 0.01 * (1 + Math.abs(i - 2));
+    p.x = Math.sin(c.age * 0.9 + i * 0.15 * Math.PI) * Math.PI * 0.1 * Math.abs(i - 2);
+  }
+}
 /** PhantomModel.setupAnim: the wings beat and the tail sways */
 export function phantom(root: ModelPart, c: AnimCtx) {
   const body = kid(root, 'body'); if (!body) return;

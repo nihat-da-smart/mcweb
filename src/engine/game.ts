@@ -23,6 +23,7 @@ import { RandomTicks } from '../sim/randomtick';
 import { BiomeZoom } from '../gen/climate';
 import { CartGame } from '../game/cartgame';
 import { BoatGame } from '../game/boatgame';
+import { Fishing } from '../game/fishing';
 import type { Boat } from '../game/boats';
 import { Mounts } from '../game/mountgame';
 import { setAnimations } from './mobanim';
@@ -189,7 +190,7 @@ export class Game {
   dimType(dim = this.dim): any { return dim === OVERWORLD ? this.worldgen.dimension : this.worldgen.dims?.[dim]?.dimension ?? this.worldgen.dimension; }
   /** the dragon part the crosshair is on; the end crystal it is on */
   mobHitPart: DragonPart | null = null; crystalHit: Crystal | null = null;
-  hit: Hit | null = null; mobHit: Mob | null = null; cartHit: Cart | null = null; knotHit: Knot | null = null; ballHit: import('../game/projectiles').Fireball | null = null; bulletHit: import('../game/projectiles').Bullet | null = null; frameHit: ItemFrame | null = null; itemFrames!: ItemFrames; paintingHit: Painting | null = null; paintings!: Paintings; carts!: CartGame; boatHit: Boat | null = null; boats!: BoatGame; mounts!: Mounts; weather!: Weather; survival!: Survival;
+  hit: Hit | null = null; mobHit: Mob | null = null; cartHit: Cart | null = null; knotHit: Knot | null = null; ballHit: import('../game/projectiles').Fireball | null = null; bulletHit: import('../game/projectiles').Bullet | null = null; frameHit: ItemFrame | null = null; itemFrames!: ItemFrames; paintingHit: Painting | null = null; paintings!: Paintings; carts!: CartGame; boatHit: Boat | null = null; boats!: BoatGame; fishing!: Fishing; mounts!: Mounts; weather!: Weather; survival!: Survival;
   /** Biome.getPrecipitationAt: 0 none, 1 rain, 2 snow */
   precipitationAt: (x: number, y: number, z: number) => number = () => P_NONE;
   /** the stack on the cursor of the creative inventory: it stays there when the screen closes, as in the game */
@@ -425,7 +426,8 @@ export class Game {
       this.vibes.post('step', p.x, p.y, p.z, this.mobs.player, support);
     };
     this.sim = this.createSim(world, seed);
-    this.carts = new CartGame(this); this.mounts = new Mounts(this); this.boats = new BoatGame(this);
+    this.carts = new CartGame(this); this.mounts = new Mounts(this); this.boats = new BoatGame(this); this.fishing = new Fishing(this);
+    this.hand.castIn = (h) => this.fishing.castIn(h);
     this.weather = new Weather(this);
     this.sim.redstone.rodSparks = (x, y, z, axis) => this.weather.sparks(x, y, z, axis, 10, 19);
     this.placement = new Placement(this.blocks, this.info, { getState: (x, y, z) => world.getState(x, y, z), setState: (x, y, z, st) => world.setState(x, y, z, st), rawLight: (x, y, z) => { const l = world.getLight(x, y, z); return l < 0 ? 15 : Math.max(l >> 4, l & 15); } }, this.worldgen.blockTags, this.sim.rules, this.sim.shapes);
@@ -495,7 +497,7 @@ export class Game {
     this.saveNow();
     for (let i = 0; i < 40 && this.world.pendingSaves() > 0; i++) await this.world.flush(256);
     this.world.dispose(); this.store.close(); this.save_ = null; this.ready = false;
-    this.sounds.stopAll(); this.ambience?.dispose(); this.carts?.clear(); this.boats?.clear(); this.weather?.clear();
+    this.sounds.stopAll(); this.ambience?.dispose(); this.carts?.clear(); this.boats?.clear(); this.fishing?.clear(); this.weather?.clear();
   }
   /** enter a world from the menus */
   async play(save: SaveInfo) {
@@ -1811,6 +1813,8 @@ export class Game {
     this.checkMenu();
     this.checkTrading();
     this.projectiles.tick();
+    // the fishing bobber of the player's line
+    this.fishing.tick();
     this.trials.tickItemSpawners();
     this.weather.tickBolts();
     // minecarts, with whoever rides in them
@@ -1975,6 +1979,7 @@ export class Game {
       const view = viewRot(frame.yaw, frame.pitch);
       this.effects.build(view, frame.x, frame.y, frame.z, frame.partial, this.sim.entities, this.sim.pistons.moving);
       const sv = this.survival, pt = frame.partial, hasModels = this.entityModels.has('chest#main');
+      let fishingLine: { rgba: number[]; pts: number[] } | null = null;
       // everything with a texture of its own goes into one set of batches: block entities, mobs, shadows, sprite particles
       if (hasModels) this.special.build(frame.x, frame.y, frame.z, pt, this.gameTime); else this.special.batches.reset();
       frame.dynEntity = this.special.batches.list;
@@ -2148,6 +2153,13 @@ export class Game {
           drawShadow(this.special.batches, w, this.info, bt.xo + (bt.x - bt.xo) * pt, bt.yo + (bt.y - bt.yo) * pt, bt.zo + (bt.z - bt.zo) * pt, 0.8, 1, frame.x, frame.y, frame.z, darken);
         }
       }
+      // FishingHookRenderer: the bobber, and its line from the rod's tip (drawn with the other lines)
+      const hook = this.fishing.hook;
+      if (hook && !hook.dead) {
+        const hx = hook.ox + (hook.x - hook.ox) * pt, hy = hook.oy + (hook.y - hook.oy) * pt, hz = hook.oz + (hook.z - hook.oz) * pt;
+        this.mobRenderer.drawBobber(this.special.batches, hx - frame.x, hy - frame.y, hz - frame.z, w.getLight(Math.floor(hx), Math.floor(hy), Math.floor(hz)), frame.yaw, frame.pitch);
+        fishingLine = this.fishingLine(hx, hy, hz, pt, frame);
+      }
       if (this.projectiles.tnt.length) {
         const tntState = this.blocks.id('tnt');
         for (const t of this.projectiles.tnt) {
@@ -2175,6 +2187,7 @@ export class Game {
       const wx = this.weather; wx.build(frame.x, frame.y, frame.z, pt); wx.updateFog(frame.x, frame.y, frame.z, this.frameTicks, pt);
       frame.weather = { rain: wx.rainBatch, snow: wx.snowBatch, bolt: wx.boltBatch, level: wx.rain(pt), thunder: wx.thunder(pt), fog: wx.rainFog };
       frame.lines = this.debugKeys.lines(frame.x, frame.y, frame.z, pt, this.options.cameraType !== 0 && !sv.spectator);
+      if (fishingLine) (frame.lines ??= []).push(fishingLine);
     }
     this.sounds.setListener(frame.x, frame.y, frame.z, frame.yaw);
     this.sounds.tickRecords();
@@ -2227,6 +2240,34 @@ export class Game {
     if (!quiet) this.chat(this.uiAssets.tr('commands.gamemode.success.self', this.uiAssets.tr('gameMode.' + mode)));
   }
   /** a teleport by command */
+  /**
+   * FishingHookRenderer.getPlayerHandPos and the line: sixteen pieces of a curve from a quarter above the bobber to the rod's
+   * tip (in the first person a point fixed on the view, to the side of the rod's hand; otherwise by the body), black
+   */
+  private fishingLine(hx: number, hy: number, hz: number, pt: number, frame: Frame): { rgba: number[]; pts: number[] } {
+    const p = this.player, m = this.fishing.castIn(0) ? 1 : -1, ex = p.ox + (p.x - p.ox) * pt, ey = p.eyeY(pt), ez = p.oz + (p.z - p.oz) * pt;
+    const swing = Math.sin(Math.sqrt(this.hand.swingProgress(pt)) * Math.PI);
+    let tx: number, ty: number, tz: number;
+    if (this.options.cameraType === 0) {
+      // Camera.getNearPlane(fov).getPointOnPlane(side * 0.525, -0.1), scaled by 960 / fov, turned with the swing
+      const fov = this.options.fov, yr = (frame.yaw * Math.PI) / 180, pr = (frame.pitch * Math.PI) / 180, cv = this.renderer.canvas;
+      const ph = Math.tan(((fov * Math.PI) / 180) / 2) * Math.fround(0.05), pw = ph * (cv.width / Math.max(1, cv.height)), sc = 960 / fov;
+      const F = [-Math.sin(yr) * Math.cos(pr), -Math.sin(pr), Math.cos(yr) * Math.cos(pr)], L = [Math.cos(yr), 0, Math.sin(yr)], U = [-Math.sin(pr) * Math.sin(yr), Math.cos(pr), Math.sin(pr) * Math.cos(yr)];
+      let v = [0, 1, 2].map((i) => (F[i] * Math.fround(0.05) + U[i] * ph * -0.1 - L[i] * pw * m * 0.525) * sc);
+      // Vec3.yRot(swing / 2), then xRot(-swing * 0.7)
+      const a = swing * 0.5, b = -swing * 0.7;
+      v = [v[0] * Math.cos(a) + v[2] * Math.sin(a), v[1], v[2] * Math.cos(a) - v[0] * Math.sin(a)];
+      v = [v[0], v[1] * Math.cos(b) + v[2] * Math.sin(b), v[2] * Math.cos(b) - v[1] * Math.sin(b)];
+      tx = ex + v[0]; ty = ey + v[1]; tz = ez + v[2];
+    } else {
+      const br = (this.avatar.bodyYaw(pt) * Math.PI) / 180, sn = Math.sin(br), cs = Math.cos(br), right = m * 0.35, fwd = 0.8;
+      tx = ex - cs * right - sn * fwd; ty = ey + (p.crouching ? -0.1875 : 0) - 0.45; tz = ez - sn * right + cs * fwd;
+    }
+    const ox = hx - frame.x, oy = hy - frame.y, oz = hz - frame.z, xa = tx - hx, ya = ty - (hy + 0.25), za = tz - hz, pts: number[] = [];
+    const at = (t: number) => [ox + xa * t, oy + ya * (t * t + t) * 0.5 + 0.25, oz + za * t];
+    for (let i = 0; i < 16; i++) pts.push(...at(i / 16), ...at((i + 1) / 16));
+    return { rgba: [0, 0, 0, 1], pts };
+  }
   teleport(x: number, y: number, z: number, yaw: number, pitch: number) {
     // (a player in a boat gets out first)
     const bt = this.boats?.riding(); if (bt) this.boats.boats.stopRiding(bt, this.player as unknown as import('../game/boats').BoatPeer);

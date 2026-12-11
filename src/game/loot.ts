@@ -10,6 +10,8 @@ export interface LootCtx {
   state: number; x: number; y: number; z: number; tool: ItemStack | null; /** a player or mob broke the block */ entity: boolean;
   /** entity loot tables: the mob the table is rolled for and whether a player killed it */
   mob?: { type?: string; onFire: boolean; baby: boolean; sheared?: boolean; size?: number; components: Record<string, string>; captain?: boolean; inRaid?: boolean }; byPlayer?: boolean;
+  /** LootContext.getLuck: the fishing rod's luck of the sea and the player's luck; the fishing bobber (FishingHookPredicate) */
+  luck?: number; hook?: { openWater: boolean };
   /** what killed the mob: an entity type, 'player', or null when nothing did (fire, a fall); and the data components of a mob that did */
   killer?: string | null; killerComponents?: Record<string, string>;
   /** set when an explosion broke the block: drops survive one time in `radius` */
@@ -98,7 +100,8 @@ export class Loot {
       if (type === 'alternatives') { for (const ch of e.children ?? []) if (expand(ch)) return true; return false; }
       if (type === 'group') { for (const ch of e.children ?? []) expand(ch); return true; }
       if (type === 'sequence') { for (const ch of e.children ?? []) if (!expand(ch)) break; return true; }
-      const w = e.weight ?? 1;
+      // LootPoolSingletonContainer.getWeight: the quality moves the weight with the luck (junk down, treasure up)
+      const w = Math.max(Math.floor((e.weight ?? 1) + (e.quality ?? 0) * (c.luck ?? 0)), 0);
       // TagEntry with expand: every item of the tag is an entry of its own (a creeper drops one of the music discs)
       if (type === 'tag' && e.expand) {
         const tag = String(e.items ?? e.name ?? '').replace(/^#/, ''), ids = this.data.itemTags[short(tag)] ?? [];
@@ -111,7 +114,8 @@ export class Loot {
     for (const e of pool.entries ?? []) expand(e);
     if (total === 0 || !valid.length) return;
     let pick = valid[0];
-    if (valid.length > 1) { let i = this.rng.nextInt(total); for (const e of valid) { i -= e.weight ?? 1; if (i < 0) { pick = e; break; } } }
+    const weight = (e: any) => Math.max(Math.floor((e.weight ?? 1) + (e.quality ?? 0) * (c.luck ?? 0)), 0);
+    if (valid.length > 1) { let i = this.rng.nextInt(total); for (const e of valid) { i -= weight(e); if (i < 0) { pick = e; break; } } }
     // a nested table (sheep drop their wool through one table per colour)
     const list = (m: any): any[] => (m === undefined ? [] : Array.isArray(m) ? m : [m]);
     // (or one written out in the entry: the armour sets of a trial chamber's mobs); the entry's and the pool's functions apply to what it gives
@@ -306,6 +310,11 @@ export class Loot {
         return this.stateMatches(this.blockAt(c.x + (cond.offsetX ?? 0), c.y + (cond.offsetY ?? 0), c.z + (cond.offsetZ ?? 0)), b);
       }
       case 'entity_properties': {
+        // FishingHookPredicate: the bobber of the catch, in open water or not
+        if (c.hook && (cond.entity ?? 'this') === 'this') {
+          for (const k in cond.predicate ?? {}) { const v = cond.predicate[k]; if (short(k) === 'type_specific/fishing_hook') { if (v.in_open_water !== undefined && v.in_open_water !== c.hook.openWater) return false; } else return false; }
+          return true;
+        }
         if (!c.mob) return c.entity;
         const p = cond.predicate ?? {}, who = cond.entity ?? 'this';
         // an entity type or a tag of them

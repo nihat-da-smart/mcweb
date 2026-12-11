@@ -253,7 +253,8 @@ export class Avatar {
       // SpearAnimations.thirdPersonAttackItem for the arm that stabs, then the charge of the arm that holds a spear out
       if (swinging && g.hand.swingType === 'stab' && g.hand.swingHand === hand) thirdPersonAttackItem(P, sw, kw?.forward_movement ?? 0);
       if (using === hand && kind === 'spear' && kw) thirdPersonUseItem(P, kw, usedTicks, sw, g.spears.ticksSinceFeedback(partial), !leftArm);
-      g.hand.emitHeld(P, items, out, id, leftArm, light, look !== -1 ? look : using === hand ? g.hand.usingVariant(id, id === 'crossbow' ? (sv.ticksUsing * 25) / (charge || 1e-9) : sv.ticksUsing) : -1, st);
+      const cast = id === 'fishing_rod' && g.fishing.castIn(hand) ? -5 : -1;
+      g.hand.emitHeld(P, items, out, id, leftArm, light, look !== -1 ? look : using === hand ? g.hand.usingVariant(id, id === 'crossbow' ? (sv.ticksUsing * 25) / (charge || 1e-9) : sv.ticksUsing) : cast, st);
       P.pop();
     };
     if (main) held(root.child('right_arm'), main.id, false, 0);

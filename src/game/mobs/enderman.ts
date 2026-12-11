@@ -1,7 +1,7 @@
 // Enderman: neutral until stared at, then screams, comes on fast and teleports about; carries blocks off and puts them
 // down elsewhere, hates water and rain, dodges projectiles, leaves bright daylight.
 import { Mob, MobDef, MobWorld, Target } from './entity';
-import { Goal, MOVE, JUMP, FloatGoal, MeleeAttackGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, HurtByTargetGoal } from './goals';
+import { Goal, MOVE, JUMP, FloatGoal, MeleeAttackGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, HurtByTargetGoal, NearestMobTargetGoal } from './goals';
 import { PT } from './path';
 import { clearLine, noCollision } from './physics';
 
@@ -172,6 +172,8 @@ export function enderman(h: EndermanHooks): MobDef {
       m.goals.add(7, new WaterAvoidingRandomStrollGoal(m, 1, 0)); m.goals.add(8, new LookAtPlayerGoal(m, 8)); m.goals.add(8, new RandomLookAroundGoal(m));
       m.goals.add(10, new LeaveBlock(e, h.place)); m.goals.add(11, new TakeBlock(e, h.holdable, h.take));
       m.targets.add(1, new LookForPlayer(e)); m.targets.add(2, new HurtByTargetGoal(m));
+      // NearestAttackableTargetGoal for endermites (they have to be seen)
+      m.targets.add(3, new NearestMobTargetGoal(m, (o) => o.def.type === 'endermite', true));
     },
   };
 }

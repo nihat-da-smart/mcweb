@@ -179,8 +179,10 @@ export class Hand {
     for (let i = 0; i < u.length; i++) if (u[i].min === null || ticks >= u[i].min!) v = i;
     return v;
   }
-  /** the variants of a loaded crossbow (ChargeType): with an arrow, with a rocket */
-  static readonly CHARGED_ARROW = -3; static readonly CHARGED_ROCKET = -4;
+  /** the variants of a loaded crossbow (ChargeType): with an arrow, with a rocket; and of a fishing rod with its line out */
+  static readonly CHARGED_ARROW = -3; static readonly CHARGED_ROCKET = -4; static readonly CAST = -5;
+  /** FishingRodCast: whether the rod in a hand (0 main, 1 off) has its line out */
+  castIn: (hand: number) => boolean = () => false;
   /** the geometry of an item: as held (variant -1), in one of its in-use variants, as an icon or dropped (-2), or loaded (-3, -4) */
   private parts(id: string, variant = -1, color = -1, st: TintStack | null = null): GPart[] {
     const item = this.assets.items?.[id], tinted = !!st && (!!item?.parts.some((p) => p.kinds) || (!!st.trim && !!item?.trims) || patterned(id, st));
@@ -188,7 +190,7 @@ export class Hand {
     let g = this.geo.get(key);
     if (g) return g;
     g = [];
-    const loaded = variant === -3 ? item?.charged?.arrow : variant === -4 ? item?.charged?.rocket : undefined;
+    const loaded = variant === -3 ? item?.charged?.arrow : variant === -4 ? item?.charged?.rocket : variant === -5 ? item?.cast : undefined;
     // (trimmed armour shows its trim: SelectItemModel on trim_material)
     const trimmed = st?.trim ? item?.trims?.[st.trim.material] : undefined;
     for (const part of (variant >= 0 ? item?.using?.[variant]?.parts : variant === -2 ? trimmed ?? item?.gui ?? item?.parts : loaded ?? trimmed ?? item?.parts) ?? []) {
@@ -478,6 +480,7 @@ export class Hand {
     if (spear) firstPersonUse(P, this.data.get(st.id, 'kinetic_weapon') ?? {}, use!.total - (use!.left - partial + 1), use!.feedback ?? 0, m);
     let variant = -1;
     if (use) variant = this.usingVariant(st.id, use.total - use.left);
+    else if (st.id === 'fishing_rod' && this.castIn(hand)) variant = Hand.CAST;
     if (use && use.kind === 'bow') {
       // ItemUseAnimation.BOW: the bow turns upright in front of the eye, comes closer as it is drawn and trembles when it is taut
       P.translate(m * -0.2785682, 0.18344387, 0.15731531);

@@ -1,7 +1,7 @@
 // Silverfish: hides in infested stone, comes out when that is broken, calls the others out of their blocks when it is hurt,
-// and slips back into stone when it has nothing to do.
+// and slips back into stone when it has nothing to do. The endermite: what an ender pearl's landing sometimes leaves.
 import { Mob, MobDef, MobWorld, HurtSource } from './entity';
-import { Goal, MOVE, FloatGoal, MeleeAttackGoal, RandomStrollGoal, HurtByTargetGoal, PlayerTargetGoal } from './goals';
+import { Goal, MOVE, FloatGoal, MeleeAttackGoal, RandomStrollGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, HurtByTargetGoal, PlayerTargetGoal } from './goals';
 
 /** InfestedBlock.isCompatibleHostBlock: the blocks that have an infested twin */
 export const HOSTS = ['stone', 'cobblestone', 'stone_bricks', 'mossy_stone_bricks', 'cracked_stone_bricks', 'chiseled_stone_bricks', 'deepslate'];
@@ -62,6 +62,34 @@ export function silverfish(h: SilverfishHooks): MobDef {
     goals: (m) => {
       const s = m as Silverfish;
       m.goals.add(1, new FloatGoal(m)); m.goals.add(3, new WakeUpFriends(s, h.open)); m.goals.add(4, new MeleeAttackGoal(m, 1, false)); m.goals.add(5, new MergeWithStone(m, h.hide));
+      m.targets.add(1, new HurtByTargetGoal(m, true)); m.targets.add(2, new PlayerTargetGoal(m));
+    },
+  };
+}
+
+/** Endermite: portal sparks all about it, and two minutes to live unless something has made it stay (a name, say) */
+export class Endermite extends Mob {
+  tick() { this.yBodyRot = this.yRot; super.tick(); }
+  protected aiStep() {
+    const w = this.world;
+    for (let i = 0; i < 2; i++) w.particle('portal', this.x + (2 * this.rnd.double() - 1) * this.width * 0.5, this.y + this.height * this.rnd.double(), this.z + (2 * this.rnd.double() - 1) * this.width * 0.5, (this.rnd.double() - 0.5) * 2, -this.rnd.double(), (this.rnd.double() - 0.5) * 2);
+    if (!this.data.persistent) this.data.life = (this.data.life ?? 0) + 1;
+    if ((this.data.life ?? 0) >= 2400) { this.removed = true; return; }
+    super.aiStep();
+  }
+}
+export function endermite(): MobDef {
+  return {
+    type: 'endermite', width: 0.4, height: 0.3, eye: 0.13, babyWidth: 0.4, babyHeight: 0.3, babyEye: 0.13, maxHealth: 8, speed: 0.25, monster: true, attackDamage: 2, xp: 3, shadow: 0.3, food: '',
+    // (Endermite.getMovementEmission: events only, so its step sound never plays)
+    quiet: true,
+    create: (w, d) => new Endermite(w, d),
+    sounds: { ambient: 'entity.endermite.ambient', hurt: 'entity.endermite.hurt', death: 'entity.endermite.death', step: 'entity.endermite.step' },
+    // Endermite.checkEndermiteSpawnRules: any light, and no player within five blocks (but a spawner puts one anywhere)
+    spawnRule: (c) => c.monsterGround() && !c.playerWithin(5),
+    goals: (m) => {
+      m.goals.add(1, new FloatGoal(m)); m.goals.add(2, new MeleeAttackGoal(m, 1, false)); m.goals.add(3, new WaterAvoidingRandomStrollGoal(m, 1));
+      m.goals.add(7, new LookAtPlayerGoal(m, 8)); m.goals.add(8, new RandomLookAroundGoal(m));
       m.targets.add(1, new HurtByTargetGoal(m, true)); m.targets.add(2, new PlayerTargetGoal(m));
     },
   };

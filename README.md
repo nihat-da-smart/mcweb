@@ -180,7 +180,8 @@ Ported from the game code and data, checked with small test worlds and by eye:
   (weakness arrows), cave spiders (poison bites), endermen (a stare makes them scream and come for you, they
   teleport, carry blocks off, hate water and rain and dodge arrows), slimes (three sizes that hop, split and
   only spawn in slime chunks or swamps at night), bats roosting upside down in caves, silverfish hiding in
-  stone and calling their friends, phantoms after three sleepless nights, and witches (they throw splash
+  stone and calling their friends, endermites (from ender pearls now and then; endermen hunt them, and they
+  wriggle away after two minutes), phantoms after three sleepless nights, and witches (they throw splash
   potions of slowness, poison, weakness and harming, drink water breathing, fire resistance, healing and
   swiftness, and shrug off most magic)
 - water life: squid and glow squid (they push themselves along with their tentacles, flee and squirt ink when hurt;
@@ -457,6 +458,11 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   the hands are busy while rowing. Hit a boat five times to break it, open a chest boat by sneaking or with the
   inventory key while sitting in it; hoppers fill and empty chest boats, dispensers put boats on the water,
   boats run lily pads down. Boats and their passengers are saved with the world
+- fishing: cast the rod and the bobber flies out on its line, floats on the water, and fish come near (their
+  wake runs in, some only look and splash); rain hurries them, a roof slows them and lure shortens the wait.
+  Reel in during the bite for a catch from the game's fishing table (fish, junk, and treasure only from open
+  water; luck of the sea and the luck effect shift the odds) with a little experience. The bobber hooks
+  mobs, dropped items, boats and minecarts, and reeling pulls them closer; the rod wears down as in the game
 - jukeboxes: discs play (also when a hopper or dropper puts them in) with the title on screen and notes
   rising, give full power while the song runs and tell comparators which disc it is. Note blocks show
   their note
