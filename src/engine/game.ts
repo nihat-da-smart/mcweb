@@ -6,11 +6,15 @@ import { CommandBlockEditScreen } from '../ui/commandblock';
 import { Scoreboard } from '../game/scoreboard';
 import { Entities as CmdEntities } from '../game/cmd/ents';
 import { CommandStorage } from '../game/cmd/storage';
+import { inStyle } from '../game/cmd/source';
 import { entityData, loadEntityData, uuidOfTag } from '../game/cmd/entitydata';
 import { compareNbt, toJson, fromJson, type Compound } from '../game/cmd/tag';
 import { Displays, type Display } from '../game/displays';
 import { Cushions, type Cushion } from '../game/cushions';
 import { WorldBorder, borderCtx, STATUS_COLOR } from '../game/worldborder';
+import { CustomBars } from '../game/bossbars';
+import { Stopwatches } from '../game/stopwatches';
+import { TickRate } from '../game/tickrate';
 import { SpectatorGui } from '../ui/spectator';
 import { potionColor, potionEffects, POTIONS } from '../game/effects';
 import { Blocks } from '../shared/blocks';
@@ -196,6 +200,16 @@ export class Game {
   spectatorGui = new SpectatorGui(this);
   /** the world's scoreboard (objectives, scores, teams), and the world it was read for */
   scoreboard = new Scoreboard(); private scoreboardId: string | null = null;
+  /** the custom boss bars of the world (MinecraftServer.getCustomBossEvents), whichever dimension the player is in */
+  customBars = new CustomBars();
+  /** the world's stopwatches (MinecraftServer.getStopwatches) */
+  stopwatches = new Stopwatches();
+  /** the ticks run so far (MinecraftServer.tickCount), and the tick profiler while /debug runs it */
+  serverTicks = 0; profiling: { start: number; ticks: number } | null = null;
+  /** the world's tick rate, frozen or stepping or sprinting (ServerTickRateManager; a new one with each world) */
+  tickRate = new TickRate();
+  /** the ticks of the world still owed beyond the client's (a tick rate above twenty) */
+  private extraTicks = 0;
   /** the world borders of the dimensions (ServerLevel.getWorldBorder: each dimension's saved data), and the world they were read for */
   borders = new Map<string, WorldBorder>(); private bordersId: string | null = null;
   /** the world border of a dimension (made as the saved data would be, the first time it is asked for) */
@@ -517,7 +531,7 @@ export class Game {
     // PlayerAdvancements: kept across trips between the dimensions of a world, read again for another world
     if (this.advancements.saveId !== save.id) await this.advancements.load(store, save.id);
     // the scoreboard belongs to the world, whichever dimension the player is in
-    if (this.scoreboardId !== save.id) { this.scoreboard.load(await store.getMeta<unknown>('scoreboard')); this.commandStorage.load(await store.getMeta<unknown>('storage')); this.scoreboardId = save.id; }
+    if (this.scoreboardId !== save.id) { this.scoreboard.load(await store.getMeta<unknown>('scoreboard')); this.commandStorage.load(await store.getMeta<unknown>('storage')); this.customBars.load(await store.getMeta<unknown>('bossbars')); this.stopwatches.load(await store.getMeta<unknown>('stopwatches')); this.scoreboardId = save.id; }
     // the world borders, one for each dimension
     if (this.bordersId !== save.id) {
       this.borders.clear(); const saved = await store.getMeta<Record<string, unknown>>('borders');
@@ -678,6 +692,10 @@ export class Game {
   /** enter a world from the menus */
   async play(save: SaveInfo) {
     this.ui.open(new LoadingScreen(this));
+    // a new server: twenty ticks a second, not frozen, no profiler
+    this.tickRate = new TickRate(); this.extraTicks = 0; this.profiling = null;
+    // ServerTickRateManager.finishTickSprint: the report, from the server, to the operators
+    this.tickRate.onReport = (tps, ms) => { if (this.rules.sendCommandFeedback && this.cheats) this.chat(inStyle('§7§o', this.uiAssets.tr('chat.type.admin', 'Server', this.uiAssets.tr('commands.tick.sprint.report', tps, ms)))); };
     // the click that starts the world also locks the pointer, so the game has it when the world is there
     this.controls.preGrab();
     await this.openWorld(save, true);
@@ -701,6 +719,8 @@ export class Game {
     void this.store.setMeta('advancements', this.advancements.save());
     void this.store.setMeta('scoreboard', this.scoreboard.save());
     void this.store.setMeta('storage', this.commandStorage.save());
+    if (this.customBars.dirty) { void this.store.setMeta('bossbars', this.customBars.save()); this.customBars.dirty = false; }
+    void this.store.setMeta('stopwatches', this.stopwatches.save());
     if ([...this.borders.values()].some((b) => b.dirty)) { void this.store.setMeta('borders', Object.fromEntries([...this.borders].map(([k, b]) => [k, b.save()]))); for (const b of this.borders.values()) b.dirty = false; }
     void this.store.setMeta('player', { dim: this.dim, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, dayTime: this.dayTime, dayPartial: this.dayPartial || undefined, dayRate: this.dayRate !== 1 ? this.dayRate : undefined, endClock: this.endClock, flying: p.flying, survival: this.survival.save(), spawn: this.worldSpawn, trader: this.mobs.traderData, sleep: this.sleep.save(), seenCredits: this.seenCredits || undefined, rules: this.rules, tickSpeed: this.randomTickSpeed, fireRadius: this.fireSpreadRadius, portalDelay: this.netherPortalDelay, portalCreativeDelay: this.netherPortalCreativeDelay, weather: this.weather.save() });
     void this.world.flush(64);
@@ -2170,6 +2190,9 @@ export class Game {
       out.push({ id: 'raid' + id, name, color: 'red', progress: r.progress, darken: false, overlay: 'notched_10' });
     }
     if (this.endFight.bar.visible) out.push({ id: 'dragon', name: this.uiAssets.tr('entity.minecraft.ender_dragon'), color: 'pink', progress: this.endFight.bar.progress, darken: false });
+    // the custom bars that are visible and list the player (/bossbar)
+    const me = this.cmdEntities?.player().uuid;
+    for (const b of this.customBars.list()) if (b.visible && me && b.players.has(me)) out.push({ id: 'custom:' + b.id, name: b.name, color: b.color, progress: b.progress, darken: b.darken, overlay: b.style !== 'progress' ? b.style : undefined });
     const p = this.player;
     for (const m of this.mobs?.list ?? []) {
       if (m.def.type !== 'wither' || m.removed || (m.x - p.x) ** 2 + (m.z - p.z) ** 2 > 160 * 160) continue;
@@ -2189,13 +2212,58 @@ export class Game {
     if (this.ambience.underwater && bg.underwater) return bg.underwater;
     return (this.survival.creative && bg.creative) || bg.default || null;
   }
-  private tick() {
+  /**
+   * The start of a tick of the world (MinecraftServer.tickServer): the tick rate's own step, a tick of a sprint, then the
+   * game time and the clocks when the world runs. Returns whether it runs, and whether the tick belongs to a sprint
+   */
+  private beginWorldTick(): [boolean, boolean] {
+    this.serverTicks++;
+    const tr = this.tickRate, runs = tr.tick(), sprint = tr.isSprinting() && tr.sprintTick();
+    if (!runs) return [false, false];
     this.gameTime++;
     // ServerClockManager.tick: each clock goes on at its rate (a fraction of a tick kept) unless paused; the overworld's is the time of day
     if (this.rules.advanceTime) {
       if (!this.rules.clockPaused) { this.dayPartial = Math.fround(this.dayPartial + this.dayRate); const f = Math.floor(this.dayPartial); this.dayPartial = Math.fround(this.dayPartial - f); this.dayTime += f; }
       const e = this.endClock; if (!e.paused) { e.partial = Math.fround(e.partial + e.rate); const f = Math.floor(e.partial); e.partial = Math.fround(e.partial - f); e.total += f; }
     }
+    return [true, sprint];
+  }
+  /** ServerLevel.tick before the entities: the world border, the weather, scheduled ticks, the chunks (lightning, ice and snow, random ticks), block events */
+  private levelTick() {
+    const p = this.player;
+    for (const b of this.borders.values()) b.tick();
+    this.weather.tick();
+    // ChestBlock.tick: the openers of an open chest are counted again
+    this.chestOpeners.tick();
+    this.sim.tick(() => {
+      this.weather.tickThunder();
+      if (this.randomTickSpeed <= 0) return;
+      const rtk = this.randomTicks, w = this.world, speed = this.randomTickSpeed;
+      w.randomTicks(Math.floor(p.x / 16), Math.floor(p.z / 16), this.simulationDistance, speed,
+        (c) => { for (let i = 0; i < speed; i++) if (Math.floor(Math.random() * 48) === 0) { const [x, z] = w.randomColumn(c); rtk.precipitation(x, z); } },
+        (s, x, y, z) => rtk.tick(s, x, y, z));
+    });
+  }
+  /**
+   * A tick of the world alone, between the client's (a tick rate above twenty, a sprint): the level, the entities, the
+   * dropped items and orbs, the block entities. (The player keeps to the client's ticks.)
+   */
+  private worldTick() {
+    const t0 = performance.now(), [runs, sprint] = this.beginWorldTick();
+    if (runs) {
+      this.levelTick();
+      this.endFight.tick(); this.raids.tick();
+      this.mobs.tick();
+      this.itemFrames.tick(); this.paintings.tick(); this.displays.tick(); this.cushions.tick();
+      this.projectiles.tick(); this.fishing.tick(); this.trials.tickItemSpawners(); this.weather.tickBolts();
+      this.carts.tick(); this.boats.tick();
+      this.survival.worldTick();
+      this.sim.tickBlockEntities();
+    }
+    const ms = performance.now() - t0; this.tickRate.record(ms); if (sprint) this.tickRate.sprintSpent(ms);
+  }
+  private tick() {
+    const t0 = performance.now(), [runs, sprint] = this.beginWorldTick();
     const p = this.player;
     // LocalPlayer.aiStep: the tutorial sees the movement keys; Minecraft.tick: then its step (a level, not paused)
     { const k = this.options.keys; this.tutorial.onInput(k.up.isDown || k.down.isDown || k.left.isDown || k.right.isDown || k.jump.isDown); }
@@ -2271,19 +2339,9 @@ export class Game {
       if (this.missTime > 0) this.missTime--;
     } else { this.hit = null; this.mobHit = null; this.cartHit = null; this.boatHit = null; this.knotHit = null; this.ballHit = null; this.bulletHit = null; this.frameHit = null; this.paintingHit = null; this.crystalHit = null; this.interactionHit = null; this.cushionHit = null; this.missTime = 10000; this.survival.stopDestroy(); }
     // ServerLevel.tick: the world border, the weather, scheduled ticks, then the chunks (lightning, ice and snow, random block
-    // ticks), then block events (pistons). (Every dimension's border goes on, as each level ticks its own)
-    for (const b of this.borders.values()) b.tick();
-    this.weather.tick();
-    // ChestBlock.tick: the openers of an open chest are counted again
-    this.chestOpeners.tick();
-    this.sim.tick(() => {
-      this.weather.tickThunder();
-      if (this.randomTickSpeed <= 0) return;
-      const rtk = this.randomTicks, w = this.world, speed = this.randomTickSpeed;
-      w.randomTicks(Math.floor(p.x / 16), Math.floor(p.z / 16), this.simulationDistance, speed,
-        (c) => { for (let i = 0; i < speed; i++) if (Math.floor(Math.random() * 48) === 0) { const [x, z] = w.randomColumn(c); rtk.precipitation(x, z); } },
-        (s, x, y, z) => rtk.tick(s, x, y, z));
-    });
+    // ticks), then block events (pistons). (Every dimension's border goes on, as each level ticks its own.) Not while the
+    // world is frozen: then only the players move, and what they ride (TickRateManager.isEntityFrozen)
+    if (runs) this.levelTick();
     this.effects.tick();
     this.weather.clientTick(p.x, p.y + p.eyeHeight, p.z);
     this.ambient.tick();
@@ -2291,25 +2349,22 @@ export class Game {
     // a player on a horse first: where it was, and whether it gets off; the horse puts it back on its seat as it moves
     this.mounts.preTick();
     // ServerLevel.tick: the dragon fight before the entities; the crystals with them
-    this.endFight.tick();
-    this.raids.tick();
+    if (runs) { this.endFight.tick(); this.raids.tick(); }
     for (let i = this.elderGhosts.length - 1; i >= 0; i--) if (++this.elderGhosts[i] >= 30) this.elderGhosts.splice(i, 1);
-    this.mobs.tick();
-    this.itemFrames.tick(); this.paintings.tick(); this.displays.tick(); this.cushions.tick();
+    this.mobs.tick(!runs);
+    if (runs) { this.itemFrames.tick(); this.paintings.tick(); this.displays.tick(); this.cushions.tick(); }
     this.mounts.tick();
     this.checkMenu();
     this.checkTrading();
-    this.projectiles.tick();
+    if (runs) this.projectiles.tick();
     // the fishing bobber of the player's line, and the maps the player carries (and those in frames)
-    this.fishing.tick();
+    if (runs) this.fishing.tick();
     this.maps.tick();
     this.tickLodestones();
-    this.trials.tickItemSpawners();
-    this.weather.tickBolts();
-    // minecarts, with whoever rides in them
-    this.carts.preTick(); this.carts.tick();
-    // boats, with whoever rides in them
-    this.boats.preTick(); this.boats.tick();
+    if (runs) { this.trials.tickItemSpawners(); this.weather.tickBolts(); }
+    // minecarts, with whoever rides in them; boats, with whoever rides in them (frozen, only one the player is in)
+    this.carts.preTick(); if (runs || this.carts.riding()) this.carts.tick();
+    this.boats.preTick(); if (runs || this.boats.riding()) this.boats.tick();
     // cushions, with whoever sits on them
     this.cushions.preTick();
     this.player.hungry = !this.survival.creative && this.survival.food <= 6;
@@ -2340,7 +2395,7 @@ export class Game {
       // SculkSensorBlock and SculkShriekerBlock.stepOn (sneaking or not)
       if (p.onGround && !this.survival.spectator) this.sculk.stepOn(Math.floor(p.x), Math.floor(p.y - 0.2), Math.floor(p.z), this.mobs.player, p.x, p.y, p.z);
     }
-    this.survival.tick();
+    this.survival.tick(runs);
     // ServerPlayer.tick: the triggers that watch the player, then what changed goes to the advancements screen and the toasts
     this.advancements.tick();
     // LocalPlayer.onSyncedDataUpdated: a glide that starts brings the wind (ElytraOnPlayerSoundInstance)
@@ -2348,12 +2403,13 @@ export class Game {
     // LocalPlayer's ambient sound handlers: under water, bubble columns, the biome's loop, additions and mood
     this.ambience.tick();
     // block entities tick after the entities: the blocks that pistons are moving, which push whoever is in their way
-    this.sim.tickBlockEntities();
+    if (runs) this.sim.tickBlockEntities();
     this.hand.tick(this.hotbar[this.slot], p.pitch, p.yaw, this.hotbar[40]);
     this.avatar.tick(this);
     if (this.highlightTimer > 0) this.highlightTimer--;
     this.env.tick(this.dayTime, p.x, p.y + p.eyeHeight, p.z, this.world.biomeQuart, this.rand, { rain: this.weather.rain(1), thunder: this.weather.thunder(1), flash: this.weather.skyFlash > 0 && !this.options.hideLightningFlash });
     this.renderer.tick();
+    const ms = performance.now() - t0; this.tickRate.record(ms); if (sprint) this.tickRate.sprintSpent(ms);
   }
   private frame(now: number) {
     requestAnimationFrame((t) => this.frame(t));
@@ -2383,9 +2439,11 @@ export class Game {
       if (this.wantLock && !this.ui.screen) { this.wantLock = false; this.controls.grabMouse(); }
     }
     const paused = this.mode !== 'play' || (!!this.ui.screen && this.ui.screen.pauses);
+    // Minecraft.getTickTargetMillis: the client keeps to twenty ticks a second, or to the world's rate when that is lower
+    const tr = this.tickRate, step = tr.runs ? Math.max(0.05, tr.msPerTick() / 1000) : 0.05;
     this.acc += dt; let n = 0;
-    while (this.acc >= 0.05 && n++ < 10) {
-      this.acc -= 0.05; this.uiTicks++; this.ui.tick(); this.chatHud.tick();
+    while (this.acc >= step && n++ < 10) {
+      this.acc -= step; this.uiTicks++; this.ui.tick(); this.chatHud.tick();
       // Gui.tick: a dead player with no screen open gets the death screen (without the cause: a world loaded with the player
       // dead), or with the game rule immediate_respawn is back at once
       if (this.ready && this.mode === 'play' && !this.ui.screen && this.survival.dead) {
@@ -2402,9 +2460,20 @@ export class Game {
       else if (!this.ready) this.renderer.tick();
     }
     if (n >= 10) this.acc = 0;
+    // the world's ticks beyond the client's (MinecraftServer.tickServer on its own thread): as many as a rate above twenty
+    // asks for, or during a sprint as many as fit in part of the frame
+    if (this.ready && !paused && !this.freeze && this.mode === 'play') {
+      if (tr.isSprinting()) { const until = performance.now() + 25; while (tr.isSprinting() && performance.now() < until) this.worldTick(); }
+      else if (tr.runs && tr.rate > 20) {
+        this.extraTicks += n * (tr.rate / 20 - 1);
+        const until = performance.now() + 30; while (this.extraTicks >= 1 && performance.now() < until) { this.extraTicks--; this.worldTick(); }
+        // (what cannot be kept up with is let go, as a server that falls behind)
+        if (this.extraTicks > tr.rate) this.extraTicks = 0;
+      } else this.extraTicks = 0;
+    }
     // what the ticks of this frame changed goes to the mesh workers before the frame is drawn: it shows with the next one
     if (n > 0) w.remesh(now, false);
-    const a = paused ? 1 : Math.min(1, this.acc / 0.05);
+    const a = paused ? 1 : Math.min(1, this.acc / step);
     this.partialTick = a;
     let frame: Frame;
     if (this.mode === 'title') {

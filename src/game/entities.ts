@@ -202,8 +202,9 @@ export class Entities {
     }
   }
   /** one game tick. `take` is the player's Inventory.add; box is the player's box grown by (1, 0.5, 1), or null when nothing can be picked up */
-  tick(pickBox: number[] | null, take: (s: ItemStack) => boolean) {
-    const list = this.items; for (let i = 0, n = list.length; i < n; i++) if (!list[i].dead) this.tickItem(list[i]);
+  tick(pickBox: number[] | null, take: (s: ItemStack) => boolean, move = true) {
+    // (move: the world runs this tick; frozen, the items keep still but can still be picked up)
+    if (move) { const list = this.items; for (let i = 0, n = list.length; i < n; i++) if (!list[i].dead) this.tickItem(list[i]); }
     if (pickBox) for (const e of this.items) {
       if (e.dead || e.pickupDelay !== 0) continue;
       const b = this.box(e);

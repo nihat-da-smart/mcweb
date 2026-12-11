@@ -83,6 +83,8 @@ export function getPlayers(sel: Selector, src: Source): Ent[] {
   if (!l.length) throw new CmdError(src.game.uiAssets.tr('argument.entity.notfound.player'));
   return l;
 }
+/** EntityArgument.getOptionalPlayers: possibly none */
+export function getOptionalPlayers(sel: Selector, src: Source): Ent[] { checkPerm(sel, src); return findPlayers(sel, src); }
 /** EntityArgument.getPlayer: the one player */
 export function getPlayer(sel: Selector, src: Source): Ent {
   checkPerm(sel, src); const l = findPlayers(sel, src);

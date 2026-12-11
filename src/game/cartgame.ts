@@ -56,7 +56,7 @@ export class CartGame {
   /** before the carts move: a riding player remembers where it was (the camera glides between the two places) */
   preTick() { const v = this.riding(); if (v) this.g.player.rideTick(); }
   /** the cart the player sits in (not a mob it rides) */
-  private riding(): Cart | null { const v = this.g.player.vehicle as Cart | null; return v && this.carts.list.includes(v) ? v : null; }
+  riding(): Cart | null { const v = this.g.player.vehicle as Cart | null; return v && this.carts.list.includes(v) ? v : null; }
   tick() {
     const g = this.g, p = g.player, carts = this.carts;
     const before = carts.list.map((c) => [c, c.x, c.z] as [Cart, number, number]);

@@ -1189,7 +1189,8 @@ export class Mobs {
   }
 
   // ---------------- tick
-  tick() {
+  /** `frozen`: the world does not run this tick (TickRateManager.isEntityFrozen: only what the player rides goes on) */
+  tick(frozen = false) {
     const g = this.game, p = g.player, sv = g.survival, pl = this.player;
     pl.x = p.x; pl.y = p.y; pl.z = p.z; pl.eyeY = p.y + p.eyeHeight; pl.yaw = p.yaw; pl.pitch = p.pitch; pl.alive = !sv.dead; pl.creative = sv.invulnerable; pl.spectator = sv.spectator; pl.adventure = sv.mode === 'adventure'; pl.sprinting = p.sprinting; pl.passenger = !!p.vehicle;
     pl.lastHurtBy = sv.lastHurtBy && (sv.lastHurtBy as Mob).alive ? (sv.lastHurtBy as Mob) : null; pl.lastHurtByStamp = sv.lastHurtByStamp;
@@ -1197,13 +1198,14 @@ export class Mobs {
     pl.held = sv.inv.held?.id ?? null; pl.offhand = sv.inv.items[40]?.id ?? null; pl.head = sv.inv.items[39]?.id ?? null; for (let i = 0; i < 4; i++) pl.armor[i] = sv.inv.items[36 + i]?.id ?? null; pl.motion[0] = p.x - p.ox; pl.motion[1] = p.y - p.oy; pl.motion[2] = p.z - p.oz; pl.sneaking = p.crouching; pl.height = p.height; pl.moveX = p.xxa; pl.moveZ = p.zza; pl.jumping = !!p.keys?.jump; pl.vehicle = p.vehicle; pl.sleeping = g.sleep.sleeping; pl.sleepTimer = g.sleep.counter; pl.flying = p.flying; pl.inWater = p.inWater;
     // (a sleeping player's box is 0.2 by 0.2: LivingEntity.SLEEPING_DIMENSIONS, so a cat can lie on the bed with it)
     this.shoulderTick();
-    this.playerCramming();
+    if (!frozen) this.playerCramming();
     // the custom spawners of the overworld (WanderingTraderSpawner, PhantomSpawner) run only there
-    if (g.dim === 'minecraft:overworld') traderSpawnTick(this.traderData, () => this.spawnTrader(), g.rules.spawnWanderingTraders !== false && !sv.dead);
+    if (g.dim === 'minecraft:overworld' && !frozen) traderSpawnTick(this.traderData, () => this.spawnTrader(), g.rules.spawnWanderingTraders !== false && !sv.dead);
     const range = g.simulationDistance * 16, pb = g.sleep.sleeping ? [p.x - 0.1, p.y, p.z - 0.1, p.x + 0.1, p.y + 0.2, p.z + 0.1] : p.box();
     let removed = false;
     for (const m of this.list) {
       if (m.removed) { removed = true; continue; }
+      if (frozen && p.vehicle !== m) continue;
       // Mob.checkDespawn also catches the monsters that were left behind in chunks that no longer tick
       if (m.despawns() && m.distSq(p.x, p.y, p.z) > m.despawnDistance() ** 2) { m.removed = true; removed = true; continue; }
       // (beyond the simulation distance only where a ticket keeps the chunks: the dragon over the middle of the End)
@@ -1240,6 +1242,7 @@ export class Mobs {
       }
       this.list = this.list.filter((m) => !m.removed);
     }
+    if (frozen) return;
     this.knotTick();
     // EvokerFangs.tick: the bite, then gone
     if (this.fangs.length) { for (const fa of this.fangs) fa.tick((x, y, z) => g.sounds.play('entity.evoker_fangs.attack', 1, Math.random() * 0.2 + 0.85, [x, y, z])); this.fangs = this.fangs.filter((fa) => !fa.dead); }

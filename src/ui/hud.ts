@@ -231,6 +231,9 @@ export class Hud {
   private bossBar(g: Gfx) {
     const bars = this.game.bossBars(), now = performance.now();
     for (const k of [...this.bossLerp.keys()]) if (!bars.some((b) => b.id === k)) this.bossLerp.delete(k);
+    // (the bars in the order they came: ClientboundBossEventPacket ADD into a LinkedHashMap)
+    for (const bar of bars) if (!this.bossLerp.has(bar.id)) this.bossLerp.set(bar.id, { from: bar.progress, to: bar.progress, set: now });
+    const order = [...this.bossLerp.keys()]; bars.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
     let y = 12;
     for (const bar of bars) {
       let l = this.bossLerp.get(bar.id); if (!l) this.bossLerp.set(bar.id, (l = { from: bar.progress, to: bar.progress, set: now }));
@@ -245,7 +248,8 @@ export class Hud {
         const sp = g.a.sprites[name];
         if (sp && width > 0) g.image(g.a.atlas, x, y, width, 5, sp.x, sp.y, (width * sp.w) / 182, sp.h);
       }
-      g.text(bar.name, Math.floor(g.width / 2) - Math.floor(g.a.textWidth(bar.name) / 2), y - 9, 0xffffff);
+      // (the name as formatted text: a custom bar's keeps its colours)
+      g.formatted(bar.name, Math.floor(g.width / 2) - Math.floor(g.formattedWidth(bar.name) / 2), y - 9, 0xffffff);
       y += 10 + 9; if (y >= g.height / 3) break;
     }
   }

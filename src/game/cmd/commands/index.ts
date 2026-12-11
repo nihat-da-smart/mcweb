@@ -12,3 +12,6 @@ import './blocks';
 import './items';
 import './place';
 import './border';
+import './bossbar';
+import './server';
+import './tick';

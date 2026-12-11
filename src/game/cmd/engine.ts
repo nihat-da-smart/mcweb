@@ -128,6 +128,7 @@ export function parseSource(g: Game, perm: number): ParseSource {
     relevant: () => hitText(false), absolute: () => hitText(true),
     timeMarkers: ['day', 'midnight', 'night', 'noon'].map(ns),
     storageIds: () => g.commandStorage.keys(),
+    bossbarIds: () => g.customBars.ids(), stopwatchIds: () => [...g.stopwatches.map.keys()],
     timelines: Object.keys(g.worldgen.timelines ?? { day: 1 }).map(ns),
     criteria: (id) => Object.keys(g.advancements.nodes.get(short(id))?.criteria ?? {}),
     entityTypeTags: Object.keys(g.survival.gameData.entityTags ?? {}).map(ns),

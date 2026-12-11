@@ -97,7 +97,7 @@ Commands work in worlds with "Allow Commands" (on by default for creative worlds
 `/effect`, `/enchant`, `/xp`, `/tp`, `/kill`, `/summon`, `/setblock`, `/fill`, `/gamerule`, `/spawnpoint`,
 `/setworldspawn`, `/recipe`, `/advancement`, `/locate structure`, `/scoreboard`, `/trigger`, `/execute`, `/tellraw`,
 `/title`, `/tag`, `/team`, `/teammsg` (`/tm`), `/ride`, `/rotate`, `/damage`, `/random`, `/playsound`, `/stopsound`,
-`/particle`, `/swing`, `/version`, `/kick`, `/data`, `/clone`, `/fillbiome`, `/item`, `/loot`, `/place` (`feature`, `template`, `structure`, `jigsaw`), `/worldborder`, `/seed`, `/say`, `/me`, `/msg` (`/tell`, `/w`), `/list` and `/help`; without
+`/particle`, `/swing`, `/version`, `/kick`, `/data`, `/clone`, `/fillbiome`, `/item`, `/loot`, `/place` (`feature`, `template`, `structure`, `jigsaw`), `/worldborder`, `/bossbar`, `/tick`, `/stopwatch`, `/debug` (`start`, `stop`), `/jfr`, `/publish`, `/fetchprofile`, `/seed`, `/say`, `/me`, `/msg` (`/tell`, `/w`), `/list` and `/help`; without
 cheats the ones anyone may use.
 They run as the game runs them, from its own command tree: every command, `/execute` stage and redirect parsed the way
 Brigadier parses it, with the game's errors (the message, then the place in the command marked in red), the result each
@@ -808,6 +808,15 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   blocks and entities out there cannot be dug, used or hit, arrows and tridents bounce back off it, other projectiles stop
   there (an ender pearl brings its thrower to it), pistons do not push there, nothing ticks or spawns there, and portals,
   respawning, beds, chorus fruit, endermen, shulkers and dismounting keep inside it
+- custom boss bars (`/bossbar`): kept with the world, shown at the top of the screen to the players they list while visible,
+  in their colour and style (a plain bar or 6, 10, 12 or 20 notches), at their value over their maximum, in the order they
+  appeared (the bars of raids, the dragon and withers among them)
+- the tick rate (`/tick`): the world runs at the rate set (the client keeps to twenty ticks a second, or slows down with a
+  lower rate), can be frozen (then only the player moves, with what it rides, and picks things up), stepped on a number of
+  ticks at a time, or sprinted through a number of ticks as fast as they go (with the report at the end); `/tick query`
+  gives the times the last hundred ticks took. `/debug start` and `stop` time the ticks, `/stopwatch` keeps real time with
+  the world (standing still while it is closed). With no flight recorder and no network, `/jfr`, `/publish` and
+  `/fetchprofile name` and `id` fail as they would on a server without them
 - mannequins (`/summon mannequin`): a figure with a player's body in the first default skin (or a skin texture its
   profile names), standing, crouching, swimming, gliding or sleeping as its data says, with the layers of its skin it
   shows, the hand it favours, what it wears and holds, and a label under its name ("NPC", one of its own, or none). It

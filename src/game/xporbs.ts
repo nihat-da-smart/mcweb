@@ -110,8 +110,8 @@ export class Orbs {
     if (++o.age >= 6000 || o.y < -128) o.dead = true;
   }
   /** a tick of every orb; the player (null when dead or a spectator) pulls them and takes one per call of take */
-  tick(p: OrbPlayer | null, pickBox: number[] | null, take: (o: Orb) => boolean) {
-    for (const o of this.list) if (!o.dead) this.tickOrb(o, p);
+  tick(p: OrbPlayer | null, pickBox: number[] | null, take: (o: Orb) => boolean, move = true) {
+    if (move) for (const o of this.list) if (!o.dead) this.tickOrb(o, p);
     if (pickBox) for (const o of this.list) {
       if (o.dead) continue;
       const b = this.box(o);

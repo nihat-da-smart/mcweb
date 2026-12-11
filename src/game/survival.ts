@@ -888,7 +888,8 @@ export class Survival {
   }
 
   // ---------------- per tick
-  tick() {
+  /** a tick of the player's; `runs`: the world runs this tick too (its dropped items, orbs and block entities) */
+  tick(runs = true) {
     const g = this.game, p = g.player, info = g.info;
     this.tickCount++;
     this.inv.tick();
@@ -911,7 +912,7 @@ export class Survival {
     if (p.keys.shift) st.custom('sneak_time');
     if (!g.sleep.sleeping) st.custom('time_since_rest');
     // (the world goes on while the player is dead: its block entities too)
-    if (this.dead) { this.deathTime++; this.entities.tick(null, () => false); this.orbs.tick(null, null, () => false); this.blockEntities.tick(); return; }
+    if (this.dead) { this.deathTime++; if (runs) { this.entities.tick(null, () => false); this.orbs.tick(null, null, () => false); this.blockEntities.tick(); } return; }
     // LivingEntity.tick: an arrow falls out every (30 - count) seconds
     if (this.arrowCount > 0) {
       if (this.removeArrowTime <= 0) this.removeArrowTime = 20 * (30 - this.arrowCount);
@@ -967,20 +968,28 @@ export class Survival {
     p.frost = this.ticksFrozen > 0 && !(info.flags[on] & F.AIR) ? Math.fround(-0.05 * this.percentFrozen) : 0;
     if (this.tickCount % 40 === 0 && this.ticksFrozen >= 140 && this.canFreeze()) this.hurt('freeze', 1);
     // Player.aiStep: items within one block around the player (half a block above and below) are picked up
-    const b = p.box(), pick = this.health > 0 && !this.spectator ? [b[0] - 1, b[1] - 0.5, b[2] - 1, b[3] + 1, b[4] + 0.5, b[5] + 1] : null;
-    this.entities.tick(pick, (s) => this.inv.add(s));
-    // ExperienceOrb.playerTouch: one orb every other tick
+    this.pickUp(runs);
+    this.tickDestroy();
+    this.tickUse();
+    if (runs) this.blockEntities.tick();
+  }
+  /**
+   * Player.aiStep: items within one block around the player (half a block above and below) are picked up, and orbs one every
+   * other tick (ExperienceOrb.playerTouch); `move`: the items and orbs themselves tick too
+   */
+  private pickUp(move: boolean) {
+    const p = this.game.player, b = p.box(), pick = !this.dead && this.health > 0 && !this.spectator ? [b[0] - 1, b[1] - 0.5, b[2] - 1, b[3] + 1, b[4] + 0.5, b[5] + 1] : null;
+    this.entities.tick(pick, (s) => this.inv.add(s), move);
     this.orbs.tick(pick ? { x: p.x, y: p.y, z: p.z, eyeHeight: p.eyeHeight } : null, pick, (o) => {
       if (this.takeXpDelay !== 0) return false;
       this.takeXpDelay = 2;
       const left = this.repairWithXp(o.value);
       if (left > 0) this.giveXp(left); else this.game.sounds.play('entity.experience_orb.pickup', 0.1, (Math.random() - Math.random()) * 0.35 + 0.9, [p.x, p.y, p.z]);
       return true;
-    });
-    this.tickDestroy();
-    this.tickUse();
-    this.blockEntities.tick();
+    }, move);
   }
+  /** a tick of the world between the player's (a tick rate above twenty): the dropped items, orbs and block entities */
+  worldTick() { this.pickUp(true); this.blockEntities.tick(); }
   /** Entity.isInWall: the eyes are inside a suffocating block's shape */
   private inWall(): boolean {
     const g = this.game, p = g.player, w = 0.6 * 0.8 / 2, ey = p.y + p.eyeHeight, info = g.info;

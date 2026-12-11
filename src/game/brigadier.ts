@@ -36,6 +36,8 @@ export interface Source {
   timeMarkers: string[]; timelines: string[];
   /** CommandStorage.keys: the ids storage is kept under */
   storageIds(): string[];
+  /** CustomBossEvents.getIds: the custom boss bars; Stopwatches.ids */
+  bossbarIds(): string[]; stopwatchIds(): string[];
   criteria(advancement: string): string[];
   /** entity type tags, the blocks that keep data, the dimensions */
   entityTypeTags: string[]; blockEntities: Set<string>; dimensions: string[];
@@ -1047,6 +1049,14 @@ const CUSTOM: Record<string, (b: SuggestionsBuilder, n: CmdNode, src: Source, ct
   // PlaceCommand.SUGGEST_TEMPLATES
   'place template template': (b, _n, src) => suggestResource(src.registry('minecraft:structure_template') ?? [], b).result,
   'time query timeline': (b, _n, src) => suggestResource(src.timelines, b).result,
+  // BossBarCommands.SUGGEST_BOSS_BAR
+  'bossbar remove id': (b, _n, src) => suggestResource(src.bossbarIds(), b).result,
+  'bossbar get id': (b, _n, src) => suggestResource(src.bossbarIds(), b).result,
+  'bossbar set id': (b, _n, src) => suggestResource(src.bossbarIds(), b).result,
+  // StopwatchCommand.SUGGEST_STOPWATCHES
+  'stopwatch query id': (b, _n, src) => suggestResource(src.stopwatchIds(), b).result,
+  'stopwatch restart id': (b, _n, src) => suggestResource(src.stopwatchIds(), b).result,
+  'stopwatch remove id': (b, _n, src) => suggestResource(src.stopwatchIds(), b).result,
 };
 for (const a of ['grant', 'revoke']) {
   // the criteria of the advancement named before
