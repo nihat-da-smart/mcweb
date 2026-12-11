@@ -193,6 +193,8 @@ export class Game {
   dimType(dim = this.dim): any { return dim === OVERWORLD ? this.worldgen.dimension : this.worldgen.dims?.[dim]?.dimension ?? this.worldgen.dimension; }
   /** the dragon part the crosshair is on; the end crystal it is on */
   mobHitPart: DragonPart | null = null; crystalHit: Crystal | null = null;
+  /** where on the mob under the crosshair the look meets it: its height (an armour stand gives what is there) */
+  mobHitY = 0;
   hit: Hit | null = null; mobHit: Mob | null = null; cartHit: Cart | null = null; knotHit: Knot | null = null; ballHit: import('../game/projectiles').Fireball | null = null; bulletHit: import('../game/projectiles').Bullet | null = null; frameHit: ItemFrame | null = null; itemFrames!: ItemFrames; paintingHit: Painting | null = null; paintings!: Paintings; carts!: CartGame; boatHit: Boat | null = null; boats!: BoatGame; fishing!: Fishing; maps!: Maps; mounts!: Mounts; weather!: Weather; survival!: Survival;
   /** Biome.getPrecipitationAt: 0 none, 1 rain, 2 snow */
   precipitationAt: (x: number, y: number, z: number) => number = () => P_NONE;
@@ -699,6 +701,8 @@ export class Game {
   private pickBlock() {
     if (this.cartHit) { const cid = this.carts.pickItem(this.cartHit); if (this.assets.items?.[cid]) this.pickItemId(cid); return; }
     if (this.boatHit) { const bid = this.boats.pickItem(this.boatHit); if (this.assets.items?.[bid]) this.pickItemId(bid); return; }
+    // ArmorStand.getPickResult
+    if (this.mobHit?.def.type === 'armor_stand') { this.pickItemId('armor_stand'); return; }
     if (!this.hit) return;
     // (PistonHeadBlock.getCloneItemStack: the head of a piston stands for the piston)
     const hb = this.blocks.name(this.hit.state);
@@ -1760,7 +1764,7 @@ export class Game {
       this.mobHit = null;
       const mh = this.mobs.pick(p.x, ey, p.z, e[0], e[1], e[2], this.survival.creative ? 5 : 3);
       this.mobHitPart = null;
-      if (mh && mh.dist < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity)) { this.mobHit = mh.mob; this.mobHitPart = mh.part ?? null; this.hit = null; }
+      if (mh && mh.dist < (this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity)) { this.mobHit = mh.mob; this.mobHitPart = mh.part ?? null; this.mobHitY = ey + e[1] * mh.dist; this.hit = null; }
       // an end crystal counts like a mob (EndCrystal.isPickable)
       this.crystalHit = null;
       const xh = this.survival.spectator ? null : this.endFight.pick(p.x, ey, p.z, e[0], e[1], e[2], this.survival.creative ? 5 : 3);
@@ -2022,15 +2026,18 @@ export class Game {
         }
         // EntityRenderer.getBlockLightLevel: blazes and magma cubes glow at full block light
         const ml = w.getLight(Math.floor(m.x), Math.floor(m.y + m.eyeHeight), Math.floor(m.z));
+        this.mobRenderer.seesInvisible = sv.spectator;
         this.mobRenderer.draw(m, this.special.batches, frame.x, frame.y, frame.z, pt, m.def.fullBright ? (ml < 0 ? 0xff : (ml & 0xf0) | 15) : ml);
-        // Minecraft.shouldEntityAppearGlowing: a mob with the glowing effect is drawn again for its outline
-        if (m.effects.has('glowing')) this.mobRenderer.draw(m, this.glowBatches, frame.x, frame.y, frame.z, pt, 0xff);
+        // Minecraft.shouldEntityAppearGlowing: a mob with the glowing effect (or made to glow) is drawn again for its outline
+        if (m.effects.has('glowing') || m.data.glowing) { this.mobRenderer.outlinePass = true; this.mobRenderer.draw(m, this.glowBatches, frame.x, frame.y, frame.z, pt, 0xff); this.mobRenderer.outlinePass = false; }
         if (m.showsFire() && m.alive) this.effects.flame(m.ox + (m.x - m.ox) * pt - frame.x, m.oy + (m.y - m.oy) * pt - frame.y, m.oz + (m.z - m.oz) * pt - frame.z, m.width, m.height, frame.yaw, w.getLight(Math.floor(m.x), Math.floor(m.y + m.eyeHeight), Math.floor(m.z)));
         // MobRenderer.getShadowRadius: half the size under a baby
         drawShadow(this.special.batches, w, this.info, m.ox + (m.x - m.ox) * pt, m.oy + (m.y - m.oy) * pt, m.oz + (m.z - m.oz) * pt, m.shadowRadius, 1, frame.x, frame.y, frame.z, darken);
-        // MobRenderer.shouldShowName: a named mob shows its name while the crosshair is on it, within 64 blocks
+        // MobRenderer.shouldShowName: a named mob shows its name while the crosshair is on it, within 64 blocks (not while it is
+        // invisible, unless to a spectator: LivingEntityRenderer); ArmorStandRenderer: a stand only when its name is set visible
         const name = m.data.customName as string | undefined;
-        if (name && !this.options.hideGui && (m === this.mobHit || m.data.nameVisible)) {
+        const shows = m.def.type === 'armor_stand' ? !!m.data.nameVisible : (m === this.mobHit || !!m.data.nameVisible) && (!m.invisible || sv.spectator);
+        if (name && !this.options.hideGui && shows) {
           const nx = m.ox + (m.x - m.ox) * pt - frame.x, ny = m.oy + (m.y - m.oy) * pt + m.height + 0.5 - frame.y, nz = m.oz + (m.z - m.oz) * pt - frame.z;
           if (nx * nx + (ny - m.height - 0.5) ** 2 + nz * nz <= 4096) {
             const P = this.namePose; P.reset(); P.translate(nx, ny, nz); P.rotate(1, 180 - frame.yaw); P.rotate(0, -frame.pitch); P.scale(0.025, -0.025, 0.025);

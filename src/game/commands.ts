@@ -1,6 +1,7 @@
 // Commands typed into the chat: a small part of the game's command set with the game's syntax and feedback messages.
 // What the port has no notion of (teams, scoreboards, data packs, ...) is reported as an unknown command.
 import { sample, RAIN_DELAY, RAIN_DURATION, THUNDER_DURATION } from './weather';
+import { parseCompound, SnbtError } from './snbt';
 import { boatKind } from './boats';
 import { EFFECTS } from './effects';
 const INSTANT_EFFECTS = new Set(['instant_health', 'instant_damage', 'saturation']);
@@ -363,10 +364,17 @@ export class Commands {
       }
       if (!g.mobs.types().includes(type)) throw new Fail(/^[a-z0-9_.:\/-]+$/.test(type) ? this.tr('commands.summon.failed') : this.tr('argument.id.invalid'), at);
       const [x, y, z] = r.done ? [g.player.x, g.player.y, g.player.z] : this.vec3(r);
-      r.rest();
+      // the entity's data, as SNBT (CompoundTagArgument)
+      const at2 = r.pos, text = r.rest(), lead = text.length - text.trimStart().length;
+      let nbt: Record<string, unknown> | null = null;
+      if (text.trim()) {
+        if (text.trim()[0] !== '{') throw new Fail(this.tr('argument.nbt.expected.compound'), at2 + lead);
+        try { nbt = parseCompound(text); } catch (e) { throw new Fail(e instanceof SnbtError ? e.message : String(e), at2 + (e instanceof SnbtError ? e.pos : 0)); }
+      }
       if (Math.abs(x) > 3.0e7 || Math.abs(z) > 3.0e7 || y < -2.0e7 || y > 2.0e7) throw new Fail(this.tr('commands.summon.invalidPosition'));
       if (!g.mobs.canSpawnType(type)) throw new Fail(this.tr('commands.summon.failed.peaceful'));
-      if (!g.mobs.spawn(type, x, y, z, false, g.player.yaw)) throw new Fail(this.tr('commands.summon.failed'));
+      // SummonCommand.createEntity: facing south unless the data turns it; finalizeSpawn (its gear, its kind) only without data
+      if (!g.mobs.spawn(type, x, y, z, false, 0, undefined, 'command', nbt ?? undefined, !nbt)) throw new Fail(this.tr('commands.summon.failed'));
       this.ok('commands.summon.success', this.mobName(type));
     },
     clear(this: Commands, r: Reader) {

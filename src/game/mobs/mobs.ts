@@ -1,5 +1,6 @@
 // All mobs of the world: ticking, spawning at chunk generation (NaturalSpawner.spawnMobsForChunkGeneration), the player's
 // attacks and interactions, saving. Mobs in chunks that are not loaded stay in the list and simply wait.
+import { ArmorStand } from './armorstand';
 import { Trading } from '../trading';
 import type { Boat, BoatPeer } from '../boats';
 import { Villager, startCure, type GroundItem } from './villager';
@@ -95,6 +96,7 @@ export class Mobs {
       skyDarken: () => Math.trunc(15 - (g.env.get('gameplay/sky_light_level', 1) as number)), gameTime: () => g.gameTime,
       thundering: () => g.weather.isThundering(),
       mobGriefing: () => g.rules.mobGriefing !== false,
+      damageIs: (type, tag) => g.survival.ench.damageIs(type, tag),
       spawningMonsters: () => g.rules.spawnMobs && g.rules.spawnMonsters,
       setBlock: (x, y, z, st) => { g.sim.setBlock(x, y, z, st, 3); }, destroyBlock: (x, y, z, drop, by) => { const was = g.sim.actor; g.sim.actor = by ?? null; try { g.sim.destroyBlock(x, y, z, drop); } finally { g.sim.actor = was; } },
       breakEffect: (x, y, z, st) => g.sim.event(2001, x, y, z, st), biomeAt: (x, y, z) => this.biomeAt(x, y, z),
@@ -740,7 +742,7 @@ export class Mobs {
       // Zombie and Piglin.readAdditionalSaveData: IsBaby; AgeableMob: Age
       if (nbt.IsBaby && def.ageable !== false) m.age = def.babyAge ?? -24000;
       if (typeof nbt.Age === 'number' && def.ageable !== false && !def.fixedAge) m.age = nbt.Age;
-      m.readNbt(nbt); this.fromNbt?.(m, nbt);
+      m.readBaseNbt(nbt); m.readNbt(nbt); this.fromNbt?.(m, nbt);
     }
     // Mob.finalizeSpawn (not for a mob whose data said more than what it is: a trial spawner's baby zombie or slime)
     if (finalize) {
@@ -1493,7 +1495,7 @@ export class Mobs {
       return t0;
     };
     for (const m of this.list) {
-      if (!m.alive || m === riding) continue;
+      if (!m.alive || m === riding || !m.pickable()) continue;
       // the dragon is not picked itself: its parts are (EnderDragon.isPickable, EnderDragonPart.isPickable)
       if (m instanceof EnderDragon) {
         for (const part of m.parts) { const t = clip(partBox(part)); if (t >= 0 && t < bd) { bd = t; best = m; bestPart = part; } }
@@ -1698,6 +1700,12 @@ export class Mobs {
       m.data.customName = held.name; m.data.persistent = true;
       if (!sv.creative) sv.consumeHeld();
       return true;
+    }
+    // ArmorStand.interact: with an empty hand what is where it was clicked comes off, an item goes to its slot
+    if (m instanceof ArmorStand) {
+      if (sv.spectator) return true;
+      const r = m.interactAt(held ?? null, g.mobHitY - m.y, sv.creative, (st) => { sv.inv.items[sv.inv.heldSlot] = st && st.count > 0 ? st : null; });
+      if (r !== null) return r;
     }
     if (!held || g.itemData.get(held.id, 'entity_data') === undefined) { const r = this.leashInteract(m); if (r !== null) return r; }
     // Allay.mobInteract: an item for it to fetch more of, taken back with an empty hand; amethyst for a dancing one

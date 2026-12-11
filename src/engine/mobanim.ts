@@ -485,6 +485,23 @@ export function endermite(root: ModelPart, c: AnimCtx) {
     p.x = Math.sin(c.age * 0.9 + i * 0.15 * Math.PI) * Math.PI * 0.1 * Math.abs(i - 2);
   }
 }
+/**
+ * ArmorStandArmorModel and ArmorStandModel.setupAnim: every part in the stand's pose; the base plate stays square with the
+ * world, the arms show only on a stand with arms (the armour models have the posed parts alone)
+ */
+export function armor_stand(root: ModelPart, c: AnimCtx) {
+  const m = c.m as unknown as { pose(p: string): [number, number, number]; yRotO: number; yRot: number; data: Record<string, unknown> };
+  const set = (part: ModelPart | undefined, p: [number, number, number]) => { if (part) { part.xRot = p[0] * RAD; part.yRot = p[1] * RAD; part.zRot = p[2] * RAD; } };
+  set(kid(root, 'head'), m.pose('head')); set(kid(root, 'body'), m.pose('body'));
+  set(kid(root, 'left_arm'), m.pose('left_arm')); set(kid(root, 'right_arm'), m.pose('right_arm'));
+  set(kid(root, 'left_leg'), m.pose('left_leg')); set(kid(root, 'right_leg'), m.pose('right_leg'));
+  for (const n of ['right_body_stick', 'left_body_stick', 'shoulder_stick']) set(kid(root, n), m.pose('body'));
+  const la = kid(root, 'left_arm'), ra = kid(root, 'right_arm'), plate = kid(root, 'base_plate');
+  // (the armour layers keep their arms: ArmorStandArmorModel has no such switch)
+  if (kid(root, 'base_plate')) { if (la) la.visible = !!m.data.showArms; if (ra) ra.visible = !!m.data.showArms; }
+  if (plate) { plate.yRot = -lerpDeg(m.yRotO, m.yRot, c.partial) * RAD; plate.visible = !m.data.noBasePlate; }
+}
+const lerpDeg = (a: number, b: number, t: number) => { let d = (b - a) % 360; if (d >= 180) d -= 360; if (d < -180) d += 360; return a + d * t; };
 /** PhantomModel.setupAnim: the wings beat and the tail sways */
 export function phantom(root: ModelPart, c: AnimCtx) {
   const body = kid(root, 'body'); if (!body) return;

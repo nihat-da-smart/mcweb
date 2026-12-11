@@ -90,6 +90,10 @@ export class MobRenderer {
   equipLayers: ((id: string, type: string) => { texture: string; dye?: number; dyeable?: boolean }[]) | null = null;
   /** the in-use look of an item after some ticks of use (-1: as ever) */
   usingVariant: (id: string, ticks: number) => number = () => -1;
+  /** Entity.isInvisibleTo: a spectator sees invisible mobs (see-through), set by the game every frame */
+  seesInvisible = false;
+  /** set while a glowing mob is drawn again for its outline: an invisible one has an outline all the same */
+  outlinePass = false;
   constructor(private models: ModelSet) {}
   private layer(m: Mob): [string, string] {
     const t = m.def.type, v = m.data.variant ?? 'temperate', baby = m.baby;
@@ -119,6 +123,7 @@ export class MobRenderer {
     if (t === 'bat') return ['bat#main', 'bat/bat'];
     if (t === 'silverfish') return ['silverfish#main', 'silverfish/silverfish'];
     if (t === 'endermite') return ['endermite#main', 'endermite/endermite'];
+    if (t === 'armor_stand') return [m.data.small ? 'armor_stand_small#main' : 'armor_stand#main', 'armorstand/armorstand'];
     if (t === 'phantom') return ['phantom#main', 'phantom/phantom'];
     if (t === 'witch') return ['witch#main', 'witch/witch'];
     if (t === 'pillager' || t === 'vindicator' || t === 'evoker') return [t + '#main', 'illager/' + t];
@@ -368,6 +373,8 @@ export class MobRenderer {
     else if (squid) { P.translate(0, m.baby ? 0.25 : 0.5, 0); P.rotate(1, 180 - br); P.rotate(0, lerp(squid.xBodyRotO, squid.xBodyRot, partial)); P.rotate(1, lerp(squid.zBodyRotO, squid.zBodyRot, partial)); P.translate(0, m.baby ? -0.6 : -1.2, 0); }
     // ShulkerRenderer.setupRotations: turned with its body half way round
     else P.rotate(1, shulker ? -br : 180 - br);
+    // ArmorStandRenderer.setupRotations: a stand that was hit wobbles for a quarter of a second
+    if (m.def.type === 'armor_stand' && !gui) { const wig = m.world.gameTime() - (m as unknown as { lastHit: number }).lastHit + partial; if (wig < 5) P.rotate(1, Math.sin((wig / 1.5) * Math.PI) * 3); }
     // IronGolemRenderer.setupRotations: it sways from side to side as it walks
     if (m.def.type === 'iron_golem') {
       const ws = m.alive ? Math.min(lerp(m.walkSpeedO, m.walkSpeed, partial), 1) : 0, wp = (m.alive ? m.walkPos - m.walkSpeed * (1 - partial) : 0) + 6;
@@ -446,17 +453,25 @@ export class MobRenderer {
       P.scale(0.999, 0.999, 0.999); P.translate(0, 0.001, 0); P.scale(w * size, (1 / w) * size, w * size);
     }
     P.translate(0, -1.501, 0);
-    const part = (lay: string, texture: string, color: number, eyes = false, translucent = false) => {
+    // LivingEntityRenderer.getRenderType and RenderLayer.coloredCutoutModelCopyLayerRender: an invisible mob shows no body and
+    // none of the layers drawn from its texture (its eyes, and what it wears or carries, it keeps), unless it is seen through
+    // by a spectator (the body alone, at 15%) or drawn for its outline
+    const hidden = m.invisible && !this.outlinePass;
+    const part = (lay: string, texture: string, color: number, eyes = false, translucent = false, gear = false) => {
       if (!M.has(lay)) return;
+      let ghost = false;
+      if (hidden && !eyes && !gear) { if (!(this.seesInvisible && lay === layer && texture === tex)) return; ghost = true; }
       const root = M.get(lay); this.anim(root, m, partial, headYaw, headPitch);
       // RenderType.eyes: blended over the model, unshaded and at full brightness
       // (a shulker's shell is culled: RenderTypes.entityCutoutZOffset)
       // (RenderTypes.entityTranslucent for the whole model of an allay, a vex or a breeze: blended, and it hides what is behind it)
       const glassy = lay === layer && (m.def.type === 'allay' || m.def.type === 'vex' || m.def.type === 'breeze');
-      s.batch = eyes ? out.get(texture, DECAL) : translucent ? out.get(texture, DECAL, overlay) : glassy ? out.get(texture, PARTICLE, overlay) : out.get(texture, shulker ? CULL : NO_CULL, overlay); s.light = eyes ? lightWord(255) : lightWord(light); s.a = 1; s.flat = eyes;
+      s.batch = eyes ? out.get(texture, DECAL) : translucent ? out.get(texture, DECAL, overlay) : glassy || ghost ? out.get(texture, PARTICLE, overlay) : out.get(texture, shulker ? CULL : NO_CULL, overlay); s.light = eyes ? lightWord(255) : lightWord(light); s.a = ghost ? 0.15 : 1; s.flat = eyes;
       s.r = ((color >> 16) & 255) / 255; s.g = ((color >> 8) & 255) / 255; s.b = (color & 255) / 255;
       root.render(P, s); s.flat = false;
     };
+    // (SimpleEquipmentLayer and the like: what is worn shows on an invisible mob)
+    const gearPart = (lay: string, texture: string, color: number, eyes = false, translucent = false) => part(lay, texture, color, eyes, translucent, true);
     // WolfRenderer.getModelTint: a wet wolf is darker
     const wet = m.def.type === 'wolf' ? (m as any).wetShade(partial) as number : 1, wetTint = Math.round(wet * 255) * 0x10101;
     part(layer, tex, m.def.type === 'tropical_fish' ? DYE[m.data.base] ?? 0xffffff : m.def.type === 'wolf' ? wetTint : 0xffffff);
@@ -496,46 +511,46 @@ export class MobRenderer {
     // WolfArmorLayer: a grown wolf's armour (WOLF_BODY, the overlay only when dyed), then its cracks as it wears down
     const body = m.def.type === 'wolf' && !m.baby ? m.data.body as { id: string; color?: number; damage?: number } | undefined : undefined;
     if (body && this.equipLayers) {
-      for (const l of this.equipLayers(body.id, 'wolf_body')) { const col = l.dyeable ? body.color ?? l.dye ?? 0 : 0xffffff; if (col) part('wolf_armor#main', 'equipment/wolf_body/' + l.texture, col); }
+      for (const l of this.equipLayers(body.id, 'wolf_body')) { const col = l.dyeable ? body.color ?? l.dye ?? 0 : 0xffffff; if (col) gearPart('wolf_armor#main', 'equipment/wolf_body/' + l.texture, col); }
       const max = m.world.itemData.get(body.id, 'max_damage') ?? 0, cracks = max > 0 ? wolfArmorCracks(body.damage ?? 0, max) : 0;
-      if (cracks) part('wolf_armor#main', 'wolf/wolf_armor_crackiness_' + ['', 'low', 'medium', 'high'][cracks], 0xffffff, false, true);
+      if (cracks) gearPart('wolf_armor#main', 'wolf/wolf_armor_crackiness_' + ['', 'low', 'medium', 'high'][cracks], 0xffffff, false, true);
     }
     // WolfCollarLayer: the collar of a tame wolf in its dye colour
     if (m.def.type === 'wolf' && m.data.tame) part(layer, m.baby ? 'wolf/wolf_collar_baby' : 'wolf/wolf_collar', DYE[m.data.collar ?? 'red'] ?? 0xffffff);
     // LlamaDecorLayer: the carpet it wears
     if ((m.def.type === 'llama' || m.def.type === 'trader_llama') && this.equipLayers) {
       const eq = m.data.equip as ({ id: string } | null)[] | undefined;
-      if (eq?.[1]) for (const l of this.equipLayers(eq[1].id, 'llama_body')) part(m.baby ? 'llama_baby#decor' : 'llama#decor', 'equipment/llama_body/' + l.texture, 0xffffff);
+      if (eq?.[1]) for (const l of this.equipLayers(eq[1].id, 'llama_body')) gearPart(m.baby ? 'llama_baby#decor' : 'llama#decor', 'equipment/llama_body/' + l.texture, 0xffffff);
       // LlamaDecorLayer: a trader llama without a carpet wears the trader's blanket
-      else if (m.def.type === 'trader_llama') part(m.baby ? 'llama_baby#decor' : 'llama#decor', 'equipment/llama_body/trader_llama' + (m.baby ? '_baby' : ''), 0xffffff);
+      else if (m.def.type === 'trader_llama') gearPart(m.baby ? 'llama_baby#decor' : 'llama#decor', 'equipment/llama_body/trader_llama' + (m.baby ? '_baby' : ''), 0xffffff);
     }
     // CatCollarLayer: a tame cat's collar on its own, slightly larger model
     if (m.def.type === 'cat' && m.data.tame) part(m.baby ? 'cat_baby#collar' : 'cat#collar', m.baby ? 'cat/cat_collar_baby' : 'cat/cat_collar', DYE[m.data.collar ?? 'red'] ?? 0xffffff);
     // SimpleEquipmentLayer: the saddle of a pig or a strider (PIG_SADDLE, STRIDER_SADDLE)
     if ((m.def.type === 'pig' || m.def.type === 'strider') && m.data.saddle && !m.baby && this.equipLayers) {
       const kind = m.def.type + '_saddle';
-      for (const l of this.equipLayers(m.data.saddle.id, kind)) part(m.def.type + '#saddle', `equipment/${kind}/${l.texture}`, 0xffffff);
+      for (const l of this.equipLayers(m.data.saddle.id, kind)) gearPart(m.def.type + '#saddle', `equipment/${kind}/${l.texture}`, 0xffffff);
     }
     // HorseMarkingLayer: white or black markings over the coat; SimpleEquipmentLayer: the horse armour (HORSE_BODY, a leather
     // one in its colour with the undyed overlay), then the saddle (HORSE_SADDLE, DONKEY_SADDLE, MULE_SADDLE) with reins when ridden
     if (fam === 'equine') {
       const eq = m.data.equip as ({ id: string } | null)[] | undefined;
       if (m.def.type === 'horse' && m.data.markings && m.data.markings !== 'none') part(layer, `horse/horse_markings_${m.data.markings}${m.baby ? '_baby' : ''}`, 0xffffff, false, true);
-      if (eq?.[1] && !m.baby && this.equipLayers) for (const l of this.equipLayers(eq[1].id, 'horse_body')) { const col = l.dyeable ? (eq[1] as { color?: number }).color ?? l.dye ?? 0 : 0xffffff; if (col) part('horse_armor#main', 'equipment/horse_body/' + l.texture, col); }
+      if (eq?.[1] && !m.baby && this.equipLayers) for (const l of this.equipLayers(eq[1].id, 'horse_body')) { const col = l.dyeable ? (eq[1] as { color?: number }).color ?? l.dye ?? 0 : 0xffffff; if (col) gearPart('horse_armor#main', 'equipment/horse_body/' + l.texture, col); }
       const kind = m.def.type + '_saddle';
-      if (eq?.[0] && !m.baby && this.equipLayers) for (const l of this.equipLayers(eq[0].id, kind)) part(m.def.type + '#saddle', `equipment/${kind}/${l.texture}`, 0xffffff);
+      if (eq?.[0] && !m.baby && this.equipLayers) for (const l of this.equipLayers(eq[0].id, kind)) gearPart(m.def.type + '#saddle', `equipment/${kind}/${l.texture}`, 0xffffff);
     }
     // CamelRenderer.createCamelSaddleLayer: the saddle (CAMEL_SADDLE, CAMEL_HUSK_SADDLE) on its own model with the reins
     if (fam === 'camel' && !m.baby && this.equipLayers) {
       const eq = m.data.equip as ({ id: string } | null)[] | undefined, kind = m.def.type + '_saddle';
-      if (eq?.[0]) for (const l of this.equipLayers(eq[0].id, kind)) part(m.def.type + '#saddle', `equipment/${kind}/${l.texture}`, 0xffffff);
+      if (eq?.[0]) for (const l of this.equipLayers(eq[0].id, kind)) gearPart(m.def.type + '#saddle', `equipment/${kind}/${l.texture}`, 0xffffff);
     }
     // TropicalFishPatternLayer: the pattern in its own colour over the base
     if (m.def.type === 'tropical_fish') { const big = tropicalLarge(m), i = TROPICAL_PATTERNS.findIndex((q) => q[0] === m.data.pattern); part(big ? 'tropical_fish_large#pattern' : 'tropical_fish_small#pattern', `fish/tropical_${big ? 'b' : 'a'}_pattern_${(i < 0 ? 0 : TROPICAL_PATTERNS[i][2]) + 1}`, DYE[m.data.patternColor] ?? 0xffffff); }
     // ItemInHandLayer: what a humanoid mob carries, in the pose of its right arm (HumanoidModel.translateToHand; the thin
     // arm of a skeleton holds it a pixel further out)
     // (VindicatorRenderer shows its axe only when it attacks, EvokerRenderer what it holds only while casting)
-    const showsHand = m.def.type === 'vindicator' ? m.aggressive : m.def.type === 'evoker' ? !!(m as unknown as { casting: boolean }).casting : true;
+    const showsHand = m.def.type === 'vindicator' ? m.aggressive : m.def.type === 'evoker' ? !!(m as unknown as { casting: boolean }).casting : m.def.type === 'armor_stand' ? !!m.data.showArms : true;
     // AllayModel.translateToHand: through the root and the body, before the arms, turned with them, at seven tenths
     if (m.hand && m.def.type === 'allay' && this.held) {
       const root = M.get(layer), inner = root.children.get('root'), body = inner?.children.get('body'), arm = body?.children.get('right_arm');
@@ -581,7 +596,7 @@ export class MobRenderer {
     if (armor && this.equipLayers) {
       const base = layer.slice(0, layer.indexOf('#'));
       for (const [i, slot, kind] of [[1, 'chestplate', 'humanoid'], [2, 'leggings', 'humanoid_leggings'], [3, 'boots', 'humanoid'], [0, 'helmet', 'humanoid']] as const) {
-        const st = armor[i], lay = base + '#' + slot, type = m.baby ? 'humanoid_baby' : kind; if (!st || !M.has(lay)) continue;
+        const st = armor[i], lay = base + '#' + slot, type = m.baby && m.def.type !== 'armor_stand' ? 'humanoid_baby' : kind; if (!st || !M.has(lay)) continue;
         const root = M.get(lay); this.anim(root, m, partial, headYaw, headPitch);
         for (const l of this.equipLayers(st.id, type)) {
           const c = l.dyeable ? (st as ItemStack).color ?? l.dye ?? 0xa06540 : 0xffffff;
@@ -598,6 +613,24 @@ export class MobRenderer {
           root.render(P, s); s.uvm = null; s.flat = false;
         }
       }
+    }
+    // WingsLayer: the wings of what is worn on the chest (an elytra), a little behind the back, in the pose of a mob that does
+    // not glide (ElytraAnimationState's resting targets; the young and small stands on the young model)
+    const wing = armor?.[1] as ItemStack | null | undefined, wingLayers = wing && this.equipLayers ? this.equipLayers(wing.id, 'wings') : null;
+    const wingModel = m.baby || m.data.small ? 'elytra_baby#main' : 'elytra#main';
+    if (wing && wingLayers?.length && M.has(wingModel)) {
+      const wr = M.get(wingModel); wr.resetAll();
+      const lw = wr.children.get('left_wing'), rw = wr.children.get('right_wing');
+      if (lw && rw) { lw.xRot = rw.xRot = 0.2617994; lw.zRot = -0.2617994; rw.zRot = 0.2617994; lw.yRot = rw.yRot = 0; }
+      P.push(); P.translate(0, 0, 0.125);
+      for (const l of wingLayers) {
+        const c = l.dyeable ? wing.color ?? l.dye ?? 0 : 0xffffff; if (l.dyeable && !c) continue;
+        s.batch = out.get('equipment/wings/' + l.texture, NO_CULL, OV_NONE); s.light = lightWord(light); s.a = 1; s.flat = false;
+        s.r = ((c >> 16) & 255) / 255; s.g = ((c >> 8) & 255) / 255; s.b = (c & 255) / 255;
+        wr.render(P, s);
+      }
+      if (this.foil?.(wing)) { s.batch = out.get(GLINT_ARMOR, GLINT); s.light = lightWord(light); s.a = 1; s.flat = true; s.r = s.g = s.b = GLINT_STRENGTH; s.uvm = glintMatrix(0.16, performance.now()); wr.render(P, s); s.uvm = null; s.flat = false; }
+      P.pop();
     }
     // WitchItemLayer: a potion she drinks is held at her nose, anything else lies on her crossed arms
     if ((m.def.type === 'witch' || m.def.type === 'villager' || m.def.type === 'wandering_trader') && m.hand && this.ground) {

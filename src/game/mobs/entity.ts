@@ -14,6 +14,7 @@ import { limitPistonMovement } from '../pistonpush';
 import { GoalSelector, MOVE, JUMP, LOOK } from './goals';
 import type { GroundItem } from './villager';
 import { EffectHolder, type Effect } from '../effects';
+import { plainText, stackFromNbt } from '../snbt';
 import { GroundNavigation, MoveControl, LookControl, BodyRotationControl } from './nav';
 import { fallOn, fallDamage, landingDust, powderSnowSound, bounceSpeed } from '../falls';
 
@@ -91,6 +92,8 @@ export interface MobWorld extends PathLevel {
   thundering(): boolean;
   /** the game rule mob_griefing */
   mobGriefing(): boolean;
+  /** whether a damage type is in a damage type tag (the armour stand's harms) */
+  damageIs?(type: string, tag: string): boolean;
   /** ServerLevel.isSpawningMonsters: the game rules spawn_mobs and spawn_monsters */
   spawningMonsters(): boolean;
   /** Level.setBlock (with block updates); Level.destroyBlock (with its drops, the sound and the fragments); level event 2001 alone */
@@ -484,7 +487,13 @@ export class Mob implements PathMob, Target {
   /** Entity.noPhysics: no collisions, and nothing pushes it or is pushed by it (the ender dragon) */
   get noPhysics(): boolean { return false; }
   /** EntityRenderer.shadowRadius (halved for the young) */
-  get shadowRadius(): number { return (this.def.shadow ?? 0) * (this.baby ? 0.5 : 1); }
+  get shadowRadius(): number { return this.invisible ? 0 : (this.def.shadow ?? 0) * (this.baby ? 0.5 : 1); }
+  /** Entity.isInvisible: under the invisibility effect (LivingEntity.updateInvisibilityStatus) */
+  get invisible(): boolean { return this.effects.has('invisibility'); }
+  /** LivingEntity.isPickable: what the crosshair and projectiles can hit */
+  pickable(): boolean { return true; }
+  /** Mob.isNoAi: a mob summoned without a mind neither thinks nor moves (Mob.isEffectiveAi) */
+  get noAi(): boolean { return !!this.data.noAi; }
   /** the max health attribute */
   get maxHealth(): number { return this.def.maxHealth * (this.data.healthMul ?? 1); }
   /** Mob.xpReward */
@@ -574,7 +583,7 @@ export class Mob implements PathMob, Target {
     if (this.def.waterAnimal) return 0;
     return w.blocks.name(w.getState(x, y - 1, z)) === (this.def.homeBlock ?? 'grass_block') ? 10 : cost;
   }
-  playSound(name: string | undefined, volume = this.def.soundVolume ?? 1, pitch = this.voicePitch()) { this.world.sound(name, this.x, this.y, this.z, volume, pitch); }
+  playSound(name: string | undefined, volume = this.def.soundVolume ?? 1, pitch = this.voicePitch()) { if (!this.data.silent) this.world.sound(name, this.x, this.y, this.z, volume, pitch); }
   /** Mob.playAmbientSound */
   protected playAmbientSound() { this.playSound(this.soundOf('ambient')); }
   soundOf(kind: 'ambient' | 'hurt' | 'death'): string | undefined { return this.def.sound ? this.def.sound(this, kind) : this.def.sounds[kind]; }
@@ -829,7 +838,7 @@ export class Mob implements PathMob, Target {
   protected travel() {
     // a passenger goes where its vehicle goes
     if (this.vehicle) { this.vx = this.vy = this.vz = 0; this.fallDistance = 0; this.onGround = false; return; }
-    const w = this.world, G = this.noGravity ? 0 : 0.08;
+    const w = this.world, G = this.noGravity || this.data.noGravity ? 0 : 0.08;
     // LivingEntity.shouldTravelInFluid: not for what stands on the fluid it is in
     if ((this.inWater || this.inLava) && !(this.standsOnLava() && (w.info.fluid[w.getState(Math.floor(this.x), Math.floor(this.y), Math.floor(this.z))] & 3) === 2)) {
       const falling = this.vy <= 0, oldY = this.y;
@@ -894,6 +903,8 @@ export class Mob implements PathMob, Target {
   /** LivingEntity.hurtServer: false when nothing happened (dead, the cooldown of an earlier and harder blow) */
   hurt(type: string, amount: number, src: HurtSource | null = null): boolean {
     if (!this.alive) return false;
+    // Entity.isInvulnerableToBase: a mob made invulnerable feels only what passes through that, and a creative player's blows
+    if (this.data.invulnerable && !this.world.damageIs?.(type, 'bypasses_invulnerability') && !(src?.by?.isPlayer && src.by.creative)) return false;
     if (IS_FIRE.has(type) && (this.effects.has('fire_resistance') || this.fireImmune())) return false;
     this.noActionTime = 0;
     if (!(amount > 0)) amount = 0;
@@ -1286,7 +1297,7 @@ export class Mob implements PathMob, Target {
     if (Math.abs(this.vx) < 0.003) this.vx = 0; if (Math.abs(this.vz) < 0.003) this.vz = 0; if (Math.abs(this.vy) < 0.003) this.vy = 0;
     this.xxa *= f(0.98); this.zza *= f(0.98);
     if (!this.alive) { this.jumping = false; this.xxa = 0; this.zza = 0; }
-    else this.serverAiStep();
+    else if (!this.noAi) this.serverAiStep();
     if (this.jumping) {
       const fh = this.inLava ? this.lavaHeight : this.waterHeight, inW = this.inWater && fh > 0, thr = this.fluidJumpThreshold();
       if (!inW || (this.onGround && !(fh > thr))) {
@@ -1295,7 +1306,7 @@ export class Mob implements PathMob, Target {
         } else this.jumpInLiquid(true);
       } else this.jumpInLiquid(false);
     } else this.noJumpDelay = 0;
-    this.travel();
+    if (!this.noAi) this.travel();
     // AgeableMob and Animal (growing up: ageBoundaryReached; a young one a golden dandelion locked stays young)
     if (this.alive && !this.def.fixedAge) { if (this.age < 0) { if (!this.data.ageLocked && ++this.age === 0) { this.age = this.forcedAge; this.ageBoundaryReached(); } } else if (this.age > 0) this.age--; }
     this.ageLockTimer = this.ageLockParticles(this.ageLockTimer, this.data.ageLocked === true);
@@ -1343,6 +1354,40 @@ export class Mob implements PathMob, Target {
   }
   /** readAdditionalSaveData for the saved data of a structure's template (what a kind understands of it) */
   readNbt(_nbt: any) {}
+  /**
+   * Entity.load, then LivingEntity and Mob.readAdditionalSaveData: what the data of any mob may say when it is summoned with
+   * some (or comes from a spawner's), before its own kind reads the rest
+   */
+  readBaseNbt(nbt: any) {
+    const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+    const mo = nbt.Motion;
+    if (Array.isArray(mo) && mo.length === 3) { const c = (v: unknown) => { const n = num(v) ?? 0; return Math.abs(n) > 10 ? 0 : n; }; this.vx = c(mo[0]); this.vy = c(mo[1]); this.vz = c(mo[2]); }
+    const ro = nbt.Rotation;
+    if (Array.isArray(ro) && ro.length === 2) { this.setRot(num(ro[0]) ?? 0); this.xRot = this.xRotO = Math.max(-90, Math.min(90, (num(ro[1]) ?? 0) % 360)); }
+    if (num(nbt.Fire) !== undefined) this.fireTicks = nbt.Fire;
+    if (nbt.Invulnerable) this.data.invulnerable = true;
+    if (nbt.NoGravity) this.data.noGravity = true;
+    if (nbt.Silent) this.data.silent = true;
+    if (nbt.Glowing) this.data.glowing = true;
+    if (nbt.CustomName !== undefined) { const n = plainText(nbt.CustomName); if (n) this.data.customName = n; }
+    if (nbt.CustomNameVisible) this.data.nameVisible = true;
+    if (num(nbt.Health) !== undefined) this.health = Math.max(0, Math.min(nbt.Health, this.maxHealth));
+    if (nbt.PersistenceRequired) this.data.persistent = true;
+    if (nbt.NoAI) this.data.noAi = true;
+    if (nbt.CanPickUpLoot !== undefined) this.data.pickUpLoot = !!nbt.CanPickUpLoot;
+    if (Array.isArray(nbt.active_effects)) for (const e of nbt.active_effects) if (e && typeof e.id === 'string') this.effects.add({ id: e.id.replace(/^minecraft:/, ''), dur: num(e.duration) ?? 1, amp: num(e.amplifier) ?? 0 });
+    // Mob: equipment (EntityEquipment), each slot by its name
+    const eq = nbt.equipment;
+    if (eq && typeof eq === 'object') for (const slot of ['head', 'chest', 'legs', 'feet', 'mainhand', 'offhand'] as const) { const st = stackFromNbt(eq[slot]); if (st) this.equipNbt(slot, st); }
+  }
+  /** LivingEntity.setItemSlot for what the data puts on (a head item that is no armour is drawn as itself: CustomHeadLayer) */
+  protected equipNbt(slot: 'head' | 'chest' | 'legs' | 'feet' | 'mainhand' | 'offhand', st: ItemStack) {
+    if (slot === 'mainhand') { this.hand = st.id; this.data.handStack = st; return; }
+    if (slot === 'offhand') { this.data.offhand = st.id; this.data.offStack = st; return; }
+    const ar = ((this.data.armor as (ItemStack | null)[] | undefined) ?? (this.data.armor = [null, null, null, null])) as (ItemStack | null)[];
+    ar[{ head: 0, chest: 1, legs: 2, feet: 3 }[slot]] = st;
+    if (slot === 'head' && !this.world.itemData.get(st.id, 'equippable')?.asset_id) this.data.head = st;
+  }
   /** AgeableMob.ageLockParticleTimer: the two seconds after a golden dandelion */
   ageLockTimer = 0;
   /** AgeableMob.makeAgeLockedParticle: the sign of the change over its head every other tick while the timer runs */

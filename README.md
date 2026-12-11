@@ -77,6 +77,11 @@ the off hand, Q throws, middle click clones in creative. In the creative invento
 Commands work in worlds with "Allow Commands" (on by default for creative worlds): `/gamemode`, `/time`,
 `/give`, `/tp`, `/kill`, `/summon`, `/clear`, `/setblock`, `/fill`, `/gamerule`, `/xp`, `/spawnpoint`,
 `/setworldspawn`, `/seed`, `/locate structure`, `/say`, `/me`, `/help`. The up and down arrows walk through what you sent before.
+`/summon` takes the entity's data in SNBT after the position, as in the game: `CustomName`, `CustomNameVisible`,
+`NoAI`, `Silent`, `NoGravity`, `Invulnerable`, `Glowing`, `PersistenceRequired`, `Rotation`, `Motion`, `Fire`, `Health`,
+`active_effects`, `equipment` and, for armour stands, `ShowArms`, `Small`, `NoBasePlate`, `Invisible`, `Marker`,
+`DisabledSlots` and `Pose`. Summoned without data a mob gets its usual gear and faces south; with data it is only what
+the data says
 
 ### What a browser does differently
 
@@ -574,6 +579,14 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   reads how far the item is turned
 - paintings: the largest picture that fits where you put one up, over solid blocks; they drop when hit, when a block
   behind them goes or in a blast
+- armour stands: placed facing you (in steps of 45 degrees) where they fit. Armour, a pumpkin or a head goes on with
+  a click, into the slot it belongs to, and comes off with an empty hand by where you click; one summoned with arms
+  holds things in both hands. Hit once it wobbles, hit again within a quarter of a second it breaks and drops itself
+  (with its name) and all it held; creative breaks it at once, an arrow or a blast too, and fire burns it down. Nothing
+  else harms it, no mob minds it, and middle click picks it. Small stands, poses, invisible ones and markers (no box,
+  just a name floating in the air) come from `/summon`
+- invisible mobs (a potion of invisibility, a wandering trader at night) show only what they wear and hold, and their
+  eyes: no body, no shadow, no name. A spectator sees them faintly. Mobs and stands wearing an elytra show its wings
 - signs and hanging signs: a sign put up opens for writing (four lines, as wide as the board allows, with the cursor,
   selection and clipboard keys of the game); using one again edits the side you face. Dyes colour the text, glow ink
   makes it glow (outlined up close), an ink sac takes the glow away and honeycomb waxes the sign against changes
@@ -779,7 +792,6 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 - woodland mansions. Strider jockeys and baby piglins on hoglins
 - crafters, command block and spawner minecarts, the experimental minecart
   movement. Boats cannot be tied to a lead
-- armour stands
 - lecterns and books, shelves
 - command suggestions while typing, the menu of a spectator, advancements, statistics, the other option
   screens (sounds, language, resource packs and so on)

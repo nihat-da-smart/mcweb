@@ -403,7 +403,7 @@ export class Projectiles {
     // Projectile.canHitEntity: not the one who shot it, until the arrow has left them; AbstractArrow.canHitEntity: nor what it pierced
     const done = a.pierced;
     for (const m of g.mobs.list) {
-      if (!m.alive || (m === a.owner && !a.leftOwner) || done?.has(m)) continue;
+      if (!m.alive || !m.pickable() || (m === a.owner && !a.leftOwner) || done?.has(m)) continue;
       // the dragon is hit by its parts (EnderDragonPart.isPickable), never by its body
       if (m instanceof EnderDragon) { for (const part of m.parts) test(partTarget(part), partBox(part)); continue; }
       if (Math.abs(m.x - x0) < 8 && Math.abs(m.z - z0) < 8) test(m, m.box());

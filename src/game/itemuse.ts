@@ -252,6 +252,8 @@ export class ItemUse {
     const tr = g.itemData.get(held.id, 'block_transformer');
     if (tr && this.transform(String(tr), h)) return 1;
     if (held.id === 'honeycomb' && this.wax(h)) return 1;
+    // ArmorStandItem.useOn: a stand where a block would go, facing the player in eighths of a turn
+    if (held.id === 'armor_stand') return this.placeArmorStand(h, held);
     // MapItem.useOn a banner: its mark goes on the map, or comes off
     if (held.map !== undefined && g.info.isA(g.blocks.name(h.state), 'AbstractBannerBlock')) return g.maps.toggleBanner(held, h.x, h.y, h.z) ? 1 : 2;
     // ShearsItem.useOn: the tip of a growing plant (kelp, vines) is cut back so it grows no further
@@ -450,6 +452,30 @@ export class ItemUse {
     m.playSound(m.soundOf('ambient'));
   }
   /** BucketItem.use: scoop up a source block, or pour the bucket out. 1 when something happened. */
+  /** ArmorStandItem.useOn: not under a block; where its box is free of blocks and of everything else */
+  private placeArmorStand(h: Hit, held: ItemStack): number {
+    const g = this.game, sv = g.survival, w = g.world;
+    if (h.face === 0 || !sv.mayBuild) return 2;
+    // BlockPlaceContext.getClickedPos: the block clicked when it may be replaced, else the one beside it
+    const rep = (g.info.flags[h.state] & F.REPLACEABLE) !== 0, x = rep ? h.x : h.x + DX[h.face], y = rep ? h.y : h.y + DY[h.face], z = rep ? h.z : h.z + DZ[h.face];
+    const box = [x + 0.25, y, z + 0.25, x + 0.75, y + 1.975, z + 0.75];
+    const hits = (b: ArrayLike<number>) => box[0] < b[3] && box[3] > b[0] && box[1] < b[4] && box[4] > b[1] && box[2] < b[5] && box[5] > b[2];
+    for (let bx = Math.floor(box[0]); bx <= Math.floor(box[3]); bx++) for (let by = Math.floor(box[1]); by <= Math.floor(box[4]); by++) for (let bz = Math.floor(box[2]); bz <= Math.floor(box[5]); bz++) {
+      const sh = g.info.shapes[g.info.collision[w.getState(bx, by, bz)]];
+      for (let i = 0; i < sh.length; i += 6) if (hits([bx + sh[i], by + sh[i + 1], bz + sh[i + 2], bx + sh[i + 3], by + sh[i + 4], bz + sh[i + 5]])) return 2;
+    }
+    if ((!sv.spectator && hits(g.player.box())) || g.mobs.list.some((m) => !m.removed && hits(m.box())) || g.survival.entities.items.some((e) => !e.dead && hits([e.x - 0.125, e.y, e.z - 0.125, e.x + 0.125, e.y + 0.25, e.z + 0.125]))) return 2;
+    if (g.boats.boats.list.some((b) => !b.dead && hits(g.boats.boats.box(b))) || g.carts.carts.list.some((c) => !c.dead && hits(g.carts.carts.box(c)))) return 2;
+    const yaw = g.player.yaw - 180, wrapped = ((yaw % 360) + 540) % 360 - 180, yRot = Math.floor((wrapped + 22.5) / 45) * 45;
+    const m = g.mobs.spawn('armor_stand', x + 0.5, y, z + 0.5, false, yRot); if (!m) return 2;
+    m.yRot = m.yRotO = m.yBodyRot = m.yBodyRotO = m.yHeadRot = m.yHeadRotO = yRot;
+    if (held.name !== undefined) m.data.customName = held.name;
+    m.data.persistent = true;
+    g.sounds.play('entity.armor_stand.place', 0.75, 0.8, [m.x, m.y, m.z]);
+    g.vibes.post('entity_place', m.x, m.y, m.z, g.mobs.player);
+    sv.consumeHeld();
+    return 1;
+  }
   use(): number {
     const g = this.game, sv = g.survival, held = sv.inv.held; if (!held) return 0;
     // BoatItem.use: a boat on the block or the water looked at
