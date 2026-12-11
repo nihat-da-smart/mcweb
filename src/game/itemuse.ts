@@ -221,6 +221,8 @@ export class ItemUse {
       ns = b.with(ns, 'lit', 'false');
     }
     sim.setBlock(x, y, z, ns, 3); sim.fluidTick(x, y, z, 5);
+    // DriedGhastBlock.placeLiquid: with a sound of its own
+    if (b.name(s) === 'dried_ghast') g.sounds.play('block.dried_ghast.place_in_water', 1, 1, [x + 0.5, y + 0.5, z + 0.5]);
   }
   /**
    * EndPortalFrameBlock.getOrCreatePortalShape().find: BlockPattern.find of the ring of twelve frames with eyes, facing in,

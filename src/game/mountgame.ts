@@ -4,6 +4,7 @@
 import type { Game } from '../engine/game';
 import { Horse } from './mobs/equine';
 import { SteerableMob } from './mobs/steerable';
+import { HappyGhast } from './mobs/happyghast';
 import { HorseInventoryMenu, type StackList } from './menu';
 import { HorseInventoryScreen } from '../ui/containers';
 import { collectBoxes, intersectsAny } from './mobs/physics';
@@ -12,6 +13,8 @@ import { sinT, cosT } from '../gen/num';
 const f = Math.fround, DEG = f(Math.PI / 180), scratch: number[] = [];
 /** Player.getDismountPoses, with the heights of their boxes */
 const POSES: ['stand' | 'crouch' | 'swim', number][] = [['stand', 1.8], ['crouch', 1.5], ['swim', 0.6]];
+/** the mobs a player rides */
+export type Steed = Horse | SteerableMob | HappyGhast;
 
 export class Mounts {
   /** LocalPlayer.jumpRidingTicks and jumpRidingScale: holding the jump key charges the jump bar */
@@ -21,8 +24,10 @@ export class Mounts {
   constructor(private g: Game) {}
   /** the mob the player rides */
   get horse(): Horse | null { const v = this.g.player.vehicle; return v instanceof Horse ? v : null; }
-  /** the horse, pig or strider the player rides */
-  get steed(): Horse | SteerableMob | null { const v = this.g.player.vehicle; return v instanceof Horse || v instanceof SteerableMob ? v : null; }
+  /** the horse, pig, strider or happy ghast the player rides */
+  get steed(): Steed | null { const v = this.g.player.vehicle; return v instanceof Horse || v instanceof SteerableMob || v instanceof HappyGhast ? v : null; }
+  /** RidingEntitySoundInstance: the flight of the happy ghast the player rides */
+  private flight: ReturnType<Game['sounds']['loop']> = null;
   /** LocalPlayer.jumpableVehicle: a mount the player steers, that can jump */
   jumpable(): Horse | null { const h = this.horse; return h && h.controlled && h.canJump() ? h : null; }
 
@@ -43,12 +48,12 @@ export class Mounts {
     g.overlayMessage(msg === 'mount.onboard' ? `Press ${key} to Dismount` : msg);
     return true;
   }
-  /** Entity.startRiding for a saddled pig or strider (Pig.mobInteract, Strider.mobInteract) */
-  ride(m: SteerableMob): boolean {
+  /** Entity.startRiding for a saddled pig or strider, or a harnessed happy ghast (Pig, Strider and HappyGhast.mobInteract) */
+  ride(m: SteerableMob | HappyGhast): boolean {
     const g = this.g, p = g.player;
     if (m.ridden || !m.alive || (p.vehicle && !this.steed)) return false;
     if (this.steed) this.dismount();
-    p.vehicle = m; m.ridden = true; p.rideStart();
+    p.vehicle = m; if (m instanceof HappyGhast) m.addRider(); else m.ridden = true; p.rideStart();
     g.vibes.post('entity_mount', m.x, m.y, m.z, g.mobs.player);
     this.jumpTicks = 0; this.jumpScale = 0; p.xxa = 0; p.zza = 0;
     this.positionRider(m); p.ox = p.x; p.oy = p.y; p.oz = p.z;
@@ -57,17 +62,18 @@ export class Mounts {
     return true;
   }
   /** Entity.positionRider: on the horse's seat, which moves back and up as it rears (getPassengerAttachmentPoint) */
-  positionRider(h: Horse | SteerableMob) {
+  positionRider(h: Steed) {
     const p = this.g.player, s = h.seat();
     p.x = h.x + s[0]; p.y = h.y + s[1] - p.ridingOffset; p.z = h.z + s[2]; p.vx = 0; p.vy = 0; p.vz = 0;
   }
   /** Entity.stopRiding and LivingEntity.dismountVehicle */
   dismount() {
     const g = this.g, p = g.player, h = this.steed; if (!h) return;
-    p.vehicle = null; h.ridden = false; this.jumpTicks = 0; this.jumpScale = 0; if (h instanceof Horse) h.jumpPending = 0;
+    p.vehicle = null; if (h instanceof HappyGhast) h.removeRider(); else h.ridden = false; this.jumpTicks = 0; this.jumpScale = 0; if (h instanceof Horse) h.jumpPending = 0;
     g.vibes.post('entity_dismount', h.x, h.y, h.z, g.mobs.player);
-    // a mount that is gone leaves the rider where it is; otherwise beside it (AbstractHorse.getDismountLocationForPassenger)
-    const to = h.removed ? [p.x, Math.max(p.y, h.y), p.z] as const : this.dismountSpot(h);
+    // a mount that is gone leaves the rider where it is; otherwise beside it (AbstractHorse.getDismountLocationForPassenger),
+    // or on top of a happy ghast
+    const to = h.removed ? [p.x, Math.max(p.y, h.y), p.z] as const : h instanceof HappyGhast ? h.dismountAt() : this.dismountSpot(h);
     p.x = to[0]; p.y = to[1]; p.z = to[2]; p.ox = p.x; p.oy = p.y; p.oz = p.z; p.vx = 0; p.vy = 0; p.vz = 0; p.fallDistance = 0;
     if (to[3]) p.pose = to[3];
   }
@@ -115,11 +121,20 @@ export class Mounts {
   }
   /** after the mobs moved: a menu of a mount closes when the mount is gone or out of reach (AbstractMountInventoryMenu.stillValid) */
   tick() {
+    this.flightSound();
     const g = this.g, h = this.menuHorse; if (!h) return;
     if (!g.ui.screen) { this.menuHorse = null; return; }
     const p = g.player, b = h.box(), ex = p.x, ey = p.y + p.eyeHeight, ez = p.z;
     const dx = Math.max(b[0] - ex, 0, ex - b[3]), dy = Math.max(b[1] - ey, 0, ey - b[4]), dz = Math.max(b[2] - ez, 0, ez - b[5]), range = (g.survival.creative ? 5 : 3) + 4;
     if (!h.alive || dx * dx + dy * dy + dz * dz >= range * range) { this.menuHorse = null; g.ui.close(); }
+  }
+  /** RidingEntitySoundInstance (LocalPlayer.startRiding): heard everywhere, louder the faster the ghast goes, none under water */
+  private flightSound() {
+    const g = this.g, v = g.player.vehicle;
+    if (!(v instanceof HappyGhast) || v.removed) { if (this.flight) { this.flight.stop(); this.flight = null; } return; }
+    this.flight ??= g.sounds.loop('entity.happy_ghast.riding');
+    const sp = Math.fround(Math.hypot(v.vx, v.vy, v.vz));
+    this.flight?.set(v.data.silent || v.eyeInWater || sp < 0.01 ? 0 : 5 * Math.min(sp, 1), 1);
   }
   /**
    * LocalPlayer.aiStep for a passenger: the movement keys as the mount reads them (KeyboardInput and modifyInput: a unit

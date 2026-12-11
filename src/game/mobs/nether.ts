@@ -8,7 +8,7 @@ import { PT } from './path';
 import { F } from '../../shared/stateinfo';
 import { triangle } from '../combat';
 import {
-  Goal, MOVE, LOOK, ZombieAttackGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, HurtByTargetGoal, PlayerTargetGoal, NearestMobTargetGoal, SpearUseGoal,
+  Goal, MOVE, LOOK, homeOf, ZombieAttackGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, HurtByTargetGoal, PlayerTargetGoal, NearestMobTargetGoal, SpearUseGoal,
 } from './goals';
 import { ZombieAttackTurtleEggGoal } from './turtle';
 import { zombieAttributes, zombieDoorGoal } from './zombie';
@@ -114,13 +114,16 @@ export class MagmaCube extends Slime {
 // ---------------- ghasts
 /**
  * Ghast.GhastMoveControl: every few ticks it pushes off towards where it wants to be, as long as nothing is in the way
- * (the box swept from here to there touches no block but the ones it is in already)
+ * (the box swept from here to there touches no block but the ones it is in already). A careful one (a happy ghast) also wants
+ * a block of air all round the place it goes to, and keeps out of fluids it is not in already and away from what hurts it
+ * (HAPPY_GHAST_AVOIDS); while `stopped` holds it stays where it is (Mob.stopInPlace).
  */
-class GhastMoveControl extends MoveControl {
+export class GhastMoveControl extends MoveControl {
   private floatDuration = 0;
-  constructor(private g: Mob) { super(g); }
+  constructor(private g: Mob, private careful = false, private stopped: () => boolean = () => false) { super(g); }
   tick() {
     const g = this.g;
+    if (this.stopped()) { this.clearWanted(); g.stopInPlace(); }
     if (!this.hasWanted() || this.floatDuration-- > 0) return;
     this.floatDuration += g.rnd.int(5) + 2;
     const [wx, wy, wz] = this.wanted(), tx = wx - g.x, ty = wy - g.y, tz = wz - g.z;
@@ -129,36 +132,81 @@ class GhastMoveControl extends MoveControl {
     if (l < 1.0e-5) return;
     g.vx += (tx / l) * s; g.vy += (ty / l) * s; g.vz += (tz / l) * s;
   }
-  /** canReach: the box moved along the way in small steps meets no collision shape it was not already touching */
+  /** blockTraversalPossible: air always; else (a careful ghast) never what it shuns, a fluid only from inside one of its kind */
+  private passable(s: number, clear: boolean, fluidMet: boolean, inWater: boolean, inLava: boolean): boolean {
+    const w = this.g.world;
+    if (w.info.flags[s] & F.AIR) return true;
+    if (!this.careful) return clear;
+    if (w.blockTag(s, 'happy_ghast_avoids')) return false;
+    const fl = w.info.fluid[s] & 3;
+    if (fl && fluidMet) { if (fl === 1) return inWater; if (fl === 2) return inLava; }
+    return clear;
+  }
+  /** canReach */
   private canReach(tx: number, ty: number, tz: number): boolean {
     const g = this.g, w = g.world, info = w.info, b0 = g.box(), l = Math.sqrt(tx * tx + ty * ty + tz * tz), steps = Math.max(1, Math.ceil(l * 2));
+    if (this.careful) {
+      // BlockPos.betweenClosed of the box where it would be, grown by a block: no shape there, no fluid at all
+      const e = [b0[0] + tx - 1, b0[1] + ty - 1, b0[2] + tz - 1, b0[3] + tx + 1, b0[4] + ty + 1, b0[5] + tz + 1];
+      for (let x = Math.floor(e[0]); x <= Math.floor(e[3]); x++) for (let y = Math.floor(e[1]); y <= Math.floor(e[4]); y++) for (let z = Math.floor(e[2]); z <= Math.floor(e[5]); z++) {
+        const s = w.getState(x, y, z);
+        if (!this.passable(s, info.collision[s] === 0, true, false, false)) return false;
+      }
+    }
     for (let i = 1; i <= steps; i++) {
       const k = i / steps, b = [b0[0] + tx * k, b0[1] + ty * k, b0[2] + tz * k, b0[3] + tx * k, b0[4] + ty * k, b0[5] + tz * k];
       for (let x = Math.floor(b[0]); x <= Math.floor(b[3] - 1.0e-7); x++) for (let y = Math.floor(b[1]); y <= Math.floor(b[4] - 1.0e-7); y++) for (let z = Math.floor(b[2]); z <= Math.floor(b[5] - 1.0e-7); z++) {
         // blocks the ghast is already in do not stop it
         if (x + 1 > b0[0] && x < b0[3] && y + 1 > b0[1] && y < b0[4] && z + 1 > b0[2] && z < b0[5]) continue;
-        const sh = info.shapes[info.collision[w.getState(x, y, z)]];
-        for (let j = 0; j < sh.length; j += 6) if (x + sh[j] < b[3] && x + sh[j + 3] > b[0] && y + sh[j + 1] < b[4] && y + sh[j + 4] > b[1] && z + sh[j + 2] < b[5] && z + sh[j + 5] > b[2]) return false;
+        const s = w.getState(x, y, z), sh = info.shapes[info.collision[s]];
+        let clear = true;
+        for (let j = 0; j < sh.length; j += 6) if (x + sh[j] < b[3] && x + sh[j + 3] > b[0] && y + sh[j + 1] < b[4] && y + sh[j + 4] > b[1] && z + sh[j + 2] < b[5] && z + sh[j + 5] > b[2]) { clear = false; break; }
+        if (!this.careful) { if (!clear) return false; continue; }
+        // Entity.collidedWithFluid: the box meets the fluid's own height in the block (the full block under more of it)
+        const fl = info.fluid[s];
+        const fh = (fl & 3) === 0 ? 0 : (info.fluid[w.getState(x, y + 1, z)] & 3) === (fl & 3) ? 1 : (fl >> 4) / 9;
+        if (!this.passable(s, clear, fh > 0 && y < b[4] && y + fh > b[1], g.inWater, g.inLava)) return false;
       }
     }
     return true;
   }
 }
-/** Ghast.RandomFloatAroundGoal: somewhere within sixteen blocks, below the ground's height if that would be above it */
-class RandomFloatAroundGoal extends Goal {
-  constructor(private g: Mob) { super(); this.flags = MOVE; }
+/**
+ * Ghast.RandomFloatAroundGoal: somewhere within sixteen blocks (getSuitableFlyToPosition: inside its home, and with
+ * `toBlocks`, in air no further than that from some block along a straight line, the first of 64 tries that is); a place
+ * only found after that is kept below the ground's height when the ground is under it
+ */
+export class RandomFloatAroundGoal extends Goal {
+  constructor(private g: Mob, private toBlocks = 0) { super(); this.flags = MOVE; }
   canUse() {
     const c = this.g.moveCtl; if (!c.hasWanted()) return true;
     const [wx, wy, wz] = c.wanted(), dd = (wx - this.g.x) ** 2 + (wy - this.g.y) ** 2 + (wz - this.g.z) ** 2;
     return dd < 1 || dd > 3600;
   }
   canContinue() { return false; }
-  start() {
-    const g = this.g, r = () => (f(g.rnd.float() * 2) - 1) * 16;
-    let x = g.x + r(), y = g.y + r(), z = g.z + r();
-    const h = g.world.heightAt(Math.floor(x), Math.floor(z));
-    if (h < Math.floor(y) && h > g.world.minY) y = g.y - Math.abs(g.y - y);
-    g.moveCtl.setWanted(x, y, z, 1);
+  start() { const p = this.flyTo(); this.g.moveCtl.setWanted(p[0], p[1], p[2], 1); }
+  private flyTo(): number[] {
+    const g = this.g, w = g.world, home = homeOf(g), r = () => (f(g.rnd.float() * 2) - 1) * 16, pick = () => [g.x + r(), g.y + r(), g.z + r()];
+    // Mob.isWithinHome(Vec3): within the radius of the middle of the home block
+    const inHome = (p: number[]) => !home || (home[0] + 0.5 - p[0]) ** 2 + (home[1] + 0.5 - p[1]) ** 2 + (home[2] + 0.5 - p[2]) ** 2 < home[3] * home[3];
+    let res: number[] | null = null;
+    for (let i = 0; i < 64; i++) {
+      const p = pick(); res = inHome(p) ? p : null;
+      if (res && this.good(res)) return res;
+    }
+    res ??= pick();
+    const h = w.heightAt(Math.floor(res[0]), Math.floor(res[2]));
+    if (h < Math.floor(res[1]) && h > w.minY) res[1] = g.y - Math.abs(g.y - res[1]);
+    return res;
+  }
+  /** isGoodTarget */
+  private good(p: number[]): boolean {
+    if (this.toBlocks <= 0) return true;
+    const w = this.g.world, air = (x: number, y: number, z: number) => (w.info.flags[w.getState(x, y, z)] & F.AIR) !== 0;
+    const x = Math.floor(p[0]), y = Math.floor(p[1]), z = Math.floor(p[2]);
+    if (!air(x, y, z)) return false;
+    for (const [dx, dy, dz] of [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]]) for (let i = 1; i < this.toBlocks; i++) if (!air(x + dx * i, y + dy * i, z + dz * i)) return true;
+    return false;
   }
 }
 /** Ghast.faceMovementDirection: it turns the way it drifts, or towards its target within 64 blocks */

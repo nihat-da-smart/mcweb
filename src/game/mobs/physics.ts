@@ -17,6 +17,8 @@ const EPS = 1.0e-7, f = Math.fround;
  * lands on the snow, the mobs that walk on it stand on top, everything else sinks in
  */
 export const snowCtx = { on: false, id: -1, fall: 0, walk: false, y: 0 };
+/** the mob whose move collects the boxes (null: something else), and where its feet are */
+export const moverCtx: { mob: unknown; y: number } = { mob: null, y: 0 };
 export function collectBoxes(level: BlockReader, blocks: Blocks, info: StateInfo, b: Box, out: number[], lavaFeet = NaN) {
   out.length = 0;
   const x0 = Math.floor(b[0] - EPS) - 1, x1 = Math.floor(b[3] + EPS) + 1, y0 = Math.floor(b[1] - EPS) - 1, y1 = Math.floor(b[4] + EPS) + 1, z0 = Math.floor(b[2] - EPS) - 1, z1 = Math.floor(b[5] + EPS) + 1;
@@ -37,8 +39,8 @@ export function collectBoxes(level: BlockReader, blocks: Blocks, info: StateInfo
     if (info.flags[s] & F.OFFSET) { const o = info.offset(blocks.name(s), x, z); ox = o[0]; oz = o[2]; }
     for (let i = 0; i < a.length; i += 6) out.push(x + a[i] + ox, y + a[i + 1], z + a[i + 2] + oz, x + a[i + 3] + ox, y + a[i + 4], z + a[i + 5] + oz);
   }
-  // Level.getEntityCollisions: shulkers are solid
-  info.entityBoxes?.(b, out);
+  // Level.getEntityCollisions: shulkers are solid (the mob that moves, if one does, is told: Entity.canCollideWith)
+  info.entityBoxes?.(b, out, moverCtx.mob, moverCtx.y);
 }
 export function intersectsAny(b: Box, boxes: number[]): boolean {
   for (let i = 0; i < boxes.length; i += 6) if (b[0] < boxes[i + 3] && b[3] > boxes[i] && b[1] < boxes[i + 4] && b[4] > boxes[i + 1] && b[2] < boxes[i + 5] && b[5] > boxes[i + 2]) return true;

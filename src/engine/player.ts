@@ -154,8 +154,8 @@ export class Player {
       if (info.flags[s] & F.OFFSET) { const o = info.offset(this.blocks.name(s), x, z); ox = o[0]; oz = o[2]; }
       for (let i = 0; i < a.length; i += 6) out.push(x + a[i] + ox, y + a[i + 1], z + a[i + 2] + oz, x + a[i + 3] + ox, y + a[i + 4], z + a[i + 5] + oz);
     }
-    // Level.getEntityCollisions: shulkers are solid
-    info.entityBoxes?.(b, out);
+    // Level.getEntityCollisions: shulkers are solid (and what is solid only to some, like a happy ghast, knows it is the player)
+    info.entityBoxes?.(b, out, 'player', this.y);
   }
   private static axisCollide(axis: number, b: Box, boxes: number[], d: number): number {
     if (Math.abs(d) < EPS) return 0;

@@ -372,6 +372,19 @@ export function strider(root: ModelPart, c: AnimCtx) {
 export function ghast(root: ModelPart, c: AnimCtx) {
   for (let i = 0; i < 9; i++) { const t = kid(root, 'tentacle' + i); if (t) t.xRot = 0.2 * Math.sin(c.age * 0.3 + i) + 0.4; }
 }
+/**
+ * HappyGhastModel.setupAnim: a little smaller in a harness, the tentacles as a ghast's; HappyGhastHarnessModel.setupAnim: the
+ * goggles down over its eyes while it carries someone, pushed up otherwise
+ */
+export function happy_ghast(root: ModelPart, c: AnimCtx) {
+  const body = kid(root, 'body');
+  if (body) {
+    if (c.m.data.body) { body.xScale = 0.9375; body.yScale = 0.9375; body.zScale = 0.9375; }
+    ghast(body, c);
+  }
+  const goggles = kid(root, 'goggles');
+  if (goggles) { if ((c.m as { ridden?: boolean }).ridden) { goggles.xRot = 0; goggles.y = 14; } else { goggles.xRot = -0.7854; goggles.y = 9; } }
+}
 /** BlazeModel.setupAnim: three rings of rods turning at their own speeds and bobbing, and the head */
 export function blaze(root: ModelPart, c: AnimCtx) {
   const age = c.age;

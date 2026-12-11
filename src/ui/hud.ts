@@ -120,10 +120,10 @@ export class Hud {
     }
   }
   /** Hud.getVehicleMaxHearts: a heart for every two points of the mount's health, thirty at most */
-  private vehicleHearts(): number { const h = this.game.mounts.horse; return h ? Math.min(Math.trunc(Math.trunc(h.maxHealth + 0.5) / 2), 30) : 0; }
+  private vehicleHearts(): number { const h = this.game.mounts.steed; return h ? Math.min(Math.trunc(Math.trunc(h.maxHealth + 0.5) / 2), 30) : 0; }
   /** Hud.extractVehicleHealth: the mount's hearts, in rows of ten going up from the right end of the food row */
   private vehicleHealth(g: Gfx) {
-    const h = this.game.mounts.horse; let hearts = this.vehicleHearts(); if (!h || hearts === 0) return;
+    const h = this.game.mounts.steed; let hearts = this.vehicleHearts(); if (!h || hearts === 0) return;
     const health = Math.ceil(h.health), xRight = Math.floor(g.width / 2) + 91;
     for (let base = 0, yo = g.height - 39; hearts > 0; base += 20, yo -= 10) {
       const row = Math.min(hearts, 10); hearts -= row;

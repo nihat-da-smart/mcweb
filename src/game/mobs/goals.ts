@@ -71,8 +71,9 @@ const restricted = (mob: Mob, h: number) => { const o = homeOf(mob); return !!o 
 /** RandomPos.generateRandomPosTowardDirection: with a home the direction leans back towards it */
 function towardHome(mob: Mob, h: number, d: P3): P3 {
   const o = homeOf(mob); if (!o || h <= 1) return d;
-  const r = mob.rnd, k = Math.trunc(h / 2);
-  const x = mob.x > o[0] ? d[0] - r.int(k) : d[0] + r.int(k), z = mob.z > o[2] ? d[2] - r.int(k) : d[2] + r.int(k);
+  const r = mob.rnd;
+  const x = mob.x > o[0] ? d[0] - (r.double() * h) / 2 : d[0] + (r.double() * h) / 2;
+  const z = mob.z > o[2] ? d[2] - (r.double() * h) / 2 : d[2] + (r.double() * h) / 2;
   return [x, d[1], z];
 }
 /** DefaultRandomPos: inside the build height, on a stable block, without a path penalty */
@@ -115,17 +116,21 @@ export const hoverRandomPos = (mob: Mob, h: number, v: number, xDir: number, zDi
   const q: P3 = [p[0], y, p[2]];
   return (w.info.fluid[w.getState(q[0], q[1], q[2])] & 3) === 1 || hasMalus(mob, q) ? null : q;
 });
-/** AirAndWaterRandomPos: a spot in the direction given, a little lower on average, moved up out of solid blocks, with no path penalty */
-export const airAndWaterRandomPos = (mob: Mob, h: number, v: number, flyingHeight: number, xDir: number, zDir: number, maxRad: number) => bestOfTen(mob, () => {
+/**
+ * AirAndWaterRandomPos: a spot in the direction given, a little lower on average (leaning towards its home, inside it when
+ * it is near), moved up out of solid blocks, with no path penalty
+ */
+export const airAndWaterRandomPos = (mob: Mob, h: number, v: number, flyingHeight: number, xDir: number, zDir: number, maxRad: number) => { const rs = restricted(mob, h); return bestOfTen(mob, () => {
   const d = directionWithin(mob, 0, h, v, xDir, zDir, maxRad); if (!d) return null;
   d[1] += flyingHeight;
-  const p = toWorld(mob, d), w = mob.world;
+  const p = toWorld(mob, towardHome(mob, h, d)), w = mob.world;
   if (p[1] < w.minY || p[1] >= 320) return null;
+  if (rs && !withinHome(mob, p[0], p[1], p[2])) return null;
   // RandomPos.moveUpOutOfSolid
   const solid = () => (w.info.flags[w.getState(p[0], p[1], p[2])] & F.SOLID) !== 0;
   if (solid()) { p[1]++; while (p[1] <= 319 && solid()) p[1]++; }
   return hasMalus(mob, p) ? null : p;
-});
+}); };
 /** AirRandomPos.getPosTowards: as AirAndWaterRandomPos towards a point, but never in water */
 export const airRandomPosTowards = (mob: Mob, h: number, v: number, flyingHeight: number, tx: number, tz: number, maxRad: number) => bestOfTen(mob, () => {
   const d = directionWithin(mob, 0, h, v, tx - mob.x, tz - mob.z, maxRad); if (!d) return null;

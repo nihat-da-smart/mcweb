@@ -2,6 +2,7 @@
 // (DispenserBlock.dispenseFrom with the dispense behaviours), and what a comparator reads from a container
 // (AbstractContainerMenu.getRedstoneSignalFromContainer).
 import { FISH_BUCKETS } from './mobs/aquatic';
+import { HappyGhast } from './mobs/happyghast';
 import type { Game } from '../engine/game';
 import type { BlockEntity } from './blockentity';
 import { CART_TYPES, CART_HALF, CART_HEIGHT, type Cart, type CartType } from './carts';
@@ -506,6 +507,8 @@ export class Transfer {
       }
       return eq && equip() ? 1 : 0;
     }
+    // (and a harness onto a happy ghast in front: HappyGhast.canDispenserEquipIntoSlot, Mob.canEquipWithDispenser)
+    if (eq?.slot === 'body' && eq.dispensable !== false) for (const m of g.mobs.list) if (m instanceof HappyGhast && !m.removed && hit(m.box()) && m.canHarness(id)) { m.putHarness(stack); stack.count--; return 1; }
     if (eq && eq.dispensable !== false && EQUIPMENT[eq.slot] !== undefined) return equip() ? 1 : null;
     return null;
   }

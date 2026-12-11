@@ -135,6 +135,18 @@ export function steerableMobs(): Record<string, MobDef> {
       sounds: { ambient: 'entity.strider.ambient', hurt: 'entity.strider.hurt', death: 'entity.strider.death', step: 'entity.strider.step' },
       // Strider.getAmbientSound: quiet while it panics or is tempted
       sound: (m, kind) => (kind === 'ambient' ? (m.isPanicking() || (m as Strider).temptGoal?.running ? undefined : 'entity.strider.ambient') : `entity.strider.${kind}`),
+      // Strider.finalizeSpawn: a grown one may carry a zombified piglin with a warped fungus on a stick (one in thirty, and it
+      // is saddled for it) or else a young strider (one in ten)
+      equip: (m) => {
+        if (m.baby) return;
+        if (m.rnd.int(30) === 0) {
+          const z = m.world.spawn('zombified_piglin', m.x, m.y, m.z, m.rnd.float() < 0.05, 'jockey');
+          if (z) { z.setRot(m.yRot); m.world.ride?.(z, m); z.hand = 'warped_fungus_on_a_stick'; z.data.handStack = undefined; m.data.saddle = { id: 'saddle', count: 1 }; }
+        } else if (m.rnd.int(10) === 0) {
+          const b = m.world.spawn('strider', m.x, m.y, m.z, true, 'jockey');
+          if (b) { b.setRot(m.yRot); m.world.ride?.(b, m); }
+        }
+      },
       // Strider.checkStriderSpawnRules: up through the lava to air
       spawnRule: (c) => { let dy = 1; while (c.fluid(0, dy, 0) === 2) dy++; return c.block(0, dy, 0) === 'air' || c.block(0, dy, 0) === 'cave_air' || c.block(0, dy, 0) === 'void_air'; },
       goals: (m) => {

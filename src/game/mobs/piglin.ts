@@ -6,7 +6,7 @@
 // Nether.
 import { Mob, type MobDef, type MobWorld, type HurtSource, type Target } from './entity';
 import { PT, type Path } from './path';
-import { landRandomPos, landPosAway, landPosAwayRange, defaultRandomPosTowards, BreedGoal, spawnChildFromBreeding, withinManhattan, PANIC_CAUSES } from './goals';
+import { landRandomPos, airAndWaterRandomPos, landPosAway, landPosAwayRange, defaultRandomPosTowards, BreedGoal, spawnChildFromBreeding, withinManhattan, PANIC_CAUSES } from './goals';
 import { clipBox, clipLine } from './physics';
 import { F } from '../../shared/stateinfo';
 import { attributeValue } from '../../shared/itemdata';
@@ -44,6 +44,8 @@ export class Memories {
   left(k: string): number { const e = this.m.get(k); if (!e || e.until === Infinity) return 0; return Math.max(0, e.until - this.now()); }
   set(k: string, v: any, ttl?: number) { if (v === undefined || v === null) this.m.delete(k); else this.m.set(k, { v, until: ttl === undefined ? Infinity : this.now() + ttl }); }
   erase(k: string) { this.m.delete(k); }
+  /** Brain.clearMemories */
+  clear() { this.m.clear(); }
   /** Brain.pack: the memories of these kinds that are there, with the ticks they have left (-1: for ever) */
   pack(keys: readonly string[]): Record<string, [any, number]> {
     const o: Record<string, [any, number]> = {};
@@ -73,7 +75,7 @@ function trackerPos(t: Tracker): number[] {
 function trackerBlock(t: Tracker): number[] { const e = t.e; return e ? [Math.floor(e.x), Math.floor(e.y), Math.floor(e.z)] : [t.x, t.y, t.z]; }
 
 /** the activities whose memory is erased when the brain leaves them (ActivityData.create with a memory) */
-const ACTIVITY_MEMORY: Record<string, string> = { admire: 'admiring_item', fight: 'attack_target', avoid: 'avoid_target', celebrate: 'celebrate_location', play_dead: 'play_dead_ticks' };
+const ACTIVITY_MEMORY: Record<string, string> = { admire: 'admiring_item', fight: 'attack_target', avoid: 'avoid_target', celebrate: 'celebrate_location', play_dead: 'play_dead_ticks', ride: 'ride_target' };
 
 /** the constructor of a kind of mob (abstract classes too), for Brained */
 type MobCtor = abstract new (...args: any[]) => Mob;
@@ -287,11 +289,12 @@ abstract class BrainMob extends Base {
   // ---------------- the animal behaviours the brains of animals share
   private panicEnd = -1; private loveEnd = -1; private loveWith: Mob | null = null; private tempting = false; private lookTicker = 0;
   /** HurtBySensor, TemptingSensor (FOOD_TEMPTATIONS: a player within ten blocks holding the food) and AdultSensor (NEAREST_VISIBLE_ADULT) */
-  protected senseAnimal(food: string) {
+  protected senseAnimal(food: string, range = 10) {
     const M = this.mem, p = this.world.player;
     M.set('hurt_by', this.recentDamage() ?? undefined);
     const holds = (id: string | null) => !!id && this.world.inTag(id, food);
-    M.set('tempting_player', p.alive && !p.spectator && this.distSq(p.x, p.y, p.z) <= 100 && (holds(p.held) || holds(p.offhand)) ? p : undefined);
+    // (TemptingSensor: within the kind's TEMPT_RANGE, not a player that rides it)
+    M.set('tempting_player', p.alive && !p.spectator && this.distSq(p.x, p.y, p.z) <= range * range && (holds(p.held) || holds(p.offhand)) && p.vehicle !== this ? p : undefined);
     M.set('nearest_visible_adult', this.visible.find((t) => isMob(t) && t.def === this.def && !t.baby));
   }
   /** Swim: in water deeper than it can wade (or in lava), a jump now and then keeps it afloat */
@@ -318,7 +321,17 @@ abstract class BrainMob extends Base {
       const water = (x: number, y: number, z: number) => (w.info.fluid[w.getState(x, y, z)] & 3) === 1, wide = Math.ceil(this.width) === 2;
       for (const [x, y, z] of withinManhattan(bx, by, bz, 5, 1, 5)) if (water(x, y, z) && (!wide || (water(x, y, z + 1) && water(x + 1, y, z) && water(x + 1, y, z + 1)))) return [x, y, z];
     }
-    return landRandomPos(this, 5, 4);
+    return this.panicSpot();
+  }
+  /** AnimalPanic's positionGetter: a spot on land nearby (a flying kind's: AirAndWaterRandomPos ahead) */
+  protected panicSpot(): number[] | null { return landRandomPos(this, 5, 4); }
+  /** RandomStroll.fly: somewhere in the air ahead (AirAndWaterRandomPos), while it goes nowhere */
+  protected flyStroll(speed: number): boolean {
+    if (this.mem.has('walk_target')) return false;
+    const yr = (this.yRot * Math.PI) / 180, xr = (this.xRot * Math.PI) / 180, c = Math.cos(xr);
+    const p = airAndWaterRandomPos(this, 10, 7, -2, -Math.sin(yr) * c, Math.cos(yr) * c, Math.fround(Math.PI / 2));
+    if (p) this.setWalk(trackBlock(p[0], p[1], p[2]), speed, 0); else this.mem.erase('walk_target');
+    return true;
   }
   /** Animal.canMate: another of its kind, both in love (some kinds ask more) */
   protected canMateWith(o: Mob): boolean { return o !== this && o.def === this.def && this.inLove > 0 && o.inLove > 0; }
@@ -346,13 +359,13 @@ abstract class BrainMob extends Base {
   /** Animal.spawnChildFromBreeding (a frog lays spawn instead) */
   protected bredWith(p: Mob) { spawnChildFromBreeding(this, p); }
   /** FollowTemptation: starts while a player tempts it and it is not cooling down, breeding or panicking */
-  protected startTempt(speed: number, close: number): boolean {
+  protected startTempt(speed: number, close: number, eyes = false): boolean {
     const M = this.mem;
     if (!M.has('tempting_player') || M.has('temptation_cooldown') || M.has('breed_target') || M.has('is_panicking')) return false;
-    this.tempting = true; this.data.tempted = true; this.temptTick(speed, close); return true;
+    this.tempting = true; this.data.tempted = true; this.temptTick(speed, close, eyes); return true;
   }
-  /** FollowTemptation.tick: after the player to so close, looking at them; true while it follows */
-  protected temptTick(speed: number, close: number): boolean {
+  /** FollowTemptation.tick: after the player to so close, looking at them (`eyes`: lookInTheEyes, to their eyes); true while it follows */
+  protected temptTick(speed: number, close: number, eyes = false): boolean {
     if (!this.tempting) return false;
     const M = this.mem, p = M.get<Target>('tempting_player');
     if (!p || M.has('breed_target') || M.has('is_panicking')) {
@@ -360,7 +373,7 @@ abstract class BrainMob extends Base {
       return false;
     }
     this.setLook(trackEntity(p, true));
-    if (this.distSq(p.x, p.y, p.z) < close * close) M.erase('walk_target'); else this.setWalk(trackEntity(p, false), speed, 2);
+    if (this.distSq(p.x, p.y, p.z) < close * close) M.erase('walk_target'); else this.setWalk(trackEntity(p, eyes), speed, 2);
     return true;
   }
   /** BabyFollowAdult (from five to sixteen blocks off) */
@@ -870,9 +883,11 @@ export class Piglin extends BrainMob {
     if (this.brute) this.thinkBrute(); else this.thinkPiglin();
     // PiglinAi.updateActivity, PiglinBruteAi.updateActivity
     const next = this.brute ? (M.has('attack_target') ? 'fight' : 'idle')
-      : M.has('admiring_item') ? 'admire' : M.has('attack_target') ? 'fight' : M.has('avoid_target') ? 'avoid' : M.has('celebrate_location') ? 'celebrate' : 'idle';
+      : M.has('admiring_item') ? 'admire' : M.has('attack_target') ? 'fight' : M.has('avoid_target') ? 'avoid' : M.has('celebrate_location') ? 'celebrate' : M.has('ride_target') ? 'ride' : 'idle';
     if (this.setActivity(next)) this.playSound(this.activitySound());
     this.aggressive = M.has('attack_target');
+    // a young piglin whose ride is over gets off the young one it rides (isBabyRidingBaby)
+    if (!this.brute && !M.has('ride_target') && this.babyRidingBaby()) this.world.dismount?.(this);
     if (!this.brute) {
       if (!M.has('celebrate_location')) M.erase('dancing');
       this.data.dancing = M.has('dancing') || undefined;
@@ -976,6 +991,25 @@ export class Piglin extends BrainMob {
         this.runOne('celebrate', [[1, () => this.lookAtNearest((o) => typeOf(o) === 'piglin', 8)], [1, () => this.stroll(f(0.6), 2, 1)], [1, [10, 20]]]);
         break;
       }
+      case 'ride': {
+        // Mount: to the young hoglin (or whatever rides it) and on, once within a block of it
+        const t = M.get<Mob>('ride_target');
+        if (t && !this.vehicle && !M.has('walk_target')) {
+          if (this.distSq(t.x, t.y, t.z) < 1) this.mount(t);
+          else { this.setLook(trackEntity(t, true)); this.setWalk(trackEntity(t, false), f(0.8), 1); }
+        }
+        this.lookAtNearest((o) => o.isPlayer && this.holdsLoved(), 8);
+        // riding, it looks about: one of the looks at random that finds something, or nothing (TriggerGate.triggerOneShuffled)
+        if (this.vehicle) {
+          const looks = [() => this.lookAtNearest((o) => o.isPlayer, 8), () => this.lookAtNearest((o) => typeOf(o) === 'piglin', 8), () => this.lookAtNearest(() => true, 8), () => true];
+          for (let i = looks.length - 1; i > 0; i--) { const k = this.rnd.int(i + 1); [looks[i], looks[k]] = [looks[k], looks[i]]; }
+          for (const l of looks) if (l()) break;
+        }
+        // DismountOrSkipMounting: off, and the ride given up, when the mount is gone or eight blocks off, or should not be ridden
+        const v = (this.vehicle instanceof Mob ? this.vehicle : null) ?? t ?? null;
+        if (v && (!v.alive || this.distSq(v.x, v.y, v.z) >= 64 || this.wantsToStopRiding(v))) { if (this.vehicle) this.world.dismount?.(this); M.erase('ride_target'); }
+        break;
+      }
       default: {
         // IDLE
         this.lookAtNearest((o) => o.isPlayer && this.holdsLoved(), 14);
@@ -987,12 +1021,31 @@ export class Piglin extends BrainMob {
           for (const o of M.get<Piglin[]>('nearest_visible_adult_piglins') ?? []) o.dontHuntForAWhile();
         }
         const r = M.get<number[]>('nearest_repellent'); if (r) this.walkAwayFrom(r[0] + 0.5, r[1], r[2] + 0.5, 1, 8, false);
+        // babySometimesRideBabyHoglin: now and then (a Ticker of ten to forty seconds) a young one sets out to ride a young
+        // hoglin in sight, for ten to thirty seconds
+        const bh = M.get<Hoglin>('nearest_visible_baby_hoglin');
+        if (bh && !M.has('ride_target') && this.baby && this.rideTicker()) M.set('ride_target', bh, uniform(this, 200, 600));
         this.idleLook(); this.idleMove();
         this.setLookAndInteract();
       }
     }
     // the fight's behaviours that still run once it is over stop as their targets go (Brain.tickEachRunningBehavior)
     if (this.activity !== 'fight') { if (this.cb.running) this.crossbowTick(false); if (this.spear.run) this.spearTick(false); }
+  }
+  /** the Ticker of babySometimesRideBabyHoglin (Ticker.tickDownAndCheck over ten to forty seconds) */
+  private rideIn = 0;
+  private rideTicker(): boolean { if (this.rideIn === 0) { this.rideIn = uniform(this, 200, 800) - 1; return false; } return --this.rideIn === 0; }
+  /** Piglin.startRiding: a young one gets onto the top of what rides a hoglin (three high at most), if that is free */
+  private mount(t: Mob) {
+    let v: Mob = t;
+    if (this.baby && v instanceof Hoglin) for (let n = 3; n !== 1 && v.riders.length; n--) v = v.riders[0];
+    if (!v.riders.length && v !== this) this.world.ride?.(this, v);
+  }
+  /** PiglinAi.isBabyRidingBaby */
+  private babyRidingBaby(): boolean { const v = this.vehicle; return this.baby && ((v instanceof Piglin && v.baby) || (v instanceof Hoglin && v.baby)); }
+  /** PiglinAi.wantsToStopRiding: not a grown mount, a dead or hurt one, or a piglin that stands on nothing; nor when hurt */
+  private wantsToStopRiding(v: Mob): boolean {
+    return !v.baby || !v.alive || !!this.recentDamage() || !!v.recentDamage() || (v instanceof Piglin && !v.vehicle);
   }
   /** PiglinAi.isPlayerHoldingLovedItem for the player */
   private holdsLoved(): boolean { const p = this.world.player; return this.loved(p.held) || this.loved(p.offhand); }

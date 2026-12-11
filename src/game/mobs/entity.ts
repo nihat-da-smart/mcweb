@@ -9,7 +9,7 @@ import type { ItemData } from '../../shared/itemdata';
 import { attributeValue } from '../../shared/itemdata';
 import { BYPASSES_ARMOR, NO_KNOCKBACK, IS_FIRE, afterArmor } from '../combat';
 import { PathLevel, PathMob, PT_MALUS } from './path';
-import { snowCtx, collide, noCollision, clearLine, clipLine, clipBox, Box } from './physics';
+import { snowCtx, moverCtx, collide, noCollision, clearLine, clipLine, clipBox, Box } from './physics';
 import { limitPistonMovement } from '../pistonpush';
 import { GoalSelector, MOVE, JUMP, LOOK } from './goals';
 import type { GroundItem } from './villager';
@@ -58,7 +58,9 @@ export interface PlayerRef extends Target { eyeY: number; width: number; height:
   /** riding something (an armadillo fears that) */
   passenger?: boolean;
   /** in adventure mode (an allay brings nothing to such a player) */
-  adventure?: boolean; }
+  adventure?: boolean;
+  /** the jump key held (LivingEntity.isJumping), and what it rides (Entity.getVehicle) */
+  jumping?: boolean; vehicle?: unknown; }
 /** DamageSource: who is behind a blow and where it came from */
 export interface HurtSource {
   /** the living cause (DamageSource.getEntity) */
@@ -85,6 +87,8 @@ export interface MobWorld extends PathLevel {
   isLoaded(x: number, z: number): boolean;
   /** Entity.isInRain for a box from y to top at (x, z) */
   inRain(x: number, y: number, z: number, top: number): boolean;
+  /** HappyGhast.continuousHeal: a box from y to top at (x, z) is in the clouds (Entity.isInClouds), or rain or snow falls there (Level.precipitationAt) */
+  fastHealing?(x: number, y: number, z: number, top: number): boolean;
   /** packed light (sky << 4 | block) or -1 */
   getLight(x: number, y: number, z: number): number;
   skyDarken(): number; gameTime(): number;
@@ -568,6 +572,16 @@ export class Mob implements PathMob, Target {
   distSq(x: number, y: number, z: number): number { const dx = this.x - x, dy = this.y - y, dz = this.z - z; return dx * dx + dy * dy + dz * dz; }
   /** Mob.setSpeed: the wanted speed is also the forward input */
   setSpeed(s: number) { this.speed = s; this.zza = s; }
+  /** LivingEntity.canBreatheUnderwater of a kind (beyond the tag) */
+  breathesUnderwater(): boolean { return !!this.def.noDrown; }
+  /** Leashable.leashElasticDistance and leashSnapDistance (6 and 12 blocks); PathfinderMob.shouldStayCloseToLeashHolder */
+  leashElastic(): number { return 6; }
+  leashSnap(): number { return 12; }
+  staysNearLeashHolder(): boolean { return true; }
+  /** Leashable.onElasticLeashPull of a kind (beyond the fall counting again from here) */
+  elasticPulled() {}
+  /** Mob.stopInPlace: no path, no input, no motion, no swing on its lead */
+  stopInPlace() { this.nav.stop(); this.xxa = 0; this.yya = 0; this.setSpeed(0); this.vx = this.vy = this.vz = 0; this.leashMom.v = 0; }
   isPanicking(): boolean { return this.data.panic === true; }
   /** Sensing.hasLineOfSight: eyes to eyes through collision shapes */
   /** Level.noCollision for a box of this mob (blocks only) */
@@ -583,7 +597,9 @@ export class Mob implements PathMob, Target {
     if (this.def.waterAnimal) return 0;
     return w.blocks.name(w.getState(x, y - 1, z)) === (this.def.homeBlock ?? 'grass_block') ? 10 : cost;
   }
-  playSound(name: string | undefined, volume = this.def.soundVolume ?? 1, pitch = this.voicePitch()) { if (!this.data.silent) this.world.sound(name, this.x, this.y, this.z, volume, pitch); }
+  /** LivingEntity.getSoundVolume (a kind may change it with its age) */
+  soundVolume(): number { return this.def.soundVolume ?? 1; }
+  playSound(name: string | undefined, volume = this.soundVolume(), pitch = this.voicePitch()) { if (!this.data.silent) this.world.sound(name, this.x, this.y, this.z, volume, pitch); }
   /** Mob.playAmbientSound */
   protected playAmbientSound() { this.playSound(this.soundOf('ambient')); }
   soundOf(kind: 'ambient' | 'hurt' | 'death'): string | undefined { return this.def.sound ? this.def.sound(this, kind) : this.def.sounds[kind]; }
@@ -671,7 +687,10 @@ export class Mob implements PathMob, Target {
     if (this.stuck) { dx *= this.stuck[0]; dy *= this.stuck[1]; dz *= this.stuck[2]; this.stuck = null; this.vx = this.vy = this.vz = 0; }
     if (snowCtx.id === -1) snowCtx.id = w.blocks.has('powder_snow') ? w.blocks.id('powder_snow') : -2;
     snowCtx.on = true; snowCtx.fall = this.fallDistance; snowCtx.walk = !!this.def.tags?.has('powder_snow_walkable_mobs'); snowCtx.y = this.y;
-    const m = collide(w, w.blocks, w.info, this.box(), dx, dy, dz, this.onGround, this.maxUpStep(), this.standsOnLava() ? this.y : NaN), len = m[0] * m[0] + m[1] * m[1] + m[2] * m[2];
+    const was = moverCtx.mob, wasY = moverCtx.y; moverCtx.mob = this; moverCtx.y = this.y;
+    let m: [number, number, number];
+    try { m = collide(w, w.blocks, w.info, this.box(), dx, dy, dz, this.onGround, this.maxUpStep(), this.standsOnLava() ? this.y : NaN); } finally { moverCtx.mob = was; moverCtx.y = wasY; }
+    const len = m[0] * m[0] + m[1] * m[1] + m[2] * m[2];
     snowCtx.on = false;
     if (len > 1.0e-7 || dx * dx + dy * dy + dz * dz - len < 1.0e-7) { this.x += m[0]; this.y += m[1]; this.z += m[2]; }
     const xc = Math.abs(dx - m[0]) >= 1.0e-5, zc = Math.abs(dz - m[2]) >= 1.0e-5;
@@ -1156,7 +1175,7 @@ export class Mob implements PathMob, Target {
     // LivingEntity.baseTick: air, suffocation, timers
     const preAir = this.airSupply;
     if (this.alive) {
-      if (this.eyeInWater && !this.def.tags?.has('can_breathe_under_water') && !this.def.noDrown && !this.effects.has('water_breathing')) { this.airSupply--; if (this.airSupply <= -20) { this.airSupply = 0; this.hurt('drown', 2); } }
+      if (this.eyeInWater && !this.def.tags?.has('can_breathe_under_water') && !this.breathesUnderwater() && !this.effects.has('water_breathing')) { this.airSupply--; if (this.airSupply <= -20) { this.airSupply = 0; this.hurt('drown', 2); } }
       // (LivingEntity.increaseAirSupply: four a tick; a dolphin fills its lungs at once)
       else if (this.airSupply < (this.def.maxAir ?? 300)) this.airSupply = this.def.fullBreath ? this.def.maxAir! : Math.min(this.airSupply + 4, this.def.maxAir ?? 300);
       const es = w.getState(Math.floor(this.x), Math.floor(this.eyeY), Math.floor(this.z));
@@ -1378,11 +1397,13 @@ export class Mob implements PathMob, Target {
     if (Array.isArray(nbt.active_effects)) for (const e of nbt.active_effects) if (e && typeof e.id === 'string') this.effects.add({ id: e.id.replace(/^minecraft:/, ''), dur: num(e.duration) ?? 1, amp: num(e.amplifier) ?? 0 });
     // Mob: equipment (EntityEquipment), each slot by its name
     const eq = nbt.equipment;
-    if (eq && typeof eq === 'object') for (const slot of ['head', 'chest', 'legs', 'feet', 'mainhand', 'offhand'] as const) { const st = stackFromNbt(eq[slot]); if (st) this.equipNbt(slot, st); }
+    if (eq && typeof eq === 'object') for (const slot of ['head', 'chest', 'legs', 'feet', 'mainhand', 'offhand', 'body'] as const) { const st = stackFromNbt(eq[slot]); if (st) this.equipNbt(slot, st); }
   }
   /** LivingEntity.setItemSlot for what the data puts on (a head item that is no armour is drawn as itself: CustomHeadLayer) */
-  protected equipNbt(slot: 'head' | 'chest' | 'legs' | 'feet' | 'mainhand' | 'offhand', st: ItemStack) {
+  protected equipNbt(slot: 'head' | 'chest' | 'legs' | 'feet' | 'mainhand' | 'offhand' | 'body', st: ItemStack) {
     if (slot === 'mainhand') { this.hand = st.id; this.data.handStack = st; return; }
+    // (the body slot: a wolf's armour, a happy ghast's harness)
+    if (slot === 'body') { this.data.body = st; return; }
     if (slot === 'offhand') { this.data.offhand = st.id; this.data.offStack = st; return; }
     const ar = ((this.data.armor as (ItemStack | null)[] | undefined) ?? (this.data.armor = [null, null, null, null])) as (ItemStack | null)[];
     ar[{ head: 0, chest: 1, legs: 2, feet: 3 }[slot]] = st;

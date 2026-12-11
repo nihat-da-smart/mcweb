@@ -6,7 +6,6 @@
 import type { MobDef, MobWorld, HurtSource, Target } from './entity';
 import { BrainMob, trackEntity, trackBlock, trackerPos, type Tracker } from './piglin';
 import { FlyingMoveControl } from './nav';
-import { airAndWaterRandomPos } from './goals';
 import type { ItemStack } from '../items';
 import type { GroundItem } from './villager';
 
@@ -95,14 +94,6 @@ export class Allay extends BrainMob {
     const p = w.player;
     if (d.liked && p.alive && !p.spectator && !p.adventure && this.distSq(p.x, p.y, p.z) < 64 * 64) return trackEntity(p, true);
     return null;
-  }
-  /** RandomStroll.fly: somewhere in the air ahead (AirAndWaterRandomPos), while it goes nowhere */
-  private flyStroll(speed: number): boolean {
-    if (this.mem.has('walk_target')) return false;
-    const yr = (this.yRot * Math.PI) / 180, xr = (this.xRot * Math.PI) / 180, c = Math.cos(xr);
-    const p = airAndWaterRandomPos(this, 10, 7, -2, -Math.sin(yr) * c, Math.cos(yr) * c, f(Math.PI / 2));
-    if (p) this.setWalk(trackBlock(p[0], p[1], p[2]), speed, 0); else this.mem.erase('walk_target');
-    return true;
   }
   protected think() {
     const M = this.mem, now = this.world.gameTime();

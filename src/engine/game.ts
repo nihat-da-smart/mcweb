@@ -91,6 +91,7 @@ import { Books } from '../game/books';
 import { Shelves } from '../game/shelves';
 import { Crafters } from '../game/crafter';
 import { Knot } from '../game/mobs/leash';
+import { HappyGhast } from '../game/mobs/happyghast';
 import { Spawners } from '../game/spawner';
 import { Spears } from '../game/spear';
 import { MerchantMenu, type Merchant } from '../game/merchant';
@@ -399,12 +400,18 @@ export class Game {
     this.player = new Player(world, this.blocks, this.info, this.worldgen.blockTags);
     this.mobs = new Mobs(this); this.sounds.hostile = new Set(Object.values(this.mobs.defs).filter((d) => d.monster).map((d) => d.type)); this.raids = new Raids(this); this.mobCracks.clear(); this.elderGhosts.length = 0; this.projectiles = new Projectiles(this); this.itemFrames = new ItemFrames(this); this.paintings = new Paintings(this);
     this.signs ??= new Signs(this);
-    // Level.getEntityCollisions: the shulkers and the boats are solid to whatever moves (Shulker and AbstractBoat.canBeCollidedWith)
-    this.info.entityBoxes = (r, out) => {
+    // Level.getEntityCollisions: the shulkers and the boats are solid to whatever moves (Shulker and AbstractBoat.canBeCollidedWith);
+    // a happy ghast to some (HappyGhast.canBeCollidedWith: a player above it, everything while it keeps still)
+    this.info.entityBoxes = (r, out, mover, moverY) => {
+      const meets = (q: number[]) => r[0] - 1e-7 < q[3] && r[3] + 1e-7 > q[0] && r[1] - 1e-7 < q[4] && r[4] + 1e-7 > q[1] && r[2] - 1e-7 < q[5] && r[5] + 1e-7 > q[2];
       for (const sh of this.mobs.shulkers()) {
         if (!sh.alive) continue;
         const q = sh.box();
-        if (r[0] - 1e-7 < q[3] && r[3] + 1e-7 > q[0] && r[1] - 1e-7 < q[4] && r[4] + 1e-7 > q[1] && r[2] - 1e-7 < q[5] && r[5] + 1e-7 > q[2]) out.push(q[0], q[1], q[2], q[3], q[4], q[5]);
+        if (meets(q)) out.push(q[0], q[1], q[2], q[3], q[4], q[5]);
+      }
+      for (const hg of this.mobs.happyGhasts()) {
+        const q = hg.box();
+        if (meets(q) && hg.solidTo(mover ?? null, moverY ?? 0)) out.push(q[0], q[1], q[2], q[3], q[4], q[5]);
       }
       this.boats?.boats.collisionBoxes(r, out);
     };
@@ -881,6 +888,11 @@ export class Game {
     sim.brushReset = (x, y, z) => this.archaeology.checkReset(x, y, z);
     // SnifferEggBlock.tick: a young sniffer out of the egg (EntitySpawnReason.BREEDING), in the middle of the block
     sim.onHatch = (type, x, y, z) => { this.mobs.spawn(type, x + 0.5, y + 0.5, z + 0.5, true, Math.random() * 360); };
+    // DriedGhastBlock.spawnGhastling: a ghastling where the block stood, turned the way the block faced, with its first sound
+    sim.onGhastling = (x, y, z, yRot) => {
+      const m = this.mobs.spawn('happy_ghast', x + 0.5, y, z + 0.5, true, yRot, undefined, undefined, undefined, false);
+      if (m) { m.yHeadRot = m.yHeadRotO = yRot; this.sounds.play('entity.ghastling.spawn', 1, 1, [m.x, m.y, m.z]); }
+    };
     sim.itemFrameSignal = (x, y, z, dir) => (this.itemFrames ? this.itemFrames.signal(x, y, z, dir) : -Infinity);
     // fire: it spreads within the radius of the game rule around a player who is not a spectator, slower in damp biomes
     sim.fire.canSpread = (x, y, z) => { const r = this.fireSpreadRadius, p = this.player; return r === -1 || (!this.survival.spectator && (p.x - x) ** 2 + (p.y - y) ** 2 + (p.z - z) ** 2 < r * r); };
@@ -1340,6 +1352,8 @@ export class Game {
     // WitherSkullBlock.setPlacedBy: the last skull of a wither's pattern builds it
     const placedName = this.blocks.name(state);
     if (placedName === 'wither_skeleton_skull' || placedName === 'wither_skeleton_wall_skull') this.mobs.witherSkullPlaced(px, py, pz);
+    // DriedGhastBlock.setPlacedBy: its own sound, wet or dry (its sound type has none for placing)
+    if (placedName === 'dried_ghast') this.sounds.play(b.get(state, 'waterlogged') === 'true' ? 'block.dried_ghast.place_in_water' : 'block.dried_ghast.place', 1, 1, [px + 0.5, py + 0.5, pz + 0.5]);
     return true;
   }
   /**
@@ -1981,7 +1995,9 @@ export class Game {
       let cx = ex, cy = ey, cz = ez, yaw = asleep && !third ? this.sleep.viewYaw() : p.yaw - p.turnO * (1 - a), pitch = asleep && !third ? 0 : p.pitch;
       if (third) {
         if (o.cameraType === 2) { yaw += 180; pitch = -pitch; }
-        const yr = (yaw * Math.PI) / 180, pr = (pitch * Math.PI) / 180, f = [-Math.sin(yr) * Math.cos(pr), -Math.sin(pr), Math.cos(yr) * Math.cos(pr)], dist = this.maxZoom(ex, ey, ez, f, 4);
+        // (Camera.setup: as far as the player's CAMERA_DISTANCE or the mount's, whichever is further: a happy ghast's 8)
+        const camDist = p.vehicle instanceof HappyGhast ? 8 : 4;
+        const yr = (yaw * Math.PI) / 180, pr = (pitch * Math.PI) / 180, f = [-Math.sin(yr) * Math.cos(pr), -Math.sin(pr), Math.cos(yr) * Math.cos(pr)], dist = this.maxZoom(ex, ey, ez, f, camDist);
         cx -= f[0] * dist; cy -= f[1] * dist; cz -= f[2] * dist;
       }
       const es = w.getState(Math.floor(cx), Math.floor(cy), Math.floor(cz)), fl = this.info.fluid[es];

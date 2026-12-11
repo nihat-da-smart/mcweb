@@ -516,7 +516,8 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   barrel or ender chest in their sight, breaks gold or a container near them, hurts one of them or wears no gold.
   Crossbows (drawn with their sounds, held loaded, shot at six degrees of wobble), golden swords raised to strike,
   and the odd golden spear that they charge at you with; they hunt hoglins together and now and then dance over a
-  kill, flee zombified piglins, wither skeletons and soul fire, and open doors. Outside the Nether they shake and
+  kill, flee zombified piglins, wither skeletons and soul fire, and open doors. Young ones now and then climb onto a
+  young hoglin for a ride (onto each other too, three high at most). Outside the Nether they shake and
   turn into zombified piglins after fifteen seconds. Piglin brutes with golden axes guard the bastions around
   the spot they started on. Hoglins headbutt and toss you, fight as a herd and flee when outnumbered by piglins,
   keep away from warped fungus, nether portals and respawn anchors, breed on crimson fungus and turn into zoglins
@@ -534,8 +535,17 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   charge, knocks it back and throws riders off. Lunge throws you forward on a stab. First and third person
   animations for the stab and the charge
 - striders walk on lava (half a block into it), go back to it when they are on land, where they turn grey,
-  shiver and slow down, and hurt in water and rain. They spawn on lava seas. Saddle one and steer it with a
-  warped fungus on a stick across the lava
+  shiver and slow down, and hurt in water and rain. They spawn on lava seas, one in thirty saddled and ridden by
+  a zombified piglin with a warped fungus on a stick, one in ten or so with a young strider on its back. Saddle
+  one and steer it with a warped fungus on a stick across the lava
+- happy ghasts: a dried ghast (found in fossils of the Nether) left in water soaks up a level every so often and
+  in the end a ghastling floats out of it; out of water it dries out again. A ghastling follows players and the
+  grown animals it sees, comes to a snowball and grows up faster for one. A grown one drifts about near the
+  ground and its home, never into fluids or next to what hurts it, and comes to a snowball or a harness. Put a
+  harness on it (sixteen colours) and ride it: it flies where you look, the jump key lifts it, it turns slowly
+  after your view, and the goggles of the harness come down while you ride. It keeps still while you stand on top
+  of it and for a moment after you get off, and then you can walk on it. It heals fast in the clouds or the rain;
+  shears take the harness off. The camera stands further back while you ride one
 - brewing stands with every brewing recipe of the game (awkward, mundane and thick potions, the effects, longer
   and stronger ones, corrupted ones, splash and lingering), fuelled with blaze powder (twenty brews each), the
   bubbles, the progress arrow and the sound when a brew is done. Hoppers fill them from the top and the sides and
@@ -806,10 +816,10 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 
 ## Not there yet
 
-- the other mobs: the happy ghast, the copper golem,
+- the other mobs: the copper golem,
   the nautilus, the sulfur cube, the illusioner.
   Where the game would spawn one of those, nothing appears
-- woodland mansions. Strider jockeys and baby piglins on hoglins
+- woodland mansions
 - command block and spawner minecarts, the experimental minecart
   movement. Boats cannot be tied to a lead
 - command suggestions while typing, the menu of a spectator, advancements, statistics, closed captions, the other

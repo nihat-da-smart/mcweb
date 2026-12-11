@@ -113,6 +113,7 @@ export class MobRenderer {
     if (t === 'zombified_piglin') return baby ? ['zombified_piglin_baby#main', 'piglin/zombified_piglin_baby'] : ['zombified_piglin#main', 'piglin/zombified_piglin'];
     // GhastRenderer: the open eyes and mouth while it charges a shot
     if (t === 'ghast') return ['ghast#main', m.data.charging ? 'ghast/ghast_shooting' : 'ghast/ghast'];
+    if (t === 'happy_ghast') return baby ? ['happy_ghast_baby#main', 'ghast/happy_ghast_baby'] : ['happy_ghast#main', 'ghast/happy_ghast'];
     if (t === 'blaze') return ['blaze#main', 'blaze/blaze'];
     if (t === 'wither_skeleton') return ['wither_skeleton#main', 'skeleton/wither_skeleton'];
     if (t === 'piglin') return baby ? ['piglin_baby#main', 'piglin/piglin_baby'] : ['piglin#main', 'piglin/piglin'];
@@ -526,6 +527,10 @@ export class MobRenderer {
     }
     // CatCollarLayer: a tame cat's collar on its own, slightly larger model
     if (m.def.type === 'cat' && m.data.tame) part(m.baby ? 'cat_baby#collar' : 'cat#collar', m.baby ? 'cat/cat_collar_baby' : 'cat/cat_collar', DYE[m.data.collar ?? 'red'] ?? 0xffffff);
+    // SimpleEquipmentLayer: a happy ghast's harness (HAPPY_GHAST_BODY), with its goggles
+    if (m.def.type === 'happy_ghast' && m.data.body && this.equipLayers) {
+      for (const l of this.equipLayers(m.data.body.id, 'happy_ghast_body')) gearPart(m.baby ? 'happy_ghast_baby_harness#main' : 'happy_ghast_harness#main', 'equipment/happy_ghast_body/' + l.texture, 0xffffff);
+    }
     // SimpleEquipmentLayer: the saddle of a pig or a strider (PIG_SADDLE, STRIDER_SADDLE)
     if ((m.def.type === 'pig' || m.def.type === 'strider') && m.data.saddle && !m.baby && this.equipLayers) {
       const kind = m.def.type + '_saddle';

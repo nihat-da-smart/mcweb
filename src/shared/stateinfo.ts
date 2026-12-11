@@ -36,7 +36,7 @@ export class StateInfo {
    */
   moving: Uint8Array; movingBoxes: ((x: number, y: number, z: number, out: number[], noClip: number) => void) | null = null; noClip = -1;
   /** the collision boxes of entities that are solid (shulkers) meeting a region, appended to a list (set by the game) */
-  entityBoxes: ((region: number[], out: number[]) => void) | null = null;
+  entityBoxes: ((region: number[], out: number[], mover?: unknown, moverY?: number) => void) | null = null;
   /** boxes per shape, 6 floats each in block units */
   shapes: Float32Array[];
   /** per state per direction: 1 if the face occlusion shape covers the whole face */

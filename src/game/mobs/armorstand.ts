@@ -43,7 +43,7 @@ export class ArmorStand extends Mob {
       this.data.pose = pose;
     }
   }
-  protected equipNbt(slot: StandSlot, st: ItemStack) { this.setSlotItem(slot, st, false); }
+  protected equipNbt(slot: StandSlot | 'body', st: ItemStack) { if (slot !== 'body') this.setSlotItem(slot, st, false); }
   /** the pose of a part (degrees), its own or the default */
   pose(part: string): [number, number, number] { return ((this.data.pose as Record<string, [number, number, number]> | undefined)?.[part]) ?? DEFAULT_POSE[part]; }
   // ---------------- what it holds

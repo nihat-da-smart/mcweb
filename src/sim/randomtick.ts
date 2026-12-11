@@ -363,6 +363,10 @@ export class RandomTicks {
         sim.gameEvent?.('block_destroy', x + 0.5, y + 0.5, z + 0.5, null, s);
         for (let i = 0; i < prop(s, 'eggs'); i++) { sim.event(2001, x, y, z, s); this.env.hatchTurtle?.(x, y, z, i); }
       },
+      // DriedGhastBlock.randomTick: in water, or still damp, it asks for its tick in 5000 ticks (once)
+      DriedGhastBlock: (s, x, y, z) => {
+        if ((b.get(s, 'waterlogged') === 'true' || prop(s, 'hydration') > 0) && !sim.hasBlockTick(x, y, z)) sim.blockTick(x, y, z, 5000);
+      },
       // MangrovePropaguleBlock: hanging ones ripen, planted ones grow like saplings (without the light check)
       MangrovePropaguleBlock: (s, x, y, z) => {
         if (b.get(s, 'hanging') !== 'true') { if (r.nextIntB(7) === 0) { if (this.env.advanceTree) this.env.advanceTree(x, y, z, s); else if (b.get(s, 'stage') === '0') sim.setBlock(x, y, z, b.with(s, 'stage', '1'), 260); } }

@@ -147,6 +147,8 @@ export class Sim {
   eyeblossom: ((s: number, x: number, y: number, z: number, random: boolean) => void) | null = null;
   /** an egg hatched (SnifferEggBlock): the young one of a kind at a block */
   onHatch: ((type: string, x: number, y: number, z: number) => void) | null = null;
+  /** DriedGhastBlock.spawnGhastling: a ghastling at the bottom of the block, turned this way */
+  onGhastling: ((x: number, y: number, z: number, yRot: number) => void) | null = null;
   /** BrushableBlockEntity.checkReset, for the block's tick (the game keeps the block entity) */
   brushReset: ((x: number, y: number, z: number) => void) | null = null;
   /** CreakingHeartBlock.getAnalogOutputSignal */
@@ -760,6 +762,8 @@ export class Sim {
     if (this.container[state] !== 1 || this.blocks.get(state, 'waterlogged') !== 'false' || fluidType(fs) !== 1) return false;
     this.setBlock(x, y, z, this.blocks.with(state, 'waterlogged', 'true'), 3);
     this.scheduleFluidTick(x, y, z, 1, TICK_DELAY[WATER]);
+    // DriedGhastBlock.placeLiquid: with a sound of its own
+    if (this.blocks.name(state) === 'dried_ghast') this.sound('block.dried_ghast.place_in_water', x, y, z);
     return true;
   }
   private slopeDistance(kind: number, x: number, y: number, z: number, pass: number, from: number, state: number, ctx: SpreadContext): number {
@@ -1033,6 +1037,28 @@ export class Sim {
           const hatch = +(b.get(s, 'hatch') ?? 0);
           if (hatch < 2) { this.sound('block.sniffer_egg.crack', x, y, z, 0.7, 0.9 + this.random.nextFloat() * 0.2); this.setBlock(x, y, z, b.with(s, 'hatch', String(hatch + 1)), 2); }
           else { this.sound('block.sniffer_egg.hatch', x, y, z, 0.7, 0.9 + this.random.nextFloat() * 0.2); this.destroyBlock(x, y, z, false); this.onHatch?.('sniffer', x, y, z); }
+        },
+      },
+      // DriedGhastBlock.tick (asked for by its random tick): in water it soaks up a level more, with a sound, and soaked through it
+      // is gone and a ghastling floats where it was; out of water it dries out a level
+      DriedGhastBlock: {
+        tick: (s, x, y, z) => {
+          const level = +(b.get(s, 'hydration') ?? 0);
+          if (b.get(s, 'waterlogged') === 'true') {
+            if (level < 3) {
+              this.sound('block.dried_ghast.transition', x, y, z);
+              this.setBlock(x, y, z, b.with(s, 'hydration', String(level + 1)), 2);
+              this.gameEvent?.('block_change', x + 0.5, y + 0.5, z + 0.5, null, s);
+            } else {
+              // (Level.removeBlock leaves the water it held)
+              this.removeBlock(x, y, z);
+              const yRot = { south: 0, west: 90, north: 180, east: 270 }[b.get(s, 'facing') ?? 'north'] ?? 180;
+              this.onGhastling?.(x, y, z, yRot);
+            }
+          } else if (level > 0) {
+            this.setBlock(x, y, z, b.with(s, 'hydration', String(level - 1)), 2);
+            this.gameEvent?.('block_change', x + 0.5, y + 0.5, z + 0.5, null, s);
+          }
         },
       },
       // EyeblossomBlock.tick: one that a neighbour of its kind set going opens or closes too

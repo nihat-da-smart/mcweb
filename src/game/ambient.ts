@@ -4,7 +4,7 @@ import type { Game } from '../engine/game';
 import { F } from '../shared/stateinfo';
 
 const NONE = 0, TORCH = 1, WALL_TORCH = 2, REDSTONE_TORCH = 3, REDSTONE_WALL_TORCH = 4, FURNACE = 5, SMOKER = 6, BLAST_FURNACE = 7, FIRE = 8, CAMPFIRE = 9, LAVA = 10, LEAVES = 11, ROD = 12, PORTAL = 13, BREWING = 14,
-  END_PORTAL = 15, END_GATEWAY = 16, END_ROD = 17, ANCHOR = 18, HIVE = 19, CANDLE = 20, HEART = 21, EYEBLOSSOM = 22, SCULK = 23, DRIPSTONE = 24;
+  END_PORTAL = 15, END_GATEWAY = 16, END_ROD = 17, ANCHOR = 18, HIVE = 19, CANDLE = 20, HEART = 21, EYEBLOSSOM = 22, SCULK = 23, DRIPSTONE = 24, DRIED_GHAST = 25;
 /** CandleBlock.PARTICLE_OFFSETS (by the number of candles) and CandleCakeBlock's: where the wicks burn, in sixteenths */
 const WICKS: number[][][] = [[], [[8, 8, 8]], [[6, 7, 8], [10, 8, 7]], [[8, 5, 10], [6, 7, 8], [9, 8, 7]], [[7, 5, 9], [10, 7, 9], [6, 7, 6], [9, 8, 6]]];
 /** AbstractCandleBlock.getParticleOffsets: the wicks of a candle block or a candle cake, as fractions of the block */
@@ -47,6 +47,7 @@ export class Ambient {
       else if (info.isA(name, 'SculkSensorBlock') || name === 'sculk_shrieker' || name === 'sculk_catalyst') kinds[s] = SCULK;
       // SpeleothemBlock.isFreeHangingStalactite (only pointed dripstone drips)
       else if (name === 'pointed_dripstone' && b.get(s, 'vertical_direction') === 'down' && b.get(s, 'thickness') === 'tip' && b.get(s, 'waterlogged') === 'false') kinds[s] = DRIPSTONE;
+      else if (name === 'dried_ghast') kinds[s] = DRIED_GHAST;
       // TorchBlock.flameParticle
       if (kinds[s] === TORCH || kinds[s] === WALL_TORCH) this.flame[name] = name.startsWith('soul') ? 'soul_fire_flame' : name.startsWith('copper') ? 'copper_fire_flame' : 'flame';
     }
@@ -101,6 +102,19 @@ export class Ambient {
           fx.spawn('small_flame', px, py, pz);
         }
         break;
+      // DriedGhastBlock.animateTick: dry, now and then a sound (on the blocks that make it: TRIGGERS_AMBIENT_DRIED_GHAST_BLOCK_SOUNDS)
+      // and white smoke rising; in water another sound and happy green specks
+      case DRIED_GHAST: {
+        const f = Math.fround, cx = x + 0.5, cy = y + 0.5, cz = z + 0.5;
+        if (b.get(s, 'waterlogged') !== 'true') {
+          if (Math.floor(R() * 40) === 0 && g.sim.rules.tag('triggers_ambient_dried_ghast_block_sounds')[g.world.getState(x, y - 1, z)]) g.sounds.play('block.dried_ghast.ambient', 1, 1, [cx, cy, cz]);
+          if (Math.floor(R() * 6) === 0) fx.spawn('white_smoke', cx, cy, cz, 0, 0.02, 0);
+        } else {
+          if (Math.floor(R() * 40) === 0) g.sounds.play('block.dried_ghast.ambient_water', 1, 1, [cx, cy, cz]);
+          if (Math.floor(R() * 6) === 0) fx.spawn('happy_villager', cx + f(f(f(R()) * 2 - 1) / 3), cy + 0.4, cz + f(f(f(R()) * 2 - 1) / 3), 0, f(R()), 0);
+        }
+        break;
+      }
       // BeehiveBlock.animateTick: a full hive drips honey
       case HIVE: g.beehives.animate(x, y, z, s); break;
       // PointedDripstoneBlock.animateTick: a free hanging stalactite drips now and then, more often with water or lava over

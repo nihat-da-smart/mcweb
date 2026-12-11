@@ -79,6 +79,11 @@ export class Weather {
     if (!this.isRaining() || !this.canSeeSky(x, y, z) || this.height(x, z) > y) return false;
     return this.g.precipitationAt(x, y, z) === RAIN;
   }
+  /** Level.precipitationAt is not NONE: rain or snow falls on this block */
+  precipitating(x: number, y: number, z: number): boolean {
+    if (!this.isRaining() || !this.canSeeSky(x, y, z) || this.height(x, z) > y) return false;
+    return this.g.precipitationAt(x, y, z) !== NONE;
+  }
   /** Entity.isInRain for a box standing at (x, y, z) with its top at `top` */
   inRain(x: number, y: number, z: number, top: number): boolean {
     const bx = Math.floor(x), bz = Math.floor(z);

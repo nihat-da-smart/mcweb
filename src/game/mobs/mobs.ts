@@ -41,6 +41,7 @@ import { EnderDragon, partBox, type DragonPart } from './dragon';
 import { Shulker } from './shulker';
 import { END } from '../portal';
 import { SteerableMob } from './steerable';
+import { HappyGhast } from './happyghast';
 
 const MIN_Y = -64;
 /** the Zombie kinds (Zombie and its subclasses): one in twenty a baby, and spawn eggs make babies of them */
@@ -200,6 +201,12 @@ export class Mobs {
       sitOnShoulder: (m) => self.sitOnShoulder(m),
       giveEffect: (t, e) => { if (t.isPlayer) { if (!sv().invulnerable) sv().effects.add(e); } else (t as Mob).effects.add(e); },
       inRain: (x, y, z, top) => g.weather.inRain(x, y, z, top),
+      // Entity.isInClouds (clouds of some colour, the box within their four blocks of height) or Level.precipitationAt
+      fastHealing: (x, y, z, top) => {
+        const b = g.world.biomeQuart(Math.floor(x) >> 2, Math.floor(y) >> 2, Math.floor(z) >> 2), col = g.env.point('visual/cloud_color', b) as number[], ch = g.env.point('visual/cloud_height', b) as number;
+        if (col[3] !== 0 && top >= ch && y <= ch + 4) return true;
+        return g.weather.precipitating(Math.floor(x), Math.floor(y), Math.floor(z));
+      },
       // Level.isBrightOutside: fifteen minus the darkening of the sky (night and weather) is at least eleven
       brightOutside: () => Math.trunc(15 - (g.env.get('gameplay/sky_light_level', 1) as number)) < 4,
       difficulty: (x, z) => {
@@ -377,6 +384,13 @@ export class Mobs {
     if (this.shulkerStamp !== t) { this.shulkerStamp = t; this.shulkerCache = this.list.filter((m): m is Shulker => m instanceof Shulker && !m.removed); }
     return this.shulkerCache;
   }
+  private ghastCache: HappyGhast[] = []; private ghastStamp = -1;
+  /** the happy ghasts in the world, gathered once a tick (a grown one may be solid: HappyGhast.canBeCollidedWith) */
+  happyGhasts(): HappyGhast[] {
+    const t = this.game.gameTime;
+    if (this.ghastStamp !== t) { this.ghastStamp = t; this.ghastCache = this.list.filter((m): m is HappyGhast => m instanceof HappyGhast && !m.removed && !m.baby); }
+    return this.ghastCache;
+  }
   /** the properties of one state carried over to another block that has them (infested deepslate keeps its axis) */
   private copyProps(from: number, to: number): number {
     const b = this.game.blocks, ps = b.props[b.stateBlock[from]];
@@ -435,6 +449,8 @@ export class Mobs {
     const h = m.leash; if (!h) return;
     m.leash = null; m.data.leash = undefined; m.leashMom.v = 0;
     m.goals.disabled = 0;
+    // Mob.onLeashRemoved: no more home
+    m.data.homeR = undefined;
     if (drop) this.world.spawnItem(m.x, m.y, m.z, { id: 'lead', count: 1 });
     if (h instanceof Knot) this.knotLeft(h);
   }
@@ -464,16 +480,18 @@ export class Mobs {
     const h = this.holderInfo(m.leash);
     if (h.gone) { this.dropLeash(m, true); return; }
     const dist = this.leashDist(m, h);
-    if (dist > 12) {
+    // PathfinderMob.whenLeashedTo: its home is where the holder is, as far as the lead stretches before it pulls
+    m.data.homeR = [Math.floor(h.x), Math.floor(h.y), Math.floor(h.z), Math.trunc(m.leashElastic()) - 1];
+    if (dist > m.leashSnap()) {
       // leashTooFarBehaviour
       g.sounds.play('item.lead.break', 1, 1, [h.x, h.y, h.z]);
       this.dropLeash(m, true); m.goals.disabled |= 1;
       return;
     }
-    if (dist > 6 - h.w - m.width && elasticPull(m, h, m.leashMom)) {
+    if (dist > m.leashElastic() - h.w - m.width && elasticPull(m, h, m.leashMom)) {
       // onElasticLeashPull: the fall so far counts again from here, and it may not walk while it is pulled
-      m.fallDistance = 0; m.goals.disabled |= 1;
-    } else if (m.def.type !== 'iron_golem' || true) {
+      m.fallDistance = 0; m.goals.disabled |= 1; m.elasticPulled();
+    } else if (m.staysNearLeashHolder()) {
       // PathfinderMob.closeRangeLeashBehaviour: towards the holder until two blocks off (not while it panics)
       if (!m.isPanicking()) {
         m.goals.disabled &= ~1;
@@ -981,7 +999,7 @@ export class Mobs {
     pl.x = p.x; pl.y = p.y; pl.z = p.z; pl.eyeY = p.y + p.eyeHeight; pl.yaw = p.yaw; pl.pitch = p.pitch; pl.alive = !sv.dead; pl.creative = sv.invulnerable; pl.spectator = sv.spectator; pl.adventure = sv.mode === 'adventure'; pl.sprinting = p.sprinting; pl.passenger = !!p.vehicle;
     pl.lastHurtBy = sv.lastHurtBy && (sv.lastHurtBy as Mob).alive ? (sv.lastHurtBy as Mob) : null; pl.lastHurtByStamp = sv.lastHurtByStamp;
     pl.lastHurt = sv.lastHurtMob && (sv.lastHurtMob as Mob).alive ? (sv.lastHurtMob as Mob) : null; pl.lastHurtStamp = sv.lastHurtMobStamp;
-    pl.held = sv.inv.held?.id ?? null; pl.offhand = sv.inv.items[40]?.id ?? null; pl.head = sv.inv.items[39]?.id ?? null; for (let i = 0; i < 4; i++) pl.armor[i] = sv.inv.items[36 + i]?.id ?? null; pl.motion[0] = p.x - p.ox; pl.motion[1] = p.y - p.oy; pl.motion[2] = p.z - p.oz; pl.sneaking = p.crouching; pl.height = p.height; pl.moveX = p.xxa; pl.moveZ = p.zza; pl.sleeping = g.sleep.sleeping; pl.sleepTimer = g.sleep.counter; pl.flying = p.flying; pl.inWater = p.inWater;
+    pl.held = sv.inv.held?.id ?? null; pl.offhand = sv.inv.items[40]?.id ?? null; pl.head = sv.inv.items[39]?.id ?? null; for (let i = 0; i < 4; i++) pl.armor[i] = sv.inv.items[36 + i]?.id ?? null; pl.motion[0] = p.x - p.ox; pl.motion[1] = p.y - p.oy; pl.motion[2] = p.z - p.oz; pl.sneaking = p.crouching; pl.height = p.height; pl.moveX = p.xxa; pl.moveZ = p.zza; pl.jumping = !!p.keys?.jump; pl.vehicle = p.vehicle; pl.sleeping = g.sleep.sleeping; pl.sleepTimer = g.sleep.counter; pl.flying = p.flying; pl.inWater = p.inWater;
     // (a sleeping player's box is 0.2 by 0.2: LivingEntity.SLEEPING_DIMENSIONS, so a cat can lie on the bed with it)
     this.shoulderTick();
     // the custom spawners of the overworld (WanderingTraderSpawner, PhantomSpawner) run only there
@@ -1001,7 +1019,7 @@ export class Mobs {
       m.tick();
       if (m.riders.length) this.tickRiders(m);
       // Entity.positionRider: the player on it goes along
-      if (p.vehicle === m && !m.removed) g.mounts.positionRider(m as Horse | SteerableMob);
+      if (p.vehicle === m && !m.removed) g.mounts.positionRider(m as Horse | SteerableMob | HappyGhast);
       // Entity.applyEffectsFromBlocks: the blocks a mob stands in hear about it (pressure plates)
       if (!m.removed) {
         g.touchBox(m.box(), m, m.onGround);
@@ -1787,6 +1805,22 @@ export class Mobs {
       g.vibes.post('shear', m.x, m.y, m.z, this.player); this.interactQuiet = true;
       if (!sv.creative) sv.damageHeld(1);
       return true;
+    }
+    // Mob.attemptToShearEquipment: shears take a happy ghast's harness off (not while it carries someone); it lands where its
+    // riders sit
+    if (m instanceof HappyGhast && held?.id === 'shears' && m.canShearHarness() && !g.input.shift) {
+      const st = m.harness!; m.data.body = undefined;
+      sv.entities.spawn(m.x, m.y + 4, m.z, st); m.playSound('entity.happy_ghast.unequip', 1, 1);
+      g.vibes.post('shear', m.x, m.y, m.z, this.player); this.interactQuiet = true;
+      if (!sv.creative) sv.damageHeld(1);
+      return true;
+    }
+    // HappyGhast.mobInteract: a harness goes onto a grown one without one; a harnessed one is ridden unless the player sneaks;
+    // a snowball makes a ghastling grow (Animal.mobInteract), and a grown one takes it without anything happening
+    if (m instanceof HappyGhast) {
+      if (held && m.canHarness(held.id)) { m.putHarness(held); if (!sv.creative) sv.consumeHeld(); return true; }
+      if (!m.baby && m.harness && !g.input.shift) return m.ridden ? true : g.mounts.ride(m);
+      if (held && sv.items.inTag(held.id, 'happy_ghast_food')) { if (m.interact(held.id) && !sv.creative) sv.consumeHeld(); return true; }
     }
     // Pig.mobInteract and Strider.mobInteract: a saddled one is ridden (not with its food in hand, not while sneaking); its
     // food breeds it as for any animal (a strider eats it with a sound of its own); a saddle goes onto a grown one
