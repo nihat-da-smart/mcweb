@@ -25,7 +25,7 @@ export interface LootCtx {
   /** the damage type that killed the mob (LootContextParams.DAMAGE_SOURCE) */
   damageType?: string;
   /** the block entity of the broken block, taken before the block went (LootContextParams.BLOCK_ENTITY) */
-  be?: { items?: (ItemStack | null)[]; customName?: string; patterns?: { pattern: string; color: string }[]; itemName?: string; rarity?: string; bees?: unknown[]; sherds?: string[] } | null;
+  be?: { items?: (ItemStack | null)[]; customName?: string; patterns?: { pattern: string; color: string }[]; itemName?: string; rarity?: string; bees?: unknown[]; sherds?: string[]; profile?: string; noteSound?: string } | null;
   /** the score holders and custom names of THIS_ENTITY and of the killer (a player's name, a mob's uuid), for scores and copy_name */
   holder?: string | null; name?: string; killerHolder?: string | null; killerName?: string; killerIsPlayer?: boolean;
 }
@@ -66,7 +66,7 @@ export class Loot {
   /** the context being rolled, for the number providers that need it */
   private cur: LootCtx | null = null;
   /** the block entity a block's loot reads (set by the game) */
-  blockEntityAt: ((x: number, y: number, z: number) => { items?: (ItemStack | null)[]; customName?: string; patterns?: { pattern: string; color: string }[]; itemName?: string; rarity?: string; bees?: unknown[]; sherds?: string[] } | null) | null = null;
+  blockEntityAt: ((x: number, y: number, z: number) => { items?: (ItemStack | null)[]; customName?: string; patterns?: { pattern: string; color: string }[]; itemName?: string; rarity?: string; bees?: unknown[]; sherds?: string[]; profile?: string; noteSound?: string } | null) | null = null;
   /** the loot table a block uses: its own, the one of the block it drops like, or none */
   tableOf(block: string): any | null {
     const e = this.info.extras[block];
@@ -308,6 +308,9 @@ export class Loot {
         if (inc.includes('banner_patterns') && be.patterns?.length) s.patterns = be.patterns.map((l) => ({ ...l }));
         if (inc.includes('item_name') && be.itemName) s.itemName = be.itemName;
         if (inc.includes('rarity') && be.rarity) s.rarity = be.rarity;
+        // SkullBlockEntity.collectImplicitComponents: the owner's profile and the note block sound
+        if (inc.includes('profile') && be.profile) (s.extra ??= {})['minecraft:profile'] = be.profile;
+        if (inc.includes('note_block_sound') && be.noteSound) (s.extra ??= {})['minecraft:note_block_sound'] = JSON.stringify(be.noteSound);
         // BeehiveBlockEntity.collectImplicitComponents: the bees (an empty list too)
         if (inc.includes('bees') && 'bees' in be) s.bees = JSON.parse(JSON.stringify(be.bees ?? []));
         // DecoratedPotBlockEntity.collectImplicitComponents: the pot's sides (none set: the plain pot of the item's default)

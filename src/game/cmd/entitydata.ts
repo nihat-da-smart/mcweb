@@ -29,7 +29,7 @@ const vec = (a: number, b: number, c: number) => list([double(a), double(b), dou
 const dye = (name: string | undefined, d: string) => byte(Math.max(0, DYES.indexOf(name ?? d)));
 const dyeOf = (t: Tag | undefined, d: string) => (isNumeric(t) ? DYES[intValue(t) & 15] ?? d : t?.t === 'string' ? short_(t.v) : d);
 const MODES = ['survival', 'creative', 'adventure', 'spectator'];
-const PLAYER_UUID = '00000000-0000-4000-8000-000000000001';
+export const PLAYER_UUID = '00000000-0000-4000-8000-000000000001';
 /** the item an entity of this port carries: its own data's custom compound (Entity.customData), kept typed */
 type Custom = { customData?: unknown };
 

@@ -115,6 +115,8 @@ export class Redstone {
   }
   private outKey(x: number, y: number, z: number) { return x + ',' + y + ',' + z; }
   /** the output a comparator remembers; after a reload it is measured again */
+  /** ComparatorBlockEntity.getOutputSignal: what a comparator gives out now (0 when it has worked nothing out yet) */
+  comparatorSignal(x: number, y: number, z: number): number { return this.comparatorOut.get(this.outKey(x, y, z)) ?? 0; }
   private comparatorOutput(s: number, x: number, y: number, z: number, measure: () => number): number {
     const k = this.outKey(x, y, z), v = this.comparatorOut.get(k);
     if (v !== undefined) return v;
@@ -382,7 +384,8 @@ export class Redstone {
       if (!head && !(info.flags[sim.get(x, y + 1, z)] & F.AIR)) return;
       // (GameEvent.NOTE_BLOCK_PLAY, even when a custom head has no sound to make)
       ge('note_block_play', x, y, z);
-      if (ins === 'custom_head') return;
+      // (NoteBlock.getCustomSoundId: the sound of the head on top, at its own pitch; none, nothing plays)
+      if (ins === 'custom_head') { const id = sim.noteSound?.(x, y + 1, z); if (id && sim.onSoundIn) sim.onSoundIn(id.replace(/^minecraft:/, ''), x + 0.5, y + 0.5, z + 0.5, 3, 1, 'record'); return; }
       if (head) sim.sound('block.note_block.imitate.' + HEAD_SOUNDS[ins], x, y, z, 3, 1);
       else { sim.sound('block.note_block.' + ins, x, y, z, 3, Math.pow(2.0, (+b.get(s, 'note')! - 12) / 12.0)); sim.event(2100, x, y, z, +b.get(s, 'note')!); }
     };

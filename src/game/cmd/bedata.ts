@@ -5,10 +5,12 @@ import type { BlockEntity, SignText } from '../blockentity';
 import type { ItemStack } from '../items';
 import {
   type Tag, type Compound, compound, put, str, int, byte, short, float, long, list, intArray, isNumeric, intValue,
-  getBool, getInt, getShort, getFloat, getString, getCompound, getList, plain, uuidInts,
+  getBool, getInt, getShort, getFloat, getString, getCompound, getList, plain, uuidInts, double, fromPlain, getNum, getDouble,
+  parseTag, snbt,
 } from './tag';
 import { stackTag, stackOf, textOf } from './itemnbt';
-import { DYES } from './entitydata';
+import { DYES, PLAYER_UUID } from './entitydata';
+import { Trials } from '../trials';
 import { saveStructureData, freshStructure, type StructMode } from '../structureblocks';
 import { saveJigsawData, freshJigsaw } from '../jigsaws';
 import { saveTestBlockData, loadTestBlockData, saveTestInstanceData, loadTestInstanceData, freshTestInstance, type TestMode } from '../gametests';
@@ -29,6 +31,67 @@ export function blockEntityId(block: string, kind: string): string {
   if (kind === 'sculk_sensor') return block === 'calibrated_sculk_sensor' ? 'calibrated_sculk_sensor' : 'sculk_sensor';
   if (kind === 'beehive') return 'beehive';
   return kind;
+}
+/** a uuid of the port's lists as the game writes one (the player as its uuid) */
+const uuidTag = (u: string): Tag => intArray(uuidInts(u === 'player' ? PLAYER_UUID : u) ?? uuidInts(PLAYER_UUID)!);
+const uuidOf = (t: Tag): string | null => { if (t.t !== 'int_array' || t.v.length !== 4) return null; const me = uuidInts(PLAYER_UUID)!; if (t.v.every((x: number, i: number) => x === me[i])) return 'player'; const h = t.v.map((x: number) => (x >>> 0).toString(16).padStart(8, '0')).join(''); return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`; };
+/**
+ * VaultBlockEntity.saveAdditional: config, shared_data and server_data, each with only what is not its default
+ * (optionalFieldOf leaves a default out)
+ */
+function vaultTag(c: Compound, v: import('../trials').VaultData) {
+  const cfg = compound(), sd = compound(), sv = compound();
+  if (v.lootTable !== 'chests/trial_chambers/reward') put(cfg, 'loot_table', str(ns(v.lootTable)));
+  if (v.activation !== 4) put(cfg, 'activation_range', double(v.activation));
+  if (v.deactivation !== 4.5) put(cfg, 'deactivation_range', double(v.deactivation));
+  if (v.key) put(cfg, 'key_item', stackTag(v.key));
+  if (v.displayTable) put(cfg, 'override_loot_table_to_display', str(ns(v.displayTable)));
+  if (v.display) put(sd, 'display_item', stackTag(v.display));
+  if (v.connected.length) put(sd, 'connected_players', list(v.connected.map(uuidTag)));
+  if (v.particlesRange !== 4.5) put(sd, 'connected_particles_range', double(v.particlesRange));
+  if (v.rewarded.length) put(sv, 'rewarded_players', list(v.rewarded.map(uuidTag)));
+  if (v.resumesAt) put(sv, 'state_updating_resumes_at', long(BigInt(Math.trunc(v.resumesAt))));
+  if (v.toEject.length) put(sv, 'items_to_eject', list(v.toEject.map(stackTag)));
+  if (v.ejections) put(sv, 'total_ejections_needed', int(v.ejections));
+  put(c, 'config', cfg); put(c, 'shared_data', sd); put(c, 'server_data', sv);
+}
+function loadVault(e: BlockEntity, tag: Compound) {
+  const cfg = getCompound(tag, 'config'), sd = getCompound(tag, 'shared_data'), sv = getCompound(tag, 'server_data'), ok = () => true;
+  const v = Trials.createVault(cfg ? { config: plain(cfg) } : {});
+  if (cfg?.v.has('key_item')) v.key = stackOf(cfg.v.get('key_item'), ok);
+  if (sd) { v.display = sd.v.has('display_item') ? stackOf(sd.v.get('display_item'), ok) : null; v.connected = (getList(sd, 'connected_players') ?? []).map(uuidOf).filter((u): u is string => !!u); v.particlesRange = getDouble(sd, 'connected_particles_range', 4.5); }
+  if (sv) {
+    v.rewarded = (getList(sv, 'rewarded_players') ?? []).map(uuidOf).filter((u): u is string => !!u);
+    v.resumesAt = Number(getNum(sv, 'state_updating_resumes_at') ?? 0); v.toEject = (getList(sv, 'items_to_eject') ?? []).map((t) => stackOf(t, ok)).filter((s): s is ItemStack => !!s);
+    v.ejections = getInt(sv, 'total_ejections_needed', 0);
+  }
+  e.vault = v;
+}
+/**
+ * TrialSpawner.store: TrialSpawnerStateData.Packed and TrialSpawner.FullConfig at the top of the block entity, each without
+ * what is at its default
+ */
+function trialTag(c: Compound, d: import('../trials').TrialData) {
+  if (d.players.length) put(c, 'registered_players', list(d.players.map(uuidTag)));
+  if (d.mobs.length) put(c, 'current_mobs', list(d.mobs.map(uuidTag)));
+  if (d.cooldownEndsAt) put(c, 'cooldown_ends_at', long(BigInt(Math.trunc(d.cooldownEndsAt))));
+  if (d.nextMobSpawnsAt) put(c, 'next_mob_spawns_at', long(BigInt(Math.trunc(d.nextMobSpawnsAt))));
+  if (d.total) put(c, 'total_mobs_spawned', int(d.total));
+  if (d.next) put(c, 'spawn_data', fromPlain(d.next));
+  if (d.ejecting) put(c, 'ejecting_loot_table', str(ns(d.ejecting)));
+  if (d.normal !== null && d.normal !== undefined) put(c, 'normal_config', typeof d.normal === 'string' ? str(ns(d.normal)) : fromPlain(d.normal));
+  if (d.ominous !== null && d.ominous !== undefined) put(c, 'ominous_config', typeof d.ominous === 'string' ? str(ns(d.ominous)) : fromPlain(d.ominous));
+  if (d.cooldownLength !== 36000) put(c, 'target_cooldown_length', int(d.cooldownLength));
+  if (d.range !== 14) put(c, 'required_player_range', int(d.range));
+}
+function loadTrial(e: BlockEntity, tag: Compound) {
+  const d = Trials.createTrial(plain(tag));
+  d.players = (getList(tag, 'registered_players') ?? []).map(uuidOf).filter((u): u is string => !!u);
+  d.mobs = (getList(tag, 'current_mobs') ?? []).map(uuidOf).filter((u): u is string => !!u);
+  d.cooldownEndsAt = Number(getNum(tag, 'cooldown_ends_at') ?? 0); d.nextMobSpawnsAt = Number(getNum(tag, 'next_mob_spawns_at') ?? 0); d.total = getInt(tag, 'total_mobs_spawned', 0);
+  const sp = tag.v.get('spawn_data'); d.next = sp && sp.t === 'compound' ? (plain(sp) as never) : null;
+  d.ejecting = getString(tag, 'ejecting_loot_table') ? getString(tag, 'ejecting_loot_table')!.replace(/^minecraft:/, '') : null;
+  e.trial = d;
 }
 /** ContainerHelper.saveAllItems: the full slots with their numbers */
 function itemsTag(items: (ItemStack | null)[] | undefined): Tag {
@@ -52,6 +115,18 @@ export function blockEntityData(g: Game, e: BlockEntity): Compound {
   const c = compound(), block = g.blocks.name(g.world.getState(e.x, e.y, e.z)).replace(/^minecraft:/, '');
   const container = () => { if (e.customName !== undefined) put(c, 'CustomName', str(e.customName)); };
   switch (e.type) {
+    case 'vault': vaultTag(c, e.vault ?? Trials.createVault()); break;
+    // EnchantingTableBlockEntity: its name; SkullBlockEntity: its name (custom_name); ComparatorBlockEntity: OutputSignal
+    case 'enchanting_table': if (e.customName !== undefined) put(c, 'CustomName', str(e.customName)); break;
+    // SkullBlockEntity.saveAdditional (ResolvableProfile.CODEC writes a bare name as {name:...})
+    case 'skull': {
+      if (e.profile) { try { const p = parseTag(e.profile); put(c, 'profile', p.t === 'string' ? compound([['name', p]]) : p); } catch { /* (an unreadable profile is left out) */ } }
+      if (e.noteSound) put(c, 'note_block_sound', str(ns(e.noteSound)));
+      if (e.customName !== undefined) put(c, 'custom_name', str(e.customName));
+      break;
+    }
+    case 'comparator': put(c, 'OutputSignal', int(g.sim.redstone.comparatorSignal?.(e.x, e.y, e.z) ?? 0)); break;
+    case 'trial_spawner': trialTag(c, e.trial ?? Trials.createTrial()); break;
     case 'chest': case 'barrel': case 'dispenser': container(); if (!lootTable(c, e)) put(c, 'Items', itemsTag(e.items)); break;
     case 'shulker_box': container(); if (!lootTable(c, e) && (e.items ?? []).some(Boolean)) put(c, 'Items', itemsTag(e.items)); break;
     case 'hopper': container(); if (!lootTable(c, e)) put(c, 'Items', itemsTag(e.items)); put(c, 'TransferCooldown', int(e.cooldown ?? -1)); break;
@@ -125,6 +200,15 @@ export function loadBlockEntityData(g: Game, e: BlockEntity, tag: Compound) {
   const loot = () => { const lt = getString(tag, 'LootTable'); if (lt) { e.lootTable = short_(lt); const s = tag.v.get('LootTableSeed'); e.lootSeed = isNumeric(s) ? String(s.t === 'long' ? s.v : intValue(s)) : '0'; return true; } delete e.lootTable; delete e.lootSeed; return false; };
   const n = e.items?.length ?? 0;
   switch (e.type) {
+    case 'vault': loadVault(e, tag); break;
+    case 'enchanting_table': name(); break;
+    case 'skull': {
+      const n = tag.v.get('custom_name'); if (n) e.customName = textOf(n); else delete e.customName;
+      const p = tag.v.get('profile'); if (p && (p.t === 'string' || p.t === 'compound')) e.profile = snbt(p); else delete e.profile;
+      const s = tag.v.get('note_block_sound'); if (s?.t === 'string' && s.v) e.noteSound = ns(s.v); else delete e.noteSound;
+      break;
+    }
+    case 'trial_spawner': loadTrial(e, tag); break;
     case 'chest': case 'barrel': case 'dispenser': case 'shulker_box': case 'hopper': case 'crafter':
       name(); if (!loot()) e.items = items(n);
       if (e.type === 'hopper') e.cooldown = getInt(tag, 'TransferCooldown', -1);

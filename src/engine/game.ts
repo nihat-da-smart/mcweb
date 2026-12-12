@@ -39,7 +39,7 @@ import { Entities as CmdEntities } from '../game/cmd/ents';
 import { CommandStorage } from '../game/cmd/storage';
 import { inStyle } from '../game/cmd/source';
 import { entityData, loadEntityData, uuidOfTag } from '../game/cmd/entitydata';
-import { compareNbt, toJson, fromJson, NbtPath, isNumeric, doubleValue, put, long, compound, snbt, merge, readCompound, type Compound } from '../game/cmd/tag';
+import { compareNbt, toJson, fromJson, NbtPath, isNumeric, doubleValue, put, long, compound, snbt, merge, readCompound, parseTag, type Compound } from '../game/cmd/tag';
 import { loadBlockEntityData, blockEntityData } from '../game/cmd/bedata';
 import { templateEntity } from '../game/cmd/commands/place';
 import { Displays, type Display } from '../game/displays';
@@ -1469,6 +1469,8 @@ export class Game {
     if (be.type === 'banner') { if (be.patterns?.length) st.patterns = be.patterns.map((l) => ({ ...l })); if (be.itemName) st.itemName = be.itemName; if (be.rarity) st.rarity = be.rarity; }
     // BeehiveBlockEntity: the bees (an empty list too)
     if (be.type === 'beehive') st.bees = JSON.parse(JSON.stringify(be.bees ?? []));
+    // SkullBlockEntity: the owner's profile and the note block sound
+    if (be.type === 'skull') { if (be.profile) (st.extra ??= {})['minecraft:profile'] = be.profile; if (be.noteSound) (st.extra ??= {})['minecraft:note_block_sound'] = JSON.stringify(be.noteSound); }
     // DecoratedPotBlockEntity: its sides and the item inside
     if (be.type === 'decorated_pot') { const sh = be.sherds ?? ['', '', '', '']; if (sh.some((s) => s && s !== 'brick')) st.pot = [...sh] as [string, string, string, string]; const inside = be.items?.[0]; if (inside) st.container = [items.copy(inside)]; }
   }
@@ -1630,6 +1632,8 @@ export class Game {
       for (let i = 0; i < bl.length; i++) if (rodStates[bl[i]]) { const x = c.cx * 16 + (i & 15), z = c.cz * 16 + ((i >> 4) & 15), y = (i >> 8) - 64; sim.redstone.rods.set(x + ',' + y + ',' + z, [x, y, z]); }
     };
     sim.onSound = (name, x, y, z, volume, pitch) => { if (this.ready) this.sounds.play(name, volume, pitch, [x, y, z]); };
+    sim.onSoundIn = (name, x, y, z, volume, pitch, source) => { if (this.ready) this.sounds.play(name, volume, pitch, [x, y, z], source); };
+    sim.noteSound = (x, y, z) => { const e = this.survival.blockEntities.get(x, y, z); return e?.type === 'skull' ? e.noteSound ?? null : null; };
     sim.onPumpkin = (x, y, z) => this.mobs?.pumpkinPlaced(x, y, z);
     // blocks on their way with a piston push the player, the mobs and what lies on the ground
     const game = this;
@@ -1866,7 +1870,9 @@ export class Game {
         paid: (n) => { sv.xpLevel -= n; if (sv.xpLevel < 0) { sv.xpLevel = 0; sv.xpProgress = 0; sv.xpTotal = 0; } sv.enchantSeed = (Math.random() * 2 ** 32) | 0; },
         sound: () => this.sounds.play('block.enchantment_table.use', 1, Math.random() * 0.1 + 0.9, [x + 0.5, y + 0.5, z + 0.5]),
       });
-      screen = new EnchantmentScreen(this, menu, a.tr('container.enchant'));
+      // (EnchantingTableBlock.getMenuProvider: the table's name when it was given one)
+      const tableName = this.survival.blockEntities.get(x, y, z)?.customName;
+      screen = new EnchantmentScreen(this, menu, tableName ?? a.tr('container.enchant'));
     }
     else if (is('AnvilBlock')) {
       const at: [number, number, number] = [x + 0.5, y + 0.5, z + 0.5];
@@ -2199,13 +2205,19 @@ export class Game {
     }
     // (then BlockItem.updateBlockEntityComponents: what the item carries goes into the block entity (a shulker box's contents,
     // the name a container was given in an anvil)
-    if (st.container || st.name !== undefined || st.patterns || st.itemName || st.bees || st.id === 'decorated_pot') {
+    if (st.container || st.name !== undefined || st.patterns || st.itemName || st.bees || st.id === 'decorated_pot' || st.extra?.['minecraft:profile'] || st.extra?.['minecraft:note_block_sound']) {
       const be = this.survival.blockEntities.ensure(px, py, pz);
       if (be) {
         // BeehiveBlockEntity.applyImplicitComponents: the bees in the hive's item
         if (be.type === 'beehive' && st.bees) be.bees = JSON.parse(JSON.stringify(st.bees));
         if (st.container && be.items) st.container.forEach((it, i) => { if (i < be.items!.length) be.items![i] = it ? this.survival.items.copy(it) : null; });
-        if (st.name !== undefined && (be.items || be.type === 'banner')) be.customName = st.name;
+        if (st.name !== undefined && (be.items || be.type === 'banner' || be.type === 'enchanting_table' || be.type === 'skull')) be.customName = st.name;
+        // SkullBlockEntity.applyImplicitComponents: the owner's profile and the note block sound
+        if (be.type === 'skull') {
+          const p = st.extra?.['minecraft:profile'], n = st.extra?.['minecraft:note_block_sound'];
+          if (p) be.profile = p;
+          if (n) { try { const t = parseTag(n); if (t.t === 'string' && t.v) be.noteSound = t.v.includes(':') ? t.v : 'minecraft:' + t.v; } catch { /* (not a sound id) */ } }
+        }
         // DecoratedPotBlockEntity.applyImplicitComponents: the sherds on its sides
         if (be.type === 'decorated_pot') be.sherds = [...this.archaeology.potSides(st)];
         // BannerBlockEntity.applyImplicitComponents: the patterns, the item name and rarity of the banner placed

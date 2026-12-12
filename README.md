@@ -326,6 +326,10 @@ Ported from the game code and data, checked with small test worlds and by eye:
   (lore, custom data, custom model data, attributes, banner patterns, books, fireworks, container contents and loot
   tables, player heads, copied names, tooltips; weather, time, scores, value and environment attribute checks; sums,
   products, conditionals, dispatchers, weighted lists and the rest)
+- `/data get block` and `/data merge block` work on vaults and trial spawners (their configs and the state of their
+  trial), comparators, enchanting tables, heads, bells, ender chests and end portals; an enchanting table named in an
+  anvil shows its name on its screen and keeps it when broken; a player head keeps its profile and note block sound
+  when placed, picked and broken, and a note block under it plays that sound
 - saplings growing into trees by themselves or with bone meal, using the same tree features as world
   generation (2x2 trees, bee nests near flowers, mangrove propagules, azaleas)
 - animals: pigs, cows, sheep and chickens. They start out with new chunks the way the game places them

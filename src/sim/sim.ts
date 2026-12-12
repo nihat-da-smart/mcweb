@@ -140,6 +140,10 @@ export class Sim {
   onPumpkin: ((x: number, y: number, z: number) => void) | null = null;
   /** DispenserBlock.dispenseFrom: the contents live with the engine, which throws, shoots or places one item */
   onDispense: ((s: number, x: number, y: number, z: number) => void) | null = null;
+  /** NoteBlock.getCustomSoundId: the note_block_sound of the head's block entity at a position (null: none) */
+  noteSound: ((x: number, y: number, z: number) => string | null) | null = null;
+  /** a sound played in a given category (the custom head's sound is the note block's, played among the records) */
+  onSoundIn: ((name: string, x: number, y: number, z: number, volume: number, pitch: number, source: string) => void) | null = null;
   /** AbstractContainerMenu.getRedstoneSignalFromContainer for the container block at a position (what a comparator reads) */
   containerSignal: ((s: number, x: number, y: number, z: number) => number) | null = null;
   /** the jukebox at a position: 15 while a song plays, or (analog) the comparator output of the disc in it */
