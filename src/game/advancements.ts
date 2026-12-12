@@ -256,6 +256,43 @@ export class Advancements {
     this.build(data); this.packsLaid = extra.size > 0;
     if (saved) this.applySaved(saved as Record<string, any>);
   }
+  /** the tree is a server's (ClientAdvancements): no triggers of the port's own run on it */
+  private remoteTree = false;
+  /**
+   * ClientAdvancements.update (ClientboundUpdateAdvancementsPacket): the server's advancements (anew on a reset), each where
+   * the server put it, the ones it took away, and the progress of those that changed; one made now shows its toast
+   */
+  remoteUpdate(reset: boolean, added: { id: string; parent: string | null; display: Display | null; requirements: string[][]; x: number; y: number }[], removed: string[], progress: [string, [string, number | null][]][], show: boolean) {
+    if (reset || !this.remoteTree) {
+      this.nodes.clear(); this.roots = []; this.progress.clear(); this.visible.clear(); this.listeners.clear(); this.keyed.clear();
+      this.rootsToUpdate.clear(); this.changed.clear(); this.recipes.clear(); this.selectedTab = null; this.remoteTree = true;
+    }
+    // AdvancementTree.remove: with everything under it
+    const drop = (id: string) => { const n = this.nodes.get(id); if (!n) return; for (const c of [...n.children]) drop(c.id); this.nodes.delete(id); this.progress.delete(id); if (n.parent) n.parent.children = n.parent.children.filter((c) => c !== n); };
+    for (const id of removed) drop(id);
+    for (const a of added) {
+      const node: AdvNode = { id: a.id, parent: null, children: [], root: null as unknown as AdvNode, display: a.display, criteria: {}, requirements: a.requirements, rewards: {}, x: a.x, y: a.y };
+      (node as AdvNode & { parentId?: string | null }).parentId = a.parent;
+      this.nodes.set(a.id, node);
+    }
+    // (AdvancementTree.addAll: under its parent once that is there, children in the order of their ids)
+    for (const n of this.nodes.values()) { n.children = []; n.parent = null; }
+    const ids = [...this.nodes.keys()].sort();
+    for (const id of ids) { const n = this.nodes.get(id)! as AdvNode & { parentId?: string | null }, p = n.parentId ? this.nodes.get(n.parentId) : undefined; if (p) { n.parent = p; p.children.push(n); } }
+    this.roots = [];
+    for (const id of ids) { const n = this.nodes.get(id)!, pid = (n as AdvNode & { parentId?: string | null }).parentId; if (pid && !n.parent) continue; let r = n; while (r.parent) r = r.parent; n.root = r; if (!n.parent) this.roots.push(n); }
+    const order = ['story/root', 'nether/root', 'end/root', 'adventure/root', 'husbandry/root'];
+    this.roots.sort((a, b) => ((order.indexOf(a.id) + 1 || 99) - (order.indexOf(b.id) + 1 || 99)) || (a.id < b.id ? -1 : 1));
+    for (const [id, crits] of progress) {
+      const n = this.nodes.get(id); if (!n) continue;
+      // AdvancementProgress.update: the criteria the requirements name, each met when it was or not yet
+      const p = new Progress(n.requirements); for (const [c, t] of crits) if (p.crit.has(c)) p.crit.set(c, t);
+      this.progress.set(id, p);
+      if (!reset && p.isDone() && show && n.display?.showToast) this.onToast?.(n);
+    }
+    this.visible = new Set([...this.nodes.keys()].filter((id) => this.nodes.get(id)!.root));
+    this.version++;
+  }
   /** the game's own tree again, without the packs' (a world is left for another) */
   resetTree() { if (this.packsLaid && this.baseData) { this.build(this.baseData); this.packsLaid = false; } }
   private build(data: Record<string, any>) {
@@ -331,7 +368,8 @@ export class Advancements {
   // ---------------- the player's progress
   /** PlayerAdvancements.load: what was saved, then the advancements without criteria, then the listeners */
   async load(store: { getMeta<T>(k: string): Promise<T | undefined> }, saveId: string) {
-    if (!this.ready) await this.loadData();
+    // (after a server's tree, the game's own again)
+    if (!this.ready || this.remoteTree) { this.remoteTree = false; this.packsLaid = false; await this.loadData(); }
     this.saveId = saveId;
     this.applySaved(((await store.getMeta<any>('advancements')) ?? {}) as Record<string, any>);
   }

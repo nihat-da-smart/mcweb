@@ -23,6 +23,8 @@ export class CSE extends Error {
 export interface Source {
   tr: Tr;
   playerName: string;
+  /** ClientSuggestionProvider.getOnlinePlayerNames: on a server, everyone in the player list */
+  players?(): string[];
   /** a command of the root the player may use */
   canUse(command: string): boolean;
   /** the feature flags of the world */
@@ -176,6 +178,8 @@ export interface CmdNode {
   path: string;
   /** a feature flag the world must have for the node to be there (GameRuleCommand: a rule behind a flag) */
   feature?: string;
+  /** a server's tree: the node's suggestions (minecraft:ask_server: the server's), and whether it needs more rights than none */
+  suggest?: string; restricted?: boolean;
 }
 /** the nodes that are there only with a feature flag of the world */
 const FEATURE_NODES: Record<string, string> = { 'gamerule max_minecart_speed': 'minecraft:minecart_improvements', 'gamerule minecraft:max_minecart_speed': 'minecraft:minecart_improvements' };
@@ -216,7 +220,7 @@ export class Dispatcher {
   constructor(json: any) {
     const all: CmdNode[] = [];
     const build = (j: any, name: string, path: string): CmdNode => {
-      const n: CmdNode = { kind: j.type, name, parser: j.parser, props: j.properties, exec: !!j.executable, redirect: null, children: [], literals: new Map(), args: [], path, feature: FEATURE_NODES[path] };
+      const n: CmdNode = { kind: j.type, name, parser: j.parser, props: j.properties, exec: !!j.executable, redirect: null, children: [], literals: new Map(), args: [], path, feature: FEATURE_NODES[path], suggest: j.suggestions, restricted: !!j.restricted };
       (n as any).redirectPath = j.redirect; all.push(n);
       for (const [k, c] of Object.entries(j.children ?? {})) {
         const ch = build(c, k, path ? path + ' ' + k : k); n.children.push(ch);
@@ -294,17 +298,22 @@ export class Dispatcher {
     ctx.args.set(n.name, { start, end: r.cursor, value }); ctx.withNode(n, start, r.cursor);
   }
   /** CommandDispatcher.getCompletionSuggestions */
-  completions(p: ParseResults, cursor: number, src: Source): Suggestions {
+  /** (`ask`: an argument there takes its suggestions from the server: ClientSuggestionProvider.customSuggestion) */
+  completions(p: ParseResults, cursor: number, src: Source): Suggestions & { ask?: boolean } {
     const at = p.ctx.findSuggestionContext(cursor), start = Math.min(at.start, cursor), input = p.reader.s.slice(0, cursor), all: Suggestion[] = [];
+    let ask = false;
     for (const n of at.parent.children) {
       if (!this.canUse(n, src, at.parent)) continue;
+      if (n.kind === 'argument' && n.suggest === 'minecraft:ask_server') { ask = true; continue; }
       const b = new SuggestionsBuilder(input, start);
       try {
         if (n.kind === 'literal') { if (n.name.toLowerCase().startsWith(b.remainingLower)) b.suggest(n.name); all.push(...b.result); }
         else all.push(...(CUSTOM[n.path]?.(b, n, src, p.ctx) ?? (n.parser === 'minecraft:resource_location' && / storage [A-Za-z]+$/.test(n.path) ? suggestResource(src.storageIds(), b).result : undefined) ?? TYPES[n.parser ?? '']?.suggest?.(b, n, src, p.ctx) ?? []));
       } catch (e) { if (!(e instanceof CSE)) throw e; }
     }
-    return makeSuggestions(p.reader.s, all);
+    const out: Suggestions & { ask?: boolean } = makeSuggestions(p.reader.s, all);
+    if (ask) out.ask = true;
+    return out;
   }
   /** CommandDispatcher.getSmartUsage: what each child of a node may be followed by */
   smartUsage(node: CmdNode, src: Source): Map<CmdNode, string> {
@@ -451,7 +460,7 @@ class SelectorParser {
     b.suggest('@r', t('argument.entity.selector.randomPlayer')); b.suggest('@s', t('argument.entity.selector.self'));
     b.suggest('@e', t('argument.entity.selector.allEntities')); b.suggest('@n', t('argument.entity.selector.nearestEntity'));
   }
-  private nameOrSelector(b: SuggestionsBuilder) { suggestStrings([this.src.playerName], b); if (this.allowSelectors) this.selectors(b); }
+  private nameOrSelector(b: SuggestionsBuilder) { suggestStrings(this.src.players?.() ?? [this.src.playerName], b); if (this.allowSelectors) this.selectors(b); }
   /** EntitySelectorParser.parse and getSelector */
   parse(): import('./cmd/selector').Selector {
     const r = this.r; this.start = r.cursor;
@@ -479,7 +488,7 @@ class SelectorParser {
   }
   private nameOrUuid() {
     const r = this.r;
-    if (r.canRead()) this.sug = (b) => { const s = b.createOffset(this.start); suggestStrings([this.src.playerName], s); b.add(s); };
+    if (r.canRead()) this.sug = (b) => { const s = b.createOffset(this.start); suggestStrings(this.src.players?.() ?? [this.src.playerName], s); b.add(s); };
     const start = r.cursor, name = r.readString();
     if (/^[0-9a-fA-F]{1,8}-[0-9a-fA-F]{1,4}-[0-9a-fA-F]{1,4}-[0-9a-fA-F]{1,4}-[0-9a-fA-F]{1,12}$/.test(name)) { this.uuid = name.toLowerCase(); this.entities = true; }
     else {

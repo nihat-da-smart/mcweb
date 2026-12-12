@@ -183,6 +183,8 @@ export class AdvancementsScreen extends Screen {
     // HeaderAndFooterLayout: the title above, Done below
     this.add(new Button(Math.floor(this.width / 2) - 100, this.height - 27, 200, 20, this.tr('gui.done'), () => this.onEscape()));
     this.rebuild();
+    // (AdvancementsScreen.init: the tab shown is told to a server)
+    const t = this.game.advancements.selectedTab; if (t) this.game.remote?.seenAdvancements(t);
   }
   /** onAdvancementsUpdated: the tabs of the roots that show, the widgets of what shows, each with its progress */
   private rebuild() {
@@ -262,7 +264,8 @@ export class AdvancementsScreen extends Screen {
   private overTab(t: Tab, mx: number, my: number): boolean { const x = this.left + tabX(t.type, t.index), y = this.top + tabY(t.type, t.index); return mx > x && mx < x + t.type.w && my > y && my < y + t.type.h; }
   mouseDown(mx: number, my: number, button: number, dbl = false): boolean {
     if (button === LEFT) {
-      for (const t of this.tabs) if (this.overTab(t, mx, my)) { this.selected = t; this.game.advancements.selectedTab = t.root.node.id; break; }
+      // (ClientAdvancements.setSelectedTab: a server hears of it)
+      for (const t of this.tabs) if (this.overTab(t, mx, my)) { this.selected = t; this.game.advancements.selectedTab = t.root.node.id; this.game.remote?.seenAdvancements(t.root.node.id); break; }
       this.dragging = true; this.scrolling = false; this.lastX = mx; this.lastY = my;
     }
     return super.mouseDown(mx, my, button, dbl);
@@ -284,6 +287,8 @@ export class AdvancementsScreen extends Screen {
     return super.keyDown(e);
   }
   onEscape() { this.ui.open(this.parent); }
+  /** AdvancementsScreen.removed: ServerboundSeenAdvancementsPacket.closedScreen */
+  onClose() { this.game.remote?.seenAdvancements(null); }
 }
 
 /** AdvancementToast: "Advancement Made!" (or the challenge's or goal's words) with the title, five seconds */

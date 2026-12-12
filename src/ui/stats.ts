@@ -27,10 +27,17 @@ export class StatsScreen extends Screen {
   constructor(private game: Game, private parent: Screen | null) { super(); this.backdrop = game.mode === 'play' ? 'world' : 'panorama'; }
   private tr(key: string, ...a: (string | number)[]) { return this.game.uiAssets.tr(key, ...a); }
   private get stats() { return this.game.survival.stats; }
+  /** StatsScreen.isLoading: on a server, until its statistics come (ClientboundAwardStatsPacket) */
+  loading = false;
   init() {
     this.add(new Button(Math.floor(this.width / 2) - 100, this.height - 27, 200, 20, this.tr('gui.done'), () => this.onEscape()));
+    // (StatsScreen.init: the statistics are asked of a server, ServerboundClientCommandPacket REQUEST_STATS)
+    if (this.game.remote && !this.asked) { this.asked = true; this.loading = true; this.game.remote.clientCommand(1); }
     this.build();
   }
+  private asked = false;
+  /** onStatsUpdated: what the server sent is shown */
+  statsUpdated() { this.loading = false; this.build(); }
   /** StatsScreen.onStatsUpdated: the three lists, made from the values as they are now */
   private build() {
     const g = this.game, st = this.stats;
@@ -169,6 +176,15 @@ export class StatsScreen extends Screen {
     if (f.tab_header_background) g.tiled(f.tab_header_background, 0, 0, this.width, TAB_HEIGHT, 16);
   }
   render(g: Gfx, mx: number, my: number, now: number) {
+    if (this.loading) {
+      // (LoadingDotsWidget: the title and the dots that go round, LoadingDotsText)
+      this.renderBackground(g);
+      const frames = ['O o o', 'o O o', 'o o O', 'o O o'], mid = Math.trunc(this.width / 2), y = Math.trunc(this.height / 2) - 9;
+      g.centered(this.tr('multiplayer.downloadingStats'), mid, y, 0xffffff);
+      g.centered(frames[Math.trunc(performance.now() / 300) % 4], mid, y + 12, 0x808080);
+      for (const w of this.widgets) w.render(g, mx, my, now);
+      return;
+    }
     this.renderBackground(g);
     const f = g.a.files, tabs = this.tabs(), list = this.lists[this.tab], top = this.top, bottom = this.bottom;
     // the list (no background or separators of its own), clipped to the area between the header and the footer

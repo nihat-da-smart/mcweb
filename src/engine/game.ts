@@ -1167,8 +1167,8 @@ export class Game {
     this.ui.open(new LoadingScreen(this));
     this.tickRate = new TickRate(); this.extraTicks = 0; this.profiling = null;
     this.controls.preGrab();
-    // (the server's scoreboard comes with its packets: none of a world of the port's own stays)
-    this.scoreboard.load(undefined);
+    // (the server's scoreboard and statistics come with its packets: none of a world of the port's own stays)
+    this.scoreboard.load(undefined); this.survival?.stats.load(undefined);
     await this.openWorld(this.remoteSave(session), true, session);
     this.rules.reducedDebugInfo = session.reducedDebugInfo;
     session.live = true; this.mode = 'play'; this.wantLock = true;
@@ -3093,20 +3093,52 @@ export class Game {
    * does), and an item that does something in the air is used as well; the arm swings
    */
   private remoteUse() {
-    const r = this.remote!, h = this.hit, held = this.hotbar[this.slot];
+    const r = this.remote!, h = this.hit, sv = this.survival, inv = sv.inv;
     // Minecraft.startUseItem on an entity: MultiPlayerGameMode.interact (where on it, from its feet)
     const m = this.mobHit, at = this.remoteHitAt;
     if (m && at) { r.interact(m.remoteId, 0, at[0] - m.x, at[1] - m.y, at[2] - m.z, this.player.crouching); this.hand.swing(6); return; }
-    if (h) {
-      r.useItemOn(0, h.x, h.y, h.z, h.face, h.px, h.py, h.pz);
-      this.hand.swing(6);
-      if (!held || this.blocks.has(held.id) || !this.usesInAir(held.id)) return;
+    // the main hand, then the off hand: the block and what the hand holds may take the click (useItemOn), else the item is used
+    // (useItem); what the client cannot tell for sure it guesses, the server's answer being what stays
+    const sneaking = this.input.shift && (!!inv.items[inv.selected] || !!inv.items[40]);
+    for (const hand of [0, 1] as const) {
+      const held = inv.items[hand === 0 ? inv.selected : 40];
+      if (h) {
+        r.useItemOn(hand, h.x, h.y, h.z, h.face, h.px, h.py, h.pz);
+        if (this.remoteUseOnTakes(h, hand, held, sneaking)) { this.hand.swing(6, hand); return; }
+      }
+      if (held && this.usesInAir(held.id)) {
+        r.useItem(hand);
+        const used = sv.remoteStartUse(hand);
+        // (LocalPlayer.openItemGui: a book and quill opens its editor here; a written book waits for the server's open_book)
+        if (held.id === 'writable_book') { this.books.open(held, hand); return; }
+        // (InteractionResult.SUCCESS swings the arm here: what is thrown or cast; what is drawn, eaten or held up does not)
+        if (used === 1 || (used === 0 && /^(snowball|egg|blue_egg|brown_egg|ender_pearl|ender_eye|splash_potion|lingering_potion|experience_bottle|wind_charge|fishing_rod|firework_rocket|bucket|water_bucket|lava_bucket|powder_snow_bucket|glass_bottle|lead|saddle|carrot_on_a_stick|warped_fungus_on_a_stick)$/.test(held.id))) this.hand.swing(6, hand);
+        return;
+      }
     }
-    if (held && this.usesInAir(held.id)) {
-      r.useItem(0);
-      // (LocalPlayer.openItemGui: a book and quill opens its editor here; a written book waits for the server's open_book)
-      if (held.id === 'writable_book') this.books.open(held, 0);
+  }
+  /**
+   * What MultiPlayerGameMode.useItemOn would find on a client: a block with a menu or a use of its own takes the click (not
+   * for a sneaking player with something in hand), and so does an item that goes onto blocks or works on them
+   */
+  private remoteUseOnTakes(h: Hit, hand: number, held: ItemStack | null, sneaking: boolean): boolean {
+    const name = this.blocks.name(h.state), isA = (c: string) => this.info.isA(name, c);
+    if (!sneaking) {
+      if (this.hasMenu(h.state, h.x, h.y, h.z)) return true;
+      if (hand === 0 && this.sim.hasUse(h.state)) return true;
+      if (['SignBlock', 'WallSignBlock', 'CeilingHangingSignBlock', 'WallHangingSignBlock', 'JukeboxBlock', 'ComposterBlock', 'CakeBlock', 'CandleCakeBlock', 'FlowerPotBlock', 'ChiseledBookShelfBlock', 'DecoratedPotBlock', 'LecternBlock', 'RespawnAnchorBlock', 'VaultBlock', 'BeehiveBlock'].some(isA)) return true;
+      if (held && isA('CampfireBlock') && this.itemData.get(held.id, 'food')) return true;
+      if (held && isA('AbstractCauldronBlock') && /bucket|bottle|potion|_banner|shulker_box|leather_/.test(held.id)) return true;
+      if (held && name === 'tnt' && (held.id === 'flint_and_steel' || held.id === 'fire_charge')) return true;
     }
+    if (!held) return false;
+    const id = held.id;
+    if (this.assets.items?.[id]?.block) return true;
+    // (Item.useOn of the items that work on blocks; a few only on their own blocks)
+    if (id === 'ender_eye') return name === 'end_portal_frame';
+    if (id === 'end_crystal') return name === 'obsidian' || name === 'bedrock';
+    if (id === 'lead') return isA('FenceBlock');
+    return /^(bucket|flint_and_steel|fire_charge|bone_meal|firework_rocket|armor_stand|item_frame|glow_item_frame|painting|honeycomb|brush|debug_stick)$/.test(id) || /(_bucket|_spawn_egg|_hoe|_shovel|_axe|_boat|_raft|minecart)$/.test(id);
   }
   /** what an item does when used without a block: eaten or drunk, drawn, thrown, worn, poured */
   private usesInAir(id: string): boolean {

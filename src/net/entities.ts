@@ -373,6 +373,7 @@ export class RemoteEntities {
     switch (ev) {
       // the operator level the server gives the player
       case 24: case 25: case 26: case 27: case 28: this.s.permissionLevel = ev - 24; break;
+      case 9: sv.remoteFinishUse(); break;
       case 22: case 23: this.s.reducedDebugInfo = ev === 22; g.rules.reducedDebugInfo = ev === 22; break;
       // the totem of undying: its particles, its sound and the item rising before the eyes (ClientPacketListener.findTotem)
       case 35: {

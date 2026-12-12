@@ -550,7 +550,71 @@ export class Survival {
   isOnCooldown(id: string | null | undefined): boolean { const c = id ? this.cooldowns.get(id) : undefined; return !!c && c[1] > this.tickCount; }
   cooldownPercent(id: string, a: number): number { const c = this.cooldowns.get(id); return c ? Math.min(Math.max((c[1] - (this.tickCount + a)) / (c[1] - c[0]), 0), 1) : 0; }
   /** a client's tick on a server: the clock cooldowns run by, the hurt flash, the death animation (the server does the rest) */
-  remoteTicks() { this.tickCount++; if (this.hurtTime > 0) this.hurtTime--; if (this.dead) { if (this.deathTime < 20) this.deathTime++; } else this.deathTime = 0; }
+  remoteTicks() { this.tickCount++; if (this.hurtTime > 0) this.hurtTime--; if (this.dead) { if (this.deathTime < 20) this.deathTime++; } else this.deathTime = 0; this.remoteTickUse(); }
+  /**
+   * Item.use on a client (MultiPlayerGameMode.useItem): what the client starts by itself while the server is told, so the
+   * bow draws, the food is eaten and the shield goes up at once. 0: nothing, 1: used with a swing, 2: in use now
+   */
+  remoteStartUse(hand: number): number {
+    const g = this.game, inv = this.inv, d = g.itemData;
+    inv.hand = hand;
+    try {
+      const s = inv.held; if (!s || this.dead || this.useRemaining > 0 || this.isOnCooldown(s.id)) return 0;
+      const c = d.get(s.id, 'consumable'), food = d.get(s.id, 'food'), p = g.player;
+      if (s.id === 'bow') { if (!this.creative && !this.findProjectile()) return 0; this.beginUse(s, 72000, 'bow'); return 2; }
+      if (s.id === 'trident') { if (this.nextDamageWillBreak(s) || (this.riptide(s) > 0 && !this.inWaterOrRain())) return 0; this.beginUse(s, 72000, 'trident'); return 2; }
+      const ins = s.instrument ?? d.get(s.id, 'instrument');
+      if (ins) {
+        // (InstrumentItem.play: the horn sounds here for the player, the server plays it for the others)
+        const def = this.gameData.instruments?.[ins]; if (!def) return 0;
+        const ticks = Math.floor(def.duration * 20);
+        this.beginUse(s, ticks, 'horn'); g.sounds.play(def.sound, def.range / 16, 1, [p.x, p.y, p.z]);
+        if (ticks > 0) this.addCooldown(s.id, ticks);
+        return 2;
+      }
+      if (this.bundles.is(s.id)) { this.beginUse(s, 200, 'bundle'); return 1; }
+      if (s.id === 'spyglass') { g.sounds.play('item.spyglass.use', 1, 1, [p.x, p.y, p.z]); this.beginUse(s, 1200, 'spyglass'); return 2; }
+      if (s.id === 'crossbow') {
+        if (s.charged?.length) return 2;
+        if (!this.creative && !this.findProjectile('crossbow')) return 0;
+        this.beginUse(s, 72000, 'crossbow'); return 2;
+      }
+      if (c) {
+        if (food && !(food.can_always_eat || this.creative || this.food < 20)) return 0;
+        const ticks = Math.trunc(Math.fround(c.consume_seconds ?? 1.6) * 20);
+        if (ticks > 0) this.beginUse(s, ticks, 'eat');
+        return 2;
+      }
+      if (d.get(s.id, 'blocks_attacks')) { this.beginUse(s, 72000, 'block'); return 2; }
+      const kw = d.get(s.id, 'kinetic_weapon');
+      if (kw) { this.beginUse(s, 72000, 'spear'); if (kw.sound) g.sounds.play(noNs(String(kw.sound)), 1, 1, [p.x, p.y, p.z]); return 2; }
+      return 0;
+    } finally { inv.hand = 0; }
+  }
+  /**
+   * LivingEntity.updatingUsingItem on a client: the use goes on (eating shows its crumbs and sounds); what it does at its end
+   * is the server's (entity event 9), so the use here ends with its time
+   */
+  private remoteTickUse() {
+    if (this.useRemaining <= 0) return;
+    const inv = this.inv;
+    inv.hand = this.useHand;
+    try {
+      const s = inv.held;
+      if (!s || !this.useItem || s.id !== this.useItem.id) { this.stopUse(); return; }
+      this.useItem = s;
+      if (this.useKind === 'eat' && this.useTotal - this.useRemaining > Math.trunc(this.useTotal * 0.21875) && this.useRemaining % 4 === 0) this.consumeEffects(s);
+      // (a meal is the server's to finish: entity event 9, or the flags it keeps; the rest end with their time)
+      if (this.useKind === 'eat') { if (this.useRemaining > 1) this.useRemaining--; }
+      else if (--this.useRemaining === 0) this.stopUse();
+    } finally { inv.hand = 0; }
+  }
+  /** Player.handleEntityEvent(9): the server finished the use (LivingEntity.completeUsingItem: the last crumbs and sound) */
+  remoteFinishUse() {
+    const s = this.useItem;
+    if (s && this.useKind === 'eat') this.consumeEffects(s);
+    this.stopUse();
+  }
   addCooldown(id: string, ticks: number) { this.cooldowns.set(id, [this.tickCount, this.tickCount + ticks]); }
   /** ItemStack.hurtAndBreak for a slot of the inventory: the item wears, and breaks when it is worn out */
   /** `becomes`: ItemStack.hurtAndConvertOnBreak, what is left in the hand when it breaks (a carrot on a stick's fishing rod) */
@@ -1643,6 +1707,8 @@ export class Survival {
   }
   /** LivingEntity.releaseUsingItem: the use key was let go (a drawn bow shoots, BowItem.releaseUsing) */
   releaseUse() {
+    // (on a server: MultiPlayerGameMode.releaseUsingItem, the server shoots)
+    if (this.game.remote) { this.game.remote.releaseUse(); this.stopUse(); return; }
     const g = this.game, p = g.player, s = this.useItem, slot = this.useHand === 1 ? 40 : this.inv.selected;
     // CrossbowItem.useOnRelease: the use ticks once more as it ends (it may just have reached full charge)
     if (s && this.useKind === 'crossbow' && this.inv.items[slot]?.id === s.id) this.crossbowTick(slot, this.useRemaining);

@@ -1280,7 +1280,8 @@ What works on a server:
 - the world: chunks with their block entities (signs, banners, heads, campfires), block changes, time, weather, the
   world border, biomes
 - moving, flying, sprinting and sneaking; breaking (with the server's say on what breaks) and placing blocks; using
-  items; picking blocks and entities
+  items with either hand (a bow draws, food is eaten, a shield goes up at once, as the game's client shows them, the
+  server finishing them); picking blocks and entities
 - the server's entities, each drawn as the port's own kind of thing: mobs (with their variants, colours, ages,
   poses, equipment, hurt and death), other players (in the default skin of their id, with their names), dropped
   items and orbs (which fall and slide here between the server's word), arrows, thrown items, fireballs, rockets,
@@ -1305,10 +1306,13 @@ What works on a server:
   opens), dialogs, the server's post effects, the camera of a spectator seeing through a mob, the tick rate
   (frozen and stepped worlds), biomes the server changes, the operator level (F3 + F4 and the rest that needs it),
   the totem's animation and items breaking
+- the server's commands: the suggestions, the usage and the colours of what is typed come from its command tree, and
+  the arguments whose suggestions are the server's are asked of it; commands from clicks in chat and books go to it
+- advancements (the screen with the server's tabs, and the toasts) and statistics (asked of the server when the
+  screen opens)
 
-Not yet on a server: the command suggestions, advancements, statistics and recipe book data, resource packs (they
-are declined), other players' skins (everyone wears the default skin of their id), and moving pistons (their blocks
-jump to where they end up).
+Not yet on a server: the recipe book (it shows nothing there), resource packs (they are declined), other players'
+skins (everyone wears the default skin of their id), and moving pistons (their blocks jump to where they end up).
 
 ## Not there yet
 

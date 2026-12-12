@@ -19,10 +19,13 @@ import { RemoteWorld } from './world';
 import { levelEvent, globalLevelEvent } from './levelevents';
 import { DeathScreen, WinScreen } from '../ui/screens';
 import { DialogScreen } from '../ui/dialogscreen';
+import { StatsScreen } from '../ui/stats';
 import { SystemToast } from '../ui/toasts';
 import { nbtJson } from './proto';
 import { RemoteRiding } from './riding';
 import { RemoteScores } from './scores';
+import { readCommands } from './commands';
+import { Dispatcher, type Suggestion } from '../game/brigadier';
 import { loadBlockEntityData } from '../game/cmd/bedata';
 import type { Tag } from '../game/cmd/tag';
 
@@ -78,6 +81,15 @@ export class RemoteSession {
   readonly ride = new RemoteRiding(this);
   /** the server's scoreboard, into the game's own */
   readonly scores = new RemoteScores(this);
+  /** ClientboundCommandsPacket: the server's commands, as the player may use them */
+  commands: Dispatcher | null = null;
+  /** ServerboundCommandSuggestionPacket's answers awaited, by their id */
+  private asked = new Map<number, (start: number, end: number, list: Suggestion[]) => void>(); private askId = 0;
+  /** ClientSuggestionProvider.customSuggestion: the server's suggestions for the command as far as the cursor */
+  askSuggestions(command: string, done: (start: number, end: number, list: Suggestion[]) => void) {
+    const id = ++this.askId; this.asked.clear(); this.asked.set(id, done);
+    this.send('command_suggestion', (w) => { w.varInt(id); w.str(command); });
+  }
   get riding(): REntity | null { return this.ride.vehicle; }
   /** the server's containers: the inventory and what is open */
   readonly boxes = new RemoteContainers(this);
@@ -255,6 +267,47 @@ export class RemoteSession {
         const decorations = r.opt(() => r.list(() => ({ type: this.ids.name('map_decoration_type', r.varInt()), x: r.i8(), y: r.i8(), rot: r.i8() & 15, name: r.opt(() => this.text(this.component(r))) ?? undefined }))) ?? null;
         const w = r.u8(), patch = w > 0 ? { w, h: r.u8(), x: r.u8(), y: r.u8(), colors: r.byteArray() } : null;
         g.maps.fromServer(id, scale, locked, decorations, patch);
+        return;
+      }
+      case 'update_advancements': {
+        // (the game keeps the game's own advancements without their namespace)
+        const short = (id: string) => id.replace(/^minecraft:/, ''), FRAMES = ['task', 'challenge', 'goal'] as const;
+        const reset = r.bool();
+        const added = r.list(() => {
+          const id = short(r.id()), parent = r.opt(() => short(r.id())) ?? null;
+          const display = r.opt(() => {
+            const title = this.component(r), description = this.component(r), icon = this.stacks.template(r), frame = FRAMES[r.varInt()] ?? 'task', flags = r.i32(), background = flags & 1 ? r.id() : null;
+            return { icon, title, description, frame, showToast: (flags & 2) !== 0, announce: false, hidden: (flags & 4) !== 0, background };
+          }) ?? null;
+          const requirements = r.list(() => r.list(() => r.str())); r.bool();
+          const x = r.f32(), y = r.f32();
+          return { id, parent, display, requirements, x, y };
+        });
+        const removed = r.list(() => short(r.id()));
+        const progress = r.list((): [string, [string, number | null][]] => [short(r.id()), r.list((): [string, number | null] => [r.str(), r.opt(() => Number(r.i64())) ?? null])]);
+        const show = r.bool();
+        g.advancements.remoteUpdate(reset, added, removed, progress, show);
+        return;
+      }
+      case 'award_stats': {
+        // (Stat: its type, and what it counts in that type's registry)
+        const REG: Record<string, string> = { mined: 'block', crafted: 'item', used: 'item', broken: 'item', picked_up: 'item', dropped: 'item', killed: 'entity_type', killed_by: 'entity_type', custom: 'custom_stat' };
+        const st = g.survival.stats, n = r.varInt();
+        for (let i = 0; i < n; i++) {
+          const type = this.ids.name('stat_type', r.varInt()), reg = REG[type], id = r.varInt(), v = r.varInt();
+          if (reg) st.set(type as Parameters<typeof st.set>[0], this.ids.name(reg, id), v);
+        }
+        if (g.ui.screen instanceof StatsScreen) g.ui.screen.statsUpdated();
+        return;
+      }
+      case 'select_advancements_tab': { const t = r.opt(() => r.id()); g.advancements.selectedTab = t ? t.replace(/^minecraft:/, '') : null; g.advancements.version++; return; }
+      case 'commands': try { this.commands = new Dispatcher(readCommands(r, this.ids)); } catch (e) { console.warn('command tree', e); this.commands = null; r.rest(); } return;
+      case 'command_suggestions': {
+        // (Suggestions: the range they replace, each text with its tooltip)
+        const id = r.varInt(), start = r.varInt(), length = r.varInt();
+        const list = r.list(() => ({ text: r.str(), tooltip: r.opt(() => this.text(this.component(r))) ?? undefined }));
+        const done = this.asked.get(id); this.asked.delete(id);
+        done?.(start, start + length, list.map((s) => ({ start, end: start + length, text: s.text, tooltip: s.tooltip })));
         return;
       }
       // ---- the scoreboard
@@ -553,6 +606,13 @@ export class RemoteSession {
         case 'Player.DATA_PLAYER_ABSORPTION_ID': g.survival.absorption = v as number; break;
         case 'Entity.DATA_TICKS_FROZEN': g.survival.ticksFrozen = v as number; break;
         case 'Entity.DATA_AIR_SUPPLY_ID': g.survival.air = v as number; break;
+        // LocalPlayer.onSyncedDataUpdated: the server's word on whether an item is in use (and in which hand)
+        case 'LivingEntity.DATA_LIVING_ENTITY_FLAGS': {
+          const using = ((v as number) & 1) !== 0, sv = g.survival;
+          if (!using && sv.usingItem) sv.stopUse();
+          else if (using && !sv.usingItem) sv.remoteStartUse((v as number) & 2 ? 1 : 0);
+          break;
+        }
       }
     }
   }
@@ -645,6 +705,10 @@ export class RemoteSession {
   dig(action: 0 | 2 | 3, x: number, y: number, z: number, face: number) { const s = ++this.seq; this.send('player_action', (w) => { w.varInt(action); w.pos(x, y, z); w.u8(face); w.varInt(s); }); }
   /** ServerboundPlayerActionPacket without a block: drop one (5) or the stack (4), swap with the off hand (7) */
   handAction(action: 4 | 5 | 7) { this.send('player_action', (w) => { w.varInt(action); w.pos(0, 0, 0); w.u8(0); w.varInt(0); }); }
+  /** ServerboundSeenAdvancementsPacket: a tab opened (OPENED_TAB), or the screen closed (CLOSED_SCREEN) */
+  seenAdvancements(tab: string | null) { this.send('seen_advancements', (w) => { if (tab === null) w.varInt(1); else { w.varInt(0); w.str(tab.includes(':') ? tab : 'minecraft:' + tab); } }); }
+  /** ServerboundPlayerActionPacket RELEASE_USE_ITEM: the use key let go (a drawn bow shoots, a shield goes down) */
+  releaseUse() { this.send('player_action', (w) => { w.varInt(6); w.pos(0, 0, 0); w.u8(0); w.varInt(0); }); }
   /** MultiPlayerGameMode.destroyBlock: the break as this side sees it until the server says (particles and sound, then air) */
   predictBreak(x: number, y: number, z: number) {
     const g = this.g, s = g.world.getState(x, y, z);

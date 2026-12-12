@@ -232,6 +232,8 @@ export class Sim {
   /** the ticks collected for the current game tick that have not run yet (LevelTicks.willTickThisTick) */
   private running: Tick[] = []; private runIdx = 0;
   /** BlockState.useWithoutItem (and the parts of useItemOn that do not depend on the item) */
+  /** the block has a use of its own (BlockBehaviour.useWithoutItem: doors, buttons, levers, repeaters, beds...) */
+  hasUse(s: number): boolean { return !!this.useH[this.sb[s]]; }
   useBlock(x: number, y: number, z: number, ctx: UseCtx): number {
     const s = this.get(x, y, z), h = this.useH[this.sb[s]];
     // BlockState.useWithoutItem is asked for the main hand only; candles look at the hand's item (useItemOn)

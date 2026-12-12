@@ -347,6 +347,18 @@ export function perform(src: Source, command: string): void {
 export type CommandCheck = 'ok' | 'parse' | 'signature' | 'permission';
 export function checkCommand(g: Game, command: string): CommandCheck {
   const input = command.startsWith('/') ? command.slice(1) : command, tr = (k: string, ...a: (string | number)[]) => g.uiAssets.tr(k, ...a);
+  // (on a server: its tree, whose nodes say whether they need more than the least rights)
+  const r = g.remote;
+  if (r) {
+    if (!r.commands) return 'parse';
+    const src = parseSource(g, 4); src.canUse = () => true;
+    const p = r.commands.parse(input, 0, src);
+    if (Dispatcher.parseException(p, tr) || p.reader.canRead()) return 'parse';
+    const nodes: CmdNode[] = []; for (let c: ParseCtx | null = p.ctx; c; c = c.child) for (const n of c.nodes) nodes.push(n.node);
+    const last = p.ctx.lastChild; if (!last.nodes.length || !last.nodes[last.nodes.length - 1].node.exec) return 'parse';
+    if (nodes.some((n) => n.parser === 'minecraft:message')) return 'signature';
+    return nodes.some((n) => n.restricted) ? 'permission' : 'ok';
+  }
   if (!tree) return 'parse';
   const valid = (perm: number): ParseCtx[] | null => {
     const p = tree!.parse(input, 0, parseSource(g, perm));

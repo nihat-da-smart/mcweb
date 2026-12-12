@@ -22,8 +22,12 @@ export const COMMAND_BLOCK_SUGGEST: SuggestOptions = { commandsOnly: true, onlyP
 let tree: Dispatcher | null = null;
 /** the command tree the game runs commands from (without it there are no suggestions) */
 const loadTree = () => commandTree().then((t) => { tree = t; });
-/** ClientSuggestionProvider over the game, with the player's rights */
-const makeSource = (g: Game): Source => parseSource(g, playerSource(g).perm);
+/** ClientSuggestionProvider over the game, with the player's rights (on a server: its tree has only what the player may use) */
+const makeSource = (g: Game): Source => {
+  const s = parseSource(g, playerSource(g).perm), r = g.remote;
+  if (r) { s.canUse = () => true; s.players = () => [...r.ents.players.values()].map((p) => p.name); }
+  return s;
+};
 
 /** CommandSuggestions.getLastWordIndex: after the last run of whitespace */
 const lastWordIndex = (s: string) => { let r = 0; const re = /\s+/g; let m: RegExpExecArray | null; while ((m = re.exec(s))) r = m.index + m[0].length; return r; };
@@ -38,8 +42,10 @@ export class CommandSuggestions {
   keep = false; allowSuggestions = false; allowHiding = true; messagesAllowed = true; commandsAllowed = true;
   private src: Source | null = null;
   constructor(readonly game: Game, readonly screen: Screen, readonly input: TextField, readonly opts: SuggestOptions = CHAT_SUGGEST) {
-    if (!tree) void loadTree().then(() => { if (this.screen.ui?.screen === this.screen) this.updateCommandInfo(); });
+    if (!tree && !game.remote) void loadTree().then(() => { if (this.screen.ui?.screen === this.screen) this.updateCommandInfo(); });
   }
+  /** the tree the suggestions come from: the server's on a server (ClientPacketListener.getCommands), the game's own here */
+  private get tree(): Dispatcher | null { return this.game.remote ? this.game.remote.commands : tree; }
   private get source(): Source { return (this.src ??= makeSource(this.game)); }
   private tr(k: string, ...a: (string | number)[]) { return this.game.uiAssets.tr(k, ...a); }
   setAllowSuggestions(v: boolean) { this.allowSuggestions = v; if (!v) this.list = null; }
@@ -59,10 +65,21 @@ export class CommandSuggestions {
       this.usage.push('§7' + (mod.description || '/' + mod.name)); this.recomputeWidth(); this.usageX = 0;
       return;
     }
+    const tree = this.tree;
     if (isCmd && tree) {
       if (!this.parsed) { this.parsed = tree.parse(text, slash ? 1 : 0, this.source); this.parsedText = text; this.isCommand = true; this.isMessage = this.hasMessageArgument(this.parsed); }
       const parseStart = this.opts.onlyPastError ? (slash ? 1 : 0) : 1;
-      if (cursor >= parseStart && (!this.list || !this.keep)) { this.pending = this.withModCommands(tree.completions(this.parsed, cursor, this.source), text, cursor, slash); this.updateUsageInfo(this.parsed, this.pending); }
+      if (cursor >= parseStart && (!this.list || !this.keep)) {
+        const c = tree.completions(this.parsed, cursor, this.source), parsed = this.parsed;
+        this.pending = this.withModCommands(c, text, cursor, slash); this.updateUsageInfo(parsed, this.pending);
+        // (an argument whose suggestions are the server's: they join the rest when the server answers, if the text is still the same)
+        const r = this.game.remote;
+        if (c.ask && r) r.askSuggestions(text.slice(0, cursor), (start, end, list) => {
+          if (this.input.value !== text || this.input.cursorPos !== cursor || this.parsed !== parsed) return;
+          this.pending = makeSuggestions(text.slice(0, cursor), [...(this.pending?.list ?? []), ...list.map((s) => ({ ...s, start, end }))]);
+          this.updateUsageInfo(parsed, this.pending);
+        });
+      }
     } else if (isCmd) {
       this.isCommand = true; this.pending = null;
       if (!this.commandsAllowed) this.usage.push('§c' + this.tr('chat_screen.commands_not_allowed'));
@@ -99,7 +116,7 @@ export class CommandSuggestions {
     if (!this.usage.length) {
       // fillNodeUsage: what the arguments that may follow look like, in grey
       const lines: string[] = [];
-      for (const [n, u] of tree!.smartUsage(at.parent, this.source)) if (n.kind !== 'literal') lines.push('§7' + u);
+      for (const [n, u] of this.tree!.smartUsage(at.parent, this.source)) if (n.kind !== 'literal') lines.push('§7' + u);
       if (!lines.length && trailing) { const e = Dispatcher.parseException(p, this.source.tr); if (e) this.usage.push(this.exceptionLine(e)); }
       this.usage.push(...lines);
     }
