@@ -25,9 +25,15 @@ const ATTRS: Record<string, AttrDef> = {
   'visual/ambient_particles': { type: 'enum', def: [] },
   // the drop of pointed dripstone with nothing over it (the Nether's is lava)
   'visual/default_dripstone_particle': { type: 'enum', def: { type: 'minecraft:dripping_dripstone_water' } },
+  // (gameplay attributes asked for at a place: a snow golem melting, a cat's morning gift, slimes at the surface, the
+  // villagers' schedule)
+  'gameplay/snow_golem_melts': { type: 'bool', def: false }, 'gameplay/cat_waking_up_gift_chance': { type: 'float', def: 0, min: 0, max: 1 },
+  'gameplay/surface_slime_spawn_chance': { type: 'float', def: 0, min: 0, max: 1 },
+  'gameplay/villager_activity': { type: 'enum', def: 'minecraft:idle' }, 'gameplay/baby_villager_activity': { type: 'enum', def: 'minecraft:idle' },
 };
 /** the attributes that are not spatially interpolated: they are taken at one place, not blended over the biomes around it */
-const POINT = new Set(['audio/background_music', 'audio/music_volume', 'audio/ambient_sounds', 'visual/ambient_particles', 'visual/default_dripstone_particle', 'audio/firefly_bush_sounds']);
+const POINT = new Set(['audio/background_music', 'audio/music_volume', 'audio/ambient_sounds', 'visual/ambient_particles', 'visual/default_dripstone_particle', 'audio/firefly_bush_sounds',
+  'gameplay/snow_golem_melts', 'gameplay/cat_waking_up_gift_chance', 'gameplay/surface_slime_spawn_chance', 'gameplay/villager_activity', 'gameplay/baby_villager_activity']);
 const fr = Math.fround;
 function parse(def: AttrDef, v: any): Val {
   if (def.type === 'rgb' || def.type === 'argb') {

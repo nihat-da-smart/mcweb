@@ -55,6 +55,8 @@ export interface VillagerHooks {
   compostEffects(x: number, y: number, z: number, success: boolean): void;
 }
 type Activity = 'idle' | 'work' | 'meet' | 'rest' | 'play' | 'raid' | 'pre_raid' | 'hide';
+/** the activities a villager's schedule can give it */
+const ACTIVITIES = new Set(['idle', 'work', 'meet', 'rest', 'play']);
 type P3 = [number, number, number];
 type Retry = { prev: number; next: number; delay: number };
 const near = (m: Mob, p: P3, d: number) => (p[0] + 0.5 - m.x) ** 2 + (p[1] + 0.5 - m.y) ** 2 + (p[2] + 0.5 - m.z) ** 2 < d * d;
@@ -89,7 +91,17 @@ export class Villager extends Mob {
     // the activities a raid brings (SetRaidStatus) and the one a bell brings (ReactToBell: off to hide)
     if (this.data.raidAct) return this.data.raidAct as Activity;
     if (this.data.heardBell !== undefined) return 'hide';
+    // (Brain.updateActivityFromSchedule: gameplay/villager_activity, or baby_villager_activity, where it stands: the
+    // villager_schedule timeline by the overworld's clock)
+    const fromEnv = this.world.envAt?.(this.baby ? 'gameplay/baby_villager_activity' : 'gameplay/villager_activity', this.x, this.y, this.z);
     const t = this.hooks ? ((this.hooks.dayTime() % 24000) + 24000) % 24000 : 6000;
+    if (typeof fromEnv === 'string' && ACTIVITIES.has(fromEnv.replace(/^minecraft:/, ''))) {
+      const a = fromEnv.replace(/^minecraft:/, '') as Activity;
+      if (this.baby) return a;
+      if (a === 'work' && !this.data.job) return 'idle';
+      if (a === 'meet' && !this.data.meet) return 'idle';
+      return a;
+    }
     if (this.baby) return t < 10 ? 'rest' : t < 3000 ? 'idle' : t < 6000 ? 'play' : t < 10000 ? 'idle' : t < 12000 ? 'play' : 'rest';
     const a: Activity = t < 10 ? 'rest' : t < 2000 ? 'idle' : t < 9000 ? 'work' : t < 11000 ? 'meet' : t < 12000 ? 'idle' : 'rest';
     if (a === 'work' && !this.data.job) return 'idle';

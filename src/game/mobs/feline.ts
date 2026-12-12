@@ -205,8 +205,8 @@ class CatRelaxOnOwnerGoal extends Goal {
   start() { const g = this.goal; if (g) { this.cat.data.pose = false; this.cat.nav.moveTo(g[0], g[1], g[2], 1.1); } }
   stop() {
     const c = this.cat; c.data.lying = false;
-    // CAT_WAKING_UP_GIFT_CHANCE: seven times in ten in the overworld, after a night's sleep
-    if (c.world.player.sleepTimer >= 100 && c.rnd.float() < 0.7) this.gift();
+    // CAT_WAKING_UP_GIFT_CHANCE where the cat is (the day timeline: seven in ten around sunrise), after a night's sleep
+    if (c.world.player.sleepTimer >= 100 && c.rnd.float() < (c.world.envAt?.('gameplay/cat_waking_up_gift_chance', c.x, c.y, c.z) ?? 0.7)) this.gift();
     this.onBed = 0; c.data.relax = false; c.nav.stop();
   }
   /** giveMorningGift: it wanders off a few blocks and leaves something from the cat_morning_gift table in front of it */

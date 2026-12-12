@@ -195,8 +195,9 @@ export class SnowGolem extends Mob {
     super.aiStep();
     if (!this.alive) return;
     const w = this.world, bx = Math.floor(this.x), by = Math.floor(this.y), bz = Math.floor(this.z);
-    // SnowGolem.aiStep: in the snow_golem_melts biomes it burns away; water and rain hurt it too (isSensitiveToWater)
-    if (w.biomeTag?.(w.biomeAt(bx, by, bz), 'snow_golem_melts')) this.hurt('on_fire', 1);
+    // SnowGolem.aiStep: where gameplay/snow_golem_melts holds (hot biomes, the Nether) it burns away; water and rain hurt it
+    // too (isSensitiveToWater)
+    if (w.envAt?.('gameplay/snow_golem_melts', bx, by, bz) === true) this.hurt('on_fire', 1);
     if (this.inWater || w.inRain(this.x, this.y, this.z, this.y + this.height)) this.hurt('drown', 1);
     if (!w.mobGriefing()) return;
     // snow on the four corners of its feet, where snow can lie

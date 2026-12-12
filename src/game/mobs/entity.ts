@@ -134,6 +134,8 @@ export interface MobWorld extends PathLevel {
   /** Level.setBlock (with block updates); Level.destroyBlock (with its drops, the sound and the fragments); level event 2001 alone */
   /** the biome at a block, without the namespace */
   biomeAt(x: number, y: number, z: number): string;
+  /** EnvironmentAttributeSystem.getValue at a place: the dimension's value, the biome's modifier there, the timelines */
+  envAt?(name: string, x: number, y: number, z: number): any;
   setBlock(x: number, y: number, z: number, state: number): void; destroyBlock(x: number, y: number, z: number, drop: boolean, by?: unknown): void; breakEffect(x: number, y: number, z: number, state: number): void;
   /** Heightmap MOTION_BLOCKING at a column: the first free y */
   heightAt(x: number, z: number): number;

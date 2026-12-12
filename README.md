@@ -346,6 +346,9 @@ Ported from the game code and data, checked with small test worlds and by eye:
   Design" and its drops thin out like any block explosion's; using an occupied bed wakes the villager in it
 - endermen no longer teleport into fire, cacti, berry bushes, wither roses, powder snow or onto magma or bedrock;
   chorus fruit leaves a trail of portal particles; foxes eating it make one sound; a shulker gets off what it rides
+- snow golems melt in deserts, badlands, savannas and the Nether again; villagers keep to the villager schedule
+  timeline (data packs can change it); a sign item can carry its text and wax (`sign_text_front`, `sign_text_back`,
+  `waxed`), which Ctrl pick block keeps; the recipe book shows the dyed armour of the dye recipes again
 - the default_block_use, any_block_use, used_ender_eye and voluntary_exile advancement triggers fire (for data packs);
   the block_explosion_drop_decay and mob_explosion_drop_decay game rules work; dolphins and axolotls splash and attack
   with their own sounds

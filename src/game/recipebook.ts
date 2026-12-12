@@ -381,9 +381,9 @@ export class RecipeBook {
         // SlotDisplay.applyDemoTransformation: each target with each dye, sixteen at most
         const targets = this.resolve(d.target), dyes = this.resolve(d.dye);
         for (let i = 0; i < targets.length * dyes.length && out.length < 16; i++) {
+          // (DyedSlotDemo: DyedItemColor.applyDyes on any target, the dye's DataComponents.DYE or white)
           const t = targets[i % targets.length], dye = dyes[Math.trunc(i / targets.length)], k = g.itemData.get(dye.id, 'dye');
-          if (!this.items.inTag(t.id, 'dyeable') || typeof k !== 'string') continue;
-          out.push({ ...this.items.copy(t, 1), color: applyDyes(t.color, [short(k)]) });
+          out.push({ ...this.items.copy(t, 1), color: applyDyes(t.color, [typeof k === 'string' ? short(k) : 'white']) });
         }
         break;
       }

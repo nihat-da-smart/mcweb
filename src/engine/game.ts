@@ -1472,6 +1472,12 @@ export class Game {
     if (be.items && CONTAINERS.has(be.type)) st.container = be.items.map((i) => (i ? items.copy(i) : null));
     if (be.customName !== undefined) st.name = be.customName;
     if (be.lock !== undefined) (st.extra ??= {})['minecraft:lock'] = snbt(fromPlain(be.lock));
+    // SignBlockEntity.collectImplicitComponents: the text of both sides, and the wax
+    if (be.type === 'sign') {
+      const tag = blockEntityData(this, be), f = tag.v.get('front_text'), b = tag.v.get('back_text'), x = (st.extra ??= {});
+      if (f) x['minecraft:sign_text_front'] = snbt(f); if (b) x['minecraft:sign_text_back'] = snbt(b);
+      if (be.waxed) x['minecraft:waxed'] = '{}';
+    }
     if (be.lootTable) (st.extra ??= {})['minecraft:container_loot'] = `{loot_table:"${be.lootTable}"${be.lootSeed && be.lootSeed !== '0' ? `,seed:${be.lootSeed}L` : ''}}`;
     // BannerBlockEntity: its patterns (an ominous banner's item name and rarity kept with it)
     if (be.type === 'banner') { if (be.patterns?.length) st.patterns = be.patterns.map((l) => ({ ...l })); if (be.itemName) st.itemName = be.itemName; if (be.rarity) st.rarity = be.rarity; }
@@ -1488,7 +1494,7 @@ export class Game {
    */
   private addBlockDataToItem(x: number, y: number, z: number, st: ItemStack) {
     const be = this.survival.blockEntities.get(x, y, z); if (!be) return;
-    const tag = blockEntityData(this, be), drop = ['x', 'y', 'z', 'id', 'components', 'Items', 'CustomName', 'lock', 'LootTable', 'LootTableSeed', 'patterns', 'bees', 'sherds', 'item', 'profile', 'note_block_sound', 'custom_name'];
+    const tag = blockEntityData(this, be), drop = ['x', 'y', 'z', 'id', 'components', 'Items', 'CustomName', 'lock', 'LootTable', 'LootTableSeed', 'patterns', 'bees', 'sherds', 'item', 'profile', 'note_block_sound', 'custom_name', 'front_text', 'back_text', 'is_waxed'];
     const id = tag.v.get('id'), kept = [...tag.v].filter(([k]) => !drop.includes(k));
     if (id && kept.length) (st.extra ??= {})['minecraft:block_entity_data'] = snbt(compound([['id', id], ...kept]));
     this.collectComponents(be, st);
@@ -2235,7 +2241,8 @@ export class Game {
     }
     // (then BlockItem.updateBlockEntityComponents: what the item carries goes into the block entity (a shulker box's contents,
     // the name a container was given in an anvil)
-    if (st.container || st.name !== undefined || st.patterns || st.itemName || st.bees || st.id === 'decorated_pot' || st.extra?.['minecraft:profile'] || st.extra?.['minecraft:note_block_sound'] || st.extra?.['minecraft:lock']) {
+    const ex = st.extra, signParts = !!(ex?.['minecraft:sign_text_front'] || ex?.['minecraft:sign_text_back'] || ex?.['minecraft:waxed']);
+    if (st.container || st.name !== undefined || st.patterns || st.itemName || st.bees || st.id === 'decorated_pot' || ex?.['minecraft:profile'] || ex?.['minecraft:note_block_sound'] || ex?.['minecraft:lock'] || signParts) {
       const be = this.survival.blockEntities.ensure(px, py, pz);
       if (be) {
         // BeehiveBlockEntity.applyImplicitComponents: the bees in the hive's item
@@ -2245,6 +2252,16 @@ export class Game {
         // BaseContainerBlockEntity and BeaconBlockEntity.applyImplicitComponents: the lock (LockCode) of the item
         const lk = st.extra?.['minecraft:lock'];
         if (lk && (be.items || be.type === 'beacon')) { try { const t = parseTag(lk); const p = t.t === 'compound' ? (plain(t) as Record<string, unknown>) : null; if (p && Object.keys(p).length) be.lock = p; } catch { /* (not a predicate) */ } }
+        // SignBlockEntity.applyImplicitComponents: the text of each side and the wax (the sign's own data, as loaded)
+        if (be.type === 'sign' && signParts) {
+          try {
+            const parts: [string, import('../game/cmd/tag').Tag][] = [];
+            for (const [k, n] of [['minecraft:sign_text_front', 'front_text'], ['minecraft:sign_text_back', 'back_text']] as const) { const v = ex?.[k]; if (v) { const t = parseTag(v); if (t.t === 'compound') parts.push([n, t]); } }
+            const cur = blockEntityData(this, be); for (const [n, t] of parts) cur.v.set(n, t);
+            if (ex?.['minecraft:waxed']) cur.v.set('is_waxed', { t: 'byte', v: 1 });
+            loadBlockEntityData(this, be, cur);
+          } catch (err) { console.warn('sign text', err); }
+        }
         // SkullBlockEntity.applyImplicitComponents: the owner's profile and the note block sound
         if (be.type === 'skull') {
           const p = st.extra?.['minecraft:profile'], n = st.extra?.['minecraft:note_block_sound'];
@@ -2261,8 +2278,9 @@ export class Game {
     // BlockItem.place: PLACED_BLOCK where it went, with the stack it came from
     this.advancements.usedOnLocation('placed_block', px, py, pz, st);
     this.survival.consumeHeld();
-    // SignItem.updateCustomBlockEntityTag: a new sign opens for writing (not one that came with its data)
-    if (!bedApplied) this.signs.placed(state, px, py, pz);
+    // SignBlock.setPlacedBy: a sign opens for writing unless it is waxed (its data and components already in it; the text
+    // the port keeps is plain, so always editable: SignText.hasEditableText)
+    this.signs.placed(state, px, py, pz);
     // CommandBlock.setPlacedBy: output tracked as the feedback rule says, a chain block always active (unless the item
     // carries data), then its power
     if (this.commandBlocks.isCommandBlock(state)) this.commandBlocks.placed(px, py, pz, !!bed);

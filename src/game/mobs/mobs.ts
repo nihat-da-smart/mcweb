@@ -155,6 +155,7 @@ export class Mobs {
       launchPlayer: (vy, vx = 0, vz = 0) => { g.player.vy += vy; g.player.vx += vx; g.player.vz += vz; },
       throwProjectile: (owner, item, x, y, z, dx, dy, dz, pow, unc) => g.projectiles.throwFromMob(owner, item, x, y, z, dx, dy, dz, pow, unc),
       biomeTag: (biome, tag) => (g.worldgen.biomeTags['minecraft:' + tag] ?? []).includes('minecraft:' + biome),
+      envAt: (name, x, y, z) => { const i = g.world.biomeNames.indexOf(g.biomeNameAt(Math.floor(x), Math.floor(y), Math.floor(z))); try { return g.env.point(name, Math.max(0, i), g.dayTime); } catch { return undefined; } },
       canSurvive: (x, y, z, block) => g.sim.rules.canSurvive(b.id(block), x, y, z, g.sim),
       eject: (m) => { if (g.player.vehicle === m) g.mounts.dismount(); }, riderFall: (dist, mult, type) => sv().riderFall(dist, mult, type),
       dismountPlayer: () => { const bt = g.boats?.riding(); if (bt) g.boats.boats.stopRiding(bt, g.player as unknown as BoatPeer); else if (g.player.vehicle) g.mounts.dismount(); },
