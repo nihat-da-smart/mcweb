@@ -852,6 +852,7 @@ export class Piglin extends BrainMob {
     const angry = M.get<Target>('angry_at');
     if (angry && this.attackable(angry, true)) return angry;
     if (this.brute) return M.get('nearest_visible_attackable_player') ?? M.get('nearest_visible_nemesis');
+    if (M.has('universal_anger')) { const p = M.get<Target>('nearest_visible_attackable_player'); if (p) return p; }
     const nemesis = M.get<Target>('nearest_visible_nemesis'); if (nemesis) return nemesis;
     const p = M.get<Target>('nearest_targetable_player_not_wearing_gold');
     return p && this.attackable(p) ? p : undefined;
@@ -861,6 +862,8 @@ export class Piglin extends BrainMob {
     if (!this.attackable(t, true)) return;
     this.mem.erase('cant_reach_walk_target_since'); this.mem.set('angry_at', t, 600);
     if (t instanceof Hoglin && this.canHunt) this.dontHuntForAWhile();
+    // (with the game rule universal_anger, angry at players at large for as long)
+    if (t.isPlayer && this.world.rule('universalAnger')) this.mem.set('universal_anger', true, 600);
   }
   dontHuntForAWhile() { this.mem.set('hunted_recently', true, uniform(this, 600, 2400)); }
   /** PiglinAi.broadcastAngerTarget: the grown piglins about turn on the target if it is nearer than theirs */
@@ -1196,6 +1199,13 @@ export class Piglin extends BrainMob {
   /** PiglinAi.maybeRetaliate: not while fleeing, not at one much further off than what it fights */
   private maybeRetaliate(by: Target) {
     if (this.activity === 'avoid' || !this.attackable(by, true) || this.muchFurther(by, 4)) return;
+    // (with the game rule universal_anger: at the nearest player it sees, and the grown piglins about that see one turn on
+    // theirs: setAngerTargetToNearestTargetablePlayerIfFound, broadcastUniversalAnger)
+    if (by.isPlayer && this.world.rule('universalAnger')) {
+      this.setAngerTarget(this.mem.get<Target>('nearest_visible_attackable_player') ?? by);
+      for (const o of this.mem.get<Piglin[]>('nearby_adult_piglins') ?? []) { const p = o.mem.get<Target>('nearest_visible_attackable_player'); if (p) o.setAngerTarget(p); }
+      return;
+    }
     this.setAngerTarget(by); this.broadcastAnger(by);
   }
   /** Piglin.finishConversion: what it admired and what it carried fall to the ground; the zombie keeps its gear */

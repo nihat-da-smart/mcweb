@@ -2,7 +2,7 @@
 // down elsewhere, hates water and rain, dodges projectiles, leaves bright daylight.
 import type { Mod } from '../attributes';
 import { Mob, MobDef, MobWorld, Target } from './entity';
-import { Goal, MOVE, JUMP, FloatGoal, MeleeAttackGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, HurtByTargetGoal, NearestMobTargetGoal } from './goals';
+import { Goal, MOVE, JUMP, FloatGoal, MeleeAttackGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, HurtByTargetGoal, NearestMobTargetGoal, ResetUniversalAngerTargetGoal } from './goals';
 import { PT } from './path';
 import { clearLine, noCollision } from './physics';
 import { clampToBorder } from '../worldborder';
@@ -178,6 +178,8 @@ export function enderman(h: EndermanHooks): MobDef {
       m.goals.add(7, new WaterAvoidingRandomStrollGoal(m, 1, 0)); m.goals.add(8, new LookAtPlayerGoal(m, 8)); m.goals.add(8, new RandomLookAroundGoal(m));
       m.goals.add(10, new LeaveBlock(e, h.place)); m.goals.add(11, new TakeBlock(e, h.holdable, h.take));
       m.targets.add(1, new LookForPlayer(e)); m.targets.add(2, new HurtByTargetGoal(m));
+      // (NeutralMob.forgetCurrentTargetAndRefreshUniversalAnger)
+      m.targets.add(4, new ResetUniversalAngerTargetGoal(m, false, (o) => { const x = o as Enderman; x.angerEnd = 0; x.target = null; x.lastHurtByMob = null; x.angerEnd = x.world.gameTime() + 20 * (20 + x.rnd.int(20)); }, () => false));
       // NearestAttackableTargetGoal for endermites (they have to be seen)
       m.targets.add(3, new NearestMobTargetGoal(m, (o) => o.def.type === 'endermite', true));
     },

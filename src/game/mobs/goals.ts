@@ -164,6 +164,8 @@ export const landRandomPos = (mob: Mob, h: number, v: number) => bestOfTen(mob, 
 /** LandRandomPos.getPos with a score of its own for the ten spots (none that scores no better than nothing) */
 export const landRandomPosScored = (mob: Mob, h: number, v: number, score: (p: P3) => number) => bestOfTen(mob, () => landCheck(mob, toWorld(mob, randomDirection(mob, h, v))), score);
 export const landPosAway = (mob: Mob, h: number, v: number, ax: number, az: number) => bestOfTen(mob, () => { const d = directionWithin(mob, 0, h, v, mob.x - ax, mob.z - az, Math.PI / 2); return d ? landCheck(mob, toWorld(mob, d)) : null; });
+/** LandRandomPos.getPosTowards: a spot on land within a quarter turn of the way to a point */
+export const landPosTowards = (mob: Mob, h: number, v: number, tx: number, tz: number) => bestOfTen(mob, () => { const d = directionWithin(mob, 0, h, v, tx - mob.x, tz - mob.z, Math.PI / 2); return d ? landCheck(mob, toWorld(mob, d)) : null; });
 /** LandRandomPos.getPosAway with a least and a greatest distance across */
 export const landPosAwayRange = (mob: Mob, minH: number, maxH: number, v: number, ax: number, az: number) => bestOfTen(mob, () => { const d = directionWithin(mob, minH, maxH, v, mob.x - ax, mob.z - az, Math.PI / 2); return d ? landCheck(mob, toWorld(mob, d)) : null; });
 
@@ -210,12 +212,12 @@ export class RandomStrollGoal extends Goal {
   private pos: P3 = [0, 0, 0];
   /** RandomStrollGoal.forceTrigger: the next try goes ahead at once (a guardian that was hurt) */
   private forced = false;
-  constructor(protected mob: Mob, private speed: number, public interval = 120) { super(); this.flags = MOVE; }
+  constructor(protected mob: Mob, private speed: number, public interval = 120, private checkNoActionTime = true) { super(); this.flags = MOVE; }
   trigger() { this.forced = true; }
   canUse() {
     const m = this.mob;
     if (!this.forced) {
-      if (m.noActionTime >= 100) return false;
+      if (this.checkNoActionTime && m.noActionTime >= 100) return false;
       if (m.rnd.int(reduced(this.interval)) !== 0) return false;
     }
     const p = this.position(); if (!p) return false;
@@ -382,7 +384,13 @@ export class PlayerTargetGoal extends TargetGoal {
 export class HurtByTargetGoal extends TargetGoal {
   private stamp = 0;
   constructor(mob: Mob, private alert = false, private allowed: (t: Target) => boolean = () => true) { super(mob); }
-  canUse() { const m = this.mob; return m.lastHurtByMobStamp !== this.stamp && canAttack(m, m.lastHurtByMob) && this.allowed(m.lastHurtByMob); }
+  canUse() {
+    const m = this.mob;
+    if (m.lastHurtByMobStamp === this.stamp || !m.lastHurtByMob) return false;
+    // (with the game rule universal_anger a hit from the player is left to ResetUniversalAngerTargetGoal)
+    if (m.lastHurtByMob.isPlayer && m.world.rule('universalAnger')) return false;
+    return canAttack(m, m.lastHurtByMob) && this.allowed(m.lastHurtByMob);
+  }
   start() {
     const m = this.mob;
     m.target = this.targetMob = m.lastHurtByMob; this.stamp = m.lastHurtByMobStamp; this.unseenMemory = 300;
@@ -400,6 +408,26 @@ export class HurtByTargetGoal extends TargetGoal {
   }
   /** HurtByTargetGoal.alertOther: one of its kind takes up the fight */
   protected alertOther(o: Mob, t: Target) { o.target = t; }
+}
+/**
+ * ResetUniversalAngerTargetGoal: with the game rule universal_anger, a hit from the player makes a neutral mob forget whom it
+ * was after and be angry anew at every player (NeutralMob.forgetCurrentTargetAndRefreshUniversalAnger), with `alert` the
+ * others of its kind within its follow range (ten blocks up and down) too
+ */
+export class ResetUniversalAngerTargetGoal extends Goal {
+  private last = 0;
+  constructor(private mob: Mob, private alert: boolean, private refresh: (m: Mob) => void, private same: (o: Mob) => boolean) { super(); }
+  canUse() { const m = this.mob; return !!m.world.rule('universalAnger') && !!m.lastHurtByMob?.isPlayer && m.lastHurtByMobStamp > this.last; }
+  start() {
+    const m = this.mob; this.last = m.lastHurtByMobStamp; this.refresh(m);
+    if (!this.alert) return;
+    const r = m.followRange;
+    for (const o of m.world.mobs) {
+      if (o === m || !o.alive || o.removed || !this.same(o)) continue;
+      const b = o.box();
+      if (b[3] > m.x - r && b[0] < m.x + 1 + r && b[4] > m.y - 10 && b[1] < m.y + 11 && b[5] > m.z - r && b[2] < m.z + 1 + r) this.refresh(o);
+    }
+  }
 }
 export class MeleeAttackGoal extends Goal {
   private recalc = 0; protected untilAttack = 0; private lastCheck = -100; private px = 0; private py = 0; private pz = 0; private path: ReturnType<Mob['nav']['createPath']> = null;

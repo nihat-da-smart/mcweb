@@ -304,6 +304,8 @@ Ported from the game code and data, checked with small test worlds and by eye:
   (crafted, from chests, from farmers) carry their effects; potion tooltips list what the effects change
 - potent sulfur under still water gives off a gas that makes whatever breathes it at the surface sick; over magma it is a
   geyser that rests and erupts by turns, over lava one that never stops, throwing up whatever is in its column
+- iron golems stay angry at whoever hit them for half a minute and wander their village as in the game; the game rule
+  universal_anger works
 - saplings growing into trees by themselves or with bone meal, using the same tree features as world
   generation (2x2 trees, bee nests near flowers, mangrove propagules, azaleas)
 - animals: pigs, cows, sheep and chickens. They start out with new chunks the way the game places them

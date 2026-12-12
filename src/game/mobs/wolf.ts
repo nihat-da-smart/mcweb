@@ -7,7 +7,7 @@ import { attributeValue } from '../../shared/itemdata';
 import type { ItemStack } from '../items';
 import {
   Goal, LOOK, FloatGoal, AvoidEntityGoal, PanicGoal, BreedGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, LeapAtTargetGoal, MeleeAttackGoal,
-  HurtByTargetGoal, PlayerTargetGoal, NearestMobTargetGoal, SitWhenOrderedToGoal, FollowOwnerGoal, OwnerTargetGoal,
+  HurtByTargetGoal, PlayerTargetGoal, NearestMobTargetGoal, SitWhenOrderedToGoal, FollowOwnerGoal, OwnerTargetGoal, ResetUniversalAngerTargetGoal,
 } from './goals';
 import { pickVariant, randomVariant, variantSound, placeOf } from './variants';
 
@@ -120,8 +120,10 @@ export class Wolf extends Mob {
   }
   playerDied() { if (this.data.angerAt === 'player') this.calmDown(); }
   private calmDown() { const d = this.data; d.angerAt = undefined; d.angerEnd = -1; this.target = null; this.lastHurtByMob = null; }
-  /** Wolf.isAngryAt: the player that made it angry */
-  angryAtPlayer(): boolean { return this.angry && this.data.angerAt === 'player'; }
+  /** Wolf.isAngryAt: the player that made it angry (with the game rule universal_anger any player while angry at nobody in particular) */
+  angryAtPlayer(): boolean { return this.angry && (this.data.angerAt === 'player' || (!this.data.angerAt && !!this.world.rule('universalAnger'))); }
+  /** NeutralMob.forgetCurrentTargetAndRefreshUniversalAnger */
+  refreshUniversal() { this.calmDown(); this.data.angerEnd = this.world.gameTime() + (20 + this.rnd.int(20)) * 20; }
   /** Wolf.wantsToAttack: not creepers, not tame animals, not wolves of the same owner */
   wantsToAttack(t: Target): boolean {
     if (t.isPlayer) return false;
@@ -232,6 +234,7 @@ export function wolf(_biomeHas: (biome: string, tag: string) => boolean): MobDef
       // NonTameRandomTargetGoal: wild wolves hunt sheep, rabbits and foxes; any wolf goes for skeletons
       m.targets.add(5, new NearestMobTargetGoal(m, (o) => o.def.type === 'sheep' || o.def.type === 'rabbit' || o.def.type === 'fox', false, 10, () => !w.tame));
       m.targets.add(7, new NearestMobTargetGoal(m, (o) => (o.def.family ?? o.def.type) === 'skeleton' || o.def.type === 'wither_skeleton', false));
+      m.targets.add(8, new ResetUniversalAngerTargetGoal(m, true, (o) => (o as Wolf).refreshUniversal(), (o) => o instanceof Wolf));
     },
   };
 }

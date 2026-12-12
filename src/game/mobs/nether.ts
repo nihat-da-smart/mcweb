@@ -10,6 +10,7 @@ import { F } from '../../shared/stateinfo';
 import { triangle } from '../combat';
 import {
   Goal, MOVE, LOOK, homeOf, ZombieAttackGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, HurtByTargetGoal, PlayerTargetGoal, NearestMobTargetGoal, SpearUseGoal,
+  ResetUniversalAngerTargetGoal,
 } from './goals';
 import { ZombieAttackTurtleEggGoal } from './turtle';
 import { zombieAttributes, zombieDoorGoal } from './zombie';
@@ -58,8 +59,12 @@ export class Anger {
     // a creative player is forgiven (a dead one only by NeutralMob.playerDied)
     else if (at && at.isPlayer && at.creative) this.stop();
   }
-  /** NeutralMob.isAngryAt */
-  angryAt(t: Target): boolean { return t.alive && !t.creative && this.at === t; }
+  /** NeutralMob.isAngryAt: the persistent anger target, or with the game rule universal_anger any player while angry at nobody in particular */
+  angryAt(t: Target): boolean { return t.alive && !t.creative && (this.at === t || (t.isPlayer && this.atAllPlayers())); }
+  /** NeutralMob.isAngryAtAllPlayers */
+  atAllPlayers(): boolean { return !!this.m.world.rule('universalAnger') && this.angry && !this.at && !this.m.data.angryAtPlayer; }
+  /** NeutralMob.forgetCurrentTargetAndRefreshUniversalAnger */
+  refreshUniversal() { this.stop(); this.start(); }
   /** the persistent anger target is the player */
   angryAtPlayer(): boolean { return !!this.at?.isPlayer || !!this.m.data.angryAtPlayer; }
 }
@@ -350,6 +355,7 @@ export function netherMobs(base: Record<string, MobDef>, slimeDef: MobDef, h: Ne
         m.goals.add(8, new LookAtPlayerGoal(m, 8)); m.goals.add(8, new RandomLookAroundGoal(m));
         // the whole crowd around takes up the fight of one that is hurt; the player only while it is angry at them
         m.targets.add(1, new HurtByTargetGoal(m, true)); m.targets.add(2, new PlayerTargetGoal(m, () => z.anger.angryAt(m.world.player)));
+        m.targets.add(3, new ResetUniversalAngerTargetGoal(m, true, (o) => (o as ZombifiedPiglin).anger.refreshUniversal(), (o) => o instanceof ZombifiedPiglin));
       },
     },
     magma_cube: {

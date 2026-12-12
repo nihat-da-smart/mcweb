@@ -4,7 +4,8 @@
 // players build them from iron blocks under a carved pumpkin.
 import { isVillagePoi } from '../poi';
 import { Mob, MobDef, MobWorld, HurtSource, Target } from './entity';
-import { Goal, MOVE, LOOK, MeleeAttackGoal, LookAtPlayerGoal, RandomLookAroundGoal, HurtByTargetGoal, NearestMobTargetGoal, WaterAvoidingRandomStrollGoal, landRandomPos, defaultRandomPosTowards } from './goals';
+import { Goal, MOVE, LOOK, MeleeAttackGoal, LookAtPlayerGoal, RandomLookAroundGoal, HurtByTargetGoal, NearestMobTargetGoal, WaterAvoidingRandomStrollGoal, RandomStrollGoal, PlayerTargetGoal, ResetUniversalAngerTargetGoal, landRandomPos, landPosTowards, defaultRandomPosTowards } from './goals';
+import { Anger } from './nether';
 import { RangedAttackGoal } from './witch';
 import { Villager } from './villager';
 import { CopperGolem } from './coppergolem';
@@ -16,14 +17,19 @@ export class IronGolem extends Mob {
   attackTick = 0;
   /** offerFlowerTick: how long it still holds out the poppy */
   flowerTick = 0;
+  /** NeutralMob: angry for 20 to 39 seconds at whoever it went for (PERSISTENT_ANGER_TIME) */
+  readonly anger = new Anger(this, () => (20 + this.rnd.int(20)) * 20);
   constructor(w: MobWorld, def: MobDef) { super(w, def); }
   get playerCreated(): boolean { return !!this.data.playerCreated; }
+  playerDied() { if (this.anger.angryAtPlayer()) this.anger.stop(); }
   /** IronGolem.getCrackiness: none above three quarters of its health, then low, medium, high */
   crackiness(): number { const f = this.health / this.def.maxHealth; return f < 0.25 ? 3 : f < 0.5 ? 2 : f < 0.75 ? 1 : 0; }
   protected aiStep() {
     super.aiStep();
     if (this.attackTick > 0) this.attackTick--;
     if (this.flowerTick > 0) this.flowerTick--;
+    // (NeutralMob.updatePersistentAnger, staying angry while it has its target)
+    this.anger.update(true);
   }
   /** IronGolem.doHurtTarget: half the attack strength plus up to all of it, and the target is thrown upwards */
   attackTarget(t: Target): boolean {
@@ -72,37 +78,61 @@ class MoveTowardsTargetGoal extends Goal {
   }
   canContinue() { const m = this.m, t = m.target; return !m.nav.isDone() && !!t && t.alive && m.distSq(t.x, t.y, t.z) < this.within * this.within; }
   start() { this.m.nav.moveTo(this.pos[0], this.pos[1], this.pos[2], this.speed); }
-  stop() { this.m.target = null; }
 }
 /** the points of interest nearest a mob (the village it belongs to) */
 function poiNear(m: Mob, r: number) { return m.world.villagers?.pois.near(isVillagePoi, m.x, m.y, m.z, r) ?? []; }
-/** Level.isVillage: within a section of one with a point of interest */
+/** Level.isVillage: within a section of one with a claimed village point of interest */
 function inVillage(m: Mob): boolean {
   const sx = Math.floor(m.x) >> 4, sy = Math.floor(m.y) >> 4, sz = Math.floor(m.z) >> 4;
-  return poiNear(m, 40).some((p) => Math.max(Math.abs((p.x >> 4) - sx), Math.abs((p.y >> 4) - sy), Math.abs((p.z >> 4) - sz)) <= 1);
+  return poiNear(m, 40).some((p) => p.owners.length > 0 && Math.max(Math.abs((p.x >> 4) - sx), Math.abs((p.y >> 4) - sy), Math.abs((p.z >> 4) - sz)) <= 1);
 }
-/** MoveBackToVillageGoal and GolemRandomStrollInVillageGoal: about the village, back towards it when it strays */
-class VillageStrollGoal extends Goal {
-  private pos: P3 = [0, 0, 0];
-  constructor(private m: Mob, private speed: number) { super(); this.flags = MOVE; }
-  canUse() {
-    const m = this.m;
-    if (m.rnd.int(60) !== 0) return false;
-    let p: P3 | null;
-    if (inVillage(m)) {
-      // GolemRandomStrollInVillageGoal: a spot near a villager, or in the village
-      const vs = m.world.mobs.filter((o) => o instanceof Villager && o.alive && o.distSq(m.x, m.y, m.z) < 32 * 32);
-      const v = vs.length && m.rnd.int(2) === 0 ? vs[m.rnd.int(vs.length)] : null;
-      p = v ? defaultRandomPosTowards(m, 10, 7, v.x, v.y, v.z, Math.PI / 2) : landRandomPos(m, 10, 7);
-    } else {
-      const q = poiNear(m, 64)[0];
-      p = q ? defaultRandomPosTowards(m, 10, 7, q.x + 0.5, q.y, q.z + 0.5, Math.PI / 2) : landRandomPos(m, 10, 7);
-    }
-    if (!p) return false;
-    this.pos = p; return true;
+/** PoiManager.sectionsToVillage for the sections around a mob: the claimed village points of interest near enough to matter */
+function sectionDistance(m: Mob, radius: number): (sx: number, sy: number, sz: number) => number {
+  const pois = poiNear(m, (radius + 7) * 16 + 16).filter((p) => p.owners.length > 0);
+  return (sx, sy, sz) => { let best = 7; for (const p of pois) { const d = Math.max(Math.abs((p.x >> 4) - sx), Math.abs((p.y >> 4) - sy), Math.abs((p.z >> 4) - sz)); if (d < best) best = d; } return best; };
+}
+/**
+ * MoveBackToVillageGoal: out of a village, every few ticks a step of up to ten blocks towards the section about it (two
+ * sections each way) that is nearest a village, if one is nearer than its own (BehaviorUtils.findSectionClosestToVillage)
+ */
+class MoveBackToVillageGoal extends RandomStrollGoal {
+  constructor(m: Mob, speed: number) { super(m, speed, 10, false); }
+  canUse() { return !inVillage(this.mob) && super.canUse(); }
+  protected position(): P3 | null {
+    const m = this.mob, sx = Math.floor(m.x) >> 4, sy = Math.floor(m.y) >> 4, sz = Math.floor(m.z) >> 4, dist = sectionDistance(m, 2);
+    let bd = dist(sx, sy, sz), best: P3 | null = null;
+    // (SectionPos.cube: x fastest, then y, then z; the first of the nearest)
+    for (let dz = -2; dz <= 2; dz++) for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const d = dist(sx + dx, sy + dy, sz + dz); if (d < bd) { bd = d; best = [sx + dx, sy + dy, sz + dz]; } }
+    return best ? defaultRandomPosTowards(m, 10, 7, best[0] * 16 + 8.5, best[1] * 16 + 8, best[2] * 16 + 8.5, Math.PI / 2) : null;
   }
-  canContinue() { return !this.m.nav.isDone(); }
-  start() { this.m.nav.moveTo(this.pos[0], this.pos[1], this.pos[2], this.speed); }
+}
+/**
+ * GolemRandomStrollInVillageGoal: now and then (one in 120 ticks) a spot anywhere about, or towards a villager within 32
+ * blocks that wants a golem, or towards a claimed point of interest of a village section about it
+ */
+class GolemStrollInVillageGoal extends RandomStrollGoal {
+  constructor(m: Mob, speed: number) { super(m, speed, 240, false); }
+  protected position(): P3 | null {
+    const m = this.mob, R = () => m.rnd.float();
+    if (R() < 0.3) return landRandomPos(m, 10, 7);
+    const villager = (): P3 | null => {
+      const now = m.world.gameTime(), b = m.box(), vs = m.world.mobs.filter((o) => o instanceof Villager && o.alive && !o.removed && o.wantsGolem(now) && o.x > b[0] - 32 && o.x < b[3] + 32 && o.y > b[1] - 32 && o.y < b[4] + 32 && o.z > b[2] - 32 && o.z < b[5] + 32);
+      if (!vs.length) return null;
+      const v = vs[m.rnd.int(vs.length)]; return landPosTowards(m, 10, 7, v.x, v.z);
+    };
+    const poi = (): P3 | null => {
+      const sx = Math.floor(m.x) >> 4, sy = Math.floor(m.y) >> 4, sz = Math.floor(m.z) >> 4, dist = sectionDistance(m, 2), sections: P3[] = [];
+      for (let dz = -2; dz <= 2; dz++) for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (dist(sx + dx, sy + dy, sz + dz) === 0) sections.push([sx + dx, sy + dy, sz + dz]);
+      if (!sections.length) return null;
+      const s = sections[m.rnd.int(sections.length)], cx = s[0] * 16 + 8, cy = s[1] * 16 + 8, cz = s[2] * 16 + 8;
+      // (PoiManager.getInRange: any kind, claimed, within eight blocks of the section's middle)
+      const all = m.world.villagers?.pois.near(() => true, cx, cy, cz, 8, (p) => p.owners.length > 0) ?? [];
+      if (!all.length) return null;
+      const p = all[m.rnd.int(all.length)]; return landPosTowards(m, 10, 7, p.x + 0.5, p.z + 0.5);
+    };
+    const t = R() < 0.7 ? villager() ?? poi() : poi() ?? villager();
+    return t ?? landRandomPos(m, 10, 7);
+  }
 }
 /**
  * OfferFlowerGoal: in the day, once in a long while, a poppy held out for twenty seconds to the nearest villager or copper
@@ -207,11 +237,15 @@ export function golems(): Record<string, MobDef> {
       create: (w, d) => new IronGolem(w, d),
       goals: (m) => {
         const g = m as IronGolem;
-        m.goals.add(1, new MeleeAttackGoal(m, 1.0, true)); m.goals.add(2, new MoveTowardsTargetGoal(m, 0.9, 32)); m.goals.add(4, new VillageStrollGoal(m, 0.6));
+        m.goals.add(1, new MeleeAttackGoal(m, 1.0, true)); m.goals.add(2, new MoveTowardsTargetGoal(m, 0.9, 32)); m.goals.add(2, new MoveBackToVillageGoal(m, 0.6));
+        m.goals.add(4, new GolemStrollInVillageGoal(m, 0.6));
         m.goals.add(5, new OfferFlowerGoal(g)); m.goals.add(7, new LookAtPlayerGoal(m, 6)); m.goals.add(8, new RandomLookAroundGoal(m));
         m.targets.add(1, new DefendVillageTargetGoal(g)); m.targets.add(2, new HurtByTargetGoal(m, false, (t) => g.canTarget(t)));
+        // the player it is angry at, in sight
+        m.targets.add(3, new PlayerTargetGoal(m, () => g.canTarget(m.world.player) && g.anger.angryAt(m.world.player)));
         // the monsters about (Enemy, but not creepers)
         m.targets.add(3, new NearestMobTargetGoal(m, (o) => !!o.def.monster && o.def.type !== 'creeper', false, 5));
+        m.targets.add(4, new ResetUniversalAngerTargetGoal(m, false, (o) => (o as IronGolem).anger.refreshUniversal(), () => false));
       },
     },
   };

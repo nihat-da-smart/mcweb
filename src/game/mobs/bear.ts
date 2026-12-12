@@ -1,7 +1,7 @@
 // PolarBear (a NeutralMob): it stands up with a warning roar before it swipes, defends its cubs, hunts foxes and stays
 // angry for a while at whoever hurt it.
 import { Mob, MobDef, MobWorld, SpawnCheck, Target } from './entity';
-import { FloatGoal, PanicGoal, FollowParentGoal, RandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, MeleeAttackGoal, HurtByTargetGoal, PlayerTargetGoal, NearestMobTargetGoal } from './goals';
+import { FloatGoal, PanicGoal, FollowParentGoal, RandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, MeleeAttackGoal, HurtByTargetGoal, PlayerTargetGoal, NearestMobTargetGoal, ResetUniversalAngerTargetGoal } from './goals';
 
 // DamageTypeTags.PANIC_ENVIRONMENTAL_CAUSES
 const ENV_PANIC = new Set(['cactus', 'freeze', 'hot_floor', 'in_fire', 'lava', 'lightning_bolt', 'on_fire']);
@@ -18,6 +18,10 @@ export class PolarBear extends Mob {
   standScale(partial: number): number { return (this.standO + (this.stand - this.standO) * partial) / 6; }
   playWarning() { if (this.warningTicks <= 0) { this.playSound('entity.polar_bear.warning'); this.warningTicks = 40; } }
   playerDied() { const d = this.data; if (d.angerAt === 'player') { d.angerAt = undefined; d.angerEnd = -1; this.target = null; this.lastHurtByMob = null; } }
+  /** NeutralMob.isAngryAt for the player (with the game rule universal_anger any player while angry at nobody in particular) */
+  angryAtPlayer(): boolean { return this.angry && (this.data.angerAt === 'player' || (!this.data.angerAt && !!this.world.rule('universalAnger'))); }
+  /** NeutralMob.forgetCurrentTargetAndRefreshUniversalAnger */
+  refreshUniversal() { const d = this.data; d.angerAt = undefined; this.target = null; this.lastHurtByMob = null; d.angerEnd = this.world.gameTime() + (20 + this.rnd.int(20)) * 20; }
   tick() {
     super.tick();
     this.standO = this.stand; this.stand = Math.min(Math.max(this.stand + (this.standing ? 1 : -1), 0), 6);
@@ -77,8 +81,9 @@ export function polarBear(): MobDef {
       m.targets.add(1, new BearHurtByTargetGoal(b));
       // PolarBearAttackPlayersGoal: a grown bear with a cub within eight blocks goes for players within ten
       m.targets.add(2, new PlayerTargetGoal(m, () => !b.baby && b.world.mobs.some((o) => o.def.type === 'polar_bear' && o.baby && Math.abs(o.x - b.x) < 8.7 && Math.abs(o.z - b.z) < 8.7 && Math.abs(o.y - b.y) < 5.4 && b.distSq(b.world.player.x, b.world.player.y, b.world.player.z) < 100)));
-      m.targets.add(3, new PlayerTargetGoal(m, () => b.angry && b.data.angerAt === 'player'));
+      m.targets.add(3, new PlayerTargetGoal(m, () => b.angryAtPlayer()));
       m.targets.add(4, new NearestMobTargetGoal(m, (o) => o.def.type === 'fox', true, 10, () => !b.baby));
+      m.targets.add(5, new ResetUniversalAngerTargetGoal(m, false, (o) => (o as PolarBear).refreshUniversal(), () => false));
     },
   };
 }

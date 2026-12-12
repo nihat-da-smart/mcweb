@@ -7,7 +7,7 @@ import { FlyingMoveControl, LookControl } from './nav';
 import { PT } from './path';
 import {
   Goal, MOVE, FloatGoal, BreedGoal, TemptGoal, FollowParentGoal, MeleeAttackGoal, HurtByTargetGoal, TargetGoal, reduced,
-  hoverRandomPos, airAndWaterRandomPos, airRandomPosTowards, withinManhattan,
+  hoverRandomPos, airAndWaterRandomPos, airRandomPosTowards, withinManhattan, ResetUniversalAngerTargetGoal,
 } from './goals';
 import { F } from '../../shared/stateinfo';
 
@@ -172,8 +172,10 @@ export class Bee extends Mob {
   startAngerTimer() { this.data.angerEnd = this.world.gameTime() + 400 + this.rnd.int(381); }
   playerDied() { if (this.data.angerAt === 'player') this.stopBeingAngry(); }
   stopBeingAngry() { this.lastHurtByMob = null; this.data.angerAt = undefined; this.angerMob = null; this.target = null; this.data.angerEnd = -1; }
-  /** NeutralMob.isAngryAt (the player) */
-  isAngryAtPlayer(): boolean { return !this.world.player.creative && this.data.angerAt === 'player'; }
+  /** NeutralMob.isAngryAt (the player; with the game rule universal_anger any player while angry at nobody in particular) */
+  isAngryAtPlayer(): boolean { return !this.world.player.creative && (this.data.angerAt === 'player' || (!this.data.angerAt && this.angry && !!this.world.rule('universalAnger'))); }
+  /** NeutralMob.forgetCurrentTargetAndRefreshUniversalAnger */
+  refreshUniversal() { this.stopBeingAngry(); this.startAngerTimer(); }
   /** Bee.mobInteract: a wither rose or an eyeblossom it is fed poisons it; otherwise flowers are for breeding */
   static interact(m: Mob, item: string | null): boolean {
     if (item === 'wither_rose') { m.effects.add({ id: 'wither', dur: 40, amp: 0 }); return true; }
@@ -470,6 +472,7 @@ export function bee(): MobDef {
       m.goals.add(9, new FloatGoal(m));
       m.targets.add(1, new BeeHurtByOtherGoal(b));
       m.targets.add(2, new BeeBecomeAngryTargetGoal(b));
+      m.targets.add(3, new ResetUniversalAngerTargetGoal(m, true, (o) => (o as Bee).refreshUniversal(), (o) => o instanceof Bee));
     },
   };
 }
