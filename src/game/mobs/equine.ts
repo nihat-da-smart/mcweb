@@ -171,12 +171,13 @@ export class Horse extends Mob {
   /** getEquipSound: the saddle's own sound, else the item's */
   equipSound(id: string): string { return (this.world.itemData.get(id, 'equippable') as { equip_sound?: string } | undefined)?.equip_sound?.replace('minecraft:', '') ?? 'item.armor.equip_generic'; }
   /** Entity.attemptToShearEquipment: shears take off the body armour first, then the saddle; the item drops */
-  shearEquipment(): ItemStack | null {
+  shearEquipment(creative = false): ItemStack | null {
     if (this.ridden) return null;
     for (const i of [1, 0]) {
       const st = this.equip[i]; if (!st) continue;
       const e = this.world.itemData.get(st.id, 'equippable') as { can_be_sheared?: boolean; shearing_sound?: string } | undefined;
-      if (!e?.can_be_sheared) continue;
+      // (not what Curse of Binding holds on, but in creative)
+      if (!e?.can_be_sheared || (!creative && this.world.bound?.(st))) continue;
       this.equip[i] = null;
       this.playSound(e.shearing_sound?.replace('minecraft:', ''), 1, 1);
       return st;
@@ -312,9 +313,11 @@ export class Horse extends Mob {
   protected die() {
     super.die();
     const w = this.world;
-    for (const s of this.equip) if (s) w.spawnItem(this.x, this.y, this.z, s);
+    // (AbstractHorse.dropEquipment: nothing with Curse of Vanishing)
+    const keep = (s: ItemStack | null): s is ItemStack => !!s && !w.vanishes?.(s);
+    for (const s of this.equip) if (keep(s)) w.spawnItem(this.x, this.y, this.z, s);
     this.data.equip = [null, null];
-    if (this.data.items) for (const s of this.data.items as (ItemStack | null)[]) if (s) w.spawnItem(this.x, this.y, this.z, s);
+    if (this.data.items) for (const s of this.data.items as (ItemStack | null)[]) if (keep(s)) w.spawnItem(this.x, this.y, this.z, s);
     this.data.items = undefined;
     if (this.hasChest) { w.spawnItem(this.x, this.y, this.z, { id: 'chest', count: 1 }); this.data.chest = false; }
   }

@@ -4,6 +4,7 @@ import type { StateInfo } from '../shared/stateinfo';
 import type { GameData, Items, ItemStack } from './items';
 import type { Enchantments } from './enchant';
 import { LegacyRandom } from '../gen/random';
+import { applySetStewEffect } from './stew';
 
 export interface Rng { nextFloat(): number; nextInt(n: number): number; }
 export interface LootCtx {
@@ -218,6 +219,8 @@ export class Loot {
       case 'set_ominous_bottle_amplifier': { s.omen = Math.max(0, Math.min(4, this.int(f.amplifier))); break; }
       // SetPotionFunction: the potion of a potion, a tipped arrow (or a plain arrow, which then flies as one)
       case 'set_potion': s.potion = short(String(f.id)); break;
+      // SetStewEffectFunction: one more effect for a suspicious stew
+      case 'set_stew_effect': s = applySetStewEffect(s, f, (n) => this.rng.nextInt(n), (p) => this.int(p)); break;
       // SetItemDamageFunction: worn down to a share of its durability left (or by so much more)
       case 'set_damage': {
         const max = this.items.data.get(s.id, 'max_damage') ?? 0; if (max <= 0) break;

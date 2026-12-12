@@ -10,6 +10,8 @@ export interface MenuHost {
   /** Inventory.add */ give(s: ItemStack): boolean;
   /** Player.drop; `thrown`: thrown out by the player (thrownFromHand: counted as dropped) */ drop(s: ItemStack, thrown?: boolean): void;
   creative(): boolean;
+  /** EnchantmentEffectComponents.PREVENT_ARMOR_CHANGE: worn, it may not be taken off (Curse of Binding) */
+  bound?(s: ItemStack): boolean;
   /** the player's 41 inventory slots */ inventory: StackList;
   /** ItemStack.onCraftedBySystem: what a crafted item does once it is taken (a map zoomed out or locked gets its new map) */
   crafted?(s: ItemStack): void;
@@ -42,8 +44,10 @@ export class Slot {
 }
 /** ArmorSlot: one piece of the right kind */
 class ArmorSlot extends Slot {
-  constructor(list: StackList, slot: number, x: number, y: number, private kind: string, private items: Items) { super(list, slot, x, y); this.icon = 'container/slot/' + ({ head: 'helmet', chest: 'chestplate', legs: 'leggings', feet: 'boots' } as Record<string, string>)[kind]; }
+  constructor(list: StackList, slot: number, x: number, y: number, private kind: string, private items: Items, private host?: MenuHost) { super(list, slot, x, y); this.icon = 'container/slot/' + ({ head: 'helmet', chest: 'chestplate', legs: 'leggings', feet: 'boots' } as Record<string, string>)[kind]; }
   mayPlace(s: ItemStack): boolean { return this.items.data.get(s.id, 'equippable')?.slot === this.kind; }
+  /** ArmorSlot.mayPickup: not what Curse of Binding holds on, but in creative */
+  mayPickup(): boolean { const s = this.get(); return !s || !this.host?.bound || this.host.creative() || !this.host.bound(s); }
   maxStack(): number { return 1; }
 }
 /** ResultSlot: nothing goes in; taking the result uses up one of every ingredient */
@@ -297,7 +301,7 @@ export class InventoryMenu extends CraftingBase {
     const inv = host.inventory;
     this.add(new ResultSlot(this.result, 154, 28, this));
     for (let y = 0; y < 2; y++) for (let x = 0; x < 2; x++) this.add(new Slot(this.grid, x + y * 2, 98 + x * 18, 18 + y * 18));
-    ['head', 'chest', 'legs', 'feet'].forEach((kind, i) => this.add(new ArmorSlot(inv, 39 - i, 8, 8 + i * 18, kind, host.items)));
+    ['head', 'chest', 'legs', 'feet'].forEach((kind, i) => this.add(new ArmorSlot(inv, 39 - i, 8, 8 + i * 18, kind, host.items, host)));
     this.addInventory(8, 84);
     const off = this.add(new Slot(inv, 40, 77, 62)); off.icon = 'container/slot/shield';
   }

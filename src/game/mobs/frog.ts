@@ -332,7 +332,7 @@ export class Tadpole extends Brained(Fish) {
   setTadAge(a: number) {
     this.data.tadAge = a;
     if (a >= TICKS_TO_FROG && !this.removed && this.alive) {
-      const frog = this.world.convert(this, 'frog');
+      const frog = this.world.convert(this, 'frog', undefined, false);
       // (Frog.finalizeSpawn for the conversion: the colour of where it grew up)
       if (frog) { frog.def.finalize?.(frog, this.world.biomeAt(Math.floor(this.x), Math.floor(this.y), Math.floor(this.z))); frog.data.persistent = true; this.playSound('entity.tadpole.grow_up', 0.15, 1); }
     }

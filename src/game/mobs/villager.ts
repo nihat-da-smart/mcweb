@@ -613,8 +613,17 @@ export function cureTick(m: Mob) {
   m.data.cure -= amount;
   if (m.data.cure > 0) return;
   // finishConversion: a villager with all the zombie villager kept, a little sick, and grateful to the player who cured it
-  const v = m.world.convert(m, 'villager', 'entity.zombie_villager.converted') as Villager | null;
+  const v = m.world.convert(m, 'villager', 'entity.zombie_villager.converted', false) as Villager | null;
   if (!v) return;
+  // (Mob.dropPreservedEquipment: what it picked up itself falls where it was; what has Curse of Binding goes into the villager's
+  // inventory instead, at the slot's index within its kind (InventoryCarrier.getSlot 300 and up))
+  const kept = m.data.gearDrop as boolean[] | undefined, ar = m.data.armor as (ItemStack | null)[] | undefined;
+  const hand = m.hand ? (m.data.handStack as ItemStack | undefined) ?? { id: m.hand, count: 1 } : null, off = m.data.offhand ? (m.data.offStack as ItemStack | undefined) ?? { id: m.data.offhand as string, count: 1 } : null;
+  for (const [st, slot, index] of [[hand, 4, 0], [off, 5, 1], [ar?.[3], 3, 0], [ar?.[2], 2, 1], [ar?.[1], 1, 2], [ar?.[0], 0, 3]] as [ItemStack | null | undefined, number, number][]) {
+    if (!st) continue;
+    if (m.world.bound?.(st)) { if (index < v.inv.length) v.inv[index] = { ...st }; }
+    else if (kept?.[slot]) m.world.spawnItem(m.x, m.y, m.z, { ...st });
+  }
   copyVillagerData(m, v);
   v.effects.add({ id: 'nausea', dur: 200, amp: 0 });
   if (m.data.cureByPlayer) { v.gossip('major_positive', 20); v.gossip('minor_positive', 25); const adv = m.world.adv; adv?.curedZombieVillager(adv.mobEnt(m), adv.mobEnt(v)); }

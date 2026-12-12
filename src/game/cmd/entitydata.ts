@@ -14,6 +14,7 @@ import { stackTag, stackOf, textOf } from './itemnbt';
 import { mobEquipment } from './slots';
 import { type Display, isDisplayType, BILLBOARDS, ITEM_CONTEXTS, ALIGNS, identity, decompose, axisAngle, normalizeQ, type Transform, type V3, type Q4, type PlayerAction } from '../displays';
 import { renderText } from './text';
+import { readStew } from '../stew';
 import type { Cushion } from '../cushions';
 import { type Mannequin, MODEL_PARTS, ALL_PARTS, MANNEQUIN_POSES } from '../mobs/mannequin';
 import { DEFAULT_POSE as DEFAULT_STAND_POSE } from '../mobs/armorstand';
@@ -275,7 +276,7 @@ function kindData(g: Game, m: Mob, c: Compound) {
     case 'wolf': put(c, 'CollarColor', dye(d.collar, 'red')); break;
     case 'cat': put(c, 'CollarColor', dye(d.collar, 'red')); break;
     case 'chicken': put(c, 'IsChickenJockey', byte(!!d.jockey)); put(c, 'EggLayTime', int(d.egg ?? 6000)); break;
-    case 'mooshroom': put(c, 'Type', str(d.variant ?? 'red')); break;
+    case 'mooshroom': put(c, 'Type', str(d.variant ?? 'red')); if (d.stew) put(c, 'stew_effects', list((d.stew as { id: string; duration: number }[]).map((e) => compound(e.duration === 160 ? { id: str('minecraft:' + e.id) } : { id: str('minecraft:' + e.id), duration: int(e.duration) })))); break;
     case 'axolotl': put(c, 'Variant', int(Math.max(0, AXOLOTL.indexOf(d.variant ?? 'lucy')))); put(c, 'FromBucket', byte(!!d.fromBucket)); break;
     case 'parrot': put(c, 'Variant', int(Math.max(0, PARROT.indexOf(d.variant ?? 'red_blue')))); break;
     case 'rabbit': put(c, 'RabbitType', int(RABBIT[d.variant ?? 'brown'] ?? 0)); put(c, 'MoreCarrotTicks', int(d.carrots ?? 0)); break;
@@ -540,7 +541,7 @@ export function loadKind(m: Mob, tag: Compound) {
   switch (t) {
     case 'sheep': setFlag(d, 'sheared', getBool(tag, 'Sheared', false)); d.color = dyeOf(tag.v.get('Color'), 'white'); break;
     case 'wolf': case 'cat': d.collar = dyeOf(tag.v.get('CollarColor'), 'red'); break;
-    case 'mooshroom': d.variant = getString(tag, 'Type') ?? 'red'; break;
+    case 'mooshroom': { d.variant = getString(tag, 'Type') ?? 'red'; const se = tag.v.get('stew_effects'); d.stew = se ? readStew(se) : undefined; break; }
     case 'axolotl': d.variant = AXOLOTL[getInt(tag, 'Variant', 0)] ?? 'lucy'; setFlag(d, 'fromBucket', getBool(tag, 'FromBucket', false)); break;
     case 'parrot': d.variant = PARROT[getInt(tag, 'Variant', 0)] ?? 'red_blue'; break;
     case 'rabbit': { const n = getInt(tag, 'RabbitType', 0); d.variant = Object.keys(RABBIT).find((k) => RABBIT[k] === n) ?? 'brown'; break; }

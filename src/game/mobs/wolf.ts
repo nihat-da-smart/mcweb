@@ -77,12 +77,12 @@ export class Wolf extends Mob {
     }
   }
   /** the armour always drops when the wolf dies (setItemSlotAndDropWhenKilled) */
-  protected die() { const st = this.bodyArmor; super.die(); if (st) { this.world.spawnItem(this.x, this.y, this.z, st); this.data.body = null; } }
+  protected die() { const st = this.bodyArmor; super.die(); if (st) { if (!this.world.vanishes?.(st)) this.world.spawnItem(this.x, this.y, this.z, st); this.data.body = null; } }
   /** Mob.attemptToShearEquipment: shears take the armour off (for the owner) */
-  shearArmor(): ItemStack | null {
+  shearArmor(creative = false): ItemStack | null {
     const st = this.bodyArmor; if (!st) return null;
     const e = this.world.itemData.get(st.id, 'equippable') as { can_be_sheared?: boolean; shearing_sound?: string } | undefined;
-    if (!e?.can_be_sheared) return null;
+    if (!e?.can_be_sheared || (!creative && this.world.bound?.(st))) return null;
     this.data.body = null; this.playSound(e.shearing_sound?.replace('minecraft:', ''), 1, 1);
     return st;
   }

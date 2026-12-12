@@ -266,7 +266,7 @@ export class Allay extends BrainMob {
     const w = this.world, s = this.inv; this.inv = null;
     if (s) w.spawnItem(this.x, this.y, this.z, s);
     const h = this.handStack;
-    if (h && !h.ench?.vanishing_curse) { w.spawnItem(this.x, this.y, this.z, h); this.setHand(null); }
+    if (h && !(w.vanishes ? w.vanishes(h) : h.ench?.vanishing_curse)) { w.spawnItem(this.x, this.y, this.z, h); this.setHand(null); }
   }
 }
 

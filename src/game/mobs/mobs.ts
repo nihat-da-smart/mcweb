@@ -27,6 +27,7 @@ import { parseSeed } from '../../engine/game';
 import { F } from '../../shared/stateinfo';
 import { LegacyRandom, WorldgenRandom } from '../../gen/random';
 import type { ItemStack } from '../items';
+import { FLOWER_STEW, setStewEffects, type StewEffect } from '../stew';
 import { Mob, MobDef, MobWorld, PlayerRef, HurtSource, Target, NOT_IN_PEACEFUL, type SpawnReason } from './entity';
 import { Raider } from './raider';
 import { EvokerFangs } from './illager';
@@ -140,7 +141,7 @@ export class Mobs {
       itemCrumb: (id, x, y, z) => g.effects.item(id, x, y, z, 0, 0, 0, 1),
       spawn: (type, x, y, z, baby, reason) => this.spawn(type, x, y, z, baby, undefined, undefined, reason),
       ride: (r, v) => this.ride(r, v), lightning: (x, y, z, vis) => g.weather.strike(x, y, z, vis),
-      convert: (mob, type, sound) => this.convert(mob, type, sound),
+      convert: (mob, type, sound, keep, keepLoot) => this.convert(mob, type, sound, keep, keepLoot),
       hurtPlayer: (type, amount, src) => sv().hurt(type, amount, src ?? null),
       launchPlayer: (vy, vx = 0, vz = 0) => { g.player.vy += vy; g.player.vx += vx; g.player.vz += vz; },
       throwProjectile: (owner, item, x, y, z, dx, dy, dz, pow, unc) => g.projectiles.throwFromMob(owner, item, x, y, z, dx, dy, dz, pow, unc),
@@ -241,6 +242,14 @@ export class Mobs {
         items: (box) => self.world.villagers!.items(box),
       },
       heightNoLeaves: (x, z) => self.heightNoLeavesAt(x, z),
+      equipmentDropChance: (m, chance) => {
+        // (only the player's gear has enchantments that act on it here; a mob's own Looting would need its weapon's)
+        if (!m.killer?.isPlayer) return chance;
+        const inv = sv().inv, ctx = { entity: m.def.type, attacker: 'player', directAttacker: 'player', damage: m.recentDamage() ?? undefined, tool: inv.held };
+        return sv().ench.equipmentDrops([[inv.held, 'mainhand'], [inv.items[40], 'offhand'], [inv.items[39], 'head'], [inv.items[38], 'chest'], [inv.items[37], 'legs'], [inv.items[36], 'feet']], ctx, sv().erand, chance);
+      },
+      vanishes: (s) => sv().ench.has(s, 'prevent_equipment_drop'),
+      bound: (s) => sv().ench.has(s, 'prevent_armor_change'),
       playerHas: (id) => sv().effects.has(id), playerHealth: () => sv().health,
       playerEffect: (id) => { const e = sv().effects.list.get(id); return e ? { amp: e.amp, dur: e.dur } : null; },
       removePlayerEffect: (id) => sv().effects.remove(id),
@@ -518,13 +527,15 @@ export class Mobs {
   /** a new mob of a kind (some kinds have a class of their own) */
   private make(def: MobDef): Mob { return def.create ? def.create(this.world, def) : new Mob(this.world, def); }
   /** Mob.convertTo: the mob is replaced by one of another kind with its age, rotation, health share, equipment and data */
-  convert(mob: Mob, type: string, sound?: string): Mob | null {
+  convert(mob: Mob, type: string, sound?: string, keep = true, keepLoot = keep): Mob | null {
     const def = this.defs[type]; if (!def || mob.removed) return null;
     const n = this.make(def); n.setPos(mob.x, mob.y, mob.z); n.yRot = n.yRotO = mob.yRot; n.yBodyRot = n.yBodyRotO = mob.yBodyRot; n.yHeadRot = n.yHeadRotO = mob.yHeadRot; n.xRot = mob.xRot;
-    n.age = mob.age; n.hand = mob.hand; n.vx = mob.vx; n.vy = mob.vy; n.vz = mob.vz; n.fireTicks = mob.fireTicks;
+    n.age = mob.age; if (keep) n.hand = mob.hand; n.vx = mob.vx; n.vy = mob.vy; n.vz = mob.vz; n.fireTicks = mob.fireTicks;
     if (mob.data.persistent) n.data.persistent = true;
-    // (ConversionType.SINGLE: the equipment and what may drop of it, whether it picks up loot, its name)
-    for (const k of ['armor', 'gearDrop', 'handStack', 'handEnch', 'offhand', 'offStack', 'pickUpLoot', 'customName']) if (mob.data[k] !== undefined) n.data[k] = JSON.parse(JSON.stringify(mob.data[k]));
+    // (ConversionType.SINGLE: the equipment and what may drop of it where the conversion keeps it, whether it picks up loot where
+    // that is kept, and its name)
+    const keys = [...(keep ? ['armor', 'gearDrop', 'dropChances', 'handStack', 'handEnch', 'offhand', 'offStack'] : []), ...(keepLoot ? ['pickUpLoot'] : []), 'customName'];
+    for (const k of keys) if (mob.data[k] !== undefined) n.data[k] = JSON.parse(JSON.stringify(mob.data[k]));
     // (its tags, and its team: the new mob joins the team the old one leaves)
     if (Array.isArray(mob.data.tags) || (mob as { cmdTags?: Set<string> }).cmdTags?.size) for (const t of tagsOf(mob)) tagsOf(n).add(t);
     const was = mobUuidIfAny(mob), team = was ? this.game.scoreboard.teamOfHolder(was) : undefined;
@@ -1904,8 +1915,22 @@ export class Mobs {
         return;
       }
       if (affected !== 'victim' || !m.alive) return;
-      const t = String(e.type).replace(/^minecraft:/, '');
-      if (t === 'ignite') m.fireTicks = Math.max(m.fireTicks, Math.floor(sv.ench.value(e.duration, l) * 20));
+      const run = (q: any) => {
+        const t = String(q.type).replace(/^minecraft:/, '');
+        if (t === 'all_of') { for (const x of q.effects ?? []) run(x); return; }
+        if (t === 'ignite') m.fireTicks = Math.max(m.fireTicks, Math.floor(sv.ench.value(q.duration, l) * 20));
+        // ApplyMobEffect (Bane of Arthropods): one of the effects, for a random time and strength between the bounds
+        else if (t === 'apply_mob_effect') {
+          const ids = (Array.isArray(q.to_apply) ? q.to_apply : [q.to_apply]).filter((x: unknown) => typeof x === 'string' && !x.startsWith('#'));
+          if (!ids.length) return;
+          const id = String(ids[ids.length > 1 ? m.rnd.int(ids.length) : 0]).replace(/^minecraft:/, '');
+          const between = (lo: number, hi: number) => lo + m.rnd.float() * (hi - lo);
+          const dur = Math.round(between(sv.ench.value(q.min_duration, l), sv.ench.value(q.max_duration, l)) * 20);
+          const amp = Math.max(0, Math.round(between(sv.ench.value(q.min_amplifier, l), sv.ench.value(q.max_amplifier, l))));
+          m.effects.add({ id, dur, amp });
+        }
+      };
+      run(e);
     });
   }
   /** `spin`: a riptide spin's blow (LivingEntity.doAutoAttackOnTouch), with its own damage and the trident that flung the player */
@@ -2016,7 +2041,7 @@ export class Mobs {
     if (!m.alive) return false;
     if (m.def.type === 'mooshroom' && !m.baby) {
       m.playSound('entity.mooshroom.shear', 1, 1);
-      const drops = this.world.loot('shearing/mooshroom/' + (m.data.variant ?? 'red'), m), cow = this.convert(m, 'cow');
+      const drops = this.world.loot('shearing/mooshroom/' + (m.data.variant ?? 'red'), m), cow = this.convert(m, 'cow', undefined, false);
       if (cow) {
         g.effects.spawn('explosion', m.x, m.y + m.height * 0.5, m.z);
         for (const s of drops) for (let i = 0; i < s.count; i++) g.survival.entities.spawn(m.x, m.y + m.height, m.z, { id: s.id, count: 1 });
@@ -2107,11 +2132,25 @@ export class Mobs {
       if (!sv.creative) sv.damageHeld(1);
       return true;
     }
-    // MushroomCow.mobInteract: a bowl fills with stew; shears take the mushrooms and leave a plain cow
+    // MushroomCow.mobInteract: a bowl fills with stew (a suspicious one with what a brown one was fed, which it then forgets);
+    // shears take the mushrooms and leave a plain cow; a brown one eats a flower when it has not one in it already
     if (m.def.type === 'mooshroom' && !m.baby && held?.id === 'bowl') {
-      m.playSound('entity.mooshroom.milk', 1, 1);
-      if (sv.creative) { if (!sv.inv.items.some((s) => s && s.id === 'mushroom_stew')) sv.inv.add({ id: 'mushroom_stew', count: 1 }); }
-      else { sv.consumeHeld(); const st: ItemStack = { id: 'mushroom_stew', count: 1 }; if (!sv.inv.held) sv.inv.items[sv.inv.heldSlot] = st; else if (!sv.inv.add(st)) sv.throwItem(st); }
+      const fed = m.data.stew as StewEffect[] | undefined, st: ItemStack = { id: fed ? 'suspicious_stew' : 'mushroom_stew', count: 1 };
+      if (fed) { setStewEffects(st, fed); m.data.stew = undefined; }
+      m.playSound(fed ? 'entity.mooshroom.suspicious_milk' : 'entity.mooshroom.milk', 1, 1);
+      // (ItemUtils.createFilledResult: in creative one more only when there is none like it)
+      if (sv.creative) { if (!sv.inv.items.some((s) => s && this.game.survival.items.same(s, st))) sv.inv.add(st); }
+      else { sv.consumeHeld(); if (!sv.inv.held) sv.inv.items[sv.inv.heldSlot] = st; else if (!sv.inv.add(st)) sv.throwItem(st); }
+      return true;
+    }
+    if (m.def.type === 'mooshroom' && !m.baby && m.data.variant === 'brown' && held && FLOWER_STEW[held.id]) {
+      if (m.data.stew) for (let i = 0; i < 2; i++) this.world.particle('smoke', m.x + m.rnd.gaussian() * 0.5, m.y + m.height * 0.5, m.z + m.rnd.gaussian() * 0.5, m.rnd.gaussian() * 0.2, m.rnd.gaussian() * 0.2, m.rnd.gaussian() * 0.2);
+      else {
+        if (!sv.creative) sv.consumeHeld();
+        for (let i = 0; i < 4; i++) this.world.particle('effect', m.x + m.rnd.gaussian() * 0.5, m.y + m.height * 0.5, m.z + m.rnd.gaussian() * 0.5, m.rnd.gaussian() * 0.2, m.rnd.gaussian() * 0.2, m.rnd.gaussian() * 0.2, [1, 1, 1]);
+        m.data.stew = [{ ...FLOWER_STEW[held.id] }];
+        m.playSound('entity.mooshroom.eat', 2, 1);
+      }
       return true;
     }
     if (m.def.type === 'mooshroom' && !m.baby && held?.id === 'shears') {
@@ -2165,12 +2204,12 @@ export class Mobs {
     }
     // Entity.interact: shears take off a mount's armour, then its saddle (Mob.attemptToShearEquipment)
     if (m instanceof Horse && held?.id === 'shears' && !g.input.shift) {
-      const st = m.shearEquipment();
+      const st = m.shearEquipment(sv.creative);
       // (Mob.shearItem: GameEvent.SHEAR)
       if (st) { g.advancements.itemEntity('player_sheared_equipment', st, g.advancements.mobEnt(m)); sv.entities.spawn(m.x, m.y + (m.def.seat ?? 0), m.z, st); g.vibes.post('shear', m.x, m.y, m.z, this.player); this.interactQuiet = true; if (!sv.creative) sv.damageHeld(1); return true; }
     }
     // Mob.attemptToShearEquipment: shears take a pig's or strider's saddle off
-    if (m instanceof SteerableMob && held?.id === 'shears' && m.saddled && !g.input.shift) {
+    if (m instanceof SteerableMob && held?.id === 'shears' && m.saddled && !g.input.shift && (sv.creative || !sv.ench.has(m.data.saddle, 'prevent_armor_change'))) {
       const st = m.data.saddle; m.data.saddle = undefined;
       g.advancements.itemEntity('player_sheared_equipment', st, g.advancements.mobEnt(m));
       sv.entities.spawn(m.x, m.y + 1, m.z, st); m.playSound('item.saddle.unequip', 1, 1);
@@ -2229,7 +2268,7 @@ export class Mobs {
     // Wolf.mobInteract: taming, feeding, collars, sitting down
     // Mob.attemptToShearEquipment: shears take a tame wolf's armour off
     if (m instanceof Wolf && held?.id === 'shears' && m.tame && !g.input.shift) {
-      const st = m.shearArmor();
+      const st = m.shearArmor(sv.creative);
       if (st) { g.advancements.itemEntity('player_sheared_equipment', st, g.advancements.mobEnt(m)); sv.entities.spawn(m.x, m.y + 0.81875, m.z, st); g.vibes.post('shear', m.x, m.y, m.z, this.player); this.interactQuiet = true; if (!sv.creative) sv.damageHeld(1); return true; }
     }
     if (m instanceof Wolf) { const r = m.interactWith(held?.id ?? null, held ?? null); if (r) { if (r === 'used' && !sv.creative) sv.consumeHeld(); return true; } }

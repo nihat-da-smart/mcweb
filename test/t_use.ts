@@ -67,9 +67,7 @@ const ctx = { facing: 2, emptyHand: true };
   check('note cycles', blocks.get(sim.get(0, 64, 0), 'note'), '1'); check('note sound', sounds.join(','), 'block.note_block.basedrum');
   sim.setBlock(0, 63, 0, st('oak_planks'), 3);
   check('instrument follows the block below', blocks.get(sim.get(0, 64, 0), 'instrument'), 'bass');
-  sim.setBlock(2, 64, 0, st('cake'), 11); for (let i = 0; i < 6; i++) sim.useBlock(2, 64, 0, ctx);
-  check('cake after six bites', blocks.get(sim.get(2, 64, 0), 'bites'), '6'); sim.useBlock(2, 64, 0, ctx);
-  check('cake eaten', blocks.name(sim.get(2, 64, 0)), 'air');
+  // (eating cake is the game's: it needs the player's hunger, so the simulation's use does not do it)
   sim.setBlock(4, 64, 0, st('candle', { lit: 'true' }), 11);
   check('candle needs an empty hand', sim.useBlock(4, 64, 0, { facing: 2, emptyHand: false }), 0); sim.useBlock(4, 64, 0, ctx);
   check('candle put out', blocks.get(sim.get(4, 64, 0), 'lit'), 'false');

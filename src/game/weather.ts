@@ -235,9 +235,9 @@ export class Weather {
       if (!m.alive || m.removed || !hit(m.box())) continue;
       struck.push(m);
       // Villager.thunderHit: a villager struck by lightning becomes a witch
-      if (m.def.type === 'villager') { (m as any).releaseAllPois?.(); const w = g.mobs.convert(m, 'witch'); if (w) { w.data.persistent = true; continue; } }
+      if (m.def.type === 'villager') { (m as any).releaseAllPois?.(); const w = g.mobs.convert(m, 'witch', undefined, false); if (w) { w.data.persistent = true; continue; } }
       // Pig.thunderHit: a pig becomes a zombified piglin, with a golden sword if its hand was empty, that never despawns
-      if (m.def.type === 'pig') { const z = g.mobs.convert(m, 'zombified_piglin'); if (z) { if (!z.hand) z.hand = 'golden_sword'; z.data.persistent = true; continue; } }
+      if (m.def.type === 'pig') { const z = g.mobs.convert(m, 'zombified_piglin', undefined, false, true); if (z) { z.hand = 'golden_sword'; z.data.persistent = true; continue; } }
       // Turtle.thunderHit: lightning kills a turtle outright (its loot table gives a bowl for that)
       if (m.def.type === 'turtle') { m.hurt('lightning_bolt', 3.4e38, null); continue; }
       m.fireTicks++; m.hurt('lightning_bolt', 5, null);

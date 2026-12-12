@@ -11,7 +11,8 @@ import { Entities, type ItemEntity } from './entities';
 import { Orbs } from './xporbs';
 import { Enchantments } from './enchant';
 import { Recipes } from './recipes';
-import { EffectHolder, potionEffects, type Effect } from './effects';
+import { EffectHolder, INSTANT_EFFECTS, potionEffects, type Effect } from './effects';
+import { stewEffects } from './stew';
 import type { MenuHost } from './menu';
 import type { HurtSource, Mob } from './mobs/entity';
 import { attributeValue, type AttributeModifier } from '../shared/itemdata';
@@ -182,7 +183,8 @@ export class Survival {
     this.recipes.curse = (id) => this.ench.inTag(id, 'curse');
     this.blockEntities = new BlockEntities(game);
     this.transfer = new Transfer(game);
-    this.host = { items: this.items, inventory: this.inv, give: (s) => this.inv.add(s), drop: (s, thrown) => { this.throwItem(s, false, thrown); }, creative: () => this.creative, crafted: (s) => game.maps?.postProcess(s), stat: (t, id, n) => this.stats.award(t, id, n), get adv() { return game.advancements; },
+    this.host = { items: this.items, inventory: this.inv, give: (s) => this.inv.add(s), drop: (s, thrown) => { this.throwItem(s, false, thrown); }, creative: () => this.creative,
+      bound: (s) => this.ench.has(s, 'prevent_armor_change'), crafted: (s) => game.maps?.postProcess(s), stat: (t, id, n) => this.stats.award(t, id, n), get adv() { return game.advancements; },
       // ResultContainer.setRecipeUsed: with limited crafting only the recipes the player knows make anything
       canUseRecipe: (id) => !game.rules.limitedCrafting || this.recipes.isSpecial(id) || game.advancements.recipes.has(id),
       bundles: this.bundles, sound: (k, v, p) => { const pl = game.player; game.sounds.play(k, v, p, [pl.x, pl.y, pl.z]); } };
@@ -879,6 +881,8 @@ export class Survival {
     g.vibes.post('entity_die', p.x, p.y, p.z, g.mobs.player);
     // Inventory.dropAll: every stack is thrown in a random direction (with the game rule keep_inventory all of it stays)
     if (!g.rules.keepInventory) {
+      // Player.destroyVanishingCursedItems: what has Curse of Vanishing is gone, then the rest is thrown
+      for (let i = 0; i < this.inv.items.length; i++) { const s = this.inv.items[i]; if (s && this.ench.has(s, 'prevent_equipment_drop')) this.inv.items[i] = null; }
       for (let i = 0; i < this.inv.items.length; i++) { const s = this.inv.items[i]; if (!s) continue; this.inv.items[i] = null; this.throwItem(s, true); }
       // Player.getBaseExperienceReward: seven points a level, a hundred at most, as orbs where the player died
       if (!this.spectator && !this.xpConsumed) this.orbs.award(p.x, p.y, p.z, Math.min(this.xpLevel * 7, 100));
@@ -1573,7 +1577,8 @@ export class Survival {
     const eq = d.get(s.id, 'equippable'), slot: number | undefined = eq ? EQUIPMENT[eq.slot] : undefined;
     if (eq && eq.swappable !== false && slot !== undefined) {
       const inv = this.inv, worn = inv.items[slot];
-      if (this.items.same(s, worn)) return 0;
+      // (nothing worn with Curse of Binding comes off, but in creative)
+      if (this.items.same(s, worn) || (worn && !this.creative && this.ench.has(worn, 'prevent_armor_change'))) return 0;
       this.stats.award('used', s.id);
       if (s.count <= 1) { inv.items[slot] = this.creative ? this.items.copy(s) : s; inv.items[inv.heldSlot] = worn ?? (this.creative ? s : null); }
       else {
@@ -1792,6 +1797,10 @@ export class Survival {
     // OminousBottleAmplifier.onConsume: an hour and forty minutes of Bad Omen of the bottle's level
     const omen = g.itemData.get(s.id, 'ominous_bottle_amplifier');
     if (typeof omen === 'number') this.effects.add({ id: 'bad_omen', dur: 120000, amp: s.omen ?? omen, ambient: false, particles: false, icon: true });
+    // SuspiciousStewEffects.onConsume: each of its effects (an instantaneous one too lasts its ticks: saturation feeds every tick)
+    for (const e of stewEffects(s)) this.effects.add({ id: e.id, dur: e.duration, amp: 0 });
+    // PotionContents.onConsume: an instantaneous effect at once, the others for their time
+    if (s.potion) for (const [id, dur, amp] of potionEffects(s.potion)) { if (INSTANT_EFFECTS.has(id)) this.effects.instant(id, amp, 1); else this.effects.add({ id, dur, amp }); }
     for (const e of c?.on_consume_effects ?? []) {
       const t = String(e.type).replace(/^minecraft:/, '');
       // PlaySoundConsumeEffect: at the player, for everyone around
@@ -1801,7 +1810,6 @@ export class Survival {
       else if (t === 'clear_all_effects') this.effects.clear();
       else if (t === 'teleport_randomly') this.teleportRandomly(e.diameter ?? 16);
     }
-    if (s.potion) for (const [id, dur, amp] of potionEffects(s.potion)) this.effects.add({ id, dur, amp });
   }
   /**
    * TeleportRandomlyConsumeEffect (chorus fruit): up to sixteen tries at a random place within the diameter, down to the

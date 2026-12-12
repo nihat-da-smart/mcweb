@@ -299,6 +299,9 @@ Ported from the game code and data, checked with small test worlds and by eye:
 - cats turn up in villages and swamp huts; one night in ten a village may be besieged by zombies; villagers throw
   gifts to a hero of the village; llamas follow a led llama in a caravan; zombies roam through villages at night (and
   foxes stroll in); dolphins race alongside your boat; foxes and rabbits climb out of powder snow
+- Curse of Binding keeps armour on, Curse of Vanishing destroys its item on death, Looting makes mobs drop their gear
+  more often, Bane of Arthropods slows spiders; a brown mooshroom fed a flower gives a suspicious stew, and stews
+  (crafted, from chests, from farmers) carry their effects; potion tooltips list what the effects change
 - saplings growing into trees by themselves or with bone meal, using the same tree features as world
   generation (2x2 trees, bee nests near flowers, mangrove propagules, azaleas)
 - animals: pigs, cows, sheep and chickens. They start out with new chunks the way the game places them

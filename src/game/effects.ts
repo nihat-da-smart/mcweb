@@ -15,7 +15,16 @@ export const EFFECTS: Record<string, { color: number; cat: number }> = {
   darkness: { color: 2696993, cat: -1 }, trial_omen: { color: 1484454, cat: 0 }, raid_omen: { color: 14565464, cat: 0 }, wind_charged: { color: 12438015, cat: -1 },
   weaving: { color: 7891290, cat: -1 }, oozing: { color: 10092451, cat: -1 }, infested: { color: 9214860, cat: -1 }, breath_of_the_nautilus: { color: 65518, cat: 1 },
 };
-const INSTANT = new Set(['instant_health', 'instant_damage', 'saturation']);
+/** MobEffect.addAttributeModifier: the attribute an effect changes, by how much a level (AttributeTemplate.create), and how */
+export const EFFECT_MODIFIERS: Record<string, [string, number, 'add_value' | 'add_multiplied_base' | 'add_multiplied_total']> = {
+  speed: ['movement_speed', Math.fround(0.2), 'add_multiplied_total'], slowness: ['movement_speed', Math.fround(-0.15), 'add_multiplied_total'],
+  haste: ['attack_speed', Math.fround(0.1), 'add_multiplied_total'], mining_fatigue: ['attack_speed', Math.fround(-0.1), 'add_multiplied_total'],
+  strength: ['attack_damage', 3, 'add_value'], jump_boost: ['safe_fall_distance', 1, 'add_value'], invisibility: ['waypoint_transmit_range', -1, 'add_multiplied_total'],
+  weakness: ['attack_damage', -4, 'add_value'], health_boost: ['max_health', 4, 'add_value'], absorption: ['max_absorption', 4, 'add_value'],
+  luck: ['luck', 1, 'add_value'], unluck: ['luck', -1, 'add_value'],
+};
+/** MobEffect.isInstantaneous */
+export const INSTANT_EFFECTS = new Set(['instant_health', 'instant_damage', 'saturation']);
 /** MobEffect.setBlendDuration: the effects that fade in and out, and over how many ticks (MobEffects.DARKNESS) */
 const BLEND: Record<string, number> = { darkness: 22 };
 /** Potions: the name the potion is known by, and its effects [effect, ticks, amplifier] */
@@ -77,7 +86,8 @@ export class EffectHolder {
   /** LivingEntity.addEffect and MobEffectInstance.update: a stronger level replaces, the same level lasts longer */
   add(e: Effect, source?: unknown): boolean {
     if (this.host.canBeAffected && !this.host.canBeAffected(e.id)) return false;
-    if (INSTANT.has(e.id)) { this.instant(e.id, e.amp, 1); return true; }
+    // (an instantaneous effect added this way is kept like any other and does its work every tick it lasts:
+    // InstantenousMobEffect.shouldApplyEffectTickThisTick; potions and splashes apply theirs at once with instant)
     const old = this.list.get(e.id);
     if (!old) { this.list.set(e.id, { ...e }); this.added(e); this.host.added?.(e.id, e.amp); this.onChange?.(source ?? null); return true; }
     let changed = false;
@@ -110,6 +120,8 @@ export class EffectHolder {
       else if (id === 'regeneration') { const i = 50 >> amp; if ((i > 0 ? d % i === 0 : true) && h.health < h.maxHealth) h.heal(1); }
       else if (id === 'hunger') h.exhaust?.(0.005 * (amp + 1));
       else if (id === 'saturation') h.feed?.(amp + 1, 1);
+      // HealOrHarmMobEffect.applyEffectTick: four (or six of magic) doubled by the level, every tick
+      else if (id === 'instant_health' || id === 'instant_damage') { if ((id === 'instant_health') !== h.undead) h.heal(Math.max(4 << amp, 0)); else h.hurt('magic', 6 << amp); }
       // BadOmenMobEffect and RaidOmenMobEffect (every tick, and when one tick is left)
       else if ((id === 'bad_omen' || (id === 'raid_omen' && e.dur === 1)) && h.special && !h.special(id, amp, e.dur)) { this.remove(id); continue; }
       if (e.dur > 0) e.dur--;

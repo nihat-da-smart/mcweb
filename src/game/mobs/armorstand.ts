@@ -154,7 +154,7 @@ export class ArmorStand extends Mob {
     for (const s of ['mainhand', 'offhand', 'feet', 'legs', 'chest', 'head'] as StandSlot[]) {
       const st = this.slotItem(s); if (!st) continue;
       this.setSlotItem(s, null, false);
-      if (!st.ench?.vanishing_curse) this.pop(Math.floor(this.y) + 1, st);
+      if (!(this.world.vanishes ? this.world.vanishes(st) : st.ench?.vanishing_curse)) this.pop(Math.floor(this.y) + 1, st);
     }
   }
   /** Block.popResource: in the block, a little off its middle */

@@ -1,6 +1,7 @@
 // Crafting recipes (RecipeManager for the crafting type): shaped, shapeless and transmute recipes from the game data, and
 // the special ones that build their result from what goes in (fireworks, dyed leather, repairs, tipped arrows).
 import type { FireworkExplosion, GameData, Items, ItemStack } from './items';
+import { STEW_COMPONENT, setStewEffects, stewFromJson } from './stew';
 
 type Ingredient = string | string[];
 interface Shaped { kind: 0; id: string; w: number; h: number; cells: (Ingredient | null)[]; count: number; symmetrical: boolean; result: ItemStack; }
@@ -67,7 +68,13 @@ export class Recipes {
       }
       if (type === 'crafting_special_mapextending') { this.crafting.push({ kind: 3, id, type, def: r, result: { id: '', count: 1 } }); continue; }
       if (!r.result || (typeof r.result !== 'string' && typeof r.result.id !== 'string')) continue;
-      const result = (): ItemStack => (typeof r.result === 'string' ? { id: short(r.result), count: 1 } : { id: short(r.result.id), count: r.result.count ?? 1 });
+      const result = (): ItemStack => {
+        if (typeof r.result === 'string') return { id: short(r.result), count: 1 };
+        const s: ItemStack = { id: short(r.result.id), count: r.result.count ?? 1 };
+        // (the components of the result: the effects of a suspicious stew)
+        const stew = r.result.components?.[STEW_COMPONENT]; if (stew) setStewEffects(s, stewFromJson(stew));
+        return s;
+      };
       if (type === 'smithing_transform') { this.smithing.push({ id, trim: false, template: r.template === undefined ? null : this.ingredient(r.template), base: this.ingredient(r.base), addition: r.addition === undefined ? null : this.ingredient(r.addition), result: result(), pattern: '' }); continue; }
       if (type === 'stonecutting') { this.stonecutting.push({ id, input: this.ingredient(r.ingredient), result: result() }); continue; }
       if (SPECIAL.has(type)) { this.crafting.push({ kind: 3, id, type, def: r, result: result() }); continue; }

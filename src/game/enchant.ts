@@ -216,6 +216,17 @@ export class Enchantments {
     return best ? best[Math.min(lv, best.length) - 1] : null;
   }
   has(s: ItemStack | null | undefined, comp: string): boolean { for (const _ of this.effects(s, comp)) return true; return false; }
+  /**
+   * EnchantmentHelper.processEquipmentDropChance for the attacker's side: the equipment_drops effects (Looting's) of what the
+   * attacker wears and holds, each in a slot its enchantment acts from, on a chance that a piece of a mob's gear drops
+   */
+  equipmentDrops(gear: [ItemStack | null | undefined, string][], ctx: ECtx, rnd: ERandom, chance: number): number {
+    for (const [s, slot] of gear) for (const [id, l, list] of this.effects(s, 'equipment_drops')) {
+      if (!this.defs[id].slots.some((g) => slotInGroup(slot, g))) continue;
+      for (const e of list) if ((e.enchanted ?? 'attacker') === 'attacker' && this.cond(e.requirements, l, ctx, rnd)) chance = this.effect(e.effect, l, rnd, chance);
+    }
+    return chance;
+  }
   /** the highest level of an enchantment with an effect component (repair_with_xp, prevent_equipment_drop...) */
   highest(s: ItemStack | null | undefined, comp: string): number { let m = 0; for (const [, l] of this.effects(s, comp)) m = Math.max(m, l); return m; }
   // ---------------- the enchanting table and enchanted loot

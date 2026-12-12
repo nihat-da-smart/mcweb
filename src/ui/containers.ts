@@ -25,7 +25,8 @@ import { costA } from '../game/trading';
 import { LEVEL_XP } from '../game/mobs/villager';
 import { LegacyRandom } from '../gen/random';
 import type { AttributeModifier } from '../shared/itemdata';
-import { EFFECTS, potionEffects } from '../game/effects';
+import { EFFECTS, EFFECT_MODIFIERS, potionEffects } from '../game/effects';
+import { STEW_COMPONENT, stewEffects } from '../game/stew';
 import { FIREWORK_DYES } from '../game/recipes';
 
 /** AbstractContainerScreen.getContainerClickButton: the left button clicks with 0, the right one with 1 */
@@ -264,7 +265,7 @@ export abstract class ContainerScreen extends Screen {
     // MapId.addToTooltip: the map's number, locked, and (advanced) its scale
     if (st.map !== undefined && g.maps) lines.push(...g.maps.tooltip(st, !!g.options.advancedItemTooltips));
     // ItemStack.addDetailsToTooltip: what a crossbow holds, a rocket's flight and stars, a star's burst, a potion's effects
-    this.componentLines(st, lines, '');
+    this.componentLines(st, lines, '', this.creativeTooltip(_slot));
     // ItemEnchantments.addToTooltip: the stored enchantments of a book, then the item's own, in the tooltip order of the tag
     const order = E.tags['tooltip_order'] ?? [], rank = (id: string) => { const i = order.indexOf(id); return i < 0 ? 1e9 : i; };
     for (const m of [st.stored, st.ench]) if (m) for (const id of Object.keys(m).sort((p, q) => rank(p) - rank(q))) {
@@ -309,7 +310,8 @@ export abstract class ContainerScreen extends Screen {
    * The tooltip lines of a stack's components, each line after `indent` (a loaded crossbow's projectiles have theirs indented):
    * ChargedProjectiles, Fireworks, FireworkExplosion and PotionContents.addToTooltip
    */
-  private componentLines(st: ItemStack, out: string[], indent: string) {
+  /** `creative`: TooltipFlag.isCreative, the tooltip of a slot of the creative inventory's own */
+  private componentLines(st: ItemStack, out: string[], indent: string, creative = false) {
     const g = this.game, a = g.uiAssets, tr = a.tr.bind(a);
     // InstrumentComponent.addToTooltip: the name of what a goat horn plays
     const ins = st.instrument ?? g.itemData.get(st.id, 'instrument'), insDef = ins ? g.survival.gameData.instruments?.[ins] : undefined;
@@ -361,9 +363,12 @@ export abstract class ContainerScreen extends Screen {
       }
     }
     if (st.explosion) { out.push(indent + '\u00a77' + tr('item.minecraft.firework_star.shape.' + st.explosion.shape)); this.explosionLines(st.explosion, out, indent); }
-    // PotionContents.addPotionTooltip: each effect with its level and its time (a tipped arrow's an eighth as long)
+    // PotionContents.addPotionTooltip: each effect with its level and its time (a tipped arrow's an eighth as long), or that
+    // there is none; then what the effects change about the one who has them (MobEffect.createModifiers)
     const effectLines = (effects: [string, number, number][], scale: number) => {
+      const mods: [string, number, number][] = [];
       for (const [id, dur, amp] of effects) {
+        const em = EFFECT_MODIFIERS[id]; if (em) mods.push([em[0], em[1] * (amp + 1), em[2] === 'add_value' ? 0 : em[2] === 'add_multiplied_base' ? 1 : 2]);
         let line = tr('effect.minecraft.' + id);
         if (amp > 0) line = tr('potion.withAmplifier', line, tr('potion.potency.' + amp));
         if (dur === -1 || dur > 20) {
@@ -372,12 +377,21 @@ export abstract class ContainerScreen extends Screen {
         }
         out.push(indent + ((EFFECTS[id]?.cat ?? 0) < 0 ? '\u00a7c' : '\u00a79') + line);
       }
-    };
-    if (st.potion && g.itemData.get(st.id, 'potion_contents') !== undefined) {
-      const effects = potionEffects(st.potion), scale = g.itemData.get(st.id, 'potion_duration_scale') ?? 1;
       if (!effects.length) out.push(indent + '\u00a77' + tr('effect.none'));
-      effectLines(effects, scale);
-    }
+      if (mods.length) {
+        // (ItemAttributeModifiers.ATTRIBUTE_MODIFIER_FORMAT, #.##; a multiplying modifier in percent)
+        const fmt = (v: number) => String(Math.round(v * 100) / 100);
+        out.push('', indent + '\u00a75' + tr('potion.whenDrank'));
+        for (const [attr, amount, op] of mods) {
+          const shown = op ? amount * 100 : amount, name = tr('attribute.name.' + attr);
+          if (amount > 0) out.push(indent + '\u00a79' + tr('attribute.modifier.plus.' + op, fmt(shown), name));
+          else if (amount < 0) out.push(indent + '\u00a7c' + tr('attribute.modifier.take.' + op, fmt(-shown), name));
+        }
+      }
+    };
+    if (st.potion && g.itemData.get(st.id, 'potion_contents') !== undefined) effectLines(potionEffects(st.potion), g.itemData.get(st.id, 'potion_duration_scale') ?? 1);
+    // SuspiciousStewEffects.addToTooltip: in the creative inventory's own slots, what it gives
+    if (st.extra?.[STEW_COMPONENT] !== undefined && creative) effectLines(stewEffects(st).map((e) => [e.id, e.duration, 0] as [string, number, number]), 1);
     // OminousBottleAmplifier.addToTooltip: the Bad Omen it gives
     const omen = g.itemData.get(st.id, 'ominous_bottle_amplifier');
     if (typeof omen === 'number') effectLines([['bad_omen', 120000, st.omen ?? omen]], 1);

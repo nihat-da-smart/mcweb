@@ -141,6 +141,11 @@ export interface MobWorld extends PathLevel {
   raids?: import('./raider').RaidHooks;
   /** Heightmap MOTION_BLOCKING_NO_LEAVES: the first y above the column's top block that is not leaves */
   heightNoLeaves?(x: number, z: number): number;
+  /** EnchantmentHelper.processEquipmentDropChance for a mob's killer; and whether a stack has prevent_equipment_drop (Vanishing) */
+  equipmentDropChance?(mob: Mob, chance: number): number;
+  vanishes?(s: ItemStack): boolean;
+  /** EnchantmentEffectComponents.PREVENT_ARMOR_CHANGE (Curse of Binding) */
+  bound?(s: ItemStack): boolean;
   sound(name: string | undefined, x: number, y: number, z: number, volume: number, pitch: number): void;
   inTag(item: string | null, tag: string): boolean;
   /** drops of an entity loot table */
@@ -168,7 +173,8 @@ export interface MobWorld extends PathLevel {
   /** a lightning bolt at a spot (visual only: it burns and hurts nothing) */
   lightning?(x: number, y: number, z: number, visualOnly: boolean): void;
   /** Mob.convertTo: the mob becomes one of another kind in its place (same age, look and equipment), with a sound */
-  convert(mob: Mob, type: string, sound?: string): Mob | null;
+  /** Mob.convertTo; `keep`: ConversionParams.keepEquipment, `keepLoot`: preserveCanPickUpLoot */
+  convert(mob: Mob, type: string, sound?: string, keep?: boolean, keepLoot?: boolean): Mob | null;
   /** LivingEntity.hurtServer on the player */
   hurtPlayer(type: string, amount: number, src?: HurtSource | null): boolean;
   /** a push on the player: upwards (an iron golem's blow), and sideways (a hoglin's toss) */
@@ -1183,8 +1189,8 @@ export class Mob implements PathMob, Target {
     // (canReplaceEqualItem: more enchantments, then less wear, then a name)
     const equal = () => { const a = Object.keys(s.ench ?? {}).length, b = Object.keys(cur.ench ?? {}).length; if (a !== b) return a > b; const da = s.damage ?? 0, db = cur.damage ?? 0; return da !== db ? da < db : s.name !== undefined && cur.name === undefined; };
     if (slot < 4) {
-      // (curse of binding keeps it on)
-      if (cur.ench?.binding_curse) return false;
+      // (Mob.compareArmor: curse of binding keeps it on)
+      if (w.bound ? w.bound(cur) : cur.ench?.binding_curse) return false;
       const sl = ARMOR_SLOTS[slot], a = (st: ItemStack) => attributeValue(this.def.armor ?? 0, D.modifiers(st.id, 'armor', sl)), t = (st: ItemStack) => attributeValue(0, D.modifiers(st.id, 'armor_toughness', sl));
       if (a(s) !== a(cur)) return a(s) > a(cur);
       return t(s) !== t(cur) ? t(s) > t(cur) : equal();
@@ -1263,8 +1269,12 @@ export class Mob implements PathMob, Target {
       const drops = this.data.gearDrop as boolean[] | undefined;
       const dropGear = (slot: number, st: ItemStack | null): boolean => {
         // (a slot's own drop chance, set by the equipment of a trial spawner's mob)
-        const kept = !!drops?.[slot], own = (this.data.dropChances as number[] | undefined)?.[slot] ?? -1, chance = kept ? 2 : own >= 0 ? own : 0.085;
-        if (!st || !(this.killedByPlayer || kept) || !(this.rnd.float() < chance)) return false;
+        const kept = !!drops?.[slot], own = (this.data.dropChances as number[] | undefined)?.[slot] ?? -1;
+        let chance = kept ? 2 : own >= 0 ? own : 0.085;
+        if (chance === 0) return false;
+        // (EnchantmentHelper.processEquipmentDropChance: the killer's Looting adds to it; nothing with Curse of Vanishing drops)
+        if (this.killer && w.equipmentDropChance) chance = w.equipmentDropChance(this, chance);
+        if (!st || (w.vanishes && w.vanishes(st)) || !(this.killedByPlayer || kept) || !(this.rnd.float() < chance)) return false;
         const out: ItemStack = { ...st };
         if (!kept) { const max = w.itemData.get(st.id, 'max_damage') ?? 0; if (max > 0) { const d = max - this.rnd.int(1 + this.rnd.int(Math.max(max - 3, 1))); if (d > 0) out.damage = d; else delete out.damage; } }
         w.spawnItem(this.x, this.y, this.z, out); return true;

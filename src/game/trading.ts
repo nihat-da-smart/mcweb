@@ -2,6 +2,7 @@
 // with the item modifiers of a trade (enchantments, dyes, potions) and the prices as demand and reputation move them.
 import type { Items, ItemStack } from './items';
 import type { Enchantments } from './enchant';
+import { applySetStewEffect } from './stew';
 
 export interface Rnd { nextInt(n: number): number; nextFloat(): number }
 /** MerchantOffer */
@@ -129,6 +130,7 @@ export class Trading {
         return { ...s, color: mixDyes(picked) };
       }
       case 'set_potion': return { ...s, potion: short(f.id) };
+      case 'set_stew_effect': return applySetStewEffect(s, f, (n) => r.nextInt(n), (p) => this.int(p, r));
       case 'exploration_map': return this.explore ? this.explore({ ...s }, String(f.destination ?? '#minecraft:on_treasure_maps'), short(String(f.decoration ?? 'mansion')), f.zoom ?? 2, f.search_radius ?? 50, this.origin[0], this.origin[1], this.origin[2]) : s;
       case 'set_random_potion': { const opts = this.idsOf(f.options, this.data.itemTags); return opts.length ? { ...s, potion: opts[r.nextInt(opts.length)] } : s; }
       default: return s;

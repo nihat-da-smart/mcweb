@@ -7,6 +7,7 @@ import type { Game, ItemStack } from '../engine/game';
 import { Menu, Slot, InventoryMenu, type ClickType, type MenuHost, type StackList } from '../game/menu';
 import { keyName, numericValue } from '../engine/keys';
 import { POTIONS } from '../game/effects';
+import { FLOWER_STEW, setStewEffects } from '../game/stew';
 
 /** what the picker lists: a stack, for the note in an empty saved hotbar with a name of its own and locked in place */
 interface Entry extends ItemStack { name?: string; locked?: boolean; }
@@ -113,6 +114,8 @@ export class CreativeScreen extends ContainerScreen {
       if (id === 'op_blocks' && items.length) items = [...items, ...presets((v) => !placeable.has(v))];
       // CreativeModeTabs.generateInstrumentTypes: a goat horn of every instrument of the goat_horns tag
       expand('goat_horn', (game.survival.gameData.instrumentTags?.goat_horns ?? []).map((i) => `goat_horn#instrument=${i}`));
+      // CreativeModeTabs.generateSuspiciousStews: a stew of each different effect of the flowers
+      expand('suspicious_stew', [...new Set(Object.values(FLOWER_STEW).map((e) => `suspicious_stew#stew=${e.id}:${e.duration}`))]);
       // CreativeModeTabs.generateEnchantmentBookTypesOnlyMaxLevel: a book at the highest level of every enchantment
       const bi = items.indexOf('enchanted_book');
       if (bi >= 0) {
@@ -140,6 +143,7 @@ export class CreativeScreen extends ContainerScreen {
     else if (e === 'mode' || e === 'level') st.blockState = { [e]: l };
     else if (e === 'instrument') { if (l !== this.game.itemData.get(id, 'instrument')) st.instrument = l; }
     else if (e === 'variant') st.variant = l;
+    else if (e === 'stew') { const [eid, dur] = l.split(':'); setStewEffects(st, [{ id: eid, duration: +dur }]); }
     // (a flight equal to the item's own default is not kept on the stack)
     else if (e === 'flight') { if (+l !== (this.game.itemData.get(id, 'fireworks')?.flight_duration ?? 0)) st.fireworks = { flight: +l, explosions: [] }; }
     else if (id === 'enchanted_book') st.stored = { [e]: +l }; else st.ench = { [e]: +l };
@@ -151,6 +155,8 @@ export class CreativeScreen extends ContainerScreen {
     if (rest.startsWith('potion=') || rest.startsWith('flight=')) return this.game.stackName(this.entry(key));
     if (rest.startsWith('instrument=')) return this.game.uiAssets.tr(this.game.survival.gameData.instruments?.[rest.slice(11)]?.key ?? '');
     if (rest.startsWith('mode=') || rest.startsWith('level=')) return '';
+    // (a suspicious stew by the effect it gives: its tooltip in these slots says it)
+    if (rest.startsWith('stew=')) return this.game.uiAssets.tr('effect.minecraft.' + rest.slice(5).split(':')[0]);
     // (a painting is found by its title and painter as well: they are in its tooltip)
     if (rest.startsWith('variant=')) { const v = this.game.survival.gameData.paintings?.[rest.slice(8)]; return v ? [v.title, v.author].filter(Boolean).map((k) => this.game.uiAssets.tr(k)).join(' ') : ''; }
     const E = this.game.survival.ench; return this.game.uiAssets.tr(E.name(rest.split('=')[0]));
@@ -393,7 +399,14 @@ export class CreativeScreen extends ContainerScreen {
     if (this.tab.type === 'category' && creativeSlot) return lines;
     if (this.tab.type === 'search' && creativeSlot) for (const tag of this.visibleTags) if (this.game.survival.items.inTag(st.id, tag)) lines.splice(1, 0, '§5#minecraft:' + tag);
     let i = 1;
-    for (const t of this.shown) if (t.type !== 'search' && t.set.has(st.id)) lines.splice(i++, 0, '§9' + t.title);
+    for (const t of this.shown) if (t.type !== 'search' && this.tabHas(t, st)) lines.splice(i++, 0, '§9' + t.title);
     return lines;
+  }
+  /** CreativeModeTab.contains: a stack of the same item with the same components as one of the tab's (a potion of its potion) */
+  private tabStacks = new Map<Tab, ItemStack[]>();
+  private tabHas(t: Tab, st: ItemStack): boolean {
+    if (!t.set.has(st.id) && !t.items.some((k) => k.startsWith(st.id + '#'))) return false;
+    let list = this.tabStacks.get(t); if (!list) { list = t.items.map((k) => this.entry(k)); this.tabStacks.set(t, list); }
+    const it = this.game.survival.items; return list.some((e) => e.id === st.id && it.same(e, st));
   }
 }
