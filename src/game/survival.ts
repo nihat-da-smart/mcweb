@@ -236,6 +236,9 @@ export class Survival {
     this.entities.onSplash = (e) => splashEffect(g, e.x, e.y, e.z, e.vx, e.vy, e.vz, 0.25, 0.2, 'entity.generic.splash', 'entity.generic.splash', itemSrc(e));
     this.entities.onBounce = (e) => g.vibes.post('bounce', e.x, e.y, e.z, itemSrc(e));
     this.entities.onHurt = (e, by) => g.vibes.post('entity_damage', e.x, e.y, e.z, (by as GSource | null) ?? null);
+    // Entity.handlePortal for a stack (no transition time, 300 ticks of cooldown after)
+    this.entities.onPortal = (e) => g.portals.entityTick({ x: e.x, y: e.y, z: e.z, vx: e.vx, vy: e.vy, vz: e.vz, yaw: 0, width: 0.25, height: 0.25, box: [e.x - 0.125, e.y, e.z - 0.125, e.x + 0.125, e.y + 0.25, e.z + 0.125], place: (x, y, z) => { e.x = e.ox = x; e.y = e.oy = y; e.z = e.oz = z; } },
+      e.portalCooldown ?? 0, (n) => { e.portalCooldown = n; }, !e.dead, 'item', () => ({ s: e.stack, age: e.age, pd: e.pickupDelay }), () => { e.dead = true; });
     this.entities.onStand = (e) => g.sculk.stepOn(Math.floor(e.x), Math.floor(e.y - 0.2), Math.floor(e.z), itemSrc(e), e.x, e.y, e.z);
     g.sim.playerStat = (id) => this.stats.custom(id);
     g.sim.onLoot = (table, state, x, y, z) => { for (const s of this.loot.table(table, { state, x, y, z, tool: this.inv.held, entity: true })) this.entities.popResource(x, y, z, s); };

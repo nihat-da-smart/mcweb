@@ -563,6 +563,8 @@ export class Game {
     try {
       this.ui.open(new LoadingScreen(this, reason));
       this.travel = t;
+      // (what went through portals before the player is in the other dimension's save before it opens)
+      await this.portals.flushOutbox();
       await this.closeWorld();
       await this.openWorld(save, true);
       this.mode = 'play';
@@ -957,7 +959,7 @@ export class Game {
       if (pb >= 0) watch.fill(1, this.blocks.base[pb], this.blocks.base[pb] + this.blocks.count(pb));
       world.watch = watch; world.onWatch = (x, y, z, _old, s) => this.portals.changed(x, y, z, watch[s] === 1);
     }
-    this.portals.load(null); this.endFight.load(null, []); this.trials.load(null); this.vibes.clear(); this.sculk.clear(); this.sculk.loadTracker(undefined); this.seed = seed;
+    this.portals.load(null); this.portals.loadArrivals(null); this.endFight.load(null, []); this.trials.load(null); this.vibes.clear(); this.sculk.clear(); this.sculk.loadTracker(undefined); this.seed = seed;
     while (world.ready < nW) await new Promise((r) => setTimeout(r, 30));
     this.store = store; this.world = world;
     this.player = new Player(world, this.blocks, this.info, this.worldgen.blockTags);
@@ -1057,7 +1059,7 @@ export class Game {
       this.raids.load(here.raids); this.mobs.load(here.mobs); this.boats.load(here.boats); this.projectiles.load(here.projectiles); this.itemFrames.load(here.frames); this.paintings.load(here.paintings); this.displays.load(here.displays, (d, nbt) => { const t = fromJson(nbt); if (t?.t !== 'compound') return; const u = uuidOfTag(t.v.get('UUID')); if (u) d.data.uuid = u; loadEntityData(this, this.cmdEntities.display(d), t); }); this.cushions.load(here.cushions, (c, nbt) => { const t = fromJson(nbt); if (t?.t !== 'compound') return; const u = uuidOfTag(t.v.get('UUID')); if (u) c.data.uuid = u; loadEntityData(this, this.cmdEntities.cushion(c), t); }); this.trials.load(here.ominousItems);
       this.survival.entities.load(here.items); this.survival.orbs.load(here.orbs);
       // (saves from before the crystals were entities hold their spawn data)
-      this.portals.load(here.portals); this.endFight.load(here.fight, Array.isArray(here.crystals) ? here.crystals : []);
+      this.portals.load(here.portals); this.portals.loadArrivals(here.arrivals); this.endFight.load(here.fight, Array.isArray(here.crystals) ? here.crystals : []);
       // ForcedChunksSavedData: the chunks /forceload keeps in this dimension
       if (Array.isArray(here.forced)) for (const k of here.forced) if (typeof k === 'string') { const [cx, cz] = k.split(',').map(Number); if (Number.isInteger(cx) && Number.isInteger(cz)) world.setForced(cx, cz, true); }
       if (travel) { this.player.setPos(travel.x, travel.y, travel.z); this.player.yaw = travel.yaw; this.player.pitch = travel.pitch; this.player.vx = travel.vx; this.player.vy = travel.vy; this.player.vz = travel.vz; }
@@ -1131,7 +1133,9 @@ export class Game {
     if (!this.save_ || !this.spawned || !this.world || this.world.disposed) return;
     const p = this.player;
     // the things of the dimension under its own key; the player's own state with the dimension they are in
-    void this.store.setMeta('dim:' + this.dim, { raids: this.raids.save(), mobs: this.mobs.save(), boats: this.boats.save(), projectiles: this.projectiles.save(), items: this.survival.entities.save(), orbs: this.survival.orbs.save(), portals: this.portals.save(), fight: this.endFight.save(), frames: this.itemFrames.save(), paintings: this.paintings.save(), displays: this.displays.save((d) => toJson(entityData(this, this.cmdEntities.display(d)))), cushions: this.cushions.save((c) => toJson(entityData(this, this.cmdEntities.cushion(c)))), ominousItems: this.trials.save(), forced: this.world.forced.size ? [...this.world.forced] : undefined });
+    // (the entities that left for other dimensions into those dimensions' saves; those still waiting here in this one's)
+    void this.portals.flushOutbox();
+    void this.store.setMeta('dim:' + this.dim, { arrivals: this.portals.saveArrivals(), raids: this.raids.save(), mobs: this.mobs.save(), boats: this.boats.save(), projectiles: this.projectiles.save(), items: this.survival.entities.save(), orbs: this.survival.orbs.save(), portals: this.portals.save(), fight: this.endFight.save(), frames: this.itemFrames.save(), paintings: this.paintings.save(), displays: this.displays.save((d) => toJson(entityData(this, this.cmdEntities.display(d)))), cushions: this.cushions.save((c) => toJson(entityData(this, this.cmdEntities.cushion(c)))), ominousItems: this.trials.save(), forced: this.world.forced.size ? [...this.world.forced] : undefined });
     if (this.maps?.needsSave()) void this.store.setMeta('maps', this.maps.save());
     void this.store.setMeta('advancements', this.advancements.save());
     void this.store.setMeta('scoreboard', this.scoreboard.save());
@@ -3040,6 +3044,8 @@ export class Game {
     if (this.bossBars().some((b) => b.darken)) this.darken = Math.min(this.darken + 0.05, 1); else if (this.darken > 0) this.darken = Math.max(this.darken - 0.0125, 0);
     // LocalPlayer.handlePortalTransitionEffect and Entity.handlePortal: the swirl, and the trip once it has been long enough
     this.portals.tick();
+    // (the entities that came through from another dimension, once their way out has its chunks in)
+    if (this.spawned && runs) this.portals.tickArrivals();
     // ServerPlayer.tick: a spectator seeing through another entity goes with it, until it is gone or the sneak key is down
     // (Camera.tick: the eyes come half way to its eye height)
     if (this.spectated) { const e = this.spectated; if (!this.survival.spectator || !e.alive || this.options.keys.shift.isDown) this.setCamera(null); else this.snapToCamera(); }

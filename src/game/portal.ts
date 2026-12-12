@@ -25,6 +25,18 @@ export interface Travel {
 }
 /** BlockUtil.FoundRectangle */
 interface Rect { x: number; y: number; z: number; w: number; h: number }
+/**
+ * An entity other than the player on its way here from another dimension (Entity.teleportCrossDimension): what it is and
+ * its save, its size, motion and facing; through a nether portal the scaled spot, the axis and its place in the portal it
+ * went into; through an end portal into the End ('in') or out of it to the world spawn ('out'). It comes out once the
+ * chunks there are in.
+ */
+export interface Arrival {
+  what: 'mob' | 'item'; data: any; w: number; h: number; vel: [number, number, number]; yaw: number;
+  approx?: [number, number, number]; axis?: Axis; offset?: [number, number, number]; end?: 'in' | 'out';
+}
+/** what of an entity the portals need: its place, motion, facing, size and box; `place` moves it (through a gateway) */
+export interface Traveller { x: number; y: number; z: number; vx: number; vy: number; vz: number; yaw: number; width: number; height: number; box: number[]; place(x: number, y: number, z: number): void }
 
 const DX = [0, 0, 0, 0, -1, 1], DZ = [0, 0, -1, 1, 0, 0], NORTH = 2, SOUTH = 3, WEST = 4, EAST = 5;
 const CLOCKWISE = [0, 1, EAST, WEST, NORTH, SOUTH], OPP = [1, 0, 3, 2, 5, 4];
@@ -45,7 +57,130 @@ export class Portals {
   /** a trip that still has to find its way out on this side */
   arriving: Travel | null = null;
   private leaving = false;
+  /** the entities on their way here from another dimension, and those on their way from here to another (not yet saved there) */
+  private arrivals: Arrival[] = []; private outbox = new Map<string, Arrival[]>(); private flushing: Promise<void> = Promise.resolve();
   constructor(private game: Game) {}
+
+  // ---------------- entities other than the player (Entity.handlePortal, setAsInsidePortal and teleportCrossDimension)
+  /** Entity.checkInsideBlocks for the portals: the nether portal, end portal or gateway a box is in */
+  portalAt(b: number[]): { kind: 'nether' | 'end' | 'gateway'; x: number; y: number; z: number } | null {
+    const g = this.game, w = g.world, sh = g.sim.shapes.portals, E = 1e-5;
+    for (let x = Math.floor(b[0] + E); x <= Math.floor(b[3] - E); x++) for (let y = Math.floor(b[1] + E); y <= Math.floor(b[4] - E); y++) for (let z = Math.floor(b[2] + E); z <= Math.floor(b[5] - E); z++) {
+      const s = w.getState(x, y, z);
+      if (sh.isPortal(s)) { if (sh.axisOf(s) === 'x' ? b[2] < z + 0.625 && b[5] > z + 0.375 : b[0] < x + 0.625 && b[3] > x + 0.375) return { kind: 'nether', x, y, z }; continue; }
+      const n = g.blocks.name(s);
+      if (n === 'end_portal' && b[1] < y + 0.75 && b[4] > y + 0.375) return { kind: 'end', x, y, z };
+      if (n === 'end_gateway') return { kind: 'gateway', x, y, z };
+    }
+    return null;
+  }
+  /**
+   * Entity.handlePortal for an entity other than the player, each tick: the cooldown runs down; inside a portal while it
+   * cools down the cooldown starts over (setAsInsidePortal), else it goes at once (NetherPortalBlock.getPortalTransitionTime
+   * is 0 but for players) and cools down for 300 ticks after (getDimensionChangingDelay). `leave` takes it out of this world
+   * with its save; true when it went somewhere.
+   */
+  entityTick(e: Traveller, cooldown: number, setCooldown: (n: number) => void, canUse: boolean, what: 'mob' | 'item', save: () => any, leave: () => void): boolean {
+    if (cooldown > 0) setCooldown(--cooldown);
+    const at = this.portalAt(e.box); if (!at) return false;
+    if (cooldown > 0) { setCooldown(300); return false; }
+    if (!canUse) return false;
+    const g = this.game, here = g.dim;
+    if (at.kind === 'gateway') {
+      // TheEndGatewayBlock.entityInside and TheEndGatewayBlockEntity.getPortalPosition: to the gateway's exit, in this
+      // dimension (an entity does not set off the search for a new gateway's exit), not while the gateway cools down
+      const be = g.survival.blockEntities.get(at.x, at.y, at.z), ex = be?.exit;
+      if (!be || (be.cooldown ?? 0) > 0 || !ex) return false;
+      be.cooldown = 40; setCooldown(300);
+      const to = be.exact ? ex : this.exitNear(ex);
+      e.place(to[0] + 0.5, to[1], to[2] + 0.5);
+      return false;
+    }
+    setCooldown(300);
+    const to = at.kind === 'nether' ? (here === NETHER ? OVERWORLD : NETHER) : here === END ? OVERWORLD : END;
+    // Entity.teleportToPortalDestination: into the Nether only with allow_entering_nether_using_portals; a dimension there is
+    if (to === NETHER && !g.rules.allowEnteringNetherUsingPortals) return false;
+    if (to !== OVERWORLD && !g.worldgen.dims?.[to]) return false;
+    const a: Arrival = { what, data: null, w: e.width, h: e.height, vel: [e.vx, e.vy, e.vz], yaw: e.yaw };
+    if (at.kind === 'nether') {
+      // NetherPortalBlock.getPortalDestination: the scaled spot inside the other side's border, and the place in the portal
+      const scale = (g.dimType(here).coordinate_scale ?? 1) / (g.dimType(to).coordinate_scale ?? 1), [ax, az] = g.borderOf(to).clamp(e.x * scale, e.z * scale);
+      a.approx = [Math.floor(ax), Math.floor(e.y), Math.floor(az)];
+      const s = g.world.getState(at.x, at.y, at.z), sh = g.sim.shapes.portals;
+      a.axis = 'x'; a.offset = [0.5, 0, 0];
+      if (sh.isPortal(s)) { a.axis = sh.axisOf(s); a.offset = relativePosition(this.rectangle(at.x, at.y, at.z, a.axis, s), a.axis, e.x, e.y, e.z, e.width, e.height); }
+    } else a.end = to === END ? 'in' : 'out';
+    a.data = save();
+    leave();
+    let list = this.outbox.get(to); if (!list) this.outbox.set(to, (list = [])); list.push(a);
+    return true;
+  }
+  /** the entities waiting here (kept with the dimension's save) */
+  saveArrivals(): Arrival[] | undefined { return this.arrivals.length ? this.arrivals : undefined; }
+  loadArrivals(list: unknown) { this.arrivals = Array.isArray(list) ? list.filter((a) => a && (a.what === 'mob' || a.what === 'item') && a.data) : []; }
+  /** the entities that left for other dimensions go into those dimensions' saves (one write after another) */
+  flushOutbox(): Promise<void> {
+    const g = this.game, store = g.store, out = [...this.outbox]; this.outbox.clear();
+    if (!out.length || !store) return this.flushing;
+    this.flushing = this.flushing.then(async () => {
+      for (const [dim, list] of out) {
+        const there = (await store.getMeta<any>('dim:' + dim)) ?? {};
+        there.arrivals = [...(Array.isArray(there.arrivals) ? there.arrivals : []), ...list];
+        await store.setMeta('dim:' + dim, there);
+      }
+    }).catch((err) => console.warn('arrivals', err));
+    return this.flushing;
+  }
+  /** each tick: the entities whose way out has its chunks in come out of it (createDimensionTransition, EndPortalBlock) */
+  tickArrivals() {
+    if (!this.arrivals.length) return;
+    const g = this.game, w = g.world, ready = (cx: number, cz: number, r: number) => { for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) { const c = w.get(cx + dx, cz + dz); if (!c || !c.blocks || c.decoN !== 9) return false; } return true; };
+    const keep: Arrival[] = [];
+    for (const a of this.arrivals) {
+      let pos: [number, number, number] | null = null, yaw = a.yaw, vel = a.vel;
+      if (a.approx) {
+        const found = closest([...this.index], a.approx, g.dim === NETHER ? 16 : 128, (x, z) => g.border.within(x, z)), [ax, , az] = found ?? a.approx;
+        if (!ready(ax >> 4, az >> 4, found ? 1 : 2)) { keep.push(a); continue; }
+        const sh = g.sim.shapes.portals; let rect: Rect | null = null, exitAxis: Axis = a.axis ?? 'x';
+        if (found) { const s = w.getState(found[0], found[1], found[2]); if (sh.isPortal(s)) { exitAxis = sh.axisOf(s); rect = this.rectangle(found[0], found[1], found[2], exitAxis, s); } else this.index.delete(key(found[0], found[1], found[2])); }
+        if (!rect) { rect = this.createPortal(a.approx[0], a.approx[1], a.approx[2], a.axis ?? 'x'); exitAxis = a.axis ?? 'x'; }
+        if (rect) {
+          const bs = w.getState(rect.x, rect.y, rect.z); if (sh.isPortal(bs)) exitAxis = sh.axisOf(bs);
+          const off = a.offset ?? [0.5, 0, 0], turn = (a.axis ?? 'x') === exitAxis ? 0 : 90, xa = exitAxis === 'x';
+          const right = a.w / 2 + (rect.w - a.w) * off[0], up = (rect.h - a.h) * off[1], fwd = 0.5 + off[2];
+          pos = this.freePosition(rect.x + (xa ? right : fwd), rect.y + up, rect.z + (xa ? fwd : right), a.w, a.h);
+          yaw = Math.fround(a.yaw + turn);
+          const r = (-turn * Math.PI) / 180, c = Math.cos(r), s = Math.sin(r);
+          vel = [a.vel[0] * c + a.vel[2] * s, a.vel[1], a.vel[2] * c - a.vel[0] * s];
+        } else pos = [a.approx[0] + 0.5, a.approx[1], a.approx[2] + 0.5];
+      } else if (a.end === 'in') {
+        // into the End: the platform made anew, the entity standing over it facing west (motion kept)
+        if (!ready(100 >> 4, 0, 1)) { keep.push(a); continue; }
+        const sb = g.blocks.stateBlock, obsidian = g.blocks.id('obsidian');
+        endPlatform((x, y, z) => w.getState(x, y, z), (x, y, z, s) => { g.sim.destroyBlock(x, y, z, true); g.sim.setBlock(x, y, z, s, 3); }, obsidian, (p, q) => sb[p] === sb[q], 100, 49, 0);
+        pos = [100.5, 50, 0.5]; yaw = 90;
+      } else {
+        // out of the End: Entity.adjustSpawnLocation, on top of the world spawn's column (MOTION_BLOCKING_NO_LEAVES)
+        const sp = g.worldSpawn ?? [0, 64, 0], sx = Math.floor(sp[0]), sz = Math.floor(sp[2]);
+        if (!ready(sx >> 4, sz >> 4, 0)) { keep.push(a); continue; }
+        pos = [sx + 0.5, this.noLeavesHeight(sx, sz), sz + 0.5];
+      }
+      if (a.what === 'mob') {
+        const m = g.mobs.restoreSaved(a.data);
+        if (m) { m.setPos(pos[0], pos[1], pos[2]); m.setRot(yaw); m.vx = vel[0]; m.vy = vel[1]; m.vz = vel[2]; for (const r of m.riders) r.setPos(pos[0], pos[1] + m.height, pos[2]); }
+      } else {
+        const o = a.data, st = o?.s;
+        if (st && typeof st.id === 'string') { const it = g.survival.entities.spawn(pos[0], pos[1], pos[2], st, vel[0], vel[1], vel[2], o.pd ?? 0); it.age = o.age ?? 0; it.portalCooldown = 300; }
+      }
+    }
+    this.arrivals = keep;
+  }
+  /** Heightmap MOTION_BLOCKING_NO_LEAVES of a column: above the highest block that stops motion or holds a fluid, leaves not counted */
+  private noLeavesHeight(x: number, z: number): number {
+    const g = this.game, w = g.world, info = g.info, motion = g.motionTable(), leaves = g.worldgen.blockTags?.['minecraft:leaves'] ?? [];
+    for (let y = w.buildTop - 1; y >= w.minY; y--) { const s = w.getState(x, y, z); if (s !== 0 && (motion[s] || (info.fluid[s] & 3) !== 0) && !leaves.includes('minecraft:' + g.blocks.name(s))) return y + 1; }
+    return w.minY;
+  }
 
   /**
    * NetherPortalBlock.randomTick: where the dimension's portals spawn piglins (the overworld), with monsters spawning and not
@@ -337,9 +472,9 @@ export class Portals {
     for (let y = w.buildTop - 1; y >= w.minY; y--) { const s = w.getState(x, y, z); if (s !== 0 && (motion[s] || (info.fluid[s] & 3) !== 0)) return y + 1; }
     return w.minY;
   }
-  /** PortalShape.findCollisionFreePosition, simply: up to a block higher where the player does not fit */
-  private freePosition(x: number, y: number, z: number): [number, number, number] {
-    const g = this.game, fits = (yy: number) => noCollision(g.world, g.blocks, g.info, [x - PLAYER_W / 2, yy, z - PLAYER_W / 2, x + PLAYER_W / 2, yy + PLAYER_H, z + PLAYER_W / 2]);
+  /** PortalShape.findCollisionFreePosition, simply: up to a block higher where the entity (the player unless told) does not fit */
+  private freePosition(x: number, y: number, z: number, wd = PLAYER_W, ht = PLAYER_H): [number, number, number] {
+    const g = this.game, fits = (yy: number) => noCollision(g.world, g.blocks, g.info, [x - wd / 2, yy, z - wd / 2, x + wd / 2, yy + ht, z + wd / 2]);
     for (let d = 0; d <= 1.0001; d += 0.0625) if (fits(y + d)) return [x, y + d, z];
     return [x, y, z];
   }
@@ -426,10 +561,10 @@ function maxRectangle(cols: number[]): [number, number, number] {
   return [maxStart, maxEnd - 1, maxHeight];
 }
 /** PortalShape.getRelativePosition: where in the portal the player stands, 0 to 1 across and up, and the offset through it */
-function relativePosition(r: Rect, axis: Axis, x: number, y: number, z: number): [number, number, number] {
-  const width = r.w - PLAYER_W, height = r.h - PLAYER_H, clamp = (v: number) => Math.min(Math.max(v, 0), 1);
+function relativePosition(r: Rect, axis: Axis, x: number, y: number, z: number, wd = PLAYER_W, ht = PLAYER_H): [number, number, number] {
+  const width = r.w - wd, height = r.h - ht, clamp = (v: number) => Math.min(Math.max(v, 0), 1);
   const along = axis === 'x' ? x : z, base = axis === 'x' ? r.x : r.z;
-  const right = width > 0 ? clamp((along - (base + PLAYER_W / 2)) / width) : 0.5;
+  const right = width > 0 ? clamp((along - (base + wd / 2)) / width) : 0.5;
   const up = height > 0 ? clamp((y - r.y) / height) : 0;
   const fwd = axis === 'x' ? z - (r.z + 0.5) : x - (r.x + 0.5);
   return [right, up, fwd];

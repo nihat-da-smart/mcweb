@@ -1297,6 +1297,20 @@ export class Mobs {
   }
 
   // ---------------- tick
+  /**
+   * Entity.handlePortal for a mob: Entity.canUsePortal (not a passenger, alive), LivingEntity's (not asleep), and never the
+   * ender dragon, the wither or a creaking its heart holds; the player's mount stays with the player. It takes its riders
+   * along (teleportCrossDimension) and lets go of its leash (removeAfterChangingDimensions). True when it left.
+   */
+  private portalTick(m: Mob): boolean {
+    const g = this.game, t = m.def.type;
+    const canUse = !m.vehicle && m.alive && t !== 'ender_dragon' && t !== 'wither' && !(m as { heartBound?: boolean }).heartBound && !(m as { sleeping?: boolean }).sleeping && g.player.vehicle !== m && !g.boats?.carries(m);
+    const box = m.box();
+    return g.portals.entityTick({ x: m.x, y: m.y, z: m.z, vx: m.vx, vy: m.vy, vz: m.vz, yaw: m.yRot, width: m.width, height: m.height, box, place: (x, y, z) => m.setPos(x, y, z) },
+      typeof m.data.portalCooldown === 'number' ? m.data.portalCooldown : 0, (n) => { if (n > 0) m.data.portalCooldown = n; else delete m.data.portalCooldown; }, canUse, 'mob',
+      () => { delete m.data.leash; m.leash = null; return this.saveOne(m); },
+      () => { const gone = (q: Mob) => { q.removed = true; q.changedDim = true; for (const r of q.riders) gone(r); }; gone(m); });
+  }
   /** `frozen`: the world does not run this tick (TickRateManager.isEntityFrozen: only what the player rides goes on) */
   tick(frozen = false) {
     const g = this.game, p = g.player, sv = g.survival, pl = this.player;
@@ -1330,6 +1344,8 @@ export class Mobs {
       // Entity.applyEffectsFromBlocks: the blocks a mob stands in hear about it (pressure plates)
       if (!m.removed) {
         g.touchBox(m.box(), m, m.onGround);
+        // Entity.handlePortal: through a portal into another dimension (or a gateway's exit)
+        if (this.portalTick(m)) { removed = true; continue; }
         // (and TurtleEggBlock.stepOn: a mob may crack a turtle egg it stands on)
         if (m.onGround) {
           const fx = Math.floor(m.x), fy = Math.floor(m.y - 0.2), fz = Math.floor(m.z);
@@ -1351,8 +1367,8 @@ export class Mobs {
     if (removed) {
       for (const m of this.list) if (m.removed) {
         g.projectiles.forget(m); m.silence();
-        // ServerLevel.EntityCallbacks.onDestroyed: Scoreboard.entityRemoved
-        const id = mobUuidIfAny(m); if (id) g.scoreboard.entityRemoved(id);
+        // ServerLevel.EntityCallbacks.onDestroyed: Scoreboard.entityRemoved (not for one gone to another dimension)
+        const id = mobUuidIfAny(m); if (id && !m.changedDim) g.scoreboard.entityRemoved(id);
       }
       this.list = this.list.filter((m) => !m.removed);
     }

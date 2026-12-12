@@ -337,6 +337,10 @@ Ported from the game code and data, checked with small test worlds and by eye:
   island, and a rumble comes from its direction (Hide Lightning Flashes turns the brightening off; `npm run setup`
   once more adds the flash's picture)
 - `/execute in <dimension> run tp @s ...` takes you to another dimension
+- mobs and dropped items go through portals: a nether portal sends them to the other side at once (they come out of
+  the matching portal, which is built if there is none, when you are there to see it), an end portal into the End onto
+  its platform or out of it to the world spawn, a gateway to its exit. Riders go along, leads come off, and they cool
+  down for fifteen seconds before they can go back (not the ender dragon, the wither or a creaking bound to its heart)
 - the default_block_use, any_block_use, used_ender_eye and voluntary_exile advancement triggers fire (for data packs);
   the block_explosion_drop_decay and mob_explosion_drop_decay game rules work; dolphins and axolotls splash and attack
   with their own sounds

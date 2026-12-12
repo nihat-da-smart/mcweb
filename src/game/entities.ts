@@ -19,6 +19,8 @@ export interface ItemEntity {
   fall?: number; thrower?: boolean;
   /** Entity.wasTouchingWater */
   wasInWater?: boolean;
+  /** Entity.portalCooldown */
+  portalCooldown?: number;
 }
 /** fluid queries shared with the player code: height of the fluid in a block (0 to 1) and FlowingFluid.getFlow */
 export interface FluidInfo { fluidHeightAt(x: number, y: number, z: number, kind: number): number; flow(x: number, y: number, z: number, kind: number): [number, number, number]; }
@@ -34,6 +36,8 @@ export class Entities {
   onSplash: ((e: ItemEntity) => void) | null = null; onBounce: ((e: ItemEntity) => void) | null = null;
   /** a stack took damage (GameEvent.ENTITY_DAMAGE, from whoever did it) */
   onHurt: ((e: ItemEntity, by: unknown) => void) | null = null;
+  /** Entity.handlePortal: true when the stack went through a portal into another dimension */
+  onPortal: ((e: ItemEntity) => boolean) | null = null;
   /**
    * ItemEntity.hurtServer: the stack loses points of its five (whole ones), and at none it is gone. A fireproof item takes no
    * harm from fire (DataComponents.DAMAGE_RESISTANT). True when it was hurt
@@ -156,6 +160,7 @@ export class Entities {
     }
     // Entity.applyEffectsFromBlocks: the blocks the stack lies in hear about it (a wooden pressure plate goes down)
     { const q = this.box(e), E = 1e-5; sim.standing = e.onGround; sim.standingY = e.y; for (let x = Math.floor(q[0] + E); x <= Math.floor(q[3] - E); x++) for (let y = Math.floor(q[1] + E); y <= Math.floor(q[4] - E); y++) for (let z = Math.floor(q[2] + E); z <= Math.floor(q[5] - E); z++) sim.entityInside(x, y, z); sim.standing = false; }
+    if (this.onPortal?.(e)) return;
     const moved = Math.floor(e.ox) !== Math.floor(e.x) || Math.floor(e.oy) !== Math.floor(e.y) || Math.floor(e.oz) !== Math.floor(e.z);
     if (e.tickCount % (moved ? 2 : 40) === 0 && this.mergable(e)) this.mergeNear(e);
     e.age++;
@@ -216,10 +221,10 @@ export class Entities {
   }
   /** ItemEntityRenderer: how many copies of the model a stack shows */
   static renderCount(count: number): number { return count <= 1 ? 1 : count <= 16 ? 2 : count <= 32 ? 3 : count <= 48 ? 4 : 5; }
-  save(): unknown[] { return this.items.map((e) => ({ x: e.x, y: e.y, z: e.z, vx: e.vx, vy: e.vy, vz: e.vz, s: e.stack, age: e.age, pd: e.pickupDelay })); }
+  save(): unknown[] { return this.items.map((e) => ({ x: e.x, y: e.y, z: e.z, vx: e.vx, vy: e.vy, vz: e.vz, s: e.stack, age: e.age, pd: e.pickupDelay, ...(e.portalCooldown ? { pc: e.portalCooldown } : {}) })); }
   load(list: unknown) {
     this.items = [];
-    if (Array.isArray(list)) for (const o of list) if (o && o.s && typeof o.s.id === 'string') { const e = this.spawn(o.x, o.y, o.z, o.s, o.vx ?? 0, o.vy ?? 0, o.vz ?? 0, o.pd ?? 0); e.age = o.age ?? 0; }
+    if (Array.isArray(list)) for (const o of list) if (o && o.s && typeof o.s.id === 'string') { const e = this.spawn(o.x, o.y, o.z, o.s, o.vx ?? 0, o.vy ?? 0, o.vz ?? 0, o.pd ?? 0); e.age = o.age ?? 0; if (typeof o.pc === 'number') e.portalCooldown = o.pc; }
   }
 }
 /** Level.noCollision turned around: some block's collision boxes overlap the box */

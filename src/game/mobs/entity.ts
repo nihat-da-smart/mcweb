@@ -463,6 +463,8 @@ export class Mob implements PathMob, Target {
   static nextId = 1;
   readonly isPlayer = false; get creative(): boolean { return false; } get sneaking(): boolean { return false; }
   id = Mob.nextId++; tickCount = 0; removed = false; rnd = rnd;
+  /** Entity.RemovalReason.CHANGED_DIMENSION: it went to another dimension (its scores stay) */
+  changedDim = false;
   x = 0; y = 0; z = 0; ox = 0; oy = 0; oz = 0; vx = 0; vy = 0; vz = 0;
   yRot = 0; xRot = 0; yRotO = 0; xRotO = 0; yBodyRot = 0; yBodyRotO = 0; yHeadRot = 0; yHeadRotO = 0;
   onGround = false; horizontalCollision = false; verticalCollision = false; fallDistance = 0;
