@@ -293,14 +293,20 @@ function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
         m.goals.add(6, new LookAtPlayerGoal(m, 8)); m.goals.add(6, new RandomLookAroundGoal(m));
         m.targets.add(1, new PlayerTargetGoal(m)); m.targets.add(2, new HurtByTargetGoal(m));
       },
-      // Creeper.tick: the fuse runs for 30 ticks while the swell direction is up, then it goes off
+      // Creeper.tick: the fuse (Fuse, 30 ticks) runs while the swell direction is up (always once it is lit), then it goes off
+      // (explodeCreeper: ExplosionRadius, twice that when charged; a lingering cloud of its effects, which then act as on a death)
       tick: (m) => {
         if (!m.alive) return;
-        const d = m.data, dir = d.swellDir ?? -1;
+        const d = m.data;
         d.oldSwell = d.swell ?? 0;
+        if (d.ignited) d.swellDir = 1;
+        const dir = d.swellDir ?? -1, max = d.fuse ?? 30;
         if (dir > 0 && (d.swell ?? 0) === 0) { m.playSound('entity.creeper.primed', 1, 0.5); m.world.gameEvent?.('prime_fuse', m.x, m.y, m.z, m); }
         d.swell = Math.max((d.swell ?? 0) + dir, 0);
-        if (d.swell >= 30) { d.swell = 30; m.removed = true; m.world.explode(m, m.x, m.y, m.z, m.data.powered ? 6 : 3); }
+        if (d.swell >= max) {
+          d.swell = max; m.removed = true; m.world.explode(m, m.x, m.y, m.z, (d.radius ?? 3) * (d.powered ? 2 : 1));
+          m.world.effectCloud?.(m); m.world.deathEffects?.(m); m.effects.list.clear();
+        }
       },
     },
     spider: {

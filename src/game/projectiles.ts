@@ -971,6 +971,14 @@ export class Projectiles {
   shootDragonFireball(owner: Mob, x: number, y: number, z: number, dx: number, dy: number, dz: number): Fireball {
     const b = this.shootFireball(owner, x, y, z, dx, dy, dz, false); b.dragon = true; return b;
   }
+  /**
+   * Creeper.spawnLingeringCloud: the effects of a creeper that blew up, in a cloud of 2.5 that waits half a second and
+   * shrinks to nothing over fifteen seconds (half a block for each one it touches), giving a quarter of each effect's time
+   */
+  creeperCloud(owner: Owner, x: number, y: number, z: number, effects: [string, number, number][]): Cloud {
+    const c: Cloud = { id: this.nextId++, x, y, z, radius: 2.5, potion: '', color: potionColor(effects), tickCount: 0, dead: false, owner, victims: new Map(), wait: 10, duration: 300, perTick: -2.5 / 300, onUse: -0.5, scale: 0.25, effects };
+    this.clouds.push(c); return c;
+  }
   /** an AreaEffectCloud of the dragon's breath (DragonSittingFlamingPhase, DragonFireball.onHit): instant damage, waiting a second first */
   dragonCloud(owner: Owner, x: number, y: number, z: number, radius: number, duration: number, perTick: number, amp: number): Cloud {
     const c: Cloud = { id: this.nextId++, x, y, z, radius, potion: '', color: 0, tickCount: 0, dead: false, owner, victims: new Map(), wait: 20, duration, perTick, onUse: 0, scale: 0.25, effects: [['instant_damage', 1, amp]], particle: 'dragon_breath' };

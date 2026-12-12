@@ -318,6 +318,10 @@ Ported from the game code and data, checked with small test worlds and by eye:
   and nautiluses, horse armour and carpets on tame horses and llamas, chests on tame donkeys, mules and llamas; they set
   down armour stands and shulker boxes (with what they hold), wax copper with honeycomb, brush armadillos and bottle the
   honey of a full hive
+- flint and steel or a fire charge lights a creeper; a creeper's Fuse and ExplosionRadius work, and one with effects
+  leaves a lingering cloud of them; the weaving, oozing, wind charged and infested effects do what they do (cobwebs,
+  slimes and a gust where a mob dies or a player died, silverfish when hurt)
+- `/data get entity` shows (and `/summon` and `/data merge` take) the data every mob keeps in the game
 - saplings growing into trees by themselves or with bone meal, using the same tree features as world
   generation (2x2 trees, bee nests near flowers, mangrove propagules, azaleas)
 - animals: pigs, cows, sheep and chickens. They start out with new chunks the way the game places them

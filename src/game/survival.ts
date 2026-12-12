@@ -749,6 +749,8 @@ export class Survival {
     // LivingEntity.hurtServer: a totem of undying in a hand stops the death
     if (this.health <= 0 && !this.checkTotemDeathProtection(type)) this.die(type, src);
     else if (full && !blocked) g.sounds.play(EFFECT_SOUNDS[d.effects ?? 'hurt'] ?? EFFECT_SOUNDS.hurt, 1, (Math.random() - Math.random()) * 0.2 + 1.0, [p.x, p.y, p.z]);
+    // (MobEffect.onMobHurt for a blow that got through: infested)
+    if ((!blocked || amount > 0) && this.effects.has('infested')) g.mobs.infested(null);
     // LivingEntity.hurtServer: ENTITY_HURT_PLAYER, with the damage as it came and as it was after the shield
     g.advancements.entityHurtPlayer(g.advancements.dmgOf(type, src), original, amount, blocked);
     if (blockedAmount > 0 && blockedAmount < 3.4028235e37) this.stats.custom('damage_blocked_by_shield', Math.round(Math.fround(blockedAmount * 10)));
@@ -897,6 +899,9 @@ export class Survival {
   /** the player pressed respawn */
   respawn() {
     const g = this.game, p = g.player;
+    // PlayerList.respawn: the old player is removed as killed, where it lay (LivingEntity.triggerOnDeathMobEffects: weaving,
+    // oozing and wind charged go off there)
+    if (this.dead) g.mobs.deathEffects(null, this.effects);
     this.reset(); this.xpConsumed = false;
     // ServerPlayer.restoreFrom after a death: the base values of the attributes stay, their modifiers and the post effects go
     this.attrs.mods.clear(); this.postEffects = [];

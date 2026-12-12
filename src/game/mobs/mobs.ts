@@ -85,6 +85,8 @@ export interface Blast {
   /** WitherSkull.getBlockExplosionResistance of a blue skull: no block resists more than this, but what a wither cannot break */
   maxResistance?: number;
 }
+/** the player's RandomSource where a mob's own would be used */
+const MATH_RND = { int: (n: number) => Math.floor(Math.random() * n), float: () => Math.random() };
 export class Mobs {
   list: Mob[] = []; defs: Record<string, MobDef>; world: MobWorld;
   /** the evoker fangs about (EvokerFangs entities) */
@@ -111,6 +113,8 @@ export class Mobs {
       mobGriefing: () => g.rules.mobGriefing !== false,
       rule: (k) => g.rules[k],
       allied: (a, b) => this.allied(a, b), inTeam: (t) => !!this.teamOf(t), pushOk: (a, b) => this.pushOk(a, b),
+      deathEffects: (m) => this.deathEffects(m, m.effects), infested: (m) => this.infested(m),
+      effectCloud: (m) => { const fx = [...m.effects.list.values()].map((e) => [e.id, e.dur, e.amp] as [string, number, number]); if (fx.length) g.projectiles.creeperCloud(m as never, m.x, m.y, m.z, fx); },
       playerPushable: () => !sv().dead && !sv().spectator && !g.player.onClimbable(),
       playerRiding: () => !!g.player.vehicle,
       damageIs: (type, tag) => g.survival.ench.damageIs(type, tag),
@@ -507,6 +511,59 @@ export class Mobs {
     const sb = this.game.scoreboard; if (!sb.teams.size) return undefined;
     if (t.isPlayer) return sb.teamOfHolder(this.game.playerName);
     const id = t instanceof Mob ? mobUuidIfAny(t) : null; return id ? sb.teamOfHolder(id) : undefined;
+  }
+  /**
+   * InfestedMobEffect.onMobHurt: one blow in ten that gets through lets one or two silverfish out of the middle of the one
+   * hurt (null: the player), thrown along the way it looks at a third of a block a tick (half again upwards), turned up
+   * to a right angle either way, each with a silverfish's hurt sound
+   */
+  infested(m: Mob | null) {
+    const p = this.game.player, rnd = m ? m.rnd : MATH_RND;
+    if (rnd.float() > 0.1) return;
+    const n = 1 + rnd.int(2), yaw = m ? m.yRot : p.yaw, pitch = m ? m.xRot : p.pitch;
+    const x = m ? m.x : p.x, y = m ? m.y + m.height / 2 : p.y + p.height / 2, z = m ? m.z : p.z;
+    // (Entity.calculateViewVector)
+    const pr = pitch * Math.PI / 180, yr = -yaw * Math.PI / 180, lx = Math.sin(yr) * Math.cos(pr), ly = -Math.sin(pr), lz = Math.cos(yr) * Math.cos(pr);
+    for (let i = 0; i < n; i++) {
+      const a = rnd.float() * Math.PI - Math.PI / 2, vx = lx * 0.3, vy = ly * 0.3 * 1.5, vz = lz * 0.3;
+      const s = this.spawn('silverfish', x, y, z, false, Math.random() * 360); if (!s) continue;
+      // (Vector3f.rotateY)
+      s.vx = vx * Math.cos(a) + vz * Math.sin(a); s.vy = vy; s.vz = -vx * Math.sin(a) + vz * Math.cos(a);
+      s.playSound('entity.silverfish.hurt', 1, 1);
+    }
+  }
+  /**
+   * LivingEntity.triggerOnDeathMobEffects with RemovalReason.KILLED (MobEffect.onMobRemoved), for a mob whose body is gone or
+   * the player taken away to respawn (null): weaving spreads two or three cobwebs on sturdy ground about the block it lay in
+   * (a player's always, a mob's with mob griefing), oozing lets out two slimes of size two (none beyond max_entity_cramming
+   * slimes close by), wind charged bursts like a wind charge of strength 3 to 5
+   */
+  deathEffects(m: Mob | null, fx: { has(id: string): boolean }) {
+    const g = this.game, p = g.player, rnd = m ? m.rnd : MATH_RND, w = g.world, info = g.info;
+    const x = m ? m.x : p.x, y = m ? m.y : p.y, z = m ? m.z : p.z, h = m ? m.height : p.height;
+    if (fx.has('weaving') && (!m || this.world.mobGriefing())) {
+      const want = 2 + rnd.int(2), bx = Math.floor(x), by = Math.floor(y), bz = Math.floor(z), picked: number[][] = [];
+      // (BlockPos.randomInCube: fifteen tries in the cube a block out every way)
+      for (let i = 0; i < 15 && picked.length < want; i++) {
+        const cx = bx - 1 + rnd.int(3), cy = by - 1 + rnd.int(3), cz = bz - 1 + rnd.int(3);
+        if (picked.some((q) => q[0] === cx && q[1] === cy && q[2] === cz)) continue;
+        if (!(info.flags[w.getState(cx, cy, cz)] & F.REPLACEABLE) || ((info.sturdy[w.getState(cx, cy - 1, cz)] >> 1) & 1) !== 1) continue;
+        picked.push([cx, cy, cz]);
+      }
+      // (level event 3018: ten puffs of smoke about each, and the cobweb's place sound)
+      const gs = () => { let u = 0, v = 0; while (u === 0) u = Math.random(); while (v === 0) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+      for (const [cx, cy, cz] of picked) { g.sim.setBlock(cx, cy, cz, g.blocks.id('cobweb'), 3); for (let i = 0; i < 10; i++) this.world.particle('poof', cx + Math.random(), cy + Math.random(), cz + Math.random(), gs() * 0.02, gs() * 0.02, gs() * 0.02); g.sounds.play('block.cobweb.place', 1, (Math.random() - Math.random()) * 0.2 + 1, [cx + 0.5, cy + 0.5, cz + 0.5]); }
+    }
+    if (fx.has('oozing')) {
+      const max = g.rules.maxEntityCramming as number, b = m ? m.box() : p.box();
+      const near = this.list.filter((o) => o !== m && o.alive && o.def.type === 'slime' && o.x - o.width / 2 < b[3] + 2 && o.x + o.width / 2 > b[0] - 2 && o.y < b[4] + 2 && o.y + o.height > b[1] - 2 && o.z - o.width / 2 < b[5] + 2 && o.z + o.width / 2 > b[2] - 2).length;
+      const n = max < 1 ? 2 : Math.min(Math.max(0, max - Math.min(near, max)), 2);
+      for (let i = 0; i < n; i++) { const s = this.spawn('slime', x, y + 0.5, z, false, Math.random() * 360); if (s) (s as unknown as { setSize(n: number, heal: boolean): void }).setSize(2, true); }
+    }
+    if (fx.has('wind_charged')) {
+      const power = 3 + rnd.float() * 2;
+      this.explode({ x, y: y + h / 2, z, radius: power, kind: 'trigger', owner: m, wind: { knockback: 1.22, small: 'gust_emitter_small', large: 'gust_emitter_large', sound: 'entity.breeze.wind_burst' } });
+    }
   }
   /** Entity.isAlliedTo: one and the same, or either takes the other for an ally */
   allied(a: Target, b: Target): boolean { return a === b || this.considersAlly(a, b) || this.considersAlly(b, a); }
@@ -2192,6 +2249,14 @@ export class Mobs {
       m.toggleAgeLock();
       if (!sv.creative) sv.consumeHeld();
       g.sounds.play(m.data.ageLocked ? 'item.golden_dandelion.use' : 'item.golden_dandelion.unuse', 1, 1, [Math.floor(m.x) + 0.5, Math.floor(m.y) + 0.5, Math.floor(m.z) + 0.5]);
+      return true;
+    }
+    // Creeper.mobInteract: flint and steel or a fire charge (creeper_igniters) lights it, with the item's sound; the charge is
+    // used up and the flint and steel wears (not in creative)
+    if (m.def.type === 'creeper' && held && sv.items.inTag(held.id, 'creeper_igniters')) {
+      g.sounds.play(held.id === 'fire_charge' ? 'item.firecharge.use' : 'item.flintandsteel.use', 1, Math.random() * 0.4 + 0.8, [m.x, m.y, m.z]);
+      m.data.ignited = true;
+      if (sv.items.damageable(held)) sv.damageHeld(1); else sv.consumeHeld();
       return true;
     }
     // Armadillo.mobInteract: a brush takes a scute off a grown one (and wears down by 16); rolled up, it takes nothing

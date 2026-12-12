@@ -271,6 +271,21 @@ function kindData(g: Game, m: Mob, c: Compound) {
   if (VARIANT_TYPES.has(t) && d.variant) put(c, 'variant', str(ns(d.variant)));
   // (the sound variant of wolves, cats, pigs, cows and chickens: older saves kept a wolf's as a number)
   if (SOUND_VARIANT_TYPES.has(t)) { const s = t === 'wolf' ? (m as unknown as { soundVariant: string }).soundVariant : t === 'cat' ? d.voice : d.sound; if (typeof s === 'string') put(c, 'sound_variant', str(ns(s))); }
+  // AgeableMob for the kinds the port keeps grown (frogs, parrots, camel husks, zombie nautiluses, cube mobs, wandering traders)
+  if (GROWN_AGEABLE.has(t)) { put(c, 'Age', int(m.age)); put(c, 'ForcedAge', int(m.forcedAge)); put(c, 'AgeLocked', byte(!!d.ageLocked)); }
+  // TamableAnimal's Sitting for nautiluses too
+  if (t === 'nautilus' || t === 'zombie_nautilus') { if (d.tame) put(c, 'Owner', owner()); put(c, 'Sitting', byte(!!d.sitting)); }
+  // AbstractFish (and the axolotl, the tadpole): FromBucket
+  if (FISH.has(t)) put(c, 'FromBucket', byte(!!d.fromBucket));
+  // InventoryCarrier: the inventory, always written (empty for the kinds whose inventory the port does not keep)
+  if (INVENTORY.has(t)) {
+    const inv = t === 'allay' ? (d.inv ? [d.inv] : []) : ((d.inv ?? []) as (ItemStack | null)[]);
+    put(c, 'Inventory', list((inv as (ItemStack | null)[]).filter((s): s is ItemStack => !!s && s.count > 0).map(stackTag)));
+  }
+  // SpellcasterIllager: the ticks of the spell being cast
+  if (t === 'evoker' || t === 'illusioner') put(c, 'SpellTicks', int((m as unknown as { castTicks?: number }).castTicks ?? 0));
+  // AbstractPiglin
+  if (t === 'piglin' || t === 'piglin_brute') { put(c, 'IsImmuneToZombification', byte(!!d.immune)); put(c, 'TimeInOverworld', int(d.overworld ?? 0)); }
   // AbstractHorse (EatingHaystack, Bred, Temper, Tame, Owner) and AbstractChestedHorse (ChestedHorse and the chest's Items)
   if (EQUINES.has(t)) {
     put(c, 'EatingHaystack', byte(!!d.eating)); put(c, 'Bred', byte(!!d.bred)); put(c, 'Temper', int(d.temper ?? 0)); put(c, 'Tame', byte(!!d.tame));
@@ -296,7 +311,7 @@ function kindData(g: Game, m: Mob, c: Compound) {
     case 'axolotl': put(c, 'Variant', int(Math.max(0, AXOLOTL.indexOf(d.variant ?? 'lucy')))); put(c, 'FromBucket', byte(!!d.fromBucket)); break;
     case 'parrot': put(c, 'Variant', int(Math.max(0, PARROT.indexOf(d.variant ?? 'red_blue')))); break;
     case 'rabbit': put(c, 'RabbitType', int(RABBIT[d.variant ?? 'brown'] ?? 0)); put(c, 'MoreCarrotTicks', int(d.carrots ?? 0)); break;
-    case 'llama': case 'trader_llama': put(c, 'Variant', int(Math.max(0, LLAMA.indexOf(d.coat ?? 'creamy')))); put(c, 'Strength', int(d.strength ?? 1)); break;
+    case 'llama': case 'trader_llama': put(c, 'Variant', int(Math.max(0, LLAMA.indexOf(d.coat ?? 'creamy')))); put(c, 'Strength', int(d.strength ?? 1)); if (t === 'trader_llama') put(c, 'DespawnDelay', int(d.despawn ?? 0)); break;
     case 'horse': put(c, 'Variant', int(Math.max(0, HORSE_COLORS.indexOf(d.coat ?? 'white')) | (Math.max(0, HORSE_MARKINGS.indexOf(d.markings ?? 'none')) << 8))); break;
     case 'fox': put(c, 'Sleeping', byte(!!d.sleeping)); put(c, 'Type', str(d.variant ?? 'red')); put(c, 'Sitting', byte(!!d.sitting)); put(c, 'Crouching', byte(!!d.crouching)); break;
     case 'panda': put(c, 'MainGene', str(d.mainGene ?? 'normal')); put(c, 'HiddenGene', str(d.hiddenGene ?? 'normal')); break;
@@ -306,24 +321,61 @@ function kindData(g: Game, m: Mob, c: Compound) {
     case 'dolphin': put(c, 'GotFish', byte(!!d.gotFish)); put(c, 'Moistness', int(d.moist ?? 2400)); break;
     case 'iron_golem': put(c, 'PlayerCreated', byte(!!d.playerCreated)); break;
     case 'snow_golem': put(c, 'Pumpkin', byte(d.pumpkin !== false)); break;
-    case 'creeper': put(c, 'powered', byte(!!d.powered)); put(c, 'Fuse', short(30)); put(c, 'ExplosionRadius', byte(3)); put(c, 'ignited', byte(!!d.ignited)); break;
+    case 'creeper': put(c, 'powered', byte(!!d.powered)); put(c, 'Fuse', short(d.fuse ?? 30)); put(c, 'ExplosionRadius', byte(d.radius ?? 3)); put(c, 'ignited', byte(!!d.ignited)); break;
     case 'slime': case 'magma_cube': put(c, 'Size', int((d.size ?? 1) - 1)); put(c, 'wasOnGround', byte(m.onGround)); break;
     case 'phantom': put(c, 'size', int(d.size ?? 0)); break;
     case 'endermite': put(c, 'Lifetime', int(d.life ?? 0)); break;
     case 'enderman': if (d.carried) put(c, 'carriedBlockState', compound({ Name: str(ns(d.carried)) })); break;
-    case 'zombie': case 'husk': case 'drowned': case 'zombie_villager': put(c, 'IsBaby', byte(m.baby)); put(c, 'CanBreakDoors', byte(!!d.breakDoors)); break;
+    case 'zombie': case 'husk': case 'drowned': put(c, 'IsBaby', byte(m.baby)); put(c, 'CanBreakDoors', byte(!!d.breakDoors)); break;
+    case 'zombie_villager':
+      put(c, 'IsBaby', byte(m.baby)); put(c, 'CanBreakDoors', byte(!!d.breakDoors));
+      put(c, 'VillagerData', compound({ type: str(ns(d.vtype ?? 'plains')), profession: str(ns(d.prof ?? 'none')), level: int(d.vlevel ?? 1) }));
+      put(c, 'VillagerDataFinalized', byte(d.vtype !== undefined)); put(c, 'Xp', int(d.xp ?? 0));
+      if (d.gossip) put(c, 'Gossips', gossipsTag(d.gossip));
+      break;
     case 'piglin': put(c, 'IsBaby', byte(m.baby)); put(c, 'CannotHunt', byte(!!d.cannotHunt)); break;
     case 'zoglin': put(c, 'IsBaby', byte(m.baby)); break;
     case 'hoglin': put(c, 'IsImmuneToZombification', byte(!!d.immune)); put(c, 'TimeInOverworld', int(d.overworld ?? 0)); put(c, 'CannotBeHunted', byte(!!d.cannotBeHunted)); break;
-    case 'bee': put(c, 'HasNectar', byte(!!d.nectar)); put(c, 'HasStung', byte(!!d.stung)); break;
+    case 'bee': put(c, 'HasNectar', byte(!!d.nectar)); put(c, 'HasStung', byte(!!d.stung)); put(c, 'TicksSincePollination', int(d.tsp ?? 0)); put(c, 'CannotEnterHiveTicks', int(d.stayOut ?? 0)); put(c, 'CropsGrownSincePollination', int(d.crops ?? 0)); break;
     case 'turtle': if (Array.isArray(d.home)) put(c, 'home_pos', intArray(d.home)); put(c, 'has_egg', byte(!!d.egg)); break;
     case 'villager': {
       put(c, 'VillagerData', compound({ type: str(ns(d.vtype ?? 'plains')), profession: str(ns(d.prof ?? 'none')), level: int(d.vlevel ?? 1) }));
       put(c, 'FoodLevel', byte(d.food ?? 0)); put(c, 'Xp', int(d.xp ?? 0));
       put(c, 'Inventory', list(((d.inv ?? []) as (ItemStack | null)[]).filter((s): s is ItemStack => !!s).map(stackTag)));
+      put(c, 'VillagerDataFinalized', byte(d.vtype !== undefined));
+      put(c, 'Gossips', gossipsTag(d.gossip));
+      put(c, 'LastRestock', long(BigInt(Math.trunc(d.lastRestock ?? 0)))); put(c, 'LastGossipDecay', long(BigInt(Math.trunc(d.gossipDecay ?? 0)))); put(c, 'RestocksToday', int(d.restocks ?? 0));
       break;
     }
     case 'bogged': put(c, 'sheared', byte(!!d.sheared)); break;
+    case 'allay': put(c, 'DuplicationCooldown', long(BigInt(Math.trunc(d.dupCooldown ?? 0)))); break;
+    case 'bat': put(c, 'BatFlags', byte(d.resting ? 1 : 0)); break;
+    case 'camel': case 'camel_husk': put(c, 'LastPoseTick', long(BigInt(Math.trunc(d.poseTick ?? 0)))); break;
+    case 'copper_golem': {
+      const gm = m as unknown as { weather: number; nextWeather: number };
+      put(c, 'next_weather_age', long(BigInt(Math.trunc(gm.nextWeather)))); put(c, 'weather_state', str(['unaffected', 'exposed', 'weathered', 'oxidized'][gm.weather] ?? 'unaffected')); break;
+    }
+    case 'ender_dragon': put(c, 'DragonPhase', int(d.phase ?? 0)); put(c, 'DragonDeathTime', int(d.deathTime ?? 0)); put(c, 'sitting_damage_received', float(d.sitting ?? 0)); break;
+    case 'ghast': put(c, 'ExplosionPower', byte(d.power ?? 1)); break;
+    case 'glow_squid': put(c, 'DarkTicksRemaining', int(d.dark ?? 0)); break;
+    case 'happy_ghast': put(c, 'still_timeout', int(d.still ?? 0)); break;
+    case 'ocelot': put(c, 'Trusting', byte(!!d.trusting)); break;
+    case 'ravager': { const r = m as unknown as { attackTick: number; stunnedTick: number; roarTick: number }; put(c, 'AttackTick', int(r.attackTick ?? 0)); put(c, 'StunTick', int(r.stunnedTick ?? 0)); put(c, 'RoarTick', int(r.roarTick ?? 0)); break; }
+    case 'skeleton_horse': put(c, 'SkeletonTrap', byte(!!d.trap)); put(c, 'SkeletonTrapTime', int(d.trapTime ?? 0)); break;
+    case 'sulfur_cube': put(c, 'Size', int((d.size ?? 1) - 1)); put(c, 'wasOnGround', byte(m.onGround)); put(c, 'from_bucket', byte(!!d.fromBucket)); put(c, 'fuse', int(d.fuse ?? -1)); put(c, 'pickup_timer', int(d.pickupTimer ?? 0)); break;
+    case 'wandering_trader': put(c, 'DespawnDelay', int(d.despawn ?? 0)); if (Array.isArray(d.wander) && d.wander.length === 3) put(c, 'wander_target', intArray(d.wander.map((v: number) => Math.floor(v)))); break;
+    case 'vex': {
+      const v = m as unknown as { boundOrigin: number[] | null };
+      if (v.boundOrigin) put(c, 'bound_pos', intArray(v.boundOrigin.map((q) => Math.floor(q))));
+      if (d.life !== undefined) put(c, 'life_ticks', int(d.life));
+      break;
+    }
+    case 'tropical_fish': {
+      const pi = TROPICAL.indexOf(d.pattern ?? 'kob'), packed = (pi < 0 ? 0 : (pi >= 6 ? 1 : 0) | ((pi % 6) << 8)) | (Math.max(0, DYES.indexOf(d.base ?? 'white')) << 16) | (Math.max(0, DYES.indexOf(d.patternColor ?? 'white')) << 24);
+      put(c, 'Variant', int(packed)); break;
+    }
+    case 'tadpole': put(c, 'Age', int(d.tadAge ?? 0)); put(c, 'AgeLocked', byte(d.ageLocked === true)); break;
+    case 'zombified_piglin': put(c, 'IsBaby', byte(m.baby)); put(c, 'CanBreakDoors', byte(!!d.breakDoors)); break;
     case 'vindicator': if (d.johnny) put(c, 'Johnny', byte(true)); break;
     case 'wither': put(c, 'Invul', int(d.invul ?? 0)); break;
     case 'shulker': put(c, 'AttachFace', byte(d.face ?? 0)); put(c, 'Peek', byte(d.peek ?? 0)); put(c, 'Color', byte(d.color ? DYES.indexOf(d.color) : 16)); break;
@@ -333,6 +385,30 @@ function kindData(g: Game, m: Mob, c: Compound) {
 }
 const AGEABLE = new Set(['pig', 'cow', 'sheep', 'chicken', 'wolf', 'cat', 'ocelot', 'horse', 'donkey', 'mule', 'llama', 'trader_llama', 'rabbit', 'fox', 'panda', 'polar_bear', 'turtle', 'bee', 'goat', 'axolotl', 'frog', 'camel', 'sniffer', 'armadillo', 'mooshroom', 'hoglin', 'strider', 'villager', 'wandering_trader', 'dolphin', 'squid', 'glow_squid', 'parrot', 'skeleton_horse', 'zombie_horse', 'happy_ghast', 'nautilus', 'zombie_nautilus', 'camel_husk']);
 const isAgeable = (t: string) => AGEABLE.has(t);
+/** the kinds that are AgeableMob in the game but always grown here (Age 0 unless their data says otherwise) */
+const GROWN_AGEABLE = new Set(['frog', 'parrot', 'camel_husk', 'zombie_nautilus', 'slime', 'magma_cube', 'sulfur_cube', 'wandering_trader']);
+/** AbstractFish and the others that keep FromBucket (the axolotl writes its own) */
+const FISH = new Set(['cod', 'salmon', 'pufferfish', 'tropical_fish', 'tadpole']);
+/** InventoryCarrier (the villager writes its own) */
+const INVENTORY = new Set(['allay', 'piglin', 'pillager', 'wandering_trader']);
+/** TropicalFish.Pattern in order: the small ones, then the large */
+const TROPICAL = ['kob', 'sunstreak', 'snooper', 'dasher', 'brinely', 'spotty', 'flopper', 'stripey', 'glitter', 'blockfish', 'betty', 'clayfish'];
+/** GossipContainer.CODEC: what the player is known for, as the entries of the player's uuid */
+function gossipsTag(g: Record<string, number> | undefined): Tag {
+  return list(Object.entries(g ?? {}).filter(([, v]) => v > 0).map(([type, v]) => compound({ Target: intArray(uuidInts(PLAYER_UUID)!), Type: str(type), Value: int(v) })));
+}
+/** GossipContainer.CODEC read back: the entries about the player (by its uuid), summed by kind */
+function readGossips(tag: Compound): Record<string, number> | null {
+  const l = getList(tag, 'Gossips'); if (!l) return null;
+  const me = uuidInts(PLAYER_UUID)!, out: Record<string, number> = {};
+  for (const e of l) {
+    if (e.t !== 'compound') continue;
+    const tg = e.v.get('Target'), type = getString(e, 'Type'), v = getInt(e, 'Value', 0);
+    if (!type || v <= 0 || tg?.t !== 'int_array' || tg.v.some((x: number, i: number) => x !== me[i])) continue;
+    out[type] = (out[type] ?? 0) + v;
+  }
+  return out;
+}
 /** AbstractHorse, and of them AbstractChestedHorse */
 const EQUINES = new Set(['horse', 'donkey', 'mule', 'skeleton_horse', 'zombie_horse', 'llama', 'trader_llama', 'camel', 'camel_husk']);
 const CHESTED = new Set(['donkey', 'mule', 'llama', 'trader_llama']);
@@ -560,6 +636,16 @@ export function loadKind(m: Mob, tag: Compound) {
   if (t === 'wolf' || t === 'cat' || t === 'parrot') { setFlag(d, 'tame', !!tag.v.get('Owner')); setFlag(d, 'sitting', getBool(tag, 'Sitting', false)); }
   const variant = getString(tag, 'variant'); if (VARIANT_TYPES.has(t) && variant) d.variant = short_(variant);
   const sound = getString(tag, 'sound_variant'); if (SOUND_VARIANT_TYPES.has(t) && sound) { if (t === 'cat') d.voice = short_(sound); else d.sound = short_(sound); }
+  if (GROWN_AGEABLE.has(t)) setFlag(d, 'ageLocked', getBool(tag, 'AgeLocked', false));
+  if (t === 'nautilus' || t === 'zombie_nautilus') { setFlag(d, 'tame', !!tag.v.get('Owner')); setFlag(d, 'sitting', getBool(tag, 'Sitting', false)); }
+  if (FISH.has(t)) setFlag(d, 'fromBucket', getBool(tag, 'FromBucket', false));
+  if (t === 'piglin' || t === 'pillager' || t === 'wandering_trader') {
+    const inv: ItemStack[] = []; for (const it of getList(tag, 'Inventory') ?? []) { const st = stackOf(it, () => true); if (st) inv.push(st); }
+    if (t === 'piglin') d.inv = inv;
+  }
+  if (t === 'allay') { const it = getList(tag, 'Inventory')?.[0], st = it ? stackOf(it, () => true) : null; d.inv = st ?? undefined; d.dupCooldown = Number(getNum(tag, 'DuplicationCooldown') ?? 0) || undefined; }
+  if (t === 'evoker' || t === 'illusioner') (m as unknown as { castTicks: number }).castTicks = getInt(tag, 'SpellTicks', 0);
+  if (t === 'piglin' || t === 'piglin_brute') { setFlag(d, 'immune', getBool(tag, 'IsImmuneToZombification', false)); d.overworld = getInt(tag, 'TimeInOverworld', 0) || undefined; }
   // AbstractHorse and AbstractChestedHorse (the chest holds three rows of the kind's columns: five, or a llama's strength)
   if (EQUINES.has(t)) {
     setFlag(d, 'eating', getBool(tag, 'EatingHaystack', false)); setFlag(d, 'bred', getBool(tag, 'Bred', false));
@@ -583,11 +669,40 @@ export function loadKind(m: Mob, tag: Compound) {
     case 'sheep': setFlag(d, 'sheared', getBool(tag, 'Sheared', false)); d.color = dyeOf(tag.v.get('Color'), 'white'); break;
     case 'wolf': case 'cat': d.collar = dyeOf(tag.v.get('CollarColor'), 'red'); break;
     case 'vindicator': setFlag(d, 'johnny', getBool(tag, 'Johnny', false)); break;
+    case 'armor_stand': setFlag(d, 'marker', getBool(tag, 'Marker', false)); break;
+    case 'bat': setFlag(d, 'resting', (getInt(tag, 'BatFlags', 0) & 1) !== 0); break;
+    case 'camel': case 'camel_husk': d.poseTick = Number(getNum(tag, 'LastPoseTick') ?? 0) || undefined; break;
+    case 'copper_golem': {
+      const gm = m as unknown as { weather: number; nextWeather: number }, ws = getString(tag, 'weather_state');
+      if (ws) gm.weather = Math.max(0, ['unaffected', 'exposed', 'weathered', 'oxidized'].indexOf(short_(ws)));
+      const nw = getNum(tag, 'next_weather_age'); if (nw !== undefined) d.nextWeather = Number(nw);
+      break;
+    }
+    case 'ghast': d.power = Math.max(0, Math.min(127, getInt(tag, 'ExplosionPower', 1))); break;
+    case 'glow_squid': d.dark = getInt(tag, 'DarkTicksRemaining', 0) || undefined; break;
+    case 'happy_ghast': d.still = getInt(tag, 'still_timeout', 0) || undefined; break;
+    case 'ocelot': setFlag(d, 'trusting', getBool(tag, 'Trusting', false)); break;
+    case 'ravager': { const r = m as unknown as { attackTick: number; stunnedTick: number; roarTick: number }; r.attackTick = getInt(tag, 'AttackTick', 0); r.stunnedTick = getInt(tag, 'StunTick', 0); r.roarTick = getInt(tag, 'RoarTick', 0); break; }
+    case 'skeleton_horse': setFlag(d, 'trap', getBool(tag, 'SkeletonTrap', false)); d.trapTime = getInt(tag, 'SkeletonTrapTime', 0) || undefined; break;
+    case 'sulfur_cube': setFlag(d, 'fromBucket', getBool(tag, 'from_bucket', false)); { const fu = getInt(tag, 'fuse', -1); d.fuse = fu >= 0 ? fu : undefined; } d.pickupTimer = getInt(tag, 'pickup_timer', 0) || undefined; break;
+    case 'wandering_trader': { d.despawn = getInt(tag, 'DespawnDelay', 0) || undefined; const wt = tag.v.get('wander_target'); d.wander = wt?.t === 'int_array' && wt.v.length === 3 ? [...wt.v] : undefined; break; }
+    case 'vex': {
+      const v = m as unknown as { boundOrigin: number[] | null }, bp = tag.v.get('bound_pos');
+      v.boundOrigin = bp?.t === 'int_array' && bp.v.length === 3 ? [...bp.v] : null;
+      const lt = tag.v.get('life_ticks'); d.life = lt && isNumeric(lt) ? getInt(tag, 'life_ticks', 0) : undefined;
+      break;
+    }
+    case 'tropical_fish': {
+      const v = getInt(tag, 'Variant', 0), size = v & 255, idx = (v >> 8) & 255;
+      d.pattern = TROPICAL[(size ? 6 : 0) + Math.min(idx, 5)] ?? 'kob'; d.base = DYES[(v >> 16) & 15] ?? 'white'; d.patternColor = DYES[(v >> 24) & 15] ?? 'white';
+      break;
+    }
+    case 'tadpole': d.tadAge = getInt(tag, 'Age', 0) || undefined; if (getBool(tag, 'AgeLocked', false)) d.ageLocked = true; else delete d.ageLocked; break;
     case 'mooshroom': { d.variant = getString(tag, 'Type') ?? 'red'; const se = tag.v.get('stew_effects'); d.stew = se ? readStew(se) : undefined; break; }
     case 'axolotl': d.variant = AXOLOTL[getInt(tag, 'Variant', 0)] ?? 'lucy'; setFlag(d, 'fromBucket', getBool(tag, 'FromBucket', false)); break;
     case 'parrot': d.variant = PARROT[getInt(tag, 'Variant', 0)] ?? 'red_blue'; break;
     case 'rabbit': { const n = getInt(tag, 'RabbitType', 0); d.variant = Object.keys(RABBIT).find((k) => RABBIT[k] === n) ?? 'brown'; break; }
-    case 'llama': case 'trader_llama': d.coat = LLAMA[getInt(tag, 'Variant', 0)] ?? 'creamy'; d.strength = Math.max(1, Math.min(5, getInt(tag, 'Strength', 1))); break;
+    case 'llama': case 'trader_llama': d.coat = LLAMA[getInt(tag, 'Variant', 0)] ?? 'creamy'; d.strength = Math.max(1, Math.min(5, getInt(tag, 'Strength', 1))); if (t === 'trader_llama') d.despawn = getInt(tag, 'DespawnDelay', 0) || undefined; break;
     case 'horse': { const v = getInt(tag, 'Variant', 0); d.coat = HORSE_COLORS[(v & 255) % 7]; d.markings = HORSE_MARKINGS[((v & 65280) >> 8) % 5]; break; }
     case 'fox': d.variant = getString(tag, 'Type') === 'snow' ? 'snow' : 'red'; setFlag(d, 'sleeping', getBool(tag, 'Sleeping', false)); setFlag(d, 'sitting', getBool(tag, 'Sitting', false)); setFlag(d, 'crouching', getBool(tag, 'Crouching', false)); break;
     case 'panda': d.mainGene = getString(tag, 'MainGene') ?? 'normal'; d.hiddenGene = getString(tag, 'HiddenGene') ?? 'normal'; break;
@@ -595,14 +710,30 @@ export function loadKind(m: Mob, tag: Compound) {
     case 'salmon': d.variant = getString(tag, 'type') ?? 'medium'; break;
     case 'iron_golem': setFlag(d, 'playerCreated', getBool(tag, 'PlayerCreated', false)); break;
     case 'snow_golem': d.pumpkin = getBool(tag, 'Pumpkin', true); break;
-    case 'creeper': setFlag(d, 'powered', getBool(tag, 'powered', false)); setFlag(d, 'ignited', getBool(tag, 'ignited', false)); break;
+    case 'creeper': {
+      setFlag(d, 'powered', getBool(tag, 'powered', false)); setFlag(d, 'ignited', getBool(tag, 'ignited', false));
+      const fu = getShort(tag, 'Fuse', 30), ra = getInt(tag, 'ExplosionRadius', 3);
+      d.fuse = fu !== 30 ? fu : undefined; d.radius = ra !== 3 ? (ra << 24) >> 24 : undefined; break;
+    }
     case 'slime': case 'magma_cube': { const s = Math.max(1, Math.min(127, getInt(tag, 'Size', 0) + 1)); (m as unknown as { setSize?: (n: number, heal: boolean) => void }).setSize?.(s, false); d.size = s; break; }
     case 'phantom': d.size = Math.max(0, Math.min(64, getInt(tag, 'size', 0))); break;
     case 'endermite': d.life = getInt(tag, 'Lifetime', 0); break;
-    case 'zombie': case 'husk': case 'drowned': case 'zombie_villager': case 'piglin': case 'zoglin': if (tag.v.has('IsBaby')) m.age = getBool(tag, 'IsBaby', false) ? -24000 : 0; setFlag(d, 'breakDoors', getBool(tag, 'CanBreakDoors', false)); break;
-    case 'villager': { const vd = getCompound(tag, 'VillagerData'); if (vd) { d.vtype = short_(getString(vd, 'type') ?? 'plains'); const p = short_(getString(vd, 'profession') ?? 'none'); const v = m as unknown as { setProfession?: (p: string) => void }; if (v.setProfession) v.setProfession(p); else d.prof = p; d.vlevel = Math.max(1, Math.min(5, getInt(vd, 'level', 1))); } d.xp = getInt(tag, 'Xp', 0); break; }
+    case 'zombie': case 'husk': case 'drowned': case 'zombie_villager': case 'zombified_piglin': case 'piglin': case 'zoglin':
+      if (tag.v.has('IsBaby')) m.age = getBool(tag, 'IsBaby', false) ? -24000 : 0; setFlag(d, 'breakDoors', getBool(tag, 'CanBreakDoors', false));
+      // ZombieVillager: its villager data, experience and gossips
+      if (t === 'zombie_villager') {
+        const vd = getCompound(tag, 'VillagerData');
+        if (vd) { d.vtype = short_(getString(vd, 'type') ?? 'plains'); d.prof = short_(getString(vd, 'profession') ?? 'none'); d.vlevel = Math.max(1, Math.min(5, getInt(vd, 'level', 1))); }
+        d.xp = getInt(tag, 'Xp', 0) || undefined; const go = readGossips(tag); if (go) d.gossip = go;
+      }
+      break;
+    case 'villager': { const vd = getCompound(tag, 'VillagerData'); if (vd) { d.vtype = short_(getString(vd, 'type') ?? 'plains'); const p = short_(getString(vd, 'profession') ?? 'none'); const v = m as unknown as { setProfession?: (p: string) => void }; if (v.setProfession) v.setProfession(p); else d.prof = p; d.vlevel = Math.max(1, Math.min(5, getInt(vd, 'level', 1))); } d.xp = getInt(tag, 'Xp', 0);
+      // the gossips about the player, the restocks of the day and the last decay of gossip
+      { const go = readGossips(tag); if (go) d.gossip = go; }
+      d.lastRestock = Number(getNum(tag, 'LastRestock') ?? 0) || undefined; d.gossipDecay = Number(getNum(tag, 'LastGossipDecay') ?? 0) || undefined; d.restocks = getInt(tag, 'RestocksToday', 0) || undefined;
+      break; }
     case 'bogged': setFlag(d, 'sheared', getBool(tag, 'sheared', false)); break;
-    case 'bee': setFlag(d, 'nectar', getBool(tag, 'HasNectar', false)); setFlag(d, 'stung', getBool(tag, 'HasStung', false)); break;
+    case 'bee': setFlag(d, 'nectar', getBool(tag, 'HasNectar', false)); setFlag(d, 'stung', getBool(tag, 'HasStung', false)); d.tsp = getInt(tag, 'TicksSincePollination', 0) || undefined; d.stayOut = getInt(tag, 'CannotEnterHiveTicks', 0) || undefined; d.crops = getInt(tag, 'CropsGrownSincePollination', 0) || undefined; break;
   }
   void float; void long; void byteValue; void floatValue; void getNum;
 }

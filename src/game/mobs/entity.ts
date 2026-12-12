@@ -116,6 +116,12 @@ export interface MobWorld extends PathLevel {
   allied?(a: Target, b: Target): boolean;
   /** Entity.getTeam: whether it is on a team */
   inTeam?(t: Target): boolean;
+  /** LivingEntity.triggerOnDeathMobEffects (killed): weaving, oozing, wind charged */
+  deathEffects?(m: Mob): void;
+  /** InfestedMobEffect.onMobHurt */
+  infested?(m: Mob): void;
+  /** Creeper.spawnLingeringCloud: a cloud of the mob's effects where it is */
+  effectCloud?(m: Mob): void;
   /** EntitySelector.pushableBy by the collision rules of their teams */
   pushOk?(a: Target, b: Target): boolean;
   /** the player can be pushed (alive, not a spectator, not on a ladder), and whether it rides something */
@@ -1090,6 +1096,8 @@ export class Mob implements PathMob, Target {
     this.lastDamageType = type; this.lastDamageBy = by ?? null; this.lastDamageStamp = this.world.gameTime(); this.lastSource = src;
     if (this.health <= 0) { this.health = 0; this.killer = by && by !== this ? by : null; if (took) this.playSound(this.soundOf('death')); this.die(); }
     else if (took) this.playSound(this.soundOf('hurt'));
+    // (MobEffect.onMobHurt for a blow that got through: infested)
+    if (this.effects.has('infested')) this.world.infested?.(this);
     this.def.onHurt?.(this, type, amount, src);
     // LivingEntity.hurtServer: PLAYER_HURT_ENTITY for a blow the player is behind
     const adv = this.world.adv;
@@ -1373,7 +1381,8 @@ export class Mob implements PathMob, Target {
   }
   /** LivingEntity.tickDeath: the body lies for a second, then goes up in smoke */
   protected tickDeath() {
-    if (++this.deathTime >= 20 && !this.removed) { this.removed = true; this.poof(); }
+    // (LivingEntity.remove with RemovalReason.KILLED: the effects that act on death go off as the body goes)
+    if (++this.deathTime >= 20 && !this.removed) { this.removed = true; this.poof(); this.world.deathEffects?.(this); this.effects.list.clear(); }
   }
   /** LivingEntity.makePoofParticles */
   poof() {
