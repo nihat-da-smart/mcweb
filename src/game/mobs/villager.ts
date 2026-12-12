@@ -263,6 +263,46 @@ export class Villager extends Mob {
     this.hooks?.throwItem(this.x, this.eyeY - 0.3, this.z, s, (dx / d) * 0.3, (dy / d) * 0.3, (dz / d) * 0.3);
   }
 
+  // ---------------- GiveGiftToHero
+  /** the wait before the next gift of each package that throws them (work, meet, idle: each has its own; not saved) */
+  private giftWait: Record<string, number> = {};
+  private giftRun: { pkg: string; start: number; end: number; given: boolean; repath: number } | null = null;
+  /**
+   * GiveGiftToHero (priority 3 in the work, meet and idle packages): while a player with the hero of the village effect is the
+   * nearest it sees (within 16 blocks, not a spectator), each package's wait (first thirty seconds, then 30 to 330) runs down;
+   * then it walks to within five blocks of the hero, turns to them for a second and throws a gift from the loot table of its
+   * profession (unemployed and nitwits theirs, the young theirs), giving up after five seconds. True while it does.
+   */
+  giftTick(pkg: string): boolean {
+    const p = this.world.player, h = this.hooks; if (!h) return false;
+    const hero = () => p.alive && !p.spectator && h.hero() >= 0 && this.distSq(p.x, p.y, p.z) < 256 && this.canSee(p.x, p.eyeY, p.z);
+    const now = this.world.gameTime(), run = this.giftRun;
+    if (run && run.pkg !== pkg) this.giftRun = null;
+    if (this.giftRun) {
+      if (now > run!.end || !hero() || run!.given) { this.giftWait[pkg] = 600 + this.rnd.int(6001); this.giftRun = null; this.nav.stop(); return false; }
+      this.lookCtl.setLookAt(p.x, p.eyeY, p.z);
+      // (BlockPos.closerThan between the blocks they stand in)
+      const bx = Math.floor(this.x) - Math.floor(p.x), by = Math.floor(this.y) - Math.floor(p.y), bz = Math.floor(this.z) - Math.floor(p.z);
+      if (bx * bx + by * by + bz * bz < 25) {
+        if (now - run!.start > 20) {
+          const prof = this.profession, table = this.baby ? 'baby_gift' : prof === 'none' || prof === 'nitwit' ? 'unemployed_gift' : prof + '_gift';
+          for (const s of this.world.loot('gameplay/hero_of_the_village/' + table, this)) this.throwTo(s, p.x, p.y, p.z);
+          run!.given = true;
+        }
+      // (setWalkAndLookTargetMemories at 0.5 with five blocks to spare: MoveToTargetSink walks while the blocks are more than five
+      // apart, counted along the axes, so a villager five blocks straight off neither walks nor throws)
+      } else if (Math.abs(bx) + Math.abs(by) + Math.abs(bz) <= 5) this.nav.stop();
+      else if (--run!.repath <= 0 || this.nav.isDone()) { run!.repath = 10; this.nav.moveTo(p.x, p.y, p.z, 0.5); }
+      return true;
+    }
+    if (!hero()) return false;
+    const wait = this.giftWait[pkg] ?? 600;
+    if (wait > 0) { this.giftWait[pkg] = wait - 1; return false; }
+    this.giftRun = { pkg, start: now, end: now + 100, given: false, repath: 0 };
+    this.lookCtl.setLookAt(p.x, p.eyeY, p.z);
+    return true;
+  }
+
   // ---------------- living
   soundOf(kind: 'ambient' | 'hurt' | 'death'): string | undefined {
     if (kind === 'ambient') return this.sleeping ? undefined : this.trading ? 'entity.villager.trade' : 'entity.villager.ambient';
@@ -740,7 +780,11 @@ abstract class ActivityGoal extends Goal {
   protected abstract choose(): Task | null;
   /** behaviours that run beside the task (the walk back to the job site, sleeping); true when they took this tick */
   protected always(): boolean { return false; }
+  /** the package whose GiveGiftToHero this is (work, meet and idle have one) */
+  protected giftPackage(): string | null { return null; }
   tick() {
+    const pkg = this.giftPackage();
+    if (pkg && this.v.giftTick(pkg)) { if (this.task) { this.task.stop?.(); this.task = null; } return; }
     if (this.always()) return;
     if (this.task) { if (this.task.tick()) return; this.task.stop?.(); this.task = null; }
     if (this.wanted()) return;
@@ -763,6 +807,7 @@ abstract class ActivityGoal extends Goal {
 class WorkGoal extends ActivityGoal {
   private lastCheck = -1000; private cantReach = 0;
   active() { return this.v.activity() === 'work' && !!this.v.data.job; }
+  protected giftPackage() { return 'work'; }
   /** SetWalkTargetFromBlockMemory(JOB_SITE, 9, 100, 1200): back to within nine blocks; a job site out of reach for long is given up */
   protected always(): boolean {
     const v = this.v, p = v.data.job as P3 | undefined; if (!p || this.task) return false;
@@ -884,6 +929,7 @@ class WorkGoal extends ActivityGoal {
 /** the meet package: to within six blocks of the bell, strolling about it and talking with the others there */
 class MeetGoal extends ActivityGoal {
   active() { return this.v.activity() === 'meet' && !!this.v.data.meet; }
+  protected giftPackage() { return 'meet'; }
   protected always(): boolean {
     const v = this.v, p = v.data.meet as P3 | undefined; if (!p || this.task) return false;
     const d = manhattan(v, p);
@@ -960,6 +1006,7 @@ const FIREWORK_COLORS = [15790320, 15435844, 12801229, 6719955, 14602026, 431237
 /** the idle package: talking with other villagers, courting one, strolling about the village, a rest */
 class IdleGoal extends ActivityGoal {
   active() { return this.v.activity() === 'idle'; }
+  protected giftPackage() { return 'idle'; }
   protected choose(): Task | null {
     const v = this.v;
     return runOne(v, [[() => interactTask(v), 2], [() => loveTask(v), 1], [() => strollTask(v, 0.5), 1], [() => interactTask(v), 1], [() => jumpOnBedTask(v), 1], [() => nothing(v, 30, 60), 1]]);

@@ -198,7 +198,6 @@ export class Mobs {
           dropLeash: (m) => this.dropLeash(m, true),
         };
       })(),
-      // no structures yet (swamp huts would make black cats)
       // StructureManager.getStructureWithPieceAt for a structure tag
       inStructure: (x, y, z, tag, byId) => (byId ? [tag.includes(':') ? tag : 'minecraft:' + tag] : (g.worldgen.structureTags?.[tag.includes(':') ? tag : 'minecraft:' + tag] ?? [])).some((id: string) => g.world.structureAt(Math.floor(x), Math.floor(y), Math.floor(z), id, true)),
       moonBrightness: () => MOON_BRIGHTNESS[Math.max(0, MOON_PHASES.indexOf(g.env.get('visual/moon_phase', 1)))],
@@ -1213,8 +1212,9 @@ export class Mobs {
     // (a sleeping player's box is 0.2 by 0.2: LivingEntity.SLEEPING_DIMENSIONS, so a cat can lie on the bed with it)
     this.shoulderTick();
     if (!frozen) this.playerCramming();
-    // the custom spawners of the overworld (WanderingTraderSpawner, PhantomSpawner) run only there
-    if (g.dim === 'minecraft:overworld' && !frozen) traderSpawnTick(this.traderData, () => this.spawnTrader(), g.rules.spawnWanderingTraders !== false && !sv.dead);
+    // the custom spawners of the overworld (WanderingTraderSpawner, PhantomSpawner, CatSpawner, VillageSiege) run only there,
+    // and only with mobs spawning (ServerChunkCache.tickChunks)
+    if (g.dim === 'minecraft:overworld' && !frozen && g.rules.spawnMobs) traderSpawnTick(this.traderData, () => this.spawnTrader(), g.rules.spawnWanderingTraders !== false && !sv.dead);
     const range = g.simulationDistance * 16, pb = g.sleep.sleeping ? [p.x - 0.1, p.y, p.z - 0.1, p.x + 0.1, p.y + 0.2, p.z + 0.1] : p.box();
     let removed = false;
     for (const m of this.list) {
@@ -1280,6 +1280,83 @@ export class Mobs {
     this.tickInhabited();
     this.naturalSpawn();
     this.phantomSpawner();
+    if (g.dim === 'minecraft:overworld' && g.rules.spawnMobs) { this.catSpawner(); this.villageSiege(); }
+  }
+  /**
+   * CatSpawner: once a minute, 8 to 32 blocks off the player on each side, where a cat may stand: in a village with more than
+   * four claimed beds within 48 blocks and fewer than five cats about, a cat; in a swamp hut with none, a cat that stays. (In
+   * this version the cat is made ready before it is put in place: its coat is chosen as if at the world's origin, so the hut
+   * does not make it black.)
+   */
+  private catTick = 0;
+  private catSpawner() {
+    const g = this.game, sv = g.survival, p = g.player;
+    if (--this.catTick > 0) return;
+    this.catTick = 1200;
+    if (sv.dead) return;
+    const r = Math.random, sx = (8 + Math.floor(r() * 24)) * (r() < 0.5 ? -1 : 1), sz = (8 + Math.floor(r() * 24)) * (r() < 0.5 ? -1 : 1);
+    const x = Math.floor(p.x) + sx, y = Math.floor(p.y), z = Math.floor(p.z) + sz, w = g.world;
+    if (!w.isLoaded(x - 10, z - 10) || !w.isLoaded(x + 10, z + 10) || !w.isLoaded(x - 10, z + 10) || !w.isLoaded(x + 10, z - 10)) return;
+    if (!this.placementOk(this.defs.cat, x, y, z)) return;
+    const cats = (dx: number, dy: number, dz: number) => this.list.filter((m) => m.def.type === 'cat' && m.alive && !m.removed && m.x + m.width / 2 > x - dx && m.x - m.width / 2 < x + 1 + dx && m.y + m.height > y - dy && m.y < y + 1 + dy && m.z + m.width / 2 > z - dz && m.z - m.width / 2 < z + 1 + dz).length;
+    let persistent: boolean;
+    if (g.raids.sectionsToVillage(x, y, z, 2) <= 2) {
+      // spawnInVillage: PoiManager.getCountInRange(HOME, 48, IS_OCCUPIED)
+      if (g.pois.near((t) => t === 'home', x, y, z, 48, (q) => q.owners.length > 0).length <= 4 || cats(48, 8, 48) >= 5) return;
+      persistent = false;
+    } else if (this.world.inStructure?.(x, y, z, 'cats_spawn_in')) {
+      if (cats(16, 8, 16) > 0) return;
+      persistent = true;
+    } else return;
+    const m = this.spawn('cat', x + 0.5, y, z + 0.5, false, 0, undefined, 'natural');
+    if (!m) return;
+    const v = pickVariant('cat_variant', placeOf({ x: 0, y: 0, z: 0, world: this.world }, this.biomeAt(0, 0, 0)), (n) => m.rnd.int(n));
+    if (v) m.data.variant = v;
+    if (persistent) m.data.persistent = true;
+  }
+  /**
+   * VillageSiege: at midnight (the time marker roll_village_siege) one night in ten turns into a siege. While it is dark, the
+   * first time the player stands in a village (not in a biome without zombie sieges) a spot 32 blocks off is looked for (ten
+   * tries); from there twenty zombies come, one every three ticks, each at the surface of a dark spot in the village within
+   * eight blocks of it where a zombie may spawn. Daylight ends it.
+   */
+  private siege = { state: 'done' as 'tonight' | 'done', setUp: false, toSpawn: 0, next: 0, x: 0, y: 0, z: 0 };
+  private villageSiege() {
+    const g = this.game, s = this.siege, enemies = g.rules.spawnMonsters && g.difficulty !== 0;
+    if (this.world.brightOutside() || !enemies) { s.state = 'done'; s.setUp = false; return; }
+    if (((g.dayTime % 24000) + 24000) % 24000 === 18000) s.state = Math.floor(Math.random() * 10) === 0 ? 'tonight' : 'done';
+    if (s.state === 'done') return;
+    if (!s.setUp) { if (!this.setUpSiege()) return; s.setUp = true; }
+    if (s.next > 0) { s.next--; return; }
+    s.next = 2;
+    if (s.toSpawn > 0) {
+      const at = this.siegeSpot(s.x, s.y, s.z);
+      if (at) this.spawn('zombie', at[0] + 0.5, at[1], at[2] + 0.5, false, Math.random() * 360, undefined, 'event');
+      s.toSpawn--;
+    } else s.state = 'done';
+  }
+  private setUpSiege(): boolean {
+    const g = this.game, sv = g.survival, p = g.player, s = this.siege;
+    if (sv.spectator || sv.dead) return false;
+    const cx = Math.floor(p.x), cy = Math.floor(p.y), cz = Math.floor(p.z);
+    if (!g.raids.isVillage(cx, cy, cz) || g.worldgen.biomeTags?.['minecraft:without_zombie_sieges']?.includes('minecraft:' + this.biomeAt(cx, cy, cz))) return false;
+    for (let i = 0; i < 10; i++) {
+      const a = Math.fround(Math.random() * Math.PI * 2);
+      s.x = cx + Math.floor(Math.cos(a) * 32); s.y = cy; s.z = cz + Math.floor(Math.sin(a) * 32);
+      if (this.siegeSpot(s.x, s.y, s.z)) { s.next = 0; s.toSpawn = 20; break; }
+    }
+    return true;
+  }
+  /** VillageSiege.findRandomSpawnPos: ten tries within eight blocks, at the surface, in the village, where a zombie may spawn */
+  private siegeSpot(x: number, _y: number, z: number): number[] | null {
+    const g = this.game, w = g.world, md = this.defs.zombie;
+    for (let i = 0; i < 10; i++) {
+      const tx = x + Math.floor(Math.random() * 16) - 8, tz = z + Math.floor(Math.random() * 16) - 8;
+      if (!w.isLoaded(tx, tz)) continue;
+      const ty = w.topY(tx, tz) + 1;
+      if (g.raids.isVillage(tx, ty, tz) && md && this.spawnRuleOk(md, tx, ty, tz)) return [tx, ty, tz];
+    }
+    return null;
   }
   /** PhantomSpawner: at night, over a player out under the sky who has not slept for three days, a few phantoms high up */
   private phantomTick = 0;

@@ -11,6 +11,7 @@ import type { ItemStack } from '../items';
 import { sinT, cosT } from '../../gen/num';
 import { Goal, MOVE, FloatGoal, PanicGoal, BreedGoal, TemptGoal, FollowParentGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, HurtByTargetGoal, NearestMobTargetGoal, defaultRandomPos } from './goals';
 import { triangle } from '../combat';
+import { Knot } from './leash';
 
 const f = Math.fround, DEG = f(Math.PI / 180);
 /** Variant and Markings, by id */
@@ -49,6 +50,11 @@ export class Horse extends Mob {
   /** AbstractChestedHorse */
   get chested(): boolean { return this.def.type !== 'horse'; }
   get llama(): boolean { return this.def.family === 'llama'; }
+  /** Llama: the llama ahead of it in a caravan, and the one behind it (not saved) */
+  caravanHead: Horse | null = null; caravanTail: Horse | null = null;
+  get inCaravan(): boolean { return this.caravanHead !== null; }
+  joinCaravan(head: Horse) { this.caravanHead = head; head.caravanTail = this; }
+  leaveCaravan() { if (this.caravanHead) this.caravanHead.caravanTail = null; this.caravanHead = null; }
   /** getMaxTemper; Llama.getInventoryColumns (its strength, one to five) */
   get maxTemper(): number { return this.llama ? 30 : 100; }
   get columns(): number { return !this.hasChest ? 0 : this.llama ? this.data.strength ?? 3 : 5; }
@@ -329,6 +335,49 @@ export class Horse extends Mob {
   }
 }
 
+const leashed = (m: Mob) => !!m.leash || m.data.leash !== undefined;
+/**
+ * LlamaFollowCaravanGoal: a llama on no lead and in no caravan joins the end of a caravan within nine blocks (or a llama on a
+ * lead) whose first llama is led, up to eight long; it keeps two blocks behind the one ahead (speeding up when it falls more
+ * than 26 behind, giving up when it cannot catch up), until the head is gone or no longer led
+ */
+class LlamaFollowCaravanGoal extends Goal {
+  private dist = 0;
+  constructor(private l: Horse, private speed: number) { super(); this.flags = MOVE; }
+  private firstLeashed(m: Horse, n: number): boolean {
+    if (n > 8 || !m.caravanHead) return false;
+    return leashed(m.caravanHead) ? true : this.firstLeashed(m.caravanHead, n + 1);
+  }
+  canUse() {
+    const l = this.l; if (leashed(l) || l.inCaravan) return false;
+    const hw = l.width / 2, box = [l.x - hw - 9, l.y - 4, l.z - hw - 9, l.x + hw + 9, l.y + l.height + 4, l.z + hw + 9];
+    const list = (l.world.mobs as Mob[]).filter((o): o is Horse => o !== l && o.alive && !o.removed && (o.def.type === 'llama' || o.def.type === 'trader_llama') && o instanceof Horse
+      && o.x + o.width / 2 > box[0] && o.x - o.width / 2 < box[3] && o.y + o.height > box[1] && o.y < box[4] && o.z + o.width / 2 > box[2] && o.z - o.width / 2 < box[5]);
+    let best: Horse | null = null, bd = Number.MAX_VALUE;
+    for (const o of list) if (o.inCaravan && !o.caravanTail) { const d = l.distSq(o.x, o.y, o.z); if (!(d > bd)) { bd = d; best = o; } }
+    if (!best) for (const o of list) if (leashed(o) && !o.caravanTail) { const d = l.distSq(o.x, o.y, o.z); if (!(d > bd)) { bd = d; best = o; } }
+    if (!best || bd < 4 || (!leashed(best) && !this.firstLeashed(best, 1))) return false;
+    l.joinCaravan(best);
+    return true;
+  }
+  canContinue() {
+    const l = this.l, h = l.caravanHead;
+    if (!h || !h.alive || !this.firstLeashed(l, 0)) return false;
+    if (l.distSq(h.x, h.y, h.z) > 676) {
+      if (this.speed <= 3) { this.speed *= 1.2; this.dist = this.delay(40); return true; }
+      if (this.dist === 0) return false;
+    }
+    if (this.dist > 0) this.dist--;
+    return true;
+  }
+  stop() { this.l.leaveCaravan(); this.speed = 2.1; }
+  tick() {
+    const l = this.l, h = l.caravanHead;
+    if (!h || l.leash instanceof Knot) return;
+    const d = Math.sqrt(l.distSq(h.x, h.y, h.z)), dx = h.x - l.x, dy = h.y - l.y, dz = h.z - l.z, n = Math.hypot(dx, dy, dz) || 1, k = Math.max(d - 2, 0) / n;
+    l.nav.moveTo(l.x + dx * k, l.y + dy * k, l.z + dz * k, this.speed);
+  }
+}
 /** RunAroundLikeCrazyGoal: an untamed horse with a rider runs about, and now and then either gives in or throws the rider off */
 class RunAroundLikeCrazyGoal extends Goal {
   private pos: [number, number, number] = [0, 0, 0];
@@ -509,7 +558,7 @@ export function equines(): Record<string, MobDef> {
     },
     goals: (m) => {
       const l = m as Horse;
-      m.goals.add(0, new FloatGoal(m)); m.goals.add(1, new RunAroundLikeCrazyGoal(l, 1.2)); m.goals.add(3, new RangedAttackGoal(l, 1.25, 40, 40, 20)); m.goals.add(3, new PanicGoal(m, 1.2));
+      m.goals.add(0, new FloatGoal(m)); m.goals.add(1, new RunAroundLikeCrazyGoal(l, 1.2)); m.goals.add(2, new LlamaFollowCaravanGoal(l, 2.1)); m.goals.add(3, new RangedAttackGoal(l, 1.25, 40, 40, 20)); m.goals.add(3, new PanicGoal(m, 1.2));
       m.goals.add(4, new BreedGoal(m, 1.0)); m.goals.add(5, new TemptGoal(m, 1.25, 'llama_tempt_items')); m.goals.add(6, new FollowParentGoal(m, 1.0)); m.goals.add(7, new WaterAvoidingRandomStrollGoal(m, 0.7));
       m.goals.add(8, new LookAtPlayerGoal(m, 6)); m.goals.add(9, new RandomLookAroundGoal(m));
       // LlamaAttackWolfGoal: wild wolves within a quarter of its follow range
