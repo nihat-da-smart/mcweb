@@ -271,6 +271,15 @@ function kindData(g: Game, m: Mob, c: Compound) {
   if (VARIANT_TYPES.has(t) && d.variant) put(c, 'variant', str(ns(d.variant)));
   // (the sound variant of wolves, cats, pigs, cows and chickens: older saves kept a wolf's as a number)
   if (SOUND_VARIANT_TYPES.has(t)) { const s = t === 'wolf' ? (m as unknown as { soundVariant: string }).soundVariant : t === 'cat' ? d.voice : d.sound; if (typeof s === 'string') put(c, 'sound_variant', str(ns(s))); }
+  // AbstractHorse (EatingHaystack, Bred, Temper, Tame, Owner) and AbstractChestedHorse (ChestedHorse and the chest's Items)
+  if (EQUINES.has(t)) {
+    put(c, 'EatingHaystack', byte(!!d.eating)); put(c, 'Bred', byte(!!d.bred)); put(c, 'Temper', int(d.temper ?? 0)); put(c, 'Tame', byte(!!d.tame));
+    if (d.tame) put(c, 'Owner', owner());
+    if (CHESTED.has(t)) {
+      put(c, 'ChestedHorse', byte(!!d.chest));
+      if (d.chest) { const out: Tag[] = []; ((d.items ?? []) as (ItemStack | null)[]).forEach((s, i) => { if (s && s.count > 0) { const e = compound({ Slot: byte(i) }); for (const [k, v] of stackTag(s).v) put(e, k, v); out.push(e); } }); put(c, 'Items', list(out)); }
+    }
+  }
   // PatrollingMonster and Raider
   if (RAIDERS.has(t)) {
     if (Array.isArray(d.patrolTarget) && d.patrolTarget.length === 3) put(c, 'patrol_target', intArray(d.patrolTarget));
@@ -324,6 +333,9 @@ function kindData(g: Game, m: Mob, c: Compound) {
 }
 const AGEABLE = new Set(['pig', 'cow', 'sheep', 'chicken', 'wolf', 'cat', 'ocelot', 'horse', 'donkey', 'mule', 'llama', 'trader_llama', 'rabbit', 'fox', 'panda', 'polar_bear', 'turtle', 'bee', 'goat', 'axolotl', 'frog', 'camel', 'sniffer', 'armadillo', 'mooshroom', 'hoglin', 'strider', 'villager', 'wandering_trader', 'dolphin', 'squid', 'glow_squid', 'parrot', 'skeleton_horse', 'zombie_horse', 'happy_ghast', 'nautilus', 'zombie_nautilus', 'camel_husk']);
 const isAgeable = (t: string) => AGEABLE.has(t);
+/** AbstractHorse, and of them AbstractChestedHorse */
+const EQUINES = new Set(['horse', 'donkey', 'mule', 'skeleton_horse', 'zombie_horse', 'llama', 'trader_llama', 'camel', 'camel_husk']);
+const CHESTED = new Set(['donkey', 'mule', 'llama', 'trader_llama']);
 /** the raiders (PatrollingMonster and Raider) */
 const RAIDERS = new Set(['pillager', 'vindicator', 'evoker', 'illusioner', 'ravager', 'witch']);
 const isAnimal = (t: string) => AGEABLE.has(t) && !['villager', 'wandering_trader', 'dolphin', 'squid', 'glow_squid'].includes(t);
@@ -548,6 +560,19 @@ export function loadKind(m: Mob, tag: Compound) {
   if (t === 'wolf' || t === 'cat' || t === 'parrot') { setFlag(d, 'tame', !!tag.v.get('Owner')); setFlag(d, 'sitting', getBool(tag, 'Sitting', false)); }
   const variant = getString(tag, 'variant'); if (VARIANT_TYPES.has(t) && variant) d.variant = short_(variant);
   const sound = getString(tag, 'sound_variant'); if (SOUND_VARIANT_TYPES.has(t) && sound) { if (t === 'cat') d.voice = short_(sound); else d.sound = short_(sound); }
+  // AbstractHorse and AbstractChestedHorse (the chest holds three rows of the kind's columns: five, or a llama's strength)
+  if (EQUINES.has(t)) {
+    setFlag(d, 'eating', getBool(tag, 'EatingHaystack', false)); setFlag(d, 'bred', getBool(tag, 'Bred', false));
+    d.temper = getInt(tag, 'Temper', 0) || undefined; setFlag(d, 'tame', getBool(tag, 'Tame', false));
+    if (CHESTED.has(t)) {
+      setFlag(d, 'chest', getBool(tag, 'ChestedHorse', false));
+      if (d.chest) {
+        const n = (t === 'llama' || t === 'trader_llama' ? Math.max(1, Math.min(5, getInt(tag, 'Strength', d.strength ?? 3))) : 5) * 3, inv: (ItemStack | null)[] = new Array(n).fill(null);
+        for (const it of getList(tag, 'Items') ?? []) if (it.t === 'compound') { const slot = getInt(it, 'Slot', 0) & 255, st = stackOf(it, () => true); if (slot < n && st) inv[slot] = st; }
+        d.items = inv;
+      } else d.items = undefined;
+    }
+  }
   // PatrollingMonster and Raider (a raid it was in is joined again only from the world's own save)
   if (RAIDERS.has(t)) {
     const pt = tag.v.get('patrol_target'); d.patrolTarget = pt?.t === 'int_array' && pt.v.length === 3 ? [...pt.v] : undefined;

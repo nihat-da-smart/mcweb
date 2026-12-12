@@ -75,7 +75,7 @@ export class ArmorStand extends Mob {
     return s === 'head' || s === 'chest' || s === 'legs' || s === 'feet' || s === 'offhand' ? (s as StandSlot) : 'mainhand';
   }
   /** ArmorStand.isDisabled: a slot its data shuts, or the hands of a stand without arms */
-  private disabled(slot: StandSlot): boolean { return (((this.data.disabledSlots as number | undefined) ?? 0) & (1 << FILTER[slot])) !== 0 || ((slot === 'mainhand' || slot === 'offhand') && !this.showArms); }
+  disabled(slot: StandSlot): boolean { return (((this.data.disabledSlots as number | undefined) ?? 0) & (1 << FILTER[slot])) !== 0 || ((slot === 'mainhand' || slot === 'offhand') && !this.showArms); }
   /**
    * ArmorStand.interact: with an empty hand what is where it was clicked (by the height of the click, `atY` up from its
    * feet) comes off; with an item, the item goes to its slot (and what was there comes back). Creative players put a copy on.

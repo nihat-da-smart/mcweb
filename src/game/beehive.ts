@@ -166,6 +166,18 @@ export class Beehives {
     if (e) this.releaseAll(e, state, 'released', false);
     return true;
   }
+  /**
+   * the glass bottle's behaviour in a dispenser (DispenseItemBehavior.bootStrap): a hive full of honey in front is emptied
+   * (BeehiveBlock.releaseBeesAndResetHoneyLevel, its bees released, not angry); the caller bottles the honey
+   */
+  dispenserBottle(x: number, y: number, z: number, state: number): boolean {
+    const g = this.game, b = g.blocks;
+    if (!g.mobs.world.blockTag(state, 'beehives') || +(b.get(state, 'honey_level') ?? 0) < 5) return false;
+    const e = this.entity(x, y, z);
+    g.sim.setBlock(x, y, z, b.with(state, 'honey_level', '0'), 3);
+    if (e) this.releaseAll(e, state, 'released', false);
+    return true;
+  }
   /** BeehiveBlock.playerDestroy: broken without silk touch, the bees burst out and the ones around turn on the player */
   playerDestroy(x: number, y: number, z: number, state: number, e: BlockEntity | null, tool: ItemStack | null) {
     if (!e) return;

@@ -47,8 +47,8 @@ export class Horse extends Mob {
   get mobControlled(): boolean { return this.riders[0] instanceof Mob; }
   get tamed(): boolean { return !!this.data.tame; }
   get temper(): number { return this.data.temper ?? 0; }
-  /** AbstractChestedHorse */
-  get chested(): boolean { return this.def.type !== 'horse'; }
+  /** AbstractChestedHorse: donkeys, mules and llamas (they take a chest, and do not gallop) */
+  get chested(): boolean { return this.def.type === 'donkey' || this.def.type === 'mule' || this.llama; }
   get llama(): boolean { return this.def.family === 'llama'; }
   /** Llama: the llama ahead of it in a caravan, and the one behind it (not saved) */
   caravanHead: Horse | null = null; caravanTail: Horse | null = null;

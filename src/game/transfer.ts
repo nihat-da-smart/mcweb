@@ -4,6 +4,13 @@
 import { FISH_BUCKETS } from './mobs/aquatic';
 import { SulfurCube } from './mobs/sulfurcube';
 import { HappyGhast } from './mobs/happyghast';
+import { Horse } from './mobs/equine';
+import { AbstractNautilus } from './mobs/nautilus';
+import { SteerableMob } from './mobs/steerable';
+import { ArmorStand } from './mobs/armorstand';
+import { Armadillo } from './mobs/armadillo';
+import { Mob } from './mobs/entity';
+import { mobEquipment } from './cmd/slots';
 import type { Game } from '../engine/game';
 import type { BlockEntity } from './blockentity';
 import { CART_TYPES, CART_HALF, CART_HEIGHT, type Cart, type CartType } from './carts';
@@ -369,8 +376,13 @@ export class Transfer {
   private behave(stack: ItemStack, x: number, y: number, z: number, dir: number, leave: (id: string, potion?: string) => void): number | null {
     const g = this.game, sv = g.survival, b = g.blocks, id = stack.id, tx = x + DX[dir], ty = y + DY[dir], tz = z + DZ[dir];
     const target = g.world.getState(tx, ty, tz), hit = (bx: number[]) => bx[0] < tx + 1 && bx[3] > tx && bx[1] < ty + 1 && bx[4] > ty && bx[2] < tz + 1 && bx[5] > tz;
-    /** ItemStack.hurtAndBreak: the tool wears, and is gone when it is worn out */
-    const wear = () => { if (!sv.items.damageable(stack)) return; stack.damage = (stack.damage ?? 0) + 1; if (stack.damage >= sv.items.maxDamage(id)) stack.count = 0; };
+    /** ItemStack.hurtAndBreak: the tool wears (less with unbreaking), and is gone when it is worn out */
+    const wear = (n = 1) => {
+      if (!sv.items.damageable(stack)) return;
+      // (the bare simulation of the tests has no enchantments)
+      if (sv.ench) n = Math.trunc(sv.ench.modify(stack, 'item_damage', n, { tool: stack }, sv.erand)); if (n <= 0) return;
+      stack.damage = (stack.damage ?? 0) + n; if (stack.damage >= sv.items.maxDamage(id)) stack.count = 0;
+    };
     // BoatDispenseItemBehavior: a boat on the water in front, else the item is thrown out
     if (g.boats && boatKind(id)) return g.boats.dispense(stack, x, y, z, DX[dir], DY[dir], DZ[dir]);
     // MinecartDispenseItemBehavior: a cart goes onto the rail in front (or the one a block lower), else the item is thrown out
@@ -422,7 +434,9 @@ export class Transfer {
     }
     // a glass bottle fills from the water in front; else it is thrown out all the same, but with the click of a failure
     // (OptionalDispenseItemBehavior falling back on DefaultDispenseItemBehavior.execute)
+    // (a hive full of honey in front first: its honey is bottled and its bees come out)
     if (id === 'glass_bottle') {
+      if (g.beehives.dispenserBottle(tx, ty, tz, target)) { g.vibes.atBlock('fluid_pickup', x, y, z); leave('honey_bottle'); return 1; }
       if ((g.info.fluid[target] & 3) !== 1) { this.spit(x, y, z, dir, sv.items.copy(stack, 1)); stack.count--; return 0; }
       g.vibes.atBlock('fluid_pickup', x, y, z); leave('potion', 'water'); return 1;
     }
@@ -496,6 +510,59 @@ export class Transfer {
       for (const m of g.mobs.list) if (!m.removed && m.alive && hit(m.box()) && g.mobs.shear(m)) { g.vibes.atBlock('shear', tx, ty, tz); wear(); return 1; }
       return 0;
     }
+    // the armour stand's behaviour: a stand in front (EntityType.spawn: no room needed), turned the way the dispenser faces
+    // (Direction.toYRot: up and down as east), with the name and data the item carries
+    if (id === 'armor_stand') {
+      const yRot = [270, 270, 180, 0, 90, 270][dir], m = g.mobs.spawn('armor_stand', tx + 0.5, ty, tz + 0.5, false, yRot);
+      if (m) {
+        m.yRot = m.yRotO = m.yBodyRot = m.yBodyRotO = m.yHeadRot = m.yHeadRotO = yRot;
+        if (stack.name !== undefined) m.data.customName = stack.name;
+        m.data.persistent = true; stack.count--;
+      }
+      return 1;
+    }
+    // the chest's behaviour: a chest onto a tame donkey, mule or llama in front that has none; else it is thrown out
+    // (AbstractChestedHorse.getSlot(499): the chest slot of a tame one takes it)
+    if (id === 'chest') {
+      for (const m of g.mobs.list) {
+        if (!(m instanceof Horse) || m.removed || !m.alive || !hit(m.box()) || !m.chested || m.hasChest || !m.tamed) continue;
+        // (set through the slot: no chest sound, only the dispenser's click)
+        m.data.chest = true; m.data.items = new Array(m.columns * 3).fill(null); stack.count--; return 1;
+      }
+      return null;
+    }
+    // ShulkerBoxDispenseBehavior: the box goes down in front with what the item carries, facing the way the dispenser does
+    // (up when the spot has something under it: DirectionalPlaceContext's clicked face); where it cannot go, nothing happens
+    if (/(^|_)shulker_box$/.test(id) && b.has(id)) {
+      const face = g.info.flags[g.world.getState(tx, ty - 1, tz)] & F.AIR ? dir : UP;
+      if (!g.placement.canBeReplaced(target, id, { face, hitY: 0.5, sneaking: false }, true)) return 0;
+      const state = b.with(b.id(id), 'facing', ['down', 'up', 'north', 'south', 'west', 'east'][face]);
+      // (Level.isUnobstructed: no one in the way of a closed box)
+      if ((g.mode === 'play' && !sv.spectator && hit(g.player.box())) || g.mobs.list.some((m) => m.alive && !m.removed && hit(m.box()))) return 0;
+      g.sim.setBlock(tx, ty, tz, state, 11);
+      const be = sv.blockEntities.ensure(tx, ty, tz);
+      if (be) {
+        if (stack.container && be.items) stack.container.forEach((it, i) => { if (i < be.items!.length) be.items![i] = it ? sv.items.copy(it) : null; });
+        if (stack.name !== undefined) be.customName = stack.name;
+        sv.blockEntities.changed(be);
+      }
+      g.sounds.play('block.shulker_box.place', 1, 0.8, [tx + 0.5, ty + 0.5, tz + 0.5]);
+      g.vibes.atBlock('block_place', tx, ty, tz, null, state);
+      stack.count--; return 1;
+    }
+    // the brush's behaviour: a scute off a grown armadillo in front (the brush wears by 16); nothing happens else
+    if (id === 'brush') {
+      for (const m of g.mobs.list) if (m instanceof Armadillo && !m.removed && m.alive && hit(m.box()) && m.brushOffScute()) { wear(16); return 1; }
+      return 0;
+    }
+    // the honeycomb's behaviour: the copper in front takes its waxed form (level event 3003, the wax sound); else it is thrown out
+    if (id === 'honeycomb') {
+      const name = b.name(target), to = 'waxed_' + name;
+      if (name.startsWith('waxed_') || !b.has(to)) return null;
+      g.sim.setBlock(tx, ty, tz, b.withPropertiesOf(b.id(to), target), 3);
+      g.signs.waxParticles(tx, ty, tz); g.sounds.play('item.honeycomb.wax_on', 1, 1, [tx + 0.5, ty + 0.5, tz + 0.5]);
+      stack.count--; return 1;
+    }
     // SpawnEggItemBehavior
     const egg = g.itemUse.eggType(stack);
     if (egg) { if (g.mobs.spawnFromEgg(egg, tx, ty, tz, dir !== UP, false)) { stack.count--; g.vibes.atBlock('entity_place', x, y, z); } return 1; }
@@ -505,10 +572,14 @@ export class Transfer {
     // its own goes into a sulfur cube in front, or is thrown out
     if (!eq && id !== 'glowstone' && id !== 'carved_pumpkin' && sv.items.inTag(id, 'sulfur_cube_swallowable')) return this.feedCube(stack, tx, ty, tz) ? 1 : null;
     const equip = (): boolean => {
-      if (!(g.mode === 'play' && !sv.dead && !sv.spectator && hit(g.player.box()) && !sv.inv.items[EQUIPMENT[eq.slot]])) return false;
-      sv.inv.items[EQUIPMENT[eq.slot]] = sv.items.copy(stack, 1); stack.count--;
-      if (eq.equip_sound) g.sounds.play(String(eq.equip_sound).replace('minecraft:', ''), 1, 1, [g.player.x, g.player.y, g.player.z]);
-      return true;
+      if (!eq || eq.dispensable === false) return false;
+      if (EQUIPMENT[eq.slot] !== undefined && g.mode === 'play' && !sv.dead && !sv.spectator && hit(g.player.box()) && !sv.inv.items[EQUIPMENT[eq.slot]]) {
+        sv.inv.items[EQUIPMENT[eq.slot]] = sv.items.copy(stack, 1); stack.count--;
+        if (eq.equip_sound) g.sounds.play(String(eq.equip_sound).replace('minecraft:', ''), 1, 1, [g.player.x, g.player.y, g.player.z]);
+        return true;
+      }
+      for (const m of g.mobs.list) if (!m.removed && m.alive && hit(m.box()) && this.equipMob(m, stack, eq)) return true;
+      return false;
     };
     // the wither skeleton skull's behaviour: in front of a wither's T of soul sand it is set in place (turned the way the
     // dispenser faces) and may finish the wither; else it is put on, or nothing happens
@@ -530,9 +601,45 @@ export class Transfer {
       }
       return eq && equip() ? 1 : 0;
     }
-    // (and a harness onto a happy ghast in front: HappyGhast.canDispenserEquipIntoSlot, Mob.canEquipWithDispenser)
-    if (eq?.slot === 'body' && eq.dispensable !== false) for (const m of g.mobs.list) if (m instanceof HappyGhast && !m.removed && hit(m.box()) && m.canHarness(id)) { m.putHarness(stack); stack.count--; return 1; }
-    if (eq && eq.dispensable !== false && EQUIPMENT[eq.slot] !== undefined) return equip() ? 1 : null;
+    if (eq && eq.dispensable !== false) return equip() ? 1 : null;
     return null;
+  }
+  /**
+   * EquipmentDispenseItemBehavior.dispenseEquipment on a mob in front: LivingEntity.canEquipWithDispenser (the item may go
+   * on its kind, the slot is one it uses and is empty, canDispenserEquipIntoSlot) and one goes on, as a guaranteed drop, the
+   * mob kept for good. Armour stands take armour and (with arms) hands; mobs that pick up loot anything; tame horses,
+   * donkeys, mules, llamas and camels a saddle or body armour; pigs and striders a saddle; tame nautiluses a saddle or armour;
+   * happy ghasts a harness; dolphins, foxes and pandas that pick up loot something in the mouth; allays nothing
+   */
+  private equipMob(m: Mob, stack: ItemStack, eq: { slot?: unknown; allowed_entities?: unknown; equip_sound?: unknown }): boolean {
+    const g = this.game, sv = g.survival, slot = String(eq.slot), t = m.def.type, loot = !!m.data.pickUpLoot;
+    const allowed = eq.allowed_entities as string | string[] | undefined;
+    const kindOk = allowed === undefined || [allowed].flat().some((a) => (a.startsWith('#') ? !!m.def.tags?.has(a.slice(1).replace('minecraft:', '')) : a.replace('minecraft:', '') === t));
+    if (!kindOk) return false;
+    const sound = (s?: string) => m.playSound(s ?? String(eq.equip_sound ?? 'item.armor.equip_generic').replace('minecraft:', ''), 1, 1);
+    if (m instanceof ArmorStand) {
+      if (slot === 'body' || slot === 'saddle' || m.disabled(slot as 'head') || m.slotItem(slot as 'head')) return false;
+      m.setSlotItem(slot as 'head', sv.items.copy(stack, 1)); stack.count--; return true;
+    }
+    if (m instanceof HappyGhast) { if (slot !== 'body' || !m.canHarness(stack.id)) return false; m.putHarness(stack); stack.count--; return true; }
+    if (m instanceof Horse && (slot === 'saddle' || slot === 'body')) {
+      const i = slot === 'saddle' ? 0 : 1;
+      if (!m.canEquip(stack.id, slot) || m.equip[i] || !(m.tamed || loot)) return false;
+      m.equip[i] = sv.items.copy(stack, 1); m.data.persistent = true; sound(m.equipSound(stack.id)); stack.count--; return true;
+    }
+    if (m instanceof SteerableMob && slot === 'saddle') { if (!m.canSaddle()) return false; m.putSaddle(stack); stack.count--; return true; }
+    if (m instanceof AbstractNautilus && (slot === 'saddle' || slot === 'body')) {
+      const i = slot === 'saddle' ? 0 : 1;
+      if (!m.canWear() || !m.canEquip(stack.id, slot) || m.equip[i]) return false;
+      m.equip[i] = sv.items.copy(stack, 1); m.data.persistent = true; sound(m.equipSound(i as 0 | 1, stack.id)); stack.count--; return true;
+    }
+    // Mob.canDispenserEquipIntoSlot: only one that picks up loot (into the mouth alone for dolphins, foxes and pandas; never an allay)
+    if (!loot || t === 'allay' || ((t === 'dolphin' || t === 'fox' || t === 'panda') && slot !== 'mainhand')) return false;
+    const GEAR = ['head', 'chest', 'legs', 'feet', 'mainhand', 'offhand'], gi = GEAR.indexOf(slot);
+    const acc = mobEquipment(g, m, slot); if (!acc || acc.get()) return false;
+    acc.set(sv.items.copy(stack, 1));
+    if (gi >= 0) ((m.data.gearDrop ??= [false, false, false, false, false, false]) as boolean[])[gi] = true;
+    m.data.persistent = true; sound(); m.world.gameEvent?.('equip', m.x, m.y, m.z, m); stack.count--;
+    return true;
   }
 }
