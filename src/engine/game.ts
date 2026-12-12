@@ -149,6 +149,7 @@ import { Archaeology } from '../game/archaeology';
 import { Trials } from '../game/trials';
 import { Vibrations, type GSource } from '../game/vibrations';
 import { Sculk } from '../game/sculk';
+import { Geysers } from '../game/geysers';
 import { TurtleEggs } from '../game/turtleeggs';
 import { trimTexture } from './armor';
 import { GuiEntity } from './guientity';
@@ -644,6 +645,8 @@ export class Game {
   vibes = new Vibrations(this);
   /** sculk sensors, shriekers and catalysts, and the player's warden spawn tracker */
   sculk = new Sculk(this);
+  /** potent sulfur: its gas and its geysers */
+  geysers = new Geysers(this);
   /** Level.destroyBlockProgress by mobs (a vindicator at a door): the cracks of each */
   mobCracks = new Map<number, number[]>();
   /** ElderGuardianParticle: the ages of the elder guardian ghosts on screen (thirty ticks each) */
@@ -1015,6 +1018,7 @@ export class Game {
       this.effects = new Effects(this.blocks, this.info, this.models, tints, world, (x, y, z) => world.biomeQuart(x >> 2, y >> 2, z >> 2));
       this.effects.particleDefs = this.particleDefs;
       this.effects.onDrip = (x, y, z) => this.sounds.play('block.beehive.drip', 0.3 + Math.random() * 0.7, 1, [x, y, z]);
+      this.effects.gasReach = (x, sy, z, px, py, pz) => this.geysers.canReach(x, sy, z, px, py, pz);
       this.effects.onDripstoneDrip = (x, y, z, lava) => this.sounds.play(lava ? 'block.pointed_dripstone.drip_lava' : 'block.pointed_dripstone.drip_water', 0.3 + Math.random() * 0.7, 1, [x, y, z]);
       this.hand.reset(); this.missTime = 0; this.rightClickDelay = 0; this.destroyDelay = 0; this.options.keys.releaseAll(); this.options.keys.resetToggleKeys();
       this.options.cameraType = 0; this.chatHud.clear(false); this.cursor.stack = null;
@@ -1507,11 +1511,21 @@ export class Game {
     const rules = new Rules(this.blocks, this.info, this.worldgen.blockTags, this.worldgen.fluidTags ?? {}), shapes = new ShapeUpdater(this.blocks, this.info, rules);
     // blocks whose block entity does something every tick: it is made with the block
     const hopper = new Uint8Array(this.info.count);
-    for (let i = 0; i < hopper.length; i++) { const n = this.blocks.name(i); if (this.info.isA(n, 'HopperBlock') || this.info.isA(n, 'DaylightDetectorBlock') || this.info.isA(n, 'BeaconBlock') || this.info.isA(n, 'CampfireBlock') || this.info.isA(n, 'CreakingHeartBlock') || this.info.isA(n, 'TrialSpawnerBlock') || this.info.isA(n, 'VaultBlock') || this.info.isA(n, 'SculkSensorBlock') || this.info.isA(n, 'SculkShriekerBlock') || this.info.isA(n, 'SculkCatalystBlock') || this.info.isA(n, 'ConduitBlock')) hopper[i] = 1; }
+    for (let i = 0; i < hopper.length; i++) { const n = this.blocks.name(i); if (this.info.isA(n, 'HopperBlock') || this.info.isA(n, 'DaylightDetectorBlock') || this.info.isA(n, 'BeaconBlock') || this.info.isA(n, 'CampfireBlock') || this.info.isA(n, 'CreakingHeartBlock') || this.info.isA(n, 'TrialSpawnerBlock') || this.info.isA(n, 'VaultBlock') || this.info.isA(n, 'SculkSensorBlock') || this.info.isA(n, 'SculkShriekerBlock') || this.info.isA(n, 'SculkCatalystBlock') || this.info.isA(n, 'ConduitBlock') || this.info.isA(n, 'PotentSulfurBlock')) hopper[i] = 1; }
+    // (potent sulfur that turns into a geyser: PotentSulfurBlock.onPlace and validBlockState)
+    const sulfur = this.blocks.has('potent_sulfur') ? this.blocks.id('potent_sulfur') : -1, isSulfur = (s: number) => sulfur >= 0 && this.blocks.name(s) === 'potent_sulfur';
     const store: SimStore = {
       get: (x, y, z) => world.getState(x, y, z),
       // (a hopper works from the moment it stands, a daylight detector, a beacon and a campfire too)
-      set: (x, y, z, s) => { const r = world.setState(x, y, z, s); if (r) { if (hopper[s] && this.survival.blockEntities) this.survival.blockEntities.ensure(x, y, z); this.pois?.changed(x, y, z, s); } return r; },
+      set: (x, y, z, s) => {
+        const old = isSulfur(s) ? world.getState(x, y, z) : -1, r = world.setState(x, y, z, s);
+        if (r) {
+          const be = hopper[s] && this.survival.blockEntities ? this.survival.blockEntities.ensure(x, y, z) : null;
+          if (old >= 0 && old !== s) this.geysers.changed(be, x, y, z, isSulfur(old) ? this.blocks.get(old, 'potent_sulfur_state') : undefined, this.blocks.get(s, 'potent_sulfur_state') ?? 'dry');
+          this.pois?.changed(x, y, z, s);
+        }
+        return r;
+      },
       loaded: (cx, cz) => { const c = world.get(cx, cz); return !!c && !!c.blocks && c.decoN === 9; },
       ticking: (cx, cz) => { const c = world.get(cx, cz); return !!c && c.live && c.stableN === 9; },
       light: (x, y, z) => { const l = world.getLight(x, y, z); return l < 0 ? 0 : Math.max(l >> 4, l & 15); },

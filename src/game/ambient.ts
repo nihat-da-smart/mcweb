@@ -86,7 +86,7 @@ export class Ambient {
       else if (info.isA(name, 'RedStoneOreBlock') && b.get(s, 'lit') === 'true') kinds[s] = REDSTONE_ORE;
       else if (name === 'redstone_wire' && b.get(s, 'power') !== '0') kinds[s] = REDSTONE_WIRE;
       else if (name === 'repeater' && b.get(s, 'powered') === 'true') kinds[s] = REPEATER;
-      else if (name === 'potent_sulfur' && b.has('potent_sulfur') && b.get(s, 'state') !== 'dry') kinds[s] = POTENT_SULFUR;
+      else if (name === 'potent_sulfur' && b.get(s, 'potent_sulfur_state') !== 'dry') kinds[s] = POTENT_SULFUR;
       else if (name === 'wither_rose') kinds[s] = WITHER_ROSE;
       else if (name === 'wet_sponge') kinds[s] = WET_SPONGE;
       // TorchBlock.flameParticle
@@ -464,6 +464,8 @@ export class Ambient {
       }
       // PotentSulfurBlock.animateTick: under still water, bubbles rise from it, and now and then its gas is heard
       case POTENT_SULFUR: {
+        // (and the block entity of a block the world was generated with)
+        g.survival.blockEntities.ensure(x, y, z);
         const above = g.world.getState(x, y + 1, z), fl = g.info.fluid[above];
         if ((fl & 3) !== 1 || !(fl & 4)) break;
         for (let i = 0; i < 2; i++) fx.spawn('sulfur_bubbles', x + Math.fround(R()), y + 1 + Math.fround(R()), z + Math.fround(R()));

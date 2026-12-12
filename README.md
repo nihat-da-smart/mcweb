@@ -302,6 +302,8 @@ Ported from the game code and data, checked with small test worlds and by eye:
 - Curse of Binding keeps armour on, Curse of Vanishing destroys its item on death, Looting makes mobs drop their gear
   more often, Bane of Arthropods slows spiders; a brown mooshroom fed a flower gives a suspicious stew, and stews
   (crafted, from chests, from farmers) carry their effects; potion tooltips list what the effects change
+- potent sulfur under still water gives off a gas that makes whatever breathes it at the surface sick; over magma it is a
+  geyser that rests and erupts by turns, over lava one that never stops, throwing up whatever is in its column
 - saplings growing into trees by themselves or with bone meal, using the same tree features as world
   generation (2x2 trees, bee nests near flowers, mangrove propagules, azaleas)
 - animals: pigs, cows, sheep and chickens. They start out with new chunks the way the game places them

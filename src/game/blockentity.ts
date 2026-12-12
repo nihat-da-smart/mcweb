@@ -37,6 +37,9 @@ export interface BlockEntity {
   front?: SignText; back?: SignText; waxed?: boolean;
   /** conduit (ConduitBlockEntity): the uuid of the monster it hunts (what it saves; the rest of its state lives in Conduits) */
   conduitTarget?: string;
+  /** potent sulfur (PotentSulfurBlockEntity): the seconds until a geyser turns (waitingCountdown, saved as countdown), and the
+   * game time its plume started (eruptionTick, not saved) */
+  countdown?: number; eruptionTick?: number;
   /** BaseContainerBlockEntity.name: the name given in an anvil, the title of its screen */
   customName?: string;
   /** banner (BannerBlockEntity): the pattern layers over its base colour; item_name and rarity carried over (an ominous banner) */
@@ -116,7 +119,7 @@ interface Brew { input: string; potions: string[] | null; reagent: string; out: 
 const short = (id: string) => (id.startsWith('minecraft:') ? id.slice(10) : id);
 const key = (x: number, y: number, z: number) => x + ',' + y + ',' + z;
 /** block class to block entity type and slot count */
-const KINDS: [string, string, number][] = [['AbstractBannerBlock', 'banner', 0], ['BeehiveBlock', 'beehive', 0], ['ShulkerBoxBlock', 'shulker_box', 27], ['SignBlock', 'sign', 0], ['BeaconBlock', 'beacon', 0], ['EndGatewayBlock', 'gateway', 0], ['BrewingStandBlock', 'brewing', 5], ['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3], ['DispenserBlock', 'dispenser', 9], ['HopperBlock', 'hopper', 5], ['DaylightDetectorBlock', 'daylight', 0], ['JukeboxBlock', 'jukebox', 1], ['SpawnerBlock', 'spawner', 0], ['CampfireBlock', 'campfire', 4], ['ChiseledBookShelfBlock', 'chiseled_bookshelf', 6], ['CreakingHeartBlock', 'creaking_heart', 0], ['BrushableBlock', 'brushable', 0], ['DecoratedPotBlock', 'decorated_pot', 1], ['TrialSpawnerBlock', 'trial_spawner', 0], ['VaultBlock', 'vault', 0], ['SculkSensorBlock', 'sculk_sensor', 0], ['SculkShriekerBlock', 'sculk_shrieker', 0], ['SculkCatalystBlock', 'sculk_catalyst', 0], ['LecternBlock', 'lectern', 0], ['ShelfBlock', 'shelf', 3], ['CrafterBlock', 'crafter', 9], ['CopperGolemStatueBlock', 'copper_golem_statue', 0], ['CommandBlock', 'command_block', 0], ['StructureBlock', 'structure_block', 0], ['JigsawBlock', 'jigsaw', 0], ['TestBlock', 'test_block', 0], ['TestInstanceBlock', 'test_instance_block', 0], ['ConduitBlock', 'conduit', 0]];
+const KINDS: [string, string, number][] = [['AbstractBannerBlock', 'banner', 0], ['BeehiveBlock', 'beehive', 0], ['ShulkerBoxBlock', 'shulker_box', 27], ['SignBlock', 'sign', 0], ['BeaconBlock', 'beacon', 0], ['EndGatewayBlock', 'gateway', 0], ['BrewingStandBlock', 'brewing', 5], ['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3], ['DispenserBlock', 'dispenser', 9], ['HopperBlock', 'hopper', 5], ['DaylightDetectorBlock', 'daylight', 0], ['JukeboxBlock', 'jukebox', 1], ['SpawnerBlock', 'spawner', 0], ['CampfireBlock', 'campfire', 4], ['ChiseledBookShelfBlock', 'chiseled_bookshelf', 6], ['CreakingHeartBlock', 'creaking_heart', 0], ['BrushableBlock', 'brushable', 0], ['DecoratedPotBlock', 'decorated_pot', 1], ['TrialSpawnerBlock', 'trial_spawner', 0], ['VaultBlock', 'vault', 0], ['SculkSensorBlock', 'sculk_sensor', 0], ['SculkShriekerBlock', 'sculk_shrieker', 0], ['SculkCatalystBlock', 'sculk_catalyst', 0], ['LecternBlock', 'lectern', 0], ['ShelfBlock', 'shelf', 3], ['CrafterBlock', 'crafter', 9], ['CopperGolemStatueBlock', 'copper_golem_statue', 0], ['CommandBlock', 'command_block', 0], ['StructureBlock', 'structure_block', 0], ['JigsawBlock', 'jigsaw', 0], ['TestBlock', 'test_block', 0], ['TestInstanceBlock', 'test_instance_block', 0], ['ConduitBlock', 'conduit', 0], ['PotentSulfurBlock', 'potent_sulfur', 0]];
 
 export class BlockEntities {
   private map = new Map<string, BlockEntity>();
@@ -662,6 +665,7 @@ export class BlockEntities {
       else if (e.type === 'spawner') this.game.spawners.tick(e);
       else if (e.type === 'beacon') this.tickBeacon(e);
       else if (e.type === 'conduit') g.conduits.tick(e);
+      else if (e.type === 'potent_sulfur') g.geysers.tick(e);
       else if (e.type === 'beehive') g.beehives.tick(e);
       else if (e.type === 'campfire') this.tickCampfire(e);
       else if (e.type === 'creaking_heart') this.game.hearts.tick(e);

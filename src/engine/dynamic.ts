@@ -59,6 +59,8 @@ interface Sprite {
   leaf?: { wind: number; swirl: boolean; flow: boolean; xs: number; zs: number; period: number; rot: number; spin: number };
   /** FallingDustParticle: how fast it turns; SulfurBubbleParticle: where it rose from, where it stops, its first size, its last height */
   spinRate?: number; bubble?: number[];
+  /** GeyserPlumeParticle: where it started and its top, its push, its spray sideways, its smallest and largest size, done (1) */
+  plume?: number[];
   /** DustColorTransitionParticle: the colour it goes from (r, g, b) to its own over its life */
   from?: number[];
   /** ShriekParticle: ticks before it shows and starts to rise */
@@ -70,7 +72,10 @@ interface Sprite {
 export class Effects {
   solid = new DynBatch(); trans = new DynBatch(); /** the destroy stage overlay, blended over the block */ crack = new DynBatch();
   private particles: Particle[] = [];
-  private sprites: Sprite[] = []; private emitters: { x: number; y: number; z: number; age: number; /** GustSeedParticle: scale, lifetime, ticks between */ gust?: number[] }[] = [];
+  private sprites: Sprite[] = []; private emitters: { x: number; y: number; z: number; age: number; /** GustSeedParticle: scale, lifetime, ticks between */ gust?: number[];
+    /** GeyserEruptionParticle: the blocks of water over the geyser; NoxiousGasCloudParticle */ geyser?: number; gas?: boolean }[] = [];
+  /** PotentSulfurBlockEntity.canBeReachedByNoxiousGas from a surface block to a point (the game's) */
+  gasReach: ((x: number, sy: number, z: number, px: number, py: number, pz: number) => boolean) | null = null;
   /** particle type -> sprite names (assets/minecraft/particles), filled in when the client assets are there */
   particleDefs: Record<string, string[]> = {};
   /** HoneyFallAndLandParticle: a drop of honey landed (its drip sound), set by the game */
@@ -265,6 +270,9 @@ export class Effects {
   private spores = 0;
   spawn(kind: string, x: number, y: number, z: number, xa = 0, ya = 0, za = 0, rgb?: number[], power = 1) {
     if (kind === 'explosion_emitter') { this.emitters.push({ x, y, z, age: 0 }); return; }
+    // GeyserEruptionParticle (the water over the geyser comes as the power) and NoxiousGasCloudParticle: unseen, for a second
+    if (kind === 'geyser') { this.emitters.push({ x, y, z, age: 0, geyser: power }); return; }
+    if (kind === 'noxious_gas_cloud') { this.emitters.push({ x, y, z, age: 0, gas: true }); return; }
     if (kind === 'spore_blossom_air') { if (this.spores >= 1000) return; this.spores++; }
     // GustSeedParticle.Provider: the large gust of three blocks for seven ticks, the small one of a block every third tick
     if (kind === 'gust_emitter_large' || kind === 'gust_emitter_small') { this.emitters.push({ x, y, z, age: 0, gust: kind === 'gust_emitter_large' ? [3, 7, 0] : [1, 3, 2] }); return; }
@@ -283,6 +291,34 @@ export class Effects {
     };
     const byAge = () => { p.tex = frames[Math.trunc((p.age * (frames.length - 1)) / p.life)] ?? frames[frames.length - 1]; };
     switch (kind) {
+      // GeyserBaseParticle (BaseAshSmokeParticle): a white puff bursting from the foot of a plume, the stronger the more water
+      // (the poof's burst a little stronger), slowing fast
+      case 'geyser_base': case 'geyser_poof': {
+        const wb = power, burst = (kind === 'geyser_poof' ? 2.0 : 1.5) + 0.25 * wb, size = 3.0 + 0.125 * wb, f = Math.fround;
+        p.x = p.ox = x + f(f(R()) - 0.5) * 0.5; p.y = p.oy = y + f(f(R()) - 0.5) * 0.5 + f(0.2); p.z = p.oz = z + f(f(R()) - 0.5) * 0.5;
+        scatter(0, 0, 0); p.vx *= burst; p.vy = Math.abs(p.vy * burst); p.vz *= burst;
+        p.friction = f(0.725); p.speedUp = true; p.size *= 0.75 * size; p.life = Math.trunc(25.0 * f(0.8 + 0.2 * f(R()))); byAge();
+        break;
+      }
+      // GeyserPlumeParticle: a column of spray shot up as high as five blocks a block of water, slowing near the top, where it
+      // spreads and swells
+      case 'geyser_plume': {
+        const wb = power, h = 5 * Math.max(1, wb), f = Math.fround;
+        p.x = p.ox = x + f(f(R()) - 0.5) * 0.2; p.y = p.oy = y + f(R()); p.z = p.oz = z + f(f(R()) - 0.5) * 0.2;
+        scatter(0, 0, 0); p.vy = 0; p.speedUp = true; p.life = h * 5; p.friction = 1;
+        const prop = f(f(wb === 1 ? 1.5 : 1.0) * h * f(1.45)), s0 = f(p.size * 0.75);
+        p.gravity = -prop;
+        p.plume = [p.y, p.y + h - 1, prop, f(f(f(R()) - 0.5) * 0.2), f(f(f(R()) - 0.5) * 0.2), s0 * (2.0 + h / 8), s0 * (3.0 + h / 8), 0];
+        p.size = p.plume[5]; byAge();
+        break;
+      }
+      // NoxiousGasParticle (BaseAshSmokeParticle): a slow pale puff of the gas, rising a little, fading over its second half
+      case 'noxious_gas': {
+        scatter(0, 0, 0); p.vx = p.vx * 0.1 + xa; p.vy = p.vy * 0.1 + ya; p.vz = p.vz * 0.1 + za;
+        p.friction = 0.96; p.gravity = -0.02; p.speedUp = true; p.size *= 0.75 * 3; p.a = 1;
+        p.life = Math.trunc((6.0 / (R() * 0.5 + 0.5)) * 3.0); byAge();
+        break;
+      }
       case 'sulfur_cube_goo': { // BreakingItemParticle.SulfurCubeProvider: a falling crumb, a random quarter of the goo sprite
         scatter(0, 0, 0); p.gravity = 1; p.size /= 2; p.sub = [R() * 3, R() * 3];
         break;
@@ -747,6 +783,23 @@ export class Effects {
       if (p.onGround) { p.vx *= 0.7; p.vz *= 0.7; }
     }
     const k = p.kind;
+    // GeyserPlumeParticle.tick: done once it falls back, passes its top or is stopped (five ticks more, standing still); its
+    // pull grows with the cube of the height it has risen, it spreads sideways and swells with it
+    if (p.plume) {
+      const P = p.plume, f = Math.fround;
+      if (!P[7] && (p.vy < 0 || p.y > P[1] || p.y === p.oy)) { p.life = Math.min(p.life, p.age + 5); p.friction = 0; P[7] = 1; }
+      const lin = Math.min(Math.max((p.y - P[0]) / (P[1] - P[0]), 0), 1), cube = Math.pow(lin, 3);
+      p.gravity = f(P[2] * f(cube) * f(0.12)); p.vx = lin * P[3]; p.vz = lin * P[4];
+      p.size = P[5] + f(lin * (P[6] - P[5]));
+      p.tex = p.frames[Math.trunc((p.age * (p.frames.length - 1)) / p.life)] ?? p.frames[p.frames.length - 1];
+      return true;
+    }
+    // NoxiousGasParticle.tick: from half its life it fades
+    if (k === 'noxious_gas') {
+      const half = p.life / 2; if (p.age > half) p.a = (p.life - (p.age - half)) / p.life;
+      p.tex = p.frames[Math.trunc((p.age * (p.frames.length - 1)) / p.life)] ?? p.frames[p.frames.length - 1];
+      return true;
+    }
     // PortalParticle.tick: a curve from where it was put towards (and past) the start point
     if (k === 'portal' && p.sx !== undefined) { const t = p.age / p.life, a = -t + t * t * 2, b = 1 - a; p.x = p.sx + p.vx * b; p.y = p.sy! + p.vy * b + (1 - t); p.z = p.sz! + p.vz * b; }
     if ((k === 'bubble' || k === 'bubble_column_up') && (this.info.fluid[this.level.getState(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z))] & 3) !== 1) return false;
@@ -814,7 +867,7 @@ export class Effects {
     if (k === 'fishing') { const lv = 59 - (p.life - p.age); p.tex = p.frames[Math.trunc(((lv % 4) * (p.frames.length - 1)) / 4)] ?? p.tex; }
     // SnowflakeParticle.tick: slower every tick, down more than across
     if (k === 'snowflake') { p.vx *= 0.95; p.vy *= 0.9; p.vz *= 0.95; }
-    if (k === 'snowflake' || k === 'poof' || k === 'spit' || k === 'smoke' || k === 'large_smoke' || k === 'white_smoke' || k === 'ash' || k === 'white_ash' || k === 'cloud' || k === 'explosion' || k === 'gust' || k === 'small_gust' || k === 'dust' || k === 'sweep_attack' || k === 'entity_effect' || k === 'effect' || k === 'instant_effect' || k === 'witch' || k === 'trial_omen' || k === 'raid_omen' || k === 'trial_spawner_detection' || k === 'trial_spawner_detection_ominous' || k === 'squid_ink' || k === 'glow_squid_ink' || k === 'glow' || k === 'dragon_breath' || k === 'sculk_charge' || k === 'sculk_charge_pop' || k === 'soul' || k === 'sculk_soul' || k === 'dust_color_transition' || k === 'sonic_boom') p.tex = p.frames[Math.trunc((p.age * (p.frames.length - 1)) / p.life)] ?? p.frames[p.frames.length - 1];
+    if (k === 'geyser_base' || k === 'geyser_poof' || k === 'snowflake' || k === 'poof' || k === 'spit' || k === 'smoke' || k === 'large_smoke' || k === 'white_smoke' || k === 'ash' || k === 'white_ash' || k === 'cloud' || k === 'explosion' || k === 'gust' || k === 'small_gust' || k === 'dust' || k === 'sweep_attack' || k === 'entity_effect' || k === 'effect' || k === 'instant_effect' || k === 'witch' || k === 'trial_omen' || k === 'raid_omen' || k === 'trial_spawner_detection' || k === 'trial_spawner_detection_ominous' || k === 'squid_ink' || k === 'glow_squid_ink' || k === 'glow' || k === 'dragon_breath' || k === 'sculk_charge' || k === 'sculk_charge_pop' || k === 'soul' || k === 'sculk_soul' || k === 'dust_color_transition' || k === 'sonic_boom') p.tex = p.frames[Math.trunc((p.age * (p.frames.length - 1)) / p.life)] ?? p.frames[p.frames.length - 1];
     else if (k === 'crit' || k === 'enchanted_hit' || k === 'damage_indicator') { p.g *= 0.96; p.b *= 0.9; }
     else if (k === 'lava' && Math.random() > p.age / p.life) this.spawn('smoke', p.x, p.y, p.z, p.vx, p.vy, p.vz);
     return true;
@@ -908,6 +961,29 @@ export class Effects {
     // HugeExplosionSeedParticle: six bursts a tick for eight ticks, scattered around the centre
     const R = Math.random; let en = 0;
     for (const e of this.emitters) {
+      // GeyserEruptionParticle.tick (after Particle.tick has aged it, over its twenty ticks and the one it ends on): two puffs at
+      // the foot every other tick, a plume a block of water and two more every tick, twenty poofs every ten ticks
+      if (e.geyser !== undefined) {
+        const wb = e.geyser, end = e.age >= 20; e.age++;
+        if (e.age % 2 === 0) for (let i = 0; i < 2; i++) this.spawn('geyser_base', e.x, e.y, e.z, 0, 0, 0, undefined, wb);
+        for (let i = 0; i < wb + 2; i++) this.spawn('geyser_plume', e.x, e.y, e.z, 0, 0, 0, undefined, wb);
+        if (e.age % 10 === 0) for (let i = 0; i < 20; i++) this.spawn('geyser_poof', e.x, e.y, e.z, 0, 0, 0, undefined, wb);
+        if (!end) this.emitters[en++] = e;
+        continue;
+      }
+      // NoxiousGasCloudParticle.tick: every other tick a puff at a random spot within three blocks around the surface, where
+      // the gas reaches
+      if (e.gas) {
+        const end = e.age >= 20; e.age++;
+        if (e.age % 2 === 0) {
+          const bx = Math.floor(e.x), by = Math.floor(e.y), bz = Math.floor(e.z), f = Math.fround;
+          let dx = f(R()) - 0.5, dz = f(R()) - 0.5; const l = Math.sqrt(dx * dx + dz * dz); if (l < 1.0e-4) { dx = 0; dz = 0; } else { dx /= l; dz /= l; }
+          const d = f(R()) * 3.0, px = bx + 0.5 + dx * d, py = by + 0.5 - 0.25, pz = bz + 0.5 + dz * d;
+          if (this.gasReach?.(bx, by, bz, px, py, pz)) this.spawn('noxious_gas', px, py, pz);
+        }
+        if (!end) this.emitters[en++] = e;
+        continue;
+      }
       if (e.gust) {
         // GustSeedParticle.tick: three gusts every so often, scattered by its scale
         const [sc, life, gap] = e.gust;
