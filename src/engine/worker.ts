@@ -69,8 +69,10 @@ self.onmessage = async (e: MessageEvent) => {
       // (the atlas, models and block states as the resource packs in use left them, or the transparency of the sprites: the
       // layer of each face follows it)
       if (m.assets) Object.assign(assets, m.assets); else if (Array.isArray(m.alpha)) assets.atlas.alpha = m.alpha;
-      // (the world generation of the world's data packs over the game's)
+      // (the world generation of the world's data packs over the game's, their structures among it)
       if (m.worldgenOverlay) Object.assign(worldgen, m.worldgenOverlay);
+      const sd = m.worldgenOverlay?.structData;
+      if (structsJ && sd) for (const k of ['sets', 'structures', 'pools', 'processors']) if (sd[k]) structsJ[k] = { ...structsJ[k], ...sd[k] };
       const blocks = new Blocks(blocksJ), info = new StateInfo(statesJ), models = (meshModels = new StateModels(blocks, assets));
       const seed = BigInt(m.seed);
       // the noise loops run as WebAssembly where the browser has it (the same results, about three times as fast)
@@ -99,6 +101,8 @@ self.onmessage = async (e: MessageEvent) => {
         for (let s = 0; s < dynamic.length; s++) if (hasDynamicShape(blocks.names[blocks.stateBlock[s]])) dynamic[s] = 1;
         const sys = new StructureSystem(structsJ, wg.biomeTags, gen, blocks, info, seed, dynamic), placer = new StructurePlacer(deco, sys);
         cmdSys = sys; cmdPlacer = placer;
+        // (the templates of the world and its packs)
+        if (m.templateFiles) sys.setTemplateFiles(m.templateFiles);
         if (m.structures !== false && m.worldGen?.structures !== false) {
           gen.beardifier = (cx, cz) => sys.beardifier(cx, cz);
           structSys = sys;
@@ -178,7 +182,7 @@ self.onmessage = async (e: MessageEvent) => {
           }
         } else if (m.kind === 'jigsaw') {
           const pieces = cmdSys?.jigsawPieces(m.pool, m.target, m.depth, m.pos[0], m.pos[1], m.pos[2]);
-          if (pieces) { ok = true; cmdPlacer!.placeJigsawLive(pieces, m.pos, random, out); }
+          if (pieces) { ok = true; cmdPlacer!.placeJigsawLive(pieces, m.pos, random, out, !!m.keepJigsaws); }
         }
       } catch (err: any) { error = String(err?.stack ?? err); ok = false; }
       const rec = L.rec!, modes = L.recMode!; L.rec = null; L.recMode = null; L.wmode = 0;
@@ -195,6 +199,10 @@ self.onmessage = async (e: MessageEvent) => {
         writes.push(((m.rect.cx0 + (ci % w)) << 4) + (i & 15), (i >> 8) + MIN_Y, ((m.rect.cz0 + Math.floor(ci / w)) << 4) + ((i >> 4) & 15), s, order[k + 3]);
       }
       (self as any).postMessage({ type: 'place', id: m.id, ok, error, writes: Int32Array.from(writes), bes: ok ? out.bes : [], ents: ok ? out.ents : [], placed: Int32Array.from(ok ? out.placed! : []), ticks: Int32Array.from(ok ? L.ticks : []) });
+    } else if (m.type === 'templateFile') {
+      cmdSys?.setTemplateFile(m.id, m.bytes);
+    } else if (m.type === 'templateFiles') {
+      cmdSys?.setTemplateFiles(m.files);
     } else if (m.type === 'templateJson') {
       // one of the game's own templates as the generator has it (to be written as a world's file)
       (self as any).postMessage({ type: 'templateJson', id: m.id, json: (cmdSys?.data as any)?.templates?.[m.template] ?? null });

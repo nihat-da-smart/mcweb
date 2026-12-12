@@ -7,7 +7,9 @@ import type { TerrainGenerator } from '../chunkgen';
 import type { Sampler, SamplerContext, Volume } from '../density';
 import { LegacyRandom, WorldgenRandom } from '../random';
 import { sampleHeight } from '../providers';
-import { BB, Template, makeElem, addPieces, EMPTY, type Elem, type JigsawWorld, type Piece, type Pool, type JigsawConfig } from './jigsaw';
+import { readNbt } from '../../game/cmd/nbtio';
+import { templateFromNbt } from './templatefile';
+import { BB, Template, makeElem, addPieces, poolAliases, EMPTY, type Elem, type JigsawWorld, type Piece, type Pool, type JigsawConfig } from './jigsaw';
 import { StructurePiece } from './piece';
 import { SwampHutPiece, DesertPyramidPiece, JungleTemplePiece } from './scattered';
 import { iglooPieces, BuriedTreasurePiece, NetherFossilPiece } from './simple';
@@ -57,10 +59,22 @@ export class StructureSystem implements JigsawWorld {
   genCtx() { const g = this.gen.gen, minY = Math.max(this.minY, g.minY); return { minY, height: Math.min(this.maxY + 1 - this.minY, g.height), seaLevel: g.seaLevel }; }
   /** a template that came from elsewhere (the world's own, a pack's) */
   makeTemplate(json: unknown): Template { return new Template(json, this.blocks, this.info, this.dynamic); }
+  /** the template files of the world and its data packs (StructureTemplateManager's other sources), over the game's own */
+  private files = new Map<string, Uint8Array>();
+  setTemplateFile(id: string, bytes: Uint8Array | null) { if (bytes) this.files.set(id, bytes); else this.files.delete(id); this.templates.delete(id); }
+  setTemplateFiles(files: Record<string, Uint8Array>) { this.files = new Map(Object.entries(files)); this.templates.clear(); }
+  /** the size of a template of the world or of its packs (the generator's own are in its data) */
+  fileTemplates(): Record<string, number[]> { const out: Record<string, number[]> = {}; for (const id of this.files.keys()) { const t = this.template(id); if (t) out[id] = [t.sx, t.sy, t.sz]; } return out; }
   // ---------------- JigsawWorld
   template(id: string): Template | null {
     let t = this.templates.get(id);
-    if (t === undefined) { const j = this.data.templates[id]; t = j ? new Template(j, this.blocks, this.info, this.dynamic) : null; this.templates.set(id, t); }
+    if (t === undefined) {
+      // StructureTemplateManager.tryLoad: the world's or a pack's file first (one that does not read: the game's own)
+      const f = this.files.get(id);
+      if (f) { try { t = new Template(templateFromNbt(readNbt(f), this.blocks), this.blocks, this.info, this.dynamic); } catch { t = undefined; } }
+      if (t === undefined) { const j = this.data.templates[id]; t = j ? new Template(j, this.blocks, this.info, this.dynamic) : null; }
+      this.templates.set(id, t);
+    }
     return t;
   }
   pool(id: string): Pool | null {
@@ -383,6 +397,8 @@ export class StructureSystem implements JigsawWorld {
         padBottom: typeof pad === 'number' ? pad : pad?.bottom ?? 0, padTop: typeof pad === 'number' ? pad : pad?.top ?? 0, liquid: def.liquid_settings ?? 'apply_waterlogging',
         // Structure.GenerationContext.couldStructureExistInColumn
         couldExist: (x, z) => { for (let qy = this.minY >> 2; qy <= this.maxY >> 2; qy++) if (ok[this.gen.uncachedBiome(x >> 2, qy, z >> 2)] === 1) return true; return false; },
+        // (JigsawStructure.findGenerationPoint: the aliases are resolved at the start, the chunk's corner at its height)
+        alias: poolAliases(def.pool_aliases, cx << 4, y, cz << 4, this.seed),
       };
       const stub = addPieces(this, r, c, cx << 4, y, cz << 4);
       if (!stub || !biome(stub.x, stub.y, stub.z)) return null;

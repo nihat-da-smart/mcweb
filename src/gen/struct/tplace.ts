@@ -178,7 +178,7 @@ function placeEntities(t: Template, pos: number[], st: TSettings, out: GenOut) {
     let yaw = wrap(y0 + [0, 90, 180, 270][st.rot]);
     const m = st.mirror === 2 ? -wrap(y0) : st.mirror === 1 ? 180 - wrap(y0) : wrap(y0);
     yaw += m - y0;
-    out.ents.push({ x: v[0] + pos[0], y: v[1] + pos[1], z: v[2] + pos[2], yaw, nbt, finalize: st.finalizeEntities });
+    out.ents.push({ x: v[0] + pos[0], y: v[1] + pos[1], z: v[2] + pos[2], yaw, nbt, finalize: st.finalizeEntities, rot: st.rot, mirror: st.mirror });
   }
 }
 

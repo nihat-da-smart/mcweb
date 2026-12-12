@@ -4,7 +4,8 @@
 // types of the game's dimensions where a pack changes them; and a pack's dimension (LevelStem) for one of the game's three:
 // its noise settings and dimension type, and its biome source (multi noise with the pack's own list of biomes and
 // parameters or a preset, a fixed biome, the End's), which takes the place of the world type's (WorldDimensions.bake).
-// The feature order (FeatureSorter) is worked out again for a dimension whose biomes changed.
+// The feature order (FeatureSorter) is worked out again for a dimension whose biomes changed. The packs' structures,
+// structure sets, template pools and processor lists go to the generator's structure data.
 import { featureOrder, biomeFeatures } from '../gen/featureorder';
 import { buildTags } from './packdata';
 import type { PackWorldgen } from './datapacks';
@@ -83,6 +84,12 @@ export function worldgenOverlay(base: any, wg: PackWorldgen, errors: string[]): 
     if (fo) { dims[id] = { ...d, featureOrder: fo }; dimsChanged = true; }
   }
   if (dimsChanged) out.dims = dims;
+  // the packs' structures, structure sets, template pools and processor lists, laid over the generator's structure data
+  const sd: Record<string, Record<string, any>> = {};
+  for (const [k, folder] of [['structures', 'worldgen/structure'], ['sets', 'worldgen/structure_set'], ['pools', 'worldgen/template_pool'], ['processors', 'worldgen/processor_list']]) {
+    const m = wg.files.get(folder); if (m?.size) sd[k] = Object.fromEntries(m);
+  }
+  if (Object.keys(sd).length) out.structData = sd;
   return Object.keys(out).length ? out : null;
 }
 

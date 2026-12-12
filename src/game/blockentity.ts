@@ -79,6 +79,8 @@ export interface BlockEntity {
   cb?: import('./commandblocks').CommandBlockData;
   /** structure block (StructureBlockEntity): its fields */
   sb?: import('./structureblocks').StructureData;
+  /** jigsaw block (JigsawBlockEntity): its fields */
+  jig?: import('./jigsaws').JigsawData;
 }
 /**
  * CampfireBlock.makeParticles: a puff of the campfire's smoke (higher and longer lived over a signal fire) somewhere over the
@@ -107,7 +109,7 @@ interface Brew { input: string; potions: string[] | null; reagent: string; out: 
 const short = (id: string) => (id.startsWith('minecraft:') ? id.slice(10) : id);
 const key = (x: number, y: number, z: number) => x + ',' + y + ',' + z;
 /** block class to block entity type and slot count */
-const KINDS: [string, string, number][] = [['AbstractBannerBlock', 'banner', 0], ['BeehiveBlock', 'beehive', 0], ['ShulkerBoxBlock', 'shulker_box', 27], ['SignBlock', 'sign', 0], ['BeaconBlock', 'beacon', 0], ['EndGatewayBlock', 'gateway', 0], ['BrewingStandBlock', 'brewing', 5], ['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3], ['DispenserBlock', 'dispenser', 9], ['HopperBlock', 'hopper', 5], ['DaylightDetectorBlock', 'daylight', 0], ['JukeboxBlock', 'jukebox', 1], ['SpawnerBlock', 'spawner', 0], ['CampfireBlock', 'campfire', 4], ['ChiseledBookShelfBlock', 'chiseled_bookshelf', 6], ['CreakingHeartBlock', 'creaking_heart', 0], ['BrushableBlock', 'brushable', 0], ['DecoratedPotBlock', 'decorated_pot', 1], ['TrialSpawnerBlock', 'trial_spawner', 0], ['VaultBlock', 'vault', 0], ['SculkSensorBlock', 'sculk_sensor', 0], ['SculkShriekerBlock', 'sculk_shrieker', 0], ['SculkCatalystBlock', 'sculk_catalyst', 0], ['LecternBlock', 'lectern', 0], ['ShelfBlock', 'shelf', 3], ['CrafterBlock', 'crafter', 9], ['CopperGolemStatueBlock', 'copper_golem_statue', 0], ['CommandBlock', 'command_block', 0], ['StructureBlock', 'structure_block', 0]];
+const KINDS: [string, string, number][] = [['AbstractBannerBlock', 'banner', 0], ['BeehiveBlock', 'beehive', 0], ['ShulkerBoxBlock', 'shulker_box', 27], ['SignBlock', 'sign', 0], ['BeaconBlock', 'beacon', 0], ['EndGatewayBlock', 'gateway', 0], ['BrewingStandBlock', 'brewing', 5], ['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3], ['DispenserBlock', 'dispenser', 9], ['HopperBlock', 'hopper', 5], ['DaylightDetectorBlock', 'daylight', 0], ['JukeboxBlock', 'jukebox', 1], ['SpawnerBlock', 'spawner', 0], ['CampfireBlock', 'campfire', 4], ['ChiseledBookShelfBlock', 'chiseled_bookshelf', 6], ['CreakingHeartBlock', 'creaking_heart', 0], ['BrushableBlock', 'brushable', 0], ['DecoratedPotBlock', 'decorated_pot', 1], ['TrialSpawnerBlock', 'trial_spawner', 0], ['VaultBlock', 'vault', 0], ['SculkSensorBlock', 'sculk_sensor', 0], ['SculkShriekerBlock', 'sculk_shrieker', 0], ['SculkCatalystBlock', 'sculk_catalyst', 0], ['LecternBlock', 'lectern', 0], ['ShelfBlock', 'shelf', 3], ['CrafterBlock', 'crafter', 9], ['CopperGolemStatueBlock', 'copper_golem_statue', 0], ['CommandBlock', 'command_block', 0], ['StructureBlock', 'structure_block', 0], ['JigsawBlock', 'jigsaw', 0]];
 
 export class BlockEntities {
   private map = new Map<string, BlockEntity>();
@@ -177,6 +179,8 @@ export class BlockEntities {
       if (kind[0] === 'command_block') this.game.commandBlocks.load(e, nbt, be.prev?.cb);
       // StructureBlockEntity.loadAdditional: a template's structure block (a data marker) keeps its fields
       if (kind[0] === 'structure_block') this.game.structureBlocks.load(e, fromPlain(nbt) as Compound);
+      // JigsawBlockEntity.loadAdditional: a jigsaw kept by a jigsaw block's Generate keeps its joint
+      if (kind[0] === 'jigsaw') this.game.jigsaws.load(e, fromPlain(nbt) as Compound);
       // what the template's container holds (the potions in an end ship's brewing stand)
       if (Array.isArray(nbt.Items) && e.items) for (const it of nbt.Items) {
         const slot = it?.Slot ?? -1; if (typeof it?.id !== 'string' || slot < 0 || slot >= e.items.length) continue;
@@ -184,6 +188,8 @@ export class BlockEntities {
         if (pc) st.potion = String(typeof pc === 'string' ? pc : pc.potion ?? 'water').replace(/^minecraft:/, '');
         e.items[slot] = st;
       }
+      // (the data of a template of the world or of a pack, as it was kept: BlockEntity.loadWithComponents)
+      if (nbt.__t) this.game.loadTemplateData(e, nbt);
       this.map.set(key(be.x, be.y, be.z), e); this.added(e); this.game.world.markUnsaved(be.x, be.z);
     }
   }

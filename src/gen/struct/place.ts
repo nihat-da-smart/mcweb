@@ -25,7 +25,7 @@ const ns = (id: string) => (id.includes(':') ? id : 'minecraft:' + id);
 const copy = (o: any) => (o == null ? null : JSON.parse(JSON.stringify(o)));
 
 export class StructurePlacer {
-  private procCache = new Map<any, Proc[]>();
+  private procCache = new Map<any, Proc[]>(); private keepCache = new Map<any, Proc[]>();
   private jigsaw: number; private structureBlock: number; private structureVoid: number; private air: number;
   private containers: Uint8Array;
   constructor(private D: Core, private sys: StructureSystem) {
@@ -49,11 +49,14 @@ export class StructurePlacer {
   }
   /** StructureStart.placeInChunk into the live world (the /place structure command), one chunk of the start's box at a time */
   placeInChunkLive(st: Start, box: BB, random: RandomSource, out: GenOut, cx: number, cz: number) { this.placeInChunk(st, box, random, out, cx, cz); }
-  /** JigsawPlacement.generateJigsaw: every piece placed whole, about the position the command gave */
-  placeJigsawLive(pieces: Piece[], ref: number[], random: RandomSource, out: GenOut) {
+  /** JigsawPlacement.generateJigsaw: every piece placed whole, about the position the command (or a jigsaw block) gave; a jigsaw block's Generate may keep the jigsaws */
+  placeJigsawLive(pieces: Piece[], ref: number[], random: RandomSource, out: GenOut, keepJigsaws = false) {
     const L = this.D.L, all = new BB(-2147483648, -2147483648, -2147483648, 2147483647, 2147483647, 2147483647);
-    for (const p of pieces) { L.wmode = 0; this.placeElem(p.elem, p, all, ref, random, out); }
+    this.keepJigsaws = keepJigsaws;
+    try { for (const p of pieces) { L.wmode = 0; this.placeElem(p.elem, p, all, ref, random, out); } } finally { this.keepJigsaws = false; }
   }
+  /** SinglePoolElement.place with keepJigsaws: the jigsaw blocks stay as they are (no JigsawReplacementProcessor) */
+  private keepJigsaws = false;
   /** StructureStart.placeInChunk */
   private placeInChunk(st: Start, box: BB, random: RandomSource, out: GenOut, cx: number, cz: number) {
     const center = st.pieces[0].box, c = center.center(), ref = [c[0], center.y0, c[2]], L = this.D.L;
@@ -87,16 +90,17 @@ export class StructurePlacer {
   }
   /** SinglePoolElement.getSettings: the processors in the order the game adds them */
   private settings(e: Elem): Proc[] {
-    let l = this.procCache.get(e); if (l) return l;
+    const keep = this.keepJigsaws, cache = keep ? this.keepCache : this.procCache;
+    let l = cache.get(e); if (l) return l;
     const ignore = (blocks: number[]): Proc => (p) => (blocks.includes(this.D.blocks.stateBlock[p.s]) ? null : p);
     l = [];
     if (e.kind !== 'legacy') l.push(ignore([this.structureBlock]));
-    l.push(this.jigsawReplace());
+    if (!keep) l.push(this.jigsawReplace());
     l.push(...this.processors(e.processors));
     if (e.projection === 'terrain_matching') l.push(this.gravity(WORLD_SURFACE_WG, -1));
     // LegacySinglePoolElement: structure blocks and air are left out last
     if (e.kind === 'legacy') l.push(ignore([this.structureBlock, this.air]));
-    this.procCache.set(e, l); return l;
+    cache.set(e, l); return l;
   }
   /** JigsawReplacementProcessor: a jigsaw block becomes its final state (structure void: nothing) */
   private jigsawReplace(): Proc {
@@ -224,7 +228,7 @@ export class StructurePlacer {
       const nbt = copy(e.nbt); delete nbt.UUID;
       let yaw = ((nbt.Rotation?.[0] ?? 0) % 360 + 540) % 360 - 180;
       yaw += rot === 1 ? 90 : rot === 2 ? 180 : rot === 3 ? 270 : 0;
-      out.ents.push({ x: px + rx, y: py + e.pos[1], z: pz + rz, yaw, nbt });
+      out.ents.push({ x: px + rx, y: py + e.pos[1], z: pz + rz, yaw, nbt, rot, mirror: 0 });
     }
     return true;
   }

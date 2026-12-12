@@ -150,6 +150,7 @@ export class StructureBlocks {
     const g = this.g, t = g.templates.getOrCreate(d.name);
     fillFromWorld(g, t, [x + d.pos[0], y + d.pos[1], z + d.pos[2]], d.size, !d.ignoreEntities, new Set([g.blocks.block('structure_void')]));
     t.author = d.author;
+    if (!toDisk) g.templates.changed(d.name);
     return toDisk ? g.templates.save(d.name) : true;
   }
   /** isStructureLoadable: a load block whose template is there */

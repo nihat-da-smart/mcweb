@@ -34,7 +34,7 @@ export const WORLD_REGISTRIES = ['dialog', 'enchantment', 'jukebox_song', 'trim_
 export const WORLD_TAGS = ['dialog', 'enchantment', 'painting_variant', 'banner_pattern', 'instrument', 'villager_trade', 'damage_type'];
 const WORLD_PATTERN = [...WORLD_REGISTRIES, ...WORLD_TAGS.map((t) => 'tags\\/' + t)].join('|');
 /** the world generation files of a pack (read as a world opens: the registries of its generator) */
-const WORLDGEN_FILE = /^data\/([^/]+)\/(worldgen\/(?:biome|block_state_provider|carver|density_function|feature|material_condition|material_rule|multi_noise_biome_source_parameter_list|noise|noise_settings|placed_feature|processor_list)|dimension|dimension_type|tags\/worldgen\/biome|tags\/worldgen\/structure)\/(.+)\.json$/;
+const WORLDGEN_FILE = /^data\/([^/]+)\/(worldgen\/(?:biome|block_state_provider|carver|density_function|feature|material_condition|material_rule|multi_noise_biome_source_parameter_list|noise|noise_settings|placed_feature|processor_list|structure|structure_set|template_pool)|dimension|dimension_type|tags\/worldgen\/biome|tags\/worldgen\/structure)\/(.+)\.json$/;
 /** the world generation of the packs: each folder's files by their whole id, and the biome and structure tags in layers */
 export interface PackWorldgen { files: Map<string, Map<string, any>>; tags: Map<string, Map<string, TagFile[]>>; errors: string[] }
 /** the data files of a pack this port reads besides functions */

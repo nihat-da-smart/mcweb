@@ -454,9 +454,11 @@ Ported from the game code and data, checked with small test worlds and by eye:
   of each use, "Too Expensive!", anvils that wear out and break) and grindstones (enchantments off, curses
   stay, some experience back); falling anvils hurt what they land on
 - the structures built from jigsaw pieces, as the game builds them: villages (all five kinds), pillager
-  outposts, ancient cities, trail ruins and trial chambers, with the terrain shaped around them (beardifier),
-  template processors, and chests filled from their loot tables when first opened; checked piece for piece
-  and block for block against the real server
+  outposts, ancient cities, trail ruins and trial chambers (with their pool aliases: the spawners' mobs chosen for each
+  chamber), with the terrain shaped around them (beardifier), template processors, and chests filled from their loot
+  tables when first opened; checked piece for piece and block for block against the real server. The generator takes
+  its templates from the same place the game does: a template the world saved (with a structure block) or a data pack's
+  in place of the game's own of the same name
 - the structures built by code and from templates, as the game builds them: mineshafts (with rails, cobwebs,
   chest minecarts and cave spider spawners, the badlands kind of dark oak), desert pyramids (with the TNT trap
   and suspicious sand), jungle temples (tripwire and dispenser traps, the lever puzzle), swamp huts (a witch and
@@ -656,6 +658,10 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   succeeded, and what a command block says goes to your chat as `[@: ...]` while command_block_output is on. Only a
   game master places, breaks or uses command blocks. `/setblock` and `/summon` take their data (`Command`, `auto`,
   `TrackOutput`, `CustomName`)
+- jigsaw blocks, with the game's edit screen: the target pool, the name, the target name, what the block turns into,
+  the selection and placement priorities and (facing up or down) the joint type. Generate grows up to 20 levels of
+  pieces from the pool, anchored by the piece's jigsaw of the target name where the block stands, keeping the jigsaws
+  or not, as `/place jigsaw` does
 - structure blocks, with the game's edit screen for each mode. Save takes the blocks of a box (up to 48 each way, offset
   up to 48 from the block) with their block entities' data and, when asked, the entities in it, and keeps it as a
   template of the world under its name (written as the gzipped NBT file the game writes, kept in the world's save);
@@ -906,7 +912,8 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   features, placed features, carvers, block state providers, processor lists, dimension types, and a dimension of the
   game's own three with its noise settings and biome source: multi noise with the pack's own biomes and parameters or
   a preset, a fixed biome or the End's, in place of the world type's; the order features are placed in is worked out
-  again for the biomes, as FeatureSorter does), and its functions: functions (lines read once,
+  again for the biomes, as FeatureSorter does; and its structures: structures, structure sets, template pools and
+  structure templates, for the world's generation, `/place`, `/locate` and jigsaw blocks), and its functions: functions (lines read once,
   `#` comments, lines joined by a backslash, macros with `$` and `$(name)` filled in from
   `/function ... {...}` or `with` a block, entity or storage), `/function` (with "Function x returned n"), `/return`
   (`value`, `fail`, `run`), `execute if|unless function`, `/schedule`, `/reload` and `/datapack` (`list`, `enable` with
@@ -1162,9 +1169,7 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 
 ## Not there yet
 
-- the rest of what a data pack can change: its structures for world generation (structure sets, template pools, and
-  its structure templates there; `/place template` and structure blocks already take its templates), dimensions beyond
-  the game's three, and generators other than noise (debug, flat); block tags reach the world
+- the rest of what a data pack can change: dimensions beyond the game's three, and generators other than noise (debug, flat); block tags reach the world
   generator only as the game ships them
 - what a resource pack does with shaders, the equipment (armour) definitions, TrueType fonts and fonts other than the
   default one (text components' `font`)

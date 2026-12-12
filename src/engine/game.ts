@@ -24,12 +24,16 @@ import { CommandBlockEditScreen } from '../ui/commandblock';
 import { StructureBlockEditScreen } from '../ui/structureblock';
 import { TemplateManager } from '../game/templates';
 import { StructureBlocks } from '../game/structureblocks';
+import { Jigsaws } from '../game/jigsaws';
+import { JigsawBlockEditScreen } from '../ui/jigsaw';
 import { Scoreboard } from '../game/scoreboard';
 import { Entities as CmdEntities } from '../game/cmd/ents';
 import { CommandStorage } from '../game/cmd/storage';
 import { inStyle } from '../game/cmd/source';
 import { entityData, loadEntityData, uuidOfTag } from '../game/cmd/entitydata';
-import { compareNbt, toJson, fromJson, NbtPath, isNumeric, doubleValue, type Compound } from '../game/cmd/tag';
+import { compareNbt, toJson, fromJson, NbtPath, isNumeric, doubleValue, put, long, type Compound } from '../game/cmd/tag';
+import { loadBlockEntityData } from '../game/cmd/bedata';
+import { templateEntity } from '../game/cmd/commands/place';
 import { Displays, type Display } from '../game/displays';
 import { Cushions, type Cushion } from '../game/cushions';
 import { WorldBorder, borderCtx, STATUS_COLOR } from '../game/worldborder';
@@ -455,6 +459,8 @@ export class Game {
   structureEntities(list: any[]) {
     const ents: any[] = [];
     for (const e of list) {
+      // (an entity of a template of the world or of a pack, its data kept whole)
+      if (e.nbt?.__t) { templateEntity(this, e); continue; }
       if (String(e.nbt?.id) === 'minecraft:chest_minecart' && this.carts) { const cart = this.carts.carts.add('chest_minecart', e.x, e.y, e.z); cart.lootTable = e.nbt.LootTable; cart.lootSeed = e.nbt.LootTableSeed; }
       // the End's crystals on their spikes (kept with the dimension until the crystals themselves are there)
       else if (String(e.nbt?.id) === 'minecraft:end_crystal') this.endFight.addFromGen(e);
@@ -465,6 +471,12 @@ export class Game {
     this.mobs?.fromStructure(ents);
   }
   cmdNbtMatches(e: import('../game/cmd/ents').Ent, want: Compound): boolean { return compareNbt(want, entityData(this, e), true); }
+  /** a block entity from a template of the world or of a pack: its data as kept (BlockEntity.loadWithComponents), with the loot seed it was placed with */
+  loadTemplateData(e: import('../game/blockentity').BlockEntity, nbt: { __t: unknown; LootTableSeed?: unknown }) {
+    const tag = fromJson(nbt.__t) as Compound | null; if (!tag || tag.t !== 'compound') return;
+    if (typeof nbt.LootTableSeed === 'string') put(tag, 'LootTableSeed', long(BigInt(nbt.LootTableSeed)));
+    loadBlockEntityData(this, e, tag);
+  }
   options = new Options(); saves = new Saves(); sounds = new Sounds(); private spin = 0;
   /** LoadingOverlay: up while the game loads and while it fades away; screens take no input under it */
   loading: LoadingOverlay | null = null;
@@ -903,8 +915,9 @@ export class Game {
       try {
         if (pending?.saveId === save.id) await pending.packs.copyTo(store);
         await this.datapacks.open(store);
-        // (the templates the world saved: StructureTemplateManager's generated folder)
+        // (the templates the world saved: StructureTemplateManager's generated folder; those of its packs)
         await this.templates.open(store);
+        this.templates.reload(this.datapacks.structureFiles());
         resetWorldgen(this.worldgen as unknown as Record<string, any>);
         const wg = this.datapacks.worldgen(), errors = [...wg.errors];
         this.worldgenOverlay = worldgenOverlay(this.worldgen, wg, errors);
@@ -915,7 +928,7 @@ export class Game {
     // one worker per processor core, less two: this thread needs one for itself to keep the frames even, and the
     // browser draws on another. (The workers no longer stand idle between jobs, so fewer of them do more than before.)
     const nW = Math.max(2, Math.min(8, (navigator.hardwareConcurrency || 4) - 2));
-    const world = new World(this.blocks, this.info, this.renderer, store, seed.toString(), { grass: this.grass, foliage: this.foliage, dry: this.dry, assets: this.packedAssets ? this.meshAssets() : undefined, alpha: this.assets.atlas.alpha, worldgenOverlay: this.worldgenOverlay, dim, dimType: this.dimType(dim), worldGen: save.worldGen }, nW);
+    const world = new World(this.blocks, this.info, this.renderer, store, seed.toString(), { grass: this.grass, foliage: this.foliage, dry: this.dry, assets: this.packedAssets ? this.meshAssets() : undefined, alpha: this.assets.atlas.alpha, worldgenOverlay: this.worldgenOverlay, templateFiles: this.templates.files(), dim, dimType: this.dimType(dim), worldGen: save.worldGen }, nW);
     world.onError = (m) => console.error(m);
     world.renderDist = this.options.renderDistance;
     // nether portal blocks are counted as they come and go (PoiManager): the trips look for them
@@ -1537,6 +1550,8 @@ export class Game {
       // CommandBlock.useWithoutItem: a game master opens its screen (Player.openCommandBlock), anyone else passes
       use: (x, y, z) => { if (!this.commandBlocks.canUse() || !this.commandBlocks.data(x, y, z)) return 0; this.ui.open(new CommandBlockEditScreen(this, { x, y, z })); return 1; },
     };
+    // JigsawBlock.useWithoutItem (Player.openJigsawBlock)
+    sim.jigsawUse = (x, y, z) => { if (!this.jigsaws.usable(x, y, z)) return 0; this.ui.open(new JigsawBlockEditScreen(this, x, y, z)); return 1; };
     sim.structureBlock = {
       neighbor: (x, y, z, powered) => this.structureBlocks.neighbor(x, y, z, powered),
       // StructureBlock.useWithoutItem (Player.openStructureBlock)
@@ -1909,6 +1924,8 @@ export class Game {
   readonly templates = new TemplateManager(this);
   /** structure blocks: saving and loading templates, their boxes */
   readonly structureBlocks = new StructureBlocks(this);
+  /** jigsaw blocks: their data and Generate */
+  readonly jigsaws = new Jigsaws(this);
   /** who has which chest open (the player, copper golems): lids, sounds, a trapped chest's signal */
   readonly chestOpeners = new ChestOpeners(this);
   /** the player's name (what signs a book, and what commands call the player) */

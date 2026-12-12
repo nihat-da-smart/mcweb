@@ -5,8 +5,7 @@ import { command, type Cmd } from '../engine';
 import type { ResourceOrId } from '../../brigadier';
 import { loadedBlockPos } from './data';
 import { transformPos } from '../../../gen/struct/tplace';
-import { type Compound, fromJson, put, long, remove, list, double, getNum, getString, byteValue, byte, plain } from '../tag';
-import { loadBlockEntityData } from '../bedata';
+import { type Compound, fromJson, put, remove, list, double, getNum, getString, byteValue, byte, plain } from '../tag';
 import { createEntity } from './world';
 import { templateJson, type Tmpl } from '../../templates';
 
@@ -38,7 +37,7 @@ command(['place feature feature', 'place feature feature pos'], (c: Cmd) => {
  * placed without a known shape tell their neighbours (Level.updateNeighborsAt), the ticks asked for are scheduled and the
  * entities come. Nothing lands in a chunk that is not loaded.
  */
-function applyLive(g: Game, res: LiveResult, turn: { rot: number; mirror: number } = { rot: 0, mirror: 0 }) {
+function applyLive(g: Game, res: LiveResult) {
   const sim = g.sim, world = g.world, sb = g.blocks.stateBlock, barrier = g.blocks.id('barrier');
   const live = (x: number, z: number) => world.isLoaded(x, z);
   const bes = res.bes.filter((b) => live(b.x, b.z)), withData = new Set(bes.map((b) => b.x + ',' + b.y + ',' + b.z));
@@ -55,13 +54,6 @@ function applyLive(g: Game, res: LiveResult, turn: { rot: number; mirror: number
     sim.setBlock(x, y, z, barrier, 820); sim.setBlock(x, y, z, s, 18);
   }
   if (bes.length) g.survival.blockEntities.fromStructure(bes);
-  // (the data of a template of the world or of a pack, as it was kept: BlockEntity.loadWithComponents)
-  for (const be of bes) {
-    const t = be.nbt?.__t; if (!t) continue;
-    const e = g.survival.blockEntities.get(be.x, be.y, be.z), tag = fromJson(t) as Compound | null; if (!e || !tag) continue;
-    if (typeof be.nbt.LootTableSeed === 'string') put(tag, 'LootTableSeed', long(BigInt(be.nbt.LootTableSeed)));
-    loadBlockEntityData(g, e, tag); g.survival.blockEntities.changed(e);
-  }
   for (let k = 0; k < w.length; k += 5) {
     if (w[k + 4] !== 1) continue;
     const x = w[k], y = w[k + 1], z = w[k + 2]; if (!live(x, z)) continue;
@@ -72,9 +64,7 @@ function applyLive(g: Game, res: LiveResult, turn: { rot: number; mirror: number
   const t = res.ticks, keep: number[] = [];
   for (let k = 0; k < t.length; k += 5) if (live(t[k], t[k + 2])) keep.push(t[k], t[k + 1], t[k + 2], t[k + 3], t[k + 4]);
   if (keep.length) sim.unpackTicks(Int32Array.from(keep));
-  const ents = res.ents.filter((e) => live(Math.floor(e.x), Math.floor(e.z)));
-  g.structureEntities(ents.filter((e) => !e.nbt?.__t));
-  for (const e of ents) if (e.nbt?.__t) templateEntity(g, e, turn.rot, turn.mirror);
+  g.structureEntities(res.ents.filter((e) => live(Math.floor(e.x), Math.floor(e.z))));
 }
 /** Direction.getClockWise (by the 2D values: south, west, north, east) and Mirror.mirror of a direction across x or z */
 const turned = (d: number, rot: number, mirror: number) => { d = (d + rot) & 3; return mirror === 1 && (d & 1) === 0 ? d ^ 2 : mirror === 2 && (d & 1) === 1 ? d ^ 2 : d; };
@@ -83,7 +73,8 @@ const D3_TO_2D = [-1, -1, 2, 0, 1, 3], D2_TO_3D = [3, 4, 2, 5];
  * StructureTemplate.placeEntities for an entity whose data was kept whole: made from it (EntityType.create) where the
  * template puts it, without its UUID, turned (Entity.rotate, then mirror); what hangs on a wall faces the way it is turned
  */
-function templateEntity(g: Game, e: { x: number; y: number; z: number; yaw: number; nbt: any }, rot: number, mirror: number) {
+export function templateEntity(g: Game, e: { x: number; y: number; z: number; yaw: number; nbt: any; rot?: number; mirror?: number }) {
+  const rot = e.rot ?? 0, mirror = e.mirror ?? 0;
   const tag = fromJson(e.nbt.__t) as Compound | null; if (!tag) return;
   const type = (getString(tag, 'id') ?? '').replace(/^minecraft:/, ''); if (!type) return;
   remove(tag, 'UUID'); put(tag, 'Pos', list([double(e.x), double(e.y), double(e.z)]));
@@ -116,7 +107,7 @@ export function placeTemplateLive(g: Game, id: string, t: Tmpl, pos: number[], r
   const w0 = g.world, data = t.tag ? templateJson(g, t.tag) : null;
   void g.world.placeLive({ kind: 'template', template: id, templateData: data, pos, rot, mirror, integrity, tseed: String(seed), strict, ignoreEntities }, Math.min(...xs) >> 4, Math.min(...zs) >> 4, Math.max(...xs) >> 4, Math.max(...zs) >> 4).then((res) => {
     if (g.world !== w0) return;
-    if (res.ok) applyLive(g, res, { rot, mirror });
+    if (res.ok) applyLive(g, res);
     done?.(res.ok);
   });
 }
@@ -169,25 +160,34 @@ command('place structure structure', (c) => placeStructure(c, false));
 command('place structure structure pos', (c) => placeStructure(c, true));
 
 // ---------------- place jigsaw: pieces grown from a pool's start, anchored by the jigsaw of a name
+/**
+ * JigsawPlacement.generateJigsaw in the live world: the pieces worked out on a worker (where they reach, BoundingBox.infinite:
+ * what lies in chunks that are not loaded is left out), then placed; a jigsaw block's Generate may keep the jigsaws.
+ * `done` hears whether anything was placed.
+ */
+export function placeJigsawLive(g: Game, pool: string, target: string, depth: number, pos: number[], keepJigsaws: boolean, done?: (ok: boolean) => void) {
+  const w0 = g.world, msg = { kind: 'jigsaw', pool, target, depth, x: pos[0], y: pos[1], z: pos[2], pos, keepJigsaws };
+  void g.world.ask({ ...msg, type: 'placeInfo' }).then((info) => {
+    if (g.world !== w0) return;
+    if (!info?.box) { done?.(false); return; }
+    const [x0, , z0, x1, , z1] = info.box as number[];
+    void g.world.placeLive(msg, x0 >> 4, z0 >> 4, x1 >> 4, z1 >> 4).then((res) => {
+      if (g.world !== w0) return;
+      if (res.ok) applyLive(g, res);
+      done?.(res.ok);
+    });
+  });
+}
 function placeJigsaw(c: Cmd, withPos: boolean): number {
   const g = c.g, pool = c.get<string>('pool');
   if (!(g.world.structInfo?.pools ?? []).includes(pool)) throw c.fail('commands.place.jigsaw.invalid', pool);
   const target = c.get<string>('target'), depth = c.get<number>('max_depth');
   const pos = withPos ? loadedBlockPos(c, 'position') : c.src.pos.map(Math.floor);
   if (!g.world.isLoaded(pos[0], pos[2])) throw c.fail('argument.pos.unloaded');
-  const w0 = g.world, src = c.src, fail = () => src.sendFailure(c.tr('commands.place.jigsaw.failed'));
-  const msg = { kind: 'jigsaw', pool, target, depth, x: pos[0], y: pos[1], z: pos[2], pos };
-  void g.world.ask({ ...msg, type: 'placeInfo' }).then((info) => {
-    if (g.world !== w0) return;
-    if (!info?.box) { fail(); return; }
-    // (the pieces go wherever they reach, BoundingBox.infinite: what lies in chunks that are not loaded is left out)
-    const [x0, , z0, x1, , z1] = info.box as number[];
-    void g.world.placeLive(msg, x0 >> 4, z0 >> 4, x1 >> 4, z1 >> 4).then((res) => {
-      if (g.world !== w0) return;
-      if (!res.ok) { fail(); return; }
-      applyLive(g, res);
-      src.sendSuccess(() => c.tr('commands.place.jigsaw.success', pos[0], pos[1], pos[2]), true);
-    });
+  const src = c.src;
+  placeJigsawLive(g, pool, target, depth, pos, false, (ok) => {
+    if (!ok) { src.sendFailure(c.tr('commands.place.jigsaw.failed')); return; }
+    src.sendSuccess(() => c.tr('commands.place.jigsaw.success', pos[0], pos[1], pos[2]), true);
   });
   return 1;
 }

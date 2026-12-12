@@ -552,6 +552,8 @@ export class Redstone {
         tick: (s, x, y, z) => sim.commandBlock?.tick(s, x, y, z),
         analog: (_s, x, y, z) => (sim.commandBlock ? sim.commandBlock.signal(x, y, z) : 0),
       },
+      // JigsawBlock: a game master who uses it opens its screen
+      JigsawBlock: { use: (_s, x, y, z) => (sim.jigsawUse ? sim.jigsawUse(x, y, z) : 0) },
       // StructureBlock: a rising signal saves, loads or lets go of the template; a game master who uses it opens its screen
       StructureBlock: {
         use: (_s, x, y, z) => (sim.structureBlock ? sim.structureBlock.use(x, y, z) : 0),

@@ -3,11 +3,9 @@
 // game's own (whose blocks only the generator has); fillFromWorld, which takes a template from the world, and the
 // conversion of a template's file into what the generator places it from.
 import type { Game } from '../engine/game';
-import {
-  type Compound, type Tag, compound, put, list, int, double, str, getList, getInt, getCompound, getString, toJson, plain,
-  isNumeric, intValue, doubleValue, fromPlain,
-} from './cmd/tag';
+import { type Compound, type Tag, compound, put, list, int, double, str, fromPlain } from './cmd/tag';
 import { readNbt, writeNbt } from './cmd/nbtio';
+import { templateFromNbt, templateSize, type TemplateJson } from '../gen/struct/templatefile';
 import { blockEntityData } from './cmd/bedata';
 import { entityData } from './cmd/entitydata';
 import { F } from '../shared/stateinfo';
@@ -23,8 +21,6 @@ export interface Tmpl {
   /** StructureTemplate.author: kept while the template is loaded, never written to its file */
   author: string;
 }
-/** what the generator places a template from: the palettes as states, the blocks (x, y, z and palette index) and their data, the entities */
-export interface TemplateJson { size: number[]; paletteStates: number[][]; packed: Int32Array; nbt: Record<number, unknown>; entities: { pos: number[]; blockPos: number[]; nbt: unknown }[] }
 
 /** Identifier.tryParse: "namespace:path" (minecraft when there is none), null when a character is not allowed */
 export function parseId(s: string): string | null {
@@ -39,12 +35,10 @@ function savable(id: string): boolean {
   for (const seg of ('structure/' + id.slice(id.indexOf(':') + 1) + '.nbt').split('/')) if (seg === '.' || seg === '..' || !/^[-._a-z0-9]+$/.test(seg) || RESERVED.test(seg)) return false;
   return true;
 }
-const ints = (l: Tag[] | undefined, n: number) => Array.from({ length: n }, (_, i) => { const v = l?.[i]; return isNumeric(v) ? intValue(v) : 0; });
-const doubles = (l: Tag[] | undefined, n: number) => Array.from({ length: n }, (_, i) => { const v = l?.[i]; return isNumeric(v) ? doubleValue(v) : 0; });
 const intList = (v: number[]) => list(v.map((x) => int(x)));
 /** StructureTemplate.save of a template with nothing in it */
 const emptyTemplate = (): Compound => compound({ blocks: list([]), palette: list([]), entities: list([]), size: intList([0, 0, 0]), DataVersion: int(5023) });
-const sizeOf = (tag: Compound): [number, number, number] => ints(getList(tag, 'size'), 3) as [number, number, number];
+const sizeOf = templateSize;
 
 /** NbtUtils.writeBlockState: the block's id and, unless it has but one state, its properties */
 export function stateTag(g: Game, s: number): Compound {
@@ -52,19 +46,6 @@ export function stateTag(g: Game, s: number): Compound {
   const props = b.propsOf(s), keys = Object.keys(props).sort();
   if (keys.length) put(c, 'properties', compound(keys.map((k): [string, Tag] => [k, str(props[k])])));
   return c;
-}
-/** NbtUtils.readBlockState: the block's default state with the properties it knows (air for a block there is not) */
-export function stateFromTag(g: Game, t: Tag | undefined): number {
-  if (t?.t !== 'compound') return 0;
-  const b = g.blocks, name = (getString(t, 'id') ?? getString(t, 'Name') ?? '').replace(/^minecraft:/, '');
-  if (!name || !b.has(name)) return 0;
-  let s = b.id(name);
-  const props = getCompound(t, 'properties') ?? getCompound(t, 'Properties');
-  if (props) for (const [k, v] of props.v) {
-    if (v.t !== 'string' || !b.hasProp(s, k)) continue;
-    try { s = b.with(s, k, v.v); } catch { /* a value the property does not have: left as it is */ }
-  }
-  return s;
 }
 /** BlockEntityType of a block whose entity the port does not keep: its id (the data is only that) */
 function otherBlockEntityId(name: string, isA: (c: string) => boolean): string {
@@ -91,8 +72,25 @@ export class TemplateManager {
   }
   /** what is being written to the store, done */
   flush(): Promise<unknown> { return this.saving; }
-  /** StructureTemplateManager.onResourceManagerReload: the packs' templates anew, and nothing kept of what was looked up */
-  reload(files: Map<string, Uint8Array>) { this.packFiles = files; this.repo.clear(); }
+  /** StructureTemplateManager.onResourceManagerReload: the packs' templates anew, and nothing kept of what was looked up (the generator too) */
+  reload(files: Map<string, Uint8Array>) { this.packFiles = files; this.repo.clear(); this.g.world?.setTemplateFiles(this.files()); }
+  /**
+   * the template files the generator takes over its own templates (the packs', the world's over them): the same manager
+   * serves the world's generation, so a template saved under the name of one of the game's own takes its place there too
+   */
+  files(): Record<string, Uint8Array> {
+    const out: Record<string, Uint8Array> = {};
+    for (const [id, b] of this.packFiles) out[id] = b;
+    for (const [id, b] of this.generated) if (savable(id)) out[id] = b;
+    return out;
+  }
+  /** the generator is told what a template now is (null: as its sources have it) */
+  private tell(id: string, t: Tmpl | null) {
+    const bytes = t?.tag ? writeNbt(t.tag, false) : (savable(id) ? this.generated.get(id) : undefined) ?? this.packFiles.get(id) ?? null;
+    this.g.world?.setTemplateFile(id, bytes);
+  }
+  /** a kept template changed (StructureTemplate.fillFromWorld): what the generator places from it changes with it */
+  changed(id: string) { const t = this.repo.get(id); if (t?.tag) this.tell(id, t); }
   /** StructureTemplateManager.get: what is kept, else the first source that has it (the world's, the packs', the game's own) */
   get(id: string): Tmpl | null {
     if (this.repo.has(id)) return this.repo.get(id)!;
@@ -112,14 +110,14 @@ export class TemplateManager {
     const n: Tmpl = { tag: emptyTemplate(), size: [0, 0, 0], author: '' }; this.repo.set(id, n); return n;
   }
   /** StructureTemplateManager.remove: what is kept of it is let go (read again from its file the next time) */
-  remove(id: string) { this.repo.delete(id); }
+  remove(id: string) { if (this.repo.delete(id)) this.tell(id, null); }
   /** StructureTemplateManager.save: the kept template written as the world's file (false when its name cannot be a file) */
   async save(id: string): Promise<boolean> {
     const t = this.repo.get(id); if (!t || !savable(id)) return false;
     // (one of the game's own templates, kept as it is: its blocks come from the generator)
     if (!t.tag) { const j = await this.g.world.ask({ type: 'templateJson', template: id }); if (!j?.json) return false; t.tag = fromBuiltin(this.g, j.json); }
     const bytes = writeNbt(t.tag);
-    this.generated.set(id, bytes);
+    this.generated.set(id, bytes); this.g.world?.setTemplateFile(id, bytes);
     const s = this.store, names = [...this.generated.keys()];
     this.saving = this.saving.then(async () => { await s?.setMeta('structure:' + id, bytes); await s?.setMeta('structures', names); }).catch((e) => console.warn('structures', e));
     return true;
@@ -198,19 +196,4 @@ export function fillFromWorld(g: Game, t: Tmpl, pos: number[], size: number[], w
 }
 
 /** the template as the generator places it: its states for this game, its blocks packed, their data plain (with the tags they are kept as under `__t`) */
-export function templateJson(g: Game, tag: Compound): TemplateJson {
-  const pl = getList(tag, 'palettes'), pals = pl ? pl.map((p) => (p.t === 'list' ? p.v : [])) : [getList(tag, 'palette') ?? []];
-  const paletteStates = pals.map((p) => p.map((e) => stateFromTag(g, e)));
-  const blocks = (getList(tag, 'blocks') ?? []).filter((b): b is Compound => b.t === 'compound');
-  const packed = new Int32Array(blocks.length * 4), nbt: Record<number, unknown> = {};
-  blocks.forEach((b, i) => {
-    const p = ints(getList(b, 'pos'), 3); packed[i * 4] = p[0]; packed[i * 4 + 1] = p[1]; packed[i * 4 + 2] = p[2]; packed[i * 4 + 3] = getInt(b, 'state', 0);
-    const n = getCompound(b, 'nbt'); if (n) nbt[i] = { ...(plain(n) as object), __t: toJson(n) };
-  });
-  const entities = (getList(tag, 'entities') ?? []).flatMap((e) => {
-    if (e.t !== 'compound') return [];
-    const n = getCompound(e, 'nbt'); if (!n) return [];
-    return [{ pos: doubles(getList(e, 'pos'), 3), blockPos: ints(getList(e, 'blockPos'), 3), nbt: { ...(plain(n) as object), __t: toJson(n) } }];
-  });
-  return { size: sizeOf(tag), paletteStates, packed, nbt, entities };
-}
+export function templateJson(g: Game, tag: Compound): TemplateJson { return templateFromNbt(tag, g.blocks); }

@@ -216,12 +216,39 @@ export interface JigsawConfig {
   heightmap: string | null; maxH: number; maxV: number; padBottom: number; padTop: number; liquid: string;
   /** the structure's biomes: the column at the centre must have one somewhere (couldStructureExistInColumn) */
   couldExist(x: number, z: number): boolean;
+  /** PoolAliasLookup: the pool a jigsaw's pool stands for in this start (itself when there are no aliases) */
+  alias?: (pool: string) => string;
+}
+/**
+ * PoolAliasLookup.create: the structure's pool alias bindings resolved by a random of the world seed at the start's
+ * position (direct ones as they are, random ones one target by weight, random groups one group by weight)
+ */
+export function poolAliases(bindings: any[] | undefined, x: number, y: number, z: number, seed: bigint): ((pool: string) => string) | undefined {
+  if (!Array.isArray(bindings) || !bindings.length) return undefined;
+  const r = new LegacyRandom(seed).forkPositional().at(x, y, z), map = new Map<string, string>();
+  // WeightedList.getRandomOrThrow
+  const pick = <T>(list: { data: T; weight?: number }[]): T => {
+    const total = list.reduce((n, e) => n + (e.weight ?? 1), 0);
+    if (total <= 0) throw new Error('Weighted list has no elements');
+    let sel = r.nextIntB(total);
+    for (const e of list) { sel -= e.weight ?? 1; if (sel < 0) return e.data; }
+    return list[list.length - 1].data;
+  };
+  const resolve = (b: any) => {
+    const type = String(b?.type ?? '').replace(/^minecraft:/, '');
+    if (type === 'direct') map.set(ns(b.alias), ns(b.target));
+    else if (type === 'random') map.set(ns(b.alias), ns(String(pick(b.targets))));
+    else if (type === 'random_group') for (const q of pick<any[]>(b.groups)) resolve(q);
+  };
+  for (const b of bindings) resolve(b);
+  return (p) => map.get(p) ?? p;
 }
 export interface Stub { x: number; y: number; z: number; build: () => Piece[] }
 
 /** JigsawPlacement.addPieces: the start piece and its place, with the rest of the pieces built on demand */
 export function addPieces(w: JigsawWorld, r: RandomSource, c: JigsawConfig, px: number, py: number, pz: number): Stub | null {
-  const centerRot = r.nextIntB(4), pool = w.pool(c.startPool);
+  // (the start pool by its alias, itself when the alias names no pool)
+  const centerRot = r.nextIntB(4), pool = (c.alias ? w.pool(c.alias(c.startPool)) : null) ?? w.pool(c.startPool);
   const centerElem = pool && pool.templates.length ? pool.templates[r.nextIntB(pool.templates.length)] : EMPTY;
   if (centerElem === EMPTY) return null;
   let ax = px, ay = py, az = pz;
@@ -271,9 +298,9 @@ class Placer {
       const dir = sj.front, tjx = sj.x + DX[dir], tjy = sj.y + DY[dir], tjz = sj.z + DZ[dir];
       const sourceLocalY = sj.y - sourceBoxY;
       let baseHeight = -2147483648;
-      const targetPool = w.pool(sj.pool);
+      const poolName = c.alias ? c.alias(sj.pool) : sj.pool, targetPool = w.pool(poolName);
       // (a pool that does not exist, or an empty one other than minecraft:empty, is skipped with a warning)
-      if (!targetPool || (!targetPool.templates.length && sj.pool !== 'minecraft:empty')) continue;
+      if (!targetPool || (!targetPool.templates.length && poolName !== 'minecraft:empty')) continue;
       const fallback = w.pool(targetPool.fallback);
       if (!fallback || (!fallback.templates.length && targetPool.fallback !== 'minecraft:empty')) continue;
       const inside = sourceBB.inside(tjx, tjy, tjz);
@@ -291,7 +318,7 @@ class Placer {
           if (c.expansionHack && hack.ySpan() <= 16) {
             for (const t of tjs) {
               if (!hack.inside(t.x + DX[t.front], t.y + DY[t.front], t.z + DZ[t.front])) continue;
-              const cp = w.pool(t.pool), cf = cp ? w.pool(cp.fallback) : null;
+              const cp = w.pool(c.alias ? c.alias(t.pool) : t.pool), cf = cp ? w.pool(cp.fallback) : null;
               expandTo = Math.max(expandTo, Math.max(cp ? maxSize(w, cp) : 0, cf ? maxSize(w, cf) : 0));
             }
           }
