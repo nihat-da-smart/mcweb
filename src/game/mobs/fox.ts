@@ -265,7 +265,7 @@ class DefendTrustedTargetGoal extends TargetGoal {
     this.found = t; return true;
   }
   start() {
-    const f = this.fox; f.target = this.targetMob = this.found; this.stamp = f.world.player.lastHurtByStamp;
+    const f = this.fox; f.target = this.found; this.stamp = f.world.player.lastHurtByStamp;
     f.playSound('entity.fox.aggro', 1, 1); f.data.defending = true; f.wakeUp();
     super.start();
   }

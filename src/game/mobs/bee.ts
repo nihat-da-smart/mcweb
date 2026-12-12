@@ -330,7 +330,7 @@ class BeeBecomeAngryTargetGoal extends TargetGoal {
     return b.distSq(p.x, p.y, p.z) <= r * r && b.canSee(p.x, p.eyeY, p.z);
   }
   canContinue() { if (this.can() && this.mob.target) return super.canContinue(); this.targetMob = null; return false; }
-  start() { this.mob.target = this.targetMob = this.mob.world.player; super.start(); }
+  start() { this.mob.target = this.mob.world.player; super.start(); }
 }
 /** Bee.BeeLocateHiveGoal: every ten seconds a bee without a hive that wants one picks the nearest within 20 blocks with room */
 class BeeLocateHiveGoal extends BaseBeeGoal {

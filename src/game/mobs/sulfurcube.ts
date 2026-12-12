@@ -97,7 +97,7 @@ export class SulfurCube extends Slime {
   /** SulfurCube.getBaseExperienceReward (and LivingEntity.shouldDropExperience: none from a young one) */
   experienceReward(): number { return this.baby ? 0 : 1 + this.rnd.int(2); }
   /** SulfurCube.canDealDamage: it never attacks */
-  protected canDealDamage(): boolean { return false; }
+  canDealDamage(): boolean { return false; }
   jumpSound(): string { return this.tiny ? 'entity.small_sulfur_cube.jump' : 'entity.sulfur_cube.jump'; }
   protected squishSound(): string { return this.tiny ? 'entity.small_sulfur_cube.squish' : this.hasBody ? 'entity.sulfur_cube.bounce' : 'entity.sulfur_cube.squish'; }
   /** AbstractCubeMob.getParticleType: ParticleTypes.SULFUR_CUBE_GOO */

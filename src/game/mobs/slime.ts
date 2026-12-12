@@ -40,7 +40,7 @@ export class Slime extends Mob {
   /** AbstractCubeMob.decreaseSquish */
   protected decreaseSquish() { this.targetSquish *= f(0.6); }
   /** AbstractCubeMob.canDealDamage: the smallest slimes are harmless */
-  protected canDealDamage(): boolean { return !this.tiny; }
+  canDealDamage(): boolean { return !this.tiny; }
   tick() {
     this.oSquish = this.squish;
     this.squish += (this.targetSquish - this.squish) * 0.5;
@@ -119,7 +119,8 @@ class CubeAttackGoal extends Goal {
   start() { this.tired = 150; }
   canContinue() { return this.ok() && --this.tired > 0; }
   everyTick() { return true; }
-  tick() { const m = this.m, t = m.target; if (t) m.lookAt(t, 10, 10); ctl(m).setDirection(m.yRot, !m.tiny); }
+  // (CubeMobAttackGoal.tick: hops at it in earnest when it can deal damage, so a tiny magma cube too)
+  tick() { const m = this.m, t = m.target; if (t) m.lookAt(t, 10, 10); ctl(m).setDirection(m.yRot, m.canDealDamage()); }
 }
 export class CubeRandomDirectionGoal extends Goal {
   private deg = 0; private next = 0;

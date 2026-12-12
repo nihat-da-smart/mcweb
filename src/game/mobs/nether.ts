@@ -114,7 +114,7 @@ export class MagmaCube extends Slime {
   protected squishSound(): string { return this.tiny ? 'entity.magma_cube.squish_small' : 'entity.magma_cube.squish'; }
   protected landParticle(x: number, y: number, z: number) { this.world.particle('flame', x, y, z, 0, 0, 0); }
   protected decreaseSquish() { this.targetSquish *= f(0.9); }
-  protected canDealDamage(): boolean { return true; }
+  canDealDamage(): boolean { return true; }
   /** MagmaCube.jumpFromGround: higher the bigger it is */
   protected jumpFromGround() { this.vy = f(0.42) + f(this.size * f(0.1)); }
   /** MagmaCube.jumpInLiquid: out of lava with a hop */

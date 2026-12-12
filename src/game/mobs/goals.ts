@@ -422,7 +422,9 @@ export abstract class TargetGoal extends Goal {
 export class PlayerTargetGoal extends TargetGoal {
   constructor(mob: Mob, private allowed: () => boolean = () => true) { super(mob); }
   canUse() { return this.allowed() && this.mob.rnd.int(5) === 0 && attackable(this.mob, true); }
-  start() { this.mob.target = this.targetMob = this.mob.world.player; super.start(); }
+  // (NearestAttackableTargetGoal.start sets the mob's target only: unlike HurtByTargetGoal it keeps no targetMob, so once
+  // the target is cleared, by an attack goal or anything else, the goal ends)
+  start() { this.mob.target = this.mob.world.player; super.start(); }
 }
 /**
  * HurtByTargetGoal: whoever hurt the mob becomes its target (another mob as well as the player), remembered for 300 ticks
@@ -775,7 +777,7 @@ export class NearestMobTargetGoal extends TargetGoal {
     }
     this.found = best; return !!best;
   }
-  start() { this.mob.target = this.targetMob = this.found; super.start(); }
+  start() { this.mob.target = this.found; super.start(); }
   /** getTargetSearchArea: how far the box is grown across, up and down, and along */
   protected area(r: number): number[] { return [r, r, r]; }
 }
@@ -832,7 +834,7 @@ export class OwnerTargetGoal extends TargetGoal {
     if (!t || st === this.stamp || !canAttack(m, t) || !this.wants(t)) return false;
     this.found = t; return true;
   }
-  start() { const p = this.mob.world.player; this.mob.target = this.targetMob = this.found; this.stamp = this.hurtBy ? p.lastHurtByStamp : p.lastHurtStamp; super.start(); }
+  start() { const p = this.mob.world.player; this.mob.target = this.found; this.stamp = this.hurtBy ? p.lastHurtByStamp : p.lastHurtStamp; super.start(); }
 }
 /**
  * ClimbOnTopOfPowderSnowGoal: a mob that walks on powder snow (the powder_snow_walkable_mobs tag) and is in it jumps until it

@@ -189,14 +189,14 @@ class GuardianAttackGoal extends Goal {
 }
 /**
  * NearestAttackableTargetGoal with Guardian.GuardianAttackSelector: now and then the nearest player, squid or axolotl in
- * sight within the follow range (four blocks up and down) that is more than three blocks away
+ * sight within the follow range (getTargetSearchArea: as far up and down) that is more than three blocks away
  */
 class GuardianTargetGoal extends TargetGoal {
   private found: Target | null = null;
   canUse() {
     const m = this.mob;
     if (m.rnd.int(reduced(10)) !== 0) return false;
-    const r = m.followRange, b = m.box(), inBox = (t: Target) => t.x + t.width / 2 > b[0] - r && t.x - t.width / 2 < b[3] + r && t.y + t.height > b[1] - 4 && t.y < b[4] + 4 && t.z + t.width / 2 > b[2] - r && t.z - t.width / 2 < b[5] + r;
+    const r = m.followRange, b = m.box(), inBox = (t: Target) => t.x + t.width / 2 > b[0] - r && t.x - t.width / 2 < b[3] + r && t.y + t.height > b[1] - r && t.y < b[4] + r && t.z + t.width / 2 > b[2] - r && t.z - t.width / 2 < b[5] + r;
     const ok = (t: Target) => t.alive && inBox(t) && m.distSq(t.x, t.y, t.z) > 9 && m.distSq(t.x, t.y, t.z) <= r * r && m.canSee(t.x, t.eyeY, t.z);
     let best: Target | null = null, bd = Infinity;
     const p = m.world.player;
@@ -212,7 +212,7 @@ class GuardianTargetGoal extends TargetGoal {
     }
     this.found = best; return !!best;
   }
-  start() { this.mob.target = this.targetMob = this.found; super.start(); }
+  start() { this.mob.target = this.found; super.start(); }
 }
 /** MoveTowardsRestrictionGoal: one outside its home goes back towards it */
 export class MoveTowardsRestrictionGoal extends Goal {
