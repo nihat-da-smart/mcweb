@@ -4,9 +4,23 @@
 // once, and the click goes to the server, which answers with every slot it changed (no changed slots are claimed: the
 // server's answer is the truth). A state id goes with each, so that the server knows which contents a click was made on.
 import type { RemoteSession } from './session';
-import type { Reader } from './buf';
-import { ChestMenu, ShulkerBoxMenu, DispenserMenu, HopperMenu, FurnaceMenu, BrewingStandMenu, CrafterMenu, InventoryMenu, type Menu, type ClickType, type StackList } from '../game/menu';
-import { ChestScreen, ShulkerBoxScreen, DispenserScreen, HopperScreen, FurnaceScreen, BrewingStandScreen, CraftingScreen, CrafterScreen } from '../ui/containers';
+import type { Reader, Writer } from './buf';
+import { ChestMenu, ShulkerBoxMenu, DispenserMenu, HopperMenu, FurnaceMenu, BrewingStandMenu, CrafterMenu, HorseInventoryMenu, Menu, Slot, type ClickType, type StackList, type MenuHost } from '../game/menu';
+import { ChestScreen, ShulkerBoxScreen, DispenserScreen, HopperScreen, FurnaceScreen, BrewingStandScreen, CraftingScreen, CrafterScreen, HorseInventoryScreen, AnvilScreen, GrindstoneScreen, EnchantmentScreen, SmithingScreen, StonecutterScreen, LoomScreen, CartographyScreen, BeaconScreen, MerchantScreen } from '../ui/containers';
+import { AnvilMenu, GrindstoneMenu } from '../game/anvilmenu';
+import { EnchantmentMenu } from '../game/enchantmenu';
+import { SmithingMenu, StonecutterMenu } from '../game/smithing';
+import { LoomMenu } from '../game/loommenu';
+import { CartographyMenu } from '../game/cartography';
+import { BeaconMenu } from '../game/beaconmenu';
+import { MerchantMenu, type Merchant } from '../game/merchant';
+import type { Offer } from '../game/trading';
+import { LecternScreen } from '../ui/book';
+import { bookPages } from '../game/books';
+import { DeathScreen } from '../ui/screens';
+import type { Mob } from '../game/mobs/entity';
+import { Horse } from '../game/mobs/equine';
+import { AbstractNautilus } from '../game/mobs/nautilus';
 import type { Screen } from '../ui/ui';
 import { CreativeScreen } from '../ui/creative';
 import type { ItemStack } from '../game/items';
@@ -19,12 +33,26 @@ export function invMenuSlot(i: number): number { return i < 9 ? 36 + i : i < 36 
 /** the port's inventory place of an inventory menu slot (-1: the crafting grid) */
 function invIndex(n: number): number { return n >= 5 && n <= 8 ? 39 - (n - 5) : n >= 9 && n <= 35 ? n : n >= 36 && n <= 44 ? n - 36 : n === 45 ? 40 : -1; }
 const list = (n: number): StackList => ({ items: new Array(n).fill(null) });
+/** LecternMenu: the book (one slot, no inventory); its page is the menu's data */
+class RemoteLecternMenu extends Menu {
+  readonly book = list(1);
+  constructor(host: MenuHost) { super(host); this.add(new Slot(this.book, 0, 0, 0)); }
+  quickMove(): ItemStack | null { return null; }
+}
+/** ClientSideMerchant: the offers, level and experience a merchant_offers packet brings; a client's merchant does nothing itself */
+function clientMerchant(): Merchant & { offers: Offer[]; level: number; xp: number; showProgressBar: boolean; canRestock: boolean } {
+  const m = {
+    offers: [] as Offer[], level: 0, xp: 0, trading: true, showProgressBar: false, canRestock: false,
+    notifyTrade() {}, notifyTradeUpdated() {}, startTrading() {}, stopTrading() {}, tradeSound: () => '', playSound() {},
+  };
+  return m as unknown as Merchant & typeof m;
+}
 
 export class RemoteContainers {
   /** the inventory menu's state id */
   private invState = 0;
   /** the container open now: its id, kind, the port's menu over it, its state id and its numbers */
-  open: { id: number; type: string; menu: Menu; state: number; data: number[] } | null = null;
+  open: { id: number; type: string; menu: Menu; state: number; data: number[]; screen?: Screen } | null = null;
   /** what the server was last known to have in each inventory place (creative play sends what changes) */
   private known: string[] = new Array(41).fill('');
   constructor(readonly s: RemoteSession) {}
@@ -70,16 +98,46 @@ export class RemoteContainers {
   }
   /** ClientboundContainerSetDataPacket */
   data(r: Reader) {
-    const id = r.varInt(), prop = r.i16(), v = r.i16();
-    if (this.open && this.open.id === id) this.open.data[prop] = v;
+    const id = r.varInt(), prop = r.i16(), v = r.i16(), o = this.open;
+    if (!o || o.id !== id) return;
+    o.data[prop] = v;
+    // (AbstractContainerMenu.setData: the DataSlots of the menus that keep their numbers as fields)
+    const m = o.menu, d = o.data;
+    if (m instanceof AnvilMenu) m.cost = d[0];
+    else if (m instanceof EnchantmentMenu) {
+      m.costs = [d[0], d[1], d[2]]; m.levelClue = [d[7], d[8], d[9]];
+      m.enchantClue = [d[4], d[5], d[6]].map((e) => (e >= 0 ? this.s.ids.name('enchantment', e) : ''));
+    } else if (m instanceof StonecutterMenu || m instanceof LoomMenu) m.selected = d[0];
+    else if (m instanceof SmithingMenu) m.hasRecipeError = d[0] === 1;
+    else if (m instanceof BeaconMenu && this.g.ui.screen instanceof BeaconScreen) this.g.ui.screen.dataChanged();
+  }
+  /** ClientboundMerchantOffersPacket: the offers of the trading menu that is open, the merchant's level and experience */
+  merchantOffers(r: Reader) {
+    const id = r.varInt(), offers = r.list((): Offer => {
+      const a = this.s.stacks.cost(r), result = this.s.stacks.optional(r) ?? { id: 'air', count: 0 }, b = r.opt(() => this.s.stacks.cost(r)) ?? null;
+      const out = r.bool(), uses = r.i32(), maxUses = r.i32(), xp = r.i32(), special = r.i32(), mult = r.f32(), demand = r.i32();
+      // (MerchantOffer.setToOutOfStock: as many uses as it has)
+      return { a, b, result, uses: out ? maxUses : uses, maxUses, xp, mult, demand, special };
+    });
+    const level = r.varInt(), xp = r.varInt(), show = r.bool(), restock = r.bool();
+    const m = this.open?.id === id ? this.open.menu : null;
+    if (!(m instanceof MerchantMenu)) return;
+    const v = m.villager as ReturnType<typeof clientMerchant>;
+    v.offers = offers; v.xp = xp; v.level = level; v.showProgressBar = show; v.canRestock = restock;
   }
   /** ClientboundContainerClosePacket: the screen goes, without telling the server back */
   closed(r: Reader) {
     r.varInt();
     const o = this.open; this.open = null;
-    if (o && (this.g.ui.screen as { menu?: Menu } | null)?.menu === o.menu) this.g.ui.close();
-    else if (this.shown()) this.g.ui.close();
+    // (LocalPlayer.clientSideCloseContainer: the screen goes without telling the server back)
+    this.silent = true;
+    try {
+      // (Minecraft.setScreen(null): the screen up goes, whichever it is; not the death screen the death brought)
+      const sc = this.g.ui.screen;
+      if (sc && !(sc instanceof DeathScreen)) this.g.ui.close();
+    } finally { this.silent = false; }
   }
+  private silent = false;
   /** ClientboundOpenScreenPacket (MenuScreens.create): the port's menu and screen of that kind over empty slots */
   openScreen(r: Reader) {
     const id = r.varInt(), type = this.s.ids.name('menu', r.varInt()), title = this.s.text(this.s.component(r));
@@ -87,7 +145,7 @@ export class RemoteContainers {
     if (!made) { console.warn('no screen for menu ' + type); this.send('container_close', (w) => w.varInt(id)); return; }
     const [menu, screen, data] = made;
     menu.remoteId = id;
-    this.open = { id, type, menu, state: 0, data };
+    this.open = { id, type, menu, state: 0, data, screen };
     this.g.ui.open(screen);
   }
   /** the menu and screen of a kind; the numbers they read come from container_set_data */
@@ -123,15 +181,97 @@ export class RemoteContainers {
         });
         return [m, new CrafterScreen(g, m, title), data];
       }
+      case 'anvil': {
+        // (a client works the result out too; the anvil's wear and the sounds are the server's)
+        const m = new AnvilMenu(h, { ench: sv.ench, creative: () => sv.creative, level: () => sv.xpLevel, pay: (n) => sv.addLevels(-n), used: () => {} });
+        m.defaultName = (s) => g.stackName(s);
+        return [m, new AnvilScreen(g, m, title), data];
+      }
+      case 'grindstone': { const m = new GrindstoneMenu(h, { ench: sv.ench, xp: () => {}, sound: () => {} }); return [m, new GrindstoneScreen(g, m, title), data]; }
+      case 'enchantment': {
+        // EnchantmentMenu's data: the three costs, the seed (the names of the offers), the enchantment and level of each clue
+        data.fill(-1, 4, 10);
+        const m = new EnchantmentMenu(h, { ench: sv.ench, creative: () => sv.creative, level: () => sv.xpLevel, seed: () => data[3], bookshelves: () => 0, paid: () => {}, sound: () => {} });
+        return [m, new EnchantmentScreen(g, m, title), data];
+      }
+      case 'smithing': {
+        const m = new SmithingMenu(h, { recipes: sv.recipes, materialOf: (id) => { const v = g.itemData.get(id, 'provides_trim_material'); return v ? String(v).replace(/^minecraft:/, '') : null; }, used: () => {} });
+        return [m, new SmithingScreen(g, m, title), data];
+      }
+      case 'stonecutter': { const m = new StonecutterMenu(h, { recipes: sv.recipes, taken: () => {} }); data[0] = -1; return [m, new StonecutterScreen(g, m, title), data]; }
+      case 'loom': {
+        const tags = sv.gameData.bannerPatternTags ?? {}, it = sv.items;
+        const m = new LoomMenu(h, {
+          patternTag: (t) => (t.startsWith('#') ? tags[t.slice(1).replace(/^minecraft:/, '')] ?? [] : [t.replace(/^minecraft:/, '')]),
+          isBanner: (s) => it.inTag(s.id, 'banners'),
+          dyeOf: (s) => { const d = g.itemData.get(s.id, 'dye'); return it.inTag(s.id, 'loom_dyes') && d ? String(d).replace(/^minecraft:/, '') : null; },
+          patternsOf: (s) => { const p = g.itemData.get(s.id, 'provides_banner_patterns'); return it.inTag(s.id, 'loom_patterns') && typeof p === 'string' ? p : null; },
+          taken: () => {},
+        });
+        data[0] = -1;
+        return [m, new LoomScreen(g, m, title), data];
+      }
+      case 'cartography_table': {
+        const m = new CartographyMenu(h, {
+          mapData: (st) => { const d = g.maps.of(st); return d ? { scale: d.scale, locked: d.locked } : null; },
+          extendable: (st) => sv.items.inTag(st.id, 'extendable_maps'), taken: () => {},
+        });
+        return [m, new CartographyScreen(g, m, title), data];
+      }
+      case 'beacon': {
+        // BeaconMenu's data: the levels of the pyramid, the two powers (a mob effect's id and one, 0: none)
+        const eff = (v: number) => (v > 0 ? this.s.ids.name('mob_effect', v - 1) : null);
+        const m = new BeaconMenu(h, { levels: () => data[0], primary: () => eff(data[1]), secondary: () => eff(data[2]), isPayment: (id) => sv.items.inTag(id, 'beacon_payment_items'), set: () => {} });
+        return [m, new BeaconScreen(g, m), data];
+      }
+      case 'merchant': { const m = new MerchantMenu(h, clientMerchant()); return [m, new MerchantScreen(g, m, title), data]; }
+      case 'lectern': {
+        const m = new RemoteLecternMenu(h);
+        let cache: { st: ItemStack | null; pages: string[] } = { st: null, pages: [] };
+        const pagesOf = (st: ItemStack | null) => { if (cache.st !== st) cache = { st, pages: (bookPages(st) ?? []).slice() }; return cache.pages; };
+        const sc = new LecternScreen(g.books.host, {
+          book: () => { const st = m.book.items[0]; return bookPages(st) ? { pages: pagesOf(st), page: data[0], raw: st?.id === 'written_book' ? st.book?.raw : undefined } : null; },
+          mayBuild: () => sv.mayBuild,
+          // (LecternScreen's buttons: 1 a page back, 2 a page on, 3 the book taken, 100 and on a page by its number)
+          button: (b) => { if (m.remoteId !== undefined) this.send('container_button_click', (w) => { w.varInt(m.remoteId!); w.varInt(b); }); },
+          closed: () => { if (this.open?.menu === m) this.close(m); },
+        });
+        return [m, sc, data];
+      }
     }
     return null;
+  }
+  /** ClientPacketListener.handleMountScreenOpen: a horse's (or nautilus's) saddle, armour and chest, as many columns as it has */
+  openMount(id: number, columns: number, m: Mob | null) {
+    const g = this.g, sv = g.survival, data: number[] = new Array(16).fill(0);
+    let menu: HorseInventoryMenu, kind: 'nautilus' | undefined;
+    if (m instanceof Horse) {
+      const h = m;
+      menu = new HorseInventoryMenu(sv.host, {
+        // (the saddle and armour slots are the mount's own equipment: createEquipmentSlotContainer)
+        equip: { items: h.equip }, chest: columns > 0 ? list(columns * 3) : null, columns, armorIcon: h.llama ? 'container/slot/llama_armor' : 'container/slot/horse_armor',
+        saddleOk: (i) => h.canEquip(i, 'saddle'), armorOk: (i) => h.canEquip(i, 'body'),
+        saddleActive: () => h.canWearSaddle() && !!h.def.tags?.has('can_equip_saddle'), armorActive: () => h.llama || !!h.def.tags?.has('can_wear_horse_armor'),
+      });
+    } else if (m instanceof AbstractNautilus) {
+      const n = m; kind = 'nautilus';
+      menu = new HorseInventoryMenu(sv.host, {
+        equip: { items: n.equip }, chest: null, columns: 0, armorIcon: 'container/slot/nautilus_armor_inventory',
+        saddleOk: (i) => n.canWear() && n.canEquip(i, 'saddle'), armorOk: (i) => n.canWear() && n.canEquip(i, 'body'),
+        saddleActive: () => n.canWear(), armorActive: () => n.canWear(),
+      });
+    } else return;
+    menu.remoteId = id;
+    this.open = { id, type: 'mount', menu, state: 0, data };
+    g.ui.open(new HorseInventoryScreen(g, menu, g.uiAssets.tr('entity.minecraft.' + m.def.type), m, kind));
   }
   /** an open container's slot that is the player's inventory: its place (or -1) */
   private invOf(n: number): number {
     const m = this.open?.menu, sl = m?.slots[n];
     return sl && sl.list === this.g.survival.inv ? sl.slot : -1;
   }
-  private creativeShown(): boolean { return this.g.ui.screen instanceof CreativeScreen; }
+  /** the creative inventory is up (its drops go to the server as ServerboundSetCreativeModeSlotPacket; a menu's go with its clicks) */
+  creativeShown(): boolean { return this.g.ui.screen instanceof CreativeScreen; }
 
   // ---------------- serverbound
   private send(name: string, body: Parameters<RemoteSession['conn']['send']>[1]) { this.s.conn.send(name, body); }
@@ -142,11 +282,20 @@ export class RemoteContainers {
   }
   /** ServerboundContainerButtonClickPacket (an enchantment, a stonecutter recipe, a loom pattern) */
   button(menu: Menu, b: number) { if (menu.remoteId !== undefined) this.send('container_button_click', (w) => { w.varInt(menu.remoteId!); w.varInt(b); }); }
+  /** ServerboundRenameItemPacket: the name typed in an anvil */
+  rename(menu: Menu, name: string) { if (menu.remoteId !== undefined) this.send('rename_item', (w) => w.str(name)); }
+  /** ServerboundSelectTradePacket: the offer picked in the trading screen */
+  selectTrade(menu: Menu, i: number) { if (menu.remoteId !== undefined) this.send('select_trade', (w) => w.varInt(i)); }
+  /** ServerboundSetBeaconPacket: the powers chosen (each an optional mob effect) */
+  setBeacon(primary: string | null, secondary: string | null) {
+    const eff = (w: Writer, e: string | null) => { const i = e ? this.s.ids.id('mob_effect', e) : -1; w.bool(i >= 0); if (i >= 0) w.varInt(i); };
+    this.send('set_beacon', (w) => { eff(w, primary); eff(w, secondary); });
+  }
   /** LocalPlayer.closeContainer */
   close(menu: Menu) {
     const id = menu.remoteId; if (id === undefined) return;
     if (this.open?.menu === menu) this.open = null;
-    this.send('container_close', (w) => w.varInt(id));
+    if (!this.silent) this.send('container_close', (w) => w.varInt(id));
   }
   /**
    * the creative inventory: what changed in the inventory goes to the server place by place (ServerboundSetCreativeModeSlotPacket,

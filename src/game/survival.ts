@@ -184,8 +184,9 @@ export class Survival {
     this.recipes.curse = (id) => this.ench.inTag(id, 'curse');
     this.blockEntities = new BlockEntities(game);
     this.transfer = new Transfer(game);
-    this.host = { items: this.items, inventory: this.inv, give: (s) => this.inv.add(s), drop: (s, thrown) => { const r = this.game.remote; if (r) { if (this.creative) r.boxes.creativeDrop(s); return; } this.throwItem(s, false, thrown); }, creative: () => this.creative,
-      bound: (s) => this.ench.has(s, 'prevent_armor_change'), crafted: (s) => game.maps?.postProcess(s), stat: (t, id, n) => this.stats.award(t, id, n), get adv() { return game.advancements; },
+    this.host = { items: this.items, inventory: this.inv, give: (s) => this.inv.add(s), drop: (s, thrown) => { const r = this.game.remote; if (r) { if (this.creative && r.boxes.creativeShown()) r.boxes.creativeDrop(s); return; } this.throwItem(s, false, thrown); }, creative: () => this.creative,
+      // (on a server the statistics, the advancements and what a crafted map becomes are the server's: LocalPlayer.awardStat does nothing)
+      bound: (s) => this.ench.has(s, 'prevent_armor_change'), crafted: (s) => { if (!game.remote) game.maps?.postProcess(s); }, stat: (t, id, n) => { if (!game.remote) this.stats.award(t, id, n); }, get adv() { return game.remote ? undefined : game.advancements; },
       // ResultContainer.setRecipeUsed: with limited crafting only the recipes the player knows make anything
       canUseRecipe: (id) => !game.rules.limitedCrafting || this.recipes.isSpecial(id) || game.advancements.recipes.has(id),
       bundles: this.bundles, sound: (k, v, p) => { const pl = game.player; game.sounds.play(k, v, p, [pl.x, pl.y, pl.z]); } };

@@ -2399,7 +2399,8 @@ export class Game {
       if (sv.spectator) { this.spectatorGui.onHotbarSelected(i); continue; }
       if (!sv.creative || this.ui.screen || (!load && !save)) this.selectSlot(i); else this.hotbarLoadOrSave(i, load, save);
     }
-    while (k.inventory.consumeClick()) this.openInventory();
+    // (on a server, a rider of a mount with an inventory asks the server to open it: PlayerCommand OPEN_INVENTORY)
+    while (k.inventory.consumeClick()) { if (this.remote?.ride.hasInventory) this.remote.openMountInventory(); else this.openInventory(); }
     // (Minecraft.handleKeybinds: the quick actions dialog of the packs, over what is on screen)
     while (k.quickActions.consumeClick()) { const q = this.dialogOfTag('quick_actions', 'quick_actions'); if (q) this.showDialog(q, this.ui.screen); }
     k.playerList.drain(); k.friends.drain();
@@ -3060,7 +3061,8 @@ export class Game {
       p.sprintWindow = this.options.sprintWindow; p.autoJump = this.options.autoJump;
       const inp = { forward: k.up.isDown, backward: k.down.isDown, left: k.left.isDown, right: k.right.isDown, jump: k.jump.isDown, shift: k.shift.isDown, sprint: k.sprint.isDown };
       const wasFlying = p.flying;
-      p.tick(inp);
+      // (a passenger is moved by what it rides)
+      if (r.ride.vehicle) r.ride.tick(inp); else p.tick(inp);
       if (p.flying !== wasFlying) r.abilities(p.flying);
     }
     this.hand.tick(this.hotbar[this.slot], p.pitch, p.yaw, this.hotbar[40]);

@@ -18,6 +18,7 @@ import { RemoteContainers } from './containers';
 import { RemoteWorld } from './world';
 import { levelEvent, globalLevelEvent } from './levelevents';
 import { DeathScreen } from '../ui/screens';
+import { RemoteRiding } from './riding';
 import { loadBlockEntityData } from '../game/cmd/bedata';
 import type { Tag } from '../game/cmd/tag';
 
@@ -70,7 +71,8 @@ export class RemoteSession {
   /** the server's entities */
   readonly ents: RemoteEntities;
   /** what the player rides (ClientboundSetPassengersPacket with the player among the passengers) */
-  riding: REntity | null = null;
+  readonly ride = new RemoteRiding(this);
+  get riding(): REntity | null { return this.ride.vehicle; }
   /** the server's containers: the inventory and what is open */
   readonly boxes = new RemoteContainers(this);
   /** the sounds, particles, bars and border the server shows */
@@ -208,6 +210,8 @@ export class RemoteSession {
       case 'damage_event': this.ents.damage(r); return;
       case 'entity_event': this.ents.event(r); return;
       case 'set_passengers': this.ents.passengers(r); return;
+      case 'move_vehicle': { const x = r.f64(), y = r.f64(), z = r.f64(), yr = r.f32(), xr = r.f32(); this.ride.moved(x, y, z, yr, xr); return; }
+      case 'mount_screen_open': { const id = r.varInt(), cols = r.varInt(), eid = r.i32(); this.boxes.openMount(id, cols, this.ents.get(eid)?.mob ?? null); return; }
       case 'take_item_entity': this.ents.take(r); return;
       case 'player_info_update': this.ents.playerInfo(r); return;
       case 'player_info_remove': this.ents.playerInfoRemove(r); return;
@@ -233,6 +237,7 @@ export class RemoteSession {
       case 'container_set_data': this.boxes.data(r); return;
       case 'container_close': this.boxes.closed(r); return;
       case 'open_screen': this.boxes.openScreen(r); return;
+      case 'merchant_offers': this.boxes.merchantOffers(r); return;
       // ---- what is heard and seen
       case 'sound': this.fx.soundAt(r); return;
       case 'sound_entity': this.fx.soundOn(r); return;
@@ -473,11 +478,21 @@ export class RemoteSession {
       // LocalPlayer.sendIsSprintingIfNeeded and the input packet (the movement keys, jump, sneak and sprint)
       const k = g.options.keys;
       const input = (k.up.isDown ? 1 : 0) | (k.down.isDown ? 2 : 0) | (k.left.isDown ? 4 : 0) | (k.right.isDown ? 8 : 0) | (k.jump.isDown ? 16 : 0) | (k.shift.isDown ? 32 : 0) | (k.sprint.isDown ? 64 : 0);
-      if (input !== this.lastInput && !g.ui.screen) { this.lastInput = input; this.send('player_input', (w) => w.u8(input)); }
-      if (p.sprinting !== this.wasSprinting) { this.wasSprinting = p.sprinting; this.send('player_command', (w) => { w.varInt(this.playerId); w.varInt(p.sprinting ? 1 : 2); w.varInt(0); }); }
-      this.sendPosition();
+      // (a screen that opens lets go of the keys: KeyMapping.releaseAll, and the server hears of it)
+      if (input !== this.lastInput) { this.lastInput = input; this.send('player_input', (w) => w.u8(input)); }
+      // (a passenger tells where it looks, then where the vehicle it drives went, and its sprint only then)
+      if (this.ride.vehicle) {
+        const fl = (p.onGround ? 1 : 0) | (p.horizontalCollision ? 2 : 0);
+        this.send('move_player_rot', (w) => { w.f32(p.yaw); w.f32(p.pitch); w.u8(fl); });
+        if (this.ride.driving) { this.ride.flush(); this.sprintIfNeeded(); }
+      } else { this.sprintIfNeeded(); this.sendPosition(); }
     }
     this.send('client_tick_end');
+  }
+  /** LocalPlayer.sendIsSprintingIfNeeded */
+  private sprintIfNeeded() {
+    const p = this.g.player;
+    if (p.sprinting !== this.wasSprinting) { this.wasSprinting = p.sprinting; this.send('player_command', (w) => { w.varInt(this.playerId); w.varInt(p.sprinting ? 1 : 2); w.varInt(0); }); }
   }
   /** LocalPlayer.sendPosition: what changed of the position and rotation, at least every second */
   private sendPosition() {
@@ -502,6 +517,8 @@ export class RemoteSession {
   }
   /** ServerboundClientCommandPacket: respawn after death (0), or ask for the statistics (1) */
   clientCommand(action: 0 | 1) { this.send('client_command', (w) => w.varInt(action)); }
+  /** ServerboundPlayerCommandPacket OPEN_INVENTORY: a rider's mount's inventory (the server opens it with mount_screen_open) */
+  openMountInventory() { this.send('player_command', (w) => { w.varInt(this.playerId); w.varInt(5); w.varInt(0); }); }
   /** ServerboundSetCarriedItemPacket */
   carried(slot: number) { this.send('set_carried_item', (w) => w.i16(slot)); }
   /** ServerboundPlayerAbilitiesPacket: flying started or stopped */

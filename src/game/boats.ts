@@ -176,6 +176,8 @@ export class Boats {
     for (const b of this.list.slice()) if (!b.dead && (!alive || alive(b))) this.tickBoat(b);
     if (this.list.some((b) => b.dead)) this.list = this.list.filter((b) => !b.dead);
   }
+  /** one boat's tick (a server's boat the player steers: multiplayer) */
+  tickOne(b: Boat) { if (!b.dead) this.tickBoat(b); }
   /** AbstractBoat.tick (with Entity.tick and baseTick) */
   private tickBoat(b: Boat) {
     const h = this.h;

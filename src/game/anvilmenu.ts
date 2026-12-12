@@ -153,12 +153,14 @@ export class AnvilMenu extends CombinerMenu {
   /** the item's own name, which a rename has to differ from */
   defaultName: (s: ItemStack) => string = (s) => s.id;
   /** AnvilMenu.setItemName */
-  setItemName(name: string) {
-    if (name.length > 50 || name === this.itemName) return;
+  /** (true when the name changed: then a client tells the server, ServerboundRenameItemPacket) */
+  setItemName(name: string): boolean {
+    if (name.length > 50 || name === this.itemName) return false;
     this.itemName = name;
     const r = this.result.items[0];
     if (r) { if (name.trim() === '') delete r.name; else r.name = name; }
     this.createResult();
+    return true;
   }
   protected mayPickup(): boolean { return (this.anvil.creative() || this.anvil.level() >= this.cost) && this.cost > 0; }
   /** AnvilMenu.onTake: levels paid, the second item used up (or as much material as the repair needed), the anvil may get damaged */

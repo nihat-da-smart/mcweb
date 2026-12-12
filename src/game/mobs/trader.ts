@@ -25,6 +25,8 @@ export class WanderingTrader extends Mob {
   get level(): number { return 1; }
   get xp(): number { return 0; }
   readonly showProgressBar = false;
+  /** WanderingTrader.canRestock */
+  readonly canRestock = false;
   /** WanderingTrader.rewardTradeXp: a few orbs, and nothing else changes */
   notifyTrade(o: Offer) {
     o.uses++;

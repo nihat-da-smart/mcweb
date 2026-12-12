@@ -5,7 +5,7 @@ import type { Reader, Writer } from './buf';
 import { readTag, writeTag } from './nbt';
 import { nbtJson } from './proto';
 import type { ItemStack, FireworkExplosion, BannerLayer } from '../game/items';
-import type { Tag } from '../game/cmd/tag';
+import { toJson, type Tag } from '../game/cmd/tag';
 
 /** the names behind the ids a stack's components use: synced registries first, then the game's built-in ones */
 export interface IdNames { name(registry: string, id: number): string; id(registry: string, name: string): number }
@@ -26,6 +26,13 @@ export class StackReader {
   template(r: Reader): ItemStack {
     const item = this.ids.name('item', r.varInt()), count = r.varInt();
     return this.patch(r, { id: item, count });
+  }
+  /** ItemCost.STREAM_CODEC: the item, the count, the components it must have exactly (DataComponentExactPredicate) */
+  cost(r: Reader): ItemStack {
+    const st: ItemStack = { id: this.ids.name('item', r.varInt()), count: r.varInt() };
+    const n = r.varInt();
+    for (let i = 0; i < n; i++) { const type = this.ids.name('data_component_type', r.varInt()); this.component(r, type, st); }
+    return st;
   }
   /** DataComponentPatch.STREAM_CODEC: the components set, then those removed */
   private patch(r: Reader, st: ItemStack): ItemStack {
@@ -140,8 +147,15 @@ export class StackReader {
         return;
       }
       case 'suspicious_stew_effects': r.list(() => { r.varInt(); r.varInt(); }); return;
-      case 'writable_book_content': r.list(() => { r.str(1024); r.opt(() => r.str(1024)); }, 100); return;
-      case 'written_book_content': r.str(32); r.opt(() => r.str(32)); r.str(); r.varInt(); r.list(() => { this.comp(r); r.opt(() => this.comp(r)); }); r.bool(); return;
+      case 'writable_book_content': { const pages = r.list(() => { const p = r.str(1024); r.opt(() => r.str(1024)); return p; }, 100); st.book = { pages }; return; }
+      // (the raw text of each page, as the text filter is off; the pages' components kept for their styles and events)
+      case 'written_book_content': {
+        const title = r.str(32); r.opt(() => r.str(32));
+        // (the port keeps a page's component as its tag: toJson, as an item's NBT gives it)
+        const author = r.str(), generation = r.varInt(), tags = r.list(() => { const c = readTag(r); r.opt(() => this.comp(r)); return c; }); r.bool();
+        st.book = { pages: tags.map((t) => this.text(t ? nbtJson(t) : '')), title, author, ...(generation ? { generation } : {}), raw: tags.map((t) => (t ? toJson(t) : ['string', ''])) };
+        return;
+      }
       case 'trim': {
         const material = this.holderName(r, 'trim_material', () => { const n = r.id(); this.comp(r); return n; });
         const pattern = this.holderName(r, 'trim_pattern', () => { const n = r.id(); this.comp(r); r.bool(); return n; });

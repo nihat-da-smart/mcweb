@@ -273,6 +273,8 @@ export abstract class CraftingBase extends Menu {
   /** the recipe the result comes from */
   recipe: string | null = null;
   gridChanged() {
+    // (on a server the result is the server's to say: slotChangedCraftingGrid runs only on a ServerLevel)
+    if (this.remoteId !== undefined) return;
     const c = this.recipes.craft(this.grid.items, this.gridW, this.gridH), allowed = !c || (this.host.canUseRecipe?.(c.id) ?? true);
     this.result.items[0] = allowed ? c?.result ?? null : null; this.recipe = allowed ? c?.id ?? null : null;
   }

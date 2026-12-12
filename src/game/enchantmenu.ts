@@ -44,6 +44,8 @@ export class EnchantmentMenu extends Menu {
   private enchantable(s: ItemStack | null): boolean { return !!s && !!this.host.items.data.get(s.id, 'enchantable') && !(s.ench && Object.keys(s.ench).length); }
   /** EnchantmentMenu.slotsChanged: the three offers for the item */
   slotsChanged() {
+    // (the offers are the server's, in the menu's data: a client's level access does nothing)
+    if (this.remoteId !== undefined) return;
     const it = this.slotsList.items[0], key = it ? JSON.stringify(it) + this.seed : null;
     if (key === this.last) return;
     this.last = key;
@@ -73,6 +75,8 @@ export class EnchantmentMenu extends Menu {
     const it = this.slotsList.items[0], lapis = this.slotsList.items[1], need = id + 1, inf = this.table.creative();
     if ((!lapis || lapis.count < need) && !inf) return false;
     if (this.costs[id] <= 0 || !it || ((this.table.level() < need || this.table.level() < this.costs[id]) && !inf)) return false;
+    // (on a server the enchanting is done there: the click goes to it)
+    if (this.remoteId !== undefined) return true;
     const list = this.list(it, id, this.costs[id]);
     if (!list.length) return false;
     this.table.paid(need);

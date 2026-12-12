@@ -13,6 +13,8 @@ export interface Merchant extends Mob {
   notifyTrade(o: Offer): void; notifyTradeUpdated(yes: boolean): void; startTrading(): void; stopTrading(): void;
   /** AbstractVillager.getNotifyTradeSound */
   tradeSound(): string;
+  /** Merchant.canRestock: a villager restocks, a wandering trader does not (the out of stock tooltip) */
+  readonly canRestock?: boolean;
 }
 
 class ResultSlot extends Slot {

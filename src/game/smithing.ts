@@ -27,6 +27,8 @@ export class SmithingMenu extends CombinerMenu {
   /** the recipe of the result */
   private recipe: string | null = null;
   createResult() {
+    // (a client finds no recipe: the server's result comes in its own time, the error with the menu's data)
+    if (this.remoteId !== undefined) { this.result.items[0] = null; this.recipe = null; return; }
     const [t, b, a] = this.inputs.items, r = this.smith.recipes.smith(t, b, a, (id) => this.smith.materialOf(id));
     this.result.items[0] = r?.result ?? null; this.recipe = r?.result ? r.id : null;
     this.hasRecipeError = !!t && !!b && !!a && !this.result.items[0];
@@ -94,6 +96,8 @@ export class StonecutterMenu extends Menu {
   }
   /** setupResultSlot: the chosen recipe's result (a fresh stack each time) */
   private setupResultSlot(index: number) {
+    // (a client has the list but not the recipes themselves: the result is the server's)
+    if (this.remoteId !== undefined) { this.result.items[0] = null; return; }
     const r = this.input.items[0] && index >= 0 && index < this.recipesForInput.length ? this.recipesForInput[index] : null;
     this.result.items[0] = r ? { ...r.result } : null;
   }

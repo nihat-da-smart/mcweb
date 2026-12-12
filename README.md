@@ -1286,19 +1286,24 @@ What works on a server:
   items and orbs (which fall and slide here between the server's word), arrows, thrown items, fireballs, rockets,
   primed TNT, falling blocks, boats, minecarts, paintings, item frames, displays, end crystals and lightning;
   attacking and using them
+- riding: boats (you row, the server is told where the boat went), horses, donkeys, mules, camels, pigs, striders,
+  happy ghasts and nautiluses (steered and jumped here, as in the game), minecarts and anything else (carried where
+  the server moves it); a mount's inventory
 - the inventory and containers: chests and barrels of every size, shulker boxes, dispensers and droppers, hoppers,
-  furnaces, smokers and blast furnaces, brewing stands, crafting tables and crafters. Each click shows its result
-  at once and goes to the server, whose answer is what stays. The creative inventory tells the server what changed
+  furnaces, smokers and blast furnaces, brewing stands, crafting tables and crafters, anvils (renaming too),
+  enchanting tables, grindstones, smithing tables, stonecutters, looms, cartography tables, beacons, lecterns and
+  trading. Each click shows at once what the game's client would show (the server works out crafting, smithing
+  and cartography results) and goes to the server, whose answer is what stays. The creative inventory tells the
+  server what changed
 - health, hunger, experience, effects (their icons and what they do to movement), attribute bases, cooldowns,
   death and respawning
 - sounds, particles, level events (doors, dispensers, breaking blocks, splashes), explosions, chest lids, bells,
   the cracks other players dig, boss bars, titles, the action bar, the tab list's header and footer, chat and
   commands
 
-Not yet on a server: riding, the anvil, enchanting table, grindstone, smithing table, stonecutter, loom, cartography
-table, beacon, lectern and trading screens, books and signs being edited, the scoreboard, the command suggestions,
-the player list overlay, maps, advancements and recipe book data, resource packs, and moving pistons (their blocks
-jump to where they end up).
+Not yet on a server: books and signs being edited, the scoreboard, the command suggestions, the player list
+overlay, maps, advancements and recipe book data, resource packs, and moving pistons (their blocks jump to where
+they end up).
 
 ## Not there yet
 

@@ -152,7 +152,7 @@ export class Mounts {
    * LocalPlayer.aiStep for a passenger: the movement keys as the mount reads them (KeyboardInput and modifyInput: a unit
    * vector, a little short of one, stretched to the square), and the jump key, whose release starts the jump it charged.
    */
-  rideInput(wasJumping: boolean) {
+  rideInput(wasJumping: boolean): number {
     const p = this.g.player, k = p.keys;
     const left = k.left === k.right ? 0 : k.left ? 1 : -1, forward = k.forward === k.backward ? 0 : k.forward ? 1 : -1, l = Math.hypot(left, forward);
     let ix = 0, iz = 0;
@@ -164,11 +164,13 @@ export class Mounts {
     p.xxa = ix; p.zza = iz;
     const h = this.jumpable(), jump = !!k.jump;
     // (a camel's dash charges only once it has cooled down)
-    if (!h || h.jumpCooldown > 0) { this.jumpScale = 0; return; }
+    if (!h || h.jumpCooldown > 0) { this.jumpScale = 0; return -1; }
     if (this.jumpTicks < 0) { this.jumpTicks++; if (this.jumpTicks === 0) this.jumpScale = 0; }
-    if (wasJumping && !jump) { this.jumpTicks = -10; h.onPlayerJump(Math.floor(f(this.jumpScale * 100))); }
+    // (what the jump let go was, for LocalPlayer.sendRidingJump; -1 when none was)
+    if (wasJumping && !jump) { this.jumpTicks = -10; const power = Math.floor(f(this.jumpScale * 100)); h.onPlayerJump(power); return power; }
     else if (!wasJumping && jump) { this.jumpTicks = 0; this.jumpScale = 0; }
     else if (wasJumping) { this.jumpTicks++; this.jumpScale = this.jumpTicks < 10 ? f(this.jumpTicks * f(0.1)) : f(f(0.8) + f(f(2 / (this.jumpTicks - 9)) * f(0.1))); }
+    return -1;
   }
   /** AbstractNautilus.openCustomInventoryScreen: a tame one's saddle and armour, to its own rider when it has one */
   openNautilus(n: AbstractNautilus) {

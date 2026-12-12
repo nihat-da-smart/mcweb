@@ -166,6 +166,8 @@ export class REntity {
   puppet: Puppet = { kind: 'none' };
   vehicle: REntity | null = null; passengers: REntity[] = [];
   removed = false;
+  /** the vehicle the player drives: this side moves it, and the server's moves of it are not taken (isLocalInstanceAuthoritative) */
+  local = false;
   /** add_entity's data (a falling block's state, a hanging thing's facing, a projectile's owner) */
   extra = 0;
   constructor(readonly id: number, readonly uuid: string, readonly type: string, readonly info: TypeInfo, x: number, y: number, z: number, living: boolean) {
@@ -247,6 +249,7 @@ export class RemoteEntities {
     if (!pos) { onGround = r.bool(); yRot = r.angle(); xRot = r.angle(); }
     if (!e) return;
     if (path) e.base = path.end;
+    if (e.local) return;
     e.moveTo(path, yRot, xRot);
     e.onGround = onGround;
   }
@@ -259,6 +262,12 @@ export class RemoteEntities {
     const yRot = rel & 8 ? e.yRot + yr : yr, xRot = rel & 16 ? e.xRot + xr : xr;
     e.vx = rel & 32 ? e.vx + dx : dx; e.vy = rel & 64 ? e.vy + dy : dy; e.vz = rel & 128 ? e.vz + dz : dz;
     e.base = [x, y, z];
+    if (e.local) {
+      e.snap(x, y, z, yRot, xRot);
+      const o = (e.puppet.kind === 'boat' ? e.puppet.boat : e.puppet.kind === 'mob' ? e.puppet.mob : null) as { x: number; y: number; z: number; yRot: number } | null;
+      if (o) { o.x = x; o.y = y; o.z = z; o.yRot = yRot; }
+      return;
+    }
     if (e.interp) e.moveTo({ end: [x, y, z], steps: null }, yRot, xRot); else e.snap(x, y, z, yRot, xRot);
     e.onGround = onGround;
   }
@@ -271,6 +280,7 @@ export class RemoteEntities {
     const yRot = r.f32(), xRot = r.f32(), onGround = r.bool();
     const e = this.byId.get(id); if (!e) return;
     e.base = path.end;
+    if (e.local) return;
     const far = (e.x - path.end[0]) ** 2 + (e.y - path.end[1]) ** 2 + (e.z - path.end[2]) ** 2 > 4096;
     if (far) { e.interp?.cancel(); e.snap(path.end[0], path.end[1], path.end[2], yRot, xRot); e.ox = e.x; e.oy = e.y; e.oz = e.z; }
     else e.moveTo(path, yRot, xRot);
@@ -359,11 +369,13 @@ export class RemoteEntities {
     for (const p of e.passengers) if (p.vehicle === e) p.vehicle = null;
     e.passengers = [];
     for (const pid of ids) {
-      if (pid === this.s.playerId) { this.s.riding = e; continue; }
+      if (pid === this.s.playerId) continue;
       const p = this.byId.get(pid); if (!p) continue;
       p.vehicle = e; e.passengers.push(p);
     }
-    if (this.s.riding === e && !ids.includes(this.s.playerId)) this.s.riding = null;
+    // (the player: on, or off what it rode)
+    if (ids.includes(this.s.playerId)) this.s.ride.set(e);
+    else if (this.s.ride.vehicle === e) this.s.ride.set(null);
   }
   /** ClientboundTakeItemEntityPacket: the stack flies to whoever took it (ItemPickupParticle) */
   take(r: Reader) {
@@ -508,7 +520,7 @@ export class RemoteEntities {
     this.byId.delete(id); e.removed = true;
     for (const p of e.passengers) if (p.vehicle === e) p.vehicle = null;
     if (e.vehicle) e.vehicle.passengers = e.vehicle.passengers.filter((p) => p !== e);
-    if (this.s.riding === e) this.s.riding = null;
+    if (this.s.ride.vehicle === e) this.s.ride.set(null);
     const g = this.s.g;
     switch (e.puppet.kind) {
       case 'mob': e.puppet.mob.removed = true; break;
@@ -524,7 +536,7 @@ export class RemoteEntities {
     }
   }
   /** all gone (a new dimension, the end of the session) */
-  clear() { for (const id of [...this.byId.keys()]) this.removeOne(id); this.s.riding = null; }
+  clear() { this.s.ride.set(null); for (const id of [...this.byId.keys()]) this.removeOne(id); }
 
   // ---------------- data
   private applyData(e: REntity, values: [number, unknown][]) {
@@ -664,7 +676,7 @@ export class RemoteEntities {
     if (g.mobs.list.some((m) => m.removed)) g.mobs.list = g.mobs.list.filter((m) => !m.removed);
     for (const e of this.byId.values()) {
       e.ox = e.x; e.oy = e.y; e.oz = e.z; e.yRotO = e.yRot; e.xRotO = e.xRot;
-      if (e.vehicle) continue;
+      if (e.vehicle || e.local) continue;
       e.interp?.tick(e);
     }
     // what rides follows what it rides (Entity.positionRider: on top of it)
@@ -692,14 +704,18 @@ export class RemoteEntities {
       switch (e.puppet.kind) {
         case 'mob': {
           const m = e.puppet.mob;
-          m.ox = m.x; m.oy = m.y; m.oz = m.z; m.yRotO = m.yRot; m.xRotO = m.xRot;
-          m.x = e.x; m.y = e.y; m.z = e.z; m.yRot = e.yRot; m.xRot = e.xRot; m.onGround = e.onGround;
+          // (a mount the player drives moved itself already)
+          if (!e.local) {
+            m.ox = m.x; m.oy = m.y; m.oz = m.z; m.yRotO = m.yRot; m.xRotO = m.xRot;
+            m.x = e.x; m.y = e.y; m.z = e.z; m.yRot = e.yRot; m.xRot = e.xRot; m.onGround = e.onGround;
+          }
           m.remoteTick();
           applyClientAnim(m);
           break;
         }
         case 'item': { const it = e.puppet.item; e.x = it.x; e.y = it.y; e.z = it.z; e.vx = it.vx; e.vy = it.vy; e.vz = it.vz; break; }
         case 'boat': {
+          if (e.local) break;
           const b = e.puppet.boat; b.xo = b.x; b.yo = b.y; b.zo = b.z; b.yRotO = b.yRot; b.x = e.x; b.y = e.y; b.z = e.z; b.yRot = e.yRot;
           if (b.hurtTime > 0) b.hurtTime--;
           // AbstractBoat.tick: the paddles swing while they are out

@@ -1339,16 +1339,24 @@ export class Mobs {
   /** `frozen`: the world does not run this tick (TickRateManager.isEntityFrozen: only what the player rides goes on) */
   tick(frozen = false) {
     const g = this.game, p = g.player, sv = g.survival, pl = this.player;
+    this.syncPlayer();
+    this.shoulderTick();
+    if (!frozen) this.playerCramming();
+    this.tickRest(frozen, g, p, sv, pl);
+  }
+  /** the player as the mobs see it, brought up to date (where it is and looks, what it holds and wears, its keys) */
+  syncPlayer() {
+    const g = this.game, p = g.player, sv = g.survival, pl = this.player;
     pl.x = p.x; pl.y = p.y; pl.z = p.z; pl.eyeY = p.y + p.eyeHeight; pl.yaw = p.yaw; pl.pitch = p.pitch; pl.alive = !sv.dead; pl.creative = sv.invulnerable; pl.spectator = sv.spectator; pl.adventure = sv.mode === 'adventure'; pl.sprinting = p.sprinting; pl.passenger = !!p.vehicle;
     pl.lastHurtBy = sv.lastHurtBy && (sv.lastHurtBy as Mob).alive ? (sv.lastHurtBy as Mob) : null; pl.lastHurtByStamp = sv.lastHurtByStamp;
     pl.lastHurt = sv.lastHurtMob && (sv.lastHurtMob as Mob).alive ? (sv.lastHurtMob as Mob) : null; pl.lastHurtStamp = sv.lastHurtMobStamp;
     pl.held = sv.inv.held?.id ?? null; pl.offhand = sv.inv.items[40]?.id ?? null; pl.head = sv.inv.items[39]?.id ?? null; for (let i = 0; i < 4; i++) pl.armor[i] = sv.inv.items[36 + i]?.id ?? null; pl.motion[0] = p.x - p.ox; pl.motion[1] = p.y - p.oy; pl.motion[2] = p.z - p.oz; pl.sneaking = p.crouching; pl.invisible = sv.effects.has('invisibility'); pl.height = p.height; pl.width = p.width; pl.moveX = p.xxa; pl.moveZ = p.zza; pl.jumping = !!p.keys?.jump; pl.vehicle = p.vehicle; pl.sleeping = g.sleep.sleeping; pl.sleepTimer = g.sleep.counter; pl.flying = p.flying; pl.inWater = p.inWater;
-    // (a sleeping player's box is 0.2 by 0.2: LivingEntity.SLEEPING_DIMENSIONS, so a cat can lie on the bed with it)
-    this.shoulderTick();
-    if (!frozen) this.playerCramming();
+  }
+  private tickRest(frozen: boolean, g: Game, p: Game['player'], sv: Game['survival'], pl: Mobs['player']) {
     // the custom spawners of the overworld (WanderingTraderSpawner, PhantomSpawner, CatSpawner, VillageSiege) run only there,
     // and only with mobs spawning (ServerChunkCache.tickChunks)
     if (g.dim === 'minecraft:overworld' && !frozen && g.rules.spawnMobs) traderSpawnTick(this.traderData, () => this.spawnTrader(), g.rules.spawnWanderingTraders !== false && !sv.dead);
+    // (a sleeping player's box is 0.2 by 0.2: LivingEntity.SLEEPING_DIMENSIONS, so a cat can lie on the bed with it)
     const range = g.simulationDistance * 16, pb = g.sleep.sleeping ? [p.x - 0.1, p.y, p.z - 0.1, p.x + 0.1, p.y + 0.2, p.z + 0.1] : p.box();
     let removed = false;
     for (const m of this.list) {

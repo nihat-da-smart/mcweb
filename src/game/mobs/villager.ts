@@ -145,6 +145,8 @@ export class Villager extends Mob {
     if (this.ambientSoundTime > -iv + 20) { this.ambientSoundTime = -iv; this.playSound(yes ? 'entity.villager.yes' : 'entity.villager.no'); }
   }
   readonly showProgressBar = true;
+  /** Villager.canRestock */
+  readonly canRestock = true;
   tradeSound(): string { return 'entity.villager.yes'; }
   /** Villager.startTrading */
   startTrading() { this.updateSpecialPrices(); this.trading = true; this.nav.stop(); }

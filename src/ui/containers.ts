@@ -728,7 +728,8 @@ export class EnchantmentScreen extends ContainerScreen {
   mouseDown(mx: number, my: number, button: number, dbl = false): boolean {
     for (let i = 0; i < 3; i++) {
       const xx = mx - (this.left + 60), yy = my - (this.top + 14 + 19 * i);
-      if (xx >= 0 && yy >= 0 && xx < 108 && yy < 19 && !this.game.survival.spectator && this.m.clickButton(i)) return true;
+      // (MultiPlayerGameMode.handleInventoryButtonClick: the click goes to the server)
+      if (xx >= 0 && yy >= 0 && xx < 108 && yy < 19 && !this.game.survival.spectator && this.m.clickButton(i)) { this.game.remote?.boxes.button(this.m, i); return true; }
     }
     return super.mouseDown(mx, my, button, dbl);
   }
@@ -767,6 +768,8 @@ export class BeaconScreen extends ContainerScreen {
     this.primary = menu.acc.primary(); this.secondary = menu.acc.secondary();
   }
   private get m() { return this.menu as BeaconMenu; }
+  /** the menu's listener: the powers the beacon has, when its data comes (dataChanged) */
+  dataChanged() { this.primary = this.m.acc.primary(); this.secondary = this.m.acc.secondary(); }
   /** BeaconScreen.init: the buttons where the game puts them */
   private buttons(): BeaconButton[] {
     const l = this.left, t = this.top, out: BeaconButton[] = [];
@@ -820,7 +823,8 @@ export class BeaconScreen extends ContainerScreen {
       uiSound.click();
       if (b.kind === 'cancel') this.ui.close();
       // BeaconConfirmButton: ServerboundSetBeaconPacket, then the menu closes
-      else if (b.kind === 'confirm') { this.m.updateEffects(this.primary, this.secondary); this.ui.close(); }
+      // (on a server: ServerboundSetBeaconPacket, then the menu closes)
+      else if (b.kind === 'confirm') { if (this.game.remote && this.m.remoteId !== undefined) this.game.remote.boxes.setBeacon(this.primary, this.secondary); else this.m.updateEffects(this.primary, this.secondary); this.ui.close(); }
       else if (!this.state(b).selected) {
         if (b.primary) { this.primary = b.effect; if (this.secondary !== b.effect) this.secondary = null; }
         else this.secondary = b.effect;
@@ -847,7 +851,8 @@ export class AnvilScreen extends ContainerScreen {
     // AnvilScreen.onNameChanged: the item's own name typed back counts as no name
     this.name = this.add(new TextField(this.left + 62, this.top + 24, 103, 12, (v) => {
       const s = this.m.inputs.items[0]; if (!s) return;
-      this.m.setItemName(s.name === undefined && v === this.hoverName(s) ? '' : v);
+      const name = s.name === undefined && v === this.hoverName(s) ? '' : v;
+      if (this.m.setItemName(name)) this.game.remote?.boxes.rename(this.m, name);
     }));
     this.name.bordered = false; this.name.maxLength = 50; this.name.textColor = 0xffffff; this.name.canLoseFocus = false;
     this.name.setValue(old); this.name.active = !!it; this.name.setFocused(true);
@@ -1038,7 +1043,7 @@ export class StonecutterScreen extends ContainerScreen {
       const x = this.left + 52, y = this.top + 14;
       for (let i = this.startIndex; i < this.startIndex + 12; i++) {
         const k = i - this.startIndex, dx = mx - (x + (k % 4) * 16), dy = my - (y + Math.trunc(k / 4) * 18);
-        if (dx >= 0 && dy >= 0 && dx < 16 && dy < 18 && this.m.clickMenuButton(i)) { this.game.sounds.play('ui.stonecutter.select_recipe', 0.25, 1); return true; }
+        if (dx >= 0 && dy >= 0 && dx < 16 && dy < 18 && this.m.clickMenuButton(i)) { this.game.sounds.play('ui.stonecutter.select_recipe', 0.25, 1); this.game.remote?.boxes.button(this.m, i); return true; }
       }
       const sx = this.left + 119, sy = this.top + 9;
       if (mx >= sx && mx < sx + 12 && my >= sy && my < sy + 54) this.scrolling = true;
@@ -1135,7 +1140,7 @@ export class LoomScreen extends ContainerScreen {
       const xo = this.left + 60, yo = this.top + 13;
       for (let row = 0; row < 4; row++) for (let col = 0; col < 4; col++) {
         const dx = mx - (xo + col * 14), dy = my - (yo + row * 14), index = (row + this.startRow) * 4 + col;
-        if (dx >= 0 && dy >= 0 && dx < 14 && dy < 14 && !this.game.survival.spectator && this.m.clickMenuButton(index)) { this.game.sounds.play('ui.loom.select_pattern', 0.25, 1); return true; }
+        if (dx >= 0 && dy >= 0 && dx < 14 && dy < 14 && !this.game.survival.spectator && this.m.clickMenuButton(index)) { this.game.sounds.play('ui.loom.select_pattern', 0.25, 1); this.game.remote?.boxes.button(this.m, index); return true; }
       }
       const sx = this.left + 119, sy = this.top + 9;
       if (mx >= sx && mx < sx + 12 && my >= sy && my < sy + 56) this.scrolling = true;
@@ -1224,7 +1229,7 @@ export class MerchantScreen extends ContainerScreen {
       }
       const sel = offers[Math.min(this.shopItem, offers.length - 1)];
       if (this.showProgressBar()) this.progressBar(g, left, top);
-      if (sel && sel.uses >= sel.maxUses && mx >= left + 186 && mx < left + 186 + 22 && my >= top + 35 && my < top + 35 + 21) this.tooltip(g, this.game.uiAssets.tr('merchant.deprecated'), mx, my);
+      if (sel && sel.uses >= sel.maxUses && this.m.villager.canRestock !== false && mx >= left + 186 && mx < left + 186 + 22 && my >= top + 35 && my < top + 35 + 21) this.tooltip(g, this.game.uiAssets.tr('merchant.deprecated'), mx, my);
       // TradeOfferButton.extractToolTip
       for (let b = 0; b < 7; b++) {
         const bx = left + 5, by = top + 18 + 20 * b;
@@ -1259,7 +1264,8 @@ export class MerchantScreen extends ContainerScreen {
       for (let b = 0; b < 7; b++) {
         const bx = left + 5, by = top + 18 + 20 * b;
         if (mx >= bx && mx < bx + 88 && my >= by && my < by + 20 && b < offers.length) {
-          uiSound.click(); this.shopItem = b + this.scrollOff; this.m.tryMoveItems(this.shopItem); return true;
+          // MerchantScreen.postButtonClick: the payment moved in, and on a server the trade picked told (ServerboundSelectTradePacket)
+          uiSound.click(); this.shopItem = b + this.scrollOff; this.m.tryMoveItems(this.shopItem); this.game.remote?.boxes.selectTrade(this.m, this.shopItem); return true;
         }
       }
     }

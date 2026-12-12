@@ -32,6 +32,8 @@ export class CartographyMenu extends Menu {
   }
   /** slotsChanged and setupResultSlot */
   slotsChanged() {
+    // (setupResultSlot works through the menu's level access, which a client has not: the server's result stands)
+    if (this.remoteId !== undefined) return;
     const map = this.inputs.items[0], add = this.inputs.items[1], items = this.host.items;
     if (!map || !add) { this.result.items[0] = null; return; }
     const d = this.access.mapData(map); if (!d) return;

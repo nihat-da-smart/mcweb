@@ -1459,6 +1459,15 @@ export class Mob implements PathMob, Target {
     while (this.yHeadRot - this.yHeadRotO < -180) this.yHeadRotO -= 360; while (this.yHeadRot - this.yHeadRotO >= 180) this.yHeadRotO += 360;
     while (this.xRot - this.xRotO < -180) this.xRotO -= 360; while (this.xRot - this.xRotO >= 180) this.xRotO += 360;
   }
+  /**
+   * a server's mount the player steers (multiplayer): it moves here as its rider drives it (LivingEntity.travelRidden, its
+   * physics), and the server is told where it went
+   */
+  remoteDrive() {
+    this.ox = this.x; this.oy = this.y; this.oz = this.z; this.yRotO = this.yRot; this.xRotO = this.xRot;
+    this.updateFluids();
+    this.travel();
+  }
   /** LivingEntity.tickDeath: the body lies for a second, then goes up in smoke */
   protected tickDeath() {
     // (LivingEntity.remove with RemovalReason.KILLED: the effects that act on death go off as the body goes)
