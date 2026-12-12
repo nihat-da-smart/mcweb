@@ -29,6 +29,8 @@ export interface MovingPiston {
   /** the piston's own part: its head on the way out, its base (drawn with the head coming home) on the way back */
   source: boolean;
   progress: number; progressO: number; lastTicked: number; removed: boolean;
+  /** (on a server's world) the ticks it has stayed at its end waiting for the server's block (PistonMovingBlockEntity.deathTicks) */
+  deathTicks?: number;
 }
 
 export class Pistons {
@@ -60,7 +62,7 @@ export class Pistons {
     return e;
   }
   /** Level.removeBlockEntity */
-  private remove(e: MovingPiston) { e.removed = true; const k = this.key(e.x, e.y, e.z); if (this.moving.get(k) === e) this.moving.delete(k); }
+  remove(e: MovingPiston) { e.removed = true; const k = this.key(e.x, e.y, e.z); if (this.moving.get(k) === e) this.moving.delete(k); }
   /** LevelChunk.setBlockState when a moving_piston block is replaced by another block: preRemoveSideEffects (unless flag 256), then the entity goes */
   blockReplaced(x: number, y: number, z: number, sideEffects: boolean) {
     const e = this.at(x, y, z); if (!e) return;

@@ -87,7 +87,7 @@ export class CommandSuggestions {
     } else if (text.trim()) {
       this.isMessage = true;
       const partial = text.slice(0, cursor), b = new SuggestionsBuilder(partial, lastWordIndex(partial));
-      this.pending = makeSuggestions(partial, suggestStrings([this.game.playerName], b).result);
+      this.pending = makeSuggestions(partial, suggestStrings(this.game.remote ? this.game.remote.customTabSuggestions() : [this.game.playerName], b).result);
       if (!this.messagesAllowed) this.usage.push('§c' + this.tr('chat_screen.messages_not_allowed'));
       this.recomputeWidth(); this.usageX = 0;
     } else this.pending = null;

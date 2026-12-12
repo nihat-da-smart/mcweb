@@ -156,6 +156,8 @@ export class Hud {
   }
   /** LocalPlayer.experienceDisplayStartTick: when the experience last changed (its bar then shows over the locator bar for five seconds) */
   private xpSeen = -1; private xpShownAt = -1e9;
+  /** the world the player's experience was last seen in: a new player's first change does not count (setExperienceDisplayStartTickToTickCount) */
+  private xpWorld: unknown = null; private xpFirst = true;
   /**
    * the contextual bar (Hud.nextContextualInfoState): with waypoints to show, the locator bar, unless a jump is being charged
    * or the experience has just changed; else the jump bar of a mount the player steers (JumpableVehicleBar, filled by how far
@@ -164,7 +166,8 @@ export class Hud {
   private contextual(g: Gfx, partial: number) {
     const game = this.game, sv = game.survival, w = g.width, h = g.height, xLeft = Math.floor((w - 182) / 2), hasXp = !sv.invulnerable;
     const jumper = game.mounts.jumpable(), now = performance.now();
-    if (sv.xpProgress !== this.xpSeen) { this.xpSeen = sv.xpProgress; this.xpShownAt = now; }
+    if (this.xpWorld !== game.world) { this.xpWorld = game.world; this.xpFirst = true; this.xpSeen = 0; this.xpShownAt = -1e9; }
+    if (sv.xpProgress !== this.xpSeen) { this.xpSeen = sv.xpProgress; if (this.xpFirst) this.xpFirst = false; else this.xpShownAt = now; }
     const wps = game.mode === 'play' ? trackedWaypoints(game, partial, game.camView) : [];
     const jumpFirst = !!jumper && (game.mounts.jumpScale > 0 || jumper.jumpCooldown > 0), xpFirst = this.xpShownAt + 5000 > now;
     const state = wps.length ? (jumper && jumpFirst ? 'jump' : hasXp && xpFirst ? 'xp' : 'locator') : jumper ? 'jump' : hasXp ? 'xp' : 'empty';

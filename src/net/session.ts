@@ -5,9 +5,13 @@ import type { Game } from '../engine/game';
 import type { Connection } from './connection';
 import type { ServerPacks } from './packs';
 import { SkinLoader, type Skin } from './skins';
+import { RecipeReader } from './recipes';
+import { RemotePistons } from './pistons';
+import type { ServerWaypoint } from '../game/waypoints';
+import { BOOK_TYPES, type BookType, type RecipeDisplay, type RemoteBook } from '../game/recipebook';
 import { Reader } from './buf';
 import { readTag } from './nbt';
-import { readComponent, readTags, textOf, type Configured } from './proto';
+import { readComponent, readTags, textOf, answerCookie, storeCookie, configure, type Configured, type Cookies, type ClientInfo, type LoginHooks } from './proto';
 import { renderText } from '../game/cmd/text';
 import { decorateChat } from '../game/chattypes';
 import { blockArray } from '../shared/shared';
@@ -106,10 +110,15 @@ export class RemoteSession {
 
   constructor(readonly g: Game, readonly conn: Connection, readonly cfg: Configured, readonly net: NetData, readonly server: ServerRef, early: [string, Uint8Array][], readonly packs: ServerPacks | null = null) {
     this.queue.push(...early);
-    conn.onPacket = (name, r) => { this.queue.push([name, r.b.subarray(r.o)]); };
+    conn.onPacket = (name, r) => {
+      // (ClientboundStartConfigurationPacket: the connection goes into the configuration phase as it comes, the world goes when the game gets to it)
+      if (name === 'start_configuration') { this.startConfiguration(); return; }
+      this.queue.push([name, r.b.subarray(r.o)]);
+    };
     conn.onClose = (why) => this.end(why);
     this.dimTypes = cfg.registries.get('dimension_type') ?? [];
     this.ents = new RemoteEntities(this, this.ctx);
+    this.pistons = new RemotePistons(g);
     this.skins = new SkinLoader(g, (uuid, skin) => {
       if (this.ended !== null) return;
       if (uuid === this.cfg.profile.uuid.replace(/-/g, '').toLowerCase()) g.setSelfSkin(skin);
@@ -118,6 +127,49 @@ export class RemoteSession {
   }
   /** the players' skins (from their profiles' textures) */
   readonly skins: SkinLoader;
+  /** what the configuration phase needs of the game (connect sets it): its settings, the prompts it shows */
+  setup: { info: ClientInfo; hooks: LoginHooks } | null = null;
+  /** the configuration the server asked for again, under way: the next session's registries and first packets */
+  reconfiguration: Promise<{ cfg: Configured; early: [string, Uint8Array][] }> | null = null;
+  /** the game hears that this session's world must go for a new configuration (connect sets it) */
+  onReconfigure: (next: Promise<{ cfg: Configured; early: [string, Uint8Array][] }>) => void = () => {};
+  /** ClientPacketListener.handleConfigurationStart: acknowledged at once, the configuration runs on the same connection */
+  private startConfiguration() {
+    if (this.reconfiguration || !this.setup) { this.end('The server asked to configure the game again'); return; }
+    this.send('configuration_acknowledged'); this.conn.phase = 'configuration';
+    const cfg: Configured = { registries: new Map(), registryData: new Map(), tags: new Map(), features: [], profile: this.cfg.profile };
+    this.reconfiguration = configure(this.conn, cfg, this.setup.info, this.setup.hooks, this.cookies).then((early) => ({ cfg, early }));
+    this.queue.push(['@reconfigure', new Uint8Array(0)]);
+  }
+  /** the words the server added to what chat suggests (ClientSuggestionProvider.customCompletionSuggestions) */
+  readonly customCompletions = new Set<string>();
+  /** getCustomTabSugggestions: the names of the players online, and the server's own words */
+  customTabSuggestions(): string[] { const out = new Set<string>(); for (const p of this.ents.players.values()) out.add(p.name); for (const w of this.customCompletions) out.add(w); return [...out]; }
+  /** the cookies servers stored (for this server and any it transfers the player to) */
+  cookies: Cookies = new Map();
+  /** where the server sent the player (ClientboundTransferPacket), set as the session ends for it */
+  transfer: { host: string; port: number } | null = null;
+  /** ClientWaypointManager: the waypoints the server tracks for the player (the locator bar), by their ids */
+  readonly waypoints = new Map<string, ServerWaypoint>();
+  /** TransientBlock: blocks drawn for a while where they landed, with the chunk's revision that has them */
+  private transients: { x: number; y: number; z: number; state: number; rev: number; until: number }[] = [];
+  /** the transient blocks still to draw (those whose chunk has been meshed since, or whose second is up, go) */
+  transientBlocks(): { x: number; y: number; z: number; state: number }[] | undefined {
+    if (!this.transients.length) return undefined;
+    const now = performance.now();
+    this.transients = this.transients.filter((t) => { const c = this.g.world.at(t.x, t.z); return now < t.until && !!c && c.meshRev < t.rev; });
+    return this.transients;
+  }
+  /** pistons moving on the client as the server's block events start them */
+  readonly pistons: RemotePistons;
+  /** the recipe book's packets read */
+  readonly recipes = new RecipeReader(this.ids, this.stacks);
+  /** what the recipe book tells the server */
+  readonly book: RemoteBook = {
+    seen: (id) => this.send('recipe_book_seen_recipe', (w) => w.varInt(id)),
+    settings: (t, open, filtering) => this.send('recipe_book_change_settings', (w) => { w.varInt(BOOK_TYPES.indexOf(t)); w.bool(open); w.bool(filtering); }),
+    place: (c, id, useMax) => this.send('place_recipe', (w) => { w.varInt(c); w.varInt(id); w.bool(useMax); }),
+  };
   /** a text component (ComponentSerialization.TRUSTED_STREAM_CODEC: network NBT) */
   component(r: Reader): unknown { return readComponent(r); }
   /** the world's biomes by the server's ids: the game's own index of each */
@@ -130,9 +182,10 @@ export class RemoteSession {
     if (this.ended !== null) return;
     this.ended = reason; this.live = false;
     if (this.conn.isOpen) this.conn.close(reason);
-    // (the server's resource packs go with the connection, and the player's skin from it)
+    // (the server's resource packs go with the connection, the player's skin from it and its recipe book)
     this.packs?.clear();
     if (this.g.selfSkin) this.g.setSelfSkin(null);
+    if (this.g.recipeBook.remote === this.book) this.g.recipeBook.setRemote(null);
     this.onEnded(reason);
   }
   /** the packets that came since the last frame, in order (Minecraft.runAllTasks); `max` ms at most */
@@ -347,7 +400,8 @@ export class RemoteSession {
       case 'block_event': {
         // BlockEntity.triggerEvent on a client: the lids of chests and shulker boxes, a note's speck, a bell's swing
         const [x, y, z] = r.pos(), a = r.u8(), b = r.u8(), block = this.ids.name('block', r.varInt());
-        if (a === 1 && (block === 'chest' || block === 'trapped_chest' || block === 'ender_chest' || block.endsWith('shulker_box'))) g.special.setOpen(x, y, z, b > 0);
+        if (block === 'piston' || block === 'sticky_piston') this.pistons.trigger(x, y, z, a, b);
+        else if (a === 1 && (block === 'chest' || block === 'trapped_chest' || block === 'ender_chest' || block.endsWith('shulker_box'))) g.special.setOpen(x, y, z, b > 0);
         else if (block === 'note_block') { const n = Number(g.blocks.get(g.world.getState(x, y, z), 'note') ?? 0); g.effects.spawn('note', x + 0.5, y + 1.2, z + 0.5, n / 24, 0, 0); }
         else if (block === 'bell' && a === 1) g.special.ring(x, y, z, ['down', 'up', 'north', 'south', 'west', 'east'][b] ?? 'north');
         return;
@@ -359,7 +413,8 @@ export class RemoteSession {
       }
       case 'player_combat_enter': return;
       case 'player_combat_end': r.varInt(); return;
-      case 'start_configuration': this.end('The server asked to configure the game again (not supported yet)'); return;
+      // (the world goes, the configuration under way: the game opens the next world when it is done)
+      case '@reconfigure': this.live = false; if (this.reconfiguration) this.onReconfigure(this.reconfiguration); return;
       // ---- screens the server opens, and what it changes of the view
       // (SignTextSlot: 0 the back, 1 the front)
       case 'open_sign_editor': { const [x, y, z] = r.pos(), front = r.varInt() === 1; this.openSign(x, y, z, front); return; }
@@ -398,16 +453,64 @@ export class RemoteSession {
         return;
       }
       case 'resource_pack_pop': { const id = r.opt(() => r.uuid()); this.packs?.pop(id); return; }
-      case 'cookie_request': { const key = r.id(); this.send('cookie_response', (w) => { w.str(key); w.bool(false); }); return; }
-      case 'store_cookie': r.id(); r.byteArray(); return;
+      // ---- ClientboundTrackedWaypointPacket: track, untrack or update (an update keeps the icon it had)
+      case 'waypoint': {
+        const op = r.varInt(), byUuid = r.bool(), id = byUuid ? r.uuid() : r.str();
+        const style = r.id(), color = r.opt(() => (r.u8() << 16) | (r.u8() << 8) | r.u8());
+        const kind = (['empty', 'vec3i', 'chunk', 'azimuth'] as const)[r.varInt()] ?? 'empty';
+        const w: ServerWaypoint = { id, byUuid, style, color, kind, x: 0, y: 0, z: 0, angle: 0 };
+        if (kind === 'vec3i') { w.x = r.varInt(); w.y = r.varInt(); w.z = r.varInt(); }
+        else if (kind === 'chunk') { w.x = r.varInt(); w.z = r.varInt(); }
+        else if (kind === 'azimuth') w.angle = r.f32();
+        const key = (byUuid ? 'u:' : 's:') + id, old = this.waypoints.get(key);
+        if (op === 0) this.waypoints.set(key, w);
+        else if (op === 1) this.waypoints.delete(key);
+        else if (op === 2 && old && old.kind === kind) { old.x = w.x; old.y = w.y; old.z = w.z; old.angle = w.angle; }
+        return;
+      }
+      // ---- the recipe book (ClientRecipeBook)
+      case 'recipe_book_add': {
+        const entries = r.list(() => { const display = this.recipes.entry(r), flags = r.u8(); return { display, flags }; }), replace = r.bool();
+        g.recipeBook.remoteAdd(entries, replace); return;
+      }
+      case 'recipe_book_remove': g.recipeBook.remoteRemove(r.list(() => r.varInt())); return;
+      case 'recipe_book_settings': {
+        const s = {} as Record<BookType, { open: boolean; filtering: boolean }>;
+        for (const t of BOOK_TYPES) { const open = r.bool(), filtering = r.bool(); s[t] = { open, filtering }; }
+        g.recipeBook.remoteSettings(s); return;
+      }
+      case 'place_ghost_recipe': {
+        const id = r.varInt(), d = this.recipes.display(r);
+        const scr = g.ui.screen as { menu?: { remoteId?: number }; fillGhostRecipe?(d: RecipeDisplay): void } | null;
+        if (scr?.fillGhostRecipe && scr.menu?.remoteId === id) scr.fillGhostRecipe({ ...d, id: -1, recipe: '', group: '', category: '', needs: null });
+        return;
+      }
+      case 'cookie_request': answerCookie(this, this.cookies, r.id()); return;
+      case 'store_cookie': { const key = r.id(); storeCookie(this.cookies, key, r.byteArray()); return; }
       case 'custom_payload': r.rest(); return;
-      case 'block_changed_ack': r.varInt(); return;
+      case 'block_changed_ack': this.ack(r.varInt()); return;
       case 'pong_response': r.i64(); return;
       case 'delete_chat': { const id = r.varInt() - 1; if (id < 0) r.bytes(256); return; }
-      case 'add_transient_block': r.pos(); r.varInt(); return;
+      case 'add_transient_block': {
+        // (ClientboundAddTransientBlockPacket: a falling block's landing, drawn for a second at most, until the chunk is meshed with it)
+        const [x, y, z] = r.pos(), state = r.varInt(), c = g.world.at(x, z);
+        this.transients.push({ x, y, z, state, rev: c ? c.rev : 0, until: performance.now() + 1000 });
+        return;
+      }
       case 'game_rule_values': case 'debug_sample': case 'custom_report_details': case 'server_links': case 'tag_query': case 'test_instance_block_status':
-      case 'game_test_highlight_pos': case 'custom_chat_completions': case 'move_minecart_along_track': r.rest(); return;
-      case 'transfer': this.end('The server sent you to another server (not supported yet)'); return;
+      case 'game_test_highlight_pos': case 'move_minecart_along_track': r.rest(); return;
+      // ClientSuggestionProvider.modifyCustomCompletions: ADD, REMOVE or SET the words chat suggests besides the players' names
+      case 'custom_chat_completions': {
+        const action = r.varInt(), words = r.list(() => r.str());
+        if (action === 2) this.customCompletions.clear();
+        for (const w of words) { if (action === 1) this.customCompletions.delete(w); else this.customCompletions.add(w); }
+        return;
+      }
+      case 'transfer': {
+        // (ClientCommonPacketListenerImpl.handleTransfer: the connection ends, and the game connects to the address with the cookies)
+        const host = r.str(), port = r.varInt();
+        this.transfer = { host, port }; this.end(g.uiAssets.tr('disconnect.transfer')); return;
+      }
       default: return false;
     }
   }
@@ -557,9 +660,12 @@ export class RemoteSession {
     if (!be || !tag || tag.t !== 'compound') return;
     try { loadBlockEntityData(g, be, tag); } catch (e) { console.warn('block entity at ' + x + ' ' + y + ' ' + z, e); }
   }
-  private setBlock(x: number, y: number, z: number, s: number) {
+  private setBlock(x: number, y: number, z: number, s: number, verified = true) {
     const g = this.g;
     if (y < MIN_Y || y >= MIN_Y + HEIGHT) return;
+    // (ClientLevel.setServerVerifiedBlockState: a block predicted here keeps the server's word for when it acknowledges)
+    if (verified) { const pr = this.predicted.get(x + ',' + y + ',' + z); if (pr) { pr.state = s; return; } }
+    this.pistons.replaced(x, y, z, s);
     g.world.setState(x, y, z, s);
   }
   /** ClientboundPlayerPositionPacket: the position, motion and rotation (some relative), then the answer */
@@ -714,8 +820,39 @@ export class RemoteSession {
   disconnect() { this.end('Disconnected'); }
   /** BlockStatePredictionHandler.currentSequence: each predicted action's number, which the server acknowledges */
   private seq = 0;
-  /** ServerboundPlayerActionPacket for digging (START 0, ABORT 2, STOP 3), with the next sequence */
-  dig(action: 0 | 2 | 3, x: number, y: number, z: number, face: number) { const s = ++this.seq; this.send('player_action', (w) => { w.varInt(action); w.pos(x, y, z); w.u8(face); w.varInt(s); }); }
+  /**
+   * ServerboundPlayerActionPacket for digging: START 0 and STOP 3 with the next sequence (a prediction), ABORT 2 and
+   * CHANGE_DESTROY_DIRECTION 1 without one
+   */
+  dig(action: 0 | 1 | 2 | 3, x: number, y: number, z: number, face: number) {
+    const s = action === 0 || action === 3 ? ++this.seq : 0;
+    this.send('player_action', (w) => { w.varInt(action); w.pos(x, y, z); w.u8(face); w.varInt(s); });
+  }
+  /**
+   * BlockStatePredictionHandler: the blocks this side changed ahead of the server, with the state the server last gave
+   * each (its updates wait here until it acknowledges the action) and where the player was
+   */
+  private predicted = new Map<string, { seq: number; state: number; x: number; y: number; z: number; px: number; py: number; pz: number }>();
+  /** retainKnownServerState: a block about to change by prediction keeps the server's state until the acknowledgement */
+  private retain(x: number, y: number, z: number, state: number) {
+    const k = x + ',' + y + ',' + z, old = this.predicted.get(k), p = this.g.player;
+    if (old) old.seq = this.seq; else this.predicted.set(k, { seq: this.seq, state, x, y, z, px: p.x, py: p.y, pz: p.z });
+  }
+  /** ClientboundBlockChangedAckPacket: the predictions up to the sequence end, the server's states standing (ClientLevel.syncBlockState) */
+  private ack(seq: number) {
+    const g = this.g, p = g.player;
+    for (const [k, v] of this.predicted) {
+      if (v.seq > seq) continue;
+      this.predicted.delete(k);
+      if (g.world.getState(v.x, v.y, v.z) === v.state) continue;
+      this.setBlock(v.x, v.y, v.z, v.state, false);
+      // (Player.isColliding: a block put back where the player now stands sends the player back to where it stood then)
+      const b = p.box(), sh = g.info.shapes[g.info.collision[v.state]] ?? [];
+      let hit = false;
+      for (let i = 0; i < sh.length && !hit; i += 6) hit = b[0] < v.x + sh[i + 3] && b[3] > v.x + sh[i] && b[1] < v.y + sh[i + 4] && b[4] > v.y + sh[i + 1] && b[2] < v.z + sh[i + 5] && b[5] > v.z + sh[i + 2];
+      if (hit) { p.setPos(v.px, v.py, v.pz); p.ox = v.px; p.oy = v.py; p.oz = v.pz; }
+    }
+  }
   /** ServerboundPlayerActionPacket without a block: drop one (5) or the stack (4), swap with the off hand (7) */
   handAction(action: 4 | 5 | 7) { this.send('player_action', (w) => { w.varInt(action); w.pos(0, 0, 0); w.u8(0); w.varInt(0); }); }
   /** ServerboundSeenAdvancementsPacket: a tab opened (OPENED_TAB), or the screen closed (CLOSED_SCREEN) */
@@ -727,6 +864,7 @@ export class RemoteSession {
     const g = this.g, s = g.world.getState(x, y, z);
     if (!s) return;
     g.playBreak(s, x, y, z);
+    this.retain(x, y, z, s);
     g.world.setState(x, y, z, 0);
   }
   /** ServerboundUseItemOnPacket: the hand, the block, the face and where on it, with the next sequence */

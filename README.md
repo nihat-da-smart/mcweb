@@ -1316,10 +1316,21 @@ What works on a server:
   lays it over your own packs and loads the resources again; the server hears each step. The server's entry on the
   list remembers the answer (Edit: Server Resource Packs, Enabled, Disabled or Prompt), and the packs go when you leave
 - your own skin, when the server gives your profile one (as on servers with a skin plugin), on your body and your arm
+- the recipe book as the server keeps it: the recipes you know (grouped and sorted as the game's client has them),
+  new ones shown and told of with a toast, the book's settings, and a click on a recipe asking the server to fill the
+  grid (with the ghost of the recipe when the items are not there)
+- pistons: the server's block event starts the move here too, so pushed and pulled blocks slide as in the game; a
+  falling block that lands stays drawn until its chunk's new mesh has it
+- the locator bar: the server's waypoints (players and other things that transmit), with their colours and styles
+- breaking: what you break goes at once and comes back if the server says no (with the acknowledgement of each
+  action, as the game's client predicts it); digging tells the server when you turn to another face
+- chat: Tab suggests the names of the players online and the words the server adds
+- `/transfer`: a server that sends you to another connects you there, with the cookies servers stored
+- proxies (Velocity, BungeeCord): when one moves you to another server, the game configures itself again on the same
+  connection ("Reconfiguring..."), keeps the chat and the server's resource packs, and opens the next world
 
-Not yet on a server: the recipe book (it shows nothing there) and moving pistons (their blocks jump to where they end
-up). Skins and resource packs come through the dev or preview server (`/mcbridge/fetch`), which only answers the
-game's own page on this computer and only fetches skins from Mojang's texture hosts.
+Skins and resource packs come through the dev or preview server (`/mcbridge/fetch`), which only answers the game's own
+page on this computer and only fetches skins from Mojang's texture hosts.
 
 ## Not there yet
 

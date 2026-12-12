@@ -23,7 +23,7 @@ export function nbtJson(t: Tag | null): unknown {
 export const readComponent = (r: Reader): unknown => nbtJson(readTag(r));
 
 /** ClientIntentionPacket */
-function handshake(c: Connection, host: string, port: number, intent: 1 | 2) {
+function handshake(c: Connection, host: string, port: number, intent: 1 | 2 | 3) {
   c.send('intention', (w) => { w.varInt(PROTOCOL_VERSION); w.str(host); w.i16(port & 0xffff); w.varInt(intent); });
 }
 
@@ -88,7 +88,20 @@ export async function offlineUuid(name: string): Promise<string> {
  * ConnectScreen and ClientHandshakePacketListenerImpl through ClientConfigurationPacketListenerImpl: connects, logs in
  * as `name` and answers the configuration phase. Resolves with the connection in the play phase.
  */
-export async function login(host: string, port: number, name: string, info: ClientInfo, hooks: LoginHooks): Promise<{ conn: Connection; config: Configured; early: [string, Uint8Array][] }> {
+/** ClientboundTransferPacket: the server sends the player on to another (ConnectScreen.startConnecting with a TransferState) */
+export class TransferError extends Error { constructor(readonly host: string, readonly port: number) { super('Transferred to ' + host + ':' + port); } }
+/** the cookies servers stored (ClientboundStoreCookiePacket), carried to a server the player is transferred to */
+export type Cookies = Map<string, Uint8Array>;
+/** ServerboundCookieResponsePacket: the cookie kept under the key, if any */
+export function answerCookie(c: { send: Connection['send'] }, cookies: Cookies, key: string) {
+  const k = key.includes(':') ? key : 'minecraft:' + key, v = cookies.get(k);
+  c.send('cookie_response', (w) => { w.str(k); w.bool(!!v); if (v) { w.varInt(v.length); w.bytes(v); } });
+}
+/** ClientboundStoreCookiePacket: kept for this server and those it transfers the player to (5120 bytes at most) */
+export function storeCookie(cookies: Cookies, key: string, payload: Uint8Array) { if (payload.length <= 5120) cookies.set(key.includes(':') ? key : 'minecraft:' + key, payload.slice()); }
+
+export async function login(host: string, port: number, name: string, info: ClientInfo, hooks: LoginHooks, transfer: { cookies: Cookies; transferred: boolean } = { cookies: new Map(), transferred: false }): Promise<{ conn: Connection; config: Configured; early: [string, Uint8Array][] }> {
+  const cookies = transfer.cookies;
   hooks.status('Connecting to the server...');
   const c = await Connection.open(host, port);
   const uuid = await offlineUuid(name);
@@ -99,82 +112,98 @@ export async function login(host: string, port: number, name: string, info: Clie
     c.onClose = (why) => { if (!done) { done = true; reject(new Error(why)); } };
     c.onPacket = (pkt, r) => {
       try {
-        if (c.phase === 'login') {
-          switch (pkt) {
-            case 'login_disconnect': fail(textOf(JSON.parse(r.str(262144)))); return;
-            case 'hello': {
-              // ClientboundHelloPacket: an online server asks for encryption and a session (not supported yet)
-              r.str(20); r.byteArray(); r.byteArray(); const auth = r.bool();
-              fail(auth ? 'This server is in online mode: logging in with a Minecraft account is not supported yet (offline-mode servers work)' : 'Encrypted connections are not supported yet');
-              return;
-            }
-            case 'login_compression': c.setCompression(r.varInt()); return;
-            case 'custom_query': { const tx = r.varInt(); c.send('custom_query_answer', (w) => { w.varInt(tx); w.bool(false); }); return; }
-            case 'cookie_request': { const key = r.str(); c.send('cookie_response', (w) => { w.str(key); w.bool(false); }); return; }
-            case 'login_finished': {
-              cfg.profile = { uuid: r.uuid(), name: r.str(16) };
-              c.send('login_acknowledged'); c.phase = 'configuration';
-              hooks.status('Joining world...'); hooks.configuring?.();
-              // ClientConfigurationPacketListenerImpl: the brand and the client's settings go first
-              c.send('custom_payload', (w) => { w.str('minecraft:brand'); w.str('vanilla'); });
-              c.send('client_information', (w) => writeClientInfo(w, info));
-              return;
-            }
+        switch (pkt) {
+          case 'login_disconnect': fail(textOf(JSON.parse(r.str(262144)))); return;
+          case 'hello': {
+            // ClientboundHelloPacket: an online server asks for encryption and a session (not supported yet)
+            r.str(20); r.byteArray(); r.byteArray(); const auth = r.bool();
+            fail(auth ? 'This server is in online mode: logging in with a Minecraft account is not supported yet (offline-mode servers work)' : 'Encrypted connections are not supported yet');
+            return;
           }
-          return;
-        }
-        if (c.phase === 'configuration') {
-          switch (pkt) {
-            case 'disconnect': fail(textOf(readComponent(r))); return;
-            case 'keep_alive': { const id = r.i64(); c.send('keep_alive', (w) => w.i64(id)); return; }
-            case 'ping': { const id = r.i32(); c.send('pong', (w) => w.i32(id)); return; }
-            case 'select_known_packs': {
-              // ClientboundSelectKnownPacks: the game's own data is known, so its registries come as bare ids
-              const packs = r.list(() => ({ ns: r.str(), id: r.str(), version: r.str() }));
-              const known = packs.filter((p) => p.ns === 'minecraft' && p.id === 'core' && p.version === GAME_VERSION);
-              c.send('select_known_packs', (w) => { w.varInt(known.length); for (const p of known) { w.str(p.ns); w.str(p.id); w.str(p.version); } });
-              return;
-            }
-            case 'registry_data': {
-              const reg = r.id().replace(/^minecraft:/, ''), ids: string[] = [], data = new Map<string, Tag>();
-              const n = r.varInt();
-              for (let i = 0; i < n; i++) { const id = r.id(); ids.push(id.replace(/^minecraft:/, '')); if (r.bool()) { const t = readTag(r); if (t) data.set(id.replace(/^minecraft:/, ''), t); } }
-              cfg.registries.set(reg, ids); if (data.size) cfg.registryData.set(reg, data);
-              return;
-            }
-            case 'update_tags': readTags(r, cfg.tags); return;
-            case 'update_enabled_features': cfg.features = r.list(() => r.id()); return;
-            case 'custom_payload': case 'reset_chat': case 'custom_report_details': case 'server_links': case 'clear_dialog': case 'show_dialog': case 'post_effects': return;
-            case 'cookie_request': { const key = r.str(); c.send('cookie_response', (w) => { w.str(key); w.bool(false); }); return; }
-            case 'store_cookie': return;
-            case 'resource_pack_push': {
-              const id = r.uuid(), url = r.str(), hash = r.str(40), required = r.bool(), prompt = r.opt(() => readComponent(r));
-              if (hooks.resourcePack) hooks.resourcePack(c, id, url, hash, required, prompt);
-              else c.send('resource_pack', (w) => { w.uuid(id); w.varInt(1); });
-              return;
-            }
-            case 'resource_pack_pop': { const id = r.opt(() => r.uuid()); hooks.resourcePackPop?.(c, id); return; }
-            case 'code_of_conduct': {
-              const text = r.str();
-              void hooks.codeOfConduct(text).then((ok) => { if (ok) c.send('accept_code_of_conduct'); else fail('Disconnected'); });
-              return;
-            }
-            case 'transfer': fail('The server sent you to another server (not supported yet)'); return;
-            case 'finish_configuration': {
-              c.send('finish_configuration'); c.phase = 'play'; done = true;
-              // (what arrives before the game takes over is kept for it, in order)
-              const early: [string, Uint8Array][] = [];
-              c.onPacket = (n2, r2) => early.push([n2, r2.b.slice(r2.o)]);
-              c.onClose = () => {};
-              resolve({ conn: c, config: cfg, early });
-              return;
-            }
+          case 'login_compression': c.setCompression(r.varInt()); return;
+          case 'custom_query': { const tx = r.varInt(); c.send('custom_query_answer', (w) => { w.varInt(tx); w.bool(false); }); return; }
+          case 'cookie_request': answerCookie(c, cookies, r.id()); return;
+          case 'login_finished': {
+            cfg.profile = { uuid: r.uuid(), name: r.str(16) };
+            c.send('login_acknowledged'); c.phase = 'configuration';
+            hooks.status('Joining world...'); hooks.configuring?.();
+            done = true;
+            configure(c, cfg, info, hooks, cookies).then((early) => resolve({ conn: c, config: cfg, early }), reject);
+            return;
           }
         }
       } catch (e) { fail('Packet error: ' + (e instanceof Error ? e.message : String(e))); }
     };
-    handshake(c, host, port, 2); c.phase = 'login';
+    handshake(c, host, port, transfer.transferred ? 3 : 2); c.phase = 'login';
     c.send('hello', (w) => { w.str(name); w.uuid(uuid); });
+  });
+}
+/**
+ * ClientConfigurationPacketListenerImpl: the configuration phase, after the login or when the server asks for it again
+ * (a proxy moving the player to another server). The brand and the client's settings go first; the registries, tags and
+ * features fill `cfg`. Resolves, in the play phase, with the packets that came before the game takes over.
+ */
+export function configure(c: Connection, cfg: Configured, info: ClientInfo, hooks: LoginHooks, cookies: Cookies): Promise<[string, Uint8Array][]> {
+  return new Promise((resolve, reject) => {
+    let done = false;
+    const fail = (why: string) => { if (done) return; done = true; c.close(why); reject(new Error(why)); };
+    c.onClose = (why) => { if (!done) { done = true; reject(new Error(why)); } };
+    c.send('custom_payload', (w) => { w.str('minecraft:brand'); w.str('vanilla'); });
+    c.send('client_information', (w) => writeClientInfo(w, info));
+    c.onPacket = (pkt, r) => {
+      try {
+        switch (pkt) {
+          case 'disconnect': fail(textOf(readComponent(r))); return;
+          case 'keep_alive': { const id = r.i64(); c.send('keep_alive', (w) => w.i64(id)); return; }
+          case 'ping': { const id = r.i32(); c.send('pong', (w) => w.i32(id)); return; }
+          case 'select_known_packs': {
+            // ClientboundSelectKnownPacks: the game's own data is known, so its registries come as bare ids
+            const packs = r.list(() => ({ ns: r.str(), id: r.str(), version: r.str() }));
+            const known = packs.filter((p) => p.ns === 'minecraft' && p.id === 'core' && p.version === GAME_VERSION);
+            c.send('select_known_packs', (w) => { w.varInt(known.length); for (const p of known) { w.str(p.ns); w.str(p.id); w.str(p.version); } });
+            return;
+          }
+          case 'registry_data': {
+            const reg = r.id().replace(/^minecraft:/, ''), ids: string[] = [], data = new Map<string, Tag>();
+            const n = r.varInt();
+            for (let i = 0; i < n; i++) { const id = r.id(); ids.push(id.replace(/^minecraft:/, '')); if (r.bool()) { const t = readTag(r); if (t) data.set(id.replace(/^minecraft:/, ''), t); } }
+            cfg.registries.set(reg, ids); if (data.size) cfg.registryData.set(reg, data);
+            return;
+          }
+          case 'update_tags': readTags(r, cfg.tags); return;
+          case 'update_enabled_features': cfg.features = r.list(() => r.id()); return;
+          case 'custom_payload': case 'reset_chat': case 'custom_report_details': case 'server_links': case 'clear_dialog': case 'show_dialog': case 'post_effects': return;
+          case 'cookie_request': answerCookie(c, cookies, r.id()); return;
+          case 'store_cookie': { const key = r.id(); storeCookie(cookies, key, r.byteArray()); return; }
+          case 'resource_pack_push': {
+            const id = r.uuid(), url = r.str(), hash = r.str(40), required = r.bool(), prompt = r.opt(() => readComponent(r));
+            if (hooks.resourcePack) hooks.resourcePack(c, id, url, hash, required, prompt);
+            else c.send('resource_pack', (w) => { w.uuid(id); w.varInt(1); });
+            return;
+          }
+          case 'resource_pack_pop': { const id = r.opt(() => r.uuid()); hooks.resourcePackPop?.(c, id); return; }
+          case 'code_of_conduct': {
+            const text = r.str();
+            void hooks.codeOfConduct(text).then((ok) => { if (ok) c.send('accept_code_of_conduct'); else fail('Disconnected'); });
+            return;
+          }
+          case 'transfer': {
+            // (ClientCommonPacketListenerImpl.handleTransfer: this connection ends, a new one goes to the address)
+            const th = r.str(), tp = r.varInt();
+            if (done) return; done = true; c.close('Transferred'); reject(new TransferError(th, tp)); return;
+          }
+          case 'finish_configuration': {
+            c.send('finish_configuration'); c.phase = 'play'; done = true;
+            // (what arrives before the game takes over is kept for it, in order)
+            const early: [string, Uint8Array][] = [];
+            c.onPacket = (n2, r2) => early.push([n2, r2.b.slice(r2.o)]);
+            c.onClose = () => {};
+            resolve(early);
+            return;
+          }
+        }
+      } catch (e) { fail('Packet error: ' + (e instanceof Error ? e.message : String(e))); }
+    };
   });
 }
 /** TagNetworkSerialization: registry, then each tag's name and the ids in it */

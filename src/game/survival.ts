@@ -1430,7 +1430,7 @@ export class Survival {
     // MultiPlayerGameMode.startDestroyBlock: the tutorial hears of the start
     g.tutorial.onDestroyBlock(state, 0);
     // (on a server: a dig of another block ends, this one starts; the server breaks it, this side only shows it)
-    if (g.remote) { if (this.destroying) g.remote.dig(2, this.destroyX, this.destroyY, this.destroyZ, this.destroyFace); g.remote.dig(0, h.x, h.y, h.z, h.face); }
+    if (g.remote) { if (this.destroying) g.remote.dig(2, this.destroyX, this.destroyY, this.destroyZ, h.face); g.remote.dig(0, h.x, h.y, h.z, h.face); }
     if (!air && this.progressPerTick(state) >= 1) { if (g.remote) g.remote.predictBreak(h.x, h.y, h.z); else this.destroyBlock(h.x, h.y, h.z); return true; }
     this.destroying = true; this.destroyX = h.x; this.destroyY = h.y; this.destroyZ = h.z; this.destroyFace = h.face;
     this.destroyingItem = this.inv.held ? this.items.copy(this.inv.held) : null; this.destroyProgress = 0; this.destroyTicks = 0; this.destroyStart = g.gameTime;
@@ -1449,18 +1449,21 @@ export class Survival {
     if (!this.destroying || !this.sameTarget(h)) { this.startDestroy(h); return true; }
     const state = g.world.getState(h.x, h.y, h.z);
     if (g.info.flags[state] & F.AIR) { this.destroying = false; return false; }
-    this.destroyProgress += this.progressPerTick(state); this.destroyTicks++; this.destroyFace = h.face;
+    this.destroyProgress += this.progressPerTick(state); this.destroyTicks++;
+    // (on a server: MultiPlayerGameMode.continueDestroyBlock tells it of a new face while the block is not yet broken)
+    const turned = this.destroyFace !== h.face; this.destroyFace = h.face;
     g.tutorial.onDestroyBlock(state, Math.min(Math.max(this.destroyProgress, 0), 1));
     if (this.destroyProgress >= 1) {
       this.destroying = false;
       if (g.remote) { g.remote.dig(3, h.x, h.y, h.z, h.face); g.remote.predictBreak(h.x, h.y, h.z); } else this.destroyBlock(h.x, h.y, h.z);
       this.destroyProgress = 0; this.destroyTicks = 0; this.destroyDelay = 5;
-    }
+    } else if (turned && g.remote) g.remote.dig(1, h.x, h.y, h.z, h.face);
     return true;
   }
   stopDestroy() {
     if (!this.destroying) return;
-    this.game.remote?.dig(2, this.destroyX, this.destroyY, this.destroyZ, this.destroyFace);
+    // (MultiPlayerGameMode.stopDestroyBlock: the abort names the face down)
+    this.game.remote?.dig(2, this.destroyX, this.destroyY, this.destroyZ, 0);
     this.game.tutorial.onDestroyBlock(this.game.world.getState(this.destroyX, this.destroyY, this.destroyZ), -1);
     this.destroying = false; this.destroyProgress = 0; this.resetAttackStrength();
   }

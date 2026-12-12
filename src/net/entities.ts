@@ -222,6 +222,12 @@ export class RemoteEntities {
     return '';
   }
   get(id: number): REntity | undefined { return this.byId.get(id); }
+  /** the puppet of the entity with a UUID, if the client has it */
+  mobOf(uuid: string): Mob | null {
+    const u = uuid.replace(/-/g, '').toLowerCase();
+    for (const e of this.byId.values()) if (e.mob && e.uuid.replace(/-/g, '').toLowerCase() === u) return e.mob;
+    return null;
+  }
   private typeInfo(type: string): TypeInfo { return this.s.net.entityTypes?.[type] ?? [0.6, 1.8, 1.62, 3, 8, true, false, 'misc']; }
 
   // ---------------- packets

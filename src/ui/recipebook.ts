@@ -46,6 +46,8 @@ export interface BookMenu {
   fillGhost(ghost: GhostSlots, d: RecipeDisplay): void;
   /** RecipeBookMenu.handlePlacement */
   access(): PlaceAccess;
+  /** the menu's id on a server (the placing of a recipe is asked of it) */
+  remoteId(): number | undefined;
 }
 
 /** GhostSlots: the items a recipe wants, drawn faintly in the slots, cycling through what each slot accepts */
@@ -333,6 +335,7 @@ export class RecipeBookComponent {
     this.visible = v;
     this.book.setOpen(this.type, v);
     if (!v) this.page.setInvisible();
+    this.book.sendSettings(this.type);
   }
   slotClicked(slot: Slot | null) {
     if (slot && this.menu.isCraftingSlot(slot)) { this.lastPlacedRecipe = null; this.ghost.clear(); if (this.visible) this.updateStackedContents(); }
@@ -434,7 +437,7 @@ export class RecipeBookComponent {
     if (button === LEFT && inside(xo + 110, yo + 12, 26, 16, mx, my)) {
       uiSound.click();
       // toggleFiltering, sendUpdateSettings and updateCollections
-      const v = !this.isFiltering(); this.book.setFiltering(this.type, v);
+      const v = !this.isFiltering(); this.book.setFiltering(this.type, v); this.book.sendSettings(this.type);
       this.updateCollections(false, v);
       return true;
     }
@@ -453,6 +456,9 @@ export class RecipeBookComponent {
     if (!collection.isCraftable(recipe) && recipe === this.lastPlacedRecipe) return false;
     this.lastPlacedRecipe = recipe;
     this.ghost.clear();
+    // (on a server: MultiPlayerGameMode.handlePlaceRecipe asks it, and a ghost comes back when the items are not there)
+    const rb = this.book.remote, id = this.menu.remoteId();
+    if (rb) { if (id !== undefined) rb.place(id, recipe, useMax); return true; }
     const d = this.book.displays[recipe], ghost = this.book.place(d, this.menu.access(), useMax);
     if (ghost) this.fillGhostRecipe(ghost);
     return true;

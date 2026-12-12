@@ -237,7 +237,16 @@ export function placeInGrid<T>(gridW: number, gridH: number, recipeW: number, re
   }
 }
 
+/** what the book tells a server (LocalPlayer.removeRecipeHighlight, RecipeBookComponent.sendUpdateSettings, MultiPlayerGameMode.handlePlaceRecipe) */
+export interface RemoteBook {
+  seen(id: number): void;
+  settings(t: BookType, open: boolean, filtering: boolean): void;
+  place(containerId: number, id: number, useMax: boolean): void;
+}
+
 export class RecipeBook {
+  /** the server's book (its displays come in its packets), or null for the port's own */
+  remote: RemoteBook | null = null;
   /** every display (RecipeManager.allDisplays), and those of each recipe */
   readonly displays: RecipeDisplay[] = [];
   private byRecipe = new Map<string, RecipeDisplay[]>();
@@ -456,11 +465,47 @@ export class RecipeBook {
     }
     if (any) { this.rebuild(); this.onUpdate?.(); }
   }
+  // ---------------- a server's book (ClientPacketListener's handling of the recipe book packets)
+  /** the book becomes the server's (empty until its packets come), or the port's own again (null): what it held goes */
+  setRemote(link: RemoteBook | null) {
+    this.remote = link;
+    this.displays.length = 0; this.byRecipe.clear(); this.placements.clear(); this.notify.clear(); this.cache = new WeakMap();
+    this.known.clear(); this.highlight.clear(); this.highlightRecipes.clear(); this.seq = 0; this.cap = 16;
+    this.collections.clear(); this.all = []; this.version++;
+    for (const t of BOOK_TYPES) this.settings[t] = { open: false, filtering: false };
+    // (a server's book builds no displays of its own; the port's builds them again when a world of its own loads)
+    this.ready = link !== null;
+  }
+  /** ClientboundRecipeBookAddPacket: ClientRecipeBook.clear when it replaces the book, then each display added, shown as new and told of as its flags say */
+  remoteAdd(entries: { display: RecipeDisplay; flags: number }[], replace: boolean) {
+    if (replace) { this.known.clear(); this.highlight.clear(); }
+    for (const { display: d, flags } of entries) {
+      this.displays[d.id] = d; this.addKnown(d.id);
+      if (flags & 2) this.highlight.add(d.id);
+      if (flags & 1) this.onToast?.(d);
+    }
+    this.rebuild(); this.onUpdate?.();
+  }
+  /** ClientboundRecipeBookRemovePacket */
+  remoteRemove(ids: number[]) {
+    for (const id of ids) { this.known.delete(id); this.highlight.delete(id); }
+    this.rebuild(); this.onUpdate?.();
+  }
+  /** ClientboundRecipeBookSettingsPacket */
+  remoteSettings(s: Record<BookType, { open: boolean; filtering: boolean }>) {
+    for (const t of BOOK_TYPES) this.settings[t] = { ...s[t] };
+    this.rebuild(); this.onUpdate?.();
+  }
+  /** RecipeBookComponent.sendUpdateSettings: the server hears the book's settings for its kind of menu */
+  sendSettings(t: BookType) { this.remote?.settings(t, this.settings[t].open, this.settings[t].filtering); }
   /** the number of displays a recipe adds to the book (what /recipe counts) */
   displayCount(recipe: string): number { return this.recipes.isSpecial(recipe) ? 0 : this.displaysOf(recipe).length; }
   willHighlight(id: number) { return this.highlight.has(id); }
   /** LocalPlayer.removeRecipeHighlight and ServerRecipeBook.removeHighlight: a new recipe was seen */
-  removeHighlight(id: number) { if (this.highlight.delete(id)) this.highlightRecipes.delete(this.displays[id].recipe); }
+  removeHighlight(id: number) {
+    if (!this.highlight.delete(id)) return;
+    if (this.remote) this.remote.seen(id); else this.highlightRecipes.delete(this.displays[id].recipe);
+  }
   isOpen(t: BookType) { return this.settings[t].open; }
   setOpen(t: BookType, v: boolean) { this.settings[t].open = v; }
   isFiltering(t: BookType) { return this.settings[t].filtering; }

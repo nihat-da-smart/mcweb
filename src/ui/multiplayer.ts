@@ -10,7 +10,7 @@ import { ServerPacks, type PackStatus } from '../net/packs';
 import type { Connection } from '../net/connection';
 import type { Gfx } from './gfx';
 import type { Game } from '../engine/game';
-import { pingServer, login, textOf, offlineUuid, type ServerStatus } from '../net/proto';
+import { pingServer, login, textOf, offlineUuid, TransferError, type ServerStatus, type Cookies, type LoginHooks, type Configured } from '../net/proto';
 import { PROTOCOL_VERSION } from '../net/packets';
 import { RemoteSession, loadNetData, type ServerRef } from '../net/session';
 import { renderText } from '../game/cmd/text';
@@ -236,6 +236,21 @@ class ConnectScreen extends MpScreen {
   onEscape() { this.cancelled = true; this.ui.open(this.parent); }
 }
 
+/** ServerReconfigScreen: "Reconfiguring..." while the server configures the game again; Disconnect only after thirty seconds */
+class ReconfigScreen extends MpScreen {
+  private button: Button | null = null; private ticks = 0;
+  constructor(game: Game, parent: Screen | null, private disconnect: () => void) { super(game, parent); this.backdrop = 'panorama'; }
+  init() {
+    // (a column of the title and the button, ten around each, in the middle of the screen)
+    const top = Math.trunc((this.height - 69) / 2);
+    this.button = this.add(new Button(Math.trunc(this.width / 2) - 75, top + 39, 150, 20, tr(this.game, 'menu.disconnect'), () => this.disconnect()));
+    this.button.active = this.ticks >= 600;
+  }
+  tick() { if (++this.ticks === 600 && this.button) this.button.active = true; }
+  renderContent(g: Gfx) { g.centered(tr(this.game, 'connect.reconfiguring'), this.width / 2, Math.trunc((this.height - 69) / 2) + 10, 0xffffff); }
+  onEscape() {}
+}
+
 /** DisconnectedScreen: why the connection ended, and back to the server list */
 export class DisconnectedScreen extends MpScreen {
   private lines: string[] = [];
@@ -252,9 +267,9 @@ export class DisconnectedScreen extends MpScreen {
   }
 }
 
-/** ConnectScreen.startConnecting: the bridge, the login, the configuration, then the world */
-export async function connect(game: Game, parent: Screen | null, server: ServerData) {
-  const a = parseAddress(server.ip);
+/** ConnectScreen.startConnecting: the bridge, the login, the configuration, then the world (`transfer`: sent on by another server, its cookies along) */
+export async function connect(game: Game, parent: Screen | null, server: ServerData, transfer: { cookies: Cookies; address: string } | null = null) {
+  const a = parseAddress(transfer ? transfer.address : server.ip), cookies: Cookies = transfer ? transfer.cookies : new Map();
   const back = parent ?? MultiplayerWarningScreen.open(game, null);
   const failed = (why: string) => game.ui.open(new DisconnectedScreen(game, back, tr(game, 'connect.failed'), why));
   if (!a) { failed(tr(game, 'disconnect.genericReason', tr(game, 'disconnect.unknownHost'))); return; }
@@ -269,33 +284,64 @@ export async function connect(game: Game, parent: Screen | null, server: ServerD
     const net = await loadNetData();
     const o = game.options;
     const info = { language: 'en_us', viewDistance: o.renderDistance, chatVisibility: 0, chatColors: true, modelParts: 0x7f, mainHand: 1, textFiltering: false, allowsListing: true, particles: 0 };
-    const { conn, config, early } = await login(a.host, a.port, name, info, {
+    const hooks: LoginHooks = {
       status: (t) => { scr.status = t; },
       configuring: () => { configuring = true; },
       resourcePack: (c, id, url, hash, required, prompt) => { link = c; packs.push(id, url, hash, required, prompt); },
       resourcePackPop: (c, id) => { link = c; packs.pop(id); },
       codeOfConduct: (text) => new Promise<boolean>((res) => game.ui.open(new YesNoScreen(game, tr(game, 'multiplayer.codeOfConduct.title'), text, (yes) => { game.ui.open(scr); res(yes); }, tr(game, 'gui.acknowledge'), tr(game, 'menu.disconnect')))),
-    });
+    };
+    const { conn, config, early } = await login(a.host, a.port, name, info, hooks, { cookies, transferred: !!transfer });
     if (scr.cancelled) { conn.close(); packs.clear(); return; }
     const ref: ServerRef = { name: server.name, host: a.host, port: a.port };
     link = conn;
     const session = new RemoteSession(game, conn, config, net, ref, early, packs);
     // ClientboundLoginPacket comes first: the world opens as it says
-    const t0 = performance.now();
-    while (!session.takeLogin()) {
-      if (session.ended !== null) throw new Error(session.ended);
-      if (scr.cancelled) { session.end('Cancelled'); return; }
-      if (performance.now() - t0 > 30000) { session.end('Timed out'); throw new Error('Timed out'); }
-      await new Promise((r) => setTimeout(r, 30));
-    }
-    session.onEnded = (reason) => {
-      if (game.remote !== session) return;
-      void game.closeWorld().then(() => { game.mode = 'title'; game.controls.releaseMouse(); game.chatHud.clear(true); game.ui.open(new DisconnectedScreen(game, back, tr(game, 'disconnect.lost'), reason)); });
+    const opened = async (s: RemoteSession, cancelled: () => boolean): Promise<boolean> => {
+      const t0 = performance.now();
+      while (!s.takeLogin()) {
+        if (s.ended !== null) throw new Error(s.ended);
+        if (cancelled()) { s.end('Cancelled'); return false; }
+        if (performance.now() - t0 > 30000) { s.end('Timed out'); throw new Error('Timed out'); }
+        await new Promise((r) => setTimeout(r, 30));
+      }
+      return true;
     };
+    const lost = (reason: string) => { game.mode = 'title'; game.controls.releaseMouse(); game.chatHud.clear(true); game.ui.open(new DisconnectedScreen(game, back, tr(game, 'disconnect.lost'), reason)); };
+    const begin = (s: RemoteSession) => {
+      s.cookies = cookies; s.setup = { info, hooks };
+      s.onEnded = (reason) => {
+        if (game.remote !== s) return;
+        const to = s.transfer;
+        void game.closeWorld().then(() => {
+          // (sent on to another server: the game connects there, the cookies along)
+          if (to) { game.mode = 'title'; game.controls.releaseMouse(); game.chatHud.clear(true); void connect(game, back, server, { cookies, address: to.host.includes(':') ? '[' + to.host + ']:' + to.port : to.host + ':' + to.port }); return; }
+          lost(reason);
+        });
+      };
+      // (a proxy moving the player on: the world goes, the configuration runs, and the next world opens on the same connection)
+      s.onReconfigure = (next) => void (async () => {
+        await game.clearRemoteLevel();
+        let ended = false;
+        game.ui.open(new ReconfigScreen(game, back, () => { ended = true; conn.close('Disconnected'); }));
+        let cfg2: Configured, early2: [string, Uint8Array][];
+        try { ({ cfg: cfg2, early: early2 } = await next); } catch (e) {
+          if (e instanceof TransferError) { void connect(game, back, server, { cookies, address: e.host + ':' + e.port }); return; }
+          packs.clear(); lost(e instanceof Error ? e.message : String(e)); return;
+        }
+        const s2 = new RemoteSession(game, conn, cfg2, net, ref, early2, packs);
+        begin(s2);
+        try { if (!(await opened(s2, () => ended))) return; } catch (e) { packs.clear(); lost(e instanceof Error ? e.message : String(e)); return; }
+        await game.openRemote(s2);
+      })();
+    };
+    begin(session);
+    if (!(await opened(session, () => scr.cancelled))) return;
     await game.openRemote(session);
   } catch (e) {
     packs.clear();
     if (scr.cancelled) return;
+    if (e instanceof TransferError) { void connect(game, back, server, { cookies, address: e.host.includes(':') ? '[' + e.host + ']:' + e.port : e.host + ':' + e.port }); return; }
     const why = e instanceof Error ? e.message : String(e);
     // (ClientCommonPacketListenerImpl.createDisconnectScreen once the login is done: the connection was lost, it did not fail)
     if (configuring) game.ui.open(new DisconnectedScreen(game, back, tr(game, 'disconnect.lost'), why));

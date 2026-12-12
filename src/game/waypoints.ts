@@ -8,7 +8,17 @@ import { kindBase } from './attributes';
 
 /** Waypoint.Icon: a style of waypoint_style (minecraft:default unless set) and a colour of its own (else the team's, else one from the UUID) */
 export interface WaypointIcon { style?: string; color?: number }
-export interface TrackedWaypoint { mob: Mob; uuid: string; style: string; color: number; angle: number; pitch: -1 | 0 | 1; dist: number }
+export interface TrackedWaypoint { mob: Mob | null; uuid: string; style: string; color: number; angle: number; pitch: -1 | 0 | 1; dist: number }
+/** a waypoint a server tracks for the player (ClientboundTrackedWaypointPacket's TrackedWaypoint): where it is, by kind */
+export interface ServerWaypoint {
+  /** its UUID (a living thing's), or a name */
+  id: string; byUuid: boolean;
+  style: string; color: number | null;
+  kind: 'empty' | 'vec3i' | 'chunk' | 'azimuth';
+  x: number; y: number; z: number; angle: number;
+}
+/** String.hashCode */
+const stringHash = (s: string) => { let h = 0; for (let i = 0; i < s.length; i++) h = (Math.imul(h, 31) + s.charCodeAt(i)) | 0; return h; };
 
 /** TeamColor.rgb (black is drawn a dark grey) */
 export const TEAM_RGB: Record<string, number> = {
@@ -59,6 +69,7 @@ export interface WaypointCamera { x: number; y: number; z: number; yaw: number; 
  */
 export function trackedWaypoints(g: Game, partial: number, cam: WaypointCamera): TrackedWaypoint[] {
   const out: TrackedWaypoint[] = [];
+  if (g.remote) return serverWaypoints(g, partial, cam);
   if (g.rules.locatorBar === false) return out;
   const p = g.player, sv = g.survival, spectator = sv.spectator;
   const receive = sv.attribute('waypoint_receive_range', kindBase('player', 'waypoint_receive_range') ?? 6.0e7);
@@ -103,6 +114,47 @@ export function trackedWaypoints(g: Game, partial: number, cam: WaypointCamera):
     out.push({ mob: m, uuid, style: icon.style ?? 'minecraft:default', color, angle, pitch, dist: d });
   }
   return out;
+}
+/**
+ * The waypoints a server sent (ClientWaypointManager.forEachWaypoint, farthest first), as LocatorBar reads them: the angle
+ * to the camera (a living thing in view near its waypoint at its eyes), above or below the view, and the distance
+ */
+function serverWaypoints(g: Game, partial: number, cam: WaypointCamera): TrackedWaypoint[] {
+  const r = g.remote!, p = g.player, out: TrackedWaypoint[] = [];
+  const self = (g.spectated ? g.spectated.uuid : r.cfg.profile.uuid).replace(/-/g, '').toLowerCase();
+  const pr = (cam.pitch * Math.PI) / 180, yr = (cam.yaw * Math.PI) / 180, cot = 1 / Math.tan(((cam.fov / 2) * Math.PI) / 180);
+  const fw = [-Math.sin(yr) * Math.cos(pr), -Math.sin(pr), Math.cos(yr) * Math.cos(pr)], up = [-Math.sin(yr) * Math.sin(pr), Math.cos(pr), Math.cos(yr) * Math.sin(pr)];
+  const horizon = cam.pitch <= -90 ? -Infinity : cam.pitch >= 90 ? Infinity : Math.tan(pr) / Math.tan(((cam.fov / 2) * Math.PI) / 180);
+  const horizonPitch = (): -1 | 0 | 1 => (horizon < -1 ? -1 : horizon > 1 ? 1 : 0);
+  const bearing = (x: number, z: number) => wrap(Math.fround(Math.atan2(cam.x - x, -(cam.z - z))) * Math.fround(180 / Math.PI) - cam.yaw);
+  // (the entity a waypoint stands for, where the client has it)
+  const at = (w: ServerWaypoint): Mob | null => (w.byUuid ? r.ents.mobOf(w.id) : null);
+  for (const w of r.waypoints.values()) {
+    if (w.kind === 'empty' || (w.byUuid && w.id.replace(/-/g, '').toLowerCase() === self)) continue;
+    const color = w.color ?? setBrightness(w.byUuid ? uuidHash(w.id) : stringHash(w.id), 0.9);
+    let angle: number, pitch: -1 | 0 | 1 = 0, dist: number, mob: Mob | null = null;
+    if (w.kind === 'azimuth') { angle = wrap(Math.fround(w.angle * Math.fround(180 / Math.PI)) - cam.yaw); pitch = horizonPitch(); dist = Infinity; }
+    else if (w.kind === 'chunk') {
+      const cx = w.x * 16 + 8.5, cz = w.z * 16 + 8.5;
+      angle = bearing(cx, cz); pitch = horizonPitch();
+      dist = Math.hypot(p.x - cx, p.y - (Math.floor(p.y) + 0.5), p.z - cz);
+    } else {
+      // Vec3iWaypoint.position: the entity's eyes when it is within three blocks of its waypoint, else the waypoint's block
+      const m = at(w);
+      let ex = w.x + 0.5, ey = w.y + 0.5, ez = w.z + 0.5;
+      if (m && Math.abs(Math.floor(m.x) - w.x) + Math.abs(Math.floor(m.y) - w.y) + Math.abs(Math.floor(m.z) - w.z) <= 3) {
+        mob = m; ex = m.ox + (m.x - m.ox) * partial; ey = m.oy + (m.y - m.oy) * partial + m.eyeHeight; ez = m.oz + (m.z - m.oz) * partial;
+      }
+      angle = bearing(ex, ez);
+      const vx = ex - cam.x, vy = ey - cam.y, vz = ez - cam.z, zc = vx * fw[0] + vy * fw[1] + vz * fw[2], yc = vx * up[0] + vy * up[1] + vz * up[2];
+      const behind = zc < 0, y = zc !== 0 ? (yc * cot) / zc : 0, front = behind ? -y : y;
+      pitch = front < -1 ? -1 : front > 1 ? 1 : behind ? (y > 0 ? 1 : y < 0 ? -1 : 0) : 0;
+      dist = Math.hypot(p.x - (w.x + 0.5), p.y - (w.y + 0.5), p.z - (w.z + 0.5));
+    }
+    out.push({ mob, uuid: w.id, style: w.style, color, angle, pitch, dist });
+  }
+  // (farthest first: the near ones are drawn over them)
+  return out.sort((a, b) => b.dist - a.dist);
 }
 /** WaypointStyle.sprite: the first sprite nearer than its near distance, the last from its far distance on, those between spread over the rest */
 export function waypointSprite(style: { near_distance?: number; far_distance?: number; sprites: string[] } | undefined, dist: number): string {

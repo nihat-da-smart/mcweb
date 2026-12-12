@@ -1089,9 +1089,11 @@ export class Effects {
     }
   }
   /** fills the batches for this frame: falling blocks and particles, interpolated by the partial tick */
-  build(view: Mat, camX: number, camY: number, camZ: number, partial: number, falling: { x: number; y: number; z: number; ox: number; oy: number; oz: number; state: number }[], moving?: Map<string, MovingPiston>) {
+  build(view: Mat, camX: number, camY: number, camZ: number, partial: number, falling: { x: number; y: number; z: number; ox: number; oy: number; oz: number; state: number }[], moving?: Map<string, MovingPiston>, transient?: { x: number; y: number; z: number; state: number }[]) {
     this.solid.reset(); this.trans.reset(); this.crack.reset();
     if (moving && moving.size) this.pistons(moving, camX, camY, camZ, partial);
+    // (LevelRenderer.submitTransientBlocks: a block that just landed, drawn until the chunk's new mesh has it)
+    if (transient) for (const t of transient) this.block(t.state, t.x - camX, t.y - camY, t.z - camZ, this.lightAround(t.x, t.y, t.z));
     for (const e of falling) {
       const x = e.ox + (e.x - e.ox) * partial, y = e.oy + (e.y - e.oy) * partial, z = e.oz + (e.z - e.oz) * partial;
       // FallingBlockRenderer: skipped while the entity still overlaps the same block in the world

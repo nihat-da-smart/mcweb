@@ -6,7 +6,7 @@ import { Screen, LEFT, RIGHT, TextField, uiSound } from './ui';
 import type { Game, ItemStack } from '../engine/game';
 import { Menu, Slot, InventoryMenu, CraftingMenu, ChestMenu, FurnaceMenu, DispenserMenu, HopperMenu, HorseInventoryMenu, BrewingStandMenu, CrafterMenu, type ClickType, type CraftingBase } from '../game/menu';
 import { RecipeBookComponent, SpriteButton, type BookMenu } from './recipebook';
-import { placeInGrid, type BookType } from '../game/recipebook';
+import { placeInGrid, type BookType, type RecipeDisplay } from '../game/recipebook';
 import { keyName, mouseName } from '../engine/keys';
 import type { EnchantmentMenu } from '../game/enchantmenu';
 import type { Mob } from '../game/mobs/entity';
@@ -443,6 +443,7 @@ function craftingBook(game: Game, menu: CraftingBase): BookMenu {
       matches: (r) => game.survival.recipes.matches(r, menu.grid.items, menu.gridW, menu.gridH),
       finish: () => menu.gridChanged(),
     }),
+    remoteId: () => menu.remoteId,
   };
 }
 /** FurnaceRecipeBookComponent's view of a furnace: the ingredient, the fuel and the result */
@@ -465,6 +466,7 @@ function furnaceBook(game: Game, menu: FurnaceMenu, type: BookType): BookMenu {
       clear: () => { slot(0).set(null); slot(2).set(null); },
       matches: (r) => { const st = slot(0).get(), ing = game.recipeBook.displaysOf(r)[0]?.needs?.[0]; return !!st && ing !== undefined && items.matches(st.id, ing); },
     }),
+    remoteId: () => menu.remoteId,
   };
 }
 /** AbstractRecipeBookScreen: a menu with the recipe book beside it, opened and closed by the book button */
@@ -493,6 +495,8 @@ export abstract class RecipeBookScreen extends ContainerScreen {
   }
   /** RecipeUpdateListener.recipesUpdated */
   recipesUpdated() { this.book.recipesUpdated(); }
+  /** RecipeUpdateListener.fillGhostRecipe: the recipe a server could not place, shown as a ghost */
+  fillGhostRecipe(d: RecipeDisplay) { this.book.fillGhostRecipe(d); }
   protected contentsHidden() { return this.widthTooNarrow && this.book.isVisible(); }
   protected renderAfterSlots(g: Gfx) { this.book.renderGhost(g, this.left, this.top, this.bigResult); }
   protected renderBeforeCarried(g: Gfx, mx: number, my: number, now: number) { this.book.render(g, mx, my, now); }

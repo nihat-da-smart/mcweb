@@ -1174,8 +1174,8 @@ export class Game {
     this.ui.open(new LoadingScreen(this));
     this.tickRate = new TickRate(); this.extraTicks = 0; this.profiling = null;
     this.controls.preGrab();
-    // (the server's scoreboard and statistics come with its packets: none of a world of the port's own stays)
-    this.scoreboard.load(undefined); this.survival?.stats.load(undefined);
+    // (the server's scoreboard, statistics and recipe book come with its packets: none of a world of the port's own stays)
+    this.scoreboard.load(undefined); this.survival?.stats.load(undefined); this.recipeBook.setRemote(session.book);
     await this.openWorld(this.remoteSave(session), true, session);
     this.rules.reducedDebugInfo = session.reducedDebugInfo;
     session.live = true; this.mode = 'play'; this.wantLock = true;
@@ -1190,6 +1190,12 @@ export class Game {
     } finally { this.keepRemote = false; }
     this.rules.reducedDebugInfo = session.reducedDebugInfo;
     session.live = true; this.mode = 'play';
+  }
+  /** Minecraft.clearClientLevel for a server's new configuration: the world goes, the connection stays */
+  async clearRemoteLevel() {
+    this.keepRemote = true;
+    try { await this.closeWorld(); } finally { this.keepRemote = false; }
+    this.mode = 'title'; this.controls.releaseMouse();
   }
   /** set while a server's world opens anew for another dimension: closing the old one keeps the connection */
   private keepRemote = false;
@@ -3064,6 +3070,8 @@ export class Game {
     this.weather.clientTick(p.x, p.y + p.eyeHeight, p.z);
     this.ambient.tick();
     this.special.tick(p.x, p.y, p.z);
+    // (the blocks pistons move: Level.tickBlockEntities on a client)
+    r.pistons.tick();
     // ClientLevel.tickTime: the game time and the time of day go on between the server's updates
     this.gameTime++;
     if (this.dayRate) { this.dayPartial = Math.fround(this.dayPartial + this.dayRate); const f = Math.floor(this.dayPartial); this.dayPartial = Math.fround(this.dayPartial - f); this.dayTime += f; }
@@ -3502,7 +3510,7 @@ export class Game {
     frame.time = this.gameTime;
     if (this.mode !== 'title') {
       const view = viewRot(frame.yaw, frame.pitch);
-      this.effects.build(view, frame.x, frame.y, frame.z, frame.partial, this.sim.entities, this.sim.pistons.moving);
+      this.effects.build(view, frame.x, frame.y, frame.z, frame.partial, this.sim.entities, this.sim.pistons.moving, this.remote?.transientBlocks());
       const sv = this.survival, pt = frame.partial, hasModels = this.entityModels.has('chest#main');
       let fishingLine: { rgba: number[]; pts: number[] } | null = null;
       // everything with a texture of its own goes into one set of batches: block entities, mobs, shadows, sprite particles
