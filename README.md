@@ -993,6 +993,10 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   beam into the sky, tinted by stained glass and panes above it, and every four seconds gives the players near (ten
   blocks a level, any height) the power chosen in its menu for an ingot, an emerald or a diamond: speed or haste,
   resistance or jump boost, strength, and with four levels regeneration or the primary power at level II
+- conduits: in a 3x3x3 of water framed by at least sixteen prismarine blocks or sea lanterns in the rings around it, a
+  conduit wakes (its cage turns, the current wraps it, its eye watches you) and gives conduit power to players in water
+  or rain nearby (16 blocks for every seven frame blocks); with all 42 its eye opens and it strikes the monsters in the
+  water within eight blocks
 - tridents: held back for half a second and let go, a trident flies (keeping its speed under water), strikes for eight
   (impaling adds against what lives in water), drops off what it hit and sticks where it lands; a creative player keeps
   the one in hand. Loyalty brings it back through anything, faster the higher it is, and drops it where it is if you

@@ -348,7 +348,7 @@ export class Effects {
       }
       // FlyTowardsPositionParticle.EnchantProvider: a glyph from a bookshelf flies in towards the enchanting table, dipping at
       // the end, brightening as it goes
-      case 'enchant': {
+      case 'enchant': case 'nautilus': {
         p.sx = x; p.sy = y; p.sz = z; p.vx = xa; p.vy = ya; p.vz = za; p.x = p.ox = x + xa; p.y = p.oy = y + ya; p.z = p.oz = z + za;
         p.size = 0.1 * (Math.fround(R()) * 0.5 + 0.2); const br = Math.fround(R()) * 0.6 + 0.4; p.r = 0.9 * br; p.g = 0.9 * br; p.b = br;
         p.physics = false; p.still = true; p.life = Math.trunc(Math.fround(R()) * 10) + 30; p.lit = 6; p.tex = frames[Math.floor(R() * frames.length)];
@@ -695,7 +695,7 @@ export class Effects {
     }
     // FlyTowardsPositionParticle.tick: back towards where it started, falling away at the end; its alpha (LifetimeAlpha from
     // nothing to 0.6 over the last three quarters of its life); FlyStraightTowardsParticle.tick: straight in, blue to white
-    if (p.kind === 'vault_connection' || p.kind === 'ominous_spawning' || p.kind === 'enchant') {
+    if (p.kind === 'vault_connection' || p.kind === 'ominous_spawning' || p.kind === 'enchant' || p.kind === 'nautilus') {
       const t = Math.fround(p.age / p.life), pos = 1 - t;
       if (p.kind !== 'ominous_spawning') {
         let pp = 1 - pos; pp *= pp; pp *= pp;

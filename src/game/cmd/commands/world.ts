@@ -61,9 +61,10 @@ export function placeBlock(c: Cmd, x: number, y: number, z: number, state: numbe
   }
   // (2 | 256: no neighbours told and no block entity side effects, a container's contents gone with it; strict also skips
   // the shape updates, the drops and onPlace)
+  // (the old block's entity goes first: the new block's own, made as it is set (LevelChunk.setBlockState), stays)
   const was = g.world.getState(x, y, z);
+  if (was !== st && !sim.keepsBlockEntity(was, st)) g.survival.blockEntities?.discard(x, y, z);
   let affected = sim.setBlock(x, y, z, st, strict ? 2 | 816 : 2 | 256);
-  if (!sim.keepsBlockEntity(was, st)) g.survival.blockEntities?.discard(x, y, z);
   // (the block's own entity takes the data; the block counts as changed when its saved data did)
   if (b.nbt && g.survival.blockEntities) {
     const bes = g.survival.blockEntities, before = JSON.stringify(bes.get(x, y, z) ?? null);

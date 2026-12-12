@@ -3,13 +3,18 @@
 // EnchantTableRenderer and LecternRenderer with their models (ChestModel, BannerFlagModel, SkullModel, BellModel, BookModel)
 // and the client side animation state (ChestLidController, EnchantingTableBlockEntity.bookAnimationTick, BellBlockEntity).
 import type { Blocks } from '../shared/blocks';
-import { SP_CHEST, SP_SHULKER, SP_BANNER, SP_SKULL, SP_POT, SP_BELL, SP_ENCHANT, SP_LECTERN, SP_END_PORTAL, SP_END_GATEWAY, SP_STATUE, specialKinds } from '../shared/special';
+import { SP_CHEST, SP_SHULKER, SP_BANNER, SP_SKULL, SP_POT, SP_BELL, SP_ENCHANT, SP_LECTERN, SP_END_PORTAL, SP_END_GATEWAY, SP_STATUE, SP_CONDUIT, specialKinds } from '../shared/special';
 import { F, type StateInfo } from '../shared/stateinfo';
 import { lightWord } from './dynamic';
 import { ModelSet, ModelPart, EntityBatches, CULL, NO_CULL, DECAL, END_PORTAL, END_GATEWAY, Sink, CapturedQuad } from './geom';
 import { Pose } from './pose';
 
 const PI = Math.PI;
+/** Quaternionf.rotationAxis about a (normalised) axis, as a column-major 4x4 matrix */
+function axisRotation(ax: number, ay: number, az: number, angle: number): number[] {
+  const l = Math.hypot(ax, ay, az), x = ax / l, y = ay / l, z = az / l, c = Math.cos(angle), s = Math.sin(angle), t = 1 - c;
+  return [t * x * x + c, t * x * y + s * z, t * x * z - s * y, 0, t * x * y - s * z, t * y * y + c, t * y * z + s * x, 0, t * x * z + s * y, t * y * z - s * x, t * z * z + c, 0, 0, 0, 0, 1];
+}
 // Direction.toYRot
 const YROT: Record<string, number> = { south: 0, west: 90, north: 180, east: 270 };
 const STEP: Record<string, number[]> = { south: [0, 1], west: [-1, 0], north: [0, -1], east: [1, 0] };
@@ -144,6 +149,10 @@ export class SpecialBlocks {
   potTex: ((st: { pot?: string[] } | null | undefined) => string[]) | null = null;
   /** the pattern layers of the banner at a position (BannerBlockEntity), with their texture and colour */
   bannerAt: ((x: number, y: number, z: number) => BannerTex[] | null) | null = null;
+  /** a conduit's state for ConduitRenderer (awake, its turn, its age, hunting) */
+  conduitAt: ((x: number, y: number, z: number) => { active: boolean; rot: number; tick: number; hunting: boolean } | null) | null = null;
+  /** the camera's turn (Camera.orientation): what the conduit's eye faces */
+  camYaw = 0; camPitch = 0;
   /** a stack's patterns as textures and colours (the pattern's asset id, the dye's texture colour) */
   patternTex: ((layers: { pattern: string; color: string }[]) => BannerTex[]) | null = null;
   itemParts(id: string, st?: { patterns?: { pattern: string; color: string }[]; baseColor?: string; pot?: string[]; blockState?: Record<string, string> } | null): ItemPart[] | null {
@@ -168,6 +177,12 @@ export class SpecialBlocks {
         }
       } finally { this.captured = null; this.sink.capture = null; }
       this.itemCache.set(ck, r); return r;
+    }
+    // ConduitSpecialRenderer: the shell (entitySolid), moved by 0.5, 0.5, 0.5 as its item definition asks
+    if (id === 'conduit' && this.models.has('conduit#shell')) {
+      this.captured = r = []; this.pose.reset(); this.pose.translate(0.5, 0.5, 0.5);
+      try { this.draw(this.models.get('conduit#shell'), 'conduit/base', CULL, 0xf0); } finally { this.captured = null; this.sink.capture = null; }
+      this.itemCache.set(id, r); return r;
     }
     // TridentSpecialRenderer: TridentModel in its texture, turned the way its item definition asks for (scaled by 1, -1, -1)
     if (id === 'trident' && this.models.has('trident#main')) {
@@ -329,6 +344,31 @@ export class SpecialBlocks {
         P.translate(0.5, 0.75, 0.5); P.translate(0, 0.1 + Math.sin(time * 0.1) * 0.01, 0);
         P.rotateRad(1, -(e.oRot + wrap(e.rot - e.oRot) * partial)); P.rotate(2, 80);
         this.drawBook(time, clamp01(frac(flip + 0.25) * 1.6 - 0.3), clamp01(frac(flip + 0.75) * 1.6 - 0.3), open, light);
+        break;
+      }
+      case SP_CONDUIT: {
+        // ConduitRenderer.submit: a sleeping conduit is its shell (turned by the little it had turned); awake, its cage bobs and
+        // turns about a slanted axis, two winds wrap it (along one of three axes each 66 ticks, the vertical wind on its side),
+        // and its eye (open while it hunts) looks at the camera
+        const c = this.conduitAt?.(x, y, z) ?? { active: false, rot: 0, tick: 0, hunting: false };
+        const rot = (c.rot + (c.active ? partial : 0)) * -0.0375;
+        if (!c.active) { P.translate(0.5, 0.5, 0.5); P.rotate(1, rot); this.draw(M.get('conduit#shell'), 'conduit/base', CULL, light); break; }
+        const deg = rot * (180 / PI), t = c.tick + partial; let hh = Math.fround(Math.sin(t * 0.1) / 2 + 0.5); hh = hh * hh + hh;
+        const base = P.m.slice(), phase = Math.trunc(c.tick / 66) % 3;
+        P.translate(0.5, 0.3 + hh * 0.2, 0.5); P.mul(axisRotation(0.5, 1, 0.5, deg * (PI / 180)));
+        this.draw(M.get('conduit#cage'), 'conduit/cage', CULL, light);
+        // (the wind is animated like a block sprite: 22 frames of three ticks)
+        const windTex = phase === 1 ? 'conduit/wind_vertical' : 'conduit/wind', frame = Math.floor(this.ticks / 3) % 22;
+        this.sink.uvm = [1, 0, 0, 0, 1 / 22, frame / 22];
+        try {
+          P.m = base.slice(); P.translate(0.5, 0.5, 0.5); if (phase === 1) P.rotate(0, 90); else if (phase === 2) P.rotate(2, 90);
+          this.draw(M.get('conduit#wind'), windTex, CULL, light);
+          P.m = base.slice(); P.translate(0.5, 0.5, 0.5); P.scale(0.875, 0.875, 0.875); P.rotate(0, 180); P.rotate(2, 180);
+          this.draw(M.get('conduit#wind'), windTex, CULL, light);
+        } finally { this.sink.uvm = null; }
+        P.m = base.slice(); P.translate(0.5, 0.3 + hh * 0.2, 0.5); P.scale(0.5, 0.5, 0.5);
+        P.rotateRad(1, PI - this.camYaw * (PI / 180)); P.rotateRad(0, -this.camPitch * (PI / 180)); P.rotateRad(2, PI); P.rotateRad(1, PI); P.scale(4 / 3, 4 / 3, 4 / 3);
+        this.draw(M.get('conduit#eye'), c.hunting ? 'conduit/open_eye' : 'conduit/closed_eye', CULL, light);
         break;
       }
       case SP_STATUE: {

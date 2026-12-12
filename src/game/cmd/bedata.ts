@@ -5,7 +5,7 @@ import type { BlockEntity, SignText } from '../blockentity';
 import type { ItemStack } from '../items';
 import {
   type Tag, type Compound, compound, put, str, int, byte, short, float, long, list, intArray, isNumeric, intValue,
-  getBool, getInt, getShort, getFloat, getString, getCompound, getList, plain,
+  getBool, getInt, getShort, getFloat, getString, getCompound, getList, plain, uuidInts,
 } from './tag';
 import { stackTag, stackOf, textOf } from './itemnbt';
 import { DYES } from './entitydata';
@@ -104,6 +104,8 @@ export function blockEntityData(g: Game, e: BlockEntity): Compound {
     case 'sculk_sensor': put(c, 'last_vibration_frequency', int(e.freq ?? 0)); put(c, 'listener', compound({ selector: compound({ tick: long(-1) }), event_delay: int(0) })); break;
     case 'sculk_shrieker': put(c, 'warning_level', int(e.warning ?? 0)); put(c, 'listener', compound({ selector: compound({ tick: long(-1) }), event_delay: int(0) })); break;
     case 'sculk_catalyst': put(c, 'cursors', list([])); break;
+    // ConduitBlockEntity.saveAdditional: the monster it hunts (EntityReference.store)
+    case 'conduit': { const ints = e.conduitTarget ? uuidInts(e.conduitTarget) : null; if (ints) put(c, 'Target', intArray(ints)); break; }
     case 'jigsaw': saveJigsawData(e.jig ?? freshJigsaw(), c); break;
     case 'structure_block': saveStructureData(e.sb ?? freshStructure((g.blocks.get(g.world.getState(e.x, e.y, e.z), 'mode') ?? 'load') as StructMode), c); break;
     case 'test_block': saveTestBlockData(e.tb ?? { mode: (g.blocks.get(g.world.getState(e.x, e.y, e.z), 'mode') ?? 'start') as TestMode, message: '', powered: false }, c); break;
@@ -156,6 +158,7 @@ export function loadBlockEntityData(g: Game, e: BlockEntity, tag: Compound) {
     }
     case 'sculk_sensor': e.freq = getInt(tag, 'last_vibration_frequency', 0); break;
     case 'sculk_shrieker': e.warning = getInt(tag, 'warning_level', 0); break;
+    case 'conduit': { const t = tag.v.get('Target'); g.conduits.state(e).target = null; if (t?.t === 'int_array' && t.v.length === 4) e.conduitTarget = t.v.map((n: number) => (n >>> 0).toString(16).padStart(8, '0')).join('').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5'); else delete e.conduitTarget; break; }
     case 'structure_block': g.structureBlocks.load(e, tag); break;
     case 'jigsaw': g.jigsaws.load(e, tag); break;
     case 'test_block': e.tb = loadTestBlockData(tag); break;

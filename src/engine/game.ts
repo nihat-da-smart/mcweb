@@ -27,6 +27,7 @@ import { StructureBlocks } from '../game/structureblocks';
 import { Jigsaws } from '../game/jigsaws';
 import { JigsawBlockEditScreen } from '../ui/jigsaw';
 import { GameTests } from '../game/gametests';
+import { Conduits } from '../game/conduits';
 import { TestBlockEditScreen, TestInstanceBlockEditScreen } from '../ui/testblocks';
 import { Scoreboard } from '../game/scoreboard';
 import { Entities as CmdEntities } from '../game/cmd/ents';
@@ -821,6 +822,7 @@ export class Game {
     };
     this.special.bannerAt = (x, y, z) => { const p = this.survival.blockEntities.get(x, y, z)?.patterns; return p?.length ? this.special.patternTex!(p) : null; };
     this.special.potAt = (x, y, z, partial) => this.archaeology.potAt(x, y, z, partial);
+    this.special.conduitAt = (x, y, z) => { const e = this.survival.blockEntities.get(x, y, z); return e?.type === 'conduit' ? this.conduits.view(e) : null; };
     this.special.potTex = (st) => this.archaeology.potSides(st as ItemStack | null).map((i) => this.archaeology.sideTexture(i));
     this.ui = new UiManager($('ui') as HTMLCanvasElement, uiAssets);
     this.ui.narrate = (t, now) => { if (now) this.narrator.saySystemNow(t); else this.narrator.saySystem(t); };
@@ -1499,7 +1501,7 @@ export class Game {
     const rules = new Rules(this.blocks, this.info, this.worldgen.blockTags, this.worldgen.fluidTags ?? {}), shapes = new ShapeUpdater(this.blocks, this.info, rules);
     // blocks whose block entity does something every tick: it is made with the block
     const hopper = new Uint8Array(this.info.count);
-    for (let i = 0; i < hopper.length; i++) { const n = this.blocks.name(i); if (this.info.isA(n, 'HopperBlock') || this.info.isA(n, 'DaylightDetectorBlock') || this.info.isA(n, 'BeaconBlock') || this.info.isA(n, 'CampfireBlock') || this.info.isA(n, 'CreakingHeartBlock') || this.info.isA(n, 'TrialSpawnerBlock') || this.info.isA(n, 'VaultBlock') || this.info.isA(n, 'SculkSensorBlock') || this.info.isA(n, 'SculkShriekerBlock') || this.info.isA(n, 'SculkCatalystBlock')) hopper[i] = 1; }
+    for (let i = 0; i < hopper.length; i++) { const n = this.blocks.name(i); if (this.info.isA(n, 'HopperBlock') || this.info.isA(n, 'DaylightDetectorBlock') || this.info.isA(n, 'BeaconBlock') || this.info.isA(n, 'CampfireBlock') || this.info.isA(n, 'CreakingHeartBlock') || this.info.isA(n, 'TrialSpawnerBlock') || this.info.isA(n, 'VaultBlock') || this.info.isA(n, 'SculkSensorBlock') || this.info.isA(n, 'SculkShriekerBlock') || this.info.isA(n, 'SculkCatalystBlock') || this.info.isA(n, 'ConduitBlock')) hopper[i] = 1; }
     const store: SimStore = {
       get: (x, y, z) => world.getState(x, y, z),
       // (a hopper works from the moment it stands, a daylight detector, a beacon and a campfire too)
@@ -2019,6 +2021,7 @@ export class Game {
   readonly jigsaws = new Jigsaws(this);
   /** the game tests: test blocks, test instance blocks, their runs (/test) */
   readonly gameTests = new GameTests(this);
+  readonly conduits = new Conduits(this);
   /** who has which chest open (the player, copper golems): lids, sounds, a trapped chest's signal */
   readonly chestOpeners = new ChestOpeners(this);
   /** the player's name (what signs a book, and what commands call the player) */
@@ -3109,6 +3112,7 @@ export class Game {
       const sv = this.survival, pt = frame.partial, hasModels = this.entityModels.has('chest#main');
       let fishingLine: { rgba: number[]; pts: number[] } | null = null;
       // everything with a texture of its own goes into one set of batches: block entities, mobs, shadows, sprite particles
+      this.special.camYaw = frame.yaw; this.special.camPitch = frame.pitch;
       if (hasModels) this.special.build(frame.x, frame.y, frame.z, pt, this.gameTime); else this.special.batches.reset();
       frame.dynEntity = this.special.batches.list;
       this.glowBatches.reset(); frame.glowing = this.glowBatches.list;
