@@ -28,7 +28,7 @@ const merged = <T>(b: Record<string, T>, over: Map<string, T>): Record<string, T
  * references to other tags followed; an element that is not there, or a tag that cannot be built, fails the tag unless the
  * entry is optional. Keys and values in the form the game's data keeps them (`key` and `value`).
  */
-function buildTags(reg: TagRegistry, own: Record<string, unknown[]>, packs: Map<string, TagFile[]>, exists: (id: string) => boolean, key: (k: string) => string, value: (id: string) => string, errors: string[]): Record<string, string[]> {
+export function buildTags(reg: TagRegistry | string, own: Record<string, unknown[]>, packs: Map<string, TagFile[]>, exists: (id: string) => boolean, key: (k: string) => string, value: (id: string) => string, errors: string[]): Record<string, string[]> {
   const layers = new Map<string, TagFile[]>();
   // (the game's own entries are taken as optional: what this port lacks of them is left out rather than the tag)
   const ownEntry = (v: unknown) => { const id = typeof v === 'string' ? v : String((v as { id?: unknown }).id ?? ''), tag = id.startsWith('#'), raw = tag ? id.slice(1) : id; return { id: raw.includes(':') ? raw : 'minecraft:' + raw, tag, required: false }; };

@@ -70,6 +70,8 @@ self.onmessage = async (e: MessageEvent) => {
       // (the atlas, models and block states as the resource packs in use left them, or the transparency of the sprites: the
       // layer of each face follows it)
       if (m.assets) Object.assign(assets, m.assets); else if (Array.isArray(m.alpha)) assets.atlas.alpha = m.alpha;
+      // (the world generation of the world's data packs over the game's)
+      if (m.worldgenOverlay) Object.assign(worldgen, m.worldgenOverlay);
       const blocks = new Blocks(blocksJ), info = new StateInfo(statesJ), models = (meshModels = new StateModels(blocks, assets));
       const seed = BigInt(m.seed);
       // the noise loops run as WebAssembly where the browser has it (the same results, about three times as fast)
@@ -77,10 +79,12 @@ self.onmessage = async (e: MessageEvent) => {
       // another dimension: its noise settings, biome source, dimension type and feature order over the shared data
       const dim = String(m.dim ?? 'minecraft:overworld'), dd = worldgen.dims?.[dim];
       let wg = dd ? { ...worldgen, settings: dd.settings, dimension: dd.dimension, biomeParams: dd.biomeParams, featureOrder: dd.featureOrder ?? worldgen.featureOrder, dimId: dim } : worldgen;
-      // the world type's overworld: other noise settings (Large Biomes, Amplified), one biome (Single Biome), or superflat
-      const preset = String(m.worldGen?.preset ?? 'normal'), over = !dd;
-      if (over && worldgen.settingsVariants?.[preset]) wg = { ...worldgen, settings: worldgen.settingsVariants[preset] };
-      const flat = over && preset === 'flat' ? (m.worldGen?.flat ?? null) : null, single = over && preset === 'single_biome_surface' ? String(m.worldGen?.biome ?? 'minecraft:plains') : null;
+      // the world type's overworld: other noise settings (Large Biomes, Amplified), one biome (Single Biome), or superflat;
+      // a data pack's overworld takes the place of the world type's (WorldDimensions.bake), as its fixed biome does
+      const preset = String(m.worldGen?.preset ?? 'normal'), over = !dd, stem = over && !!worldgen.overworldStem;
+      if (over && !stem && worldgen.settingsVariants?.[preset]) wg = { ...worldgen, settings: worldgen.settingsVariants[preset] };
+      const flat = over && !stem && preset === 'flat' ? (m.worldGen?.flat ?? null) : null;
+      const single = (dd ? dd.fixedBiome : worldgen.fixedBiome) ?? (over && !stem && preset === 'single_biome_surface' ? String(m.worldGen?.biome ?? 'minecraft:plains') : null);
       gen = new TerrainGenerator(wg, blocks, seed, { flat, fixedBiome: single });
       zoom = new BiomeZoom(obfuscateSeed(seed));
       const tints = (meshTints = new Tints(blocks, gen.biomeNames, worldgen.biomes, m.grass, m.foliage, m.dry));

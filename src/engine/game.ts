@@ -78,6 +78,7 @@ import { ItemData } from '../shared/itemdata';
 import { Tints } from '../shared/tint';
 import { ResourcePacks, ResourceOverrides, useOverrides, res, overrides, setResourceFormat, type AtlasInfo } from './resourcepacks';
 import { packModels } from './packmodels';
+import { worldgenOverlay, useWorldgen, resetWorldgen } from '../game/packworldgen';
 import { useVariants } from '../game/mobs/variants';
 import { clearBannerImages } from '../ui/bannerimg';
 import { viewRot } from './gl';
@@ -468,6 +469,8 @@ export class Game {
   private uiJson: any = null; private baseArt: { info: AtlasInfo; atlas: HTMLImageElement; anim: HTMLImageElement | null; celestial: HTMLImageElement | null } | null = null;
   /** the game's own models, block states and item definitions (the resource packs' go over these), and whether the packs changed them or the atlas's layout (the workers are then given them) */
   private baseModels: Pick<AssetsJson, 'models' | 'blockstates' | 'items'> | null = null; private packedAssets = false;
+  /** what the world's data packs change of the world generation (given to the generator's workers) */
+  private worldgenOverlay: Record<string, any> | null = null;
   /** LevelRenderer's cache of what each block state looks like, let go when the models change */
   private resetLooks: (() => void) | null = null;
   /** the biomes' colours of the particles (the resource packs' colour maps) */
@@ -889,10 +892,23 @@ export class Game {
     const dim = travel?.dim ?? (typeof saved?.dim === 'string' && (saved.dim === OVERWORLD || this.worldgen.dims?.[saved.dim]) ? saved.dim : OVERWORLD);
     this.dim = dim; store.prefix = DIM_PREFIX[dim] ?? ''; borderCtx.wb = this.borderOf(dim);
     const dimSaved = await store.getMeta<any>('dim:' + dim);
+    // the world's data packs (read once for a world, before its generator starts: their world generation goes into it)
+    if (newServer) {
+      const pending = this.pendingPacks; this.pendingPacks = null;
+      try {
+        if (pending?.saveId === save.id) await pending.packs.copyTo(store);
+        await this.datapacks.open(store);
+        resetWorldgen(this.worldgen as unknown as Record<string, any>);
+        const wg = this.datapacks.worldgen(), errors = [...wg.errors];
+        this.worldgenOverlay = worldgenOverlay(this.worldgen, wg, errors);
+        useWorldgen(this.worldgen as unknown as Record<string, any>, this.worldgenOverlay);
+        for (const e of errors) console.warn(e);
+      } catch (e) { console.warn('data packs', e); this.worldgenOverlay = null; }
+    }
     // one worker per processor core, less two: this thread needs one for itself to keep the frames even, and the
     // browser draws on another. (The workers no longer stand idle between jobs, so fewer of them do more than before.)
     const nW = Math.max(2, Math.min(8, (navigator.hardwareConcurrency || 4) - 2));
-    const world = new World(this.blocks, this.info, this.renderer, store, seed.toString(), { grass: this.grass, foliage: this.foliage, dry: this.dry, assets: this.packedAssets ? this.meshAssets() : undefined, alpha: this.assets.atlas.alpha, dim, dimType: this.dimType(dim), worldGen: save.worldGen }, nW);
+    const world = new World(this.blocks, this.info, this.renderer, store, seed.toString(), { grass: this.grass, foliage: this.foliage, dry: this.dry, assets: this.packedAssets ? this.meshAssets() : undefined, alpha: this.assets.atlas.alpha, worldgenOverlay: this.worldgenOverlay, dim, dimType: this.dimType(dim), worldGen: save.worldGen }, nW);
     world.onError = (m) => console.error(m);
     world.renderDist = this.options.renderDistance;
     // nether portal blocks are counted as they come and go (PoiManager): the trips look for them
@@ -1030,10 +1046,8 @@ export class Game {
     // the world's data packs and their functions (the load tag runs at the first tick)
     if (newServer) {
       const pv = this.uiAssets.version?.pack_version; if (typeof pv?.data_major === 'number') setDataFormat(pv.data_major, typeof pv.data_minor === 'number' ? pv.data_minor : 0);
-      const pending = this.pendingPacks; this.pendingPacks = null;
       try {
-        if (pending?.saveId === save.id) await pending.packs.copyTo(store);
-        await this.datapacks.open(store); await this.reloadData(true);
+        await this.reloadData(true);
         // (LevelSummary.isExperimental: what the world list says of it)
         const exp = isExperimental(this.datapacks.features); if (!!save.experimental !== exp) { save.experimental = exp || undefined; this.saves.persist(); }
         this.sim.redstoneExperiments = this.datapacks.features.includes('minecraft:redstone_experiments');

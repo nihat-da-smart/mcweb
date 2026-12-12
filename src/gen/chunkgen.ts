@@ -106,7 +106,8 @@ export class TerrainGenerator {
     // (FlatLevelSource.getMinY, getGenDepth and getSeaLevel)
     if (this.flat) this.gen = { minY: 0, height: 384, seaLevel: -63 };
     if (data.dimension) { this.dimMinY = data.dimension.min_y; this.dimHeight = data.dimension.height; }
-    if (data.dimId === 'minecraft:the_end') this.end = new EndBiomeSource(rs.sampler(r.erosion));
+    // (the End's own biome source, unless a data pack gave the End a list of biomes)
+    if (data.dimId === 'minecraft:the_end' && !data.biomeParams?.length) this.end = new EndBiomeSource(rs.sampler(r.erosion));
     else if (!data.biomeParams) throw new Error('biome parameter table missing (run setup with the server jar)');
     this.source = new BiomeSource(data.biomeParams ?? []);
     this.biomeNames = this.end ? this.end.names : this.source.names;

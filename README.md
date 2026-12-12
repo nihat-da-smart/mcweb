@@ -890,7 +890,12 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   `/say`, `/me`, `/msg` and `/teammsg` put their messages), the mob variants of wolves, cats, pigs, cows, chickens,
   frogs and zombie nautiluses with their sound variants (a spawning mob takes the variant whose spawn conditions of the
   highest priority hold, by biome, moon brightness or structure; a pack's variant shows the picture its asset id names,
-  from a resource pack when the game has none), and their tags), and its functions: functions (lines read once,
+  from a resource pack when the game has none), and their tags), its world generation, read as the world opens and
+  before its generator starts (density functions, noises, noise settings, material rules, biomes and biome tags,
+  features, placed features, carvers, block state providers, processor lists, dimension types, and a dimension of the
+  game's own three with its noise settings and biome source: multi noise with the pack's own biomes and parameters or
+  a preset, a fixed biome or the End's, in place of the world type's; the order features are placed in is worked out
+  again for the biomes, as FeatureSorter does), and its functions: functions (lines read once,
   `#` comments, lines joined by a backslash, macros with `$` and `$(name)` filled in from
   `/function ... {...}` or `with` a block, entity or storage), `/function` (with "Function x returned n"), `/return`
   (`value`, `fail`, `run`), `execute if|unless function`, `/schedule`, `/reload` and `/datapack` (`list`, `enable` with
@@ -1146,8 +1151,9 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 
 ## Not there yet
 
-- the rest of what a data pack can change: world generation and dimensions; block tags reach the world generator only as
-  the game ships them
+- the rest of what a data pack can change: its structures (structure sets, template pools and structure templates),
+  dimensions beyond the game's three, and generators other than noise (debug, flat); block tags reach the world
+  generator only as the game ships them
 - what a resource pack does with shaders, the equipment (armour) definitions, TrueType fonts and fonts other than the
   default one (text components' `font`)
 - multiplayer

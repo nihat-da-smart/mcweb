@@ -33,6 +33,10 @@ export const WORLD_REGISTRIES = ['dialog', 'enchantment', 'jukebox_song', 'trim_
   'wolf_variant', 'wolf_sound_variant', 'cat_variant', 'cat_sound_variant', 'pig_variant', 'pig_sound_variant', 'cow_variant', 'cow_sound_variant', 'chicken_variant', 'chicken_sound_variant', 'frog_variant', 'zombie_nautilus_variant'];
 export const WORLD_TAGS = ['dialog', 'enchantment', 'painting_variant', 'banner_pattern', 'instrument', 'villager_trade', 'damage_type'];
 const WORLD_PATTERN = [...WORLD_REGISTRIES, ...WORLD_TAGS.map((t) => 'tags\\/' + t)].join('|');
+/** the world generation files of a pack (read as a world opens: the registries of its generator) */
+const WORLDGEN_FILE = /^data\/([^/]+)\/(worldgen\/(?:biome|block_state_provider|carver|density_function|feature|material_condition|material_rule|multi_noise_biome_source_parameter_list|noise|noise_settings|placed_feature|processor_list)|dimension|dimension_type|tags\/worldgen\/biome|tags\/worldgen\/structure)\/(.+)\.json$/;
+/** the world generation of the packs: each folder's files by their whole id, and the biome and structure tags in layers */
+export interface PackWorldgen { files: Map<string, Map<string, any>>; tags: Map<string, Map<string, TagFile[]>>; errors: string[] }
 /** the data files of a pack this port reads besides functions */
 const DATA_FILE = new RegExp('^data\\/([^/]+)\\/(loot_table|predicate|item_modifier|recipe|advancement|tags\\/item|tags\\/block|tags\\/entity_type|' + WORLD_PATTERN + ')\\/(.+)\\.json$');
 /** a tag file's entries: an id or a tag, required unless it says not */
@@ -286,6 +290,22 @@ export class DataPacks {
       }
     }
     return { functions, tags };
+  }
+  /** the world generation of the enabled packs, a later pack's file over an earlier one's (a tag's layers one over another) */
+  worldgen(): PackWorldgen {
+    const out: PackWorldgen = { files: new Map(), tags: new Map(), errors: [] };
+    for (const id of this.enabled) {
+      const p = this.pack(id); if (!p) continue;
+      for (const [path, bytes] of p.files) {
+        const m = WORLDGEN_FILE.exec(path); if (!m) continue;
+        const key = m[1] + ':' + m[3], folder = m[2];
+        try {
+          if (folder.startsWith('tags/')) { const t = folder.slice(5); let tags = out.tags.get(t); if (!tags) out.tags.set(t, (tags = new Map())); tags.set(key, [...(tags.get(key) ?? []), readTagFile(strFromU8(bytes))]); }
+          else { let files = out.files.get(folder); if (!files) out.files.set(folder, (files = new Map())); files.set(key, JSON.parse(strFromU8(bytes).replace(/^\uFEFF/, ''))); }
+        } catch (e) { out.errors.push(`Couldn't parse data file ${key} from ${folder}: ${e instanceof Error ? e.message : e}`); }
+      }
+    }
+    return out;
   }
   /** the rest of what the enabled packs hold, a later pack's file over an earlier one's (a tag's layers one over another) */
   data(): PackData {

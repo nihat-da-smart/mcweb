@@ -29,6 +29,11 @@ const bundle = {
   density: registry(path.join(wg, 'density_function')),
   noise: registry(path.join(wg, 'noise')),
   settings: readJson(path.join(wg, 'noise_settings/overworld.json')),
+  // every noise settings and dimension type by id (what a data pack's dimension may name)
+  noiseSettings: registry(path.join(wg, 'noise_settings')),
+  dimensionTypes: registry(path.join(data, 'dimension_type')),
+  // the multi noise parameter lists (their presets: the game's own biome lists of the overworld and the nether)
+  parameterLists: registry(path.join(wg, 'multi_noise_biome_source_parameter_list')),
   // the overworld's other noise settings (the Large Biomes and Amplified world types)
   settingsVariants: Object.fromEntries(['large_biomes', 'amplified'].map((k) => [k, readJson(path.join(wg, 'noise_settings', k + '.json'))])),
   // the world types (WorldPresetTags.NORMAL) and their overworld generators; the superflat presets (FlatLevelGeneratorPreset)
