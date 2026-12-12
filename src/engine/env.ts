@@ -20,13 +20,14 @@ const ATTRS: Record<string, AttrDef> = {
   // (gameplay/eyeblossom_open is a TriState: true, false, or 'default' where the flowers stay as they are)
   'gameplay/creaking_active': { type: 'bool', def: false }, 'gameplay/eyeblossom_open': { type: 'enum', def: 'default' },
   // the sounds of a place: not blended between biomes, the biome the position is in decides (see Env.point)
+  'audio/firefly_bush_sounds': { type: 'bool', def: false },
   'audio/background_music': { type: 'enum', def: {} }, 'audio/music_volume': { type: 'float', def: 1, min: 0, max: 1 }, 'audio/ambient_sounds': { type: 'enum', def: {} },
   'visual/ambient_particles': { type: 'enum', def: [] },
   // the drop of pointed dripstone with nothing over it (the Nether's is lava)
   'visual/default_dripstone_particle': { type: 'enum', def: { type: 'minecraft:dripping_dripstone_water' } },
 };
 /** the attributes that are not spatially interpolated: they are taken at one place, not blended over the biomes around it */
-const POINT = new Set(['audio/background_music', 'audio/music_volume', 'audio/ambient_sounds', 'visual/ambient_particles', 'visual/default_dripstone_particle']);
+const POINT = new Set(['audio/background_music', 'audio/music_volume', 'audio/ambient_sounds', 'visual/ambient_particles', 'visual/default_dripstone_particle', 'audio/firefly_bush_sounds']);
 const fr = Math.fround;
 function parse(def: AttrDef, v: any): Val {
   if (def.type === 'rgb' || def.type === 'argb') {

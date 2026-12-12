@@ -31,12 +31,13 @@ export const lightWord = (l: number) => (l < 0 ? 240 << 8 : ((l & 15) * 16) | ((
 export interface Reader { getState(x: number, y: number, z: number): number; getLight(x: number, y: number, z: number): number; }
 
 /** TerrainParticle: a tumbling fragment of a block texture */
-interface Particle { x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number; age: number; life: number; size: number; tex: number; uo: number; vo: number; color: number; onGround: boolean; stopped: boolean; trans: boolean; }
+interface Particle { x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number; age: number; life: number; size: number; tex: number; uo: number; vo: number; color: number; onGround: boolean; stopped: boolean; trans: boolean; /** BlockMarker: the whole sprite, still */ marker?: boolean }
 
 /**
  * SingleQuadParticle with its own sprites (textures/particle): poof, hearts, critical hits, explosions, smoke, flames, lava.
  * grow: how the size changes with age (0 fixed, 1 pops up within the first 32nd of its life, 2 flame, 3 lava);
- * lit: where the light comes from (0 the world, 1 full, 2 block light 15, 3 a flame that brightens with age)
+ * lit: where the light comes from (0 the world, 1 full, 2 block light 15, 3 a flame that brightens with age, 4 a portal's sky
+ * light rising, 5 a firefly's own glow (no sky light), 6 brightening with the fourth power of its age)
  */
 interface Sprite {
   kind: string; x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number; age: number; life: number; size: number;
@@ -52,8 +53,12 @@ interface Sprite {
   fade?: number[] | null; trail?: boolean; twinkle?: boolean;
   /** VibrationSignalParticle: where it flies to (null: the listener is gone), and its turn and tilt towards it */
   tgt?: () => number[] | null; rot?: number; rotO?: number; tilt?: number; tiltO?: number;
-  /** SingleQuadParticle.roll: the quad turned in the plane of the screen (SculkChargeParticle) */
-  roll?: number;
+  /** SingleQuadParticle.roll: the quad turned in the plane of the screen (SculkChargeParticle), and the roll of the tick before (oRoll) */
+  roll?: number; rollO?: number;
+  /** FallingParticle (the falling leaves): its wind, swirl and flow, the spin and how fast it changes */
+  leaf?: { wind: number; swirl: boolean; flow: boolean; xs: number; zs: number; period: number; rot: number; spin: number };
+  /** FallingDustParticle: how fast it turns; SulfurBubbleParticle: where it rose from, where it stops, its first size, its last height */
+  spinRate?: number; bubble?: number[];
   /** DustColorTransitionParticle: the colour it goes from (r, g, b) to its own over its life */
   from?: number[];
   /** ShriekParticle: ticks before it shows and starts to rise */
@@ -159,6 +164,16 @@ export class Effects {
     if (power !== 1) { vx *= power; vy = (vy - 0.1) * power + 0.1; vz *= power; }
     this.particles.push({ x, y, z, ox: x, oy: y, oz: z, vx, vy, vz, age: 0, life, size, tex, uo: R() * 3, vo: R() * 3, color, onGround: false, stopped: false, trans });
   }
+  /**
+   * BlockMarker (block_marker): the block's particle sprite, half a block across, still for four seconds (a barrier or a
+   * light held in creative shows where they are)
+   */
+  marker(state: number, x: number, y: number, z: number) {
+    const tex = this.particleSprite(state); if (tex < 0 || this.particles.length > 16384) return;
+    this.particles.push({ x, y, z, ox: x, oy: y, oz: z, vx: 0, vy: 0, vz: 0, age: 0, life: 80, size: 0.5, tex, uo: 0, vo: 0, color: pack(1, 1, 1, 1), onGround: false, stopped: true, trans: this.models.assets.atlas.alpha[tex] === 2, marker: true });
+  }
+  /** the colour a block's tint gives it at a place (BlockColors.getColor with tint index 0), -1 for none */
+  blockTint(state: number, x: number, y: number, z: number): number { return this.tints.color(state, 0, x, y, z, this.biomeAt); }
   /** BreakingItemParticle: a crumb of an item's texture (food being eaten, a tool or a piece of armour that breaks) */
   item(id: string, x: number, y: number, z: number, xa: number, ya: number, za: number, mul = 0.1) {
     if (this.particles.length > 16384) return;
@@ -278,9 +293,72 @@ export class Effects {
         p.r = p.g = p.b = R() * 0.3 + 0.7; p.size = 0.1 * (R() * R() * 6.0 + 1.0); p.life = Math.trunc(16.0 / (R() * 0.8 + 0.2)) + 2; byAge();
         break;
       }
-      case 'happy_villager': case 'composter': case 'egg_crack': { // SuspendedTownParticle (HappyVillagerProvider, ComposterFillProvider, EggCrackProvider): specks that hang in the air
+      case 'happy_villager': case 'composter': case 'egg_crack': case 'mycelium': { // SuspendedTownParticle (HappyVillagerProvider, ComposterFillProvider, EggCrackProvider, and Provider: mycelium's grey specks): specks that hang in the air
         scatter(xa, ya, za); p.vx *= 0.02; p.vy *= 0.02; p.vz *= 0.02; p.friction = 0.99; p.physics = false; p.size *= R() * 0.6 + 0.5;
         p.life = kind === 'composter' ? 3 + Math.floor(R() * 5) : Math.trunc(20.0 / (R() * 0.8 + 0.2)); p.tex = frames[Math.floor(R() * frames.length)];
+        if (kind === 'mycelium') { const br = Math.fround(R()) * 0.1 + 0.2; p.r = p.g = p.b = br; }
+        break;
+      }
+      // FallingLeavesParticle (FallingParticle): a leaf that falls for up to fifteen seconds, spinning, swirling about (pale
+      // oak, poplars and tinted leaves) or blown away (cherry), gone where it lands or hits a wall
+      case 'cherry_leaves': case 'pale_oak_leaves': case 'red_poplar_leaves': case 'orange_poplar_leaves': case 'yellow_poplar_leaves': case 'tinted_leaves': {
+        const cherry = kind === 'cherry_leaves', fall = cherry ? 0.25 : 0.07, wind = cherry ? 2.0 : 10.0, scale = cherry ? 1.0 : 2.0, start = cherry ? 0.0 : 0.021, f = Math.fround;
+        const rot = f((R() < 0.5 ? -30 : 30) * (Math.PI / 180)), spin = f((R() < 0.5 ? -5 : 5) * (Math.PI / 180));
+        p.life = 300; p.gravity = f(f(fall * 1.2) * 0.0025); p.friction = 1; p.vy = -start;
+        const size = f(scale * (R() < 0.5 ? 0.05 : 0.075)); p.size = size; p.bw = size / 2; p.bh = size;
+        const pr = f(R());
+        p.leaf = { wind, swirl: !cherry, flow: cherry, xs: Math.cos(pr * 60 * (Math.PI / 180)) * wind, zs: Math.sin(pr * 60 * (Math.PI / 180)) * wind, period: (1000 + pr * 3000) * (Math.PI / 180), rot, spin };
+        p.roll = p.rollO = 0; p.tex = frames[Math.floor(R() * frames.length)];
+        if (rgb) { p.r = rgb[0]; p.g = rgb[1]; p.b = rgb[2]; }
+        break;
+      }
+      // FireflyParticle: a speck that wanders in the air for ten to fifteen seconds, glowing and fading in and out (gone in
+      // anything but air)
+      case 'firefly': {
+        scatter(0.5 - R(), R() < 0.5 ? ya : -ya, 0.5 - R()); p.speedUp = true; p.friction = 0.96; p.size *= 0.75 * 1.5; p.bw = 0.15; p.bh = 0.3;
+        p.vx *= 0.8; p.vy *= 0.8; p.vz *= 0.8; p.life = 200 + Math.floor(R() * 101); p.a = 0; p.lit = 5;
+        break;
+      }
+      // FallingDustParticle: dust of the block (its dust colour) that sinks slowly, turning, popping up within its first 32nd
+      case 'falling_dust': {
+        p.size *= 0.67499995; p.life = Math.max(Math.trunc(Math.trunc(32.0 / (R() * 0.8 + 0.2)) * 0.9), 1); p.grow = 1;
+        p.spinRate = (Math.fround(R()) - 0.5) * 0.1; p.roll = p.rollO = Math.fround(R()) * Math.PI * 2;
+        if (rgb) { p.r = rgb[0]; p.g = rgb[1]; p.b = rgb[2]; }
+        byAge();
+        break;
+      }
+      // BubbleColumnUpParticle: rises in a bubble column, gone out of water; WaterCurrentDownParticle: spirals down in a
+      // whirlpool column for one and a half to four and a half seconds
+      case 'bubble_column_up': {
+        p.gravity = -0.125; p.friction = 0.85; p.bw = 0.01; p.bh = 0.02; p.size *= R() * 0.6 + 0.2;
+        p.vx = xa * 0.2 + (R() * 2 - 1) * 0.02; p.vy = ya * 0.2 + (R() * 2 - 1) * 0.02; p.vz = za * 0.2 + (R() * 2 - 1) * 0.02;
+        p.life = Math.trunc(40.0 / (R() * 0.8 + 0.2));
+        break;
+      }
+      case 'current_down': {
+        p.life = Math.floor(R() * 60) + 30; p.physics = false; p.vx = 0; p.vy = -0.05; p.vz = 0; p.bw = 0.01; p.bh = 0.02; p.size *= R() * 0.6 + 0.2;
+        p.spinRate = 0;
+        break;
+      }
+      // SuspendedParticle.UnderwaterProvider: a bluish speck that hangs in the water
+      case 'underwater': {
+        p.y -= 0.125; p.oy = p.y; p.bw = 0.005; p.bh = 0.01; p.size *= R() * 0.6 + 0.2; p.life = Math.trunc(16.0 / (R() * 0.8 + 0.2));
+        p.physics = false; p.friction = 1; p.gravity = 0; p.r = 0.4; p.g = 0.4; p.b = 0.7; p.tex = frames[Math.floor(R() * frames.length)];
+        break;
+      }
+      // FlyTowardsPositionParticle.EnchantProvider: a glyph from a bookshelf flies in towards the enchanting table, dipping at
+      // the end, brightening as it goes
+      case 'enchant': {
+        p.sx = x; p.sy = y; p.sz = z; p.vx = xa; p.vy = ya; p.vz = za; p.x = p.ox = x + xa; p.y = p.oy = y + ya; p.z = p.oz = z + za;
+        p.size = 0.1 * (Math.fround(R()) * 0.5 + 0.2); const br = Math.fround(R()) * 0.6 + 0.4; p.r = 0.9 * br; p.g = 0.9 * br; p.b = br;
+        p.physics = false; p.still = true; p.life = Math.trunc(Math.fround(R()) * 10) + 30; p.lit = 6; p.tex = frames[Math.floor(R() * frames.length)];
+        break;
+      }
+      // SulfurBubbleParticle: a bubble rising out of potent sulfur through its water up to three blocks, swelling, wiggling
+      case 'sulfur_bubbles': {
+        p.gravity = -0.04; p.friction = 0.85; p.bw = 0.01; p.bh = 0.02; p.life = 0x7fffffff;
+        p.vx = xa * 0.2 + (R() * 2 - 1) * 0.02; p.vz = ya * 0.2 + (R() * 2 - 1) * 0.02;
+        const s0 = 0.02 + 0.02 * Math.fround(R()); p.size = s0; p.bubble = [y, y + 3, s0, y];
         break;
       }
       case 'heart': case 'angry_villager': { // HeartParticle
@@ -364,9 +442,9 @@ export class Effects {
         if (kind === 'small_flame') p.size *= 0.5;
         break;
       }
-      case 'dust': { // DustParticle with a colour (scale 1)
-        scatter(xa, ya, za); p.friction = 0.96; p.speedUp = true; p.vx *= 0.1; p.vy *= 0.1; p.vz *= 0.1; p.size *= 0.75;
-        p.life = Math.max(Math.trunc(8.0 / (R() * 0.8 + 0.2)), 1); p.grow = 1; byAge();
+      case 'dust': { // DustParticle with a colour, and its scale as the power (DustParticleBase: the size and the life scaled by it)
+        scatter(xa, ya, za); p.friction = 0.96; p.speedUp = true; p.vx *= 0.1; p.vy *= 0.1; p.vz *= 0.1; p.size *= 0.75 * power;
+        p.life = Math.max(Math.trunc(Math.trunc(8.0 / (R() * 0.8 + 0.2)) * power), 1); p.grow = 1; byAge();
         const base = R() * 0.4 + 0.6, c = rgb ?? [1, 1, 1];
         p.r = (R() * 0.2 + 0.8) * c[0] * base; p.g = (R() * 0.2 + 0.8) * c[1] * base; p.b = (R() * 0.2 + 0.8) * c[2] * base;
         break;
@@ -490,6 +568,17 @@ export class Effects {
       case 'landing_honey':
         p.bw = 0.005; p.bh = 0.01; p.gravity = 1.5; p.life = Math.trunc(128 / (R() * 0.8 + 0.2)); p.r = 0.522; p.g = 0.408; p.b = 0.082;
         break;
+      // DripParticle.ObsidianTearHangProvider, ObsidianTearFallProvider and ObsidianTearLandProvider: purple drops of crying
+      // obsidian that glow, hang for five seconds, fall and spread where they land
+      case 'dripping_obsidian_tear':
+        p.bw = 0.005; p.bh = 0.01; p.life = 100; p.gravity = 0.0003; p.friction = 0.98 * 0.02; p.r = 0.51171875; p.g = 0.03125; p.b = 0.890625; p.lit = 2;
+        break;
+      case 'falling_obsidian_tear':
+        p.bw = 0.005; p.bh = 0.01; p.gravity = 0.25; p.life = Math.trunc(64 / (R() * 0.8 + 0.2)); p.r = 0.51171875; p.g = 0.03125; p.b = 0.890625; p.lit = 2;
+        break;
+      case 'landing_obsidian_tear':
+        p.bw = 0.005; p.bh = 0.01; p.gravity = 1.5; p.life = Math.trunc(28 / (R() * 0.8 + 0.2)); p.r = 0.51171875; p.g = 0.03125; p.b = 0.890625; p.lit = 2;
+        break;
       // DripParticle.SporeBlossomFallProvider: a green speck that sinks slowly and is gone where it lands
       case 'falling_spore_blossom':
         p.bw = 0.005; p.bh = 0.01; p.gravity = 0.125; p.life = Math.trunc(64 / (Math.fround(R()) * 0.8 + 0.1)); p.r = 0.32; p.g = 0.5; p.b = 0.22;
@@ -557,7 +646,44 @@ export class Effects {
       if (p.kind === 'dripping_water' || p.kind === 'dripping_lava') this.spawn(p.kind === 'dripping_water' ? 'falling_water' : 'falling_lava', p.x, p.y, p.z);
       if (p.kind === 'dripping_dripstone_water' || p.kind === 'dripping_dripstone_lava') this.spawn(p.kind.replace('dripping', 'falling'), p.x, p.y, p.z);
       if (p.kind === 'dripping_honey') this.spawn('falling_honey', p.x, p.y, p.z);
+      if (p.kind === 'dripping_obsidian_tear') this.spawn('falling_obsidian_tear', p.x, p.y, p.z);
       return false;
+    }
+    // FallingParticle.tick: the leaf's own fall: blown along its flow and round its swirl more and more as it ages, spinning
+    // faster; gone where it lands, or once it stops sideways against something
+    if (p.leaf) {
+      const L = p.leaf, rel = Math.min(Math.fround(p.age / 300), 1); let xa = 0, za = 0;
+      if (L.flow) { xa += L.xs * Math.pow(rel, 1.25); za += L.zs * Math.pow(rel, 1.25); }
+      if (L.swirl) { xa += rel * Math.cos(rel * L.period) * L.wind; za += rel * Math.sin(rel * L.period) * L.wind; }
+      p.vx += xa * 0.0025; p.vz += za * 0.0025; p.vy -= p.gravity;
+      L.rot = Math.fround(L.rot + L.spin / 20); p.rollO = p.roll; p.roll = Math.fround((p.roll ?? 0) + L.rot / 20);
+      const m = this.collide(p, p.vx, p.vy, p.vz, p.bw, p.bh);
+      p.x += m[0]; p.y += m[1]; p.z += m[2];
+      p.onGround = m[1] !== p.vy && p.vy < 0;
+      if (m[0] !== p.vx) p.vx = 0; if (m[2] !== p.vz) p.vz = 0;
+      if (p.onGround || (p.age > 1 && (p.vx === 0 || p.vz === 0))) return false;
+      return true;
+    }
+    // FallingDustParticle.tick: it turns (not once it lies on the ground), sinks a little faster each tick to a limit
+    if (p.kind === 'falling_dust') {
+      p.tex = p.frames[Math.trunc((p.age * (p.frames.length - 1)) / p.life)] ?? p.frames[p.frames.length - 1];
+      p.rollO = p.roll; p.roll = Math.fround((p.roll ?? 0) + Math.PI * (p.spinRate ?? 0) * 2);
+      if (p.onGround) p.rollO = p.roll = 0;
+      const m = this.collide(p, p.vx, p.vy, p.vz, p.bw, p.bh);
+      p.x += m[0]; p.y += m[1]; p.z += m[2];
+      p.onGround = m[1] !== p.vy && p.vy < 0;
+      if (m[0] !== p.vx) p.vx = 0; if (m[2] !== p.vz) p.vz = 0;
+      p.vy = Math.max(p.vy - 0.003, -0.14);
+      return true;
+    }
+    // WaterCurrentDownParticle.tick: round and round as it sinks, gone out of the water
+    if (p.kind === 'current_down') {
+      const a = p.spinRate ?? 0;
+      p.vx = (p.vx + 0.6 * Math.cos(a)) * 0.07; p.vz = (p.vz + 0.6 * Math.sin(a)) * 0.07;
+      p.x += p.vx; p.y += p.vy; p.z += p.vz;
+      if ((this.info.fluid[this.level.getState(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z))] & 3) !== 1) return false;
+      p.spinRate = Math.fround(a + 0.08);
+      return true;
     }
     // VibrationSignalParticle.tick: towards the listener by the share of the ticks left, turned along the way
     if (p.kind === 'vibration') {
@@ -569,12 +695,12 @@ export class Effects {
     }
     // FlyTowardsPositionParticle.tick: back towards where it started, falling away at the end; its alpha (LifetimeAlpha from
     // nothing to 0.6 over the last three quarters of its life); FlyStraightTowardsParticle.tick: straight in, blue to white
-    if (p.kind === 'vault_connection' || p.kind === 'ominous_spawning') {
+    if (p.kind === 'vault_connection' || p.kind === 'ominous_spawning' || p.kind === 'enchant') {
       const t = Math.fround(p.age / p.life), pos = 1 - t;
-      if (p.kind === 'vault_connection') {
+      if (p.kind !== 'ominous_spawning') {
         let pp = 1 - pos; pp *= pp; pp *= pp;
         p.x = p.sx! + p.vx * pos; p.y = p.sy! + p.vy * pos - pp * 1.2; p.z = p.sz! + p.vz * pos;
-        p.a = 0.6 * Math.min(Math.max((t - 0.25) / 0.75, 0), 1);
+        if (p.kind === 'vault_connection') p.a = 0.6 * Math.min(Math.max((t - 0.25) / 0.75, 0), 1);
       } else {
         p.x = p.sx! + p.vx * pos; p.y = p.sy! + p.vy * pos; p.z = p.sz! + p.vz * pos;
         // ARGB.srgbLerp from 0xff45aefe to white
@@ -623,7 +749,24 @@ export class Effects {
     const k = p.kind;
     // PortalParticle.tick: a curve from where it was put towards (and past) the start point
     if (k === 'portal' && p.sx !== undefined) { const t = p.age / p.life, a = -t + t * t * 2, b = 1 - a; p.x = p.sx + p.vx * b; p.y = p.sy! + p.vy * b + (1 - t); p.z = p.sz! + p.vz * b; }
-    if (k === 'bubble' && (this.info.fluid[this.level.getState(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z))] & 3) !== 1) return false;
+    if ((k === 'bubble' || k === 'bubble_column_up') && (this.info.fluid[this.level.getState(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z))] & 3) !== 1) return false;
+    // FireflyParticle.tick: gone in anything but air; it fades in and out, and now and then (and on its first tick) sets off
+    // another way
+    if (k === 'firefly') {
+      if (!(this.info.flags[this.level.getState(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z))] & 1)) return false;
+      p.a = fireflyFade(Math.min(Math.max(Math.fround(p.age / p.life), 0), 1), 0.3, 0.5);
+      if (Math.fround(Math.random()) > 0.95 || p.age === 1) { const R = () => Math.fround(Math.random()); p.vx = -0.05 + 0.1 * R(); p.vy = -0.05 + 0.1 * R(); p.vz = -0.05 + 0.1 * R(); }
+    }
+    // SulfurBubbleParticle.tick: gone out of still water, at the top of its rise or once it stops rising; it wiggles sideways
+    // and swells with the height it has risen
+    if (k === 'sulfur_bubbles' && p.bubble) {
+      const B = p.bubble, st = this.level.getState(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)), fl = this.info.fluid[st];
+      if ((fl & 3) !== 1 || !(fl & 4) || p.y >= B[1] || p.y <= B[3]) return false;
+      const w = () => Math.fround(Math.random()) * 0.003 * (Math.random() < 0.5 ? 1 : -1) * 0.5;
+      p.vx += w(); p.vz += w();
+      const m = this.collide(p, p.vx, 0, p.vz, p.bw, p.bh); p.x += m[0]; p.z += m[2];
+      p.size = B[2] + Math.fround((p.y - B[0]) / (B[1] - B[0])) * (0.15 - B[2]); B[3] = p.y;
+    }
     // (a drop that landed is gone half the time, and so is one inside a block or a fluid)
     if (k === 'rain' || k === 'splash') {
       if (p.onGround && Math.random() < 0.5) return false;
@@ -636,6 +779,7 @@ export class Effects {
     // a falling drop of honey that lands spreads, with its drip; nectar is just gone
     if (k === 'falling_honey' && p.onGround) { this.spawn('landing_honey', p.x, p.y, p.z); this.onDrip?.(p.x, p.y, p.z); return false; }
     if ((k === 'falling_nectar' || k === 'falling_spore_blossom') && p.onGround) return false;
+    if (k === 'falling_obsidian_tear' && p.onGround) { this.spawn('landing_obsidian_tear', p.x, p.y, p.z); return false; }
     if (k === 'dripping_water' || k === 'dripping_lava' || k === 'falling_water' || k === 'falling_lava' || k === 'landing_lava' || k === 'dripping_dripstone_water' || k === 'dripping_dripstone_lava' || k === 'falling_dripstone_water' || k === 'falling_dripstone_lava') {
       // a falling drop that lands splashes (water) or spreads (lava); one of pointed dripstone is heard
       // (DripstoneFallAndLandParticle.postMoveUpdate)
@@ -746,6 +890,7 @@ export class Effects {
     for (const p of ps) {
       p.ox = p.x; p.oy = p.y; p.oz = p.z;
       if (p.age++ >= p.life) continue;
+      if (p.marker) { ps[n++] = p; continue; }
       p.vy -= 0.04;
       if (!p.stopped) {
         const m = this.collide(p, p.vx, p.vy, p.vz);
@@ -878,8 +1023,8 @@ export class Effects {
     const atlas = this.models.assets.atlas;
     for (const p of this.particles) {
       const x = p.ox + (p.x - p.ox) * partial - camX, y = p.oy + (p.y - p.oy) * partial - camY, z = p.oz + (p.z - p.oz) * partial - camZ, s = p.size;
-      const ax = atlas.x[p.tex], ay = atlas.y[p.tex], asz = atlas.size[p.tex];
-      const u0 = (ax + ((p.uo + 1) / 4) * asz) / atlas.width, u1 = (ax + (p.uo / 4) * asz) / atlas.width, v0 = (ay + (p.vo / 4) * asz) / atlas.height, v1 = (ay + ((p.vo + 1) / 4) * asz) / atlas.height;
+      const ax = atlas.x[p.tex], ay = atlas.y[p.tex], asz = atlas.size[p.tex], q4 = p.marker ? 1 : 4;
+      const u0 = (ax + ((p.uo + 1) / q4) * asz) / atlas.width, u1 = (ax + (p.uo / q4) * asz) / atlas.width, v0 = (ay + (p.vo / q4) * asz) / atlas.height, v1 = (ay + ((p.vo + 1) / q4) * asz) / atlas.height;
       const lw = lightWord(this.level.getLight(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z))), out = p.trans ? this.trans : this.solid;
       // corners (-1,-1) (-1,1) (1,1) (1,-1) with uv (u1,v1) (u1,v0) (u0,v0) (u0,v1)
       const c = [[-1, -1, u1, v1], [-1, 1, u1, v0], [1, 1, u0, v0], [1, -1, u0, v1]];
@@ -972,6 +1117,10 @@ export class Effects {
         if (p.lit === 2) bl = 240; else if (p.lit === 3) bl = Math.min(bl + Math.trunc(Math.min(Math.max(t, 0), 1) * 240), 240);
         // PortalParticle.getLightCoords: the sky part of the light rises towards the end
         else if (p.lit === 4) sk = Math.min(sky + Math.trunc((p.age / p.life) ** 4 * 240), 240);
+        // FireflyParticle.getLightCoords: only its own glow, fading in and out
+        else if (p.lit === 5) { bl = Math.min(Math.trunc(255 * fireflyFade(Math.min(Math.max(Math.fround((p.age + partial) / p.life), 0), 1), 0.1, 0.3)), 240); sk = 0; }
+        // FlyTowardsPositionParticle.getLightCoords: block light added with the fourth power of its age
+        else if (p.lit === 6) { const e = (p.age / p.life) ** 4; bl = Math.min(bl + Math.trunc(e * 240), 240); }
         lw = bl | (sk << 8);
       }
       // DustColorTransitionParticle.lerpColors: from its first colour to its last over its life (and a tick)
@@ -993,7 +1142,7 @@ export class Effects {
       }
       // SingleQuadParticle.extract with a roll: the quad turned in the plane of the screen
       if (p.roll) {
-        const c = Math.cos(p.roll), sn = Math.sin(p.roll);
+        const roll = p.rollO !== undefined ? p.rollO + (p.roll - p.rollO) * partial : p.roll, c = Math.cos(roll), sn = Math.sin(roll);
         for (const k of SPRITE_ORDER) { const q = SPRITE_CORNERS[k], a = q[0] * c - q[1] * sn, d = q[0] * sn + q[1] * c; b.vert(x + (rx * a + ux * d) * s, y + (ry * a + uy * d) * s, z + (rz * a + uz * d) * s, q[2], q[3], color, lw); }
         continue;
       }
@@ -1003,6 +1152,11 @@ export class Effects {
       for (const k of SPRITE_ORDER) { const q = SPRITE_CORNERS[k]; b.vert(x + (rx * q[0] + ux * q[1]) * s, y + (ry * q[0] + uy * q[1]) * s, z + (rz * q[0] + uz * q[1]) * s, sub ? (sub[0] + 1 - q[2]) / 4 : q[2], sub ? (sub[1] + q[3]) / 4 : q[3], color, lw); }
     }
   }
+}
+/** FireflyParticle.getFadeAmount: in over the first share of its life, out over the last */
+function fireflyFade(progress: number, fadeIn: number, fadeOut: number): number {
+  if (progress >= 1 - fadeIn) return (1 - progress) / fadeIn;
+  return progress <= fadeOut ? progress / fadeOut : 1;
 }
 // the entity shader's diffuse term for a normal that points up
 const FLAME_SHADE = diffuse(0, 1, 0);

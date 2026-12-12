@@ -4,7 +4,28 @@ import type { Game } from '../engine/game';
 import { F } from '../shared/stateinfo';
 
 const NONE = 0, TORCH = 1, WALL_TORCH = 2, REDSTONE_TORCH = 3, REDSTONE_WALL_TORCH = 4, FURNACE = 5, SMOKER = 6, BLAST_FURNACE = 7, FIRE = 8, CAMPFIRE = 9, LAVA = 10, LEAVES = 11, ROD = 12, PORTAL = 13, BREWING = 14,
-  END_PORTAL = 15, END_GATEWAY = 16, END_ROD = 17, ANCHOR = 18, HIVE = 19, CANDLE = 20, HEART = 21, EYEBLOSSOM = 22, SCULK = 23, DRIPSTONE = 24, DRIED_GHAST = 25, SPORE = 26;
+  END_PORTAL = 15, END_GATEWAY = 16, END_ROD = 17, ANCHOR = 18, HIVE = 19, CANDLE = 20, HEART = 21, EYEBLOSSOM = 22, SCULK = 23, DRIPSTONE = 24, DRIED_GHAST = 25, SPORE = 26,
+  CRYING_OBSIDIAN = 27, BUBBLE_COLUMN = 28, BRUSHABLE = 29, DEAD_BUSH = 30, DRY_GRASS = 31, SAND = 32, FALLING = 33, ENDER_CHEST = 34, ENCHANTING_TABLE = 35,
+  FIREFLY_BUSH = 36, HANGING_MOSS = 37, LEVER = 38, MYCELIUM = 39, REDSTONE_ORE = 40, REDSTONE_WIRE = 41, REPEATER = 42, POTENT_SULFUR = 43, WITHER_ROSE = 44,
+  WET_SPONGE = 45;
+/**
+ * FallingParticlesLeavesBlock: the chance a tick that a leaf falls from leaves with nothing full under them, and the leaf
+ * (TintedParticleLeavesBlock: tinted_leaves in the colour of the block; azaleas: tinted_leaves of a set colour)
+ */
+const LEAF_FALL: Record<string, [number, string, number | 'tint']> = {
+  oak_leaves: [0.01, 'tinted_leaves', 'tint'], birch_leaves: [0.01, 'tinted_leaves', 'tint'], jungle_leaves: [0.01, 'tinted_leaves', 'tint'],
+  acacia_leaves: [0.01, 'tinted_leaves', 'tint'], dark_oak_leaves: [0.01, 'tinted_leaves', 'tint'], mangrove_leaves: [0.01, 'tinted_leaves', 'tint'],
+  cherry_leaves: [0.1, 'cherry_leaves', 0], pale_oak_leaves: [0.02, 'pale_oak_leaves', 0],
+  red_poplar_leaves: [0.01, 'red_poplar_leaves', 0], orange_poplar_leaves: [0.01, 'orange_poplar_leaves', 0], yellow_poplar_leaves: [0.01, 'yellow_poplar_leaves', 0],
+  azalea_leaves: [0.01, 'tinted_leaves', -9399763], flowering_azalea_leaves: [0.01, 'tinted_leaves', -9399763],
+};
+const POPLARS = new Set(['red_poplar_leaves', 'orange_poplar_leaves', 'yellow_poplar_leaves']);
+/** RedstoneWireBlock.COLORS: the dust's colour at each power */
+const WIRE_COLORS = Array.from({ length: 16 }, (_, i) => { const f = Math.fround, p = f(i / 15); return [f(p * 0.6 + (p > 0 ? 0.4 : 0.3)), Math.min(Math.max(f(f(p * p * 0.7) - 0.5), 0), 1), Math.min(Math.max(f(f(p * p * 0.6) - 0.7), 0), 1)].map((c) => Math.trunc(c * 255) / 255); });
+/** EnchantingTableBlock.BOOKSHELF_OFFSETS: the ring two blocks out, at the table's height and one above */
+const BOOKSHELF_OFFSETS: number[][] = [];
+for (let x = -2; x <= 2; x++) for (let y = 0; y <= 1; y++) for (let z = -2; z <= 2; z++) if (Math.abs(x) === 2 || Math.abs(z) === 2) BOOKSHELF_OFFSETS.push([x, y, z]);
+BOOKSHELF_OFFSETS.sort((a, c) => a[2] - c[2] || a[1] - c[1] || a[0] - c[0]);
 /** CandleBlock.PARTICLE_OFFSETS (by the number of candles) and CandleCakeBlock's: where the wicks burn, in sixteenths */
 const WICKS: number[][][] = [[], [[8, 8, 8]], [[6, 7, 8], [10, 8, 7]], [[8, 5, 10], [6, 7, 8], [9, 8, 7]], [[7, 5, 9], [10, 7, 9], [6, 7, 6], [9, 8, 6]]];
 /** AbstractCandleBlock.getParticleOffsets: the wicks of a candle block or a candle cake, as fractions of the block */
@@ -49,19 +70,99 @@ export class Ambient {
       else if (name === 'pointed_dripstone' && b.get(s, 'vertical_direction') === 'down' && b.get(s, 'thickness') === 'tip' && b.get(s, 'waterlogged') === 'false') kinds[s] = DRIPSTONE;
       else if (name === 'dried_ghast') kinds[s] = DRIED_GHAST;
       else if (name === 'spore_blossom') kinds[s] = SPORE;
+      else if (name === 'crying_obsidian') kinds[s] = CRYING_OBSIDIAN;
+      else if (name === 'bubble_column') kinds[s] = BUBBLE_COLUMN;
+      else if (info.isA(name, 'BrushableBlock')) kinds[s] = BRUSHABLE;
+      else if (info.isA(name, 'ShortDryGrassBlock') || info.isA(name, 'TallDryGrassBlock')) kinds[s] = DRY_GRASS;
+      else if (info.isA(name, 'DryVegetationBlock')) kinds[s] = DEAD_BUSH;
+      else if (info.isA(name, 'SandBlock')) kinds[s] = SAND;
+      else if (info.isA(name, 'FallingBlock')) kinds[s] = FALLING;
+      else if (name === 'ender_chest') kinds[s] = ENDER_CHEST;
+      else if (name === 'enchanting_table') kinds[s] = ENCHANTING_TABLE;
+      else if (name === 'firefly_bush') kinds[s] = FIREFLY_BUSH;
+      else if (name === 'pale_hanging_moss') kinds[s] = HANGING_MOSS;
+      else if (name === 'lever' && b.get(s, 'powered') === 'true') kinds[s] = LEVER;
+      else if (name === 'mycelium') kinds[s] = MYCELIUM;
+      else if (info.isA(name, 'RedStoneOreBlock') && b.get(s, 'lit') === 'true') kinds[s] = REDSTONE_ORE;
+      else if (name === 'redstone_wire' && b.get(s, 'power') !== '0') kinds[s] = REDSTONE_WIRE;
+      else if (name === 'repeater' && b.get(s, 'powered') === 'true') kinds[s] = REPEATER;
+      else if (name === 'potent_sulfur' && b.has('potent_sulfur') && b.get(s, 'state') !== 'dry') kinds[s] = POTENT_SULFUR;
+      else if (name === 'wither_rose') kinds[s] = WITHER_ROSE;
+      else if (name === 'wet_sponge') kinds[s] = WET_SPONGE;
       // TorchBlock.flameParticle
       if (kinds[s] === TORCH || kinds[s] === WALL_TORCH) this.flame[name] = name.startsWith('soul') ? 'soul_fire_flame' : name.startsWith('copper') ? 'copper_fire_flame' : 'flame';
     }
   }
   tick() {
     const g = this.game, p = g.player, w = g.world, kinds = this.kinds, xt = Math.floor(p.x), yt = Math.floor(p.y), zt = Math.floor(p.z), ri = (n: number) => Math.floor(Math.random() * n);
-    const flags = g.info.flags, fx = g.effects, R = Math.random;
+    const flags = g.info.flags, fx = g.effects, R = Math.random, fluid = g.info.fluid;
+    // ClientLevel.getMarkerParticleTarget: a barrier or a light in a creative player's hand shows where those blocks are
+    const held = g.survival.creative ? g.survival.inv.held?.id : undefined, marker = held === 'barrier' || held === 'light' ? g.blocks.block(held) : -1;
     for (let i = 0; i < 1334; i++) {
       const r = i & 1 ? 32 : 16, x = xt + ri(r) - ri(r), y = yt + ri(r) - ri(r), z = zt + ri(r) - ri(r), s = w.getState(x, y, z);
       if (s !== 0 && kinds[s] !== NONE) this.animate(kinds[s], s, x, y, z);
+      // FluidState.animateTick (water: its sound where it flows, specks where it stands or falls) and the drops it lets
+      // through the block under it
+      if (fluid[s] & 3) this.fluid(s, fluid[s], x, y, z);
+      if (marker >= 0 && g.blocks.stateBlock[s] === marker) fx.marker(s, x + 0.5, y + 0.5, z + 0.5);
       // ClientLevel.doAnimateTick: the biome's own particles in whatever is not a full block (ash, spores)
       if (!(flags[s] & F.FULL_COLLISION)) { const l = this.particlesAt(x, y, z); for (const e of l) if (Math.fround(R()) <= e.p) fx.spawn(e.type, x + R(), y + R(), z + R()); }
     }
+  }
+  /** WaterFluid.animateTick, and ClientLevel.trySpawnDripParticles for the drop the fluid lets through (one time in ten) */
+  private fluid(s: number, fl: number, x: number, y: number, z: number) {
+    const g = this.game, fx = g.effects, R = Math.random, info = g.info, water = (fl & 3) === 1;
+    if (water) {
+      if (!(fl & 4) && !(fl & 8)) { if (Math.floor(R() * 64) === 0) g.sounds.play('block.water.ambient', Math.fround(R()) * 0.25 + 0.75, Math.fround(R()) + 0.5, [x + 0.5, y + 0.5, z + 0.5]); }
+      else if (Math.floor(R() * 10) === 0) fx.spawn('underwater', x + R(), y + R(), z + R());
+    }
+    if (Math.floor(R() * 10) !== 0) return;
+    const drip = water ? 'dripping_water' : 'dripping_lava', topSolid = (info.sturdy[s] & 1) === 1, w = g.world, below = w.getState(x, y - 1, z);
+    if (info.fluid[below] & 3) return;
+    const box = (st: number) => { const sh = info.shapes[info.collision[st]]; let lo = Infinity, hi = -Infinity, x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity; for (let k = 0; k < sh.length; k += 6) { lo = Math.min(lo, sh[k + 1]); hi = Math.max(hi, sh[k + 4]); x0 = Math.min(x0, sh[k]); x1 = Math.max(x1, sh[k + 3]); z0 = Math.min(z0, sh[k + 2]); z1 = Math.max(z1, sh[k + 5]); } return { lo, hi, x0, x1, z0, z1 }; };
+    const sh = box(below), lerp = (t: number, a: number, c: number) => a + t * (c - a);
+    if (sh.hi < 1) { if (topSolid) fx.spawn(drip, lerp(R(), x, x + 1), y - 1 + 1 - 0.05, lerp(R(), z, z + 1)); return; }
+    if (g.sim.rules.tag('impermeable')[below]) return;
+    const at = (py: number) => fx.spawn(drip, lerp(R(), x + sh.x0, x + sh.x1), py, lerp(R(), z + sh.z0, z + sh.z1));
+    if (sh.lo > 0) { at(y - 1 + sh.lo - 0.05); return; }
+    const b2 = w.getState(x, y - 2, z);
+    if (box(b2).hi < 1 && !(info.fluid[b2] & 3)) at(y - 1 - 0.05);
+  }
+  /** Block.isFaceFull of the collision shape's top: a box of it covers the whole top of the block */
+  private collisionTopFull(s: number): boolean {
+    const sh = this.game.info.shapes[this.game.info.collision[s]];
+    for (let k = 0; k < sh.length; k += 6) if (sh[k + 4] >= 1 && sh[k] <= 0 && sh[k + 3] >= 1 && sh[k + 2] <= 0 && sh[k + 5] >= 1) return true;
+    return false;
+  }
+  /** FallingBlock.isFree: air, fire, a fluid, or what is replaced */
+  private free(s: number): boolean { const fl = this.game.info.flags[s]; return (fl & (F.AIR | F.LIQUID | F.REPLACEABLE)) !== 0 || this.game.sim.rules.tag('fire')[s] === 1; }
+  /** FallingBlock.getDustColor (sand, red sand and gravel their own, concrete powder and anvils their map colour, the dragon egg black); the others' map colour */
+  private dustColor(s: number): number {
+    const n = this.game.blocks.name(s);
+    if (n === 'sand') return 14406560; if (n === 'red_sand') return 11098145; if (n === 'gravel') return -8356741; if (n === 'dragon_egg') return -16777216;
+    return this.game.info.mapColor[s];
+  }
+  /** AmbientDesertBlockSoundsPlayer.shouldPlayDesertDryVegetationBlockSounds: the two blocks down are desert ground */
+  private desertGround(x: number, y: number, z: number): boolean { const t = this.game.sim.rules.tag('triggers_ambient_desert_dry_vegetation_block_sounds'), w = this.game.world; return !!t[w.getState(x, y, z)] && !!t[w.getState(x, y - 1, z)]; }
+  /** AmbientDesertBlockSoundsPlayer.shouldPlayAmbientSandSound: open sand eight blocks out on at least three of the four sides */
+  private desertSand(x: number, y: number, z: number): boolean {
+    const w = this.game.world, t = this.game.sim.rules.tag('triggers_ambient_desert_sand_block_sounds'), air = (s: number) => (this.game.info.flags[s] & F.AIR) !== 0;
+    const column = (cx: number, cy: number, cz: number): boolean => {
+      const surface = w.topY(cx, cz) - 1;
+      if (Math.abs(surface - cy) > 5) {
+        let yy = cy + 6, above = w.getState(cx, yy, cz); yy--;
+        for (let i = 0; i < 10; i++) { const cur = w.getState(cx, yy, cz); if (air(above) && t[cur]) return true; above = cur; yy--; }
+        return false;
+      }
+      return air(w.getState(cx, surface + 1, cz)) && !!t[w.getState(cx, surface, cz)];
+    };
+    let found = 0, checked = 0;
+    for (const [dx, dz] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+      if (column(x + dx * 8, y, z + dz * 8) && found++ >= 3) return true;
+      checked++;
+      if (4 - checked + found < 3) return false;
+    }
+    return false;
   }
   private partsEnv: unknown = null; private partsByBiome = new Map<number, { type: string; p: number }[]>();
   /** the visual/ambient_particles of the biome a block is in, kept per biome */
@@ -206,10 +307,28 @@ export class Ambient {
         break;
       }
       case LEAVES: {
+        const below = g.world.getState(x, y - 1, z), name = b.name(s);
         // LeavesBlock.makeDrippingWaterParticles: rain on the leaves drips from under them, unless a solid floor is right there
-        if (!g.weather.rainingAt(x, y + 1, z) || Math.floor(R() * 15) !== 1) break;
-        const below = g.world.getState(x, y - 1, z);
-        if (!(g.info.flags[below] & F.CAN_OCCLUDE) || ((g.info.sturdy[below] >> 1) & 1) !== 1) fx.spawn('dripping_water', x + R(), y - 0.05, z + R());
+        if (g.weather.rainingAt(x, y + 1, z) && Math.floor(R() * 15) === 1 && (!(g.info.flags[below] & F.CAN_OCCLUDE) || ((g.info.sturdy[below] >> 1) & 1) !== 1)) fx.spawn('dripping_water', x + R(), y - 0.05, z + R());
+        // AmbientLeavesBlockSoundPlayer (the poplars'): one time in 300 their rustle, with a natural log beside them and three
+        // more of the same leaves around
+        if (POPLARS.has(name) && Math.floor(R() * 300) === 0) {
+          const logs = g.sim.rules.tag('required_for_poplar_leaf_ambience'); let nLogs = 0, nLeaves = 0;
+          for (const [dx, dz] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
+            const n = g.world.getState(x + dx, y, z + dz);
+            if (logs[n]) nLogs++;
+            if (b.stateBlock[n] === b.stateBlock[s]) nLeaves++;
+            if (nLogs === 1 && nLeaves === 3) { g.sounds.play('block.poplar_leaves.ambient', 1, 1, [x, y, z]); break; }
+          }
+        }
+        // FallingParticlesLeavesBlock.makeFallingLeavesParticles: now and then a leaf falls from under leaves with nothing full below
+        const fall = LEAF_FALL[name];
+        if (fall && !(Math.fround(R()) >= fall[0]) && !this.collisionTopFull(below)) {
+          let rgb: number[] | undefined;
+          if (fall[2] === 'tint') { const c = fx.blockTint(s, x, y, z); if (c >= 0) rgb = [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255]; }
+          else if (fall[2] !== 0) { const c = fall[2]; rgb = [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255]; }
+          fx.spawn(fall[1], x + R(), y - 0.05, z + R(), 0, 0, 0, rgb);
+        }
         break;
       }
       case ROD: {
@@ -234,6 +353,142 @@ export class Ambient {
         }
         break;
       }
+      // CryingObsidianBlock.animateTick: one time in five a tear on a side (not the top) that is open
+      case CRYING_OBSIDIAN: {
+        if (Math.floor(R() * 5) !== 0) break;
+        const d = Math.floor(R() * 6); if (d === 1) break;
+        const st = DIR6[d], n = g.world.getState(x + st[0], y + st[1], z + st[2]);
+        if ((g.info.flags[s] & F.CAN_OCCLUDE) && ((g.info.sturdy[n] >> (d ^ 1)) & 1) === 1) break;
+        fx.spawn('dripping_obsidian_tear', x + (st[0] === 0 ? R() : 0.5 + st[0] * 0.6), y + (st[1] === 0 ? R() : 0.5 + st[1] * 0.6), z + (st[2] === 0 ? R() : 0.5 + st[2] * 0.6));
+        break;
+      }
+      // BubbleColumnBlock.animateTick: bubbles rising (two) or a whirl sinking, and now and then their sound
+      case BUBBLE_COLUMN: {
+        const f = Math.fround;
+        if (b.get(s, 'drag') === 'true') {
+          fx.spawn('current_down', x + 0.5, y + 0.8, z);
+          if (Math.floor(R() * 200) === 0) g.sounds.play('block.bubble_column.whirlpool_ambient', f(0.2 + f(R()) * 0.2), f(0.9 + f(R()) * 0.15), [x, y, z]);
+        } else {
+          fx.spawn('bubble_column_up', x + 0.5, y, z + 0.5, 0, 0.04, 0);
+          fx.spawn('bubble_column_up', x + f(R()), y + f(R()), z + f(R()), 0, 0.04, 0);
+          if (Math.floor(R() * 200) === 0) g.sounds.play('block.bubble_column.upwards_ambient', f(0.2 + f(R()) * 0.2), f(0.9 + f(R()) * 0.15), [x, y, z]);
+        }
+        break;
+      }
+      // FallingBlock.animateTick (and BrushableBlock's): dust falls from under it where there is room below
+      case FALLING: case BRUSHABLE: case SAND: {
+        if (Math.floor(R() * 16) === 0 && this.free(g.world.getState(x, y - 1, z))) { const c = this.dustColor(s); fx.spawn('falling_dust', x + R(), y - 0.05, z + R(), 0, 0, 0, [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255]); }
+        // AmbientDesertBlockSoundsPlayer.playAmbientSandSounds: sand open to the sky in a desert now and then
+        if (kind === SAND && (g.world.getState(x, y + 1, z) === 0) && Math.floor(R() * 2100) === 0 && this.desertSand(x, y, z)) g.sounds.play('block.sand.idle', 1, 1, [x, y, z]);
+        break;
+      }
+      // AmbientDesertBlockSoundsPlayer: a dead bush (less often on red sand and terracotta) and dry grass on the desert's
+      // ground; the dry grass is heard where the player is
+      case DEAD_BUSH: {
+        if (Math.floor(R() * 130) !== 0) break;
+        const under = b.name(g.world.getState(x, y - 1, z));
+        if ((under === 'red_sand' || g.sim.rules.tag('terracotta')[g.world.getState(x, y - 1, z)]) && Math.floor(R() * 3) !== 0) break;
+        if (this.desertGround(x, y - 1, z)) g.sounds.play('block.deadbush.idle', 1, 1, [x, y, z]);
+        break;
+      }
+      case DRY_GRASS: if (Math.floor(R() * 200) === 0 && this.desertGround(x, y - 1, z)) g.sounds.play('block.dry_grass.ambient', 1, 1); break;
+      // EnderChestBlock.animateTick: three specks of the portal drifting across it
+      case ENDER_CHEST:
+        for (let i = 0; i < 3; i++) {
+          const fx2 = Math.floor(R() * 2) * 2 - 1, fz = Math.floor(R() * 2) * 2 - 1, f = Math.fround;
+          fx.spawn('portal', x + 0.5 + 0.25 * fx2, y + f(R()), z + 0.5 + 0.25 * fz, f(R()) * fx2, (f(R()) - 0.5) * 0.125, f(R()) * fz);
+        }
+        break;
+      // EnchantingTableBlock.animateTick: glyphs fly in from the bookshelves that power it
+      case ENCHANTING_TABLE: {
+        const rules = g.sim.rules, provider = rules.tag('enchantment_power_provider'), transmitter = rules.tag('enchantment_power_transmitter'), w = g.world, f = Math.fround;
+        for (const o of BOOKSHELF_OFFSETS) {
+          if (Math.floor(R() * 16) !== 0 || !provider[w.getState(x + o[0], y + o[1], z + o[2])] || !transmitter[w.getState(x + Math.trunc(o[0] / 2), y + o[1], z + Math.trunc(o[2] / 2))]) continue;
+          fx.spawn('enchant', x + 0.5, y + 2, z + 0.5, o[0] + f(R()) - 0.5, o[1] - f(R()) - 1, o[2] + f(R()) - 0.5);
+        }
+        break;
+      }
+      // FireflyBushBlock.animateTick: at night now and then its sound where it is open to the sky; fireflies about it in the dark
+      case FIREFLY_BUSH: {
+        const w = g.world;
+        if (Math.floor(R() * 30) === 0 && g.env.point('audio/firefly_bush_sounds', w.biomeQuart(x >> 2, y >> 2, z >> 2), g.dayTime) && g.mobs.heightNoLeavesAt(x, z) <= y) g.sounds.play('block.firefly_bush.idle', 1, 1, [x + 0.5, y + 0.5, z + 0.5]);
+        const l = w.getLight(x, y, z), raw = l < 0 ? 15 : Math.max(l & 15, (l >> 4) - g.skyDarken());
+        if (raw <= 13 && R() <= 0.7) fx.spawn('firefly', x + R() * 10 - 5, y + R() * 5, z + R() * 10 - 5);
+        break;
+      }
+      // HangingMossBlock.animateTick: one time in 500 its sound under pale oak
+      case HANGING_MOSS: {
+        if (Math.floor(R() * 500) !== 0) break;
+        const above = g.world.getState(x, y + 1, z);
+        if (g.sim.rules.tag('pale_oak_logs')[above] || b.name(above) === 'pale_oak_leaves') g.sounds.play('block.pale_hanging_moss.idle', 1, 1, [x, y, z]);
+        break;
+      }
+      // LeverBlock.animateTick: a powered lever now and then a small red speck at its tip
+      case LEVER: {
+        if (Math.fround(R()) >= 0.25) break;
+        const face = b.get(s, 'face'), facing = b.get(s, 'facing') ?? 'north', opp = FACE_STEP[OPPOSITE[facing]], conn = face === 'ceiling' ? FACE_STEP.down : face === 'floor' ? FACE_STEP.up : FACE_STEP[facing], oc = [-conn[0], -conn[1], -conn[2]];
+        fx.spawn('dust', x + 0.5 + 0.1 * opp[0] + 0.2 * oc[0], y + 0.5 + 0.1 * opp[1] + 0.2 * oc[1], z + 0.5 + 0.1 * opp[2] + 0.2 * oc[2], 0, 0, 0, REDSTONE, 0.5);
+        break;
+      }
+      // MyceliumBlock.animateTick: one time in ten a grey speck over it
+      case MYCELIUM: if (Math.floor(R() * 10) === 0) fx.spawn('mycelium', x + R(), y + 1.1, z + R()); break;
+      // RedStoneOreBlock.animateTick: a lit ore gives off red specks on every face that shows
+      case REDSTONE_ORE:
+        for (let d = 0; d < 6; d++) {
+          const st = DIR6[d]; if (g.info.flags[g.world.getState(x + st[0], y + st[1], z + st[2])] & F.SOLID_RENDER) continue;
+          fx.spawn('dust', x + (st[0] ? 0.5 + 0.5625 * st[0] : Math.fround(R())), y + (st[1] ? 0.5 + 0.5625 * st[1] : Math.fround(R())), z + (st[2] ? 0.5 + 0.5625 * st[2] : Math.fround(R())), 0, 0, 0, REDSTONE);
+        }
+        break;
+      // RedstoneWireBlock.animateTick: powered dust gives off specks of its colour along its lines (up the side it climbs)
+      case REDSTONE_WIRE: {
+        const col = WIRE_COLORS[+(b.get(s, 'power') ?? 0)], f = Math.fround;
+        const line = (side: number[], along: number[], from: number, to: number) => {
+          const span = to - from; if (f(R()) >= f(0.2 * span)) return;
+          const pos = from + span * f(R());
+          fx.spawn('dust', x + 0.5 + 0.4375 * side[0] + pos * along[0], y + 0.5 + 0.4375 * side[1] + pos * along[1], z + 0.5 + 0.4375 * side[2] + pos * along[2], 0, 0, 0, col);
+        };
+        for (const h of ['north', 'east', 'south', 'west']) {
+          const c = b.get(s, h), hs = FACE_STEP[h];
+          if (c === 'up') { line(hs, FACE_STEP.up, -0.5, 0.5); line(FACE_STEP.down, hs, 0, 0.5); }
+          else if (c === 'side') line(FACE_STEP.down, hs, 0, 0.5);
+          else line(FACE_STEP.down, hs, 0, 0.3);
+        }
+        break;
+      }
+      // RepeaterBlock.animateTick: a powered repeater gives off a speck by its torch or the one its delay sets
+      case REPEATER: {
+        const st = FACE_STEP[b.get(s, 'facing') ?? 'north'], px = x + 0.5 + (R() - 0.5) * 0.2, py = y + 0.4 + (R() - 0.5) * 0.2, pz = z + 0.5 + (R() - 0.5) * 0.2;
+        const off = (R() < 0.5 ? (+(b.get(s, 'delay') ?? 1)) * 2 - 1 : -5) / 16;
+        fx.spawn('dust', px + off * st[0], py, pz + off * st[2], 0, 0, 0, REDSTONE);
+        break;
+      }
+      // PotentSulfurBlock.animateTick: under still water, bubbles rise from it, and now and then its gas is heard
+      case POTENT_SULFUR: {
+        const above = g.world.getState(x, y + 1, z), fl = g.info.fluid[above];
+        if ((fl & 3) !== 1 || !(fl & 4)) break;
+        for (let i = 0; i < 2; i++) fx.spawn('sulfur_bubbles', x + Math.fround(R()), y + 1 + Math.fround(R()), z + Math.fround(R()));
+        if (Math.floor(R() * 10) === 0) g.sounds.play('block.potent_sulfur.noxious_gas', 1, 1, [x, y, z]);
+        break;
+      }
+      // WitherRoseBlock.animateTick: wisps of smoke from about its middle
+      case WITHER_ROSE: {
+        const sh = g.info.shapes[g.info.outline[s]]; let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+        for (let k = 0; k < sh.length; k += 6) { x0 = Math.min(x0, sh[k]); x1 = Math.max(x1, sh[k + 3]); z0 = Math.min(z0, sh[k + 2]); z1 = Math.max(z1, sh[k + 5]); }
+        const cx = x + (sh.length ? (x0 + x1) / 2 : 0.5), cz = z + (sh.length ? (z0 + z1) / 2 : 0.5);
+        for (let i = 0; i < 3; i++) if (R() < 0.5) fx.spawn('smoke', cx + R() / 5, y + (0.5 - R()), cz + R() / 5);
+        break;
+      }
+      // WetSpongeBlock.animateTick: water drips from an open side (not the top)
+      case WET_SPONGE: {
+        const d = Math.floor(R() * 6); if (d === 1) break;
+        const st = DIR6[d], n = g.world.getState(x + st[0], y + st[1], z + st[2]);
+        if ((g.info.flags[s] & F.CAN_OCCLUDE) && ((g.info.sturdy[n] >> (d ^ 1)) & 1) === 1) break;
+        let px = x, py = y, pz = z;
+        if (d === 0) { py -= 0.05; px += R(); pz += R(); }
+        else { py += R() * 0.8; if (st[0] !== 0) { pz += R(); px += st[0] > 0 ? 1.1 : 0.05; } else { px += R(); pz += st[2] > 0 ? 1.1 : 0.05; } }
+        fx.spawn('dripping_water', px, py, pz);
+        break;
+      }
       case LAVA: {
         // LavaFluid.animateTick: pops and sparks where there is air above
         const above = g.world.getState(x, y + 1, z);
@@ -251,3 +506,6 @@ export class Ambient {
 }
 // DustParticleOptions.REDSTONE
 const REDSTONE = [1, 0, 0];
+/** Direction.values(): down, up, north, south, west, east */
+const DIR6 = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]];
+const OPPOSITE: Record<string, string> = { north: 'south', south: 'north', east: 'west', west: 'east', up: 'down', down: 'up' };
