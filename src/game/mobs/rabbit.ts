@@ -2,7 +2,7 @@
 // monsters, raids carrot farms, and comes in the colours of its biome.
 import { Mob, MobDef, MobWorld, SpawnCheck } from './entity';
 import { MoveControl } from './nav';
-import { FloatGoal, PanicGoal, BreedGoal, TemptGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, AvoidEntityGoal, MoveToBlockGoal } from './goals';
+import { FloatGoal, PanicGoal, BreedGoal, TemptGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, AvoidEntityGoal, MoveToBlockGoal, ClimbOnTopOfPowderSnowGoal } from './goals';
 
 const f = Math.fround, RAD = 180 / Math.PI;
 export const RABBIT_VARIANTS = ['brown', 'white', 'black', 'white_splotched', 'gold', 'salt'];
@@ -154,7 +154,7 @@ export function rabbit(): MobDef {
     breed: (child, parent, partner, biome) => { child.data.variant = parent.rnd.int(20) === 0 ? variantFor(parent, biome) : parent.rnd.int(2) === 0 ? partner.data.variant : parent.data.variant; },
     goals: (m) => {
       const r = m as Rabbit;
-      m.goals.add(1, new FloatGoal(m)); m.goals.add(1, new RabbitPanicGoal(r, 2.2)); m.goals.add(2, new BreedGoal(m, 0.8)); m.goals.add(3, new TemptGoal(m, 1.0, 'rabbit_food'));
+      m.goals.add(1, new FloatGoal(m)); m.goals.add(1, new ClimbOnTopOfPowderSnowGoal(m)); m.goals.add(1, new RabbitPanicGoal(r, 2.2)); m.goals.add(2, new BreedGoal(m, 0.8)); m.goals.add(3, new TemptGoal(m, 1.0, 'rabbit_food'));
       m.goals.add(4, new AvoidEntityGoal(m, { player: true }, 8, 2.2, 2.2)); m.goals.add(4, new AvoidEntityGoal(m, { mob: (o) => o.def.type === 'wolf' }, 10, 2.2, 2.2));
       m.goals.add(4, new AvoidEntityGoal(m, { mob: (o) => !!o.def.monster }, 4, 2.2, 2.2));
       m.goals.add(5, new RaidGardenGoal(r)); m.goals.add(6, new WaterAvoidingRandomStrollGoal(m, 0.6)); m.goals.add(11, new LookAtPlayerGoal(m, 10));

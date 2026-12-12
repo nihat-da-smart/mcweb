@@ -139,6 +139,8 @@ export interface MobWorld extends PathLevel {
   levelEvent?(type: number, x: number, y: number, z: number, data?: number): void;
   /** what raiders need: raids, villages, homes, the ominous banner */
   raids?: import('./raider').RaidHooks;
+  /** Heightmap MOTION_BLOCKING_NO_LEAVES: the first y above the column's top block that is not leaves */
+  heightNoLeaves?(x: number, z: number): number;
   sound(name: string | undefined, x: number, y: number, z: number, volume: number, pitch: number): void;
   inTag(item: string | null, tag: string): boolean;
   /** drops of an entity loot table */
@@ -865,14 +867,14 @@ export class Mob implements PathMob, Target {
     if (step) this.playSound(step, 0.15, 1);
     else { const t = w.info.soundTypes[w.info.blockData.get(w.blocks.name(on))?.sound ?? 0]; if (t) this.playSound(t[3], t[0] * 0.15, t[1]); }
   }
-  /** Entity.ticksFrozen and isInPowderSnow */
-  ticksFrozen = 0; inPowderSnow = false;
+  /** Entity.ticksFrozen, isInPowderSnow and wasInPowderSnow (last tick's) */
+  ticksFrozen = 0; inPowderSnow = false; wasInPowderSnow = false;
   /** Entity.canFreeze: not the mobs of the cold (strays, polar bears, snow golems) nor the wither */
   canFreeze(): boolean { return !this.def.tags?.has('freeze_immune_entity_types'); }
   protected insideBlocks() {
     const w = this.world, b = this.box();
     let snow = false; const melt: number[][] = [];
-    this.inPowderSnow = false;
+    this.wasInPowderSnow = this.inPowderSnow; this.inPowderSnow = false;
     for (let x = Math.floor(b[0] + 1.0e-5); x <= Math.floor(b[3] - 1.0e-5); x++) for (let y = Math.floor(b[1] + 1.0e-5); y <= Math.floor(b[4] - 1.0e-5); y++) for (let z = Math.floor(b[2] + 1.0e-5); z <= Math.floor(b[5] - 1.0e-5); z++) {
       const s = w.getState(x, y, z); if (s === 0) continue;
       const name = w.blocks.name(s);

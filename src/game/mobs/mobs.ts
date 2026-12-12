@@ -40,6 +40,7 @@ import { MOON_PHASES } from '../../engine/env';
 const MOON_BRIGHTNESS = [1, 0.75, 0.5, 0.25, 0, 0.25, 0.5, 0.75];
 import { species, SHEEP_COLORS } from './species';
 import { pickVariant, randomVariant, placeOf, useBiomeTags } from './variants';
+import { isVillagePoi } from '../poi';
 import { deathMessageOf } from '../survival';
 import { Piglin } from './piglin';
 import { EnderDragon, partBox, type DragonPart } from './dragon';
@@ -231,12 +232,15 @@ export class Mobs {
       raids: {
         raidAt: (x, y, z) => g.raids.raidAt(x, y, z),
         isVillage: (x, y, z) => g.raids.isVillage(x, y, z),
+        sectionsToVillage: (x, y, z, max) => g.raids.sectionsToVillage(x, y, z, max),
+        villagePoi: (x, y, z, d, ok) => { for (const p of g.pois.near(isVillagePoi, x, y, z, d, (q) => q.owners.length > 0)) if ((p.x - x) ** 2 + (p.y - y) ** 2 + (p.z - z) ** 2 <= d * d && ok([p.x, p.y, p.z])) return [p.x, p.y, p.z]; return null; },
         randomHome: (x, y, z, d, ok) => g.raids.randomHome(x, y, z, d, ok),
         ominousBanner: () => ominousBanner(),
         ringBell: (x, y, z) => g.sim.ringBell(x, y, z),
         celebrationRocket: (x, y, z, color, flight) => g.projectiles.mobRocket({ id: 'firework_rocket', count: 1, fireworks: { flight, explosions: [{ shape: 'burst', colors: [color], fade: [], trail: false, twinkle: false }] } }, x, y, z),
         items: (box) => self.world.villagers!.items(box),
       },
+      heightNoLeaves: (x, z) => self.heightNoLeavesAt(x, z),
       playerHas: (id) => sv().effects.has(id), playerHealth: () => sv().health,
       playerEffect: (id) => { const e = sv().effects.list.get(id); return e ? { amp: e.amp, dur: e.dur } : null; },
       removePlayerEffect: (id) => sv().effects.remove(id),

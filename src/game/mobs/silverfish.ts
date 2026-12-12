@@ -1,7 +1,7 @@
 // Silverfish: hides in infested stone, comes out when that is broken, calls the others out of their blocks when it is hurt,
 // and slips back into stone when it has nothing to do. The endermite: what an ender pearl's landing sometimes leaves.
 import { Mob, MobDef, MobWorld, HurtSource } from './entity';
-import { Goal, MOVE, FloatGoal, MeleeAttackGoal, RandomStrollGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, HurtByTargetGoal, PlayerTargetGoal } from './goals';
+import { Goal, MOVE, FloatGoal, MeleeAttackGoal, RandomStrollGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, HurtByTargetGoal, PlayerTargetGoal, ClimbOnTopOfPowderSnowGoal } from './goals';
 
 /** InfestedBlock.isCompatibleHostBlock: the blocks that have an infested twin */
 export const HOSTS = ['stone', 'cobblestone', 'stone_bricks', 'mossy_stone_bricks', 'cracked_stone_bricks', 'chiseled_stone_bricks', 'deepslate'];
@@ -61,7 +61,7 @@ export function silverfish(h: SilverfishHooks): MobDef {
     spawnRule: (c) => c.monsterGround() && !c.playerWithin(5),
     goals: (m) => {
       const s = m as Silverfish;
-      m.goals.add(1, new FloatGoal(m)); m.goals.add(3, new WakeUpFriends(s, h.open)); m.goals.add(4, new MeleeAttackGoal(m, 1, false)); m.goals.add(5, new MergeWithStone(m, h.hide));
+      m.goals.add(1, new FloatGoal(m)); m.goals.add(1, new ClimbOnTopOfPowderSnowGoal(m)); m.goals.add(3, new WakeUpFriends(s, h.open)); m.goals.add(4, new MeleeAttackGoal(m, 1, false)); m.goals.add(5, new MergeWithStone(m, h.hide));
       m.targets.add(1, new HurtByTargetGoal(m, true)); m.targets.add(2, new PlayerTargetGoal(m));
     },
   };
@@ -88,7 +88,7 @@ export function endermite(): MobDef {
     // Endermite.checkEndermiteSpawnRules: any light, and no player within five blocks (but a spawner puts one anywhere)
     spawnRule: (c) => c.monsterGround() && !c.playerWithin(5),
     goals: (m) => {
-      m.goals.add(1, new FloatGoal(m)); m.goals.add(2, new MeleeAttackGoal(m, 1, false)); m.goals.add(3, new WaterAvoidingRandomStrollGoal(m, 1));
+      m.goals.add(1, new FloatGoal(m)); m.goals.add(1, new ClimbOnTopOfPowderSnowGoal(m)); m.goals.add(2, new MeleeAttackGoal(m, 1, false)); m.goals.add(3, new WaterAvoidingRandomStrollGoal(m, 1));
       m.goals.add(7, new LookAtPlayerGoal(m, 8)); m.goals.add(8, new RandomLookAroundGoal(m));
       m.targets.add(1, new HurtByTargetGoal(m, true)); m.targets.add(2, new PlayerTargetGoal(m));
     },

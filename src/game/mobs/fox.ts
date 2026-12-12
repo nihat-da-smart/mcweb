@@ -4,7 +4,7 @@
 import { Mob, MobDef, MobWorld, HurtSource, Target } from './entity';
 import {
   Goal, MOVE, LOOK, JUMP, FloatGoal, PanicGoal, BreedGoal, FollowParentGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, LeapAtTargetGoal,
-  MeleeAttackGoal, AvoidEntityGoal, MoveToBlockGoal, NearestMobTargetGoal,
+  MeleeAttackGoal, AvoidEntityGoal, MoveToBlockGoal, NearestMobTargetGoal, ClimbOnTopOfPowderSnowGoal, landRandomPosScored,
 } from './goals';
 
 const f = Math.fround;
@@ -185,11 +185,11 @@ export function fox(biomeHas: (biome: string, tag: string) => boolean): MobDef {
     breed: (child, a, b) => { child.data.variant = a.rnd.int(2) === 0 ? a.data.variant : b.data.variant; child.data.trusted = true; },
     goals: (m) => {
       const fx = m as Fox, red = () => m.data.variant !== 'snow', isLand = (o: Mob) => o.def.type === 'chicken' || o.def.type === 'rabbit', isFish = (o: Mob) => !!o.def.school;
-      m.goals.add(0, new FloatGoal(m)); m.goals.add(2, new FoxPanicGoal(fx)); m.goals.add(3, new BreedGoal(m, 1.0));
+      m.goals.add(0, new FloatGoal(m)); m.goals.add(0, new ClimbOnTopOfPowderSnowGoal(m)); m.goals.add(2, new FoxPanicGoal(fx)); m.goals.add(3, new BreedGoal(m, 1.0));
       m.goals.add(4, new AvoidEntityGoal(m, { player: true }, 16, 1.6, 1.4)); m.goals.add(4, new AvoidEntityGoal(m, { mob: (o) => o.def.type === 'wolf' && !o.data.tame }, 8, 1.6, 1.4));
       m.goals.add(4, new AvoidEntityGoal(m, { mob: (o) => o.def.type === 'polar_bear' }, 8, 1.6, 1.4));
       m.goals.add(5, new StalkPreyGoal(fx)); m.goals.add(6, new PounceGoal(fx)); m.goals.add(7, new MeleeAttackGoal(m, 1.2, true)); m.goals.add(7, new SleepGoal(fx));
-      m.goals.add(8, new FollowParentGoal(m, 1.25)); m.goals.add(10, new EatBerriesGoal(fx)); m.goals.add(10, new LeapAtTargetGoal(m, 0.4));
+      m.goals.add(8, new FollowParentGoal(m, 1.25)); m.goals.add(9, new FoxStrollThroughVillageGoal(fx)); m.goals.add(10, new EatBerriesGoal(fx)); m.goals.add(10, new LeapAtTargetGoal(m, 0.4));
       m.goals.add(11, new WaterAvoidingRandomStrollGoal(m, 1.0)); m.goals.add(12, new LookAtPlayerGoal(m, 24)); m.goals.add(13, new PerchGoal(fx));
       // Fox.setTargetGoals: red foxes go first for chickens and rabbits, snow foxes for fish
       m.targets.add(4, new NearestMobTargetGoal(m, (o) => (red() ? isLand(o) : isFish(o)), false, 10));
@@ -198,3 +198,37 @@ export function fox(biomeHas: (biome: string, tag: string) => boolean): MobDef {
   };
 }
 export type { Target };
+/**
+ * Fox.FoxStrollThroughVillageGoal (StrollThroughVillageGoal every 100 ticks or so, at night): near a village, a fox that is
+ * not asleep, sitting, defending or hunting heads for a spot on land as deep in the village as it can find, ten blocks of
+ * the way at a time (at the surface there); a spot it cannot reach makes it wander eight blocks about instead
+ */
+class FoxStrollThroughVillageGoal extends Goal {
+  private wanted: number[] | null = null;
+  constructor(private f: Fox) { super(); this.flags = MOVE; }
+  private canMove() { const f = this.f; return !f.sleeping && !f.data.sitting && !f.data.defending && !f.target; }
+  canUse() {
+    const f = this.f, w = f.world, h = w.raids;
+    if (f.riders.length || w.brightOutside() || f.rnd.int(this.delay(200)) !== 0 || !h?.sectionsToVillage) return false;
+    if (h.sectionsToVillage(Math.floor(f.x), Math.floor(f.y), Math.floor(f.z), 6) > 6) return false;
+    const p = landRandomPosScored(f, 15, 7, (q) => -h.sectionsToVillage!(q[0], q[1], q[2], 6));
+    this.wanted = p ? [Math.floor(p[0]), Math.floor(p[1]), Math.floor(p[2])] : null;
+    return this.wanted !== null && this.canMove();
+  }
+  // (it goes on only while the path leads to the very spot, which the steps of ten blocks never do: one tick of it, and the
+  // fox walks the path it set)
+  canContinue() { return false; }
+  start() { this.f.clearStates(); }
+  tick() {
+    const f = this.f, w = f.world, p = this.wanted; if (!p || !f.nav.isDone()) return;
+    if ((p[0] + 0.5 - f.x) ** 2 + (p[1] + 0.5 - f.y) ** 2 + (p[2] + 0.5 - f.z) ** 2 < 100) return;
+    // ten blocks towards a point two fifths of the way back from the spot
+    const tx = p[0] + 0.5 + (f.x - p[0] - 0.5) * 0.4, tz = p[2] + 0.5 + (f.z - p[2] - 0.5) * 0.4, ty = p[1] + (f.y - p[1]) * 0.4;
+    const dx = tx - f.x, dy = ty - f.y, dz = tz - f.z, n = Math.hypot(dx, dy, dz) || 1;
+    const gx = Math.floor(f.x + (dx / n) * 10), gz = Math.floor(f.z + (dz / n) * 10), gy = w.heightNoLeaves?.(gx, gz) ?? Math.floor(f.y + (dy / n) * 10);
+    if (!f.nav.moveTo(gx, gy, gz, 1.0)) {
+      const rx = Math.floor(f.x) - 8 + f.rnd.int(16), rz = Math.floor(f.z) - 8 + f.rnd.int(16);
+      f.nav.moveTo(rx, w.heightNoLeaves?.(rx, rz) ?? Math.floor(f.y), rz, 1.0);
+    }
+  }
+}

@@ -295,9 +295,47 @@ export function dolphin(): MobDef {
       m.goals.add(0, new BreathAirGoal(m)); m.goals.add(0, new TryFindLiquidGoal(m)); m.goals.add(1, new SwimToTreasureGoal(d)); m.goals.add(2, new SwimWithPlayerGoal(d, 4));
       m.goals.add(4, new RandomSwimmingGoal(m, 1, 10)); m.goals.add(4, new RandomLookAroundGoal(m)); m.goals.add(5, new LookAtPlayerGoal(m, 6)); m.goals.add(5, new DolphinJumpGoal(d, 10));
       m.goals.add(6, new MeleeAttackGoal(m, 1.2, true)); m.goals.add(7, new MoveToItemGoal(d)); m.goals.add(8, new PlayWithItemsGoal(d));
+      m.goals.add(8, new FollowPlayerRiddenGoal(m, 'boat')); m.goals.add(8, new FollowPlayerRiddenGoal(m, 'nautilus'));
       m.goals.add(9, new AvoidEntityGoal(m, { mob: (o) => o.def.type === 'guardian' || o.def.type === 'elder_guardian' }, 8, 1, 1));
       // HurtByTargetGoal(Guardian): whoever hurt it, but not a guardian; the others around join in
       m.targets.add(1, new HurtByTargetGoal(m, true, (o) => !(o instanceof Mob && (o.def.type === 'guardian' || o.def.type === 'elder_guardian'))));
     },
   };
+}
+/** Direction.fromYRot: the horizontal way a yaw faces, as [x, z] */
+const facing = (yaw: number): [number, number] => { const i = Math.floor(yaw / 90 + 0.5) & 3; return i === 0 ? [0, 1] : i === 1 ? [-1, 0] : i === 2 ? [0, -1] : [1, 0]; };
+/**
+ * FollowPlayerRiddenEntityGoal (a boat, or a nautilus): while the player steers one within five blocks and keeps moving, the
+ * dolphin goes to the block behind it (one lower), then ten blocks ahead of it the way the player faces, falling back behind
+ * once more than twelve blocks off, swimming a little faster itself all the while (no flags: beside its other goals)
+ */
+class FollowPlayerRiddenGoal extends Goal {
+  private following = false; private recalc = 0; private ahead = false;
+  constructor(private m: Mob, private kind: 'boat' | 'nautilus') { super(); }
+  private moved(): boolean { const p = this.m.world.player; return Math.hypot(p.motion[0], p.motion[2]) > 1.0e-5; }
+  private ridden(): boolean {
+    const m = this.m, p = m.world.player, v = p.vehicle as { x: number; y: number; z: number; isBoat?: boolean; def?: { type: string }; width?: number; height?: number } | null;
+    if (!v || !p.alive) return false;
+    if (this.kind === 'boat' ? v.isBoat !== true : !(v instanceof Mob && (v.def.type === 'nautilus' || v.def.type === 'zombie_nautilus'))) return false;
+    const vw = (v.width ?? 1.375) / 2, vh = v.height ?? 0.5625, hw = m.width / 2 + 5;
+    return v.x + vw > m.x - hw && v.x - vw < m.x + hw && v.z + vw > m.z - hw && v.z - vw < m.z + hw && v.y + vh > m.y - 5 && v.y < m.y + m.height + 5;
+  }
+  canUse() { return this.moved() && (this.following || this.ridden()); }
+  canContinue() { return this.following && !!this.m.world.player.vehicle && this.moved(); }
+  start() { this.following = true; this.recalc = 0; this.ahead = false; }
+  stop() { this.following = false; }
+  tick() {
+    const m = this.m, p = m.world.player;
+    m.moveRelative(this.ahead ? 0.01 : 0.015, m.xxa, m.yya, m.zza); m.move(m.vx, m.vy, m.vz);
+    if (--this.recalc > 0) return;
+    this.recalc = this.delay(10);
+    const bx = Math.floor(p.x), by = Math.floor(p.y), bz = Math.floor(p.z), d = facing(p.yaw), dist = Math.sqrt(m.distSq(p.x, p.y, p.z));
+    if (!this.ahead) {
+      m.nav.moveTo(bx - d[0], by - 1, bz - d[1], 1.0);
+      if (dist < 4) { this.recalc = 0; this.ahead = true; }
+    } else {
+      m.nav.moveTo(bx + d[0] * 10, by - 1, bz + d[1] * 10, 1.0);
+      if (dist > 12) { this.recalc = 0; this.ahead = false; }
+    }
+  }
 }

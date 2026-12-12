@@ -48,9 +48,9 @@ export class GoalSelector {
 // ---------------- random positions
 type P3 = [number, number, number];
 /** RandomPos.generateRandomPos: the best of ten tries */
-function bestOfTen(mob: Mob, pick: () => P3 | null): P3 | null {
+function bestOfTen(mob: Mob, pick: () => P3 | null, score?: (p: P3) => number): P3 | null {
   let best: P3 | null = null, bestW = -Infinity;
-  for (let i = 0; i < 10; i++) { const p = pick(); if (!p) continue; const v = mob.walkTargetValue(p[0], p[1], p[2]); if (v > bestW) { bestW = v; best = p; } }
+  for (let i = 0; i < 10; i++) { const p = pick(); if (!p) continue; const v = score ? score(p) : mob.walkTargetValue(p[0], p[1], p[2]); if (v > bestW) { bestW = v; best = p; } }
   return best ? [best[0] + 0.5, best[1], best[2] + 0.5] : null;
 }
 function randomDirection(mob: Mob, h: number, v: number): P3 { const r = mob.rnd; return [r.int(2 * h + 1) - h, r.int(2 * v + 1) - v, r.int(2 * h + 1) - h]; }
@@ -161,6 +161,8 @@ export function* withinManhattan(ox: number, oy: number, oz: number, rx: number,
   }
 }
 export const landRandomPos = (mob: Mob, h: number, v: number) => bestOfTen(mob, () => landCheck(mob, toWorld(mob, randomDirection(mob, h, v))));
+/** LandRandomPos.getPos with a score of its own for the ten spots (none that scores no better than nothing) */
+export const landRandomPosScored = (mob: Mob, h: number, v: number, score: (p: P3) => number) => bestOfTen(mob, () => landCheck(mob, toWorld(mob, randomDirection(mob, h, v))), score);
 export const landPosAway = (mob: Mob, h: number, v: number, ax: number, az: number) => bestOfTen(mob, () => { const d = directionWithin(mob, 0, h, v, mob.x - ax, mob.z - az, Math.PI / 2); return d ? landCheck(mob, toWorld(mob, d)) : null; });
 /** LandRandomPos.getPosAway with a least and a greatest distance across */
 export const landPosAwayRange = (mob: Mob, minH: number, maxH: number, v: number, ax: number, az: number) => bestOfTen(mob, () => { const d = directionWithin(mob, minH, maxH, v, mob.x - ax, mob.z - az, Math.PI / 2); return d ? landCheck(mob, toWorld(mob, d)) : null; });
@@ -743,4 +745,18 @@ export class OwnerTargetGoal extends TargetGoal {
   }
   start() { const p = this.mob.world.player; this.mob.target = this.targetMob = this.found; this.stamp = this.hurtBy ? p.lastHurtByStamp : p.lastHurtStamp; super.start(); }
 }
-
+/**
+ * ClimbOnTopOfPowderSnowGoal: a mob that walks on powder snow (the powder_snow_walkable_mobs tag) and is in it jumps until it
+ * is on top, where the block over it is powder snow or has no collision
+ */
+export class ClimbOnTopOfPowderSnowGoal extends Goal {
+  constructor(private m: Mob) { super(); this.flags = JUMP; }
+  canUse() {
+    const m = this.m, w = m.world;
+    if (!(m.wasInPowderSnow || m.inPowderSnow) || !m.def.tags?.has('powder_snow_walkable_mobs')) return false;
+    const x = Math.floor(m.x), y = Math.floor(m.y) + 1, z = Math.floor(m.z), s = w.getState(x, y, z);
+    return w.blocks.name(s) === 'powder_snow' || w.info.collision[s] === 0;
+  }
+  everyTick() { return true; }
+  tick() { this.m.jumpNext = true; }
+}

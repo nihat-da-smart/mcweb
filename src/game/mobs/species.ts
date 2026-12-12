@@ -3,7 +3,7 @@
 import type { Mob, MobDef } from './entity';
 import { variantSound } from './variants';
 import { monsters } from './monsters';
-import { zombieAttributes, zombieOnHurt, zombieTick, zombieDoorGoal } from './zombie';
+import { zombieAttributes, zombieOnHurt, zombieTick, zombieDoorGoal, MoveThroughVillageGoal } from './zombie';
 import { enderman, EndermanHooks } from './enderman';
 import { slime, SlimeHooks } from './slime';
 import { bat } from './bat';
@@ -246,7 +246,7 @@ function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
         // Zombie.registerGoals: turtle eggs to stamp on (every kind of zombie); doors to break for one that can, on Hard
         m.goals.add(4, new ZombieAttackTurtleEggGoal(m, 1.0, 3)); zombieDoorGoal(m); m.goals.add(8, new LookAtPlayerGoal(m, 8)); m.goals.add(8, new RandomLookAroundGoal(m));
         // Zombie.addBehaviourGoals: a spear is charged with (SpearUseGoal), anything else swung
-        m.goals.add(2, new SpearUseGoal(m, 1.0, 1.0, 10, 2)); m.goals.add(3, new ZombieAttackGoal(m, 1.0, false)); m.goals.add(7, new WaterAvoidingRandomStrollGoal(m, 1.0));
+        m.goals.add(2, new SpearUseGoal(m, 1.0, 1.0, 10, 2)); m.goals.add(3, new ZombieAttackGoal(m, 1.0, false)); m.goals.add(6, new MoveThroughVillageGoal(m, 1.0, 4, () => !!m.data.breakDoors)); m.goals.add(7, new WaterAvoidingRandomStrollGoal(m, 1.0));
         // the other zombies around join a fight
         m.targets.add(1, new HurtByTargetGoal(m, true)); m.targets.add(2, new PlayerTargetGoal(m));
         // villagers (sensed through walls) and iron golems

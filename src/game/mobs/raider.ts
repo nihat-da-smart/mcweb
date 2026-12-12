@@ -27,6 +27,10 @@ export interface RaidHooks {
   raidAt(x: number, y: number, z: number): RaidRef | null;
   /** ServerLevel.isVillage: within a section of a section with a claimed village point of interest */
   isVillage(x: number, y: number, z: number): boolean;
+  /** PoiManager.sectionsToVillage, up to `max` */
+  sectionsToVillage?(x: number, y: number, z: number, max: number): number;
+  /** PoiManager.find for the village points of interest someone claimed within a distance that pass a test */
+  villagePoi?(x: number, y: number, z: number, dist: number, ok: (p: number[]) => boolean): number[] | null;
   /** PoiManager.getRandom for homes within a distance, passing a test */
   randomHome(x: number, y: number, z: number, dist: number, ok: (p: number[]) => boolean): number[] | null;
   /** Raid.getOminousBannerInstance */

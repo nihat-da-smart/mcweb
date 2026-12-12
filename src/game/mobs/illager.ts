@@ -37,7 +37,7 @@ function illagerTargets(m: Raider, villagersSeen: boolean, golemsSeen = true, un
 }
 
 // ---------------- doors (DoorInteractGoal, OpenDoorGoal, BreakDoorGoal)
-const woodenDoor = (w: MobWorld, x: number, y: number, z: number) => { const s = w.getState(x, y, z), n = w.blocks.name(s); return w.info.isA(n, 'DoorBlock') && w.info.extras[n]?.hand !== false; };
+export const woodenDoor = (w: MobWorld, x: number, y: number, z: number) => { const s = w.getState(x, y, z), n = w.blocks.name(s); return w.info.isA(n, 'DoorBlock') && w.info.extras[n]?.hand !== false; };
 /** DoorInteractGoal: a closed wooden door on the next steps of the path, against which the mob bumps */
 abstract class DoorInteractGoal extends Goal {
   protected door: number[] = [0, 0, 0]; protected hasDoor = false; private passed = false; private dx = 0; private dz = 0;

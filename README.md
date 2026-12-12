@@ -297,7 +297,8 @@ Ported from the game code and data, checked with small test worlds and by eye:
   property with a click and cycles its value with a use; knowledge books teach their recipes; in adventure mode
   tools and blocks with can_break and can_place_on work on the blocks they name
 - cats turn up in villages and swamp huts; one night in ten a village may be besieged by zombies; villagers throw
-  gifts to a hero of the village; llamas follow a led llama in a caravan
+  gifts to a hero of the village; llamas follow a led llama in a caravan; zombies roam through villages at night (and
+  foxes stroll in); dolphins race alongside your boat; foxes and rabbits climb out of powder snow
 - saplings growing into trees by themselves or with bone meal, using the same tree features as world
   generation (2x2 trees, bee nests near flowers, mangrove propagules, azaleas)
 - animals: pigs, cows, sheep and chickens. They start out with new chunks the way the game places them
