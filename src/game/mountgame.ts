@@ -63,6 +63,11 @@ export class Mounts {
     g.overlayMessage(msg === 'mount.onboard' ? `Press ${key} to Dismount` : msg);
     return true;
   }
+  /** Entity.startRiding with force: the player back on a mount that came through a portal with them */
+  seatPlayer(m: Mob) {
+    if (m instanceof Horse) { m.ridden = false; this.mount(m); }
+    else if (m instanceof SteerableMob || m instanceof HappyGhast || m instanceof AbstractNautilus) { if (!(m instanceof HappyGhast)) m.ridden = false; this.ride(m); }
+  }
   /** Entity.positionRider: on the horse's seat, which moves back and up as it rears (getPassengerAttachmentPoint) */
   positionRider(h: Steed) {
     const p = this.g.player, s = h.seat();

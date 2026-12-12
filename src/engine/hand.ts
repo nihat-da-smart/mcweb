@@ -14,7 +14,7 @@ import { EntityBatches, GLINT, GLINT_ITEM, glintSettings, glintMatrix, NO_CULL }
 import { drawMapSurface, poseQuad } from './maprender';
 import type { MapLook } from '../game/maps';
 import type { WorldText } from './worldtext';
-import { stackTint, tintSig, patterned, type TintStack } from '../game/itemtint';
+import { stackTint, tintSig, patterned, modelId, type TintStack } from '../game/itemtint';
 import { firstPersonAttack, firstPersonUse } from './spearanim';
 
 export interface Stack { id: string; count: number; /** what a loaded crossbow holds */ charged?: { id: string }[]; /** the map a filled map shows */ map?: number; }
@@ -210,6 +210,7 @@ export class Hand {
   private pitchNow = 0;
   /** the geometry of an item: as held (variant -1), in one of its in-use variants, as an icon or dropped (-2), or loaded (-3, -4) */
   private parts(id: string, variant = -1, color = -1, st: TintStack | null = null): GPart[] {
+    id = modelId(id, st, this.assets.items);
     const item = this.assets.items?.[id], tinted = !!st && (!!item?.parts.some((p) => p.kinds) || (!!st.trim && !!item?.trims) || patterned(id, st));
     const key = (variant === -1 ? id : id + '#' + variant) + (color >= 0 ? '@' + color : '') + (tinted ? '%' + tintSig(st) : '');
     let g = this.geo.get(key);

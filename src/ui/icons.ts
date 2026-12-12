@@ -2,7 +2,7 @@
 import { res, entityUrl } from '../engine/resourcepacks';
 import type { AssetsJson, DisplayTransform, StateModels } from '../shared/models';
 import { program } from '../engine/gl';
-import { stackTint, tintSig, patterned, type TintStack } from '../game/itemtint';
+import { stackTint, tintSig, patterned, modelId, type TintStack } from '../game/itemtint';
 import { glintSettings } from '../engine/geom';
 
 const COLS = 48;
@@ -94,6 +94,7 @@ export class Icons {
    * pos3 (x right, y up, z toward viewer), uv2, rgba4 per vertex
    */
   build(id: string, ctx: 'gui' | 'fp' = 'gui', variant = -1, st: TintStack | null = null): { tex: string | null; blend: boolean; verts: number[] }[] {
+    id = modelId(id, st, this.assets.items);
     const item = this.assets.items?.[id], out: number[] = [], groups: { tex: string | null; blend: boolean; verts: number[] }[] = [{ tex: null, blend: false, verts: out }]; if (!item) return groups;
     const atlas = this.assets.atlas;
     // the icon has a model of its own for some items (a trident lies flat), items in use show how far along they are, and a
@@ -158,6 +159,7 @@ export class Icons {
   }
   /** returns the cell (source x, y) of an item icon on the sheet, rendering it on first use; `variant`: the look of an item in use */
   cell(id: string, variant = -1, st: TintStack | null = null): [number, number] {
+    id = modelId(id, st, this.assets.items);
     // stacks whose tints come from them (potions, dyed leather, firework stars) have icons of their own
     const item = this.assets.items?.[id], tinted = !!st && (!!item?.parts.some((p) => p.kinds) || (!!st.trim && !!item?.trims) || patterned(id, st)), key = (variant === -1 ? id : id + '@' + variant) + (tinted ? '#' + tintSig(st) : '');
     let i = this.index.get(key);

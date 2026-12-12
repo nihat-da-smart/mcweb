@@ -40,6 +40,8 @@ export interface Boat {
   /** (what tells a boat from a mob where either may hold or be on a lead) */
   readonly isBoat: true;
   id: number; item: string; wood: string; chest: boolean; raft: boolean;
+  /** Entity.portalCooldown */
+  portalCooldown?: number;
   x: number; y: number; z: number; xo: number; yo: number; zo: number; vx: number; vy: number; vz: number; yRot: number; yRotO: number;
   onGround: boolean; hCollision: boolean; vCollision: boolean; fallDistance: number;
   /** VehicleEntity: the wobble after a hit and the damage that adds up to breaking it */

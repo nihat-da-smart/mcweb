@@ -112,6 +112,7 @@ export class BoatGame {
     }
     // Player.rideTick: the sneak key gets the player out
     { const b = this.riding(); if (b && (g.input.shift || g.survival.dead)) boats.stopRiding(b, p as unknown as BoatPeer); }
+    this.portalTick();
     // a chest boat's menu closes when the boat is gone or out of reach (ContainerEntity.isChestVehicleStillValid)
     if (this.menuBoat) {
       const b = this.menuBoat;
@@ -319,29 +320,58 @@ export class BoatGame {
   blocks(x: number, y: number, z: number): boolean { for (const b of this.boats.inBox(x, y, z, x + 1, y + 1, z + 1)) { void b; return true; } return false; }
 
   // ---------------- saving: with the dimension, the mobs in them inside them, the player by a mark
-  save(): unknown[] {
+  save(): unknown[] { return this.boats.list.filter((b) => !b.dead).map((b) => this.saveOne(b)); }
+  /** one boat as it is saved, with its riders (the player as 'player') */
+  saveOne(b: Boat, withPlayer = true): any {
     const p = this.g.player;
-    return this.boats.list.filter((b) => !b.dead).map((b) => {
+    {
       const o: any = { i: b.item, p: [b.x, b.y, b.z], m: [b.vx, b.vy, b.vz], r: b.yRot, f: b.fallDistance };
+      if (b.portalCooldown) o.pc = b.portalCooldown;
       if (b.items && b.items.some((s) => s)) o.items = b.items;
       if (b.name) o.n = b.name;
       if (b.fire > 0) o.fire = b.fire;
       if (b.uuid) o.u = b.uuid;
       if (b.leashSave !== undefined) o.leash = b.leashSave;
       const ps: any[] = [];
-      for (const r of b.riders) { if (r === (p as unknown as BoatPeer)) ps.push('player'); else if (r instanceof Mob && r.alive) ps.push(this.g.mobs.saveOne(r)); }
+      for (const r of b.riders) { if (r === (p as unknown as BoatPeer)) { if (withPlayer) ps.push('player'); } else if (r instanceof Mob && r.alive) ps.push(this.g.mobs.saveOne(r)); }
       if (ps.length) o.ps = ps;
       return o;
-    });
+    }
+  }
+  /** a boat out of its save at a place, facing and moving so (a trip through a portal), its mob riders aboard */
+  restoreOne(o: any, x: number, y: number, z: number, yaw: number, vel: [number, number, number]): Boat | null {
+    const b = this.loadOne({ ...o, p: [x, y, z], r: yaw, m: vel, ps: (Array.isArray(o.ps) ? o.ps : []).filter((r: unknown) => r !== 'player') });
+    if (b) b.portalCooldown = 300;
+    return b;
+  }
+  /** Entity.startRiding with force: the player into a boat that came through a portal with them */
+  seatPlayer(b: Boat) { if (this.boats.startRiding(b, this.g.player as unknown as BoatPeer, true)) { this.g.player.rideStart(); this.boats.positionRiders(b); } }
+  /**
+   * Entity.handlePortal for the boats: one the player sits in takes the player along (Portals.vehicleTrip); the others go by
+   * themselves with their riders (Portals.entityTick)
+   */
+  portalTick() {
+    const g = this.g, p = g.player;
+    for (const b of this.boats.list) {
+      if (b.dead) continue;
+      const box = this.boats.box(b), t = { x: b.x, y: b.y, z: b.z, vx: b.vx, vy: b.vy, vz: b.vz, yaw: b.yRot, width: BOAT_WIDTH, height: BOAT_HEIGHT, box, place: (x: number, y: number, z: number) => { b.x = b.xo = x; b.y = b.yo = y; b.z = b.zo = z; } };
+      const gone = () => { for (const r of [...b.riders]) if (r !== (p as unknown as BoatPeer) && r instanceof Mob) { r.removed = true; r.changedDim = true; } b.riders.length = 0; b.dead = true; };
+      if (b.riders.includes(p as unknown as BoatPeer)) { g.portals.vehicleTrip(t, 'boat', () => this.saveOne(b, false), () => { this.boats.stopRiding(b, p as unknown as BoatPeer); gone(); }); continue; }
+      g.portals.entityTick(t, b.portalCooldown ?? 0, (n) => { b.portalCooldown = n; }, true, 'boat', () => this.saveOne(b, false), gone);
+    }
   }
   load(list: unknown) {
     this.clear();
     if (!Array.isArray(list)) return;
-    for (const o of list as any[]) {
-      if (!o || !Array.isArray(o.p)) continue;
-      const b = this.boats.add(String(o.i), o.p[0], o.p[1], o.p[2], o.r ?? 0); if (!b) continue;
+    for (const o of list as any[]) this.loadOne(o);
+  }
+  /** one boat back from its save */
+  private loadOne(o: any): Boat | null {
+    {
+      if (!o || !Array.isArray(o.p)) return null;
+      const b = this.boats.add(String(o.i), o.p[0], o.p[1], o.p[2], o.r ?? 0); if (!b) return null;
       if (Array.isArray(o.m)) { b.vx = o.m[0]; b.vy = o.m[1]; b.vz = o.m[2]; }
-      b.fallDistance = o.f ?? 0; if (o.n) b.name = o.n; if (o.fire) b.fire = o.fire;
+      b.fallDistance = o.f ?? 0; if (o.n) b.name = o.n; if (o.fire) b.fire = o.fire; if (typeof o.pc === 'number') b.portalCooldown = o.pc;
       if (o.u) b.uuid = o.u;
       if (o.leash !== undefined) { b.leashSave = o.leash; b.leashMom = { v: 0 }; }
       if (b.items && Array.isArray(o.items)) for (let i = 0; i < 27; i++) b.items[i] = o.items[i] ?? null;
@@ -350,6 +380,7 @@ export class BoatGame {
         const m = this.g.mobs.restoreSaved(r); if (m) this.boats.startRiding(b, m as unknown as BoatPeer, true);
       }
       this.boats.positionRiders(b);
+      return b;
     }
   }
   // ---------------- leads (AbstractBoat is Leashable: the player, a mob, another boat or a knot may hold one)

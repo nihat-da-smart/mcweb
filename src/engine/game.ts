@@ -1073,7 +1073,7 @@ export class Game {
       if (typeof saved.portalCreativeDelay === 'number') this.netherPortalCreativeDelay = saved.portalCreativeDelay;
       this.weather.load(saved.weather);
       // a portal still has to find or build the way out on the other side: the player waits until the chunks there are in
-      if (travel?.portal || travel?.end) { this.spawned = false; this.portals.arrive(travel); }
+      if (travel?.portal || travel?.end || travel?.spawnTop) { this.spawned = false; this.portals.arrive(travel); }
       else if (travel?.respawn) {
         if (!this.sleep.respawnAtBed()) this.survival.toWorldSpawn();
         // (a hardcore world's respawn makes a spectator: handleClientCommand(PERFORM_RESPAWN))

@@ -6,7 +6,18 @@ export interface TintStack { potion?: string; color?: number; explosion?: { colo
   /** a banner's or a shield's patterns and a shield's base colour (drawn by their special renderers) */
   patterns?: { pattern: string; color: string }[]; baseColor?: string;
   /** a copper golem statue's pose (SelectItemModel on block_state) */
-  blockState?: Record<string, string> }
+  blockState?: Record<string, string>;
+  /** the components the port keeps no field for, as SNBT (item_model among them) */
+  extra?: Record<string, string> }
+/**
+ * DataComponents.ITEM_MODEL: the item model a stack is drawn with, when its component names one there is (the item's own
+ * otherwise)
+ */
+export function modelId(id: string, st: TintStack | null | undefined, items: Record<string, unknown> | undefined): string {
+  const v = st?.extra?.['minecraft:item_model']; if (!v) return id;
+  const m = v.replace(/^"|"$/g, '').replace(/^minecraft:/, '');
+  return items && m in items ? m : id;
+}
 /** whether a stack's banner patterns (banners and shields) or a statue's pose change how it looks */
 export function patterned(id: string, st: TintStack | null | undefined): boolean {
   if (!st) return false;

@@ -27,6 +27,8 @@ export interface CartPeer {
 export interface Cart {
   id: number; type: CartType;
   x: number; y: number; z: number; xo: number; yo: number; zo: number; vx: number; vy: number; vz: number;
+  /** Entity.portalCooldown */
+  portalCooldown?: number;
   yRot: number; xRot: number; yRotO: number; xRotO: number;
   onGround: boolean; onRails: boolean; flipped: boolean; hCollision: boolean; inWater: boolean; fallDistance: number;
   /** VehicleEntity: the wobble after a hit and the damage that adds up to breaking it */

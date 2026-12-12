@@ -73,6 +73,29 @@ export class CartGame {
   }
   /** the cart the player sits in (not a mob it rides) */
   riding(): Cart | null { const v = this.g.player.vehicle as Cart | null; return v && this.carts.list.includes(v) ? v : null; }
+  /** a cart as its chunk saves it, without its rider */
+  saveOne(c: Cart): any { const { rider, id, ...rest } = c; void rider; void id; return JSON.parse(JSON.stringify(rest)); }
+  /** a cart out of its save at a place, facing and moving so (a trip through a portal) */
+  restoreOne(o: any, x: number, y: number, z: number, yaw: number, vel: [number, number, number]): Cart {
+    const c = this.carts.add(o.type, x, y, z);
+    Object.assign(c, o, { id: c.id, rider: null, x, y, z, xo: x, yo: y, zo: z, yRot: yaw, yRotO: yaw, vx: vel[0], vy: vel[1], vz: vel[2], portalCooldown: 300, dead: false });
+    this.g.world.markUnsaved(Math.floor(x), Math.floor(z));
+    return c;
+  }
+  /** Entity.startRiding with force: the player into a minecart that came through a portal with them */
+  seatPlayer(c: Cart) { const p = this.g.player; if (this.carts.mount(c, p as unknown as CartPeer)) p.rideStart(); }
+  /** Entity.handlePortal for the minecarts: the one the player rides takes the player along; the others go by themselves (empty) */
+  private portalTick() {
+    const g = this.g, p = g.player;
+    for (const c of this.carts.list) {
+      if (c.dead) continue;
+      const box = this.carts.box(c), t = { x: c.x, y: c.y, z: c.z, vx: c.vx, vy: c.vy, vz: c.vz, yaw: c.yRot, width: 0.98, height: 0.7, box, place: (x: number, y: number, z: number) => { c.x = c.xo = x; c.y = c.yo = y; c.z = c.zo = z; } };
+      const gone = () => { c.dead = true; g.world.markUnsaved(Math.floor(c.x), Math.floor(c.z)); };
+      if (c.rider === (p as unknown as CartPeer)) { g.portals.vehicleTrip(t, 'cart', () => this.saveOne(c), () => { this.carts.eject(c); gone(); }); continue; }
+      if (c.rider) continue;
+      g.portals.entityTick(t, c.portalCooldown ?? 0, (n) => { c.portalCooldown = n; }, true, 'cart', () => this.saveOne(c), gone);
+    }
+  }
   tick() {
     const g = this.g, p = g.player, carts = this.carts;
     const before = carts.list.map((c) => [c, c.x, c.z] as [Cart, number, number]);
@@ -93,6 +116,7 @@ export class CartGame {
     }
     // Player.rideTick: the sneak key gets the player out
     { const c = this.riding(); if (c && (g.input.shift || g.survival.dead)) carts.eject(c); }
+    this.portalTick();
     // a menu of a cart closes when the cart is gone or out of reach (ContainerEntity.isChestVehicleStillValid)
     if (this.menuCart) {
       const c = this.menuCart;

@@ -337,6 +337,8 @@ Ported from the game code and data, checked with small test worlds and by eye:
   island, and a rumble comes from its direction (Hide Lightning Flashes turns the brightening off; `npm run setup`
   once more adds the flash's picture)
 - `/execute in <dimension> run tp @s ...` takes you to another dimension
+- riding a minecart, a boat, a horse or anything else into a nether or end portal takes you through at once with your
+  ride; minecarts and boats on their own go through too, boats with the mobs in them
 - mobs and dropped items go through portals: a nether portal sends them to the other side at once (they come out of
   the matching portal, which is built if there is none, when you are there to see it), an end portal into the End onto
   its platform or out of it to the world spawn, a gateway to its exit. Riders go along, leads come off, and they cool
@@ -348,7 +350,8 @@ Ported from the game code and data, checked with small test worlds and by eye:
   chorus fruit leaves a trail of portal particles; foxes eating it make one sound; a shulker gets off what it rides
 - snow golems melt in deserts, badlands, savannas and the Nether again; villagers keep to the villager schedule
   timeline (data packs can change it); a sign item can carry its text and wax (`sign_text_front`, `sign_text_back`,
-  `waxed`), which Ctrl pick block keeps; the recipe book shows the dyed armour of the dye recipes again
+  `waxed`), which Ctrl pick block keeps; the recipe book shows the dyed armour of the dye recipes again; an item with an
+  `item_model` component is drawn with that model
 - the default_block_use, any_block_use, used_ender_eye and voluntary_exile advancement triggers fire (for data packs);
   the block_explosion_drop_decay and mob_explosion_drop_decay game rules work; dolphins and axolotls splash and attack
   with their own sounds

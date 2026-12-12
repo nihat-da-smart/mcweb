@@ -1309,6 +1309,13 @@ export class Mobs {
     const g = this.game, t = m.def.type;
     const canUse = !m.vehicle && m.alive && t !== 'ender_dragon' && t !== 'wither' && !(m as { heartBound?: boolean }).heartBound && !(m as { sleeping?: boolean }).sleeping && g.player.vehicle !== m && !g.boats?.carries(m);
     const box = m.box();
+    // (the player's mount takes the player along through a nether or end portal)
+    if (g.player.vehicle === m) {
+      const ok = !m.vehicle && m.alive && t !== 'ender_dragon' && t !== 'wither';
+      return ok && g.portals.vehicleTrip({ x: m.x, y: m.y, z: m.z, vx: m.vx, vy: m.vy, vz: m.vz, yaw: m.yRot, width: m.width, height: m.height, box, place: (x, y, z) => m.setPos(x, y, z) }, 'mob',
+        () => { delete m.data.leash; m.leash = null; return this.saveOne(m); },
+        () => { g.mounts.dismount(); const gone = (q: Mob) => { q.removed = true; q.changedDim = true; for (const r of q.riders) gone(r); }; gone(m); });
+    }
     return g.portals.entityTick({ x: m.x, y: m.y, z: m.z, vx: m.vx, vy: m.vy, vz: m.vz, yaw: m.yRot, width: m.width, height: m.height, box, place: (x, y, z) => m.setPos(x, y, z) },
       typeof m.data.portalCooldown === 'number' ? m.data.portalCooldown : 0, (n) => { if (n > 0) m.data.portalCooldown = n; else delete m.data.portalCooldown; }, canUse, 'mob',
       () => { delete m.data.leash; m.leash = null; return this.saveOne(m); },
