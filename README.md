@@ -1322,8 +1322,13 @@ What works on a server:
 - pistons: the server's block event starts the move here too, so pushed and pulled blocks slide as in the game; a
   falling block that lands stays drawn until its chunk's new mesh has it
 - the locator bar: the server's waypoints (players and other things that transmit), with their colours and styles
-- breaking: what you break goes at once and comes back if the server says no (with the acknowledgement of each
-  action, as the game's client predicts it); digging tells the server when you turn to another face
+- breaking, placing and using blocks as the game's client predicts them: what you break goes at once, a block you put
+  down is there at once (with its sound, the stack one less), doors, trapdoors, fence gates, buttons, comparators
+  and repeaters work at once (with their sounds); each comes back if the server says no (the acknowledgement of each
+  action); digging tells the server when you turn to another face
+- Social Interactions (P, or the player reporting button of the pause menu): the players of the server and those
+  seen since you joined, with their faces, and a button that hides a player's chat messages (or shows them again);
+  reporting and blocking need a Microsoft account, so they are off
 - chat: Tab suggests the names of the players online and the words the server adds
 - `/transfer`: a server that sends you to another connects you there, with the cookies servers stored
 - proxies (Velocity, BungeeCord): when one moves you to another server, the game configures itself again on the same

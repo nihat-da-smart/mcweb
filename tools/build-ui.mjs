@@ -15,7 +15,7 @@ const readJson = (p) => JSON.parse(fs.readFileSync(p, 'utf8'));
 const readPng = (p) => PNG.sync.read(fs.readFileSync(p));
 
 // ---- sprite atlas
-const spriteDirs = ['hud', 'hud/heart', 'hud/locator_bar_dot', 'dialog', 'boss_bar', 'widget', 'tooltip', 'container', 'container/creative_inventory', 'container/furnace', 'container/blast_furnace', 'container/smoker', 'container/slot', 'container/inventory', 'container/horse', 'container/enchanting_table', 'container/anvil', 'container/grindstone', 'container/smithing', 'container/villager', 'container/stonecutter', 'container/loom', 'container/cartography_table', 'container/brewing_stand', 'container/beacon', 'container/crafter', 'container/bundle', 'icon', 'transferable_list', 'world_list', 'gamemode_switcher', 'pause_menu', 'friends', 'statistics', 'toast', 'advancements', 'recipe_book', 'spectator', 'server_list'];
+const spriteDirs = ['hud', 'hud/heart', 'hud/locator_bar_dot', 'dialog', 'boss_bar', 'widget', 'tooltip', 'container', 'container/creative_inventory', 'container/furnace', 'container/blast_furnace', 'container/smoker', 'container/slot', 'container/inventory', 'container/horse', 'container/enchanting_table', 'container/anvil', 'container/grindstone', 'container/smithing', 'container/villager', 'container/stonecutter', 'container/loom', 'container/cartography_table', 'container/brewing_stand', 'container/beacon', 'container/crafter', 'container/bundle', 'icon', 'transferable_list', 'world_list', 'social_interactions', 'gamemode_switcher', 'pause_menu', 'friends', 'statistics', 'toast', 'advancements', 'recipe_book', 'spectator', 'server_list'];
 const sprites = [];
 for (const d of [...spriteDirs, '../../mob_effect']) {
   const dir = path.join(mc, 'textures/gui/sprites', d);

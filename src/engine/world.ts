@@ -305,6 +305,7 @@ export class World {
     const i = ((y - MIN_Y) * 16 + (z & 15)) * 16 + (x & 15), old = c.blocks[i];
     if (old === s) return false;
     c.blocks[i] = s; c.unsaved = true; this.edits++;
+    if (this.onEdit) this.onEdit(x, y, z, old);
     if (c.rt) { const d = this.rtFlag[s] - this.rtFlag[old]; if (d) c.rt[(y - MIN_Y) >> 4] += d; }
     if (this.watch && (this.watch[old] | this.watch[s])) this.onWatch(x, y, z, old, s);
     // states that look the same need no new mesh
@@ -340,6 +341,8 @@ export class World {
     }
     return true;
   }
+  /** told of every block that changes (a server's world records the blocks a prediction changes: BlockStatePredictionHandler) */
+  onEdit: ((x: number, y: number, z: number, old: number) => void) | null = null;
   /** states whose coming and going someone keeps track of (nether portals: PoiManager), and who is told */
   watch: Uint8Array | null = null;
   onWatch: (x: number, y: number, z: number, old: number, s: number) => void = () => {};

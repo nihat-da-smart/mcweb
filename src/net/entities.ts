@@ -463,7 +463,9 @@ export class RemoteEntities {
         const np = r.varInt(); for (let k = 0; k < np; k++) { const key = r.str(64), v = r.str(32767); r.opt(() => r.str(1024)); properties.push([key, v]); }
         p = { name, properties, mode: 0, latency: 0, listed: false, display: null, order: 0, hat: true };
         this.players.set(uuid, p);
+        this.seenPlayers.set(uuid, name);
         this.s.skins.request(uuid, properties);
+        (this.s.g.ui.screen as { playersChanged?(): void } | null)?.playersChanged?.();
       }
       const q = p ?? { name: '', properties: [], mode: 0, latency: 0, listed: false, display: null, order: 0, hat: true };
       // RemoteChatSession.Data: the session id, the key's expiry, the key and its signature
@@ -480,7 +482,12 @@ export class RemoteEntities {
   skinReady(uuid: string, skin: Skin) {
     for (const e of this.byId.values()) if (e.type === 'player' && e.mob && e.uuid.replace(/-/g, '').toLowerCase() === uuid) (e.mob as unknown as Mannequin).profile = skinProfile(skin);
   }
-  playerInfoRemove(r: Reader) { for (const id of r.list(() => r.uuid())) this.players.delete(id); }
+  playerInfoRemove(r: Reader) {
+    for (const id of r.list(() => r.uuid())) this.players.delete(id);
+    (this.s.g.ui.screen as { playersChanged?(): void } | null)?.playersChanged?.();
+  }
+  /** ClientPacketListener.seenPlayers: every player listed since joining, by id (their names) */
+  readonly seenPlayers = new Map<string, string>();
 
   // ---------------- puppets
   private makePuppet(e: REntity) {

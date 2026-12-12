@@ -1,4 +1,5 @@
 // Game bootstrap and main loop: assets, world lifecycle, player, input, interaction, rendering.
+import { SocialInteractionsScreen } from '../ui/social';
 import { renderText, formatScore } from '../game/cmd/text';
 import { mobUuidIfAny } from '../game/cmd/ents';
 import { worldIcons } from './worldicons';
@@ -2240,13 +2241,13 @@ export class Game {
     if (this.survival.inv.held?.id === 'shears' && this.blocks.name(s) === 'tripwire') this.sim.setBlock(x, y, z, this.blocks.with(s, 'disarmed', 'true'), 260);
     if (this.sim.setBlock(x, y, z, this.sim.legacyBlock(this.info.fluid[s]), 3)) this.playBreak(s, x, y, z);
   }
-  private useItem(h: Hit) {
-    const st = this.survival.inv.held; if (!st) return false;
-    const item = this.assets.items?.[st.id]; if (!item) return false;
-    const block = item.block;
-    if (!block) return false;
+  /**
+   * BlockItem.useOn's choice of where and what (BlockPlaceContext, getPlacementState and the checks before Level.setBlock):
+   * the blocks a placement would set (the placed one first), or null when it would place nothing
+   */
+  private placementOf(h: Hit, st: ItemStack, block: string): { all: { x: number; y: number; z: number; state: number }[]; state: number; px: number; py: number; pz: number } | null {
     // GameMasterBlockItem.getPlacementState: only a game master places a command block, structure block or jigsaw
-    if (GAME_MASTER_BLOCKS.has(block) && !this.commandBlocks.canUse()) return false;
+    if (GAME_MASTER_BLOCKS.has(block) && !this.commandBlocks.canUse()) return null;
     const info = this.info, w = this.world, b = this.blocks, d = DIRS[h.face], sneaking = this.input.shift;
     // BlockPlaceContext: into the clicked block when that may be replaced by this one (BlockState.canBeReplaced: a replaceable
     // block by anything but its own item, one more of a sea pickle, candle, egg, petal or leaf litter, the missing half of a
@@ -2255,39 +2256,49 @@ export class Game {
     const rc = { face: h.face, hitY: h.py - h.y, sneaking };
     let replaceClicked = this.placement.canBeReplaced(h.state, block, rc, true), face = h.face, hx = h.px, hy = h.py, hz = h.pz;
     let px = replaceClicked ? h.x : h.x + d[0], py = replaceClicked ? h.y : h.y + d[1], pz = replaceClicked ? h.z : h.z + d[2];
-    if (!replaceClicked && !this.placement.canBeReplaced(w.getState(px, py, pz), block, rc, false)) return false;
+    if (!replaceClicked && !this.placement.canBeReplaced(w.getState(px, py, pz), block, rc, false)) return null;
     // ScaffoldingBlockItem.updatePlacementContext: scaffolding on scaffolding goes where the column leads (BlockPlaceContext.at
     // that spot, facing the way it went); anywhere else it needs a hold within reach
     if (block === 'scaffolding') {
       const to = this.scaffoldSpot(px, py, pz, h, rc);
-      if (!to) return false;
+      if (!to) return null;
       if (to.dir >= 0) { const e = DIRS[to.dir]; [px, py, pz] = to.pos; face = to.dir; hx = px + 0.5 + e[0] * 0.5; hy = py + 0.5 + e[1] * 0.5; hz = pz + 0.5 + e[2] * 0.5; replaceClicked = true; }
     }
-    if (py < MIN_Y || py >= MIN_Y + HEIGHT) return false;
+    if (py < MIN_Y || py >= MIN_Y + HEIGHT) return null;
     const cur = w.getState(px, py, pz);
     const ctx: PlaceCtx = { x: px, y: py, z: pz, face, hx, hy, hz, yaw: this.player.yaw, pitch: this.player.pitch, sneaking, replaceClicked };
     const extra: { x: number; y: number; z: number; state: number }[] = [];
     let state = this.placement.stateFor(block, ctx, extra);
-    if (state < 0) return false;
+    if (state < 0) return null;
     // BlockItem.updateBlockStateFromTag: the block_state the item carries (a hive's honey)
     if (st.blockState) for (const [k, v] of Object.entries(st.blockState)) if (b.get(state, k) !== undefined) state = b.with(state, k, String(v));
     // BlockItem.placeBlock: Level.setBlock changes nothing when the block would stay as it is, and then nothing is placed (a
     // vine with no side left to grow onto)
-    if (state === cur) return false;
+    if (state === cur) return null;
     // entity collision check (the player must not be inside the new collision shape)
     const all = [{ x: px, y: py, z: pz, state }, ...extra];
-    for (const p of all) { const sh = info.shapes[info.collision[p.state]]; for (let k = 0; k < sh.length; k += 6) if (this.player.intersects([p.x + sh[k], p.y + sh[k + 1], p.z + sh[k + 2], p.x + sh[k + 3], p.y + sh[k + 4], p.z + sh[k + 5]])) return false; }
+    for (const p of all) { const sh = info.shapes[info.collision[p.state]]; for (let k = 0; k < sh.length; k += 6) if (this.player.intersects([p.x + sh[k], p.y + sh[k + 1], p.z + sh[k + 2], p.x + sh[k + 3], p.y + sh[k + 4], p.z + sh[k + 5]])) return null; }
     // (Level.isUnobstructed: mobs and minecarts are in the way of a new block just as the player is)
     const hitsBox = (q: number[], bb: number[]) => q[0] < bb[3] && q[3] > bb[0] && q[1] < bb[4] && q[4] > bb[1] && q[2] < bb[5] && q[5] > bb[2];
     for (const p of all) {
       const sh = info.shapes[info.collision[p.state]];
       for (let k = 0; k < sh.length; k += 6) {
         const q = [p.x + sh[k], p.y + sh[k + 1], p.z + sh[k + 2], p.x + sh[k + 3], p.y + sh[k + 4], p.z + sh[k + 5]];
-        for (const m of this.mobs.list) if (m.alive && Math.abs(m.x - p.x) < 4 && Math.abs(m.z - p.z) < 4 && hitsBox(q, m.box())) return false;
-        for (const c of this.carts.carts.list) if (!c.dead && hitsBox(q, this.carts.carts.box(c))) return false;
-        for (const b of this.boats.boats.list) if (!b.dead && hitsBox(q, this.boats.boats.box(b))) return false;
+        for (const m of this.mobs.list) if (m.alive && Math.abs(m.x - p.x) < 4 && Math.abs(m.z - p.z) < 4 && hitsBox(q, m.box())) return null;
+        for (const c of this.carts.carts.list) if (!c.dead && hitsBox(q, this.carts.carts.box(c))) return null;
+        for (const b of this.boats.boats.list) if (!b.dead && hitsBox(q, this.boats.boats.box(b))) return null;
       }
     }
+    return { all, state, px, py, pz };
+  }
+  private useItem(h: Hit) {
+    const st = this.survival.inv.held; if (!st) return false;
+    const item = this.assets.items?.[st.id]; if (!item) return false;
+    const block = item.block;
+    if (!block) return false;
+    const pl = this.placementOf(h, st, block);
+    if (!pl) return false;
+    const { all, state, px, py, pz } = pl, b = this.blocks, info = this.info;
     // BlockItem.place sets the block with flags 11, setPlacedBy adds the second half of double blocks with flags 3
     all.forEach((p, i) => this.sim.setBlock(p.x, p.y, p.z, p.state, i === 0 ? 11 : 3));
     this.sim.redstone.placed(state, px, py, pz);
@@ -2408,7 +2419,8 @@ export class Game {
     while (k.toggleGui.consumeClick()) o.hideGui = !o.hideGui;
     // Minecraft.handleKeybinds: the advancements screen
     while (k.advancements.consumeClick()) this.ui.open(new AdvancementsScreen(this, null));
-    while (k.socialInteractions.consumeClick()) this.overlayMessage(this.uiAssets.tr('multiplayer.socialInteractions.not_available'));
+    // (Minecraft.handleKeybinds: the social interactions of a server; in a world of the port's own there are none)
+    while (k.socialInteractions.consumeClick()) { if (this.remote) this.ui.open(new SocialInteractionsScreen(this, null)); else this.overlayMessage(this.uiAssets.tr('multiplayer.socialInteractions.not_available')); }
     while (k.chat.consumeClick()) this.openChat('');
     if (!this.ui.screen && k.command.consumeClick()) this.openChat('/');
     while (k.toggleSpectatorShaderEffects.consumeClick()) this.spectatedEffectOn = !this.spectatedEffectOn;
@@ -3118,8 +3130,10 @@ export class Game {
     for (const hand of [0, 1] as const) {
       const held = inv.items[hand === 0 ? inv.selected : 40];
       if (h) {
-        r.useItemOn(hand, h.x, h.y, h.z, h.face, h.px, h.py, h.pz);
-        if (this.remoteUseOnTakes(h, hand, held, sneaking)) { this.hand.swing(6, hand); return; }
+        // (MultiPlayerGameMode.useItemOn: what the client side of the click changes is a prediction, sent with its sequence)
+        const { seq, result: took } = r.predict(() => this.remoteUseOn(h, hand, held, sneaking));
+        r.useItemOn(hand, h.x, h.y, h.z, h.face, h.px, h.py, h.pz, seq);
+        if (took) { this.hand.swing(6, hand); return; }
       }
       if (held && this.usesInAir(held.id)) {
         r.useItem(hand);
@@ -3133,10 +3147,40 @@ export class Game {
     }
   }
   /**
-   * What MultiPlayerGameMode.useItemOn would find on a client: a block with a menu or a use of its own takes the click (not
-   * for a sneaking player with something in hand), and so does an item that goes onto blocks or works on them
+   * MultiPlayerGameMode.performUseItemOn on a client: the blocks whose client side changes them (doors, trapdoors and gates
+   * that a hand opens, buttons, comparators, repeaters) and block items are done here as the game's client does them (the
+   * server's word coming after); whether the click is taken by the block or the item is guessed for the rest
    */
-  private remoteUseOnTakes(h: Hit, hand: number, held: ItemStack | null, sneaking: boolean): boolean {
+  private remoteUseOn(h: Hit, hand: number, held: ItemStack | null, sneaking: boolean): boolean {
+    const name = this.blocks.name(h.state), isA = (c: string) => this.info.isA(name, c), sv = this.survival;
+    if (sv.spectator) return true;
+    if (!sneaking && hand === 0 && ['DoorBlock', 'TrapDoorBlock', 'FenceGateBlock', 'ButtonBlock', 'ComparatorBlock', 'RepeaterBlock'].some(isA)) {
+      // (a repeater or comparator only for a player that may build)
+      const builds = !(isA('ComparatorBlock') || isA('RepeaterBlock')) || sv.mayBuild;
+      if (builds && this.sim.useBlock(h.x, h.y, h.z, { facing: horizontalFacing(this.player.yaw), emptyHand: !held, face: h.face, hitY: h.py - h.y, offhand: false, holdsBlock: !!held && !!this.assets.items?.[held.id]?.block }) > 0) return true;
+    }
+    if (this.remoteUseOnTakes(h, hand, held, sneaking, true)) return true;
+    // BlockItem.useOn: the block put down here, with its sound; the stack one less unless the player has materials without end
+    const block = held ? this.assets.items?.[held.id]?.block : undefined;
+    if (held && block) {
+      // (ItemStack.useOn: not on a cooldown; an adventure player only where the item's can_place_on allows)
+      const allowed = !sv.isOnCooldown(held.id) && (sv.mayBuild || adventureAllows(this, held, 'can_place_on', h.x, h.y, h.z));
+      const pl = allowed ? this.placementOf(h, held, block) : null;
+      if (pl) {
+        pl.all.forEach((p) => this.sim.setBlock(p.x, p.y, p.z, p.state, 2 | 512));
+        this.playBlockSound(pl.state, 4, pl.px, pl.py, pl.pz);
+        if (!sv.creative) { const slot = hand === 0 ? sv.inv.selected : 40; sv.inv.shrink(slot, 1); }
+      }
+      return true;
+    }
+    return this.remoteUseOnTakes(h, hand, held, sneaking, false);
+  }
+  /**
+   * What MultiPlayerGameMode.useItemOn would find on a client: a block with a menu or a use of its own takes the click (not
+   * for a sneaking player with something in hand), and so does an item that goes onto blocks or works on them. `blockOnly`:
+   * only what the block itself takes
+   */
+  private remoteUseOnTakes(h: Hit, hand: number, held: ItemStack | null, sneaking: boolean, blockOnly = false): boolean {
     const name = this.blocks.name(h.state), isA = (c: string) => this.info.isA(name, c);
     if (!sneaking) {
       if (this.hasMenu(h.state, h.x, h.y, h.z)) return true;
@@ -3146,7 +3190,7 @@ export class Game {
       if (held && isA('AbstractCauldronBlock') && /bucket|bottle|potion|_banner|shulker_box|leather_/.test(held.id)) return true;
       if (held && name === 'tnt' && (held.id === 'flint_and_steel' || held.id === 'fire_charge')) return true;
     }
-    if (!held) return false;
+    if (!held || blockOnly) return false;
     const id = held.id;
     if (this.assets.items?.[id]?.block) return true;
     // (Item.useOn of the items that work on blocks; a few only on their own blocks)

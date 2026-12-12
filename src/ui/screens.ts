@@ -1,4 +1,5 @@
 // Menu screens laid out like the game's: title, world selection and creation, loading, pause, options, the game mode switcher.
+import { SocialInteractionsScreen } from './social';
 import { res } from '../engine/resourcepacks';
 import { makeBackupAndShowToast } from '../engine/backup';
 import { renderText } from '../game/cmd/text';
@@ -683,9 +684,15 @@ export class PauseScreen extends MenuScreen {
     this.add(new Button(x + 4, y + 50, 204, 20, a.tr('menu.returnToGame'), () => this.resume()));
     this.add(new Button(x + 4, y + 74, 98, 20, a.tr('gui.advancements'), () => this.ui.open(new AdvancementsScreen(this.game, this))));
     this.add(new Button(x + 110, y + 74, 98, 20, a.tr('gui.stats'), () => this.ui.open(new StatsScreen(this.game, this))));
-    // the row of small buttons: bug reports, feedback, friends, player reporting (none of them has a counterpart here)
-    const icons: [string, string | null][] = [['pause_menu/bug', null], ['pause_menu/social_interactions', null], ['friends/friends', null], ['pause_menu/player_reporting', 'menu.playerReporting.no_players']];
-    icons.forEach(([sprite, tip], i) => { const b = this.add(new IconButton(x + 60 + i * 24, y + 98, 20, 20, sprite, 15, 15, '', () => {})); b.active = false; if (tip) b.tooltip = a.tr(tip); });
+    // the row of small buttons: bug reports, feedback, friends (none of them has a counterpart here), player reporting (the
+    // social interactions of a server)
+    const remote = !!this.game.remote;
+    const icons: [string, string | null][] = [['pause_menu/bug', null], ['pause_menu/social_interactions', null], ['friends/friends', null], ['pause_menu/player_reporting', remote ? 'menu.playerReporting' : 'menu.playerReporting.no_players']];
+    icons.forEach(([sprite, tip], i) => {
+      const reporting = i === 3 && remote;
+      const b = this.add(new IconButton(x + 60 + i * 24, y + 98, 20, 20, sprite, 15, 15, '', () => { if (reporting) this.ui.open(new SocialInteractionsScreen(this.game, this)); }));
+      b.active = reporting; if (tip) b.tooltip = a.tr(tip);
+    });
     // (getCustomAdditions: the dialog the packs add to this screen, or the list of them, a row of its own)
     let row = y + 122;
     if (extra) {
@@ -695,7 +702,8 @@ export class PauseScreen extends MenuScreen {
     if (mods) { this.add(new Button(x + 4, row, 204, 20, 'Mods', () => this.ui.open(new ModsScreen(this.game, this)))); row += 24; }
     this.add(new Button(x + 4, row, 98, 20, a.tr('menu.options'), () => this.ui.open(new OptionsScreen(this.game, this))));
     this.add(new Button(x + 110, row, 98, 20, a.tr('options.worldOptions.button'), () => this.ui.open(new WorldOptionsScreen(this.game, this))));
-    this.add(new Button(x + 4, row + 24, 204, 20, a.tr('menu.returnToMenu'), () => { void this.game.quitToTitle(); }));
+    // (CommonComponents.disconnectButtonLabel: Disconnect on a server)
+    this.add(new Button(x + 4, row + 24, 204, 20, a.tr(this.game.remote ? 'menu.disconnect' : 'menu.returnToMenu'), () => { void this.game.quitToTitle(); }));
   }
   renderBackground(g: Gfx) { if (this.showMenu) super.renderBackground(g); }
   renderContent(g: Gfx) {

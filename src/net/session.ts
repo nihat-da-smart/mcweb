@@ -1,6 +1,7 @@
 // A session on a server (ClientPacketListener): the play phase's packets applied to the game, which runs as a client
 // while it lasts (Game.remote): the server's chunks, blocks, time, weather, chat and the player's own state come in;
 // the player's movement, chat and actions go out.
+import { isHidden } from '../ui/social';
 import type { Game } from '../engine/game';
 import type { Connection } from './connection';
 import type { ServerPacks } from './packs';
@@ -529,14 +530,15 @@ export class RemoteSession {
   }
   private onPlayerChat(r: Reader) {
     const g = this.g;
-    r.varInt(); r.uuid(); r.varInt();
+    r.varInt(); const senderId = r.uuid(); r.varInt();
     if (r.bool()) r.bytes(256);
     const content = r.str(256); r.i64(); r.i64();
     const seen = r.varInt(); for (let i = 0; i < seen; i++) { if (r.varInt() === 0) r.bytes(256); }
     const unsigned = r.opt(() => readComponent(r));
     const mask = r.varInt(); if (mask === 2) r.bitSet();
     const type = this.chatType(r), sender = readComponent(r), target = r.opt(() => readComponent(r));
-    if (mask === 1) return;
+    // (fully filtered, or from a player the social interactions hid: Minecraft.isBlocked)
+    if (mask === 1 || isHidden(senderId)) return;
     g.chat(decorateChat(g, type, this.text(sender), unsigned !== null ? this.text(unsigned) : content, target ? this.text(target) : ''), 'server');
   }
 
@@ -833,6 +835,17 @@ export class RemoteSession {
    * each (its updates wait here until it acknowledges the action) and where the player was
    */
   private predicted = new Map<string, { seq: number; state: number; x: number; y: number; z: number; px: number; py: number; pz: number }>();
+  /**
+   * MultiPlayerGameMode.startPrediction: what `fn` changes of the world is a prediction under the next sequence (each block
+   * keeping the server's state until the acknowledgement); the sequence goes with the packet that ends the prediction
+   */
+  predict<T>(fn: () => T): { seq: number; result: T } {
+    const seq = ++this.seq, w = this.g.world, sim = this.g.sim, ge = sim.gameEvent;
+    w.onEdit = (x, y, z, old) => this.retain(x, y, z, old);
+    // (game events are the server's)
+    sim.gameEvent = null;
+    try { return { seq, result: fn() }; } finally { w.onEdit = null; sim.gameEvent = ge; }
+  }
   /** retainKnownServerState: a block about to change by prediction keeps the server's state until the acknowledgement */
   private retain(x: number, y: number, z: number, state: number) {
     const k = x + ',' + y + ',' + z, old = this.predicted.get(k), p = this.g.player;
@@ -868,8 +881,8 @@ export class RemoteSession {
     g.world.setState(x, y, z, 0);
   }
   /** ServerboundUseItemOnPacket: the hand, the block, the face and where on it, with the next sequence */
-  useItemOn(hand: 0 | 1, x: number, y: number, z: number, face: number, px: number, py: number, pz: number) {
-    const s = ++this.seq;
+  useItemOn(hand: 0 | 1, x: number, y: number, z: number, face: number, px: number, py: number, pz: number, seq?: number) {
+    const s = seq ?? ++this.seq;
     this.send('use_item_on', (w) => { w.varInt(hand); w.pos(x, y, z); w.varInt(face); w.f32(px - x); w.f32(py - y); w.f32(pz - z); w.bool(false); w.bool(false); w.varInt(s); });
   }
   /** ServerboundUseItemPacket: the hand and where the player looks */
