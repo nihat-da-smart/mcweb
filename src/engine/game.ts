@@ -28,6 +28,7 @@ import { Jigsaws } from '../game/jigsaws';
 import { JigsawBlockEditScreen } from '../ui/jigsaw';
 import { GameTests } from '../game/gametests';
 import { Conduits } from '../game/conduits';
+import { Bonemeal } from '../game/bonemeal';
 import { TestBlockEditScreen, TestInstanceBlockEditScreen } from '../ui/testblocks';
 import { Scoreboard } from '../game/scoreboard';
 import { Entities as CmdEntities } from '../game/cmd/ents';
@@ -562,6 +563,8 @@ export class Game {
   /** the dimension type of the dimension the player is in */
   /** an environment attribute that the dimension type sets for the whole dimension (no biome changes these) */
   dimAttr(name: string): any { return this.dimType()?.attributes?.['minecraft:' + name]; }
+  /** Level.getBiome: the biome at a block (BiomeManager's fuzzy zoom), with its namespace */
+  biomeNameAt: (x: number, y: number, z: number) => string = () => '';
   dimType(dim = this.dim): any { return dim === OVERWORLD ? this.worldgen.dimension : this.worldgen.dims?.[dim]?.dimension ?? this.worldgen.dimension; }
   /** the dragon part the crosshair is on; the end crystal it is on */
   mobHitPart: DragonPart | null = null; crystalHit: Crystal | null = null;
@@ -1568,6 +1571,7 @@ export class Game {
     const zoom = new BiomeZoom(obfuscateSeed(seed)), sea = this.worldgen.settings?.sea_level ?? 63;
     const climates = world.biomeNames.map((n) => { const bi = this.worldgen.biomes[n] ?? {}; return { temperature: bi.temperature ?? 0.5, frozen: bi.temperature_modifier === 'frozen', rain: bi.has_precipitation !== false }; });
     const biomeAt = (x: number, y: number, z: number) => { zoom.locate(x, y, z); return climates[world.biomeQuart(zoom.qx, zoom.qy, zoom.qz)] ?? climates[0]; };
+    this.biomeNameAt = (x, y, z) => { zoom.locate(x, y, z); return world.biomeNames[world.biomeQuart(zoom.qx, zoom.qy, zoom.qz)] ?? ''; };
     this.precipitationAt = (x, y, z) => { const c = biomeAt(x, y, z); return !c.rain ? P_NONE : coldEnoughToSnow(c, x, y, z, sea) ? P_SNOW : P_RAIN; };
     this.randomTicks = new RandomTicks(sim, {
       packedLight: (x, y, z) => { const l = world.getLight(x, y, z); return l < 0 ? 0xf0 : l; },
@@ -1579,6 +1583,7 @@ export class Game {
       turtleHatchChance: () => +(this.env.get('gameplay/turtle_egg_hatch_chance', 1) ?? 0),
       // (EntitySpawnReason.BREEDING: a young one whose home is the nest)
       hatchTurtle: (x, y, z, i) => { const t = this.mobs.spawn('turtle', x + 0.3 + i * 0.2, y, z + 0.3, true, 0); if (t) t.data.home = [x, y, z]; },
+      portalTick: (x, y, z) => this.portals.randomTick(x, y, z),
     });
     this.trees = new Trees(this);
     this.ambient ??= new Ambient(this);
@@ -2022,6 +2027,7 @@ export class Game {
   /** the game tests: test blocks, test instance blocks, their runs (/test) */
   readonly gameTests = new GameTests(this);
   readonly conduits = new Conduits(this);
+  readonly bonemeal = new Bonemeal(this);
   /** who has which chest open (the player, copper golems): lids, sounds, a trapped chest's signal */
   readonly chestOpeners = new ChestOpeners(this);
   /** the player's name (what signs a book, and what commands call the player) */

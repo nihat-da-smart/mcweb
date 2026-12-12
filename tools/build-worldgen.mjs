@@ -57,6 +57,8 @@ const bundle = {
   stateProviders: registry(path.join(wg, 'block_state_provider')),
   fluidTags: tags(path.join(data, 'tags/fluid')),
   structureTags: tags(path.join(data, 'tags/worldgen/structure')),
+  // (FeatureTags: the flowers bone meal may grow on grass)
+  featureTags: tags(path.join(data, 'tags/worldgen/feature')),
   dimension: readJson(path.join(data, 'dimension_type/overworld.json')),
   timelines: registry(path.join(data, 'timeline')),
   featureOrder: null,

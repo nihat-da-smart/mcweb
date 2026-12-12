@@ -286,7 +286,13 @@ Ported from the game code and data, checked with small test worlds and by eye:
 - chests (single and double, with lid animation), barrels, ender chests and furnaces, blast furnaces and
   smokers with fuel values and cooking times from the game data; contents are saved with the world
 - tool actions: tilling, path making, stripping, scraping and wax removal from the game's block transformer
-  data, bone meal on crops and plants, buckets
+  data, buckets
+- bone meal on everything the game lets it grow: crops (torchflowers a stage at a time, pitcher plants), stems,
+  berries, cocoa, saplings and azaleas, grass (short grass and the biome's flowers spread around it), moss and pale
+  moss (a patch), nylium (roots and fungi; netherrack beside nylium takes it), mushrooms and fungi into their huge
+  forms, kelp, vines, bamboo, dripleaves, sea pickles on coral, seagrass, glow lichen, hanging roots under rooted
+  dirt, propagules under mangrove leaves, petals and wildflowers, bushes and dry grass; in water it plants seagrass
+  (and corals in warm oceans), from the hand or a dispenser
 - saplings growing into trees by themselves or with bone meal, using the same tree features as world
   generation (2x2 trees, bee nests near flowers, mangrove propagules, azaleas)
 - animals: pigs, cows, sheep and chickens. They start out with new chunks the way the game places them
@@ -295,7 +301,7 @@ Ported from the game code and data, checked with small test worlds and by eye:
   and the goal system are ports of the game's own. You can fight them (attack cooldown, knockback, critical
   hits, drops from the loot tables), shear sheep and milk cows. Saddle a pig and ride it, steering it with a
   carrot on a stick (use it for a burst of speed; it wears down into a fishing rod); lightning turns a pig into
-  a zombified piglin
+  a zombified piglin. Nether portals in the overworld now and then let a zombified piglin out onto their frame
 - monsters: zombies (baby ones too), skeletons, creepers and spiders. They appear in the dark with the game's
   spawn rules and limits (70 around you), vanish when you get too far away, hunt you by sight, climb
   (spiders), leap, burn in daylight (zombies and skeletons) and blow up (creepers, with craters, block drops

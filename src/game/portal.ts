@@ -47,6 +47,25 @@ export class Portals {
   private leaving = false;
   constructor(private game: Game) {}
 
+  /**
+   * NetherPortalBlock.randomTick: where the dimension's portals spawn piglins (the overworld), with monsters spawning and not
+   * on Peaceful, a portal block sends a zombified piglin out onto the frame under it one tick in 2000 per level of difficulty
+   * (a player near enough for spawning, the frame a place it may spawn on)
+   */
+  randomTick(x: number, y: number, z: number) {
+    const g = this.game;
+    if (!(g.rules.spawnMobs && g.rules.spawnMonsters) || g.difficulty === 0 || g.dimAttr('gameplay/nether_portal_spawns_piglin') !== true) return;
+    if (!(g.sim.random.nextIntB(2000) < g.difficulty)) return;
+    // (ChunkMap.anyPlayerCloseEnoughForSpawning: within 128 blocks of the middle of the chunk, not a spectator)
+    const p = g.player, cx = (x >> 4) * 16 + 8, cz = (z >> 4) * 16 + 8;
+    if (g.survival.spectator || (cx - p.x) ** 2 + (cz - p.z) ** 2 >= 16384) return;
+    const w = g.world, sb = g.blocks.stateBlock, portal = sb[g.blocks.id('nether_portal')];
+    let py = y; while (py > -64 && sb[w.getState(x, py, z)] === portal) py--;
+    if (!g.mobs.validSpawnOnBlock('zombified_piglin', w.getState(x, py, z))) return;
+    // (EntityType.spawn with EntitySpawnReason.STRUCTURE: at the middle of the block above the frame, turned at random)
+    g.mobs.spawn('zombified_piglin', x + 0.5, py + 1, z + 0.5, false, Math.random() * 360, undefined, 'structure');
+  }
+
   // ---------------- the index
   save(): string[] { return [...this.index]; }
   load(list: unknown) { this.index = new Set(Array.isArray(list) ? list.filter((k) => typeof k === 'string') : []); this.leaving = false; this.proc = null; }

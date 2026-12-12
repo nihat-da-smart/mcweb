@@ -30,8 +30,8 @@ function canReplace(D: Core, cfg: MfConfig, sx: number, sy: number, sz: number, 
   if (D.tag('fire')[existing]) return false;
   return L.replaceable(existing) || basic;
 }
-/** MultifaceSpreader.spreadFromFaceTowardDirection */
-export function spreadDir(D: Core, cfg: MfConfig, state: number, x: number, y: number, z: number, fromFace: number, sd: number, post: boolean): boolean {
+/** MultifaceSpreader.spreadFromFaceTowardDirection (with `dry`, getSpreadFromFaceTowardDirection: whether it could, placing nothing) */
+export function spreadDir(D: Core, cfg: MfConfig, state: number, x: number, y: number, z: number, fromFace: number, sd: number, post: boolean, dry = false): boolean {
   if (sd >> 1 === fromFace >> 1) return false;
   const L = D.L, otherSource = cfg.sculk && D.blocks.stateBlock[state] !== cfg.block;
   if (!(otherSource || (hasFace(D, state, fromFace) && !hasFace(D, state, sd)))) return false;
@@ -43,6 +43,7 @@ export function spreadDir(D: Core, cfg: MfConfig, state: number, x: number, y: n
     if (!canReplace(D, cfg, x, y, z, px, py, pz, face, existing)) continue;
     const ns = multifaceState(D, cfg.block, existing, px, py, pz, face);
     if (ns < 0) continue;
+    if (dry) return true;
     if (post) L.markPost(px, py, pz);
     return L.set(px, py, pz, ns);
   }

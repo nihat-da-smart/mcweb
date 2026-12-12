@@ -477,7 +477,7 @@ export class Transfer {
       wear(); return 1;
     }
     if (id === 'bone_meal') {
-      if (!g.itemUse.growAt(tx, ty, tz)) return 0;
+      if (!g.bonemeal.dispense(tx, ty, tz)) return 0;
       stack.count--; return 1;
     }
     // the glowstone behaviour: a respawn anchor in front is charged (a full one only clicks); otherwise it is thrown out

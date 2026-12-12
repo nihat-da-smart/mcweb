@@ -17,6 +17,7 @@ import { BB, hasDynamicShape } from '../gen/struct/jigsaw';
 import { placeInWorld, settings as placeSettings, rotProc } from '../gen/struct/tplace';
 import { LegacyRandom } from '../gen/random';
 import { biomeSteps, flatFeatures } from '../gen/presets';
+import { grassBonemeal } from '../gen/feat/bonemeal';
 /** Block.hasDynamicShape */
 
 let gen: TerrainGenerator, mesher: Mesher, zoom: BiomeZoom, deco: Decorator | null = null, structSys: StructureSystem | null = null;
@@ -138,7 +139,8 @@ self.onmessage = async (e: MessageEvent) => {
       // (the block entities it makes: a bee nest's bees)
       const bes: { x: number; y: number; z: number; nbt: unknown }[] = [];
       deco!.bes = bes;
-      try { ok = deco!.placeConfigured(m.feature, random, m.x, m.y, m.z); } finally { deco!.bes = null; }
+      // (bone meal on a grass block is its own procedure over the features it may place: GrassBlock.performBonemeal)
+      try { ok = m.feature === '#grass_bonemeal' ? grassBonemeal(deco!, random, m.x, m.y, m.z) : deco!.placeConfigured(m.feature, random, m.x, m.y, m.z); } finally { deco!.bes = null; }
       const rec = L.rec; L.rec = null;
       const seen = new Set<number>(), writes: number[] = [];
       if (ok) for (let k = 0; k < rec.length; k += 3) {

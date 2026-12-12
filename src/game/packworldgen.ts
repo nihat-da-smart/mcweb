@@ -66,9 +66,9 @@ export function worldgenOverlay(base: any, wg: PackWorldgen, errors: string[]): 
     if (id === 'minecraft:overworld') { Object.assign(out, d); out.overworldStem = true; }
     else { dims[id] = { ...dims[id], ...d }; dimsChanged = true; }
   }
-  // the biome and structure tags of the packs over the game's
+  // the biome, structure and feature tags of the packs over the game's
   const biomes = out.biomes ?? base.biomes ?? {}, fullTags = (m: Record<string, string[]>) => Object.fromEntries(Object.entries(m ?? {}).map(([k, v]) => [k, v.map(full)]));
-  for (const [reg, field, exists] of [['worldgen/biome', 'biomeTags', (i: string) => full(i) in biomes], ['worldgen/structure', 'structureTags', () => true]] as [string, string, (i: string) => boolean][]) {
+  for (const [reg, field, exists] of [['worldgen/biome', 'biomeTags', (i: string) => full(i) in biomes], ['worldgen/structure', 'structureTags', () => true], ['worldgen/feature', 'featureTags', () => true]] as [string, string, (i: string) => boolean][]) {
     const files = wg.tags.get(reg); if (!files?.size) continue;
     out[field] = buildTags(reg, fullTags(base[field]), files, exists, full, full, errors);
   }

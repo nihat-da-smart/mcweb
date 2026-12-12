@@ -18,6 +18,8 @@ export interface Environment {
   hasPrecipitation(x: number, y: number, z: number): boolean;
   /** EnvironmentAttributes.TURTLE_EGG_HATCH_CHANCE now; a young turtle hatched from an egg at a position (the i-th of the clutch) */
   turtleHatchChance?(): number; hatchTurtle?(x: number, y: number, z: number, i: number): void;
+  /** NetherPortalBlock.randomTick: the mob side of it (a zombified piglin that may step out of the portal) */
+  portalTick?(x: number, y: number, z: number): void;
 }
 type Fn = (s: number, x: number, y: number, z: number) => void;
 const DX = [0, 0, 0, 0, -1, 1], DY = [-1, 1, 0, 0, 0, 0], DZ = [0, 0, -1, 1, 0, 0];
@@ -94,6 +96,28 @@ export class RandomTicks {
     }
   }
 
+  /**
+   * PitcherCropBlock.grow on its lower half: up to the last of its five stages, with light of 8 or more on it; from the
+   * third stage it is two blocks tall and needs the room above (air or its own upper half)
+   */
+  growPitcher(s: number, x: number, y: number, z: number, increase: number): boolean {
+    const sim = this.sim, b = sim.blocks, age = +b.get(s, 'age')!, next = Math.min(age + increase, 4);
+    if (!this.canGrowPitcher(s, x, y, z, next)) return false;
+    const ns = b.with(s, 'age', String(next));
+    sim.setBlock(x, y, z, ns, 2);
+    if (next >= 3) sim.setBlock(x, y + 1, z, b.with(ns, 'half', 'upper'), 3);
+    return true;
+  }
+  /** PitcherCropBlock.canGrow */
+  canGrowPitcher(s: number, x: number, y: number, z: number, next: number): boolean {
+    const sim = this.sim, b = sim.blocks, up = sim.get(x, y + 1, z);
+    return +b.get(s, 'age')! < 4 && this.raw(x, y, z, 0) >= 8 && y + 1 < 320 && (next < 3 || (sim.info.flags[up] & F.AIR) !== 0 || b.name(up) === 'pitcher_crop');
+  }
+  /** LevelReader.getRawBrightness(pos, 0) for the other block code */
+  rawBrightness(x: number, y: number, z: number): number { return this.raw(x, y, z, 0); }
+  /** BlockState.randomTick of a block (a stem made ripe by bone meal tries for its fruit at once) */
+  tickNow(s: number, x: number, y: number, z: number) { const fn = this.table[this.sim.blocks.stateBlock[s]]; if (fn) fn(s, x, y, z); }
+
   // ---------------- block classes
   private build() {
     const sim = this.sim, b = sim.blocks, info = sim.info, rules = sim.rules, r = sim.random;
@@ -109,9 +133,10 @@ export class RandomTicks {
       if (b.name(above) === 'snow' && b.get(above, 'layers') === '1') return true;
       const fl = info.fluid[above];
       if ((fl & 3) !== 0 && fl >> 4 === 8) return false;
-      if (info.lightFaceFull[above * 6]) return false;
-      return info.opacity[above] < 15;
+      return lightThroughTop(above);
     };
+    // LightEngine.getLightDampeningInto(state, above, UP, above.getLightDampening()) < 15: some light gets in through the top
+    const lightThroughTop = (above: number) => !info.lightFaceFull[above * 6] && info.opacity[above] < 15;
     const spreading: Fn = (s, x, y, z) => {
       if (!canStayAlive(x, y, z)) { sim.setBlock(x, y, z, dirt, 3); return; }
       if (this.maxLocalRaw(x, y + 1, z) < 9) return;
@@ -376,6 +401,11 @@ export class RandomTicks {
       DriedGhastBlock: (s, x, y, z) => {
         if ((b.get(s, 'waterlogged') === 'true' || prop(s, 'hydration') > 0) && !sim.hasBlockTick(x, y, z)) sim.blockTick(x, y, z, 5000);
       },
+      // NyliumBlock.randomTick: covered so that no light gets in through its top, it is netherrack again
+      NyliumBlock: (_s, x, y, z) => { if (!lightThroughTop(get(x, y + 1, z))) sim.setBlock(x, y, z, b.id('netherrack'), 3); },
+      // PitcherCropBlock.randomTick: a stage, as often as crops around it would grow
+      PitcherCropBlock: (s, x, y, z) => { if (growRoll(b.stateBlock[s], x, y, z)) this.growPitcher(s, x, y, z, 1); },
+      NetherPortalBlock: (_s, x, y, z) => this.env.portalTick?.(x, y, z),
       // MangrovePropaguleBlock: hanging ones ripen, planted ones grow like saplings (without the light check)
       MangrovePropaguleBlock: (s, x, y, z) => {
         if (b.get(s, 'hanging') !== 'true') { if (r.nextIntB(7) === 0) { if (this.env.advanceTree) this.env.advanceTree(x, y, z, s); else if (b.get(s, 'stage') === '0') sim.setBlock(x, y, z, b.with(s, 'stage', '1'), 260); } }

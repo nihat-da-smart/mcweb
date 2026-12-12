@@ -1503,6 +1503,8 @@ export class Mobs {
     const below = w.getState(x, y - 1, z);
     return this.validSpawnOn(md, below) && this.emptySpawnBlock(w.getState(x, y, z)) && this.emptySpawnBlock(w.getState(x, y + 1, z));
   }
+  /** BlockState.isValidSpawn of a block for a kind of mob */
+  validSpawnOnBlock(type: string, s: number): boolean { return this.validSpawnOn(this.defs[type], s); }
   /** BlockState.isValidSpawn: a sturdy top for most kinds; leaves only for ocelots and parrots (Blocks.ocelotOrParrot); magma only for what fire does not hurt */
   private validSpawnOn(md: MobDef | undefined, s: number): boolean {
     const info = this.game.info, name = this.game.blocks.name(s);

@@ -104,65 +104,6 @@ export class ItemUse {
     const d = [[0, -1], [1, 0], [0, 1], [-1, 0]][(f + (type === 'left' ? 1 : 3)) & 3];
     return [x + d[0], y, z + d[1]];
   }
-  /** BoneMealItem.useOn: the bone meal in the hand on a block */
-  private boneMeal(h: Hit): boolean {
-    if (!this.growAt(h.x, h.y, h.z)) return false;
-    const sv = this.game.survival, st = sv.inv.held!;
-    sv.consumeHeld();
-    // (ItemStack.causeUseVibration on what is left of the stack: none once the last one is used)
-    if (st.count > 0) sv.useVibration(st, 'item_interact_finish');
-    return true;
-  }
-  /** BoneMealItem.growCrop for the plants that can grow here so far (also what a dispenser does with bone meal) */
-  growAt(hx: number, hy: number, hz: number): boolean {
-    const h = { x: hx, y: hy, z: hz };
-    const g = this.game, b = g.blocks, info = g.info, sim = g.sim, s = g.world.getState(h.x, h.y, h.z), name = b.name(s), r = sim.random;
-    const is = (c: string) => info.isA(name, c), age = () => +b.get(s, 'age')!, maxAge = () => Math.max(...b.props[b.stateBlock[s]].find((p) => p[0] === 'age')![1].map(Number));
-    let done = false;
-    if (is('CropBlock') && b.hasProp(s, 'age')) {
-      if (age() >= maxAge()) return false;
-      // CropBlock.growCrops: two to five stages (beetroots a third of that)
-      let inc = 2 + r.nextIntB(4); if (name === 'beetroots') inc = Math.trunc(inc / 3);
-      sim.setBlock(h.x, h.y, h.z, b.with(s, 'age', String(Math.min(maxAge(), age() + inc))), 2); done = true;
-    } else if (is('StemBlock')) {
-      if (age() >= 7) return false;
-      sim.setBlock(h.x, h.y, h.z, b.with(s, 'age', String(Math.min(7, age() + 2 + r.nextIntB(4)))), 2); done = true;
-    } else if (is('SweetBerryBushBlock') || is('CocoaBlock')) {
-      if (age() >= maxAge()) return false;
-      sim.setBlock(h.x, h.y, h.z, b.with(s, 'age', String(Math.min(maxAge(), age() + 1))), 2); done = true;
-    } else if (is('MangrovePropaguleBlock') && b.get(s, 'hanging') === 'true') {
-      // a hanging propagule ripens by one stage
-      if (b.get(s, 'age') === '4') return false;
-      sim.setBlock(h.x, h.y, h.z, sim.cycle(s, 'age'), 2); done = true;
-    } else if (is('SaplingBlock')) {
-      // SaplingBlock: valid when the tree could grow here at all; it advances 45 % of the time
-      const trees = g.trees;
-      if (!trees.canGrow(h.x, h.y, h.z, s) || !trees.minHeightOk(h.y, s)) return false;
-      if (Math.random() < 0.45) trees.advance(h.x, h.y, h.z, s);
-      done = true;
-    } else if (name === 'azalea' || name === 'flowering_azalea') {
-      // AzaleaBlock: grows straight into the tree
-      if (!g.trees.minHeightOk(h.y, s, 2) || (info.fluid[g.world.getState(h.x, h.y + 1, h.z)] & 3) !== 0) return false;
-      if (Math.random() < 0.45) g.trees.grow(h.x, h.y, h.z, s);
-      done = true;
-    } else if (name === 'short_grass' || name === 'fern') {
-      // TallGrassBlock.performBonemeal: grows into the double plant when there is room
-      const tall = name === 'fern' ? 'large_fern' : 'tall_grass';
-      if (!(info.flags[g.world.getState(h.x, h.y + 1, h.z)] & F.AIR)) return false;
-      sim.setBlock(h.x, h.y, h.z, b.id(tall, { half: 'lower' }), 2); sim.setBlock(h.x, h.y + 1, h.z, b.id(tall, { half: 'upper' }), 2); done = true;
-    } else if (is('TallFlowerBlock')) {
-      const item = info.blockData.get(name)?.item; if (!item) return false;
-      g.survival.entities.popResource(h.x, h.y, h.z, { id: item, count: 1 }); done = true;
-    } else if (is('CaveVinesBlock') || is('CaveVinesPlantBlock')) {
-      if (b.get(s, 'berries') === 'true') return false;
-      sim.setBlock(h.x, h.y, h.z, b.with(s, 'berries', 'true'), 2); done = true;
-    }
-    if (!done) return false;
-    // level event 1505: the sound and the green specks of growth
-    g.sounds.play('item.bone_meal.use', 1, 1, [h.x + 0.5, h.y + 0.5, h.z + 0.5]);
-    this.growthParticles(h.x, h.y, h.z, 15);
-    return true;
-  }
   /** ParticleUtils.spawnParticleInBlock with happy villager specks: within the block, up to the top of its shape */
   growthParticles(x: number, y: number, z: number, count: number) {
     const g = this.game, s = g.world.getState(x, y, z), info = g.info, gs = () => { let u = 0, v = 0; while (u === 0) u = Math.random(); while (v === 0) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
@@ -274,7 +215,7 @@ export class ItemUse {
       g.vibes.atBlock('block_change', h.x, h.y, h.z, g.mobs.player, ns);
       g.survival.damageHeld(1); return 1;
     }
-    if (held.id === 'bone_meal' && this.boneMeal(h)) return 1;
+    if (held.id === 'bone_meal' && g.bonemeal.use(h.x, h.y, h.z, h.face)) return 1;
     // CompassItem.useOn a lodestone: the compass follows it (one of a stack becomes a lodestone compass of its own)
     if (held.id === 'compass' && g.blocks.name(h.state) === 'lodestone') {
       g.sounds.play('item.lodestone_compass.lock', 1, 1, [h.x + 0.5, h.y + 0.5, h.z + 0.5]);
