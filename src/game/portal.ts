@@ -23,7 +23,7 @@ export interface Travel {
   /** through a new gateway out to the islands: where the search came out, the gateway gone through, the island being made */
   gateway?: { x: number; z: number; from: [number, number, number]; island: null | 'pending' | 'done' };
   /** what the player rode through the portal (Entity.teleportCrossDimension: the vehicle goes and takes the player along) */
-  vehicle?: { what: 'mob' | 'boat' | 'cart'; data: any; w: number; h: number };
+  vehicle?: { what: 'mob' | 'boat' | 'cart' | 'pearl'; data: any; w: number; h: number };
   /** out of the End in a vehicle: where the vehicle goes, on top of the world spawn's column (Entity.adjustSpawnLocation) */
   spawnTop?: boolean;
 }
@@ -36,7 +36,7 @@ interface Rect { x: number; y: number; z: number; w: number; h: number }
  * chunks there are in.
  */
 export interface Arrival {
-  what: 'mob' | 'item' | 'boat' | 'cart'; data: any; w: number; h: number; vel: [number, number, number]; yaw: number;
+  what: 'mob' | 'item' | 'boat' | 'cart' | 'orb' | 'arrow' | 'thrown'; data: any; w: number; h: number; vel: [number, number, number]; yaw: number;
   approx?: [number, number, number]; axis?: Axis; offset?: [number, number, number]; end?: 'in' | 'out';
 }
 /** what of an entity the portals need: its place, motion, facing, size and box; `place` moves it (through a gateway) */
@@ -84,7 +84,7 @@ export class Portals {
    * is 0 but for players) and cools down for 300 ticks after (getDimensionChangingDelay). `leave` takes it out of this world
    * with its save; true when it went somewhere.
    */
-  entityTick(e: Traveller, cooldown: number, setCooldown: (n: number) => void, canUse: boolean, what: 'mob' | 'item' | 'boat' | 'cart', save: () => any, leave: () => void): boolean {
+  entityTick(e: Traveller, cooldown: number, setCooldown: (n: number) => void, canUse: boolean, what: Arrival['what'], save: () => any, leave: () => void): boolean {
     if (cooldown > 0) setCooldown(--cooldown);
     const at = this.portalAt(e.box); if (!at) return false;
     if (cooldown > 0) { setCooldown(300); return false; }
@@ -121,13 +121,13 @@ export class Portals {
   }
   /** the entities waiting here (kept with the dimension's save) */
   saveArrivals(): Arrival[] | undefined { return this.arrivals.length ? this.arrivals : undefined; }
-  loadArrivals(list: unknown) { this.arrivals = Array.isArray(list) ? list.filter((a) => a && (a.what === 'mob' || a.what === 'item' || a.what === 'boat' || a.what === 'cart') && a.data) : []; }
+  loadArrivals(list: unknown) { this.arrivals = Array.isArray(list) ? list.filter((a) => a && ['mob', 'item', 'boat', 'cart', 'orb', 'arrow', 'thrown'].includes(a.what) && a.data) : []; }
   /**
    * The vehicle the player rides is in a portal: NetherPortalBlock.getPortalTransitionTime is 0 for it, so it goes at once
    * and the player with it (teleportCrossDimension takes the passengers along); out of the End only once the player has
    * seen the credits (Entity.canTeleport). Its save goes with the player's trip; it is out of this world.
    */
-  vehicleTrip(e: Traveller, what: 'mob' | 'boat' | 'cart', save: () => any, leave: () => void): boolean {
+  vehicleTrip(e: Traveller, what: 'mob' | 'boat' | 'cart' | 'pearl', save: () => any, leave: () => void): boolean {
     const g = this.game, here = g.dim, pl = g.player;
     if (this.leaving || g.changingDim || this.cooldown > 0) return false;
     const at = this.portalAt(e.box); if (!at || at.kind === 'gateway') return false;
@@ -157,14 +157,15 @@ export class Portals {
     return true;
   }
   /** a vehicle out of its save, at a place, facing and moving so (a boat with its mob riders, a minecart, a mob with its riders) */
-  private restoreVehicle(what: 'mob' | 'boat' | 'cart', data: any, x: number, y: number, z: number, yaw: number, vel: [number, number, number]): unknown {
+  private restoreVehicle(what: 'mob' | 'boat' | 'cart' | 'pearl', data: any, x: number, y: number, z: number, yaw: number, vel: [number, number, number]): unknown {
     const g = this.game;
+    if (what === 'pearl') { g.projectiles.arrive('thrown', data, x, y, z, vel); return null; }
     if (what === 'mob') { const m = g.mobs.restoreSaved(data); if (m) { m.setPos(x, y, z); m.setRot(yaw); m.vx = vel[0]; m.vy = vel[1]; m.vz = vel[2]; } return m; }
     if (what === 'boat') return g.boats.restoreOne(data, x, y, z, yaw, vel);
     return g.carts.restoreOne(data, x, y, z, yaw, vel);
   }
   /** the player gets on a vehicle that came along (Entity.startRiding with force) */
-  private remount(what: 'mob' | 'boat' | 'cart', v: unknown) {
+  private remount(what: 'mob' | 'boat' | 'cart' | 'pearl', v: unknown) {
     const g = this.game;
     if (!v) return;
     if (what === 'boat') g.boats.seatPlayer(v as never);
@@ -223,6 +224,10 @@ export class Portals {
         if (m) { m.setPos(pos[0], pos[1], pos[2]); m.setRot(yaw); m.vx = vel[0]; m.vy = vel[1]; m.vz = vel[2]; for (const r of m.riders) r.setPos(pos[0], pos[1] + m.height, pos[2]); }
       } else if (a.what === 'boat' || a.what === 'cart') {
         this.restoreVehicle(a.what, a.data, pos[0], pos[1], pos[2], yaw, vel);
+      } else if (a.what === 'orb') {
+        const o = g.survival.orbs.spawn(pos[0], pos[1], pos[2], a.data.v ?? 1); o.count = a.data.c ?? 1; o.age = a.data.a ?? 0; o.vx = vel[0]; o.vy = vel[1]; o.vz = vel[2]; o.portalCooldown = 300;
+      } else if (a.what === 'arrow' || a.what === 'thrown') {
+        g.projectiles.arrive(a.what, a.data, pos[0], pos[1], pos[2], vel);
       } else {
         const o = a.data, st = o?.s;
         if (st && typeof st.id === 'string') { const it = g.survival.entities.spawn(pos[0], pos[1], pos[2], st, vel[0], vel[1], vel[2], o.pd ?? 0); it.age = o.age ?? 0; it.portalCooldown = 300; }

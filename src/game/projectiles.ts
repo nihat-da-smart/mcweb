@@ -27,6 +27,8 @@ export interface Arrow {
   fireTicks: number; /** the item it was shot as and can be picked up as */ item: string; /** the block it stuck in */ lastState: number;
   /** AbstractArrow.firedFromWeapon: the bow it came from, whose enchantments (power, punch) it carries */
   weapon?: ItemStack;
+  /** Entity.portalCooldown */
+  portalCooldown?: number;
   /** Arrow.addEffect: what a tipped arrow (or a stray's) does to whatever it hits */
   effects?: Effect[];
   /** AbstractArrow.soundEvent: the sound of its hit (a crossbow's bolt has its own) */
@@ -82,7 +84,14 @@ function lerpRotation(rotO: number, rot: number): number {
 /** EyeOfEnder: a thrown eye flying toward a stronghold, then breaking or dropping */
 export interface Eye { id?: number; x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number; tx: number; ty: number; tz: number; life: number; survive: boolean; item: ItemStack; dead: boolean; tickCount: number }
 /** a thrown item (ThrowableItemProjectile): snowballs, eggs, ender pearls, bottles o' enchanting, splash and lingering potions */
-export interface Thrown { id: number; x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number; item: string; potion: string; owner: Owner; leftOwner: boolean; dead: boolean; tickCount: number; deflectedBy?: Target | null; }
+/**
+ * Entity.checkInsideBlocks along the movement: the box swept from where a fast projectile was to where it is, so that it
+ * does not fly through the thin middle of a portal between two ticks
+ */
+function swept(o: { x: number; y: number; z: number; ox: number; oy: number; oz: number }, half: number, h: number): number[] {
+  return [Math.min(o.x, o.ox) - half, Math.min(o.y, o.oy), Math.min(o.z, o.oz) - half, Math.max(o.x, o.ox) + half, Math.max(o.y, o.oy) + h, Math.max(o.z, o.oz) + half];
+}
+export interface Thrown { id: number; x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number; item: string; potion: string; owner: Owner; leftOwner: boolean; dead: boolean; tickCount: number; deflectedBy?: Target | null; /** Entity.portalCooldown */ portalCooldown?: number; }
 /**
  * A fireball (AbstractHurtingProjectile): a ghast's large one, which blows up where it hits, or the small one of a blaze or
  * a dispenser, which sets fire. It needs no gravity: its motion grows along itself by the acceleration power every tick.
@@ -1583,7 +1592,7 @@ export class Projectiles {
   tick() {
     if (this.clouds.length) { for (const c of this.clouds) if (!c.dead) this.tickCloud(c); this.clouds = this.clouds.filter((c) => !c.dead); }
     if (this.fireballs.length) { for (const b of this.fireballs) if (!b.dead) this.tickFireball(b); if (this.fireballs.some((b) => b.dead)) this.fireballs = this.fireballs.filter((b) => !b.dead); }
-    if (this.thrown.length) { for (const t of this.thrown) if (!t.dead) this.tickThrown(t); if (this.thrown.some((t) => t.dead)) this.thrown = this.thrown.filter((t) => !t.dead); }
+    if (this.thrown.length) { for (const t of this.thrown) if (!t.dead) { this.tickThrown(t); if (!t.dead) this.portalThrown(t); } if (this.thrown.some((t) => t.dead)) this.thrown = this.thrown.filter((t) => !t.dead); }
     if (this.spits.length) { for (const t of this.spits) if (!t.dead) this.tickSpit(t); this.spits = this.spits.filter((t) => !t.dead); }
     if (this.rockets.length) { for (const r of this.rockets) if (!r.dead) this.tickRocket(r); if (this.rockets.some((r) => r.dead)) this.rockets = this.rockets.filter((r) => !r.dead); }
     if (this.eyes.length) { for (const e of this.eyes) if (!e.dead) this.tickEye(e); this.eyes = this.eyes.filter((e) => !e.dead); }
@@ -1591,7 +1600,7 @@ export class Projectiles {
     this.tickClientFireworks();
     if (this.arrows.length) {
       // (Entity.applyEffectsFromBlocks: what an arrow touches hears about it, flying or stuck)
-      for (const a of this.arrows) if (!a.dead) { this.tickArrow(a); if (!a.dead) this.game.touchBox([a.x - 0.25, a.y, a.z - 0.25, a.x + 0.25, a.y + 0.5, a.z + 0.25]); }
+      for (const a of this.arrows) if (!a.dead) { this.tickArrow(a); if (!a.dead) this.game.touchBox([a.x - 0.25, a.y, a.z - 0.25, a.x + 0.25, a.y + 0.5, a.z + 0.25]); if (!a.dead && !a.inGround) this.portalArrow(a); }
       this.pickUp();
       if (this.arrows.some((a) => a.dead)) this.arrows = this.arrows.filter((a) => !a.dead);
     }
@@ -1601,6 +1610,32 @@ export class Projectiles {
       for (let i = 0; i < n; i++) { const t = this.tnt[i]; if (!t.dead) this.tickTnt(t); }
       if (this.tnt.some((t) => t.dead)) this.tnt = this.tnt.filter((t) => !t.dead);
     }
+  }
+  /**
+   * Entity.handlePortal for a flying arrow or thrown item: through a portal into another dimension it goes on flying there
+   * (a mob's arrow belongs to nobody there). The player's ender pearl takes the player along at once (ThrownEnderpearl
+   * teleports its owner across dimensions where it lands: the player waits at the way out until it does)
+   */
+  private portalArrow(a: Arrow) {
+    const g = this.game, t = { x: a.x, y: a.y, z: a.z, vx: a.vx, vy: a.vy, vz: a.vz, yaw: a.yRot, width: 0.5, height: 0.5, box: swept(a, 0.25, 0.5), place: (x: number, y: number, z: number) => { a.x = a.ox = x; a.y = a.oy = y; a.z = a.oz = z; } };
+    g.portals.entityTick(t, a.portalCooldown ?? 0, (n) => { a.portalCooldown = n; }, true, 'arrow', () => this.portable(a), () => { a.dead = true; });
+  }
+  private portalThrown(th: Thrown) {
+    const g = this.game, t = { x: th.x, y: th.y, z: th.z, vx: th.vx, vy: th.vy, vz: th.vz, yaw: 0, width: 0.25, height: 0.25, box: swept(th, 0.125, 0.25), place: (x: number, y: number, z: number) => { th.x = th.ox = x; th.y = th.oy = y; th.z = th.oz = z; } };
+    if (th.item === 'ender_pearl' && th.owner === 'player' && !g.player.vehicle && !(th.portalCooldown ?? 0)) { if (g.portals.vehicleTrip(t, 'pearl', () => this.portable(th), () => { th.dead = true; })) return; }
+    g.portals.entityTick(t, th.portalCooldown ?? 0, (n) => { th.portalCooldown = n; }, true, 'thrown', () => this.portable(th), () => { th.dead = true; });
+  }
+  /** a projectile as it travels in a save: the player stays its owner, a mob does not, what it went through is forgotten */
+  private portable(o: Arrow | Thrown): any {
+    const { owner, ...rest } = o as Arrow & Thrown;
+    const c: any = { ...rest, owner: owner === 'player' ? 'player' : null };
+    delete c.pierced; delete c.killed; delete c.deflectedBy;
+    return JSON.parse(JSON.stringify(c));
+  }
+  /** a projectile that came through a portal from another dimension, flying on from the way out */
+  arrive(kind: 'arrow' | 'thrown', data: any, x: number, y: number, z: number, vel: [number, number, number]) {
+    const o = { ...data, id: this.nextId++, x, y, z, ox: x, oy: y, oz: z, vx: vel[0], vy: vel[1], vz: vel[2], dead: false, portalCooldown: 300 };
+    if (kind === 'arrow') { o.leftOwner = true; this.arrows.push(o as Arrow); } else this.thrown.push(o as Thrown);
   }
   /** a mob that is gone no longer owns anything (its arrows can hit anybody from then on) */
   forget(m: Mob) { for (const a of this.arrows) if (a.owner === m) { a.owner = null; a.leftOwner = true; } for (const t of this.tnt) if (t.owner === m) t.owner = null; for (const b of this.fireballs) if (b.owner === m) b.dead = true; for (const u of this.bullets) if (u.owner === m) u.owner = null; for (const r of this.rockets) if (r.owner === m) { r.owner = null; r.leftOwner = true; } }

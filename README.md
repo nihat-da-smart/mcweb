@@ -338,7 +338,8 @@ Ported from the game code and data, checked with small test worlds and by eye:
   once more adds the flash's picture)
 - `/execute in <dimension> run tp @s ...` takes you to another dimension
 - riding a minecart, a boat, a horse or anything else into a nether or end portal takes you through at once with your
-  ride; minecarts and boats on their own go through too, boats with the mobs in them
+  ride; minecarts and boats on their own go through too, boats with the mobs in them; so do arrows, snowballs and the
+  like, and experience orbs. An ender pearl thrown through a portal takes you to the other side, where it lands
 - mobs and dropped items go through portals: a nether portal sends them to the other side at once (they come out of
   the matching portal, which is built if there is none, when you are there to see it), an end portal into the End onto
   its platform or out of it to the world spawn, a gateway to its exit. Riders go along, leads come off, and they cool

@@ -9,6 +9,8 @@ export interface Orb {
   id: number; x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number;
   /** points in one orb, and how many orbs of that size this entity stands for */
   value: number; count: number; age: number; tickCount: number; dead: boolean;
+  /** Entity.portalCooldown */
+  portalCooldown?: number;
 }
 const W = 0.25, H = 0.5; // EntityType.EXPERIENCE_ORB is 0.5 x 0.5
 /** ExperienceOrb.getExperienceValue: the sizes an amount is split into */
@@ -108,7 +110,11 @@ export class Orbs {
     // a bounce off the ground
     if (below && fall < -0.03) o.vy = -fall * 0.4;
     if (++o.age >= 6000 || o.y < -128) o.dead = true;
+    // (Entity.handlePortal: through a portal into another dimension)
+    if (!o.dead && this.onPortal?.(o)) o.dead = true;
   }
+  /** Entity.handlePortal: true when the orb went through a portal into another dimension */
+  onPortal: ((o: Orb) => boolean) | null = null;
   /** a tick of every orb; the player (null when dead or a spectator) pulls them and takes one per call of take */
   tick(p: OrbPlayer | null, pickBox: number[] | null, take: (o: Orb) => boolean, move = true) {
     if (move) for (const o of this.list) if (!o.dead) this.tickOrb(o, p);
@@ -120,9 +126,9 @@ export class Orbs {
     }
     if (this.list.some((o) => o.dead)) this.list = this.list.filter((o) => !o.dead);
   }
-  save(): unknown[] { return this.list.map((o) => ({ x: o.x, y: o.y, z: o.z, v: o.value, c: o.count, a: o.age })); }
+  save(): unknown[] { return this.list.map((o) => ({ x: o.x, y: o.y, z: o.z, v: o.value, c: o.count, a: o.age, ...(o.portalCooldown ? { pc: o.portalCooldown } : {}) })); }
   load(list: unknown) {
     this.list = [];
-    if (Array.isArray(list)) for (const q of list) if (q && typeof q.v === 'number') { const o = this.spawn(q.x, q.y, q.z, q.v); o.vx = o.vy = o.vz = 0; o.count = q.c ?? 1; o.age = q.a ?? 0; }
+    if (Array.isArray(list)) for (const q of list) if (q && typeof q.v === 'number') { const o = this.spawn(q.x, q.y, q.z, q.v); o.vx = o.vy = o.vz = 0; o.count = q.c ?? 1; o.age = q.a ?? 0; if (typeof q.pc === 'number') o.portalCooldown = q.pc; }
   }
 }
