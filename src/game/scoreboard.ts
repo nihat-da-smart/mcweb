@@ -21,7 +21,8 @@ export class Scoreboard {
   /** told when something shown may have changed */
   onChange: () => void = () => {};
   /** ScoreHolder.getScoreboardName: a player's name, any other entity's uuid */
-  holderOf(e: Ent, playerName: string): string { return e.isPlayer ? playerName : e.uuid; }
+  // (another player on a server is held by its name too)
+  holderOf(e: Ent, playerName: string): string { const rn = (e.ref as { data?: { remoteName?: string } }).data?.remoteName; return e.isPlayer ? playerName : rn ?? e.uuid; }
   teamOf(e: Ent, playerName = 'Player'): string | undefined { return this.memberTeam.get(this.holderOf(e, playerName)); }
   teamOfHolder(h: string): Team | undefined { const t = this.memberTeam.get(h); return t ? this.teams.get(t) : undefined; }
   scoreOf(e: Ent, objective: string, playerName = 'Player'): number | undefined { return this.get(this.holderOf(e, playerName), objective)?.value; }

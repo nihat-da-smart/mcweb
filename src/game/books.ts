@@ -47,9 +47,18 @@ export class Books {
     if (st.id === 'written_book' && st.book) { g.ui.open(new BookViewScreen(this.host, st.book.pages.slice(), true, st.book.raw)); return 1; }
     return 0;
   }
+  /** BookViewScreen for a stack (BookAccess.fromItem: a written book's pages, or a book and quill's, only to read) */
+  read(st: ItemStack) { const pages = bookPages(st); if (pages) this.game.ui.open(new BookViewScreen(this.host, pages.slice(), true, st.id === 'written_book' ? st.book?.raw : undefined)); }
   /** ServerGamePacketListenerImpl.updateBookContents and signBook: the book in the slot takes the pages, or is signed */
   private edited(slot: number, pages: string[], title: string | null) {
     const sv = this.game.survival, st = sv.inv.items[slot];
+    // (on a server: BookEditScreen.saveChanges keeps its local copy, and the pages, or the title too, go to the server)
+    const r = this.game.remote;
+    if (r) {
+      if (title === null && st && st.id === 'writable_book') st.book = { pages };
+      r.send('edit_book', (w) => { w.varInt(slot); w.varInt(pages.length); for (const p of pages) w.str(p); w.bool(title !== null); if (title !== null) w.str(title.trim()); });
+      return;
+    }
     if (!st || st.id !== 'writable_book') return;
     if (title === null) { st.book = { pages }; return; }
     // (transmuteCopy: whatever else the book carries stays on it)

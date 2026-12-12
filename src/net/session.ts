@@ -17,8 +17,12 @@ import type { DataContext } from './entitydata';
 import { RemoteContainers } from './containers';
 import { RemoteWorld } from './world';
 import { levelEvent, globalLevelEvent } from './levelevents';
-import { DeathScreen } from '../ui/screens';
+import { DeathScreen, WinScreen } from '../ui/screens';
+import { DialogScreen } from '../ui/dialogscreen';
+import { SystemToast } from '../ui/toasts';
+import { nbtJson } from './proto';
 import { RemoteRiding } from './riding';
+import { RemoteScores } from './scores';
 import { loadBlockEntityData } from '../game/cmd/bedata';
 import type { Tag } from '../game/cmd/tag';
 
@@ -72,6 +76,8 @@ export class RemoteSession {
   readonly ents: RemoteEntities;
   /** what the player rides (ClientboundSetPassengersPacket with the player among the passengers) */
   readonly ride = new RemoteRiding(this);
+  /** the server's scoreboard, into the game's own */
+  readonly scores = new RemoteScores(this);
   get riding(): REntity | null { return this.ride.vehicle; }
   /** the server's containers: the inventory and what is open */
   readonly boxes = new RemoteContainers(this);
@@ -79,6 +85,10 @@ export class RemoteSession {
   readonly fx = new RemoteWorld(this);
   /** the game rule immediate_respawn (ClientboundGameEventPacket.IMMEDIATE_RESPAWN) */
   immediateRespawn = false;
+  /** Player.doLimitedCrafting: only the recipes the player knows craft (the recipe book's say) */
+  limitedCrafting = false;
+  /** LocalPlayer.permissions: the server's operator level for the player (entity events 24 to 28) */
+  permissionLevel = 0;
 
   constructor(readonly g: Game, readonly conn: Connection, readonly cfg: Configured, readonly net: NetData, readonly server: ServerRef, early: [string, Uint8Array][]) {
     this.queue.push(...early);
@@ -122,7 +132,8 @@ export class RemoteSession {
     for (const [n, b] of before) this.handle(n, new Reader(b));
     return true;
   }
-  private send(name: string, body?: Parameters<Connection['send']>[1]) { this.conn.send(name, body); }
+  /** a packet to the server */
+  send(name: string, body?: Parameters<Connection['send']>[1]) { this.conn.send(name, body); }
 
   // ---------------- clientbound
   private handle(name: string, r: Reader): unknown {
@@ -238,6 +249,20 @@ export class RemoteSession {
       case 'container_close': this.boxes.closed(r); return;
       case 'open_screen': this.boxes.openScreen(r); return;
       case 'merchant_offers': this.boxes.merchantOffers(r); return;
+      case 'map_item_data': {
+        // (MapDecoration: its kind, where, its turn in sixteenths, its name; MapPatch: a rectangle of colours, or none)
+        const id = r.varInt(), scale = r.i8(), locked = r.bool();
+        const decorations = r.opt(() => r.list(() => ({ type: this.ids.name('map_decoration_type', r.varInt()), x: r.i8(), y: r.i8(), rot: r.i8() & 15, name: r.opt(() => this.text(this.component(r))) ?? undefined }))) ?? null;
+        const w = r.u8(), patch = w > 0 ? { w, h: r.u8(), x: r.u8(), y: r.u8(), colors: r.byteArray() } : null;
+        g.maps.fromServer(id, scale, locked, decorations, patch);
+        return;
+      }
+      // ---- the scoreboard
+      case 'set_objective': this.scores.objective(r); return;
+      case 'set_display_objective': this.scores.display(r); return;
+      case 'set_score': this.scores.score(r); return;
+      case 'reset_score': this.scores.reset(r); return;
+      case 'set_player_team': this.scores.team(r); return;
       // ---- what is heard and seen
       case 'sound': this.fx.soundAt(r); return;
       case 'sound_entity': this.fx.soundOn(r); return;
@@ -270,6 +295,52 @@ export class RemoteSession {
       case 'player_combat_enter': return;
       case 'player_combat_end': r.varInt(); return;
       case 'start_configuration': this.end('The server asked to configure the game again (not supported yet)'); return;
+      // ---- screens the server opens, and what it changes of the view
+      // (SignTextSlot: 0 the back, 1 the front)
+      case 'open_sign_editor': { const [x, y, z] = r.pos(), front = r.varInt() === 1; this.openSign(x, y, z, front); return; }
+      case 'open_book': this.openBook(r.varInt()); return;
+      case 'player_look_at': return this.onLookAt(r);
+      case 'set_camera': {
+        // Minecraft.setCameraEntity: see through another entity (the player's own id: its own eyes again)
+        const id = r.varInt(), m = id === this.playerId ? null : this.ents.get(id)?.mob ?? null;
+        if (id === this.playerId) g.setCamera(null); else if (m) g.setCamera(g.cmdEntities.mob(m)); return;
+      }
+      case 'ticking_state': { const rate = r.f32(), frozen = r.bool(); g.tickRate.setRate(rate); g.tickRate.frozen = frozen; return; }
+      case 'ticking_step': g.tickRate.stepTicks = r.varInt(); return;
+      case 'chunks_biomes': return this.onChunksBiomes(r);
+      case 'post_effects': g.survival.postEffects = r.list(() => r.id()).map((id) => (id.includes(':') ? id : 'minecraft:' + id)); return;
+      case 'swing_animation': {
+        // LivingEntity.swing with the item's own swing (a whack or a stab, and how long)
+        const id = r.varInt(); r.varInt(); r.varInt(); r.varInt();
+        const m = this.ents.get(id)?.mob; if (m) m.swingTime = 0; return;
+      }
+      case 'projectile_power': { const id = r.varInt(), power = r.f64(); this.ents.power(id, power); return; }
+      case 'set_entity_link': { const src = r.i32(), dst = r.i32(); this.ents.link(src, dst); return; }
+      case 'low_disk_space_warning': SystemToast.addOrUpdate(g, 'low_disk_space', g.uiAssets.tr('chat.disabled.lowDiskSpace.title') === 'chat.disabled.lowDiskSpace.title' ? 'Low disk space' : g.uiAssets.tr('chat.disabled.lowDiskSpace.title'), null); return;
+      case 'show_dialog': {
+        // Dialog.STREAM_CODEC: one of the server's dialogs by its id, or the dialog itself
+        const id = r.varInt();
+        if (id === 0) { const t = readTag(r); if (t) g.showDialog(nbtJson(t), g.ui.screen); }
+        else g.showDialog('minecraft:' + this.ids.name('dialog', id - 1).replace(/^minecraft:/, ''), g.ui.screen);
+        return;
+      }
+      case 'clear_dialog': if (g.ui.screen instanceof DialogScreen) g.ui.close(); return;
+      // ---- what is answered or left alone
+      case 'resource_pack_push': {
+        // (server resource packs are not downloaded yet: declined, which a server that requires one answers by disconnecting)
+        const id = r.uuid(); r.str(); r.str(40); r.bool(); r.opt(() => readComponent(r));
+        this.send('resource_pack', (w) => { w.uuid(id); w.varInt(1); }); return;
+      }
+      case 'resource_pack_pop': r.opt(() => r.uuid()); return;
+      case 'cookie_request': { const key = r.id(); this.send('cookie_response', (w) => { w.str(key); w.bool(false); }); return; }
+      case 'store_cookie': r.id(); r.byteArray(); return;
+      case 'custom_payload': r.rest(); return;
+      case 'block_changed_ack': r.varInt(); return;
+      case 'pong_response': r.i64(); return;
+      case 'delete_chat': { const id = r.varInt() - 1; if (id < 0) r.bytes(256); return; }
+      case 'add_transient_block': r.pos(); r.varInt(); return;
+      case 'game_rule_values': case 'debug_sample': case 'custom_report_details': case 'server_links': case 'tag_query': case 'test_instance_block_status':
+      case 'game_test_highlight_pos': case 'custom_chat_completions': case 'move_minecart_along_track': r.rest(); return;
       case 'transfer': this.end('The server sent you to another server (not supported yet)'); return;
       default: return false;
     }
@@ -312,7 +383,8 @@ export class RemoteSession {
     this.playerId = r.i32(); this.hardcore = r.bool();
     r.list(() => r.id());
     this.maxPlayers = r.varInt(); this.chunkRadius = r.varInt(); this.simulationDistance = r.varInt();
-    this.reducedDebugInfo = r.bool(); r.bool(); r.bool();
+    this.reducedDebugInfo = r.bool(); this.immediateRespawn = !r.bool(); this.limitedCrafting = r.bool();
+    this.g.rules.reducedDebugInfo = this.reducedDebugInfo;
     const s = this.spawnInfo(r);
     r.bool(); this.enforcesSecureChat = r.bool();
     this.setDimension(s.dimType, s.dim);
@@ -370,6 +442,44 @@ export class RemoteSession {
     g.world.putRemote(cx, cz, blocks, biomes);
     for (const be of bes) this.blockEntity(be.x, be.y, be.z, be.tag);
   }
+  /** ClientboundChunksBiomesPacket: the biomes of loaded chunks anew (/fillbiome), every section's biome container */
+  private onChunksBiomes(r: Reader) {
+    const g = this.g, n = r.varInt(), cell = new Int32Array(64), pal = new Int32Array(256);
+    for (let k = 0; k < n; k++) {
+      const v = r.i64(), cx = Number(BigInt.asIntN(32, v)), cz = Number(BigInt.asIntN(32, v >> 32n)), data = new Reader(r.byteArray());
+      const c = g.world.get(cx, cz); if (!c?.biomes) continue;
+      const biomes = c.biomes.slice(), sections = this.height >> 4, first = (this.minY - MIN_Y) >> 4;
+      for (let s = 0; s < sections; s++) {
+        readPaletted(data, 64, 0, pal, (i, b) => { cell[i] = b; });
+        const sy = first + s; if (sy < 0 || sy >= 24) continue;
+        for (let i = 0; i < 64; i++) { const qx = i & 3, qz = (i >> 2) & 3, qy = i >> 4; biomes[sy * 4 + qy + (qx + qz * 4) * 96] = this.biomeMap[cell[i]] ?? 0; }
+      }
+      if (first > 0) for (let col = 0; col < 16; col++) for (let qy = 0; qy < first * 4; qy++) biomes[qy + col * 96] = biomes[first * 4 + col * 96];
+      g.world.replaceBiomes(cx, cz, biomes);
+    }
+  }
+  /** ClientboundOpenSignEditorPacket: the sign's editor; what was typed goes back as ServerboundSignUpdatePacket when it closes */
+  private openSign(x: number, y: number, z: number, front: boolean) {
+    const g = this.g, be = g.survival.blockEntities.ensureRaw(x, y, z); if (!be) return;
+    g.signs.openEdit(be, front, (lines) => this.send('sign_update', (w) => { w.pos(x, y, z); for (let i = 0; i < 4; i++) w.str(lines[i] ?? ''); w.varInt(front ? 1 : 0); }));
+  }
+  /** ClientboundOpenBookPacket: the book in that hand, to read (BookViewScreen.BookAccess.fromItem) */
+  private openBook(hand: number) {
+    const g = this.g, inv = g.survival.inv, st = hand === 1 ? inv.items[40] : inv.items[inv.selected];
+    if (st && (st.id === 'written_book' || st.id === 'writable_book')) g.books.read(st);
+  }
+  /** ClientboundPlayerLookAtPacket: the player turns to a point or to an entity's feet or eyes (Entity.lookAt) */
+  private onLookAt(r: Reader) {
+    const g = this.g, p = g.player, from = r.varInt();
+    let x = r.f64(), y = r.f64(), z = r.f64();
+    if (r.bool()) {
+      const e = this.ents.get(r.varInt()), to = r.varInt();
+      if (e) { x = e.x; y = e.y + (to === 1 ? e.info[2] : 0); z = e.z; }
+    }
+    const dx = x - p.x, dy = y - (from === 1 ? p.y + p.eyeHeight : p.y), dz = z - p.z, h = Math.sqrt(dx * dx + dz * dz);
+    const wrap = (d: number) => { let v = d % 360; if (v >= 180) v -= 360; if (v < -180) v += 360; return v; };
+    p.pitch = wrap(Math.fround(-(Math.atan2(dy, h) * 180 / Math.PI))); p.yaw = wrap(Math.fround(Math.atan2(dz, dx) * 180 / Math.PI) - 90);
+  }
   /** ClientboundLightUpdatePacketData: four masks and the sky and block light arrays (the game lights the world itself) */
   private skipLight(r: Reader) {
     for (let i = 0; i < 4; i++) r.bitSet();
@@ -423,6 +533,11 @@ export class RemoteSession {
       case 9: g.sounds.play('entity.puffer_fish.sting', 1, 1, [g.player.x, g.player.y, g.player.z], 'neutral'); break;
       case 10: g.elderGhosts.push(0); g.sounds.play('entity.elder_guardian.curse', 1, 1, [g.player.x, g.player.y, g.player.z], 'hostile'); break;
       case 11: this.immediateRespawn = v === 1; break;
+      // NO_RESPAWN_BLOCK_AVAILABLE: the bed or anchor is gone
+      case 0: g.chat(g.uiAssets.tr('block.minecraft.spawn.not_valid')); break;
+      // WIN_GAME: the credits (unless seen), then the respawn they lead to
+      case 4: if (v === 0) this.clientCommand(0); else g.ui.open(new WinScreen(g, true, () => { this.clientCommand(0); g.ui.close(); })); break;
+      case 12: this.limitedCrafting = v === 1; break;
       case 7: w.rainLevel = w.oRainLevel = Math.max(0, Math.min(1, v)); break;
       case 8: w.thunderLevel = w.oThunderLevel = Math.max(0, Math.min(1, v)); break;
       default: break;
@@ -485,7 +600,7 @@ export class RemoteSession {
         const fl = (p.onGround ? 1 : 0) | (p.horizontalCollision ? 2 : 0);
         this.send('move_player_rot', (w) => { w.f32(p.yaw); w.f32(p.pitch); w.u8(fl); });
         if (this.ride.driving) { this.ride.flush(); this.sprintIfNeeded(); }
-      } else { this.sprintIfNeeded(); this.sendPosition(); }
+      } else { this.sprintIfNeeded(); if (!g.spectated) this.sendPosition(); }
     }
     this.send('client_tick_end');
   }

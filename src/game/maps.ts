@@ -57,6 +57,22 @@ export class Maps {
     for (let s = 0; s < info.count; s++) this.colorOf[s] = byRgb.get(info.mapColor[s]) ?? NONE;
   }
   clear() { this.data.clear(); this.next = 0; }
+  /**
+   * ClientboundMapItemDataPacket.applyToMap (ClientPacketListener.handleMapItemData): a server's map, made the first time with
+   * its scale and lock; its decorations all anew (addClientSideDecorations), a rectangle of its colours
+   */
+  fromServer(id: number, scale: number, locked: boolean, decorations: Decoration[] | null, patch: { x: number; y: number; w: number; h: number; colors: Uint8Array } | null) {
+    let d = this.data.get(id);
+    if (!d) { d = this.fresh(id, 0, 0, scale, false, false, this.g.dim, locked); this.data.set(id, d); }
+    if (decorations) {
+      d.decorations.clear(); d.trackedCount = 0;
+      decorations.forEach((e, i) => { d!.decorations.set('icon-' + i, e); if (DECORATIONS[e.type]?.[2]) d!.trackedCount++; });
+    }
+    if (patch) {
+      for (let i = 0; i < patch.w; i++) for (let j = 0; j < patch.h; j++) d.colors[patch.x + i + (patch.y + j) * 128] = patch.colors[i + j * patch.w];
+      d.version++;
+    }
+  }
   /** MapItem.getSavedData: the data of a stack's map_id component */
   of(st: ItemStack | null | undefined): MapData | null { return st && st.map !== undefined ? this.data.get(st.map) ?? null : null; }
   private fresh(id: number, x: number, z: number, scale: number, tracking: boolean, unlimited: boolean, dim: string, locked = false): MapData {

@@ -353,7 +353,8 @@ export class Game {
    */
   runClickCommand(command: string, next: Screen | null) {
     const cmd = command.startsWith('/') ? command.slice(1) : command, a = this.uiAssets, cur = this.ui.screen;
-    const run = () => { perform(playerSource(this), cmd); if (this.ui.screen !== next) this.ui.open(next); };
+    // (on a server: ClientPacketListener.sendUnattendedCommand, the command to the server)
+    const run = () => { if (this.remote) this.remote.chat('/' + cmd); else perform(playerSource(this), cmd); if (this.ui.screen !== next) this.ui.open(next); };
     const check = checkCommand(this, cmd);
     if (check === 'ok') { run(); return; }
     const title = a.tr('multiplayer.confirm_command.title'), back = cur ? a.tr('gui.back') : a.tr('gui.cancel'), shown = '\u00a7e' + cmd + '\u00a7r';
@@ -1166,7 +1167,10 @@ export class Game {
     this.ui.open(new LoadingScreen(this));
     this.tickRate = new TickRate(); this.extraTicks = 0; this.profiling = null;
     this.controls.preGrab();
+    // (the server's scoreboard comes with its packets: none of a world of the port's own stays)
+    this.scoreboard.load(undefined);
     await this.openWorld(this.remoteSave(session), true, session);
+    this.rules.reducedDebugInfo = session.reducedDebugInfo;
     session.live = true; this.mode = 'play'; this.wantLock = true;
   }
   private remoteSave(session: RemoteSession): SaveInfo { return { id: 'remote', name: session.server.name, seed: '0', created: Date.now(), lastPlayed: Date.now(), mode: session.mode, hardcore: session.hardcore }; }
@@ -1177,6 +1181,7 @@ export class Game {
       this.ui.open(new LoadingScreen(this));
       await this.openWorld(this.remoteSave(session), true, session);
     } finally { this.keepRemote = false; }
+    this.rules.reducedDebugInfo = session.reducedDebugInfo;
     session.live = true; this.mode = 'play';
   }
   /** set while a server's world opens anew for another dimension: closing the old one keeps the connection */
@@ -1359,7 +1364,8 @@ export class Game {
   /** Gui.openChatScreen: the chat (or a command, with "/"), with the kept draft when there is one */
   openChat(initial: string) { if (!this.survival.dead) this.ui.open(ChatScreen.open(this, initial)); }
   /** whether commands and the game mode switcher are allowed in this world */
-  get cheats(): boolean { return this.save_?.commands ?? true; }
+  /** (on a server: the operator level it gave, gamemaster or more: Permissions.COMMANDS_GAMEMASTER) */
+  get cheats(): boolean { return this.remote ? this.remote.permissionLevel >= 2 : this.save_?.commands ?? true; }
   /** Level.getDifficulty: 0 Peaceful, 1 Easy, 2 Normal, 3 Hard */
   get difficulty(): number { return this.save_?.difficulty ?? 2; }
   get difficultyLocked(): boolean { return !!this.save_?.difficultyLocked; }
@@ -3024,6 +3030,8 @@ export class Game {
    */
   private remoteTick() {
     const p = this.player, r = this.remote!, sv = this.survival;
+    // ClientLevel.tick: the server's tick rate state goes on (a frozen world steps when told to)
+    this.tickRate.tick();
     if (this.rightClickDelay > 0) this.rightClickDelay--;
     if (!this.ui.screen) {
       const e = p.look(), ey = p.y + p.eyeHeight;
@@ -3055,7 +3063,11 @@ export class Game {
     if (this.overlayTime > 0) this.overlayTime--;
     if (this.titleTime > 0 && --this.titleTime <= 0) { this.title = null; this.subtitle = null; }
     this.hud.tickVignette();
+    // (a spectator seeing through another entity: Minecraft.cameraEntity; the server ends it, or its going does)
+    if (this.spectated && (this.spectated.ref as { removed?: boolean }).removed) this.setCamera(null);
+    this.camEyeO = this.camEye; if (this.spectated) this.camEye += (this.spectated.eyeHeight - this.camEye) * 0.5;
     if (!r.positioned || sv.dead) { p.ox = p.x; p.oy = p.y; p.oz = p.z; p.vx = p.vy = p.vz = 0; }
+    else if (this.spectated) this.snapToCamera();
     else {
       const k = this.options.keys;
       p.sprintWindow = this.options.sprintWindow; p.autoJump = this.options.autoJump;
@@ -3090,7 +3102,11 @@ export class Game {
       this.hand.swing(6);
       if (!held || this.blocks.has(held.id) || !this.usesInAir(held.id)) return;
     }
-    if (held && this.usesInAir(held.id)) r.useItem(0);
+    if (held && this.usesInAir(held.id)) {
+      r.useItem(0);
+      // (LocalPlayer.openItemGui: a book and quill opens its editor here; a written book waits for the server's open_book)
+      if (held.id === 'writable_book') this.books.open(held, 0);
+    }
   }
   /** what an item does when used without a block: eaten or drunk, drawn, thrown, worn, poured */
   private usesInAir(id: string): boolean {
@@ -3273,7 +3289,13 @@ export class Game {
    * objective's, else plain), a space and the objective's name; null without such an objective or a score on it
    */
   private belowNameDisplay(m: Mob): string | null {
-    const sb = this.scoreboard, obj = sb.objectives.get(sb.slots.get('below_name') ?? ''), id = obj ? mobUuidIfAny(m) : null;
+    const sb = this.scoreboard, obj = sb.objectives.get(sb.slots.get('below_name') ?? '');
+    // Player.belowNameDisplay: another player on a server, by its name, its score or none (0)
+    if (obj && typeof m.data.remoteName === 'string') {
+      const s = sb.get(m.data.remoteName, obj.name), v = formatScore(s?.value ?? 0, s?.format, obj.format, '');
+      return v + (v.includes('\u00a7') ? '\u00a7r' : '') + ' ' + obj.display;
+    }
+    const id = obj ? mobUuidIfAny(m) : null;
     const s = obj && id ? sb.get(id, obj.name) : undefined;
     if (!obj || !s) return null;
     const v = formatScore(s.value, s.format, obj.format, '');
@@ -3513,7 +3535,7 @@ export class Game {
             const P = this.namePose; P.reset(); P.translate(nx, ny, nz); P.rotate(1, 180 - frame.yaw); P.rotate(0, -frame.pitch); P.scale(0.025, -0.025, 0.025);
             // EntityRenderer.submitNameDisplay: belowNameDisplay where the name would be and the name above it; a mannequin's is its
             // label (ClientMannequin), anything else's its score on the below_name objective with the objective's name
-            const below = d2 >= bnd * bnd ? null : man ? (man.description !== null ? man.descriptionText ?? this.uiAssets.tr('entity.minecraft.mannequin.label') : null) : this.belowNameDisplay(m);
+            const below = d2 >= bnd * bnd ? null : man && m.data.remotePlayer === undefined ? (man.description !== null ? man.descriptionText ?? this.uiAssets.tr('entity.minecraft.mannequin.label') : null) : this.belowNameDisplay(m);
             if (below !== null) { this.signs.text.nameTag(this.special.batches, P, below, ml < 0 ? 0xf0 : ml); P.translate(0, -9 * 1.15, 0); }
             this.signs.text.nameTag(this.special.batches, P, name, ml < 0 ? 0xf0 : ml);
           }

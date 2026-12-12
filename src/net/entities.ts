@@ -24,6 +24,7 @@ import type { Painting } from '../game/paintings';
 import type { Frame } from '../game/frames';
 import type { Display, DisplayType } from '../game/displays';
 import type { Crystal } from '../game/endfight';
+import { Knot, type Holder } from '../game/mobs/leash';
 
 /** a thing the client moves itself between the server's word (a projectile, primed TNT, a falling block) */
 interface Body { x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number; dead: boolean; tickCount?: number; yRot?: number; xRot?: number; yRotO?: number; xRotO?: number }
@@ -151,7 +152,7 @@ class Interp {
 /** what a server's entity is drawn as in the port */
 export type Puppet = { kind: 'mob'; mob: Mob } | { kind: 'item'; item: ItemEntity } | { kind: 'orb'; orb: Orb } | { kind: 'body'; body: Body; list: Body[] }
   | { kind: 'boat'; boat: Boat } | { kind: 'cart'; cart: Cart } | { kind: 'painting'; p: Painting } | { kind: 'frame'; f: Frame } | { kind: 'display'; d: Display }
-  | { kind: 'crystal'; c: Crystal } | { kind: 'none' };
+  | { kind: 'crystal'; c: Crystal } | { kind: 'knot'; k: Knot } | { kind: 'none' };
 
 /** a server's entity on this client */
 export class REntity {
@@ -168,6 +169,8 @@ export class REntity {
   removed = false;
   /** the vehicle the player drives: this side moves it, and the server's moves of it are not taken (isLocalInstanceAuthoritative) */
   local = false;
+  /** Leashable.setDelayedLeashHolderId: the entity holding its lead (0: none) */
+  leashedTo = 0;
   /** add_entity's data (a falling block's state, a hanging thing's facing, a projectile's owner) */
   extra = 0;
   constructor(readonly id: number, readonly uuid: string, readonly type: string, readonly info: TypeInfo, x: number, y: number, z: number, living: boolean) {
@@ -334,7 +337,9 @@ export class RemoteEntities {
   }
   /** ClientboundEntityEventPacket: what only shows (LivingEntity.handleEntityEvent and the kinds' own) */
   event(r: Reader) {
-    const id = r.i32(), ev = r.i8(), e = this.byId.get(id); if (!e) return;
+    const id = r.i32(), ev = r.i8();
+    if (id === this.s.playerId) { this.ownEvent(ev); return; }
+    const e = this.byId.get(id); if (!e) return;
     const m = e.mob;
     // FireworkRocketEntity.handleEntityEvent(17): the stars of its rocket (ClientLevel.createFireworks)
     if (e.type === 'firework_rocket' && ev === 17 && e.puppet.kind === 'body') {
@@ -362,6 +367,53 @@ export class RemoteEntities {
       }
     }
   }
+  /** an entity event for the player's own entity (LocalPlayer, Player and LivingEntity.handleEntityEvent) */
+  private ownEvent(ev: number) {
+    const g = this.s.g, sv = g.survival, p = g.player;
+    switch (ev) {
+      // the operator level the server gives the player
+      case 24: case 25: case 26: case 27: case 28: this.s.permissionLevel = ev - 24; break;
+      case 22: case 23: this.s.reducedDebugInfo = ev === 22; g.rules.reducedDebugInfo = ev === 22; break;
+      // the totem of undying: its particles, its sound and the item rising before the eyes (ClientPacketListener.findTotem)
+      case 35: {
+        g.effects.trackingEmitter('totem_of_undying', p, 30);
+        g.sounds.play('item.totem.use', 1, 1, [p.x, p.y, p.z], 'player');
+        const inv = sv.inv, held = [inv.items[inv.selected], inv.items[40]].find((s) => s && g.itemData.get(s.id, 'death_protection')) ?? { id: 'totem_of_undying', count: 1 };
+        g.hand.activate(held);
+        break;
+      }
+      // LivingEntity.breakItem for a slot: its sound and crumbs of it
+      case 47: case 48: case 49: case 50: case 51: case 52: {
+        const inv = sv.inv, slot = ev === 47 ? inv.selected : ev === 48 ? 40 : 39 - (ev - 49), s = inv.items[slot];
+        if (s) { g.sounds.play(g.itemData.get(s.id, 'break_sound') ?? 'entity.item.break', 0.8, 0.8 + Math.random() * 0.4, [p.x, p.y, p.z], 'player'); sv.itemParticles(s.id, 5); }
+        break;
+      }
+      // a portal's purple bits (the teleport of a chorus fruit or an ender pearl)
+      case 46: for (let i = 0; i < 128; i++) { const t = i / 127; g.effects.spawn('portal', p.x + (Math.random() - 0.5) * 0.6, p.y + Math.random() * 1.8, p.z + (Math.random() - 0.5) * 0.6, (Math.random() - 0.5) * 0.2, (Math.random() - 0.5) * 0.2, (Math.random() - 0.5) * 0.2); void t; } break;
+      default: break;
+    }
+  }
+  /** ClientboundProjectilePowerPacket: a fireball's push (AbstractHurtingProjectile.accelerationPower) */
+  power(id: number, power: number) {
+    const e = this.byId.get(id); if (!e || e.puppet.kind !== 'body') return;
+    (e.puppet.body as unknown as { power?: number }).power = power;
+  }
+  /** ClientboundSetEntityLinkPacket: what holds a leashed mob's (or boat's) lead (0: nothing) */
+  link(src: number, dst: number) {
+    const e = this.byId.get(src); if (!e) return;
+    e.leashedTo = dst; this.leash(e);
+  }
+  /** Leashable.getLeashHolder on a client: the holder by its id, looked up anew (it may come later, or go) */
+  private leash(e: REntity) {
+    let h: Holder | null = null;
+    if (e.leashedTo === this.s.playerId) h = 'player';
+    else if (e.leashedTo) {
+      const t = this.byId.get(e.leashedTo);
+      if (t?.puppet.kind === 'mob') h = t.puppet.mob; else if (t?.puppet.kind === 'knot') h = t.puppet.k; else if (t?.puppet.kind === 'boat') h = t.puppet.boat;
+    }
+    if (e.puppet.kind === 'mob') e.puppet.mob.leash = h; else if (e.puppet.kind === 'boat') e.puppet.boat.leash = h;
+  }
+
   /** ClientboundSetPassengersPacket */
   passengers(r: Reader) {
     const id = r.varInt(), ids = r.list(() => r.varInt()), e = this.byId.get(id);
@@ -425,7 +477,7 @@ export class RemoteEntities {
       const skin = defaultSkin(e.uuid);
       man.profile = { t: 'compound', v: new Map<string, Tag>([['texture', { t: 'string', v: 'minecraft:entity/player/' + skin }], ['model', { t: 'string', v: skin.startsWith('slim') ? 'slim' : 'wide' }]]) };
       man.description = null;
-      m.data.customName = info?.name ?? 'Player'; m.data.nameVisible = true; m.data.remotePlayer = e.uuid;
+      m.data.customName = info?.name ?? 'Player'; m.data.nameVisible = true; m.data.remotePlayer = e.uuid; m.data.remoteName = info?.name ?? 'Player';
       this.livingInit(e, m);
       return;
     }
@@ -460,6 +512,8 @@ export class RemoteEntities {
       const d = g.displays.add(type as DisplayType, e.x, e.y, e.z); d.yRot = d.cyRot = d.cyRotO = e.yRot; d.xRot = d.cxRot = d.cxRotO = e.xRot; d.data.remote = e.id;
       e.puppet = { kind: 'display', d }; return;
     }
+    // LeashFenceKnotEntity: the knot on the fence post its block is
+    if (type === 'leash_knot') { const k = new Knot(bx, by, bz); g.mobs.knots.push(k); e.puppet = { kind: 'knot', k }; return; }
     if (type === 'end_crystal') { const c: Crystal = { id: -e.id, x: e.x, y: e.y, z: e.z, time: Math.floor(Math.random() * 100000), showBottom: true, beam: null, invulnerable: false, dead: false }; g.endFight.list.push(c); e.puppet = { kind: 'crystal', c }; return; }
     if (type === 'lightning_bolt') { g.weather.bolts.push({ x: e.x, y: e.y, z: e.z, life: 2, seed: BigInt(Math.floor(Math.random() * 2 ** 31)), flashes: Math.floor(Math.random() * 3) + 1, visualOnly: true, dead: false, fires: 0, hit: new Set(), cause: false }); return; }
   }
@@ -509,6 +563,8 @@ export class RemoteEntities {
   }
   private livingInit(e: REntity, m: Mob) {
     m.remoteId = e.id;
+    // (the server's uuid: what its scores and team are kept under)
+    m.data.uuid = e.uuid;
     m.yRot = m.yRotO = e.yRot; m.xRot = m.xRotO = e.xRot;
     m.yHeadRot = m.yHeadRotO = m.yBodyRot = m.yBodyRotO = e.headYaw;
     m.lerpYHeadRot = e.headYaw;
@@ -533,6 +589,7 @@ export class RemoteEntities {
       case 'frame': { const f = e.puppet.f; f.removed = true; g.itemFrames.list = g.itemFrames.list.filter((q) => q !== f); break; }
       case 'display': g.displays.remove(e.puppet.d); break;
       case 'crystal': { const c = e.puppet.c; c.dead = true; g.endFight.list = g.endFight.list.filter((q) => q !== c); break; }
+      case 'knot': { const k = e.puppet.k; k.removed = true; g.mobs.knots = g.mobs.knots.filter((q) => q !== k); break; }
     }
   }
   /** all gone (a new dimension, the end of the session) */
@@ -674,8 +731,15 @@ export class RemoteEntities {
     const g = this.s.g, sv = g.survival;
     // (the mobs the server took away leave the list: the local mob tick that would do it does not run)
     if (g.mobs.list.some((m) => m.removed)) g.mobs.list = g.mobs.list.filter((m) => !m.removed);
+    // TickRateManager.isEntityFrozen: while the server's world is frozen only players and what carries the player go on
+    if (!g.tickRate.runs) {
+      for (const e of this.byId.values()) { e.ox = e.x; e.oy = e.y; e.oz = e.z; e.yRotO = e.yRot; e.xRotO = e.xRot; }
+      for (const e of this.byId.values()) if (e.type === 'player' && e.puppet.kind === 'mob') { e.interp?.tick(e); const m = e.puppet.mob; m.ox = m.x; m.oy = m.y; m.oz = m.z; m.yRotO = m.yRot; m.xRotO = m.xRot; m.x = e.x; m.y = e.y; m.z = e.z; m.yRot = e.yRot; m.xRot = e.xRot; m.remoteTick(); }
+      return;
+    }
     for (const e of this.byId.values()) {
       e.ox = e.x; e.oy = e.y; e.oz = e.z; e.yRotO = e.yRot; e.xRotO = e.xRot;
+      if (e.leashedTo) this.leash(e);
       if (e.vehicle || e.local) continue;
       e.interp?.tick(e);
     }

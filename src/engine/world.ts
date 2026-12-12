@@ -120,6 +120,15 @@ export class World {
       if (q && q.hasMesh && (had || dx || dz)) { q.rev++; q.soft = false; q.slow = false; this.stale.add(q); }
     }
   }
+  /** ClientboundChunksBiomesPacket: a loaded chunk's biomes anew, drawn again with its neighbours (their blends change) */
+  replaceBiomes(cx: number, cz: number, biomes: Uint8Array) {
+    const c = this.get(cx, cz); if (!c || !c.blocks) return;
+    c.biomes = biomes; this.cacheKey = -1; this.touch();
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      const q = this.get(cx + dx, cz + dz);
+      if (q && q.hasMesh) { q.rev++; q.soft = false; q.slow = false; this.stale.add(q); }
+    }
+  }
   forgetRemote(cx: number, cz: number) {
     const c = this.get(cx, cz); if (!c || !c.blocks) return;
     this.onUnload(c);

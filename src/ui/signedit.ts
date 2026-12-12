@@ -11,6 +11,7 @@ export interface SignEditHost {
   textColor: number;
   /** a line changed */ set(i: number, s: string): void;
   /** AbstractSignEditScreen.isValid */ valid(): boolean;
+  /** AbstractSignEditScreen.removed: the lines go to the server (on a server) */ done?(lines: string[]): void;
 }
 /** StringUtil.isAllowedChatCharacter */
 const allowed = (c: number) => c !== 167 && c >= 32 && c !== 127;
@@ -26,6 +27,7 @@ export class SignEditScreen extends Screen {
   /** Screen.isInputCaptured: every key types */
   inputCaptured(): boolean { return true; }
   tick() { if (!this.h.valid()) this.ui.close(); }
+  onClose() { this.h.done?.(this.h.lines.slice()); }
   private get msg(): string { return this.h.lines[this.line]; }
   /** AbstractSignEditScreen.setMessage */
   private setMsg(s: string) { if (s !== this.h.lines[this.line]) { this.h.lines[this.line] = s; this.h.set(this.line, s); } }

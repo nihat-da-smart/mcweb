@@ -130,12 +130,13 @@ export class Signs {
     this.openEdit(e, true);
   }
   /** SignBlock.openTextEdit: SignEditScreen or HangingSignEditScreen for one side */
-  openEdit(e: BlockEntity, front: boolean) {
+  /** `done`: on a server, the lines as the editor closes (ServerboundSignUpdatePacket) */
+  openEdit(e: BlockEntity, front: boolean, done?: (lines: string[]) => void) {
     const g = this.g, state = g.world.getState(e.x, e.y, e.z), name = g.blocks.name(state), t = this.side(e, front);
     const lines = [0, 1, 2, 3].map((i) => t.lines[i] ?? '');
     g.survival.stopDestroy();
     g.ui.open(new SignEditScreen(g.uiAssets, {
-      lines, maxWidth: this.maxWidth(state), lineHeight: this.lineHeight(state), hanging: this.hanging(state), wall: this.kind(state) === WALL, wood: this.wood(state),
+      lines, maxWidth: this.maxWidth(state), lineHeight: this.lineHeight(state), hanging: this.hanging(state), wall: this.kind(state) === WALL, wood: this.wood(state), done,
       textColor: t.glow ? opaque(TEXT_COLOR[t.color] ?? 0) : signDarkColor(t),
       // AbstractSignEditScreen.setMessage: the sign shows the lines as they are typed
       set: (i, s) => { const cur = this.side(e, front); const l = cur.lines.slice(); l[i] = s; this.setSide(e, front, { ...cur, lines: l }); },

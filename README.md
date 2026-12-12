@@ -1298,12 +1298,17 @@ What works on a server:
 - health, hunger, experience, effects (their icons and what they do to movement), attribute bases, cooldowns,
   death and respawning
 - sounds, particles, level events (doors, dispensers, breaking blocks, splashes), explosions, chest lids, bells,
-  the cracks other players dig, boss bars, titles, the action bar, the tab list's header and footer, chat and
-  commands
+  the cracks other players dig, boss bars, titles, the action bar, chat and commands
+- the player list (hold Tab: the header and footer, names with their teams, spectators, pings, the list objective
+  in numbers or hearts), the scoreboard (the sidebar, team colours on names and the objective below them), teams
+  and their name tag rules, maps (held and in frames), leads, signs and books being edited (and books the server
+  opens), dialogs, the server's post effects, the camera of a spectator seeing through a mob, the tick rate
+  (frozen and stepped worlds), biomes the server changes, the operator level (F3 + F4 and the rest that needs it),
+  the totem's animation and items breaking
 
-Not yet on a server: books and signs being edited, the scoreboard, the command suggestions, the player list
-overlay, maps, advancements and recipe book data, resource packs, and moving pistons (their blocks jump to where
-they end up).
+Not yet on a server: the command suggestions, advancements, statistics and recipe book data, resource packs (they
+are declined), other players' skins (everyone wears the default skin of their id), and moving pistons (their blocks
+jump to where they end up).
 
 ## Not there yet
 

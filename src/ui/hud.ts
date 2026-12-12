@@ -7,12 +7,16 @@ import type { Game, ItemStack } from '../engine/game';
 import { LegacyRandom } from '../gen/random';
 import { EFFECTS } from '../game/effects';
 import { chargeLook } from '../engine/hand';
+import { TabList } from './tablist';
 
 const FACING = ['south (Towards positive Z)', 'west (Towards negative X)', 'north (Towards negative Z)', 'east (Towards positive X)'];
 /** Rarity.color: the colour of an item's name */
 const RARITY: Record<string, number> = { common: 0xffffff, uncommon: 0xffff55, rare: 0x55ffff, epic: 0xff55ff };
 export class Hud {
   private crossScale = 0; private crossShown = false;
+  /** PlayerTabOverlay */
+  private tabList_: TabList | null = null;
+  private get tabList(): TabList { return (this.tabList_ ??= new TabList(this.game)); }
   /** the crosshair is shown in first person, with the interface visible and no screen over the view */
   showCrosshair(show: boolean) {
     if (show === this.crossShown) return;
@@ -470,8 +474,9 @@ export class Hud {
         c.restore();
       }
     }
-    // the chat (the chat screen draws it itself while it is open)
+    // the chat (the chat screen draws it itself while it is open), then the player list over it
     if (!game.chatHud.focused) game.chatHud.render(g);
+    this.tabList.render(g, game.gameTime);
     // Hud.extractSubtitleOverlay: the closed captions, put off until after the background of a screen that is part of the
     // game (or until everything else is drawn), drawn here under any other screen
     if (!scr || scr.inGameUi) game.ui.deferred = (gg) => game.subtitles.render(gg); else game.subtitles.render(g);

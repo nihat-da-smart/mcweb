@@ -519,6 +519,8 @@ export class Mobs {
   teamOf(t: Target): import('../scoreboard').Team | undefined {
     const sb = this.game.scoreboard; if (!sb.teams.size) return undefined;
     if (t.isPlayer) return sb.teamOfHolder(this.game.playerName);
+    // (another player on a server: by its name)
+    if (t instanceof Mob && typeof t.data.remoteName === 'string') return sb.teamOfHolder(t.data.remoteName);
     const id = t instanceof Mob ? mobUuidIfAny(t) : null; return id ? sb.teamOfHolder(id) : undefined;
   }
   /**
