@@ -56,6 +56,9 @@ function cube(texU: number, texV: number, x: number, y: number, z: number, w: nu
 const ARM = cube(40, 16, -3, -2, -2, 4, 12, 4, 0, 64, 64), SLEEVE = cube(40, 32, -3, -2, -2, 4, 12, 4, 0.25, 64, 64);
 // left_arm texOffs(32, 48) box(-1, -2, -2, 4, 12, 4) at offset(5, 2, 0), left_sleeve texOffs(48, 48) grown by 0.25
 const ARM_LEFT = cube(32, 48, -1, -2, -2, 4, 12, 4, 0, 64, 64), SLEEVE_LEFT = cube(48, 48, -1, -2, -2, 4, 12, 4, 0.25, 64, 64);
+// (thin arms: right_arm box(-2, -2, -2, 3, 12, 4) at offset(-5, 2.5, 0), left_arm box(-1, -2, -2, 3, 12, 4) at offset(5, 2.5, 0))
+const ARM_SLIM = cube(40, 16, -2, -2, -2, 3, 12, 4, 0, 64, 64), SLEEVE_SLIM = cube(40, 32, -2, -2, -2, 3, 12, 4, 0.25, 64, 64);
+const ARM_LEFT_SLIM = cube(32, 48, -1, -2, -2, 3, 12, 4, 0, 64, 64), SLEEVE_LEFT_SLIM = cube(48, 48, -1, -2, -2, 3, 12, 4, 0.25, 64, 64);
 /** FirstPersonHandsAndItemsRenderer.calculateMapTilt: how far a map held in both hands tips up as the player looks down */
 const mapTilt = (xRot: number) => { const t = clamp(1 - xRot / 45 + 0.1, 0, 1); return -Math.cos(t * Math.PI) * 0.5 + 0.5; };
 
@@ -66,6 +69,8 @@ export class Hand {
   spinning = false;
   /** whether the right and the left sleeve show (PlayerModelPart, set by the game) */
   sleeves: [boolean, boolean] = [true, true];
+  /** the player's skin has thin arms (PlayerModel with slim arms) */
+  slim = false;
   /** Player.getMainArm: the main hand is the right arm (the main hand option, set by the game) */
   mainRight = true;
   /** the arm of a hand (0 main, 1 off): 0 the right arm, 1 the left */
@@ -531,8 +536,9 @@ export class Hand {
   private handModel(hand: number, view: Mat, lw: number) {
     const P = this.pose;
     // (the sleeve as the skin customisation has it)
-    if (hand === 0) { P.translate(-5 / 16, 2 / 16, 0); P.rotate(2, 0.1 / DEG); this.emit(this.skin, this.sleeves[0] ? [...ARM, ...SLEEVE] : ARM, view, lw); }
-    else { P.translate(5 / 16, 2 / 16, 0); P.rotate(2, -0.1 / DEG); this.emit(this.skin, this.sleeves[1] ? [...ARM_LEFT, ...SLEEVE_LEFT] : ARM_LEFT, view, lw); }
+    const s = this.slim, dy = (s ? 2.5 : 2) / 16;
+    if (hand === 0) { const arm = s ? ARM_SLIM : ARM; P.translate(-5 / 16, dy, 0); P.rotate(2, 0.1 / DEG); this.emit(this.skin, this.sleeves[0] ? [...arm, ...(s ? SLEEVE_SLIM : SLEEVE)] : arm, view, lw); }
+    else { const arm = s ? ARM_LEFT_SLIM : ARM_LEFT; P.translate(5 / 16, dy, 0); P.rotate(2, -0.1 / DEG); this.emit(this.skin, this.sleeves[1] ? [...arm, ...(s ? SLEEVE_LEFT_SLIM : SLEEVE_LEFT)] : arm, view, lw); }
   }
   /** renderTwoHandedMap and renderOneHandedMap */
   private mapInHand(hand: number, st: Stack, attack: number, inv: number, view: Mat, lw: number) {

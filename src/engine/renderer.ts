@@ -256,9 +256,21 @@ export class Renderer implements MeshSink {
   /** player skin for the first person arm (entity textures are not mipmapped) */
   setSkin(img: HTMLImageElement | null) {
     if (!img) return;
-    const gl = this.gl; this.skinTex = gl.createTexture()!;
+    this.baseSkin = img;
+    if (!this.skinPixels) this.uploadSkin();
+  }
+  private baseSkin: HTMLImageElement | null = null;
+  private skinPixels: Uint8Array | null = null;
+  /** a skin of the player's own from a server (64x64 RGBA) in place of the game's, or the game's again (null) */
+  setSkinPixels(rgba: Uint8Array | null) { this.skinPixels = rgba; this.uploadSkin(); }
+  private uploadSkin() {
+    const gl = this.gl, img = this.baseSkin, px = this.skinPixels;
+    if (!img && !px) return;
+    if (this.skinTex) gl.deleteTexture(this.skinTex);
+    this.skinTex = gl.createTexture()!;
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.skinTex); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+    if (px) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 64, 64, 0, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img!);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   }

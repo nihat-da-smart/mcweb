@@ -5,17 +5,26 @@
 import { Screen, Button, TextField, LEFT } from './ui';
 import { SelectionList, type ListEntry } from './selectlist';
 import { YesNoScreen } from './screens';
+import { Cycle } from './structureblock';
+import { ServerPacks, type PackStatus } from '../net/packs';
+import type { Connection } from '../net/connection';
 import type { Gfx } from './gfx';
 import type { Game } from '../engine/game';
-import { pingServer, login, textOf, type ServerStatus } from '../net/proto';
+import { pingServer, login, textOf, offlineUuid, type ServerStatus } from '../net/proto';
 import { PROTOCOL_VERSION } from '../net/packets';
 import { RemoteSession, loadNetData, type ServerRef } from '../net/session';
 import { renderText } from '../game/cmd/text';
 
-interface ServerData { name: string; ip: string }
+interface ServerData { name: string; ip: string; packs?: PackStatus }
+const PACK_STATUSES: PackStatus[] = ['enabled', 'disabled', 'prompt'];
 const SERVERS_KEY = 'mcweb.servers', NAME_KEY = 'mcweb.username', WARNED_KEY = 'mcweb.multiplayerWarned', LAST_IP_KEY = 'mcweb.lastMpIp';
-function loadServers(): ServerData[] { try { const v = JSON.parse(localStorage.getItem(SERVERS_KEY) ?? '[]'); return Array.isArray(v) ? v.filter((s) => s && typeof s.ip === 'string').map((s) => ({ name: String(s.name ?? ''), ip: s.ip })) : []; } catch { return []; } }
+function loadServers(): ServerData[] { try { const v = JSON.parse(localStorage.getItem(SERVERS_KEY) ?? '[]'); return Array.isArray(v) ? v.filter((s) => s && typeof s.ip === 'string').map((s) => ({ name: String(s.name ?? ''), ip: s.ip, packs: PACK_STATUSES.includes(s.packs) ? s.packs : 'prompt' })) : []; } catch { return []; } }
 function saveServers(list: ServerData[]) { try { localStorage.setItem(SERVERS_KEY, JSON.stringify(list)); } catch { /* storage blocked */ } }
+/** ServerList.saveSingleServer: the entry of the list that is this server (by its name and address) takes its new state */
+function saveSingleServer(d: ServerData) {
+  const list = loadServers(), i = list.findIndex((s) => s.name === d.name && s.ip === d.ip);
+  if (i >= 0) { list[i] = { ...list[i], packs: d.packs }; saveServers(list); }
+}
 /** the name to log in with on servers in offline mode (there is no account here) */
 export function username(): string { try { const n = localStorage.getItem(NAME_KEY); if (n && /^[A-Za-z0-9_]{3,16}$/.test(n)) return n; } catch { /* none */ } return 'Player'; }
 /** ServerAddress.parseString: a host and an optional port ([ipv6]:port too); 0 for none (the bridge looks up the SRV record) */
@@ -166,7 +175,10 @@ class ManageServerScreen extends MpScreen {
     this.nameF.maxLength = 128; this.nameF.setValue(this.data.name); this.nameF.setFocused(true);
     this.ipF = this.add(new TextField(cx - 100, 106, 200, 20, (v) => { this.data.ip = v; this.update(); }));
     this.ipF.maxLength = 128; this.ipF.setValue(this.data.ip);
-    this.done = this.add(new Button(cx - 100, h4 + 96 + 18, 200, 20, tr(g, 'gui.done'), () => { this.ui.open(this.parent); this.ok({ name: this.data.name || tr(g, 'selectServer.defaultName'), ip: this.data.ip.trim() }); }));
+    // Server Resource Packs: Enabled, Disabled or Prompt
+    const caption = tr(g, 'manageServer.resourcePack');
+    this.add(new Cycle<PackStatus>(cx - 100, h4 + 72, 200, 20, PACK_STATUSES, null, this.data.packs ?? 'prompt', (v) => tr(g, 'options.generic_value', caption, tr(g, 'manageServer.resourcePack.' + v)), (v) => { this.data.packs = v; }, () => ({ shift: this.ui.shift, alt: false })));
+    this.done = this.add(new Button(cx - 100, h4 + 96 + 18, 200, 20, tr(g, 'gui.done'), () => { this.ui.open(this.parent); this.ok({ name: this.data.name || tr(g, 'selectServer.defaultName'), ip: this.data.ip.trim(), packs: this.data.packs ?? 'prompt' }); }));
     this.add(new Button(cx - 100, h4 + 120 + 18, 200, 20, tr(g, 'gui.cancel'), () => this.onEscape()));
     this.update();
   }
@@ -248,17 +260,26 @@ export async function connect(game: Game, parent: Screen | null, server: ServerD
   if (!a) { failed(tr(game, 'disconnect.genericReason', tr(game, 'disconnect.unknownHost'))); return; }
   const scr = new ConnectScreen(game, back); game.ui.open(scr);
   scr.status = tr(game, 'connect.connecting');
+  // the server's resource packs (DownloadedPackSource.configureForServerControl): one manager from the configuration into the world
+  let link: Connection | null = null, configuring = false;
+  const name = username();
+  const packs = new ServerPacks(game, (id, action) => { if (link?.isOpen) link.send('resource_pack', (w) => { w.uuid(id); w.varInt(action); }); },
+    () => server.packs ?? 'prompt', (s) => { server.packs = s; saveSingleServer(server); }, (why) => link?.close(why), (c) => comp(game, c), { name, uuid: await offlineUuid(name) });
   try {
     const net = await loadNetData();
     const o = game.options;
     const info = { language: 'en_us', viewDistance: o.renderDistance, chatVisibility: 0, chatColors: true, modelParts: 0x7f, mainHand: 1, textFiltering: false, allowsListing: true, particles: 0 };
-    const { conn, config, early } = await login(a.host, a.port, username(), info, {
+    const { conn, config, early } = await login(a.host, a.port, name, info, {
       status: (t) => { scr.status = t; },
-      codeOfConduct: (text) => new Promise<boolean>((res) => game.ui.open(new YesNoScreen(game, tr(game, 'multiplayer.codeOfConduct.title'), text, (yes) => { game.ui.open(scr); res(yes); }, tr(game, 'gui.acknowledge'), tr(game, 'gui.disconnect')))),
+      configuring: () => { configuring = true; },
+      resourcePack: (c, id, url, hash, required, prompt) => { link = c; packs.push(id, url, hash, required, prompt); },
+      resourcePackPop: (c, id) => { link = c; packs.pop(id); },
+      codeOfConduct: (text) => new Promise<boolean>((res) => game.ui.open(new YesNoScreen(game, tr(game, 'multiplayer.codeOfConduct.title'), text, (yes) => { game.ui.open(scr); res(yes); }, tr(game, 'gui.acknowledge'), tr(game, 'menu.disconnect')))),
     });
-    if (scr.cancelled) { conn.close(); return; }
+    if (scr.cancelled) { conn.close(); packs.clear(); return; }
     const ref: ServerRef = { name: server.name, host: a.host, port: a.port };
-    const session = new RemoteSession(game, conn, config, net, ref, early);
+    link = conn;
+    const session = new RemoteSession(game, conn, config, net, ref, early, packs);
     // ClientboundLoginPacket comes first: the world opens as it says
     const t0 = performance.now();
     while (!session.takeLogin()) {
@@ -273,7 +294,11 @@ export async function connect(game: Game, parent: Screen | null, server: ServerD
     };
     await game.openRemote(session);
   } catch (e) {
+    packs.clear();
     if (scr.cancelled) return;
-    failed(e instanceof Error ? e.message : String(e));
+    const why = e instanceof Error ? e.message : String(e);
+    // (ClientCommonPacketListenerImpl.createDisconnectScreen once the login is done: the connection was lost, it did not fail)
+    if (configuring) game.ui.open(new DisconnectedScreen(game, back, tr(game, 'disconnect.lost'), why));
+    else failed(why);
   }
 }

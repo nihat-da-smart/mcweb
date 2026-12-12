@@ -145,6 +145,8 @@ export class SystemToast implements Toast {
     if (t) { t.set(title, message); t.changed = true; } else game.toasts.add(new SystemToast(game, id, title, message));
   }
   forceHide() { this.forceHidden = true; }
+  /** SystemToast.forceHide: the toast of the id goes now */
+  static forceHide(game: Game, id: string) { game.toasts.get(SystemToast, id)?.forceHide(); }
   wanted() { return this.visibility; }
   update(m: ToastManager, visibleFor: number) {
     if (this.changed) { this.lastChanged = visibleFor; this.changed = false; }

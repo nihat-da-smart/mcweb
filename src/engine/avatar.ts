@@ -205,7 +205,8 @@ export class Avatar {
       la.zRot -= Math.cos(age * 0.09) * 0.05 + 0.05; la.xRot -= Math.sin(age * 0.067) * 0.05;
       if (swim > 0) this.swimAnim(head, ra, la, rl, ll, pos, swim, sw > 0 ? (left ? 1 : 0) : -1, sv.usingItem);
     };
-    const root = M.get('player#main');
+    // (a skin of the player's own from a server, with thin arms or not)
+    const own = g.selfSkin, root = M.get(own?.slim && M.has('player_slim#main') ? 'player_slim#main' : 'player#main');
     animate(root);
     // PlayerModel.setupAnim: the parts of the outer layer the skin customisation shows
     const parts = g.options.modelParts, shown = (k: string) => parts[k] !== false;
@@ -213,7 +214,7 @@ export class Avatar {
     root.child('right_arm').child('right_sleeve').visible = shown('right_sleeve'); root.child('left_arm').child('left_sleeve').visible = shown('left_sleeve');
     root.child('right_leg').child('right_pants').visible = shown('right_pants_leg'); root.child('left_leg').child('left_pants').visible = shown('left_pants_leg');
     const s = this.sink, lw = lightWord(light);
-    s.batch = out.get('player/wide/steve', NO_CULL, sv.hurtTime > 0 || sv.dead ? OV_HURT : OV_NONE); s.light = lw; s.r = s.g = s.b = s.a = 1;
+    s.batch = out.get(own?.tex ?? 'player/wide/steve', NO_CULL, sv.hurtTime > 0 || sv.dead ? OV_HURT : OV_NONE); s.light = lw; s.r = s.g = s.b = s.a = 1;
     root.render(P, s);
     // HumanoidArmorLayer: chest, legs, feet, head, each with the model of its slot and the textures of its equipment asset
     // (EquipmentLayerRenderer; armour never takes the red of a hurt player)

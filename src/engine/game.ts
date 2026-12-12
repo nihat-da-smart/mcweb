@@ -515,6 +515,13 @@ export class Game {
   private tints: Tints | null = null;
   /** a reload of the resources under way */
   private reloading: Promise<void> | null = null;
+  /** the player's own skin from a server (its profile's textures), else the game's */
+  selfSkin: { tex: string; slim: boolean; rgba: Uint8Array } | null = null;
+  setSelfSkin(s: { tex: string; slim: boolean; rgba: Uint8Array } | null) {
+    this.selfSkin = s; this.hand.slim = !!s?.slim; this.renderer.setSkinPixels(s ? s.rgba : null);
+  }
+  /** whether the resources are being loaded again now (a pack added meanwhile waits for the next reload) */
+  get isReloading() { return this.reloading !== null; }
   get overlayUp() { return !!this.loading; }
   // per world
   freeze = false; freezeAt = 0; // debug: stop game ticks (now / at a game time) but keep rendering, like /tick freeze

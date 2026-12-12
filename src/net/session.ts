@@ -3,6 +3,8 @@
 // the player's movement, chat and actions go out.
 import type { Game } from '../engine/game';
 import type { Connection } from './connection';
+import type { ServerPacks } from './packs';
+import { SkinLoader, type Skin } from './skins';
 import { Reader } from './buf';
 import { readTag } from './nbt';
 import { readComponent, readTags, textOf, type Configured } from './proto';
@@ -102,13 +104,20 @@ export class RemoteSession {
   /** LocalPlayer.permissions: the server's operator level for the player (entity events 24 to 28) */
   permissionLevel = 0;
 
-  constructor(readonly g: Game, readonly conn: Connection, readonly cfg: Configured, readonly net: NetData, readonly server: ServerRef, early: [string, Uint8Array][]) {
+  constructor(readonly g: Game, readonly conn: Connection, readonly cfg: Configured, readonly net: NetData, readonly server: ServerRef, early: [string, Uint8Array][], readonly packs: ServerPacks | null = null) {
     this.queue.push(...early);
     conn.onPacket = (name, r) => { this.queue.push([name, r.b.subarray(r.o)]); };
     conn.onClose = (why) => this.end(why);
     this.dimTypes = cfg.registries.get('dimension_type') ?? [];
     this.ents = new RemoteEntities(this, this.ctx);
+    this.skins = new SkinLoader(g, (uuid, skin) => {
+      if (this.ended !== null) return;
+      if (uuid === this.cfg.profile.uuid.replace(/-/g, '').toLowerCase()) g.setSelfSkin(skin);
+      this.ents.skinReady(uuid, skin);
+    });
   }
+  /** the players' skins (from their profiles' textures) */
+  readonly skins: SkinLoader;
   /** a text component (ComponentSerialization.TRUSTED_STREAM_CODEC: network NBT) */
   component(r: Reader): unknown { return readComponent(r); }
   /** the world's biomes by the server's ids: the game's own index of each */
@@ -121,6 +130,9 @@ export class RemoteSession {
     if (this.ended !== null) return;
     this.ended = reason; this.live = false;
     if (this.conn.isOpen) this.conn.close(reason);
+    // (the server's resource packs go with the connection, and the player's skin from it)
+    this.packs?.clear();
+    if (this.g.selfSkin) this.g.setSelfSkin(null);
     this.onEnded(reason);
   }
   /** the packets that came since the last frame, in order (Minecraft.runAllTasks); `max` ms at most */
@@ -380,11 +392,12 @@ export class RemoteSession {
       case 'clear_dialog': if (g.ui.screen instanceof DialogScreen) g.ui.close(); return;
       // ---- what is answered or left alone
       case 'resource_pack_push': {
-        // (server resource packs are not downloaded yet: declined, which a server that requires one answers by disconnecting)
-        const id = r.uuid(); r.str(); r.str(40); r.bool(); r.opt(() => readComponent(r));
-        this.send('resource_pack', (w) => { w.uuid(id); w.varInt(1); }); return;
+        const id = r.uuid(), url = r.str(), hash = r.str(40), required = r.bool(), prompt = r.opt(() => readComponent(r));
+        if (this.packs) this.packs.push(id, url, hash, required, prompt);
+        else this.send('resource_pack', (w) => { w.uuid(id); w.varInt(1); });
+        return;
       }
-      case 'resource_pack_pop': r.opt(() => r.uuid()); return;
+      case 'resource_pack_pop': { const id = r.opt(() => r.uuid()); this.packs?.pop(id); return; }
       case 'cookie_request': { const key = r.id(); this.send('cookie_response', (w) => { w.str(key); w.bool(false); }); return; }
       case 'store_cookie': r.id(); r.byteArray(); return;
       case 'custom_payload': r.rest(); return;

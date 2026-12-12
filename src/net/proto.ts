@@ -67,10 +67,14 @@ export interface Configured {
 }
 export interface LoginHooks {
   status(text: string): void;
+  /** the login is done and the configuration begins (a disconnect from here on is a lost connection, not a failed one) */
+  configuring?(): void;
   /** a code of conduct to accept (ClientboundCodeOfConductPacket); resolves true to accept */
   codeOfConduct(text: string): Promise<boolean>;
-  /** a resource pack the server offers: what to answer (only declining is supported for now) */
-  resourcePack?(url: string, required: boolean): void;
+  /** a resource pack the server offers (ClientboundResourcePackPushPacket): the answers go on the connection */
+  resourcePack?(c: Connection, id: string, url: string, hash: string, required: boolean, prompt: unknown | null): void;
+  /** the server takes one of its packs (or all, null) away (ClientboundResourcePackPopPacket) */
+  resourcePackPop?(c: Connection, id: string | null): void;
 }
 /** the offline UUID of a name (UUIDUtil.createOfflinePlayerUUID: a name-based v3 UUID of "OfflinePlayer:" + name) */
 export async function offlineUuid(name: string): Promise<string> {
@@ -110,7 +114,7 @@ export async function login(host: string, port: number, name: string, info: Clie
             case 'login_finished': {
               cfg.profile = { uuid: r.uuid(), name: r.str(16) };
               c.send('login_acknowledged'); c.phase = 'configuration';
-              hooks.status('Joining world...');
+              hooks.status('Joining world...'); hooks.configuring?.();
               // ClientConfigurationPacketListenerImpl: the brand and the client's settings go first
               c.send('custom_payload', (w) => { w.str('minecraft:brand'); w.str('vanilla'); });
               c.send('client_information', (w) => writeClientInfo(w, info));
@@ -144,13 +148,12 @@ export async function login(host: string, port: number, name: string, info: Clie
             case 'cookie_request': { const key = r.str(); c.send('cookie_response', (w) => { w.str(key); w.bool(false); }); return; }
             case 'store_cookie': return;
             case 'resource_pack_push': {
-              const id = r.uuid(), url = r.str(), _hash = r.str(40), required = r.bool();
-              hooks.resourcePack?.(url, required);
-              // (server resource packs are not downloaded yet: declined)
-              c.send('resource_pack', (w) => { w.uuid(id); w.varInt(1); });
+              const id = r.uuid(), url = r.str(), hash = r.str(40), required = r.bool(), prompt = r.opt(() => readComponent(r));
+              if (hooks.resourcePack) hooks.resourcePack(c, id, url, hash, required, prompt);
+              else c.send('resource_pack', (w) => { w.uuid(id); w.varInt(1); });
               return;
             }
-            case 'resource_pack_pop': return;
+            case 'resource_pack_pop': { const id = r.opt(() => r.uuid()); hooks.resourcePackPop?.(c, id); return; }
             case 'code_of_conduct': {
               const text = r.str();
               void hooks.codeOfConduct(text).then((ok) => { if (ok) c.send('accept_code_of_conduct'); else fail('Disconnected'); });

@@ -11,6 +11,8 @@ import { Store } from './storage';
 /** the resource pack format of the game (version.json pack_version resource_major and resource_minor) */
 let FORMAT: [number, number] = [97, 1];
 export const setResourceFormat = (major: number, minor = 0) => { FORMAT = [major, minor]; };
+/** the format as PackFormat.toString gives it ("97.1") */
+export const resourceFormatName = () => FORMAT.join('.');
 
 /** a pack read from its zip: its assets (with the overlays for this version laid over), its pack.mcmeta and its picture */
 interface RPack { files: Map<string, Uint8Array>; meta: Record<string, unknown> | null; icon: Uint8Array | null }
@@ -115,7 +117,13 @@ export class ResourcePacks implements PackRepository {
    * the files the packs in use lay over the game's, one map per pack from the bottom up: those above the default pack (the
    * game's own files, over any pack moved below it)
    */
-  layers(): Map<string, Uint8Array>[] { return this.enabled.slice(this.enabled.indexOf('vanilla') + 1).map((id) => this.pack(id)?.files ?? new Map()); }
+  layers(): Map<string, Uint8Array>[] { return [...this.enabled.slice(this.enabled.indexOf('vanilla') + 1).map((id) => this.pack(id)?.files ?? new Map()), ...[...this.server.values()].map((p) => p.files)]; }
+  /** DownloadedPackSource: a server's packs, over the player's, in the order the server pushed them (by their ids) */
+  private server = new Map<string, RPack>();
+  /** a server's pack put in use (whether it is a pack at all) */
+  addServer(id: string, zip: Uint8Array): boolean { const p = readPack(zip); if (!p.meta?.pack) return false; this.server.set(id, p); return true; }
+  /** ClientboundResourcePackPopPacket: one of a server's packs (or all, null) taken out; whether that changed anything */
+  removeServer(id: string | null): boolean { if (id === null) { const had = this.server.size > 0; this.server.clear(); return had; } return this.server.delete(id); }
 }
 
 /** a sprite of an atlas whose picture a pack changed: its pixels at the cell's size, and its frames if it moves */

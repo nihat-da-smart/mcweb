@@ -1283,7 +1283,8 @@ What works on a server:
   items with either hand (a bow draws, food is eaten, a shield goes up at once, as the game's client shows them, the
   server finishing them); picking blocks and entities
 - the server's entities, each drawn as the port's own kind of thing: mobs (with their variants, colours, ages,
-  poses, equipment, hurt and death), other players (in the default skin of their id, with their names), dropped
+  poses, equipment, hurt and death), other players (in their own skins when the server gives their profiles one,
+  thin arms and old 64x32 skins included, else the default skin of their id; with their names), dropped
   items and orbs (which fall and slide here between the server's word), arrows, thrown items, fireballs, rockets,
   primed TNT, falling blocks, boats, minecarts, paintings, item frames, displays, end crystals and lightning;
   attacking and using them
@@ -1310,9 +1311,15 @@ What works on a server:
   the arguments whose suggestions are the server's are asked of it; commands from clicks in chat and books go to it
 - advancements (the screen with the server's tabs, and the toasts) and statistics (asked of the server when the
   screen opens)
+- the server's resource packs: the game asks first (with the server's message; a required pack that is turned down
+  ends the connection), then fetches the pack through the bridge (with a toast for the progress), checks its SHA-1,
+  lays it over your own packs and loads the resources again; the server hears each step. The server's entry on the
+  list remembers the answer (Edit: Server Resource Packs, Enabled, Disabled or Prompt), and the packs go when you leave
+- your own skin, when the server gives your profile one (as on servers with a skin plugin), on your body and your arm
 
-Not yet on a server: the recipe book (it shows nothing there), resource packs (they are declined), other players'
-skins (everyone wears the default skin of their id), and moving pistons (their blocks jump to where they end up).
+Not yet on a server: the recipe book (it shows nothing there) and moving pistons (their blocks jump to where they end
+up). Skins and resource packs come through the dev or preview server (`/mcbridge/fetch`), which only answers the
+game's own page on this computer and only fetches skins from Mojang's texture hosts.
 
 ## Not there yet
 

@@ -39,7 +39,7 @@ export function handleUpgrade(req, socket, path = '/mcbridge') {
   // (only the game's own pages: a page of another site may not use the bridge through the visitor's browser)
   let sameOrigin = false;
   try { sameOrigin = !origin || new URL(origin).host === hostHeader; } catch { sameOrigin = false; }
-  if (!key || !sameOrigin) { socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return true; }
+  if (!key || !sameOrigin || !hostAllowed(hostHeader)) { socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return true; }
   const accept = crypto.createHash('sha1').update(key + GUID).digest('base64');
   socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
   socket.setNoDelay(true);
@@ -96,9 +96,62 @@ export function handleUpgrade(req, socket, path = '/mcbridge') {
   return true;
 }
 
+/**
+ * whether a request's Host is this computer or an address (not a name a page of another site could point here: DNS
+ * rebinding): localhost, *.localhost, or an IPv4 or [IPv6] address
+ */
+export function hostAllowed(host) {
+  if (typeof host !== 'string' || !host) return false;
+  const h = host.startsWith('[') ? host.slice(0, host.indexOf(']') + 1) : host.replace(/:\d+$/, '');
+  return h === 'localhost' || h.endsWith('.localhost') || /^\d{1,3}(\.\d{1,3}){3}$/.test(h) || /^\[[0-9a-fA-F:.]+\]$/.test(h);
+}
+
 /** the bridge on an HTTP server (the dev or preview server) */
 export function attachBridge(server, path = '/mcbridge') {
   server.on('upgrade', (req, socket) => { handleUpgrade(req, socket, path); });
+}
+
+/** DownloadedPackSource.MAX_PACK_SIZE_BYTES: 250 MiB */
+const MAX_FETCH = 250 * 1024 * 1024;
+/** the hosts a player's skin may come from (YggdrasilMinecraftSessionService's allowed texture domains) */
+const SKIN_HOSTS = ['.minecraft.net', '.mojang.com'], BLOCKED_SKIN_HOSTS = ['bugs.mojang.com', 'education.minecraft.net', 'feedback.minecraft.net'];
+/**
+ * GET /mcbridge/fetch?url=...: what a server points the game at that a browser may not fetch itself (a server's resource
+ * pack, a player's skin), fetched here and handed back. Only for the game's own page on this computer: the request must
+ * come from the loopback address, carry the bridge's header (which a page of another site cannot send without asking
+ * first) and be an http or https address; skins only from Mojang's texture hosts; no more than 250 MiB.
+ */
+export async function handleFetch(req, res) {
+  const fail = (code, why) => { res.statusCode = code; res.setHeader('Content-Type', 'text/plain'); res.end(why); };
+  const addr = req.socket?.remoteAddress ?? '';
+  if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(addr) || !hostAllowed(req.headers.host)) return fail(403, 'only from this computer');
+  if (req.method !== 'GET' || req.headers['x-mcweb-bridge'] !== '1') return fail(403, 'not the game');
+  const site = req.headers['sec-fetch-site']; if (site && site !== 'same-origin') return fail(403, 'not the game');
+  let target;
+  try { target = new URL(new URL(req.url, 'http://localhost').searchParams.get('url') ?? ''); } catch { return fail(400, 'bad address'); }
+  if (target.protocol !== 'http:' && target.protocol !== 'https:') return fail(400, 'bad address');
+  const kind = new URL(req.url, 'http://localhost').searchParams.get('kind');
+  if (kind === 'skin' && (!SKIN_HOSTS.some((h) => target.hostname.endsWith(h)) || BLOCKED_SKIN_HOSTS.includes(target.hostname))) return fail(403, 'not a texture host');
+  try {
+    // (the headers vanilla sends with a pack request: DownloadedPackSource.createDownloadHeaders)
+    const headers = {};
+    for (const h of ['x-minecraft-username', 'x-minecraft-uuid', 'x-minecraft-version', 'x-minecraft-version-id', 'x-minecraft-pack-format']) {
+      const v = req.headers[h]; if (typeof v === 'string' && v.length < 100) headers[h] = v;
+    }
+    if (headers['x-minecraft-version']) headers['user-agent'] = 'Minecraft Java/' + headers['x-minecraft-version'];
+    const r = await fetch(target, { redirect: 'follow', signal: AbortSignal.timeout(60000), headers });
+    if (!r.ok || !r.body) return fail(502, 'HTTP ' + r.status);
+    const len = Number(r.headers.get('content-length') ?? 0);
+    if (len > MAX_FETCH) return fail(413, 'too large');
+    res.statusCode = 200; res.setHeader('Content-Type', 'application/octet-stream'); if (len) res.setHeader('Content-Length', String(len));
+    let got = 0;
+    for await (const chunk of r.body) {
+      got += chunk.length;
+      if (got > MAX_FETCH) { res.destroy(); return; }
+      res.write(chunk);
+    }
+    res.end();
+  } catch (e) { if (!res.headersSent) fail(502, String(e?.message ?? e)); else res.destroy(); }
 }
 
 // on its own: node tools/mcbridge.mjs [port]

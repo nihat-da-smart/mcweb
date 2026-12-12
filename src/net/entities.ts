@@ -25,6 +25,7 @@ import type { Frame } from '../game/frames';
 import type { Display, DisplayType } from '../game/displays';
 import type { Crystal } from '../game/endfight';
 import { Knot, type Holder } from '../game/mobs/leash';
+import type { Skin } from './skins';
 
 /** a thing the client moves itself between the server's word (a projectile, primed TNT, a falling block) */
 interface Body { x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number; dead: boolean; tickCount?: number; yRot?: number; xRot?: number; yRotO?: number; xRotO?: number }
@@ -58,6 +59,8 @@ const enc = (v: number) => Math.round(v * 4096);
 const dec = (v: number) => v / 4096;
 const EQUIPMENT = ['mainhand', 'offhand', 'feet', 'legs', 'chest', 'head', 'body', 'saddle'];
 const DEFAULT_SKINS = ['slim/alex', 'slim/ari', 'slim/efe', 'slim/kai', 'slim/makena', 'slim/noor', 'slim/steve', 'slim/sunny', 'slim/zuri', 'wide/alex', 'wide/ari', 'wide/efe', 'wide/kai', 'wide/makena', 'wide/noor', 'wide/steve', 'wide/sunny', 'wide/zuri'];
+/** a mannequin's profile that wears a skin that came from a server */
+const skinProfile = (s: Skin): Tag => ({ t: 'compound', v: new Map<string, Tag>([['texture', { t: 'string', v: s.tex }], ['model', { t: 'string', v: s.slim ? 'slim' : 'wide' }]]) });
 /** DefaultPlayerSkin.get: one of the default skins by the profile's id (UUID.hashCode) */
 export function defaultSkin(uuid: string): string {
   const h = BigInt('0x' + uuid.replace(/-/g, '')), most = h >> 64n, least = h & ((1n << 64n) - 1n), hilo = most ^ least;
@@ -454,6 +457,7 @@ export class RemoteEntities {
         const np = r.varInt(); for (let k = 0; k < np; k++) { const key = r.str(64), v = r.str(32767); r.opt(() => r.str(1024)); properties.push([key, v]); }
         p = { name, properties, mode: 0, latency: 0, listed: false, display: null, order: 0, hat: true };
         this.players.set(uuid, p);
+        this.s.skins.request(uuid, properties);
       }
       const q = p ?? { name: '', properties: [], mode: 0, latency: 0, listed: false, display: null, order: 0, hat: true };
       // RemoteChatSession.Data: the session id, the key's expiry, the key and its signature
@@ -466,6 +470,10 @@ export class RemoteEntities {
       if (actions & 128) q.hat = r.bool();
     }
   }
+  /** a player's skin came: the puppets of that player wear it */
+  skinReady(uuid: string, skin: Skin) {
+    for (const e of this.byId.values()) if (e.type === 'player' && e.mob && e.uuid.replace(/-/g, '').toLowerCase() === uuid) (e.mob as unknown as Mannequin).profile = skinProfile(skin);
+  }
   playerInfoRemove(r: Reader) { for (const id of r.list(() => r.uuid())) this.players.delete(id); }
 
   // ---------------- puppets
@@ -475,8 +483,8 @@ export class RemoteEntities {
       const info = this.players.get(e.uuid), m = g.mobs.puppet('mannequin', e.x, e.y, e.z);
       if (!m) return;
       const man = m as unknown as Mannequin;
-      const skin = defaultSkin(e.uuid);
-      man.profile = { t: 'compound', v: new Map<string, Tag>([['texture', { t: 'string', v: 'minecraft:entity/player/' + skin }], ['model', { t: 'string', v: skin.startsWith('slim') ? 'slim' : 'wide' }]]) };
+      const own = this.s.skins.get(e.uuid), skin = defaultSkin(e.uuid);
+      man.profile = own ? skinProfile(own) : { t: 'compound', v: new Map<string, Tag>([['texture', { t: 'string', v: 'minecraft:entity/player/' + skin }], ['model', { t: 'string', v: skin.startsWith('slim') ? 'slim' : 'wide' }]]) };
       man.description = null;
       m.data.customName = info?.name ?? 'Player'; m.data.nameVisible = true; m.data.remotePlayer = e.uuid; m.data.remoteName = info?.name ?? 'Player';
       this.livingInit(e, m);
