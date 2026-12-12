@@ -3,6 +3,7 @@
 import type { Items, ItemStack } from './items';
 import type { Enchantments } from './enchant';
 import { applySetStewEffect } from './stew';
+import { applyDyes } from './recipes';
 
 export interface Rnd { nextInt(n: number): number; nextFloat(): number }
 /** MerchantOffer */
@@ -123,11 +124,10 @@ export class Trading {
         return out;
       }
       case 'set_random_dyes': {
-        // SetRandomDyesFunction: the mix of a few random dyes
-        const n = this.int(f.number_of_dyes, r), dyes = this.data.itemTags['dyes'] ?? [];
-        if (!dyes.length || n <= 0) return s;
-        const picked: string[] = []; for (let i = 0; i < n; i++) picked.push(dyes[r.nextInt(dyes.length)]);
-        return { ...s, color: mixDyes(picked) };
+        // SetRandomDyesFunction: so many of the sixteen dye colours at random mixed into the item's colour (one item is left)
+        const n = this.int(f.number_of_dyes, r); if (n <= 0) return s;
+        const dyes: string[] = []; for (let i = 0; i < n; i++) dyes.push(DYE_COLORS[r.nextInt(16)]);
+        return { ...s, count: 1, color: applyDyes(s.color, dyes) };
       }
       case 'set_potion': return { ...s, potion: short(f.id) };
       case 'set_stew_effect': return applySetStewEffect(s, f, (n) => r.nextInt(n), (p) => this.int(p, r));
@@ -148,16 +148,5 @@ export class Trading {
   }
 }
 
-/** DyedItemColor.applyDyes on an undyed item: the average of the dye colours */
-const DYE_RGB: Record<string, number> = {
-  white_dye: 0xf9fffe, orange_dye: 0xf9801d, magenta_dye: 0xc74ebd, light_blue_dye: 0x3ab3da, yellow_dye: 0xfed83d, lime_dye: 0x80c71f, pink_dye: 0xf38baa, gray_dye: 0x474f52,
-  light_gray_dye: 0x9d9d97, cyan_dye: 0x169c9c, purple_dye: 0x8932b8, blue_dye: 0x3c44aa, brown_dye: 0x835432, green_dye: 0x5e7c16, red_dye: 0xb02e26, black_dye: 0x1d1d21,
-};
-function mixDyes(dyes: string[]): number {
-  let r = 0, g = 0, b = 0, max = 0;
-  for (const d of dyes) { const c = DYE_RGB[short(d)] ?? 0xffffff, cr = (c >> 16) & 255, cg = (c >> 8) & 255, cb = c & 255; max += Math.max(cr, cg, cb); r += cr; g += cg; b += cb; }
-  const n = dyes.length; let ar = r / n, ag = g / n, ab = b / n;
-  const avgMax = max / n, curMax = Math.max(ar, ag, ab);
-  ar = (ar * avgMax) / curMax; ag = (ag * avgMax) / curMax; ab = (ab * avgMax) / curMax;
-  return (Math.trunc(ar) << 16) | (Math.trunc(ag) << 8) | Math.trunc(ab);
-}
+/** DyeColor.VALUES */
+const DYE_COLORS = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray', 'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black'];

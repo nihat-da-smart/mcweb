@@ -77,6 +77,21 @@ export interface Dmg { type: string; direct?: Ent | null; source?: Ent | null }
 interface Ctx { ent?: Ent | null; origin?: [number, number, number]; state?: number; tool?: ItemStack | null; holder?: string | null; targetHolder?: string | null }
 interface Listener { node: AdvNode; crit: string; cond: any; keys: string[] | null }
 
+/** EnvironmentAttributeCheck's equality: numbers as floats, colours and vectors element by element */
+function envEquals(have: unknown, want: unknown): boolean {
+  if (have === undefined) return false;
+  if (typeof have === 'number' && typeof want === 'number') return Math.fround(have) === Math.fround(want);
+  if (Array.isArray(have) && Array.isArray(want)) return have.length === want.length && have.every((v, i) => envEquals(v, want[i]));
+  if (typeof want === 'string' && typeof have === 'string') return want.replace('minecraft:', '') === have.replace('minecraft:', '');
+  return JSON.stringify(have) === JSON.stringify(want);
+}
+/** WeightedListValue: an entry picked by its weight (data, weight) */
+function pickWeighted(list: any[]): unknown {
+  const total = list.reduce((a, e) => a + Math.max(0, Number(e?.weight ?? 1)), 0); if (total <= 0) return 0;
+  let r = Math.floor(Math.random() * total);
+  for (const e of list) { r -= Math.max(0, Number(e?.weight ?? 1)); if (r < 0) return e?.data ?? e?.value ?? 0; }
+  return 0;
+}
 /** the date format of the saved progress (AdvancementProgress.OBTAINED_TIME_FORMAT: yyyy-MM-dd HH:mm:ss Z) */
 function formatTime(ms: number): string {
   const d = new Date(ms), p = (n: number, w = 2) => String(Math.abs(n)).padStart(w, '0'), off = -d.getTimezoneOffset();
@@ -580,8 +595,21 @@ export class Advancements {
       }
       case 'int_value_check': return this.intRange(c.test, this.num(c.value, ctx, true), ctx);
       case 'float_value_check': return this.floatRange(c.test, this.num(c.value, ctx, false), ctx);
+      // EnvironmentAttributeCheck: an environment attribute where the context is, equal to the value given
+      case 'environment_attribute_check': return envEquals(this.envValue(c.attribute, ctx), c.value);
+      // EnchantmentActiveCheck: only an enchantment's effect has an enchantment to be active or not
+      case 'enchantment_active_check': return false;
     }
     return false;
+  }
+  /**
+   * EnvironmentAttributeSystem.getValue for a context: the dimension's value with the modifier of the biome at its origin
+   * (the player's place without one) and the timelines at the time of day; undefined for an attribute this port has not
+   */
+  private envValue(attr: unknown, ctx: Ctx): unknown {
+    const g = this.g, name = short(String(attr ?? '')), o = ctx.origin ?? [g.player.x, g.player.y, g.player.z];
+    const biome = g.world.biomeNames.indexOf(g.biomeNameAt(Math.floor(o[0]), Math.floor(o[1]), Math.floor(o[2])));
+    try { return g.env.point(name, Math.max(0, biome), g.dayTime); } catch { return undefined; }
   }
   /** IntRangePredicate: one number (a provider), or a lower and an upper bound (each a provider) */
   private intRange(r: any, v: number, ctx: Ctx): boolean {
@@ -632,8 +660,19 @@ export class Advancements {
       case 'conditional': return this.cond(p.condition, ctx) ? n(p.on_true) : p.on_false === undefined ? 0 : n(p.on_false);
       case 'score': { const v = this.scoreOf(p, ctx); return v !== null ? v : p.fallback === undefined ? 0 : n(p.fallback); }
       case 'storage': { const v = this.storageNumber(String(p.storage ?? ''), String(p.path ?? '')); return v !== null ? Math.trunc(v) | 0 : p.fallback === undefined ? 0 : n(p.fallback); }
+      // EnvironmentAttributeValue: a numeric environment attribute where the context is
+      case 'environment_attribute': { const v = this.envValue(p.attribute, ctx); return typeof v === 'number' ? Math.trunc(v) | 0 : typeof v === 'boolean' ? (v ? 1 : 0) : 0; }
+      // WeightedListValue: one of the values by weight
+      case 'weighted_list': return n(pickWeighted(p.distribution ?? p.values ?? []));
+      // NumberDispatcher: the value of the case that matches the dispatched number, else the default
+      case 'number_dispatcher': return n(this.dispatch(p, ctx, true));
     }
     return 0;
+  }
+  /** NumberDispatcher: the first of the cases whose condition holds, else the fallback (default) */
+  private dispatch(p: any, ctx: Ctx, _int: boolean): unknown {
+    for (const k of Array.isArray(p.cases) ? p.cases : []) if (this.cond(k.condition ?? k.when, ctx)) return k.value ?? k.result;
+    return p.default ?? p.fallback ?? 0;
   }
   private numF(p: any, ctx: Ctx, depth: number): number {
     if (depth > 64) return 0;
@@ -660,6 +699,18 @@ export class Advancements {
       case 'conditional': return this.cond(p.condition, ctx) ? n(p.on_true) : p.on_false === undefined ? 0 : n(p.on_false);
       case 'score': { const v = this.scoreOf(p, ctx); return v !== null ? f(v * (typeof p.scale === 'number' ? p.scale : 1)) : p.fallback === undefined ? 0 : n(p.fallback); }
       case 'storage': { const v = this.storageNumber(String(p.storage ?? ''), String(p.path ?? '')); return v !== null ? f(v) : p.fallback === undefined ? 0 : n(p.fallback); }
+      case 'environment_attribute': { const v = this.envValue(p.attribute, ctx); return typeof v === 'number' ? f(v) : typeof v === 'boolean' ? (v ? 1 : 0) : 0; }
+      case 'weighted_list': return n(pickWeighted(p.distribution ?? p.values ?? []));
+      case 'number_dispatcher': return n(this.dispatch(p, ctx, false));
+      // the float operations an int provider has not: rounding, trigonometry, roots, the length of a vector of inputs
+      case 'floor': return Math.floor(n(p.input));
+      case 'ceil': return Math.ceil(n(p.input));
+      case 'round': return Math.round(n(p.input));
+      case 'truncate': return Math.trunc(n(p.input));
+      case 'sin': return f(Math.sin(n(p.input)));
+      case 'cos': return f(Math.cos(n(p.input)));
+      case 'sqrt': return f(Math.sqrt(n(p.input)));
+      case 'length': return f(Math.sqrt(all().reduce((a, b) => a + b * b, 0)));
     }
     return 0;
   }

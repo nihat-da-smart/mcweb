@@ -6,7 +6,7 @@ import { EV_DROPS, EV_MENU, EV_BE_REMOVED, EV_BELL, EV_BED, EV_SPARKLE, EV_HIVE_
 import { BlockEntities } from './blockentity';
 import { Transfer } from './transfer';
 import { Inventory, Items, type GameData, type ItemStack } from './items';
-import { Loot, type Rng } from './loot';
+import { Loot, type Rng, type LootCtx } from './loot';
 import { Entities, type ItemEntity } from './entities';
 import { Orbs } from './xporbs';
 import { Enchantments } from './enchant';
@@ -216,6 +216,11 @@ export class Survival {
     // copy_components from the block entity (a shulker box's contents, a container's name)
     this.loot.blockEntityAt = (x, y, z) => { const e = this.blockEntities.get(x, y, z); if (e?.lootTable) this.blockEntities.ensure(x, y, z); return e; };
     this.loot.ench = this.ench;
+    // the conditions and number providers the loot code leaves to the game's predicates (weather, time, scores, storage,
+    // environment attributes, value checks), with the loot's origin and score holders
+    const lctx = (c: LootCtx) => ({ origin: [c.x + (c.mob ? 0 : 0.5), c.y + (c.mob ? 0 : 0.5), c.z + (c.mob ? 0 : 0.5)] as [number, number, number], state: c.state, tool: c.tool, holder: c.holder ?? (c.mob ? null : g.playerName), targetHolder: c.killerHolder ?? null });
+    this.loot.predicate = (cond, c) => g.advancements.cond(cond, lctx(c));
+    this.loot.number = (p, c, int) => g.advancements.num(p, lctx(c), int);
     this.entities = new Entities(g.sim, this.items, this.rng, g.player);
     this.orbs = new Orbs(g.sim, this.rng, g.player); this.takeXpDelay = 0;
     this.entities.blockDrops = this.orbs.blockDrops = () => g.rules.blockDrops;

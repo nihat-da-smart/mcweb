@@ -121,6 +121,21 @@ export function stackOf(t: Tag | undefined, items?: (id: string) => boolean): It
   if (c) for (const [k, v] of c.v) if (!applyComponent(st, short(k), v, items) && !k.startsWith('!')) (st.extra ??= {})[ns(k)] = snbt(v);
   return st;
 }
+/**
+ * a component set on a stack: into the stack's own fields where the port keeps it, else kept as its SNBT under its id; a
+ * key with ! (or a null value) takes the component away
+ */
+export function setComponent(st: ItemStack, key: string, v: Tag | null) {
+  const k = key.replace(/^!/, ''), id = k.includes(':') ? k : 'minecraft:' + k;
+  if (key.startsWith('!') || !v) { removeComponent(st, short(id)); return; }
+  if (!applyComponent(st, short(id), v)) (st.extra ??= {})[id] = snbt(v);
+}
+/** a component taken off a stack (its own field or its SNBT) */
+function removeComponent(st: ItemStack, key: string) {
+  const own: Record<string, (keyof ItemStack)[]> = { damage: ['damage'], custom_name: ['name'], item_name: ['itemName'], rarity: ['rarity'], enchantments: ['ench'], stored_enchantments: ['stored'], repair_cost: ['repairCost'], potion_contents: ['potion'], dyed_color: ['color'], container: ['container'], charged_projectiles: ['charged'], bundle_contents: ['bundle'], fireworks: ['fireworks'], firework_explosion: ['explosion'], intangible_projectile: ['intangible'], trim: ['trim'], instrument: ['instrument'], banner_patterns: ['patterns'], base_color: ['baseColor'], tooltip_display: ['hidden'], ominous_bottle_amplifier: ['omen'], block_state: ['blockState'], map_id: ['map'], written_book_content: ['book'], writable_book_content: ['book'], lodestone_tracker: ['lodestone'] };
+  for (const f of own[key] ?? []) delete (st as unknown as Record<string, unknown>)[f as string];
+  if (st.extra) { delete st.extra['minecraft:' + key]; if (!Object.keys(st.extra).length) delete st.extra; }
+}
 /** a component read into the stack; false for one this port has nothing of its own for */
 function applyComponent(st: ItemStack, key: string, v: Tag, items?: (id: string) => boolean): boolean {
   const levels = (x: Tag): Record<string, number> | undefined => {

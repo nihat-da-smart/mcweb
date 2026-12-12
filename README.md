@@ -322,6 +322,10 @@ Ported from the game code and data, checked with small test worlds and by eye:
   leaves a lingering cloud of them; the weaving, oozing, wind charged and infested effects do what they do (cobwebs,
   slimes and a gust where a mob dies or a player died, silverfish when hurt)
 - `/data get entity` shows (and `/summon` and `/data merge` take) the data every mob keeps in the game
+- every loot function, loot condition and number provider of the game works in data packs, `/loot` and `/item modify`
+  (lore, custom data, custom model data, attributes, banner patterns, books, fireworks, container contents and loot
+  tables, player heads, copied names, tooltips; weather, time, scores, value and environment attribute checks; sums,
+  products, conditionals, dispatchers, weighted lists and the rest)
 - saplings growing into trees by themselves or with bone meal, using the same tree features as world
   generation (2x2 trees, bee nests near flowers, mangrove propagules, azaleas)
 - animals: pigs, cows, sheep and chickens. They start out with new chunks the way the game places them

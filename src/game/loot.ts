@@ -1,10 +1,13 @@
 // Block loot tables (LootTable, LootPool, the entries, conditions and functions that block tables use).
 import type { Blocks } from '../shared/blocks';
 import type { StateInfo } from '../shared/stateinfo';
-import type { GameData, Items, ItemStack } from './items';
+import type { GameData, Items, ItemStack, FireworkExplosion } from './items';
 import type { Enchantments } from './enchant';
 import { LegacyRandom } from '../gen/random';
 import { applySetStewEffect } from './stew';
+import { fromPlain, plain, merge, compound, readTag, type Compound } from './cmd/tag';
+import { componentsTag, setComponent } from './cmd/itemnbt';
+import { applyDyes } from './recipes';
 
 export interface Rng { nextFloat(): number; nextInt(n: number): number; }
 export interface LootCtx {
@@ -23,11 +26,29 @@ export interface LootCtx {
   damageType?: string;
   /** the block entity of the broken block, taken before the block went (LootContextParams.BLOCK_ENTITY) */
   be?: { items?: (ItemStack | null)[]; customName?: string; patterns?: { pattern: string; color: string }[]; itemName?: string; rarity?: string; bees?: unknown[]; sherds?: string[] } | null;
+  /** the score holders and custom names of THIS_ENTITY and of the killer (a player's name, a mob's uuid), for scores and copy_name */
+  holder?: string | null; name?: string; killerHolder?: string | null; killerName?: string; killerIsPlayer?: boolean;
 }
 const short = (id: string) => (id.startsWith('minecraft:') ? id.slice(10) : id);
 /** Util.shuffle */
 function shuffle<T>(l: T[], r: LegacyRandom) { for (let i = l.length; i > 1; i--) { const j = r.nextIntB(i), t = l[i - 1]; l[i - 1] = l[j]; l[j] = t; } }
 
+/** ListOperation: replace_all (the default), replace_section (from an offset, so many), insert (at an offset), append */
+function listOp<T>(cur: T[], add: T[], op: any, max: number): T[] {
+  const mode = String(op?.mode ?? 'replace_all').replace('minecraft:', ''), off = Math.max(0, op?.offset | 0);
+  let out: T[];
+  if (mode === 'append') out = [...cur, ...add];
+  else if (mode === 'insert') { if (off > cur.length) return cur; out = [...cur.slice(0, off), ...add, ...cur.slice(off)]; }
+  else if (mode === 'replace_section') { if (off > cur.length) return cur; const n = op?.size !== undefined ? op.size | 0 : add.length; out = [...cur.slice(0, off), ...add, ...cur.slice(off + n)]; }
+  else out = add;
+  return out.length > max ? cur : out;
+}
+/** the text of a component given as JSON (a string, an object's text, or its parts) */
+function textOf(t: any): string { if (typeof t === 'string') return t; if (Array.isArray(t)) return t.map(textOf).join(''); if (!t || typeof t !== 'object') return ''; return String(t.text ?? t.translate ?? '') + (Array.isArray(t.extra) ? t.extra.map(textOf).join('') : ''); }
+/** FireworkExplosion from its JSON form */
+function explosionOfJson(e: any): FireworkExplosion { return { shape: String(e?.shape ?? 'small_ball').replace('minecraft:', '') as FireworkExplosion['shape'], colors: [...(e?.colors ?? [])], fade: [...(e?.fade_colors ?? [])], trail: !!e?.has_trail, twinkle: !!e?.has_twinkle }; }
+/** DyeColor.VALUES */
+const DYE_COLORS = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray', 'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black'];
 export class Loot {
   /** the furnace result of an item (furnace_smelt), set once recipes are known */
   smelt: ((id: string) => string | null) | null = null;
@@ -36,6 +57,14 @@ export class Loot {
   constructor(private data: GameData, private blocks: Blocks, private info: StateInfo, private items: Items, private rng: Rng, private blockAt: (x: number, y: number, z: number) => number, private blockTags: Record<string, string[]>) {}
   /** ExplorationMapFunction: the map of the nearest structure of a kind (the game's maps do it) */
   explore: ((s: ItemStack, destination: string, decoration: string, zoom: number, radius: number, x: number, y: number, z: number) => ItemStack) | null = null;
+  /**
+   * what the game's predicates and number providers know beyond this file (weather, time, scores, storage, environment
+   * attributes, the value checks): asked for any condition or number provider not worked out here
+   */
+  predicate: ((cond: unknown, c: LootCtx) => boolean) | null = null;
+  number: ((p: unknown, c: LootCtx, int: boolean) => number) | null = null;
+  /** the context being rolled, for the number providers that need it */
+  private cur: LootCtx | null = null;
   /** the block entity a block's loot reads (set by the game) */
   blockEntityAt: ((x: number, y: number, z: number) => { items?: (ItemStack | null)[]; customName?: string; patterns?: { pattern: string; color: string }[]; itemName?: string; rarity?: string; bees?: unknown[]; sherds?: string[] } | null) | null = null;
   /** the loot table a block uses: its own, the one of the block it drops like, or none */
@@ -88,12 +117,14 @@ export class Loot {
   rollTable(table: unknown, c: LootCtx): ItemStack[] { return this.roll_(table ?? null, c); }
   /** LootItemFunction.apply for a modifier given as it is written: one, or a list applied in turn */
   modify(f: unknown, s: ItemStack, c: LootCtx): ItemStack {
+    this.cur = c;
     if (Array.isArray(f)) { for (const x of f) s = this.modify(x, s, c); return s; }
     return f && typeof f === 'object' ? this.apply(f, s, c) : s;
   }
   private roll_(table: any, c: LootCtx): ItemStack[] {
     const out: ItemStack[] = [];
     if (!table) return out;
+    this.cur = c;
     for (const pool of table.pools ?? []) {
       if (pool.condition && !this.test(pool.condition, c)) continue;
       const rolls = this.int(pool.rolls ?? 1); // bonus rolls scale with luck, which is 0 without the effect
@@ -157,7 +188,7 @@ export class Loot {
     if (t === 'constant') return Math.round(p.value);
     if (t === 'uniform') { const lo = this.int(p.min), hi = this.int(p.max); return lo >= hi ? lo : lo + this.rng.nextInt(hi - lo + 1); }
     if (t === 'binomial') { const n = this.int(p.n), pr = typeof p.p === 'number' ? p.p : p.p.value; let k = 0; for (let i = 0; i < n; i++) if (this.rng.nextFloat() < pr) k++; return k; }
-    return 0;
+    return this.number && this.cur ? this.number(p, this.cur, true) : 0;
   }
   /** a number provider read as a float */
   private float(p: any): number {
@@ -165,7 +196,8 @@ export class Loot {
     const t = short(p.type ?? 'constant');
     if (t === 'constant') return p.value;
     if (t === 'uniform') { const lo = this.float(p.min), hi = this.float(p.max); return lo + this.rng.nextFloat() * (hi - lo); }
-    return this.int(p);
+    if (t === 'binomial') return this.int(p);
+    return this.number && this.cur ? this.number(p, this.cur, false) : 0;
   }
   /** EnchantRandomlyFunction: one enchantment out of the options (that suits the item, unless it is a book) at a random level */
   private enchantRandomly(s: ItemStack, f: any): ItemStack {
@@ -282,6 +314,128 @@ export class Loot {
         if (inc.includes('pot_decorations')) { const sh = be.sherds ?? ['', '', '', ''], d = this.items.data.get(s.id, 'pot_decorations') ?? {}, def = ['back', 'left', 'right', 'front'].map((k) => short(String(d[k]?.id ?? ''))); if (sh.join(',') !== def.join(',')) s.pot = [...sh] as [string, string, string, string]; }
         break;
       }
+      // SetItemFunction: the stack becomes another item, its count and components kept
+      case 'set_item': if (f.item) s = { ...s, id: short(String(f.item)) }; break;
+      // SetCustomDataFunction: the tag (SNBT or an object) merged into the custom data
+      case 'set_custom_data': {
+        const add = typeof f.tag === 'string' ? (() => { try { const t = readTag(f.tag, 0).tag; return t.t === 'compound' ? t : null; } catch { return null; } })() : fromPlain(f.tag ?? {});
+        if (!add || add.t !== 'compound') break;
+        // (the item's own data kept as it is typed)
+        const base = componentsTag(s)?.v.get('minecraft:custom_data');
+        setComponent(s, 'custom_data', merge(base && base.t === 'compound' ? base : compound(), add as Compound));
+        break;
+      }
+      // SetLoreFunction: lines of lore by a list operation (replace_all, replace_section, insert, append), at most 256
+      case 'set_lore': this.listComponent(s, 'lore', f.lore ?? [], f, 256); break;
+      // SetCustomModelDataFunction: the floats, flags, strings and colours, each by its own list operation
+      case 'set_custom_model_data': {
+        const cur = (this.component(s, 'custom_model_data') ?? {}) as Record<string, unknown[]>, out: Record<string, unknown> = { ...cur };
+        for (const k of ['floats', 'flags', 'strings', 'colors']) {
+          const op = f[k]; if (!op) continue;
+          const vals = (op.values ?? []).map((v: unknown) => (k === 'floats' ? this.float(v) : k === 'colors' ? (typeof v === 'number' ? v : this.int(v)) : k === 'flags' ? !!v : String(v)));
+          out[k] = listOp(Array.isArray(cur[k]) ? cur[k] : [], vals, op, Infinity);
+        }
+        setComponent(s, 'custom_model_data', fromPlain(out));
+        break;
+      }
+      // ToggleTooltips: the components whose tooltip is shown or hidden (tooltip_display's hidden components)
+      case 'toggle_tooltips': {
+        const hidden = new Set(s.hidden ?? []);
+        for (const [k, show] of Object.entries(f.toggles ?? {})) { if (show) hidden.delete(short(k)); else hidden.add(short(k)); }
+        if (hidden.size) s.hidden = [...hidden]; else delete s.hidden;
+        break;
+      }
+      // SetAttributesFunction: attribute modifiers (an amount from a provider, slots given as a list chosen among at random),
+      // replacing the item's or added to them
+      case 'set_attributes': {
+        const cur = f.replace === false ? ((this.component(s, 'attribute_modifiers') as unknown[] | undefined) ?? []) : [];
+        const add = (f.modifiers ?? []).map((m: any) => {
+          const slots = Array.isArray(m.slot) ? m.slot : [m.slot ?? 'any'];
+          return { type: m.attribute, id: m.id, amount: this.float(m.amount), operation: m.operation, slot: slots[this.rng.nextInt(slots.length)] };
+        });
+        setComponent(s, 'attribute_modifiers', fromPlain([...(Array.isArray(cur) ? cur : []), ...add]));
+        break;
+      }
+      // SetBannerPatternFunction: the patterns, after the item's own or in their place
+      case 'set_banner_pattern': {
+        const add = (f.patterns ?? []).map((p: any) => ({ pattern: short(String(p.pattern)), color: String(p.color ?? 'white') }));
+        s.patterns = [...(f.append ? s.patterns ?? [] : []), ...add];
+        if (!s.patterns.length) delete s.patterns;
+        break;
+      }
+      // SetBookCoverFunction: the title, author and generation of a written book
+      case 'set_book_cover': {
+        const b = s.book ?? { title: '', author: '', generation: 0, pages: [] };
+        if (f.title !== undefined) b.title = typeof f.title === 'string' ? f.title : String(f.title?.raw ?? f.title?.text ?? '');
+        if (f.author !== undefined) b.author = String(f.author); if (f.generation !== undefined) b.generation = Math.max(0, Math.min(3, f.generation | 0));
+        s.book = b; break;
+      }
+      // SetWrittenBookPagesFunction and SetWritableBookPagesFunction: the pages by a list operation (100 at most)
+      case 'set_written_book_pages': case 'set_writable_book_pages': {
+        const b = s.book ?? (short(f.type ?? f.function ?? '') === 'set_written_book_pages' ? { title: '', author: '', generation: 0, pages: [] } : { pages: [] });
+        const pages = (f.pages ?? []).map((p: any) => (typeof p === 'string' ? p : typeof p?.raw === 'string' ? p.raw : textOf(p?.raw ?? p)));
+        b.pages = listOp(b.pages ?? [], pages, f, 100) as string[]; s.book = b; break;
+      }
+      // SetFireworksFunction: the explosions by a list operation, and the flight duration
+      case 'set_fireworks': {
+        const fw = s.fireworks ?? { flight: 0, explosions: [] };
+        if (f.explosions) fw.explosions = listOp(fw.explosions, (f.explosions.values ?? []).map(explosionOfJson), f.explosions, 256) as typeof fw.explosions;
+        if (f.flight_duration !== undefined) fw.flight = f.flight_duration | 0;
+        s.fireworks = fw; break;
+      }
+      // SetFireworkExplosionFunction: what is given of the explosion over the item's own
+      case 'set_firework_explosion': {
+        const e: FireworkExplosion = s.explosion ? { ...s.explosion } : { shape: 'small_ball', colors: [], fade: [], trail: false, twinkle: false };
+        if (f.shape) e.shape = short(String(f.shape)) as FireworkExplosion['shape']; if (f.colors) e.colors = [...f.colors]; if (f.fade_colors) e.fade = [...f.fade_colors];
+        if (f.trail !== undefined) e.trail = !!f.trail; if (f.twinkle !== undefined) e.twinkle = !!f.twinkle;
+        s.explosion = e; break;
+      }
+      // SetContainerContents: the entries rolled into a container component (container, bundle_contents, charged_projectiles)
+      case 'set_contents': {
+        const items: ItemStack[] = []; const pool = { entries: f.entries ?? [], rolls: 1 };
+        for (const e of pool.entries) this.roll({ entries: [e], rolls: 1 }, c, items);
+        const kind = short(String(f.component ?? 'container'));
+        if (kind === 'container') { const slots: (ItemStack | null)[] = new Array(27).fill(null); items.slice(0, 27).forEach((it, i) => { slots[i] = it; }); s.container = slots; }
+        else if (kind === 'bundle_contents') s.bundle = items; else if (kind === 'charged_projectiles') s.charged = items;
+        break;
+      }
+      // SetContainerLootTable: the loot table (and seed) the container will be filled from when it is placed and opened
+      case 'set_loot_table': setComponent(s, 'container_loot', fromPlain(f.seed ? { loot_table: f.name, seed: f.seed } : { loot_table: f.name })); break;
+      // ModifyContainerContents: a modifier applied to each item of a container component
+      case 'modify_contents': {
+        const kind = short(String(f.component ?? 'container')), m = (x: ItemStack | null) => (x ? this.modify(f.modifier, { ...x }, c) : x);
+        if (kind === 'container' && s.container) s.container = s.container.map(m).map((x) => (x && x.count > 0 ? x : null));
+        else if (kind === 'bundle_contents' && s.bundle) s.bundle = s.bundle.map((x) => m(x)!).filter((x) => x && x.count > 0);
+        else if (kind === 'charged_projectiles' && s.charged) s.charged = s.charged.map((x) => m(x)!).filter((x) => x && x.count > 0);
+        break;
+      }
+      // FillPlayerHead: the profile of a player of the context (this one, the killer, the direct killer) on a player head
+      case 'fill_player_head': {
+        if (s.id !== 'player_head') break;
+        const who = String(f.entity ?? 'this'), name = who === 'this' ? (c.holder && !c.mob ? c.holder : null) : c.killerIsPlayer ? c.killerName ?? null : null;
+        if (name) setComponent(s, 'profile', fromPlain({ name }));
+        break;
+      }
+      // CopyNameFunction: the custom name of the block entity, the entity or its killer
+      case 'copy_name': {
+        const src = String(f.source ?? 'block_entity'), n = src === 'block_entity' ? (c.be ?? this.blockEntityAt?.(c.x, c.y, c.z))?.customName : src === 'this' ? c.name : c.killerName;
+        if (n !== undefined) s.name = n;
+        break;
+      }
+      // SetRandomDyesFunction: so many of the sixteen dye colours at random mixed into the item's colour (DyedItemColor.applyDyes,
+      // which leaves one item)
+      case 'set_random_dyes': {
+        const n = this.int(f.number_of_dyes ?? 1); if (n <= 0) break;
+        const dyes: string[] = []; for (let i = 0; i < n; i++) dyes.push(DYE_COLORS[this.rng.nextInt(16)]);
+        s = { ...s, count: 1, color: applyDyes(s.color, dyes) };
+        break;
+      }
+      // SetRandomPotionFunction: one of the potions of a list or tag
+      case 'set_random_potion': {
+        const o = f.options, list = typeof o === 'string' && o.startsWith('#') ? (this.data as { potionTags?: Record<string, string[]> }).potionTags?.[short(o.slice(1))] ?? [] : Array.isArray(o) ? o : o ? [o] : [];
+        if (list.length) s.potion = short(String(list[this.rng.nextInt(list.length)]));
+        break;
+      }
       // CopyBlockState: the block's properties go on the item (a hive's honey level)
       case 'copy_state': {
         const props: string[] = f.properties ?? [], out: Record<string, string> = { ...(s.blockState ?? {}) };
@@ -293,6 +447,12 @@ export class Loot {
       // copy_state needs item components
     }
     return s;
+  }
+  /** a component of the stack as a plain value (its own field or its SNBT), undefined without it */
+  private component(s: ItemStack, id: string): unknown { const t = componentsTag(s)?.v.get('minecraft:' + id); return t ? plain(t) : undefined; }
+  /** a list component changed by a list operation */
+  private listComponent(s: ItemStack, id: string, values: unknown[], op: any, max: number) {
+    const cur = this.component(s, id); setComponent(s, id, fromPlain(listOp(Array.isArray(cur) ? cur : [], values, op, max)));
   }
   private stateMatches(state: number, pred: any): boolean {
     if (pred.blocks !== undefined) {
@@ -311,7 +471,7 @@ export class Loot {
       case 'any_of': return (cond.terms ?? []).some((t: any) => this.test(t, c));
       case 'all_of': return (cond.terms ?? []).every((t: any) => this.test(t, c));
       case 'inverted': return !this.test(cond.term, c);
-      case 'random_chance': return this.rng.nextFloat() < (typeof cond.chance === 'number' ? cond.chance : cond.chance.value);
+      case 'random_chance': return this.rng.nextFloat() < this.float(cond.chance);
       case 'table_bonus': { const L = this.ench?.level(c.tool, short(cond.enchantment)) ?? 0; return this.rng.nextFloat() < cond.chances[Math.min(L, cond.chances.length - 1)]; }
       case 'match_tool': {
         const p = cond.predicate ?? {};
@@ -381,6 +541,9 @@ export class Loot {
         return true;
       }
       case 'random_chance_with_enchanted_bonus': { const L = c.attacker?.(short(cond.enchantment)) ?? 0; return this.rng.nextFloat() < (L > 0 && this.ench ? this.ench.value(cond.enchanted_chance, L) : cond.unenchanted_chance ?? 0); }
+      // the rest (entity_scores, weather_check, time_check, int_value_check, float_value_check, environment_attribute_check,
+      // enchantment_active_check) as the game's predicates have them
+      default: return this.predicate ? this.predicate(cond, c) : false;
     }
     return false;
   }
