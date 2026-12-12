@@ -145,6 +145,8 @@ export class Sim {
   shelfSignal: ((x: number, y: number, z: number) => number) | null = null;
   /** CommandBlock: neighborChanged with the signal it gets, tick, getAnalogOutputSignal and useWithoutItem (1 when opened) */
   commandBlock: { neighbor(x: number, y: number, z: number, powered: boolean): void; tick(s: number, x: number, y: number, z: number): void; signal(x: number, y: number, z: number): number; use(x: number, y: number, z: number): number } | null = null;
+  /** structure blocks (StructureBlock): a change of power, and using one */
+  structureBlock: { neighbor(x: number, y: number, z: number, powered: boolean): void; use(x: number, y: number, z: number): number } | null = null;
   /** CrafterBlock.dispenseFrom for the crafter at a position, and its comparator output */
   crafterCraft: ((s: number, x: number, y: number, z: number) => void) | null = null;
   crafterSignal: ((x: number, y: number, z: number) => number) | null = null;

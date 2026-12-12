@@ -155,6 +155,46 @@ void main() {
   gl_Position.z -= 0.0005 * gl_Position.w;
 }`;
 
+/** THICK_VS with a colour for each line (the gizmos' lines) */
+const THICKC_VS = `#version 300 es
+layout(location=0) in vec3 aPos; layout(location=1) in vec3 aOther; layout(location=2) in float aSide; layout(location=3) in vec4 aColor;
+uniform mat4 uMVP; uniform vec2 uScreen; uniform float uWidth;
+out vec4 vColor;
+void main() {
+  const float SHRINK = 1.0 - 1.0 / 256.0;
+  vColor = aColor;
+  vec4 a = uMVP * vec4(aPos * SHRINK, 1.0), b = uMVP * vec4(aOther * SHRINK, 1.0);
+  vec3 na = a.xyz / a.w, nb = b.xyz / b.w;
+  vec2 dir = normalize((nb.xy - na.xy) * uScreen);
+  vec2 off = vec2(-dir.y, dir.x) * uWidth / uScreen;
+  if (off.x < 0.0) off *= -1.0;
+  gl_Position = vec4((na + vec3(off * aSide, 0.0)) * a.w, a.w);
+  gl_Position.z -= 0.0005 * gl_Position.w;
+}`;
+/**
+ * the outline of a small cube (an edge of the unit cube per instance's middle and half width, a colour each): what marks
+ * an invisible block; a line with an end behind the eye is left out
+ */
+const MARK_VS = `#version 300 es
+layout(location=0) in vec3 aPos; layout(location=1) in vec3 aOther; layout(location=2) in float aSide;
+layout(location=3) in vec4 iBox; layout(location=4) in vec4 iColor;
+uniform mat4 uMVP; uniform vec2 uScreen; uniform float uWidth; uniform vec3 uOrigin;
+out vec4 vColor;
+void main() {
+  const float SHRINK = 1.0 - 1.0 / 256.0;
+  vColor = iColor;
+  vec4 a = uMVP * vec4((uOrigin + iBox.xyz + aPos * iBox.w) * SHRINK, 1.0), b = uMVP * vec4((uOrigin + iBox.xyz + aOther * iBox.w) * SHRINK, 1.0);
+  if (a.w < 0.01 || b.w < 0.01) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  vec3 na = a.xyz / a.w, nb = b.xyz / b.w;
+  vec2 dir = normalize((nb.xy - na.xy) * uScreen);
+  vec2 off = vec2(-dir.y, dir.x) * uWidth / uScreen;
+  if (off.x < 0.0) off *= -1.0;
+  gl_Position = vec4((na + vec3(off * aSide, 0.0)) * a.w, a.w);
+  gl_Position.z -= 0.0005 * gl_Position.w;
+}`;
+const VCOLOR_FS = `#version 300 es
+precision highp float; in vec4 vColor; out vec4 o; void main() { o = vColor; }`;
+
 export interface Frame {
   x: number; y: number; z: number; yaw: number; pitch: number; fov: number; partial: number;
   /** the shader game time of the end portals: the game time of the last day, in parts of a day */
@@ -196,6 +236,8 @@ export interface Frame {
   border?: { minX: number; maxX: number; minZ: number; maxZ: number; alpha: number; tint: number; rd: number } | null;
   /** debug lines (hit boxes, chunk borders): camera relative end points, two per line, one colour per batch */
   lines?: { rgba: number[]; pts: number[] }[] | null;
+  /** Gizmos: the boxes of structure blocks (camera relative segments, a colour each) and the marks of the invisible blocks in them */
+  gizmos?: import('../game/structureblocks').StructureGizmos | null;
 }
 
 export class Renderer implements MeshSink {
@@ -502,6 +544,70 @@ export class Renderer implements MeshSink {
     const vao = gl.createVertexArray()!, buf = gl.createBuffer()!; gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0); gl.bindVertexArray(null);
     this.pano = { prog, mvp: gl.getUniformLocation(prog, 'uMVP'), tex, vao };
+  }
+  private gizmo: { prog: WebGLProgram; u: Record<string, WebGLUniformLocation | null>; vao: WebGLVertexArrayObject; buf: WebGLBuffer } | null = null;
+  /** thickLines with a colour per segment (x, y, z, x, y, z each; r, g, b, a each) */
+  private colouredLines(segs: number[], cols: number[], pv: Mat, w: number, h: number, width: number) {
+    const gl = this.gl;
+    if (!this.gizmo) {
+      const prog = program(gl, THICKC_VS, VCOLOR_FS), vao = gl.createVertexArray()!, buf = gl.createBuffer()!;
+      gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 44, 0);
+      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 44, 12);
+      gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 44, 24);
+      gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 4, gl.FLOAT, false, 44, 28);
+      this.gizmo = { prog, u: uniforms(gl, prog, ['uMVP', 'uScreen', 'uWidth']), vao, buf };
+    }
+    const data: number[] = [], wOf = (x: number, y: number, z: number) => pv[3] * x + pv[7] * y + pv[11] * z + pv[15], EPS = 0.01;
+    for (let i = 0, j = 0; i + 5 < segs.length; i += 6, j += 4) {
+      let ax = segs[i], ay = segs[i + 1], az = segs[i + 2], bx = segs[i + 3], by = segs[i + 4], bz = segs[i + 5];
+      const wa = wOf(ax, ay, az), wb = wOf(bx, by, bz);
+      if (wa < EPS && wb < EPS) continue;
+      if (wa < EPS) { const t = (EPS - wa) / (wb - wa); ax += (bx - ax) * t; ay += (by - ay) * t; az += (bz - az) * t; }
+      else if (wb < EPS) { const t = (EPS - wb) / (wa - wb); bx += (ax - bx) * t; by += (ay - by) * t; bz += (az - bz) * t; }
+      const r = cols[j], g = cols[j + 1], b = cols[j + 2], a = cols[j + 3];
+      const v = (px: number, py: number, pz: number, ox: number, oy: number, oz: number, side: number) => data.push(px, py, pz, ox, oy, oz, side, r, g, b, a);
+      v(ax, ay, az, bx, by, bz, 1); v(ax, ay, az, bx, by, bz, -1); v(bx, by, bz, ax, ay, az, 1);
+      v(bx, by, bz, ax, ay, az, 1); v(ax, ay, az, bx, by, bz, -1); v(bx, by, bz, ax, ay, az, -1);
+    }
+    if (!data.length) return;
+    const gz = this.gizmo;
+    gl.useProgram(gz.prog); gl.bindVertexArray(gz.vao); gl.bindBuffer(gl.ARRAY_BUFFER, gz.buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.DYNAMIC_DRAW);
+    gl.uniformMatrix4fv(gz.u.uMVP, false, pv); gl.uniform2f(gz.u.uScreen, w, h); gl.uniform1f(gz.u.uWidth, width);
+    gl.disable(gl.CULL_FACE); gl.drawArrays(gl.TRIANGLES, 0, data.length / 11); gl.enable(gl.CULL_FACE);
+  }
+  private markProg: { prog: WebGLProgram; u: Record<string, WebGLUniformLocation | null>; vao: WebGLVertexArrayObject; inst: WebGLBuffer; last: Float32Array | null } | null = null;
+  /** the marks of invisible blocks: the twelve edges of a cube, drawn once for each mark */
+  private marks(list: { ox: number; oy: number; oz: number; inst: Float32Array; n: number }[], pv: Mat, w: number, h: number, width: number) {
+    const gl = this.gl;
+    if (!this.markProg) {
+      const prog = program(gl, MARK_VS, VCOLOR_FS), vao = gl.createVertexArray()!, edges = gl.createBuffer()!, inst = gl.createBuffer()!;
+      // (an edge of the cube from -1 to 1: its two ends, as a quad of two triangles)
+      const c = [[-1, -1, -1], [1, -1, -1], [1, 1, -1], [-1, 1, -1], [-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]];
+      const E = [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]], d: number[] = [];
+      for (const [i, j] of E) { const a = c[i], b = c[j]; d.push(...a, ...b, 1, ...a, ...b, -1, ...b, ...a, 1, ...b, ...a, 1, ...a, ...b, -1, ...b, ...a, -1); }
+      gl.bindVertexArray(vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, edges); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(d), gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0);
+      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 28, 12);
+      gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 28, 24);
+      gl.bindBuffer(gl.ARRAY_BUFFER, inst);
+      gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 4, gl.FLOAT, false, 32, 0); gl.vertexAttribDivisor(3, 1);
+      gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 4, gl.FLOAT, false, 32, 16); gl.vertexAttribDivisor(4, 1);
+      gl.bindVertexArray(null);
+      this.markProg = { prog, u: uniforms(gl, prog, ['uMVP', 'uScreen', 'uWidth', 'uOrigin']), vao, inst, last: null };
+    }
+    const mp = this.markProg;
+    gl.useProgram(mp.prog); gl.bindVertexArray(mp.vao); gl.bindBuffer(gl.ARRAY_BUFFER, mp.inst);
+    gl.uniformMatrix4fv(mp.u.uMVP, false, pv); gl.uniform2f(mp.u.uScreen, w, h); gl.uniform1f(mp.u.uWidth, width);
+    gl.disable(gl.CULL_FACE);
+    for (const m of list) {
+      if (mp.last !== m.inst || list.length > 1) { gl.bufferData(gl.ARRAY_BUFFER, m.inst, gl.DYNAMIC_DRAW); mp.last = m.inst; }
+      gl.uniform3f(mp.u.uOrigin, m.ox, m.oy, m.oz);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 72, m.n);
+    }
+    gl.enable(gl.CULL_FACE);
   }
   /** lines of a width in pixels: each segment a quad turned to the screen, cut at the near plane */
   private thickLines(pts: number[], pv: Mat, w: number, h: number, width: number, c: number[]) {
@@ -817,6 +923,14 @@ export class Renderer implements MeshSink {
         else this.thickLines(pts, pv, w, h, width, [0, 0, 0, 0.4]);
       }
       gl.useProgram(this.terrain);
+    }
+    // ---- gizmos: the boxes of structure blocks and the marks in them (GizmoStyle.stroke: 2.5 wide)
+    if (f.gizmos) {
+      gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      const width = Math.max(2.5, (w / 1920) * 2.5);
+      if (f.gizmos.segs.length) this.colouredLines(f.gizmos.segs, f.gizmos.cols, pv, w, h, width);
+      if (f.gizmos.marks.length) this.marks(f.gizmos.marks, pv, w, h, width);
+      gl.disable(gl.BLEND); gl.bindVertexArray(null); gl.useProgram(this.terrain);
     }
     // ---- translucent, back to front
     gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); gl.uniform1f(this.tu.uCutout, 0.004);

@@ -91,7 +91,7 @@ export class Controls {
   }
   private onKey(e: KeyboardEvent, action: 1 | 0 | -1) {
     const g = this.game, ui = g.ui, keys = g.options.keys, key = keyName(e.code), playing = g.mode === 'play';
-    ui.shift = e.shiftKey; ui.ctrl = e.ctrlKey;
+    ui.shift = e.shiftKey; ui.ctrl = e.ctrlKey; ui.alt = e.altKey;
     if (action === 0) this.held.delete(key); else this.held.add(key);
     // (no screen takes keys while the loading overlay is up)
     if (g.overlayUp) return;
@@ -154,7 +154,7 @@ export class Controls {
       else if (this.emulatedRight) { button = 2; this.emulatedRight = false; }
     }
     const e = { button, shiftKey: ev.shiftKey, ctrlKey: ev.ctrlKey, clientX: ev.clientX, clientY: ev.clientY, preventDefault: () => ev.preventDefault() }, key = mouseName(button);
-    ui.shift = e.shiftKey; ui.ctrl = e.ctrlKey;
+    ui.shift = e.shiftKey; ui.ctrl = e.ctrlKey; ui.alt = ev.altKey;
     if (pressed) this.held.add(key); else this.held.delete(key);
     if (g.overlayUp) return;
     if (pressed && this.handleGlobalKeyPress(key)) return;

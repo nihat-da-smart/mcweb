@@ -21,6 +21,9 @@ import { FORMAT_COLORS } from '../ui/gfx';
 import { TEAM_CODES } from '../game/cmd/text';
 import { CommandBlocks, GAME_MASTER_BLOCKS } from '../game/commandblocks';
 import { CommandBlockEditScreen } from '../ui/commandblock';
+import { StructureBlockEditScreen } from '../ui/structureblock';
+import { TemplateManager } from '../game/templates';
+import { StructureBlocks } from '../game/structureblocks';
 import { Scoreboard } from '../game/scoreboard';
 import { Entities as CmdEntities } from '../game/cmd/ents';
 import { CommandStorage } from '../game/cmd/storage';
@@ -395,6 +398,8 @@ export class Game {
     await commandTree();
     // the tags, loot tables, predicates, item modifiers, recipes and advancements first: functions may name them
     const d = this.datapacks.data();
+    // (StructureTemplateManager.onResourceManagerReload: the packs' templates)
+    this.templates.reload(this.datapacks.structureFiles());
     // (the world's own registries, the dialogs among them, only as it opens)
     if (worldOpen) applyWorldRegistries(this, d);
     await applyPackData(this, d);
@@ -898,6 +903,8 @@ export class Game {
       try {
         if (pending?.saveId === save.id) await pending.packs.copyTo(store);
         await this.datapacks.open(store);
+        // (the templates the world saved: StructureTemplateManager's generated folder)
+        await this.templates.open(store);
         resetWorldgen(this.worldgen as unknown as Record<string, any>);
         const wg = this.datapacks.worldgen(), errors = [...wg.errors];
         this.worldgenOverlay = worldgenOverlay(this.worldgen, wg, errors);
@@ -1059,6 +1066,7 @@ export class Game {
     if (!this.save_) return;
     this.saveNow();
     for (let i = 0; i < 40 && this.world.pendingSaves() > 0; i++) await this.world.flush(256);
+    await this.templates.flush();
     this.world.dispose(); this.store.close(); this.save_ = null; this.ready = false;
     this.sounds.stopAll(); this.ambience?.dispose(); this.carts?.clear(); this.boats?.clear(); this.fishing?.clear(); this.weather?.clear();
     // Tutorial.tick without a level: the step stops
@@ -1529,6 +1537,11 @@ export class Game {
       // CommandBlock.useWithoutItem: a game master opens its screen (Player.openCommandBlock), anyone else passes
       use: (x, y, z) => { if (!this.commandBlocks.canUse() || !this.commandBlocks.data(x, y, z)) return 0; this.ui.open(new CommandBlockEditScreen(this, { x, y, z })); return 1; },
     };
+    sim.structureBlock = {
+      neighbor: (x, y, z, powered) => this.structureBlocks.neighbor(x, y, z, powered),
+      // StructureBlock.useWithoutItem (Player.openStructureBlock)
+      use: (x, y, z) => { if (!this.structureBlocks.usable(x, y, z)) return 0; this.ui.open(new StructureBlockEditScreen(this, x, y, z)); return 1; },
+    };
     sim.gameEvent = (event, x, y, z, src, state) => this.vibes.post(event, x, y, z, (src ?? null) as GSource | null, state ?? -1);
     sim.sculkFrequency = (x, y, z) => this.sculk.frequencyAt(x, y, z);
     sim.shriekOver = (x, y, z) => this.sculk.tryRespond(x, y, z);
@@ -1892,6 +1905,10 @@ export class Game {
   readonly crafters = new Crafters(this);
   /** command blocks: their data, running them, their screen */
   readonly commandBlocks = new CommandBlocks(this);
+  /** the world's structure templates (StructureTemplateManager) */
+  readonly templates = new TemplateManager(this);
+  /** structure blocks: saving and loading templates, their boxes */
+  readonly structureBlocks = new StructureBlocks(this);
   /** who has which chest open (the player, copper golems): lids, sounds, a trapped chest's signal */
   readonly chestOpeners = new ChestOpeners(this);
   /** the player's name (what signs a book, and what commands call the player) */
@@ -2050,6 +2067,7 @@ export class Game {
     this.signs.placed(state, px, py, pz);
     // CommandBlock.setPlacedBy: output tracked as the feedback rule says, a chain block always active, then its power
     if (this.commandBlocks.isCommandBlock(state)) this.commandBlocks.placed(px, py, pz);
+    if (this.structureBlocks.isStructureBlock(state)) this.structureBlocks.placed(px, py, pz);
     // WitherSkullBlock.setPlacedBy: the last skull of a wither's pattern builds it
     const placedName = this.blocks.name(state);
     if (placedName === 'wither_skeleton_skull' || placedName === 'wither_skeleton_wall_skull') this.mobs.witherSkullPlaced(px, py, pz);
@@ -3235,6 +3253,8 @@ export class Game {
         frame.border = alpha > 0 ? { minX: x0, maxX: x1, minZ: z0, maxZ: z1, alpha, tint: STATUS_COLOR[wb.getStatus()], rd } : null;
       }
       frame.lines = this.debugKeys.lines(frame.x, frame.y, frame.z, pt, this.options.cameraType !== 0 && !sv.spectator);
+      // (the boxes of structure blocks: BlockEntityWithBoundingBoxRenderer)
+      frame.gizmos = this.structureBlocks.gizmos(frame.x, frame.y, frame.z);
       if (fishingLine) (frame.lines ??= []).push(fishingLine);
     }
     this.sounds.setListener(frame.x, frame.y, frame.z, frame.yaw, frame.pitch);

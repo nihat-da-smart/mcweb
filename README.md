@@ -127,7 +127,7 @@ any biome of any dimension, and the colours follow. `/item` replaces, fills or o
 (`container.*`, `hotbar.3`, `armor.head`, `weapon.offhand`, `saddle`, `horse.*`, `enderchest.*`...) with an item or with
 what other slots hold, and changes them with item modifiers; `/loot` rolls a loot table, a fishing catch, a kill or a
 mined block (with the tool or the hand's item) and gives it, inserts it, drops it or sets it into slots. `/place` puts a
-configured feature, any of the game's structure templates (turned, mirrored, with an integrity and seed, strict), a whole
+configured feature, a structure template (the world's own, a data pack's or the game's; turned, mirrored, with an integrity and seed, strict), a whole
 structure in the chunk of the position whatever the biome (a village, a desert pyramid, a mineshaft...) or the pieces a
 jigsaw pool grows from a named jigsaw, into the live world with its block entities, entities and the neighbours' shapes
 updated the way the game's update flags say. Item stacks
@@ -656,6 +656,17 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   succeeded, and what a command block says goes to your chat as `[@: ...]` while command_block_output is on. Only a
   game master places, breaks or uses command blocks. `/setblock` and `/summon` take their data (`Command`, `auto`,
   `TrackOutput`, `CustomName`)
+- structure blocks, with the game's edit screen for each mode. Save takes the blocks of a box (up to 48 each way, offset
+  up to 48 from the block) with their block entities' data and, when asked, the entities in it, and keeps it as a
+  template of the world under its name (written as the gzipped NBT file the game writes, kept in the world's save);
+  Detect finds the box from corner blocks of the same name within 80 blocks; Show Invisible Blocks marks the air,
+  structure voids, barriers and lights in the box. Load places a template (the world's own, a data pack's or one of the
+  game's, such as `minecraft:igloo/top`): the first press takes its size, the next places it, turned and mirrored as
+  the buttons say, with entities if asked, with blocks left out below full integrity (by the seed, or by the time when
+  it is 0), strictly (no updates) if asked. A rising redstone signal saves (in memory only, as in the game), loads,
+  or lets a corner's template go; data blocks keep their word. The box (and the marks) show to game masters and
+  spectators within 96 blocks, the edges from its corner red, green and blue as in the game. `/place template` takes
+  the same templates, and its suggestions list them
 - boats and rafts of every wood, with and without a chest: placed on water or land facing the way you look,
   they float as in the game, to the last digit (25 boats dropped into water, sinking, sliding on ice, slime and
   soul sand, carried by currents and over waterfalls, over bubble columns and running into each other were
@@ -1151,8 +1162,9 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 
 ## Not there yet
 
-- the rest of what a data pack can change: its structures (structure sets, template pools and structure templates),
-  dimensions beyond the game's three, and generators other than noise (debug, flat); block tags reach the world
+- the rest of what a data pack can change: its structures for world generation (structure sets, template pools, and
+  its structure templates there; `/place template` and structure blocks already take its templates), dimensions beyond
+  the game's three, and generators other than noise (debug, flat); block tags reach the world
   generator only as the game ships them
 - what a resource pack does with shaders, the equipment (armour) definitions, TrueType fonts and fonts other than the
   default one (text components' `font`)

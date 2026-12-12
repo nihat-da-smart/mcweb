@@ -115,7 +115,8 @@ export function parseSource(g: Game, perm: number): ParseSource {
     'minecraft:worldgen/feature': () => Object.keys(g.worldgen.features ?? {}).map(ns),
     'minecraft:worldgen/template_pool': () => g.world.structInfo?.pools ?? [],
     // StructureTemplateManager.listTemplates (not a registry: what /place template suggests)
-    'minecraft:structure_template': () => Object.keys(g.world.structInfo?.templates ?? {}),
+    // (StructureTemplateManager.listTemplates: the world's own, the packs' and the game's)
+    'minecraft:structure_template': () => g.templates.list(),
     'minecraft:item_modifier': () => Object.keys((g.survival.gameData as { itemModifiers?: Record<string, unknown> }).itemModifiers ?? {}).map(ns), 'minecraft:slot_source': () => [],
     'minecraft:predicate': () => Object.keys(g.survival.gameData.predicates ?? {}).map(ns),
     // the named numbers (ContextIntProviders, ContextFloatProviders)

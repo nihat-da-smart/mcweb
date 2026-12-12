@@ -137,11 +137,12 @@ export function entityData(g: Game, e: Ent): Compound {
     default: break;
   }
   const c = base(e, { vx: ref.vx, vy: ref.vy, vz: ref.vz, custom: (ref as Custom).customData, name: typeof ref.name === 'string' ? ref.name : undefined });
-  if (e.type === 'painting') { put(c, 'block_pos', intArray([Math.floor(ref.x), Math.floor(ref.y), Math.floor(ref.z)])); if (ref.facing !== undefined) put(c, 'facing', byte(ref.facing)); if (ref.variant) put(c, 'variant', str(ns(ref.variant))); }
+  // (Painting.addAdditionalSaveData: the way it faces by its 2D value, south, west, north, east)
+  if (e.type === 'painting') { put(c, 'block_pos', intArray([Math.floor(ref.x), Math.floor(ref.y), Math.floor(ref.z)])); if (ref.dir >= 2) put(c, 'facing', byte([0, 0, 2, 0, 1, 3][ref.dir])); if (ref.variant) put(c, 'variant', str(ns(ref.variant))); }
   if (e.type === 'item_frame' || e.type === 'glow_item_frame') {
     put(c, 'block_pos', intArray([ref.x, ref.y, ref.z]));
     if (ref.item) put(c, 'Item', stackTag(ref.item));
-    put(c, 'ItemRotation', byte(ref.rotation ?? 0)); put(c, 'ItemDropChance', float(1)); put(c, 'Facing', byte(ref.face ?? 0)); put(c, 'Invisible', byte(!!ref.invisible)); put(c, 'Fixed', byte(!!ref.fixed));
+    put(c, 'ItemRotation', byte(ref.rotation ?? 0)); put(c, 'ItemDropChance', float(1)); put(c, 'Facing', byte(ref.dir ?? 0)); put(c, 'Invisible', byte(!!ref.invisible)); put(c, 'Fixed', byte(!!ref.fixed));
   }
   if (e.type.endsWith('minecart')) { put(c, 'FlippedRotation', byte(!!ref.flipped)); put(c, 'HasTicked', byte(1)); }
   return c;

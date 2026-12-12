@@ -9,6 +9,7 @@ import {
 } from './tag';
 import { stackTag, stackOf, textOf } from './itemnbt';
 import { DYES } from './entitydata';
+import { saveStructureData, freshStructure, type StructMode } from '../structureblocks';
 
 const ns = (id: string) => (id.includes(':') ? id : 'minecraft:' + id);
 const short_ = (id: string) => id.replace(/^minecraft:/, '');
@@ -101,6 +102,7 @@ export function blockEntityData(g: Game, e: BlockEntity): Compound {
     case 'sculk_sensor': put(c, 'last_vibration_frequency', int(e.freq ?? 0)); put(c, 'listener', compound({ selector: compound({ tick: long(-1) }), event_delay: int(0) })); break;
     case 'sculk_shrieker': put(c, 'warning_level', int(e.warning ?? 0)); put(c, 'listener', compound({ selector: compound({ tick: long(-1) }), event_delay: int(0) })); break;
     case 'sculk_catalyst': put(c, 'cursors', list([])); break;
+    case 'structure_block': saveStructureData(e.sb ?? freshStructure((g.blocks.get(g.world.getState(e.x, e.y, e.z), 'mode') ?? 'load') as StructMode), c); break;
   }
   put(c, 'components', compound());
   put(c, 'id', str(ns(blockEntityId(block, e.type)))); put(c, 'x', int(e.x)); put(c, 'y', int(e.y)); put(c, 'z', int(e.z));
@@ -149,6 +151,7 @@ export function loadBlockEntityData(g: Game, e: BlockEntity, tag: Compound) {
     }
     case 'sculk_sensor': e.freq = getInt(tag, 'last_vibration_frequency', 0); break;
     case 'sculk_shrieker': e.warning = getInt(tag, 'warning_level', 0); break;
+    case 'structure_block': g.structureBlocks.load(e, tag); break;
   }
   void DYES;
 }

@@ -13,12 +13,11 @@ import { setShared, transferable } from '../shared/shared';
 import { initWasm } from '../gen/wasm/host';
 import { StructureSystem } from '../gen/struct/starts';
 import { StructurePlacer, type GenOut } from '../gen/struct/place';
-import { BB } from '../gen/struct/jigsaw';
+import { BB, hasDynamicShape } from '../gen/struct/jigsaw';
 import { placeInWorld, settings as placeSettings, rotProc } from '../gen/struct/tplace';
 import { LegacyRandom } from '../gen/random';
 import { biomeSteps, flatFeatures } from '../gen/presets';
 /** Block.hasDynamicShape */
-const DYNAMIC = new Set(['moving_piston', 'bamboo', 'scaffolding', 'powder_snow', 'pointed_dripstone', 'sulfur_spike']);
 
 let gen: TerrainGenerator, mesher: Mesher, zoom: BiomeZoom, deco: Decorator | null = null, structSys: StructureSystem | null = null;
 /** the block models and the biomes' colours of the meshes (the resource packs change them) */
@@ -97,7 +96,7 @@ self.onmessage = async (e: MessageEvent) => {
       let structInfo: { structures: string[]; pools: string[]; templates: Record<string, number[]> } | null = null;
       if (structsJ) {
         const dynamic = new Uint8Array(blocks.stateBlock.length);
-        for (let s = 0; s < dynamic.length; s++) { const n = blocks.names[blocks.stateBlock[s]]; if (n.endsWith('shulker_box') || DYNAMIC.has(n)) dynamic[s] = 1; }
+        for (let s = 0; s < dynamic.length; s++) if (hasDynamicShape(blocks.names[blocks.stateBlock[s]])) dynamic[s] = 1;
         const sys = new StructureSystem(structsJ, wg.biomeTags, gen, blocks, info, seed, dynamic), placer = new StructurePlacer(deco, sys);
         cmdSys = sys; cmdPlacer = placer;
         if (m.structures !== false && m.worldGen?.structures !== false) {
@@ -164,8 +163,9 @@ self.onmessage = async (e: MessageEvent) => {
         // (the level's random for the pieces; a template's own seed, the time when it is 0: StructureBlockEntity.createRandom)
         const random = new LegacyRandom(BigInt(m.seed));
         if (m.kind === 'template') {
-          const t = cmdSys?.template(m.template), seed = BigInt(m.tseed === 0 ? Date.now() : m.tseed);
-          const st = placeSettings({ rot: m.rot, mirror: m.mirror, knownShape: m.strict, live: true, procs: m.integrity < 1 ? [rotProc(m.integrity, null)] : [], random: m.integrity < 1 ? new LegacyRandom(seed) : null });
+          // (a template of the world or of a pack comes with the message; the game's own the generator has)
+          const t = m.templateData && cmdSys ? cmdSys.makeTemplate(m.templateData) : cmdSys?.template(m.template), seed = BigInt(String(m.tseed)) === 0n ? BigInt(Date.now()) : BigInt(String(m.tseed));
+          const st = placeSettings({ rot: m.rot, mirror: m.mirror, knownShape: m.strict, ignoreEntities: !!m.ignoreEntities, live: true, procs: m.integrity < 1 ? [rotProc(m.integrity, null)] : [], random: m.integrity < 1 ? new LegacyRandom(seed) : null });
           L.wmode = m.strict ? 0 : 1;
           ok = !!t && placeInWorld(deco!, t, m.pos, m.pos, st, new LegacyRandom(seed), out);
         } else if (m.kind === 'structure') {
@@ -195,6 +195,9 @@ self.onmessage = async (e: MessageEvent) => {
         writes.push(((m.rect.cx0 + (ci % w)) << 4) + (i & 15), (i >> 8) + MIN_Y, ((m.rect.cz0 + Math.floor(ci / w)) << 4) + ((i >> 4) & 15), s, order[k + 3]);
       }
       (self as any).postMessage({ type: 'place', id: m.id, ok, error, writes: Int32Array.from(writes), bes: ok ? out.bes : [], ents: ok ? out.ents : [], placed: Int32Array.from(ok ? out.placed! : []), ticks: Int32Array.from(ok ? L.ticks : []) });
+    } else if (m.type === 'templateJson') {
+      // one of the game's own templates as the generator has it (to be written as a world's file)
+      (self as any).postMessage({ type: 'templateJson', id: m.id, json: (cmdSys?.data as any)?.templates?.[m.template] ?? null });
     } else if (m.type === 'spawn') {
       const p = gen.findSpawn();
       (self as any).postMessage({ type: 'spawn', id: m.id, x: p[0], z: p[1] });

@@ -51,18 +51,27 @@ export interface Jigsaw { x: number; y: number; z: number; front: number; top: n
 const ns = (id: string) => (id.includes(':') ? id : 'minecraft:' + id);
 const ORIENT = (v: string): [number, number] => { const [a, b] = v.split('_'); return [DIR_NAMES.indexOf(a), DIR_NAMES.indexOf(b)]; };
 
+/** Block.hasDynamicShape: the blocks whose shape is not their state's alone (a template keeps them with the blocks that are not full) */
+const DYNAMIC_SHAPE = new Set(['moving_piston', 'bamboo', 'scaffolding', 'powder_snow', 'pointed_dripstone', 'sulfur_spike']);
+export const hasDynamicShape = (name: string) => name.endsWith('shulker_box') || DYNAMIC_SHAPE.has(name);
+
 export class Template {
   sx: number; sy: number; sz: number; palettes: TInfo[][]; entities: TEntity[];
   private jig: (Jigsaw[] | null)[];
+  /**
+   * The game's own templates come as their palettes of states (as text) and their blocks packed four bytes each (x, y, z,
+   * palette index); a template of the world or of a pack as its palettes of states and its blocks in an Int32Array.
+   */
   constructor(json: any, blocks: Blocks, info: StateInfo, dynamic: Uint8Array) {
     [this.sx, this.sy, this.sz] = json.size;
-    const raw = Uint8Array.from(atob(json.blocks), (c) => c.charCodeAt(0)), nbt = json.nbt ?? {};
-    this.palettes = (json.palettes as string[][]).map((pal) => {
-      const states = pal.map((q) => blocks.parse(q));
+    const raw: ArrayLike<number> = json.packed ?? Uint8Array.from(atob(json.blocks), (c) => c.charCodeAt(0)), nbt = json.nbt ?? {};
+    const pals: number[][] = json.paletteStates ?? (json.palettes as string[][]).map((pal) => pal.map((q) => blocks.parse(q)));
+    this.palettes = pals.map((states) => {
       // StructureTemplate.addToLists and buildInfoList: full blocks, then the others, then block entities, each by y, x, z
       const full: TInfo[] = [], other: TInfo[] = [], ents: TInfo[] = [];
       for (let i = 0; i < raw.length; i += 4) {
-        const s = states[raw[i + 3]], n = nbt[i / 4] ?? null, e: TInfo = { x: raw[i], y: raw[i + 1], z: raw[i + 2], s, nbt: n };
+        // (SimplePalette.stateFor: air for an index the palette does not have)
+        const s = states[raw[i + 3]] ?? 0, n = nbt[i / 4] ?? null, e: TInfo = { x: raw[i], y: raw[i + 1], z: raw[i + 2], s, nbt: n };
         (n ? ents : !dynamic[s] && info.collision[s] === 1 ? full : other).push(e);
       }
       const cmp = (a: TInfo, b: TInfo) => a.y - b.y || a.x - b.x || a.z - b.z;

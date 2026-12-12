@@ -2,10 +2,13 @@
 import { withClick } from '../../../ui/click';
 import { withHover } from '../../../ui/hover';
 import { POI_TAGS } from '../engine';
-import { readCompound, compound } from '../tag';
+import { readCompound, compound, type Compound } from '../tag';
+import type { Game } from '../../../engine/game';
 import { stackOf } from '../itemnbt';
 import { loadEntityData, loadMannequin, loadKind } from '../entitydata';
+import { loadBlockEntityData } from '../bedata';
 import type { Mannequin } from '../../mobs/mannequin';
+import type { SpawnReason } from '../../mobs/entity';
 import { command, type Cmd } from '../engine';
 import { blockPosOf, posOf, type Coords } from '../selector';
 import type { Vec3 } from '../source';
@@ -63,6 +66,8 @@ export function placeBlock(c: Cmd, x: number, y: number, z: number, state: numbe
   if (b.nbt && g.survival.blockEntities) {
     const bes = g.survival.blockEntities, before = JSON.stringify(bes.get(x, y, z) ?? null);
     bes.loadNbt(x, y, z, b.nbt);
+    // (BlockEntity.loadWithComponents: each kind reads all it saves, a sign its text among it)
+    const be = bes.get(x, y, z); if (be && b.nbtText) loadBlockEntityData(g, be, readCompound(b.nbtText, 0).tag);
     if (JSON.stringify(bes.get(x, y, z) ?? null) !== before) affected = true;
   }
   return affected;
@@ -118,62 +123,76 @@ for (const mode of ['', 'destroy', 'hollow', 'outline', 'strict']) command('fill
 
 // ---------------- SummonCommand: a mob (its gear and kind only without data), a bolt, a crystal, a boat, a cart, an orb, primed TNT
 function summon(c: Cmd, pos: Vec3, nbt: Record<string, unknown> | null): number {
-  const g = c.g, type = short(c.get<string>('entity')), [x, y, z] = pos, name = () => c.tr('entity.minecraft.' + type);
+  const g = c.g, type = short(c.get<string>('entity')), [x, y, z] = pos;
   if (y < -2.0e7 || y >= 2.0e7 || Math.abs(x) >= 3.0e7 || Math.abs(z) >= 3.0e7) throw c.fail('commands.summon.invalidPosition');
-  const done = (shown: string) => { c.ok('commands.summon.success', true, shown); return 1; };
-  if (type === 'lightning_bolt') { g.weather.strike(x, y, z); return done(name()); }
-  if (type === 'end_crystal') { g.endFight.add(x, y, z, true); return done(name()); }
-  if (boatKind(type)) { g.boats.boats.add(type, x, y, z); return done(name()); }
-  if (type === 'experience_orb') { g.survival.orbs.spawn(x, y, z, typeof nbt?.Value === 'number' ? nbt.Value : 0); return done(name()); }
+  const made = createEntity(g, type, x, y, z, nbt, nbt ? readCompound(c.raw('nbt'), 0).tag : null, 'command', (k, ...a) => c.tr(k, ...a));
+  if (made === 'peaceful') throw c.fail('commands.summon.failed.peaceful');
+  if (!made) throw c.fail('commands.summon.failed');
+  c.ok('commands.summon.success', true, made.name());
+  return 1;
+}
+/** what createEntity made: the port's object (none for a bolt, a crystal, an orb or TNT) and the name the command shows */
+export interface Made { ref: object | null; name: () => string }
+/**
+ * SummonCommand.createEntity and EntityType.loadEntityRecursive: an entity of a kind made from its data (`nbt` as plain
+ * values and `tag` as tags, or neither) at a position. Null when it cannot be made, 'peaceful' for a monster in peaceful.
+ */
+export function createEntity(g: Game, type: string, x: number, y: number, z: number, nbt: Record<string, unknown> | null, tag: Compound | null, reason: SpawnReason, tr: (k: string, ...a: (string | number)[]) => string): Made | 'peaceful' | null {
+  const name = () => tr('entity.minecraft.' + type);
+  const done = (shown: (() => string) | null, ref: object | null = null): Made => ({ ref, name: shown ?? name });
+  if (type === 'lightning_bolt') { g.weather.strike(x, y, z); return done(null); }
+  if (type === 'end_crystal') { g.endFight.add(x, y, z, true); return done(null); }
+  if (boatKind(type)) { const b = g.boats.boats.add(type, x, y, z); return done(null, b); }
+  if (type === 'experience_orb') { g.survival.orbs.spawn(x, y, z, typeof nbt?.Value === 'number' ? nbt.Value : 0); return done(null); }
   if (type === 'item') {
     // (an item entity made from the data: without an item it is air, and gone at once)
-    const tag = nbt ? readCompound(c.raw('nbt'), 0).tag : compound(), st = stackOf(tag.v.get('Item'), (id) => !!g.assets.items?.[id]);
-    if (!st) return done(c.tr('block.minecraft.air'));
+    const t = tag ?? compound(), st = stackOf(t.v.get('Item'), (id) => !!g.assets.items?.[id]);
+    if (!st) return { ref: null, name: () => tr('block.minecraft.air') };
     const it = g.survival.entities.spawn(x, y, z, st, 0, 0, 0, 0), v = g.cmdEntities.of(it)!;
-    loadEntityData(g, v, tag); it.x = it.ox = x; it.y = it.oy = y; it.z = it.oz = z;
-    return done(v.display());
+    loadEntityData(g, v, t); it.x = it.ox = x; it.y = it.oy = y; it.z = it.oz = z;
+    return done(() => v.display(), it);
   }
-  if (type === 'tnt') { g.projectiles.prime(x - 0.5, y, z - 0.5, 'player', typeof nbt?.fuse === 'number' ? nbt.fuse : 80); return done(name()); }
+  if (type === 'tnt') { g.projectiles.prime(x - 0.5, y, z - 0.5, 'player', typeof nbt?.fuse === 'number' ? nbt.fuse : 80); return done(null); }
   if (type === 'cushion') {
     // (BlockAttachedEntity: summoned where it is told; whether it is held up is looked at in five seconds)
     const cu = g.cushions.add(x, y, z, 0, 'white'), v = g.cmdEntities.cushion(cu);
-    if (nbt) { loadEntityData(g, v, readCompound(c.raw('nbt'), 0).tag); cu.x = x; cu.y = y; cu.z = z; }
-    return done(v.display());
+    if (tag) { loadEntityData(g, v, tag); cu.x = x; cu.y = y; cu.z = z; }
+    return done(() => v.display(), cu);
   }
   if (isDisplayType(type)) {
     // (EntityType.loadEntityRecursive: the data first, then moved to the position)
     const d = g.displays.add(type, x, y, z), v = g.cmdEntities.display(d);
-    if (nbt) { const tag = readCompound(c.raw('nbt'), 0).tag; loadEntityData(g, v, tag); d.moveTo(x, y, z, d.yRot, d.xRot); d.cxo = d.cx = x; d.cyo = d.cy = y; d.czo = d.cz = z; d.steps = 0; }
-    return done(v.display());
+    if (tag) { loadEntityData(g, v, tag); d.moveTo(x, y, z, d.yRot, d.xRot); d.cxo = d.cx = x; d.cyo = d.cy = y; d.czo = d.cz = z; d.steps = 0; }
+    return done(() => v.display(), d);
   }
   if ((CART_TYPES as string[]).includes(type)) {
     const cart = g.carts.carts.add(type as CartType, x, y, z);
-    if (nbt) cartNbt(c, cart, nbt);
+    if (nbt) cartNbt(tr, cart, nbt);
     const v = g.cmdEntities.of(cart); if (v && nbt) entityTags(v.ref, nbt);
-    return done(v?.display() ?? name());
+    return done(v ? () => v.display() : null, cart);
   }
   if (OTHER_SUMMONABLE.includes(type)) {
-    const o = summonOther(g, type, x, y, z, nbt ? readCompound(c.raw('nbt'), 0).tag : null);
-    if (!o) throw c.fail('commands.summon.failed');
+    const o = summonOther(g, type, x, y, z, tag);
+    if (!o) return null;
     const v = g.cmdEntities.of(o); if (v && nbt) entityTags(v.ref, nbt);
-    return done(v?.display() ?? name());
+    return done(v ? () => v.display() : null, o);
   }
-  if (!g.mobs.types().includes(type)) throw c.fail('commands.summon.failed');
-  if (!g.mobs.canSpawnType(type)) throw c.fail('commands.summon.failed.peaceful');
+  if (!g.mobs.types().includes(type)) return null;
+  if (!g.mobs.canSpawnType(type)) return 'peaceful';
   // SummonCommand.createEntity: facing south unless the data turns it; finalizeSpawn (its gear, its kind) only without data
-  const m = g.mobs.spawn(type, x, y, z, false, 0, undefined, 'command', nbt ?? undefined, !nbt);
-  if (!m) throw c.fail('commands.summon.failed');
+  const m = g.mobs.spawn(type, x, y, z, false, 0, undefined, reason, nbt ?? undefined, !nbt);
+  if (!m) return null;
   // (EntityType.loadEntityRecursive: the data of its kind as well, a villager's profession and type among them)
-  if (nbt) { entityTags(m, nbt); if (type !== 'mannequin' && type !== 'armor_stand') loadKind(m, readCompound(c.raw('nbt'), 0).tag); }
+  if (nbt && tag) { entityTags(m, nbt); if (type !== 'mannequin' && type !== 'armor_stand') loadKind(m, tag); }
   // (a mannequin's own data: its profile, pose, layers, hand and label)
-  if (nbt && type === 'mannequin') loadMannequin(g, g.cmdEntities.mob(m), m as unknown as Mannequin, readCompound(c.raw('nbt'), 0).tag);
-  return done(c.g.cmdEntities.mob(m).display());
+  if (tag && type === 'mannequin') loadMannequin(g, g.cmdEntities.mob(m), m as unknown as Mannequin, tag);
+  return done(() => g.cmdEntities.mob(m).display(), m);
 }
 /** Entity.load: the tags of the data */
 function entityTags(ref: object, nbt: Record<string, unknown>) { if (Array.isArray(nbt.Tags)) for (const t of nbt.Tags) if (typeof t === 'string') tagsOf(ref).add(t); }
 /** Entity.load for a cart: its name, motion and rotation; BaseCommandBlock.load and BaseSpawner.load for the kinds that have them */
-function cartNbt(c: Cmd, cart: Cart, nbt: Record<string, any>) {
-  const ctx = { source: null, tr: (k: string, ...a: (string | number)[]) => c.tr(k, ...a) }, b = (v: unknown) => v === true || v === 1;
+function cartNbt(tr: (k: string, ...a: (string | number)[]) => string, cart: Cart, nbt: Record<string, any>) {
+  const ctx = { source: null, tr }, b = (v: unknown) => v === true || v === 1;
   if (nbt.CustomName !== undefined) cart.name = renderText(nbt.CustomName, ctx);
   if (Array.isArray(nbt.Motion) && nbt.Motion.length === 3) { cart.vx = +nbt.Motion[0] || 0; cart.vy = +nbt.Motion[1] || 0; cart.vz = +nbt.Motion[2] || 0; }
   if (Array.isArray(nbt.Rotation) && nbt.Rotation.length === 2) { cart.yRot = cart.yRotO = +nbt.Rotation[0] || 0; cart.xRot = cart.xRotO = +nbt.Rotation[1] || 0; }

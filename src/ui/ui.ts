@@ -297,7 +297,7 @@ export abstract class Screen {
 }
 
 export class UiManager {
-  g: Gfx; screen: Screen | null = null; mx = 0; my = 0; guiScaleOption = 0; scale = 2; /** a shift or control key is down */ shift = false; ctrl = false;
+  g: Gfx; screen: Screen | null = null; mx = 0; my = 0; guiScaleOption = 0; scale = 2; /** a shift, control or alt (option) key is down */ shift = false; ctrl = false; alt = false;
   /** Options.allowCursorChanges: the pointer changes its shape over buttons, text fields and scroll bars */
   allowCursorChanges = true;
   hud: ((g: Gfx, partial: number) => void) | null = null;

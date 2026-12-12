@@ -685,7 +685,7 @@ export function readSelector(r: StringReader, src: Source) { return new Selector
 const wrap = (v: number) => { let a = Math.fround(v % 360); if (a >= 180) a -= 360; if (a < -180) a += 360; return a; };
 
 /** BlockStateParser (no block entity data): an id and its properties, or with tags allowed a #tag */
-export interface BlockArg { id: string; tag: boolean; props: Record<string, string>; nbt: Record<string, unknown> | null }
+export interface BlockArg { id: string; tag: boolean; props: Record<string, string>; nbt: Record<string, unknown> | null; /** the data as it was written (for the tags it keeps) */ nbtText?: string }
 class BlockParser {
   sug: (b: SuggestionsBuilder) => void; private props: [string, string[]][] = []; private used = new Set<string>(); private id = ''; private values: Record<string, string> = {}; private nbt: Record<string, unknown> | null = null;
   constructor(private r: StringReader, private src: Source, private tags: boolean) {
@@ -710,8 +710,9 @@ class BlockParser {
     this.props = props;
     this.sug = (b) => { if (!b.remaining && this.props.length) b.suggest('['); if (!b.remaining && this.src.blockEntities.has(this.id)) b.suggest('{'); };
     if (r.canRead() && r.peek() === '[') { this.properties(); this.sug = (b) => { if (!b.remaining && this.src.blockEntities.has(this.id)) b.suggest('{'); }; }
-    if (r.canRead() && r.peek() === '{' && this.src.blockEntities.has(this.id)) { this.sug = () => {}; this.nbt = snbtValue(r, true) as Record<string, unknown>; }
-    return { id: this.id, tag: false, props: this.values, nbt: this.nbt };
+    let nbtText: string | undefined;
+    if (r.canRead() && r.peek() === '{' && this.src.blockEntities.has(this.id)) { this.sug = () => {}; const at = r.cursor; this.nbt = snbtValue(r, true) as Record<string, unknown>; nbtText = r.s.slice(at, r.cursor); }
+    return { id: this.id, tag: false, props: this.values, nbt: this.nbt, nbtText };
   }
   private names(b: SuggestionsBuilder) { const p = b.remainingLower; for (const [k] of this.props) if (!this.used.has(k) && k.startsWith(p)) b.suggest(k + '='); }
   private properties(free = false) {

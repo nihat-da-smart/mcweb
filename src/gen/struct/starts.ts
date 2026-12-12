@@ -55,6 +55,8 @@ export class StructureSystem implements JigsawWorld {
   }
   /** WorldGenerationContext of the generator in this dimension: the overlap of the noise range and the build range */
   genCtx() { const g = this.gen.gen, minY = Math.max(this.minY, g.minY); return { minY, height: Math.min(this.maxY + 1 - this.minY, g.height), seaLevel: g.seaLevel }; }
+  /** a template that came from elsewhere (the world's own, a pack's) */
+  makeTemplate(json: unknown): Template { return new Template(json, this.blocks, this.info, this.dynamic); }
   // ---------------- JigsawWorld
   template(id: string): Template | null {
     let t = this.templates.get(id);

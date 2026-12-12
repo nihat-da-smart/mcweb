@@ -291,6 +291,15 @@ export class DataPacks {
     }
     return { functions, tags };
   }
+  /** the structure templates of the enabled packs (data/<namespace>/structure/<path>.nbt), a later pack's file over an earlier one's */
+  structureFiles(): Map<string, Uint8Array> {
+    const out = new Map<string, Uint8Array>();
+    for (const id of this.enabled) {
+      const p = this.pack(id); if (!p) continue;
+      for (const [path, bytes] of p.files) { const m = /^data\/([a-z0-9_.-]+)\/structure\/([a-z0-9_./-]+)\.nbt$/.exec(path); if (m) out.set(m[1] + ':' + m[2], bytes); }
+    }
+    return out;
+  }
   /** the world generation of the enabled packs, a later pack's file over an earlier one's (a tag's layers one over another) */
   worldgen(): PackWorldgen {
     const out: PackWorldgen = { files: new Map(), tags: new Map(), errors: [] };

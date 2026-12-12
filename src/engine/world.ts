@@ -255,6 +255,8 @@ export class World {
   randomColumn(c: Chunk): [number, number] { this.randValue = (Math.imul(this.randValue, 3) + 1013904223) | 0; const val = this.randValue >> 2; return [c.cx * 16 + (val & 15), c.cz * 16 + ((val >> 8) & 15)]; }
   /** look[s]: render class of a state (equal = same mesh), lightOf[s]: light class (equal = same light propagation); set by the game */
   lookOf: (s: number) => number = (s) => s; lightOf: (s: number) => number = (s) => s;
+  /** how many blocks were set so far (what is drawn from the blocks of a place knows when to look again) */
+  edits = 0;
   setState(x: number, y: number, z: number, s: number): boolean {
     // Level.isOutsideBuildHeight: nothing is set below or above the dimension's build range
     if (y < this.minY || y >= this.buildTop) return false;
@@ -262,7 +264,7 @@ export class World {
     if (!c || !c.blocks || c.decoN !== 9) return false;
     const i = ((y - MIN_Y) * 16 + (z & 15)) * 16 + (x & 15), old = c.blocks[i];
     if (old === s) return false;
-    c.blocks[i] = s; c.unsaved = true;
+    c.blocks[i] = s; c.unsaved = true; this.edits++;
     if (c.rt) { const d = this.rtFlag[s] - this.rtFlag[old]; if (d) c.rt[(y - MIN_Y) >> 4] += d; }
     if (this.watch && (this.watch[old] | this.watch[s])) this.onWatch(x, y, z, old, s);
     // states that look the same need no new mesh
@@ -393,7 +395,7 @@ export class World {
     if (this.disposed) return;
     this.touch();
     if (m.type === 'ready') { this.ready++; this.jobs[wi] = 0; this.biomeNames = m.biomeNames; this.wasm = !!m.wasm; this.stats.initMs = Math.max(this.stats.initMs, m.ms ?? 0); if (m.structInfo) this.structInfo = m.structInfo; return; }
-    if (m.type === 'biome' || m.type === 'spawn' || m.type === 'feature' || m.type === 'structs' || m.type === 'locate' || m.type === 'locateStructure' || m.type === 'locateBiome' || m.type === 'gatewayExit' || m.type === 'mapBiomes' || m.type === 'placeInfo' || m.type === 'place' || m.type === 'surface') { const f = this.pendingAsk.get(m.id); this.pendingAsk.delete(m.id); f?.(m); return; }
+    if (m.type === 'biome' || m.type === 'spawn' || m.type === 'feature' || m.type === 'structs' || m.type === 'locate' || m.type === 'locateStructure' || m.type === 'locateBiome' || m.type === 'gatewayExit' || m.type === 'mapBiomes' || m.type === 'placeInfo' || m.type === 'place' || m.type === 'surface' || m.type === 'templateJson') { const f = this.pendingAsk.get(m.id); this.pendingAsk.delete(m.id); f?.(m); return; }
     this.jobs[wi]--;
     if (m.type === 'error') {
       this.stats.errors++; this.onError(`${m.job} ${m.cx},${m.cz}: ${m.message}`);
