@@ -41,6 +41,12 @@ export class StructureSystem implements JigsawWorld {
   private setById = new Map<string, SetDef>();
   private startCache = new Map<number, Start[]>();
   private refCache = new Map<number, Start[]>();
+  /**
+   * the pieces that have settled onto the ground, by start and piece (StructurePiece.settledState). In the game one
+   * StructureStart serves every chunk it reaches (and is saved with its pieces' heights); here each worker makes its
+   * own, so the first chunk's decision is passed around and kept with the world.
+   */
+  settled = new Map<string, number[]>();
   private biomeOk = new Map<string, Uint8Array>();
   /** the structures of every generation step, in registry order (ChunkGenerator.applyBiomeDecoration) */
   readonly byStep: string[][];
@@ -462,6 +468,15 @@ export class StructureSystem implements JigsawWorld {
       for (const c of cols) { const i = y - this.gen.gen.minY, s = i >= 0 && i < c.length ? c[i] : 0; if (ocean ? s === def : s !== 0) { if (++n === 3) return y; } }
     }
     return y;
+  }
+  settledKey(st: Start, i: number) { return st.id + ' ' + st.cx + ' ' + st.cz + ' ' + i; }
+  /** a start's scattered pieces as some chunk already settled them */
+  applySettled(st: Start) {
+    if (!this.settled.size) return;
+    for (let i = 0; i < st.pieces.length; i++) {
+      const p = st.pieces[i]; if (!(p instanceof StructurePiece) || p.settledState?.() !== null) continue;
+      const v = this.settled.get(this.settledKey(st, i)); if (v) p.applySettled!(v);
+    }
   }
   /** the starts within eight chunks whose box reaches over this chunk (StructureManager.startsForStructure) */
   referencing(cx: number, cz: number): Start[] {

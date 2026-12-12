@@ -55,6 +55,13 @@ export abstract class StructurePiece {
   /** blocks whose shape follows their neighbours once the chunk is done (StructurePiece.SHAPE_CHECK_BLOCKS) */
   private static shapeCheck: Uint8Array | null = null;
   constructor(readonly type: string, public genDepth: number, public box: BB) {}
+  /**
+   * what the first chunk to build the piece decides for all of them (a temple settled on the ground, a shipwreck on the
+   * sea floor), or null while nothing is decided; undefined for pieces that decide nothing
+   */
+  settledState?(): number[] | null;
+  /** the decision another chunk (in another worker, or before a reload) made */
+  applySettled?(v: number[]): void;
   /** StructurePiece.makeBoundingBox: width across, depth along the direction */
   static makeBoundingBox(x: number, y: number, z: number, dir: number, w: number, h: number, d: number): BB {
     return dir === NORTH || dir === SOUTH ? new BB(x, y, z, x + w - 1, y + h - 1, z + d - 1) : new BB(x, y, z, x + d - 1, y + h - 1, z + w - 1);
@@ -226,6 +233,8 @@ export abstract class ScatteredFeaturePiece extends StructurePiece {
     super(type, 0, StructurePiece.makeBoundingBox(x, y, z, dir, width, height, depth));
     this.setOrientation(dir);
   }
+  settledState() { return this.heightPosition >= 0 ? [this.heightPosition, this.box.y0] : null; }
+  applySettled(v: number[]) { this.heightPosition = v[0]; this.box.move(0, v[1] - this.box.y0, 0); }
   /** the average ground height (MOTION_BLOCKING_NO_LEAVES) under the part of the box in this chunk */
   updateAverageGroundHeight(c: PieceCtx, offset: number): boolean {
     if (this.heightPosition >= 0) return true;

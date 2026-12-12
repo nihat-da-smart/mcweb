@@ -1142,6 +1142,8 @@ export class Mob implements PathMob, Target {
       this.pickUpGear(it);
     }
   }
+  /** LivingEntity.getMainHandItem */
+  mainHandItem(): ItemStack | null { return this.gearAt(4); }
   /** what it has in a slot: 0..3 the armour, 4 the main hand, 5 the other hand */
   private gearAt(slot: number): ItemStack | null {
     if (slot < 4) return (this.data.armor as (ItemStack | null)[] | undefined)?.[slot] ?? null;

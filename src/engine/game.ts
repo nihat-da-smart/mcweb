@@ -33,8 +33,8 @@ import { Entities as CmdEntities } from '../game/cmd/ents';
 import { CommandStorage } from '../game/cmd/storage';
 import { inStyle } from '../game/cmd/source';
 import { entityData, loadEntityData, uuidOfTag } from '../game/cmd/entitydata';
-import { compareNbt, toJson, fromJson, NbtPath, isNumeric, doubleValue, put, long, type Compound } from '../game/cmd/tag';
-import { loadBlockEntityData } from '../game/cmd/bedata';
+import { compareNbt, toJson, fromJson, NbtPath, isNumeric, doubleValue, put, long, compound, snbt, merge, readCompound, type Compound } from '../game/cmd/tag';
+import { loadBlockEntityData, blockEntityData } from '../game/cmd/bedata';
 import { templateEntity } from '../game/cmd/commands/place';
 import { Displays, type Display } from '../game/displays';
 import { Cushions, type Cushion } from '../game/cushions';
@@ -264,6 +264,8 @@ export class Saves {
   async remove(s: SaveInfo) { this.list = this.list.filter((x) => x.id !== s.id); this.persist(); worldIcons.remove(s.id); await Store.destroy(s.id); }
 }
 
+/** the block entities whose items make the container component (BaseContainerBlockEntity, the campfire, the shelves) */
+const CONTAINERS = new Set(['chest', 'barrel', 'dispenser', 'shulker_box', 'hopper', 'furnace', 'brewing', 'crafter', 'campfire', 'chiseled_bookshelf', 'shelf']);
 /** Direction.fromYRot as a direction index (2 north, 3 south, 4 west, 5 east) */
 const horizontalFacing = (yaw: number) => [3, 4, 2, 5][Math.floor(yaw / 90 + 0.5) & 3];
 /** Musics.MENU */
@@ -931,7 +933,7 @@ export class Game {
     // one worker per processor core, less two: this thread needs one for itself to keep the frames even, and the
     // browser draws on another. (The workers no longer stand idle between jobs, so fewer of them do more than before.)
     const nW = Math.max(2, Math.min(8, (navigator.hardwareConcurrency || 4) - 2));
-    const world = new World(this.blocks, this.info, this.renderer, store, seed.toString(), { grass: this.grass, foliage: this.foliage, dry: this.dry, assets: this.packedAssets ? this.meshAssets() : undefined, alpha: this.assets.atlas.alpha, worldgenOverlay: this.worldgenOverlay, templateFiles: this.templates.files(), dim, dimType: this.dimType(dim), worldGen: save.worldGen }, nW);
+    const world = new World(this.blocks, this.info, this.renderer, store, seed.toString(), { grass: this.grass, foliage: this.foliage, dry: this.dry, assets: this.packedAssets ? this.meshAssets() : undefined, alpha: this.assets.atlas.alpha, worldgenOverlay: this.worldgenOverlay, templateFiles: this.templates.files(), dim, dimType: this.dimType(dim), worldGen: save.worldGen, settled: (await store.getMeta<[string, number[]][]>('settled:' + dim).catch(() => undefined)) ?? undefined }, nW);
     world.onError = (m) => console.error(m);
     world.renderDist = this.options.renderDistance;
     // nether portal blocks are counted as they come and go (PoiManager): the trips look for them
@@ -1384,35 +1386,111 @@ export class Game {
     }
     return null;
   }
-  /** ServerGamePacketListenerImpl.tryPickItem: select the block's item, fetch it from the inventory, or (creative) conjure it */
+  /**
+   * Minecraft.pickBlockOrEntity: the item of what is looked at (Entity.getPickResult, Block.getCloneItemStack), with the
+   * block entity's data too when a creative player holds control (handlePickItemFromBlock's includeData)
+   */
   private pickBlock() {
-    if (this.cartHit) { const cid = this.carts.pickItem(this.cartHit); if (this.assets.items?.[cid]) this.pickItemId(cid); return; }
-    if (this.boatHit) { const bid = this.boats.pickItem(this.boatHit); if (this.assets.items?.[bid]) this.pickItemId(bid); return; }
-    // ArmorStand.getPickResult
-    if (this.mobHit?.def.type === 'armor_stand') { this.pickItemId('armor_stand'); return; }
+    const it = (id: string): ItemStack | null => (this.assets.items?.[id] ? { id, count: 1 } : null);
+    if (this.cartHit) { this.pickStack(it(this.carts.pickItem(this.cartHit))); return; }
+    if (this.boatHit) { this.pickStack(it(this.boats.pickItem(this.boatHit))); return; }
+    // ArmorStand.getPickResult; Mob.getPickResult: its spawn egg (a part of the dragon is the dragon)
+    if (this.mobHit) { const t = this.mobHit.def.type; this.pickStack(it(t === 'armor_stand' ? 'armor_stand' : this.spawnEggOf(t))); return; }
+    if (this.crystalHit) { this.pickStack(it('end_crystal')); return; }
+    if (this.knotHit) { this.pickStack(it('lead')); return; }
+    // Painting.getPickResult: a plain painting
+    if (this.paintingHit) { this.pickStack(it('painting')); return; }
+    // ItemFrame.getPickResult: what it holds, else the frame
+    if (this.frameHit) { const f = this.frameHit; this.pickStack(f.item ? this.survival.items.copy(f.item) : it(f.glow ? 'glow_item_frame' : 'item_frame')); return; }
     // Cushion.getPickResult: the cushion of its colour
-    if (this.cushionHit) { this.pickItemId(this.cushions.pickResult(this.cushionHit).id); return; }
-    if (!this.hit) return;
-    // (PistonHeadBlock.getCloneItemStack: the head of a piston stands for the piston)
-    const hb = this.blocks.name(this.hit.state);
-    const id = hb === 'piston_head' ? (this.blocks.get(this.hit.state, 'type') === 'sticky' ? 'sticky_piston' : 'piston') : this.info.blockData.get(hb)?.item; if (!id || id === 'air' || !this.assets.items?.[id]) return;
-    // (TestBlock and LightBlock.getCloneItemStack: the stack keeps the block's mode or level)
-    const prop = hb === 'test_block' ? 'mode' : hb === 'light' ? 'level' : null;
-    this.pickItemId(id, prop ? { [prop]: this.blocks.get(this.hit.state, prop) ?? '' } : undefined);
+    if (this.cushionHit) { this.pickStack(this.cushions.pickResult(this.cushionHit)); return; }
+    if (!this.hit || this.mobHit || this.interactionHit || this.ballHit || this.bulletHit) return;
+    const h = this.hit, includeData = this.survival.creative && this.controls.controlDown, st = this.cloneItemStack(h.x, h.y, h.z, h.state, includeData);
+    if (st && includeData) this.addBlockDataToItem(h.x, h.y, h.z, st);
+    this.pickStack(st);
   }
-  /** Minecraft.pickBlock's second half: the item comes to the hand from the inventory, or out of thin air for a creative player */
-  private pickItemId(id: string, blockState?: Record<string, string>) {
-    const inv = this.survival.inv, items = inv.items, bs = JSON.stringify(blockState ?? null);
-    let found = -1; for (let i = 0; i < 36; i++) if (items[i] && items[i]!.id === id && !items[i]!.damage && JSON.stringify(items[i]!.blockState ?? null) === bs) { found = i; break; }
-    // Inventory.getSuitableHotbarSlot: the first empty hotbar slot from the selected one on, else the selected one
-    const suitable = () => { for (let k = 0; k < 9; k++) { const i = (inv.selected + k) % 9; if (!items[i]) return i; } return inv.selected; };
+  /** SpawnEggItem.byId: the egg whose entity data is of this type */
+  private spawnEggOf(type: string): string {
+    if (!this.eggs) { this.eggs = new Map(); for (const id of Object.keys(this.assets.items ?? {})) { const e = this.itemData.get(id, 'entity_data'); if (id.endsWith('_spawn_egg') && e?.id) this.eggs.set(String(e.id).replace(/^minecraft:/, ''), id); } }
+    return this.eggs.get(type) ?? '';
+  }
+  private eggs: Map<string, string> | null = null;
+  /** BlockBehaviour.getCloneItemStack and the blocks that give something else than their own item */
+  private cloneItemStack(x: number, y: number, z: number, state: number, includeData: boolean): ItemStack | null {
+    const b = this.blocks, info = this.info, name = b.name(state), sv = this.survival, it = (id: string | undefined): ItemStack | null => (id && id !== 'air' && this.assets.items?.[id] ? { id, count: 1 } : null);
+    // (the portals and frosted ice give nothing)
+    if (name === 'frosted_ice' || name === 'end_portal' || name === 'end_gateway' || name === 'nether_portal') return null;
+    // PistonHeadBlock: the piston; AttachedStemBlock: its seeds; CaveVinesPlantBlock: glow berries; TallSeagrassBlock: seagrass;
+    // BambooSaplingBlock: bamboo; CandleCakeBlock: a cake
+    if (name === 'piston_head') return it(b.get(state, 'type') === 'sticky' ? 'sticky_piston' : 'piston');
+    if (name === 'attached_melon_stem' || name === 'attached_pumpkin_stem') return it(name === 'attached_melon_stem' ? 'melon_seeds' : 'pumpkin_seeds');
+    if (name === 'cave_vines_plant') return it('glow_berries');
+    if (name === 'tall_seagrass') return it('seagrass');
+    if (name === 'bamboo_sapling') return it('bamboo');
+    if (info.isA(name, 'CandleCakeBlock')) return it('cake');
+    // GrowingPlantBodyBlock: the item of its head (kelp, weeping and twisting vines)
+    if (info.isA(name, 'GrowingPlantBodyBlock') && name.endsWith('_plant')) return it(info.blockData.get(name.slice(0, -6))?.item);
+    // FlowerPotBlock: the plant in it (the pot only when it is empty)
+    if (info.isA(name, 'FlowerPotBlock') && name !== 'flower_pot') { const content = name.slice('potted_'.length), block = b.has(content) ? content : content.replace(/_bush$/, ''); return it(info.blockData.get(block)?.item || block); }
+    const st = it(info.blockData.get(name)?.item); if (!st) return null;
+    const be = sv.blockEntities.get(x, y, z);
+    // TestBlock and LightBlock: the stack keeps the block's mode or level; BeehiveBlock with the data: its honey level
+    if (name === 'test_block' || name === 'light') { const p = name === 'test_block' ? 'mode' : 'level'; st.blockState = { [p]: b.get(state, p) ?? '' }; }
+    if (includeData && info.isA(name, 'BeehiveBlock')) st.blockState = { honey_level: b.get(state, 'honey_level') ?? '0' };
+    // AbstractBannerBlock: BannerBlockEntity.getItem, its patterns and name (and what it kept of the item it came from)
+    if (be?.type === 'banner') this.collectComponents(be, st);
+    // DecoratedPotBlock: DecoratedPotBlockEntity.createDecoratedPotInstance, a pot with its sides alone
+    if (be?.type === 'decorated_pot') { const sh = be.sherds ?? ['', '', '', '']; if (sh.some((s) => s && s !== 'brick')) st.pot = [...sh] as [string, string, string, string]; }
+    // CopperGolemStatueBlock: CopperGolemStatueBlockEntity.getItem, its name and its pose
+    if (info.isA(name, 'CopperGolemStatueBlock')) { if (be?.customName !== undefined) st.name = be.customName; st.blockState = { copper_golem_pose: b.get(state, 'copper_golem_pose') ?? 'standing' }; }
+    return st;
+  }
+  /** BlockEntity.collectComponents: what a block entity gives an item that stands for it */
+  private collectComponents(be: import('../game/blockentity').BlockEntity, st: ItemStack) {
+    const items = this.survival.items;
+    // BaseContainerBlockEntity: the name, the contents; RandomizableContainerBlockEntity: the loot table not yet rolled
+    if (be.items && CONTAINERS.has(be.type)) st.container = be.items.map((i) => (i ? items.copy(i) : null));
+    if (be.customName !== undefined) st.name = be.customName;
+    if (be.lootTable) (st.extra ??= {})['minecraft:container_loot'] = `{loot_table:"${be.lootTable}"${be.lootSeed && be.lootSeed !== '0' ? `,seed:${be.lootSeed}L` : ''}}`;
+    // BannerBlockEntity: its patterns (an ominous banner's item name and rarity kept with it)
+    if (be.type === 'banner') { if (be.patterns?.length) st.patterns = be.patterns.map((l) => ({ ...l })); if (be.itemName) st.itemName = be.itemName; if (be.rarity) st.rarity = be.rarity; }
+    // BeehiveBlockEntity: the bees (an empty list too)
+    if (be.type === 'beehive') st.bees = JSON.parse(JSON.stringify(be.bees ?? []));
+    // DecoratedPotBlockEntity: its sides and the item inside
+    if (be.type === 'decorated_pot') { const sh = be.sherds ?? ['', '', '', '']; if (sh.some((s) => s && s !== 'brick')) st.pot = [...sh] as [string, string, string, string]; const inside = be.items?.[0]; if (inside) st.container = [items.copy(inside)]; }
+  }
+  /**
+   * ServerGamePacketListenerImpl.addBlockDataToItem: the block entity's own data (BlockEntity.saveCustomOnly) less what its
+   * components carry (removeComponentsFromTag) as block_entity_data, and its components
+   */
+  private addBlockDataToItem(x: number, y: number, z: number, st: ItemStack) {
+    const be = this.survival.blockEntities.get(x, y, z); if (!be) return;
+    const tag = blockEntityData(this, be), drop = ['x', 'y', 'z', 'id', 'components', 'Items', 'CustomName', 'lock', 'LootTable', 'LootTableSeed', 'patterns', 'bees', 'sherds', 'item', 'profile', 'note_block_sound', 'custom_name'];
+    const id = tag.v.get('id'), kept = [...tag.v].filter(([k]) => !drop.includes(k));
+    if (id && kept.length) (st.extra ??= {})['minecraft:block_entity_data'] = snbt(compound([['id', id], ...kept]));
+    this.collectComponents(be, st);
+  }
+  /**
+   * ServerGamePacketListenerImpl.tryPickItem: a stack of the same item and components in the inventory comes to the hand,
+   * else a creative player gets one (Inventory.addAndPickItem)
+   */
+  private pickStack(st: ItemStack | null) {
+    if (!st) return;
+    const inv = this.survival.inv, items = inv.items;
+    let found = -1; for (let i = 0; i < 36; i++) if (items[i] && this.survival.items.same(items[i], st)) { found = i; break; }
+    // Inventory.getSuitableHotbarSlot: the first empty hotbar slot from the selected one on, else the first without enchantments, else the selected one
+    const suitable = () => {
+      for (let k = 0; k < 9; k++) { const i = (inv.selected + k) % 9; if (!items[i]) return i; }
+      for (let k = 0; k < 9; k++) { const i = (inv.selected + k) % 9; if (!(items[i]!.ench && Object.keys(items[i]!.ench!).length)) return i; }
+      return inv.selected;
+    };
     if (found >= 0) {
       if (found < 9) this.selectSlot(found);
       else { const sel = suitable(); this.selectSlot(sel); const t = items[sel]; items[sel] = items[found]; items[found] = t; }
     } else if (this.survival.creative) {
       const sel = suitable(); this.selectSlot(sel);
       if (items[sel]) { const free = inv.freeSlot(); if (free >= 0) items[free] = items[sel]; }
-      items[sel] = blockState ? { id, count: 1, blockState } : { id, count: 1 };
+      items[sel] = st;
     } else return;
     this.highlightTimer = 40;
   }
@@ -2076,8 +2154,24 @@ export class Game {
     this.playBlockSound(state, 4, px, py, pz);
     // BlockItem.place: GameEvent.BLOCK_PLACE by the player, with the block put down
     this.vibes.post('block_place', px + 0.5, py + 0.5, pz + 0.5, this.mobs.player, this.world.getState(px, py, pz));
-    // BlockItem.updateCustomBlockEntityTag: what the item carries goes into the block entity (a shulker box's contents, the
-    // name a container was given in an anvil)
+    // BlockItem.updateCustomBlockEntityTag: the block entity data the item carries is merged into the block entity's own (if it
+    // is for that kind of block entity; the data of command blocks, lecterns, signs and spawners only from a creative player
+    // with a game master's rights)
+    const bed = st.extra?.['minecraft:block_entity_data'];
+    let bedApplied = false;
+    if (bed) {
+      const be = this.survival.blockEntities.ensure(px, py, pz);
+      try {
+        const data = readCompound(bed, 0).tag, cur = be ? blockEntityData(this, be) : null, id = String(data.v.get('id')?.v ?? '');
+        const opOnly = ['command_block', 'lectern', 'sign', 'hanging_sign', 'mob_spawner', 'trial_spawner'].includes(id.replace(/^minecraft:/, ''));
+        if (be && cur && id && cur.v.get('id')?.v === (id.includes(':') ? id : 'minecraft:' + id) && (!opOnly || this.commandBlocks.canUse())) {
+          const merged = merge(compound([...cur.v]), data);
+          loadBlockEntityData(this, be, merged); this.survival.blockEntities.changed(be); bedApplied = true;
+        }
+      } catch (e) { console.warn('block_entity_data', e); }
+    }
+    // (then BlockItem.updateBlockEntityComponents: what the item carries goes into the block entity (a shulker box's contents,
+    // the name a container was given in an anvil)
     if (st.container || st.name !== undefined || st.patterns || st.itemName || st.bees || st.id === 'decorated_pot') {
       const be = this.survival.blockEntities.ensure(px, py, pz);
       if (be) {
@@ -2095,10 +2189,11 @@ export class Game {
     // BlockItem.place: PLACED_BLOCK where it went, with the stack it came from
     this.advancements.usedOnLocation('placed_block', px, py, pz, st);
     this.survival.consumeHeld();
-    // SignBlock.setPlacedBy: a new sign opens for writing
-    this.signs.placed(state, px, py, pz);
-    // CommandBlock.setPlacedBy: output tracked as the feedback rule says, a chain block always active, then its power
-    if (this.commandBlocks.isCommandBlock(state)) this.commandBlocks.placed(px, py, pz);
+    // SignItem.updateCustomBlockEntityTag: a new sign opens for writing (not one that came with its data)
+    if (!bedApplied) this.signs.placed(state, px, py, pz);
+    // CommandBlock.setPlacedBy: output tracked as the feedback rule says, a chain block always active (unless the item
+    // carries data), then its power
+    if (this.commandBlocks.isCommandBlock(state)) this.commandBlocks.placed(px, py, pz, !!bed);
     if (this.structureBlocks.isStructureBlock(state)) this.structureBlocks.placed(px, py, pz);
     // WitherSkullBlock.setPlacedBy: the last skull of a wither's pattern builds it
     const placedName = this.blocks.name(state);
@@ -3083,14 +3178,16 @@ export class Game {
         this.dragonRenderer.drawCrystal(c, this.special.batches, frame.x, frame.y, frame.z, pt, w.getLight(Math.floor(c.x), Math.floor(c.y), Math.floor(c.z)));
         drawShadow(this.special.batches, w, this.info, c.x, c.y, c.z, 0.5, 1, frame.x, frame.y, frame.z, darken);
       }
-      // TheEndGatewayRenderer: the beams of new gateways and of those that cool down (seen from 256 blocks)
+      // TheEndGatewayRenderer: the beams of new gateways and of those that cool down (seen from 256 blocks: getViewDistance,
+      // the default shouldRender's sphere about the block's centre)
       if (hasModels) for (const e of sv.blockEntities.gateways()) {
-        if (!((e.age ?? 0) < 200 || (e.cooldown ?? 0) > 0) || Math.abs(e.x - frame.x) > 256 || Math.abs(e.z - frame.z) > 256) continue;
+        if (!((e.age ?? 0) < 200 || (e.cooldown ?? 0) > 0) || (e.x + 0.5 - frame.x) ** 2 + (e.y + 0.5 - frame.y) ** 2 + (e.z + 0.5 - frame.z) ** 2 >= 256 * 256) continue;
         this.dragonRenderer.drawGatewayBeam(this.special.batches, e.x - frame.x, e.y - frame.y, e.z - frame.z, e.age ?? 0, e.cooldown ?? 0, pt, this.gameTime, w.buildTop);
       }
-      // BeaconRenderer: the beam of a beacon on a pyramid (seen from up to 256 blocks off)
+      // BeaconRenderer: the beam of a beacon on a pyramid (shouldRender: within the render distance across, at any height)
+      const beamView = this.options.renderDistance * 16;
       if (hasModels) for (const e of sv.blockEntities.beacons()) {
-        if (!(e.levels ?? 0) || !e.beam?.length || Math.abs(e.x - frame.x) > 256 || Math.abs(e.z - frame.z) > 256) continue;
+        if (!(e.levels ?? 0) || !e.beam?.length || (e.x + 0.5 - frame.x) ** 2 + (e.z + 0.5 - frame.z) ** 2 >= beamView * beamView) continue;
         this.dragonRenderer.drawBeaconBeam(this.special.batches, e.x - frame.x, e.y - frame.y, e.z - frame.z, e.beam, pt, this.gameTime, Math.hypot(e.x + 0.5 - frame.x, e.z + 0.5 - frame.z));
       }
       // TestInstanceRenderer: the beam of a test instance block that ran (grey while it runs, green when it passed, red when a

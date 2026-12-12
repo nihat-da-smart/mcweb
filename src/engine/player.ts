@@ -81,11 +81,12 @@ export class Player {
   onGlide: (() => void) | null = null;
   /** the vehicle check of LivingEntity.canGlide (the game knows what the player rides) */
   riding: () => boolean = () => false;
-  private climbable: Uint8Array; private fences: Uint8Array; private boxes: number[] = [];
+  private climbable: Uint8Array; private glideThrough: Uint8Array; private trapdoors: Uint8Array; private fences: Uint8Array; private boxes: number[] = [];
   private waterId: number; private bubble: number;
 
   constructor(private level: Level, private blocks: Blocks, private info: StateInfo, tags: Record<string, string[]>) {
     this.climbable = blocks.stateSet(tags['minecraft:climbable'] ?? []);
+    this.glideThrough = blocks.stateSet(tags['minecraft:can_glide_through'] ?? []); this.trapdoors = blocks.stateSet(tags['minecraft:trapdoors'] ?? []);
     const fence = blocks.stateSet([...(tags['minecraft:fences'] ?? []), ...(tags['minecraft:walls'] ?? []), ...(tags['minecraft:fence_gates'] ?? [])]);
     this.fences = fence;
     this.insideStep = blocks.stateSet(tags['minecraft:inside_step_sound_blocks'] ?? []);
@@ -304,7 +305,25 @@ export class Player {
     if (here === 1) { const p = this.onPos(0.500001); return this.blockData(p[0], p[1], p[2]).jump; }
     return here;
   }
-  onClimbable(): boolean { return this.climbable[this.level.getState(Math.floor(this.x), Math.floor(this.y), Math.floor(this.z))] === 1; }
+  /** LivingEntity.lastClimbablePos: the climbable block the player was last in, until they land (a fall's death message names it) */
+  lastClimbable: number[] | null = null;
+  /**
+   * LivingEntity.onClimbable: the block the player is in climbs (not for a spectator, nor what a glide passes through), or
+   * is an open trapdoor over a ladder facing the same way
+   */
+  onClimbable(): boolean {
+    if (this.spectator) return false;
+    const x = Math.floor(this.x), y = Math.floor(this.y), z = Math.floor(this.z), s = this.level.getState(x, y, z);
+    if (this.fallFlying && this.glideThrough[s] === 1) return false;
+    if (this.climbable[s] === 1 || (this.trapdoors[s] === 1 && this.trapdoorLadder(x, y, z, s))) { this.lastClimbable = [x, y, z]; return true; }
+    return false;
+  }
+  /** LivingEntity.trapdoorUsableAsLadder */
+  private trapdoorLadder(x: number, y: number, z: number, s: number): boolean {
+    if (this.blocks.get(s, 'open') !== 'true') return false;
+    const below = this.level.getState(x, y - 1, z);
+    return this.blocks.is(below, 'ladder') && this.blocks.get(below, 'facing') === this.blocks.get(s, 'facing');
+  }
 
   private move(dx: number, dy: number, dz: number, shift: boolean) {
     if (this.noClip) { this.x += dx; this.y += dy; this.z += dz; this.horizontalCollision = this.verticalCollision = this.minorCollision = false; this.onGround = false; this.hasSupport = false; return; }
@@ -328,7 +347,7 @@ export class Player {
     if (!this.inWater) this.updateFluids(false);
     // (the fall of this tick counts before the landing, as a float: Entity.checkFallDamage)
     if (!this.inWater && m[1] < 0) this.fallDistance -= Math.fround(m[1]);
-    if (this.onGround) { if (this.fallDistance > 0 && this.onLand) this.onLand(this.fallDistance, this.level.getState(Math.floor(this.x), Math.floor(this.y - 0.2), Math.floor(this.z)), shift); this.fallDistance = 0; }
+    if (this.onGround) { if (this.fallDistance > 0 && this.onLand) this.onLand(this.fallDistance, this.level.getState(Math.floor(this.x), Math.floor(this.y - 0.2), Math.floor(this.z)), shift); this.fallDistance = 0; this.lastClimbable = null; }
     else if (this.inWater) this.fallDistance = 0;
     if (xc) this.vx = 0; if (zc) this.vz = 0;
     if (this.verticalCollision) {

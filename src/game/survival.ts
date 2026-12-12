@@ -45,14 +45,35 @@ const HORSES = new Set(['horse', 'donkey', 'mule', 'llama', 'trader_llama', 'ske
  * the one whose damage it was) or else the one with the credit for the kill (the ".player" form); the bad respawn point's
  * message with its link. (A blow or arrow of a mob no longer known is the generic message.)
  */
-export function deathMessageOf(g: { uiAssets: { tr(k: string, ...a: (string | number)[]): string } }, d: DamageTypeInfo, type: string, me: string, killer: string, credit: string): string {
+export function deathMessageOf(g: { uiAssets: { tr(k: string, ...a: (string | number)[]): string } }, d: DamageTypeInfo, type: string, me: string, killer: string, credit: string, item = ''): string {
   const tr = (k: string, ...a: string[]) => g.uiAssets.tr(k, ...a), key = 'death.attack.' + (d.message_id ?? 'generic');
   if (d.death_message_type === 'intentional_game_design') return tr('death.attack.badRespawnPoint.message', me, '[' + tr('death.attack.badRespawnPoint.link') + ']');
   if ((type === 'mob' || type === 'mob_attack_no_aggro' || type === 'arrow') && !killer) return tr('death.attack.generic', me);
   // (a hot sulfur cube is behind its heat: the ".player" form of the message names it)
   if (type === 'sulfur_cube_hot' && killer) return tr(key + '.player', me, killer);
-  if (killer) return tr(key, me, killer);
+  // (the ".item" form when the one behind it holds an item with a name of its own)
+  if (killer) return item ? tr(key + '.item', me, killer, item) : tr(key, me, killer);
   return credit ? tr(key + '.player', me, credit) : tr(key, me);
+}
+
+const RARITY: Record<string, string> = { common: '', uncommon: '§e', rare: '§b', epic: '§d' };
+/** ItemStack.getDisplayName: the name in brackets, in the colour of its rarity (a given name in italics) */
+export function stackDisplay(g: Game, st: ItemStack): string {
+  const ench = !!(st.ench && Object.keys(st.ench).length);
+  let r = st.rarity ?? g.itemData.get(st.id, 'rarity') ?? 'common';
+  if (ench) r = r === 'common' || r === 'uncommon' ? 'rare' : r === 'rare' ? 'epic' : r;
+  const col = RARITY[r] ?? '';
+  return col + '[' + (st.name !== undefined ? '§o' + st.name + '§r' + col : g.stackName(st)) + ']' + (col ? '§r' : '');
+}
+/** CombatEntry: a blow, with the climbable block or water the player fell from and how far they had fallen */
+interface CombatEntry { type: string; src: HurtSource | null; damage: number; fallLocation: string | null; fallDistance: number }
+/** FallLocation.blockToFallLocation */
+function fallLocationOf(name: string, trapdoor: boolean): string {
+  if (name === 'ladder' || trapdoor) return 'ladder';
+  if (name === 'vine') return 'vines';
+  if (name === 'weeping_vines' || name === 'weeping_vines_plant') return 'weeping_vines';
+  if (name === 'twisting_vines' || name === 'twisting_vines_plant') return 'twisting_vines';
+  return name === 'scaffolding' ? 'scaffolding' : 'other_climbable';
 }
 
 let selfRef: Survival | null = null;
@@ -621,6 +642,50 @@ export class Survival {
    */
   /** LivingEntity.lastHurtByMob and lastHurtMob with the game time they were set (for tame animals) */
   lastHurtBy: unknown = null; lastHurtByStamp = 0; lastHurtMob: unknown = null; lastHurtMobStamp = 0;
+  // ---------------- CombatTracker
+  private combat: CombatEntry[] = []; private combatLastDamage = 0; private inCombat = false; private takingDamage = false;
+  /** CombatTracker.recordDamage: the blow as it came through armour and absorption, with the fall it came in */
+  private recordDamage(type: string, src: HurtSource | null, damage: number) {
+    this.recheckCombat();
+    const g = this.game, p = g.player, c = p.lastClimbable;
+    // FallLocation.getCurrentFallLocation: the climbable block last held (as it is now), or the water the player is in
+    let loc: string | null = null;
+    if (c) { const n = g.blocks.name(g.world.getState(c[0], c[1], c[2])); loc = fallLocationOf(n, n.endsWith('trapdoor')); } else if (p.inWater) loc = 'water';
+    this.combat.push({ type, src, damage, fallLocation: loc, fallDistance: Math.fround(p.fallDistance) });
+    this.combatLastDamage = this.tickCount; this.takingDamage = true;
+    if (!this.inCombat && !this.dead && this.health > 0 && src?.by) this.inCombat = true;
+  }
+  /** CombatTracker.recheckStatus: the blows are forgotten five seconds after the last one (fifteen in a fight), or at death */
+  private recheckCombat() {
+    if (this.takingDamage && (this.dead || this.health <= 0 || this.tickCount - this.combatLastDamage > (this.inCombat ? 300 : 100))) { this.takingDamage = false; this.inCombat = false; this.combat = []; }
+  }
+  /** CombatTracker.getMostSignificantFall: the blow before the longest fall (over five blocks), else the hardest blow taken by a climbable block or in water (over five) */
+  private mostSignificantFall(): CombatEntry | null {
+    let result: CombatEntry | null = null, alt: CombatEntry | null = null, altDamage = 0, bestFall = 0;
+    for (let i = 0; i < this.combat.length; i++) {
+      const e = this.combat[i], fake = this.ench.damageIs(e.type, 'always_most_significant_fall'), dist = fake ? 3.4028234663852886e38 : e.fallDistance;
+      if ((this.ench.damageIs(e.type, 'is_fall') || fake) && dist > 0 && (!result || dist > bestFall)) { result = i > 0 ? this.combat[i - 1] : e; bestFall = dist; }
+      if (e.fallLocation !== null && (!alt || e.damage > altDamage)) { alt = e; altDamage = e.damage; }
+    }
+    return bestFall > 5 && result ? result : altDamage > 5 && alt ? alt : null;
+  }
+  /** the display name of whoever is behind a blow */
+  private nameOf(by: unknown): string { const g = this.game; return (by as { isPlayer?: boolean }).isPlayer ? g.cmdEntities.player().display() : g.cmdEntities.mob(by as Mob).display(); }
+  /** LivingEntity.getMainHandItem of whoever is behind a blow */
+  private mainHandOf(by: unknown): ItemStack | null { return (by as { isPlayer?: boolean }).isPlayer ? this.inv.items[this.inv.selected] : (by as Mob).mainHandItem?.() ?? null; }
+  /** a held item with a name of its own, as the ".item" forms of the messages show it */
+  private namedItem(by: unknown): string { const st = by ? this.mainHandOf(by) : null; return st && st.name !== undefined ? stackDisplay(this.game, st) : ''; }
+  /** CombatTracker.getFallMessage: knocked off by someone (and finished by someone else), or fell from a climbable block, out of water or from a high place */
+  private fallMessage(knock: CombatEntry, killing: unknown, me: string): string {
+    const tr = (k: string, ...a: string[]) => this.game.uiAssets.tr(k, ...a);
+    if (!this.ench.damageIs(knock.type, 'is_fall') && !this.ench.damageIs(knock.type, 'always_most_significant_fall')) {
+      // (each by its display name, which is the entity's own: the same name means the same one)
+      const attacker = knock.src?.by ?? null, assist = (by: unknown, key: string) => { const item = this.namedItem(by); return item ? tr(key + '.item', me, this.nameOf(by), item) : tr(key, me, this.nameOf(by)); };
+      if (attacker && attacker !== killing) return assist(attacker, 'death.fell.assist');
+      return killing ? assist(killing, 'death.fell.finish') : tr('death.fell.killer', me);
+    }
+    return tr('death.fell.accident.' + (knock.fallLocation ?? 'generic'), me);
+  }
   /** a kind of damage's entry of the damage type registry (the game's, or a data pack's), generic's for one it does not have */
   damageType(type: string): DamageTypeInfo {
     const all = (this.gameData as { damageTypes?: Record<string, DamageTypeInfo> }).damageTypes ?? {}, id = DAMAGE_IDS[type] ?? type;
@@ -659,9 +724,9 @@ export class Survival {
     let full = true;
     if (this.invulnerableTime > 10) {
       if (amount <= this.lastHurt) return false;
-      this.actuallyHurt(type, amount - this.lastHurt, d.exhaustion ?? 0); this.lastHurt = amount; full = false;
+      this.actuallyHurt(type, amount - this.lastHurt, d.exhaustion ?? 0, src); this.lastHurt = amount; full = false;
     } else {
-      this.lastHurt = amount; this.invulnerableTime = 20; this.actuallyHurt(type, amount, d.exhaustion ?? 0);
+      this.lastHurt = amount; this.invulnerableTime = 20; this.actuallyHurt(type, amount, d.exhaustion ?? 0, src);
       // a blow that an item stopped is no damage event: the view does not flinch
       if (!blocked) { this.hurtDuration = 10; this.hurtTime = 10; }
     }
@@ -739,7 +804,7 @@ export class Survival {
     });
   }
   /** Player.actuallyHurt: armour takes its share (and wears), the rest comes off the health and costs some food */
-  private actuallyHurt(type: string, amount: number, exhaustion: number) {
+  private actuallyHurt(type: string, amount: number, exhaustion: number, src: HurtSource | null = null) {
     if (!BYPASSES_ARMOR.has(type)) {
       // LivingEntity.doHurtEquipment: every piece loses a quarter of the blow in durability, at least one point
       this.hurtEquipment([36, 37, 38, 39], amount, type);
@@ -758,8 +823,9 @@ export class Survival {
     const absorbed = before - amount;
     if (absorbed > 0 && absorbed < 3.4028235e37) this.stats.custom('damage_absorbed', Math.round(Math.fround(absorbed * 10)));
     if (amount !== 0) {
+      this.exhaust(exhaustion); this.recordDamage(type, src, amount);
       if (amount < 3.4028235e37) this.stats.custom('damage_taken', Math.round(Math.fround(amount * 10)));
-      this.exhaust(exhaustion); this.health = Math.max(this.health - amount, 0);
+      this.health = Math.max(this.health - amount, 0);
       // GameEvent.ENTITY_DAMAGE, from the one hurt
       const g = this.game, p = g.player; if (g.mobs) g.vibes.post('entity_damage', p.x, p.y, p.z, g.mobs.player);
     }
@@ -789,9 +855,14 @@ export class Survival {
     // DamageSource.getLocalizedDeathMessage: the victim, and whoever is behind the damage
     // (each by its display name: with the prefix, suffix and colour of its team)
     const me = g.cmdEntities.player().display();
-    const by = src?.by, killer = by ? (by.isPlayer ? me : g.cmdEntities.mob(by as Mob).display()) : '';
-    const creditName = credit ? g.cmdEntities.mob(credit).display() : '';
-    this.deathMessage = deathMessageOf(g, this.damageType(type), type, me, killer, creditName);
+    // CombatTracker.getDeathMessage: the killing blow, unless it was a fall that someone (or a ladder, vines, water) started
+    const killing = this.combat[this.combat.length - 1], knock = killing ? this.mostSignificantFall() : null, d = this.damageType(killing?.type ?? type);
+    if (!killing) this.deathMessage = g.uiAssets.tr('death.attack.generic', me);
+    else if (d.death_message_type === 'fall_variants' && knock) this.deathMessage = this.fallMessage(knock, killing.src?.by ?? null, me);
+    else {
+      const by = killing.src?.by, killer = by ? this.nameOf(by) : '', creditName = credit ? g.cmdEntities.mob(credit).display() : '';
+      this.deathMessage = deathMessageOf(g, d, killing.type, me, killer, creditName, this.namedItem(by));
+    }
     // ServerPlayer.die: the death message goes to the chat (the game rule show_death_messages; without it the death screen
     // has no message either), unless the player's team hides it from its own team or from everyone
     const vis = g.scoreboard.teamOfHolder(g.playerName)?.deathMessageVisibility ?? 'always';
@@ -802,8 +873,8 @@ export class Survival {
       for (const m of g.mobs.list) if (!m.removed && m.x >= bx - 32 && m.x < bx + 33 && m.y >= by - 10 && m.y < by + 11 && m.z >= bz - 32 && m.z < bz + 33) m.playerDied();
     }
     g.sounds.play('entity.player.death', 1, (Math.random() - Math.random()) * 0.2 + 1.0, [p.x, p.y, p.z]);
-    // LivingEntity.createWitherRose: killed by a wither, a wither rose
-    if ((by as Mob | null | undefined)?.def?.type === 'wither') g.mobs.witherRose(p.x, p.y, p.z);
+    // LivingEntity.createWitherRose: a wither with the credit for the kill leaves a wither rose
+    if (credit?.def?.type === 'wither') g.mobs.witherRose(p.x, p.y, p.z);
     // ServerPlayer.die: GameEvent.ENTITY_DIE before the loot (a sculk catalyst near takes the experience)
     g.vibes.post('entity_die', p.x, p.y, p.z, g.mobs.player);
     // Inventory.dropAll: every stack is thrown in a random direction (with the game rule keep_inventory all of it stays)
@@ -828,6 +899,8 @@ export class Survival {
     // ServerPlayer.restoreFrom: the score stays only with the game rule keep_inventory (or for a spectator)
     if (!g.rules.keepInventory && !this.spectator) this.score = 0;
     p.fallDistance = 0; p.flying = false; p.spinTicks = 0; this.spinDmg = 0; this.spinItem = null; this.resetImpulse(); this.arrowCount = 0; this.removeArrowTime = 0; this.stingerCount = 0; this.removeStingerTime = 0;
+    // (a new player entity: a new combat tracker, no climbable block held)
+    this.combat = []; this.takingDamage = false; this.inCombat = false; p.lastClimbable = null;
     // (a new player entity: no splash on its first tick, and the location effects start afresh)
     p.firstTick = true; this.locActive.clear(); this.locAttrs.clear(); this.locStacks = []; this.locPos = '';
     // the respawn point is in the overworld (a bed) or where its anchor is: from another dimension the player is taken there
@@ -950,6 +1023,8 @@ export class Survival {
     if (!g.sleep.sleeping) st.custom('time_since_rest');
     // (the world goes on while the player is dead: its block entities too)
     if (this.dead) { this.deathTime++; if (runs) { this.entities.tick(null, () => false); this.orbs.tick(null, null, () => false); this.blockEntities.tick(); } return; }
+    // LivingEntity.tick: the combat tracker forgets old blows (checked every second)
+    if (this.tickCount % 20 === 0) this.recheckCombat();
     // LivingEntity.tick: an arrow falls out every (30 - count) seconds
     if (this.arrowCount > 0) {
       if (this.removeArrowTime <= 0) this.removeArrowTime = 20 * (30 - this.arrowCount);

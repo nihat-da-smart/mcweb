@@ -17,17 +17,11 @@ import { EFFECTS } from '../../effects';
 import { plainText } from '../../snbt';
 import { needEntity, needPlayer } from './core';
 import { InventoryMenu } from '../../menu';
+import { stackDisplay } from '../../survival';
 
 const short = (id: string) => id.replace(/^minecraft:/, '');
-const RARITY: Record<string, string> = { common: '', uncommon: '§e', rare: '§b', epic: '§d' };
 /** ItemStack.getDisplayName: the name in brackets, in the colour of its rarity */
-export function itemDisplay(c: Cmd, st: ItemStack): string {
-  const g = c.g, ench = !!(st.ench && Object.keys(st.ench).length);
-  let r = st.rarity ?? g.itemData.get(st.id, 'rarity') ?? 'common';
-  if (ench) r = r === 'common' || r === 'uncommon' ? 'rare' : r === 'rare' ? 'epic' : r;
-  const col = RARITY[r] ?? '';
-  return col + '[' + (st.name !== undefined ? '§o' + st.name + '§r' + col : g.stackName(st)) + ']' + (col ? '§r' : '');
-}
+export function itemDisplay(c: Cmd, st: ItemStack): string { return stackDisplay(c.g, st); }
 /** ItemInput.createItemStack: the item with the components given (the ones the port keeps) */
 export function stackFromArg(arg: ItemArg, count: number): ItemStack {
   // (the components through the stack codec: all those the port keeps)

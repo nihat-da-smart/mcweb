@@ -16,7 +16,7 @@ import './feat/nether';
 import './feat/end';
 import type { StructurePlacer, GenOut } from './struct/place';
 
-export interface DecoResult { changed: number; post: Int32Array; ticks: Int32Array; /** block entity data and entities of structures */ bes: any[]; ents: any[] }
+export interface DecoResult { changed: number; post: Int32Array; ticks: Int32Array; /** block entity data and entities of structures */ bes: any[]; ents: any[]; /** the scattered pieces this chunk settled (GenOut.settled) */ settled: [string, number[]][] }
 export class Decorator extends Core {
   private order: string[][]; private indexOf: Map<string, number>[]; private stepsOfBiome: Int32Array[][];
   /** restrict decoration to these placed features (testing) */
@@ -50,7 +50,7 @@ export class Decorator extends Core {
     const decorationSeed = random.setDecorationSeed(this.seed, ox, oz);
     const possible = new Set<number>();
     for (const b of biomes) for (let i = 0; i < b.length; i++) possible.add(b[i]);
-    const steps = Math.max(11, this.order.length), out: GenOut = { bes: [], ents: [] };
+    const steps = Math.max(11, this.order.length), out: GenOut = { bes: [], ents: [], settled: [] };
     this.bes = out.bes; this.ents = out.ents;
     for (let step = 0; step < steps; step++) {
       // the structures of the step come first, each with its own seed
@@ -68,6 +68,6 @@ export class Decorator extends Core {
       }
     }
     this.topName = null; this.bes = null; this.ents = null;
-    return { changed: L.changed, post: Int32Array.from(L.post), ticks: Int32Array.from(L.ticks), bes: out.bes, ents: out.ents };
+    return { changed: L.changed, post: Int32Array.from(L.post), ticks: Int32Array.from(L.ticks), bes: out.bes, ents: out.ents, settled: out.settled! };
   }
 }

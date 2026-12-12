@@ -44,7 +44,7 @@ Esc unbinds). They are saved in the browser together with the other options.
 | Left Ctrl | sprint (double tapping W sprints too) |
 | Left mouse | attack, break blocks |
 | Right mouse | use, place blocks; the off hand gets its turn when the main hand does nothing |
-| Middle mouse | pick block |
+| Middle mouse | pick block (a mob gives its spawn egg, a frame what it holds); with Ctrl in creative the block's data comes along |
 | 1-9, mouse wheel | hotbar slot (a spectator gets its menu; the wheel moves through it, or sets the flying speed) |
 | E | inventory |
 | F | swap the held item with the off hand |

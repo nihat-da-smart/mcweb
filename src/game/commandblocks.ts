@@ -160,10 +160,9 @@ export class CommandBlocks {
   canUse(): boolean { const g = this.g; return g.survival.creative && g.cheats; }
   /** CommandBlock.setPlacedBy: a block put down (without data on the item) tracks output as the feedback rule says and is
    * always active if it is a chain block; then it takes the power it has */
-  placed(x: number, y: number, z: number) {
+  placed(x: number, y: number, z: number, hasData = false) {
     const s = this.g.world.getState(x, y, z), d = this.data(x, y, z); if (!d) return;
-    d.track = this.g.rules.sendCommandFeedback;
-    this.setAutomatic(x, y, z, d, this.mode(s) === 'sequence');
+    if (!hasData) { d.track = this.g.rules.sendCommandFeedback; this.setAutomatic(x, y, z, d, this.mode(s) === 'sequence'); }
     this.neighbor(x, y, z, this.g.sim.redstone.hasNeighborSignal(x, y, z));
   }
   /** ServerGamePacketListenerImpl.handleSetCommandBlock: what the edit screen sends back */

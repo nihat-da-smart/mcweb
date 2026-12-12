@@ -239,6 +239,8 @@ export abstract class ContainerScreen extends Screen {
   protected renderAfterSlots(_g: Gfx) {}
   /** what goes over the menu and under the carried stack (the recipe book) */
   protected renderBeforeCarried(_g: Gfx, _mx: number, _my: number, _now: number) {}
+  /** TooltipFlag.isCreative: the tooltip of a slot of the creative inventory's tabs */
+  protected creativeTooltip(_slot: Slot | null): boolean { return false; }
   /** Screen.getTooltipFromItem: the name in the colour of its rarity; with F3 + H also the durability and the item's id */
   protected itemTooltip(st: ItemStack, _slot: Slot | null = null): string[] {
     const g = this.game, E = g.survival.ench, enchanted = !!(st.ench && Object.keys(st.ench).length);
@@ -246,6 +248,13 @@ export abstract class ContainerScreen extends Screen {
     let rarity = st.rarity ?? g.itemData.get(st.id, 'rarity') ?? 'common';
     if (enchanted) rarity = rarity === 'common' || rarity === 'uncommon' ? 'rare' : rarity === 'rare' ? 'epic' : rarity;
     const lines = [(RARITY[rarity] ?? '') + (st.name !== undefined ? '\u00a7o' + st.name : g.stackName(st))];
+    // HangingEntityItem.appendHoverText: a painting's title, painter and size (one with no picture of its own: a random one, said
+    // in the creative inventory's own slots)
+    if (st.id === 'painting') {
+      const tr = g.uiAssets.tr.bind(g.uiAssets), v = st.variant ? g.survival.gameData.paintings?.[st.variant] : undefined;
+      if (v) { if (v.title) lines.push('\u00a7e' + tr(v.title)); if (v.author) lines.push('\u00a77' + tr(v.author)); lines.push(tr('painting.dimensions', v.w, v.h)); }
+      else if (this.creativeTooltip(_slot)) lines.push('\u00a77' + tr('painting.random'));
+    }
     // SmithingTemplateItem.appendHoverText: what the template applies to and what it takes
     if (st.id.endsWith('_smithing_template')) {
       const tr = g.uiAssets.tr.bind(g.uiAssets), k = 'item.minecraft.smithing_template.' + (st.id === 'netherite_upgrade_smithing_template' ? 'netherite_upgrade' : 'armor_trim');

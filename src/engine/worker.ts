@@ -107,6 +107,8 @@ self.onmessage = async (e: MessageEvent) => {
           gen.beardifier = (cx, cz) => sys.beardifier(cx, cz);
           structSys = sys;
           deco.structures = placer;
+          // (the pieces the world's chunks have settled so far)
+          if (Array.isArray(m.settled)) for (const [k, v] of m.settled as [string, number[]][]) sys.settled.set(k, v);
         }
         // (what the commands may name: the structures, the template pools and the templates with their sizes)
         if (m.structInfo) structInfo = { structures: Object.keys(structsJ.structures), pools: Object.keys(structsJ.pools), templates: Object.fromEntries(Object.entries(structsJ.templates as Record<string, any>).map(([k, v]) => [k, v.size])) };
@@ -117,7 +119,7 @@ self.onmessage = async (e: MessageEvent) => {
       (self as any).postMessage({ type: 'gen', ms: ms(), cx: m.cx, cz: m.cz, blocks: r.blocks, biomes: r.biomes, post: r.post, wsWG: r.wsWG, ofWG: r.ofWG }, transferable([r.blocks.buffer, r.post.buffer, r.wsWG.buffer, r.ofWG.buffer]));
     } else if (m.type === 'deco') {
       const r = deco!.decorate(m.cx, m.cz, m.chunks, m.biomes, m.wsWG, m.ofWG);
-      (self as any).postMessage({ type: 'deco', ms: ms(), cx: m.cx, cz: m.cz, chunks: m.chunks, changed: r.changed, post: r.post, ticks: r.ticks, bes: r.bes, ents: r.ents }, transferable(m.chunks.map((c: Uint16Array) => c.buffer)));
+      (self as any).postMessage({ type: 'deco', ms: ms(), cx: m.cx, cz: m.cz, chunks: m.chunks, changed: r.changed, post: r.post, ticks: r.ticks, bes: r.bes, ents: r.ents, settled: r.settled.length ? r.settled : undefined }, transferable(m.chunks.map((c: Uint16Array) => c.buffer)));
     } else if (m.type === 'resources') {
       // the resource packs changed: the sprites' transparency (the layer of the faces) and the colour maps of the biomes
       if (meshModels && m.assets) { Object.assign(meshModels.assets, m.assets); meshModels.reset(); }
@@ -199,6 +201,9 @@ self.onmessage = async (e: MessageEvent) => {
         writes.push(((m.rect.cx0 + (ci % w)) << 4) + (i & 15), (i >> 8) + MIN_Y, ((m.rect.cz0 + Math.floor(ci / w)) << 4) + ((i >> 4) & 15), s, order[k + 3]);
       }
       (self as any).postMessage({ type: 'place', id: m.id, ok, error, writes: Int32Array.from(writes), bes: ok ? out.bes : [], ents: ok ? out.ents : [], placed: Int32Array.from(ok ? out.placed! : []), ticks: Int32Array.from(ok ? L.ticks : []) });
+    } else if (m.type === 'settled') {
+      // pieces another worker settled
+      if (structSys) for (const [k, v] of m.entries as [string, number[]][]) structSys.settled.set(k, v);
     } else if (m.type === 'templateFile') {
       cmdSys?.setTemplateFile(m.id, m.bytes);
     } else if (m.type === 'templateFiles') {
@@ -213,7 +218,7 @@ self.onmessage = async (e: MessageEvent) => {
       // the chunk's structure references (StructureManager.getAllStructuresAt): each start whose box reaches over the chunk,
       // with its box and the boxes of its pieces that do
       const x0 = m.cx << 4, z0 = m.cz << 4;
-      const refs = (structSys?.referencing(m.cx, m.cz) ?? []).map((st) => ({
+      const refs = (structSys?.referencing(m.cx, m.cz) ?? []).map((st) => (structSys!.applySettled(st), {
         id: st.id, box: [st.box.x0, st.box.y0, st.box.z0, st.box.x1, st.box.y1, st.box.z1],
         pieces: st.pieces.filter((p) => p.box.intersectsXZ(x0, z0, x0 + 15, z0 + 15)).map((p) => [p.box.x0, p.box.y0, p.box.z0, p.box.x1, p.box.y1, p.box.z1]),
         so: (structSys!.data as any).structures?.[st.id]?.spawn_overrides,

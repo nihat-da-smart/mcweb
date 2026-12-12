@@ -105,6 +105,12 @@ export class CreativeScreen extends ContainerScreen {
       // (LightBlock.setLightOnStack)
       expand('test_block', ['start', 'log', 'fail', 'accept'].map((m) => `test_block#mode=${m}`));
       expand('light', Array.from({ length: 16 }, (_, i) => `light#level=${15 - i}`));
+      // CreativeModeTabs.generatePresetPaintings: after the painting a painting of every placeable picture, smallest first (then
+      // the narrower first); the operator utilities end with the pictures that are not placeable
+      const pictures = game.survival.gameData.paintings ?? {}, placeable = new Set(game.survival.gameData.paintingTags?.placeable ?? []);
+      const presets = (keep: (v: string) => boolean) => Object.keys(pictures).filter(keep).sort((p, q) => { const a = pictures[p], b = pictures[q]; return a.w * a.h - b.w * b.h || a.w - b.w || (p < q ? -1 : p > q ? 1 : 0); }).map((v) => `painting#variant=${v}`);
+      if (id === 'functional_blocks') expand('painting', ['painting', ...presets((v) => placeable.has(v))]);
+      if (id === 'op_blocks' && items.length) items = [...items, ...presets((v) => !placeable.has(v))];
       // CreativeModeTabs.generateInstrumentTypes: a goat horn of every instrument of the goat_horns tag
       expand('goat_horn', (game.survival.gameData.instrumentTags?.goat_horns ?? []).map((i) => `goat_horn#instrument=${i}`));
       // CreativeModeTabs.generateEnchantmentBookTypesOnlyMaxLevel: a book at the highest level of every enchantment
@@ -133,6 +139,7 @@ export class CreativeScreen extends ContainerScreen {
     // (BlockItemStateProperties: the properties of the block it places)
     else if (e === 'mode' || e === 'level') st.blockState = { [e]: l };
     else if (e === 'instrument') { if (l !== this.game.itemData.get(id, 'instrument')) st.instrument = l; }
+    else if (e === 'variant') st.variant = l;
     // (a flight equal to the item's own default is not kept on the stack)
     else if (e === 'flight') { if (+l !== (this.game.itemData.get(id, 'fireworks')?.flight_duration ?? 0)) st.fireworks = { flight: +l, explosions: [] }; }
     else if (id === 'enchanted_book') st.stored = { [e]: +l }; else st.ench = { [e]: +l };
@@ -144,6 +151,8 @@ export class CreativeScreen extends ContainerScreen {
     if (rest.startsWith('potion=') || rest.startsWith('flight=')) return this.game.stackName(this.entry(key));
     if (rest.startsWith('instrument=')) return this.game.uiAssets.tr(this.game.survival.gameData.instruments?.[rest.slice(11)]?.key ?? '');
     if (rest.startsWith('mode=') || rest.startsWith('level=')) return '';
+    // (a painting is found by its title and painter as well: they are in its tooltip)
+    if (rest.startsWith('variant=')) { const v = this.game.survival.gameData.paintings?.[rest.slice(8)]; return v ? [v.title, v.author].filter(Boolean).map((k) => this.game.uiAssets.tr(k)).join(' ') : ''; }
     const E = this.game.survival.ench; return this.game.uiAssets.tr(E.name(rest.split('=')[0]));
   }
   private isCreativeSlot(slot: Slot | null): slot is Slot { return !!slot && slot.list === this.picker.container; }
@@ -376,6 +385,7 @@ export class CreativeScreen extends ContainerScreen {
     for (const t of this.shown) if (hover(this.tabX(t) + 3, this.tabY(t) + 3, 21, 27)) { this.tooltip(g, t.title, mx, my); break; }
     if (this.destroySlot && this.tab.type === 'inventory' && hover(this.destroySlot.x, this.destroySlot.y, 16, 16)) this.tooltip(g, this.tr('inventory.binSlot'), mx, my);
   }
+  protected creativeTooltip(slot: Slot | null): boolean { return slot instanceof CreativeSlot; }
   /** getTooltipFromContainerItem: outside the item tabs the tooltip also names the tabs an item is in */
   protected itemTooltip(st: ItemStack, slot: Slot | null = null): string[] {
     const lines = super.itemTooltip(st, slot), e = st as Entry, creativeSlot = slot instanceof CreativeSlot;

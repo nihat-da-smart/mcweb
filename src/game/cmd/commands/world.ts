@@ -2,7 +2,9 @@
 import { withClick } from '../../../ui/click';
 import { withHover } from '../../../ui/hover';
 import { POI_TAGS } from '../engine';
-import { readCompound, compound, type Compound } from '../tag';
+import { readCompound, compound, plain, type Compound } from '../tag';
+import type { Mob } from '../../mobs/entity';
+import type { Boat } from '../../boats';
 import type { Game } from '../../../engine/game';
 import { stackOf } from '../itemnbt';
 import { loadEntityData, loadMannequin, loadKind } from '../entitydata';
@@ -138,6 +140,26 @@ export interface Made { ref: object | null; name: () => string }
  * values and `tag` as tags, or neither) at a position. Null when it cannot be made, 'peaceful' for a monster in peaceful.
  */
 export function createEntity(g: Game, type: string, x: number, y: number, z: number, nbt: Record<string, unknown> | null, tag: Compound | null, reason: SpawnReason, tr: (k: string, ...a: (string | number)[]) => string): Made | 'peaceful' | null {
+  const made = createOne(g, type, x, y, z, nbt, tag, reason, tr);
+  // EntityType.loadEntityRecursive: the passengers in its data, each made from its own and riding it (Entity.startRiding with
+  // force: a mob on a mob, a mob in a boat or a cart)
+  const riders = tag?.v.get('Passengers');
+  if (made && made !== 'peaceful' && made.ref && riders?.t === 'list') {
+    for (const p of riders.v) {
+      if (p.t !== 'compound') continue;
+      const pt = String(p.v.get('id')?.v ?? '').replace(/^minecraft:/, ''); if (!pt) continue;
+      const r = createEntity(g, pt, x, y, z, plain(p) as Record<string, unknown>, p, reason, tr);
+      if (!r || r === 'peaceful' || !r.ref) continue;
+      const rider = r.ref as Mob, vehicle = made.ref as Mob & Boat & Cart;
+      if (!g.mobs.list.includes(rider)) continue;
+      if (g.mobs.list.includes(vehicle)) g.mobs.ride(rider, vehicle);
+      else if (g.boats.boats.list.includes(vehicle)) g.boats.boats.startRiding(vehicle, rider as never, true);
+      else if (g.carts.carts.list.includes(vehicle)) g.carts.carts.mount(vehicle, rider as never);
+    }
+  }
+  return made;
+}
+function createOne(g: Game, type: string, x: number, y: number, z: number, nbt: Record<string, unknown> | null, tag: Compound | null, reason: SpawnReason, tr: (k: string, ...a: (string | number)[]) => string): Made | 'peaceful' | null {
   const name = () => tr('entity.minecraft.' + type);
   const done = (shown: (() => string) | null, ref: object | null = null): Made => ({ ref, name: shown ?? name });
   if (type === 'lightning_bolt') { g.weather.strike(x, y, z); return done(null); }

@@ -170,9 +170,12 @@ export class World {
 
   /** the dimension and its build limits: the lowest y and the y above the highest (the block arrays always span -64 to 319) */
   dim = 'minecraft:overworld'; minY = MIN_Y; buildTop = MIN_Y + HEIGHT;
-  constructor(public blocks: Blocks, public info: StateInfo, private sink: MeshSink, private store: Store, seed: string, init: { grass: Uint8ClampedArray; foliage: Uint8ClampedArray; dry: Uint8ClampedArray; alpha?: number[]; assets?: { atlas: unknown; models: unknown; blockstates: unknown }; worldgenOverlay?: Record<string, unknown> | null; templateFiles?: Record<string, Uint8Array>; dim?: string; dimType?: { min_y: number; height: number }; worldGen?: WorldGenSettings }, nWorkers: number) {
+  /** the temples and huts settled onto the ground so far (StructureSystem.settled), kept with the world as they come */
+  private settledPieces = new Map<string, number[]>();
+  constructor(public blocks: Blocks, public info: StateInfo, private sink: MeshSink, private store: Store, seed: string, init: { grass: Uint8ClampedArray; foliage: Uint8ClampedArray; dry: Uint8ClampedArray; alpha?: number[]; assets?: { atlas: unknown; models: unknown; blockstates: unknown }; worldgenOverlay?: Record<string, unknown> | null; templateFiles?: Record<string, Uint8Array>; dim?: string; dimType?: { min_y: number; height: number }; worldGen?: WorldGenSettings; settled?: [string, number[]][] }, nWorkers: number) {
     const base = new URL('.', location.href).href;
     if (init.dim) this.dim = init.dim;
+    for (const [k, v] of init.settled ?? []) this.settledPieces.set(k, v);
     if (init.dimType) { this.minY = Math.max(MIN_Y, init.dimType.min_y); this.buildTop = Math.min(MIN_Y + HEIGHT, init.dimType.min_y + init.dimType.height); }
     // block arrays in shared memory where the page is isolated: mesh jobs then read the chunks in place
     setShared(canShare());
@@ -422,6 +425,13 @@ export class World {
       for (let k = 0; k < post.length; k += 3) { const n = this.get(post[k] >> 4, post[k + 2] >> 4); if (n && !n.live) n.post.push(post[k], post[k + 1], post[k + 2]); }
       for (let k = 0; k < ticks.length; k += 5) { const n = this.get(ticks[k] >> 4, ticks[k + 2] >> 4); if (n && !n.live) n.gticks.push(ticks[k], ticks[k + 1], ticks[k + 2], ticks[k + 3], ticks[k + 4]); }
       if ((m.bes && m.bes.length) || (m.ents && m.ents.length)) c.gen = { bes: [...(c.gen?.bes ?? []), ...(m.bes ?? [])], ents: [...(c.gen?.ents ?? []), ...(m.ents ?? [])] };
+      // a temple or a hut this chunk settled: the other workers build the rest of it at the same height, and so does the
+      // world after a reload (no other chunk of it can be decorating now: their regions overlap this one)
+      if (m.settled) {
+        for (const [k, v] of m.settled as [string, number[]][]) this.settledPieces.set(k, v);
+        for (let w = 0; w < this.workers.length; w++) if (w !== wi) this.workers[w].postMessage({ type: 'settled', entries: m.settled });
+        void this.store.setMeta('settled:' + this.dim, [...this.settledPieces]);
+      }
       this.cacheKey = -1;
       c.unsaved = true; this.setDecorated(c); this.stats.deco++;
     } else if (m.type === 'mesh') {

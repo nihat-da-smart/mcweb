@@ -17,7 +17,14 @@ interface PInfo { x: number; y: number; z: number; s: number; nbt: any }
 /** StructureProcessor.processBlock: the processed block, or null to leave it out */
 type Proc = (p: PInfo, original: TInfo, ref: number[]) => PInfo | null;
 /** what was placed besides the blocks; `placed`: with a structure placed in the live world, the blocks whose neighbours are told (Level.updateNeighborsAt) */
-export interface GenOut { bes: any[]; ents: any[]; placed?: number[] }
+export interface GenOut {
+  bes: any[]; ents: any[]; placed?: number[];
+  /**
+   * with a chunk's decoration, the scattered pieces it settled onto the ground (key, [heightPosition, the box's new bottom]):
+   * the game keeps them in the one StructureStart all the chunks share and saves them with it
+   */
+  settled?: [string, number[]][];
+}
 
 /** block entities that take a loot table seed when they are placed (RandomizableContainer) */
 const RANDOMIZABLE = new Set(['chest', 'trapped_chest', 'barrel', 'dispenser', 'dropper', 'hopper', 'decorated_pot', 'crafter']);
@@ -43,7 +50,7 @@ export class StructurePlacer {
     let index = 0;
     for (const id of ids) {
       random.setFeatureSeed(decorationSeed, index, step);
-      for (const st of refs) if (st.id === id) this.placeInChunk(st, box, random, out, cx, cz);
+      for (const st of refs) if (st.id === id) { this.sys.applySettled(st); this.placeInChunk(st, box, random, out, cx, cz); }
       index++;
     }
   }
@@ -64,9 +71,16 @@ export class StructurePlacer {
     const ctx: PieceCtx = { D: this.D, random, box: box.copy(), cx, cz, ref, out };
     // (in the live world the pieces' own blocks go with update flags 2, so that the neighbours' shapes follow; the jigsaw
     // pieces' templates with 18, which leaves them as they are)
-    for (const p of st.pieces) {
+    for (let i = 0; i < st.pieces.length; i++) {
+      const p = st.pieces[i];
       if (!p.box.intersects(ctx.box)) continue;
-      if (p instanceof StructurePiece) { L.wmode = 1; p.postProcess(ctx); } else { L.wmode = 0; this.placeElem(p.elem, p, box, ref, random, out); }
+      if (p instanceof StructurePiece) {
+        const unsettled = p.settledState?.() === null;
+        L.wmode = 1; p.postProcess(ctx);
+        // (the first chunk to build a temple, a hut or a shipwreck settles it for the rest: every worker and a reloaded world have to know)
+        const v = unsettled && out.settled ? p.settledState!() : null;
+        if (v) { const k = this.sys.settledKey(st, i); this.sys.settled.set(k, v); out.settled!.push([k, v]); }
+      } else { L.wmode = 0; this.placeElem(p.elem, p, box, ref, random, out); }
     }
     L.wmode = 1;
     if (st.type === 'desert_pyramid') desertPyramidAfterPlace(ctx, st.pieces as StructurePiece[]);

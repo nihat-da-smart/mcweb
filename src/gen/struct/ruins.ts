@@ -22,6 +22,9 @@ export class ShipwreckPiece extends TemplateStructurePiece {
   get tooBig() { return this.template.sx > 32 || this.template.sy > 32; }
   calculateBeachedPosition(minY: number, random: RandomSource) { return minY - Math.trunc(this.template.sy / 2) - random.nextIntB(3); }
   adjustPositionHeight(h: number) { this.heightAdjusted = true; this.pos = [this.pos[0], h, this.pos[2]]; }
+  settledState() { return this.heightAdjusted ? [this.pos[1]] : null; }
+  /** (and the box the first chunk's TemplateStructurePiece.postProcess left) */
+  applySettled(v: number[]) { this.adjustPositionHeight(v[0]); this.box = templateBox(this.template, this.pos, this.ps.rot, this.ps.pivot, this.ps.mirror); }
   handleDataMarker(c: PieceCtx, marker: string, x: number, y: number, z: number) {
     const loot = SHIP_LOOT[marker]; if (!loot) return;
     // RandomizableContainer.setBlockEntityLootTable: the chest below the marker
