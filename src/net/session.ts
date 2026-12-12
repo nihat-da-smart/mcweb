@@ -1,6 +1,7 @@
 // A session on a server (ClientPacketListener): the play phase's packets applied to the game, which runs as a client
 // while it lasts (Game.remote): the server's chunks, blocks, time, weather, chat and the player's own state come in;
 // the player's movement, chat and actions go out.
+import { PARROT_VARIANTS } from '../game/mobs/parrot';
 import { isHidden } from '../ui/social';
 import type { Game } from '../engine/game';
 import type { Connection } from './connection';
@@ -741,6 +742,12 @@ export class RemoteSession {
         case 'Player.DATA_PLAYER_ABSORPTION_ID': g.survival.absorption = v as number; break;
         case 'Entity.DATA_TICKS_FROZEN': g.survival.ticksFrozen = v as number; break;
         case 'Entity.DATA_AIR_SUPPLY_ID': g.survival.air = v as number; break;
+        // (the parrots on the player's own shoulders, drawn by the avatar's ParrotOnShoulderLayer)
+        case 'Player.DATA_SHOULDER_PARROT_LEFT': case 'Player.DATA_SHOULDER_PARROT_RIGHT': {
+          const i2 = this.ents.fieldName('player', i)!.endsWith('LEFT') ? 0 : 1;
+          g.survival.shoulder[i2] = typeof v === 'number' ? { t: 'parrot', d: { variant: PARROT_VARIANTS[v] ?? 'red_blue' } } : null;
+          break;
+        }
         // LocalPlayer.onSyncedDataUpdated: the server's word on whether an item is in use (and in which hand)
         case 'LivingEntity.DATA_LIVING_ENTITY_FLAGS': {
           const using = ((v as number) & 1) !== 0, sv = g.survival;

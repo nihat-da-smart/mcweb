@@ -1,6 +1,7 @@
 // What a server's entity data means for the port's mobs: each synced field (by the class and field that define it,
 // EntityDataAccessor) set where the port keeps that state for drawing, in the same form the port's own saves use
 // (cmd/entitydata loadKind): names for variants and colours, flags on the mob's data.
+import { PARROT_VARIANTS } from '../game/mobs/parrot';
 import type { Mob } from '../game/mobs/entity';
 import type { Mannequin } from '../game/mobs/mannequin';
 import type { REntity, RemoteEntities } from './entities';
@@ -207,7 +208,12 @@ export function applyMobData(ents: RemoteEntities, e: REntity, m: Mob, key: stri
       return;
     }
     // ---- the player
-    case 'Player.DATA_SHOULDER_PARROT_LEFT': case 'Player.DATA_SHOULDER_PARROT_RIGHT': return;
+    // (the parrots on the shoulders: their variants, which ParrotOnShoulderLayer draws)
+    case 'Player.DATA_SHOULDER_PARROT_LEFT': case 'Player.DATA_SHOULDER_PARROT_RIGHT': {
+      const sh = (Array.isArray(d.shoulder) ? d.shoulder : (d.shoulder = [null, null])) as (string | null)[];
+      sh[key.endsWith('LEFT') ? 0 : 1] = typeof v === 'number' ? PARROT_VARIANTS[v] ?? 'red_blue' : null;
+      return;
+    }
   }
   void e; void t;
 }

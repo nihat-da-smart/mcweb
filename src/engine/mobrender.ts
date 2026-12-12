@@ -674,6 +674,17 @@ export class MobRenderer {
       const root = M.get(layer), arm = root.children.get(leftOff ? 'left_arm' : 'right_arm');
       if (arm) { P.push(); root.transform(P); arm.transform(P); P.rotate(0, -90); P.rotate(1, 180); P.translate((leftOff ? -1 : 1) / 16, 2 / 16, -10 / 16); this.held(P, m.data.offhand, leftOff, light, -1); P.pop(); }
     }
+    // ParrotOnShoulderLayer: the parrots on a player's shoulders (another player on a server), sitting with its walk and head
+    const shoulder = m.data.shoulder as (string | null)[] | undefined;
+    if (shoulder && M.has('parrot#main')) for (let i = 0; i < 2; i++) {
+      const v = shoulder[i]; if (!v) continue;
+      const pr = M.get('parrot#main'); pr.resetAll();
+      const pos = m.alive ? m.walkPos - m.walkSpeed * (1 - partial) : 0, speed = m.alive ? Math.min(lerp(m.walkSpeedO, m.walkSpeed, partial), 1) : 0;
+      anims.parrotPose(pr, 'shoulder', 0, pos, speed, m.tickCount + partial, headYaw, headPitch);
+      P.push(); P.translate(i === 0 ? 0.4 : -0.4, (m as unknown as { poseName?: string }).poseName === 'crouching' ? -1.3 : -1.5, 0);
+      s.batch = out.get(anims.parrotTexture(v), NO_CULL, OV_NONE); s.light = lightWord(light); s.r = s.g = s.b = s.a = 1; s.flat = false;
+      pr.render(P, s); P.pop();
+    }
     // HumanoidArmorLayer: what a mob wears, each piece on the armour model of its slot (the young on theirs, with the young
     // textures); EquipmentLayerRenderer draws it without the red of a hurt mob
     const armor = m.data.armor as ({ id: string } | null)[] | undefined;

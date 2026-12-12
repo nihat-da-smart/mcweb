@@ -1284,7 +1284,8 @@ What works on a server:
   server finishing them); picking blocks and entities
 - the server's entities, each drawn as the port's own kind of thing: mobs (with their variants, colours, ages,
   poses, equipment, hurt and death), other players (in their own skins when the server gives their profiles one,
-  thin arms and old 64x32 skins included, else the default skin of their id; with their names), dropped
+  thin arms and old 64x32 skins included, else the default skin of their id; with their names and the parrots on
+  their shoulders, as on yours), dropped
   items and orbs (which fall and slide here between the server's word), arrows, thrown items, fireballs, rockets,
   primed TNT, falling blocks, boats, minecarts, paintings, item frames, displays, end crystals and lightning;
   attacking and using them
