@@ -84,6 +84,8 @@ export interface Blast {
   owner?: Target | null;
   /** WitherSkull.getBlockExplosionResistance of a blue skull: no block resists more than this, but what a wither cannot break */
   maxResistance?: number;
+  /** the damage type it deals, other than explosion and player_explosion (a bed or anchor out of place: bad_respawn_point) */
+  damage?: string;
 }
 /** the player's RandomSource where a mob's own would be used */
 const MATH_RND = { int: (n: number) => Math.floor(Math.random() * n), float: () => Math.random() };
@@ -1311,6 +1313,11 @@ export class Mobs {
       () => { delete m.data.leash; m.leash = null; return this.saveOne(m); },
       () => { const gone = (q: Mob) => { q.removed = true; q.changedDim = true; for (const r of q.riders) gone(r); }; gone(m); });
   }
+  /** AbstractBedBlock.kickVillagerOutOfBed: a villager asleep in the bed at a spot wakes up; false when there is none */
+  wakeVillagerIn(x: number, y: number, z: number): boolean {
+    for (const m of this.list) if (m instanceof Villager && m.alive && m.sleeping) { const p = m.data.bed as number[]; if (p[0] === x && p[1] === y && p[2] === z) { m.stopSleeping(); return true; } }
+    return false;
+  }
   /** `frozen`: the world does not run this tick (TickRateManager.isEntityFrozen: only what the player rides goes on) */
   tick(frozen = false) {
     const g = this.game, p = g.player, sv = g.survival, pl = this.player;
@@ -1781,7 +1788,7 @@ export class Mobs {
     }
     // hurtEntities: damage and a push that fall off with distance and cover. The damage counts as somebody's doing when a
     // living thing is behind the blast (DamageSources.explosion).
-    const dr = radius * 2, type = o.owner ? 'player_explosion' : 'explosion', src: HurtSource = { by: o.owner ?? null, x: cx, y: cy, z: cz };
+    const dr = radius * 2, type = o.damage ?? (o.owner ? 'player_explosion' : 'explosion'), src: HurtSource = { by: o.owner ?? null, x: cx, y: cy, z: cz };
     const seen = (bb: number[]) => {
       // getSeenPercent: the share of sample points of the box with a clear line to the centre
       const xs = 1 / ((bb[3] - bb[0]) * 2 + 1), ys = 1 / ((bb[4] - bb[1]) * 2 + 1), zs = 1 / ((bb[5] - bb[2]) * 2 + 1);

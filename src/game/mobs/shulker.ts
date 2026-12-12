@@ -162,7 +162,9 @@ export class Shulker extends Mob {
       const tx = ox + this.rnd.int(17) - 8, ty = oy + this.rnd.int(17) - 8, tz = oz + this.rnd.int(17) - 8;
       if (!(ty > w.minY) || !this.isAir(w.getState(tx, ty, tz)) || !this.h.inBorder(tx, tz) || !this.clear([tx + 1e-6, ty + 1e-6, tz + 1e-6, tx + 1 - 1e-6, ty + 1 - 1e-6, tz + 1 - 1e-6])) continue;
       const d = this.findAttachableSurface(tx, ty, tz);
-      if (d < 0 || w.blocks.name(w.getState(tx + DX6[d], ty + DY6[d], tz + DZ6[d])) === 'bedrock') continue;
+      if (d < 0 || w.blockTag(w.getState(tx + DX6[d], ty + DY6[d], tz + DZ6[d]), 'shulker_does_not_teleport_to')) continue;
+      // (unRide: off whatever it rode)
+      if (this.vehicle) w.dismount?.(this);
       this.face = d;
       this.playSound('entity.shulker.teleport', 1, 1);
       this.setPos(tx + 0.5, ty, tz + 0.5);

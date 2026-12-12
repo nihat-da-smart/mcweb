@@ -15,6 +15,7 @@ import { EffectHolder, INSTANT_EFFECTS, potionEffects, type Effect } from './eff
 import { stewEffects } from './stew';
 import type { MenuHost } from './menu';
 import type { HurtSource, Mob } from './mobs/entity';
+import { teleportTrail } from './mobs/entity';
 import { attributeValue, type AttributeModifier } from '../shared/itemdata';
 import { Attrs, sanitize } from './attributes';
 import { noCollision } from './mobs/physics';
@@ -1839,7 +1840,8 @@ export class Survival {
       const bx = Math.floor(xx), bz = Math.floor(zz); let by = Math.floor(y);
       if (!w.isLoaded(bx, bz)) continue;
       let landed = false;
-      while (!landed && by > minY) { if (info.flags[w.getState(bx, by - 1, bz)] & F.SOLID) landed = true; else { y--; by--; } }
+      // (down to the first block of entities_can_teleport_to)
+      while (!landed && by > minY) { if (g.mobs.world.blockTag(w.getState(bx, by - 1, bz), 'entities_can_teleport_to')) landed = true; else { y--; by--; } }
       if (!landed) continue;
       const box = p.box(xx, y, zz);
       if (!noCollision(w, g.blocks, info, box)) continue;
@@ -1854,6 +1856,8 @@ export class Survival {
         g.effects.spawn('portal', ox + (xx - ox) * d + (Math.random() - 0.5) * 0.6 * 2, oy + (y - oy) * d + Math.random() * p.height, oz + (zz - oz) * d + (Math.random() - 0.5) * 0.6 * 2, xa, ya, za);
       }
       g.sounds.play('item.chorus_fruit.teleport', 1, 1, [xx, y, zz]);
+      // (directional_particles: level event 2017, a trail from the block left to the block reached)
+      teleportTrail({ particle: (k, x, yy, z, xa, ya, za) => g.effects.spawn(k, x, yy, z, xa, ya, za) }, ox, oy, oz, xx, y, zz, { double: Math.random, float: Math.random });
       // TeleportRandomlyConsumeEffect: GameEvent.TELEPORT where the player was
       g.vibes.post('teleport', ox, oy, oz, g.mobs.player);
       p.fallDistance = 0;

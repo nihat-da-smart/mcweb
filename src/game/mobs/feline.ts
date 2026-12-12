@@ -226,13 +226,8 @@ class CatRelaxOnOwnerGoal extends Goal {
   }
 }
 
-/** LivingEntity.randomTeleport: down to the first block that blocks movement, if there is room there, no liquid and no danger underfoot */
-function randomTeleport(m: Mob, x: number, y: number, z: number): boolean {
-  const w = m.world, bx = Math.floor(x), bz = Math.floor(z); let by = Math.floor(y), landed = false;
-  while (!landed && by > w.minY) { if (w.info.flags[w.getState(bx, by - 1, bz)] & F.SOLID) landed = true; else by--; }
-  if (!landed || !m.noCollisionAt(m.box(x, by, z)) || w.info.fluid[w.getState(bx, by, bz)] & 3 || w.blockTag(w.getState(bx, by - 1, bz), 'cat_does_not_teleport_to')) return false;
-  m.setPos(x, by, z); m.nav.stop(); return true;
-}
+/** LivingEntity.randomTeleport without particles, avoiding cat_does_not_teleport_to (CatRelaxOnOwnerGoal.giveMorningGift) */
+function randomTeleport(m: Mob, x: number, y: number, z: number): boolean { return m.randomTeleport(x, y, z, false, 'cat_does_not_teleport_to'); }
 export function felines(): Record<string, MobDef> {
   const base = (type: string): Omit<MobDef, 'food' | 'goals'> => ({
     type, width: 0.6, height: 0.7, eye: 0.35, babyWidth: 0.3, babyHeight: 0.35, babyEye: 0.34375, maxHealth: 10, speed: f(0.3), attackDamage: 3, shadow: 0.4,

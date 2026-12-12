@@ -13,6 +13,7 @@ import { BYPASSES_ARMOR, NO_KNOCKBACK, IS_FIRE, afterArmor } from '../combat';
 import { PathLevel, PathMob, PT_MALUS } from './path';
 import { snowCtx, moverCtx, collide, noCollision, clearLine, clipLine, clipBox, Box } from './physics';
 import { limitPistonMovement } from '../pistonpush';
+import { clampToBorder } from '../worldborder';
 import { GoalSelector, MOVE, JUMP, LOOK } from './goals';
 import type { GroundItem } from './villager';
 import { EffectHolder, type Effect } from '../effects';
@@ -709,6 +710,35 @@ export class Mob implements PathMob, Target {
   /** Sensing.hasLineOfSight: eyes to eyes through collision shapes */
   /** Level.noCollision for a box of this mob (blocks only) */
   noCollisionAt(b: number[]): boolean { return noCollision(this.world, this.world.blocks, this.world.info, b); }
+  /**
+   * LivingEntity.randomTeleport (inside the world border): down from the spot to the first block of entities_can_teleport_to,
+   * the height going down with it (the fraction kept), then checkPositionAndTeleport: the block landed on and every block
+   * the box would be in not of `avoid` (a block tag), room for the box with no liquid in it, and canRandomlyTeleportTo.
+   * `particles`: entity event 46, the portal particles between the two places. True when it went.
+   */
+  randomTeleport(x: number, y: number, z: number, particles: boolean, avoid: string | null): boolean {
+    [x, z] = clampToBorder(x, z);
+    const w = this.world, info = w.info, bx = Math.floor(x), bz = Math.floor(z);
+    if (!w.isLoaded(bx, bz)) return false;
+    let by = Math.floor(y), landing = -1;
+    while (by > w.minY) { by--; const s = w.getState(bx, by, bz); if (w.blockTag(s, 'entities_can_teleport_to')) { landing = s; break; } y--; }
+    if (landing < 0 || (avoid && w.blockTag(landing, avoid))) return false;
+    const b = this.box(x, y, z);
+    if (!this.noCollisionAt(b)) return false;
+    for (let xx = Math.floor(b[0]); xx <= Math.floor(b[3] - 1.0e-7); xx++) for (let yy = Math.floor(b[1]); yy <= Math.floor(b[4] - 1.0e-7); yy++) for (let zz = Math.floor(b[2]); zz <= Math.floor(b[5] - 1.0e-7); zz++) {
+      const s = w.getState(xx, yy, zz);
+      if (info.fluid[s] & 3 || (avoid && w.blockTag(s, avoid))) return false;
+    }
+    if (!this.canRandomlyTeleportTo(x, y, z)) return false;
+    const ox = this.x, oy = this.y, oz = this.z;
+    this.setPos(x, y, z); this.vx = this.vy = this.vz = 0; this.nav.stop();
+    if (particles) for (let i = 0; i < 128; i++) {
+      const t = i / 127; w.particle('portal', ox + (x - ox) * t + (this.rnd.double() - 0.5) * this.width * 2, oy + (y - oy) * t + this.rnd.double() * this.height, oz + (z - oz) * t + (this.rnd.double() - 0.5) * this.width * 2, (this.rnd.float() - 0.5) * 0.2, (this.rnd.float() - 0.5) * 0.2, (this.rnd.float() - 0.5) * 0.2);
+    }
+    return true;
+  }
+  /** LivingEntity.canRandomlyTeleportTo (an enderman will not land over water) */
+  canRandomlyTeleportTo(_x: number, _y: number, _z: number): boolean { return true; }
   canSee(x: number, y: number, z: number): boolean { return clearLine(this.world, this.world.info, this.x, this.eyeY, this.z, x, y, z); }
   /** PathfinderMob.getWalkTargetValue of Animal: grass is best, otherwise brighter is better */
   walkTargetValue(x: number, y: number, z: number): number {
@@ -1654,4 +1684,16 @@ export class Mob implements PathMob, Target {
   /** Animal.playEatingSound: most animals eat without a sound */
   protected playEatingSound() { const s = this.def.eatSound?.(this); if (s) this.playSound(s, 1, 1); }
   save(): any { return { t: this.def.type, p: [this.x, this.y, this.z], r: this.yRot, h: this.health, a: this.age, d: this.data, i: this.hand ?? undefined, f: this.fireTicks > 0 ? this.fireTicks : undefined, e: this.effects.list.size ? this.effects.save() : undefined }; }
+}
+
+/**
+ * LevelEventHandler.singleBlockTeleportationParticles (level events 2015 to 2017): 128 portal particles strewn along the line
+ * from the block a teleport went to back to the block it left
+ */
+export function teleportTrail(w: { particle(kind: string, x: number, y: number, z: number, xa?: number, ya?: number, za?: number): void }, ox: number, oy: number, oz: number, nx: number, ny: number, nz: number, rnd: { double(): number; float(): number }) {
+  const fx = Math.floor(ox), fy = Math.floor(oy), fz = Math.floor(oz), tx = Math.floor(nx), ty = Math.floor(ny), tz = Math.floor(nz);
+  for (let i = 0; i < 128; i++) {
+    const d = rnd.double(), xa = (rnd.float() - 0.5) * 0.2, ya = (rnd.float() - 0.5) * 0.2, za = (rnd.float() - 0.5) * 0.2;
+    w.particle('portal', tx + (fx - tx) * d + (rnd.double() - 0.5) + 0.5, ty + (fy - ty) * d + rnd.double() - 0.5, tz + (fz - tz) * d + (rnd.double() - 0.5) + 0.5, xa, ya, za);
+  }
 }

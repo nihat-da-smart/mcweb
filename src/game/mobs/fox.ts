@@ -10,6 +10,7 @@ import type { ItemStack } from '../items';
 import type { GroundItem } from './villager';
 import { noCollision } from './physics';
 import { clampToBorder } from '../worldborder';
+import { teleportTrail } from './entity';
 
 const f = Math.fround;
 /** Fox.populateDefaultEquipmentSlots: one in five starts out with something in its mouth */
@@ -115,36 +116,25 @@ export class Fox extends Mob {
     this.hand = rest ? String(rest.id ?? rest).replace(/^minecraft:/, '') : null;
   }
   /** TeleportRandomlyConsumeEffect for a fox: sixteen tries at a random spot within the diameter, down to the ground */
+  /**
+   * TeleportRandomlyConsumeEffect.apply for a fox eating a chorus fruit: sixteen tries within the diameter (the height held
+   * in the world's logical height), off whatever it rides, avoiding consumable_does_not_teleport_to; then GameEvent.TELEPORT
+   * where it was, its own teleport sound where it is, the trail of level event 2017 and no fall
+   */
   private teleportRandomly(diameter: number) {
-    const w = this.world, ox = this.x, oy = this.y, oz = this.z;
+    const w = this.world;
     for (let i = 0; i < 16; i++) {
       const x = this.x + (this.rnd.double() - 0.5) * diameter, z = this.z + (this.rnd.double() - 0.5) * diameter;
       const y = Math.min(Math.max(this.y + (this.rnd.double() - 0.5) * diameter, w.minY), w.minY + 383);
-      if (this.randomTeleport(x, y, z)) {
-        w.sound('entity.fox.teleport', ox, oy, oz, 1, 1); this.playSound('entity.fox.teleport', 1, 1);
+      if (this.vehicle) this.world.dismount?.(this);
+      const ox = this.x, oy = this.y, oz = this.z;
+      if (this.randomTeleport(x, y, z, true, 'consumable_does_not_teleport_to')) {
+        w.gameEvent?.('teleport', ox, oy, oz, this);
+        w.sound('entity.fox.teleport', this.x, this.y, this.z, 1, 1);
+        teleportTrail(w, ox, oy, oz, this.x, this.y, this.z, this.rnd);
         this.fallDistance = 0; break;
       }
     }
-  }
-  /** LivingEntity.randomTeleport: down to the first block that holds it up, where it fits and touches no fluid; the particles */
-  private randomTeleport(x: number, y: number, z: number): boolean {
-    [x, z] = clampToBorder(x, z);
-    const w = this.world, info = w.info, bx = Math.floor(x), bz = Math.floor(z);
-    if (!w.isLoaded(bx, bz)) return false;
-    let by = Math.floor(y), found = false;
-    while (by > w.minY) { if (info.flags[w.getState(bx, by - 1, bz)] & 8) { found = true; break; } by--; }
-    if (!found) return false;
-    const hw = this.width / 2, box = [x - hw, by, z - hw, x + hw, by + this.height, z + hw];
-    if (!noCollision(w, w.blocks, info, box)) return false;
-    for (let xx = Math.floor(box[0]); xx <= Math.floor(box[3]); xx++) for (let yy = Math.floor(box[1]); yy <= Math.floor(box[4]); yy++) for (let zz = Math.floor(box[2]); zz <= Math.floor(box[5]); zz++) if (info.fluid[w.getState(xx, yy, zz)] & 3) return false;
-    const ox = this.x, oy = this.y, oz = this.z;
-    this.x = x; this.y = by; this.z = z; this.ox = x; this.oy = by; this.oz = z; this.vx = this.vy = this.vz = 0; this.nav.stop();
-    // (entity event 46: the portal particles between the two places)
-    for (let i = 0; i < 128; i++) {
-      const t = i / 127; w.particle('portal', ox + (x - ox) * t + (this.rnd.double() - 0.5) * this.width * 2, oy + (by - oy) * t + this.rnd.double() * this.height, oz + (z - oz) * t + (this.rnd.double() - 0.5) * this.width * 2, (this.rnd.float() - 0.5) * 0.2, (this.rnd.float() - 0.5) * 0.2, (this.rnd.float() - 0.5) * 0.2);
-    }
-    w.gameEvent?.('teleport', ox, oy, oz, this);
-    return true;
   }
   /** FoxBehaviorGoal.alertable: something that keeps it awake within twelve blocks (six up and down) */
   alertable(): boolean {

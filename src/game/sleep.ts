@@ -4,6 +4,12 @@ import type { Game } from '../engine/game';
 import { F } from '../shared/stateinfo';
 import { noCollision } from './mobs/physics';
 import { InBedScreen } from '../ui/screens';
+import { renderText } from './cmd/text';
+
+/** BedRule (the environment attributes gameplay/bed_rule and gameplay/straw_bed_rule of the dimension) */
+interface BedRule { can_sleep: string; can_set_spawn: string; destroy_on_use?: boolean; destroy_on_leave?: boolean; error_message?: unknown }
+/** BedRule.CAN_SLEEP_WHEN_DARK, the attribute's default */
+const WHEN_DARK: BedRule = { can_sleep: 'when_dark', can_set_spawn: 'always', error_message: { translate: 'block.minecraft.bed.no_sleep' } };
 
 const STEP: Record<string, [number, number]> = { north: [0, -1], south: [0, 1], west: [-1, 0], east: [1, 0] };
 const CLOCKWISE: Record<string, string> = { north: 'east', east: 'south', south: 'west', west: 'north' };
@@ -64,7 +70,7 @@ export class Sleep {
   private explodeAnchor(x: number, y: number, z: number) {
     const g = this.game;
     g.sim.setBlock(x, y, z, 0, 3);
-    g.mobs.explode({ x: x + 0.5, y: y + 0.5, z: z + 0.5, radius: 5, kind: 'tnt', fire: true });
+    g.mobs.explode({ x: x + 0.5, y: y + 0.5, z: z + 0.5, radius: 5, kind: 'block', fire: true, damage: 'bad_respawn_point' });
   }
   /** RespawnAnchorBlock.findStandUpPosition: around it, then a level down, a level up, and on top; safe places first */
   private anchorStandUp(x: number, y: number, z: number): number[] | null {
@@ -81,37 +87,61 @@ export class Sleep {
     const nd = part === 'foot' ? 1 : -1, other = w.getState(x + st[0] * nd, y, z + st[1] * nd);
     if (b.name(other) !== name || b.get(other, 'part') === part) return;
     if (part !== 'head') { x += st[0]; z += st[1]; state = other; }
-    // BedRule.explodes: in the Nether and the End a bed blows up when used (BedBlock.useWithoutItem)
-    if (g.dim !== 'minecraft:overworld') {
+    // AbstractBedBlock.useWithoutItem: the dimension's rule for the bed; one destroyed on use says why (if it has words for it)
+    const rule = this.rule(name);
+    if (rule.destroy_on_use) {
+      const msg = this.ruleText(rule); if (msg) g.overlayMessage(msg);
+      // StrawBedBlock.destroyOnUse: it falls apart; BedBlock.destroyOnUse: both halves go and it blows up where it was
+      // (badRespawnPointExplosion, ExplosionInteraction.BLOCK, with fire)
+      if (name === 'straw_bed') { this.destroyStrawBed(x, y, z); return; }
       g.sim.removeBlock(x, y, z); const ox = x - st[0], oz = z - st[1];
       if (b.name(w.getState(ox, y, oz)) === name) g.sim.removeBlock(ox, y, oz);
-      g.mobs.explode({ x: x + 0.5, y: y + 0.5, z: z + 0.5, radius: 5, kind: 'tnt', fire: true });
+      g.mobs.explode({ x: x + 0.5, y: y + 0.5, z: z + 0.5, radius: 5, kind: 'block', fire: true, damage: 'bad_respawn_point' });
       return;
     }
-    if (b.get(state, 'occupied') === 'true') { g.overlayMessage(g.uiAssets.tr('block.minecraft.bed.occupied')); return; }
-    const problem = this.start(x, y, z, state, facing);
-    if (problem) g.overlayMessage(g.uiAssets.tr(problem));
+    // (kickVillagerOutOfBed: a villager asleep in it is woken instead)
+    if (b.get(state, 'occupied') === 'true') { if (!g.mobs.wakeVillagerIn(x, y, z)) g.overlayMessage(g.uiAssets.tr('block.minecraft.bed.occupied')); return; }
+    const problem = this.start(x, y, z, state, facing, rule);
+    if (problem) g.overlayMessage(problem);
   }
-  /** ServerPlayer.startSleepInBed: the translation key of what is in the way, or null */
-  private start(x: number, y: number, z: number, state: number, facing: string): string | null {
+  /** AbstractBedBlock.getBedRule: the dimension's bed_rule (straw_bed_rule for a straw bed) */
+  rule(blockName: string): BedRule {
+    const r = this.game.dimAttr(blockName === 'straw_bed' ? 'gameplay/straw_bed_rule' : 'gameplay/bed_rule');
+    return r && typeof r === 'object' && typeof r.can_sleep === 'string' ? (r as BedRule) : WHEN_DARK;
+  }
+  /** BedRule.Rule.test: always, when it is dark outside (Level.isDarkOutside: no fixed time and the sky darkened by four), never */
+  private ruleHolds(r: string): boolean { const g = this.game; return r === 'always' || (r === 'when_dark' && !g.dimType()?.has_fixed_time && g.skyDarken() >= 4); }
+  private ruleText(rule: BedRule): string | null { const g = this.game; return rule.error_message === undefined ? null : renderText(rule.error_message, { source: null, tr: (k, ...a) => g.uiAssets.tr(k, ...a) }); }
+  /** StrawBedBlock.destroyBed: its sound, and the half used goes (the other follows it, BedBlock.updateShape) */
+  destroyStrawBed(x: number, y: number, z: number) {
+    const g = this.game;
+    g.sounds.play('block.straw_bed.break_leave', 1, 1, [x + 0.5, y + 0.5, z + 0.5]);
+    g.sim.setBlock(x, y, z, 0, 3);
+  }
+  /** ServerPlayer.startSleepInBed: what is in the way (its words), or null */
+  private start(x: number, y: number, z: number, state: number, facing: string, rule: BedRule): string | null {
     const g = this.game, w = g.world, info = g.info, p = g.player, sv = g.survival, st = STEP[facing];
     if (this.bed || sv.dead) return null;
     const reach = (bx: number, bz: number) => Math.abs(p.x - (bx + 0.5)) <= 3 && Math.abs(p.y - y) <= 2 && Math.abs(p.z - (bz + 0.5)) <= 3;
-    if (!reach(x, z) && !reach(x - st[0], z - st[1])) return 'block.minecraft.bed.too_far_away';
+    const tr = (k: string) => g.uiAssets.tr(k);
+    const canSleep = this.ruleHolds(rule.can_sleep), canSetSpawn = this.ruleHolds(rule.can_set_spawn);
+    if (!reach(x, z) && !reach(x - st[0], z - st[1])) return tr('block.minecraft.bed.too_far_away');
     const free = (bx: number, bz: number) => !(info.flags[w.getState(bx, y + 1, bz)] & F.SUFFOCATING);
-    if (!free(x, z) || !free(x - st[0], z - st[1])) return 'block.minecraft.bed.obstructed';
-    // BedRule of the overworld: the spawn point is always set, sleeping needs darkness
-    const old = this.respawn;
-    this.respawn = { x, y, z, yaw: p.yaw };
-    if (!old || old.x !== x || old.y !== y || old.z !== z) g.chat(g.uiAssets.tr('block.minecraft.set_spawn'));
-    if (g.skyDarken() < 4) return 'block.minecraft.bed.no_sleep';
+    if (!free(x, z) || !free(x - st[0], z - st[1])) return tr('block.minecraft.bed.obstructed');
+    // (the rule says whether the spawn point is set here, and whether one may sleep now; BedRule.asProblem: its message)
+    if (canSetSpawn) {
+      const old = this.respawn;
+      this.respawn = { x, y, z, yaw: p.yaw, ...(g.dim !== 'minecraft:overworld' ? { dim: g.dim } : {}) };
+      if (!old || old.x !== x || old.y !== y || old.z !== z) g.chat(tr('block.minecraft.set_spawn'));
+    }
+    if (!canSleep) return this.ruleText(rule);
     if (!sv.creative) {
       // Monster.isPreventingPlayerRest: any monster within 8 blocks sideways and 5 up or down of the bed
       const cx = x + 0.5, cz = z + 0.5;
       for (const m of g.mobs.list) {
         if (!m.def.monster || !m.alive) continue;
         const mb = m.box();
-        if (mb[0] < cx + 8 && mb[3] > cx - 8 && mb[1] < y + 5 && mb[4] > y - 5 && mb[2] < cz + 8 && mb[5] > cz - 8) return 'block.minecraft.bed.not_safe';
+        if (mb[0] < cx + 8 && mb[3] > cx - 8 && mb[1] < y + 5 && mb[4] > y - 5 && mb[2] < cz + 8 && mb[5] > cz - 8) return tr('block.minecraft.bed.not_safe');
       }
     }
     // LivingEntity.startSleeping: onto the mattress, an eighth above the top of the bed
@@ -123,7 +153,8 @@ export class Sleep {
     // last rest starts over
     this.bed = [x, y, z]; this.facing = facing; this.counter = 0; sv.timeSinceRest = 0;
     sv.stats.custom(g.blocks.name(state) === 'straw_bed' ? 'sleep_in_straw_bed' : 'sleep_in_bed');
-    g.advancements.plain('slept_in_bed');
+    // (SLEPT_IN_BED only where the bed may set the spawn point)
+    if (canSetSpawn) g.advancements.plain('slept_in_bed');
     // ServerPlayer.startSleepInBed: with the game rule players_sleeping_percentage over a hundred no night can be slept through
     if (g.rules.playersSleepingPercentage > 100) g.overlayMessage(g.uiAssets.tr('sleep.not_possible'));
     g.ui.open(new InBedScreen(g));
@@ -136,6 +167,9 @@ export class Sleep {
     this.bed = null; this.counter = forceful ? 0 : 100;
     if (this.isBed(s)) {
       g.sim.setBlock(bed[0], bed[1], bed[2], g.blocks.with(s, 'occupied', 'false'), 3);
+      // AbstractBedBlock.onStopSleeping: a bed whose rule destroys it on leaving (a straw bed in the overworld) falls apart
+      const name = g.blocks.name(s);
+      if (this.rule(name).destroy_on_leave && name === 'straw_bed') this.destroyStrawBed(bed[0], bed[1], bed[2]);
       const pos = this.standUp(bed[0], bed[1], bed[2], g.blocks.get(s, 'facing') ?? this.facing, p.yaw) ?? [bed[0] + 0.5, bed[1] + 1.1, bed[2] + 0.5];
       this.place(pos, bed);
     }

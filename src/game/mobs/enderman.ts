@@ -40,35 +40,29 @@ export class Enderman extends Mob {
     let dx = this.x - t.x, dy = this.y + this.height * 0.5 - t.eyeY, dz = this.z - t.z; const l = Math.hypot(dx, dy, dz) || 1; dx /= l; dy /= l; dz /= l;
     return this.teleportTo(this.x + (this.rnd.double() - 0.5) * 8 - dx * 16, this.y + (this.rnd.int(16) - 8) - dy * 16, this.z + (this.rnd.double() - 0.5) * 8 - dz * 16);
   }
-  /** LivingEntity.randomTeleport: down to the ground, where it fits and is dry, then the particles and sounds */
+  /**
+   * Enderman.teleport: not as a passenger; LivingEntity.randomTeleport avoiding enderman_does_not_teleport_to (fire, cacti,
+   * magma, berry bushes, wither roses, dripstone, powder snow, bedrock); then GameEvent.TELEPORT where it was, and unless
+   * silent the trail of level event 2018 and the sound at both places
+   */
   teleportTo(x: number, y: number, z: number): boolean {
-    // (held inside the world border: WorldBorder.clampVec3ToBound)
-    [x, z] = clampToBorder(x, z);
-    const w = this.world, info = w.info, bx = Math.floor(x), bz = Math.floor(z);
-    if (!w.isLoaded(bx, bz)) return false;
-    let by = Math.floor(y), found = false;
-    while (by > w.minY) {
-      const s = w.getState(bx, by - 1, bz);
-      if (info.flags[s] & 8 /* SOLID: blocks motion */) { found = true; break; }
-      by--;
-    }
-    if (!found) return false;
-    // Enderman.canRandomlyTeleportTo: no water underfoot; the tag enderman_does_not_teleport_to is left to the solid check
-    if ((info.fluid[w.getState(bx, by - 1, bz)] & 3) === 1) return false;
-    const ox = this.x, oy = this.y, oz = this.z, nx = x, ny = by, nz = z, hw = this.width / 2, box = [nx - hw, ny, nz - hw, nx + hw, ny + this.height, nz + hw];
-    if (!noCollision(w, w.blocks, info, box)) return false;
-    for (let xx = Math.floor(box[0]); xx <= Math.floor(box[3]); xx++) for (let yy = Math.floor(box[1]); yy <= Math.floor(box[4]); yy++) for (let zz = Math.floor(box[2]); zz <= Math.floor(box[5]); zz++) if (info.fluid[w.getState(xx, yy, zz)] & 3) return false;
-    this.x = nx; this.y = ny; this.z = nz; this.ox = nx; this.oy = ny; this.oz = nz; this.vx = this.vy = this.vz = 0; this.nav.stop();
-    // level event 2018: a trail of portal particles between the two places
-    for (let i = 0; i < 128; i++) {
-      const t = i / 127, px = ox + (nx - ox) * t + (this.rnd.double() - 0.5) * this.width * 2, py = oy + (ny - oy) * t + this.rnd.double() * this.height, pz = oz + (nz - oz) * t + (this.rnd.double() - 0.5) * this.width * 2;
-      w.particle('portal', px, py, pz, (this.rnd.float() - 0.5) * 0.2, (this.rnd.float() - 0.5) * 0.2, (this.rnd.float() - 0.5) * 0.2);
-    }
-    w.sound('entity.enderman.teleport', ox, oy, oz, 1, 1); this.playSound('entity.enderman.teleport', 1, 1);
-    // GameEvent.TELEPORT where it was
+    if (this.vehicle) return false;
+    const w = this.world, ox = this.x, oy = this.y, oz = this.z;
+    if (!this.randomTeleport(x, y, z, true, 'enderman_does_not_teleport_to')) return false;
     w.gameEvent?.('teleport', ox, oy, oz, this);
+    if (!this.data.silent) {
+      // level event 2018: 128 portal particles between the two places, an enderman's size
+      const nx = this.x, ny = this.y, nz = this.z;
+      for (let i = 0; i < 128; i++) {
+        const t = this.rnd.double(), px = nx + (ox - nx) * t + (this.rnd.double() - 0.5) * this.width * 2, py = ny + (oy - ny) * t + this.rnd.double() * this.height, pz = nz + (oz - nz) * t + (this.rnd.double() - 0.5) * this.width * 2;
+        w.particle('portal', px, py, pz, (this.rnd.float() - 0.5) * 0.2, (this.rnd.float() - 0.5) * 0.2, (this.rnd.float() - 0.5) * 0.2);
+      }
+      w.sound('entity.enderman.teleport', ox, oy, oz, 1, 1); this.playSound('entity.enderman.teleport', 1, 1);
+    }
     return true;
   }
+  /** Enderman.canRandomlyTeleportTo: not over water */
+  canRandomlyTeleportTo(x: number, y: number, z: number): boolean { return (this.world.info.fluid[this.world.getState(Math.floor(x), Math.floor(y) - 1, Math.floor(z))] & 3) !== 1; }
   hurt(type: string, amount: number, src: import('./entity').HurtSource | null = null): boolean {
     if (!this.alive) return false;
     // projectiles never land: it teleports away (up to 64 tries)
