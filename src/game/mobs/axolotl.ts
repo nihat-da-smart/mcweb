@@ -201,7 +201,7 @@ export function axolotl(): MobDef {
   return {
     type: 'axolotl', width: 0.75, height: 0.42, eye: 0.2751, babyWidth: 0.375, babyHeight: 0.21, babyEye: 0.09375,
     maxHealth: 14, speed: 1, attackDamage: 2, stepHeight: 1, shadow: 0.5, food: 'axolotl_food', category: 'axolotls', placement: 'water',
-    notPushedByFluid: true, maxAir: 6000, swimSound: 'entity.axolotl.swim',
+    notPushedByFluid: true, maxAir: 6000, swimSound: 'entity.axolotl.swim', splashSound: 'entity.axolotl.splash',
     sounds: { hurt: 'entity.axolotl.hurt', death: 'entity.axolotl.death' },
     // Axolotl.getAmbientSound and playAmbientSound: none while it plays dead
     sound: (m, kind) => (kind === 'ambient' ? ((m as Axolotl).playingDead ? undefined : m.inWater ? 'entity.axolotl.idle_water' : 'entity.axolotl.idle_air') : `entity.axolotl.${kind}`),

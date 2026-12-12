@@ -1106,11 +1106,18 @@ export class Advancements {
   /** a trigger with only an entity (SummonedEntityTrigger, TameAnimalTrigger, ...) */
   entityOnly(trigger: string, e: Ent) { const ctx = this.entityCtx(e); this.fire(trigger, (c) => c.entity === undefined || this.cond(c.entity, ctx)); }
   /** ItemUsedOnLocationTrigger: PLACED_BLOCK, ITEM_USED_ON_BLOCK, ALLAY_DROP_ITEM_ON_BLOCK (the block where it happened) */
-  usedOnLocation(trigger: 'placed_block' | 'item_used_on_block' | 'allay_drop_item_on_block', x: number, y: number, z: number, tool: ItemStack | null) {
+  /**
+   * ItemUsedOnLocationTrigger, DefaultBlockInteractionTrigger (a block used without the item, by the main hand) and
+   * AnyBlockInteractionTrigger (any use of a block that did something): the `location` predicate at the block's middle
+   */
+  usedOnLocation(trigger: 'placed_block' | 'item_used_on_block' | 'allay_drop_item_on_block' | 'default_block_use' | 'any_block_use', x: number, y: number, z: number, tool: ItemStack | null) {
     if (!this.on(trigger)) return;
-    const ctx: Ctx = { ent: this.playerEnt(), origin: [x + 0.5, y + 0.5, z + 0.5], state: this.g.world.getState(x, y, z), tool: tool ?? { id: 'air', count: 0 } };
+    const ctx: Ctx = { ent: this.playerEnt(), origin: [x + 0.5, y + 0.5, z + 0.5], state: this.g.world.getState(x, y, z) };
+    if (trigger !== 'default_block_use') ctx.tool = tool ?? { id: 'air', count: 0 };
     this.fire(trigger, (c) => c.location === undefined || this.cond(c.location, ctx));
   }
+  /** UsedEnderEyeTrigger: the square of the level distance from the player to the stronghold the eye flies to */
+  usedEnderEye(sqr: number) { if (this.on('used_ender_eye')) this.fire('used_ender_eye', (c) => c.distance === undefined || boundsSqr(c.distance, sqr)); }
   /** a trigger of a block (EnterBlockTrigger, SlideDownBlockTrigger, BeeNestDestroyedTrigger): its kind and its state */
   private blockOk(c: any, s: number): boolean { return this.blockMatches(c.blocks, c.state, s); }
   enterBlock(s: number) { if (this.on('enter_block')) this.fire('enter_block', (c) => this.blockOk(c, s)); }

@@ -52,7 +52,8 @@ export class Raid implements RaidRef {
     const amp = this.game.survival.effects.amp('raid_omen'); if (amp < 0) return false;
     this.omenLevel = Math.min(Math.max(this.omenLevel + amp + 1, 0), this.maxOmen);
     // the raid_trigger statistic of the player whose omen started it (before its first wave)
-    if (this.groupsSpawned === 0) this.game.survival.stats.custom('raid_trigger');
+    // (and CriteriaTriggers.RAID_OMEN, the voluntary_exile trigger)
+    if (this.groupsSpawned === 0) { this.game.survival.stats.custom('raid_trigger'); this.game.advancements.plain('voluntary_exile'); }
     return true;
   }
   private get totalAlive() { let n = 0; for (const s of this.groups.values()) n += s.size; return n; }

@@ -5,7 +5,7 @@ import type { GameData, Items, ItemStack, FireworkExplosion } from './items';
 import type { Enchantments } from './enchant';
 import { LegacyRandom } from '../gen/random';
 import { applySetStewEffect } from './stew';
-import { fromPlain, plain, merge, compound, readTag, type Compound } from './cmd/tag';
+import { fromPlain, plain, merge, compound, readTag, snbt, type Compound } from './cmd/tag';
 import { componentsTag, setComponent } from './cmd/itemnbt';
 import { applyDyes } from './recipes';
 
@@ -25,7 +25,7 @@ export interface LootCtx {
   /** the damage type that killed the mob (LootContextParams.DAMAGE_SOURCE) */
   damageType?: string;
   /** the block entity of the broken block, taken before the block went (LootContextParams.BLOCK_ENTITY) */
-  be?: { items?: (ItemStack | null)[]; customName?: string; patterns?: { pattern: string; color: string }[]; itemName?: string; rarity?: string; bees?: unknown[]; sherds?: string[]; profile?: string; noteSound?: string } | null;
+  be?: { items?: (ItemStack | null)[]; customName?: string; patterns?: { pattern: string; color: string }[]; itemName?: string; rarity?: string; bees?: unknown[]; sherds?: string[]; profile?: string; noteSound?: string; lock?: Record<string, unknown> } | null;
   /** the score holders and custom names of THIS_ENTITY and of the killer (a player's name, a mob's uuid), for scores and copy_name */
   holder?: string | null; name?: string; killerHolder?: string | null; killerName?: string; killerIsPlayer?: boolean;
 }
@@ -66,7 +66,7 @@ export class Loot {
   /** the context being rolled, for the number providers that need it */
   private cur: LootCtx | null = null;
   /** the block entity a block's loot reads (set by the game) */
-  blockEntityAt: ((x: number, y: number, z: number) => { items?: (ItemStack | null)[]; customName?: string; patterns?: { pattern: string; color: string }[]; itemName?: string; rarity?: string; bees?: unknown[]; sherds?: string[]; profile?: string; noteSound?: string } | null) | null = null;
+  blockEntityAt: ((x: number, y: number, z: number) => { items?: (ItemStack | null)[]; customName?: string; patterns?: { pattern: string; color: string }[]; itemName?: string; rarity?: string; bees?: unknown[]; sherds?: string[]; profile?: string; noteSound?: string; lock?: Record<string, unknown> } | null) | null = null;
   /** the loot table a block uses: its own, the one of the block it drops like, or none */
   tableOf(block: string): any | null {
     const e = this.info.extras[block];
@@ -305,6 +305,8 @@ export class Loot {
         const inc: string[] = (f.include ?? []).map((n: string) => short(n));
         if (inc.includes('container') && be.items?.some((i) => i)) s.container = be.items.map((i) => (i ? this.items.copy(i) : null));
         if (inc.includes('custom_name') && be.customName !== undefined) s.name = be.customName;
+        // (BaseContainerBlockEntity.collectImplicitComponents: the lock, kept by a shulker box)
+        if (inc.includes('lock') && be.lock !== undefined) (s.extra ??= {})['minecraft:lock'] = snbt(fromPlain(be.lock));
         if (inc.includes('banner_patterns') && be.patterns?.length) s.patterns = be.patterns.map((l) => ({ ...l }));
         if (inc.includes('item_name') && be.itemName) s.itemName = be.itemName;
         if (inc.includes('rarity') && be.rarity) s.rarity = be.rarity;

@@ -522,6 +522,8 @@ export class ItemUse {
       void g.world.ask({ type: 'locate', ids, x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) }).then((r) => {
         const st = sv.inv.items[slot]; if (!r?.pos || !st || st.id !== 'ender_eye' || g.world !== w0) return;
         g.projectiles.throwEye(st, x, y, z, r.pos[0], r.pos[1], r.pos[2]);
+        // (UsedEnderEyeTrigger: the level distance to the stronghold, squared)
+        { const dx = g.player.x - r.pos[0], dz = g.player.z - r.pos[2]; g.advancements.usedEnderEye(dx * dx + dz * dz); }
         g.sounds.play('entity.ender_eye.launch', 1, 0.33 + Math.random() * (0.5 - 0.33), [p.x, p.y, p.z]);
         if (!sv.creative) { st.count--; if (st.count <= 0) sv.inv.items[slot] = null; }
       });

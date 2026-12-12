@@ -1289,7 +1289,7 @@ export function piglinMobs(h: PiglinHooks): Record<string, MobDef> {
     hoglin: {
       type: 'hoglin', width: 1.3964844, height: 1.4, eye: 1.19, babyWidth: 0.75, babyHeight: 0.85, babyEye: 0.625, maxHealth: 40, speed: f(0.3), attackDamage: 6, xp: 5,
       knockbackResistance: 0.6, shadow: 0.7, food: 'hoglin_food', babyChance: 0, category: 'monster', create: (w, d) => new Hoglin(w, d, h),
-      sounds: { ambient: 'entity.hoglin.ambient', hurt: 'entity.hoglin.hurt', death: 'entity.hoglin.death', step: 'entity.hoglin.step' }, swimSound: 'entity.hostile.swim',
+      sounds: { ambient: 'entity.hoglin.ambient', hurt: 'entity.hoglin.hurt', death: 'entity.hoglin.death', step: 'entity.hoglin.step' }, swimSound: 'entity.hostile.swim', splashSound: 'entity.hostile.splash',
       sound: (m, kind) => (kind === 'ambient' ? (m as Hoglin).activitySound() : `entity.hoglin.${kind}`),
       // Hoglin.finalizeSpawn: one in five a baby; Hoglin.getBreedOffspring: the young of a pair stay
       equip: (m) => { if (m.rnd.float() < 0.2) m.age = -24000; },

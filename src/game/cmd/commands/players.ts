@@ -278,6 +278,12 @@ function lookAt(e: Ent, eyes: boolean, p: Vec3) {
 }
 function performTeleport(c: Cmd, e: Ent, p: Vec3, yaw: number, pitch: number) {
   if (p[1] < -2.0e7 || p[1] >= 2.0e7 || Math.abs(p[0]) >= 3.0e7 || Math.abs(p[2]) >= 3.0e7) throw c.fail('commands.teleport.invalidPosition');
+  // (TeleportCommand.performTeleport into the source's level: the player taken to another dimension goes there, as through
+  // ServerPlayer.teleport with a TeleportTransition; the world opens again there with the player in place)
+  if (e.isPlayer && c.src.dim && c.src.dim !== c.g.dim) {
+    void c.g.changeDimension({ dim: c.src.dim, x: p[0], y: p[1], z: p[2], yaw: wrapDegrees(yaw), pitch: wrapDegrees(pitch), vx: 0, vy: 0, vz: 0 });
+    return;
+  }
   e.teleport(p[0], p[1], p[2], wrapDegrees(yaw), wrapDegrees(pitch));
 }
 function toPos(c: Cmd, ents: Ent[], rot: [number, number] | null, look: ((e: Ent) => void) | null) {

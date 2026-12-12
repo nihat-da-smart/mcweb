@@ -145,7 +145,8 @@ export class Sounds {
    * play a sound event. pos = world position for attenuation and panning; omit for UI sounds. source: the SoundSource when
    * it is not the one the event's name gives
    */
-  play(event: string, volume = 1, pitch = 1, pos?: [number, number, number], source?: string) {
+  /** `flat`: placed, but heard as loud at any distance (SoundInstance.Attenuation.NONE) */
+  play(event: string, volume = 1, pitch = 1, pos?: [number, number, number], source?: string, flat = false) {
     if (!this.available) return;
     const s = this.pick(event); if (!s) return;
     // AbstractSoundInstance.getVolume: the volume asked for times the variant's; the range grows with it past 1
@@ -157,7 +158,8 @@ export class Sounds {
     let vol = Math.min(Math.max(iv, 0), 1), pan = 0, dir: [number, number, number] | null = null;
     if (pos) {
       const at = this.place(pos[0], pos[1], pos[2], max);
-      if (at.vol <= 0) return; vol *= at.vol; pan = at.pan; dir = at.dir;
+      if (!flat) { if (at.vol <= 0) return; vol *= at.vol; }
+      pan = at.pan; dir = at.dir;
     }
     const rate = Math.min(Math.max(pitch * s.pitch, 0.5), 2);
     void this.buffer(s.name).then((buf) => {

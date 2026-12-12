@@ -260,8 +260,8 @@ export class Env {
    * fills a 16x16 RGBA lightmap (lightmap.fsh): `nightVision` lifts the ambient light to the night vision colour, `darken`
    * (BossOverlayWorldDarkeningFactor) tints everything towards a dim red
    */
-  lightmap(out: Uint8Array, partial: number, gamma = 0.5, nightVision = 0, darken = 0, darkScale = 0) {
-    const skyFactor = this.get('visual/sky_light_factor', partial) as number, blockFactor = this.flicker + 1.4;
+  lightmap(out: Uint8Array, partial: number, gamma = 0.5, nightVision = 0, darken = 0, darkScale = 0, skyBoost = 0) {
+    const skyFactor = (this.get('visual/sky_light_factor', partial) as number) + skyBoost, blockFactor = this.flicker + 1.4;
     const tint = this.get('visual/block_light_tint', partial) as Vec, skyCol = this.get('visual/sky_light_color', partial) as Vec, amb0 = this.get('visual/ambient_light_color', partial) as Vec;
     const nv = this.get('visual/night_vision_color', partial) as Vec, amb = [0, 1, 2].map((i) => Math.max(amb0[i], nv[i] * nightVision)), dk = [0.7, 0.6, 0.6];
     const bright = (l: number) => l / (4 - 3 * l);

@@ -28,6 +28,8 @@ if (fs.existsSync(path.join(tex, 'painting'))) walk(path.join(tex, 'painting'), 
 if (fs.existsSync(path.join(tex, 'map'))) walk(path.join(tex, 'map'), path.join(dst, '_map'));
 // rain and snow (WeatherEffectRenderer)
 for (const n of ['rain', 'snow', 'end_sky']) if (fs.existsSync(path.join(tex, 'environment', n + '.png'))) { fs.mkdirSync(path.join(dst, '_env'), { recursive: true }); fs.copyFileSync(path.join(tex, 'environment', n + '.png'), path.join(dst, '_env', n + '.png')); }
+// the End's flash (SkyRenderer.END_FLASH_SPRITE, in the celestial atlas)
+if (fs.existsSync(path.join(tex, 'environment', 'celestial', 'end_flash.png'))) { fs.mkdirSync(path.join(dst, '_env'), { recursive: true }); fs.copyFileSync(path.join(tex, 'environment', 'celestial', 'end_flash.png'), path.join(dst, '_env', 'end_flash.png')); }
 // the world border's forcefield (WorldBorderRenderer.FORCEFIELD_LOCATION)
 if (fs.existsSync(path.join(tex, 'misc', 'forcefield.png'))) { fs.mkdirSync(path.join(dst, '_env'), { recursive: true }); fs.copyFileSync(path.join(tex, 'misc', 'forcefield.png'), path.join(dst, '_env', 'forcefield.png')); }
 // armour trims (PalettedTextureManager): each pattern of each armour layer in the colours of each trim palette, as

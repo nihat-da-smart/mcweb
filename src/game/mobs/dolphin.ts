@@ -284,7 +284,9 @@ export function dolphin(): MobDef {
     type: 'dolphin', width: 0.9, height: 0.6, eye: 0.3, babyWidth: f(0.9 * 0.65), babyHeight: f(0.6 * 0.65), babyEye: 0.09375,
     maxHealth: 10, speed: 1.2, attackDamage: 3, shadow: 0.7, category: 'water_creature', placement: 'water', notPushedByFluid: true, maxAir: 4800, fullBreath: true, babyHarmless: true,
     xp: undefined, ambientInterval: 120, babyChance: 0.1, maxCluster: 4, food: '', fixedAge: false,
-    sounds: { hurt: 'entity.dolphin.hurt', death: 'entity.dolphin.death' }, swimSound: 'entity.dolphin.swim',
+    sounds: { hurt: 'entity.dolphin.hurt', death: 'entity.dolphin.death' }, swimSound: 'entity.dolphin.swim', splashSound: 'entity.dolphin.splash',
+    // Dolphin.playAttackSound
+    onHit: (m) => m.playSound('entity.dolphin.attack', 1, 1),
     sound: (m, kind) => kind === 'ambient' ? (m.inWater ? 'entity.dolphin.ambient_water' : 'entity.dolphin.ambient') : `entity.dolphin.${kind}`,
     create: (w, d) => new Dolphin(w, d),
     // AgeableWaterCreature.checkSurfaceAgeableWaterCreatureSpawnRules: from the sea level down thirteen blocks, water below and above

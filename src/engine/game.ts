@@ -39,7 +39,7 @@ import { Entities as CmdEntities } from '../game/cmd/ents';
 import { CommandStorage } from '../game/cmd/storage';
 import { inStyle } from '../game/cmd/source';
 import { entityData, loadEntityData, uuidOfTag } from '../game/cmd/entitydata';
-import { compareNbt, toJson, fromJson, NbtPath, isNumeric, doubleValue, put, long, compound, snbt, merge, readCompound, parseTag, type Compound } from '../game/cmd/tag';
+import { compareNbt, toJson, fromJson, NbtPath, isNumeric, doubleValue, put, long, compound, snbt, merge, readCompound, parseTag, plain, type Compound } from '../game/cmd/tag';
 import { loadBlockEntityData, blockEntityData } from '../game/cmd/bedata';
 import { templateEntity } from '../game/cmd/commands/place';
 import { Displays, type Display } from '../game/displays';
@@ -105,7 +105,8 @@ import { Icons } from '../ui/icons';
 import { Hud } from '../ui/hud';
 import { SubtitleOverlay } from '../ui/subtitles';
 import { ToastManager } from '../ui/toasts';
-import { Advancements } from '../game/advancements';
+import { Advancements, stripNs } from '../game/advancements';
+import { EndFlash, directionFromRotation } from './endflash';
 import { AdvancementsScreen, AdvancementToast } from '../ui/advancements';
 import { RecipeBook } from '../game/recipebook';
 import { RecipeToast } from '../ui/recipebook';
@@ -285,6 +286,8 @@ export class Game {
   renderer!: Renderer; ui!: UiManager; uiAssets!: UiAssets; icons!: Icons; hud!: Hud; guiEntity: GuiEntity | null = null;
   /** the overworld clock's fraction of a tick and rate (its ticks are dayTime, its pause the rule clockPaused), and the End's clock */
   dayPartial = 0; dayRate = 1; endClock = { total: 0, partial: 0, rate: 1, paused: false };
+  /** ClientLevel.endFlashState (in a dimension with the End's sky) and the ticks until its sound is heard */
+  endFlash = new EndFlash(); private endFlashSound = 0;
   /**
    * ServerPlayer.camera and Minecraft.cameraEntity: what a spectator sees through (a mob clicked on, or /spectate); its eyes
    * come half way nearer each tick (Camera.eyeHeight). null: the player's own
@@ -1464,6 +1467,7 @@ export class Game {
     // BaseContainerBlockEntity: the name, the contents; RandomizableContainerBlockEntity: the loot table not yet rolled
     if (be.items && CONTAINERS.has(be.type)) st.container = be.items.map((i) => (i ? items.copy(i) : null));
     if (be.customName !== undefined) st.name = be.customName;
+    if (be.lock !== undefined) (st.extra ??= {})['minecraft:lock'] = snbt(fromPlain(be.lock));
     if (be.lootTable) (st.extra ??= {})['minecraft:container_loot'] = `{loot_table:"${be.lootTable}"${be.lootSeed && be.lootSeed !== '0' ? `,seed:${be.lootSeed}L` : ''}}`;
     // BannerBlockEntity: its patterns (an ominous banner's item name and rarity kept with it)
     if (be.type === 'banner') { if (be.patterns?.length) st.patterns = be.patterns.map((l) => ({ ...l })); if (be.itemName) st.itemName = be.itemName; if (be.rarity) st.rarity = be.rarity; }
@@ -1814,9 +1818,27 @@ export class Game {
     this.survival.blockEntities.byPlayer = true;
     try { this.openMenuFor(x, y, z, state, quiet); } finally { this.survival.blockEntities.byPlayer = false; }
   }
+  /**
+   * BaseContainerBlockEntity.canUnlock: a container with a lock opens only for a spectator or a player whose main hand holds
+   * an item its predicate takes; else "... is locked!" over the hotbar and the locked chest's sound for the player alone
+   */
+  private unlocks(be: import('../game/blockentity').BlockEntity | null | undefined, defaultName: string): boolean {
+    const sv = this.survival;
+    if (!be || be.lock === undefined || sv.spectator) return true;
+    if (this.advancements.item(stripNs(be.lock), sv.inv.held)) return true;
+    const a = this.uiAssets;
+    this.overlayMessage(a.tr('container.isLocked', be.customName ?? a.tr(defaultName)));
+    this.sounds.play('block.chest.locked', 1, 1, undefined, 'block');
+    return false;
+  }
   private openMenuFor(x: number, y: number, z: number, state: number, quiet: boolean) {
     const sv = this.survival, bes = sv.blockEntities, b = this.blocks, name = b.name(state), a = this.uiAssets, is = (c: string) => this.info.isA(name, c);
     let screen: Screen | null = null;
+    // (the lock of a container other than a chest, whose halves are looked at below; BeaconBlockEntity.createMenu)
+    if (!is('ChestBlock')) {
+      const LOCK_NAMES: Record<string, string> = { barrel: 'container.barrel', dispenser: 'container.dispenser', dropper: 'container.dropper', hopper: 'container.hopper', furnace: 'container.furnace', blast_furnace: 'container.blast_furnace', smoker: 'container.smoker', brewing_stand: 'container.brewing', crafter: 'container.crafter', beacon: 'container.beacon' };
+      if (!this.unlocks(bes.get(x, y, z), is('ShulkerBoxBlock') ? 'container.shulkerBox' : LOCK_NAMES[name] ?? 'container.chest')) return;
+    }
     // the block the menu belongs to: the same kind of block must stay in its place
     let valid = (s: number) => b.name(s) === name;
     // (a smithing table is a crafting table of its own kind: SmithingTableBlock extends CraftingTableBlock)
@@ -1912,8 +1934,12 @@ export class Game {
       if (is('ChestBlock') && type && type !== 'single') {
         const f = ['north', 'east', 'south', 'west'].indexOf(b.get(state, 'facing')!), d = [[0, -1], [1, 0], [0, 1], [-1, 0]][(f + (type === 'left' ? 1 : 3)) & 3];
         const ox = x + d[0], oz = z + d[1], other = this.world.getState(ox, y, oz), ob = b.name(other) === name ? bes.ensure(ox, y, oz) : null;
+        // (ChestBlock.MENU_PROVIDER_COMBINER: both halves must open, the first one asked first)
+        if (ob && !(this.unlocks(type === 'right' ? be : ob, 'container.chest') && this.unlocks(type === 'right' ? ob : be, 'container.chest'))) return;
         if (ob) { const ol = { items: ob.items!, changed: () => bes.changed(ob) }; if (type === 'right') lists.push(ol); else lists.unshift(ol); const first = type === 'right' ? be! : ob, second = type === 'right' ? ob : be!; title = first.customName ?? second.customName ?? a.tr('container.chestDouble'); halves.push([ox, oz]); sx = (x + ox) / 2 + 0.5; sz = (z + oz) / 2 + 0.5; }
       }
+      // (a chest alone: its own lock)
+      if (is('ChestBlock') && halves.length === 1 && !this.unlocks(be, 'container.chest')) return;
       // ChestBlockEntity.playSound: one sound, between the halves of a double chest; BarrelBlockEntity: at the face it opens on
       let sy = y + 0.5;
       if (barrel) { const d = DIRS[['down', 'up', 'north', 'south', 'west', 'east'].indexOf(b.get(state, 'facing')!)] ?? [0, 0, 0]; sx += d[0] / 2; sy += d[1] / 2; sz += d[2] / 2; }
@@ -2205,13 +2231,16 @@ export class Game {
     }
     // (then BlockItem.updateBlockEntityComponents: what the item carries goes into the block entity (a shulker box's contents,
     // the name a container was given in an anvil)
-    if (st.container || st.name !== undefined || st.patterns || st.itemName || st.bees || st.id === 'decorated_pot' || st.extra?.['minecraft:profile'] || st.extra?.['minecraft:note_block_sound']) {
+    if (st.container || st.name !== undefined || st.patterns || st.itemName || st.bees || st.id === 'decorated_pot' || st.extra?.['minecraft:profile'] || st.extra?.['minecraft:note_block_sound'] || st.extra?.['minecraft:lock']) {
       const be = this.survival.blockEntities.ensure(px, py, pz);
       if (be) {
         // BeehiveBlockEntity.applyImplicitComponents: the bees in the hive's item
         if (be.type === 'beehive' && st.bees) be.bees = JSON.parse(JSON.stringify(st.bees));
         if (st.container && be.items) st.container.forEach((it, i) => { if (i < be.items!.length) be.items![i] = it ? this.survival.items.copy(it) : null; });
         if (st.name !== undefined && (be.items || be.type === 'banner' || be.type === 'enchanting_table' || be.type === 'skull')) be.customName = st.name;
+        // BaseContainerBlockEntity and BeaconBlockEntity.applyImplicitComponents: the lock (LockCode) of the item
+        const lk = st.extra?.['minecraft:lock'];
+        if (lk && (be.items || be.type === 'beacon')) { try { const t = parseTag(lk); const p = t.t === 'compound' ? (plain(t) as Record<string, unknown>) : null; if (p && Object.keys(p).length) be.lock = p; } catch { /* (not a predicate) */ } }
         // SkullBlockEntity.applyImplicitComponents: the owner's profile and the note block sound
         if (be.type === 'skull') {
           const p = st.extra?.['minecraft:profile'], n = st.extra?.['minecraft:note_block_sound'];
@@ -2757,6 +2786,10 @@ export class Game {
       if (before === 0 && result === 1 && held) sv.stats.award('used', held.id);
       // ServerPlayerGameMode.useItemOn: ITEM_USED_ON_BLOCK when the block took what was in hand, or the item did its work on it
       if (result === 1 && heldBefore && (before === 0 || !withoutItem)) this.advancements.usedOnLocation('item_used_on_block', h.x, h.y, h.z, heldBefore);
+      // (DEFAULT_BLOCK_USE: the block used without the item, by the main hand; ServerGamePacketListenerImpl.handleUseItemOn:
+      // ANY_BLOCK_USE for any use that did something, with the stack that was in hand, now perhaps used up)
+      if (result === 1 && before === 1 && withoutItem && hand === 0) this.advancements.usedOnLocation('default_block_use', h.x, h.y, h.z, null);
+      if (result === 1) this.advancements.usedOnLocation('any_block_use', h.x, h.y, h.z, held && inv.held === held ? held : null);
       // ServerGamePacketListenerImpl.handleUseItemOn: a block (or bucket) that found no room on top of the highest layer says why
       const top = MIN_Y + HEIGHT - 1;
       if (result === 0 && h.face === 1 && h.y >= top && held && !sv.isOnCooldown(held.id) && (!!this.assets.items?.[held.id]?.block || held.id.endsWith('bucket'))) this.overlayMessage(this.uiAssets.tr('build.tooHigh', String(top)), false, 0xff5555);
@@ -3044,6 +3077,15 @@ export class Game {
     this.avatar.tick(this);
     if (this.highlightTimer > 0) this.highlightTimer--;
     this.env.tick(this.dayTime, p.x, p.y + p.eyeHeight, p.z, this.world.biomeQuart, this.rand, { rain: this.weather.rain(1), thunder: this.weather.thunder(1), flash: this.weather.skyFlash > 0 && !this.options.hideLightningFlash });
+    // ClientLevel.tick: the End's flashes by the End's clock (DimensionType.hasEndFlashes: the End's sky); a flash that starts
+    // sounds thirty ticks later from where it is (DirectionalSoundInstance: ten blocks off the camera, not fading with distance),
+    // but not over the credits
+    if (this.env.skybox === 'end') { this.endFlash.tick(this.endClock.total); if (this.endFlash.started() && !(this.ui.screen instanceof WinScreen)) this.endFlashSound = 30; }
+    else this.endFlashSound = 0;
+    if (this.endFlashSound > 0 && --this.endFlashSound === 0) {
+      const d = directionFromRotation(this.endFlash.xAngle, this.endFlash.yAngle), ey = p.y + p.eyeHeight;
+      this.sounds.play('weather.end_flash', 1, 1, [p.x + d[0] * 10, ey + d[1] * 10, p.z + d[2] * 10], 'weather', true);
+    }
     this.renderer.tick();
     const ms = performance.now() - t0; this.tickRate.record(ms); if (sprint) this.tickRate.sprintSpent(ms);
   }
@@ -3224,6 +3266,13 @@ export class Game {
       this.glowBatches.reset(); frame.glowing = this.glowBatches.list;
       frame.portalTime = ((this.gameTime % 24000) + pt) / 24000;
       frame.bossFog = this.endFight.bar.visible;
+      // SkyRenderer.extractRenderState and LightmapRenderStateExtractor: the End's flash in the sky, and the sky light it adds
+      // (a third under a boss's fog; none with lightning flashes hidden)
+      if (this.env.skybox === 'end') {
+        const i = this.endFlash.intensity(pt);
+        frame.endFlash = [i, this.endFlash.xAngle, this.endFlash.yAngle];
+        frame.skyBoost = this.options.hideLightningFlash ? 0 : frame.bossFog ? i / 3 : i;
+      } else { frame.endFlash = undefined; frame.skyBoost = 0; }
       this.effects.buildSprites(this.special.batches, view, frame.x, frame.y, frame.z, pt);
       const darken = Math.trunc(15 - (this.env.get('gameplay/sky_light_level', 1) as number));
       // EvokerFangsRenderer

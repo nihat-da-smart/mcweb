@@ -330,6 +330,16 @@ Ported from the game code and data, checked with small test worlds and by eye:
   trial), comparators, enchanting tables, heads, bells, ender chests and end portals; an enchanting table named in an
   anvil shows its name on its screen and keeps it when broken; a player head keeps its profile and note block sound
   when placed, picked and broken, and a note block under it plays that sound
+- containers and beacons with a lock (`/data merge block ... {lock:{items:"minecraft:diamond"}}` or the item's lock
+  component) open only with a matching item in hand; otherwise "... is locked!" and the locked chest's sound. A
+  shulker box keeps its lock when broken
+- the End's sky flashes: every half minute or so a purple light swells and fades somewhere in the sky, brightening the
+  island, and a rumble comes from its direction (Hide Lightning Flashes turns the brightening off; `npm run setup`
+  once more adds the flash's picture)
+- `/execute in <dimension> run tp @s ...` takes you to another dimension
+- the default_block_use, any_block_use, used_ender_eye and voluntary_exile advancement triggers fire (for data packs);
+  the block_explosion_drop_decay and mob_explosion_drop_decay game rules work; dolphins and axolotls splash and attack
+  with their own sounds
 - saplings growing into trees by themselves or with bone meal, using the same tree features as world
   generation (2x2 trees, bee nests near flowers, mangrove propagules, azaleas)
 - animals: pigs, cows, sheep and chickens. They start out with new chunks the way the game places them

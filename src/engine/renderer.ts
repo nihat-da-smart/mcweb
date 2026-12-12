@@ -206,6 +206,8 @@ export interface Frame {
   portalTime?: number;
   /** a boss bar asks for fog (the ender dragon's) */
   bossFog?: boolean;
+  /** the End's flash: its intensity and angles (EndFlashState), and what it adds to the sky light */
+  endFlash?: [number, number, number]; skyBoost?: number;
   /** the end portal's stars over the whole picture (the screen in front asks for them) */
   portalScreen?: boolean;
   /** 0 air, 1 water, 2 lava */
@@ -726,6 +728,8 @@ export class Renderer implements MeshSink {
       }
     });
     range('sun', () => quad(0, 0, 1 / 9, 1, false));
+    // (SkyRenderer.buildEndFlashQuad: its own picture, whole)
+    range('endflash', () => quad(0, 0, 1, 1, false));
     for (let p = 0; p < 8; p++) range('moon' + p, () => quad((p + 1) / 9, 0, (p + 2) / 9, 1, true));
     range('stars', () => {
       const rnd = new LegacyRandom(10842n), f = Math.fround;
@@ -856,6 +860,15 @@ export class Renderer implements MeshSink {
     if (f.eyeFluid === 0 && env.skybox === 'end' && !f.bossFog) {
       const t = this.repeatTexture('_env/end_sky');
       if (t) { gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(this.su.uTex, 0); drawSky('endsky', pv, 2, [40 / 255, 40 / 255, 40 / 255, 1]); gl.disable(gl.BLEND); }
+      // SkyRenderer.renderEndFlash: its picture 100 blocks out and 120 across, added on with its intensity
+      const ef = f.endFlash, ft = ef && ef[0] > 1.0e-5 ? this.repeatTexture('_env/end_flash') : null;
+      if (ef && ft) {
+        gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ONE, gl.ZERO);
+        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, ft); gl.uniform1i(this.su.uTex, 0);
+        const d = Math.PI / 180, m = mul(pv, mul(rotY((180 - ef[2]) * d), mul(rotX((-90 - ef[1]) * d), mul(translate(0, 100, 0), scale(60, 1, 60)))));
+        drawSky('endflash', m, 2, [ef[0], ef[0], ef[0], ef[0]]);
+        gl.disable(gl.BLEND);
+      }
     }
     // the overworld's sky; the Nether has none (DimensionType.skybox)
     if (f.eyeFluid === 0 && env.skybox === 'overworld' && !f.bossFog) {
@@ -888,7 +901,7 @@ export class Renderer implements MeshSink {
 
     // ---- terrain
     // LightmapRenderStateExtractor: the darkness effect takes brightness away and pulses the whole light map darker
-    env.lightmap(this.lightData, pt, Math.max(0, this.gamma - (f.darknessDim ?? f.darkness ?? 0)), f.nightVision ?? 0, darken, f.darkScale ?? 0);
+    env.lightmap(this.lightData, pt, Math.max(0, this.gamma - (f.darknessDim ?? f.darkness ?? 0)), f.nightVision ?? 0, darken, f.darkScale ?? 0, f.skyBoost ?? 0);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.lightTex);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 16, 16, gl.RGBA, gl.UNSIGNED_BYTE, this.lightData);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.atlas.tex);

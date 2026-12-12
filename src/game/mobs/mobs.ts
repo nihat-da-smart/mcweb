@@ -1863,10 +1863,12 @@ export class Mobs {
       if (h) { sv.hurt(type, h[0], src); if (!(sv.creative && p.flying)) { p.vx += h[1]; p.vy += h[2]; p.vz += h[3]; } sv.ignoreFallFromImpulse(false, p.y); g.advancements.explosionKnock(p.x, p.y, p.z, o.source ? g.advancements.mobEnt(o.source) : o.tnt ? { type: 'tnt', x: o.x, y: o.y, z: o.z } : null); }
     }
     // interactWithBlocks: in random order every block drops its loot and turns to air. A mob's explosion leaves the blocks
-    // alone without the game rule mob_griefing and thins the drops out (mob_explosion_drop_decay); TNT keeps them all
-    // unless tnt_explosion_drop_decay is set.
-    // (ExplosionInteraction.BLOCK, an end crystal's: the blocks always go, the drops thinned out by block_explosion_drop_decay)
-    const list = o.kind === 'none' || (o.kind === 'mob' && !g.rules.mobGriefing) ? [] : [...blown.values()], decay = o.kind === 'mob' || o.kind === 'block' || g.rules.tntExplosionDropDecay;
+    // alone without the game rule mob_griefing and thins the drops out by mob_explosion_drop_decay; TNT's by
+    // tnt_explosion_drop_decay (off unless set).
+    // (ServerLevel.explode, ExplosionInteraction.BLOCK, an end crystal's or a bed's: the blocks always go, the drops thinned
+    // out by block_explosion_drop_decay)
+    const list = o.kind === 'none' || (o.kind === 'mob' && !g.rules.mobGriefing) ? [] : [...blown.values()];
+    const decay = o.kind === 'mob' ? g.rules.mobExplosionDropDecay : o.kind === 'block' ? g.rules.blockExplosionDropDecay : g.rules.tntExplosionDropDecay;
     for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)), t = list[i]; list[i] = list[j]; list[j] = t; }
     const drops: { stack: ItemStack; pos: number[] }[] = [], tntBlock = b.has('tnt') ? b.block('tnt') : -1;
     for (const pos of list) {

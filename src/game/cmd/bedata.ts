@@ -113,7 +113,9 @@ function lootTable(c: Compound, e: BlockEntity): boolean {
 /** BlockEntity.saveWithFullMetadata */
 export function blockEntityData(g: Game, e: BlockEntity): Compound {
   const c = compound(), block = g.blocks.name(g.world.getState(e.x, e.y, e.z)).replace(/^minecraft:/, '');
-  const container = () => { if (e.customName !== undefined) put(c, 'CustomName', str(e.customName)); };
+  // (BaseContainerBlockEntity.saveAdditional: LockCode.addToTag, then the name)
+  const lockTag = () => { if (e.lock !== undefined) put(c, 'lock', fromPlain(e.lock)); };
+  const container = () => { lockTag(); if (e.customName !== undefined) put(c, 'CustomName', str(e.customName)); };
   switch (e.type) {
     case 'vault': vaultTag(c, e.vault ?? Trials.createVault()); break;
     // EnchantingTableBlockEntity: its name; SkullBlockEntity: its name (custom_name); ComparatorBlockEntity: OutputSignal
@@ -141,7 +143,7 @@ export function blockEntityData(g: Game, e: BlockEntity): Compound {
       break;
     case 'crafter': container(); put(c, 'crafting_ticks_remaining', int(e.craftTicks ?? 0)); if (!lootTable(c, e)) put(c, 'Items', itemsTag(e.items)); put(c, 'disabled_slots', intArray([0, 1, 2, 3, 4, 5, 6, 7, 8].filter((i) => (e.disabled ?? 0) & (1 << i)))); put(c, 'triggered', int(0)); break;
     case 'banner': if (e.patterns?.length) put(c, 'patterns', list(e.patterns.map((l) => compound({ pattern: str(ns(l.pattern)), color: str(l.color) })))); if (e.customName !== undefined) put(c, 'CustomName', str(e.customName)); break;
-    case 'beacon': if (e.primary) put(c, 'primary_effect', str(ns(e.primary))); if (e.secondary) put(c, 'secondary_effect', str(ns(e.secondary))); put(c, 'Levels', int(e.levels ?? 0)); if (e.customName !== undefined) put(c, 'CustomName', str(e.customName)); break;
+    case 'beacon': if (e.primary) put(c, 'primary_effect', str(ns(e.primary))); if (e.secondary) put(c, 'secondary_effect', str(ns(e.secondary))); put(c, 'Levels', int(e.levels ?? 0)); if (e.customName !== undefined) put(c, 'CustomName', str(e.customName)); lockTag(); break;
     case 'beehive': put(c, 'bees', list((e.bees ?? []).map((b) => compound({ entity_data: compound({ id: str('minecraft:bee') }), ticks_in_hive: int(b.ticks), min_ticks_in_hive: int(b.min) })))); if (e.flowerPos) put(c, 'flower_pos', intArray(e.flowerPos)); break;
     case 'campfire': put(c, 'Items', itemsTag(e.items)); put(c, 'CookingTimes', intArray(e.cookTimes ?? [0, 0, 0, 0])); put(c, 'CookingTotalTimes', intArray(e.cookTotals ?? [0, 0, 0, 0])); break;
     case 'chiseled_bookshelf': put(c, 'Items', itemsTag(e.items)); put(c, 'last_interacted_slot', int(e.last ?? -1)); break;
@@ -197,6 +199,8 @@ export function loadBlockEntityData(g: Game, e: BlockEntity, tag: Compound) {
   const ok = (id: string) => !!g.assets.items?.[id];
   const items = (n: number) => { const out: (ItemStack | null)[] = new Array(n).fill(null); for (const it of getList(tag, 'Items') ?? []) if (it.t === 'compound') { const slot = getInt(it, 'Slot', 0) & 255, st = stackOf(it, ok); if (slot < n && st) out[slot] = st; } return out; };
   const name = () => { const n = tag.v.get('CustomName'); if (n) e.customName = textOf(n); else delete e.customName; };
+  // LockCode.fromTag: a lock that is no predicate at all (NO_LOCK) is none
+  const lock = () => { const l = tag.v.get('lock'); const p = l?.t === 'compound' ? (plain(l) as Record<string, unknown>) : null; if (p && Object.keys(p).length) e.lock = p; else delete e.lock; };
   const loot = () => { const lt = getString(tag, 'LootTable'); if (lt) { e.lootTable = short_(lt); const s = tag.v.get('LootTableSeed'); e.lootSeed = isNumeric(s) ? String(s.t === 'long' ? s.v : intValue(s)) : '0'; return true; } delete e.lootTable; delete e.lootSeed; return false; };
   const n = e.items?.length ?? 0;
   switch (e.type) {
@@ -210,14 +214,14 @@ export function loadBlockEntityData(g: Game, e: BlockEntity, tag: Compound) {
     }
     case 'trial_spawner': loadTrial(e, tag); break;
     case 'chest': case 'barrel': case 'dispenser': case 'shulker_box': case 'hopper': case 'crafter':
-      name(); if (!loot()) e.items = items(n);
+      name(); lock(); if (!loot()) e.items = items(n);
       if (e.type === 'hopper') e.cooldown = getInt(tag, 'TransferCooldown', -1);
       if (e.type === 'crafter') { e.craftTicks = getInt(tag, 'crafting_ticks_remaining', 0); const ds = tag.v.get('disabled_slots'); e.disabled = ds?.t === 'int_array' ? ds.v.reduce((m, i) => (i >= 0 && i < 9 ? m | (1 << i) : m), 0) : 0; }
       break;
-    case 'furnace': name(); e.cook = getInt(tag, 'cooking_time_spent', 0); e.cookTotal = getInt(tag, 'cooking_total_time', 0); e.lit = getInt(tag, 'lit_time_remaining', 0); e.litTotal = getInt(tag, 'lit_total_time', 0); e.speed = getFloat(tag, 'speed_multiplier', 1); e.items = items(n); { const ru = getCompound(tag, 'RecipesUsed'); e.used = ru ? Object.fromEntries([...ru.v].flatMap(([k, v]) => (isNumeric(v) ? [[short_(k), intValue(v)]] : []))) : {}; } break;
-    case 'brewing': name(); e.brew = getInt(tag, 'BrewTime', 0); e.brewTotal = getInt(tag, 'total_brew_time', 0); e.items = items(n); e.uses = getInt(tag, 'Fuel', 0); e.usesTotal = getInt(tag, 'total_fuel', 0); e.brewSpeed = getFloat(tag, 'speed_multiplier', 1); break;
+    case 'furnace': name(); lock(); e.cook = getInt(tag, 'cooking_time_spent', 0); e.cookTotal = getInt(tag, 'cooking_total_time', 0); e.lit = getInt(tag, 'lit_time_remaining', 0); e.litTotal = getInt(tag, 'lit_total_time', 0); e.speed = getFloat(tag, 'speed_multiplier', 1); e.items = items(n); { const ru = getCompound(tag, 'RecipesUsed'); e.used = ru ? Object.fromEntries([...ru.v].flatMap(([k, v]) => (isNumeric(v) ? [[short_(k), intValue(v)]] : []))) : {}; } break;
+    case 'brewing': name(); lock(); e.brew = getInt(tag, 'BrewTime', 0); e.brewTotal = getInt(tag, 'total_brew_time', 0); e.items = items(n); e.uses = getInt(tag, 'Fuel', 0); e.usesTotal = getInt(tag, 'total_fuel', 0); e.brewSpeed = getFloat(tag, 'speed_multiplier', 1); break;
     case 'banner': e.patterns = (getList(tag, 'patterns') ?? []).flatMap((l) => (l.t === 'compound' && getString(l, 'pattern') ? [{ pattern: short_(getString(l, 'pattern')!), color: getString(l, 'color') ?? 'white' }] : [])); name(); break;
-    case 'beacon': { const p = getString(tag, 'primary_effect'), s = getString(tag, 'secondary_effect'); e.primary = p ? short_(p) : null; e.secondary = s ? short_(s) : null; name(); break; }
+    case 'beacon': { const p = getString(tag, 'primary_effect'), s = getString(tag, 'secondary_effect'); e.primary = p ? short_(p) : null; e.secondary = s ? short_(s) : null; name(); lock(); break; }
     case 'campfire': e.items = items(4); { const ct = tag.v.get('CookingTimes'), tt = tag.v.get('CookingTotalTimes'); if (ct?.t === 'int_array') e.cookTimes = [0, 1, 2, 3].map((i) => ct.v[i] ?? 0); if (tt?.t === 'int_array') e.cookTotals = [0, 1, 2, 3].map((i) => tt.v[i] ?? 0); } break;
     case 'chiseled_bookshelf': e.items = items(6); e.last = getInt(tag, 'last_interacted_slot', -1); break;
     case 'shelf': e.items = items(3); e.alignBottom = getBool(tag, 'align_items_to_bottom', false); break;

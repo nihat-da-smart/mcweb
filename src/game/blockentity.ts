@@ -42,6 +42,8 @@ export interface BlockEntity {
   countdown?: number; eruptionTick?: number;
   /** BaseContainerBlockEntity.name: the name given in an anvil, the title of its screen */
   customName?: string;
+  /** BaseContainerBlockEntity and BeaconBlockEntity.lockKey (LockCode): the item predicate the main hand must match to open it */
+  lock?: Record<string, unknown>;
   /** skull (SkullBlockEntity): the owner's profile (its SNBT) and the sound a note block under it makes (note_block_sound) */
   profile?: string; noteSound?: string;
   /** banner (BannerBlockEntity): the pattern layers over its base colour; item_name and rarity carried over (an ominous banner) */
