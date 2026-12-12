@@ -1236,7 +1236,12 @@ export class Mobs {
       if (!m.removed) {
         g.touchBox(m.box(), m, m.onGround);
         // (and TurtleEggBlock.stepOn: a mob may crack a turtle egg it stands on)
-        if (m.onGround) { g.sim.redstone.touchOre(Math.floor(m.x), Math.floor(m.y - 0.2), Math.floor(m.z)); g.turtleEggs.tread(Math.floor(m.x), Math.floor(m.y - 0.2), Math.floor(m.z), m, 100); g.sculk.stepOn(Math.floor(m.x), Math.floor(m.y - 0.2), Math.floor(m.z), m, m.x, m.y, m.z); }
+        if (m.onGround) {
+          const fx = Math.floor(m.x), fy = Math.floor(m.y - 0.2), fz = Math.floor(m.z);
+          g.sim.redstone.touchOre(fx, fy, fz); g.turtleEggs.tread(fx, fy, fz, m, 100); g.sculk.stepOn(fx, fy, fz, m, m.x, m.y, m.z);
+          // MagmaBlock.stepOn: the floor burns what walks on it (a mob never steps carefully)
+          if (g.blocks.name(g.world.getState(fx, fy, fz)) === 'magma_block') m.hurt('hot_floor', 1);
+        }
       }
       // Entity.push between the player and a mob it touches
       // (the player and the mob it rides do not push each other, a ridden mob is not pushed, a riding player is not)

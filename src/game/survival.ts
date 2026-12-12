@@ -1170,6 +1170,8 @@ export class Survival {
       else if (name === 'sweet_berry_bush' && +blocks.get(g.world.getState(x, y, z), 'age')! > 0 && (Math.abs(p.x - p.ox) >= 0.003 || Math.abs(p.z - p.oz) >= 0.003)) this.hurt('sweet_berry_bush', 1);
       // WitherRoseBlock.entityInside: withers (not a player who cannot be hurt)
       else if (name === 'wither_rose' && !this.invulnerable) this.effects.add({ id: 'wither', dur: 40, amp: 0 });
+      // CampfireBlock.entityInside: a lit campfire burns (1 a hit, a soul campfire 2), on it as much as in it
+      else if ((name === 'campfire' || name === 'soul_campfire') && blocks.get(g.world.getState(x, y, z), 'lit') === 'true') this.hurt('campfire', name === 'campfire' ? 1 : 2);
       else if (name === 'water_cauldron' || name === 'lava_cauldron' || name === 'powder_snow_cauldron') {
         // the contents of a cauldron, up to how full it is: water puts out a fire (and a level of it goes), lava burns
         const st = g.world.getState(x, y, z), top = name === 'lava_cauldron' ? 0.9375 : (6 + 3 * +blocks.get(st, 'level')!) / 16;

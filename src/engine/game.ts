@@ -20,6 +20,9 @@ import { PostEffects } from './postchain';
 import { FORMAT_COLORS } from '../ui/gfx';
 import { TEAM_CODES } from '../game/cmd/text';
 import { CommandBlocks, GAME_MASTER_BLOCKS } from '../game/commandblocks';
+import { adventureAllows } from '../game/adventure';
+/** the PlaceOnWaterBlockItem items: put on water by Item.use, not on the block clicked */
+const PLACE_ON_WATER = new Set(['lily_pad', 'frogspawn']);
 import { CommandBlockEditScreen } from '../ui/commandblock';
 import { StructureBlockEditScreen } from '../ui/structureblock';
 import { TemplateManager } from '../game/templates';
@@ -2289,11 +2292,51 @@ export class Game {
   private targetBlock(): Hit | null { const h = this.hit; return h && !(this.info.flags[this.world.getState(h.x, h.y, h.z)] & F.AIR) ? h : null; }
   /** MultiPlayerGameMode.destroyBlock for a player with instabuild: some tools (swords, tridents, maces) do not break blocks in creative */
   private creativeDestroy(h: Hit) {
+    // DebugStickItem.canDestroyBlock: never; the click picks the next property instead
+    if (this.hotbar[this.slot]?.id === 'debug_stick') { this.debugStick(h, false); return; }
     const tool = this.itemData.get(this.hotbar[this.slot]?.id, 'tool');
     if (tool && tool.can_destroy_blocks_in_creative === false) return;
     // (a game master block only for one who may use it)
     if (GAME_MASTER_BLOCKS.has(this.blocks.name(h.state)) && !this.commandBlocks.canUse()) return;
     this.breakBlock(h.x, h.y, h.z);
+  }
+  /**
+   * DebugStickItem.handleInteraction (a creative player with cheats only): a click picks the next property of the block
+   * (the one before while sneaking), kept per kind of block in the stick's debug_stick_state; a use sets the picked one to
+   * its next value (flags 18: nothing around is told). What it did is said over the hotbar.
+   */
+  private debugStick(h: Hit, cycle: boolean): boolean {
+    const sv = this.survival, st = sv.inv.held; if (!st || !this.commandBlocks.canUse()) return false;
+    const b = this.blocks, s = this.world.getState(h.x, h.y, h.z), block = b.stateBlock[s], id = 'minecraft:' + b.names[block];
+    const props = [...b.props[block]].sort((p, q) => (p[0] < q[0] ? -1 : p[0] > q[0] ? 1 : 0));
+    if (!props.length) { this.overlayMessage(this.uiAssets.tr('item.minecraft.debug_stick.empty', id)); return false; }
+    // (the stick's state: block id to property name, kept with the item as its component)
+    const key = 'minecraft:debug_stick_state', map = new Map<string, string>();
+    try { const raw = st.extra?.[key]; if (raw) for (const [k, v] of readCompound(raw, 0).tag.v) if (v.t === 'string') map.set(k, String(v.v)); } catch { /* left as it is */ }
+    const back = this.input.shift, names = props.map((p) => p[0]);
+    // Util.findNextInIterable and findPreviousInIterable: after (or before) the one given, round the end; the first for none
+    const step = <T>(list: T[], cur: T | undefined): T => { const i = cur === undefined ? -1 : list.indexOf(cur); if (i < 0) return back ? list[list.length - 1] : list[0]; return list[(i + (back ? list.length - 1 : 1)) % list.length]; };
+    let prop = map.get(id);
+    if (prop !== undefined && !names.includes(prop)) prop = undefined;
+    if (cycle) {
+      prop ??= names[0];
+      const values = props.find((p) => p[0] === prop)![1], ns = b.with(s, prop, step(values, b.get(s, prop)));
+      this.sim.setBlock(h.x, h.y, h.z, ns, 18);
+      this.overlayMessage(this.uiAssets.tr('item.minecraft.debug_stick.update', prop, b.get(ns, prop) ?? ''));
+    } else {
+      prop = prop === undefined ? (back ? names[names.length - 1] : names[0]) : step(names, prop);
+      map.set(id, prop);
+      st.extra = { ...(st.extra ?? {}), [key]: '{' + [...map].map(([k, v]) => JSON.stringify(k) + ':' + JSON.stringify(v)).join(',') + '}' };
+      this.overlayMessage(this.uiAssets.tr('item.minecraft.debug_stick.select', prop, b.get(s, prop) ?? ''));
+    }
+    return true;
+  }
+  /** Player.blockActionRestricted: a spectator breaks nothing, an adventure player only what the main hand's can_break names */
+  private blockActionRestricted(h: Hit): boolean {
+    const sv = this.survival;
+    if (sv.mayBuild) return false;
+    if (sv.spectator) return true;
+    return !adventureAllows(this, sv.inv.items[sv.inv.selected], 'can_break', h.x, h.y, h.z);
   }
   private startAttack(): boolean {
     if (this.missTime > 0) return false;
@@ -2383,7 +2426,7 @@ export class Game {
     if (h) {
       // startDestroyBlock: at once with instabuild, else digging begins; an adventure player may not dig (Player.blockActionRestricted),
       // nor anyone a block outside the world border
-      if (!sv.mayBuild || !this.border.within(h.x, h.z)) { /* only the arm swings */ } else if (sv.creative) { this.creativeDestroy(h); this.destroyDelay = 5; } else sv.startDestroy(h);
+      if (this.blockActionRestricted(h) || !this.border.within(h.x, h.z)) { /* only the arm swings */ } else if (sv.creative) { this.creativeDestroy(h); this.destroyDelay = 5; } else sv.startDestroy(h);
       if (this.info.flags[this.world.getState(h.x, h.y, h.z)] & F.AIR) end = true;
     } else { if (!sv.creative) this.missTime = 10; sv.resetAttackStrength(); } // a miss; creative has no miss time
     this.swingAttack();
@@ -2395,7 +2438,7 @@ export class Game {
     // a piercing weapon (a spear) does not dig: holding the key does nothing more
     if (this.itemData.get(this.hotbar[this.slot]?.id, 'piercing_weapon')) return;
     const sv = this.survival, h = down ? this.hit : null;
-    if (!h || !sv.mayBuild) { sv.stopDestroy(); return; }
+    if (!h || this.blockActionRestricted(h)) { sv.stopDestroy(); return; }
     // (continueDestroyBlock: a block outside the world border is not started on)
     if (!this.border.within(h.x, h.z) && !(sv.destroying && sv.destroyX === h.x && sv.destroyY === h.y && sv.destroyZ === h.z)) return;
     if (this.info.flags[this.world.getState(h.x, h.y, h.z)] & F.AIR) return;
@@ -2673,12 +2716,16 @@ export class Game {
       if (result === 1 && litCandle && this.blocks.get(this.world.getState(h.x, h.y, h.z), 'lit') === 'false') this.candleSmoke(h.x, h.y, h.z, h.state);
       // ItemStack.useOn: tools that change the block, bone meal, then block items (not for those who may not build, nor with
       // an item that is cooling down)
-      const usable = !!held && sv.mayBuild && !sv.isOnCooldown(held.id), before = result;
+      // (ItemStack.useOn: an adventure player only on a block that the item's can_place_on names)
+      const usable = !!held && (sv.mayBuild || (!sv.spectator && adventureAllows(this, held, 'can_place_on', h.x, h.y, h.z))) && !sv.isOnCooldown(held.id), before = result;
       if (result === 0 && usable && held && this.sim.rails.shape[h.state] >= 0) result = this.carts.place(held.id, h.x, h.y, h.z, h.state);
       // BrushItem.useOn: brushing starts on whatever block is looked at (InteractionResult.CONSUME: no swing)
       if (result === 0 && usable && held?.id === 'brush') { sv.stats.award('used', 'brush'); sv.startBrush(); this.hand.itemUsed(hand); return true; }
+      // DebugStickItem.useOn: the picked property to its next value (FAIL where it may not: nothing more happens)
+      if (result === 0 && usable && held?.id === 'debug_stick') { if (!this.debugStick(h, true)) return false; result = 1; }
       if (result === 0 && usable) { result = this.itemUse.useOn(h); if (result === 2) return false; }
-      if (result === 0 && usable && this.useItem(h)) result = 1;
+      // (PlaceOnWaterBlockItem.useOn: lily pads and frogspawn are not put on the block clicked, but where Item.use finds water)
+      if (result === 0 && usable && held && !PLACE_ON_WATER.has(held.id) && this.useItem(h)) result = 1;
       // ItemStack.useOn: an item that did something counts as used (a block placed, a field tilled, a rail laid)
       if (before === 0 && result === 1 && held) sv.stats.award('used', held.id);
       // ServerPlayerGameMode.useItemOn: ITEM_USED_ON_BLOCK when the block took what was in hand, or the item did its work on it
@@ -2695,6 +2742,17 @@ export class Game {
       }
     }
     if (!held) return false;
+    // PlaceOnWaterBlockItem.use: lily pads and frogspawn go on top of what the look meets, water sources counted (the block
+    // above it, as if its top were clicked: on water where they may stand). (It goes past ItemStack.useOn, so an adventure
+    // player may put them down too.)
+    if (PLACE_ON_WATER.has(held.id) && !sv.spectator && !sv.isOnCooldown(held.id)) {
+      const p = this.player, e = p.look(), fh = this.clip(p.x, p.y + p.eyeHeight, p.z, e[0], e[1], e[2], this.reach, true);
+      if (fh && this.border.within(fh.x, fh.z)) {
+        const above: Hit = { ...fh, y: fh.y + 1, state: this.world.getState(fh.x, fh.y + 1, fh.z) };
+        if (this.useItem(above)) { sv.stats.award('used', held.id); swing(); this.hand.itemUsed(hand); return true; }
+      }
+      return false;
+    }
     // Item.use: buckets and spawn eggs, then what is eaten, worn, drawn or held up
     // (each of these items counts as used when it did something: BucketItem, SpawnEggItem, ProjectileItem and the rest)
     if (this.itemUse.use() === 1) { sv.stats.award('used', held.id); swing(); this.hand.itemUsed(hand); return true; }
@@ -3076,7 +3134,11 @@ export class Game {
       // the crosshair target is picked again for every frame (GameRenderer.pick with the partial tick); those who may not
       // build see no outline, and F1 hides it with the rest of the interface
       let outline: number[][] | null = null;
-      if (!this.ui.screen && !o.hideGui && sv.mayBuild && !sv.dead) { const e = p.look(), fh = this.clip(ex, ey, ez, e[0], e[1], e[2], this.reach); if (fh && !this.mobHit && !this.cartHit && this.border.within(fh.x, fh.z)) outline = fh.boxes; }
+      // (an adventure player sees the outline only on what the main hand may break or be used on)
+      if (!this.ui.screen && !o.hideGui && (sv.mayBuild || !sv.spectator) && !sv.dead) {
+        const e = p.look(), fh = this.clip(ex, ey, ez, e[0], e[1], e[2], this.reach), main = sv.inv.items[sv.inv.selected];
+        if (fh && !this.mobHit && !this.cartHit && this.border.within(fh.x, fh.z) && (sv.mayBuild || adventureAllows(this, main, 'can_break', fh.x, fh.y, fh.z) || adventureAllows(this, main, 'can_place_on', fh.x, fh.y, fh.z))) outline = fh.boxes;
+      }
       // GameRenderer.renderLevel: standing in a portal (or with nausea) the view swirls, squeezed about a turning tilted axis
       let worldRoll = roll;
       {

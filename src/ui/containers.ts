@@ -1,4 +1,5 @@
 // Container screens (AbstractContainerScreen): slots, the carried stack, dragging, shift and number keys, tooltips.
+import { adventureTooltip } from '../game/adventure';
 import type { Gfx, TooltipImage } from './gfx';
 import { bundleTooltip } from './bundletip';
 import { Screen, LEFT, RIGHT, TextField, uiSound } from './ui';
@@ -292,6 +293,8 @@ export abstract class ContainerScreen extends Screen {
         else if (amount < 0) lines.push('\u00a7c' + a.tr('attribute.modifier.take.' + op, fmt(-shown), name));
       }
     }
+    // the blocks it may break or be used on in adventure mode (AdventureModePredicate)
+    adventureTooltip(g, st, lines);
     if (g.options.advancedItemTooltips) {
       const max = g.itemData.get(st.id, 'max_damage') ?? 0;
       if (st.damage && max > 0) lines.push(g.uiAssets.tr('item.durability', max - st.damage, max));

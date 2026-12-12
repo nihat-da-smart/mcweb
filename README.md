@@ -293,6 +293,9 @@ Ported from the game code and data, checked with small test worlds and by eye:
   forms, kelp, vines, bamboo, dripleaves, sea pickles on coral, seagrass, glow lichen, hanging roots under rooted
   dirt, propagules under mangrove leaves, petals and wildflowers, bushes and dry grass; in water it plants seagrass
   (and corals in warm oceans), from the hand or a dispenser
+- lily pads and frogspawn go onto the water you look at; the debug stick (operators in creative) picks a block's
+  property with a click and cycles its value with a use; knowledge books teach their recipes; in adventure mode
+  tools and blocks with can_break and can_place_on work on the blocks they name
 - saplings growing into trees by themselves or with bone meal, using the same tree features as world
   generation (2x2 trees, bee nests near flowers, mangrove propagules, azaleas)
 - animals: pigs, cows, sheep and chickens. They start out with new chunks the way the game places them

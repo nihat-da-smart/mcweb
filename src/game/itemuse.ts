@@ -12,6 +12,8 @@ import { campfireSmoke } from './blockentity';
 import { F } from '../shared/stateinfo';
 import type { ItemStack } from './items';
 import { END } from './portal';
+import { readTag } from './cmd/tag';
+import { adventureAllows } from './adventure';
 
 const short = (id: string) => (id.startsWith('minecraft:') ? id.slice(10) : id);
 const FACE = ['down', 'up', 'north', 'south', 'west', 'east'], DX = [0, 0, 0, 0, -1, 1], DY = [-1, 1, 0, 0, 0, 0], DZ = [0, 0, -1, 1, 0, 0];
@@ -470,6 +472,15 @@ export class ItemUse {
     if (held.id === 'fishing_rod') return g.fishing.use();
     // EmptyMapItem.use: a map of where the player stands
     if (held.id === 'map') return g.maps.useEmpty();
+    // KnowledgeBookItem.use: the book is used up, and teaches the recipes it names (nothing if one of them is unknown)
+    if (held.id === 'knowledge_book') {
+      let ids: string[] = [];
+      try { const raw = held.extra?.['minecraft:recipes']; if (raw) { const t = readTag(raw, 0).tag; if (t.t === 'list') ids = t.v.map((x) => String(x.v).replace(/^minecraft:/, '')); } } catch { ids = []; }
+      sv.consumeHeld();
+      if (!ids.length || ids.some((id) => !sv.gameData.recipes?.[id])) return 0;
+      g.advancements.awardRecipes(ids);
+      return 1;
+    }
     // WritableBookItem and WrittenBookItem.use: the book opens (Player.openItemGui)
     if (held.id === 'writable_book' || held.id === 'written_book') return g.books.open(held, sv.inv.hand);
     // FoodOnAStickItem.use: on the saddled pig (or strider) it steers, the stick gives a boost and wears down (into a fishing rod)
@@ -566,12 +577,13 @@ export class ItemUse {
       g.vibes.atBlock('entity_place', fh.x, fh.y, fh.z, g.mobs.player);
       return 1;
     }
-    // Player.mayUseItemAt: adventure players pour and scoop nothing
-    if (fluid < 0 || !sv.mayBuild) return 0;
+    if (fluid < 0 || sv.spectator) return 0;
     const p = g.player, e = p.look(), info = g.info, b = g.blocks, sim = g.sim;
     const h = g.clip(p.x, p.y + p.eyeHeight, p.z, e[0], e[1], e[2], g.reach, fluid === 0);
     // (Level.mayInteract: not at a block outside the world border)
     if (!h || !g.border.within(h.x, h.z)) return 0;
+    // Player.mayUseItemAt: an adventure player pours and scoops only at a block its can_place_on names
+    if (!sv.mayBuild && !adventureAllows(g, held, 'can_place_on', h.x, h.y, h.z)) return 0;
     const at = (x: number, y: number, z: number) => g.world.getState(x, y, z);
     if (fluid === 0) {
       // BucketPickup.pickupBlock: full fluid blocks and the water inside waterlogged blocks

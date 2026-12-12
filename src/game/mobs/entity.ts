@@ -883,6 +883,8 @@ export class Mob implements PathMob, Target {
       // WitherRoseBlock.entityInside: withers; EyeblossomBlock: an open one poisons a bee that is not poisoned yet
       else if (name === 'wither_rose') this.effects.add({ id: 'wither', dur: 40, amp: 0 });
       else if (name === 'open_eyeblossom' && this.def.type === 'bee' && !this.effects.has('poison')) this.effects.add({ id: 'poison', dur: 25, amp: 0 });
+      // CampfireBlock.entityInside: a lit campfire burns (1 a hit, a soul campfire 2)
+      else if ((name === 'campfire' || name === 'soul_campfire') && w.blocks.get(s, 'lit') === 'true') this.hurt('campfire', name === 'campfire' ? 1 : 2);
       else if (name === 'fire' || name === 'soul_fire') { this.ticksFrozen = 0; this.hurt('in_fire', name === 'fire' ? 1 : 2); if (this.fireTicks < 160) this.fireTicks = 160; }
       else if (name === 'powder_snow') { snow = true; if (this.fireTicks > 0 && w.mobGriefing()) melt.push([x, y, z]); }
       else if (name === 'water_cauldron' || name === 'powder_snow_cauldron' || name === 'lava_cauldron') {
@@ -1478,7 +1480,8 @@ export class Mob implements PathMob, Target {
         } else this.jumpInLiquid(true);
       } else this.jumpInLiquid(false);
     } else this.noJumpDelay = 0;
-    if (!this.noAi) this.travel();
+    // (LivingEntity.aiStep: a mob without AI does not travel, but the blocks it is in still act on it: applyEffectsFromBlocks)
+    if (!this.noAi) this.travel(); else this.insideBlocks();
     // AgeableMob and Animal (growing up: ageBoundaryReached; a young one a golden dandelion locked stays young)
     if (this.alive && !this.def.fixedAge) { if (this.age < 0) { if (!this.data.ageLocked && ++this.age === 0) { this.age = this.forcedAge; this.ageBoundaryReached(); } } else if (this.age > 0) this.age--; }
     this.ageLockTimer = this.ageLockParticles(this.ageLockTimer, this.data.ageLocked === true);
