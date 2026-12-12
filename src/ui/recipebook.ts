@@ -1,7 +1,7 @@
 // The recipe book beside the inventory, the crafting table and the furnaces (RecipeBookComponent with its tabs, search
 // box, filter button and RecipeBookPage of RecipeButtons, the OverlayRecipeComponent of a group, the GhostSlots of a recipe
 // that could not be placed), and the RecipeToast of new recipes.
-import type { Gfx } from './gfx';
+import { tooltipStyle, type Gfx } from './gfx';
 import { Button, LEFT, RIGHT, TextField, uiSound } from './ui';
 import type { Game, ItemStack } from '../engine/game';
 import type { Slot } from '../game/menu';
@@ -412,7 +412,7 @@ export class RecipeBookComponent {
     const xo = this.xo, yo = this.yo;
     if (inside(xo + 110, yo + 12, 26, 16, mx, my)) g.tooltip(g.wrap(this.tr(this.isFiltering() ? FILTER_NAME[this.type] : 'gui.recipebook.toggleRecipes.all'), 170), mx, my);
     const st = this.ghost.tooltipItem(hovered);
-    if (st) g.tooltip(this.tooltip(st), mx, my);
+    if (st) g.tooltip(this.tooltip(st), mx, my, null, true, tooltipStyle(st));
   }
   renderGhost(g: Gfx, left: number, top: number, bigResult: boolean) { this.ghost.render(g, left, top, bigResult); }
   mouseClicked(mx: number, my: number, button: number, shift: boolean): boolean {

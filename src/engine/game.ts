@@ -107,6 +107,7 @@ import { SubtitleOverlay } from '../ui/subtitles';
 import { ToastManager } from '../ui/toasts';
 import { Advancements, stripNs } from '../game/advancements';
 import { EndFlash, directionFromRotation } from './endflash';
+import { Mods } from '../mods/mods';
 import { AdvancementsScreen, AdvancementToast } from '../ui/advancements';
 import { RecipeBook } from '../game/recipebook';
 import { RecipeToast } from '../ui/recipebook';
@@ -286,6 +287,8 @@ export class Game {
   renderer!: Renderer; ui!: UiManager; uiAssets!: UiAssets; icons!: Icons; hud!: Hud; guiEntity: GuiEntity | null = null;
   /** the overworld clock's fraction of a tick and rate (its ticks are dayTime, its pause the rule clockPaused), and the End's clock */
   dayPartial = 0; dayRate = 1; endClock = { total: 0, partial: 0, rate: 1, paused: false };
+  /** the player's JavaScript mods (MODDING.md), and whether they were told of the world open now */
+  readonly mods = new Mods(this); private modsInWorld = false;
   /** ClientLevel.endFlashState (in a dimension with the End's sky) and the ticks until its sound is heard */
   endFlash = new EndFlash(); private endFlashSound = 0;
   /**
@@ -873,6 +876,8 @@ export class Game {
     if (bg && opt.fresh) await Store.destroy(bg.id);
     if (bg && (!this.renderer.hasPanorama || opt.auto)) await this.openWorld(bg, false);
     overlay?.finish();
+    // (the mods start with the game: their commands and handlers are there before any world opens)
+    try { await this.mods.startAll(); } catch (e) { console.warn('mods', e); }
     this.ui.open(new TitleScreen(this));
     if (bg && opt.auto) void this.play(bg);
     this.last = performance.now(); this.fpsT = this.last;
@@ -1100,6 +1105,7 @@ export class Game {
   }
   async closeWorld() {
     if (!this.save_) return;
+    if (this.modsInWorld) { this.modsInWorld = false; this.mods.emit('worldUnload', { dimension: this.dim }); }
     this.saveNow();
     for (let i = 0; i < 40 && this.world.pendingSaves() > 0; i++) await this.world.flush(256);
     await this.templates.flush();
@@ -1733,6 +1739,7 @@ export class Game {
     // TNT that a redstone signal reaches: nobody in particular lit it
     sim.onPrime = (x, y, z) => this.projectiles.prime(x, y, z, null);
     // FallingBlockEntity.causeFallDamage: living things in the box of the block, but no creative or spectator player
+    sim.onFallingPortal = (e) => this.portals.fallingTick(e);
     sim.onFallingHurt = (box, dmg, type) => {
       const hits = (q: number[]) => q[0] < box[3] && q[3] > box[0] && q[1] < box[4] && q[4] > box[1] && q[2] < box[5] && q[5] > box[2];
       if (!this.survival.creative && !this.survival.spectator && !this.survival.dead && hits(this.player.box())) this.survival.hurt(type, dmg);
@@ -2277,6 +2284,7 @@ export class Game {
     }
     // BlockItem.place: PLACED_BLOCK where it went, with the stack it came from
     this.advancements.usedOnLocation('placed_block', px, py, pz, st);
+    this.mods.emit('blockPlace', { x: px, y: py, z: pz, block: 'minecraft:' + this.blocks.name(this.world.getState(px, py, pz)), item: 'minecraft:' + st.id });
     this.survival.consumeHeld();
     // SignBlock.setPlacedBy: a sign opens for writing unless it is waxed (its data and components already in it; the text
     // the port keeps is plain, so always editable: SignText.hasEditableText)
@@ -2372,6 +2380,8 @@ export class Game {
   private creativeDestroy(h: Hit) {
     // DebugStickItem.canDestroyBlock: never; the click picks the next property instead
     if (this.hotbar[this.slot]?.id === 'debug_stick') { this.debugStick(h, false); return; }
+    // (a mod may keep the block)
+    if (this.mods.emit('blockBreak', { x: h.x, y: h.y, z: h.z, block: 'minecraft:' + this.blocks.name(h.state), creative: true }).cancelled) return;
     const tool = this.itemData.get(this.hotbar[this.slot]?.id, 'tool');
     if (tool && tool.can_destroy_blocks_in_creative === false) return;
     // (a game master block only for one who may use it)
@@ -3064,6 +3074,8 @@ export class Game {
     this.portals.tick();
     // (the entities that came through from another dimension, once their way out has its chunks in)
     if (this.spawned && runs) this.portals.tickArrivals();
+    // (the mods' tick handlers, while the world runs)
+    if (this.spawned && runs && this.mode === 'play') this.mods.emit('tick', { gameTime: this.gameTime });
     // ServerPlayer.tick: a spectator seeing through another entity goes with it, until it is gone or the sneak key is down
     // (Camera.tick: the eyes come half way to its eye height)
     if (this.spectated) { const e = this.spectated; if (!this.survival.spectator || !e.alive || this.options.keys.shift.isDown) this.setCamera(null); else this.snapToCamera(); }
@@ -3146,7 +3158,10 @@ export class Game {
     w.update(p.x, p.z, now);
     if (!this.spawned && this.portals.arriving) this.portals.tryArrive();
     const here = w.get(Math.floor(p.x / 16), Math.floor(p.z / 16));
+    const wasReady = this.ready;
     this.ready = this.spawned && !!here && here.hasMesh;
+    // (the mods hear of a world the player is now in)
+    if (this.ready && !wasReady && this.mode === 'play' && !this.modsInWorld) { this.modsInWorld = true; this.mods.emit('worldLoad', { dimension: this.dim }); }
     if (this.mode === 'play' && this.ready) {
       if (this.ui.screen instanceof LoadingScreen) this.ui.close();
       if (this.wantLock && !this.ui.screen) { this.wantLock = false; this.controls.grabMouse(); }

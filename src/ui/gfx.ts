@@ -1,6 +1,8 @@
 // 2D drawing helper in GUI units (GuiGraphics equivalent) on top of a canvas scaled by the GUI scale.
 import { Unifont, reorderRtl } from './unifont';
 import type { UiAssets } from './assets';
+/** an item's tooltip_style component (the sprites of its tooltip), if it has one */
+export const tooltipStyle = (st: { extra?: Record<string, string> } | null | undefined): string | null => st?.extra?.['minecraft:tooltip_style'] ?? null;
 
 /** ChatFormatting colours by their code */
 export const FORMAT_COLORS: Record<string, number> = {
@@ -224,7 +226,19 @@ export class Gfx {
    * A tooltip beside the pointer (GuiGraphics.renderTooltip with the DefaultTooltipPositioner): twelve units to the right
    * and above, moved to the left of the pointer or up when it would leave the screen.
    */
-  tooltip(lines: string[], mx: number, my: number, image: TooltipImage | null = null, firstGap = true) {
+  /**
+   * TooltipRenderUtil.getBackgroundSprite and getFrameSprite: those of a tooltip style (an item's tooltip_style, a pack's
+   * tooltip/<name>_background and _frame), else the plain ones (also when no pack has the style's)
+   */
+  private tooltipSprites(style: string | null): [string, string] {
+    if (style) {
+      const s = style.replace(/^"|"$/g, ''), i = s.indexOf(':'), ns = i < 0 ? 'minecraft' : s.slice(0, i), p = i < 0 ? s : s.slice(i + 1);
+      const pre = (ns === 'minecraft' ? '' : ns + ':') + 'tooltip/' + p;
+      if (this.a.sprites[pre + '_background'] || this.a.sprites[pre + '_frame']) return [pre + '_background', pre + '_frame'];
+    }
+    return ['tooltip/background', 'tooltip/frame'];
+  }
+  tooltip(lines: string[], mx: number, my: number, image: TooltipImage | null = null, firstGap = true, style: string | null = null) {
     // the picture of a tooltip (a bundle's contents) comes after the first line (setTooltipForNextFrame)
     const rows: (string | TooltipImage)[] = [...lines]; if (image) rows.splice(lines.length ? 1 : 0, 0, image);
     if (!rows.length) return;
@@ -236,7 +250,8 @@ export class Gfx {
     if (x + w > this.width) x = Math.max(x - 24 - w, 4);
     if (y + h + 3 > this.height) y = this.height - h - 3;
     x = Math.floor(x); y = Math.floor(y);
-    this.sprite('tooltip/background', x - 12, y - 12, w + 24, h + 24); this.sprite('tooltip/frame', x - 12, y - 12, w + 24, h + 24);
+    const [bg, frame] = this.tooltipSprites(style);
+    this.sprite(bg, x - 12, y - 12, w + 24, h + 24); this.sprite(frame, x - 12, y - 12, w + 24, h + 24);
     // the text first, then the pictures, each row a little apart from the first
     let ly = y; rows.forEach((r, i) => { if (typeof r === 'string') this.formatted(r, x, ly, 0xffffff); ly += high(r) + gap(i); });
     ly = y; rows.forEach((r, i) => { if (typeof r !== 'string') r.draw(this, x, ly, w, h); ly += high(r) + gap(i); });

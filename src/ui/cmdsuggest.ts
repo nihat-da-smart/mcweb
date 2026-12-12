@@ -52,10 +52,17 @@ export class CommandSuggestions {
     if (!this.keep) { this.input.suggestion = null; this.list = null; }
     this.usage = [];
     const slash = text.startsWith('/'), isCmd = this.opts.commandsOnly || slash;
+    // (a mod's own chat command, MODDING.md: the mod reads it, not the game's tree; its description is the usage)
+    const mod = slash && !this.opts.commandsOnly ? this.game.mods.commandNames().find((c) => c.name === text.slice(1).split(' ', 1)[0].toLowerCase()) : undefined;
+    if (mod) {
+      this.parsed = null; this.isCommand = true; this.isMessage = false; this.pending = null;
+      this.usage.push('§7' + (mod.description || '/' + mod.name)); this.recomputeWidth(); this.usageX = 0;
+      return;
+    }
     if (isCmd && tree) {
       if (!this.parsed) { this.parsed = tree.parse(text, slash ? 1 : 0, this.source); this.parsedText = text; this.isCommand = true; this.isMessage = this.hasMessageArgument(this.parsed); }
       const parseStart = this.opts.onlyPastError ? (slash ? 1 : 0) : 1;
-      if (cursor >= parseStart && (!this.list || !this.keep)) { this.pending = tree.completions(this.parsed, cursor, this.source); this.updateUsageInfo(this.parsed, this.pending); }
+      if (cursor >= parseStart && (!this.list || !this.keep)) { this.pending = this.withModCommands(tree.completions(this.parsed, cursor, this.source), text, cursor, slash); this.updateUsageInfo(this.parsed, this.pending); }
     } else if (isCmd) {
       this.isCommand = true; this.pending = null;
       if (!this.commandsAllowed) this.usage.push('§c' + this.tr('chat_screen.commands_not_allowed'));
@@ -67,6 +74,14 @@ export class CommandSuggestions {
       if (!this.messagesAllowed) this.usage.push('§c' + this.tr('chat_screen.messages_not_allowed'));
       this.recomputeWidth(); this.usageX = 0;
     } else this.pending = null;
+  }
+  /** the mods' chat commands among those suggested for the command's name */
+  private withModCommands(s: Suggestions, text: string, cursor: number, slash: boolean): Suggestions {
+    if (!slash || this.opts.commandsOnly) return s;
+    const word = text.slice(1, cursor).toLowerCase();
+    if (word.includes(' ')) return s;
+    const extra: Suggestion[] = this.game.mods.commandNames().filter((c) => c.name.startsWith(word) && c.name !== word).map((c) => ({ start: 1, end: cursor, text: c.name, tooltip: c.description || undefined }));
+    return extra.length ? makeSuggestions(text.slice(0, cursor), [...s.list, ...extra]) : s;
   }
   /** hasMessageArguments: a command that sends a message (/say, /me) counts as a chat message too */
   private hasMessageArgument(p: ParseResults): boolean {

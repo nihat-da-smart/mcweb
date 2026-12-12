@@ -883,6 +883,7 @@ export class Survival {
     // has no message either), unless the player's team hides it from its own team or from everyone
     const vis = g.scoreboard.teamOfHolder(g.playerName)?.deathMessageVisibility ?? 'always';
     if (g.rules.showDeathMessages) { if (vis === 'always' || vis === 'hideForOtherTeams') g.chat(this.deathMessage); } else this.deathMessage = '';
+    g.mods.emit('playerDeath', { message: this.deathMessage, x: g.player.x, y: g.player.y, z: g.player.z });
     // tellNeutralMobsThatIDied: the neutral mobs within 32 blocks (10 up and down) of where the player died forgive them
     if (g.rules.forgiveDeadPlayers) {
       const bx = Math.floor(p.x), by = Math.floor(p.y), bz = Math.floor(p.z);
@@ -1405,6 +1406,8 @@ export class Survival {
   private destroyBlock(x: number, y: number, z: number) {
     const g = this.game, info = g.info; let state = g.world.getState(x, y, z);
     if (info.flags[state] & F.AIR) return;
+    // (a mod may keep the block)
+    if (g.mods.emit('blockBreak', { x, y, z, block: 'minecraft:' + g.blocks.name(state), creative: false }).cancelled) return;
     const tool = this.inv.held ? this.items.copy(this.inv.held) : null, correct = this.hasCorrectTool(state);
     // ServerPlayerGameMode.destroyBlock: the block entity is taken before the block goes (its loot copies from it)
     let be = this.blockEntities.get(x, y, z);

@@ -1,6 +1,6 @@
 // Container screens (AbstractContainerScreen): slots, the carried stack, dragging, shift and number keys, tooltips.
 import { adventureTooltip } from '../game/adventure';
-import type { Gfx, TooltipImage } from './gfx';
+import { tooltipStyle, type Gfx, type TooltipImage } from './gfx';
 import { bundleTooltip } from './bundletip';
 import { Screen, LEFT, RIGHT, TextField, uiSound } from './ui';
 import type { Game, ItemStack } from '../engine/game';
@@ -234,7 +234,7 @@ export abstract class ContainerScreen extends Screen {
     }
     // extractTooltip: with something on the cursor only a tooltip that asks for it is shown (a bundle's)
     const hs = hovered?.get();
-    if (hs && (!carried || this.game.survival.bundles.is(hs.id))) g.tooltip(this.itemTooltip(hs, hovered), mx, my, this.tooltipImage(g, hs));
+    if (hs && (!carried || this.game.survival.bundles.is(hs.id))) g.tooltip(this.itemTooltip(hs, hovered), mx, my, this.tooltipImage(g, hs), true, tooltipStyle(hs));
     this.renderOver(g, mx, my, now);
   }
   /** extractSlots after the items: what a screen draws over its slots (the ghost of a recipe) */
@@ -303,7 +303,7 @@ export abstract class ContainerScreen extends Screen {
     }
     return lines;
   }
-  protected tooltip(g: Gfx, lines: string | string[], mx: number, my: number) { g.tooltip(typeof lines === 'string' ? [lines] : lines, mx, my); }
+  protected tooltip(g: Gfx, lines: string | string[], mx: number, my: number, style: string | null = null) { g.tooltip(typeof lines === 'string' ? [lines] : lines, mx, my, null, true, style); }
   /** Item.getTooltipImage: the picture in an item's tooltip (what a bundle holds) */
   protected tooltipImage(g: Gfx, st: ItemStack): TooltipImage | null { return this.game.survival.bundles.is(st.id) ? bundleTooltip(this.game, g, st, (s) => this.itemTooltip(s)[0]) : null; }
   /**
@@ -1028,7 +1028,7 @@ export class StonecutterScreen extends ContainerScreen {
     const x = this.left + 52, y = this.top + 14, list = this.m.recipesForInput;
     for (let i = this.startIndex; i < this.startIndex + 12 && i < list.length; i++) {
       const k = i - this.startIndex, px = x + (k % 4) * 16, py = y + Math.trunc(k / 4) * 18 + 2;
-      if (mx >= px && mx < px + 16 && my >= py && my < py + 18) this.tooltip(g, this.itemTooltip(list[i].result), mx, my);
+      if (mx >= px && mx < px + 16 && my >= py && my < py + 18) this.tooltip(g, this.itemTooltip(list[i].result), mx, my, tooltipStyle(list[i].result));
     }
   }
   mouseDown(mx: number, my: number, button: number, dbl = false): boolean {
@@ -1229,7 +1229,7 @@ export class MerchantScreen extends ContainerScreen {
         if (!(mx >= bx && mx < bx + 88 && my >= by && my < by + 20) || offers.length <= b + this.scrollOff) continue;
         const o = offers[b + this.scrollOff];
         const st = mx < bx + 20 ? { ...o.a, count: costA(o, this.game.survival.items) } : mx < bx + 50 && mx > bx + 30 ? o.b : mx > bx + 65 ? o.result : null;
-        if (st) this.tooltip(g, this.itemTooltip(st), mx, my);
+        if (st) this.tooltip(g, this.itemTooltip(st), mx, my, tooltipStyle(st));
       }
     }
     super.renderOver(g, mx, my, now);

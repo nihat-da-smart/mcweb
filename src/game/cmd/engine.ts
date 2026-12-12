@@ -415,6 +415,12 @@ export function playerSource(g: Game): Source {
   const me = g.cmdEntities.player();
   return new Source(g, out, [p.x, p.y, p.z], [p.yaw, p.pitch], g.dim, g.cheats ? 4 : 0, g.playerName, me.display(), me);
 }
+/** a mod's commands (MODDING.md): as the player, with every permission, the output in the chat unless silent */
+export function modSource(g: Game, silent: boolean): Source {
+  const p = g.player, out: Output = { acceptsSuccess: () => !silent && g.rules.sendCommandFeedback, acceptsFailure: () => !silent, informAdmins: () => false, send: (m) => g.chat(m), isPlayer: true };
+  const me = g.cmdEntities.player();
+  return new Source(g, out, [p.x, p.y, p.z], [p.yaw, p.pitch], g.dim, 4, g.playerName, me.display(), me);
+}
 /** ComponentUtils.formatList: the parts apart by a grey comma */
 export const formatList = (parts: string[]) => parts.join('\u00a77, \u00a7r');
 /** ComponentUtils.formatAndSortList (of strings): sorted, each in green */

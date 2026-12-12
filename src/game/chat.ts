@@ -148,6 +148,9 @@ export class Chat {
     const msg = raw.trim().replace(/\s+/g, ' ').slice(0, 256);
     if (!msg) return;
     this.addRecent(msg);
+    // (a mod's own command, or a mod that keeps the line from the chat)
+    if (msg.startsWith('/') && this.game.mods.command(msg.slice(1))) return;
+    if (!msg.startsWith('/') && this.game.mods.emit('chat', { message: msg }).cancelled) return;
     if (msg.startsWith('/')) perform(playerSource(this.game), msg.slice(1));
     else this.add(decorateChat(this.game, 'chat', this.game.cmdEntities.player().display(), msg), false, 'player');
   }

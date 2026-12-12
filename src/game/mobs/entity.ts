@@ -134,6 +134,8 @@ export interface MobWorld extends PathLevel {
   /** Level.setBlock (with block updates); Level.destroyBlock (with its drops, the sound and the fragments); level event 2001 alone */
   /** the biome at a block, without the namespace */
   biomeAt(x: number, y: number, z: number): string;
+  /** a mob died (for the mods' entityDeath event) */
+  modDeath?(m: Mob): void;
   /** EnvironmentAttributeSystem.getValue at a place: the dimension's value, the biome's modifier there, the timelines */
   envAt?(name: string, x: number, y: number, z: number): any;
   setBlock(x: number, y: number, z: number, state: number): void; destroyBlock(x: number, y: number, z: number, drop: boolean, by?: unknown): void; breakEffect(x: number, y: number, z: number, state: number): void;
@@ -1297,6 +1299,8 @@ export class Mob implements PathMob, Target {
   protected die() {
     const w = this.world;
     this.useTicks = -1;
+    // (the mods hear of it)
+    w.modDeath?.(this);
     // (TamableAnimal: wolves, cats, parrots and nautiluses)
     if (this.data.tame && TAMABLE.has(this.def.type)) w.petDied?.(this, this.lastDamageType ?? 'generic', this.killer);
     this.awardKill();

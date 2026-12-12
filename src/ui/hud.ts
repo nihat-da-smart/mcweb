@@ -373,6 +373,11 @@ export class Hud {
     if (sv.ticksFrozen > 0) this.textureOverlay(g, 'powder_snow_outline', sv.percentFrozen);
   }
   render(g: Gfx, _partial: number) {
+    this.renderGame(g, _partial);
+    // (the mods' overlays, over all of it, unless the HUD is hidden)
+    if (!this.game.options.hideGui) this.game.mods.drawHud(g);
+  }
+  private renderGame(g: Gfx, _partial: number) {
     const game = this.game, w = g.width, h = g.height, sv = game.survival, hidden = game.options.hideGui, cx = Math.floor(w / 2);
     this.cameraOverlays(g);
     // Hud.extractPortalOverlay: the portal's own picture over the view while its swirl lasts, faint at first

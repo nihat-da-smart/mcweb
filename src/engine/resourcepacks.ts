@@ -333,18 +333,38 @@ export class ResourceOverrides {
     for (const [k, b] of hits) { g.clearRect(k * S, 0, S, S); g.drawImage(b, 0, 0, b.width, b.height, k * S, 0, S, S); }
     return toImage(c);
   }
-  /** the interface's sprite atlas with the packs' sprites in their places (each scaled to the game's size) */
-  async patchUiAtlas(sprites: Record<string, { x: number; y: number; w: number; h: number }>, atlas: HTMLImageElement): Promise<HTMLImageElement> {
+  /**
+   * the interface's sprite atlas with the packs' sprites in their places (each scaled to the game's size), and the sprites
+   * a pack adds (a tooltip style's, say) below the game's, under their names (with the namespace when it is not minecraft)
+   */
+  async patchUiAtlas(sprites: Record<string, { x: number; y: number; w: number; h: number; gw: number; gh: number; nine: number[] | null }>, atlas: HTMLImageElement): Promise<HTMLImageElement> {
     const hits: [{ x: number; y: number; w: number; h: number }, ImageBitmap][] = [];
     await Promise.all(Object.entries(sprites).map(async ([name, r]) => {
       // (the mob effect icons sit beside the GUI sprites, under their own folder)
       const d = this.get(name.startsWith('mob_effect/') ? 'textures/' + name + '.png' : 'textures/gui/sprites/' + name + '.png'); if (!d) return;
       const b = await decode(d); if (b) hits.push([r, b]);
     }));
-    if (!hits.length) return atlas;
-    const c = document.createElement('canvas'); c.width = atlas.width; c.height = atlas.height;
+    const added: { name: string; b: ImageBitmap; gw: number; gh: number; nine: number[] | null }[] = [];
+    const re = /^assets\/([^/]+)\/textures\/gui\/sprites\/(.+)\.png$/;
+    await Promise.all([...this.top.keys()].map(async (k) => {
+      const m = re.exec(k); if (!m) return;
+      const name = (m[1] === 'minecraft' ? '' : m[1] + ':') + m[2]; if (sprites[name]) return;
+      const b = await decode(this.top.get(k)!); if (!b || b.width > 512 || b.height > 512) return;
+      // (GuiMetadataSection: stretched unless the sprite's .mcmeta says nine_slice, with its size and borders)
+      let sc: { type?: string; width?: number; height?: number; border?: number | { left?: number; top?: number; right?: number; bottom?: number } } | undefined;
+      const mm = this.top.get(k + '.mcmeta'); if (mm) { try { sc = JSON.parse(new TextDecoder().decode(mm))?.gui?.scaling; } catch { /* not JSON */ } }
+      let nine: number[] | null = null;
+      if (sc?.type === 'nine_slice') { const bd = sc.border ?? 0; nine = typeof bd === 'number' ? [bd, bd, bd, bd] : [bd.left ?? 0, bd.top ?? 0, bd.right ?? 0, bd.bottom ?? 0]; }
+      added.push({ name, b, gw: sc?.width ?? b.width, gh: sc?.height ?? b.height, nine });
+    }));
+    if (!hits.length && !added.length) return atlas;
+    added.sort((a, b) => (a.name < b.name ? -1 : 1));
+    const c = document.createElement('canvas');
+    c.width = Math.max(atlas.width, ...added.map((a) => a.b.width)); c.height = atlas.height + added.reduce((t, a) => t + a.b.height + 1, 0);
     const g = c.getContext('2d')!; g.imageSmoothingEnabled = false; g.drawImage(atlas, 0, 0);
     for (const [r, b] of hits) { g.clearRect(r.x, r.y, r.w, r.h); g.drawImage(b, 0, 0, b.width, Math.min(b.height, b.width * (r.h / r.w) || b.height), r.x, r.y, r.w, r.h); }
+    let y = atlas.height + 1;
+    for (const a of added) { g.drawImage(a.b, 0, y); sprites[a.name] = { x: 0, y, w: a.b.width, h: a.b.height, gw: a.gw, gh: a.gh, nine: a.nine }; y += a.b.height + 1; }
     return toImage(c);
   }
 }

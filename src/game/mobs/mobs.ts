@@ -1,7 +1,7 @@
 // All mobs of the world: ticking, spawning at chunk generation (NaturalSpawner.spawnMobsForChunkGeneration), the player's
 // attacks and interactions, saving. Mobs in chunks that are not loaded stay in the list and simply wait.
 import { exactBases } from '../attributes';
-import { mobUuidIfAny, tagsOf } from '../cmd/ents';
+import { mobUuidIfAny, mobUuid, tagsOf } from '../cmd/ents';
 import { ArmorStand } from './armorstand';
 import { Trading } from '../trading';
 import type { Boat, BoatPeer } from '../boats';
@@ -76,6 +76,8 @@ export interface Blast {
   source?: Mob | null; tnt?: PrimedTnt | null;
   /** MinecartTNT: its blast spares rails and the blocks they lie on */
   keepRails?: boolean;
+  /** PrimedTnt.USED_PORTAL_DAMAGE_CALCULATOR: TNT that came through a portal neither breaks nor is held back by portal blocks */
+  usedPortal?: boolean;
   /** a wither skull went off (WitherSkull, one of the blasts that let bees out of a hive) */
   witherSkull?: boolean;
   /** Explosion.createFire: fire is left on a third of the blown spots that have solid ground (beds out of place, fireballs) */
@@ -155,6 +157,7 @@ export class Mobs {
       launchPlayer: (vy, vx = 0, vz = 0) => { g.player.vy += vy; g.player.vx += vx; g.player.vz += vz; },
       throwProjectile: (owner, item, x, y, z, dx, dy, dz, pow, unc) => g.projectiles.throwFromMob(owner, item, x, y, z, dx, dy, dz, pow, unc),
       biomeTag: (biome, tag) => (g.worldgen.biomeTags['minecraft:' + tag] ?? []).includes('minecraft:' + biome),
+      modDeath: (m) => { if (g.mods) g.mods.emit('entityDeath', { type: 'minecraft:' + m.def.type, x: m.x, y: m.y, z: m.z, uuid: mobUuid(m), name: (m.data.customName as string | undefined) ?? null, byPlayer: m.killedByPlayer, damage: m.lastDamageType ? (m.lastDamageType.includes(':') ? '' : 'minecraft:') + m.lastDamageType : null }); },
       envAt: (name, x, y, z) => { const i = g.world.biomeNames.indexOf(g.biomeNameAt(Math.floor(x), Math.floor(y), Math.floor(z))); try { return g.env.point(name, Math.max(0, i), g.dayTime); } catch { return undefined; } },
       canSurvive: (x, y, z, block) => g.sim.rules.canSurvive(b.id(block), x, y, z, g.sim),
       eject: (m) => { if (g.player.vehicle === m) g.mounts.dismount(); }, riderFall: (dist, mult, type) => sv().riderFall(dist, mult, type),
@@ -1773,6 +1776,7 @@ export class Mobs {
     g.vibes.post('explode', cx, cy, cz, o.source ?? null);
     const barrier = b.has('barrier') ? b.id('barrier') : -1, bedrock = b.has('bedrock') ? b.id('bedrock') : -1, wind = o.wind;
     const immune = g.worldgen.blockTags['minecraft:wither_immune'] ?? [], witherImmune = (s: number) => immune.includes('minecraft:' + b.name(s));
+    const portalBlock = o.usedPortal ? b.stateBlock[b.id('nether_portal')] : -1;
     // calculateExplodedPositions: 1352 rays from the centre lose power in every block they cross
     const blown = new Map<string, number[]>(), touched = new Set<number>();
     for (let xx = 0; xx < 16; xx++) for (let yy = 0; yy < 16; yy++) for (let zz = 0; zz < 16; zz++) {
@@ -1784,6 +1788,8 @@ export class Mobs {
         const bx = Math.floor(xp), by = Math.floor(yp), bz = Math.floor(zp);
         if (by < w.minY || by >= w.buildTop) break;
         const s = w.getState(bx, by, bz), air = (info.flags[s] & F.AIR) !== 0, fluid = (info.fluid[s] & 3) !== 0;
+        // (USED_PORTAL_DAMAGE_CALCULATOR: a portal block neither slows the ray nor goes)
+        if (b.stateBlock[s] === portalBlock) { xp += xd * 0.3; yp += yd * 0.3; zp += zd * 0.3; power -= 0.22500001; continue; }
         if (o.wind && (s === barrier || s === bedrock)) power -= (3600000 + 0.3) * 0.3;
         else if (!air || fluid) {
           let res = Math.max(info.blockData.get(b.name(s))?.resistance ?? 0, fluid ? 100 : 0);

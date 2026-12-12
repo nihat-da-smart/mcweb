@@ -339,7 +339,10 @@ Ported from the game code and data, checked with small test worlds and by eye:
 - `/execute in <dimension> run tp @s ...` takes you to another dimension
 - riding a minecart, a boat, a horse or anything else into a nether or end portal takes you through at once with your
   ride; minecarts and boats on their own go through too, boats with the mobs in them; so do arrows, snowballs and the
-  like, and experience orbs. An ender pearl thrown through a portal takes you to the other side, where it lands
+  like, fireballs, rockets, shulker bullets, llama spit, primed TNT (which then leaves portal blocks whole when it goes
+  off), falling blocks and experience orbs. A falling block that goes through an end portal also settles where it was,
+  so the block (or its item) stays behind as well: the gravity block duplication. An ender pearl thrown through a portal
+  takes you to the other side, where it lands
 - mobs and dropped items go through portals: a nether portal sends them to the other side at once (they come out of
   the matching portal, which is built if there is none, when you are there to see it), an end portal into the End onto
   its platform or out of it to the world spawn, a gateway to its exit. Riders go along, leads come off, and they cool
@@ -1014,7 +1017,8 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   strategy and alpha cutoff bias count), block and item models (a pack's parent model changes every model that inherits
   from it; a sprite no pack or atlas has shows the missing texture), block state definitions (stacked: the states a
   pack's variants leave out keep the models from below), item model definitions, the pictures of entities, particles,
-  paintings, maps, the weather, the sun and moon, the clouds and the interface (its sprites, menus, containers, signs,
+  paintings, maps, the weather, the sun and moon, the clouds and the interface (its sprites, and sprites of its own such
+  as an item's `tooltip_style` background and frame, with their nine-slice scaling; menus, containers, signs,
   the title logo and panorama, the overlays and the font sheets, whose characters are measured again on a pack's
   sheet), the default font's definition (bitmap glyphs in their own colours, spaces of any advance, references to the
   pack's other font files, the top pack's first), the biome colour maps, sounds.json and the sound files (an event marked
@@ -1253,6 +1257,13 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   Darkness pulses out from it, its heart beats faster the angrier it is, and after a minute with nothing to do it
   digs back down (a named one stays). It drops a sculk catalyst
 
+## Mods
+
+Not in the game: JavaScript mods. The **Mods** button on the title screen (beside Realms, and in the pause menu once
+there is one) adds `.js` files, switches them on and off and shows their errors. A mod hooks events (ticks, blocks
+broken and placed, chat, deaths, keys), adds chat commands, draws on the HUD, and reads and changes the world.
+The files stay in the browser's own storage. `MODDING.md` has the reference, and `examples/mods` has five to try.
+
 ## Not there yet
 
 - the rest of what a data pack can change: dimensions beyond the game's three, and generators other than noise (debug, flat); block tags reach the world
@@ -1276,6 +1287,7 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
 - `src/engine`: world, renderer, player, game loop, key bindings and input, entity models and block entity
   renderers
 - `src/ui`: GUI screens and HUD
+- `src/mods`: the JavaScript mod loader and the `api` the mods get (`MODDING.md`)
 - `tools`: setup scripts. `tools/java/McwebDump.java` and `tools/java/ModelDump.java` are the two small Java
   programs that read block data out of your server jar and model geometry out of your client jar (compiled
   classes included)

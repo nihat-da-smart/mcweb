@@ -86,6 +86,8 @@ function persistentUuid(o: object, kind: number, id: number): string {
   }
   return uuidFor(kind, id);
 }
+/** a mob's uuid (given it now if it had none), as the commands see it */
+export function mobUuid(m: { data: Record<string, unknown> }): string { return persistentUuid(m, 1, 0); }
 /** a mob's uuid if it has been given one (what its scores are kept under) */
 export function mobUuidIfAny(m: { data: Record<string, unknown> }): string | null { return typeof m.data.uuid === 'string' && m.data.uuid ? persistentUuid(m, 1, 0) : null; }
 

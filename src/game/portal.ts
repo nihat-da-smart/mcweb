@@ -4,6 +4,7 @@
 import type { Game } from '../engine/game';
 import { F } from '../shared/stateinfo';
 import type { Axis } from '../sim/portalshape';
+import type { FallingEntity } from '../sim/sim';
 import { noCollision } from './mobs/physics';
 import { endPlatform } from '../gen/feat/end';
 
@@ -36,7 +37,7 @@ interface Rect { x: number; y: number; z: number; w: number; h: number }
  * chunks there are in.
  */
 export interface Arrival {
-  what: 'mob' | 'item' | 'boat' | 'cart' | 'orb' | 'arrow' | 'thrown'; data: any; w: number; h: number; vel: [number, number, number]; yaw: number;
+  what: 'mob' | 'item' | 'boat' | 'cart' | 'orb' | 'arrow' | 'thrown' | 'spit' | 'tnt' | 'fireball' | 'rocket' | 'bullet' | 'falling'; data: any; w: number; h: number; vel: [number, number, number]; yaw: number;
   approx?: [number, number, number]; axis?: Axis; offset?: [number, number, number]; end?: 'in' | 'out';
 }
 /** what of an entity the portals need: its place, motion, facing, size and box; `place` moves it (through a gateway) */
@@ -121,7 +122,24 @@ export class Portals {
   }
   /** the entities waiting here (kept with the dimension's save) */
   saveArrivals(): Arrival[] | undefined { return this.arrivals.length ? this.arrivals : undefined; }
-  loadArrivals(list: unknown) { this.arrivals = Array.isArray(list) ? list.filter((a) => a && ['mob', 'item', 'boat', 'cart', 'orb', 'arrow', 'thrown'].includes(a.what) && a.data) : []; }
+  loadArrivals(list: unknown) { this.arrivals = Array.isArray(list) ? list.filter((a) => a && ['mob', 'item', 'boat', 'cart', 'orb', 'arrow', 'thrown', 'spit', 'tnt', 'fireball', 'rocket', 'bullet', 'falling'].includes(a.what) && a.data) : []; }
+  /**
+   * FallingBlockEntity.handlePortal: through a portal it falls on in the other dimension ('gone'); through one to or from
+   * the End it also settles here this tick ('end', FallingBlockEntity.teleport sets forceTickAfterTeleportToDuplicate)
+   */
+  fallingTick(e: FallingEntity): 'stay' | 'gone' | 'end' {
+    const g = this.game, here = g.dim, W = 0.49;
+    const t: Traveller = {
+      x: e.x, y: e.y, z: e.z, vx: e.vx, vy: e.vy, vz: e.vz, yaw: 0, width: 0.98, height: 0.98,
+      box: [Math.min(e.x, e.ox) - W, Math.min(e.y, e.oy), Math.min(e.z, e.oz) - W, Math.max(e.x, e.ox) + W, Math.max(e.y, e.oy) + 0.98, Math.max(e.z, e.oz) + W],
+      place: (x, y, z) => { e.x = e.ox = x; e.y = e.oy = y; e.z = e.oz = z; },
+    };
+    const at = this.portalAt(t.box);
+    // (the block by its name and properties, which outlast the numbering of a version of the game)
+    const save = () => { const { state, ...rest } = e; return { ...JSON.parse(JSON.stringify(rest)), block: { Name: g.blocks.name(state), Properties: g.blocks.propsOf(state) } }; };
+    if (!this.entityTick(t, e.portalCooldown ?? 0, (n) => { e.portalCooldown = n; }, true, 'falling', save, () => { e.dead = true; })) return 'stay';
+    return here === END || at?.kind === 'end' ? 'end' : 'gone';
+  }
   /**
    * The vehicle the player rides is in a portal: NetherPortalBlock.getPortalTransitionTime is 0 for it, so it goes at once
    * and the player with it (teleportCrossDimension takes the passengers along); out of the End only once the player has
@@ -226,7 +244,11 @@ export class Portals {
         this.restoreVehicle(a.what, a.data, pos[0], pos[1], pos[2], yaw, vel);
       } else if (a.what === 'orb') {
         const o = g.survival.orbs.spawn(pos[0], pos[1], pos[2], a.data.v ?? 1); o.count = a.data.c ?? 1; o.age = a.data.a ?? 0; o.vx = vel[0]; o.vy = vel[1]; o.vz = vel[2]; o.portalCooldown = 300;
-      } else if (a.what === 'arrow' || a.what === 'thrown') {
+      } else if (a.what === 'falling') {
+        let state = 0; try { state = g.blocks.parse(a.data.block); } catch { state = 0; }
+        const { block: _b, ...rest } = a.data;
+        if (state) g.sim.entities.push({ ...rest, state, x: pos[0], y: pos[1], z: pos[2], ox: pos[0], oy: pos[1], oz: pos[2], vx: vel[0], vy: vel[1], vz: vel[2], onGround: false, dead: false, portalCooldown: 300 });
+      } else if (a.what !== 'item') {
         g.projectiles.arrive(a.what, a.data, pos[0], pos[1], pos[2], vel);
       } else {
         const o = a.data, st = o?.s;

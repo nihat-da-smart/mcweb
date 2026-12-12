@@ -19,6 +19,7 @@ import { StatsScreen } from './stats';
 import { AdvancementsScreen } from './advancements';
 import { NowPlayingToast } from './toasts';
 import { PackSelectionScreen, AlertScreen } from './packscreen';
+import { ModsScreen } from './modscreen';
 import { LanguageSelectScreen, CreditsAndAttributionScreen } from './language';
 import { DataPacks, isExperimental } from '../game/datapacks';
 import { Store } from '../engine/storage';
@@ -30,7 +31,9 @@ export class TitleScreen extends Screen {
     const a = this.game.uiAssets, l = Math.floor(this.height / 4) + 48, cx = this.width / 2;
     this.add(new Button(cx - 100, l, 200, 20, a.tr('menu.singleplayer'), () => this.ui.open(new SelectWorldScreen(this.game, this))));
     this.add(new Button(cx - 100, l + 24, 200, 20, a.tr('menu.multiplayer'), () => {})).active = false;
-    this.add(new Button(cx - 100, l + 48, 200, 20, a.tr('menu.online'), () => {})).active = false;
+    // (Realms has no counterpart here: half of its place goes to the mods, MODDING.md)
+    this.add(new Button(cx - 100, l + 48, 98, 20, a.tr('menu.online'), () => {})).active = false;
+    this.add(new Button(cx + 2, l + 48, 98, 20, 'Mods', () => this.ui.open(new ModsScreen(this.game, this))));
     // the friends, language and accessibility buttons in a row (getHorizontalPosition: three of 20 with 4 between)
     const icon = (i: number) => Math.floor(cx) - Math.trunc((3 * 20 + 2 * 4) / 2) + i * 24;
     this.add(new IconButton(icon(0), l + 72, 20, 20, 'friends/friends', 15, 15, a.tr('gui.friends.open'), () => {})).active = false;
@@ -673,7 +676,9 @@ export class PauseScreen extends MenuScreen {
     // a grid of two columns, every cell four units of padding left, right and above, fifty above the first button;
     // the whole a quarter down the free height
     const extra = this.game.dialogOfTag('pause_screen_additions', 'custom_options');
-    const x = Math.trunc((this.width - 212) * 0.5), y = Math.trunc((this.height - (extra ? 190 : 166)) * 0.25);
+    // (the mods, MODDING.md: a row of their own once the player has any)
+    const mods = this.game.mods.records.length > 0;
+    const x = Math.trunc((this.width - 212) * 0.5), y = Math.trunc((this.height - (166 + (extra ? 24 : 0) + (mods ? 24 : 0))) * 0.25);
     this.add(new Button(x + 4, y + 50, 204, 20, a.tr('menu.returnToGame'), () => this.resume()));
     this.add(new Button(x + 4, y + 74, 98, 20, a.tr('gui.advancements'), () => this.ui.open(new AdvancementsScreen(this.game, this))));
     this.add(new Button(x + 110, y + 74, 98, 20, a.tr('gui.stats'), () => this.ui.open(new StatsScreen(this.game, this))));
@@ -686,6 +691,7 @@ export class PauseScreen extends MenuScreen {
       const b = this.add(new Button(x + 4, row, 204, 20, this.game.dialogTitle(extra), () => this.game.showDialog(extra, this)));
       b.tooltip = a.tr('menu.custom_options.tooltip'); row += 24;
     }
+    if (mods) { this.add(new Button(x + 4, row, 204, 20, 'Mods', () => this.ui.open(new ModsScreen(this.game, this)))); row += 24; }
     this.add(new Button(x + 4, row, 98, 20, a.tr('menu.options'), () => this.ui.open(new OptionsScreen(this.game, this))));
     this.add(new Button(x + 110, row, 98, 20, a.tr('options.worldOptions.button'), () => this.ui.open(new WorldOptionsScreen(this.game, this))));
     this.add(new Button(x + 4, row + 24, 204, 20, a.tr('menu.returnToMenu'), () => { void this.game.quitToTitle(); }));

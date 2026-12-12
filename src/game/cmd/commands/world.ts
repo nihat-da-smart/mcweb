@@ -175,7 +175,15 @@ function createOne(g: Game, type: string, x: number, y: number, z: number, nbt: 
     loadEntityData(g, v, t); it.x = it.ox = x; it.y = it.oy = y; it.z = it.oz = z;
     return done(() => v.display(), it);
   }
-  if (type === 'tnt') { g.projectiles.prime(x - 0.5, y, z - 0.5, 'player', typeof nbt?.fuse === 'number' ? nbt.fuse : 80); return done(null); }
+  if (type === 'tnt') {
+    // (EntityType.create: a PrimedTnt of its own, still and nobody's, with what the data says: its fuse, its motion; it
+    // is made whatever tnt_explodes says, and makes no sound of being lit)
+    const pr = g.projectiles, t = { id: pr.nextId++, x, y, z, ox: x, oy: y, oz: z, vx: 0, vy: 0, vz: 0, fuse: 80, owner: null, onGround: false, dead: false };
+    pr.tnt.push(t);
+    const v = g.cmdEntities.of(t);
+    if (v && tag) { loadEntityData(g, v, tag); t.x = t.ox = x; t.y = t.oy = y; t.z = t.oz = z; }
+    return done(v ? () => v.display() : null, t);
+  }
   if (type === 'cushion') {
     // (BlockAttachedEntity: summoned where it is told; whether it is held up is looked at in five seconds)
     const cu = g.cushions.add(x, y, z, 0, 'white'), v = g.cmdEntities.cushion(cu);

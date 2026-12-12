@@ -58,7 +58,7 @@ export interface UseCtx { /** horizontal direction the player faces (2 north, 3 
 /** InteractionResult of BlockState.useWithoutItem: 0 pass, 1 success (the hand swings), 2 consumed without a swing */
 export type UseFn = (s: number, x: number, y: number, z: number, ctx: UseCtx) => number;
 /** FallingBlockEntity: a block that left its place and falls until it can settle */
-export interface FallingEntity { fall?: number; cancelDrop?: boolean; /** FallingBlockEntity.setHurtsEntities: the damage a block of the fall, its most, and the damage type */ hurt?: { perBlock: number; max: number; type: string }; x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number; state: number; time: number; onGround: boolean; dead: boolean; }
+export interface FallingEntity { fall?: number; cancelDrop?: boolean; /** Entity.portalCooldown */ portalCooldown?: number; /** FallingBlockEntity.setHurtsEntities: the damage a block of the fall, its most, and the damage type */ hurt?: { perBlock: number; max: number; type: string }; x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number; state: number; time: number; onGround: boolean; dead: boolean; }
 interface Tick { x: number; y: number; z: number; type: number; trigger: number; prio: number; sub: number; }
 const drainOrder = (a: Tick, b: Tick) => a.trigger - b.trigger || a.prio - b.prio || a.sub - b.sub;
 const intraOrder = (a: Tick, b: Tick) => a.prio - b.prio || a.sub - b.sub;
@@ -136,6 +136,8 @@ export class Sim {
   onPrime: ((x: number, y: number, z: number) => boolean) | null = null;
   /** a falling block that hurts (an anvil) landed: what is alive in its box takes the damage */
   onFallingHurt: ((box: number[], damage: number, type: string) => void) | null = null;
+  /** Entity.handlePortal of a falling block: 'gone' through a portal, 'end' through one to or from the End, 'stay' */
+  onFallingPortal: ((e: FallingEntity) => 'stay' | 'gone' | 'end') | null = null;
   /** CarvedPumpkinBlock.onPlace: a pumpkin placed on top of a golem's blocks (the game looks for the pattern) */
   onPumpkin: ((x: number, y: number, z: number) => void) | null = null;
   /** DispenserBlock.dispenseFrom: the contents live with the engine, which throws, shoots or places one item */
@@ -584,6 +586,9 @@ export class Sim {
       e.fall = 0;
     }
     if (hx) e.vx = 0; if (hz) e.vz = 0; if (vert) e.vy = 0;
+    // Entity.handlePortal: through a portal into another dimension (the game takes it there); one that went to or from the
+    // End settles here all the same this tick (forceTickAfterTeleportToDuplicate), so it may leave its block behind as well
+    if (this.onFallingPortal && this.onFallingPortal(e) === 'gone') return;
     const px = Math.floor(e.x), py = Math.floor(e.y), pz = Math.floor(e.z);
     const concrete = this.info.isA(b.name(e.state), 'ConcretePowderBlock'), stuck = concrete && (this.fluid(px, py, pz) & 3) === WATER;
     if (!e.onGround && !stuck) {

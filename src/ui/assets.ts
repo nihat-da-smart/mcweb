@@ -40,7 +40,7 @@ export class UiAssets {
     // (the resource packs in use: their files in place of those the interface was built from, their strings over the game's)
     const ov = overrides(); ov?.setUiSources(ui.sources ?? {});
     const english = ov ? { ...lang, ...ov.lang('en_us') } : lang;
-    a.sprites = ui.sprites; a.glyphs = font.glyphs; a.altGlyphs = font.alt ?? {}; a.space = font.space; a.lang = english; a.english = english; a.version = ui.version ?? null; a.waypointStyles = ui.waypointStyles ?? {};
+    a.sprites = { ...ui.sprites }; a.glyphs = font.glyphs; a.altGlyphs = font.alt ?? {}; a.space = font.space; a.lang = english; a.english = english; a.version = ui.version ?? null; a.waypointStyles = ui.waypointStyles ?? {};
     // (what the launcher's assets add: absent when the setup had none; read once)
     if (!a.launcherRead) {
       a.launcherRead = true;
