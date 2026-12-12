@@ -13,6 +13,7 @@ import {
   ResetUniversalAngerTargetGoal,
 } from './goals';
 import { ZombieAttackTurtleEggGoal } from './turtle';
+import { MoveTowardsRestrictionGoal } from './guardian';
 import { zombieAttributes, zombieDoorGoal } from './zombie';
 
 const f = Math.fround, RAD = 180 / Math.PI;
@@ -364,7 +365,7 @@ export function netherMobs(base: Record<string, MobDef>, slimeDef: MobDef, h: Ne
       sound: (m, kind) => (kind === 'ambient' ? undefined : `entity.magma_cube.${kind}${(m as Slime).tiny ? '_small' : ''}`),
       // MagmaCube.checkMagmaCubeSpawnRules: anywhere a mob can stand
       spawnRule: () => true,
-      goals: (m) => { slimeDef.goals(m); m.targets.add(3, new NearestMobTargetGoal(m, (o) => o.def.type === 'iron_golem', true)); },
+      goals: (m) => slimeDef.goals(m),
     },
     ghast: {
       type: 'ghast', width: 4, height: 4, eye: 2.6, babyWidth: 4, babyHeight: 4, babyEye: 2.6, maxHealth: 10, speed: 0.7, flyingSpeed: 0.06, monster: true, fireImmune: true, fallImmune: true, ambientInterval: 80,
@@ -384,7 +385,7 @@ export function netherMobs(base: Record<string, MobDef>, slimeDef: MobDef, h: Ne
       // Monster.checkAnyLightMonsterSpawnRules: no need for the dark
       spawnRule: () => true,
       goals: (m) => {
-        m.goals.add(4, new BlazeAttackGoal(m, h.fireballs)); m.goals.add(7, new WaterAvoidingRandomStrollGoal(m, 1, 0));
+        m.goals.add(4, new BlazeAttackGoal(m, h.fireballs)); m.goals.add(5, new MoveTowardsRestrictionGoal(m, 1.0)); m.goals.add(7, new WaterAvoidingRandomStrollGoal(m, 1, 0));
         m.goals.add(8, new LookAtPlayerGoal(m, 8)); m.goals.add(8, new RandomLookAroundGoal(m));
         m.targets.add(1, new HurtByTargetGoal(m, true)); m.targets.add(2, new PlayerTargetGoal(m));
       },

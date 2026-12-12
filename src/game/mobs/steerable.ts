@@ -4,7 +4,7 @@ import type { Mod } from '../attributes';
 import { Mob, type MobDef, type MobWorld } from './entity';
 import { PT } from './path';
 import { F } from '../../shared/stateinfo';
-import { PanicGoal, BreedGoal, TemptGoal, FollowParentGoal, RandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, MoveToBlockGoal } from './goals';
+import { PanicGoal, BreedGoal, TemptGoal, FollowParentGoal, RandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, MoveToBlockGoal, LookAtMobGoal } from './goals';
 import type { ItemStack } from '../items';
 
 const f = Math.fround;
@@ -155,7 +155,7 @@ export function steerableMobs(): Record<string, MobDef> {
         m.goals.add(1, new PanicGoal(m, 1.65)); m.goals.add(2, new BreedGoal(m, 1.0));
         s.temptGoal = new TemptGoal(m, 1.4, 'strider_tempt_items'); m.goals.add(3, s.temptGoal);
         m.goals.add(4, new GoToLavaGoal(s, 1.0)); m.goals.add(5, new FollowParentGoal(m, 1.0)); m.goals.add(7, new RandomStrollGoal(m, 1.0, 60));
-        m.goals.add(8, new LookAtPlayerGoal(m, 8)); m.goals.add(8, new RandomLookAroundGoal(m));
+        m.goals.add(8, new LookAtPlayerGoal(m, 8)); m.goals.add(8, new RandomLookAroundGoal(m)); m.goals.add(9, new LookAtMobGoal(m, (o) => o.def.type === 'strider', 8));
       },
     },
   };

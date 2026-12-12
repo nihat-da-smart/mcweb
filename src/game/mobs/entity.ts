@@ -146,6 +146,8 @@ export interface MobWorld extends PathLevel {
   vanishes?(s: ItemStack): boolean;
   /** EnchantmentEffectComponents.PREVENT_ARMOR_CHANGE (Curse of Binding) */
   bound?(s: ItemStack): boolean;
+  /** a translation of the language in use */
+  tr?(key: string): string;
   sound(name: string | undefined, x: number, y: number, z: number, volume: number, pitch: number): void;
   inTag(item: string | null, tag: string): boolean;
   /** drops of an entity loot table */

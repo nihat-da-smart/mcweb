@@ -103,7 +103,7 @@ abstract class BrainMob extends Base {
   /** Sensor.isEntityTargetable (forNonCombat): alive, in range and in sight */
   targetable(t: Target): boolean { return t.alive && this.inRange(t) && this.canSee(t.x, t.eyeY, t.z); }
   /** Sensor.isEntityAttackable (forCombat): also no creative player; `ignoreSight` for isEntityAttackableIgnoringLineOfSight */
-  attackable(t: Target, ignoreSight = false): boolean { return t.alive && !t.creative && t !== this && this.inRange(t) && (ignoreSight || this.canSee(t.x, t.eyeY, t.z)); }
+  attackable(t: Target, ignoreSight = false): boolean { return t.alive && !t.creative && !(t.isPlayer && this.world.difficultyId() === 0) && t !== this && this.inRange(t) && (ignoreSight || this.canSee(t.x, t.eyeY, t.z)); }
   /** the specific sensors of the kind, after the living things around were looked at */
   protected abstract sense(): void;
   /** the behaviours of the core and of the activity it is in, then the choice of activity (updateActivity) */

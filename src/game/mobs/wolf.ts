@@ -233,6 +233,7 @@ export function wolf(_biomeHas: (biome: string, tag: string) => boolean): MobDef
       m.targets.add(3, new HurtByTargetGoal(m, true)); m.targets.add(4, new PlayerTargetGoal(m, () => w.angryAtPlayer()));
       // NonTameRandomTargetGoal: wild wolves hunt sheep, rabbits and foxes; any wolf goes for skeletons
       m.targets.add(5, new NearestMobTargetGoal(m, (o) => o.def.type === 'sheep' || o.def.type === 'rabbit' || o.def.type === 'fox', false, 10, () => !w.tame));
+      m.targets.add(6, new NearestMobTargetGoal(m, (o) => o.def.type === 'turtle' && o.baby && !o.inWater, false, 10, () => !w.tame));
       m.targets.add(7, new NearestMobTargetGoal(m, (o) => (o.def.family ?? o.def.type) === 'skeleton' || o.def.type === 'wither_skeleton', false));
       m.targets.add(8, new ResetUniversalAngerTargetGoal(m, true, (o) => (o as Wolf).refreshUniversal(), (o) => o instanceof Wolf));
     },

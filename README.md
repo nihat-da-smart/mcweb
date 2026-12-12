@@ -166,8 +166,8 @@ damage), max_snow_accumulation_height, players_sleeping_percentage, respawn_radi
 a free spot near the world spawn, a new player starts on one), ender_pearls_vanish_on_death, projectiles_can_break_blocks,
 allow_entering_nether_using_portals, forgive_dead_players, global_sound_events, pvp (your own arrows, fireworks and TNT)
 max_block_modifications (`/fill`), command_blocks_work, command_block_output and max_command_sequence_length. The
-rules for functions, the server's movement checks, the locator bar, universal anger, admin command logs and spectators
-generating chunks are kept but change nothing here.
+rules for functions, the server's movement checks, the locator bar, admin command logs and spectators generating chunks
+are kept but change nothing here (universal_anger works, see below).
 
 Create New World has the game's three tabs (Ctrl+Tab and Ctrl+1 to 3 switch them). Game: the name (the tooltip shows
 the save folder), Survival, Hardcore or Creative, the difficulty and commands. World: the world type, the seed,
@@ -306,6 +306,10 @@ Ported from the game code and data, checked with small test worlds and by eye:
   geyser that rests and erupts by turns, over lava one that never stops, throwing up whatever is in its column
 - iron golems stay angry at whoever hit them for half a minute and wander their village as in the game; the game rule
   universal_anger works
+- foxes pick up items they find (spitting out what they held for food), sleep in shade by day, dive head first into
+  snow and turn on whoever attacks the player who trusts them; the Killer Bunny attacks; skeletons and spiders (in the
+  dark) go for iron golems, trader llamas for zombies and illagers, cats, ocelots, foxes and wolves for baby turtles;
+  on Peaceful no mob goes for the player
 - saplings growing into trees by themselves or with bone meal, using the same tree features as world
   generation (2x2 trees, bee nests near flowers, mangrove propagules, azaleas)
 - animals: pigs, cows, sheep and chickens. They start out with new chunks the way the game places them

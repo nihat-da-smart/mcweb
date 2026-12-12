@@ -2,7 +2,7 @@
 // player, by the village bell when there is one, with two trader llamas, sell wares from the wandering_trader trade sets
 // for two days, drink invisibility at night and milk in the morning, and keep away from zombies and illagers.
 import { Mob, MobDef, MobWorld, Target } from './entity';
-import { Goal, MOVE, LOOK, JUMP, FloatGoal, PanicGoal, AvoidEntityGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, landRandomPos, defaultRandomPosTowards } from './goals';
+import { Goal, MOVE, LOOK, JUMP, FloatGoal, PanicGoal, AvoidEntityGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, LookAtMobGoal, landRandomPos, defaultRandomPosTowards } from './goals';
 import type { Offer } from '../trading';
 
 type P3 = [number, number, number];
@@ -132,7 +132,8 @@ export function traders(): Record<string, MobDef> {
         m.goals.add(4, new RestrictionGoal(m, 0.35));
         m.goals.add(8, new WaterAvoidingRandomStrollGoal(m, 0.35));
         m.goals.add(9, new InteractGoal(m, 3, 1));
-        m.goals.add(10, new LookAtPlayerGoal(m, 8));
+        // (LookAtPlayerGoal with Mob.class: the mobs about, the player being InteractGoal's)
+        m.goals.add(10, new LookAtMobGoal(m, () => true, 8));
       },
     },
   };

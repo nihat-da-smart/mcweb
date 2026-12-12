@@ -1,8 +1,8 @@
 // Rabbit: it gets about in hops (RabbitJumpControl, RabbitMoveControl, customServerAiStep), flees players, wolves and
 // monsters, raids carrot farms, and comes in the colours of its biome.
-import { Mob, MobDef, MobWorld, SpawnCheck } from './entity';
+import { Mob, MobDef, MobWorld, SpawnCheck, Target } from './entity';
 import { MoveControl } from './nav';
-import { FloatGoal, PanicGoal, BreedGoal, TemptGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, AvoidEntityGoal, MoveToBlockGoal, ClimbOnTopOfPowderSnowGoal } from './goals';
+import { FloatGoal, PanicGoal, BreedGoal, TemptGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, AvoidEntityGoal, MoveToBlockGoal, ClimbOnTopOfPowderSnowGoal, MeleeAttackGoal, HurtByTargetGoal, PlayerTargetGoal, NearestMobTargetGoal } from './goals';
 
 const f = Math.fround, RAD = 180 / Math.PI;
 export const RABBIT_VARIANTS = ['brown', 'white', 'black', 'white_splotched', 'gold', 'salt'];
@@ -19,6 +19,12 @@ export class Rabbit extends Mob {
     this.setSpeedModifier(0);
   }
   get evil(): boolean { return this.data.variant === 'evil'; }
+  /** Rabbit.setVariant for the killer bunny: eight points of armour and five more of attack */
+  get kindArmor(): number { return this.evil ? 8 : super.kindArmor; }
+  get kindDamage(): number { return super.kindDamage + (this.evil ? 5 : 0); }
+  /** Rabbit.setVariant: the killer bunny is named so, unless it has a name of its own */
+  /** LivingEntity.playAttackSound (Rabbit's: the killer bunny's) with Mob.doHurtTarget */
+  attackTarget(t: Target): boolean { const r = super.attackTarget(t); if (r && this.evil) this.playSound('entity.rabbit.attack', 1, (this.rnd.float() - this.rnd.float()) * 0.2 + 1); return r; }
   /** Rabbit.setSpeedModifier: the navigation and the wanted move both take the speed */
   setSpeedModifier(speed: number) {
     this.nav.speedModifier = speed;
@@ -68,6 +74,8 @@ export class Rabbit extends Mob {
     else if (this.jumpDuration !== 0) { this.jumpTicks = 0; this.jumpDuration = 0; this.setJumping(false); }
   }
   tick() {
+    // (Rabbit.setVariant: the killer bunny is named so, unless it has a name of its own)
+    if (this.evil && this.data.customName === undefined && !this.data.killerNamed && this.world.tr) { this.data.customName = this.world.tr('entity.minecraft.killer_bunny'); this.data.killerNamed = true; }
     super.tick();
     // Rabbit.setupAnimationStates (client): the idle head tilt now and then, the hop while hopping
     const d = this.data;
@@ -141,6 +149,12 @@ function variantFor(m: Mob, biome: string): string {
   if (biome === 'desert') return 'gold';
   return r < 50 ? 'brown' : r < 90 ? 'salt' : 'black';
 }
+/** the killer bunny's MeleeAttackGoal(1.4, true) */
+class KillerBunnyAttackGoal extends MeleeAttackGoal {
+  constructor(private r: Rabbit) { super(r, 1.4, true); }
+  canUse() { return this.r.evil && super.canUse(); }
+  canContinue() { return this.r.evil && super.canContinue(); }
+}
 export function rabbit(): MobDef {
   return {
     type: 'rabbit', width: 0.49, height: 0.6, eye: 0.59, babyWidth: 0.24, babyHeight: 0.4, babyEye: 0.39, maxHealth: 3, speed: 0.3, attackDamage: 3, shadow: 0.3, food: 'rabbit_food',
@@ -155,8 +169,13 @@ export function rabbit(): MobDef {
     goals: (m) => {
       const r = m as Rabbit;
       m.goals.add(1, new FloatGoal(m)); m.goals.add(1, new ClimbOnTopOfPowderSnowGoal(m)); m.goals.add(1, new RabbitPanicGoal(r, 2.2)); m.goals.add(2, new BreedGoal(m, 0.8)); m.goals.add(3, new TemptGoal(m, 1.0, 'rabbit_food'));
-      m.goals.add(4, new AvoidEntityGoal(m, { player: true }, 8, 2.2, 2.2)); m.goals.add(4, new AvoidEntityGoal(m, { mob: (o) => o.def.type === 'wolf' }, 10, 2.2, 2.2));
-      m.goals.add(4, new AvoidEntityGoal(m, { mob: (o) => !!o.def.monster }, 4, 2.2, 2.2));
+      // (RabbitAvoidEntityGoal: the killer bunny avoids nothing)
+      m.goals.add(4, new AvoidEntityGoal(m, { player: () => !r.evil }, 8, 2.2, 2.2)); m.goals.add(4, new AvoidEntityGoal(m, { mob: (o) => !r.evil && o.def.type === 'wolf' }, 10, 2.2, 2.2));
+      m.goals.add(4, new AvoidEntityGoal(m, { mob: (o) => !r.evil && !!o.def.monster }, 4, 2.2, 2.2));
+      // Rabbit.setVariant: the killer bunny bites, rallies its kind when hurt, and goes for players and wolves (the goals are
+      // there for any rabbit and work only for that one, whose variant may come after it is made)
+      m.goals.add(4, new KillerBunnyAttackGoal(r));
+      m.targets.add(1, new HurtByTargetGoal(m, true, () => r.evil)); m.targets.add(2, new PlayerTargetGoal(m, () => r.evil)); m.targets.add(2, new NearestMobTargetGoal(m, (o) => o.def.type === 'wolf', true, 10, () => r.evil));
       m.goals.add(5, new RaidGardenGoal(r)); m.goals.add(6, new WaterAvoidingRandomStrollGoal(m, 0.6)); m.goals.add(11, new LookAtPlayerGoal(m, 10));
     },
   };

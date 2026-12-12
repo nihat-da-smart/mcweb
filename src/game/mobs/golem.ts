@@ -169,11 +169,11 @@ class OfferFlowerGoal extends Goal {
 class DefendVillageTargetGoal extends Goal {
   constructor(private g: IronGolem) { super(); this.flags = 8; }
   canUse() {
-    const g = this.g, p = g.world.player; if (!p.alive || p.creative || g.playerCreated) return false;
+    const g = this.g, p = g.world.player; if (!p.alive || p.creative || g.playerCreated || g.world.difficultyId() === 0) return false;
     if (Math.abs(p.x - g.x) > 10 + g.width || Math.abs(p.y - g.y) > 8 + g.height || Math.abs(p.z - g.z) > 10 + g.width) return false;
     return g.world.mobs.some((o) => o instanceof Villager && o.alive && Math.abs(o.x - g.x) < 10.7 && Math.abs(o.y - g.y) < 10.7 && Math.abs(o.z - g.z) < 10.7 && o.reputation() <= -100);
   }
-  canContinue() { const g = this.g, p = g.world.player; return p.alive && !p.creative && g.target === p && g.distSq(p.x, p.y, p.z) < g.followRange * g.followRange; }
+  canContinue() { const g = this.g, p = g.world.player; return p.alive && !p.creative && g.world.difficultyId() !== 0 && g.target === p && g.distSq(p.x, p.y, p.z) < g.followRange * g.followRange; }
   start() { this.g.target = this.g.world.player; }
   stop() { this.g.target = null; }
 }

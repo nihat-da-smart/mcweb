@@ -326,7 +326,7 @@ class BeeBecomeAngryTargetGoal extends TargetGoal {
   canUse() {
     const b = this.bee, p = b.world.player;
     if (!this.can() || b.rnd.int(reduced(10)) !== 0) return false;
-    if (!p.alive || p.creative || !b.isAngryAtPlayer()) return false;
+    if (!p.alive || p.creative || b.world.difficultyId() === 0 || !b.isAngryAtPlayer()) return false;
     const r = Math.max(b.followRange * (p.sneaking ? 0.8 : 1), 2);
     return b.distSq(p.x, p.y, p.z) <= r * r && b.canSee(p.x, p.eyeY, p.z);
   }

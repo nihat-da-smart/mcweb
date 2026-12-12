@@ -2,7 +2,7 @@
 // the smallest, and splits into smaller ones when it dies. Spawns deep in slime chunks and on swamp surfaces at night.
 import { Mob, MobDef, MobWorld, SpawnCheck } from './entity';
 import { MoveControl } from './nav';
-import { Goal, MOVE, LOOK, JUMP, TARGET } from './goals';
+import { Goal, MOVE, LOOK, JUMP, TARGET, NearestMobTargetGoal } from './goals';
 import { LegacyRandom } from '../../gen/random';
 
 const f = Math.fround;
@@ -167,6 +167,8 @@ export function slime(h: SlimeHooks): MobDef {
       const s = m as Slime;
       m.goals.add(1, new CubeFloatGoal(m)); m.goals.add(2, new CubeAttackGoal(s)); m.goals.add(4, new CubeRandomDirectionGoal(m)); m.goals.add(5, new CubeKeepOnJumpingGoal(m));
       m.targets.add(1, new SlimeTargetGoal(m));
+      // iron golems in sight (Slime and MagmaCube.addTargetingGoals)
+      m.targets.add(3, new NearestMobTargetGoal(m, (o) => o.def.type === 'iron_golem', true));
     },
   };
 }

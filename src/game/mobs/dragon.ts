@@ -465,7 +465,8 @@ export class EnderDragon extends Mob {
   /** onCrystalDestroyed: ten points through the head when it was healing from that crystal, and the phase hears of it */
   onCrystalDestroyed(c: Crystal, by: Target | null) {
     let player = by && by.isPlayer ? by : null;
-    if (!player) { const p = this.world.player; if (p.alive && !p.creative && (p.x - c.x) ** 2 + (p.y - c.y) ** 2 + (p.z - c.z) ** 2 <= 64 * 64) player = p; }
+    // (CRYSTAL_DESTROY_TARGETING: TargetingConditions.forCombat with no one looking, so nobody on Peaceful)
+    if (!player) { const p = this.world.player; if (p.alive && !p.creative && this.world.difficultyId() !== 0 && (p.x - c.x) ** 2 + (p.y - c.y) ** 2 + (p.z - c.z) ** 2 <= 64 * 64) player = p; }
     if (c === this.nearestCrystal) { this.hitPart = this.head; this.hurt('explosion', 10, { by: player, x: c.x, y: c.y, z: c.z }); }
     this.phase.onCrystalDestroyed(player);
   }

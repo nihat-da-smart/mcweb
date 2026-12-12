@@ -133,7 +133,12 @@ export function species(h: SpeciesHooks): Record<string, MobDef> {
   all.trader_llama = {
     ...llama, type: 'trader_llama', canMate: (a, b) => a !== b && (b.def.type === 'llama' || b.def.type === 'trader_llama') && llama.canMate!(a, { ...b, def: llama } as never), childType: () => 'trader_llama',
     tick: traderLlamaTick,
-    goals: (m) => { llama.goals(m); m.goals.add(1, new PanicGoal(m, 2.0)); m.targets.add(1, new DefendTraderGoal(m)); },
+    goals: (m) => {
+      llama.goals(m); m.goals.add(1, new PanicGoal(m, 2.0)); m.targets.add(1, new DefendTraderGoal(m));
+      // zombies of every kind but zombified piglins, and illagers, in sight
+      m.targets.add(2, new NearestMobTargetGoal(m, (o) => o.def.type === 'zombie' || o.def.type === 'husk' || o.def.type === 'drowned' || o.def.type === 'zombie_villager', true));
+      m.targets.add(2, new NearestMobTargetGoal(m, (o) => o.def.type === 'pillager' || o.def.type === 'vindicator' || o.def.type === 'evoker' || o.def.type === 'illusioner', true));
+    },
   };
   // ZombieVillager.tick: the cure under way
   all.zombie_villager = { ...all.zombie_villager, tick: cureTick };
@@ -247,8 +252,8 @@ function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
         m.goals.add(4, new ZombieAttackTurtleEggGoal(m, 1.0, 3)); zombieDoorGoal(m); m.goals.add(8, new LookAtPlayerGoal(m, 8)); m.goals.add(8, new RandomLookAroundGoal(m));
         // Zombie.addBehaviourGoals: a spear is charged with (SpearUseGoal), anything else swung
         m.goals.add(2, new SpearUseGoal(m, 1.0, 1.0, 10, 2)); m.goals.add(3, new ZombieAttackGoal(m, 1.0, false)); m.goals.add(6, new MoveThroughVillageGoal(m, 1.0, 4, () => !!m.data.breakDoors)); m.goals.add(7, new WaterAvoidingRandomStrollGoal(m, 1.0));
-        // the other zombies around join a fight
-        m.targets.add(1, new HurtByTargetGoal(m, true)); m.targets.add(2, new PlayerTargetGoal(m));
+        // the other zombies around join a fight (for a plain zombie the husks, drowned and zombie villagers too: of its class)
+        m.targets.add(1, new HurtByTargetGoal(m, true, undefined, m.def.type === 'zombie' ? (o) => o.def.type === 'zombie' || o.def.type === 'husk' || o.def.type === 'drowned' || o.def.type === 'zombie_villager' : undefined)); m.targets.add(2, new PlayerTargetGoal(m));
         // villagers (sensed through walls) and iron golems
         m.targets.add(3, new NearestMobTargetGoal(m, (o) => o.def.type === 'villager' || o.def.type === 'wandering_trader', false));
         m.targets.add(3, new NearestMobTargetGoal(m, (o) => o.def.type === 'iron_golem', true));
@@ -269,6 +274,9 @@ function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
         m.goals.add(4, new RangedBowAttackGoal(m, 1.0, () => (m.world.difficultyId() === 3 ? (m.def.attackInterval ? 50 : 20) : m.def.attackInterval ?? 40), 15)); m.goals.add(4, new SkeletonMeleeGoal(m, 1.2, false));
         m.goals.add(5, new WaterAvoidingRandomStrollGoal(m, 1.0)); m.goals.add(6, new LookAtPlayerGoal(m, 8)); m.goals.add(6, new RandomLookAroundGoal(m));
         m.targets.add(1, new HurtByTargetGoal(m)); m.targets.add(2, new PlayerTargetGoal(m));
+        // iron golems in sight, and young turtles out of the water (Turtle.BABY_ON_LAND_SELECTOR)
+        m.targets.add(3, new NearestMobTargetGoal(m, (o) => o.def.type === 'iron_golem', true));
+        m.targets.add(3, new NearestMobTargetGoal(m, (o) => o.def.type === 'turtle' && o.baby && !o.inWater, true));
       },
     },
     creeper: {
@@ -315,10 +323,14 @@ function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
         if (g.spiderEffect) m.effects.add({ id: g.spiderEffect, dur: -1, amp: 0 });
       },
       goals: (m) => {
-        m.goals.add(1, new FloatGoal(m)); m.goals.add(3, new LeapAtTargetGoal(m, 0.4)); m.goals.add(4, new SpiderAttackGoal(m)); m.goals.add(5, new WaterAvoidingRandomStrollGoal(m, 0.8));
+        m.goals.add(1, new FloatGoal(m));
+        // armadillos that are not rolled up in fright keep spiders away
+        m.goals.add(2, new AvoidEntityGoal(m, { mob: (o) => o.def.type === 'armadillo' && !(o as { scared?: boolean }).scared }, 6, 1.0, 1.2));
+        m.goals.add(3, new LeapAtTargetGoal(m, 0.4)); m.goals.add(4, new SpiderAttackGoal(m)); m.goals.add(5, new WaterAvoidingRandomStrollGoal(m, 0.8));
         m.goals.add(6, new LookAtPlayerGoal(m, 8)); m.goals.add(6, new RandomLookAroundGoal(m));
-        // Spider.SpiderTargetGoal: spiders only pick fights in the dark
+        // Spider.SpiderTargetGoal: spiders only pick fights in the dark, with players and with iron golems
         m.targets.add(1, new HurtByTargetGoal(m)); m.targets.add(2, new PlayerTargetGoal(m, () => m.lightMagic() < 0.5));
+        m.targets.add(3, new NearestMobTargetGoal(m, (o) => o.def.type === 'iron_golem', true, 10, () => m.lightMagic() < 0.5));
       },
     },
   };

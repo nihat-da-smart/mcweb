@@ -3,7 +3,7 @@
 // walls and wastes away), and the ravager (a charging beast that roars when a shield stuns it). The evoker's fangs are here
 // too. All of them but the vex are raiders.
 import { Mob, type MobDef, type MobWorld, type Target, type HurtSource } from './entity';
-import { Goal, MOVE, LOOK, TARGET, reduced, FloatGoal, RandomStrollGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, HurtByTargetGoal, PlayerTargetGoal, NearestMobTargetGoal, MeleeAttackGoal, AvoidEntityGoal, RangedBowAttackGoal } from './goals';
+import { Goal, MOVE, LOOK, TARGET, reduced, FloatGoal, RandomStrollGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, HurtByTargetGoal, PlayerTargetGoal, NearestMobTargetGoal, MeleeAttackGoal, AvoidEntityGoal, RangedBowAttackGoal, LookAtMobGoal } from './goals';
 import { Raider, isRaider, LongDistancePatrolGoal, HoldGroundAttackGoal, ObtainRaidLeaderBannerGoal, PathfindToRaidGoal, RaiderMoveThroughVillageGoal, RaiderCelebrationGoal } from './raider';
 import { F } from '../../shared/stateinfo';
 import { PT } from './path';
@@ -556,8 +556,8 @@ export function illagers(): Record<string, MobDef> {
       // Pillager.getWalkTargetValue: any spot is as good
       goals: (m) => {
         const p = m as Pillager; raiderGoals(p);
-        m.goals.add(0, new FloatGoal(m)); m.goals.add(2, new HoldGroundAttackGoal(p, 10)); m.goals.add(3, new RangedCrossbowAttackGoal(p, 1, 8));
-        m.goals.add(8, new RandomStrollGoal(m, 0.6)); m.goals.add(9, new LookAtPlayerGoal(m, 15));
+        m.goals.add(0, new FloatGoal(m)); m.goals.add(1, new AvoidEntityGoal(m, { mob: (o) => o.def.type === 'creaking' }, 8, 1, 1.2)); m.goals.add(2, new HoldGroundAttackGoal(p, 10)); m.goals.add(3, new RangedCrossbowAttackGoal(p, 1, 8));
+        m.goals.add(8, new RandomStrollGoal(m, 0.6)); m.goals.add(9, new LookAtPlayerGoal(m, 15, 1)); m.goals.add(10, new LookAtMobGoal(m, () => true, 15));
         illagerTargets(p, false);
       },
     },
@@ -568,9 +568,9 @@ export function illagers(): Record<string, MobDef> {
       equip: (m, reason) => { if (reason !== 'event') m.hand = 'iron_axe'; },
       goals: (m) => {
         const v = m as Vindicator; raiderGoals(v);
-        m.goals.add(0, new FloatGoal(m)); m.goals.add(2, new BreakDoorGoal(m, () => m.world.difficultyId() >= 2, v)); m.goals.add(3, new RaiderOpenDoorGoal(v));
+        m.goals.add(0, new FloatGoal(m)); m.goals.add(1, new AvoidEntityGoal(m, { mob: (o) => o.def.type === 'creaking' }, 8, 1, 1.2)); m.goals.add(2, new BreakDoorGoal(m, () => m.world.difficultyId() >= 2, v)); m.goals.add(3, new RaiderOpenDoorGoal(v));
         m.goals.add(4, new HoldGroundAttackGoal(v, 10)); m.goals.add(5, new MeleeAttackGoal(m, 1, false));
-        m.goals.add(8, new RandomStrollGoal(m, 0.6)); m.goals.add(9, new LookAtPlayerGoal(m, 3));
+        m.goals.add(8, new RandomStrollGoal(m, 0.6)); m.goals.add(9, new LookAtPlayerGoal(m, 3, 1)); m.goals.add(10, new LookAtMobGoal(m, () => true, 8));
         illagerTargets(v, true);
         // VindicatorJohnnyAttackGoal: Johnny goes after anything alive
         m.targets.add(4, new NearestMobTargetGoal(m, (o) => o !== m && o.alive, true, 0, () => v.johnny));
@@ -582,8 +582,9 @@ export function illagers(): Record<string, MobDef> {
       goals: (m) => {
         const e = m as Evoker; raiderGoals(e);
         m.goals.add(0, new FloatGoal(m)); m.goals.add(1, new CastingSpellGoal(e)); m.goals.add(2, new AvoidEntityGoal(m, { player: true }, 8, 0.6, 1));
+        m.goals.add(3, new AvoidEntityGoal(m, { mob: (o) => o.def.type === 'creaking' }, 8, 0.6, 1));
         m.goals.add(4, new SummonSpellGoal(e)); m.goals.add(5, new AttackSpellGoal(e)); m.goals.add(6, new WololoSpellGoal(e));
-        m.goals.add(8, new RandomStrollGoal(m, 0.6)); m.goals.add(9, new LookAtPlayerGoal(m, 3));
+        m.goals.add(8, new RandomStrollGoal(m, 0.6)); m.goals.add(9, new LookAtPlayerGoal(m, 3, 1)); m.goals.add(10, new LookAtMobGoal(m, () => true, 8));
         illagerTargets(e, false, false, 300);
       },
     },
@@ -596,7 +597,7 @@ export function illagers(): Record<string, MobDef> {
         const e = m as Illusioner; raiderGoals(e);
         m.goals.add(0, new FloatGoal(m)); m.goals.add(1, new CastingSpellGoal(e)); m.goals.add(3, new AvoidEntityGoal(m, { mob: (o) => o.def.type === 'creaking' }, 8, 1, 1.2));
         m.goals.add(4, new MirrorSpellGoal(e)); m.goals.add(5, new BlindnessSpellGoal(e)); m.goals.add(6, new RangedBowAttackGoal(m, 0.5, () => 20, 15));
-        m.goals.add(8, new RandomStrollGoal(m, 0.6)); m.goals.add(9, new LookAtPlayerGoal(m, 3, 1));
+        m.goals.add(8, new RandomStrollGoal(m, 0.6)); m.goals.add(9, new LookAtPlayerGoal(m, 3, 1)); m.goals.add(10, new LookAtMobGoal(m, () => true, 8));
         illagerTargets(e, false, false, 300);
       },
     },
@@ -608,7 +609,7 @@ export function illagers(): Record<string, MobDef> {
       equip: (m) => { m.hand = 'iron_sword'; m.data.noHandDrop = true; },
       goals: (m) => {
         const v = m as Vex;
-        m.goals.add(0, new FloatGoal(m)); m.goals.add(4, new VexChargeAttackGoal(v)); m.goals.add(8, new VexRandomMoveGoal(v)); m.goals.add(9, new LookAtPlayerGoal(m, 3));
+        m.goals.add(0, new FloatGoal(m)); m.goals.add(4, new VexChargeAttackGoal(v)); m.goals.add(8, new VexRandomMoveGoal(v)); m.goals.add(9, new LookAtPlayerGoal(m, 3, 1)); m.goals.add(10, new LookAtMobGoal(m, () => true, 8));
         m.targets.add(1, hurtBy(m)); m.targets.add(2, new VexCopyOwnerTargetGoal(v)); m.targets.add(3, new PlayerTargetGoal(m));
       },
     },
@@ -618,7 +619,7 @@ export function illagers(): Record<string, MobDef> {
       create: (w, d) => new Ravager(w, d),
       goals: (m) => {
         const r = m as Ravager; raiderGoals(r);
-        m.goals.add(0, new FloatGoal(m)); m.goals.add(4, new MeleeAttackGoal(m, 1, true)); m.goals.add(5, new WaterAvoidingRandomStrollGoal(m, 0.4)); m.goals.add(6, new LookAtPlayerGoal(m, 6));
+        m.goals.add(0, new FloatGoal(m)); m.goals.add(4, new MeleeAttackGoal(m, 1, true)); m.goals.add(5, new WaterAvoidingRandomStrollGoal(m, 0.4)); m.goals.add(6, new LookAtPlayerGoal(m, 6)); m.goals.add(10, new LookAtMobGoal(m, () => true, 8));
         m.targets.add(2, hurtBy(m)); m.targets.add(3, new PlayerTargetGoal(m));
         m.targets.add(4, new NearestMobTargetGoal(m, villagerPrey, true)); m.targets.add(4, new NearestMobTargetGoal(m, golem, true));
       },

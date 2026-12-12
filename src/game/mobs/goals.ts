@@ -243,13 +243,32 @@ export class LookAtPlayerGoal extends Goal {
   canUse() {
     const m = this.mob, p = m.world.player;
     if (m.rnd.float() >= this.probability) return false;
-    // TargetingConditions.forNonCombat().range: a living player in range and in sight
-    this.looking = p.alive && m.distSq(p.x, p.y, p.z) <= this.dist * this.dist && m.canSee(p.x, p.eyeY, p.z);
+    // TargetingConditions.forNonCombat().range: a living player in range and in sight (EntitySelector.notRiding: not one riding it)
+    this.looking = p.alive && p.vehicle !== m && m.distSq(p.x, p.y, p.z) <= this.dist * this.dist && m.canSee(p.x, p.eyeY, p.z);
     return this.looking;
   }
   canContinue() { const m = this.mob, p = m.world.player; return p.alive && m.distSq(p.x, p.y, p.z) <= this.dist * this.dist && this.time > 0; }
   start() { this.time = this.delay(40 + this.mob.rnd.int(40)); }
   tick() { const p = this.mob.world.player; if (p.alive) { this.mob.lookCtl.setLookAt(p.x, p.eyeY, p.z); this.time--; } }
+}
+/** LookAtPlayerGoal with another kind to look at: the nearest such mob within range (three blocks up and down), in sight */
+export class LookAtMobGoal extends Goal {
+  private time = 0; private at: Mob | null = null;
+  constructor(private mob: Mob, private pick: (o: Mob) => boolean, private dist: number, private probability = 0.02) { super(); this.flags = LOOK; }
+  canUse() {
+    const m = this.mob, d = this.dist; if (m.rnd.float() >= this.probability) return false;
+    let best: Mob | null = null, bd = Infinity;
+    for (const o of m.world.mobs) {
+      if (o === m || !o.alive || !this.pick(o) || Math.abs(o.y - m.y) > 3 + m.height) continue;
+      const q = (o.x - m.x) ** 2 + (o.y - m.eyeY) ** 2 + (o.z - m.z) ** 2;
+      if (q < bd && m.distSq(o.x, o.y, o.z) <= d * d && m.canSee(o.x, o.eyeY, o.z)) { best = o; bd = q; }
+    }
+    this.at = best; return !!best;
+  }
+  canContinue() { const m = this.mob, o = this.at; return !!o && o.alive && m.distSq(o.x, o.y, o.z) <= this.dist * this.dist && this.time > 0; }
+  start() { this.time = this.delay(40 + this.mob.rnd.int(40)); }
+  stop() { this.at = null; }
+  tick() { const o = this.at; if (o && o.alive) { this.mob.lookCtl.setLookAt(o.x, o.eyeY, o.z); this.time--; } }
 }
 export class RandomLookAroundGoal extends Goal {
   private rx = 0; private rz = 0; private time = 0;
@@ -349,11 +368,12 @@ export function spawnChildFromBreeding(m: Mob, p: Mob, noChild = false): Mob | n
 /** LivingEntity.canAttack: alive, in the world, and not a player who takes no damage */
 // (TamableAnimal.canAttack: a tame animal never turns on its owner, the player)
 // (TargetingConditions.test: never one on its own team, Entity.isAlliedTo)
-const canAttack = (mob: Mob, t: Target | null): t is Target => !!t && t !== mob && t.alive && !t.creative && !(t.isPlayer && mob.data.tame) && !(mob.baby && mob.def.babyHarmless) && !mob.world.allied?.(mob, t);
+// (LivingEntity.canAttack: no player on Peaceful, nor one that cannot be seen as an enemy; Mob.canAttack: never a ghast)
+const canAttack = (mob: Mob, t: Target | null): t is Target => !!t && t !== mob && t.alive && !t.creative && !(t.isPlayer && (mob.data.tame || mob.world.difficultyId() === 0)) && !(!t.isPlayer && (t as Mob).def.type === 'ghast') && !(mob.baby && mob.def.babyHarmless) && !mob.world.allied?.(mob, t);
 /** TargetingConditions.forCombat: a living survival player within the follow range (sneaking shortens it), in sight if asked */
 function attackable(mob: Mob, mustSee: boolean): boolean {
   const p = mob.world.player;
-  if (!p.alive || p.creative || mob.world.allied?.(mob, p)) return false;
+  if (!p.alive || p.creative || mob.world.difficultyId() === 0 || mob.world.allied?.(mob, p)) return false;
   const range = Math.max(mob.followRange * (p.sneaking ? 0.8 : 1), 2);
   if (mob.distSq(p.x, p.y, p.z) > range * range) return false;
   return !mustSee || mob.canSee(p.x, p.eyeY, p.z);
@@ -383,7 +403,9 @@ export class PlayerTargetGoal extends TargetGoal {
  */
 export class HurtByTargetGoal extends TargetGoal {
   private stamp = 0;
-  constructor(mob: Mob, private alert = false, private allowed: (t: Target) => boolean = () => true) { super(mob); }
+  /** `kin`: whom the alert reaches (Level.getEntitiesOfClass with the mob's class: its kind, and for a zombie the kinds of
+   * zombie that are of its class but zombified piglins, which setAlertOthers leaves out) */
+  constructor(mob: Mob, private alert = false, private allowed: (t: Target) => boolean = () => true, private kin: (o: Mob) => boolean = (o) => o.def === mob.def) { super(mob); }
   canUse() {
     const m = this.mob;
     if (m.lastHurtByMobStamp === this.stamp || !m.lastHurtByMob) return false;
@@ -399,7 +421,7 @@ export class HurtByTargetGoal extends TargetGoal {
       const r = m.followRange;
       for (const o of m.world.mobs) {
         // (a tame animal only rallies those of the same owner: TamableAnimal)
-        if (o === m || o.def !== m.def || !o.alive || o.target || o === m.target || !!o.data.tame !== !!m.data.tame) continue;
+        if (o === m || !this.kin(o) || !o.alive || o.target || o === m.target || !!o.data.tame !== !!m.data.tame) continue;
         if (o.x + o.width / 2 <= m.x - r || o.x - o.width / 2 >= m.x + 1 + r || o.z + o.width / 2 <= m.z - r || o.z - o.width / 2 >= m.z + 1 + r || o.y + o.height <= m.y - 10 || o.y >= m.y + 11) continue;
         this.alertOther(o, m.target!);
       }
@@ -611,12 +633,17 @@ export class RestrictSunGoal extends Goal {
 /** FleeSunGoal: a mob that burns under the open sky and is after nobody runs for the nearest dark spot under cover */
 export class FleeSunGoal extends Goal {
   private pos: P3 = [0, 0, 0];
-  constructor(private mob: Mob, private speed: number) { super(); this.flags = MOVE; }
+  constructor(protected mob: Mob, private speed: number) { super(); this.flags = MOVE; }
   canUse() {
     const m = this.mob, w = m.world;
     if (m.target || !w.brightOutside() || m.fireTicks <= 0 || !w.canSeeSky(Math.floor(m.x), Math.floor(m.y), Math.floor(m.z))) return false;
-    // getHidePos: ten tries within ten blocks
-    const bx = Math.floor(m.x), by = Math.floor(m.y), bz = Math.floor(m.z);
+    // (not with something on its head)
+    if ((m.data.armor as unknown[] | undefined)?.[0]) return false;
+    return this.setWantedPos();
+  }
+  /** setWantedPos and getHidePos: ten tries within ten blocks for a spot out of the sky it would rather be at */
+  protected setWantedPos(): boolean {
+    const m = this.mob, w = m.world, bx = Math.floor(m.x), by = Math.floor(m.y), bz = Math.floor(m.z);
     for (let i = 0; i < 10; i++) {
       const x = bx + m.rnd.int(20) - 10, y = by + m.rnd.int(6) - 3, z = bz + m.rnd.int(20) - 10;
       if (!w.canSeeSky(x, y, z) && m.walkTargetValue(x, y, z) < 0) { this.pos = [x + 0.5, y, z + 0.5]; return true; }
@@ -634,7 +661,8 @@ export class FleeSunGoal extends Goal {
  */
 export class AvoidEntityGoal extends Goal {
   private path: ReturnType<Mob['nav']['createPath']> = null; protected avoid: Target | null = null;
-  constructor(protected mob: Mob, private pick: { player?: boolean; mob?: (o: Mob) => boolean }, private maxDist: number, private walk: number, private sprint: number) { super(); this.flags = MOVE; }
+  /** `pick.player`: the player is avoided (a function: when it says so) */
+  constructor(protected mob: Mob, private pick: { player?: boolean | (() => boolean); mob?: (o: Mob) => boolean }, private maxDist: number, private walk: number, private sprint: number) { super(); this.flags = MOVE; }
   canUse() {
     const m = this.mob, md = this.maxDist, b = m.box();
     // getEntitiesOfClass in the box grown by the range (three up and down); the nearest that TargetingConditions.forCombat lets through
@@ -646,7 +674,8 @@ export class AvoidEntityGoal extends Goal {
       best = t; bd = d;
     };
     const p = m.world.player;
-    if (this.pick.player && p.alive && !p.creative) { const pw = p.width / 2; test(p, [p.x - pw, p.y, p.z - pw, p.x + pw, p.y + p.height, p.z + pw]); }
+    // (TargetingConditions.forCombat with the mob as the one looking: LivingEntity.canAttack, so no player on Peaceful)
+    if (this.pick.player && (this.pick.player === true || this.pick.player()) && p.alive && !p.creative && m.world.difficultyId() !== 0) { const pw = p.width / 2; test(p, [p.x - pw, p.y, p.z - pw, p.x + pw, p.y + p.height, p.z + pw]); }
     if (this.pick.mob) for (const o of m.world.mobs) if (o !== m && o.alive && this.pick.mob(o)) test(o, o.box());
     const a = best as Target | null; if (!a) return false;
     const pos = defaultPosAway(m, 16, 7, a.x, a.z); if (!pos) return false;

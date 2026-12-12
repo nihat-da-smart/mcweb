@@ -214,10 +214,10 @@ class GuardianTargetGoal extends TargetGoal {
   }
   start() { this.mob.target = this.targetMob = this.found; super.start(); }
 }
-/** MoveTowardsRestrictionGoal: one outside its home swims back towards it */
-class MoveTowardsRestrictionGoal extends Goal {
+/** MoveTowardsRestrictionGoal: one outside its home goes back towards it */
+export class MoveTowardsRestrictionGoal extends Goal {
   private pos: number[] = [0, 0, 0];
-  constructor(private m: Mob, private speed: number) { super(); this.flags = MOVE | LOOK; }
+  constructor(private m: Mob, private speed: number) { super(); this.flags = MOVE; }
   canUse() {
     const m = this.m, h = homeOf(m); if (!h || withinHome(m, Math.floor(m.x), Math.floor(m.y), Math.floor(m.z))) return false;
     const p = defaultRandomPosTowards(m, 16, 7, h[0] + 0.5, h[1], h[2] + 0.5, Math.PI / 2); if (!p) return false;

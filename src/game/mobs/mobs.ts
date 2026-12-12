@@ -250,6 +250,7 @@ export class Mobs {
       },
       vanishes: (s) => sv().ench.has(s, 'prevent_equipment_drop'),
       bound: (s) => sv().ench.has(s, 'prevent_armor_change'),
+      tr: (k) => g.uiAssets.tr(k),
       playerHas: (id) => sv().effects.has(id), playerHealth: () => sv().health,
       playerEffect: (id) => { const e = sv().effects.list.get(id); return e ? { amp: e.amp, dur: e.dur } : null; },
       removePlayerEffect: (id) => sv().effects.remove(id),

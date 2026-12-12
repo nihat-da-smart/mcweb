@@ -4,8 +4,12 @@
 import { Mob, MobDef, MobWorld, HurtSource, Target } from './entity';
 import {
   Goal, MOVE, LOOK, JUMP, FloatGoal, PanicGoal, BreedGoal, FollowParentGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, LeapAtTargetGoal,
-  MeleeAttackGoal, AvoidEntityGoal, MoveToBlockGoal, NearestMobTargetGoal, ClimbOnTopOfPowderSnowGoal, landRandomPosScored,
+  MeleeAttackGoal, AvoidEntityGoal, MoveToBlockGoal, NearestMobTargetGoal, ClimbOnTopOfPowderSnowGoal, landRandomPosScored, FleeSunGoal, TargetGoal,
 } from './goals';
+import type { ItemStack } from '../items';
+import type { GroundItem } from './villager';
+import { noCollision } from './physics';
+import { clampToBorder } from '../worldborder';
 
 const f = Math.fround;
 /** Fox.populateDefaultEquipmentSlots: one in five starts out with something in its mouth */
@@ -33,6 +37,34 @@ export class Fox extends Mob {
     return 'entity.fox.ambient';
   }
   hurt(type: string, amount: number, src: HurtSource | null = null): boolean { this.clearStates(); return super.hurt(type, amount, src); }
+  /** Fox.canMove: not asleep, sitting or with its face in the snow */
+  canMove(): boolean { return !this.sleeping && !this.data.sitting && !this.data.faceplanted; }
+  /** what is in its mouth (its main hand) */
+  mouth(): ItemStack | null { return this.hand ? (this.data.handStack as ItemStack | undefined) ?? { id: this.hand, count: 1 } : null; }
+  private setMouth(s: ItemStack | null) { this.hand = s ? s.id : null; this.data.handStack = s ? { ...s } : undefined; this.data.handEnch = s?.ench ? { ...s.ench } : undefined; }
+  /** Fox.isConsumableFood */
+  private food(s: ItemStack | null): boolean { return !!s && !!this.world.itemData.get(s.id, 'food') && !!this.world.itemData.get(s.id, 'consumable'); }
+  /** Fox.canHoldItem: anything with an empty mouth; food in place of what is not food, once it has had a tick since it last ate */
+  canHoldItem(s: ItemStack): boolean { const m = this.mouth(); return !m || (this.eaten > 0 && this.food(s) && !this.food(m)); }
+  /**
+   * Fox.pickUpItem: one of the stack (the rest dropped where it stands), what was in its mouth spat out ahead of it, the new
+   * thing in its mouth for good (it always drops)
+   */
+  private pickUp(it: GroundItem) {
+    const s = it.stack, w = this.world;
+    if (s.count > 1) w.spawnItem(this.x, this.y, this.z, { ...s, count: s.count - 1 });
+    const old = this.mouth();
+    if (old) {
+      // spitOutItem: from in front of it, a block up, not to be picked up for two seconds
+      const yr = this.yRot * (Math.PI / 180), xr = this.xRot * (Math.PI / 180), lx = -Math.sin(yr) * Math.cos(xr), lz = Math.cos(yr) * Math.cos(xr);
+      w.villagers?.throwItem(this.x + lx, this.y + 1, this.z + lz, old, 0, 0, 0, 40, this);
+      this.playSound('entity.fox.spit', 1, 1);
+    }
+    this.setMouth({ ...s, count: 1 });
+    ((this.data.gearDrop ??= [false, false, false, false, false, false]) as boolean[])[4] = true;
+    it.take(s.count);
+    this.eaten = 0;
+  }
   tick() {
     super.tick();
     if (!this.alive) return;
@@ -42,6 +74,11 @@ export class Fox extends Mob {
     this.crouchO = this.crouch; this.crouch = this.crouching ? Math.min(f(this.crouch + 0.2), 5) : 0;
   }
   protected aiStep() {
+    // Mob.aiStep with CanPickUpLoot (a fox always may): what lies within reach that it would hold (mob_griefing permitting)
+    if (this.alive && this.world.mobGriefing() && this.world.villagers) {
+      const b = this.box();
+      for (const it of this.world.villagers.items([b[0] - 1, b[1], b[2] - 1, b[3] + 1, b[4], b[5] + 1])) if (!it.gone && !it.delayed && this.canHoldItem(it.stack)) { this.pickUp(it); break; }
+    }
     if (this.alive) {
       // Fox.aiStep: food in its mouth gets eaten after half a minute on the ground
       this.eaten++;
@@ -54,6 +91,9 @@ export class Fox extends Mob {
     }
     if (this.sleeping) { this.jumping = false; this.xxa = 0; this.zza = 0; }
     super.aiStep();
+    // (Fox.setTarget: defending ends with the target; while it defends it barks now and then)
+    if (this.data.defending && !this.target) this.data.defending = false;
+    if (this.data.defending && this.rnd.float() < 0.05) this.playSound('entity.fox.aggro', 1, 1);
   }
   /**
    * Item.finishUsingItem with Consumable.onConsume: crumbs and the eating sound, the food's effects on the fox, GameEvent.EAT,
@@ -65,12 +105,46 @@ export class Fox extends Mob {
     const snd = String((typeof c.sound === 'string' ? c.sound : c.sound?.sound_id) ?? (drink ? 'entity.generic.drink' : 'entity.generic.eat')).replace(/^minecraft:/, '');
     this.playSound(snd, drink ? 0.5 : this.rnd.int(2) === 0 ? 0.5 : 1, drink ? 0.9 + this.rnd.float() * 0.1 : 1 + 0.2 * (this.rnd.float() - this.rnd.float()));
     for (const e of c.on_consume_effects ?? []) {
+      // (TeleportRandomlyConsumeEffect: a fox that ate chorus fruit is somewhere else, with its own sound)
+      if (String(e.type).replace(/^minecraft:/, '') === 'teleport_randomly') { this.teleportRandomly(e.diameter ?? 16); continue; }
       if (String(e.type).replace(/^minecraft:/, '') !== 'apply_effects' || (e.probability !== undefined && this.rnd.float() >= e.probability)) continue;
       for (const x of e.effects ?? []) this.effects.add({ id: String(x.id).replace(/^minecraft:/, ''), dur: x.duration ?? 0, amp: x.amplifier ?? 0 });
     }
     this.gameEvent(drink ? 'drink' : 'eat');
     const rest = w.itemData.get(id, 'use_remainder');
     this.hand = rest ? String(rest.id ?? rest).replace(/^minecraft:/, '') : null;
+  }
+  /** TeleportRandomlyConsumeEffect for a fox: sixteen tries at a random spot within the diameter, down to the ground */
+  private teleportRandomly(diameter: number) {
+    const w = this.world, ox = this.x, oy = this.y, oz = this.z;
+    for (let i = 0; i < 16; i++) {
+      const x = this.x + (this.rnd.double() - 0.5) * diameter, z = this.z + (this.rnd.double() - 0.5) * diameter;
+      const y = Math.min(Math.max(this.y + (this.rnd.double() - 0.5) * diameter, w.minY), w.minY + 383);
+      if (this.randomTeleport(x, y, z)) {
+        w.sound('entity.fox.teleport', ox, oy, oz, 1, 1); this.playSound('entity.fox.teleport', 1, 1);
+        this.fallDistance = 0; break;
+      }
+    }
+  }
+  /** LivingEntity.randomTeleport: down to the first block that holds it up, where it fits and touches no fluid; the particles */
+  private randomTeleport(x: number, y: number, z: number): boolean {
+    [x, z] = clampToBorder(x, z);
+    const w = this.world, info = w.info, bx = Math.floor(x), bz = Math.floor(z);
+    if (!w.isLoaded(bx, bz)) return false;
+    let by = Math.floor(y), found = false;
+    while (by > w.minY) { if (info.flags[w.getState(bx, by - 1, bz)] & 8) { found = true; break; } by--; }
+    if (!found) return false;
+    const hw = this.width / 2, box = [x - hw, by, z - hw, x + hw, by + this.height, z + hw];
+    if (!noCollision(w, w.blocks, info, box)) return false;
+    for (let xx = Math.floor(box[0]); xx <= Math.floor(box[3]); xx++) for (let yy = Math.floor(box[1]); yy <= Math.floor(box[4]); yy++) for (let zz = Math.floor(box[2]); zz <= Math.floor(box[5]); zz++) if (info.fluid[w.getState(xx, yy, zz)] & 3) return false;
+    const ox = this.x, oy = this.y, oz = this.z;
+    this.x = x; this.y = by; this.z = z; this.ox = x; this.oy = by; this.oz = z; this.vx = this.vy = this.vz = 0; this.nav.stop();
+    // (entity event 46: the portal particles between the two places)
+    for (let i = 0; i < 128; i++) {
+      const t = i / 127; w.particle('portal', ox + (x - ox) * t + (this.rnd.double() - 0.5) * this.width * 2, oy + (by - oy) * t + this.rnd.double() * this.height, oz + (z - oz) * t + (this.rnd.double() - 0.5) * this.width * 2, (this.rnd.float() - 0.5) * 0.2, (this.rnd.float() - 0.5) * 0.2, (this.rnd.float() - 0.5) * 0.2);
+    }
+    w.gameEvent?.('teleport', ox, oy, oz, this);
+    return true;
   }
   /** FoxBehaviorGoal.alertable: something that keeps it awake within twelve blocks (six up and down) */
   alertable(): boolean {
@@ -122,6 +196,77 @@ class PounceGoal extends Goal {
     if (f.vy * f.vy < 0.03 && f.xRot !== 0) f.xRot = f.xRot + 0.2 * ((((0 - f.xRot) % 360) + 540) % 360 - 180);
     else { const h = Math.hypot(f.vx, f.vz), by = f.vy * (f.jumping && f.vy > 0 ? 6.5 : 1), l = Math.hypot(h, by); if (l > 1.0e-5) f.xRot = Math.sign(-by) * Math.acos(h / l) * (180 / Math.PI); }
     if (t && Math.sqrt(f.distSq(t.x, t.y, t.z)) <= 2) f.attackTarget(t);
+    // (landing in a snow layer it ends up with its face in it, and lets its prey go)
+    else if (f.xRot > 0 && f.onGround && Math.fround(f.vy) !== 0 && f.world.blocks.name(f.world.getState(Math.floor(f.x), Math.floor(f.y), Math.floor(f.z))) === 'snow') {
+      f.xRot = 60; f.target = null; f.data.faceplanted = true;
+    }
+  }
+}
+/** Fox.FaceplantGoal: with its face in the snow it stays put for two seconds */
+class FaceplantGoal extends Goal {
+  private countdown = 0;
+  constructor(private fox: Fox) { super(); this.flags = LOOK | JUMP | MOVE; }
+  canUse() { return !!this.fox.data.faceplanted; }
+  canContinue() { return this.canUse() && this.countdown > 0; }
+  start() { this.countdown = this.delay(40); }
+  stop() { this.fox.data.faceplanted = false; }
+  tick() { this.countdown--; }
+}
+/**
+ * Fox.SeekShelterGoal (FleeSunGoal): out of a thunderstorm under the open sky at once; by day, every five seconds, from under
+ * the open sky out of a village to a darker spot under cover
+ */
+class SeekShelterGoal extends FleeSunGoal {
+  private interval = 50;
+  constructor(private fox: Fox, speed: number) { super(fox, speed); }
+  canUse() {
+    const f = this.fox, w = f.world, x = Math.floor(f.x), y = Math.floor(f.y), z = Math.floor(f.z);
+    if (f.sleeping || f.target) return false;
+    if (w.thundering() && w.canSeeSky(x, y, z)) return this.setWantedPos();
+    if (this.interval > 0) { this.interval--; return false; }
+    this.interval = 100;
+    return w.brightOutside() && w.canSeeSky(x, y, z) && !w.raids?.isVillage(x, y, z) && this.setWantedPos();
+  }
+  start() { this.fox.clearStates(); super.start(); }
+}
+/** Fox.FoxSearchForItemsGoal: with nothing in its mouth and no fight on, now and then off to the nearest item within eight blocks */
+class SearchForItemsGoal extends Goal {
+  constructor(private fox: Fox) { super(); this.flags = MOVE; }
+  private items(): GroundItem[] { const f = this.fox, b = f.box(); return f.world.villagers?.items([b[0] - 8, b[1] - 8, b[2] - 8, b[3] + 8, b[4] + 8, b[5] + 8]).filter((it) => !it.gone && !it.delayed) ?? []; }
+  canUse() {
+    const f = this.fox;
+    if (f.mouth() || f.target || f.lastHurtByMob || !f.canMove() || f.rnd.int(5) !== 0) return false;
+    return this.items().length > 0;
+  }
+  private go() { const f = this.fox, it = this.items()[0]; if (it && !f.mouth()) f.nav.moveTo(it.x, it.y, it.z, 1.2); }
+  start() { this.go(); }
+  tick() { this.go(); }
+}
+/** Fox.FoxMeleeAttackGoal: not while it sits, sleeps, crouches or has its face in the snow; each bite is heard */
+class FoxMeleeAttackGoal extends MeleeAttackGoal {
+  constructor(private fox: Fox) { super(fox, 1.2, true); }
+  canUse() { const f = this.fox, d = f.data; return !d.sitting && !f.sleeping && !f.crouching && !d.faceplanted && super.canUse(); }
+  start() { this.fox.data.interested = false; super.start(); }
+  protected checkAndPerformAttack(t: Target) { if (this.canPerformAttack(t)) { this.resetCooldown(); this.mob.attackTarget(t); this.fox.playSound('entity.fox.bite', 1, 1); } }
+}
+/**
+ * Fox.DefendTrustedTargetGoal: a fox that trusts the player goes after whatever last hurt them (that has hurt something),
+ * barking, wide awake and defending (no running off) until the fight is over
+ */
+class DefendTrustedTargetGoal extends TargetGoal {
+  private stamp = -1; private found: Target | null = null;
+  constructor(private fox: Fox) { super(fox); }
+  canUse() {
+    const f = this.fox, p = f.world.player;
+    if (f.rnd.int(10) !== 0 || !f.data.trusted) return false;
+    const t = p.lastHurtBy;
+    if (!t || p.lastHurtByStamp === this.stamp || t.isPlayer || !t.alive || f.distSq(t.x, t.y, t.z) > f.followRange * f.followRange) return false;
+    this.found = t; return true;
+  }
+  start() {
+    const f = this.fox; f.target = this.targetMob = this.found; this.stamp = f.world.player.lastHurtByStamp;
+    f.playSound('entity.fox.aggro', 1, 1); f.data.defending = true; f.wakeUp();
+    super.start();
   }
 }
 /** Fox.FoxEatBerriesGoal: to a ripe sweet berry bush, a short wait, then one berry in its mouth and the rest dropped */
@@ -185,15 +330,21 @@ export function fox(biomeHas: (biome: string, tag: string) => boolean): MobDef {
     breed: (child, a, b) => { child.data.variant = a.rnd.int(2) === 0 ? a.data.variant : b.data.variant; child.data.trusted = true; },
     goals: (m) => {
       const fx = m as Fox, red = () => m.data.variant !== 'snow', isLand = (o: Mob) => o.def.type === 'chicken' || o.def.type === 'rabbit', isFish = (o: Mob) => !!o.def.school;
-      m.goals.add(0, new FloatGoal(m)); m.goals.add(0, new ClimbOnTopOfPowderSnowGoal(m)); m.goals.add(2, new FoxPanicGoal(fx)); m.goals.add(3, new BreedGoal(m, 1.0));
-      m.goals.add(4, new AvoidEntityGoal(m, { player: true }, 16, 1.6, 1.4)); m.goals.add(4, new AvoidEntityGoal(m, { mob: (o) => o.def.type === 'wolf' && !o.data.tame }, 8, 1.6, 1.4));
-      m.goals.add(4, new AvoidEntityGoal(m, { mob: (o) => o.def.type === 'polar_bear' }, 8, 1.6, 1.4));
-      m.goals.add(5, new StalkPreyGoal(fx)); m.goals.add(6, new PounceGoal(fx)); m.goals.add(7, new MeleeAttackGoal(m, 1.2, true)); m.goals.add(7, new SleepGoal(fx));
+      m.goals.add(0, new FloatGoal(m)); m.goals.add(0, new ClimbOnTopOfPowderSnowGoal(m)); m.goals.add(1, new FaceplantGoal(fx)); m.goals.add(2, new FoxPanicGoal(fx)); m.goals.add(3, new BreedGoal(m, 1.0));
+      // (AVOID_PLAYERS: not one sneaking; not the player it trusts; not while it defends)
+      m.goals.add(4, new AvoidEntityGoal(m, { player: () => !m.world.player.sneaking && !m.data.trusted && !m.data.defending }, 16, 1.6, 1.4));
+      m.goals.add(4, new AvoidEntityGoal(m, { mob: (o) => o.def.type === 'wolf' && !o.data.tame && !m.data.defending }, 8, 1.6, 1.4));
+      m.goals.add(4, new AvoidEntityGoal(m, { mob: (o) => o.def.type === 'polar_bear' && !m.data.defending }, 8, 1.6, 1.4));
+      m.goals.add(5, new StalkPreyGoal(fx)); m.goals.add(6, new PounceGoal(fx)); m.goals.add(6, new SeekShelterGoal(fx, 1.25)); m.goals.add(7, new FoxMeleeAttackGoal(fx)); m.goals.add(7, new SleepGoal(fx));
       m.goals.add(8, new FollowParentGoal(m, 1.25)); m.goals.add(9, new FoxStrollThroughVillageGoal(fx)); m.goals.add(10, new EatBerriesGoal(fx)); m.goals.add(10, new LeapAtTargetGoal(m, 0.4));
-      m.goals.add(11, new WaterAvoidingRandomStrollGoal(m, 1.0)); m.goals.add(12, new LookAtPlayerGoal(m, 24)); m.goals.add(13, new PerchGoal(fx));
-      // Fox.setTargetGoals: red foxes go first for chickens and rabbits, snow foxes for fish
+      m.goals.add(11, new WaterAvoidingRandomStrollGoal(m, 1.0)); m.goals.add(11, new SearchForItemsGoal(fx)); m.goals.add(12, new LookAtPlayerGoal(m, 24)); m.goals.add(13, new PerchGoal(fx));
+      m.targets.add(3, new DefendTrustedTargetGoal(fx));
+      // Fox.setTargetGoals: red foxes go first for chickens and rabbits (and young turtles on land), snow foxes for fish
+      const turtle = (o: Mob) => o.def.type === 'turtle' && o.baby && !o.inWater;
       m.targets.add(4, new NearestMobTargetGoal(m, (o) => (red() ? isLand(o) : isFish(o)), false, 10));
+      m.targets.add(4, new NearestMobTargetGoal(m, turtle, false, 10, () => red()));
       m.targets.add(6, new NearestMobTargetGoal(m, (o) => (red() ? isFish(o) : isLand(o)), false, 20));
+      m.targets.add(6, new NearestMobTargetGoal(m, turtle, false, 10, () => !red()));
     },
   };
 }

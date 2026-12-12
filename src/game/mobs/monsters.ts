@@ -213,7 +213,8 @@ export function monsters(base: Record<string, MobDef>): Record<string, MobDef> {
         m.goals.add(4, new ZombieAttackTurtleEggGoal(m, 1.0, 3)); zombieDoorGoal(m);
         m.goals.add(1, new DrownedGoToWaterGoal(m, 1)); m.goals.add(2, new DrownedTridentAttackGoal(d)); m.goals.add(2, new DrownedAttackGoal(m, 1, false)); m.goals.add(5, new DrownedGoToBeachGoal(d, 1));
         m.goals.add(6, new DrownedSwimUpGoal(d, 1)); m.goals.add(7, new RandomStrollGoal(m, 1)); m.goals.add(8, new LookAtPlayerGoal(m, 8)); m.goals.add(8, new RandomLookAroundGoal(m));
-        m.targets.add(1, new HurtByTargetGoal(m, true)); m.targets.add(2, new PlayerTargetGoal(m, () => !m.world.brightOutside() || targetInWaterOf(m)));
+        // (HurtByTargetGoal(Drowned): not one hit by another drowned's trident)
+        m.targets.add(1, new HurtByTargetGoal(m, true, (t) => !(t instanceof MobClass && t.def.type === 'drowned'))); m.targets.add(2, new PlayerTargetGoal(m, () => !m.world.brightOutside() || targetInWaterOf(m)));
         // Drowned.addBehaviourGoals: villagers (sensed through walls), iron golems, axolotls (not one playing dead), young turtles on land
         m.targets.add(3, new NearestMobTargetGoal(m, (o) => o.def.type === 'villager' || o.def.type === 'wandering_trader', false));
         m.targets.add(3, new NearestMobTargetGoal(m, (o) => o.def.type === 'iron_golem', true));

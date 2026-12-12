@@ -292,7 +292,8 @@ export function shulker(h: ShulkerHooks): MobDef {
     goals: (m) => {
       const s = m as Shulker;
       m.goals.add(1, new LookAtPlayerGoal(m, 8, 0.02)); m.goals.add(4, new ShulkerAttackGoal(s, h)); m.goals.add(7, new ShulkerPeekGoal(s)); m.goals.add(8, new RandomLookAroundGoal(m));
-      m.targets.add(1, new HurtByTargetGoal(m, true)); m.targets.add(2, new PlayerTargetGoal(m));
+      // (HurtByTargetGoal(Shulker): not one hit by another shulker's bullet)
+      m.targets.add(1, new HurtByTargetGoal(m, true, (t) => !(t instanceof Mob && t.def.type === 'shulker'))); m.targets.add(2, new PlayerTargetGoal(m));
     },
   };
 }

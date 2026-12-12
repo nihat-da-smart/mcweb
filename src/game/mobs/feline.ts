@@ -264,6 +264,7 @@ export function felines(): Record<string, MobDef> {
         m.goals.add(11, new WaterAvoidingRandomStrollGoal(m, 0.8, 1.0000001e-5)); m.goals.add(12, new LookAtPlayerGoal(m, 10));
         // NonTameRandomTargetGoal: strays hunt rabbits
         m.targets.add(1, new NearestMobTargetGoal(m, (o) => o.def.type === 'rabbit', false, 10, () => !c.tamed));
+        m.targets.add(1, new NearestMobTargetGoal(m, (o) => o.def.type === 'turtle' && o.baby && !o.inWater, false, 10, () => !c.tamed));
       },
     },
     ocelot: {
@@ -278,6 +279,7 @@ export function felines(): Record<string, MobDef> {
         m.goals.add(8, new OcelotAttackGoal(m)); m.goals.add(9, new BreedGoal(m, 0.8)); m.goals.add(10, new WaterAvoidingRandomStrollGoal(m, 0.8, 1.0000001e-5));
         m.goals.add(11, new LookAtPlayerGoal(m, 10));
         m.targets.add(1, new NearestMobTargetGoal(m, (x) => x.def.type === 'chicken', false));
+        m.targets.add(1, new NearestMobTargetGoal(m, (x) => x.def.type === 'turtle' && x.baby && !x.inWater, false, 10));
       },
     },
   };
