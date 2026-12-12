@@ -185,6 +185,19 @@ export class Env {
       for (const [k, v] of Object.entries(t.tracks ?? {})) { const n = short(k), def = ATTRS[n]; if (!def) continue; let l = this.tracks.get(n); if (!l) this.tracks.set(n, (l = [])); l.push(new Track(def, v, t.period_ticks ?? null)); }
     }
   }
+  /**
+   * TestEnvironmentDefinition.Timelines: the tracks of more timelines laid over the dimension's own (an environment
+   * attribute system with their layers added), until the returned function takes them off again
+   */
+  addTimelines(timelines: any[]): () => void {
+    const short = (k: string) => k.replace('minecraft:', ''), added: [string, Track][] = [];
+    for (const t of timelines) for (const [k, v] of Object.entries(t?.tracks ?? {})) {
+      const n = short(k), def = ATTRS[n]; if (!def) continue;
+      let l = this.tracks.get(n); if (!l) this.tracks.set(n, (l = []));
+      const tr = new Track(def, v, t.period_ticks ?? null); l.push(tr); added.push([n, tr]);
+    }
+    return () => { for (const [n, tr] of added) { const l = this.tracks.get(n); if (l) { const i = l.indexOf(tr); if (i >= 0) l.splice(i, 1); } } };
+  }
   /** once per game tick. pos = camera position, biomeQuart = stored biome index at quart coordinates */
   tick(clockTicks: number, x: number, y: number, z: number, biomeQuart: (qx: number, qy: number, qz: number) => number, rand: () => number, weather?: WeatherNow) {
     this.flicker = fr(this.flicker + fr(fr(fr(fr(rand()) - fr(rand())) * fr(rand())) * fr(rand())) * 0.1); this.flicker = fr(this.flicker * 0.9);

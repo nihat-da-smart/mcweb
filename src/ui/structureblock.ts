@@ -9,7 +9,7 @@ import type { Game } from '../engine/game';
 import { STRUCT_MODES, type StructMode, type StructAction, type StructureData } from '../game/structureblocks';
 
 /** CycleButton shown by its value only: clicking (shift goes back, the wheel either way) goes through its values, and through the second list while alt is held */
-class Cycle<T> extends Button {
+export class Cycle<T> extends Button {
   private index: number;
   constructor(x: number, y: number, w: number, h: number, private values: T[], private alt: T[] | null, public value: T, private show: (v: T) => string, private change: (v: T) => void, private mods: () => { shift: boolean; alt: boolean }) {
     super(x, y, w, h, show(value), () => this.cycle(this.mods().shift ? -1 : 1));

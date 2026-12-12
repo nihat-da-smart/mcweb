@@ -218,8 +218,10 @@ export class Hand {
     const loaded = variant === -3 ? item?.charged?.arrow : variant === -4 ? item?.charged?.rocket : variant === -5 ? item?.cast : undefined;
     // (trimmed armour shows its trim: SelectItemModel on trim_material)
     const trimmed = st?.trim ? item?.trims?.[st.trim.material] : undefined;
+    // (the properties of the block it places: SelectItemModel on block_state)
+    const byState = st?.blockState && item?.blockStates ? item.blockStates.cases[st.blockState[item.blockStates.prop]] : undefined;
     // (a needle's frame: variants from -100 down)
-    for (const part of (variant <= -100 ? item?.frames?.[-100 - variant] : variant >= 0 ? item?.using?.[variant]?.parts : variant === -2 ? trimmed ?? item?.gui ?? item?.parts : loaded ?? trimmed ?? item?.parts) ?? []) {
+    for (const part of (variant <= -100 ? item?.frames?.[-100 - variant] : variant >= 0 ? item?.using?.[variant]?.parts : variant === -2 ? trimmed ?? byState ?? item?.gui ?? item?.parts : loaded ?? trimmed ?? byState ?? item?.parts) ?? []) {
       const model = this.assets.models[part.model]; if (!model) continue;
       const quads: GQuad[] = [];
       // `color` stands in for the first tint (the potion colour of a thrown potion); the tints that come from the stack follow it

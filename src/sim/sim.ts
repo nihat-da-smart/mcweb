@@ -87,6 +87,11 @@ class ChunkTicks {
     this.keys.delete(ChunkTicks.key(top));
     return top;
   }
+  /** LevelChunkTicks.removeIf */
+  removeIf(pred: (t: Tick) => boolean) {
+    const keep = this.heap.filter((t) => !pred(t)); if (keep.length === this.heap.length) return;
+    this.heap = []; this.keys.clear(); for (const t of keep) this.schedule(t);
+  }
 }
 const chunkKey = (cx: number, cz: number) => (cx + 2097152) * 4194304 + (cz + 2097152);
 
@@ -149,6 +154,10 @@ export class Sim {
   structureBlock: { neighbor(x: number, y: number, z: number, powered: boolean): void; use(x: number, y: number, z: number): number } | null = null;
   /** jigsaw blocks (JigsawBlock): using one */
   jigsawUse: ((x: number, y: number, z: number) => number) | null = null;
+  /** test blocks (TestBlock): using one, a change of power, its own signal and its scheduled tick */
+  testBlock: { use(x: number, y: number, z: number): number; neighbor(x: number, y: number, z: number, powered: boolean): void; signal(x: number, y: number, z: number): number; tick(x: number, y: number, z: number): void } | null = null;
+  /** test instance blocks (TestInstanceBlock): using one */
+  testInstanceUse: ((x: number, y: number, z: number) => number) | null = null;
   /** CrafterBlock.dispenseFrom for the crafter at a position, and its comparator output */
   crafterCraft: ((s: number, x: number, y: number, z: number) => void) | null = null;
   crafterSignal: ((x: number, y: number, z: number) => number) | null = null;
@@ -389,6 +398,16 @@ export class Sim {
       c.schedule({ x, y, z, type: t.type, trigger: t.trigger, prio: t.prio, sub: t.sub - min + base });
     }
     this.subTick = base + (max - min) + 1;
+  }
+  /** LevelTicks.clearArea (of the block ticks): those in the box go, those still to run this tick among them */
+  clearBlockTicksIn(lo: number[], hi: number[]) {
+    const inside = (t: Tick) => t.x >= lo[0] && t.x <= hi[0] && t.y >= lo[1] && t.y <= hi[1] && t.z >= lo[2] && t.z <= hi[2];
+    for (const c of this.blockTicks.values()) if (!((c.cx << 4) > hi[0] || (c.cx << 4) + 15 < lo[0] || (c.cz << 4) > hi[2] || (c.cz << 4) + 15 < lo[2])) c.removeIf(inside);
+    for (let i = this.running.length - 1; i >= this.runIdx; i--) if (inside(this.running[i])) this.running.splice(i, 1);
+  }
+  /** ServerLevel.clearBlockEvents: the queued block events in the box go */
+  clearBlockEventsIn(lo: number[], hi: number[]) {
+    this.events = this.events.filter((e) => { const inside = e.x >= lo[0] && e.x <= hi[0] && e.y >= lo[1] && e.y <= hi[1] && e.z >= lo[2] && e.z <= hi[2]; if (inside) this.eventKeys.delete(e.k); return !inside; });
   }
   /** whether a block entity stays through a change from one state to another (the same block, or shouldChangedStateKeepBlockEntity) */
   keepsBlockEntity(old: number, s: number): boolean { const sb = this.sb; return sb[old] === sb[s] || (this.keepBE[sb[s]] !== 0 && this.keepBE[sb[s]] === this.keepBE[sb[old]]); }

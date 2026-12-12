@@ -123,6 +123,9 @@ export function parseSource(g: Game, perm: number): ParseSource {
     'minecraft:context_int_provider': () => Object.entries((g.survival.gameData as { numberKinds?: Record<string, string> }).numberKinds ?? {}).filter(([, k]) => k === 'int').map(([id]) => ns(id)),
     'minecraft:context_float_provider': () => Object.entries((g.survival.gameData as { numberKinds?: Record<string, string> }).numberKinds ?? {}).filter(([, k]) => k === 'float').map(([id]) => ns(id)),
     'minecraft:point_of_interest_type': () => POI_TYPES.map(ns),
+    // (the game's tests and their environments, with those of the world's data packs)
+    'minecraft:test_instance': () => [...g.gameTests.tests().keys()],
+    'minecraft:test_environment': () => Object.keys((g.survival.gameData as { testEnvironments?: Record<string, unknown> }).testEnvironments ?? {}).map(ns),
   };
   const tags: Record<string, () => string[]> = {
     'minecraft:worldgen/structure': () => Object.keys(g.worldgen.structureTags ?? {}).map(ns),

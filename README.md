@@ -673,6 +673,19 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   or lets a corner's template go; data blocks keep their word. The box (and the marks) show to game masters and
   spectators within 96 blocks, the edges from its corner red, green and blue as in the game. `/place template` takes
   the same templates, and its suggestions list them
+- game tests, as the game has them: test instance blocks and test blocks with their edit screens, the test instances
+  and test environments of the game and of data packs (`data/<namespace>/test_instance` and `test_environment`), and
+  `/test` (`run`, `runmultiple`, `runthese`, `runclosest`, `runthat`, `runfailed`, `verify`, `locate`, `resetclosest`,
+  `resetthese`, `resetthat`, `clearthat`, `clearthese`, `clearall`, `stop`, `pos`, `create`). `/test create` lays out
+  a test (a bedrock floor in a box), Save Structure keeps what is in the box as the test's structure, and a block based
+  test runs from its start block: a signal into an accept block passes it, into a fail block fails it with the block's
+  message, into a log block logs. A test that runs is walled in by barriers (a ceiling unless it has the sky), starts
+  after its setup ticks and fails when it neither passes nor fails in time; its block's beam goes grey while it runs,
+  then green, red (a required test) or orange (an optional one). Tests run in batches by environment (game rules, the
+  difficulty, the weather, the time of a clock, timelines, functions, all set up for the batch and put back after),
+  laid out in rows when they have no block yet, retried or run again for flaky tests, and the chat gets the game's
+  reports and summary. `/test pos` shows a position relative to its test for ten seconds. (Function tests other
+  than `always_pass` are the game's development builds' only; tests run only in the dimension the player is in)
 - boats and rafts of every wood, with and without a chest: placed on water or land facing the way you look,
   they float as in the game, to the last digit (25 boats dropped into water, sinking, sliding on ice, slime and
   soul sand, carried by currents and over waterfalls, over bubble columns and running into each other were

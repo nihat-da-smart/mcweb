@@ -101,6 +101,10 @@ export class CreativeScreen extends ContainerScreen {
       const expand = (id: string, list: string[]) => { const k = items.indexOf(id); if (k >= 0) items = [...items.slice(0, k), ...list, ...items.slice(k + 1)]; };
       expand('firework_rocket', [1, 2, 3].map((n) => `firework_rocket#flight=${n}`));
       for (const id of ['potion', 'splash_potion', 'lingering_potion', 'tipped_arrow']) expand(id, Object.keys(POTIONS).map((p) => `${id}#potion=${p}`));
+      // the operator utilities: a test block of each mode (TestBlock.setModeOnStack), a light block of each level from 15 down
+      // (LightBlock.setLightOnStack)
+      expand('test_block', ['start', 'log', 'fail', 'accept'].map((m) => `test_block#mode=${m}`));
+      expand('light', Array.from({ length: 16 }, (_, i) => `light#level=${15 - i}`));
       // CreativeModeTabs.generateInstrumentTypes: a goat horn of every instrument of the goat_horns tag
       expand('goat_horn', (game.survival.gameData.instrumentTags?.goat_horns ?? []).map((i) => `goat_horn#instrument=${i}`));
       // CreativeModeTabs.generateEnchantmentBookTypesOnlyMaxLevel: a book at the highest level of every enchantment
@@ -126,6 +130,8 @@ export class CreativeScreen extends ContainerScreen {
     if (!rest) return { id, count: 1 };
     const [e, l] = rest.split('='), st: Entry = { id, count: 1 };
     if (e === 'potion') st.potion = l;
+    // (BlockItemStateProperties: the properties of the block it places)
+    else if (e === 'mode' || e === 'level') st.blockState = { [e]: l };
     else if (e === 'instrument') { if (l !== this.game.itemData.get(id, 'instrument')) st.instrument = l; }
     // (a flight equal to the item's own default is not kept on the stack)
     else if (e === 'flight') { if (+l !== (this.game.itemData.get(id, 'fireworks')?.flight_duration ?? 0)) st.fireworks = { flight: +l, explosions: [] }; }
@@ -137,6 +143,7 @@ export class CreativeScreen extends ContainerScreen {
     const rest = key.split('#')[1]; if (!rest) return '';
     if (rest.startsWith('potion=') || rest.startsWith('flight=')) return this.game.stackName(this.entry(key));
     if (rest.startsWith('instrument=')) return this.game.uiAssets.tr(this.game.survival.gameData.instruments?.[rest.slice(11)]?.key ?? '');
+    if (rest.startsWith('mode=') || rest.startsWith('level=')) return '';
     const E = this.game.survival.ench; return this.game.uiAssets.tr(E.name(rest.split('=')[0]));
   }
   private isCreativeSlot(slot: Slot | null): slot is Slot { return !!slot && slot.list === this.picker.container; }

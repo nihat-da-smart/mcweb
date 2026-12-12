@@ -26,6 +26,8 @@ import { TemplateManager } from '../game/templates';
 import { StructureBlocks } from '../game/structureblocks';
 import { Jigsaws } from '../game/jigsaws';
 import { JigsawBlockEditScreen } from '../ui/jigsaw';
+import { GameTests } from '../game/gametests';
+import { TestBlockEditScreen, TestInstanceBlockEditScreen } from '../ui/testblocks';
 import { Scoreboard } from '../game/scoreboard';
 import { Entities as CmdEntities } from '../game/cmd/ents';
 import { CommandStorage } from '../game/cmd/storage';
@@ -61,7 +63,7 @@ import { Sim, Store as SimStore } from '../sim/sim';
 import { Rules } from '../gen/feat/rules';
 import { ShapeUpdater } from '../gen/feat/shape';
 import { LegacyRandom } from '../gen/random';
-import { Effects } from './dynamic';
+import { Effects, lightWord } from './dynamic';
 import { RandomTicks } from '../sim/randomtick';
 import { BiomeZoom } from '../gen/climate';
 import { CartGame } from '../game/cartgame';
@@ -117,7 +119,7 @@ import { noCollision } from '../game/mobs/physics';
 import { fontSheet } from './worldtext';
 import { ChestMenu, FurnaceMenu, DispenserMenu, HopperMenu, BrewingStandMenu, ShulkerBoxMenu, CrafterMenu } from '../game/menu';
 import type { Screen } from '../ui/ui';
-import { ModelSet, CULL, OV_WHITE, EntityBatches, glintSettings } from './geom';
+import { ModelSet, CULL, OV_WHITE, EntityBatches, glintSettings, SEE_THROUGH } from './geom';
 import { SpecialBlocks, DYE, type BannerTex } from './special';
 import { Ambient, candleWicks } from '../game/ambient';
 import { Ambience } from '../game/ambience';
@@ -918,6 +920,7 @@ export class Game {
         // (the templates the world saved: StructureTemplateManager's generated folder; those of its packs)
         await this.templates.open(store);
         this.templates.reload(this.datapacks.structureFiles());
+        this.gameTests.reset();
         resetWorldgen(this.worldgen as unknown as Record<string, any>);
         const wg = this.datapacks.worldgen(), errors = [...wg.errors];
         this.worldgenOverlay = worldgenOverlay(this.worldgen, wg, errors);
@@ -1393,12 +1396,14 @@ export class Game {
     // (PistonHeadBlock.getCloneItemStack: the head of a piston stands for the piston)
     const hb = this.blocks.name(this.hit.state);
     const id = hb === 'piston_head' ? (this.blocks.get(this.hit.state, 'type') === 'sticky' ? 'sticky_piston' : 'piston') : this.info.blockData.get(hb)?.item; if (!id || id === 'air' || !this.assets.items?.[id]) return;
-    this.pickItemId(id);
+    // (TestBlock and LightBlock.getCloneItemStack: the stack keeps the block's mode or level)
+    const prop = hb === 'test_block' ? 'mode' : hb === 'light' ? 'level' : null;
+    this.pickItemId(id, prop ? { [prop]: this.blocks.get(this.hit.state, prop) ?? '' } : undefined);
   }
   /** Minecraft.pickBlock's second half: the item comes to the hand from the inventory, or out of thin air for a creative player */
-  private pickItemId(id: string) {
-    const inv = this.survival.inv, items = inv.items;
-    let found = -1; for (let i = 0; i < 36; i++) if (items[i] && items[i]!.id === id && !items[i]!.damage) { found = i; break; }
+  private pickItemId(id: string, blockState?: Record<string, string>) {
+    const inv = this.survival.inv, items = inv.items, bs = JSON.stringify(blockState ?? null);
+    let found = -1; for (let i = 0; i < 36; i++) if (items[i] && items[i]!.id === id && !items[i]!.damage && JSON.stringify(items[i]!.blockState ?? null) === bs) { found = i; break; }
     // Inventory.getSuitableHotbarSlot: the first empty hotbar slot from the selected one on, else the selected one
     const suitable = () => { for (let k = 0; k < 9; k++) { const i = (inv.selected + k) % 9; if (!items[i]) return i; } return inv.selected; };
     if (found >= 0) {
@@ -1407,7 +1412,7 @@ export class Game {
     } else if (this.survival.creative) {
       const sel = suitable(); this.selectSlot(sel);
       if (items[sel]) { const free = inv.freeSlot(); if (free >= 0) items[free] = items[sel]; }
-      items[sel] = { id, count: 1 };
+      items[sel] = blockState ? { id, count: 1, blockState } : { id, count: 1 };
     } else return;
     this.highlightTimer = 40;
   }
@@ -1552,6 +1557,14 @@ export class Game {
     };
     // JigsawBlock.useWithoutItem (Player.openJigsawBlock)
     sim.jigsawUse = (x, y, z) => { if (!this.jigsaws.usable(x, y, z)) return 0; this.ui.open(new JigsawBlockEditScreen(this, x, y, z)); return 1; };
+    // TestBlock and TestInstanceBlock.useWithoutItem (Player.openTestBlock, openTestInstanceBlock)
+    sim.testBlock = {
+      use: (x, y, z) => { if (!this.gameTests.canUse() || !this.gameTests.testBlockAt(x, y, z)) return 0; this.ui.open(new TestBlockEditScreen(this, x, y, z)); return 1; },
+      neighbor: (x, y, z, powered) => this.gameTests.neighbor(x, y, z, powered),
+      signal: (x, y, z) => this.gameTests.signal(x, y, z),
+      tick: (x, y, z) => this.gameTests.tickBlock(x, y, z),
+    };
+    sim.testInstanceUse = (x, y, z) => { if (!this.gameTests.canUse() || !this.gameTests.instanceAt(x, y, z)) return 0; this.ui.open(new TestInstanceBlockEditScreen(this, x, y, z)); return 1; };
     sim.structureBlock = {
       neighbor: (x, y, z, powered) => this.structureBlocks.neighbor(x, y, z, powered),
       // StructureBlock.useWithoutItem (Player.openStructureBlock)
@@ -1926,6 +1939,8 @@ export class Game {
   readonly structureBlocks = new StructureBlocks(this);
   /** jigsaw blocks: their data and Generate */
   readonly jigsaws = new Jigsaws(this);
+  /** the game tests: test blocks, test instance blocks, their runs (/test) */
+  readonly gameTests = new GameTests(this);
   /** who has which chest open (the player, copper golems): lids, sounds, a trapped chest's signal */
   readonly chestOpeners = new ChestOpeners(this);
   /** the player's name (what signs a book, and what commands call the player) */
@@ -2683,6 +2698,7 @@ export class Game {
       this.carts.tick(); this.boats.tick();
       this.survival.worldTick();
       this.sim.tickBlockEntities();
+      this.gameTests.tick();
     }
     const ms = performance.now() - t0; this.tickRate.record(ms); if (sprint) this.tickRate.sprintSpent(ms);
   }
@@ -2833,6 +2849,8 @@ export class Game {
     this.ambience.tick();
     // block entities tick after the entities: the blocks that pistons are moving, which push whoever is in their way
     if (runs) this.sim.tickBlockEntities();
+    // MinecraftServer.tickChildren: the game tests, after the players, while the world runs
+    if (runs) this.gameTests.tick();
     this.hand.tick(this.hotbar[this.slot], p.pitch, p.yaw, this.hotbar[40]);
     this.avatar.tick(this);
     if (this.highlightTimer > 0) this.highlightTimer--;
@@ -3075,6 +3093,12 @@ export class Game {
         if (!(e.levels ?? 0) || !e.beam?.length || Math.abs(e.x - frame.x) > 256 || Math.abs(e.z - frame.z) > 256) continue;
         this.dragonRenderer.drawBeaconBeam(this.special.batches, e.x - frame.x, e.y - frame.y, e.z - frame.z, e.beam, pt, this.gameTime, Math.hypot(e.x + 0.5 - frame.x, e.z + 0.5 - frame.z));
       }
+      // TestInstanceRenderer: the beam of a test instance block that ran (grey while it runs, green when it passed, red when a
+      // required test failed, orange an optional one)
+      if (hasModels) for (const e of this.gameTests.inSight(frame.x, frame.y, frame.z, this.options.renderDistance)) {
+        const c = e.ti ? this.gameTests.beamColor(e) : null; if (c === null) continue;
+        this.dragonRenderer.drawBeaconBeam(this.special.batches, e.x - frame.x, e.y - frame.y, e.z - frame.z, [c & 0xffffff, 1], pt, this.gameTime, Math.hypot(e.x + 0.5 - frame.x, e.z + 0.5 - frame.z));
+      }
       // AbstractSignRenderer: the text of the signs
       if (hasModels) this.signs.draw(frame.x, frame.y, frame.z);
       // SpawnerRenderer: the mob spinning inside each spawner
@@ -3272,6 +3296,14 @@ export class Game {
       frame.lines = this.debugKeys.lines(frame.x, frame.y, frame.z, pt, this.options.cameraType !== 0 && !sv.spectator);
       // (the boxes of structure blocks: BlockEntityWithBoundingBoxRenderer)
       frame.gizmos = this.structureBlocks.gizmos(frame.x, frame.y, frame.z);
+      // (the tests': the boxes of test instance blocks, their error markers and the positions /test pos shows, with their
+      // texts always on top: TextGizmo.setAlwaysOnTop)
+      const tg = this.gameTests.gizmos(frame.x, frame.y, frame.z, this.options.renderDistance, this.structureBlocks.canUse() || sv.spectator);
+      if (tg.segs.length || tg.fills.length) { const gz = (frame.gizmos ??= { segs: [], cols: [], marks: [] }); gz.segs.push(...tg.segs); gz.cols.push(...tg.cols); (gz.fills ??= []).push(...tg.fills); }
+      for (const t of tg.texts) {
+        const P = this.namePose; P.reset(); P.translate(t.x - frame.x, t.y - frame.y, t.z - frame.z); P.rotate(1, 180 - frame.yaw); P.rotate(0, -frame.pitch); P.scale(0.01, -0.01, 0.01);
+        this.signs.text.draw(this.special.batches, P, t.text, -this.signs.text.width(t.text) / 2, 0, 0xffffffff, lightWord(0xff), 0, SEE_THROUGH);
+      }
       if (fishingLine) (frame.lines ??= []).push(fishingLine);
     }
     this.sounds.setListener(frame.x, frame.y, frame.z, frame.yaw, frame.pitch);

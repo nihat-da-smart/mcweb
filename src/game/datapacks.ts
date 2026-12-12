@@ -30,7 +30,8 @@ export interface PackData {
 }
 /** the folders of the world's registries a pack can add to, and those of their tags */
 export const WORLD_REGISTRIES = ['dialog', 'enchantment', 'jukebox_song', 'trim_material', 'trim_pattern', 'painting_variant', 'banner_pattern', 'instrument', 'villager_trade', 'trade_set', 'trial_spawner', 'sulfur_cube_archetype', 'damage_type', 'chat_type',
-  'wolf_variant', 'wolf_sound_variant', 'cat_variant', 'cat_sound_variant', 'pig_variant', 'pig_sound_variant', 'cow_variant', 'cow_sound_variant', 'chicken_variant', 'chicken_sound_variant', 'frog_variant', 'zombie_nautilus_variant'];
+  'wolf_variant', 'wolf_sound_variant', 'cat_variant', 'cat_sound_variant', 'pig_variant', 'pig_sound_variant', 'cow_variant', 'cow_sound_variant', 'chicken_variant', 'chicken_sound_variant', 'frog_variant', 'zombie_nautilus_variant',
+  'test_instance', 'test_environment'];
 export const WORLD_TAGS = ['dialog', 'enchantment', 'painting_variant', 'banner_pattern', 'instrument', 'villager_trade', 'damage_type'];
 const WORLD_PATTERN = [...WORLD_REGISTRIES, ...WORLD_TAGS.map((t) => 'tags\\/' + t)].join('|');
 /** the world generation files of a pack (read as a world opens: the registries of its generator) */

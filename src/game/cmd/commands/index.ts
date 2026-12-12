@@ -23,3 +23,4 @@ import './waypoint';
 import './dialog';
 import './datapack';
 import './compute';
+import './test';

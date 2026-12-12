@@ -115,6 +115,13 @@ export function itemOf(def, d, tintColor, modelNames) {
     for (const c of def.model.cases) for (const w of Array.isArray(c.when) ? c.when : [c.when]) { trims[strip(w)] = pick(c.model, null); for (const p of trims[strip(w)]) modelNames.add(p.model); }
     item.trims = trims;
   }
+  // SelectItemModel on minecraft:block_state: a test block's mode, a light block's level, a nest's honey (models only: a
+  // statue's poses are drawn by its special renderer)
+  if (strip(def.model.type) === 'select' && strip(def.model.property) === 'block_state' && def.model.cases.every((c) => strip(c.model.type) === 'model')) {
+    const cases = {};
+    for (const c of def.model.cases) for (const w of Array.isArray(c.when) ? c.when : [c.when]) { cases[String(w)] = pick(c.model, null); for (const p of cases[String(w)]) modelNames.add(p.model); }
+    item.blockStates = { prop: def.model.block_state_property, cases };
+  }
   // ConditionalItemModel on minecraft:fishing_rod/cast: the rod whose line is out
   if (strip(def.model.type) === 'condition' && strip(def.model.property) === 'fishing_rod/cast') {
     item.cast = pick(def.model.on_true, null); for (const p of item.cast) modelNames.add(p.model);

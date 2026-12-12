@@ -92,6 +92,26 @@ export class Pois {
     }
     return best;
   }
+  /**
+   * PoiManager.getInRange: the points of some types within a distance of a block, in the order the game comes to them: the
+   * chunks a row at a time from the north-west, each by its sections from the bottom, and in a section as its set of
+   * points keeps them (a HashSet of the positions' hash codes; points that share a bucket in the order they came)
+   */
+  inRange(types: (t: string) => boolean, x: number, y: number, z: number, radius: number): Poi[] {
+    const out: Poi[] = [], cr = Math.floor(radius / 16) + 1, ccx = x >> 4, ccz = z >> 4, r2 = radius * radius;
+    for (let cz = ccz - cr; cz <= ccz + cr; cz++) for (let cx = ccx - cr; cx <= ccx + cr; cx++) {
+      const m = this.byChunk.get(ckey(cx, cz)); if (!m) continue;
+      const sections = new Map<number, Poi[]>();
+      for (const p of m.values()) { if (!types(p.type)) continue; const sy = p.y >> 4; let l = sections.get(sy); if (!l) sections.set(sy, (l = [])); l.push(p); }
+      for (const sy of [...sections.keys()].sort((a, b) => a - b)) {
+        const l = sections.get(sy)!; let cap = 16; while (l.length > cap * 0.75) cap *= 2;
+        const bucket = (p: Poi) => { const h = (Math.imul((p.y + Math.imul(p.z, 31)) | 0, 31) + p.x) | 0; return (h ^ (h >>> 16)) & (cap - 1); };
+        const order = l.map((p, i) => [bucket(p), i, p] as const).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+        for (const [, , p] of order) if (Math.abs(p.x - x) <= radius && Math.abs(p.z - z) <= radius && (p.x - x) ** 2 + (p.y - y) ** 2 + (p.z - z) ** 2 <= r2) out.push(p);
+      }
+    }
+    return out;
+  }
   /** the points of some types within a distance, nearest first (PoiManager.findAllClosestFirstWithType) */
   near(types: (t: string) => boolean, x: number, y: number, z: number, dist: number, filter: (p: Poi) => boolean = () => true): Poi[] {
     const out: [Poi, number][] = [], d2 = dist * dist;

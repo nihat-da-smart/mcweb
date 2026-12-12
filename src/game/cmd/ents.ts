@@ -30,6 +30,8 @@ export interface Ent {
   readonly tags: Set<string>;
   /** Entity.kill: a living thing takes the kill damage, anything else is simply gone */
   kill(): void;
+  /** Entity.discard: gone, without dying */
+  discard(): void;
   /** Entity.teleportTo */
   teleport(x: number, y: number, z: number, yaw: number, pitch: number): void;
 }
@@ -37,6 +39,8 @@ interface Kind<T extends object> {
   type(o: T): string; pos(o: T): [number, number, number]; rot?(o: T): [number, number]; eye?(o: T): number;
   alive(o: T): boolean; half(o: T): [number, number]; name(o: T): string; kill(o: T): void;
   tp(o: T, x: number, y: number, z: number, yaw: number, pitch: number): void; id(o: T): number;
+  /** Entity.discard (what is not alive is gone the same way when killed) */
+  discard?(o: T): void;
 }
 /** a set of tags that writes itself to where it is kept (a mob's saved data) whenever it changes */
 class TagSet extends Set<string> {
@@ -100,6 +104,7 @@ class View<T extends object> implements Ent {
   display() { return displayHook ? displayHook(this) : this.name(); }
   get tags() { return tagsOf(this.ref); }
   kill() { this.k.kill(this.ref); }
+  discard() { if (this.k.discard) this.k.discard(this.ref); else this.k.kill(this.ref); }
   teleport(x: number, y: number, z: number, yaw: number, pitch: number) { this.k.tp(this.ref, x, y, z, yaw, pitch); }
 }
 
@@ -130,7 +135,7 @@ export class Entities {
     type: (m) => m.def.type, pos: (m) => [m.x, m.y, m.z], rot: (m) => [m.yRot, m.xRot], eye: (m) => m.eyeHeight,
     alive: (m) => m.alive, half: (m) => { const b = m.box(); return [(b[3] - b[0]) / 2, b[4] - b[1]]; },
     name: (m) => (typeof m.data.customName === 'string' ? m.data.customName : this.tr('entity.minecraft.' + m.def.type)), id: (m) => m.id,
-    kill: (m) => { if (m.alive) m.hurt('generic_kill', 3.4e38); },
+    kill: (m) => { if (m.alive) m.hurt('generic_kill', 3.4e38); }, discard: (m) => { m.removed = true; },
     tp: (m, x, y, z, yaw, pitch) => { m.setPos(x, y, z); m.yRot = m.yRotO = m.yHeadRot = m.yHeadRotO = m.yBodyRot = yaw; m.xRot = m.xRotO = pitch; m.vx = m.vy = m.vz = 0; m.fallDistance = 0; },
   };
   display(d: Display): Ent { return this.view(d, this.displayKind, 15); }

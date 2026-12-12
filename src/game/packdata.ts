@@ -115,6 +115,8 @@ const REGISTRY_FIELDS: Record<string, [string, (j: any, n: string) => unknown]> 
   sulfur_cube_archetype: ['sulfurCubeArchetypes', (j) => j],
   damage_type: ['damageTypes', (j) => j],
   chat_type: ['chatTypes', (j) => j],
+  test_instance: ['testInstances', (j) => j],
+  test_environment: ['testEnvironments', (j) => j],
   ...Object.fromEntries(['wolf_variant', 'wolf_sound_variant', 'cat_variant', 'cat_sound_variant', 'pig_variant', 'pig_sound_variant', 'cow_variant', 'cow_sound_variant', 'chicken_variant', 'chicken_sound_variant', 'frog_variant', 'zombie_nautilus_variant'].map((r) => [r, ['variants.' + r, (j: any) => j] as [string, (j: any, n: string) => unknown]])),
 };
 /** the object a field of the game's data names (`variants.wolf_variant`: one inside another), made when it is not there */
@@ -146,6 +148,7 @@ export function applyWorldRegistries(g: Game, d: PackData) {
     const exists = (id: string) => (entries[folder] ? short(id) in entries[folder] || id in entries[folder] : true);
     replaceAll(slot(data, field), files?.size ? buildTags(folder as TagRegistry, ownFull, files, exists, (k) => k, short, d.errors) : own);
   }
+  g.gameTests?.registriesChanged();
 }
 /** the game's own data again, without any pack's (a world is left for another: its packs go with it) */
 export function resetPackData(g: Game) {
@@ -164,4 +167,5 @@ export function resetPackData(g: Game) {
   if (advLaid) { g.advancements.resetTree(); advLaid = false; }
   const gd = g.survival.gameData as unknown as Record<string, Record<string, unknown> | undefined>;
   if (baseRegistries) for (const [f, own] of Object.entries(baseRegistries)) replaceAll(slot(gd, f), own);
+  g.gameTests?.registriesChanged();
 }

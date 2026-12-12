@@ -11,6 +11,8 @@ export interface TintStack { potion?: string; color?: number; explosion?: { colo
 export function patterned(id: string, st: TintStack | null | undefined): boolean {
   if (!st) return false;
   if (id.endsWith('copper_golem_statue')) { const p = st.blockState?.copper_golem_pose; return !!p && p !== 'standing'; }
+  // (the properties of the block a stack places pick its model: SelectItemModel on block_state)
+  if (st.blockState && Object.keys(st.blockState).length) return true;
   return (!!st.patterns?.length || !!st.baseColor) && (id === 'shield' || id.endsWith('_banner'));
 }
 /** the colour of a stack dependent tint, or -1 for the model's own default */
@@ -32,4 +34,4 @@ export function stackTint(kind: string | undefined, st: TintStack | null | undef
   return -1;
 }
 /** what tells two stacks' tints apart (part of the cache key of an icon or a model) */
-export function tintSig(st: TintStack | null | undefined): string { return st ? `${st.potion ?? ''}|${st.color ?? ''}|${st.explosion?.colors.join('.') ?? ''}|${st.trim?.material ?? ''}|${st.baseColor ?? ''}|${st.patterns?.map((l) => l.pattern + '.' + l.color).join(',') ?? ''}|${st.blockState?.copper_golem_pose ?? ''}` : ''; }
+export function tintSig(st: TintStack | null | undefined): string { return st ? `${st.potion ?? ''}|${st.color ?? ''}|${st.explosion?.colors.join('.') ?? ''}|${st.trim?.material ?? ''}|${st.baseColor ?? ''}|${st.patterns?.map((l) => l.pattern + '.' + l.color).join(',') ?? ''}|${st.blockState ? Object.keys(st.blockState).sort().map((k) => k + '=' + st.blockState![k]).join(',') : ''}` : ''; }

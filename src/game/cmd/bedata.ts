@@ -11,6 +11,7 @@ import { stackTag, stackOf, textOf } from './itemnbt';
 import { DYES } from './entitydata';
 import { saveStructureData, freshStructure, type StructMode } from '../structureblocks';
 import { saveJigsawData, freshJigsaw } from '../jigsaws';
+import { saveTestBlockData, loadTestBlockData, saveTestInstanceData, loadTestInstanceData, freshTestInstance, type TestMode } from '../gametests';
 
 const ns = (id: string) => (id.includes(':') ? id : 'minecraft:' + id);
 const short_ = (id: string) => id.replace(/^minecraft:/, '');
@@ -105,6 +106,8 @@ export function blockEntityData(g: Game, e: BlockEntity): Compound {
     case 'sculk_catalyst': put(c, 'cursors', list([])); break;
     case 'jigsaw': saveJigsawData(e.jig ?? freshJigsaw(), c); break;
     case 'structure_block': saveStructureData(e.sb ?? freshStructure((g.blocks.get(g.world.getState(e.x, e.y, e.z), 'mode') ?? 'load') as StructMode), c); break;
+    case 'test_block': saveTestBlockData(e.tb ?? { mode: (g.blocks.get(g.world.getState(e.x, e.y, e.z), 'mode') ?? 'start') as TestMode, message: '', powered: false }, c); break;
+    case 'test_instance_block': saveTestInstanceData(e.ti ?? freshTestInstance(), c); break;
   }
   put(c, 'components', compound());
   put(c, 'id', str(ns(blockEntityId(block, e.type)))); put(c, 'x', int(e.x)); put(c, 'y', int(e.y)); put(c, 'z', int(e.z));
@@ -155,6 +158,8 @@ export function loadBlockEntityData(g: Game, e: BlockEntity, tag: Compound) {
     case 'sculk_shrieker': e.warning = getInt(tag, 'warning_level', 0); break;
     case 'structure_block': g.structureBlocks.load(e, tag); break;
     case 'jigsaw': g.jigsaws.load(e, tag); break;
+    case 'test_block': e.tb = loadTestBlockData(tag); break;
+    case 'test_instance_block': e.ti = loadTestInstanceData(tag, e.ti ?? freshTestInstance()); break;
   }
   void DYES;
 }

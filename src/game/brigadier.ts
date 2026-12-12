@@ -157,13 +157,13 @@ export function suggestStrings(values: Iterable<string>, b: SuggestionsBuilder, 
   return b;
 }
 /** SharedSuggestionProvider.suggestResource (ids with their namespace), with a prefix (# for tags) */
-export function suggestResource(ids: Iterable<string>, b: SuggestionsBuilder, prefix = '', tooltip?: (id: string) => string | undefined) {
+export function suggestResource(ids: Iterable<string>, b: SuggestionsBuilder, prefix = '', tooltip?: (id: string) => string | undefined, display: (id: string) => string = (id) => id) {
   let contents = b.remainingLower;
   if (prefix && contents) { let n = 0; while (n < contents.length && n < prefix.length && contents[n] === prefix[n]) n++; if (!n) return b; contents = contents.slice(n); }
   const hasNs = contents.includes(':');
   for (const raw of ids) {
     const id = raw.includes(':') ? raw : 'minecraft:' + raw, i = id.indexOf(':');
-    if (hasNs ? matchesSubStr(contents, id) : matchesSubStr(contents, id.slice(0, i)) || matchesSubStr(contents, id.slice(i + 1))) b.suggest(prefix + id, tooltip?.(id));
+    if (hasNs ? matchesSubStr(contents, id) : matchesSubStr(contents, id.slice(0, i)) || matchesSubStr(contents, id.slice(i + 1))) b.suggest(prefix + display(id), tooltip?.(id));
   }
   return b;
 }
@@ -988,6 +988,22 @@ export const TYPES: Record<string, ArgType> = {
     suggest(b, n, src) { const reg = String(n.props?.registry); suggestResource(src.registryTags(reg), b, '#'); return suggestResource(registryIds(src, reg), b).result; },
   },
   'minecraft:resource_location': { parse(r) { return r.readId(); } },
+  // ResourceSelectorArgument: the elements whose ids match a pattern (* any characters, ? one; the game's namespace when
+  // none is given), at least one
+  'minecraft:resource_selector': {
+    parse(r, n, src) {
+      const reg = String(n.props?.registry), start = r.cursor;
+      while (r.canRead() && /[0-9a-z_:/.\-*?]/.test(r.peek())) r.skip();
+      const raw = r.s.slice(start, r.cursor), pattern = raw.includes(':') ? raw : 'minecraft:' + raw;
+      // (FilenameUtils.wildcardMatch)
+      const re = new RegExp('^' + pattern.replace(/[.+^${}()|[\]\\/-]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$');
+      const found = registryIds(src, reg, r).filter((id) => re.test(id));
+      if (!found.length) throw r.err('argument.resource_selector.not_found', pattern, reg);
+      return found;
+    },
+    // (/test suggests its tests, those of the game without their namespace: TestCommand.suggestTestInstanceIds)
+    suggest(b, n, src) { const reg = String(n.props?.registry); return suggestResource(registryIds(src, reg), b, '', undefined, reg === 'minecraft:test_instance' ? (id) => id.replace(/^minecraft:/, '') : undefined).result; },
+  },
   'minecraft:particle': {
     parse(r, _n, src) { const s = r.cursor, id = r.readId(); if (!registryIds(src, 'minecraft:particle_type').includes(id)) { r.cursor = s; throw r.err('particle.notFound', id); } const opts = r.canRead() && r.peek() === '{' ? snbtValue(r, true) : null; return { id, opts }; },
     suggest(b, _n, src) { return suggestResource(registryIds(src, 'minecraft:particle_type'), b).result; },

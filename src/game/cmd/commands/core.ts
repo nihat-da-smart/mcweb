@@ -140,7 +140,7 @@ function addClock(prefix: string, named: (c: Cmd) => string | null) {
   command(at('query time'), (c) => { const k = clockOf(c, named(c)); c.ok('commands.time.query.absolute', false, k.id, k.total); return wrapTime(k.total); });
   // queryTimelineTicks and queryTimelineRepetitions: where the clock is in the timeline's period, or how many periods have gone
   for (const rep of [false, true]) command(at('query timeline' + (rep ? ' repetition' : '')), (c) => {
-    const k = clockOf(c, named(c)), id = c.get<string>('timeline'), tl = c.g.worldgen.timelines?.[id.replace(/^minecraft:/, '')] as { period_ticks?: number; clock?: string } | undefined;
+    const k = clockOf(c, named(c)), id = c.get<string>('timeline'), tl = (c.g.worldgen.timelines?.[id] ?? c.g.worldgen.timelines?.[id.replace(/^minecraft:/, '')]) as { period_ticks?: number; clock?: string } | undefined;
     if ((tl?.clock ?? 'minecraft:overworld') !== k.id) throw c.fail('commands.time.wrong_timeline_for_clock', id, k.id);
     const p = tl?.period_ticks ?? 0, v = rep ? (p ? Math.floor(k.total / p) : 0) : p ? ((k.total % p) + p) % p : k.total;
     c.ok(rep ? 'commands.time.query.timeline.repetitions' : 'commands.time.query.timeline', false, id, v); return wrapTime(v);

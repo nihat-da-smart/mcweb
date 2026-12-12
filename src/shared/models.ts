@@ -16,6 +16,7 @@ export interface AssetsJson {
     /** a loaded crossbow's models by what it holds (ChargeType: arrow, rocket) */ charged?: Record<string, ItemPartJson[]>;
     /** a fishing rod with its line out (FishingRodCast) */ cast?: ItemPartJson[];
     /** trimmed armour's models by trim material (SelectItemModel on trim_material) */ trims?: Record<string, ItemPartJson[]>;
+    /** SelectItemModel on block_state: the models by the value of one property of the block the stack places */ blockStates?: { prop: string; cases: Record<string, ItemPartJson[]> };
     /** a needle (compasses, the clock): every frame, and the tree that picks one (RangeSelectItemModel on compass and time) */
     frames?: ItemPartJson[][]; needle?: NeedleNode;
     /** an open bundle in the GUI, its back and its front (the selected item goes between) */ bundleOpen?: { back: ItemPartJson[]; front: ItemPartJson[] };

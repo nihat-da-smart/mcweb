@@ -132,8 +132,10 @@ const tagSources = { item: rawTags, block: rawBlockTags, entity_type: rawEntityT
 // message is put) and the mob variants (their pictures, models and where they spawn), as the registries hold them
 const raws = (dir) => { const o = {}; for (const n of files(dir)) o[n] = read(path.join(root, dir, n + '.json')); return o; };
 const damageTypes = raws('damage_type'), chatTypes = raws('chat_type'), variants = {};
+// the game tests and their environments (GameTestInstance and TestEnvironmentDefinition)
+const testInstances = raws('test_instance'), testEnvironments = raws('test_environment');
 for (const r of ['wolf_variant', 'wolf_sound_variant', 'cat_variant', 'cat_sound_variant', 'pig_variant', 'pig_sound_variant', 'cow_variant', 'cow_sound_variant', 'chicken_variant', 'chicken_sound_variant', 'frog_variant', 'zombie_nautilus_variant']) variants[r] = raws(r);
-const out = { numberKinds, tagSources, dialogs, dialogTags, itemTags, entityTags, loot, predicates, recipes, transformers, numbers, jukeboxSongs, enchantments, enchantmentTags, damageTags, villagerTrades, tradeSets, tradeTags, trimMaterials, trimPatterns, paintings, paintingTags, bannerPatterns, bannerPatternTags, instruments, instrumentTags, trialSpawners, gameEventTags, sulfurCubeArchetypes, damageTypes, chatTypes, variants };
+const out = { numberKinds, tagSources, dialogs, dialogTags, itemTags, entityTags, loot, predicates, recipes, transformers, numbers, jukeboxSongs, enchantments, enchantmentTags, damageTags, villagerTrades, tradeSets, tradeTags, trimMaterials, trimPatterns, paintings, paintingTags, bannerPatterns, bannerPatternTags, instruments, instrumentTags, trialSpawners, gameEventTags, sulfurCubeArchetypes, damageTypes, chatTypes, variants, testInstances, testEnvironments };
 fs.writeFileSync(path.join(pub, 'gamedata.json'), JSON.stringify(out));
 console.log(`gamedata: ${Object.keys(itemTags).length} item tags, ${Object.keys(loot).length} loot tables, ${Object.keys(transformers).length} block transformers, ${Object.keys(predicates).length} predicates, ${Object.keys(recipes).length} recipes, ${(fs.statSync(path.join(pub, 'gamedata.json')).size / 1024).toFixed(0)} KB`);
 // advancements (story/root, recipes/misc/bread, ...) into a file of their own, with the minecraft: namespace taken off every

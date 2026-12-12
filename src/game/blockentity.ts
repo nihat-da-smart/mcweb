@@ -7,6 +7,7 @@ import { DYE } from '../engine/special';
 import { Pose } from '../engine/pose';
 import type { GSource } from './vibrations';
 import { fromPlain, type Compound } from './cmd/tag';
+import { loadTestBlockData, loadTestInstanceData, freshTestInstance } from './gametests';
 
 export interface BlockEntity {
   type: string; x: number; y: number; z: number;
@@ -81,6 +82,10 @@ export interface BlockEntity {
   sb?: import('./structureblocks').StructureData;
   /** jigsaw block (JigsawBlockEntity): its fields */
   jig?: import('./jigsaws').JigsawData;
+  /** test block (TestBlockEntity): its mode, message and whether it is powered */
+  tb?: import('./gametests').TestBlockData;
+  /** test instance block (TestInstanceBlockEntity): its data and error markers */
+  ti?: import('./gametests').TestInstanceData;
 }
 /**
  * CampfireBlock.makeParticles: a puff of the campfire's smoke (higher and longer lived over a signal fire) somewhere over the
@@ -109,7 +114,7 @@ interface Brew { input: string; potions: string[] | null; reagent: string; out: 
 const short = (id: string) => (id.startsWith('minecraft:') ? id.slice(10) : id);
 const key = (x: number, y: number, z: number) => x + ',' + y + ',' + z;
 /** block class to block entity type and slot count */
-const KINDS: [string, string, number][] = [['AbstractBannerBlock', 'banner', 0], ['BeehiveBlock', 'beehive', 0], ['ShulkerBoxBlock', 'shulker_box', 27], ['SignBlock', 'sign', 0], ['BeaconBlock', 'beacon', 0], ['EndGatewayBlock', 'gateway', 0], ['BrewingStandBlock', 'brewing', 5], ['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3], ['DispenserBlock', 'dispenser', 9], ['HopperBlock', 'hopper', 5], ['DaylightDetectorBlock', 'daylight', 0], ['JukeboxBlock', 'jukebox', 1], ['SpawnerBlock', 'spawner', 0], ['CampfireBlock', 'campfire', 4], ['ChiseledBookShelfBlock', 'chiseled_bookshelf', 6], ['CreakingHeartBlock', 'creaking_heart', 0], ['BrushableBlock', 'brushable', 0], ['DecoratedPotBlock', 'decorated_pot', 1], ['TrialSpawnerBlock', 'trial_spawner', 0], ['VaultBlock', 'vault', 0], ['SculkSensorBlock', 'sculk_sensor', 0], ['SculkShriekerBlock', 'sculk_shrieker', 0], ['SculkCatalystBlock', 'sculk_catalyst', 0], ['LecternBlock', 'lectern', 0], ['ShelfBlock', 'shelf', 3], ['CrafterBlock', 'crafter', 9], ['CopperGolemStatueBlock', 'copper_golem_statue', 0], ['CommandBlock', 'command_block', 0], ['StructureBlock', 'structure_block', 0], ['JigsawBlock', 'jigsaw', 0]];
+const KINDS: [string, string, number][] = [['AbstractBannerBlock', 'banner', 0], ['BeehiveBlock', 'beehive', 0], ['ShulkerBoxBlock', 'shulker_box', 27], ['SignBlock', 'sign', 0], ['BeaconBlock', 'beacon', 0], ['EndGatewayBlock', 'gateway', 0], ['BrewingStandBlock', 'brewing', 5], ['ChestBlock', 'chest', 27], ['BarrelBlock', 'barrel', 27], ['AbstractFurnaceBlock', 'furnace', 3], ['DispenserBlock', 'dispenser', 9], ['HopperBlock', 'hopper', 5], ['DaylightDetectorBlock', 'daylight', 0], ['JukeboxBlock', 'jukebox', 1], ['SpawnerBlock', 'spawner', 0], ['CampfireBlock', 'campfire', 4], ['ChiseledBookShelfBlock', 'chiseled_bookshelf', 6], ['CreakingHeartBlock', 'creaking_heart', 0], ['BrushableBlock', 'brushable', 0], ['DecoratedPotBlock', 'decorated_pot', 1], ['TrialSpawnerBlock', 'trial_spawner', 0], ['VaultBlock', 'vault', 0], ['SculkSensorBlock', 'sculk_sensor', 0], ['SculkShriekerBlock', 'sculk_shrieker', 0], ['SculkCatalystBlock', 'sculk_catalyst', 0], ['LecternBlock', 'lectern', 0], ['ShelfBlock', 'shelf', 3], ['CrafterBlock', 'crafter', 9], ['CopperGolemStatueBlock', 'copper_golem_statue', 0], ['CommandBlock', 'command_block', 0], ['StructureBlock', 'structure_block', 0], ['JigsawBlock', 'jigsaw', 0], ['TestBlock', 'test_block', 0], ['TestInstanceBlock', 'test_instance_block', 0]];
 
 export class BlockEntities {
   private map = new Map<string, BlockEntity>();
@@ -181,6 +186,9 @@ export class BlockEntities {
       if (kind[0] === 'structure_block') this.game.structureBlocks.load(e, fromPlain(nbt) as Compound);
       // JigsawBlockEntity.loadAdditional: a jigsaw kept by a jigsaw block's Generate keeps its joint
       if (kind[0] === 'jigsaw') this.game.jigsaws.load(e, fromPlain(nbt) as Compound);
+      // TestBlockEntity and TestInstanceBlockEntity.loadAdditional
+      if (kind[0] === 'test_block' && !nbt.__t) e.tb = loadTestBlockData(fromPlain(nbt) as Compound);
+      if (kind[0] === 'test_instance_block' && !nbt.__t) e.ti = loadTestInstanceData(fromPlain(nbt) as Compound, freshTestInstance());
       // what the template's container holds (the potions in an end ship's brewing stand)
       if (Array.isArray(nbt.Items) && e.items) for (const it of nbt.Items) {
         const slot = it?.Slot ?? -1; if (typeof it?.id !== 'string' || slot < 0 || slot >= e.items.length) continue;
@@ -259,6 +267,7 @@ export class BlockEntities {
   *trialList(): Iterable<BlockEntity> { for (const e of this.map.values()) if (e.type === 'trial_spawner' || e.type === 'vault') yield e; }
   *signs(): Iterable<BlockEntity> { for (const e of this.map.values()) if (e.type === 'sign') yield e; }
   *structureBlocks(): Iterable<BlockEntity> { for (const e of this.map.values()) if (e.type === 'structure_block') yield e; }
+  *testInstances(): Iterable<BlockEntity> { for (const e of this.map.values()) if (e.type === 'test_instance_block') yield e; }
   restore(list: unknown) {
     if (Array.isArray(list)) for (const e of list) if (e && typeof e.type === 'string') {
       // BeaconBlockEntity.loadAdditional: the powers only; the pyramid and the beam are measured again

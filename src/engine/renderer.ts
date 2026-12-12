@@ -194,6 +194,11 @@ void main() {
 }`;
 const VCOLOR_FS = `#version 300 es
 precision highp float; in vec4 vColor; out vec4 o; void main() { o = vColor; }`;
+/** RenderPipelines.DEBUG_FILLED_BOX: coloured triangles (the filled boxes of the gizmos) */
+const FILL_VS = `#version 300 es
+layout(location=0) in vec3 aPos; layout(location=1) in vec4 aColor;
+uniform mat4 uMVP; out vec4 vColor;
+void main() { vColor = aColor; gl_Position = uMVP * vec4(aPos, 1.0); }`;
 
 export interface Frame {
   x: number; y: number; z: number; yaw: number; pitch: number; fov: number; partial: number;
@@ -577,6 +582,23 @@ export class Renderer implements MeshSink {
     gl.uniformMatrix4fv(gz.u.uMVP, false, pv); gl.uniform2f(gz.u.uScreen, w, h); gl.uniform1f(gz.u.uWidth, width);
     gl.disable(gl.CULL_FACE); gl.drawArrays(gl.TRIANGLES, 0, data.length / 11); gl.enable(gl.CULL_FACE);
   }
+  private fillProg: { prog: WebGLProgram; u: Record<string, WebGLUniformLocation | null>; vao: WebGLVertexArrayObject; buf: WebGLBuffer } | null = null;
+  /** GizmoStyle.fill: triangles of a colour each vertex (x, y, z, r, g, b, a) */
+  private fills(data: number[], pv: Mat) {
+    const gl = this.gl;
+    if (!this.fillProg) {
+      const prog = program(gl, FILL_VS, VCOLOR_FS), vao = gl.createVertexArray()!, buf = gl.createBuffer()!;
+      gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0);
+      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 28, 12);
+      this.fillProg = { prog, u: uniforms(gl, prog, ['uMVP']), vao, buf };
+    }
+    const fp = this.fillProg;
+    gl.useProgram(fp.prog); gl.bindVertexArray(fp.vao); gl.bindBuffer(gl.ARRAY_BUFFER, fp.buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.DYNAMIC_DRAW);
+    gl.uniformMatrix4fv(fp.u.uMVP, false, pv);
+    gl.disable(gl.CULL_FACE); gl.drawArrays(gl.TRIANGLES, 0, data.length / 7); gl.enable(gl.CULL_FACE);
+  }
   private markProg: { prog: WebGLProgram; u: Record<string, WebGLUniformLocation | null>; vao: WebGLVertexArrayObject; inst: WebGLBuffer; last: Float32Array | null } | null = null;
   /** the marks of invisible blocks: the twelve edges of a cube, drawn once for each mark */
   private marks(list: { ox: number; oy: number; oz: number; inst: Float32Array; n: number }[], pv: Mat, w: number, h: number, width: number) {
@@ -930,6 +952,8 @@ export class Renderer implements MeshSink {
       const width = Math.max(2.5, (w / 1920) * 2.5);
       if (f.gizmos.segs.length) this.colouredLines(f.gizmos.segs, f.gizmos.cols, pv, w, h, width);
       if (f.gizmos.marks.length) this.marks(f.gizmos.marks, pv, w, h, width);
+      // (filled boxes: blended, tested against the depth but not writing it, both sides)
+      if (f.gizmos.fills?.length) { gl.depthMask(false); this.fills(f.gizmos.fills, pv); gl.depthMask(true); }
       gl.disable(gl.BLEND); gl.bindVertexArray(null); gl.useProgram(this.terrain);
     }
     // ---- translucent, back to front

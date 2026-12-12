@@ -63,7 +63,7 @@ export function loadStructureData(tag: Compound): StructureData {
 export interface RenderBox { x: number; y: number; z: number; sx: number; sy: number; sz: number }
 /** what is drawn of structure blocks: line segments (x, y, z, x, y, z from the camera) with a colour each (r, g, b, a), and the
  * marks of invisible blocks (a corner from the camera, and per mark its middle from there, half its width and its colour) */
-export interface StructureGizmos { segs: number[]; cols: number[]; marks: { ox: number; oy: number; oz: number; inst: Float32Array; n: number }[] }
+export interface StructureGizmos { segs: number[]; cols: number[]; marks: { ox: number; oy: number; oz: number; inst: Float32Array; n: number }[]; /** filled boxes: triangles of x, y, z, r, g, b, a */ fills?: number[] }
 /** ARGB.colorFromFloat of the box (0.9 grey), and the three edges from its corner (ARGB.multiply with 0xFF7777, 0x77FF77, 0x7777FF) */
 const BOX = [0.9, 0.9, 0.9, 1], EDGE_X = [0.9, 0.9 * 0x77 / 255, 0.9 * 0x77 / 255, 1], EDGE_Y = [0.9 * 0x77 / 255, 0.9, 0.9 * 0x77 / 255, 1], EDGE_Z = [0.9 * 0x77 / 255, 0.9 * 0x77 / 255, 0.9, 1];
 /** InvisibleBlockType: air (pale blue, a little bigger), structure void (pink), barrier (red), light (yellow) */

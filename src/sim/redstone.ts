@@ -554,6 +554,16 @@ export class Redstone {
       },
       // JigsawBlock: a game master who uses it opens its screen
       JigsawBlock: { use: (_s, x, y, z) => (sim.jigsawUse ? sim.jigsawUse(x, y, z) : 0) },
+      // TestBlock: a signal coming on triggers it (not a start block, which instead powers what is round it once its test
+      // starts); a game master who uses it opens its screen
+      TestBlock: {
+        use: (_s, x, y, z) => (sim.testBlock ? sim.testBlock.use(x, y, z) : 0),
+        neighbor: (_s, x, y, z) => sim.testBlock?.neighbor(x, y, z, this.hasNeighborSignal(x, y, z)),
+        signal: (_s, x, y, z) => (sim.testBlock ? sim.testBlock.signal(x, y, z) : 0),
+        tick: (_s, x, y, z) => sim.testBlock?.tick(x, y, z),
+      },
+      // TestInstanceBlock: a game master who uses it opens its screen
+      TestInstanceBlock: { use: (_s, x, y, z) => (sim.testInstanceUse ? sim.testInstanceUse(x, y, z) : 0) },
       // StructureBlock: a rising signal saves, loads or lets go of the template; a game master who uses it opens its screen
       StructureBlock: {
         use: (_s, x, y, z) => (sim.structureBlock ? sim.structureBlock.use(x, y, z) : 0),
