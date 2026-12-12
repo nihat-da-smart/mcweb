@@ -1264,13 +1264,49 @@ there is one) adds `.js` files, switches them on and off and shows their errors.
 broken and placed, chat, deaths, keys), adds chat commands, draws on the HUD, and reads and changes the world.
 The files stay in the browser's own storage. `MODDING.md` has the reference, and `examples/mods` has five to try.
 
+## Multiplayer
+
+**Multiplayer** on the title screen joins real Java Edition 26.3 servers (protocol 777). A browser cannot open a game
+connection itself, so the dev server (`npm run dev`, or `npm run preview` after a build) carries the connection over a
+WebSocket at `/mcbridge` to the server you name; that is all the bridge does. The server list, direct connection,
+adding, editing and pinging servers work as in the game; the name you play as is set on the list screen.
+
+Only servers in offline mode can be joined for now (`online-mode=false` in `server.properties`): signing in with a
+Microsoft account needs Mojang's session servers, which the port does not talk to. Chat goes unsigned, which such
+servers accept.
+
+What works on a server:
+
+- the world: chunks with their block entities (signs, banners, heads, campfires), block changes, time, weather, the
+  world border, biomes
+- moving, flying, sprinting and sneaking; breaking (with the server's say on what breaks) and placing blocks; using
+  items; picking blocks and entities
+- the server's entities, each drawn as the port's own kind of thing: mobs (with their variants, colours, ages,
+  poses, equipment, hurt and death), other players (in the default skin of their id, with their names), dropped
+  items and orbs (which fall and slide here between the server's word), arrows, thrown items, fireballs, rockets,
+  primed TNT, falling blocks, boats, minecarts, paintings, item frames, displays, end crystals and lightning;
+  attacking and using them
+- the inventory and containers: chests and barrels of every size, shulker boxes, dispensers and droppers, hoppers,
+  furnaces, smokers and blast furnaces, brewing stands, crafting tables and crafters. Each click shows its result
+  at once and goes to the server, whose answer is what stays. The creative inventory tells the server what changed
+- health, hunger, experience, effects (their icons and what they do to movement), attribute bases, cooldowns,
+  death and respawning
+- sounds, particles, level events (doors, dispensers, breaking blocks, splashes), explosions, chest lids, bells,
+  the cracks other players dig, boss bars, titles, the action bar, the tab list's header and footer, chat and
+  commands
+
+Not yet on a server: riding, the anvil, enchanting table, grindstone, smithing table, stonecutter, loom, cartography
+table, beacon, lectern and trading screens, books and signs being edited, the scoreboard, the command suggestions,
+the player list overlay, maps, advancements and recipe book data, resource packs, and moving pistons (their blocks
+jump to where they end up).
+
 ## Not there yet
 
 - the rest of what a data pack can change: dimensions beyond the game's three, and generators other than noise (debug, flat); block tags reach the world
   generator only as the game ships them
 - what a resource pack does with shaders, the equipment (armour) definitions, TrueType fonts and fonts other than the
   default one (text components' `font`)
-- multiplayer
+- the parts of multiplayer listed above, and online-mode servers
 
 ## Layout
 
@@ -1288,6 +1324,10 @@ The files stay in the browser's own storage. `MODDING.md` has the reference, and
   renderers
 - `src/ui`: GUI screens and HUD
 - `src/mods`: the JavaScript mod loader and the `api` the mods get (`MODDING.md`)
+- `src/net`: multiplayer: the protocol (frames, compression, the packet ids of 26.3), logging in and the
+  configuration phase, and the play session: the world, entities, containers and effects a server sends.
+  `tools/mcbridge.mjs` is the WebSocket bridge the dev server runs
 - `tools`: setup scripts. `tools/java/McwebDump.java` and `tools/java/ModelDump.java` are the two small Java
   programs that read block data out of your server jar and model geometry out of your client jar (compiled
-  classes included)
+  classes included); `tools/java/NetDump.java` reads the network ids multiplayer needs (the registries' order,
+  each entity's synced data, each kind of entity's size)

@@ -108,6 +108,7 @@ import { ToastManager } from '../ui/toasts';
 import { Advancements, stripNs } from '../game/advancements';
 import { EndFlash, directionFromRotation } from './endflash';
 import { Mods } from '../mods/mods';
+import type { RemoteSession } from '../net/session';
 import { AdvancementsScreen, AdvancementToast } from '../ui/advancements';
 import { RecipeBook } from '../game/recipebook';
 import { RecipeToast } from '../ui/recipebook';
@@ -287,6 +288,8 @@ export class Game {
   renderer!: Renderer; ui!: UiManager; uiAssets!: UiAssets; icons!: Icons; hud!: Hud; guiEntity: GuiEntity | null = null;
   /** the overworld clock's fraction of a tick and rate (its ticks are dayTime, its pause the rule clockPaused), and the End's clock */
   dayPartial = 0; dayRate = 1; endClock = { total: 0, partial: 0, rate: 1, paused: false };
+  /** a server's world the game is a client of (multiplayer), or null in a world of its own */
+  remote: RemoteSession | null = null;
   /** the player's JavaScript mods (MODDING.md), and whether they were told of the world open now */
   readonly mods = new Mods(this); private modsInWorld = false;
   /** ClientLevel.endFlashState (in a dimension with the End's sky) and the ticks until its sound is heard */
@@ -902,21 +905,24 @@ export class Game {
   }
 
   // ---------------- world lifecycle
-  async openWorld(save: SaveInfo, play: boolean) {
+  async openWorld(save: SaveInfo, play: boolean, remote: RemoteSession | null = null) {
     // (the world kept loaded since it was left: as the server starting again, the load tag runs at the first tick)
-    if (this.save_ && this.save_.id === save.id) { if (play) { this.mode = 'play'; this.postReload = true; } return; }
+    if (!remote && !this.remote && this.save_ && this.save_.id === save.id) { if (play) { this.mode = 'play'; this.postReload = true; } return; }
     await this.closeWorld();
     const seed = parseSeed(save.seed);
     this.spawned = false; this.ready = false; this.hit = null; this.worldSpawn = null; this.hasWorldIcon = false;
     this.rules = defaultRules(); this.fireSpreadRadius = 128; this.randomTickSpeed = 3; this.netherPortalDelay = 80; this.netherPortalCreativeDelay = 0;
-    const store = new Store(save.id); await store.open();
-    const saved = await store.getMeta<any>('player');
+    // (a server's world keeps nothing here: its store is never opened, so it stays in memory)
+    const store = new Store(save.id); if (!remote) await store.open();
+    const saved = remote ? null : await store.getMeta<any>('player');
+    // a server's world: whatever world of its own comes next is read anew
+    if (remote) { this.scoreboardId = null; this.bordersId = null; this.advancements.saveId = null; }
     // another world: the data of the last one's packs goes (its own are read once it is there)
-    if (this.scoreboardId !== save.id) resetPackData(this);
+    if (!remote && this.scoreboardId !== save.id) resetPackData(this);
     // PlayerAdvancements: kept across trips between the dimensions of a world, read again for another world
-    if (this.advancements.saveId !== save.id) await this.advancements.load(store, save.id);
+    if (!remote && this.advancements.saveId !== save.id) await this.advancements.load(store, save.id);
     // the scoreboard belongs to the world, whichever dimension the player is in
-    const newServer = this.scoreboardId !== save.id;
+    const newServer = !remote && this.scoreboardId !== save.id;
     if (newServer) {
       this.scoreboard.load(await store.getMeta<unknown>('scoreboard')); this.commandStorage.load(await store.getMeta<unknown>('storage')); this.customBars.load(await store.getMeta<unknown>('bossbars')); this.stopwatches.load(await store.getMeta<unknown>('stopwatches'));
       // the scheduled functions (the world's data packs are read once the world is there)
@@ -925,16 +931,16 @@ export class Game {
       this.scoreboardId = save.id;
     }
     // the world borders, one for each dimension
-    if (this.bordersId !== save.id) {
+    if (!remote && this.bordersId !== save.id) {
       this.borders.clear(); const saved = await store.getMeta<Record<string, unknown>>('borders');
       if (saved && typeof saved === 'object') for (const [k, v] of Object.entries(saved)) if (v && typeof v === 'object') this.borders.set(k, new WorldBorder(v as never));
       this.bordersId = save.id;
     }
     // the dimension the player was in, or the one a portal is taking them to; its chunks are kept under their own keys
-    const travel = this.travel; this.travel = null;
-    const dim = travel?.dim ?? (typeof saved?.dim === 'string' && (saved.dim === OVERWORLD || this.worldgen.dims?.[saved.dim]) ? saved.dim : OVERWORLD);
+    const travel = remote ? null : this.travel; this.travel = null;
+    const dim = remote ? remote.dimension : travel?.dim ?? (typeof saved?.dim === 'string' && (saved.dim === OVERWORLD || this.worldgen.dims?.[saved.dim]) ? saved.dim : OVERWORLD);
     this.dim = dim; store.prefix = DIM_PREFIX[dim] ?? ''; borderCtx.wb = this.borderOf(dim);
-    const dimSaved = await store.getMeta<any>('dim:' + dim);
+    const dimSaved = remote ? null : await store.getMeta<any>('dim:' + dim);
     // the world's data packs (read once for a world, before its generator starts: their world generation goes into it)
     if (newServer) {
       const pending = this.pendingPacks; this.pendingPacks = null;
@@ -955,7 +961,8 @@ export class Game {
     // one worker per processor core, less two: this thread needs one for itself to keep the frames even, and the
     // browser draws on another. (The workers no longer stand idle between jobs, so fewer of them do more than before.)
     const nW = Math.max(2, Math.min(8, (navigator.hardwareConcurrency || 4) - 2));
-    const world = new World(this.blocks, this.info, this.renderer, store, seed.toString(), { grass: this.grass, foliage: this.foliage, dry: this.dry, assets: this.packedAssets ? this.meshAssets() : undefined, alpha: this.assets.atlas.alpha, worldgenOverlay: this.worldgenOverlay, templateFiles: this.templates.files(), dim, dimType: this.dimType(dim), worldGen: save.worldGen, settled: (await store.getMeta<[string, number[]][]>('settled:' + dim).catch(() => undefined)) ?? undefined }, nW);
+    const world = new World(this.blocks, this.info, this.renderer, store, seed.toString(), { grass: this.grass, foliage: this.foliage, dry: this.dry, assets: this.packedAssets ? this.meshAssets() : undefined, alpha: this.assets.atlas.alpha, worldgenOverlay: this.worldgenOverlay, templateFiles: this.templates.files(), dim, dimType: this.dimType(dim), worldGen: save.worldGen, settled: remote ? undefined : (await store.getMeta<[string, number[]][]>('settled:' + dim).catch(() => undefined)) ?? undefined }, nW);
+    world.remote = !!remote;
     world.onError = (m) => console.error(m);
     world.renderDist = this.options.renderDistance;
     // nether portal blocks are counted as they come and go (PoiManager): the trips look for them
@@ -1084,12 +1091,21 @@ export class Game {
         // (a hardcore world's respawn makes a spectator: handleClientCommand(PERFORM_RESPAWN))
         if (save.hardcore && travel.died) { this.survival.setMode('spectator'); save.mode = 'spectator'; this.saves.persist(); this.rules.spectatorsGenerateChunks = false; }
       }
+    } else if (remote) {
+      // a server's world: the server says where the player is, and in what state (until then the terrain screen waits)
+      this.dayTime = 1000; this.dayPartial = 0; this.dayRate = 1; this.endClock = { total: 0, partial: 0, rate: 1, paused: false }; this.slot = 0;
+      this.survival.mode = remote.mode; this.survival.setMode(remote.mode);
+      this.player.setPos(0.5, 320, 0.5);
+      remote.mapBiomes(world.biomeNames);
+      // (what leaves with a chunk the server forgets: only what the game keeps of its blocks)
+      world.onUnload = (c) => { this.sim.dropChunk(c.cx, c.cz); };
     } else {
       this.dayTime = 1000; this.dayPartial = 0; this.dayRate = 1; this.endClock = { total: 0, partial: 0, rate: 1, paused: false }; this.slot = 0; this.survival.setMode(this.survival.mode);
       // the game rules the creation screen set (WorldCreationUiState.getGameRules)
       if (save.initialRules) for (const [k, v] of Object.entries(save.initialRules)) if (RULE_BY_ID.has(k) && typeof v === typeof RULE_BY_ID.get(k)!.def) setRule(this, k, v);
       this.player.setPos(8.5, 200, 8.5); void this.findWorldSpawn(save.bonusChest === true);
     }
+    this.remote = remote;
     this.save_ = save;
     // the world's data packs and their functions (the load tag runs at the first tick)
     if (newServer) {
@@ -1106,9 +1122,14 @@ export class Game {
   async closeWorld() {
     if (!this.save_) return;
     if (this.modsInWorld) { this.modsInWorld = false; this.mods.emit('worldUnload', { dimension: this.dim }); }
-    this.saveNow();
-    for (let i = 0; i < 40 && this.world.pendingSaves() > 0; i++) await this.world.flush(256);
-    await this.templates.flush();
+    // (a server's world: the connection ends, nothing is saved)
+    const remote = this.remote; this.remote = null;
+    if (remote && !this.keepRemote) remote.end('Disconnected');
+    else {
+      this.saveNow();
+      for (let i = 0; i < 40 && this.world.pendingSaves() > 0; i++) await this.world.flush(256);
+      await this.templates.flush();
+    }
     this.world.dispose(); this.store.close(); this.save_ = null; this.ready = false;
     this.sounds.stopAll(); this.ambience?.dispose(); this.carts?.clear(); this.boats?.clear(); this.fishing?.clear(); this.weather?.clear();
     // Tutorial.tick without a level: the step stops
@@ -1128,6 +1149,8 @@ export class Game {
     this.wantLock = true;
   }
   async quitToTitle() {
+    // a server's world is left for good: the connection ends and the world goes (Minecraft.disconnect)
+    if (this.remote) { await this.closeWorld(); this.mode = 'title'; this.controls.releaseMouse(); this.options.keys.releaseAll(); this.chatHud.clear(true); this.toasts.clear(); this.clearTitles(true); this.overlayTime = 0; this.ui.open(new TitleScreen(this)); return; }
     // PlayerList.remove: the leave_game statistic, then the save
     if (this.save_ && this.spawned) this.survival.stats.custom('leave_game');
     this.saveNow(); this.mode = 'title'; this.controls.releaseMouse(); this.options.keys.releaseAll();
@@ -1135,8 +1158,31 @@ export class Game {
     this.chatHud.clear(true); this.toasts.clear(); this.clearTitles(true); this.overlayTime = 0;
     this.ui.open(new TitleScreen(this));
   }
+  /**
+   * ConnectScreen's last step: the server's world opens (as the session's login said), and the terrain screen waits until
+   * the server has said where the player is and the chunks around are drawn
+   */
+  async openRemote(session: RemoteSession) {
+    this.ui.open(new LoadingScreen(this));
+    this.tickRate = new TickRate(); this.extraTicks = 0; this.profiling = null;
+    this.controls.preGrab();
+    await this.openWorld(this.remoteSave(session), true, session);
+    session.live = true; this.mode = 'play'; this.wantLock = true;
+  }
+  private remoteSave(session: RemoteSession): SaveInfo { return { id: 'remote', name: session.server.name, seed: '0', created: Date.now(), lastPlayed: Date.now(), mode: session.mode, hardcore: session.hardcore }; }
+  /** ClientPacketListener.handleRespawn into another dimension: a new level for it, the session going on */
+  async remoteDimension(session: RemoteSession) {
+    this.keepRemote = true;
+    try {
+      this.ui.open(new LoadingScreen(this));
+      await this.openWorld(this.remoteSave(session), true, session);
+    } finally { this.keepRemote = false; }
+    session.live = true; this.mode = 'play';
+  }
+  /** set while a server's world opens anew for another dimension: closing the old one keeps the connection */
+  private keepRemote = false;
   saveNow() {
-    if (!this.save_ || !this.spawned || !this.world || this.world.disposed) return;
+    if (!this.save_ || !this.spawned || !this.world || this.world.disposed || this.remote) return;
     const p = this.player;
     // the things of the dimension under its own key; the player's own state with the dimension they are in
     // (the entities that left for other dimensions into those dimensions' saves; those still waiting here in this one's)
@@ -1417,6 +1463,8 @@ export class Game {
    * block entity's data too when a creative player holds control (handlePickItemFromBlock's includeData)
    */
   private pickBlock() {
+    // (on a server: the server picks, Minecraft.pickBlock's ServerboundPickItemFromBlockPacket, Control for the data)
+    if (this.remote) { const h = this.hit; if (this.mobHit) this.remote.pickEntity(this.mobHit.remoteId, this.controls.controlDown); else if (h) this.remote.pickBlock(h.x, h.y, h.z, this.controls.controlDown); return; }
     const it = (id: string): ItemStack | null => (this.assets.items?.[id] ? { id, count: 1 } : null);
     if (this.cartHit) { this.pickStack(it(this.carts.pickItem(this.cartHit))); return; }
     if (this.boatHit) { this.pickStack(it(this.boats.pickItem(this.boatHit))); return; }
@@ -2355,8 +2403,8 @@ export class Game {
     // (Minecraft.handleKeybinds: the quick actions dialog of the packs, over what is on screen)
     while (k.quickActions.consumeClick()) { const q = this.dialogOfTag('quick_actions', 'quick_actions'); if (q) this.showDialog(q, this.ui.screen); }
     k.playerList.drain(); k.friends.drain();
-    while (k.swapOffhand.consumeClick()) if (!sv.spectator) sv.swapOffhand();
-    while (k.drop.consumeClick()) if (!sv.spectator) sv.dropHeld(this.controls.controlDown);
+    while (k.swapOffhand.consumeClick()) if (!sv.spectator) { if (this.remote) this.remote.handAction(7); else sv.swapOffhand(); }
+    while (k.drop.consumeClick()) if (!sv.spectator) { if (this.remote) { const all = this.controls.controlDown; this.remote.handAction(all ? 4 : 5); const s = sv.inv.items[sv.inv.selected]; if (s) sv.inv.shrink(sv.inv.selected, all ? s.count : 1); this.hand.swing(6); } else sv.dropHeld(this.controls.controlDown); }
     let instant = false;
     if (sv.usingItem) {
       // MultiPlayerGameMode.releaseUsingItem: letting go of the use key shoots a drawn bow and lowers a shield
@@ -2374,7 +2422,7 @@ export class Game {
     this.world.urgentEdits = false;
   }
   /** LivingEntity.swing with the held item's attack animation (a whack, or a spear's stab) */
-  private swingAttack() { const id = this.hotbar[this.slot]?.id; this.hand.swing(this.itemData.swingDuration(id), 0, this.itemData.swingType(id)); }
+  private swingAttack() { const id = this.hotbar[this.slot]?.id; this.hand.swing(this.itemData.swingDuration(id), 0, this.itemData.swingType(id)); this.remote?.punch(); }
   private targetBlock(): Hit | null { const h = this.hit; return h && !(this.info.flags[this.world.getState(h.x, h.y, h.z)] & F.AIR) ? h : null; }
   /** MultiPlayerGameMode.destroyBlock for a player with instabuild: some tools (swords, tridents, maces) do not break blocks in creative */
   private creativeDestroy(h: Hit) {
@@ -2386,6 +2434,8 @@ export class Game {
     if (tool && tool.can_destroy_blocks_in_creative === false) return;
     // (a game master block only for one who may use it)
     if (GAME_MASTER_BLOCKS.has(this.blocks.name(h.state)) && !this.commandBlocks.canUse()) return;
+    // (on a server: MultiPlayerGameMode.destroyBlockInCreative, predicted here, done there)
+    if (this.remote) { this.remote.dig(0, h.x, h.y, h.z, h.face); this.remote.predictBreak(h.x, h.y, h.z); return; }
     this.breakBlock(h.x, h.y, h.z);
   }
   /**
@@ -2431,6 +2481,14 @@ export class Game {
     // LocalPlayer.isHandsBusy: the hands are on the paddles
     if (this.boats.handsBusy()) return false;
     const sv = this.survival;
+    // on a server: the blow (or a spectator's going into what was clicked) is the server's to deal; the arm swings here
+    if (this.remote && this.mobHit) {
+      if (sv.spectator) { this.remote.spectate(this.mobHit.remoteId); return true; }
+      this.remote.attack(this.mobHit.remoteId); sv.resetAttackStrength();
+      if (sv.creative) this.destroyDelay = 5;
+      this.swingAttack();
+      return false;
+    }
     // ServerPlayer.attack for a spectator: the camera goes into what was clicked
     if (sv.spectator) { if (this.mobHit) this.setCamera(this.cmdEntities.mob(this.mobHit)); return true; }
     // Player.cannotAttackWithItem: a spear does nothing until its swing has recharged
@@ -2542,6 +2600,7 @@ export class Game {
     // nothing can be used while a block is being dug
     if (sv.destroying) return;
     this.rightClickDelay = 4;
+    if (this.remote) { this.remoteUse(); return; }
     // LocalPlayer.isHandsBusy: rowing
     if (this.boats.handsBusy()) return;
     if (sv.spectator) {
@@ -2869,6 +2928,8 @@ export class Game {
    * in range of (ServerBossEvent of WitherBoss, which darkens the world; its progress fills as it swells)
    */
   bossBars(): { id: string; name: string; color: string; progress: number; darken: boolean; overlay?: string }[] {
+    // (on a server, only the server's bars)
+    if (this.remote) return [...this.remote.fx.bars.values()];
     const out: { id: string; name: string; color: string; progress: number; darken: boolean; overlay?: string }[] = [];
     // Raid.raidEvent: the red bar in ten notches of the raid the player is in
     for (const [id, r] of this.raids.list) {
@@ -2956,7 +3017,87 @@ export class Game {
     }
     const ms = performance.now() - t0; this.tickRate.record(ms); if (sprint) this.tickRate.sprintSpent(ms);
   }
+  /**
+   * A client's tick in a server's world (Minecraft.tick with a ClientLevel): what is pointed at, the key bindings, the
+   * player's own movement, the time between the server's updates and what the client draws; the server runs the world
+   */
+  private remoteTick() {
+    const p = this.player, r = this.remote!, sv = this.survival;
+    if (this.rightClickDelay > 0) this.rightClickDelay--;
+    if (!this.ui.screen) {
+      const e = p.look(), ey = p.y + p.eyeHeight;
+      this.hit = this.clip(p.x, ey, p.z, e[0], e[1], e[2], this.reach);
+      // GameRenderer.pick: what the server has in front of the block (entity reach 3, 5 in creative)
+      const mh = this.mobs.pick(p.x, ey, p.z, e[0], e[1], e[2], this.entityReach, null);
+      const blockDist = this.hit ? Math.hypot(this.hit.px - p.x, this.hit.py - ey, this.hit.pz - p.z) : Infinity;
+      this.remoteHitAt = null;
+      if (mh && mh.dist < blockDist && !mh.mob.removed) { this.remoteHitAt = [p.x + e[0] * mh.dist, ey + e[1] * mh.dist, p.z + e[2] * mh.dist]; }
+      this.cartHit = null; this.boatHit = null; this.knotHit = null; this.ballHit = null; this.bulletHit = null; this.frameHit = null; this.paintingHit = null; this.crystalHit = null; this.interactionHit = null; this.cushionHit = null;
+      this.mobHit = this.remoteHitAt && mh ? mh.mob : null; if (this.mobHit) this.hit = null;
+      this.handleKeybinds();
+      if (this.missTime > 0) this.missTime--;
+    } else { this.hit = null; this.mobHit = null; }
+    // (the held slot the server knows)
+    if (this.slot !== this.remoteSlot) { this.remoteSlot = this.slot; r.carried(this.slot); }
+    sv.effects.remoteTick(); sv.remoteTicks();
+    this.border.tick();
+    for (let i = this.elderGhosts.length - 1; i >= 0; i--) if (++this.elderGhosts[i] >= 30) this.elderGhosts.splice(i, 1);
+    // (the creative inventory tells the server what changed in it)
+    if (sv.creative) r.boxes.creativeSync();
+    this.effects.tick();
+    this.weather.clientTick(p.x, p.y + p.eyeHeight, p.z);
+    this.ambient.tick();
+    this.special.tick(p.x, p.y, p.z);
+    // ClientLevel.tickTime: the game time and the time of day go on between the server's updates
+    this.gameTime++;
+    if (this.dayRate) { this.dayPartial = Math.fround(this.dayPartial + this.dayRate); const f = Math.floor(this.dayPartial); this.dayPartial = Math.fround(this.dayPartial - f); this.dayTime += f; }
+    if (this.overlayTime > 0) this.overlayTime--;
+    if (this.titleTime > 0 && --this.titleTime <= 0) { this.title = null; this.subtitle = null; }
+    this.hud.tickVignette();
+    if (!r.positioned || sv.dead) { p.ox = p.x; p.oy = p.y; p.oz = p.z; p.vx = p.vy = p.vz = 0; }
+    else {
+      const k = this.options.keys;
+      p.sprintWindow = this.options.sprintWindow; p.autoJump = this.options.autoJump;
+      const inp = { forward: k.up.isDown, backward: k.down.isDown, left: k.left.isDown, right: k.right.isDown, jump: k.jump.isDown, shift: k.shift.isDown, sprint: k.sprint.isDown };
+      const wasFlying = p.flying;
+      p.tick(inp);
+      if (p.flying !== wasFlying) r.abilities(p.flying);
+    }
+    this.hand.tick(this.hotbar[this.slot], p.pitch, p.yaw, this.hotbar[40]);
+    this.avatar.tick(this);
+    if (this.highlightTimer > 0) this.highlightTimer--;
+    this.env.tick(this.dayTime, p.x, p.y + p.eyeHeight, p.z, this.world.biomeQuart, this.rand, { rain: this.weather.rain(1), thunder: this.weather.thunder(1), flash: false });
+    this.renderer.tick();
+    r.tick();
+  }
+  /** the held slot the server was last told of */
+  private remoteSlot = -1;
+  /** where the crosshair meets the server's entity it is on */
+  private remoteHitAt: [number, number, number] | null = null;
+  /**
+   * Minecraft.startUseItem on a server: the block pointed at is used with the main hand (the server decides what that
+   * does), and an item that does something in the air is used as well; the arm swings
+   */
+  private remoteUse() {
+    const r = this.remote!, h = this.hit, held = this.hotbar[this.slot];
+    // Minecraft.startUseItem on an entity: MultiPlayerGameMode.interact (where on it, from its feet)
+    const m = this.mobHit, at = this.remoteHitAt;
+    if (m && at) { r.interact(m.remoteId, 0, at[0] - m.x, at[1] - m.y, at[2] - m.z, this.player.crouching); this.hand.swing(6); return; }
+    if (h) {
+      r.useItemOn(0, h.x, h.y, h.z, h.face, h.px, h.py, h.pz);
+      this.hand.swing(6);
+      if (!held || this.blocks.has(held.id) || !this.usesInAir(held.id)) return;
+    }
+    if (held && this.usesInAir(held.id)) r.useItem(0);
+  }
+  /** what an item does when used without a block: eaten or drunk, drawn, thrown, worn, poured */
+  private usesInAir(id: string): boolean {
+    const d = this.itemData;
+    if (d.get(id, 'consumable') || d.get(id, 'equippable') || d.get(id, 'use_effects') || d.get(id, 'kinetic_weapon')) return true;
+    return /^(bow|crossbow|trident|shield|spyglass|goat_horn|fishing_rod|ender_pearl|ender_eye|snowball|egg|blue_egg|brown_egg|experience_bottle|splash_potion|lingering_potion|wind_charge|bucket|water_bucket|lava_bucket|powder_snow_bucket|milk_bucket|glass_bottle|written_book|writable_book|bundle|.*_bundle|brush|firework_rocket|lead|saddle|carrot_on_a_stick|warped_fungus_on_a_stick)$/.test(id);
+  }
   private tick() {
+    if (this.remote) { this.remoteTick(); return; }
     const t0 = performance.now(), [runs, sprint] = this.beginWorldTick();
     const p = this.player;
     // LocalPlayer.aiStep: the tutorial sees the movement keys; Minecraft.tick: then its step (a level, not paused)
@@ -3153,6 +3294,8 @@ export class Game {
       this.hud.frameStart(); this.ui.render(1, now); return;
     }
     const p = this.player, w = this.world;
+    // (a server's packets since the last frame: Minecraft.runAllTasks)
+    if (this.remote?.live) this.remote.drain();
     this.controls.frame(now);
     w.loading = !this.ready;
     w.update(p.x, p.z, now);
@@ -3166,7 +3309,8 @@ export class Game {
       if (this.ui.screen instanceof LoadingScreen) this.ui.close();
       if (this.wantLock && !this.ui.screen) { this.wantLock = false; this.controls.grabMouse(); }
     }
-    const paused = this.mode !== 'play' || (!!this.ui.screen && this.ui.screen.pauses);
+    // (Minecraft.pause: only a world of its own stops for a screen; a server's world goes on)
+    const paused = this.mode !== 'play' || (!this.remote && !!this.ui.screen && this.ui.screen.pauses);
     // Minecraft.getTickTargetMillis: the client keeps to twenty ticks a second, or to the world's rate when that is lower
     const tr = this.tickRate, step = tr.runs ? Math.max(0.05, tr.msPerTick() / 1000) : 0.05;
     this.acc += dt; let n = 0;
@@ -3453,7 +3597,7 @@ export class Game {
       // dropped items, and the cracks on the block that is being dug
       for (const e of sv.entities.items) {
         const x = e.ox + (e.x - e.ox) * pt, y = e.oy + (e.y - e.oy) * pt, z = e.oz + (e.z - e.oz) * pt;
-        if (Math.abs(x - frame.x) > 64 || Math.abs(z - frame.z) > 64) continue;
+        if (e.hidden || Math.abs(x - frame.x) > 64 || Math.abs(z - frame.z) > 64) continue;
         this.hand.emitDropped(this.effects.solid, e.stack.id, Entities.renderCount(e.stack.count), x - frame.x, y - frame.y, z - frame.z, e.age + pt, e.bobOffs, w.getLight(Math.floor(x), Math.floor(y + 0.125), Math.floor(z)), this.special.batches, e.stack);
         // ItemEntityRenderer: a small faint shadow
         drawShadow(this.special.batches, w, this.info, x, y, z, 0.15, 0.75, frame.x, frame.y, frame.z, darken);

@@ -612,6 +612,13 @@ export class Mobs {
   }
   /** a new mob of a kind (some kinds have a class of their own) */
   private make(def: MobDef): Mob { return def.create ? def.create(this.world, def) : new Mob(this.world, def); }
+  /** a mob of a kind for a server to run (multiplayer): made, not spawned, and moved and ticked by the session only */
+  puppet(type: string, x: number, y: number, z: number): Mob | null {
+    const def = this.defs[type]; if (!def) return null;
+    const m = this.make(def); m.remote = true; m.setPos(x, y, z); m.ox = x; m.oy = y; m.oz = z;
+    this.list.push(m);
+    return m;
+  }
   /** Mob.convertTo: the mob is replaced by one of another kind with its age, rotation, health share, equipment and data */
   convert(mob: Mob, type: string, sound?: string, keep = true, keepLoot = keep): Mob | null {
     const def = this.defs[type]; if (!def || mob.removed) return null;

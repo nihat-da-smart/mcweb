@@ -491,6 +491,12 @@ export class Mob implements PathMob, Target {
   lastHurtByMob: Target | null = null; lastHurtByMobStamp = 0;
   /** the item in the main hand, and LivingEntity.getTicksUsingItem (-1: not in use) */
   hand: string | null = null; useTicks = -1;
+  /**
+   * a mob a server runs (multiplayer): the session sets where it is and its data, and it is ticked as a client sees it
+   * (remoteTick), with no mind of its own; its shared flags (Entity.DATA_SHARED_FLAGS_ID) and the head's turn on its way
+   * (LivingEntity.lerpHeadTo)
+   */
+  remote = false; remoteId = 0; remoteFlags = 0; lerpHeadSteps = 0; lerpYHeadRot = 0;
   goals = new GoalSelector(); targets = new GoalSelector(); lookCtl: LookControl; bodyCtl: BodyRotationControl; jumpNext = false;
   private ownNav!: GroundNavigation; private ownMoveCtl!: MoveControl;
   /** Mob.getNavigation and getMoveControl: a mob that steers what it rides (a zombie on its horse) uses the mount's */
@@ -558,7 +564,7 @@ export class Mob implements PathMob, Target {
   /** EntityRenderer.shadowRadius (halved for the young) */
   get shadowRadius(): number { return this.invisible ? 0 : (this.def.shadow ?? 0) * (this.baby ? 0.5 : 1); }
   /** Entity.isInvisible: under the invisibility effect (LivingEntity.updateInvisibilityStatus) */
-  get invisible(): boolean { return this.effects.has('invisibility'); }
+  get invisible(): boolean { return this.remote ? (this.remoteFlags & 32) !== 0 : this.effects.has('invisibility'); }
   /** LivingEntity.isPickable: what the crosshair and projectiles can hit */
   pickable(): boolean { return true; }
   /** Mob.isNoAi: a mob summoned without a mind neither thinks nor moves (Mob.isEffectiveAi) */
@@ -1417,6 +1423,42 @@ export class Mob implements PathMob, Target {
     else { this.walkSpeed = this.walkSpeedO = 0; }
     if (this.tickCount % 5 === 0) this.updateControlFlags();
   }
+  /**
+   * LivingEntity.tick on a client (ClientLevel.tickNonPassenger) for a mob a server runs: the session has moved it along
+   * (Entity.commonTick's interpolation); the timers run down, the head turns towards where the server said, the legs swing
+   * with how far it went and the body follows (Mob.tickHeadTurn, or LivingEntity's for a player); a dead one lies there
+   * until the server takes it away
+   */
+  remoteTick() {
+    this.tickCount++;
+    this.yBodyRotO = this.yBodyRot; this.yHeadRotO = this.yHeadRot; this.walkSpeedO = this.walkSpeed;
+    if (this.swingTime >= 0 && ++this.swingTime >= 6) this.swingTime = -1;
+    if (this.hurtTime > 0) this.hurtTime--;
+    if (this.health <= 0) this.deathTime = Math.min(this.deathTime + 1, 20);
+    if (this.useTicks >= 0) this.useTicks++;
+    // LivingEntity.aiStep: the head's turn (lerpHeadRotationStep)
+    if (this.lerpHeadSteps > 0) { this.yHeadRot = rotLerp(1 / this.lerpHeadSteps, this.yHeadRot, this.lerpYHeadRot); this.lerpHeadSteps--; }
+    // LivingEntity.calculateEntityAnimation
+    if (this.alive) { const [target, k] = this.walkAnim(Math.hypot(this.x - this.ox, this.omniAir() ? this.y - this.oy : 0, this.z - this.oz)); this.walkSpeed += (target - this.walkSpeed) * k; this.walkPos += this.walkSpeed; }
+    else { this.walkSpeed = this.walkSpeedO = 0; }
+    // LivingEntity.tick: the body (Mob.tickHeadTurn: BodyRotationControl.clientTick; a player turns its body towards where it walks)
+    if (this.def.type === 'mannequin' || this.def.type === 'player') {
+      const xd = this.x - this.ox, zd = this.z - this.oz;
+      let t = this.yBodyRot;
+      if (xd * xd + zd * zd > 0.0025000002) {
+        const dir = (Math.atan2(zd, xd) * 180) / Math.PI - 90, diff = Math.abs(wrapDeg(this.yRot) - dir);
+        t = 95 < diff && diff < 265 ? dir - 180 : dir;
+      }
+      if (this.swingTime >= 0) t = this.yRot;
+      this.yBodyRot += wrapDeg(t - this.yBodyRot) * 0.3;
+      const head = wrapDeg(this.yRot - this.yBodyRot);
+      if (Math.abs(head) > 50) this.yBodyRot += head - Math.sign(head) * 50;
+    } else this.tickBodyControl();
+    while (this.yRot - this.yRotO < -180) this.yRotO -= 360; while (this.yRot - this.yRotO >= 180) this.yRotO += 360;
+    while (this.yBodyRot - this.yBodyRotO < -180) this.yBodyRotO -= 360; while (this.yBodyRot - this.yBodyRotO >= 180) this.yBodyRotO += 360;
+    while (this.yHeadRot - this.yHeadRotO < -180) this.yHeadRotO -= 360; while (this.yHeadRot - this.yHeadRotO >= 180) this.yHeadRotO += 360;
+    while (this.xRot - this.xRotO < -180) this.xRotO -= 360; while (this.xRot - this.xRotO >= 180) this.xRotO += 360;
+  }
   /** LivingEntity.tickDeath: the body lies for a second, then goes up in smoke */
   protected tickDeath() {
     // (LivingEntity.remove with RemovalReason.KILLED: the effects that act on death go off as the body goes)
@@ -1561,7 +1603,7 @@ export class Mob implements PathMob, Target {
   /** LivingEntity.jumpInLiquid: a little upwards through water or lava */
   protected jumpInLiquid(_lava: boolean) { this.vy += f(0.04); }
   /** Entity.isOnFire as the renderer sees it: the flames drawn over it */
-  showsFire(): boolean { return this.fireTicks > 0; }
+  showsFire(): boolean { return this.remote ? (this.remoteFlags & 1) !== 0 : this.fireTicks > 0; }
   /** Mob.serverAiStep */
   protected serverAiStep() {
     this.noActionTime++;
@@ -1703,3 +1745,8 @@ export function teleportTrail(w: { particle(kind: string, x: number, y: number, 
     w.particle('portal', tx + (fx - tx) * d + (rnd.double() - 0.5) + 0.5, ty + (fy - ty) * d + rnd.double() - 0.5, tz + (fz - tz) * d + (rnd.double() - 0.5) + 0.5, xa, ya, za);
   }
 }
+
+/** Mth.wrapDegrees */
+function wrapDeg(a: number): number { a %= 360; if (a >= 180) a -= 360; if (a < -180) a += 360; return a; }
+/** Mth.rotLerp */
+function rotLerp(t: number, a: number, b: number): number { return a + t * wrapDeg(b - a); }

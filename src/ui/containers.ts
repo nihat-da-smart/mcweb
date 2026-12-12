@@ -43,7 +43,7 @@ export abstract class ContainerScreen extends Screen {
   protected hovered: Slot | null = null;
   /** the slot under the pointer when the screen was last drawn, and BundleMouseActions' ScrollWheelHandler */
   private drawnHover: Slot | null = null; private wheelX = 0; private wheelY = 0;
-  constructor(protected game: Game, public menu: Menu) { super(); }
+  constructor(protected game: Game, public menu: Menu) { super(); if (game.remote && menu instanceof InventoryMenu && menu.remoteId === undefined) menu.remoteId = 0; }
   /** leftPos when something else decides it (the recipe book moves the menu aside) */
   protected leftPos: number | null = null;
   get left() { return this.leftPos ?? Math.floor((this.width - this.imageWidth) / 2); }
@@ -74,6 +74,8 @@ export abstract class ContainerScreen extends Screen {
   protected slotClicked(slot: Slot | null, slotId: number, button: number, type: ClickType) {
     if (this.game.survival.spectator) return;
     this.onMouseClickAction(slot, type);
+    // (a server's container: the click goes to the server, and is shown here at once as the menu takes it)
+    if (this.game.remote && this.menu.remoteId !== undefined) this.game.remote.boxes.click(this.menu, slot ? slot.index : slotId, button, type);
     this.menu.click(slot ? slot.index : slotId, button, type);
   }
   /** BundleMouseActions.onSlotClicked: a bundle that is shift clicked or swapped lets go of its selection */
@@ -183,7 +185,7 @@ export abstract class ContainerScreen extends Screen {
     return false;
   }
   tick() { if (this.game.survival.dead) this.ui.close(); }
-  onClose() { if (this.drawnHover) this.stopHovering(this.drawnHover); this.menu.removed(); }
+  onClose() { if (this.drawnHover) this.stopHovering(this.drawnHover); this.menu.removed(); if (this.game.remote && this.menu.remoteId !== undefined) this.game.remote.boxes.close(this.menu); }
   protected renderBg(g: Gfx, _mx = 0, _my = 0) { const im = g.a.files[this.texture]; if (im) g.image(im, this.left, this.top, this.imageWidth, this.imageHeight, 0, 0, this.imageWidth, this.imageHeight); }
   protected renderLabels(g: Gfx) {
     g.text(this.title, this.left + this.titleX, this.top + this.titleY, 0x404040, false);

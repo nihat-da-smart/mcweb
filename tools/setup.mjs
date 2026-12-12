@@ -93,6 +93,9 @@ execFileSync(java, ['-cp', [path.join(root, 'tools/java'), ...jars].join(path.de
 // the attributes, and which living things have them at what base value
 console.log('dumping attributes...');
 execFileSync(java, ['-cp', [path.join(root, 'tools/java'), ...jars].join(path.delimiter), 'AttrDump', path.join(pub, 'attributes.json')], { cwd: serverDir, stdio: ['ignore', 'ignore', 'inherit'] });
+// what multiplayer needs to read a server's packets: the built-in registries' network ids and each entity's data
+console.log('dumping network ids...');
+execFileSync(java, ['-cp', [path.join(root, 'tools/java'), ...jars].join(path.delimiter), 'NetDump', path.join(root, 'tools/java/entity_classes.tsv'), path.join(pub, 'net.json')], { cwd: serverDir, stdio: ['ignore', 'ignore', 'inherit'] });
 
 // entity and block entity models come from the client's own layer definitions
 console.log('dumping entity models...');

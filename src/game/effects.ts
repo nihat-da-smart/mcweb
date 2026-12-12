@@ -141,6 +141,23 @@ export class EffectHolder {
       if (Math.floor(Math.random() * i * j) === 0) { const e = vis[Math.floor(Math.random() * vis.length)]; h.particle(e.id, EFFECTS[e.id]?.color ?? 0xffffff, ambient); }
     }
   }
+  /**
+   * the effects a server keeps as a client ticks them (LivingEntity.tickEffects on a client): they run down and blend in, but
+   * do nothing and go only when the server says
+   */
+  remoteTick() {
+    for (const [id, e] of this.list) {
+      if (e.dur > 0) e.dur--;
+      const bd = BLEND[id];
+      if (bd) {
+        let b = this.blends.get(id); if (!b) { b = [0, 0]; this.blends.set(id, b); }
+        b[1] = b[0]; const target = e.dur === -1 || e.dur > bd ? 1 : 0;
+        if (b[0] !== target) b[0] = Math.fround(b[0] + Math.min(Math.max(target - b[0], -1 / bd), 1 / bd));
+      }
+    }
+  }
+  /** an effect as the server sent it (LocalPlayer.forceAddEffect): it takes the place of what was there */
+  put(e: Effect) { const had = this.list.has(e.id); this.list.set(e.id, { ...e }); if (!had) this.onChange?.(null); }
   save(): Effect[] { return [...this.list.values()].map((e) => ({ ...e })); }
   load(o: unknown) { this.list.clear(); if (Array.isArray(o)) for (const e of o as Effect[]) if (e && typeof e.id === 'string') this.list.set(e.id, { ...e }); }
   /** the movement speed multiplier of speed and slowness (ADD_MULTIPLIED_TOTAL) */

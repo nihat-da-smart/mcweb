@@ -103,6 +103,34 @@ export class World {
   /** chunks kept loaded whatever the distance (the chunk of an end gateway until the trip through it is over) */
   pinned = new Set<Chunk>();
   /**
+   * A server's world (multiplayer): nothing is generated, loaded or saved here; the chunks come whole from the server
+   * (putRemote) and go when it says (forgetRemote), and one is drawn once it and its eight neighbours are in
+   */
+  remote = false;
+  putRemote(cx: number, cz: number, blocks: Uint16Array, biomes: Uint8Array) {
+    const c = this.chunk(cx, cz), had = !!c.blocks;
+    // (decoN 9: as complete as a chunk of the game's own gets, for everything that asks whether a chunk is loaded)
+    c.blocks = blocks; c.biomes = biomes; c.rt = null; c.stage = 2; c.busy = false; c.unsaved = false; c.decoN = 9;
+    c.wsWG ??= new Int16Array(256); c.ofWG ??= new Int16Array(256);
+    this.setLive(c, true);
+    this.cacheKey = -1; this.touch();
+    // (the chunk and the neighbours whose edges it changes are drawn again)
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      const q = this.get(cx + dx, cz + dz);
+      if (q && q.hasMesh && (had || dx || dz)) { q.rev++; q.soft = false; q.slow = false; this.stale.add(q); }
+    }
+  }
+  forgetRemote(cx: number, cz: number) {
+    const c = this.get(cx, cz); if (!c || !c.blocks) return;
+    this.onUnload(c);
+    if (c.hasMesh) { this.sink.drop(c); c.hasMesh = false; }
+    c.blocks = null; c.rt = null; c.biomes = null; c.light = null; c.special = null; c.stage = 0; c.meshRev = 0; c.decoN = 0;
+    this.setLive(c, false); this.stale.delete(c);
+    this.cacheKey = -1; this.touch();
+  }
+  /** every chunk of a server's world let go (a respawn into another dimension) */
+  forgetAllRemote() { for (const c of [...this.chunks.values()]) if (c.blocks) this.forgetRemote(c.cx, c.cz); }
+  /**
    * A ticket (TicketType.DRAGON): the chunks within `r` of a chunk are kept loaded whatever the player's distance (terrain
    * out to r + 2 and decoration to r + 1 for that), the inner ones simulated
    */
@@ -134,7 +162,7 @@ export class World {
   }
   /** (false: no worker is free) */
   private pumpOne(t: { cx: number; cz: number; r: number }): boolean {
-    if (this.disposed) return false;
+    if (this.disposed || this.remote) return false;
     const G = t.r + 2, D = t.r + 1;
     for (let d = 0; d <= G; d++) for (let dz = -d; dz <= d; dz++) for (let dx = -d; dx <= d; dx++) {
       if (Math.max(Math.abs(dx), Math.abs(dz)) !== d) continue;
@@ -498,6 +526,8 @@ export class World {
    * prepare the rows that come into range next.
    */
   private pump(budget: number) {
+    // (a server's world is never generated here: only meshes are made)
+    if (this.remote) { this.pumpRemote(performance.now(), budget); return; }
     if (this.disposed || (this.settled && !this.dirty) || this.pick(true) < 0) return;
     this.dirty = false;
     const R = this.renderDist, G = R + 3, D = R + 2, lx = this.leadX, lz = this.leadZ, sx = this.ccx + lx, sz = this.ccz + lz;
@@ -536,8 +566,29 @@ export class World {
     this.settled = !full && open === 0;
     if (full) this.touch();
   }
+  /** a server's world: the first meshes of the chunks around the player whose neighbours are all in */
+  private pumpRemote(now: number, budget: number) {
+    if (this.disposed || (this.settled && !this.dirty) || this.pick(true) < 0) return;
+    this.dirty = false;
+    const R = this.renderDist;
+    if (this.spiralR !== R + 1) this.buildSpiral(R + 1);
+    const started = performance.now(); let open = 0, full = false;
+    for (const off of this.spiral) {
+      if (off[2] > R) continue;
+      const c = this.get(this.ccx + off[0], this.ccz + off[1]);
+      if (!c || !c.blocks || c.hasMesh) continue;
+      open++;
+      if (c.meshing || c.liveN !== 9) continue;
+      if (this.pick(true) < 0) { full = true; break; }
+      this.requestMesh(c, now, true);
+      if (performance.now() - started > budget) { full = true; break; }
+    }
+    this.settled = !full && open === 0;
+    if (full) this.touch();
+  }
   /** with nothing left to do around the player, one more ring of terrain is prepared: whichever way they set off, the first row is there */
   private pumpRing(): boolean {
+    if (this.remote) return false;
     const G = this.renderDist + 4, D = G - 1;
     let open = false;
     for (const off of this.spiral) {
@@ -577,6 +628,7 @@ export class World {
     }
     // new meshes for what changed next to the player first, then new terrain, then the changes farther away
     this.remesh(now, false);
+    if (this.remote) { this.pumpRemote(now, 2.5); this.remesh(now); return; }
     this.pump(2.5);
     this.remesh(now);
     if (this.settled && this.ringDirty && this.leadX === 0 && this.leadZ === 0) this.ringDirty = this.pumpRing();
@@ -673,7 +725,7 @@ export class World {
     for (const c of this.stale) {
       // chunks without a mesh get their first one from pump; that one is as new as can be
       if (!c.hasMesh || c.meshRev === c.rev) { if (!c.meshing) this.stale.delete(c); continue; }
-      if (c.meshing || !c.live || c.stableN !== 9) continue;
+      if (c.meshing || !c.live || (this.remote ? c.liveN !== 9 : c.stableN !== 9)) continue;
       const d = Math.max(Math.abs(c.cx - ccx), Math.abs(c.cz - ccz));
       // batches: suspected light, flows (new terrain is full of water and lava finding their level: a mesh for every step
       // of every chunk would hold up the terrain behind it), anything while the loading screen is up, anything far away

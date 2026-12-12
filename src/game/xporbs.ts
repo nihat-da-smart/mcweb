@@ -11,6 +11,8 @@ export interface Orb {
   value: number; count: number; age: number; tickCount: number; dead: boolean;
   /** Entity.portalCooldown */
   portalCooldown?: number;
+  /** an orb a server owns (multiplayer): it only moves here */
+  remote?: boolean;
 }
 const W = 0.25, H = 0.5; // EntityType.EXPERIENCE_ORB is 0.5 x 0.5
 /** ExperienceOrb.getExperienceValue: the sizes an amount is split into */
@@ -75,7 +77,7 @@ export class Orbs {
       o.vx = (r() - r()) * 0.2; o.vy = 0.2; o.vz = (r() - r()) * 0.2;
     }
     // scanForMerges, once a second: orbs of the same size in the same group around it join it
-    if (o.tickCount % 20 === 1) {
+    if (o.tickCount % 20 === 1 && !o.remote) {
       const b = this.box(o);
       for (const q of this.list) {
         if (q === o || q.dead || q.value !== o.value || (q.id - o.id) % 40 !== 0) continue;
@@ -94,7 +96,7 @@ export class Orbs {
       }
     }
     // a lone orb stuck in a block that would stay stuck is sent to the closest open side
-    if (!following && colliding) {
+    if (!following && colliding && !o.remote) {
       const b = this.box(o);
       if (boxInBlock(sim, [b[0] + o.vx, b[1] + o.vy, b[2] + o.vz, b[3] + o.vx, b[4] + o.vy, b[5] + o.vz])) moveTowardsClosestSpace(sim, this.rng, o, o.y + H / 2);
     }
@@ -103,12 +105,13 @@ export class Orbs {
     const hitX = Math.abs(m[0] - o.vx) > 1e-9, hitY = Math.abs(m[1] - o.vy) > 1e-9, hitZ = Math.abs(m[2] - o.vz) > 1e-9, below = hitY && o.vy < 0;
     o.x += m[0]; o.y += m[1]; o.z += m[2];
     if (hitX) o.vx = 0; if (hitY) o.vy = 0; if (hitZ) o.vz = 0;
-    { const q = this.box(o), E = 1e-5; for (let x = Math.floor(q[0] + E); x <= Math.floor(q[3] - E); x++) for (let y = Math.floor(q[1] + E); y <= Math.floor(q[4] - E); y++) for (let z = Math.floor(q[2] + E); z <= Math.floor(q[5] - E); z++) sim.entityInside(x, y, z); }
+    if (!o.remote) { const q = this.box(o), E = 1e-5; for (let x = Math.floor(q[0] + E); x <= Math.floor(q[3] - E); x++) for (let y = Math.floor(q[1] + E); y <= Math.floor(q[4] - E); y++) for (let z = Math.floor(q[2] + E); z <= Math.floor(q[5] - E); z++) sim.entityInside(x, y, z); }
     let friction = 0.98;
     if (below) { const s = sim.get(Math.floor(o.x), Math.floor(o.y - 0.999999), Math.floor(o.z)); friction *= info.blockData.get(sim.blocks.name(s))?.friction ?? 0.6; }
     o.vx *= friction; o.vy *= friction; o.vz *= friction;
     // a bounce off the ground
     if (below && fall < -0.03) o.vy = -fall * 0.4;
+    if (o.remote) return;
     if (++o.age >= 6000 || o.y < -128) o.dead = true;
     // (Entity.handlePortal: through a portal into another dimension)
     if (!o.dead && this.onPortal?.(o)) o.dead = true;

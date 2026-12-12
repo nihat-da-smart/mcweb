@@ -1,0 +1,577 @@
+// A session on a server (ClientPacketListener): the play phase's packets applied to the game, which runs as a client
+// while it lasts (Game.remote): the server's chunks, blocks, time, weather, chat and the player's own state come in;
+// the player's movement, chat and actions go out.
+import type { Game } from '../engine/game';
+import type { Connection } from './connection';
+import { Reader } from './buf';
+import { readTag } from './nbt';
+import { readComponent, readTags, textOf, type Configured } from './proto';
+import { renderText } from '../game/cmd/text';
+import { decorateChat } from '../game/chattypes';
+import { blockArray } from '../shared/shared';
+import { MIN_Y, HEIGHT } from '../engine/world';
+import type { GameMode } from '../game/survival';
+import { StackReader, type IdNames } from './items';
+import { RemoteEntities, type REntity, type TypeInfo } from './entities';
+import type { DataContext } from './entitydata';
+import { RemoteContainers } from './containers';
+import { RemoteWorld } from './world';
+import { levelEvent, globalLevelEvent } from './levelevents';
+import { DeathScreen } from '../ui/screens';
+import { loadBlockEntityData } from '../game/cmd/bedata';
+import type { Tag } from '../game/cmd/tag';
+
+/** net.json (tools/java/NetDump): the network ids of the built-in registries, and each entity's data */
+export interface NetData { registries: Record<string, string[]>; serializers: string[]; entityData: Record<string, [number, string, number, string][]>; entityTypes?: Record<string, TypeInfo> }
+let netData: NetData | null = null;
+export async function loadNetData(): Promise<NetData> {
+  if (netData) return netData;
+  const r = await fetch('net.json');
+  if (!r.ok) throw new Error('Multiplayer needs data that setup makes: run npm run setup again');
+  return (netData = (await r.json()) as NetData);
+}
+
+export interface ServerRef { name: string; host: string; port: number }
+const GAME_MODES: GameMode[] = ['survival', 'creative', 'adventure', 'spectator'];
+const VOL = 16 * 16 * HEIGHT;
+
+export class RemoteSession {
+  playerId = 0;
+  dimension = 'minecraft:overworld';
+  dimType = 'overworld';
+  /** the dimension type's lowest y and height: where the server's sections go in the chunk arrays */
+  minY = -64; height = 384;
+  chunkRadius = 8; simulationDistance = 8;
+  hardcore = false; maxPlayers = 20; enforcesSecureChat = false; reducedDebugInfo = false;
+  seaLevel = 63;
+  motd: unknown = ''; tabHeader: unknown = ''; tabFooter: unknown = '';
+  /** the world is open and the game is taking packets */
+  live = false;
+  /** the first position came: the player may move (until then the terrain screen stays up) */
+  positioned = false;
+  /** ServerboundPlayerLoadedPacket went out */
+  private loadedSent = false;
+  private queue: [string, Uint8Array][] = [];
+  private biomeMap: Int16Array = new Int16Array(0);
+  private dimTypes: string[] = [];
+  /** LocalPlayer.sendPosition: what the server was last told */
+  private last = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, onGround: false, collision: false };
+  private positionReminder = 0; private lastInput = -1; private wasSprinting = false;
+  /** the reason the session ended */
+  ended: string | null = null;
+  onEnded: (reason: string) => void = () => {};
+  /** the names behind registry ids: the server's own registries (from the configuration), else the game's built-in ones */
+  readonly ids: IdNames = {
+    name: (reg, id) => (this.cfg.registries.get(reg) ?? this.net.registries[reg])?.[id] ?? reg + '#' + id,
+    id: (reg, name) => (this.cfg.registries.get(reg) ?? this.net.registries[reg] ?? []).indexOf(name.replace(/^minecraft:/, '')),
+  };
+  readonly stacks = new StackReader(this.ids, (c) => this.text(c));
+  readonly ctx: DataContext = { ids: this.ids, stacks: this.stacks, synced: (reg, id) => this.ids.name(reg, id) };
+  /** the server's entities */
+  readonly ents: RemoteEntities;
+  /** what the player rides (ClientboundSetPassengersPacket with the player among the passengers) */
+  riding: REntity | null = null;
+  /** the server's containers: the inventory and what is open */
+  readonly boxes = new RemoteContainers(this);
+  /** the sounds, particles, bars and border the server shows */
+  readonly fx = new RemoteWorld(this);
+  /** the game rule immediate_respawn (ClientboundGameEventPacket.IMMEDIATE_RESPAWN) */
+  immediateRespawn = false;
+
+  constructor(readonly g: Game, readonly conn: Connection, readonly cfg: Configured, readonly net: NetData, readonly server: ServerRef, early: [string, Uint8Array][]) {
+    this.queue.push(...early);
+    conn.onPacket = (name, r) => { this.queue.push([name, r.b.subarray(r.o)]); };
+    conn.onClose = (why) => this.end(why);
+    this.dimTypes = cfg.registries.get('dimension_type') ?? [];
+    this.ents = new RemoteEntities(this, this.ctx);
+  }
+  /** a text component (ComponentSerialization.TRUSTED_STREAM_CODEC: network NBT) */
+  component(r: Reader): unknown { return readComponent(r); }
+  /** the world's biomes by the server's ids: the game's own index of each */
+  mapBiomes(names: string[]) {
+    const ids = this.cfg.registries.get('worldgen/biome') ?? [], m = new Int16Array(ids.length).fill(0);
+    ids.forEach((id, i) => { const k = names.indexOf('minecraft:' + id); m[i] = k >= 0 ? k : Math.max(0, names.indexOf('minecraft:plains')); });
+    this.biomeMap = m;
+  }
+  end(reason: string) {
+    if (this.ended !== null) return;
+    this.ended = reason; this.live = false;
+    if (this.conn.isOpen) this.conn.close(reason);
+    this.onEnded(reason);
+  }
+  /** the packets that came since the last frame, in order (Minecraft.runAllTasks); `max` ms at most */
+  drain(maxMs = 8) {
+    const t0 = performance.now();
+    while (this.queue.length && this.ended === null) {
+      const [name, body] = this.queue.shift()!;
+      try {
+        const r = new Reader(body), done = this.handle(name, r);
+        // (a packet read short of its end was misread: worth knowing while the formats are new)
+        if (done !== false && r.left > 0) console.warn('packet ' + name + ' left ' + r.left + ' bytes unread');
+      } catch (e) { console.error('packet ' + name, e); this.end('Packet error (' + name + '): ' + (e instanceof Error ? e.message : String(e))); return; }
+      if (performance.now() - t0 > maxMs) break;
+    }
+  }
+  /** the first packet a session waits for before the world opens: ClientboundLoginPacket */
+  takeLogin(): boolean {
+    const i = this.queue.findIndex(([n]) => n === 'login'); if (i < 0) return false;
+    // (whatever came before it is common: keep-alives and the like)
+    const before = this.queue.splice(0, i + 1);
+    for (const [n, b] of before) this.handle(n, new Reader(b));
+    return true;
+  }
+  private send(name: string, body?: Parameters<Connection['send']>[1]) { this.conn.send(name, body); }
+
+  // ---------------- clientbound
+  private handle(name: string, r: Reader): unknown {
+    const g = this.g;
+    switch (name) {
+      case 'bundle_delimiter': return;
+      case 'keep_alive': { const id = r.i64(); this.send('keep_alive', (w) => w.i64(id)); return; }
+      case 'ping': { const id = r.i32(); this.send('pong', (w) => w.i32(id)); return; }
+      case 'disconnect': this.end(this.text(readComponent(r))); return;
+      case 'login': return this.onLogin(r);
+      case 'respawn': return this.onRespawn(r);
+      case 'level_chunk_with_light': return this.onChunk(r);
+      case 'forget_level_chunk': { const v = r.i64(); g.world.forgetRemote(Number(BigInt.asIntN(32, v)), Number(BigInt.asIntN(32, v >> 32n))); return; }
+      case 'chunk_batch_start': return;
+      case 'chunk_batch_finished': r.varInt(); this.send('chunk_batch_received', (w) => w.f32(20)); return;
+      case 'set_chunk_cache_center': r.varInt(); r.varInt(); return;
+      case 'set_chunk_cache_radius': this.chunkRadius = r.varInt(); g.world.renderDist = Math.min(g.options.renderDistance, this.chunkRadius); return;
+      case 'set_simulation_distance': this.simulationDistance = r.varInt(); return;
+      case 'block_update': { const [x, y, z] = r.pos(), s = r.varInt(); this.setBlock(x, y, z, s); return; }
+      case 'section_blocks_update': {
+        const sp = r.i64(), sx = Number(BigInt.asIntN(22, sp >> 42n)), sy = Number(BigInt.asIntN(20, sp)), sz = Number(BigInt.asIntN(22, sp >> 20n));
+        const n = r.varInt();
+        for (let i = 0; i < n; i++) { const v = r.varLong(), rel = Number(v & 4095n), s = Number(v >> 12n); this.setBlock(sx * 16 + ((rel >> 8) & 15), sy * 16 + (rel & 15), sz * 16 + ((rel >> 4) & 15), s); }
+        return;
+      }
+      case 'player_position': return this.onPosition(r);
+      case 'player_rotation': {
+        const yaw = r.f32(), relY = r.bool(), pitch = r.f32(), relX = r.bool(), p = g.player;
+        p.yaw = relY ? p.yaw + yaw : yaw; p.pitch = relX ? p.pitch + pitch : pitch;
+        return;
+      }
+      case 'set_time': return this.onTime(r);
+      case 'game_event': return this.onGameEvent(r.u8(), r.f32());
+      case 'system_chat': { const c = readComponent(r), overlay = r.bool(); if (overlay) g.overlayMessage(this.text(c)); else g.chat(this.text(c)); return; }
+      case 'player_chat': return this.onPlayerChat(r);
+      case 'disguised_chat': {
+        const msg = readComponent(r), type = this.chatType(r), sender = readComponent(r), target = r.opt(() => readComponent(r));
+        g.chat(decorateChat(g, type, this.text(sender), this.text(msg), target ? this.text(target) : ''));
+        return;
+      }
+      case 'set_health': {
+        const hp = r.f32(), food = r.varInt(), sat = r.f32(), sv = g.survival;
+        // (LocalPlayer.hurtTo: a drop in health shows the hurt flash)
+        if (hp < sv.health && hp > 0) sv.hurtTime = 10;
+        sv.health = hp; sv.food = food; sv.saturation = sat;
+        if (hp <= 0) sv.dead = true;
+        return;
+      }
+      case 'set_experience': { const sv = g.survival; sv.xpProgress = r.f32(); sv.xpLevel = r.varInt(); sv.xpTotal = r.varInt(); return; }
+      case 'set_held_slot': g.slot = Math.max(0, Math.min(8, r.varInt())); return;
+      case 'player_abilities': {
+        const flags = r.u8(), fly = r.f32(), walk = r.f32(), p = g.player;
+        p.flying = (flags & 2) !== 0; p.mayFly = (flags & 4) !== 0; p.flySpeed = fly; void walk;
+        return;
+      }
+      case 'change_difficulty': r.u8(); r.bool(); return;
+      case 'set_default_spawn_position': { r.id(); const [x, y, z] = r.pos(); g.worldSpawn = [x, y, z]; return; }
+      case 'server_data': this.motd = readComponent(r); return;
+      case 'tab_list': this.tabHeader = readComponent(r); this.tabFooter = readComponent(r); return;
+      case 'set_action_bar_text': g.overlayMessage(this.text(readComponent(r))); return;
+      case 'set_title_text': g.setTitle(this.text(readComponent(r))); return;
+      case 'set_subtitle_text': g.setSubtitle(this.text(readComponent(r))); return;
+      case 'set_titles_animation': g.setTitleTimes(r.i32(), r.i32(), r.i32()); return;
+      case 'clear_titles': { const reset = r.bool(); g.title = null; g.subtitle = null; g.titleTime = 0; if (reset) g.setTitleTimes(10, 70, 20); return; }
+      case 'update_tags': readTags(r, this.cfg.tags); return;
+      // ---- entities
+      case 'add_entity': this.ents.add(r); return;
+      case 'remove_entities': this.ents.remove(r); return;
+      case 'move_entity_pos': this.ents.move(r, true, false); return;
+      case 'move_entity_pos_rot': this.ents.move(r, true, true); return;
+      case 'move_entity_rot': this.ents.move(r, false, true); return;
+      case 'teleport_entity': this.ents.teleport(r); return;
+      case 'entity_position_sync': this.ents.sync(r); return;
+      case 'rotate_head': this.ents.head(r); return;
+      case 'set_entity_motion': this.ents.motion(r); return;
+      case 'set_entity_data': this.ents.setData(r); return;
+      case 'set_equipment': this.ents.equipment(r); return;
+      case 'animate': this.ents.animate(r); return;
+      case 'hurt_animation': {
+        const id = r.varInt(); r.f32();
+        if (id === this.playerId) { g.survival.hurtTime = 10; return; }
+        const m = this.ents.get(id)?.mob; if (m) { m.hurtTime = m.hurtDuration = 10; }
+        return;
+      }
+      case 'damage_event': this.ents.damage(r); return;
+      case 'entity_event': this.ents.event(r); return;
+      case 'set_passengers': this.ents.passengers(r); return;
+      case 'take_item_entity': this.ents.take(r); return;
+      case 'player_info_update': this.ents.playerInfo(r); return;
+      case 'player_info_remove': this.ents.playerInfoRemove(r); return;
+      case 'block_entity_data': { const [x, y, z] = r.pos(); r.varInt(); this.blockEntity(x, y, z, readTag(r)); return; }
+      case 'light_update': r.varInt(); r.varInt(); this.skipLight(r); return;
+      case 'update_mob_effect': {
+        const id = r.varInt(), eff = this.ids.name('mob_effect', r.varInt()), amp = r.varInt(), dur = r.varInt(), flags = r.u8();
+        const e = { id: eff, amp, dur, ambient: (flags & 1) !== 0, particles: (flags & 2) !== 0, icon: (flags & 4) !== 0 };
+        if (id === this.playerId) g.survival.effects.put(e); else this.ents.get(id)?.mob?.effects.put(e);
+        return;
+      }
+      case 'remove_mob_effect': {
+        const id = r.varInt(), eff = this.ids.name('mob_effect', r.varInt());
+        if (id === this.playerId) g.survival.effects.remove(eff); else this.ents.get(id)?.mob?.effects.remove(eff);
+        return;
+      }
+      case 'update_attributes': return this.onAttributes(r);
+      // ---- containers
+      case 'container_set_content': this.boxes.content(r); return;
+      case 'container_set_slot': this.boxes.slot(r); return;
+      case 'set_cursor_item': this.boxes.cursor(r); return;
+      case 'set_player_inventory': this.boxes.playerInventory(r); return;
+      case 'container_set_data': this.boxes.data(r); return;
+      case 'container_close': this.boxes.closed(r); return;
+      case 'open_screen': this.boxes.openScreen(r); return;
+      // ---- what is heard and seen
+      case 'sound': this.fx.soundAt(r); return;
+      case 'sound_entity': this.fx.soundOn(r); return;
+      case 'stop_sound': this.fx.stopSound(r); return;
+      case 'level_particles': this.fx.levelParticles(r); return;
+      case 'explode': this.fx.explode(r); return;
+      case 'block_destruction': this.fx.destruction(r); return;
+      case 'cooldown': this.fx.cooldown(r); return;
+      case 'boss_event': this.fx.bossEvent(r); return;
+      case 'initialize_border': this.fx.initBorder(r); return;
+      case 'set_border_center': this.fx.borderCenter(r); return;
+      case 'set_border_lerp_size': this.fx.borderLerp(r); return;
+      case 'set_border_size': this.fx.borderSize(r); return;
+      case 'set_border_warning_delay': this.fx.borderWarningDelay(r); return;
+      case 'set_border_warning_distance': this.fx.borderWarningDistance(r); return;
+      case 'player_combat_kill': this.fx.combatKill(r); return;
+      case 'block_event': {
+        // BlockEntity.triggerEvent on a client: the lids of chests and shulker boxes, a note's speck, a bell's swing
+        const [x, y, z] = r.pos(), a = r.u8(), b = r.u8(), block = this.ids.name('block', r.varInt());
+        if (a === 1 && (block === 'chest' || block === 'trapped_chest' || block === 'ender_chest' || block.endsWith('shulker_box'))) g.special.setOpen(x, y, z, b > 0);
+        else if (block === 'note_block') { const n = Number(g.blocks.get(g.world.getState(x, y, z), 'note') ?? 0); g.effects.spawn('note', x + 0.5, y + 1.2, z + 0.5, n / 24, 0, 0); }
+        else if (block === 'bell' && a === 1) g.special.ring(x, y, z, ['down', 'up', 'north', 'south', 'west', 'east'][b] ?? 'north');
+        return;
+      }
+      case 'level_event': {
+        const type = r.i32(), [x, y, z] = r.pos(), data = r.i32(), global = r.bool();
+        if (global) globalLevelEvent(g, type, x, y, z); else levelEvent(g, type, x, y, z, data);
+        return;
+      }
+      case 'player_combat_enter': return;
+      case 'player_combat_end': r.varInt(); return;
+      case 'start_configuration': this.end('The server asked to configure the game again (not supported yet)'); return;
+      case 'transfer': this.end('The server sent you to another server (not supported yet)'); return;
+      default: return false;
+    }
+  }
+  /** a component as the game's formatted text */
+  text(c: unknown): string {
+    const g = this.g;
+    try { return renderText(c, { source: null, tr: (k, ...a) => g.uiAssets.tr(k, ...a) }); } catch { return textOf(c); }
+  }
+  /** ChatType.Bound's chat type: a registry reference (or an inline one, read and taken as plain chat) */
+  private chatType(r: Reader): string {
+    const id = r.varInt();
+    if (id > 0) return 'minecraft:' + ((this.cfg.registries.get('chat_type') ?? [])[id - 1] ?? 'chat');
+    // (an inline chat type: its decorations for chat and narration, each a translation key, parameters and style)
+    for (let i = 0; i < 2; i++) { r.str(); r.list(() => r.varInt()); readTag(r); }
+    return 'minecraft:chat';
+  }
+  private onPlayerChat(r: Reader) {
+    const g = this.g;
+    r.varInt(); r.uuid(); r.varInt();
+    if (r.bool()) r.bytes(256);
+    const content = r.str(256); r.i64(); r.i64();
+    const seen = r.varInt(); for (let i = 0; i < seen; i++) { if (r.varInt() === 0) r.bytes(256); }
+    const unsigned = r.opt(() => readComponent(r));
+    const mask = r.varInt(); if (mask === 2) r.bitSet();
+    const type = this.chatType(r), sender = readComponent(r), target = r.opt(() => readComponent(r));
+    if (mask === 1) return;
+    g.chat(decorateChat(g, type, this.text(sender), unsigned !== null ? this.text(unsigned) : content, target ? this.text(target) : ''), 'server');
+  }
+
+  /** CommonPlayerSpawnInfo: the dimension and the game mode */
+  private spawnInfo(r: Reader) {
+    const dt = r.varInt(), dim = r.id(); r.i64();
+    const mode = r.varInt(), prev = r.varInt(); void prev; r.bool(); r.bool();
+    if (r.bool()) { r.id(); r.pos(); }
+    r.varInt(); this.seaLevel = r.varInt();
+    return { dimType: this.dimTypes[dt] ?? 'overworld', dim: dim.includes(':') ? dim : 'minecraft:' + dim, mode: GAME_MODES[mode] ?? 'survival' };
+  }
+  private onLogin(r: Reader) {
+    this.playerId = r.i32(); this.hardcore = r.bool();
+    r.list(() => r.id());
+    this.maxPlayers = r.varInt(); this.chunkRadius = r.varInt(); this.simulationDistance = r.varInt();
+    this.reducedDebugInfo = r.bool(); r.bool(); r.bool();
+    const s = this.spawnInfo(r);
+    r.bool(); this.enforcesSecureChat = r.bool();
+    this.setDimension(s.dimType, s.dim);
+    this.mode = s.mode;
+    // (the game mode is set once the world is open: Game.openRemote)
+  }
+  /** the game mode the login or a respawn gave */
+  mode: GameMode = 'survival';
+  private setDimension(dimType: string, dim: string) {
+    this.dimType = dimType; this.dimension = dim;
+    const t = this.g.dimType(dim) ?? {};
+    this.minY = typeof t.min_y === 'number' ? t.min_y : dim === 'minecraft:overworld' ? -64 : 0;
+    this.height = typeof t.height === 'number' ? t.height : dim === 'minecraft:overworld' ? 384 : 256;
+  }
+  private onRespawn(r: Reader) {
+    const s = this.spawnInfo(r), keep = r.u8();
+    const g = this.g, sv = g.survival, changed = s.dim !== this.dimension;
+    this.setDimension(s.dimType, s.dim); this.mode = s.mode;
+    g.setGameMode(s.mode, true);
+    // (a new player entity: alive, its effects gone; its attributes' bases unless they were kept: KEEP_ATTRIBUTE_MODIFIERS 1)
+    sv.dead = false; sv.deathTime = 0; sv.hurtTime = 0; sv.health = sv.maxHealth; sv.effects.clear();
+    if (!(keep & 1)) { sv.attrs.base.clear(); g.player.refreshScale(); }
+    if (g.ui.screen instanceof DeathScreen) g.ui.close();
+    this.boxes.learnInventory();
+    if (changed) { this.ents.clear(); void g.remoteDimension(this); }
+    this.positioned = false;
+  }
+
+  /** ClientboundLevelChunkWithLightPacket: the sections' blocks and biomes into the game's chunk arrays */
+  private onChunk(r: Reader) {
+    const g = this.g, cx = r.i32(), cz = r.i32();
+    // heightmaps (the game works its own out)
+    const nh = r.varInt(); for (let i = 0; i < nh; i++) { r.varInt(); const n = r.varInt(); r.bytes(n * 8); }
+    const data = new Reader(r.byteArray());
+    const blocks = blockArray(VOL), biomes = new Uint8Array(16 * 96);
+    const sections = this.height >> 4, first = (this.minY - MIN_Y) >> 4;
+    const pal = new Int32Array(256), cell = new Int32Array(64);
+    for (let s = 0; s < sections; s++) {
+      data.i16(); data.i16();
+      const sy = first + s, inRange = sy >= 0 && sy < 24;
+      // block states: 4096 entries, 4 bits per axis
+      readPaletted(data, 4096, 15, pal, (i, v) => { if (inRange && v) blocks[sy * 4096 + i] = v; });
+      // biomes: 64 entries, 2 bits per axis (x, z, y in quarts); the game keeps 96 quarts a column
+      readPaletted(data, 64, 0, pal, (i, v) => { cell[i] = v; });
+      if (inRange) for (let i = 0; i < 64; i++) {
+        const qx = i & 3, qz = (i >> 2) & 3, qy = i >> 4;
+        biomes[sy * 4 + qy + (qx + qz * 4) * 96] = this.biomeMap[cell[i]] ?? 0;
+      }
+    }
+    // (outside the dimension's height the game's arrays keep air and the bottom section's biomes)
+    if (first > 0) for (let col = 0; col < 16; col++) for (let qy = 0; qy < first * 4; qy++) biomes[qy + col * 96] = biomes[first * 4 + col * 96];
+    // the block entities (BlockEntityInfo: x and z packed in a byte, y, the type, the update tag)
+    const bes = r.list(() => { const xz = r.u8(), y = r.i16(); r.varInt(); return { x: cx * 16 + (xz >> 4), y, z: cz * 16 + (xz & 15), tag: readTag(r) }; });
+    this.skipLight(r);
+    g.world.putRemote(cx, cz, blocks, biomes);
+    for (const be of bes) this.blockEntity(be.x, be.y, be.z, be.tag);
+  }
+  /** ClientboundLightUpdatePacketData: four masks and the sky and block light arrays (the game lights the world itself) */
+  private skipLight(r: Reader) {
+    for (let i = 0; i < 4; i++) r.bitSet();
+    for (let k = 0; k < 2; k++) { const n = r.varInt(); for (let i = 0; i < n; i++) r.byteArray(); }
+  }
+  /** a block entity's update tag (signs' text, banners' patterns, heads' profiles, what a campfire cooks) */
+  private blockEntity(x: number, y: number, z: number, tag: Tag | null) {
+    const g = this.g, be = g.survival.blockEntities.ensureRaw(x, y, z);
+    if (!be || !tag || tag.t !== 'compound') return;
+    try { loadBlockEntityData(g, be, tag); } catch (e) { console.warn('block entity at ' + x + ' ' + y + ' ' + z, e); }
+  }
+  private setBlock(x: number, y: number, z: number, s: number) {
+    const g = this.g;
+    if (y < MIN_Y || y >= MIN_Y + HEIGHT) return;
+    g.world.setState(x, y, z, s);
+  }
+  /** ClientboundPlayerPositionPacket: the position, motion and rotation (some relative), then the answer */
+  private onPosition(r: Reader) {
+    const g = this.g, p = g.player, id = r.varInt();
+    const [x, y, z] = r.vec3(), [dx, dy, dz] = r.vec3(), yaw = r.f32(), pitch = r.f32(), rel = r.i32();
+    const R = (bit: number) => (rel & (1 << bit)) !== 0;
+    const nx = R(0) ? p.x + x : x, ny = R(1) ? p.y + y : y, nz = R(2) ? p.z + z : z;
+    const nyaw = R(3) ? p.yaw + yaw : yaw, npitch = R(4) ? p.pitch + pitch : pitch;
+    p.setPos(nx, ny, nz); p.ox = nx; p.oy = ny; p.oz = nz;
+    p.vx = R(5) ? p.vx + dx : dx; p.vy = R(6) ? p.vy + dy : dy; p.vz = R(7) ? p.vz + dz : dz;
+    p.yaw = nyaw; p.pitch = Math.max(-90, Math.min(90, npitch));
+    this.send('accept_teleportation', (w) => w.varInt(id));
+    this.send('move_player_pos_rot', (w) => { w.f64(p.x); w.f64(p.y); w.f64(p.z); w.f32(p.yaw); w.f32(p.pitch); w.u8(0); });
+    Object.assign(this.last, { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, onGround: false, collision: false });
+    if (!this.positioned) { this.positioned = true; g.spawned = true; }
+  }
+  /** ClientboundSetTimePacket: the game time, and the clocks (the overworld's is the time of day) */
+  private onTime(r: Reader) {
+    const g = this.g; g.gameTime = Number(r.i64());
+    const clocks = this.cfg.registries.get('world_clock') ?? [], n = r.varInt();
+    for (let i = 0; i < n; i++) {
+      const id = r.varInt(), total = Number(r.varLong()), partial = r.f32(), rate = r.f32();
+      const name = clocks[id] ?? '';
+      if (name === 'overworld' || (i === 0 && name !== 'the_end')) { g.dayTime = total; g.dayPartial = partial; g.dayRate = rate; }
+      else if (name === 'the_end') { g.endClock.total = total; g.endClock.partial = partial; g.endClock.rate = rate; }
+    }
+  }
+  private onGameEvent(e: number, v: number) {
+    const g = this.g, w = g.weather;
+    switch (e) {
+      case 1: w.raining = true; w.rainLevel = w.oRainLevel = 0; break;
+      case 2: w.raining = false; w.rainLevel = w.oRainLevel = 1; break;
+      case 3: g.setGameMode(GAME_MODES[Math.round(v)] ?? 'survival'); this.boxes.learnInventory(); break;
+      // the arrow that hit another player, the pufferfish's sting, the elder guardian's curse
+      case 6: g.sounds.play('entity.arrow.hit_player', 0.18, 0.45, [g.player.x, g.player.y + g.player.eyeHeight, g.player.z], 'player'); break;
+      case 9: g.sounds.play('entity.puffer_fish.sting', 1, 1, [g.player.x, g.player.y, g.player.z], 'neutral'); break;
+      case 10: g.elderGhosts.push(0); g.sounds.play('entity.elder_guardian.curse', 1, 1, [g.player.x, g.player.y, g.player.z], 'hostile'); break;
+      case 11: this.immediateRespawn = v === 1; break;
+      case 7: w.rainLevel = w.oRainLevel = Math.max(0, Math.min(1, v)); break;
+      case 8: w.thunderLevel = w.oThunderLevel = Math.max(0, Math.min(1, v)); break;
+      default: break;
+    }
+  }
+
+  /** entity data for the player's own entity: the flags, the pose, the absorption hearts */
+  ownData(values: [number, unknown][]) {
+    const g = this.g;
+    for (const [i, v] of values) {
+      switch (this.ents.fieldName('player', i)) {
+        case 'Entity.DATA_SHARED_FLAGS_ID': this.ownFlags = v as number; break;
+        case 'Player.DATA_PLAYER_ABSORPTION_ID': g.survival.absorption = v as number; break;
+        case 'Entity.DATA_TICKS_FROZEN': g.survival.ticksFrozen = v as number; break;
+        case 'Entity.DATA_AIR_SUPPLY_ID': g.survival.air = v as number; break;
+      }
+    }
+  }
+  /** the player's own shared flags as the server keeps them (on fire 1, ...) */
+  ownFlags = 0;
+  /**
+   * ClientboundUpdateAttributesPacket: each attribute's base and modifiers. The player keeps the bases (its own modifiers,
+   * from what it wears and the effects on it, the game adds as it always does); a mob takes all of it
+   */
+  private onAttributes(r: Reader) {
+    const g = this.g, id = r.varInt(), n = r.varInt(), list: [string, number, [string, number, string][]][] = [];
+    const OPS = ['add_value', 'add_multiplied_base', 'add_multiplied_total'];
+    for (let i = 0; i < n; i++) {
+      const attr = this.ids.name('attribute', r.varInt()), base = r.f64();
+      const mods = r.list(() => { const mid = r.id(), amount = r.f64(), op = OPS[r.varInt()] ?? 'add_value'; return [mid, amount, op] as [string, number, string]; });
+      list.push([attr, base, mods]);
+    }
+    if (id === this.playerId) {
+      for (const [attr, base] of list) g.survival.attrs.base.set(attr, base);
+      g.player.refreshScale();
+      return;
+    }
+    const m = this.ents.get(id)?.mob; if (!m) return;
+    for (const [attr, base, mods] of list) {
+      m.attrs.base.set(attr, base); m.attrs.mods.delete(attr);
+      for (const [mid, amount, op] of mods) m.attrs.add(attr, mid, { amount, operation: op as 'add_value' });
+    }
+  }
+
+  // ---------------- serverbound
+  /** once a client tick (LocalPlayer.tick and Minecraft.tick's end) */
+  tick() {
+    if (!this.live || this.ended !== null) return;
+    const g = this.g, p = g.player;
+    this.ents.tick();
+    if (this.positioned && !this.loadedSent && g.ready) { this.loadedSent = true; this.send('player_loaded'); }
+    if (this.positioned) {
+      // LocalPlayer.sendIsSprintingIfNeeded and the input packet (the movement keys, jump, sneak and sprint)
+      const k = g.options.keys;
+      const input = (k.up.isDown ? 1 : 0) | (k.down.isDown ? 2 : 0) | (k.left.isDown ? 4 : 0) | (k.right.isDown ? 8 : 0) | (k.jump.isDown ? 16 : 0) | (k.shift.isDown ? 32 : 0) | (k.sprint.isDown ? 64 : 0);
+      if (input !== this.lastInput && !g.ui.screen) { this.lastInput = input; this.send('player_input', (w) => w.u8(input)); }
+      if (p.sprinting !== this.wasSprinting) { this.wasSprinting = p.sprinting; this.send('player_command', (w) => { w.varInt(this.playerId); w.varInt(p.sprinting ? 1 : 2); w.varInt(0); }); }
+      this.sendPosition();
+    }
+    this.send('client_tick_end');
+  }
+  /** LocalPlayer.sendPosition: what changed of the position and rotation, at least every second */
+  private sendPosition() {
+    const p = this.g.player, l = this.last;
+    const dx = p.x - l.x, dy = p.y - l.y, dz = p.z - l.z, dyaw = p.yaw - l.yaw, dpitch = p.pitch - l.pitch;
+    this.positionReminder++;
+    const moved = dx * dx + dy * dy + dz * dz > 4.0e-8 || this.positionReminder >= 20, turned = dyaw !== 0 || dpitch !== 0;
+    const flags = (p.onGround ? 1 : 0) | (p.horizontalCollision ? 2 : 0);
+    if (moved && turned) this.send('move_player_pos_rot', (w) => { w.f64(p.x); w.f64(p.y); w.f64(p.z); w.f32(p.yaw); w.f32(p.pitch); w.u8(flags); });
+    else if (moved) this.send('move_player_pos', (w) => { w.f64(p.x); w.f64(p.y); w.f64(p.z); w.u8(flags); });
+    else if (turned) this.send('move_player_rot', (w) => { w.f32(p.yaw); w.f32(p.pitch); w.u8(flags); });
+    else if (l.onGround !== p.onGround || l.collision !== p.horizontalCollision) this.send('move_player_status_only', (w) => w.u8(flags));
+    if (moved) { l.x = p.x; l.y = p.y; l.z = p.z; this.positionReminder = 0; }
+    if (turned) { l.yaw = p.yaw; l.pitch = p.pitch; }
+    l.onGround = p.onGround; l.collision = p.horizontalCollision;
+  }
+  /** ClientPacketListener.sendChat and sendCommand (unsigned: offline servers take them) */
+  chat(message: string) {
+    if (message.startsWith('/')) { this.send('chat_command', (w) => w.str(message.slice(1))); return; }
+    const salt = BigInt.asIntN(64, BigInt(Math.floor(Math.random() * 2 ** 32)) << 32n | BigInt(Math.floor(Math.random() * 2 ** 32)));
+    this.send('chat', (w) => { w.str(message.slice(0, 256)); w.i64(BigInt(Date.now())); w.i64(salt); w.bool(false); w.varInt(0); w.bytes(new Uint8Array(3)); w.u8(0); });
+  }
+  /** ServerboundClientCommandPacket: respawn after death (0), or ask for the statistics (1) */
+  clientCommand(action: 0 | 1) { this.send('client_command', (w) => w.varInt(action)); }
+  /** ServerboundSetCarriedItemPacket */
+  carried(slot: number) { this.send('set_carried_item', (w) => w.i16(slot)); }
+  /** ServerboundPlayerAbilitiesPacket: flying started or stopped */
+  abilities(flying: boolean) { this.send('player_abilities', (w) => w.u8(flying ? 2 : 0)); }
+  disconnect() { this.end('Disconnected'); }
+  /** BlockStatePredictionHandler.currentSequence: each predicted action's number, which the server acknowledges */
+  private seq = 0;
+  /** ServerboundPlayerActionPacket for digging (START 0, ABORT 2, STOP 3), with the next sequence */
+  dig(action: 0 | 2 | 3, x: number, y: number, z: number, face: number) { const s = ++this.seq; this.send('player_action', (w) => { w.varInt(action); w.pos(x, y, z); w.u8(face); w.varInt(s); }); }
+  /** ServerboundPlayerActionPacket without a block: drop one (5) or the stack (4), swap with the off hand (7) */
+  handAction(action: 4 | 5 | 7) { this.send('player_action', (w) => { w.varInt(action); w.pos(0, 0, 0); w.u8(0); w.varInt(0); }); }
+  /** MultiPlayerGameMode.destroyBlock: the break as this side sees it until the server says (particles and sound, then air) */
+  predictBreak(x: number, y: number, z: number) {
+    const g = this.g, s = g.world.getState(x, y, z);
+    if (!s) return;
+    g.playBreak(s, x, y, z);
+    g.world.setState(x, y, z, 0);
+  }
+  /** ServerboundUseItemOnPacket: the hand, the block, the face and where on it, with the next sequence */
+  useItemOn(hand: 0 | 1, x: number, y: number, z: number, face: number, px: number, py: number, pz: number) {
+    const s = ++this.seq;
+    this.send('use_item_on', (w) => { w.varInt(hand); w.pos(x, y, z); w.varInt(face); w.f32(px - x); w.f32(py - y); w.f32(pz - z); w.bool(false); w.bool(false); w.varInt(s); });
+  }
+  /** ServerboundUseItemPacket: the hand and where the player looks */
+  useItem(hand: 0 | 1) { const s = ++this.seq, p = this.g.player; this.send('use_item', (w) => { w.varInt(hand); w.varInt(s); w.f32(p.yaw); w.f32(p.pitch); }); }
+  /** ServerboundPunchPacket: the main hand swings at nothing (or at what it hits) */
+  punch() { this.send('punch'); }
+  /** ServerboundAttackPacket (MultiPlayerGameMode.attack) */
+  attack(id: number) { this.send('attack', (w) => w.varInt(id)); }
+  /** ServerboundInteractPacket: the entity, the hand, where on it (from its feet), whether sneaking */
+  interact(id: number, hand: 0 | 1, lx: number, ly: number, lz: number, sneaking: boolean) { this.send('interact', (w) => { w.varInt(id); w.varInt(hand); w.lpVec3(lx, ly, lz); w.bool(sneaking); }); }
+  /** ServerboundSpectatorActionPacket: a spectator goes into what it clicked (or out, with none) */
+  spectate(id: number | null) { this.send('spectator_action', (w) => w.varInt(id === null ? 0 : id + 1)); }
+  /** ServerboundPickItemFromEntityPacket */
+  pickEntity(id: number, data: boolean) { this.send('pick_item_from_entity', (w) => { w.varInt(id); w.bool(data); }); }
+  /** ServerboundPickItemFromBlockPacket */
+  pickBlock(x: number, y: number, z: number, data: boolean) { this.send('pick_item_from_block', (w) => { w.pos(x, y, z); w.bool(data); }); }
+}
+
+/**
+ * PalettedContainer.read: the bits per entry, the palette (one value; a list; none for the global palette), then the
+ * packed longs (as many as the storage needs: values do not span longs). `globalBits` is the global palette's width.
+ */
+export function readPaletted(r: Reader, entries: number, globalBits: number, pal: Int32Array, put: (i: number, v: number) => void) {
+  const bits = r.u8();
+  if (bits === 0) { const v = r.varInt(); for (let i = 0; i < entries; i++) put(i, v); return; }
+  // (blocks: 1 to 4 bits are kept as 4; up to 8 a palette; more: the global ids, as many bits as the registry needs)
+  const isBlocks = entries === 4096;
+  let width = bits, global = false;
+  if (isBlocks) { if (bits <= 4) width = 4; else if (bits > 8) global = true; }
+  else if (bits > 3) global = true;
+  void globalBits;
+  if (!global) { const n = r.varInt(); if (n > pal.length) throw new Error('palette too big'); for (let i = 0; i < n; i++) pal[i] = r.varInt(); }
+  const per = Math.floor(64 / width), longs = Math.ceil(entries / per), mask = (1n << BigInt(width)) - 1n;
+  let i = 0;
+  for (let l = 0; l < longs; l++) {
+    // (a long split into two 32-bit halves keeps the arithmetic in plain numbers where the width allows)
+    const v = r.i64();
+    if (width <= 16) {
+      const lo = Number(BigInt.asUintN(32, v)), hi = Number(BigInt.asUintN(32, v >> 32n)), m = (1 << width) - 1;
+      for (let k = 0; k < per && i < entries; k++, i++) {
+        const off = k * width;
+        let x: number;
+        if (off + width <= 32) x = (lo >>> off) & m;
+        else if (off >= 32) x = (hi >>> (off - 32)) & m;
+        else x = ((lo >>> off) | (hi << (32 - off))) & m;
+        put(i, global ? x : pal[x]);
+      }
+    } else {
+      for (let k = 0; k < per && i < entries; k++, i++) { const x = Number((v >> BigInt(k * width)) & mask); put(i, global ? x : pal[x]); }
+    }
+  }
+}

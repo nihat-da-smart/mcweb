@@ -21,6 +21,8 @@ export interface ItemEntity {
   wasInWater?: boolean;
   /** Entity.portalCooldown */
   portalCooldown?: number;
+  /** a stack a server owns (multiplayer): it only falls and slides here; hidden until the server says what it is */
+  remote?: boolean; hidden?: boolean;
 }
 /** fluid queries shared with the player code: height of the fluid in a block (0 to 1) and FlowingFluid.getFlow */
 export interface FluidInfo { fluidHeightAt(x: number, y: number, z: number, kind: number): number; flow(x: number, y: number, z: number, kind: number): [number, number, number]; }
@@ -131,7 +133,7 @@ export class Entities {
     // the fluid state from the end of the previous tick decides between floating and falling
     const water = this.fluidDepth(e, 1), lava = water > 0 ? 0 : this.fluidDepth(e, 2);
     // Entity.updateFluidInteraction: a stack that falls into water splashes (not on its first tick)
-    if (water > 0 && !e.wasInWater && e.tickCount > 1) this.onSplash?.(e);
+    if (water > 0 && !e.wasInWater && e.tickCount > 1 && !e.remote) this.onSplash?.(e);
     e.wasInWater = water > 0;
     if (water > 0.1) { e.vx *= 0.99; e.vy += e.vy < 0.06 ? 5.0e-4 : 0; e.vz *= 0.99; }
     else if (lava > 0.1) { e.vx *= 0.95; e.vy += e.vy < 0.06 ? 5.0e-4 : 0; e.vz *= 0.95; }
@@ -145,19 +147,21 @@ export class Entities {
       e.x += m[0]; e.y += m[1]; e.z += m[2];
       // Entity.checkFallDamage: the fall (out of water) ends on the ground with a game event; then Block.stepOn
       if (!(water > 0) && m[1] < 0) e.fall = (e.fall ?? 0) - m[1];
-      if (e.onGround) { if ((e.fall ?? 0) > 0) this.onLand?.(e); e.fall = 0; this.onStand?.(e); }
+      if (e.onGround) { if ((e.fall ?? 0) > 0 && !e.remote) this.onLand?.(e); e.fall = 0; if (!e.remote) this.onStand?.(e); }
       if (hitX) e.vx = 0; if (hitZ) e.vz = 0;
       if (hitY) {
         // Entity.restituteMovementAfterCollisions: four fifths of a block's bounce for what is not alive (not off honey)
         const st = sim.get(Math.floor(e.x), Math.floor(e.y - 0.2), Math.floor(e.z)), nb = (this.noBounce ??= sim.rules.tag('suppresses_bounce'));
         const nv = e.onGround && !nb[st] ? bounceSpeed(e.vy, m[1], Math.fround(Math.fround(info.bounceRestitution(sim.blocks.name(st))) * Math.fround(0.8)), 0.04, Math.fround(0.98)) : null;
-        if (nv !== null) { e.vy = nv; this.onBounce?.(e); } else e.vy = 0;
+        if (nv !== null) { e.vy = nv; if (!e.remote) this.onBounce?.(e); } else e.vy = 0;
       }
       let ground = 0.98;
       if (e.onGround) { const below = sim.get(Math.floor(e.x), Math.floor(e.y - 0.999999), Math.floor(e.z)); ground *= info.blockData.get(sim.blocks.name(below))?.friction ?? 0.6; }
       e.vx *= ground; e.vy *= 0.98; e.vz *= ground;
       if (e.onGround && e.vy < 0) e.vy *= -0.5;
     }
+    // (a server's stack does no more here: the server merges, burns and takes it away)
+    if (e.remote) return;
     // Entity.applyEffectsFromBlocks: the blocks the stack lies in hear about it (a wooden pressure plate goes down)
     { const q = this.box(e), E = 1e-5; sim.standing = e.onGround; sim.standingY = e.y; for (let x = Math.floor(q[0] + E); x <= Math.floor(q[3] - E); x++) for (let y = Math.floor(q[1] + E); y <= Math.floor(q[4] - E); y++) for (let z = Math.floor(q[2] + E); z <= Math.floor(q[5] - E); z++) sim.entityInside(x, y, z); sim.standing = false; }
     if (this.onPortal?.(e)) return;

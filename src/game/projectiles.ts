@@ -1445,7 +1445,7 @@ export class Projectiles {
     }
   }
   /** the client side of rockets: their bursts and the sounds on their way (they go on while the world is paused for nobody) */
-  private tickClientFireworks() {
+  tickClientFireworks() {
     if (this.bursts.length) { for (const b of this.bursts) if (!b.dead) this.tickBurst(b); this.bursts = this.bursts.filter((b) => !b.dead); }
     if (this.delayed.length) {
       for (const d of this.delayed) if (--d.ticks <= 0) this.game.sounds.play(d.id, d.vol, d.pitch, d.at);

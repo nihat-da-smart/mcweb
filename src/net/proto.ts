@@ -1,0 +1,224 @@
+// The protocol up to play: the handshake, the status ping of the server list (ServerStatusPinger), the login (offline
+// servers: no encryption and no session) and the configuration phase (known packs, registries, tags, features).
+import { Connection } from './connection';
+import { Reader, Writer } from './buf';
+import { readTag } from './nbt';
+import { PROTOCOL_VERSION, GAME_VERSION } from './packets';
+import type { Tag } from '../game/cmd/tag';
+
+/** a component's NBT as the JSON-like value text rendering takes (strings, numbers, objects, lists) */
+export function nbtJson(t: Tag | null): unknown {
+  if (!t) return '';
+  switch (t.t) {
+    case 'string': return t.v;
+    case 'byte': case 'short': case 'int': case 'float': case 'double': return t.v;
+    case 'long': return Number(t.v);
+    case 'list': return t.v.map(nbtJson);
+    case 'byte_array': case 'int_array': return [...t.v];
+    case 'long_array': return t.v.map(Number);
+    case 'compound': { const o: Record<string, unknown> = {}; for (const [k, v] of t.v) o[k] = nbtJson(v); return o; }
+  }
+}
+/** a component (ComponentSerialization's stream codecs: NBT) */
+export const readComponent = (r: Reader): unknown => nbtJson(readTag(r));
+
+/** ClientIntentionPacket */
+function handshake(c: Connection, host: string, port: number, intent: 1 | 2) {
+  c.send('intention', (w) => { w.varInt(PROTOCOL_VERSION); w.str(host); w.i16(port & 0xffff); w.varInt(intent); });
+}
+
+export interface ServerStatus { motd: unknown; online: number; max: number; sample: string[]; version: string; protocol: number; favicon: string | null; ping: number; secureChat: boolean }
+/** ServerStatusPinger.pingServer: the status, then a ping for the round trip */
+export async function pingServer(host: string, port: number): Promise<ServerStatus> {
+  const c = await Connection.open(host, port, 10000);
+  return new Promise<ServerStatus>((resolve, reject) => {
+    let status: ServerStatus | null = null, sent = 0;
+    const timer = setTimeout(() => { c.close(); reject(new Error('Timed out')); }, 10000);
+    c.onClose = (why) => { clearTimeout(timer); if (status) resolve(status); else reject(new Error(why)); };
+    c.onPacket = (name, r) => {
+      if (name === 'status_response') {
+        const json = JSON.parse(r.str(32767));
+        const ver = json.version ?? {}, pl = json.players ?? {};
+        status = {
+          motd: json.description ?? '', online: pl.online ?? 0, max: pl.max ?? 0, sample: Array.isArray(pl.sample) ? pl.sample.map((s: { name?: string }) => String(s.name ?? '')) : [],
+          version: String(ver.name ?? '?'), protocol: Number(ver.protocol ?? -1), favicon: typeof json.favicon === 'string' && json.favicon.startsWith('data:image/png;base64,') ? json.favicon : null,
+          ping: -1, secureChat: !!json.enforcesSecureChat,
+        };
+        sent = performance.now();
+        c.send('ping_request', (w) => w.i64(BigInt(Date.now())));
+      } else if (name === 'pong_response') {
+        if (status) status.ping = Math.round(performance.now() - sent);
+        clearTimeout(timer); c.close(); if (status) resolve(status);
+      }
+    };
+    handshake(c, host, port, 1); c.phase = 'status';
+    c.send('status_request');
+  });
+}
+
+/** what the configuration phase leaves for play: the synced registries (entry ids in order), the tags, the features */
+export interface Configured {
+  registries: Map<string, string[]>;
+  /** a registry's entries that came with their data (not from a pack both sides know) */
+  registryData: Map<string, Map<string, Tag>>;
+  tags: Map<string, Map<string, number[]>>;
+  features: string[];
+  profile: { uuid: string; name: string };
+}
+export interface LoginHooks {
+  status(text: string): void;
+  /** a code of conduct to accept (ClientboundCodeOfConductPacket); resolves true to accept */
+  codeOfConduct(text: string): Promise<boolean>;
+  /** a resource pack the server offers: what to answer (only declining is supported for now) */
+  resourcePack?(url: string, required: boolean): void;
+}
+/** the offline UUID of a name (UUIDUtil.createOfflinePlayerUUID: a name-based v3 UUID of "OfflinePlayer:" + name) */
+export async function offlineUuid(name: string): Promise<string> {
+  const md5 = md5Bytes(new TextEncoder().encode('OfflinePlayer:' + name));
+  md5[6] = (md5[6] & 0x0f) | 0x30; md5[8] = (md5[8] & 0x3f) | 0x80;
+  const h = Array.from(md5, (x) => x.toString(16).padStart(2, '0')).join('');
+  return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20);
+}
+
+/**
+ * ConnectScreen and ClientHandshakePacketListenerImpl through ClientConfigurationPacketListenerImpl: connects, logs in
+ * as `name` and answers the configuration phase. Resolves with the connection in the play phase.
+ */
+export async function login(host: string, port: number, name: string, info: ClientInfo, hooks: LoginHooks): Promise<{ conn: Connection; config: Configured; early: [string, Uint8Array][] }> {
+  hooks.status('Connecting to the server...');
+  const c = await Connection.open(host, port);
+  const uuid = await offlineUuid(name);
+  return new Promise((resolve, reject) => {
+    const cfg: Configured = { registries: new Map(), registryData: new Map(), tags: new Map(), features: [], profile: { uuid, name } };
+    let done = false;
+    const fail = (why: string) => { if (done) return; done = true; c.close(why); reject(new Error(why)); };
+    c.onClose = (why) => { if (!done) { done = true; reject(new Error(why)); } };
+    c.onPacket = (pkt, r) => {
+      try {
+        if (c.phase === 'login') {
+          switch (pkt) {
+            case 'login_disconnect': fail(textOf(JSON.parse(r.str(262144)))); return;
+            case 'hello': {
+              // ClientboundHelloPacket: an online server asks for encryption and a session (not supported yet)
+              r.str(20); r.byteArray(); r.byteArray(); const auth = r.bool();
+              fail(auth ? 'This server is in online mode: logging in with a Minecraft account is not supported yet (offline-mode servers work)' : 'Encrypted connections are not supported yet');
+              return;
+            }
+            case 'login_compression': c.setCompression(r.varInt()); return;
+            case 'custom_query': { const tx = r.varInt(); c.send('custom_query_answer', (w) => { w.varInt(tx); w.bool(false); }); return; }
+            case 'cookie_request': { const key = r.str(); c.send('cookie_response', (w) => { w.str(key); w.bool(false); }); return; }
+            case 'login_finished': {
+              cfg.profile = { uuid: r.uuid(), name: r.str(16) };
+              c.send('login_acknowledged'); c.phase = 'configuration';
+              hooks.status('Joining world...');
+              // ClientConfigurationPacketListenerImpl: the brand and the client's settings go first
+              c.send('custom_payload', (w) => { w.str('minecraft:brand'); w.str('vanilla'); });
+              c.send('client_information', (w) => writeClientInfo(w, info));
+              return;
+            }
+          }
+          return;
+        }
+        if (c.phase === 'configuration') {
+          switch (pkt) {
+            case 'disconnect': fail(textOf(readComponent(r))); return;
+            case 'keep_alive': { const id = r.i64(); c.send('keep_alive', (w) => w.i64(id)); return; }
+            case 'ping': { const id = r.i32(); c.send('pong', (w) => w.i32(id)); return; }
+            case 'select_known_packs': {
+              // ClientboundSelectKnownPacks: the game's own data is known, so its registries come as bare ids
+              const packs = r.list(() => ({ ns: r.str(), id: r.str(), version: r.str() }));
+              const known = packs.filter((p) => p.ns === 'minecraft' && p.id === 'core' && p.version === GAME_VERSION);
+              c.send('select_known_packs', (w) => { w.varInt(known.length); for (const p of known) { w.str(p.ns); w.str(p.id); w.str(p.version); } });
+              return;
+            }
+            case 'registry_data': {
+              const reg = r.id().replace(/^minecraft:/, ''), ids: string[] = [], data = new Map<string, Tag>();
+              const n = r.varInt();
+              for (let i = 0; i < n; i++) { const id = r.id(); ids.push(id.replace(/^minecraft:/, '')); if (r.bool()) { const t = readTag(r); if (t) data.set(id.replace(/^minecraft:/, ''), t); } }
+              cfg.registries.set(reg, ids); if (data.size) cfg.registryData.set(reg, data);
+              return;
+            }
+            case 'update_tags': readTags(r, cfg.tags); return;
+            case 'update_enabled_features': cfg.features = r.list(() => r.id()); return;
+            case 'custom_payload': case 'reset_chat': case 'custom_report_details': case 'server_links': case 'clear_dialog': case 'show_dialog': case 'post_effects': return;
+            case 'cookie_request': { const key = r.str(); c.send('cookie_response', (w) => { w.str(key); w.bool(false); }); return; }
+            case 'store_cookie': return;
+            case 'resource_pack_push': {
+              const id = r.uuid(), url = r.str(), _hash = r.str(40), required = r.bool();
+              hooks.resourcePack?.(url, required);
+              // (server resource packs are not downloaded yet: declined)
+              c.send('resource_pack', (w) => { w.uuid(id); w.varInt(1); });
+              return;
+            }
+            case 'resource_pack_pop': return;
+            case 'code_of_conduct': {
+              const text = r.str();
+              void hooks.codeOfConduct(text).then((ok) => { if (ok) c.send('accept_code_of_conduct'); else fail('Disconnected'); });
+              return;
+            }
+            case 'transfer': fail('The server sent you to another server (not supported yet)'); return;
+            case 'finish_configuration': {
+              c.send('finish_configuration'); c.phase = 'play'; done = true;
+              // (what arrives before the game takes over is kept for it, in order)
+              const early: [string, Uint8Array][] = [];
+              c.onPacket = (n2, r2) => early.push([n2, r2.b.slice(r2.o)]);
+              c.onClose = () => {};
+              resolve({ conn: c, config: cfg, early });
+              return;
+            }
+          }
+        }
+      } catch (e) { fail('Packet error: ' + (e instanceof Error ? e.message : String(e))); }
+    };
+    handshake(c, host, port, 2); c.phase = 'login';
+    c.send('hello', (w) => { w.str(name); w.uuid(uuid); });
+  });
+}
+/** TagNetworkSerialization: registry, then each tag's name and the ids in it */
+export function readTags(r: Reader, into: Map<string, Map<string, number[]>>) {
+  const n = r.varInt();
+  for (let i = 0; i < n; i++) {
+    const reg = r.id().replace(/^minecraft:/, ''), m = new Map<string, number[]>(), k = r.varInt();
+    for (let j = 0; j < k; j++) { const name = r.id(); m.set(name.replace(/^minecraft:/, ''), r.list(() => r.varInt())); }
+    into.set(reg, m);
+  }
+}
+/** a component's plain text for messages outside the game's text rendering (disconnect reasons) */
+export function textOf(v: unknown): string {
+  if (v === null || v === undefined) return '';
+  if (typeof v === 'string' || typeof v === 'number') return String(v);
+  if (Array.isArray(v)) return v.map(textOf).join('');
+  const o = v as Record<string, unknown>;
+  let s = typeof o.text === 'string' ? o.text : typeof o.translate === 'string' ? (o.fallback as string | undefined) ?? o.translate : '';
+  if (Array.isArray(o.extra)) s += o.extra.map(textOf).join('');
+  return s;
+}
+
+/** ClientInformation: what the client tells the server of its settings */
+export interface ClientInfo { language: string; viewDistance: number; chatVisibility: number; chatColors: boolean; modelParts: number; mainHand: number; textFiltering: boolean; allowsListing: boolean; particles: number }
+export function writeClientInfo(w: Writer, i: ClientInfo) {
+  w.str(i.language); w.u8(i.viewDistance); w.varInt(i.chatVisibility); w.bool(i.chatColors); w.u8(i.modelParts); w.varInt(i.mainHand); w.bool(i.textFiltering); w.bool(i.allowsListing); w.varInt(i.particles);
+}
+
+/** MD5 (RFC 1321), for the offline UUID */
+function md5Bytes(msg: Uint8Array): Uint8Array {
+  const s = [7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21];
+  const K = Array.from({ length: 64 }, (_, i) => Math.floor(Math.abs(Math.sin(i + 1)) * 2 ** 32) >>> 0);
+  const len = msg.length, n = (((len + 8) >> 6) + 1) * 64, b = new Uint8Array(n);
+  b.set(msg); b[len] = 0x80;
+  const dv = new DataView(b.buffer); dv.setUint32(n - 8, (len * 8) >>> 0, true); dv.setUint32(n - 4, Math.floor((len * 8) / 2 ** 32), true);
+  let a0 = 0x67452301, b0 = 0xefcdab89, c0 = 0x98badcfe, d0 = 0x10325476;
+  for (let off = 0; off < n; off += 64) {
+    let A = a0, B = b0, C = c0, D = d0;
+    for (let i = 0; i < 64; i++) {
+      let F: number, g: number;
+      if (i < 16) { F = (B & C) | (~B & D); g = i; } else if (i < 32) { F = (D & B) | (~D & C); g = (5 * i + 1) % 16; } else if (i < 48) { F = B ^ C ^ D; g = (3 * i + 5) % 16; } else { F = C ^ (B | ~D); g = (7 * i) % 16; }
+      F = (F + A + K[i] + dv.getUint32(off + g * 4, true)) >>> 0;
+      A = D; D = C; C = B; B = (B + ((F << s[i]) | (F >>> (32 - s[i])))) >>> 0;
+    }
+    a0 = (a0 + A) >>> 0; b0 = (b0 + B) >>> 0; c0 = (c0 + C) >>> 0; d0 = (d0 + D) >>> 0;
+  }
+  const out = new Uint8Array(16), ov = new DataView(out.buffer);
+  ov.setUint32(0, a0, true); ov.setUint32(4, b0, true); ov.setUint32(8, c0, true); ov.setUint32(12, d0, true);
+  return out;
+}

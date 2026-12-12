@@ -60,6 +60,8 @@ class ResultSlot extends Slot {
 
 export abstract class Menu {
   slots: Slot[] = [];
+  /** the server's id of this menu when it is a server's container (multiplayer: 0 for the inventory menu) */
+  remoteId: number | undefined = undefined;
   /** the stack on the cursor lives in a box, so that the creative item picker can share the one of the inventory menu */
   cursor: { stack: ItemStack | null } = { stack: null };
   get carried(): ItemStack | null { return this.cursor.stack; }
@@ -81,7 +83,7 @@ export abstract class Menu {
   /** the menu closes: what the cursor holds and what lies in temporary slots goes back to the player */
   removed() { if (this.carried) { this.giveBack(this.carried); this.carried = null; } }
   /** Inventory.placeItemBackInInventory: into the inventory, the rest on the ground */
-  protected giveBack(s: ItemStack) { this.host.give(s); if (s.count > 0) this.host.drop(s); }
+  protected giveBack(s: ItemStack) { if (this.remoteId !== undefined) return; this.host.give(s); if (s.count > 0) this.host.drop(s); }
   private same(a: ItemStack | null, b: ItemStack | null) { return this.host.items.same(a, b); }
   private max(s: ItemStack) { return this.host.items.maxStack(s.id); }
   /** Slot.safeInsert: moves up to `amount` items of the stack into the slot, returns what is left of the stack */
@@ -355,10 +357,12 @@ export class CraftingMenu extends CraftingBase {
 /** ChestMenu: rows of nine container slots (one or two chests), then the player inventory */
 export class ChestMenu extends Menu {
   rows: number;
-  constructor(host: MenuHost, lists: StackList[], private onClose: () => void = () => {}) {
+  /** `rows`: one list of that many rows (a server's generic_9xN menu) instead of three rows a list */
+  constructor(host: MenuHost, lists: StackList[], private onClose: () => void = () => {}, rows?: number) {
     super(host);
-    this.rows = lists.length * 3;
-    lists.forEach((list, k) => { for (let y = 0; y < 3; y++) for (let x = 0; x < 9; x++) this.add(new Slot(list, x + y * 9, 8 + x * 18, 18 + (k * 3 + y) * 18)); });
+    this.rows = rows ?? lists.length * 3;
+    if (rows !== undefined) { for (let y = 0; y < rows; y++) for (let x = 0; x < 9; x++) this.add(new Slot(lists[0], x + y * 9, 8 + x * 18, 18 + y * 18)); }
+    else lists.forEach((list, k) => { for (let y = 0; y < 3; y++) for (let x = 0; x < 9; x++) this.add(new Slot(list, x + y * 9, 8 + x * 18, 18 + (k * 3 + y) * 18)); });
     this.addInventory(8, 103 + (this.rows - 4) * 18);
   }
   quickMove(index: number): ItemStack | null {

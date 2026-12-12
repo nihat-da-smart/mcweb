@@ -151,6 +151,8 @@ export class Chat {
     // (a mod's own command, or a mod that keeps the line from the chat)
     if (msg.startsWith('/') && this.game.mods.command(msg.slice(1))) return;
     if (!msg.startsWith('/') && this.game.mods.emit('chat', { message: msg }).cancelled) return;
+    // (on a server: the server reads it, and sends back what is to show)
+    if (this.game.remote) { this.game.remote.chat(msg); return; }
     if (msg.startsWith('/')) perform(playerSource(this.game), msg.slice(1));
     else this.add(decorateChat(this.game, 'chat', this.game.cmdEntities.player().display(), msg), false, 'player');
   }

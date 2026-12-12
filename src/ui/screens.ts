@@ -20,6 +20,7 @@ import { AdvancementsScreen } from './advancements';
 import { NowPlayingToast } from './toasts';
 import { PackSelectionScreen, AlertScreen } from './packscreen';
 import { ModsScreen } from './modscreen';
+import { MultiplayerWarningScreen } from './multiplayer';
 import { LanguageSelectScreen, CreditsAndAttributionScreen } from './language';
 import { DataPacks, isExperimental } from '../game/datapacks';
 import { Store } from '../engine/storage';
@@ -30,7 +31,7 @@ export class TitleScreen extends Screen {
   init() {
     const a = this.game.uiAssets, l = Math.floor(this.height / 4) + 48, cx = this.width / 2;
     this.add(new Button(cx - 100, l, 200, 20, a.tr('menu.singleplayer'), () => this.ui.open(new SelectWorldScreen(this.game, this))));
-    this.add(new Button(cx - 100, l + 24, 200, 20, a.tr('menu.multiplayer'), () => {})).active = false;
+    this.add(new Button(cx - 100, l + 24, 200, 20, a.tr('menu.multiplayer'), () => this.ui.open(MultiplayerWarningScreen.open(this.game, this))));
     // (Realms has no counterpart here: half of its place goes to the mods, MODDING.md)
     this.add(new Button(cx - 100, l + 48, 98, 20, a.tr('menu.online'), () => {})).active = false;
     this.add(new Button(cx + 2, l + 48, 98, 20, 'Mods', () => this.ui.open(new ModsScreen(this.game, this))));

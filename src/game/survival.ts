@@ -184,7 +184,7 @@ export class Survival {
     this.recipes.curse = (id) => this.ench.inTag(id, 'curse');
     this.blockEntities = new BlockEntities(game);
     this.transfer = new Transfer(game);
-    this.host = { items: this.items, inventory: this.inv, give: (s) => this.inv.add(s), drop: (s, thrown) => { this.throwItem(s, false, thrown); }, creative: () => this.creative,
+    this.host = { items: this.items, inventory: this.inv, give: (s) => this.inv.add(s), drop: (s, thrown) => { const r = this.game.remote; if (r) { if (this.creative) r.boxes.creativeDrop(s); return; } this.throwItem(s, false, thrown); }, creative: () => this.creative,
       bound: (s) => this.ench.has(s, 'prevent_armor_change'), crafted: (s) => game.maps?.postProcess(s), stat: (t, id, n) => this.stats.award(t, id, n), get adv() { return game.advancements; },
       // ResultContainer.setRecipeUsed: with limited crafting only the recipes the player knows make anything
       canUseRecipe: (id) => !game.rules.limitedCrafting || this.recipes.isSpecial(id) || game.advancements.recipes.has(id),
@@ -548,6 +548,8 @@ export class Survival {
   /** ItemCooldowns */
   isOnCooldown(id: string | null | undefined): boolean { const c = id ? this.cooldowns.get(id) : undefined; return !!c && c[1] > this.tickCount; }
   cooldownPercent(id: string, a: number): number { const c = this.cooldowns.get(id); return c ? Math.min(Math.max((c[1] - (this.tickCount + a)) / (c[1] - c[0]), 0), 1) : 0; }
+  /** a client's tick on a server: the clock cooldowns run by, the hurt flash, the death animation (the server does the rest) */
+  remoteTicks() { this.tickCount++; if (this.hurtTime > 0) this.hurtTime--; if (this.dead) { if (this.deathTime < 20) this.deathTime++; } else this.deathTime = 0; }
   addCooldown(id: string, ticks: number) { this.cooldowns.set(id, [this.tickCount, this.tickCount + ticks]); }
   /** ItemStack.hurtAndBreak for a slot of the inventory: the item wears, and breaks when it is worn out */
   /** `becomes`: ItemStack.hurtAndConvertOnBreak, what is left in the hand when it breaks (a carrot on a stick's fishing rod) */
@@ -912,6 +914,8 @@ export class Survival {
   /** the player pressed respawn */
   respawn() {
     const g = this.game, p = g.player;
+    // (on a server the server brings the player back: ServerboundClientCommandPacket PERFORM_RESPAWN)
+    if (g.remote) { g.remote.clientCommand(0); return; }
     // PlayerList.respawn: the old player is removed as killed, where it lay (LivingEntity.triggerOnDeathMobEffects: weaving,
     // oozing and wind charged go off there)
     if (this.dead) g.mobs.deathEffects(null, this.effects);
@@ -1360,7 +1364,9 @@ export class Survival {
     const air = (g.info.flags[state] & F.AIR) !== 0;
     // MultiPlayerGameMode.startDestroyBlock: the tutorial hears of the start
     g.tutorial.onDestroyBlock(state, 0);
-    if (!air && this.progressPerTick(state) >= 1) { this.destroyBlock(h.x, h.y, h.z); return true; }
+    // (on a server: a dig of another block ends, this one starts; the server breaks it, this side only shows it)
+    if (g.remote) { if (this.destroying) g.remote.dig(2, this.destroyX, this.destroyY, this.destroyZ, this.destroyFace); g.remote.dig(0, h.x, h.y, h.z, h.face); }
+    if (!air && this.progressPerTick(state) >= 1) { if (g.remote) g.remote.predictBreak(h.x, h.y, h.z); else this.destroyBlock(h.x, h.y, h.z); return true; }
     this.destroying = true; this.destroyX = h.x; this.destroyY = h.y; this.destroyZ = h.z; this.destroyFace = h.face;
     this.destroyingItem = this.inv.held ? this.items.copy(this.inv.held) : null; this.destroyProgress = 0; this.destroyTicks = 0; this.destroyStart = g.gameTime;
     g.effects.hitBlock(h.x, h.y, h.z, h.face, state); this.hitSound(state, h.x, h.y, h.z);
@@ -1380,11 +1386,16 @@ export class Survival {
     if (g.info.flags[state] & F.AIR) { this.destroying = false; return false; }
     this.destroyProgress += this.progressPerTick(state); this.destroyTicks++; this.destroyFace = h.face;
     g.tutorial.onDestroyBlock(state, Math.min(Math.max(this.destroyProgress, 0), 1));
-    if (this.destroyProgress >= 1) { this.destroying = false; this.destroyBlock(h.x, h.y, h.z); this.destroyProgress = 0; this.destroyTicks = 0; this.destroyDelay = 5; }
+    if (this.destroyProgress >= 1) {
+      this.destroying = false;
+      if (g.remote) { g.remote.dig(3, h.x, h.y, h.z, h.face); g.remote.predictBreak(h.x, h.y, h.z); } else this.destroyBlock(h.x, h.y, h.z);
+      this.destroyProgress = 0; this.destroyTicks = 0; this.destroyDelay = 5;
+    }
     return true;
   }
   stopDestroy() {
     if (!this.destroying) return;
+    this.game.remote?.dig(2, this.destroyX, this.destroyY, this.destroyZ, this.destroyFace);
     this.game.tutorial.onDestroyBlock(this.game.world.getState(this.destroyX, this.destroyY, this.destroyZ), -1);
     this.destroying = false; this.destroyProgress = 0; this.resetAttackStrength();
   }
