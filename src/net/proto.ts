@@ -63,6 +63,8 @@ export interface Configured {
   registryData: Map<string, Map<string, Tag>>;
   tags: Map<string, Map<string, number[]>>;
   features: string[];
+  /** the server's links, when it sent them while configuring */
+  serverLinks?: { label: unknown; url: string }[];
   profile: { uuid: string; name: string };
 }
 export interface LoginHooks {
@@ -88,6 +90,16 @@ export async function offlineUuid(name: string): Promise<string> {
  * ConnectScreen and ClientHandshakePacketListenerImpl through ClientConfigurationPacketListenerImpl: connects, logs in
  * as `name` and answers the configuration phase. Resolves with the connection in the play phase.
  */
+/** ClientboundServerLinksPacket (ClientCommonPacketListenerImpl.handleServerLinks): a known kind or a name of its own, and an address; those that are not http or https are dropped */
+export function readServerLinks(r: Reader): { label: unknown; url: string }[] {
+  const links: { label: unknown; url: string }[] = [], KNOWN = ['report_bug', 'community_guidelines', 'support', 'status', 'feedback', 'community', 'website', 'forums', 'news', 'announcements'];
+  const n = r.varInt();
+  for (let i = 0; i < n; i++) {
+    const known = r.bool(), label = known ? { translate: 'known_server_link.' + (KNOWN[r.varInt()] ?? 'report_bug') } : readComponent(r), url = r.str();
+    try { const u = new URL(url); if (u.protocol === 'http:' || u.protocol === 'https:') links.push({ label, url }); } catch { /* (an address that does not parse) */ }
+  }
+  return links;
+}
 /** ClientboundTransferPacket: the server sends the player on to another (ConnectScreen.startConnecting with a TransferState) */
 export class TransferError extends Error { constructor(readonly host: string, readonly port: number) { super('Transferred to ' + host + ':' + port); } }
 /** the cookies servers stored (ClientboundStoreCookiePacket), carried to a server the player is transferred to */
@@ -172,7 +184,8 @@ export function configure(c: Connection, cfg: Configured, info: ClientInfo, hook
           }
           case 'update_tags': readTags(r, cfg.tags); return;
           case 'update_enabled_features': cfg.features = r.list(() => r.id()); return;
-          case 'custom_payload': case 'reset_chat': case 'custom_report_details': case 'server_links': case 'clear_dialog': case 'show_dialog': case 'post_effects': return;
+          case 'server_links': cfg.serverLinks = readServerLinks(r); return;
+          case 'custom_payload': case 'reset_chat': case 'custom_report_details': case 'clear_dialog': case 'show_dialog': case 'post_effects': return;
           case 'cookie_request': answerCookie(c, cookies, r.id()); return;
           case 'store_cookie': { const key = r.id(); storeCookie(cookies, key, r.byteArray()); return; }
           case 'resource_pack_push': {

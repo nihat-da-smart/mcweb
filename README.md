@@ -1326,6 +1326,8 @@ What works on a server:
   down is there at once (with its sound, the stack one less), doors, trapdoors, fence gates, buttons, comparators
   and repeaters work at once (with their sounds); each comes back if the server says no (the acknowledgement of each
   action); digging tells the server when you turn to another face
+- the server's links (its website, rules, bug tracker...): Server Links... on the pause menu; the toast that chat
+  cannot be verified (there is no account to verify it with), as the game shows it
 - Social Interactions (P, or the player reporting button of the pause menu): the players of the server and those
   seen since you joined, with their faces, and a button that hides a player's chat messages (or shows them again);
   reporting and blocking need a Microsoft account, so they are off

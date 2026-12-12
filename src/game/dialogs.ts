@@ -59,7 +59,11 @@ export interface Dialog {
   onCancel: DialogAction | null;
 }
 /** what a dialog's id or a tag of them comes to (the registry: the game's data) */
-export interface DialogSource { byId(id: string): unknown | undefined; tag(id: string): string[]; tr(key: string): string }
+export interface DialogSource {
+  byId(id: string): unknown | undefined; tag(id: string): string[]; tr(key: string): string;
+  /** DialogConnectionAccess.serverLinks: the server's links (a label component and the address) */
+  serverLinks?(): { label: unknown; url: string }[];
+}
 
 const ns = (id: string) => (id.includes(':') ? id : 'minecraft:' + id);
 const bool = (v: unknown, d: boolean) => (v === undefined ? d : v === true || v === 1 || v === 'true');
@@ -165,8 +169,11 @@ export function parseDialog(v: unknown, src: DialogSource, depth = 0): Dialog {
       d.type = 'multi_action'; d.list = list; d.exit = exit(); d.columns = positive(o.columns, 2); d.onCancel = d.exit?.action ?? null; break;
     }
     case 'server_links': {
-      // (no server: no links)
-      d.type = 'server_links'; d.exit = exit(); d.columns = positive(o.columns, 2); d.onCancel = d.exit?.action ?? null; width(o.button_width, 150); break;
+      // ServerLinksDialogScreen.createListActions: a button for each of the server's links, which opens its address
+      const bw = width(o.button_width, 150);
+      d.type = 'server_links'; d.exit = exit(); d.columns = positive(o.columns, 2); d.onCancel = d.exit?.action ?? null;
+      d.list = (src.serverLinks?.() ?? []).map((l) => ({ label: l.label, width: bw, action: { kind: 'static', click: { action: 'open_url', url: l.url } } }));
+      break;
     }
     case 'dialog_list': {
       // (Dialog.LIST_CODEC: a tag of dialogs, a list of them, or one; each button opens one, titled with its external title)

@@ -374,7 +374,7 @@ export class Game {
   /** the dialogs of the game's data, and the tags that list them */
   dialogSource(): DialogSource {
     const gd = this.survival.gameData as { dialogs?: Record<string, unknown>; dialogTags?: Record<string, string[]> }, a = this.uiAssets;
-    return { byId: (id) => gd.dialogs?.[id.replace(/^minecraft:/, '')], tag: (id) => gd.dialogTags?.[id.replace(/^minecraft:/, '')] ?? [], tr: (k) => a.tr(k) };
+    return { byId: (id) => gd.dialogs?.[id.replace(/^minecraft:/, '')], tag: (id) => gd.dialogTags?.[id.replace(/^minecraft:/, '')] ?? [], tr: (k) => a.tr(k), serverLinks: () => this.remote?.serverLinks ?? [] };
   }
   /** ServerPlayer.openDialog and ClientPacketListener.showDialog: the dialog over `previous` (a dialog that does not read is left alone) */
   /**
@@ -383,6 +383,8 @@ export class Game {
    */
   dialogOfTag(tag: string, list: string): string | null {
     const ids = (this.survival.gameData as { dialogTags?: Record<string, string[]> }).dialogTags?.[tag] ?? [];
+    // (PauseScreen.getCustomAdditions: with none of its own, the server's links, when it sent any)
+    if (ids.length === 0 && tag === 'pause_screen_additions' && this.remote?.serverLinks.length) return 'minecraft:server_links';
     return ids.length === 0 ? null : ids.length === 1 ? ids[0] : list;
   }
   /** Dialog.common().computeExternalTitle: its external title, else its title */

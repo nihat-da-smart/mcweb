@@ -12,7 +12,7 @@ import type { ServerWaypoint } from '../game/waypoints';
 import { BOOK_TYPES, type BookType, type RecipeDisplay, type RemoteBook } from '../game/recipebook';
 import { Reader } from './buf';
 import { readTag } from './nbt';
-import { readComponent, readTags, textOf, answerCookie, storeCookie, configure, type Configured, type Cookies, type ClientInfo, type LoginHooks } from './proto';
+import { readComponent, readTags, textOf, answerCookie, storeCookie, configure, readServerLinks, type Configured, type Cookies, type ClientInfo, type LoginHooks } from './proto';
 import { renderText } from '../game/cmd/text';
 import { decorateChat } from '../game/chattypes';
 import { blockArray } from '../shared/shared';
@@ -118,6 +118,7 @@ export class RemoteSession {
     };
     conn.onClose = (why) => this.end(why);
     this.dimTypes = cfg.registries.get('dimension_type') ?? [];
+    this.serverLinks = cfg.serverLinks ?? [];
     this.ents = new RemoteEntities(this, this.ctx);
     this.pistons = new RemotePistons(g);
     this.skins = new SkinLoader(g, (uuid, skin) => {
@@ -142,10 +143,14 @@ export class RemoteSession {
     this.reconfiguration = configure(this.conn, cfg, this.setup.info, this.setup.hooks, this.cookies).then((early) => ({ cfg, early }));
     this.queue.push(['@reconfigure', new Uint8Array(0)]);
   }
+  /** ServerLinks: what the server links to (its bug tracker, guidelines, website...), for the server_links dialog */
+  serverLinks: { label: unknown; url: string }[] = [];
   /** the words the server added to what chat suggests (ClientSuggestionProvider.customCompletionSuggestions) */
   readonly customCompletions = new Set<string>();
   /** getCustomTabSugggestions: the names of the players online, and the server's own words */
   customTabSuggestions(): string[] { const out = new Set<string>(); for (const p of this.ents.players.values()) out.add(p.name); for (const w of this.customCompletions) out.add(w); return [...out]; }
+  /** what one connection and those it leads to (transfers, new configurations) share (TransferState, CommonListenerCookie) */
+  chain: { warnedInsecure: boolean } = { warnedInsecure: false };
   /** the cookies servers stored (for this server and any it transfers the player to) */
   cookies: Cookies = new Map();
   /** where the server sent the player (ClientboundTransferPacket), set as the session ends for it */
@@ -269,7 +274,8 @@ export class RemoteSession {
       }
       case 'change_difficulty': r.u8(); r.bool(); return;
       case 'set_default_spawn_position': { r.id(); const [x, y, z] = r.pos(); g.worldSpawn = [x, y, z]; return; }
-      case 'server_data': this.motd = readComponent(r); return;
+      // (ClientboundServerDataPacket: the server's message of the day and its icon, which the server list shows when it pings)
+      case 'server_data': this.motd = readComponent(r); r.opt(() => r.byteArray()); return;
       case 'tab_list': this.tabHeader = readComponent(r); this.tabFooter = readComponent(r); return;
       case 'set_action_bar_text': g.overlayMessage(this.text(readComponent(r))); return;
       case 'set_title_text': g.setTitle(this.text(readComponent(r))); return;
@@ -498,7 +504,8 @@ export class RemoteSession {
         this.transients.push({ x, y, z, state, rev: c ? c.rev : 0, until: performance.now() + 1000 });
         return;
       }
-      case 'game_rule_values': case 'debug_sample': case 'custom_report_details': case 'server_links': case 'tag_query': case 'test_instance_block_status':
+      case 'server_links': this.serverLinks = readServerLinks(r); return;
+      case 'game_rule_values': case 'debug_sample': case 'custom_report_details': case 'tag_query': case 'test_instance_block_status':
       case 'game_test_highlight_pos': case 'move_minecart_along_track': r.rest(); return;
       // ClientSuggestionProvider.modifyCustomCompletions: ADD, REMOVE or SET the words chat suggests besides the players' names
       case 'custom_chat_completions': {
@@ -558,6 +565,13 @@ export class RemoteSession {
     this.g.rules.reducedDebugInfo = this.reducedDebugInfo;
     const s = this.spawnInfo(r);
     r.bool(); this.enforcesSecureChat = r.bool();
+    // (ClientPacketListener.handleLogin: without an account the chat cannot be verified, so this toast shows once for
+    // the connection, a transfer or a new configuration included)
+    if (!this.chain.warnedInsecure) {
+      this.chain.warnedInsecure = true;
+      const a = this.g.uiAssets;
+      this.g.toasts.add(new SystemToast(this.g, 'unsecure_server_warning', a.tr('multiplayer.unsecureserver.toast.title'), a.tr('multiplayer.unsecureserver.toast'), 10000));
+    }
     this.setDimension(s.dimType, s.dim);
     this.mode = s.mode;
     // (the game mode is set once the world is open: Game.openRemote)
