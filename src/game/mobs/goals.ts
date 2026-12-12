@@ -1,7 +1,7 @@
 // GoalSelector and the goals of the farm animals: Float, Panic, Breed, Tempt, FollowParent, WaterAvoidingRandomStroll,
 // LookAtPlayer, RandomLookAround, with the position pickers of RandomPos / LandRandomPos / DefaultRandomPos.
 import { F } from '../../shared/stateinfo';
-import type { Mob, Target } from './entity';
+import type { Mob, Target, PlayerRef } from './entity';
 import { bowPower, triangle } from '../combat';
 import { pathTypeAt } from './path';
 
@@ -239,17 +239,20 @@ export class WaterAvoidingRandomStrollGoal extends RandomStrollGoal {
 }
 export class LookAtPlayerGoal extends Goal {
   private time = 0; private looking = false;
-  constructor(private mob: Mob, private dist: number, private probability = 0.02) { super(); this.flags = LOOK; }
+  /** onlyHorizontal: it turns towards the player without raising or lowering its head (the shulker) */
+  constructor(private mob: Mob, private dist: number, private probability = 0.02, private onlyHorizontal = false) { super(); this.flags = LOOK; }
   canUse() {
     const m = this.mob, p = m.world.player;
     if (m.rnd.float() >= this.probability) return false;
-    // TargetingConditions.forNonCombat().range: a living player in range and in sight (EntitySelector.notRiding: not one riding it)
-    this.looking = p.alive && p.vehicle !== m && m.distSq(p.x, p.y, p.z) <= this.dist * this.dist && m.canSee(p.x, p.eyeY, p.z);
+    // TargetingConditions.forNonCombat().range: a player in range (less far when sneaking or invisible: getVisibilityPercent)
+    // and in sight, not a spectator (canBeSeenByAnyone), not one riding it (EntitySelector.notRiding)
+    const r = Math.max(this.dist * visibilityPercent(p, m), 2);
+    this.looking = p.alive && !p.spectator && p.vehicle !== m && m.distSq(p.x, p.y, p.z) <= r * r && m.canSee(p.x, p.eyeY, p.z);
     return this.looking;
   }
   canContinue() { const m = this.mob, p = m.world.player; return p.alive && m.distSq(p.x, p.y, p.z) <= this.dist * this.dist && this.time > 0; }
   start() { this.time = this.delay(40 + this.mob.rnd.int(40)); }
-  tick() { const p = this.mob.world.player; if (p.alive) { this.mob.lookCtl.setLookAt(p.x, p.eyeY, p.z); this.time--; } }
+  tick() { const m = this.mob, p = m.world.player; if (p.alive) { m.lookCtl.setLookAt(p.x, this.onlyHorizontal ? m.eyeY : p.eyeY, p.z); this.time--; } }
 }
 /** LookAtPlayerGoal with another kind to look at: the nearest such mob within range (three blocks up and down), in sight */
 export class LookAtMobGoal extends Goal {
@@ -261,7 +264,8 @@ export class LookAtMobGoal extends Goal {
     for (const o of m.world.mobs) {
       if (o === m || !o.alive || !this.pick(o) || Math.abs(o.y - m.y) > 3 + m.height) continue;
       const q = (o.x - m.x) ** 2 + (o.y - m.eyeY) ** 2 + (o.z - m.z) ** 2;
-      if (q < bd && m.distSq(o.x, o.y, o.z) <= d * d && m.canSee(o.x, o.eyeY, o.z)) { best = o; bd = q; }
+      const r = Math.max(d * visibilityPercent(o, m), 2);
+      if (q < bd && m.distSq(o.x, o.y, o.z) <= r * r && m.canSee(o.x, o.eyeY, o.z)) { best = o; bd = q; }
     }
     this.at = best; return !!best;
   }
@@ -300,9 +304,11 @@ export class TemptGoal extends Goal {
   canUse() {
     if (this.calm > 0) { this.calm--; return false; }
     const m = this.mob, p = m.world.player;
-    // TEMPT_RANGE 10, no line of sight needed
+    // TEMPT_TARGETING: within the TEMPT_RANGE attribute (ten for animals; less far from a sneaking or invisible player), no
+    // line of sight needed, not a spectator
     const tempts = (id: string | null) => !!id && ((!!this.tag && m.world.inTag(id, this.tag)) || this.items.includes(id));
-    return p.alive && m.distSq(p.x, p.y, p.z) <= 100 && (tempts(p.held) || tempts(p.offhand));
+    const r = Math.max(m.attrValue('tempt_range') * visibilityPercent(p, m), 2);
+    return p.alive && !p.spectator && m.distSq(p.x, p.y, p.z) <= r * r && (tempts(p.held) || tempts(p.offhand));
   }
   stop() { this.mob.nav.stop(); this.calm = reduced(100); }
   tick() {
@@ -369,24 +375,45 @@ export function spawnChildFromBreeding(m: Mob, p: Mob, noChild = false): Mob | n
 // (TamableAnimal.canAttack: a tame animal never turns on its owner, the player)
 // (TargetingConditions.test: never one on its own team, Entity.isAlliedTo)
 // (LivingEntity.canAttack: no player on Peaceful, nor one that cannot be seen as an enemy; Mob.canAttack: never a ghast)
-const canAttack = (mob: Mob, t: Target | null): t is Target => !!t && t !== mob && t.alive && !t.creative && !(t.isPlayer && (mob.data.tame || mob.world.difficultyId() === 0)) && !(!t.isPlayer && (t as Mob).def.type === 'ghast') && !(mob.baby && mob.def.babyHarmless) && !mob.world.allied?.(mob, t);
+const canAttack = (mob: Mob, t: Target | null): t is Target => !!t && t !== mob && t.alive && !t.creative && !(t.isPlayer && (mob.data.tame || mob.world.difficultyId() === 0)) && !(!t.isPlayer && ((t as Mob).def.type === 'ghast' || !!(t as Mob).data.invulnerable)) && !(mob.baby && mob.def.babyHarmless) && !mob.world.allied?.(mob, t);
 /** TargetingConditions.forCombat: a living survival player within the follow range (sneaking shortens it), in sight if asked */
+/** Item.Properties.loweredMobVisibility: the heads that, worn, halve how far mobs of their kind see one (the mob_visibility component) */
+const HEAD_VISIBILITY: Record<string, string[]> = { skeleton_skull: ['skeleton'], zombie_head: ['zombie'], creeper_head: ['creeper'], piglin_head: ['piglin', 'piglin_brute'] };
+/**
+ * LivingEntity.getVisibilityPercent: how much of its range a mob (`by`) sees one from. A sneaking player four fifths; an
+ * invisible one seven tenths of the share of its armour slots that hold something (a tenth at least); a head of the
+ * looker's kind, worn, half
+ */
+export function visibilityPercent(t: Target, by: Mob | null): number {
+  let v = t.isPlayer && t.sneaking ? 0.8 : 1;
+  const pl = t.isPlayer ? (t as PlayerRef) : null, mob = pl ? null : (t as Mob);
+  const gear = pl ? null : ((mob!.data.armor as ({ id: string } | null)[] | undefined) ?? null);
+  if (pl ? pl.invisible : mob!.invisible) {
+    const worn = pl ? pl.armor.filter(Boolean).length : (gear ?? []).filter(Boolean).length;
+    v *= 0.7 * Math.max(worn / 4, 0.1);
+  }
+  const head = pl ? pl.head : gear?.[0]?.id ?? null;
+  if (by && head && HEAD_VISIBILITY[head.replace('minecraft:', '')]?.includes(by.def.type)) v *= 0.5;
+  return v;
+}
 function attackable(mob: Mob, mustSee: boolean): boolean {
   const p = mob.world.player;
   if (!p.alive || p.creative || mob.world.difficultyId() === 0 || mob.world.allied?.(mob, p)) return false;
-  const range = Math.max(mob.followRange * (p.sneaking ? 0.8 : 1), 2);
+  const range = Math.max(mob.followRange * visibilityPercent(p, mob), 2);
   if (mob.distSq(p.x, p.y, p.z) > range * range) return false;
   return !mustSee || mob.canSee(p.x, p.eyeY, p.z);
 }
 /** TargetGoal: a target is kept while it can be attacked, is within the follow range and has been seen lately */
 export abstract class TargetGoal extends Goal {
   private unseen = 0; protected targetMob: Target | null = null; protected unseenMemory = 60;
+  /** mustSee: a target out of sight is given up after unseenMemory ticks (when false, kept as long as it is in range) */
+  protected mustSee = true;
   constructor(protected mob: Mob) { super(); this.flags = TARGET; }
   start() { this.unseen = 0; }
   canContinue() {
     const m = this.mob, t = m.target ?? this.targetMob;
     if (!canAttack(m, t) || m.distSq(t.x, t.y, t.z) > m.followRange * m.followRange) return false;
-    if (m.canSee(t.x, t.eyeY, t.z)) this.unseen = 0; else if (++this.unseen > reduced(this.unseenMemory)) return false;
+    if (this.mustSee) { if (m.canSee(t.x, t.eyeY, t.z)) this.unseen = 0; else if (++this.unseen > reduced(this.unseenMemory)) return false; }
     m.target = t; return true;
   }
   stop() { this.mob.target = null; this.targetMob = null; }
@@ -669,7 +696,7 @@ export class AvoidEntityGoal extends Goal {
     let best: Target | null = null, bd = Infinity;
     const test = (t: Target, tb: number[]) => {
       if (!(tb[3] > b[0] - md && tb[0] < b[3] + md && tb[4] > b[1] - 3 && tb[1] < b[4] + 3 && tb[5] > b[2] - md && tb[2] < b[5] + md)) return;
-      const range = Math.max(md * (t.sneaking ? 0.8 : 1), 2), d = m.distSq(t.x, t.y, t.z);
+      const range = Math.max(md * visibilityPercent(t, m), 2), d = m.distSq(t.x, t.y, t.z);
       if (d > range * range || d >= bd || !m.canSee(t.x, t.eyeY, t.z)) return;
       best = t; bd = d;
     };
@@ -728,25 +755,29 @@ export abstract class MoveToBlockGoal extends Goal {
 // ---------------- mob targets and tame animals
 /**
  * NearestAttackableTargetGoal for mobs that a test picks (prey, skeletons): now and then the nearest within the follow range
- * (four blocks up and down), in sight if asked; `when` keeps it from running (NonTameRandomTargetGoal: only when wild)
+ * (getTargetSearchArea: the box grown by the range every way, up and down too), always in sight (TargetingConditions checks
+ * the line of sight; mustSee only decides whether a target out of sight is given up later); `when` keeps it from running (NonTameRandomTargetGoal: only when wild)
  */
 export class NearestMobTargetGoal extends TargetGoal {
   private found: Mob | null = null;
-  constructor(mob: Mob, private pick: (o: Mob) => boolean, private mustSee: boolean, private interval = 10, private when: () => boolean = () => true, private rangeScale = 1) { super(mob); }
+  constructor(mob: Mob, private pick: (o: Mob) => boolean, mustSee: boolean, private interval = 10, private when: () => boolean = () => true, private rangeScale = 1) { super(mob); this.mustSee = mustSee; }
   canUse() {
     const m = this.mob;
     if (!this.when() || (this.interval > 0 && m.rnd.int(reduced(this.interval)) !== 0)) return false;
-    const r = m.followRange * this.rangeScale, ey = m.eyeY, b = m.box(); let best: Mob | null = null, bd = Infinity;
+    const r = m.followRange * this.rangeScale, ey = m.eyeY, b = m.box(), [ax, ay, az] = this.area(r); let best: Mob | null = null, bd = Infinity;
     for (const o of m.world.mobs) {
-      if (o === m || !o.alive || !this.pick(o)) continue;
-      const q = o.box(); if (!(q[3] > b[0] - r && q[0] < b[3] + r && q[4] > b[1] - 4 && q[1] < b[4] + 4 && q[5] > b[2] - r && q[2] < b[5] + r)) continue;
-      const d = (o.x - m.x) ** 2 + (o.y - ey) ** 2 + (o.z - m.z) ** 2;
-      if (d >= bd || m.distSq(o.x, o.y, o.z) > r * r || (this.mustSee && !m.canSee(o.x, o.eyeY, o.z))) continue;
+      // (TargetingConditions.forCombat: one the mob can attack and is not allied to)
+      if (o === m || !o.alive || !this.pick(o) || !canAttack(m, o)) continue;
+      const q = o.box(); if (!(q[3] > b[0] - ax && q[0] < b[3] + ax && q[4] > b[1] - ay && q[1] < b[4] + ay && q[5] > b[2] - az && q[2] < b[5] + az)) continue;
+      const d = (o.x - m.x) ** 2 + (o.y - ey) ** 2 + (o.z - m.z) ** 2, vr = Math.max(r * visibilityPercent(o, m), 2);
+      if (d >= bd || m.distSq(o.x, o.y, o.z) > vr * vr || !m.canSee(o.x, o.eyeY, o.z)) continue;
       best = o; bd = d;
     }
     this.found = best; return !!best;
   }
   start() { this.mob.target = this.targetMob = this.found; super.start(); }
+  /** getTargetSearchArea: how far the box is grown across, up and down, and along */
+  protected area(r: number): number[] { return [r, r, r]; }
 }
 /** SitWhenOrderedToGoal: a tame animal told to sit sits down (on the ground, out of the water, unless its owner is under attack nearby) */
 export class SitWhenOrderedToGoal extends Goal {
@@ -792,7 +823,8 @@ export class FollowOwnerGoal extends Goal {
 /** OwnerHurtByTargetGoal and OwnerHurtTargetGoal: a tame animal goes for whoever last hurt its owner, or whatever its owner last hit */
 export class OwnerTargetGoal extends TargetGoal {
   private stamp = -1; private found: Target | null = null;
-  constructor(mob: Mob, private hurtBy: boolean, private wants: (t: Target) => boolean) { super(mob); }
+  // (OwnerHurtByTargetGoal and OwnerHurtTargetGoal: TargetGoal(mob, false), kept out of sight)
+  constructor(mob: Mob, private hurtBy: boolean, private wants: (t: Target) => boolean) { super(mob); this.mustSee = false; }
   canUse() {
     const m = this.mob, p = m.world.player;
     if (!m.data.tame || m.data.sitting) return false;

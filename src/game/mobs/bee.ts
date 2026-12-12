@@ -7,8 +7,7 @@ import { FlyingMoveControl, LookControl } from './nav';
 import { PT } from './path';
 import {
   Goal, MOVE, FloatGoal, BreedGoal, TemptGoal, FollowParentGoal, MeleeAttackGoal, HurtByTargetGoal, TargetGoal, reduced,
-  hoverRandomPos, airAndWaterRandomPos, airRandomPosTowards, withinManhattan, ResetUniversalAngerTargetGoal,
-} from './goals';
+  hoverRandomPos, airAndWaterRandomPos, airRandomPosTowards, withinManhattan, ResetUniversalAngerTargetGoal, visibilityPercent } from './goals';
 import { F } from '../../shared/stateinfo';
 
 const f = Math.fround;
@@ -327,7 +326,7 @@ class BeeBecomeAngryTargetGoal extends TargetGoal {
     const b = this.bee, p = b.world.player;
     if (!this.can() || b.rnd.int(reduced(10)) !== 0) return false;
     if (!p.alive || p.creative || b.world.difficultyId() === 0 || !b.isAngryAtPlayer()) return false;
-    const r = Math.max(b.followRange * (p.sneaking ? 0.8 : 1), 2);
+    const r = Math.max(b.followRange * visibilityPercent(p, b), 2);
     return b.distSq(p.x, p.y, p.z) <= r * r && b.canSee(p.x, p.eyeY, p.z);
   }
   canContinue() { if (this.can() && this.mob.target) return super.canContinue(); this.targetMob = null; return false; }

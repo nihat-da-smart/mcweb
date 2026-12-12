@@ -87,7 +87,8 @@ function prune(d: Dispatcher) {
 export function parseSource(g: Game, perm: number): ParseSource {
   const ns = (id: string) => (id.includes(':') ? id : 'minecraft:' + id), short = (id: string) => id.replace(/^minecraft:/, '');
   const tr = (k: string, ...a: (string | number)[]) => g.uiAssets.tr(k, ...a);
-  const items = Object.keys(g.assets.items ?? {}).filter((i) => i !== 'air').map(ns);
+  // (the item registry, air too: `/item replace ... with air` empties a slot)
+  const items = Object.keys(g.assets.items ?? {}).map(ns);
   const itemTags = Object.keys(g.survival.gameData.itemTags ?? {}).map(ns);
   const blockNames = g.blocks.names.map(ns), blockTags = Object.keys(g.worldgen.blockTags ?? {}).map(ns);
   const mobs = g.mobs.types();

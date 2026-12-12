@@ -110,7 +110,7 @@ export class Mobs {
       thundering: () => g.weather.isThundering(),
       mobGriefing: () => g.rules.mobGriefing !== false,
       rule: (k) => g.rules[k],
-      allied: (a, b) => this.allied(a, b), pushOk: (a, b) => this.pushOk(a, b),
+      allied: (a, b) => this.allied(a, b), inTeam: (t) => !!this.teamOf(t), pushOk: (a, b) => this.pushOk(a, b),
       playerPushable: () => !sv().dead && !sv().spectator && !g.player.onClimbable(),
       playerRiding: () => !!g.player.vehicle,
       damageIs: (type, tag) => g.survival.ench.damageIs(type, tag),
@@ -508,8 +508,27 @@ export class Mobs {
     if (t.isPlayer) return sb.teamOfHolder(this.game.playerName);
     const id = t instanceof Mob ? mobUuidIfAny(t) : null; return id ? sb.teamOfHolder(id) : undefined;
   }
-  /** Entity.isAlliedTo: on the same team */
-  allied(a: Target, b: Target): boolean { const ta = this.teamOf(a); return !!ta && ta === this.teamOf(b); }
+  /** Entity.isAlliedTo: one and the same, or either takes the other for an ally */
+  allied(a: Target, b: Target): boolean { return a === b || this.considersAlly(a, b) || this.considersAlly(b, a); }
+  /**
+   * Entity.considersEntityAsAlly: the same team. TamableAnimal: a tame one (the player's) takes the player and what the player
+   * takes for allies, its own team aside. AbstractIllager: the other illagers too (ILLAGER_FRIENDS) while neither is on a
+   * team. Evoker: the vexes of itself or of an ally. Allay: the player it likes
+   */
+  private considersAlly(a: Target, b: Target): boolean {
+    if (a instanceof Mob) {
+      if (a.data.tame) return b.isPlayer || this.considersAlly(this.player, b);
+      if (a.def.type === 'allay' && b.isPlayer && a.data.liked) return true;
+      const illager = (t: Target) => t instanceof Mob && !!t.def.tags?.has('illager_friends');
+      const friend = (t: Target) => { const ta = this.teamOf(a); return (!!ta && ta === this.teamOf(t)) || (illager(a) && illager(t) && !ta && !this.teamOf(t)); };
+      if (illager(a)) {
+        if (friend(b)) return true;
+        if (a.def.type === 'evoker' && b instanceof Mob && b.def.type === 'vex') { const root = (b as unknown as { owner: Mob | null }).owner; return !!root && (root === a || friend(root)); }
+        return false;
+      }
+    }
+    const ta = this.teamOf(a); return !!ta && ta === this.teamOf(b);
+  }
   /** EntitySelector.pushableBy: what the collision rules of their teams let push each other */
   pushOk(a: Target, b: Target): boolean {
     if (!this.game.scoreboard.teams.size) return true;
@@ -1224,7 +1243,7 @@ export class Mobs {
     pl.x = p.x; pl.y = p.y; pl.z = p.z; pl.eyeY = p.y + p.eyeHeight; pl.yaw = p.yaw; pl.pitch = p.pitch; pl.alive = !sv.dead; pl.creative = sv.invulnerable; pl.spectator = sv.spectator; pl.adventure = sv.mode === 'adventure'; pl.sprinting = p.sprinting; pl.passenger = !!p.vehicle;
     pl.lastHurtBy = sv.lastHurtBy && (sv.lastHurtBy as Mob).alive ? (sv.lastHurtBy as Mob) : null; pl.lastHurtByStamp = sv.lastHurtByStamp;
     pl.lastHurt = sv.lastHurtMob && (sv.lastHurtMob as Mob).alive ? (sv.lastHurtMob as Mob) : null; pl.lastHurtStamp = sv.lastHurtMobStamp;
-    pl.held = sv.inv.held?.id ?? null; pl.offhand = sv.inv.items[40]?.id ?? null; pl.head = sv.inv.items[39]?.id ?? null; for (let i = 0; i < 4; i++) pl.armor[i] = sv.inv.items[36 + i]?.id ?? null; pl.motion[0] = p.x - p.ox; pl.motion[1] = p.y - p.oy; pl.motion[2] = p.z - p.oz; pl.sneaking = p.crouching; pl.height = p.height; pl.width = p.width; pl.moveX = p.xxa; pl.moveZ = p.zza; pl.jumping = !!p.keys?.jump; pl.vehicle = p.vehicle; pl.sleeping = g.sleep.sleeping; pl.sleepTimer = g.sleep.counter; pl.flying = p.flying; pl.inWater = p.inWater;
+    pl.held = sv.inv.held?.id ?? null; pl.offhand = sv.inv.items[40]?.id ?? null; pl.head = sv.inv.items[39]?.id ?? null; for (let i = 0; i < 4; i++) pl.armor[i] = sv.inv.items[36 + i]?.id ?? null; pl.motion[0] = p.x - p.ox; pl.motion[1] = p.y - p.oy; pl.motion[2] = p.z - p.oz; pl.sneaking = p.crouching; pl.invisible = sv.effects.has('invisibility'); pl.height = p.height; pl.width = p.width; pl.moveX = p.xxa; pl.moveZ = p.zza; pl.jumping = !!p.keys?.jump; pl.vehicle = p.vehicle; pl.sleeping = g.sleep.sleeping; pl.sleepTimer = g.sleep.counter; pl.flying = p.flying; pl.inWater = p.inWater;
     // (a sleeping player's box is 0.2 by 0.2: LivingEntity.SLEEPING_DIMENSIONS, so a cat can lie on the bed with it)
     this.shoulderTick();
     if (!frozen) this.playerCramming();

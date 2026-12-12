@@ -6,7 +6,7 @@
 // splits into two young ones.
 import { Mob, type MobDef, type MobWorld, type Target, type HurtSource, type KnockCtx, type PlayerRef } from './entity';
 import { Slime, CubeMoveControl, CubeFloatGoal, CubeRandomDirectionGoal, CubeKeepOnJumpingGoal } from './slime';
-import { Goal, LOOK, reduced } from './goals';
+import { Goal, LOOK, reduced, visibilityPercent } from './goals';
 import { LookControl } from './nav';
 import { IS_FIRE, NO_KNOCKBACK } from '../combat';
 import { sinT, cosT } from '../../gen/num';
@@ -423,7 +423,8 @@ class SulfurCubeTemptGoal extends Goal {
   canUse() {
     if (this.calm > 0) { this.calm--; return false; }
     const m = this.m, p = m.world.player;
-    return p.alive && !p.spectator && m.distSq(p.x, p.y, p.z) <= 64 && (m.tempts(p.held) || m.tempts(p.offhand));
+    const r = Math.max(m.attrValue('tempt_range') * visibilityPercent(p, m), 2);
+    return p.alive && !p.spectator && m.distSq(p.x, p.y, p.z) <= r * r && (m.tempts(p.held) || m.tempts(p.offhand));
   }
   stop() { ctl(this.m).setWantedMovement(0); this.calm = reduced(100); }
   tick() {

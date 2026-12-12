@@ -77,11 +77,21 @@ class DrinkGoal extends Goal {
 }
 /** TradeWithPlayerGoal and LookAtTradingPlayerGoal */
 class TraderTradeGoal extends Goal {
-  constructor(private t: WanderingTrader) { super(); this.flags = MOVE | LOOK | JUMP; }
-  canUse() { return this.t.trading && this.t.alive && !this.t.inWater; }
+  constructor(private t: WanderingTrader) { super(); this.flags = MOVE | JUMP; }
+  // (TradeWithPlayerGoal: on the ground, out of the water, not just hurt (hurtMarked), the player within four blocks; when it
+  // stops the trade ends, and the screen with it)
+  canUse() { const t = this.t, p = t.world.player; return t.trading && t.alive && !t.inWater && t.onGround && !(t.lastDamageType !== null && t.world.gameTime() - t.lastDamageStamp <= 1) && t.distSq(p.x, p.y, p.z) <= 16; }
   start() { this.t.nav.stop(); }
-  everyTick() { return true; }
-  tick() { const p = this.t.world.player; this.t.lookCtl.setLookAt(p.x, p.eyeY, p.z); this.t.nav.stop(); }
+  stop() { if (this.t.trading) this.t.stopTrading(); }
+}
+/** LookAtTradingPlayerGoal: LookAtPlayerGoal(8) on the player it trades with, for as long as they trade */
+class LookAtTradingPlayerGoal extends Goal {
+  private time = 0;
+  constructor(private t: WanderingTrader) { super(); this.flags = LOOK; }
+  canUse() { return this.t.trading; }
+  canContinue() { const t = this.t, p = t.world.player; return p.alive && t.distSq(p.x, p.y, p.z) <= 64 && this.time > 0; }
+  start() { this.time = this.delay(40 + this.t.rnd.int(40)); }
+  tick() { const p = this.t.world.player; if (p.alive) { this.t.lookCtl.setLookAt(p.x, p.eyeY, p.z); this.time--; } }
 }
 /** WanderToPositionGoal: back towards where it came to, when more than two blocks from it */
 class WanderToPositionGoal extends Goal {
@@ -128,6 +138,7 @@ export function traders(): Record<string, MobDef> {
         m.goals.add(1, new TraderTradeGoal(t));
         for (const [type, d] of AVOID) m.goals.add(1, new AvoidEntityGoal(m, { mob: (o) => o.def.type === type }, d, 0.5, 0.5));
         m.goals.add(1, new PanicGoal(m, 0.5));
+        m.goals.add(1, new LookAtTradingPlayerGoal(t));
         m.goals.add(2, new WanderToPositionGoal(t, 2, 0.35));
         m.goals.add(4, new RestrictionGoal(m, 0.35));
         m.goals.add(8, new WaterAvoidingRandomStrollGoal(m, 0.35));

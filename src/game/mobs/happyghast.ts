@@ -192,7 +192,7 @@ export class HappyGhast extends BrainMob {
   protected sense() {
     // HurtBySensor, TemptingSensor (snowballs within its TEMPT_RANGE of 16), AdultSensorAnyType: the nearest grown animal it
     // would follow (FOLLOWABLE_FRIENDLY_MOBS) that it sees
-    this.senseAnimal('happy_ghast_food', 16);
+    this.senseAnimal('happy_ghast_food');
     this.mem.set('nearest_visible_adult', this.visible.find((t) => t instanceof Mob && !t.baby && !!t.def.tags?.has('followable_friendly_mobs')));
   }
   /** AnimalPanic(2.0, 0): away into the air ahead */

@@ -310,6 +310,10 @@ Ported from the game code and data, checked with small test worlds and by eye:
   snow and turn on whoever attacks the player who trusts them; the Killer Bunny attacks; skeletons and spiders (in the
   dark) go for iron golems, trader llamas for zombies and illagers, cats, ocelots, foxes and wolves for baby turtles;
   on Peaceful no mob goes for the player
+- the evoker's fangs bite (they never did damage before), and spare the evoker's allies; Johnny the vindicator goes for
+  anything but other illagers; mobs see an invisible player (and one wearing a head of their kind) from less far;
+  shulkers on a team defend against monsters; the tempt_range, name_tag_distance and below_name_distance attributes
+  work, and a mob's score on the below_name objective shows under its name; `/item replace ... with air` empties a slot
 - saplings growing into trees by themselves or with bone meal, using the same tree features as world
   generation (2x2 trees, bee nests near flowers, mangrove propagules, azaleas)
 - animals: pigs, cows, sheep and chickens. They start out with new chunks the way the game places them

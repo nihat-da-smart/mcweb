@@ -4,7 +4,7 @@
 import { Mob, MobDef, MobWorld, HurtSource, Target } from './entity';
 import {
   Goal, MOVE, LOOK, JUMP, FloatGoal, PanicGoal, BreedGoal, FollowParentGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, LeapAtTargetGoal,
-  MeleeAttackGoal, AvoidEntityGoal, MoveToBlockGoal, NearestMobTargetGoal, ClimbOnTopOfPowderSnowGoal, landRandomPosScored, FleeSunGoal, TargetGoal,
+  MeleeAttackGoal, AvoidEntityGoal, MoveToBlockGoal, NearestMobTargetGoal, ClimbOnTopOfPowderSnowGoal, landRandomPosScored, FleeSunGoal, TargetGoal, reduced,
 } from './goals';
 import type { ItemStack } from '../items';
 import type { GroundItem } from './villager';
@@ -255,10 +255,11 @@ class FoxMeleeAttackGoal extends MeleeAttackGoal {
  */
 class DefendTrustedTargetGoal extends TargetGoal {
   private stamp = -1; private found: Target | null = null;
-  constructor(private fox: Fox) { super(fox); }
+  // (NearestAttackableTargetGoal(LivingEntity, 10, false, false): one chance in five a tick, kept out of sight)
+  constructor(private fox: Fox) { super(fox); this.mustSee = false; }
   canUse() {
     const f = this.fox, p = f.world.player;
-    if (f.rnd.int(10) !== 0 || !f.data.trusted) return false;
+    if (f.rnd.int(reduced(10)) !== 0 || !f.data.trusted) return false;
     const t = p.lastHurtBy;
     if (!t || p.lastHurtByStamp === this.stamp || t.isPlayer || !t.alive || f.distSq(t.x, t.y, t.z) > f.followRange * f.followRange) return false;
     this.found = t; return true;

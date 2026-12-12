@@ -12,14 +12,6 @@ const f = Math.fround, DEG = Math.PI / 180;
 /** AbstractIllager.canAttack: never a baby villager */
 const villagerPrey = (o: Mob) => (o.def.type === 'villager' || o.def.type === 'wandering_trader') && !o.baby;
 const golem = (o: Mob) => o.def.type === 'iron_golem';
-/** EntityTypeTags.ILLAGER_FRIENDS and the vexes an evoker called up: those an illager never fights (considersEntityAsAlly) */
-export function illagerAllies(a: Mob, b: Target | null): boolean {
-  if (!b || b.isPlayer) return false;
-  const o = b as Mob;
-  if (isRaider(o) && (a instanceof Raider)) return true;
-  if (o instanceof Vex) { const root = o.owner; return !!root && (root === a || isRaider(root)); }
-  return false;
-}
 /** the goals of PatrollingMonster and Raider that every raider has */
 export function raiderGoals(m: Raider) {
   m.goals.add(4, new LongDistancePatrolGoal(m, 0.7, 0.595));
@@ -510,18 +502,18 @@ export class Ravager extends Raider {
 
 // ---------------- the evoker's fangs (EvokerFangs)
 export class EvokerFangs {
-  life = 22; sent = false; started = false; dead = false; private warmup: number;
+  /** life: the client's lifeTicks (the animation); serverLife: the server's, which removes it */
+  life = 22; sent = false; started = false; dead = false; private warmup: number; private serverLife = 22;
   constructor(public x: number, public y: number, public z: number, public yRot: number, warmup: number, public owner: Mob | null, private w: MobWorld) { this.warmup = warmup; }
   tick(sound: (x: number, y: number, z: number) => void) {
-    if (this.started) {
-      // the client: the bite, and the crits when it closes
-      if (--this.life === 14) for (let i = 0; i < 12; i++) this.w.particle('crit', this.x + (Math.random() * 2 - 1) * 0.25, this.y + 0.05 + Math.random() + 1, this.z + (Math.random() * 2 - 1) * 0.25, (Math.random() * 2 - 1) * 0.3, 0.3 + Math.random() * 0.3, (Math.random() * 2 - 1) * 0.3);
-      if (this.life < 0) this.dead = true;
-      return;
-    }
+    // the client, once the server said the jaws came up: the crits when they close
+    if (this.started && --this.life === 14) for (let i = 0; i < 12; i++) this.w.particle('crit', this.x + (Math.random() * 2 - 1) * 0.25, this.y + 0.05 + Math.random() + 1, this.z + (Math.random() * 2 - 1) * 0.25, (Math.random() * 2 - 1) * 0.3, 0.3 + Math.random() * 0.3, (Math.random() * 2 - 1) * 0.3);
+    // the server: after the warm-up the jaws come up (entity event 4: the client starts and plays the sound), bite eight ticks
+    // later, and the fangs go 23 ticks after they came up
     if (--this.warmup < 0) {
       if (this.warmup === -8) this.bite();
       if (!this.sent) { this.sent = true; this.started = true; this.life = 22; sound(this.x, this.y, this.z); }
+      if (--this.serverLife < 0) this.dead = true;
     }
   }
   /** the snap: six points of magic to everything alive in its box (grown by 0.2 sideways), but its evoker and their allies */
@@ -531,11 +523,11 @@ export class EvokerFangs {
     for (const m of w.mobs) {
       if (!m.alive || m === o) continue;
       const b = m.box(); if (!(b[0] < box[3] && b[3] > box[0] && b[1] < box[4] && b[4] > box[1] && b[2] < box[5] && b[5] > box[2])) continue;
-      if (o && illagerAllies(o, m)) continue;
+      if (o && w.allied?.(o, m)) continue;
       m.hurt(o ? 'indirect_magic' : 'magic', 6, o ? src : null);
     }
     const p = w.player, pw = p.width / 2;
-    if (p.alive && box[0] < p.x + pw && box[3] > p.x - pw && box[1] < p.y + p.height && box[4] > p.y && box[2] < p.z + pw && box[5] > p.z - pw) w.hurtPlayer(o ? 'indirect_magic' : 'magic', 6, o ? src : null);
+    if (p.alive && !(o && w.allied?.(o, p)) && box[0] < p.x + pw && box[3] > p.x - pw && box[1] < p.y + p.height && box[4] > p.y && box[2] < p.z + pw && box[5] > p.z - pw) w.hurtPlayer(o ? 'indirect_magic' : 'magic', 6, o ? src : null);
   }
   /** EvokerFangs.getAnimationProgress */
   progress(partial: number): number { if (!this.started) return 0; const r = this.life - 2; return r <= 0 ? 1 : 1 - (r - partial) / 20; }

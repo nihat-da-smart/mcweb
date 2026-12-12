@@ -4,7 +4,7 @@
 // heals a point a second, breaks out of whatever it is in when hurt, and once at half health arrows bounce off its armour.
 // A nether star drops when it dies; whatever it kills leaves a wither rose.
 import { Mob, type MobDef, type MobWorld, type HurtSource, type Target } from './entity';
-import { Goal, MOVE, LOOK, JUMP, TARGET, LookAtPlayerGoal, RandomLookAroundGoal, HurtByTargetGoal, RandomStrollGoal, hoverRandomPos, airAndWaterRandomPos } from './goals';
+import { Goal, MOVE, LOOK, JUMP, TARGET, LookAtPlayerGoal, RandomLookAroundGoal, HurtByTargetGoal, RandomStrollGoal, hoverRandomPos, airAndWaterRandomPos, visibilityPercent } from './goals';
 import { RangedAttackGoal } from './witch';
 import { FlyingMoveControl } from './nav';
 import { BYPASSES_INVULNERABILITY } from '../combat';
@@ -194,8 +194,8 @@ class WitherTargetGoal extends Goal {
       if (!e.isPlayer && ((e as Mob).undead || (e as Mob).removed)) return;
       const d = (e.x - m.x) ** 2 + (e.y - m.eyeY) ** 2 + (e.z - m.z) ** 2; if (d < bd) { bd = d; best = e; }
     };
-    const p = m.world.player; consider(p, [p.x - 0.3, p.y, p.z - 0.3, p.x + 0.3, p.y + p.height, p.z + 0.3], Math.max(r * (p.sneaking ? 0.8 : 1), 2));
-    for (const o of m.world.mobs) consider(o, o.box(), r);
+    const p = m.world.player; consider(p, [p.x - 0.3, p.y, p.z - 0.3, p.x + 0.3, p.y + p.height, p.z + 0.3], Math.max(r * visibilityPercent(p, m), 2));
+    for (const o of m.world.mobs) consider(o, o.box(), Math.max(r * visibilityPercent(o, m), 2));
     this.found = best; return !!best;
   }
   canContinue() { const t = this.w.target; return !!t && t.alive && !t.creative && this.w.distSq(t.x, t.y, t.z) <= this.w.followRange * this.w.followRange; }

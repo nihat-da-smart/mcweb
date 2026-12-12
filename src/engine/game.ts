@@ -1,5 +1,6 @@
 // Game bootstrap and main loop: assets, world lifecycle, player, input, interaction, rendering.
-import { renderText } from '../game/cmd/text';
+import { renderText, formatScore } from '../game/cmd/text';
+import { mobUuidIfAny } from '../game/cmd/ents';
 import { worldIcons } from './worldicons';
 import { applyPackData, resetPackData, applyWorldRegistries } from '../game/packdata';
 import { DataPacks, setDataFormat, loadFeaturePacks, isExperimental } from '../game/datapacks';
@@ -3034,6 +3035,17 @@ export class Game {
     this.renderer.tick();
     const ms = performance.now() - t0; this.tickRate.record(ms); if (sprint) this.tickRate.sprintSpent(ms);
   }
+  /**
+   * Entity.belowNameDisplay: its score on the objective shown below names (the number in its own format, else the
+   * objective's, else plain), a space and the objective's name; null without such an objective or a score on it
+   */
+  private belowNameDisplay(m: Mob): string | null {
+    const sb = this.scoreboard, obj = sb.objectives.get(sb.slots.get('below_name') ?? ''), id = obj ? mobUuidIfAny(m) : null;
+    const s = obj && id ? sb.get(id, obj.name) : undefined;
+    if (!obj || !s) return null;
+    const v = formatScore(s.value, s.format, obj.format, '');
+    return v + (v.includes('\u00a7') ? '\u00a7r' : '') + ' ' + obj.display;
+  }
   private frame(now: number) {
     requestAnimationFrame((t) => this.frame(t));
     const dt = Math.min(0.25, (now - this.last) / 1000); this.last = now;
@@ -3248,10 +3260,15 @@ export class Game {
         const shows = m.def.type === 'armor_stand' ? !!m.data.nameVisible && tagged : (m === this.mobHit || !!m.data.nameVisible) && tagged;
         if (name && !this.options.hideGui && shows) {
           const nx = m.ox + (m.x - m.ox) * pt - frame.x, ny = m.oy + (m.y - m.oy) * pt + m.height + 0.5 - frame.y, nz = m.oz + (m.z - m.oz) * pt - frame.z;
-          if (nx * nx + (ny - m.height - 0.5) ** 2 + nz * nz <= 4096) {
+          // (EntityRenderer.extractNameTags: within the NAME_TAG_DISTANCE attribute, 64 unless changed; what goes below the name
+          // within BELOW_NAME_DISTANCE, 10)
+          const d2 = nx * nx + (ny - m.height - 0.5) ** 2 + nz * nz, nd = m.attrValue('name_tag_distance'), bnd = m.attrValue('below_name_distance');
+          if (d2 < nd * nd) {
             const P = this.namePose; P.reset(); P.translate(nx, ny, nz); P.rotate(1, 180 - frame.yaw); P.rotate(0, -frame.pitch); P.scale(0.025, -0.025, 0.025);
-            // AvatarRenderer.submitNameDisplay: a mannequin's label (belowNameDisplay) where the name would be, the name above it
-            if (man && man.description !== null) { this.signs.text.nameTag(this.special.batches, P, man.descriptionText ?? this.uiAssets.tr('entity.minecraft.mannequin.label'), ml < 0 ? 0xf0 : ml); P.translate(0, -9 * 1.15, 0); }
+            // EntityRenderer.submitNameDisplay: belowNameDisplay where the name would be and the name above it; a mannequin's is its
+            // label (ClientMannequin), anything else's its score on the below_name objective with the objective's name
+            const below = d2 >= bnd * bnd ? null : man ? (man.description !== null ? man.descriptionText ?? this.uiAssets.tr('entity.minecraft.mannequin.label') : null) : this.belowNameDisplay(m);
+            if (below !== null) { this.signs.text.nameTag(this.special.batches, P, below, ml < 0 ? 0xf0 : ml); P.translate(0, -9 * 1.15, 0); }
             this.signs.text.nameTag(this.special.batches, P, name, ml < 0 ? 0xf0 : ml);
           }
         }

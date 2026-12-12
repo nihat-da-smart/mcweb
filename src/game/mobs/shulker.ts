@@ -3,7 +3,7 @@
 // it holds on to is gone, and an open one hit by a bullet may split off a new one. Its box grows with the lid, other
 // things collide with it and are pushed by the opening lid.
 import { Mob, MobDef, MobWorld, HurtSource, wrapDegrees } from './entity';
-import { Goal, LookAtPlayerGoal, RandomLookAroundGoal, HurtByTargetGoal, PlayerTargetGoal, MOVE, LOOK } from './goals';
+import { Goal, LookAtPlayerGoal, RandomLookAroundGoal, HurtByTargetGoal, PlayerTargetGoal, NearestMobTargetGoal, MOVE, LOOK } from './goals';
 import { LookControl, BodyRotationControl } from './nav';
 import { collectBoxes, intersectsAny, type Box } from './physics';
 import { sinT } from '../../gen/num';
@@ -76,6 +76,14 @@ export interface ShulkerHooks {
   inBorder(x: number, z: number): boolean;
 }
 
+/**
+ * Shulker.ShulkerDefenseAttackGoal: a shulker on a team goes for the monsters about it (not its teammates), in a box that
+ * reaches four blocks out from the face it clings to and its follow range the other ways
+ */
+class ShulkerDefenseAttackGoal extends NearestMobTargetGoal {
+  constructor(private s: Shulker) { super(s, (o) => !!o.def.monster, true, 10, () => !!s.world.inTeam?.(s)); }
+  protected area(r: number): number[] { const f = this.s.face; return DX6[f] ? [4, r, r] : DZ6[f] ? [r, r, 4] : [r, 4, r]; }
+}
 export class Shulker extends Mob {
   peek = 0; peekO = 0;
   /** the old spot of a teleport the renderer slides from, for six ticks */
@@ -291,9 +299,10 @@ export function shulker(h: ShulkerHooks): MobDef {
     create: (w, d) => new Shulker(w, d, h),
     goals: (m) => {
       const s = m as Shulker;
-      m.goals.add(1, new LookAtPlayerGoal(m, 8, 0.02)); m.goals.add(4, new ShulkerAttackGoal(s, h)); m.goals.add(7, new ShulkerPeekGoal(s)); m.goals.add(8, new RandomLookAroundGoal(m));
+      m.goals.add(1, new LookAtPlayerGoal(m, 8, 0.02, true)); m.goals.add(4, new ShulkerAttackGoal(s, h)); m.goals.add(7, new ShulkerPeekGoal(s)); m.goals.add(8, new RandomLookAroundGoal(m));
       // (HurtByTargetGoal(Shulker): not one hit by another shulker's bullet)
       m.targets.add(1, new HurtByTargetGoal(m, true, (t) => !(t instanceof Mob && t.def.type === 'shulker'))); m.targets.add(2, new PlayerTargetGoal(m));
+      m.targets.add(3, new ShulkerDefenseAttackGoal(s));
     },
   };
 }

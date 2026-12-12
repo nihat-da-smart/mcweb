@@ -3,7 +3,7 @@
 // beam that charges for four seconds (three for an elder) before it strikes. An elder keeps near its home and every minute
 // curses the players within fifty blocks with Mining Fatigue III.
 import { Mob, MobDef, MobWorld, SpawnCheck, Target, HurtSource } from './entity';
-import { Goal, LookAtPlayerGoal, RandomLookAroundGoal, RandomStrollGoal, TargetGoal, MOVE, LOOK, reduced, withinHome, homeOf, defaultRandomPosTowards } from './goals';
+import { Goal, LookAtPlayerGoal, RandomLookAroundGoal, RandomStrollGoal, TargetGoal, MOVE, LOOK, reduced, withinHome, homeOf, defaultRandomPosTowards, visibilityPercent } from './goals';
 import { MoveControl } from './nav';
 import { PT } from './path';
 
@@ -201,8 +201,8 @@ class GuardianTargetGoal extends TargetGoal {
     let best: Target | null = null, bd = Infinity;
     const p = m.world.player;
     if (!p.creative && ok(p)) {
-      // TargetingConditions: a sneaking player is seen from less far
-      const range = Math.max(r * (p.sneaking ? 0.8 : 1), 2);
+      // TargetingConditions: a sneaking or invisible player is seen from less far
+      const range = Math.max(r * visibilityPercent(p, m), 2);
       if (m.distSq(p.x, p.y, p.z) <= range * range) { best = p; bd = (p.x - m.x) ** 2 + (p.y - m.eyeY) ** 2 + (p.z - m.z) ** 2; }
     }
     for (const o of m.world.mobs) {

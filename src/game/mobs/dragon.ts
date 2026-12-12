@@ -4,6 +4,7 @@
 // (head, neck, body, three tail pieces, two wings) placed from a 64 tick history of its height and heading: blows land on
 // the parts, the head and neck taking them in full. Killed, it flies to the podium, rises in light and drops its
 // experience, and the fight opens the exit portal.
+import { visibilityPercent } from './goals';
 import { Mob, MobDef, MobWorld, Target, HurtSource } from './entity';
 import { Node, Path, BinaryHeap } from './path';
 import type { Crystal, DragonFightRef } from '../endfight';
@@ -359,7 +360,7 @@ export class EnderDragon extends Mob {
   nearestPlayer(_x: number, _y: number, _z: number, range: number, blind: boolean, also?: (p: Target) => boolean): Target | null {
     const p = this.world.player;
     if (!this.canAttack(p) || (also && !also(p))) return null;
-    if (range > 0) { const r = Math.max(range * (p.sneaking ? 0.8 : 1), 2); if (this.distSq(p.x, p.y, p.z) > r * r) return null; }
+    if (range > 0) { const r = Math.max(range * visibilityPercent(p, this), 2); if (this.distSq(p.x, p.y, p.z) > r * r) return null; }
     if (!blind && !this.canSee(p.x, p.eyeY, p.z)) return null;
     return p;
   }
@@ -465,8 +466,9 @@ export class EnderDragon extends Mob {
   /** onCrystalDestroyed: ten points through the head when it was healing from that crystal, and the phase hears of it */
   onCrystalDestroyed(c: Crystal, by: Target | null) {
     let player = by && by.isPlayer ? by : null;
-    // (CRYSTAL_DESTROY_TARGETING: TargetingConditions.forCombat with no one looking, so nobody on Peaceful)
-    if (!player) { const p = this.world.player; if (p.alive && !p.creative && this.world.difficultyId() !== 0 && (p.x - c.x) ** 2 + (p.y - c.y) ** 2 + (p.z - c.z) ** 2 <= 64 * 64) player = p; }
+    // (CRYSTAL_DESTROY_TARGETING: TargetingConditions.forCombat with no one looking, so nobody on Peaceful, and its range of 64
+    // is never tested without a looker: the nearest player anywhere in the level)
+    if (!player) { const p = this.world.player; if (p.alive && !p.creative && this.world.difficultyId() !== 0) player = p; }
     if (c === this.nearestCrystal) { this.hitPart = this.head; this.hurt('explosion', 10, { by: player, x: c.x, y: c.y, z: c.z }); }
     this.phase.onCrystalDestroyed(player);
   }

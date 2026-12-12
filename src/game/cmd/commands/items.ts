@@ -125,8 +125,9 @@ function sourceItems(c: Cmd, kind: 'entity' | 'block', withModifier: boolean): (
 }
 for (const op of ['replace', 'fill', 'override']) for (const tk of ['entity', 'block'] as const) {
   const base = `item ${op} ${tk} target slots`;
-  command(`${base} with item`, (c) => { const st = stackFromArg(c.get<ItemArg>('item'), 1); return setItems(c, tk, op, [st], st); });
-  command(`${base} with item count`, (c) => { const st = stackFromArg(c.get<ItemArg>('item'), c.get<number>('count')); return setItems(c, tk, op, [st], st); });
+  // (an air stack is empty: the slot is cleared, and the message names [Air])
+  command(`${base} with item`, (c) => { const st = stackFromArg(c.get<ItemArg>('item'), 1); return setItems(c, tk, op, [st.id === 'air' ? null : st], st); });
+  command(`${base} with item count`, (c) => { const st = stackFromArg(c.get<ItemArg>('item'), c.get<number>('count')); return setItems(c, tk, op, [st.id === 'air' || st.count <= 0 ? null : st], st); });
   for (const sk of ['entity', 'block'] as const) {
     command(`${base} from ${sk} source sourceSlots`, (c) => { const items = sourceItems(c, sk, false); return setItems(c, tk, op, items, null); });
     command(`${base} from ${sk} source sourceSlots modifier`, (c) => { const items = sourceItems(c, sk, true); return setItems(c, tk, op, items, null); });

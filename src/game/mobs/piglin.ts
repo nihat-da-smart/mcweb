@@ -8,7 +8,7 @@ import type { Mod } from '../attributes';
 import { Mob, type MobDef, type MobWorld, type HurtSource, type Target } from './entity';
 import { blockWithin } from '../worldborder';
 import { PT, type Path } from './path';
-import { landRandomPos, airAndWaterRandomPos, landPosAway, landPosAwayRange, defaultRandomPosTowards, BreedGoal, spawnChildFromBreeding, withinManhattan, PANIC_CAUSES } from './goals';
+import { landRandomPos, airAndWaterRandomPos, landPosAway, landPosAwayRange, defaultRandomPosTowards, BreedGoal, spawnChildFromBreeding, withinManhattan, PANIC_CAUSES, visibilityPercent } from './goals';
 import { clipBox, clipLine } from './physics';
 import { F } from '../../shared/stateinfo';
 import { attributeValue } from '../../shared/itemdata';
@@ -96,8 +96,8 @@ abstract class BrainMob extends Base {
   private lookEnd = -1; private walkEnd = -1; private walkLast: number[] | null = null; private walkCooldown = 0; private walkPath: Path | null = null;
   private gates = new Map<string, number>();
   constructor(...args: any[]) { super(...args); this.sensorIn = this.rnd.int(20); }
-  /** LivingEntity.getVisibilityPercent: a sneaking player is seen at four fifths of the distance */
-  private visibility(t: Target): number { return t.isPlayer && t.sneaking ? 0.8 : 1; }
+  /** LivingEntity.getVisibilityPercent */
+  private visibility(t: Target): number { return visibilityPercent(t, this as unknown as Mob); }
   /** TargetingConditions.test for the follow range: never less than two blocks */
   private inRange(t: Target): boolean { const r = Math.max(this.followRange * this.visibility(t), 2); return this.distSq(t.x, t.y, t.z) <= r * r; }
   /** Sensor.isEntityTargetable (forNonCombat): alive, in range and in sight */
@@ -291,11 +291,12 @@ abstract class BrainMob extends Base {
   // ---------------- the animal behaviours the brains of animals share
   private panicEnd = -1; private loveEnd = -1; private loveWith: Mob | null = null; private tempting = false; private lookTicker = 0;
   /** HurtBySensor, TemptingSensor (FOOD_TEMPTATIONS: a player within ten blocks holding the food) and AdultSensor (NEAREST_VISIBLE_ADULT) */
-  protected senseAnimal(food: string, range = 10) {
+  protected senseAnimal(food: string) {
     const M = this.mem, p = this.world.player;
     M.set('hurt_by', this.recentDamage() ?? undefined);
     const holds = (id: string | null) => !!id && this.world.inTag(id, food);
-    // (TemptingSensor: within the kind's TEMPT_RANGE, not a player that rides it)
+    // (TemptingSensor: within the TEMPT_RANGE attribute, less far from a sneaking or invisible player, not a player that rides it)
+    const range = Math.max(this.attrValue('tempt_range') * visibilityPercent(p, this as unknown as Mob), 2);
     M.set('tempting_player', p.alive && !p.spectator && this.distSq(p.x, p.y, p.z) <= range * range && (holds(p.held) || holds(p.offhand)) && p.vehicle !== this ? p : undefined);
     M.set('nearest_visible_adult', this.visible.find((t) => isMob(t) && t.def === this.def && !t.baby));
   }

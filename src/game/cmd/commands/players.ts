@@ -52,7 +52,8 @@ command(['give targets item', 'give targets item count'], (c) => {
   if (count > max * 100) throw c.fail('commands.give.failed.toomanyitems', max * 100, itemDisplay(c, proto));
   const t = new Tracker<Ent>();
   for (const p of players) {
-    for (let left = count; left > 0;) {
+    // (an air stack is empty: Inventory.add refuses it and nothing is dropped, though the message says it was given)
+    if (proto.id !== 'air') for (let left = count; left > 0;) {
       const n = Math.min(max, left), st = sv.items.copy(proto, n); left -= n;
       sv.inv.add(st);
       const pl = g.player;

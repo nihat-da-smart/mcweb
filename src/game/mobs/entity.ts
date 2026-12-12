@@ -51,6 +51,8 @@ export interface Target {
 export interface PlayerRef extends Target { eyeY: number; width: number; height: number; yaw: number; pitch: number; alive: boolean; creative: boolean; sneaking: boolean; held: string | null; offhand: string | null; isPlayer: true; /** what it wears on its head */ head: string | null;
   /** the armour it wears, feet to head */
   armor: (string | null)[];
+  /** under the Invisibility effect (Entity.isInvisible) */
+  invisible?: boolean;
   /** how far it moved in the last tick (Entity.getKnownMovement) */
   motion: number[];
   /** LivingEntity.getLastHurtByMob and getLastHurtMob with their timestamps (what tame animals take up) */
@@ -112,6 +114,8 @@ export interface MobWorld extends PathLevel {
   rule<K extends keyof Rules>(k: K): Rules[K];
   /** Entity.isAlliedTo by teams: both on the same team */
   allied?(a: Target, b: Target): boolean;
+  /** Entity.getTeam: whether it is on a team */
+  inTeam?(t: Target): boolean;
   /** EntitySelector.pushableBy by the collision rules of their teams */
   pushOk?(a: Target, b: Target): boolean;
   /** the player can be pushed (alive, not a spectator, not on a ladder), and whether it rides something */
