@@ -18,7 +18,7 @@ import { fromPlain } from '../game/cmd/tag';
 import { ContainerScreen } from '../ui/containers';
 import type { WaypointCamera } from '../game/waypoints';
 import type { Ent } from '../game/cmd/ents';
-import { PostEffects } from './postchain';
+import { PostEffects, type PostBundle } from './postchain';
 import { FORMAT_COLORS } from '../ui/gfx';
 import { TEAM_CODES } from '../game/cmd/text';
 import { CommandBlocks, GAME_MASTER_BLOCKS } from '../game/commandblocks';
@@ -161,7 +161,7 @@ import { Vibrations, type GSource } from '../game/vibrations';
 import { Sculk } from '../game/sculk';
 import { Geysers } from '../game/geysers';
 import { TurtleEggs } from '../game/turtleeggs';
-import { trimTexture } from './armor';
+import { trimTexture, equippableOf, assetKey } from './armor';
 import { GuiEntity } from './guientity';
 import { Pois } from '../game/poi';
 import { Composter } from '../game/composter';
@@ -802,6 +802,29 @@ export class Game {
     };
     return (this.reloading = run().finally(() => { this.reloading = null; }));
   }
+  /** the game's post effects and shaders (post_effects.json from the setup) */
+  private basePost: PostBundle | null = null;
+  /**
+   * ShaderManager: the post effects with the packs' effects and shaders in their places, and a pack's terrain shader (the
+   * chunks drawn with it; the game's own drawing for the rest)
+   */
+  private applyShaders() {
+    const r = this.renderer, base = this.basePost ?? { effects: {}, shaders: {}, includes: {} }, b = overrides()?.shaderBundle(base) ?? { ...base, fromPacks: [] };
+    r.post?.dispose(); r.post = this.basePost || b.fromPacks.length ? new PostEffects(r.gl, b) : null;
+    r.packShaders = b.fromPacks;
+    // (the terrain's shaders: a pack's, or the game's with a pack's include)
+    const touches = b.fromPacks.some((k) => k.startsWith('minecraft:core/terrain.') || k.startsWith('include:'));
+    r.setTerrainShaders(touches ? { vs: b.shaders['minecraft:core/terrain.vsh'] ?? null, fs: b.shaders['minecraft:core/terrain.fsh'] ?? null, includes: b.includes } : null);
+  }
+  /** the game's equipment assets (as the setup kept them) */
+  private baseEquipment: { assets: AssetsJson['equipment']; trims: AssetsJson['equipmentTrims'] } | null = null;
+  /** EquipmentAssetManager: the game's equipment assets with the packs' in their places (a pack's file is the whole asset) */
+  private useEquipment() {
+    this.baseEquipment ??= { assets: this.assets.equipment ?? {}, trims: this.assets.equipmentTrims ?? {} };
+    const p = overrides()?.equipment();
+    this.assets.equipment = { ...this.baseEquipment.assets, ...(p?.assets ?? {}) };
+    this.assets.equipmentTrims = { ...this.baseEquipment.trims, ...(p?.trims ?? {}) };
+  }
   private async applyResourcePacks(progress: (p: number) => void) {
     useOverrides(new ResourceOverrides(this.resourcePacks.layers(), this.uiJson?.sources ?? {}));
     progress(0.1);
@@ -809,7 +832,7 @@ export class Game {
     const art = await this.packArt(); progress(0.4);
     // (the sprites in other places: the meshes made with the old ones cannot be shown meanwhile)
     const was = this.assets.atlas, moved = was.width !== art.info.width || was.height !== art.info.height || was.names.length !== art.info.names.length || art.info.x.some((x, i) => x !== was.x[i] || art.info.y[i] !== was.y[i]);
-    this.useArt(this.assets, art); this.models.reset(); this.resetLooks?.();
+    this.useArt(this.assets, art); this.useEquipment(); this.applyShaders(); this.models.reset(); this.resetLooks?.();
     this.renderer.replaceAtlas(this.assets.atlas, art.atlas, art.anim); this.renderer.setCelestial(art.celestial);
     this.hand.setAtlas(art.atlas); this.icons.reload(art.atlas); this.guiEntity?.reloadTextures(art.atlas);
     // the pictures loaded as they are used (the entities', particles', paintings'...), the banners' patterns, the clouds, the skin, the colour maps
@@ -856,14 +879,15 @@ export class Game {
     this.baseModels = { models: assets.models, blockstates: assets.blockstates, items: assets.items };
     this.grass = grass;
     const art = await this.packArt(); this.useArt(assets, art);
-    this.blocks = new Blocks(blocksJ); this.info = new StateInfo(statesJ); this.assets = assets; this.worldgen = worldgen;
+    this.blocks = new Blocks(blocksJ); this.info = new StateInfo(statesJ); this.assets = assets; this.worldgen = worldgen; this.useEquipment();
     this.grass = grass; this.foliage = foliage; this.dry = dry; this.uiAssets = uiAssets;
     this.models = new StateModels(this.blocks, assets);
     this.motion = this.blocks.stateSet(worldgen.blockTags['minecraft:blocks_motion_in_heightmap'] ?? []);
     const canvas = (this.canvas = $('c') as HTMLCanvasElement);
     this.renderer = new Renderer(canvas, assets.atlas, art.atlas, art.anim, art.celestial);
-    // the sheets of the font, for text in the world
+    // the sheets of the fonts, for text in the world (and those of the glyphs drawn as they are needed, again when they change)
     uiAssets.sheets.forEach((s, k) => this.renderer.provideTexture(fontSheet(k), s));
+    uiAssets.onSheet = (k, img) => this.renderer.provideTexture(fontSheet(k), img);
     // (the pages of the unicode font become textures of the world's text as they arrive)
     if (uiAssets.unifont) uiAssets.unifont.onPage = (name, img) => this.renderer.provideTexture(name, img);
     // (the language of the options, over English)
@@ -871,7 +895,7 @@ export class Game {
     this.renderer.setClouds(cloudsImg);
     this.renderer.setSkin(await step(tryImage(res('skin.png'))));
     const post = await step(fetch('post_effects.json').then((r) => (r.ok ? r.json() : null)).catch(() => null));
-    if (post) this.renderer.post = new PostEffects(this.renderer.gl, post);
+    this.basePost = post; this.applyShaders();
     this.itemData = new ItemData(await step(fetch('itemdata.json').then((r) => (r.ok ? r.json() : null)).catch(() => null)));
     this.itemUse = new ItemUse(this);
     await loadAttributes();
@@ -1810,7 +1834,8 @@ export class Game {
     this.mobRenderer.blockId = (n) => this.blocks.id(n);
     this.mobRenderer.blockOf = (id) => { const bl = this.assets.items?.[id]?.block; return bl && this.blocks.has(bl) ? bl : null; };
     this.mobRenderer.trimOf = (st, type) => { const a = this.itemData.get(st.id, 'equippable')?.asset_id; return a ? trimTexture(this, st, String(a).replace(/^minecraft:/, ''), type) : null; };
-    this.mobRenderer.equipLayers = (id, type) => { const a = this.itemData.get(id, 'equippable')?.asset_id; return a ? this.assets.equipment?.[String(a).replace(/^minecraft:/, '')]?.[type] ?? [] : []; };
+    this.mobRenderer.equipLayers = (st, type) => { const a = equippableOf(this, st)?.asset_id; return a ? this.assets.equipment?.[assetKey(a)]?.[type] ?? [] : []; };
+    this.mobRenderer.equipAsset = (asset, type) => this.assets.equipment?.[asset]?.[type] ?? [];
     this.mobRenderer.ground = (P, id, light, color) => this.hand.emitGround(P, this.effects.solid, id, light, color);
     this.mobRenderer.block = (P, st, light, overlay = 0) => this.effects.blockPosed(st, P.m, light, this.special.batches.get('#atlas', CULL, overlay));
     world.packTicks = (c) => sim.packTicks(c.cx, c.cz);

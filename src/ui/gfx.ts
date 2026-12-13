@@ -1,6 +1,7 @@
 // 2D drawing helper in GUI units (GuiGraphics equivalent) on top of a canvas scaled by the GUI scale.
 import { Unifont, reorderRtl } from './unifont';
 import type { UiAssets } from './assets';
+import { isFontMark, type FontSet } from './fonts';
 /** an item's tooltip_style component (the sprites of its tooltip), if it has one */
 export const tooltipStyle = (st: { extra?: Record<string, string> } | null | undefined): string | null => st?.extra?.['minecraft:tooltip_style'] ?? null;
 
@@ -76,15 +77,16 @@ export class Gfx {
     }
   }
   /** text in the minecraft:alt font (no shadow), as the enchanting table writes its offers */
-  textAlt(s: string, x: number, y: number, rgb: number) { this.run(s, x, y, rgb, this.a.altGlyphs); }
-  private run(s: string, x: number, y: number, rgb: number, glyphs = this.a.glyphs, shadow = false) {
-    const sheets = this.a.fontSheets(rgb), c = this.ctx, main = glyphs === this.a.glyphs;
+  textAlt(s: string, x: number, y: number, rgb: number) { this.run(s, x, y, rgb, this.a.fonts.get('minecraft:alt')); }
+  /** a run of text in one font and one colour; the shadow's copy (`shadow`) puts each glyph its own shadow offset back */
+  private run(s: string, x: number, y: number, rgb: number, font: FontSet = this.a.font, shadow = false) {
+    const c = this.ctx;
     [x, y] = this.snap(x, y);
-    if (main && this.a.rtl) s = reorderRtl(s);
+    if (this.a.rtl) s = reorderRtl(s);
+    // (the glyphs that are drawn as they are first needed, all of them first: their sheet is coloured once, not for each)
+    for (const ch of s) font.glyph(ch);
     for (const ch of s) {
-      if (ch === ' ') { x += this.a.space; continue; }
-      if (ch === '\u200c' && main) continue;
-      const g = main ? this.a.glyph(ch) : glyphs[ch] ?? null;
+      const g = font.glyph(ch);
       if (!g) {
         // SpecialGlyphs.MISSING: a box five wide and eight high, six to the next
         c.fillStyle = `rgb(${(rgb >> 16) & 255},${(rgb >> 8) & 255},${rgb & 255})`;
@@ -97,19 +99,27 @@ export class Gfx {
         if (sheet) c.drawImage(sheet, sx, sy, g.w, 16, x + o, y + o, g.w / 2, 8);
         x += Unifont.advance(g); continue;
       }
-      // (a space of a resource pack's font: only its advance)
-      if (g[0] < 0) { x += g[5]; continue; }
-      // only the columns the glyph fills (its advance less the gap, and one spare): the rest of its cell is empty, and the
-      // cell next to it on the sheet belongs to another character
-      const sw = Math.min(g[3], Math.ceil((g[5] - 0.5) / g[7]));
-      c.drawImage(sheets[g[0]], g[1], g[2], sw, g[4], x, y + 7 - g[6], sw * g[7], g[4] * g[7]);
-      x += g[5];
+      x += this.drawGlyph(g, x, y, rgb, shadow);
     }
   }
+  /**
+   * A glyph of a sheet at x, y (BakedSheetGlyph): its picture from its bearings at one over its oversampling; a cell of a
+   * bitmap sheet only as far as its advance goes (the rest of the cell is empty, and the cell beside it is another
+   * character's). Returns its advance.
+   */
+  private drawGlyph(g: number[], x: number, y: number, rgb: number, shadow: boolean): number {
+    if (g[0] < 0) return g[5];
+    const sheet = this.a.tintedSheet(g[0], rgb); if (!sheet) return g[5];
+    const sc = g[7], o = shadow ? (g[10] ?? 1) - 1 : 0, sw = g[9] ? g[3] : Math.min(g[3], Math.ceil((g[5] - 0.5) / sc));
+    if (sw > 0) this.ctx.drawImage(sheet, g[1], g[2], sw, g[4], x + (g[8] ?? 0) + o, y + 7 - g[6] + o, sw * sc, g[4] * sc);
+    return g[5];
+  }
+  /** GlyphInfo.getBoldOffset: one unit, half a unit for unifont (and what a glyph says) */
+  private boldOffset(font: FontSet, ch: string): number { const g = font.glyph(ch); return !g ? 1 : Array.isArray(g) ? g[10] ?? 1 : 0.5; }
   /** draws text; returns its width. color is 0xRRGGBB, alpha 0..1 */
   text(s: string, x: number, y: number, rgb = 0xffffff, shadow = true, alpha = 1): number {
     const c = this.ctx, old = c.globalAlpha; c.globalAlpha = old * alpha;
-    if (shadow) this.run(s, x + 1, y + 1, ((((rgb >> 16) & 255) >> 2) << 16) | ((((rgb >> 8) & 255) >> 2) << 8) | ((rgb & 255) >> 2), this.a.glyphs, true);
+    if (shadow) this.run(s, x + 1, y + 1, ((((rgb >> 16) & 255) >> 2) << 16) | ((((rgb >> 8) & 255) >> 2) << 8) | ((rgb & 255) >> 2), this.a.font, true);
     this.run(s, x, y, rgb); c.globalAlpha = old;
     return this.a.textWidth(s);
   }
@@ -136,35 +146,44 @@ export class Gfx {
   }
   /** the text without its formatting codes */
   plain(s: string): string { return s.indexOf('\u00a7') < 0 ? s : s.replace(/\u00a7#[0-9a-fA-F]{6}|\u00a7./g, ''); }
-  /** width of text with formatting codes (bold glyphs are one unit wider) */
+  /** the width of a run in a font, bold or not (GlyphInfo.getAdvance(bold)) */
+  private runWidth(s: string, font: FontSet, bold: boolean): number { let w = 0; for (const ch of s) w += font.advance(ch) + (bold ? this.boldOffset(font, ch) : 0); return w; }
+  /** width of text with formatting codes (bold glyphs are their bold offset wider), each part in its font */
   formattedWidth(s: string): number {
     if (s.indexOf('\u00a7') < 0) return this.a.textWidth(s);
-    let w = 0, bold = false;
+    let w = 0, bold = false, font = this.a.font;
     for (let i = 0; i < s.length; i++) {
-      if (s[i] === '\u00a7' && i + 1 < s.length) { const c = s[++i].toLowerCase(); if (c === '#') { i += 6; bold = false; } else if (c === 'l') bold = true; else if (c === 'r' || FORMAT_COLORS[c] !== undefined) bold = false; continue; }
+      if (s[i] === '\u00a7' && i + 1 < s.length) {
+        const raw = s.charCodeAt(++i), c = s[i].toLowerCase();
+        if (isFontMark(raw)) font = this.a.fonts.ofMark(raw);
+        else if (c === '#') { i += 6; bold = false; } else if (c === 'l') bold = true;
+        else if (c === 'r') { bold = false; font = this.a.font; } else if (FORMAT_COLORS[c] !== undefined) bold = false;
+        continue;
+      }
       const cp = s.codePointAt(i)!, ch = String.fromCodePoint(cp); if (cp > 0xffff) i++;
-      w += this.a.textWidth(ch) + (bold ? 1 : 0);
+      w += font.advance(ch) + (bold ? this.boldOffset(font, ch) : 0);
     }
     return w;
   }
   /**
    * Text with the legacy formatting codes: section sign plus 0-9a-f for a colour (which also ends the styles), l bold,
    * o italic, n underlined, m struck through, r reset; and section sign, # and six hex digits for any other colour (a
-   * text component's TextColor). Returns the width.
+   * text component's TextColor); a font mark (fonts.ts) for the font of what follows, which a colour leaves and a reset
+   * ends. Returns the width.
    */
   formatted(s: string, x: number, y: number, rgb = 0xffffff, shadow = true, alpha = 1): number {
     if (s.indexOf('\u00a7') < 0) return this.text(s, x, y, rgb, shadow, alpha);
     const c = this.ctx, old = c.globalAlpha, x0 = x; c.globalAlpha = old * alpha;
-    let color = rgb, bold = false, italic = false, under = false, strike = false, obf = false, run = '';
+    let color = rgb, bold = false, italic = false, under = false, strike = false, obf = false, run = '', font = this.a.font;
     const dark = (v: number) => ((((v >> 16) & 255) >> 2) << 16) | ((((v >> 8) & 255) >> 2) << 8) | ((v & 255) >> 2);
     const flush = () => {
       if (!run) return;
       // ChatFormatting.OBFUSCATED: every character becomes a random one of the same width, anew every frame
-      if (obf) run = this.scramble(run);
-      const w = this.a.textWidth(run) + (bold ? Array.from(run).length : 0);
+      if (obf) run = this.scramble(run, font);
+      const w = this.runWidth(run, font, bold);
       const draw = (dx: number, dy: number, col: number) => {
         if (italic) { c.save(); c.transform(1, 0, -0.25, 1, (y + dy + 7) * 0.25, 0); }
-        if (bold) this.runSpaced(run, x + dx, y + dy, col, true, dx !== 0); else this.run(run, x + dx, y + dy, col, this.a.glyphs, dx !== 0);
+        if (bold) this.runSpaced(run, x + dx, y + dy, col, font, dx !== 0); else this.run(run, x + dx, y + dy, col, font, dx !== 0);
         if (italic) c.restore();
         if (under) this.fill(x + dx - 1, y + dy + 8, w + 1, 1, 0xff000000 | col);
         if (strike) this.fill(x + dx - 1, y + dy + 3.5, w + 1, 1, 0xff000000 | col);
@@ -175,12 +194,14 @@ export class Gfx {
     };
     for (let i = 0; i < s.length; i++) {
       if (s[i] === '\u00a7' && i + 1 < s.length) {
+        const raw = s.charCodeAt(i + 1);
+        if (isFontMark(raw)) { flush(); font = this.a.fonts.ofMark(raw); i++; continue; }
         const k = s[++i].toLowerCase(), col = k === '#' ? parseInt(s.slice(i + 1, i + 7), 16) : FORMAT_COLORS[k];
         flush();
         if (k === '#') i += 6;
         if (col !== undefined) { color = col; bold = italic = under = strike = obf = false; }
         else if (k === 'l') bold = true; else if (k === 'o') italic = true; else if (k === 'n') under = true; else if (k === 'm') strike = true; else if (k === 'k') obf = true;
-        else if (k === 'r') { color = rgb; bold = italic = under = strike = obf = false; }
+        else if (k === 'r') { color = rgb; bold = italic = under = strike = obf = false; font = this.a.font; }
         continue;
       }
       run += s[i];
@@ -188,24 +209,19 @@ export class Gfx {
     flush(); c.globalAlpha = old;
     return x - x0;
   }
-  /** the printable characters by their width (for obfuscated text) */
-  private byWidth: Map<number, string[]> | null = null;
-  private scramble(s: string): string {
-    if (!this.byWidth) {
-      this.byWidth = new Map();
-      for (let c = 33; c < 127; c++) { const ch = String.fromCharCode(c), w = this.a.textWidth(ch); let l = this.byWidth.get(w); if (!l) this.byWidth.set(w, (l = [])); l.push(ch); }
-    }
+  /** FontSet.getRandomGlyph: for obfuscated text, each character (but a space) a random one of the font with its width */
+  private scramble(s: string, font: FontSet): string {
     let out = '';
-    for (const ch of s) { const l = ch === ' ' ? null : this.byWidth.get(this.a.textWidth(ch)); out += l ? l[Math.floor(Math.random() * l.length)] : ch; }
+    for (const ch of s) { const r = ch === ' ' ? null : font.random(font.advance(ch)); out += r !== null ? String.fromCodePoint(r) : ch; }
     return out;
   }
-  /** bold text: every glyph twice, one unit apart, and one unit wider */
-  private runSpaced(s: string, x: number, y: number, rgb: number, bold: boolean, shadow = false) {
+  /** bold text: every glyph twice, its bold offset apart, and as much wider */
+  private runSpaced(s: string, x: number, y: number, rgb: number, font: FontSet, shadow = false) {
     for (const ch of s) {
-      this.run(ch, x, y, rgb, this.a.glyphs, shadow);
-      // (GlyphInfo.getBoldOffset: one unit, half a unit for unifont)
-      if (bold) { const g = this.a.glyph(ch); this.run(ch, x + (g && !Array.isArray(g) ? 0.5 : 1), y, rgb, this.a.glyphs, shadow); }
-      x += this.a.textWidth(ch) + (bold ? 1 : 0);
+      const o = this.boldOffset(font, ch);
+      this.run(ch, x, y, rgb, font, shadow);
+      this.run(ch, x + o, y, rgb, font, shadow);
+      x += font.advance(ch) + o;
     }
   }
   right(s: string, rx: number, y: number, rgb = 0xffffff, shadow = true) { this.text(s, rx - this.a.textWidth(s), y, rgb, shadow); }

@@ -139,7 +139,18 @@ export function stackFromNbt(o: unknown): ItemStack | null {
       else if (key === 'dyed_color') { const n = typeof v === 'number' ? v : v?.rgb; if (typeof n === 'number') st.color = n; }
       else if (key === 'potion_contents') st.potion = short(String(typeof v === 'string' ? v : v?.potion ?? 'water'));
       else if (key === 'trim' && v?.material && v?.pattern) st.trim = { material: short(String(v.material)), pattern: short(String(v.pattern)) };
+      // (what the port keeps as SNBT: the equipment asset it is worn as, and its lore)
+      else if ((key === 'equippable' || key === 'lore') && v !== null && typeof v === 'object') (st.extra ??= {})['minecraft:' + key] = plainSnbt(v);
     }
   }
   return st;
+}
+/** SNBT of a value as data commands read it (whole numbers as ints, true and false as bytes) */
+function plainSnbt(v: unknown): string {
+  if (typeof v === 'string') return JSON.stringify(v);
+  if (typeof v === 'number') return Number.isInteger(v) ? String(v) : v + 'd';
+  if (typeof v === 'boolean') return v ? '1b' : '0b';
+  if (Array.isArray(v)) return '[' + v.map(plainSnbt).join(',') + ']';
+  if (v && typeof v === 'object') return '{' + Object.entries(v as Record<string, unknown>).map(([k, x]) => (/^[A-Za-z0-9_.+-]+$/.test(k) ? k : JSON.stringify(k)) + ':' + plainSnbt(x)).join(',') + '}';
+  return '""';
 }

@@ -1,5 +1,7 @@
 // Container screens (AbstractContainerScreen): slots, the carried stack, dragging, shift and number keys, tooltips.
 import { adventureTooltip } from '../game/adventure';
+import { parseTag, plain as plainTag } from '../game/cmd/tag';
+import { renderText } from '../game/cmd/text';
 import { tooltipStyle, type Gfx, type TooltipImage } from './gfx';
 import { bundleTooltip } from './bundletip';
 import { Screen, LEFT, RIGHT, TextField, uiSound } from './ui';
@@ -279,6 +281,8 @@ export abstract class ContainerScreen extends Screen {
     // BlockItemStateProperties.addToTooltip: a hive's honey
     const honey = (st.blockState ?? g.itemData.get(st.id, 'block_state'))?.honey_level;
     if (honey !== undefined) lines.push('\u00a77' + g.uiAssets.tr('container.beehive.honey', +honey, 5));
+    // ItemLore.addToTooltip: each line of the lore in its own style over the lore's (dark purple, in italics)
+    lines.push(...loreLines(g, st));
     // ItemStack.addAttributeTooltips: what the item changes about its bearer, by the place it has to be in. A weapon's
     // damage and speed are shown together with the player's own (one point of damage, four swings a second).
     const mods = g.itemData.get(st.id, 'attribute_modifiers'), a = g.uiAssets, fmt = (v: number) => String(Math.round(v * 100) / 100);
@@ -1291,3 +1295,19 @@ export class MerchantScreen extends ContainerScreen {
     return true;
   }
 }
+/** ItemLore: the lines of a stack's lore (its lore component, kept as SNBT), each a text component, as formatted text */
+const loreCache = new Map<string, string[]>();
+export function loreLines(g: Game, st: ItemStack): string[] {
+  const raw = st.extra?.['minecraft:lore']; if (!raw) return [];
+  let out = loreCache.get(raw);
+  if (!out) {
+    out = [];
+    try {
+      const t = parseTag(raw), list = t.t === 'list' ? t.v : [t];
+      for (const line of list) out.push(renderText({ text: '', color: 'dark_purple', italic: true, extra: [plainTag(line)] }, { source: null, tr: g.uiAssets.tr.bind(g.uiAssets) }));
+    } catch { out = []; }
+    loreCache.set(raw, out); if (loreCache.size > 256) loreCache.delete(loreCache.keys().next().value!);
+  }
+  return out;
+}
+

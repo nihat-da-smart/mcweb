@@ -5,7 +5,8 @@ import { Screen, Button, TextField, LEFT, editModifier, wordModifier, type Widge
 import { FORMAT_COLORS, type Gfx } from './gfx';
 import type { UiAssets } from './assets';
 import { clickAtX, isClickMark, type ClickAction } from './click';
-import { hoverAtX, splitStyled } from './hover';
+import { hoverAtX, splitStyled, isHoverMark } from './hover';
+import { isFontMark } from './fonts';
 
 /** StringUtil.isAllowedChatCharacter */
 const allowed = (c: number) => c !== 167 && c >= 32 && c !== 127;
@@ -400,17 +401,19 @@ function splitMarked(g: Gfx, text: string, width: number): string[] {
   for (const part of text.split('\n')) for (const line of g.wrap(part, width)) {
     const full = carry + line; out.push(full);
     // (the formatting in force at the end of the line, and a click or hover part still open)
-    let style = '', click = '', hover = '';
+    let style = '', click = '', hover = '', font = '';
     for (let i = 0; i < full.length; i++) {
       if (full[i] !== '\u00a7' || i + 1 >= full.length) continue;
       const raw = full.charCodeAt(i + 1), c = full[i + 1].toLowerCase();
       if (isClickMark(raw)) { click = raw === 0xf000 ? '' : full.slice(i, i + 2); i++; continue; }
-      if (raw >= 0xe000 && raw < 0xf000) { hover = raw === 0xe000 ? '' : full.slice(i, i + 2); i++; continue; }
+      if (isHoverMark(raw)) { hover = raw === 0xe000 ? '' : full.slice(i, i + 2); i++; continue; }
+      // (a font goes on through a colour; a reset ends it)
+      if (isFontMark(raw)) { font = full.slice(i, i + 2); i++; continue; }
       if (c === '#') { style = full.slice(i, i + 8); i += 7; continue; }
-      if (FORMAT_COLORS[c] !== undefined) style = full.slice(i, i + 2); else if (c === 'r') style = ''; else if ('lonmk'.includes(c)) style += full.slice(i, i + 2);
+      if (FORMAT_COLORS[c] !== undefined) style = full.slice(i, i + 2); else if (c === 'r') { style = ''; font = ''; } else if ('lonmk'.includes(c)) style += full.slice(i, i + 2);
       i++;
     }
-    carry = style + hover + click;
+    carry = style + font + hover + click;
   }
   return out;
 }

@@ -104,7 +104,24 @@ if (fs.existsSync(fontDef)) bitmaps(fontDef, glyphs);
 // the standard galactic alphabet of the enchanting table (the minecraft:alt font)
 const altDef = path.join(mc, 'font/alt.json');
 if (fs.existsSync(altDef)) bitmaps(altDef, altGlyphs);
-fs.writeFileSync(path.join(out, 'font.json'), JSON.stringify({ sheets, glyphs, space: 4, alt: altGlyphs }));
+// every font of the game as the game defines it (FontManager: font/*.json, include/ too), and the bitmap pictures they name
+// (by file id) among the interface's files; the game measures its bitmap sheets as it loads them, and so does the port
+const fonts = {}, fontSheets = {};
+const walkFonts = (dir, pre) => {
+  for (const f of fs.readdirSync(dir).sort()) {
+    const p = path.join(dir, f);
+    if (fs.statSync(p).isDirectory()) walkFonts(p, pre + f + '/');
+    else if (f.endsWith('.json')) fonts['minecraft:' + pre + f.slice(0, -5)] = readJson(p);
+  }
+};
+if (fs.existsSync(path.join(mc, 'font'))) walkFonts(path.join(mc, 'font'), '');
+for (const def of Object.values(fonts)) for (const pr of def.providers ?? []) {
+  if (pr.type !== 'bitmap' || typeof pr.file !== 'string') continue;
+  const file = pr.file.replace(/^minecraft:/, ''), src = path.join(mc, 'textures', file), name = path.basename(file);
+  if (fontSheets['minecraft:' + file] || !fs.existsSync(src)) continue;
+  fs.copyFileSync(src, path.join(out, name)); fontSheets['minecraft:' + file] = name; sources[name] = 'textures/' + file;
+}
+fs.writeFileSync(path.join(out, 'font.json'), JSON.stringify({ sheets, glyphs, space: 4, alt: altGlyphs, fonts, fontSheets }));
 
 // ---- language strings and splashes
 const langPath = path.join(mc, 'lang/en_us.json'); let lang = {};

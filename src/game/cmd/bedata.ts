@@ -8,6 +8,7 @@ import {
   getBool, getInt, getShort, getFloat, getString, getCompound, getList, plain, uuidInts, double, fromPlain, getNum, getDouble,
   parseTag, snbt,
 } from './tag';
+import { renderText } from './text';
 import { stackTag, stackOf, textOf } from './itemnbt';
 import { DYES, PLAYER_UUID } from './entitydata';
 import { Trials } from '../trials';
@@ -101,7 +102,9 @@ function itemsTag(items: (ItemStack | null)[] | undefined): Tag {
 }
 function signTextTag(t: SignText | undefined): Compound {
   const lines = t?.lines ?? ['', '', '', ''];
-  return compound({ messages: list([0, 1, 2, 3].map((i) => str(lines[i] ?? ''))), color: str(t?.color ?? 'black'), has_glowing_text: byte(!!t?.glow) });
+  // (a line as it came goes back as its component; one written since, as its text)
+  const msg = (i: number): Tag => { const r = t?.raw?.[i], l = lines[i] ?? ''; if (r && r.text === l) { try { return parseTag(r.snbt); } catch { /* not SNBT */ } } return str(l); };
+  return compound({ messages: list([0, 1, 2, 3].map(msg)), color: str(t?.color ?? 'black'), has_glowing_text: byte(!!t?.glow) });
 }
 /** RandomizableContainer.trySaveLootTable */
 function lootTable(c: Compound, e: BlockEntity): boolean {
@@ -232,7 +235,15 @@ export function loadBlockEntityData(g: Game, e: BlockEntity, tag: Compound) {
     case 'jukebox': e.items = [stackOf(tag.v.get('RecordItem'), ok)]; break;
     case 'lectern': { const b = stackOf(tag.v.get('Book'), ok); e.item = b; e.page = b ? getInt(tag, 'Page', 0) : 0; break; }
     case 'sign': {
-      const side = (k: string): SignText | undefined => { const s = getCompound(tag, k); if (!s) return undefined; const msgs = getList(s, 'messages') ?? []; return { lines: [0, 1, 2, 3].map((i) => textOf(msgs[i])), color: getString(s, 'color') ?? 'black', glow: getBool(s, 'has_glowing_text', false) }; };
+      // (each message a text component: a string as it is, any other in its styles)
+      const tr = g.uiAssets.tr.bind(g.uiAssets), line = (m: Tag | undefined) => (!m ? '' : m.t === 'string' ? m.v : renderText(plain(m), { source: null, tr }));
+      const side = (k: string): SignText | undefined => {
+        const s = getCompound(tag, k); if (!s) return undefined;
+        const msgs = getList(s, 'messages') ?? [], lines = [0, 1, 2, 3].map((i) => line(msgs[i]));
+        const t: SignText = { lines, color: getString(s, 'color') ?? 'black', glow: getBool(s, 'has_glowing_text', false) };
+        if (msgs.some((m) => m.t !== 'string')) t.raw = [0, 1, 2, 3].map((i) => ({ snbt: msgs[i] ? snbt(msgs[i]) : '""', text: lines[i] }));
+        return t;
+      };
       const f = side('front_text'), b = side('back_text'); if (f) e.front = f; if (b) e.back = b; e.waxed = getBool(tag, 'is_waxed', false);
       break;
     }

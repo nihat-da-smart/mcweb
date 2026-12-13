@@ -1055,10 +1055,27 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   paintings, maps, the weather, the sun and moon, the clouds and the interface (its sprites, and sprites of its own such
   as an item's `tooltip_style` background and frame, with their nine-slice scaling; menus, containers, signs,
   the title logo and panorama, the overlays and the font sheets, whose characters are measured again on a pack's
-  sheet), the default font's definition (bitmap glyphs in their own colours, spaces of any advance, references to the
-  pack's other font files, the top pack's first), the biome colour maps, sounds.json and the sound files (an event marked
-  `replace` starts again), the language strings of every language and the splashes; overlays for this version are laid
-  over the pack. Shaders, the equipment definitions and fonts other than the default one stay the game's
+  sheet), the biome colour maps, sounds.json and the sound files (an event marked `replace` starts again), the language
+  strings of every language and the splashes; overlays for this version are laid over the pack. Also from a pack:
+  - fonts: every font (`font/<name>.json` of any namespace), each a stack of the packs' definitions over the game's (the
+    top pack's first), with bitmap sheets (in their own colours, measured as the game measures them), spaces, references
+    to other fonts, unifont `.hex` files in a zip, and TrueType fonts, drawn by the browser from the pack's `.ttf` at the
+    size, oversampling and shift asked for (without the characters of `skip`). Force Unicode Font and Japanese Glyph
+    Variants pick the providers their filters ask for. Text takes the `font` of its component wherever text is drawn: the
+    chat, signs, names over heads, books, an item's lore (and its name, from a server), titles, the boss bar and the
+    rest; the game's own fonts are there too (`minecraft:alt` of the enchanting table, `minecraft:illageralt`,
+    `minecraft:uniform`), and a font there is not draws the missing box, as the game does. Obfuscated text draws random
+    characters of its font of the same width
+  - equipment: `equipment/<name>.json` of any namespace, the layers armour, elytras, horse, wolf and nautilus armour,
+    llama carpets, harnesses and saddles show (textures under `textures/entity/equipment/<layer type>/` of their
+    namespace, dyeable layers, the player's own elytra, trim overrides); an item's `equippable` component names the
+    asset it is worn as, so armour of a pack's own shows on players, mobs and armour stands, in multiplayer too
+  - shaders: the post effects (`post_effect/<name>.json` and the shaders and includes they use: the blur behind menus,
+    the views of a creeper, spider or enderman in spectator mode, the outline of glowing entities), and the terrain's
+    core shader (`shaders/core/terrain.vsh` and `.fsh`, or an include they use), which draws the chunks. The game's
+    shaders are desktop GLSL; they are turned into WebGL's as they load (their uniform blocks set as uniforms, their
+    integer vectors made float ones, as WebGL will not mix the two). A shader that still will not compile leaves the
+    game's own in its place, with a warning in the console
 - click events in text: in the open chat (and in dialogs) text with a click event runs its command, suggests it into the
   chat line, opens its link (asking first if the chat options say so), copies its text or shows its dialog
 - the locator bar: living things that transmit a waypoint (the waypoint transmit range attribute, set with `/attribute` or
@@ -1386,8 +1403,8 @@ services. A mannequin or a player head whose profile is just a name or an id (`/
 
 - a data pack's dimension taller than -64 to 320 (it is cut to that), and the travel between a pack's dimensions other
   than by commands and the game's own portals
-- what a resource pack does with shaders, the equipment (armour) definitions, TrueType fonts and fonts other than the
-  default one (text components' `font`)
+- a resource pack's core shaders other than the terrain's (those of entities, items, particles, text, the sky, the
+  clouds and the interface): the port draws those its own way
 - the parts of multiplayer listed above, and online-mode servers
 
 ## Layout

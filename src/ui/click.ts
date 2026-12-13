@@ -2,6 +2,7 @@
 // with a click event begins (each event has its own character, U+F001 on, kept by a key) and a section sign and U+F000
 // where it ends. Gfx draws the marks as nothing; the open chat, books and dialogs run the event of the part clicked.
 import { FORMAT_COLORS, type Gfx } from './gfx';
+import { isFontMark } from './fonts';
 
 /** ClickEvent: open_url, run_command, suggest_command, change_page, copy_to_clipboard, show_dialog or custom */
 export interface ClickAction { action: string; url?: string; command?: string; page?: number; value?: string; dialog?: unknown; id?: string; payload?: unknown }
@@ -38,16 +39,17 @@ export function parseClick(v: unknown): ClickAction | null {
 /** the click event of the part of a formatted line under x (measured as Gfx.formatted draws it), if it has one */
 export function clickAtX(g: Gfx, s: string, x: number): ClickAction | null {
   if (x < 0) return null;
-  let at = 0, bold = false, click = 0;
+  let at = 0, bold = false, click = 0, font = g.a.font;
   for (let i = 0; i < s.length; i++) {
     if (s[i] === '§' && i + 1 < s.length) {
       const raw = s.charCodeAt(++i), c = s[i].toLowerCase();
       if (isClickMark(raw)) click = raw - END;
-      else if (c === '#') { i += 6; bold = false; } else if (c === 'l') bold = true; else if (c === 'r' || FORMAT_COLORS[c] !== undefined) bold = false;
+      else if (isFontMark(raw)) font = g.a.fonts.ofMark(raw);
+      else if (c === '#') { i += 6; bold = false; } else if (c === 'l') bold = true; else if (c === 'r') { bold = false; font = g.a.font; } else if (FORMAT_COLORS[c] !== undefined) bold = false;
       continue;
     }
     const cp = s.codePointAt(i)!, ch = String.fromCodePoint(cp); if (cp > 0xffff) i++;
-    const w = g.a.textWidth(ch) + (bold ? 1 : 0);
+    const w = font.advance(ch) + (bold ? 1 : 0);
     if (x < at + w) return click ? events.get(click) ?? null : null;
     at += w;
   }

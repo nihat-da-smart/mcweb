@@ -1,3 +1,4 @@
+import { translateGlsl } from './glsl';
 // PostChain and PostPass: the post effects (post_effect/*.json, bundled by the setup with the shaders of their passes) run
 // over the picture of the world. Each pass draws one full screen triangle with a vertex and a fragment shader into a target
 // (a texture the size of the screen unless it gives its own size), reading earlier targets and minecraft:main, the world as
@@ -9,7 +10,7 @@ interface Input { sampler_name: string; target?: string; location?: string; bili
 interface Pass { vertex_shader: string; fragment_shader: string; inputs: Input[]; output: string; uniforms?: Record<string, Uniform[]> }
 interface TargetDef { width?: number; height?: number; persistent?: boolean; clear_color?: number[] }
 interface Effect { targets?: Record<string, TargetDef>; passes: Pass[] }
-export interface PostBundle { effects: Record<string, Effect>; shaders: Record<string, string>; includes: Record<string, string> }
+export interface PostBundle { effects: Record<string, Effect>; shaders: Record<string, string>; includes: Record<string, string>; /** the shaders a resource pack gave (by their keys) */ fromPacks?: string[] }
 interface Target { fb: WebGLFramebuffer; tex: WebGLTexture; w: number; h: number }
 interface Prog { p: WebGLProgram; loc: Map<string, WebGLUniformLocation | null>; blocks: Map<string, string[]> }
 /** what every pass may read of the frame (the Globals block) */
@@ -30,25 +31,19 @@ export class PostEffects {
   has(id: string): boolean { return !!this.bundle.effects[ns(id)]; }
   ids(): string[] { return Object.keys(this.bundle.effects); }
 
-  /** GLSL 3.30 to GLSL ES 3.00: includes in place, uniform blocks as plain uniforms, no layout locations */
+  /** GLSL 3.30 to GLSL ES 3.00 (glsl.ts): includes in place, uniform blocks as plain uniforms, no layout locations */
   private translate(src: string, blocks: Map<string, string[]>): string {
-    const seen = new Set<string>();
-    src = src.replace(/#include\s*<([^>]+)>/g, (_, id: string) => { const k = ns(id); if (seen.has(k)) return ''; seen.add(k); return this.bundle.includes[k] ?? ''; });
-    src = src.replace(/#version[^\n]*\n/g, '').replace(/#extension[^\n]*\n/g, '');
-    src = src.replace(/layout\s*\(\s*std140\s*\)\s*uniform\s+(\w+)\s*\{([^}]*)\}\s*;/g, (_, name: string, body: string) => {
-      const members: string[] = [], decls: string[] = [];
-      for (const d of body.split(';').map((s) => s.trim()).filter(Boolean)) { const m = /(\w+)\s*(\[\s*\d+\s*\])?$/.exec(d); if (m) members.push(m[1]); decls.push('uniform ' + d + ';'); }
-      blocks.set(name, members);
-      return decls.join('\n');
-    });
-    src = src.replace(/layout\s*\(\s*location\s*=\s*\d+\s*\)\s*/g, '').replace(/gl_VertexIndex/g, 'gl_VertexID');
-    return '#version 300 es\nprecision highp float;\nprecision highp int;\n' + src;
+    const t = translateGlsl(src, this.bundle.includes);
+    for (const [k, v] of t.blocks) blocks.set(k, v);
+    return t.src;
   }
   private program(vs: string, fs: string): Prog | null {
     const key = vs + '|' + fs;
     if (this.progs.has(key)) return this.progs.get(key)!;
     const gl = this.gl, blocks = new Map<string, string[]>();
-    const vsrc = vs === 'minecraft:core/screenquad' ? '#version 300 es\nprecision highp float;\n' + SCREENQUAD : this.bundle.shaders[vs + '.vsh'] !== undefined ? this.translate(this.bundle.shaders[vs + '.vsh'], blocks) : null;
+    // (the screen's triangle the port's own, unless a resource pack gave the shader)
+    const own = vs === 'minecraft:core/screenquad' && !this.bundle.fromPacks?.includes(vs + '.vsh');
+    const vsrc = own ? '#version 300 es\nprecision highp float;\n' + SCREENQUAD : this.bundle.shaders[vs + '.vsh'] !== undefined ? this.translate(this.bundle.shaders[vs + '.vsh'], blocks) : null;
     const fsrc = this.bundle.shaders[fs + '.fsh'] !== undefined ? this.translate(this.bundle.shaders[fs + '.fsh'], blocks) : null;
     let prog: Prog | null = null;
     if (vsrc && fsrc) {
@@ -98,6 +93,32 @@ export class PostEffects {
    * GameRenderer.applyPostEffects: the effects in turn over the picture in the drawing buffer, which ends up with the
    * result. Effects that are not there or will not compile are skipped (and left out after).
    */
+  /** the GL things the effects made, let go (the effects of a reload take their place) */
+  dispose() {
+    const gl = this.gl;
+    for (const p of this.progs.values()) if (p) gl.deleteProgram(p.p);
+    for (const ts of this.targets.values()) for (const t of ts.values()) { gl.deleteFramebuffer(t.fb); gl.deleteTexture(t.tex); }
+    if (this.main) { gl.deleteFramebuffer(this.main.fb); gl.deleteTexture(this.main.tex); }
+    if (this.vao) gl.deleteVertexArray(this.vao);
+    this.progs.clear(); this.targets.clear(); this.main = null; this.vao = null;
+  }
+  /**
+   * one effect over targets of the caller's (LevelRenderer's minecraft:entity_outline, say), named as the effect names
+   * them; whether it ran
+   */
+  applyTo(id: string, external: Record<string, { fb: WebGLFramebuffer; tex: WebGLTexture; w: number; h: number }>, w: number, h: number, g: PostGlobals): boolean {
+    const gl = this.gl; id = ns(id);
+    if (this.failed.has(id) || !this.bundle.effects[id]) return false;
+    if (!this.vao) this.vao = gl.createVertexArray();
+    gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.depthMask(false);
+    gl.bindVertexArray(this.vao);
+    const ok = this.run(id, w, h, g, external);
+    if (!ok) this.failed.add(id);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, w, h);
+    gl.bindVertexArray(null); gl.activeTexture(gl.TEXTURE0); gl.depthMask(true);
+    gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
+    return ok;
+  }
   apply(ids: string[], w: number, h: number, g: PostGlobals) {
     const list = ids.map(ns).filter((id) => !this.failed.has(id));
     if (!list.length || w <= 0 || h <= 0) return;
@@ -117,9 +138,9 @@ export class PostEffects {
     gl.bindVertexArray(null); gl.activeTexture(gl.TEXTURE0); gl.depthMask(true);
     gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
   }
-  private run(id: string, w: number, h: number, g: PostGlobals): boolean {
+  private run(id: string, w: number, h: number, g: PostGlobals, external: Record<string, Target> = {}): boolean {
     const e = this.bundle.effects[id]; if (!e || !Array.isArray(e.passes)) return false;
-    const gl = this.gl, main = this.main!;
+    const gl = this.gl, main = this.main ?? external['minecraft:main'];
     // its targets, the size of the screen unless they say otherwise (a target that is new or resized starts in its clear colour)
     let ts = this.targets.get(id); if (!ts) this.targets.set(id, (ts = new Map()));
     for (const [name, d] of Object.entries(e.targets ?? {})) {
@@ -127,7 +148,7 @@ export class PostEffects {
       if (t !== old || !d.persistent) { gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb); const c = d.clear_color ?? [0, 0, 0, 0]; gl.clearColor(c[0] ?? 0, c[1] ?? 0, c[2] ?? 0, c[3] ?? 0); gl.clear(gl.COLOR_BUFFER_BIT); }
       ts.set(name, t);
     }
-    const find = (name: string | undefined): Target | null => (!name ? null : ns(name) === 'minecraft:main' ? main : ts!.get(name) ?? null);
+    const find = (name: string | undefined): Target | null => (!name ? null : external[ns(name)] ?? (ns(name) === 'minecraft:main' ? main : ts!.get(name) ?? null));
     for (const pass of e.passes) {
       const p = this.program(ns(pass.vertex_shader), ns(pass.fragment_shader)), out = find(pass.output);
       if (!p || !out) return false;

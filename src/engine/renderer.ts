@@ -1,6 +1,7 @@
 // WebGL2 renderer: terrain (solid/cutout + translucent), sky (disc, sunrise, sun, moon, stars), fog, block outline.
 import { res, entityUrl, dynamicTextures } from './resourcepacks';
 import { PostEffects } from './postchain';
+import { translateGlsl, linkProgram } from './glsl';
 import { aabbVisible, frustumPlanes, mul, perspective, program, rotX, rotY, rotZ, scale, translate, uniforms, viewRot, Mat, ident } from './gl';
 import { EntityBatch, CULL, DECAL, SHADOW, SWIRL, PARTICLE, END_PORTAL, END_GATEWAY, RAYS, SEE_THROUGH, NAME, GLINT, WATER_MASK, OV_HURT, OV_WHITE } from './geom';
 import type { Chunk, MeshSink } from './world';
@@ -12,6 +13,10 @@ import { Clouds } from './clouds';
 import { DynBatch } from './dynamic';
 
 const STRIDE = 28;
+/** a program of a resource pack's shaders, and where its uniforms are */
+interface PackProgram { p: WebGLProgram; loc: Record<string, WebGLUniformLocation | null> }
+/** what the game's terrain shaders read: Projection, TerrainUniform, Fog, Globals, ChunkSection and the samplers */
+const PACK_TERRAIN_UNIFORMS = ['ProjMat', 'ModelViewMat', 'TextureSize', 'FogColor', 'FogEnvironmentalStart', 'FogEnvironmentalEnd', 'FogRenderDistanceStart', 'FogRenderDistanceEnd', 'FogSkyEnd', 'FogCloudsEnd', 'CameraBlockPos', 'GlintAlpha', 'CameraOffset', 'GameTime', 'ScreenSize', 'MenuBlurRadius', 'UseRgss', 'ChunkPosition', 'ChunkVisibility', 'Sampler0', 'Sampler2'];
 export class GLMesh {
   constructor(private gl: WebGL2RenderingContext, public vao: WebGLVertexArrayObject, public buf: WebGLBuffer, public count: number) {}
   free() { this.gl.deleteVertexArray(this.vao); this.gl.deleteBuffer(this.buf); }
@@ -292,6 +297,45 @@ export class Renderer implements MeshSink {
   gl: WebGL2RenderingContext; atlas: Atlas; clouds: Clouds | null = null;
   /** the post effects (post_effects.json from the setup; none without it) */
   post: PostEffects | null = null;
+  /** the shaders and post effects a resource pack gave (ShaderManager), by their keys */
+  packShaders: string[] = [];
+  /** the game time of the frame (Globals.GameTime) */
+  private frameTime = 0;
+  /**
+   * A resource pack's terrain shader (core/terrain, or the game's with a pack's include), for the chunks: the program of
+   * the solid and cutout chunks (ALPHA_CUTOUT 0.5, as the port draws them in one pass) and of the translucent ones (0.1),
+   * their uniform blocks set as uniforms. The rest is drawn as the port draws it.
+   */
+  private packTerrain: { solid: PackProgram; trans: PackProgram } | null = null;
+  setTerrainShaders(s: { vs: string | null; fs: string | null; includes: Record<string, string> } | null) {
+    const gl = this.gl;
+    if (this.packTerrain) { gl.deleteProgram(this.packTerrain.solid.p); gl.deleteProgram(this.packTerrain.trans.p); this.packTerrain = null; }
+    if (!s || !s.vs || !s.fs) return;
+    const make = (cutout: string): PackProgram | null => {
+      const v = translateGlsl(s.vs!, s.includes, { ALPHA_CUTOUT: cutout }, true), f = translateGlsl(s.fs!, s.includes, { ALPHA_CUTOUT: cutout }, true);
+      const p = linkProgram(gl, v.src, f.src, { Position: 0, UV0: 1, Color: 2, UV2: 3 }, 'resource pack terrain shader'); if (!p) return null;
+      const loc: Record<string, WebGLUniformLocation | null> = {};
+      for (const n of PACK_TERRAIN_UNIFORMS) loc[n] = gl.getUniformLocation(p, n);
+      return { p, loc };
+    };
+    const solid = make('0.5'), trans = solid ? make('0.1') : null;
+    if (solid && trans) this.packTerrain = { solid, trans };
+    else if (solid) gl.deleteProgram(solid.p);
+  }
+  /** a pack's terrain program in use, with the frame's uniforms (Projection, TerrainUniform, Fog, Globals, the samplers) */
+  private usePackTerrain(pp: PackProgram, g: { proj: Mat; view: Mat; fog: number[]; fogEnds: number[]; cam: number[]; time: number; w: number; h: number; blur: number }) {
+    const gl = this.gl, L = pp.loc, cb = g.cam.map(Math.floor);
+    gl.useProgram(pp.p);
+    gl.uniformMatrix4fv(L.ProjMat, false, g.proj); gl.uniformMatrix4fv(L.ModelViewMat, false, g.view);
+    gl.uniform2f(L.TextureSize, this.atlas.width, this.atlas.height);
+    gl.uniform4f(L.FogColor, g.fog[0], g.fog[1], g.fog[2], 1);
+    gl.uniform1f(L.FogEnvironmentalStart, g.fogEnds[0]); gl.uniform1f(L.FogEnvironmentalEnd, g.fogEnds[1]); gl.uniform1f(L.FogRenderDistanceStart, g.fogEnds[2]); gl.uniform1f(L.FogRenderDistanceEnd, g.fogEnds[3]);
+    gl.uniform1f(L.FogSkyEnd, g.fogEnds[3]); gl.uniform1f(L.FogCloudsEnd, g.fogEnds[3]);
+    gl.uniform3f(L.CameraBlockPos, cb[0], cb[1], cb[2]); gl.uniform3f(L.CameraOffset, cb[0] - g.cam[0], cb[1] - g.cam[1], cb[2] - g.cam[2]);
+    gl.uniform1f(L.GameTime, g.time); gl.uniform1f(L.GlintAlpha, 1); gl.uniform2f(L.ScreenSize, g.w, g.h); gl.uniform1i(L.MenuBlurRadius, g.blur);
+    gl.uniform1i(L.UseRgss, this.atlas.padded && this.textureFiltering === 'rgss' ? 1 : 0);
+    gl.uniform1i(L.Sampler0, 0); gl.uniform1i(L.Sampler2, 1);
+  }
   setClouds(img: HTMLImageElement | null) { this.clouds = new Clouds(this.gl, img); this.clouds.range = this.cloudRange; }
   /** the cloud range option (chunks), kept for clouds made again */
   cloudRange = 128;
@@ -1026,7 +1070,18 @@ export class Renderer implements MeshSink {
     this.tris = 0; this.drawn = vis.length;
     gl.disable(gl.BLEND); gl.uniform1f(this.tu.uCutout, 0.5);
     const now = performance.now(); gl.uniform1f(this.tu.uSolidLeaves, 1); this.chunkSampling(true);
-    for (const v of vis) { const s = v.m.solid; if (!s) continue; gl.uniform1f(this.tu.uChunkVis, this.chunkVisibility(v.c, now)); gl.uniform3f(this.tu.uOffset, v.ox, -f.y, v.oz); gl.bindVertexArray(s.vao); gl.drawArrays(gl.TRIANGLES, 0, s.count); this.tris += s.count / 3; }
+    this.frameTime = f.portalTime ?? 0;
+    const pt2 = this.packTerrain, frameU = { proj, view, fog: fogCol, fogEnds: [envStart, envEnd, rdStart, rdEnd], cam: [f.x, f.y, f.z], time: f.portalTime ?? 0, w, h, blur: f.menuBlur ?? 5 };
+    // (a pack's terrain shader: ChunkSection per chunk, the chunk's column at its corner, its blocks' heights as they are)
+    const chunkDraw = (pp: PackProgram | null, v: (typeof vis)[number], s: GLMesh) => {
+      const vis2 = this.chunkVisibility(v.c, now);
+      if (pp) { gl.uniform3f(pp.loc.ChunkPosition, v.c.cx * 16, 0, v.c.cz * 16); gl.uniform1f(pp.loc.ChunkVisibility, vis2); }
+      else { gl.uniform1f(this.tu.uChunkVis, vis2); gl.uniform3f(this.tu.uOffset, v.ox, -f.y, v.oz); }
+      gl.bindVertexArray(s.vao); gl.drawArrays(gl.TRIANGLES, 0, s.count); this.tris += s.count / 3;
+    };
+    if (pt2) this.usePackTerrain(pt2.solid, frameU);
+    for (const v of vis) { const s = v.m.solid; if (s) chunkDraw(pt2?.solid ?? null, v, s); }
+    if (pt2) gl.useProgram(this.terrain);
     gl.uniform1f(this.tu.uChunkVis, 1); gl.uniform1f(this.tu.uSolidLeaves, 0); this.chunkSampling(false);
     this.drawDyn(f.dynSolid);
     this.drawEntities(f.dynEntity);
@@ -1077,7 +1132,9 @@ export class Renderer implements MeshSink {
     // ---- translucent, back to front
     gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); gl.uniform1f(this.tu.uCutout, 0.004);
     this.chunkSampling(true);
-    for (let i = vis.length - 1; i >= 0; i--) { const v = vis[i], s = v.m.trans; if (!s) continue; gl.uniform1f(this.tu.uChunkVis, this.chunkVisibility(v.c, now)); gl.uniform3f(this.tu.uOffset, v.ox, -f.y, v.oz); gl.bindVertexArray(s.vao); gl.drawArrays(gl.TRIANGLES, 0, s.count); this.tris += s.count / 3; }
+    if (pt2) this.usePackTerrain(pt2.trans, frameU);
+    for (let i = vis.length - 1; i >= 0; i--) { const v = vis[i], s = v.m.trans; if (s) chunkDraw(pt2?.trans ?? null, v, s); }
+    if (pt2) gl.useProgram(this.terrain);
     gl.uniform1f(this.tu.uChunkVis, 1); this.chunkSampling(false);
     this.drawDyn(f.dynTrans);
     gl.depthMask(true); gl.disable(gl.BLEND); gl.bindVertexArray(null);
@@ -1174,9 +1231,14 @@ export class Renderer implements MeshSink {
       if (!this.screenQuad) { const q = new DynBatch(); for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]) q.vert(x, y, 0, 0, 0, 0, 0); this.screenQuad = q; }
       this.drawDynRaw(this.screenQuad);
     };
-    pass('sobel', A, B, [0, 0]); pass('blur', B, A, [1, 0]); pass('blur', A, B, [0, 1]);
+    // (a resource pack's entity_outline effect or its shaders: the effect as the pack has it, over A)
+    const packed = !!this.post && this.packShaders.some((k) => /entity_outline|entity_sobel|post\/blit|screenquad|^include:/.test(k));
+    let out: { tex: WebGLTexture } = B;
+    if (packed && this.post!.applyTo('minecraft:entity_outline', { 'minecraft:entity_outline': { fb: A.fb, tex: A.tex, w, h } }, w, h, { gameTime: this.frameTime, menuBlurRadius: 5, glintAlpha: 1, camera: [0, 0, 0] })) {
+      out = A; gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
+    } else { pass('sobel', A, B, [0, 0]); pass('blur', B, A, [1, 0]); pass('blur', A, B, [0, 1]); }
     gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
-    pass('blit', B, null, [0, 0]);
+    pass('blit', out, null, [0, 0]);
     gl.disable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE); gl.bindVertexArray(null); gl.bindTexture(gl.TEXTURE_2D, this.atlas.tex); gl.useProgram(this.terrain);
   }

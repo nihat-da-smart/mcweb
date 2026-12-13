@@ -1,6 +1,6 @@
 // The player's own body, seen from a detached camera (F5): AvatarRenderer with PlayerModel (HumanoidModel.setupAnim),
 // the held items of ItemInHandLayer, and the body rotation and walk cycle LivingEntity keeps per tick.
-import { trimTexture } from './armor';
+import { trimTexture, equippableOf, equipmentTexture, assetKey } from './armor';
 import type { Game } from './game';
 import { lightWord, type DynBatch } from './dynamic';
 import { CULL, EntityBatches, NO_CULL, OV_HURT, OV_NONE, PARTICLE, GLINT, GLINT_ARMOR, glintSettings, glintMatrix, quatMul, quatAxis, type ModelPart, type Sink } from './geom';
@@ -235,14 +235,14 @@ export class Avatar {
     const eqAssets = g.assets.equipment;
     for (const [slot, layer, type] of ARMOR_LAYERS) {
       const st = sv.inv.items[slot]; if (!st) continue;
-      const eq = g.itemData.get(st.id, 'equippable'); if (!eq || !eq.asset_id || eq.slot !== ARMOR_NAMES[slot - 36] || !M.has(layer)) continue;
-      const asset = String(eq.asset_id).replace(/^minecraft:/, ''), layers = eqAssets ? eqAssets[asset]?.[type] : [{ texture: asset }];
+      const eq = equippableOf(g, st); if (!eq || !eq.asset_id || eq.slot !== ARMOR_NAMES[slot - 36] || !M.has(layer)) continue;
+      const asset = assetKey(eq.asset_id), layers = eqAssets ? eqAssets[asset]?.[type] : [{ texture: asset }];
       if (!layers) continue;
       const ar = M.get(layer); animate(ar);
       for (const l of layers) {
         // EquipmentLayerRenderer.getColorForLayer: a dyeable layer takes the stack's dyed colour, else its undyed one
         const c = l.dyeable ? st.color ?? l.dye ?? 0 : 0xffffff; if (l.dyeable && !c) continue;
-        s.batch = out.get('equipment/' + type + '/' + l.texture, NO_CULL, OV_NONE); s.light = lw; s.r = ((c >> 16) & 255) / 255; s.g = ((c >> 8) & 255) / 255; s.b = (c & 255) / 255; s.a = 1;
+        s.batch = out.get(equipmentTexture(type, l.texture), NO_CULL, OV_NONE); s.light = lw; s.r = ((c >> 16) & 255) / 255; s.g = ((c >> 8) & 255) / 255; s.b = (c & 255) / 255; s.a = 1;
         ar.render(P, s);
       }
       // the trim over the layers (RenderTypes.armorTrim)
@@ -254,8 +254,8 @@ export class Avatar {
     // CapeLayer: the cape of the player's own profile (from a server), unless it is invisible, the skin customisation hides it
     // or what is worn on the chest has wings; armour there pushes it out a little. AvatarRenderer.extractCapeState: it lifts
     // as the cloak trails the body, swings with the walk, and leans back less as a glide sets in
-    const chest = sv.inv.items[38], ceq = chest ? g.itemData.get(chest.id, 'equippable') : null;
-    const chestAsset = ceq?.asset_id ? String(ceq.asset_id).replace(/^minecraft:/, '') : null, chestLayers = chestAsset && eqAssets ? eqAssets[chestAsset] : null;
+    const chest = sv.inv.items[38], ceq = chest ? equippableOf(g, chest) : null;
+    const chestAsset = ceq?.asset_id ? assetKey(ceq.asset_id) : null, chestLayers = chestAsset && eqAssets ? eqAssets[chestAsset] : null;
     const cape = g.selfSkin?.cape;
     if (cape && !invisible && shown('cape') && !chestLayers?.wings?.length && M.has('player#cape')) {
       const cr = M.get('player#cape'); animate(cr);
@@ -274,7 +274,7 @@ export class Avatar {
     }
     // WingsLayer: the wings of what is worn on the chest (EquipmentClientInfo.LayerType.WINGS), a little behind the back
     if (chest && ceq?.asset_id && M.has('elytra#main')) {
-      const asset = String(ceq.asset_id).replace(/^minecraft:/, ''), layers = eqAssets ? eqAssets[asset]?.wings : null;
+      const asset = assetKey(ceq.asset_id), layers = eqAssets ? eqAssets[asset]?.wings : null;
       if (layers) {
         const wr = M.get('elytra#main'); wr.resetAll();
         const lw2 = wr.child('left_wing'), rw = wr.child('right_wing');
@@ -286,7 +286,7 @@ export class Avatar {
         const self = g.selfSkin?.elytra ?? (shown('cape') ? g.selfSkin?.cape : undefined);
         for (const l of layers) {
           const c = l.dyeable ? chest.color ?? l.dye ?? 0 : 0xffffff; if (l.dyeable && !c) continue;
-          s.batch = out.get((l as { player?: boolean }).player && self ? self : 'equipment/wings/' + l.texture, NO_CULL, OV_NONE); s.light = lw; s.r = ((c >> 16) & 255) / 255; s.g = ((c >> 8) & 255) / 255; s.b = (c & 255) / 255; s.a = 1;
+          s.batch = out.get((l as { player?: boolean }).player && self ? self : equipmentTexture('wings', l.texture), NO_CULL, OV_NONE); s.light = lw; s.r = ((c >> 16) & 255) / 255; s.g = ((c >> 8) & 255) / 255; s.b = (c & 255) / 255; s.a = 1;
           wr.render(P, s);
         }
         if (g.hand.foil(chest.id, chest)) this.armorGlint(wr, P, s, out, lw);

@@ -6,7 +6,7 @@ import { res, entityUrl, dynamicTextures } from './resourcepacks';
 import { program } from './gl';
 import { EntityBatches, DECAL, NO_CULL, OV_NONE, OV_HURT, OV_WHITE, type EntityBatch, type ModelPart, type Sink } from './geom';
 import { DynBatch, lightWord } from './dynamic';
-import { trimTexture } from './armor';
+import { trimTexture, equippableOf, equipmentTexture, assetKey } from './armor';
 import type { ItemStack } from '../game/items';
 import { Pose, setLights, UI_L0, UI_L1 } from './pose';
 import type { Game } from './game';
@@ -128,15 +128,15 @@ export class GuiEntity {
         const root = M.get('armor_stand#main'); root.resetAll(); poseStand(root);
         root.child('head').children.get('hat')!.visible = false; root.child('base_plate').visible = false;
         root.render(P, s);
-        const eq = st ? g.itemData.get(st.id, 'equippable') : null, slot = eq?.slot as string | undefined;
+        const eq = st ? equippableOf(g, st) : null, slot = eq?.slot as string | undefined;
         const layer = { head: ['helmet', 'humanoid'], chest: ['chestplate', 'humanoid'], legs: ['leggings', 'humanoid_leggings'], feet: ['boots', 'humanoid'] }[slot ?? ''];
         if (st && layer && eq?.asset_id && M.has('armor_stand#' + layer[0])) {
           // HumanoidArmorLayer: the piece on the armour model of its slot, its layers, then its trim
           const ar = M.get('armor_stand#' + layer[0]); ar.resetAll(); poseStand(ar);
-          const asset = String(eq.asset_id).replace(/^minecraft:/, ''), type = layer[1];
+          const asset = assetKey(eq.asset_id), type = layer[1];
           for (const l of g.assets.equipment?.[asset]?.[type] ?? []) {
             const c = l.dyeable ? st.color ?? l.dye ?? 0 : 0xffffff; if (l.dyeable && !c) continue;
-            s.batch = this.batches.get('equipment/' + type + '/' + l.texture, NO_CULL, OV_NONE); s.r = ((c >> 16) & 255) / 255; s.g = ((c >> 8) & 255) / 255; s.b = (c & 255) / 255;
+            s.batch = this.batches.get(equipmentTexture(type, l.texture), NO_CULL, OV_NONE); s.r = ((c >> 16) & 255) / 255; s.g = ((c >> 8) & 255) / 255; s.b = (c & 255) / 255;
             ar.render(P, s);
           }
           const tt = trimTexture(g, st, asset, type);

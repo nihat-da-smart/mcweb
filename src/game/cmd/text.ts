@@ -6,16 +6,22 @@ import { findEntities } from './selector';
 import { StringReader } from '../brigadier';
 import { withHover } from '../../ui/hover';
 import { withClick, parseClick, isClickMark } from '../../ui/click';
+import { isHoverMark } from '../../ui/hover';
+import { fontMark, isFontMark, normFont, DEFAULT_FONT, FONT_MARK } from '../../ui/fonts';
 import { keyDisplay } from '../../engine/keys';
 import type { Selector } from './selector';
 import type { Ent } from './ents';
 
 /** a team colour's (ChatFormatting's) code */
 export const TEAM_CODES: Record<string, string> = { black: '0', dark_blue: '1', dark_green: '2', dark_aqua: '3', dark_red: '4', dark_purple: '5', gold: '6', gray: '7', dark_gray: '8', blue: '9', green: 'a', aqua: 'b', red: 'c', light_purple: 'd', yellow: 'e', white: 'f' };
-interface Style { color?: string; bold?: boolean; italic?: boolean; underlined?: boolean; strikethrough?: boolean; obfuscated?: boolean; hover?: string }
-/** the formatting codes for a style, from the plain default */
+interface Style { color?: string; bold?: boolean; italic?: boolean; underlined?: boolean; strikethrough?: boolean; obfuscated?: boolean; hover?: string; font?: string }
+/**
+ * the formatting codes for a style, from the plain default: a colour (or a reset), the font (a colour leaves the font as
+ * it was, so with a colour the default font is named too), the styles
+ */
 function codes(s: Style): string {
   let out = s.color ? (s.color.startsWith('#') ? '§#' + s.color.slice(1) : '§' + (TEAM_CODES[s.color] ?? 'f')) : '§r';
+  if (s.font && s.font !== DEFAULT_FONT) out += fontMark(s.font); else if (s.color) out += fontMark(DEFAULT_FONT);
   if (s.obfuscated) out += '§k'; if (s.bold) out += '§l'; if (s.strikethrough) out += '§m'; if (s.underlined) out += '§n'; if (s.italic) out += '§o';
   return out;
 }
@@ -24,6 +30,8 @@ function styleOf(o: Record<string, unknown>, parent: Style): Style {
   const s: Style = { ...parent }, b = (v: unknown) => v === true || v === 1 || v === 'true';
   if (typeof o.color === 'string') { const c = o.color.toLowerCase(); if (c in TEAM_CODES || /^#[0-9a-f]{6}$/.test(c)) s.color = c; else if (c === 'reset') delete s.color; }
   for (const k of ['bold', 'italic', 'underlined', 'strikethrough', 'obfuscated'] as const) if (k in o) s[k] = b(o[k]);
+  // (Style.font: a font's id; FontDescription's other kinds, a sprite or a player's head, are not fonts)
+  if (typeof o.font === 'string' && /^([a-z0-9_.-]+:)?[a-z0-9_./-]+$/i.test(o.font)) s.font = normFont(o.font);
   return s;
 }
 export interface TextContext {
@@ -36,24 +44,27 @@ export interface TextContext {
  * that only adds styles keeps just those (so plain text stays plain); the marks of hover text stay where they are
  */
 export function compactCodes(s: string): string {
-  let out = '', color = '', flags = '', i = 0;
+  let out = '', color = '', flags = '', font = 0, i = 0;
   while (i < s.length) {
     if (s[i] !== '\u00a7' || i + 1 >= s.length) { out += s[i++]; continue; }
     const raw = s.charCodeAt(i + 1);
-    if ((raw >= 0xe000 && raw <= 0xefff) || isClickMark(raw)) { out += s.slice(i, i + 2); i += 2; continue; }
-    // a run of codes: the colour and styles it leaves
-    let c = color, f = flags;
+    if (isHoverMark(raw) || isClickMark(raw)) { out += s.slice(i, i + 2); i += 2; continue; }
+    // a run of codes: the colour, styles and font it leaves (a reset ends the font, a colour does not)
+    let c = color, f = flags, fo = font;
     while (i + 1 < s.length && s[i] === '\u00a7') {
-      const r2 = s.charCodeAt(i + 1); if ((r2 >= 0xe000 && r2 <= 0xefff) || isClickMark(r2)) break;
+      const r2 = s.charCodeAt(i + 1); if (isHoverMark(r2) || isClickMark(r2)) break;
+      if (isFontMark(r2)) { fo = r2 - FONT_MARK; i += 2; continue; }
       const k = s[i + 1].toLowerCase();
       if (k === '#') { c = '#' + s.slice(i + 2, i + 8); f = ''; i += 8; continue; }
-      if (k === 'r') { c = ''; f = ''; } else if ('0123456789abcdef'.includes(k)) { c = k; f = ''; } else if ('klmno'.includes(k) && !f.includes(k)) f = [...f + k].sort().join('');
+      if (k === 'r') { c = ''; f = ''; fo = 0; } else if ('0123456789abcdef'.includes(k)) { c = k; f = ''; } else if ('klmno'.includes(k) && !f.includes(k)) f = [...f + k].sort().join('');
       i += 2;
     }
-    if (c === color && f === flags) continue;
+    if (c === color && f === flags && fo === font) continue;
+    let reset = false;
     if (c === color && [...flags].every((x) => f.includes(x))) out += [...f].filter((x) => !flags.includes(x)).map((x) => '\u00a7' + x).join('');
-    else out += (c ? '\u00a7' + c : '\u00a7r') + [...f].map((x) => '\u00a7' + x).join('');
-    color = c; flags = f;
+    else { out += (c ? '\u00a7' + c : '\u00a7r') + [...f].map((x) => '\u00a7' + x).join(''); reset = !c; }
+    if (fo !== (reset ? 0 : font)) out += '\u00a7' + String.fromCharCode(FONT_MARK + fo);
+    color = c; flags = f; font = fo;
   }
   return out;
 }

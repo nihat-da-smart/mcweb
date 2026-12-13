@@ -105,8 +105,12 @@ export function campfireSmoke(fx: { spawn(kind: string, x: number, y: number, z:
   fx.spawn(signal ? 'campfire_signal_smoke' : 'campfire_cosy_smoke', x + 0.5 + (R() / 3) * side(), y + R() + R(), z + 0.5 + (R() / 3) * side(), 0, 0.07, 0);
   if (smoking) fx.spawn('smoke', x + 0.5 + (R() / 4) * side(), y + 0.4, z + 0.5 + (R() / 4) * side(), 0, 0.005, 0);
 }
-/** SignText: four lines, the dye they are written in and whether they glow */
-export interface SignText { lines: string[]; color: string; glow: boolean; }
+/**
+ * SignText: four lines (formatted text: a line's component may give it colours and fonts of its own), the dye they are
+ * written in and whether they glow; `raw`, the lines' components as they came (SNBT) and what they came to, so that a line
+ * still as it came goes back as it was
+ */
+export interface SignText { lines: string[]; color: string; glow: boolean; raw?: { snbt: string; text: string }[] }
 /** BeaconBlockEntity.BEACON_EFFECTS: the powers by the level they need */
 export const BEACON_EFFECTS = [['speed', 'haste'], ['resistance', 'jump_boost'], ['strength'], ['regeneration']];
 /** BeaconBlockEntity.validateEffects: the secondary power only with four levels, each within the pyramid's levels, the

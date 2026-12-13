@@ -25,6 +25,11 @@ export class Unifont {
     const p = this.base.get(page); if (p && p.widths[i]) return { variant: 'base', page, cell: p.cell, w: p.widths[i] };
     return null;
   }
+  /** every code point the font has (with the Japanese variants or without) and its width */
+  forEach(jp: boolean, cb: (cp: number, w: number) => void) {
+    const pages = new Set([...this.base.keys(), ...(jp ? this.jp.keys() : [])]);
+    for (const page of pages) for (let i = 0; i < 256; i++) { const g = this.glyph((page << 8) | i, jp); if (g) cb((page << 8) | i, g.w); }
+  }
   /** UnihexProvider.Glyph.getAdvance: half its width (rounded down) and one more */
   static advance(g: UniGlyph): number { return Math.trunc(g.w / 2) + 1; }
   /** the name a page's picture goes by (as a texture of the world's text too) */

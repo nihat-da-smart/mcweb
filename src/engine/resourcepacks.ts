@@ -2,8 +2,8 @@
 // ("vanilla", always in use, at the bottom), the game's built-in ones from the launcher's assets (Programmer Art, High
 // Contrast) and those the player adds, kept in the browser's storage as the zip files they came in. The packs in use, from
 // the bottom up, lay their files over the game's (ResourceOverrides): the textures of blocks, items, entities, particles,
-// paintings, maps and the interface, the language strings, the splashes. Models, block states, sounds, shaders and the
-// measures of the font stay the game's.
+// paintings, maps and the interface, models, block states and item definitions, sounds, the language strings, the
+// splashes, the fonts, the equipment assets, the post effects and the terrain's shaders.
 import { unzipSync, zipSync, strFromU8 } from 'fflate';
 import { packCompatibility, overlaysFor, type Compat } from '../game/datapacks';
 import { Store } from './storage';
@@ -210,6 +210,49 @@ export class ResourceOverrides {
     const i = id.indexOf(':'), key = 'assets/' + (i < 0 ? 'minecraft' : id.slice(0, i)) + '/font/' + (i < 0 ? id : id.slice(i + 1)) + '.json', out: any[] = [];
     for (let k = this.packLayers.length - 1; k >= 0; k--) { const d = this.packLayers[k].get(key); const j = d ? json(d) : null; if (j && Array.isArray(j.providers)) out.push(j); }
     return out;
+  }
+  /**
+   * EquipmentAssetManager: the packs' equipment assets (equipment/<path>.json of any namespace, the top pack's), in the form
+   * the setup gives the game's: each layer type's layers (a texture, dyeable with the colour it has undyed, or the player's
+   * own elytra or cape) and the trim overrides
+   */
+  equipment(): { assets: Record<string, Record<string, { texture: string; dye?: number; dyeable?: boolean; player?: boolean }[]>>; trims: Record<string, { material: string | null; pattern: string | null; palette: string | null; texture: string | null }[]> } {
+    const assets: ReturnType<ResourceOverrides['equipment']>['assets'] = {}, trims: ReturnType<ResourceOverrides['equipment']>['trims'] = {};
+    const strip = (s: unknown) => String(s).replace(/^minecraft:/, '');
+    for (const [k, v] of this.top) {
+      const m = /^assets\/([^/]+)\/equipment\/(.+)\.json$/.exec(k); if (!m) continue;
+      const j = json(v); if (!j || typeof j !== 'object') continue;
+      const id = m[1] === 'minecraft' ? m[2] : m[1] + ':' + m[2], e: (typeof assets)[string] = {};
+      for (const type of Object.keys(j.layers ?? {}).sort()) {
+        const list = j.layers[type]; if (!Array.isArray(list)) continue;
+        e[type] = list.filter((l: any) => l && typeof l.texture === 'string').map((l: any) => ({ texture: strip(l.texture), ...(l.dyeable ? { dye: (Number(l.dyeable.color_when_undyed ?? 0) | 0) & 0xffffff, dyeable: true } : {}), ...(l.use_player_texture ? { player: true } : {}) }));
+      }
+      assets[id] = e;
+      trims[id] = Array.isArray(j.trim_overrides) ? j.trim_overrides.map((o: any) => ({ material: o?.when?.material ? strip(o.when.material) : null, pattern: o?.when?.pattern ? strip(o.when.pattern) : null, palette: o?.palette ? strip(o.palette) : null, texture: o?.texture ? strip(o.texture) : null })) : [];
+    }
+    return { assets, trims };
+  }
+  /**
+   * ShaderManager and the post effects: the game's shaders, includes and post effects with the packs' in their places
+   * (post_effect/<path>.json, shaders/<path>.vsh and .fsh, shaders/include/<path>.glsl), and which shaders a pack gave
+   */
+  shaderBundle<T extends { effects: Record<string, any>; shaders: Record<string, string>; includes: Record<string, string> }>(base: T): T & { fromPacks: string[] } {
+    const b = { ...base, effects: { ...base.effects }, shaders: { ...base.shaders }, includes: { ...base.includes }, fromPacks: [] as string[] };
+    for (const [k, v] of this.top) {
+      let m = /^assets\/([^/]+)\/post_effect\/(.+)\.json$/.exec(k);
+      if (m) { const j = json(v); if (j && typeof j === 'object') { b.effects[m[1] + ':' + m[2]] = j; b.fromPacks.push('effect:' + m[1] + ':' + m[2]); } continue; }
+      m = /^assets\/([^/]+)\/shaders\/include\/(.+\.glsl)$/.exec(k);
+      if (m) { b.includes[m[1] + ':' + m[2]] = strFromU8(v); b.fromPacks.push('include:' + m[1] + ':' + m[2]); continue; }
+      m = /^assets\/([^/]+)\/shaders\/(.+\.(?:vsh|fsh))$/.exec(k);
+      if (m) { b.shaders[m[1] + ':' + m[2]] = strFromU8(v); b.fromPacks.push(m[1] + ':' + m[2]); }
+    }
+    return b;
+  }
+  /** the fonts the packs define (FontManager.FONT_DEFINITIONS: font/<path>.json of any namespace) */
+  fontIds(): string[] {
+    const out = new Set<string>();
+    for (const k of this.top.keys()) { const m = /^assets\/([^/]+)\/font\/(.+)\.json$/.exec(k); if (m) out.add(m[1] + ':' + m[2]); }
+    return [...out];
   }
   /** a file of the packs by its whole path (assets/<namespace>/...), the top pack's */
   file(path: string): Uint8Array | undefined { return this.top.get(path); }

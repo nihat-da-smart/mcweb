@@ -99,7 +99,8 @@ export class StackReader {
       case 'minimum_attack_charge': case 'potion_duration_scale': r.f32(); return;
       case 'damage_type': case 'block_transformer': case 'provides_pottery_pattern': r.varInt(); return;
       case 'item_model': case 'tooltip_style': case 'note_block_sound': extra(JSON.stringify(r.id())); return;
-      case 'lore': r.list(() => this.comp(r), 256); return;
+      // (the lines as NBT, as the port keeps the components it has nothing of its own for)
+      case 'lore': { const lines = r.list(() => readTag(r), 256).filter((t): t is Tag => !!t); if (lines.length) extra(snbt({ t: 'list', v: lines } as Tag)); return; }
       case 'rarity': st.rarity = RARITY[r.varInt()] ?? 'common'; return;
       case 'enchantments': st.ench = this.enchantments(r); return;
       case 'stored_enchantments': st.stored = this.enchantments(r); return;
@@ -116,7 +117,13 @@ export class StackReader {
       case 'tool': r.list(() => { this.holderSet(r, 'block'); r.opt(() => r.f32()); r.opt(() => r.bool()); }); r.f32(); r.varInt(); r.bool(); return;
       case 'weapon': r.varInt(); r.f32(); return;
       case 'attack_range': for (let i = 0; i < 6; i++) r.f32(); return;
-      case 'equippable': r.varInt(); this.sound(r); r.opt(() => r.id()); r.opt(() => r.id()); r.opt(() => this.holderSet(r, 'entity_type')); for (let i = 0; i < 5; i++) r.bool(); this.sound(r); return;
+      case 'equippable': {
+        // (kept as the component's NBT: the slot it goes in and the equipment asset it shows as, EquipmentSlot by its id)
+        const slot = ['mainhand', 'feet', 'legs', 'chest', 'head', 'offhand', 'body', 'saddle'][r.varInt()] ?? 'mainhand'; this.sound(r);
+        const asset = r.opt(() => r.id()), overlay = r.opt(() => r.id()); r.opt(() => this.holderSet(r, 'entity_type')); for (let i = 0; i < 5; i++) r.bool(); this.sound(r);
+        if (asset !== undefined && asset !== null) extra('{slot:' + JSON.stringify(slot) + ',asset_id:' + JSON.stringify(asset) + (overlay ? ',camera_overlay:' + JSON.stringify(overlay) : '') + '}');
+        return;
+      }
       case 'repairable': this.holderSet(r, 'item'); return;
       case 'death_protection': this.consumeEffects(r); return;
       case 'blocks_attacks':

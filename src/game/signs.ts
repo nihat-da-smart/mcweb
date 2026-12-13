@@ -8,6 +8,10 @@ import { Pose } from '../engine/pose';
 import { lightWord } from '../engine/dynamic';
 import { WorldText } from '../engine/worldtext';
 import { SignEditScreen } from '../ui/signedit';
+/** a line's text without its formatting codes */
+const plainLine = (s: string) => (s.indexOf('\u00a7') < 0 ? s : s.replace(/\u00a7#[0-9a-fA-F]{6}|\u00a7./g, ''));
+/** the formatting codes a line starts with (the style of its component) */
+const leadingCodes = (s: string) => /^(?:\u00a7#[0-9a-fA-F]{6}|\u00a7.)*/.exec(s)?.[0] ?? '';
 
 /** DyeColor.getTextColor */
 export const TEXT_COLOR: Record<string, number> = {
@@ -64,8 +68,8 @@ export class Signs {
     const xd = p.x - (e.x + c[0]), zd = p.z - (e.z + c[2]), playerYRot = (Math.atan2(zd, xd) * 180) / Math.PI - 90;
     return Math.abs(wrap(playerYRot - this.yRot(state))) <= 90;
   }
-  /** SignText.hasMessage */
-  private hasMessage(t: SignText): boolean { return t.lines.some((l) => l.length > 0); }
+  /** SignText.hasMessage: a line with something in it (its formatting codes are not) */
+  private hasMessage(t: SignText): boolean { return t.lines.some((l) => plainLine(l).length > 0); }
   /** SignBlockEntity.setText (markUpdated) */
   setSide(e: BlockEntity, front: boolean, t: SignText) { if (front) e.front = t; else e.back = t; this.g.world.markUnsaved(e.x, e.z); }
 
@@ -133,13 +137,14 @@ export class Signs {
   /** `done`: on a server, the lines as the editor closes (ServerboundSignUpdatePacket) */
   openEdit(e: BlockEntity, front: boolean, done?: (lines: string[]) => void) {
     const g = this.g, state = g.world.getState(e.x, e.y, e.z), name = g.blocks.name(state), t = this.side(e, front);
-    const lines = [0, 1, 2, 3].map((i) => t.lines[i] ?? '');
+    // (the editor has the lines' text; a line typed goes on in the style its component had, SignBlockEntity.setMessages)
+    const lines = [0, 1, 2, 3].map((i) => plainLine(t.lines[i] ?? ''));
     g.survival.stopDestroy();
     g.ui.open(new SignEditScreen(g.uiAssets, {
       lines, maxWidth: this.maxWidth(state), lineHeight: this.lineHeight(state), hanging: this.hanging(state), wall: this.kind(state) === WALL, wood: this.wood(state), done,
       textColor: t.glow ? opaque(TEXT_COLOR[t.color] ?? 0) : signDarkColor(t),
       // AbstractSignEditScreen.setMessage: the sign shows the lines as they are typed
-      set: (i, s) => { const cur = this.side(e, front); const l = cur.lines.slice(); l[i] = s; this.setSide(e, front, { ...cur, lines: l }); },
+      set: (i, s) => { const cur = this.side(e, front); const l = cur.lines.slice(); l[i] = s ? leadingCodes(cur.lines[i] ?? '') + s : ''; this.setSide(e, front, { ...cur, lines: l }); },
       // isValid: the sign is still there and within reach (plus four blocks)
       valid: () => {
         if (g.survival.blockEntities.get(e.x, e.y, e.z) !== e || g.blocks.name(g.world.getState(e.x, e.y, e.z)) !== name || g.survival.dead) return false;

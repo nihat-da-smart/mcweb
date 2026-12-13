@@ -3,6 +3,7 @@ import { decorateChat } from './chattypes';
 import type { Game } from '../engine/game';
 import type { Gfx } from '../ui/gfx';
 import { FORMAT_COLORS } from '../ui/gfx';
+import { isFontMark } from '../ui/fonts';
 import { perform, playerSource, commandTree } from './cmd/engine';
 import './cmd/commands/index';
 import { hoverAtX, withHover } from '../ui/hover';
@@ -100,28 +101,32 @@ export class Chat {
    */
   private wrap(text: string, maxWidth: number): string[] {
     const a = this.game.uiAssets, out: string[] = [];
-    let line = '', width = 0, style = '', bold = false, lastSpace = -1, styleAtSpace = '', first = true;
-    const start = () => { line = (first ? '' : ' ') + style; width = first ? 0 : a.space; lastSpace = -1; };
+    let line = '', width = 0, style = '', bold = false, lastSpace = -1, styleAtSpace = '', first = true, font = a.font, fontMark = '', fontAtSpace = '';
+    // (a continuation line starts with a space in the font the line before ended in)
+    const start = () => { line = (first ? '' : ' ') + style + fontMark; width = first ? 0 : a.space; lastSpace = -1; };
     start();
     for (let i = 0; i < text.length; i++) {
-      const ch = text[i];
+      let ch = text[i];
       if (ch === '§' && i + 1 < text.length) {
-        const k = text[++i].toLowerCase();
-        if (FORMAT_COLORS[k] !== undefined || k === 'r') { style = '§' + k; bold = false; } else { style += '§' + k; if (k === 'l') bold = true; }
-        line += '§' + k; continue;
+        const raw = text.charCodeAt(i + 1), k = text[++i].toLowerCase();
+        if (isFontMark(raw)) { font = a.fonts.ofMark(raw); fontMark = '§' + text[i]; line += fontMark; continue; }
+        if (k === '#') { const code = text.slice(i - 1, i + 7); i += 6; style = code; bold = false; line += code; continue; }
+        if (FORMAT_COLORS[k] !== undefined || k === 'r') { style = '§' + k; bold = false; if (k === 'r') { font = a.font; fontMark = ''; } } else { style += '§' + text[i]; if (k === 'l') bold = true; }
+        line += '§' + text[i]; continue;
       }
-      const w = a.textWidth(ch) + (bold ? 1 : 0);
+      const cp = text.codePointAt(i)!; if (cp > 0xffff) { ch = String.fromCodePoint(cp); i++; }
+      const w = font.advance(ch) + (bold ? 1 : 0);
       if (width + w > maxWidth && line.length > 0) {
         first = false;
         if (ch === ' ') { out.push(line); start(); continue; }
         if (lastSpace >= 0) {
           // back to the last space: the rest of the word moves to the next line
           const rest = line.slice(lastSpace + 1); out.push(line.slice(0, lastSpace));
-          const keep = style; style = styleAtSpace; start(); style = keep;
-          line += rest; width += a.textWidth(rest.replace(/§./g, ''));
+          const keep = style, keepFont = fontMark; style = styleAtSpace; fontMark = fontAtSpace; start(); style = keep; fontMark = keepFont;
+          line += rest; width += this.game.ui.g.formattedWidth(fontAtSpace + rest);
         } else { out.push(line); start(); }
       }
-      if (ch === ' ') { lastSpace = line.length; styleAtSpace = style; }
+      if (ch === ' ') { lastSpace = line.length; styleAtSpace = style; fontAtSpace = fontMark; }
       line += ch; width += w;
     }
     out.push(line);

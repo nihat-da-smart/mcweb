@@ -194,12 +194,14 @@ for (const n of ['grass', 'foliage', 'dry_foliage']) { const p = path.join(mc, '
   const skin = path.join(mc, 'textures/entity/player/wide/steve.png');
   if (fs.existsSync(skin)) fs.copyFileSync(skin, path.join(out, 'skin.png'));
 }
-// the post effects (post_effect/*.json) with the shaders of their passes (shaders/post) and what those include
+// the post effects (post_effect/*.json) with the shaders of their passes (shaders/post) and what those include, and the
+// core shaders (shaders/core: the terrain's is what a resource pack's terrain shader is laid over)
 {
   const effects = {}, shaders = {}, includes = {};
-  const pe = path.join(mc, 'post_effect'), sp = path.join(mc, 'shaders/post'), inc = path.join(mc, 'shaders/include');
+  const pe = path.join(mc, 'post_effect'), sp = path.join(mc, 'shaders/post'), sc = path.join(mc, 'shaders/core'), inc = path.join(mc, 'shaders/include');
   if (fs.existsSync(pe)) for (const f of fs.readdirSync(pe)) if (f.endsWith('.json')) effects['minecraft:' + f.slice(0, -5)] = readJson(path.join(pe, f));
   if (fs.existsSync(sp)) for (const f of fs.readdirSync(sp)) if (/\.(fsh|vsh)$/.test(f)) shaders['minecraft:post/' + f] = fs.readFileSync(path.join(sp, f), 'utf8');
+  if (fs.existsSync(sc)) for (const f of fs.readdirSync(sc)) if (/^terrain\.(fsh|vsh)$/.test(f)) shaders['minecraft:core/' + f] = fs.readFileSync(path.join(sc, f), 'utf8');
   if (fs.existsSync(inc)) for (const f of fs.readdirSync(inc)) if (f.endsWith('.glsl')) includes['minecraft:' + f] = fs.readFileSync(path.join(inc, f), 'utf8');
   fs.writeFileSync(path.join(out, 'post_effects.json'), JSON.stringify({ effects, shaders, includes }));
 }
