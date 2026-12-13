@@ -302,9 +302,12 @@ export class World {
   lookOf: (s: number) => number = (s) => s; lightOf: (s: number) => number = (s) => s;
   /** how many blocks were set so far (what is drawn from the blocks of a place knows when to look again) */
   edits = 0;
+  /** Level.isDebug: the debug world's blocks never change (on the server: a server's world takes what it is sent) */
+  debugLevel = false;
   setState(x: number, y: number, z: number, s: number): boolean {
     // Level.isOutsideBuildHeight: nothing is set below or above the dimension's build range
     if (y < this.minY || y >= this.buildTop) return false;
+    if (this.debugLevel) return false;
     const c = this.at(x, z);
     if (!c || !c.blocks || c.decoN !== 9) return false;
     const i = ((y - MIN_Y) * 16 + (z & 15)) * 16 + (x & 15), old = c.blocks[i];
@@ -818,6 +821,8 @@ export class World {
   setTemplateFile(id: string, bytes: Uint8Array | null) { for (const w of this.workers) w.postMessage({ type: 'templateFile', id, bytes }); }
   /** all of them anew (the data packs were reloaded) */
   setTemplateFiles(files: Record<string, Uint8Array>) { for (const w of this.workers) w.postMessage({ type: 'templateFiles', files }); }
+  /** the block tags the generator tests blocks against (a /reload changed them): for the chunks made from now on */
+  setBlockTags(tags: Record<string, string[]>) { for (const w of this.workers) w.postMessage({ type: 'blockTags', tags }); }
   /** the resource packs changed what the meshes are made of (the sprites' transparency, the colour maps): every worker is told, and every mesh is built again */
   updateResources(assets: { atlas: unknown; models: unknown; blockstates: unknown }, grass: Uint8ClampedArray, foliage: Uint8ClampedArray, dry: Uint8ClampedArray, relayout = false) {
     for (const w of this.workers) w.postMessage({ type: 'resources', assets, grass, foliage, dry });

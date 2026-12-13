@@ -57,14 +57,26 @@ export function buildTags(reg: TagRegistry | string, own: Record<string, unknown
   return out;
 }
 
+/** the game's own data, taken the first time packs come near it */
+function takeBase(g: Game): Base {
+  const sv = g.survival, data = sv.gameData as typeof sv.gameData & { itemModifiers?: Record<string, unknown> };
+  const wg = g.worldgen as { blockTags?: Record<string, string[]> };
+  return (base ??= {
+    loot: { ...data.loot }, predicates: { ...data.predicates }, recipes: { ...data.recipes },
+    itemTags: { ...data.itemTags }, entityTags: { ...(data.entityTags ?? {}) }, blockTags: { ...(wg.blockTags ?? {}) },
+  });
+}
+/** the block tags of the game with the packs' over them, built as applyPackData builds them (for the world generator) */
+export function packBlockTags(g: Game, files: Map<string, TagFile[]>, errors: string[]): Record<string, string[]> {
+  const b = takeBase(g), src = (g.survival.gameData as { tagSources?: Record<TagRegistry, Record<string, unknown[]>> }).tagSources;
+  const flat = (m: Record<string, string[]>) => Object.fromEntries(Object.entries(m).map(([k, v]) => [short(k), v]));
+  return buildTags('block', src?.block ?? flat(b.blockTags), files, (id) => id.startsWith('minecraft:') && g.blocks.has(short(id)), (k) => (k.includes(':') ? k : 'minecraft:' + k), (id) => id, errors);
+}
 /** the packs' data laid over the game's own (after a reload); what depends on it (recipes, advancements, tags) is built again */
 export async function applyPackData(g: Game, d: PackData) {
   const sv = g.survival, data = sv.gameData as typeof sv.gameData & { itemModifiers?: Record<string, unknown>; tagSources?: Record<TagRegistry, Record<string, unknown[]>> };
   const wg = g.worldgen as { blockTags?: Record<string, string[]> };
-  base ??= {
-    loot: { ...data.loot }, predicates: { ...data.predicates }, recipes: { ...data.recipes },
-    itemTags: { ...data.itemTags }, entityTags: { ...(data.entityTags ?? {}) }, blockTags: { ...(wg.blockTags ?? {}) },
-  };
+  const base = takeBase(g);
   const errors = d.errors;
   // the tags first: what follows may name them (with no pack tag at all, the game's own as they were built)
   const src = data.tagSources, anyTags = d.tags.item.size + d.tags.block.size + d.tags.entity_type.size > 0;
@@ -76,7 +88,12 @@ export async function applyPackData(g: Game, d: PackData) {
     const blockTags = anyTags ? buildTags('block', src?.block ?? flat(base.blockTags), d.tags.block, (id) => id.startsWith('minecraft:') && blocks.has(short(id)), (k) => (k.includes(':') ? k : 'minecraft:' + k), (id) => id, errors) : base.blockTags;
     replaceAll(data.itemTags, itemTags);
     if (data.entityTags) replaceAll(data.entityTags, entityTags);
-    if (wg.blockTags) replaceAll(wg.blockTags, blockTags);
+    if (wg.blockTags) {
+      // (the world's generator follows them: a /reload changes what the chunks made from now on test blocks against)
+      const changed = JSON.stringify(wg.blockTags) !== JSON.stringify(blockTags);
+      replaceAll(wg.blockTags, blockTags);
+      if (changed && g.world && !g.world.disposed && !g.remote) g.world.setBlockTags(wg.blockTags);
+    }
     sv.items.tagsChanged();
     tagsLaid = anyTags;
   }

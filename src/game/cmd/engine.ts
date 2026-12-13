@@ -158,7 +158,9 @@ export function parseSource(g: Game, perm: number): ParseSource {
     criteria: (id) => Object.keys(g.advancements.nodes.get(short(id))?.criteria ?? {}),
     entityTypeTags: Object.keys(g.survival.gameData.entityTags ?? {}).map(ns),
     blockEntities: new Set(g.blocks.names.filter((n) => BLOCK_ENTITY.test(n)).map(ns)),
-    dimensions: ['minecraft:overworld', 'minecraft:the_nether', 'minecraft:the_end'],
+    // (the game's three, then a data pack's: the levels of the world; a Debug Mode world has its overworld alone, with
+    // what its packs add)
+    dimensions: ['minecraft:overworld', ...Object.keys(g.worldgen.dims ?? {}).filter((d) => !(g.save_?.worldGen?.preset === 'debug_all_block_states' && !(g.worldgen as { overworldStem?: boolean }).overworldStem && !(g.worldgen.dims as Record<string, { generator?: string }>)[d]?.generator))],
     objectives: () => [...sb.objectives.keys()], scoreHolders: () => [...new Set([g.playerName, ...sb.holders()])], teams: () => [...sb.teams.keys()],
     criteriaNames: () => criteriaNames(g), displaySlots: DISPLAY_SLOTS,
     slotNames: () => SLOT_NAMES,

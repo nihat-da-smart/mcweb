@@ -34,6 +34,8 @@ function clone(c: Cmd, filter: ((x: number, y: number, z: number) => boolean) | 
   const area = (hi[0] - lo[0] + 1) * (hi[1] - lo[1] + 1) * (hi[2] - lo[2] + 1), limit = g.rules.maxBlockModifications;
   if (area > limit) throw c.fail('commands.clone.toobig', limit, area);
   if (!chunksAt(c, lo, hi) || !chunksAt(c, dlo, dmax)) throw c.fail('argument.pos.unloaded');
+  // (no block of a debug world changes)
+  if (g.isDebugLevel(toDim)) throw c.fail('commands.clone.failed');
   const solid: Info[] = [], withEntity: Info[] = [], other: Info[] = [], clear: number[][] = [];
   const off = [dlo[0] - lo[0], dlo[1] - lo[1], dlo[2] - lo[2]];
   for (let z = lo[2]; z <= hi[2]; z++) for (let y = lo[1]; y <= hi[1]; y++) for (let x = lo[0]; x <= hi[0]; x++) {

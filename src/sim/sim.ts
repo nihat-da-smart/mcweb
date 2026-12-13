@@ -500,10 +500,13 @@ export class Sim {
    * One game tick up to the entities (ServerLevel.tick): scheduled block ticks, fluid ticks, what the caller does per chunk
    * (random ticks), block events, then the falling blocks. Block entities follow with tickBlockEntities, after the entities.
    */
-  tick(chunkTick?: () => void) {
+  tick(chunkTick?: () => void, debug = false) {
     this.gameTime++; this.handlingTick = true;
-    this.stats.blockTicks += this.runTicks(this.blockTicks, 65536, (t) => { const s = this.get(t.x, t.y, t.z); if (this.sb[s] === t.type) { const h = this.tickH[t.type]; if (h) h(s, t.x, t.y, t.z); } });
-    this.stats.fluidTicks += this.runTicks(this.fluidTicks, 65536, (t) => { const s = this.get(t.x, t.y, t.z), fs = this.fl[s]; if (fluidType(fs) === t.type) this.fluidTickAt(t.x, t.y, t.z, s, fs); });
+    // (a debug world runs no block or fluid ticks)
+    if (!debug) {
+      this.stats.blockTicks += this.runTicks(this.blockTicks, 65536, (t) => { const s = this.get(t.x, t.y, t.z); if (this.sb[s] === t.type) { const h = this.tickH[t.type]; if (h) h(s, t.x, t.y, t.z); } });
+      this.stats.fluidTicks += this.runTicks(this.fluidTicks, 65536, (t) => { const s = this.get(t.x, t.y, t.z), fs = this.fl[s]; if (fluidType(fs) === t.type) this.fluidTickAt(t.x, t.y, t.z, s, fs); });
+    }
     if (chunkTick) chunkTick();
     this.runBlockEvents();
     this.handlingTick = false;

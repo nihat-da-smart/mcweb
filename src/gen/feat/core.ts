@@ -47,6 +47,15 @@ export class Core {
     this.biomeFeatures = gen.biomeNames.map((n) => { const set = new Set<string>(); for (const step of data.biomes[n]?.features ?? []) for (const k of [step].flat()) set.add(nsId(k)); return set; });
     this.hasPrecipitation = gen.biomeNames.map((n) => data.biomes[n]?.has_precipitation !== false);
   }
+  /** the block tags changed (a /reload): everything worked out from them is worked out again as it is next asked for */
+  retag() {
+    const d = this.data;
+    this.tagCache = new Map(); this.setCache = new Map(); this.predCache = new WeakMap(); this.provCache = new WeakMap(); this.ruleCache = new WeakMap();
+    this.placedCache = new WeakMap(); this.placedByName = new Map(); this.parseCache = new WeakMap();
+    this.L.retag(d.blockTags);
+    this.rules = new Rules(this.blocks, this.info, d.blockTags, d.fluidTags ?? {});
+    this.shapes = new ShapeUpdater(this.blocks, this.info, this.rules);
+  }
   // ---------------- states, tags and sets
   private biomeTagCache = new Map<string, Set<number>>();
   /** the biomes of a biome tag, as the generator's biome indices */

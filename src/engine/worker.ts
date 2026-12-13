@@ -86,21 +86,25 @@ self.onmessage = async (e: MessageEvent) => {
       const fast = m.wasm !== false && initWasm();
       // another dimension: its noise settings, biome source, dimension type and feature order over the shared data
       const dim = String(m.dim ?? 'minecraft:overworld'), dd = worldgen.dims?.[dim];
-      let wg = dd ? { ...worldgen, settings: dd.settings, dimension: dd.dimension, biomeParams: dd.biomeParams, featureOrder: dd.featureOrder ?? worldgen.featureOrder, dimId: dim } : worldgen;
-      // the world type's overworld: other noise settings (Large Biomes, Amplified), one biome (Single Biome), or superflat;
-      // a data pack's overworld takes the place of the world type's (WorldDimensions.bake), as its fixed biome does
+      let wg = dd ? { ...worldgen, settings: dd.settings ?? worldgen.settings, dimension: dd.dimension ?? worldgen.dimension, biomeParams: dd.biomeParams, featureOrder: dd.featureOrder ?? worldgen.featureOrder, dimId: dim } : worldgen;
+      // the world type's overworld: other noise settings (Large Biomes, Amplified), one biome (Single Biome), superflat or
+      // the debug world; a data pack's overworld takes the place of the world type's (WorldDimensions.bake), as its fixed
+      // biome does. A dimension's own generator (a data pack's): the noise, superflat (FlatLevelSource) or the debug world
       const preset = String(m.worldGen?.preset ?? 'normal'), over = !dd, stem = over && !!worldgen.overworldStem;
       if (over && !stem && worldgen.settingsVariants?.[preset]) wg = { ...worldgen, settings: worldgen.settingsVariants[preset] };
-      const flat = over && !stem && preset === 'flat' ? (m.worldGen?.flat ?? null) : null;
+      const own = dd ?? (stem ? worldgen : null);
+      const kind = own ? String(own.generator ?? 'noise') : preset === 'flat' ? 'flat' : preset === 'debug_all_block_states' ? 'debug' : 'noise';
+      const flat = kind === 'flat' ? (own ? own.flat : m.worldGen?.flat) ?? null : null;
       const single = (dd ? dd.fixedBiome : worldgen.fixedBiome) ?? (over && !stem && preset === 'single_biome_surface' ? String(m.worldGen?.biome ?? 'minecraft:plains') : null);
-      gen = new TerrainGenerator(wg, blocks, seed, { flat, fixedBiome: single });
+      gen = new TerrainGenerator(wg, blocks, seed, { flat, fixedBiome: single, debug: kind === 'debug', checkerboard: own?.checkerboard ?? null, endSource: !!own?.end });
       zoom = new BiomeZoom(obfuscateSeed(seed));
       const tints = (meshTints = new Tints(blocks, gen.biomeNames, worldgen.biomes, m.grass, m.foliage, m.dry));
       mesher = new Mesher(blocks, info, models, tints);
       mesher.hasSkyLight = wg.dimension?.has_skylight !== false;
       if (m.meshOptions) meshOptions(m.meshOptions);
       deco = new Decorator(wg, blocks, info, gen, seed);
-      if (gen.fixed >= 0) deco.useSingleBiome(gen.fixed, flat ? flatFeatures(wg, gen, flat) : biomeSteps(wg, gen.biomeNames[gen.fixed]));
+      // (the debug world places nothing but its blocks)
+      if (gen.fixed >= 0) deco.useSingleBiome(gen.fixed, gen.debug ? Array.from({ length: 11 }, () => []) : flat ? flatFeatures(wg, gen, flat) : biomeSteps(wg, gen.biomeNames[gen.fixed]));
       // structures (data built by an older setup has none): their starts shape the terrain and their pieces are placed with the features
       // (WorldOptions.generateStructures: none at all when the world was made without them)
       let structInfo: { structures: string[]; pools: string[]; templates: Record<string, number[]> } | null = null;
@@ -111,7 +115,7 @@ self.onmessage = async (e: MessageEvent) => {
         cmdSys = sys; cmdPlacer = placer;
         // (the templates of the world and its packs)
         if (m.templateFiles) sys.setTemplateFiles(m.templateFiles);
-        if (m.structures !== false && m.worldGen?.structures !== false) {
+        if (m.structures !== false && m.worldGen?.structures !== false && !gen.debug) {
           gen.beardifier = (cx, cz) => sys.beardifier(cx, cz);
           structSys = sys;
           deco.structures = placer;
@@ -130,6 +134,12 @@ self.onmessage = async (e: MessageEvent) => {
       (self as any).postMessage({ type: 'deco', ms: ms(), cx: m.cx, cz: m.cz, chunks: m.chunks, changed: r.changed, post: r.post, ticks: r.ticks, bes: r.bes, ents: r.ents, settled: r.settled.length ? r.settled : undefined }, transferable(m.chunks.map((c: Uint16Array) => c.buffer)));
     } else if (m.type === 'meshOptions') {
       meshOptions(m);
+    } else if (m.type === 'blockTags') {
+      // (in place: the generator and the decorator hold the same table)
+      const t = gen.data.blockTags as Record<string, string[]>;
+      for (const k of Object.keys(t)) if (!(k in m.tags)) delete t[k];
+      Object.assign(t, m.tags);
+      gen.retag(); deco?.retag();
     } else if (m.type === 'resources') {
       // the resource packs changed: the sprites' transparency (the layer of the faces) and the colour maps of the biomes
       if (meshModels && m.assets) { Object.assign(meshModels.assets, m.assets); meshModels.reset(); }

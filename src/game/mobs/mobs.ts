@@ -1423,6 +1423,8 @@ export class Mobs {
       }
       this.emitters = this.emitters.filter((e) => e.life < 3);
     }
+    // (ServerChunkCache.tickChunks: nothing of this in a debug world)
+    if (g.isDebugLevel()) return;
     this.tickInhabited();
     this.naturalSpawn();
     this.phantomSpawner();

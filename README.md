@@ -174,7 +174,10 @@ the save folder), Survival, Hardcore or Creative, the difficulty and commands. W
 Generate Structures and Bonus Chest. More: the game rules the world starts with, Experiments and Data Packs. The world
 types are the game's: Default, Superflat (the classic preset: bedrock, two dirt, grass, with
 villages and strongholds; the horizon and the void's darkness sit at the bottom of the world, as in the game), Large
-Biomes and Amplified (both checked block for block against the game's own generator) and Single Biome (plains).
+Biomes and Amplified (both checked block for block against the game's own generator) and Single Biome (plains); with
+Alt held while you click the world type, Debug Mode comes after them, as in the game: every block state laid out on a
+grid at y 70 over a floor of barriers, nothing changing or ticking, a spectator at 0, 80, 0 in a peaceful world at
+noon with the time standing, no Nether and no End.
 Customize opens the game's editors: for Superflat the layers from the top down (Remove Layer, and Presets with the
 game's nine presets and the preset string to copy or type, read as the game reads it), for Single Biome every biome
 by name with a search box. The Void puts you on its stone platform, Water World in the sea. The
@@ -1002,11 +1005,17 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   highest priority hold, by biome, moon brightness or structure; a pack's variant shows the picture its asset id names,
   from a resource pack when the game has none), and their tags), its world generation, read as the world opens and
   before its generator starts (density functions, noises, noise settings, material rules, biomes and biome tags,
-  features, placed features, carvers, block state providers, processor lists, dimension types, and a dimension of the
-  game's own three with its noise settings and biome source: multi noise with the pack's own biomes and parameters or
-  a preset, a fixed biome or the End's, in place of the world type's; the order features are placed in is worked out
-  again for the biomes, as FeatureSorter does; and its structures: structures, structure sets, template pools and
-  structure templates, for the world's generation, `/place`, `/locate` and jigsaw blocks), and its functions: functions (lines read once,
+  features, placed features, carvers, block state providers, processor lists, dimension types, and dimensions: one of
+  the game's own three in place of the world type's, or a pack's own (`/execute in <pack>:<name> run tp ...` takes you
+  there, and it keeps its own chunks), each with its dimension type and its generator: the noise with its noise settings
+  and biome source (multi noise with the pack's own biomes and parameters or a preset, a fixed biome, a checkerboard of
+  biomes, or the End's), superflat with the pack's layers, biome, lakes and features, or the debug world (every block
+  state on a grid at y 70, over barriers; nothing in it changes or ticks, as in the game); the order features are placed
+  in is worked out again for the biomes, as FeatureSorter does; its block tags, which the generator tests blocks against
+  (ores' targets, what features may replace, what carvers leave), again for the chunks made after a `/reload`; and its
+  structures: structures, structure sets, template pools and structure templates, for the world's generation, `/place`,
+  `/locate` and jigsaw blocks). A dimension type taller than the -64 to 320 a world holds here is cut to it. And its
+  functions: functions (lines read once,
   `#` comments, lines joined by a backslash, macros with `$` and `$(name)` filled in from
   `/function ... {...}` or `with` a block, entity or storage), `/function` (with "Function x returned n"), `/return`
   (`value`, `fail`, `run`), `execute if|unless function`, `/schedule`, `/reload` and `/datapack` (`list`, `enable` with
@@ -1357,8 +1366,8 @@ services. A mannequin or a player head whose profile is just a name or an id (`/
 
 ## Not there yet
 
-- the rest of what a data pack can change: dimensions beyond the game's three, and generators other than noise (debug, flat); block tags reach the world
-  generator only as the game ships them
+- a data pack's dimension taller than -64 to 320 (it is cut to that), and the travel between a pack's dimensions other
+  than by commands and the game's own portals
 - what a resource pack does with shaders, the equipment (armour) definitions, TrueType fonts and fonts other than the
   default one (text components' `font`)
 - the parts of multiplayer listed above, and online-mode servers

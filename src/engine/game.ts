@@ -3,7 +3,7 @@ import { SocialInteractionsScreen } from '../ui/social';
 import { renderText, formatScore } from '../game/cmd/text';
 import { mobUuidIfAny } from '../game/cmd/ents';
 import { worldIcons } from './worldicons';
-import { applyPackData, resetPackData, applyWorldRegistries } from '../game/packdata';
+import { applyPackData, resetPackData, applyWorldRegistries, packBlockTags } from '../game/packdata';
 import { DataPacks, setDataFormat, loadFeaturePacks, isExperimental } from '../game/datapacks';
 import { FunctionLibrary, Schedule, runAsServer } from '../game/cmd/functions';
 import { commandTree, loadedTree } from '../game/cmd/engine';
@@ -179,7 +179,7 @@ import { Spears } from '../game/spear';
 import { MerchantMenu, type Merchant } from '../game/merchant';
 import { orbIcon } from '../game/xporbs';
 import { ItemUse } from '../game/itemuse';
-import { Portals, OVERWORLD, NETHER, END, DIM_PREFIX, type Travel } from '../game/portal';
+import { Portals, OVERWORLD, NETHER, END, dimPrefix, type Travel } from '../game/portal';
 import { EndFight, type Crystal } from '../game/endfight';
 import { Frames as ItemFrames, type Frame as ItemFrame } from '../game/frames';
 import { Paintings, type Painting } from '../game/paintings';
@@ -599,6 +599,13 @@ export class Game {
   /** Level.getBiome: the biome at a block (BiomeManager's fuzzy zoom), with its namespace */
   biomeNameAt: (x: number, y: number, z: number) => string = () => '';
   dimType(dim = this.dim): any { return dim === OVERWORLD ? this.worldgen.dimension : this.worldgen.dims?.[dim]?.dimension ?? this.worldgen.dimension; }
+  /** Level.isDebug: the dimension's generator is the debug world's (DebugLevelSource): none of its blocks change, nothing ticks there */
+  isDebugLevel(dim = this.dim, save: SaveInfo | null = this.save_): boolean {
+    if (this.remote) return false;
+    const wg = this.worldgen as unknown as { overworldStem?: boolean; generator?: string; dims?: Record<string, { generator?: string }> };
+    if (dim !== OVERWORLD) return wg.dims?.[dim]?.generator === 'debug';
+    return wg.overworldStem ? wg.generator === 'debug' : save?.worldGen?.preset === 'debug_all_block_states';
+  }
   /** the dragon part the crosshair is on; the end crystal it is on */
   mobHitPart: DragonPart | null = null; crystalHit: Crystal | null = null;
   /** where on the mob under the crosshair the look meets it: its height (an armour stand gives what is there) */
@@ -1005,12 +1012,8 @@ export class Game {
       if (saved && typeof saved === 'object') for (const [k, v] of Object.entries(saved)) if (v && typeof v === 'object') this.borders.set(k, new WorldBorder(v as never));
       this.bordersId = save.id;
     }
-    // the dimension the player was in, or the one a portal is taking them to; its chunks are kept under their own keys
-    const travel = remote ? null : this.travel; this.travel = null;
-    const dim = remote ? remote.dimension : travel?.dim ?? (typeof saved?.dim === 'string' && (saved.dim === OVERWORLD || this.worldgen.dims?.[saved.dim]) ? saved.dim : OVERWORLD);
-    this.dim = dim; store.prefix = DIM_PREFIX[dim] ?? ''; borderCtx.wb = this.borderOf(dim);
-    const dimSaved = remote ? null : await store.getMeta<any>('dim:' + dim);
-    // the world's data packs (read once for a world, before its generator starts: their world generation goes into it)
+    // the world's data packs (read once for a world, before its generator starts: their world generation goes into it,
+    // their dimensions among it)
     if (newServer) {
       const pending = this.pendingPacks; this.pendingPacks = null;
       try {
@@ -1022,16 +1025,22 @@ export class Game {
         this.gameTests.reset();
         resetWorldgen(this.worldgen as unknown as Record<string, any>);
         const wg = this.datapacks.worldgen(), errors = [...wg.errors];
-        this.worldgenOverlay = worldgenOverlay(this.worldgen, wg, errors);
+        this.worldgenOverlay = worldgenOverlay(this.worldgen, wg, errors, (files) => packBlockTags(this, files, errors));
         useWorldgen(this.worldgen as unknown as Record<string, any>, this.worldgenOverlay);
         for (const e of errors) console.warn(e);
       } catch (e) { console.warn('data packs', e); this.worldgenOverlay = null; }
     }
+    // the dimension the player was in, or the one a portal is taking them to; its chunks are kept under their own keys
+    const travel = remote ? null : this.travel; this.travel = null;
+    const dim = remote ? remote.dimension : travel?.dim ?? (typeof saved?.dim === 'string' && (saved.dim === OVERWORLD || this.worldgen.dims?.[saved.dim]) ? saved.dim : OVERWORLD);
+    this.dim = dim; store.prefix = dimPrefix(dim); borderCtx.wb = this.borderOf(dim);
+    const dimSaved = remote ? null : await store.getMeta<any>('dim:' + dim);
     // one worker per processor core, less two: this thread needs one for itself to keep the frames even, and the
     // browser draws on another. (The workers no longer stand idle between jobs, so fewer of them do more than before.)
     const nW = Math.max(2, Math.min(8, (navigator.hardwareConcurrency || 4) - 2));
     const world = new World(this.blocks, this.info, this.renderer, store, seed.toString(), { grass: this.grass, foliage: this.foliage, dry: this.dry, meshOptions: this.meshOptions(), assets: this.openMeshAssets(), alpha: this.assets.atlas.alpha, worldgenOverlay: this.worldgenOverlay, templateFiles: this.templates.files(), dim, dimType: this.dimType(dim), worldGen: save.worldGen, settled: remote ? undefined : (await store.getMeta<[string, number[]][]>('settled:' + dim).catch(() => undefined)) ?? undefined }, nW);
     world.remote = !!remote;
+    world.debugLevel = !remote && this.isDebugLevel(dim, save);
     world.onError = (m) => console.error(m);
     world.renderDist = this.options.renderDistance;
     // nether portal blocks are counted as they come and go (PoiManager): the trips look for them
@@ -1173,7 +1182,14 @@ export class Game {
       this.dayTime = 1000; this.dayPartial = 0; this.dayRate = 1; this.endClock = { total: 0, partial: 0, rate: 1, paused: false }; this.slot = 0; this.survival.setMode(this.survival.mode);
       // the game rules the creation screen set (WorldCreationUiState.getGameRules)
       if (save.initialRules) for (const [k, v] of Object.entries(save.initialRules)) if (RULE_BY_ID.has(k) && typeof v === typeof RULE_BY_ID.get(k)!.def) setRule(this, k, v);
-      this.player.setPos(8.5, 200, 8.5); void this.findWorldSpawn(save.bonusChest === true);
+      if (dim === OVERWORLD && this.isDebugLevel(OVERWORLD, save)) {
+        // MinecraftServer.setInitialSpawn and setupDebugLevel: a Debug Mode world's spawn is at 0, 80, 0, its difficulty
+        // peaceful and locked, its weather and time standing (at noon), its player a spectator
+        this.worldSpawn = [0, 80, 0]; this.player.setPos(0.5, 80, 0.5); this.spawned = true;
+        save.difficulty = 0; save.difficultyLocked = true; this.saves.persist();
+        setRule(this, 'advance_weather', false); this.dayTime = 6000;
+        this.survival.setMode('spectator');
+      } else { this.player.setPos(8.5, 200, 8.5); void this.findWorldSpawn(save.bonusChest === true); }
     }
     this.remote = remote;
     this.save_ = save;
@@ -3100,6 +3116,8 @@ export class Game {
     this.weather.tick();
     // ChestBlock.tick: the openers of an open chest are counted again
     this.chestOpeners.tick();
+    // (ServerLevel.tick and ServerChunkCache.tickChunks: a debug world's blocks never tick)
+    if (this.isDebugLevel()) { this.sim.tick(undefined, true); return; }
     this.sim.tick(() => {
       this.weather.tickThunder();
       if (this.randomTickSpeed <= 0) return;

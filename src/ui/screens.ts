@@ -297,7 +297,11 @@ export class CreateWorldScreen extends MenuScreen {
   private rulesV: Record<string, RuleValue> = Object.fromEntries(AVAILABLE_RULES.map((r) => [r.id, r.def]));
   private name: TextField | null = null; private seed: TextField | null = null;
   private get hardcore(): boolean { return this.modeV === 'hardcore'; }
-  private get commands(): boolean { return this.hardcore ? false : this.commandsV ?? this.modeV === 'creative'; }
+  private get commands(): boolean { return this.debug ? true : this.hardcore ? false : this.commandsV ?? this.modeV === 'creative'; }
+  /** WorldCreationUiState.isDebug: the Debug Mode world type (its world is in spectator mode, with commands, no structures and no bonus chest) */
+  private get debug(): boolean { return this.allPresets[this.typeV]?.id === 'minecraft:debug_all_block_states'; }
+  /** WorldCreationUiState.getAltPresetList (WorldPresetTags.EXTENDED): the world types and Debug Mode, cycled through with Alt held */
+  private get allPresets(): { id: string; overworld: any }[] { return [...this.presets, { id: 'minecraft:debug_all_block_states', overworld: {} }]; }
   private get difficulty(): number { return this.hardcore ? 3 : this.diffV; }
   private get presets(): { id: string; overworld: any }[] { return this.game.worldgen.worldPresets ?? [{ id: 'minecraft:normal', overworld: {} }]; }
   private tr(key: string, ...a: (string | number)[]) { return this.game.uiAssets.tr(key, ...a); }
@@ -314,19 +318,22 @@ export class CreateWorldScreen extends MenuScreen {
     if (this.tab === 0) {
       const [x0, y0] = this.origin(210, 117);
       this.name = this.add(new TextField(x0 + 1, y0 + 13, 208, 20, (v) => { this.nameV = v; })); this.name.maxLength = 32; this.name.setValue(this.nameV); this.name.setFocused(true);
-      const mode: Button = this.add(new Button(x0, y0 + 41, 210, 20, '', () => { this.modeV = cycle<CreateMode>(['survival', 'hardcore', 'creative'], this.modeV); refresh(); }));
+      const mode: Button = this.add(new Button(x0, y0 + 41, 210, 20, '', () => { if (!this.debug) this.modeV = cycle<CreateMode>(['survival', 'hardcore', 'creative'], this.modeV); refresh(); }));
       const diff: Button = this.add(new Button(x0, y0 + 69, 210, 20, '', () => { this.diffV = cycle([0, 1, 2, 3], this.diffV); refresh(); }));
       const cmd: Button = this.add(new Button(x0, y0 + 97, 210, 20, '', () => { this.commandsV = !this.commands; refresh(); }));
       const refresh = () => {
-        mode.label = this.tr('selectWorld.gameMode') + ': ' + this.tr('selectWorld.gameMode.' + this.modeV); mode.tooltip = this.tr('selectWorld.gameMode.' + this.modeV + '.info');
+        // (SelectedGameMode.DEBUG: shown as spectator)
+        const shown = this.debug ? 'spectator' : this.modeV;
+        mode.label = this.tr('selectWorld.gameMode') + ': ' + this.tr('selectWorld.gameMode.' + shown); mode.tooltip = this.tr('selectWorld.gameMode.' + shown + '.info'); mode.active = !this.debug;
         diff.label = this.tr('options.difficulty') + ': ' + this.tr('options.difficulty.' + DIFFICULTIES[this.difficulty]); diff.tooltip = this.tr('options.difficulty.' + DIFFICULTIES[this.difficulty] + '.info'); diff.active = !this.hardcore;
-        cmd.label = this.tr('selectWorld.allowCommands') + ': ' + onOff(this.commands); cmd.tooltip = this.tr('selectWorld.allowCommands.info'); cmd.active = !this.hardcore;
+        cmd.label = this.tr('selectWorld.allowCommands') + ': ' + onOff(this.commands); cmd.tooltip = this.tr('selectWorld.allowCommands.info'); cmd.active = !this.hardcore && !this.debug;
       };
       refresh();
     } else if (this.tab === 1) {
       const [x0, y0] = this.origin(310, 117);
       // WorldCreationUiState.setWorldType: the type's own dimensions again (what was customized goes)
-      const type: Button = this.add(new Button(x0, y0, 150, 20, '', () => { this.typeV = cycle(this.presets.map((_p, i) => i), this.typeV); this.flatV = null; this.biomeV = null; refresh(); }));
+      // (CycleButton.ValueListSupplier: with Alt held the extended list, Debug Mode among it)
+      const type: Button = this.add(new Button(x0, y0, 150, 20, '', () => { this.typeV = cycle((this.ui.alt ? this.allPresets : this.presets).map((_p, i) => i), this.typeV); this.flatV = null; this.biomeV = null; refresh(); }));
       const custom = this.add(new Button(x0 + 160, y0, 150, 20, this.tr('selectWorld.customizeType'), () => this.openPresetEditor()));
       this.seed = this.add(new TextField(x0, y0 + 41, 308, 20, (v) => { this.seedV = v; })); this.seed.maxLength = 32; this.seed.setValue(this.seedV);
       this.seed.hint = '\u00a77' + this.tr('selectWorld.seedInfo');
@@ -335,13 +342,14 @@ export class CreateWorldScreen extends MenuScreen {
       const bonus: Button = this.add(new Button(x0 + 266, y0 + 97, 44, 20, '', () => { this.bonusV = !this.bonusV; refresh(); }));
       structures.tooltip = this.tr('selectWorld.mapFeatures.info');
       const refresh = () => {
-        const id = this.presets[this.typeV].id;
+        const id = this.allPresets[this.typeV].id;
         type.label = this.tr('selectWorld.mapType') + ': ' + this.tr('generator.' + id.replace(':', '.'));
         type.tooltip = id === 'minecraft:amplified' ? this.tr('generator.minecraft.amplified.info') : null;
         // (PresetEditor.EDITORS: Superflat and Single Biome have one)
         custom.active = id === 'minecraft:flat' || id === 'minecraft:single_biome_surface';
-        structures.label = onOff(this.structuresV);
-        bonus.label = onOff(this.bonusV && !this.hardcore); bonus.active = !this.hardcore;
+        // (a debug world has neither structures nor a bonus chest)
+        structures.label = onOff(this.structuresV && !this.debug); structures.active = !this.debug;
+        bonus.label = onOff(this.bonusV && !this.hardcore && !this.debug); bonus.active = !this.hardcore && !this.debug;
       };
       refresh();
     } else {
@@ -368,7 +376,7 @@ export class CreateWorldScreen extends MenuScreen {
     scr.nameV = s.name; scr.seedV = s.seed; scr.commandsV = s.commands ?? true; scr.diffV = s.difficulty ?? 2;
     const mode = s.defaultMode ?? s.mode ?? 'creative';
     scr.modeV = s.hardcore ? 'hardcore' : mode === 'creative' ? 'creative' : 'survival';
-    const wg = s.worldGen, type = scr.presets.findIndex((p) => p.id === 'minecraft:' + (wg?.preset ?? 'normal'));
+    const wg = s.worldGen, type = scr.allPresets.findIndex((p) => p.id === 'minecraft:' + (wg?.preset ?? 'normal'));
     scr.typeV = type >= 0 ? type : 0; scr.structuresV = wg?.structures ?? true; scr.bonusV = s.bonusChest === true;
     if (wg?.flat) scr.flatV = structuredClone(wg.flat) as FlatSettings;
     if (wg?.biome) scr.biomeV = wg.biome;
@@ -408,7 +416,7 @@ export class CreateWorldScreen extends MenuScreen {
   }
   /** WorldTab.openPresetEditor */
   private openPresetEditor() {
-    const id = this.presets[this.typeV].id;
+    const id = this.allPresets[this.typeV].id;
     if (id === 'minecraft:flat') this.ui.open(new CreateFlatWorldScreen(this.game, this, (s) => { this.flatV = s; }, this.flatSettings));
     else if (id === 'minecraft:single_biome_surface') this.ui.open(new CreateBuffetWorldScreen(this.game, this, this.biomeV ?? this.presetBiome, (b) => { this.biomeV = b; }));
   }
@@ -422,14 +430,17 @@ export class CreateWorldScreen extends MenuScreen {
     this.ui.open(new YesNoScreen(this.game, this.tr('selectWorld.warning.experimental.title'), this.tr('selectWorld.warning.experimental.question'), (yes) => { if (yes) this.createNow(); else this.ui.open(this); }));
   }
   private createNow() {
-    const p = this.presets[this.typeV], id = p.id.replace('minecraft:', '');
+    const p = this.allPresets[this.typeV], id = p.id.replace('minecraft:', ''), debug = this.debug;
     const changed: Record<string, RuleValue> = {};
-    for (const r of rulesFor(this.features())) if (this.rulesV[r.id] !== undefined && this.rulesV[r.id] !== r.def) changed[r.id] = this.rulesV[r.id];
-    const worldGen = { preset: id, structures: this.structuresV, flat: id === 'flat' ? structuredClone(this.flatSettings) : undefined, biome: id === 'single_biome_surface' ? this.biomeV ?? this.presetBiome : undefined };
-    // (LevelSettings: the name as typed, less the spaces at either end; the world's own game mode)
-    const mode = this.modeV === 'creative' ? 'creative' : 'survival';
-    const save = this.game.saves.create(this.nameV.trim(), this.seedV.trim() || randomSeed(), false, mode, this.commands, this.difficulty, {
-      hardcore: this.hardcore || undefined, worldGen, initialRules: Object.keys(changed).length ? changed : undefined, bonusChest: this.bonusV && !this.hardcore ? true : undefined,
+    // (a debug world: the default rules, and the time standing still)
+    if (debug) changed.advance_time = false;
+    else for (const r of rulesFor(this.features())) if (this.rulesV[r.id] !== undefined && this.rulesV[r.id] !== r.def) changed[r.id] = this.rulesV[r.id];
+    const worldGen = { preset: id, structures: this.structuresV && !debug, flat: id === 'flat' ? structuredClone(this.flatSettings) : undefined, biome: id === 'single_biome_surface' ? this.biomeV ?? this.presetBiome : undefined };
+    // (LevelSettings: the name as typed, less the spaces at either end; the world's own game mode; a debug world's:
+    // spectator, peaceful, with commands)
+    const mode = debug ? 'spectator' : this.modeV === 'creative' ? 'creative' : 'survival';
+    const save = this.game.saves.create(this.nameV.trim(), this.seedV.trim() || randomSeed(), false, mode, this.commands, debug ? 0 : this.difficulty, {
+      hardcore: (this.hardcore && !debug) || undefined, worldGen, initialRules: Object.keys(changed).length ? changed : undefined, bonusChest: this.bonusV && !this.hardcore && !debug ? true : undefined,
       folder: this.folder(), defaultMode: mode, experimental: isExperimental(this.features()) || undefined,
     });
     if (this.packs && (this.packs.hasOwn || this.features().length)) this.game.pendingPacks = { saveId: save.id, packs: this.packs };

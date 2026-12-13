@@ -47,20 +47,25 @@ export class Level {
   constructor(public blocks: Blocks, public info: StateInfo, public gen: TerrainGenerator, blockTags: Record<string, string[]>, dim?: { min_y: number; height: number }) {
     if (dim) { this.minY = dim.min_y; this.topY = dim.min_y + dim.height; }
     const n = info.count; this.flags = info.flags; this.fluid = info.fluid;
-    this.air = new Uint8Array(n); this.tWS = new Uint8Array(n);
-    const motion = blocks.stateSet(blockTags['minecraft:blocks_motion_in_heightmap'] ?? []), noLeaves = blocks.stateSet(blockTags['minecraft:blocks_motion_in_heightmap_no_leaves'] ?? []);
-    this.tOF = motion; this.tMB = new Uint8Array(n); this.tNL = new Uint8Array(n);
-    for (let s = 0; s < n; s++) {
-      const a = (info.flags[s] & F.AIR) !== 0, fl = (info.fluid[s] & 3) !== 0;
-      this.air[s] = a ? 1 : 0; this.tWS[s] = a ? 0 : 1; this.tMB[s] = motion[s] || fl ? 1 : 0; this.tNL[s] = noLeaves[s] || fl ? 1 : 0;
-    }
+    this.air = new Uint8Array(n); this.tWS = new Uint8Array(n); this.tOF = new Uint8Array(n); this.tMB = new Uint8Array(n); this.tNL = new Uint8Array(n);
+    this.retag(blockTags);
     this.VOID_AIR = blocks.id('void_air'); this.CAVE_AIR = blocks.id('cave_air'); this.WATER = blocks.id('water'); this.LAVA = blocks.id('lava');
     this.postKind = new Uint8Array(n);
     for (const [name, kind] of [['brown_mushroom', 1], ['red_mushroom', 1], ['soul_sand', 2], ['magma_block', 2]] as [string, number][]) {
       if (!blocks.has(name)) continue;
       const bi = blocks.block(name); this.postKind.fill(kind, blocks.base[bi], blocks.base[bi] + blocks.count(bi));
     }
+  }  /** the heightmaps' tests from the block tags (again after a /reload changed them) */
+  retag(blockTags: Record<string, string[]>) {
+    const n = this.info.count, info = this.info, blocks = this.blocks;
+    const motion = blocks.stateSet(blockTags['minecraft:blocks_motion_in_heightmap'] ?? []), noLeaves = blocks.stateSet(blockTags['minecraft:blocks_motion_in_heightmap_no_leaves'] ?? []);
+    this.tOF = motion;
+    for (let s = 0; s < n; s++) {
+      const a = (info.flags[s] & F.AIR) !== 0, fl = (info.fluid[s] & 3) !== 0;
+      this.air[s] = a ? 1 : 0; this.tWS[s] = a ? 0 : 1; this.tMB[s] = motion[s] || fl ? 1 : 0; this.tNL[s] = noLeaves[s] || fl ? 1 : 0;
+    }
   }
+
   begin(cx: number, cz: number, chunks: Uint16Array[], biomes: Uint8Array[], wsWG: Int16Array[], ofWG: Int16Array[], rect?: { cx0: number; cz0: number; w: number; h: number }) {
     this.cx = cx; this.cz = cz;
     this.cx0 = rect ? rect.cx0 : cx - 1; this.cz0 = rect ? rect.cz0 : cz - 1; this.w = rect ? rect.w : 3; this.h = rect ? rect.h : 3;

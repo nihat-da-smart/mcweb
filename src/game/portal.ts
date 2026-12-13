@@ -11,6 +11,8 @@ import { endPlatform } from '../gen/feat/end';
 export const OVERWORLD = 'minecraft:overworld', NETHER = 'minecraft:the_nether', END = 'minecraft:the_end';
 /** the keys a dimension's chunks are saved under start with this */
 export const DIM_PREFIX: Record<string, string> = { [OVERWORLD]: '', [NETHER]: 'nether:', [END]: 'end:' };
+/** the keys a dimension's chunks and data are kept under in the world's store (a data pack's own under its id) */
+export const dimPrefix = (dim: string): string => DIM_PREFIX[dim] ?? 'dim/' + dim + '/';
 
 /** where the player arrives when the world opens in another dimension */
 export interface Travel {

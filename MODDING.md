@@ -71,7 +71,7 @@ description is shown while you type. A mod command with the same name as a game 
 
 ### World
 
-- `api.world.dimension`: `'minecraft:overworld'`, `'minecraft:the_nether'` or `'minecraft:the_end'`.
+- `api.world.dimension`: `'minecraft:overworld'`, `'minecraft:the_nether'`, `'minecraft:the_end'`, or the id of a data pack's own dimension.
 - `api.world.time`: the day time (0 to 24000 is one day), `api.world.gameTime`: ticks since the world was made.
 - `api.world.getBlock(x, y, z)`: the block id there, like `'minecraft:stone'`.
 - `api.world.getState(x, y, z)`: the block with its properties, like `'minecraft:oak_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]'`.
