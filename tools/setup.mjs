@@ -1,5 +1,6 @@
 // usage: npm run setup -- path/to/client.jar path/to/server.jar [path/to/assets folder or assets.zip]
 //    or: npm run setup          (uses the files of the last setup, or looks for them in the usual places)
+//    or: npm run fetch          (without the launcher: tools/fetch-game.mjs fetches them from Mojang, then runs this)
 // Builds everything under public/ from your own game files (nothing from the game ships with this project):
 //   1. extracts assets/ and data/ from the client jar
 //   2. runs the server jar's data generator for the block and biome reports
@@ -54,6 +55,8 @@ function findJava() {
     path.join(home, 'Library/Application Support/minecraft/runtime'), path.join(home, '.minecraft/runtime'),
     path.join(process.env.APPDATA || '', '.minecraft/runtime'), path.join(process.env.LOCALAPPDATA || '', 'Packages/Microsoft.4297127D64EC6_8wekyb3d8bbwe/LocalCache/Local/runtime'),
     'C:/Program Files (x86)/Minecraft Launcher/runtime',
+    // (the JDK tools/fetch-game.mjs fetched)
+    path.join(cache, 'jdk'),
   ];
   const walk = (dir, depth) => {
     if (depth > 7 || !fs.existsSync(dir)) return;

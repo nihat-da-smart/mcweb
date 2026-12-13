@@ -30,6 +30,23 @@ remembers the files it used, so after an update this is enough:
 (Without arguments and without a previous run it looks for `server.jar` next to this folder and in Downloads
 and Desktop, and for the client jar of the same version in the launcher's `versions` folder.)
 
+Without the launcher (a computer that has no Minecraft installed), `npm run fetch` gets the same files from
+Mojang's own servers, as the launcher does: the client and server jars of 26.3 (checked against their checksums),
+the launcher assets setup reads, and Java 25 (Eclipse Temurin) when none is installed, all under `.cache/`, then it
+runs setup with them. `node tools/fetch-game.mjs <version>` fetches another version without running setup.
+
+### In a GitHub Codespace
+
+The repository has a dev container (`.devcontainer/devcontainer.json`). Create a codespace from it (Code, Codespaces,
+Create codespace) and wait: the first start runs `npm ci` and `npm run fetch` (a few minutes: the game's files come
+from Mojang and are built into `public/` inside the codespace, never into git). Each time the codespace opens,
+`npm start` builds the game and serves it on port 4173, which opens in a new browser tab. The game itself runs in
+your browser, so it plays as fast as on your own computer; the codespace only serves the files.
+
+The forwarded port is private to your GitHub account unless you make it public in the Ports tab. Keep it private:
+a public port hands the game to anyone with the link, and lets anyone use the multiplayer bridge through your
+codespace. Multiplayer, skins and resource packs from servers work through the private port as they do locally.
+
 ## Controls
 
 The key bindings are the game's own, with the game's defaults, on the same physical keys on every keyboard

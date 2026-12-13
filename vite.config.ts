@@ -10,4 +10,6 @@ const bridge: Plugin = {
   configureServer(s) { if (s.httpServer) attachBridge(s.httpServer); s.middlewares.use('/mcbridge/fetch', (req, res) => { void handleFetch(req, res); }); },
   configurePreviewServer(s) { attachBridge(s.httpServer); s.middlewares.use('/mcbridge/fetch', (req, res) => { void handleFetch(req, res); }); },
 };
-export default defineConfig({ plugins: [bridge], worker: { format: 'es' }, build: { target: 'es2022' }, server: { host: '0.0.0.0', headers: isolation }, preview: { headers: isolation } });
+// (in a GitHub Codespace the game comes through the codespace's forwarded address: that name is let in as well)
+const forwarded = process.env.CODESPACES === 'true' ? ['.' + (process.env.GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN || 'app.github.dev')] : undefined;
+export default defineConfig({ plugins: [bridge], worker: { format: 'es' }, build: { target: 'es2022' }, server: { host: '0.0.0.0', headers: isolation, allowedHosts: forwarded }, preview: { headers: isolation, allowedHosts: forwarded } });

@@ -1,0 +1,13 @@
+{
+  // A GitHub Codespace that runs the game: Node, then on its first start the game's own files fetched from Mojang (the
+  // jars and the launcher assets, as the launcher fetches them) and Java 25 when none is there (tools/fetch-game.mjs),
+  // built into public/ by setup; then each time you open it the game is built and served on port 4173, which opens in
+  // your browser. The forwarded port is private to your GitHub account unless you make it public.
+  "name": "mcweb",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:1-22-bookworm",
+  "hostRequirements": { "memory": "8gb" },
+  "postCreateCommand": "npm ci && npm run fetch",
+  "postAttachCommand": "npm start",
+  "forwardPorts": [4173],
+  "portsAttributes": { "4173": { "label": "mcweb", "onAutoForward": "openBrowser" } }
+}

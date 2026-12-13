@@ -103,7 +103,17 @@ export function handleUpgrade(req, socket, path = '/mcbridge') {
 export function hostAllowed(host) {
   if (typeof host !== 'string' || !host) return false;
   const h = host.startsWith('[') ? host.slice(0, host.indexOf(']') + 1) : host.replace(/:\d+$/, '');
-  return h === 'localhost' || h.endsWith('.localhost') || /^\d{1,3}(\.\d{1,3}){3}$/.test(h) || /^\[[0-9a-fA-F:.]+\]$/.test(h);
+  return h === 'localhost' || h.endsWith('.localhost') || /^\d{1,3}(\.\d{1,3}){3}$/.test(h) || /^\[[0-9a-fA-F:.]+\]$/.test(h) || codespaceHost(h);
+}
+/**
+ * in a GitHub Codespace: one of this codespace's own forwarded addresses (<codespace>-<port>.app.github.dev), which GitHub
+ * lets only the codespace's owner reach while the port is private (as it is unless made public)
+ */
+function codespaceHost(h) {
+  const name = process.env.CODESPACE_NAME, domain = process.env.GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN || 'app.github.dev';
+  if (process.env.CODESPACES !== 'true' || !name) return false;
+  const pre = name + '-', post = '.' + domain;
+  return h.startsWith(pre) && h.endsWith(post) && /^\d{1,5}$/.test(h.slice(pre.length, h.length - post.length));
 }
 
 /** the bridge on an HTTP server (the dev or preview server) */
@@ -126,8 +136,9 @@ const PROFILE_HOSTS = ['api.minecraftservices.com', 'api.mojang.com', 'sessionse
  */
 export async function handleFetch(req, res) {
   const fail = (code, why) => { res.statusCode = code; res.setHeader('Content-Type', 'text/plain'); res.end(why); };
-  const addr = req.socket?.remoteAddress ?? '';
-  if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(addr) || !hostAllowed(req.headers.host)) return fail(403, 'only from this computer');
+  const addr = req.socket?.remoteAddress ?? '', hostOnly = String(req.headers.host ?? '').replace(/:\d+$/, '');
+  // (from this computer, or through a codespace's own forwarded address, which its port forwarding brings in)
+  if ((!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(addr) && !codespaceHost(hostOnly)) || !hostAllowed(req.headers.host)) return fail(403, 'only from this computer');
   if (req.method !== 'GET' || req.headers['x-mcweb-bridge'] !== '1') return fail(403, 'not the game');
   const site = req.headers['sec-fetch-site']; if (site && site !== 'same-origin') return fail(403, 'not the game');
   let target;
