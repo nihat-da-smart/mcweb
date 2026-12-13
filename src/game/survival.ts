@@ -227,10 +227,14 @@ export class Survival {
     this.orbs = new Orbs(g.sim, this.rng, g.player); this.takeXpDelay = 0;
     this.entities.blockDrops = this.orbs.blockDrops = () => g.rules.blockDrops;
     // ItemEntity.playerTouch: the sound, and the picked_up statistic of what went into the inventory
+    // (LivingEntity.take with the count it had: the stack flies to the player as it was; ITEM_PICKED_UP counts all of it)
     this.entities.onPickup = (e, n) => {
-      g.sounds.play('entity.item.pickup', 0.2, (Math.random() - Math.random()) * 1.4 + 2.0, [e.x, e.y, e.z]); if (n > 0) this.stats.award('picked_up', e.stack.id, n);
-      // ServerPlayer.onItemPickup: THROWN_ITEM_PICKED_UP_BY_PLAYER with whoever threw it
-      const by = e.thrower ? g.player : e.owner; if (by) g.advancements.itemEntity('thrown_item_picked_up_by_player', { ...e.stack, count: Math.max(n, 1) }, g.advancements.ent(by));
+      const before = e.stack.count + n;
+      g.sounds.play('entity.item.pickup', 0.2, (Math.random() - Math.random()) * 1.4 + 2.0, [e.x, e.y, e.z]);
+      g.pickedUp({ kind: 'item', e, count: before }, g.player);
+      this.stats.award('picked_up', e.stack.id, before);
+      // ServerPlayer.onItemPickup: THROWN_ITEM_PICKED_UP_BY_PLAYER with whoever threw it (the whole stack when all of it was taken)
+      const by = e.thrower ? g.player : e.owner; if (by) g.advancements.itemEntity('thrown_item_picked_up_by_player', { ...e.stack, count: e.stack.count > 0 ? e.stack.count : before }, g.advancements.ent(by));
     };
     // a stack that lands, or lies on a sculk sensor or shrieker (ItemEntity: wool dampens; the thrower is its owner)
     const itemSrc = (e: ItemEntity) => ({ thing: 'item' as const, owner: e.thrower ? g.mobs.player : null, dampens: this.items.inTag(e.stack.id, 'dampens_vibrations'), gone: () => e.dead });
@@ -1186,6 +1190,7 @@ export class Survival {
     this.orbs.tick(pick ? { x: p.x, y: p.y, z: p.z, eyeHeight: p.eyeHeight } : null, pick, (o) => {
       if (this.takeXpDelay !== 0) return false;
       this.takeXpDelay = 2;
+      this.game.pickedUp({ kind: 'orb', o }, p);
       const left = this.repairWithXp(o.value);
       if (left > 0) this.giveXp(left); else this.game.sounds.play('entity.experience_orb.pickup', 0.1, (Math.random() - Math.random()) * 0.35 + 0.9, [p.x, p.y, p.z]);
       return true;

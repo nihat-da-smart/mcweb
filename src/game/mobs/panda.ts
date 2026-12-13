@@ -155,7 +155,7 @@ export class Panda extends Mob {
       const b = this.box(), h = this.world.villagers;
       for (const it of h?.items([b[0] - 1, b[1], b[2] - 1, b[3] + 1, b[4], b[5] + 1]) ?? []) {
         if (it.gone || it.stack.count <= 0 || !this.world.inTag(it.stack.id, 'panda_eats_from_ground')) continue;
-        this.setHeld({ ...it.stack }, true); it.take(it.stack.count);
+        this.setHeld({ ...it.stack }, true); it.take(it.stack.count, this);
         break;
       }
     }

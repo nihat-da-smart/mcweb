@@ -266,7 +266,7 @@ export class Dolphin extends Mob {
     for (const it of h.items([b[0] - 1, b[1], b[2] - 1, b[3] + 1, b[4], b[5] + 1])) {
       if (it.gone || it.delayed || it.stack.count <= 0) continue;
       this.hand = it.stack.id; this.data.handStack = { ...it.stack }; this.data.gearDrop = [false, false, false, false, true, false];
-      it.take(it.stack.count); break;
+      it.take(it.stack.count, this); break;
     }
   }
   /** Dolphin.mobInteract: raw fish makes a young one grow, a grown one leads the way to treasure */

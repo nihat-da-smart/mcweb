@@ -450,10 +450,17 @@ export class RemoteEntities {
   take(r: Reader) {
     const itemId = r.varInt(), byId = r.varInt(), amount = r.varInt(), e = this.byId.get(itemId);
     if (!e) return;
-    void byId;
-    const snd = this.s.g.sounds, silent = e.field(this, 'Entity.DATA_SILENT') === true;
-    if (e.type === 'experience_orb') { if (!silent) snd.play('entity.experience_orb.pickup', 0.1, (Math.random() - Math.random()) * 0.35 + 0.9, [e.x, e.y, e.z]); return; }
-    if (!silent) snd.play('entity.item.pickup', 0.2, (Math.random() - Math.random()) * 1.4 + 2.0, [e.x, e.y, e.z]);
+    const g = this.s.g, snd = g.sounds, silent = e.field(this, 'Entity.DATA_SILENT') === true;
+    if (e.type === 'experience_orb') { if (!silent) snd.play('entity.experience_orb.pickup', 0.1, (Math.random() - Math.random()) * 0.35 + 0.9, [e.x, e.y, e.z]); }
+    else if (!silent) snd.play('entity.item.pickup', 0.2, (Math.random() - Math.random()) * 1.4 + 2.0, [e.x, e.y, e.z]);
+    // (as it looks now, flying to whoever took it: this player, or a living entity the server sent)
+    const to = byId === this.s.playerId ? g.player : this.byId.get(byId)?.mob ?? null, P = e.puppet;
+    if (to) {
+      if (P.kind === 'item') { if (!P.item.hidden && P.item.stack.count > 0) g.pickedUp({ kind: 'item', e: P.item, count: P.item.stack.count }, to); }
+      else if (P.kind === 'orb') g.pickedUp({ kind: 'orb', o: P.orb }, to);
+      else if (P.kind === 'body' && (e.type === 'arrow' || e.type === 'spectral_arrow' || e.type === 'trident')) g.pickedUp({ kind: 'arrow', a: P.body as Arrow }, to);
+    }
+    if (e.type === 'experience_orb') return;
     if (e.puppet.kind === 'item') { const st = e.puppet.item.stack; if (st.count > 0) st.count -= amount; if (st.count <= 0) this.removeOne(itemId); }
     else this.removeOne(itemId);
   }

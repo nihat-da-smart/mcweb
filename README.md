@@ -298,7 +298,8 @@ Ported from the game code and data, checked with small test worlds and by eye:
   death and respawn, eating
 - mining: break times from block hardness, tool rules and the player's state, the crack overlay, hit
   particles and sounds, tool durability
-- drops from the game's loot tables, item entities with their physics, merging and pickup
+- drops from the game's loot tables, item entities with their physics, merging and pickup (what is picked up, by you
+  or a mob, flies to whoever took it over three ticks, as items, orbs and arrows do in the game)
 - inventory and crafting: every click type of the container screens, all shaped, shapeless and transmute
   recipes, the 2x2 and 3x3 grids, and the recipes that build their result from what goes in: firework stars
   (shape, colours, trail, twinkle, fade) and rockets (flight and stars), dyed leather, two worn tools made into one,

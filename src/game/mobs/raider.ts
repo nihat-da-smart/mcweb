@@ -4,6 +4,7 @@
 import { Mob, type MobDef, type MobWorld, type Target, type HurtSource } from './entity';
 import { Goal, MOVE, LOOK, defaultRandomPos, defaultRandomPosTowards } from './goals';
 import type { ItemStack } from '../items';
+import type { Taker } from '../../engine/pickups';
 
 /** what a raider needs of the raid it belongs to (Raid) */
 export interface RaidRef {
@@ -40,7 +41,7 @@ export interface RaidHooks {
   /** a rocket of one burst in a colour, flying one to three (CelebrateVillagersSurvivedRaid) */
   celebrationRocket(x: number, y: number, z: number, color: number, flight: number): void;
   /** the items lying in a box that may be picked up; taking some of one */
-  items(box: number[]): { stack: ItemStack; x: number; y: number; z: number; gone?: boolean; take(n: number): void }[];
+  items(box: number[]): { stack: ItemStack; x: number; y: number; z: number; gone?: boolean; take(n: number, by: Taker): void }[];
 }
 /** a stack is the ominous banner (ItemStack.matches with Raid.getOminousBannerInstance) */
 export const isOminousBanner = (s: ItemStack | null | undefined): boolean => !!s && s.id === 'white_banner' && s.itemName === 'block.minecraft.ominous_banner';
@@ -133,13 +134,13 @@ export abstract class Raider extends Mob {
     if (h && (this.data.headDrop ?? 0) > 1 && this.dropsLoot()) { this.world.spawnItem(this.x, this.y, this.z, h); this.data.head = undefined; }
   }
   /** Raider.pickUpItem for the ominous banner: a raider in a raid whose wave has no leader takes it up and leads */
-  pickUpBanner(it: { stack: ItemStack; take(n: number): void }) {
+  pickUpBanner(it: { stack: ItemStack; take(n: number, by: Taker): void }) {
     const r = this.raid;
     if (!this.hasActiveRaid() || !r || r.leader(this.wave) || !isOminousBanner(it.stack)) return;
     const cur = this.head;
     if (cur && Math.max(this.rnd.float() - 0.1, 0) < (this.data.headDrop ?? 0.085)) this.world.spawnItem(this.x, this.y, this.z, cur);
     this.data.head = { ...it.stack, count: 1 }; this.data.headDrop = 2;
-    it.take(it.stack.count);
+    it.take(it.stack.count, this);
     r.setLeader(this.wave, this); this.setPatrolLeader(true);
   }
 }
@@ -205,7 +206,7 @@ export class HoldGroundAttackGoal extends Goal {
 }
 /** Raider.ObtainRaidLeaderBannerGoal: in a raid whose wave lost its leader, a fallen ominous banner within reach is fetched */
 export class ObtainRaidLeaderBannerGoal extends Goal {
-  private unreachable = new Map<object, number>(); private pursued: { stack: ItemStack; x: number; y: number; z: number; gone?: boolean; take(n: number): void } | null = null;
+  private unreachable = new Map<object, number>(); private pursued: { stack: ItemStack; x: number; y: number; z: number; gone?: boolean; take(n: number, by: Taker): void } | null = null;
   constructor(private mob: Raider) { super(); this.flags = MOVE; }
   private cannot(): boolean {
     const m = this.mob, r = m.raid;

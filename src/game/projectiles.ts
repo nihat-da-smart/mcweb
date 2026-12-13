@@ -623,6 +623,7 @@ export class Projectiles {
       if (!(ab[0] < q[3] && ab[3] > q[0] && ab[1] < q[4] && ab[4] > q[1] && ab[2] < q[5] && ab[5] > q[2])) continue;
       if (a.pickup === 0 || a.pickup === 2 ? !(a.pickup === 2 && sv.creative) && !(a.trident?.returning && sv.inv.add(this.pickupStack(a))) : !sv.inv.add(this.pickupStack(a))) continue;
       g.sounds.play('entity.item.pickup', 0.2, (Math.random() - Math.random()) * 1.4 + 2.0, [a.x, a.y, a.z]);
+      g.pickedUp({ kind: 'arrow', a }, p);
       a.dead = true;
     }
   }

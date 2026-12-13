@@ -4,6 +4,7 @@
 // enough and a bed is free, panic when monsters come near, and the player's reputation among them (gossip).
 // The game drives them with its Brain; here the activities are goals and the core behaviours run every tick.
 import { Mob, MobDef, MobWorld, HurtSource } from './entity';
+import type { Taker } from '../../engine/pickups';
 import { blockWithin } from '../worldborder';
 import { Goal, MOVE, LOOK, JUMP, FloatGoal, LookAtPlayerGoal, RandomLookAroundGoal, landRandomPos, defaultPosAway, defaultRandomPosTowards } from './goals';
 import type { Offer, Trading } from '../trading';
@@ -29,7 +30,7 @@ const COMPOSTABLE = ['wheat_seeds', 'beetroot_seeds'];
 const SEED_CROPS: Record<string, string> = { wheat_seeds: 'wheat', potato: 'potatoes', carrot: 'carrots', beetroot_seeds: 'beetroots', torchflower_seeds: 'torchflower_crop', pitcher_pod: 'pitcher_crop' };
 
 /** an item lying in the world, as a villager may take it */
-export interface GroundItem { stack: ItemStack; readonly x: number; readonly y: number; readonly z: number; take(n: number): void; /** picked up or gone */ readonly gone?: boolean; /** it may not be picked up yet */ delayed?: boolean; /** the player threw it */ readonly thrown?: boolean }
+export interface GroundItem { stack: ItemStack; readonly x: number; readonly y: number; readonly z: number; /** LivingEntity.take: `by` takes n of it (the stack flies to them) */ take(n: number, by: Taker): void; /** picked up or gone */ readonly gone?: boolean; /** it may not be picked up yet */ delayed?: boolean; /** the player threw it */ readonly thrown?: boolean }
 /** what villagers need from the game */
 export interface VillagerHooks {
   pois: Pois; trading: Trading;
@@ -256,7 +257,7 @@ export class Villager extends Mob {
     for (const it of h.items([b[0] - 1, b[1], b[2] - 1, b[3] + 1, b[4], b[5] + 1])) {
       if (it.stack.count <= 0 || !this.wantsToPickUp(it.stack)) continue;
       const left = this.addItem(it.stack);
-      it.take(it.stack.count - left);
+      it.take(it.stack.count - left, this);
     }
   }
   /** TradeWithVillager.throwHalfStack: half a stack (or what is above 24) of the first matching kind, thrown to the target */

@@ -368,7 +368,11 @@ export class Mobs {
             if (e.x + 0.125 <= box[0] || e.x - 0.125 >= box[3] || e.y + 0.25 <= box[1] || e.y >= box[4] || e.z + 0.125 <= box[2] || e.z - 0.125 >= box[5]) continue;
             out.push({
               stack: e.stack, get x() { return e.x; }, get y() { return e.y; }, get z() { return e.z; }, get gone() { return e.dead || e.stack.count <= 0; }, delayed: e.pickupDelay !== 0, thrown: !!e.thrower,
-              take: (n) => { if (n <= 0) return; e.stack.count -= n; if (e.stack.count <= 0) e.dead = true; g.sounds.play('entity.item.pickup', 0.2, (Math.random() - Math.random()) * 1.4 + 2.0, [e.x, e.y, e.z]); },
+              take: (n, by) => {
+                if (n <= 0) return;
+                g.pickedUp({ kind: 'item', e, count: e.stack.count }, by);
+                e.stack.count -= n; if (e.stack.count <= 0) e.dead = true; g.sounds.play('entity.item.pickup', 0.2, (Math.random() - Math.random()) * 1.4 + 2.0, [e.x, e.y, e.z]);
+              },
             });
           }
           return out;

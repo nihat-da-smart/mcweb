@@ -205,7 +205,7 @@ export class SulfurCube extends Slime {
       const adv = w.adv; if (it.thrown && adv) adv.itemEntity('thrown_item_picked_up_by_entity', { ...it.stack }, adv.mobEnt(this));
       this.data.body = { ...it.stack, count: 1 };
       this.playSound('entity.sulfur_cube.absorb', 1, 1);
-      it.take(1);
+      it.take(1, this);
       this.equipmentChanged();
     }
   }

@@ -772,8 +772,8 @@ export class Piglin extends BrainMob {
     // Mob.onItemPickup: THROWN_ITEM_PICKED_UP_BY_ENTITY for the player who threw it
     const adv = this.world.adv; if (it.thrown && adv) adv.itemEntity('thrown_item_picked_up_by_entity', { ...it.stack }, adv.mobEnt(this));
     let taken: ItemStack;
-    if (it.stack.id === 'gold_nugget') { taken = { ...it.stack }; it.take(it.stack.count); }
-    else { taken = { ...it.stack, count: 1 }; it.take(1); }
+    if (it.stack.id === 'gold_nugget') { taken = { ...it.stack }; it.take(it.stack.count, this); }
+    else { taken = { ...it.stack, count: 1 }; it.take(1, this); }
     const M = this.mem;
     if (this.loved(taken.id)) { M.erase('time_trying_to_reach_admire_item'); this.holdInOffhand(taken); M.set('admiring_item', true, ADMIRE); }
     else if (this.world.inTag(taken.id, 'piglin_food') && !M.has('ate_recently')) M.set('ate_recently', true, 200);

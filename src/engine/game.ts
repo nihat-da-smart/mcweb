@@ -138,7 +138,7 @@ import type { Music } from './sound';
 import { Sleep } from '../game/sleep';
 import { Trees } from '../game/trees';
 import { Mobs } from '../game/mobs/mobs';
-import { Projectiles } from '../game/projectiles';
+import { Projectiles, type Arrow } from '../game/projectiles';
 import { Mob } from '../game/mobs/entity';
 import type { Mannequin } from '../game/mobs/mannequin';
 import { headSkin } from '../game/itemtint';
@@ -178,6 +178,7 @@ import { Spawners } from '../game/spawner';
 import { Spears } from '../game/spear';
 import { MerchantMenu, type Merchant } from '../game/merchant';
 import { orbIcon } from '../game/xporbs';
+import { Pickups, type Taker } from './pickups';
 import { ItemUse } from '../game/itemuse';
 import { Portals, OVERWORLD, NETHER, END, dimPrefix, type Travel } from '../game/portal';
 import { EndFight, type Crystal } from '../game/endfight';
@@ -713,6 +714,21 @@ export class Game {
     // (no profile at all: Mannequin.DEFAULT_PROFILE's skin, slim Alex)
     return e.p ? this.profileSkins.look(e.p) : null;
   }
+  /** ItemPickupParticle: what was just picked up, flying to whoever took it */
+  readonly pickups = new Pickups();
+  /**
+   * LivingEntity.take: a dropped stack (with its count before it was taken), an orb or an arrow taken by someone
+   * (ClientboundTakeItemEntityPacket), drawn flying to them for three ticks
+   */
+  pickedUp(what: { kind: 'item'; e: { x: number; y: number; z: number; stack: ItemStack; age: number; bobOffs: number }; count: number } | { kind: 'orb'; o: { x: number; y: number; z: number; value: number; tickCount: number } } | { kind: 'arrow'; a: Arrow }, by: Taker) {
+    const w = this.world; if (!w || w.disposed) return;
+    const at = what.kind === 'item' ? what.e : what.kind === 'orb' ? what.o : what.a;
+    const light = w.getLight(Math.floor(at.x), Math.floor(at.y + (what.kind === 'item' ? 0.125 : 0)), Math.floor(at.z));
+    // (the look of partial tick 1: where it is, and its age one tick on)
+    if (what.kind === 'item') this.pickups.add({ kind: 'item', stack: { ...what.e.stack, count: what.count }, count: Entities.renderCount(what.count), age: what.e.age + 1, bobOffs: what.e.bobOffs }, at.x, at.y, at.z, light, by);
+    else if (what.kind === 'orb') this.pickups.add({ kind: 'orb', icon: orbIcon(what.o.value), age: what.o.tickCount + 1 }, at.x, at.y, at.z, light, by);
+    else this.pickups.add({ kind: 'arrow', arrow: { ...what.a, ox: what.a.x, oy: what.a.y, oz: what.a.z, yRotO: what.a.yRot, xRotO: what.a.xRot, shake: 0 } }, at.x, at.y, at.z, light, by);
+  }
   avatar = new Avatar(); hand!: Hand; itemData!: ItemData; randomTicks!: RandomTicks; trees!: Trees; mobs!: Mobs; projectiles!: Projectiles; mobRenderer!: MobRenderer; dragonRenderer!: DragonRenderer; entityModels!: ModelSet; special!: SpecialBlocks;
   /** game rule randomTickSpeed and the simulation distance in chunks */
   randomTickSpeed = 3; simulationDistance = 12;
@@ -1113,6 +1129,7 @@ export class Game {
       const tints = (this.tints = new Tints(this.blocks, world.biomeNames, this.worldgen.biomes, this.grass, this.foliage, this.dry));
       this.effects = new Effects(this.blocks, this.info, this.models, tints, world, (x, y, z) => world.biomeQuart(x >> 2, y >> 2, z >> 2));
       this.effects.particleDefs = this.particleDefs;
+      this.pickups.clear();
       this.applyVideo();
       this.effects.onDrip = (x, y, z) => this.sounds.play('block.beehive.drip', 0.3 + Math.random() * 0.7, 1, [x, y, z]);
       this.effects.gasReach = (x, sy, z, px, py, pz) => this.geysers.canReach(x, sy, z, px, py, pz);
@@ -3176,6 +3193,7 @@ export class Game {
     // (the creative inventory tells the server what changed in it)
     if (sv.creative) r.boxes.creativeSync();
     this.effects.tick();
+    this.pickups.tick();
     this.weather.clientTick(p.x, p.y + p.eyeHeight, p.z);
     this.ambient.tick();
     this.special.tick(p.x, p.y, p.z);
@@ -3385,6 +3403,7 @@ export class Game {
     // world is frozen: then only the players move, and what they ride (TickRateManager.isEntityFrozen)
     if (runs) this.levelTick();
     this.effects.tick();
+    this.pickups.tick();
     this.weather.clientTick(p.x, p.y + p.eyeHeight, p.z);
     this.ambient.tick();
     this.special.tick(p.x, p.y, p.z);
@@ -3858,6 +3877,16 @@ export class Game {
           const r = (yr * Math.PI) / 180, fwd = 0.64 * BOAT_WIDTH, e = holderEnd(hd);
           this.effects.rope(bx - fwd * Math.sin(r) - frame.x, by + 0.88 * BOAT_HEIGHT - frame.y, bz + fwd * Math.cos(r) - frame.z, e[0] - frame.x, e[1] - frame.y, e[2] - frame.z, bl, e[3]);
         }
+      }
+      // what was just picked up, on its way to whoever took it (ItemPickupParticleGroup)
+      for (const pk of this.pickups.list) {
+        const [x, y, z] = this.pickups.at(pk, pt), L = pk.look;
+        if (L.kind === 'arrow') { if (hasModels) this.mobRenderer.drawArrow(L.arrow, this.special.batches, frame.x - (x - pk.x), frame.y - (y - pk.y), frame.z - (z - pk.z), pt, pk.light); continue; }
+        if (L.kind === 'item') this.hand.emitDropped(this.effects.solid, L.stack.id, L.count, x - frame.x, y - frame.y, z - frame.z, L.age, L.bobOffs, pk.light, this.special.batches, L.stack);
+        else if (hasModels) this.mobRenderer.drawOrb(this.special.batches, x - frame.x, y - frame.y, z - frame.z, L.icon, L.age, pk.light, frame.yaw, frame.pitch);
+        else continue;
+        // (the shadow as it lay where it was taken: EntityRenderState.shadowPieces, carried along)
+        drawShadow(this.special.batches, w, this.info, pk.x, pk.y, pk.z, 0.15, 0.75, frame.x - (x - pk.x), frame.y - (y - pk.y), frame.z - (z - pk.z), darken);
       }
       // dropped items, and the cracks on the block that is being dug
       for (const e of sv.entities.items) {

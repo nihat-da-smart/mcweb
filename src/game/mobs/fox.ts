@@ -63,7 +63,7 @@ export class Fox extends Mob {
     }
     this.setMouth({ ...s, count: 1 });
     ((this.data.gearDrop ??= [false, false, false, false, false, false]) as boolean[])[4] = true;
-    it.take(s.count);
+    it.take(s.count, this);
     this.eaten = 0;
   }
   tick() {

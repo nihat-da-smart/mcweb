@@ -154,7 +154,7 @@ export class Allay extends BrainMob {
         const c = this.inv, n = c ? Math.min(it.stack.count, this.maxStack(c.id) - c.count) : it.stack.count;
         if (n <= 0) continue;
         this.inv = c ? { ...c, count: c.count + n } : { ...it.stack, count: n };
-        it.take(n);
+        it.take(n, this);
       }
     }
     // Allay.aiStep: a heart back every half second; a dance ends (once a second it looks) when the jukebox is gone or far

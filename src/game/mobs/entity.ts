@@ -1236,7 +1236,7 @@ export class Mob implements PathMob, Target {
     else if (slot === 4) { this.hand = eq.id; this.data.handStack = eq; this.data.handEnch = eq.ench ? { ...eq.ench } : undefined; }
     else { this.data.offhand = eq.id; this.data.offStack = eq; }
     drops[slot] = true; this.data.persistent = true;
-    it.take(n);
+    it.take(n, this);
   }
   /** Mob.canReplaceCurrentItem: anything into an empty slot; armour by armour, then toughness; weapons by damage (a skeleton's bow first) */
   private canReplaceGear(s: ItemStack, cur: ItemStack | null, slot: number): boolean {
