@@ -63,15 +63,19 @@ export class Tints {
     if (m === 2) return BIOME_INFO.get(x * 0.0225, z * 0.0225) < -0.1 ? 0x4c763c : 0x6a7039;
     return base;
   }
-  /** ClientLevel.calculateBlockTint with the default blend radius of 2 */
+  /** the biome blend option: the radius of the square of columns a tint is the average of (0: the block's own biome) */
+  blend = 2;
+  /** ClientLevel.calculateBlockTint */
   private average(kind: number, x: number, y: number, z: number, biomeAt: BiomeGetter): number {
+    const d = this.blend, one = (bi: number, cx: number, cz: number) => (kind === TINT.GRASS ? this.grassAt(bi, cx, cz) : kind === TINT.FOLIAGE ? this.foliage[bi] : kind === TINT.DRY ? this.dry[bi] : this.water[bi]);
+    if (d <= 0) return one(biomeAt(x, y, z), x, z);
     let r = 0, g = 0, b = 0;
-    for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) {
-      const bi = biomeAt(x + dx, y, z + dz);
-      const c = kind === TINT.GRASS ? this.grassAt(bi, x + dx, z + dz) : kind === TINT.FOLIAGE ? this.foliage[bi] : kind === TINT.DRY ? this.dry[bi] : this.water[bi];
+    for (let dz = -d; dz <= d; dz++) for (let dx = -d; dx <= d; dx++) {
+      const c = one(biomeAt(x + dx, y, z + dz), x + dx, z + dz);
       r += (c >> 16) & 255; g += (c >> 8) & 255; b += c & 255;
     }
-    return ((Math.trunc(r / 25) & 255) << 16) | ((Math.trunc(g / 25) & 255) << 8) | (Math.trunc(b / 25) & 255);
+    const n = (2 * d + 1) * (2 * d + 1);
+    return ((Math.trunc(r / n) & 255) << 16) | ((Math.trunc(g / n) & 255) << 8) | (Math.trunc(b / n) & 255);
   }
   /** constant color for a single-biome neighbourhood (fast path) or -1 if position dependent */
   /** returns rgb or -1 when the layer is untinted */

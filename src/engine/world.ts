@@ -6,6 +6,8 @@ import { canShare, setShared, isShared, transferable } from '../shared/shared';
 /** WorldOptions and the world preset of a world: its world type (with a superflat world's layers or the one biome) and
  * whether structures generate */
 export interface WorldGenSettings { preset?: string; flat?: unknown; biome?: string; structures?: boolean }
+/** the options the meshes follow */
+export interface MeshOptions { ao: boolean; cutoutLeaves: boolean; blend: number }
 
 export const MIN_Y = -64, HEIGHT = 384, VOL = 16 * 16 * HEIGHT;
 export interface GLMeshLike { free(): void; }
@@ -36,6 +38,8 @@ export class Chunk {
   dist = 0;
   /** the pending remesh only refreshes light that leaked in from a neighbour: it can wait longer */
   soft = true; remeshJob = false;
+  /** the mesh being made was asked for before the atlas was laid out again: it is thrown away when it comes */
+  oldLayout = false;
   /** nothing but water or lava moved since the last mesh: flows are slow, and new terrain is full of them */
   slow = true;
   /** the count of light changes (World.editSeq) when the last mesh was asked for, and at the last change of light in the 3x3 chunks around */
@@ -209,9 +213,10 @@ export class World {
   dim = 'minecraft:overworld'; minY = MIN_Y; buildTop = MIN_Y + HEIGHT;
   /** the temples and huts settled onto the ground so far (StructureSystem.settled), kept with the world as they come */
   private settledPieces = new Map<string, number[]>();
-  constructor(public blocks: Blocks, public info: StateInfo, private sink: MeshSink, private store: Store, seed: string, init: { grass: Uint8ClampedArray; foliage: Uint8ClampedArray; dry: Uint8ClampedArray; alpha?: number[]; assets?: { atlas: unknown; models: unknown; blockstates: unknown }; worldgenOverlay?: Record<string, unknown> | null; templateFiles?: Record<string, Uint8Array>; dim?: string; dimType?: { min_y: number; height: number }; worldGen?: WorldGenSettings; settled?: [string, number[]][] }, nWorkers: number) {
+  constructor(public blocks: Blocks, public info: StateInfo, private sink: MeshSink, private store: Store, seed: string, init: { grass: Uint8ClampedArray; foliage: Uint8ClampedArray; dry: Uint8ClampedArray; alpha?: number[]; meshOptions?: MeshOptions; assets?: { atlas: unknown; models?: unknown; blockstates?: unknown }; worldgenOverlay?: Record<string, unknown> | null; templateFiles?: Record<string, Uint8Array>; dim?: string; dimType?: { min_y: number; height: number }; worldGen?: WorldGenSettings; settled?: [string, number[]][] }, nWorkers: number) {
     const base = new URL('.', location.href).href;
     if (init.dim) this.dim = init.dim;
+    if (init.meshOptions) this.meshOpts = JSON.stringify(init.meshOptions);
     for (const [k, v] of init.settled ?? []) this.settledPieces.set(k, v);
     if (init.dimType) { this.minY = Math.max(MIN_Y, init.dimType.min_y); this.buildTop = Math.min(MIN_Y + HEIGHT, init.dimType.min_y + init.dimType.height); }
     // block arrays in shared memory where the page is isolated: mesh jobs then read the chunks in place
@@ -477,6 +482,7 @@ export class World {
     } else if (m.type === 'mesh') {
       if (c.remeshJob) this.remeshing--;
       c.meshing = false; this.stats.mesh++;
+      if (c.oldLayout) { c.oldLayout = false; this.touch(); this.pump(1); return; }
       if (!c.blocks) { this.pump(1); return; }
       const before = c.hasMesh ? c.light : null;
       c.meshRev = m.rev; c.light = m.light; c.hasMesh = true; c.special = m.special && m.special.length ? m.special : null;
@@ -813,9 +819,23 @@ export class World {
   /** all of them anew (the data packs were reloaded) */
   setTemplateFiles(files: Record<string, Uint8Array>) { for (const w of this.workers) w.postMessage({ type: 'templateFiles', files }); }
   /** the resource packs changed what the meshes are made of (the sprites' transparency, the colour maps): every worker is told, and every mesh is built again */
-  updateResources(assets: { atlas: unknown; models: unknown; blockstates: unknown }, grass: Uint8ClampedArray, foliage: Uint8ClampedArray, dry: Uint8ClampedArray) {
+  updateResources(assets: { atlas: unknown; models: unknown; blockstates: unknown }, grass: Uint8ClampedArray, foliage: Uint8ClampedArray, dry: Uint8ClampedArray, relayout = false) {
     for (const w of this.workers) w.postMessage({ type: 'resources', assets, grass, foliage, dry });
-    this.reloadAll();
+    if (!relayout) { this.reloadAll(); return; }
+    // LevelRenderer.allChanged with the sprites moved: no mesh can stay, every one goes and is made anew (fading in again)
+    for (const c of this.chunks.values()) {
+      if (c.meshing) c.oldLayout = true;
+      if (c.hasMesh) { this.sink.drop(c); c.hasMesh = false; c.rev++; c.soft = false; c.slow = false; this.stale.delete(c); }
+    }
+    this.settled = false; this.touch();
+  }
+  /** the options the meshes follow (smooth lighting, see-through leaves, the biome blend): when they change every mesh is built again (Options: LevelExtractor.allChanged) */
+  private meshOpts: string | null = null;
+  setMeshOptions(o: MeshOptions) {
+    const k = JSON.stringify(o); if (k === this.meshOpts) return;
+    const first = this.meshOpts === null; this.meshOpts = k;
+    for (const w of this.workers) w.postMessage({ type: 'meshOptions', ...o });
+    if (!first) this.reloadAll();
   }
   /** LevelRenderer.allChanged (F3 + A): every chunk mesh is built again */
   reloadAll() { for (const c of this.chunks.values()) if (c.hasMesh) { c.rev++; c.soft = false; c.slow = false; this.stale.add(c); } }

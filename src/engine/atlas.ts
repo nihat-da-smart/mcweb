@@ -73,7 +73,9 @@ function mipChain(base: Img, strategy: string, bias: number): Img[] {
   }
   return out;
 }
-function pixels(img: HTMLImageElement | ImageBitmap): Img {
+/** the picture of the block atlas: as loaded, or laid out again on a canvas (with room around its sprites) */
+export type AtlasImage = HTMLImageElement | HTMLCanvasElement;
+function pixels(img: AtlasImage | ImageBitmap): Img {
   const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
   const g = c.getContext('2d', { willReadFrequently: true })!; g.drawImage(img, 0, 0);
   return { w: img.width, h: img.height, d: g.getImageData(0, 0, img.width, img.height).data };
@@ -83,7 +85,58 @@ function sub(im: Img, x: number, y: number, s: number): Img {
   for (let r = 0; r < s; r++) d.set(im.d.subarray(((y + r) * im.w + x) * 4, ((y + r) * im.w + x + s) * 4), r * s * 4);
   return { w: s, h: s, d };
 }
-interface Anim { x: number; y: number; size: number; interpolate: boolean; frames: { index: number; time: number }[]; levels: Img[][]; frame: number; sub: number; }
+interface Anim { x: number; y: number; size: number; pad: number; interpolate: boolean; frames: { index: number; time: number }[]; levels: Img[][]; frame: number; sub: number; }
+
+/**
+ * Stitcher: the sprites of the terrain (`padded`) with room around them, `pad` texels on each side (1 << mipLevel << the
+ * anisotropy past 2x), for the terrain's filtered sampling to read the sprite's own edge there rather than a neighbour's.
+ * The sprites are laid out again in rows, the moving ones first (their uploads stay together), the largest first, each
+ * at a multiple of sixteen for its mipmaps; the places, the room and the size go in `info`, and the picture is drawn
+ * again to match. Null when the atlas would be larger than the GPU takes
+ */
+export function padAtlas(info: AssetsJson['atlas'], img: AtlasImage, pad: number, padded: Set<number>, maxSize: number): { info: AssetsJson['atlas']; image: HTMLCanvasElement } | null {
+  const n = info.names.length, A = 1 << MIPS, up = (v: number) => Math.ceil(v / A) * A;
+  const pads = Array.from({ length: n }, (_, i) => (padded.has(i) ? pad : 0)), cell = (i: number) => up(info.size[i] + 2 * pads[i]);
+  const moving = new Set(info.anims.map((a) => a.sprite));
+  const order = Array.from({ length: n }, (_, i) => i).sort((a, b) => +moving.has(b) - +moving.has(a) || cell(b) - cell(a) || a - b);
+  let area = 0; for (let i = 0; i < n; i++) area += cell(i) * cell(i);
+  const W = Math.max(up(Math.ceil(Math.sqrt(area) * 1.02)), ...order.slice(0, 1).map(cell));
+  if (W > maxSize) return null;
+  const nx = new Array<number>(n), ny = new Array<number>(n);
+  let x = 0, y = 0, row = 0, wasMoving = true;
+  for (const i of order) {
+    const c = cell(i);
+    // (a new row after the moving sprites, so that their box holds nothing else)
+    if (x + c > W || (wasMoving && !moving.has(i) && x > 0)) { x = 0; y += row; row = 0; }
+    wasMoving = moving.has(i);
+    nx[i] = x + pads[i]; ny[i] = y + pads[i]; x += c; row = Math.max(row, c);
+  }
+  const H = up(y + row);
+  if (H > maxSize) return null;
+  const canvas = document.createElement('canvas'); canvas.width = W; canvas.height = H;
+  const g = canvas.getContext('2d')!; g.imageSmoothingEnabled = false;
+  for (let i = 0; i < n; i++) g.drawImage(img, info.x[i], info.y[i], info.size[i], info.size[i], nx[i], ny[i], info.size[i], info.size[i]);
+  return { info: { ...info, x: nx, y: ny, width: W, height: H, pad: pads }, image: canvas };
+}
+
+/** the sprites the terrain draws: every block's (block/...), and those on the faces of the models the block states use */
+export function terrainSprites(info: AssetsJson['atlas'], models: AssetsJson['models'], blockstates: AssetsJson['blockstates']): Set<number> {
+  const idx = new Map(info.names.map((n, i) => [n, i] as const)), out = new Set<number>(), seen = new Set<string>();
+  info.names.forEach((n, i) => { if (/^(?:[^:/]+:)?block\//.test(n)) out.add(i); });
+  const model = (name: string) => {
+    if (seen.has(name)) return; seen.add(name);
+    for (const e of models[name]?.elements ?? []) for (const f of Object.values(e.faces ?? {}) as { tex?: string }[]) { const i = f.tex !== undefined ? idx.get(f.tex) : undefined; if (i !== undefined) out.add(i); }
+  };
+  const walk = (o: unknown): void => {
+    if (!o || typeof o !== 'object') return;
+    if (Array.isArray(o)) { for (const x of o) walk(x); return; }
+    const r = o as Record<string, unknown>;
+    if (typeof r.model === 'string') model(r.model);
+    for (const v of Object.values(r)) if (v && typeof v === 'object') walk(v);
+  };
+  for (const b of Object.values(blockstates as Record<string, unknown>)) walk(b);
+  return out;
+}
 
 export class Atlas {
   tex: WebGLTexture; private anims: Anim[] = []; private scratch: Uint8Array[] = [];
@@ -91,12 +144,18 @@ export class Atlas {
   private levels: Img[] = []; private bytes: Uint8Array[] = [];
   /** the animated sprites lie close together (atlases built by the current tools): one upload per level refreshes them all */
   private block = false;
-  constructor(private gl: WebGL2RenderingContext, private info: AssetsJson['atlas'], atlasImg: HTMLImageElement, animImg: HTMLImageElement | null) {
-    const base = pixels(atlasImg), W = info.width, H = info.height;
+  /** some sprites have room around them (padAtlas): filled with their edges at every level */
+  readonly padded: boolean;
+  get width(): number { return this.info.width; }
+  get height(): number { return this.info.height; }
+  constructor(private gl: WebGL2RenderingContext, private info: AssetsJson['atlas'], atlasImg: AtlasImage, animImg: HTMLImageElement | null) {
+    const base = pixels(atlasImg), W = info.width, H = info.height, pads = info.pad;
+    this.padded = !!pads?.some((p) => p > 0);
     const levels = this.levels;
     for (let l = 0; l <= MIPS; l++) levels.push({ w: W >> l, h: H >> l, d: new Uint8ClampedArray((W >> l) * (H >> l) * 4) });
     const blit = (chain: Img[], x: number, y: number) => { for (let l = 0; l <= MIPS; l++) { const im = chain[l], dst = levels[l]; for (let r = 0; r < im.h; r++) dst.d.set(im.d.subarray(r * im.w * 4, (r + 1) * im.w * 4), (((y >> l) + r) * dst.w + (x >> l)) * 4); } };
     for (let i = 0; i < info.names.length; i++) blit(mipChain(sub(base, info.x[i], info.y[i], info.size[i]), info.mip[i], info.bias[i]), info.x[i], info.y[i]);
+    if (pads) for (let i = 0; i < info.names.length; i++) if (pads[i] > 0) for (let l = 0; l <= MIPS; l++) this.padSprite(l, info.x[i], info.y[i], info.size[i], pads[i]);
     this.tex = gl.createTexture()!;
     gl.bindTexture(gl.TEXTURE_2D, this.tex);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
@@ -110,13 +169,13 @@ export class Atlas {
       for (const a of info.anims) {
         const lv: Img[][] = [];
         for (let f = 0; f < a.count; f++) lv.push(mipChain(sub(sheet, f * a.size, a.y, a.size), info.mip[a.sprite], info.bias[a.sprite]));
-        const an: Anim = { x: info.x[a.sprite], y: info.y[a.sprite], size: a.size, interpolate: a.interpolate, frames: a.frames, levels: lv, frame: 0, sub: 0 };
+        const an: Anim = { x: info.x[a.sprite], y: info.y[a.sprite], size: a.size, pad: pads?.[a.sprite] ?? 0, interpolate: a.interpolate, frames: a.frames, levels: lv, frame: 0, sub: 0 };
         this.anims.push(an);
         this.put(an, lv[a.frames[0].index]);
       }
-      // together when the box around them is not much larger than what they cover
+      // together when the box around them (and their room) is not much larger than what they cover
       let x0 = W, y0 = H, x1 = 0, y1 = 0, area = 0;
-      for (const a of this.anims) { x0 = Math.min(x0, a.x); y0 = Math.min(y0, a.y); x1 = Math.max(x1, a.x + a.size); y1 = Math.max(y1, a.y + a.size); area += a.size * a.size; }
+      for (const a of this.anims) { x0 = Math.min(x0, a.x - a.pad); y0 = Math.min(y0, a.y - a.pad); x1 = Math.max(x1, a.x + a.size + a.pad); y1 = Math.max(y1, a.y + a.size + a.pad); area += (a.size + 2 * a.pad) ** 2; }
       this.block = this.anims.length > 1 && (x1 - x0) * (y1 - y0) <= area * 2;
     }
     // (room for the largest moving sprite: a resource pack's may be larger than the game's)
@@ -125,12 +184,39 @@ export class Atlas {
   }
   private put(a: Anim, chain: Img[]) {
     const gl = this.gl;
-    for (let l = 0; l <= MIPS; l++) { const im = chain[l]; if (im.w < 1) break; this.store(a, l, im.d); gl.texSubImage2D(gl.TEXTURE_2D, l, a.x >> l, a.y >> l, im.w, im.h, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(im.d.buffer, im.d.byteOffset, im.d.byteLength)); }
+    for (let l = 0; l <= MIPS; l++) {
+      const im = chain[l]; if (im.w < 1) break; this.store(a, l, im.d);
+      // (with room around the sprite, its edges go out into it and up with it)
+      if (a.pad > 0) { this.uploadPadded(a, l); continue; }
+      gl.texSubImage2D(gl.TEXTURE_2D, l, a.x >> l, a.y >> l, im.w, im.h, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(im.d.buffer, im.d.byteOffset, im.d.byteLength));
+    }
   }
-  /** writes one mip level of a sprite into the copy of the atlas */
+  /** a sprite's level and the room around it, from the copy of the atlas */
+  private uploadPadded(a: Anim, l: number) {
+    const gl = this.gl, p = a.pad >> l, L = this.levels[l], x = Math.max(0, (a.x >> l) - p), y = Math.max(0, (a.y >> l) - p);
+    const w = Math.min(L.w, (a.x >> l) + (a.size >> l) + p) - x, h = Math.min(L.h, (a.y >> l) + (a.size >> l) + p) - y;
+    gl.pixelStorei(gl.UNPACK_ROW_LENGTH, L.w); gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, x); gl.pixelStorei(gl.UNPACK_SKIP_ROWS, y);
+    gl.texSubImage2D(gl.TEXTURE_2D, l, x, y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, this.bytes[l]);
+    gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0); gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0); gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
+  }
+  /** writes one mip level of a sprite into the copy of the atlas (and its edges into the room around it) */
   private store(a: Anim, l: number, d: ArrayLike<number> & { subarray(a: number, b: number): ArrayLike<number> }) {
     const dst = this.levels[l], s = a.size >> l, x = a.x >> l, y = a.y >> l;
     for (let r = 0; r < s; r++) dst.d.set(d.subarray(r * s * 4, (r + 1) * s * 4), ((y + r) * dst.w + x) * 4);
+    if (a.pad > 0) this.padSprite(l, a.x, a.y, a.size, a.pad);
+  }
+  /** the room around a sprite at a level: its nearest edge texel in each place (the clamped sampler of SpriteContents' upload) */
+  private padSprite(l: number, x0: number, y0: number, size: number, pad: number) {
+    const p = pad >> l, s = size >> l; if (p < 1 || s < 1) return;
+    const L = this.levels[l], w = L.w, h = L.h, d = L.d, x = x0 >> l, y = y0 >> l;
+    for (let py = Math.max(0, y - p); py < Math.min(h, y + s + p); py++) {
+      const sy = py < y ? y : py >= y + s ? y + s - 1 : py, inRow = py >= y && py < y + s;
+      for (let px = Math.max(0, x - p); px < Math.min(w, x + s + p); px++) {
+        if (inRow && px >= x && px < x + s) { px = x + s - 1; continue; }
+        const sx = px < x ? x : px >= x + s ? x + s - 1 : px, from = (sy * w + sx) * 4, to = (py * w + px) * 4;
+        d[to] = d[from]; d[to + 1] = d[from + 1]; d[to + 2] = d[from + 2]; d[to + 3] = d[from + 3];
+      }
+    }
   }
   private spriteCanvases = new Map<string, { c: HTMLCanvasElement; ctx: CanvasRenderingContext2D; i: number; img: ImageData }>();
   /** the pixels of a sprite as they are now (an animated one at its current frame), on a canvas of its own (the portal overlay) */
@@ -147,10 +233,15 @@ export class Atlas {
     return e.c;
   }
   /** SpriteContents.Ticker.tickAndUpload for every animated sprite; call once per game tick */
+  /** the mipmap levels option: how many of the levels below the full size are used (0 to 4) */
+  setMipLevels(n: number) {
+    const gl = this.gl; gl.bindTexture(gl.TEXTURE_2D, this.tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, Math.min(MIPS, Math.max(0, Math.trunc(n))));
+  }
   tick() {
     const gl = this.gl, block = this.block; gl.bindTexture(gl.TEXTURE_2D, this.tex);
     let x0 = 1 << 30, y0 = 1 << 30, x1 = 0, y1 = 0;
-    const touch = (a: Anim) => { x0 = Math.min(x0, a.x); y0 = Math.min(y0, a.y); x1 = Math.max(x1, a.x + a.size); y1 = Math.max(y1, a.y + a.size); };
+    const touch = (a: Anim) => { x0 = Math.min(x0, a.x - a.pad); y0 = Math.min(y0, a.y - a.pad); x1 = Math.max(x1, a.x + a.size + a.pad); y1 = Math.max(y1, a.y + a.size + a.pad); };
     for (const a of this.anims) {
       a.sub++;
       const cur = a.frames[a.frame];
@@ -165,7 +256,9 @@ export class Atlas {
           const A = a.levels[i1][l], B = a.levels[i2][l]; if (A.w < 1) break;
           const out = this.scratch[l], n = A.w * A.h * 4;
           for (let p = 0; p < n; p += 4) { out[p] = Math.trunc(delta * A.d[p] + (1 - delta) * B.d[p]); out[p + 1] = Math.trunc(delta * A.d[p + 1] + (1 - delta) * B.d[p + 1]); out[p + 2] = Math.trunc(delta * A.d[p + 2] + (1 - delta) * B.d[p + 2]); out[p + 3] = A.d[p + 3]; }
-          if (block) this.store(a, l, out); else gl.texSubImage2D(gl.TEXTURE_2D, l, a.x >> l, a.y >> l, A.w, A.h, gl.RGBA, gl.UNSIGNED_BYTE, out.subarray(0, n));
+          if (block) this.store(a, l, out);
+          else if (a.pad > 0) { this.store(a, l, out); this.uploadPadded(a, l); }
+          else gl.texSubImage2D(gl.TEXTURE_2D, l, a.x >> l, a.y >> l, A.w, A.h, gl.RGBA, gl.UNSIGNED_BYTE, out.subarray(0, n));
         }
         if (block) touch(a);
       }

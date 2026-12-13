@@ -589,7 +589,15 @@ Ported from the game code and data, checked with small test worlds and by eye:
 - particles: block fragments, the puff of a dying mob, hearts, critical hits, explosions, smoke and flames
   on torches and furnaces, lava sparks, redstone dust
 - blob shadows under mobs and dropped items, flames on burning mobs, the red flash of a hit
-- texture mipmaps and sprite animation
+- texture mipmaps and sprite animation; the terrain's texture filtering (none, RGSS or anisotropic) as 26.x does it:
+  a linear sampler with the texels picked sharply up close and blended at their edges, over an atlas laid out again with
+  room around the terrain's sprites (sixteen texels, thirty-two with 4x or 8x anisotropy), so that far terrain is smooth
+  rather than jagged; changing the mipmaps or the filtering builds the atlas again when the video settings close
+- the video settings as the game has them: the graphics presets (Fast, Fancy, Fabulous, Custom), render and simulation
+  distance, smooth lighting, biome blend, clouds (fancy, fast or off, and their range), particles (all, decreased or
+  minimal), entity shadows and entity distance, leaves cut out or solid, weather radius, the frame rate limit with the
+  inactivity limit, chunks fading in, the autosave indicator; the online options (server listings, Realms news; the
+  friends list needs a Microsoft account and is off)
 - player movement: walking, sprinting (key, double tap and its time window), sneaking, step up, auto-jump,
   swimming, creative and spectator flight
 - input: the game's key bindings and how each of them is read (held keys once per tick, clicks queued,
@@ -1342,7 +1350,10 @@ What works on a server:
   connection ("Reconfiguring..."), keeps the chat and the server's resource packs, and opens the next world
 
 Skins and resource packs come through the dev or preview server (`/mcbridge/fetch`), which only answers the game's own
-page on this computer and only fetches skins from Mojang's texture hosts.
+page on this computer, only fetches skins from Mojang's texture hosts and only looks up profiles at Mojang's profile
+services. A mannequin or a player head whose profile is just a name or an id (`/summon mannequin ~ ~ ~ {profile:"Notch"}`,
+`/give @s player_head[profile={name:"Notch"}]`) is drawn in that player's skin once it has been looked up there, as
+`/fetchprofile` looks players up; served as plain files, without that server, the default skins stay.
 
 ## Not there yet
 

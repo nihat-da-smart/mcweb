@@ -36,12 +36,16 @@ const BED_STEP: Record<string, [number, number]> = { north: [0, -1], south: [0, 
 /** Mth.rotLerp */
 const rotLerp = (t: number, a: number, b: number) => { let d = (b - a) % 360; if (d >= 180) d -= 360; if (d < -180) d += 360; return a + t * d; };
 
+/** the entity shadows option */
+export const shadowSettings = { on: true };
 /**
  * EntityRenderer.extractShadow and ShadowFeatureRenderer: the dark blob under an entity, one quad for every full block within
  * its radius, fading with the distance to the camera, the height above the ground and the light.
  */
 export function drawShadow(out: EntityBatches, level: { getState(x: number, y: number, z: number): number; getLight(x: number, y: number, z: number): number }, info: StateInfo,
   x: number, y: number, z: number, radius: number, strength: number, cx: number, cy: number, cz: number, skyDarken: number) {
+  // (EntityRenderer.extractRenderState: none with the entity shadows option off)
+  if (!shadowSettings.on) return;
   const dx = x - cx, dy = y - cy, dz = z - cz, pow = (1 - (dx * dx + dy * dy + dz * dz) / 256) * strength;
   if (!(radius > 0) || pow <= 0) return;
   const b = out.get('_misc/shadow', SHADOW), x0 = Math.floor(x - radius), x1 = Math.floor(x + radius), z0 = Math.floor(z - radius), z1 = Math.floor(z + radius);
@@ -99,6 +103,8 @@ export class MobRenderer {
   seesInvisible = false;
   /** set while a glowing mob is drawn again for its outline: an invisible one has an outline all the same */
   outlinePass = false;
+  /** the look of a mannequin's (or another player's) profile: its skin, thin arms, cape and elytra (PlayerSkinRenderCache) */
+  avatarLook: ((m: Mob) => { tex: string; slim: boolean; cape: string | null; elytra: string | null } | null) | null = null;
   constructor(private models: ModelSet) {}
   private layer(m: Mob): [string, string] {
     const t = m.def.type, v = m.data.variant ?? 'temperate', baby = m.baby;
@@ -109,7 +115,10 @@ export class MobRenderer {
     if (t === 'zombie') return baby ? ['zombie_baby#main', 'zombie/zombie_baby'] : ['zombie#main', 'zombie/zombie'];
     if (t === 'giant') return ['giant#main', 'zombie/zombie'];
     // AvatarRenderer: the player's model (thin arms for a slim skin) in the mannequin's skin
-    if (t === 'mannequin') { const [skin, slim] = (m as unknown as { skin(): [string, boolean] }).skin(); return [slim ? 'player_slim#main' : 'player#main', skin]; }
+    if (t === 'mannequin') {
+      const look = this.avatarLook?.(m); if (look) return [look.slim ? 'player_slim#main' : 'player#main', look.tex];
+      const [skin, slim] = (m as unknown as { skin(): [string, boolean] }).skin(); return [slim ? 'player_slim#main' : 'player#main', skin];
+    }
     if (t === 'husk' || t === 'drowned') return baby ? [t + '_baby#main', `zombie/${t}_baby`] : [t + '#main', 'zombie/' + t];
     if (t === 'iron_golem') return ['iron_golem#main', 'iron_golem/iron_golem'];
     if (t === 'snow_golem') return ['snow_golem#main', 'snow_golem/snow_golem'];
@@ -680,7 +689,8 @@ export class MobRenderer {
     // distance: only the player itself does)
     const chest = (m.data.armor as ({ id: string } | null)[] | undefined)?.[1] ?? null;
     const avatar = m.def.type === 'mannequin' ? m as unknown as { cape(): string | null; elytra(): string | null; parts: number; xCloak: number; yCloak: number; zCloak: number; xCloakO: number; yCloakO: number; zCloakO: number } : null;
-    const cape = avatar && !m.invisible && (avatar.parts & 1) ? avatar.cape() : null;
+    const look = avatar ? this.avatarLook?.(m) ?? null : null;
+    const cape = avatar && !m.invisible && (avatar.parts & 1) ? (look ? look.cape : avatar.cape()) : null;
     if (cape && M.has('player#cape') && !(chest && this.equipLayers?.(chest.id, 'wings').length)) {
       const root = M.get('player#cape'); this.anim(root, m, partial, headYaw, headPitch);
       const cp = root.children.get('body')?.children.get('cape');
@@ -744,7 +754,8 @@ export class MobRenderer {
       if (lw && rw) { lw.xRot = rw.xRot = 0.2617994; lw.zRot = -0.2617994; rw.zRot = 0.2617994; lw.yRot = rw.yRot = 0; }
       P.push(); P.translate(0, 0, 0.125);
       // (WingsLayer.getPlayerElytraTexture: a mannequin's or another player's elytra texture, else its cape when it shows)
-      const own = avatar ? avatar.elytra() ?? (avatar.parts & 1 ? avatar.cape() : null) : null;
+      const look = avatar ? this.avatarLook?.(m) ?? null : null;
+      const own = avatar ? (look ? look.elytra : avatar.elytra()) ?? (avatar.parts & 1 ? (look ? look.cape : avatar.cape()) : null) : null;
       for (const l of wingLayers) {
         const c = l.dyeable ? wing.color ?? l.dye ?? 0 : 0xffffff; if (l.dyeable && !c) continue;
         s.batch = out.get(l.player && own ? own : 'equipment/wings/' + l.texture, NO_CULL, OV_NONE); s.light = lightWord(light); s.a = 1; s.flat = false;

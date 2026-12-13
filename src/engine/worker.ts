@@ -27,8 +27,9 @@ let meshModels: StateModels | null = null, meshTints: Tints | null = null;
 let cmdSys: StructureSystem | null = null, cmdPlacer: StructurePlacer | null = null;
 const QMIN = MIN_Y >> 2;
 
-// biomes at block positions around the chunk being meshed (two blocks beyond it on each side), -1: not looked up yet
-const BW = 20, bcache = new Int16Array(BW * BW * HEIGHT);
+// biomes at block positions around the chunk being meshed (as far beyond it on each side as the largest biome blend
+// reaches, seven blocks), -1: not looked up yet
+const BW = 30, BEYOND = 7, bcache = new Int16Array(BW * BW * HEIGHT);
 function biomeGetter(cx: number, cz: number, biomes: (Uint8Array | null)[]): BiomeGetter {
   const uni = new Int16Array(96);
   let mixed = false;
@@ -40,7 +41,7 @@ function biomeGetter(cx: number, cz: number, biomes: (Uint8Array | null)[]): Bio
   // a tint is the average over the 25 columns around a block (BiomeColors), so every position is asked for again and again
   // by its neighbours: each is worked out once per job
   if (mixed) bcache.fill(-1);
-  const bx = (cx - 1) * 4, bz = (cz - 1) * 4, x0 = cx * 16 - 2, z0 = cz * 16 - 2;
+  const bx = (cx - 1) * 4, bz = (cz - 1) * 4, x0 = cx * 16 - BEYOND, z0 = cz * 16 - BEYOND;
   const slow = (x: number, y: number, z: number): number => {
     zoom.locate(x, y, z);
     const lx = Math.min(Math.max(zoom.qx - bx, 0), 11), lz = Math.min(Math.max(zoom.qz - bz, 0), 11), ly = Math.min(Math.max(zoom.qy - QMIN, 0), 95);
@@ -59,6 +60,11 @@ function biomeGetter(cx: number, cz: number, biomes: (Uint8Array | null)[]): Bio
   };
 }
 
+/** the options the meshes follow: smooth lighting, see-through leaves and the biome blend */
+function meshOptions(o: { ao: boolean; cutoutLeaves: boolean; blend: number }) {
+  mesher.ao = o.ao; mesher.cutoutLeaves = o.cutoutLeaves;
+  if (meshTints) meshTints.blend = Math.min(7, Math.max(0, Math.trunc(o.blend)));
+}
 self.onmessage = async (e: MessageEvent) => {
   const m = e.data, t0 = performance.now(), ms = () => performance.now() - t0;
   try {
@@ -92,6 +98,7 @@ self.onmessage = async (e: MessageEvent) => {
       const tints = (meshTints = new Tints(blocks, gen.biomeNames, worldgen.biomes, m.grass, m.foliage, m.dry));
       mesher = new Mesher(blocks, info, models, tints);
       mesher.hasSkyLight = wg.dimension?.has_skylight !== false;
+      if (m.meshOptions) meshOptions(m.meshOptions);
       deco = new Decorator(wg, blocks, info, gen, seed);
       if (gen.fixed >= 0) deco.useSingleBiome(gen.fixed, flat ? flatFeatures(wg, gen, flat) : biomeSteps(wg, gen.biomeNames[gen.fixed]));
       // structures (data built by an older setup has none): their starts shape the terrain and their pieces are placed with the features
@@ -121,6 +128,8 @@ self.onmessage = async (e: MessageEvent) => {
     } else if (m.type === 'deco') {
       const r = deco!.decorate(m.cx, m.cz, m.chunks, m.biomes, m.wsWG, m.ofWG);
       (self as any).postMessage({ type: 'deco', ms: ms(), cx: m.cx, cz: m.cz, chunks: m.chunks, changed: r.changed, post: r.post, ticks: r.ticks, bes: r.bes, ents: r.ents, settled: r.settled.length ? r.settled : undefined }, transferable(m.chunks.map((c: Uint16Array) => c.buffer)));
+    } else if (m.type === 'meshOptions') {
+      meshOptions(m);
     } else if (m.type === 'resources') {
       // the resource packs changed: the sprites' transparency (the layer of the faces) and the colour maps of the biomes
       if (meshModels && m.assets) { Object.assign(meshModels.assets, m.assets); meshModels.reset(); }

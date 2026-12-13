@@ -268,11 +268,11 @@ public class McwebDump {
     net.minecraft.world.item.CreativeModeTabs.tryRebuildTabContents(net.minecraft.world.flag.FeatureFlags.DEFAULT_FLAGS, false, safe);
     StringBuilder sb = new StringBuilder("{\"tabs\":[");
     boolean first = true;
-    for (var e : BuiltInRegistries.CREATIVE_MODE_TAB.entrySet()) {
-      var tab = e.getValue();
+    // (in the order the tabs were registered: the registry's entry set has no order of its own)
+    for (var tab : BuiltInRegistries.CREATIVE_MODE_TAB) {
       if (tab.getType() != net.minecraft.world.item.CreativeModeTab.Type.CATEGORY) continue;
       if (!first) sb.append(','); first = false;
-      sb.append("{\"id\":").append(q(e.getKey().identifier().getPath())).append(",\"title\":").append(q(tab.getDisplayName().getString()))
+      sb.append("{\"id\":").append(q(BuiltInRegistries.CREATIVE_MODE_TAB.getKey(tab).getPath())).append(",\"title\":").append(q(tab.getDisplayName().getString()))
         .append(",\"row\":").append(q(tab.row().name().toLowerCase())).append(",\"column\":").append(tab.column())
         .append(",\"icon\":").append(q(BuiltInRegistries.ITEM.getKey(tab.getIconItem().getItem()).getPath())).append(",\"items\":[");
       boolean f2 = true;

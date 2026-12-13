@@ -27,8 +27,10 @@ export class Clouds {
   private vao: WebGLVertexArrayObject; private vbo: WebGLBuffer; private ibo: WebGLBuffer;
   private cells: Uint8Array | null = null; private w = 0; private h = 0;
   private prevX = -1e9; private prevZ = -1e9; private prevRel = -9; private prevRadius = -1; private indexCount = 0;
-  /** cloud render distance in chunks (the game's default) */
+  /** cloud render distance in chunks (the cloud range option) */
   range = 128;
+  /** CloudStatus: fancy clouds are boxes; fast ones are flat, the bottom of each cell in the colour of the tops, seen from both sides */
+  fancy = true; private prevFancy = true;
   constructor(private gl: WebGL2RenderingContext, img: HTMLImageElement | null) {
     this.prog = program(gl, VS, FS); this.u = uniforms(gl, this.prog, ['uPV', 'uOffset', 'uColor', 'uEnd']);
     this.vao = gl.createVertexArray()!; this.vbo = gl.createBuffer()!; this.ibo = gl.createBuffer()!;
@@ -46,14 +48,16 @@ export class Clouds {
     }
   }
   private build(cellX: number, cellZ: number, rel: number, radius: number) {
-    const cells = this.cells!, w = this.w, h = this.h, verts: number[] = [];
-    const face = (x: number, z: number, dir: number, inside: boolean) => {
+    const cells = this.cells!, w = this.w, h = this.h, verts: number[] = [], fancy = this.fancy;
+    const face = (x: number, z: number, dir: number, inside: boolean, shade = SHADE[dir]) => {
       const f = FACES[dir];
-      for (let i = 0; i < 4; i++) { const k = (inside ? 3 - i : i) * 3; verts.push(x + f[k], f[k + 1], z + f[k + 2], SHADE[dir]); }
+      for (let i = 0; i < 4; i++) { const k = (inside ? 3 - i : i) * 3; verts.push(x + f[k], f[k + 1], z + f[k + 2], shade); }
     };
     const cell = (x: number, z: number) => {
       const data = cells[((((cellX + x) % w) + w) % w) + ((((cellZ + z) % h) + h) % h) * w];
       if (!data) return;
+      // (CloudRenderer.buildFlatCell: FLAG_USE_TOP_COLOR)
+      if (!fancy) { face(x, z, 0, false, SHADE[1]); return; }
       // the top unless the camera is below the clouds, the bottom unless it is above them
       if (rel !== 1) face(x, z, 1, false);
       if (rel !== -1) face(x, z, 0, false);
@@ -86,14 +90,15 @@ export class Clouds {
     let cloudX = camX + (time % (this.w * 400)) * 0.030000001, cloudZ = camZ + 3.96;
     cloudX -= Math.floor(cloudX / wBlocks) * wBlocks; cloudZ -= Math.floor(cloudZ / hBlocks) * hBlocks;
     const cellX = Math.floor(cloudX / 12.0), cellZ = Math.floor(cloudZ / 12.0), xIn = cloudX - cellX * 12.0, zIn = cloudZ - cellZ * 12.0;
-    if (cellX !== this.prevX || cellZ !== this.prevZ || rel !== this.prevRel || radius !== this.prevRadius) { this.prevX = cellX; this.prevZ = cellZ; this.prevRel = rel; this.prevRadius = radius; this.build(cellX, cellZ, rel, radius); }
+    if (cellX !== this.prevX || cellZ !== this.prevZ || rel !== this.prevRel || radius !== this.prevRadius || this.fancy !== this.prevFancy) { this.prevX = cellX; this.prevZ = cellZ; this.prevRel = rel; this.prevRadius = radius; this.prevFancy = this.fancy; this.build(cellX, cellZ, rel, radius); }
     if (!this.indexCount) return;
     gl.useProgram(this.prog);
     gl.uniformMatrix4fv(this.u.uPV, false, pv); gl.uniform3f(this.u.uOffset, -xIn, relBottom, -zIn); gl.uniform4f(this.u.uColor, color[0], color[1], color[2], color[3]);
     gl.uniform1f(this.u.uEnd, Math.min(this.range * 16, fogEnd));
-    gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); gl.frontFace(gl.CCW);
+    // (RenderPipelines.FLAT_CLOUDS: not culled)
+    gl.enable(gl.DEPTH_TEST); gl.depthMask(true); if (this.fancy) gl.enable(gl.CULL_FACE); else gl.disable(gl.CULL_FACE); gl.cullFace(gl.BACK); gl.frontFace(gl.CCW);
     gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.bindVertexArray(this.vao); gl.drawElements(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_INT, 0); gl.bindVertexArray(null);
-    gl.disable(gl.BLEND);
+    gl.disable(gl.BLEND); gl.enable(gl.CULL_FACE);
   }
 }

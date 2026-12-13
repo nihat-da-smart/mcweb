@@ -297,6 +297,25 @@ export class Hud {
   /** Hud.scopeScale: the spyglass's circle opens up as it comes to the eye */
   private scopeScale = 0.5; private lastFrame = 0;
   /** Hud.updateVignetteBrightness, once a tick */
+  /** Hud.autosaveIndicatorValue: eases towards 1 while the world is being saved, and back to nothing */
+  private autosaveValue = 0; private lastAutosaveValue = 0;
+  tickAutosaveIndicator() {
+    this.lastAutosaveValue = this.autosaveValue;
+    this.autosaveValue += ((this.game.autosaving ? 1 : 0) - this.autosaveValue) * Math.fround(0.2);
+  }
+  /**
+   * Hud.extractSavingIndicator: "Saving world" in the bottom right corner as it fades in and out, over a backdrop when the
+   * text background is not for the chat only (GuiGraphicsExtractor.textWithBackdrop)
+   */
+  savingIndicator(g: Gfx, partial: number) {
+    const o = this.game.options;
+    if (!o.showAutosaveIndicator || !(this.autosaveValue > 0 || this.lastAutosaveValue > 0)) return;
+    const alpha = Math.floor(255 * Math.min(Math.max(this.lastAutosaveValue + (this.autosaveValue - this.lastAutosaveValue) * partial, 0), 1));
+    if (alpha <= 0) return;
+    const text = this.game.uiAssets.tr('menu.savingLevel'), w = g.a.textWidth(text), x = g.width - w - 5, y = g.height - 9 - 5;
+    if (!o.backgroundForChatOnly) { const bg = Math.floor(o.textBackgroundOpacity * 255); if (bg > 0) g.fill(x - 2, y - 2, w + 4, 13, ((Math.floor((bg * alpha) / 255) << 24) >>> 0)); }
+    g.text(text, x, y, 0xffffff, true, alpha / 255);
+  }
   tickVignette() {
     const game = this.game, p = game.player; if (!p || !game.world) return;
     const l = game.world.getLight(Math.floor(p.x), Math.floor(p.y + p.eyeHeight), Math.floor(p.z));

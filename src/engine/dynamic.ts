@@ -69,8 +69,30 @@ interface Sprite {
   sub?: number[];
 }
 
+/** ParticleType.getOverrideLimiter: the kinds made however far away they are and whatever the particles option says */
+const OVERRIDE_LIMITER = new Set(['block_marker', 'geyser', 'geyser_base', 'geyser_poof', 'geyser_plume', 'damage_indicator', 'elder_guardian', 'explosion_emitter', 'explosion', 'gust', 'gust_emitter_large', 'gust_emitter_small', 'sonic_boom', 'sculk_charge', 'sculk_charge_pop', 'vibration', 'poof', 'spit', 'squid_ink', 'sweep_attack', 'campfire_cosy_smoke', 'campfire_signal_smoke', 'glow_squid_ink', 'glow', 'wax_on', 'wax_off', 'electric_spark', 'scrape', 'trial_spawner_detection', 'trial_spawner_detection_ominous', 'vault_connection', 'ominous_spawning']);
+/** how a particle is added (ClientLevel): addParticle, addAlwaysVisibleParticle, or with the limiter overridden */
+export const NORMAL = 0, ALWAYS_SHOW = 1, FORCE = 2;
 export class Effects {
   solid = new DynBatch(); trans = new DynBatch(); /** the destroy stage overlay, blended over the block */ crack = new DynBatch();
+  /** ParticleStatus from the options: all, decreased or minimal */
+  particleStatus = 'all';
+  /** where the camera is (set every frame): no particle is made more than 32 blocks from it */
+  camX = 0; camY = 0; camZ = 0;
+  /**
+   * ClientLevel.doAddParticle: a particle is made when its kind overrides the limiter (or it is forced), else within 32
+   * blocks of the camera as the particles option allows (calculateParticleLevel: Decreased leaves out a third, Minimal all;
+   * of those always shown, Minimal still lets one in fifteen through)
+   */
+  admit(kind: string, x: number, y: number, z: number, mode = NORMAL): boolean {
+    if (mode === FORCE || OVERRIDE_LIMITER.has(kind)) return true;
+    const dx = x - this.camX, dy = y - this.camY, dz = z - this.camZ;
+    if (dx * dx + dy * dy + dz * dz > 1024) return false;
+    let s = this.particleStatus;
+    if (mode === ALWAYS_SHOW && s === 'minimal' && Math.floor(Math.random() * 10) === 0) s = 'decreased';
+    if (s === 'decreased' && Math.floor(Math.random() * 3) === 0) s = 'minimal';
+    return s !== 'minimal';
+  }
   private particles: Particle[] = [];
   private sprites: Sprite[] = []; private emitters: { x: number; y: number; z: number; age: number; /** GustSeedParticle: scale, lifetime, ticks between */ gust?: number[];
     /** GeyserEruptionParticle: the blocks of water over the geyser; NoxiousGasCloudParticle */ geyser?: number; gas?: boolean }[] = [];
@@ -134,6 +156,7 @@ export class Effects {
     const cx = x + 0.5, cy = y + 1, cz = z + 0.5;
     const pillar = (px: number, pz: number, spread: number) => {
       const ya = gauss() * spread; gauss(); gauss();
+      if (!this.admit('dust_pillar', px, cy, pz)) return;
       this.addTerrain(px, cy, pz, 0, 0, 0, tex, color, trans);
       const p = this.particles[this.particles.length - 1]; if (!p) return;
       p.vx = gauss() / 30; p.vy = ya + gauss() / 2; p.vz = gauss() / 30; p.life = Math.floor(R() * 20) + 20;
@@ -180,8 +203,8 @@ export class Effects {
   /** the colour a block's tint gives it at a place (BlockColors.getColor with tint index 0), -1 for none */
   blockTint(state: number, x: number, y: number, z: number): number { return this.tints.color(state, 0, x, y, z, this.biomeAt); }
   /** BreakingItemParticle: a crumb of an item's texture (food being eaten, a tool or a piece of armour that breaks) */
-  item(id: string, x: number, y: number, z: number, xa: number, ya: number, za: number, mul = 0.1) {
-    if (this.particles.length > 16384) return;
+  item(id: string, x: number, y: number, z: number, xa: number, ya: number, za: number, mul = 0.1, mode = NORMAL) {
+    if (this.particles.length > 16384 || !this.admit('item', x, y, z, mode)) return;
     const it = this.models.assets.items?.[id], m = it ? this.models.assets.models[(it.gui ?? it.parts)[0]?.model] : undefined; if (!m) return;
     const tex = this.models.tex(m.layers?.[0] ?? m.particle ?? ''); if (tex < 0) return;
     const R = Math.random;
@@ -236,7 +259,8 @@ export class Effects {
    * TrailParticle (TrailParticleOption): a fully lit square of a colour (each channel scaled by 0.875 to 1.125) that moves
    * to a point, by the share of the ticks it has left, in `duration` ticks
    */
-  trail(x: number, y: number, z: number, tx: number, ty: number, tz: number, color: number, duration: number) {
+  trail(x: number, y: number, z: number, tx: number, ty: number, tz: number, color: number, duration: number, mode = NORMAL) {
+    if (!this.admit('trail', x, y, z, mode)) return;
     const frames = this.particleDefs['trail']; if (!frames || !frames.length || this.sprites.length > 8192) return;
     const R = Math.random, ch = (sh: number) => Math.min(255, Math.trunc((((color >> sh) & 255) * Math.fround(0.875 + Math.fround(R()) * 0.25)))) / 255;
     const r = ch(16), g = ch(8), b = ch(0);
@@ -250,15 +274,15 @@ export class Effects {
    * ParticleTypes.BLOCK added with a motion (a brush's dust): a bit of the block flying off roughly that way (the Particle
    * constructor scatters and rescales it), tinted for the block at (bx, by, bz)
    */
-  blockDust(state: number, x: number, y: number, z: number, xa: number, ya: number, za: number, bx: number, by: number, bz: number) {
-    const tex = this.particleSprite(state); if (tex < 0) return;
+  blockDust(state: number, x: number, y: number, z: number, xa: number, ya: number, za: number, bx: number, by: number, bz: number, mode = NORMAL, kind = 'block') {
+    const tex = this.particleSprite(state); if (tex < 0 || !this.admit(kind, x, y, z, mode)) return;
     let r = 0.6, g = 0.6, b = 0.6;
     if (this.blocks.name(state) !== 'grass_block') { const col = this.tints.color(state, 0, bx, by, bz, this.biomeAt); if (col >= 0) { r *= ((col >> 16) & 255) / 255; g *= ((col >> 8) & 255) / 255; b *= (col & 255) / 255; } }
     this.addTerrain(x, y, z, xa, ya, za, tex, pack(r, g, b, 1), this.models.assets.atlas.alpha[tex] === 2);
   }
   /** TerrainParticle.CrumblingProvider (block_crumble): a still bit of a block that falls for one to ten ticks */
-  crumble(x: number, y: number, z: number, state: number) {
-    const tex = this.particleSprite(state); if (tex < 0) return;
+  crumble(x: number, y: number, z: number, state: number, mode = NORMAL) {
+    const tex = this.particleSprite(state); if (tex < 0 || !this.admit('block_crumble', x, y, z, mode)) return;
     let r = 0.6, g = 0.6, b = 0.6;
     if (this.blocks.name(state) !== 'grass_block') { const col = this.tints.color(state, 0, Math.floor(x), Math.floor(y), Math.floor(z), this.biomeAt); if (col >= 0) { r *= ((col >> 16) & 255) / 255; g *= ((col >> 8) & 255) / 255; b *= (col & 255) / 255; } }
     this.addTerrain(x, y, z, 0, 0, 0, tex, pack(r, g, b, 1), this.models.assets.atlas.alpha[tex] === 2);
@@ -268,7 +292,8 @@ export class Effects {
   /** ClientLevel.addParticle for the sprite particles (the providers of ParticleResources) */
   /** the spore blossom specks there are (ParticleLimit.SPORE_BLOSSOM: a thousand at most) */
   private spores = 0;
-  spawn(kind: string, x: number, y: number, z: number, xa = 0, ya = 0, za = 0, rgb?: number[], power = 1) {
+  spawn(kind: string, x: number, y: number, z: number, xa = 0, ya = 0, za = 0, rgb?: number[], power = 1, mode = NORMAL) {
+    if (!this.admit(kind, x, y, z, mode)) return;
     if (kind === 'explosion_emitter') { this.emitters.push({ x, y, z, age: 0 }); return; }
     // GeyserEruptionParticle (the water over the geyser comes as the power) and NoxiousGasCloudParticle: unseen, for a second
     if (kind === 'geyser') { this.emitters.push({ x, y, z, age: 0, geyser: power }); return; }
@@ -881,6 +906,8 @@ export class Effects {
   explosion(x: number, y: number, z: number, radius: number, blocks: number) { this.explosions.push({ x, y, z, radius, blocks }); }
   private tickExplosions() {
     const list = this.explosions; if (!list.length) return;
+    // (ClientExplosionTracker.tick: the debris only with every particle shown)
+    if (this.particleStatus !== 'all') { list.length = 0; return; }
     let total = 0; for (const e of list) total += e.blocks;
     const R = Math.random, f = Math.fround;
     for (let i = Math.min(total, 512); i > 0; i--) {
@@ -984,7 +1011,7 @@ export class Effects {
           const bx = Math.floor(e.x), by = Math.floor(e.y), bz = Math.floor(e.z), f = Math.fround;
           let dx = f(R()) - 0.5, dz = f(R()) - 0.5; const l = Math.sqrt(dx * dx + dz * dz); if (l < 1.0e-4) { dx = 0; dz = 0; } else { dx /= l; dz /= l; }
           const d = f(R()) * 3.0, px = bx + 0.5 + dx * d, py = by + 0.5 - 0.25, pz = bz + 0.5 + dz * d;
-          if (this.gasReach?.(bx, by, bz, px, py, pz)) this.spawn('noxious_gas', px, py, pz);
+          if (this.gasReach?.(bx, by, bz, px, py, pz)) this.spawn('noxious_gas', px, py, pz, 0, 0, 0, undefined, 1, ALWAYS_SHOW);
         }
         if (!end) this.emitters[en++] = e;
         continue;

@@ -57,20 +57,25 @@ export class Slider implements Widget {
   /** value in 0..1 */
   constructor(public x: number, public y: number, public w: number, public h: number, public value: number, public text: (v: number) => string, public onChange: (v: number) => void) {}
   render(g: Gfx, mx: number, my: number) {
-    g.sprite(this.focused && !this.canChange ? 'widget/slider_highlighted' : 'widget/slider', this.x, this.y, this.w, this.h);
-    g.sprite(inside(this, mx, my) || this.dragging || this.canChange ? 'widget/slider_handle_highlighted' : 'widget/slider_handle', this.x + Math.trunc(this.value * (this.w - 8)), this.y, 8, this.h);
-    g.centered(this.text(this.value), this.x + this.w / 2, Math.floor((this.y + this.y + this.h - 9) / 2) + 1, 0xffffff);
-    if (inside(this, mx, my)) g.requestCursor(this.dragging ? 'ew-resize' : 'pointer');
+    // (AbstractSliderButton: an inactive one is not highlighted, and says what it says in grey, WithInactiveMessage)
+    const act = this.active;
+    g.sprite(act && this.focused && !this.canChange ? 'widget/slider_highlighted' : 'widget/slider', this.x, this.y, this.w, this.h);
+    g.sprite(act && (inside(this, mx, my) || this.dragging || this.canChange) ? 'widget/slider_handle_highlighted' : 'widget/slider_handle', this.x + Math.trunc(this.value * (this.w - 8)), this.y, 8, this.h);
+    // (extractScrollingStringOverContents: a label too long for the slider scrolls to and fro)
+    g.scrolling(this.text(this.value), this.x + 2, this.x + this.w - 2, this.y, this.y + this.h, act ? 0xffffff : 0xa0a0a0);
+    if (inside(this, mx, my)) g.requestCursor(!act ? 'not-allowed' : this.dragging ? 'ew-resize' : 'pointer');
   }
   private setValue(v: number) { v = Math.min(1, Math.max(0, v)); if (v !== this.value) { this.value = v; this.onChange(v); } }
   private set(mx: number) { this.setValue((mx - (this.x + 4)) / (this.w - 8)); }
-  mouseDown(mx: number, my: number, button: number) { if (button === LEFT && inside(this, mx, my)) { this.dragging = true; this.set(mx); return true; } return false; }
+  mouseDown(mx: number, my: number, button: number) { if (button === LEFT && inside(this, mx, my)) { this.dragging = this.active; if (this.active) this.set(mx); return true; } return false; }
   mouseDrag(mx: number) { if (this.dragging) this.set(mx); }
-  mouseUp() { if (this.dragging) uiSound.click(); this.dragging = false; }
+  /** called when the handle is let go (OptionInstance's sliders that apply their value only then) */
+  onRelease: (() => void) | null = null;
+  mouseUp() { if (this.dragging) { uiSound.click(); this.onRelease?.(); } this.dragging = false; }
   /** AbstractSliderButton.keyPressed: Enter or Space lets the arrow keys move the handle */
   keyDown(e: KeyboardEvent) {
     if (!this.focused) { this.canChange = false; return false; }
-    if (isSelection(e)) { this.canChange = !this.canChange; return true; }
+    if (isSelection(e)) { if (this.active) this.canChange = !this.canChange; return true; }
     if (this.canChange && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) { this.setValue(this.value + (e.code === 'ArrowLeft' ? -1 : 1) / (this.w - 8)); return true; }
     return false;
   }

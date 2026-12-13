@@ -124,8 +124,9 @@ export class Paintings {
       // (the chunk it hangs in is not there to see)
       if (p.removed || !g.world.isLoaded(p.x, p.z)) continue;
       const [ex, ey, ez] = this.center(p);
-      if ((ex - cx) ** 2 + (ey - cy) ** 2 + (ez - cz) ** 2 > 128 * 128) continue;
       const v = this.v(p), w = v.w, h = v.h, ox = -w / 2, oy = -h / 2, E = 0.03125;
+      // (Entity.shouldRenderAtSqrDistance: as far as its box's size says, a sixteenth of a block deep)
+      if (!g.entityShown('painting', ex, ey, ez, (w + h + 0.0625) / 3, { x: cx, y: cy, z: cz })) continue;
       P.reset(); P.translate(ex - cx, ey - cy, ez - cz); P.rotate(1, 180 - D2[p.dir] * 90);
       const front = g.special.batches.get('_painting/' + v.asset, CULL), back = g.special.batches.get('_painting/back', CULL), m = P.m;
       const shade = (nx: number, ny: number, nz: number) => { const n = P.normal(nx, ny, nz), l = Math.min(255, Math.round(diffuse(n[0], n[1], n[2]) * 255)); return (0xff000000 | (l << 16) | (l << 8) | l) >>> 0; };

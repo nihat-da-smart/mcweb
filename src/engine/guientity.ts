@@ -2,7 +2,7 @@
 // in picture: an orthographic view of the size of the box at the GUI scale, the ENTITY_IN_UI lights, full brightness).
 // The models are emitted by the same code as in the world, into batches of their own, and drawn by a small WebGL
 // context; the GUI copies the picture into its place, under the slots and tooltips that come after it.
-import { res, entityUrl } from './resourcepacks';
+import { res, entityUrl, dynamicTextures } from './resourcepacks';
 import { program } from './gl';
 import { EntityBatches, DECAL, NO_CULL, OV_NONE, OV_HURT, OV_WHITE, type EntityBatch, type ModelPart, type Sink } from './geom';
 import { DynBatch, lightWord } from './dynamic';
@@ -28,7 +28,7 @@ export class GuiEntity {
   private buf: WebGLBuffer | null = null; private atlas: WebGLTexture | null = null;
   private texs = new Map<string, WebGLTexture | null>();
   private batches = new EntityBatches(); private items = new DynBatch();
-  constructor(private atlasImg: HTMLImageElement) {}
+  constructor(private atlasImg: HTMLImageElement | HTMLCanvasElement) {}
   private init(): WebGL2RenderingContext | null {
     if (this.gl) return this.gl;
     const gl = this.canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, preserveDrawingBuffer: true }); if (!gl) return null;
@@ -55,13 +55,24 @@ export class GuiEntity {
   }
   /** an entity texture; drawn without it until it has loaded */
   private entityTex(name: string): WebGLTexture | null {
-    const t = this.texs.get(name); if (t !== undefined) return t;
+    const t = this.texs.get(name); if (t) return t;
+    // (a texture the game made, a skin from a profile: there now, or not yet)
+    if (name[0] === '$') {
+      const d = dynamicTextures.get(name); if (!d || !this.gl) return null;
+      const gl = this.gl, tex = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D, tex); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, d.w, d.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, d.data);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      this.texs.set(name, tex); return tex;
+    }
+    if (t === null) return null;
     this.texs.set(name, null);
     const img = new Image(); img.onload = () => this.texs.set(name, this.texture(img)); img.src = entityUrl(name);
     return null;
   }
   /** the textures let go and the atlas taken anew (the resource packs changed) */
-  reloadTextures(atlasImg: HTMLImageElement) {
+  reloadTextures(atlasImg: HTMLImageElement | HTMLCanvasElement) {
     const gl = this.gl;
     if (gl) { for (const t of this.texs.values()) if (t) gl.deleteTexture(t); if (this.atlas) gl.deleteTexture(this.atlas); }
     this.texs.clear(); this.atlasImg = atlasImg;

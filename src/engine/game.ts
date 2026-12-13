@@ -56,6 +56,7 @@ import { Blocks } from '../shared/blocks';
 import { StateInfo, F, DIRS, OPP } from '../shared/stateinfo';
 import { AssetsJson, StateModels } from '../shared/models';
 import { Renderer, Frame } from './renderer';
+import { padAtlas, terrainSprites, type AtlasImage } from './atlas';
 import { World, MIN_Y, HEIGHT, type WorldGenSettings } from './world';
 import { Player, Input } from './player';
 import { Options } from './options';
@@ -139,7 +140,11 @@ import { Trees } from '../game/trees';
 import { Mobs } from '../game/mobs/mobs';
 import { Projectiles } from '../game/projectiles';
 import { Mob } from '../game/mobs/entity';
-import { MobRenderer, drawShadow } from './mobrender';
+import type { Mannequin } from '../game/mobs/mannequin';
+import { headSkin } from '../game/itemtint';
+import { SkinLoader } from '../net/skins';
+import { ProfileSkins, profileResolver, readProfileTag, type ProfileData, type SkinLook } from '../net/profiles';
+import { MobRenderer, drawShadow, shadowSettings } from './mobrender';
 import { Avatar } from './avatar';
 import { Survival, type GameMode } from '../game/survival';
 import { Entities } from '../game/entities';
@@ -179,6 +184,7 @@ import { EndFight, type Crystal } from '../game/endfight';
 import { Frames as ItemFrames, type Frame as ItemFrame } from '../game/frames';
 import { Paintings, type Painting } from '../game/paintings';
 import { EnderDragon, type DragonPart } from '../game/mobs/dragon';
+import { trackingRange, boxSize } from '../game/tracking';
 import { DragonRenderer } from './dragonrender';
 import type { ItemStack } from '../game/items';
 import { splashEffect, bounceOn } from '../game/falls';
@@ -689,6 +695,17 @@ export class Game {
   keyLabel(k: { key: string }): string { return keyDisplay(k.key, (key, ...a) => this.uiAssets.tr(key, ...a)); }
   /** Level.skyDarken: how much darker than full daylight the sky is; four and more counts as night */
   skyDarken(): number { return Math.trunc(15 - (this.env.get('gameplay/sky_light_level', 1) as number)); }
+  /** the skins of profiles (mannequins', player heads'): looked up by name or id where they have no textures of their own */
+  readonly profileSkins = new ProfileSkins(profileResolver, (props) => (this.profileSkinLoader ??= new SkinLoader(this, () => {})).load(props));
+  private profileSkinLoader: SkinLoader | null = null;
+  /** a mannequin's profile as it is drawn, read again only when it changes */
+  private avatarLooks = new WeakMap<Mob, { raw: unknown; p: ProfileData | null }>();
+  private avatarLook(m: Mob): SkinLook | null {
+    const raw = m.data.profile; let e = this.avatarLooks.get(m);
+    if (!e || e.raw !== raw) { e = { raw, p: readProfileTag((m as unknown as Mannequin).profile) }; this.avatarLooks.set(m, e); }
+    // (no profile at all: Mannequin.DEFAULT_PROFILE's skin, slim Alex)
+    return e.p ? this.profileSkins.look(e.p) : null;
+  }
   avatar = new Avatar(); hand!: Hand; itemData!: ItemData; randomTicks!: RandomTicks; trees!: Trees; mobs!: Mobs; projectiles!: Projectiles; mobRenderer!: MobRenderer; dragonRenderer!: DragonRenderer; entityModels!: ModelSet; special!: SpecialBlocks;
   /** game rule randomTickSpeed and the simulation distance in chunks */
   randomTickSpeed = 3; simulationDistance = 12;
@@ -703,22 +720,40 @@ export class Game {
    * the block atlas, its moving sprites and the sun and moon with the resource packs' pictures in their places, and the
    * models, block states and items with the packs' (null when no pack changes them)
    */
-  private async packArt(): Promise<{ info: AtlasInfo; atlas: HTMLImageElement; anim: HTMLImageElement | null; celestial: HTMLImageElement | null; models: Awaited<ReturnType<typeof packModels>> }> {
+  private async packArt(): Promise<{ info: AtlasInfo; atlas: AtlasImage; anim: HTMLImageElement | null; celestial: HTMLImageElement | null; models: Awaited<ReturnType<typeof packModels>> }> {
     const b = this.baseArt!, ov = overrides();
-    if (!ov || ov.empty) return { info: { ...b.info }, atlas: b.atlas, anim: b.anim, celestial: b.celestial, models: null };
+    if (!ov || ov.empty) return this.padArt({ info: { ...b.info }, atlas: b.atlas, anim: b.anim, celestial: b.celestial, models: null });
     const models = await packModels({ ...this.baseModels!, atlas: b.info }, ov.modelFiles(), (t) => this.itemTint(t));
     const p = await ov.patchAtlas(b.info, b.atlas, b.anim, models?.sprites ?? []);
-    return { ...p, celestial: await ov.patchCelestial(b.celestial), models };
+    return this.padArt({ ...p, celestial: await ov.patchCelestial(b.celestial), models });
+  }
+  /**
+   * SpriteLoader with the Stitcher's padding: the terrain's sprites with room around them for the texture filtering
+   * (1 << mipLevel << the anisotropy past 2x: sixteen texels, thirty-two with 4x or 8x here, where the GPU takes it)
+   */
+  private padArt<T extends { info: AtlasInfo; atlas: AtlasImage; models: Awaited<ReturnType<typeof packModels>> }>(art: T): T {
+    const o = this.options, k = o.textureFiltering === 'anisotropic' ? Math.min(Math.max(o.maxAnisotropyBit - 1, 0), 4) : 0;
+    const pad = Math.min(32, Math.max(16, (1 << Math.min(4, Math.max(0, o.mipmapLevels))) << k));
+    const m = art.models, bm = this.baseModels!, sprites = terrainSprites(art.info, m?.models ?? bm.models, m?.blockstates ?? bm.blockstates);
+    const max = this.renderer ? this.renderer.maxTextureSize : 4096;
+    const p = padAtlas(art.info, art.atlas, pad, sprites, max) ?? (pad > 16 ? padAtlas(art.info, art.atlas, 16, sprites, max) : null);
+    return p ? { ...art, info: p.info, atlas: p.image } : art;
   }
   /** what packArt made put in the assets (in place: everything that holds them sees the change) */
   private useArt(assets: AssetsJson, art: Awaited<ReturnType<Game['packArt']>>) {
     const bm = this.baseModels!, m = art.models;
+    // (an atlas laid out again without room drops what it had)
+    if (!art.info.pad) delete assets.atlas.pad;
     Object.assign(assets.atlas, art.info);
     assets.models = m?.models ?? bm.models; assets.blockstates = m?.blockstates ?? bm.blockstates; assets.items = m?.items ?? bm.items;
+    this.packedModels = !!m;
     this.packedAssets = !!m || art.info.names.length !== this.baseArt!.info.names.length || art.info.width !== this.baseArt!.info.width || art.info.height !== this.baseArt!.info.height;
   }
+  private packedModels = false;
   /** what the workers' meshes are made of: the atlas, the models and the block states as the packs left them */
   private meshAssets() { return { atlas: this.assets.atlas, models: this.assets.models, blockstates: this.assets.blockstates }; }
+  /** what a world's workers are sent beyond the game's own files: the atlas when it was laid out again, the models when the packs changed them */
+  private openMeshAssets() { return !this.packedAssets ? undefined : this.packedModels ? this.meshAssets() : { atlas: this.assets.atlas }; }
   /** ItemTintSource of a resource pack's item definition: a constant colour (or the grass colour of a temperature and downfall), else its default */
   private itemTint(t: any): number {
     const type = String(t?.type ?? '').replace(/^minecraft:/, ''), rgb = (v: any): number => (Array.isArray(v) ? ((Math.round(v[0] * 255) & 255) << 16) | ((Math.round(v[1] * 255) & 255) << 8) | (Math.round(v[2] * 255) & 255) : Number(v) & 0xffffff);
@@ -749,6 +784,8 @@ export class Game {
     progress(0.1);
     // the block atlas (the layers of the faces follow its sprites' transparency), the sun and the moon
     const art = await this.packArt(); progress(0.4);
+    // (the sprites in other places: the meshes made with the old ones cannot be shown meanwhile)
+    const was = this.assets.atlas, moved = was.width !== art.info.width || was.height !== art.info.height || was.names.length !== art.info.names.length || art.info.x.some((x, i) => x !== was.x[i] || art.info.y[i] !== was.y[i]);
     this.useArt(this.assets, art); this.models.reset(); this.resetLooks?.();
     this.renderer.replaceAtlas(this.assets.atlas, art.atlas, art.anim); this.renderer.setCelestial(art.celestial);
     this.hand.setAtlas(art.atlas); this.icons.reload(art.atlas); this.guiEntity?.reloadTextures(art.atlas);
@@ -767,7 +804,7 @@ export class Game {
     this.sounds.applyPacks();
     // the world's meshes made again (in the workers too)
     this.tints?.recolor(grass, foliage, dry);
-    if (this.world && !this.world.disposed) this.world.updateResources(this.meshAssets(), grass, foliage, dry);
+    if (this.world && !this.world.disposed) this.world.updateResources(this.meshAssets(), grass, foliage, dry, moved);
     progress(1);
   }
   private status(t: string | null) { const s = $('status'); if (t === null) s.style.display = 'none'; else { s.style.display = 'block'; s.textContent = t; } }
@@ -853,6 +890,10 @@ export class Game {
       patternTexs.set(layers, r); return r;
     };
     this.special.bannerAt = (x, y, z) => { const p = this.survival.blockEntities.get(x, y, z)?.patterns; return p?.length ? this.special.patternTex!(p) : null; };
+    // SkullBlockRenderer and PlayerHeadSpecialRenderer: a player head in the skin of its profile
+    this.special.skullAt = (x, y, z) => { const p = this.profileSkins.ofSnbt(this.survival.blockEntities.get(x, y, z)?.profile); return p ? this.profileSkins.look(p)?.tex ?? null : null; };
+    this.special.skullTex = (snbt) => this.profileSkins.look(this.profileSkins.ofSnbt(snbt))?.tex ?? '';
+    headSkin.of = this.special.skullTex;
     this.special.potAt = (x, y, z, partial) => this.archaeology.potAt(x, y, z, partial);
     this.special.conduitAt = (x, y, z) => { const e = this.survival.blockEntities.get(x, y, z); return e?.type === 'conduit' ? this.conduits.view(e) : null; };
     this.special.potTex = (st) => this.archaeology.potSides(st as ItemStack | null).map((i) => this.archaeology.sideTexture(i));
@@ -869,7 +910,8 @@ export class Game {
     // DebugScreenOverlay: hidden with the rest of the interface unless a screen is open
     this.ui.overlay = (g) => { if (this.mode === 'play' && this.ready && this.showDebug && (!this.options.hideGui || this.ui.screen)) this.hud.debug(g); };
     // Gui.extractRenderState: the toasts over everything, then the loading overlay while it fades
-    this.ui.top = (g) => { this.toasts.render(g); const l = this.loading; if (l) { l.draw(g.ctx, g.width, g.height); if (l.done) this.loading = null; } };
+    // (Gui.extractRenderState: the autosave indicator over the screen, under the toasts, while a world is drawn)
+    this.ui.top = (g) => { if (this.mode === 'play' && this.ready) this.hud.savingIndicator(g, this.partialTick); this.toasts.render(g); const l = this.loading; if (l) { l.draw(g.ctx, g.width, g.height); if (l.done) this.loading = null; } };
     this.controls = new Controls(this, canvas); this.controls.fakeLock = !!opt.nolock;
     this.debugKeys = new DebugKeys(this);
     // Gui.setScreen: a screen takes the mouse and lets go of every key; without one the game grabs the mouse again
@@ -880,6 +922,7 @@ export class Game {
     };
     if (opt.renderDist) this.options.renderDistance = opt.renderDist;
     this.applyOptions();
+    for (const ev of ['keydown', 'mousedown', 'mousemove', 'wheel', 'drop', 'touchstart']) addEventListener(ev, () => { this.lastInput = performance.now(); }, { capture: true, passive: true });
     addEventListener('beforeunload', () => this.saveNow());
     setInterval(() => this.saveNow(), 5000);
     this.status(null);
@@ -906,8 +949,23 @@ export class Game {
     this.sounds.directional = o.directionalAudio;
     glintSettings.speed = o.glintSpeed; glintSettings.strength = o.glintStrength; this.renderer.highContrastOutline = o.highContrastBlockOutline;
     this.applyBlur();
+    this.applyVideo();
     o.save();
   }
+  /** the video settings: what of the game follows them (the meshes are built again when what they follow changed) */
+  applyVideo() {
+    const o = this.options;
+    shadowSettings.on = o.entityShadows;
+    this.renderer.cloudStatus = o.cloudStatus; this.renderer.cloudRange = o.cloudRange; if (this.renderer.clouds) this.renderer.clouds.range = o.cloudRange;
+    this.renderer.chunkFade = o.chunkSectionFadeInTime; this.renderer.mipLevels = o.mipmapLevels; this.renderer.atlas?.setMipLevels(o.mipmapLevels);
+    this.renderer.textureFiltering = o.textureFiltering; this.renderer.maxAnisotropy = 1 << o.maxAnisotropyBit;
+    if (this.effects) this.effects.particleStatus = o.particles;
+    if (this.tints) this.tints.blend = o.biomeBlendRadius;
+    if (this.world && !this.world.disposed) this.world.setMeshOptions(this.meshOptions());
+    // (the integrated server's simulation distance: a server's own comes with its packets)
+    if (!this.remote) this.simulationDistance = o.simulationDistance;
+  }
+  private meshOptions() { const o = this.options; return { ao: o.ao, cutoutLeaves: o.cutoutLeaves, blend: o.biomeBlendRadius }; }
   /** GameRenderer.processBlurEffect: the world behind a menu that pauses it is blurred as much as the blur option says */
   private applyBlur() {
     if (!this.canvas) return;
@@ -972,7 +1030,7 @@ export class Game {
     // one worker per processor core, less two: this thread needs one for itself to keep the frames even, and the
     // browser draws on another. (The workers no longer stand idle between jobs, so fewer of them do more than before.)
     const nW = Math.max(2, Math.min(8, (navigator.hardwareConcurrency || 4) - 2));
-    const world = new World(this.blocks, this.info, this.renderer, store, seed.toString(), { grass: this.grass, foliage: this.foliage, dry: this.dry, assets: this.packedAssets ? this.meshAssets() : undefined, alpha: this.assets.atlas.alpha, worldgenOverlay: this.worldgenOverlay, templateFiles: this.templates.files(), dim, dimType: this.dimType(dim), worldGen: save.worldGen, settled: remote ? undefined : (await store.getMeta<[string, number[]][]>('settled:' + dim).catch(() => undefined)) ?? undefined }, nW);
+    const world = new World(this.blocks, this.info, this.renderer, store, seed.toString(), { grass: this.grass, foliage: this.foliage, dry: this.dry, meshOptions: this.meshOptions(), assets: this.openMeshAssets(), alpha: this.assets.atlas.alpha, worldgenOverlay: this.worldgenOverlay, templateFiles: this.templates.files(), dim, dimType: this.dimType(dim), worldGen: save.worldGen, settled: remote ? undefined : (await store.getMeta<[string, number[]][]>('settled:' + dim).catch(() => undefined)) ?? undefined }, nW);
     world.remote = !!remote;
     world.onError = (m) => console.error(m);
     world.renderDist = this.options.renderDistance;
@@ -1046,6 +1104,7 @@ export class Game {
       const tints = (this.tints = new Tints(this.blocks, world.biomeNames, this.worldgen.biomes, this.grass, this.foliage, this.dry));
       this.effects = new Effects(this.blocks, this.info, this.models, tints, world, (x, y, z) => world.biomeQuart(x >> 2, y >> 2, z >> 2));
       this.effects.particleDefs = this.particleDefs;
+      this.applyVideo();
       this.effects.onDrip = (x, y, z) => this.sounds.play('block.beehive.drip', 0.3 + Math.random() * 0.7, 1, [x, y, z]);
       this.effects.gasReach = (x, sy, z, px, py, pz) => this.geysers.canReach(x, sy, z, px, py, pz);
       this.effects.onDripstoneDrip = (x, y, z, lava) => this.sounds.play(lava ? 'block.pointed_dripstone.drip_lava' : 'block.pointed_dripstone.drip_water', 0.3 + Math.random() * 0.7, 1, [x, y, z]);
@@ -1202,23 +1261,31 @@ export class Game {
   }
   /** set while a server's world opens anew for another dimension: closing the old one keeps the connection */
   private keepRemote = false;
-  saveNow() {
+  /** MinecraftServer.ticksUntilAutosave and isCurrentlySaving */
+  private ticksUntilAutosave = 6000; autosaving = false;
+  async saveNow(): Promise<void> {
     if (!this.save_ || !this.spawned || !this.world || this.world.disposed || this.remote) return;
+    await this.saveWrites();
+  }
+  /** every write of a save, done once they all are */
+  private saveWrites(): Promise<unknown> {
+    const writes: Promise<unknown>[] = [], keep = (p: Promise<unknown> | void) => { if (p) writes.push(p.catch(() => {})); };
     const p = this.player;
     // the things of the dimension under its own key; the player's own state with the dimension they are in
     // (the entities that left for other dimensions into those dimensions' saves; those still waiting here in this one's)
-    void this.portals.flushOutbox();
-    void this.store.setMeta('dim:' + this.dim, { arrivals: this.portals.saveArrivals(), raids: this.raids.save(), mobs: this.mobs.save(), boats: this.boats.save(), projectiles: this.projectiles.save(), items: this.survival.entities.save(), orbs: this.survival.orbs.save(), portals: this.portals.save(), fight: this.endFight.save(), frames: this.itemFrames.save(), paintings: this.paintings.save(), displays: this.displays.save((d) => toJson(entityData(this, this.cmdEntities.display(d)))), cushions: this.cushions.save((c) => toJson(entityData(this, this.cmdEntities.cushion(c)))), ominousItems: this.trials.save(), forced: this.world.forced.size ? [...this.world.forced] : undefined });
-    if (this.maps?.needsSave()) void this.store.setMeta('maps', this.maps.save());
-    void this.store.setMeta('advancements', this.advancements.save());
-    void this.store.setMeta('scoreboard', this.scoreboard.save());
-    void this.store.setMeta('storage', this.commandStorage.save());
-    if (this.customBars.dirty) { void this.store.setMeta('bossbars', this.customBars.save()); this.customBars.dirty = false; }
-    void this.store.setMeta('stopwatches', this.stopwatches.save());
-    void this.store.setMeta('schedule', this.schedule.save());
-    if ([...this.borders.values()].some((b) => b.dirty)) { void this.store.setMeta('borders', Object.fromEntries([...this.borders].map(([k, b]) => [k, b.save()]))); for (const b of this.borders.values()) b.dirty = false; }
-    void this.store.setMeta('player', { dim: this.dim, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, dayTime: this.dayTime, dayPartial: this.dayPartial || undefined, dayRate: this.dayRate !== 1 ? this.dayRate : undefined, endClock: this.endClock, flying: p.flying, survival: this.survival.save(), spawn: this.worldSpawn, trader: this.mobs.traderData, sleep: this.sleep.save(), seenCredits: this.seenCredits || undefined, rules: this.rules, tickSpeed: this.randomTickSpeed, fireRadius: this.fireSpreadRadius, portalDelay: this.netherPortalDelay, portalCreativeDelay: this.netherPortalCreativeDelay, weather: this.weather.save() });
-    void this.world.flush(64);
+    keep(this.portals.flushOutbox());
+    keep(this.store.setMeta('dim:' + this.dim, { arrivals: this.portals.saveArrivals(), raids: this.raids.save(), mobs: this.mobs.save(), boats: this.boats.save(), projectiles: this.projectiles.save(), items: this.survival.entities.save(), orbs: this.survival.orbs.save(), portals: this.portals.save(), fight: this.endFight.save(), frames: this.itemFrames.save(), paintings: this.paintings.save(), displays: this.displays.save((d) => toJson(entityData(this, this.cmdEntities.display(d)))), cushions: this.cushions.save((c) => toJson(entityData(this, this.cmdEntities.cushion(c)))), ominousItems: this.trials.save(), forced: this.world.forced.size ? [...this.world.forced] : undefined }));
+    if (this.maps?.needsSave()) keep(this.store.setMeta('maps', this.maps.save()));
+    keep(this.store.setMeta('advancements', this.advancements.save()));
+    keep(this.store.setMeta('scoreboard', this.scoreboard.save()));
+    keep(this.store.setMeta('storage', this.commandStorage.save()));
+    if (this.customBars.dirty) { keep(this.store.setMeta('bossbars', this.customBars.save())); this.customBars.dirty = false; }
+    keep(this.store.setMeta('stopwatches', this.stopwatches.save()));
+    keep(this.store.setMeta('schedule', this.schedule.save()));
+    if ([...this.borders.values()].some((b) => b.dirty)) { keep(this.store.setMeta('borders', Object.fromEntries([...this.borders].map(([k, b]) => [k, b.save()])))); for (const b of this.borders.values()) b.dirty = false; }
+    keep(this.store.setMeta('player', { dim: this.dim, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, dayTime: this.dayTime, dayPartial: this.dayPartial || undefined, dayRate: this.dayRate !== 1 ? this.dayRate : undefined, endClock: this.endClock, flying: p.flying, survival: this.survival.save(), spawn: this.worldSpawn, trader: this.mobs.traderData, sleep: this.sleep.save(), seenCredits: this.seenCredits || undefined, rules: this.rules, tickSpeed: this.randomTickSpeed, fireRadius: this.fireSpreadRadius, portalDelay: this.netherPortalDelay, portalCreativeDelay: this.netherPortalCreativeDelay, weather: this.weather.save() }));
+    keep(this.world.flush(64));
+    return Promise.all(writes);
   }
 
   /** PlayerSpawnFinder.getLevelRespawnPos */
@@ -1705,6 +1772,8 @@ export class Game {
     this.mobRenderer.foil = (st) => this.hand.foil(st.id, st);
     this.mobRenderer.headItem = (P, st, light) => this.hand.emitFixed(P, this.effects.solid, this.special.batches, st.id, light, st, true);
     this.mobRenderer.usingVariant = (id, ticks) => this.hand.usingVariant(id, ticks);
+    // PlayerSkinRenderCache: a mannequin's (or another player's) profile as it is drawn
+    this.mobRenderer.avatarLook = (m) => this.avatarLook(m);
     this.mobRenderer.blockId = (n) => this.blocks.id(n);
     this.mobRenderer.blockOf = (id) => { const bl = this.assets.items?.[id]?.block; return bl && this.blocks.has(bl) ? bl : null; };
     this.mobRenderer.trimOf = (st, type) => { const a = this.itemData.get(st.id, 'equippable')?.asset_id; return a ? trimTexture(this, st, String(a).replace(/^minecraft:/, ''), type) : null; };
@@ -3001,6 +3070,14 @@ export class Game {
   private beginWorldTick(): [boolean, boolean] {
     this.serverTicks++;
     const tr = this.tickRate, runs = tr.tick(), sprint = tr.isSprinting() && tr.sprintTick();
+    // MinecraftServer.autoSave: every five minutes of the world's ticks (computeNextAutosaveInterval: at its tick rate, a
+    // hundred ticks at least) the whole world is saved, and the autosave indicator shows while it is (the port also saves
+    // what changed every few seconds, as the game writes its chunks bit by bit)
+    if (--this.ticksUntilAutosave <= 0) {
+      this.ticksUntilAutosave = Math.max(100, Math.trunc(tr.rate * 300));
+      this.autosaving = true;
+      void this.saveNow().finally(() => { this.autosaving = false; });
+    }
     if (!runs) return [false, false];
     // ServerFunctionManager.tick: after a reload the load tag, then the tick tag, before the levels
     this.functionsTick();
@@ -3318,7 +3395,7 @@ export class Game {
     this.sleep.tick();
     if (this.overlayTime > 0) this.overlayTime--;
     if (this.titleTime > 0 && --this.titleTime <= 0) { this.title = null; this.subtitle = null; }
-    this.hud.tickVignette();
+    this.hud.tickVignette(); this.hud.tickAutosaveIndicator();
     // GameRenderer.tick: a boss bar that darkens the screen brings the darkness on over a second, it lifts over four
     this.darkenO = this.darken;
     if (this.bossBars().some((b) => b.darken)) this.darken = Math.min(this.darken + 0.05, 1); else if (this.darken > 0) this.darken = Math.max(this.darken - 0.0125, 0);
@@ -3394,8 +3471,58 @@ export class Game {
     const v = formatScore(s.value, s.format, obj.format, '');
     return v + (v.includes('\u00a7') ? '\u00a7r' : '') + ' ' + obj.display;
   }
+  /**
+   * EntityRenderer.shouldRender (less the frustum): in a world of its own the server tells the player of an entity within its
+   * type's tracking range across (ChunkMap.TrackedEntity, never beyond the view distance; a server's world has only those it
+   * told of), and it is drawn while the camera is within 64 blocks for each block of its size (Entity.shouldRenderAtSqrDistance)
+   * times `mul` and the entity distance option, unless `fixed` (kinds that keep to their own distance)
+   */
+  entityShown(type: string, x: number, y: number, z: number, size: number, cam: { x: number; y: number; z: number }, mul = 1, fixed = false): boolean {
+    if (!this.remote) {
+      const p = this.player, r = Math.min(trackingRange(type), Math.max(2, this.options.renderDistance)) * 16, dx = x - p.x, dz = z - p.z;
+      if (dx * dx + dz * dz > r * r) return false;
+    }
+    const d = size * mul * 64 * (fixed ? 1 : this.options.entityDistanceScaling), cx = x - cam.x, cy = y - cam.y, cz = z - cam.z;
+    return cx * cx + cy * cy + cz * cz < d * d;
+  }
+  /**
+   * whether a mob is drawn: another player on a server is seen ten times as far (RemotePlayer), an armor stand four times as
+   * far whatever the option says (ArmorStand), a phantom however far (Phantom), the rest as their size says
+   */
+  mobShown(m: Mob, cam: { x: number; y: number; z: number }): boolean {
+    const t = m.def.type, size = boxSize(m.width, m.height);
+    if (m.data.remotePlayer) return this.entityShown('player', m.x, m.y, m.z, size, cam, 10);
+    if (t === 'phantom') return this.entityShown(t, m.x, m.y, m.z, 1e6, cam, 1, true);
+    if (t === 'armor_stand') return this.entityShown(t, m.x, m.y, m.z, size || 1, cam, 4, true);
+    return this.entityShown(t, m.x, m.y, m.z, size, cam);
+  }
+  /** FramerateLimitTracker.onInputReceived: when a key, a button, the wheel or the mouse was last used (or a file dropped) */
+  private lastInput = performance.now();
+  private lastDraw = 0;
+  /**
+   * FramerateLimitTracker.getFramerateLimit: the framerate option, else 10 with the page hidden (WINDOW_ICONIFIED), 30 (at
+   * most) a minute after the last input and 10 after ten (AFK, when the option says so), and 60 in a menu with no world
+   */
+  frameLimit(now: number): number {
+    const o = this.options, limit = o.framerateLimit;
+    if (document.hidden) return 10;
+    if (o.inactivityFpsLimit === 'afk') {
+      const afk = now - this.lastInput;
+      if (afk > 600000) return 10;
+      if (afk > 60000) return Math.min(limit, 30);
+    }
+    const inLevel = this.mode === 'play' && !!this.world && !this.world.disposed;
+    return inLevel || !this.ui.screen ? limit : 60;
+  }
   private frame(now: number) {
     requestAnimationFrame((t) => this.frame(t));
+    // FramerateLimiter.limitDisplayFPS (below the unlimited 260): a frame waits for its turn, the turns kept evenly apart
+    const limit = this.frameLimit(now);
+    if (limit < 260) {
+      const interval = 1000 / limit;
+      if (now - this.lastDraw < interval - 4) return;
+      this.lastDraw = Math.max(this.lastDraw + interval, now - interval);
+    } else this.lastDraw = now;
     const dt = Math.min(0.25, (now - this.last) / 1000); this.last = now;
     this.frameTicks = dt * 20;
     this.frames++; if (now - this.fpsT > 500) { this.fps = Math.round((this.frames * 1000) / (now - this.fpsT)); this.frames = 0; this.fpsT = now; }
@@ -3557,7 +3684,7 @@ export class Game {
     frame.time = this.gameTime;
     if (this.mode !== 'title') {
       const view = viewRot(frame.yaw, frame.pitch);
-      this.effects.build(view, frame.x, frame.y, frame.z, frame.partial, this.sim.entities, this.sim.pistons.moving, this.remote?.transientBlocks());
+      this.effects.build(view, frame.x, frame.y, frame.z, frame.partial, this.sim.entities.filter((e) => this.entityShown('falling_block', e.x, e.y, e.z, 0.98, frame)), this.sim.pistons.moving, this.remote?.transientBlocks());
       const sv = this.survival, pt = frame.partial, hasModels = this.entityModels.has('chest#main');
       let fishingLine: { rgba: number[]; pts: number[] } | null = null;
       // everything with a texture of its own goes into one set of batches: block entities, mobs, shadows, sprite particles
@@ -3575,13 +3702,14 @@ export class Game {
         frame.skyBoost = this.options.hideLightningFlash ? 0 : frame.bossFog ? i / 3 : i;
       } else { frame.endFlash = undefined; frame.skyBoost = 0; }
       this.effects.buildSprites(this.special.batches, view, frame.x, frame.y, frame.z, pt);
+      // (where the camera is for the particles made until the next frame: ClientLevel.doAddParticle)
+      this.effects.camX = frame.x; this.effects.camY = frame.y; this.effects.camZ = frame.z;
       const darken = Math.trunc(15 - (this.env.get('gameplay/sky_light_level', 1) as number));
       // EvokerFangsRenderer
-      if (hasModels) for (const fa of this.mobs.fangs) this.mobRenderer.drawFangs(fa, this.special.batches, frame.x, frame.y, frame.z, pt, w.getLight(Math.floor(fa.x), Math.floor(fa.y), Math.floor(fa.z)));
+      if (hasModels) for (const fa of this.mobs.fangs) if (this.entityShown('evoker_fangs', fa.x, fa.y, fa.z, boxSize(0.5, 0.8), frame)) this.mobRenderer.drawFangs(fa, this.special.batches, frame.x, frame.y, frame.z, pt, w.getLight(Math.floor(fa.x), Math.floor(fa.y), Math.floor(fa.z)));
       if (hasModels) for (const m of this.mobs.list) {
         // (the dragon is seen from as far as it is tracked, ten chunks)
-        const far = m instanceof EnderDragon ? 160 : 96;
-        if (m.removed || Math.abs(m.x - frame.x) > far || Math.abs(m.z - frame.z) > far || !w.isLoaded(Math.floor(m.x), Math.floor(m.z))) continue;
+        if (m.removed || !w.isLoaded(Math.floor(m.x), Math.floor(m.z)) || !this.mobShown(m, frame)) continue;
         // (LevelRenderer: what the camera sees through is not drawn in first person)
         if (this.options.cameraType === 0 && this.spectated?.ref === m) continue;
         if (m instanceof EnderDragon) {
@@ -3639,7 +3767,8 @@ export class Game {
       if (hasModels) for (const age of this.elderGhosts) this.mobRenderer.drawElderGhost(this.special.batches, (age + pt) / 30, frame.yaw, frame.pitch);
       // EndCrystalRenderer (within 128 blocks, or anywhere while it sends a beam), with a shadow of half a block
       if (hasModels) for (const c of this.endFight.list) {
-        if (c.dead || (!c.beam && (Math.abs(c.x - frame.x) > 128 || Math.abs(c.z - frame.z) > 128)) || !w.isLoaded(Math.floor(c.x), Math.floor(c.z))) continue;
+        // (EndCrystal.shouldRenderAtSqrDistance: its size, or anywhere while it sends a beam)
+        if (c.dead || !w.isLoaded(Math.floor(c.x), Math.floor(c.z)) || !this.entityShown('end_crystal', c.x, c.y, c.z, c.beam ? 1e6 : 2, frame)) continue;
         this.dragonRenderer.drawCrystal(c, this.special.batches, frame.x, frame.y, frame.z, pt, w.getLight(Math.floor(c.x), Math.floor(c.y), Math.floor(c.z)));
         drawShadow(this.special.batches, w, this.info, c.x, c.y, c.z, 0.5, 1, frame.x, frame.y, frame.z, darken);
       }
@@ -3694,7 +3823,7 @@ export class Game {
           return true;
         };
         for (const m of this.mobs.list) {
-          const hd = m.leash; if (!hd || m.removed || Math.abs(m.x - frame.x) > 96 || Math.abs(m.z - frame.z) > 96) continue;
+          const hd = m.leash; if (!hd || m.removed || !this.mobShown(m, frame)) continue;
           const br = lp(m.yBodyRotO, m.yBodyRot), mx = lp(m.ox, m.x), my = lp(m.oy, m.y), mz = lp(m.oz, m.z), ml = w.getLight(Math.floor(m.x), Math.floor(m.y + m.eyeHeight), Math.floor(m.z));
           if (quad(hd, QUAD_LEASH[m.def.type], mx, my, mz, br, m.width, m.height, ml)) continue;
           // Leashable.getLeashOffset: eye height, four tenths of the width forward, turned with the body (a kind's own: a copper
@@ -3705,7 +3834,7 @@ export class Game {
         }
         // AbstractBoat.getLeashOffset: at the bow, 0.88 of its height up
         if (this.boats) for (const b of this.boats.boats.list) {
-          const hd = b.leash; if (!hd || b.dead || Math.abs(b.x - frame.x) > 96 || Math.abs(b.z - frame.z) > 96) continue;
+          const hd = b.leash; if (!hd || b.dead || !this.entityShown('oak_boat', b.x, b.y, b.z, boxSize(1.375, 0.5625), frame)) continue;
           const yr = lp(b.yRotO, b.yRot), bx = lp(b.xo, b.x), by = lp(b.yo, b.y), bz = lp(b.zo, b.z), bl = w.getLight(Math.floor(b.x), Math.floor(b.y + BOAT_HEIGHT), Math.floor(b.z));
           if (quad(hd, QUAD_LEASH.boat, bx, by, bz, yr, BOAT_WIDTH, BOAT_HEIGHT, bl)) continue;
           const r = (yr * Math.PI) / 180, fwd = 0.64 * BOAT_WIDTH, e = holderEnd(hd);
@@ -3715,7 +3844,7 @@ export class Game {
       // dropped items, and the cracks on the block that is being dug
       for (const e of sv.entities.items) {
         const x = e.ox + (e.x - e.ox) * pt, y = e.oy + (e.y - e.oy) * pt, z = e.oz + (e.z - e.oz) * pt;
-        if (e.hidden || Math.abs(x - frame.x) > 64 || Math.abs(z - frame.z) > 64) continue;
+        if (e.hidden || !this.entityShown('item', e.x, e.y, e.z, 0.25, frame)) continue;
         this.hand.emitDropped(this.effects.solid, e.stack.id, Entities.renderCount(e.stack.count), x - frame.x, y - frame.y, z - frame.z, e.age + pt, e.bobOffs, w.getLight(Math.floor(x), Math.floor(y + 0.125), Math.floor(z)), this.special.batches, e.stack);
         // ItemEntityRenderer: a small faint shadow
         drawShadow(this.special.batches, w, this.info, x, y, z, 0.15, 0.75, frame.x, frame.y, frame.z, darken);
@@ -3723,13 +3852,14 @@ export class Game {
       // experience orbs, with the same faint shadow as an item
       if (hasModels && sv.orbs) for (const o of sv.orbs.list) {
         const x = o.ox + (o.x - o.ox) * pt, y = o.oy + (o.y - o.oy) * pt, z = o.oz + (o.z - o.oz) * pt;
-        if (o.dead || Math.abs(x - frame.x) > 64 || Math.abs(z - frame.z) > 64) continue;
+        if (o.dead || !this.entityShown('experience_orb', o.x, o.y, o.z, 0.5, frame)) continue;
         this.mobRenderer.drawOrb(this.special.batches, x - frame.x, y - frame.y, z - frame.z, orbIcon(o.value), o.tickCount + pt, w.getLight(Math.floor(x), Math.floor(y), Math.floor(z)), frame.yaw, frame.pitch);
         drawShadow(this.special.batches, w, this.info, x, y, z, 0.15, 0.75, frame.x, frame.y, frame.z, darken);
       }
       // arrows, and primed TNT: the block a little swollen in its last half second, flashing white every quarter second
       if (hasModels) for (const ar of this.projectiles.arrows) {
-        if (ar.dead || Math.abs(ar.x - frame.x) > 96 || Math.abs(ar.z - frame.z) > 96) continue;
+        // (AbstractArrow.shouldRenderAtSqrDistance: ten times as far as its size says)
+        if (ar.dead || !this.entityShown('arrow', ar.x, ar.y, ar.z, 0.5, frame, 10)) continue;
         const light = w.getLight(Math.floor(ar.x), Math.floor(ar.y), Math.floor(ar.z));
         this.mobRenderer.drawArrow(ar, this.special.batches, frame.x, frame.y, frame.z, pt, light);
         if (ar.fireTicks > 0) this.effects.flame(ar.ox + (ar.x - ar.ox) * pt - frame.x, ar.oy + (ar.y - ar.oy) * pt - frame.y, ar.oz + (ar.z - ar.oz) * pt - frame.z, 0.5, 0.5, frame.yaw, light);
@@ -3739,6 +3869,8 @@ export class Game {
         if (t.dead) continue;
         const x = t.ox + (t.x - t.ox) * pt, y = t.oy + (t.y - t.oy) * pt, z = t.oz + (t.z - t.oz) * pt;
         if (t.tickCount < 2 && (x - frame.x) ** 2 + (y - frame.y) ** 2 + (z - frame.z) ** 2 < 12.25) continue;
+        // (ThrowableProjectile.shouldRenderAtSqrDistance: four times as far as its size says, whatever the option)
+        if (!this.entityShown('snowball', t.x, t.y, t.z, 0.25, frame, 4, true)) continue;
         this.hand.emitThrown(this.effects.solid, t.item, x - frame.x, y - frame.y, z - frame.z, frame.yaw, frame.pitch, w.getLight(Math.floor(x), Math.floor(y), Math.floor(z)), potionColor(potionEffects(t.potion)));
       }
       // fireballs (ThrownItemRenderer of a fire charge, three times as big for a ghast's, three quarters for a small one, at full brightness)
@@ -3746,6 +3878,8 @@ export class Game {
         if (b.dead) continue;
         const x = b.ox + (b.x - b.ox) * pt, y = b.oy + (b.y - b.oy) * pt, z = b.oz + (b.z - b.oz) * pt;
         if (b.tickCount < 2 && (x - frame.x) ** 2 + (y - frame.y) ** 2 + (z - frame.z) ** 2 < 12.25) continue;
+        // (AbstractHurtingProjectile.shouldRenderAtSqrDistance: four times as far as its size says, whatever the option)
+        if (!this.entityShown('fireball', b.x, b.y, b.z, b.small || b.skull || b.wind ? 0.3125 : 1, frame, 4, true)) continue;
         if (b.dragon) { if (hasModels) this.dragonRenderer.drawFireball(this.special.batches, x - frame.x, y - frame.y, z - frame.z, frame.yaw, frame.pitch, w.getLight(Math.floor(x), Math.floor(y), Math.floor(z))); continue; }
         if (b.wind) { if (hasModels) this.mobRenderer.drawWindCharge(this.special.batches, x - frame.x, y - frame.y, z - frame.z, b.tickCount + pt, w.getLight(Math.floor(x), Math.floor(y), Math.floor(z))); continue; }
         if (b.skull) { const k = b.skull; if (hasModels) this.mobRenderer.drawWitherSkull(this.special.batches, x - frame.x, y - frame.y, z - frame.z, k.dangerous, k.yRotO + (k.yRot - k.yRotO) * pt, k.xRotO + (k.xRot - k.xRotO) * pt); continue; }
@@ -3760,25 +3894,27 @@ export class Game {
       this.displays.draw(frame.x, frame.y, frame.z, pt, frame.yaw, frame.pitch);
       this.cushions.draw(frame.x, frame.y, frame.z);
       // shulker bullets
-      if (hasModels) for (const u of this.projectiles.bullets) if (!u.dead) this.mobRenderer.drawBullet(u, this.special.batches, frame.x, frame.y, frame.z, pt, w.getLight(Math.floor(u.x), Math.floor(u.y), Math.floor(u.z)));
+      // (ShulkerBullet.shouldRenderAtSqrDistance: within 128 blocks)
+      if (hasModels) for (const u of this.projectiles.bullets) if (!u.dead && this.entityShown('shulker_bullet', u.x, u.y, u.z, 2, frame, 1, true)) this.mobRenderer.drawBullet(u, this.special.batches, frame.x, frame.y, frame.z, pt, w.getLight(Math.floor(u.x), Math.floor(u.y), Math.floor(u.z)));
       // eyes of ender (ThrownItemRenderer at full brightness; not in the first two ticks while close to the camera)
       for (const e of this.projectiles.eyes) {
         if (e.dead) continue;
         const x = e.ox + (e.x - e.ox) * pt, y = e.oy + (e.y - e.oy) * pt, z = e.oz + (e.z - e.oz) * pt;
         if (e.tickCount < 2 && (x - frame.x) ** 2 + (y - frame.y) ** 2 + (z - frame.z) ** 2 < 12.25) continue;
+        if (!this.entityShown('eye_of_ender', e.x, e.y, e.z, 0.25, frame, 4, true)) continue;
         this.hand.emitThrown(this.effects.solid, e.item.id, x - frame.x, y - frame.y, z - frame.z, frame.yaw, frame.pitch, 0xff, -1, 1);
       }
       // FireworkEntityRenderer: the rocket item facing the camera; one shot at an angle lies along the view instead
-      // (the one on a gliding player is out of sight in the first person)
+      // (FireworkRocketEntity.shouldRender: within 64 blocks, and never one that pushes a gliding player)
       for (const r of this.projectiles.rockets) {
-        if (r.dead || (r.attached && this.options.cameraType === 0)) continue;
+        if (r.dead || r.attached) continue;
         const x = r.ox + (r.x - r.ox) * pt, y = r.oy + (r.y - r.oy) * pt, z = r.oz + (r.z - r.oz) * pt;
-        if ((x - frame.x) ** 2 + (y - frame.y) ** 2 + (z - frame.z) ** 2 >= 4096) continue;
+        if (!this.entityShown('firework_rocket', r.x, r.y, r.z, 1, frame, 1, true)) continue;
         this.hand.emitThrown(this.effects.solid, r.item.id, x - frame.x, y - frame.y, z - frame.z, frame.yaw, frame.pitch, w.getLight(Math.floor(x), Math.floor(y), Math.floor(z)), -1, 1, r.angled);
       }
       // llama spit, facing the way it flies
       for (const t of this.projectiles.spits) {
-        if (t.dead) continue;
+        if (t.dead || !this.entityShown('llama_spit', t.x, t.y, t.z, 0.25, frame)) continue;
         const x = t.ox + (t.x - t.ox) * pt, y = t.oy + (t.y - t.oy) * pt, z = t.oz + (t.z - t.oz) * pt, deg = 180 / Math.PI;
         this.mobRenderer.drawSpit(this.special.batches, x - frame.x, y - frame.y, z - frame.z, Math.atan2(t.vx, t.vz) * deg, Math.atan2(t.vy, Math.hypot(t.vx, t.vz)) * deg, w.getLight(Math.floor(x), Math.floor(y), Math.floor(z)));
       }
@@ -3786,7 +3922,7 @@ export class Game {
       if (hasModels && this.carts.carts.list.length) {
         const b = this.blocks, CG = this.carts.carts;
         for (const c of CG.list) {
-          if (c.dead || Math.abs(c.x - frame.x) > 96 || Math.abs(c.z - frame.z) > 96) continue;
+          if (c.dead || !this.entityShown('minecart', c.x, c.y, c.z, boxSize(0.98, 0.7), frame)) continue;
           const light = w.getLight(Math.floor(c.x), Math.floor(c.y + 0.35), Math.floor(c.z));
           let contents: ((P: Pose) => void) | null = null, off = 6;
           if (c.type === 'chest_minecart') { off = 8; contents = (P) => this.special.posed(b.id('chest', { facing: 'north' }), P.m, light); }
@@ -3808,7 +3944,7 @@ export class Game {
       if (hasModels && this.boats.boats.list.length) {
         const BG = this.boats.boats;
         for (const bt of BG.list) {
-          if (bt.dead || Math.abs(bt.x - frame.x) > 96 || Math.abs(bt.z - frame.z) > 96) continue;
+          if (bt.dead || !this.entityShown('oak_boat', bt.x, bt.y, bt.z, boxSize(1.375, 0.5625), frame)) continue;
           const light = w.getLight(Math.floor(bt.x), Math.floor(bt.y + 0.5625), Math.floor(bt.z));
           this.mobRenderer.drawBoat(bt, BG, this.special.batches, frame.x, frame.y, frame.z, pt, light);
           drawShadow(this.special.batches, w, this.info, bt.xo + (bt.x - bt.xo) * pt, bt.yo + (bt.y - bt.yo) * pt, bt.zo + (bt.z - bt.zo) * pt, 0.8, 1, frame.x, frame.y, frame.z, darken);
@@ -3816,7 +3952,8 @@ export class Game {
       }
       // FishingHookRenderer: the bobber, and its line from the rod's tip (drawn with the other lines)
       const hook = this.fishing.hook;
-      if (hook && !hook.dead) {
+      // (FishingHook.shouldRenderAtSqrDistance: within 64 blocks)
+      if (hook && !hook.dead && this.entityShown('fishing_bobber', hook.x, hook.y, hook.z, 1, frame, 1, true)) {
         const hx = hook.ox + (hook.x - hook.ox) * pt, hy = hook.oy + (hook.y - hook.oy) * pt, hz = hook.oz + (hook.z - hook.oz) * pt;
         this.mobRenderer.drawBobber(this.special.batches, hx - frame.x, hy - frame.y, hz - frame.z, w.getLight(Math.floor(hx), Math.floor(hy), Math.floor(hz)), frame.yaw, frame.pitch);
         fishingLine = this.fishingLine(hx, hy, hz, pt, frame);
@@ -3824,7 +3961,7 @@ export class Game {
       if (this.projectiles.tnt.length) {
         const tntState = this.blocks.id('tnt');
         for (const t of this.projectiles.tnt) {
-          if (t.dead || Math.abs(t.x - frame.x) > 96 || Math.abs(t.z - frame.z) > 96) continue;
+          if (t.dead || !this.entityShown('tnt', t.x, t.y, t.z, 0.98, frame)) continue;
           const x = t.ox + (t.x - t.ox) * pt, y = t.oy + (t.y - t.oy) * pt, z = t.oz + (t.z - t.oz) * pt, fuse = t.fuse - pt + 1;
           // TntRenderer.getSwellAmount and isLit
           let sc = 1; if (fuse < 10) { let k = Math.min(Math.max(1 - fuse / 10, 0), 1); k *= k; k *= k; sc = 1 + k * 0.3; }

@@ -10,6 +10,13 @@ import type { Game } from '../engine/game';
  * with its pixels, and its cape and elytra textures when it has them
  */
 export interface Skin { tex: string | null; slim: boolean; rgba: Uint8Array | null; cape?: string; elytra?: string }
+const DEFAULT_SKINS = ['slim/alex', 'slim/ari', 'slim/efe', 'slim/kai', 'slim/makena', 'slim/noor', 'slim/steve', 'slim/sunny', 'slim/zuri', 'wide/alex', 'wide/ari', 'wide/efe', 'wide/kai', 'wide/makena', 'wide/noor', 'wide/steve', 'wide/sunny', 'wide/zuri'];
+/** DefaultPlayerSkin.get: one of the default skins by the profile's id (UUID.hashCode) */
+export function defaultSkin(uuid: string): string {
+  const h = BigInt('0x' + uuid.replace(/-/g, '')), most = h >> 64n, least = h & ((1n << 64n) - 1n), hilo = most ^ least;
+  const code = Number(BigInt.asIntN(32, hilo >> 32n)) ^ Number(BigInt.asIntN(32, hilo));
+  return DEFAULT_SKINS[((code % 18) + 18) % 18];
+}
 /** TextureUrlChecker: http or https on a host of minecraft.net or mojang.com, but not these */
 const ALLOWED = ['.minecraft.net', '.mojang.com'], BLOCKED = ['bugs.mojang.com', 'education.minecraft.net', 'feedback.minecraft.net'];
 const onList = (host: string, list: string[]) => list.some((d) => (d.startsWith('.') ? host.endsWith(d) || host === d.slice(1) : host === d));
@@ -65,11 +72,14 @@ export function processLegacySkin(src: Uint8Array, w: number, h: number): Uint8A
   return img;
 }
 
+// (the pictures fetched, shared by every loader: the players' and the profiles' of mannequins and heads)
+const SHARED_SKINS = new Map<string, Promise<Uint8Array | null>>();
+const SHARED_CAPES = new Map<string, Promise<{ rgba: Uint8Array; w: number; h: number } | null>>();
 export class SkinLoader {
   /** the skins by player id once they have come */
   private byPlayer = new Map<string, Skin>();
   /** the textures by address: fetched once */
-  private byUrl = new Map<string, Promise<Uint8Array | null>>();
+  private byUrl = SHARED_SKINS;
   private serial = 0;
   constructor(private g: Game, private ready: (uuid: string, skin: Skin) => void) {}
   get(uuid: string): Skin | undefined { return this.byPlayer.get(norm(uuid)); }
@@ -100,7 +110,7 @@ export class SkinLoader {
       return skin;
     });
   }
-  private capes = new Map<string, Promise<{ rgba: Uint8Array; w: number; h: number } | null>>();
+  private capes = SHARED_CAPES;
   private async fetchCape(url: string): Promise<{ rgba: Uint8Array; w: number; h: number } | null> {
     try {
       const r = await fetch('/mcbridge/fetch?kind=skin&url=' + encodeURIComponent(url), { headers: { 'X-Mcweb-Bridge': '1' } });

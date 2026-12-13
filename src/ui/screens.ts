@@ -12,7 +12,7 @@ import { worldIcons } from '../engine/worldicons';
 import { LegacyRandom } from '../gen/random';
 import type { GameMode } from '../game/survival';
 import { keyName, mouseName } from '../engine/keys';
-import { ControlsScreen, VideoSettingsScreen, SoundOptionsScreen, WorldOptionsScreen, ChatOptionsScreen, AccessibilityOptionsScreen, SkinCustomizationScreen, GameRulesScreen, intRange } from './controls';
+import { ControlsScreen, VideoSettingsScreen, SoundOptionsScreen, WorldOptionsScreen, ChatOptionsScreen, AccessibilityOptionsScreen, SkinCustomizationScreen, GameRulesScreen, OnlineOptionsScreen, intRange } from './controls';
 import { AVAILABLE_RULES, rulesFor, savedRuleValues, type RuleValue } from '../game/gamerules';
 import { CreateFlatWorldScreen, CreateBuffetWorldScreen } from './worldcustom';
 import type { FlatSettings } from '../gen/chunkgen';
@@ -724,7 +724,7 @@ export class OptionsScreen extends MenuScreen {
     const a = this.game.uiAssets, o = this.game.options, g = this.game, cx = Math.floor(this.width / 2); this.title = a.tr('options.title');
     const fov = intRange(30, 110), fovText = (v: number) => { const f = fov.from(v); return a.tr('options.fov') + ': ' + (f === 70 ? a.tr('options.fov.min') : f === 110 ? a.tr('options.fov.max') : f); };
     this.add(new Slider(cx - 154, 29, 150, 20, fov.to(o.fov), fovText, (v) => { o.fov = fov.from(v); g.applyOptions(); }));
-    this.add(new Button(cx + 4, 29, 150, 20, a.tr('options.online'), () => {})).active = false;
+    this.add(new Button(cx + 4, 29, 150, 20, a.tr('options.online'), () => this.ui.open(new OnlineOptionsScreen(g, this))));
     // HeaderAndFooterLayout: the header is 61 high, the contents start 30 below it unless the screen is too low for that
     const y0 = Math.min(61 + 30, this.height - 33 - 120);
     const rows: [string, (() => Screen) | null][] = [

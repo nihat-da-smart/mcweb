@@ -115,11 +115,14 @@ export function attachBridge(server, path = '/mcbridge') {
 const MAX_FETCH = 250 * 1024 * 1024;
 /** the hosts a player's skin may come from (YggdrasilMinecraftSessionService's allowed texture domains) */
 const SKIN_HOSTS = ['.minecraft.net', '.mojang.com'], BLOCKED_SKIN_HOSTS = ['bugs.mojang.com', 'education.minecraft.net', 'feedback.minecraft.net'];
+/** the services a player's profile is looked up at by name or id (ProfileResolver) */
+const PROFILE_HOSTS = ['api.minecraftservices.com', 'api.mojang.com', 'sessionserver.mojang.com'];
 /**
  * GET /mcbridge/fetch?url=...: what a server points the game at that a browser may not fetch itself (a server's resource
  * pack, a player's skin), fetched here and handed back. Only for the game's own page on this computer: the request must
  * come from the loopback address, carry the bridge's header (which a page of another site cannot send without asking
- * first) and be an http or https address; skins only from Mojang's texture hosts; no more than 250 MiB.
+ * first) and be an http or https address; skins only from Mojang's texture hosts, profiles only from Mojang's profile
+ * services; no more than 250 MiB.
  */
 export async function handleFetch(req, res) {
   const fail = (code, why) => { res.statusCode = code; res.setHeader('Content-Type', 'text/plain'); res.end(why); };
@@ -132,6 +135,7 @@ export async function handleFetch(req, res) {
   if (target.protocol !== 'http:' && target.protocol !== 'https:') return fail(400, 'bad address');
   const kind = new URL(req.url, 'http://localhost').searchParams.get('kind');
   if (kind === 'skin' && (!SKIN_HOSTS.some((h) => target.hostname.endsWith(h)) || BLOCKED_SKIN_HOSTS.includes(target.hostname))) return fail(403, 'not a texture host');
+  if (kind === 'profile' && (target.protocol !== 'https:' || !PROFILE_HOSTS.includes(target.hostname))) return fail(403, 'not a profile service');
   try {
     // (the headers vanilla sends with a pack request: DownloadedPackSource.createDownloadHeaders)
     const headers = {};

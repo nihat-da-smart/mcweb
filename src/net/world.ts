@@ -3,6 +3,7 @@
 import type { RemoteSession } from './session';
 import type { Reader } from './buf';
 import { readParticle, type Particle } from './entitydata';
+import { NORMAL, ALWAYS_SHOW, FORCE } from '../engine/dynamic';
 import { DeathScreen } from '../ui/screens';
 
 /** SoundSource by its id, as the port names the categories */
@@ -44,39 +45,40 @@ export class RemoteWorld {
     this.g.sounds.stop(name, src);
   }
   /** a particle of the server's, with its options (ClientLevel.addParticle) */
-  particle(p: Particle, x: number, y: number, z: number, xa: number, ya: number, za: number) {
+  particle(p: Particle, x: number, y: number, z: number, xa: number, ya: number, za: number, mode = NORMAL) {
     const fx = this.g.effects, rgb = (c: number) => [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255];
     switch (p.type) {
       case 'block': case 'block_marker': case 'falling_dust': case 'dust_pillar': {
         if (!p.state) return;
         if (p.type === 'block_marker') fx.marker(p.state, x, y, z);
-        else fx.blockDust(p.state, x, y, z, xa, ya, za, Math.floor(x), Math.floor(y), Math.floor(z));
+        else fx.blockDust(p.state, x, y, z, xa, ya, za, Math.floor(x), Math.floor(y), Math.floor(z), mode, p.type);
         return;
       }
-      case 'block_crumble': if (p.state) fx.crumble(x, y, z, p.state); return;
-      case 'item': { const it = p.item as { id: string } | undefined; if (it) fx.item(it.id, x, y, z, xa, ya, za, 1); return; }
-      case 'dust': fx.spawn('dust', x, y, z, xa, ya, za, rgb(p.color ?? 0xff0000), p.scale ?? 1); return;
-      case 'dust_color_transition': fx.spawn('dust', x, y, z, xa, ya, za, rgb(p.color ?? 0xff0000), p.scale ?? 1); return;
-      case 'entity_effect': case 'tinted_leaves': case 'flash': fx.spawn(p.type, x, y, z, xa, ya, za, rgb(p.color ?? 0xffffff), 1); return;
-      case 'effect': case 'instant_effect': fx.spawn(p.type, x, y, z, xa, ya, za, rgb(p.color ?? 0xffffff), p.power ?? 1); return;
-      case 'trail': if (p.target) fx.trail(x, y, z, p.target[0], p.target[1], p.target[2], p.color ?? 0xffffff, p.duration ?? 20); return;
-      case 'geyser': case 'geyser_plume': fx.spawn(p.type, x, y, z, xa, ya, za, undefined, p.water ?? 1); return;
-      case 'geyser_base': case 'geyser_poof': fx.spawn(p.type, x, y, z, xa, ya, za, undefined, p.water ?? 1); return;
-      case 'dragon_breath': fx.spawn(p.type, x, y, z, xa, ya, za, undefined, p.power ?? 1); return;
+      case 'block_crumble': if (p.state) fx.crumble(x, y, z, p.state, mode); return;
+      case 'item': { const it = p.item as { id: string } | undefined; if (it) fx.item(it.id, x, y, z, xa, ya, za, 1, mode); return; }
+      case 'dust': fx.spawn('dust', x, y, z, xa, ya, za, rgb(p.color ?? 0xff0000), p.scale ?? 1, mode); return;
+      case 'dust_color_transition': fx.spawn('dust', x, y, z, xa, ya, za, rgb(p.color ?? 0xff0000), p.scale ?? 1, mode); return;
+      case 'entity_effect': case 'tinted_leaves': case 'flash': fx.spawn(p.type, x, y, z, xa, ya, za, rgb(p.color ?? 0xffffff), 1, mode); return;
+      case 'effect': case 'instant_effect': fx.spawn(p.type, x, y, z, xa, ya, za, rgb(p.color ?? 0xffffff), p.power ?? 1, mode); return;
+      case 'trail': if (p.target) fx.trail(x, y, z, p.target[0], p.target[1], p.target[2], p.color ?? 0xffffff, p.duration ?? 20, mode); return;
+      case 'geyser': case 'geyser_plume': fx.spawn(p.type, x, y, z, xa, ya, za, undefined, p.water ?? 1, mode); return;
+      case 'geyser_base': case 'geyser_poof': fx.spawn(p.type, x, y, z, xa, ya, za, undefined, p.water ?? 1, mode); return;
+      case 'dragon_breath': fx.spawn(p.type, x, y, z, xa, ya, za, undefined, p.power ?? 1, mode); return;
       case 'vibration': return;
-      default: fx.spawn(p.type, x, y, z, xa, ya, za);
+      default: fx.spawn(p.type, x, y, z, xa, ya, za, undefined, 1, mode);
     }
   }
   /** ClientboundLevelParticlesPacket: one with its speed, or a number spread about (around in a gaussian, or alternatively in a box) */
   levelParticles(r: Reader) {
-    const p = readParticle(r, this.s.ctx); r.bool(); r.bool();
+    // (ClientPacketListener.handleParticleEvent: the limiter overridden, or always shown)
+    const p = readParticle(r, this.s.ctx), force = r.bool(), always = r.bool(), mode = force ? FORCE : always ? ALWAYS_SHOW : NORMAL;
     const x = r.f64(), y = r.f64(), z = r.f64(), dx = r.f32(), dy = r.f32(), dz = r.f32(), sx = r.f32(), sy = r.f32(), sz = r.f32(), count = r.varInt(), kind = r.varInt();
-    if (count === 0) { this.particle(p, x, y, z, sx * dx, sy * dy, sz * dz); return; }
+    if (count === 0) { this.particle(p, x, y, z, sx * dx, sy * dy, sz * dz, mode); return; }
     for (let i = 0; i < Math.min(count, 2000); i++) {
       if (kind !== 0) {
         const k = kind === 2;
-        this.particle(p, x + Math.random() * dx, y + Math.random() * dy, z + Math.random() * dz, sx * (k ? Math.random() : 1), sy * (k ? Math.random() : 1), sz * (k ? Math.random() : 1));
-      } else this.particle(p, x + gauss() * dx, y + gauss() * dy, z + gauss() * dz, gauss() * sx, gauss() * sy, gauss() * sz);
+        this.particle(p, x + Math.random() * dx, y + Math.random() * dy, z + Math.random() * dz, sx * (k ? Math.random() : 1), sy * (k ? Math.random() : 1), sz * (k ? Math.random() : 1), mode);
+      } else this.particle(p, x + gauss() * dx, y + gauss() * dy, z + gauss() * dz, gauss() * sx, gauss() * sy, gauss() * sz, mode);
     }
   }
   /** ClientboundExplodePacket: the sound and the big puff, the bits of blocks about, and the push it gives the player */

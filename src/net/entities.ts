@@ -15,7 +15,7 @@ import type { ItemEntity } from '../game/entities';
 import type { Orb } from '../game/xporbs';
 import type { ItemStack } from '../game/items';
 import { mobEquipment } from '../game/cmd/slots';
-import type { Tag } from '../game/cmd/tag';
+import { uuidInts, type Tag } from '../game/cmd/tag';
 import type { Arrow, Thrown, Fireball, Rocket, PrimedTnt, Bullet, Eye } from '../game/projectiles';
 import type { FallingEntity } from '../sim/sim';
 import type { Boat } from '../game/boats';
@@ -25,7 +25,7 @@ import type { Frame } from '../game/frames';
 import type { Display, DisplayType } from '../game/displays';
 import type { Crystal } from '../game/endfight';
 import { Knot, type Holder } from '../game/mobs/leash';
-import type { Skin } from './skins';
+import { defaultSkin, type Skin } from './skins';
 
 /** a thing the client moves itself between the server's word (a projectile, primed TNT, a falling block) */
 interface Body { x: number; y: number; z: number; ox: number; oy: number; oz: number; vx: number; vy: number; vz: number; dead: boolean; tickCount?: number; yRot?: number; xRot?: number; yRotO?: number; xRotO?: number }
@@ -58,7 +58,6 @@ const lerp = (t: number, a: number, b: number) => a + t * (b - a);
 const enc = (v: number) => Math.round(v * 4096);
 const dec = (v: number) => v / 4096;
 const EQUIPMENT = ['mainhand', 'offhand', 'feet', 'legs', 'chest', 'head', 'body', 'saddle'];
-const DEFAULT_SKINS = ['slim/alex', 'slim/ari', 'slim/efe', 'slim/kai', 'slim/makena', 'slim/noor', 'slim/steve', 'slim/sunny', 'slim/zuri', 'wide/alex', 'wide/ari', 'wide/efe', 'wide/kai', 'wide/makena', 'wide/noor', 'wide/steve', 'wide/sunny', 'wide/zuri'];
 /** a mannequin's profile that wears a skin that came from a server */
 /**
  * the profile a puppet is drawn with: the skin (the default skin of the id where there is none), the model, the cape and the
@@ -74,12 +73,7 @@ const skinProfile = (s: Skin | null, uuid: string | undefined, patch: { texture?
   if (elytra) v.set('elytra', { t: 'string', v: elytra });
   return { t: 'compound', v };
 };
-/** DefaultPlayerSkin.get: one of the default skins by the profile's id (UUID.hashCode) */
-export function defaultSkin(uuid: string): string {
-  const h = BigInt('0x' + uuid.replace(/-/g, '')), most = h >> 64n, least = h & ((1n << 64n) - 1n), hilo = most ^ least;
-  const code = Number(BigInt.asIntN(32, hilo >> 32n)) ^ Number(BigInt.asIntN(32, hilo));
-  return DEFAULT_SKINS[((code % 18) + 18) % 18];
-}
+export { defaultSkin } from './skins';
 
 /**
  * An entity's interpolation (AbstractInterpolationHandler): towards the position and turn the server last gave over a number
@@ -700,20 +694,19 @@ export class RemoteEntities {
       }
     }
   }
-  /** the profile of a mannequin or a player as its skin (PlayerSkin.Patch, else the default for its id) */
   /**
-   * ClientMannequin.updateSkin: a mannequin's profile from the server, drawn at once with what it says (the default skin of its
-   * id, else Alex's), then with the textures its properties name once they have come (PlayerSkinRenderCache.lookup); a
-   * profile that names a player without its properties stays as it is (no lookup of the player's profile here)
+   * ClientMannequin.updateSkin: a mannequin's profile from the server as the mannequin keeps it (ResolvableProfile: the name,
+   * the id, the properties, the patch); PlayerSkinRenderCache draws it with the default skin of its id (else Alex's) until
+   * the textures its properties name have come, or those of the player its name or id alone was looked up as
    */
   profileSkin(m: Mob, p: Profile) {
-    const man = m as unknown as Mannequin, patch = { texture: p.texture, model: p.model, cape: p.cape, elytra: p.elytra };
-    // (with neither an id nor textures: Mannequin.DEFAULT_PROFILE's skin, slim Alex)
-    man.profile = skinProfile(null, p.id, patch);
-    const serial = ++this.profileSerial; this.profileOf.set(m, serial);
-    void this.s.skins.load(p.properties)?.then((skin) => { if (skin && this.profileOf.get(m) === serial && !m.removed) man.profile = skinProfile(skin, p.id, patch); });
+    const v = new Map<string, Tag>(), ints = p.id ? uuidInts(p.id) : null;
+    if (p.name) v.set('name', { t: 'string', v: p.name });
+    if (ints) v.set('id', { t: 'int_array', v: ints });
+    if (p.properties.length) v.set('properties', { t: 'list', v: p.properties.map(([k, val]): Tag => ({ t: 'compound', v: new Map<string, Tag>([['name', { t: 'string', v: k }], ['value', { t: 'string', v: val }]]) })) });
+    for (const [k, val] of [['texture', p.texture], ['model', p.model], ['cape', p.cape], ['elytra', p.elytra]] as const) if (val) v.set(k, { t: 'string', v: val });
+    (m as unknown as Mannequin).profile = { t: 'compound', v };
   }
-  private profileSerial = 0; private profileOf = new WeakMap<Mob, number>();
   private critParticles(e: REntity, kind: string) {
     const fx = this.s.g.effects, h = e.info[1];
     for (let i = 0; i < 16; i++) {

@@ -11,6 +11,7 @@ import { Horse } from '../../mobs/equine';
 import { Xoroshiro } from '../../../gen/random';
 import { md5 } from '../../../gen/num';
 import { wrapDegrees } from '../source';
+import { NORMAL, FORCE } from '../../../engine/dynamic';
 import { isDisplayType, type Display } from '../../displays';
 
 const short = (id: string) => id.replace(/^minecraft:/, '');
@@ -232,8 +233,10 @@ function particle(c: Cmd, pos: [number, number, number], delta: [number, number,
   if (!seen.length) throw c.fail('commands.particle.failed');
   const R = () => { let u = 0, v = 0; while (u === 0) u = Math.random(); while (v === 0) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
   // ClientPacketListener.handleParticleEvent: none spread when the count is 0 (the delta is then its motion)
-  if (count === 0) g.effects.spawn(kind, pos[0], pos[1], pos[2], speed * delta[0], speed * delta[1], speed * delta[2], rgb);
-  else for (let i = 0; i < count; i++) g.effects.spawn(kind, pos[0] + R() * delta[0], pos[1] + R() * delta[1], pos[2] + R() * delta[2], R() * speed, R() * speed, R() * speed, rgb);
+  // (sent with the limiter overridden when forced: ServerLevel.sendParticles)
+  const mode = force ? FORCE : NORMAL;
+  if (count === 0) g.effects.spawn(kind, pos[0], pos[1], pos[2], speed * delta[0], speed * delta[1], speed * delta[2], rgb, 1, mode);
+  else for (let i = 0; i < count; i++) g.effects.spawn(kind, pos[0] + R() * delta[0], pos[1] + R() * delta[1], pos[2] + R() * delta[2], R() * speed, R() * speed, R() * speed, rgb, 1, mode);
   c.ok('commands.particle.success', true, arg.id); return seen.length;
 }
 command('particle name', (c) => particle(c, c.src.pos, [0, 0, 0], 0, 0, false, null));

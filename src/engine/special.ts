@@ -155,11 +155,16 @@ export class SpecialBlocks {
   camYaw = 0; camPitch = 0;
   /** a stack's patterns as textures and colours (the pattern's asset id, the dye's texture colour) */
   patternTex: ((layers: { pattern: string; color: string }[]) => BannerTex[]) | null = null;
-  itemParts(id: string, st?: { patterns?: { pattern: string; color: string }[]; baseColor?: string; pot?: string[]; blockState?: Record<string, string> } | null): ItemPart[] | null {
+  /** the skin a player head at a position is drawn in (SkullBlockRenderer with its profile), null for the default (Steve) */
+  skullAt: ((x: number, y: number, z: number) => string | null) | null = null;
+  /** the skin of a stack's profile (PlayerHeadSpecialRenderer), from its SNBT */
+  skullTex: ((profile: string) => string) | null = null;
+  itemParts(id: string, st?: { patterns?: { pattern: string; color: string }[]; baseColor?: string; pot?: string[]; blockState?: Record<string, string>; extra?: Record<string, string> } | null): ItemPart[] | null {
     const patterned = !!st && (!!st.patterns?.length || !!st.baseColor) && (id === 'shield' || id.endsWith('_banner'));
     // DecoratedPotSpecialRenderer: the sides of the stack's pot_decorations
     const potSides = id === 'decorated_pot' && this.potTex ? this.potTex(st) : null;
-    const ck = patterned ? id + '#' + JSON.stringify([st!.baseColor ?? '', st!.patterns ?? []]) : potSides ? id + '#' + potSides.join(',') : id;
+    const head = id === 'player_head' && st?.extra?.['minecraft:profile'] && this.skullTex ? this.skullTex(st.extra['minecraft:profile']) || null : null;
+    const ck = patterned ? id + '#' + JSON.stringify([st!.baseColor ?? '', st!.patterns ?? []]) : potSides ? id + '#' + potSides.join(',') : head ? id + '#' + head : id;
     let r = this.itemCache.get(ck); if (r !== undefined) return r;
     r = null;
     const b = this.blocks, layers = patterned && st!.patterns && this.patternTex ? this.patternTex(st!.patterns).slice(0, 16) : [];
@@ -207,8 +212,8 @@ export class SpecialBlocks {
       if (w && b.hasProp(state, w[0])) {
         state = b.with(state, w[0], w[1]);
         this.captured = r = []; this.pose.reset();
-        this.itemLayers = kind === SP_BANNER ? layers : null; this.itemPot = potSides;
-        try { this.one(state, 0, 0, 0, 0, 0, 0xf0); } finally { this.captured = null; this.sink.capture = null; this.itemLayers = null; this.itemPot = null; }
+        this.itemLayers = kind === SP_BANNER ? layers : null; this.itemPot = potSides; this.itemSkull = head;
+        try { this.one(state, 0, 0, 0, 0, 0, 0xf0); } finally { this.captured = null; this.sink.capture = null; this.itemLayers = null; this.itemPot = null; this.itemSkull = null; }
       }
     }
     this.itemCache.set(ck, r); return r;
@@ -225,6 +230,8 @@ export class SpecialBlocks {
   private itemLayers: BannerTex[] | null = null;
   /** the side textures of the decorated pot item being drawn */
   private itemPot: string[] | null = null;
+  /** the skin of the player head item being drawn */
+  private itemSkull: string | null = null;
 
   // ---------------- drawing
   private lightAt(x: number, y: number, z: number) { return this.level.getLight(x, y, z); }
@@ -312,7 +319,9 @@ export class SpecialBlocks {
         const root = M.get(def[0]), anim = i.powered ? gameTime + partial : 0;
         if (i.skull === 'dragon') root.child('head').child('jaw').xRot = (Math.sin(anim * PI * 0.2) + 1) * 0.2;
         else if (i.skull === 'piglin') { const h = root.child('head'); h.child('left_ear').zRot = -(Math.cos(anim * PI * 0.2 * 1.2) + 2.5) * 0.2; h.child('right_ear').zRot = (Math.cos(anim * PI * 0.2) + 2.5) * 0.2; }
-        this.draw(root, def[1], NO_CULL, light);
+        // (a player head in the skin of its profile)
+        const skin = i.skull === 'player' ? (lightOverride !== -2 ? this.itemSkull : this.skullAt?.(x, y, z) ?? null) : null;
+        this.draw(root, skin ?? def[1], NO_CULL, light);
         break;
       }
       case SP_POT: {

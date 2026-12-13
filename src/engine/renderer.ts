@@ -1,10 +1,10 @@
 // WebGL2 renderer: terrain (solid/cutout + translucent), sky (disc, sunrise, sun, moon, stars), fog, block outline.
-import { res, entityUrl } from './resourcepacks';
+import { res, entityUrl, dynamicTextures } from './resourcepacks';
 import { PostEffects } from './postchain';
 import { aabbVisible, frustumPlanes, mul, perspective, program, rotX, rotY, rotZ, scale, translate, uniforms, viewRot, Mat, ident } from './gl';
 import { EntityBatch, CULL, DECAL, SHADOW, SWIRL, PARTICLE, END_PORTAL, END_GATEWAY, RAYS, SEE_THROUGH, NAME, GLINT, WATER_MASK, OV_HURT, OV_WHITE } from './geom';
 import type { Chunk, MeshSink } from './world';
-import { Atlas } from './atlas';
+import { Atlas, type AtlasImage } from './atlas';
 import type { AssetsJson } from '../shared/models';
 import { Env, MOON_PHASES } from './env';
 import { LegacyRandom } from '../gen/random';
@@ -22,12 +22,14 @@ float linFog(float d, float s, float e) { return d <= s ? 0.0 : (d >= e ? 1.0 : 
 vec3 applyFog(vec3 c, float sph, float cyl) { float f = max(linFog(sph, uFog.x, uFog.y), linFog(cyl, uFog.z, uFog.w)); return mix(c, uFogColor.rgb, f * uFogColor.a); }`;
 const TERRAIN_VS = `#version 300 es
 layout(location=0) in vec3 aPos; layout(location=1) in vec2 aUV; layout(location=2) in vec4 aColor; layout(location=3) in vec2 aLight;
-uniform mat4 uProj; uniform mat4 uView; uniform vec3 uOffset; uniform sampler2D uLightmap; uniform vec4 uOverlay;
-out vec2 vUV; out vec4 vColor; out vec3 vAdd; out float vSph; out float vCyl;
+uniform mat4 uProj; uniform mat4 uView; uniform vec3 uOffset; uniform sampler2D uLightmap; uniform vec4 uOverlay; uniform float uChunkVis;
+out vec2 vUV; out vec4 vColor; out vec3 vAdd; out float vSph; out float vCyl; out float vVis;
 void main() {
   vec3 pos = aPos + uOffset;
   gl_Position = uProj * uView * vec4(pos, 1.0);
   vSph = length(pos); vCyl = max(length(pos.xz), abs(pos.y));
+  // terrain.vsh: a chunk fading in is whole within 16 blocks, and as faded as it is from 32 on
+  vVis = mix(1.0, uChunkVis, clamp((vSph - 16.0) / 16.0, 0.0, 1.0));
   vec2 lm = clamp(aLight / 256.0 + 0.5 / 16.0, vec2(0.5 / 16.0), vec2(15.5 / 16.0));
   vec4 lc = texture(uLightmap, lm);
   // entity.fsh: mix(overlay.rgb, texture * colour, overlay.a) and then the light map; uOverlay.a is the share of the overlay
@@ -36,14 +38,53 @@ void main() {
 }`;
 const TERRAIN_FS = `#version 300 es
 precision highp float;
-uniform sampler2D uAtlas; uniform float uCutout; uniform sampler2D uMask; uniform float uDissolve;
-in vec2 vUV; in vec4 vColor; in vec3 vAdd; in float vSph; in float vCyl; out vec4 o;
+uniform sampler2D uAtlas; uniform float uCutout; uniform sampler2D uMask; uniform float uDissolve; uniform float uSolidLeaves;
+/** the chunks' sampling (texture_sampling.glsl): 0 the texture as it is (everything else drawn with this), 1 sampleNearest, 2 sampleRGSS; the atlas's size */
+uniform int uSampling; uniform vec2 uTexSize;
+in vec2 vUV; in vec4 vColor; in vec3 vAdd; in float vSph; in float vCyl; in float vVis; out vec4 o;
 ${FOG}
+vec4 sampleNearest(vec2 uv, vec2 pixelSize, vec2 du, vec2 dv, vec2 texelScreenSize) {
+  // the texture coordinate in texels and how far it is past the middle of its texel
+  vec2 uvTexelCoords = uv / pixelSize;
+  vec2 texelCenter = round(uvTexelCoords) - 0.5;
+  vec2 texelOffset = uvTexelCoords - texelCenter;
+  // closer to the middle as the texel is larger on the screen
+  texelOffset = clamp((texelOffset - 0.5) * pixelSize / texelScreenSize + 0.5, 0.0, 1.0);
+  return textureGrad(uAtlas, (texelCenter + texelOffset) * pixelSize, du, dv);
+}
+vec4 sampleNearest(vec2 uv, vec2 pixelSize) {
+  vec2 du = dFdx(uv), dv = dFdy(uv);
+  return sampleNearest(uv, pixelSize, du, dv, sqrt(du * du + dv * dv));
+}
+// Rotated Grid Super-Sampling
+vec4 sampleRGSS(vec2 uv, vec2 pixelSize) {
+  vec2 du = dFdx(uv), dv = dFdy(uv);
+  vec2 texelScreenSize = sqrt(du * du + dv * dv);
+  float maxTexelSize = max(texelScreenSize.x, texelScreenSize.y), minPixelSize = min(pixelSize.x, pixelSize.y);
+  float blendFactor = smoothstep(minPixelSize, minPixelSize * 2.0, maxTexelSize);
+  float duLength = length(du), dvLength = length(dv);
+  float effectiveDerivative = sqrt(min(duLength, dvLength) * max(duLength, dvLength));
+  float mipLevelExact = max(0.0, log2(effectiveDerivative / minPixelSize));
+  float mipLevelLow = floor(mipLevelExact), mipLevelHigh = mipLevelLow + 1.0, mipBlend = fract(mipLevelExact);
+  const vec2 offsets[4] = vec2[](vec2(0.125, 0.375), vec2(-0.125, -0.375), vec2(0.375, -0.125), vec2(-0.375, 0.125));
+  vec4 low = vec4(0.0), high = vec4(0.0);
+  for (int i = 0; i < 4; ++i) {
+    vec2 sampleUV = uv + offsets[i] * pixelSize;
+    low += textureLod(uAtlas, sampleUV, mipLevelLow);
+    high += textureLod(uAtlas, sampleUV, mipLevelHigh);
+  }
+  vec4 rgssColor = mix(low * 0.25, high * 0.25, mipBlend);
+  return mix(sampleNearest(uv, pixelSize, du, dv, texelScreenSize), rgssColor, blendFactor);
+}
 void main() {
-  vec4 t = texture(uAtlas, vUV), c = t * vColor;
+  vec4 t = uSampling == 0 ? texture(uAtlas, vUV) : uSampling == 2 ? sampleRGSS(vUV, 1.0 / uTexSize) : sampleNearest(vUV, 1.0 / uTexSize), c = t * vColor;
   // entity.fsh with DISSOLVE (the dying dragon): the colour's alpha says how much is left of the mask, and is not translucency
   if (uDissolve > 0.5) { if (t.a < 0.1 || vColor.a < texture(uMask, vUV).a) discard; c = vec4(t.rgb * vColor.rgb, t.a); }
+  // (the terrain's solid leaves, their vertices' alpha 254: drawn whole, ModelBlockRenderer.forceOpaque)
+  else if (uSolidLeaves > 0.5 && vColor.a < 0.999) c.a = 1.0;
   else if (c.a < uCutout) discard;
+  // terrain.fsh: a chunk fading in comes out of the fog's colour
+  c = mix(vec4(uFogColor.rgb, uFogColor.a * c.a), c, vVis);
   o = vec4(applyFog(c.rgb + vAdd, vSph, vCyl), c.a);
 }`;
 /** rendertype_outline: the model's texture cut out, in one colour (white: no team) */
@@ -251,7 +292,9 @@ export class Renderer implements MeshSink {
   gl: WebGL2RenderingContext; atlas: Atlas; clouds: Clouds | null = null;
   /** the post effects (post_effects.json from the setup; none without it) */
   post: PostEffects | null = null;
-  setClouds(img: HTMLImageElement | null) { this.clouds = new Clouds(this.gl, img); }
+  setClouds(img: HTMLImageElement | null) { this.clouds = new Clouds(this.gl, img); this.clouds.range = this.cloudRange; }
+  /** the cloud range option (chunks), kept for clouds made again */
+  cloudRange = 128;
   private skinTex: WebGLTexture | null = null;
   /** player skin for the first person arm (entity textures are not mipmapped) */
   setSkin(img: HTMLImageElement | null) {
@@ -287,6 +330,8 @@ export class Renderer implements MeshSink {
   }
   /** pictures the game draws itself and changes (maps): uploaded again when they changed, under a name that starts with $ */
   private dynamic = new Map<string, { tex: WebGLTexture | null; w: number; h: number; data: Uint8Array; dirty: boolean }>();
+  /** a texture the game made ($ names), as it is now (for the other GL contexts) */
+  dynamicPixels(name: string): { w: number; h: number; data: Uint8Array } | null { const d = this.dynamic.get(name); return d ? { w: d.w, h: d.h, data: d.data } : null; }
   dynamicTexture(name: string, w: number, h: number, data: Uint8Array) {
     const d = this.dynamic.get(name);
     if (d) { d.w = w; d.h = h; d.data = data; d.dirty = true; } else this.dynamic.set(name, { tex: null, w, h, data, dirty: true });
@@ -337,9 +382,12 @@ export class Renderer implements MeshSink {
     for (const m of [this.entityTex, this.repeatTex]) { for (const [k, t] of m) if (t && k[0] !== '@') gl.deleteTexture(t); for (const k of [...m.keys()]) if (k[0] !== '@') m.delete(k); }
   }
   /** the block atlas built again (the resource packs changed its sprites) */
-  replaceAtlas(info: AssetsJson['atlas'], atlasImg: HTMLImageElement, animImg: HTMLImageElement | null) {
+  replaceAtlas(info: AssetsJson['atlas'], atlasImg: AtlasImage, animImg: HTMLImageElement | null) {
     const old = this.atlas; this.atlas = new Atlas(this.gl, info, atlasImg, animImg); this.gl.deleteTexture(old.tex);
+    this.atlas.setMipLevels(this.mipLevels);
   }
+  /** the mipmap levels option, kept for an atlas built again */
+  mipLevels = 4;
   /** textures that repeat (the rain and snow of WeatherEffectRenderer scroll over theirs), loaded on first use */
   private repeatTex = new Map<string, WebGLTexture | null>();
   private repeatTexture(name: string): WebGLTexture | null {
@@ -542,6 +590,8 @@ export class Renderer implements MeshSink {
   /** Options.highContrastBlockOutline */
   highContrastOutline = false;
   renderDist = 8; tris = 0; drawn = 0;
+  /** CloudStatus from the options: off, fast or fancy */
+  cloudStatus = 'fancy';
   private pano: { prog: WebGLProgram; mvp: WebGLUniformLocation | null; tex: WebGLTexture; vao: WebGLVertexArrayObject } | null = null;
   get hasPanorama() { return this.pano !== null; }
   /** title screen cube map: images are panorama_0..5; face order of CubeMapTexture is +X=_1, -X=_3, +Y=_5, -Y=_4, +Z=_0, -Z=_2 */
@@ -689,12 +739,15 @@ export class Renderer implements MeshSink {
   }
   private meshes = new Map<Chunk, { solid: GLMesh | null; trans: GLMesh | null }>();
 
-  constructor(public canvas: HTMLCanvasElement, info: AssetsJson['atlas'], atlasImg: HTMLImageElement, animImg: HTMLImageElement | null, celestialImg: HTMLImageElement | null) {
+  constructor(public canvas: HTMLCanvasElement, info: AssetsJson['atlas'], atlasImg: AtlasImage, animImg: HTMLImageElement | null, celestialImg: HTMLImageElement | null) {
     const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' });
     if (!gl) throw new Error('WebGL2 is not available');
     this.gl = gl;
-    this.atlas = new Atlas(gl, info, atlasImg, animImg);
-    this.terrain = program(gl, TERRAIN_VS, TERRAIN_FS); this.tu = uniforms(gl, this.terrain, ['uProj', 'uView', 'uOffset', 'uLightmap', 'uAtlas', 'uCutout', 'uFogColor', 'uFog', 'uOverlay', 'uMask', 'uDissolve']);
+    this.atlas = new Atlas(gl, info, atlasImg, animImg); this.atlas.setMipLevels(this.mipLevels);
+    this.terrain = program(gl, TERRAIN_VS, TERRAIN_FS); this.tu = uniforms(gl, this.terrain, ['uProj', 'uView', 'uOffset', 'uLightmap', 'uAtlas', 'uCutout', 'uFogColor', 'uFog', 'uOverlay', 'uMask', 'uDissolve', 'uChunkVis', 'uSolidLeaves', 'uSampling', 'uTexSize']);
+    gl.useProgram(this.terrain); gl.uniform1f(this.tu.uChunkVis, 1); gl.uniform1f(this.tu.uSolidLeaves, 0); gl.uniform1i(this.tu.uSampling, 0);
+    this.anisotropy = gl.getExtension('EXT_texture_filter_anisotropic');
+    dynamicTextures.get = (n) => this.dynamicPixels(n);
     this.sky = program(gl, SKY_VS, SKY_FS); this.su = uniforms(gl, this.sky, ['uMVP', 'uColor', 'uMode', 'uTex', 'uFogColor', 'uFog']);
     this.line = program(gl, LINE_VS, LINE_FS); this.lu = uniforms(gl, this.line, ['uMVP', 'uColor']);
     this.lightTex = gl.createTexture()!;
@@ -782,10 +835,48 @@ export class Renderer implements MeshSink {
     return new GLMesh(gl, vao, buf, count);
   }
   upload(c: Chunk, solid: ArrayBuffer, solidCount: number, trans: ArrayBuffer, transCount: number) {
-    this.drop(c);
+    const m = this.meshes.get(c); if (m) { m.solid?.free(); m.trans?.free(); }
     this.meshes.set(c, { solid: this.make(solid, solidCount), trans: this.make(trans, transCount) });
+    // (SectionRenderDispatcher.RenderSection.updateUploadTime: when its first mesh came, which a new mesh keeps)
+    if (!this.shownAt.has(c)) this.shownAt.set(c, performance.now());
   }
-  drop(c: Chunk) { const m = this.meshes.get(c); if (m) { m.solid?.free(); m.trans?.free(); this.meshes.delete(c); } }
+  drop(c: Chunk) { const m = this.meshes.get(c); if (m) { m.solid?.free(); m.trans?.free(); this.meshes.delete(c); } this.shownAt.delete(c); }
+  /** when each chunk's mesh first came (the chunk fade) */
+  private shownAt = new Map<Chunk, number>();
+  /** the chunk fade option, in seconds */
+  chunkFade = 0.75;
+  /** RenderSection.getVisibility: how far a chunk has faded in (1: fully) */
+  /** the texture filtering option: none (sampleNearest), rgss, anisotropic; and the anisotropy (Options.maxAnisotropyValue) */
+  textureFiltering = 'none'; maxAnisotropy = 4;
+  private anisotropy: { TEXTURE_MAX_ANISOTROPY_EXT: number; MAX_TEXTURE_MAX_ANISOTROPY_EXT: number } | null = null;
+  private chunkSampler: WebGLSampler | null = null; private chunkSamplerKey = '';
+  /** the largest texture the GPU takes (for the atlas laid out again) */
+  get maxTextureSize(): number { return Math.min(8192, this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE) as number); }
+  /**
+   * LevelRenderer.chunkLayerSampler: the chunks drawn through a sampler of their own, linear and clamped, with the
+   * anisotropy of the option (the atlas has room around the terrain's sprites for it); the terrain shader then picks its
+   * texels with sampleNearest or sampleRGSS. Off again afterwards. An atlas without the room keeps the plain lookup
+   */
+  private chunkSampling(on: boolean) {
+    const gl = this.gl;
+    if (!on || !this.atlas.padded) { gl.bindSampler(0, null); gl.uniform1i(this.tu.uSampling, 0); return; }
+    const aniso = this.textureFiltering === 'anisotropic' && this.anisotropy ? Math.max(1, Math.min(this.maxAnisotropy, gl.getParameter(this.anisotropy.MAX_TEXTURE_MAX_ANISOTROPY_EXT) as number)) : 1;
+    const key = aniso + '';
+    if (!this.chunkSampler || this.chunkSamplerKey !== key) {
+      if (this.chunkSampler) gl.deleteSampler(this.chunkSampler);
+      const s = (this.chunkSampler = gl.createSampler()!); this.chunkSamplerKey = key;
+      gl.samplerParameteri(s, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.samplerParameteri(s, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.samplerParameteri(s, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.samplerParameteri(s, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      if (this.anisotropy) gl.samplerParameterf(s, this.anisotropy.TEXTURE_MAX_ANISOTROPY_EXT, aniso);
+    }
+    gl.bindSampler(0, this.chunkSampler);
+    gl.uniform1i(this.tu.uSampling, this.textureFiltering === 'rgss' ? 2 : 1);
+    gl.uniform2f(this.tu.uTexSize, this.atlas.width, this.atlas.height);
+  }
+  chunkVisibility(c: Chunk, now: number): number {
+    const t = this.shownAt.get(c), d = this.chunkFade * 1000; if (t === undefined) return 1;
+    const e = now - t; return e >= d ? 1 : e / d;
+  }
   tick() { this.atlas.tick(); }
   gamma = 0.5;
 
@@ -934,7 +1025,9 @@ export class Renderer implements MeshSink {
     vis.sort((a, b) => a.d - b.d);
     this.tris = 0; this.drawn = vis.length;
     gl.disable(gl.BLEND); gl.uniform1f(this.tu.uCutout, 0.5);
-    for (const v of vis) { const s = v.m.solid; if (!s) continue; gl.uniform3f(this.tu.uOffset, v.ox, -f.y, v.oz); gl.bindVertexArray(s.vao); gl.drawArrays(gl.TRIANGLES, 0, s.count); this.tris += s.count / 3; }
+    const now = performance.now(); gl.uniform1f(this.tu.uSolidLeaves, 1); this.chunkSampling(true);
+    for (const v of vis) { const s = v.m.solid; if (!s) continue; gl.uniform1f(this.tu.uChunkVis, this.chunkVisibility(v.c, now)); gl.uniform3f(this.tu.uOffset, v.ox, -f.y, v.oz); gl.bindVertexArray(s.vao); gl.drawArrays(gl.TRIANGLES, 0, s.count); this.tris += s.count / 3; }
+    gl.uniform1f(this.tu.uChunkVis, 1); gl.uniform1f(this.tu.uSolidLeaves, 0); this.chunkSampling(false);
     this.drawDyn(f.dynSolid);
     this.drawEntities(f.dynEntity);
     // the end portals and gateways (GlobalSettings.GameTime: the time of day of the game clock, in parts of a day)
@@ -983,11 +1076,15 @@ export class Renderer implements MeshSink {
     }
     // ---- translucent, back to front
     gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); gl.uniform1f(this.tu.uCutout, 0.004);
-    for (let i = vis.length - 1; i >= 0; i--) { const v = vis[i], s = v.m.trans; if (!s) continue; gl.uniform3f(this.tu.uOffset, v.ox, -f.y, v.oz); gl.bindVertexArray(s.vao); gl.drawArrays(gl.TRIANGLES, 0, s.count); this.tris += s.count / 3; }
+    this.chunkSampling(true);
+    for (let i = vis.length - 1; i >= 0; i--) { const v = vis[i], s = v.m.trans; if (!s) continue; gl.uniform1f(this.tu.uChunkVis, this.chunkVisibility(v.c, now)); gl.uniform3f(this.tu.uOffset, v.ox, -f.y, v.oz); gl.bindVertexArray(s.vao); gl.drawArrays(gl.TRIANGLES, 0, s.count); this.tris += s.count / 3; }
+    gl.uniform1f(this.tu.uChunkVis, 1); this.chunkSampling(false);
     this.drawDyn(f.dynTrans);
     gl.depthMask(true); gl.disable(gl.BLEND); gl.bindVertexArray(null);
     // ---- clouds
-    if (this.clouds && f.eyeFluid === 0 && env.skybox === 'overworld') {
+    // (LevelRenderer: none with the clouds option off)
+    if (this.clouds && this.cloudStatus !== 'off' && f.eyeFluid === 0 && env.skybox === 'overworld') {
+      this.clouds.fancy = this.cloudStatus === 'fancy';
       this.clouds.render(pv, env.get('visual/cloud_color', pt) as number[], env.get('visual/cloud_height', pt) as number, env.get('visual/cloud_fog_end_distance', pt) as number, f.x, f.y, f.z, (f.time ?? 0) + pt);
       gl.useProgram(this.terrain);
     }

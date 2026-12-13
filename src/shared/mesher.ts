@@ -43,12 +43,17 @@ export class Mesher {
   private leafOrHalfTransparent: Uint8Array; private special: Uint8Array;
   /** DimensionType.hasSkyLight (the Nether and the End have none) */
   hasSkyLight = true;
+  /** the smooth lighting option (ModelBlockRenderer.tesselateAmbientOcclusion, else tesselateFlat) */
+  ao = true;
+  /** the see-through leaves option: without it leaves are drawn solid (ModelBlockRenderer.forceOpaque), their gaps showing what colour the texture has there */
+  cutoutLeaves = true;
+  private leaves: Uint8Array;
   constructor(private blocks: Blocks, private info: StateInfo, private models: StateModels, private tints: Tints) {
     this.waterStill = models.tex('block/water_still'); this.waterFlow = models.tex('block/water_flow'); this.lavaStill = models.tex('block/lava_still'); this.lavaFlow = models.tex('block/lava_flow');
     this.waterOverlay = models.tex('block/water_overlay');
     this.special = specialKinds(blocks, info);
-    this.leafOrHalfTransparent = new Uint8Array(info.count);
-    for (let s = 0; s < info.count; s++) { const n = blocks.name(s); if (info.isA(n, 'LeavesBlock') || info.isA(n, 'HalfTransparentBlock')) this.leafOrHalfTransparent[s] = 1; }
+    this.leafOrHalfTransparent = new Uint8Array(info.count); this.leaves = new Uint8Array(info.count);
+    for (let s = 0; s < info.count; s++) { const n = blocks.name(s), leaf = info.isA(n, 'LeavesBlock'); if (leaf) this.leaves[s] = 1; if (leaf || info.isA(n, 'HalfTransparentBlock')) this.leafOrHalfTransparent[s] = 1; }
   }
 
   /** the highest layer of the region that holds a block (-1: nothing but air): above it there is nothing to copy, light or mesh */
@@ -149,6 +154,8 @@ export class Mesher {
       if (flags[s] & F.OFFSET) { const o = info.offset(blocks.name(s), wx, wz); ox = o[0]; oy = o[1]; oz = o[2]; }
       faceVisible.fill(-1); tintMask = 0;
       const block = blocks.stateBlock[s];
+      // (a solid leaf's vertices say so with an alpha of 254: the terrain shader draws them without cutting anything out)
+      const opaqueAlpha = !this.cutoutLeaves && this.leaves[s] ? 254 : 255;
       let useAO = true, first = true;
       for (const slot of slots) {
         let baked = slot.alts[0];
@@ -158,7 +165,7 @@ export class Mesher {
           while (k < slot.weights.length - 1 && pick >= slot.weights[k]) { pick -= slot.weights[k]; k++; }
           baked = slot.alts[k];
         }
-        if (first) { useAO = info.emission[s] === 0 && baked.ao; first = false; }
+        if (first) { useAO = this.ao && info.emission[s] === 0 && baked.ao; first = false; }
         for (const qd of baked.quads) {
           const cd = qd.cull;
           if (cd >= 0) {
@@ -236,7 +243,7 @@ export class Mesher {
             let light = vLight[v];
             if (qd.emission) { const e = qd.emission * 16; light = Math.max(light & 255, e) | (Math.max(light >> 8, e) << 8); }
             out.vert(lx + P[v * 3] + ox, wy + P[v * 3 + 1] + oy, lz + P[v * 3 + 2] + oz, UV[v * 2], UV[v * 2 + 1],
-              (Math.round(tr * m) | (Math.round(tg * m) << 8) | (Math.round(tb * m) << 16) | (255 << 24)) >>> 0, light);
+              (Math.round(tr * m) | (Math.round(tg * m) << 8) | (Math.round(tb * m) << 16) | (opaqueAlpha << 24)) >>> 0, light);
           }
         }
       }

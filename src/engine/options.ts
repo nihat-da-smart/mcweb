@@ -6,6 +6,22 @@ import type { ResourcePacks } from './resourcepacks';
 export type CameraType = 0 | 1 | 2;
 export class Options {
   fov = 70; renderDistance = 8; guiScale = 0; gamma = 0.5; viewBobbing = true;
+  // video settings (VideoSettingsScreen): GraphicsPreset (fast, fancy, fabulous or custom, which the other settings of
+  // quality become when one of them is changed by hand); BiomeBlend's radius (0 to 7: 1x1 to 15x15); PrioritizeChunkUpdates
+  // (none, byPlayer or nearby); the simulation distance; smooth lighting; CloudStatus (off, fast or fancy); ParticleStatus
+  // (all, decreased or minimal); the mipmap levels; entity shadows and how far entities are drawn (0.5 to 5 times); how far
+  // the clouds reach (in chunks); leaves that can be seen through; improved transparency; TextureFilteringMethod (none, rgss
+  // or anisotropic) and the anisotropy (2 to the power of 1 to 3); the radius of rain and snow (blocks); the framerate
+  // limit (260: none), VSync, InactivityFpsLimit (minimized or afk), exclusive fullscreen, PreferredGraphicsApi (default,
+  // opengl or vulkan), the autosave indicator and how long chunks take to fade in (seconds)
+  graphicsPreset = 'fancy'; biomeBlendRadius = 2; prioritizeChunkUpdates = 'none'; simulationDistance = 12; ao = true;
+  cloudStatus = 'fancy'; particles = 'all'; mipmapLevels = 4; entityShadows = true; entityDistanceScaling = 1; cloudRange = 128;
+  cutoutLeaves = true; improvedTransparency = false; textureFiltering = 'none'; maxAnisotropyBit = 2; weatherRadius = 10;
+  framerateLimit = 120; enableVsync = true; inactivityFpsLimit = 'afk'; exclusiveFullscreen = false; graphicsApi = 'default';
+  showAutosaveIndicator = true; chunkSectionFadeInTime = 0.75;
+  // the online options (OnlineOptionsScreen): listed among a server's players, the Realms notifications, the friends'
+  // notifications in game and what friends see of the player (PresenceSharing: none, limited, all)
+  allowServerListing = true; realmsNotifications = true; inGameNotification = false; sharePresence = 'all';
   /** the darkened edges of the view in dark places (Options.vignette) */
   vignette = true;
   /** AttackIndicatorStatus: 0 off, 1 under the crosshair, 2 next to the hotbar */

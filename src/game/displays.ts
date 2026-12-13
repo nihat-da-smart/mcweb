@@ -272,9 +272,9 @@ export class Displays {
       if (d.removed || !rs || d.type === 'interaction' || d.type === 'marker') continue;
       const x = d.cxo + (d.cx - d.cxo) * partial, y = d.cyo + (d.cy - d.cyo) * partial, z = d.czo + (d.cz - d.czo) * partial;
       if (!w.isLoaded(Math.floor(x), Math.floor(z))) continue;
-      // Display.shouldRenderAtSqrDistance: its view range in steps of 64 blocks
-      const ex = x - camX, ey = y - camY, ez = z - camZ, range = d.viewRange * 64;
-      if (ex * ex + ey * ey + ez * ez >= range * range) continue;
+      // Display.shouldRenderAtSqrDistance: its view range in steps of 64 blocks (times the entity distance option)
+      if (!this.g.entityShown(d.type, x, y, z, d.viewRange, { x: camX, y: camY, z: camZ })) continue;
+      const ex = x - camX, ey = y - camY, ez = z - camZ;
       const p = d.progress(partial);
       const l = w.getLight(Math.floor(x), Math.floor(y), Math.floor(z)), light = rs.brightness >= 0 ? (((rs.brightness >> 20) & 15) << 4) | ((rs.brightness >> 4) & 15) : l < 0 ? 0xf0 : l;
       const sr = rs.sr[0] + (rs.sr[1] - rs.sr[0]) * p, ss = rs.ss[0] + (rs.ss[1] - rs.ss[0]) * p;

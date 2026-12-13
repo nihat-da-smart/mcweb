@@ -1,6 +1,7 @@
 // ClientLevel.animateTick: every tick the client looks at 1334 random blocks around the player and lets them show their
 // little effects (Block.animateTick, FluidState.animateTick): torch flames and smoke, burning furnaces, fire, lava.
 import type { Game } from '../engine/game';
+import { ALWAYS_SHOW } from '../engine/dynamic';
 import { F } from '../shared/stateinfo';
 
 const NONE = 0, TORCH = 1, WALL_TORCH = 2, REDSTONE_TORCH = 3, REDSTONE_WALL_TORCH = 4, FURNACE = 5, SMOKER = 6, BLAST_FURNACE = 7, FIRE = 8, CAMPFIRE = 9, LAVA = 10, LEAVES = 11, ROD = 12, PORTAL = 13, BREWING = 14,
@@ -366,11 +367,11 @@ export class Ambient {
       case BUBBLE_COLUMN: {
         const f = Math.fround;
         if (b.get(s, 'drag') === 'true') {
-          fx.spawn('current_down', x + 0.5, y + 0.8, z);
+          fx.spawn('current_down', x + 0.5, y + 0.8, z, 0, 0, 0, undefined, 1, ALWAYS_SHOW);
           if (Math.floor(R() * 200) === 0) g.sounds.play('block.bubble_column.whirlpool_ambient', f(0.2 + f(R()) * 0.2), f(0.9 + f(R()) * 0.15), [x, y, z]);
         } else {
-          fx.spawn('bubble_column_up', x + 0.5, y, z + 0.5, 0, 0.04, 0);
-          fx.spawn('bubble_column_up', x + f(R()), y + f(R()), z + f(R()), 0, 0.04, 0);
+          fx.spawn('bubble_column_up', x + 0.5, y, z + 0.5, 0, 0.04, 0, undefined, 1, ALWAYS_SHOW);
+          fx.spawn('bubble_column_up', x + f(R()), y + f(R()), z + f(R()), 0, 0.04, 0, undefined, 1, ALWAYS_SHOW);
           if (Math.floor(R() * 200) === 0) g.sounds.play('block.bubble_column.upwards_ambient', f(0.2 + f(R()) * 0.2), f(0.9 + f(R()) * 0.15), [x, y, z]);
         }
         break;
@@ -468,7 +469,7 @@ export class Ambient {
         g.survival.blockEntities.ensure(x, y, z);
         const above = g.world.getState(x, y + 1, z), fl = g.info.fluid[above];
         if ((fl & 3) !== 1 || !(fl & 4)) break;
-        for (let i = 0; i < 2; i++) fx.spawn('sulfur_bubbles', x + Math.fround(R()), y + 1 + Math.fround(R()), z + Math.fround(R()));
+        for (let i = 0; i < 2; i++) fx.spawn('sulfur_bubbles', x + Math.fround(R()), y + 1 + Math.fround(R()), z + Math.fround(R()), 0, 0, 0, undefined, 1, ALWAYS_SHOW);
         if (Math.floor(R() * 10) === 0) g.sounds.play('block.potent_sulfur.noxious_gas', 1, 1, [x, y, z]);
         break;
       }

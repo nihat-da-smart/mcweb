@@ -1,0 +1,26 @@
+// How far entities are seen. EntityType.clientTrackingRange: the chunks within which the server tells a player of an entity
+// (ChunkMap.TrackedEntity.updatePlayer: measured across, and never beyond the view distance), five unless the type says
+// otherwise; and Entity.shouldRenderAtSqrDistance: how far the camera may be from it for it to be drawn, 64 blocks for each
+// block of its box's mean edge (AABB.getSize) times the entity distance option (Entity.viewScale), which some kinds change.
+
+/** EntityTypes: the tracking range of each type, in chunks */
+export const TRACKING: Record<string, number> = {
+  acacia_boat: 10, acacia_chest_boat: 10, allay: 8, area_effect_cloud: 10, armadillo: 10, armor_stand: 10, arrow: 4, axolotl: 10, bamboo_chest_raft: 10, bamboo_raft: 10,
+  bat: 5, bee: 8, birch_boat: 10, birch_chest_boat: 10, blaze: 8, block_display: 10, bogged: 8, breeze: 10, breeze_wind_charge: 4, camel: 10, camel_husk: 10, cat: 8,
+  cave_spider: 8, cherry_boat: 10, cherry_chest_boat: 10, chest_minecart: 8, chicken: 10, cod: 4, copper_golem: 10, command_block_minecart: 8, cow: 10, creaking: 8,
+  creeper: 8, cushion: 10, dark_oak_boat: 10, dark_oak_chest_boat: 10, donkey: 10, dragon_fireball: 4, drowned: 8, egg: 4, elder_guardian: 10, enderman: 8, endermite: 8,
+  ender_dragon: 10, ender_pearl: 4, end_crystal: 16, evoker: 8, evoker_fangs: 6, experience_bottle: 4, experience_orb: 6, eye_of_ender: 4, falling_block: 10, fireball: 4,
+  firework_rocket: 4, fox: 8, frog: 10, furnace_minecart: 8, ghast: 10, happy_ghast: 10, giant: 10, glow_item_frame: 10, glow_squid: 10, goat: 10, guardian: 8, hoglin: 8,
+  hopper_minecart: 8, horse: 10, husk: 8, illusioner: 8, interaction: 10, iron_golem: 10, item: 6, item_display: 10, item_frame: 10, jungle_boat: 10, jungle_chest_boat: 10,
+  leash_knot: 10, lightning_bolt: 16, llama: 10, llama_spit: 4, magma_cube: 8, mangrove_boat: 10, mangrove_chest_boat: 10, mannequin: 32, marker: 0, minecart: 8,
+  mooshroom: 10, mule: 8, nautilus: 10, oak_boat: 10, oak_chest_boat: 10, ocelot: 10, ominous_item_spawner: 8, painting: 10, pale_oak_boat: 10, pale_oak_chest_boat: 10,
+  panda: 10, parched: 8, parrot: 8, phantom: 8, pig: 10, piglin: 8, piglin_brute: 8, pillager: 8, polar_bear: 10, poplar_boat: 10, poplar_chest_boat: 10, splash_potion: 4,
+  lingering_potion: 4, pufferfish: 4, rabbit: 8, ravager: 10, salmon: 4, sheep: 10, shulker: 10, shulker_bullet: 8, silverfish: 8, skeleton: 8, skeleton_horse: 10, slime: 10,
+  small_fireball: 4, sniffer: 10, snowball: 4, snow_golem: 8, spawner_minecart: 8, spectral_arrow: 4, spider: 8, spruce_boat: 10, spruce_chest_boat: 10, squid: 8, stray: 8,
+  strider: 10, sulfur_cube: 10, tadpole: 10, text_display: 10, tnt: 10, tnt_minecart: 8, trader_llama: 10, trident: 4, tropical_fish: 4, turtle: 10, vex: 8, villager: 10,
+  vindicator: 8, wandering_trader: 10, warden: 16, wind_charge: 4, witch: 8, wither: 10, wither_skeleton: 8, wither_skull: 4, wolf: 10, zoglin: 8, zombie: 8, zombie_horse: 10,
+  zombie_nautilus: 10, zombie_villager: 8, zombified_piglin: 8, player: 32, fishing_bobber: 4,
+};
+export const trackingRange = (type: string): number => TRACKING[type] ?? 5;
+/** AABB.getSize: the mean of a box's three edges */
+export const boxSize = (width: number, height: number): number => (width + height + width) / 3;

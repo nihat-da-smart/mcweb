@@ -1,5 +1,5 @@
 // Item icons rendered from the real item/block models with the GUI display transform and GUI lighting.
-import { res, entityUrl } from '../engine/resourcepacks';
+import { res, entityUrl, dynamicTextures } from '../engine/resourcepacks';
 import type { AssetsJson, DisplayTransform, StateModels } from '../shared/models';
 import { program } from '../engine/gl';
 import { stackTint, tintSig, patterned, modelId, type TintStack } from '../game/itemtint';
@@ -30,7 +30,7 @@ export class Icons {
   private glc: HTMLCanvasElement; private gl: WebGL2RenderingContext; private buf: WebGLBuffer; private vao: WebGLVertexArrayObject;
   /** icon size in device pixels (16 GUI units at the current GUI scale) */
   size = 32;
-  constructor(private assets: AssetsJson, private models: StateModels, atlasImg: HTMLImageElement) {
+  constructor(private assets: AssetsJson, private models: StateModels, atlasImg: HTMLImageElement | HTMLCanvasElement) {
     this.sheet = document.createElement('canvas');
     this.g = this.sheet.getContext('2d')!;
     this.glc = document.createElement('canvas');
@@ -49,7 +49,7 @@ export class Icons {
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   }
   /** the atlas taken anew and every icon drawn again (the resource packs changed) */
-  reload(atlasImg: HTMLImageElement) {
+  reload(atlasImg: HTMLImageElement | HTMLCanvasElement) {
     const gl = this.gl;
     gl.bindTexture(gl.TEXTURE_2D, this.atlasTex); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlasImg);
@@ -71,6 +71,16 @@ export class Icons {
   private entityTex(name: string, forId: string): WebGLTexture | null {
     const t = this.texs.get(name);
     if (t) return t;
+    // (a texture the game made, a skin from a profile: there now, or not yet)
+    if (name[0] === '$') {
+      const d = dynamicTextures.get(name); if (!d) return null;
+      const gl = this.gl, tex = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D, tex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, d.w, d.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, d.data);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.bindTexture(gl.TEXTURE_2D, this.atlasTex);
+      this.texs.set(name, tex); return tex;
+    }
     let w = this.waiting.get(name); if (!w) { w = new Set(); this.waiting.set(name, w); } w.add(forId);
     if (t === undefined) {
       this.texs.set(name, null);

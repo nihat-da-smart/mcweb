@@ -190,7 +190,8 @@ export class Frames {
       // (the chunk it hangs in is not there to see)
       if (f.removed || !g.world.isLoaded(f.x, f.z)) continue;
       const x = f.x + 0.5 - cx, y = f.y + 0.5 - cy, z = f.z + 0.5 - cz;
-      if (x * x + y * y + z * z > 128 * 128) continue;
+      // (ItemFrame.shouldRenderAtSqrDistance: as if it were sixteen blocks big)
+      if (!g.entityShown(f.glow ? 'glow_item_frame' : 'item_frame', f.x + 0.5, f.y + 0.5, f.z + 0.5, 16, { x: cx, y: cy, z: cz })) continue;
       const l = g.world.getLight(f.x, f.y, f.z), light = l < 0 ? 0xf0 : f.glow ? (l & 0xf0) | Math.max(5, l & 15) : l;
       P.reset(); P.translate(x, y, z);
       if (f.dir >= 2) P.rotate(1, 180 - D2[f.dir] * 90); else { P.rotate(0, f.dir === 1 ? -90 : 90); P.rotate(1, 180); }

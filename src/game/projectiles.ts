@@ -3,6 +3,7 @@
 import type { Cart } from './carts';
 import type { Boat } from './boats';
 import type { Game } from '../engine/game';
+import { ALWAYS_SHOW } from '../engine/dynamic';
 import { limitPistonMovement, type Pushed } from './pistonpush';
 import { F } from '../shared/stateinfo';
 import { potionEffects, potionColor, type Effect, type EffectHolder } from './effects';
@@ -871,9 +872,10 @@ export class Projectiles {
       const rad = waiting ? 0.2 : c.radius, n = waiting ? 2 : Math.ceil(Math.PI * c.radius * c.radius), col = [((c.color >> 16) & 255) / 255, ((c.color >> 8) & 255) / 255, (c.color & 255) / 255];
       for (let i = 0; i < n; i++) {
         const a = R() * Math.PI * 2, d = Math.sqrt(R()) * rad, x = c.x + Math.cos(a) * d, z = c.z + Math.sin(a) * d;
-        if (c.particle) { if (waiting) g.effects.spawn(c.particle, x, c.y, z, 0, 0, 0, undefined, 1); else g.effects.spawn(c.particle, x, c.y, z, (0.5 - R()) * 0.15, 0.01, (0.5 - R()) * 0.15, undefined, 1); }
-        else if (waiting) g.effects.spawn('entity_effect', x, c.y, z, 0, 0, 0, R() < 0.5 ? [1, 1, 1] : col);
-        else g.effects.spawn('entity_effect', x, c.y, z, 0, 0, 0, col);
+        // (AreaEffectCloud.clientTick: addAlwaysVisibleParticle)
+        if (c.particle) { if (waiting) g.effects.spawn(c.particle, x, c.y, z, 0, 0, 0, undefined, 1, ALWAYS_SHOW); else g.effects.spawn(c.particle, x, c.y, z, (0.5 - R()) * 0.15, 0.01, (0.5 - R()) * 0.15, undefined, 1, ALWAYS_SHOW); }
+        else if (waiting) g.effects.spawn('entity_effect', x, c.y, z, 0, 0, 0, R() < 0.5 ? [1, 1, 1] : col, 1, ALWAYS_SHOW);
+        else g.effects.spawn('entity_effect', x, c.y, z, 0, 0, 0, col, 1, ALWAYS_SHOW);
       }
     }
     if (c.tickCount - WAIT >= DURATION) { c.dead = true; return; }

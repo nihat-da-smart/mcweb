@@ -128,7 +128,7 @@ export class ResourcePacks implements PackRepository {
 
 /** a sprite of an atlas whose picture a pack changed: its pixels at the cell's size, and its frames if it moves */
 interface Anim { sprite: number; size: number; count: number; interpolate: boolean; frames: { index: number; time: number }[]; y: number }
-export interface AtlasInfo { width: number; height: number; names: string[]; x: number[]; y: number[]; size: number[]; alpha: number[]; avg: number[]; mip: string[]; bias: number[]; anims: Anim[] }
+export interface AtlasInfo { width: number; height: number; names: string[]; x: number[]; y: number[]; size: number[]; alpha: number[]; avg: number[]; mip: string[]; bias: number[]; anims: Anim[]; pad?: number[] }
 
 async function decode(bytes: Uint8Array): Promise<ImageBitmap | null> { try { return await createImageBitmap(new Blob([bytes as BlobPart], { type: 'image/png' })); } catch { return null; } }
 async function toImage(c: HTMLCanvasElement): Promise<HTMLImageElement> {
@@ -389,6 +389,8 @@ export const overrides = (): ResourceOverrides | null => current;
  * the address of an entity's picture by the renderers' name for it: a path under the game's entity/ pictures (the packs'
  * first), or a whole asset id (namespace:path under textures/) that only a resource pack has
  */
+/** the textures made in the game itself ($ names: skins, capes, maps), as the renderer keeps them: for the other GL contexts */
+export const dynamicTextures = { get: (_name: string): { w: number; h: number; data: Uint8Array } | null => null };
 export function entityUrl(name: string): string {
   const i = name.indexOf(':'); if (i < 0) return res('entity/' + name + '.png');
   const ns = name.slice(0, i), p = name.slice(i + 1);

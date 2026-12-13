@@ -3,6 +3,7 @@
 import { Button, Screen, Slider, TextField, LEFT, uiSound, type Widget } from './ui';
 import type { Gfx } from './gfx';
 import type { Game } from '../engine/game';
+import type { Options } from '../engine/options';
 import { UNKNOWN, ON_MAC, keyDisplay, keyName, mouseName, type KeyMapping } from '../engine/keys';
 import { SOUND_SOURCES } from '../engine/sound';
 import { NARRATOR_STATUS } from '../engine/narrator';
@@ -41,6 +42,16 @@ export abstract class OptionsSubScreen extends Screen {
     this.addRow(row);
   }
   protected addRow(row: Row) { this.rows.push(row); for (const e of row.widgets) { this.listed.add(e.w); this.add(e.w); } }
+  /** OptionsList.addBig: one widget of 310 units */
+  protected big(w: Widget) { this.addRow({ height: this.itemHeight, widgets: [{ w, dx: -155 }] }); }
+  /**
+   * OptionsList.addHeader: a heading in the middle, underlined and bold (HeaderEntry's FocusableTextWidget, four units of
+   * padding), two lines high and two lines further down unless it is the first row
+   */
+  protected header(text: string) {
+    const pad = this.rows.length ? 18 : 0, t = '\u00a7n\u00a7l' + text;
+    this.addRow({ height: pad + 18, widgets: [], draw: (g, y) => g.centeredFormatted(t, this.width / 2, y + 2 + pad + 4, 0xffffff) });
+  }
   /** a button that cycles through values (CycleButton): "caption: value" */
   protected cycle(caption: string, value: () => string, press: () => void): Button {
     const b: Button = new Button(0, 0, 150, 20, '', () => { press(); b.label = caption + ': ' + value(); });
@@ -159,20 +170,135 @@ export class MouseSettingsScreen extends OptionsSubScreen {
       this.onOff('options.allowCursorChanges', () => o.allowCursorChanges, (v) => { o.allowCursorChanges = v; this.game.applyOptions(); }, 'options.allowCursorChanges.tooltip'));
   }
 }
-/** VideoSettingsScreen with the settings the port has */
+/** GraphicsPreset: the settings of quality each preset sets (Custom sets none) */
+export const GRAPHICS_PRESETS = ['fast', 'fancy', 'fabulous', 'custom'];
+export function applyGraphicsPreset(o: Options, preset: string) {
+  const sets: Record<string, Partial<Options>> = {
+    fast: { biomeBlendRadius: 1, renderDistance: 8, prioritizeChunkUpdates: 'none', simulationDistance: 6, ao: false, cloudStatus: 'fast', particles: 'decreased', mipmapLevels: 2, entityShadows: false, entityDistanceScaling: 0.75, menuBackgroundBlurriness: 2, cloudRange: 32, cutoutLeaves: false, improvedTransparency: false, weatherRadius: 5, maxAnisotropyBit: 1, textureFiltering: 'none' },
+    fancy: { biomeBlendRadius: 2, renderDistance: 16, prioritizeChunkUpdates: 'byPlayer', simulationDistance: 12, ao: true, cloudStatus: 'fancy', particles: 'all', mipmapLevels: 4, entityShadows: true, entityDistanceScaling: 1, menuBackgroundBlurriness: 5, cloudRange: 64, cutoutLeaves: true, improvedTransparency: false, weatherRadius: 10, maxAnisotropyBit: 1, textureFiltering: 'rgss' },
+    // (anisotropic filtering, unless the device is known to do it badly: then RGSS)
+    fabulous: { biomeBlendRadius: 2, renderDistance: 32, prioritizeChunkUpdates: 'byPlayer', simulationDistance: 12, ao: true, cloudStatus: 'fancy', particles: 'all', mipmapLevels: 4, entityShadows: true, entityDistanceScaling: 1.25, menuBackgroundBlurriness: 5, cloudRange: 128, cutoutLeaves: true, improvedTransparency: true, weatherRadius: 10, maxAnisotropyBit: 2, textureFiltering: 'anisotropic' },
+  };
+  o.graphicsPreset = preset;
+  Object.assign(o, sets[preset] ?? {});
+}
+
+/**
+ * VideoSettingsScreen: Display (the fullscreen resolution, the framerate limit, VSync, the limit when inactive, the GUI
+ * scale, fullscreen, exclusive fullscreen, brightness and the graphics API), Quality & Performance (the preset, then the
+ * settings it sets: changing one by hand makes the preset Custom) and Preferences (the autosave indicator, the vignette,
+ * the attack indicator and the chunk fade). Settings that have nothing to change in a browser (the resolution, exclusive
+ * fullscreen, VSync, the graphics API) are kept as the game keeps them
+ */
 export class VideoSettingsScreen extends OptionsSubScreen {
+  /** the graphics API as the game started with it (Options.isRestartRequiredToApplyVideoSettings) */
+  private static apiAtStart: string | null = null;
+  private presetSlider: Slider | null = null; private aniso: Slider | null = null;
   addRows() {
-    const g = this.game, o = g.options, a = g.uiAssets; this.title = this.tr('options.videoTitle');
+    const g = this.game, o = g.options, a = g.uiAssets, L = labels(this as unknown as OptionsSubScreen & { tr(key: string, ...a: (string | number)[]): string }); this.title = this.tr('options.videoTitle');
+    VideoSettingsScreen.apiAtStart ??= o.graphicsApi;
     const apply = () => g.applyOptions();
+    const gv = (caption: string, v: string | number) => this.tr('options.generic_value', caption, v);
+    // Options.setGraphicsPresetToCustom: a setting of quality changed by hand
+    const custom = () => { if (o.graphicsPreset !== 'custom') { o.graphicsPreset = 'custom'; if (this.presetSlider) this.presetSlider.value = 1; } };
+    /** an OptionInstance.IntRange (mapped: `scale`) slider */
+    const range = (min: number, max: number, get: () => number, set: (v: number) => void, text: (v: number) => string, scale = 1, quality = true) => {
+      const r = intRange(min, max);
+      return new Slider(0, 0, 150, 20, r.to(Math.round(get() / scale)), (s) => text(r.from(s) * scale), (s) => { set(r.from(s) * scale); if (quality) custom(); apply(); });
+    };
+    /** an OptionInstance.Enum as a CycleButton: "Caption: Value", with a tooltip for each value */
+    const choice = (key: string, values: string[], valueKey: (v: string) => string, get: () => string, set: (v: string) => void, tip: ((v: string) => string | null) | null = null, quality = true) => {
+      const b: Button = this.cycle(this.tr(key), () => this.tr(valueKey(get())), () => { set(values[(values.indexOf(get()) + 1) % values.length]); if (quality) custom(); apply(); b.tooltip = tip?.(get()) ?? null; });
+      b.tooltip = tip?.(get()) ?? null;
+      return b;
+    };
+    const toggle = (key: string, get: () => boolean, set: (v: boolean) => void, tip: string | null = null, quality = true) => this.onOff(key, get, (v) => { set(v); if (quality) custom(); }, tip);
+
+    // ---- Display
+    this.header(this.tr('options.video.display.header'));
+    // (no monitor's video modes here: Window.findBestMonitor finds none)
+    const mode = new Slider(0, 0, 310, 20, 0, () => this.tr('options.fullscreen.unavailable'), () => {});
+    mode.tooltip = this.tr('options.fullscreen.exclusive.mode.tooltip');
+    this.big(mode);
+    const fps = range(1, 26, () => o.framerateLimit, (v) => { o.framerateLimit = v; }, (v) => gv(this.tr('options.framerateLimit'), v >= 260 ? this.tr('options.framerateLimit.max') : this.tr('options.framerate', v)), 10, false);
+    this.small(fps, toggle('options.vsync', () => o.enableVsync, (v) => { o.enableVsync = v; }, null, false));
     const gsText = () => (o.guiScale === 0 ? a.tr('options.guiScale.auto') : String(o.guiScale));
-    const gammaText = (v: number) => { const p = Math.trunc(v * 100); return a.tr('options.gamma') + ': ' + (p === 0 ? a.tr('options.gamma.min') : p === 50 ? a.tr('options.gamma.default') : p === 100 ? a.tr('options.gamma.max') : p); };
-    const rd = intRange(2, 32);
-    this.small(new Slider(0, 0, 150, 20, rd.to(o.renderDistance), (v) => a.tr('options.renderDistance') + ': ' + a.tr('options.chunks', rd.from(v)), (v) => { o.renderDistance = rd.from(v); apply(); }),
+    this.small(choice('options.inactivityFpsLimit', ['minimized', 'afk'], (v) => 'options.inactivityFpsLimit.' + v, () => o.inactivityFpsLimit, (v) => { o.inactivityFpsLimit = v; }, (v) => this.tr('options.inactivityFpsLimit.' + v + '.tooltip'), false),
       // the scales go up to the largest that fits the window (Window.calculateScale)
       this.cycle(a.tr('options.guiScale'), gsText, () => { o.guiScale = (o.guiScale + 1) % (g.ui.maxScale() + 1); apply(); }));
-    this.small(new Slider(0, 0, 150, 20, o.gamma, gammaText, (v) => { o.gamma = v; apply(); }), this.onOff('options.viewBobbing', () => o.viewBobbing, (v) => { o.viewBobbing = v; }));
-    this.small(this.cycle(a.tr('options.fullscreen'), () => a.tr(o.fullscreen ? 'options.on' : 'options.off'), () => { o.fullscreen = !o.fullscreen; g.controls.toggleFullscreen(); }),
-      this.cycle(a.tr('options.attackIndicator'), () => a.tr(['options.off', 'options.attack.crosshair', 'options.attack.hotbar'][o.attackIndicator] ?? 'options.off'), () => { o.attackIndicator = (o.attackIndicator + 1) % 3; o.save(); }));
+    const exclusive = toggle('options.exclusiveFullscreen', () => o.exclusiveFullscreen, (v) => { o.exclusiveFullscreen = v; exclusive.tooltip = this.tr(v ? 'options.exclusiveFullscreen.on.tooltip' : 'options.exclusiveFullscreen.off.tooltip'); }, null, false);
+    exclusive.tooltip = this.tr(o.exclusiveFullscreen ? 'options.exclusiveFullscreen.on.tooltip' : 'options.exclusiveFullscreen.off.tooltip');
+    this.small(this.cycle(a.tr('options.fullscreen'), () => a.tr(o.fullscreen ? 'options.on' : 'options.off'), () => { o.fullscreen = !o.fullscreen; g.controls.toggleFullscreen(); }), exclusive);
+    const gammaText = (v: number) => { const p = Math.trunc(v * 100); return a.tr('options.gamma') + ': ' + (p === 0 ? a.tr('options.gamma.min') : p === 50 ? a.tr('options.gamma.default') : p === 100 ? a.tr('options.gamma.max') : p); };
+    const apiTip = (v: string) => [...(v !== VideoSettingsScreen.apiAtStart ? [this.tr('options.graphicsApi.restart'), ''] : []), this.tr('options.graphicsApi.tooltip'), ...(v === 'vulkan' ? ['', this.tr('options.graphicsApi.tooltip.vulkan')] : [])].join('\n');
+    this.small(new Slider(0, 0, 150, 20, o.gamma, gammaText, (v) => { o.gamma = v; apply(); }),
+      choice('options.graphicsApi', ['default', 'opengl', 'vulkan'], (v) => 'options.graphicsApi.' + v, () => o.graphicsApi, (v) => { o.graphicsApi = v; this.restartNote(); }, apiTip, false));
+
+    // ---- Quality & Performance
+    this.header(this.tr('options.video.quality.header'));
+    // (OptionInstance.SliderableEnum: the presets along the slider, Custom at its very end)
+    const presetText = (s: number) => gv(this.tr('options.graphics.preset'), this.tr('options.graphics.' + GRAPHICS_PRESETS[Math.min(3, Math.floor(s * 3))]));
+    const preset = new Slider(0, 0, 310, 20, GRAPHICS_PRESETS.indexOf(o.graphicsPreset) / 3, presetText, (s) => {
+      const p = GRAPHICS_PRESETS[Math.min(3, Math.floor(s * 3))];
+      if (p === o.graphicsPreset) return;
+      if (p === 'custom') o.graphicsPreset = 'custom'; else { applyGraphicsPreset(o, p); apply(); this.refresh(); }
+    });
+    preset.tooltip = this.tr('options.graphics.preset.tooltip');
+    this.presetSlider = preset; this.big(preset);
+    const blendText = (v: number) => gv(this.tr('options.biomeBlendRadius'), this.tr('options.biomeBlendRadius.' + (v * 2 + 1)));
+    const chunks = (key: string) => (v: number) => gv(this.tr(key), this.tr('options.chunks', v));
+    this.small(range(0, 7, () => o.biomeBlendRadius, (v) => { o.biomeBlendRadius = v; }, blendText), range(2, 32, () => o.renderDistance, (v) => { o.renderDistance = v; }, chunks('options.renderDistance')));
+    this.small(choice('options.prioritizeChunkUpdates', ['none', 'byPlayer', 'nearby'], (v) => 'options.prioritizeChunkUpdates.' + v, () => o.prioritizeChunkUpdates, (v) => { o.prioritizeChunkUpdates = v; }, (v) => this.tr('options.prioritizeChunkUpdates.' + v + '.tooltip')),
+      range(5, 32, () => o.simulationDistance, (v) => { o.simulationDistance = v; }, chunks('options.simulationDistance')));
+    this.small(toggle('options.ao', () => o.ao, (v) => { o.ao = v; }),
+      choice('options.renderClouds', ['off', 'fast', 'fancy'], (v) => (v === 'off' ? 'options.off' : 'options.clouds.' + v), () => o.cloudStatus, (v) => { o.cloudStatus = v; }));
+    this.small(choice('options.particles', ['all', 'decreased', 'minimal'], (v) => 'options.particles.' + v, () => o.particles, (v) => { o.particles = v; }),
+      range(0, 4, () => o.mipmapLevels, (v) => { o.mipmapLevels = v; }, (v) => (v === 0 ? L.off(this.tr('options.mipmapLevels')) : gv(this.tr('options.mipmapLevels'), v))));
+    this.small(toggle('options.entityShadows', () => o.entityShadows, (v) => { o.entityShadows = v; }),
+      range(2, 20, () => o.entityDistanceScaling, (v) => { o.entityDistanceScaling = v; }, (v) => L.percent(this.tr('options.entityDistanceScaling'), v), 0.25));
+    const blur = range(0, 10, () => o.menuBackgroundBlurriness, (v) => { o.menuBackgroundBlurriness = v; }, (v) => (v === 0 ? L.off(this.tr('options.accessibility.menu_background_blurriness')) : gv(this.tr('options.accessibility.menu_background_blurriness'), v)));
+    blur.tooltip = this.tr('options.accessibility.menu_background_blurriness.tooltip');
+    this.small(blur, range(2, 128, () => o.cloudRange, (v) => { o.cloudRange = v; }, chunks('options.renderCloudsDistance')));
+    this.small(toggle('options.cutoutLeaves', () => o.cutoutLeaves, (v) => { o.cutoutLeaves = v; }, 'options.cutoutLeaves.tooltip'),
+      toggle('options.improvedTransparency', () => o.improvedTransparency, (v) => { o.improvedTransparency = v; }, 'options.improvedTransparency.oit.tooltip'));
+    const aniso = range(1, 3, () => o.maxAnisotropyBit, (v) => { o.maxAnisotropyBit = v; }, (v) => gv(this.tr('options.maxAnisotropy'), this.tr('options.multiplier', String(1 << v))));
+    aniso.tooltip = this.tr('options.maxAnisotropy.tooltip'); this.aniso = aniso;
+    this.small(choice('options.textureFiltering', ['none', 'rgss', 'anisotropic'], (v) => 'options.textureFiltering.' + v, () => o.textureFiltering, (v) => { o.textureFiltering = v; }, (v) => this.tr('options.textureFiltering.' + v + '.tooltip')), aniso);
+    const weather = range(3, 10, () => o.weatherRadius, (v) => { o.weatherRadius = v; }, (v) => gv(this.tr('options.weatherRadius'), this.tr('options.blocks', v)));
+    weather.tooltip = this.tr('options.weatherRadius.tooltip');
+    this.small(weather);
+
+    // ---- Preferences
+    this.header(this.tr('options.video.preferences.header'));
+    this.small(toggle('options.autosaveIndicator', () => o.showAutosaveIndicator, (v) => { o.showAutosaveIndicator = v; }, null, false),
+      toggle('options.vignette', () => o.vignette, (v) => { o.vignette = v; }, 'options.vignette.tooltip', false));
+    const fade = range(0, 40, () => o.chunkSectionFadeInTime, (v) => { o.chunkSectionFadeInTime = v; }, (v) => (v <= 0 ? this.tr('options.chunkFade.none') : this.tr('options.chunkFade.seconds', v.toFixed(2))), 0.05, false);
+    fade.tooltip = this.tr('options.chunkFade.tooltip');
+    this.small(this.cycle(a.tr('options.attackIndicator'), () => a.tr(['options.off', 'options.attack.crosshair', 'options.attack.hotbar'][o.attackIndicator] ?? 'options.off'), () => { o.attackIndicator = (o.attackIndicator + 1) % 3; o.save(); }), fade);
+    this.restartNote();
+  }
+  /** the restart warning under the title, while the graphics API is not the one the game started with */
+  private restart = false;
+  private restartNote() { this.restart = this.game.options.graphicsApi !== VideoSettingsScreen.apiAtStart; }
+  /** OptionsSubScreen.resetOption: the widgets show the settings a preset set */
+  private refresh() { const s = this.scroll; this.widgets = []; this.init(); this.scroll = s; }
+  tick() {
+    super.tick();
+    // (the anisotropy applies to anisotropic filtering only)
+    if (this.aniso) this.aniso.active = this.game.options.textureFiltering === 'anisotropic';
+  }
+  /** the mipmaps and the filtering as the screen opened (the atlas is built again when they changed) */
+  private oldTextures = (() => { const o = this.game.options; return [o.mipmapLevels, o.maxAnisotropyBit, o.textureFiltering].join(); })();
+  /** VideoSettingsScreen.removed: Minecraft.delayTextureReload when the mipmaps or the texture filtering changed */
+  onClose() {
+    super.onClose();
+    const o = this.game.options;
+    if ([o.mipmapLevels, o.maxAnisotropyBit, o.textureFiltering].join() !== this.oldTextures) void this.game.reloadResourcePacks();
+  }
+  render(g: Gfx, mx: number, my: number, now: number) {
+    super.render(g, mx, my, now);
+    // (VideoSettingsScreen.addTitle: the warning in red under the title)
+    if (this.restart) g.centered(this.tr('options.restartRequired'), this.width / 2, this.titleY + 11, 0xdf5050);
   }
 }
 
@@ -211,7 +337,7 @@ export class SoundOptionsScreen extends OptionsSubScreen {
     this.small(freq, toast);
   }
   /** OptionsList.addBig: one widget across the row */
-  private big(w: Widget) { this.addRow({ height: this.itemHeight, widgets: [{ w, dx: -155 }] }); }
+
 }
 
 /** KeyBindsScreen with its KeyBindsList: every binding with the key it is on, a click to change it, a button to reset it */
@@ -591,26 +717,70 @@ export class FontOptionsScreen extends OptionsSubScreen {
   }
 }
 
-/** ConfirmLinkScreen for a trusted link: open it, copy it, or go back */
+/**
+ * ConfirmLinkScreen for a trusted link: open it, copy it, or go back. PrivacyConfirmLinkScreen (`privacy`): a warning in
+ * yellow over what the link is for, and the link under it
+ */
 export class ConfirmLinkScreen extends Screen {
-  constructor(private game: Game, private parent: Screen | null, private url: string) { super(); this.backdrop = game.mode === 'play' ? 'world' : 'panorama'; }
+  constructor(private game: Game, private parent: Screen | null, private url: string, private privacy = false) { super(); this.backdrop = game.mode === 'play' ? 'world' : 'panorama'; }
   private tr(key: string) { return this.game.uiAssets.tr(key); }
-  private top = 0;
+  private top = 0; private titleLines: string[] = []; private message: string[] = []; private extra: string[] = [];
   init() {
-    // the title, the link (centred lines), then the three buttons 16 lower, all centred on the screen
-    const lines = this.ui.g.wrap(this.url, this.width - 50).length, height = 9 + 8 + lines * 9 + 8 + 16 + 20;
+    // (ConfirmScreen: a column spaced by eight, centred on the screen: the title, the message (MultiLineTextWidget: as wide
+    // as the screen less fifty, fifteen rows at most), what the screen adds, then the buttons sixteen lower, four apart)
+    const g = this.ui.g, W = this.width - 50;
+    if (this.privacy) { this.titleLines = g.wrap(this.tr('gui.privacy_link.title'), W).slice(0, 4); this.message = g.wrap(this.tr('gui.privacy_link.message'), W).slice(0, 15); this.extra = [this.url]; }
+    else { this.titleLines = [this.tr('chat.link.confirmTrusted')]; this.message = g.wrap(this.url, W).slice(0, 15); this.extra = []; }
+    const height = this.titleLines.length * 9 + 8 + this.message.length * 9 + 8 + this.extra.length * 17 + 16 + 20;
     this.top = Math.floor((this.height - height) / 2);
-    const y = this.top + 9 + 8 + lines * 9 + 8 + 16, cx = Math.floor(this.width / 2);
-    this.add(new Button(cx - 152, y, 100, 20, this.tr('chat.link.open'), () => { window.open(this.url, '_blank', 'noopener'); this.ui.open(this.parent); }));
+    const y = this.top + height - 20, cx = Math.floor(this.width / 2);
+    this.add(new Button(cx - 154, y, 100, 20, this.tr('chat.link.open'), () => { window.open(this.url, '_blank', 'noopener'); this.ui.open(this.parent); }));
     this.add(new Button(cx - 50, y, 100, 20, this.tr('chat.copy'), () => { void navigator.clipboard?.writeText(this.url).catch(() => {}); this.ui.open(this.parent); }));
-    this.add(new Button(cx + 52, y, 100, 20, this.tr('gui.cancel'), () => this.ui.open(this.parent)));
+    this.add(new Button(cx + 54, y, 100, 20, this.tr('gui.cancel'), () => this.ui.open(this.parent)));
   }
   renderContent(g: Gfx) {
     const cx = this.width / 2;
-    g.centered(this.tr('chat.link.confirmTrusted'), cx, this.top, 0xffffff);
-    g.wrap(this.url, this.width - 50).forEach((l, i) => g.centered(l, cx, this.top + 17 + i * 9, 0xffffff));
+    let y = this.top;
+    // (the privacy screen's title: yellow and underlined, -256)
+    for (const l of this.titleLines) { if (this.privacy) { if (l) g.centeredFormatted('\u00a7n' + l, cx, y, 0xffff00); } else g.centered(l, cx, y, 0xffffff); y += 9; }
+    y += 8;
+    for (const l of this.message) { g.centered(l, cx, y, 0xffffff); y += 9; }
+    y += 8;
+    for (const l of this.extra) { g.centered(l, cx, y, 0xffffff); y += 17; }
   }
   onEscape() { this.ui.open(this.parent); }
+}
+
+/**
+ * OnlineOptionsScreen: the friends list and what goes with it (Microsoft's, which needs an account signed in: off here, as
+ * in offline mode, its buttons inactive), the link to the Xbox settings, the server listings and the Realms news
+ */
+export class OnlineOptionsScreen extends OptionsSubScreen {
+  addRows() {
+    const g = this.game, o = g.options; this.title = this.tr('options.online.title');
+    this.header(this.tr('options.online.friends.header'));
+    // (PlayerSocialManager.isFriendListEnabled: false; the friends list itself waits for an account that is not offline)
+    const friends = this.onOff('options.friendsList', () => false, () => {});
+    const requests = this.onOff('options.allowFriendRequests', () => false, () => {}, 'options.allowFriendRequests.tooltip');
+    friends.active = requests.active = false;
+    this.small(friends, requests);
+    const notify = this.onOff('options.inGameNotification', () => o.inGameNotification, (v) => { o.inGameNotification = v; }, 'options.inGameNotification.tooltip');
+    const values = ['none', 'limited', 'all'];
+    const presence: Button = this.cycle(this.tr('options.sharePresence'), () => this.tr('options.sharePresence.' + o.sharePresence), () => {
+      o.sharePresence = values[(values.indexOf(o.sharePresence) + 1) % values.length]; presence.tooltip = this.tr('options.sharePresence.' + o.sharePresence + '.tooltip'); g.applyOptions();
+    });
+    presence.tooltip = this.tr('options.sharePresence.' + o.sharePresence + '.tooltip');
+    notify.active = presence.active = false;
+    this.small(notify, presence);
+    // CommonLinks.PRIVACY_AND_ONLINE_SETTINGS through PrivacyConfirmLinkScreen
+    this.big(new Button(0, 0, 310, 20, this.tr('options.online.xboxSettings'), () => this.ui.open(new ConfirmLinkScreen(g, this, 'https://aka.ms/MinecraftJavaXboxPrivacyAndSafety', true))));
+    this.header(this.tr('options.online.servers.header'));
+    const listing = this.onOff('options.allowServerListing', () => o.allowServerListing, (v) => { o.allowServerListing = v; }, 'options.allowServerListing.tooltip'); listing.w = 310;
+    this.big(listing);
+    this.header(this.tr('options.online.realms.header'));
+    const realms = this.onOff('options.realmsNotifications.button', () => o.realmsNotifications, (v) => { o.realmsNotifications = v; }, 'options.realmsNotifications.tooltip'); realms.w = 310;
+    this.big(realms);
+  }
 }
 
 // ---------------- AbstractGameRulesScreen with InWorldGameRulesScreen and WorldCreationGameRulesScreen: the game rules by

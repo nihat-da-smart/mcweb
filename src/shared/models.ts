@@ -6,6 +6,8 @@ import { DIRS } from './stateinfo';
 export interface AssetsJson {
   atlas: {
     width: number; height: number; names: string[]; x: number[]; y: number[]; size: number[]; alpha: number[]; avg: number[]; mip: string[]; bias: number[];
+    /** the room around each sprite where the atlas was laid out again for the terrain's filtering (padAtlas) */
+    pad?: number[];
     anims: { sprite: number; size: number; count: number; interpolate: boolean; frames: { index: number; time: number }[]; y: number }[];
   };
   models: Record<string, { ao: boolean; particle: string | null; elements: any[]; gui?: DisplayTransform | null; fp?: DisplayTransform | null; /** first person left hand, third person right and left hand, where the model defines them */ fpl?: DisplayTransform | null; tp?: DisplayTransform | null; tpl?: DisplayTransform | null; /** the ground transform: how the model lies as a dropped item */ gnd?: DisplayTransform | null; /** in an item frame (FIXED) */ fixed?: DisplayTransform | null; /** worn on the head (HEAD) */ head?: DisplayTransform | null; /** on a shelf (ON_SHELF) */ shelf?: DisplayTransform | null; side?: boolean; layers?: string[] }>;

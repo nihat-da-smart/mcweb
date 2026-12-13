@@ -92,9 +92,9 @@ export class Hand {
   private geo = new Map<string, GPart[]>();
   private alpha: Uint8ClampedArray | null = null; private alphaW = 0;
 
-  constructor(private assets: AssetsJson, private models: StateModels, private data: ItemData, atlasImg: HTMLImageElement | null) { if (atlasImg) this.setAtlas(atlasImg); }
+  constructor(private assets: AssetsJson, private models: StateModels, private data: ItemData, atlasImg: HTMLImageElement | HTMLCanvasElement | null) { if (atlasImg) this.setAtlas(atlasImg); }
   /** the atlas's pixels, for the sides of flat item models (taken anew when the resource packs change it) */
-  setAtlas(atlasImg: HTMLImageElement) {
+  setAtlas(atlasImg: HTMLImageElement | HTMLCanvasElement) {
     const c = document.createElement('canvas'); c.width = atlasImg.width; c.height = atlasImg.height;
     const g = c.getContext('2d', { willReadFrequently: true })!; g.drawImage(atlasImg, 0, 0);
     this.alpha = g.getImageData(0, 0, c.width, c.height).data; this.alphaW = c.width;

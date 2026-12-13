@@ -17,7 +17,8 @@ export const THUNDER_DELAY: [number, number] = [12000, 180000], THUNDER_DURATION
 export const sample = (p: [number, number]) => p[0] + Math.floor(Math.random() * (p[1] - p[0] + 1));
 /** Biome.Precipitation */
 export const NONE = 0, RAIN = 1, SNOW = 2;
-const RADIUS = 10;
+/** the weather radius option (3 to 10 blocks): how far around the camera the rain falls and splashes */
+const radiusOf = (g: { options: { weatherRadius: number } }) => Math.min(10, Math.max(3, Math.trunc(g.options.weatherRadius)));
 const randomLong = () => BigInt.asIntN(64, (BigInt(Math.floor(Math.random() * 0x100000000)) << 32n) | BigInt(Math.floor(Math.random() * 0x100000000)));
 
 interface Bolt {
@@ -272,7 +273,10 @@ export class Weather {
   clientTick(cx: number, cy: number, cz: number) {
     if (this.skyFlash > 0) this.skyFlash--;
     const g = this.g, rain = this.rain(1); if (rain <= 0) return;
-    const r = this.tickRandom, d = 2 * RADIUS + 1, n = Math.trunc(f(f(f(0.225) * (d * d)) * rain) * rain);
+    // (ClientLevel.tickWeatherEffects: half as many splashes with Decreased particles, and none with Minimal, though the rain
+    // is still heard)
+    const RADIUS = radiusOf(g), status = g.effects.particleStatus;
+    const r = this.tickRandom, d = 2 * RADIUS + 1, n = Math.trunc(Math.trunc(f(f(f(0.225) * (d * d)) * rain) * rain) / (status === 'decreased' ? 2 : 1));
     r.setSeed(BigInt.asIntN(64, BigInt(g.gameTime) * 312987231n));
     const bx = Math.floor(cx), by = Math.floor(cy), bz = Math.floor(cz), info = g.info, w = g.world;
     let soundAt: number[] | null = null;
@@ -280,6 +284,7 @@ export class Weather {
       const x = bx + r.nextIntB(d) - RADIUS, z = bz + r.nextIntB(d) - RADIUS, hy = this.height(x, z);
       if (hy <= MIN_Y || hy > by + 10 || hy < by - 10 || g.precipitationAt(x, hy, z) !== RAIN) continue;
       const py = hy - 1; soundAt = [x, py, z];
+      if (status === 'minimal') break;
       // where the drop lands: the top of the collision shape or of the fluid in that block
       const fx = r.nextDouble(), fz = r.nextDouble(), s = w.getState(x, py, z), name = g.blocks.name(s);
       let top = 0; const sh = info.shapes[info.collision[s]];
@@ -307,7 +312,7 @@ export class Weather {
     rain.reset(); snow.reset(); this.boltBatch.reset();
     for (const b of this.bolts) if (!b.dead) this.buildBolt(b, cx, cy, cz);
     const intensity = this.rain(partial); if (intensity <= 0) return;
-    const bx = Math.floor(cx), by = Math.floor(cy), bz = Math.floor(cz), time = g.gameTime, wrapped = time & 131071, rsq = RADIUS * RADIUS;
+    const RADIUS = radiusOf(g), bx = Math.floor(cx), by = Math.floor(cy), bz = Math.floor(cz), time = g.gameTime, wrapped = time & 131071, rsq = RADIUS * RADIUS;
     for (let z = bz - RADIUS; z <= bz + RADIUS; z++) for (let x = bx - RADIUS; x <= bx + RADIUS; x++) {
       const th = this.height(x, z), y0 = Math.max(by - RADIUS, th), y1 = Math.max(by + RADIUS, th);
       if (y1 - y0 === 0) continue;

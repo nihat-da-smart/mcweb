@@ -6,6 +6,7 @@ import { resolveFunctions, instantiate, InstantiationError } from '../functions'
 import { CmdError, type Output } from '../source';
 import { CSE, type FunctionArg } from '../../brigadier';
 import { getEntity, type Selector } from '../selector';
+import { profileResolver } from '../../../net/profiles';
 import { now } from '../../stopwatches';
 
 // ---------------- /stopwatch: real time, kept with the world as the milliseconds run so far (Stopwatches)
@@ -122,25 +123,33 @@ command(['publish', 'publish allowCommands', 'publish allowCommands port'], (c) 
 // /unpublish (UnpublishCommand): nothing was ever published
 command('unpublish', (c) => { throw c.fail('commands.unpublish.notPublished'); });
 
-// ---------------- /fetchprofile: no profile service can be reached; the player and mannequins have their own profiles
+// ---------------- /fetchprofile: a profile looked up by name or id (Mojang's services, through the page's bridge), or an
+// entity's; the actions that follow it (copying the profile, a head, a mannequin, the head as text) as the labels they show
+const profileActions = (c: Cmd, name: string) => {
+  const label = (k: string, ...a: string[]) => '§a[' + c.tr(k, ...a) + '§a]§r';
+  return [label('commands.fetchprofile.copy_component'), label('commands.fetchprofile.give_item'), label('commands.fetchprofile.summon_mannequin'), label('commands.fetchprofile.copy_text', '§f' + name)].join(' ');
+};
 command('fetchprofile name name', (c) => {
   const src = c.src, name = c.get<string>('name');
   // (resolved off the server thread; the answer comes later)
-  setTimeout(() => src.sendFailure(c.tr('commands.fetchprofile.name.failure', name)), 0);
+  void profileResolver.fetchByName(name).then((p) => {
+    if (p) src.sendSuccess(() => c.tr('commands.fetchprofile.name.success', name, profileActions(c, p.name)), false);
+    else src.sendFailure(c.tr('commands.fetchprofile.name.failure', name));
+  });
   return 1;
 });
 command('fetchprofile id id', (c) => {
   // (UUID.toString: each part as long as it should be)
   const src = c.src, id = c.get<string>('id').split('-').map((p, i) => p.padStart([8, 4, 4, 4, 12][i], '0')).join('-');
-  setTimeout(() => src.sendFailure(c.tr('commands.fetchprofile.id.failure', id)), 0);
+  void profileResolver.fetchById(id).then((p) => {
+    if (p) src.sendSuccess(() => c.tr('commands.fetchprofile.id.success', id, profileActions(c, p.name)), false);
+    else src.sendFailure(c.tr('commands.fetchprofile.id.failure', id));
+  });
   return 1;
 });
 command('fetchprofile entity entity', (c) => {
   const e = getEntity(c.get<Selector>('entity'), c.src);
   if (!e.isPlayer && e.type !== 'mannequin') throw c.fail('commands.fetchprofile.no_profile', e.display());
-  // the actions (copying the profile, a head, a mannequin, the head as text), as the labels they show
-  const label = (k: string, ...a: string[]) => '§a[' + c.tr(k, ...a) + '§a]§r';
-  const actions = [label('commands.fetchprofile.copy_component'), label('commands.fetchprofile.give_item'), label('commands.fetchprofile.summon_mannequin'), label('commands.fetchprofile.copy_text', '§f' + e.name())].join(' ');
-  c.ok('commands.fetchprofile.entity.success', false, e.display(), actions);
+  c.ok('commands.fetchprofile.entity.success', false, e.display(), profileActions(c, e.name()));
   return 1;
 });
